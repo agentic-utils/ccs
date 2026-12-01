@@ -80,14 +80,14 @@ func (m model) todoOpenCount(conv transcript.Conversation) int {
 	return m.sessionLists(conv).List(sessions.DefaultList).OpenCount()
 }
 
-// todoLines is the preview header's Todos block, width wide: the open todos
-// (at most MaxTaskLines), then one line counting the rest, the other lists'
-// open items, and naming ^X T; then, for a session with others below it,
-// their open todos grouped by session (childrenBlock).
+// todoLines is the preview header's Todos block, width wide: the session's
+// own open todos (at most MaxTaskLines), then one line counting the rest,
+// the other lists' open items and the todos open below it (treeTodoCount),
+// and naming ^X T, which lists the children's items.
 func (m model) todoLines(conv transcript.Conversation, width int) []string {
 	s := m.sessionLists(conv)
-	below := m.childrenBlock(m.treeLists(conv, sessions.DefaultList), transcript.MaxTaskLines)
-	if (s == nil || len(s.Lists) == 0) && len(below) == 0 {
+	below := m.treeTodoCount(conv)
+	if (s == nil || len(s.Lists) == 0) && below == 0 {
 		return nil
 	}
 	todos := s.List(sessions.DefaultList)
@@ -113,9 +113,11 @@ func (m model) todoLines(conv transcript.Conversation, width int) []string {
 			rest = append(rest, fmt.Sprintf("%s %d", k, s.List(k).OpenCount()))
 		}
 	}
+	if below > 0 {
+		rest = append(rest, fmt.Sprintf("%d open on children", below))
+	}
 	rest = append(rest, "^X T all")
 	lines = append(lines, "\033[90m"+strings.Join(rest, " · ")+"\033[0m")
-	lines = append(lines, below...)
 	for i, l := range lines {
 		lead := "         "
 		if i == 0 {
@@ -525,16 +527,6 @@ func (m model) todoCell(conv transcript.Conversation, coloured bool) string {
 		return "\033[" + todoColour + "m" + s + "\033[0m"
 	}
 	return s
-}
-
-// treeLists is the open items on list kind of every session below conv,
-// grouped by session.
-func (m model) treeLists(conv transcript.Conversation, kind string) []sessions.TreeList {
-	o := listOwner(conv)
-	if o.Name == "" || conv.Kind == transcript.KindSubagent {
-		return nil
-	}
-	return m.lists.TreeOpen(m.launchRecs, o.Name, o.ID, kind)
 }
 
 // runningNames is the names of the sessions the last live tick saw running.

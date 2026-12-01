@@ -19,9 +19,9 @@ import (
 )
 
 // Lists (sessions/lists.go): each session's named lists, todos first, kept
-// by ccs in lists.json. A row shows its open todos (⎕N, after ⧗ and ◆), the
-// preview's details a Todos block (the open todos, then the other lists'
-// counts), and ^X T a popup to add, tick, edit and drop items on any of
+// by ccs in lists.json. The preview's summary line shows its open todos
+// (⎕N, after ⧗ and ◆), its details a Todos block (the open todos, then the
+// other lists' counts), and ^X T a popup to add, tick, edit and drop items on any of
 // them. The person at the keyboard may change any session's lists;
 // sessions change them through ccs mcp's list tools.
 
@@ -462,8 +462,8 @@ func (m model) listPopupView() string {
 
 // recountTree works out treeTodos again, from the lists and the launch
 // records as last read: for each session with others below it, how many
-// todos they have open. The rows read it every frame, so it's kept, not
-// walked per row.
+// todos they have open. The summary line reads it every frame, so it's
+// kept, not walked per frame.
 func (m *model) recountTree() {
 	counts := map[string]int{}
 	for _, r := range m.launchRecs.Parents {
@@ -495,7 +495,7 @@ func (m model) treeTodoCount(conv transcript.Conversation) int {
 	return 0
 }
 
-// todoCell is the row's and summary's todo count: ⎕N its own open todos,
+// todoCell is the summary line's todo count: ⎕N its own open todos,
 // then +M those open below it, "" when neither has any.
 func (m model) todoCell(conv transcript.Conversation, coloured bool) string {
 	own, below := m.todoOpenCount(conv), m.treeTodoCount(conv)

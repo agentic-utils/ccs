@@ -543,3 +543,89 @@ func DropItem(a ListActor, o ListOwner, id int) (Item, error) {
 	})
 	return got, err
 }
+
+// Descendant is a session below another in launch-parents.json: its name,
+// its session id when the record has one, the parent it's under and how
+// deep (1 a child, 2 a grandchild...).
+type Descendant struct {
+	Name, ID, Parent string
+	Depth            int
+}
+
+// treeDepthMax is how deep Descendants walks: far below any tree ccs makes
+// (two deep), so only a broken file stops it.
+const treeDepthMax = 8
+
+// Descendants is every session below root (by name, and by id when given)
+// in f: its children, their children..., breadth first, each level in name
+// order. A record is under a session when its parent is that session's
+// name, or its id when one is known (a parent renamed since the launch). A
+// session is listed once, at the first place it's reached, so a loop in
+// the records ends.
+func (f ParentsFile) Descendants(root, rootID string) []Descendant {
+	byName, byID := map[string][]ParentRec{}, map[string][]ParentRec{}
+	for _, r := range f.Parents {
+		if r.Child == "" {
+			continue
+		}
+		byName[r.Parent] = append(byName[r.Parent], r)
+		if r.ParentID != "" {
+			byID[r.ParentID] = append(byID[r.ParentID], r)
+		}
+	}
+	seen := map[string]bool{root: true}
+	var out []Descendant
+	level := []Descendant{{Name: root, ID: rootID}}
+	for depth := 1; depth <= treeDepthMax && len(level) > 0; depth++ {
+		var next []Descendant
+		for _, p := range level {
+			kids := slices.Clone(byName[p.Name])
+			if p.ID != "" {
+				kids = append(kids, byID[p.ID]...)
+			}
+			slices.SortFunc(kids, func(a, b ParentRec) int { return strings.Compare(a.Child, b.Child) })
+			for _, r := range kids {
+				if seen[r.Child] || r.ChildID != "" && r.ChildID == rootID {
+					continue
+				}
+				seen[r.Child] = true
+				next = append(next, Descendant{Name: r.Child, ID: r.ChildID, Parent: p.Name, Depth: depth})
+			}
+		}
+		out = append(out, next...)
+		level = next
+	}
+	return out
+}
+
+// TreeList is one descendant's open items on a list, for a roll-up.
+type TreeList struct {
+	Descendant
+	List  string
+	Items []Item // open only, in the order added
+}
+
+// TreeOpen is the open items on list kind ("" every list) of each of
+// root's descendants that has any, in Descendants' order.
+func (f ListsFile) TreeOpen(parents ParentsFile, root, rootID, kind string) []TreeList {
+	var out []TreeList
+	for _, d := range parents.Descendants(root, rootID) {
+		_, s := f.Find(d.Name, d.ID)
+		kinds := []string{kind}
+		if kind == "" {
+			kinds = s.Names()
+		}
+		for _, k := range kinds {
+			var open []Item
+			for _, t := range s.List(k).Sorted() {
+				if t.Open() {
+					open = append(open, t)
+				}
+			}
+			if len(open) > 0 {
+				out = append(out, TreeList{Descendant: d, List: k, Items: open})
+			}
+		}
+	}
+	return out
+}

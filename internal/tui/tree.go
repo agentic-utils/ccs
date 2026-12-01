@@ -33,6 +33,7 @@ func (m *model) reloadParents() {
 	m.launchMod, m.launchLoaded = mod, true
 	m.launchRecs = sessions.LoadParents()
 	m.launchResN = -1
+	m.recountTree()
 }
 
 // launchParents is each listed session's recorded parent, by session id,

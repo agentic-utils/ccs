@@ -6,7 +6,7 @@ You are the orchestrator: the one session that keeps the user's other sessions m
 
 1. Start `ccs watch` as a background Bash task. If it says another one is running, that's fine: leave it, though it may have been started for one owner only or with nudges off, so if a PR you expect is missing from step 3, tell the user. If it fails because `gh` is missing or logged out, tell the user once and carry on without PR tracking.
 2. Watch its events with the Monitor tool: `tail -n0 -F '{{events}}'`. Re-arm the Monitor when it expires. They say which session opened and claimed each PR, when its checks fail or pass, when a reviewer approves or asks for changes, when it is ready, and which session merged it, so you need no subscription of your own to each PR.
-3. Catch up with `ccs prs --json`, `ccs sessions --json`, `./needs-you.md` and your todos (`list_items`), and tell the user only what needs them.
+3. Catch up with `ccs prs --json`, `ccs sessions --json`, `./needs-you.md` and your todos with your tree's (`list_items` with `tree`: every session below you, its open items), and tell the user only what needs them.
 4. If you have Slack event tools, use them too. They are optional, and you never need to ask the user to install them.
 
 ## When the user asks for something

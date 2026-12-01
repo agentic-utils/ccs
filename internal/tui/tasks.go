@@ -37,7 +37,9 @@ func (m model) taskCell(conv transcript.Conversation, coloured bool) string {
 	}
 	add(len(m.runningTasks(conv)), "⧗", transcript.TaskColour)    // background commands and monitors
 	add(m.runningSubagents(conv), "◆", transcript.SubagentColour) // subagents
-	add(m.todoOpenCount(conv), todoGlyph, todoColour)             // open todos (todos.go)
+	if cell := m.todoCell(conv, coloured); cell != "" {
+		cells = append(cells, cell) // open todos, its own and below it (lists.go)
+	}
 	return strings.Join(cells, " ")
 }
 

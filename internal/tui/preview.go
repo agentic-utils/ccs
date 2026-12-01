@@ -1387,8 +1387,8 @@ func (m model) headerSummary(conv transcript.Conversation, query, when string) s
 	if n := m.runningSubagents(conv); n > 0 {
 		parts = append(parts, fmt.Sprintf("\033[%sm◆%d\033[0m", transcript.SubagentColour, n))
 	}
-	if n := m.todoOpenCount(conv); n > 0 {
-		parts = append(parts, fmt.Sprintf("\033[%sm%s%d\033[0m", todoColour, todoGlyph, n))
+	if cell := m.todoCell(conv, true); cell != "" {
+		parts = append(parts, cell)
 	}
 	parts = append(parts, fmt.Sprintf("%s · %d msgs", transcript.FormatBytes(conv.Size), len(conv.Messages)))
 	const sep = " \033[90m·\033[0m "

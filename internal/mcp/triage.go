@@ -71,7 +71,8 @@ type TriageRow struct {
 	NextWake    string `json:"next_wake,omitempty"`
 	NextWakeFor string `json:"next_wake_for,omitempty"`
 	Schedules   int    `json:"schedules,omitempty"`
-	LastSaid    string `json:"last_said,omitempty"` // the last thing it or the user said, cut
+	LastSaid    string `json:"last_said,omitempty"`  // the last thing it or the user said, cut
+	TodosOpen   int    `json:"todos_open,omitempty"` // open items on its todo list (todo_list)
 }
 
 // ownedPRs is each claimant's open PRs (github.OpenPRsByOwner: saved state,
@@ -290,6 +291,7 @@ func cmpOr(a, b string) string {
 func TriageRows(convs []transcript.Conversation, live map[string]sessions.LiveSession, now time.Time, stallAfter time.Duration) []TriageRow {
 	prs := ownedPRs(now)
 	parents := sessions.ParentNamesLoaded(convs)
+	todos := sessions.LoadTodos()
 	byID := map[string]transcript.Conversation{}
 	for _, c := range convs {
 		byID[c.SessionID] = c
@@ -313,6 +315,7 @@ func TriageRows(convs []transcript.Conversation, live map[string]sessions.LiveSe
 		}
 		r := triageOf(c, l, prs[ownerKey(kind, id)], now, stallAfter)
 		r.Parent = parents[id]
+		r.TodosOpen = todos.TodoOpenFor(r.Name, id)
 		rows = append(rows, r)
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
@@ -349,6 +352,9 @@ func triageText(rows []TriageRow) string {
 		fmt.Fprintf(&b, "\n%s · %s\n  %s\n  %s · session %s · %s\n", r.Name, r.Bucket, r.Reason, r.Kind, r.Session, r.Cwd)
 		if r.Parent != "" {
 			fmt.Fprintf(&b, "  under %s\n", r.Parent)
+		}
+		if r.TodosOpen > 0 {
+			fmt.Fprintf(&b, "  todos: %d open\n", r.TodosOpen)
 		}
 		for _, p := range r.OpenPRs {
 			fmt.Fprintf(&b, "  PR %s: %s\n", github.PRName(p.PR), p.Status)

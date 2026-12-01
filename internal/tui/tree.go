@@ -274,38 +274,46 @@ func (m model) listView(rows []listRow, h int) (start int, pin *closedLine, body
 // and the key that changes that, so it can be found where the closed
 // sessions are.
 func (m model) closedLineText(l closedLine) string {
-	conn, text := "└", fmt.Sprintf("▸ %d closed · ^X C", l.n)
+	conn, label, hint := "└", fmt.Sprintf("▸ %d closed", l.n), "^X C"
 	switch {
 	case l.footer:
-		text = fmt.Sprintf("▴ hide %d closed · ^X C", l.n)
+		label = fmt.Sprintf("▴ hide %d closed", l.n)
 		if l.shown < l.n {
-			text += fmt.Sprintf(" · %d of %d listed, more as you scroll", l.shown, l.n)
+			hint += fmt.Sprintf(" · %d of %d listed, more as you scroll", l.shown, l.n)
 		}
 	case l.open:
-		conn, text = "├", fmt.Sprintf("▾ %d closed · ^X C", l.n)
+		conn, label = "├", fmt.Sprintf("▾ %d closed", l.n)
 	}
 	if l.top { // the list's own: no tree, so its ▸ sits where the rows' glyphs do
-		return m.foldLine(text)
+		return m.foldLine("", label, hint)
 	}
-	return m.foldLine(l.guides + conn + " " + text)
+	return m.foldLine(l.guides+conn+" ", label, hint)
 }
 
 // stickyText is an open fold's heading pinned at the top of the list while
 // its own line is scrolled off: at its level, saying how to hide it.
 func (m model) stickyText(l closedLine) string {
+	label := fmt.Sprintf("▾ %d closed", l.n)
 	if l.top {
-		return m.foldLine(fmt.Sprintf("▾ %d closed · ^X C hide", l.n))
+		return m.foldLine("", label, "^X C hide")
 	}
-	return m.foldLine(fmt.Sprintf("%s├ ▾ %d closed · ^X C hide", l.guides, l.n))
+	return m.foldLine(l.guides+"├ ", label, "^X C hide")
 }
 
-// foldLine indents a closed line's text to the rows' connectors and colours it.
-func (m model) foldLine(text string) string {
+// foldLine indents a closed line to the rows' connectors and draws it in
+// three parts: the tree's connectors in the grey every row's connectors
+// have, the label (▸ N closed) in foldColour, and " · " and the key hint
+// dim, as key hints are elsewhere.
+func (m model) foldLine(conn, label, hint string) string {
 	lead := " "
 	if m.grouped {
 		lead = "   "
 	}
-	return lead + strings.Repeat(" ", colMarks-2) + "\033[" + foldColour + "m" + text + "\033[0m"
+	out := lead + strings.Repeat(" ", colMarks-2)
+	if conn != "" {
+		out += "\033[90m" + conn + "\033[0m"
+	}
+	return out + "\033[" + foldColour + "m" + label + "\033[0m" + "\033[90m · " + hint + "\033[0m"
 }
 
 // inTree: the session is in the orchestrator section, drawn as a tree.

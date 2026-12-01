@@ -1323,6 +1323,7 @@ func (m model) previewHeader(conv transcript.Conversation, query string) []strin
 		rows = append(rows, artifactLines(conv, width)...)
 		rows = append(rows, m.taskLines(conv, width)...)
 		rows = append(rows, m.subagentLines(conv, width)...)
+		rows = append(rows, m.todoLines(conv, width)...)
 		rows = append(rows, m.prLines(conv, width, github.MaxPRLines, true)...) // last, so the PRs end the header
 	}
 	for _, r := range rows {
@@ -1385,6 +1386,9 @@ func (m model) headerSummary(conv transcript.Conversation, query, when string) s
 	}
 	if n := m.runningSubagents(conv); n > 0 {
 		parts = append(parts, fmt.Sprintf("\033[%sm◆%d\033[0m", transcript.SubagentColour, n))
+	}
+	if n := m.todoOpenCount(conv); n > 0 {
+		parts = append(parts, fmt.Sprintf("\033[%sm%s%d\033[0m", todoColour, todoGlyph, n))
 	}
 	parts = append(parts, fmt.Sprintf("%s · %d msgs", transcript.FormatBytes(conv.Size), len(conv.Messages)))
 	const sep = " \033[90m·\033[0m "

@@ -302,9 +302,14 @@ type model struct {
 	launchLoaded bool
 	launchRes    map[string]string
 	launchResN   int
-	foldedAway   []string
-	foldOf       map[string]string // each folded-away session's fold (its parent's id, or topFoldID), outermost first: selectSession opens it
-	topFoldEnd   *closedLine       // the list's own closed "N closed" line when no row follows it: drawn after the last row
+	// Lists (lists.go): lists.json as last read, and ^X T's popup.
+	lists       sessions.ListsFile
+	listsMod    time.Time
+	listsLoaded bool
+	listPop     *listPopup
+	foldedAway  []string
+	foldOf      map[string]string // each folded-away session's fold (its parent's id, or topFoldID), outermost first: selectSession opens it
+	topFoldEnd  *closedLine       // the list's own closed "N closed" line when no row follows it: drawn after the last row
 	// hideSidebar (^T L): the sidebar layout shows only the preview, full width (saved).
 	hideSidebar bool
 	// Each session's PRs (prs.go): what GitHub said, by address.
@@ -390,7 +395,7 @@ func (m model) paneWidth() int {
 // conversation preview scrolls, the list moves its selection. A click on a
 // list row selects it.
 func (m model) handleMouse(msg tea.MouseMsg) model {
-	if m.snoozeOpen || m.autoFocusOpen || m.rcOpen || len(m.reopen) > 0 || m.reorgPlan != nil || m.offerShown() {
+	if m.snoozeOpen || m.listPop != nil || m.autoFocusOpen || m.rcOpen || len(m.reopen) > 0 || m.reorgPlan != nil || m.offerShown() {
 		return m // keyboard only while it's open
 	}
 	if m.linksOpen {
@@ -1714,6 +1719,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.syncOrchestrator()
 		m.reloadParents() // a launch or adoption from any session
+		m.reloadLists()   // a list tool call from any session
 		// Keep sessions ccs just opened live until claude's own file shows up.
 		for id, t := range m.opened {
 			if msg.live[id] || time.Since(t) >= sessions.OpenedGrace {
@@ -2140,6 +2146,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.snoozeOpen { // owns the keyboard until closed
 			return m.snoozeKey(k)
 		}
+		if m.listPop != nil { // owns the keyboard until closed
+			return m.listKey(k, msg)
+		}
 		if m.autoFocusOpen { // owns the keyboard until closed
 			return m.focusPickKey(k)
 		}
@@ -2151,6 +2160,14 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.serveQROpen { // owns the keyboard until closed
 			return m.serveQRKey(k)
+		}
+		if k == "^x t" && len(m.filtered) > 0 && !m.prompting() && !m.acctOpen && !m.showUsage {
+			m.helpOpen = false
+			if m.refuseSubagent() {
+				return m, nil
+			}
+			m.openLists(m.filtered[m.cursor].conv)
+			return m, nil
 		}
 		if k == "^x z" && len(m.filtered) > 0 && m.marks != nil && !m.prompting() && !m.acctOpen && !m.showUsage {
 			m.helpOpen = false
@@ -3205,6 +3222,11 @@ func (m *model) keyboardBox() *textinput.Model {
 		return nil
 	case m.linksOpen:
 		return &m.linksInput
+	case m.listPop != nil:
+		if m.listPop.editing != 0 {
+			return &m.listPop.box
+		}
+		return nil
 	}
 	if h, _, ok := m.selectedHeld(); ok && m.heldKeysActive() {
 		if mn := m.menus[h.ID]; mn != nil && mn.editing != boxNone {
@@ -3229,6 +3251,7 @@ func (m model) overPopups() []popup {
 		{m.notesOpen, model.notesPopup},
 		{m.linksOpen, model.linksPopup},
 		{m.snoozeOpen, model.snoozePopup},
+		{m.listPop != nil, model.listPopupView},
 		{m.autoFocusOpen, model.focusPopup},
 		{m.rcOpen, model.rcPopup},
 		{m.serveQROpen, model.serveQRPopup},
@@ -3354,6 +3377,7 @@ func (m model) shortcuts() [][2]string {
 			add(true, "^X Z", "put it away: settle until its next message, or snooze it")
 		}
 	}
+	add(sel, "^X T", "its lists, todos first: add, tick, edit or drop items")
 	add(sel && !live, "^X E", "edit its name, as /rename does")
 	add(sel && m.headerCollapsed, "^X F", "show its details under the summary line (or click the line)")
 	add(sel && !m.headerCollapsed, "^X F", "hide its details, leaving the summary line (or click the line)")
@@ -3465,7 +3489,7 @@ func headerLine(width int, title, toggles string, pairs []string, keep int) stri
 // when no chord is pending). Every "^x <key>" and "^t <letter>" Update
 // handles is in its list, in order; TestEveryChordHasAHint checks it.
 var (
-	chordXPairs = []string{switchLetter, "another agent", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "stop", "N", "new", "P", "pin", "R", "restart", "S", "send now", "W", "hand over", "X", "prune", "Z", "snooze"}
+	chordXPairs = []string{switchLetter, "another agent", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "stop", "N", "new", "P", "pin", "R", "restart", "S", "send now", "T", "lists", "W", "hand over", "X", "prune", "Z", "snooze"}
 	chordTPairs = []string{"A", "auto-focus", "C", "copy reply", "G", "group", "H", "headless", "I", "auto-update", "J", "tab order", "L", "list", "M", "topics", "O", "orchestrator", "Q", "profile", "T", "table", "U", "account", "V", "remote, web", "Y", "usage"}
 )
 

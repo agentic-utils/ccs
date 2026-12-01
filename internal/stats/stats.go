@@ -167,6 +167,7 @@ var Registry = []Info{
 	{"cli.mcp_install", "ccs mcp install"},
 	{"cli.stats", "ccs stats"},
 	{"cli.profile", "ccs profile"},
+	{"cli.list_notices", "ccs list-notices, the helper a list change starts"},
 
 	// MCP tools.
 	{"mcp.search_sessions", "search_sessions"},
@@ -191,6 +192,7 @@ var Registry = []Info{
 	{"mcp.list_done", "list_done"},
 	{"mcp.list_edit", "list_edit"},
 	{"mcp.list_drop", "list_drop"},
+	{"mcp.list_notice", "a session told its list (or its item on another's) changed"},
 	{"mcp.todo_list", "todo_list (now list_items)"},
 	{"mcp.todo_add", "todo_add (now list_add)"},
 	{"mcp.todo_done", "todo_done (now list_done)"},

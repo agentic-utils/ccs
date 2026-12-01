@@ -1753,7 +1753,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		for id := range m.pending {
 			m.checkDelivered(id)
 		}
-		cmds := []tea.Cmd{m.autoFocusCmd(), m.heldCmd()}
+		cmds := []tea.Cmd{m.autoFocusCmd(), m.heldCmd(), listNoticeCmd}
 		if msg.tickGen == m.liveGen { // else a wake has started the chain afresh
 			cmds = append(cmds, m.nextLiveTick())
 		}

@@ -31,7 +31,15 @@ type Item struct {
 	Assignee string    `json:"assignee,omitempty"` // a child session's name
 	Created  time.Time `json:"created"`
 	Done     time.Time `json:"done,omitzero"` // zero while open
+	// DoneBy is who ticked it: a session's name, DoneByUser, or "" (open,
+	// or ticked before ccs kept it). Its assignee may reopen it only when
+	// someone else ticked it.
+	DoneBy string `json:"done_by,omitempty"`
 }
+
+// DoneByUser is DoneBy for the person at ccs's keyboard: never a session
+// name, which can't hold '@'.
+const DoneByUser = "@user"
 
 // Open: not ticked yet.
 func (t Item) Open() bool { return t.Done.IsZero() }
@@ -127,6 +135,8 @@ func (s *SessionLists) Names() []string {
 // session id, so they survive /clear, a restart and a resume.
 type ListsFile struct {
 	Sessions map[string]*SessionLists `json:"sessions"`
+
+	changes []ListChange // made under this lock, kept for the notices once saved
 }
 
 const (
@@ -237,17 +247,11 @@ func (f ListsFile) OpenFor(name, id, kind string) int {
 // lists and sessions with none are dropped on the way.
 func WithLists(f func(l *ListsFile) bool) error {
 	path := ListsPath()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	lock, err := os.OpenFile(path+".lock", os.O_RDWR|os.O_CREATE, 0o600)
+	unlock, err := lockLists()
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		return err
-	}
+	defer unlock()
 	lf := LoadLists()
 	if !f(&lf) {
 		return nil
@@ -264,7 +268,20 @@ func WithLists(f func(l *ListsFile) bool) error {
 			delete(lf.Sessions, k)
 		}
 	}
-	data, err := json.MarshalIndent(lf, "", " ")
+	if err := writeListsFile(path, lf); err != nil {
+		return err
+	}
+	if len(lf.changes) > 0 {
+		if err := appendListChanges(lf.changes); err != nil {
+			state.LogActivity("list changes: %d not kept for their notice: %v", len(lf.changes), err)
+		}
+	}
+	return nil
+}
+
+// writeListsFile writes v as JSON to path through a unique temp file.
+func writeListsFile(path string, v any) error {
+	data, err := json.MarshalIndent(v, "", " ")
 	if err != nil {
 		return err
 	}
@@ -283,6 +300,23 @@ func WithLists(f func(l *ListsFile) bool) error {
 		return err
 	}
 	return nil
+}
+
+// lockLists takes lists.json's flock, which list-changes.json shares.
+func lockLists() (func(), error) {
+	path := ListsPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	lock, err := os.OpenFile(path+".lock", os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		lock.Close()
+		return nil, err
+	}
+	return func() { lock.Close() }, nil
 }
 
 // ListActor is who changes a list: a session (Name and ID, from
@@ -397,11 +431,13 @@ func (c ItemChange) clean() (ItemChange, error) {
 }
 
 // changeList runs f on o's list under the lock, once a has been allowed to
-// (assigneeOK: an assignee of item id may do this one change too). Lists
-// found by the owner's id under an old name move to its name now, and the
-// owner's (or the TUI's) change records its id. create makes the list when
-// there is none.
-func changeList(a ListActor, o ListOwner, create bool, assigneeOK int, f func(l *List) error) error {
+// (rule: item id's assignee may make this one change when rule allows it,
+// and otherwise hears why not). Lists found by the owner's id under an old name move to its name
+// now, and the owner's (or the TUI's) change records its id. create makes
+// the list when there is none. f fills in the change it made (its Verb ""
+// when it changed nothing), which is kept for the notices (listnotices.go)
+// once the list is saved, and a helper is started to send them.
+func changeList(a ListActor, o ListOwner, create bool, id int, rule assigneeRule, f func(l *List, c *ListChange) error) error {
 	if !state.SessionName.MatchString(o.Name) {
 		return fmt.Errorf("%q isn't a session name: name the session first (/rename), or pass the session's name", transcript.CleanText(o.Name))
 	}
@@ -411,6 +447,7 @@ func changeList(a ListActor, o ListOwner, create bool, assigneeOK int, f func(l 
 	}
 	parents := LoadParents()
 	var ferr error
+	recorded := false
 	err := WithLists(func(lf *ListsFile) bool {
 		key, s := lf.Find(o.Name, o.ID)
 		l := s.List(kind)
@@ -419,14 +456,19 @@ func changeList(a ListActor, o ListOwner, create bool, assigneeOK int, f func(l 
 			return false
 		}
 		allowed := mayChange(a, o.Name, s, parents)
-		if !allowed && assigneeOK > 0 && l != nil && a.Name != "" {
-			if it := l.item(assigneeOK); it != nil && it.Assignee == a.Name {
+		if !allowed && rule != nil && l != nil && a.Name != "" {
+			if it := l.item(id); it != nil && it.Assignee == a.Name {
+				why := rule(a, it)
+				if why != "" {
+					ferr = errors.New(why)
+					return false
+				}
 				allowed = true
 			}
 		}
 		if !allowed {
 			who := cmp.Or(a.Name, "this session")
-			ferr = fmt.Errorf("%s may not change %s's lists: only %s and the sessions above it may (an item's assignee may tick that item done)", who, o.Name, o.Name)
+			ferr = fmt.Errorf("%s may not change %s's lists: only %s and the sessions above it may (an item's assignee may tick that item done, and reopen it when someone else ticked it)", who, o.Name, o.Name)
 			return false
 		}
 		if s == nil {
@@ -440,6 +482,7 @@ func changeList(a ListActor, o ListOwner, create bool, assigneeOK int, f func(l 
 			l = &List{Next: 1}
 			s.Lists[kind] = l
 		}
+		byOwner := !a.User && (a.Name != "" && a.Name == o.Name || a.ID != "" && a.ID == s.OwnerID)
 		if key != "" && key != o.Name {
 			delete(lf.Sessions, key) // a /rename since: keep them under the name it has now
 		}
@@ -447,12 +490,53 @@ func changeList(a ListActor, o ListOwner, create bool, assigneeOK int, f func(l 
 		if o.ID != "" && (a.User || a.Name == o.Name) {
 			s.OwnerID = o.ID // follows a /clear's new id
 		}
-		if ferr = f(l); ferr != nil {
+		c := ListChange{At: time.Now().UTC(), Owner: o.Name, OwnerID: s.OwnerID, List: kind, ByUser: a.User, By: a.Name, ByID: a.ID, ByOwner: byOwner}
+		if ferr = f(l, &c); ferr != nil {
 			return false
+		}
+		if c.Verb != "" {
+			lf.changes = append(lf.changes, c)
+			recorded = true
 		}
 		return true
 	})
+	if err == nil && ferr == nil && recorded {
+		NoteListChanged()
+	}
 	return cmp.Or(err, ferr)
+}
+
+// assigneeRule says why item it's assignee a, not otherwise allowed to
+// change the list, may not make this change: "" when it may.
+type assigneeRule func(a ListActor, it *Item) string
+
+// mayTick: an assignee may tick its item done.
+func mayTick(ListActor, *Item) string { return "" }
+
+// mayReopen: an assignee may reopen its item only when someone else ticked
+// it (the user, or another session); never one it ticked itself, nor one
+// whose ticker isn't known.
+func mayReopen(a ListActor, it *Item) string {
+	switch {
+	case it.Open():
+		return ""
+	case it.DoneBy == a.Name:
+		return fmt.Sprintf("you ticked #%d yourself, so only the list's session and those above it may reopen it", it.ID)
+	case it.DoneBy == "":
+		return fmt.Sprintf("#%d was ticked before ccs kept who ticked items, so only the list's session and those above it may reopen it", it.ID)
+	}
+	return ""
+}
+
+// doneBy is DoneBy for a: DoneByUser, its name, else its id.
+func doneBy(a ListActor) string {
+	switch {
+	case a.User:
+		return DoneByUser
+	case a.Name != "":
+		return a.Name
+	}
+	return a.ID
 }
 
 // AddItem puts an item on o's list, making the list if it has none.
@@ -462,7 +546,7 @@ func AddItem(a ListActor, o ListOwner, text, link, assignee string, now time.Tim
 		return Item{}, err
 	}
 	var added Item
-	err = changeList(a, o, true, 0, func(l *List) error {
+	err = changeList(a, o, true, 0, nil, func(l *List, ch *ListChange) error {
 		if len(l.Items) >= listItemsMax {
 			return fmt.Errorf("%s's %s list has %d items, the most it can: drop or tick some first", o.Name, o.kind(), len(l.Items))
 		}
@@ -470,28 +554,32 @@ func AddItem(a ListActor, o ListOwner, text, link, assignee string, now time.Tim
 		added = Item{ID: l.Next, Text: *c.Text, Link: *c.Link, Assignee: *c.Assignee, Created: now.UTC()}
 		l.Next++
 		l.Items = append(l.Items, added)
+		ch.note("added", added, added.Assignee)
 		return nil
 	})
 	return added, err
 }
 
-// TickItem marks item id done (reopen: open again). Its assignee may tick
-// it done, but not reopen it.
+// TickItem marks item id done (reopen: open it again). Its assignee may
+// tick it done, and reopen it when someone else ticked it.
 func TickItem(a ListActor, o ListOwner, id int, reopen bool, now time.Time) (Item, error) {
 	var got Item
-	assignee := id
+	rule := assigneeRule(mayTick)
 	if reopen {
-		assignee = 0
+		rule = mayReopen
 	}
-	err := changeList(a, o, false, assignee, func(l *List) error {
+	err := changeList(a, o, false, id, rule, func(l *List, ch *ListChange) error {
 		it := l.item(id)
 		if it == nil {
 			return fmt.Errorf("%s's %s list has no item %d", o.Name, o.kind(), id)
 		}
-		if reopen {
-			it.Done = time.Time{}
-		} else if it.Open() {
-			it.Done = now.UTC()
+		switch {
+		case reopen && !it.Open():
+			it.Done, it.DoneBy = time.Time{}, ""
+			ch.note("reopened", *it, it.Assignee)
+		case !reopen && it.Open():
+			it.Done, it.DoneBy = now.UTC(), doneBy(a)
+			ch.note("ticked", *it, it.Assignee)
 		}
 		got = *it
 		return nil
@@ -509,11 +597,12 @@ func EditItem(a ListActor, o ListOwner, id int, c ItemChange) (Item, error) {
 		return Item{}, errors.New("nothing to change: give text, link or assignee")
 	}
 	var got Item
-	err = changeList(a, o, false, 0, func(l *List) error {
+	err = changeList(a, o, false, 0, nil, func(l *List, ch *ListChange) error {
 		it := l.item(id)
 		if it == nil {
 			return fmt.Errorf("%s's %s list has no item %d", o.Name, o.kind(), id)
 		}
+		was := *it
 		if c.Text != nil {
 			it.Text = *c.Text
 		}
@@ -522,6 +611,10 @@ func EditItem(a ListActor, o ListOwner, id int, c ItemChange) (Item, error) {
 		}
 		if c.Assignee != nil {
 			it.Assignee = *c.Assignee
+		}
+		if d := editDetail(was, *it); d != "" {
+			ch.note("edited", *it, was.Assignee, it.Assignee)
+			ch.Detail = d
 		}
 		got = *it
 		return nil
@@ -532,13 +625,14 @@ func EditItem(a ListActor, o ListOwner, id int, c ItemChange) (Item, error) {
 // DropItem removes item id from o's list.
 func DropItem(a ListActor, o ListOwner, id int) (Item, error) {
 	var got Item
-	err := changeList(a, o, false, 0, func(l *List) error {
+	err := changeList(a, o, false, 0, nil, func(l *List, ch *ListChange) error {
 		i := slices.IndexFunc(l.Items, func(t Item) bool { return t.ID == id })
 		if i < 0 {
 			return fmt.Errorf("%s's %s list has no item %d", o.Name, o.kind(), id)
 		}
 		got = l.Items[i]
 		l.Items = slices.Delete(l.Items, i, i+1)
+		ch.note("dropped", got, got.Assignee)
 		return nil
 	})
 	return got, err

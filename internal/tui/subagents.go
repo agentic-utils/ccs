@@ -12,7 +12,7 @@ import (
 // alive (not finished, started by the session's current claude process:
 // transcript.SubagentAlive) and for closedCooldown after one finishes,
 // marked closed, then dropped: a busy session runs dozens a day, and its
-// ◆N count and Subagents lines still cover every one. Only a live session's
+// preview's ◆N count and Subagents lines still cover every one. Only a live session's
 // are looked at, so nothing is read for the thousands of finished ones.
 
 // subagentRowsKey holds sessions.LiveReads while a tick reads subagent rows,
@@ -38,7 +38,7 @@ func listedSubagent(s transcript.Subagent, since, now time.Time) bool {
 // each read through transcript.SubagentConv from prev, its last read, so an
 // unchanged transcript isn't read again and a growing one only from where
 // it was. transcript.SubagentsOf's cache (subagentsTTL) is shared with the
-// ◆ count, so the listing costs no extra globbing. Off the UI goroutine
+// preview's ◆ count, so the listing costs no extra globbing. Off the UI goroutine
 // (liveCmd). subs is each listed one's meta, by row id.
 func subagentRowsFor(parents []transcript.Conversation, starts map[string]time.Time, prev map[string]transcript.Conversation, now time.Time) (rows []transcript.Conversation, subs map[string]transcript.Subagent) {
 	subs = map[string]transcript.Subagent{}

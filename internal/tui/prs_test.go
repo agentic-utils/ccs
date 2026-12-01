@@ -296,7 +296,7 @@ func TestHelpLegendNamesEveryCountGlyph(t *testing.T) {
 	m.width, m.height = 120, 100 // tall enough that the popup doesn't scroll: the legend is its last part
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("?")})
 	v := strip2(m.View())
-	for _, want := range []string{"⧗ commands and monitors running", "◆ subagents running", "⌕ search hits",
+	for _, want := range []string{"⌕ search hits",
 		"✓ ready", "✗ needs you", "◷ waiting", "○ draft", "+ merged"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("legend missing %q:\n%s", want, v)

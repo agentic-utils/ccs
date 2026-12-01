@@ -110,8 +110,11 @@ func TestSubagentRowsNestUnderTheirSession(t *testing.T) {
 	if worker.cooling || !recent.cooling || !strings.Contains(strip2(m.sidebarRow(recent, false, 48)[1]), "closed") {
 		t.Errorf("only the finished one is marked closed: worker %v, recent %v", worker.cooling, recent.cooling)
 	}
-	if got := m.taskCell(m.filtered[0].conv, false); got != "◆1" {
-		t.Errorf("the session keeps its ◆ count of running subagents: %q", got)
+	if got := m.runningSubagents(m.filtered[0].conv); got != 1 {
+		t.Errorf("the session counts its running subagent for the preview: %d", got)
+	}
+	if row := m.sidebarRow(m.filtered[0], false, 48); strings.Contains(row[0]+row[1], "◆") {
+		t.Errorf("the session's own row shows no ◆ count, its subagent's row is enough: %q", strip2(row[0]+"\n"+row[1]))
 	}
 }
 

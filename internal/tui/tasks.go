@@ -22,24 +22,6 @@ func (m model) runningTasks(conv transcript.Conversation) []transcript.BgTask {
 	return transcript.RunningTasks(conv, m.procStart(conv), time.Now())
 }
 
-// taskCell is the list's counts of running background tasks (⧗) and
-// subagents (◆), "" when none.
-func (m model) taskCell(conv transcript.Conversation, coloured bool) string {
-	var cells []string
-	add := func(n int, glyph, colour string) {
-		switch {
-		case n == 0:
-		case coloured:
-			cells = append(cells, fmt.Sprintf("\033[%sm%s%d\033[0m", colour, glyph, n))
-		default:
-			cells = append(cells, fmt.Sprintf("%s%d", glyph, n))
-		}
-	}
-	add(len(m.runningTasks(conv)), "⧗", transcript.TaskColour)    // background commands and monitors
-	add(m.runningSubagents(conv), "◆", transcript.SubagentColour) // subagents
-	return strings.Join(cells, " ")
-}
-
 // taskLines is the preview header's tasks, width wide: one line per running
 // task (at most maxTaskLines), then one counting the ended ones.
 func (m model) taskLines(conv transcript.Conversation, width int) []string {

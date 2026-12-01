@@ -54,9 +54,6 @@ func TestBackgroundTasks(t *testing.T) {
 	if strings.Join(running, ",") != "bash:Review the diff" {
 		t.Errorf("running = %v", running)
 	}
-	if got := m.taskCell(conv, false); got != "⧗1" {
-		t.Errorf("list count = %q", got)
-	}
 	lines := strip2(strings.Join(m.taskLines(conv, 100), "\n"))
 	for _, want := range []string{"Tasks:", "⧗ Review the diff · bash · 5m", "1 completed", "1 ended with the session"} {
 		if !strings.Contains(lines, want) {
@@ -71,28 +68,28 @@ func TestBackgroundTasks(t *testing.T) {
 	}
 }
 
-func TestTaskCountOnTheTitleRow(t *testing.T) {
-	conv := transcript.Conversation{SessionID: "s", Title: "work", PRs: []string{"https://github.com/o/r/pull/1"},
-		Tasks: []transcript.BgTask{{ID: "b1", Kind: "bash", Desc: "watch", Started: time.Now().UTC().Format(time.RFC3339)}}}
-	m := initialModel(buildItems([]transcript.Conversation{conv}), "", nil)
-	m.live = map[string]bool{"s": true}
-	m.prs = map[string]github.PRInfo{"https://github.com/o/r/pull/1": {State: "OPEN", MergeState: "CLEAN"}}
-	row := m.sidebarRow(m.filtered[0], false, 40)
-	if !strings.Contains(row[0], "\033["+transcript.TaskColour+"m⧗1") {
-		t.Errorf("the task count goes on the title row, in its own colour: %q", row[0])
-	}
-	if strings.Contains(row[1], "⧗") || !strings.Contains(strip2(row[1]), "✓1") {
-		t.Errorf("the grey row keeps the PRs to itself: %q", strip2(row[1]))
-	}
-}
-
-func TestTasksBeforeHits(t *testing.T) {
+// A running task's ⧗ count is the preview's alone: neither layout's rows
+// show it, so the title keeps the width and the hits stay at the edge.
+func TestTaskCountOnlyInThePreview(t *testing.T) {
 	conv := transcript.Conversation{SessionID: "s", Title: "work", Messages: []transcript.Message{{Role: "user", Text: "needle"}},
+		PRs:   []string{"https://github.com/o/r/pull/1"},
 		Tasks: []transcript.BgTask{{ID: "b1", Kind: "bash", Desc: "watch", Started: time.Now().UTC().Format(time.RFC3339)}}}
 	m := initialModel(buildItems([]transcript.Conversation{conv}), "needle", nil)
 	m.live = map[string]bool{"s": true}
-	if row := strip2(m.sidebarRow(m.filtered[0], false, 40)[0]); !strings.HasSuffix(strings.TrimRight(row, " "), "⧗1 ⌕1") {
-		t.Errorf("tasks first, then the hits at the edge: %q", row)
+	m.prs = map[string]github.PRInfo{"https://github.com/o/r/pull/1": {State: "OPEN", MergeState: "CLEAN"}}
+	row := m.sidebarRow(m.filtered[0], false, 40)
+	if strings.Contains(row[0]+row[1], "⧗") {
+		t.Errorf("the sidebar row shows no task count: %q", strip2(row[0]+"\n"+row[1]))
+	}
+	if !strings.HasSuffix(strings.TrimRight(strip2(row[0]), " "), "⌕1") || !strings.Contains(strip2(row[1]), "✓1") {
+		t.Errorf("hits at the title row's edge, PRs on the grey row: %q", strip2(row[0]+"\n"+row[1]))
+	}
+	m.width = 160
+	if line := m.formatListItem(m.filtered[0], false); strings.Contains(line, "⧗") {
+		t.Errorf("the table row shows no task count: %q", strip2(line))
+	}
+	if s := strip2(m.headerSummary(conv, "", "")); !strings.Contains(s, "⧗1") {
+		t.Errorf("the preview's summary keeps it: %q", s)
 	}
 }
 
@@ -125,8 +122,8 @@ func TestSubagentsInThePreviewAndTheList(t *testing.T) {
 	m := initialModel(buildItems([]transcript.Conversation{conv}), "", nil)
 	m.live = map[string]bool{"s1": true}
 	m.lastScan = map[string]sessions.LiveSession{"s1": {Start: time.Now().Add(-time.Hour).UTC().Format(time.ANSIC)}}
-	if got := m.taskCell(conv, false); got != "⧗1 ◆3" {
-		t.Errorf("background tasks and subagents are counted apart: %q", got)
+	if tasks, subs := len(m.runningTasks(conv)), m.runningSubagents(conv); tasks != 1 || subs != 3 {
+		t.Errorf("background tasks and subagents are counted apart: %d tasks, %d subagents", tasks, subs)
 	}
 	lines := strip2(strings.Join(m.subagentLines(conv, 100), "\n"))
 	for _, want := range []string{"Subagents:", "◆ otel-bumps · 3m", "◆ filelock-floor · 3m", "◆ resumed · 3m", "1 idle · 1 finished · 1 ended with the session"} {

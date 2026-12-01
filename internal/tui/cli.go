@@ -322,6 +322,11 @@ func Main(v string) {
 	if len(args) > 0 && args[0] == "restart" {
 		os.Exit(sessions.RunRestart(args[1:], os.Stdout, os.Stderr))
 	}
+	if len(args) > 0 && args[0] == "list-notices" { // the helper a list change starts; not in --help
+		code := mcp.RunListNotices()
+		stats.Flush()
+		os.Exit(code)
+	}
 	if len(args) > 0 && args[0] == "switch" {
 		os.Exit(sessions.RunSwitch(args[1:], os.Stdout, os.Stderr))
 	}
@@ -729,7 +734,7 @@ var cliCommands = map[string]stats.Feature{
 	"close": "cli.close", "restart": "cli.restart", "switch": "cli.switch", "link": "cli.link", "watch": "cli.watch",
 	"claim": "cli.claim", "review": "cli.review", "prs": "cli.prs",
 	"orchestrator-report": "cli.orchestrator_report", "depends": "cli.depends", "profile": "cli.profile",
-	"sessions": "cli.sessions", "mcp": "cli.mcp", "stats": "cli.stats",
+	"sessions": "cli.sessions", "mcp": "cli.mcp", "stats": "cli.stats", "list-notices": "cli.list_notices",
 }
 
 // recordCLI counts the command (and, for the list, its flags, never their

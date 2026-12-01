@@ -272,3 +272,28 @@ func TestListGlyphsAreOneCell(t *testing.T) {
 		t.Errorf("todoGlyph %q", todoGlyph)
 	}
 }
+
+// A change made in ^X T outlives the popup: it waits in list-changes.json
+// for the notice to boss, made by the user.
+func TestListPopupChangesWaitForTheNotice(t *testing.T) {
+	m := listModel(t)
+	m, _ = chord(m, "t")
+	m = listType(m, "merge the auth PR @worker-a")
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	m = listType(m, " ")                        // ticks #1
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc}) // closes the popup
+	if m.listPop != nil {
+		t.Fatal("popup still open")
+	}
+	if n, _ := sessions.ListChangesWaiting(time.Second); n != 2 {
+		t.Fatalf("%d changes waiting, want the add and the tick", n)
+	}
+	cs, err := sessions.TakeQuietListChanges(0, time.Now().Add(time.Second))
+	if err != nil || len(cs) != 2 || cs[1].Verb != "ticked" || !cs[1].ByUser || cs[1].ByOwner || cs[1].Owner != "boss" || cs[1].Assignees[0] != "worker-a" {
+		t.Fatalf("waiting %+v %v", cs, err)
+	}
+	if it := savedList("todos").Items[0]; it.DoneBy != sessions.DoneByUser {
+		t.Errorf("ticked by %q", it.DoneBy)
+	}
+}

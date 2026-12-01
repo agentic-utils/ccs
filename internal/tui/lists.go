@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/agentic-utils/ccs/internal/mcp"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/stats"
@@ -245,6 +246,17 @@ func parseItemBox(s string) (text, link, assignee string) {
 		words = words[:len(words)-1]
 	}
 	return strings.Join(words, " "), link, assignee
+}
+
+// flushListNotices tells sessions of list changes gone quiet: the live
+// tick's backstop for the helper a change starts (sessions.NoteListChanged).
+// Stubbed in tests.
+var flushListNotices = func() { mcp.FlushListNotices(time.Now()) }
+
+// listNoticeCmd runs flushListNotices off the UI goroutine.
+func listNoticeCmd() tea.Msg {
+	flushListNotices()
+	return nil
 }
 
 // listKey handles a key while ^X T's popup is open.

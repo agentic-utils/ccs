@@ -48,6 +48,7 @@ func TestMain(m *testing.M) {
 	ITermCookie = func() (string, string, error) { return "", "", errors.New("tests ask no iTerm") }
 	ExecScript = func(string) error { return errors.New("tests exec nothing") }
 	SpawnRestartHelper = func(string, int, string, time.Duration) error { return errors.New("tests spawn no helper") }
+	SpawnListNotifier = func() error { return errors.New("tests spawn no helper") }
 	CodexQueue = func(string, string) error { return errors.New("tests queue nothing") }
 	transcript.AgyHome = func() string { return filepath.Join(dir, "agy") }
 	AgyDeliver = func(string, string) error { return errors.New("tests deliver nothing to agy") }

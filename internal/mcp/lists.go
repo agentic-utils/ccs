@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,7 +19,7 @@ import (
 var listTools = []map[string]any{
 	{
 		"name":        "list_items",
-		"description": "Read one of your lists (todos unless you name another, such as ideas): each item with its id, open items first, then a count of the done ones, and the names of your other lists. As an orchestrator, keep your plan and loose ends on your todos list, not in your head. Pass session to read another session's lists by name; anyone may read any list. Lists are kept by session name, so they survive /clear, a restart and a /rename.",
+		"description": "Read one of your lists (todos unless you name another, such as ideas): each item with its id, open items first, then a count of the done ones, and the names of your other lists. As an orchestrator, keep your plan and loose ends on your todos list, not in your head. Pass session to read another session's lists by name; anyone may read any list. As an orchestrator, pass tree to see your whole tree's work too: after your own list, the open items on that list of every session below you (your children, their children..., running or closed), grouped by session, each with its id, link and assignee; act on one with list_done or list_edit, passing its session. Lists are kept by session name, so they survive /clear, a restart and a /rename.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -25,6 +27,7 @@ var listTools = []map[string]any{
 				"all":          map[string]any{"type": "boolean", "description": "every list instead of one; default false"},
 				"session":      sessionProp,
 				"include_done": map[string]any{"type": "boolean", "description": "also the done items (kept 7 days after they're ticked); default false"},
+				"tree":         map[string]any{"type": "boolean", "description": "also the open items of every session below this one (launched or adopted, at any depth), grouped by session, saying which are running; default false"},
 			},
 		},
 	},
@@ -126,6 +129,7 @@ type listArgs struct {
 	List         string  `json:"list"`
 	All          bool    `json:"all"`
 	IncludeDone  bool    `json:"include_done"`
+	Tree         bool    `json:"tree"`
 	Text         *string `json:"text"`
 	Link         *string `json:"link"`
 	Assignee     *string `json:"assignee"`
@@ -163,7 +167,15 @@ func listCall(name string, raw json.RawMessage, now time.Time) (string, error) {
 	switch name {
 	case "list_items":
 		_, s := sessions.LoadLists().Find(owner.Name, owner.ID)
-		return listsText(owner.Name, s, kind, a.All, a.IncludeDone, now), nil
+		out := listsText(owner.Name, s, kind, a.All, a.IncludeDone, now)
+		if a.Tree {
+			treeKind := kind
+			if a.All {
+				treeKind = ""
+			}
+			out += "\n" + treeText(owner.Name, owner.ID, treeKind, now)
+		}
+		return out, nil
 	case "list_add":
 		if a.Text == nil {
 			return "", errors.New("text is required")
@@ -278,4 +290,92 @@ func listName(c transcript.Conversation) string {
 		return c.Title
 	}
 	return ""
+}
+
+// treeSessionsMax and treeItemsMax cap list_items' tree: the sessions and
+// the items it prints, so a large tree's answer stays readable; what's cut
+// is counted, and readable with session.
+const (
+	treeSessionsMax = 30
+	treeItemsMax    = 120
+)
+
+// runningNames is the names of the running Claude sessions, from their
+// session files alone (hookSessions). Stubbed in tests.
+var runningNames = func() map[string]bool {
+	out := map[string]bool{}
+	for _, s := range hookSessions() {
+		if s.Stat.Name != "" {
+			out[s.Stat.Name] = true
+		}
+	}
+	return out
+}
+
+// treeText is list_items' tree part: the open items on list kind ("" every
+// list) of each session below owner, grouped by session with whether it
+// runs and where it sits, capped, saying what was cut.
+func treeText(owner, ownerID, kind string, now time.Time) string {
+	parents := sessions.LoadParents()
+	below := parents.Descendants(owner, ownerID)
+	what := kind
+	if kind == "" {
+		what = "lists"
+	}
+	if len(below) == 0 {
+		return fmt.Sprintf("below %s: no sessions (none launched or adopted under it)\n", owner)
+	}
+	groups := sessions.LoadLists().TreeOpen(parents, owner, ownerID, kind)
+	running := runningNames()
+	live := 0
+	for _, d := range below {
+		if running[d.Name] {
+			live++
+		}
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "below %s: %s (%d running); open items on their %s:\n", owner, plural(len(below), "session"), live, what)
+	if len(groups) == 0 {
+		b.WriteString("  (nothing open)\n")
+		return b.String()
+	}
+	withItems := map[string]bool{}
+	shownSessions, shownItems, cutItems := map[string]bool{}, 0, 0
+	cutSessions := map[string]bool{}
+	for _, g := range groups {
+		withItems[g.Name] = true
+		if shownItems >= treeItemsMax || !shownSessions[g.Name] && len(shownSessions) >= treeSessionsMax {
+			cutItems += len(g.Items)
+			cutSessions[g.Name] = true
+			continue
+		}
+		shownSessions[g.Name] = true
+		state := "closed"
+		if running[g.Name] {
+			state = "running"
+		}
+		where := "child"
+		if g.Depth > 1 {
+			where = "under " + g.Parent
+		}
+		fmt.Fprintf(&b, "\n%s (%s, %s) · %s: %d open\n", g.Name, state, where, g.List, len(g.Items))
+		for _, t := range g.Items {
+			if shownItems >= treeItemsMax {
+				cutItems++
+				cutSessions[g.Name] = true
+				continue
+			}
+			shownItems++
+			fmt.Fprintf(&b, "  #%d %s\n", t.ID, itemLine(t, now))
+		}
+	}
+	if cutItems > 0 {
+		names := slices.Sorted(maps.Keys(cutSessions))
+		fmt.Fprintf(&b, "\ncut: %s on %s (at most %d items and %d sessions are shown); read them with list_items and session\n", plural(cutItems, "more open item"), strings.Join(names, ", "), treeItemsMax, treeSessionsMax)
+	}
+	if n := len(below) - len(withItems); n > 0 {
+		fmt.Fprintf(&b, "%s below with nothing open\n", plural(n, "more session"))
+	}
+	b.WriteString("act on an item with list_done or list_edit, passing its session and id\n")
+	return b.String()
 }

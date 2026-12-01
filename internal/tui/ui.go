@@ -307,6 +307,7 @@ type model struct {
 	listsMod    time.Time
 	listsLoaded bool
 	listPop     *listPopup
+	treeTodos   map[string]int // open todos below each session, by name (recountTree)
 	foldedAway  []string
 	foldOf      map[string]string // each folded-away session's fold (its parent's id, or topFoldID), outermost first: selectSession opens it
 	topFoldEnd  *closedLine       // the list's own closed "N closed" line when no row follows it: drawn after the last row

@@ -190,3 +190,48 @@ func TestParseItemBox(t *testing.T) {
 		}
 	}
 }
+
+func TestListsFromChildren(t *testing.T) {
+	m := listModel(t)
+	oldP := sessions.ParentsPath
+	dir := t.TempDir()
+	sessions.ParentsPath = func() string { return filepath.Join(dir, "launch-parents.json") }
+	t.Cleanup(func() { sessions.ParentsPath = oldP })
+	if err := sessions.SetParents([]sessions.ParentRec{
+		{Child: "kid-a", Parent: "boss", ParentID: "o"},
+		{Child: "kid-b", Parent: "boss"},
+		{Child: "grandkid", Parent: "kid-b"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	user := sessions.ListActor{User: true}
+	sessions.AddItem(user, sessions.ListOwner{Name: "boss"}, "own", "", "", time.Now())
+	sessions.AddItem(user, sessions.ListOwner{Name: "kid-a"}, "kid task", "https://github.com/o/r/pull/3", "", time.Now())
+	sessions.AddItem(user, sessions.ListOwner{Name: "grandkid"}, "deep task", "", "", time.Now())
+	sessions.AddItem(user, sessions.ListOwner{Name: "grandkid"}, "deep two", "", "", time.Now())
+	m.lastScan = map[string]sessions.LiveSession{"ka": {PID: 5, Stat: sessions.SessionStat{Name: "kid-a"}}}
+	m.launchLoaded = false
+	m.reloadParents()
+	m.reloadLists()
+	if v := strip2(m.View()); !strings.Contains(v, "▢1+3") {
+		t.Errorf("the row counts its own and those below:\n%s", v)
+	}
+	lines := strip2(strings.Join(m.todoLines(m.filtered[m.cursor].conv, 100), "\n"))
+	for _, want := range []string{"from children · 3 open on 2 sessions", "kid-a · running", "▢ #1 kid task", "grandkid · closed, under kid-b", "▢ #2 deep two"} {
+		if !strings.Contains(lines, want) {
+			t.Errorf("block lacks %q:\n%s", want, lines)
+		}
+	}
+	m, _ = chord(m, "t")
+	if v := strip2(m.listPopupView()); !strings.Contains(v, "from children · 3 open") || !strings.Contains(v, "deep task") {
+		t.Errorf("^X T shows the children's items:\n%s", v)
+	}
+
+	// Nothing of its own: the count is only what's below.
+	sessions.WithLists(func(l *sessions.ListsFile) bool { delete(l.Sessions, "boss"); return true })
+	m.listsLoaded = false
+	m.reloadLists()
+	if cell := m.todoCell(m.filtered[m.cursor].conv, false); cell != "▢+3" {
+		t.Errorf("cell %q", cell)
+	}
+}

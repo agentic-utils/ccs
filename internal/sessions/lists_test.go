@@ -263,3 +263,59 @@ func TestListConcurrentAddsGetDistinctIDs(t *testing.T) {
 		t.Fatalf("%d items, want 20", len(seen))
 	}
 }
+
+func TestDescendantsAndTreeOpen(t *testing.T) {
+	listFiles(t)
+	f := ParentsFile{Parents: map[string]ParentRec{
+		"sub-orch": {Child: "sub-orch", ChildID: "id-sub", Parent: "boss", ParentID: "id-boss"},
+		"worker-b": {Child: "worker-b", Parent: "boss", ParentID: "id-boss"},
+		"worker-c": {Child: "worker-c", Parent: "sub-orch", ParentID: "id-sub"},
+		"renamed":  {Child: "renamed", Parent: "old-boss-name", ParentID: "id-boss"}, // by id: boss renamed since
+		"stranger": {Child: "stranger", Parent: "elsewhere"},
+		"loop-a":   {Child: "loop-a", Parent: "worker-c"},
+		"boss":     {Child: "boss", Parent: "loop-a"}, // a loop back to the root ends
+	}}
+	var got []string
+	for _, d := range f.Descendants("boss", "id-boss") {
+		got = append(got, fmt.Sprintf("%s<%s@%d", d.Name, d.Parent, d.Depth))
+	}
+	want := "renamed<boss@1 sub-orch<boss@1 worker-b<boss@1 worker-c<sub-orch@2 loop-a<worker-c@3"
+	if strings.Join(got, " ") != want {
+		t.Errorf("descendants:\n got %v\nwant %v", strings.Join(got, " "), want)
+	}
+	if d := f.Descendants("nobody", ""); len(d) != 0 {
+		t.Errorf("a session with no children has none: %v", d)
+	}
+
+	user := ListActor{User: true}
+	for _, it := range []struct{ who, list, text string }{
+		{"boss", "", "own item"},
+		{"worker-c", "", "grandchild todo"},
+		{"worker-b", "", "child todo"},
+		{"worker-b", "ideas", "child idea"},
+		{"stranger", "", "not in the tree"},
+	} {
+		if _, err := AddItem(user, ListOwner{Name: it.who, List: it.list}, it.text, "", "", listNow); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done, _ := AddItem(user, ListOwner{Name: "worker-c"}, "finished", "", "", listNow)
+	TickItem(user, ListOwner{Name: "worker-c"}, done.ID, false, listNow)
+	lf := LoadLists()
+	got = nil
+	for _, g := range lf.TreeOpen(f, "boss", "id-boss", DefaultList) {
+		for _, it := range g.Items {
+			got = append(got, g.Name+":"+it.Text)
+		}
+	}
+	if want := "worker-b:child todo worker-c:grandchild todo"; strings.Join(got, " ") != want {
+		t.Errorf("todos in the tree: %v", got)
+	}
+	got = nil
+	for _, g := range lf.TreeOpen(f, "boss", "id-boss", "") {
+		got = append(got, g.Name+"/"+g.List)
+	}
+	if want := "worker-b/todos worker-b/ideas worker-c/todos"; strings.Join(got, " ") != want {
+		t.Errorf("every list in the tree: %v", got)
+	}
+}

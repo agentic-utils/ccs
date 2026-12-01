@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -164,5 +165,80 @@ func TestReportCountsOpenTodos(t *testing.T) {
 		if c.TodosOpen != 0 {
 			t.Errorf("%s: a past period counted todos", c.Orchestrator)
 		}
+	}
+}
+
+func TestListItemsTree(t *testing.T) {
+	listSetup(t, sessions.Caller{Name: "boss", ID: "id-boss"}, true)
+	old := runningNames
+	runningNames = func() map[string]bool { return map[string]bool{"worker-b": true} }
+	t.Cleanup(func() { runningNames = old })
+
+	out, err := listTool(t, "list_items", map[string]any{"tree": true})
+	if err != nil || !strings.Contains(out, "below boss: no sessions") {
+		t.Fatalf("no tree yet: %q %v", out, err)
+	}
+	if err := sessions.SetParents([]sessions.ParentRec{
+		{Child: "sub-orch", Parent: "boss", ParentID: "id-boss"},
+		{Child: "worker-b", Parent: "boss", ParentID: "id-boss"},
+		{Child: "worker-c", Parent: "sub-orch"},
+		{Child: "idle-kid", Parent: "boss"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	user := sessions.ListActor{User: true}
+	sessions.AddItem(user, sessions.ListOwner{Name: "boss"}, "own plan", "", "", time.Now())
+	sessions.AddItem(user, sessions.ListOwner{Name: "worker-b"}, "fix the flaky test", "https://github.com/o/r/pull/9", "worker-b", time.Now())
+	sessions.AddItem(user, sessions.ListOwner{Name: "worker-c"}, "write the migration", "", "", time.Now())
+	sessions.AddItem(user, sessions.ListOwner{Name: "worker-c", List: "ideas"}, "an idea", "", "", time.Now())
+
+	out, _ = listTool(t, "list_items", map[string]any{"tree": true})
+	for _, want := range []string{
+		"boss's todos: 1 open",
+		"below boss: 4 sessions (1 running); open items on their todos:",
+		"worker-b (running, child) · todos: 1 open\n  #1 [ ] fix the flaky test · → worker-b · https://github.com/o/r/pull/9",
+		"worker-c (closed, under sub-orch) · todos: 1 open\n  #1 [ ] write the migration",
+		"2 more sessions below with nothing open",
+		"passing its session and id",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("tree lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "an idea") {
+		t.Errorf("tree read another list:\n%s", out)
+	}
+	out, _ = listTool(t, "list_items", map[string]any{"tree": true, "all": true})
+	if !strings.Contains(out, "worker-c (closed, under sub-orch) · ideas: 1 open") {
+		t.Errorf("tree with all reads every list:\n%s", out)
+	}
+	out, _ = listTool(t, "list_items", map[string]any{"tree": true, "session": "sub-orch"})
+	if !strings.Contains(out, "below sub-orch: 1 session (0 running)") || strings.Contains(out, "worker-b") {
+		t.Errorf("another session's tree:\n%s", out)
+	}
+}
+
+func TestListItemsTreeIsCapped(t *testing.T) {
+	listSetup(t, sessions.Caller{Name: "boss", ID: "id-boss"}, true)
+	old := runningNames
+	runningNames = func() map[string]bool { return nil }
+	t.Cleanup(func() { runningNames = old })
+	var recs []sessions.ParentRec
+	user := sessions.ListActor{User: true}
+	for i := range treeSessionsMax + 5 {
+		name := fmt.Sprintf("w%03d", i)
+		recs = append(recs, sessions.ParentRec{Child: name, Parent: "boss"})
+		for j := range 5 {
+			sessions.AddItem(user, sessions.ListOwner{Name: name}, fmt.Sprintf("item %d", j), "", "", time.Now())
+		}
+	}
+	sessions.SetParents(recs)
+	out, _ := listTool(t, "list_items", map[string]any{"tree": true})
+	if n := strings.Count(out, "[ ] item"); n != treeItemsMax {
+		t.Errorf("shown %d items, want %d", n, treeItemsMax)
+	}
+	total := (treeSessionsMax + 5) * 5
+	if !strings.Contains(out, fmt.Sprintf("cut: %d more open items", total-treeItemsMax)) {
+		t.Errorf("cut not said:\n%s", out[strings.LastIndex(out, "\n\n"):])
 	}
 }

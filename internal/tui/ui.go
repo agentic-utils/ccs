@@ -252,7 +252,11 @@ type model struct {
 	sortMinute        int64        // the minute the list was last sorted in (Update)
 	hdrMinute         int64        // and the header's counts worked out in
 	hdr               headerCounts // the header's counts as of the last Update (noteHeader)
-	autoFailed        string       // the version an automatic install failed for: offered, not retried
+	autoFailTag       string       // the version an automatic install last failed for: the header says so, retried at autoRetryAt
+	autoFailErr       string       // and why
+	autoFails         int          // failures in a row for autoFailTag (autoRetryDelay)
+	autoRetryAt       time.Time    // when autoFailTag is tried again; a newer release goes at once
+	autoTickArmed     bool         // an autoUpdateTick is on its way (armAutoTick keeps it to one)
 	autoInstalling    bool         // this install started on its own: the new ccs says so
 	lastKeyAt         time.Time    // the last key press, for "away"
 	usedAt            time.Time    // the last key, mouse report or focus, and startup: idle (idle.go) counts from it
@@ -262,10 +266,12 @@ type model struct {
 	updateErr         string // last install failure, shown in the popup with a retry
 	updateCheckFailed bool
 	updateHeld        bool   // popup waited behind another prompt; restart its key grace when it shows
-	updateWaitLogged  bool   // "update waits: <why>" logged for this wait
-	restartReady      string // an installed update whose restart waits for held prompts to settle
+	updateWaitWhy     string // the waitReason last logged as "update waits: <why>"
+	restartReady      string // an installed ccs newer than this one, to restart into once you're away
+	readyTag          string // its version, "v0.25.0"
 	updating          bool
 	dismissed         string // tag the user said "later" to
+	offered           string // tag the offer popup last opened for, so a check opens it once
 	restart           string // after an upgrade: binary to exec once the TUI exits
 
 	// Usage screen (^T Y).
@@ -1319,7 +1325,7 @@ func (m model) Init() tea.Cmd {
 		}
 	}
 	if m.checkLatest != nil {
-		cmds = append(cmds, m.checkUpdateCmd())
+		cmds = append(cmds, m.checkUpdateCmd(checkChain))
 	}
 	if m.allowanceEnabled {
 		cmds = append(cmds, m.allowanceCmd())
@@ -1880,48 +1886,80 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case updateCheckTickMsg:
-		return m, m.checkUpdateCmd()
+		return m, m.checkUpdateCmd(checkChain)
 
 	case latestMsg:
 		m.updateCheckFailed = msg.err != nil
-		var fetch tea.Cmd
-		if selfupdate.NewerVersion(msg.tag, state.Version) && m.autoUpdate && m.upgrade != nil && msg.tag != m.autoFailed && !m.updating {
-			// No offer: prepared now, installed once you're away (autoUpdateTick).
-			first := msg.tag != m.updateTo
-			m.updateTo = msg.tag
-			m.upgrade.Prepare(msg.tag)
-			var away tea.Cmd
-			if first {
-				away = autoUpdateTick()
+		var next tea.Cmd // only the chain schedules the next check, so ^R and ^T N never start another
+		if msg.kind == checkChain {
+			wait := updateCheckInterval
+			if msg.err != nil {
+				wait = updateCheckBackoff
 			}
-			return m, tea.Batch(away, tea.Tick(updateCheckInterval, func(time.Time) tea.Msg { return updateCheckTickMsg{} }))
+			next = tea.Tick(wait, func(time.Time) tea.Msg { return updateCheckTickMsg{} })
 		}
-		if selfupdate.NewerVersion(msg.tag, state.Version) && msg.tag != m.dismissed && !m.updating {
-			if msg.tag != m.updateTo {
-				m.updateOpen = true
-				m.updateShownAt = time.Now()
-				m.changelog = nil
-				if f := m.fetchChangelog; f != nil {
-					tag := msg.tag
-					fetch = func() tea.Msg {
-						lines, err := f(tag)
-						if err != nil {
-							state.LogUpdate("changelog %s: %v", tag, err)
-						}
-						return changelogMsg{tag, lines}
+		if m.updating {
+			if msg.kind == checkNow {
+				m.note("ccs is updating already")
+			}
+			return m, next
+		}
+		m.noteInstalled(msg)
+		newer := msg.err == nil && selfupdate.NewerVersion(msg.tag, state.Version) && !selfupdate.NewerVersion(m.readyTag, msg.tag)
+		if msg.kind == checkNow { // ^T N: whatever is newest, now
+			switch {
+			case newer && m.upgrade != nil:
+				m.updateTo, m.autoInstalling, m.updateOpen = msg.tag, false, false
+				stats.Record("tui.update_install", stats.Key)
+				return m, tea.Batch(next, m.startInstall())
+			case m.readyNow():
+				m.updateOpen = false
+				return m.restartIntoReady()
+			case msg.err != nil:
+				m.errorMsg = "Couldn't check for a newer ccs: " + msg.err.Error()
+				return m, next
+			case !newer:
+				m.note(fmt.Sprintf("ccs v%s is the newest", state.Version))
+				return m, next
+			}
+			m.updateTo, m.updateOpen, m.updateShownAt = msg.tag, true, time.Now() // no upgrader: say how
+			return m, next
+		}
+		if newer && !selfupdate.NewerVersion(m.updateTo, msg.tag) {
+			m.updateTo = msg.tag
+		}
+		if m.autoUpdate && m.upgrade != nil {
+			// No offer: prepared now, installed (or restarted into) once you're away.
+			if newer {
+				m.upgrade.Prepare(msg.tag)
+			}
+			var tick tea.Cmd
+			if m.updateTo != "" {
+				tick = m.armAutoTick()
+			}
+			return m, tea.Batch(tick, next)
+		}
+		var fetch tea.Cmd
+		if m.updateTo != "" && m.updateTo != m.dismissed && !m.updateOpen && m.updateTo != m.offered {
+			m.offered = m.updateTo
+			m.updateOpen = true
+			m.updateShownAt = time.Now()
+			m.changelog = nil
+			if f := m.fetchChangelog; f != nil && newer {
+				tag := msg.tag
+				fetch = func() tea.Msg {
+					lines, err := f(tag)
+					if err != nil {
+						state.LogUpdate("changelog %s: %v", tag, err)
 					}
+					return changelogMsg{tag, lines}
 				}
 			}
-			m.updateTo = msg.tag
-			if m.upgrade != nil {
-				m.upgrade.Prepare(msg.tag) // download now so Enter only has to install
-			}
 		}
-		next := updateCheckInterval
-		if msg.err != nil {
-			next = updateCheckBackoff
+		if newer && m.upgrade != nil {
+			m.upgrade.Prepare(msg.tag) // download now so Enter only has to install
 		}
-		return m, tea.Batch(fetch, tea.Tick(next, func(time.Time) tea.Msg { return updateCheckTickMsg{} }))
+		return m, tea.Batch(fetch, next)
 
 	case notesMsg:
 		m.notesFetching = false
@@ -1940,27 +1978,27 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case autoUpdateTickMsg:
-		if m.restartReady != "" {
-			if m.updateBlocker() != "" {
-				return m, autoUpdateTick()
-			}
-			m.restart, m.quitting = m.restartReady, true
-			state.LogUpdate("restarting into %s now that nothing stops it", m.updateTo)
-			logHandBack()
-			return m, tea.Quit
+		m.autoTickArmed = false
+		if m.updating || !m.autoUpdate || m.upgrade == nil || (m.updateTo == "" && m.restartReady == "") {
+			return m, nil // nothing to install on its own now; armAutoTick starts it again
 		}
-		switch {
-		case m.updating || m.updateTo == "" || !m.autoUpdate || m.upgrade == nil || m.updateTo == m.autoFailed:
-			return m, nil // nothing to install on its own now
-		case m.updateBlocker() != "":
-			if !m.updateWaitLogged {
-				state.LogActivity("update waits: %s", m.updateBlocker())
-				m.updateWaitLogged = true
+		ready := m.readyNow()
+		if !ready && m.updateTo == m.autoFailTag && time.Now().Before(m.autoRetryAt) {
+			return m, m.armAutoTick() // failed: tried again at autoRetryAt
+		}
+		if why := m.waitReason(); why != "" {
+			if why != m.updateWaitWhy {
+				state.LogActivity("update waits: %s", why)
+				m.updateWaitWhy = why
 			}
-			return m, autoUpdateTick()
-		case !m.awayForUpdate():
-			m.updateWaitLogged = false
-			return m, autoUpdateTick()
+			return m, m.armAutoTick()
+		}
+		m.updateWaitWhy = ""
+		if ready {
+			state.LogUpdate("auto-update: restarting into %s while you're away", m.readyTag)
+			stats.Record("tui.update_auto", stats.Auto)
+			m.autoInstalling = true // the new ccs says it updated itself
+			return m.restartIntoReady()
 		}
 		state.LogUpdate("auto-update: installing %s while you're away", m.updateTo)
 		stats.Record("tui.update_auto", stats.Auto)
@@ -1982,13 +2020,24 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.progress != nil {
 			state.LogUpdate("install %s: %v in %s", m.updateTo, state.ErrOrOK(msg.err), time.Since(m.progress.started).Round(time.Millisecond))
 		}
+		if msg.err != nil && m.autoInstalling {
+			// No popup: the header says it failed and when it tries again,
+			// and a newer release goes at once.
+			m.autoInstalling = false
+			if m.autoFailTag != m.updateTo {
+				m.autoFails = 0
+			}
+			m.autoFails++
+			m.autoFailTag, m.autoFailErr = m.updateTo, msg.err.Error()
+			wait := autoRetryDelay(m.autoFails)
+			m.autoRetryAt = time.Now().Add(wait)
+			state.LogUpdate("auto-update: %s failed (%d in a row), trying again in %s: %v", m.updateTo, m.autoFails, wait, msg.err)
+			return m, m.armAutoTick()
+		}
 		if msg.err != nil {
 			// Keep the offer open with the reason, so the failure can't vanish
 			// on the next keypress and Enter retries.
 			m.updateErr = msg.err.Error()
-			if m.autoInstalling { // offered from now on, not tried again on its own
-				m.autoFailed, m.autoInstalling = m.updateTo, false
-			}
 			m.updateOpen = true
 			m.updateShownAt = time.Now()
 			return m, nil
@@ -1997,9 +2046,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// question (or ran a command) waits for that; held questions alone
 		// don't stop it, since the restart hands them back to their hooks.
 		if why := m.updateBlocker(); why != "" && m.autoInstalling {
-			m.restartReady = msg.path
+			m.restartReady, m.readyTag = msg.path, m.updateTo
 			state.LogActivity("update ready: waiting for %s", why)
-			return m, autoUpdateTick()
+			return m, m.armAutoTick()
 		}
 		m.restart = msg.path
 		m.quitting = true
@@ -2495,7 +2544,23 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.note("Automatic updates on: a new version installs once you're away")
 			if m.updateOpen && m.updateErr == "" { // the offer on screen becomes an automatic install
 				m.updateOpen = false
-				return m, autoUpdateTick()
+			}
+			if m.updateTo != "" || m.restartReady != "" {
+				return m, m.armAutoTick()
+			}
+			return m, nil
+		}
+		if k == "^t n" && !m.prompting() && !m.acctOpen {
+			stats.Record("tui.update_now", stats.Key)
+			m.helpOpen = false
+			switch {
+			case m.updating:
+				m.note("ccs is updating already")
+			case m.checkLatest == nil:
+				m.note("This ccs is a dev build: it doesn't update itself")
+			default:
+				m.note("Looking for a newer ccs…")
+				return m, m.checkUpdateCmd(checkNow)
 			}
 			return m, nil
 		}
@@ -2625,9 +2690,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					return m, nil
 				}
 				m.updateOpen = false
-				if m.restartReady != "" { // installed already: just restart into it
-					m.restart, m.quitting = m.restartReady, true
-					return m, tea.Quit
+				if m.readyNow() { // installed already: just restart into it
+					return m.restartIntoReady()
 				}
 				stats.Record("tui.update_install", stats.Key)
 				return m, m.startInstall()
@@ -3245,7 +3309,7 @@ func (m model) keyboardOwned() bool {
 
 func (m model) overPopups() []popup {
 	return []popup{
-		{m.updateOpen && !m.prompting(), model.updatePopup},
+		{m.updateOpen && !m.prompting(), model.updatePopup}, // first two: waitReason skips them
 		{m.updatedOpen, model.updatedPopup},
 		{m.acctOpen, model.acctPopup},
 		{m.helpOpen, model.helpPopup},
@@ -3418,6 +3482,7 @@ func (m model) shortcuts() [][2]string {
 	add(!m.serve.Installed, "^T V W", "set up ccs serve: try it on this Mac now, or set it up for your phone")
 	add(m.serve.Installed && !m.serve.Running, "^T V W", "start ccs serve, the sessions in a browser (its launchd agent)")
 	add(m.serve.Running, "^T V W", "ccs serve's address and QR code; s stops it (asks first), e edits its setup")
+	add(m.checkLatest != nil, "^T N", "the newest ccs now: look for a newer release and install it, or restart into one installed already")
 	add(!m.autoUpdate, "^T I", "install ccs updates on their own once you're away")
 	add(m.autoUpdate, "^T I", "stop installing ccs updates on their own")
 	add(true, "^T V", "Remote Control: on now in this or every running session, or at launch")
@@ -3491,7 +3556,7 @@ func headerLine(width int, title, toggles string, pairs []string, keep int) stri
 // handles is in its list, in order; TestEveryChordHasAHint checks it.
 var (
 	chordXPairs = []string{switchLetter, "another agent", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "stop", "N", "new", "P", "pin", "R", "restart", "S", "send now", "T", "lists", "W", "hand over", "X", "prune", "Z", "snooze"}
-	chordTPairs = []string{"A", "auto-focus", "C", "copy reply", "G", "group", "H", "headless", "I", "auto-update", "J", "tab order", "L", "list", "M", "topics", "O", "orchestrator", "Q", "profile", "T", "table", "U", "account", "V", "remote, web", "Y", "usage"}
+	chordTPairs = []string{"A", "auto-focus", "C", "copy reply", "G", "group", "H", "headless", "I", "auto-update", "J", "tab order", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "Q", "profile", "T", "table", "U", "account", "V", "remote, web", "Y", "usage"}
 )
 
 // chordHint is the hint for a pending chord: its prefix, then what each
@@ -3723,8 +3788,12 @@ func (m model) viewScreen() string {
 	}
 	if m.updating {
 		status = fmt.Sprintf(" · updating to %s: %s...", m.updateTo, m.progress)
-	} else if why := m.updateBlocker(); why != "" && m.updateTo != "" && (m.restartReady != "" || (m.autoUpdate && m.upgrade != nil && m.updateTo != m.autoFailed)) {
-		status = " · update waiting: " + why
+	} else if m.autoUpdate && m.autoFailTag != "" && m.autoFailTag == m.updateTo && m.upgrade != nil {
+		status = fmt.Sprintf(" · update to %s failed, trying again in %s (^T N now; %s)", m.autoFailTag, humanWait(time.Until(m.autoRetryAt)), filepath.Base(state.UpdateLogPath))
+	} else if m.autoUpdate && m.upgrade != nil && (m.updateTo != "" || m.restartReady != "") {
+		if why := m.waitReason(); why != "" && why != reasonActive {
+			status = " · update waiting: " + why
+		}
 	}
 	// Each state with its key in front, in bold, as the hints read.
 	key := func(k string) string { return "\033[1m" + k + "\033[22m " }
@@ -4654,7 +4723,7 @@ func (m *model) refreshNow() tea.Cmd {
 		cmds = append(cmds, m.allowanceCmd())
 	}
 	if m.checkLatest != nil {
-		cmds = append(cmds, m.checkUpdateCmd())
+		cmds = append(cmds, m.checkUpdateCmd(checkOnce))
 	}
 	return tea.Batch(cmds...)
 }

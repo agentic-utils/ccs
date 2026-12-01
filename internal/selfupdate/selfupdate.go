@@ -46,6 +46,10 @@ import (
 type Upgrader struct {
 	prepare     func(tag string) error
 	InstallFunc func(tag string, step func(string)) (string, error)
+	// InstalledFunc is the version installed for this ccs and the binary to
+	// restart into, "" when that can't be told: brew may have upgraded it
+	// already (by hand, or from another ccs) while this one runs on.
+	InstalledFunc func() (version, path string)
 
 	Mu      sync.Mutex
 	Pending map[string]chan struct{}
@@ -292,6 +296,14 @@ func ChooseUpgrader(exe string) *Upgrader {
 				}
 				return exec.LookPath("ccs")
 			},
+			InstalledFunc: func() (string, string) {
+				link := filepath.Join(filepath.Dir(brew), "ccs")
+				real, err := filepath.EvalSymlinks(link)
+				if err != nil {
+					return "", ""
+				}
+				return CellarVersion(real), link
+			},
 		}
 	case strings.HasPrefix(exe, "/nix/"):
 		return nil
@@ -318,6 +330,29 @@ func ChooseUpgrader(exe string) *Upgrader {
 			return exe, installBinary(exe, bin.([]byte))
 		},
 	}
+}
+
+// CellarVersion is the version in a Homebrew keg's path
+// (.../Cellar/ccs/0.215.0/bin/ccs), "" for any other path.
+func CellarVersion(path string) string {
+	_, rest, ok := strings.Cut(filepath.ToSlash(path), "/Cellar/ccs/")
+	if !ok {
+		return ""
+	}
+	v, _, _ := strings.Cut(rest, "/")
+	if !NewerVersion("v"+v, "0.0.0") {
+		return "" // not a release version
+	}
+	return v
+}
+
+// Installed is the version installed for this ccs and its binary, "" when
+// unknown (see InstalledFunc).
+func (u *Upgrader) Installed() (version, path string) {
+	if u == nil || u.InstalledFunc == nil {
+		return "", ""
+	}
+	return u.InstalledFunc()
 }
 
 // refreshTap pulls only ccs's tap: a full `brew update` fetches every tap and

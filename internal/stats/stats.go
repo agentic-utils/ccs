@@ -131,6 +131,7 @@ var Registry = []Info{
 	{"tui.remote_control_all", "^T V then a: turn Remote Control on in every running session that can take it"},
 	{"tui.update_install", "install an offered update"},
 	{"tui.update_auto", "an update installed itself while away"},
+	{"tui.update_now", "^T N look for the newest ccs and install it now"},
 	{"tui.reopen", "reopen sessions after a restart"},
 	{"tui.profile", "^T Q record a CPU profile"},
 	{"tui.serve", "^T V W start or stop ccs serve (its launchd agent)"},

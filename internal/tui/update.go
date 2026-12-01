@@ -58,7 +58,22 @@ func (p *updateProgress) String() string {
 type latestMsg struct {
 	tag string
 	err error
+	// installed is the version installed for this ccs (brew may have
+	// upgraded it already, by hand or from another ccs) and path its binary.
+	installed, path string
+	kind            checkKind
 }
+
+// checkKind says who asked for an update check: the one chain that runs
+// every updateCheckInterval (and alone schedules the next), ^R's extra look,
+// or ^T N, which installs what it finds at once.
+type checkKind int
+
+const (
+	checkChain checkKind = iota
+	checkOnce
+	checkNow
+)
 
 type notesMsg struct {
 	lines []string
@@ -75,12 +90,89 @@ type upgradeDoneMsg struct {
 	err  error
 }
 
-func (m model) checkUpdateCmd() tea.Cmd {
-	check := m.checkLatest
+func (m model) checkUpdateCmd(kind checkKind) tea.Cmd {
+	check, upgrade := m.checkLatest, m.upgrade
 	return func() tea.Msg {
 		tag, err := check()
-		return latestMsg{tag, err}
+		v, path := upgrade.Installed()
+		return latestMsg{tag: tag, err: err, installed: v, path: path, kind: kind}
 	}
+}
+
+// autoRetryDelay is how long ccs waits before trying a failed automatic
+// install of the same version again: 10m, 30m, then hourly. A newer release
+// is tried at once.
+func autoRetryDelay(fails int) time.Duration {
+	switch {
+	case fails <= 1:
+		return 10 * time.Minute
+	case fails == 2:
+		return 30 * time.Minute
+	}
+	return time.Hour
+}
+
+// readyNow: an installed ccs newer than this one is waiting for a restart,
+// and no newer release is known, so restarting into it is the update.
+func (m model) readyNow() bool {
+	return m.restartReady != "" && !selfupdate.NewerVersion(m.updateTo, m.readyTag)
+}
+
+// restartIntoReady quits so cli.go execs the installed ccs.
+func (m model) restartIntoReady() (model, tea.Cmd) {
+	m.restart, m.quitting = m.restartReady, true
+	logHandBack()
+	return m, tea.Quit
+}
+
+// armAutoTick starts autoUpdateTick unless one is already on its way, so
+// there's only ever one.
+func (m *model) armAutoTick() tea.Cmd {
+	if m.autoTickArmed {
+		return nil
+	}
+	m.autoTickArmed = true
+	return autoUpdateTick()
+}
+
+// noteInstalled takes in a ccs newer than this one that's installed
+// already: brew upgraded by hand, or by another ccs. Restarting into it is
+// all the update needs.
+func (m *model) noteInstalled(msg latestMsg) {
+	if msg.path == "" || !selfupdate.NewerVersion("v"+msg.installed, state.Version) {
+		return
+	}
+	tag := "v" + msg.installed
+	if m.restartReady != "" && !selfupdate.NewerVersion(tag, m.readyTag) {
+		return // known already
+	}
+	m.restartReady, m.readyTag = msg.path, tag
+	if !selfupdate.NewerVersion(m.updateTo, tag) {
+		m.updateTo = tag
+	}
+	state.LogUpdate("%s is installed already (this is v%s): restarting into it", tag, state.Version)
+}
+
+// reasonActive is waitReason's answer while you're using ccs: an update
+// waits for it without saying so in the header.
+const reasonActive = "you're using ccs"
+
+// draftCarryMax caps the unsent text a restart carries to the new ccs (in
+// an environment variable); more than that holds the update instead.
+const draftCarryMax = 32 << 10
+
+// draftsText is all unsent message-box text, the open box's included.
+func (m model) draftsText() map[string]string {
+	out := make(map[string]string, len(m.chatDrafts)+1)
+	for id, d := range m.chatDrafts {
+		if strings.TrimSpace(d) != "" {
+			out[id] = d
+		}
+	}
+	if v := m.chatInput.Value(); strings.TrimSpace(v) != "" && m.chatFor != "" {
+		out[m.chatFor] = joinDraft(out[m.chatFor], v)
+	}
+	return out
 }
 
 // restoreEnv carries uiState across the restart after a self-update.
@@ -99,6 +191,9 @@ type uiState struct {
 	Table         bool   `json:"table,omitempty"`    // ^T T: the full table, not the sidebar
 	Grouped       bool   `json:"grouped,omitempty"`  // ^T G: grouped by folder
 	Headless      *bool  `json:"headless,omitempty"` // ^T H: headless runs shown; nil (an older ccs) keeps --all's
+	// Drafts is unsent text in message boxes by session, so an update never
+	// waits on a forgotten draft (draftCarryMax caps it).
+	Drafts map[string]string `json:"drafts,omitempty"`
 }
 
 func (m model) screenName() string {
@@ -119,6 +214,9 @@ func (m model) uiState() uiState {
 		Headless:      new(bool),
 	}
 	*s.Headless = showHeadless
+	if d := m.draftsText(); len(d) > 0 {
+		s.Drafts = d
+	}
 	if len(m.filtered) > 0 {
 		s.Selected = m.filtered[m.cursor].conv.SessionID
 	}
@@ -153,6 +251,12 @@ func (m *model) restore(s uiState) {
 	m.previewScroll = max(0, s.PreviewScroll)
 	m.showUsage = s.Screen == "usage"
 	m.table = s.Table
+	for id, d := range s.Drafts { // the selected one's goes into the box at the next syncChatDraft
+		if m.chatDrafts == nil {
+			m.chatDrafts = make(map[string]string)
+		}
+		m.chatDrafts[id] = joinDraft(m.chatDrafts[id], d)
+	}
 }
 
 // notesCmd fetches the changelog off the UI goroutine.
@@ -215,6 +319,11 @@ func (m model) notesPopup() string {
 // updatePopup renders the update offer; View overlays it on any screen.
 func (m model) updatePopup() string {
 	body := fmt.Sprintf("ccs %s is available (you have v%s).\n\n", m.updateTo, state.Version)
+	if m.readyNow() && m.updateErr == "" {
+		body = fmt.Sprintf("ccs %s is installed (this one is v%s).\n\n", m.readyTag, state.Version) +
+			m.heldUpdateNote() + hints(keyEnter, "restart into it", keyEsc, "later")
+		return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("214")).Padding(1, 3).Render(body)
+	}
 	if len(m.changelog) > 0 {
 		body += m.changelogBlock() + "\n\n"
 	}
@@ -338,35 +447,44 @@ const autoUpdateIdle = 3 * time.Minute
 // it updated from, so it can say so.
 const updatedEnv = "CCS_UPDATED_FROM"
 
-// awayForUpdate: an automatic update may restart ccs now. You're away (ccs
-// isn't focused, or no key for autoUpdateIdle) and nothing would be lost or
-// cut short: no prompt or popup open, no unsent text in any message box, no
-// session or orchestrator opening, and nothing updateBlocker names. Held
-// questions don't stop it: the restart hands each back to its hook
-// (releaseHold, Handoff with retry), which dials the new ccs and is held
-// again, bound to the same wait. Waiting for none to be held starved
-// updates for hours with many sessions. The restart keeps the screen,
-// search and selection.
-func (m model) awayForUpdate() bool {
-	if m.updateBlocker() != "" {
-		return false
+// awayForUpdate: an automatic update may restart ccs now (waitReason is "").
+func (m model) awayForUpdate() bool { return m.waitReason() == "" }
+
+// waitReason is why an automatic update can't restart ccs now, "" when it
+// can: you're away (ccs isn't focused, or no key for autoUpdateIdle) and
+// nothing would be lost or cut short: no prompt or popup open, no session or
+// orchestrator opening, and nothing updateBlocker names. The update offer
+// and the "ccs updated itself" note don't count: neither loses anything,
+// and the second waited for a key after every update, so the next release
+// never installed while you were away. Unsent text in message boxes goes
+// across the restart (uiState.Drafts) up to draftCarryMax. Held questions
+// don't stop it: the restart hands each back to its hook (releaseHold,
+// Handoff with retry), which dials the new ccs and is held again, bound to
+// the same wait. The restart keeps the screen, search and selection.
+func (m model) waitReason() string {
+	if why := m.updateBlocker(); why != "" {
+		return why
+	}
+	switch {
+	case m.prompting():
+		return "a prompt open"
+	case m.resuming || m.orchBusy || len(m.reopen) > 0:
+		return "a session opening"
+	case m.linksOpen || m.snoozeOpen || m.autoFocusOpen ||
+		slices.ContainsFunc(m.overPopups()[2:], func(p popup) bool { return p.open }): // [0] the offer, [1] the updated note
+		return "a popup open"
+	}
+	n := 0
+	for _, d := range m.draftsText() {
+		n += len(d)
+	}
+	if n > draftCarryMax {
+		return "unsent text in a message box"
 	}
 	if !m.blurred && time.Since(m.lastKeyAt) < autoUpdateIdle {
-		return false
+		return reasonActive
 	}
-	if m.prompting() || m.resuming || m.orchBusy || m.linksOpen || m.snoozeOpen || m.autoFocusOpen || len(m.reopen) > 0 ||
-		slices.ContainsFunc(m.overPopups(), func(p popup) bool { return p.open }) {
-		return false
-	}
-	if strings.TrimSpace(m.chatInput.Value()) != "" {
-		return false
-	}
-	for _, d := range m.chatDrafts {
-		if strings.TrimSpace(d) != "" {
-			return false
-		}
-	}
-	return true
+	return ""
 }
 
 // startInstall installs m.updateTo (Enter on the offer, or automatically),
@@ -394,4 +512,12 @@ func (m model) updatedPopup() string {
 		BorderForeground(lipgloss.Color("39")).
 		Padding(1, 3).
 		Render(body)
+}
+
+// humanWait says how long until a retry, in whole minutes ("1m" at least).
+func humanWait(d time.Duration) string {
+	if d >= time.Hour {
+		return fmt.Sprintf("%dh%02dm", int(d.Hours()), int(d.Minutes())%60)
+	}
+	return fmt.Sprintf("%dm", max(1, int((d+time.Minute-1)/time.Minute)))
 }

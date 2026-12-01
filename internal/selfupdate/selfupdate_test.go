@@ -500,3 +500,21 @@ func TestSeedFile(t *testing.T) {
 		t.Error("a mismatched download must not be written to the cache")
 	}
 }
+
+func TestCellarVersion(t *testing.T) {
+	for path, want := range map[string]string{
+		"/opt/homebrew/Cellar/ccs/0.215.0/bin/ccs":     "0.215.0",
+		"/usr/local/Cellar/ccs/1.2.3/bin/ccs":          "1.2.3",
+		"/opt/homebrew/Cellar/ccs/HEAD-abc123/bin/ccs": "",
+		"/opt/homebrew/Cellar/other/0.1.0/bin/ccs":     "",
+		"/Users/x/go/bin/ccs":                          "",
+	} {
+		if got := CellarVersion(path); got != want {
+			t.Errorf("CellarVersion(%q) = %q, want %q", path, got, want)
+		}
+	}
+	var u *Upgrader
+	if v, p := u.Installed(); v != "" || p != "" {
+		t.Error("no upgrader: nothing known")
+	}
+}

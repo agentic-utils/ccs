@@ -239,6 +239,8 @@ Key bindings:
                   nothing selects or switches to a session for you
   Ctrl+T I        Install ccs updates on their own once you're away (off by
                   default)
+  Ctrl+T N        The newest ccs now: look for a newer release and install
+                  it, or restart into one installed already
   Ctrl+T V        Remote Control: t turns it on now in the selected session,
                   a in every running one that can take it (idle Claude Code
                   sessions in a terminal, with it off: ccs types
@@ -624,7 +626,11 @@ func Main(v string) {
 			env = append(env, restoreEnv+"="+string(state))
 		}
 		if final.autoInstalling { // the new ccs says it updated itself
-			env = append(env, updatedEnv+"="+state.Version)
+			from := state.Version
+			if final.updatedOpen && final.updatedFrom != "" { // its note unread: say it from where that started
+				from = final.updatedFrom
+			}
+			env = append(env, updatedEnv+"="+from)
 		}
 		err := syscall.Exec(final.restart, append([]string{"ccs"}, os.Args[1:]...), env)
 		fmt.Fprintf(os.Stderr, "Updated; run ccs again (%v)\n", err)

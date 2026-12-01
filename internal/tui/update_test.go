@@ -416,12 +416,12 @@ func TestAutoUpdateInstallsWhileAway(t *testing.T) {
 	}
 
 	m.blurred = true
-	m.chatDrafts = map[string]string{"s": "half a thought"}
+	m.chatDrafts = map[string]string{"s": strings.Repeat("x", draftCarryMax+1)}
 	res, _ = m.Update(autoUpdateTickMsg{})
 	if m = res.(model); m.updating {
-		t.Fatal("never while a message box holds unsent text")
+		t.Fatal("never while a message box holds more unsent text than the restart carries")
 	}
-	m.chatDrafts = nil
+	m.chatDrafts = map[string]string{"s": "half a thought"} // carried across, so it waits for nothing
 
 	res, cmd = m.Update(autoUpdateTickMsg{})
 	if m = res.(model); !m.updating || !m.autoInstalling {
@@ -433,23 +433,240 @@ func TestAutoUpdateInstallsWhileAway(t *testing.T) {
 	}
 }
 
-func TestAutoUpdateFailureIsOffered(t *testing.T) {
+// A failed automatic install opens no popup (which would stop every later
+// update while you're away): the header says so and when it tries again,
+// it retries after autoRetryDelay, and a newer release goes at once.
+func TestAutoUpdateFailureRetries(t *testing.T) {
+	defer func(v string) { state.Version = v }(state.Version)
+	state.Version = "0.24.1"
+	fail := true
+	tried := []string{}
+	m := initialModel([]listItem{{conv: transcript.Conversation{SessionID: "s"}}}, "", nil)
+	m.width, m.height = 160, 30
+	m.autoUpdate, m.blurred = true, true
+	m.upgrade = &selfupdate.Upgrader{InstallFunc: func(tag string, _ func(string)) (string, error) {
+		tried = append(tried, tag)
+		if fail {
+			return "", fmt.Errorf("network down")
+		}
+		return "/bin/ccs", nil
+	}}
+	install := func() {
+		t.Helper()
+		res, cmd := m.Update(autoUpdateTickMsg{})
+		if m = res.(model); !m.updating {
+			t.Fatal("away: installing")
+		}
+		res, _ = m.Update(firstOfBatch(cmd))
+		m = res.(model)
+	}
+	res, _ := m.Update(latestMsg{tag: "v0.25.0"})
+	m = res.(model)
+	install()
+	if m.updateOpen || m.autoFailTag != "v0.25.0" || m.autoFails != 1 {
+		t.Fatalf("no popup, the failure noted (open %v, tag %q, fails %d)", m.updateOpen, m.autoFailTag, m.autoFails)
+	}
+	if h := strip2(m.View()); !strings.Contains(h, "update to v0.25.0 failed, trying again in 10m") {
+		t.Errorf("the header says it failed and when it tries again:\n%s", h)
+	}
+	if !m.autoTickArmed {
+		t.Error("the retry keeps its tick going")
+	}
+	m.autoTickArmed = false
+	res, _ = m.Update(autoUpdateTickMsg{})
+	if m = res.(model); m.updating {
+		t.Fatal("not again before its retry time")
+	}
+
+	m.autoRetryAt = time.Now().Add(-time.Second) // its time comes: tried again, failing again
+	install()
+	if m.autoFails != 2 || time.Until(m.autoRetryAt) < 29*time.Minute {
+		t.Errorf("second failure waits 30m, got fails %d, retry in %s", m.autoFails, time.Until(m.autoRetryAt))
+	}
+
+	res, _ = m.Update(latestMsg{tag: "v0.26.0"}) // a newer release goes at once
+	m = res.(model)
+	fail = false
+	install()
+	if !m.quitting || m.restart != "/bin/ccs" || tried[len(tried)-1] != "v0.26.0" {
+		t.Errorf("the newer release installed and restarts (tried %v)", tried)
+	}
+}
+
+// Neither the offer nor "ccs updated itself" stops the next automatic
+// update: the note waited for a key after every update, so a release that
+// came out while you were away never installed.
+func TestUpdatedNoteDoesntHoldTheNextUpdate(t *testing.T) {
+	defer func(v string) { state.Version = v }(state.Version)
+	state.Version = "0.25.0"
+	installs := 0
+	m := autoModel(t, &installs)
+	m.updatedFrom, m.updatedOpen = "0.24.1", true
+	res, _ := m.Update(latestMsg{tag: "v0.26.0"})
+	m = res.(model)
+	if why := m.waitReason(); why != "" {
+		t.Fatalf("the updated note holds nothing, got %q", why)
+	}
+	m.helpOpen = true
+	if why := m.waitReason(); why != "a popup open" {
+		t.Errorf("another popup still does, got %q", why)
+	}
+}
+
+// Every reason an update waits goes to the activity log once, when it
+// changes, so a lag can be explained afterwards.
+func TestUpdateWaitReasonsLogged(t *testing.T) {
+	defer func(v string) { state.Version = v }(state.Version)
+	state.Version = "0.24.1"
+	os.Remove(state.ActivityLogPath)
+	installs := 0
+	m := autoModel(t, &installs)
+	m.helpOpen = true
+	for range 3 {
+		res, _ := m.Update(autoUpdateTickMsg{})
+		m = res.(model)
+	}
+	m.helpOpen, m.blurred, m.lastKeyAt = false, false, time.Now()
+	res, _ := m.Update(autoUpdateTickMsg{})
+	m = res.(model)
+	log, _ := os.ReadFile(state.ActivityLogPath)
+	if strings.Count(string(log), "update waits: a popup open") != 1 || strings.Count(string(log), "update waits: "+reasonActive) != 1 {
+		t.Errorf("each reason once:\n%s", log)
+	}
+	if h := strip2(m.View()); strings.Contains(h, "update waiting") {
+		t.Errorf("using ccs isn't worth a header note:\n%s", h)
+	}
+	if installs != 0 {
+		t.Error("nothing installed")
+	}
+}
+
+// Brew upgraded ccs already (by hand, or from another ccs) while this one
+// runs on: it restarts into that once you're away, installing nothing.
+func TestRestartsIntoInstalledVersion(t *testing.T) {
+	defer func(v string) { state.Version = v }(state.Version)
+	state.Version = "0.24.1"
+	installs := 0
+	m := autoModel(t, &installs)
+	res, _ := m.Update(latestMsg{tag: "v0.25.0", installed: "0.25.0", path: "/brew/bin/ccs"})
+	m = res.(model)
+	if m.restartReady != "/brew/bin/ccs" || m.readyTag != "v0.25.0" {
+		t.Fatalf("noticed it: ready %q %q", m.restartReady, m.readyTag)
+	}
+	m.lastKeyAt, m.blurred = time.Now(), false
+	res, _ = m.Update(autoUpdateTickMsg{})
+	if m = res.(model); m.quitting {
+		t.Fatal("not while you're using ccs")
+	}
+	m.blurred = true
+	res, _ = m.Update(autoUpdateTickMsg{})
+	if m = res.(model); !m.quitting || m.restart != "/brew/bin/ccs" || installs != 0 || !m.autoInstalling {
+		t.Errorf("restarts into it, saying it updated (quitting %v, restart %q, installs %d)", m.quitting, m.restart, installs)
+	}
+}
+
+// Even when the release check fails (offline, rate limited), an installed
+// newer ccs is noticed; and a release newer than it is installed instead.
+func TestInstalledVersionOfflineAndNewerRelease(t *testing.T) {
+	defer func(v string) { state.Version = v }(state.Version)
+	state.Version = "0.24.1"
+	installs := 0
+	m := autoModel(t, &installs)
+	res, _ := m.Update(latestMsg{err: fmt.Errorf("offline"), installed: "0.25.0", path: "/brew/bin/ccs"})
+	if m = res.(model); !m.readyNow() {
+		t.Fatal("offline: still restarts into what's installed")
+	}
+	res, _ = m.Update(latestMsg{tag: "v0.26.0", installed: "0.25.0", path: "/brew/bin/ccs"})
+	m = res.(model)
+	if m.readyNow() || m.updateTo != "v0.26.0" {
+		t.Fatalf("a newer release replaces it: updateTo %q", m.updateTo)
+	}
+	res, _ = m.Update(autoUpdateTickMsg{})
+	if m = res.(model); !m.updating {
+		t.Error("installs v0.26.0 rather than restarting into v0.25.0")
+	}
+}
+
+// With automatic updates off, an installed newer ccs is offered: Enter
+// restarts into it.
+func TestInstalledVersionOffered(t *testing.T) {
+	defer func(v string) { state.Version = v }(state.Version)
+	state.Version = "0.24.1"
+	m := initialModel([]listItem{{conv: transcript.Conversation{SessionID: "s"}}}, "", nil)
+	m.width, m.height = 120, 30
+	installs := 0
+	m.upgrade = &selfupdate.Upgrader{InstallFunc: func(string, func(string)) (string, error) { installs++; return "/bin/ccs", nil }}
+	res, _ := m.Update(latestMsg{tag: "v0.25.0", installed: "0.25.0", path: "/brew/bin/ccs"})
+	m = res.(model)
+	if v := strip2(m.View()); !m.updateOpen || !strings.Contains(v, "ccs v0.25.0 is installed (this one is v0.24.1)") {
+		t.Fatalf("offered:\n%s", v)
+	}
+	m.updateShownAt = time.Now().Add(-2 * updateKeyGrace)
+	res, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m = res.(model); !m.quitting || m.restart != "/brew/bin/ccs" || installs != 0 {
+		t.Errorf("Enter restarts into it without installing (restart %q, installs %d)", m.restart, installs)
+	}
+}
+
+// ^T N looks now and installs at once, away or not, with auto-update off.
+func TestUpdateNowKey(t *testing.T) {
+	defer func(v string) { state.Version = v }(state.Version)
+	state.Version = "0.24.1"
+	m := initialModel([]listItem{{conv: transcript.Conversation{SessionID: "s"}}}, "", nil)
+	m.width, m.height = 120, 30
+	m.lastKeyAt = time.Now()
+	installs := 0
+	m.upgrade = &selfupdate.Upgrader{InstallFunc: func(string, func(string)) (string, error) { installs++; return "/bin/ccs", nil }}
+	m.checkLatest = func() (string, error) { return "v0.24.1", nil }
+	m, cmd := chordT(m, "n")
+	if cmd == nil {
+		t.Fatal("^T N looks for a release")
+	}
+	msg := cmd().(latestMsg)
+	if msg.kind != checkNow {
+		t.Fatalf("a look of its own, got %v", msg.kind)
+	}
+	res, next := m.Update(msg)
+	if m = res.(model); m.updating || !strings.Contains(m.errorMsg, "ccs v0.24.1 is the newest") || next != nil {
+		t.Fatalf("nothing newer: says so, and starts no second check chain (%q)", m.errorMsg)
+	}
+	res, cmd = m.Update(latestMsg{tag: "v0.25.0", kind: checkNow})
+	if m = res.(model); !m.updating || m.autoInstalling {
+		t.Fatal("newer: installs now")
+	}
+	res, _ = m.Update(firstOfBatch(cmd))
+	if m = res.(model); !m.quitting || installs != 1 {
+		t.Error("and restarts")
+	}
+}
+
+// Only the chained check schedules the next one: ^R's look adds no chain.
+func TestRefreshCheckStartsNoChain(t *testing.T) {
 	defer func(v string) { state.Version = v }(state.Version)
 	state.Version = "0.24.1"
 	m := initialModel(nil, "", nil)
-	m.autoUpdate, m.blurred = true, true
-	m.upgrade = &selfupdate.Upgrader{InstallFunc: func(string, func(string)) (string, error) { return "", fmt.Errorf("network down") }}
-	res, _ := m.Update(latestMsg{tag: "v0.25.0"})
-	m = res.(model)
-	res, cmd := m.Update(autoUpdateTickMsg{})
-	m = res.(model)
-	res, _ = m.Update(firstOfBatch(cmd))
-	if m = res.(model); !m.updateOpen || m.autoFailed != "v0.25.0" {
-		t.Fatal("a failed automatic install shows the offer with the error")
+	if _, cmd := m.Update(latestMsg{tag: "v0.24.1", kind: checkOnce}); cmd != nil {
+		t.Error("^R's check schedules nothing")
 	}
-	res, _ = m.Update(latestMsg{tag: "v0.25.0"})
-	if m = res.(model); m.updating {
-		t.Error("and isn't retried on its own")
+	if _, cmd := m.Update(latestMsg{tag: "v0.24.1"}); cmd == nil {
+		t.Error("the chain schedules its next check")
+	}
+}
+
+// Unsent drafts, the open box's too, go across the restart.
+func TestDraftsCarriedAcrossRestart(t *testing.T) {
+	m := initialModel([]listItem{{conv: transcript.Conversation{SessionID: "s"}}, {conv: transcript.Conversation{SessionID: "t"}}}, "", nil)
+	m.chatDrafts = map[string]string{"t": "for t", "u": "  "}
+	m.chatFor = "s"
+	m.chatInput.SetValue("for s")
+	saved := m.uiState()
+	if len(saved.Drafts) != 2 || saved.Drafts["s"] != "for s" || saved.Drafts["t"] != "for t" {
+		t.Fatalf("drafts saved: %v", saved.Drafts)
+	}
+	n := initialModel([]listItem{{conv: transcript.Conversation{SessionID: "s"}}, {conv: transcript.Conversation{SessionID: "t"}}}, "", nil)
+	n.restore(saved)
+	if n.chatDrafts["s"] != "for s" || n.chatDrafts["t"] != "for t" {
+		t.Errorf("drafts restored: %v", n.chatDrafts)
 	}
 }
 

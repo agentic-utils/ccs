@@ -223,13 +223,16 @@ func TestListsFromChildren(t *testing.T) {
 		t.Errorf("the summary counts its own and those below: %q", cell)
 	}
 	lines := strip2(strings.Join(m.todoLines(m.filtered[m.cursor].conv, 100), "\n"))
-	for _, want := range []string{"from children · 3 open on 2 sessions", "kid-a · running", "⎕ #1 kid task", "grandkid · closed, under kid-b", "⎕ #2 deep two"} {
-		if !strings.Contains(lines, want) {
-			t.Errorf("block lacks %q:\n%s", want, lines)
+	if !strings.Contains(lines, "Todos:   ⎕ own") || !strings.Contains(lines, "3 open on children · ^X T all") {
+		t.Errorf("the block counts the children's todos on its last line:\n%s", lines)
+	}
+	for _, gone := range []string{"from children", "kid-a", "kid task", "grandkid"} {
+		if strings.Contains(lines, gone) {
+			t.Errorf("the block lists %q, which only ^X T shows:\n%s", gone, lines)
 		}
 	}
 	m, _ = chord(m, "t")
-	if v := strip2(m.listPopupView()); !strings.Contains(v, "from children · 3 open") || !strings.Contains(v, "deep task") {
+	if v := strip2(m.listPopupView()); !strings.Contains(v, "from children · 3 open") || !strings.Contains(v, "kid-a · running") || !strings.Contains(v, "grandkid · closed, under kid-b") || !strings.Contains(v, "deep task") {
 		t.Errorf("^X T shows the children's items:\n%s", v)
 	}
 
@@ -239,6 +242,9 @@ func TestListsFromChildren(t *testing.T) {
 	m.reloadLists()
 	if cell := m.todoCell(m.filtered[m.cursor].conv, false); cell != "⎕+3" {
 		t.Errorf("cell %q", cell)
+	}
+	if lines := strip2(strings.Join(m.todoLines(m.filtered[m.cursor].conv, 100), "\n")); !strings.Contains(lines, "Todos:   3 open on children · ^X T all") {
+		t.Errorf("with none of its own, the block is the count:\n%s", lines)
 	}
 }
 

@@ -22,8 +22,8 @@ func (m model) runningTasks(conv transcript.Conversation) []transcript.BgTask {
 	return transcript.RunningTasks(conv, m.procStart(conv), time.Now())
 }
 
-// taskCell is the list's counts of running background tasks (⧗),
-// subagents (◆) and open todos (⎕), "" when none.
+// taskCell is the list's counts of running background tasks (⧗) and
+// subagents (◆), "" when none.
 func (m model) taskCell(conv transcript.Conversation, coloured bool) string {
 	var cells []string
 	add := func(n int, glyph, colour string) {
@@ -37,9 +37,6 @@ func (m model) taskCell(conv transcript.Conversation, coloured bool) string {
 	}
 	add(len(m.runningTasks(conv)), "⧗", transcript.TaskColour)    // background commands and monitors
 	add(m.runningSubagents(conv), "◆", transcript.SubagentColour) // subagents
-	if cell := m.todoCell(conv, coloured); cell != "" {
-		cells = append(cells, cell) // open todos, its own and below it (lists.go)
-	}
 	return strings.Join(cells, " ")
 }
 

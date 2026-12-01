@@ -157,8 +157,12 @@ func TestTodoCountAndBlock(t *testing.T) {
 	}
 	sessions.AddItem(sessions.ListActor{User: true}, sessions.ListOwner{Name: "boss", List: "ideas"}, "idea", "", "", time.Now())
 	m.reloadLists()
-	if v := strip2(m.View()); !strings.Contains(v, "⎕2") || strings.Contains(v, "⎕3") {
-		t.Errorf("the row counts open todos only:\n%s", v)
+	conv := m.filtered[m.cursor].conv
+	if cell := m.todoCell(conv, false); cell != "⎕2" {
+		t.Errorf("the summary counts open todos only: %q", cell)
+	}
+	if cell := m.taskCell(conv, false); cell != "" {
+		t.Errorf("the row shows no todo count: %q", cell)
 	}
 	lines := strip2(strings.Join(m.todoLines(m.filtered[m.cursor].conv, 100), "\n"))
 	if !strings.Contains(lines, "Todos:   ⎕ one") || !strings.Contains(lines, "ideas 1 · ^X T all") {
@@ -215,8 +219,8 @@ func TestListsFromChildren(t *testing.T) {
 	m.launchLoaded = false
 	m.reloadParents()
 	m.reloadLists()
-	if v := strip2(m.View()); !strings.Contains(v, "⎕1+3") {
-		t.Errorf("the row counts its own and those below:\n%s", v)
+	if cell := m.todoCell(m.filtered[m.cursor].conv, false); cell != "⎕1+3" {
+		t.Errorf("the summary counts its own and those below: %q", cell)
 	}
 	lines := strip2(strings.Join(m.todoLines(m.filtered[m.cursor].conv, 100), "\n"))
 	for _, want := range []string{"from children · 3 open on 2 sessions", "kid-a · running", "⎕ #1 kid task", "grandkid · closed, under kid-b", "⎕ #2 deep two"} {

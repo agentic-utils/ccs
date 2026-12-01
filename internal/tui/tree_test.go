@@ -971,3 +971,44 @@ func TestTopFoldPagesAndOpensForASelection(t *testing.T) {
 		t.Errorf("selecting a parent's closed session opens the parent's fold")
 	}
 }
+
+// A closed line colours only its label (▸ N closed and the like) in
+// foldColour: the tree's connectors are the grey every row's connectors are,
+// and " · ^X C" is dim, as key hints are. Every kind of closed line, in both
+// layouts.
+func TestClosedLineColoursOnlyItsLabel(t *testing.T) {
+	const grey, accent = "\033[90m", "\033[" + foldColour + "m"
+	cases := []struct {
+		name        string
+		line        closedLine
+		sticky      bool
+		conn, label string
+		hint        string
+	}{
+		{"closed", closedLine{n: 148, guides: "│ "}, false, "│ └ ", "▸ 148 closed", " · ^X C"},
+		{"open", closedLine{n: 3, open: true, guides: "│ "}, false, "│ ├ ", "▾ 3 closed", " · ^X C"},
+		{"footer", closedLine{n: 50, open: true, footer: true, shown: 20, guides: "│ "}, false, "│ └ ", "▴ hide 50 closed", " · ^X C · 20 of 50 listed, more as you scroll"},
+		{"sticky", closedLine{n: 50, open: true, guides: "│ "}, true, "│ ├ ", "▾ 50 closed", " · ^X C hide"},
+		{"top", closedLine{n: 5, top: true}, false, "", "▸ 5 closed", " · ^X C"},
+		{"top sticky", closedLine{n: 5, open: true, top: true}, true, "", "▾ 5 closed", " · ^X C hide"},
+	}
+	for _, table := range []bool{false, true} {
+		for _, c := range cases {
+			m := model{table: table}
+			got := m.closedLineText(c.line)
+			if c.sticky {
+				got = m.stickyText(c.line)
+			}
+			want := accent + c.label + "\033[0m" + grey + c.hint + "\033[0m"
+			if c.conn != "" {
+				want = grey + c.conn + "\033[0m" + want
+			}
+			if !strings.HasSuffix(got, want) {
+				t.Errorf("table=%v %s: got %q, want it to end %q", table, c.name, got, want)
+			}
+			if strings.Count(got, accent) != 1 {
+				t.Errorf("table=%v %s: the accent should colour the label alone: %q", table, c.name, got)
+			}
+		}
+	}
+}

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/mattn/go-runewidth"
 
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/transcript"
@@ -64,7 +66,7 @@ func TestListPopupAddTickEditDrop(t *testing.T) {
 	if id := sessions.LoadLists().Sessions["boss"].OwnerID; id != "o" {
 		t.Errorf("the lists record the session's id, so a rename is followed: %q", id)
 	}
-	if v := strip2(m.View()); !strings.Contains(v, "boss's lists") || !strings.Contains(v, "todos 2") || !strings.Contains(v, "[ ] #1 merge the auth PR · → worker-a") {
+	if v := strip2(m.View()); !strings.Contains(v, "boss's lists") || !strings.Contains(v, "todos 2") || !strings.Contains(v, "[ ] #1 merge the auth PR · @worker-a") {
 		t.Errorf("popup:\n%s", v)
 	}
 	m = listType(m, " ") // ticks #1
@@ -155,11 +157,11 @@ func TestTodoCountAndBlock(t *testing.T) {
 	}
 	sessions.AddItem(sessions.ListActor{User: true}, sessions.ListOwner{Name: "boss", List: "ideas"}, "idea", "", "", time.Now())
 	m.reloadLists()
-	if v := strip2(m.View()); !strings.Contains(v, "▢2") || strings.Contains(v, "▢3") {
+	if v := strip2(m.View()); !strings.Contains(v, "⎕2") || strings.Contains(v, "⎕3") {
 		t.Errorf("the row counts open todos only:\n%s", v)
 	}
 	lines := strip2(strings.Join(m.todoLines(m.filtered[m.cursor].conv, 100), "\n"))
-	if !strings.Contains(lines, "Todos:   ▢ one") || !strings.Contains(lines, "ideas 1 · ^X T all") {
+	if !strings.Contains(lines, "Todos:   ⎕ one") || !strings.Contains(lines, "ideas 1 · ^X T all") {
 		t.Errorf("block:\n%s", lines)
 	}
 }
@@ -213,11 +215,11 @@ func TestListsFromChildren(t *testing.T) {
 	m.launchLoaded = false
 	m.reloadParents()
 	m.reloadLists()
-	if v := strip2(m.View()); !strings.Contains(v, "▢1+3") {
+	if v := strip2(m.View()); !strings.Contains(v, "⎕1+3") {
 		t.Errorf("the row counts its own and those below:\n%s", v)
 	}
 	lines := strip2(strings.Join(m.todoLines(m.filtered[m.cursor].conv, 100), "\n"))
-	for _, want := range []string{"from children · 3 open on 2 sessions", "kid-a · running", "▢ #1 kid task", "grandkid · closed, under kid-b", "▢ #2 deep two"} {
+	for _, want := range []string{"from children · 3 open on 2 sessions", "kid-a · running", "⎕ #1 kid task", "grandkid · closed, under kid-b", "⎕ #2 deep two"} {
 		if !strings.Contains(lines, want) {
 			t.Errorf("block lacks %q:\n%s", want, lines)
 		}
@@ -231,7 +233,38 @@ func TestListsFromChildren(t *testing.T) {
 	sessions.WithLists(func(l *sessions.ListsFile) bool { delete(l.Sessions, "boss"); return true })
 	m.listsLoaded = false
 	m.reloadLists()
-	if cell := m.todoCell(m.filtered[m.cursor].conv, false); cell != "▢+3" {
+	if cell := m.todoCell(m.filtered[m.cursor].conv, false); cell != "⎕+3" {
 		t.Errorf("cell %q", cell)
+	}
+}
+
+// TestListGlyphsAreOneCell pins the marks the lists draw beside text to one
+// cell that no terminal setting or fallback font widens: runewidth 1, not
+// East Asian ambiguous (iTerm's "ambiguous characters are double width"
+// doubles those) and not one of the emoji-prone symbols narrowSymbols
+// screens. ▢ broke this in iTerm through a 1.6-cell fallback glyph.
+func TestListGlyphsAreOneCell(t *testing.T) {
+	extras := ansi.Strip(itemExtras(sessions.Item{Assignee: "worker-a"}))
+	if !strings.Contains(extras, "@worker-a") {
+		t.Errorf("assignee drawn as %q", extras)
+	}
+	// · is ccs's separator on every row, ambiguous but in the coding fonts
+	// themselves (0xProto, Menlo, Monaco), so never a fallback glyph
+	for _, r := range todoGlyph + strings.ReplaceAll(extras, "·", "") {
+		if r < 0x80 {
+			continue
+		}
+		if w := runewidth.RuneWidth(r); w != 1 {
+			t.Errorf("%q (U+%04X) is %d cells", r, r, w)
+		}
+		if runewidth.IsAmbiguousWidth(r) {
+			t.Errorf("%q (U+%04X) is East Asian ambiguous", r, r)
+		}
+		if (r >= 0x2600 && r <= 0x27BF || r >= 0x2B00 && r <= 0x2BFF) && !narrowSymbols[r] {
+			t.Errorf("%q (U+%04X) may draw as an emoji", r, r)
+		}
+	}
+	if r := []rune(todoGlyph); len(r) != 1 || r[0] == '▢' {
+		t.Errorf("todoGlyph %q", todoGlyph)
 	}
 }

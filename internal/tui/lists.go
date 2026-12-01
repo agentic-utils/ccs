@@ -19,7 +19,7 @@ import (
 )
 
 // Lists (sessions/lists.go): each session's named lists, todos first, kept
-// by ccs in lists.json. A row shows its open todos (▢N, after ⧗ and ◆), the
+// by ccs in lists.json. A row shows its open todos (⎕N, after ⧗ and ◆), the
 // preview's details a Todos block (the open todos, then the other lists'
 // counts), and ^X T a popup to add, tick, edit and drop items on any of
 // them. The person at the keyboard may change any session's lists;
@@ -29,8 +29,12 @@ import (
 // tasks' blue and the subagents' pink.
 const todoColour = "38;5;180"
 
-// todoGlyph marks open todos: a narrow box, one cell in every terminal.
-const todoGlyph = "▢"
+// todoGlyph marks open todos: APL's quad, a box that is one cell and not
+// East Asian ambiguous. Most coding fonts lack the box shapes, so macOS
+// draws them from a fallback font: ▢ (U+25A2) came from Hiragino Sans, 1.6
+// cells wide, and overlapped its count in iTerm. ⎕ falls back to Menlo at
+// exactly one cell.
+const todoGlyph = "⎕"
 
 // reloadLists rereads lists.json when it changed, from each live tick, so a
 // list tool call from any session shows up.
@@ -125,7 +129,7 @@ func (m model) todoLines(conv transcript.Conversation, width int) []string {
 func itemExtras(t sessions.Item) string {
 	var parts []string
 	if t.Assignee != "" {
-		parts = append(parts, "→ "+t.Assignee)
+		parts = append(parts, "@"+t.Assignee)
 	}
 	if t.Link != "" {
 		parts = append(parts, hyperlink(t.Link, shortLink(t.Link)))
@@ -440,7 +444,7 @@ func (m model) listPopupView() string {
 	} else {
 		pairs := []string{"↑↓", "move"}
 		if len(m.listNames()) > 1 {
-			pairs = append(pairs, "←→", "list")
+			pairs = append(pairs, "←/→", "list")
 		}
 		if len(items) > 0 {
 			pairs = append(pairs, "space", "tick", "e", "edit", "d", "drop")
@@ -491,7 +495,7 @@ func (m model) treeTodoCount(conv transcript.Conversation) int {
 	return 0
 }
 
-// todoCell is the row's and summary's todo count: ▢N its own open todos,
+// todoCell is the row's and summary's todo count: ⎕N its own open todos,
 // then +M those open below it, "" when neither has any.
 func (m model) todoCell(conv transcript.Conversation, coloured bool) string {
 	own, below := m.todoOpenCount(conv), m.treeTodoCount(conv)

@@ -23,7 +23,7 @@ func (m model) runningTasks(conv transcript.Conversation) []transcript.BgTask {
 }
 
 // taskCell is the list's counts of running background tasks (⧗),
-// subagents (◆) and open todos (▢), "" when none.
+// subagents (◆) and open todos (⎕), "" when none.
 func (m model) taskCell(conv transcript.Conversation, coloured bool) string {
 	var cells []string
 	add := func(n int, glyph, colour string) {

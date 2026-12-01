@@ -179,6 +179,11 @@ var Registry = []Info{
 	{"mcp.profile_ccs", "profile_ccs"},
 	{"mcp.send_message", "send_message"},
 	{"mcp.read_messages", "read_messages"},
+	{"mcp.todo_list", "todo_list"},
+	{"mcp.todo_add", "todo_add"},
+	{"mcp.todo_done", "todo_done"},
+	{"mcp.todo_edit", "todo_edit"},
+	{"mcp.todo_drop", "todo_drop"},
 
 	// ccs watch events and nudges.
 	{"watch.watch_started", "watch started"},

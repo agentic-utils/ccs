@@ -90,7 +90,7 @@ def fixtures(home):
         with open(p, "w") as f:
             json.dump({"oauthAccount": {"emailAddress": "you@example.com", "organizationName": "Example Org"}}, f)
     with open(os.path.join(cfg, "settings.json"), "w") as f:
-        json.dump({"auto_update": False}, f)
+        json.dump({"auto_update": False, "key_layout": 2}, f)  # the current keys: no "Keys moved" note
     gh = "https://github.com/example/"
     live = {}
     orch_dir, web_orch_dir = os.path.join(cfg, "orchestrator"), os.path.join(cfg, "web-orchestrator")
@@ -162,6 +162,17 @@ def fixtures(home):
     with open(os.path.join(cfg, "launch-parents.json"), "w") as f:  # who launched whom, as ccs launch records it
         json.dump({"parents": {child: {"child": child, "child_id": live[child][0], "parent": parent, "parent_id": live[parent][0],
                                        "at": iso(NOW - timedelta(hours=1))} for child, parent in tree.items()}}, f)
+    with open(os.path.join(cfg, "lists.json"), "w") as f:  # the orchestrator's lists, as list_add keeps them
+        made = iso(NOW - timedelta(hours=2))
+        json.dump({"sessions": {"orchestrator": {"owner_id": live["orchestrator"][0], "lists": {
+            "todos": {"next": 5, "items": [
+                {"id": 1, "text": "ship the settings page on mobile", "assignee": "web-orchestrator", "created": made},
+                {"id": 2, "text": "fix the flaky checkout test", "link": gh + "web/pull/38", "assignee": "fix-flaky-checkout", "created": made},
+                {"id": 3, "text": "find why last night's staging deploy timed out", "assignee": "staging-deploy-timeout", "created": made},
+                {"id": 4, "text": "tell the team the webhook retries are live", "created": made, "done": iso(NOW - timedelta(minutes=40))}]},
+            "ideas": {"next": 3, "items": [
+                {"id": 1, "text": "run the checkout tests twice in CI before calling them flaky", "created": made},
+                {"id": 2, "text": "alert on staging deploys slower than 10 minutes", "created": made}]}}}}}, f)
     write_conv(home, pay, [
         ("user", "add retries to the webhook sender"),
         ("assistant", "Webhooks now retry 5 times with exponential backoff (1s to 16s), and give up with an alert after that."),
@@ -247,6 +258,9 @@ def main():
 
     KEYS = [  # (delay before, keys or a step to run)
         (3.0, ""),             # the orchestrator: its tree, a sub-orchestrator with its own workers
+        (0.4, "\x18t"),       # ^X T: the orchestrator's lists, todos first
+        (2.4, "\x1b[C"),      # → its ideas
+        (1.8, ESC),            # close
         (0.1, DOWN),           # the sub-orchestrator, with a worker's HANDOVER
         (2.8, ask),            # a question arrives through the hook
         (1.2, "\t"),           # Tab: the session that needs you, its menu in the box

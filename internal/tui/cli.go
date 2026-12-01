@@ -196,6 +196,10 @@ Key bindings:
   Alt+Up/Down     Move it among the pinned sessions
   Ctrl+X Z        Put it away: settle until its next message, or snooze it
                   (again to bring it back)
+  Ctrl+X T        Its lists, in a popup, todos first: left/right switch list,
+                  n starts a new list, a adds (a trailing link or @session
+                  becomes the item's link or assignee), space ticks, e edits,
+                  d drops (asks first)
   Ctrl+X E        Edit its name, as /rename does (not while it's open in claude)
   Ctrl+X F        Show or hide its details under the summary line (clicking the line does too)
   Ctrl+X X        Shrink its file, keeping the dialogue; asks first, loses

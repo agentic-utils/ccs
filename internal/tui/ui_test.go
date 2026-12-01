@@ -1736,6 +1736,7 @@ func TestEveryChordHasAHint(t *testing.T) {
 		func(m *model) { m.notesOpen = true },
 		func(m *model) { m.linksOpen = true },
 		func(m *model) { m.snoozeOpen = true },
+		func(m *model) { m.listPop = &listPopup{owner: sessions.ListOwner{Name: "boss"}} },
 		func(m *model) { m.autoFocusOpen = true },
 		func(m *model) { m.rcOpen = true },
 		func(m *model) { m.serveQROpen = true },

@@ -1,0 +1,545 @@
+package sessions
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+	"unicode/utf8"
+
+	"github.com/agentic-utils/ccs/internal/state"
+	"github.com/agentic-utils/ccs/internal/transcript"
+)
+
+// Each session can keep named lists in ccs (todos, ideas, risks, ...): an
+// orchestrator's plan and loose ends where neither /clear nor a restart
+// loses them. They live in lists.json beside the marks, by session name.
+
+// Item is one entry on a list.
+type Item struct {
+	ID       int       `json:"id"` // unique within its list, never reused while the list exists
+	Text     string    `json:"text"`
+	Link     string    `json:"link,omitempty"`     // a PR or ticket address
+	Assignee string    `json:"assignee,omitempty"` // a child session's name
+	Created  time.Time `json:"created"`
+	Done     time.Time `json:"done,omitzero"` // zero while open
+}
+
+// Open: not ticked yet.
+func (t Item) Open() bool { return t.Done.IsZero() }
+
+// List is one named list of a session's.
+type List struct {
+	Next  int    `json:"next"` // the id the next item gets
+	Items []Item `json:"items"`
+}
+
+// OpenCount is how many items aren't done.
+func (l *List) OpenCount() int {
+	if l == nil {
+		return 0
+	}
+	n := 0
+	for _, t := range l.Items {
+		if t.Open() {
+			n++
+		}
+	}
+	return n
+}
+
+// Sorted is the items open first, each part in the order added.
+func (l *List) Sorted() []Item {
+	if l == nil {
+		return nil
+	}
+	out := slices.Clone(l.Items)
+	slices.SortStableFunc(out, func(a, b Item) int {
+		if a.Open() != b.Open() {
+			if a.Open() {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+	return out
+}
+
+// item is the item with id, nil if none.
+func (l *List) item(id int) *Item {
+	for i := range l.Items {
+		if l.Items[i].ID == id {
+			return &l.Items[i]
+		}
+	}
+	return nil
+}
+
+// SessionLists is one session's lists, by list name.
+type SessionLists struct {
+	// OwnerID is the session's id when it (or the TUI, which knows it) last
+	// changed a list: a session renamed since is found by it (and its lists
+	// moved to its new name on its next change), as launch-parents.json's
+	// ids do.
+	OwnerID string           `json:"owner_id,omitempty"`
+	Lists   map[string]*List `json:"lists"`
+}
+
+// List is the list named kind, nil if it has none.
+func (s *SessionLists) List(kind string) *List {
+	if s == nil {
+		return nil
+	}
+	return s.Lists[kind]
+}
+
+// Names is its lists' names, todos first, then by name.
+func (s *SessionLists) Names() []string {
+	if s == nil {
+		return nil
+	}
+	var out []string
+	for k := range s.Lists {
+		out = append(out, k)
+	}
+	slices.SortFunc(out, func(a, b string) int {
+		if (a == DefaultList) != (b == DefaultList) {
+			if a == DefaultList {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a, b)
+	})
+	return out
+}
+
+// ListsFile is lists.json: each session's lists by its name. A name, not a
+// session id, so they survive /clear, a restart and a resume.
+type ListsFile struct {
+	Sessions map[string]*SessionLists `json:"sessions"`
+}
+
+const (
+	// DefaultList is the list a call naming none is about.
+	DefaultList  = "todos"
+	itemTextMax  = 500                // runes in an item's text
+	itemLinkMax  = 2048               // bytes in its link
+	listItemsMax = 500                // items in one list, done ones included
+	listsMax     = 10                 // lists one session may have
+	itemDoneKeep = 7 * 24 * time.Hour // a done item is dropped this long after it was ticked
+)
+
+// ListName is what a list may be called: short, lower case, so todos and
+// Todos are one list.
+var ListName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+
+// ListsPath is lists.json beside the session marks; LegacyTodosPath the
+// todos.json the first release of todo lists wrote, which a missing
+// lists.json is made from. Stubbed in tests.
+var (
+	ListsPath       = func() string { return filepath.Join(filepath.Dir(state.MarksPath), "lists.json") }
+	LegacyTodosPath = func() string { return filepath.Join(filepath.Dir(state.MarksPath), "todos.json") }
+)
+
+// legacyTodos reads todos.json, which kept one list a session:
+// {"lists": {name: {owner_id, next, items}}}.
+func legacyTodos() (ListsFile, bool) {
+	data, err := os.ReadFile(LegacyTodosPath())
+	if err != nil {
+		return ListsFile{}, false
+	}
+	var old struct {
+		Lists map[string]*struct {
+			OwnerID string `json:"owner_id"`
+			Next    int    `json:"next"`
+			Items   []Item `json:"items"`
+		} `json:"lists"`
+	}
+	if json.Unmarshal(data, &old) != nil {
+		return ListsFile{}, false
+	}
+	f := ListsFile{Sessions: map[string]*SessionLists{}}
+	for name, l := range old.Lists {
+		if l != nil && len(l.Items) > 0 {
+			f.Sessions[name] = &SessionLists{OwnerID: l.OwnerID, Lists: map[string]*List{DefaultList: {Next: l.Next, Items: l.Items}}}
+		}
+	}
+	return f, true
+}
+
+// LoadLists reads every session's lists without the lock (a reader sees the
+// old or the new file, never half of one). With no lists.json yet, the
+// todos.json of the first release stands in.
+func LoadLists() ListsFile {
+	var f ListsFile
+	data, err := os.ReadFile(ListsPath())
+	if err == nil {
+		json.Unmarshal(data, &f)
+	} else if errors.Is(err, os.ErrNotExist) {
+		f, _ = legacyTodos()
+	}
+	if f.Sessions == nil {
+		f.Sessions = map[string]*SessionLists{}
+	}
+	for k, s := range f.Sessions {
+		if s == nil {
+			delete(f.Sessions, k)
+			continue
+		}
+		if s.Lists == nil {
+			s.Lists = map[string]*List{}
+		}
+		for n, l := range s.Lists {
+			if l == nil {
+				delete(s.Lists, n)
+			}
+		}
+	}
+	return f
+}
+
+// Find is the lists of the session named name with id: by its name, else
+// those last changed by that session id under another name (a /rename
+// since). key is where they're kept, "" when there are none.
+func (f ListsFile) Find(name, id string) (key string, s *SessionLists) {
+	if s, ok := f.Sessions[name]; ok && name != "" {
+		return name, s
+	}
+	if id == "" {
+		return "", nil
+	}
+	for k, s := range f.Sessions {
+		if s.OwnerID == id {
+			return k, s
+		}
+	}
+	return "", nil
+}
+
+// OpenFor is the open count of the session's list kind.
+func (f ListsFile) OpenFor(name, id, kind string) int {
+	_, s := f.Find(name, id)
+	return s.List(kind).OpenCount()
+}
+
+// WithLists changes the lists under a flock, written through a unique temp
+// file; f returns whether to save. Done items past itemDoneKeep, empty
+// lists and sessions with none are dropped on the way.
+func WithLists(f func(l *ListsFile) bool) error {
+	path := ListsPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	lock, err := os.OpenFile(path+".lock", os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	lf := LoadLists()
+	if !f(&lf) {
+		return nil
+	}
+	cutoff := time.Now().Add(-itemDoneKeep)
+	for k, s := range lf.Sessions {
+		for n, l := range s.Lists {
+			l.Items = slices.DeleteFunc(l.Items, func(i Item) bool { return !i.Open() && i.Done.Before(cutoff) })
+			if len(l.Items) == 0 {
+				delete(s.Lists, n)
+			}
+		}
+		if len(s.Lists) == 0 {
+			delete(lf.Sessions, k)
+		}
+	}
+	data, err := json.MarshalIndent(lf, "", " ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), "lists-*.tmp")
+	if err != nil {
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		os.Remove(tmp.Name())
+		return err
+	}
+	tmp.Close()
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		os.Remove(tmp.Name())
+		return err
+	}
+	return nil
+}
+
+// ListActor is who changes a list: a session (Name and ID, from
+// CallingSession), or User, the person at ccs's keyboard, who may change
+// any list.
+type ListActor struct {
+	Name, ID string
+	User     bool
+}
+
+// ListOwner is the session whose list a change is to: its name and, when
+// known, its session id (the calling session's own, or the TUI's
+// selection), and which of its lists.
+type ListOwner struct {
+	Name, ID string
+	List     string // "" is DefaultList
+}
+
+// kind is the list's name as kept.
+func (o ListOwner) kind() string {
+	return cmp.Or(strings.ToLower(strings.TrimSpace(o.List)), DefaultList)
+}
+
+// mayChange: a may change the lists of the session named owner (s nil when
+// it has none yet). The owner may, and so may every session above it in
+// launch-parents.json (its parent, that one's parent, ...), by name or id.
+func mayChange(a ListActor, owner string, s *SessionLists, parents ParentsFile) bool {
+	if a.User || a.Name != "" && a.Name == owner || s != nil && a.ID != "" && a.ID == s.OwnerID {
+		return true
+	}
+	who := owner
+	for range len(parents.Parents) + 1 {
+		r, ok := parents.Parents[who]
+		if !ok {
+			return false
+		}
+		if a.Name != "" && r.Parent == a.Name || a.ID != "" && r.ParentID == a.ID {
+			return true
+		}
+		who = r.Parent
+	}
+	return false
+}
+
+// ItemChange is one change to an item: the fields given replace its own.
+type ItemChange struct {
+	Text, Link, Assignee *string
+}
+
+// cleanItemText is an item's text as kept: cleaned of escapes and control
+// characters, on one line, trimmed; refused when empty or too long.
+func cleanItemText(s string) (string, error) {
+	s = strings.Join(strings.Fields(transcript.CleanText(s)), " ")
+	if s == "" {
+		return "", errors.New("text is empty")
+	}
+	if n := utf8.RuneCountInString(s); n > itemTextMax {
+		return "", fmt.Errorf("text is %d characters, over %d: keep an item to a line and put the detail behind its link", n, itemTextMax)
+	}
+	return s, nil
+}
+
+// cleanItemLink is a link as kept: "" stays "", else an http(s) address.
+func cleanItemLink(s string) (string, error) {
+	s = strings.TrimSpace(transcript.CleanText(s))
+	if s == "" {
+		return "", nil
+	}
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || strings.ContainsAny(s, " \t\n") || len(s) > itemLinkMax {
+		return "", fmt.Errorf("link %q: give an http or https address (a PR or ticket)", s)
+	}
+	return s, nil
+}
+
+// cleanItemAssignee is an assignee as kept: "" stays "", else a session name.
+func cleanItemAssignee(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", nil
+	}
+	if !state.SessionName.MatchString(s) {
+		return "", fmt.Errorf("assignee %q isn't a session name: letters, digits, '.', '_' and '-' (at most 64)", transcript.CleanText(s))
+	}
+	return s, nil
+}
+
+func (c ItemChange) clean() (ItemChange, error) {
+	var out ItemChange
+	if c.Text != nil {
+		s, err := cleanItemText(*c.Text)
+		if err != nil {
+			return out, err
+		}
+		out.Text = &s
+	}
+	if c.Link != nil {
+		s, err := cleanItemLink(*c.Link)
+		if err != nil {
+			return out, err
+		}
+		out.Link = &s
+	}
+	if c.Assignee != nil {
+		s, err := cleanItemAssignee(*c.Assignee)
+		if err != nil {
+			return out, err
+		}
+		out.Assignee = &s
+	}
+	return out, nil
+}
+
+// changeList runs f on o's list under the lock, once a has been allowed to
+// (assigneeOK: an assignee of item id may do this one change too). Lists
+// found by the owner's id under an old name move to its name now, and the
+// owner's (or the TUI's) change records its id. create makes the list when
+// there is none.
+func changeList(a ListActor, o ListOwner, create bool, assigneeOK int, f func(l *List) error) error {
+	if !state.SessionName.MatchString(o.Name) {
+		return fmt.Errorf("%q isn't a session name: name the session first (/rename), or pass the session's name", transcript.CleanText(o.Name))
+	}
+	kind := o.kind()
+	if !ListName.MatchString(kind) {
+		return fmt.Errorf("list %q: name a list in lower-case letters, digits and '-' (at most 32), such as todos or ideas", transcript.CleanText(kind))
+	}
+	parents := LoadParents()
+	var ferr error
+	err := WithLists(func(lf *ListsFile) bool {
+		key, s := lf.Find(o.Name, o.ID)
+		l := s.List(kind)
+		if l == nil && !create {
+			ferr = fmt.Errorf("%s has no %s list", o.Name, kind)
+			return false
+		}
+		allowed := mayChange(a, o.Name, s, parents)
+		if !allowed && assigneeOK > 0 && l != nil && a.Name != "" {
+			if it := l.item(assigneeOK); it != nil && it.Assignee == a.Name {
+				allowed = true
+			}
+		}
+		if !allowed {
+			who := cmp.Or(a.Name, "this session")
+			ferr = fmt.Errorf("%s may not change %s's lists: only %s and the sessions above it may (an item's assignee may tick that item done)", who, o.Name, o.Name)
+			return false
+		}
+		if s == nil {
+			s = &SessionLists{Lists: map[string]*List{}}
+		}
+		if l == nil {
+			if len(s.Lists) >= listsMax {
+				ferr = fmt.Errorf("%s has %d lists, the most it can (%s): add to one of those", o.Name, len(s.Lists), strings.Join(s.Names(), ", "))
+				return false
+			}
+			l = &List{Next: 1}
+			s.Lists[kind] = l
+		}
+		if key != "" && key != o.Name {
+			delete(lf.Sessions, key) // a /rename since: keep them under the name it has now
+		}
+		lf.Sessions[o.Name] = s
+		if o.ID != "" && (a.User || a.Name == o.Name) {
+			s.OwnerID = o.ID // follows a /clear's new id
+		}
+		if ferr = f(l); ferr != nil {
+			return false
+		}
+		return true
+	})
+	return cmp.Or(err, ferr)
+}
+
+// AddItem puts an item on o's list, making the list if it has none.
+func AddItem(a ListActor, o ListOwner, text, link, assignee string, now time.Time) (Item, error) {
+	c, err := ItemChange{Text: &text, Link: &link, Assignee: &assignee}.clean()
+	if err != nil {
+		return Item{}, err
+	}
+	var added Item
+	err = changeList(a, o, true, 0, func(l *List) error {
+		if len(l.Items) >= listItemsMax {
+			return fmt.Errorf("%s's %s list has %d items, the most it can: drop or tick some first", o.Name, o.kind(), len(l.Items))
+		}
+		l.Next = max(l.Next, 1)
+		added = Item{ID: l.Next, Text: *c.Text, Link: *c.Link, Assignee: *c.Assignee, Created: now.UTC()}
+		l.Next++
+		l.Items = append(l.Items, added)
+		return nil
+	})
+	return added, err
+}
+
+// TickItem marks item id done (reopen: open again). Its assignee may tick
+// it done, but not reopen it.
+func TickItem(a ListActor, o ListOwner, id int, reopen bool, now time.Time) (Item, error) {
+	var got Item
+	assignee := id
+	if reopen {
+		assignee = 0
+	}
+	err := changeList(a, o, false, assignee, func(l *List) error {
+		it := l.item(id)
+		if it == nil {
+			return fmt.Errorf("%s's %s list has no item %d", o.Name, o.kind(), id)
+		}
+		if reopen {
+			it.Done = time.Time{}
+		} else if it.Open() {
+			it.Done = now.UTC()
+		}
+		got = *it
+		return nil
+	})
+	return got, err
+}
+
+// EditItem changes item id's text, link or assignee (those given).
+func EditItem(a ListActor, o ListOwner, id int, c ItemChange) (Item, error) {
+	c, err := c.clean()
+	if err != nil {
+		return Item{}, err
+	}
+	if c.Text == nil && c.Link == nil && c.Assignee == nil {
+		return Item{}, errors.New("nothing to change: give text, link or assignee")
+	}
+	var got Item
+	err = changeList(a, o, false, 0, func(l *List) error {
+		it := l.item(id)
+		if it == nil {
+			return fmt.Errorf("%s's %s list has no item %d", o.Name, o.kind(), id)
+		}
+		if c.Text != nil {
+			it.Text = *c.Text
+		}
+		if c.Link != nil {
+			it.Link = *c.Link
+		}
+		if c.Assignee != nil {
+			it.Assignee = *c.Assignee
+		}
+		got = *it
+		return nil
+	})
+	return got, err
+}
+
+// DropItem removes item id from o's list.
+func DropItem(a ListActor, o ListOwner, id int) (Item, error) {
+	var got Item
+	err := changeList(a, o, false, 0, func(l *List) error {
+		i := slices.IndexFunc(l.Items, func(t Item) bool { return t.ID == id })
+		if i < 0 {
+			return fmt.Errorf("%s's %s list has no item %d", o.Name, o.kind(), id)
+		}
+		got = l.Items[i]
+		l.Items = slices.Delete(l.Items, i, i+1)
+		return nil
+	})
+	return got, err
+}

@@ -93,7 +93,7 @@ func mcpHandle(method string, params json.RawMessage, load mcpSource) (any, map[
 				"launch_session starts a named session in a new iTerm tab or tmux window and close_session stops one and closes its tab; restart_session stops one and resumes it in a new tab (your own once your turn ends). A session you launch is your child, and adopt_session moves one under you (or another session). " +
 				"list_prs lists the user's open PRs with the session that owns each (or with merged, the recent merges and who merged them); claim_pr records a PR's owner and depends the order PRs must merge in. " +
 				"send_message messages another running session by name, whatever its agent (Claude Code, Codex or agy), as this session; read_messages returns messages sent to this session that didn't arrive in its conversation (always so for agy): call it when your brief or a message says to. " +
-				"todo_list, todo_add, todo_done, todo_edit and todo_drop keep your own todo list, kept under your session name (an orchestrator keeps its plan there); pass orchestrator to read another's, or to tick an item it assigned you. " +
+				"list_items, list_add, list_done, list_edit and list_drop keep your own lists (todos by default, or any name such as ideas), kept under your session name (an orchestrator keeps its plan on its todos); pass session to read another's, or to tick an item it assigned you. " +
 				"profile_ccs records a CPU, heap or trace profile of a running ccs (the TUI by default) that stops by itself.",
 		}, nil
 	case "ping":
@@ -737,8 +737,8 @@ func Call(name string, raw json.RawMessage, load mcpSource) (string, error) {
 	if name == "profile_ccs" {
 		return profileCall(raw)
 	}
-	if isTodoTool(name) {
-		return todoCall(name, raw, time.Now())
+	if isListTool(name) {
+		return listCall(name, raw, time.Now())
 	}
 	var a struct {
 		Query      string `json:"query"`
@@ -932,14 +932,14 @@ func mcpList(convs []transcript.Conversation, live map[string]sessions.LiveSessi
 		fmt.Fprintf(&b, " (newest %d)", n)
 	}
 	b.WriteString("\n")
-	todos := sessions.LoadTodos()
+	lists := sessions.LoadLists()
 	for i, c := range convs[:min(n, len(convs))] {
 		fmt.Fprintf(&b, "\n%d. %s\n", i+1, Header(c))
 		if p := parents[c.SessionID]; p != "" {
 			fmt.Fprintf(&b, "  parent: %s\n", p)
 		}
-		if t := todos.TodoOpenFor(todoName(c), c.SessionID); t > 0 {
-			fmt.Fprintf(&b, "  todos: %d open (todo_list orchestrator %s)\n", t, cmp.Or(todoName(c), c.SessionID))
+		if t := lists.OpenFor(listName(c), c.SessionID, sessions.DefaultList); t > 0 {
+			fmt.Fprintf(&b, "  todos: %d open (list_items session %s)\n", t, cmp.Or(listName(c), c.SessionID))
 		}
 		if l, ok := live[c.SessionID]; ok {
 			b.WriteString(sessionRow(c, l, true, now).liveLine(now) + "\n")

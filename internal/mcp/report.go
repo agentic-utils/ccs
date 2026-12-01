@@ -120,7 +120,7 @@ type Scorecard struct {
 	// many of them are stalled, done or idle with nothing pending.
 	Live     int `json:"live,omitempty"`
 	Inactive int `json:"inactive,omitempty"`
-	// TodosOpen is the open items on its own todo list (todo_list), now.
+	// TodosOpen is the open items on its own todos list (list_items), now.
 	TodosOpen int `json:"todos_open,omitempty"`
 
 	// Prev is the previous saved scorecard's numbers, for comparison.
@@ -553,7 +553,7 @@ func BuildReport(o ReportOpts) ([]Scorecard, error) {
 		live = TriageRows(liveConversations(l), l, o.Now, DefaultStallAfter)
 	}
 	var out []Scorecard
-	todos := sessions.LoadTodos()
+	lists := sessions.LoadLists()
 	for _, name := range names {
 		node := nodes[name]
 		members, depth := subtree(nodes, name)
@@ -569,7 +569,7 @@ func BuildReport(o ReportOpts) ([]Scorecard, error) {
 		}
 		sc := Scorecard{Orchestrator: name, SessionID: node.ID, From: o.From, To: o.To, Sessions: len(members), Depth: depth}
 		if o.Now.Sub(o.To).Abs() < 5*time.Minute { // only when the period ends now, as Live
-			sc.TodosOpen = todos.TodoOpenFor(name, node.ID)
+			sc.TodosOpen = lists.OpenFor(name, node.ID, sessions.DefaultList)
 		}
 		var tr orchTranscript
 		if p := transcript.TranscriptPath(node.ID); p != "" {
@@ -928,7 +928,7 @@ func formatScorecard(sc Scorecard) string {
 		fmt.Fprintf(&b, "  %-18s %-8s %s\n", "sessions now", fmt.Sprintf("%d/%d", sc.Inactive, sc.Live), fmt.Sprintf("stalled, done or idle of running; %d direct", sc.Direct))
 	}
 	if sc.TodosOpen > 0 {
-		fmt.Fprintf(&b, "  %-18s %-8d %s\n", "todos open", sc.TodosOpen, "on its todo list now")
+		fmt.Fprintf(&b, "  %-18s %-8d %s\n", "todos open", sc.TodosOpen, "on its todos list now")
 	}
 	for _, br := range sc.Breaches {
 		fmt.Fprintf(&b, "  ✗ %s\n", br)

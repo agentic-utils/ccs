@@ -3611,8 +3611,8 @@ func hints(pairs ...string) string {
 const hitGlyph = "⌕"
 
 // legendLines is the ? help's key to every count's glyph, two lines so the
-// popup stays short: the title row's tasks, subagents and hits, then the PR
-// counts (prCell), in the order a row shows them. Every count the list draws
+// popup stays short: the title row's hits, then the PR counts (prCell), in
+// the order a row shows them. Every count the list draws
 // has a glyph, so none is a bare number.
 func legendLines() string {
 	item := func(glyph, colour, what string) string {
@@ -3623,8 +3623,6 @@ func legendLines() string {
 		return item(glyph, colour, what)
 	}
 	return "\033[90mcounts:\033[0m  " + strings.Join([]string{
-		item("⧗", transcript.TaskColour, "commands and monitors running"),
-		item("◆", transcript.SubagentColour, "subagents running"),
 		item(hitGlyph, "36", "search hits"),
 	}, "  ") + "\n\033[90mPRs:\033[0m     " + strings.Join([]string{
 		pr(github.PRReady, "ready"),
@@ -4074,12 +4072,7 @@ func (m model) formatListItem(item listItem, selected bool) string {
 	tw := m.topicColWidth()
 	nest := m.treePrefix(item)
 	title := listTopic(item.conv, tw-mw-ansi.StringWidth(nest))
-	after := m.taskCell(item.conv, false)
-	if after != "" { // running background tasks, after the title
-		title = listTopic(item.conv, tw-mw-ansi.StringWidth(nest)-ansi.StringWidth(after)-1)
-		after = " " + after
-	}
-	topic := nest + title + after
+	topic := nest + title
 
 	// transcript.Message count
 	msgs := len(item.conv.Messages)
@@ -4103,7 +4096,7 @@ func (m model) formatListItem(item listItem, selected bool) string {
 			colWhen, when, colProject, project, marks, tw-mw, topic, colModel, model, colSize, size, colCtx, ctx, colMsgs, msgs, hits+"  "+m.prCell(item.conv, false))
 	}
 	// Pad before colouring so the escape codes don't eat into the column width.
-	topic = colouredMarks + padRight(nest+paintTitle(title, m.titleColour(item))+after, tw-mw)
+	topic = colouredMarks + padRight(nest+paintTitle(title, m.titleColour(item)), tw-mw)
 	// CTX is coloured by how full the context is (see ctxColour).
 	ctxCode, flash := transcript.CtxColour(item.conv.ContextTokens, item.conv.WindowSize())
 	if flash && time.Now().Unix()%2 == 1 {
@@ -4369,15 +4362,12 @@ func groupKey(cwd string) string {
 func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 	conv := item.conv
 	marks, colouredMarks := m.listMarks(item)
-	// The title row's right: running tasks, then HITS while searching, so the
-	// HITS stay lined up at the edge; the PR counts have the grey row below.
+	// The title row's right: HITS while searching; the PR counts have the
+	// grey row below.
 	hits, colouredHits := "", ""
 	if m.searching() {
 		hits = hitGlyph + fmt.Sprint(m.hitCount(item))
 		colouredHits = "\033[36m" + hits + "\033[0m"
-	}
-	if tasks := m.taskCell(conv, false); tasks != "" {
-		hits, colouredHits = strings.TrimSpace(tasks+" "+hits), strings.TrimSpace(m.taskCell(conv, true)+" "+colouredHits)
 	}
 	// One space before the marks, so their glyphs sit under the search's >;
 	// with ^T G two more, so sessions sit in from their folder's header.

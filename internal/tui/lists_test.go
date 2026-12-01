@@ -161,8 +161,8 @@ func TestTodoCountAndBlock(t *testing.T) {
 	if cell := m.todoCell(conv, false); cell != "⎕2" {
 		t.Errorf("the summary counts open todos only: %q", cell)
 	}
-	if cell := m.taskCell(conv, false); cell != "" {
-		t.Errorf("the row shows no todo count: %q", cell)
+	if r := m.sidebarRow(m.filtered[m.cursor], false, 48); strings.Contains(r[0]+r[1], "⎕") {
+		t.Errorf("the row shows no todo count: %q", r)
 	}
 	lines := strip2(strings.Join(m.todoLines(m.filtered[m.cursor].conv, 100), "\n"))
 	if !strings.Contains(lines, "Todos:   ⎕ one") || !strings.Contains(lines, "ideas 1 · ^X T all") {

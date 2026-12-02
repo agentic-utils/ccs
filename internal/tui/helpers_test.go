@@ -55,6 +55,7 @@ func TestMain(m *testing.M) {
 	os.Setenv("CCS_NO_STATS", "1")                  // feature stats are tested in internal/stats; nothing else writes them
 	// ccs prs checks only the claims' pids (github.LiveAmong): through each test's LiveByPID stub.
 	github.LiveAmong = func([]int) map[int]github.PRClaim { return github.LiveByPID() }
+	github.SendClaimNotice = func(github.PRClaim, string) error { return nil } // a taken claim's notice never reaches a real session
 	statusDir, _ := os.MkdirTemp("", "ccs-test-statusline")
 	github.StatusLineDir = func() string { return statusDir } // never the real TMPDIR the status line reads
 	claimHold = func() {}                                     // a test never takes the real hold lock or sockets

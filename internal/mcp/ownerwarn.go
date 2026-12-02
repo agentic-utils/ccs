@@ -175,14 +175,11 @@ func ownedElsewhere(targets []string, self string) []string {
 		if err != nil {
 			continue
 		}
-		var others []string
-		mine := false
+		var others []string // one owner at most; a list for an older claims file read meanwhile
 		for _, o := range r.Detail {
-			if o.Session == self {
-				mine = true
-				continue
+			if o.Session != self {
+				others = append(others, o.Name)
 			}
-			others = append(others, o.Name)
 		}
 		if len(others) == 0 {
 			continue
@@ -191,11 +188,7 @@ func ownedElsewhere(targets []string, self string) []string {
 		if r.Kind == "slack_thread" {
 			what = "Slack thread"
 		}
-		also := ""
-		if mine {
-			also = " (you claim it too)"
-		}
-		lines = append(lines, fmt.Sprintf("%s %s is claimed by the running session %s%s.", what, r.Target, strings.Join(others, ", "), also))
+		lines = append(lines, fmt.Sprintf("%s %s is claimed by the running session %s.", what, r.Target, strings.Join(others, ", ")))
 	}
 	return lines
 }

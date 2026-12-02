@@ -259,7 +259,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "claim_pr",
-		"description": "Record that a running session owns a PR or a Slack thread (as ccs claim). A PR: ccs watch tells the owner of its failing checks, conflicts and new review threads, and list_prs names it as the owner. A Slack thread (thread, or slack:<channel id>/<thread ts> or a Slack link in pr): list_claims names its owner, so other sessions leave the thread to it. Without session, the claim is yours; with session, it's for the running session of that name (an orchestrator claiming for a session it runs). Another session's claim stays beside it, and two owners show as contested. A PR's claim ends when it merges or closes; any claim ends when the session stops. With release, the session's claim is dropped instead, and ccs watch won't claim a PR back for it.",
+		"description": "Record that a running session owns a PR or a Slack thread (as ccs claim). A PR: ccs watch tells the owner of its failing checks, conflicts and new review threads, and list_prs names it as the owner. A Slack thread (thread, or slack:<channel id>/<thread ts> or a Slack link in pr): list_claims names its owner, so other sessions leave the thread to it. Without session, the claim is yours; with session, it's for the running session of that name (an orchestrator claiming for a session it runs). Each has one owner: a claim on one another running session owns is refused with that session's name, unless the claimer is its parent or an ancestor in the launch tree, or passes take; then the claim moves and the old owner gets an automatic notice saying who took it. A claim whose session has stopped is replaced. A PR's claim ends when it merges or closes; any claim ends when the session stops. With release, the session's claim is dropped instead, and ccs watch won't claim a PR back for it.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -267,12 +267,13 @@ var mcpTools = []map[string]any{
 				"thread":  map[string]any{"type": "string", "description": "instead of pr: a Slack thread, slack:<channel id>/<thread ts> or a Slack link to it"},
 				"session": map[string]any{"type": "string", "description": "optional: the name of the running session that owns it; default your own session"},
 				"release": map[string]any{"type": "boolean", "description": "drop the claim instead; default false"},
+				"take":    map[string]any{"type": "boolean", "description": "take it from the running session that owns it, which is told; only when it should be yours (your user asked, or that session handed it over); default false"},
 			},
 		},
 	},
 	{
 		"name":        "list_claims",
-		"description": "Who owns what (as ccs claims --json), from ccs's claims alone, never GitHub: with target (a PR address, or a Slack thread as slack:<channel id>/<thread ts> or a Slack link), the live sessions that claim it (owners, owners_detail with kind and session id, contested when two or more); without, every claimed Slack thread and PR with a running owner, threads first. Check before posting to a Slack thread or reviewing, approving or commenting on a PR: one another session owns is its to act on, so message that session instead.",
+		"description": "Who owns what (as ccs claims --json), from ccs's claims alone, never GitHub: with target (a PR address, or a Slack thread as slack:<channel id>/<thread ts> or a Slack link), the live session that owns it (owners, a list of at most one, and owners_detail with kind and session id); without, every claimed Slack thread and PR with a running owner, threads first. Check before posting to a Slack thread or reviewing, approving or commenting on a PR: one another session owns is its to act on, so message that session instead.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -386,6 +387,7 @@ func prCall(name string, raw json.RawMessage) (string, error) {
 		ThreadsOnly bool     `json:"threads_only"`
 		Session     string   `json:"session"`
 		Release     bool     `json:"release"`
+		Take        bool     `json:"take"`
 		After       []string `json:"after"`
 		Drop        bool     `json:"drop"`
 	}
@@ -402,7 +404,7 @@ func prCall(name string, raw json.RawMessage) (string, error) {
 		case target == "":
 			return "", errors.New("pr (or thread) is required")
 		}
-		return github.ClaimAs(target, strings.TrimSpace(a.Session), a.Release, time.Now())
+		return github.ClaimAs(target, strings.TrimSpace(a.Session), a.Release, a.Take, time.Now())
 	}
 	var args []string
 	run := github.RunPRs

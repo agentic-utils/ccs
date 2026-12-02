@@ -562,6 +562,24 @@ func ancestorOf(name, who string) bool {
 	return false
 }
 
+// IsAncestor: the session called name, or with session id, is among the
+// parents above child (a name) in the records. ccs claim lets an
+// orchestrator take a claim from any session under it.
+func IsAncestor(name, id, child string) bool {
+	f := LoadParents()
+	for range len(f.Parents) + 1 {
+		r, ok := f.Parents[child]
+		if !ok {
+			return false
+		}
+		if (name != "" && r.Parent == name) || (id != "" && r.ParentID == id) {
+			return true
+		}
+		child = r.Parent
+	}
+	return false
+}
+
 // RunAdopt is `ccs adopt <name> [--to <parent>|none]`.
 func RunAdopt(args []string, stdout, stderr io.Writer) int {
 	usage := "usage: ccs adopt <name> [--to <parent> | --to none]\n  makes the calling session (or --to's) the parent of the session named <name>; --to none detaches it"

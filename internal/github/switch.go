@@ -76,7 +76,7 @@ func ClaimUnowned(prs []string, to string) []string {
 		if slices.ContainsFunc(claims[pr], func(c PRClaim) bool { return claimLive(c, live) }) {
 			continue
 		}
-		if _, err := ClaimAs(pr, to, false, now); err != nil {
+		if _, err := ClaimAs(pr, to, false, false, now); err != nil {
 			state.LogActivity("switch: couldn't claim %s for %s: %v", pr, to, err)
 			continue
 		}

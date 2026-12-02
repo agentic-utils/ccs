@@ -92,7 +92,13 @@ func (m model) prCounts(conv transcript.Conversation) (n [prDraft + 1]int) {
 // count has its glyph (the ? help lists them, legendLines). Plain for the
 // selected row, else coloured.
 func (m model) prCell(conv transcript.Conversation, coloured bool) string {
-	n := m.prCounts(conv)
+	s := prCountText(m.prCounts(conv), coloured)
+	return strings.Repeat(" ", max(colPRs-ansi.StringWidth(s), 0)) + s
+}
+
+// prCountText is counts by group as the PRS column writes them: "✓1 ✗1 ◷1
+// ○1 +3", coloured or plain, "" when all are zero.
+func prCountText(n [prDraft + 1]int, coloured bool) string {
 	var parts []string
 	add := func(n int, glyph, colour string) {
 		if n == 0 {
@@ -108,18 +114,22 @@ func (m model) prCell(conv transcript.Conversation, coloured bool) string {
 		glyph, colour := prMark(g)
 		add(n[g], glyph, colour)
 	}
-	s := strings.Join(parts, " ")
-	return strings.Repeat(" ", max(colPRs-ansi.StringWidth(s), 0)) + s
+	return strings.Join(parts, " ")
 }
 
 // prLines is the preview header's PRs, width wide: one line, a link, for each
 // open PR (at most limit), then one line counting the open ones left out and,
-// with counts, the merged and closed (and a failed lookup). Without counts
-// (the hidden-details header, whose summary already counts them) that line
-// shows only when open PRs were left out.
+// with counts, the merged and closed (and a failed lookup), and the
+// children's PRs counted (childPRLine). Without counts (the hidden-details
+// header, whose summary already counts them) that line shows only when open
+// PRs were left out, and the children's line not at all.
 func (m model) prLines(conv transcript.Conversation, width, limit int, counts bool) []string {
 	urls := m.sessionPRs(conv)
-	if len(urls) == 0 {
+	kids := ""
+	if counts {
+		kids = m.childPRLine(conv)
+	}
+	if len(urls) == 0 && kids == "" {
 		return nil
 	}
 	var lines []string
@@ -154,6 +164,9 @@ func (m model) prLines(conv transcript.Conversation, width, limit int, counts bo
 	}
 	if len(rest) > 0 {
 		lines = append(lines, "\033[90m"+strings.Join(rest, " · ")+" · ^O all\033[0m")
+	}
+	if kids != "" {
+		lines = append(lines, kids)
 	}
 	if counts && m.prErr != "" && slices.ContainsFunc(urls, func(u string) bool { return m.prs[u].State == "" }) {
 		lines = append(lines, "\033[90mcouldn't ask GitHub: "+m.prErr+"\033[0m")
@@ -190,9 +203,120 @@ func (m model) prLine(u string) string {
 func (m model) prLinks(conv transcript.Conversation) []linkItem {
 	var out []linkItem
 	for _, u := range m.sessionPRs(conv) {
-		out = append(out, linkItem{u, ""})
+		out = append(out, linkItem{url: u})
+	}
+	for _, g := range m.childPRs(conv) {
+		for _, u := range g.urls {
+			out = append(out, linkItem{url: u, from: g.name})
+		}
 	}
 	return out
+}
+
+// childPRGroup is one child's PRs in its parent's preview and ^O: every
+// session with that name (a /clear makes a new one) below the parent.
+type childPRGroup struct {
+	name string
+	urls []string
+}
+
+// childPRs is the PRs of the sessions below conv in the launch records
+// (descendantIDs: its children, theirs...), grouped by the child's name,
+// the most recently active first, each group's PRs in sessionPRs' order.
+// Each PR is listed once, under the newest child that touched it, and none
+// conv lists itself.
+func (m model) childPRs(conv transcript.Conversation) []childPRGroup {
+	if conv.Kind == transcript.KindSubagent {
+		return nil
+	}
+	ids := m.descendantIDs(conv.SessionID)
+	if len(ids) == 0 {
+		return nil
+	}
+	below := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		below[id] = true
+	}
+	var kids []transcript.Conversation
+	for _, it := range m.items {
+		if below[it.conv.SessionID] {
+			kids = append(kids, it.conv)
+		}
+	}
+	slices.SortStableFunc(kids, func(a, b transcript.Conversation) int {
+		return strings.Compare(b.LastTimestamp, a.LastTimestamp)
+	})
+	seen := map[string]bool{}
+	for _, u := range prsOf(conv) {
+		seen[u] = true
+	}
+	var out []childPRGroup
+	at := map[string]int{}
+	for _, c := range kids {
+		name := foldName(c)
+		for _, u := range prsOf(c) {
+			if seen[u] {
+				continue
+			}
+			seen[u] = true
+			i, ok := at[name]
+			if !ok {
+				i = len(out)
+				at[name] = i
+				out = append(out, childPRGroup{name: name})
+			}
+			out[i].urls = append(out[i].urls, u)
+		}
+	}
+	for i := range out {
+		slices.SortStableFunc(out[i].urls, func(a, b string) int {
+			ga, _ := m.prs[a].Status()
+			gb, _ := m.prs[b].Status()
+			return ga - gb
+		})
+	}
+	return out
+}
+
+// childPRURLs is every PR childPRs lists for conv, in its order.
+func (m model) childPRURLs(conv transcript.Conversation) []string {
+	var out []string
+	for _, g := range m.childPRs(conv) {
+		out = append(out, g.urls...)
+	}
+	return out
+}
+
+// childPRLine is the preview's dim line counting conv's children's PRs by
+// group, as the PRS column does: "children: ✓2 ✗1 ◷3 · ^O all", with the
+// ones not looked up yet counted apart. "" when no child has any.
+func (m model) childPRLine(conv transcript.Conversation) string {
+	urls := m.childPRURLs(conv)
+	if len(urls) == 0 {
+		return ""
+	}
+	var n [prDraft + 1]int
+	unknown := 0
+	for _, u := range urls {
+		switch s := m.prs[u].State; s {
+		case "":
+			unknown++
+		case "GONE": // not found: left out, as prCounts does
+		default:
+			n[prGroup(m.prs[u])]++
+		}
+	}
+	parts := []string{"children:"}
+	if c := prCountText(n, true); c != "" {
+		parts = append(parts, strings.ReplaceAll(c, "\033[0m", "\033[90m"))
+	}
+	if unknown > 0 {
+		parts = append(parts, fmt.Sprintf("%d not looked up yet", unknown))
+	}
+	if len(parts) == 1 { // only ones GitHub can't find
+		return ""
+	}
+	return "\033[90m" + strings.Join(parts, " ") + " · ^O all\033[0m"
 }
 
 // prLinkText is a PR's row in the ^O popup: its mark and status before the
@@ -248,16 +372,22 @@ func (m *model) prCmd() tea.Cmd {
 		}
 		var urls []string
 		seen := map[string]bool{}
-		for _, it := range m.items {
-			if !m.live[it.conv.SessionID] && it.conv.LastTimestamp < cutoff && it.conv.SessionID != selected {
-				continue
-			}
-			for _, u := range prsOf(it.conv) {
+		add := func(us []string) {
+			for _, u := range us {
 				if !seen[u] && !m.prs[u].Final() {
 					seen[u] = true
 					urls = append(urls, u)
 				}
 			}
+		}
+		for _, it := range m.items {
+			if !m.live[it.conv.SessionID] && it.conv.LastTimestamp < cutoff && it.conv.SessionID != selected {
+				continue
+			}
+			add(prsOf(it.conv))
+		}
+		if len(m.filtered) > 0 { // the selected session's children's, which its preview counts
+			add(m.childPRURLs(m.filtered[m.cursor].conv))
 		}
 		for i := 0; i < len(urls); i += github.PRBatch {
 			m.prQueue = append(m.prQueue, urls[i:min(i+github.PRBatch, len(urls))])
@@ -271,6 +401,14 @@ func (m *model) prCmd() tea.Cmd {
 		for _, u := range prsOf(conv) {
 			p, have := m.prs[u]
 			if ((landed && !p.Final()) || (!have && !m.prSelAsked[u])) && len(urls) < github.PRBatch {
+				urls = append(urls, u)
+				m.prSelAsked[u] = true
+			}
+		}
+		// Its children's PRs not looked up yet go in the same request (the
+		// minute's round keeps them fresh), so its preview's count fills in.
+		for _, u := range m.childPRURLs(conv) {
+			if _, have := m.prs[u]; !have && !m.prSelAsked[u] && len(urls) < github.PRBatch {
 				urls = append(urls, u)
 				m.prSelAsked[u] = true
 			}

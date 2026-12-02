@@ -307,6 +307,7 @@ type model struct {
 	launchMod    time.Time
 	launchLoaded bool
 	launchRes    map[string]string
+	launchKids   map[string][]string // launchRes turned round: each parent's children
 	launchResN   int
 	// Lists (lists.go): lists.json as last read, and ^X T's popup.
 	lists       sessions.ListsFile

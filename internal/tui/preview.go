@@ -745,7 +745,9 @@ func openLinkCmd(u string) tea.Cmd {
 }
 
 // linkItem is one link in the Ctrl+O popup: where it goes and the text shown for it.
-type linkItem struct{ url, text string }
+// linkItem is one row of the ^O popup: its address and text, or for a PR
+// (no text) the child session it's listed under, from (childPRs).
+type linkItem struct{ url, text, from string }
 
 // visibleLinks lists the links in the preview as drawn now, top to bottom,
 // each once, with the text it's shown as. A link hyperlink() split word by
@@ -761,7 +763,7 @@ func (m model) visibleLinks() []linkItem {
 	finish := func() {
 		if last != "" && !seen[last] {
 			seen[last] = true
-			out = append(out, linkItem{last, strings.TrimSpace(text.String())})
+			out = append(out, linkItem{url: last, text: strings.TrimSpace(text.String())})
 		}
 		last, gap = "", ""
 		text.Reset()
@@ -824,6 +826,9 @@ func (m model) linksWithPRs() []linkItem {
 // linkText is how l reads in the ^O popup; a PR's is drawn from its status
 // now, so a lookup that lands while the popup is open shows.
 func (m model) linkText(l linkItem) string {
+	if l.text == "" && l.from != "" {
+		return "\033[90m" + transcript.CleanText(l.from) + " ·\033[39m " + m.prLinkText(l.url)
+	}
 	if l.text == "" {
 		return m.prLinkText(l.url)
 	}
@@ -1881,7 +1886,7 @@ func artifactLinks(conv transcript.Conversation) []linkItem {
 		if !a.Published {
 			text += " \033[90m· opened\033[39m"
 		}
-		out = append(out, linkItem{a.URL, text})
+		out = append(out, linkItem{url: a.URL, text: text})
 	}
 	return out
 }

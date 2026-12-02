@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -36,10 +37,31 @@ type PRDepend struct {
 	At      time.Time `json:"at"`
 }
 
-// DependsFile is dependsPath: each dependent PR's prerequisites.
+// DependsFile is dependsPath: each dependent PR's prerequisites, and what
+// GitHub last said of the PRs they name that the watcher's state doesn't
+// know (another author's, another owner's, or ended longer ago than it keeps
+// them).
 type DependsFile struct {
 	Depends map[string]*PRDepend `json:"depends"`
+	Ends    map[string]*PREndRec `json:"ends,omitempty"`
 }
+
+// PREndRec is what GitHub said of a PR when Checked: "merged" (final),
+// "closed" or "open" (asked again after endRecheck).
+type PREndRec struct {
+	State    string    `json:"state"`
+	MergedAt string    `json:"merged_at,omitempty"`
+	Checked  time.Time `json:"checked"`
+}
+
+// endRecheck is how long an answer of open or closed is trusted; merged is
+// for good. dependsLookups is how many PRs one pass of ccs watch, or one
+// ccs depends listing, asks GitHub about beyond those it must judge this
+// pass; the rest wait for the next, oldest answer first.
+const (
+	endRecheck     = 30 * time.Minute
+	dependsLookups = 20
+)
 
 func DependsPath() string { return filepath.Join(filepath.Dir(state.SettingsPath), "depends.json") }
 
@@ -266,21 +288,30 @@ var PREnd = func(pr string) (ended, mergedAt string, err error) {
 // this pass's searches first, then what the state knew, and GitHub itself
 // (PREnd, once a pass) for a PR neither settles: one the watch doesn't
 // cover, or one the state has open that the open search no longer lists
-// (the merged search can lag). Not knowing counts as not merged.
+// (the merged search can lag); a merge GitHub told of on an earlier pass
+// (deps.Ends) is final and never asked again. Not knowing counts as not
+// merged. What GitHub says is kept in learned, for settleDepends to save.
 type mergeOrder struct {
-	deps   DependsFile
-	known  map[string]*WatchedPR
-	open   map[string]bool
-	merged map[string]time.Time // each PR known to have merged, and when (zero: time unknown)
-	closed map[string]bool      // each PR known to have closed without merging
-	fresh  map[string]bool      // of those, the ones GitHub said so of this pass
-	asked  map[string]bool
+	deps    DependsFile
+	known   map[string]*WatchedPR
+	open    map[string]bool
+	merged  map[string]time.Time // each PR known to have merged, and when (zero: time unknown)
+	closed  map[string]bool      // each PR known to have closed without merging
+	fresh   map[string]bool      // of those, the ones GitHub said so of this pass
+	asked   map[string]bool
+	learned map[string]*PREndRec // GitHub's answers this pass
+	now     time.Time
 }
 
-func newMergeOrder(deps DependsFile, known map[string]*WatchedPR, open, merged []WatchedPR) *mergeOrder {
-	q := &mergeOrder{deps: deps, known: known, open: map[string]bool{}, merged: map[string]time.Time{}, closed: map[string]bool{}, fresh: map[string]bool{}, asked: map[string]bool{}}
+func newMergeOrder(deps DependsFile, known map[string]*WatchedPR, open, merged []WatchedPR, now time.Time) *mergeOrder {
+	q := &mergeOrder{deps: deps, known: known, open: map[string]bool{}, merged: map[string]time.Time{}, closed: map[string]bool{}, fresh: map[string]bool{}, asked: map[string]bool{}, learned: map[string]*PREndRec{}, now: now}
 	for _, p := range open {
 		q.open[p.URL] = true
+	}
+	for u, e := range deps.Ends {
+		if e.State == "merged" {
+			q.merged[u] = parseTime(e.MergedAt)
+		}
 	}
 	for u, p := range known {
 		if p.State == "merged" {
@@ -291,6 +322,16 @@ func newMergeOrder(deps DependsFile, known map[string]*WatchedPR, open, merged [
 		q.merged[p.URL] = parseTime(p.MergedAt)
 	}
 	return q
+}
+
+// ask is PREnd, its answer kept in learned.
+func (q *mergeOrder) ask(u string) (ended, at string, err error) {
+	q.asked[u] = true
+	ended, at, err = PREnd(u)
+	if err == nil {
+		q.learned[u] = &PREndRec{State: ended, MergedAt: at, Checked: q.now}
+	}
+	return ended, at, err
 }
 
 // mergedAt: whether u has merged, and when.
@@ -305,8 +346,7 @@ func (q *mergeOrder) mergedAt(u string) (bool, time.Time) {
 		q.closed[u] = true
 		return false, time.Time{}
 	}
-	q.asked[u] = true
-	ended, at, err := PREnd(u)
+	ended, at, err := q.ask(u)
 	if err != nil {
 		state.LogActivity("pr watch: couldn't tell whether %s, which another PR waits for, has merged: %v", u, err)
 		return false, time.Time{}
@@ -412,8 +452,7 @@ func (q *mergeOrder) closedNow(u string) bool {
 	if q.asked[u] {
 		return false
 	}
-	q.asked[u] = true
-	ended, at, err := PREnd(u)
+	ended, at, err := q.ask(u)
 	if err != nil {
 		state.LogActivity("pr watch: couldn't tell whether %s, which another PR waits for, is still closed: %v", u, err)
 		return false
@@ -486,6 +525,9 @@ func listBlocked(u string, deps DependsFile, st PRWatchState, online bool) (bloc
 			}
 			return p.State == "merged"
 		}
+		if e := deps.Ends[a]; e != nil && e.State == "merged" {
+			return true // final
+		}
 		if judged {
 			if slices.Contains(st.PRs[u].ClosedAfter, a) {
 				closed = append(closed, a)
@@ -550,57 +592,228 @@ func openBlockers(blocked, closed []string) []string {
 	return open
 }
 
-// pruneDepends forgets the dependencies of PRs the state says have ended.
-func pruneDepends(st *PRWatchState) {
-	ended := func(d *DependsFile) bool {
+// endView is what is known of the PRs the merge order names: the watcher's
+// state st, then GitHub's answers in ends (merged for good, the others while
+// under endRecheck old).
+type endView struct {
+	st   PRWatchState
+	ends map[string]*PREndRec
+	now  time.Time
+}
+
+// answer is ends[u] when it can still be trusted.
+func (v endView) answer(u string) *PREndRec {
+	if e := v.ends[u]; e != nil && (e.State == "merged" || v.now.Sub(e.Checked) < endRecheck) {
+		return e
+	}
+	return nil
+}
+
+// end is a dependent PR's state ("open", "merged" or "closed"), if known.
+// The watcher's state comes first: a PR it has open is one it will judge
+// (merged_early needs its record) when it sees it end.
+func (v endView) end(u string) (string, bool) {
+	if p := v.st.PRs[u]; p != nil {
+		return p.State, true
+	}
+	if e := v.answer(u); e != nil {
+		return e.State, true
+	}
+	return "", false
+}
+
+// prereq is a prerequisite's state, if known: a merge GitHub told of is
+// final, whatever the watcher's state last saw.
+func (v endView) prereq(u string) (string, bool) {
+	if e := v.ends[u]; e != nil && e.State == "merged" {
+		return "merged", true
+	}
+	return v.end(u)
+}
+
+// unsettled is the PRs the records name whose state isn't known: each
+// record's own PR, and the prerequisites of those not known to have ended.
+// Never asked first, then the longest unasked.
+func (v endView) unsettled(d DependsFile) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(u string) {
+		if !seen[u] {
+			seen[u] = true
+			out = append(out, u)
+		}
+	}
+	for u, dep := range d.Depends {
+		s, ok := v.end(u)
+		if !ok {
+			add(u)
+		} else if s != "open" {
+			continue
+		}
+		for _, a := range dep.After {
+			if _, ok := v.prereq(a); !ok {
+				add(a)
+			}
+		}
+	}
+	checked := func(u string) time.Time {
+		if e := v.ends[u]; e != nil {
+			return e.Checked
+		}
+		return time.Time{}
+	}
+	slices.SortFunc(out, func(a, b string) int {
+		if c := checked(a).Compare(checked(b)); c != 0 {
+			return c
+		}
+		return strings.Compare(a, b)
+	})
+	return out
+}
+
+// settledRecord: a record that can go, since its PR has merged or closed,
+// or every PR it waits for has merged (and no dropped wait is still to be
+// told of).
+func (v endView) settledRecord(u string, dep *PRDepend) bool {
+	if s, ok := v.end(u); ok && s != "open" {
+		return true
+	}
+	if len(dep.After) == 0 || len(dep.Dropped) > 0 {
+		return false
+	}
+	for _, a := range dep.After {
+		if s, _ := v.prereq(a); s != "merged" {
+			return false
+		}
+	}
+	return true
+}
+
+// settle asks GitHub about at most dependsLookups of the PRs the records
+// name that neither st nor an earlier answer settles (learned: answers this
+// pass already has), and saves the answers in the file's Ends; with prune it
+// also forgets the records that are settled, and the answers no record
+// names any more. It returns the view with every answer, and the records as
+// they now stand (in memory, if saving failed).
+func settle(st PRWatchState, learned map[string]*PREndRec, now time.Time, prune bool) (endView, DependsFile) {
+	d := LoadDepends()
+	v := endView{st: st, ends: map[string]*PREndRec{}, now: now}
+	for u, e := range d.Ends {
+		v.ends[u] = e
+	}
+	fresh := map[string]*PREndRec{}
+	for u, e := range learned {
+		v.ends[u], fresh[u] = e, e
+	}
+	asked := 0
+	for _, u := range v.unsettled(d) {
+		if asked == dependsLookups {
+			break
+		}
+		asked++
+		ended, at, err := PREnd(u)
+		if err != nil {
+			state.LogActivity("ccs depends: couldn't tell whether %s has merged: %v", u, err)
+			continue
+		}
+		e := &PREndRec{State: ended, MergedAt: at, Checked: now}
+		v.ends[u], fresh[u] = e, e
+	}
+	apply := func(d *DependsFile) bool {
 		changed := false
-		for u := range d.Depends {
-			if p := st.PRs[u]; p != nil && p.State != "open" {
-				delete(d.Depends, u)
+		if d.Ends == nil {
+			d.Ends = map[string]*PREndRec{}
+		}
+		for u, e := range fresh {
+			if o := d.Ends[u]; o != nil && (o.State == "merged" || *o == *e) {
+				continue // merged is final
+			}
+			d.Ends[u], changed = e, true
+		}
+		if prune {
+			for u, dep := range d.Depends {
+				if v.settledRecord(u, dep) {
+					delete(d.Depends, u)
+					changed = true
+				}
+			}
+		}
+		named := map[string]bool{}
+		for u, dep := range d.Depends {
+			named[u] = true
+			for _, a := range dep.After {
+				named[a] = true
+			}
+		}
+		for u := range d.Ends {
+			if !named[u] {
+				delete(d.Ends, u)
 				changed = true
 			}
 		}
 		return changed
 	}
-	if d := LoadDepends(); !ended(&d) {
-		return
+	// A dry run on a copy first, so a pass with nothing to change takes no lock.
+	dry := DependsFile{Depends: maps.Clone(d.Depends), Ends: maps.Clone(d.Ends)}
+	if !apply(&dry) {
+		return v, d
 	}
-	if err := WithDepends(ended); err != nil {
-		state.LogActivity("pr watch: couldn't prune the PR dependencies: %v", err)
+	var saved DependsFile
+	if err := WithDepends(func(f *DependsFile) bool { c := apply(f); saved = *f; return c }); err != nil {
+		state.LogActivity("ccs depends: couldn't save what GitHub said of the merge order's PRs: %v", err)
+		return v, dry
 	}
+	return v, saved
+}
+
+// settleDepends is a ccs watch pass's settle, once its events are written
+// and its state saved: the records of PRs that have ended, or whose waits
+// have all merged, go, whether or not the watch covers them (another
+// author's PR, another owner's, or one merged longer ago than it keeps).
+func settleDepends(st *PRWatchState, learned map[string]*PREndRec, now time.Time) {
+	settle(*st, learned, now, true)
 }
 
 // DependRow is one line of ccs depends: a PR and what it still waits for.
 type DependRow struct {
-	PR      string   `json:"pr"`
-	After   []string `json:"after"`
-	Waiting []string `json:"waiting"`          // those of After not known to have merged
-	Closed  []string `json:"closed,omitempty"` // those of Waiting closed without merging (ccs watch drops them)
-	By      string   `json:"by,omitempty"`
+	PR        string   `json:"pr"`
+	After     []string `json:"after"`
+	Waiting   []string `json:"waiting"`             // those of After not known to have merged
+	Closed    []string `json:"closed,omitempty"`    // those of Waiting closed without merging (ccs watch drops them)
+	Unchecked []string `json:"unchecked,omitempty"` // those of Waiting GitHub hasn't been asked about yet
+	By        string   `json:"by,omitempty"`
 }
 
-// DependsList is every recorded dependency, by what the watcher's state
-// knows (a prerequisite it doesn't know counts as still waited for).
+// DependsList is every recorded dependency whose PR is still open (or not
+// known to have ended), each prerequisite judged by the watcher's state,
+// then GitHub's answers: at most dependsLookups asked now, the answers
+// saved for the next listing and ccs watch. With no ccs watch running, it
+// also forgets the settled records, as a pass would.
 func DependsList() []DependRow {
-	d := LoadDepends()
 	st, _ := LoadPRWatchState()
-	merged := func(u string) bool { return st.PRs[u] != nil && st.PRs[u].State == "merged" }
+	v, d := settle(st, nil, time.Now(), !PRWatchRunning())
 	rows := []DependRow{}
 	for u, dep := range d.Depends {
 		if len(dep.After) == 0 {
 			continue // only dropped waits, about to be cleared
 		}
-		w := d.unmetAfter(u, merged)
+		if s, ok := v.end(u); ok && s != "open" {
+			continue // ended: nothing left to order
+		}
+		w := d.unmetAfter(u, func(a string) bool { s, _ := v.prereq(a); return s == "merged" })
 		if w == nil {
 			w = []string{}
 		}
-		var closed []string
+		var closed, unchecked []string
 		for _, a := range w {
-			if st.PRs[a] != nil && st.PRs[a].State == "closed" {
+			switch s, ok := v.prereq(a); {
+			case !ok:
+				unchecked = append(unchecked, a)
+			case s == "closed":
 				closed = append(closed, a)
 			}
 		}
-		rows = append(rows, DependRow{PR: u, After: dep.After, Waiting: w, Closed: closed, By: dep.By})
+		rows = append(rows, DependRow{PR: u, After: dep.After, Waiting: w, Closed: closed, Unchecked: unchecked, By: dep.By})
 	}
 	slices.SortFunc(rows, func(a, b DependRow) int { return strings.Compare(a.PR, b.PR) })
 	return rows
@@ -660,6 +873,9 @@ func RunDepends(args []string, stdout, stderr io.Writer) int {
 			}
 			if len(r.Closed) > 0 {
 				line += "  (" + prNames(r.Closed) + " closed without merging: ccs watch drops it)"
+			}
+			if len(r.Unchecked) > 0 {
+				line += "  (not checked with GitHub yet: " + prNames(r.Unchecked) + ")"
 			}
 			fmt.Fprintf(stdout, "%s\n   %s\n", line, r.PR)
 		}

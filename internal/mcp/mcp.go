@@ -91,7 +91,7 @@ func mcpHandle(method string, params json.RawMessage, load mcpSource) (any, map[
 				"Use search_sessions to find a past conversation by what was said in it, list_sessions for recent ones, " +
 				"and read_session to read one. Sessions are the user's private history; quote only what's relevant. " +
 				"launch_session starts a named session in a new iTerm tab or tmux window and close_session stops one and closes its tab; restart_session stops one and resumes it in a new tab (your own once your turn ends). A session you launch is your child, and adopt_session moves one under you (or another session). " +
-				"list_prs lists the user's open PRs with the session that owns each (or with merged, the recent merges and who merged them); claim_pr records a PR's owner and depends the order PRs must merge in. " +
+				"list_prs lists the user's open PRs with the session that owns each (or with merged, the recent merges and who merged them); claim_pr records the owner of a PR or a Slack thread, list_claims says who owns one, and depends the order PRs must merge in. " +
 				"send_message messages another running session by name, whatever its agent (Claude Code, Codex or agy), as this session; read_messages returns messages sent to this session that didn't arrive in its conversation (always so for agy): call it when your brief or a message says to. " +
 				"list_items, list_add, list_done, list_edit and list_drop keep your own lists (todos by default, or any name such as ideas), kept under your session name (an orchestrator keeps its plan on its todos); pass session to read another's, or to tick an item it assigned you. " +
 				"profile_ccs records a CPU, heap or trace profile of a running ccs (the TUI by default) that stops by itself.",
@@ -259,15 +259,26 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "claim_pr",
-		"description": "Record that a running session owns a PR (as ccs claim), so ccs watch tells it of the PR's failing checks, conflicts and new review threads and list_prs names it as the owner. Without session, the claim is yours; with session, it's for the running session of that name (an orchestrator claiming for a session it runs). Another session's claim on the PR stays beside it, and two owners show as contested in list_prs. Claims end when the PR merges or closes, or the session stops. With release, the session's claim is dropped instead, and ccs watch won't claim it back for it.",
+		"description": "Record that a running session owns a PR or a Slack thread (as ccs claim). A PR: ccs watch tells the owner of its failing checks, conflicts and new review threads, and list_prs names it as the owner. A Slack thread (thread, or slack:<channel id>/<thread ts> or a Slack link in pr): list_claims names its owner, so other sessions leave the thread to it. Without session, the claim is yours; with session, it's for the running session of that name (an orchestrator claiming for a session it runs). Another session's claim stays beside it, and two owners show as contested. A PR's claim ends when it merges or closes; any claim ends when the session stops. With release, the session's claim is dropped instead, and ccs watch won't claim a PR back for it.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"pr":      map[string]any{"type": "string", "description": "the PR's address, https://github.com/owner/repo/pull/N"},
+				"pr":      map[string]any{"type": "string", "description": "the PR's address, https://github.com/owner/repo/pull/N (or a Slack thread, as in thread)"},
+				"thread":  map[string]any{"type": "string", "description": "instead of pr: a Slack thread, slack:<channel id>/<thread ts> or a Slack link to it"},
 				"session": map[string]any{"type": "string", "description": "optional: the name of the running session that owns it; default your own session"},
 				"release": map[string]any{"type": "boolean", "description": "drop the claim instead; default false"},
 			},
-			"required": []string{"pr"},
+		},
+	},
+	{
+		"name":        "list_claims",
+		"description": "Who owns what (as ccs claims --json), from ccs's claims alone, never GitHub: with target (a PR address, or a Slack thread as slack:<channel id>/<thread ts> or a Slack link), the live sessions that claim it (owners, owners_detail with kind and session id, contested when two or more); without, every claimed Slack thread and PR with a running owner, threads first. Check before posting to a Slack thread or reviewing, approving or commenting on a PR: one another session owns is its to act on, so message that session instead.",
+		"inputSchema": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"target":       map[string]any{"type": "string", "description": "optional: the PR or Slack thread to ask about"},
+				"threads_only": map[string]any{"type": "boolean", "description": "without target: list only Slack thread claims; default false"},
+			},
 		},
 	},
 	{
@@ -365,15 +376,18 @@ func reportCall(raw json.RawMessage) (string, error) {
 	return reportJSON(withPrevious(cards, a.Save == nil || *a.Save)), nil
 }
 
-// prCall runs list_prs, claim_pr and depends, which need no transcripts.
+// prCall runs list_prs, claim_pr, list_claims and depends, which need no transcripts.
 func prCall(name string, raw json.RawMessage) (string, error) {
 	var a struct {
-		Merged  bool     `json:"merged"`
-		PR      string   `json:"pr"`
-		Session string   `json:"session"`
-		Release bool     `json:"release"`
-		After   []string `json:"after"`
-		Drop    bool     `json:"drop"`
+		Merged      bool     `json:"merged"`
+		PR          string   `json:"pr"`
+		Thread      string   `json:"thread"`
+		Target      string   `json:"target"`
+		ThreadsOnly bool     `json:"threads_only"`
+		Session     string   `json:"session"`
+		Release     bool     `json:"release"`
+		After       []string `json:"after"`
+		Drop        bool     `json:"drop"`
 	}
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &a); err != nil {
@@ -381,14 +395,28 @@ func prCall(name string, raw json.RawMessage) (string, error) {
 		}
 	}
 	if name == "claim_pr" {
-		if a.PR == "" {
-			return "", errors.New("pr is required")
+		target := strings.TrimSpace(cmp.Or(a.PR, a.Thread))
+		switch {
+		case a.PR != "" && a.Thread != "":
+			return "", errors.New("give pr or thread, not both")
+		case target == "":
+			return "", errors.New("pr (or thread) is required")
 		}
-		return github.ClaimAs(strings.TrimSpace(a.PR), strings.TrimSpace(a.Session), a.Release, time.Now())
+		return github.ClaimAs(target, strings.TrimSpace(a.Session), a.Release, time.Now())
 	}
 	var args []string
 	run := github.RunPRs
 	switch name {
+	case "list_claims":
+		run, args = github.RunClaims, []string{"--json"}
+		if t := strings.TrimSpace(a.Target); t != "" {
+			if a.ThreadsOnly {
+				return "", errors.New("give target or threads_only, not both")
+			}
+			args = append(args, t)
+		} else if a.ThreadsOnly {
+			args = append(args, "--threads")
+		}
 	case "list_prs":
 		args = []string{"--json"}
 		if a.Merged {
@@ -722,7 +750,7 @@ func Call(name string, raw json.RawMessage, load mcpSource) (string, error) {
 	if name == "launch_session" || name == "close_session" || name == "restart_session" || name == "switch_session" || name == "adopt_session" {
 		return mcpSessionCall(name, raw)
 	}
-	if name == "list_prs" || name == "claim_pr" || name == "depends" {
+	if name == "list_prs" || name == "claim_pr" || name == "list_claims" || name == "depends" {
 		return prCall(name, raw)
 	}
 	if name == "orchestrator_report" {

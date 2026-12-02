@@ -90,7 +90,10 @@ Usage: ccs [filter] [-- claude-flags...]
                             that claimed them what's failing (see ccs watch --help)
        ccs claim <PR URL>   Record that the session running it owns the PR (--release drops it);
                             ccs watch does it for the session that opened a PR
-                            (a Claude Code, Codex or agy session)
+                            (a Claude Code, Codex or agy session). A Slack thread too:
+                            ccs claim slack:<channel id>/<thread ts>, or its Slack link
+       ccs claims [<PR or thread>]   What running sessions claim, threads then PRs, with their
+                            owners (--json, --threads); with one, who owns it
        ccs prs [flags]      Your open PRs with their owning sessions (--json, --statusline, --claude-session-id / --codex-session-id / --agy-session-id <id>);
                             --merged lists what merged and which session merged it
        ccs depends <PR> --after <PR>   Record that a PR must not merge before another has; ccs watch
@@ -343,6 +346,9 @@ func Main(v string) {
 	}
 	if len(args) > 0 && args[0] == "claim" {
 		os.Exit(github.RunClaim(args[1:], os.Stdout, os.Stderr))
+	}
+	if len(args) > 0 && args[0] == "claims" {
+		os.Exit(github.RunClaims(args[1:], os.Stdout, os.Stderr))
 	}
 	if len(args) > 0 && args[0] == "review" {
 		fmt.Fprintln(os.Stderr, "ccs review is gone:", github.ReviewMoved)
@@ -732,7 +738,7 @@ var cliCommands = map[string]stats.Feature{
 	"prune": "cli.prune", "launch": "cli.launch", orchestratorName: "cli.orchestrator",
 	state.LegacyOrchestratorName: "cli.orchestrator", "reorg": "cli.reorg", "adopt": "cli.adopt",
 	"close": "cli.close", "restart": "cli.restart", "switch": "cli.switch", "link": "cli.link", "watch": "cli.watch",
-	"claim": "cli.claim", "review": "cli.review", "prs": "cli.prs",
+	"claim": "cli.claim", "claims": "cli.claims", "review": "cli.review", "prs": "cli.prs",
 	"orchestrator-report": "cli.orchestrator_report", "depends": "cli.depends", "profile": "cli.profile",
 	"sessions": "cli.sessions", "mcp": "cli.mcp", "stats": "cli.stats", "list-notices": "cli.list_notices",
 }

@@ -165,6 +165,45 @@ func TestClaimPRForANamedSession(t *testing.T) {
 	}
 }
 
+func TestClaimThreadAndListClaims(t *testing.T) {
+	t.Cleanup(func() { os.Remove(github.ClaimsPath()) })
+	oldNamed, oldLive := github.LiveNamed, github.LiveAmong
+	t.Cleanup(func() { github.LiveNamed, github.LiveAmong = oldNamed, oldLive })
+	w := github.PRClaim{Session: "sid-w", Name: "worker", PID: 4242, ProcStart: "x"}
+	github.LiveNamed = func(name string) []github.PRClaim {
+		if name == "worker" {
+			return []github.PRClaim{w}
+		}
+		return nil
+	}
+	github.LiveAmong = func([]int) map[int]github.PRClaim { return map[int]github.PRClaim{4242: w} }
+	th := "slack:C0TEST01/1700000000.000100"
+	if text, err := Call("claim_pr", json.RawMessage(`{"thread":"`+th+`","session":"worker"}`), nil); err != nil || text != "worker owns "+th {
+		t.Fatalf("claim by thread: %q %v", text, err)
+	}
+	if text, err := Call("claim_pr", json.RawMessage(`{"pr":"https://example.slack.com/archives/C0TEST01/p1700000000000100","session":"worker"}`), nil); err != nil || text != "worker owns "+th {
+		t.Fatalf("claim a link through pr: %q %v", text, err)
+	}
+	for _, bad := range []string{`{}`, `{"pr":"https://github.com/o/r/pull/1","thread":"` + th + `"}`} {
+		if _, err := Call("claim_pr", json.RawMessage(bad), nil); err == nil {
+			t.Errorf("%s should be refused", bad)
+		}
+	}
+	text, err := Call("list_claims", json.RawMessage(`{"target":"`+th+`"}`), nil)
+	var r github.ClaimRow
+	if err != nil || json.Unmarshal([]byte(text), &r) != nil || len(r.Detail) != 1 || r.Detail[0].Session != "sid-w" {
+		t.Errorf("owner of the thread: %v %s", err, text)
+	}
+	text, err = Call("list_claims", json.RawMessage(`{"threads_only":true}`), nil)
+	var rows []github.ClaimRow
+	if err != nil || json.Unmarshal([]byte(text), &rows) != nil || len(rows) != 1 || rows[0].Target != th {
+		t.Errorf("thread claims: %v %s", err, text)
+	}
+	if _, err := Call("list_claims", json.RawMessage(`{"target":"`+th+`","threads_only":true}`), nil); err == nil {
+		t.Error("target and threads_only together should be refused")
+	}
+}
+
 func TestDependsTool(t *testing.T) {
 	t.Cleanup(func() { os.Remove(github.DependsPath()) })
 	old := github.LiveByPID

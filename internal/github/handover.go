@@ -1,6 +1,7 @@
 package github
 
 import (
+	"errors"
 	"slices"
 	"time"
 
@@ -45,5 +46,6 @@ func MoveClaims(from, to string) ([]string, error) {
 		}
 		return changed
 	})
-	return moved, err
+	threads, terr := moveThreads(from, to)
+	return append(moved, threads...), errors.Join(err, terr)
 }

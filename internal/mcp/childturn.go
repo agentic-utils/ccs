@@ -2,11 +2,13 @@ package mcp
 
 // `ccs hook stop` is a Claude Code Stop hook: Claude Code runs it the moment
 // a session's turn ends. When the session has a recorded parent (it was
-// launched or adopted by an orchestrator), the hook tells that parent, if it
-// is running, what the child is doing now: a child_turn notice over the
-// parent's socket in ccs's own automatic-notice envelope (never the user's),
-// and a child_turn line in pr-events.jsonl either way. It never prints
-// anything, so it can't stop the turn from ending.
+// launched or adopted by an orchestrator) and the turn ended somewhere worth
+// telling (worthTelling: waiting on the user, stalled, done, an API error, or
+// a PR opened or merged in the turn), the hook tells that parent, if it is
+// running: a child_turn notice over the parent's socket in ccs's own
+// automatic-notice envelope (never the user's). Every decision, told or
+// skipped, is a child_turn line in pr-events.jsonl. It never prints anything,
+// so it can't stop the turn from ending.
 
 import (
 	"bufio"
@@ -18,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -80,7 +83,9 @@ type ChildTurnEvent struct {
 	SessionID string     `json:"session_id"`
 	Parent    string     `json:"parent"`
 	ParentID  string     `json:"parent_id,omitempty"`
-	Bucket    string     `json:"bucket"`
+	Bucket    string     `json:"bucket,omitempty"`
+	Why       []string   `json:"why,omitempty"`     // why it was worth telling, the notice's first line
+	Skipped   string     `json:"skipped,omitempty"` // why nothing was sent; "" when it was`
 	Reason    string     `json:"reason,omitempty"`
 	Last      string     `json:"last,omitempty"`
 	PRs       []TriagePR `json:"prs,omitempty"`
@@ -97,7 +102,7 @@ type childNotices struct {
 
 type childNoticeRec struct {
 	At     time.Time `json:"at"`
-	Bucket string    `json:"bucket"`
+	Bucket string    `json:"bucket"` // the notice's debounce key (noticeKey)
 }
 
 var childNoticesPath = func() string { return filepath.Join(filepath.Dir(state.SettingsPath), "child-notices.json") }
@@ -162,7 +167,10 @@ type turnTail struct {
 	Close  bool     // a ccs close notice started the turn or was queued into it
 	Mixed  bool     // something else was queued into it: the user, a session, or anything not the harness's
 	SentTo []string // the "to" of each SendMessage call since it
+	PRActs []string // what the turn did to PRs, as the notice says it: "opened r#12", "merged r#3"
 	Conv   transcript.Conversation
+
+	prCalls map[string][]github.PRCmd // Bash calls of the turn that run gh pr create or merge, by tool-use id, until their result
 }
 
 // byNotice: the turn is an automatic notice's alone, so telling the parent
@@ -229,6 +237,7 @@ func (t *turnTail) note(line []byte) {
 			parts[i] = strings.TrimSpace(parts[i])
 		}
 		t.Prompt, t.SentTo, t.Auto, t.Close, t.Mixed = strings.Join(parts, "\n"), nil, false, false, false
+		t.PRActs, t.prCalls = nil, nil
 		for _, p := range parts {
 			t.Auto = t.Auto || autoNotice.MatchString(p)
 			t.Close = t.Close || closeNotice.MatchString(p)
@@ -255,35 +264,127 @@ func (t *turnTail) note(line []byte) {
 			return
 		}
 		var blocks []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
+			Type      string          `json:"type"`
+			Text      string          `json:"text"`
+			ToolUseID string          `json:"tool_use_id"`
+			IsError   bool            `json:"is_error"`
+			Content   json.RawMessage `json:"content"`
 		}
 		json.Unmarshal(l.Message.Content, &blocks)
 		var text []string
+		results := false
 		for _, b := range blocks {
-			if b.Type == "tool_result" {
-				return
-			}
-			if b.Type == "text" {
+			switch b.Type {
+			case "tool_result":
+				results = true
+				if cmds, ok := t.prCalls[b.ToolUseID]; ok {
+					delete(t.prCalls, b.ToolUseID)
+					if !b.IsError {
+						t.notePRActs(cmds, resultText(b.Content))
+					}
+				}
+			case "text":
 				text = append(text, b.Text)
 			}
 		}
-		if len(text) > 0 {
+		if len(text) > 0 && !results {
 			prompt(text...)
 		}
 	case "assistant":
 		var blocks []struct {
 			Type  string `json:"type"`
+			ID    string `json:"id"`
 			Name  string `json:"name"`
 			Input struct {
-				To string `json:"to"`
+				To      string `json:"to"`
+				Command string `json:"command"`
 			} `json:"input"`
 		}
 		json.Unmarshal(l.Message.Content, &blocks)
 		for _, b := range blocks {
-			if b.Type == "tool_use" && b.Name == "SendMessage" {
+			switch {
+			case b.Type != "tool_use":
+			case b.Name == "SendMessage":
 				t.SentTo = append(t.SentTo, b.Input.To)
+			case b.Name == "Bash" && transcript.GHPRCall(b.Input.Command):
+				if cmds := github.PRCmds(b.Input.Command); len(cmds) > 0 && b.ID != "" {
+					if t.prCalls == nil {
+						t.prCalls = map[string][]github.PRCmd{}
+					}
+					t.prCalls[b.ID] = cmds
+				}
 			}
+		}
+	}
+}
+
+// resultText is a tool result's text: a string, or its text blocks.
+func resultText(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var blocks []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	json.Unmarshal(raw, &blocks)
+	var parts []string
+	for _, b := range blocks {
+		if b.Type == "text" {
+			parts = append(parts, b.Text)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+// notePRActs adds what a gh pr create or merge that came back without an
+// error did: a create's PR is the address its output printed (unless other
+// gh commands ran beside it, when it's only "a PR"), a merge's
+// those its command names (gh prints nothing for a merge outside a
+// terminal) or its output does. Turning auto-merge off tells nothing.
+func (t *turnTail) notePRActs(cmds []github.PRCmd, out string) {
+	add := func(s string) {
+		if !slices.Contains(t.PRActs, s) {
+			t.PRActs = append(t.PRActs, s)
+		}
+	}
+	printed := transcript.GHOutputPRs(out)
+	for _, c := range cmds {
+		if c.Disable {
+			continue
+		}
+		var names []string
+		urls := printed
+		if c.Mixed {
+			urls = nil // a create beside other gh commands: what it printed may be theirs
+		}
+		if c.Merge {
+			urls = append(slices.Clone(c.URLs), printed...)
+		}
+		for _, u := range urls {
+			if n := github.PRName(u); !slices.Contains(names, n) {
+				names = append(names, n)
+			}
+		}
+		if c.Merge && len(names) == 0 {
+			for _, n := range c.Nums {
+				names = append(names, "#"+strconv.Itoa(n))
+			}
+		}
+		verb := "opened"
+		switch {
+		case c.Merge && c.Auto:
+			verb = "set auto-merge on"
+		case c.Merge:
+			verb = "merged"
+		}
+		if len(names) == 0 {
+			add(verb + " a PR")
+			continue
+		}
+		for _, n := range names {
+			add(verb + " " + n)
 		}
 	}
 }
@@ -302,14 +403,57 @@ func toParent(to, parent, socket string) bool {
 	return parent != "" && name == parent
 }
 
-// childTurnText is the notice the parent gets.
+// toldBuckets are the triage buckets a turn is worth telling by itself,
+// with how the notice puts them.
+var toldBuckets = map[string]string{
+	BucketWaitingOnUser: "needs the user",
+	BucketStalled:       "stalled",
+	BucketDone:          "is done",
+}
+
+// worthTelling is why a finished turn is worth telling the parent, each the
+// way the notice says it; nil for a routine turn (idle after ordinary work,
+// or waiting on CI, a reviewer, its tasks or a wake-up), which is told
+// nothing. The bucket is triage's, the PRs those the turn opened or merged.
+func worthTelling(row TriageRow, tail turnTail) []string {
+	why := slices.Clone(tail.PRActs)
+	if err := tail.Conv.LastError; err != "" {
+		why = append(why, "hit an API error: "+cut(strings.Join(strings.Fields(err), " "), 160))
+	}
+	if label, ok := toldBuckets[row.Bucket]; ok {
+		if row.Reason != "" {
+			label += " (" + row.Reason + ")"
+		}
+		why = append(why, label)
+	}
+	return why
+}
+
+// noticeKey is what the debounce compares: the same bucket, PRs and error
+// within childTurnDebounce is the same news.
+func noticeKey(e ChildTurnEvent, tail turnTail) string {
+	key := e.Bucket
+	if len(tail.PRActs) > 0 {
+		key += "|" + strings.Join(tail.PRActs, ",")
+	}
+	if tail.Conv.LastError != "" {
+		key += "|error"
+	}
+	return key
+}
+
+// childTurnText is the notice the parent gets: why first, then where the
+// child stands when that isn't the why.
 func childTurnText(e ChildTurnEvent) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s finished a turn · now %s", e.Session, e.Bucket)
-	if e.Reason != "" {
-		fmt.Fprintf(&b, " (%s)", e.Reason)
+	fmt.Fprintf(&b, "%s %s\n", e.Session, strings.Join(e.Why, " · "))
+	if _, told := toldBuckets[e.Bucket]; !told && e.Bucket != "" {
+		fmt.Fprintf(&b, "now %s", e.Bucket)
+		if e.Reason != "" {
+			fmt.Fprintf(&b, " (%s)", e.Reason)
+		}
+		b.WriteString("\n")
 	}
-	b.WriteString("\n")
 	if e.Last != "" {
 		fmt.Fprintf(&b, "last: %q\n", e.Last)
 	}
@@ -392,7 +536,7 @@ func stopHookTurn(stdin io.Reader, now time.Time) <-chan struct{} {
 		defer close(finished)
 		e, ok := childTurn(req, now)
 		if ok {
-			if err := github.WriteEventLines([]any{e}); err != nil {
+			if err := github.AppendEventLines([]any{e}); err != nil {
 				state.LogActivity("ccs hook stop: couldn't write child_turn for %s: %v", e.Session, err)
 			}
 		}
@@ -436,8 +580,8 @@ var hookSessions = func() map[string]sessions.LiveSession {
 }
 
 // childTurn decides and sends the notice for one finished turn, and is the
-// event to log; false when there is nothing to tell (no parent, a skipped
-// turn, notices off).
+// event to log, told or skipped (Skipped says why); false when the session
+// has no running parent record to decide for.
 func childTurn(req stopRequest, now time.Time) (ChildTurnEvent, bool) {
 	// Most sessions have no parent: decide that from the records and the
 	// hook's own claude process (its parent) before scanning every session.
@@ -502,14 +646,19 @@ func childTurn(req stopRequest, now time.Time) (ChildTurnEvent, bool) {
 		state.LogActivity("ccs hook stop: %s: %v", me.Stat.Name, err)
 		return ChildTurnEvent{}, false
 	}
+	e := ChildTurnEvent{At: now.UTC().Format(time.RFC3339), Event: "child_turn", Session: cmpOr(me.Stat.Name, rec.Child), SessionID: req.SessionID, Parent: rec.Parent, ParentID: cmpOr(pid, rec.ParentID)}
+	skip := func(why string) (ChildTurnEvent, bool) {
+		e.Skipped = why
+		return e, true
+	}
 	if tail.byNotice() {
-		return ChildTurnEvent{}, false // a notice's turn: telling the parent would cascade up the tree
+		return skip("started by an automatic ccs notice") // telling the parent would cascade up the tree
 	}
 	if ppid != 0 {
 		socket := parentSocket(ppid)
 		for _, to := range tail.SentTo {
 			if toParent(to, rec.Parent, socket) {
-				return ChildTurnEvent{}, false // it told the parent itself during the turn
+				return skip("it messaged the parent itself")
 			}
 		}
 	}
@@ -517,28 +666,30 @@ func childTurn(req stopRequest, now time.Time) (ChildTurnEvent, bool) {
 	me.Stat.Status, me.Stat.Since = "idle", now // the turn has just ended, whatever the file says yet
 	prs := ownedPRs(now)[ownerKey("claude", req.SessionID)]
 	row := triageOf(tail.Conv, me, prs, now, DefaultStallAfter)
-	if row.Bucket == BucketWaitingOnExternal {
-		// Waiting on CI, a reviewer, its tasks or a wake-up: the parent can do
-		// nothing yet, and ccs watch nudges the child when a check fails.
-		return ChildTurnEvent{}, false
+	e.Bucket, e.Reason, e.Last, e.PRs = row.Bucket, row.Reason, row.LastSaid, row.OpenPRs
+	if e.Why = worthTelling(row, tail); len(e.Why) == 0 {
+		// Idle after routine work, or waiting on CI, a reviewer, its tasks
+		// or a wake-up: nothing the parent can act on, and ccs watch nudges
+		// the child when a check fails.
+		return skip("routine turn: " + row.Bucket)
 	}
-	e := ChildTurnEvent{At: now.UTC().Format(time.RFC3339), Event: "child_turn", Session: cmpOr(me.Stat.Name, rec.Child), SessionID: req.SessionID, Parent: rec.Parent, ParentID: cmpOr(pid, rec.ParentID), Bucket: row.Bucket, Reason: row.Reason, Last: row.LastSaid, PRs: row.OpenPRs}
 
-	skip := false
+	key := noticeKey(e, tail)
+	var skipped string
 	withChildNotices(func(n *childNotices) bool {
 		if _, off := n.Off[rec.Parent]; off {
-			skip = true
+			skipped = "notices off for " + rec.Parent
 			return false
 		}
-		if last, ok := n.Last[req.SessionID]; ok && now.Sub(last.At) < childTurnDebounce && last.Bucket == e.Bucket {
-			skip = true
+		if last, ok := n.Last[req.SessionID]; ok && now.Sub(last.At) < childTurnDebounce && last.Bucket == key {
+			skipped = "same as the notice " + shortAgo(now.Sub(last.At)) + " ago"
 			return false
 		}
-		n.Last[req.SessionID] = childNoticeRec{At: now, Bucket: e.Bucket}
+		n.Last[req.SessionID] = childNoticeRec{At: now, Bucket: key}
 		return true
 	})
-	if skip {
-		return ChildTurnEvent{}, false
+	if skipped != "" {
+		return skip(skipped)
 	}
 	if ppid == 0 {
 		e.Error = "parent not running"

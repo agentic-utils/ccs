@@ -536,3 +536,24 @@ func (l *localActs) merger(p *WatchedPR, mergedAt time.Time) (*PRActor, string) 
 	}
 	return nil, MergeNotLocal
 }
+
+// PRCmd is one gh pr create or gh pr merge a shell command runs, as ccs
+// watch reads it: Merge (else a create), Auto (merge --auto), Disable
+// (merge --disable-auto), Mixed (a create beside other gh commands, so the
+// addresses printed may be theirs), and the PRs a merge names (URLs, or
+// bare Nums).
+type PRCmd struct {
+	Merge, Auto, Disable, Mixed bool
+	URLs                        []string
+	Nums                        []int
+}
+
+// PRCmds is the gh pr create and merge calls in cmd, by the rule ccs watch
+// uses to tell who opened and merged a PR (ghActs).
+func PRCmds(cmd string) []PRCmd {
+	var out []PRCmd
+	for _, a := range ghActs(cmd) {
+		out = append(out, PRCmd{Merge: a.Merge, Auto: a.Auto, Disable: a.Disable, Mixed: a.Mixed, URLs: a.URLs, Nums: a.Nums})
+	}
+	return out
+}

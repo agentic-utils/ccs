@@ -32,13 +32,13 @@ func TestChildTurnSkipsNoticeTurns(t *testing.T) {
 	taskNote := "<task-notification>\n<task-id>b1</task-id>\n<status>failed</status>\n<summary>Background command failed</summary>\n</task-notification>"
 	head := []any{userLine(at, "earlier ask", false), assistantLine(at.Add(time.Second), say("earlier answer"))}
 	step := 0
-	check := func(name string, told bool, lines ...any) {
+	check := func(name string, want bool, lines ...any) {
 		t.Helper()
 		step++
 		writeLines(t, path, append(append([]any{}, head...), lines...)...)
 		// An hour apart, so the debounce never decides.
-		if _, ok := childTurn(stop(path), now.Add(time.Duration(step)*time.Hour)); ok != told {
-			t.Errorf("%s: told %v, want %v", name, ok, told)
+		if e, ok := childTurn(stop(path), now.Add(time.Duration(step)*time.Hour)); told(e, ok) != want {
+			t.Errorf("%s: told %v, want %v", name, told(e, ok), want)
 		}
 	}
 	done := assistantLine(at.Add(80*time.Second), say("All done."))

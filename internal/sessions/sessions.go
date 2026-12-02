@@ -17,7 +17,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
 	"net"
 	"net/url"
 	"os"
@@ -485,14 +484,15 @@ func readBootID() string {
 // written again every tick. Only the live tick touches it, one at a time.
 var LastOpenRecord string
 
-// RecordOpen writes the live sessions with this boot's id when the set changes.
-// Atomic, so a restart mid-write leaves the previous record, not half of one.
-func RecordOpen(live map[string]bool) {
+// RecordOpen writes the live sessions (id to pid) with this boot's id when
+// the set changes, less any ccs close set out to stop (openNow). Atomic, so
+// a restart mid-write leaves the previous record, not half of one.
+func RecordOpen(live map[string]int) {
 	boot := BootID()
 	if boot == "" {
 		return
 	}
-	rec := OpenRecord{Boot: boot, Sessions: slices.Sorted(maps.Keys(live))}
+	rec := OpenRecord{Boot: boot, Sessions: openNow(live)}
 	data, _ := json.Marshal(rec)
 	if string(data) == LastOpenRecord {
 		return
@@ -500,8 +500,7 @@ func RecordOpen(live map[string]bool) {
 	if os.MkdirAll(filepath.Dir(OpenRecordPath), 0o700) != nil {
 		return
 	}
-	tmp := OpenRecordPath + ".tmp"
-	if os.WriteFile(tmp, data, 0o600) == nil && os.Rename(tmp, OpenRecordPath) == nil {
+	if writeAtomic(OpenRecordPath, data) == nil {
 		LastOpenRecord = string(data)
 	}
 }
@@ -1179,10 +1178,11 @@ func startingOn(name string) string {
 }
 
 // LaunchWait is how long launch waits for the session to show up, and
-// CloseWait how long close waits for its process to exit.
+// CloseWait how long close waits for its process to exit after SIGTERM
+// before SIGKILL.
 var (
 	LaunchWait = 20 * time.Second
-	CloseWait  = 10 * time.Second
+	CloseWait  = 30 * time.Second
 )
 
 // LookBin finds claude or codex (ccs isn't a shell, so no alias or function
@@ -1726,6 +1726,11 @@ func CloseByNameID(name, id string) (string, error) {
 // id is the session the caller means to stop (a Codex session's thread):
 // it's checked against what pid runs immediately before the signal, and
 // anything else (another session, or one that can't be read) stops nothing.
+// A process still there CloseWait after SIGTERM is checked again (killCheck)
+// and sent SIGKILL, then given KillWait to go. Once it's signalled, the
+// session is marked closed (markClosed), so the open-sessions record never
+// offers it for reopening after a restart, even if it couldn't be stopped.
+// Each step goes to the activity log.
 func CloseSession(name string, pid int, id string) (string, error) {
 	tty := proc.TTYOf(pid)
 	if tty == "" {
@@ -1734,26 +1739,103 @@ func CloseSession(name string, pid int, id string) (string, error) {
 	if id == "" {
 		return "", fmt.Errorf("%s (pid %d): which session it should be isn't known, so nothing was stopped", name, pid)
 	}
+	start := startOf(pid) // the process checked: a pid recycled later is never it
 	if err := SameSession(name, pid, id); err != nil {
 		return "", err
 	}
-	if err := proc.SignalPID(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+	err := proc.SignalPID(pid, syscall.SIGTERM)
+	markClosed(name, id, pid) // whatever comes of it, it isn't to be reopened
+	if err != nil && !errors.Is(err, syscall.ESRCH) {
+		state.LogActivity("close %s: SIGTERM to pid %d failed: %v", name, pid, err)
 		return "", fmt.Errorf("couldn't stop %s (pid %d): %v", name, pid, err)
 	}
-	deadline := time.Now().Add(CloseWait)
-	for proc.PIDAlive(pid) {
-		if time.Now().After(deadline) {
-			return "", fmt.Errorf("%s (pid %d) still running %s after SIGTERM; its tab on %s is left open", name, pid, CloseWait, tty)
+	state.LogActivity("close %s: sent SIGTERM to pid %d, waiting up to %s", name, pid, CloseWait)
+	if !waitGone(pid, start, CloseWait) {
+		state.LogActivity("close %s: pid %d still running %s after SIGTERM", name, pid, CloseWait)
+		if err := killCheck(pid, id, start); err != nil {
+			state.LogActivity("close %s: no SIGKILL: %v", name, err)
+			return "", fmt.Errorf("%s (pid %d) still running %s after SIGTERM, and %v, so it wasn't killed; its tab on %s is left open", name, pid, CloseWait, err, tty)
 		}
-		Sleep(100 * time.Millisecond)
+		if err := proc.SignalPID(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+			state.LogActivity("close %s: SIGKILL to pid %d failed: %v", name, pid, err)
+			return "", fmt.Errorf("%s (pid %d) still running %s after SIGTERM, and SIGKILL failed: %v; its tab on %s is left open", name, pid, CloseWait, err, tty)
+		}
+		state.LogActivity("close %s: sent SIGKILL to pid %d", name, pid)
+		if !waitGone(pid, start, KillWait) {
+			state.LogActivity("close %s: pid %d still running %s after SIGKILL", name, pid, KillWait)
+			return "", fmt.Errorf("%s (pid %d) still running %s after SIGKILL; its tab on %s is left open", name, pid, KillWait, tty)
+		}
+		state.LogActivity("close %s: pid %d gone after SIGKILL", name, pid)
+	} else {
+		state.LogActivity("close %s: pid %d exited", name, pid)
 	}
 	if !CloseTab(tty) {
 		if TTYEmptied(tty) {
+			state.LogActivity("close %s: its tab on %s closed itself", name, tty)
 			return fmt.Sprintf("closed %s (pid %d, %s; its tab closed itself)", name, pid, tty), nil
 		}
+		state.LogActivity("close %s: found no tab on %s to close", name, tty)
 		return "", fmt.Errorf("stopped %s (pid %d), but found no tab on %s to close", name, pid, tty)
 	}
+	state.LogActivity("close %s: closed its tab on %s", name, tty)
 	return fmt.Sprintf("closed %s (pid %d, %s)", name, pid, tty), nil
+}
+
+// KillWait is how long close waits for a process to go after SIGKILL.
+var KillWait = 5 * time.Second
+
+// startOf is pid's start time, zero when it can't be read.
+func startOf(pid int) time.Time {
+	return proc.ProcessStartTimes(map[string]int{strconv.Itoa(pid): pid})[pid]
+}
+
+// gone reports that the process close signalled has exited: pid isn't
+// running, or runs a process started at another time (pid recycled).
+func gone(pid int, start time.Time) bool {
+	if !proc.PIDAlive(pid) {
+		return true
+	}
+	if start.IsZero() {
+		return false
+	}
+	now := startOf(pid)
+	return !now.IsZero() && !now.Equal(start)
+}
+
+// waitGone waits up to d for gone.
+func waitGone(pid int, start time.Time, d time.Duration) bool {
+	deadline := time.Now().Add(d)
+	for !gone(pid, start) {
+		if time.Now().After(deadline) {
+			return false
+		}
+		Sleep(100 * time.Millisecond)
+	}
+	return true
+}
+
+// killCheck allows SIGKILL only to the process SIGTERM went to: pid must
+// still run session id (IdentityOf), or, when that can't be read (claude
+// removes its session file as it shuts down), still be the very process
+// that was checked and signalled, by its start time. Another session, a
+// changed start time, or neither readable refuses.
+func killCheck(pid int, id string, start time.Time) error {
+	now := startOf(pid)
+	same := !start.IsZero() && now.Equal(start)
+	if !start.IsZero() && !now.IsZero() && !same {
+		return fmt.Errorf("pid %d is another process now", pid)
+	}
+	got, err := IdentityOf(pid)
+	switch {
+	case err == nil && got == id:
+		return nil
+	case err == nil:
+		return fmt.Errorf("pid %d runs another session now (%s)", pid, got)
+	case same:
+		return nil // its session file went in the shutdown: the same process still
+	default:
+		return fmt.Errorf("which session pid %d runs can't be told: %v", pid, err)
+	}
 }
 
 // TabGoneWait is how long TTYEmptied waits for the last process on a tty

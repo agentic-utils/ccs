@@ -30,7 +30,7 @@ func MoveClaims(from, to string) ([]string, error) {
 	now := time.Now()
 	var moved []string
 	for _, pr := range prs {
-		if _, err := ClaimAs(pr, to, false, now); err != nil {
+		if _, err := ClaimAs(pr, to, false, false, now); err != nil {
 			state.LogActivity("handover: couldn't claim %s for %s: %v", pr, to, err)
 			continue
 		}

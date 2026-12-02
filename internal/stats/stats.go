@@ -225,6 +225,7 @@ var Registry = []Info{
 	{"watch.merged", "merged"},
 	{"watch.closed", "closed"},
 	{"watch.claimed", "a PR claimed"},
+	{"watch.claim_taken", "a PR or Slack thread claim taken from a running owner (ccs claim --take, or its orchestrator)"},
 	{"watch.session_stalled", "a session stalled"},
 	{"watch.session_done", "a session done"},
 	{"watch.session_active", "a session active again"},

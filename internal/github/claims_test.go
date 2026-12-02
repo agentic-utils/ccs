@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
 )
 
@@ -95,19 +96,114 @@ func TestClaimFindsAnAncestorSession(t *testing.T) {
 	}
 }
 
-func TestSecondClaimIsKeptAndConcurrentClaimsAllLand(t *testing.T) {
+// asNamed makes c a running session that claim_pr can claim for by name.
+func asNamed(t *testing.T, live map[int]PRClaim, c PRClaim) {
+	t.Helper()
+	live[c.PID] = c
+	old := LiveNamed
+	LiveNamed = func(name string) []PRClaim {
+		if name == c.Name {
+			return []PRClaim{c}
+		}
+		return nil
+	}
+	t.Cleanup(func() { LiveNamed = old })
+}
+
+// noticesTo records the claim notices sent, by the session told.
+func noticesTo(t *testing.T) map[string][]string {
+	t.Helper()
+	got := map[string][]string{}
+	old := SendClaimNotice
+	SendClaimNotice = func(c PRClaim, text string) error {
+		got[c.Name] = append(got[c.Name], text)
+		return nil
+	}
+	t.Cleanup(func() { SendClaimNotice = old })
+	return got
+}
+
+func TestALiveOwnersClaimIsRefusedUnlessTaken(t *testing.T) {
 	live := claimEnv(t)
+	told := noticesTo(t)
+	now := time.Now()
+	Claim(claimA, false, now)
+	asNamed(t, live, PRClaim{Session: "s-beta", Name: "beta", PID: 4242, ProcStart: "x"})
+	_, err := ClaimAs(claimA, "beta", false, false, now)
+	if err == nil || !strings.Contains(err.Error(), "owned by the running session alpha") || !strings.Contains(err.Error(), "--take") {
+		t.Fatalf("refused, naming the owner: %v", err)
+	}
+	if c := LoadClaims().Claims[claimA]; len(c) != 1 || c[0].Name != "alpha" {
+		t.Errorf("the owner's claim stays alone: %+v", c)
+	}
+	if len(told) != 0 {
+		t.Errorf("a refusal tells nobody: %v", told)
+	}
+
+	msg, err := ClaimAs(claimA, "beta", false, true, now)
+	if err != nil || msg != "beta owns "+claimA+" (taken from alpha, who was told)" {
+		t.Fatalf("take: %q %v", msg, err)
+	}
+	if c := LoadClaims().Claims[claimA]; len(c) != 1 || c[0].Name != "beta" {
+		t.Errorf("the claim moved: %+v", c)
+	}
+	if n := told["alpha"]; len(n) != 1 || !strings.Contains(n[0], "beta took over "+claimA) || !strings.Contains(n[0], "with ccs claim --take") {
+		t.Errorf("the old owner is told who took it: %v", told)
+	}
+	b, _ := os.ReadFile(PREventsPath())
+	if !strings.Contains(string(b), `"taken_from":"alpha"`) {
+		t.Errorf("the claimed event says whom from:\n%s", b)
+	}
+}
+
+func TestADeadOwnersClaimIsReplacedQuietly(t *testing.T) {
+	live := claimEnv(t)
+	told := noticesTo(t)
 	Claim(claimA, false, time.Now())
+	delete(live, os.Getppid()) // alpha stopped
 	live[4242] = PRClaim{Session: "s-beta", Name: "beta", PID: 4242, ProcStart: "x"}
-	delete(live, os.Getppid())
 	asSession(4242)
-	msg, _ := Claim(claimA, false, time.Now())
-	if !strings.Contains(msg, "also claimed by 1 other") {
-		t.Errorf("the second owner is told: %q", msg)
+	if msg, err := Claim(claimA, false, time.Now()); err != nil || msg != "beta owns "+claimA {
+		t.Fatalf("claim: %q %v", msg, err)
 	}
-	if c := LoadClaims().Claims[claimA]; len(c) != 2 || c[0].Name != "alpha" || c[1].Name != "beta" {
-		t.Errorf("both claims kept, in order: %+v", c)
+	if c := LoadClaims().Claims[claimA]; len(c) != 1 || c[0].Name != "beta" {
+		t.Errorf("the dead claim went: %+v", c)
 	}
+	if len(told) != 0 {
+		t.Errorf("nobody running to tell: %v", told)
+	}
+}
+
+func TestAnAncestorTakesWithoutAsking(t *testing.T) {
+	live := claimEnv(t)
+	told := noticesTo(t)
+	now := time.Now()
+	Claim(claimA, false, now) // alpha, a worker
+	// beta launched mid, which launched alpha
+	if err := sessions.SetParents([]sessions.ParentRec{
+		{Child: "alpha", Parent: "mid", ParentID: "s-mid"},
+		{Child: "mid", Parent: "beta", ParentID: "s-beta"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Remove(sessions.ParentsPath()) })
+	asNamed(t, live, PRClaim{Session: "s-beta", Name: "beta", PID: 4242, ProcStart: "x"})
+	msg, err := ClaimAs(claimA, "beta", false, false, now)
+	if err != nil || !strings.Contains(msg, "taken from alpha") {
+		t.Fatalf("an ancestor takes it: %q %v", msg, err)
+	}
+	if n := told["alpha"]; len(n) != 1 || !strings.Contains(n[0], "as its orchestrator") {
+		t.Errorf("told: %v", told)
+	}
+	// alpha, under beta, can't take it back without --take
+	if _, err := Claim(claimA, false, now); err == nil || !strings.Contains(err.Error(), "owned by the running session beta") {
+		t.Errorf("a child doesn't take from its parent: %v", err)
+	}
+}
+
+func TestConcurrentClaimsAllLand(t *testing.T) {
+	claimEnv(t)
+	Claim(claimA, false, time.Now())
 
 	// Many claims at once through the lock: none lost.
 	var wg sync.WaitGroup
@@ -152,11 +248,17 @@ func TestPRsListsOwnersAndFlags(t *testing.T) {
 	Claim(claimA, false, now)
 	Claim(claimB, false, now)
 	Claim("https://github.com/o/r/pull/9", false, now) // merged: dropped on read
+	oldLog := state.ActivityLogPath
+	state.ActivityLogPath = t.TempDir() + "/activity.log"
+	t.Cleanup(func() { state.ActivityLogPath = oldLog })
+	// A file from before one owner per PR: beta's claim beside alpha's older one.
 	live[4242] = PRClaim{Session: "s-beta", Name: "beta", PID: 4242, ProcStart: "x"}
-	delete(live, os.Getppid())
-	asSession(4242)
-	Claim(claimB, false, now) // contested
-	live[os.Getppid()] = PRClaim{Session: "s-alpha", Name: "alpha", PID: os.Getppid(), ProcStart: "Tue Nov  3 07:00:00 2026"}
+	WithClaims(func(c *ClaimsFile) bool {
+		beta := live[4242]
+		beta.ClaimedAt = now.Add(time.Second)
+		c.Claims[claimB] = append(c.Claims[claimB], beta)
+		return true
+	})
 
 	rep, err := PRsList("me", "o", false, now)
 	if err != nil {
@@ -169,10 +271,10 @@ func TestPRsListsOwnersAndFlags(t *testing.T) {
 	for _, r := range rep.PRs {
 		got[r.PR] = r
 	}
-	if r := got[claimB]; r.Group != "needs_you" || r.Status != "checks failing: setup" || !r.Contested || len(r.Owners) != 2 {
-		t.Errorf("a failed optional check needs you, claimed twice: %+v", r)
+	if r := got[claimB]; r.Group != "needs_you" || r.Status != "checks failing: setup" || strings.Join(r.Owners, ",") != "alpha" {
+		t.Errorf("a failed optional check needs you, the oldest live claim its owner: %+v", r)
 	}
-	if r := got[claimA]; r.Group != "ready" || r.Unowned || r.Contested || r.Owners[0] != "alpha" {
+	if r := got[claimA]; r.Group != "ready" || r.Unowned || r.Owners[0] != "alpha" {
 		t.Errorf("owned and ready: %+v", r)
 	}
 	if r := got[claimC]; !r.Unowned || r.Group != "waiting" {
@@ -184,23 +286,23 @@ func TestPRsListsOwnersAndFlags(t *testing.T) {
 	if _, ok := LoadClaims().Claims["https://github.com/o/r/pull/9"]; ok {
 		t.Error("a merged PR's claim is dropped")
 	}
-	if s := rep.StatusLine(); s != "PRs 1 ready · 1 need you · 1 unowned · 1 contested" {
+	if s := rep.StatusLine(); s != "PRs 1 ready · 1 need you · 1 unowned" {
 		t.Errorf("statusline %q", s)
 	}
-	if txt := rep.Text(); !strings.Contains(txt, "UNOWNED") || !strings.Contains(txt, "CONTESTED: alpha, beta") {
+	if txt := rep.Text(); !strings.Contains(txt, "UNOWNED") || !strings.Contains(txt, "[alpha]") {
 		t.Errorf("text flags them:\n%s", txt)
 	}
-
-	// The beta session stops: its claim goes, so claimB is no longer contested.
-	delete(live, 4242)
-	rep, _ = PRsList("me", "o", true, now)
-	for _, r := range rep.PRs {
-		if r.PR == claimB && (r.Contested || len(r.Owners) != 1) {
-			t.Errorf("a stopped session's claim is dropped: %+v", r)
-		}
-	}
 	if c := LoadClaims().Claims[claimB]; len(c) != 1 || c[0].Name != "alpha" {
-		t.Errorf("pruned on disk: %+v", c)
+		t.Errorf("the extra live claim is dropped on disk: %+v", c)
+	}
+	logged, _ := os.ReadFile(state.ActivityLogPath)
+	if n := strings.Count(string(logged), claimB+" had 2 running owners; kept the oldest, alpha, and dropped beta"); n != 1 {
+		t.Errorf("logged %d times, want once:\n%s", n, logged)
+	}
+	PRsList("me", "o", true, now)
+	logged, _ = os.ReadFile(state.ActivityLogPath)
+	if n := strings.Count(string(logged), claimB+" had 2 running owners"); n != 1 {
+		t.Errorf("a second read logs nothing more: %d", n)
 	}
 }
 

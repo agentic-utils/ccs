@@ -161,6 +161,9 @@ type PREvent struct {
 	By        []string `json:"by,omitempty"`
 	SessionID string   `json:"session_id,omitempty"`
 	Auto      bool     `json:"auto,omitempty"`
+	// On claimed: the running session the claim was taken from (ccs claim
+	// --take, or by its orchestrator), which was told.
+	TakenFrom string `json:"taken_from,omitempty"`
 }
 
 // Where a PR came from, as WatchedPR.Origin and the new event say it.
@@ -1196,8 +1199,8 @@ func ghJSON(v any, path string) error {
 }
 
 // The PR owner registry: a session runs `ccs claim <PR>` for each PR it
-// owns, and `ccs prs` lists the author's open PRs with their owners, flagging
-// PRs nobody owns and PRs two live sessions both claim. Claims of merged or
+// owns, and `ccs prs` lists the author's open PRs with their owner, flagging
+// PRs nobody owns; each has one owner (claimowner.go). Claims of merged or
 // closed PRs, and of sessions no longer running, are dropped on every read.
 
 // PRClaim is one session's claim on a PR.
@@ -1270,7 +1273,8 @@ func claimOpeners(st *PRWatchState, now time.Time) []PREvent {
 				continue
 			}
 			me.ClaimedAt, me.Auto = now, true
-			c.Claims[u] = append(c.Claims[u], me)
+			c.Claims[u] = []PRClaim{me} // nobody running owns it: any dead claims go
+
 			p := st.PRs[u]
 			events = append(events, PREvent{At: now.UTC().Format(time.RFC3339), Event: "claimed", PR: u, Repo: p.Repo, Number: p.Number, Title: p.Title, Head: p.Head, Session: me.Name, SessionID: me.Session, Auto: true})
 			changed = true
@@ -1492,17 +1496,18 @@ func ownerName(c PRClaim, live map[int]PRClaim) string {
 }
 
 // Claim records (or with release, drops) the calling session's Claim on pr.
-// Another session's Claim on it stays: two owners is something to flag.
+// A PR another running session owns is refused (settleClaim).
 func Claim(pr string, release bool, now time.Time) (string, error) {
-	return ClaimAs(pr, "", release, now)
+	return ClaimAs(pr, "", release, false, now)
 }
 
 // ClaimAs is Claim for the running session called name, or with name ""
 // the calling session: claim_pr, which an orchestrator calls for the sessions
-// it runs. The name must be one running session's.
-func ClaimAs(pr, name string, release bool, now time.Time) (string, error) {
+// it runs. The name must be one running session's. With take, a PR or thread
+// another running session owns moves to it, and that session is told.
+func ClaimAs(pr, name string, release, take bool, now time.Time) (string, error) {
 	if IsThreadRef(pr) {
-		return claimThread(pr, name, release, now)
+		return claimThread(pr, name, release, take, now)
 	}
 	if !transcript.PRURL.MatchString(pr) {
 		return "", fmt.Errorf("not a GitHub PR address or a Slack thread: %s", pr)
@@ -1518,7 +1523,9 @@ func ClaimAs(pr, name string, release bool, now time.Time) (string, error) {
 		return "", err
 	}
 	var msg string
-	fresh := false // a claim this session didn't have
+	var took *taken
+	var refused error // the claim isn't this session's to make
+	fresh := false    // a claim this session didn't have
 	err = WithClaims(func(c *ClaimsFile) bool {
 		mine := func(x PRClaim) bool { return x.Session == me.Session }
 		has := slices.ContainsFunc(c.Claims[pr], mine)
@@ -1541,32 +1548,34 @@ func ClaimAs(pr, name string, release bool, now time.Time) (string, error) {
 			return true
 		}
 		me.ClaimedAt = now
-		if has { // the same session again: refresh its process and name
-			i := slices.IndexFunc(c.Claims[pr], mine)
-			me.Notify = c.Claims[pr][i].Notify
-			c.Claims[pr][i] = me
-		} else {
-			c.Claims[pr] = append(c.Claims[pr], me)
-			fresh = true
+		kept, t, serr := settleClaim(pr, c.Claims[pr], me, take, LiveAmong(claimPIDsOf(c.Claims[pr])))
+		if serr != nil {
+			refused = serr
+			return false
 		}
+		c.Claims[pr], took, fresh = kept, t, !has
 		if rel := slices.DeleteFunc(slices.Clone(c.Released[pr]), func(s string) bool { return s == me.Session }); len(rel) == 0 {
 			delete(c.Released, pr)
 		} else {
 			c.Released[pr] = rel
 		}
 		msg = fmt.Sprintf("%s owns %s", me.Name, pr)
-		if others := len(c.Claims[pr]) - 1; others > 0 {
-			msg += fmt.Sprintf(" (also claimed by %d other session(s): see ccs prs)", others)
-		}
 		return true
 	})
-	if err == nil && me.Kind != transcript.KindCodex && me.Kind != transcript.KindAgy {
+	if err = errors.Join(err, refused); err != nil {
+		return "", err
+	}
+	msg += noticeTaken(took, me)
+	if me.Kind != transcript.KindCodex && me.Kind != transcript.KindAgy {
 		logStatusLines(me.Session, now) // its status line shows the change at once
 	}
-	if err == nil && fresh {
+	if fresh {
 		// Said in the events too, so whoever follows them (an orchestrator) knows
 		// the owner without being told by the session.
 		e := PREvent{At: now.UTC().Format(time.RFC3339), Event: "claimed", PR: pr, Session: me.Name, SessionID: cmp.Or(me.Thread, me.Session)}
+		if took != nil {
+			e.TakenFrom = took.name
+		}
 		if m := transcript.PRURL.FindStringSubmatch(pr); m != nil {
 			e.Repo = m[1] + "/" + m[2]
 			e.Number, _ = strconv.Atoi(m[3])
@@ -1595,7 +1604,6 @@ type PRRow struct {
 	Group       string `json:"group"`  // ready, needs_you, waiting
 	Status      string `json:"status"` // why, as the list says it
 	Unowned     bool   `json:"unowned,omitempty"`
-	Contested   bool   `json:"contested,omitempty"` // claimed by two or more live sessions
 	// OpenedBy is the local session whose gh pr create opened it, and Origin
 	// what ccs watch knows of where it came from (local, not_local, or
 	// nothing for a PR from before it looked), so an unowned PR says whether
@@ -1987,6 +1995,11 @@ func PRsList(author, owner string, offline bool, now time.Time) (PRsReport, erro
 			}
 		}
 	}
+	type extras struct {
+		kept    string
+		dropped []string
+	}
+	extraOwners := map[string]extras{} // live owners past the first, logged once the locked prune saved
 	prune := func(c *ClaimsFile) bool {
 		changed := false
 		for u := range c.Released {
@@ -1996,7 +2009,10 @@ func PRsList(author, owner string, offline bool, now time.Time) (PRsReport, erro
 			}
 		}
 		for u, cs := range c.Claims {
-			kept := slices.DeleteFunc(slices.Clone(cs), func(x PRClaim) bool { return !claimLive(x, live) })
+			kept, extra := soleOwner(cs, live, func(x PRClaim) bool { return !claimLive(x, live) })
+			if len(extra) > 0 && !ended[u] {
+				extraOwners[u] = extras{ownerName(kept[0], live), extra}
+			}
 			for i := range kept {
 				if n := ownerName(kept[i], live); n != kept[i].Name {
 					kept[i].Name = n // renamed since it claimed
@@ -2015,8 +2031,13 @@ func PRsList(author, owner string, offline bool, now time.Time) (PRsReport, erro
 		return changed
 	}
 	if prune(&claims) {
+		clear(extraOwners)
 		if err := WithClaims(prune); err != nil {
 			state.LogActivity("ccs prs: couldn't prune claims: %v", err)
+		} else {
+			for u, x := range extraOwners {
+				logExtraOwners(u, x.kept, x.dropped)
+			}
 		}
 	}
 
@@ -2029,7 +2050,6 @@ func PRsList(author, owner string, offline bool, now time.Time) (PRsReport, erro
 			row.OwnersDetail = append(row.OwnersDetail, o)
 		}
 		row.Unowned = len(row.Owners) == 0
-		row.Contested = len(row.Owners) > 1
 		rep.PRs = append(rep.PRs, row)
 	}
 	order := map[string]int{"needs_you": 0, "ready": 1, "waiting": 2}
@@ -2085,7 +2105,7 @@ func OpenPRsByOwner() (map[string][]PRRow, bool) {
 
 // StatusLine is ccs prs --statusline: counts only, "" when there's nothing.
 func (r PRsReport) StatusLine() string {
-	var ready, fix, unowned, contested int
+	var ready, fix, unowned int
 	for _, p := range r.PRs {
 		switch p.Group {
 		case "ready":
@@ -2095,9 +2115,6 @@ func (r PRsReport) StatusLine() string {
 		}
 		if p.Unowned {
 			unowned++
-		}
-		if p.Contested {
-			contested++
 		}
 	}
 	var parts []string
@@ -2109,7 +2126,6 @@ func (r PRsReport) StatusLine() string {
 	add(ready, "ready")
 	add(fix, "need you")
 	add(unowned, "unowned")
-	add(contested, "contested")
 	if len(parts) == 0 {
 		return ""
 	}
@@ -2136,8 +2152,6 @@ func (r PRsReport) Text() string {
 			owner = "UNOWNED: no local session opened it"
 		case p.Unowned:
 			owner = "UNOWNED"
-		case p.Contested:
-			owner = "CONTESTED: " + owner
 		}
 		repo := p.Repo[strings.LastIndex(p.Repo, "/")+1:]
 		fmt.Fprintf(&b, "%s %s#%d  %s  [%s]  %s\n   %s\n", marks[p.Group], repo, p.Number, p.Status, owner, p.Title, p.PR)
@@ -2153,8 +2167,9 @@ func RunClaim(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("claim", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	release := fs.Bool("release", false, "drop this session's claim instead")
+	take := fs.Bool("take", false, "take it from the running session that owns it, which is told")
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "Usage: ccs claim <PR URL or Slack thread> [--release]\n\nRecord that the session running this command owns the PR, for ccs prs, or the\nSlack thread (slack:<channel id>/<thread ts>, or a Slack link), for ccs claims.\nA PR's claim ends when it merges or closes; any claim ends when the session stops.\n\n")
+		fmt.Fprintf(stderr, "Usage: ccs claim <PR URL or Slack thread> [--release | --take]\n\nRecord that the session running this command owns the PR, for ccs prs, or the\nSlack thread (slack:<channel id>/<thread ts>, or a Slack link), for ccs claims.\nEach has one owner: a claim on one another running session owns is refused,\nnaming it, unless this session is its parent or an ancestor (ccs launch,\nccs adopt) or passes --take; the claim then moves and that session is told.\nA PR's claim ends when it merges or closes; any claim ends when the session stops.\n\n")
 		fs.PrintDefaults()
 	}
 	var urls []string
@@ -2174,7 +2189,11 @@ func RunClaim(args []string, stdout, stderr io.Writer) int {
 		fs.Usage()
 		return 2
 	}
-	msg, err := Claim(urls[0], *release, time.Now())
+	if *release && *take {
+		fmt.Fprintln(stderr, "ccs claim: --release and --take don't go together")
+		return 2
+	}
+	msg, err := ClaimAs(urls[0], "", *release, *take, time.Now())
 	if err != nil {
 		fmt.Fprintln(stderr, "ccs claim:", err)
 		return 1
@@ -2196,7 +2215,7 @@ func RunPRs(args []string, stdout, stderr io.Writer) int {
 	agyID := fs.String("agy-session-id", "", "only the PRs this agy session (conversation id) claims")
 	merged := fs.Bool("merged", false, "list the PRs ccs watch saw merge in the last week instead, with the local session that merged each or turned on auto-merge")
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "Usage: ccs prs [flags]\n\nList the author's open PRs with the session that owns each (ccs claim, or\nccs watch for the session that opened it), flagging unowned PRs and PRs\nclaimed by two live sessions. Uses ccs watch's state when it is under %s\nold or ccs watch is running, else asks GitHub, once per that time across\nevery ccs process.\n\n", prsFresh)
+		fmt.Fprintf(stderr, "Usage: ccs prs [flags]\n\nList the author's open PRs with the session that owns each (ccs claim, or\nccs watch for the session that opened it), flagging unowned PRs. Uses ccs watch's state when it is under %s\nold or ccs watch is running, else asks GitHub, once per that time across\nevery ccs process.\n\n", prsFresh)
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {

@@ -93,7 +93,7 @@ func TestRepoOfRemote(t *testing.T) {
 
 // claimAs records name's claim on target with github's own code, the
 // session being the one LiveNamed and LiveAmong know.
-func claimAs(t *testing.T, target, name, id string, pid int) {
+func claimAs(t *testing.T, target, name, id string, pid int, take bool) {
 	t.Helper()
 	c := github.PRClaim{Session: id, Name: name, PID: pid, ProcStart: "x"}
 	github.LiveNamed = func(n string) []github.PRClaim {
@@ -108,7 +108,7 @@ func claimAs(t *testing.T, target, name, id string, pid int) {
 		out[pid] = c
 		return out
 	}
-	if _, err := github.ClaimAs(target, name, false, time.Now()); err != nil {
+	if _, err := github.ClaimAs(target, name, false, take, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -134,12 +134,12 @@ func TestPreToolHookWarnsOnlyAboutOthers(t *testing.T) {
 	if out := runPreTool(t, bashReq(post)); out != "" {
 		t.Errorf("nobody owns it: %q", out)
 	}
-	claimAs(t, warnThread, "me", "s-me", 101)
+	claimAs(t, warnThread, "me", "s-me", 101, false)
 	if out := runPreTool(t, bashReq(post)); out != "" {
 		t.Errorf("the session's own thread: %q", out)
 	}
-	claimAs(t, warnThread, "fixer", "s-fixer", 102)
-	claimAs(t, warnPR, "fixer", "s-fixer", 102)
+	claimAs(t, warnThread, "fixer", "s-fixer", 102, true) // taken from me
+	claimAs(t, warnPR, "fixer", "s-fixer", 102, false)
 	out := runPreTool(t, bashReq(post+" && gh pr review 12 --approve"))
 	var got struct {
 		H map[string]any `json:"hookSpecificOutput"`
@@ -151,7 +151,7 @@ func TestPreToolHookWarnsOnlyAboutOthers(t *testing.T) {
 	if got.H["hookEventName"] != "PreToolUse" || got.H["permissionDecision"] != nil {
 		t.Errorf("must only add context, never decide: %s", out)
 	}
-	for _, want := range []string{"Slack thread " + warnThread + " is claimed by the running session fixer (you claim it too)", "PR " + warnPR + " is claimed by the running session fixer.", "went ahead"} {
+	for _, want := range []string{"Slack thread " + warnThread + " is claimed by the running session fixer.", "PR " + warnPR + " is claimed by the running session fixer.", "went ahead"} {
 		if !strings.Contains(ctx, want) {
 			t.Errorf("context lacks %q:\n%s", want, ctx)
 		}

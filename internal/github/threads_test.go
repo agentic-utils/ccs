@@ -33,7 +33,7 @@ func TestParseThread(t *testing.T) {
 	}
 }
 
-func TestClaimThreadKeepsBothOwnersAndReleases(t *testing.T) {
+func TestClaimThreadHasOneOwnerAndReleases(t *testing.T) {
 	live := claimEnv(t)
 	now := time.Now()
 	msg, err := Claim(threadA, false, now)
@@ -59,20 +59,27 @@ func TestClaimThreadKeepsBothOwnersAndReleases(t *testing.T) {
 		}
 		return nil
 	}
-	if msg, err := ClaimAs(threadA, "beta", false, now); err != nil || !strings.Contains(msg, "also claimed by 1 other") {
-		t.Fatalf("second owner: %q %v", msg, err)
+	told := noticesTo(t)
+	if _, err := ClaimAs(threadA, "beta", false, false, now); err == nil || !strings.Contains(err.Error(), "owned by the running session alpha") {
+		t.Fatalf("a second owner is refused: %v", err)
+	}
+	if msg, err := ClaimAs(threadA, "beta", false, true, now); err != nil || !strings.Contains(msg, "taken from alpha") {
+		t.Fatalf("take: %q %v", msg, err)
+	}
+	if n := told["alpha"]; len(n) != 1 || !strings.Contains(n[0], "beta took over "+threadA) {
+		t.Errorf("alpha told: %v", told)
 	}
 	r, err := OwnersOfTarget(threadA)
-	if err != nil || !r.Contested || strings.Join(r.Owners, ",") != "alpha,beta" || r.Kind != "slack_thread" {
+	if err != nil || strings.Join(r.Owners, ",") != "beta" || r.Kind != "slack_thread" {
 		t.Errorf("owners: %+v %v", r, err)
 	}
-	if msg, _ := Claim(threadA, true, now); msg != "alpha released "+threadA {
+	if msg, _ := Claim(threadA, true, now); !strings.Contains(msg, "hadn't claimed") {
+		t.Errorf("alpha's claim went: %q", msg)
+	}
+	if msg, _ := ClaimAs(threadA, "beta", true, false, now); msg != "beta released "+threadA {
 		t.Errorf("release: %q", msg)
 	}
-	if msg, _ := Claim(threadA, true, now); !strings.Contains(msg, "hadn't claimed") {
-		t.Errorf("release twice: %q", msg)
-	}
-	if r, _ := OwnersOfTarget(threadA); strings.Join(r.Owners, ",") != "beta" || r.Contested {
+	if r, _ := OwnersOfTarget(threadA); len(r.Owners) != 0 {
 		t.Errorf("after release: %+v", r)
 	}
 	if _, err := Claim("slack:nope", false, now); err == nil {
@@ -168,6 +175,7 @@ func TestMoveClaimsMovesThreads(t *testing.T) {
 		}
 		return nil
 	}
+	delete(live, os.Getppid()) // a handover moves claims once the session has stopped
 	moved, err := MoveClaims("s-alpha", "parent")
 	if err != nil || len(moved) != 1 || moved[0] != threadA {
 		t.Fatalf("moved: %v %v", moved, err)

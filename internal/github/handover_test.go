@@ -8,8 +8,9 @@ import (
 )
 
 // A handover moves the closed session's claims to its parent, as a claim run
-// there would record them, and drops the closed session's; others' claims
-// stay.
+// there would record them, and drops the closed session's; a claim of a
+// session that isn't running goes with it (one owner per PR), and PRs the
+// closed session didn't claim aren't touched.
 func TestMoveClaimsToTheParent(t *testing.T) {
 	claimEnv(t)
 	old := LiveNamed
@@ -41,8 +42,8 @@ func TestMoveClaimsToTheParent(t *testing.T) {
 		}
 		return out
 	}
-	if got := names(claimA); !slices.Equal(got, []string{"other", "lead"}) {
-		t.Errorf("A: worker's claim goes to lead, other's stays: %v", got)
+	if got := names(claimA); !slices.Equal(got, []string{"lead"}) {
+		t.Errorf("A: worker's claim goes to lead, other's stopped session's with it: %v", got)
 	}
 	if got := names(claimB); !slices.Equal(got, []string{"lead"}) || c[claimB][0].Session != "s-lead" || c[claimB][0].PID != 4242 {
 		t.Errorf("B: lead owns it now: %+v", c[claimB])

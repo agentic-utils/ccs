@@ -18,9 +18,9 @@ import (
 
 // Slack thread claims: one owner per Slack thread, as for PRs. A thread is
 // slack:<channel id>/<thread ts>, kept in ClaimsFile.Threads beside the PR
-// claims, under the same lock and with the same rules: a second session's
-// claim is kept beside the first, a claim ends when its session stops, and
-// --release drops it. A thread never ends by itself, and ccs watch never
+// claims, under the same lock and with the same rules: one owner, another
+// running session's claim refused unless taken (claimowner.go), a claim ends
+// when its session stops, and --release drops it. A thread never ends by itself, and ccs watch never
 // claims one, so there is nothing to keep it from claiming back.
 
 // ThreadPrefix starts a Slack thread's key.
@@ -66,7 +66,7 @@ func IsThreadRef(s string) bool {
 }
 
 // claimThread is ClaimAs for a Slack thread.
-func claimThread(raw, name string, release bool, now time.Time) (string, error) {
+func claimThread(raw, name string, release, take bool, now time.Time) (string, error) {
 	key, ok := ParseThread(raw)
 	if !ok {
 		return "", fmt.Errorf("not a Slack thread: %s (want slack:<channel id>/<thread ts> or a Slack link)", raw)
@@ -82,6 +82,8 @@ func claimThread(raw, name string, release bool, now time.Time) (string, error) 
 		return "", err
 	}
 	var msg string
+	var took *taken
+	var refused error // the claim isn't this session's to make
 	err = WithClaims(func(c *ClaimsFile) bool {
 		mine := func(x PRClaim) bool { return x.Session == me.Session }
 		has := slices.ContainsFunc(c.Threads[key], mine)
@@ -101,27 +103,29 @@ func claimThread(raw, name string, release bool, now time.Time) (string, error) 
 			c.Threads = map[string][]PRClaim{}
 		}
 		me.ClaimedAt = now
-		if i := slices.IndexFunc(c.Threads[key], mine); i >= 0 { // the same session again: refresh its process and name
-			c.Threads[key][i] = me
-		} else {
-			c.Threads[key] = append(c.Threads[key], me)
+		kept, t, serr := settleClaim(key, c.Threads[key], me, take, LiveAmong(claimPIDsOf(c.Threads[key])))
+		if serr != nil {
+			refused = serr
+			return false
 		}
+		c.Threads[key], took = kept, t
 		msg = fmt.Sprintf("%s owns %s", me.Name, key)
-		if others := len(c.Threads[key]) - 1; others > 0 {
-			msg += fmt.Sprintf(" (also claimed by %d other session(s): see ccs claims)", others)
-		}
 		return true
 	})
+	if err = errors.Join(err, refused); err != nil {
+		return "", err
+	}
+	msg += noticeTaken(took, me)
 	return msg, err
 }
 
-// ClaimRow is one claimed PR or Slack thread, with its live owners.
+// ClaimRow is one claimed PR or Slack thread, with its live owner (at most
+// one: owners stays a list for older readers).
 type ClaimRow struct {
-	Target    string    `json:"target"` // the PR's address or slack:<channel>/<ts>
-	Kind      string    `json:"kind"`   // pr or slack_thread
-	Owners    []string  `json:"owners"`
-	Detail    []PROwner `json:"owners_detail"`
-	Contested bool      `json:"contested,omitempty"`
+	Target string    `json:"target"` // the PR's address or slack:<channel>/<ts>
+	Kind   string    `json:"kind"`   // pr or slack_thread
+	Owners []string  `json:"owners"`
+	Detail []PROwner `json:"owners_detail"`
 }
 
 // threadPIDs is the pids of the Claude Code sessions holding thread claims.
@@ -137,19 +141,17 @@ func threadPIDs(c ClaimsFile) []int {
 	return pids
 }
 
-// ownersOf is the live owners among cs, in claim order.
+// ownersOf is the live owner among cs, the oldest live claim, as a list of
+// at most one.
 func ownersOf(cs []PRClaim, live map[int]PRClaim) []PROwner {
-	out := []PROwner{}
-	for _, x := range cs {
-		if claimLive(x, live) {
-			out = append(out, OwnerOf(x, live))
-		}
+	if i := oldestLive(cs, live); i >= 0 {
+		return []PROwner{OwnerOf(cs[i], live)}
 	}
-	return out
+	return []PROwner{}
 }
 
 func claimRow(target, kind string, owners []PROwner) ClaimRow {
-	r := ClaimRow{Target: target, Kind: kind, Owners: []string{}, Detail: owners, Contested: len(owners) > 1}
+	r := ClaimRow{Target: target, Kind: kind, Owners: []string{}, Detail: owners}
 	for _, o := range owners {
 		r.Owners = append(r.Owners, o.Name)
 	}
@@ -185,8 +187,9 @@ func Claims(threadsOnly bool) ([]ClaimRow, error) {
 
 // pruneThreads drops thread claims whose session no longer runs in the
 // same process, judging only the pids asked about (live's answer): a claim
-// made since then is kept. A PR's are pruned by ccs prs, which also knows
-// when it ended.
+// made since then is kept. Of several live claims (a file from before one
+// owner per thread), it keeps the oldest and logs the rest dropped. A PR's
+// are pruned by ccs prs, which also knows when it ended.
 func pruneThreads(live map[int]PRClaim, asked []int) error {
 	if len(LoadClaims().Threads) == 0 {
 		return nil
@@ -194,12 +197,17 @@ func pruneThreads(live map[int]PRClaim, asked []int) error {
 	return WithClaims(func(c *ClaimsFile) bool {
 		changed := false
 		for key, cs := range c.Threads {
-			kept := slices.DeleteFunc(slices.Clone(cs), func(x PRClaim) bool {
+			kept, extra := soleOwner(cs, live, func(x PRClaim) bool {
 				codexOrAgy := x.Kind == transcript.KindCodex || x.Kind == transcript.KindAgy
 				return (codexOrAgy || slices.Contains(asked, x.PID)) && !claimLive(x, live)
 			})
 			if len(kept) == len(cs) {
 				continue
+			}
+			if len(extra) > 0 {
+				if i := oldestLive(kept, live); i >= 0 {
+					logExtraOwners(key, ownerName(kept[i], live), extra)
+				}
 			}
 			changed = true
 			if len(kept) == 0 {
@@ -245,7 +253,7 @@ func moveThreads(from, to string) ([]string, error) {
 	var moved []string
 	var errs []error
 	for _, key := range keys {
-		if _, err := claimThread(key, to, false, now); err != nil {
+		if _, err := claimThread(key, to, false, false, now); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", key, err))
 			continue
 		}
@@ -272,11 +280,8 @@ func claimsText(rows []ClaimRow) string {
 	var b strings.Builder
 	for _, r := range rows {
 		owner := strings.Join(r.Owners, ", ")
-		switch {
-		case len(r.Owners) == 0:
+		if len(r.Owners) == 0 {
 			owner = "UNOWNED"
-		case r.Contested:
-			owner = "CONTESTED: " + owner
 		}
 		fmt.Fprintf(&b, "%s  [%s]\n", r.Target, owner)
 	}
@@ -290,7 +295,7 @@ func RunClaims(args []string, stdout, stderr io.Writer) int {
 	asJSON := fs.Bool("json", false, "print JSON")
 	threads := fs.Bool("threads", false, "only Slack thread claims")
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "Usage: ccs claims [--json] [--threads] [<PR URL or Slack thread>]\n\nList what running sessions claim (ccs claim): Slack threads, then PRs, each\nwith its owners, flagging two or more as contested. With a PR or a thread\n(slack:<channel id>/<thread ts>, or a Slack link), say who owns that one.\nReads claims.json only, never GitHub (ccs prs has each PR's status).\n\n")
+		fmt.Fprintf(stderr, "Usage: ccs claims [--json] [--threads] [<PR URL or Slack thread>]\n\nList what running sessions claim (ccs claim): Slack threads, then PRs, each\nwith its owner. With a PR or a thread\n(slack:<channel id>/<thread ts>, or a Slack link), say who owns that one.\nReads claims.json only, never GitHub (ccs prs has each PR's status).\n\n")
 		fs.PrintDefaults()
 	}
 	var targets []string

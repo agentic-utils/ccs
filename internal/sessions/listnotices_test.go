@@ -27,14 +27,17 @@ func TestListChangesAreKeptForTheirNotice(t *testing.T) {
 	spawns := countSpawns(t)
 	own := ListOwner{Name: "orch", ID: "id-orch"}
 	me := ListActor{Name: "orch", ID: "id-orch"}
-	user := ListActor{User: true}
+	if err := SetParents([]ParentRec{{Child: "orch", Parent: "top", ParentID: "id-top"}}); err != nil {
+		t.Fatal(err)
+	}
+	top := ListActor{Name: "top", ID: "id-top"}
 	AddItem(me, own, "review the PR", "", "worker-a", listNow)
 	AddItem(me, own, "write the docs", "", "", listNow)
-	TickItem(user, own, 1, false, listNow)
-	TickItem(user, own, 1, false, listNow) // already done: nothing changed, nothing kept
+	TickItem(top, own, 1, false, listNow)
+	TickItem(top, own, 1, false, listNow) // already done: nothing changed, nothing kept
 	text, who := "write the README", "worker-b"
-	EditItem(user, own, 2, ItemChange{Text: &text, Assignee: &who})
-	DropItem(user, own, 2)
+	EditItem(top, own, 2, ItemChange{Text: &text, Assignee: &who})
+	DropItem(top, own, 2)
 
 	cs := waitingChanges()
 	var got []string
@@ -44,7 +47,7 @@ func TestListChangesAreKeptForTheirNotice(t *testing.T) {
 	if strings.Join(got, " ") != "added added ticked edited dropped" {
 		t.Fatalf("kept %v", got)
 	}
-	if !cs[0].ByOwner || cs[2].ByOwner || !cs[2].ByUser || cs[2].Who() != "the user" {
+	if !cs[0].ByOwner || cs[2].ByOwner || cs[2].By != "top" || cs[2].Who() != "top" {
 		t.Errorf("makers: %+v / %+v", cs[0], cs[2])
 	}
 	if cs[2].Assignees[0] != "worker-a" || cs[2].Owner != "orch" || cs[2].List != DefaultList {
@@ -53,8 +56,8 @@ func TestListChangesAreKeptForTheirNotice(t *testing.T) {
 	if cs[3].Detail != `"write the docs" -> "write the README", assignee none -> worker-b` || strings.Join(cs[3].Assignees, ",") != "worker-b" {
 		t.Errorf("edit %+v", cs[3])
 	}
-	if it := listOf("orch", DefaultList).item(1); it.DoneBy != DoneByUser {
-		t.Errorf("ticked by %q, want the user", it.DoneBy)
+	if it := listOf("orch", DefaultList).item(1); it.DoneBy != "top" {
+		t.Errorf("ticked by %q, want top", it.DoneBy)
 	}
 	if *spawns != 5 {
 		t.Errorf("helper started %d times, want once a change", *spawns)
@@ -76,7 +79,7 @@ func TestNoHelperStartedWhileOneRuns(t *testing.T) {
 	if !ok {
 		t.Fatal("couldn't take the helper's lock")
 	}
-	AddItem(ListActor{User: true}, ListOwner{Name: "orch"}, "one", "", "", listNow)
+	AddItem(ListActor{Name: "orch"}, ListOwner{Name: "orch"}, "one", "", "", listNow)
 	if *spawns != 0 {
 		t.Errorf("started a helper while one held the lock")
 	}
@@ -84,7 +87,7 @@ func TestNoHelperStartedWhileOneRuns(t *testing.T) {
 		t.Error("a second holder got the lock")
 	}
 	release()
-	AddItem(ListActor{User: true}, ListOwner{Name: "orch"}, "two", "", "", listNow)
+	AddItem(ListActor{Name: "orch"}, ListOwner{Name: "orch"}, "two", "", "", listNow)
 	if *spawns != 1 {
 		t.Errorf("%d helpers started once the lock was free, want 1", *spawns)
 	}
@@ -93,16 +96,19 @@ func TestNoHelperStartedWhileOneRuns(t *testing.T) {
 func TestAssigneeMayReopenOnlyWhatOthersTicked(t *testing.T) {
 	listFiles(t)
 	countSpawns(t)
-	if err := SetParents([]ParentRec{{Child: "worker-a", Parent: "orch", ParentID: "id-orch"}}); err != nil {
+	if err := SetParents([]ParentRec{
+		{Child: "worker-a", Parent: "orch", ParentID: "id-orch"},
+		{Child: "orch", Parent: "top", ParentID: "id-top"},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	orch := ListActor{Name: "orch", ID: "id-orch"}
 	own := ListOwner{Name: "orch"}
 	worker := ListActor{Name: "worker-a", ID: "id-w"}
-	for _, text := range []string{"by the user", "by the orchestrator", "by itself", "from before"} {
+	for _, text := range []string{"by its parent", "by the orchestrator", "by itself", "from before"} {
 		AddItem(orch, own, text, "", "worker-a", listNow)
 	}
-	TickItem(ListActor{User: true}, own, 1, false, listNow)
+	TickItem(ListActor{Name: "top", ID: "id-top"}, own, 1, false, listNow)
 	TickItem(orch, own, 2, false, listNow)
 	TickItem(worker, own, 3, false, listNow)
 	TickItem(orch, own, 4, false, listNow)
@@ -138,11 +144,11 @@ func TestAssigneeMayReopenOnlyWhatOthersTicked(t *testing.T) {
 func TestTakeQuietListChanges(t *testing.T) {
 	listFiles(t)
 	countSpawns(t)
-	user := ListActor{User: true}
-	AddItem(user, ListOwner{Name: "a"}, "one", "", "", listNow)
+	a, b := ListActor{Name: "a"}, ListActor{Name: "b"}
+	AddItem(a, ListOwner{Name: "a"}, "one", "", "", listNow)
 	time.Sleep(20 * time.Millisecond)
-	AddItem(user, ListOwner{Name: "b"}, "two", "", "", listNow)
-	AddItem(user, ListOwner{Name: "a"}, "three", "", "", listNow)
+	AddItem(b, ListOwner{Name: "b"}, "two", "", "", listNow)
+	AddItem(a, ListOwner{Name: "a"}, "three", "", "", listNow)
 	cs := waitingChanges()
 	quiet := time.Second
 	n, first := ListChangesWaiting(quiet)
@@ -173,7 +179,7 @@ func TestListChangesTakenOnce(t *testing.T) {
 	listFiles(t)
 	countSpawns(t)
 	for i := range 20 {
-		AddItem(ListActor{User: true}, ListOwner{Name: "orch"}, strings.Repeat("x", i+1), "", "", listNow)
+		AddItem(ListActor{Name: "orch"}, ListOwner{Name: "orch"}, strings.Repeat("x", i+1), "", "", listNow)
 	}
 	later := time.Now().Add(time.Hour)
 	var mu sync.Mutex

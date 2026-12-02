@@ -27,7 +27,7 @@ func hubModel(t *testing.T) model {
 			}
 		}
 	}
-	sessions.AddItem(sessions.ListActor{User: true}, sessions.ListOwner{Name: "boss", ID: "o", List: "ideas"}, "an idea", "", "", time.Now())
+	sessions.AddItem(sessions.ListActor{Name: "boss"}, sessions.ListOwner{Name: "boss", ID: "o", List: "ideas"}, "an idea", "", "", time.Now())
 	m.listsLoaded = false
 	m.reloadLists()
 	return m
@@ -56,17 +56,6 @@ func TestPopupTabs(t *testing.T) {
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyTab})
 	if m.linksTab != "list:todos" || m.listPop.owner.List != "todos" {
 		t.Fatalf("tab goes to todos: %q", m.linksTab)
-	}
-	if m = listType(m, "a"); m.listPop.editing != boxAdding {
-		t.Fatal("a list tab keeps its keys: a adds")
-	}
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyTab})
-	if m.linksTab != "list:todos" {
-		t.Errorf("tab doesn't leave a list while its box is open: %q", m.linksTab)
-	}
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
-	if !m.linksOpen || m.listPop.editing != boxClosed {
-		t.Fatal("esc in the box leaves the box, not the popup")
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRight})
 	if m.linksTab != "list:ideas" || !strings.Contains(strip2(m.View()), "an idea") {

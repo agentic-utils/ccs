@@ -94,8 +94,8 @@ func TestListToolsOnAnothersList(t *testing.T) {
 	if err := sessions.SetParents([]sessions.ParentRec{{Child: "worker-a", Parent: "orch", ParentID: "id-o"}}); err != nil {
 		t.Fatal(err)
 	}
-	sessions.AddItem(sessions.ListActor{User: true}, sessions.ListOwner{Name: "orch"}, "yours", "", "worker-a", time.Now())
-	sessions.AddItem(sessions.ListActor{User: true}, sessions.ListOwner{Name: "orch"}, "not yours", "", "", time.Now())
+	sessions.AddItem(sessions.ListActor{Name: "orch"}, sessions.ListOwner{Name: "orch"}, "yours", "", "worker-a", time.Now())
+	sessions.AddItem(sessions.ListActor{Name: "orch"}, sessions.ListOwner{Name: "orch"}, "not yours", "", "", time.Now())
 	if out, err := listTool(t, "list_items", map[string]any{"session": "orch"}); err != nil || !strings.Contains(out, "orch's todos: 2 open") {
 		t.Errorf("read: %q %v", out, err)
 	}
@@ -125,9 +125,9 @@ func TestListToolsNeedAName(t *testing.T) {
 func TestOpenTodosShowInListAndTriage(t *testing.T) {
 	listSetup(t, sessions.Caller{}, false)
 	defer stubOwned(nil)()
-	sessions.AddItem(sessions.ListActor{User: true}, sessions.ListOwner{Name: "orch"}, "one", "", "", time.Now())
-	sessions.AddItem(sessions.ListActor{User: true}, sessions.ListOwner{Name: "orch"}, "two", "", "", time.Now())
-	sessions.AddItem(sessions.ListActor{User: true}, sessions.ListOwner{Name: "orch", List: "ideas"}, "not counted", "", "", time.Now())
+	sessions.AddItem(sessions.ListActor{Name: "orch"}, sessions.ListOwner{Name: "orch"}, "one", "", "", time.Now())
+	sessions.AddItem(sessions.ListActor{Name: "orch"}, sessions.ListOwner{Name: "orch"}, "two", "", "", time.Now())
+	sessions.AddItem(sessions.ListActor{Name: "orch"}, sessions.ListOwner{Name: "orch", List: "ideas"}, "not counted", "", "", time.Now())
 	convs := []transcript.Conversation{{SessionID: "id-o", Title: "orch", IsCustomTitle: true, Cwd: "/x"}}
 	if out := mcpList(convs, nil, nil, 10); !strings.Contains(out, "todos: 2 open") {
 		t.Errorf("list_sessions:\n%s", out)
@@ -149,7 +149,7 @@ func TestReportCountsOpenTodos(t *testing.T) {
 	sessions.ListsPath = func() string { return filepath.Join(dir, "lists.json") }
 	sessions.LegacyTodosPath = func() string { return filepath.Join(dir, "todos.json") }
 	t.Cleanup(func() { sessions.ListsPath, sessions.LegacyTodosPath = oldL, oldT })
-	sessions.AddItem(sessions.ListActor{User: true}, sessions.ListOwner{Name: "boss"}, "plan", "", "", time.Now())
+	sessions.AddItem(sessions.ListActor{Name: "boss"}, sessions.ListOwner{Name: "boss"}, "plan", "", "", time.Now())
 	now := time.Now()
 	cards, err := BuildReport(ReportOpts{From: t0, To: now, Now: now})
 	if err != nil {
@@ -186,7 +186,7 @@ func TestListItemsTree(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	user := sessions.ListActor{User: true}
+	user := sessions.ListActor{Name: "boss", ID: "id-boss"}
 	sessions.AddItem(user, sessions.ListOwner{Name: "boss"}, "own plan", "", "", time.Now())
 	sessions.AddItem(user, sessions.ListOwner{Name: "worker-b"}, "fix the flaky test", "https://github.com/o/r/pull/9", "worker-b", time.Now())
 	sessions.AddItem(user, sessions.ListOwner{Name: "worker-c"}, "write the migration", "", "", time.Now())
@@ -224,12 +224,11 @@ func TestListItemsTreeIsCapped(t *testing.T) {
 	runningNames = func() map[string]bool { return nil }
 	t.Cleanup(func() { runningNames = old })
 	var recs []sessions.ParentRec
-	user := sessions.ListActor{User: true}
 	for i := range treeSessionsMax + 5 {
 		name := fmt.Sprintf("w%03d", i)
 		recs = append(recs, sessions.ParentRec{Child: name, Parent: "boss"})
 		for j := range 5 {
-			sessions.AddItem(user, sessions.ListOwner{Name: name}, fmt.Sprintf("item %d", j), "", "", time.Now())
+			sessions.AddItem(sessions.ListActor{Name: name}, sessions.ListOwner{Name: name}, fmt.Sprintf("item %d", j), "", "", time.Now())
 		}
 	}
 	sessions.SetParents(recs)

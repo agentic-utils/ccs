@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -48,60 +50,66 @@ func openPop(m model) model {
 
 func savedList(kind string) *sessions.List { return sessions.LoadLists().Sessions["boss"].List(kind) }
 
-func TestListPopupAddTickEditDrop(t *testing.T) {
+// addAs puts an item on owner's list as owner itself, as its list tools do.
+func addAs(t *testing.T, owner, list, text, link, assignee string) {
+	t.Helper()
+	o := sessions.ListOwner{Name: owner, List: list}
+	if owner == "boss" {
+		o.ID = "o"
+	}
+	if _, err := sessions.AddItem(sessions.ListActor{Name: owner}, o, text, link, assignee, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The lists are the session's own: ^O shows them and no key or click there
+// changes one.
+func TestListPopupIsViewOnly(t *testing.T) {
 	m := listModel(t)
 	if m.filtered[m.cursor].conv.Title != "boss" {
 		t.Fatalf("selected %q", m.filtered[m.cursor].conv.Title)
 	}
 	m = openPop(m)
-	if m.listPop == nil || m.linksTab != "list:todos" || m.listPop.editing != boxClosed || m.listPop.owner.List != "todos" {
-		t.Fatal("^O with nothing else opens on its todos, no box")
+	if m.listPop == nil || m.linksTab != "list:todos" || m.listPop.owner.List != "todos" {
+		t.Fatal("^O with nothing else opens on its todos")
 	}
-	if v := strip2(m.View()); !strings.Contains(v, "nothing on it yet: a adds one") {
-		t.Errorf("an empty list says how to add:\n%s", v)
+	v := strip2(m.View())
+	if !strings.Contains(v, "nothing on it yet") || strings.Contains(v, "adds one") {
+		t.Errorf("an empty list says only that it's empty:\n%s", v)
 	}
-	m = listType(m, "a")
-	m = listType(m, "merge the auth PR https://github.com/o/r/pull/7 @worker-a")
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
-	m = listType(m, "write docs")
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc}) // leaves the box
-	if m.listPop == nil || m.listPop.editing != boxClosed {
-		t.Fatal("esc in the box leaves it, keeping the popup")
-	}
-	l := savedList("todos")
-	if l.OpenCount() != 2 || l.Items[0].Link != "https://github.com/o/r/pull/7" || l.Items[0].Assignee != "worker-a" || l.Items[0].Text != "merge the auth PR" {
-		t.Fatalf("items %+v", l)
-	}
-	if id := sessions.LoadLists().Sessions["boss"].OwnerID; id != "o" {
-		t.Errorf("the lists record the session's id, so a rename is followed: %q", id)
-	}
-	if v := strip2(m.View()); !strings.Contains(v, "todos 2") || !strings.Contains(v, "[ ] #1 merge the auth PR · @worker-a") {
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	addAs(t, "boss", "", "merge the auth PR", "https://github.com/o/r/pull/7", "worker-a")
+	addAs(t, "boss", "", "write docs", "", "")
+	before, _ := os.ReadFile(sessions.ListsPath())
+	waiting, _ := sessions.ListChangesWaiting(time.Second)
+	m = openPop(m)
+	v = strip2(m.View())
+	if !strings.Contains(v, "todos 2") || !strings.Contains(v, "[ ] #1 merge the auth PR · @worker-a") {
 		t.Errorf("popup:\n%s", v)
 	}
-	m = listType(m, " ") // ticks #1
-	if n := m.lists.OpenFor("boss", "o", "todos"); n != 1 {
-		t.Fatalf("%d open after a tick", n)
+	if !strings.Contains(v, listChangeHint) {
+		t.Errorf("the hint says to message the session:\n%s", v)
 	}
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyUp}) // open first: #2 is at the top
-	m = listType(m, "e")
-	if m.listPop.editing != 2 || m.listPop.box.Value() != "write docs" {
-		t.Fatalf("editing %d %q", m.listPop.editing, m.listPop.box.Value())
+	body := strip2(m.listTabBody(100))
+	for _, word := range []string{"tick", "edit", "drop", "add", "new list"} {
+		if strings.Contains(body, word) {
+			t.Errorf("the popup offers %q:\n%s", word, body)
+		}
 	}
-	m = listType(m, " and README")
+	for _, k := range []string{"a", " ", "e", "d", "y", "n", "x"} {
+		m = listType(m, k)
+	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
-	if got := savedList("todos").Items[1].Text; got != "write docs and README" {
-		t.Errorf("edited %q", got)
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeySpace})
+	m.Update(tea.MouseMsg{X: 70, Y: 20, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	if after, _ := os.ReadFile(sessions.ListsPath()); string(after) != string(before) {
+		t.Errorf("a key changed the lists:\n%s", after)
 	}
-	m = listType(m, "d")
-	m = listType(m, "n")
-	if savedList("todos").OpenCount() != 1 {
-		t.Fatal("n keeps it")
+	if n, _ := sessions.ListChangesWaiting(time.Second); n != waiting {
+		t.Errorf("%d changes waiting, want %d", n, waiting)
 	}
-	m = listType(m, "d")
-	m = listType(m, "y")
-	if l := savedList("todos"); len(l.Items) != 1 {
-		t.Fatalf("y drops it: %+v", l.Items)
+	if m.keyboardBox() != nil {
+		t.Error("a list tab has no text box")
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
 	if m.listPop != nil || m.linksOpen {
@@ -109,36 +117,26 @@ func TestListPopupAddTickEditDrop(t *testing.T) {
 	}
 }
 
-func TestListPopupNewListAndSwitch(t *testing.T) {
+func TestListPopupSwitchLists(t *testing.T) {
 	m := listModel(t)
-	sessions.AddItem(sessions.ListActor{User: true}, sessions.ListOwner{Name: "boss", ID: "o"}, "a todo", "", "", time.Now())
+	addAs(t, "boss", "", "a todo", "", "")
+	addAs(t, "boss", "ideas", "cache PR lookups", "", "")
 	m = openPop(m)
-	if m.listPop.editing != boxClosed || m.linksTab != "list:todos" {
-		t.Fatal("with lists, the popup opens on todos, no box")
+	if m.linksTab != "list:todos" {
+		t.Fatal("with lists, the popup opens on todos")
 	}
-	m = listType(m, "n")
-	m = listType(m, "Bad Name")
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
-	if m.listPop.err == "" || m.listPop.editing != boxNaming {
-		t.Fatal("a bad list name is refused, the box kept")
-	}
-	m.listPop.box.SetValue("")
-	m = listType(m, "Ideas")
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
-	if m.listPop.owner.List != "ideas" || m.linksTab != "list:ideas" || m.listPop.editing != boxAdding {
-		t.Fatalf("the new list is shown, ready for its first item: %+v", m.listPop)
-	}
-	m = listType(m, "cache PR lookups")
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
-	if savedList("ideas").OpenCount() != 1 {
-		t.Fatal("the idea was saved")
-	}
-	if v := strip2(m.View()); !strings.Contains(v, "todos 1  ideas 1") || !strings.Contains(v, "cache PR lookups") {
+	if v := strip2(m.View()); !strings.Contains(v, "todos 1  ideas 1") {
 		t.Errorf("tabs, todos first:\n%s", v)
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRight})
-	if m.listPop.owner.List != "todos" || m.linksTab != "list:todos" {
+	if m.listPop.owner.List != "ideas" || m.linksTab != "list:ideas" {
+		t.Errorf("→ to ideas: %q", m.listPop.owner.List)
+	}
+	if v := strip2(m.View()); !strings.Contains(v, "cache PR lookups") {
+		t.Errorf("ideas shown:\n%s", v)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRight})
+	if m.listPop.owner.List != "todos" {
 		t.Errorf("→ wraps to todos: %q", m.listPop.owner.List)
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyLeft})
@@ -158,27 +156,51 @@ func TestListPopupNewListAndSwitch(t *testing.T) {
 	if m.linksTab != "list:ideas" {
 		t.Errorf("^O opens again on the tab last shown: %q", m.linksTab)
 	}
-	// An empty new list stays a tab until left, then goes (nothing saved).
-	m = listType(m, "n")
-	m = listType(m, "risks")
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
-	if got := m.listNames(); len(got) != 3 || got[2] != "risks" {
-		t.Errorf("names %v", got)
+}
+
+func TestListPopupScrolls(t *testing.T) {
+	m := listModel(t)
+	for i := range 40 {
+		addAs(t, "boss", "", fmt.Sprintf("item %02d", i+1), "", "")
 	}
-	if savedList("risks") != nil {
-		t.Error("an empty list isn't saved")
+	m = openPop(m)
+	room := m.listRoom()
+	v := strip2(m.View())
+	if !strings.Contains(v, "item 01") || strings.Contains(v, "item 40") || !strings.Contains(v, fmt.Sprintf("1-%d of 40", room)) || !strings.Contains(v, "scroll") {
+		t.Fatalf("the top of a long list, with where it is:\n%s", v)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+	if m.listPop.top != 1 {
+		t.Errorf("↓ scrolls a row: top %d", m.listPop.top)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyPgDown})
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyPgDown})
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyPgDown})
+	if m.listPop.top != 40-room {
+		t.Errorf("scrolling stops at the end: top %d, want %d", m.listPop.top, 40-room)
+	}
+	if v := strip2(m.View()); !strings.Contains(v, "item 40") {
+		t.Errorf("the end in view:\n%s", v)
+	}
+	m = m.linksMouse(tea.MouseMsg{Button: tea.MouseButtonWheelUp, Action: tea.MouseActionPress})
+	if m.listPop.top != 40-room-1 {
+		t.Errorf("the wheel scrolls a row: top %d", m.listPop.top)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyPgUp})
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyPgUp})
+	if m.listPop.top != 0 {
+		t.Errorf("and back to the top: %d", m.listPop.top)
 	}
 }
 
 func TestTodoCountAndBlock(t *testing.T) {
 	m := listModel(t)
 	for _, s := range []string{"one", "two"} {
-		if _, err := sessions.AddItem(sessions.ListActor{User: true}, sessions.ListOwner{Name: "boss", ID: "o"}, s, "", "", time.Now()); err != nil {
+		if _, err := sessions.AddItem(sessions.ListActor{Name: "boss"}, sessions.ListOwner{Name: "boss", ID: "o"}, s, "", "", time.Now()); err != nil {
 			t.Fatal(err)
 		}
 	}
-	sessions.AddItem(sessions.ListActor{User: true}, sessions.ListOwner{Name: "boss", List: "ideas"}, "idea", "", "", time.Now())
+	sessions.AddItem(sessions.ListActor{Name: "boss"}, sessions.ListOwner{Name: "boss", List: "ideas"}, "idea", "", "", time.Now())
 	m.reloadLists()
 	conv := m.filtered[m.cursor].conv
 	if cell := m.todoCell(conv, false); cell != "⎕2" {
@@ -200,27 +222,6 @@ func TestListsNeedAName(t *testing.T) {
 	if v := strip2(m.View()); m.listPop != nil || !m.linksOpen || !strings.Contains(v, "todos 0") || !strings.Contains(v, "name it first") {
 		t.Errorf("an unnamed session's todos tab says why it has none:\n%s", v)
 	}
-	if m = listType(m, "a"); m.listPop != nil {
-		t.Error("a adds nothing to an unnamed session")
-	}
-}
-
-func TestParseItemBox(t *testing.T) {
-	for _, c := range []struct{ in, text, link, who string }{
-		{"plain text", "plain text", "", ""},
-		{"x https://a.b/c", "x", "https://a.b/c", ""},
-		{"x @w1", "x", "", "w1"},
-		{"x @w1 https://a.b", "x", "https://a.b", "w1"},
-		{"x https://a.b @w1", "x", "https://a.b", "w1"},
-		{"https://a.b", "https://a.b", "", ""}, // a link alone is the text
-		{"email me @ home", "email me @ home", "", ""},
-		{"x @bad/name", "x @bad/name", "", ""},
-	} {
-		text, link, who := parseItemBox(c.in)
-		if text != c.text || link != c.link || who != c.who {
-			t.Errorf("%q: %q %q %q", c.in, text, link, who)
-		}
-	}
 }
 
 func TestListsFromChildren(t *testing.T) {
@@ -236,11 +237,10 @@ func TestListsFromChildren(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	user := sessions.ListActor{User: true}
-	sessions.AddItem(user, sessions.ListOwner{Name: "boss"}, "own", "", "", time.Now())
-	sessions.AddItem(user, sessions.ListOwner{Name: "kid-a"}, "kid task", "https://github.com/o/r/pull/3", "", time.Now())
-	sessions.AddItem(user, sessions.ListOwner{Name: "grandkid"}, "deep task", "", "", time.Now())
-	sessions.AddItem(user, sessions.ListOwner{Name: "grandkid"}, "deep two", "", "", time.Now())
+	addAs(t, "boss", "", "own", "", "")
+	addAs(t, "kid-a", "", "kid task", "https://github.com/o/r/pull/3", "")
+	addAs(t, "grandkid", "", "deep task", "", "")
+	addAs(t, "grandkid", "", "deep two", "", "")
 	m.lastScan = map[string]sessions.LiveSession{"ka": {PID: 5, Stat: sessions.SessionStat{Name: "kid-a"}}}
 	m.launchLoaded = false
 	m.reloadParents()
@@ -302,31 +302,5 @@ func TestListGlyphsAreOneCell(t *testing.T) {
 	}
 	if r := []rune(todoGlyph); len(r) != 1 || r[0] == '▢' {
 		t.Errorf("todoGlyph %q", todoGlyph)
-	}
-}
-
-// A change made in ^O outlives the popup: it waits in list-changes.json
-// for the notice to boss, made by the user.
-func TestListPopupChangesWaitForTheNotice(t *testing.T) {
-	m := listModel(t)
-	m = openPop(m)
-	m = listType(m, "a")
-	m = listType(m, "merge the auth PR @worker-a")
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
-	m = listType(m, " ")                        // ticks #1
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc}) // closes the popup
-	if m.listPop != nil {
-		t.Fatal("popup still open")
-	}
-	if n, _ := sessions.ListChangesWaiting(time.Second); n != 2 {
-		t.Fatalf("%d changes waiting, want the add and the tick", n)
-	}
-	cs, err := sessions.TakeQuietListChanges(0, time.Now().Add(time.Second))
-	if err != nil || len(cs) != 2 || cs[1].Verb != "ticked" || !cs[1].ByUser || cs[1].ByOwner || cs[1].Owner != "boss" || cs[1].Assignees[0] != "worker-a" {
-		t.Fatalf("waiting %+v %v", cs, err)
-	}
-	if it := savedList("todos").Items[0]; it.DoneBy != sessions.DoneByUser {
-		t.Errorf("ticked by %q", it.DoneBy)
 	}
 }

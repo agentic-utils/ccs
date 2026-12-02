@@ -71,7 +71,7 @@ func TestListAddTickEditDrop(t *testing.T) {
 
 func TestSeveralListsPerSession(t *testing.T) {
 	listFiles(t)
-	me := ListActor{User: true}
+	me := ListActor{Name: "orch"}
 	AddItem(me, ListOwner{Name: "orch"}, "a todo", "", "", listNow)
 	AddItem(me, ListOwner{Name: "orch", List: "Ideas"}, "an idea", "", "", listNow) // names are lower-cased
 	AddItem(me, ListOwner{Name: "orch", List: "ideas"}, "another", "", "", listNow)
@@ -143,7 +143,7 @@ func TestListWhoMayChange(t *testing.T) {
 	if _, err := DropItem(worker, own, 1); err == nil {
 		t.Fatal("the assignee dropped its item")
 	}
-	if _, err := TickItem(ListActor{User: true}, own, 1, true, listNow); err != nil {
+	if _, err := TickItem(ListActor{Name: "root", ID: "id-root"}, own, 1, true, listNow); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -180,7 +180,7 @@ func TestListsCarryOverTodosJSON(t *testing.T) {
 	if n := LoadLists().OpenFor("renamed", "id-o", DefaultList); n != 1 {
 		t.Fatalf("todos.json read as todos lists: %d", n)
 	}
-	it, err := AddItem(ListActor{User: true}, ListOwner{Name: "orch"}, "next", "", "", listNow)
+	it, err := AddItem(ListActor{Name: "orch"}, ListOwner{Name: "orch"}, "next", "", "", listNow)
 	if err != nil || it.ID != 3 {
 		t.Fatalf("ids carry on from todos.json: %+v %v", it, err)
 	}
@@ -191,7 +191,7 @@ func TestListsCarryOverTodosJSON(t *testing.T) {
 
 func TestListsCleanWhatEnters(t *testing.T) {
 	listFiles(t)
-	me := ListActor{User: true}
+	me := ListActor{Name: "orch"}
 	own := ListOwner{Name: "orch"}
 	a, err := AddItem(me, own, "red \x1b[31mtext\x1b[0m\x07 here", "", "", listNow)
 	if err != nil {
@@ -224,7 +224,7 @@ func TestListsCleanWhatEnters(t *testing.T) {
 
 func TestListsDropOldDoneItems(t *testing.T) {
 	listFiles(t)
-	me := ListActor{User: true}
+	me := ListActor{Name: "orch"}
 	own := ListOwner{Name: "orch"}
 	AddItem(me, own, "old", "", "", listNow)
 	AddItem(me, own, "new", "", "", listNow)
@@ -246,7 +246,7 @@ func TestListConcurrentAddsGetDistinctIDs(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := AddItem(ListActor{User: true}, ListOwner{Name: "orch"}, fmt.Sprint("item ", i), "", "", listNow); err != nil {
+			if _, err := AddItem(ListActor{Name: "orch"}, ListOwner{Name: "orch"}, fmt.Sprint("item ", i), "", "", listNow); err != nil {
 				t.Error(err)
 			}
 		}()
@@ -287,7 +287,6 @@ func TestDescendantsAndTreeOpen(t *testing.T) {
 		t.Errorf("a session with no children has none: %v", d)
 	}
 
-	user := ListActor{User: true}
 	for _, it := range []struct{ who, list, text string }{
 		{"boss", "", "own item"},
 		{"worker-c", "", "grandchild todo"},
@@ -295,12 +294,13 @@ func TestDescendantsAndTreeOpen(t *testing.T) {
 		{"worker-b", "ideas", "child idea"},
 		{"stranger", "", "not in the tree"},
 	} {
-		if _, err := AddItem(user, ListOwner{Name: it.who, List: it.list}, it.text, "", "", listNow); err != nil {
+		if _, err := AddItem(ListActor{Name: it.who}, ListOwner{Name: it.who, List: it.list}, it.text, "", "", listNow); err != nil {
 			t.Fatal(err)
 		}
 	}
-	done, _ := AddItem(user, ListOwner{Name: "worker-c"}, "finished", "", "", listNow)
-	TickItem(user, ListOwner{Name: "worker-c"}, done.ID, false, listNow)
+	wc := ListActor{Name: "worker-c"}
+	done, _ := AddItem(wc, ListOwner{Name: "worker-c"}, "finished", "", "", listNow)
+	TickItem(wc, ListOwner{Name: "worker-c"}, done.ID, false, listNow)
 	lf := LoadLists()
 	got = nil
 	for _, g := range lf.TreeOpen(f, "boss", "id-boss", DefaultList) {

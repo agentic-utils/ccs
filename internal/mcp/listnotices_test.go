@@ -37,41 +37,35 @@ func sentNotices(t *testing.T, down ...string) map[string][]string {
 }
 
 func change(owner, verb string, item int, text, by string, assignees ...string) sessions.ListChange {
-	c := sessions.ListChange{Owner: owner, List: sessions.DefaultList, Item: item, Text: text, Verb: verb, Assignees: assignees}
-	if by == "" {
-		c.ByUser = true
-	} else {
-		c.By, c.ByOwner = by, by == owner
-	}
-	return c
+	return sessions.ListChange{Owner: owner, List: sessions.DefaultList, Item: item, Text: text, Verb: verb, Assignees: assignees, By: by, ByOwner: by == owner}
 }
 
 func TestListNoticeText(t *testing.T) {
-	edit := change("orch", "edited", 2, "write the README", "")
+	edit := change("orch", "edited", 2, "write the README", "top")
 	edit.Detail = `"write the docs" -> "write the README"`
 	ns := listNotices([]sessions.ListChange{
-		change("orch", "ticked", 1, "review the PR", "", "worker-a"),
+		change("orch", "ticked", 1, "review the PR", "top", "worker-a"),
 		edit,
-		change("orch", "dropped", 3, "old idea", ""),
+		change("orch", "dropped", 3, "old idea", "top"),
 		change("orch", "added", 4, "its own", "orch", "worker-a"), // the owner's own: only worker-a hears
-		change("orch", "ticked", 5, "slip", ""),
-		change("orch", "reopened", 5, "slip", ""), // undone at once: neither is told
+		change("orch", "ticked", 5, "slip", "top"),
+		change("orch", "reopened", 5, "slip", "top"), // undone at once: neither is told
 		change("orch", "ticked", 6, "done by the worker", "worker-a", "worker-a"),
 	})
 	if len(ns) != 2 || ns[0].To != "orch" || ns[1].To != "worker-a" {
 		t.Fatalf("notices %+v", ns)
 	}
 	want := "Your lists in ccs changed:\n" +
-		"- the user ticked #1 on todos: \"review the PR\"\n" +
-		"- the user edited #2 on todos: \"write the docs\" -> \"write the README\"\n" +
-		"- the user dropped #3 on todos: \"old idea\"\n" +
+		"- top ticked #1 on todos: \"review the PR\"\n" +
+		"- top edited #2 on todos: \"write the docs\" -> \"write the README\"\n" +
+		"- top dropped #3 on todos: \"old idea\"\n" +
 		"- worker-a ticked #6 on todos: \"done by the worker\"\n\n" +
 		"If you disagree with a tick, reopen it with list_done (reopen: true) and tell the user why. Read the list with list_items."
 	if ns[0].Text != want || ns[0].N != 4 {
 		t.Errorf("owner's notice (%d):\n%s\nwant:\n%s", ns[0].N, ns[0].Text, want)
 	}
 	w := ns[1].Text
-	for _, s := range []string{"- the user ticked #1 on orch's todos", "- orch added #4 on orch's todos", "reopen: true, session: orch"} {
+	for _, s := range []string{"- top ticked #1 on orch's todos", "- orch added #4 on orch's todos", "reopen: true, session: orch"} {
 		if !strings.Contains(w, s) {
 			t.Errorf("assignee's notice lacks %q:\n%s", s, w)
 		}
@@ -84,7 +78,7 @@ func TestListNoticeText(t *testing.T) {
 		t.Errorf("owner told of its own change: %+v", ns)
 	}
 	// No tick: no reopen hint.
-	if ns := listNotices([]sessions.ListChange{change("orch", "dropped", 1, "x", "")}); strings.Contains(ns[0].Text, "disagree") {
+	if ns := listNotices([]sessions.ListChange{change("orch", "dropped", 1, "x", "top")}); strings.Contains(ns[0].Text, "disagree") {
 		t.Errorf("reopen hint with no tick: %s", ns[0].Text)
 	}
 }
@@ -92,7 +86,10 @@ func TestListNoticeText(t *testing.T) {
 func TestFlushListNoticesOncePerQuietSpell(t *testing.T) {
 	listSetup(t, sessions.Caller{}, false)
 	got := sentNotices(t, "worker-down")
-	user := sessions.ListActor{User: true}
+	if err := sessions.SetParents([]sessions.ParentRec{{Child: "orch", Parent: "top", ParentID: "id-top"}}); err != nil {
+		t.Fatal(err)
+	}
+	user := sessions.ListActor{Name: "top", ID: "id-top"}
 	own := sessions.ListOwner{Name: "orch"}
 	now := time.Now()
 	sessions.AddItem(user, own, "review the PR", "", "worker-a", now)
@@ -110,7 +107,7 @@ func TestFlushListNoticesOncePerQuietSpell(t *testing.T) {
 	if len(got["orch"]) != 1 || len(got["worker-a"]) != 1 || len(got["worker-down"]) != 0 {
 		t.Fatalf("sent %v", got)
 	}
-	if !strings.Contains(got["orch"][0], "the user added #1") || !strings.Contains(got["orch"][0], "the user ticked #2") {
+	if !strings.Contains(got["orch"][0], "top added #1") || !strings.Contains(got["orch"][0], "top ticked #2") {
 		t.Errorf("owner's notice: %s", got["orch"][0])
 	}
 	if n := FlushListNotices(later); n != 0 || len(got["orch"]) != 1 {
@@ -140,6 +137,10 @@ func TestListToolChangeTellsTheOwnerNotItself(t *testing.T) {
 func TestListNoticesHelper(t *testing.T) {
 	listSetup(t, sessions.Caller{}, false)
 	got := sentNotices(t)
+	if err := sessions.SetParents([]sessions.ParentRec{{Child: "orch", Parent: "top", ParentID: "id-top"}}); err != nil {
+		t.Fatal(err)
+	}
+	top := sessions.ListActor{Name: "top", ID: "id-top"}
 	var mu sync.Mutex
 	clock := time.Now()
 	oldS, oldN := listHelperSleep, listHelperNow
@@ -153,7 +154,7 @@ func TestListNoticesHelper(t *testing.T) {
 	}
 	t.Cleanup(func() { listHelperSleep, listHelperNow = oldS, oldN })
 
-	sessions.AddItem(sessions.ListActor{User: true}, sessions.ListOwner{Name: "orch"}, "one", "", "", time.Now())
+	sessions.AddItem(top, sessions.ListOwner{Name: "orch"}, "one", "", "", time.Now())
 	if code := RunListNotices(); code != 0 {
 		t.Fatalf("exit %d", code)
 	}
@@ -169,7 +170,7 @@ func TestListNoticesHelper(t *testing.T) {
 		t.Fatal("lock held after the helper ended")
 	}
 	defer release()
-	sessions.AddItem(sessions.ListActor{User: true}, sessions.ListOwner{Name: "orch"}, "two", "", "", time.Now())
+	sessions.AddItem(top, sessions.ListOwner{Name: "orch"}, "two", "", "", time.Now())
 	before := sleeps
 	RunListNotices()
 	if sleeps != before || len(got["orch"]) != 1 {

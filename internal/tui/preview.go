@@ -911,13 +911,13 @@ func (m model) linksMouse(msg tea.MouseMsg) model {
 	switch msg.Button {
 	case tea.MouseButtonWheelUp: // as the session list's wheel does, the cursor moves first and the view follows it
 		if list {
-			return m.listWheel(-1)
+			return m.listScroll(-1)
 		}
 		m.moveLinks(-1)
 		return m
 	case tea.MouseButtonWheelDown:
 		if list {
-			return m.listWheel(1)
+			return m.listScroll(1)
 		}
 		m.moveLinks(1)
 		return m
@@ -940,7 +940,7 @@ func (m model) linksMouse(msg tea.MouseMsg) model {
 		return m // the border or padding
 	}
 	if row == linksTabRow {
-		if t := m.tabAt(col); t != "" && t != m.linksTab && !m.listBusy() {
+		if t := m.tabAt(col); t != "" && t != m.linksTab {
 			stats.Record("tui.popup_tab", stats.Mouse)
 			m.switchTab(t)
 		}

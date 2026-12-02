@@ -485,7 +485,7 @@ func (m model) chatBox(conv transcript.Conversation, in textinput.Model, focus b
 	left = ansi.Truncate(working+left, max(width, 1), "…") + "\033[0m"
 	status := left + strings.Repeat(" ", max(width-lipgloss.Width(left), 0))
 
-	in.Placeholder = "message " + name + "…  · !cmd runs here · /cmd in it"
+	in.Placeholder = "message " + name + "…  · !cmd or /cmd runs in it"
 	in.Width = chatInputWidth(width)
 	if !focus {
 		in.Blur() // no cursor while typing goes to the search
@@ -498,7 +498,10 @@ func (m model) chatBox(conv transcript.Conversation, in textinput.Model, focus b
 		in = asBashMode(in)
 		border = bashColour
 		if strings.TrimSpace(ansi.Strip(left)) == "" { // a note, a warning or the working line keeps its place
-			hint := "  ! runs a command here · in " + tildePath(conv.Cwd)
+			hint := "  ! runs a command in " + name + "'s tab, as its own shell mode"
+			if why := m.bangRefusal(conv, in.Value()); why != "" {
+				hint = "  ! runs a command here in ccs, in " + tildePath(conv.Cwd) + ": " + why
+			}
 			status = lipgloss.NewStyle().Foreground(bashColour).Render(ansi.Truncate(hint, max(full, 1), "…"))
 			status += strings.Repeat(" ", max(full-lipgloss.Width(status), 0))
 		}
@@ -512,8 +515,8 @@ func (m model) chatBox(conv transcript.Conversation, in textinput.Model, focus b
 // mode: rgb(255,0,135) in its light theme, rgb(253,93,177) in its dark one.
 var bashColour = lipgloss.AdaptiveColor{Light: "#ff0087", Dark: "#fd5db1"}
 
-// bashMode says whether the message box's text would run as a command in
-// ccs: a single leading "!" ("!!" sends a literal "!" message), with
+// bashMode says whether the message box's text would run as a command, in
+// the session or in ccs: a single leading "!" ("!!" sends a literal "!" message), with
 // commandLine's own trimming.
 func bashMode(text string) bool {
 	t := strings.TrimLeft(text, " \t")

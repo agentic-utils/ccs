@@ -2123,6 +2123,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.applyTurnDone(msg)
 		return m, nil
 
+	case bangFallbackMsg:
+		return m, m.applyBangFallback(msg)
+
 	case sendDoneMsg:
 		m.sending = false
 		if !errors.Is(msg.err, sessions.ErrUnsent) {
@@ -3392,7 +3395,7 @@ func (m model) shortcuts() [][2]string {
 			add(true, "ctrl+b", "move the command it's running to the background: Ctrl+B in its tab, as Claude Code's own")
 		}
 		add(true, "^V", "paste a screenshot from the clipboard into the message")
-		add(true, "!cmd", "run cmd here, in ccs, in the session's folder; its output shows above the box (PgUp/PgDn scroll)")
+		add(true, "!cmd", "type !cmd into the session's tab, so its CLI runs it in its own shell mode (only while it's idle); when it can't be typed, it runs here in ccs instead, its output above the box (PgUp/PgDn scroll)")
 		add(m.runSendable(), "^S", "send the finished command's result to the session it ran for: o with its output, e the exit code only")
 		add(true, "/cmd", "type a slash command into the session's tab, so Claude Code runs it (only while it's idle)")
 		add(true, "!! //", "send a line starting ! or / as an ordinary message")

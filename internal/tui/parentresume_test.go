@@ -189,7 +189,7 @@ func TestHooksCheckOnFocusOnlyReads(t *testing.T) {
 		t.Fatal("focus checks the hooks")
 	}
 	msg, ok := cmd().(hooksMsg)
-	if !ok || strings.Join(msg.missing, ",") != "Stop,SessionStart" {
+	if !ok || strings.Join(msg.missing, ",") != "Stop,SessionStart,PreToolUse" {
 		t.Errorf("read from the settings: %+v", msg)
 	}
 	if after, _ := os.ReadFile(settings); string(after) != string(body) {

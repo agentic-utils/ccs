@@ -183,6 +183,7 @@ var Registry = []Info{
 	{"mcp.list_prs", "list_prs"},
 	{"mcp.claim_pr", "claim_pr"},
 	{"mcp.list_claims", "list_claims"},
+	{"hook.owner_warning", "ccs hook pre-tool warned a session acting on a PR or Slack thread another session owns"},
 	{"mcp.depends", "depends"},
 	{"mcp.orchestrator_report", "orchestrator_report"},
 	{"mcp.child_notices", "child_notices"},

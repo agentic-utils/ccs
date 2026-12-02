@@ -271,7 +271,7 @@ func TestHookInstallBoth(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
 	os.WriteFile(path, []byte(`{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"notify-me"}]}]}}`), 0o600)
 	msg, err := editHookSettings(path, true)
-	if err != nil || !strings.Contains(msg, "PermissionRequest, Stop and SessionStart hooks") {
+	if err != nil || !strings.Contains(msg, "PermissionRequest, Stop, SessionStart and PreToolUse hooks") {
 		t.Fatalf("installs both: %v %q", err, msg)
 	}
 	var s struct {
@@ -299,7 +299,7 @@ func TestHookInstallBoth(t *testing.T) {
 	if msg, _ := editHookSettings(path, true); !strings.Contains(msg, "already") {
 		t.Errorf("both there: already: %q", msg)
 	}
-	if msg, _ := editHookSettings(path, false); !strings.Contains(msg, "removed ccs's PermissionRequest, Stop and SessionStart hooks") {
+	if msg, _ := editHookSettings(path, false); !strings.Contains(msg, "removed ccs's PermissionRequest, Stop, SessionStart and PreToolUse hooks") {
 		t.Errorf("removes both: %q", msg)
 	}
 	b, _ = os.ReadFile(path)

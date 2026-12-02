@@ -137,6 +137,9 @@ func RunHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "session-start":
 		sessionStartHook(stdin, time.Now())
 		return 0 // never fail a session's start, and print nothing: it would become its context
+	case "pre-tool":
+		preToolHook(stdin, stdout)
+		return 0 // never fail or block a tool call: at most a note for the session
 	case "child-notices":
 		return runChildNotices(args[1:], stdout, stderr)
 	case "status":
@@ -162,7 +165,7 @@ func RunHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 2
 }
 
-const hookUsage = "usage: ccs hook permission | ccs hook stop | ccs hook session-start | ccs hook child-notices on|off [--orchestrator <name>] | ccs hook install [--print] | ccs hook uninstall | ccs hook status"
+const hookUsage = "usage: ccs hook permission | ccs hook stop | ccs hook session-start | ccs hook pre-tool | ccs hook child-notices on|off [--orchestrator <name>] | ccs hook install [--print] | ccs hook uninstall | ccs hook status"
 
 // runChildNotices is `ccs hook child-notices on|off`: whether an
 // orchestrator (the calling session, unless --orchestrator names one) is
@@ -477,16 +480,18 @@ var claudeSettingsPath = func() string {
 type ourHook struct {
 	Event, Sub string
 	Timeout    int
-	Matcher    bool
+	Matcher    string // the tool names it runs for, for tool events; "" for others
 }
 
 // ourHooks: the permission prompt hand-off to ccs serve, the child-turn
 // notice to a session's orchestrator, and recording a new session's parent
-// when it starts.
+// when it starts, and warning a session about to act on a PR or Slack thread
+// another session owns.
 var ourHooks = []ourHook{
-	{Event: "PermissionRequest", Sub: "permission", Timeout: hookTimeout, Matcher: true},
+	{Event: "PermissionRequest", Sub: "permission", Timeout: hookTimeout, Matcher: "*"},
 	{Event: "Stop", Sub: "stop", Timeout: stopHookTimeout},
 	{Event: "SessionStart", Sub: "session-start", Timeout: sessionStartTimeout},
+	{Event: "PreToolUse", Sub: "pre-tool", Timeout: preToolTimeout, Matcher: preToolMatcher},
 }
 
 // sessionStartTimeout is the SessionStart hook's timeout in the settings, in
@@ -519,8 +524,8 @@ func hookEntry(command string) map[string]any { return hookEntryFor(ourHooks[0],
 
 func hookEntryFor(h ourHook, command string) map[string]any {
 	e := map[string]any{"hooks": []any{map[string]any{"type": "command", "command": command, "timeout": h.Timeout}}}
-	if h.Matcher {
-		e["matcher"] = "*"
+	if h.Matcher != "" {
+		e["matcher"] = h.Matcher
 	}
 	return e
 }

@@ -185,7 +185,7 @@ func TestOffSwitch(t *testing.T) {
 }
 
 func TestRegistryIDs(t *testing.T) {
-	id := regexp.MustCompile(`^(tui|cli|mcp|watch)\.[a-z0-9_]+$`)
+	id := regexp.MustCompile(`^(tui|cli|mcp|watch|hook)\.[a-z0-9_]+$`)
 	seen := map[Feature]bool{}
 	for _, i := range Registry {
 		if !id.MatchString(string(i.ID)) {

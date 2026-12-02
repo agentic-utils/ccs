@@ -111,7 +111,7 @@ To give every new session the same standing rules, put them in `launch-preamble.
 
 The session that runs `ccs launch` (or calls `launch_session`) becomes the new session's parent, recorded by name and session id in `launch-parents.json` beside ccs's settings; a launch from outside any session (a shell, `Ctrl+X N`) records none, and `ccs restart` keeps the parent it had. Sessions started any other way get their parent when they start, through ccs's SessionStart hook (`ccs hook install` adds it): a `claude` run from a session's shell goes under that session (its process runs under the session's), and one opened in a new tab or window, such as by the session-handoff skill's `open-tab.sh` or `claude --name` in a tmux window, goes under the running session whose transcript ran the command naming it in the last 15 minutes. Without that hook (or when it found none), a session whose first message is a session-handoff brief, starting exactly "Parent session: `<name>`.", goes under that session, once, when ccs next scans; a record from the hook, a launch or an adoption always wins. A named Codex session, which has no such hook, nests under the session whose transcript started it. Launching or resuming a name again from another session moves it there: the latest launch wins. `ccs adopt <name>` (or the `adopt_session` tool) moves a session under the calling session, `--to <parent>` under another running one, and `--to none` detaches it, for good: a brief's first line doesn't put it back. Resuming a nested session in ccs (Enter on one that isn't running) resumes its parent too, in a tab of its own, when the parent isn't running, so the child has someone to report to; only one level up, never for ^F forks, and a parent that can't be opened is a note.
 
-ccs's hooks (`ccs hook install`: PermissionRequest, Stop and SessionStart) are added once, so a ccs that has gained a hook since leaves you with some of them. `ccs hook status` lists each as installed or missing (exit 1 when any is), and while some are installed but not all, or none are though `ccs hook install` edited the file before and no `ccs hook uninstall` came after (the settings were replaced by a copy without them), the header says `hooks out of date: run ccs hook install` (checked once a minute and when ccs gets focus; ccs only reads Claude Code's settings for this). A `settings.json` that is a symlink, into a dotfiles repo say, stays one: install and uninstall edit the file it points to. See [Orchestrator trees](#orchestrator-trees).
+ccs's hooks (`ccs hook install`: PermissionRequest, Stop, SessionStart and PreToolUse) are added once, so a ccs that has gained a hook since leaves you with some of them. `ccs hook status` lists each as installed or missing (exit 1 when any is), and while some are installed but not all, or none are though `ccs hook install` edited the file before and no `ccs hook uninstall` came after (the settings were replaced by a copy without them), the header says `hooks out of date: run ccs hook install` (checked once a minute and when ccs gets focus; ccs only reads Claude Code's settings for this). A `settings.json` that is a symlink, into a dotfiles repo say, stays one: install and uninstall edit the file it points to. See [Orchestrator trees](#orchestrator-trees).
 
 `ccs close <name>` finds the one running session with that name (two with the same name are left alone), stops it, confirms its process has exited, then closes its iTerm tab (or tmux pane). A session with no terminal (an app's, or `claude --bg`) is refused.
 
@@ -525,6 +525,19 @@ ccs claims                          # every claim with a running owner
 ccs claims --threads --json         # Slack threads only, for scripts
 ccs claims https://github.com/o/r/pull/12   # who owns this PR ("UNOWNED" when nobody running does)
 ```
+
+### A warning before acting on someone else's
+
+With ccs's PreToolUse hook installed (`ccs hook install` adds it with the others), a session that posts to a Slack thread, or reviews, comments on or merges a PR, that another running session claims gets a note in its context naming the owner and asking it to leave the thread or PR to that session and message it instead. The hook only warns: it never blocks or asks, so unattended sessions never wait on it. Claude Code adds the note beside the tool's result, so the session reads it once the call has run, and is asked to tell the owner what it did. Nothing is said when nobody else claims it, or when the session is the owner.
+
+It runs for Bash and for MCP tools with `slack` in their name (matcher `Bash|mcp__.*[Ss]lack.*`), and reads:
+
+- Slack MCP tools that send, post, reply, schedule or draft, with a channel and a `thread_ts` (a top-level post has no thread to own)
+- `gh pr review|comment|merge` with a PR address, or a number with `--repo`, or a bare number against the folder's `origin` remote (with no number, the branch's PR isn't looked up)
+- `gh api` on a PR's `reviews`, `comments` or `merge`, or an issue's `comments`
+- `chat.postMessage` or `chat.scheduleMessage` (curl or a script) with a channel id and `thread_ts` in the command
+
+Each warning goes to ccs's activity log. A look-up that takes over 3 seconds is given up, and anything the hook can't read is let through silently.
 
 ## Feature stats
 

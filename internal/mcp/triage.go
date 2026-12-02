@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -84,6 +85,74 @@ var ownedPRs = func(time.Time) map[string][]github.PRRow {
 }
 
 func ownerKey(kind, id string) string { return github.OwnerKey(kind, id) }
+
+// prEnded is a PR's state as GitHub has it now ("merged", "closed" or
+// "open"): github.PREnd, an ETag-conditional REST GET, so an unchanged PR
+// costs a 304. Stubbed in tests.
+var prEnded = func(pr string) (string, error) {
+	s, _, err := github.PREnd(pr)
+	return s, err
+}
+
+// readyRecheckWait is the most recheckReady waits for GitHub; the Stop hook
+// has stopHookDeadline in all.
+var readyRecheckWait = 2 * time.Second
+
+// recheckReady drops from prs every PR the saved state calls ready that
+// GitHub says has merged or closed since. ccs watch passes every few
+// minutes, and a session that merges its own PRs ends its turn before the
+// next pass: read as saved, triage would call it waiting on the user's go
+// for PRs already merged. Only ready PRs are asked about (they alone make
+// a session waiting_on_user), each once, in parallel; an error or no
+// answer within readyRecheckWait keeps the state's word.
+func recheckReady(prs map[string][]github.PRRow) {
+	var ask []string
+	for _, rows := range prs {
+		for _, p := range rows {
+			if p.Group == "ready" && !slices.Contains(ask, p.PR) {
+				ask = append(ask, p.PR)
+			}
+		}
+	}
+	if len(ask) == 0 {
+		return
+	}
+	type answer struct{ pr, state string }
+	f := prEnded // read here, never in the goroutines, so a test's stub can be put back
+	ch := make(chan answer, len(ask))
+	for _, u := range ask {
+		go func() {
+			s, err := f(u)
+			if err != nil {
+				s = ""
+			}
+			ch <- answer{u, s}
+		}()
+	}
+	ended := map[string]string{}
+	timeout := time.After(readyRecheckWait)
+wait:
+	for range ask {
+		select {
+		case a := <-ch:
+			if a.state == "merged" || a.state == "closed" {
+				ended[a.pr] = a.state
+			}
+		case <-timeout:
+			state.LogActivity("triage: GitHub didn't say within %s whether ready PRs had merged; using ccs watch's state", readyRecheckWait)
+			break wait
+		}
+	}
+	if len(ended) == 0 {
+		return
+	}
+	for k, rows := range prs {
+		prs[k] = slices.DeleteFunc(rows, func(p github.PRRow) bool { return ended[p.PR] != "" })
+	}
+	for u, s := range ended {
+		state.LogActivity("triage: %s is %s on GitHub, ready in ccs watch's state; not counted", u, s)
+	}
+}
 
 // asksToRun: its message asks the user to run a command themselves. "You
 // can run this in your terminal" is an offer, not one.
@@ -289,7 +358,17 @@ func cmpOr(a, b string) string {
 // TriageRows is every running session's row, those needing someone first
 // (bucketOrder), then the longest idle.
 func TriageRows(convs []transcript.Conversation, live map[string]sessions.LiveSession, now time.Time, stallAfter time.Duration) []TriageRow {
+	return triageRows(convs, live, now, stallAfter, true)
+}
+
+// triageRows is TriageRows; recheck asks GitHub about the PRs the saved
+// state calls ready (recheckReady), which ccs watch's own tick, straight
+// after the pass that saved it, has no need to.
+func triageRows(convs []transcript.Conversation, live map[string]sessions.LiveSession, now time.Time, stallAfter time.Duration, recheck bool) []TriageRow {
 	prs := ownedPRs(now)
+	if recheck {
+		recheckReady(prs)
+	}
 	parents := sessions.ParentNamesLoaded(convs)
 	lists := sessions.LoadLists()
 	byID := map[string]transcript.Conversation{}
@@ -548,7 +627,7 @@ func sessionEvents(rows []TriageRow, prev map[string]sessionEventRec, now time.T
 // write session_stalled and session_done for those that entered either.
 func WatchSessions(stallAfter time.Duration, now time.Time) error {
 	live := liveSessions()
-	rows := TriageRows(liveConversations(live), live, now, stallAfter)
+	rows := triageRows(liveConversations(live), live, now, stallAfter, false) // the state is a moment old
 	prev := map[string]sessionEventRec{}
 	if data, err := os.ReadFile(sessionEventsPath()); err == nil {
 		json.Unmarshal(data, &prev)

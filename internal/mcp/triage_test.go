@@ -3,9 +3,11 @@ package mcp
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -134,6 +136,95 @@ func TestTriageBuckets(t *testing.T) {
 		if r.Session == "stalled" && r.Bucket != BucketIdle {
 			t.Errorf("under a 30m threshold: %s", r.Bucket)
 		}
+	}
+}
+
+// stubEnded makes prEnded answer from ended (a PR missing from it is open),
+// counting each PR asked about in asked, and undoes it.
+func stubEnded(ended map[string]string, asked map[string]int) func() {
+	old := prEnded
+	var mu sync.Mutex
+	prEnded = func(pr string) (string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		asked[pr]++
+		if s, ok := ended[pr]; ok {
+			if s == "error" {
+				return "", errors.New("gh failed")
+			}
+			return s, nil
+		}
+		return "open", nil
+	}
+	return func() { prEnded = old }
+}
+
+// A session that merged its own PRs ends its turn before ccs watch's next
+// pass: triage asks GitHub about the PRs the saved state calls ready, and a
+// merged or closed one no longer makes the session wait on the user's go.
+func TestTriageRechecksReadyPRs(t *testing.T) {
+	now := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
+	u := func(n string) string { return "https://github.com/o/r/pull/" + n }
+	row := func(n, group string) github.PRRow {
+		return github.PRRow{PR: u(n), Group: group, Status: group}
+	}
+	asked := map[string]int{}
+	defer stubEnded(map[string]string{u("1"): "merged", u("2"): "closed", u("4"): "error"}, asked)()
+	defer stubOwned(map[string][]github.PRRow{
+		ownerKey("claude", "merged-all"): {row("1", "ready"), row("2", "ready")},
+		ownerKey("claude", "one-left"):   {row("1", "ready"), row("3", "ready"), row("5", "waiting")},
+		ownerKey("claude", "gh-fails"):   {row("4", "ready")},
+	})()
+	start := now.Add(-time.Hour).Format(time.ANSIC)
+	live, convs := map[string]sessions.LiveSession{}, []transcript.Conversation{}
+	for _, id := range []string{"merged-all", "one-left", "gh-fails"} {
+		live[id] = sessions.LiveSession{PID: 100, Start: start, Stat: sessions.SessionStat{Status: "idle", Since: now.Add(-time.Minute), Name: id}}
+		convs = append(convs, transcript.Conversation{SessionID: id, Title: id, Messages: []transcript.Message{{Role: "assistant", Text: "Merged them.", Ts: now.Add(-time.Minute).Format(time.RFC3339)}}})
+	}
+
+	by := map[string]TriageRow{}
+	for _, r := range TriageRows(convs, live, now, DefaultStallAfter) {
+		by[r.Session] = r
+	}
+	if r := by["merged-all"]; r.Bucket == BucketWaitingOnUser || len(r.OpenPRs) != 0 {
+		t.Errorf("PRs merged or closed since the pass don't wait on the user: %s %q %+v", r.Bucket, r.Reason, r.OpenPRs)
+	}
+	if r := by["one-left"]; r.Bucket != BucketWaitingOnUser || r.Reason != "r#3 ready to merge: needs your go" || len(r.OpenPRs) != 2 {
+		t.Errorf("the PR still open stays ready, the waiting one stays: %s %q %+v", r.Bucket, r.Reason, r.OpenPRs)
+	}
+	if r := by["gh-fails"]; r.Bucket != BucketWaitingOnUser {
+		t.Errorf("no answer from GitHub keeps the state's word: %s %q", r.Bucket, r.Reason)
+	}
+	if asked[u("1")] != 1 || asked[u("5")] != 0 || len(asked) != 4 {
+		t.Errorf("each ready PR asked about once, nothing else: %v", asked)
+	}
+
+	// ccs watch's own tick runs straight after the pass that saved the state.
+	clear(asked)
+	triageRows(convs, live, now, DefaultStallAfter, false)
+	if len(asked) != 0 {
+		t.Errorf("the watcher's tick asks GitHub nothing: %v", asked)
+	}
+}
+
+// GitHub slower than readyRecheckWait: the state's word stands, and what
+// did answer in time still counts.
+func TestRecheckReadyTimeout(t *testing.T) {
+	old, oldWait := prEnded, readyRecheckWait
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release); prEnded, readyRecheckWait = old, oldWait })
+	readyRecheckWait = 50 * time.Millisecond
+	prEnded = func(pr string) (string, error) {
+		if strings.HasSuffix(pr, "/2") {
+			<-release // the stub's own channel, never a package var, so it's safe past the test
+			return "merged", nil
+		}
+		return "merged", nil
+	}
+	prs := map[string][]github.PRRow{"k": {{PR: "https://github.com/o/r/pull/1", Group: "ready"}, {PR: "https://github.com/o/r/pull/2", Group: "ready"}}}
+	recheckReady(prs)
+	if len(prs["k"]) != 1 || prs["k"][0].PR != "https://github.com/o/r/pull/2" {
+		t.Errorf("the one that answered is dropped, the slow one kept: %+v", prs["k"])
 	}
 }
 

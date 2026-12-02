@@ -58,6 +58,7 @@ func TestMain(m *testing.M) {
 	sessions.SendKeys = func(sessions.Terminal, string, bool) error { return errors.New("tests type into no terminals") }
 	sessions.CodexQueue = func(string, string) error { return errors.New("tests queue nothing") }
 	sessions.LiveCodexSessions = func() map[string]sessions.LiveSession { return nil }
+	prEnded = func(string) (string, error) { return "", errors.New("tests ask GitHub nothing") } // triage keeps the saved state's word
 	transcript.AgyHome = func() string { return filepath.Join(dir, "agy") }
 	sessions.AgyDeliver = func(string, string) error { return errors.New("tests deliver nothing to agy") }
 	sessions.LiveAgySessions = func() map[string]sessions.LiveSession { return nil }

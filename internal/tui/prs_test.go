@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/github"
+	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
@@ -311,5 +312,127 @@ func TestTableHitsHaveGlyph(t *testing.T) {
 	m.width, m.height, m.table = 160, 40, true
 	if v := strip2(m.View()); !strings.Contains(v, " ⌕1") {
 		t.Errorf("table HITS should read ⌕1:\n%s", v)
+	}
+}
+
+// childPRModel is a parent ("boss") with two children and a grandchild in
+// the launch records, and a session outside its tree, each with PRs.
+func childPRModel(t *testing.T) model {
+	t.Helper()
+	at := func(h int) string { return time.Now().UTC().Add(-time.Duration(h) * time.Hour).Format(time.RFC3339) }
+	pr := func(n int) string { return fmt.Sprintf("https://github.com/o/r/pull/%d", n) }
+	m := initialModel(buildItems([]transcript.Conversation{
+		{SessionID: "o", Title: "boss", IsCustomTitle: true, LastTimestamp: at(0), PRs: []string{prA}},
+		{SessionID: "ka", Title: "kid-a", IsCustomTitle: true, LastTimestamp: at(1), PRs: []string{prA, prB}},
+		{SessionID: "ka-old", Title: "kid-a", IsCustomTitle: true, LastTimestamp: at(9), PRs: []string{pr(7)}}, // before a /clear
+		{SessionID: "kb", Title: "kid-b", IsCustomTitle: true, LastTimestamp: at(3), PRs: []string{prC}},
+		{SessionID: "gk", Title: "grandkid", IsCustomTitle: true, LastTimestamp: at(2), PRs: []string{prD, prB}},
+		{SessionID: "x", Title: "elsewhere", IsCustomTitle: true, LastTimestamp: at(0), PRs: []string{pr(9)}},
+	}), "", nil)
+	m.width, m.height = 140, 40
+	m.launchRecs = sessions.ParentsFile{Parents: map[string]sessions.ParentRec{
+		"kid-a":    {Child: "kid-a", Parent: "boss"},
+		"kid-b":    {Child: "kid-b", Parent: "boss"},
+		"grandkid": {Child: "grandkid", Parent: "kid-b"},
+	}}
+	m.launchLoaded, m.launchResN = true, -1
+	m.sortList()
+	m.cursor = slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == "o" })
+	return m
+}
+
+func TestChildPRsRollUp(t *testing.T) {
+	m := childPRModel(t)
+	boss := m.filtered[m.cursor].conv
+	var got []string
+	for _, g := range m.childPRs(boss) {
+		got = append(got, g.name+":"+strings.Join(g.urls, ","))
+	}
+	want := []string{
+		"kid-a:" + prB + ",https://github.com/o/r/pull/7", // the newest child first, its /clear'd session with it; prA is the parent's own
+		"grandkid:" + prD, // a grandchild counts; prB is already under kid-a
+		"kid-b:" + prC,
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("children's PRs by child, newest first, each once, none of the parent's:\n got %q\nwant %q", got, want)
+	}
+
+	m.prs = map[string]github.PRInfo{
+		prA: {State: "OPEN", MergeState: "CLEAN"},
+		prB: {State: "OPEN", MergeState: "CLEAN", Title: "kid work"},
+		prC: {State: "OPEN", MergeState: "BLOCKED", Checks: "FAILURE"},
+		prD: {State: "MERGED"},
+	}
+	lines := strip2(strings.Join(m.prLines(boss, 140, github.MaxPRLines, true), "\n"))
+	if !strings.Contains(lines, "children: ✓1 ✗1 +1 1 not looked up yet · ^O all") {
+		t.Errorf("one dim line counts the children's PRs by group:\n%s", lines)
+	}
+	if strings.Contains(lines, "kid work") || strings.Contains(lines, "r#2") {
+		t.Errorf("the header lists only the session's own PRs:\n%s", lines)
+	}
+	if cell := strings.TrimSpace(m.prCell(boss, false)); cell != "✓1" {
+		t.Errorf("the row's PR cell stays the session's own: %q", cell)
+	}
+	if hidden := m.prLines(boss, 140, github.MaxPRLines, false); slices.ContainsFunc(hidden, func(l string) bool { return strings.Contains(l, "children") }) {
+		t.Errorf("the hidden-details header has no children's line: %q", hidden)
+	}
+
+	links := m.prLinks(boss)
+	if len(links) != 5 || links[0].url != prA || links[0].from != "" || links[1].url != prB || links[1].from != "kid-a" {
+		t.Fatalf("^O lists the own PRs, then the children's under their names: %+v", links)
+	}
+	if txt := strip2(m.linkText(links[1])); !strings.HasPrefix(txt, "kid-a · ✓ r#2") {
+		t.Errorf("a child's PR row starts with its name: %q", txt)
+	}
+
+	kid := m.items[slices.IndexFunc(m.items, func(it listItem) bool { return it.conv.SessionID == "gk" })].conv
+	if lines := m.prLines(kid, 140, github.MaxPRLines, true); slices.ContainsFunc(lines, func(l string) bool { return strings.Contains(l, "children") }) {
+		t.Errorf("a session with no children has no children's line: %q", lines)
+	}
+	elsewhere := m.items[slices.IndexFunc(m.items, func(it listItem) bool { return it.conv.SessionID == "x" })].conv
+	if g := m.childPRs(elsewhere); len(g) != 0 {
+		t.Errorf("a session outside the tree has no children: %v", g)
+	}
+}
+
+func TestChildPRsLookedUpWithTheParent(t *testing.T) {
+	m := childPRModel(t)
+	var asked [][]string
+	m.fetchPRs = func(urls []string) (map[string]github.PRInfo, error) { asked = append(asked, urls); return nil, nil }
+	m.prNext = time.Now().Add(time.Hour) // no round yet
+	if cmd := m.prCmd(); cmd != nil {
+		cmd()
+	}
+	want := []string{prA, prB, "https://github.com/o/r/pull/7", prD, prC}
+	if len(asked) != 1 || !slices.Equal(asked[0], want) {
+		t.Fatalf("selecting the parent asks about its own PRs and its children's not looked up, in one request: %v", asked)
+	}
+	m.prSelBusy, m.prNext, asked = false, time.Time{}, nil
+	m.prs = map[string]github.PRInfo{prA: {State: "OPEN"}}
+	for i := range m.items {
+		if m.items[i].conv.SessionID != "o" {
+			m.items[i].conv.LastTimestamp = "2020-01-01T00:00:00Z" // past prScope: only the parent is in the round of its own
+		}
+	}
+	if cmd := m.prCmd(); cmd != nil {
+		if b, ok := cmd().(tea.BatchMsg); ok {
+			for _, c := range b {
+				if c != nil {
+					c()
+				}
+			}
+		}
+	}
+	var round []string
+	for _, b := range asked {
+		round = append(round, b...)
+	}
+	if slices.Contains(round, "https://github.com/o/r/pull/9") {
+		t.Errorf("a session outside the tree, past prScope, stays out of the round: %v", round)
+	}
+	for _, u := range []string{prA, prB, prC, prD} {
+		if !slices.Contains(round, u) {
+			t.Errorf("the minute's round keeps the selected session's children's PRs fresh too: %s not in %v", u, round)
+		}
 	}
 }

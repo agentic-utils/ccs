@@ -253,7 +253,9 @@ var mcpTools = []map[string]any{
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"merged": map[string]any{"type": "boolean", "description": "list the PRs merged in the last week instead of the open ones; default false"},
+				"merged":  map[string]any{"type": "boolean", "description": "list the PRs merged in the last week instead of the open ones; default false"},
+				"tree":    map[string]any{"type": "boolean", "description": "only the PRs this session (or session) and every session below it (launched or adopted, at any depth) touched, as ccs's preview and ^O count them, each with touched_by, the sessions that did; reads their transcripts; default false"},
+				"session": map[string]any{"type": "string", "description": "with tree: whose tree, by session name; default yours"},
 			},
 		},
 	},
@@ -751,6 +753,21 @@ func switchCall(name string, raw json.RawMessage) (string, error) {
 func Call(name string, raw json.RawMessage, load mcpSource) (string, error) {
 	if name == "launch_session" || name == "close_session" || name == "restart_session" || name == "switch_session" || name == "adopt_session" {
 		return mcpSessionCall(name, raw)
+	}
+	if name == "list_prs" {
+		var a struct {
+			Tree    bool   `json:"tree"`
+			Merged  bool   `json:"merged"`
+			Session string `json:"session"`
+		}
+		if len(raw) > 0 {
+			if err := json.Unmarshal(raw, &a); err != nil {
+				return "", fmt.Errorf("bad arguments: %v", err)
+			}
+		}
+		if a.Tree {
+			return prTreeCall(a.Session, a.Merged, load)
+		}
 	}
 	if name == "list_prs" || name == "claim_pr" || name == "list_claims" || name == "depends" {
 		return prCall(name, raw)

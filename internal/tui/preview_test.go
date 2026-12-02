@@ -963,9 +963,9 @@ func TestLinksPopup(t *testing.T) {
 	m := initialModel([]listItem{{conv: conv}}, "", nil)
 	m.width, m.height = 60, 40
 	want := []linkItem{
-		{"https://github.com/a/b/releases", "the release notes"},
-		{"https://example.com/x", "example.com/x"},
-		{"https://e.io/z", "link text that wraps across more than one line here"},
+		{url: "https://github.com/a/b/releases", text: "the release notes"},
+		{url: "https://example.com/x", text: "example.com/x"},
+		{url: "https://e.io/z", text: "link text that wraps across more than one line here"},
 	}
 	if got := m.visibleLinks(); !reflect.DeepEqual(got, want) {
 		t.Errorf("visible links = %q, want %q", got, want)
@@ -1499,7 +1499,7 @@ func TestLinksPopupMouse(t *testing.T) {
 	m := initialModel([]listItem{{conv: conv}}, "", nil)
 	m.width, m.height = 80, 24
 	for i := range 50 {
-		m.links = append(m.links, linkItem{fmt.Sprintf("https://e.io/%d", i), fmt.Sprintf("lnk%02d", i)})
+		m.links = append(m.links, linkItem{url: fmt.Sprintf("https://e.io/%d", i), text: fmt.Sprintf("lnk%02d", i)})
 	}
 	m.linksOpen = true
 	mouse := func(m model, b tea.MouseButton, x, y int) (model, tea.Cmd) {

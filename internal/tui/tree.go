@@ -43,6 +43,7 @@ func (m *model) launchParents() map[string]string {
 		m.reloadParents()
 	}
 	if len(m.launchRecs.Parents) == 0 {
+		m.launchKids = nil
 		return nil
 	}
 	if m.launchResN != len(m.items) {
@@ -51,8 +52,38 @@ func (m *model) launchParents() map[string]string {
 			convs[i] = m.items[i].conv
 		}
 		m.launchRes, m.launchResN = sessions.ResolveParents(convs, m.launchRecs), len(m.items)
+		m.launchKids = map[string][]string{}
+		for child, parent := range m.launchRes {
+			m.launchKids[parent] = append(m.launchKids[parent], child)
+		}
+		for _, k := range m.launchKids {
+			slices.Sort(k) // never the map's order
+		}
 	}
 	return m.launchRes
+}
+
+// descendantIDs is every session below id as the list resolved the launch
+// records (m.launchKids, set by launchParents): its children, theirs...,
+// breadth first, each once, never id itself.
+func (m model) descendantIDs(id string) []string {
+	seen := map[string]bool{id: true}
+	var out []string
+	level := []string{id}
+	for len(level) > 0 {
+		var next []string
+		for _, p := range level {
+			for _, k := range m.launchKids[p] {
+				if !seen[k] {
+					seen[k] = true
+					next = append(next, k)
+				}
+			}
+		}
+		out = append(out, next...)
+		level = next
+	}
+	return out
 }
 
 // Each parent's closed sessions wait behind its own "▸ N closed" line until

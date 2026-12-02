@@ -1,7 +1,7 @@
 package sessions
 
 // Notices of list changes. A change to a session's list by anyone but the
-// session itself (the user in ^X T, or another session through the list
+// session itself (the user in ^O, or another session through the list
 // tools) is kept in list-changes.json beside lists.json, under lists.json's
 // flock, in the same step that saves the list. Once nobody has changed an
 // owner's lists for a quiet spell, whichever ccs process looks first takes

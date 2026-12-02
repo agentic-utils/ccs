@@ -815,9 +815,6 @@ func TestPeerMessagesLinkBothEnds(t *testing.T) {
 		t.Errorf("the recipient sees the sending session:\n%s", v)
 	}
 	m.selectSession("a")
-	if links := m.linksWithPRs(); len(links) != 0 {
-		t.Errorf("^O lists no session it messaged or heard from: %+v", links)
-	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlO})
 	if v := strip2(m.View()); strings.Contains(v, "→ to") || strings.Contains(v, "← from") {
 		t.Fatalf("^O lists no session rows:\n%s", v)

@@ -17,7 +17,6 @@ import (
 	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/github"
@@ -806,23 +805,6 @@ func (m model) visibleLinks() []linkItem {
 	return out
 }
 
-// linksWithPRs is what ^O lists: its PRs, its artifacts, then the other
-// links in view.
-func (m model) linksWithPRs() []linkItem {
-	if len(m.filtered) == 0 {
-		return nil
-	}
-	conv := m.filtered[m.cursor].conv
-	out := m.prLinks(conv)
-	out = append(out, artifactLinks(conv)...)
-	for _, l := range m.visibleLinks() {
-		if !slices.ContainsFunc(out, func(p linkItem) bool { return p.url == l.url }) {
-			out = append(out, l)
-		}
-	}
-	return out
-}
-
 // linkText is how l reads in the ^O popup; a PR's is drawn from its status
 // now, so a lookup that lands while the popup is open shows.
 func (m model) linkText(l linkItem) string {
@@ -860,11 +842,13 @@ type linksLayout struct {
 }
 
 // The ^O popup's content starts linksPadTop rows and linksPadLeft columns in
-// from its corner (border and padding); in the content, the filter box is row
-// linksFilterRow and the list starts at row linksListRow.
+// from its corner (border and padding); in the content, the tabs are row
+// linksTabRow, a link tab's filter box row linksFilterRow and its list
+// starts at row linksListRow.
 const (
 	linksPadTop    = 2
 	linksPadLeft   = 4
+	linksTabRow    = 0
 	linksFilterRow = 2
 	linksListRow   = 4
 )
@@ -912,21 +896,29 @@ func (m *model) openLinkAt(i int) string {
 	return shown[i].url
 }
 
-// linksMouse is the mouse in the ^O popup, a shortcut for its keys: the
-// wheel moves the cursor a row a notch as ↑/↓ do, a click on a link opens it as Enter does, a click
-// on the scrollbar scrolls there, a click in the filter box puts its cursor
-// there, and a click outside the popup closes it. Positions come from the
+// linksMouse is the mouse in the ^O popup, a shortcut for its keys: a
+// click on a tab shows it as Tab does, the wheel moves the cursor a row a
+// notch as ↑/↓ do (a list's too), a click on a link opens it as Enter does,
+// a click on the scrollbar scrolls there, a click in the filter box puts its
+// cursor there, and a click outside the popup closes it. Positions come from the
 // box as drawn and overlayOrigin, where overlayCentre puts it.
 func (m model) linksMouse(msg tea.MouseMsg) model {
 	if msg.Action != tea.MouseActionPress {
 		return m
 	}
 	l := m.linksView()
+	list := isListTab(m.linksTab)
 	switch msg.Button {
 	case tea.MouseButtonWheelUp: // as the session list's wheel does, the cursor moves first and the view follows it
+		if list {
+			return m.listWheel(-1)
+		}
 		m.moveLinks(-1)
 		return m
 	case tea.MouseButtonWheelDown:
+		if list {
+			return m.listWheel(1)
+		}
 		m.moveLinks(1)
 		return m
 	case tea.MouseButtonLeft:
@@ -940,12 +932,22 @@ func (m model) linksMouse(msg tea.MouseMsg) model {
 	}
 	top, left := overlayOrigin(len(box), boxW, m.width, m.height)
 	if msg.Y < top || msg.Y >= top+len(box) || msg.X < left || msg.X >= left+boxW {
-		m.linksOpen = false
+		m.closePopup()
 		return m
 	}
 	row, col := msg.Y-top-linksPadTop, msg.X-left-linksPadLeft
 	if col < 0 || col >= l.width {
 		return m // the border or padding
+	}
+	if row == linksTabRow {
+		if t := m.tabAt(col); t != "" && t != m.linksTab && !m.listBusy() {
+			stats.Record("tui.popup_tab", stats.Mouse)
+			m.switchTab(t)
+		}
+		return m
+	}
+	if list {
+		return m // a list's rows are keys only
 	}
 	switch {
 	case row == linksFilterRow:
@@ -967,20 +969,15 @@ func (m model) linksMouse(msg tea.MouseMsg) model {
 	return m
 }
 
-// linksPopup is the ^O popup: a filter box over linksShown, the cursor on
-// one; a list taller than the screen scrolls with the cursor, with a
-// scrollbar.
-func (m model) linksPopup() string {
-	l := m.linksView()
+// linkTabBody is a link tab of the ^O popup (PRs, links, artifacts), under
+// its tab row: a filter box over linksShown, the cursor on one; a list
+// taller than the screen scrolls with the cursor, with a scrollbar.
+func (m model) linkTabBody(l linksLayout) string {
 	width, shown, cur, start, end := l.width, l.shown, l.cur, l.start, l.end
 	var b strings.Builder
-	b.WriteString("\033[1mlinks in view\033[0m")
-	if len(shown) > 0 {
-		fmt.Fprintf(&b, " \033[90m%d/%d\033[0m", cur+1, len(shown))
-	}
 	in := m.linksInput
 	in.Width = width - 4
-	b.WriteString("\n\n" + in.View() + "\n\n")
+	b.WriteString(in.View() + "\n\n")
 	top, size, bar := scrollThumb(len(shown), start, end-start)
 	rowW := width
 	if bar {
@@ -1008,13 +1005,8 @@ func (m model) linksPopup() string {
 	if len(shown) == 0 {
 		b.WriteString("\033[90mno links match\033[0m\n")
 	}
-	b.WriteString("\n\033[90m" + hints("↑↓", "move", keyEnter, "open", "^O/"+keyEsc, "close") + "\033[0m")
-	return lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("39")).
-		Padding(1, 3).
-		Width(width + 6).
-		Render(b.String())
+	b.WriteString("\n" + m.popHints("↑↓", "move", keyEnter, "open"))
+	return b.String()
 }
 
 // openURL opens a clicked link in the browser. Only web addresses: the text

@@ -309,11 +309,12 @@ type model struct {
 	launchRes    map[string]string
 	launchKids   map[string][]string // launchRes turned round: each parent's children
 	launchResN   int
-	// Lists (lists.go): lists.json as last read, and ^X T's popup.
+	// Lists (lists.go): lists.json as last read, and the ^O popup's lists.
 	lists       sessions.ListsFile
 	listsMod    time.Time
 	listsLoaded bool
-	listPop     *listPopup
+	listPop     *listPopup     // the ^O popup's lists; nil while it's closed or the session can't have any
+	listsWhy    string         // why it can't, shown on its todos tab
 	treeTodos   map[string]int // open todos below each session, by name (recountTree)
 	foldedAway  []string
 	foldOf      map[string]string // each folded-away session's fold (its parent's id, or topFoldID), outermost first: selectSession opens it
@@ -332,8 +333,12 @@ type model struct {
 	revealed map[string]bool // headless sessions shown anyway: opened by selectSession
 	prErr    string
 	fetchPRs func([]string) (map[string]github.PRInfo, error) // nil: never look PRs up
-	// Ctrl+O: the links in the visible part of the preview, to open by key.
+	// Ctrl+O (hub.go): the popup of the session's PRs, lists, links in view
+	// and artifacts, a tab each; links etc. are the link tab shown.
 	linksOpen   bool
+	linksTab    string              // the tab shown (tabPRs, tabListPrefix+name...)
+	popLast     string              // the tab last shown, where ^O opens next
+	linkTabs    map[string]*linkTab // each link tab's rows, filter and cursor while open
 	links       []linkItem
 	linksInput  textinput.Model // filters the links (linksShown)
 	linksCursor int             // into linksShown
@@ -403,7 +408,7 @@ func (m model) paneWidth() int {
 // conversation preview scrolls, the list moves its selection. A click on a
 // list row selects it.
 func (m model) handleMouse(msg tea.MouseMsg) model {
-	if m.snoozeOpen || m.listPop != nil || m.autoFocusOpen || m.rcOpen || len(m.reopen) > 0 || m.reorgPlan != nil || m.offerShown() {
+	if m.snoozeOpen || m.autoFocusOpen || m.rcOpen || len(m.reopen) > 0 || m.reorgPlan != nil || m.offerShown() {
 		return m // keyboard only while it's open
 	}
 	if m.linksOpen {
@@ -2200,8 +2205,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.snoozeOpen { // owns the keyboard until closed
 			return m.snoozeKey(k)
 		}
-		if m.listPop != nil { // owns the keyboard until closed
-			return m.listKey(k, msg)
+		if m.linksOpen { // owns the keyboard until closed
+			return m.popKey(k, msg)
 		}
 		if m.autoFocusOpen { // owns the keyboard until closed
 			return m.focusPickKey(k)
@@ -2214,14 +2219,6 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.serveQROpen { // owns the keyboard until closed
 			return m.serveQRKey(k)
-		}
-		if k == "^x t" && len(m.filtered) > 0 && !m.prompting() && !m.acctOpen && !m.showUsage {
-			m.helpOpen = false
-			if m.refuseSubagent() {
-				return m, nil
-			}
-			m.openLists(m.filtered[m.cursor].conv)
-			return m, nil
 		}
 		if k == "^x z" && len(m.filtered) > 0 && m.marks != nil && !m.prompting() && !m.acctOpen && !m.showUsage {
 			m.helpOpen = false
@@ -2333,35 +2330,6 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.scrollNotes(-m.notesRows())
 			case "pgdown", " ":
 				m.scrollNotes(m.notesRows())
-			}
-			return m, nil
-		}
-		if m.linksOpen { // owns the keyboard until closed
-			switch k := msg.String(); k {
-			case "ctrl+o", "esc":
-				m.linksOpen = false
-			case "ctrl+c":
-				m.quitting = true
-				return m, tea.Quit
-			case "up", "ctrl+p":
-				m.moveLinks(-1)
-			case "down", "ctrl+n":
-				m.moveLinks(1)
-			case "enter":
-				if shown := m.linksShown(); len(shown) > 0 { // stays open for the next
-					stats.Record("tui.link_open", stats.Key)
-					if u := m.openLinkAt(min(m.linksCursor, len(shown)-1)); u != "" {
-						return m, openLinkCmd(u)
-					}
-				}
-			default:
-				before := m.linksInput.Value()
-				var cmd tea.Cmd
-				m.linksInput, cmd = editKey(m.linksInput, msg)
-				if m.linksInput.Value() != before {
-					m.linksCursor, m.linksTop = 0, 0
-				}
-				return m, cmd
 			}
 			return m, nil
 		}
@@ -2615,12 +2583,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.String() == "ctrl+o" && !m.prompting() && !m.acctOpen && !m.showUsage {
 			stats.Record("tui.links", stats.Key)
 			m.helpOpen = false
-			if m.links = m.linksWithPRs(); len(m.links) == 0 {
-				m.errorMsg = "No links in view"
+			if len(m.filtered) == 0 {
 				return m, nil
 			}
-			m.linksOpen, m.linksCursor, m.linksTop = true, 0, 0
-			m.linksInput.SetValue("")
+			m.openPopup()
 			return m, nil
 		}
 		if msg.String() == "ctrl+l" && !m.prompting() && !m.acctOpen {
@@ -3289,13 +3255,13 @@ func (m *model) keyboardBox() *textinput.Model {
 			return &m.setup.fields[m.setup.focus]
 		}
 		return nil
-	case m.linksOpen:
-		return &m.linksInput
-	case m.listPop != nil:
-		if m.listPop.editing != 0 {
+	case m.linksOpen && isListTab(m.linksTab):
+		if m.listPop != nil && m.listPop.editing != 0 {
 			return &m.listPop.box
 		}
 		return nil
+	case m.linksOpen:
+		return &m.linksInput
 	}
 	if h, _, ok := m.selectedHeld(); ok && m.heldKeysActive() {
 		if mn := m.menus[h.ID]; mn != nil && mn.editing != boxNone {
@@ -3320,7 +3286,6 @@ func (m model) overPopups() []popup {
 		{m.notesOpen, model.notesPopup},
 		{m.linksOpen, model.linksPopup},
 		{m.snoozeOpen, model.snoozePopup},
-		{m.listPop != nil, model.listPopupView},
 		{m.autoFocusOpen, model.focusPopup},
 		{m.rcOpen, model.rcPopup},
 		{m.serveQROpen, model.serveQRPopup},
@@ -3335,7 +3300,8 @@ func (m model) overPopups() []popup {
 // top of the ? popup and --help: a single key does something now and leaves
 // nothing behind; a chord changes something that stays. AGENTS.md says why.
 var keyRule = []string{
-	"single keys act now and leave nothing behind; a chord changes something",
+	"single keys act now and leave nothing behind (a popup's own keys may",
+	"change what it shows, as ^O's lists do); a chord changes something",
 	"that stays: ^X then a key for the selected session, ^T then a letter for",
 	"views and tools. The ones that can't be undone ask first (not esc, ctrl+b",
 	"and ^X S, Claude Code's own keys for a running turn, which don't ask)",
@@ -3429,7 +3395,7 @@ func (m model) shortcuts() [][2]string {
 		add(sel, keyEnter, "resume it in claude, in a new tab in tmux or iTerm")
 	}
 	add(sel, "^F", "fork it: a new session with the same history, in a new tab")
-	add(sel && len(m.linksWithPRs()) > 0, "^O", "open a link in view, one of its PRs or artifacts")
+	add(sel, "^O", "its PRs, todos and other lists, links and artifacts")
 
 	group("^X then a key: this session")
 	if id, name, ok := m.foldOwner(m.cursor); sel && ok {
@@ -3446,7 +3412,6 @@ func (m model) shortcuts() [][2]string {
 			add(true, "^X Z", "put it away: settle until its next message, or snooze it")
 		}
 	}
-	add(sel, "^X T", "its lists, todos first: add, tick, edit or drop items")
 	add(sel && !live, "^X E", "edit its name, as /rename does")
 	add(sel && m.headerCollapsed, "^X F", "show its details under the summary line (or click the line)")
 	add(sel && !m.headerCollapsed, "^X F", "hide its details, leaving the summary line (or click the line)")
@@ -3559,7 +3524,7 @@ func headerLine(width int, title, toggles string, pairs []string, keep int) stri
 // when no chord is pending). Every "^x <key>" and "^t <letter>" Update
 // handles is in its list, in order; TestEveryChordHasAHint checks it.
 var (
-	chordXPairs = []string{switchLetter, "another agent", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "stop", "N", "new", "P", "pin", "R", "restart", "S", "send now", "T", "lists", "W", "hand over", "X", "prune", "Z", "snooze"}
+	chordXPairs = []string{switchLetter, "another agent", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "stop", "N", "new", "P", "pin", "R", "restart", "S", "send now", "W", "hand over", "X", "prune", "Z", "snooze"}
 	chordTPairs = []string{"A", "auto-focus", "C", "copy reply", "G", "group", "H", "headless", "I", "auto-update", "J", "tab order", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "Q", "profile", "T", "table", "U", "account", "V", "remote, web", "Y", "usage"}
 )
 

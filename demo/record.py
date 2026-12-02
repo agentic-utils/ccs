@@ -258,8 +258,9 @@ def main():
 
     KEYS = [  # (delay before, keys or a step to run)
         (3.0, ""),             # the orchestrator: its tree, a sub-orchestrator with its own workers
-        (0.4, "\x18t"),       # ^X T: the orchestrator's lists, todos first
-        (2.4, "\x1b[C"),      # → its ideas
+        (0.4, "\x0f"),        # ^O: the orchestrator's popup, on its children's PRs
+        (2.2, "\x1b[C"),      # → its todos
+        (2.0, "\x1b[C"),      # → its ideas
         (1.8, ESC),            # close
         (0.1, DOWN),           # the sub-orchestrator, with a worker's HANDOVER
         (2.8, ask),            # a question arrives through the hook

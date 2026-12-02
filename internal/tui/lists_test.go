@@ -40,6 +40,12 @@ func listType(m model, s string) model {
 	return m
 }
 
+// openPop presses ^O, the popup with the selected session's lists.
+func openPop(m model) model {
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlO})
+	return m
+}
+
 func savedList(kind string) *sessions.List { return sessions.LoadLists().Sessions["boss"].List(kind) }
 
 func TestListPopupAddTickEditDrop(t *testing.T) {
@@ -47,10 +53,14 @@ func TestListPopupAddTickEditDrop(t *testing.T) {
 	if m.filtered[m.cursor].conv.Title != "boss" {
 		t.Fatalf("selected %q", m.filtered[m.cursor].conv.Title)
 	}
-	m, _ = chord(m, "t")
-	if m.listPop == nil || m.listPop.editing != boxAdding || m.listPop.owner.List != "todos" {
-		t.Fatal("^X T with no lists opens on todos with the box ready")
+	m = openPop(m)
+	if m.listPop == nil || m.linksTab != "list:todos" || m.listPop.editing != boxClosed || m.listPop.owner.List != "todos" {
+		t.Fatal("^O with nothing else opens on its todos, no box")
 	}
+	if v := strip2(m.View()); !strings.Contains(v, "nothing on it yet: a adds one") {
+		t.Errorf("an empty list says how to add:\n%s", v)
+	}
+	m = listType(m, "a")
 	m = listType(m, "merge the auth PR https://github.com/o/r/pull/7 @worker-a")
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
 	m = listType(m, "write docs")
@@ -66,7 +76,7 @@ func TestListPopupAddTickEditDrop(t *testing.T) {
 	if id := sessions.LoadLists().Sessions["boss"].OwnerID; id != "o" {
 		t.Errorf("the lists record the session's id, so a rename is followed: %q", id)
 	}
-	if v := strip2(m.View()); !strings.Contains(v, "boss's lists") || !strings.Contains(v, "todos 2") || !strings.Contains(v, "[ ] #1 merge the auth PR · @worker-a") {
+	if v := strip2(m.View()); !strings.Contains(v, "todos 2") || !strings.Contains(v, "[ ] #1 merge the auth PR · @worker-a") {
 		t.Errorf("popup:\n%s", v)
 	}
 	m = listType(m, " ") // ticks #1
@@ -94,7 +104,7 @@ func TestListPopupAddTickEditDrop(t *testing.T) {
 		t.Fatalf("y drops it: %+v", l.Items)
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
-	if m.listPop != nil {
+	if m.listPop != nil || m.linksOpen {
 		t.Fatal("esc closes the popup")
 	}
 }
@@ -102,8 +112,8 @@ func TestListPopupAddTickEditDrop(t *testing.T) {
 func TestListPopupNewListAndSwitch(t *testing.T) {
 	m := listModel(t)
 	sessions.AddItem(sessions.ListActor{User: true}, sessions.ListOwner{Name: "boss", ID: "o"}, "a todo", "", "", time.Now())
-	m, _ = chord(m, "t")
-	if m.listPop.editing != boxClosed {
+	m = openPop(m)
+	if m.listPop.editing != boxClosed || m.linksTab != "list:todos" {
 		t.Fatal("with lists, the popup opens on todos, no box")
 	}
 	m = listType(m, "n")
@@ -115,7 +125,7 @@ func TestListPopupNewListAndSwitch(t *testing.T) {
 	m.listPop.box.SetValue("")
 	m = listType(m, "Ideas")
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
-	if m.listPop.owner.List != "ideas" || m.listPop.editing != boxAdding {
+	if m.listPop.owner.List != "ideas" || m.linksTab != "list:ideas" || m.listPop.editing != boxAdding {
 		t.Fatalf("the new list is shown, ready for its first item: %+v", m.listPop)
 	}
 	m = listType(m, "cache PR lookups")
@@ -128,12 +138,25 @@ func TestListPopupNewListAndSwitch(t *testing.T) {
 		t.Errorf("tabs, todos first:\n%s", v)
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRight})
-	if m.listPop.owner.List != "todos" {
+	if m.listPop.owner.List != "todos" || m.linksTab != "list:todos" {
 		t.Errorf("→ wraps to todos: %q", m.listPop.owner.List)
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyLeft})
 	if m.listPop.owner.List != "ideas" {
 		t.Errorf("← back to ideas: %q", m.listPop.owner.List)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyTab})
+	if m.listPop.owner.List != "todos" {
+		t.Errorf("tab wraps to todos too: %q", m.listPop.owner.List)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyShiftTab})
+	if m.listPop.owner.List != "ideas" {
+		t.Errorf("shift+tab back to ideas: %q", m.listPop.owner.List)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	m = openPop(m)
+	if m.linksTab != "list:ideas" {
+		t.Errorf("^O opens again on the tab last shown: %q", m.linksTab)
 	}
 	// An empty new list stays a tab until left, then goes (nothing saved).
 	m = listType(m, "n")
@@ -165,7 +188,7 @@ func TestTodoCountAndBlock(t *testing.T) {
 		t.Errorf("the row shows no todo count: %q", r)
 	}
 	lines := strip2(strings.Join(m.todoLines(m.filtered[m.cursor].conv, 100), "\n"))
-	if !strings.Contains(lines, "Todos:   ⎕ one") || !strings.Contains(lines, "ideas 1 · ^X T all") {
+	if !strings.Contains(lines, "Todos:   ⎕ one") || !strings.Contains(lines, "ideas 1 · ^O all") {
 		t.Errorf("block:\n%s", lines)
 	}
 }
@@ -173,9 +196,12 @@ func TestTodoCountAndBlock(t *testing.T) {
 func TestListsNeedAName(t *testing.T) {
 	m := listModel(t)
 	m.cursor = 1
-	m, _ = chord(m, "t")
-	if m.listPop != nil || !strings.Contains(strip2(m.View()), "name it first") {
-		t.Errorf("an unnamed session gets a note, not a popup:\n%s", strip2(m.View()))
+	m = openPop(m)
+	if v := strip2(m.View()); m.listPop != nil || !m.linksOpen || !strings.Contains(v, "todos 0") || !strings.Contains(v, "name it first") {
+		t.Errorf("an unnamed session's todos tab says why it has none:\n%s", v)
+	}
+	if m = listType(m, "a"); m.listPop != nil {
+		t.Error("a adds nothing to an unnamed session")
 	}
 }
 
@@ -223,17 +249,17 @@ func TestListsFromChildren(t *testing.T) {
 		t.Errorf("the summary counts its own and those below: %q", cell)
 	}
 	lines := strip2(strings.Join(m.todoLines(m.filtered[m.cursor].conv, 100), "\n"))
-	if !strings.Contains(lines, "Todos:   ⎕ own") || !strings.Contains(lines, "3 open on children · ^X T all") {
+	if !strings.Contains(lines, "Todos:   ⎕ own") || !strings.Contains(lines, "3 open on children · ^O all") {
 		t.Errorf("the block counts the children's todos on its last line:\n%s", lines)
 	}
 	for _, gone := range []string{"from children", "kid-a", "kid task", "grandkid"} {
 		if strings.Contains(lines, gone) {
-			t.Errorf("the block lists %q, which only ^X T shows:\n%s", gone, lines)
+			t.Errorf("the block lists %q, which only ^O shows:\n%s", gone, lines)
 		}
 	}
-	m, _ = chord(m, "t")
-	if v := strip2(m.listPopupView()); !strings.Contains(v, "from children · 3 open") || !strings.Contains(v, "kid-a · running") || !strings.Contains(v, "grandkid · closed, under kid-b") || !strings.Contains(v, "deep task") {
-		t.Errorf("^X T shows the children's items:\n%s", v)
+	m = openPop(m)
+	if v := strip2(m.View()); !strings.Contains(v, "from children · 3 open") || !strings.Contains(v, "kid-a · running") || !strings.Contains(v, "grandkid · closed, under kid-b") || !strings.Contains(v, "deep task") {
+		t.Errorf("^O's todos tab shows the children's items:\n%s", v)
 	}
 
 	// Nothing of its own: the count is only what's below.
@@ -243,7 +269,7 @@ func TestListsFromChildren(t *testing.T) {
 	if cell := m.todoCell(m.filtered[m.cursor].conv, false); cell != "⎕+3" {
 		t.Errorf("cell %q", cell)
 	}
-	if lines := strip2(strings.Join(m.todoLines(m.filtered[m.cursor].conv, 100), "\n")); !strings.Contains(lines, "Todos:   3 open on children · ^X T all") {
+	if lines := strip2(strings.Join(m.todoLines(m.filtered[m.cursor].conv, 100), "\n")); !strings.Contains(lines, "Todos:   3 open on children · ^O all") {
 		t.Errorf("with none of its own, the block is the count:\n%s", lines)
 	}
 }
@@ -279,11 +305,12 @@ func TestListGlyphsAreOneCell(t *testing.T) {
 	}
 }
 
-// A change made in ^X T outlives the popup: it waits in list-changes.json
+// A change made in ^O outlives the popup: it waits in list-changes.json
 // for the notice to boss, made by the user.
 func TestListPopupChangesWaitForTheNotice(t *testing.T) {
 	m := listModel(t)
-	m, _ = chord(m, "t")
+	m = openPop(m)
+	m = listType(m, "a")
 	m = listType(m, "merge the auth PR @worker-a")
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})

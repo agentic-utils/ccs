@@ -3256,9 +3256,6 @@ func (m *model) keyboardBox() *textinput.Model {
 		}
 		return nil
 	case m.linksOpen && isListTab(m.linksTab):
-		if m.listPop != nil && m.listPop.editing != 0 {
-			return &m.listPop.box
-		}
 		return nil
 	case m.linksOpen:
 		return &m.linksInput
@@ -3300,8 +3297,7 @@ func (m model) overPopups() []popup {
 // top of the ? popup and --help: a single key does something now and leaves
 // nothing behind; a chord changes something that stays. AGENTS.md says why.
 var keyRule = []string{
-	"single keys act now and leave nothing behind (a popup's own keys may",
-	"change what it shows, as ^O's lists do); a chord changes something",
+	"single keys act now and leave nothing behind; a chord changes something",
 	"that stays: ^X then a key for the selected session, ^T then a letter for",
 	"views and tools. The ones that can't be undone ask first (not esc, ctrl+b",
 	"and ^X S, Claude Code's own keys for a running turn, which don't ask)",
@@ -3395,7 +3391,7 @@ func (m model) shortcuts() [][2]string {
 		add(sel, keyEnter, "resume it in claude, in a new tab in tmux or iTerm")
 	}
 	add(sel, "^F", "fork it: a new session with the same history, in a new tab")
-	add(sel, "^O", "its PRs, todos and other lists, links and artifacts")
+	add(sel, "^O", "its PRs, its lists to read, links and artifacts")
 
 	group("^X then a key: this session")
 	if id, name, ok := m.foldOwner(m.cursor); sel && ok {

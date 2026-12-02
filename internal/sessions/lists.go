@@ -31,15 +31,12 @@ type Item struct {
 	Assignee string    `json:"assignee,omitempty"` // a child session's name
 	Created  time.Time `json:"created"`
 	Done     time.Time `json:"done,omitzero"` // zero while open
-	// DoneBy is who ticked it: a session's name, DoneByUser, or "" (open,
-	// or ticked before ccs kept it). Its assignee may reopen it only when
-	// someone else ticked it.
+	// DoneBy is who ticked it: a session's name (its id when it had none),
+	// or "" (open, or ticked before ccs kept it); "@user" on items ticked in
+	// ccs's own popup before lists became view-only there. Its assignee may
+	// reopen it only when someone else ticked it.
 	DoneBy string `json:"done_by,omitempty"`
 }
-
-// DoneByUser is DoneBy for the person at ccs's keyboard: never a session
-// name, which can't hold '@'.
-const DoneByUser = "@user"
 
 // Open: not ticked yet.
 func (t Item) Open() bool { return t.Done.IsZero() }
@@ -319,12 +316,11 @@ func lockLists() (func(), error) {
 	return func() { lock.Close() }, nil
 }
 
-// ListActor is who changes a list: a session (Name and ID, from
-// CallingSession), or User, the person at ccs's keyboard, who may change
-// any list.
+// ListActor is who changes a list: a session, by Name and ID, from
+// CallingSession. Only sessions change lists: a list is how a session
+// tracks its own work, and ccs only shows them.
 type ListActor struct {
 	Name, ID string
-	User     bool
 }
 
 // ListOwner is the session whose list a change is to: its name and, when
@@ -344,7 +340,7 @@ func (o ListOwner) kind() string {
 // it has none yet). The owner may, and so may every session above it in
 // launch-parents.json (its parent, that one's parent, ...), by name or id.
 func mayChange(a ListActor, owner string, s *SessionLists, parents ParentsFile) bool {
-	if a.User || a.Name != "" && a.Name == owner || s != nil && a.ID != "" && a.ID == s.OwnerID {
+	if a.Name != "" && a.Name == owner || s != nil && a.ID != "" && a.ID == s.OwnerID {
 		return true
 	}
 	who := owner
@@ -482,15 +478,15 @@ func changeList(a ListActor, o ListOwner, create bool, id int, rule assigneeRule
 			l = &List{Next: 1}
 			s.Lists[kind] = l
 		}
-		byOwner := !a.User && (a.Name != "" && a.Name == o.Name || a.ID != "" && a.ID == s.OwnerID)
+		byOwner := a.Name != "" && a.Name == o.Name || a.ID != "" && a.ID == s.OwnerID
 		if key != "" && key != o.Name {
 			delete(lf.Sessions, key) // a /rename since: keep them under the name it has now
 		}
 		lf.Sessions[o.Name] = s
-		if o.ID != "" && (a.User || a.Name == o.Name) {
+		if o.ID != "" && a.Name == o.Name {
 			s.OwnerID = o.ID // follows a /clear's new id
 		}
-		c := ListChange{At: time.Now().UTC(), Owner: o.Name, OwnerID: s.OwnerID, List: kind, ByUser: a.User, By: a.Name, ByID: a.ID, ByOwner: byOwner}
+		c := ListChange{At: time.Now().UTC(), Owner: o.Name, OwnerID: s.OwnerID, List: kind, By: a.Name, ByID: a.ID, ByOwner: byOwner}
 		if ferr = f(l, &c); ferr != nil {
 			return false
 		}
@@ -514,7 +510,7 @@ type assigneeRule func(a ListActor, it *Item) string
 func mayTick(ListActor, *Item) string { return "" }
 
 // mayReopen: an assignee may reopen its item only when someone else ticked
-// it (the user, or another session); never one it ticked itself, nor one
+// it (another session); never one it ticked itself, nor one
 // whose ticker isn't known.
 func mayReopen(a ListActor, it *Item) string {
 	switch {
@@ -528,15 +524,9 @@ func mayReopen(a ListActor, it *Item) string {
 	return ""
 }
 
-// doneBy is DoneBy for a: DoneByUser, its name, else its id.
+// doneBy is DoneBy for a: its name, else its id.
 func doneBy(a ListActor) string {
-	switch {
-	case a.User:
-		return DoneByUser
-	case a.Name != "":
-		return a.Name
-	}
-	return a.ID
+	return cmp.Or(a.Name, a.ID)
 }
 
 // AddItem puts an item on o's list, making the list if it has none.

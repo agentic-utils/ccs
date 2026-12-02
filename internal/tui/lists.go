@@ -7,23 +7,21 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/mcp"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
-	"github.com/agentic-utils/ccs/internal/stats"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
 // Lists (sessions/lists.go): each session's named lists, todos first, kept
 // by ccs in lists.json. The preview's summary line shows its open todos
 // (⎕N, after ⧗ and ◆), its details a Todos block (the open todos, then the
-// other lists' counts), and ^O a tab for each list (hub.go) to add, tick,
-// edit and drop items on. The person at the keyboard may change any session's lists;
-// sessions change them through ccs mcp's list tools.
+// other lists' counts), and ^O a tab for each list (hub.go) to read. A list
+// is how a session tracks its own work, so ccs only shows them: sessions
+// change them through ccs mcp's list tools.
 
 // todoColour is the open todos' count and block colour, apart from the
 // tasks' blue and the subagents' pink.
@@ -148,44 +146,28 @@ func shortLink(u string) string {
 	return ansi.Truncate(u, 48, "…")
 }
 
-// What the popup's box is for.
-const (
-	boxAdding  = -1 // a new item on the list shown
-	boxNaming  = -2 // a new list's name
-	boxClosed  = 0  // no box; an item's id: editing that item
-	newListMsg = "a new list: a short lower-case name, such as ideas or risks"
-)
-
 // listPopup is the ^O popup's lists (hub.go): one session's, one tab a
-// list, with a box for adding or editing an item or naming a new list.
+// list, to read. Lists are how a session keeps its own work, so nothing
+// here changes them: the session does, through ccs mcp's list tools.
 type listPopup struct {
-	owner   sessions.ListOwner // owner.List is the list shown
-	cursor  int                // over its Sorted items
-	box     textinput.Model
-	editing int // boxClosed, boxAdding, boxNaming, or an item's id
-	drop    int // an item's id waiting for y to drop it
-	err     string
+	owner sessions.ListOwner // owner.List is the list shown
+	top   int                // the first of its Sorted items in view
 }
 
 // newListPopup is o's lists for the ^O popup, on its todos.
 func newListPopup(o sessions.ListOwner) *listPopup {
-	box := textinput.New()
-	box.Prompt = "› "
-	box.CharLimit = 2600 // the text, a link and an assignee; the store refuses more
 	o.List = sessions.DefaultList
-	return &listPopup{owner: o, box: box}
+	return &listPopup{owner: o}
 }
 
 // listNames is the lists the popup steps through: the session's, todos
-// first, and the one shown even while it has nothing on it yet.
+// first, and todos even while it has nothing on it, so the popup always
+// has a tab.
 func (m model) listNames() []string {
 	_, s := m.lists.Find(m.listPop.owner.Name, m.listPop.owner.ID)
 	names := s.Names()
-	if k := m.listPop.owner.List; !slices.Contains(names, k) {
-		names = append(names, k)
-		if k == sessions.DefaultList {
-			names = append([]string{k}, names[:len(names)-1]...)
-		}
+	if !slices.Contains(names, sessions.DefaultList) {
+		names = append([]string{sessions.DefaultList}, names...)
 	}
 	return names
 }
@@ -194,49 +176,6 @@ func (m model) listNames() []string {
 func (m model) listItems() []sessions.Item {
 	_, s := m.lists.Find(m.listPop.owner.Name, m.listPop.owner.ID)
 	return s.List(m.listPop.owner.List).Sorted()
-}
-
-func (m *model) listStartBox(editing int, text string) {
-	m.listPop.editing, m.listPop.err = editing, ""
-	m.listPop.box.SetValue(text)
-	m.listPop.box.CursorEnd()
-	m.listPop.box.Focus()
-}
-
-// itemBoxText is an item as the box shows it for editing: its text, then
-// its link and @assignee, which parseItemBox reads back.
-func itemBoxText(t sessions.Item) string {
-	s := t.Text
-	if t.Link != "" {
-		s += " " + t.Link
-	}
-	if t.Assignee != "" {
-		s += " @" + t.Assignee
-	}
-	return s
-}
-
-// parseItemBox splits what was typed into the item's text, a link (a last
-// word that is an http(s) address) and an assignee (a last word @name), in
-// either order at the end.
-func parseItemBox(s string) (text, link, assignee string) {
-	words := strings.Fields(s)
-	for range 2 {
-		if len(words) < 2 {
-			break
-		}
-		w := words[len(words)-1]
-		switch {
-		case link == "" && (strings.HasPrefix(w, "https://") || strings.HasPrefix(w, "http://")):
-			link = w
-		case assignee == "" && len(w) > 1 && strings.HasPrefix(w, "@") && state.SessionName.MatchString(w[1:]):
-			assignee = w[1:]
-		default:
-			return strings.Join(words, " "), link, assignee
-		}
-		words = words[:len(words)-1]
-	}
-	return strings.Join(words, " "), link, assignee
 }
 
 // flushListNotices tells sessions of list changes gone quiet: the live
@@ -251,111 +190,43 @@ func listNoticeCmd() tea.Msg {
 }
 
 // listKey handles a key while the ^O popup shows one of the lists; popKey
-// has taken ^O, ^C, Tab and ←/→ first.
-func (m model) listKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	p := m.listPop
-	user := sessions.ListActor{User: true}
-	now := time.Now()
-	done := func(err error) {
-		if err != nil {
-			p.err = err.Error()
-			return
-		}
-		p.err = ""
-		m.listsLoaded = false
-		m.reloadLists()
-	}
-	if k == "ctrl+c" {
-		m.quitting = true
-		return m, tea.Quit
-	}
-	if p.editing != boxClosed {
-		switch k {
-		case "esc":
-			p.editing, p.err = boxClosed, ""
-			p.box.Blur()
-		case "enter":
-			if p.editing == boxNaming {
-				name := strings.ToLower(strings.TrimSpace(p.box.Value()))
-				if !sessions.ListName.MatchString(name) {
-					p.err = "name a list in lower-case letters, digits and '-' (at most 32), such as ideas"
-					return m, nil
-				}
-				stats.Record("tui.list_new", stats.Key)
-				p.owner.List, p.cursor = name, 0
-				m.listStartBox(boxAdding, "") // made by its first item
-				return m, nil
-			}
-			text, link, assignee := parseItemBox(p.box.Value())
-			var err error
-			if p.editing == boxAdding {
-				stats.Record("tui.list_add", stats.Key)
-				_, err = sessions.AddItem(user, p.owner, text, link, assignee, now)
-			} else {
-				stats.Record("tui.list_edit", stats.Key)
-				_, err = sessions.EditItem(user, p.owner, p.editing, sessions.ItemChange{Text: &text, Link: &link, Assignee: &assignee})
-			}
-			done(err)
-			if err == nil {
-				adding := p.editing == boxAdding
-				p.editing = boxClosed
-				p.box.Blur()
-				if adding {
-					m.listStartBox(boxAdding, "") // another, until esc
-				}
-			}
-		default:
-			var cmd tea.Cmd
-			p.box, cmd = editKey(p.box, msg)
-			return m, cmd
-		}
-		return m, nil
-	}
-	items := m.listItems()
-	p.cursor = max(min(p.cursor, len(items)-1), 0)
-	if p.drop != 0 {
-		if k == "y" {
-			stats.Record("tui.list_drop", stats.Key)
-			_, err := sessions.DropItem(user, p.owner, p.drop)
-			done(err)
-		}
-		p.drop = 0
-		return m, nil
-	}
-	sel := func() (sessions.Item, bool) {
-		if len(items) == 0 {
-			return sessions.Item{}, false
-		}
-		return items[p.cursor], true
-	}
+// has taken ^O, ^C, Tab and ←/→ first. The keys only scroll.
+func (m model) listKey(k string) (tea.Model, tea.Cmd) {
 	switch k {
 	case "esc":
 		m.closePopup()
 	case "up", "ctrl+p", "k":
-		p.cursor = max(p.cursor-1, 0)
+		m = m.listScroll(-1)
 	case "down", "ctrl+n", "j":
-		p.cursor = min(p.cursor+1, max(len(items)-1, 0))
-	case " ", "enter":
-		if t, ok := sel(); ok {
-			stats.Record("tui.list_done", stats.Key)
-			_, err := sessions.TickItem(user, p.owner, t.ID, !t.Open(), now)
-			done(err)
-		}
-	case "a":
-		m.listStartBox(boxAdding, "")
-	case "n":
-		m.listStartBox(boxNaming, "")
-	case "e":
-		if t, ok := sel(); ok {
-			m.listStartBox(t.ID, itemBoxText(t))
-		}
-	case "d":
-		if t, ok := sel(); ok {
-			p.drop = t.ID
-		}
+		m = m.listScroll(1)
+	case "pgup":
+		m = m.listScroll(-m.listRoom())
+	case "pgdown":
+		m = m.listScroll(m.listRoom())
 	}
 	return m, nil
 }
+
+// listRoom is how many of the shown list's items fit in its tab.
+func (m model) listRoom() int {
+	room := max(m.height-18, 3)
+	if len(m.popupChildren(room)) > 0 {
+		room = max(room/2, 3) // the rest for the children's items
+	}
+	return room
+}
+
+// listScroll moves the shown list's view n rows, staying within it.
+func (m model) listScroll(n int) model {
+	if p := m.listPop; p != nil {
+		p.top = min(max(p.top+n, 0), max(len(m.listItems())-m.listRoom(), 0))
+	}
+	return m
+}
+
+// listChangeHint is the list tabs' last line: the lists are the session's
+// own, so they change by asking it.
+const listChangeHint = "message the session to change its lists"
 
 // listTabBody is a list's tab of the ^O popup, under its tab row, width
 // wide; with no lists to show (a subagent, a session with no name), why.
@@ -373,13 +244,10 @@ func (m model) listTabBody(width int) string {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "\033[90m%d open · %d done\033[0m\n\n", open, len(items)-open)
-	room := max(m.height-18, 3)
-	if len(m.popupChildren(room)) > 0 {
-		room = max(room/2, 3) // the rest for the children's items
-	}
-	top := max(min(p.cursor-room/2, len(items)-room), 0)
+	room := m.listRoom()
+	top := max(min(p.top, len(items)-room), 0)
 	if len(items) == 0 {
-		b.WriteString("\033[90mnothing on it yet: a adds one\033[0m\n")
+		b.WriteString("\033[90mnothing on it yet\033[0m\n")
 	}
 	for i := top; i < min(top+room, len(items)); i++ {
 		t := items[i]
@@ -388,16 +256,11 @@ func (m model) listTabBody(width int) string {
 		if !t.Open() {
 			box, text = "[x]", "\033[90m"+text+"\033[0m"
 		}
-		row := fmt.Sprintf("%s #%d %s%s", box, t.ID, text, itemExtras(t))
-		if i == p.cursor && p.editing == boxClosed {
-			row = "\033[1m› \033[0m" + row
-		} else {
-			row = "  " + row
-		}
+		row := fmt.Sprintf("  %s #%d %s%s", box, t.ID, text, itemExtras(t))
 		b.WriteString(ansi.Truncate(row, width, "…") + "\033[0m\n")
 	}
 	if len(items) > room {
-		fmt.Fprintf(&b, "\033[90m  %d of %d\033[0m\n", p.cursor+1, len(items))
+		fmt.Fprintf(&b, "\033[90m  %d-%d of %d\033[0m\n", top+1, min(top+room, len(items)), len(items))
 	}
 	if below := m.popupChildren(room); len(below) > 0 {
 		b.WriteString("\n")
@@ -405,52 +268,13 @@ func (m model) listTabBody(width int) string {
 			b.WriteString(ansi.Truncate(l, width, "…") + "\033[0m\n")
 		}
 	}
-	b.WriteString("\n")
-	switch {
-	case p.editing != boxClosed:
-		what := fmt.Sprintf("new item on %s: text, then a link or @session if any", p.owner.List)
-		switch {
-		case p.editing == boxNaming:
-			what = newListMsg
-		case p.editing > 0:
-			what = fmt.Sprintf("edit #%d: text, then a link or @session if any", p.editing)
-		}
-		in := p.box
-		in.Width = width - 4
-		fmt.Fprintf(&b, "\033[90m%s\033[0m\n%s\n", what, in.View())
-	case p.drop != 0:
-		fmt.Fprintf(&b, "\033[1;31mdrop #%d for good? y/n\033[0m\n", p.drop)
+	b.WriteString("\n\033[90m" + ansi.Truncate(listChangeHint, width, "…") + "\033[0m\n\n")
+	var pairs []string
+	if len(items) > room {
+		pairs = append(pairs, "↑↓", "scroll")
 	}
-	if p.err != "" {
-		b.WriteString("\033[31m" + ansi.Truncate(transcript.CleanText(p.err), width, "…") + "\033[0m\n")
-	}
-	b.WriteString("\n")
-	if p.editing != boxClosed {
-		b.WriteString("\033[90m" + hints(keyEnter, "save", keyEsc, "back") + "\033[0m")
-		return b.String()
-	}
-	pairs := []string{"↑↓", "move"}
-	if len(items) > 0 {
-		pairs = append(pairs, "space", "tick", "e", "edit", "d", "drop")
-	}
-	b.WriteString(m.popHints(append(pairs, "a", "add", "n", "new list")...))
+	b.WriteString(m.popHints(pairs...))
 	return b.String()
-}
-
-// listWheel is the wheel over a list's tab: the cursor moves a row a notch,
-// as ↑/↓ do, unless its box or y/n has the keys.
-func (m model) listWheel(n int) model {
-	if p := m.listPop; p != nil && !m.listBusy() {
-		p.cursor = min(max(p.cursor+n, 0), max(len(m.listItems())-1, 0))
-	}
-	return m
-}
-
-// listBusy: a list's tab is shown with its box open or a drop waiting for
-// y/n, which have the keys until they're done.
-func (m model) listBusy() bool {
-	p := m.listPop
-	return isListTab(m.linksTab) && p != nil && (p.editing != boxClosed || p.drop != 0)
 }
 
 // recountTree works out treeTodos again, from the lists and the launch
@@ -567,7 +391,7 @@ func (m model) childrenBlock(groups []sessions.TreeList, limit int) []string {
 
 // popupChildren is a list tab's "from children" section: the open items on the
 // shown list of every session below the popup's, at most about half of
-// room, to read; each is changed in that session's own ^O.
+// room.
 func (m model) popupChildren(room int) []string {
 	p := m.listPop
 	groups := m.lists.TreeOpen(m.launchRecs, p.owner.Name, p.owner.ID, p.owner.List)

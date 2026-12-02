@@ -201,10 +201,10 @@ Key bindings:
                   links in view and artifacts, a tab each (only those with
                   something, but todos): Tab/Shift+Tab or left/right switch
                   (left/right on a link tab only while its filter is empty).
-                  A link tab filters as you type, Enter opens; a list's tab:
-                  a adds (a trailing link or @session becomes the item's link
-                  or assignee), space ticks, e edits, d drops (asks first),
-                  n starts a new list. Opens on the tab last used
+                  A link tab filters as you type, Enter opens; a list's tab
+                  is read only (up/down scroll a long one): a session keeps
+                  its own lists, so message it to change one. Opens on the
+                  tab last used
 
  Ctrl+X then a key: this session
   Ctrl+X C        Show the closed sessions under the selected session (its parent's

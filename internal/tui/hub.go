@@ -16,14 +16,15 @@ import (
 
 // The ^O popup: everything the selected session has to open or keep, a tab
 // each, in popTabs' order: its PRs (then its children's, each row starting
-// with the child's name), its lists (todos always, so one can be added, then
-// ideas and any other it has), the links drawn in the preview that no other
-// tab lists, and its artifacts. A tab with nothing in it is left out, but
-// todos. Tab / Shift+Tab switch tabs, as do ←/→ on a list or while a link
-// tab's filter is empty, and a click on a tab. Each link tab (PRs, links,
-// artifacts) keeps its own filter and cursor while the popup is open; a list
-// tab has listKey's keys. It opens on the tab last used (popLast), PRs the
-// first time, else the first tab with something in it, else todos.
+// with the child's name), its lists to read (todos always, so the popup
+// always has a tab, then ideas and any other it has), the links drawn in the
+// preview that no other tab lists, and its artifacts. A tab with nothing in
+// it is left out, but todos. Tab / Shift+Tab switch tabs, as do ←/→ on a
+// list or while a link tab's filter is empty, and a click on a tab. Each
+// link tab (PRs, links, artifacts) keeps its own filter and cursor while the
+// popup is open; a list tab only scrolls (listKey). It opens on the tab
+// last used (popLast), PRs the first time, else the first tab with
+// something in it, else todos.
 // m.linksOpen says it is open.
 
 // The link tabs' names; a list's tab is tabListPrefix and its name.
@@ -136,7 +137,7 @@ func (m *model) switchTab(t string) {
 	if p := m.listPop; p != nil && isListTab(t) {
 		stats.Record("tui.lists", stats.Key)
 		if name := strings.TrimPrefix(t, tabListPrefix); p.owner.List != name {
-			p.owner.List, p.cursor, p.err = name, 0, ""
+			p.owner.List, p.top = name, 0
 		}
 	}
 }
@@ -163,22 +164,20 @@ func (m model) popKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	list := isListTab(m.linksTab)
-	if !m.listBusy() {
-		switch {
-		case k == "tab":
-			m.stepTab(1)
-			return m, nil
-		case k == "shift+tab":
+	switch {
+	case k == "tab":
+		m.stepTab(1)
+		return m, nil
+	case k == "shift+tab":
+		m.stepTab(-1)
+		return m, nil
+	case (k == "left" || k == "right") && (list || m.linksInput.Value() == ""):
+		if k == "left" {
 			m.stepTab(-1)
-			return m, nil
-		case (k == "left" || k == "right") && (list || m.linksInput.Value() == ""):
-			if k == "left" {
-				m.stepTab(-1)
-			} else {
-				m.stepTab(1)
-			}
-			return m, nil
+		} else {
+			m.stepTab(1)
 		}
+		return m, nil
 	}
 	if list {
 		if m.listPop == nil {
@@ -187,13 +186,7 @@ func (m model) popKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		next, cmd := m.listKey(k, msg)
-		n := next.(model)
-		if n.linksOpen && n.listPop != nil { // n names a new list: its tab is shown
-			n.linksTab = tabListPrefix + n.listPop.owner.List
-			n.popLast = n.linksTab
-		}
-		return n, cmd
+		return m.listKey(k)
 	}
 	switch k {
 	case "esc":

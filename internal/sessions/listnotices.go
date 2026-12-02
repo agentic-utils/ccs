@@ -1,8 +1,8 @@
 package sessions
 
-// Notices of list changes. A change to a session's list by anyone but the
-// session itself (the user in ^O, or another session through the list
-// tools) is kept in list-changes.json beside lists.json, under lists.json's
+// Notices of list changes. A change to a session's list by another session
+// (an ancestor, or an assignee ticking its item, through the list tools) is
+// kept in list-changes.json beside lists.json, under lists.json's
 // flock, in the same step that saves the list. Once nobody has changed an
 // owner's lists for a quiet spell, whichever ccs process looks first takes
 // that owner's changes out of the file (under the lock, so only one does)
@@ -35,8 +35,7 @@ type ListChange struct {
 	Text    string    `json:"text"`             // the item's text after the change (a drop's, before)
 	Verb    string    `json:"verb"`             // added, ticked, reopened, edited, dropped
 	Detail  string    `json:"detail,omitempty"` // an edit's: what changed, old -> new
-	ByUser  bool      `json:"by_user,omitempty"`
-	By      string    `json:"by,omitempty"` // the changing session's name
+	By      string    `json:"by,omitempty"`     // the changing session's name
 	ByID    string    `json:"by_id,omitempty"`
 	ByOwner bool      `json:"by_owner,omitempty"` // the owner made it itself: it isn't told
 	// Assignees are the item's assignees, before and after (an edit may
@@ -57,8 +56,6 @@ func (c *ListChange) note(verb string, it Item, assignees ...string) {
 // Who is the change's maker as a notice names it.
 func (c ListChange) Who() string {
 	switch {
-	case c.ByUser:
-		return "the user"
 	case c.By != "":
 		return c.By
 	case c.ByID != "":

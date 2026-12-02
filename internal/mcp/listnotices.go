@@ -23,7 +23,7 @@ import (
 
 const (
 	// listQuiet is how long nobody may have changed an owner's lists before
-	// its changes are told, so a run of ticks in ^O is one notice.
+	// its changes are told, so a run of list tool calls is one notice.
 	listQuiet = 5 * time.Second
 	// listHelperMax is how long `ccs list-notices` keeps going while
 	// changes keep coming; the next change or the TUI carries on after.
@@ -81,7 +81,7 @@ func listNotices(cs []sessions.ListChange) []listNotice {
 			add(c.Owner, true, c)
 		}
 		for _, a := range c.Assignees {
-			if a != c.Owner && !(a == c.By && !c.ByUser) {
+			if a != c.Owner && a != c.By {
 				add(a, false, c)
 			}
 		}
@@ -120,7 +120,7 @@ func quoteItem(s string) string {
 
 // cancelToggles drops a tick and the reopen right after it (or the other
 // way round) of one item by one maker, with nothing else to that item in
-// between: a slip of the space bar in ^O isn't news.
+// between: a change taken back at once isn't news.
 func cancelToggles(cs []sessions.ListChange) []sessions.ListChange {
 	type key struct {
 		owner, list string

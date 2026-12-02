@@ -33,7 +33,7 @@ var listTools = []map[string]any{
 	},
 	{
 		"name":        "list_add",
-		"description": "Add an item to one of your lists (todos unless you name another; a new name makes the list, at most 10 a session), or, with session, to a list of a session you're above (your child's, its child's...). Returns its id. Only a session and the sessions above it may change its lists. When anyone but the list's own session changes it (you, another session, or the user in ccs), the owner is sent one automatic notice once nobody has changed its lists for 5 seconds, and an item's assignee hears of changes to its item; a session that isn't running sees them when it next reads the list.",
+		"description": "Add an item to one of your lists (todos unless you name another; a new name makes the list, at most 10 a session), or, with session, to a list of a session you're above (your child's, its child's...). Returns its id. Only a session and the sessions above it may change its lists. Lists are kept by sessions only: ccs shows them to the user but doesn't change them, so the user asks the session. When another session changes a list (you, or an assignee ticking its item), the owner is sent one automatic notice once nobody has changed its lists for 5 seconds, and an item's assignee hears of changes to its item; a session that isn't running sees them when it next reads the list.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -48,7 +48,7 @@ var listTools = []map[string]any{
 	},
 	{
 		"name":        "list_done",
-		"description": "Tick an item done (reopen: open it again). The list's session and the sessions above it may; an item's assignee may tick it done, so a worker finishing its item ticks it on its orchestrator's list, passing session, and may reopen it when someone else (the user, or another session) ticked it, never one it ticked itself. If you disagree with a tick you're told of, reopen it and tell the user why.",
+		"description": "Tick an item done (reopen: open it again). The list's session and the sessions above it may; an item's assignee may tick it done, so a worker finishing its item ticks it on its orchestrator's list, passing session, and may reopen it when another session ticked it, never one it ticked itself. If you disagree with a tick you're told of, reopen it and tell the user why.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{

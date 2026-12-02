@@ -36,6 +36,11 @@ func boxModel(t *testing.T, status, dir string) model {
 			m.filtered[i].conv.Cwd = dir
 		}
 	}
+	for i := range m.items {
+		if m.items[i].conv.SessionID == "live" {
+			m.items[i].conv.Cwd = dir
+		}
+	}
 	m.chatStatus = map[string]sessions.SessionStat{"live": {Status: status}}
 	pid := os.Getpid()
 	os.WriteFile(filepath.Join(sessions.GetSessionsDir(), fmt.Sprintf("%d.json", pid)),
@@ -70,7 +75,7 @@ func work(t *testing.T, cmd tea.Cmd) tea.Msg {
 				return
 			}
 			switch msg.(type) {
-			case runDoneMsg, sendDoneMsg:
+			case runDoneMsg, sendDoneMsg, bangFallbackMsg:
 				got <- msg
 			}
 		}()
@@ -202,8 +207,131 @@ func TestBangRunsInTheSessionFolder(t *testing.T) {
 	}
 }
 
-func TestBangNonZeroExitIsRed(t *testing.T) {
+// An idle session gets "!cmd" typed into its own tab, where its CLI runs it
+// in its own shell mode: nothing runs in ccs and nothing is sent.
+func TestBangIsTypedIntoAnIdleSession(t *testing.T) {
+	for _, kind := range []string{"", transcript.KindCodex, transcript.KindAgy} {
+		t.Run(cmpOr(kind, "claude"), func(t *testing.T) {
+			m := boxModel(t, "idle", t.TempDir())
+			for i := range m.filtered {
+				m.filtered[i].conv.Kind = kind
+			}
+			var asked []string
+			old := otherStillIdle
+			otherStillIdle = func(k string, pid int, id, name, path string) string {
+				asked = append(asked, k+"|"+id)
+				return ""
+			}
+			t.Cleanup(func() { otherStillIdle = old })
+			log := fakeTerminal(t)
+			m, cmd := enter(m, "! git status ")
+			if m.run != nil || m.chatInput.Value() != "" || m.pending["live"] != "" {
+				t.Fatalf("typed, not run or sent: run %+v box %q pending %q", m.run, m.chatInput.Value(), m.pending["live"])
+			}
+			m = update(m, work(t, cmd))
+			got, _ := os.ReadFile(log)
+			if string(got) != "send-keys|-t|main:0.1|-l|--|!git status|\nsend-keys|-t|main:0.1|Enter|\n" {
+				t.Errorf("tmux calls:\n%s", got)
+			}
+			if !strings.Contains(m.sendNote["live"], "Typed !git into") || m.run != nil {
+				t.Errorf("note %q run %v", m.sendNote["live"], m.run)
+			}
+			if wantAsked := kind != ""; wantAsked != (len(asked) == 1) {
+				t.Errorf("Codex and agy are checked again by their process, Claude by its session file: %v", asked)
+			}
+		})
+	}
+}
+
+// When ccs can't type it, the command runs in ccs as before, and the note
+// says so and why.
+func TestBangRunsInCCSWhenItCantBeTyped(t *testing.T) {
+	log := fakeTerminal(t)
+	for _, c := range []struct {
+		name, status, want string
+		prep               func(*model)
+	}{
+		{"busy", "busy", "ran in ccs: Busy one is busy", nil},
+		{"on a menu", "waiting", "is waiting on a menu", nil},
+		{"held by ccs", "idle", "ccs holds a question", func(m *model) { m.heldPrompt = map[string]mcp.HeldPrompt{"live": {ID: "p1"}} }},
+		{"background", "idle", "runs in the background", func(m *model) { m.bg = map[string]sessions.BgSession{"live": {}} }},
+		{"unverified", "idle", "couldn't be checked", func(m *model) { m.unverified = map[string]bool{"live": true} }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir, _ := filepath.EvalSymlinks(t.TempDir())
+			m := boxModel(t, c.status, dir)
+			if c.prep != nil {
+				c.prep(&m)
+			}
+			m, cmd := enter(m, "!pwd")
+			if m.run == nil || m.sending || !strings.Contains(m.sendNote["live"], c.want) {
+				t.Fatalf("run %+v note %q", m.run, m.sendNote["live"])
+			}
+			m = update(m, work(t, cmd))
+			if string(m.run.res.Out) != dir+"\n" {
+				t.Errorf("output %q", m.run.res.Out)
+			}
+		})
+	}
+	if got, _ := os.ReadFile(log); len(got) != 0 {
+		t.Errorf("typed: %s", got)
+	}
+}
+
+// A refusal found only at the last check (no terminal, or the session went
+// busy) types nothing, and then runs the command in ccs instead.
+func TestBangLateRefusalRunsInCCS(t *testing.T) {
+	for _, c := range []struct{ name, want string }{
+		{"no terminal", "ran in ccs: Busy one isn't in iTerm or tmux"},
+		{"went busy", "ran in ccs: !pwd needs Busy one idle; it's busy"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir, _ := filepath.EvalSymlinks(t.TempDir())
+			m := boxModel(t, "idle", dir)
+			log := fakeTerminal(t)
+			if c.name == "no terminal" {
+				old := sessions.FindTerminal
+				sessions.FindTerminal = func(int) sessions.Terminal { return sessions.Terminal{} }
+				t.Cleanup(func() { sessions.FindTerminal = old })
+			} else {
+				os.WriteFile(filepath.Join(sessions.GetSessionsDir(), fmt.Sprintf("%d.json", os.Getpid())),
+					[]byte(`{"sessionId":"live","status":"busy"}`), 0o600)
+			}
+			m, cmd := enter(m, "!pwd")
+			msg := work(t, cmd)
+			if _, ok := msg.(bangFallbackMsg); !ok {
+				t.Fatalf("got %#v", msg)
+			}
+			res, cmd := m.Update(msg)
+			m = res.(model)
+			if m.run == nil || m.sending || !strings.Contains(strip2(m.sendNote["live"]), c.want) {
+				t.Fatalf("run %+v note %q", m.run, strip2(m.sendNote["live"]))
+			}
+			m = update(m, work(t, cmd))
+			if string(m.run.res.Out) != dir+"\n" {
+				t.Errorf("output %q", m.run.res.Out)
+			}
+			if got, _ := os.ReadFile(log); len(got) != 0 {
+				t.Errorf("typed: %s", got)
+			}
+		})
+	}
+}
+
+// A late refusal that can't run in ccs either (another command running)
+// gives the line back to the box.
+func TestBangLateRefusalGivesTheLineBack(t *testing.T) {
 	m := boxModel(t, "idle", t.TempDir())
+	m.sending = true
+	m.run = &shellRun{id: "live", running: true, cancel: func() {}}
+	m = update(m, bangFallbackMsg{id: "live", text: "!ls", why: "Busy one isn't in iTerm or tmux"})
+	if m.sending || m.chatInput.Value() != "!ls" || !strings.Contains(m.sendNote["live"], "still running") {
+		t.Errorf("box %q note %q", m.chatInput.Value(), m.sendNote["live"])
+	}
+}
+
+func TestBangNonZeroExitIsRed(t *testing.T) {
+	m := boxModel(t, "busy", t.TempDir())
 	m, cmd := enter(m, "!echo oops >&2; exit 3")
 	m = update(m, work(t, cmd))
 	v := m.chatView()
@@ -255,7 +383,7 @@ func TestBangTimeoutKillsIt(t *testing.T) {
 	runTimeout = 300 * time.Millisecond
 	t.Cleanup(func() { runTimeout = old })
 	dir := t.TempDir()
-	m := boxModel(t, "idle", dir)
+	m := boxModel(t, "busy", dir)
 	m, cmd := enter(m, "!sleep 30 & echo $! > child; wait")
 	start := time.Now()
 	m = update(m, work(t, cmd))
@@ -276,7 +404,7 @@ func TestBangTimeoutKillsIt(t *testing.T) {
 
 func TestBangEscStopsIt(t *testing.T) {
 	dir := t.TempDir()
-	m := boxModel(t, "idle", dir)
+	m := boxModel(t, "busy", dir)
 	m, cmd := enter(m, "!sleep 30 & echo $! > child; wait")
 	done := make(chan tea.Msg, 1)
 	go func() { done <- work(t, cmd) }()
@@ -305,7 +433,7 @@ func TestBangEscStopsIt(t *testing.T) {
 }
 
 func TestBangOneAtATime(t *testing.T) {
-	m := boxModel(t, "idle", t.TempDir())
+	m := boxModel(t, "busy", t.TempDir())
 	m.run = &shellRun{id: "live", running: true, cancel: func() {}}
 	m, _ = enter(m, "!ls")
 	if !m.run.running || m.run.line != "" || m.chatInput.Value() != "!ls" || !strings.Contains(m.sendNote["live"], "still running") {

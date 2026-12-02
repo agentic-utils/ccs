@@ -175,11 +175,16 @@ Key bindings:
                   open in claude, type in its message box, and Enter again on
                   the empty box goes to its tab
   Ctrl+V          Paste a screenshot from the clipboard into a message to it
-  !cmd            In its message box: run cmd here, in ccs, in its folder
-                  (your shell, 2 minutes at most); the output shows above
-                  the box, Esc stops or closes it, PgUp/PgDn scroll it;
-                  once it ends, Ctrl+S sends the result to the session:
-                  o with the output, e the exit code only
+  !cmd            In its message box: type !cmd into its tab (tmux or
+                  iTerm), so Claude Code, Codex or agy runs it in its own
+                  shell mode and the output lands there; only while idle.
+                  When it can't be typed (busy, on a menu, in an app or the
+                  background), it runs here in ccs instead, in its folder
+                  (your shell, 2 minutes at most), and the note says why;
+                  the output shows above the box, Esc stops or closes it,
+                  PgUp/PgDn scroll it; once it ends, Ctrl+S sends the
+                  result to the session: o with the output, e the exit
+                  code only
   /cmd            In its message box: type the slash command into its tab
                   (tmux or iTerm) so Claude Code runs it; only while idle
   !!x //x         Send "!x" or "/x" as an ordinary message

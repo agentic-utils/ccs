@@ -6,6 +6,8 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
+
+	"github.com/agentic-utils/ccs/internal/sessions"
 )
 
 // pinkBox draws the message box with text in it, with colours on and a dark
@@ -36,8 +38,27 @@ func TestBangTurnsTheBoxPink(t *testing.T) {
 	if !strings.Contains(plain, "! git status") || strings.Contains(plain, "!git") || strings.Contains(plain, "›") {
 		t.Errorf("the › should become a pink ! and the text's own ! shown once: %q", plain)
 	}
-	if !strings.Contains(strip2(status), "! runs a command here · in /tmp/proj") || !strings.Contains(status, pinkSGR) {
-		t.Errorf("hint: %q", status)
+	if !strings.Contains(strip2(status), "! runs a command here in ccs, in /tmp/proj: ") || !strings.Contains(status, pinkSGR) {
+		t.Errorf("a session ccs can't type into runs it here: %q", status)
+	}
+}
+
+// An idle session ccs can type into gets the command in its own tab.
+func TestBangHintNamesTheSessionItTypesInto(t *testing.T) {
+	m := chatModel(t)
+	conv := m.items[0].conv
+	m.livePIDs = map[string]int{conv.SessionID: 4242}
+	m.chatStatus = map[string]sessions.SessionStat{conv.SessionID: {Status: "idle"}}
+	in := m.chatInput
+	in.SetValue("!git status")
+	status, _, _ := strings.Cut(m.chatBox(conv, in, true, 100), "\n")
+	if want := "! runs a command in " + m.sessionName(conv) + "'s tab, as its own shell mode"; !strings.Contains(strip2(status), want) {
+		t.Errorf("hint %q, want %q", strip2(status), want)
+	}
+	m.unverified = map[string]bool{conv.SessionID: true}
+	status, _, _ = strings.Cut(m.chatBox(conv, in, true, 200), "\n")
+	if !strings.Contains(strip2(status), "runs a command here in ccs") || !strings.Contains(strip2(status), "couldn't be checked") {
+		t.Errorf("unverified: %q", strip2(status))
 	}
 }
 
@@ -54,7 +75,7 @@ func TestOnlyASingleBangIsBashMode(t *testing.T) {
 		if strings.Contains(box+status, pinkSGR) {
 			t.Errorf("%q: pink when it shouldn't be: %q", text, box)
 		}
-		if strings.Contains(strip2(status), "runs a command here") {
+		if strings.Contains(strip2(status), "runs a command") {
 			t.Errorf("%q: bash hint shown: %q", text, status)
 		}
 	}

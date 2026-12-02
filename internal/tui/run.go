@@ -5,9 +5,15 @@ package tui
 // serve, the web page, MCP and messages from other sessions never reach it,
 // so text that merely starts with ! or / from anywhere else stays text.
 //
-//   - "!cmd" runs cmd here, in ccs, in the selected session's folder: the
-//     user's shell with -lc and cmd as one argument, detached, no stdin, a
-//     deadline (runTimeout), its output in a box above the message box.
+//   - "!cmd" is typed into the session's own terminal (tmux or iTerm), so
+//     its CLI runs cmd in its own shell mode (Claude Code's bash mode,
+//     Codex's and agy's ! mode) and the output lands in the session, only
+//     while the session is idle. When ccs can't type it there (busy, on a
+//     menu, app-hosted, in the background, no terminal), cmd runs here in
+//     ccs instead (startRun): the session's folder, the user's shell with
+//     -lc and cmd as one argument, detached, no stdin, a deadline
+//     (runTimeout), its output in a box above the message box, and ^S to
+//     send it on (runsend.go). The note says which happened.
 //   - "/cmd" is a slash command, typed into the session's own terminal
 //     (tmux or iTerm) so Claude Code runs it, only while the session is idle.
 //   - "!!x" and "//x" send "!x" and "/x" as an ordinary message.
@@ -119,7 +125,7 @@ func (m *model) commandLine() (tea.Cmd, bool) {
 		return m.sendLine(conv, text, text[1:]), true
 	case strings.HasPrefix(text, "!"):
 		stats.Record("tui.run_command", stats.Key)
-		return m.startRun(conv, strings.TrimSpace(text[1:])), true
+		return m.typeBang(conv, text), true
 	case strings.HasPrefix(text, "/"):
 		stats.Record("tui.slash_command", stats.Key)
 		return m.typeSlash(conv, text), true
@@ -406,6 +412,27 @@ func (m model) slashRefusal(conv transcript.Conversation, text string) string {
 // A refusal's error wraps sessions.ErrUnsent: nothing was typed.
 func typeSlashNow(pid int, id, name, text string, unverified bool, recheck func(sessions.SessionFile) string) (string, error) {
 	word, _, _ := strings.Cut(text, " ")
+	return typeNow(pid, name, word, text, func() string {
+		f, same, checked := sessions.StillTheSession(pid, id)
+		switch {
+		case !same || (!checked && unverified):
+			return name + "'s session has changed"
+		case f.Status != "idle":
+			return word + " needs " + name + " idle; it's " + cmpOr(f.Status, "not idle")
+		case heldFor(id):
+			return word + " needs " + name + " idle; ccs holds a question for it"
+		}
+		if recheck != nil {
+			return recheck(f)
+		}
+		return ""
+	})
+}
+
+// typeNow finds pid's terminal, then asks check (a reason not to type, or
+// "") immediately before typing text with Enter. A refusal's error wraps
+// sessions.ErrUnsent: nothing was typed. word names what was typed.
+func typeNow(pid int, name, word, text string, check func() string) (string, error) {
 	unsent := func(note string) (string, error) {
 		return grey(word + " not typed: " + note), fmt.Errorf("%w: %s", sessions.ErrUnsent, note)
 	}
@@ -413,24 +440,13 @@ func typeSlashNow(pid int, id, name, text string, unverified bool, recheck func(
 	// then check everything again immediately before the keys. That
 	// narrows the race to the moment between this check and the keys
 	// landing; only an atomic operation on the session's side could
-	// rule it out, and Claude Code has none.
+	// rule it out, and no CLI has one.
 	t := sessions.FindTerminal(pid)
 	if t.Kind == "" {
 		return unsent(name + " isn't in iTerm or tmux")
 	}
-	f, same, checked := sessions.StillTheSession(pid, id)
-	switch {
-	case !same || (!checked && unverified):
-		return unsent(name + "'s session has changed")
-	case f.Status != "idle":
-		return unsent(word + " needs " + name + " idle; it's " + cmpOr(f.Status, "not idle"))
-	case heldFor(id):
-		return unsent(word + " needs " + name + " idle; ccs holds a question for it")
-	}
-	if recheck != nil {
-		if why := recheck(f); why != "" {
-			return unsent(why)
-		}
+	if why := check(); why != "" {
+		return unsent(why)
 	}
 	where := t.Kind
 	err := sessions.SendKeys(t, text, true)
@@ -443,4 +459,134 @@ func typeSlashNow(pid int, id, name, text string, unverified bool, recheck func(
 		return "✗ Couldn't type " + word + " into " + name + "'s " + where + ": " + err.Error(), err
 	}
 	return "✓ Typed " + word + " into " + name + "'s " + where + " (as you)", nil
+}
+
+// bangFallbackMsg: a "!cmd" couldn't be typed into its session after all
+// (it changed, went busy, or has no terminal ccs can reach), so nothing was
+// typed and cmd runs in ccs instead.
+type bangFallbackMsg struct {
+	id, text, why string
+}
+
+// typeBang types "!cmd" into conv's terminal with Enter, so its CLI runs cmd
+// in its own shell mode and the output lands in the session: Claude Code's
+// bash mode, Codex's and agy's ! mode, each entered by the leading ! and left
+// again once the command has run. When ccs can't type it there, cmd runs
+// here in ccs instead (runHere), with a grey note saying why.
+func (m *model) typeBang(conv transcript.Conversation, text string) tea.Cmd {
+	id, name, pid := conv.SessionID, m.sessionName(conv), m.livePIDs[conv.SessionID]
+	line := strings.TrimSpace(text[1:])
+	if line == "" {
+		m.boxNote(id, grey("! needs a command after it, as in !git status"))
+		return nil
+	}
+	if why := m.bangRefusal(conv, text); why != "" {
+		return m.runHere(conv, line, why)
+	}
+	m.sending = true
+	m.chatInput.SetValue("")
+	delete(m.sendNote, id)
+	text = "!" + line
+	unverified, kind, path := m.unverified[id], conv.Kind, conv.FilePath
+	return func() (msg tea.Msg) {
+		defer func() {
+			if r := recover(); r != nil {
+				transcript.RecoverWorkerValue(r)
+				msg = sendDoneMsg{id: id, note: "✗ Internal error, logged to " + transcript.WorkerPanicLog, err: errors.New("panic"), text: text}
+			}
+		}()
+		var note string
+		var err error
+		word, _, _ := strings.Cut(text, " ")
+		if kind == transcript.KindCodex || kind == transcript.KindAgy {
+			note, err = typeNow(pid, name, word, text, func() string { return otherStillIdle(kind, pid, id, name, path) })
+		} else {
+			note, err = typeSlashNow(pid, id, name, text, unverified, nil)
+		}
+		if errors.Is(err, sessions.ErrUnsent) {
+			return bangFallbackMsg{id: id, text: text, why: strings.TrimPrefix(err.Error(), sessions.ErrUnsent.Error()+": ")}
+		}
+		return sendDoneMsg{id: id, note: note, err: err}
+	}
+}
+
+// otherStillIdle is a Codex or agy session's check immediately before a
+// "!cmd" is typed into it: still session id in pid (no session file, so a
+// fresh look at its process), idle, with no prompt ccs holds. It says why
+// not, or "". Stubbed in tests.
+var otherStillIdle = func(kind string, pid int, id, name, path string) string {
+	if err := sessions.SameSession(name, pid, id); err != nil {
+		return name + "'s session has changed"
+	}
+	st := sessions.CodexStat(path)
+	if kind == transcript.KindAgy {
+		st = sessions.AgyStat(id, transcript.AgyTranscript(id))
+	}
+	switch {
+	case st.Status != "idle":
+		return "! needs " + name + " idle; it's " + cmpOr(st.Status, "not idle")
+	case heldFor(id):
+		return "! needs " + name + " idle; ccs holds a question for it"
+	}
+	return ""
+}
+
+// bangRefusal says why "!cmd" can't be typed into conv's terminal now, or ""
+// when it can: the checks made on the key. typeBang's worker checks again
+// immediately before typing.
+func (m model) bangRefusal(conv transcript.Conversation, text string) string {
+	id, name, pid := conv.SessionID, m.sessionName(conv), m.livePIDs[conv.SessionID]
+	_, bg := m.bg[id]
+	switch st := m.chatStatus[id].Status; {
+	case hasControl(text):
+		return "it has control characters"
+	case conv.Kind == transcript.KindSubagent:
+		return name + " is a subagent, with no prompt of its own"
+	case bg:
+		return name + " runs in the background, with no terminal ccs can type into"
+	case m.hostedApp(id) != "":
+		return name + " runs in " + m.hostedApp(id) + ", which ccs can't type into"
+	case m.heldPrompt[id].ID != "":
+		return "ccs holds a question for " + name
+	case st == "busy":
+		return name + " is busy"
+	case st == "waiting":
+		return name + " is waiting on a menu"
+	case m.unverified[id] || pid == 0:
+		return name + "'s process couldn't be checked against its session"
+	case m.sending:
+		return "still sending the last message"
+	}
+	return ""
+}
+
+// runHere runs line in ccs for conv because it couldn't be typed into the
+// session (why), and says so under the box.
+func (m *model) runHere(conv transcript.Conversation, line, why string) tea.Cmd {
+	cmd := m.startRun(conv, line)
+	if cmd != nil {
+		m.boxNote(conv.SessionID, grey("ran in ccs: "+why))
+		state.LogActivity("run: $ %s typed nowhere, ran in ccs: %s", line, why)
+	}
+	return cmd
+}
+
+// applyBangFallback runs a "!cmd" that couldn't be typed in ccs instead, or,
+// if that can't start either, gives the line back to the box.
+func (m *model) applyBangFallback(msg bangFallbackMsg) tea.Cmd {
+	m.sending = false
+	for _, it := range m.items {
+		if it.conv.SessionID == msg.id {
+			if cmd := m.runHere(it.conv, strings.TrimSpace(msg.text[1:]), msg.why); cmd != nil {
+				return cmd
+			}
+			break
+		}
+	}
+	note := m.sendNote[msg.id] // startRun's reason, if it refused
+	if note == "" {
+		note = grey("! not typed: " + msg.why)
+	}
+	m.boxNote(msg.id, note+" · "+m.giveBack(msg.id, msg.text))
+	return nil
 }

@@ -664,7 +664,10 @@ func childTurn(req stopRequest, now time.Time) (ChildTurnEvent, bool) {
 	}
 	tail.Conv.Title = me.Stat.Name
 	me.Stat.Status, me.Stat.Since = "idle", now // the turn has just ended, whatever the file says yet
-	prs := ownedPRs(now)[ownerKey("claude", req.SessionID)]
+	k := ownerKey("claude", req.SessionID)
+	mine := map[string][]github.PRRow{k: ownedPRs(now)[k]}
+	recheckReady(mine)
+	prs := mine[k]
 	row := triageOf(tail.Conv, me, prs, now, DefaultStallAfter)
 	e.Bucket, e.Reason, e.Last, e.PRs = row.Bucket, row.Reason, row.LastSaid, row.OpenPRs
 	if e.Why = worthTelling(row, tail); len(e.Why) == 0 {

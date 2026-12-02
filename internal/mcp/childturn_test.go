@@ -384,6 +384,31 @@ func TestChildTurnSkipsSentEarlierAndWaiting(t *testing.T) {
 	}
 }
 
+// The bug this guards: a child merges its ready PRs and ends its turn before
+// ccs watch's next pass. The notice must not say they need the user's go.
+func TestChildTurnMergedSincePass(t *testing.T) {
+	path, _ := childTurnFixture(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	u := "https://github.com/o/app/pull/7"
+	stubOwned(map[string][]github.PRRow{ownerKey("claude", "k1"): {{PR: u, Group: "ready", Status: "ready to merge"}}})
+	asked := map[string]int{}
+	t.Cleanup(stubEnded(nil, asked))
+	turn(t, path, now.Add(-2*time.Minute), "merge it", say("Approved and green."))
+	if e, ok := childTurn(stop(path), now); !ok || e.Bucket != BucketWaitingOnUser || !strings.Contains(e.Reason, "app#7 ready to merge") {
+		t.Errorf("still open on GitHub: waits on the user's go: %v %+v", ok, e)
+	}
+
+	t.Cleanup(stubEnded(map[string]string{u: "merged"}, asked))
+	turn(t, path, now.Add(-time.Minute), "merge it", say("Merged app#7."))
+	e, ok := childTurn(stop(path), now.Add(time.Hour))
+	if ok && (e.Bucket == BucketWaitingOnUser || strings.Contains(e.Reason, "ready to merge")) {
+		t.Errorf("merged since the pass: not waiting on the user's go: %+v", e)
+	}
+	if asked[u] != 2 {
+		t.Errorf("asked GitHub once each turn: %v", asked)
+	}
+}
+
 func bashCall(id, cmd string) map[string]any {
 	return map[string]any{"type": "tool_use", "id": id, "name": "Bash", "input": map[string]any{"command": cmd}}
 }

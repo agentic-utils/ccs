@@ -736,10 +736,11 @@ func TestCloseRefusals(t *testing.T) {
 	}
 	write(fmt.Sprintf("%d.json", os.Getpid()), os.Getpid(), "stuck")
 	stuck := fmt.Sprintf("id-stuck-%d", os.Getpid())
-	oldTTY, oldSig, oldTab, oldWait := proc.TTYOf, proc.SignalPID, CloseTab, CloseWait
+	oldTTY, oldSig, oldTab, oldWait, oldKill := proc.TTYOf, proc.SignalPID, CloseTab, CloseWait, KillWait
 	t.Cleanup(func() {
-		proc.TTYOf, proc.SignalPID, CloseTab, CloseWait = oldTTY, oldSig, oldTab, oldWait
+		proc.TTYOf, proc.SignalPID, CloseTab, CloseWait, KillWait = oldTTY, oldSig, oldTab, oldWait, oldKill
 	})
+	KillWait = 200 * time.Millisecond
 	if _, err := CloseSession("stuck", os.Getpid(), stuck); err == nil || !strings.Contains(err.Error(), "no terminal") {
 		t.Errorf("no tty (an app or claude --bg): %v", err)
 	}
@@ -748,8 +749,8 @@ func TestCloseRefusals(t *testing.T) {
 	CloseWait = 200 * time.Millisecond
 	tabClosed := false
 	CloseTab = func(string) bool { tabClosed = true; return true }
-	if _, err := CloseSession("stuck", os.Getpid(), stuck); err == nil || !strings.Contains(err.Error(), "still running") || tabClosed {
-		t.Errorf("a process that won't exit keeps its tab: %v, closed %v", err, tabClosed)
+	if _, err := CloseSession("stuck", os.Getpid(), stuck); err == nil || !strings.Contains(err.Error(), "still running 200ms after SIGKILL") || tabClosed {
+		t.Errorf("a process that won't exit even on SIGKILL keeps its tab: %v, closed %v", err, tabClosed)
 	}
 	// The final stop checks which session the pid runs just before the
 	// signal: another one, or none it can tell, stops nothing.

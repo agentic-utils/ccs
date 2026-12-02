@@ -182,7 +182,7 @@ func TestReopenAfterRestart(t *testing.T) {
 		sessions.GetSessionsDir, sessions.BootID, sessions.OpenRecordPath, sessions.LastOpenRecord = old, oldBoot, oldPath, ""
 	})
 
-	sessions.RecordOpen(map[string]bool{"a": true, "b": true})
+	sessions.RecordOpen(map[string]int{"a": 1, "b": 2})
 	if msg := reopenCheckCmd().(reopenMsg); len(msg.ids) != 0 {
 		t.Fatalf("same boot offered %v", msg.ids)
 	}

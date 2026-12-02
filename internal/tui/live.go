@@ -139,7 +139,7 @@ func (m model) liveCmd(askAgents bool) tea.Cmd {
 		}
 		sessions.NoteCodexExecs(scanned)
 		if record { // only once the last boot's record has been read
-			sessions.RecordOpen(live)
+			sessions.RecordOpen(msg.pids)
 		}
 		check := make(map[string]bool, len(live)+len(wasLive))
 		for id := range live {

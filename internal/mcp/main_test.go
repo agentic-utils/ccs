@@ -43,6 +43,7 @@ func TestMain(m *testing.M) {
 	dir, _ := os.MkdirTemp("", "ccs-test-mcp")
 	state.UpdateLogPath = filepath.Join(dir, "update.log")
 	state.ActivityLogPath = filepath.Join(dir, "activity.log")
+	sessions.OpenRecordPath = filepath.Join(dir, "open-sessions.json") // close marks go beside it
 	state.SettingsPath = filepath.Join(dir, "settings.json")
 	state.MarksPath = filepath.Join(dir, "sessions.json")
 	state.LaunchDir = func() string { return filepath.Join(dir, "launch") }

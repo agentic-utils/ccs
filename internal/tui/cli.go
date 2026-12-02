@@ -107,8 +107,10 @@ Usage: ccs [filter] [-- claude-flags...]
        ccs hook install|uninstall [--print]   ccs's Claude Code hooks: PermissionRequest (while
                             ccs serve --allow-write runs, prompts wait there to be answered),
                             Stop (an orchestrator is told each time a session under it ends a turn;
-                            ccs hook child-notices on|off turns that off for one) and SessionStart
+                            ccs hook child-notices on|off turns that off for one), SessionStart
                             (a new session's parent is recorded as it starts, however it was started)
+                            and PreToolUse (a session posting to a Slack thread, or reviewing or
+                            merging a PR, another running session claims is warned; never blocked)
        ccs hook status      which of those are installed and which missing (exit 1 when any is)
        ccs mcp [flags]      MCP server for Claude Code, Codex and agy (search earlier sessions,
                             message other sessions); add with ccs mcp install

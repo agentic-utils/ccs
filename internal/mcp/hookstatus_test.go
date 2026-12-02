@@ -16,7 +16,8 @@ func writeHooks(t *testing.T, subs ...string) {
 	for _, h := range ourHooks {
 		for _, s := range subs {
 			if h.Sub == s {
-				hooks[h.Event] = []any{hookEntryFor(h, "/opt/homebrew/bin/ccs hook "+s)}
+				have, _ := hooks[h.Event].([]any)
+				hooks[h.Event] = append(have, hookEntryFor(h, "/opt/homebrew/bin/ccs hook "+s))
 			}
 		}
 	}
@@ -29,10 +30,10 @@ func writeHooks(t *testing.T, subs ...string) {
 
 func TestHooksOutOfDate(t *testing.T) {
 	writeHooks(t, "permission") // installed before Stop and SessionStart existed
-	if got := strings.Join(HooksOutOfDate(), ","); got != "Stop,SessionStart" {
+	if got := strings.Join(HooksOutOfDate(), ","); got != "Stop,SessionStart,PreToolUse" {
 		t.Errorf("the two missing: %q", got)
 	}
-	writeHooks(t, "permission", "stop", "session-start")
+	writeHooks(t, "permission", "stop", "session-start", "pre-tool")
 	if got := HooksOutOfDate(); got != nil {
 		t.Errorf("all installed: %v", got)
 	}
@@ -53,7 +54,7 @@ func TestHookStatusPrintsTheMissing(t *testing.T) {
 	if code := RunHook([]string{"status"}, nil, &out, &errb); code != 1 {
 		t.Errorf("missing hooks exit 1, got %d", code)
 	}
-	for _, want := range []string{"PermissionRequest  installed", "Stop               missing", "SessionStart       missing", "ccs hook install"} {
+	for _, want := range []string{"PermissionRequest  installed", "Stop               missing", "SessionStart       missing", "PreToolUse         missing", "ccs hook install"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("status says %q:\n%s", want, out.String())
 		}
@@ -62,7 +63,7 @@ func TestHookStatusPrintsTheMissing(t *testing.T) {
 		t.Error("status only reads the settings")
 	}
 
-	writeHooks(t, "permission", "stop", "session-start")
+	writeHooks(t, "permission", "stop", "session-start", "pre-tool")
 	out.Reset()
 	if code := RunHook([]string{"status"}, nil, &out, &errb); code != 0 || strings.Contains(out.String(), "missing") {
 		t.Errorf("all installed: exit %d\n%s", code, out.String())

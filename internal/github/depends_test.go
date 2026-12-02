@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -406,14 +407,14 @@ func TestAWaitIsDroppedOnlyWhenGitHubSaysItsPRIsClosedNow(t *testing.T) {
 	}
 	known := map[string]*WatchedPR{a: {URL: a, State: "closed"}, b: {URL: b, State: "open"}}
 	open := []WatchedPR{{URL: b}}
-	q := newMergeOrder(LoadDepends(), known, open, nil)
+	q := newMergeOrder(LoadDepends(), known, open, nil, now)
 	if dropped, err := q.dropClosed(); err != nil || len(dropped) != 0 || LoadDepends().Depends[b] == nil {
 		t.Errorf("a reopened PR's wait is kept: %v %v %+v", dropped, err, LoadDepends().Depends)
 	}
 	// Closed now: dropped, and a wait declared meanwhile by someone else
 	// holds this pass, since it judges by the file as saved.
 	ends[a] = "closed"
-	q = newMergeOrder(LoadDepends(), known, open, nil)
+	q = newMergeOrder(LoadDepends(), known, open, nil, now)
 	q.closedAfter(b) // judged from the snapshot before the declaration
 	Depend(b, []string{c}, now)
 	dropped, err := q.dropClosed()
@@ -429,5 +430,178 @@ func TestAWaitIsDroppedOnlyWhenGitHubSaysItsPRIsClosedNow(t *testing.T) {
 	clearDropped(dropped)
 	if d := LoadDepends().Depends[b]; d == nil || !slices.Equal(d.After, []string{c}) || len(d.Dropped) != 0 {
 		t.Errorf("cleared once told: %+v", d)
+	}
+}
+
+// stubEnds answers PREnd from ends (a missing PR is an error) and counts
+// the questions per PR.
+func stubEnds(t *testing.T, ends map[string][2]string) map[string]int {
+	t.Helper()
+	asked := map[string]int{}
+	oldEnd := PREnd
+	t.Cleanup(func() { PREnd = oldEnd })
+	PREnd = func(u string) (string, string, error) {
+		asked[u]++
+		e, ok := ends[u]
+		if !ok {
+			return "", "", errors.New("unknown")
+		}
+		return e[0], e[1], nil
+	}
+	return asked
+}
+
+func stubWatchRunning(t *testing.T, running bool) {
+	t.Helper()
+	old := PRWatchRunning
+	PRWatchRunning = func() bool { return running }
+	t.Cleanup(func() { PRWatchRunning = old })
+}
+
+func TestWatchForgetsSettledWaitsItDoesNotCover(t *testing.T) {
+	g := watchWorld(t)
+	claimEnv(t)
+	localWorld(t)
+	now := time.Now().Truncate(time.Second)
+	mine := &fakePR{repo: "o/app", number: 5, state: "open", head: "h5", mergeable: "clean"}
+	green(mine)
+	mine.reviews = [][2]string{{"rev", "APPROVED"}}
+	g.prs = []*fakePR{mine}
+	passEvents(t, now)
+	// None of these is in the watcher's searches: a colleague's PRs, another
+	// owner's, and merges from before the watch kept them.
+	long := now.Add(-20 * 24 * time.Hour).UTC().Format(time.RFC3339)
+	colleague, colleagueBase := "https://github.com/o/lib/pull/1", "https://github.com/o/lib/pull/2"
+	other, otherBase := "https://github.com/x/svc/pull/3", "https://github.com/x/svc/pull/4"
+	waiting, waitingBase := "https://github.com/x/svc/pull/6", "https://github.com/x/svc/pull/7"
+	oldBase := "https://github.com/o/app/pull/1"
+	asked := stubEnds(t, map[string][2]string{
+		colleague: {"merged", long}, colleagueBase: {"merged", long}, // both merged long ago
+		other: {"open", ""}, otherBase: {"merged", long}, // open, but all it waits for merged
+		waiting: {"open", ""}, waitingBase: {"open", ""}, // a real wait
+		oldBase: {"merged", long}, // mine waits on a merge the state no longer keeps
+	})
+	for _, d := range [][2]string{{colleague, colleagueBase}, {other, otherBase}, {waiting, waitingBase}, {mine.url(), oldBase}} {
+		if _, err := Depend(d[0], []string{d[1]}, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The watch's own PR isn't held by a prerequisite that merged long ago.
+	if got := names(eventsSince(t, now.Add(3*time.Minute))); len(got) != 0 {
+		t.Errorf("not blocked: %v", got)
+	}
+	if st, _ := LoadPRWatchState(); !st.PRs[mine.url()].ready() {
+		t.Errorf("still ready: %+v", st.PRs[mine.url()])
+	}
+	d := LoadDepends()
+	if len(d.Depends) != 1 || d.Depends[waiting] == nil {
+		t.Errorf("only the real wait is kept: %+v", d.Depends)
+	}
+	if len(d.Ends) != 2 || d.Ends[waiting] == nil || d.Ends[waitingBase] == nil || d.Ends[waitingBase].State != "open" {
+		t.Errorf("answers kept only for what a record names: %+v", d.Ends)
+	}
+	// Open answers are trusted for a while, then asked again; nothing is
+	// asked about once its record has gone.
+	eventsSince(t, now.Add(6*time.Minute))
+	if asked[waitingBase] != 1 || asked[colleague] != 1 || asked[oldBase] != 1 {
+		t.Errorf("asked once each: %v", asked)
+	}
+	eventsSince(t, now.Add(3*time.Minute+endRecheck+time.Minute))
+	if asked[waitingBase] != 2 {
+		t.Errorf("an open answer is asked again after endRecheck: %v", asked)
+	}
+}
+
+func TestWatchAsksAboutAMergedPrerequisiteOnce(t *testing.T) {
+	g := watchWorld(t)
+	claimEnv(t)
+	localWorld(t)
+	now := time.Now().Truncate(time.Second)
+	first := &fakePR{repo: "o/app", number: 1, state: "open", head: "h1", mergeable: "clean"}
+	second := &fakePR{repo: "o/app", number: 2, state: "open", head: "h2", mergeable: "clean"}
+	theirs := "https://github.com/x/lib/pull/9" // not in the searches
+	g.prs = []*fakePR{first, second}
+	passEvents(t, now)
+	asked := stubEnds(t, map[string][2]string{theirs: {"merged", now.UTC().Format(time.RFC3339)}})
+	Depend(first.url(), []string{theirs}, now)
+	Depend(second.url(), []string{theirs, "https://github.com/x/lib/pull/10"}, now) // 10 can't be read
+	for i := 1; i <= 4; i++ {
+		eventsSince(t, now.Add(time.Duration(i)*3*time.Minute))
+	}
+	if asked[theirs] != 1 {
+		t.Errorf("merged is final: asked %d times", asked[theirs])
+	}
+	if d := LoadDepends().Depends; d[first.url()] != nil || d[second.url()] == nil {
+		t.Errorf("the satisfied wait goes, the unknown one stays: %+v", d)
+	}
+	// What is shown as satisfied, and what not yet known.
+	stubWatchRunning(t, true)
+	rows := DependsList()
+	if len(rows) != 1 || !slices.Equal(rows[0].Waiting, []string{"https://github.com/x/lib/pull/10"}) || !slices.Equal(rows[0].Unchecked, rows[0].Waiting) {
+		t.Errorf("only the unknown one is waited for: %+v", rows)
+	}
+}
+
+func TestDependsListJudgesAndBoundsItsLookups(t *testing.T) {
+	watchWorld(t)
+	claimEnv(t)
+	now := time.Now()
+	ends := map[string][2]string{}
+	n := dependsLookups + 10
+	for i := range n {
+		pr, base := fmt.Sprintf("https://github.com/o/r/pull/%d", 100+i), fmt.Sprintf("https://github.com/o/r/pull/%d", 200+i)
+		Depend(pr, []string{base}, now)
+		ends[pr], ends[base] = [2]string{"open", ""}, [2]string{"merged", "2026-11-01T00:00:00Z"}
+	}
+	merged := "https://github.com/o/r/pull/1"
+	ends[merged] = [2]string{"merged", "2026-11-01T00:00:00Z"}
+	Depend(merged, []string{"https://github.com/o/r/pull/2"}, now) // its own PR merged: not listed
+	asked := stubEnds(t, ends)
+	count := func() int {
+		c := 0
+		for _, v := range asked {
+			c += v
+		}
+		return c
+	}
+
+	// A ccs watch is running: the listing prunes nothing, but asks at most
+	// dependsLookups and says what it couldn't check yet.
+	stubWatchRunning(t, true)
+	rows := DependsList()
+	if count() != dependsLookups {
+		t.Errorf("asked %d, want %d", count(), dependsLookups)
+	}
+	unchecked := 0
+	for _, r := range rows {
+		unchecked += len(r.Unchecked)
+	}
+	if unchecked == 0 || len(LoadDepends().Depends) != n+1 {
+		t.Errorf("some not checked yet, nothing pruned: %d unchecked, %d records", unchecked, len(LoadDepends().Depends))
+	}
+	for range 5 {
+		DependsList()
+	}
+	rows = DependsList()
+	for _, r := range rows {
+		if len(r.Waiting) != 0 || r.PR == merged {
+			t.Errorf("once known, every wait is satisfied and the merged PR isn't listed: %+v", r)
+		}
+	}
+	before := count()
+	DependsList()
+	if count() != before {
+		t.Errorf("answers are kept: asked %d more", count()-before)
+	}
+	var out bytes.Buffer
+	RunDepends(nil, &out, &out)
+	if !strings.Contains(out.String(), "all merged: free to merge") {
+		t.Errorf("shown satisfied: %q", out.String())
+	}
+
+	// With no ccs watch to do it, the listing forgets the settled records.
+	stubWatchRunning(t, false)
+	if rows := DependsList(); len(rows) != 0 || len(LoadDepends().Depends) != 0 || len(LoadDepends().Ends) != 0 {
+		t.Errorf("settled records and their answers go: %+v %+v", rows, LoadDepends())
 	}
 }

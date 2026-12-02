@@ -398,8 +398,8 @@ func WatchPass(author, owner string, now time.Time) error {
 		}
 	}
 	next := PRWatchState{Author: author, Owner: owner, Started: old.Started, Updated: now, PRs: map[string]*WatchedPR{}, Version: PRWatchVersion}
-	local := LocalActs(now)                                      // what the sessions' transcripts say they opened and merged
-	order := newMergeOrder(LoadDepends(), old.PRs, open, merged) // the merge order declared with ccs depends
+	local := LocalActs(now)                                           // what the sessions' transcripts say they opened and merged
+	order := newMergeOrder(LoadDepends(), old.PRs, open, merged, now) // the merge order declared with ccs depends
 	var events []PREvent
 	emit := func(p *WatchedPR, event string) {
 		e := PREvent{At: now.UTC().Format(time.RFC3339), Event: event, PR: p.URL, Repo: p.Repo, Number: p.Number, Title: p.Title, Head: p.Head}
@@ -654,7 +654,7 @@ func WatchPass(author, owner string, now time.Time) error {
 	if err := SavePRWatchState(next); err != nil {
 		return err
 	}
-	pruneDepends(&next) // only once what they said is written and saved
+	settleDepends(&next, order.learned, now) // only once what they said is written and saved
 	clearDropped(dropped)
 	return nil
 }

@@ -1218,6 +1218,9 @@ type ClaimsFile struct {
 	// Released is the sessions that gave each PR up (ccs claim --release), so
 	// ccs watch doesn't claim it for them again.
 	Released map[string][]string `json:"released,omitempty"`
+	// Threads is each Slack thread's claims (threads.go), keyed
+	// slack:<channel id>/<thread ts>.
+	Threads map[string][]PRClaim `json:"threads,omitempty"`
 }
 
 // AutoClaim: ccs watch claims a PR for the live session that opened it.
@@ -1494,8 +1497,11 @@ func Claim(pr string, release bool, now time.Time) (string, error) {
 // the calling session: claim_pr, which an orchestrator calls for the sessions
 // it runs. The name must be one running session's.
 func ClaimAs(pr, name string, release bool, now time.Time) (string, error) {
+	if IsThreadRef(pr) {
+		return claimThread(pr, name, release, now)
+	}
 	if !transcript.PRURL.MatchString(pr) {
-		return "", fmt.Errorf("not a GitHub PR address: %s", pr)
+		return "", fmt.Errorf("not a GitHub PR address or a Slack thread: %s", pr)
 	}
 	var me PRClaim
 	var err error
@@ -2138,13 +2144,13 @@ func (r PRsReport) Text() string {
 	return b.String()
 }
 
-// RunClaim is `ccs claim <PR URL> [--release]`.
+// RunClaim is `ccs claim <PR URL or Slack thread> [--release]`.
 func RunClaim(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("claim", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	release := fs.Bool("release", false, "drop this session's claim instead")
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "Usage: ccs claim <PR URL> [--release]\n\nRecord that the Claude Code session running this command owns the PR, for ccs prs.\nClaims end when the PR merges or closes, or the session stops.\n\n")
+		fmt.Fprintf(stderr, "Usage: ccs claim <PR URL or Slack thread> [--release]\n\nRecord that the session running this command owns the PR, for ccs prs, or the\nSlack thread (slack:<channel id>/<thread ts>, or a Slack link), for ccs claims.\nA PR's claim ends when it merges or closes; any claim ends when the session stops.\n\n")
 		fs.PrintDefaults()
 	}
 	var urls []string

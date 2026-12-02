@@ -681,6 +681,10 @@ func appendEventLines(events []any) error {
 	return err
 }
 
+// AppendEventLines is appendEventLines for other packages: a hook, whose
+// stdout Claude Code reads, must print nothing.
+func AppendEventLines(events []any) error { return appendEventLines(events) }
+
 // eventLines appends one JSON line per event to prEventsPath, each line one
 // write so writers never interleave, and returns what it wrote.
 func eventLines(events []any) (string, error) {

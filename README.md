@@ -449,22 +449,23 @@ It also flags more than 6 direct sessions (put a workstream under a sub-orchestr
 
 ## Child-turn notices
 
-With ccs's Stop hook installed (`ccs hook install` adds it beside the PermissionRequest hook), an orchestrator is told each time a session it launched or adopted finishes a turn, without waiting for the 15-minute stall:
+With ccs's Stop hook installed (`ccs hook install` adds it beside the PermissionRequest hook), an orchestrator is told when a session it launched or adopted finishes a turn worth telling, without waiting for the 15-minute stall:
 
 ```
 <cross-session-message from-name="ccs hook">
 [Automatic notice from ccs: a session you launched or adopted finished its turn. Not typed by the user ...]
 
-fix-login-tests finished a turn · now waiting_on_user (its last message asks: Should I also bump the timeout?)
+fix-login-tests opened app#12 · needs the user (its last message asks: Should I also bump the timeout?)
 last: "Fixed the flake. Should I also bump the timeout?"
 PRs: app#12 checks running
 </cross-session-message>
 ```
 
 - Claude Code runs `ccs hook stop` the moment a turn ends, so it works with the TUI and `ccs watch` closed. It reads only the parent records, the session files in `~/.claude/sessions` and the last 1 MB of the child's own transcript, never runs ps or loads other transcripts, and gives up after 5 seconds; it never prints anything, so it can't keep a turn going. Measured with 17 sessions running and 1,152 transcripts: about 10 ms and 17 MB peak for a session with no parent, about 35 ms and 22 MB for a child.
-- The notice carries the child's name, its bucket now as `session_triage` would put it (`waiting_on_user`, `done` or `idle`) with why, its last message cut to 300 characters, and its open PRs. It goes over the parent's own socket in ccs's automatic-notice envelope, never the user's, and only to a running parent: by its recorded id, else the one running session with its name (two with that name get nothing). There is no typing fallback and nothing is queued for a closed parent.
-- Each notice is also a `child_turn` line in `pr-events.jsonl`: `{at, event, session, session_id, parent, parent_id, bucket, reason, last, prs, delivered, error}`; `error` says why it wasn't delivered (`parent not running`, or the send's error).
-- Not told: a turn started only by an automatic ccs notice (a child-turn notice, a `ccs watch` nudge, `ccs reorg` or `ccs close`), so a turn doesn't cascade up the tree; a turn that sent the parent a `SendMessage` at any point, since it already told it; a child now `waiting_on_external` (CI, a reviewer, its tasks, subagents or a wake-up), since the parent can do nothing yet and `ccs watch` nudges the child when a check fails (a question still gets through: `waiting_on_user` comes first); the same bucket again within 30 seconds of the last notice; and orchestrators that turned them off with `ccs hook child-notices off` (`--orchestrator <name>`, default the calling session) or MCP `child_notices` (`enabled`, `orchestrator`), kept in `child-notices.json` beside ccs's settings.
+- A turn is worth telling when it ends with the child waiting on the user (a menu, a prompt, a question, a command for you to run, a PR ready to merge), stalled or done, as `session_triage` would put it; when an API error ended it; or when it opened or merged a PR (a `gh pr create` or `gh pr merge`, `--auto` included, that came back without an error). Idle after ordinary work, or waiting on CI, a reviewer, its tasks or a wake-up with nothing else, is routine and sends nothing.
+- The notice leads with why it was sent, then the child's bucket when that isn't the why, its last message cut to 300 characters, and its open PRs. It goes over the parent's own socket in ccs's automatic-notice envelope, never the user's, and only to a running parent: by its recorded id, else the one running session with its name (two with that name get nothing). There is no typing fallback and nothing is queued for a closed parent.
+- Every decision for a child is a `child_turn` line in `pr-events.jsonl`: `{at, event, session, session_id, parent, parent_id, bucket, why, skipped, reason, last, prs, delivered, error}`. A notice has `why`; `error` says why it wasn't delivered (`parent not running`, or the send's error). A turn not told has `skipped` saying why (`routine turn: idle`, `it messaged the parent itself`, `started by an automatic ccs notice`, `notices off for <name>`, `same as the notice 12s ago`).
+- Not told: a turn started only by an automatic ccs notice (a child-turn notice, a `ccs watch` nudge, `ccs reorg` or `ccs close`), so a turn doesn't cascade up the tree; a turn that sent the parent a `SendMessage` at any point, since it already told it; a routine turn (above), since the parent can do nothing yet and `ccs watch` nudges the child when a check fails (a question, an error or a PR opened still gets through); the same news (bucket, PRs opened or merged, an error) again within 30 seconds of the last notice; and orchestrators that turned them off with `ccs hook child-notices off` (`--orchestrator <name>`, default the calling session) or MCP `child_notices` (`enabled`, `orchestrator`), kept in `child-notices.json` beside ccs's settings.
 - `session_stalled` and `session_done` still fire after the stall threshold: a child left idle after its notice is one nobody acted on.
 
 Running sessions pick the hook up only after a restart.

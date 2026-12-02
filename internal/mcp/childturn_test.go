@@ -67,6 +67,9 @@ func stop(path string) stopRequest {
 	return stopRequest{SessionID: "k1", TranscriptPath: path, Event: "Stop"}
 }
 
+// told: childTurn decided to send a notice (delivered or not), not to skip.
+func told(e ChildTurnEvent, ok bool) bool { return ok && e.Skipped == "" }
+
 func childEvents(t *testing.T) []ChildTurnEvent {
 	t.Helper()
 	f, err := os.Open(github.PREventsPath())
@@ -97,7 +100,7 @@ func TestChildTurnNotice(t *testing.T) {
 	if n.pid != 10 || n.parentID != "b1" {
 		t.Errorf("to boss's pid and id: %+v", n)
 	}
-	for _, want := range []string{"kid finished a turn · now waiting_on_user", `last: "Fixed the flake. Should I also bump the timeout?"`} {
+	for _, want := range []string{"kid needs the user (its last message asks: Fixed the flake. Should I also bump the timeout?)\n", `last: "Fixed the flake. Should I also bump the timeout?"`} {
 		if !strings.Contains(n.text, want) {
 			t.Errorf("notice lacks %q:\n%s", want, n.text)
 		}
@@ -108,16 +111,16 @@ func TestChildTurnNotice(t *testing.T) {
 	}
 
 	// The same bucket again within the debounce: nothing. A new bucket: told.
-	if _, ok := childTurn(stop(path), now.Add(10*time.Second)); ok {
-		t.Error("same bucket within 30s is skipped")
+	if e, ok := childTurn(stop(path), now.Add(10*time.Second)); told(e, ok) || !strings.HasPrefix(e.Skipped, "same as the notice") {
+		t.Errorf("same bucket within 30s is skipped, and says so: %+v", e)
 	}
 	turn(t, path, now, "carry on", say("All done."))
 	e, ok := childTurn(stop(path), now.Add(20*time.Second))
-	if !ok || e.Bucket != BucketDone {
+	if !told(e, ok) || e.Bucket != BucketDone {
 		t.Errorf("a new bucket inside the window is told: %v %+v", ok, e)
 	}
 	turn(t, path, now, "and again", say("All done."))
-	if _, ok := childTurn(stop(path), now.Add(80*time.Second)); !ok {
+	if e, ok := childTurn(stop(path), now.Add(80*time.Second)); !told(e, ok) {
 		t.Error("past the window the same bucket is told again")
 	}
 
@@ -137,11 +140,11 @@ func TestChildTurnSkips(t *testing.T) {
 
 	// Started only by an automatic ccs notice: not told, so turns don't cascade up the tree.
 	turn(t, path, at, strings.Replace(viaCCSMsg, "the user, via ccs", "ccs watch", 1), say("Fixed the failing check."))
-	if _, ok := childTurn(stop(path), now); ok {
+	if e, ok := childTurn(stop(path), now); told(e, ok) {
 		t.Error("a turn a ccs watch nudge started isn't told")
 	}
 	turn(t, path, at, "Another Claude session sent a message:\n<cross-session-message from-name=\"ccs hook\">\n[x]\n\nkid2 finished a turn\n</cross-session-message>", say("ok"))
-	if _, ok := childTurn(stop(path), now); ok {
+	if e, ok := childTurn(stop(path), now); told(e, ok) {
 		t.Error("a turn a child-turn notice started isn't told")
 	}
 
@@ -151,12 +154,12 @@ func TestChildTurnSkips(t *testing.T) {
 	}
 	for _, to := range []string{"boss", "boss [be0c4d]", "uds:/tmp/cc-socks/10.sock"} {
 		turn(t, path, at, "open the PR", say("Sent."), sendTo(to))
-		if _, ok := childTurn(stop(path), now); ok {
+		if e, ok := childTurn(stop(path), now); told(e, ok) {
 			t.Errorf("SendMessage to the parent as %q isn't told", to)
 		}
 	}
-	turn(t, path, at, "open the PR", say("Sent."), sendTo("someone-else"))
-	if _, ok := childTurn(stop(path), now); !ok {
+	turn(t, path, at, "open the PR", say("Sent. Should I go on?"), sendTo("someone-else"))
+	if e, ok := childTurn(stop(path), now); !told(e, ok) {
 		t.Error("SendMessage to someone else is told")
 	}
 
@@ -165,11 +168,11 @@ func TestChildTurnSkips(t *testing.T) {
 		t.Fatal(err)
 	}
 	turn(t, path, at, "next", say("Should I go on?"))
-	if _, ok := childTurn(stop(path), now.Add(time.Hour)); ok {
+	if e, ok := childTurn(stop(path), now.Add(time.Hour)); told(e, ok) {
 		t.Error("off for boss: not told")
 	}
 	SetChildNotices("boss", true, now)
-	if _, ok := childTurn(stop(path), now.Add(2*time.Hour)); !ok {
+	if e, ok := childTurn(stop(path), now.Add(2*time.Hour)); !told(e, ok) {
 		t.Error("on again: told")
 	}
 	if len(*sent) != 2 {
@@ -213,7 +216,7 @@ func TestChildTurnNoParent(t *testing.T) {
 	}
 	// A session with no parent record: nothing.
 	os.WriteFile(sessions.ParentsPath(), []byte(`{"parents":{}}`), 0o600)
-	if _, ok := childTurn(stop(path), now.Add(3*time.Hour)); ok {
+	if e, ok := childTurn(stop(path), now.Add(3*time.Hour)); told(e, ok) {
 		t.Error("no parent: nothing")
 	}
 }
@@ -340,7 +343,7 @@ func TestChildTurnSkipsSentEarlierAndWaiting(t *testing.T) {
 
 	// It told the parent earlier in the turn, then went on working: not told.
 	turn(t, path, at, "open the PR", say("Watching CI."), sendTo("boss"), bash("gh pr checks 12"))
-	if _, ok := childTurn(stop(path), now); ok {
+	if e, ok := childTurn(stop(path), now); told(e, ok) {
 		t.Error("a SendMessage to the parent before the last tool call isn't told")
 	}
 
@@ -351,7 +354,7 @@ func TestChildTurnSkipsSentEarlierAndWaiting(t *testing.T) {
 		map[string]any{"type": "attachment", "timestamp": at.Add(20 * time.Second).Format(time.RFC3339Nano), "attachment": map[string]any{"type": "queued_command", "prompt": "also bump the version"}},
 		assistantLine(at.Add(30*time.Second), bash("make bump")),
 		assistantLine(at.Add(40*time.Second), say("Bumped.")))
-	if _, ok := childTurn(stop(path), now); ok {
+	if e, ok := childTurn(stop(path), now); told(e, ok) {
 		t.Error("a SendMessage to the parent before a queued message isn't told")
 	}
 
@@ -362,14 +365,14 @@ func TestChildTurnSkipsSentEarlierAndWaiting(t *testing.T) {
 		assistantLine(at.Add(20*time.Second), say("Sent.")),
 		userLine(at.Add(time.Minute), "now fix the docs", false),
 		assistantLine(at.Add(70*time.Second), say("Should I also update the README?")))
-	if _, ok := childTurn(stop(path), now); !ok {
+	if e, ok := childTurn(stop(path), now); !told(e, ok) {
 		t.Error("a SendMessage in an earlier turn doesn't stop this one being told")
 	}
 
 	// Waiting on CI: not told. The same turn with a question in it: told.
 	stubOwned(map[string][]github.PRRow{ownerKey("claude", "k1"): {{PR: "https://github.com/o/r/pull/12", Group: "waiting", Status: "checks running"}}})
 	turn(t, path, at, "push the fix", say("Pushed; waiting on CI."))
-	if _, ok := childTurn(stop(path), now.Add(time.Hour)); ok {
+	if e, ok := childTurn(stop(path), now.Add(time.Hour)); told(e, ok) {
 		t.Error("a child waiting_on_external isn't told")
 	}
 	turn(t, path, at, "push the fix", say("Pushed. Should I also bump the timeout?"))
@@ -378,5 +381,119 @@ func TestChildTurnSkipsSentEarlierAndWaiting(t *testing.T) {
 	}
 	if len(*sent) != 2 {
 		t.Errorf("two notices sent in all: %d", len(*sent))
+	}
+}
+
+func bashCall(id, cmd string) map[string]any {
+	return map[string]any{"type": "tool_use", "id": id, "name": "Bash", "input": map[string]any{"command": cmd}}
+}
+
+func toolResultLine(at time.Time, id, out string, isErr bool) map[string]any {
+	return map[string]any{"type": "user", "timestamp": at.Format(time.RFC3339Nano), "cwd": "/orch", "message": map[string]any{"role": "user", "content": []map[string]any{{"type": "tool_result", "tool_use_id": id, "is_error": isErr, "content": out}}}}
+}
+
+// Only a turn that ends somewhere worth telling is told; every decision is
+// still a child_turn line, a skip saying why.
+func TestChildTurnQuiet(t *testing.T) {
+	path, sent := childTurnFixture(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	at := now.Add(-2 * time.Minute)
+	step := 0
+	decide := func(lines ...any) (ChildTurnEvent, bool) {
+		t.Helper()
+		step++
+		writeLines(t, path, append([]any{userLine(at, "earlier ask", false), assistantLine(at.Add(time.Second), say("earlier answer")), userLine(at.Add(time.Minute), "go on", false)}, lines...)...)
+		return childTurn(stop(path), now.Add(time.Duration(step)*time.Hour))
+	}
+
+	// Idle after routine work: logged as skipped, nothing sent.
+	e, ok := decide(assistantLine(at.Add(80*time.Second), say("Updated the docs to match.")))
+	if told(e, ok) || !ok || e.Skipped != "routine turn: idle" || e.Bucket != BucketIdle {
+		t.Errorf("a routine idle turn is logged as skipped: %v %+v", ok, e)
+	}
+	if len(*sent) != 0 {
+		t.Fatalf("nothing sent for a routine turn: %+v", *sent)
+	}
+
+	// It opened a PR: told, the PR first, even though CI now runs.
+	stubOwned(map[string][]github.PRRow{ownerKey("claude", "k1"): {{PR: "https://github.com/o/app/pull/12", Group: "waiting", Status: "checks running"}}})
+	e, ok = decide(
+		assistantLine(at.Add(65*time.Second), bashCall("t1", "gh pr create --fill")),
+		toolResultLine(at.Add(70*time.Second), "t1", "https://github.com/o/app/pull/12\n", false),
+		assistantLine(at.Add(80*time.Second), say("Opened the PR; waiting on CI.")))
+	if !told(e, ok) || len(e.Why) != 1 || e.Why[0] != "opened app#12" || e.Bucket != BucketWaitingOnExternal {
+		t.Errorf("a turn that opened a PR is told: %v %+v", ok, e)
+	}
+	if n := (*sent)[len(*sent)-1].text; !strings.HasPrefix(n, "kid opened app#12\nnow waiting_on_external (") {
+		t.Errorf("the notice leads with why:\n%s", n)
+	}
+	stubOwned(nil)
+
+	// A create beside another gh command: the addresses printed may be the other's.
+	e, ok = decide(
+		assistantLine(at.Add(65*time.Second), bashCall("t7", "gh pr list --author @me; gh pr create --fill")),
+		toolResultLine(at.Add(70*time.Second), "t7", "https://github.com/o/app/pull/3\nhttps://github.com/o/app/pull/14\n", false),
+		assistantLine(at.Add(80*time.Second), say("Opened it.")))
+	if !told(e, ok) || len(e.Why) != 1 || e.Why[0] != "opened a PR" {
+		t.Errorf("a mixed create is told without naming a PR: %v %+v", ok, e)
+	}
+
+	// A merge it ran: told by the command, gh printing nothing. --auto and
+	// --disable-auto say what they did, or nothing.
+	e, ok = decide(
+		assistantLine(at.Add(65*time.Second), bashCall("t2", "gh pr merge https://github.com/o/app/pull/9 --merge")),
+		toolResultLine(at.Add(70*time.Second), "t2", "", false),
+		assistantLine(at.Add(80*time.Second), say("Merged.")))
+	if !told(e, ok) || len(e.Why) != 1 || e.Why[0] != "merged app#9" {
+		t.Errorf("a turn that merged a PR is told: %v %+v", ok, e)
+	}
+	e, ok = decide(
+		assistantLine(at.Add(65*time.Second), bashCall("t3", "gh pr merge 9 --repo o/app --auto --merge")),
+		toolResultLine(at.Add(70*time.Second), "t3", "", false),
+		assistantLine(at.Add(80*time.Second), say("Auto-merge is on.")))
+	if !told(e, ok) || len(e.Why) != 1 || e.Why[0] != "set auto-merge on app#9" {
+		t.Errorf("auto-merge turned on is told: %v %+v", ok, e)
+	}
+	e, ok = decide(
+		assistantLine(at.Add(65*time.Second), bashCall("t4", "gh pr merge 9 --disable-auto")),
+		toolResultLine(at.Add(70*time.Second), "t4", "", false),
+		assistantLine(at.Add(80*time.Second), say("Turned auto-merge off.")))
+	if told(e, ok) {
+		t.Errorf("turning auto-merge off isn't news: %+v", e)
+	}
+
+	// A create or merge that failed, or one in an earlier turn: nothing.
+	e, ok = decide(
+		assistantLine(at.Add(65*time.Second), bashCall("t5", "gh pr create --fill")),
+		toolResultLine(at.Add(70*time.Second), "t5", "pull request create failed", true),
+		assistantLine(at.Add(80*time.Second), say("Push the branch first, then retry.")))
+	if told(e, ok) {
+		t.Errorf("a failed create isn't told: %+v", e)
+	}
+	writeLines(t, path,
+		userLine(at, "open it", false),
+		assistantLine(at.Add(5*time.Second), bashCall("t6", "gh pr create --fill")),
+		toolResultLine(at.Add(10*time.Second), "t6", "https://github.com/o/app/pull/13\n", false),
+		assistantLine(at.Add(15*time.Second), say("Opened.")),
+		userLine(at.Add(time.Minute), "tidy the docs", false),
+		assistantLine(at.Add(80*time.Second), say("Tidied.")))
+	if e, ok := childTurn(stop(path), now.Add(100*time.Hour)); told(e, ok) {
+		t.Errorf("a PR opened in an earlier turn isn't this turn's news: %+v", e)
+	}
+
+	// An API error ended the turn: told.
+	apiErr := map[string]any{"type": "assistant", "timestamp": at.Add(80 * time.Second).Format(time.RFC3339Nano), "isApiErrorMessage": true, "apiErrorStatus": 529, "error": "overloaded", "message": map[string]any{"role": "assistant", "content": []map[string]any{say("API Error: overloaded")}}}
+	e, ok = decide(apiErr)
+	if !told(e, ok) || len(e.Why) == 0 || !strings.HasPrefix(e.Why[0], "hit an API error: 529 overloaded") {
+		t.Errorf("an API error is told: %v %+v", ok, e)
+	}
+
+	// Every decision is a line, the skips with why.
+	stopHook(strings.NewReader(`{"session_id":"k1","transcript_path":"`+path+`","hook_event_name":"Stop"}`), now.Add(200*time.Hour))
+	writeLines(t, path, userLine(at, "go", false), assistantLine(at.Add(time.Second), say("Renamed the helper.")))
+	stopHook(strings.NewReader(`{"session_id":"k1","transcript_path":"`+path+`","hook_event_name":"Stop"}`), now.Add(201*time.Hour))
+	evs := childEvents(t)
+	if len(evs) != 2 || evs[0].Skipped != "" || !evs[0].Delivered || evs[1].Skipped != "routine turn: idle" || evs[1].Delivered {
+		t.Errorf("a told line and a skipped line: %+v", evs)
 	}
 }

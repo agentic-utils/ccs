@@ -971,8 +971,8 @@ func TestLinksPopup(t *testing.T) {
 		t.Errorf("visible links = %q, want %q", got, want)
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlO})
-	if !m.linksOpen {
-		t.Fatal("^O should open the links popup")
+	if !m.linksOpen || m.linksTab != tabLinks {
+		t.Fatalf("^O should open the popup on its links, the first tab with any: %q", m.linksTab)
 	}
 	if v := strip2(m.View()); !strings.Contains(v, "› the release notes github.com/a/b/releases") || !strings.Contains(v, "link text") {
 		t.Errorf("popup should list the links:\n%s", v)
@@ -986,7 +986,7 @@ func TestLinksPopup(t *testing.T) {
 	for _, r := range "wraps" {
 		m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
 	}
-	if v := strip2(m.View()); strings.Contains(v, "› See the release notes") || !strings.Contains(v, "links in view 1/1") || !strings.Contains(v, "› link text") {
+	if v := strip2(m.View()); strings.Contains(v, "› See the release notes") || !strings.Contains(v, "links 3") || !strings.Contains(v, "› link text") {
 		t.Errorf("typing filters the links, cursor on the first match:\n%s", v)
 	}
 	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyEnter})
@@ -1018,8 +1018,9 @@ func TestLinksPopupEmpty(t *testing.T) {
 	m := initialModel([]listItem{{conv: conv}}, "", nil)
 	m.width, m.height = 100, 40
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlO})
-	if m.linksOpen || !strings.Contains(strip2(m.View()), "No links in view") {
-		t.Errorf("with no links, ^O should say so instead of opening an empty popup:\n%s", strip2(m.View()))
+	v := strip2(m.View())
+	if !m.linksOpen || m.linksTab != tabListPrefix+"todos" || !strings.Contains(v, "todos 0") || !strings.Contains(v, "name it first") || strings.Contains(v, "links 0") || strings.Contains(v, "PRs") {
+		t.Errorf("with nothing else, ^O opens on its todos alone, saying why an unnamed session has none:\n%s", v)
 	}
 }
 
@@ -1240,11 +1241,17 @@ func TestArtifactsInHeaderAndLinksPopup(t *testing.T) {
 	m.items = []listItem{{conv: conv}}
 	m.filtered = m.items
 	m.width, m.height = 120, 30
-	links := m.linksWithPRs()
-	if len(links) < 2 || links[0].url != newer || links[1].url != older {
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlO})
+	links := m.linkTabs[tabArtifacts].items
+	if len(links) != 2 || links[0].url != newer || links[1].url != older {
 		t.Fatalf("its artifacts newest first, each once: %+v", links)
 	}
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlO})
+	if slices.ContainsFunc(m.linkTabs[tabLinks].items, func(l linkItem) bool { return l.url == newer }) {
+		t.Errorf("an artifact the preview links is on the artifacts tab only: %+v", m.linkTabs[tabLinks].items)
+	}
+	for m.linksTab != tabArtifacts {
+		m, _ = key(m, tea.KeyMsg{Type: tea.KeyTab})
+	}
 	v := strip2(m.View())
 	if !strings.Contains(v, "› ◇ Shared Notes · opened") || !strings.Contains(v, "◇ Made-up Plan claude.ai/artifact/Older1") {
 		t.Errorf("^O lists them by title, with their address:\n%s", v)

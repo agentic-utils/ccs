@@ -1,0 +1,116 @@
+package tui
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/agentic-utils/ccs/internal/github"
+	"github.com/agentic-utils/ccs/internal/sessions"
+)
+
+// hubModel is listModel's boss with a PR, an idea and a link in its
+// preview, so ^O has a PRs, todos, ideas and links tab.
+func hubModel(t *testing.T) model {
+	t.Helper()
+	m := listModel(t)
+	pr := "https://github.com/o/r/pull/7"
+	m.prs[pr] = github.PRInfo{State: "OPEN", MergeState: "CLEAN", Title: "made-up change"}
+	for _, list := range [][]listItem{m.items, m.filtered} {
+		for i := range list {
+			if list[i].conv.SessionID == "o" {
+				list[i].conv.PRs = []string{pr}
+				list[i].conv.Messages[0].Text = "see [the notes](https://example.com/notes)"
+			}
+		}
+	}
+	sessions.AddItem(sessions.ListActor{User: true}, sessions.ListOwner{Name: "boss", ID: "o", List: "ideas"}, "an idea", "", "", time.Now())
+	m.listsLoaded = false
+	m.reloadLists()
+	return m
+}
+
+func TestPopupTabs(t *testing.T) {
+	m := hubModel(t)
+	m = openPop(m)
+	if got := m.popTabs(); strings.Join(got, ",") != "prs,list:todos,list:ideas,links" {
+		t.Fatalf("tabs %v: PRs, todos always, ideas, links; no artifacts tab with none", got)
+	}
+	v := strip2(m.View())
+	if m.linksTab != tabPRs || !strings.Contains(v, "PRs 1  todos 0  ideas 1  links 1") || !strings.Contains(v, "› ✓ r#7 ready to merge") {
+		t.Fatalf("the first ^O opens on PRs, the tab row naming each tab and its count:\n%s", v)
+	}
+	if len(m.links) != 1 || m.links[0].url != "https://github.com/o/r/pull/7" {
+		t.Errorf("the PRs tab lists only the PRs: %+v", m.links)
+	}
+
+	// Typing filters the PRs tab; ←/→ edit the filter while it has text.
+	m = listType(m, "zz")
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyLeft})
+	if m.linksTab != tabPRs || m.linksInput.Position() != 1 {
+		t.Fatalf("← moves in a filter with text, not between tabs: %q at %d", m.linksTab, m.linksInput.Position())
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyTab})
+	if m.linksTab != "list:todos" || m.listPop.owner.List != "todos" {
+		t.Fatalf("tab goes to todos: %q", m.linksTab)
+	}
+	if m = listType(m, "a"); m.listPop.editing != boxAdding {
+		t.Fatal("a list tab keeps its keys: a adds")
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyTab})
+	if m.linksTab != "list:todos" {
+		t.Errorf("tab doesn't leave a list while its box is open: %q", m.linksTab)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if !m.linksOpen || m.listPop.editing != boxClosed {
+		t.Fatal("esc in the box leaves the box, not the popup")
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRight})
+	if m.linksTab != "list:ideas" || !strings.Contains(strip2(m.View()), "an idea") {
+		t.Fatalf("→ on a list goes to the next tab: %q", m.linksTab)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRight})
+	if v := strip2(m.View()); m.linksTab != tabLinks || !strings.Contains(v, "› the notes example.com/notes") {
+		t.Fatalf("then links, the preview's:\n%s", v)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRight})
+	if m.linksTab != tabPRs || m.linksInput.Value() != "zz" {
+		t.Errorf("→ on an empty filter wraps to PRs, its own filter kept: %q %q", m.linksTab, m.linksInput.Value())
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyShiftTab})
+	if m.linksTab != tabLinks || m.linksInput.Value() != "" {
+		t.Errorf("shift+tab back to links, whose filter is empty: %q %q", m.linksTab, m.linksInput.Value())
+	}
+
+	// A click on a tab shows it.
+	x, y := -1, -1
+	for row, l := range strings.Split(strip2(m.View()), "\n") {
+		if i := strings.Index(l, "ideas 1"); i >= 0 {
+			x, y = ansi.StringWidth(l[:i]), row
+		}
+	}
+	res, _ := m.Update(tea.MouseMsg{X: x + 1, Y: y, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	if m = res.(model); m.linksTab != "list:ideas" || !m.linksOpen {
+		t.Fatalf("a click on a tab shows it: %q", m.linksTab)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlO})
+	if m.linksOpen || m.listPop != nil {
+		t.Fatal("^O closes it")
+	}
+	m = openPop(m)
+	if m.linksTab != "list:ideas" {
+		t.Errorf("^O opens again on the tab last used: %q", m.linksTab)
+	}
+}
+
+// The popup draws nothing that changes while idle: two frames with no
+// message between are the same.
+func TestPopupIdleFrameStill(t *testing.T) {
+	m := openPop(hubModel(t))
+	if a, b := m.View(), m.View(); a != b {
+		t.Error("the popup's frame changed with nothing happening")
+	}
+}

@@ -197,7 +197,14 @@ Key bindings:
                   either key while it works; only in a Claude Code session
                   in iTerm or tmux
   Ctrl+F          Fork it: a new session with the same history, in a new tab
-  Ctrl+O          Open a link in view, one of its PRs or artifacts
+  Ctrl+O          Its PRs (then its children's), todos, ideas and other lists,
+                  links in view and artifacts, a tab each (only those with
+                  something, but todos): Tab/Shift+Tab or left/right switch
+                  (left/right on a link tab only while its filter is empty).
+                  A link tab filters as you type, Enter opens; a list's tab:
+                  a adds (a trailing link or @session becomes the item's link
+                  or assignee), space ticks, e edits, d drops (asks first),
+                  n starts a new list. Opens on the tab last used
 
  Ctrl+X then a key: this session
   Ctrl+X C        Show the closed sessions under the selected session (its parent's
@@ -206,10 +213,6 @@ Key bindings:
   Alt+Up/Down     Move it among the pinned sessions
   Ctrl+X Z        Put it away: settle until its next message, or snooze it
                   (again to bring it back)
-  Ctrl+X T        Its lists, in a popup, todos first: left/right switch list,
-                  n starts a new list, a adds (a trailing link or @session
-                  becomes the item's link or assignee), space ticks, e edits,
-                  d drops (asks first)
   Ctrl+X E        Edit its name, as /rename does (not while it's open in claude)
   Ctrl+X F        Show or hide its details under the summary line (clicking the line does too)
   Ctrl+X X        Shrink its file, keeping the dialogue; asks first, loses

@@ -363,6 +363,7 @@ func TestChildPRsRollUp(t *testing.T) {
 		prC: {State: "OPEN", MergeState: "BLOCKED", Checks: "FAILURE"},
 		prD: {State: "MERGED"},
 	}
+	m.prsGen++ // as applyPRs does
 	lines := strip2(strings.Join(m.prLines(boss, 140, github.MaxPRLines, true), "\n"))
 	if !strings.Contains(lines, "children: ✓1 ✗1 +1 1 not looked up yet · ^O all") {
 		t.Errorf("one dim line counts the children's PRs by group:\n%s", lines)

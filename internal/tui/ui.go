@@ -144,6 +144,7 @@ type model struct {
 	noteMsg          string                        // errorMsg set by note(): information, not an error, so not red
 	preview          *previewCache                 // memoised preview lines for the selected conversation
 	peerNotes        *peerLabelCache               // memoised peerLabels for the selected conversation
+	kidPRs           *childPRCache                 // memoised childPRs for the selected conversation
 	hits             *hitCounter                   // memoised per-query hit counts, keyed by SessionID
 	lastFilterQuery  string                        // lowercased query the current m.filtered was built from
 	live             map[string]bool               // SessionIDs attached to a running claude process
@@ -309,6 +310,8 @@ type model struct {
 	launchRes    map[string]string
 	launchKids   map[string][]string // launchRes turned round: each parent's children
 	launchResN   int
+	launchGen    int // moves on whenever launchKids is worked out again
+	prsGen       int // moves on whenever m.prs takes in an answer
 	// Lists (lists.go): lists.json as last read, and the ^O popup's lists.
 	lists       sessions.ListsFile
 	listsMod    time.Time
@@ -598,6 +601,7 @@ func initialModel(items []listItem, filterQuery string, claudeFlags []string) mo
 		claudeFlags: claudeFlags,
 		preview:     &previewCache{},
 		peerNotes:   &peerLabelCache{},
+		kidPRs:      &childPRCache{},
 		opened:      make(map[string]time.Time),
 		kicked:      make(map[string]bool),
 		hits:        &hitCounter{byID: make(map[string]int)},

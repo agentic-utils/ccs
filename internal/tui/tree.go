@@ -43,6 +43,9 @@ func (m *model) launchParents() map[string]string {
 		m.reloadParents()
 	}
 	if len(m.launchRecs.Parents) == 0 {
+		if m.launchKids != nil {
+			m.launchGen++
+		}
 		m.launchKids = nil
 		return nil
 	}
@@ -53,6 +56,7 @@ func (m *model) launchParents() map[string]string {
 		}
 		m.launchRes, m.launchResN = sessions.ResolveParents(convs, m.launchRecs), len(m.items)
 		m.launchKids = map[string][]string{}
+		m.launchGen++
 		for child, parent := range m.launchRes {
 			m.launchKids[parent] = append(m.launchKids[parent], child)
 		}

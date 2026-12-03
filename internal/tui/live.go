@@ -17,6 +17,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/agentic-utils/ccs/internal/github"
 	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
@@ -116,6 +117,7 @@ func (m model) liveCmd(askAgents bool) tea.Cmd {
 		byID[item.conv.SessionID] = item.conv
 	}
 	wasLive, prev, gen, record, tickGen := maps.Clone(m.live), m.lastScan, m.gen, m.reopenChecked, m.liveGen
+	warm := slices.Collect(maps.Values(byID)) // every listed session, whose PRs the Tab hint asks on every frame
 	return func() tea.Msg {
 		scanned := sessions.ScanSessions(prev)
 		live := make(map[string]bool, len(scanned))
@@ -170,6 +172,19 @@ func (m model) liveCmd(askAgents bool) tea.Cmd {
 				mu.Unlock()
 			}()
 		}
+		// Every listed session's subagents, read here and not by the frames
+		// that ask for their PRs (github.BackgroundSubagentPRs): past
+		// github's TTL that read goes to disk for each session, and on the
+		// UI goroutine it stalled a frame for tens of milliseconds every 10s.
+		// Not waited for: a slow read carries on into the next tick, which
+		// doesn't start another.
+		if _, busy := sessions.LiveReads.LoadOrStore(warmPRsKey, true); !busy {
+			go func() {
+				defer sessions.LiveReads.Delete(warmPRsKey)
+				defer transcript.RecoverWorker()
+				github.WarmPRs(warm)
+			}()
+		}
 		for id := range check {
 			conv, ok := byID[id]
 			if !ok {
@@ -211,6 +226,11 @@ func (m model) liveCmd(askAgents bool) tea.Cmd {
 		return msg
 	}
 }
+
+// warmPRsKey marks the live tick's read of every listed session's
+// subagents (github.WarmPRs) in sessions.LiveReads, so one still running
+// isn't started again.
+const warmPRsKey = "\x00warm-prs"
 
 // applyLive swaps updated conversations into the list, re-sorted by last
 // activity, keeping the cursor on the same conversation. Unlike a full

@@ -593,6 +593,9 @@ func Main(v string) {
 	}
 	m.usageExclude = excludeDirs
 	m.fetchPRs = github.FetchPRs()
+	// Subagents' PRs are read by the live tick (warmAll), never by a frame:
+	// the Tab hint asks every listed session's PRs on every frame.
+	github.BackgroundSubagentPRs(true)
 	m.reload = func() ([]listItem, error) {
 		convs, err := transcript.GetConversations(cutoff, maxSize, excludeDirs)
 		transcript.ReleaseScanSlot()

@@ -71,11 +71,15 @@ func claimedPRs(conv transcript.Conversation) []string {
 		fi, err := os.Stat(ClaimsPath())
 		switch {
 		case err != nil:
+			if claimedCache.by != nil {
+				prsGen.Add(1)
+			}
 			claimedCache.read, claimedCache.by = true, nil
 			claimedCache.mtime, claimedCache.size = time.Time{}, 0
 		case !claimedCache.read || !fi.ModTime().Equal(claimedCache.mtime) || fi.Size() != claimedCache.size:
 			claimedCache.read, claimedCache.mtime, claimedCache.size = true, fi.ModTime(), fi.Size()
 			claimedCache.by = claimedByOwner(LoadClaims())
+			prsGen.Add(1)
 		}
 	}
 	return claimedCache.by[key]

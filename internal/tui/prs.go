@@ -224,8 +224,66 @@ type childPRGroup struct {
 // (descendantIDs: its children, theirs...), grouped by the child's name,
 // the most recently active first, each group's PRs in sessionPRs' order.
 // Each PR is listed once, under the newest child that touched it, and none
-// conv lists itself.
+// conv lists itself. Kept in m.kidPRs (childPRsFor), so a frame or an
+// Update never walks the tree.
 func (m model) childPRs(conv transcript.Conversation) []childPRGroup {
+	if m.kidPRs == nil {
+		return m.sortChildPRs(m.buildChildPRs(conv))
+	}
+	return m.childPRsFor(conv).sorted
+}
+
+// childPRCache memoises childPRs, childPRURLs and childPRLine for one
+// session (the selected one: its preview header, ^O and the PR lookups ask).
+// Working them out walks every session below it and asks each for its PRs,
+// which reads their subagents' transcripts once github's own cache has
+// gone stale, and the header asks on every frame and every Update; so the
+// walk is done again only when the rows (listGen, gen), the launch records
+// (launchGen) or what github.PRsOf adds to any session (github.PRsGen)
+// have changed, and the sorting and counting only when m.prs has (prsGen).
+type childPRCache struct {
+	tree   childTreeKey
+	walked bool
+	groups []childPRGroup // as the walk found them, before sorting by status
+	prsGen int            // m.prsGen sorted is for
+	sorted []childPRGroup
+	urls   []string // sorted's PRs in order (childPRURLs)
+	line   string   // childPRLine
+	ready  bool     // sorted, urls and line are for groups and prsGen
+	walks  int      // how often the tree was walked, for tests
+}
+
+// childTreeKey is what a walk of the tree below a session depends on.
+type childTreeKey struct {
+	id                 string
+	list, gen, launchG int
+	prs                uint64
+}
+
+// childPRsFor is m.kidPRs brought up to date for conv.
+func (m model) childPRsFor(conv transcript.Conversation) *childPRCache {
+	c := m.kidPRs
+	k := childTreeKey{conv.SessionID, m.listGen, m.gen, m.launchGen, github.PRsGen()}
+	if !c.walked || c.tree != k {
+		c.groups = m.buildChildPRs(conv)
+		c.tree, c.walked, c.ready = k, true, false
+		c.walks++ // a walk that read a session's subagents afresh moves PRsGen, so the next ask walks once more
+	}
+	if !c.ready || c.prsGen != m.prsGen {
+		c.sorted = m.sortChildPRs(c.groups)
+		c.urls = nil
+		for _, g := range c.sorted {
+			c.urls = append(c.urls, g.urls...)
+		}
+		c.line = m.childPRLineOf(c.urls)
+		c.prsGen, c.ready = m.prsGen, true
+	}
+	return c
+}
+
+// buildChildPRs walks the tree below conv for childPRs, its groups' PRs in
+// the order each child lists them.
+func (m model) buildChildPRs(conv transcript.Conversation) []childPRGroup {
 	if conv.Kind == transcript.KindSubagent {
 		return nil
 	}
@@ -268,18 +326,30 @@ func (m model) childPRs(conv transcript.Conversation) []childPRGroup {
 			out[i].urls = append(out[i].urls, u)
 		}
 	}
-	for i := range out {
-		slices.SortStableFunc(out[i].urls, func(a, b string) int {
+	return out
+}
+
+// sortChildPRs is groups with each one's PRs in sessionPRs' order (by
+// status), copied so the walk's answer stays as it was.
+func (m model) sortChildPRs(groups []childPRGroup) []childPRGroup {
+	out := make([]childPRGroup, len(groups))
+	for i, g := range groups {
+		urls := slices.Clone(g.urls)
+		slices.SortStableFunc(urls, func(a, b string) int {
 			ga, _ := m.prs[a].Status()
 			gb, _ := m.prs[b].Status()
 			return ga - gb
 		})
+		out[i] = childPRGroup{name: g.name, urls: urls}
 	}
 	return out
 }
 
 // childPRURLs is every PR childPRs lists for conv, in its order.
 func (m model) childPRURLs(conv transcript.Conversation) []string {
+	if m.kidPRs != nil {
+		return m.childPRsFor(conv).urls
+	}
 	var out []string
 	for _, g := range m.childPRs(conv) {
 		out = append(out, g.urls...)
@@ -291,7 +361,14 @@ func (m model) childPRURLs(conv transcript.Conversation) []string {
 // group, as the PRS column does: "children: ✓2 ✗1 ◷3 · ^O all", with the
 // ones not looked up yet counted apart. "" when no child has any.
 func (m model) childPRLine(conv transcript.Conversation) string {
-	urls := m.childPRURLs(conv)
+	if m.kidPRs != nil {
+		return m.childPRsFor(conv).line
+	}
+	return m.childPRLineOf(m.childPRURLs(conv))
+}
+
+// childPRLineOf is childPRLine for the children's PRs urls.
+func (m model) childPRLineOf(urls []string) string {
 	if len(urls) == 0 {
 		return ""
 	}
@@ -441,4 +518,5 @@ func (m *model) applyPRs(msg prDoneMsg) {
 		p.BlockedBy, p.ClosedAfter = github.BlockedNow(u)
 		m.prs[u] = p
 	}
+	m.prsGen++
 }

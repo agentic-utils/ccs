@@ -148,3 +148,53 @@ func TestPRsOfKeepsTheMergedList(t *testing.T) {
 		t.Fatalf("after its own list changed again: %v", got)
 	}
 }
+
+// With BackgroundSubagentPRs on, PRsOf never reads a session's subagents
+// again past the TTL (it answers from the last read, and still reads a
+// session never read); WarmPRs reads them, and moves PRsGen when what they
+// printed changed.
+func TestBackgroundSubagentPRsLeavesReadingToWarmPRs(t *testing.T) {
+	globs := 0
+	subagentGlob = func(p string) ([]string, error) { globs++; return filepath.Glob(p) }
+	BackgroundSubagentPRs(true)
+	t.Cleanup(func() { subagentGlob = filepath.Glob; BackgroundSubagentPRs(false) })
+	expire := func(conv transcript.Conversation) {
+		SubPRCache.Lock()
+		r := SubPRCache.Dirs[conv.FilePath]
+		r.at = time.Now().Add(-2 * subagentPRsTTL)
+		SubPRCache.Dirs[conv.FilePath] = r
+		SubPRCache.Unlock()
+	}
+	dir := t.TempDir()
+	conv := transcript.Conversation{FilePath: filepath.Join(dir, "b.jsonl"), Size: 1}
+	sub := filepath.Join(dir, "b", "subagents")
+	os.MkdirAll(sub, 0o755)
+	line := `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"gh pr create --fill"}}]}}` + "\n" +
+		`{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"https://github.com/o/r/pull/1"}]}}` + "\n"
+	a := filepath.Join(sub, "agent-a.jsonl")
+	os.WriteFile(a, []byte(line), 0o644)
+
+	if got := PRsOf(conv); !slices.Equal(got, []string{"https://github.com/o/r/pull/1"}) {
+		t.Fatalf("a session never read is read by PRsOf: %v", got)
+	}
+	os.WriteFile(a, []byte(line+strings.Replace(line, "pull/1", "pull/2", 1)), 0o644)
+	expire(conv)
+	globs = 0
+	if got := PRsOf(conv); len(got) != 1 || globs != 0 {
+		t.Errorf("past the TTL PRsOf answers from the last read: %v, %d globs", got, globs)
+	}
+	gen := PRsGen()
+	WarmPRs([]transcript.Conversation{conv})
+	if got := PRsOf(conv); len(got) != 2 {
+		t.Errorf("WarmPRs reads them past the TTL: %v", got)
+	}
+	if PRsGen() == gen {
+		t.Error("a new PR from a subagent moves PRsGen")
+	}
+	gen = PRsGen()
+	expire(conv)
+	WarmPRs([]transcript.Conversation{conv})
+	if PRsGen() != gen {
+		t.Error("reading the same PRs again leaves PRsGen as it was")
+	}
+}

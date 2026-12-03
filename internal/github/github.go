@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -2440,13 +2441,19 @@ type subPRFile struct {
 // up for a day lists thousands of sessions whose subagents are long done,
 // and globbing and opening all of them every TTL held a core.
 func subagentPRs(conv transcript.Conversation) []string {
+	return readSubagentPRs(conv, false)
+}
+
+// readSubagentPRs is subagentPRs; warm says WarmPRs asks, which reads past
+// the TTL even when BackgroundSubagentPRs has turned PRsOf's reading off.
+func readSubagentPRs(conv transcript.Conversation, warm bool) []string {
 	if conv.FilePath == "" {
 		return nil
 	}
 	SubPRCache.Lock()
 	r, ok := SubPRCache.Dirs[conv.FilePath]
 	SubPRCache.Unlock()
-	if ok && time.Since(r.at) < subagentPRsTTL {
+	if ok && (time.Since(r.at) < subagentPRsTTL || !warm && backgroundSubPRs.Load()) {
 		return r.prs
 	}
 	// The stats, globs and reads run without SubPRCache's lock (each file has
@@ -2490,9 +2497,45 @@ func subagentPRs(conv transcript.Conversation) []string {
 		f.mu.Unlock()
 	}
 	SubPRCache.Lock()
+	if !slices.Equal(SubPRCache.Dirs[conv.FilePath].prs, prs) {
+		prsGen.Add(1)
+	}
 	SubPRCache.Dirs[conv.FilePath] = subPRsRead{time.Now(), prs, conv.Size, folders, quiet}
 	SubPRCache.Unlock()
 	return prs
+}
+
+// prsGen moves on whenever what PRsOf adds to a session's own PRs (its
+// subagents' or its claimed ones) changes, so a caller that keeps answers
+// built from PRsOf knows when to build them again without asking it.
+var prsGen atomic.Uint64
+
+// PRsGen is prsGen's value: equal answers mean no session's subagent or
+// claimed PRs have changed since, as far as PRsOf has looked.
+func PRsGen() uint64 { return prsGen.Load() }
+
+// backgroundSubPRs: subagents are read only by WarmPRs, past the TTL, and
+// PRsOf answers from the last read (BackgroundSubagentPRs).
+var backgroundSubPRs atomic.Bool
+
+// BackgroundSubagentPRs turns PRsOf's own reading of subagent transcripts
+// off once a session has been read: it answers from the last read however
+// old, and WarmPRs, which something must then call at least every
+// subagentPRsTTL, reads them again. A session never read is still read by
+// PRsOf. The TUI turns it on and warms from its live tick, so a frame (the
+// Tab hint asks every listed session on every frame) never reads them.
+func BackgroundSubagentPRs(on bool) { backgroundSubPRs.Store(on) }
+
+// ExpireSubagentPRs makes every session's last read of its subagents older
+// than the TTL, as it is 10s after the read. For other packages' tests and
+// benchmarks of what a frame costs then.
+func ExpireSubagentPRs() {
+	SubPRCache.Lock()
+	defer SubPRCache.Unlock()
+	for k, r := range SubPRCache.Dirs {
+		r.at = time.Now().Add(-2 * subagentPRsTTL)
+		SubPRCache.Dirs[k] = r
+	}
 }
 
 // warmWorkers is how many sessions WarmPRs reads at once.
@@ -2511,7 +2554,7 @@ func WarmPRs(convs []transcript.Conversation) {
 		go func() {
 			defer wg.Done()
 			for c := range work { // a panic loses one session's warm-up, never the loop
-				func() { defer transcript.RecoverWorker(); subagentPRs(c) }()
+				func() { defer transcript.RecoverWorker(); readSubagentPRs(c, true) }()
 			}
 		}()
 	}

@@ -7,9 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/agentic-utils/ccs/internal/state"
+	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
 // GitHub's allowance is the user's, shared by every process that runs gh as
@@ -87,39 +89,170 @@ func limitedUntil(resource string, now time.Time) (time.Time, bool) {
 	if !ok || !until.After(now) || until.After(now.Add(limitMax)) {
 		return time.Time{}, false
 	}
+	if !stillSpent(resource, until, now) {
+		return time.Time{}, false
+	}
 	return until, true
 }
 
 // rateLimitRefusal says gh's error is GitHub refusing for a rate limit,
-// primary ("API rate limit exceeded") or secondary.
+// primary ("API rate limit exceeded", GraphQL's "API rate limit already
+// exceeded") or secondary.
 func rateLimitRefusal(err error) bool {
-	s := strings.ToLower(err.Error())
-	return strings.Contains(s, "rate limit exceeded") || strings.Contains(s, "secondary rate limit")
+	return rateLimitText(err.Error())
 }
 
-// limitReset asks GitHub when resource resets. The rate_limit endpoint costs
-// nothing against the allowance. A spent primary limit says its reset; a
-// secondary limit (allowance left) or no answer backs off limitFallback.
-func limitReset(resource string, now time.Time) time.Time {
+func rateLimitText(s string) bool {
+	s = strings.ToLower(s)
+	return strings.Contains(s, "rate limit exceeded") || strings.Contains(s, "rate limit already exceeded") || strings.Contains(s, "secondary rate limit")
+}
+
+// graphqlRefusal is GitHub's message when a GraphQL answer (gh api graphql's
+// stdout) is a rate-limit refusal: the top-level message of a refused
+// request, or an error of type RATE_LIMITED. Only those fields are read,
+// never the data, where a PR's title or a check's name could say anything.
+func graphqlRefusal(raw []byte) string {
+	var r struct {
+		Message string `json:"message"`
+		Errors  []struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	if json.Unmarshal(raw, &r) != nil {
+		return ""
+	}
+	if rateLimitText(r.Message) {
+		return r.Message
+	}
+	for _, e := range r.Errors {
+		if e.Type == "RATE_LIMITED" || rateLimitText(e.Message) {
+			return e.Message
+		}
+	}
+	return ""
+}
+
+// allowance is one resource's line of GitHub's rate_limit answer.
+type allowance struct {
+	Limit     int   `json:"limit"`
+	Remaining int   `json:"remaining"`
+	Reset     int64 `json:"reset"`
+}
+
+// spent says the primary allowance is used up: nothing left, or so little
+// (limitSpent of it) that the next query, which can cost more than one
+// point, is refused. Anything more means the refusal was something else.
+func (a allowance) spent() bool {
+	return a.Remaining <= max(a.Limit/limitSpent, 0)
+}
+
+// limitSpent: an allowance with a limitSpent'th or less left counts as spent
+// (50 of GraphQL's 5000).
+const limitSpent = 100
+
+// askAllowance is GitHub's rate_limit answer for resource. The endpoint
+// costs nothing against the allowance. Its answer isn't always the same
+// counter: two readings a minute apart have come back with different
+// remaining counts and resets, so a long backoff is checked again
+// (limitRecheck) rather than trusted for its whole length.
+func askAllowance(resource string) (allowance, bool) {
 	out, err := RunGH("api", "rate_limit")
 	var r struct {
-		Resources map[string]struct {
-			Remaining int   `json:"remaining"`
-			Reset     int64 `json:"reset"`
-		} `json:"resources"`
+		Resources map[string]allowance `json:"resources"`
 	}
 	if err != nil || json.Unmarshal(out, &r) != nil {
-		return now.Add(limitFallback)
+		return allowance{}, false
 	}
-	res, ok := r.Resources[resource]
-	reset := time.Unix(res.Reset, 0)
-	if !ok || res.Remaining > 0 || !reset.After(now) {
-		return now.Add(limitFallback)
+	a, ok := r.Resources[resource]
+	return a, ok
+}
+
+// limitReset asks GitHub when resource may be asked again, and says why. A
+// spent primary allowance (spent) waits for its reset, at most limitMax; a
+// secondary limit (allowance left) or no answer backs off limitFallback.
+func limitReset(resource string, now time.Time) (time.Time, string) {
+	a, ok := askAllowance(resource)
+	noteChecked(resource, now)
+	if !ok {
+		return now.Add(limitFallback), "rate_limit unreadable"
+	}
+	reset := time.Unix(a.Reset, 0)
+	why := fmt.Sprintf("%d of %d left", a.Remaining, a.Limit)
+	if !a.spent() || !reset.After(now) {
+		return now.Add(limitFallback), why + ": not the hourly allowance"
 	}
 	if reset.After(now.Add(limitMax)) {
-		return now.Add(limitMax)
+		return now.Add(limitMax), why
 	}
-	return reset
+	return reset, why
+}
+
+// limitRecheck is how often, while a backoff longer than limitFallback
+// stands, a process asks rate_limit whether the allowance is really spent.
+const limitRecheck = time.Minute
+
+var (
+	checkedMu sync.Mutex
+	checked   = map[string]time.Time{} // per resource, when this process last asked rate_limit
+)
+
+func noteChecked(resource string, now time.Time) {
+	checkedMu.Lock()
+	checked[resource] = now
+	checkedMu.Unlock()
+}
+
+// recheckDue says this process hasn't asked about resource within
+// limitRecheck, and counts this as asking.
+func recheckDue(resource string, now time.Time) bool {
+	checkedMu.Lock()
+	defer checkedMu.Unlock()
+	if now.Sub(checked[resource]) < limitRecheck {
+		return false
+	}
+	checked[resource] = now
+	return true
+}
+
+// stillSpent checks a long backoff against GitHub, at most every
+// limitRecheck per process: when rate_limit shows allowance left, the
+// backoff is dropped (for every process) and false is returned. No answer
+// keeps it.
+func stillSpent(resource string, until, now time.Time) bool {
+	if until.Sub(now) <= limitFallback || !recheckDue(resource, now) {
+		return true
+	}
+	a, ok := askAllowance(resource)
+	if !ok || a.spent() {
+		return true
+	}
+	clearRateLimit(resource, until)
+	state.LogActivity("gh rate limit: %s has %d of %d left, dropping the backoff until %s", resource, a.Remaining, a.Limit, until.UTC().Format("15:04:05 UTC"))
+	return false
+}
+
+// clearRateLimit drops resource's backoff if it still ends at until (a
+// later one another process recorded stands).
+func clearRateLimit(resource string, until time.Time) {
+	l := loadGHLimits()
+	if t, ok := l[resource]; !ok || !t.Equal(until) {
+		return
+	}
+	delete(l, resource)
+	if err := WriteJSON(ghLimitPath(), l); err != nil {
+		state.LogActivity("gh rate limit: couldn't drop the backoff: %v", err)
+	}
+}
+
+// refused records a rate-limit refusal of resource: the backoff limitReset
+// chooses, shared through ghLimitPath, and a line in the activity log
+// saying what GitHub said and why that long.
+func refused(resource, who string, err error) *RateLimitedError {
+	until, why := limitReset(resource, time.Now())
+	noteRateLimit(resource, until)
+	state.LogActivity("gh rate limit: %s refused %s (%s), not asking until %s: %s", resource, who, why, until.UTC().Format("15:04:05 UTC"), transcript.Truncate(strings.TrimSpace(err.Error()), 200))
+	return &RateLimitedError{Resource: resource, Until: until, Err: err}
 }
 
 // noteRateLimit records that resource is limited until until, keeping a
@@ -151,10 +284,7 @@ func ghCall(args ...string) ([]byte, error) {
 	}
 	out, err := RunGH(args...)
 	if err != nil && rateLimitRefusal(err) {
-		until := limitReset(resource, time.Now())
-		noteRateLimit(resource, until)
-		state.LogActivity("gh rate limit: %s spent, not asking until %s", resource, until.UTC().Format("15:04:05 UTC"))
-		return out, &RateLimitedError{Resource: resource, Until: until, Err: err}
+		return out, refused(resource, "gh "+strings.Join(args[:min(len(args), 2)], " "), err)
 	}
 	return out, err
 }

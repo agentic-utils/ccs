@@ -437,3 +437,64 @@ func TestChildPRsLookedUpWithTheParent(t *testing.T) {
 		}
 	}
 }
+
+func TestPRsRateLimitedSayUntilWhen(t *testing.T) {
+	limited := true
+	until := time.Now().Add(20 * time.Minute)
+	var asked [][]string
+	m := initialModel(buildItems([]transcript.Conversation{
+		{SessionID: "s", LastTimestamp: time.Now().UTC().Format(time.RFC3339), PRs: []string{prA, prB}},
+	}), "", nil)
+	m.prs[prA] = github.PRInfo{State: "OPEN", MergeState: "CLEAN", Title: "known"}
+	m.fetchPRs = func(urls []string) (map[string]github.PRInfo, error) {
+		asked = append(asked, urls)
+		if limited {
+			return nil, &github.RateLimitedError{Resource: "graphql", Until: until}
+		}
+		return map[string]github.PRInfo{prA: {State: "OPEN", MergeState: "CLEAN", Title: "known"}, prB: {State: "MERGED", Title: "new"}}, nil
+	}
+	run := func() {
+		var collect func(tea.Msg)
+		collect = func(msg tea.Msg) {
+			switch msg := msg.(type) {
+			case tea.BatchMsg:
+				for _, c := range msg {
+					if c != nil {
+						collect(c())
+					}
+				}
+			case prDoneMsg:
+				m.applyPRs(msg)
+			}
+		}
+		if cmd := m.prCmd(); cmd != nil {
+			collect(cmd())
+		}
+	}
+	run()
+	conv := m.filtered[0].conv
+	text := strip2(strings.Join(m.prLines(conv, 120, github.MaxPRLines, true), "\n"))
+	if !strings.Contains(text, "r#1 known · ready to merge") {
+		t.Errorf("a PR looked up before keeps its last status:\n%s", text)
+	}
+	if want := "r#2  · GitHub rate-limited until " + until.Local().Format("15:04"); !strings.Contains(text, want) {
+		t.Errorf("one never looked up says until when, want %q:\n%s", want, text)
+	}
+	if strings.Contains(text, "checking…") || strings.Contains(text, "couldn't ask GitHub") {
+		t.Errorf("no checking… and no failure line while backed off:\n%s", text)
+	}
+	if got := strip2(m.prLinkText(prB)); !strings.Contains(got, "rate-limited until") {
+		t.Errorf("^O says it too: %q", got)
+	}
+	// Once the backoff ends, the next round asks again and the answer lands.
+	limited, asked = false, nil
+	m.prNext = time.Time{}
+	run()
+	if len(asked) == 0 || !slices.Contains(asked[len(asked)-1], prB) {
+		t.Fatalf("asked again after the backoff: %v", asked)
+	}
+	text = strip2(strings.Join(m.prLines(conv, 120, github.MaxPRLines, true), "\n"))
+	if strings.Contains(text, "rate-limited") || !m.prLimit.IsZero() {
+		t.Errorf("an answer clears the backoff note:\n%s", text)
+	}
+}

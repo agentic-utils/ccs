@@ -2792,10 +2792,12 @@ func QueryPRs(gh string, urls []string) (map[string]PRInfo, error) {
 		return nil, &RateLimitedError{Resource: "graphql", Until: until}
 	}
 	raw, runErr := proc.RunBounded(30*time.Second, []string{"GH_PROMPT_DISABLED=1"}, gh, "api", "graphql", "-f", "query="+q.String())
-	if runErr != nil && (rateLimitRefusal(runErr) || strings.Contains(strings.ToLower(string(raw)), "rate limit exceeded")) {
-		until := limitReset("graphql", time.Now())
-		noteRateLimit("graphql", until)
-		return nil, &RateLimitedError{Resource: "graphql", Until: until, Err: runErr}
+	if runErr != nil {
+		if why := graphqlRefusal(raw); why != "" {
+			return nil, refused("graphql", fmt.Sprintf("a lookup of %d PRs", len(urls)), fmt.Errorf("%w: %s", runErr, why))
+		} else if rateLimitRefusal(runErr) {
+			return nil, refused("graphql", fmt.Sprintf("a lookup of %d PRs", len(urls)), runErr)
+		}
 	}
 	var resp struct {
 		Data map[string]*struct {

@@ -335,6 +335,7 @@ type model struct {
 
 	revealed map[string]bool // headless sessions shown anyway: opened by selectSession
 	prErr    string
+	prLimit  time.Time                                        // GitHub rate-limited PR lookups until then (the last answer said so)
 	fetchPRs func([]string) (map[string]github.PRInfo, error) // nil: never look PRs up
 	// Ctrl+O (hub.go): the popup of the session's PRs, lists, links in view
 	// and artifacts, a tab each; links etc. are the link tab shown.

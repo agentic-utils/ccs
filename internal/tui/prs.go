@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -181,13 +182,26 @@ func (m model) prLines(conv transcript.Conversation, width, limit int, counts bo
 	return lines
 }
 
+// prWhy is p's status as words. One not looked up yet says why when it
+// can't be: no gh, or GitHub rate-limiting the lookups (never "checking…"
+// then, which would stay up for as long as the backoff). One looked up
+// before keeps its last known status.
+func (m model) prWhy(p github.PRInfo) string {
+	_, why := p.Status()
+	switch {
+	case p.State != "":
+	case m.fetchPRs == nil:
+		why = "needs gh to look it up"
+	case m.prLimit.After(time.Now()):
+		why = "GitHub rate-limited until " + m.prLimit.Local().Format("15:04")
+	}
+	return why
+}
+
 // prLine is one PR: "✓ ccs#113 title · ready to merge", the number a link.
 func (m model) prLine(u string) string {
 	p := m.prs[u]
-	_, why := p.Status()
-	if p.State == "" && m.fetchPRs == nil {
-		why = "needs gh to look it up"
-	}
+	why := m.prWhy(p)
 	glyph, colour := prMark(prGroup(p))
 	if p.State == "" { // not looked up yet
 		colour = "90"
@@ -388,7 +402,11 @@ func (m model) childPRLineOf(urls []string) string {
 		parts = append(parts, strings.ReplaceAll(c, "\033[0m", "\033[90m"))
 	}
 	if unknown > 0 {
-		parts = append(parts, fmt.Sprintf("%d not looked up yet", unknown))
+		s := fmt.Sprintf("%d not looked up yet", unknown)
+		if m.prLimit.After(time.Now()) {
+			s += ": GitHub rate-limited until " + m.prLimit.Local().Format("15:04")
+		}
+		parts = append(parts, s)
 	}
 	if len(parts) == 1 { // only ones GitHub can't find
 		return ""
@@ -400,7 +418,7 @@ func (m model) childPRLineOf(urls []string) string {
 // title, so a long title is what gets cut.
 func (m model) prLinkText(u string) string {
 	p := m.prs[u]
-	_, why := p.Status()
+	why := m.prWhy(p)
 	glyph, colour := prMark(prGroup(p))
 	if p.State == "" {
 		colour = "90"
@@ -510,8 +528,14 @@ func (m *model) applyPRs(msg prDoneMsg) {
 	} else {
 		m.prSelBusy = false
 	}
-	m.prErr = ""
-	if msg.err != nil {
+	m.prErr, m.prLimit = "", time.Time{}
+	var rl *github.RateLimitedError
+	switch {
+	case errors.As(msg.err, &rl):
+		// Not a failure to show as one: each PR not looked up yet says
+		// until when (prWhy), and the minute's round asks again after it.
+		m.prLimit = rl.Until
+	case msg.err != nil:
 		m.prErr = transcript.Truncate(strings.TrimSpace(msg.err.Error()), 80)
 	}
 	for u, p := range msg.infos {

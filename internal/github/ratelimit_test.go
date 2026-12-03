@@ -32,8 +32,106 @@ func limitEnv(t *testing.T, refused map[string]bool, rateLimit string) (calls *[
 		}
 		return []byte(`{}`), nil
 	}
-	t.Cleanup(func() { state.SettingsPath, RunGH = oldSettings, oldGH })
+	resetChecked()
+	t.Cleanup(func() { state.SettingsPath, RunGH = oldSettings, oldGH; resetChecked() })
 	return calls
+}
+
+// resetChecked forgets when this process last asked rate_limit.
+func resetChecked() {
+	checkedMu.Lock()
+	checked = map[string]time.Time{}
+	checkedMu.Unlock()
+}
+
+func TestLimitResetCountsNearlySpentAsSpent(t *testing.T) {
+	now := time.Now()
+	reset := now.Add(30 * time.Minute).Truncate(time.Second)
+	for _, c := range []struct {
+		remaining int
+		long      bool
+	}{{0, true}, {12, true}, {50, true}, {51, false}, {4600, false}} {
+		limitEnv(t, nil, fmt.Sprintf(`{"resources":{"graphql":{"limit":5000,"remaining":%d,"reset":%d}}}`, c.remaining, reset.Unix()))
+		until, why := limitReset("graphql", now)
+		if got := until.Equal(reset); got != c.long {
+			t.Errorf("%d left: until %v (%s), want the reset %v", c.remaining, until, why, c.long)
+		}
+		if !c.long && !until.Equal(now.Add(limitFallback)) {
+			t.Errorf("%d left: backs off limitFallback, got %v", c.remaining, until)
+		}
+	}
+}
+
+func TestLongBackoffIsCheckedAgain(t *testing.T) {
+	// A backoff recorded until the hourly reset while GitHub (now) says
+	// there's allowance left: the first call after limitRecheck asks
+	// rate_limit, drops the backoff for every process, and goes ahead.
+	reset := time.Now().Add(50 * time.Minute)
+	calls := limitEnv(t, nil, fmt.Sprintf(`{"resources":{"graphql":{"limit":5000,"remaining":4600,"reset":%d}}}`, reset.Unix()))
+	WriteJSON(ghLimitPath(), map[string]time.Time{"graphql": reset})
+	if _, err := ghCall("api", "graphql", "-f", "query=x"); err != nil {
+		t.Fatalf("allowance left: the call is made: %v", err)
+	}
+	if fmt.Sprint(*calls) != "[[api rate_limit] [api graphql -f query=x]]" {
+		t.Errorf("rate_limit, then the call: %v", *calls)
+	}
+	if _, ok := loadGHLimits()["graphql"]; ok {
+		t.Errorf("the backoff is dropped from the shared file: %v", loadGHLimits())
+	}
+}
+
+func TestSpentBackoffIsCheckedAtMostEveryRecheck(t *testing.T) {
+	reset := time.Now().Add(50 * time.Minute).Truncate(time.Second)
+	calls := limitEnv(t, nil, fmt.Sprintf(`{"resources":{"graphql":{"limit":5000,"remaining":0,"reset":%d}}}`, reset.Unix()))
+	WriteJSON(ghLimitPath(), map[string]time.Time{"graphql": reset})
+	now := time.Now()
+	for range 5 {
+		if _, ok := limitedUntil("graphql", now); !ok {
+			t.Fatal("still spent: still limited")
+		}
+	}
+	if len(*calls) != 1 {
+		t.Errorf("one rate_limit a limitRecheck: %v", *calls)
+	}
+	if _, ok := limitedUntil("graphql", now.Add(limitRecheck)); !ok || len(*calls) != 2 {
+		t.Errorf("asked again limitRecheck later: %v", *calls)
+	}
+	// A short backoff (a secondary limit's) is never checked: it ends soon.
+	resetChecked()
+	*calls = nil
+	WriteJSON(ghLimitPath(), map[string]time.Time{"graphql": now.Add(limitFallback)})
+	if _, ok := limitedUntil("graphql", now); !ok || len(*calls) != 0 {
+		t.Errorf("a short backoff holds without asking: %v", *calls)
+	}
+}
+
+func TestClearRateLimitKeepsALaterBackoff(t *testing.T) {
+	limitEnv(t, nil, `{}`)
+	now := time.Now().Truncate(time.Second)
+	WriteJSON(ghLimitPath(), map[string]time.Time{"graphql": now.Add(time.Hour)})
+	clearRateLimit("graphql", now.Add(30*time.Minute))
+	if until := loadGHLimits()["graphql"]; !until.Equal(now.Add(time.Hour)) {
+		t.Errorf("another process's later backoff stands: %v", until)
+	}
+}
+
+func TestGraphQLRefusal(t *testing.T) {
+	for _, c := range []struct {
+		raw     string
+		refused bool
+	}{
+		{`{"errors":[{"type":"RATE_LIMITED","message":"API rate limit already exceeded for user ID 1."}]}`, true},
+		{`{"message":"You have exceeded a secondary rate limit. Please wait a few minutes before you try again."}`, true},
+		{`{"message":"API rate limit exceeded for user ID 1."}`, true},
+		// A PR whose title says it, in an answer that failed only because
+		// another PR is gone: not a refusal.
+		{`{"data":{"p0":{"pullRequest":{"title":"fix: retry when the API rate limit exceeded"}},"p1":null},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to a Repository with the name 'o/gone'."}]}`, false},
+		{`not json`, false},
+	} {
+		if got := graphqlRefusal([]byte(c.raw)) != ""; got != c.refused {
+			t.Errorf("graphqlRefusal(%s) = %v, want %v", c.raw, got, c.refused)
+		}
+	}
 }
 
 func TestGHResource(t *testing.T) {

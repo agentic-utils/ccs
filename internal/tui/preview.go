@@ -743,10 +743,11 @@ func openLinkCmd(u string) tea.Cmd {
 	}
 }
 
-// linkItem is one link in the Ctrl+O popup: where it goes and the text shown for it.
 // linkItem is one row of the ^O popup: its address and text, or for a PR
-// (no text) the child session it's listed under, from (childPRs).
-type linkItem struct{ url, text, from string }
+// (no text) the child session it's listed under, from (childPRs). Rows with
+// a section come after those without, under a dim heading naming it,
+// drawn once before the first row of each section shown.
+type linkItem struct{ url, text, from, section string }
 
 // visibleLinks lists the links in the preview as drawn now, top to bottom,
 // each once, with the text it's shown as. A link hyperlink() split word by
@@ -820,12 +821,13 @@ func (m model) linkText(l linkItem) string {
 // linksShown is the ^O popup's links matching what's typed in it, by the
 // search's word rule over the text as shown and the address.
 func (m model) linksShown() []linkItem {
+	items := m.tabItems()
 	terms := strings.Fields(strings.ToLower(m.linksInput.Value()))
 	if len(terms) == 0 {
-		return m.links
+		return items
 	}
 	var out []linkItem
-	for _, l := range m.links {
+	for _, l := range items {
 		if transcript.QueryMatches(strings.ToLower(ansi.Strip(m.linkText(l))+" "+l.url), "", terms) {
 			out = append(out, l)
 		}
@@ -833,12 +835,51 @@ func (m model) linksShown() []linkItem {
 	return out
 }
 
-// linksLayout is the ^O popup as drawn: its text width, the rows the list
-// has, the links shown, the cursor and the part of them in view. linksPopup
-// draws from it and the mouse hit-tests against it, so they never disagree.
+// tabItems is the shown tab's rows before filtering: a link tab's, taken
+// when the popup opened, or a list's, read afresh (listTabRows) so a list
+// tool call from any session shows while the popup is open.
+func (m model) tabItems() []linkItem {
+	if isListTab(m.linksTab) {
+		if p := m.listPop; p != nil {
+			return m.listTabRows(p.owner.List)
+		}
+		return nil
+	}
+	return m.links
+}
+
+// linksLayout is the ^O popup as drawn: its text width, the screen rows the
+// list has, the rows shown, the cursor (into shown) and the part of disp in
+// view (start, end). disp is the list's screen rows: i >= 0 is shown[i],
+// -(i+1) the section heading over shown[i]. linksPopup draws from it and the
+// mouse hit-tests against it, so they never disagree.
 type linksLayout struct {
 	width, rows, cur, start, end int
 	shown                        []linkItem
+	disp                         []int
+}
+
+// dispRows is shown's screen rows: each row, with its section's heading
+// before the first row of each section.
+func dispRows(shown []linkItem) []int {
+	out := make([]int, 0, len(shown))
+	for i, l := range shown {
+		if l.section != "" && (i == 0 || shown[i-1].section != l.section) {
+			out = append(out, -(i + 1))
+		}
+		out = append(out, i)
+	}
+	return out
+}
+
+// rowOf is the screen row of shown[i], 0 when there is none.
+func (l linksLayout) rowOf(i int) int {
+	for r, d := range l.disp {
+		if d == i {
+			return r
+		}
+	}
+	return 0
 }
 
 // The ^O popup's content starts linksPadTop rows and linksPadLeft columns in
@@ -856,16 +897,25 @@ const (
 // linksView works out linksLayout: the view starts at linksTop, moved only
 // as far as it takes to keep the cursor in it.
 func (m model) linksView() linksLayout {
-	l := linksLayout{width: min(max(m.width-12, 30), 90), rows: max(m.height-12, 3)} // border, padding, title, filter and hints
-	l.shown = m.linksShown()
-	l.cur = min(max(m.linksCursor, 0), max(len(l.shown)-1, 0))
-	l.start = min(max(m.linksTop, 0), max(len(l.shown)-l.rows, 0))
-	if l.cur < l.start {
-		l.start = l.cur
-	} else if l.cur >= l.start+l.rows {
-		l.start = l.cur - l.rows + 1
+	rows := max(m.height-12, 3) // border, padding, title, filter and hints
+	if isListTab(m.linksTab) {
+		rows = max(rows-2, 3) // listChangeHint
 	}
-	l.end = min(l.start+l.rows, len(l.shown))
+	l := linksLayout{width: min(max(m.width-12, 30), 90), rows: rows}
+	l.shown = m.linksShown()
+	l.disp = dispRows(l.shown)
+	l.cur = min(max(m.linksCursor, 0), max(len(l.shown)-1, 0))
+	at := l.rowOf(l.cur)
+	l.start = min(max(m.linksTop, 0), max(len(l.disp)-l.rows, 0))
+	if at < l.start {
+		l.start = at
+		if at > 0 && l.disp[at-1] < 0 {
+			l.start-- // its heading with it
+		}
+	} else if at >= l.start+l.rows {
+		l.start = at - l.rows + 1
+	}
+	l.end = min(l.start+l.rows, len(l.disp))
 	return l
 }
 
@@ -875,17 +925,32 @@ func (m *model) moveLinks(n int) {
 	m.linksTop = m.linksView().start
 }
 
-// scrollLinksTo puts the ^O popup's view at start, taking the cursor with it
-// only as far as it takes to keep it in view.
+// scrollLinksTo puts the ^O popup's view at screen row start, taking the
+// cursor with it only as far as it takes to keep it in view.
 func (m *model) scrollLinksTo(start int) {
 	l := m.linksView()
-	l.start = min(max(start, 0), max(len(l.shown)-l.rows, 0))
+	l.start = min(max(start, 0), max(len(l.disp)-l.rows, 0))
+	l.end = min(l.start+l.rows, len(l.disp))
 	m.linksTop = l.start
-	m.linksCursor = min(max(l.cur, l.start), max(l.start+l.rows-1, 0))
+	if at := l.rowOf(l.cur); at < l.start || at >= l.end {
+		var in []int // the rows in view, headings left out
+		for _, d := range l.disp[l.start:l.end] {
+			if d >= 0 {
+				in = append(in, d)
+			}
+		}
+		if len(in) > 0 {
+			m.linksCursor = in[0]
+			if at >= l.end {
+				m.linksCursor = in[len(in)-1]
+			}
+		}
+	}
 }
 
-// openLinkAt moves the ^O popup's cursor to link i as Enter does and returns
-// its address to be opened, the popup staying open for the next.
+// openLinkAt moves the ^O popup's cursor to row i as Enter does and returns
+// its address to be opened, the popup staying open for the next. A list's
+// rows are read only: the cursor moves and nothing opens.
 func (m *model) openLinkAt(i int) string {
 	shown := m.linksShown()
 	if i < 0 || i >= len(shown) {
@@ -893,32 +958,29 @@ func (m *model) openLinkAt(i int) string {
 	}
 	m.linksCursor = i
 	m.linksTop = m.linksView().start
+	if isListTab(m.linksTab) {
+		return ""
+	}
 	return shown[i].url
 }
 
 // linksMouse is the mouse in the ^O popup, a shortcut for its keys: a
 // click on a tab shows it as Tab does, the wheel moves the cursor a row a
-// notch as ↑/↓ do (a list's too), a click on a link opens it as Enter does,
-// a click on the scrollbar scrolls there, a click in the filter box puts its
-// cursor there, and a click outside the popup closes it. Positions come from the
-// box as drawn and overlayOrigin, where overlayCentre puts it.
+// notch as ↑/↓ do, a click on a row does what Enter does (a link opens, a
+// list's row only takes the cursor), a click on the scrollbar scrolls there,
+// a click in the filter box puts its cursor there, and a click outside the
+// popup closes it. Positions come from the box as drawn and overlayOrigin,
+// where overlayCentre puts it.
 func (m model) linksMouse(msg tea.MouseMsg) model {
 	if msg.Action != tea.MouseActionPress {
 		return m
 	}
 	l := m.linksView()
-	list := isListTab(m.linksTab)
 	switch msg.Button {
 	case tea.MouseButtonWheelUp: // as the session list's wheel does, the cursor moves first and the view follows it
-		if list {
-			return m.listScroll(-1)
-		}
 		m.moveLinks(-1)
 		return m
 	case tea.MouseButtonWheelDown:
-		if list {
-			return m.listScroll(1)
-		}
 		m.moveLinks(1)
 		return m
 	case tea.MouseButtonLeft:
@@ -946,8 +1008,8 @@ func (m model) linksMouse(msg tea.MouseMsg) model {
 		}
 		return m
 	}
-	if list {
-		return m // a list's rows are keys only
+	if isListTab(m.linksTab) && m.listPop == nil {
+		return m // only why it has no lists
 	}
 	switch {
 	case row == linksFilterRow:
@@ -956,54 +1018,78 @@ func (m model) linksMouse(msg tea.MouseMsg) model {
 		}
 	case row >= linksListRow && row < linksListRow+l.end-l.start:
 		r := row - linksListRow
-		if _, _, bar := scrollThumb(len(l.shown), l.start, l.end-l.start); bar && col == l.width-1 {
+		if _, _, bar := scrollThumb(len(l.disp), l.start, l.end-l.start); bar && col == l.width-1 {
 			span := max(l.end-l.start-1, 1)
-			m.scrollLinksTo((r*(len(l.shown)-l.rows) + span/2) / span)
+			m.scrollLinksTo((r*(len(l.disp)-l.rows) + span/2) / span)
 			return m
 		}
-		stats.Record("tui.link_open", stats.Mouse)
-		if u := m.openLinkAt(l.start + r); u != "" {
+		d := l.disp[l.start+r]
+		if d < 0 {
+			return m // a section's heading
+		}
+		if !isListTab(m.linksTab) {
+			stats.Record("tui.link_open", stats.Mouse)
+		}
+		if u := m.openLinkAt(d); u != "" {
 			m.linkPending = u
 		}
 	}
 	return m
 }
 
-// linkTabBody is a link tab of the ^O popup (PRs, links, artifacts), under
-// its tab row: a filter box over linksShown, the cursor on one; a list
-// taller than the screen scrolls with the cursor, with a scrollbar.
+// linkTabBody is a tab of the ^O popup under its tab row: a filter box over
+// linksShown, the cursor on one row, each section's heading over its first
+// row; a list taller than the screen scrolls with the cursor, with a
+// scrollbar. A list's tab ends with listChangeHint and offers no Enter.
 func (m model) linkTabBody(l linksLayout) string {
 	width, shown, cur, start, end := l.width, l.shown, l.cur, l.start, l.end
+	list := isListTab(m.linksTab)
 	var b strings.Builder
 	in := m.linksInput
 	in.Width = width - 4
 	b.WriteString(in.View() + "\n\n")
-	top, size, bar := scrollThumb(len(shown), start, end-start)
+	top, size, bar := scrollThumb(len(l.disp), start, end-start)
 	rowW := width
 	if bar {
 		rowW-- // the scrollbar's column
 	}
-	for i := start; i < end; i++ {
-		l := shown[i]
-		text := m.linkText(l)
-		addr := strings.TrimPrefix(strings.TrimPrefix(l.url, "https://"), "http://")
-		row := text
-		if ansi.Strip(text) != addr && !transcript.PRURL.MatchString(l.url) {
-			row += " \033[90m" + addr + "\033[39m"
-		}
-		row = ansi.Truncate(row, rowW-2, "…")
-		if i == cur {
-			row = "\033[1m› " + row + "\033[0m"
+	for r := start; r < end; r++ {
+		var row string
+		if d := l.disp[r]; d < 0 {
+			row = "\033[90m" + ansi.Truncate("─ "+shown[-d-1].section+" ─", rowW-2, "…") + "\033[0m"
 		} else {
-			row = "  " + row
+			it := shown[d]
+			text := m.linkText(it)
+			addr := strings.TrimPrefix(strings.TrimPrefix(it.url, "https://"), "http://")
+			row = text
+			if !list && ansi.Strip(text) != addr && !transcript.PRURL.MatchString(it.url) {
+				row += " \033[90m" + addr + "\033[39m"
+			}
+			row = ansi.Truncate(row, rowW-2, "…")
+			if d == cur {
+				row = "\033[1m› " + row + "\033[0m"
+			} else {
+				row = "  " + row
+			}
 		}
 		if bar {
-			row = withBar(row, width, barCell(i-start, top, size))
+			row = withBar(row, width, barCell(r-start, top, size))
 		}
-		b.WriteString(row + "\n")
+		b.WriteString(row + "\033[0m\n")
 	}
-	if len(shown) == 0 {
+	switch {
+	case len(shown) > 0:
+	case list && len(m.tabItems()) == 0:
+		b.WriteString("\033[90mnothing on it yet\033[0m\n")
+	case list:
+		b.WriteString("\033[90mnothing matches\033[0m\n")
+	default:
 		b.WriteString("\033[90mno links match\033[0m\n")
+	}
+	if list {
+		b.WriteString("\n\033[90m" + ansi.Truncate(listChangeHint, width, "…") + "\033[0m\n")
+		b.WriteString("\n" + m.popHints("↑↓", "move"))
+		return b.String()
 	}
 	b.WriteString("\n" + m.popHints("↑↓", "move", keyEnter, "open"))
 	return b.String()

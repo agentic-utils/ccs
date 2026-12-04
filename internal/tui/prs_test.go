@@ -365,7 +365,7 @@ func TestChildPRsRollUp(t *testing.T) {
 	}
 	m.prsGen++ // as applyPRs does
 	lines := strip2(strings.Join(m.prLines(boss, 140, github.MaxPRLines, true), "\n"))
-	if !strings.Contains(lines, "children: ✓1 ✗1 +1 1 not looked up yet · ^O all") {
+	if !strings.Contains(lines, "children: ✓1 ✗1 +1 1 not looked up yet · ^O open") {
 		t.Errorf("one dim line counts the children's PRs by group:\n%s", lines)
 	}
 	if strings.Contains(lines, "kid work") || strings.Contains(lines, "r#2") {
@@ -379,8 +379,11 @@ func TestChildPRsRollUp(t *testing.T) {
 	}
 
 	links := m.prLinks(boss)
-	if len(links) != 5 || links[0].url != prA || links[0].from != "" || links[1].url != prB || links[1].from != "kid-a" {
+	if len(links) != 4 || links[0].url != prA || links[0].from != "" || links[1].url != prB || links[1].from != "kid-a" {
 		t.Fatalf("^O lists the own PRs, then the children's under their names: %+v", links)
+	}
+	if slices.ContainsFunc(links, func(l linkItem) bool { return l.url == prD }) {
+		t.Errorf("a child's merged PR isn't in the parent's ^O: %+v", links)
 	}
 	if txt := strip2(m.linkText(links[1])); !strings.HasPrefix(txt, "kid-a · ✓ r#2") {
 		t.Errorf("a child's PR row starts with its name: %q", txt)
@@ -496,5 +499,50 @@ func TestPRsRateLimitedSayUntilWhen(t *testing.T) {
 	text = strip2(strings.Join(m.prLines(conv, 120, github.MaxPRLines, true), "\n"))
 	if strings.Contains(text, "rate-limited") || !m.prLimit.IsZero() {
 		t.Errorf("an answer clears the backoff note:\n%s", text)
+	}
+}
+
+// ^O's PRs tab counts what the summary line does, open PRs, the session's
+// own and its children's, and lists them first; under a "done" heading come
+// the session's own merged and closed, never its children's, which in a big
+// tree run to hundreds.
+func TestPRTabCountsOpen(t *testing.T) {
+	m := childPRModel(t)
+	boss := m.filtered[m.cursor].conv
+	m.prs = map[string]github.PRInfo{
+		prA:                             {State: "MERGED", Title: "old work"},                      // boss's own, merged
+		prB:                             {State: "OPEN", MergeState: "CLEAN", Title: "kid work"},   // kid-a's, ready
+		prC:                             {State: "OPEN", MergeState: "BLOCKED", Checks: "FAILURE"}, // kid-b's, failing
+		prD:                             {State: "MERGED", Title: "grandkid's merged"},             // grandkid's, merged
+		"https://github.com/o/r/pull/7": {State: "CLOSED", Title: "gone"},                          // kid-a's before a /clear, closed
+	}
+	m.prsGen++
+	links := m.prLinks(boss)
+	var got []string
+	for _, l := range links {
+		got = append(got, github.PRName(l.url)+"/"+l.section)
+	}
+	if want := []string{"r#2/", "r#3/", "r#1/done"}; !slices.Equal(got, want) {
+		t.Errorf("open first, then the session's own done PRs: got %q, want %q", got, want)
+	}
+	m = openPop(m)
+	v := strip2(m.View())
+	if !strings.Contains(v, "PRs 2 ") || !strings.Contains(v, "1/3") {
+		t.Errorf("the tab counts the open PRs:\n%s", v)
+	}
+	open, head, done := strings.Index(v, "kid-b · ✗ r#3"), strings.Index(v, "─ done ─"), strings.Index(v, "+ r#1 merged")
+	if open < 0 || head < open || done < head {
+		t.Errorf("the done heading sits between the open and the merged:\n%s", v)
+	}
+	if strings.Contains(v, "grandkid's merged") || strings.Contains(v, "r#7") {
+		t.Errorf("the children's merged and closed aren't listed:\n%s", v)
+	}
+	if line := m.childPRLine(boss); !strings.Contains(strip2(line), "^O open") {
+		t.Errorf("the children's line points at ^O while they have open PRs: %q", strip2(line))
+	}
+	m.prs[prB], m.prs[prC] = github.PRInfo{State: "MERGED"}, github.PRInfo{State: "CLOSED"}
+	m.prsGen++
+	if line := strip2(m.childPRLine(boss)); strings.Contains(line, "^O") {
+		t.Errorf("with none open, ^O has none of theirs to show: %q", line)
 	}
 }

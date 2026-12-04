@@ -90,13 +90,13 @@ func TestListPopupIsViewOnly(t *testing.T) {
 	if !strings.Contains(v, listChangeHint) {
 		t.Errorf("the hint says to message the session:\n%s", v)
 	}
-	body := strip2(m.listTabBody(100))
+	body := strip2(m.linkTabBody(m.linksView()))
 	for _, word := range []string{"tick", "edit", "drop", "add", "new list"} {
 		if strings.Contains(body, word) {
 			t.Errorf("the popup offers %q:\n%s", word, body)
 		}
 	}
-	for _, k := range []string{"a", " ", "e", "d", "y", "n", "x"} {
+	for _, k := range []string{"a", " ", "e", "d", "y", "n", "x"} { // into the filter box, never the list
 		m = listType(m, k)
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
@@ -108,8 +108,8 @@ func TestListPopupIsViewOnly(t *testing.T) {
 	if n, _ := sessions.ListChangesWaiting(time.Second); n != waiting {
 		t.Errorf("%d changes waiting, want %d", n, waiting)
 	}
-	if m.keyboardBox() != nil {
-		t.Error("a list tab has no text box")
+	if m.keyboardBox() != &m.linksInput || !strings.HasPrefix(m.linksInput.Value(), "a edynx") {
+		t.Errorf("a list tab's keys go to its filter box: %q", m.linksInput.Value())
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
 	if m.listPop != nil || m.linksOpen {
@@ -158,38 +158,47 @@ func TestListPopupSwitchLists(t *testing.T) {
 	}
 }
 
-func TestListPopupScrolls(t *testing.T) {
+// A list tab moves as the PRs tab does: a cursor, its place n/N beside the
+// tabs, the view following it, and no Enter (the lists are read only).
+func TestListPopupCursor(t *testing.T) {
 	m := listModel(t)
 	for i := range 40 {
 		addAs(t, "boss", "", fmt.Sprintf("item %02d", i+1), "", "")
 	}
 	m = openPop(m)
-	room := m.listRoom()
 	v := strip2(m.View())
-	if !strings.Contains(v, "item 01") || strings.Contains(v, "item 40") || !strings.Contains(v, fmt.Sprintf("1-%d of 40", room)) || !strings.Contains(v, "scroll") {
-		t.Fatalf("the top of a long list, with where it is:\n%s", v)
+	if !strings.Contains(v, "› [ ] #1 item 01") || strings.Contains(v, "item 40") || !strings.Contains(v, "1/40") || !strings.Contains(v, "move") || strings.Contains(v, "of 40") {
+		t.Fatalf("the top of a long list, the cursor on its first row and 1/40 by the tabs:\n%s", v)
+	}
+	if strings.Contains(v, "enter") {
+		t.Errorf("a read-only list offers no enter:\n%s", v)
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
-	if m.listPop.top != 1 {
-		t.Errorf("↓ scrolls a row: top %d", m.listPop.top)
+	if m.linksCursor != 1 || !strings.Contains(strip2(m.View()), "2/40") {
+		t.Errorf("↓ moves the cursor: %d", m.linksCursor)
 	}
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyPgDown})
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyPgDown})
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyPgDown})
-	if m.listPop.top != 40-room {
-		t.Errorf("scrolling stops at the end: top %d, want %d", m.listPop.top, 40-room)
+	for range 3 {
+		m, _ = key(m, tea.KeyMsg{Type: tea.KeyPgDown})
 	}
-	if v := strip2(m.View()); !strings.Contains(v, "item 40") {
+	if m.linksCursor != 39 {
+		t.Errorf("the cursor stops at the end: %d", m.linksCursor)
+	}
+	if v := strip2(m.View()); !strings.Contains(v, "› [ ] #40 item 40") || !strings.Contains(v, "40/40") {
 		t.Errorf("the end in view:\n%s", v)
 	}
 	m = m.linksMouse(tea.MouseMsg{Button: tea.MouseButtonWheelUp, Action: tea.MouseActionPress})
-	if m.listPop.top != 40-room-1 {
-		t.Errorf("the wheel scrolls a row: top %d", m.listPop.top)
+	if m.linksCursor != 38 {
+		t.Errorf("the wheel moves a row: %d", m.linksCursor)
 	}
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyPgUp})
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyPgUp})
-	if m.listPop.top != 0 {
-		t.Errorf("and back to the top: %d", m.listPop.top)
+	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd != nil || !m.linksOpen {
+		t.Error("enter on a list row does nothing")
+	}
+	for range 3 {
+		m, _ = key(m, tea.KeyMsg{Type: tea.KeyPgUp})
+	}
+	if m.linksCursor != 0 {
+		t.Errorf("and back to the top: %d", m.linksCursor)
 	}
 }
 
@@ -203,14 +212,14 @@ func TestTodoCountAndBlock(t *testing.T) {
 	sessions.AddItem(sessions.ListActor{Name: "boss"}, sessions.ListOwner{Name: "boss", List: "ideas"}, "idea", "", "", time.Now())
 	m.reloadLists()
 	conv := m.filtered[m.cursor].conv
-	if cell := m.todoCell(conv, false); cell != "⎕2" {
+	if cell := m.todoCell(conv, false); cell != "[ ]2" {
 		t.Errorf("the summary counts open todos only: %q", cell)
 	}
-	if r := m.sidebarRow(m.filtered[m.cursor], false, 48); strings.Contains(r[0]+r[1], "⎕") {
+	if r := m.sidebarRow(m.filtered[m.cursor], false, 48); strings.Contains(r[0]+r[1], "[ ]") {
 		t.Errorf("the row shows no todo count: %q", r)
 	}
 	lines := strip2(strings.Join(m.todoLines(m.filtered[m.cursor].conv, 100), "\n"))
-	if !strings.Contains(lines, "Todos:   ⎕ one") || !strings.Contains(lines, "ideas 1 · ^O all") {
+	if !strings.Contains(lines, "Todos:   [ ] one") || !strings.Contains(lines, "ideas 1 · ^O all") {
 		t.Errorf("block:\n%s", lines)
 	}
 }
@@ -245,11 +254,11 @@ func TestListsFromChildren(t *testing.T) {
 	m.launchLoaded = false
 	m.reloadParents()
 	m.reloadLists()
-	if cell := m.todoCell(m.filtered[m.cursor].conv, false); cell != "⎕1+3" {
+	if cell := m.todoCell(m.filtered[m.cursor].conv, false); cell != "[ ]1+3" {
 		t.Errorf("the summary counts its own and those below: %q", cell)
 	}
 	lines := strip2(strings.Join(m.todoLines(m.filtered[m.cursor].conv, 100), "\n"))
-	if !strings.Contains(lines, "Todos:   ⎕ own") || !strings.Contains(lines, "3 open on children · ^O all") {
+	if !strings.Contains(lines, "Todos:   [ ] own") || !strings.Contains(lines, "3 open on children · ^O all") {
 		t.Errorf("the block counts the children's todos on its last line:\n%s", lines)
 	}
 	for _, gone := range []string{"from children", "kid-a", "kid task", "grandkid"} {
@@ -258,15 +267,23 @@ func TestListsFromChildren(t *testing.T) {
 		}
 	}
 	m = openPop(m)
-	if v := strip2(m.View()); !strings.Contains(v, "from children · 3 open") || !strings.Contains(v, "kid-a · running") || !strings.Contains(v, "grandkid · closed, under kid-b") || !strings.Contains(v, "deep task") {
-		t.Errorf("^O's todos tab shows the children's items:\n%s", v)
+	v := strip2(m.View())
+	for _, want := range []string{"todos 4", "1/4", "› [ ] #1 own", "─ from children · 3 open on 2 sessions ─", "  kid-a · [ ] #1 kid task", "  grandkid (closed) · [ ] #1 deep task", "  grandkid (closed) · [ ] #2 deep two"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("^O's todos tab shows the children's items, a closed one's too, counted in its tab (missing %q):\n%s", want, v)
+		}
+	}
+	// The filter matches the child's name as well as the item's text.
+	m = listType(m, "grandkid")
+	if v := strip2(m.View()); !strings.Contains(v, "1/2") || !strings.Contains(v, "› grandkid (closed) · [ ] #1 deep task") || strings.Contains(v, "kid task") || strings.Contains(v, "#1 own") {
+		t.Errorf("filtered to grandkid's rows:\n%s", v)
 	}
 
 	// Nothing of its own: the count is only what's below.
 	sessions.WithLists(func(l *sessions.ListsFile) bool { delete(l.Sessions, "boss"); return true })
 	m.listsLoaded = false
 	m.reloadLists()
-	if cell := m.todoCell(m.filtered[m.cursor].conv, false); cell != "⎕+3" {
+	if cell := m.todoCell(m.filtered[m.cursor].conv, false); cell != "[ ]+3" {
 		t.Errorf("cell %q", cell)
 	}
 	if lines := strip2(strings.Join(m.todoLines(m.filtered[m.cursor].conv, 100), "\n")); !strings.Contains(lines, "Todos:   3 open on children · ^O all") {
@@ -300,7 +317,67 @@ func TestListGlyphsAreOneCell(t *testing.T) {
 			t.Errorf("%q (U+%04X) may draw as an emoji", r, r)
 		}
 	}
-	if r := []rune(todoGlyph); len(r) != 1 || r[0] == '▢' {
+	// The box is ASCII, as the ^O list rows draw it: ▢ and ⎕ both fell back
+	// to other fonts, one too wide, one a missing-glyph box.
+	if todoGlyph != "[ ]" {
 		t.Errorf("todoGlyph %q", todoGlyph)
+	}
+}
+
+// The children's heading counts the same sessions and items the tab lists,
+// however many items one child has: every item is a row of its own (the
+// tab scrolls), never folded into a "+N more" that could count a session
+// already shown as another one. A closed child's open items count in the
+// heading, the tab and the summary line alike.
+func TestListChildrenCountMatchesRows(t *testing.T) {
+	m := listModel(t)
+	oldP := sessions.ParentsPath
+	dir := t.TempDir()
+	sessions.ParentsPath = func() string { return filepath.Join(dir, "launch-parents.json") }
+	t.Cleanup(func() { sessions.ParentsPath = oldP })
+	if err := sessions.SetParents([]sessions.ParentRec{
+		{Child: "worker-a", Parent: "boss", ParentID: "o"},
+		{Child: "worker-b", Parent: "boss", ParentID: "o"},
+		{Child: "worker-c", Parent: "boss", ParentID: "o"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	addAs(t, "worker-a", "", "alpha task", "", "")
+	addAs(t, "worker-b", "", "beta task", "", "")
+	for i := range 8 {
+		addAs(t, "worker-c", "", fmt.Sprintf("gamma task %d", i+1), "", "")
+	}
+	m.lastScan = map[string]sessions.LiveSession{
+		"wa": {PID: 5, Stat: sessions.SessionStat{Name: "worker-a"}},
+		"wb": {PID: 6, Stat: sessions.SessionStat{Name: "worker-b"}},
+	}
+	m.launchLoaded = false
+	m.reloadParents()
+	m.reloadLists()
+	if cell := m.todoCell(m.filtered[m.cursor].conv, false); cell != "[ ]+10" {
+		t.Errorf("the summary line counts the closed child's items too: %q", cell)
+	}
+	m.height = 60
+	m = openPop(m)
+	v := strip2(m.View())
+	if !strings.Contains(v, "todos 10") || !strings.Contains(v, "─ from children · 10 open on 3 sessions ─") || !strings.Contains(v, "1/10") {
+		t.Errorf("tab, heading and counter agree:\n%s", v)
+	}
+	if n := strings.Count(v, "[ ] #"); n != 10 {
+		t.Errorf("%d rows, want every one of the 10:\n%s", n, v)
+	}
+	if strings.Contains(v, "more on") {
+		t.Errorf("nothing folded away:\n%s", v)
+	}
+	if !strings.Contains(v, "worker-c (closed) · [ ] #8 gamma task 8") || !strings.Contains(v, "worker-a · [ ] #1 alpha task") {
+		t.Errorf("running and closed children both listed, the closed one marked:\n%s", v)
+	}
+	// A short screen scrolls the same rows, the heading counting them all.
+	m.height = 16
+	for range 5 {
+		m, _ = key(m, tea.KeyMsg{Type: tea.KeyPgDown})
+	}
+	if v := strip2(m.View()); !strings.Contains(v, "10/10") || !strings.Contains(v, "› worker-c (closed) · [ ] #8 gamma task 8") {
+		t.Errorf("the last row reachable on a short screen:\n%s", v)
 	}
 }

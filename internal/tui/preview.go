@@ -1,16 +1,18 @@
 package tui
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
+	"hash/maphash"
 	"html"
-	"maps"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -76,7 +78,7 @@ func teammateBlocks(text string) []teammateBlock {
 // preview isn't rebuilt (scanning every message) on every frame. It lives behind
 // a pointer so it survives the value-receiver copies of model that View makes.
 type previewCache struct {
-	key    string
+	key    previewKey
 	lines  []string
 	stamps []previewStamp
 	// resume is where the last build without a search left off, so a
@@ -99,11 +101,39 @@ type previewResume struct {
 	width             int
 	lastMsg           transcript.Message // the last message drawn, to check it's still there
 	lastTool          transcript.ToolUse
-	peers             map[int]string
+	// heads is the header line of each message drawn as one between
+	// sessions, in order: the only lines a peer note (conv.PeerNotes)
+	// changes, so a note that changes ("✓ arrived" once the other end has
+	// it) rewrites that line rather than the whole conversation.
+	heads []peerHead
+}
+
+// peerHead is where a message between sessions has its "To"/"From" line,
+// and what that line shows when the message has no peer note.
+type peerHead struct {
+	idx, line int // the message, and its header's line
+	sent      bool
+	fallback  string // the other end without a note: its short address, or the sender's own name
+	note      string // a sent message's summary, cleaned
+	drawn     string // the peer note the line was drawn with
+}
+
+// text is h's line with note (the other end as listed) in place of its
+// fallback when there is one. marker is " " or a search's "▶".
+func (h peerHead) text(marker, note, query string) string {
+	if h.sent {
+		head := fmt.Sprintf("\033[36m%s To %s\033[0m", marker, cmp.Or(note, h.fallback))
+		if h.note != "" {
+			head += " \033[90m· " + highlight(h.note, query) + "\033[0m"
+		}
+		return head
+	}
+	return fmt.Sprintf("\033[36m%s From %s\033[0m", marker, cmp.Or(note, h.fallback))
 }
 
 // canResume: conv is st's conversation with only messages and tools added
-// after it, and none of what was drawn changed.
+// after it, and none of what was drawn changed but peer notes, which
+// buildPreviewFrom rewrites in place (heads).
 func (st *previewResume) canResume(conv transcript.Conversation, query string, width int) bool {
 	if st == nil || query != "" || conv.SessionID != st.id || width != st.width ||
 		len(conv.Messages) < st.next || len(conv.Tools) < st.tools {
@@ -123,17 +153,28 @@ func (st *previewResume) canResume(conv transcript.Conversation, query string, w
 			return false
 		}
 	}
-	for i, n := range st.peers {
-		if conv.PeerNotes[i] != n {
-			return false
-		}
-	}
-	for i := range conv.PeerNotes {
-		if _, ok := st.peers[i]; !ok && i < st.next {
-			return false
-		}
-	}
 	return true
+}
+
+// patchHeads is st's lines and heads with each header line whose note
+// changed drawn again. st's own are left as they were (copied on the first
+// change), since the last frame may still hold them. A note on a message
+// drawn as something else (no head) shows nowhere, so changes nothing.
+func (st *previewResume) patchHeads(notes map[int]string) ([]string, []peerHead) {
+	lines, heads := st.lines, st.heads
+	copied := false
+	for k, h := range st.heads {
+		n := notes[h.idx]
+		if n == h.drawn {
+			continue
+		}
+		if !copied {
+			lines, heads, copied = slices.Clone(lines), slices.Clone(heads), true
+		}
+		lines[h.line] = h.text(" ", n, "")
+		heads[k].drawn = n
+	}
+	return lines, heads
 }
 
 // previewStamp says the preview lines from line on happened at when ("2026-09-29 21:45").
@@ -257,7 +298,7 @@ func cachedPreview(c *previewCache, conv transcript.Conversation, query string, 
 	}
 	// Preview lines depend only on the messages and tool calls, and on the
 	// width they're wrapped to.
-	key := fmt.Sprintf("%s\x00%d\x00%d\x00%d\x00%s\x00%v\x00%v", conv.SessionID, len(conv.Messages), len(conv.Tools), width, query, conv.PeerNotes, conv.Queue) // %v sorts map keys
+	key := previewKey{conv.SessionID, len(conv.Messages), len(conv.Tools), width, query, notesSum(conv.PeerNotes), queueSum(conv.Queue)}
 	if c.key != key {
 		c.key = key
 		from := c.resume
@@ -267,6 +308,44 @@ func cachedPreview(c *previewCache, conv transcript.Conversation, query string, 
 		c.lines, c.stamps, c.resume = buildPreviewFrom(conv, query, width, from)
 	}
 	return c.lines
+}
+
+// previewKey is what a built preview depends on. Asked on every frame, so
+// it's made without formatting or sorting anything: an orchestrator's
+// preview has a peer note on half its thousands of messages.
+type previewKey struct {
+	id                 string
+	msgs, tools, width int
+	query              string
+	notes, queue       uint64
+}
+
+var previewSeed = maphash.MakeSeed()
+
+// notesSum stands for a conversation's peer notes, whatever order the map
+// gives them in: the sum of each note's hash with its message's index.
+func notesSum(notes map[int]string) uint64 {
+	sum := uint64(len(notes))
+	for i, n := range notes {
+		var h maphash.Hash
+		h.SetSeed(previewSeed)
+		h.WriteString(strconv.Itoa(i))
+		h.WriteByte(0)
+		h.WriteString(n)
+		sum += h.Sum64()
+	}
+	return sum
+}
+
+// queueSum stands for what a session's queue holds, in order.
+func queueSum(q []transcript.QueuedMessage) uint64 {
+	var h maphash.Hash
+	h.SetSeed(previewSeed)
+	for _, m := range q {
+		h.WriteString(m.Text)
+		h.WriteByte(0)
+	}
+	return h.Sum64() + uint64(len(q))
 }
 
 // scrollWindow is the [start, end) of n lines that rows rows show, scrolled
@@ -370,13 +449,11 @@ func buildPreviewFrom(conv transcript.Conversation, query string, width int, st 
 	}
 
 	// Build set of indices to show. Without a search, the whole conversation
-	// (scrolling reads it end to end); with one, the matches in context.
+	// (scrolling reads it end to end), with no set built: a live session's
+	// preview is built again for each message it adds. With one, the matches
+	// in context.
 	showSet := make(map[int]bool)
-	if query == "" {
-		for i := range conv.Messages {
-			showSet[i] = true
-		}
-	}
+	shown := func(i int) bool { return query == "" || showSet[i] }
 
 	// Always show first 2 and last 2 messages
 	for i := 0; i < 2 && i < len(conv.Messages); i++ {
@@ -407,8 +484,10 @@ func buildPreviewFrom(conv transcript.Conversation, query string, width int, st 
 	lastRole := ""
 	nextTool := 0
 	start := 0
-	if st != nil { // appends copy: st's slices are clipped
-		msgLines, stamps, lastDay, lastShown, lastRole, nextTool, start = st.lines, st.stamps, st.lastDay, st.lastShown, st.lastRole, st.tools, st.next
+	var heads []peerHead
+	if st != nil { // st is used once (cachedPreview replaces it), so appends may fill its spare room
+		stamps, lastDay, lastShown, lastRole, nextTool, start = st.stamps, st.lastDay, st.lastShown, st.lastRole, st.tools, st.next
+		msgLines, heads = st.patchHeads(conv.PeerNotes)
 	}
 	stamp := func(ts string) bool {
 		when := transcript.FormatTimestamp(ts)
@@ -448,7 +527,7 @@ func buildPreviewFrom(conv transcript.Conversation, query string, width int, st 
 		}
 	}
 	for i := start; i < len(conv.Messages); i++ {
-		if !showSet[i] {
+		if !shown(i) {
 			continue
 		}
 		if lastShown >= 0 && i > lastShown+1 {
@@ -495,26 +574,20 @@ func buildPreviewFrom(conv transcript.Conversation, query string, width int, st 
 		if msg.Role == "sent" {
 			// A message this session sent another (SendMessage): to whom, and
 			// whether it shows in their transcript (peerLabels).
-			to := conv.PeerNotes[i]
-			if to == "" {
-				to = transcript.ShortAddr(msg.To)
-			}
-			head := fmt.Sprintf("\033[36m%s To %s\033[0m", marker, to)
-			if msg.Note != "" {
-				head += " \033[90m· " + highlight(transcript.CleanText(msg.Note), query) + "\033[0m"
-			}
-			msgLines = append(msgLines, head)
+			h := peerHead{idx: i, line: len(msgLines), sent: true, fallback: transcript.ShortAddr(msg.To), note: transcript.CleanText(msg.Note), drawn: conv.PeerNotes[i]}
+			heads = append(heads, h)
+			msgLines = append(msgLines, h.text(marker, conv.PeerNotes[i], query))
 			msgLines = append(msgLines, bodyLines(msg.Text, query, width)...)
 			msgLines = append(msgLines, "")
 			lastShown, lastRole = i, ""
 			continue
 		}
 		if from, body, ok := transcript.PeerParts(msg.Text); ok && msg.Role == "user" {
-			// A message sent from another session or ccs, not typed here.
-			if n := conv.PeerNotes[i]; n != "" {
-				from = n // the sending session as listed, found by its copy
-			}
-			msgLines = append(msgLines, fmt.Sprintf("\033[36m%s From %s\033[0m", marker, from))
+			// A message sent from another session or ccs, not typed here; a
+			// peer note names the sending session as listed, found by its copy.
+			h := peerHead{idx: i, line: len(msgLines), fallback: from, drawn: conv.PeerNotes[i]}
+			heads = append(heads, h)
+			msgLines = append(msgLines, h.text(marker, conv.PeerNotes[i], query))
 			msgLines = append(msgLines, bodyLines(body, query, width)...)
 			msgLines = append(msgLines, "")
 			lastShown, lastRole = i, ""
@@ -585,8 +658,13 @@ func buildPreviewFrom(conv transcript.Conversation, query string, width int, st 
 
 	var next *previewResume
 	if query == "" {
-		next = &previewResume{lines: slices.Clip(msgLines), stamps: slices.Clip(stamps), lastShown: lastShown, next: len(conv.Messages),
-			tools: nextTool, lastRole: lastRole, lastDay: lastDay, id: conv.SessionID, width: width, peers: maps.Clone(conv.PeerNotes)}
+		// Kept with their spare room, so the next resume appends rather than
+		// copying thousands of lines. What's handed out below is clipped, so
+		// the lines added after (the queue, "N more") are a copy the next
+		// resume can't write over. A resume replaces the cache's lines as it
+		// builds, so st is used once.
+		next = &previewResume{lines: msgLines, stamps: stamps, lastShown: lastShown, next: len(conv.Messages),
+			tools: nextTool, lastRole: lastRole, lastDay: lastDay, id: conv.SessionID, width: width, heads: heads}
 		if n := len(conv.Messages); n > 0 {
 			next.lastMsg = conv.Messages[n-1]
 		}
@@ -594,6 +672,7 @@ func buildPreviewFrom(conv transcript.Conversation, query string, width int, st 
 			next.lastTool = conv.Tools[nextTool-1]
 		}
 	}
+	msgLines, stamps = slices.Clip(msgLines), slices.Clip(stamps)
 	if lastShown < len(conv.Messages)-1 {
 		remaining := len(conv.Messages) - lastShown - 1
 		msgLines = append(msgLines, fmt.Sprintf("\033[90m  ... %d more messages\033[0m", remaining))
@@ -1444,7 +1523,7 @@ const (
 // nothing else on the line moves when the details open or close. It fits
 // paneWidth()-1; a narrow pane drops the hint first, then cuts the facts
 // (under 40 columns the time goes too), never the glyph.
-func (m model) headerSummary(conv transcript.Conversation, query, when string) string {
+func (m *model) headerSummary(conv transcript.Conversation, query, when string) string {
 	parts := []string{highlight(transcript.Truncate(filepath.Base(conv.Cwd), 24), query)}
 	if conv.Kind != "" { // codex, or a Claude subagent
 		glyph, colour := transcript.AgentGlyph(conv)

@@ -142,7 +142,7 @@ func (m model) cursorOf(id string) int {
 
 // subagentAliveRow: c is a subagent row whose subagent hasn't finished, so
 // its family counts as running (nestFamilies) and it isn't marked closed.
-func (m model) subagentAliveRow(c transcript.Conversation) bool {
+func (m *model) subagentAliveRow(c transcript.Conversation) bool {
 	if c.Kind != transcript.KindSubagent {
 		return false
 	}

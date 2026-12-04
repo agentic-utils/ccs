@@ -183,7 +183,10 @@ func (m model) driftSig() uint64 {
 		flag(s.Finished)
 	}
 	flag(m.heldPrompt == nil)
-	flag(m.heldBusy)
+	// heldBusy flips with every held poll; only heldPending reads it, and
+	// only while no list has come yet (heldPrompt nil). Hashing it always made
+	// each poll a change: a sort and a full frame a second, idle.
+	flag(m.heldBusy && m.heldPrompt == nil)
 	str(m.heldNote)
 	str(m.heldErr)
 	flag(m.heldNoteShown)

@@ -227,26 +227,38 @@ func (m model) foldShownCount(id string, n int) int {
 	return min(max(m.foldShown[id], foldPage), n)
 }
 
-// revealFolds lists another foldPage of each open fold whose footer is on
-// screen with sessions still behind it, until none is: an open fold fills
-// the list as it scrolls, never all at once. The selection stays put.
+// revealFolds lists another foldPage of each open fold whose last row
+// listed is on screen with sessions still behind it, until none is: an open
+// fold fills the list as it scrolls, never all at once. The selection stays
+// put.
 func (m *model) revealFolds() {
 	for range 100 { // each pass lists at least foldPage more, so this ends
 		_, h, _ := m.listLayout()
 		rows := m.listRows()
 		start, _, body := m.listView(rows, h)
-		grew := false
-		for r := start; r < min(len(rows), start+body); r++ {
-			if l := rows[r].line; rows[r].fold != "" && l.footer && l.shown < l.n {
-				if m.foldShown == nil {
-					m.foldShown = map[string]int{}
-				}
-				m.foldShown[l.id] = l.shown + foldPage
-				grew = true
+		end := min(len(rows), start+body)
+		lastRow := map[string]int{} // each open fold's last row
+		for r, row := range rows {
+			for f := row.in; f != nil; f = f.in {
+				lastRow[f.id] = r
 			}
 		}
-		if !grew {
+		grow := map[string]int{}
+		for r := start; r < end; r++ {
+			for f := rows[r].in; f != nil; f = f.in {
+				if f.open && f.shown < f.n && lastRow[f.id] < end {
+					grow[f.id] = f.shown + foldPage
+				}
+			}
+		}
+		if len(grow) == 0 {
 			return
+		}
+		if m.foldShown == nil {
+			m.foldShown = map[string]int{}
+		}
+		for id, n := range grow {
+			m.foldShown[id] = n
 		}
 		m.sortList()
 		m.noteListTop()
@@ -254,26 +266,18 @@ func (m *model) revealFolds() {
 }
 
 // stickyFold is the open fold the list's view starts inside, its "▾ N
-// closed" heading above start and its footer at or below it: the innermost
-// when folds nest. ok is false when the view starts in none.
+// closed" heading above start: the innermost when folds nest. ok is false
+// when the view starts in none.
 func stickyFold(rows []listRow, start int) (l closedLine, ok bool) {
-	var open []closedLine
-	for _, row := range rows[:min(start, len(rows))] {
-		if row.fold == "" || !row.line.open {
-			continue
-		}
-		if !row.line.footer {
-			open = append(open, row.line)
-			continue
-		}
-		if i := slices.IndexFunc(open, func(o closedLine) bool { return o.id == row.line.id }); i >= 0 {
-			open = open[:i]
-		}
-	}
-	if len(open) == 0 {
+	if start < 0 || start >= len(rows) {
 		return closedLine{}, false
 	}
-	return open[len(open)-1], true
+	for f := rows[start].in; f != nil; f = f.in {
+		if f.open {
+			return *f, true
+		}
+	}
+	return closedLine{}, false
 }
 
 // listView is the list's view of h rows: the first row of rows in view, and,
@@ -304,25 +308,26 @@ func (m model) listView(rows []listRow, h int) (start int, pin *closedLine, body
 }
 
 // closedLineText draws a closed line in foldColour, lined up with the rows'
-// connectors: the tree's guides, then └ ▸ N closed (hidden behind it),
-// ├ ▾ N closed (shown below it) or, ending an open fold, └ ▴ hide N closed,
-// and the key that changes that, so it can be found where the closed
-// sessions are.
+// connectors: the tree's guides, then └ (it ends its parent's branch) and
+// ▸ N closed (hidden behind it) or ▾ N closed (nested below it), or, ending
+// the list's own open fold, ▴ hide N closed; and the key that changes that,
+// so it can be found where the closed sessions are. An open fold listing
+// only some so far says so.
 func (m model) closedLineText(l closedLine) string {
-	conn, label, hint := "└", fmt.Sprintf("▸ %d closed", l.n), "^X C"
+	label, hint := fmt.Sprintf("▸ %d closed", l.n), "^X C"
 	switch {
 	case l.footer:
 		label = fmt.Sprintf("▴ hide %d closed", l.n)
-		if l.shown < l.n {
-			hint += fmt.Sprintf(" · %d of %d listed, more as you scroll", l.shown, l.n)
-		}
 	case l.open:
-		conn, label = "├", fmt.Sprintf("▾ %d closed", l.n)
+		label = fmt.Sprintf("▾ %d closed", l.n)
+	}
+	if l.open && (l.footer || !l.top) && l.shown < l.n {
+		hint += fmt.Sprintf(" · %d of %d listed, more as you scroll", l.shown, l.n)
 	}
 	if l.top { // the list's own: no tree, so its ▸ sits where the rows' glyphs do
 		return m.foldLine("", label, hint)
 	}
-	return m.foldLine(l.guides+conn+" ", label, hint)
+	return m.foldLine(l.guides+"└ ", label, hint)
 }
 
 // stickyText is an open fold's heading pinned at the top of the list while
@@ -332,7 +337,7 @@ func (m model) stickyText(l closedLine) string {
 	if l.top {
 		return m.foldLine("", label, "^X C hide")
 	}
-	return m.foldLine(l.guides+"├ ", label, "^X C hide")
+	return m.foldLine(l.guides+"└ ", label, "^X C hide")
 }
 
 // foldLine indents a closed line to the rows' connectors and draws it in
@@ -374,7 +379,7 @@ func treeLines(it listItem) (title, grey string) {
 // sidebar's tree layout (the table, a spawned session) its connector too.
 func (m model) treePrefix(it listItem) string {
 	if !inTree(it) {
-		return nestPrefix(it.depth)
+		return nestPrefix(it.depth + it.foldDepth)
 	}
 	conn, _ := treeLines(it)
 	if !m.table {
@@ -485,6 +490,7 @@ func (m *model) foldTop() {
 	if showing {
 		shown = m.foldShownCount(topFoldID, len(shut))
 	}
+	line := &closedLine{n: len(shut), open: showing, id: topFoldID, top: true, shown: shown}
 	rest := make([]listItem, 0, end-start)
 	for _, f := range open {
 		rest = append(rest, m.filtered[f[0]:f[1]]...)
@@ -498,23 +504,25 @@ func (m *model) foldTop() {
 				continue
 			}
 			it.inTopFold = true
+			if it.fold == nil {
+				it.fold = line
+			}
 			rest = append(rest, it)
 		}
 	}
-	line := closedLine{n: len(shut), open: showing, id: topFoldID, top: true}
 	after := m.filtered[end:]
 	m.filtered = slices.Concat(m.filtered[:start], rest, after)
 	switch at := start + opened; {
 	case showing:
-		m.filtered[at].lineBefore = &line
+		m.filtered[at].lineBefore = line
 		last := start + len(rest) - 1
-		footer := line
-		footer.footer, footer.shown = true, shown
+		footer := *line
+		footer.footer, footer.in = true, line // the footer is the fold's last row
 		m.filtered[last].linesAfter = append(m.filtered[last].linesAfter, footer)
 	case at < len(m.filtered):
-		m.filtered[at].lineBefore = &line
+		m.filtered[at].lineBefore = line
 	default:
-		m.topFoldEnd = &line
+		m.topFoldEnd = line
 	}
 }
 

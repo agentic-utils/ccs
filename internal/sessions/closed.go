@@ -102,6 +102,7 @@ func markClosed(name, id string, pid int) {
 		return
 	}
 	rec.Sessions = slices.DeleteFunc(rec.Sessions, func(s string) bool { return s == id })
+	delete(rec.Procs, id)
 	data, _ = json.Marshal(rec)
 	if err := writeAtomic(OpenRecordPath, data); err != nil {
 		state.LogActivity("close %s: couldn't drop it from the open-sessions record: %v", name, err)
@@ -113,8 +114,7 @@ func markClosed(name, id string, pid int) {
 // openNow is live less the processes ccs close set out to stop. Marks whose
 // process isn't that session's any more (exited, or the id resumed
 // elsewhere), or older than closedKeep, are dropped.
-func openNow(live map[string]int) []string {
-	marks := readClosed()
+func openNow(live map[string]int, marks map[string]closedMark) []string {
 	stale := false
 	ids := make([]string, 0, len(live))
 	for id, pid := range live {

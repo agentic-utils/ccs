@@ -296,6 +296,7 @@ type model struct {
 
 	reopen        []transcript.Conversation // sessions open before a restart, offered for reopening
 	reopenChecked bool                      // the last boot's record has been read, so it may be overwritten
+	reopenHost    string                    // the terminal app or tmux server the offered sessions went with; "" after a restart
 
 	orchOffer *orchestratorPlan // the set-up popup is open, with what it will change
 	orchBusy  bool              // opening or setting it up: never twice at once
@@ -1636,18 +1637,14 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case reopenMsg:
 		m.reopenChecked = true
+		if len(msg.ids) > 0 {
+			m.reopenHost = msg.host
+		}
 		if m.restPending > 0 { // a session open before the restart may be among those still to load
 			m.reopenWait = msg.ids
 			return m, nil
 		}
-		for _, id := range msg.ids {
-			for _, item := range m.items {
-				if item.conv.SessionID == id {
-					m.reopen = append(m.reopen, item.conv)
-					break
-				}
-			}
-		}
+		m.offerReopen(msg.ids)
 		return m, nil
 
 	case reopenDoneMsg:
@@ -1725,6 +1722,13 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.agentsSoon = true // perhaps a claude --bg: say so without waiting a minute
 		}
 		m.live = msg.live
+		if len(msg.crashed.IDs) > 0 { // went with their terminal while ccs ran elsewhere
+			state.LogActivity("reopen: %d session(s) went with %s", len(msg.crashed.IDs), msg.crashed.Host)
+			if len(m.reopen) == 0 {
+				m.reopenHost = msg.crashed.Host
+			}
+			m.offerReopen(msg.crashed.IDs)
+		}
 		if msg.pids != nil {
 			m.livePIDs, m.unverified, m.lastScan, m.hosts = msg.pids, msg.unverified, msg.scan, msg.hosts
 			// A held prompt answered in its own tab (Claude Code shows it

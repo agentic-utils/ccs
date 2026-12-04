@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -208,6 +209,68 @@ func TestReopenAfterRestart(t *testing.T) {
 	res, cmd := res.(model).Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if m = res.(model); cmd == nil || len(m.reopen) != 0 || !m.resuming {
 		t.Fatal("enter didn't start reopening")
+	}
+}
+
+// On the same boot, ccs offers the sessions that went with their terminal
+// app (a crash it went down with too), not one ended with /exit while the
+// app ran on, nor one ccs close stopped.
+func TestReopenAfterTerminalCrash(t *testing.T) {
+	sessDir := t.TempDir()
+	old, oldBoot, oldPath, oldStarts := sessions.GetSessionsDir, sessions.BootID, sessions.OpenRecordPath, proc.ProcessStartTimes
+	sessions.GetSessionsDir = func() string { return sessDir }
+	sessions.OpenRecordPath = filepath.Join(t.TempDir(), "open-sessions.json")
+	sessions.BootID = func() string { return "boot-1" }
+	t.Cleanup(func() {
+		sessions.GetSessionsDir, sessions.BootID, sessions.OpenRecordPath, proc.ProcessStartTimes = old, oldBoot, oldPath, oldStarts
+		sessions.ForgetOpenRecord()
+	})
+	// This test process stands in for a terminal app still running; pid
+	// 99999999 is above any pid_max, so never running.
+	const gone = 99999999
+	me := os.Getpid()
+	proc.ProcessStartTimes = func(pids map[string]int) map[int]time.Time {
+		out := map[int]time.Time{}
+		for _, pid := range pids {
+			if pid == me {
+				out[pid] = time.Unix(5000, 0)
+			}
+		}
+		return out
+	}
+	rec := sessions.OpenRecord{
+		Boot:     "boot-1",
+		Sessions: []string{"id-crashed", "id-exited"},
+		Procs: map[string]sessions.OpenProc{
+			"id-crashed": {PID: gone, Start: 1, Host: &sessions.HostProc{PID: gone, Start: 2, Name: "iTerm"}},
+			"id-exited":  {PID: gone, Start: 1, Host: &sessions.HostProc{PID: me, Start: 5000, Name: "iTerm"}},
+		},
+	}
+	data, _ := json.Marshal(rec)
+	os.WriteFile(sessions.OpenRecordPath, data, 0o600)
+	msg := reopenCheckCmd().(reopenMsg)
+	if !slices.Equal(msg.ids, []string{"id-crashed"}) || msg.host != "iTerm" {
+		t.Fatalf("offered %v with %q, want [id-crashed] with iTerm", msg.ids, msg.host)
+	}
+	m := initialModel(buildItems([]transcript.Conversation{{SessionID: "id-crashed", Cwd: "/x/proj"}, {SessionID: "id-exited", Cwd: "/x/proj"}}), "", nil)
+	res, _ := m.Update(msg)
+	m = res.(model)
+	if len(m.reopen) != 1 || !strings.Contains(strip2(m.reopenPopup()), "Reopen the session that stopped when iTerm quit?") {
+		t.Fatalf("reopen = %v, popup %q", m.reopen, strip2(m.reopenPopup()))
+	}
+	// A running ccs that sees them go offers them too, each once.
+	res, _ = m.Update(liveMsg{live: map[string]bool{}, crashed: sessions.Crashed{IDs: []string{"id-crashed", "id-exited"}, Host: "tmux"}})
+	if m = res.(model); len(m.reopen) != 2 {
+		t.Fatalf("reopen = %v, want both once", m.reopen)
+	}
+
+	// ccs close stopped it: never offered, even with its terminal gone.
+	rec.Sessions, rec.Procs["id-exited"] = []string{"id-crashed", "id-exited"}, sessions.OpenProc{PID: gone, Start: 1, Host: &sessions.HostProc{PID: gone, Start: 2, Name: "iTerm"}}
+	data, _ = json.Marshal(rec)
+	os.WriteFile(sessions.OpenRecordPath, data, 0o600)
+	os.WriteFile(sessions.ClosedPath(), []byte(fmt.Sprintf(`{"id-exited":{"pid":%d,"at":%q}}`, gone, time.Now().Format(time.RFC3339))), 0o600)
+	if msg := reopenCheckCmd().(reopenMsg); !slices.Equal(msg.ids, []string{"id-crashed"}) {
+		t.Errorf("offered %v, want only [id-crashed]: ccs close stopped the other", msg.ids)
 	}
 }
 

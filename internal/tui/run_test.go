@@ -104,8 +104,8 @@ func TestSlashIsTypedNotSent(t *testing.T) {
 	}
 	m = update(m, work(t, cmd))
 	got, _ := os.ReadFile(log)
-	if string(got) != "send-keys|-t|main:0.1|-l|--|/compact|\nsend-keys|-t|main:0.1|Enter|\n" {
-		t.Errorf("tmux calls:\n%s", got)
+	if calls := tmuxCalls(t, log); len(calls) != 3 || !isClear(calls[0]) || calls[1] != "send-keys|-t|main:0.1|-l|--|/compact|" || calls[2] != "send-keys|-t|main:0.1|Enter|" {
+		t.Errorf("want the box cleared, then the command and Enter; tmux calls:\n%s", got)
 	}
 	if !strings.Contains(m.sendNote["live"], "Typed /compact into") {
 		t.Errorf("note %q", m.sendNote["live"])
@@ -230,13 +230,14 @@ func TestBangIsTypedIntoAnIdleSession(t *testing.T) {
 			}
 			m = update(m, work(t, cmd))
 			got, _ := os.ReadFile(log)
-			if string(got) != "send-keys|-t|main:0.1|-l|--|!git status|\nsend-keys|-t|main:0.1|Enter|\n" {
-				t.Errorf("tmux calls:\n%s", got)
+			if calls := tmuxCalls(t, log); len(calls) != 3 || !isClear(calls[0]) || calls[1] != "send-keys|-t|main:0.1|-l|--|!git status|" || calls[2] != "send-keys|-t|main:0.1|Enter|" {
+				t.Errorf("want the box cleared, then the command and Enter; tmux calls:\n%s", got)
 			}
 			if !strings.Contains(m.sendNote["live"], "Typed !git into") || m.run != nil {
 				t.Errorf("note %q run %v", m.sendNote["live"], m.run)
 			}
-			if wantAsked := kind != ""; wantAsked != (len(asked) == 1) {
+			// Checked again before the clear and after it, just before the text.
+			if wantAsked := kind != ""; wantAsked != (len(asked) == 2) {
 				t.Errorf("Codex and agy are checked again by their process, Claude by its session file: %v", asked)
 			}
 		})

@@ -92,6 +92,11 @@ func TestMain(m *testing.M) {
 	sessions.OpenLaunchTab = func(string) (string, error) { return "", errors.New("tests open no tabs") }
 	sessions.RetypeLauncher = func(string, string) error { return errors.New("tests type into no tabs") }
 	sessions.SendKey = func(sessions.Terminal, sessions.Key) error { return errors.New("tests press no keys") }
+	// Clearing a session's input box presses no real keys; fakeTerminal puts
+	// the real clear back, aimed at its fake tmux.
+	realClearInput = sessions.ClearInput
+	sessions.ClearInput = func(sessions.Terminal) error { return nil }
+	sessions.ClearDelay = 0
 	sessions.CheckLaunchShell = func() error { return nil }
 	sessions.CloseTab = func(string) bool { return false }
 	sessions.FocusTTY = func(string, bool) bool { return false }
@@ -235,7 +240,27 @@ func fakeTerminal(t *testing.T) (log string) {
 	os.WriteFile(filepath.Join(dir, "tmux"), []byte("#!/bin/sh\nif [ \"$1\" = list-panes ]; then echo '/dev/ttys099 main:0.1'; exit 0; fi\nprintf '%s|' \"$@\" >> "+log+"\necho >> "+log+"\n"), 0o755)
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	t.Setenv("TMUX", "fake")
+	old := sessions.ClearInput
+	sessions.ClearInput = realClearInput // its keys go to the fake tmux, logged before the text
+	t.Cleanup(func() { sessions.ClearInput = old })
 	return log
+}
+
+// realClearInput is sessions.ClearInput as shipped, kept by TestMain before
+// it stubs it.
+var realClearInput func(sessions.Terminal) error
+
+// tmuxCalls reads fakeTerminal's log: one line per tmux call, its arguments
+// joined by |.
+func tmuxCalls(t *testing.T, log string) []string {
+	t.Helper()
+	data, _ := os.ReadFile(log)
+	return strings.Split(strings.TrimSpace(string(data)), "\n")
+}
+
+// isClear says whether a logged tmux call is ClearInput's: send-keys of ^K ^U pairs only.
+func isClear(call string) bool {
+	return strings.HasPrefix(call, "send-keys|-t|") && strings.Contains(call, "|C-k|C-u|") && !strings.Contains(call, "|-l|")
 }
 
 // fakeCswap puts a fake cswap on PATH (and nothing else from the user's

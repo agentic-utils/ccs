@@ -449,6 +449,18 @@ func typeNow(pid int, name, word, text string, check func() string) (string, err
 		return unsent(why)
 	}
 	where := t.Kind
+	// Clear its input box first, so the command never joins text left
+	// there (sessions.ClearInput), then check again: the wait before the
+	// text gives the session time to change.
+	if err := sessions.ClearInput(t); errors.Is(err, sessions.ErrNoTerminal) {
+		return unsent(name + " isn't in iTerm or tmux")
+	} else if err != nil {
+		return unsent("couldn't clear " + name + "'s input box first (" + err.Error() + ")")
+	}
+	time.Sleep(sessions.ClearDelay)
+	if why := check(); why != "" {
+		return unsent(why)
+	}
 	err := sessions.SendKeys(t, text, true)
 	switch {
 	case errors.Is(err, sessions.ErrNoTerminal):

@@ -25,8 +25,9 @@ func stubKeys(t *testing.T, out string, fail int) *[]keyCall {
 		}
 		return []byte(out), nil
 	}
-	SubmitDelay = 20 * time.Millisecond
-	t.Cleanup(func() { runKeys, SubmitDelay = old, oldDelay })
+	oldClear := ClearDelay
+	SubmitDelay, ClearDelay = 20*time.Millisecond, 20*time.Millisecond
+	t.Cleanup(func() { runKeys, SubmitDelay, ClearDelay = old, oldDelay, oldClear })
 	return &calls
 }
 
@@ -97,5 +98,71 @@ func TestSendKeysEnterFailureIsNotNoTerminal(t *testing.T) {
 	calls := stubKeys(t, "not found", 0)
 	if err := SendKeys(Terminal{"iTerm tab", "/dev/ttys009"}, "hello", true); !errors.Is(err, ErrNoTerminal) || len(*calls) != 1 {
 		t.Errorf("no iTerm session: ErrNoTerminal before any Enter, got %v after %d calls", err, len(*calls))
+	}
+}
+
+// ClearInput presses ^K ^U pairs: in tmux as key names (never -l), in iTerm
+// as bytes in one write of fewer than 64, so Claude Code reads keys, not a
+// paste.
+func TestClearInputKeys(t *testing.T) {
+	t.Run("tmux", func(t *testing.T) {
+		calls := stubKeys(t, "", 0)
+		if err := ClearInput(Terminal{"tmux pane", "%3"}); err != nil {
+			t.Fatal(err)
+		}
+		want := "tmux send-keys -t %3" + strings.Repeat(" C-k C-u", clearLines)
+		if len(*calls) != 1 || strings.Join((*calls)[0].args, " ") != want {
+			t.Errorf("clear = %v, want %q", *calls, want)
+		}
+	})
+	t.Run("iTerm", func(t *testing.T) {
+		calls := stubKeys(t, "typed\n", 0)
+		if err := ClearInput(Terminal{"iTerm tab", "/dev/ttys009"}); err != nil {
+			t.Fatal(err)
+		}
+		script := (*calls)[0].args[2]
+		pairs := strings.Count(script, "(ASCII character 11) & (ASCII character 21)")
+		if pairs != clearLines || 2*pairs >= 64 || !strings.Contains(script, "newline NO") {
+			t.Errorf("want %d ^K^U pairs under 64 bytes with no newline:\n%s", clearLines, script)
+		}
+	})
+	t.Run("iTerm tab gone", func(t *testing.T) {
+		stubKeys(t, "", 0)
+		if err := ClearInput(Terminal{"iTerm tab", "/dev/ttys009"}); !errors.Is(err, ErrNoTerminal) {
+			t.Errorf("err = %v, want ErrNoTerminal", err)
+		}
+	})
+}
+
+// TypeKeys with Enter is a message: cleared first, ClearDelay before the
+// text, then Enter. Without Enter (a menu digit) nothing is cleared. A failed
+// clear types nothing and is unsent.
+func TestTypeKeysClearsFirst(t *testing.T) {
+	oldFind := FindTerminal
+	FindTerminal = func(int) Terminal { return Terminal{"tmux pane", "%3"} }
+	t.Cleanup(func() { FindTerminal = oldFind })
+	calls := stubKeys(t, "", 0)
+	if where, err := TypeKeys(4242, "a made-up message", true); err != nil || where != "tmux pane" {
+		t.Fatalf("where=%q err=%v", where, err)
+	}
+	c := *calls
+	if len(c) != 3 || !strings.Contains(strings.Join(c[0].args, " "), "C-k C-u") ||
+		strings.Join(c[1].args, " ") != "tmux send-keys -t %3 -l -- a made-up message" ||
+		strings.Join(c[2].args, " ") != "tmux send-keys -t %3 Enter" {
+		t.Fatalf("want clear, text, Enter, got %v", c)
+	}
+	if gap := c[1].at.Sub(c[0].at); gap < ClearDelay {
+		t.Errorf("text came %v after the clear, want at least %v", gap, ClearDelay)
+	}
+
+	calls = stubKeys(t, "", 0)
+	if _, err := TypeKeys(4242, "2", false); err != nil || len(*calls) != 1 || strings.Contains(strings.Join((*calls)[0].args, " "), "C-k") {
+		t.Errorf("a menu digit is pressed alone, never cleared: err=%v calls=%v", err, *calls)
+	}
+
+	calls = stubKeys(t, "", 1)
+	where, err := TypeKeys(4242, "never typed", true)
+	if where != "tmux pane" || !errors.Is(err, ErrNotCleared) || !errors.Is(err, ErrUnsent) || len(*calls) != 1 {
+		t.Errorf("a failed clear types nothing: where=%q err=%v calls=%v", where, err, *calls)
 	}
 }

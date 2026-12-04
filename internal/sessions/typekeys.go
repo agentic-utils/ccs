@@ -155,23 +155,7 @@ var SendKey = func(t Terminal, k Key) error {
 		_, err := proc.RunBounded(5*time.Second, nil, "tmux", append([]string{"send-keys", "-t", t.Target}, k.Tmux...)...)
 		return err
 	case "iTerm tab":
-		chars := make([]string, len(k.Bytes))
-		for i, b := range k.Bytes {
-			chars[i] = fmt.Sprintf("(ASCII character %d)", b)
-		}
-		script := fmt.Sprintf(`tell application "iTerm2"
-	repeat with w in windows
-		repeat with t in tabs of w
-			repeat with s in sessions of t
-				if tty of s is %q then
-					tell s to write text (%s) newline NO
-					return "typed"
-				end if
-			end repeat
-		end repeat
-	end repeat
-end tell`, t.Target, strings.Join(chars, " & "))
-		out, err := proc.RunBounded(5*time.Second, nil, "osascript", "-e", script)
+		out, err := proc.RunBounded(5*time.Second, nil, "osascript", "-e", itermBytes(t.Target, k.Bytes))
 		if err != nil {
 			return err
 		}
@@ -183,10 +167,98 @@ end tell`, t.Target, strings.Join(chars, " & "))
 	return ErrNoTerminal
 }
 
+// itermBytes is the AppleScript that writes the bytes b, with no newline, to
+// the iTerm session on tty; it returns "typed" if it found the session.
+func itermBytes(tty string, b []byte) string {
+	chars := make([]string, len(b))
+	for i, c := range b {
+		chars[i] = fmt.Sprintf("(ASCII character %d)", c)
+	}
+	return fmt.Sprintf(`tell application "iTerm2"
+	repeat with w in windows
+		repeat with t in tabs of w
+			repeat with s in sessions of t
+				if tty of s is %q then
+					tell s to write text (%s) newline NO
+					return "typed"
+				end if
+			end repeat
+		end repeat
+	end repeat
+end tell`, tty, strings.Join(chars, " & "))
+}
+
+// clearLines is how many ^K ^U pairs ClearInput presses: each clears about
+// one line of a multi-line draft. 24 pairs are 48 bytes, under the 64 that
+// Claude Code reads as a paste (see SubmitDelay), so they arrive as keys.
+const clearLines = 24
+
+// ClearDelay is how long ccs waits after ClearInput before typing, so the
+// clear and the text never reach the session in one read (a paste, in which
+// the clearing keys would be text). A var for tests.
+var ClearDelay = 300 * time.Millisecond
+
+// ClearInput empties the session's input box in t before ccs types into it,
+// so a message never joins whatever was left there (a draft, or text an
+// interrupt put back). Claude Code, Codex and agy all read ^K as kill to the
+// end of the line (joining the next line at its end) and ^U as kill to its
+// start (joining the line above at its start), so pairs of them clear a
+// multi-line draft wherever the cursor is, and neither stops a running turn.
+// Their other clears don't fit: Esc and ^C interrupt a busy session (and ^C
+// on an empty box starts quitting), Claude Code's ^L (chat:clearInput) only
+// redraws, and ^U alone clears one line from the cursor back. Never
+// for a menu: callers type only when the session isn't waiting on one. A
+// var, as SendKeys, so tests never reach a real terminal.
+var ClearInput = func(t Terminal) error {
+	keys := make([]byte, 0, 2*clearLines)
+	for range clearLines {
+		keys = append(keys, 0x0b, 0x15) // ^K ^U
+	}
+	switch t.Kind {
+	case "tmux pane":
+		args := []string{"send-keys", "-t", t.Target}
+		for range clearLines {
+			args = append(args, "C-k", "C-u")
+		}
+		_, err := runKeys("tmux", args...)
+		return err
+	case "iTerm tab":
+		out, err := runKeys("osascript", "-e", itermBytes(t.Target, keys))
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(string(out)) != "typed" {
+			return ErrNoTerminal
+		}
+		return nil
+	}
+	return ErrNoTerminal
+}
+
+// ErrNotCleared: the session's input box couldn't be cleared, so nothing was
+// typed (it would have joined whatever is there). A timeout may still have
+// cleared it.
+var ErrNotCleared = fmt.Errorf("%w: couldn't clear its input box first", ErrUnsent)
+
+// TypeCleared clears t's input box (ClearInput), waits ClearDelay, then types
+// text and presses Enter (SendKeys): how ccs types a message or a command
+// for the user. A clear that finds no terminal is ErrNoTerminal; any other
+// clear failure is ErrNotCleared (an ErrUnsent), with nothing typed.
+func TypeCleared(t Terminal, text string) error {
+	if err := ClearInput(t); errors.Is(err, ErrNoTerminal) {
+		return err
+	} else if err != nil {
+		return fmt.Errorf("%w (%v)", ErrNotCleared, err)
+	}
+	time.Sleep(ClearDelay)
+	return SendKeys(t, text, true)
+}
+
 // TypeKeys types text into the terminal running pid (FindTerminal, then
-// SendKeys), pressing Enter after it when enter is set (a digit alone picks
-// a question menu's option). where names what it used ("" if nothing found
-// it).
+// SendKeys). With enter set it's a message: the input box is cleared first
+// and Enter pressed after it (TypeCleared). Without, the text is pressed as
+// it is (a digit alone picks a question menu's option). where names what it
+// used ("" if nothing found it).
 func TypeKeys(pid int, text string, enter bool) (where string, err error) {
 	if strings.ContainsFunc(text, func(r rune) bool { return r < 0x20 || r == 0x7f || r == utf8.RuneError }) {
 		return "terminal", errors.New("the message contains control characters")
@@ -195,7 +267,11 @@ func TypeKeys(pid int, text string, enter bool) (where string, err error) {
 	if t.Kind == "" {
 		return "", nil
 	}
-	if err := SendKeys(t, text, enter); errors.Is(err, ErrNoTerminal) {
+	send := func() error { return SendKeys(t, text, false) }
+	if enter {
+		send = func() error { return TypeCleared(t, text) }
+	}
+	if err := send(); errors.Is(err, ErrNoTerminal) {
 		return "", nil
 	} else if err != nil {
 		return t.Kind, err

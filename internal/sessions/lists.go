@@ -41,6 +41,27 @@ type Item struct {
 // Open: not ticked yet.
 func (t Item) Open() bool { return t.Done.IsZero() }
 
+// OpenBox and DoneBox mark an open and a done item wherever ccs draws a list
+// (the preview, ^O, the MCP tools' text). Both are East Asian neutral, one
+// cell in go-runewidth and lipgloss, and not emoji (☑ U+2611 is, so it isn't
+// used). Coding fonts such as 0xProto lack them, so macOS draws them from
+// Apple Symbols: about 0.9 cells of ink that ends a fraction past its cell,
+// so each is always followed by a space, never by text. ▢ (U+25A2, from
+// Hiragino Sans at 1.6 cells) overlapped what followed it; ⎕ (U+2395) read as
+// an empty rectangle.
+const (
+	OpenBox = "☐"
+	DoneBox = "☒"
+)
+
+// Box is OpenBox or DoneBox, as t is open or done.
+func (t Item) Box() string {
+	if t.Open() {
+		return OpenBox
+	}
+	return DoneBox
+}
+
 // List is one named list of a session's.
 type List struct {
 	Next  int    `json:"next"` // the id the next item gets

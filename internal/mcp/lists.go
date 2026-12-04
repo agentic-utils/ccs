@@ -218,14 +218,10 @@ func deref(s *string) string {
 	return *s
 }
 
-// itemLine is one item as the tools print it: [ ] or [x], its text, then
-// its assignee, link and, once done, when.
+// itemLine is one item as the tools print it: ☐ or ☒ (Item.Box), its text,
+// then its assignee, link and, once done, when.
 func itemLine(t sessions.Item, now time.Time) string {
-	box := "[ ]"
-	if !t.Open() {
-		box = "[x]"
-	}
-	parts := []string{box + " " + t.Text}
+	parts := []string{t.Box() + " " + t.Text}
 	if t.Assignee != "" {
 		parts = append(parts, "→ "+t.Assignee)
 	}

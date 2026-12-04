@@ -45,15 +45,15 @@ func TestListToolsOnOwnLists(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, _ = listTool(t, "list_items", nil)
-	if !strings.Contains(out, "orch's todos: 1 open, 1 done") || !strings.Contains(out, "#2 [ ] write the docs") || strings.Contains(out, "merge the auth") || !strings.Contains(out, "other lists: ideas (1 open)") {
+	if !strings.Contains(out, "orch's todos: 1 open, 1 done") || !strings.Contains(out, "#2 ☐ write the docs") || strings.Contains(out, "merge the auth") || !strings.Contains(out, "other lists: ideas (1 open)") {
 		t.Errorf("todos without done:\n%s", out)
 	}
 	out, _ = listTool(t, "list_items", map[string]any{"include_done": true})
-	if !strings.Contains(out, "#1 [x] merge the auth PR · → worker-a · https://github.com/o/r/pull/7 · done") {
+	if !strings.Contains(out, "#1 ☒ merge the auth PR · → worker-a · https://github.com/o/r/pull/7 · done") {
 		t.Errorf("todos with done:\n%s", out)
 	}
 	out, _ = listTool(t, "list_items", map[string]any{"list": "ideas"})
-	if !strings.Contains(out, "orch's ideas: 1 open") || !strings.Contains(out, "#1 [ ] cache PR lookups") || !strings.Contains(out, "other lists: todos (1 open)") {
+	if !strings.Contains(out, "orch's ideas: 1 open") || !strings.Contains(out, "#1 ☐ cache PR lookups") || !strings.Contains(out, "other lists: todos (1 open)") {
 		t.Errorf("ideas:\n%s", out)
 	}
 	out, _ = listTool(t, "list_items", map[string]any{"all": true})
@@ -79,7 +79,7 @@ func TestTodoToolsStillAnswer(t *testing.T) {
 	if out, err := listTool(t, "todo_add", map[string]any{"text": "old name"}); err != nil || !strings.Contains(out, "orch's todos") {
 		t.Fatalf("todo_add: %q %v", out, err)
 	}
-	if out, _ := listTool(t, "todo_list", nil); !strings.Contains(out, "#1 [ ] old name") {
+	if out, _ := listTool(t, "todo_list", nil); !strings.Contains(out, "#1 ☐ old name") {
 		t.Errorf("todo_list:\n%s", out)
 	}
 	for _, tool := range mcpTools {
@@ -196,8 +196,8 @@ func TestListItemsTree(t *testing.T) {
 	for _, want := range []string{
 		"boss's todos: 1 open",
 		"below boss: 4 sessions (1 running); open items on their todos:",
-		"worker-b (running, child) · todos: 1 open\n  #1 [ ] fix the flaky test · → worker-b · https://github.com/o/r/pull/9",
-		"worker-c (closed, under sub-orch) · todos: 1 open\n  #1 [ ] write the migration",
+		"worker-b (running, child) · todos: 1 open\n  #1 ☐ fix the flaky test · → worker-b · https://github.com/o/r/pull/9",
+		"worker-c (closed, under sub-orch) · todos: 1 open\n  #1 ☐ write the migration",
 		"2 more sessions below with nothing open",
 		"passing its session and id",
 	} {
@@ -233,11 +233,25 @@ func TestListItemsTreeIsCapped(t *testing.T) {
 	}
 	sessions.SetParents(recs)
 	out, _ := listTool(t, "list_items", map[string]any{"tree": true})
-	if n := strings.Count(out, "[ ] item"); n != treeItemsMax {
+	if n := strings.Count(out, "☐ item"); n != treeItemsMax {
 		t.Errorf("shown %d items, want %d", n, treeItemsMax)
 	}
 	total := (treeSessionsMax + 5) * 5
 	if !strings.Contains(out, fmt.Sprintf("cut: %d more open items", total-treeItemsMax)) {
 		t.Errorf("cut not said:\n%s", out[strings.LastIndex(out, "\n\n"):])
+	}
+}
+
+// The tools print ☐ for an open item and ☒ for a done one, each followed by
+// a space: the box's ink ends past its cell.
+func TestItemLineBoxes(t *testing.T) {
+	now := time.Now()
+	open := itemLine(sessions.Item{Text: "feed the cat"}, now)
+	done := itemLine(sessions.Item{Text: "walk the dog", Done: now.Add(-time.Hour)}, now)
+	if !strings.HasPrefix(open, "☐ feed the cat") || !strings.HasPrefix(done, "☒ walk the dog") {
+		t.Errorf("open %q, done %q", open, done)
+	}
+	if strings.Contains(open+done, "[ ]") || strings.Contains(open+done, "[x]") {
+		t.Errorf("ASCII boxes left: %q %q", open, done)
 	}
 }

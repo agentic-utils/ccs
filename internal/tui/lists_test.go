@@ -9,6 +9,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mattn/go-runewidth"
 
@@ -84,7 +85,7 @@ func TestListPopupIsViewOnly(t *testing.T) {
 	waiting, _ := sessions.ListChangesWaiting(time.Second)
 	m = openPop(m)
 	v = strip2(m.View())
-	if !strings.Contains(v, "todos 2") || !strings.Contains(v, "[ ] #1 merge the auth PR · @worker-a") {
+	if !strings.Contains(v, "todos 2") || !strings.Contains(v, "☐ #1 merge the auth PR · @worker-a") {
 		t.Errorf("popup:\n%s", v)
 	}
 	if !strings.Contains(v, listChangeHint) {
@@ -167,7 +168,7 @@ func TestListPopupCursor(t *testing.T) {
 	}
 	m = openPop(m)
 	v := strip2(m.View())
-	if !strings.Contains(v, "› [ ] #1 item 01") || strings.Contains(v, "item 40") || !strings.Contains(v, "1/40") || !strings.Contains(v, "move") || strings.Contains(v, "of 40") {
+	if !strings.Contains(v, "› ☐ #1 item 01") || strings.Contains(v, "item 40") || !strings.Contains(v, "1/40") || !strings.Contains(v, "move") || strings.Contains(v, "of 40") {
 		t.Fatalf("the top of a long list, the cursor on its first row and 1/40 by the tabs:\n%s", v)
 	}
 	if strings.Contains(v, "enter") {
@@ -183,7 +184,7 @@ func TestListPopupCursor(t *testing.T) {
 	if m.linksCursor != 39 {
 		t.Errorf("the cursor stops at the end: %d", m.linksCursor)
 	}
-	if v := strip2(m.View()); !strings.Contains(v, "› [ ] #40 item 40") || !strings.Contains(v, "40/40") {
+	if v := strip2(m.View()); !strings.Contains(v, "› ☐ #40 item 40") || !strings.Contains(v, "40/40") {
 		t.Errorf("the end in view:\n%s", v)
 	}
 	m = m.linksMouse(tea.MouseMsg{Button: tea.MouseButtonWheelUp, Action: tea.MouseActionPress})
@@ -212,14 +213,14 @@ func TestTodoCountAndBlock(t *testing.T) {
 	sessions.AddItem(sessions.ListActor{Name: "boss"}, sessions.ListOwner{Name: "boss", List: "ideas"}, "idea", "", "", time.Now())
 	m.reloadLists()
 	conv := m.filtered[m.cursor].conv
-	if cell := m.todoCell(conv, false); cell != "[ ]2" {
+	if cell := m.todoCell(conv, false); cell != "☐ 2" {
 		t.Errorf("the summary counts open todos only: %q", cell)
 	}
-	if r := m.sidebarRow(m.filtered[m.cursor], false, 48); strings.Contains(r[0]+r[1], "[ ]") {
+	if r := m.sidebarRow(m.filtered[m.cursor], false, 48); strings.Contains(r[0]+r[1], "☐") {
 		t.Errorf("the row shows no todo count: %q", r)
 	}
 	lines := strip2(strings.Join(m.todoLines(m.filtered[m.cursor].conv, 100), "\n"))
-	if !strings.Contains(lines, "Todos:   [ ] one") || !strings.Contains(lines, "ideas 1 · ^O all") {
+	if !strings.Contains(lines, "Todos:   ☐ one") || !strings.Contains(lines, "ideas 1 · ^O all") {
 		t.Errorf("block:\n%s", lines)
 	}
 }
@@ -254,11 +255,11 @@ func TestListsFromChildren(t *testing.T) {
 	m.launchLoaded = false
 	m.reloadParents()
 	m.reloadLists()
-	if cell := m.todoCell(m.filtered[m.cursor].conv, false); cell != "[ ]1+3" {
+	if cell := m.todoCell(m.filtered[m.cursor].conv, false); cell != "☐ 1+3" {
 		t.Errorf("the summary counts its own and those below: %q", cell)
 	}
 	lines := strip2(strings.Join(m.todoLines(m.filtered[m.cursor].conv, 100), "\n"))
-	if !strings.Contains(lines, "Todos:   [ ] own") || !strings.Contains(lines, "3 open on children · ^O all") {
+	if !strings.Contains(lines, "Todos:   ☐ own") || !strings.Contains(lines, "3 open on children · ^O all") {
 		t.Errorf("the block counts the children's todos on its last line:\n%s", lines)
 	}
 	for _, gone := range []string{"from children", "kid-a", "kid task", "grandkid"} {
@@ -268,14 +269,14 @@ func TestListsFromChildren(t *testing.T) {
 	}
 	m = openPop(m)
 	v := strip2(m.View())
-	for _, want := range []string{"todos 4", "1/4", "› [ ] #1 own", "─ from children · 3 open on 2 sessions ─", "  kid-a · [ ] #1 kid task", "  grandkid (closed) · [ ] #1 deep task", "  grandkid (closed) · [ ] #2 deep two"} {
+	for _, want := range []string{"todos 4", "1/4", "› ☐ #1 own", "─ from children · 3 open on 2 sessions ─", "  kid-a · ☐ #1 kid task", "  grandkid (closed) · ☐ #1 deep task", "  grandkid (closed) · ☐ #2 deep two"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("^O's todos tab shows the children's items, a closed one's too, counted in its tab (missing %q):\n%s", want, v)
 		}
 	}
 	// The filter matches the child's name as well as the item's text.
 	m = listType(m, "grandkid")
-	if v := strip2(m.View()); !strings.Contains(v, "1/2") || !strings.Contains(v, "› grandkid (closed) · [ ] #1 deep task") || strings.Contains(v, "kid task") || strings.Contains(v, "#1 own") {
+	if v := strip2(m.View()); !strings.Contains(v, "1/2") || !strings.Contains(v, "› grandkid (closed) · ☐ #1 deep task") || strings.Contains(v, "kid task") || strings.Contains(v, "#1 own") {
 		t.Errorf("filtered to grandkid's rows:\n%s", v)
 	}
 
@@ -283,7 +284,7 @@ func TestListsFromChildren(t *testing.T) {
 	sessions.WithLists(func(l *sessions.ListsFile) bool { delete(l.Sessions, "boss"); return true })
 	m.listsLoaded = false
 	m.reloadLists()
-	if cell := m.todoCell(m.filtered[m.cursor].conv, false); cell != "[ ]+3" {
+	if cell := m.todoCell(m.filtered[m.cursor].conv, false); cell != "☐ +3" {
 		t.Errorf("cell %q", cell)
 	}
 	if lines := strip2(strings.Join(m.todoLines(m.filtered[m.cursor].conv, 100), "\n")); !strings.Contains(lines, "Todos:   3 open on children · ^O all") {
@@ -292,35 +293,113 @@ func TestListsFromChildren(t *testing.T) {
 }
 
 // TestListGlyphsAreOneCell pins the marks the lists draw beside text to one
-// cell that no terminal setting or fallback font widens: runewidth 1, not
-// East Asian ambiguous (iTerm's "ambiguous characters are double width"
-// doubles those) and not one of the emoji-prone symbols narrowSymbols
-// screens. ▢ broke this in iTerm through a 1.6-cell fallback glyph.
+// cell that no terminal setting widens: runewidth 1, not East Asian ambiguous
+// (iTerm's "ambiguous characters are double width" doubles those) and not one
+// of the emoji-prone symbols narrowSymbols screens unless it's one of the
+// boxes, which Unicode's emoji-data lists only as Extended_Pictographic, never
+// Emoji (☑ U+2611 is Emoji, so it isn't used). ▢ broke this in iTerm through a
+// 1.6-cell fallback glyph from Hiragino Sans; ☐ and ☒ come from Apple Symbols,
+// under a cell of ink that ends just past it, so a space always follows them
+// (TestListBoxesAreFollowedBySpace).
 func TestListGlyphsAreOneCell(t *testing.T) {
 	extras := ansi.Strip(itemExtras(sessions.Item{Assignee: "worker-a"}))
 	if !strings.Contains(extras, "@worker-a") {
 		t.Errorf("assignee drawn as %q", extras)
 	}
+	boxes := map[rune]bool{'☐': true, '☒': true}
 	// · is ccs's separator on every row, ambiguous but in the coding fonts
 	// themselves (0xProto, Menlo, Monaco), so never a fallback glyph
-	for _, r := range todoGlyph + strings.ReplaceAll(extras, "·", "") {
+	for _, r := range sessions.OpenBox + sessions.DoneBox + todoGlyph + strings.ReplaceAll(extras, "·", "") {
 		if r < 0x80 {
 			continue
 		}
 		if w := runewidth.RuneWidth(r); w != 1 {
 			t.Errorf("%q (U+%04X) is %d cells", r, r, w)
 		}
+		if w := ansi.StringWidth(string(r)); w != 1 {
+			t.Errorf("%q (U+%04X) is %d cells to ansi", r, r, w)
+		}
+		if w := lipgloss.Width(string(r)); w != 1 {
+			t.Errorf("%q (U+%04X) is %d cells to lipgloss", r, r, w)
+		}
 		if runewidth.IsAmbiguousWidth(r) {
 			t.Errorf("%q (U+%04X) is East Asian ambiguous", r, r)
 		}
-		if (r >= 0x2600 && r <= 0x27BF || r >= 0x2B00 && r <= 0x2BFF) && !narrowSymbols[r] {
+		if (r >= 0x2600 && r <= 0x27BF || r >= 0x2B00 && r <= 0x2BFF) && !narrowSymbols[r] && !boxes[r] {
 			t.Errorf("%q (U+%04X) may draw as an emoji", r, r)
 		}
 	}
-	// The box is ASCII, as the ^O list rows draw it: ▢ and ⎕ both fell back
-	// to other fonts, one too wide, one a missing-glyph box.
-	if todoGlyph != "[ ]" {
-		t.Errorf("todoGlyph %q", todoGlyph)
+	// ▢ fell back to a font 1.6 cells wide, ⎕ read as an empty rectangle,
+	// and [ ] / [x] took three cells for one mark.
+	if sessions.OpenBox != "☐" || sessions.DoneBox != "☒" || todoGlyph != sessions.OpenBox {
+		t.Errorf("boxes %q %q, todoGlyph %q", sessions.OpenBox, sessions.DoneBox, todoGlyph)
+	}
+}
+
+// boxNotSpaced is the first box in s (escape codes stripped) followed by
+// anything but a space, "" when every one is.
+func boxNotSpaced(s string) string {
+	plain := []rune(ansi.Strip(s))
+	for i, r := range plain {
+		if r != '☐' && r != '☒' {
+			continue
+		}
+		if i+1 >= len(plain) || plain[i+1] != ' ' {
+			return string(plain[i:min(i+4, len(plain))])
+		}
+	}
+	return ""
+}
+
+// Every place the TUI draws a box: the summary's count, the details' Todos
+// block, and ^O's own rows (open and done) and children's rows. A box's ink
+// ends past its cell, so a space always follows it.
+func TestListBoxesAreFollowedBySpace(t *testing.T) {
+	m := listModel(t)
+	o := sessions.ListOwner{Name: "boss", ID: "o"}
+	for _, s := range []string{"paint the fence", "sweep the yard"} {
+		if _, err := sessions.AddItem(sessions.ListActor{Name: "boss"}, o, s, "", "", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := sessions.TickItem(sessions.ListActor{Name: "boss"}, o, 2, false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := sessions.SetParents([]sessions.ParentRec{{Child: "kid", Parent: "boss", ParentID: "o"}}); err != nil {
+		t.Fatal(err)
+	}
+	sessions.AddItem(sessions.ListActor{Name: "kid"}, sessions.ListOwner{Name: "kid"}, "water the plants", "", "", time.Now())
+	m.reloadParents()
+	m.reloadLists()
+	conv := m.filtered[m.cursor].conv
+	if conv.Title != "boss" {
+		t.Fatalf("selected %q", conv.Title)
+	}
+	cell := m.todoCell(conv, true)
+	if ansi.Strip(cell) != "☐ 1+1" || boxNotSpaced(cell) != "" {
+		t.Errorf("summary count %q", ansi.Strip(cell))
+	}
+	block := strings.Join(m.todoLines(conv, 100), "\n")
+	if !strings.Contains(ansi.Strip(block), "☐ paint the fence") || boxNotSpaced(block) != "" {
+		t.Errorf("todos block:\n%s", ansi.Strip(block))
+	}
+	m = openPop(m)
+	rows := m.listTabRows("todos")
+	var all []string
+	for _, r := range rows {
+		all = append(all, ansi.Strip(r.text))
+		if b := boxNotSpaced(r.text); b != "" {
+			t.Errorf("row %q: box then %q", ansi.Strip(r.text), b)
+		}
+	}
+	joined := strings.Join(all, "\n")
+	for _, want := range []string{"☐ #1 paint the fence", "☒ #2 sweep the yard", "kid (closed) · ☐ #1 water the plants"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("no %q in:\n%s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "[ ]") || strings.Contains(joined, "[x]") {
+		t.Errorf("ASCII boxes left:\n%s", joined)
 	}
 }
 
@@ -354,7 +433,7 @@ func TestListChildrenCountMatchesRows(t *testing.T) {
 	m.launchLoaded = false
 	m.reloadParents()
 	m.reloadLists()
-	if cell := m.todoCell(m.filtered[m.cursor].conv, false); cell != "[ ]+10" {
+	if cell := m.todoCell(m.filtered[m.cursor].conv, false); cell != "☐ +10" {
 		t.Errorf("the summary line counts the closed child's items too: %q", cell)
 	}
 	m.height = 60
@@ -363,13 +442,13 @@ func TestListChildrenCountMatchesRows(t *testing.T) {
 	if !strings.Contains(v, "todos 10") || !strings.Contains(v, "─ from children · 10 open on 3 sessions ─") || !strings.Contains(v, "1/10") {
 		t.Errorf("tab, heading and counter agree:\n%s", v)
 	}
-	if n := strings.Count(v, "[ ] #"); n != 10 {
+	if n := strings.Count(v, "☐ #"); n != 10 {
 		t.Errorf("%d rows, want every one of the 10:\n%s", n, v)
 	}
 	if strings.Contains(v, "more on") {
 		t.Errorf("nothing folded away:\n%s", v)
 	}
-	if !strings.Contains(v, "worker-c (closed) · [ ] #8 gamma task 8") || !strings.Contains(v, "worker-a · [ ] #1 alpha task") {
+	if !strings.Contains(v, "worker-c (closed) · ☐ #8 gamma task 8") || !strings.Contains(v, "worker-a · ☐ #1 alpha task") {
 		t.Errorf("running and closed children both listed, the closed one marked:\n%s", v)
 	}
 	// A short screen scrolls the same rows, the heading counting them all.
@@ -377,7 +456,7 @@ func TestListChildrenCountMatchesRows(t *testing.T) {
 	for range 5 {
 		m, _ = key(m, tea.KeyMsg{Type: tea.KeyPgDown})
 	}
-	if v := strip2(m.View()); !strings.Contains(v, "10/10") || !strings.Contains(v, "› worker-c (closed) · [ ] #8 gamma task 8") {
+	if v := strip2(m.View()); !strings.Contains(v, "10/10") || !strings.Contains(v, "› worker-c (closed) · ☐ #8 gamma task 8") {
 		t.Errorf("the last row reachable on a short screen:\n%s", v)
 	}
 }

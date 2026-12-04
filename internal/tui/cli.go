@@ -67,8 +67,13 @@ Usage: ccs [filter] [-- claude-flags...]
                             one Sonnet call plans it, you see the plan and answer y/N (--yes for scripts);
                             then it launches the orchestrators it needs and tells live sessions;
                             --undo puts back the records the last one wrote, after asking
-       ccs close <name>     Stop the named session and close its tab (--graceful asks it to
-                            finish and say what's left first)
+       ccs close [--force] [--timeout 2m] <name>
+                            Close the named session and its tab. A Claude Code session first gets a
+                            turn (2m at most) to review its todos and hand open items to its parent or
+                            a sibling; then its PR and Slack claims and children move to its parent,
+                            which is told (and its open todos, if it ran out of time). Codex and agy
+                            are stopped at once, their todos and claims moved by ccs. --force stops
+                            it at once, with no turn and no handover (--handover refuses without a parent)
        ccs restart [--force] <name>
                             Stop the named session and resume the same conversation in a new tab, with
                             the same name, folder and flags; refused mid-turn unless --force. A session
@@ -350,7 +355,7 @@ func Main(v string) {
 		os.Exit(profiling.Run(args[1:], os.Stdout, os.Stderr))
 	}
 	if len(args) > 0 && args[0] == "watch" {
-		github.SessionTick = mcp.WatchSessions
+		github.SessionTick, github.SessionTickDrain = mcp.WatchSessions, mcp.DrainReaps
 		serveProfiles(profiling.RoleWatch) // os.Exit skips a stop; the next ccs sweeps its socket
 		os.Exit(github.RunWatch(args[1:]))
 	}

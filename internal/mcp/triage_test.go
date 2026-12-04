@@ -381,7 +381,7 @@ func TestWatchSessionsWritesEvents(t *testing.T) {
 	os.Remove(github.PREventsPath())
 	os.Remove(sessionEventsPath()) // what an earlier run of this test saw
 	for range 2 {
-		if err := WatchSessions(DefaultStallAfter, now); err != nil {
+		if err := WatchSessions(github.SessionTickOpts{StallAfter: DefaultStallAfter, Now: now}); err != nil {
 			t.Fatal(err)
 		}
 	}

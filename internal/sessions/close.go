@@ -133,11 +133,23 @@ type graceful struct {
 	offset    int64  // the transcript's size when the notice was sent
 	ref       string // the notice's mark
 	how       string
+	// noNotice: refused because no notice could reach it (Codex, agy, no
+	// socket, a send that failed); nothing was stopped.
+	noNotice bool
+	// ranOut: stopped at the timeout, not after going idle.
+	ranOut bool
 }
 
 // closeGraceful is CloseGracefullyNotifyID with the notice's text from
 // notice, given the notice's mark.
 func closeGraceful(name, id string, timeout time.Duration, onSent func(pid int), notice func(ref string) string) (string, graceful, error) {
+	return closeGracefulHold(name, id, timeout, onSent, notice, nil)
+}
+
+// closeGracefulHold is closeGraceful asking hold, once the wait has ended
+// and just before the stop, whether to keep the session running: a non-nil
+// error leaves it running and is returned (Close's open todos).
+func closeGracefulHold(name, id string, timeout time.Duration, onSent func(pid int), notice func(ref string) string, hold func(g graceful) error) (string, graceful, error) {
 	var g graceful
 	if timeout <= 0 {
 		timeout = GracefulTimeout
@@ -159,6 +171,7 @@ func closeGraceful(name, id string, timeout time.Duration, onSent func(pid int),
 	if err != nil || f.SessionID == "" {
 		// Codex and agy have no session file and no socket: nothing can ask
 		// them to wrap up.
+		g.noNotice = true
 		return "", g, fmt.Errorf("%s (pid %d) isn't a Claude Code session ccs can send a notice to (%s), so it can't be closed gracefully: %s", name, pid, notClaude(pid), plain)
 	}
 	if f.Name != name {
@@ -166,6 +179,10 @@ func closeGraceful(name, id string, timeout time.Duration, onSent func(pid int),
 	}
 	if id != "" && f.SessionID != id {
 		return "", g, fmt.Errorf("%s (pid %d) isn't session %s any more: %s", name, pid, id, plain)
+	}
+	if f.Socket == "" {
+		g.noNotice = true
+		return "", g, fmt.Errorf("%s (pid %d) has no message socket, so it can't be sent a notice: %s", name, pid, plain)
 	}
 	tty := proc.TTYOf(pid)
 	if tty == "" {
@@ -181,6 +198,7 @@ func closeGraceful(name, id string, timeout time.Duration, onSent func(pid int),
 	ref := hex.EncodeToString(b[:])
 	sent := time.Now()
 	if err := SendCloseNotice(pid, f, notice(ref)); err != nil {
+		g.noNotice = true
 		return "", g, fmt.Errorf("couldn't ask %s (pid %d) to wrap up: %v: %s", name, pid, err, plain)
 	}
 	state.LogActivity("close %s: asked it to wrap up (notice %s), waiting up to %s", name, ref, timeout)
@@ -193,7 +211,7 @@ func closeGraceful(name, id string, timeout time.Duration, onSent func(pid int),
 	// notice is in its transcript, so the idle it's in now isn't the one it
 	// was in before it read it.
 	deadline := sent.Add(timeout)
-	arrived, sawBusy, how, replaced := false, false, "", false
+	arrived, sawBusy, how, replaced, ranOut := false, false, "", false, false
 	for how == "" {
 		Sleep(GracefulPoll)
 		switch cur, err := ReadSessionFile(pid); {
@@ -214,6 +232,7 @@ func closeGraceful(name, id string, timeout time.Duration, onSent func(pid int),
 			}
 		}
 		if how == "" && time.Now().After(deadline) {
+			ranOut = true
 			switch {
 			case !arrived:
 				how = fmt.Sprintf("the notice never showed in its transcript within %s (it may be holding it for approval), so it was stopped without wrapping up", timeout)
@@ -229,7 +248,7 @@ func closeGraceful(name, id string, timeout time.Duration, onSent func(pid int),
 		}
 	}
 	state.LogActivity("close %s: %s", name, how)
-	g = graceful{pid: pid, sessionID: f.SessionID, path: path, offset: offset, ref: ref, how: how}
+	g = graceful{pid: pid, sessionID: f.SessionID, path: path, offset: offset, ref: ref, how: how, ranOut: ranOut}
 	// Its conversation ended while the process lives on (/clear, or a resume
 	// in place): whatever runs there now isn't what was asked to wrap up, so
 	// it's left running.
@@ -240,6 +259,12 @@ func closeGraceful(name, id string, timeout time.Duration, onSent func(pid int),
 	if !proc.PIDAlive(pid) {
 		CloseTab(tty)
 		return fmt.Sprintf("%s (pid %d): %s%s", name, pid, how, said), g, nil
+	}
+	if hold != nil {
+		if err := hold(g); err != nil {
+			state.LogActivity("close %s: %s; left running: %v", name, how, err)
+			return "", g, err
+		}
 	}
 	msg, err := CloseSession(name, pid, f.SessionID)
 	if err != nil {
@@ -252,11 +277,19 @@ func closeGraceful(name, id string, timeout time.Duration, onSent func(pid int),
 func RunClose(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("close", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	graceful := fs.Bool("graceful", false, "ask the session to wrap up first (finish or stop safely, remove its worktrees, say what's left), and stop it once it goes idle")
-	handover := fs.Bool("handover", false, "ask the session to hand its leftovers to its parent (SendMessage), stop it once it goes idle, and move its PR claims and child sessions to the parent; implies --graceful")
-	timeout := fs.Duration("timeout", GracefulTimeout, "with --graceful or --handover: how long to wait before stopping it anyway")
+	force := fs.Bool("force", false, "stop it at once, with no turn to wrap up or hand over (for a stuck session); refused while it has open todos unless --todos answers")
+	todos := fs.String("todos", "", "the user's answer for todos it still has open: move (to its parent's todos, then close) or leave (close, leaving them on its list); without it, open todos keep it running")
+	graceful := fs.Bool("graceful", false, "the default now; kept so older scripts work")
+	handover := fs.Bool("handover", false, "as the default, but refused (nothing sent or stopped) when it has no running parent or can't be sent the notice")
+	timeout := fs.Duration("timeout", GracefulTimeout, "how long its turn may take before it is stopped anyway")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: ccs close [--graceful | --handover] [--timeout 2m] <name>\n\nStop the named session and close its tab.")
+		fmt.Fprintln(stderr, "usage: ccs close [--force | --handover] [--todos move|leave] [--timeout 2m] <name>\n\n"+
+			"Close the named session and its tab. A Claude Code session first gets a turn: it is asked to evaluate\n"+
+			"its own todos (tick, drop, or hand items to its parent or a sibling) and send its parent its handover,\n"+
+			"and is stopped once it goes idle (or at --timeout). If todos are still open then, it is left running\n"+
+			"and you're asked: close it again with --todos move (to its parent's todos) or --todos leave.\n"+
+			"Once closed, its PR and Slack claims and child sessions move to its parent, which is told.\n"+
+			"A Codex or agy session gets no turn: it is stopped at once, unless it has open todos and no --todos.")
 		fs.PrintDefaults()
 	}
 	// The name may come first, as it always did.
@@ -276,16 +309,13 @@ func RunClose(args []string, stdout, stderr io.Writer) int {
 		fs.Usage()
 		return 2
 	}
+	if *force && (*graceful || *handover) {
+		fmt.Fprintln(stderr, "ccs close: --force stops it at once: drop --graceful and --handover")
+		return 2
+	}
 	var msg string
 	var err error
-	switch {
-	case *handover:
-		msg, err = CloseHandover(name, "", *timeout, nil)
-	case *graceful:
-		msg, err = CloseGracefully(name, *timeout)
-	default:
-		msg, err = CloseByName(name)
-	}
+	msg, err = Close(name, CloseOpts{Timeout: *timeout, Force: *force, Todos: *todos, RequireParent: *handover})
 	if err != nil {
 		fmt.Fprintln(stderr, "ccs close:", err)
 		return 1

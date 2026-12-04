@@ -304,8 +304,10 @@ func RunWatch(args []string) int {
 	noAutoClaim := fs.Bool("no-auto-claim", false, "don't claim a PR for the running Claude Code session whose gh pr create opened it")
 	noSessionEvents := fs.Bool("no-session-events", false, "don't emit session_stalled, session_done, session_active, session_started and session_ended as live sessions stall (idle with nothing pending), finish, work again, start and end")
 	stallAfter := fs.Duration("stall-after", 15*time.Minute, "how long a live session must be idle, with nothing pending, before session_stalled")
+	reapAfter := fs.Duration("reap-after", 10*time.Minute, "how long a session under a parent must sit idle (or done) with nothing open (no open todos, PRs, Slack threads, tasks, subagents, wake-ups or running children) before ccs closes it as close_session does: a turn to hand over, then stopped (session_reaped)")
+	noReap := fs.Bool("no-reap", false, "never close idle sessions (no session_reaped)")
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "Usage: ccs watch [flags]\n\nWatch an author's open PRs and append one JSON line per change to\n%s (and stdout).\nEvents: watch_started, new, ready, needs_review, review_not_needed, checks_failing, checks_passed,\nconflicts, approved, changes_requested, threads_unresolved, threads_resolved, threads_unanswered, blocked, unblocked, blocked_automerge, merged_early, dependency_dropped, waits_on_closed (ccs depends), merged, closed, claimed; unless --no-session-events, session_stalled and session_done (a live session idle past --stall-after with nothing pending, or saying it is finished, as ccs sessions --triage buckets it), session_active (it left either), session_started and session_ended; unless --no-nudge, nudged and nudge_failed (the live sessions that claimed a PR are told of its failing\nchecks, conflicts and new unanswered review threads). new says which local session opened the PR\n(opened_by, origin) and merged which one merged it or turned on auto-merge (merged_by, merge),\nread from the sessions' transcripts. Only one ccs watch runs at a time.\n\n", PREventsPath())
+		fmt.Fprintf(fs.Output(), "Usage: ccs watch [flags]\n\nWatch an author's open PRs and append one JSON line per change to\n%s (and stdout).\nEvents: watch_started, new, ready, needs_review, review_not_needed, checks_failing, checks_passed,\nconflicts, approved, changes_requested, threads_unresolved, threads_resolved, threads_unanswered, blocked, unblocked, blocked_automerge, merged_early, dependency_dropped, waits_on_closed (ccs depends), merged, closed, claimed; unless --no-session-events, session_stalled and session_done (a live session idle past --stall-after with nothing pending, or saying it is finished, as ccs sessions --triage buckets it), session_active (it left either), session_started and session_ended; unless --no-reap too, session_reaped (a session under a parent idle past --reap-after with nothing open, closed with a turn to hand over first; never Codex, agy, the orchestrator or a pinned session); unless --no-nudge, nudged and nudge_failed (the live sessions that claimed a PR are told of its failing\nchecks, conflicts and new unanswered review threads). new says which local session opened the PR\n(opened_by, origin) and merged which one merged it or turned on auto-merge (merged_by, merge),\nread from the sessions' transcripts. Only one ccs watch runs at a time.\n\n", PREventsPath())
 		fs.PrintDefaults()
 	}
 	for _, a := range args {
@@ -341,12 +343,19 @@ func RunWatch(args []string) int {
 			afterPass(!*noNudge)
 		}
 		if SessionTick != nil && !*noSessionEvents {
-			if err := SessionTick(*stallAfter, time.Now()); err != nil {
+			o := SessionTickOpts{StallAfter: *stallAfter, ReapAfter: *reapAfter, Now: time.Now()}
+			if *noReap || *reapAfter <= 0 {
+				o.ReapAfter = 0
+			}
+			if err := SessionTick(o); err != nil {
 				fmt.Fprintln(os.Stderr, "ccs watch:", err)
 				state.LogActivity("session events: %v", err)
 			}
 		}
 		if *once {
+			if SessionTickDrain != nil {
+				SessionTickDrain() // closes the tick started finish before the process goes
+			}
 			return 0
 		}
 		time.Sleep(*interval)
@@ -357,7 +366,20 @@ func RunWatch(args []string) int {
 // that entered those buckets (ccs sessions --triage), after every pass,
 // whether or not GitHub answered: set by the caller, since the triage lives
 // in the mcp package, which imports this one.
-var SessionTick func(stallAfter time.Duration, now time.Time) error
+var SessionTick func(SessionTickOpts) error
+
+// SessionTickOpts is what a session tick is given: the stall threshold,
+// how long a session sits idle with nothing open before it's reaped (0
+// never), and the time.
+type SessionTickOpts struct {
+	StallAfter, ReapAfter time.Duration
+	Now                   time.Time
+}
+
+// SessionTickDrain waits for the closes session ticks started (a reap waits
+// up to two minutes for the session's turn): ccs watch --once calls it
+// before it exits. Set with SessionTick.
+var SessionTickDrain func()
 
 // afterPass runs what follows a successful pass: the status line files,
 // then the nudges.

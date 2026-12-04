@@ -193,15 +193,17 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "close_session",
-		"description": "Stop the running session with this name, confirm its process exited, and close its iTerm tab or tmux pane. That stops it mid-whatever-it-was-doing; with graceful, a Claude Code session is first asked to wrap up (stop at a safe point, remove its worktrees, say what's left) and is stopped once it has gone idle after that, or when the timeout passes. With graceful the call returns as soon as the notice is sent, with the pid; the close goes on in the background, and list_sessions shows the session gone once it's done (read_session on it gives what it said was left). If the notice can't be sent nothing is stopped and the call fails. With handover, the notice asks it to hand its leftovers to its parent first (see handover).",
+		"description": "Close the running session with this name: stop it, confirm its process exited, and close its iTerm tab or tmux pane. A Claude Code session first gets a turn: it is asked to evaluate its own todos (tick what's done, drop what's stale, hand items someone else should carry on to its parent or a sibling with send_message), then to send its parent its handover (what it finished, leftover work, what it created); ccs waits until it goes idle, or the timeout passes (2 minutes by default). A session that still has open todos then is never stopped without the user's answer: it is left running, and you and its parent get an automatic notice listing them; ask the user, then call again with todos \"move\" (to the parent's todos) or \"leave\" (on its own list), or leave it running. Once closed, its PR and Slack claims and child sessions move to its parent, and the parent gets an automatic notice saying what moved and whether the handover message was seen. The call returns as soon as the notice is sent, with the pid; the close goes on in the background, and list_sessions shows the session gone once it's done. A Codex or agy session gets no turn (it can't be sent a notice): with open todos it is refused until todos is given, else stopped at once, its claims and children moved to its parent. force is for a stuck session: it stops at once with no turn and no handover, and is refused too while todos are open and unanswered.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"name":            map[string]any{"type": "string", "description": "the session's name"},
 				"session_id":      map[string]any{"type": "string", "description": "optional: refuse unless the session with this name is still this session id (nothing is stopped otherwise)"},
-				"graceful":        map[string]any{"type": "boolean", "description": "ask it to wrap up first and wait for it to go idle; default false. Not for Codex or agy sessions, which have no socket to send the notice to (refused, nothing stopped)"},
-				"handover":        map[string]any{"type": "boolean", "description": "implies graceful: ask it to hand its leftovers (what it finished, leftover work, what it created) to its parent with SendMessage before it's stopped; then its PR claims and child sessions move to the parent, and the parent gets an automatic notice saying whether the handover message was seen. Refused (nothing sent or stopped) when it has no running parent"},
-				"timeout_seconds": map[string]any{"type": "integer", "description": "with graceful or handover: how long to wait before stopping it anyway; default 120, at most 900"},
+				"force":           map[string]any{"type": "boolean", "description": "stop it at once, mid-whatever-it-was-doing, with no turn to wrap up and no handover; default false. For a stuck session"},
+				"handover":        map[string]any{"type": "boolean", "description": "as the default close, but refused (nothing sent or stopped) when it has no running parent or can't be sent the notice; default false"},
+				"graceful":        map[string]any{"type": "boolean", "description": "the default now; kept for older callers"},
+				"todos":           map[string]any{"type": "string", "enum": []string{"move", "leave"}, "description": "the user's answer for todos it still has open: move (to its parent's todos, then close) or leave (close, leaving them on its list). Without it, open todos keep it running; only pass one the user gave you"},
+				"timeout_seconds": map[string]any{"type": "integer", "description": "how long its turn may take before ccs stops waiting (it's stopped then unless todos are open); default 120, at most 900"},
 			},
 			"required": []string{"name"},
 		},
@@ -523,12 +525,8 @@ func launchAgent(agent string, codex, agy bool) (bool, bool, error) {
 	return agent == transcript.KindCodex, agent == transcript.KindAgy, nil
 }
 
-// launchFn and closeFn are launch_session's and close_session's work;
-// tests stub them.
-var (
-	launchFn = sessions.LaunchSession
-	closeFn  = sessions.CloseByNameID
-)
+// launchFn is launch_session's work; tests stub it.
+var launchFn = sessions.LaunchSession
 
 // sessionCallCap is the longest launch_session or close_session holds the
 // reply. The server answers one request at a time, and clients give a tool
@@ -567,12 +565,14 @@ func capped(tool, name, slow string, f func() (string, error)) (string, error) {
 	}
 }
 
-// closeCall is close_session: at once, or with graceful after asking the
-// session to wrap up.
+// closeCall is close_session: sessions.Close, which gives a Claude Code
+// session its turn to review its todos and hand over first, unless force.
 func closeCall(name string, raw json.RawMessage) (string, error) {
 	var a struct {
+		Force    bool   `json:"force"`
 		Graceful bool   `json:"graceful"`
 		Handover bool   `json:"handover"`
+		Todos    string `json:"todos"`
 		Timeout  int    `json:"timeout_seconds"`
 		ID       string `json:"session_id"`
 	}
@@ -581,70 +581,71 @@ func closeCall(name string, raw json.RawMessage) (string, error) {
 			return "", fmt.Errorf("bad arguments: %v", err)
 		}
 	}
-	if !a.Graceful && !a.Handover {
+	if a.Force && a.Handover {
+		return "", errors.New("force stops it at once, with no handover: drop one of them")
+	}
+	o := sessions.CloseOpts{ID: a.ID, Force: a.Force, Todos: a.Todos, RequireParent: a.Handover,
+		Timeout: time.Duration(clampInt(a.Timeout, 120, 900)) * time.Second}
+	caller, _ := sessions.CallingSession()
+	if a.Force {
 		return capped("close_session", name, name+" is still closing: check with list_sessions in a minute (the outcome goes to ccs's activity log)", func() (string, error) {
-			return closeFn(name, a.ID)
+			return closeWith(name, o)
 		})
 	}
-	// The wrap-up takes minutes and a tool call has far less, so this answers
+	// The turn takes minutes and a tool call has far less, so this answers
 	// once the notice is sent, as restart_session answers once its tab is up;
 	// the wait and the close go on here in the background (this server lives
-	// as long as the session that called it), the outcome to the activity log.
-	timeout := time.Duration(clampInt(a.Timeout, 120, 900)) * time.Second
+	// as long as the session that called it), the outcome to the activity log
+	// and, when open todos keep it running, to the caller as a notice.
 	type result struct {
 		text string
 		err  error
 	}
 	sent := make(chan int, 1)
 	done := make(chan result, 1)
+	o.OnSent = func(pid int) { sent <- pid }
 	go func() {
-		fn := closeGracefully
-		if a.Handover {
-			fn = closeHandover
-		}
-		text, err := fn(name, a.ID, timeout, func(pid int) { sent <- pid })
+		text, err := closeWith(name, o)
 		done <- result{text, err}
 	}()
+	logLater := func() {
+		go func() {
+			r := <-done
+			if r.err != nil {
+				state.LogActivity("close_session %s: %v", name, r.err)
+				var held *sessions.OpenTodosError
+				if errors.As(r.err, &held) && caller.ID != "" && caller.Name != held.Parent {
+					tellCaller(caller, held.Error())
+				}
+			} else {
+				state.LogActivity("close_session %s: %s", name, r.text)
+			}
+		}()
+	}
 	select {
 	case r := <-done:
 		return r.text, r.err
 	case pid := <-sent:
-		go func() {
-			r := <-done
-			if r.err != nil {
-				state.LogActivity("close_session %s: %v", name, r.err)
-			} else {
-				state.LogActivity("close_session %s: %s", name, r.text)
-			}
-		}()
-		if a.Handover {
-			return fmt.Sprintf("asked %s (pid %d) to hand its leftovers to its parent: it will be stopped and its tab closed once it goes idle, or after %s; then its PR claims and child sessions move to the parent, which gets an automatic notice", name, pid, timeout), nil
-		}
-		return fmt.Sprintf("asked %s (pid %d) to wrap up: it will be stopped and its tab closed once it goes idle, or after %s. list_sessions shows it gone once it is, and read_session on it gives what it said was left", name, pid, timeout), nil
+		logLater()
+		return fmt.Sprintf("asked %s (pid %d) to evaluate its todos and hand its leftovers to its parent: it will be stopped and its tab closed once it goes idle, or after %s, unless it still has open todos, which keep it running: then you (and its parent) get an automatic notice listing them, and you ask the user whether to close it with todos \"move\" (to the parent's todos) or \"leave\", or leave it running. Once closed, its PR and Slack claims and child sessions move to its parent, which is told. list_sessions shows it gone once it is", name, pid, o.Timeout), nil
 	case <-time.After(sessionCallCap):
 		// Neither sent nor refused yet (finding the parent or the session
 		// took long): answer within the cap and let it run on.
-		go func() {
-			r := <-done
-			if r.err != nil {
-				state.LogActivity("close_session %s: %v", name, r.err)
-			} else {
-				state.LogActivity("close_session %s: %s", name, r.text)
-			}
-		}()
-		if a.Handover {
-			return name + " is still handing over: check with list_sessions in a minute (the outcome goes to ccs's activity log)", nil
-		}
-		return name + " is still being asked to wrap up: check with list_sessions in a minute (the outcome goes to ccs's activity log)", nil
+		logLater()
+		return name + " is still handing over: check with list_sessions in a minute (the outcome goes to ccs's activity log)", nil
 	}
 }
 
-// closeGracefully and closeHandover are sessions.CloseGracefullyNotifyID
-// and sessions.CloseHandover, stubbed in tests.
-var (
-	closeGracefully = sessions.CloseGracefullyNotifyID
-	closeHandover   = sessions.CloseHandover
-)
+// closeWith is sessions.Close, stubbed in tests.
+var closeWith = sessions.Close
+
+// tellCaller sends the calling session an automatic notice (a held close's
+// question). Stubbed in tests.
+var tellCaller = func(c sessions.Caller, text string) {
+	if err := sessions.TellSession(c.ID, text); err != nil {
+		state.LogActivity("close_session: couldn't tell %s: %v", c.Name, err)
+	}
+}
 
 // restartSession is sessions.RestartSession, stubbed in tests.
 var restartSession = sessions.RestartSession

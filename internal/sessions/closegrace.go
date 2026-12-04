@@ -1,0 +1,475 @@
+package sessions
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/agentic-utils/ccs/internal/state"
+)
+
+// Every close of a Claude Code session gives it a turn first: a notice asks
+// it to review its own todos (tick what's done, drop what's stale, hand open
+// items to its parent or a sibling and tick them), ccs waits until it goes
+// idle (at most CloseOpts.Timeout), then stops it and hands what it owned
+// (PR and Slack claims, child sessions) to its parent, which is told.
+//
+// A session with todos still open is never stopped unless the user has
+// said what to do with them (CloseOpts.Todos: move them to the parent's
+// todos, or leave them on its list): without an answer the close leaves it
+// running and fails with an *OpenTodosError, which the TUI turns into a
+// question and the tools pass back to their caller (and Close tells the
+// parent) to ask the user. That holds at the timeout too, for force, and
+// for a session ccs can't send a notice to (Codex, agy, no socket), which
+// gets no turn and is checked before it's stopped.
+
+// Todos answers: what the user said to do with open todos.
+const (
+	TodosMove  = "move"  // to the parent's todos list, then close
+	TodosLeave = "leave" // close and leave them on its own list
+)
+
+// CloseOpts is how Close closes a session.
+type CloseOpts struct {
+	ID      string        // the session it must still be ("" any)
+	Timeout time.Duration // the turn's cap; 0 is GracefulTimeout
+	// Force stops it at once, with no turn and no handover of claims or
+	// children; still refused with open todos unless Todos answers.
+	Force  bool
+	OnSent func(pid int) // called once the notice is sent, before the wait
+	// Why, when set, opens the notice: who is closing it and why (the
+	// reaper says it has sat idle with nothing open).
+	Why string
+	// Todos is the user's answer for todos left open: TodosMove,
+	// TodosLeave, or "" (not answered: open todos keep it running).
+	Todos string
+	// SkipTurn stops it at once but still hands over (claims, children,
+	// todos as answered): for a close the user answered right after its
+	// turn held it, as ^X K's question does.
+	SkipTurn bool
+	// RequireParent refuses (nothing sent or stopped) when it has no
+	// running parent to hand over to, and when the notice can't be sent:
+	// ccs close --handover, ^X W.
+	RequireParent bool
+}
+
+// OpenTodosError is a close held because the session still has open
+// todos and the user hasn't said what to do with them: it is still running.
+type OpenTodosError struct {
+	Name   string
+	Items  []Item
+	Parent string // its running parent, "" none
+	How    string // how its turn ended, "" when it had none
+}
+
+func (e *OpenTodosError) Error() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "not closed: %s still has %d open todo(s)", e.Name, len(e.Items))
+	if e.How != "" {
+		fmt.Fprintf(&b, " after its turn (%s)", e.How)
+	}
+	fmt.Fprintf(&b, ": %s. It is still running. Ask the user what to do with them, then close it again with todos %q", todoTexts(e.Items), TodosLeave)
+	b.WriteString(" (close it, leaving them on its list)")
+	if e.Parent != "" {
+		fmt.Fprintf(&b, " or %q (move them to %s's todos, then close it)", TodosMove, e.Parent)
+	}
+	b.WriteString(", or leave it running")
+	return b.String()
+}
+
+// errNoNotice marks a turn that couldn't start because no notice could
+// reach the session: Close then stops it at once.
+var errNoNotice = errors.New("no notice could be sent")
+
+// Close closes the one running session called name as described above.
+func Close(name string, o CloseOpts) (string, error) {
+	switch o.Todos {
+	case "", TodosMove, TodosLeave:
+	default:
+		return "", fmt.Errorf("todos %q: answer %q or %q", o.Todos, TodosMove, TodosLeave)
+	}
+	if o.Timeout <= 0 {
+		o.Timeout = GracefulTimeout
+	}
+	p, perr := parentOf(name)
+	if perr != nil && o.RequireParent {
+		return "", perr
+	}
+	var parent *HandoverParent
+	if perr == nil {
+		parent = &p
+	}
+	if o.Todos == TodosMove && parent == nil {
+		return "", fmt.Errorf("todos %q: %v; answer %q to close it and leave them on its list", TodosMove, perr, TodosLeave)
+	}
+	// hold keeps it running while todos are open and unanswered.
+	hold := func(id, how string) error {
+		if o.Todos != "" {
+			return nil
+		}
+		if open := openTodos(name, id); len(open) > 0 {
+			e := &OpenTodosError{Name: name, Items: open, How: how}
+			if parent != nil {
+				e.Parent = parent.Name
+				tellParent(name, *parent, fmt.Sprintf("%s was asked to close, but it still has %d open todo(s): %s. So it is still running. Ask the user what to do with them: close it with todos %q (they move to your todos) or %q (they stay on its list), or leave it running.", name, len(open), todoTexts(open), TodosMove, TodosLeave))
+			}
+			return e
+		}
+		return nil
+	}
+	if o.Force {
+		id := o.ID
+		if id == "" {
+			id = idOfNamed(name)
+		}
+		if err := hold(id, ""); err != nil {
+			return "", err
+		}
+		msg, err := CloseByNameID(name, id)
+		if err != nil {
+			return "", err
+		}
+		return msg + moveTodosAnswered(name, id, parent, o.Todos), nil
+	}
+	if o.SkipTurn {
+		id := o.ID
+		if id == "" {
+			id = idOfNamed(name)
+		}
+		if err := hold(id, ""); err != nil {
+			return "", err
+		}
+		msg, err := CloseByNameID(name, id)
+		if err != nil {
+			return "", err
+		}
+		return msg + afterClose(name, graceful{sessionID: id, how: "stopped once the user answered for its open todos"}, parent, perr, o.Todos), nil
+	}
+	notice := func(ref string) string { return graceNoticeText(o.Timeout, ref, o.Why, parent, name) }
+	msg, g, err := closeGracefulVia(name, o.ID, o.Timeout, o.OnSent, notice, func(g graceful) error { return hold(g.sessionID, g.how) })
+	switch {
+	case errors.Is(err, errNoNotice) && !o.RequireParent:
+		// Codex, agy, no socket, or a send that failed: no turn, so its
+		// todos are checked now, and it's stopped as it is.
+		state.LogActivity("close %s: %v; stopping it at once", name, err)
+		id := o.ID
+		if id == "" {
+			id = idOfNamed(name)
+		}
+		if herr := hold(id, ""); herr != nil {
+			return "", herr
+		}
+		if msg, err = CloseByNameID(name, id); err != nil {
+			return "", err
+		}
+		g = graceful{sessionID: id, how: "no notice could reach it, so it was stopped at once"}
+	case errors.Is(err, errNoNotice):
+		return "", errors.Unwrap(err)
+	case err != nil:
+		return "", err
+	}
+	return msg + afterClose(name, g, parent, perr, o.Todos), nil
+}
+
+// idOfNamed is the session id the one running session called name has
+// now, "" when that can't be told.
+func idOfNamed(name string) string {
+	if pids, err := Named(name); err == nil && len(pids) == 1 {
+		if got, err := IdentityOf(pids[0]); err == nil {
+			return got
+		}
+	}
+	return ""
+}
+
+// moveTodosAnswered moves the closed session's open todos to its parent
+// when the user answered TodosMove, returning what the result adds.
+func moveTodosAnswered(name, id string, p *HandoverParent, answer string) string {
+	open := openTodos(name, id)
+	if len(open) == 0 {
+		return ""
+	}
+	if answer != TodosMove || p == nil {
+		state.LogActivity("close %s: %d open todo(s) left on its list, as asked", name, len(open))
+		return fmt.Sprintf("\n%d open todo(s) left on its list, as asked: %s", len(open), todoTexts(open))
+	}
+	moved, err := MoveOpenTodos(name, id, *p)
+	if err != nil {
+		state.LogActivity("close %s: couldn't move all its open todos to %s: %v", name, p.Name, err)
+	}
+	state.LogActivity("close %s: moved %d open todo(s) to %s, as asked", name, len(moved), p.Name)
+	return fmt.Sprintf("\nmoved %d open todo(s) to %s's todos, as asked", len(moved), p.Name)
+}
+
+// tellParent sends p an automatic notice about child, if it still runs as
+// it did; failures are only logged.
+func tellParent(child string, p HandoverParent, text string) {
+	f, err := ReadSessionFile(p.PID)
+	if err != nil || f.SessionID != p.ID {
+		state.LogActivity("close %s: %s isn't running as it was, so it wasn't told", child, p.Name)
+		return
+	}
+	if err := SendCloseNotice(p.PID, f, text); err != nil {
+		state.LogActivity("close %s: couldn't tell %s: %v", child, p.Name, err)
+	}
+}
+
+// CloseHandover is Close refusing when there is no running parent to hand
+// over to, or no notice can be sent: ccs close --handover and ^X W.
+func CloseHandover(name, id string, timeout time.Duration, onSent func(pid int)) (string, error) {
+	return Close(name, CloseOpts{ID: id, Timeout: timeout, OnSent: onSent, RequireParent: true})
+}
+
+// closeGracefulVia is closeGraceful, with a refusal because no notice could
+// be sent wrapped in errNoNotice (the reason underneath, for errors.Unwrap).
+func closeGracefulVia(name, id string, timeout time.Duration, onSent func(int), notice func(string) string, hold func(graceful) error) (string, graceful, error) {
+	msg, g, err := closeGracefulHold(name, id, timeout, onSent, notice, hold)
+	if err != nil && g.noNotice {
+		return "", g, &noNoticeErr{err}
+	}
+	return msg, g, err
+}
+
+type noNoticeErr struct{ err error }
+
+func (e *noNoticeErr) Error() string        { return e.err.Error() }
+func (e *noNoticeErr) Unwrap() error        { return e.err }
+func (e *noNoticeErr) Is(target error) bool { return target == errNoNotice }
+
+// graceNoticeText is what the session is asked: review its todos, hand
+// open items to its parent (or a sibling), then the handover (with a
+// parent) or the wrap-up (without one). why opens it when set.
+func graceNoticeText(timeout time.Duration, ref, why string, p *HandoverParent, name string) string {
+	var b strings.Builder
+	if why != "" {
+		b.WriteString(why + " ")
+	}
+	const review = " First, go through your own ccs todos (list_items) and evaluate each open item: tick what's done (list_done), drop what no longer matters (list_drop)"
+	const held = " Anything still open when you go idle keeps this session running until the user decides what to do with it, so don't leave items open that you could settle now."
+	if p == nil {
+		b.WriteString(closeNoticeText(timeout, ref))
+		b.WriteString(review + ". This session has no running parent to hand items to." + held)
+		return b.String()
+	}
+	b.WriteString(handoverNoticeText(timeout, ref, *p))
+	sibs := siblingsOf(name, p.Name)
+	to := p.Name
+	if len(sibs) > 0 {
+		to += " or a sibling better placed for it (" + strings.Join(sibs, ", ") + ")"
+	}
+	fmt.Fprintf(&b, review+", and hand each item someone else should carry on to %s with send_message, then tick it on your list.", to)
+	b.WriteString(held)
+	return b.String()
+}
+
+// siblingsOf is the running sessions recorded under parent, child aside,
+// by name, at most a handful.
+func siblingsOf(child, parent string) []string {
+	running := map[string]bool{}
+	for _, s := range ScanSessions(nil) {
+		if !s.Codex && !s.Agy && s.Stat.Name != "" {
+			running[s.Stat.Name] = true
+		}
+	}
+	var out []string
+	for k, r := range LoadParents().Parents {
+		name := r.Child
+		if name == "" {
+			name = k
+		}
+		if r.Parent == parent && name != child && running[name] && !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	if len(out) > 6 {
+		out = out[:6]
+	}
+	return out
+}
+
+// afterClose hands what the closed session owned to its parent (its PR and
+// Slack claims, its children; its open todos when the user answered
+// TodosMove), logs it and tells the parent, returning what the close result
+// adds. With no parent, its open todos are only reported.
+func afterClose(name string, g graceful, p *HandoverParent, perr error, answer string) string {
+	open := openTodos(name, g.sessionID)
+	if p == nil {
+		why := "no running parent"
+		if perr != nil {
+			why = perr.Error()
+		}
+		state.LogActivity("close %s: no parent to hand over to (%s); %d open todo(s) left on its list", name, why, len(open))
+		if len(open) == 0 {
+			return ""
+		}
+		return fmt.Sprintf("\nno running parent to hand over to; %d open todo(s) left on its list, as asked: %s", len(open), todoTexts(open))
+	}
+	seen := g.path != "" && handoverSeen(g.path, g.offset, *p)
+	var claims []string
+	var err error
+	if MoveClaims != nil && g.sessionID != "" {
+		if claims, err = MoveClaims(g.sessionID, p.Name); err != nil {
+			state.LogActivity("close %s: couldn't move its claims to %s: %v", name, p.Name, err)
+		}
+	}
+	children := moveChildren(name, g.sessionID, *p, "", "handover")
+	var moved []Item
+	left := open
+	if answer == TodosMove && len(open) > 0 {
+		if moved, err = MoveOpenTodos(name, g.sessionID, *p); err != nil {
+			state.LogActivity("close %s: couldn't move its open todos to %s: %v", name, p.Name, err)
+		}
+		left = openTodos(name, g.sessionID)
+	}
+	state.LogActivity("close %s: handed over to %s (handover message seen: %t); moved claims %v, children %v, %d todo(s); %d todo(s) left open", name, p.Name, seen, claims, children, len(moved), len(left))
+	said := ""
+	if !seen && g.path != "" {
+		said = lastSaidBy(g.path)
+	}
+	tell := handoverParentNote(name, g, seen, said, claims, children) + todosNote(moved, left, p.Name)
+	var b strings.Builder
+	switch f, err := ReadSessionFile(p.PID); {
+	case err != nil || f.SessionID != p.ID:
+		state.LogActivity("close %s: %s isn't running as it was, so it wasn't told", name, p.Name)
+		fmt.Fprintf(&b, "\n%s isn't running as it was, so it wasn't told", p.Name)
+	default:
+		if err := SendCloseNotice(p.PID, f, tell); err != nil {
+			state.LogActivity("close %s: couldn't tell %s: %v", name, p.Name, err)
+			fmt.Fprintf(&b, "\ncouldn't tell %s: %v", p.Name, err)
+		}
+	}
+	seenText := "not seen"
+	if seen {
+		seenText = "seen"
+	}
+	fmt.Fprintf(&b, "\nhanded over to %s (its handover message: %s); moved to %s: %d claim(s), %d child session(s), %d todo(s)", p.Name, seenText, p.Name, len(claims), len(children), len(moved))
+	if len(left) > 0 {
+		fmt.Fprintf(&b, "; %d open todo(s) left on its list, as asked: %s", len(left), todoTexts(left))
+	}
+	return b.String()
+}
+
+// todosNote is what the parent's notice adds about the closed session's
+// todos.
+func todosNote(moved, left []Item, parent string) string {
+	var b strings.Builder
+	if len(moved) > 0 {
+		fmt.Fprintf(&b, "\nIts open todos, moved to your todos (%s's list_items) as the user asked: %s.", parent, todoTexts(moved))
+	}
+	if len(left) > 0 {
+		fmt.Fprintf(&b, "\nTodos left open on its own list, as the user asked: %s.", todoTexts(left))
+	}
+	return b.String()
+}
+
+// todoTexts is items as "#id text", joined, cut to a readable length.
+func todoTexts(items []Item) string {
+	parts := make([]string, 0, len(items))
+	for _, t := range items {
+		parts = append(parts, fmt.Sprintf("#%d %s", t.ID, t.Text))
+	}
+	s := strings.Join(parts, "; ")
+	if r := []rune(s); len(r) > 1500 {
+		s = string(r[:1500]) + "…"
+	}
+	return s
+}
+
+// openTodos is the open items on the todos list of the session called name
+// (or last changed by id), in the order added.
+func openTodos(name, id string) []Item {
+	_, s := LoadLists().Find(name, id)
+	var out []Item
+	for _, t := range s.List(DefaultList).Sorted() {
+		if t.Open() {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// movedBy is DoneBy on an item ccs moved to the parent's list.
+const movedBy = "ccs close"
+
+// MoveOpenTodos copies the open items on from's todos list to p's todos
+// (its text with "(from <from>)" added, its link and assignee kept) and
+// ticks the originals done by ccs close, under one lock, returning the
+// items as added. It stops, with an error, where p's list is full.
+func MoveOpenTodos(from, fromID string, p HandoverParent) ([]Item, error) {
+	var moved []Item
+	var ferr error
+	now := time.Now().UTC()
+	err := WithLists(func(lf *ListsFile) bool {
+		_, src := lf.Find(from, fromID)
+		sl := src.List(DefaultList)
+		if sl.OpenCount() == 0 {
+			return false
+		}
+		key, dst := lf.Find(p.Name, p.ID)
+		if dst == nil {
+			dst = &SessionLists{OwnerID: p.ID, Lists: map[string]*List{}}
+		}
+		if key != "" && key != p.Name {
+			delete(lf.Sessions, key)
+		}
+		lf.Sessions[p.Name] = dst
+		dl := dst.List(DefaultList)
+		if dl == nil {
+			if len(dst.Lists) >= listsMax {
+				ferr = fmt.Errorf("%s has %d lists, the most it can", p.Name, len(dst.Lists))
+				return false
+			}
+			dl = &List{Next: 1}
+			dst.Lists[DefaultList] = dl
+		}
+		for i := range sl.Items {
+			it := &sl.Items[i]
+			if !it.Open() {
+				continue
+			}
+			if len(dl.Items) >= listItemsMax {
+				ferr = fmt.Errorf("%s's todos list is full (%d items)", p.Name, listItemsMax)
+				break
+			}
+			dl.Next = max(dl.Next, 1)
+			t := Item{ID: dl.Next, Text: withFrom(it.Text, from), Link: it.Link, Assignee: it.Assignee, Created: now}
+			dl.Next++
+			dl.Items = append(dl.Items, t)
+			it.Done, it.DoneBy = now, movedBy
+			moved = append(moved, t)
+		}
+		return len(moved) > 0
+	})
+	return moved, errors.Join(err, ferr)
+}
+
+// withFrom is text with " (from <name>)" added, cut so the whole stays
+// within itemTextMax.
+func withFrom(text, name string) string {
+	suffix := " (from " + name + ")"
+	room := itemTextMax - utf8.RuneCountInString(suffix)
+	if r := []rune(text); len(r) > room {
+		text = string(r[:max(room-1, 0)]) + "…"
+	}
+	return text + suffix
+}
+
+// TellSession sends the running Claude Code session with id an automatic
+// notice in ccs close's envelope.
+func TellSession(id, text string) error {
+	for sid, l := range ScanSessions(nil) {
+		if sid != id || l.Codex || l.Agy {
+			continue
+		}
+		f, err := ReadSessionFile(l.PID)
+		if err != nil || f.SessionID != id {
+			return fmt.Errorf("its session file: %v", err)
+		}
+		return SendCloseNotice(l.PID, f, text)
+	}
+	return errors.New("it isn't running")
+}

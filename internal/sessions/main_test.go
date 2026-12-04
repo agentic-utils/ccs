@@ -28,6 +28,7 @@ func TestMain(m *testing.M) {
 	state.MarksPath = filepath.Join(dir, "sessions.json")
 	state.LaunchDir = func() string { return filepath.Join(dir, "launch") }
 	OpenRecordPath = filepath.Join(dir, "open-sessions.json")
+	HostProcOf = func(int) *HostProc { return nil } // never this machine's terminals
 	HostOf = func(int, string) string { return "" }
 	ListAgents = func() (map[string]BgSession, error) { return nil, nil }
 	T3Link = func(int) (string, error) { return "", errors.New("no T3 Code in tests") }

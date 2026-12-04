@@ -75,6 +75,9 @@ type liveMsg struct {
 	subRows   []transcript.Conversation
 	subStats  map[string]transcript.Subagent
 	subsKnown bool
+	// Sessions recorded earlier that went with their terminal app or
+	// tmux server, offered for reopening.
+	crashed sessions.Crashed
 }
 
 // agentsDue: whether this live tick asks claude agents, since ago was the last
@@ -141,7 +144,7 @@ func (m model) liveCmd(askAgents bool) tea.Cmd {
 		}
 		sessions.NoteCodexExecs(scanned)
 		if record { // only once the last boot's record has been read
-			sessions.RecordOpen(msg.pids)
+			msg.crashed = sessions.RecordOpen(msg.pids)
 		}
 		check := make(map[string]bool, len(live)+len(wasLive))
 		for id := range live {
@@ -484,21 +487,34 @@ func (m *model) applyParentResume(msg resumeDoneMsg) {
 	}
 }
 
-type reopenMsg struct{ ids []string }
+type reopenMsg struct {
+	ids  []string
+	host string // the terminal app or tmux server they went with; "" after a restart
+}
 
-// reopenCheckCmd reads the record left by the last boot: its sessions that
-// aren't open again already are offered for reopening. Nothing on the same
-// boot, or with no record. Runs before the first recordOpen overwrites it.
+// reopenCheckCmd reads the record the last ccs left: after a restart, its
+// sessions that aren't open again already are offered for reopening; on the
+// same boot, only those that went with their terminal app or tmux server
+// (sessions.CrashedSince), never one ended on its own or by ccs close.
+// Nothing with no record. Runs before the first RecordOpen overwrites it.
 func reopenCheckCmd() tea.Msg {
 	data, err := os.ReadFile(sessions.OpenRecordPath)
 	var rec sessions.OpenRecord
 	if err != nil || json.Unmarshal(data, &rec) != nil {
 		return reopenMsg{}
 	}
-	if boot := sessions.BootID(); boot == "" || rec.Boot == boot {
+	boot := sessions.BootID()
+	if boot == "" {
 		return reopenMsg{}
 	}
 	live := sessions.LiveSessionPIDs()
+	if rec.Boot == boot {
+		c := sessions.CrashedSince(rec, live)
+		if len(c.IDs) > 0 {
+			state.LogActivity("reopen: %d session(s) went with %s since the last record", len(c.IDs), c.Host)
+		}
+		return reopenMsg{ids: c.IDs, host: c.Host}
+	}
 	var ids []string
 	for _, id := range rec.Sessions {
 		if _, ok := live[id]; !ok {
@@ -541,6 +557,22 @@ func (m *model) reopenCmd(convs []transcript.Conversation) tea.Cmd {
 	}
 }
 
+// offerReopen adds the listed sessions among ids to the reopen offer, each
+// once. Sessions no longer listed aren't offered.
+func (m *model) offerReopen(ids []string) {
+	for _, id := range ids {
+		if slices.ContainsFunc(m.reopen, func(c transcript.Conversation) bool { return c.SessionID == id }) {
+			continue
+		}
+		for _, item := range m.items {
+			if item.conv.SessionID == id {
+				m.reopen = append(m.reopen, item.conv)
+				break
+			}
+		}
+	}
+}
+
 func (m model) reopenPopup() string {
 	var b strings.Builder
 	n := len(m.reopen)
@@ -548,7 +580,11 @@ func (m model) reopenPopup() string {
 	if n > 1 {
 		what = fmt.Sprintf("the %d sessions", n)
 	}
-	fmt.Fprintf(&b, "\033[1mReopen %s open before the restart?\033[0m\n\n", what)
+	if m.reopenHost != "" {
+		fmt.Fprintf(&b, "\033[1mReopen %s that stopped when %s quit?\033[0m\n\n", what, m.reopenHost)
+	} else {
+		fmt.Fprintf(&b, "\033[1mReopen %s open before the restart?\033[0m\n\n", what)
+	}
 	nameW := 0
 	for _, c := range m.reopen[:min(n, sessions.MaxReopenRows)] {
 		nameW = max(nameW, ansi.StringWidth(transcript.Truncate(m.sessionName(c), 40)))

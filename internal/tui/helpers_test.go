@@ -73,7 +73,8 @@ func TestMain(m *testing.M) {
 	state.ActivityLogPath = filepath.Join(dir, "activity.log")
 	focusRecordPath = filepath.Join(dir, "auto-focus.json")
 	sessions.OpenRecordPath = filepath.Join(dir, "open-sessions.json")
-	previewDebounce = 0 // tests check the preview right after moving
+	sessions.HostProcOf = func(int) *sessions.HostProc { return nil } // never this machine's terminals
+	previewDebounce = 0                                               // tests check the preview right after moving
 	state.SettingsPath = filepath.Join(dir, "settings.json")
 	state.MarksPath = filepath.Join(dir, "sessions.json")
 	sessions.HostOf = func(int, string) string { return "" }                                // every session in a terminal, wherever the tests run

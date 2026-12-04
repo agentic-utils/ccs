@@ -114,14 +114,7 @@ func (m *model) restLoaded() {
 			}
 		}
 	}
-	for _, id := range m.reopenWait {
-		for _, item := range m.items {
-			if item.conv.SessionID == id {
-				m.reopen = append(m.reopen, item.conv)
-				break
-			}
-		}
-	}
+	m.offerReopen(m.reopenWait)
 	m.reopenWait = nil
 }
 

@@ -449,11 +449,6 @@ var OpenRecordPath = func() string {
 	return filepath.Join(dir, "ccs", "open-sessions.json")
 }()
 
-type OpenRecord struct {
-	Boot     string   `json:"boot"`
-	Sessions []string `json:"sessions"`
-}
-
 // BootID names the current boot: Linux's boot_id, else macOS's boot time.
 // A boot doesn't change while ccs runs, so the first answer is kept for the
 // process (RecordOpen asks on every live tick, and sysctl is a process start
@@ -478,31 +473,6 @@ func readBootID() string {
 	}
 	out, _ := proc.RunBounded(2*time.Second, nil, "sysctl", "-n", "kern.boottime")
 	return strings.TrimSpace(string(out))
-}
-
-// LastOpenRecord is the record as last written, so an unchanged set isn't
-// written again every tick. Only the live tick touches it, one at a time.
-var LastOpenRecord string
-
-// RecordOpen writes the live sessions (id to pid) with this boot's id when
-// the set changes, less any ccs close set out to stop (openNow). Atomic, so
-// a restart mid-write leaves the previous record, not half of one.
-func RecordOpen(live map[string]int) {
-	boot := BootID()
-	if boot == "" {
-		return
-	}
-	rec := OpenRecord{Boot: boot, Sessions: openNow(live)}
-	data, _ := json.Marshal(rec)
-	if string(data) == LastOpenRecord {
-		return
-	}
-	if os.MkdirAll(filepath.Dir(OpenRecordPath), 0o700) != nil {
-		return
-	}
-	if writeAtomic(OpenRecordPath, data) == nil {
-		LastOpenRecord = string(data)
-	}
 }
 
 // MaxReopenRows is how many sessions the reopen popup names before "+N more".

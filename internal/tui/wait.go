@@ -38,7 +38,7 @@ const (
 	waitAsked  // idle, and its last message ends in "?": a guess
 )
 
-func (m model) waitSignal(conv transcript.Conversation) int {
+func (m *model) waitSignal(conv transcript.Conversation) int {
 	if !m.live[conv.SessionID] {
 		return waitNone
 	}
@@ -279,7 +279,7 @@ func (m model) anyWaiting() bool {
 
 // waitingCount is how many live sessions wait on a menu or prompt, for the
 // header (a dim ? guess isn't counted).
-func (m model) waitingCount() int {
+func (m *model) waitingCount() int {
 	n := 0
 	for _, it := range m.items {
 		if m.waitSignal(it.conv) == waitPrompt {

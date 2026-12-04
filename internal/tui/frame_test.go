@@ -160,6 +160,31 @@ func TestUnchangedMessagesDontRedraw(t *testing.T) {
 	}
 }
 
+// A held poll's round trip changes nothing when nothing is held: heldCmd
+// marks the ask in flight (heldBusy) and its answer clears it. That flag
+// once counted as a change, so every poll, about one a second, sorted the
+// list and drew a whole frame while nobody did anything.
+func TestHeldPollRoundTripIsStill(t *testing.T) {
+	at := time.Date(2026, 11, 24, 12, 0, 30, 0, time.UTC)
+	m := frameModel(t, &at)
+	res, _ := m.Update(heldMsg{}) // the first answer: nothing held
+	m = res.(model)
+	m.sortMinute = time.Now().Unix() / 60
+	m.View()
+	draws, gen, sorts := m.frame.draws, m.viewGen, m.sorts
+	for range 5 {
+		m.heldBusy = true // heldCmd asked, from the retry or a fast tick
+		for _, msg := range []tea.Msg{heldMsg{}, chatTickResult{id: m.selectedSession()}, heldRetryMsg{}} {
+			res, _ := m.Update(msg)
+			m = res.(model)
+			m.View()
+		}
+	}
+	if m.frame.draws != draws || m.viewGen != gen || m.sorts != sorts {
+		t.Fatalf("idle held polls drew %d frames, sorted %d times (gen %d -> %d)", m.frame.draws-draws, m.sorts-sorts, gen, m.viewGen)
+	}
+}
+
 // While the selected session works, its spinner and elapsed time move on
 // every fast tick.
 func TestBusySelectionRedrawsEachTick(t *testing.T) {

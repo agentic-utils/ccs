@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseProcArgs(t *testing.T) {
@@ -41,4 +42,36 @@ func TestSysListingHasThisProcess(t *testing.T) {
 		return
 	}
 	t.Fatalf("pid %s not listed among %d", pid, len(rows))
+}
+
+// A command line is read once its process has settled and kept while that
+// process lives; a young process, or a pid used again, is read afresh.
+func TestArgsReadOncePerProcess(t *testing.T) {
+	reads := map[int]int{}
+	old := readArgs
+	readArgs = func(pid int) string { reads[pid]++; return "cmd " + strconv.Itoa(pid) }
+	t.Cleanup(func() { readArgs = old; args.byPID = nil })
+	args.byPID = nil
+	now := time.Now()
+	young, settled := now.Add(-time.Second), now.Add(-time.Minute)
+	list := func(at time.Time, procs map[int]time.Time) {
+		seen := map[int]argsEntry{}
+		for pid, start := range procs {
+			if got := argsOf(pid, start, at, seen); got != "cmd "+strconv.Itoa(pid) {
+				t.Fatalf("pid %d: %q", pid, got)
+			}
+		}
+		args.byPID = seen
+	}
+	for range 3 {
+		list(now, map[int]time.Time{1: settled, 2: young})
+	}
+	if reads[1] != 1 || reads[2] != 3 {
+		t.Fatalf("a settled process read %d times (want 1), a young one %d (want 3)", reads[1], reads[2])
+	}
+	list(now.Add(time.Minute), map[int]time.Time{2: young}) // 2 has settled since; 1 is gone
+	list(now.Add(time.Minute), map[int]time.Time{1: now, 2: young})
+	if reads[1] != 2 || reads[2] != 4 {
+		t.Fatalf("a reused pid or a newly settled process wasn't read again as it should be: %v", reads)
+	}
 }

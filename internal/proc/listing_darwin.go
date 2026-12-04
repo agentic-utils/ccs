@@ -19,20 +19,26 @@ import (
 // lists it, read from the kernel in this process: kern.proc.all for pids,
 // parents and terminals, then kern.procargs2 for each command line. With a
 // thousand processes that is about 15ms, where ps takes a fifth of a second
-// of CPU. Tests turn it off to use a fake ps.
+// of CPU. A command line is read once per process (argsOf), so a listing
+// every tick costs one sysctl, not one per process. Tests turn it off to
+// use a fake ps.
 var sysListing = func() ([]psRow, error) {
 	procs, err := unix.SysctlKinfoProcSlice("kern.proc.all")
 	if err != nil {
 		return nil, err
 	}
 	rows := make([]psRow, 0, len(procs))
+	now := time.Now()
+	args.Lock()
+	defer args.Unlock()
+	seen := make(map[int]argsEntry, len(procs))
 	for i := range procs {
 		p := &procs[i]
 		pid := int(p.Proc.P_pid)
 		if pid == 0 { // the kernel, which ps -ax leaves out
 			continue
 		}
-		cmd := procArgs(pid)
+		cmd := argsOf(pid, time.Unix(p.Proc.P_starttime.Sec, int64(p.Proc.P_starttime.Usec)*1000), now, seen)
 		if p.Proc.P_stat == sZomb { // exited, not yet reaped
 			cmd = "<defunct>"
 		}
@@ -46,11 +52,46 @@ var sysListing = func() ([]psRow, error) {
 			cmd:  cmd,
 		})
 	}
+	args.byPID = seen // processes gone since are forgotten
 	return rows, nil
+}
+
+// args keeps each process's command line from one listing to the next, by
+// pid and start time, so a pid used again is read afresh.
+var args struct {
+	sync.Mutex
+	byPID map[int]argsEntry
+}
+
+type argsEntry struct {
+	start time.Time
+	cmd   string
+	final bool // read once the process had run argsSettle: kept from then on
+}
+
+// argsSettle is how long a process may still change its command line as ps
+// shows it: a program setting its title (node's process.title) does it as
+// it starts. One read later than that is kept for the process's life.
+const argsSettle = 10 * time.Second
+
+// argsOf is pid's command line (procArgs), from args.byPID when it was read
+// after argsSettle of this same process, else read now; seen gets the
+// entry. Called with args held.
+func argsOf(pid int, start, now time.Time, seen map[int]argsEntry) string {
+	if e, ok := args.byPID[pid]; ok && e.final && e.start.Equal(start) {
+		seen[pid] = e
+		return e.cmd
+	}
+	e := argsEntry{start: start, cmd: readArgs(pid), final: now.Sub(start) >= argsSettle}
+	seen[pid] = e
+	return e.cmd
 }
 
 // sZomb is a process's state between its exit and its parent's wait.
 const sZomb = 5
+
+// readArgs is procArgs, stubbed in tests.
+var readArgs = procArgs
 
 // procArgs is pid's command line, its arguments joined by spaces as ps
 // prints them, or "" when it can't be read. kern.procargs2 is argc, the

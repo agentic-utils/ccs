@@ -172,7 +172,7 @@ const (
 
 // putAway is whether c is settled or snoozed now. A session waiting on a
 // menu or prompt is always awake: a question is never put away.
-func (m model) putAway(c transcript.Conversation) int {
+func (m *model) putAway(c transcript.Conversation) int {
 	if m.marks == nil || m.live[c.SessionID] && m.waitSignal(c) == waitPrompt {
 		return awake
 	}

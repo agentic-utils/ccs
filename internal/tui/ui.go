@@ -159,6 +159,7 @@ type model struct {
 	heldPrompt       map[string]mcp.HeldPrompt     // prompts held by ccs serve or this ccs, by session (held.go)
 	heldAt           time.Time
 	heldBusy         bool
+	sorts            int                     // sortList runs, for tests
 	waitSeen         map[string]time.Time    // when ccs saw each session's current wait begin (setStat): its held copy may still be on its way (heldPending)
 	paneAt           time.Time               // when Update last finished: the bottom pane's clock (paneNow)
 	heldAnswered     map[string]answeredWait // the wait each held prompt ccs answered was part of: hidden while the status still reports it
@@ -723,6 +724,7 @@ func (m model) liveGroup(c transcript.Conversation) int {
 // changed nothing (driftSig), which sort once a minute.
 func (m *model) sortList() {
 	m.sortMinute = time.Now().Unix() / 60 // a still message sorts again only in another minute (Update)
+	m.sorts++
 	if len(m.filtered) == 0 {
 		return
 	}
@@ -1048,7 +1050,7 @@ func (m *model) foldTrees() {
 }
 
 // familyPin is the first pin place of a family's sessions, -1 if none is pinned.
-func (m model) familyPin(family []listItem) int {
+func (m *model) familyPin(family []listItem) int {
 	pin := -1
 	for _, it := range family {
 		if i := m.pinIndex(it.conv.SessionID); i >= 0 && (pin < 0 || i < pin) {

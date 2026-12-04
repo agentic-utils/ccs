@@ -868,7 +868,7 @@ func (m model) sessionAt(addr string) string {
 // one whose transcript holds the same message, else (live) the one on its
 // socket, else for a received one the session named as its sender. arrived:
 // a sent message found in the recipient's transcript.
-func (m model) peerOther(e peerEnds, conv transcript.Conversation, p transcript.PeerRef) (id string, arrived bool) {
+func (m *model) peerOther(e peerEnds, conv transcript.Conversation, p transcript.PeerRef) (id string, arrived bool) {
 	if p.Sent {
 		if id := e.recipients[p.Key]; id != "" && id != conv.SessionID {
 			return id, true

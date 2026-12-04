@@ -199,11 +199,9 @@ func (c *previewCache) keepsFor(id string, items []listItem) bool {
 	}
 	for _, it := range items {
 		if it.conv.SessionID == id {
-			conv := it.conv
-			// The scan's copy has no peer notes (previewLines adds them as it
-			// draws, and cachedPreview checks them again then).
-			conv.PeerNotes = c.resume.peers
-			return c.resume.canResume(conv, "", c.resume.width)
+			// The scan's copy has no peer notes: previewLines adds them as it
+			// draws, and the build patches any that changed (patchHeads).
+			return c.resume.canResume(it.conv, "", c.resume.width)
 		}
 	}
 	return false

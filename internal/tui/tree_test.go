@@ -215,8 +215,10 @@ func TestTreeFollowsAdoption(t *testing.T) {
 // A launched session whose tree has nothing running waits behind its
 // parent's "▸ N closed" line, at the end of the parent's branch, so it isn't
 // one click from being resumed. ^X C opens only the fold the selection sits
-// in, beside their live siblings under a ▾ line, and again hides them. Both
-// lines name ^X C. A search shows everything.
+// in, nesting them under a ▾ line that ends the branch as if it were their
+// parent, with no line after them, and again hides them. Both lines name
+// ^X C, and Esc on a closed session goes to its real parent. A search shows
+// everything.
 func TestClosedSessionsBehindALine(t *testing.T) {
 	m := treeModel(t)
 	m.width, m.height = 110, 40
@@ -244,8 +246,12 @@ func TestClosedSessionsBehindALine(t *testing.T) {
 	if depth["fresh"] != depth["worker"] {
 		t.Errorf("closed sessions sit at their live siblings' level: %v", depth)
 	}
-	if v := view(); !strings.Contains(v, " ├ ▾ 1 closed · ^X C") || !strings.Contains(v, " ├ ✻ fresh") || !strings.Contains(v, " └ ▴ hide 1 closed · ^X C") || !strings.Contains(v, "│   └ ▸ 1 closed") {
-		t.Errorf("shown, a ▾ line still names ^X C, above them at their level, a ▴ footer ends them; sub's fold stays closed:\n%s", v)
+	if v := view(); !strings.Contains(v, "\n   └ ▾ 1 closed · ^X C") || !strings.Contains(v, "\n     └ ✻ fresh") || strings.Contains(v, "hide 1 closed") || !strings.Contains(v, "│   └ ▸ 1 closed") || !strings.Contains(v, "├ ✻ worker") {
+		t.Errorf("shown, a ▾ line still names ^X C and ends hub's branch, they nest under it, nothing follows them; sub's fold stays closed:\n%s", v)
+	}
+	selectTitle(&m, "fresh")
+	if p := m.parentRow(m.cursor); p < 0 || m.filtered[p].conv.Title != "hub" {
+		t.Errorf("a closed session's parent row is its real parent, never the line: %d", p)
 	}
 	if !slices.Equal(loadSettings().OpenClosed, []string{"hub-id"}) {
 		t.Errorf("the open fold is saved: %v", loadSettings().OpenClosed)
@@ -666,8 +672,22 @@ func foldRow(rows []listRow, id string, footer bool) int {
 	return slices.IndexFunc(rows, func(r listRow) bool { return r.fold == id && r.line.open && r.line.footer == footer })
 }
 
-// An open fold lists foldPage closed sessions, ends in a "▴ hide N closed"
-// footer, and lists more each time the footer scrolls into view.
+// foldEnd is the last row listed in the open fold id, -1 if none is.
+func foldEnd(rows []listRow, id string) int {
+	end := -1
+	for r, row := range rows {
+		for f := row.in; f != nil; f = f.in {
+			if f.id == id {
+				end = r
+			}
+		}
+	}
+	return end
+}
+
+// An open fold lists foldPage closed sessions, its heading saying more are
+// behind it, with no footer, and lists more each time its last row listed
+// scrolls into view.
 func TestOpenFoldListsMoreAsItScrolls(t *testing.T) {
 	m := bigFoldModel(t)
 	if n := countPrefix(m, "old-"); n != 0 {
@@ -678,24 +698,23 @@ func TestOpenFoldListsMoreAsItScrolls(t *testing.T) {
 	if n := countPrefix(m, "old-") + countPrefix(m, "nest"); n != foldPage {
 		t.Errorf("opening lists one page: %d", n)
 	}
-	v := strip2(m.View())
-	if !strings.Contains(v, "├ ▾ 50 closed · ^X C") {
-		t.Errorf("the heading counts all 50:\n%s", v)
-	}
 	rows := m.listRows()
-	f := foldRow(rows, "boss-id", true)
-	if f < 0 || !strings.Contains(strip2(rows[f].header), "└ ▴ hide 50 closed · ^X C · 20 of 50 listed, more as you scroll") {
-		t.Fatalf("a footer ends the fold and says more are behind it: %v", f)
+	h := foldRow(rows, "boss-id", false)
+	if h < 0 || !strings.Contains(strip2(rows[h].header), "└ ▾ 50 closed · ^X C · 20 of 50 listed, more as you scroll") {
+		t.Fatalf("the heading counts all 50 and says more are behind it: %v", h)
+	}
+	if f := foldRow(rows, "boss-id", true); f >= 0 {
+		t.Errorf("no footer ends a tree's fold: %d", f)
 	}
 	for range 200 { // down to the end of the list
 		m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
 	}
 	if n := countPrefix(m, "old-") + countPrefix(m, "nest"); n != 50 {
-		t.Errorf("scrolling to the footer lists the rest: %d", n)
+		t.Errorf("scrolling to the fold's end lists the rest: %d", n)
 	}
 	rows = m.listRows()
-	if f := foldRow(rows, "boss-id", true); f < 0 || strings.Contains(rows[f].header, "listed") || !strings.Contains(strip2(rows[f].header), "▴ hide 50 closed · ^X C") {
-		t.Errorf("all listed, the footer just hides them")
+	if h := foldRow(rows, "boss-id", false); h < 0 || strings.Contains(rows[h].header, "listed") || !strings.Contains(strip2(rows[h].header), "└ ▾ 50 closed · ^X C") {
+		t.Errorf("all listed, the heading just counts them")
 	}
 	selectTitle(&m, "old-05")
 	m, _ = chord(m, "c") // closed and opened again: back to the first page
@@ -707,18 +726,21 @@ func TestOpenFoldListsMoreAsItScrolls(t *testing.T) {
 }
 
 // stickyFold pins a fold's heading only while the view starts inside the
-// fold with the heading above it: not on the heading, not past the footer;
-// the innermost of two nested folds.
+// fold with the heading above it: not on the heading, not past its last
+// row; the innermost of two nested folds.
 func TestStickyFoldBoundaries(t *testing.T) {
 	m := bigFoldModel(t)
 	m.openClosed = map[string]bool{"boss-id": true, "nest-id": true}
 	m.foldShown = map[string]int{"boss-id": 50, "nest-id": 30}
 	m.refilter()
 	rows := m.listRows()
-	h, f := foldRow(rows, "boss-id", false), foldRow(rows, "boss-id", true)
-	ih, iff := foldRow(rows, "nest-id", false), foldRow(rows, "nest-id", true)
-	if h < 0 || f < 0 || ih < 0 || iff < 0 || !(h < ih && ih < iff && iff < f) {
+	h, f := foldRow(rows, "boss-id", false), foldEnd(rows, "boss-id")
+	ih, iff := foldRow(rows, "nest-id", false), foldEnd(rows, "nest-id")
+	if h < 0 || f < 0 || ih < 0 || iff < 0 || !(h < ih && ih < iff && iff <= f) {
 		t.Fatalf("nest's fold sits inside boss's: %d %d %d %d", h, ih, iff, f)
+	}
+	if got := strip2(rows[ih].header); !strings.Contains(got, "     └ ▾ 30 closed") || !strings.HasPrefix(strings.TrimLeft(strip2(rows[h].header), " "), "└ ▾ 50 closed") {
+		t.Errorf("nest's own fold nests under nest, inside boss's: %q under %q", got, strip2(rows[h].header))
 	}
 	at := func(start int) string {
 		l, ok := stickyFold(rows, start)
@@ -727,22 +749,26 @@ func TestStickyFoldBoundaries(t *testing.T) {
 		}
 		return l.id
 	}
-	for _, c := range []struct {
+	type want struct {
 		start int
 		want  string
-	}{
-		{h, ""}, {h + 1, "boss-id"}, {ih, "boss-id"}, {ih + 1, "nest-id"}, {iff, "nest-id"},
-		{iff + 1, "boss-id"}, {f, "boss-id"}, {f + 1, ""},
-	} {
+	}
+	cases := []want{
+		{h, ""}, {h + 1, "boss-id"}, {ih - 1, "boss-id"}, {ih, "boss-id"}, {ih + 1, "nest-id"}, {iff, "nest-id"}, {f + 1, ""},
+	}
+	if iff < f { // nest is not the last of boss's closed sessions
+		cases = append(cases, want{iff + 1, "boss-id"}, want{f, "boss-id"})
+	}
+	for _, c := range cases {
 		if got := at(c.start); got != c.want {
-			t.Errorf("view starting at %d (heading %d, inner %d-%d, footer %d): pinned %q, want %q", c.start, h, ih, iff, f, got, c.want)
+			t.Errorf("view starting at %d (heading %d, inner %d-%d, end %d): pinned %q, want %q", c.start, h, ih, iff, f, got, c.want)
 		}
 	}
 }
 
 // Scrolled into an open fold, its heading is pinned on the list's top row in
 // both layouts, the rows below it are where a click lands, and a click on
-// the pinned heading or the footer closes the fold.
+// the heading, pinned or in its place, closes the fold.
 func TestPinnedFoldHeadingAndClicks(t *testing.T) {
 	for _, table := range []bool{false, true} {
 		open := func() model { // a fresh model each time: a click closes the fold in the maps it shares
@@ -763,7 +789,7 @@ func TestPinnedFoldHeadingAndClicks(t *testing.T) {
 			t.Fatalf("table %v: boss's heading is pinned (start %d): %v", table, start, pin)
 		}
 		lines := strings.Split(strip2(m.View()), "\n")
-		if !strings.Contains(lines[listTop], "├ ▾ 50 closed · ^X C hide") {
+		if !strings.Contains(lines[listTop], "└ ▾ 50 closed · ^X C hide") {
 			t.Errorf("table %v: the top list row is the pinned heading: %q", table, lines[listTop])
 		}
 		if rows[start].item >= 0 && !strings.Contains(lines[listTop+1], m.filtered[rows[start].item].conv.Title) {
@@ -784,21 +810,17 @@ func TestPinnedFoldHeadingAndClicks(t *testing.T) {
 		}
 
 		m = open()
-		selectTitle(&m, "nest") // the last session: the footer on screen
+		selectTitle(&m, "boss") // the top: the heading in its own place
 		m.noteListTop()
 		rows = m.listRows()
 		start, pin, _ = m.listView(rows, listHeight)
-		off := 0
-		if pin != nil {
-			off = 1
+		h := foldRow(rows, "boss-id", false)
+		if pin != nil || h < start || h >= start+listHeight {
+			t.Fatalf("table %v: the heading is in view, unpinned: %d from %d", table, h, start)
 		}
-		f := foldRow(rows, "boss-id", true)
-		if f < start || f >= start+listHeight-off {
-			t.Fatalf("table %v: the footer is in view: %d from %d", table, f, start)
-		}
-		closed = m.handleMouse(tea.MouseMsg{X: 4, Y: listTop + off + f - start, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+		closed = m.handleMouse(tea.MouseMsg{X: 4, Y: listTop + h - start, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
 		if countPrefix(closed, "old-") != 0 {
-			t.Errorf("table %v: a click on the footer closes the fold", table)
+			t.Errorf("table %v: a click on the heading closes the fold", table)
 		}
 	}
 }
@@ -986,9 +1008,10 @@ func TestClosedLineColoursOnlyItsLabel(t *testing.T) {
 		hint        string
 	}{
 		{"closed", closedLine{n: 148, guides: "│ "}, false, "│ └ ", "▸ 148 closed", " · ^X C"},
-		{"open", closedLine{n: 3, open: true, guides: "│ "}, false, "│ ├ ", "▾ 3 closed", " · ^X C"},
-		{"footer", closedLine{n: 50, open: true, footer: true, shown: 20, guides: "│ "}, false, "│ └ ", "▴ hide 50 closed", " · ^X C · 20 of 50 listed, more as you scroll"},
-		{"sticky", closedLine{n: 50, open: true, guides: "│ "}, true, "│ ├ ", "▾ 50 closed", " · ^X C hide"},
+		{"open", closedLine{n: 3, open: true, shown: 3, guides: "│ "}, false, "│ └ ", "▾ 3 closed", " · ^X C"},
+		{"open, partly listed", closedLine{n: 50, open: true, shown: 20, guides: "│ "}, false, "│ └ ", "▾ 50 closed", " · ^X C · 20 of 50 listed, more as you scroll"},
+		{"top footer", closedLine{n: 50, open: true, footer: true, shown: 20, top: true}, false, "", "▴ hide 50 closed", " · ^X C · 20 of 50 listed, more as you scroll"},
+		{"sticky", closedLine{n: 50, open: true, shown: 20, guides: "│ "}, true, "│ └ ", "▾ 50 closed", " · ^X C hide"},
 		{"top", closedLine{n: 5, top: true}, false, "", "▸ 5 closed", " · ^X C"},
 		{"top sticky", closedLine{n: 5, open: true, top: true}, true, "", "▾ 5 closed", " · ^X C hide"},
 	}

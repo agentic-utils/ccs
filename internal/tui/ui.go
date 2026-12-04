@@ -33,39 +33,42 @@ import (
 // listItem holds display and search data for a conversation
 type listItem struct {
 	conv        transcript.Conversation
-	searchText  string // All searchable content
-	searchLower string // searchText lowercased once, for case-insensitive filtering
-	rank        int    // matchRank for the current search, 0 without one
-	depth       int    // nested under the session that started it (sortList)
-	familyCwd   string // its top-level session's cwd, which ^T G groups the family by
-	state       int    // its putAway as of the last sortList: awake, settled or snoozed
-	started     int64  // when it started (startedAt), Unix nanoseconds, as of the last sortList
-	familyState int    // the section its family is listed in: the least put away of its sessions' states, or a pin or orchestrator place (nestFamilies)
-	kids        int    // sessions launched under it (an orchestrator's tree), any depth
-	guides      string // in an orchestrator's tree: the │ and spaces its ancestors draw before its own connector
-	lastKid     bool   // the last of its parent's children: └, not ├
-	cooling     bool   // nested, not running, but active within closedCooldown: still shown, its grey line says "closed"
-	closedKids  int    // its launched sessions that have closed (none of their tree running), behind a "N closed" line
-	hideClosed  bool   // closed, behind its parent's "▸ N closed" line until ^X C opens that fold
+	searchText  string      // All searchable content
+	searchLower string      // searchText lowercased once, for case-insensitive filtering
+	rank        int         // matchRank for the current search, 0 without one
+	depth       int         // nested under the session that started it (sortList)
+	familyCwd   string      // its top-level session's cwd, which ^T G groups the family by
+	state       int         // its putAway as of the last sortList: awake, settled or snoozed
+	started     int64       // when it started (startedAt), Unix nanoseconds, as of the last sortList
+	familyState int         // the section its family is listed in: the least put away of its sessions' states, or a pin or orchestrator place (nestFamilies)
+	kids        int         // sessions launched under it (an orchestrator's tree), any depth
+	guides      string      // in an orchestrator's tree: the │ and spaces its ancestors draw before its own connector
+	lastKid     bool        // the last of its parent's children: └, not ├
+	cooling     bool        // nested, not running, but active within closedCooldown: still shown, its grey line says "closed"
+	closedKids  int         // its launched sessions that have closed (none of their tree running), behind a "N closed" line
+	hideClosed  bool        // closed, behind its parent's "▸ N closed" line until ^X C opens that fold
+	fold        *closedLine // the innermost open fold it's listed in (its "▾ N closed" heading), nil for none
+	foldDepth   int         // how many open fold headings it's nested under in its tree: outside the sidebar's tree, nestPrefix indents it that much more
 	linesAfter  []closedLine
 	lineBefore  *closedLine // the list's own "N closed" line (foldTop), drawn before this row: closed, before its section's header; open, after it
 	inTopFold   bool        // listed inside the list's own open closed fold: no ^T G folder header of its own
 }
 
-// closedLine is a parent's "▸ N closed" line in an orchestrator's tree,
-// drawn after the row it's attached to (the last of the parent's branch
-// before its closed sessions): the guides its children draw, how many have
-// closed, whether they're shown, and the parent's depth.
+// closedLine is a parent's "N closed" line in an orchestrator's tree, drawn
+// after the row it's attached to (the last of the parent's branch before its
+// closed sessions), as the parent's last child (└): the guides its parent's
+// children draw, how many have closed, and whether they're shown, nested
+// under it as if it were their parent.
 type closedLine struct {
 	guides string
 	n      int
-	owner  int
-	open   bool   // the closed sessions are shown, below the line
-	id     string // the parent's session id: the fold ^X C or a click opens or closes
-	name   string // the parent, as foldName names it
-	footer bool   // an open fold's "▴ hide N closed" line, after its last row shown
-	shown  int    // a footer's: how many of the n closed sessions are listed so far (foldPage at a time)
-	top    bool   // the list's own fold (topFoldID): top-level sessions, no tree connector
+	open   bool        // the closed sessions are shown, nested below the line
+	id     string      // the parent's session id: the fold ^X C or a click opens or closes
+	name   string      // the parent, as foldName names it
+	footer bool        // the list's own open fold's "▴ hide N closed" line, after its last row shown (tree folds have none)
+	shown  int         // an open fold's: how many of the n closed sessions are listed so far (foldPage at a time)
+	top    bool        // the list's own fold (topFoldID): top-level sessions, no tree connector
+	in     *closedLine // the open fold the line itself sits in (an outer one), nil for none; a footer's is its own fold
 }
 
 // selectedStyle highlights the cursor row. The rest of the UI is rendered with
@@ -896,15 +899,15 @@ func (m *model) nestFamilies() {
 	}
 	order := make([]int, 0, n) // the new list, as indexes into m.filtered
 	seen := make([]bool, n)
-	var walk func(i, depth int, cwd, guides string, last bool)
-	walk = func(i, depth int, cwd, guides string, last bool) {
+	var walk func(i, depth int, cwd, guides string, last bool, in *closedLine, fd int)
+	walk = func(i, depth int, cwd, guides string, last bool, in *closedLine, fd int) {
 		if seen[i] {
 			return
 		}
 		seen[i] = true
 		it := &m.filtered[i]
 		it.depth, it.familyCwd, it.guides, it.lastKid = depth, cwd, guides, last
-		it.closedKids, it.hideClosed, it.linesAfter = 0, false, nil
+		it.closedKids, it.hideClosed, it.linesAfter, it.fold, it.foldDepth = 0, false, nil, in, fd
 		order = append(order, i)
 		below := guides // the guides its children draw: │ under it while siblings follow it
 		if depth > 0 {
@@ -924,27 +927,31 @@ func (m *model) nestFamilies() {
 				open = append(open, k)
 			}
 		}
-		// Shown, closed sessions follow the live ones at the same level.
-		// Hidden, a "N closed" line ends the branch after the last row so
-		// far, and they wait behind it until ^X C shows them.
-		// A "N closed" line names the parent's closed sessions and the key
-		// that shows or hides them (^X C). Hidden, it ends the branch and they
-		// wait behind it. Shown, it heads them at their live siblings' level,
-		// so they read as siblings, not as children of the line.
+		// The live sessions come first. Then a "N closed" line ends the branch
+		// (└), naming the parent's closed sessions and the key that shows or
+		// hides them (^X C). Hidden, they wait behind it. Shown, they nest
+		// under it as if it were their parent, so they never read as the
+		// children of the live session above them; their depth stays their
+		// parent's plus one, so Esc goes to the parent, never the line.
 		showing := m.showingClosed(it.conv.SessionID)
 		for j, k := range open {
-			walk(k, depth+1, cwd, below, j == len(open)-1 && len(shut) == 0)
+			walk(k, depth+1, cwd, below, j == len(open)-1 && len(shut) == 0, in, fd)
 		}
 		it.closedKids = len(shut)
 		if len(shut) == 0 {
 			return
 		}
+		line := &closedLine{guides: below, n: len(shut), open: showing, id: it.conv.SessionID, name: foldName(it.conv), in: in}
+		if showing {
+			line.shown = m.foldShownCount(it.conv.SessionID, len(shut))
+		}
 		at := order[len(order)-1]
-		m.filtered[at].linesAfter = append(m.filtered[at].linesAfter, closedLine{below, len(shut), depth, showing, it.conv.SessionID, foldName(it.conv), false, 0, false})
+		m.filtered[at].linesAfter = append(m.filtered[at].linesAfter, *line)
 		from := len(order)
+		inner := below + "  " // under the line's ▸ or ▾, as a child's connector sits under its parent's glyph
 		if !showing {
 			for j, k := range shut {
-				walk(k, depth+1, cwd, below, j == len(shut)-1)
+				walk(k, depth+1, cwd, inner, j == len(shut)-1, line, fd+1)
 			}
 			for _, k := range order[from:] {
 				m.filtered[k].hideClosed = true
@@ -952,19 +959,15 @@ func (m *model) nestFamilies() {
 			}
 			return
 		}
-		// Open: a footer ends the fold (└), so every closed session is a ├,
-		// and only the first m.foldShown of them are listed; the rest wait
-		// until the footer scrolls into view (revealFolds).
-		shown := m.foldShownCount(it.conv.SessionID, len(shut))
+		// Open: only the first line.shown are listed; the rest wait until the
+		// last of those scrolls into view (revealFolds).
 		cut := -1
 		for j, k := range shut {
-			walk(k, depth+1, cwd, below, false)
-			if j == shown-1 {
+			walk(k, depth+1, cwd, inner, j == line.shown-1, line, fd+1)
+			if j == line.shown-1 {
 				cut = len(order)
 			}
 		}
-		at = order[len(order)-1]
-		m.filtered[at].linesAfter = append(m.filtered[at].linesAfter, closedLine{below, len(shut), depth, true, it.conv.SessionID, foldName(it.conv), true, shown, false})
 		if cut >= 0 {
 			for _, k := range order[cut:] {
 				m.filtered[k].hideClosed = true
@@ -977,8 +980,8 @@ func (m *model) nestFamilies() {
 		for d := 0; parent[r] >= 0 && d < n; d++ { // up to its top session (d guards a cycle)
 			r = parent[r]
 		}
-		walk(r, 0, m.filtered[r].conv.Cwd, "", true)
-		walk(i, 0, m.filtered[i].conv.Cwd, "", true) // only reached by a cycle
+		walk(r, 0, m.filtered[r].conv.Cwd, "", true, nil, 0)
+		walk(i, 0, m.filtered[i].conv.Cwd, "", true, nil, 0) // only reached by a cycle
 	}
 	isOrch := make([]bool, len(order)) // orch, in the new order
 	for at, i := range order {
@@ -1032,8 +1035,9 @@ func (m *model) foldTrees() {
 		it := m.filtered[i]
 		if it.hideClosed {
 			m.foldedAway = append(m.foldedAway, it.conv.SessionID)
-			// A shown ancestor's line attached to it (an open fold's footer)
-			// moves to the last row shown; a hidden owner's goes with it.
+			// A shown ancestor's line attached to it (the closed line of a
+			// fold after a hidden one) moves to the last row shown; a hidden
+			// owner's goes with it.
 			if k := len(kept) - 1; k >= 0 {
 				for _, l := range it.linesAfter {
 					if shown[l.id] {
@@ -4220,7 +4224,8 @@ type listRow struct {
 	header     string
 	fold       string // a "N closed" line: its parent's session id, which a click opens or closes
 	foldName   string
-	line       closedLine // a "N closed" line's own: whether it heads or ends an open fold (stickyFold, revealFolds)
+	line       closedLine  // a "N closed" line's own: whether it heads or ends an open fold (stickyFold, revealFolds)
+	in         *closedLine // the innermost open fold the row is listed in (stickyFold, revealFolds), nil for none
 }
 
 // listRows lays the list out in screen rows: a header before each section
@@ -4238,7 +4243,7 @@ func (m model) listRows() []listRow {
 	}
 	rows := make([]listRow, 0, len(m.filtered)*m.rowsPerItem()+2*len(sections)+len(counts))
 	topLine := func(l closedLine) listRow {
-		return listRow{item: -1, header: m.closedLineText(l), fold: l.id, foldName: l.name, line: l}
+		return listRow{item: -1, header: m.closedLineText(l), fold: l.id, foldName: l.name, line: l, in: l.in}
 	}
 	for i := range m.filtered {
 		it := &m.filtered[i]
@@ -4273,7 +4278,7 @@ func (m model) listRows() []listRow {
 			rows = append(rows, topLine(*l))
 		}
 		for p := range m.rowsPerItem() {
-			rows = append(rows, listRow{item: i, part: p})
+			rows = append(rows, listRow{item: i, part: p, in: it.fold})
 		}
 		for _, l := range it.linesAfter {
 			rows = append(rows, topLine(l))

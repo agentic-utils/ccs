@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
@@ -145,14 +147,25 @@ func handoverSeen(path string, offset int64, p HandoverParent) bool {
 
 // moveChildren re-parents child's children (by name, or by its session id)
 // to p (of kind, a Caller.Kind), recorded as source, so closing it orphans
-// nobody. Returns their names.
-func moveChildren(child, childID string, p HandoverParent, kind, source string) []string {
+// nobody. Returns their names. With liveOnly (a close) only its running
+// children move: closed ones stay under it, where its tree in the list
+// keeps them, so closing a sub-orchestrator doesn't pour its whole history
+// into its parent's tree. A switch moves every one, since the session
+// itself carries on under a new id.
+func moveChildren(child, childID string, p HandoverParent, kind, source string, liveOnly bool) []string {
 	var moved []string
+	var running func(name, id string) bool
+	if liveOnly {
+		running = childRunning()
+	}
 	err := WithParents(func(f *ParentsFile) bool {
 		for k, r := range f.Parents {
 			isChild := r.Parent == child || childID != "" && r.ParentID == childID
 			if k == child || !isChild {
 				continue
+			}
+			if running != nil && !running(cmp.Or(r.Child, k), r.ChildID) {
+				continue // a closed child stays where it is
 			}
 			r.Parent, r.ParentID, r.ParentKind, r.Source, r.At = p.Name, p.ID, kind, source, time.Now().UTC()
 			f.Parents[k] = r
@@ -166,6 +179,33 @@ func moveChildren(child, childID string, p HandoverParent, kind, source string) 
 	}
 	slices.Sort(moved)
 	return moved
+}
+
+// childRunning reads once which sessions are running and answers, for a
+// child by name and session id, whether it is one of them: a Claude Code
+// session by its session file, a Codex or agy session ccs launched by its
+// launch folder on the command line. Stubbed in tests.
+var childRunning = func() func(name, id string) bool {
+	ids, names := map[string]bool{}, map[string]bool{}
+	for id, s := range ScanSessions(nil) {
+		ids[id] = true
+		if s.Stat.Name != "" {
+			names[s.Stat.Name] = true
+		}
+	}
+	if out, err := proc.PsAll(); err == nil {
+		prefix := "--add-dir " + state.LaunchDir() + string(filepath.Separator)
+		for _, line := range strings.Split(out, "\n") {
+			if !strings.Contains(line, "codex") && !strings.Contains(line, "agy") {
+				continue
+			}
+			if _, rest, ok := strings.Cut(line, prefix); ok {
+				name, _, _ := strings.Cut(rest, " ")
+				names[name] = true
+			}
+		}
+	}
+	return func(name, id string) bool { return id != "" && ids[id] || names[name] }
 }
 
 // handoverParentNote is the automatic notice the parent gets once the child

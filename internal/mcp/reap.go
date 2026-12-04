@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/agentic-utils/ccs/internal/github"
+	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
 )
@@ -24,10 +25,13 @@ import (
 const DefaultReapAfter = 10 * time.Minute
 
 // reapContext is what the reap rule needs besides a session's row: who has
-// running children, the orchestrator, the pinned sessions, and each
-// session's Slack thread claims.
+// running children, who has ever had children, the orchestrator, the
+// pinned sessions, each session's teammate processes and its Slack thread
+// claims.
 type reapContext struct {
-	runningKids map[string]int // parent name to its running children
+	runningKids map[string]int  // parent name to its running children
+	hadKids     map[string]bool // parent names and ids with a launch-parents record, closed children included
+	teammates   map[string]int  // session id to its running teammate processes
 	orchID      string
 	orchName    string
 	pinned      map[string]bool
@@ -36,14 +40,65 @@ type reapContext struct {
 
 // newReapContext reads the context for rows.
 func newReapContext(rows []TriageRow) reapContext {
-	c := reapContext{runningKids: map[string]int{}, pinned: pinnedSessions(), threads: threadClaims}
+	c := reapContext{runningKids: map[string]int{}, hadKids: map[string]bool{}, pinned: pinnedSessions(), threads: threadClaims}
 	for _, r := range rows {
 		if r.Parent != "" {
 			c.runningKids[r.Parent]++
 		}
 	}
+	for _, p := range sessions.LoadParents().Parents {
+		if p.Parent != "" {
+			c.hadKids[p.Parent] = true
+		}
+		if p.ParentID != "" {
+			c.hadKids[p.ParentID] = true
+		}
+	}
+	c.teammates = teammateProcs()
 	c.orchID, c.orchName = reportTopID()
 	return c
+}
+
+// isOrchestrator says whether r coordinates others: it launched or adopted
+// a session (a launch-parents record names it as parent, even one whose
+// children have all closed), or, before it has, its name says it is one.
+// A sub-orchestrator sits idle between its children's events, so idleness
+// says nothing about whether it is done.
+func (c reapContext) isOrchestrator(r TriageRow) bool {
+	return c.hadKids[r.Name] || c.hadKids[r.Session] || r.Name == "orchestrator" || strings.HasSuffix(r.Name, "-orchestrator")
+}
+
+// teammateProcs counts, by lead session id, the running teammate processes:
+// Claude Code starts a teammate in a tmux pane as its own claude process
+// with --parent-session-id <lead>, and writes no subagent meta.json for it,
+// so only the process list shows it. A failed listing counts none.
+var teammateProcs = func() map[string]int {
+	out := map[string]int{}
+	tree, err := proc.PsTree()
+	if err != nil {
+		return out
+	}
+	for _, line := range strings.Split(tree, "\n") {
+		if id := parentSessionArg(line); id != "" {
+			out[id]++
+		}
+	}
+	return out
+}
+
+// parentSessionArg is the --parent-session-id value in a process's command
+// line, "" when it has none.
+func parentSessionArg(cmd string) string {
+	f := strings.Fields(cmd)
+	for i, a := range f {
+		if a == "--parent-session-id" && i+1 < len(f) {
+			return f[i+1]
+		}
+		if v, ok := strings.CutPrefix(a, "--parent-session-id="); ok {
+			return v
+		}
+	}
+	return ""
 }
 
 // threadClaims is github.ThreadsOf, stubbed in tests.
@@ -74,6 +129,8 @@ func reapBlock(r TriageRow, c reapContext, after time.Duration) string {
 		return "it has no parent (a session you started yourself is never closed automatically)"
 	case r.Session == c.orchID || c.orchName != "" && r.Name == c.orchName:
 		return "it is the orchestrator"
+	case c.isOrchestrator(r):
+		return "it is an orchestrator (it has launched or adopted sessions)"
 	case c.pinned[r.Session]:
 		return "it is pinned"
 	case r.Bucket != BucketIdle && r.Bucket != BucketStalled && r.Bucket != BucketDone:
@@ -84,6 +141,8 @@ func reapBlock(r TriageRow, c reapContext, after time.Duration) string {
 		return fmt.Sprintf("it owns %s", plural(len(r.OpenPRs), "open PR"))
 	case r.Tasks > 0 || r.Subagents > 0 || r.Schedules > 0:
 		return "it has background tasks, subagents or wake-ups pending"
+	case c.teammates[r.Session] > 0:
+		return fmt.Sprintf("it has %s", plural(c.teammates[r.Session], "running teammate"))
 	case c.runningKids[r.Name] > 0:
 		return fmt.Sprintf("it has %s", plural(c.runningKids[r.Name], "running child"))
 	case r.IdleSince == "" || time.Duration(r.IdleSeconds)*time.Second < after:
@@ -133,8 +192,9 @@ var (
 
 // reapIdle starts a close, in the background, of each row the rule allows
 // (never one already being closed, nor one whose close failed within
-// reapRetry), each writing a session_reaped event and an activity log line
-// once it ends. It returns the sessions it started on.
+// reapRetry), each writing an activity log line once it ends and an event:
+// session_reaped only once the session really was closed, else
+// session_reap_failed with the close's error. It returns the sessions it started on.
 func reapIdle(rows []TriageRow, after time.Duration, now time.Time) []string {
 	c := newReapContext(rows)
 	closeFn := reapClose // read here, never in the goroutines, so a test's stub can be put back
@@ -165,6 +225,9 @@ func reapIdle(rows []TriageRow, after time.Duration, now time.Time) []string {
 			}
 			reapMu.Unlock()
 			if err != nil {
+				// Not closed: say so under its own name, so nothing reading
+				// the events takes a session that is still running for gone.
+				ev.Event = "session_reap_failed"
 				ev.Error = err.Error()
 				state.LogActivity("reap %s: %v", r.Name, err)
 			} else {

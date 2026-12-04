@@ -316,7 +316,7 @@ func afterClose(name string, g graceful, p *HandoverParent, perr error, answer s
 			state.LogActivity("close %s: couldn't move its claims to %s: %v", name, p.Name, err)
 		}
 	}
-	children := moveChildren(name, g.sessionID, *p, "", "handover")
+	children := moveChildren(name, g.sessionID, *p, "", "handover", true)
 	var moved []Item
 	left := open
 	if answer == TodosMove && len(open) > 0 {

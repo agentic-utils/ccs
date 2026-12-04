@@ -41,9 +41,16 @@ func newHandoverFixture(t *testing.T) *handoverFixture {
 	if err := SetParents([]ParentRec{
 		{Child: "worker", ChildID: g.id, Parent: "lead", ParentID: "id-lead"},
 		{Child: "helper", Parent: "worker", ParentID: g.id},
+		{Child: "old-helper", ChildID: "id-old-helper", Parent: "worker", ParentID: g.id},
 		{Child: "bystander", Parent: "someone-else"},
 	}); err != nil {
 		t.Fatal(err)
+	}
+	// helper is running; old-helper closed long ago, so it stays under worker.
+	oldRunning := childRunning
+	t.Cleanup(func() { childRunning = oldRunning })
+	childRunning = func() func(name, id string) bool {
+		return func(name, _ string) bool { return name == "helper" }
 	}
 	old := MoveClaims
 	t.Cleanup(func() { MoveClaims = old })
@@ -106,6 +113,9 @@ func TestHandoverCloseHandsToTheParent(t *testing.T) {
 	f := LoadParents()
 	if r := f.Parents["helper"]; r.Parent != "lead" || r.ParentID != "id-lead" || r.Source != "handover" {
 		t.Errorf("its child moves to lead: %+v", r)
+	}
+	if r := f.Parents["old-helper"]; r.Parent != "worker" || r.ParentID != h.id {
+		t.Errorf("a closed child stays where it is: %+v", r)
 	}
 	if r := f.Parents["bystander"]; r.Parent != "someone-else" {
 		t.Errorf("others' children stay: %+v", r)

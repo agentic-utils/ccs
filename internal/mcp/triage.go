@@ -520,8 +520,8 @@ type SessionEvent struct {
 	IdleSeconds int64  `json:"idle_seconds,omitempty"`
 	From        string `json:"from,omitempty"`
 	Seconds     int64  `json:"seconds,omitempty"`
-	// session_reaped: its parent, and the close's outcome (its first line)
-	// or why it failed.
+	// session_reaped: its parent and the close's outcome (its first line);
+	// session_reap_failed: its parent and why the close failed.
 	Parent  string `json:"parent,omitempty"`
 	Outcome string `json:"outcome,omitempty"`
 	Error   string `json:"error,omitempty"`

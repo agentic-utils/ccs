@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/agentic-utils/ccs/internal/github"
+	"github.com/agentic-utils/ccs/internal/proc"
+	"github.com/agentic-utils/ccs/internal/sessions"
 )
 
 // stubReap stubs everything the reap rule and its close read, with a
@@ -16,7 +18,8 @@ import (
 // claims; closes are recorded.
 func stubReap(t *testing.T) (closed *[]string) {
 	t.Helper()
-	oldTop, oldPin, oldThreads, oldClose := reportTopID, pinnedSessions, threadClaims, reapClose
+	oldTop, oldPin, oldThreads, oldClose, oldMates := reportTopID, pinnedSessions, threadClaims, reapClose, teammateProcs
+	teammateProcs = func() map[string]int { return map[string]int{} }
 	reapMu.Lock()
 	reapBusy, reapFailed = map[string]bool{}, map[string]time.Time{}
 	reapMu.Unlock()
@@ -33,7 +36,7 @@ func stubReap(t *testing.T) (closed *[]string) {
 	}
 	t.Cleanup(func() {
 		DrainReaps()
-		reportTopID, pinnedSessions, threadClaims, reapClose = oldTop, oldPin, oldThreads, oldClose
+		reportTopID, pinnedSessions, threadClaims, reapClose, teammateProcs = oldTop, oldPin, oldThreads, oldClose, oldMates
 	})
 	return &got
 }
@@ -164,8 +167,11 @@ func TestReapIdleClosesAndWritesAnEvent(t *testing.T) {
 		t.Errorf("tried once more, then left alone: %v", *closed)
 	}
 	data, _ = os.ReadFile(github.PREventsPath())
-	if !strings.Contains(string(data), `"error":"not closed: w still has 1 open todo(s)"`) {
-		t.Errorf("the error is in the event: %s", data)
+	if !strings.Contains(string(data), `"event":"session_reap_failed"`) || !strings.Contains(string(data), `"error":"not closed: w still has 1 open todo(s)"`) {
+		t.Errorf("a failed close is session_reap_failed with its error: %s", data)
+	}
+	if strings.Contains(string(data), `"session_reaped"`) {
+		t.Errorf("session_reaped only once a close really happened: %s", data)
 	}
 }
 
@@ -192,3 +198,48 @@ func TestTriageMarksReapable(t *testing.T) {
 		t.Errorf("the text shows it: %s", text)
 	}
 }
+
+// A sub-orchestrator is never reaped: one that has launched sessions, even
+// ones all closed now, or one whose name says it is an orchestrator.
+func TestReapNeverClosesASubOrchestrator(t *testing.T) {
+	stubReap(t)
+	os.Remove(sessions.ParentsPath())
+	t.Cleanup(func() { os.Remove(sessions.ParentsPath()) })
+	if err := sessions.SetParents([]sessions.ParentRec{{Child: "long-closed", ChildID: "id-long-closed", Parent: "sub", ParentID: "id-sub"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range []TriageRow{idleRow("sub"), idleRow("security-orchestrator")} {
+		if why := reapBlock(r, newReapContext([]TriageRow{r}), 10*time.Minute); !strings.Contains(why, "orchestrator") {
+			t.Errorf("%s isn't reaped: %q", r.Name, why)
+		}
+	}
+	if why := reapBlock(idleRow("w"), newReapContext(nil), 10*time.Minute); why != "" {
+		t.Errorf("a worker with no children still is: %q", why)
+	}
+}
+
+// A teammate Claude Code runs as its own process (--parent-session-id) has
+// no meta.json, so the process list is what keeps its lead running.
+func TestReapBlockedByATeammateProcess(t *testing.T) {
+	closed := stubReap(t)
+	old := proc.PsTree
+	t.Cleanup(func() { proc.PsTree = old })
+	proc.PsTree = func() (string, error) {
+		return "3230 24710 claude --resume id-w\n22690 24710 /x/claude --agent-id a@session-w --parent-session-id id-w --agent-name a\n", nil
+	}
+	teammateProcs = oldTeammateProcs
+	r := idleRow("w")
+	if why := reapBlock(r, newReapContext([]TriageRow{r}), 10*time.Minute); why != "it has 1 running teammate" {
+		t.Errorf("blocked by its teammate: %q", why)
+	}
+	reapIdle([]TriageRow{r}, 10*time.Minute, time.Now())
+	DrainReaps()
+	if len(*closed) != 0 {
+		t.Errorf("never closed: %v", *closed)
+	}
+	if got := parentSessionArg("claude --parent-session-id=abc"); got != "abc" {
+		t.Errorf("--flag=value form: %q", got)
+	}
+}
+
+var oldTeammateProcs = teammateProcs

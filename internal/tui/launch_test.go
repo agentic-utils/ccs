@@ -82,24 +82,71 @@ func TestLaunchAndCloseFromTheList(t *testing.T) {
 		t.Errorf("the launch ran and its failure shows: %q, %q", m.errorMsg, script)
 	}
 
-	// ^X K on a live session in a terminal tab asks, then y stops it and closes the tab.
+	// ^X K on a live session in a terminal tab asks, then y closes it after
+	// its turn; open todos left after the turn ask again: m, l or esc.
 	m.live = map[string]bool{"s1": true}
 	m.livePIDs = map[string]int{"s1": 999999}
 	m, cmd = chord(m, "k")
-	if cmd != nil || m.confirmStop != "s1" || !strings.Contains(m.View(), "Stop \"one\" and close its tab?") {
+	if cmd != nil || m.confirmStop != "s1" || !strings.Contains(m.View(), "Close \"one\"? It first gets a turn") {
 		t.Fatalf("^X K asks first: %q", m.confirmStop)
 	}
 	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyEsc})
 	if cmd != nil || m.confirmStop != "" {
 		t.Fatal("esc cancels the stop")
 	}
+	var calls []sessions.CloseOpts
+	oldGrace := closeGrace
+	t.Cleanup(func() { closeGrace = oldGrace })
+	closeGrace = func(name string, o sessions.CloseOpts) (string, error) {
+		calls = append(calls, o)
+		if o.Todos == "" {
+			return "", &sessions.OpenTodosError{Name: name, Items: []sessions.Item{{ID: 1, Text: "docs"}}, Parent: "lead"}
+		}
+		return "closed " + name, nil
+	}
 	m, _ = chord(m, "k")
 	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
 	if cmd == nil || m.confirmStop != "" {
 		t.Fatal("y closes it")
 	}
-	if msg := cmd().(closeDoneMsg); msg.err == nil || !strings.Contains(msg.err.Error(), "no terminal") {
-		t.Errorf("closeSession ran on its pid (no tty in tests): %+v", msg)
+	res, _ = m.Update(cmd())
+	m = res.(model)
+	if len(calls) != 1 || calls[0].Force || calls[0].ID != "s1" || m.askTodos == nil || !strings.Contains(strip2(m.View()), "still has 1 open todo(s)") || !strings.Contains(strip2(m.View()), "move them to lead") {
+		t.Fatalf("y gives it a turn; open todos ask: %+v %+v", calls, m.askTodos)
+	}
+	for _, k := range []string{"x", "y"} {
+		if m, cmd = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}); cmd != nil || m.askTodos == nil {
+			t.Errorf("%s neither answers nor cancels", k)
+		}
+	}
+	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("m")})
+	if cmd == nil || m.askTodos != nil {
+		t.Fatal("m answers")
+	}
+	res, _ = m.Update(cmd())
+	m = res.(model)
+	if o := calls[1]; o.Todos != sessions.TodosMove || !o.SkipTurn || o.Force {
+		t.Errorf("m moves them and closes without a second turn: %+v", o)
+	}
+	// f forces; held by open todos it asks too, and esc keeps it running.
+	m, _ = chord(m, "k")
+	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("f")})
+	res, _ = m.Update(cmd())
+	m = res.(model)
+	if o := calls[2]; !o.Force || m.askTodos == nil || !m.askTodos.force {
+		t.Fatalf("f forces, still asking about open todos: %+v %+v", o, m.askTodos)
+	}
+	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("l")})
+	cmd()
+	if o := calls[3]; o.Todos != sessions.TodosLeave || !o.Force {
+		t.Errorf("l after f: forced, leaving them: %+v", o)
+	}
+	m, _ = chord(m, "k")
+	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
+	res, _ = m.Update(cmd())
+	m = res.(model)
+	if m, cmd = key(m, tea.KeyMsg{Type: tea.KeyEsc}); cmd != nil || m.askTodos != nil || len(calls) != 5 {
+		t.Errorf("esc keeps it running: %d calls", len(calls))
 	}
 }
 

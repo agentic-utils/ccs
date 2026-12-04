@@ -1,0 +1,194 @@
+package mcp
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/agentic-utils/ccs/internal/github"
+)
+
+// stubReap stubs everything the reap rule and its close read, with a
+// made-up orchestrator ("orch", id-orch), nothing pinned and no thread
+// claims; closes are recorded.
+func stubReap(t *testing.T) (closed *[]string) {
+	t.Helper()
+	oldTop, oldPin, oldThreads, oldClose := reportTopID, pinnedSessions, threadClaims, reapClose
+	reapMu.Lock()
+	reapBusy, reapFailed = map[string]bool{}, map[string]time.Time{}
+	reapMu.Unlock()
+	var got []string
+	reportTopID = func() (string, string) { return "id-orch", "orch" }
+	pinnedSessions = func() map[string]bool { return map[string]bool{} }
+	threadClaims = func(string) []string { return nil }
+	reapClose = func(name, id, why string) (string, error) {
+		got = append(got, name)
+		if !strings.Contains(why, "idle") {
+			t.Errorf("the notice says why: %s", why)
+		}
+		return "closed " + name + "\nhanded over to lead", nil
+	}
+	t.Cleanup(func() {
+		DrainReaps()
+		reportTopID, pinnedSessions, threadClaims, reapClose = oldTop, oldPin, oldThreads, oldClose
+	})
+	return &got
+}
+
+// idleRow is a Claude Code session under lead, idle 20 minutes with
+// nothing open: one the reaper may close.
+func idleRow(name string) TriageRow {
+	return TriageRow{Name: name, Session: "id-" + name, Kind: "claude", Parent: "lead", Bucket: BucketIdle,
+		Idle: "20m", IdleSeconds: 1200, IdleSince: time.Now().Add(-20 * time.Minute).UTC().Format(time.RFC3339)}
+}
+
+func TestReapWhenEveryConditionHolds(t *testing.T) {
+	stubReap(t)
+	for _, b := range []string{BucketIdle, BucketStalled, BucketDone} {
+		r := idleRow("w")
+		r.Bucket = b
+		if why := reapBlock(r, newReapContext([]TriageRow{r}), 10*time.Minute); why != "" {
+			t.Errorf("%s: reapable, got %q", b, why)
+		}
+	}
+}
+
+// One test per condition: each alone keeps it running.
+func TestReapBlockedByEachCondition(t *testing.T) {
+	stubReap(t)
+	pinned := false
+	threads := false
+	pinnedSessions = func() map[string]bool { return map[string]bool{"id-w": pinned} }
+	threadClaims = func(id string) []string {
+		if threads && id == "id-w" {
+			return []string{"slack:C123/1700000000.000100"}
+		}
+		return nil
+	}
+	for _, c := range []struct {
+		name string
+		edit func(r *TriageRow, rows *[]TriageRow)
+		want string
+	}{
+		{"open todos", func(r *TriageRow, _ *[]TriageRow) { r.TodosOpen = 2 }, "idle with 2 open todos"},
+		{"idle too short", func(r *TriageRow, _ *[]TriageRow) { r.IdleSeconds, r.Idle = 300, "5m" }, "under 10m"},
+		{"open PR", func(r *TriageRow, _ *[]TriageRow) {
+			r.OpenPRs = []TriagePR{{PR: "https://github.com/o/r/pull/1", Group: "waiting"}}
+		}, "1 open PR"},
+		{"Slack thread", func(*TriageRow, *[]TriageRow) { threads = true }, "1 Slack thread"},
+		{"background task", func(r *TriageRow, _ *[]TriageRow) { r.Tasks = 1 }, "background tasks"},
+		{"subagent", func(r *TriageRow, _ *[]TriageRow) { r.Subagents = 1 }, "subagents"},
+		{"wake-up", func(r *TriageRow, _ *[]TriageRow) { r.Schedules = 1 }, "wake-ups"},
+		{"waiting on the user", func(r *TriageRow, _ *[]TriageRow) { r.Bucket = BucketWaitingOnUser }, "waiting on user"},
+		{"working", func(r *TriageRow, _ *[]TriageRow) { r.Bucket = BucketWorking }, "working"},
+		{"waiting on external", func(r *TriageRow, _ *[]TriageRow) { r.Bucket = BucketWaitingOnExternal }, "waiting on external"},
+		{"running child", func(_ *TriageRow, rows *[]TriageRow) {
+			kid := idleRow("kid")
+			kid.Parent = "w"
+			*rows = append(*rows, kid)
+		}, "1 running child"},
+		{"no parent", func(r *TriageRow, _ *[]TriageRow) { r.Parent = "" }, "no parent"},
+		{"the orchestrator by id", func(r *TriageRow, _ *[]TriageRow) { r.Session = "id-orch" }, "orchestrator"},
+		{"the orchestrator by name", func(r *TriageRow, _ *[]TriageRow) { r.Name = "orch" }, "orchestrator"},
+		{"pinned", func(*TriageRow, *[]TriageRow) { pinned = true }, "pinned"},
+		{"Codex", func(r *TriageRow, _ *[]TriageRow) { r.Kind = "codex" }, "codex sessions are never"},
+		{"agy", func(r *TriageRow, _ *[]TriageRow) { r.Kind = "agy" }, "agy sessions are never"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			pinned, threads = false, false
+			r := idleRow("w")
+			rows := []TriageRow{}
+			c.edit(&r, &rows)
+			rows = append(rows, r)
+			why := reapBlock(r, newReapContext(rows), 10*time.Minute)
+			if !strings.Contains(why, c.want) {
+				t.Errorf("blocked by %q, got %q", c.want, why)
+			}
+			closed := stubReap(t)
+			pinnedSessions = func() map[string]bool { return map[string]bool{"id-w": pinned} }
+			threadClaims = func(id string) []string {
+				if threads && id == "id-w" {
+					return []string{"slack:C123/1700000000.000100"}
+				}
+				return nil
+			}
+			reapIdle(rows, 10*time.Minute, time.Now())
+			DrainReaps()
+			for _, n := range *closed {
+				if n == "w" {
+					t.Error("never closed")
+				}
+			}
+		})
+	}
+}
+
+// reapIdle closes what the rule allows, in the background, once, and
+// writes session_reaped with the outcome; a failed close is left alone.
+func TestReapIdleClosesAndWritesAnEvent(t *testing.T) {
+	closed := stubReap(t)
+	os.Remove(github.PREventsPath())
+	t.Cleanup(func() { os.Remove(github.PREventsPath()) })
+	rows := []TriageRow{idleRow("w"), func() TriageRow { r := idleRow("busy"); r.TodosOpen = 1; return r }()}
+	if started := reapIdle(rows, 10*time.Minute, time.Now()); len(started) != 1 || started[0] != "w" {
+		t.Fatalf("started on w only: %v", started)
+	}
+	DrainReaps()
+	if len(*closed) != 1 || (*closed)[0] != "w" {
+		t.Fatalf("closed w: %v", *closed)
+	}
+	data, _ := os.ReadFile(github.PREventsPath())
+	var ev SessionEvent
+	if err := json.Unmarshal([]byte(strings.TrimSpace(string(data))), &ev); err != nil {
+		t.Fatalf("one event: %v %s", err, data)
+	}
+	if ev.Event != "session_reaped" || ev.Session != "w" || ev.Parent != "lead" || ev.Outcome != "closed w" || ev.Kind != "claude" {
+		t.Errorf("session_reaped: %+v", ev)
+	}
+
+	// A close that fails (open todos turned up in its turn) isn't retried
+	// at once, and its event carries the error.
+	os.Remove(github.PREventsPath())
+	reapClose = func(name, _, _ string) (string, error) {
+		*closed = append(*closed, name)
+		return "", errors.New("not closed: w still has 1 open todo(s)")
+	}
+	reapIdle(rows, 10*time.Minute, time.Now())
+	DrainReaps()
+	reapIdle(rows, 10*time.Minute, time.Now())
+	DrainReaps()
+	if len(*closed) != 2 {
+		t.Errorf("tried once more, then left alone: %v", *closed)
+	}
+	data, _ = os.ReadFile(github.PREventsPath())
+	if !strings.Contains(string(data), `"error":"not closed: w still has 1 open todo(s)"`) {
+		t.Errorf("the error is in the event: %s", data)
+	}
+}
+
+// Triage marks idle rows: reapable, or why not, and one with open todos
+// says so in its reason. Busy rows get no mark.
+func TestTriageMarksReapable(t *testing.T) {
+	stubReap(t)
+	todo := idleRow("todo")
+	todo.TodosOpen, todo.Reason = 3, "idle 20m, nothing pending"
+	busy := idleRow("busy")
+	busy.Bucket = BucketWorking
+	rows := []TriageRow{idleRow("w"), todo, busy}
+	markReapable(rows, 10*time.Minute)
+	if r := rows[0]; r.Reapable == nil || !*r.Reapable || r.ReapBlockedBy != "" {
+		t.Errorf("w is reapable: %+v", r)
+	}
+	if r := rows[1]; r.Reapable == nil || *r.Reapable || r.ReapBlockedBy != "idle with 3 open todos" || !strings.Contains(r.Reason, "idle with 3 open todos, so it won't be closed automatically") {
+		t.Errorf("todo isn't, and says why: %+v", r)
+	}
+	if rows[2].Reapable != nil {
+		t.Errorf("a working session gets no mark: %+v", rows[2])
+	}
+	if text := triageText(rows); !strings.Contains(text, "idle with 3 open todos") {
+		t.Errorf("the text shows it: %s", text)
+	}
+}

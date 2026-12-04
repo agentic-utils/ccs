@@ -119,7 +119,7 @@ func TestHandoverCloseHandsToTheParent(t *testing.T) {
 	if strings.Contains(told, "not seen") {
 		t.Errorf("the handover was seen: %s", told)
 	}
-	for _, want := range []string{"closed worker", "handed over to lead (its handover message: seen)", "1 PR claim(s), 1 child session(s)"} {
+	for _, want := range []string{"closed worker", "handed over to lead (its handover message: seen)", "1 claim(s), 1 child session(s)"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("result lacks %q: %s", want, msg)
 		}

@@ -32,7 +32,6 @@ type closeDoneMsg struct {
 	err  error
 }
 
-// closeCmd stops the session on pid and closes its tab, off the UI goroutine.
 // restartCmd restarts the session called name (^X R, after y), force when
 // it was mid-turn when asked.
 func restartCmd(name string, force bool) tea.Cmd {
@@ -62,12 +61,36 @@ var (
 	closeHandover  = sessions.CloseHandover
 )
 
-func closeCmd(name string, pid int, id string) tea.Cmd {
+// graceCloseCmd closes the session called name (still id) as o says (^X K:
+// y gives it its turn to evaluate its todos and hand over, f forces), off
+// the UI goroutine: a turn waits until it goes idle, 2 minutes at most.
+func graceCloseCmd(name, id string, o sessions.CloseOpts) tea.Cmd {
+	o.ID = id
 	return func() tea.Msg {
-		text, err := sessions.CloseSession(name, pid, id)
-		return closeDoneMsg{text, err}
+		text, err := closeGrace(name, o)
+		return graceDoneMsg{name: name, id: id, force: o.Force, text: text, err: err}
 	}
 }
+
+// graceDoneMsg is graceCloseCmd's outcome: an *sessions.OpenTodosError
+// asks the user what to do with the todos it still has open.
+type graceDoneMsg struct {
+	name, id string
+	force    bool
+	text     string
+	err      error
+}
+
+// todosAsk is ^X K's question after a close held by open todos: m moves
+// them to the parent and closes, l closes leaving them, esc keeps it.
+type todosAsk struct {
+	name, id, parent string
+	force            bool
+	open             int
+}
+
+// closeGrace is sessions.Close, stubbed in tests.
+var closeGrace = sessions.Close
 
 // launchAgent is one agent ^X N can start: its id (saved as launch_agent),
 // the name its row shows and the CLI it runs.

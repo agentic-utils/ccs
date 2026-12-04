@@ -74,6 +74,12 @@ type TriageRow struct {
 	Schedules   int    `json:"schedules,omitempty"`
 	LastSaid    string `json:"last_said,omitempty"`  // the last thing it or the user said, cut
 	TodosOpen   int    `json:"todos_open,omitempty"` // open items on its todos list (list_items)
+	// Reapable, on an idle, stalled or done session only: whether ccs watch
+	// would close it once idle for its --reap-after (10 minutes by
+	// default), and if not, ReapBlockedBy says why ("idle with 2 open
+	// todos", "it owns 1 open PR", "it has no parent", ...).
+	Reapable      *bool  `json:"reapable,omitempty"`
+	ReapBlockedBy string `json:"reap_blocked_by,omitempty"`
 }
 
 // ownedPRs is each claimant's open PRs (github.OpenPRsByOwner: saved state,
@@ -397,6 +403,7 @@ func triageRows(convs []transcript.Conversation, live map[string]sessions.LiveSe
 		r.TodosOpen = lists.OpenFor(r.Name, id, sessions.DefaultList)
 		rows = append(rows, r)
 	}
+	markReapable(rows, DefaultReapAfter)
 	sort.SliceStable(rows, func(i, j int) bool {
 		if a, b := bucketOrder[rows[i].Bucket], bucketOrder[rows[j].Bucket]; a != b {
 			return a < b
@@ -434,6 +441,9 @@ func triageText(rows []TriageRow) string {
 		}
 		if r.TodosOpen > 0 {
 			fmt.Fprintf(&b, "  todos: %d open\n", r.TodosOpen)
+		}
+		if r.Reapable != nil && *r.Reapable {
+			b.WriteString("  ccs watch closes it once idle 10m (nothing open)\n")
 		}
 		for _, p := range r.OpenPRs {
 			fmt.Fprintf(&b, "  PR %s: %s\n", github.PRName(p.PR), p.Status)
@@ -510,6 +520,11 @@ type SessionEvent struct {
 	IdleSeconds int64  `json:"idle_seconds,omitempty"`
 	From        string `json:"from,omitempty"`
 	Seconds     int64  `json:"seconds,omitempty"`
+	// session_reaped: its parent, and the close's outcome (its first line)
+	// or why it failed.
+	Parent  string `json:"parent,omitempty"`
+	Outcome string `json:"outcome,omitempty"`
+	Error   string `json:"error,omitempty"`
 }
 
 // sessionEventsPath keeps which stall and which finish each live session was
@@ -623,11 +638,16 @@ func sessionEvents(rows []TriageRow, prev map[string]sessionEventRec, now time.T
 	return events
 }
 
-// WatchSessions is github.SessionTick: triage the running sessions and
-// write session_stalled and session_done for those that entered either.
-func WatchSessions(stallAfter time.Duration, now time.Time) error {
+// WatchSessions is github.SessionTick: triage the running sessions, write
+// session_stalled and session_done for those that entered either, and with
+// a ReapAfter, start closing the sessions the reap rule allows (reapIdle).
+func WatchSessions(o github.SessionTickOpts) error {
+	now, stallAfter := o.Now, o.StallAfter
 	live := liveSessions()
 	rows := triageRows(liveConversations(live), live, now, stallAfter, false) // the state is a moment old
+	if o.ReapAfter > 0 {
+		reapIdle(rows, o.ReapAfter, now)
+	}
 	prev := map[string]sessionEventRec{}
 	if data, err := os.ReadFile(sessionEventsPath()); err == nil {
 		json.Unmarshal(data, &prev)

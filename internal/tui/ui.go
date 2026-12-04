@@ -156,7 +156,7 @@ type model struct {
 	bg               map[string]sessions.BgSession // background sessions (claude --bg), opened with claude attach
 	agentsAt         time.Time                     // when claude agents was last asked
 	agentsSoon       bool                          // ask claude agents once AgentsSoon has passed (focus, a new live session)
-	confirmStop      string                        // ^X K asked whether to stop this session: y stops it
+	confirmStop      string                        // ^X K asked whether to close this session: y after its turn, f at once
 	orderingTabs     bool                          // ^T J is putting the terminal tabs in list order
 	confirmServeStop bool                          // ^T V W asked whether to stop ccs serve's agent: y stops it
 	heldPrompt       map[string]mcp.HeldPrompt     // prompts held by ccs serve or this ccs, by session (held.go)
@@ -188,6 +188,7 @@ type model struct {
 	serveCheckedAt   time.Time
 	serveChecking    bool
 	confirmRestart   string         // ^X R asked whether to restart this session: y restarts it
+	askTodos         *todosAsk      // a close held by open todos: m moves them, l leaves them, esc keeps it running
 	confirmHandover  string         // ^X W asked whether to hand this session over to its parent and close it: y does
 	confirmSwitch    *switchPrompt  // ^X Z asked which agent to switch this session to: y does
 	handoverTo       string         // with confirmHandover: the parent it goes to
@@ -558,7 +559,7 @@ func (m model) stoppable(id string) bool {
 func (m model) chording() bool { return m.chordX || m.chordT }
 
 func (m model) prompting() bool {
-	return m.renaming || m.confirmDelete || m.confirmPrune || m.confirmStop != "" || m.confirmServeStop || m.confirmRestart != "" || m.confirmHandover != "" || m.confirmSwitch != nil || m.launchStep > 0
+	return m.renaming || m.confirmDelete || m.confirmPrune || m.confirmStop != "" || m.confirmServeStop || m.confirmRestart != "" || m.confirmHandover != "" || m.askTodos != nil || m.confirmSwitch != nil || m.launchStep > 0
 }
 
 // restartable reports whether ^X R can restart the session: a live Claude
@@ -1540,6 +1541,18 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case serveStatusMsg, serveDoneMsg:
 		return m, m.applyServe(msg)
+
+	case graceDoneMsg:
+		var held *sessions.OpenTodosError
+		switch {
+		case errors.As(msg.err, &held):
+			m.askTodos = &todosAsk{name: msg.name, id: msg.id, parent: held.Parent, force: msg.force, open: len(held.Items)}
+		case msg.err != nil:
+			m.errorMsg = msg.err.Error()
+		default:
+			m.note(msg.text)
+		}
+		return m, nil
 
 	case closeDoneMsg:
 		if msg.err != nil {
@@ -2806,12 +2819,48 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if b, bg := m.bg[id]; bg {
 					return m, stopCmd(m.sessionName(conv), b)
 				}
-				return m, closeCmd(m.sessionName(conv), m.livePIDs[id], id)
+				name := m.sessionName(conv)
+				m.note(fmt.Sprintf("Asking %s to evaluate its todos and hand over; it closes once it's done (2m at most), unless todos stay open", name))
+				return m, graceCloseCmd(name, id, sessions.CloseOpts{})
+			case "f", "F":
+				m.confirmStop = ""
+				i := slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == id })
+				if i < 0 || !m.stoppable(id) {
+					m.errorMsg = "It isn't running any more"
+					return m, nil
+				}
+				conv := m.filtered[i].conv
+				if b, bg := m.bg[id]; bg {
+					return m, stopCmd(m.sessionName(conv), b)
+				}
+				return m, graceCloseCmd(m.sessionName(conv), id, sessions.CloseOpts{Force: true})
 			case "n", "N", "esc":
 				m.confirmStop = ""
 				return m, nil
 			}
 			return m, nil // Ignore all other keys
+		}
+
+		// A close held by open todos: the user says what to do with them.
+		if a := m.askTodos; a != nil {
+			answer := ""
+			switch msg.String() {
+			case "m", "M":
+				if a.parent == "" {
+					return m, nil // nowhere to move them
+				}
+				answer = sessions.TodosMove
+			case "l", "L":
+				answer = sessions.TodosLeave
+			case "esc", "n", "N":
+				m.askTodos = nil
+				m.note(a.name + " keeps running, with its todos")
+				return m, nil
+			default:
+				return m, nil // Ignore all other keys
+			}
+			m.askTodos = nil
+			return m, graceCloseCmd(a.name, a.id, sessions.CloseOpts{Todos: answer, Force: a.force, SkipTurn: !a.force})
 		}
 
 		// Handle hand-over confirmation mode
@@ -3439,7 +3488,7 @@ func (m model) shortcuts() [][2]string {
 		if _, bg := m.bg[id]; bg && m.stoppable(id) {
 			add(true, "^X K", "stop this background session; asks first")
 		} else if m.stoppable(id) {
-			add(true, "^X K", "stop this session and close its tab; asks first")
+			add(true, "^X K", "close this session and its tab after a turn (2m at most) to hand its todos over; asks first, f stops it at once")
 		}
 		// The turn keys, each only while it works now (turnRefusal).
 		conv := m.filtered[m.cursor].conv
@@ -3542,7 +3591,7 @@ func headerLine(width int, title, toggles string, pairs []string, keep int) stri
 // when no chord is pending). Every "^x <key>" and "^t <letter>" Update
 // handles is in its list, in order; TestEveryChordHasAHint checks it.
 var (
-	chordXPairs = []string{switchLetter, "another agent", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "stop", "N", "new", "P", "pin", "R", "restart", "S", "send now", "W", "hand over", "X", "prune", "Z", "snooze"}
+	chordXPairs = []string{switchLetter, "another agent", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "close", "N", "new", "P", "pin", "R", "restart", "S", "send now", "W", "hand over", "X", "prune", "Z", "snooze"}
 	chordTPairs = []string{"A", "auto-focus", "C", "copy reply", "G", "group", "H", "headless", "I", "auto-update", "J", "tab order", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "Q", "profile", "T", "table", "U", "account", "V", "remote, web", "Y", "usage"}
 )
 
@@ -3864,14 +3913,26 @@ func (m model) viewScreen() string {
 		sections = append(sections, "  "+inputSection)
 	} else if i := slices.IndexFunc(m.filtered, func(it listItem) bool { return m.confirmStop != "" && it.conv.SessionID == m.confirmStop }); i >= 0 {
 		conv := m.filtered[i].conv
-		what := "Stop %q and close its tab?"
+		what := "Close %q? It first gets a turn (2m at most) to evaluate its todos and hand over."
+		keys := hints("y", "close", "f", "force stop now", "n/"+keyEsc, "cancel")
 		if _, bg := m.bg[conv.SessionID]; bg {
 			what = "Stop background session %q?"
+			keys = hints("y", "stop", "n/"+keyEsc, "cancel")
 		}
 		inputSection = lipgloss.NewStyle().
 			Foreground(lipgloss.Color("196")). // Red
 			Render(fmt.Sprintf(what, transcript.Truncate(m.sessionName(conv), 50))) +
-			"  \033[90m" + hints("y", "stop", "n/"+keyEsc, "cancel") + "\033[0m"
+			"  \033[90m" + keys + "\033[0m"
+		sections = append(sections, "  "+inputSection)
+	} else if a := m.askTodos; a != nil {
+		q := fmt.Sprintf("%s still has %d open todo(s), so it wasn't closed.", transcript.Truncate(a.name, 40), a.open)
+		keys := hints("l", "close, leave them on its list", keyEsc, "keep it running")
+		if a.parent != "" {
+			keys = hints("m", "move them to "+transcript.Truncate(a.parent, 30)+" and close", "l", "close, leave them", keyEsc, "keep it running")
+		}
+		inputSection = lipgloss.NewStyle().
+			Foreground(lipgloss.Color("214")). // Amber
+			Render(q) + "  \033[90m" + keys + "\033[0m"
 		sections = append(sections, "  "+inputSection)
 	} else if i := slices.IndexFunc(m.filtered, func(it listItem) bool { return m.confirmHandover != "" && it.conv.SessionID == m.confirmHandover }); i >= 0 {
 		name := transcript.Truncate(m.sessionName(m.filtered[i].conv), 40)

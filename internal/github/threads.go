@@ -342,3 +342,21 @@ func RunClaims(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprint(stdout, claimsText(rows))
 	return 0
 }
+
+// ThreadsOf is the Slack threads the session with id (a Claude Code
+// session, or a Codex thread) holds a claim on, from claims.json alone.
+// ccs watch's reaper never closes a session that holds one: a thread never
+// ends by itself.
+func ThreadsOf(id string) []string {
+	if id == "" {
+		return nil
+	}
+	var out []string
+	for key, cs := range LoadClaims().Threads {
+		if slices.ContainsFunc(cs, func(c PRClaim) bool { return c.Session == id || c.Thread == id }) {
+			out = append(out, key)
+		}
+	}
+	slices.Sort(out)
+	return out
+}

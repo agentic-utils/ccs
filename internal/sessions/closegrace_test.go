@@ -1,0 +1,266 @@
+package sessions
+
+import (
+	"errors"
+	"fmt"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/agentic-utils/ccs/internal/proc"
+	"github.com/agentic-utils/ccs/internal/state"
+)
+
+// addTodo puts an open item on name's todos list, as name itself.
+func addTodo(t *testing.T, name, text string) Item {
+	t.Helper()
+	it, err := AddItem(ListActor{Name: name}, ListOwner{Name: name}, text, "", "", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return it
+}
+
+// tick ticks item id on name's todos, as name.
+func tick(t *testing.T, name string, id int) {
+	t.Helper()
+	if _, err := TickItem(ListActor{Name: name}, ListOwner{Name: name}, id, false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A plain close (no flags) now hands over: the notice asks it to evaluate
+// its own todos and hand them to lead, and once it's idle with none open
+// it's stopped and its claims and children move to lead.
+func TestPlainCloseHandsOver(t *testing.T) {
+	h := newHandoverFixture(t)
+	it := addTodo(t, "worker", "update the runbook")
+	h.stubNotices(t, func() {
+		h.sendMessage(t, "lead")
+		tick(t, "worker", it.ID) // handed over, then ticked
+	})
+	msg, err := Close("worker", CloseOpts{Timeout: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	notice := strings.Join(h.notices[h.pid], "")
+	for _, want := range []string{"handed to its parent, lead", "evaluate each open item", "list_items", "list_done", "list_drop", "send_message", "keeps this session running until the user decides"} {
+		if !strings.Contains(notice, want) {
+			t.Errorf("the notice lacks %q: %s", want, notice)
+		}
+	}
+	if h.signalled != 1 || len(h.moves) != 1 || LoadParents().Parents["helper"].Parent != "lead" {
+		t.Errorf("stopped, claims and children moved: %d %v", h.signalled, h.moves)
+	}
+	if !strings.Contains(msg, "handed over to lead (its handover message: seen)") || !strings.Contains(msg, "0 todo(s)") {
+		t.Errorf("result: %s", msg)
+	}
+}
+
+// Todos still open when the turn ends keep it running; the parent is told
+// to ask the user, and nothing moves. The user's move answer then closes it
+// and puts them on lead's todos, with where they came from.
+func TestOpenTodosKeepItRunningUntilTheUserAnswers(t *testing.T) {
+	h := newHandoverFixture(t)
+	addTodo(t, "worker", "write the docs")
+	h.stubNotices(t, nil)
+	_, err := Close("worker", CloseOpts{Timeout: time.Minute})
+	var held *OpenTodosError
+	if !errors.As(err, &held) || held.Parent != "lead" || len(held.Items) != 1 {
+		t.Fatalf("held by its open todo: %v", err)
+	}
+	for _, want := range []string{"not closed: worker still has 1 open todo(s)", "#1 write the docs", "Ask the user", `"move"`, `"leave"`, "still running"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the error lacks %q: %v", want, err)
+		}
+	}
+	if h.signalled != 0 || len(h.moves) != 0 || LoadParents().Parents["helper"].Parent != "worker" {
+		t.Errorf("nothing stopped or moved: %d %v", h.signalled, h.moves)
+	}
+	if told := strings.Join(h.notices[h.leadPID], ""); !strings.Contains(told, "Ask the user") || !strings.Contains(told, "write the docs") {
+		t.Errorf("lead is told to ask the user: %s", told)
+	}
+
+	msg, err := Close("worker", CloseOpts{Timeout: time.Minute, Todos: TodosMove, SkipTurn: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.signalled != 1 || !strings.Contains(msg, "1 todo(s)") {
+		t.Errorf("closed, its todo moved: %d %s", h.signalled, msg)
+	}
+	if got := openTodos("lead", "id-lead"); len(got) != 1 || got[0].Text != "write the docs (from worker)" {
+		t.Errorf("on lead's todos: %+v", got)
+	}
+	if left := openTodos("worker", ""); len(left) != 0 {
+		t.Errorf("ticked on worker's: %+v", left)
+	}
+	if told := strings.Join(h.notices[h.leadPID], ""); !strings.Contains(told, "moved to your todos") {
+		t.Errorf("lead hears they moved: %s", told)
+	}
+}
+
+// The turn running out with todos open holds it too: nothing moves on its own.
+func TestTimeoutWithOpenTodosMovesNothing(t *testing.T) {
+	h := newHandoverFixture(t)
+	addTodo(t, "worker", "chase the review")
+	SendCloseNotice = func(pid int, f SessionFile, text string) error {
+		h.notices[pid] = append(h.notices[pid], text)
+		return nil // it never reads it
+	}
+	_, err := Close("worker", CloseOpts{Timeout: 60 * time.Millisecond})
+	var held *OpenTodosError
+	if !errors.As(err, &held) || !strings.Contains(held.How, "never showed") {
+		t.Fatalf("held at the timeout: %v", err)
+	}
+	if h.signalled != 0 || len(openTodos("lead", "id-lead")) != 0 || len(openTodos("worker", "")) != 1 {
+		t.Error("nothing stopped and its todo stays put")
+	}
+}
+
+// leave closes it and leaves the todos on its own list, said in the result.
+func TestLeaveClosesKeepingTodos(t *testing.T) {
+	h := newHandoverFixture(t)
+	addTodo(t, "worker", "rotate the key")
+	h.stubNotices(t, nil)
+	msg, err := Close("worker", CloseOpts{Timeout: time.Minute, Todos: TodosLeave})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.signalled != 1 || len(openTodos("worker", "")) != 1 || len(openTodos("lead", "id-lead")) != 0 || !strings.Contains(msg, "left on its list, as asked") {
+		t.Errorf("closed, todo left: %d %s", h.signalled, msg)
+	}
+	if len(h.notices[h.pid]) != 1 {
+		t.Error("an answer given up front still gives it its turn")
+	}
+}
+
+// Force stops at once with no notice and no handover; with open todos it
+// needs the answer first.
+func TestForceStopsAtOnce(t *testing.T) {
+	h := newHandoverFixture(t)
+	h.stubNotices(t, nil)
+	it := addTodo(t, "worker", "half done")
+	if _, err := Close("worker", CloseOpts{Force: true}); !errors.As(err, new(*OpenTodosError)) || h.signalled != 0 {
+		t.Fatalf("force with open todos and no answer is refused: %v", err)
+	}
+	tick(t, "worker", it.ID)
+	start := time.Now()
+	if _, err := Close("worker", CloseOpts{Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	if h.signalled != 1 || len(h.notices[h.pid]) != 0 || len(h.moves) != 0 || time.Since(start) > 3*time.Second {
+		t.Errorf("stopped at once, nothing sent or moved: %d %v %v", h.signalled, h.notices, h.moves)
+	}
+}
+
+// A todos answer of move with no running parent is refused before anything.
+func TestMoveNeedsAParent(t *testing.T) {
+	g := newGracefulFixture(t)
+	if _, err := Close("worker", CloseOpts{Todos: TodosMove}); err == nil || !strings.Contains(err.Error(), "no running parent") || g.signalled != 0 {
+		t.Errorf("refused: %v", err)
+	}
+	if _, err := Close("worker", CloseOpts{Todos: "burn"}); err == nil {
+		t.Error("an unknown answer is refused")
+	}
+}
+
+// No parent: it still gets its turn, with the wording for no parent.
+func TestCloseWithoutAParentStillGivesATurn(t *testing.T) {
+	g := newGracefulFixture(t)
+	var notice string
+	SendCloseNotice = func(pid int, f SessionFile, text string) error {
+		notice = text
+		g.say("user", "<cross-session-message from-name=\"ccs close\">\n"+CloseNote+text+"\n</cross-session-message>")
+		g.say("assistant", "Nothing left.")
+		g.setStatus("idle", time.Now().Add(time.Second))
+		return nil
+	}
+	if _, err := Close("worker", CloseOpts{Timeout: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(notice, "no running parent to hand items to") || !strings.Contains(notice, "list_items") || g.signalled != 1 {
+		t.Errorf("a turn, then stopped: %d %s", g.signalled, notice)
+	}
+}
+
+// codexChild is a Codex session "cx" (a sleep ccs launched) under lead.
+func codexChild(t *testing.T, h *handoverFixture) (pid int, signalled *int) {
+	t.Helper()
+	child := exec.Command("sleep", "30")
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan struct{})
+	go func() { child.Wait(); close(exited) }()
+	t.Cleanup(func() { child.Process.Kill() })
+	pid = child.Process.Pid
+	oldPs, oldLive, oldSig := proc.PsAll, LiveCodexSessions, proc.SignalPID
+	t.Cleanup(func() { proc.PsAll, LiveCodexSessions, proc.SignalPID = oldPs, oldLive, oldSig })
+	proc.PsAll = func() (string, error) {
+		return fmt.Sprintf("  %d ttys001 /bin/codex --add-dir %s do it\n", pid, filepath.Join(state.LaunchDir(), "cx")), nil
+	}
+	LiveCodexSessions = func() map[string]LiveSession {
+		return map[string]LiveSession{"thread-cx": {PID: pid, Codex: true}}
+	}
+	n := 0
+	signalled = &n
+	proc.SignalPID = func(p int, sig syscall.Signal) error {
+		if p != pid {
+			return errors.New("not the Codex session")
+		}
+		n++
+		err := syscall.Kill(p, sig)
+		<-exited
+		return err
+	}
+	if err := SetParents([]ParentRec{{Child: "cx", ChildID: "thread-cx", Parent: "lead", ParentID: "id-lead"}}); err != nil {
+		t.Fatal(err)
+	}
+	return pid, signalled
+}
+
+// A Codex session gets no notice: with open todos it's held until the user
+// answers; with move its todos and claims go to lead, which is told.
+func TestCodexGetsNoNoticeButItsTodosMove(t *testing.T) {
+	h := newHandoverFixture(t)
+	h.stubNotices(t, nil)
+	_, signalled := codexChild(t, h)
+	addTodo(t, "cx", "port the parser")
+	if _, err := Close("cx", CloseOpts{Timeout: time.Second}); !errors.As(err, new(*OpenTodosError)) || *signalled != 0 {
+		t.Fatalf("held by its open todo: %v", err)
+	}
+	msg, err := Close("cx", CloseOpts{Timeout: time.Second, Todos: TodosMove})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *signalled != 1 || len(h.notices[h.pid]) != 0 {
+		t.Errorf("stopped, never sent a notice: %d %v", *signalled, h.notices)
+	}
+	if got := openTodos("lead", "id-lead"); len(got) != 1 || got[0].Text != "port the parser (from cx)" {
+		t.Errorf("its todo moved to lead: %+v (%s)", got, msg)
+	}
+	if len(h.moves) != 1 || h.moves[0] != [2]string{"thread-cx", "lead"} {
+		t.Errorf("its claims moved: %v", h.moves)
+	}
+	if told := strings.Join(h.notices[h.leadPID], ""); !strings.Contains(told, "cx was closed") || !strings.Contains(told, "port the parser") {
+		t.Errorf("lead is told: %s", told)
+	}
+}
+
+// ccs close takes --force and --todos.
+func TestRunCloseForceAndTodos(t *testing.T) {
+	h := newHandoverFixture(t)
+	h.stubNotices(t, nil)
+	addTodo(t, "worker", "x")
+	var out, errOut strings.Builder
+	if code := RunClose([]string{"worker", "--force"}, &out, &errOut); code != 1 || !strings.Contains(errOut.String(), "open todo") {
+		t.Errorf("force with open todos: exit %d %s", code, errOut.String())
+	}
+	errOut.Reset()
+	if code := RunClose([]string{"--force", "--todos", "leave", "worker"}, &out, &errOut); code != 0 || h.signalled != 1 {
+		t.Errorf("force, leaving them: exit %d %s", code, errOut.String())
+	}
+}

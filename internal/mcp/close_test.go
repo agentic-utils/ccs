@@ -4,44 +4,61 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/agentic-utils/ccs/internal/sessions"
 )
 
-func TestCloseSessionGraceful(t *testing.T) {
-	old := closeGracefully
-	t.Cleanup(func() { closeGracefully = old })
-	var name string
-	var timeout time.Duration
-	closeGracefully = func(n, _ string, d time.Duration, _ func(int)) (string, error) {
-		name, timeout = n, d
+// stubClose records each close_session's options; f answers it.
+func stubClose(t *testing.T, f func(name string, o sessions.CloseOpts) (string, error)) *[]sessions.CloseOpts {
+	t.Helper()
+	oldW, oldTell, oldCaller := closeWith, tellCaller, sessions.CallingSession
+	var mu sync.Mutex
+	var got []sessions.CloseOpts
+	var wg sync.WaitGroup
+	closeWith = func(name string, o sessions.CloseOpts) (string, error) {
+		wg.Add(1)
+		defer wg.Done()
+		mu.Lock()
+		got = append(got, o)
+		mu.Unlock()
+		return f(name, o)
+	}
+	t.Cleanup(func() {
+		wg.Wait()
+		closeWith, tellCaller, sessions.CallingSession = oldW, oldTell, oldCaller
+	})
+	return &got
+}
+
+// A plain close_session gives the session its turn (sessions.Close, not
+// forced), two minutes by default, at most 15; it answers once the notice
+// is sent and the close carries on in the background.
+func TestCloseSessionGivesATurn(t *testing.T) {
+	got := stubClose(t, func(n string, o sessions.CloseOpts) (string, error) {
 		return "closed " + n + ": it went idle", nil
+	})
+	text, err := Call("close_session", json.RawMessage(`{"name":"worker"}`), nil)
+	if err != nil || text != "closed worker: it went idle" || len(*got) != 1 || (*got)[0].Force || (*got)[0].Timeout != 2*time.Minute {
+		t.Fatalf("a turn, two minutes by default: %q %v %+v", text, err, *got)
 	}
-	text, err := Call("close_session", json.RawMessage(`{"name":"worker","graceful":true}`), nil)
-	if err != nil || text != "closed worker: it went idle" || name != "worker" || timeout != 2*time.Minute {
-		t.Errorf("graceful, two minutes by default: %q %v, %s %s", text, err, name, timeout)
+	Call("close_session", json.RawMessage(`{"name":"worker","graceful":true,"timeout_seconds":99999,"session_id":"s-1"}`), nil)
+	if o := (*got)[1]; o.Timeout != 15*time.Minute || o.ID != "s-1" || o.Force {
+		t.Errorf("graceful is the default; at most 15 minutes: %+v", o)
 	}
-	Call("close_session", json.RawMessage(`{"name":"worker","graceful":true,"timeout_seconds":30}`), nil)
-	if timeout != 30*time.Second {
-		t.Errorf("its timeout: %s", timeout)
-	}
-	Call("close_session", json.RawMessage(`{"name":"worker","graceful":true,"timeout_seconds":99999}`), nil)
-	if timeout != 15*time.Minute {
-		t.Errorf("at most 15 minutes: %s", timeout)
-	}
-	// The wait outlives a tool call's deadline: once the notice is sent the
-	// call answers with the pid, and the close finishes in the background.
 	release, finished := make(chan struct{}), make(chan struct{})
-	closeGracefully = func(n, _ string, d time.Duration, onSent func(int)) (string, error) {
-		onSent(4242)
+	stubClose(t, func(n string, o sessions.CloseOpts) (string, error) {
+		o.OnSent(4242)
 		<-release
 		defer close(finished)
 		return "closed " + n, nil
-	}
+	})
 	start := time.Now()
-	text, err = Call("close_session", json.RawMessage(`{"name":"worker","graceful":true,"timeout_seconds":600}`), nil)
-	if err != nil || !strings.Contains(text, "asked worker (pid 4242) to wrap up") || !strings.Contains(text, "after 10m0s") || time.Since(start) > time.Second {
-		t.Errorf("answers once the notice is sent: %q %v after %s", text, err, time.Since(start))
+	text, err = Call("close_session", json.RawMessage(`{"name":"worker","timeout_seconds":600}`), nil)
+	if err != nil || !strings.Contains(text, "asked worker (pid 4242) to evaluate its todos") || !strings.Contains(text, "after 10m0s") || !strings.Contains(text, "open todos") || time.Since(start) > time.Second {
+		t.Errorf("answers once the notice is sent: %q %v", text, err)
 	}
 	close(release)
 	select {
@@ -49,17 +66,56 @@ func TestCloseSessionGraceful(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Error("the close never finished in the background")
 	}
-	// A notice that can't be sent still fails the call.
-	closeGracefully = func(string, string, time.Duration, func(int)) (string, error) {
-		return "", errors.New("couldn't ask worker to wrap up: nothing was stopped")
-	}
-	if _, err := Call("close_session", json.RawMessage(`{"name":"worker","graceful":true}`), nil); err == nil || !strings.Contains(err.Error(), "nothing was stopped") {
-		t.Errorf("an unsent notice is an error: %v", err)
-	}
+}
 
-	// Without graceful it closes at once, as before: here, no such session.
-	name = ""
-	if _, err := Call("close_session", json.RawMessage(`{"name":"nobody"}`), nil); err == nil || !strings.Contains(err.Error(), "no running session named nobody") || name != "" {
-		t.Errorf("plain close is unchanged: %v", err)
+// force goes through Close with Force, at once; the todos answer is passed
+// on; a bad combination is refused before anything runs.
+func TestCloseSessionForceAndTodos(t *testing.T) {
+	got := stubClose(t, func(n string, o sessions.CloseOpts) (string, error) { return "closed " + n, nil })
+	if text, err := Call("close_session", json.RawMessage(`{"name":"stuck","force":true,"todos":"leave"}`), nil); err != nil || text != "closed stuck" {
+		t.Fatalf("force: %q %v", text, err)
+	}
+	if o := (*got)[0]; !o.Force || o.Todos != sessions.TodosLeave {
+		t.Errorf("force and the answer reach Close: %+v", o)
+	}
+	if _, err := Call("close_session", json.RawMessage(`{"name":"stuck","force":true,"handover":true}`), nil); err == nil || len(*got) != 1 {
+		t.Errorf("force with handover is refused: %v", err)
+	}
+	Call("close_session", json.RawMessage(`{"name":"w","handover":true,"todos":"move"}`), nil)
+	if o := (*got)[1]; !o.RequireParent || o.Todos != sessions.TodosMove {
+		t.Errorf("handover requires a parent; move passed on: %+v", o)
+	}
+}
+
+// A close held by open todos after the notice went out tells the calling
+// session (when it isn't the parent, which Close tells itself).
+func TestCloseSessionHeldTellsTheCaller(t *testing.T) {
+	told := make(chan string, 1)
+	stubClose(t, func(n string, o sessions.CloseOpts) (string, error) {
+		o.OnSent(7)
+		time.Sleep(20 * time.Millisecond)
+		return "", &sessions.OpenTodosError{Name: n, Items: []sessions.Item{{ID: 3, Text: "write the docs"}}, Parent: "lead"}
+	})
+	sessions.CallingSession = func() (sessions.Caller, bool) { return sessions.Caller{ID: "id-boss", Name: "boss"}, true }
+	tellCaller = func(c sessions.Caller, text string) { told <- c.Name + ": " + text }
+	if _, err := Call("close_session", json.RawMessage(`{"name":"worker"}`), nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case m := <-told:
+		for _, want := range []string{"boss: not closed: worker still has 1 open todo(s)", "#3 write the docs", `"move"`, `"leave"`, "Ask the user"} {
+			if !strings.Contains(m, want) {
+				t.Errorf("the caller's notice lacks %q: %s", want, m)
+			}
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the caller was never told")
+	}
+	// A failure that comes back at once is the call's error.
+	stubClose(t, func(string, sessions.CloseOpts) (string, error) {
+		return "", errors.New("no running session named nobody")
+	})
+	if _, err := Call("close_session", json.RawMessage(`{"name":"nobody"}`), nil); err == nil || !strings.Contains(err.Error(), "no running session") {
+		t.Errorf("a refusal comes straight back: %v", err)
 	}
 }

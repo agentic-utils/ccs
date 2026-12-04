@@ -16,7 +16,7 @@ import (
 // a reply at limit.
 func stubSessionCalls(t *testing.T, d, limit time.Duration) (launched chan string) {
 	t.Helper()
-	oldL, oldC, oldCap := launchFn, closeFn, sessionCallCap
+	oldL, oldC, oldCap := launchFn, closeWith, sessionCallCap
 	launched = make(chan string, 4)
 	// Every call reports when it ends, and the cleanup waits for each one
 	// begun: a call answered early still finishes (and logs) before the stubs
@@ -36,7 +36,7 @@ func stubSessionCalls(t *testing.T, d, limit time.Duration) (launched chan strin
 		launched <- o.Name
 		return sessions.Launched{PID: 42, TTY: "/dev/ttys001"}, nil
 	}
-	closeFn = func(name, id string) (string, error) {
+	closeWith = func(name string, _ sessions.CloseOpts) (string, error) {
 		started()
 		defer func() { ended <- struct{}{} }()
 		time.Sleep(d)
@@ -50,7 +50,7 @@ func stubSessionCalls(t *testing.T, d, limit time.Duration) (launched chan strin
 		for range n {
 			<-ended
 		}
-		launchFn, closeFn, sessionCallCap = oldL, oldC, oldCap
+		launchFn, closeWith, sessionCallCap = oldL, oldC, oldCap
 	})
 	return launched
 }
@@ -88,13 +88,13 @@ func TestSlowLaunchAnswersWithinTheCap(t *testing.T) {
 	})
 	t.Run("slow close", func(t *testing.T) {
 		stubSessionCalls(t, 500*time.Millisecond, 50*time.Millisecond)
-		if text, err := Call("close_session", json.RawMessage(`{"name":"w"}`), nil); err != nil || !strings.Contains(text, "w is still closing") {
+		if text, err := Call("close_session", json.RawMessage(`{"name":"w","force":true}`), nil); err != nil || !strings.Contains(text, "w is still closing") {
 			t.Errorf("a slow close answers within the cap: %q %v", text, err)
 		}
 	})
 	t.Run("fast close", func(t *testing.T) {
 		stubSessionCalls(t, 0, time.Second)
-		if text, err := Call("close_session", json.RawMessage(`{"name":"w"}`), nil); err != nil || text != "closed w" {
+		if text, err := Call("close_session", json.RawMessage(`{"name":"w","force":true}`), nil); err != nil || text != "closed w" {
 			t.Errorf("a fast close answers with its result: %q %v", text, err)
 		}
 	})

@@ -40,6 +40,9 @@ func newGracefulFixture(t *testing.T) *gracefulFixture {
 	exited := make(chan struct{})
 	go func() { child.Wait(); close(exited) }()
 	g := &gracefulFixture{pid: child.Process.Pid}
+	oldLists, listsDir := ListsPath, t.TempDir()
+	ListsPath = func() string { return filepath.Join(listsDir, "lists.json") }
+	t.Cleanup(func() { ListsPath = oldLists })
 	g.id = fmt.Sprintf("id-worker-%d", g.pid)
 	projects := t.TempDir()
 	os.MkdirAll(filepath.Join(projects, "-code-app"), 0o700)

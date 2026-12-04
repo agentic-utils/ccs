@@ -711,29 +711,65 @@ func (m *model) checkDelivered(id string) {
 		}
 		msgs := item.conv.Messages
 		for i := len(msgs) - 1; i >= 0 && i >= len(msgs)-20; i-- {
-			if msgs[i].Role == "user" && sentText(msgs[i].Text) == text {
-				delete(m.pending, id)
-				delete(m.sentAt, id)
-				delete(m.held, id)
-				switch {
-				case m.typed[id]:
-					m.sendNote[id] = "✓ Delivered to " + m.sessionName(item.conv) + " (typed, as you)"
-				case strings.Contains(m.sendNote[id], "socket"):
-					m.sendNote[id] = "✓ Delivered to " + m.sessionName(item.conv) + " (as a message from ccs)"
-				}
-				delete(m.typed, id)
-				return
+			if msgs[i].Role != "user" {
+				continue
 			}
+			exact := sentText(msgs[i].Text) == text
+			if !exact && !m.joinedTo(id, msgs[i].Text, msgs[i].Ts) {
+				continue
+			}
+			delete(m.pending, id)
+			delete(m.sentAt, id)
+			delete(m.held, id)
+			name := m.sessionName(item.conv)
+			switch {
+			case !exact:
+				m.sendNote[id] = "✓ Arrived in " + name + ", joined to text already in its box (typed, as you)"
+			case m.typed[id]:
+				m.sendNote[id] = "✓ Delivered to " + name + " (typed, as you)"
+			case strings.Contains(m.sendNote[id], "socket"):
+				m.sendNote[id] = "✓ Delivered to " + name + " (as a message from ccs)"
+			}
+			delete(m.typed, id)
+			delete(m.typedAt, id)
+			return
 		}
 		// Claude Code logs a message as queued the moment it arrives while
 		// it's busy (over the socket, or typed and submitted), then hands it
 		// to Claude at the next step.
 		for _, q := range item.conv.Queued {
-			if sentText(q) == text {
+			if sentText(q) == text || m.joinedTo(id, q, "") {
 				delete(m.sentAt, id)
 			}
 		}
 	}
+}
+
+// joinedSlack is how far before a typed send finished its joined line may be
+// stamped: the line is written when Enter lands, a moment before the send
+// reports back.
+const joinedSlack = 30 * time.Second
+
+// joinedTo says whether line (a user line stamped ts, or a queued message
+// with no stamp, "") is the pending typed message joined to text that was
+// already in the session's input box: typed after a draft, or after the text
+// an interrupt put back, the two go in as one line ending with it. Only for
+// a typed send (a socket message can't join anything), and only a line
+// stamped no earlier than the send, so an old line that happens to end the
+// same way doesn't count.
+func (m model) joinedTo(id, line, ts string) bool {
+	text, at := m.pending[id], m.typedAt[id]
+	if !m.typed[id] || text == "" || at.IsZero() {
+		return false
+	}
+	if ts != "" {
+		t, err := time.Parse(time.RFC3339Nano, ts)
+		if err != nil || t.Before(at.Add(-joinedSlack)) {
+			return false
+		}
+	}
+	got := sentText(line)
+	return len(got) > len(text) && strings.HasSuffix(got, text)
 }
 
 // sentText is a user line or queued message as ccs sent it: the body of one

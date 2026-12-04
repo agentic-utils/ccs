@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -301,8 +302,8 @@ func TestSendFallsBackToTypingOnlyWhenSocketUnreachable(t *testing.T) {
 		t.Fatalf("note=%q err=%v", note, err)
 	}
 	got, _ := os.ReadFile(log)
-	if string(got) != "send-keys|-t|main:0.1|-l|--|hello there|\nsend-keys|-t|main:0.1|Enter|\n" {
-		t.Errorf("tmux calls:\n%s", got)
+	if calls := tmuxCalls(t, log); len(calls) != 3 || !isClear(calls[0]) || calls[1] != "send-keys|-t|main:0.1|-l|--|hello there|" || calls[2] != "send-keys|-t|main:0.1|Enter|" {
+		t.Errorf("want the box cleared, then the text and Enter; tmux calls:\n%s", got)
 	}
 	// Control characters are never typed.
 	if _, err := typeIntoSession(pid, "a\x1b[2Jb"); err == nil {
@@ -1014,5 +1015,131 @@ func TestQuietTick(t *testing.T) {
 		if got := m.quietTick(c.msg); got != c.want {
 			t.Errorf("%s: quietTick = %v, want %v", name, got, c.want)
 		}
+	}
+}
+
+// Typing a message first clears the session's input box, so it never joins
+// text left there (a draft, or what an interrupt put back): the clear's
+// ^K ^U pairs go before the text, for Claude Code and Codex alike (agy types
+// through the same sessions.TypeKeys).
+func TestTypedMessageClearsTheBoxFirst(t *testing.T) {
+	chatModel(t)
+	pid := os.Getpid()
+	os.WriteFile(filepath.Join(sessions.GetSessionsDir(), fmt.Sprintf("%d.json", pid)), []byte(`{"sessionId":"live"}`), 0o600)
+	t.Run("claude", func(t *testing.T) {
+		log := fakeTerminal(t)
+		if note, err := deliverMessage(pid, "live", "made-up-worker", "second made-up message", true); err != nil || !typedNote(note) {
+			t.Fatalf("note=%q err=%v", note, err)
+		}
+		calls := tmuxCalls(t, log)
+		if len(calls) != 3 || !isClear(calls[0]) || !strings.Contains(calls[1], "|-l|--|second made-up message|") || !strings.HasSuffix(calls[2], "|Enter|") {
+			t.Errorf("want clear, text, Enter in that order, got:\n%s", strings.Join(calls, "\n"))
+		}
+	})
+	t.Run("codex", func(t *testing.T) {
+		log := fakeTerminal(t)
+		if note, err := sessions.DeliverCodexMessage(pid, "cx-made-up", "made-up-codex", "hello made-up codex", true); err != nil || !typedNote(note) {
+			t.Fatalf("note=%q err=%v", note, err)
+		}
+		calls := tmuxCalls(t, log)
+		if len(calls) != 3 || !isClear(calls[0]) || !strings.Contains(calls[1], "hello made-up codex") {
+			t.Errorf("want clear, text, Enter in that order, got:\n%s", strings.Join(calls, "\n"))
+		}
+	})
+	t.Run("clear fails", func(t *testing.T) {
+		log := fakeTerminal(t)
+		sessions.ClearInput = func(sessions.Terminal) error { return errors.New("made-up tmux failure") }
+		note, err := deliverMessage(pid, "live", "made-up-worker", "never typed", true)
+		if !errors.Is(err, sessions.ErrUnsent) || !strings.Contains(note, "clear its input box") {
+			t.Errorf("a failed clear types nothing and gives the draft back: note=%q err=%v", note, err)
+		}
+		if data, _ := os.ReadFile(log); strings.Contains(string(data), "never typed") {
+			t.Errorf("typed after a failed clear: %s", data)
+		}
+	})
+}
+
+// /cmd and !cmd typed into a session clear its box first too, checking the
+// session again after the clear, just before the text.
+func TestTypedCommandClearsTheBoxFirst(t *testing.T) {
+	var steps []string
+	oldFind, oldClear, oldSend := sessions.FindTerminal, sessions.ClearInput, sessions.SendKeys
+	sessions.FindTerminal = func(int) sessions.Terminal { return sessions.Terminal{Kind: "tmux pane", Target: "%9"} }
+	sessions.ClearInput = func(sessions.Terminal) error { steps = append(steps, "clear"); return nil }
+	sessions.SendKeys = func(_ sessions.Terminal, text string, enter bool) error {
+		steps = append(steps, fmt.Sprintf("type %s enter=%v", text, enter))
+		return nil
+	}
+	t.Cleanup(func() { sessions.FindTerminal, sessions.ClearInput, sessions.SendKeys = oldFind, oldClear, oldSend })
+	check := func() string { steps = append(steps, "check"); return "" }
+	if _, err := typeNow(4242, "made-up-worker", "!ls", "!ls -la", check); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(steps, ", "); got != "check, clear, check, type !ls -la enter=true" {
+		t.Errorf("steps = %s", got)
+	}
+	// The second check refusing leaves the box cleared but types nothing.
+	steps = nil
+	n := 0
+	note, err := typeNow(4242, "made-up-worker", "/compact", "/compact", func() string {
+		if n++; n == 2 {
+			return "made-up-worker went busy"
+		}
+		return ""
+	})
+	if !errors.Is(err, sessions.ErrUnsent) || strings.Join(steps, ", ") != "clear" || !strings.Contains(note, "went busy") {
+		t.Errorf("a refusal after the clear types nothing: steps=%v note=%q err=%v", steps, note, err)
+	}
+}
+
+// A typed message that went in joined to text already in the session's box
+// (one user line ending with it) arrived: the note says so, never "not
+// arrived: press Enter in its tab", which is only for text still unsent.
+func TestJoinedTypedMessageArrived(t *testing.T) {
+	m := chatModel(t)
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+	id := m.filtered[m.cursor].conv.SessionID
+	first, second := "please tidy the made-up widget report", "and add the made-up totals"
+	m.pending = map[string]string{id: second}
+	mm, _ := m.Update(sendDoneMsg{id: id, note: "✓ Typed into x's iTerm tab (as you)"})
+	m = mm.(model)
+	m.sentAt[id] = time.Now().Add(-2 * heldTimeout)
+	idx := -1
+	for i := range m.items {
+		if m.items[i].conv.SessionID == id {
+			idx = i
+		}
+	}
+	// An older line that happens to end the same way isn't it.
+	old := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)
+	m.items[idx].conv.Messages = append(m.items[idx].conv.Messages, transcript.Message{Role: "user", Text: "earlier: " + second, Ts: old})
+	m.checkDelivered(id)
+	if m.pending[id] == "" {
+		t.Fatal("a line from before the send must not count as the message arriving")
+	}
+	if v := strip2(m.View()); !strings.Contains(v, "not arrived: press Enter in its tab") {
+		t.Errorf("really missing still says so:\n%s", v)
+	}
+	// Queued joined while busy: it arrived, so no warning.
+	m.items[idx].conv.Queued = []string{first + second}
+	m.checkDelivered(id)
+	if v := strip2(m.View()); strings.Contains(v, "not arrived") {
+		t.Errorf("queued joined to earlier text is arrived:\n%s", v)
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	m.items[idx].conv.Messages = append(m.items[idx].conv.Messages, transcript.Message{Role: "user", Text: first + second, Ts: now})
+	m.checkDelivered(id)
+	if m.pending[id] != "" || !strings.Contains(m.sendNote[id], "joined to text already in its box") {
+		t.Errorf("joined is arrived: pending=%q note=%q", m.pending[id], m.sendNote[id])
+	}
+	if v := strip2(m.View()); strings.Contains(v, "not arrived") || !strings.Contains(v, "joined to text already in its box") {
+		t.Errorf("the status line should say it arrived joined:\n%s", v)
+	}
+	// A socket message can't join anything.
+	m.pending[id] = second
+	mm, _ = m.Update(sendDoneMsg{id: id, note: "✓ Sent to x via its message socket (as a message from ccs)"})
+	m = mm.(model)
+	if m.pending[id] == "" {
+		t.Error("a socket send ending another line isn't delivered")
 	}
 }

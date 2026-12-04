@@ -58,6 +58,8 @@ func TestMain(m *testing.M) {
 	Launchctl = func(...string) (string, error) { return "", errors.New("tests run no launchctl") }
 	LaunchAgentsDir = func() string { return filepath.Join(dir, "LaunchAgents") }
 	sessions.SendKeys = func(sessions.Terminal, string, bool) error { return errors.New("tests type into no terminals") }
+	sessions.ClearInput = func(sessions.Terminal) error { return nil }
+	sessions.ClearDelay = 0
 	sessions.CodexQueue = func(string, string) error { return errors.New("tests queue nothing") }
 	sessions.LiveCodexSessions = func() map[string]sessions.LiveSession { return nil }
 	prEnded = func(string) (string, error) { return "", errors.New("tests ask GitHub nothing") } // triage keeps the saved state's word

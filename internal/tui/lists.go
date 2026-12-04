@@ -18,7 +18,7 @@ import (
 
 // Lists (sessions/lists.go): each session's named lists, todos first, kept
 // by ccs in lists.json. The preview's summary line shows its open todos
-// ([ ]N, after ⧗ and ◆), its details a Todos block (the open todos, then the
+// (☐ N, after ⧗ and ◆), its details a Todos block (the open todos, then the
 // other lists' counts), and ^O a tab for each list (hub.go) to read. A list
 // is how a session tracks its own work, so ccs only shows them: sessions
 // change them through ccs mcp's list tools.
@@ -27,11 +27,9 @@ import (
 // tasks' blue and the subagents' pink.
 const todoColour = "38;5;180"
 
-// todoGlyph marks open todos, as the ^O list tabs do: plain ASCII, since
-// every box symbol tried fell back to another font. ▢ (U+25A2) came from
-// Hiragino Sans, 1.6 cells wide, and overlapped its count in iTerm; ⎕
-// (U+2395) drew as a missing-glyph box in other fonts.
-const todoGlyph = "[ ]"
+// todoGlyph marks open todos, as the ^O list tabs do (sessions.OpenBox: see
+// there why a space always follows it, todoCell's count included).
+const todoGlyph = sessions.OpenBox
 
 // reloadLists rereads lists.json when it changed, from each live tick, so a
 // list tool call from any session shows up.
@@ -213,9 +211,9 @@ func (m model) listTabRows(name string) []linkItem {
 	_, s := m.lists.Find(p.owner.Name, p.owner.ID)
 	var out []linkItem
 	for _, t := range s.List(name).Sorted() {
-		box, text := "[ ]", t.Text
+		box, text := t.Box(), t.Text
 		if !t.Open() {
-			box, text = "[x]", "\033[90m"+text+"\033[0m"
+			text = "\033[90m" + text + "\033[0m"
 		}
 		out = append(out, linkItem{url: t.Link, text: fmt.Sprintf("%s #%d %s", box, t.ID, text) + itemExtras(t)})
 	}
@@ -231,7 +229,7 @@ func (m model) listTabRows(name string) []linkItem {
 			who += " (closed)"
 		}
 		for _, t := range g.Items {
-			text := fmt.Sprintf("\033[90m%s ·\033[39m [ ] #%d %s", who, t.ID, t.Text) + itemExtras(t)
+			text := fmt.Sprintf("\033[90m%s ·\033[39m %s #%d %s", who, sessions.OpenBox, t.ID, t.Text) + itemExtras(t)
 			out = append(out, linkItem{url: t.Link, text: text, from: g.Name, section: sec})
 		}
 	}
@@ -288,14 +286,15 @@ func (m model) treeTodoCount(conv transcript.Conversation) int {
 	return 0
 }
 
-// todoCell is the summary line's todo count: [ ]N its own open todos,
-// then +M those open below it, "" when neither has any.
+// todoCell is the summary line's todo count: ☐ N its own open todos,
+// then +M those open below it, "" when neither has any. The space keeps the
+// box's ink, which ends past its cell, off the count.
 func (m model) todoCell(conv transcript.Conversation, coloured bool) string {
 	own, below := m.todoOpenCount(conv), m.treeTodoCount(conv)
 	if own == 0 && below == 0 {
 		return ""
 	}
-	s := todoGlyph
+	s := todoGlyph + " "
 	if own > 0 {
 		s += fmt.Sprint(own)
 	}

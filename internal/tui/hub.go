@@ -15,16 +15,20 @@ import (
 )
 
 // The ^O popup: everything the selected session has to open or keep, a tab
-// each, in popTabs' order: its PRs (then its children's, each row starting
-// with the child's name), its lists to read (todos always, so the popup
-// always has a tab, then ideas and any other it has), the links drawn in the
+// each, in popTabs' order: its PRs (its own and its children's open ones,
+// each child's row starting with its name, then its own merged and closed
+// under a "done" heading: prLinks), its lists to read (todos always, so the
+// popup always has a tab, then ideas and any other it has: its own items,
+// then its children's open ones: listTabRows), the links drawn in the
 // preview that no other tab lists, and its artifacts. A tab with nothing in
-// it is left out, but todos. Tab / Shift+Tab switch tabs, as do ←/→ on a
-// list or while a link tab's filter is empty, and a click on a tab. Each
-// link tab (PRs, links, artifacts) keeps its own filter and cursor while the
-// popup is open; a list tab only scrolls (listKey). It opens on the tab
-// last used (popLast), PRs the first time, else the first tab with
-// something in it, else todos.
+// it is left out, but todos. Every tab is drawn and moved alike (linkTabBody,
+// linksView): a filter box, a cursor, its place n/N beside the tabs; Enter
+// opens a link but does nothing on a list, which is read only. The PRs and
+// list tabs count the same thing, the open ones, own and children's. Tab /
+// Shift+Tab switch tabs, as do ←/→ while the filter is empty, and a click on
+// a tab. Each tab keeps its own filter and cursor while the popup is open.
+// It opens on the tab last used (popLast), PRs the first time, else the
+// first tab with something in it, else todos.
 // m.linksOpen says it is open.
 
 // The link tabs' names; a list's tab is tabListPrefix and its name.
@@ -85,15 +89,13 @@ func (m *model) openPopup() {
 
 // tabHolds: tab t has something in it: a link tab any row, a list an item.
 func (m model) tabHolds(t string) bool {
+	if isListTab(t) {
+		return len(m.listTabRows(strings.TrimPrefix(t, tabListPrefix))) > 0
+	}
 	if lt := m.linkTabs[t]; lt != nil {
 		return len(lt.items) > 0
 	}
-	p := m.listPop
-	if p == nil {
-		return false
-	}
-	_, s := m.lists.Find(p.owner.Name, p.owner.ID)
-	return len(s.List(strings.TrimPrefix(t, tabListPrefix)).Sorted()) > 0
+	return false
 }
 
 // closePopup closes ^O. The tab it was on is kept for the next time.
@@ -128,6 +130,9 @@ func (m *model) switchTab(t string) {
 		cur.filter, cur.cursor, cur.top = m.linksInput.Value(), m.linksCursor, m.linksTop
 	}
 	m.linksTab, m.popLast = t, t
+	if isListTab(t) && m.linkTabs != nil && m.linkTabs[t] == nil {
+		m.linkTabs[t] = &linkTab{} // its rows are read afresh (tabItems); this keeps its filter and cursor
+	}
 	if lt := m.linkTabs[t]; lt != nil {
 		m.links = lt.items
 		m.linksInput.SetValue(lt.filter)
@@ -136,9 +141,7 @@ func (m *model) switchTab(t string) {
 	}
 	if p := m.listPop; p != nil && isListTab(t) {
 		stats.Record("tui.lists", stats.Key)
-		if name := strings.TrimPrefix(t, tabListPrefix); p.owner.List != name {
-			p.owner.List, p.top = name, 0
-		}
+		p.owner.List = strings.TrimPrefix(t, tabListPrefix)
 	}
 }
 
@@ -179,14 +182,11 @@ func (m model) popKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
-	if list {
-		if m.listPop == nil {
-			if k == "esc" {
-				m.closePopup()
-			}
-			return m, nil
+	if list && m.listPop == nil { // only why it has no lists
+		if k == "esc" {
+			m.closePopup()
 		}
-		return m.listKey(k)
+		return m, nil
 	}
 	switch k {
 	case "esc":
@@ -195,7 +195,14 @@ func (m model) popKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.moveLinks(-1)
 	case "down", "ctrl+n":
 		m.moveLinks(1)
+	case "pgup":
+		m.moveLinks(-m.linksView().rows)
+	case "pgdown":
+		m.moveLinks(m.linksView().rows)
 	case "enter":
+		if list {
+			break // a list is read only: nothing to open
+		}
 		if shown := m.linksShown(); len(shown) > 0 { // stays open for the next
 			stats.Record("tui.link_open", stats.Key)
 			if u := m.openLinkAt(min(m.linksCursor, len(shown)-1)); u != "" {
@@ -215,19 +222,16 @@ func (m model) popKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 // tabLabel is how tab t reads in the tab row: its name and how many it
-// holds (a list's open items).
+// holds. The PRs and list tabs count the same thing: what's open, the
+// session's own and its children's (prOpenCount, listTabCount); the rows
+// after them (merged and closed PRs, done items) aren't counted.
 func (m model) tabLabel(t string) string {
 	switch {
 	case t == tabPRs:
-		return fmt.Sprintf("PRs %d", len(m.linkTabs[t].items))
+		return fmt.Sprintf("PRs %d", m.prOpenCount(m.linkTabs[t].items))
 	case isListTab(t):
 		name := strings.TrimPrefix(t, tabListPrefix)
-		n := 0
-		if p := m.listPop; p != nil {
-			_, s := m.lists.Find(p.owner.Name, p.owner.ID)
-			n = s.List(name).OpenCount()
-		}
-		return fmt.Sprintf("%s %d", name, n)
+		return fmt.Sprintf("%s %d", name, m.listTabCount(name))
 	default:
 		n := 0
 		if lt := m.linkTabs[t]; lt != nil {
@@ -244,7 +248,7 @@ const tabSep = "  "
 // underlined, the rest grey, then on a link tab where its cursor is (3/25).
 func (m model) tabRow(width int, l linksLayout) string {
 	pos := ""
-	if !isListTab(m.linksTab) && len(l.shown) > 0 {
+	if len(l.shown) > 0 {
 		pos = fmt.Sprintf("  \033[90m%d/%d\033[0m", l.cur+1, len(l.shown))
 		width = max(width-ansi.StringWidth(pos), 10)
 	}
@@ -277,8 +281,8 @@ func (m model) tabAt(col int) string {
 func (m model) linksPopup() string {
 	l := m.linksView()
 	body := m.linkTabBody(l)
-	if isListTab(m.linksTab) {
-		body = m.listTabBody(l.width)
+	if isListTab(m.linksTab) && m.listPop == nil {
+		body = "\033[90m" + ansi.Truncate(m.listsWhy, l.width, "…") + "\033[0m\n\n" + m.popHints()
 	}
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).

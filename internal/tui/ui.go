@@ -3260,8 +3260,8 @@ func (m *model) keyboardBox() *textinput.Model {
 			return &m.setup.fields[m.setup.focus]
 		}
 		return nil
-	case m.linksOpen && isListTab(m.linksTab):
-		return nil
+	case m.linksOpen && isListTab(m.linksTab) && m.listPop == nil:
+		return nil // only why it has no lists
 	case m.linksOpen:
 		return &m.linksInput
 	}

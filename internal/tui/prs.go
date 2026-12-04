@@ -214,17 +214,50 @@ func (m model) prLine(u string) string {
 // prLinks is conv's PRs for the ^O popup, in the order the header lists them.
 // Their text is filled in as the popup draws (prLinkText), so a lookup that
 // lands while it's open shows.
+//
+// The open ones come first, conv's own then its children's (each led by the
+// child's name); then, under a "done" heading, conv's own merged, closed and
+// not-found PRs. The children's done PRs aren't listed: a tree's history
+// runs to hundreds, and each child's own ^O lists its own.
 func (m model) prLinks(conv transcript.Conversation) []linkItem {
-	var out []linkItem
+	var open, done []linkItem
 	for _, u := range m.sessionPRs(conv) {
-		out = append(out, linkItem{url: u})
+		if prDone(m.prs[u]) {
+			done = append(done, linkItem{url: u, section: prDoneSection})
+		} else {
+			open = append(open, linkItem{url: u})
+		}
 	}
 	for _, g := range m.childPRs(conv) {
 		for _, u := range g.urls {
-			out = append(out, linkItem{url: u, from: g.name})
+			if !prDone(m.prs[u]) {
+				open = append(open, linkItem{url: u, from: g.name})
+			}
 		}
 	}
-	return out
+	return append(open, done...)
+}
+
+// prDoneSection is the heading over the ^O PRs tab's merged and closed rows.
+const prDoneSection = "done"
+
+// prDone: p is merged, closed or not found. One not looked up yet may be
+// open, so it isn't.
+func prDone(p github.PRInfo) bool {
+	g, _ := p.Status()
+	return p.State == "GONE" || g == github.PRMerged || g == github.PRClosed
+}
+
+// prOpenCount is the PRs tab's count: its open rows that GitHub has
+// answered for, as the summary line's PR counts take only those (prCounts).
+func (m model) prOpenCount(items []linkItem) int {
+	n := 0
+	for _, l := range items {
+		if p := m.prs[l.url]; p.State != "" && !prDone(p) {
+			n++
+		}
+	}
+	return n
 }
 
 // childPRGroup is one child's PRs in its parent's preview and ^O: every
@@ -372,7 +405,7 @@ func (m model) childPRURLs(conv transcript.Conversation) []string {
 }
 
 // childPRLine is the preview's dim line counting conv's children's PRs by
-// group, as the PRS column does: "children: ✓2 ✗1 ◷3 · ^O all", with the
+// group, as the PRS column does: "children: ✓2 ✗1 ◷3 · ^O open", with the
 // ones not looked up yet counted apart. "" when no child has any.
 func (m model) childPRLine(conv transcript.Conversation) string {
 	if m.kidPRs != nil {
@@ -411,7 +444,11 @@ func (m model) childPRLineOf(urls []string) string {
 	if len(parts) == 1 { // only ones GitHub can't find
 		return ""
 	}
-	return "\033[90m" + strings.Join(parts, " ") + " · ^O all\033[0m"
+	hint := ""
+	if unknown+n[github.PRReady]+n[github.PRFix]+n[github.PRWaiting]+n[prDraft] > 0 {
+		hint = " · ^O open" // ^O lists the children's open PRs, never their merged or closed (prLinks)
+	}
+	return "\033[90m" + strings.Join(parts, " ") + hint + "\033[0m"
 }
 
 // prLinkText is a PR's row in the ^O popup: its mark and status before the

@@ -18,7 +18,7 @@ import (
 
 // Lists (sessions/lists.go): each session's named lists, todos first, kept
 // by ccs in lists.json. The preview's summary line shows its open todos
-// (⎕N, after ⧗ and ◆), its details a Todos block (the open todos, then the
+// ([ ]N, after ⧗ and ◆), its details a Todos block (the open todos, then the
 // other lists' counts), and ^O a tab for each list (hub.go) to read. A list
 // is how a session tracks its own work, so ccs only shows them: sessions
 // change them through ccs mcp's list tools.
@@ -27,12 +27,11 @@ import (
 // tasks' blue and the subagents' pink.
 const todoColour = "38;5;180"
 
-// todoGlyph marks open todos: APL's quad, a box that is one cell and not
-// East Asian ambiguous. Most coding fonts lack the box shapes, so macOS
-// draws them from a fallback font: ▢ (U+25A2) came from Hiragino Sans, 1.6
-// cells wide, and overlapped its count in iTerm. ⎕ falls back to Menlo at
-// exactly one cell.
-const todoGlyph = "⎕"
+// todoGlyph marks open todos, as the ^O list tabs do: plain ASCII, since
+// every box symbol tried fell back to another font. ▢ (U+25A2) came from
+// Hiragino Sans, 1.6 cells wide, and overlapped its count in iTerm; ⎕
+// (U+2395) drew as a missing-glyph box in other fonts.
+const todoGlyph = "[ ]"
 
 // reloadLists rereads lists.json when it changed, from each live tick, so a
 // list tool call from any session shows up.
@@ -148,10 +147,11 @@ func shortLink(u string) string {
 
 // listPopup is the ^O popup's lists (hub.go): one session's, one tab a
 // list, to read. Lists are how a session keeps its own work, so nothing
-// here changes them: the session does, through ccs mcp's list tools.
+// here changes them: the session does, through ccs mcp's list tools. A list
+// tab is drawn as the link tabs are (filter box, cursor, n/N beside the
+// tabs), from listTabRows.
 type listPopup struct {
 	owner sessions.ListOwner // owner.List is the list shown
-	top   int                // the first of its Sorted items in view
 }
 
 // newListPopup is o's lists for the ^O popup, on its todos.
@@ -172,12 +172,6 @@ func (m model) listNames() []string {
 	return names
 }
 
-// listItems is the shown list's items: open first.
-func (m model) listItems() []sessions.Item {
-	_, s := m.lists.Find(m.listPop.owner.Name, m.listPop.owner.ID)
-	return s.List(m.listPop.owner.List).Sorted()
-}
-
 // flushListNotices tells sessions of list changes gone quiet: the live
 // tick's backstop for the helper a change starts (sessions.NoteListChanged).
 // Stubbed in tests.
@@ -189,92 +183,74 @@ func listNoticeCmd() tea.Msg {
 	return nil
 }
 
-// listKey handles a key while the ^O popup shows one of the lists; popKey
-// has taken ^O, ^C, Tab and ←/→ first. The keys only scroll.
-func (m model) listKey(k string) (tea.Model, tea.Cmd) {
-	switch k {
-	case "esc":
-		m.closePopup()
-	case "up", "ctrl+p", "k":
-		m = m.listScroll(-1)
-	case "down", "ctrl+n", "j":
-		m = m.listScroll(1)
-	case "pgup":
-		m = m.listScroll(-m.listRoom())
-	case "pgdown":
-		m = m.listScroll(m.listRoom())
-	}
-	return m, nil
-}
-
-// listRoom is how many of the shown list's items fit in its tab.
-func (m model) listRoom() int {
-	room := max(m.height-18, 3)
-	if len(m.popupChildren(room)) > 0 {
-		room = max(room/2, 3) // the rest for the children's items
-	}
-	return room
-}
-
-// listScroll moves the shown list's view n rows, staying within it.
-func (m model) listScroll(n int) model {
-	if p := m.listPop; p != nil {
-		p.top = min(max(p.top+n, 0), max(len(m.listItems())-m.listRoom(), 0))
-	}
-	return m
-}
-
 // listChangeHint is the list tabs' last line: the lists are the session's
 // own, so they change by asking it.
 const listChangeHint = "message the session to change its lists"
 
-// listTabBody is a list's tab of the ^O popup, under its tab row, width
-// wide; with no lists to show (a subagent, a session with no name), why.
-func (m model) listTabBody(width int) string {
+// childrenSection is the heading over a list tab's items from the sessions
+// below: how many open items on how many sessions, counted from the same
+// groups the rows are drawn from, running and closed alike.
+func childrenSection(groups []sessions.TreeList) string {
+	total, names := 0, map[string]bool{}
+	for _, g := range groups {
+		total += len(g.Items)
+		names[g.Name] = true
+	}
+	return fmt.Sprintf("from children · %d open on %s", total, plural(len(names), "session"))
+}
+
+// listTabRows is list name's rows for the popup's tab: the session's own items,
+// open first, then the open items on that list of every session below it
+// (sessions.TreeOpen: running or closed, since an item left open on a closed
+// session is still open), each led by its session's name, under a
+// childrenSection heading. An item's link is its row's address; the lists
+// are read only, so Enter does nothing with it.
+func (m model) listTabRows(name string) []linkItem {
 	p := m.listPop
 	if p == nil {
-		return "\033[90m" + ansi.Truncate(m.listsWhy, width, "…") + "\033[0m\n\n" + m.popHints()
+		return nil
 	}
-	items := m.listItems()
-	open := 0
-	for _, t := range items {
-		if t.Open() {
-			open++
-		}
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "\033[90m%d open · %d done\033[0m\n\n", open, len(items)-open)
-	room := m.listRoom()
-	top := max(min(p.top, len(items)-room), 0)
-	if len(items) == 0 {
-		b.WriteString("\033[90mnothing on it yet\033[0m\n")
-	}
-	for i := top; i < min(top+room, len(items)); i++ {
-		t := items[i]
-		box := "[ ]"
-		text := t.Text
+	_, s := m.lists.Find(p.owner.Name, p.owner.ID)
+	var out []linkItem
+	for _, t := range s.List(name).Sorted() {
+		box, text := "[ ]", t.Text
 		if !t.Open() {
 			box, text = "[x]", "\033[90m"+text+"\033[0m"
 		}
-		row := fmt.Sprintf("  %s #%d %s%s", box, t.ID, text, itemExtras(t))
-		b.WriteString(ansi.Truncate(row, width, "…") + "\033[0m\n")
+		out = append(out, linkItem{url: t.Link, text: fmt.Sprintf("%s #%d %s", box, t.ID, text) + itemExtras(t)})
 	}
-	if len(items) > room {
-		fmt.Fprintf(&b, "\033[90m  %d-%d of %d\033[0m\n", top+1, min(top+room, len(items)), len(items))
+	groups := m.lists.TreeOpen(m.launchRecs, p.owner.Name, p.owner.ID, name)
+	if len(groups) == 0 {
+		return out
 	}
-	if below := m.popupChildren(room); len(below) > 0 {
-		b.WriteString("\n")
-		for _, l := range below {
-			b.WriteString(ansi.Truncate(l, width, "…") + "\033[0m\n")
+	sec := childrenSection(groups)
+	running := m.runningNames()
+	for _, g := range groups {
+		who := g.Name
+		if !running[g.Name] {
+			who += " (closed)"
+		}
+		for _, t := range g.Items {
+			text := fmt.Sprintf("\033[90m%s ·\033[39m [ ] #%d %s", who, t.ID, t.Text) + itemExtras(t)
+			out = append(out, linkItem{url: t.Link, text: text, from: g.Name, section: sec})
 		}
 	}
-	b.WriteString("\n\033[90m" + ansi.Truncate(listChangeHint, width, "…") + "\033[0m\n\n")
-	var pairs []string
-	if len(items) > room {
-		pairs = append(pairs, "↑↓", "scroll")
+	return out
+}
+
+// listTabCount is list name's tab count: the session's own open items and
+// those open below it, as listTabRows lists them.
+func (m model) listTabCount(name string) int {
+	p := m.listPop
+	if p == nil {
+		return 0
 	}
-	b.WriteString(m.popHints(pairs...))
-	return b.String()
+	_, s := m.lists.Find(p.owner.Name, p.owner.ID)
+	n := s.List(name).OpenCount()
+	for _, g := range m.lists.TreeOpen(m.launchRecs, p.owner.Name, p.owner.ID, name) {
+		n += len(g.Items)
+	}
+	return n
 }
 
 // recountTree works out treeTodos again, from the lists and the launch
@@ -312,7 +288,7 @@ func (m model) treeTodoCount(conv transcript.Conversation) int {
 	return 0
 }
 
-// todoCell is the summary line's todo count: ⎕N its own open todos,
+// todoCell is the summary line's todo count: [ ]N its own open todos,
 // then +M those open below it, "" when neither has any.
 func (m model) todoCell(conv transcript.Conversation, coloured bool) string {
 	own, below := m.todoOpenCount(conv), m.treeTodoCount(conv)
@@ -341,59 +317,4 @@ func (m model) runningNames() map[string]bool {
 		}
 	}
 	return out
-}
-
-// childrenBlock is the "from children" lines for groups: a heading counting
-// them, then each session (running or closed, and where it sits) with its
-// open items, at most limit item lines, then a line saying what's left.
-func (m model) childrenBlock(groups []sessions.TreeList, limit int) []string {
-	if len(groups) == 0 {
-		return nil
-	}
-	total, names := 0, map[string]bool{}
-	for _, g := range groups {
-		total += len(g.Items)
-		names[g.Name] = true
-	}
-	running := m.runningNames()
-	lines := []string{fmt.Sprintf("\033[90mfrom children · %d open on %s\033[0m", total, plural(len(names), "session"))}
-	shown, cut, cutNames := 0, 0, map[string]bool{}
-	for _, g := range groups {
-		if shown >= limit {
-			cut += len(g.Items)
-			cutNames[g.Name] = true
-			continue
-		}
-		state := "closed"
-		if running[g.Name] {
-			state = "running"
-		}
-		where := ""
-		if g.Depth > 1 {
-			where = ", under " + g.Parent
-		}
-		lines = append(lines, fmt.Sprintf("  %s \033[90m· %s%s\033[0m", g.Name, state, where))
-		for i, t := range g.Items {
-			if shown >= limit {
-				cut += len(g.Items) - i
-				cutNames[g.Name] = true
-				break
-			}
-			shown++
-			lines = append(lines, fmt.Sprintf("    \033[%sm%s\033[0m #%d %s", todoColour, todoGlyph, t.ID, t.Text)+itemExtras(t))
-		}
-	}
-	if cut > 0 {
-		lines = append(lines, fmt.Sprintf("\033[90m  +%d more on %s\033[0m", cut, plural(len(cutNames), "session")))
-	}
-	return lines
-}
-
-// popupChildren is a list tab's "from children" section: the open items on the
-// shown list of every session below the popup's, at most about half of
-// room.
-func (m model) popupChildren(room int) []string {
-	p := m.listPop
-	groups := m.lists.TreeOpen(m.launchRecs, p.owner.Name, p.owner.ID, p.owner.List)
-	return m.childrenBlock(groups, max(room/2, 3))
 }

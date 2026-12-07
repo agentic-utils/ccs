@@ -137,7 +137,7 @@ func TestMenuReviewLook(t *testing.T) {
 				t.Errorf("%d cols: the review lacks %q:\n%s", width, want, joined)
 			}
 		}
-		if !strings.HasPrefix(lines[0], "Review · 3 answers") || !strings.HasSuffix(lines[0], "also in its tab") {
+		if !strings.HasPrefix(lines[0], "Review · 3 answers") || !strings.Contains(lines[0], "also in its tab") {
 			t.Errorf("%d cols: the header: %q", width, lines[0])
 		}
 		raw := strings.Join(m.chatAsk(), "\n")

@@ -316,13 +316,22 @@ func (m model) heldLines(h mcp.HeldPrompt, width int, active bool) []string {
 // paneHeader is a held prompt's one header line: left on the left, a dim
 // "also in its tab" on the right, padded to width.
 func paneHeader(left string, width int) string {
-	right := "\033[90malso in its tab\033[0m" // Claude Code shows it there too
-	gap := width - ansi.StringWidth(left) - ansi.StringWidth(right)
-	if gap < 2 {
-		return ansi.Truncate(left, max(width, 10), "…")
+	// Claude Code shows it there too, and ^X O goes there (the menu has
+	// Enter); the key gives way first when narrow.
+	for _, right := range []string{
+		"\033[90malso in its tab · \033[1m" + openTabKey + "\033[22m go there\033[0m",
+		"\033[90malso in its tab\033[0m",
+	} {
+		if gap := width - ansi.StringWidth(left) - ansi.StringWidth(right); gap >= 2 {
+			return left + strings.Repeat(" ", gap) + right
+		}
 	}
-	return left + strings.Repeat(" ", gap) + right
+	return ansi.Truncate(left, max(width, 10), "…")
 }
+
+// openTabKey goes to the selected session's tab from anywhere, a held
+// question's menu included.
+const openTabKey = "^X O"
 
 // paneHints is the pane's one dim hint row: keys bold, pairs joined by " · ".
 func paneHints(pairs ...string) string { return paneHintsFit(0, pairs...) }
@@ -430,7 +439,7 @@ func (m model) heldPaneLines(h mcp.HeldPrompt) []string {
 		lines = append(lines, "\033[90m"+m.heldNote+"\033[0m")
 	}
 	if !active {
-		lines = append(lines, paneHints("→", "answer it here", keyEnter, "the same"))
+		lines = append(lines, paneHints("→", "answer it here", keyEnter, "the same", openTabKey, "its tab"))
 	}
 	return lines
 }

@@ -2423,6 +2423,16 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
+		// ^X O: its tab, from anywhere. Enter belongs to a held question's
+		// menu, and the message box's Enter sends, so this is the one key that
+		// always goes there (a chord, since ^X already passes the menu by and
+		// nothing typed can answer it on the way). An exited session is
+		// resumed in a tab, as Enter on its row does (resumeCmd checks).
+		if k == "^x o" && len(m.filtered) > 0 && !m.prompting() && !m.acctOpen && !m.showUsage {
+			stats.Record("tui.open_tab", stats.Key)
+			m.helpOpen = false
+			return m, m.resumeCmd(m.filtered[m.cursor].conv, false)
+		}
 		if k == "^x k" && len(m.filtered) > 0 && !m.prompting() && !m.acctOpen && !m.showUsage {
 			stats.Record("tui.kill", stats.Key)
 			m.helpOpen = false
@@ -3476,6 +3486,7 @@ func (m model) shortcuts() [][2]string {
 			add(true, "^X Z", "put it away: settle until its next message, or snooze it")
 		}
 	}
+	add(sel, "^X O", "go to its tab, even while its question has the keys")
 	add(sel && !live, "^X E", "edit its name, as /rename does")
 	add(sel && m.headerCollapsed, "^X F", "show its details under the summary line (or click the line)")
 	add(sel && !m.headerCollapsed, "^X F", "hide its details, leaving the summary line (or click the line)")
@@ -3587,7 +3598,7 @@ func headerLine(width int, title, toggles string, pairs []string, keep int) stri
 // when no chord is pending). Every "^x <key>" and "^t <letter>" Update
 // handles is in its list, in order; TestEveryChordHasAHint checks it.
 var (
-	chordXPairs = []string{switchLetter, "another agent", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "close", "N", "new", "P", "pin", "R", "restart", "S", "send now", "W", "hand over", "X", "prune", "Z", "snooze"}
+	chordXPairs = []string{switchLetter, "another agent", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "close", "N", "new", "O", "its tab", "P", "pin", "R", "restart", "S", "send now", "W", "hand over", "X", "prune", "Z", "snooze"}
 	chordTPairs = []string{"A", "auto-focus", "C", "copy reply", "G", "group", "H", "headless", "I", "auto-update", "J", "tab order", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "Q", "profile", "T", "table", "U", "account", "V", "remote, web", "Y", "usage"}
 )
 

@@ -542,3 +542,45 @@ func TestPRsChecksOnlyClaimedPIDs(t *testing.T) {
 		t.Errorf("only the claimant's pid is checked: %v", asked)
 	}
 }
+
+func TestPRsListsReviewRequiredBeforeDraft(t *testing.T) {
+	claimEnv(t)
+	now := time.Now()
+	writeWatchState(t, now.Add(-time.Minute),
+		&WatchedPR{URL: claimA, Repo: "o/r", Number: 1, Title: "a draft", State: "open", Draft: true, Checks: "success"},
+		&WatchedPR{URL: claimB, Repo: "o/r", Number: 2, Title: "checks", State: "open", Checks: "pending", Review: "required"},
+		&WatchedPR{URL: claimC, Repo: "o/r", Number: 3, Title: "review", State: "open", Checks: "success", Review: "required"},
+	)
+	rep, err := PRsList("me", "o", false, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range rep.PRs {
+		got = append(got, r.Status)
+	}
+	if want := []string{"review required", "checks running", "draft"}; !slices.Equal(got, want) {
+		t.Errorf("waiting PRs: review required first, drafts last: %v", got)
+	}
+}
+
+func TestOrderRank(t *testing.T) {
+	order := []struct {
+		g   int
+		why string
+	}{
+		{PRReady, "ready to merge"},
+		{PRFix, "checks failing"},
+		{PRWaiting, "review required"},
+		{PRWaiting, "checks running"},
+		{PRWaiting, "draft"},
+		{PRMerged, "merged"},
+		{PRClosed, "closed"},
+	}
+	for i := 1; i < len(order); i++ {
+		a, b := order[i-1], order[i]
+		if OrderRank(a.g, a.why) >= OrderRank(b.g, b.why) {
+			t.Errorf("%q should sort before %q", a.why, b.why)
+		}
+	}
+}

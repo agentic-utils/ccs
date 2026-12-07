@@ -546,3 +546,30 @@ func TestPRTabCountsOpen(t *testing.T) {
 		t.Errorf("with none open, ^O has none of theirs to show: %q", line)
 	}
 }
+
+func TestPRsOrderedReviewRequiredBeforeDraft(t *testing.T) {
+	m := model{prs: map[string]github.PRInfo{
+		prA: {State: "OPEN", Draft: true, Title: "draft"},
+		prB: {State: "OPEN", MergeState: "BLOCKED", Checks: "PENDING", Title: "checks"},
+		prC: {State: "OPEN", MergeState: "BLOCKED", Review: "REVIEW_REQUIRED", Title: "review"},
+		prD: {State: "OPEN", Draft: true, Title: "second draft"},
+	}, width: 100}
+	// Touched draft first, as in a session that opened a draft, then the PR
+	// waiting for a review.
+	conv := transcript.Conversation{PRs: []string{prA, prB, prC, prD}}
+	if got := m.sessionPRs(conv); !slices.Equal(got, []string{prC, prB, prA, prD}) {
+		t.Errorf("review required, checks running, then drafts in the order touched: %v", got)
+	}
+	links := m.prLinks(conv)
+	var got []string
+	for _, l := range links {
+		got = append(got, l.url)
+	}
+	if !slices.Equal(got, []string{prC, prB, prA, prD}) {
+		t.Errorf("^O lists them in the same order: %v", got)
+	}
+	kids := m.sortChildPRs([]childPRGroup{{name: "kid", urls: []string{prA, prB, prC, prD}}})
+	if !slices.Equal(kids[0].urls, []string{prC, prB, prA, prD}) {
+		t.Errorf("a child's PRs sort the same way: %v", kids[0].urls)
+	}
+}

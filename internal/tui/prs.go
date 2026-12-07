@@ -53,16 +53,20 @@ func prMark(group int) (string, string) {
 	return " ", "90"
 }
 
-// sessionPRs is conv's PRs, ready first, merged and closed last, otherwise
-// in the order the session first touched them.
+// sessionPRs is conv's PRs in github.OrderRank's order (ready, needs you,
+// review required, the rest waiting, drafts, then merged and closed),
+// otherwise in the order the session first touched them.
 func (m model) sessionPRs(conv transcript.Conversation) []string {
 	urls := slices.Clone(prsOf(conv))
-	slices.SortStableFunc(urls, func(a, b string) int {
-		ga, _ := m.prs[a].Status()
-		gb, _ := m.prs[b].Status()
-		return ga - gb
-	})
+	m.sortPRs(urls)
 	return urls
+}
+
+// sortPRs orders urls by github.OrderRank, stably.
+func (m model) sortPRs(urls []string) {
+	slices.SortStableFunc(urls, func(a, b string) int {
+		return m.prs[a].Rank() - m.prs[b].Rank()
+	})
 }
 
 // prGroup is p's group for its mark and count: GitHub's, or prDraft for an
@@ -382,11 +386,7 @@ func (m model) sortChildPRs(groups []childPRGroup) []childPRGroup {
 	out := make([]childPRGroup, len(groups))
 	for i, g := range groups {
 		urls := slices.Clone(g.urls)
-		slices.SortStableFunc(urls, func(a, b string) int {
-			ga, _ := m.prs[a].Status()
-			gb, _ := m.prs[b].Status()
-			return ga - gb
-		})
+		m.sortPRs(urls)
 		out[i] = childPRGroup{name: g.name, urls: urls}
 	}
 	return out

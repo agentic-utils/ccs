@@ -1802,6 +1802,18 @@ func (p *WatchedPR) status() (int, string) {
 
 var groupNames = map[int]string{PRReady: "ready", PRFix: "needs_you", PRWaiting: "waiting"}
 
+// rowRank is where ccs prs lists a row: needs you, ready, then waiting with
+// review required first and drafts last (OrderRank's order within waiting).
+func rowRank(r PRRow) int {
+	switch r.Group {
+	case "needs_you":
+		return 0
+	case "ready":
+		return 1
+	}
+	return OrderRank(PRWaiting, r.Status)
+}
+
 // FetchOpenPRs asks GitHub (REST) for the author's open PRs; one that
 // couldn't be read is left out. Stubbed in tests.
 var FetchOpenPRs = func(author, owner string) (map[string]*WatchedPR, error) {
@@ -2075,12 +2087,8 @@ func PRsList(author, owner string, offline bool, now time.Time) (PRsReport, erro
 		row.Unowned = len(row.Owners) == 0
 		rep.PRs = append(rep.PRs, row)
 	}
-	order := map[string]int{"needs_you": 0, "ready": 1, "waiting": 2}
 	slices.SortFunc(rep.PRs, func(a, b PRRow) int {
-		if d := order[a.Group] - order[b.Group]; d != 0 {
-			return d
-		}
-		return strings.Compare(a.PR, b.PR)
+		return cmp.Or(rowRank(a)-rowRank(b), strings.Compare(a.PR, b.PR))
 	})
 	return rep, nil
 }
@@ -2712,6 +2720,37 @@ func (p PRInfo) failingNames() string {
 }
 
 func (p PRInfo) Final() bool { return p.State == "MERGED" || p.State == "CLOSED" }
+
+// Rank is where p sorts in a session's PR list (OrderRank).
+func (p PRInfo) Rank() int {
+	g, why := p.Status()
+	return OrderRank(g, why)
+}
+
+// OrderRank is where a PR of group g, with status why, sorts among others:
+// what you can act on first (ready, then needs you), then one waiting for a
+// review (someone has to be asked), then the rest waiting (checks running,
+// blocked, not looked up yet), drafts after them, then merged and closed.
+// Callers sort stably or break ties themselves.
+func OrderRank(g int, why string) int {
+	switch g {
+	case PRReady:
+		return 0
+	case PRFix:
+		return 1
+	case PRWaiting:
+		switch why {
+		case "review required":
+			return 2
+		case "draft":
+			return 4
+		}
+		return 3
+	case PRMerged:
+		return 5
+	}
+	return 6
+}
 
 // PR groups, in the order a session lists them: what you can act on first,
 // merged and closed last.

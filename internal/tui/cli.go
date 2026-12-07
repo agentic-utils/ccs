@@ -222,6 +222,8 @@ Key bindings:
   Ctrl+X F        Show or hide its details under the summary line (clicking the line does too)
   Ctrl+X X        Shrink its file, keeping the dialogue; asks first, loses
                   rewind history
+  Ctrl+X O        Go to its tab (iTerm tab or tmux pane), or resume it in one;
+                  works while its question has the keys (Enter answers there)
   Ctrl+X K        Stop it and close its tab, or stop a background session;
                   asks first
   Ctrl+X S        Send its queued message now, as Claude Code's Ctrl+X Ctrl+S

@@ -367,7 +367,7 @@ func (m *model) focusCmd(conv transcript.Conversation) tea.Cmd {
 		if !ok {
 			return focusDoneMsg{gone: true, name: name}
 		}
-		return focusDoneMsg{pid: pid, found: sessions.FocusSession(pid, true)}
+		return focusDoneMsg{pid: pid, found: focusPID(pid, true)}
 	}
 }
 
@@ -408,7 +408,7 @@ func (m *model) resumeCmd(conv transcript.Conversation, fork bool) tea.Cmd {
 	return func() tea.Msg {
 		if !fork {
 			if pid, ok := liveSessionPIDs()[conv.SessionID]; ok {
-				return focusDoneMsg{pid: pid, found: sessions.FocusSession(pid, true)}
+				return focusDoneMsg{pid: pid, found: focusPID(pid, true)}
 			}
 		}
 		opened, err := openResumeTab(conv, flags)

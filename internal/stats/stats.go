@@ -97,6 +97,7 @@ var Registry = []Info{
 	{"tui.rename", "^X E rename"},
 	{"tui.prune", "^X X prune a transcript"},
 	{"tui.kill", "^X K stop a session and close its tab"},
+	{"tui.open_tab", "^X O go to a session's tab, even while its question has the keys"},
 	{"tui.restart", "^X R restart a session"},
 	{"tui.turn_interrupt", "^X Esc interrupt the selected session's turn (Esc in its tab)"},
 	{"tui.turn_send_now", "^X S send its queued message now (Ctrl+X Ctrl+S in its tab)"},

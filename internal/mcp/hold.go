@@ -107,6 +107,38 @@ func takeoverPending() bool {
 	return err == nil && time.Since(fi.ModTime()) < takeoverFresh
 }
 
+// handoffPath marks a holder handing off (a restart into an update, a quit,
+// a yield to ccs serve): written before its sockets close, removed when the
+// next holder listens. While it's fresh (handoffFresh), a hook that finds
+// no holder waits for the next one instead of leaving its question to the
+// tab alone, since a question asked in the moments between two holders
+// would otherwise never reach ccs.
+func handoffPath() string { return filepath.Join(filepath.Dir(hookSockPath()), "serve-hook.handoff") }
+
+// handoffFresh bounds how long a handoff is waited out: an update's restart
+// takes a few seconds; a ccs that quit for good costs a hook this long,
+// with its menu in its tab all the while. Atomic: tests change it while a
+// hook from an earlier test may still be reading it.
+var handoffFresh atomic.Int64
+
+func init() { handoffFresh.Store(int64(30 * time.Second)) }
+
+// handoffPending says a holder handed off within handoffFresh and none has
+// taken over since.
+func handoffPending() bool {
+	fi, err := os.Stat(handoffPath())
+	return err == nil && time.Since(fi.ModTime()) < time.Duration(handoffFresh.Load())
+}
+
+// markHandoff writes handoffPath, or touches it.
+func markHandoff() {
+	if f, err := os.OpenFile(handoffPath(), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); err == nil {
+		f.Close()
+	}
+	now := time.Now()
+	os.Chtimes(handoffPath(), now, now)
+}
+
 // tryLock takes the ownership lock without waiting.
 func tryLock() (*os.File, error) {
 	path := holdLockPath()
@@ -165,6 +197,7 @@ func (h *Holder) Listen(takeOver bool) error {
 		lock.Close()
 		return err
 	}
+	os.Remove(handoffPath()) // taken over: a hook with no holder needn't wait any more
 	h.mu.Lock()
 	h.lock, h.stops, h.closing = lock, []func(){stopControl, stopHook}, false
 	h.rel = make(chan struct{})
@@ -239,6 +272,9 @@ func (h *Holder) close(why string, retry bool) {
 	stops, lock := h.stops, h.lock
 	h.stops, h.lock = nil, nil
 	h.mu.Unlock()
+	if retry && lock != nil {
+		markHandoff() // before the sockets close, so a hook that finds none waits for the next holder
+	}
 	for _, stop := range stops {
 		stop()
 	}

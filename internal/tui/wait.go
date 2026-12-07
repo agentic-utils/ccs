@@ -410,8 +410,14 @@ const (
 	focusBoth = "both" // both: a held question is selected in ccs only, since its menu is answered there
 )
 
-// focusTargets are the picker's rows, in order.
+// focusTargets are the picker's rows that turn auto-focus on, in order.
 var focusTargets = []string{focusCCS, focusTab, focusBoth}
+
+// focusOff is the picker's last row, after focusTargets: auto-focus off.
+const focusOff = "off"
+
+// focusRows are every row of the picker: the targets, then off.
+var focusRows = append(slices.Clone(focusTargets), focusOff)
 
 // focusFeatures count each focusTargets entry, in its order.
 var focusFeatures = []stats.Feature{"tui.auto_focus_ccs", "tui.auto_focus_tab", "tui.auto_focus_both"}
@@ -421,6 +427,7 @@ var focusTargetText = map[string]string{
 	focusCCS:  "select it in ccs's list",
 	focusTab:  "switch to its tab or pane",
 	focusBoth: "both",
+	focusOff:  "nothing selects or switches to a session for you",
 }
 
 // focusTarget is the chosen target; "" (saved before there was a choice,
@@ -450,12 +457,20 @@ func (m model) focusToggle() string {
 	return "\033[1m^T A\033[22m auto-focus: \033[32m" + m.focusTarget() + "\033[90m"
 }
 
-// focusPopup is ^T A's picker, shown when it turns auto-focus on.
+// focusPopup is ^T A's picker, every time ^T A is pressed, on or off: the
+// targets, then off. The current setting is marked "(now)".
 func (m model) focusPopup() string {
+	now := focusOff
+	if m.autoFocus {
+		now = m.focusTarget()
+	}
 	var b strings.Builder
 	b.WriteString("\033[1mAuto-focus a session that waits on you\033[0m\n\n")
-	for i, t := range focusTargets {
+	for i, t := range focusRows {
 		row := fmt.Sprintf("%d %-4s  %s", i+1, t, focusTargetText[t])
+		if t == now {
+			row += " (now)"
+		}
 		if i == m.autoFocusCursor {
 			row = "\033[1m› " + row + "\033[0m"
 		} else {
@@ -463,8 +478,8 @@ func (m model) focusPopup() string {
 		}
 		b.WriteString(row + "\n")
 	}
-	b.WriteString("\n\033[90monce you've stopped typing for 2s; ^T A again turns it off\033[0m\n")
-	b.WriteString("\n\033[90m" + hints("↑↓", "move", keyEnter, "turn on", "1-3", "pick", keyEsc, "leave it off") + "\033[0m")
+	b.WriteString("\n\033[90monce you've stopped typing for 2s\033[0m\n")
+	b.WriteString("\n\033[90m" + hints("↑↓", "move", keyEnter, "choose", fmt.Sprintf("1-%d", len(focusRows)), "pick", keyEsc, "leave it as it is") + "\033[0m")
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(lipgloss.Color("39")).
@@ -484,15 +499,21 @@ func (m model) focusPickKey(k string) (tea.Model, tea.Cmd) {
 	case "up", "ctrl+p", "k":
 		m.autoFocusCursor = max(m.autoFocusCursor-1, 0)
 	case "down", "ctrl+n", "j":
-		m.autoFocusCursor = min(m.autoFocusCursor+1, len(focusTargets)-1)
+		m.autoFocusCursor = min(m.autoFocusCursor+1, len(focusRows)-1)
 	case "enter":
 		pick = m.autoFocusCursor
 	default:
-		if len(k) == 1 && k[0] >= '1' && int(k[0]-'1') < len(focusTargets) {
+		if len(k) == 1 && k[0] >= '1' && int(k[0]-'1') < len(focusRows) {
 			pick = int(k[0] - '1')
 		}
 	}
-	if pick >= 0 {
+	if pick == len(focusTargets) { // off, keeping the target for next time
+		m.autoFocusOpen = false
+		m.autoFocus, m.focusHeld = false, ""
+		stats.Record("tui.auto_focus_off", stats.Key)
+		state.LogActivity("auto-focus: off")
+		saveSettings(m.settings())
+	} else if pick >= 0 {
 		m.autoFocusOpen = false
 		m.autoFocus, m.autoFocusTarget, m.focusHeld = true, focusTargets[pick], ""
 		stats.Record(focusFeatures[pick], stats.Key)

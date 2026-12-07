@@ -2403,12 +2403,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if k == "^t a" && !m.prompting() && !m.acctOpen && !m.showUsage {
 			stats.Record("tui.auto_focus", stats.Key)
-			m.helpOpen, m.focusHeld = false, ""
-			if m.autoFocus { // off at once; turning it on asks where (focusPopup)
-				m.autoFocus = false
-				saveSettings(m.settings())
-				return m, nil
-			}
+			m.helpOpen = false
+			// Always the picker (focusPopup), on or off: off is one of its
+			// rows, never applied by the key itself.
 			m.autoFocusOpen, m.autoFocusCursor = true, max(slices.Index(focusTargets, m.focusTarget()), 0)
 			return m, nil
 		}
@@ -3513,8 +3510,7 @@ func (m model) shortcuts() [][2]string {
 	add(!m.table && m.hideSidebar, "^T L", "show the list beside the preview again")
 	add(!showHeadless, "^T H", "show headless runs (claude -p, codex exec)")
 	add(showHeadless, "^T H", "hide headless runs")
-	add(!m.autoFocus, "^T A", "bring up a session that starts waiting on you: in ccs, its tab or both")
-	add(m.autoFocus, "^T A", "stop auto-focus: nothing selects or switches to sessions for you")
+	add(true, "^T A", "auto-focus a session that waits on you: ccs, its tab, both or off")
 	add(!m.serve.Installed, "^T V W", "set up ccs serve: try it on this Mac now, or set it up for your phone")
 	add(m.serve.Installed && !m.serve.Running, "^T V W", "start ccs serve, the sessions in a browser (its launchd agent)")
 	add(m.serve.Running, "^T V W", "ccs serve's address and QR code; s stops it (asks first), e edits its setup")

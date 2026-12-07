@@ -480,9 +480,10 @@ func TestAutoFocusSkipsHostedSessions(t *testing.T) {
 	}
 }
 
-// ^T A while off opens the target picker; Esc leaves it off, a digit or
-// Enter turns it on with that target, saved; ^T A while on turns it off at
-// once, and the picker opens on the saved target next time.
+// ^T A always opens the picker, on or off: Esc leaves the setting as it is,
+// a digit or Enter on a target turns it on with that target, saved, and the
+// off row turns it off, keeping the target; the picker opens on the saved
+// target and marks the current setting.
 func TestAutoFocusPicker(t *testing.T) {
 	os.Remove(state.SettingsPath)
 	t.Cleanup(func() { os.Remove(state.SettingsPath) })
@@ -497,8 +498,8 @@ func TestAutoFocusPicker(t *testing.T) {
 	if m.autoFocus || !m.autoFocusOpen {
 		t.Fatalf("^T A while off asks where: on=%v picker=%v", m.autoFocus, m.autoFocusOpen)
 	}
-	if v := strip2(m.View()); !strings.Contains(v, "1 ccs") || !strings.Contains(v, "2 tab") || !strings.Contains(v, "3 both") {
-		t.Errorf("the picker lists ccs, tab and both: %q", v)
+	if v := strip2(m.View()); !strings.Contains(v, "1 ccs") || !strings.Contains(v, "2 tab") || !strings.Contains(v, "3 both") || !strings.Contains(v, "4 off") {
+		t.Errorf("the picker lists ccs, tab, both and off: %q", v)
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
 	if m.autoFocus || m.autoFocusOpen {
@@ -513,13 +514,28 @@ func TestAutoFocusPicker(t *testing.T) {
 		t.Errorf("saved: %+v", s)
 	}
 	chord()
+	if !m.autoFocus || !m.autoFocusOpen || m.autoFocusCursor != 1 {
+		t.Fatalf("^T A while on opens the picker on its target, still on: on=%v picker=%v cursor %d", m.autoFocus, m.autoFocusOpen, m.autoFocusCursor)
+	}
+	if v := strip2(m.View()); !strings.Contains(v, "2 tab   switch to its tab or pane (now)") || !strings.Contains(v, "4 off") {
+		t.Errorf("the picker marks the current target and offers off: %q", v)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if !m.autoFocus || m.autoFocusOpen || m.focusTarget() != focusTab {
+		t.Fatal("Esc leaves it on, as it was")
+	}
+	chord()
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("4")})
 	if m.autoFocus || m.autoFocusOpen {
-		t.Fatal("^T A while on turns it off, no picker")
+		t.Fatal("4 turns it off")
 	}
 	if s := loadSettings(); s.AutoFocus || s.AutoFocusTarget != focusTab {
 		t.Errorf("off is saved, the target kept: %+v", s)
 	}
 	chord()
+	if v := strip2(m.View()); !strings.Contains(v, "off   nothing selects or switches to a session for you (now)") {
+		t.Errorf("off is marked as the current setting: %q", v)
+	}
 	if m.autoFocusCursor != 1 {
 		t.Errorf("the picker opens on the saved target: cursor %d", m.autoFocusCursor)
 	}
@@ -527,6 +543,13 @@ func TestAutoFocusPicker(t *testing.T) {
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
 	if !m.autoFocus || m.focusTarget() != focusBoth || !m.focusTabs() || !m.focusInCCS() {
 		t.Errorf("↓ Enter picks both: target %q", m.autoFocusTarget)
+	}
+	chord()
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m.autoFocus || m.autoFocusOpen || m.focusTarget() != focusBoth {
+		t.Errorf("↓ to off and Enter turns it off, keeping the target: on=%v target %q", m.autoFocus, m.autoFocusTarget)
 	}
 	m.autoFocusTarget = "" // saved before the choice existed: both, as auto-focus did then
 	if m.focusTarget() != focusBoth {

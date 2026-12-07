@@ -253,8 +253,9 @@ Key bindings:
                   starts shown
   Ctrl+T A        Auto-focus: when a session starts waiting on you, bring it up where
                   you pick: ccs (select it in the list, a held question's menu
-                  focused), tab (switch its iTerm tab or tmux pane) or both. Off,
-                  nothing selects or switches to a session for you
+                  focused), tab (switch its iTerm tab or tmux pane), both, or
+                  off. It always opens this choice, on or off; off, nothing
+                  selects or switches to a session for you
   Ctrl+T I        Install ccs updates on their own once you're away (off by
                   default)
   Ctrl+T N        The newest ccs now: look for a newer release and install

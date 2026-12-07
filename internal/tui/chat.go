@@ -381,16 +381,41 @@ func (m model) sessionName(conv transcript.Conversation) string {
 	return transcript.Truncate(transcript.GetTopic(conv), 30)
 }
 
-// waitingLine says what a waiting session asks and where to answer it.
-func waitingLine(conv transcript.Conversation) string {
-	// The question itself is drawn just above (askLines).
+// waitingLine says what a waiting session asks, why ccs can't answer it
+// (notHeldWhy), and where to answer it.
+func waitingLine(conv transcript.Conversation, why string) string {
+	// The question itself is drawn just above (askLines). What to do comes
+	// first, so a narrow pane cuts the reason, never the action.
+	if why != "" {
+		why = " · " + why
+	}
 	switch {
 	case len(conv.Questions()) > 0:
-		return "waiting on you · answer it in its tab: " + keyEnter + " opens it"
+		return "waiting on you · answer it in its tab: " + keyEnter + " opens it" + why
 	case conv.Pending != nil:
-		return "waiting on you · approve it in its tab: " + keyEnter + " opens it"
+		return "waiting on you · approve it in its tab: " + keyEnter + " opens it" + why
 	}
-	return "its question is only shown in its own tab: " + keyEnter + " opens it"
+	return "its question is only shown in its own tab: " + keyEnter + " opens it" + why
+}
+
+// notHeldWhy is why ccs holds no copy of a waiting session's question, so
+// only its tab can answer it: the agent has no hook for ccs, the permission
+// hook isn't installed, ccs held it for MaxHookWait and let it go, nothing
+// in ccs is holding questions, or else its hook never reached ccs.
+func (m model) notHeldWhy(conv transcript.Conversation) string {
+	switch {
+	case conv.Kind == transcript.KindCodex || conv.Kind == transcript.KindAgy:
+		return "ccs can't answer " + conv.Kind + "'s questions"
+	case m.permHookOff:
+		return "ccs can't answer it: run ccs hook install"
+	}
+	if since := m.chatStatus[conv.SessionID].Since; !since.IsZero() && heldNow().Sub(since) >= mcp.MaxHookWait {
+		return fmt.Sprintf("ccs let it go after %dm", int(mcp.MaxHookWait.Minutes()))
+	}
+	if m.heldPrompt == nil {
+		return "nothing in ccs is holding questions"
+	}
+	return "its hook never reached ccs"
 }
 
 // chatView draws the status line and message box for the selected session.
@@ -475,7 +500,7 @@ func (m model) chatBox(conv transcript.Conversation, in textinput.Model, focus b
 	case m.chatStatus[id].Status == "waiting" && m.heldPrompt[id].ID == "" && m.heldPending(id): // its held copy is due, or was just answered (heldGrace)
 		left = heldPendingLine
 	case m.chatStatus[id].Status == "waiting" && m.heldPrompt[id].ID == "": // menus and prompts never reach the transcript; a held one is drawn above
-		left = "\033[1;" + amber + "m  ? " + waitingLine(conv) + "\033[0m"
+		left = "\033[1;" + amber + "m  ? " + waitingLine(conv, m.notHeldWhy(conv)) + "\033[0m"
 	}
 	width = full
 	// The key hints go before a note beside the line is cut for them.

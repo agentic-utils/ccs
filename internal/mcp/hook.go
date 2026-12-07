@@ -199,7 +199,9 @@ func runChildNotices(args []string, stdout, stderr io.Writer) int {
 }
 
 // permissionHook hands the prompt on stdin to ccs serve and prints the
-// decision it makes of the answer. Anything unexpected (no ccs serve, a
+// decision it makes of the answer. With no holder while one has just
+// handed off (handoffPending), it dials until the next one listens.
+// Anything else unexpected (no ccs serve, a
 // socket or folder that isn't this user's own, no acknowledgement in
 // hookAckWait, a reply for another prompt, an answer that doesn't fit the
 // question) prints nothing, so Claude Code asks in the tab as usual. Once
@@ -220,6 +222,16 @@ func permissionHook(stdin io.Reader, stdout io.Writer) {
 	stopWatch := own.watch()
 	defer stopWatch()
 	reply, held := hookOnce(req, own.at(), deadline)
+	// No holder, but one just handed off (an update's restart): wait for
+	// the next, so a question asked in that gap still reaches ccs. The tab
+	// shows its menu meanwhile, and answering it there ends the wait.
+	for !held && handoffPending() && hookNow().Before(deadline) {
+		hookSleep(hookRedial)
+		if own.known() && own.over() {
+			return
+		}
+		reply, held = hookOnce(req, own.at(), deadline)
+	}
 	if !held {
 		return // no holder: the terminal asks
 	}
@@ -361,6 +373,13 @@ func (w *ownWait) watch() func() {
 		}
 	}()
 	return func() { close(stop) }
+}
+
+// known: the wait is this prompt's, or the window to see it has passed, so
+// over can be trusted (just after the hook starts its session may not
+// show waiting yet).
+func (w *ownWait) known() bool {
+	return w.at() != 0 || hookNow().Sub(w.start) > ownWaitWindow
 }
 
 // over says the session's no longer waiting on this prompt: another

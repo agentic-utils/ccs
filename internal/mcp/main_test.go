@@ -95,6 +95,7 @@ func TestMain(m *testing.M) {
 		time.Sleep(d)
 	}
 	hookRedial = 20 * time.Millisecond
+	handoffFresh.Store(0)                            // a handoff a test leaves behind never makes a later hook wait; stubHandoffFresh turns it on
 	hookPeerUID = func(c net.Conn) (uint32, error) { // otherPeer makes the listener another user
 		if otherPeer.Load() {
 			return uint32(os.Getuid()) + 1, nil

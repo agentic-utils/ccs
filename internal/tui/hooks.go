@@ -17,11 +17,31 @@ var hooksOutOfDate = mcp.HooksOutOfDate
 
 // hooksMsg is the hooks missing from the settings, nil when none are (or
 // none of ccs's are there and that was the user's choice).
-type hooksMsg struct{ missing []string }
+type hooksMsg struct {
+	missing []string
+	permOff bool // the permission hook isn't installed, so no question reaches ccs to answer
+}
 
 // checkHooksCmd reads the settings off the UI goroutine: from each refresh
 // (once a minute) and when ccs gets the terminal's focus.
-func checkHooksCmd() tea.Msg { return hooksMsg{missing: hooksOutOfDate()} }
+func checkHooksCmd() tea.Msg {
+	return hooksMsg{missing: hooksOutOfDate(), permOff: permissionHookOff()}
+}
+
+// permissionHookOff: Claude Code's settings don't run `ccs hook
+// permission`, so ccs never holds a question; stubbed in tests.
+var permissionHookOff = func() bool {
+	st, err := mcp.HookStatus()
+	if err != nil {
+		return false // unreadable says nothing
+	}
+	for _, s := range st {
+		if s.Event == "PermissionRequest" {
+			return !s.Installed
+		}
+	}
+	return false
+}
 
 // hooksNote is the header's note while hooks are missing.
 func (m model) hooksNote() string {

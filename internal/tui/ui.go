@@ -104,6 +104,7 @@ type model struct {
 	marks            *sessionMarks        // when each session was last looked at (done)
 	blurred          bool                 // the terminal says ccs isn't focused: nothing is being seen
 	hooksMissing     []string             // ccs's hooks missing from Claude Code's settings, when some are there (hooks.go)
+	permHookOff      bool                 // the permission hook isn't installed: no question reaches ccs (hooks.go)
 	menus            map[string]*heldMenu // each held question menu's progress, by prompt id (menu.go)
 	menuShown        string               // the held prompt whose menu is on screen: menuFresh starts when it changes
 	menuLeft         string               // the held prompt left with Esc: its keys go to the list until it's selected again (or →, Enter)
@@ -1822,6 +1823,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case hooksMsg:
 		m.hooksMissing = msg.missing
+		m.permHookOff = msg.permOff
 		return m, nil
 
 	case tea.BlurMsg:

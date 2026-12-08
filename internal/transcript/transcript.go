@@ -1557,6 +1557,87 @@ func GetConversationsFor(ids []string) []Conversation {
 	return out
 }
 
+// ParseRange parses the lines of the Claude Code transcript at path that
+// start at or after byte from and before byte to (to <= 0: the end), so
+// part of a huge transcript can be read without the rest. A line cut by
+// from is skipped and one cut by to isn't applied. Its state starts empty,
+// so anything that pairs with a line before from (a reply's earlier
+// blocks, a question's call) may be missing from the first records; nil
+// when the range holds no message. Never cached.
+func ParseRange(path string, from, to int64) (*Conversation, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if to <= 0 || to > info.Size() {
+		to = info.Size()
+	}
+	if from > 0 { // start at the first whole line: after the newline at or past from-1
+		br := bufio.NewReaderSize(io.NewSectionReader(f, from-1, to-from+1), 1<<16)
+		for skipped := int64(0); ; {
+			chunk, err := br.ReadSlice('\n')
+			skipped += int64(len(chunk))
+			if err == nil {
+				from += skipped - 1
+				break
+			}
+			if err != bufio.ErrBufferFull {
+				return nil, nil // no line starts in the range
+			}
+		}
+	}
+	conv := &Conversation{SessionID: strings.TrimSuffix(filepath.Base(path), ".jsonl"), FilePath: path}
+	if _, _, _, err := consumeLines(conv, io.NewSectionReader(f, from, to-from)); err != nil {
+		return nil, fmt.Errorf("reading %s: %w", path, err)
+	}
+	conv.Size = info.Size()
+	if len(conv.Messages) == 0 {
+		return nil, nil
+	}
+	FinishParse(conv)
+	return conv, nil
+}
+
+// SessionIDsWithPrefix is the ids of the sessions (Claude Code, Codex and
+// agy) whose id starts with prefix, read from file names alone, so finding
+// one session by a prefix of its id parses nothing. An id equal to prefix
+// is the only answer, as read_session takes an exact id over a prefix.
+func SessionIDsWithPrefix(prefix string) []string {
+	if prefix == "" {
+		return nil
+	}
+	seen := map[string]bool{}
+	var ids []string
+	add := func(id string) {
+		if id != "" && strings.HasPrefix(id, prefix) && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	claude, _ := ClaudeTranscripts(nil)
+	for _, p := range claude {
+		add(strings.TrimSuffix(filepath.Base(p), ".jsonl"))
+	}
+	for _, p := range CodexRollouts() {
+		if name := strings.TrimSuffix(filepath.Base(p), ".jsonl"); len(name) > 36 && CodexThreadID.MatchString(name[len(name)-36:]) {
+			add(name[len(name)-36:])
+		}
+	}
+	for _, p := range AgyTranscripts() {
+		add(AgyConvIDFromPath(p))
+	}
+	if seen[prefix] {
+		return []string{prefix}
+	}
+	sort.Strings(ids)
+	return ids
+}
+
 // DropParseCache forgets every parsed transcript and hands the memory back
 // to the system, for a process that answers one question and then waits
 // (ccs mcp): kept, every server would hold the whole history for good.

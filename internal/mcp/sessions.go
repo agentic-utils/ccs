@@ -37,6 +37,36 @@ func UseLiveLoads() {
 		}
 		return transcript.GetConversationsFor(ids), nil
 	}
+	LoadOne = loadOne
+}
+
+// LoadOne, set by ccs itself (UseLiveLoads) and never in tests, parses only
+// the session read_session asks for: one transcript instead of every one in
+// the window, which took longer than a client waits for a tool call on a
+// machine with a long history, or while other servers held the scan slots.
+var LoadOne func(id string) ([]transcript.Conversation, error)
+
+// loadOne is the session id names, by its whole id or a unique prefix,
+// found by file name and parsed alone. Several ids with that prefix are
+// returned unparsed (only their ids), which is all read_session needs to
+// say it's ambiguous. Unlike a scan it reads a session older than the
+// search window too.
+func loadOne(id string) ([]transcript.Conversation, error) {
+	if id == "" {
+		return nil, nil
+	}
+	if convs := transcript.GetConversationsFor([]string{id}); len(convs) > 0 {
+		return convs, nil
+	}
+	ids := transcript.SessionIDsWithPrefix(id)
+	if len(ids) == 1 {
+		return transcript.GetConversationsFor(ids), nil
+	}
+	convs := make([]transcript.Conversation, len(ids))
+	for i, x := range ids {
+		convs[i].SessionID = x
+	}
+	return convs, nil
 }
 
 // liveOr is LoadLive when it's on, else load.

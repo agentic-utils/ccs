@@ -610,7 +610,7 @@ func initialModel(items []listItem, filterQuery string, claudeFlags []string) mo
 		items:       items,
 		textInput:   ti,
 		claudeFlags: claudeFlags,
-		preview:     &previewCache{},
+		preview:     &previewCache{background: true},
 		peerNotes:   &peerLabelCache{},
 		kidPRs:      &childPRCache{},
 		opened:      make(map[string]time.Time),
@@ -1443,6 +1443,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if changed {
 		n.viewGen++
 	}
+	if build := n.previewBuildCmd(); build != nil { // a big preview is drawn in the background
+		cmd = tea.Batch(cmd, build)
+	}
 	if pr := n.prCmd(); pr != nil {
 		cmd = tea.Batch(cmd, pr)
 	}
@@ -1498,6 +1501,9 @@ func movesOnly(msg tea.Msg) bool {
 
 func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case previewBuilt:
+		m.applyPreviewBuilt(msg)
+		return m, nil
 	case tea.WindowSizeMsg:
 		// The last column stays empty: a row reaching it wraps if the terminal
 		// draws any character in it one cell wider than we measure (emoji

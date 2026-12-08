@@ -283,6 +283,7 @@ func BenchmarkBigTreeViewGrowing(b *testing.B) {
 		}
 	}
 	m.filtered[m.cursor].conv = *c
+	m.preview.background = false // a frame drawing the whole preview, as it grows
 	m.View()
 	b.ResetTimer()
 	for b.Loop() {

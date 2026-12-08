@@ -87,6 +87,72 @@ type previewCache struct {
 	// call every few seconds, and building one of 6,000 messages takes a
 	// third of a second.
 	resume *previewResume
+	// recent keeps where the last few other sessions' builds left off,
+	// newest first, so selecting one again resumes rather than starting over.
+	recent []*previewResume
+	// background: a big conversation that would be built from the start is
+	// built off the UI goroutine (previewBuildCmd) while the preview shows
+	// its header and a placeholder, so selecting it never holds up the keys.
+	// Set by initialModel; a cache made bare builds everything in place.
+	background bool
+	// building is the background build running, zero when none.
+	building previewKey
+	// gen moves on each drop, so a build started before it (from a
+	// transcript since changed) is never drawn.
+	gen int
+}
+
+// recentPreviews is how many other sessions' builds recent keeps.
+const recentPreviews = 3
+
+// resumeFor is a build conv's preview can carry on from: the last one, or a
+// recent one of the same session. Nil when it must start over.
+func (c *previewCache) resumeFor(conv transcript.Conversation, query string, width int) *previewResume {
+	if c.resume.canResume(conv, query, width) {
+		return c.resume
+	}
+	for _, r := range c.recent {
+		if r.canResume(conv, query, width) {
+			return r
+		}
+	}
+	return nil
+}
+
+// setResume makes next the cache's resume point, used the build that started
+// from (nil: from the start). A resume point is used once, so used is
+// dropped; the one it replaces is kept in recent for its session.
+func (c *previewCache) setResume(used, next *previewResume) {
+	if c.resume != nil && c.resume != used {
+		c.remember(c.resume)
+	}
+	c.recent = slices.DeleteFunc(c.recent, func(r *previewResume) bool {
+		return r == used || (next != nil && r.id == next.id)
+	})
+	c.resume = next
+}
+
+// remember keeps r in recent, in place of any older one of its session.
+func (c *previewCache) remember(r *previewResume) {
+	c.recent = slices.DeleteFunc(c.recent, func(o *previewResume) bool { return o.id == r.id })
+	c.recent = slices.Insert(c.recent, 0, r)
+	if len(c.recent) > recentPreviews {
+		c.recent = c.recent[:recentPreviews]
+	}
+}
+
+// drop forgets session id's preview, as a scan found its transcript changed:
+// the current build, any recent one of it, and any background build running
+// (its result is ignored when it lands). Other sessions' recent builds stay,
+// each checked against its transcript before it's used (canResume).
+func (c *previewCache) drop(id string) {
+	if c == nil {
+		return
+	}
+	c.key, c.lines, c.stamps, c.resume = previewKey{}, nil, nil, nil
+	c.recent = slices.DeleteFunc(c.recent, func(r *previewResume) bool { return r.id == id })
+	c.building = previewKey{}
+	c.gen++
 }
 
 // previewResume is buildPreview part way: what it has drawn up to message
@@ -242,13 +308,97 @@ func (m model) hitCount(item listItem) int {
 // rebuilding only when the selection or query changes. Keyed by SessionID (not
 // cursor index) so it stays correct when the filtered list shifts.
 func (m model) previewLines() []string {
-	if len(m.filtered) == 0 || !m.previewSettled() {
+	conv, query, width, ok := m.previewInput()
+	if !ok {
 		return nil // still scrolling through the list: the header alone
 	}
-	conv := m.filtered[m.cursor].conv
-	conv.PeerNotes = m.cachedPeerLabels(conv)                               // the other ends, which other sessions' transcripts show
-	conv.Queue = m.queuedShown(conv)                                        // what its queue holds now, drawn at the end
-	return cachedPreview(m.preview, conv, m.searchQuery(), m.paneWidth()-1) // the last column is the scrollbar
+	return cachedPreview(m.preview, conv, query, width)
+}
+
+// previewInput is what the selected conversation's preview is built from;
+// !ok while the selection hasn't settled.
+func (m model) previewInput() (conv transcript.Conversation, query string, width int, ok bool) {
+	if len(m.filtered) == 0 || !m.previewSettled() {
+		return conv, "", 0, false
+	}
+	conv = m.filtered[m.cursor].conv
+	conv.PeerNotes = m.cachedPeerLabels(conv)             // the other ends, which other sessions' transcripts show
+	conv.Queue = m.queuedShown(conv)                      // what its queue holds now, drawn at the end
+	return conv, m.searchQuery(), m.paneWidth() - 1, true // the last column is the scrollbar
+}
+
+// previewPending: the selected preview is being built in the background, so
+// the preview shows a placeholder under its header.
+func (m model) previewPending(conv transcript.Conversation) bool {
+	return m.preview != nil && m.preview.building.id == conv.SessionID && m.previewSettled()
+}
+
+// bigPreview is a conversation whose preview takes long enough to build from
+// the start (some 20µs a message) that it's built in the background.
+func bigPreview(conv transcript.Conversation) bool {
+	return len(conv.Messages)+len(conv.Tools) >= backgroundPreviewMin
+}
+
+const backgroundPreviewMin = 1000
+
+// previewBuilt is a preview built off the UI goroutine.
+type previewBuilt struct {
+	key    previewKey
+	gen    int // the cache's gen when it started
+	lines  []string
+	stamps []previewStamp
+	resume *previewResume
+}
+
+// previewBuildCmd starts building the selected preview in the background
+// when drawing it would otherwise build a big conversation from the start.
+// Called after every Update, which every change of what the preview shows
+// (the selection settling, a search, the width, new messages) goes through.
+func (m model) previewBuildCmd() tea.Cmd {
+	c := m.preview
+	if c == nil || !c.background {
+		return nil
+	}
+	conv, query, width, ok := m.previewInput()
+	if !ok || !bigPreview(conv) {
+		return nil
+	}
+	key := keyOf(conv, query, width)
+	b := c.building
+	if c.key == key || (b.id == key.id && b.query == key.query && b.width == key.width) ||
+		c.resumeFor(conv, query, width) != nil {
+		return nil // drawn, being drawn (it resumes once that lands), or quick to carry on
+	}
+	c.building = key
+	gen := c.gen
+	return func() tea.Msg {
+		lines, stamps, next := buildPreviewFrom(conv, query, width, nil)
+		return previewBuilt{key, gen, lines, stamps, next}
+	}
+}
+
+// applyPreviewBuilt takes a background build: the selected session's becomes
+// the preview (a newer state resumes from it as it's drawn), another's is
+// kept in recent for when it's selected again.
+func (m *model) applyPreviewBuilt(b previewBuilt) {
+	c := m.preview
+	if c == nil {
+		return
+	}
+	if b.gen != c.gen {
+		return // its transcript changed since it started (drop)
+	}
+	if c.building == b.key {
+		c.building = previewKey{}
+	}
+	if b.key.id != m.selectedID {
+		if b.resume != nil {
+			c.remember(b.resume)
+		}
+		return
+	}
+	c.setResume(nil, b.resume)
+	c.key, c.lines, c.stamps = b.key, b.lines, b.stamps
 }
 
 // queuedShown is what conv's queue holds now: only while it runs mid-turn
@@ -296,18 +446,24 @@ func cachedPreview(c *previewCache, conv transcript.Conversation, query string, 
 		lines, _, _ := buildPreviewFrom(conv, query, width, nil)
 		return lines
 	}
-	// Preview lines depend only on the messages and tool calls, and on the
-	// width they're wrapped to.
-	key := previewKey{conv.SessionID, len(conv.Messages), len(conv.Tools), width, query, notesSum(conv.PeerNotes), queueSum(conv.Queue)}
+	key := keyOf(conv, query, width)
 	if c.key != key {
-		c.key = key
-		from := c.resume
-		if !from.canResume(conv, query, width) {
-			from = nil
+		from := c.resumeFor(conv, query, width)
+		if from == nil && c.background && bigPreview(conv) {
+			return nil // previewBuildCmd builds it off the UI goroutine
 		}
-		c.lines, c.stamps, c.resume = buildPreviewFrom(conv, query, width, from)
+		var next *previewResume
+		c.lines, c.stamps, next = buildPreviewFrom(conv, query, width, from)
+		c.key = key
+		c.setResume(from, next)
 	}
 	return c.lines
+}
+
+// keyOf is the previewKey of conv's preview. Preview lines depend only on the
+// messages and tool calls, and on the width they're wrapped to.
+func keyOf(conv transcript.Conversation, query string, width int) previewKey {
+	return previewKey{conv.SessionID, len(conv.Messages), len(conv.Tools), width, query, notesSum(conv.PeerNotes), queueSum(conv.Queue)}
 }
 
 // previewKey is what a built preview depends on. Asked on every frame, so
@@ -1607,6 +1763,9 @@ func (m model) renderPreview(item listItem, height int) string {
 	header := m.previewHeader(conv, query) // fixed, always visible
 
 	msgLines := m.previewLines() // memoised; item is always the selected conversation
+	if len(msgLines) == 0 && m.previewPending(conv) {
+		header = append(header, fmt.Sprintf("  \033[90mdrawing %d messages…\033[0m", len(conv.Messages)))
+	}
 
 	// Apply scroll to messages only (header stays fixed). Clamp locally for this
 	// render; the persisted m.previewScroll is bounded in Update via

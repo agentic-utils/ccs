@@ -57,7 +57,8 @@ type restartTarget struct {
 	tty      string
 	status   string
 	statusAt int64
-	remote   bool // Remote Control was on: the resumed session turns it on again, named
+	remote   bool   // Remote Control was on: the resumed session turns it on again, named
+	account  string // the claude.ai account it runs on (cswap run), "" for the default login
 }
 
 // findRestartTarget is the one running Claude Code session called name, with
@@ -106,7 +107,7 @@ func findRestartTarget(name, id string) (restartTarget, error) {
 	if !Resumable(f.SessionID, false) {
 		return restartTarget{}, fmt.Errorf("%s (pid %d) has no transcript to resume yet, so a restart would lose it", name, pid)
 	}
-	return restartTarget{pid: pid, id: f.SessionID, cwd: cwd, tty: tty, status: f.Status, statusAt: f.StatusUpdatedAt, remote: f.BridgeSessionID != ""}, nil
+	return restartTarget{pid: pid, id: f.SessionID, cwd: cwd, tty: tty, status: f.Status, statusAt: f.StatusUpdatedAt, remote: f.BridgeSessionID != "", account: AccountOf(pid)}, nil
 }
 
 // midTurn: the session is working, or waiting on a menu or prompt mid-turn.
@@ -303,7 +304,7 @@ func stopAndResume(o RestartOpts, t restartTarget, exited bool) (string, error) 
 	} else if err != nil {
 		state.LogActivity("restart %s: stopped, but %v", o.Name, err) // its tab, most likely: the resume goes on
 	}
-	lo := LaunchOpts{Name: o.Name, Resume: t.id, Cwd: t.cwd, Brief: RestartNote + restartText, NoPreamble: true, OnTab: o.OnTab, RemoteControl: t.remote}
+	lo := LaunchOpts{Name: o.Name, Resume: t.id, Cwd: t.cwd, Brief: RestartNote + restartText, NoPreamble: true, OnTab: o.OnTab, RemoteControl: t.remote, Account: t.account}
 	l, err := launch(lo)
 	if err != nil && l.TTY == "" {
 		// Nothing opened: a shell or iTerm hiccup. Once more.
@@ -312,7 +313,7 @@ func stopAndResume(o RestartOpts, t restartTarget, exited bool) (string, error) 
 		l, err = launch(lo)
 	}
 	if err != nil {
-		return "", fmt.Errorf("stopped %s, but couldn't resume it: %v. Bring it back with: ccs launch --name %s --resume %s --cwd %s", o.Name, err, o.Name, t.id, proc.ShellQuote(t.cwd))
+		return "", fmt.Errorf("stopped %s, but couldn't resume it: %v. Bring it back with: ccs launch --name %s --resume %s --cwd %s%s", o.Name, err, o.Name, t.id, proc.ShellQuote(t.cwd), accountFlag(t.account))
 	}
 	return fmt.Sprintf("restarted %s (was pid %d): %s", o.Name, t.pid, l.Text(o.Name)), nil
 }
@@ -363,4 +364,13 @@ func RunRestart(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintln(stdout, msg)
 	return 0
+}
+
+// accountFlag is --account for a session on another account, for a command
+// that brings it back.
+func accountFlag(account string) string {
+	if account == "" {
+		return ""
+	}
+	return " --account " + proc.ShellQuote(account)
 }

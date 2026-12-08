@@ -59,6 +59,8 @@ func TestMain(m *testing.M) {
 	transcript.CodexHome = func() string { return filepath.Join(dir, "codex") }
 	transcript.CodexProcCwd = func(int) string { return "" }
 	proc.PsAll = func() (string, error) { return "", nil }
+	ProfileHomes = func() []string { return nil }                                     // never the machine's cswap profiles
+	LookCswap = func() (string, error) { return "", errors.New("no cswap in tests") } // a test that needs one stubs it
 	proc.PsTree = func() (string, error) { return "", nil }
 	CallingSession = func() (Caller, bool) { return Caller{}, false } // never this machine's sessions
 	SenderSession = func() (Caller, bool) { return Caller{}, false }  // never this machine's sessions

@@ -502,7 +502,7 @@ var hookCallerName = func(id string) string {
 	if f, err := sessions.ReadSessionFile(os.Getppid()); err == nil && f.SessionID == id {
 		return f.Name
 	}
-	files, _ := filepath.Glob(filepath.Join(sessions.GetSessionsDir(), "*.json"))
+	files := sessions.SessionFiles()
 	for _, p := range files {
 		var f sessions.SessionFile
 		if data, err := os.ReadFile(p); err == nil && json.Unmarshal(data, &f) == nil && f.SessionID == id {
@@ -560,7 +560,7 @@ var stopHookDeadline = 5 * time.Second
 // sending). Stubbed in tests.
 var hookSessions = func() map[string]sessions.LiveSession {
 	out := map[string]sessions.LiveSession{}
-	files, _ := filepath.Glob(filepath.Join(sessions.GetSessionsDir(), "*.json"))
+	files := sessions.SessionFiles()
 	for _, p := range files {
 		pid, err := strconv.Atoi(strings.TrimSuffix(filepath.Base(p), ".json"))
 		if err != nil || pid <= 0 {

@@ -187,6 +187,7 @@ var mcpTools = []map[string]any{
 				"codex":    map[string]any{"type": "boolean", "description": "older spelling of agent codex; refused when agent names another"},
 				"agy":      map[string]any{"type": "boolean", "description": "older spelling of agent agy; refused when agent names another"},
 				"preamble": map[string]any{"type": "boolean", "description": "false to give the brief as it is, without the user's launch preamble; default true"},
+				"account":  map[string]any{"type": "string", "description": "the claude.ai account to start a claude session on, through cswap run: a cswap slot number, email or alias. A resume without one goes to the account the session last ran on"},
 			},
 			"required": []string{"name", "cwd"},
 		},
@@ -473,6 +474,7 @@ func prCall(name string, raw json.RawMessage) (string, error) {
 func mcpSessionCall(name string, raw json.RawMessage) (string, error) {
 	var a struct {
 		Name, Brief, Resume, Cwd, Parent, Agent string
+		Account                                 string
 		Codex, Agy                              bool
 		Preamble                                *bool
 	}
@@ -502,7 +504,7 @@ func mcpSessionCall(name string, raw json.RawMessage) (string, error) {
 	}
 	a.Codex, a.Agy = codex, agy
 	return capped("launch_session", a.Name, a.Name+" is still starting: check with list_sessions in a minute (its parent is recorded already; the outcome goes to ccs's activity log)", func() (string, error) {
-		l, err := launchFn(sessions.LaunchOpts{Name: a.Name, Brief: a.Brief, Resume: a.Resume, Cwd: a.Cwd, Codex: a.Codex, Agy: a.Agy, NoPreamble: a.Preamble != nil && !*a.Preamble, RecordParent: true})
+		l, err := launchFn(sessions.LaunchOpts{Name: a.Name, Brief: a.Brief, Resume: a.Resume, Cwd: a.Cwd, Codex: a.Codex, Agy: a.Agy, Account: a.Account, NoPreamble: a.Preamble != nil && !*a.Preamble, RecordParent: true})
 		if err != nil {
 			return "", err
 		}

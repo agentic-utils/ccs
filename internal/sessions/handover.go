@@ -107,16 +107,19 @@ func HandoverParentName(child string) (string, error) {
 
 // handoverNoticeText is what the session is asked: the session-handoff
 // skill's handback, sent to the parent, then a line in its own
-// conversation. ref marks it in the transcript.
-func handoverNoticeText(timeout time.Duration, ref string, p HandoverParent) string {
+// conversation, after todosStep. ref marks it in the transcript; to is who
+// todo items others should carry on go to (the parent, or it and siblings),
+// held is todosStep's.
+func handoverNoticeText(timeout time.Duration, ref string, p HandoverParent, to string, held bool) string {
 	return fmt.Sprintf("This session is about to be closed and its leftovers handed to its parent, %[2]s (notice %[1]s). Stop at a safe point now and start nothing new. "+
-		"Then send %[2]s your handover with SendMessage (to: \"%[2]s\", its address uds:%[3]s): "+
+		"%[5]s "+
+		"Step 2: send %[2]s your handover with SendMessage (to: \"%[2]s\", its address uds:%[3]s): "+
 		"1. what you finished, with PR URLs; "+
-		"2. every piece of leftover work: open PRs and their state, review threads, follow-ups to schedule; "+
+		"2. every piece of leftover work: open PRs and their state, review threads, follow-ups to schedule, and any todo you left open, with why; "+
 		"3. everything you created that should go once you're closed: worktrees and their branches, background processes you started with & or nohup (each with its pid and command), and temp files and directories. "+
 		"%[2]s takes all of it over and cleans it up, so leave nothing only you know about; don't remove worktrees or stop processes that hold leftover work, list them instead. "+
-		"Then say, in one line in this conversation, that you've handed over to %[2]s. "+
-		"The session is stopped as soon as you go idle after this, or in %[4]s at the latest.", ref, p.Name, p.File.Socket, timeout)
+		"Step 3: say, in one line in this conversation, that you've handed over to %[2]s. "+
+		"The session is stopped as soon as you go idle after this, or in %[4]s at the latest.", ref, p.Name, p.File.Socket, timeout, todosStep(to, held))
 }
 
 // handoverSeen: the transcript at path holds, after offset, a message to the

@@ -47,7 +47,7 @@ func TestPlainCloseHandsOver(t *testing.T) {
 		t.Fatal(err)
 	}
 	notice := strings.Join(h.notices[h.pid], "")
-	for _, want := range []string{"handed to its parent, lead", "evaluate each open item", "list_items", "list_done", "list_drop", "send_message", "keeps this session running until the user decides"} {
+	for _, want := range []string{"handed to its parent, lead", "Step 1, required, before anything else", "list_items", "list_done", "list_drop", "send_message", "keeps this session running until the user decides"} {
 		if !strings.Contains(notice, want) {
 			t.Errorf("the notice lacks %q: %s", want, notice)
 		}
@@ -72,7 +72,7 @@ func TestOpenTodosKeepItRunningUntilTheUserAnswers(t *testing.T) {
 	if !errors.As(err, &held) || held.Parent != "lead" || len(held.Items) != 1 {
 		t.Fatalf("held by its open todo: %v", err)
 	}
-	for _, want := range []string{"not closed: worker still has 1 open todo(s)", "#1 write the docs", "Ask the user", `"move"`, `"leave"`, "still running"} {
+	for _, want := range []string{"not closed: worker still has 1 open todo(s) that it didn't tick, drop or hand over in its wrap-up turn", "#1 write the docs", "Ask the user", `"move"`, `"leave"`, "still running"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the error lacks %q: %v", want, err)
 		}
@@ -80,7 +80,7 @@ func TestOpenTodosKeepItRunningUntilTheUserAnswers(t *testing.T) {
 	if h.signalled != 0 || len(h.moves) != 0 || LoadParents().Parents["helper"].Parent != "worker" {
 		t.Errorf("nothing stopped or moved: %d %v", h.signalled, h.moves)
 	}
-	if told := strings.Join(h.notices[h.leadPID], ""); !strings.Contains(told, "Ask the user") || !strings.Contains(told, "write the docs") {
+	if told := strings.Join(h.notices[h.leadPID], ""); !strings.Contains(told, "Ask the user") || !strings.Contains(told, "write the docs") || !strings.Contains(told, "didn't tick, drop or hand over in its wrap-up turn") {
 		t.Errorf("lead is told to ask the user: %s", told)
 	}
 
@@ -181,7 +181,7 @@ func TestCloseWithoutAParentStillGivesATurn(t *testing.T) {
 	if _, err := Close("worker", CloseOpts{Timeout: time.Minute}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(notice, "no running parent to hand items to") || !strings.Contains(notice, "list_items") || g.signalled != 1 {
+	if !strings.Contains(notice, "no running parent to hand todo items to") || !strings.Contains(notice, "list_items") || g.signalled != 1 {
 		t.Errorf("a turn, then stopped: %d %s", g.signalled, notice)
 	}
 }

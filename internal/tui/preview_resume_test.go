@@ -148,11 +148,10 @@ func TestRefreshKeepsThePreviewOfTheSameTranscript(t *testing.T) {
 	m.applyRefresh(refreshMsg{items: scanned(func(c *transcript.Conversation) {
 		c.Messages[len(c.Messages)-1].Text = "rewritten"
 	})})
-	if m.preview == kept {
-		t.Fatal("a changed transcript kept its old preview")
-	}
+	// The refresh may draw the preview again at once (it's small): what
+	// matters is that it's the rewritten transcript's, never the old one's.
 	if got, want := m.previewLines(), buildPreviewLines(m.filtered[0].conv, "", m.paneWidth()-1); !slices.Equal(got, want) {
-		t.Fatal("rebuilt preview differs from a full build")
+		t.Fatal("a changed transcript kept its old preview")
 	}
 }
 

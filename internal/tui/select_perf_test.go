@@ -1,0 +1,182 @@
+package tui
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/agentic-utils/ccs/internal/transcript"
+)
+
+// orchestratorLike is a made-up orchestrator: 6000 messages, half of them to
+// or from its 150 workers, a tool call after most replies, and PR links;
+// beside it the workers, each holding its end of those messages.
+func orchestratorLike() []transcript.Conversation {
+	orch := transcript.Conversation{SessionID: "orch", Title: "orchestrator", Cwd: "/w/orch",
+		FirstTimestamp: "2026-12-01T09:00:00Z", LastTimestamp: "2026-12-08T09:00:00Z", Size: 40 << 20}
+	workers := make([]transcript.Conversation, 150)
+	for i := range workers {
+		workers[i] = transcript.Conversation{SessionID: fmt.Sprintf("w%03d", i), Title: fmt.Sprintf("worker-%d", i),
+			Cwd: "/w/x", FirstTimestamp: "2026-12-02T09:00:00Z", LastTimestamp: "2026-12-03T09:00:00Z", Size: 1 << 20}
+		workers[i].Messages = []transcript.Message{{Role: "user", Text: "brief", Ts: "2026-12-02T09:00:00Z"}}
+	}
+	for n := range 6000 {
+		ts := fmt.Sprintf("2026-12-0%dT%02d:%02d:00Z", 1+n/1000, (n/60)%24, n%60)
+		w := &workers[n%150]
+		text := fmt.Sprintf("Step %d: please carry on with https://github.com/o/r/pull/%d and **tell me** when `make test` passes.\n\n- one\n- two %s", n, n, strings.Repeat("words ", 40))
+		key := strings.Join(strings.Fields(text), " ")[:100]
+		switch n % 4 {
+		case 0:
+			orch.Messages = append(orch.Messages, transcript.Message{Role: "assistant", Ts: ts, Text: text})
+			orch.Tools = append(orch.Tools, transcript.ToolUse{At: len(orch.Messages), Name: "Bash", Arg: fmt.Sprintf("gh pr view %d --repo o/r", n), Ts: ts})
+		case 1:
+			orch.Messages = append(orch.Messages, transcript.Message{Role: "sent", To: "uds:/tmp/" + w.SessionID + ".sock", Note: "next step", Ts: ts, Text: text})
+			orch.Peers = append(orch.Peers, transcript.PeerRef{Idx: len(orch.Messages) - 1, Key: key, Sent: true, Addr: "uds:/tmp/1.sock"})
+			w.Peers = append(w.Peers, transcript.PeerRef{Idx: 0, Key: key, Addr: "uds:/tmp/9.sock", Name: "orchestrator"})
+		case 2:
+			orch.Messages = append(orch.Messages, transcript.Message{Role: "user", Ts: ts, Text: text})
+			orch.Peers = append(orch.Peers, transcript.PeerRef{Idx: len(orch.Messages) - 1, Key: key, Addr: "uds:/tmp/2.sock", Name: w.Title})
+			w.Peers = append(w.Peers, transcript.PeerRef{Idx: 0, Key: key, Sent: true, Addr: "uds:/tmp/9.sock"})
+		default:
+			orch.Messages = append(orch.Messages, transcript.Message{Role: "assistant", Ts: ts, Text: "Done: " + text})
+		}
+	}
+	return append([]transcript.Conversation{orch}, workers...)
+}
+
+// TestBigPreviewBuildsInBackground: selecting a big conversation draws its
+// header and a placeholder at once and builds it off the UI goroutine;
+// once that lands it's drawn, and selecting it again after another session
+// carries on from that build rather than starting over.
+func TestBigPreviewBuildsInBackground(t *testing.T) {
+	m := initialModel(buildItems(orchestratorLike()), "", nil)
+	m.width, m.height = 200, 50
+	at := func(id string) int {
+		i := slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == id })
+		if i < 0 {
+			t.Fatalf("%s isn't listed", id)
+		}
+		return i
+	}
+	m.cursor = at("w001")
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+	m.cursor = at("orch") + 1
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyUp})
+	v := strip2(m.View())
+	if strings.Contains(v, "Done: Step 5999") || !strings.Contains(v, "drawing 6000 messages…") {
+		t.Fatalf("a big preview should show a placeholder while it's built:\n%s", v)
+	}
+	if m.preview.building.id != "orch" {
+		t.Fatal("no background build started")
+	}
+	if again := m.previewBuildCmd(); again != nil {
+		t.Error("a second build started while one runs")
+	}
+	k := m.preview.building
+	lines, stamps, next := buildPreviewFrom(m.filtered[m.cursor].conv, "", k.width, nil)
+	res, _ := m.Update(previewBuilt{k, m.preview.gen, lines, stamps, next})
+	m = res.(model)
+	if v := strip2(m.View()); !strings.Contains(v, "Done: Step 5999") || strings.Contains(v, "drawing 6000") {
+		t.Fatalf("the build should be drawn once it lands:\n%s", v)
+	}
+	// Away to a worker and back: drawn at once, with no build.
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+	m.View()
+	m.cursor = at("orch") + 1
+	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyUp})
+	if m.preview.building != (previewKey{}) {
+		t.Errorf("selecting it again started a build (cmd %v)", cmd != nil)
+	}
+	if v := strip2(m.View()); !strings.Contains(v, "Done: Step 5999") {
+		t.Fatalf("selected again, it should be drawn at once:\n%s", v)
+	}
+}
+
+// TestStaleBackgroundBuildIsIgnored: a scan that finds the transcript
+// changed while its preview is built in the background drops that build, so
+// the old text is never drawn, and a new build starts.
+func TestStaleBackgroundBuildIsIgnored(t *testing.T) {
+	m := initialModel(buildItems(orchestratorLike()), "", nil)
+	m.width, m.height = 200, 50
+	m.cursor = slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == "orch" })
+	res, _ := m.Update(previewSettledMsg{})
+	m = res.(model)
+	if m.preview.building.id != "orch" {
+		t.Fatal("no background build started")
+	}
+	old := m.preview.building
+	stale := previewBuilt{old, m.preview.gen, []string{"OLD TEXT"}, nil, nil}
+	m.preview.drop("orch")
+	res, _ = m.Update(stale)
+	m = res.(model)
+	if m.preview.key == old || strings.Contains(m.View(), "OLD TEXT") {
+		t.Fatal("a build from before the transcript changed was drawn")
+	}
+	if m.preview.building.id != "orch" {
+		t.Error("no new build started after the stale one")
+	}
+}
+
+// BenchmarkSelectOrchestrator is selecting the orchestrator's row after a
+// worker's, back and forth: ui-ms/op is what the keys wait for (the key's
+// Update and the frame drawn after it), the selections to the worker and
+// back together.
+func BenchmarkSelectOrchestrator(b *testing.B) { benchSelectOrchestrator(b, false) }
+
+// BenchmarkSelectOrchestratorCold is the same with every cache emptied
+// first, as the first time it's selected.
+func BenchmarkSelectOrchestratorCold(b *testing.B) { benchSelectOrchestrator(b, true) }
+
+func benchSelectOrchestrator(b *testing.B, cold bool) {
+	m := initialModel(buildItems(orchestratorLike()), "", nil)
+	m.width, m.height = 200, 50
+	m.View()
+	at := func(id string) int {
+		for i, it := range m.filtered {
+			if it.conv.SessionID == id {
+				return i
+			}
+		}
+		b.Fatalf("%s isn't listed", id)
+		return -1
+	}
+	var ui time.Duration
+	b.ReportAllocs()
+	for b.Loop() {
+		m.cursor = at("w001")
+		start := time.Now()
+		m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+		m.View()
+		ui += time.Since(start)
+		if cold {
+			m.preview = &previewCache{background: true}
+			m.peerNotes = &peerLabelCache{}
+		}
+		m.cursor = at("orch") + 1
+		start = time.Now()
+		m, _ = key(m, tea.KeyMsg{Type: tea.KeyUp})
+		v := m.View()
+		ui += time.Since(start)
+		if id := m.filtered[m.cursor].conv.SessionID; id != "orch" {
+			b.Fatalf("selected %s, not the orchestrator", id)
+		}
+		if !strings.Contains(v, "Done: Step 5999") {
+			// Built in the background: run that build as the program would.
+			m.preview.building = previewKey{}
+			build := m.previewBuildCmd()
+			if build == nil {
+				b.Fatal("nothing drawn and no build started")
+			}
+			res, _ := m.Update(build())
+			m = res.(model)
+			if !strings.Contains(m.View(), "Done: Step 5999") {
+				b.Fatal("the orchestrator's newest message isn't drawn")
+			}
+		}
+	}
+	b.ReportMetric(ui.Seconds()*1000/float64(b.N), "ui-ms/op")
+}

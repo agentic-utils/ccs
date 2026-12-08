@@ -924,13 +924,21 @@ func (m model) peerLabels(conv transcript.Conversation) map[int]string {
 		return nil
 	}
 	e := m.peerEnds()
-	byID := m.convByID()
+	// Each other end's name, worked out once: an orchestrator has thousands
+	// of peer messages to a few dozen sessions, and copying every listed
+	// conversation into a map to find them costs more than the labels.
+	at := make(map[string]int, len(m.items))
+	for i := range m.items {
+		at[m.items[i].conv.SessionID] = i
+	}
+	names := map[string]string{}
 	out := make(map[int]string, len(conv.Peers))
 	for _, p := range conv.Peers {
 		id, arrived := m.peerOther(e, conv, p)
-		name := ""
-		if c, ok := byID[id]; ok {
-			name = m.sessionName(c)
+		name, ok := names[id]
+		if i, listed := at[id]; !ok && listed {
+			name = m.sessionName(m.items[i].conv)
+			names[id] = name
 		}
 		switch {
 		case p.Sent && name != "" && arrived:
@@ -946,15 +954,14 @@ func (m model) peerLabels(conv transcript.Conversation) map[int]string {
 	return out
 }
 
-// peerLabelCache memoises peerLabels for the selected conversation. Working
-// them out walks every session's peer messages and copies every listed
-// conversation, and the preview asks on every frame and every scroll step, so
-// it's done again only when something it reads has changed (peerLabelKey).
+// peerLabelCache memoises peerLabels for the last few sessions selected.
+// Working them out walks every session's peer messages, and the preview asks
+// on every frame and every scroll step, so it's done again only when
+// something it reads has changed (peerLabelKey). Kept per session, so
+// selecting the orchestrator again after a worker finds its labels ready.
 type peerLabelCache struct {
-	key    uint64
-	valid  bool
-	notes  map[int]string
-	builds int // how often peerLabels ran, for tests
+	bySession map[string]peerLabelEntry
+	builds    int // how often peerLabels ran, for tests
 	// topics is a hash of each untitled session's topic once a message has
 	// given it (transcript.MessageTopic), which no later message changes:
 	// finding it can walk every message of a long session.
@@ -992,12 +999,27 @@ func (m model) cachedPeerLabels(conv transcript.Conversation) map[int]string {
 		return m.peerLabels(conv)
 	}
 	k := m.peerLabelKey(conv)
-	if !c.valid || c.key != k {
-		c.key, c.valid, c.notes = k, true, m.peerLabels(conv)
-		c.builds++
+	if e, ok := c.bySession[conv.SessionID]; ok && e.key == k {
+		return e.notes
 	}
-	return c.notes
+	notes := m.peerLabels(conv)
+	c.builds++
+	if _, kept := c.bySession[conv.SessionID]; c.bySession == nil || (!kept && len(c.bySession) >= peerLabelSessions) {
+		c.bySession = map[string]peerLabelEntry{}
+	}
+	c.bySession[conv.SessionID] = peerLabelEntry{k, notes}
+	return notes
 }
+
+// peerLabelEntry is one session's peer labels and the key they were worked
+// out for.
+type peerLabelEntry struct {
+	key   uint64
+	notes map[int]string
+}
+
+// peerLabelSessions is how many sessions' labels are kept.
+const peerLabelSessions = 8
 
 // peerLabelKey hashes what peerLabels reads: conv's peers, and for every
 // listed session (in order, since a name match takes the first) its id, its

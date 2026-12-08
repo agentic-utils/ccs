@@ -171,7 +171,7 @@ func (m *model) applyRefresh(msg refreshMsg) {
 	m.lastFilterQuery = "" // force a full rescan, not incremental narrowing
 	m.hits = &hitCounter{byID: make(map[string]int)}
 	if !m.preview.keepsFor(selectedID, msg.items) {
-		m.preview = &previewCache{}
+		m.preview.drop(selectedID)
 	}
 	m.updateFilter()
 	for i, item := range m.filtered {

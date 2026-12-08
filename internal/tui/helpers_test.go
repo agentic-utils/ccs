@@ -51,9 +51,10 @@ func appendTo(t *testing.T, path, s string) {
 }
 
 func TestMain(m *testing.M) {
-	sessions.ProfileHomes = func() []string { return nil } // never the machine's cswap profiles
-	proc.MayRun = func(string) bool { return true }        // never the machine's own processes
-	os.Setenv("CCS_NO_STATS", "1")                         // feature stats are tested in internal/stats; nothing else writes them
+	sessions.ProfileHomes = func() []string { return nil }            // never the machine's cswap profiles
+	proc.MayRun = func(string) bool { return true }                   // never the machine's own processes
+	sessions.StartedUnder = func(int, time.Time) bool { return true } // an open Codex or agy call stays busy
+	os.Setenv("CCS_NO_STATS", "1")                                    // feature stats are tested in internal/stats; nothing else writes them
 	// ccs prs checks only the claims' pids (github.LiveAmong): through each test's LiveByPID stub.
 	github.LiveAmong = func([]int) map[int]github.PRClaim { return github.LiveByPID() }
 	github.SendClaimNotice = func(github.PRClaim, string) error { return nil } // a taken claim's notice never reaches a real session

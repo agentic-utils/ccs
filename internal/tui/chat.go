@@ -351,9 +351,9 @@ func (m model) chatTickCmd() tea.Cmd {
 		}()
 		switch conv.Kind {
 		case transcript.KindCodex:
-			res.stat = sessions.CodexStat(conv.FilePath)
+			res.stat = sessions.GuessApproval(sessions.CodexStat(conv.FilePath), pid, time.Now())
 		case transcript.KindAgy:
-			res.stat = sessions.AgyStat(conv.SessionID, conv.FilePath)
+			res.stat = sessions.GuessApproval(sessions.AgyStat(conv.SessionID, conv.FilePath), pid, time.Now())
 		default:
 			if f, err := sessions.ReadSessionFile(pid); err == nil && f.SessionID == conv.SessionID {
 				res.stat = f.Stat()

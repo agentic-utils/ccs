@@ -1968,6 +1968,12 @@ type SessionStat struct {
 	Name       string
 	Cwd        string // the folder the process runs in, from its session file
 	Remote     bool   // Remote Control is on: the file has a bridgeSessionId
+	// Pending is a busy Codex or agy session's open tool call (its name),
+	// and PendingAt when it began: neither CLI records an approval wait, so
+	// GuessApproval works one out from these. Unset for Claude Code, whose
+	// session file says waiting itself.
+	Pending   string
+	PendingAt time.Time
 }
 
 // SessionFile is the part of ~/.claude/sessions/<pid>.json ccs uses.
@@ -2604,7 +2610,7 @@ func CodexLiveSessions() map[string]LiveSession {
 		if !start.IsZero() {
 			s.Start = start.UTC().Format(time.ANSIC)
 		}
-		s.Stat = CodexStat(transcript.CodexRollout(thread))
+		s.Stat = GuessApproval(CodexStat(transcript.CodexRollout(thread)), t.pid, time.Now())
 		out[thread] = s
 	}
 	CodexLiveCache.at, CodexLiveCache.Out = time.Now(), out
@@ -2708,8 +2714,73 @@ func (c *codexCwdCache) forgetBut(tuis []codexTUI, starts map[int]time.Time) {
 }
 
 // CodexStat is a Codex session's status from its rollout's last turn
-// event: busy from task_started until task_complete or turn_aborted.
+// event: busy from task_started until task_complete or turn_aborted. A busy
+// one's last tool call still without its output is Pending (codexOpenCall).
 func CodexStat(path string) SessionStat {
+	st := codexTurnStat(path)
+	if st.Status == "busy" {
+		st.Pending, st.PendingAt = codexOpenCall(path)
+	}
+	return st
+}
+
+// codexOpenCall is the oldest function_call or custom_tool_call in the
+// tail of the rollout at path that has no output yet, and when it was
+// written; "" when every call has one. Calls before the turn's task_started don't
+// count.
+func codexOpenCall(path string) (string, time.Time) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", time.Time{}
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err == nil && info.Size() > 256<<10 {
+		f.Seek(info.Size()-256<<10, 0)
+	}
+	type call struct {
+		name string
+		at   time.Time
+	}
+	open := map[string]call{}
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1<<20), 64<<20)
+	for sc.Scan() {
+		b := sc.Bytes()
+		if !bytes.Contains(b, []byte(`"call_id"`)) && !bytes.Contains(b, []byte(`"task_started"`)) {
+			continue
+		}
+		var rec struct {
+			Timestamp string `json:"timestamp"`
+			Payload   struct {
+				Type   string `json:"type"`
+				Name   string `json:"name"`
+				CallID string `json:"call_id"`
+			} `json:"payload"`
+		}
+		if json.Unmarshal(b, &rec) != nil {
+			continue
+		}
+		switch p := rec.Payload; p.Type {
+		case "task_started":
+			clear(open)
+		case "function_call", "custom_tool_call":
+			at, _ := time.Parse(time.RFC3339Nano, rec.Timestamp)
+			open[p.CallID] = call{transcript.CleanText(p.Name), at}
+		case "function_call_output", "custom_tool_call_output":
+			delete(open, p.CallID)
+		}
+	}
+	var oldest call
+	for _, c := range open { // parallel calls: the one open longest
+		if oldest.name == "" || c.at.Before(oldest.at) {
+			oldest = c
+		}
+	}
+	return oldest.name, oldest.at
+}
+
+// codexTurnStat is CodexStat's status and time, from the turn events alone.
+func codexTurnStat(path string) SessionStat {
 	st := SessionStat{Status: "idle"}
 	f, err := os.Open(path)
 	if err != nil {
@@ -2745,9 +2816,11 @@ func CodexStat(path string) SessionStat {
 // DeliverCodexMessage sends the message box's text to a live Codex session:
 // typed into its terminal (iTerm tab / tmux pane) first when safe, falling
 // back to codex queue when it has no terminal (e.g. VS Code / desktop app),
-// its pid isn't verified, or the text has control characters.
+// its pid isn't verified, the text has control characters, or it is
+// probably waiting on an approval (GuessApproval), which typed keys could
+// answer.
 func DeliverCodexMessage(pid int, id, name, text string, verified bool) (string, error) {
-	if verified && pid > 0 && !hasControlRune(text) {
+	if verified && pid > 0 && !hasControlRune(text) && !codexAwaitsApproval(pid, id) {
 		where, err := TypeKeys(pid, text, true)
 		switch {
 		case where != "" && err == nil:
@@ -2759,6 +2832,13 @@ func DeliverCodexMessage(pid int, id, name, text string, verified bool) (string,
 		}
 	}
 	return DeliverCodex(id, name, text)
+}
+
+// codexAwaitsApproval: Codex thread id, in pid, is probably waiting on an
+// approval. Stubbed in tests.
+var codexAwaitsApproval = func(pid int, id string) bool {
+	path := transcript.CodexRollout(id)
+	return path != "" && GuessApproval(CodexStat(path), pid, time.Now()).WaitingFor == ApprovalProbably
 }
 
 func hasControlRune(s string) bool {

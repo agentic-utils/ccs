@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"hash/maphash"
 	"html"
+	neturl "net/url"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -22,6 +23,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/github"
+	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/stats"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
@@ -1296,8 +1298,11 @@ func (m model) linkTabBody(l linksLayout) string {
 			it := shown[d]
 			text := m.linkText(it)
 			addr := strings.TrimPrefix(strings.TrimPrefix(it.url, "https://"), "http://")
+			if p, err := fileLinkPath(it.url); err == nil {
+				addr = transcript.CleanText(p) // where enter reveals it, %20 decoded
+			}
 			row = text
-			if !list && ansi.Strip(text) != addr && !transcript.PRURL.MatchString(it.url) {
+			if plain := ansi.Strip(text); !list && plain != addr && plain != it.url && !transcript.PRURL.MatchString(it.url) {
 				row += " \033[90m" + addr + "\033[39m"
 			}
 			row = ansi.Truncate(row, rowW-2, "…")
@@ -1330,9 +1335,17 @@ func (m model) linkTabBody(l linksLayout) string {
 	return b.String()
 }
 
-// openURL opens a clicked link in the browser. Only web addresses: the text
-// comes from transcripts.
+// openURL opens a clicked link: a web address in the browser, a file:// one
+// only revealed in Finder (the file selected, never opened), since a link in a
+// transcript could name an app or a script that opening would run.
 var openURL = func(u string) error {
+	if strings.HasPrefix(u, "file://") {
+		path, err := fileLinkPath(u)
+		if err != nil {
+			return err
+		}
+		return revealFile(path)
+	}
 	if !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
 		return fmt.Errorf("not a web address: %s", transcript.Truncate(u, 40))
 	}
@@ -1341,6 +1354,39 @@ var openURL = func(u string) error {
 		opener = "open"
 	}
 	return exec.Command(opener, u).Start()
+}
+
+// fileLinkPath is the local path a file:// link names, %20 and the like
+// decoded; a link to another host, or not to an absolute path, is refused.
+func fileLinkPath(u string) (string, error) {
+	p, err := neturl.Parse(u)
+	if err != nil || p.Scheme != "file" || (p.Host != "" && p.Host != "localhost") || !filepath.IsAbs(p.Path) {
+		return "", fmt.Errorf("not a local file: %s", transcript.Truncate(u, 40))
+	}
+	return filepath.Clean(p.Path), nil
+}
+
+// revealFile shows path in the file manager without opening it: Finder's
+// open -R on macOS; elsewhere the freedesktop FileManager1 ShowItems call
+// (Nautilus, Dolphin, Nemo, Thunar…), which selects it, else xdg-open on the
+// folder that holds it. Never the file itself. Runs off the UI goroutine
+// (openLinkCmd). Stubbed in tests.
+var revealFile = func(path string) error {
+	if runtime.GOOS == "darwin" {
+		return exec.Command("open", "-R", path).Start()
+	}
+	if _, err := proc.RunBounded(3*time.Second, nil, "dbus-send", showItemsArgs(path)...); err == nil {
+		return nil
+	}
+	return exec.Command("xdg-open", filepath.Dir(path)).Start()
+}
+
+// showItemsArgs is dbus-send's arguments for FileManager1.ShowItems on path.
+// dbus-send splits an array at commas, so they are escaped in the URI too.
+func showItemsArgs(path string) []string {
+	uri := strings.ReplaceAll((&neturl.URL{Scheme: "file", Path: path}).String(), ",", "%2C")
+	return []string{"--session", "--print-reply", "--dest=org.freedesktop.FileManager1", "--type=method_call",
+		"/org/freedesktop/FileManager1", "org.freedesktop.FileManager1.ShowItems", "array:string:" + uri, "string:"}
 }
 
 // linkAt returns the OSC 8 link under screen column x of a rendered line, or "".
@@ -1881,7 +1927,7 @@ var (
 	mdHead   = regexp.MustCompile(`^#{1,6}\s+`)
 	ansiSeq  = regexp.MustCompile(`\x1b\[[0-9;]*m|\x1b\]8;[^\x1b]*\x1b\\`)
 	// a markdown link, or a bare address (trailing punctuation left out)
-	anyLink = regexp.MustCompile(`\[([^\]\n]+)\]\((https?://[^)\s]+)\)|https?://[^\s<>()\[\]"'\x60\x1b]*[^\s<>()\[\]"'\x60\x1b.,;:!?*]`)
+	anyLink = regexp.MustCompile(`\[([^\]\n]+)\]\(((?:https?|file)://[^)\s]+)\)|https?://[^\s<>()\[\]"'\x60\x1b]*[^\s<>()\[\]"'\x60\x1b.,;:!?*]`)
 )
 
 // renderBody lays out one message for the preview: common markdown rendered
@@ -2051,8 +2097,9 @@ func inlineMarkdown(s string) string {
 	const styleOpen = "\033\x02"
 	s = mdCode.ReplaceAllString(s, styleOpen+"36m$1"+styleOpen+"39m")
 	s = mdBold.ReplaceAllString(s, styleOpen+"1m$1"+styleOpen+"22m")
-	// [text](url) -> underlined text, then the address in grey without
-	// https://; bare addresses shortened the same way. All clickable.
+	// [text](url) -> underlined text, then a web address in grey without
+	// https:// (a file:// link shows its text alone, as Claude Code does); a
+	// bare address in full, scheme and all. All clickable.
 	s = anyLink.ReplaceAllStringFunc(s, func(link string) string {
 		m := anyLink.FindStringSubmatch(link)
 		text, target := m[1], m[2]
@@ -2060,8 +2107,11 @@ func inlineMarkdown(s string) string {
 			text, target = link, link
 		}
 		url := strings.TrimPrefix(strings.TrimPrefix(target, "https://"), "http://")
-		if text == target || text == url {
-			return "\033[4m" + hyperlink(target, url) + "\033[24m"
+		switch {
+		case text == target:
+			return "\033[4m" + hyperlink(target, target) + "\033[24m"
+		case text == url || strings.HasPrefix(target, "file://"):
+			return "\033[4m" + hyperlink(target, text) + "\033[24m"
 		}
 		return "\033[4m" + hyperlink(target, text) + "\033[24m \033[90m(" + hyperlink(target, url) + ")\033[39m"
 	})

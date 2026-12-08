@@ -379,8 +379,8 @@ func TestLinksAndCollapsedIndent(t *testing.T) {
 	if !strings.Contains(plain, "slack-bot#336 (github.com/acme/slack-bot/pull/336)") || strings.Contains(plain, "](") {
 		t.Errorf("links should render as text plus a short address:\n%s", plain)
 	}
-	if !strings.Contains(plain, "and x.io/a.") {
-		t.Errorf("a link whose text is its URL shows once:\n%s", plain)
+	if !strings.Contains(plain, "and https://x.io/a.") || strings.Count(plain, "x.io/a") != 1 {
+		t.Errorf("a link whose text is its URL shows once, in full:\n%s", plain)
 	}
 }
 
@@ -790,7 +790,7 @@ func TestLinksClickable(t *testing.T) {
 	lines := renderBody(text, "", 30)
 	for _, want := range []string{
 		"\033]8;;https://github.com/a/b/pull/7\033\\the\033]8;;\033\\",
-		"\033]8;;https://example.com/x?y=1\033\\example.com/x?y=1\033]8;;\033\\\033[24m.",
+		"\033]8;;https://example.com/x?y=1\033\\https://example.com/x?y=1\033]8;;\033\\\033[24m.",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing clickable link %q in:\n%q", want, joined)
@@ -964,7 +964,7 @@ func TestLinksPopup(t *testing.T) {
 	m.width, m.height = 60, 40
 	want := []linkItem{
 		{url: "https://github.com/a/b/releases", text: "the release notes"},
-		{url: "https://example.com/x", text: "example.com/x"},
+		{url: "https://example.com/x", text: "https://example.com/x"},
 		{url: "https://e.io/z", text: "link text that wraps across more than one line here"},
 	}
 	if got := m.visibleLinks(); !reflect.DeepEqual(got, want) {
@@ -1051,6 +1051,94 @@ func TestBoldAndCodeBesideLinks(t *testing.T) {
 	}
 }
 
+func TestFileLinksRenderAsTheirText(t *testing.T) {
+	const target = "file:///Users/someone/Documents/Some%20Folder/report.pdf"
+	out := inlineMarkdown("Saved to [report.pdf](" + target + ") just now")
+	if got := ansi.Strip(out); got != "Saved to report.pdf just now" {
+		t.Errorf("a file link should read as its text alone, got %q", got)
+	}
+	if !strings.Contains(out, "\033]8;;"+target+"\033\\report.pdf\033]8;;\033\\") {
+		t.Errorf("a file link should be an OSC 8 link to its address: %q", out)
+	}
+	// Words with spaces, and a link wrapped by renderBody, stay one link each.
+	lines := renderBody("See [the quarterly report for this year]("+target+").", "", 20)
+	for i, l := range lines {
+		if strings.Count(l, "\033]8;;file://") != strings.Count(l, "\033]8;;\033\\") {
+			t.Errorf("line %d leaves a link open: %q", i, l)
+		}
+	}
+	if plain := strip2(strings.Join(lines, " ")); strings.Contains(plain, "file://") || strings.Contains(plain, "](") {
+		t.Errorf("the markdown source shouldn't show: %q", plain)
+	}
+}
+
+func TestBareAddressesKeepTheirScheme(t *testing.T) {
+	for in, want := range map[string]string{
+		"open https://docs.example.com/d/abc/edit now": "open https://docs.example.com/d/abc/edit now",
+		"see http://example.com/x.":                    "see http://example.com/x.",
+		"[https://a.io/b](https://a.io/b)":             "https://a.io/b",
+		"[a.io/b](https://a.io/b)":                     "a.io/b",
+	} {
+		if got := ansi.Strip(inlineMarkdown(in)); got != want {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestFileLinkPath(t *testing.T) {
+	for in, want := range map[string]string{
+		"file:///Users/someone/Documents/Some%20Folder/report.pdf": "/Users/someone/Documents/Some Folder/report.pdf",
+		"file://localhost/tmp/a%2Cb.txt":                           "/tmp/a,b.txt",
+		"file:///tmp/x/../y.txt":                                   "/tmp/y.txt",
+	} {
+		if got, err := fileLinkPath(in); err != nil || got != want {
+			t.Errorf("%q: got %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"file://otherhost/tmp/a", "file:relative/a", "https://example.com/a"} {
+		if got, err := fileLinkPath(in); err == nil {
+			t.Errorf("%q should be refused, got %q", in, got)
+		}
+	}
+	if args := showItemsArgs("/tmp/Some Folder/a,b.txt"); args[len(args)-2] != "array:string:file:///tmp/Some%20Folder/a%2Cb.txt" {
+		t.Errorf("ShowItems should get an escaped URI with no bare comma: %q", args)
+	}
+}
+
+func TestOpeningAFileLinkOnlyRevealsIt(t *testing.T) {
+	var revealed []string
+	defer func(f func(string) error) { revealFile = f }(revealFile)
+	revealFile = func(p string) error { revealed = append(revealed, p); return nil }
+	if err := openURL("file:///Users/someone/Applications/Thing.app"); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"/Users/someone/Applications/Thing.app"}; !reflect.DeepEqual(revealed, want) {
+		t.Errorf("revealed %q, want %q", revealed, want)
+	}
+	if err := openURL("file://otherhost/a"); err == nil || len(revealed) != 1 {
+		t.Errorf("a file link to another host is refused: %v, %q", err, revealed)
+	}
+	if err := openURL("ftp://example.com/a"); err == nil {
+		t.Error("other schemes stay refused")
+	}
+}
+
+func TestLinksPopupShowsAFileLinksPath(t *testing.T) {
+	conv := transcript.Conversation{SessionID: "s", Cwd: "/p", Messages: []transcript.Message{
+		{Role: "assistant", Text: "Wrote [the report](file:///Users/someone/Some%20Folder/report.pdf).", Ts: "2026-09-30T10:00:00Z"},
+	}}
+	m := initialModel([]listItem{{conv: conv}}, "", nil)
+	m.width, m.height = 100, 40
+	want := []linkItem{{url: "file:///Users/someone/Some%20Folder/report.pdf", text: "the report"}}
+	if got := m.visibleLinks(); !reflect.DeepEqual(got, want) {
+		t.Errorf("visible links = %q, want %q", got, want)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlO})
+	if v := strip2(m.View()); !strings.Contains(v, "› the report /Users/someone/Some Folder/report.pdf") {
+		t.Errorf("^O should list a file link with its decoded path:\n%s", v)
+	}
+}
+
 func TestLinksNeverCarryStyleCodes(t *testing.T) {
 	osc := regexp.MustCompile(`\x1b\]8;;([^\x1b]*)(\x1b.)`)
 	for _, in := range []string{
@@ -1065,8 +1153,8 @@ func TestLinksNeverCarryStyleCodes(t *testing.T) {
 			}
 		}
 	}
-	if out := ansi.Strip(inlineMarkdown("**https://github.com/o/r/pull/144**")); out != "github.com/o/r/pull/144" {
-		t.Errorf("a bold bare address should show as the address alone, got %q", out)
+	if out := ansi.Strip(inlineMarkdown("**https://github.com/o/r/pull/144**")); out != "https://github.com/o/r/pull/144" {
+		t.Errorf("a bold bare address should show as the whole address, scheme and all, got %q", out)
 	}
 }
 

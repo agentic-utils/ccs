@@ -436,7 +436,8 @@ func retarget(name, oldID, newID string, to Agent) []string {
 			state.LogActivity("switch %s: couldn't record it under its parent: %v", name, err)
 		}
 	}
-	return moveChildren(name, oldID, HandoverParent{Name: name, ID: newID}, kind, "switch", false)
+	moved, _ := moveChildren(name, oldID, HandoverParent{Name: name, ID: newID}, kind, "switch", false)
+	return childNames(moved)
 }
 
 // switchLaunch is LaunchSession, stubbed in tests.

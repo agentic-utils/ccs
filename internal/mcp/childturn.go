@@ -166,7 +166,7 @@ type turnTail struct {
 	Auto   bool     // that prompt was an automatic ccs notice
 	Close  bool     // a ccs close notice started the turn or was queued into it
 	Mixed  bool     // something else was queued into it: the user, a session, or anything not the harness's
-	SentTo []string // the "to" of each SendMessage call since it
+	SentTo []string // the "to" of each SendMessage or ccs send_message call since it
 	PRActs []string // what the turn did to PRs, as the notice says it: "opened r#12", "merged r#3"
 	Conv   transcript.Conversation
 
@@ -304,7 +304,7 @@ func (t *turnTail) note(line []byte) {
 		for _, b := range blocks {
 			switch {
 			case b.Type != "tool_use":
-			case b.Name == "SendMessage":
+			case transcript.MessagesSession(b.Name):
 				t.SentTo = append(t.SentTo, b.Input.To)
 			case b.Name == "Bash" && transcript.GHPRCall(b.Input.Command):
 				if cmds := github.PRCmds(b.Input.Command); len(cmds) > 0 && b.ID != "" {

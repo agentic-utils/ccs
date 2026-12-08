@@ -158,6 +158,13 @@ func TestChildTurnSkips(t *testing.T) {
 			t.Errorf("SendMessage to the parent as %q isn't told", to)
 		}
 	}
+	// ccs's own send_message tool counts as SendMessage does.
+	for _, tool := range []string{"mcp__ccs__send_message", "mcp__plugin_tools_ccs__send_message"} {
+		turn(t, path, at, "open the PR", say("Sent."), map[string]any{"type": "tool_use", "name": tool, "input": map[string]any{"to": "boss", "text": "HANDOVER x"}})
+		if e, ok := childTurn(stop(path), now); told(e, ok) {
+			t.Errorf("%s to the parent isn't told", tool)
+		}
+	}
 	turn(t, path, at, "open the PR", say("Sent. Should I go on?"), sendTo("someone-else"))
 	if e, ok := childTurn(stop(path), now); !told(e, ok) {
 		t.Error("SendMessage to someone else is told")

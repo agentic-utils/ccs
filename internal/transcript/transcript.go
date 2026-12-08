@@ -2552,6 +2552,14 @@ func peerKey(text string) string {
 // peerAddr is a cross-session message's from="…" attribute.
 var peerAddr = regexp.MustCompile(`\bfrom="([^"]*)"`)
 
+// MessagesSession: a tool call named name sends another session a message
+// whose "to" is in its input: Claude Code's SendMessage, or ccs's MCP
+// send_message under any server name ending ccs (mcp__ccs__send_message,
+// mcp__plugin_x_ccs__send_message).
+func MessagesSession(name string) bool {
+	return name == "SendMessage" || strings.HasPrefix(name, "mcp__") && strings.HasSuffix(name, "ccs__send_message")
+}
+
 // noteSent records a SendMessage call as a "sent" message.
 func noteSent(conv *Conversation, input json.RawMessage, ts string) {
 	var in struct {

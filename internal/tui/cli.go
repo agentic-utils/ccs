@@ -186,9 +186,10 @@ Key bindings:
   Ctrl+V          Paste a screenshot from the clipboard into a message to it
   !cmd            In its message box: type !cmd into its tab (tmux or
                   iTerm), so Claude Code, Codex or agy runs it in its own
-                  shell mode and the output lands there; only while idle.
-                  When it can't be typed (busy, on a menu, in an app or the
-                  background), it runs here in ccs instead, in its folder
+                  shell mode and the output lands there, busy or idle,
+                  never refused; on a menu it waits until that clears.
+                  When it can't be typed (in an app or the background, no
+                  terminal), it runs here in ccs instead, in its folder
                   (your shell, 2 minutes at most), and the note says why;
                   the output shows above the box, Esc stops or closes it,
                   PgUp/PgDn scroll it; once it ends, Ctrl+S sends the

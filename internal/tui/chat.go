@@ -525,8 +525,10 @@ func (m model) chatBox(conv transcript.Conversation, in textinput.Model, focus b
 		border = bashColour
 		if strings.TrimSpace(ansi.Strip(left)) == "" { // a note, a warning or the working line keeps its place
 			hint := "  ! runs a command in " + name + "'s tab, as its own shell mode"
-			if why := m.bangRefusal(conv, in.Value()); why != "" {
+			if why := m.bangInCCS(conv, in.Value()); why != "" {
 				hint = "  ! runs a command here in ccs, in " + tildePath(conv.Cwd) + ": " + why
+			} else if m.bangHeldBack(conv) {
+				hint = "  ! waits for " + name + "'s menu to clear, then runs in its tab"
 			}
 			status = lipgloss.NewStyle().Foreground(bashColour).Render(ansi.Truncate(hint, max(full, 1), "…"))
 			status += strings.Repeat(" ", max(full-lipgloss.Width(status), 0))

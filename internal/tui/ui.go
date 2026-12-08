@@ -216,8 +216,9 @@ type model struct {
 	typedAt    map[string]time.Time            // when a typed send finished, by SessionID, until it's delivered: a joined line must be no older (joinedTo)
 	held       map[string]bool                 // a receipt said the session is holding the message for approval
 	sending    bool
-	run        *shellRun // the last ! command run from the message box (run.go)
-	runGen     int       // bumped per run, so a stale result or tick is dropped
+	bangQueue  map[string][]queuedBang // "!cmd" lines waiting for their session's menu to clear (run.go, drainBangs)
+	run        *shellRun               //the last ! command run from the message box (run.go)
+	runGen     int                     // bumped per run, so a stale result or tick is dropped
 
 	unverified     map[string]bool                 // live sessions whose pid couldn't be checked against their file
 	lastScan       map[string]sessions.LiveSession // the last live tick's sessions, so the next can keep one whose file is briefly unreadable
@@ -1391,6 +1392,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd = tea.Batch(cmd, wake)
 	}
 	n.openReadyReorg()
+	if bang := n.drainBangs(); bang != nil { // a queued !cmd whose menu has cleared
+		cmd = tea.Batch(cmd, bang)
+	}
 	still := check && n.driftSig() == before
 	// The order also moves with the time (a snooze ends, a closed session's
 	// cooldown passes), so a still message sorts once a minute.
@@ -2167,6 +2171,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case bangFallbackMsg:
 		return m, m.applyBangFallback(msg)
+
+	case bangRequeueMsg:
+		m.applyBangRequeue(msg)
+		return m, nil
 
 	case sendDoneMsg:
 		m.sending = false
@@ -3443,7 +3451,7 @@ func (m model) shortcuts() [][2]string {
 			add(true, "ctrl+b", "move the command it's running to the background: Ctrl+B in its tab, as Claude Code's own")
 		}
 		add(true, "^V", "paste a screenshot from the clipboard into the message")
-		add(true, "!cmd", "type !cmd into the session's tab, so its CLI runs it in its own shell mode (only while it's idle); when it can't be typed, it runs here in ccs instead, its output above the box (PgUp/PgDn scroll)")
+		add(true, "!cmd", "type !cmd into the session's tab, so its CLI runs it in its own shell mode, busy or idle, never refused (on a menu it waits until that clears); when it can't be typed at all, it runs here in ccs instead, its output above the box (PgUp/PgDn scroll)")
 		add(m.runSendable(), "^S", "send the finished command's result to the session it ran for: o with its output, e the exit code only")
 		add(true, "/cmd", "type a slash command into the session's tab, so Claude Code runs it (only while it's idle)")
 		add(true, "!! //", "send a line starting ! or / as an ordinary message")

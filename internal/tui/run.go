@@ -7,10 +7,12 @@ package tui
 //
 //   - "!cmd" is typed into the session's own terminal (tmux or iTerm), so
 //     its CLI runs cmd in its own shell mode (Claude Code's bash mode,
-//     Codex's and agy's ! mode) and the output lands in the session, only
-//     while the session is idle. When ccs can't type it there (busy, on a
-//     menu, app-hosted, in the background, no terminal), cmd runs here in
-//     ccs instead (startRun): the session's folder, the user's shell with
+//     Codex's and agy's ! mode) and the output lands in the session, busy
+//     or idle: the session's state never refuses or delays it. Only a menu
+//     or prompt holds it back, since the keys would answer it: it's queued
+//     and typed once that clears (drainBangs). When ccs can't type it there
+//     at all (app-hosted, in the background, a subagent, no terminal), cmd
+//     runs here in ccs at once (startRun): the session's folder, the user's shell with
 //     -lc and cmd as one argument, detached, no stdin, a deadline
 //     (runTimeout), its output in a box above the message box, and ^S to
 //     send it on (runsend.go). The note says which happened.
@@ -22,7 +24,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -474,31 +478,75 @@ func typeNow(pid int, name, word, text string, check func() string) (string, err
 }
 
 // bangFallbackMsg: a "!cmd" couldn't be typed into its session after all
-// (it changed, went busy, or has no terminal ccs can reach), so nothing was
-// typed and cmd runs in ccs instead.
+// (it changed, or has no terminal ccs can reach), so nothing was typed and
+// cmd runs in ccs instead.
 type bangFallbackMsg struct {
 	id, text, why string
+}
+
+// bangRequeueMsg: a "!cmd" found its session on a menu immediately before
+// typing, so nothing was typed and it waits in the queue again.
+type bangRequeueMsg struct {
+	id, text string
+}
+
+// queuedBang is a "!cmd" waiting for its session's menu to clear: typed
+// keys would pick or confirm an option there. pid is the session's process
+// when it was queued, so it's never typed into whatever runs there later.
+type queuedBang struct {
+	text string
+	pid  int
 }
 
 // typeBang types "!cmd" into conv's terminal with Enter, so its CLI runs cmd
 // in its own shell mode and the output lands in the session: Claude Code's
 // bash mode, Codex's and agy's ! mode, each entered by the leading ! and left
-// again once the command has run. When ccs can't type it there, cmd runs
-// here in ccs instead (runHere), with a grey note saying why.
+// again once the command has run. It never waits for the session to be idle:
+// a busy session takes it as it takes anything typed. Only a menu or prompt
+// (its own, or one ccs holds) holds it back, since the keys would answer it:
+// it's queued and typed once the menu clears (drainBangs). When there's no
+// terminal ccs can type into, cmd runs here in ccs at once (runHere), with
+// a grey note saying why. Nothing here ever refuses a command.
 func (m *model) typeBang(conv transcript.Conversation, text string) tea.Cmd {
-	id, name, pid := conv.SessionID, m.sessionName(conv), m.livePIDs[conv.SessionID]
+	id := conv.SessionID
 	line := strings.TrimSpace(text[1:])
 	if line == "" {
 		m.boxNote(id, grey("! needs a command after it, as in !git status"))
 		return nil
 	}
-	if why := m.bangRefusal(conv, text); why != "" {
+	if why := m.bangInCCS(conv, text); why != "" {
 		return m.runHere(conv, line, why)
 	}
-	m.sending = true
+	text = "!" + line // what's typed: the command as trimmed, one leading !
 	m.chatInput.SetValue("")
 	delete(m.sendNote, id)
-	text = "!" + line
+	if m.bangHeldBack(conv) || m.sending || len(m.bangQueue[id]) > 0 {
+		m.queueBang(conv, text)
+		return nil
+	}
+	return m.dispatchBang(conv, text)
+}
+
+// queueBang keeps text for conv until its menu clears, and says so.
+func (m *model) queueBang(conv transcript.Conversation, text string) {
+	id := conv.SessionID
+	if m.bangQueue == nil {
+		m.bangQueue = make(map[string][]queuedBang)
+	}
+	m.bangQueue[id] = append(m.bangQueue[id], queuedBang{text: text, pid: m.livePIDs[id]})
+	word, _, _ := strings.Cut(text, " ")
+	why := "the last one is still being typed"
+	if m.bangHeldBack(conv) {
+		why = m.sessionName(conv) + " is on a menu"
+	}
+	m.boxNote(id, grey("⏸ "+word+" queued: "+why+"; it's typed as soon as that clears"))
+	state.LogActivity("run: %s for %s queued: %s", word, m.sessionName(conv), why)
+}
+
+// dispatchBang types text into conv's terminal off the UI goroutine.
+func (m *model) dispatchBang(conv transcript.Conversation, text string) tea.Cmd {
+	id, name, pid := conv.SessionID, m.sessionName(conv), m.livePIDs[conv.SessionID]
+	m.sending = true
 	unverified, kind, path := m.unverified[id], conv.Kind, conv.FilePath
 	return func() (msg tea.Msg) {
 		defer func() {
@@ -507,49 +555,64 @@ func (m *model) typeBang(conv transcript.Conversation, text string) tea.Cmd {
 				msg = sendDoneMsg{id: id, note: "✗ Internal error, logged to " + transcript.WorkerPanicLog, err: errors.New("panic"), text: text}
 			}
 		}()
-		var note string
-		var err error
 		word, _, _ := strings.Cut(text, " ")
-		if kind == transcript.KindCodex || kind == transcript.KindAgy {
-			note, err = typeNow(pid, name, word, text, func() string { return otherStillIdle(kind, pid, id, name, path) })
-		} else {
-			note, err = typeSlashNow(pid, id, name, text, unverified, nil)
+		onMenu := false
+		check := func() string {
+			why, menu := bangStillTypable(kind, pid, id, name, path, unverified)
+			onMenu = menu
+			return why
 		}
-		if errors.Is(err, sessions.ErrUnsent) {
+		note, err := typeNow(pid, name, word, text, check)
+		switch {
+		case errors.Is(err, sessions.ErrUnsent) && onMenu:
+			return bangRequeueMsg{id: id, text: text}
+		case errors.Is(err, sessions.ErrUnsent):
 			return bangFallbackMsg{id: id, text: text, why: strings.TrimPrefix(err.Error(), sessions.ErrUnsent.Error()+": ")}
 		}
 		return sendDoneMsg{id: id, note: note, err: err}
 	}
 }
 
-// otherStillIdle is a Codex or agy session's check immediately before a
-// "!cmd" is typed into it: still session id in pid (no session file, so a
-// fresh look at its process), idle, with no prompt ccs holds. It says why
-// not, or "". Stubbed in tests.
-var otherStillIdle = func(kind string, pid int, id, name, path string) string {
-	if err := sessions.SameSession(name, pid, id); err != nil {
-		return name + "'s session has changed"
-	}
-	st := sessions.CodexStat(path)
-	if kind == transcript.KindAgy {
-		st = sessions.AgyStat(id, transcript.AgyTranscript(id))
+// bangStillTypable is the check immediately before "!cmd" is typed: still
+// session id in pid, and not on a menu or a prompt ccs holds. Busy or idle
+// doesn't matter. It says why not, or "", and whether the reason is a menu
+// (wait and type it later) rather than a changed session (run it in ccs).
+// Stubbed in tests.
+var bangStillTypable = func(kind string, pid int, id, name, path string, unverified bool) (string, bool) {
+	status := ""
+	if kind == transcript.KindCodex || kind == transcript.KindAgy {
+		// No session file: a fresh look at its process.
+		if err := sessions.SameSession(name, pid, id); err != nil {
+			return name + "'s session has changed", false
+		}
+		st := sessions.CodexStat(path)
+		if kind == transcript.KindAgy {
+			st = sessions.AgyStat(id, transcript.AgyTranscript(id))
+		}
+		status = st.Status
+	} else {
+		f, same, checked := sessions.StillTheSession(pid, id)
+		if !same || (!checked && unverified) {
+			return name + "'s session has changed", false
+		}
+		status = f.Status
 	}
 	switch {
-	case st.Status != "idle":
-		return "! needs " + name + " idle; it's " + cmpOr(st.Status, "not idle")
+	case status == "waiting":
+		return name + " is on a menu", true
 	case heldFor(id):
-		return "! needs " + name + " idle; ccs holds a question for it"
+		return "ccs holds a question for " + name, true
 	}
-	return ""
+	return "", false
 }
 
-// bangRefusal says why "!cmd" can't be typed into conv's terminal now, or ""
-// when it can: the checks made on the key. typeBang's worker checks again
-// immediately before typing.
-func (m model) bangRefusal(conv transcript.Conversation, text string) string {
+// bangInCCS says why "!cmd" can't be typed into conv's terminal at all, so
+// it runs in ccs at once, or "" when it can be typed (now, or once a menu
+// clears). The session's state never counts here.
+func (m model) bangInCCS(conv transcript.Conversation, text string) string {
 	id, name, pid := conv.SessionID, m.sessionName(conv), m.livePIDs[conv.SessionID]
 	_, bg := m.bg[id]
-	switch st := m.chatStatus[id].Status; {
+	switch {
 	case hasControl(text):
 		return "it has control characters"
 	case conv.Kind == transcript.KindSubagent:
@@ -558,18 +621,70 @@ func (m model) bangRefusal(conv transcript.Conversation, text string) string {
 		return name + " runs in the background, with no terminal ccs can type into"
 	case m.hostedApp(id) != "":
 		return name + " runs in " + m.hostedApp(id) + ", which ccs can't type into"
-	case m.heldPrompt[id].ID != "":
-		return "ccs holds a question for " + name
-	case st == "busy":
-		return name + " is busy"
-	case st == "waiting":
-		return name + " is waiting on a menu"
 	case m.unverified[id] || pid == 0:
 		return name + "'s process couldn't be checked against its session"
-	case m.sending:
-		return "still sending the last message"
 	}
 	return ""
+}
+
+// bangHeldBack: conv is on a menu or prompt (its own, or one ccs holds), so
+// a typed "!cmd" would answer it; it waits in the queue instead.
+func (m model) bangHeldBack(conv transcript.Conversation) bool {
+	id := conv.SessionID
+	return m.heldPrompt[id].ID != "" || m.chatStatus[id].Status == "waiting"
+}
+
+// drainBangs types the next queued "!cmd" whose session's menu has cleared,
+// one at a time (m.sending). A session that has exited, or whose process
+// changed, since its command was queued gets it back in its box instead:
+// it's never typed into something else.
+func (m *model) drainBangs() tea.Cmd {
+	if m.sending || len(m.bangQueue) == 0 {
+		return nil
+	}
+	ids := slices.Sorted(maps.Keys(m.bangQueue))
+	for _, id := range ids {
+		q := m.bangQueue[id]
+		i, ok := m.itemAt(id)
+		if len(q) == 0 || !ok {
+			delete(m.bangQueue, id)
+			continue
+		}
+		conv := m.items[i].conv
+		if !m.live[id] || m.livePIDs[id] != q[0].pid {
+			delete(m.bangQueue, id)
+			name := m.sessionName(conv)
+			var texts []string
+			for _, b := range q {
+				texts = append(texts, b.text)
+			}
+			state.LogActivity("run: %d queued ! command(s) for %s not typed: its session ended or changed", len(q), name)
+			m.boxNote(id, grey("! not typed: "+name+" ended or changed before its menu cleared")+" · "+m.giveBack(id, strings.Join(texts, "\n")))
+			continue
+		}
+		if m.bangHeldBack(conv) {
+			continue
+		}
+		if len(q) == 1 {
+			delete(m.bangQueue, id)
+		} else {
+			m.bangQueue[id] = q[1:]
+		}
+		return m.dispatchBang(conv, q[0].text)
+	}
+	return nil
+}
+
+// applyBangRequeue puts a "!cmd" that found a menu immediately before typing
+// back at the front of its session's queue.
+func (m *model) applyBangRequeue(msg bangRequeueMsg) {
+	m.sending = false
+	if m.bangQueue == nil {
+		m.bangQueue = make(map[string][]queuedBang)
+	}
+	m.bangQueue[msg.id] = append([]queuedBang{{text: msg.text, pid: m.livePIDs[msg.id]}}, m.bangQueue[msg.id]...)
+	word, _, _ := strings.Cut(msg.text, " ")
+	m.boxNote(msg.id, grey("⏸ "+word+" queued: a menu came up; it's typed as soon as that clears"))
 }
 
 // runHere runs line in ccs for conv because it couldn't be typed into the

@@ -96,7 +96,7 @@ func TestSlashChecksAgainAfterFindingTheTerminal(t *testing.T) {
 // it started; automatic updates wait while one runs.
 func TestQuitStopsARunningCommand(t *testing.T) {
 	dir := t.TempDir()
-	m := boxModel(t, "busy", dir)
+	m := ccsModel(t, dir)
 	m, cmd := enter(m, "!sleep 30 & echo $! > child; wait")
 	done := make(chan tea.Msg, 1)
 	go func() { done <- work(t, cmd) }()

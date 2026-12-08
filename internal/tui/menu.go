@@ -38,7 +38,8 @@ import (
 const menuFresh = 500 * time.Millisecond
 
 // What has the menu's text box: nothing, the Other… row's field (drawn on
-// its row by otherLines) or the note box (drawn under the options by
+// its row by otherLines) or the note box (drawn under the highlighted
+// option by noteBoxLines; a permission prompt's under its rows by
 // menuBoxLines).
 const (
 	boxNone  = iota
@@ -505,9 +506,10 @@ func (m model) menuLines(h mcp.HeldPrompt, width int, active bool) []string {
 		}
 	}
 	lines = append(upper, lines...)
-	switch mn.editing {
-	case boxNote:
-		lines = append(append(lines, ""), menuBoxLines(mn, width)...)
+	if mn.editing == boxNote { // the box is under the highlighted option; only its hints are the footer
+		if !active {
+			return lines
+		}
 		return append(lines, paneHintsFit(width, keyEnter, "save (empty removes it)", keyEsc, "cancel"))
 	}
 	if !active {
@@ -546,14 +548,30 @@ func (m model) menuLines(h mcp.HeldPrompt, width int, active bool) []string {
 
 // optionLines is a question's options as menuLines draws them, ow wide:
 // "❯" on the highlighted one, each "n. label" with its description and a
-// note under the chosen option, then "Other…".
+// note under the chosen option, then "Other…". An open note box is drawn
+// under the highlighted option, indented as its description is.
 func (mn *heldMenu) optionLines(q mcp.HeldQuestion, ow int, active bool) []string {
-	var lines []string
+	lines, _ := mn.optionRows(q, ow, active)
+	return lines
+}
+
+// optionRows is optionLines with boxEnd, the index of the open note box's
+// last row (-1 with none), which cursorWindow keeps on screen with "❯".
+func (mn *heldMenu) optionRows(q mcp.HeldQuestion, ow int, active bool) (lines []string, boxEnd int) {
+	boxEnd = -1
 	cursor := func(i int) string {
-		if i == mn.cursor && mn.editing != boxNote {
+		if i == mn.cursor {
 			return "\033[1;" + amber + "m❯\033[0m "
 		}
 		return "  "
+	}
+	// noteBox draws the open note box under option i's description.
+	noteBox := func(i int, indent string) {
+		if mn.editing != boxNote || i != mn.cursor {
+			return
+		}
+		lines = append(lines, noteBoxLines(mn, indent, ow)...)
+		boxEnd = len(lines) - 1
 	}
 	// The note shows under the chosen option, else under the highlighted
 	// one; never while a box is open, where it would read as the box's text.
@@ -591,6 +609,7 @@ func (mn *heldMenu) optionLines(q mcp.HeldQuestion, ow int, active bool) []strin
 		if noteAt == i {
 			lines = append(lines, wrapIndent(indent+"note: ", "\033[90m", mn.notes[mn.step], ow)...)
 		}
+		noteBox(i, indent)
 	}
 	n := len(q.Options)
 	mark := ""
@@ -604,7 +623,8 @@ func (mn *heldMenu) optionLines(q mcp.HeldQuestion, ow int, active bool) []strin
 	if noteAt == n {
 		lines = append(lines, wrapIndent(strings.Repeat(" ", 2+len(number(n)))+"note: ", "\033[90m", mn.notes[mn.step], ow)...)
 	}
-	return lines
+	noteBox(n, strings.Repeat(" ", 2+len(number(n))))
+	return lines, boxEnd
 }
 
 // menuPreviewSide is the inner width from which a question's previews go
@@ -866,6 +886,16 @@ func menuBoxLines(mn *heldMenu, width int) []string {
 	if mn.editing == boxNote {
 		prefix = "\033[90mnote\033[0m \033[1;" + amber + "m›\033[0m "
 	}
+	val := []rune(mn.box.Value())
+	pos := min(max(mn.box.Position(), 0), len(val))
+	return fieldRows(prefix, val, pos, mn.box.Placeholder, width, true)
+}
+
+// noteBoxLines is the open note box as optionRows draws it, under the
+// highlighted option: "note ›" at indent, the text soft-wrapped to width
+// under it as menuBoxLines wraps it.
+func noteBoxLines(mn *heldMenu, indent string, width int) []string {
+	prefix := indent + "\033[90mnote\033[0m \033[1;" + amber + "m›\033[0m "
 	val := []rune(mn.box.Value())
 	pos := min(max(mn.box.Position(), 0), len(val))
 	return fieldRows(prefix, val, pos, mn.box.Placeholder, width, true)

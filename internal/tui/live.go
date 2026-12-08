@@ -675,7 +675,7 @@ type tabsOrderedMsg struct {
 
 // orderTabsCmd puts the tabs of pids' sessions in that order, off the UI
 // goroutine: each pid's tty, then sessions.OrderTabs.
-func orderTabsCmd(pids []int) tea.Cmd {
+func orderTabsCmd(pids []int, b paneBorrower) tea.Cmd {
 	return func() tea.Msg {
 		ttys := make([]string, 0, len(pids))
 		for _, pid := range pids {
@@ -683,6 +683,7 @@ func orderTabsCmd(pids []int) tea.Cmd {
 				ttys = append(ttys, tty)
 			}
 		}
+		releaseBorrow(b) // a borrowed pane would make ccs's window look like that session's
 		moved, err := sessions.OrderTabs(ttys)
 		return tabsOrderedMsg{moved, err}
 	}

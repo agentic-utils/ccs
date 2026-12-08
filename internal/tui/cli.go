@@ -256,6 +256,7 @@ Key bindings:
   Ctrl+T C        Copy the selected session's last reply to the clipboard
   Ctrl+T T        The full table, every column, instead of the sidebar
   Ctrl+T L        Hide or show the session list, the preview taking its place
+  Ctrl+T P        In tmux, show the selected session's real pane beside the list (off by default)
   Ctrl+T H        Show or hide headless runs (claude -p, codex exec); --all
                   starts shown
   Ctrl+T A        Auto-focus: when a session starts waiting on you, bring it up where
@@ -347,6 +348,9 @@ func Main(v string) {
 	}
 	if len(args) > 0 && args[0] == "restart" {
 		os.Exit(sessions.RunRestart(args[1:], os.Stdout, os.Stderr))
+	}
+	if len(args) > 0 && args[0] == "pane-keeper" { // the placeholder ^T P starts in tmux; not in --help
+		os.Exit(sessions.RunPaneKeeper(args[1:]))
 	}
 	if len(args) > 0 && args[0] == "list-notices" { // the helper a list change starts; not in --help
 		code := mcp.RunListNotices()
@@ -557,8 +561,9 @@ func Main(v string) {
 	go sessions.RefreshLinkApp()
 	m := initialModel(items, filterQuery, claudeFlags)
 	s := loadSettings() // the view it was left in
-	m.table, m.grouped, m.autoFocus, m.hideSidebar, m.launchAgent = s.Table, s.Grouped, s.AutoFocus, s.HideSidebar, s.LaunchAgent
+	m.table, m.grouped, m.autoFocus, m.hideSidebar, m.launchAgent, m.realPane = s.Table, s.Grouped, s.AutoFocus, s.HideSidebar, s.LaunchAgent, s.RealPane
 	m.autoFocusTarget = s.AutoFocusTarget
+	m.borrower = newBorrower() // nil outside tmux: ^T P then says so
 	m.openClosed = map[string]bool{}
 	for _, id := range s.OpenClosed {
 		m.openClosed[id] = true
@@ -651,6 +656,7 @@ func Main(v string) {
 		stop()
 	}
 	sessions.CloseInboxes()
+	releaseBorrow(m.borrower)      // a session shown beside the list goes back to its own window
 	releaseHold("ccs quit")        // prompts it held are handed back: their hooks dial the next ccs
 	stopActiveRun(3 * time.Second) // a ! command never outlives this ccs (quit, error or an update's restart)
 	stopPreview()                  // a preview started from ^T V W lives only as long as this ccs

@@ -1,6 +1,6 @@
 # The real session beside the list
 
-Status: proposal. Nothing here is built yet.
+Status: A is built behind ^T P (off by default); see "What was built" at the end.
 
 ## The ask
 
@@ -93,3 +93,12 @@ Build A behind a toggle (^T P, "pane"; off by default, saved in the settings lik
 - Everything ccs draws for a session stays a keystroke away: sessions it can't borrow, and any typed search, fall back to the current view automatically, and ^T P turns the whole thing off.
 
 B is worth doing later for iTerm sessions, if Bharat wants to see them as they look too. C only if A's moving of panes turns out to be a problem in practice.
+
+## What was built
+
+Bharat chose A, opt-in, and asked to keep the preview header (the summary line and the PRs under it) above the real session.
+
+- tmux panes are rectangles, so ccs's own pane can't reach over the session. The right-hand column is two panes: a header pane, a few rows tall, over the slot. Both run `ccs pane-keeper`. ccs writes `previewHeader`, drawn at the header pane's width, straight to that pane's tty, and resizes it to fit (^X F still shows or hides the details). A click there gives that pane tmux's focus, not ccs's, so the header is for reading; its keys are ccs's as before.
+- The keeper watches ccs's pane and pid (a ccs killed with SIGKILL from a shell leaves its pane open), and the `@ccs-borrowed` pane option, set in the same tmux call as each swap, says what to put back. A keeper killed by hand can't swap anything back, so the next `Show` breaks the borrowed pane out into a window of its own rather than leave it in ccs's.
+- ccs's window isn't renamed while it holds a session; the README says not to close it.
+- Claude Code sessions only for now: Codex and agy sessions keep ccs's view.

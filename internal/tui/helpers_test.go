@@ -115,7 +115,7 @@ func TestMain(m *testing.M) {
 	namedTranscript = func(string) string { return "" }
 	orchestratorProbe = func() tea.Msg { return nil }
 	hooksOutOfDate = func() []string { return nil } // never the real Claude Code settings
-	permissionHookOff = func() bool { return false }
+	permissionHook = func() (bool, time.Duration) { return false, 0 }
 	proc.PsAll = func() (string, error) { return "", nil }
 	serveStatus = func() mcp.ServiceStatus { return mcp.ServiceStatus{} } // never launchd
 	mcp.Launchctl = func(...string) (string, error) { return "", errors.New("tests run no launchctl") }

@@ -594,7 +594,7 @@ func isOurHookFor(entry any, sub string) bool {
 
 // isCurrentHookFor: an entry holding ccs's hook for h with h's timeout, as
 // this ccs installs it. One with another timeout (an older ccs's, such as the
-// permission hook's 30 minutes) is out of date: `ccs hook install` replaces it.
+// permission hook's 31 minutes) is out of date: `ccs hook install` replaces it.
 func isCurrentHookFor(entry any, h ourHook) bool {
 	m, _ := entry.(map[string]any)
 	hs, _ := m["hooks"].([]any)
@@ -608,6 +608,24 @@ func isCurrentHookFor(entry any, h ourHook) bool {
 		}
 	}
 	return false
+}
+
+// ourTimeout is the timeout of ccs's hook for sub among entries, 0 when
+// it isn't there or has none.
+func ourTimeout(entries []any, sub string) time.Duration {
+	for _, e := range entries {
+		m, _ := e.(map[string]any)
+		hs, _ := m["hooks"].([]any)
+		for _, x := range hs {
+			if hm, ok := x.(map[string]any); ok {
+				c, _ := hm["command"].(string)
+				if t, _ := hm["timeout"].(float64); isOurCommandFor(c, sub) && t > 0 {
+					return time.Duration(t) * time.Second
+				}
+			}
+		}
+	}
+	return 0
 }
 
 // withoutOurs drops ccs's permission hook from each group.
@@ -782,6 +800,10 @@ type HookState struct {
 	Event     string
 	Installed bool
 	Stale     bool // installed, but by an older ccs with another timeout: `ccs hook install` updates it
+	// Timeout is the timeout Claude Code's settings give it, 0 when not
+	// installed or none is set: Claude Code stops the hook once it passes,
+	// so a question can be held no longer than this.
+	Timeout time.Duration
 }
 
 // HookStatus reads Claude Code's settings, the file `ccs hook install`
@@ -805,7 +827,7 @@ func hookStatusIn(path string) ([]HookState, error) {
 		entries, _ := hooks[h.Event].([]any)
 		ours := slices.ContainsFunc(entries, func(e any) bool { return isOurHookFor(e, h.Sub) })
 		current := slices.ContainsFunc(entries, func(e any) bool { return isCurrentHookFor(e, h) })
-		out = append(out, HookState{Event: h.Event, Installed: ours, Stale: ours && !current})
+		out = append(out, HookState{Event: h.Event, Installed: ours, Stale: ours && !current, Timeout: ourTimeout(entries, h.Sub)})
 	}
 	return out, nil
 }

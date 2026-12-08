@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"time"
+
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/agentic-utils/ccs/internal/mcp"
@@ -18,29 +20,33 @@ var hooksOutOfDate = mcp.HooksOutOfDate
 // hooksMsg is the hooks missing from the settings, nil when none are (or
 // none of ccs's are there and that was the user's choice).
 type hooksMsg struct {
-	missing []string
-	permOff bool // the permission hook isn't installed, so no question reaches ccs to answer
+	missing   []string
+	permOff   bool          // the permission hook isn't installed, so no question reaches ccs to answer
+	permLimit time.Duration // its timeout in the settings, 0 unknown: Claude Code stops it then
 }
 
 // checkHooksCmd reads the settings off the UI goroutine: from each refresh
 // (once a minute) and when ccs gets the terminal's focus.
 func checkHooksCmd() tea.Msg {
-	return hooksMsg{missing: hooksOutOfDate(), permOff: permissionHookOff()}
+	off, limit := permissionHook()
+	return hooksMsg{missing: hooksOutOfDate(), permOff: off, permLimit: limit}
 }
 
-// permissionHookOff: Claude Code's settings don't run `ccs hook
-// permission`, so ccs never holds a question; stubbed in tests.
-var permissionHookOff = func() bool {
+// permissionHook says whether Claude Code's settings run `ccs hook
+// permission` (off: ccs never holds a question) and the timeout they give
+// it, after which Claude Code stops it and the question is only in its
+// tab; stubbed in tests.
+var permissionHook = func() (off bool, limit time.Duration) {
 	st, err := mcp.HookStatus()
 	if err != nil {
-		return false // unreadable says nothing
+		return false, 0 // unreadable says nothing
 	}
 	for _, s := range st {
 		if s.Event == "PermissionRequest" {
-			return !s.Installed
+			return !s.Installed, s.Timeout
 		}
 	}
-	return false
+	return false, 0
 }
 
 // hooksNote is the header's note while hooks are missing.

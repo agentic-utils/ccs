@@ -109,7 +109,7 @@ func TestGracefulCloseWaitsForTheSessionToWrapUp(t *testing.T) {
 	if g.signalled != 1 || len(g.tabs) != 1 || g.tabs[0] != "/dev/ttys050" {
 		t.Errorf("stopped once and its tab closed: %d, %v", g.signalled, g.tabs)
 	}
-	for _, want := range []string{"about to be closed", "worktrees", "what is left undone", "1m0s"} {
+	for _, want := range []string{"about to be closed", "Step 1, required, before anything else", "list_done", "worktrees", "what is left undone", "1m0s"} {
 		if !strings.Contains(notice, want) {
 			t.Errorf("the notice lacks %q: %s", want, notice)
 		}

@@ -68,9 +68,7 @@ type OpenTodosError struct {
 func (e *OpenTodosError) Error() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "not closed: %s still has %d open todo(s)", e.Name, len(e.Items))
-	if e.How != "" {
-		fmt.Fprintf(&b, " after its turn (%s)", e.How)
-	}
+	b.WriteString(unticked(e.How))
 	fmt.Fprintf(&b, ": %s. It is still running. Ask the user what to do with them, then close it again with todos %q", todoTexts(e.Items), TodosLeave)
 	b.WriteString(" (close it, leaving them on its list)")
 	if e.Parent != "" {
@@ -78,6 +76,16 @@ func (e *OpenTodosError) Error() string {
 	}
 	b.WriteString(", or leave it running")
 	return b.String()
+}
+
+// unticked is what the parent's notice says of todos still open after a
+// wrap-up turn that ended as how: that it was asked to settle them first
+// and didn't. "" when it had no turn.
+func unticked(how string) string {
+	if how == "" {
+		return ""
+	}
+	return fmt.Sprintf(" that it didn't tick, drop or hand over in its wrap-up turn (%s), though it was asked to first", how)
 }
 
 // errNoNotice marks a turn that couldn't start because no notice could
@@ -114,7 +122,7 @@ func Close(name string, o CloseOpts) (string, error) {
 			e := &OpenTodosError{Name: name, Items: open, How: how}
 			if parent != nil {
 				e.Parent = parent.Name
-				tellParent(name, *parent, fmt.Sprintf("%s was asked to close, but it still has %d open todo(s): %s. So it is still running. Ask the user what to do with them: close it with todos %q (they move to your todos) or %q (they stay on its list), or leave it running.", name, len(open), todoTexts(open), TodosMove, TodosLeave))
+				tellParent(name, *parent, fmt.Sprintf("%s was asked to close, but it still has %d open todo(s)%s: %s. So it is still running. Ask the user what to do with them: close it with todos %q (they move to your todos) or %q (they stay on its list), or leave it running.", name, len(open), unticked(how), todoTexts(open), TodosMove, TodosLeave))
 			}
 			return e
 		}
@@ -247,21 +255,17 @@ func graceNoticeText(timeout time.Duration, ref, why string, p *HandoverParent, 
 	if why != "" {
 		b.WriteString(why + " ")
 	}
-	const review = " First, go through your own ccs todos (list_items) and evaluate each open item: tick what's done (list_done), drop what no longer matters (list_drop)"
-	const held = " Anything still open when you go idle keeps this session running until the user decides what to do with it, so don't leave items open that you could settle now."
 	if p == nil {
-		b.WriteString(closeNoticeText(timeout, ref))
-		b.WriteString(review + ". This session has no running parent to hand items to." + held)
+		b.WriteString(closeNoticeText(timeout, ref, true))
+		b.WriteString(" This session has no running parent to hand todo items to.")
 		return b.String()
 	}
-	b.WriteString(handoverNoticeText(timeout, ref, *p))
 	sibs := siblingsOf(name, p.Name)
 	to := p.Name
 	if len(sibs) > 0 {
 		to += " or a sibling better placed for it (" + strings.Join(sibs, ", ") + ")"
 	}
-	fmt.Fprintf(&b, review+", and hand each item someone else should carry on to %s with send_message, then tick it on your list.", to)
-	b.WriteString(held)
+	b.WriteString(handoverNoticeText(timeout, ref, *p, to, true))
 	return b.String()
 }
 

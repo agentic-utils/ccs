@@ -35,13 +35,33 @@ const GracefulTimeout = 2 * time.Minute
 // GracefulPoll is how often a graceful close looks at the session.
 var GracefulPoll = time.Second
 
-// closeNoticeText is what the session is asked. ref marks it in the
-// transcript, so its arrival can be seen.
-func closeNoticeText(timeout time.Duration, ref string) string {
-	return fmt.Sprintf("This session is about to be closed (notice %s). Stop at a safe point now and start nothing new: "+
-		"commit or stash work worth keeping, stop the background tasks you started, and remove the git worktrees you created that nothing still needs. "+
-		"Then say, in one short message in this conversation, what you finished and what is left undone. "+
-		"The session is stopped as soon as you go idle after this, or in %s at the latest.", ref, timeout)
+// todosStep is the first, required step of every notice sent to a session
+// about to close: settle its own ccs todos before anything else. to, when
+// set, is who it hands items others should carry on to; held says open
+// items keep it running (Close), so it is told.
+func todosStep(to string, held bool) string {
+	var b strings.Builder
+	b.WriteString("Step 1, required, before anything else: go through your own ccs todos (list_items) and settle every open item. " +
+		"Tick each item you have finished with list_done (finished work left open reads as work you didn't do), and drop each one that no longer matters with list_drop")
+	if to != "" {
+		fmt.Fprintf(&b, "; hand each item someone else should carry on to %s with send_message, then tick it", to)
+	}
+	b.WriteString(". Don't skip this or leave it for last.")
+	if held {
+		b.WriteString(" Anything still open when you go idle keeps this session running until the user decides what to do with it, so don't leave items open that you could settle now.")
+	}
+	return b.String()
+}
+
+// closeNoticeText is what the session is asked, with no parent to hand
+// over to. ref marks it in the transcript, so its arrival can be seen;
+// held is todosStep's.
+func closeNoticeText(timeout time.Duration, ref string, held bool) string {
+	return fmt.Sprintf("This session is about to be closed (notice %s). Stop at a safe point now and start nothing new. "+
+		"%s "+
+		"Step 2: commit or stash work worth keeping, stop the background tasks you started, and remove the git worktrees you created that nothing still needs. "+
+		"Step 3: say, in one short message in this conversation, what you finished and what is left undone, naming any todo you left open and why. "+
+		"The session is stopped as soon as you go idle after this, or in %s at the latest.", ref, todosStep("", held), timeout)
 }
 
 // SendCloseNotice sends text to the Claude Code session on pid over its
@@ -120,7 +140,7 @@ func CloseGracefullyNotify(name string, timeout time.Duration, onSent func(pid i
 // CloseGracefullyNotifyID is CloseGracefullyNotify, refused unless the
 // session is still id (SameSession).
 func CloseGracefullyNotifyID(name, id string, timeout time.Duration, onSent func(pid int)) (string, error) {
-	msg, _, err := closeGraceful(name, id, timeout, onSent, func(ref string) string { return closeNoticeText(timeout, ref) })
+	msg, _, err := closeGraceful(name, id, timeout, onSent, func(ref string) string { return closeNoticeText(timeout, ref, false) })
 	return msg, err
 }
 

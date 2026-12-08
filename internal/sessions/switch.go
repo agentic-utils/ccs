@@ -210,8 +210,10 @@ func SwitchName(title string) string {
 func switchNoticeText(timeout time.Duration, ref, name string, to Agent) string {
 	return fmt.Sprintf("This session's work is moving to a new %[1]s session that takes its place under the same name, %[2]s (notice %[3]s). "+
 		"It gets only a brief built from this transcript, not your memory. Stop at a safe point now and start nothing new. "+
-		"Commit work in progress on its branch; keep your worktrees, branches and open PRs as they are, since the new session carries on in them; stop the background tasks you started. "+
-		"Then write one message in this conversation as a handover to the new session: the task, what you finished (with PR URLs), what's left in the order you'd do it, "+
+		"Step 1, required, before anything else: go through your own ccs todos (list_items). Tick each item you have finished with list_done and drop each one that no longer matters with list_drop; "+
+		"leave open only what the new session should carry on, since it keeps this list under the same name and takes every open item as work still to do. "+
+		"Step 2: commit work in progress on its branch; keep your worktrees, branches and open PRs as they are, since the new session carries on in them; stop the background tasks you started. "+
+		"Step 3: write one message in this conversation as a handover to the new session: the task, what you finished (with PR URLs), what's left in the order you'd do it, "+
 		"and anything only you know (worktree paths, branches, gotchas, who is waiting on what). It is copied into the new session's brief. "+
 		"The session is stopped as soon as you go idle after this, or in %[4]s at the latest.", to.Label, name, ref, timeout)
 }

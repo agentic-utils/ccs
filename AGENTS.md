@@ -269,6 +269,7 @@ A PR that substantially changes what the list looks like (a new pane, popup, sec
 
 - [Relay and handoff between sessions](docs/design/relay.md): read before adding anything that starts, messages or hands context to sessions on their behalf, or a background process
 - [Using ccs remotely](docs/remote.md): read before changing `ccs serve`, its checks, or anything it can do to a session
+- [The real session beside the list](docs/design/real-session-pane.md): read before moving, mirroring or embedding a session's tmux pane or iTerm session in ccs's window
 - [Subagent visibility and approval waits](docs/design/subagent-visibility.md): read before changing how triage, ccs watch's session events or the reap rule decide a session is busy, idle, stalled or waiting
 
 ## Conventions

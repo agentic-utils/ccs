@@ -668,7 +668,14 @@ func childTurn(req stopRequest, now time.Time) (ChildTurnEvent, bool) {
 	mine := map[string][]github.PRRow{k: ownedPRs(now)[k]}
 	recheckReady(mine)
 	prs := mine[k]
-	row := triageOf(tail.Conv, me, prs, now, DefaultStallAfter)
+	var wait *waitMark
+	if m, ok := activeWaits(now)[req.SessionID]; ok {
+		wait = &m
+	}
+	row := triageOf(tail.Conv, me, prs, wait, now, DefaultStallAfter)
+	rows := []TriageRow{row}
+	standingOrchestrators(rows, reapContext{runningKids: map[string]int{}, hadKids: hadKids()}) // a sub-orchestrator between events isn't done
+	row = rows[0]
 	e.Bucket, e.Reason, e.Last, e.PRs = row.Bucket, row.Reason, row.LastSaid, row.OpenPRs
 	if e.Why = worthTelling(row, tail); len(e.Why) == 0 {
 		// Idle after routine work, or waiting on CI, a reviewer, its tasks

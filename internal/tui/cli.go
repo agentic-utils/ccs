@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"runtime/debug"
 	"slices"
 	"strings"
 	"syscall"
@@ -819,16 +818,3 @@ type profileChangedMsg struct{}
 
 // tuiFPS is the TUI's frame rate cap.
 const tuiFPS = 30
-
-// tuiMemoryLimit is the soft memory limit the TUI runs under (GOGC is left
-// as it is): below it the collector runs as usual, near it the collector runs
-// more often rather than let the heap double after a big scan, so the
-// resident size stays near what the list really holds. Soft: a heap that
-// needs more gets more. GOMEMLIMIT, when set, wins.
-const tuiMemoryLimit = 800 << 20
-
-func setTUIMemoryLimit() {
-	if os.Getenv("GOMEMLIMIT") == "" {
-		debug.SetMemoryLimit(tuiMemoryLimit)
-	}
-}

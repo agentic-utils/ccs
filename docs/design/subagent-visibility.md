@@ -1,6 +1,6 @@
 ---
 title: Subagent visibility and approval waits
-status: proposed
+status: built (S1, S2, A1); S3 open
 read_before: changing how triage, ccs watch's session events or the reap rule decide a session is busy, idle, stalled or waiting
 ---
 
@@ -89,3 +89,10 @@ Build **S1 and S2 now**, and **A1** for approval waits, as two PRs:
 2. A1, with the guess named as such in `WaitingFor` and the triage reason, so a wrong "waiting" costs a look at a tab rather than a missed question. A2 stays a later step if A1's MCP guess proves noisy.
 
 Measure before building S3: run a Codex session that spawns a subagent and see whether the parent's turn stays open. If it does, G3 is already covered by `busy`.
+
+## What was built
+
+Bharat chose S1 + S2, then A1.
+
+- **S1 and S2** ([#481](https://github.com/agentic-utils/ccs/pull/481)). One change from the plan: a real run showed the `Workflow` call's result starts "Workflow launched in background" and its end arrives as an ordinary `<task-notification>` with the call's `<tool-use-id>` and a `<status>`. So the run is a background task (kind `workflow`) from launch to that notification, which covers its agents and the gaps between its phases exactly, and the journal isn't read. Workflow agents are neither listed nor counted as subagents. A subagent quiet past `SubagentIdle` whose transcript ends with an unanswered `tool_use` (`Subagent.OpenCall`) keeps running up to `SubagentCallMax` (2 hours).
+- **A1**. `CodexStat` and `AgyStat` record the open call (`SessionStat.Pending`, `PendingAt`), and `sessions.GuessApproval` makes a call open for 60 seconds with nothing started under the agent's process since `waiting` on "an approval, probably". Codex's `wait` and `sleep` are left out, since they run long with no process by design. Any doubt (no pid, no process listing, an unknown start time) keeps it busy. The same guess stops ccs typing into a Codex or agy tab that is probably showing an approval prompt, where typed keys could answer it: a Codex message goes through `codex queue` instead, and agy's is refused as for a question.

@@ -142,7 +142,7 @@ func AgyLiveSessions() map[string]LiveSession {
 		if !start.IsZero() {
 			s.Start = start.UTC().Format(time.ANSIC)
 		}
-		s.Stat = AgyStat(convID, transcript.AgyTranscript(convID))
+		s.Stat = GuessApproval(AgyStat(convID, transcript.AgyTranscript(convID)), t.pid, time.Now())
 		out[convID] = s
 	}
 	AgyLiveCache.at, AgyLiveCache.Out = time.Now(), out
@@ -264,6 +264,13 @@ func AgyStat(id, path string) SessionStat {
 		st.Status, st.WaitingFor = "waiting", "input needed"
 	}
 	st.Since, _ = time.Parse(time.RFC3339Nano, last.CreatedAt)
+	if st.Status == "busy" && last.Type == "PLANNER_RESPONSE" && len(last.ToolCalls) > 0 {
+		// Each call's record is written once it's done, so none yet: the
+		// first is open, since the planner's record was written.
+		if info, err := f.Stat(); err == nil {
+			st.Pending, st.PendingAt = transcript.CleanText(last.ToolCalls[0].Name), info.ModTime()
+		}
+	}
 	switch {
 	case st.Status == "busy":
 		// The working line's clock runs from the prompt, not the step.
@@ -367,7 +374,7 @@ func DeliverAgy(pid int, id, name, text string, verified bool) (string, error) {
 	if !verified {
 		return "✗ Not typed into " + name + ": its process couldn't be verified", fmt.Errorf("%w: unverified pid", ErrUnsent)
 	}
-	if AgyStat(id, transcript.AgyTranscript(id)).Status == "waiting" {
+	if GuessApproval(AgyStat(id, transcript.AgyTranscript(id)), pid, time.Now()).Status == "waiting" { // typed keys could answer it
 		return "✗ Not typed into " + name + ": it's waiting on a prompt, answer it in its tab", fmt.Errorf("%w: waiting", ErrUnsent)
 	}
 	where, err := TypeKeys(pid, text, true)

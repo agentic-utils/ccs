@@ -1,0 +1,90 @@
+package sessions
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/agentic-utils/ccs/internal/proc"
+)
+
+// Codex and agy record nothing while a tool call waits for the user to
+// approve it: the call is open (SessionStat.Pending) exactly as one that
+// runs is. GuessApproval tells them apart by the agent's process: an
+// approved command runs as a process under it, so a call open for
+// ApprovalGuessAfter with nothing started under the agent since it began is
+// most likely waiting on an approval. An MCP call can't be told this way
+// (its server is a child started long before), so a slow MCP call past the
+// threshold reads as a wait too: hence "probably" (docs/design/subagent-visibility.md).
+
+// ApprovalGuessAfter is how long a call stays open, with nothing started
+// under the agent, before GuessApproval calls it a wait.
+const ApprovalGuessAfter = 60 * time.Second
+
+// ApprovalProbably is SessionStat.WaitingFor for a guessed approval wait.
+const ApprovalProbably = "an approval, probably"
+
+// approvalSlack allows for ps start times' one-second precision.
+const approvalSlack = 2 * time.Second
+
+// longByDesign are calls that run long with no process of their own:
+// Codex waiting on its subagents, or sleeping.
+var longByDesign = map[string]bool{"wait": true, "sleep": true}
+
+// GuessApproval is st, made waiting on ApprovalProbably when it is a busy
+// Codex or agy session (process pid) whose open call has gone
+// ApprovalGuessAfter with no process started under pid since it began. Any
+// doubt (no pid, no listing, a start time unknown) leaves it busy.
+func GuessApproval(st SessionStat, pid int, now time.Time) SessionStat {
+	if st.Status != "busy" || st.Pending == "" || pid <= 0 || longByDesign[st.Pending] ||
+		st.PendingAt.IsZero() || now.Sub(st.PendingAt) < ApprovalGuessAfter {
+		return st
+	}
+	if StartedUnder(pid, st.PendingAt.Add(-approvalSlack)) {
+		return st
+	}
+	st.Status, st.WaitingFor, st.Since = "waiting", ApprovalProbably, st.PendingAt
+	return st
+}
+
+// StartedUnder is startedUnderPS, stubbed in tests.
+var StartedUnder = startedUnderPS
+
+// startedUnderPS: a process under pid (at any depth) started at or after
+// after; true when it can't tell.
+func startedUnderPS(pid int, after time.Time) bool {
+	tree, err := proc.PsTree()
+	if err != nil {
+		return true
+	}
+	kids := map[int][]int{}
+	for _, line := range strings.Split(tree, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 2 {
+			continue
+		}
+		p, err1 := strconv.Atoi(f[0])
+		pp, err2 := strconv.Atoi(f[1])
+		if err1 == nil && err2 == nil {
+			kids[pp] = append(kids[pp], p)
+		}
+	}
+	under := map[string]int{}
+	for queue := slices.Clone(kids[pid]); len(queue) > 0; queue = queue[1:] {
+		p := queue[0]
+		under[strconv.Itoa(p)] = p
+		queue = append(queue, kids[p]...)
+	}
+	if len(under) == 0 {
+		return false
+	}
+	starts := proc.ProcessStartTimes(under)
+	for _, p := range under {
+		t, ok := starts[p]
+		if !ok || !t.Before(after) {
+			return true
+		}
+	}
+	return false
+}

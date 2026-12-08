@@ -1,0 +1,137 @@
+package sessions
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/agentic-utils/ccs/internal/proc"
+)
+
+// stubStartedUnder makes StartedUnder answer started for the test.
+func stubStartedUnder(t *testing.T, started bool) {
+	t.Helper()
+	old := StartedUnder
+	StartedUnder = func(int, time.Time) bool { return started }
+	t.Cleanup(func() { StartedUnder = old })
+}
+
+// A busy Codex or agy session's open call, quiet for ApprovalGuessAfter
+// with nothing started under the agent since, is probably an approval
+// wait; any doubt keeps it busy.
+func TestGuessApproval(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	open := func(name string, ago time.Duration) SessionStat {
+		return SessionStat{Status: "busy", Since: now.Add(-time.Hour), Pending: name, PendingAt: now.Add(-ago)}
+	}
+	for _, c := range []struct {
+		why     string
+		st      SessionStat
+		pid     int
+		started bool
+		waiting bool
+	}{
+		{"quiet open call, nothing started", open("exec", 2*time.Minute), 4242, false, true},
+		{"a command running under it", open("exec", 2*time.Minute), 4242, true, false},
+		{"not open long enough", open("exec", 30*time.Second), 4242, false, false},
+		{"waiting on its subagents by design", open("wait", 10*time.Minute), 4242, false, false},
+		{"no pid to look under", open("exec", 2*time.Minute), 0, false, false},
+		{"no open call", SessionStat{Status: "busy", Since: now.Add(-time.Hour)}, 4242, false, false},
+		{"idle", SessionStat{Status: "idle", Pending: "exec", PendingAt: now.Add(-time.Hour)}, 4242, false, false},
+	} {
+		stubStartedUnder(t, c.started)
+		got := GuessApproval(c.st, c.pid, now)
+		if (got.Status == "waiting") != c.waiting {
+			t.Errorf("%s: got %+v", c.why, got)
+		}
+		if c.waiting && (got.WaitingFor != ApprovalProbably || !got.Since.Equal(c.st.PendingAt)) {
+			t.Errorf("%s: a guessed wait says so, since the call: %+v", c.why, got)
+		}
+	}
+}
+
+// startedUnderPS looks at every process under pid, at any depth.
+func TestStartedUnder(t *testing.T) {
+	oldTree, oldStarts := proc.PsTree, proc.ProcessStartTimes
+	t.Cleanup(func() { proc.PsTree, proc.ProcessStartTimes = oldTree, oldStarts })
+	call := time.Date(2026, 12, 8, 11, 58, 0, 0, time.UTC)
+	starts := map[int]time.Time{}
+	proc.PsTree = func() (string, error) {
+		return "1 0 launchd\n100 1 codex\n200 100 made-up-mcp-server --stdio\n300 200 helper\n400 1 unrelated\n", nil
+	}
+	proc.ProcessStartTimes = func(live map[string]int) map[int]time.Time {
+		out := map[int]time.Time{}
+		for _, pid := range live {
+			if t, ok := starts[pid]; ok {
+				out[pid] = t
+			}
+		}
+		return out
+	}
+	old := call.Add(-time.Hour)
+	starts[200], starts[300], starts[400] = old, old, call.Add(time.Minute)
+	if startedUnderPS(100, call) {
+		t.Error("only processes from before the call (and an unrelated new one): nothing started under it")
+	}
+	starts[300] = call.Add(time.Second)
+	if !startedUnderPS(100, call) {
+		t.Error("a grandchild started after the call: something runs")
+	}
+	delete(starts, 300)
+	if !startedUnderPS(100, call) {
+		t.Error("a start time unknown: can't tell, so busy")
+	}
+	if startedUnderPS(400, call) {
+		t.Error("no processes under it: nothing started")
+	}
+}
+
+// CodexStat's Pending is the turn's oldest call still without its output.
+func TestCodexStatOpenCall(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "rollout-made-up.jsonl")
+	write := func(lines ...string) {
+		os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+	}
+	started := `{"timestamp":"2026-12-08T11:00:00Z","type":"event_msg","payload":{"type":"task_started"}}`
+	stale := `{"timestamp":"2026-12-08T10:00:00Z","type":"response_item","payload":{"type":"function_call","name":"exec_from_an_aborted_turn","call_id":"c0"}}`
+	call1 := `{"timestamp":"2026-12-08T11:00:05Z","type":"response_item","payload":{"type":"custom_tool_call","name":"exec","call_id":"c1"}}`
+	out1 := `{"timestamp":"2026-12-08T11:00:09Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"c1"}}`
+	call2 := `{"timestamp":"2026-12-08T11:01:00Z","type":"response_item","payload":{"type":"function_call","name":"made_up_mcp_tool","call_id":"c2"}}`
+	call3 := `{"timestamp":"2026-12-08T11:01:01Z","type":"response_item","payload":{"type":"function_call","name":"exec","call_id":"c3"}}`
+	out3 := `{"timestamp":"2026-12-08T11:01:02Z","type":"response_item","payload":{"type":"function_call_output","call_id":"c3"}}`
+	done := `{"timestamp":"2026-12-08T11:05:00Z","type":"event_msg","payload":{"type":"task_complete"}}`
+
+	write(stale, started, call1, out1, call2, call3, out3)
+	st := CodexStat(p)
+	if st.Status != "busy" || st.Pending != "made_up_mcp_tool" || !st.PendingAt.Equal(time.Date(2026, 12, 8, 11, 1, 0, 0, time.UTC)) {
+		t.Errorf("a call left open while a later one returned: %+v", st)
+	}
+	write(stale, started, call1, out1)
+	if st := CodexStat(p); st.Status != "busy" || st.Pending != "" {
+		t.Errorf("every call of this turn answered (an earlier turn's doesn't count): %+v", st)
+	}
+	write(started, call1, out1, call2, done)
+	if st := CodexStat(p); st.Status != "idle" || st.Pending != "" {
+		t.Errorf("a finished turn has nothing open: %+v", st)
+	}
+}
+
+// AgyStat's Pending is the first call of a planner step whose records
+// haven't come, since the step's record was written.
+func TestAgyStatOpenCall(t *testing.T) {
+	const id = "0e5a1b2c-0000-4000-8000-0000000000c2"
+	prompt := `{"step_index":0,"type":"USER_INPUT","status":"DONE","created_at":"2026-12-08T10:00:00Z","content":"go"}`
+	step := `{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-08T10:00:05Z","tool_calls":[{"name":"call_mcp_tool","args":{"ServerName":"\"made-up\""}}]}`
+	result := `{"step_index":2,"type":"GENERIC","status":"DONE","created_at":"2026-12-08T10:00:06Z","content":"ok"}`
+	mod := time.Date(2026, 12, 8, 10, 0, 7, 0, time.UTC)
+
+	st := AgyStat(id, writeAgyTail(t, mod, prompt, step))
+	if st.Status != "busy" || st.Pending != "call_mcp_tool" || !st.PendingAt.Equal(mod) {
+		t.Errorf("a call without its record: %+v", st)
+	}
+	if st := AgyStat(id, writeAgyTail(t, mod, prompt, step, result)); st.Pending != "" {
+		t.Errorf("its record came: nothing open, got %+v", st)
+	}
+}

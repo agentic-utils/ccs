@@ -149,7 +149,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "session_triage",
-		"description": "Each running session in exactly one bucket, with a one-line reason (as ccs sessions --triage --json): waiting_on_user (a menu, permission prompt or question waits on the user, its last message asks something or asks them to run a command, or its open PR is ready to merge and needs their go), working (mid-turn), waiting_on_external (an open PR it owns with checks running, review required or a recorded depends wait; a background task or Monitor running; a subagent running; a ScheduleWakeup or CronCreate wake-up pending), done (no open PRs, nothing pending, and its last message says it is finished), stalled (idle past stall_after_minutes with nothing pending, an open PR it should fix named in the reason) or idle (the same, not yet that long). Each row also has its parent (the session that launched or adopted it), its idle time and since when, its open PRs with their status (from ccs watch's saved state and the claims), and its next scheduled wake-up when known. Listed waiting_on_user first, then stalled, done, idle, waiting_on_external, working; the longest idle first within each.",
+		"description": "Each running session in exactly one bucket, with a one-line reason (as ccs sessions --triage --json): waiting_on_user (a menu, permission prompt or question waits on the user, its last message asks something or asks them to run a command, or its open PR is ready to merge and needs their go), working (mid-turn), waiting_on_external (an open PR it owns with checks running, review required or a recorded depends wait; a background task or Monitor running; a subagent running; a ScheduleWakeup or CronCreate wake-up pending; a wait_until mark not yet passed; its last message saying it waits on CI, a review or the PR watch, or that there is nothing for the user to do), done (no open PRs, nothing pending, and its last message says it is finished), stalled (idle past stall_after_minutes with nothing pending, an open PR it should fix named in the reason) or idle (the same, not yet that long). An orchestrator (it launched or adopted sessions) is never done or stalled: waiting_on_external while sessions run under it, else idle. Each row also has its parent (the session that launched or adopted it), its idle time and since when, its open PRs with their status (from ccs watch's saved state and the claims), and its next scheduled wake-up when known. Listed waiting_on_user first, then stalled, done, idle, waiting_on_external, working; the longest idle first within each.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -320,6 +320,18 @@ var mcpTools = []map[string]any{
 				"orchestrator": map[string]any{"type": "string", "description": "the orchestrator's session name; default your own session"},
 			},
 			"required": []string{"enabled"},
+		},
+	},
+	{
+		"name":        "wait_until",
+		"description": "Mark your own session as waiting on purpose until a time (as ccs wait-until): a dated check-in, a reply due tomorrow, a deploy window. Until then session_triage calls it waiting_on_external (\"waits until ...\") instead of done, stalled or idle, and ccs watch writes no session_done or session_stalled for it. Use it when you end a turn with nothing to do before a known time and no ScheduleWakeup or CronCreate set (a pending one already counts). The mark ends by itself at that time; clear ends it sooner. With no until, says the current mark.",
+		"inputSchema": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"until": map[string]any{"type": "string", "description": "when: a duration (90m, 2h, 3d), a date (2026-12-10, meaning 09:00 local), a date and time (2026-12-10 14:00), a time of day (14:00, today or else tomorrow) or RFC3339; at most 30 days ahead"},
+				"why":   map[string]any{"type": "string", "description": "what you're waiting for, one line"},
+				"clear": map[string]any{"type": "boolean", "description": "remove your mark instead; default false"},
+			},
 		},
 	},
 	{
@@ -778,6 +790,9 @@ func Call(name string, raw json.RawMessage, load mcpSource) (string, error) {
 	}
 	if name == "child_notices" {
 		return childNoticesCall(raw)
+	}
+	if name == "wait_until" {
+		return waitUntilCall(raw)
 	}
 	if name == "send_message" || name == "read_messages" {
 		return messageCall(name, raw)

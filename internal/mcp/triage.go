@@ -72,8 +72,13 @@ type TriageRow struct {
 	NextWake    string `json:"next_wake,omitempty"`
 	NextWakeFor string `json:"next_wake_for,omitempty"`
 	Schedules   int    `json:"schedules,omitempty"`
-	LastSaid    string `json:"last_said,omitempty"`  // the last thing it or the user said, cut
-	TodosOpen   int    `json:"todos_open,omitempty"` // open items on its todos list (list_items)
+	// WaitUntil is when the mark it set with wait_until (ccs wait-until)
+	// ends (RFC3339), and WaitWhy what it said it waits for.
+	WaitUntil  string `json:"wait_until,omitempty"`
+	WaitWhy    string `json:"wait_why,omitempty"`
+	waitReason string
+	LastSaid   string `json:"last_said,omitempty"`  // the last thing it or the user said, cut
+	TodosOpen  int    `json:"todos_open,omitempty"` // open items on its todos list (list_items)
 	// Reapable, on an idle, stalled or done session only: whether ccs watch
 	// would close it once idle for its --reap-after (10 minutes by
 	// default), and if not, ReapBlockedBy says why ("idle with 2 open
@@ -169,6 +174,29 @@ var asksToRun = regexp.MustCompile("(?i)\\b(please run|(can|could|would) you (pl
 // "send me a message if anything breaks".
 var waitsOnYou = regexp.MustCompile(`(?i)\b(send me (the|a|your) (link|url|address|id|name|token|key|output|logs?|screenshot|details|answer|number)|tell me (when|once)|ping me (when|once)|once you('ve| have)|when you('ve| have)|waiting (on|for) (you|your)|over to you|needs? your (go|approval|decision|input|answer))\b`)
 
+// notForYou: its message says outright the user has nothing to do, which
+// outweighs any "tell me when" in it.
+var notForYou = regexp.MustCompile(`(?i)\b(nothing (for you|you need|needed from you|for you to do)( to do)?|no action (is )?(needed|required) (from|by) you|you (don't|do not) need to do anything|no need for you to do anything)\b`)
+
+// waitsExternal: its message says what it waits on is not the user: CI,
+// a review, the PR watch or another event source that will tell it.
+var waitsExternal = regexp.MustCompile(`(?i)\b((the |ccs |a |an )?(pr[- ]events?|pr watch|watch(er)?|ci|checks?|build|monitor|github|subscription|events?|notification|wake-?up|cron) (will|'ll|should) (tell|ping|notify|wake|alert|let) me|i('ll| will) (be told|be notified|be woken|get (a|an|the) (event|notice|notification|ping))|waiting (on|for) (ci|checks|the checks|the build|the watch|pr-events|the pr watch|a review|the review|reviews?|the reviewers?|reviewers?|the merge|the deploy|the release|github|the event|an event|events))\b`)
+
+// notAddressed is what before a "tell me when" makes it a statement about
+// something else ("the watch will tell me when"), not a request to the user.
+var notAddressed = regexp.MustCompile(`(?i)\b(will|'ll|would|should|can|could|to|which|that)\s+$`)
+
+// addressed is waitsOnYou's first match that hands a step to the user,
+// skipping "the watch will tell me when ..." and the like; nil when none.
+func addressed(s string) []int {
+	for _, loc := range waitsOnYou.FindAllStringIndex(s, -1) {
+		if !notAddressed.MatchString(s[max(0, loc[0]-12):loc[0]]) {
+			return loc
+		}
+	}
+	return nil
+}
+
 // saysFinished: its message says the work is over, not that some step of
 // it is ("the backtest has finished", "the prerequisite has been merged").
 // saysNotFinished undoes it ("not done yet", "isn't finished"), and so does
@@ -177,7 +205,10 @@ var waitsOnYou = regexp.MustCompile(`(?i)\b(send me (the|a|your) (link|url|addre
 var (
 	saysFinished    = regexp.MustCompile(`(?i)\b(all done|i'm done|we're done|that's (all|everything)|(work|task|job|this|everything) is (all )?(done|finished|complete)|i've finished|wrapped up|all set|nothing (else|more|further) (to do|for me to do|is needed|needed|outstanding|pending)|nothing (left|outstanding)( to do)?|no further (action|work|changes)|merged and released)\b|\bdone[.!]?\s*$`)
 	saysNotFinished = regexp.MustCompile(`(?i)\b(not|isn't|aren't|wasn't|haven't|hasn't|yet to be|not yet)\s+(\w+\s+)?(done|finished|complete|merged)\b`)
-	saysMore        = regexp.MustCompile(`(?i)\b(next,? i('ll| will)|next up|next step|then i('ll| will)|i('ll| will) (now|next|then|start|continue|move on|update|open|push|run|wait)|still (needs?|has|have) to|still needs?|needs? to be (done|finished|run|merged|deployed)|remaining work)\b`)
+	// pendingDone: "done" ends the message only as a step still to come
+	// ("it'll confirm when that's done.").
+	pendingDone = regexp.MustCompile(`(?i)\b(when|once|until|after|before|if|whether)\b[^.!?\n]*\bdone[.!]?\s*$`)
+	saysMore    = regexp.MustCompile(`(?i)\b(next,? i('ll| will)|next up|next step|then i('ll| will)|i('ll| will) (now|next|then|start|continue|move on|update|open|push|run|wait)|still (needs?|has|have) to|still needs?|needs? to be (done|finished|run|merged|deployed)|remaining work)\b`)
 )
 
 // sentenceEnd ends a sentence: a stop after a word and then a space (not the dots of v1.2.0, nor the `! of a command), or a line break.
@@ -186,7 +217,11 @@ var sentenceEnd = regexp.MustCompile(`[\p{L}\p{N})"'*_][.!?]+(\s|$)|\n`)
 // matched is the sentence of s where re first matches, flattened and cut,
 // for a reason; "" when it doesn't match.
 func matched(re *regexp.Regexp, s string, n int) string {
-	loc := re.FindStringIndex(s)
+	return matchedAt(s, re.FindStringIndex(s), n)
+}
+
+// matchedAt is the sentence of s around loc, flattened and cut; "" for nil.
+func matchedAt(s string, loc []int, n int) string {
 	if loc == nil {
 		return ""
 	}
@@ -239,7 +274,7 @@ func shortAgo(d time.Duration) string {
 
 // triageOf is conv's row; l its live session, prs its open PRs (nil when no
 // watcher state says).
-func triageOf(conv transcript.Conversation, l sessions.LiveSession, prs []github.PRRow, now time.Time, stallAfter time.Duration) TriageRow {
+func triageOf(conv transcript.Conversation, l sessions.LiveSession, prs []github.PRRow, wait *waitMark, now time.Time, stallAfter time.Duration) TriageRow {
 	r := sessionRow(conv, l, true, now)
 	t := TriageRow{Name: r.Name, Session: r.Session, Kind: r.Kind, Cwd: r.Cwd, PID: r.PID, Status: r.Status, Tasks: r.Tasks, Subagents: r.Subagents}
 	if n := transcript.LastSaid(conv.Messages); n >= 0 {
@@ -267,6 +302,9 @@ func triageOf(conv transcript.Conversation, l sessions.LiveSession, prs []github
 		}
 		t.NextWakeFor = cut(scheds[0].Desc, 120)
 	}
+	if wait != nil {
+		t.WaitUntil, t.WaitWhy, t.waitReason = wait.Until.UTC().Format(time.RFC3339), wait.Why, waitText(*wait, now)
+	}
 	t.Bucket, t.Reason = classify(r, t, lastFrom(conv), scheds, now, stallAfter)
 	return t
 }
@@ -293,8 +331,12 @@ func classify(r SessionRow, t TriageRow, said string, scheds []transcript.Schedu
 	if m := matched(asksToRun, said, 160); m != "" {
 		return BucketWaitingOnUser, "asks you to run a command: " + m
 	}
-	if m := matched(waitsOnYou, said, 160); m != "" {
-		return BucketWaitingOnUser, "waits on you: " + m
+	saysExt := matched(notForYou, said, 160)
+	if saysExt == "" {
+		if m := matchedAt(said, addressed(said), 160); m != "" {
+			return BucketWaitingOnUser, "waits on you: " + m
+		}
+		saysExt = matched(waitsExternal, said, 160)
 	}
 	var ready, waiting, fix []string
 	for _, p := range t.OpenPRs {
@@ -311,6 +353,9 @@ func classify(r SessionRow, t TriageRow, said string, scheds []transcript.Schedu
 		return BucketWaitingOnUser, strings.Join(ready, ", ") + " ready to merge: needs your go"
 	}
 	var ext []string
+	if t.WaitUntil != "" {
+		ext = append(ext, t.waitReason)
+	}
 	if t.Tasks > 0 {
 		ext = append(ext, plural(t.Tasks, "background task"))
 	}
@@ -331,10 +376,13 @@ func classify(r SessionRow, t TriageRow, said string, scheds []transcript.Schedu
 		ext = append(ext, w)
 	}
 	ext = append(ext, waiting...)
+	if saysExt != "" {
+		ext = append(ext, "says: "+saysExt)
+	}
 	if len(ext) > 0 {
 		return BucketWaitingOnExternal, strings.Join(ext, "; ")
 	}
-	if m := matched(saysFinished, said, 160); len(t.OpenPRs) == 0 && m != "" && !saysNotFinished.MatchString(said) && !saysMore.MatchString(said) {
+	if m := matched(saysFinished, said, 160); len(t.OpenPRs) == 0 && m != "" && !saysNotFinished.MatchString(said) && !saysMore.MatchString(said) && !pendingDone.MatchString(said) {
 		return BucketDone, "says it's finished: " + m
 	}
 	why := "nothing pending"
@@ -377,6 +425,7 @@ func triageRows(convs []transcript.Conversation, live map[string]sessions.LiveSe
 	}
 	parents := sessions.ParentNamesLoaded(convs)
 	lists := sessions.LoadLists()
+	waits := activeWaits(now)
 	byID := map[string]transcript.Conversation{}
 	for _, c := range convs {
 		byID[c.SessionID] = c
@@ -398,12 +447,18 @@ func triageRows(convs []transcript.Conversation, live map[string]sessions.LiveSe
 		} else if c.Kind == transcript.KindAgy || l.Agy {
 			kind = transcript.KindAgy
 		}
-		r := triageOf(c, l, prs[ownerKey(kind, id)], now, stallAfter)
+		var wait *waitMark
+		if m, ok := waits[id]; ok {
+			wait = &m
+		}
+		r := triageOf(c, l, prs[ownerKey(kind, id)], wait, now, stallAfter)
 		r.Parent = parents[id]
 		r.TodosOpen = lists.OpenFor(r.Name, id, sessions.DefaultList)
 		rows = append(rows, r)
 	}
-	markReapable(rows, DefaultReapAfter)
+	rc := newReapContext(rows)
+	standingOrchestrators(rows, rc)
+	markReapableWith(rows, rc, DefaultReapAfter)
 	sort.SliceStable(rows, func(i, j int) bool {
 		if a, b := bucketOrder[rows[i].Bucket], bucketOrder[rows[j].Bucket]; a != b {
 			return a < b
@@ -414,6 +469,24 @@ func triageRows(convs []transcript.Conversation, live map[string]sessions.LiveSe
 		return rows[i].Session < rows[j].Session
 	})
 	return rows
+}
+
+// standingOrchestrators moves orchestrators out of done and stalled: one
+// sits idle between its sessions' events, and its last message saying
+// there's nothing more for now is no finish. With sessions running under it,
+// it's waiting on them; without, it's idle, never stalled.
+func standingOrchestrators(rows []TriageRow, c reapContext) {
+	for i := range rows {
+		r := &rows[i]
+		if r.Bucket != BucketDone && r.Bucket != BucketStalled || !c.orchestrates(*r) {
+			continue
+		}
+		if n := c.runningKids[r.Name]; n > 0 {
+			r.Bucket, r.Reason = BucketWaitingOnExternal, "an orchestrator with "+plural(n, "running session")+" under it"
+			continue
+		}
+		r.Bucket, r.Reason = BucketIdle, "an orchestrator, idle "+cmpOr(r.Idle, "just now")+" between events, nothing running under it"
+	}
 }
 
 // triageText is triage without --json: a count per bucket, then each
@@ -450,6 +523,9 @@ func triageText(rows []TriageRow) string {
 		}
 		if r.NextWake != "" {
 			fmt.Fprintf(&b, "  next wake-up %s (%s)\n", r.NextWake, r.NextWakeFor)
+		}
+		if r.WaitUntil != "" {
+			fmt.Fprintf(&b, "  marked waiting until %s\n", r.WaitUntil)
 		}
 	}
 	return b.String()

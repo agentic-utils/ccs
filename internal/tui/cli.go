@@ -89,6 +89,10 @@ Usage: ccs [filter] [-- claude-flags...]
                             and since when, its question, last API error, PRs, background tasks and subagents
                             --triage: each in one bucket (waiting_on_user, working, waiting_on_external,
                             done, stalled, idle) with why, its open PRs and next wake-up
+       ccs wait-until <time> [why]
+                            Mark the session running it as waiting on purpose until a time (90m, 2h, 3d,
+                            2026-12-10, "2026-12-10 14:00", 14:00): triage calls it waiting_on_external and
+                            ccs watch reports it neither done nor stalled until then (--clear ends it)
        ccs link install     Make ccs://session/<name> links switch to that session's tab (macOS);
                             also: ccs link status, ccs link uninstall
        ccs watch [flags]    Report changes to your open PRs as JSON lines, and tell the sessions
@@ -380,6 +384,9 @@ func Main(v string) {
 	}
 	if len(args) > 0 && args[0] == "depends" {
 		os.Exit(github.RunDepends(args[1:], os.Stdout, os.Stderr))
+	}
+	if len(args) > 0 && args[0] == "wait-until" {
+		os.Exit(mcp.RunWaitUntil(args[1:], os.Stdout, os.Stderr))
 	}
 	if len(args) > 0 && args[0] == "sessions" {
 		// Its --all is its own (sessions not running too), over the list's
@@ -762,6 +769,7 @@ var cliCommands = map[string]stats.Feature{
 	"claim": "cli.claim", "claims": "cli.claims", "review": "cli.review", "prs": "cli.prs",
 	"orchestrator-report": "cli.orchestrator_report", "depends": "cli.depends", "profile": "cli.profile",
 	"sessions": "cli.sessions", "mcp": "cli.mcp", "stats": "cli.stats", "list-notices": "cli.list_notices",
+	"wait-until": "cli.wait_until",
 }
 
 // recordCLI counts the command (and, for the list, its flags, never their

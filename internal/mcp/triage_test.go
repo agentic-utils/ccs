@@ -85,6 +85,16 @@ func TestTriageBuckets(t *testing.T) {
 			bucket: BucketStalled, reason: "idle 20m, nothing pending"},
 		{id: "idle", status: "idle", idle: 5 * time.Minute, said: "Reading the logs next.",
 			bucket: BucketIdle, reason: "idle 5m, nothing pending"},
+		{id: "watch-tells", status: "idle", idle: time.Hour, said: "Pushed the fix. Nothing for you to do: the pr-events watch will tell me when CI finishes, and then I'll merge.",
+			bucket: BucketWaitingOnExternal, reason: "says: Nothing for you to do: the pr-events watch will tell me when CI finishes"},
+		{id: "watch-tells-me", status: "idle", idle: time.Hour, said: "CI is running on the branch. The watch will tell me when it's green.",
+			bucket: BucketWaitingOnExternal, reason: "says: The watch will tell me when it's green."},
+		{id: "waits-ci", status: "idle", idle: time.Hour, said: "Pushed the tag; waiting on CI for the release build.",
+			bucket: BucketWaitingOnExternal, reason: "says: Pushed the tag; waiting on CI for the release build."},
+		{id: "tell-me", status: "idle", idle: time.Hour, said: "The cutover is staged. Tell me when the DNS change is live.",
+			bucket: BucketWaitingOnUser, reason: "waits on you: Tell me when the DNS change is live."},
+		{id: "when-done", status: "idle", idle: 2 * time.Hour, said: "Asked the worker to tidy up. It'll confirm in its tab when that's done.",
+			bucket: BucketStalled, reason: "idle 2h00m"},
 		{id: "old-cron", status: "idle", idle: 20 * time.Minute, said: "Reading on.", scheds: []transcript.Schedule{{ID: "c", Kind: "cron", Recurring: true, Set: ts(3 * time.Hour)}}, // an earlier process's
 			bucket: BucketStalled, reason: "idle 20m"},
 	}
@@ -447,5 +457,97 @@ func TestTriageCLIAndTool(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(text), &got); err != nil || got.StallAfter != 600 || len(got.Sessions) != 1 || got.Sessions[0].Session != "s-y" {
 		t.Errorf("session_triage with project and stall_after_minutes: %s", text)
+	}
+}
+
+// A session that marked itself waiting (wait_until) is waiting_on_external
+// until then, never done or stalled, so ccs watch has nothing to repeat;
+// once the time passes it's judged as before.
+func TestTriageWaitMark(t *testing.T) {
+	now := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
+	defer stubOwned(nil)()
+	old := waitsPath
+	waitsPath = func() string { return t.TempDir() + "/waits.json" }
+	path := waitsPath()
+	waitsPath = func() string { return path }
+	t.Cleanup(func() { waitsPath = old })
+	if err := setWait("s-check", "check-in", now.Add(26*time.Hour), "the vendor's reply, due Thursday", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := setWait("s-gone", "gone", now.Add(-time.Minute), "", now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	ts := now.Add(-2 * time.Hour).Format(time.RFC3339)
+	conv := func(id string) transcript.Conversation {
+		return transcript.Conversation{SessionID: id, Title: id, LastTimestamp: ts, Messages: []transcript.Message{{Role: "assistant", Text: "All done. Nothing more is needed.", Ts: ts}}}
+	}
+	live := map[string]sessions.LiveSession{
+		"s-check": {PID: 1, Stat: sessions.SessionStat{Status: "idle", Since: now.Add(-2 * time.Hour), Name: "check-in"}},
+		"s-gone":  {PID: 2, Stat: sessions.SessionStat{Status: "idle", Since: now.Add(-2 * time.Hour), Name: "gone"}},
+	}
+	rows := TriageRows([]transcript.Conversation{conv("s-check"), conv("s-gone")}, live, now, DefaultStallAfter)
+	by := map[string]TriageRow{}
+	for _, r := range rows {
+		by[r.Session] = r
+	}
+	if r := by["s-check"]; r.Bucket != BucketWaitingOnExternal || !strings.Contains(r.Reason, "waits until") || !strings.Contains(r.Reason, "the vendor's reply") || r.WaitUntil != "2026-11-18T14:00:00Z" {
+		t.Errorf("marked: %+v", r)
+	}
+	if r := by["s-gone"]; r.Bucket != BucketDone || r.WaitUntil != "" {
+		t.Errorf("a mark that has passed counts for nothing: %+v", r)
+	}
+	prev := map[string]sessionEventRec{"s-check": {Seen: now}}
+	if ev := sessionEvents([]TriageRow{by["s-check"]}, prev, now); len(ev) != 0 {
+		t.Errorf("no done or stalled event while marked: %v", ev)
+	}
+	if !strings.Contains(triageText(rows), "marked waiting until 2026-11-18T14:00:00Z") {
+		t.Errorf("the text shows the mark: %s", triageText(rows))
+	}
+}
+
+// A standing orchestrator idle between events is never done or stalled:
+// waiting on its sessions while some run under it, else idle.
+func TestTriageStandingOrchestrator(t *testing.T) {
+	stubReap(t)
+	defer stubOwned(nil)()
+	now := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
+	os.Remove(sessions.ParentsPath())
+	t.Cleanup(func() { os.Remove(sessions.ParentsPath()) })
+	if err := sessions.SetParents([]sessions.ParentRec{{Child: "worker", ChildID: "id-worker", Parent: "sub", ParentID: "id-sub"}, {Child: "old", ChildID: "id-old", Parent: "lonely", ParentID: "id-lonely"}}); err != nil {
+		t.Fatal(err)
+	}
+	ts := now.Add(-time.Hour).Format(time.RFC3339)
+	said := func(id, text string) transcript.Conversation {
+		return transcript.Conversation{SessionID: id, Title: strings.TrimPrefix(id, "id-"), LastTimestamp: ts, Messages: []transcript.Message{{Role: "assistant", Text: text, Ts: ts}}}
+	}
+	convs := []transcript.Conversation{
+		said("id-sub", "Handed the fix to worker. Nothing more for me to do until it reports back."),
+		said("id-lonely", "Closed the last worker. Nothing left to do."),
+		said("id-quiet-orchestrator", "Reading the backlog next."),
+		said("id-worker", "Reading the logs next."),
+	}
+	idle := sessions.SessionStat{Status: "idle", Since: now.Add(-time.Hour)}
+	live := map[string]sessions.LiveSession{}
+	for _, c := range convs {
+		st := idle
+		st.Name = strings.TrimPrefix(c.SessionID, "id-")
+		live[c.SessionID] = sessions.LiveSession{PID: 1, Stat: st}
+	}
+	rows := TriageRows(convs, live, now, DefaultStallAfter)
+	by := map[string]TriageRow{}
+	for _, r := range rows {
+		by[r.Name] = r
+	}
+	if r := by["sub"]; r.Bucket != BucketWaitingOnExternal || r.Reason != "an orchestrator with 1 running session under it" {
+		t.Errorf("sub, with worker running: %s %q", r.Bucket, r.Reason)
+	}
+	if r := by["lonely"]; r.Bucket != BucketIdle || !strings.Contains(r.Reason, "between events") {
+		t.Errorf("lonely, its sessions all closed: %s %q", r.Bucket, r.Reason)
+	}
+	if r := by["quiet-orchestrator"]; r.Bucket != BucketIdle {
+		t.Errorf("named as one, idle an hour: %s %q", r.Bucket, r.Reason)
+	}
+	if r := by["worker"]; r.Bucket != BucketStalled {
+		t.Errorf("a worker still stalls: %s %q", r.Bucket, r.Reason)
 	}
 }

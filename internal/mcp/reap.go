@@ -46,17 +46,24 @@ func newReapContext(rows []TriageRow) reapContext {
 			c.runningKids[r.Parent]++
 		}
 	}
-	for _, p := range sessions.LoadParents().Parents {
-		if p.Parent != "" {
-			c.hadKids[p.Parent] = true
-		}
-		if p.ParentID != "" {
-			c.hadKids[p.ParentID] = true
-		}
-	}
+	c.hadKids = hadKids()
 	c.teammates = teammateProcs()
 	c.orchID, c.orchName = reportTopID()
 	return c
+}
+
+// hadKids is every parent name and id with a launch-parents record.
+func hadKids() map[string]bool {
+	out := map[string]bool{}
+	for _, p := range sessions.LoadParents().Parents {
+		if p.Parent != "" {
+			out[p.Parent] = true
+		}
+		if p.ParentID != "" {
+			out[p.ParentID] = true
+		}
+	}
+	return out
 }
 
 // isOrchestrator says whether r coordinates others: it launched or adopted
@@ -66,6 +73,11 @@ func newReapContext(rows []TriageRow) reapContext {
 // says nothing about whether it is done.
 func (c reapContext) isOrchestrator(r TriageRow) bool {
 	return c.hadKids[r.Name] || c.hadKids[r.Session] || r.Name == "orchestrator" || strings.HasSuffix(r.Name, "-orchestrator")
+}
+
+// orchestrates is isOrchestrator or r being the orchestrator ccs set up.
+func (c reapContext) orchestrates(r TriageRow) bool {
+	return c.isOrchestrator(r) || r.Session == c.orchID || c.orchName != "" && r.Name == c.orchName
 }
 
 // teammateProcs counts, by lead session id, the running teammate processes:
@@ -158,7 +170,10 @@ func reapBlock(r TriageRow, c reapContext, after time.Duration) string {
 // isn't, why (ReapBlockedBy); one idle with open todos also says so in its
 // reason, so an orchestrator sees work left on a session nobody will close.
 func markReapable(rows []TriageRow, after time.Duration) {
-	c := newReapContext(rows)
+	markReapableWith(rows, newReapContext(rows), after)
+}
+
+func markReapableWith(rows []TriageRow, c reapContext, after time.Duration) {
 	for i := range rows {
 		r := &rows[i]
 		if r.Bucket != BucketIdle && r.Bucket != BucketStalled && r.Bucket != BucketDone {

@@ -55,6 +55,8 @@ func TestTriageBuckets(t *testing.T) {
 			bucket: BucketWaitingOnExternal, reason: "r#4 blocked: after r#3"},
 		{id: "task", status: "idle", idle: time.Hour, said: "Started the monitor.", tasks: []transcript.BgTask{{ID: "m", Kind: "monitor", Started: ts(time.Hour - time.Minute), Expires: now.Add(time.Hour)}},
 			bucket: BucketWaitingOnExternal, reason: "1 background task"},
+		{id: "workflow", status: "idle", idle: 2 * time.Hour, said: "Started the workflow. All done here.", tasks: []transcript.BgTask{{ID: "w", Kind: "workflow", Desc: "Bump the widget library", Started: ts(2 * time.Hour)}},
+			bucket: BucketWaitingOnExternal, reason: "1 background task"},
 		{id: "wakeup", status: "idle", idle: time.Hour, said: "Checking back later.", scheds: []transcript.Schedule{{Kind: "wakeup", Desc: "watching CI", Set: ts(time.Minute), Next: now.Add(20 * time.Minute)}},
 			bucket: BucketWaitingOnExternal, reason: "wakes in 20m (watching CI)"},
 		{id: "cron", status: "idle", idle: time.Hour, said: "Polling.", scheds: []transcript.Schedule{{ID: "c", Kind: "cron", Recurring: true, Desc: "Every 3 minutes: poll", Set: ts(time.Minute)}},

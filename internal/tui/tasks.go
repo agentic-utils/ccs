@@ -79,9 +79,10 @@ func (m model) subagentAlive(conv transcript.Conversation, s transcript.Subagent
 	return m.live[conv.SessionID] && transcript.SubagentAlive(s, m.procStart(conv))
 }
 
-// subagentRunning: alive and still writing, not an idle teammate.
+// subagentRunning: alive and still writing or inside a tool call, not an
+// idle teammate.
 func (m model) subagentRunning(conv transcript.Conversation, s transcript.Subagent) bool {
-	return m.subagentAlive(conv, s) && time.Since(s.LastWrite) < transcript.SubagentIdle
+	return m.subagentAlive(conv, s) && transcript.SubagentWorking(s, time.Now())
 }
 
 // runningSubagents counts conv's subagents still going: only while it's

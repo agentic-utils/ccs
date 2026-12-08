@@ -2242,9 +2242,11 @@ func CodexSandboxArgs(dirs ...string) []string {
 	return append(args, "--add-dir", filepath.Dir(state.SettingsPath))
 }
 
-// BgTask is a background task a session started: a Bash command or a
-// Monitor. Subagents, async or teammates, are counted apart from their own
-// meta.json (subagentsOf), so they never show twice.
+// BgTask is a background task a session started: a Bash command, a Monitor
+// or a Workflow run (its agents, in subagents/workflows/, aren't subagents
+// here: the run is one task until its notification, gaps between its
+// phases included). Subagents, async or teammates, are counted apart from
+// their own meta.json (subagentsOf), so they never show twice.
 type BgTask struct {
 	ID, Kind, Desc, Started string
 	Status                  string    // "" while running; completed, failed or stopped from its notification
@@ -2254,19 +2256,18 @@ type BgTask struct {
 var (
 	taskEnd     = regexp.MustCompile(`<tool-use-id>([^<]+)</tool-use-id>.*?<status>([^<]+)</status>`)
 	monitorLife = regexp.MustCompile(`expires in (\d+)m`)
+	// workflowSummary is a Workflow result's "Summary: …" line.
+	workflowSummary = regexp.MustCompile(`(?m)^Summary: (.+)$`)
 )
 
 // noteCall remembers a call that may start a background task; its result decides.
 func noteCall(conv *Conversation, call toolCall, ts string) {
-	if call.Name != "Bash" && call.Name != "Monitor" {
+	if call.Name != "Bash" && call.Name != "Monitor" && call.Name != "Workflow" {
 		return
 	}
-	var in struct{ Description, Command string }
+	var in struct{ Description, Command, Name string }
 	json.Unmarshal(call.Input, &in)
-	desc := in.Description
-	if desc == "" {
-		desc = in.Command
-	}
+	desc := cmp.Or(in.Description, in.Command, in.Name)
 	conv.calls = append(slices.Clone(conv.calls), BgTask{ID: call.ID, Kind: call.Name, Desc: strings.Join(strings.Fields(desc), " "), Started: ts})
 }
 
@@ -2291,6 +2292,11 @@ func noteResult(conv *Conversation, id string, content json.RawMessage) {
 				mins, _ := strconv.Atoi(m[1])
 				t.Expires = start.Add(time.Duration(mins) * time.Minute)
 			}
+		}
+	case t.Kind == "Workflow" && strings.HasPrefix(s, "Workflow launched in background"):
+		t.Kind = "workflow"
+		if m := workflowSummary.FindStringSubmatch(s); m != nil {
+			t.Desc = strings.Join(strings.Fields(m[1]), " ")
 		}
 	default:
 		return
@@ -2345,12 +2351,103 @@ type Subagent struct {
 	Started   time.Time
 	LastWrite time.Time // its transcript's: a working subagent writes every few seconds
 	Finished  bool
+	// OpenCall: its transcript ends with a tool call that has no result yet
+	// (a long build, a test run), so its silence isn't idleness. Looked at
+	// only for an unfinished one quiet past SubagentIdle.
+	OpenCall bool
 }
 
 // SubagentIdle is how long without a transcript write before an unfinished
 // subagent counts as idle (a teammate waiting to be given work or shut
-// down), not running.
+// down), not running, unless it is inside a tool call (OpenCall).
 const SubagentIdle = 10 * time.Minute
+
+// SubagentCallMax is how long a subagent inside one tool call still counts
+// as running: past any foreground tool's own timeout, so one whose process
+// died mid-call stops counting.
+const SubagentCallMax = 2 * time.Hour
+
+// SubagentWorking: s is writing, or quiet inside a tool call, at now.
+func SubagentWorking(s Subagent, now time.Time) bool {
+	quiet := now.Sub(s.LastWrite)
+	return quiet < SubagentIdle || s.OpenCall && quiet < SubagentCallMax
+}
+
+// openCallTail is how much of a quiet subagent's transcript openCall reads.
+const openCallTail = 256 << 10
+
+// openCalls caches openCall by transcript, while its size and time stay.
+var openCalls = struct {
+	sync.Mutex
+	m map[string]openCallRead
+}{m: map[string]openCallRead{}}
+
+type openCallRead struct {
+	size int64
+	mod  time.Time
+	open bool
+}
+
+// openCall: the transcript at path, of size and mod, ends with a tool_use
+// whose tool_result hasn't been written: the last openCallTail bytes are
+// read, whole lines only, and a result for a call before them is ignored.
+func openCall(path string, size int64, mod time.Time) bool {
+	openCalls.Lock()
+	if r, ok := openCalls.m[path]; ok && r.size == size && r.mod.Equal(mod) {
+		openCalls.Unlock()
+		return r.open
+	}
+	openCalls.Unlock()
+	open := readOpenCall(path, size)
+	openCalls.Lock()
+	openCalls.m[path] = openCallRead{size, mod, open}
+	openCalls.Unlock()
+	return open
+}
+
+func readOpenCall(path string, size int64) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if size > openCallTail {
+		f.Seek(size-openCallTail, io.SeekStart)
+	}
+	r := bufio.NewReader(f)
+	pending := map[string]bool{}
+	for {
+		line, err := r.ReadBytes('\n')
+		if err != nil { // a last line still being written says nothing yet
+			break
+		}
+		var rec struct {
+			Message struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(line, &rec) != nil {
+			continue // the cut first line, or not a message
+		}
+		var bs []struct {
+			Type      string `json:"type"`
+			ID        string `json:"id"`
+			ToolUseID string `json:"tool_use_id"`
+		}
+		if json.Unmarshal(rec.Message.Content, &bs) != nil {
+			continue // plain text content
+		}
+		for _, b := range bs {
+			switch b.Type {
+			case "tool_use":
+				pending[b.ID] = true
+			case "tool_result":
+				delete(pending, b.ToolUseID)
+			}
+		}
+	}
+	return len(pending) > 0
+}
 
 // subagentResumed is how long after its meta.json says finished a
 // subagent's transcript may still be written before it counts as resumed.
@@ -2392,7 +2489,8 @@ func (c *subagentMeta) subagentStarted(transcript string) time.Time {
 }
 
 // subagentsRead is one read of a session's subagents. quiet: none of their
-// transcripts had been written within SubagentIdle (or it has none), so past
+// transcripts had been written within SubagentIdle and none is inside a tool
+// call (or it has none), so past
 // the TTL only a change to the session's own transcript (size: a quiet
 // subagent wakes only through its parent, a SendMessage or a new Agent call)
 // or to its subagents folder (folder: one added or removed) reads them again.
@@ -2462,6 +2560,9 @@ func SubagentsOf(conv Conversation) []Subagent {
 			if s.Finished && s.LastWrite.Sub(mi.ModTime()) > subagentResumed {
 				s.Finished = false
 			}
+			if quiet := time.Since(s.LastWrite); !s.Finished && quiet >= SubagentIdle && quiet < SubagentCallMax {
+				s.OpenCall = openCall(transcript, info.Size(), s.LastWrite)
+			}
 		}
 		subs = append(subs, s)
 	}
@@ -2476,7 +2577,9 @@ func SubagentsOf(conv Conversation) []Subagent {
 	})
 	quiet := true
 	for _, sub := range subs {
-		if time.Since(sub.LastWrite) < SubagentIdle {
+		// One inside a tool call wakes by itself when the call returns, not
+		// through its parent, so it is looked at again every TTL.
+		if time.Since(sub.LastWrite) < SubagentIdle || sub.OpenCall {
 			quiet = false
 		}
 	}

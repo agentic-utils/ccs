@@ -34,9 +34,10 @@ func SubagentAlive(s Subagent, since time.Time) bool {
 	return !s.Finished && !s.Started.Before(since)
 }
 
-// SubagentRunning: alive and still writing, not an idle teammate.
+// SubagentRunning: alive and still writing or inside a tool call
+// (SubagentWorking), not an idle teammate.
 func SubagentRunning(s Subagent, since, now time.Time) bool {
-	return SubagentAlive(s, since) && now.Sub(s.LastWrite) < SubagentIdle
+	return SubagentAlive(s, since) && SubagentWorking(s, now)
 }
 
 // ToolSummary is the part of a tool call's input a person would check first.

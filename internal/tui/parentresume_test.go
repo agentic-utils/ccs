@@ -177,7 +177,7 @@ func TestHooksCheckOnFocusOnlyReads(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", dir)
 	settings := filepath.Join(dir, "settings.json")
-	body := []byte(`{"hooks":{"PermissionRequest":[{"matcher":"*","hooks":[{"type":"command","command":"/opt/homebrew/bin/ccs hook permission","timeout":1860}]}]}}`)
+	body := []byte(`{"hooks":{"PermissionRequest":[{"matcher":"*","hooks":[{"type":"command","command":"/opt/homebrew/bin/ccs hook permission","timeout":2000000}]}]}}`)
 	os.WriteFile(settings, body, 0o600)
 	old := hooksOutOfDate
 	hooksOutOfDate = mcp.HooksOutOfDate

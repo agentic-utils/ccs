@@ -29,7 +29,8 @@ func TestNotHeldSaysWhy(t *testing.T) {
 	}{
 		{"codex", model{}, codex, "ccs can't answer codex's questions"},
 		{"no permission hook", model{permHookOff: true, heldPrompt: map[string]mcp.HeldPrompt{}}, ask, "run ccs hook install"},
-		{"held past its wait", model{chatStatus: since(mcp.MaxHookWait + time.Minute), heldPrompt: map[string]mcp.HeldPrompt{}}, ask, "ccs let it go after 30m"},
+		{"waiting past Claude Code's hook limit", model{chatStatus: since(mcp.HookTimeout + time.Minute), heldPrompt: map[string]mcp.HeldPrompt{}}, ask, "Claude Code stopped ccs's hook after 23 days"},
+		{"waiting an hour is still held", model{chatStatus: since(time.Hour), heldPrompt: map[string]mcp.HeldPrompt{}}, ask, "its hook never reached ccs"},
 		{"no holder", model{chatStatus: since(time.Minute)}, ask, "nothing in ccs is holding questions"},
 		{"holder without it", model{chatStatus: since(time.Minute), heldPrompt: map[string]mcp.HeldPrompt{}}, ask, "its hook never reached ccs"},
 	} {

@@ -176,8 +176,10 @@ var (
 // --allow-write (or another ccs) does, every prompt from the hook is held
 // for this list, whatever the focus, since questions arrive while you're
 // in another window, until it's answered (here or on the page), sent
-// back with T, or after tuiHoldWait, or ccs quits or yields to ccs serve;
-// none of those but an answer decides anything. With ^T A on in ccs,
+// back, or ccs quits or yields to ccs serve (both hand it on to the next
+// holder); none of those but an answer decides anything. There is no time
+// limit: only Claude Code's own limit on the hook (mcp.HookTimeout) or the
+// session ending lets it go. With ^T A on in ccs,
 // ccs selects the session holding it (autoSelect), so the question is in
 // front of you when you come back.
 var tuiHold struct {
@@ -185,14 +187,10 @@ var tuiHold struct {
 	h *mcp.Holder
 }
 
-// tuiHoldWait is how long this ccs holds a prompt: the hook's longest.
-const tuiHoldWait = mcp.MaxHookWait
-
 // tuiHoldConfig is how this ccs holds: every prompt (no MayHold: focus
-// doesn't matter), no key-press release, tuiHoldWait, and it yields to ccs
-// serve.
+// doesn't matter), no time limit (no Wait), and it yields to ccs serve.
 func tuiHoldConfig() mcp.HoldConfig {
-	return mcp.HoldConfig{Who: "tui", Wait: func() time.Duration { return tuiHoldWait }, Yields: true}
+	return mcp.HoldConfig{Who: "tui", Yields: true}
 }
 
 // newTUIHolder makes this ccs's holder; stubbed in tests.

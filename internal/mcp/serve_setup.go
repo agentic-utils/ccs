@@ -93,7 +93,7 @@ func ReadServeSetup() (ServeSetup, error) {
 	if f.addr != defaultServeAddr {
 		s.Extra = append(s.Extra, "--addr="+f.addr)
 	}
-	if f.hookWait != maxHookWait {
+	if f.hookWait != 0 {
 		s.Extra = append(s.Extra, "--hook-wait="+f.hookWait.String())
 	}
 	return s, nil

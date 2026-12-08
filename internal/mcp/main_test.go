@@ -19,11 +19,13 @@ import (
 
 // Hook test state, read by the stubs TestMain installs: otherPeer makes the
 // hook see another user listening; testClock, non-zero, is the hook's clock
-// (unix ns), moved on by its sleeps; testOwnFile is its own session file.
+// (unix ns), moved on by its sleeps; testOwnFile is its own session file;
+// testParent, non-zero, is its parent pid (its claude).
 var (
 	otherPeer   atomic.Bool
 	testClock   atomic.Int64
 	testOwnFile atomic.Pointer[ownFile]
+	testParent  atomic.Int64
 )
 
 // TestMain keeps tests off the machine, as in tui's TestMain: launch_session
@@ -95,6 +97,12 @@ func TestMain(m *testing.M) {
 		time.Sleep(d)
 	}
 	hookRedial = 20 * time.Millisecond
+	hookParent = func() int {
+		if v := testParent.Load(); v != 0 {
+			return int(v)
+		}
+		return os.Getppid()
+	}
 	handoffFresh.Store(0)                            // a handoff a test leaves behind never makes a later hook wait; stubHandoffFresh turns it on
 	hookPeerUID = func(c net.Conn) (uint32, error) { // otherPeer makes the listener another user
 		if otherPeer.Load() {
@@ -106,7 +114,6 @@ func TestMain(m *testing.M) {
 	sock, _ := os.MkdirTemp("/tmp", "ccsh") // a socket path must be short
 	hookSockPath = func() string { return filepath.Join(sock, "h.sock") }
 	claudeSettingsPath = func() string { return filepath.Join(dir, "claude-settings.json") }
-	keyIdle = func() (time.Duration, bool) { return 0, false } // never the Mac's keyboard
 	transcript.CodexHome = func() string { return filepath.Join(dir, "codex") }
 	proc.PsAll = func() (string, error) { return "", nil }
 	proc.PsTree = func() (string, error) { return "", nil }

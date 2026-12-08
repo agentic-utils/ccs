@@ -137,10 +137,9 @@ func newServer(cfg serveConfig) *server {
 	rand.Read(key)
 	s := &server{cfg: cfg, csrfKey: key, limits: newRateLimits(), now: time.Now, slots: make(chan struct{}, serveSlots)}
 	s.hold = NewHolder(HoldConfig{
-		Who:        "serve",
-		Wait:       func() time.Duration { return s.cfg.hookWait },
-		KeyRelease: func() bool { return !s.cfg.preview }, // in a preview the user is at the Mac by design
-		Now:        func() time.Time { return s.now() },
+		Who:  "serve",
+		Wait: func() time.Duration { return s.cfg.hookWait },
+		Now:  func() time.Time { return s.now() },
 	})
 	s.prompts = s.hold.book
 	return s
@@ -170,7 +169,7 @@ func parseServeFlags(args []string, stderr io.Writer) (f serveFlags, code int) {
 	fs.StringVar(&f.aud, "aud", "", "the Access application's AUD tag (required)")
 	fs.StringVar(&f.emails, "email", "", "comma-separated emails allowed in (required)")
 	fs.BoolVar(&f.write, "allow-write", false, "allow sending, launching, closing and restarting (read-only without it)")
-	fs.DurationVar(&f.hookWait, "hook-wait", maxHookWait, "with --allow-write: how long a prompt from `ccs hook permission` waits for the page before it shows in its tab (at most 30m)")
+	fs.DurationVar(&f.hookWait, "hook-wait", 0, "with --allow-write: how long a prompt from `ccs hook permission` is held before ccs lets it go (default 0: until it's answered, here or in its tab; Claude Code shows it in its tab all the while)")
 	fs.IntVar(&f.parentPID, "parent-pid", 0, "exit once this process is no longer the parent (used by ccs's ^X B preview)")
 	fs.BoolVar(&f.preview, "preview", false, "a preview for this Mac's browser at http://127.0.0.1:<port>, with no Cloudflare Access (read-only unless --allow-write)")
 	fs.Usage = func() {
@@ -203,8 +202,8 @@ func parseServeFlags(args []string, stderr io.Writer) (f serveFlags, code int) {
 		fmt.Fprintln(stderr, "ccs serve:", err)
 		return f, 2
 	}
-	if f.hookWait <= 0 || f.hookWait > maxHookWait {
-		fmt.Fprintln(stderr, "ccs serve: --hook-wait must be more than 0 and at most", maxHookWait)
+	if f.hookWait < 0 || f.hookWait > HookTimeout {
+		fmt.Fprintln(stderr, "ccs serve: --hook-wait must be 0 (until answered) or a duration up to", HookTimeout)
 		return f, 2
 	}
 	if !f.preview {
@@ -317,7 +316,11 @@ func RunServe(args []string, stdout, stderr io.Writer, load func() ([]transcript
 			return 1
 		}
 		defer stopControl()
-		fmt.Fprintf(stdout, "ccs serve: holding prompts from `ccs hook permission` for up to %s each\n", f.hookWait)
+		if f.hookWait > 0 {
+			fmt.Fprintf(stdout, "ccs serve: holding prompts from `ccs hook permission` for up to %s each\n", f.hookWait)
+		} else {
+			fmt.Fprintln(stdout, "ccs serve: holding prompts from `ccs hook permission` until they're answered")
+		}
 	}
 	srv := &http.Server{
 		Handler:           s.handler(),

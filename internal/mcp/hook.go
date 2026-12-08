@@ -37,17 +37,18 @@ import (
 // in ccs's own folder.
 var hookSockPath = func() string { return filepath.Join(filepath.Dir(state.SettingsPath), "serve-hook.sock") }
 
-// hookTimeout is the timeout `ccs hook install` gives the hook in Claude
-// Code's settings (seconds): above maxHookWait, so ccs serve always lets the
-// hook go first.
-const hookTimeout = 1860
+// hookTimeout is the timeout `ccs hook install` gives the permission hook in
+// Claude Code's settings (seconds), about 23 days: the hold has no limit of
+// its own, so this is the only one. Claude Code documents no maximum, but
+// it times hooks with a JavaScript timer, which can't wait more than
+// 2^31-1 ms (about 24.8 days; longer fires at once), so stay below that.
+// Once it passes, Claude Code stops the hook and the question is only in its
+// tab: no hook runs for it again, so nothing can hold it afresh.
+const hookTimeout = 2_000_000
 
-// maxHookWait is the longest a prompt is held (ccs serve's --hook-wait,
-// and the TUI's hold); MaxHookWait for the TUI.
-const maxHookWait = 30 * time.Minute
-
-// MaxHookWait is maxHookWait, for the TUI's hold.
-const MaxHookWait = maxHookWait
+// HookTimeout is hookTimeout as a duration: how long a question can be held
+// at most, Claude Code's limit on the hook.
+const HookTimeout = time.Duration(hookTimeout) * time.Second
 
 // hookRequest is the part of Claude Code's hook input ccs uses.
 type hookRequest struct {
@@ -206,7 +207,8 @@ func runChildNotices(args []string, stdout, stderr io.Writer) int {
 // hookAckWait, a reply for another prompt, an answer that doesn't fit the
 // question) prints nothing, so Claude Code asks in the tab as usual. Once
 // held, a hand-back or a dropped connection makes it dial again until its
-// own wait is over or hookMaxWait has passed since it started.
+// own wait is over or its session has ended. hookMaxWait, just under Claude
+// Code's own limit, only makes it end before Claude Code would stop it.
 func permissionHook(stdin io.Reader, stdout io.Writer) {
 	raw, err := io.ReadAll(io.LimitReader(stdin, 4<<20))
 	if err != nil {
@@ -217,7 +219,7 @@ func permissionHook(stdin io.Reader, stdout io.Writer) {
 		return
 	}
 	deadline := hookNow().Add(hookMaxWait)
-	own := &ownWait{session: req.SessionID, start: hookNow()}
+	own := &ownWait{session: req.SessionID, start: hookNow(), parent: hookParent()}
 	own.observe()
 	stopWatch := own.watch()
 	defer stopWatch()
@@ -256,10 +258,11 @@ func permissionHook(stdin io.Reader, stdout io.Writer) {
 	fmt.Fprintln(stdout, string(out))
 }
 
-// hookMaxWait is how long a hook goes on, redials included: maxHookWait
-// from its start. hookNow and hookSleep are the clock; stubbed in tests.
+// hookMaxWait is how long a hook goes on, redials included: a minute short
+// of Claude Code's own limit on it, so it ends by itself first. hookNow and
+// hookSleep are the clock; stubbed in tests.
 var (
-	hookMaxWait = maxHookWait
+	hookMaxWait = HookTimeout - time.Minute
 	hookNow     = time.Now
 	hookSleep   = time.Sleep
 )
@@ -316,6 +319,10 @@ func hookOnce(req hookRequest, waitAt int64, deadline time.Time) (reply *hookRep
 // hookPeerUID is peerUID; stubbed in tests.
 var hookPeerUID = peerUID
 
+// hookParent is the hook's parent process, its claude: a different one later
+// (launchd, once claude has gone) means the session ended. Stubbed in tests.
+var hookParent = os.Getppid
+
 // hookSessionFile is the hook's own session file: its parent is claude.
 // Stubbed in tests.
 var hookSessionFile = func() (sessions.SessionFile, error) { return sessions.ReadSessionFile(os.Getppid()) }
@@ -331,6 +338,7 @@ const ownWaitWindow = 5 * time.Second
 type ownWait struct {
 	session string
 	start   time.Time
+	parent  int // the hook's claude process at its start
 	mu      sync.Mutex
 	stamp   int64
 }
@@ -382,10 +390,14 @@ func (w *ownWait) known() bool {
 	return w.at() != 0 || hookNow().Sub(w.start) > ownWaitWindow
 }
 
-// over says the session's no longer waiting on this prompt: another
-// session in the file, a status other than waiting, or a different wait.
-// An unreadable file says nothing, so the hook keeps trying.
+// over says the session's no longer waiting on this prompt: its claude has
+// gone (the hook's parent changed), another session in the file, a status
+// other than waiting, or a different wait. An unreadable file says nothing,
+// so the hook keeps trying.
 func (w *ownWait) over() bool {
+	if w.parent != 0 && hookParent() != w.parent {
+		return true // the session ended: nothing is left to answer
+	}
 	f, err := hookSessionFile()
 	if err != nil {
 		return false
@@ -580,6 +592,24 @@ func isOurHookFor(entry any, sub string) bool {
 	return false
 }
 
+// isCurrentHookFor: an entry holding ccs's hook for h with h's timeout, as
+// this ccs installs it. One with another timeout (an older ccs's, such as the
+// permission hook's 30 minutes) is out of date: `ccs hook install` replaces it.
+func isCurrentHookFor(entry any, h ourHook) bool {
+	m, _ := entry.(map[string]any)
+	hs, _ := m["hooks"].([]any)
+	for _, x := range hs {
+		if hm, ok := x.(map[string]any); ok {
+			c, _ := hm["command"].(string)
+			t, _ := hm["timeout"].(float64)
+			if isOurCommandFor(c, h.Sub) && int(t) == h.Timeout {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // withoutOurs drops ccs's permission hook from each group.
 func withoutOurs(entries []any) []any { return withoutOursFor(entries, "permission") }
 
@@ -629,14 +659,21 @@ func editHookSettings(path string, install bool) (string, error) {
 	if hooks == nil {
 		hooks = map[string]any{}
 	}
-	var changed []string
+	var changed, updated []string
 	for _, h := range ourHooks {
 		entries, _ := hooks[h.Event].([]any)
-		had := slices.ContainsFunc(entries, func(e any) bool { return isOurHookFor(e, h.Sub) })
+		ours := slices.ContainsFunc(entries, func(e any) bool { return isOurHookFor(e, h.Sub) })
+		had := ours
+		if install { // an older ccs's hook with another timeout is replaced
+			had = slices.ContainsFunc(entries, func(e any) bool { return isCurrentHookFor(e, h) })
+		}
 		if had == install {
 			continue
 		}
 		changed = append(changed, h.Event)
+		if install && ours {
+			updated = append(updated, h.Event)
+		}
 		kept := withoutOursFor(entries, h.Sub)
 		if install {
 			kept = append(kept, hookEntryFor(h, hookCommandFor(h.Sub)))
@@ -677,6 +714,9 @@ func editHookSettings(path string, install bool) (string, error) {
 		os.Remove(path + removedSuffix)
 	} else {
 		os.WriteFile(path+removedSuffix, nil, 0o600)
+	}
+	if install && len(updated) == len(changed) {
+		return "updated ccs's " + hookList(changed) + " in " + path + " (the old file is beside it, .before-ccs-hook). Sessions started from now on use it; restart running ones to pick it up.", nil
 	}
 	if install {
 		return "added ccs's " + hookList(changed) + " to " + path + " (the old file is beside it, .before-ccs-hook). Sessions started from now on use it; restart running ones to pick it up.", nil
@@ -741,6 +781,7 @@ func writeThrough(path string, data []byte) error {
 type HookState struct {
 	Event     string
 	Installed bool
+	Stale     bool // installed, but by an older ccs with another timeout: `ccs hook install` updates it
 }
 
 // HookStatus reads Claude Code's settings, the file `ccs hook install`
@@ -762,13 +803,15 @@ func hookStatusIn(path string) ([]HookState, error) {
 	out := make([]HookState, 0, len(ourHooks))
 	for _, h := range ourHooks {
 		entries, _ := hooks[h.Event].([]any)
-		out = append(out, HookState{Event: h.Event, Installed: slices.ContainsFunc(entries, func(e any) bool { return isOurHookFor(e, h.Sub) })})
+		ours := slices.ContainsFunc(entries, func(e any) bool { return isOurHookFor(e, h.Sub) })
+		current := slices.ContainsFunc(entries, func(e any) bool { return isCurrentHookFor(e, h) })
+		out = append(out, HookState{Event: h.Event, Installed: ours, Stale: ours && !current})
 	}
 	return out, nil
 }
 
-// HooksOutOfDate is the events of ccs's hooks missing from the settings
-// when they ought to be there: at least one is (installed by a ccs that had
+// HooksOutOfDate is the events of ccs's hooks missing from the settings, or
+// there with an older ccs's timeout (Stale), when they ought to be there: at least one is (installed by a ccs that had
 // fewer), or none is but `ccs hook install` has edited this file before
 // (its backup is beside it) and `ccs hook uninstall` wasn't the last edit,
 // so the hooks were lost, as when the file is replaced by a copy without
@@ -785,7 +828,8 @@ func HooksOutOfDate() []string {
 	for _, s := range st {
 		if s.Installed {
 			some = true
-		} else {
+		}
+		if !s.Installed || s.Stale {
 			missing = append(missing, s.Event)
 		}
 	}
@@ -818,11 +862,13 @@ func runHookStatus(stdout, stderr io.Writer) int {
 		state := "installed"
 		if !s.Installed {
 			state, missing = "missing", missing+1
+		} else if s.Stale {
+			state, missing = "out of date", missing+1
 		}
 		fmt.Fprintf(stdout, "%-18s %s\n", s.Event, state)
 	}
 	if missing > 0 {
-		fmt.Fprintf(stdout, "run `ccs hook install` to add the missing (%s)\n", claudeSettingsPath())
+		fmt.Fprintf(stdout, "run `ccs hook install` to add or update them (%s)\n", claudeSettingsPath())
 		return 1
 	}
 	return 0

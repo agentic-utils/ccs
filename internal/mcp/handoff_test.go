@@ -143,7 +143,7 @@ func TestFinalNoDecisionDoesntRedial(t *testing.T) {
 	}
 }
 
-// The hook gives up maxHookWait after it started, redials included, and
+// The hook gives up hookMaxWait after it started, redials included, and
 // prints nothing. The clock is stubbed: a sleep moves it on.
 func TestHookRedialDeadline(t *testing.T) {
 	stubOwnFile(t, "waiting", time.Now())
@@ -156,6 +156,46 @@ func TestHookRedialDeadline(t *testing.T) {
 	}
 	if d := time.Duration(testClock.Load() - start); d < time.Second || d > 3*time.Second {
 		t.Errorf("gave up after %s of hook time, not at its deadline", d)
+	}
+}
+
+// With no holder for longer than the old 30-minute limit (ccs quit and
+// came back later), a handed-back hook still dials, and the next holder
+// holds and answers its question. The clock is stubbed: a sleep moves it on.
+func TestHookRedialsPastThirtyMinutes(t *testing.T) {
+	stubOwnFile(t, "waiting", time.Now())
+	testClock.Store(time.Now().UnixNano())
+	t.Cleanup(func() { testClock.Store(0) })
+	start := testClock.Load()
+	out := handedOff(t)
+	for time.Duration(testClock.Load()-start) < 2*time.Hour {
+		time.Sleep(10 * time.Millisecond)
+		testClock.Add(int64(10 * time.Minute)) // ccs is away for hours of hook time
+	}
+	select {
+	case got := <-out:
+		t.Fatalf("the hook gave up after %s of hook time: %q", time.Duration(testClock.Load()-start), got)
+	default:
+	}
+	answerBlue(t, tuiHolder(t, focusedNow(), 0), out)
+}
+
+// A hook left with no holder stops, printing nothing, once its session has
+// ended: its claude has gone, so its parent is another process (launchd).
+func TestHookStopsWhenItsSessionEnds(t *testing.T) {
+	stubOwnFile(t, "waiting", time.Now())
+	testParent.Store(4242)
+	t.Cleanup(func() { testParent.Store(0) })
+	out := handedOff(t)
+	time.Sleep(5 * hookRedial)
+	select {
+	case got := <-out:
+		t.Fatalf("the hook stopped while its session ran: %q", got)
+	default:
+	}
+	testParent.Store(1) // claude exited: the hook is launchd's now
+	if got := hookOutput(t, out); got != "" {
+		t.Errorf("an ended session's hook prints nothing: %q", got)
 	}
 }
 

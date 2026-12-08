@@ -9,8 +9,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -219,48 +219,32 @@ func checkPromptChoice(t *testing.T, choice, want string) {
 	}
 }
 
-// A key pressed on the Mac after the prompt arrived lets it go to its tab;
-// so does the wait running out. Neither decides anything.
-func TestHeldPromptsGoBackToTheirTab(t *testing.T) {
-	oldPoll, oldIdle := keyPoll, keyIdle
-	t.Cleanup(func() { keyPoll, keyIdle = oldPoll, oldIdle })
-	keyPoll = 10 * time.Millisecond
-
-	t.Run("a key on the Mac", func(t *testing.T) {
-		var mu sync.Mutex
-		idle := time.Hour // no key since long before the prompt
-		keyIdle = func() (time.Duration, bool) { mu.Lock(); defer mu.Unlock(); return idle, true }
-		s := hookServer(t, time.Minute)
+// A held prompt has no time limit: it stays held however long the answer
+// takes, whatever happens on the Mac's keyboard, and goes to its tab only
+// when it's answered there, its session ends, or a --hook-wait set on
+// purpose runs out. None of those decides anything.
+func TestHeldPromptsHaveNoTimeLimit(t *testing.T) {
+	t.Run("no limit by default", func(t *testing.T) {
+		if w := NewHolder(HoldConfig{}).cfg.Wait(); w != 0 {
+			t.Errorf("a holder's default wait is %s, not none", w)
+		}
+		s := hookServer(t, 0)
 		out := runHook(t, bashHook)
 		waitHeld(t, s)
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(200 * time.Millisecond)
 		if len(s.prompts.list("")) != 1 {
-			t.Fatal("no key pressed since: it stays held")
+			t.Fatal("with no --hook-wait it stays held")
 		}
-		mu.Lock()
-		idle = 0 // a key just now
-		mu.Unlock()
-		if got := hookOutput(t, out); got != "" {
-			t.Errorf("a key on the Mac: %q", got)
+		select {
+		case got := <-out:
+			t.Errorf("the hook returned while held: %q", got)
+		default:
 		}
 	})
-	t.Run("the wait runs out", func(t *testing.T) {
-		keyIdle = func() (time.Duration, bool) { return time.Hour, true }
+	t.Run("a --hook-wait set on purpose runs out", func(t *testing.T) {
 		hookServer(t, 50*time.Millisecond)
 		if got := hookOutput(t, runHook(t, bashHook)); got != "" {
 			t.Errorf("the wait ran out: %q", got)
-		}
-	})
-	t.Run("a preview", func(t *testing.T) {
-		// The user is at the Mac by design: keys don't let it go.
-		keyIdle = func() (time.Duration, bool) { return 0, true }
-		s := hookServer(t, time.Minute)
-		s.cfg.preview = true
-		runHook(t, bashHook)
-		waitHeld(t, s)
-		time.Sleep(50 * time.Millisecond)
-		if len(s.prompts.list("")) != 1 {
-			t.Error("a preview keeps it held through key presses")
 		}
 	})
 }
@@ -288,8 +272,11 @@ func TestHookInstall(t *testing.T) {
 	if got["model"] != "opus" || hooks["PreToolUse"] == nil || len(pr) != 1 || !isOurHook(pr[0]) {
 		t.Errorf("settings after install: %s", b)
 	}
-	if !strings.Contains(string(b), `"timeout": 1860`) {
-		t.Errorf("the hook's timeout must outlast the longest wait: %s", b)
+	if !strings.Contains(string(b), `"timeout": 2000000`) {
+		t.Errorf("the hook's timeout is Claude Code's longest safe one, ~23 days: %s", b)
+	}
+	if HookTimeout >= time.Duration(1<<31-1)*time.Millisecond {
+		t.Errorf("HookTimeout %s must stay under a JavaScript timer's longest wait", HookTimeout)
 	}
 	if old, _ := os.ReadFile(path + ".before-ccs-hook"); !strings.Contains(string(old), "guard") {
 		t.Error("the old settings are kept beside them")
@@ -307,6 +294,49 @@ func TestHookInstall(t *testing.T) {
 	os.WriteFile(path, []byte(`{not json`), 0o600)
 	if _, err := editHookSettings(path, true); err == nil {
 		t.Error("invalid settings are left alone")
+	}
+}
+
+// An older ccs's permission hook, with its 30-minute timeout, is out of
+// date: status says so (and the TUI's header with it), and install replaces
+// it with the current one, keeping every other hook.
+func TestHookInstallUpdatesAnOldTimeout(t *testing.T) {
+	path := claudeSettingsPath()
+	t.Cleanup(func() { os.Remove(path); os.Remove(path + backupSuffix); os.Remove(path + removedSuffix) })
+	if _, err := editHookSettings(path, true); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(path)
+	old := strings.Replace(string(b), `"timeout": 2000000`, `"timeout": 1860`, 1)
+	if old == string(b) {
+		t.Fatalf("no permission hook timeout to age: %s", b)
+	}
+	os.WriteFile(path, []byte(old), 0o600)
+	st, err := hookStatusIn(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range st {
+		if want := s.Event == "PermissionRequest"; !s.Installed || s.Stale != want {
+			t.Errorf("%s: installed %v stale %v", s.Event, s.Installed, s.Stale)
+		}
+	}
+	if got := HooksOutOfDate(); !slices.Equal(got, []string{"PermissionRequest"}) {
+		t.Errorf("out of date: %v", got)
+	}
+	var out, errb strings.Builder
+	if code := runHookStatus(&out, &errb); code != 1 || !strings.Contains(out.String(), "out of date") {
+		t.Errorf("status %d: %s", code, out.String())
+	}
+	if msg, err := editHookSettings(path, true); err != nil || !strings.Contains(msg, "updated") {
+		t.Fatalf("%q %v", msg, err)
+	}
+	b, _ = os.ReadFile(path)
+	if strings.Contains(string(b), `"timeout": 1860`) || strings.Count(string(b), "hook permission") != 1 {
+		t.Errorf("settings after the update: %s", b)
+	}
+	if got := HooksOutOfDate(); len(got) != 0 {
+		t.Errorf("still out of date: %v", got)
 	}
 }
 

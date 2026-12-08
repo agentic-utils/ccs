@@ -161,13 +161,13 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "read_session",
-		"description": "Read a session's messages (user and Claude text; tool calls are not included, except AskUserQuestion: each question with its numbered options, and the user's answer with any notes they added, are messages of their own where they were asked). Long messages are cut. Page with offset/limit; with query, only messages containing it (plus their neighbours) are returned.",
+		"description": "Read a session's messages (user and Claude text; tool calls are not included, except AskUserQuestion: each question with its numbered options, and the user's answer with any notes they added, are messages of their own where they were asked). Long messages are cut. Page with offset/limit; with query, only messages containing it (plus their neighbours) are returned. A negative offset with no query on a big transcript (over 32 MB) reads only its end: the entries are then numbered back from the newest ([-1]) and the total isn't given.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"session_id": map[string]any{"type": "string", "description": "full id, or a unique prefix"},
 				"query":      map[string]any{"type": "string", "description": "optional: only messages containing this, with one message of context either side"},
-				"offset":     map[string]any{"type": "integer", "description": "index of the first message to return (default 0; negative counts from the end)"},
+				"offset":     map[string]any{"type": "integer", "description": "index of the first message to return (default 0; negative counts from the end, and is the fast way to read a session's newest messages)"},
 				"limit":      map[string]any{"type": "integer", "description": "default 40, at most 200"},
 			},
 			"required": []string{"session_id"},
@@ -808,6 +808,19 @@ func Call(name string, raw json.RawMessage, load mcpSource) (string, error) {
 	if name == "session_triage" || name == "list_sessions" && a.LiveOnly {
 		load = liveOr(load)
 	}
+	if name == "read_session" && LoadOne != nil {
+		if text, ok, err := readTail(a.SessionID, a.Query, a.Offset, clampInt(a.Limit, 40, 200)); ok {
+			return text, err
+		}
+		convs, err := LoadOne(a.SessionID)
+		if err != nil {
+			return "", fmt.Errorf("couldn't read sessions: %v", err)
+		}
+		if len(convs) == 0 && a.SessionID != "" {
+			return "", fmt.Errorf("no session %q", a.SessionID)
+		}
+		return mcpRead(convs, a.SessionID, a.Query, a.Offset, clampInt(a.Limit, 40, 200))
+	}
 	convs, err := load()
 	if err != nil {
 		return "", fmt.Errorf("couldn't read sessions: %v", err)
@@ -899,6 +912,11 @@ func clampInt(v, def, hi int) int {
 
 // Header is one session's summary line for search and list results.
 func Header(c transcript.Conversation) string {
+	return headerWith(c, fmt.Sprintf("%d messages", len(c.Messages)))
+}
+
+// headerWith is Header with size in place of its message count.
+func headerWith(c transcript.Conversation, size string) string {
 	kind, resume := "claude", "claude --resume "
 	switch c.Kind {
 	case transcript.KindCodex:
@@ -906,9 +924,9 @@ func Header(c transcript.Conversation) string {
 	case transcript.KindAgy:
 		kind, resume = transcript.KindAgy, "agy --conversation "
 	}
-	return fmt.Sprintf("%s · %s\n  kind %s · session %s · project %s · last active %s (%s) · %d messages\n  resume: cd %s && %s%s",
+	return fmt.Sprintf("%s · %s\n  kind %s · session %s · project %s · last active %s (%s) · %s\n  resume: cd %s && %s%s",
 		transcript.GetTopic(c), transcript.ShortModel(c), kind, c.SessionID, c.Cwd, transcript.FormatTimestamp(c.LastTimestamp), transcript.FormatAgo(c.LastTimestamp, time.Now()),
-		len(c.Messages), c.Cwd, resume, c.SessionID)
+		size, c.Cwd, resume, c.SessionID)
 }
 
 func mcpSearch(convs []transcript.Conversation, query string, n int) (string, error) {
@@ -1055,39 +1073,43 @@ func mcpRead(convs []transcript.Conversation, id, query string, offset, limit in
 	}
 	b.WriteString("\n")
 	for _, i := range page {
-		e := entries[i]
-		if e.msg < 0 {
-			fmt.Fprintf(&b, "\n[%d] %s %s:\n%s\n", i, transcript.FormatTimestamp(e.ts), e.who, cutText(e.text))
-			continue
-		}
-		m := c.Messages[e.msg]
-		who, text := "Claude", transcript.CleanText(m.Text)
-		if c.Kind == transcript.KindAgy {
-			who = "Agy"
-		}
-		if m.Role == "sent" {
-			who = "Claude, to " + transcript.ShortAddr(m.To)
-		}
-		if ev, ok := transcript.ChannelParts(text); ok && m.Role == "channel" {
-			who, text = "Note", ev.Line()
-			if ev.Link != "" {
-				text += "\n" + ev.Link
-			}
-			if ev.Detail != "" {
-				text += "\n" + ev.Detail
-			}
-		}
-		if m.Role == "user" {
-			who = "User"
-			if from, body, ok := transcript.PeerParts(text); ok {
-				who, text = "From "+from, body
-			} else if tag, summary, ok := transcript.HarnessNote(text); ok {
-				who, text = "Note", tag+" · "+summary
-			}
-		}
-		fmt.Fprintf(&b, "\n[%d] %s %s:\n%s\n", i, transcript.FormatTimestamp(m.Ts), who, cutText(text))
+		writeEntry(&b, c, entries[i], i)
 	}
 	return b.String(), nil
+}
+
+// writeEntry writes one read_session entry, numbered i.
+func writeEntry(b *strings.Builder, c transcript.Conversation, e readEntry, i int) {
+	if e.msg < 0 {
+		fmt.Fprintf(b, "\n[%d] %s %s:\n%s\n", i, transcript.FormatTimestamp(e.ts), e.who, cutText(e.text))
+		return
+	}
+	m := c.Messages[e.msg]
+	who, text := "Claude", transcript.CleanText(m.Text)
+	if c.Kind == transcript.KindAgy {
+		who = "Agy"
+	}
+	if m.Role == "sent" {
+		who = "Claude, to " + transcript.ShortAddr(m.To)
+	}
+	if ev, ok := transcript.ChannelParts(text); ok && m.Role == "channel" {
+		who, text = "Note", ev.Line()
+		if ev.Link != "" {
+			text += "\n" + ev.Link
+		}
+		if ev.Detail != "" {
+			text += "\n" + ev.Detail
+		}
+	}
+	if m.Role == "user" {
+		who = "User"
+		if from, body, ok := transcript.PeerParts(text); ok {
+			who, text = "From "+from, body
+		} else if tag, summary, ok := transcript.HarnessNote(text); ok {
+			who, text = "Note", tag+" · "+summary
+		}
+	}
+	fmt.Fprintf(b, "\n[%d] %s %s:\n%s\n", i, transcript.FormatTimestamp(m.Ts), who, cutText(text))
 }
 
 func cutText(text string) string {

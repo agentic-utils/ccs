@@ -151,14 +151,15 @@ func (m *model) subagentAliveRow(c transcript.Conversation) bool {
 }
 
 // subagentTitleColour is a subagent row's title colour: amber while it
-// writes (transcript.SubagentIdle), plain when an idle teammate, grey once
+// writes or is inside a tool call (transcript.SubagentWorking), plain when
+// an idle teammate, grey once
 // finished.
 func (m model) subagentTitleColour(c transcript.Conversation) string {
 	s, ok := m.subagents[c.SessionID]
 	switch {
 	case !ok || s.Finished:
 		return "90"
-	case time.Since(s.LastWrite) < transcript.SubagentIdle:
+	case transcript.SubagentWorking(s, time.Now()):
 		return amber
 	}
 	return ""

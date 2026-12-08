@@ -427,9 +427,11 @@ func waitingLine(conv transcript.Conversation, why string) string {
 
 // notHeldWhy is why ccs holds no copy of a waiting session's question, so
 // only its tab can answer it: the agent has no hook for ccs, the permission
-// hook isn't installed, Claude Code stopped its hook at its limit
-// (mcp.HookTimeout), nothing
-// in ccs is holding questions, or else its hook never reached ccs.
+// hook isn't installed, Claude Code stopped its hook at its limit (the
+// timeout its settings give the hook, permHookLimit, else mcp.HookTimeout;
+// an older ccs installed it with 31 minutes, and `ccs hook install` gives
+// it the current one), nothing in ccs is holding questions, or else its
+// hook never reached ccs.
 func (m model) notHeldWhy(conv transcript.Conversation) string {
 	switch {
 	case conv.Kind == transcript.KindCodex || conv.Kind == transcript.KindAgy:
@@ -437,13 +439,38 @@ func (m model) notHeldWhy(conv transcript.Conversation) string {
 	case m.permHookOff:
 		return "ccs can't answer it: run ccs hook install"
 	}
-	if since := m.chatStatus[conv.SessionID].Since; !since.IsZero() && heldNow().Sub(since) >= mcp.HookTimeout {
-		return fmt.Sprintf("Claude Code stopped ccs's hook after %d days", int(mcp.HookTimeout.Hours()/24))
+	limit := mcp.HookTimeout
+	if m.permHookLimit > 0 {
+		limit = m.permHookLimit
+	}
+	if since := m.chatStatus[conv.SessionID].Since; !since.IsZero() && heldNow().Sub(since) >= limit {
+		why := "Claude Code stopped ccs's hook after " + hookLimitText(limit)
+		if limit < mcp.HookTimeout {
+			why += ", an older ccs's limit: run ccs hook install"
+		}
+		return why
 	}
 	if m.heldPrompt == nil {
 		return "nothing in ccs is holding questions"
 	}
 	return "its hook never reached ccs"
+}
+
+// hookLimitText says a hook's limit in whole days, hours or minutes.
+func hookLimitText(d time.Duration) string {
+	unit := func(n int, one string) string {
+		if n == 1 {
+			return "1 " + one
+		}
+		return fmt.Sprintf("%d %ss", n, one)
+	}
+	switch {
+	case d >= 24*time.Hour:
+		return unit(int(d.Hours()/24), "day")
+	case d >= time.Hour:
+		return unit(int(d.Hours()), "hour")
+	}
+	return unit(int(d.Minutes()), "minute")
 }
 
 // chatView draws the status line and message box for the selected session.

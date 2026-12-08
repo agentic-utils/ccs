@@ -320,6 +320,9 @@ func TestHookInstallUpdatesAnOldTimeout(t *testing.T) {
 		if want := s.Event == "PermissionRequest"; !s.Installed || s.Stale != want {
 			t.Errorf("%s: installed %v stale %v", s.Event, s.Installed, s.Stale)
 		}
+		if s.Event == "PermissionRequest" && s.Timeout != 31*time.Minute {
+			t.Errorf("the old hook's timeout is %v, want 31m: the TUI says Claude Code stops it then", s.Timeout)
+		}
 	}
 	if got := HooksOutOfDate(); !slices.Equal(got, []string{"PermissionRequest"}) {
 		t.Errorf("out of date: %v", got)

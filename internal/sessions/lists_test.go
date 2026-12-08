@@ -26,7 +26,10 @@ func listFiles(t *testing.T) string {
 // listOf is name's list kind as saved.
 func listOf(name, kind string) *List { return LoadLists().Sessions[name].List(kind) }
 
-var listNow = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+// listNow is an hour ago, never a fixed date: LoadLists drops done items
+// itemDoneKeep after their tick by the real clock, so a fixed date makes the
+// tests that tick at listNow fail once it is a week old.
+var listNow = time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 
 func TestListAddTickEditDrop(t *testing.T) {
 	listFiles(t)

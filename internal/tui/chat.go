@@ -131,7 +131,7 @@ func (m model) chatAsk() []string {
 			out, _ := reviewWindow(body, mn(m, h).revTop, room)
 			inner = append(out, tail...)
 		} else {
-			inner = append(cursorWindow(body, room), tail...)
+			inner = append(cursorWindow(body, room, m.noteBoxEnd(h)), tail...)
 		}
 		return heldBox(inner, m.paneWidth(), m.heldKeysActive())
 	}
@@ -229,7 +229,7 @@ func (m *model) noteReview() {
 // heldParts is a held prompt's box contents split as heldSplit does, with
 // room, the rows its body gets. A short screen gives the body the room
 // first: the footer's rule and "enter sends" go before the hint row does,
-// and an open box only gives up the blank line above it. chatAsk draws by
+// and an open note box keeps its hint row. chatAsk draws by
 // it and noteReview scrolls by it, so both agree on what's on screen.
 func (m model) heldParts(h mcp.HeldPrompt) (body, tail []string, room int, review bool) {
 	body, tail, review = m.heldSplit(h, m.heldPaneLines(h))
@@ -242,8 +242,10 @@ func (m model) heldParts(h mcp.HeldPrompt) (body, tail []string, room int, revie
 
 // heldSplit splits a held prompt's pane into its body (header, question,
 // options; or the review), which scrolls when the pane is short, and its
-// footer (what Enter sends, an open box, the hint row, the outcome note),
-// which always stays on screen. review says the menu is at its review.
+// footer (what Enter sends, a permission prompt's open No box, the hint
+// row, the outcome note), which always stays on screen. A question's note
+// box is drawn under its option, so it is body, kept on screen by
+// cursorWindow. review says the menu is at its review.
 func (m model) heldSplit(h mcp.HeldPrompt, pane []string) (body, tail []string, review bool) {
 	mnu := mn(m, h)
 	if len(h.Questions) == 0 { // a permission prompt: its rows scroll, No's box and the hints stay
@@ -254,19 +256,37 @@ func (m model) heldSplit(h mcp.HeldPrompt, pane []string) (body, tail []string, 
 		n = min(max(n, 0), len(pane))
 		return pane[:n], pane[n:], false
 	}
-	n := len(m.menuLines(h, m.heldInner(), false)) // the menu without its footer
-	if mnu.editing == boxNote && mnu.step < len(h.Questions) {
-		n -= 2 + len(menuBoxLines(mnu, m.heldInner())) // the open note box (a blank, its lines, its hints) belongs to the footer; the Other… field is a row of the body
-	}
+	n := len(m.menuLines(h, m.heldInner(), false)) // the menu without its footer; an open note box or the Other… field is rows of the body
 	n = min(max(n, 0), len(pane))
 	return pane[:n], pane[n:], mnu.step >= len(h.Questions)
+}
+
+// noteBoxEnd is the body row of a held question's open note box's last
+// line (drawn under the highlighted option), or -1 with no box open.
+func (m model) noteBoxEnd(h mcp.HeldPrompt) int {
+	mnu := mn(m, h)
+	if mnu.editing != boxNote || mnu.step >= len(h.Questions) {
+		return -1
+	}
+	q := h.Questions[mnu.step]
+	width := max(m.heldInner(), 20)
+	ow := width
+	if len(q.Previews) > 0 {
+		ow, _ = previewColumns(width)
+	}
+	_, end := mnu.optionRows(q, ow, false)
+	if end < 0 {
+		return -1
+	}
+	return 2 + len(wrapIndent("", "\033[1m", q.Question, width)) + end // the header, the question, a blank
 }
 
 // cursorWindow fits a question's body into room lines, keeping its header
 // line and the highlighted "❯" row on screen (a row starting with it: a
 // preview beside the options can hold a ❯ of its own),
-// with "↑ more" or "↓ more" where options are out of view.
-func cursorWindow(body []string, room int) []string {
+// and, when boxEnd is a row (not -1), the rows down to it: the note box
+// open under that option. "↑ more" or "↓ more" where options are out of view.
+func cursorWindow(body []string, room, boxEnd int) []string {
 	if len(body) <= room || room < 4 {
 		if len(body) > room && room > 0 {
 			return body[:room]
@@ -281,9 +301,16 @@ func cursorWindow(body []string, room int) []string {
 		}
 	}
 	space := room - len(head)
+	last := at // the lowest row that must show
+	if boxEnd-len(head) > at && boxEnd < len(body) {
+		last = boxEnd - len(head)
+	}
 	top := 0
-	if at >= space-1 {
-		top = at - (space - 2)
+	if last >= space-1 {
+		// The box's last row wins over ❯ when both don't fit: it holds
+		// what is being typed. The box is at most menuBoxMaxLines rows, so
+		// on any but the shortest pane ❯ shows too.
+		top = last - (space - 2)
 	}
 	top = min(top, max(len(rest)-space, 0))
 	out := append([]string{}, head...)

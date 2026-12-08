@@ -64,7 +64,7 @@ func TestMenuNoteWraps(t *testing.T) {
 		m.width, m.height = width, 40
 		m = redraw(m)
 		m = press(m, "n")
-		long := strings.Repeat("a careful note that goes on ", 20) + "NOTE END"
+		long := strings.Repeat("a careful note that goes on ", 20) + "NOTEEND"
 		m = typeIn(m, long)
 		mn := m.menus["q1"]
 		if strings.Contains(mn.box.Value(), "\n") {
@@ -77,7 +77,7 @@ func TestMenuNoteWraps(t *testing.T) {
 			}
 		}
 		joined := strings.Join(rows, "\n")
-		if !strings.Contains(joined, "NOTE END") {
+		if !strings.Contains(joined, "NOTEEND") {
 			t.Errorf("%d cols: the end (where the cursor is) isn't shown:\n%s", width, joined)
 		}
 		cursor := strings.Count(strings.Join(m.chatAsk(), "\n"), "\033[7m")
@@ -163,4 +163,73 @@ func TestMenuNoteRender(t *testing.T) {
 	m = press(m, "n")
 	m = typeIn(m, "warmer fits the brand, and it matches the probe's old colour on the status page so nobody has to relearn it")
 	t.Logf("a note being typed at 100 columns:\n%s", strings.Join(boxRows(m), "\n"))
+}
+
+// n opens the note box right under the highlighted option, after its
+// description and indented as it is, with ❯ still on the option and the
+// next option after the box; the footer keeps only the box's hint row.
+func TestMenuNoteUnderTheOption(t *testing.T) {
+	for _, width := range []int{80, 120} {
+		m, _, _ := menuPane(t, colour())
+		m.width, m.height = width, 40
+		m = redraw(m)
+		m = press(m, "n")
+		m = typeIn(m, "warmer fits")
+		lines := paneText(m)
+		joined := strings.Join(lines, "\n")
+		red, desc, box, green := indexOf(lines, "❯ 1. Red"), indexOf(lines, "warm"), indexOf(lines, "note › warmer fits"), indexOf(lines, "2. Green")
+		if red < 0 || desc != red+1 || box != desc+1 || green != box+1 {
+			t.Fatalf("%d cols: the box isn't between Red's description and Green (%d %d %d %d):\n%s", width, red, desc, box, green, joined)
+		}
+		if got, want := strings.Index(lines[box], "note"), strings.Index(lines[desc], "warm"); got != want {
+			t.Errorf("%d cols: the box is indented %d, the description %d:\n%s", width, got, want, joined)
+		}
+		last := ""
+		for _, l := range lines {
+			if strings.TrimSpace(l) != "" {
+				last = l
+			}
+		}
+		if !strings.Contains(last, "enter save (empty removes it) · esc cancel") {
+			t.Errorf("%d cols: the hint row isn't last: %q\n%s", width, last, joined)
+		}
+		if strings.Count(joined, "note ›") != 1 {
+			t.Errorf("%d cols: the box is drawn more than once:\n%s", width, joined)
+		}
+	}
+}
+
+// On a short pane the window scrolls so the highlighted option and the
+// whole note box under it stay on screen, the cursor with them; on one too
+// short for both, the box (where the cursor is) wins.
+func TestMenuNoteUnderTheOptionShortPane(t *testing.T) {
+	var opts []string
+	for i := 1; i <= 10; i++ {
+		opts = append(opts, "Option number "+strings.Repeat("x", i))
+	}
+	h := mcp.HeldPrompt{ID: "q1", Session: "live", Tool: "AskUserQuestion", Questions: []mcp.HeldQuestion{
+		{Question: "Which shade of the made-up palette?", Header: "Shade", Options: opts},
+	}}
+	for _, height := range []int{20, 24, 28} {
+		m, _, _ := menuPane(t, h)
+		m.width, m.height = 80, height
+		m = redraw(m)
+		for range 8 {
+			m = keyType(m, tea.KeyDown)
+		}
+		m = press(m, "n")
+		m = typeIn(m, strings.Repeat("a note that runs on ", 6)+"NOTEEND")
+		lines := paneText(m)
+		joined := strings.Join(lines, "\n")
+		opt, end := indexOf(lines, "❯ 9. Option"), indexOf(lines, "NOTEEND")
+		if end < 0 || indexOf(lines, "↑ more") < 0 || (height > 20 && (opt < 0 || end < opt)) {
+			t.Errorf("height %d: the box's end and ↑ more (and from 24 rows the option above it) should show:\n%s", height, joined)
+		}
+		if indexOf(lines, "enter save") < 0 {
+			t.Errorf("height %d: the hint row is gone:\n%s", height, joined)
+		}
+		if c := strings.Count(strings.Join(m.chatAsk(), "\n"), "\033[7m"); c != 1 {
+			t.Errorf("height %d: %d cursors drawn, want 1", height, c)
+		}
+	}
 }

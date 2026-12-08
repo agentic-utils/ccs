@@ -329,12 +329,12 @@ func TestHeldAutoSelect(t *testing.T) {
 }
 
 // This ccs holds every prompt, whatever the focus (questions arrive while
-// you're elsewhere), for the hook's longest wait, with no key-press
-// release; blur and focus reports change nothing about the hold.
+// you're elsewhere), with no time limit (until it's answered or its session
+// ends); blur and focus reports change nothing about the hold.
 func TestTUIHoldsWhateverTheFocus(t *testing.T) {
 	cfg := tuiHoldConfig()
-	if cfg.MayHold != nil || cfg.KeyRelease != nil || !cfg.Yields || cfg.Wait() != 30*time.Minute {
-		t.Errorf("config: mayhold %v keyrelease %v yields %v wait %s", cfg.MayHold != nil, cfg.KeyRelease != nil, cfg.Yields, cfg.Wait())
+	if cfg.MayHold != nil || !cfg.Yields || cfg.Wait != nil {
+		t.Errorf("config: mayhold %v yields %v wait set %v", cfg.MayHold != nil, cfg.Yields, cfg.Wait != nil)
 	}
 	released := false
 	old := newTUIHolder

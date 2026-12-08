@@ -2,10 +2,12 @@ package mcp
 
 // Prompts held for the page. `ccs hook permission` (hook.go) connects to
 // hookSockPath for each permission prompt or AskUserQuestion menu, and the
-// prompt waits here until the page answers it, the hook goes away, the wait
-// (--hook-wait) runs out, or (not in --preview) a key is pressed on the Mac,
-// which means the user is back there: then it's let go to its tab. Letting
-// go sends no decision, so Claude Code shows the prompt as usual; nothing
+// prompt waits here until the page (or ccs on the Mac) answers it, it's
+// answered in its tab, the hook goes away (its session ended, or Claude
+// Code's own limit on the hook passed), or a --hook-wait set on purpose runs
+// out: then it's let go to its tab. There is no limit unless one is set.
+// Claude Code shows the same menu in its tab all the while. Letting go sends
+// no decision, so Claude Code shows the prompt as usual; nothing
 // here ever denies or allows on its own. The answer goes back on the hook's
 // own connection, so it settles that prompt and no other.
 
@@ -21,15 +23,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
-
-// keyIdle is sessions.KeyIdle, stubbed in tests.
-var keyIdle = sessions.KeyIdle
-
-// keyPoll is how often a held prompt checks for a key press on the Mac.
-var keyPoll = 3 * time.Second
 
 type heldPrompt struct {
 	id    string

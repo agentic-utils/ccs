@@ -400,7 +400,8 @@ func waitingLine(conv transcript.Conversation, why string) string {
 
 // notHeldWhy is why ccs holds no copy of a waiting session's question, so
 // only its tab can answer it: the agent has no hook for ccs, the permission
-// hook isn't installed, ccs held it for MaxHookWait and let it go, nothing
+// hook isn't installed, Claude Code stopped its hook at its limit
+// (mcp.HookTimeout), nothing
 // in ccs is holding questions, or else its hook never reached ccs.
 func (m model) notHeldWhy(conv transcript.Conversation) string {
 	switch {
@@ -409,8 +410,8 @@ func (m model) notHeldWhy(conv transcript.Conversation) string {
 	case m.permHookOff:
 		return "ccs can't answer it: run ccs hook install"
 	}
-	if since := m.chatStatus[conv.SessionID].Since; !since.IsZero() && heldNow().Sub(since) >= mcp.MaxHookWait {
-		return fmt.Sprintf("ccs let it go after %dm", int(mcp.MaxHookWait.Minutes()))
+	if since := m.chatStatus[conv.SessionID].Since; !since.IsZero() && heldNow().Sub(since) >= mcp.HookTimeout {
+		return fmt.Sprintf("Claude Code stopped ccs's hook after %d days", int(mcp.HookTimeout.Hours()/24))
 	}
 	if m.heldPrompt == nil {
 		return "nothing in ccs is holding questions"

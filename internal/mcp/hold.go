@@ -34,13 +34,15 @@ import (
 
 // HoldConfig says how a holder holds.
 type HoldConfig struct {
-	Who        string               // the activity log's name for it: "serve" or "tui"
-	Wait       func() time.Duration // how long a prompt is held before it goes to its tab
-	KeyRelease func() bool          // let it go when a key is pressed on the Mac
-	MayHold    func() bool          // nil: always; false lets a new prompt go at once
-	Yields     bool                 // a TUI yields to ccs serve; ccs serve never does
-	Now        func() time.Time
-	OnYield    func() // after it has yielded to ccs serve
+	Who string // the activity log's name for it: "serve" or "tui"
+	// Wait is how long a prompt is held before it goes to its tab; nil or 0
+	// holds it until it's answered, its session ends or Claude Code's own
+	// limit on the hook (HookTimeout) passes.
+	Wait    func() time.Duration
+	MayHold func() bool // nil: always; false lets a new prompt go at once
+	Yields  bool        // a TUI yields to ccs serve; ccs serve never does
+	Now     func() time.Time
+	OnYield func() // after it has yielded to ccs serve
 }
 
 // Holder holds prompts for whoever answers them: ccs serve's page, or the
@@ -79,10 +81,7 @@ func NewHolder(cfg HoldConfig) *Holder {
 		cfg.Now = time.Now
 	}
 	if cfg.Wait == nil {
-		cfg.Wait = func() time.Duration { return maxHookWait }
-	}
-	if cfg.KeyRelease == nil {
-		cfg.KeyRelease = func() bool { return false }
+		cfg.Wait = func() time.Duration { return 0 }
 	}
 	return &Holder{cfg: cfg, book: &promptBook{}, rel: make(chan struct{})}
 }
@@ -368,15 +367,17 @@ func (h *Holder) holdPrompt(c net.Conn) {
 		c.Read(buf)
 		close(gone)
 	}()
-	var back <-chan time.Time
-	if h.cfg.KeyRelease() {
-		t := time.NewTicker(keyPoll)
-		defer t.Stop()
-		back = t.C
-	}
+	// No limit unless one is set (ccs serve's --hook-wait): a held prompt
+	// stays until it's answered here or in its tab, its session ends, or
+	// Claude Code stops the hook (HookTimeout). Claude Code shows the same
+	// menu in its tab all the while, so holding takes nothing from it.
+	var limit <-chan time.Time
 	wait := h.cfg.Wait()
-	limit := time.NewTimer(wait)
-	defer limit.Stop()
+	if wait > 0 {
+		t := time.NewTimer(wait)
+		defer t.Stop()
+		limit = t.C
+	}
 	// letGoOrAnswer: let it go to its tab, unless an answer has already
 	// taken it from the book (confirmed with y, about to be delivered): an
 	// answer you've confirmed goes through even if ccs loses focus or the
@@ -418,14 +419,9 @@ func (h *Holder) holdPrompt(c net.Conn) {
 			h.mu.Unlock()
 			letGoOrAnswer("released", retry)
 			return
-		case <-limit.C:
+		case <-limit:
 			letGoOrAnswer(fmt.Sprintf("no answer within %s", wait), false)
 			return
-		case <-back:
-			if idle, ok := keyIdle(); ok && idle < h.cfg.Now().Sub(p.at) {
-				letGoOrAnswer("a key was pressed on the Mac", false)
-				return
-			}
 		}
 	}
 }

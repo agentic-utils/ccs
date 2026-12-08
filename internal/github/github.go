@@ -711,6 +711,32 @@ func appendEventLines(events []any) error {
 // stdout Claude Code reads, must print nothing.
 func AppendEventLines(events []any) error { return appendEventLines(events) }
 
+// eventNow stamps logged_at. Stubbed in tests.
+var eventNow = time.Now
+
+// loggedAtLayout is logged_at's format: UTC with milliseconds, so lines
+// written in one second still say which came first.
+const loggedAtLayout = "2006-01-02T15:04:05.000Z07:00"
+
+// withLoggedAt adds "logged_at" to the end of a JSON object line: when the
+// line was appended, as against "at", which is often GitHub's time for the
+// change and so earlier than lines already in the file. A line that isn't an
+// object is returned as it was.
+func withLoggedAt(line []byte, at string) []byte {
+	n := len(line)
+	if n < 2 || line[0] != '{' || line[n-1] != '}' {
+		return line
+	}
+	field := `"logged_at":"` + at + `"`
+	out := make([]byte, 0, n+len(field)+1)
+	out = append(out, line[:n-1]...)
+	if n > 2 {
+		out = append(out, ',')
+	}
+	out = append(out, field...)
+	return append(out, '}')
+}
+
 // eventLines appends one JSON line per event to prEventsPath, each line one
 // write so writers never interleave, and returns what it wrote.
 func eventLines(events []any) (string, error) {
@@ -718,8 +744,10 @@ func eventLines(events []any) (string, error) {
 		return "", nil
 	}
 	var b strings.Builder
+	logged := eventNow().UTC().Format(loggedAtLayout)
 	for _, e := range events {
 		line, _ := json.Marshal(e)
+		line = withLoggedAt(line, logged)
 		b.Write(line)
 		b.WriteByte('\n')
 		var kind struct {

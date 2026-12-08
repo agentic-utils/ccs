@@ -334,6 +334,17 @@ type model struct {
 	topFoldEnd  *closedLine       // the list's own closed "N closed" line when no row follows it: drawn after the last row
 	// hideSidebar (^T L): the sidebar layout shows only the preview, full width (saved).
 	hideSidebar bool
+	// The real session beside the list (^T P, realpane.go; realPane saved).
+	realPane         bool
+	borrower         paneBorrower // nil outside tmux
+	borrowWant       string       // the session last asked for ("" none)
+	borrowShown      string       // the session whose pane is beside the list
+	borrowColumn     bool         // the header and slot panes exist
+	borrowBusy       bool         // a Show is running
+	borrowCols       int          // the header pane's width
+	borrowHeaderSent string       // what the header pane shows
+	borrowTTY        string       // the header pane's tty
+	paneCols         int          // paneWidth's answer when set (the header pane's width)
 	// Each session's PRs (prs.go): what GitHub said, by address.
 	prs        map[string]github.PRInfo
 	prNext     time.Time       // when the next round is due
@@ -404,6 +415,9 @@ func (m model) listLayout() (listTop, listHeight, previewTop int) {
 // or while ^T L hides it. A search filters the list, so it shows while one is
 // typed and hides again once the search is cleared, ^T L staying as it was.
 func (m model) sidebarWidth() int {
+	if m.listOnly() && !m.table { // the session's own pane is beside ccs's: the list fills it, the last column its scrollbar
+		return max(m.width-1, 1)
+	}
 	if m.table || m.hideSidebar && !m.searching() {
 		return 0
 	}
@@ -412,6 +426,9 @@ func (m model) sidebarWidth() int {
 
 // paneWidth is the preview's width: beside the sidebar and its │, or the whole terminal.
 func (m model) paneWidth() int {
+	if m.paneCols > 0 { // drawing the header pane beside a borrowed session
+		return m.paneCols
+	}
 	if sw := m.sidebarWidth(); sw > 0 {
 		return max(m.width-sw-1, 20)
 	}
@@ -1409,8 +1426,18 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	n.noteSeen() // done sorts with idle, so this never moves a session
 	n.syncChatDraft()
-	if n.chatFocus && (!n.selectedLive() || n.boxHidden()) {
+	if done, ok := msg.(borrowDoneMsg); ok {
+		n.applyBorrow(done)
+	}
+	_, live := msg.(liveMsg)
+	if b := n.syncBorrow(live && n.realPane); b != nil { // the live tick asks again: a pane may have closed
+		cmd = tea.Batch(cmd, b)
+	}
+	if n.chatFocus && (!n.selectedLive() || n.boxHidden() || n.listOnly()) {
 		n.chatFocus = false
+	}
+	if n.listOnly() { // no menu drawn: the session's own pane has it
+		n.heldFocus = false
 	}
 	if _, _, held := n.selectedHeld(); n.heldFocus && !held {
 		n.heldFocus, n.heldAutoAt = false, time.Time{}
@@ -1448,6 +1475,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if pr := n.prCmd(); pr != nil {
 		cmd = tea.Batch(cmd, pr)
+	}
+	if hd := n.drawBorrowHeader(); hd != nil {
+		cmd = tea.Batch(cmd, hd)
 	}
 	if tick := n.ensureChatTick(); tick != nil {
 		return n, tea.Batch(cmd, tick)
@@ -2407,6 +2437,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.chatInput.Width = chatInputWidth(m.paneWidth())
 			return m, nil
 		}
+		if k == "^t p" && !m.prompting() && !m.acctOpen && !m.showUsage {
+			stats.Record("tui.real_pane", stats.Key)
+			m.helpOpen = false
+			return m, m.toggleRealPane()
+		}
 		if k == "^x f" && !m.prompting() && !m.acctOpen && !m.showUsage {
 			stats.Record("tui.details", stats.Key)
 			m.helpOpen = false
@@ -2519,7 +2554,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.errorMsg = "^T J orders tabs in iTerm or tmux, and this is neither"
 			default:
 				m.orderingTabs, m.errorMsg = true, ""
-				return m, orderTabsCmd(m.tabPIDs())
+				return m, orderTabsCmd(m.tabPIDs(), m.borrower)
 			}
 			return m, nil
 		}
@@ -3112,6 +3147,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.errorMsg = "Still opening the orchestrator..."
 				return m, nil
 			}
+			if m.paneShown() { // its real pane is beside the list: the keys go there
+				stats.Record("tui.real_pane_focus", stats.Key)
+				return m, m.focusBorrowedCmd()
+			}
 			// Two steps on a session with a message box: this Enter puts typing
 			// in the box, and Enter on the empty box goes to its tab. One waiting
 			// on a menu or prompt has no box, so Enter goes straight there.
@@ -3540,6 +3579,8 @@ func (m model) shortcuts() [][2]string {
 	add(m.table, "^T T", "back to the sidebar")
 	add(!m.table && !m.hideSidebar, "^T L", "hide the list, the preview taking the whole width (↑↓ still move)")
 	add(!m.table && m.hideSidebar, "^T L", "show the list beside the preview again")
+	add(!m.table && !m.realPane && m.borrower != nil, "^T P", "show the selected session's real Claude Code pane beside the list, in place of the preview (tmux; Enter gives it the keys)")
+	add(!m.table && m.realPane, "^T P", "back to ccs's own preview: the session's pane goes back to its window")
 	add(!showHeadless, "^T H", "show headless runs (claude -p, codex exec)")
 	add(showHeadless, "^T H", "hide headless runs")
 	add(true, "^T A", "auto-focus a session that waits on you: ccs, its tab, both or off")
@@ -3620,7 +3661,7 @@ func headerLine(width int, title, toggles string, pairs []string, keep int) stri
 // handles is in its list, in order; TestEveryChordHasAHint checks it.
 var (
 	chordXPairs = []string{switchLetter, "another agent", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "close", "N", "new", "O", "its tab", "P", "pin", "R", "restart", "S", "send now", "W", "hand over", "X", "prune", "Z", "snooze"}
-	chordTPairs = []string{"A", "auto-focus", "C", "copy reply", "G", "group", "H", "headless", "I", "auto-update", "J", "tab order", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "Q", "profile", "T", "table", "U", "account", "V", "remote, web", "Y", "usage"}
+	chordTPairs = []string{"A", "auto-focus", "C", "copy reply", "G", "group", "H", "headless", "I", "auto-update", "J", "tab order", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "T", "table", "U", "account", "V", "remote, web", "Y", "usage"}
 )
 
 // chordHint is the hint for a pending chord: its prefix, then what each
@@ -3881,6 +3922,9 @@ func (m model) viewScreen() string {
 		if !m.table && m.hideSidebar { // the way back; a shown list speaks for itself
 			toggles = append(toggles, toggleHint("^T L", "list", !m.hideSidebar))
 		}
+		if m.realPane { // on: say so, and how to go back to ccs's own view
+			toggles = append(toggles, toggleHint("^T P", "real pane", true))
+		}
 		if m.remoteControl { // on: say so, since it changes what every launch does
 			toggles = append(toggles, toggleHint("^T V", "remote control", true))
 		}
@@ -4013,7 +4057,9 @@ func (m model) viewScreen() string {
 	}
 
 	b.WriteString(strings.Join(sections, "\n") + "\n")
-	if sw := m.sidebarWidth(); sw > 0 && !m.showUsage { // a rule over the list and preview, joining the divider
+	if m.listOnly() && !m.table && !m.showUsage { // the list alone in ccs's pane: a plain rule
+		b.WriteString("\033[90m" + strings.Repeat("─", m.width) + "\033[0m")
+	} else if sw := m.sidebarWidth(); sw > 0 && !m.showUsage { // a rule over the list and preview, joining the divider
 		b.WriteString("\033[90m" + strings.Repeat("─", sw) + "┬" + strings.Repeat("─", max(m.width-sw-1, 0)) + "\033[0m")
 	} else if !m.table && !m.showUsage { // ^T L hid the list: the rule over the preview alone
 		b.WriteString("\033[90m" + strings.Repeat("─", m.width) + "\033[0m")
@@ -4255,7 +4301,7 @@ func (m model) sidebarView() string {
 	rows := m.listRows()
 	start, pin, body := m.listView(rows, h)
 	var pane []string
-	if len(m.filtered) > 0 {
+	if len(m.filtered) > 0 && !m.listOnly() { // listOnly: the session's own pane is the preview
 		rows := m.chatRows()
 		pane = strings.Split(m.renderPreview(m.filtered[m.cursor], h-rows), "\n")
 		if rows > 0 { // pin the message box to the bottom whatever the preview's length
@@ -4676,6 +4722,9 @@ type settings struct {
 	AutoFocusTarget string `json:"auto_focus_target,omitempty"`
 	// HideSidebar (^T L): the sidebar layout shows the preview alone.
 	HideSidebar bool `json:"hide_sidebar,omitempty"`
+	// RealPane (^T P): in tmux, the selected session's real pane beside the
+	// list instead of ccs's preview. Off unless chosen.
+	RealPane bool `json:"real_pane,omitempty"`
 	// OpenClosed (^X C): the parents, by session id, whose closed sessions
 	// are shown; every other fold is closed. An older ccs's tree_view, one
 	// view for every tree, isn't read.
@@ -4726,7 +4775,7 @@ func (s settings) autoUpdateOn() bool {
 
 func (m model) settings() settings {
 	auto := m.autoUpdate
-	return settings{Table: m.table, Grouped: m.grouped, AutoFocus: m.autoFocus, AutoFocusTarget: m.autoFocusTarget, HideSidebar: m.hideSidebar, OpenClosed: m.openFolds(), HeaderOpen: !m.headerCollapsed, AutoUpdate: &auto, LaunchAgent: m.launchAgent, KeyLayout: keyLayout}
+	return settings{Table: m.table, Grouped: m.grouped, AutoFocus: m.autoFocus, AutoFocusTarget: m.autoFocusTarget, HideSidebar: m.hideSidebar, RealPane: m.realPane, OpenClosed: m.openFolds(), HeaderOpen: !m.headerCollapsed, AutoUpdate: &auto, LaunchAgent: m.launchAgent, KeyLayout: keyLayout}
 }
 
 // loadSettings reads them; a missing or unreadable file means the defaults.

@@ -102,7 +102,7 @@ func (m *model) syncChatDraft() {
 // waiting session asks, a status line and the bordered box (hidden while it
 // waits). Zero unless a live session is selected.
 func (m model) chatRows() int {
-	if m.showUsage || !m.selectedLive() {
+	if m.showUsage || !m.selectedLive() || m.listOnly() {
 		return 0
 	}
 	if m.boxHidden() {

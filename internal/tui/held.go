@@ -457,7 +457,7 @@ func (m model) heldPermissionShown() bool {
 func (m model) heldKeysActive() bool {
 	// Only while it's drawn (heldDrawn: the same rule chatAsk draws by), and
 	// never with a pending chord or a prompt open, focused or not.
-	if m.chording() || m.prompting() {
+	if m.chording() || m.prompting() || m.listOnly() { // listOnly: the menu is in the session's own pane
 		return false
 	}
 	h, _, ok := m.heldDrawn()

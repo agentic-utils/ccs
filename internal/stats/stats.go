@@ -115,6 +115,8 @@ var Registry = []Info{
 	{"tui.reorg_apply", "apply a reorg plan"},
 	{"tui.table", "^T T table layout"},
 	{"tui.hide_list", "^T L hide the session list"},
+	{"tui.real_pane", "^T P show the real session pane beside the list"},
+	{"tui.real_pane_focus", "Enter on a session shown beside the list"},
 	{"tui.headless", "^T H show or hide headless runs"},
 	{"tui.auto_focus", "^T A open the auto-focus picker"},
 	{"tui.auto_focus_ccs", "^T A turn auto-focus on, selecting in ccs"},

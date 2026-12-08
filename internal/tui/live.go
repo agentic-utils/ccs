@@ -421,6 +421,45 @@ func (m *model) resumeCmd(conv transcript.Conversation, fork bool) tea.Cmd {
 	}
 }
 
+// openFromList wraps an open (Enter, ^X O, ^F) from the list: once cmd opens or
+// focuses the session, searchAfterOpen clears the search typed now. A nil
+// cmd opened nothing (a note said why), so the search stays.
+func (m *model) openFromList(cmd tea.Cmd) tea.Cmd {
+	m.openQuery = ""
+	if cmd != nil {
+		m.openQuery = m.textInput.Value()
+	}
+	return cmd
+}
+
+// searchAfterOpen runs when an open finishes: the search found the session,
+// so once it opened (ok) the search is cleared and the list is whole again,
+// the selection kept on the same session. Not when the open failed, nor when
+// the search was changed while it ran.
+func (m *model) searchAfterOpen(ok bool) {
+	q := m.openQuery
+	m.openQuery = ""
+	if !ok || q == "" || m.textInput.Value() != q {
+		return
+	}
+	id := ""
+	if len(m.filtered) > 0 {
+		id = m.filtered[m.cursor].conv.SessionID
+	}
+	m.textInput.SetValue("")
+	m.updateFilter()
+	if id == "" {
+		return
+	}
+	find := func() int {
+		return slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == id })
+	}
+	m.openFoldsOf(id, find)
+	if i := find(); i >= 0 {
+		m.cursor = i
+	}
+}
+
 // closedParent is conv's recorded parent when it is listed, not running and
 // not headless: resuming conv resumes it too, so the child has its parent
 // to report to. One level only; nil otherwise.

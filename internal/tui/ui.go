@@ -134,6 +134,7 @@ type model struct {
 	pruneSaved       int64                // Bytes the pending prune would reclaim (measured on Ctrl+X X)
 	renaming         bool                 // Are we typing a new name?
 	resuming         bool                 // an Enter/Ctrl+F open is in flight
+	openQuery        string               // the search typed when that open started: cleared once it opens (searchAfterOpen)
 	opened           map[string]time.Time // sessions ccs opened in a tab, until their session file appears
 	renameIndex      int                  // Index of item being renamed
 	renameInput      textinput.Model
@@ -1523,6 +1524,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case !msg.opened:
 			m.errorMsg = "A background session opens in a new tmux window or iTerm tab: run claude attach " + msg.id
 		}
+		m.searchAfterOpen(msg.err == nil && msg.opened)
 		return m, nil
 
 	case launchDoneMsg:
@@ -1595,6 +1597,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.selected, m.fork, m.quitting = &conv, msg.fork, true
 			return m, tea.Quit
 		}
+		m.searchAfterOpen(msg.err == nil && msg.opened)
 		return m, nil
 
 	case reorgPlannedMsg:
@@ -1694,6 +1697,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			state.LogActivity("couldn't open in T3 Code: %v", msg.err)
 			m.note("In T3 Code: open it there, or message it from its box here")
 		}
+		m.searchAfterOpen(msg.err == nil)
 		return m, nil
 
 	case focusDoneMsg:
@@ -1703,6 +1707,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else if !msg.found {
 			m.errorMsg = "Session is open in claude but its terminal wasn't found - ^F forks it"
 		}
+		m.searchAfterOpen(!msg.gone && msg.found)
 		return m, nil
 
 	case liveTickMsg:
@@ -2433,7 +2438,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if k == "^x o" && len(m.filtered) > 0 && !m.prompting() && !m.acctOpen && !m.showUsage {
 			stats.Record("tui.open_tab", stats.Key)
 			m.helpOpen = false
-			return m, m.resumeCmd(m.filtered[m.cursor].conv, false)
+			return m, m.openFromList(m.resumeCmd(m.filtered[m.cursor].conv, false))
 		}
 		if k == "^x k" && len(m.filtered) > 0 && !m.prompting() && !m.acctOpen && !m.showUsage {
 			stats.Record("tui.kill", stats.Key)
@@ -3029,7 +3034,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					// Enter on an empty box opens the session itself.
 					stats.Record("tui.open", stats.Key)
 					m.chatFocus = false
-					return m, m.focusCmd(m.filtered[m.cursor].conv)
+					return m, m.openFromList(m.focusCmd(m.filtered[m.cursor].conv))
 				}
 				if m.selectedLive() {
 					if cmd, done := m.commandLine(); done { // ! and / lines: only ever from a key pressed here
@@ -3108,7 +3113,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			// A live session's tab is focused, not resumed again (resumeCmd checks).
 			stats.Record("tui.open", stats.Key)
-			return m, m.resumeCmd(m.filtered[m.cursor].conv, false)
+			return m, m.openFromList(m.resumeCmd(m.filtered[m.cursor].conv, false))
 
 		case "ctrl+f":
 			// Fork: resume into a new session id, leaving the original as is.
@@ -3120,7 +3125,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			stats.Record("tui.fork", stats.Key)
-			return m, m.resumeCmd(m.filtered[m.cursor].conv, true)
+			return m, m.openFromList(m.resumeCmd(m.filtered[m.cursor].conv, true))
 
 		case "^x d":
 			if m.refuseSubagent() {

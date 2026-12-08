@@ -42,15 +42,25 @@ func newHandoverFixture(t *testing.T) *handoverFixture {
 		{Child: "worker", ChildID: g.id, Parent: "lead", ParentID: "id-lead"},
 		{Child: "helper", Parent: "worker", ParentID: g.id},
 		{Child: "old-helper", ChildID: "id-old-helper", Parent: "worker", ParentID: g.id},
+		{Child: "builder", ChildID: "id-builder", Parent: "worker", ParentID: g.id},
 		{Child: "bystander", Parent: "someone-else"},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// helper is running; old-helper closed long ago, so it stays under worker.
+	// helper is running and idle, builder busy (found by its id); old-helper
+	// closed long ago, so it stays under worker.
 	oldRunning := childRunning
 	t.Cleanup(func() { childRunning = oldRunning })
-	childRunning = func() func(name, id string) bool {
-		return func(name, _ string) bool { return name == "helper" }
+	childRunning = func() func(name, id string) string {
+		return func(name, id string) string {
+			switch {
+			case name == "helper":
+				return "idle"
+			case id == "id-builder":
+				return "busy"
+			}
+			return ""
+		}
 	}
 	old := MoveClaims
 	t.Cleanup(func() { MoveClaims = old })
@@ -63,12 +73,17 @@ func newHandoverFixture(t *testing.T) *handoverFixture {
 
 // sendMessage appends worker's SendMessage call to to, as Claude Code logs it.
 func (h *handoverFixture) sendMessage(t *testing.T, to string) {
+	h.toolCall(t, "SendMessage", to)
+}
+
+// toolCall appends worker's call of tool with input to (and a message).
+func (h *handoverFixture) toolCall(t *testing.T, tool, to string) {
 	f, err := os.OpenFile(h.transcript, os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	fmt.Fprintf(f, `{"type":"assistant","sessionId":%q,"message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"SendMessage","input":{"to":%q,"message":"Finished: the fix. Left: PR 1 awaits review."}}]}}`+"\n", h.id, to)
+	fmt.Fprintf(f, `{"type":"assistant","sessionId":%q,"message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":%q,"input":{"to":%q,"message":"Finished: the fix. Left: PR 1 awaits review."}}]}}`+"\n", h.id, tool, to)
 }
 
 // stubNotices records each notice by pid; the worker reads its notice, runs
@@ -114,6 +129,9 @@ func TestHandoverCloseHandsToTheParent(t *testing.T) {
 	if r := f.Parents["helper"]; r.Parent != "lead" || r.ParentID != "id-lead" || r.Source != "handover" {
 		t.Errorf("its child moves to lead: %+v", r)
 	}
+	if r := f.Parents["builder"]; r.Parent != "lead" || r.Source != "handover" {
+		t.Errorf("its busy child moves to lead too: %+v", r)
+	}
 	if r := f.Parents["old-helper"]; r.Parent != "worker" || r.ParentID != h.id {
 		t.Errorf("a closed child stays where it is: %+v", r)
 	}
@@ -121,7 +139,8 @@ func TestHandoverCloseHandsToTheParent(t *testing.T) {
 		t.Errorf("others' children stay: %+v", r)
 	}
 	told := strings.Join(h.notices[h.leadPID], "")
-	for _, want := range []string{"worker was closed", "seen in its transcript", "https://github.com/o/r/pull/1", "child sessions: helper"} {
+	for _, want := range []string{"worker was closed", "seen in its transcript", "https://github.com/o/r/pull/1",
+		"running child sessions: builder (busy), helper (idle)", "Idle now: helper.", "close_session", "1 closed child session(s) stay under worker"} {
 		if !strings.Contains(told, want) {
 			t.Errorf("the parent's notice lacks %q: %s", want, told)
 		}
@@ -129,7 +148,7 @@ func TestHandoverCloseHandsToTheParent(t *testing.T) {
 	if strings.Contains(told, "not seen") {
 		t.Errorf("the handover was seen: %s", told)
 	}
-	for _, want := range []string{"closed worker", "handed over to lead (its handover message: seen)", "1 claim(s), 1 child session(s)"} {
+	for _, want := range []string{"closed worker", "handed over to lead (its handover message: seen)", "1 claim(s), 2 child session(s)"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("result lacks %q: %s", want, msg)
 		}
@@ -216,5 +235,47 @@ func TestHandoverCloseStopsNothingWhenTheNoticeCantBeSent(t *testing.T) {
 	}
 	if h.signalled != 0 || len(h.moves) != 0 || slices.ContainsFunc([]string{"helper"}, func(c string) bool { return LoadParents().Parents[c].Parent != "worker" }) {
 		t.Error("nothing stopped or moved")
+	}
+}
+
+// A handover sent through ccs's MCP send_message tool, under any server
+// name, counts as seen, as SendMessage does; one to someone else, or by a
+// tool that only looks alike, doesn't.
+func TestHandoverSeenCountsCcsSendMessage(t *testing.T) {
+	for _, c := range []struct {
+		tool, to string
+		seen     bool
+	}{
+		{"mcp__ccs__send_message", "lead", true},
+		{"mcp__plugin_tools_ccs__send_message", "lead [ab12]", true},
+		{"mcp__ccs__send_message", "uds:" + leadSock, true},
+		{"mcp__ccs__send_message", "someone-else", false},
+		{"mcp__claude_ai_Slack__slack_send_message", "lead", false},
+		{"mcp__other__send_message", "lead", false},
+	} {
+		t.Run(c.tool+" to "+c.to, func(t *testing.T) {
+			h := newHandoverFixture(t)
+			h.stubNotices(t, func() { h.toolCall(t, c.tool, c.to) })
+			msg, err := CloseHandover("worker", "", time.Minute, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "its handover message: not seen"
+			if c.seen {
+				want = "its handover message: seen"
+			}
+			if !strings.Contains(msg, want) {
+				t.Errorf("want %q: %s", want, msg)
+			}
+		})
+	}
+}
+
+// With no running children, the parent's notice says none and names no idle
+// ones to close.
+func TestHandoverParentNoteWithoutChildren(t *testing.T) {
+	got := handoverParentNote("worker", graceful{ref: "r1", how: "went idle"}, true, "", nil, nil, 0)
+	if !strings.Contains(got, "running child sessions: none.") || strings.Contains(got, "Idle now") || strings.Contains(got, "stay under") {
+		t.Errorf("no children: %s", got)
 	}
 }

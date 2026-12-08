@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -118,8 +119,9 @@ func handoverNoticeText(timeout time.Duration, ref string, p HandoverParent) str
 		"The session is stopped as soon as you go idle after this, or in %[4]s at the latest.", ref, p.Name, p.File.Socket, timeout)
 }
 
-// handoverSeen: the transcript at path holds, after offset, a SendMessage
-// to the parent (by name or by its socket).
+// handoverSeen: the transcript at path holds, after offset, a message to the
+// parent (by name, name [ref] or its socket): a SendMessage call, or a call
+// of ccs's MCP send_message tool (transcript.MessagesSession).
 func handoverSeen(path string, offset int64, p HandoverParent) bool {
 	f, err := os.Open(path)
 	if err != nil {
@@ -132,65 +134,121 @@ func handoverSeen(path string, offset int64, p HandoverParent) bool {
 	if _, err := f.Seek(offset, io.SeekStart); err != nil {
 		return false
 	}
-	byName := []byte(`"to":"` + p.Name + `"`)
-	bySock := []byte(p.File.Socket)
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 64<<10), 64<<20)
 	for sc.Scan() {
 		line := sc.Bytes()
-		if bytes.Contains(line, []byte(`"name":"SendMessage"`)) && (bytes.Contains(line, byName) || len(bySock) > 0 && bytes.Contains(line, bySock)) {
-			return true
+		if !bytes.Contains(line, []byte(`"tool_use"`)) || !bytes.Contains(line, []byte(`"SendMessage"`)) && !bytes.Contains(line, []byte(`send_message"`)) {
+			continue // the cheap test first: most lines are neither
+		}
+		var l struct {
+			Type    string `json:"type"`
+			Message struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(line, &l) != nil || l.Type != "assistant" {
+			continue
+		}
+		var blocks []struct {
+			Type  string `json:"type"`
+			Name  string `json:"name"`
+			Input struct {
+				To string `json:"to"`
+			} `json:"input"`
+		}
+		json.Unmarshal(l.Message.Content, &blocks)
+		for _, b := range blocks {
+			if b.Type == "tool_use" && transcript.MessagesSession(b.Name) && addressedTo(b.Input.To, p) {
+				return true
+			}
 		}
 	}
 	return false
 }
 
+// addressedTo: a message's "to" names p, by name (with or without a
+// " [ref]"), or by its socket, with or without uds:.
+func addressedTo(to string, p HandoverParent) bool {
+	to = strings.TrimSpace(to)
+	if to == "" {
+		return false
+	}
+	if p.File.Socket != "" && strings.TrimPrefix(to, "uds:") == p.File.Socket {
+		return true
+	}
+	name, _, _ := strings.Cut(to, " [")
+	return p.Name != "" && name == p.Name
+}
+
+// MovedChild is a child session moved to a new parent, with its state when
+// it moved: its session file's status (idle, busy, waiting), "running" for
+// a Codex or agy session (no status to read), "" when not running.
+type MovedChild struct {
+	Name, Status string
+}
+
 // moveChildren re-parents child's children (by name, or by its session id)
 // to p (of kind, a Caller.Kind), recorded as source, so closing it orphans
-// nobody. Returns their names. With liveOnly (a close) only its running
-// children move: closed ones stay under it, where its tree in the list
-// keeps them, so closing a sub-orchestrator doesn't pour its whole history
-// into its parent's tree. A switch moves every one, since the session
-// itself carries on under a new id.
-func moveChildren(child, childID string, p HandoverParent, kind, source string, liveOnly bool) []string {
-	var moved []string
-	var running func(name, id string) bool
-	if liveOnly {
-		running = childRunning()
-	}
+// nobody. Returns them, by name, and how many it left. With liveOnly (a
+// close) only its running children move: closed ones stay under it, where
+// its tree in the list keeps them, so closing a sub-orchestrator doesn't
+// pour its whole history into its parent's tree. A switch moves every one,
+// since the session itself carries on under a new id.
+func moveChildren(child, childID string, p HandoverParent, kind, source string, liveOnly bool) ([]MovedChild, int) {
+	var moved []MovedChild
+	kept := 0
+	status := childRunning()
 	err := WithParents(func(f *ParentsFile) bool {
+		moved, kept = nil, 0
 		for k, r := range f.Parents {
 			isChild := r.Parent == child || childID != "" && r.ParentID == childID
 			if k == child || !isChild {
 				continue
 			}
-			if running != nil && !running(cmp.Or(r.Child, k), r.ChildID) {
+			st := status(cmp.Or(r.Child, k), r.ChildID)
+			if liveOnly && st == "" {
+				kept++
 				continue // a closed child stays where it is
 			}
 			r.Parent, r.ParentID, r.ParentKind, r.Source, r.At = p.Name, p.ID, kind, source, time.Now().UTC()
 			f.Parents[k] = r
-			moved = append(moved, cmp.Or(r.Child, k))
+			moved = append(moved, MovedChild{Name: cmp.Or(r.Child, k), Status: st})
 		}
 		return len(moved) > 0
 	})
 	if err != nil {
 		state.LogActivity("close %s: couldn't move its children to %s: %v", child, p.Name, err)
-		return nil
+		return nil, 0
 	}
-	slices.Sort(moved)
-	return moved
+	slices.SortFunc(moved, func(a, b MovedChild) int { return cmp.Compare(a.Name, b.Name) })
+	return moved, kept
+}
+
+// childNames are moved children's names.
+func childNames(cs []MovedChild) []string {
+	var out []string
+	for _, c := range cs {
+		out = append(out, c.Name)
+	}
+	return out
 }
 
 // childRunning reads once which sessions are running and answers, for a
-// child by name and session id, whether it is one of them: a Claude Code
-// session by its session file, a Codex or agy session ccs launched by its
-// launch folder on the command line. Stubbed in tests.
-var childRunning = func() func(name, id string) bool {
-	ids, names := map[string]bool{}, map[string]bool{}
+// child by name and session id, its state: a Claude Code session's status
+// from its session file (idle, busy, waiting), "running" for a Codex or agy
+// session ccs launched (found by its launch folder on the command line), ""
+// when it isn't running. Stubbed in tests.
+var childRunning = func() func(name, id string) string {
+	ids, names := map[string]string{}, map[string]string{}
 	for id, s := range ScanSessions(nil) {
-		ids[id] = true
+		st := cmp.Or(s.Stat.Status, "running")
+		if s.Codex || s.Agy {
+			st = "running"
+		}
+		ids[id] = st
 		if s.Stat.Name != "" {
-			names[s.Stat.Name] = true
+			names[s.Stat.Name] = st
 		}
 	}
 	if out, err := proc.PsAll(); err == nil {
@@ -201,16 +259,25 @@ var childRunning = func() func(name, id string) bool {
 			}
 			if _, rest, ok := strings.Cut(line, prefix); ok {
 				name, _, _ := strings.Cut(rest, " ")
-				names[name] = true
+				if names[name] == "" {
+					names[name] = "running"
+				}
 			}
 		}
 	}
-	return func(name, id string) bool { return id != "" && ids[id] || names[name] }
+	return func(name, id string) string {
+		if id != "" && ids[id] != "" {
+			return ids[id]
+		}
+		return names[name]
+	}
 }
 
 // handoverParentNote is the automatic notice the parent gets once the child
 // is closed, so it learns of the handover even when the child didn't send it.
-func handoverParentNote(child string, g graceful, seen bool, said string, claims, children []string) string {
+// Each child moved is listed with its state, and the idle ones are named as
+// the parent's to close: ccs closes none of them itself.
+func handoverParentNote(child string, g graceful, seen bool, said string, claims []string, children []MovedChild, kept int) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s was closed after being asked to hand its leftovers over to you (notice %s): %s.\n", child, g.ref, g.how)
 	if seen {
@@ -227,6 +294,19 @@ func handoverParentNote(child string, g graceful, seen bool, said string, claims
 		}
 		return strings.Join(xs, ", ")
 	}
-	fmt.Fprintf(&b, "Moved to you: PR claims: %s; child sessions: %s.", list(claims), list(children))
+	var kids, idle []string
+	for _, c := range children {
+		kids = append(kids, c.Name+" ("+cmp.Or(c.Status, "running")+")")
+		if c.Status == "idle" {
+			idle = append(idle, c.Name)
+		}
+	}
+	fmt.Fprintf(&b, "Moved to you: PR claims: %s; running child sessions: %s.", list(claims), list(kids))
+	if len(idle) > 0 {
+		fmt.Fprintf(&b, "\nIdle now: %s. They are yours: close any with nothing left to do (close_session), or give them work.", strings.Join(idle, ", "))
+	}
+	if kept > 0 {
+		fmt.Fprintf(&b, "\n%d closed child session(s) stay under %s in the list.", kept, child)
+	}
 	return b.String()
 }

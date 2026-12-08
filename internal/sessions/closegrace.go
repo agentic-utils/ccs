@@ -316,7 +316,7 @@ func afterClose(name string, g graceful, p *HandoverParent, perr error, answer s
 			state.LogActivity("close %s: couldn't move its claims to %s: %v", name, p.Name, err)
 		}
 	}
-	children := moveChildren(name, g.sessionID, *p, "", "handover", true)
+	children, kept := moveChildren(name, g.sessionID, *p, "", "handover", true)
 	var moved []Item
 	left := open
 	if answer == TodosMove && len(open) > 0 {
@@ -325,12 +325,12 @@ func afterClose(name string, g graceful, p *HandoverParent, perr error, answer s
 		}
 		left = openTodos(name, g.sessionID)
 	}
-	state.LogActivity("close %s: handed over to %s (handover message seen: %t); moved claims %v, children %v, %d todo(s); %d todo(s) left open", name, p.Name, seen, claims, children, len(moved), len(left))
+	state.LogActivity("close %s: handed over to %s (handover message seen: %t); moved claims %v, children %v (%d closed left under it), %d todo(s); %d todo(s) left open", name, p.Name, seen, claims, children, kept, len(moved), len(left))
 	said := ""
 	if !seen && g.path != "" {
 		said = lastSaidBy(g.path)
 	}
-	tell := handoverParentNote(name, g, seen, said, claims, children) + todosNote(moved, left, p.Name)
+	tell := handoverParentNote(name, g, seen, said, claims, children, kept) + todosNote(moved, left, p.Name)
 	var b strings.Builder
 	switch f, err := ReadSessionFile(p.PID); {
 	case err != nil || f.SessionID != p.ID:

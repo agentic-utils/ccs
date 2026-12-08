@@ -72,8 +72,14 @@ func TestLaunchSessionAgentRoutes(t *testing.T) {
 	if err := call(`{"name":"bad","cwd":"/tmp","brief":"hi","agent":"agy","codex":true}`); err == nil {
 		t.Error("a contradiction should be refused")
 	}
-	if len(got) != 3 {
-		t.Fatalf("want 3 launches, got %d", len(got))
+	if err := call(`{"name":"acct","cwd":"/tmp","brief":"hi","account":"pat@example.test"}`); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 4 {
+		t.Fatalf("want 4 launches, got %d", len(got))
+	}
+	if got[3].Account != "pat@example.test" || got[2].Account != "" {
+		t.Errorf("account goes to the launch as given: %+v", got[3])
 	}
 	if !got[0].Agy || got[0].Codex || !got[0].RecordParent || got[0].Name != "gem" {
 		t.Errorf("agy: %+v", got[0])
@@ -103,13 +109,13 @@ func TestLaunchSessionSchemaHasAgent(t *testing.T) {
 		if string(enum) != `["claude","codex","agy"]` {
 			t.Errorf("enum: %s", enum)
 		}
-		for _, k := range []string{"name", "brief", "resume", "cwd", "agent", "codex", "agy", "preamble"} {
+		for _, k := range []string{"name", "brief", "resume", "cwd", "agent", "codex", "agy", "preamble", "account"} {
 			if _, ok := props[k]; !ok {
 				t.Errorf("missing %s", k)
 			}
 		}
-		if len(props) != 8 {
-			t.Errorf("want 8 fields, got %d", len(props))
+		if len(props) != 9 {
+			t.Errorf("want 9 fields, got %d", len(props))
 		}
 		return
 	}

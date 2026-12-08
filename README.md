@@ -78,12 +78,15 @@ ccs launch --name fix-login --brief brief.md --cwd ~/code/app   # claude, the br
 ccs launch --name fix-login --resume <session-id>               # resume one under a name (refused, with no tab opened, when there's no such session)
 ccs launch --name tests --brief brief.md --codex                # codex instead
 ccs launch --name tests --brief brief.md --agy                  # agy instead
+ccs launch --name tests --brief brief.md --account pat@example.test   # on another claude.ai account, through cswap run
 ccs close fix-login
 ccs sessions                                                    # what each running session is doing
 ccs sessions --json                                             # the same, for scripts and other sessions
 ccs sessions --triage                                           # each running session in one bucket, with why
 ccs sessions --triage --json --stall-after 30m
 ```
+
+`--account` (`account` on `launch_session`) starts a Claude Code session on another claude.ai account through [cswap](https://github.com/realiti4/claude-swap): `cswap run <account> -- <claude args>`, with the same brief, name, `CCS_CLAUDE_ARGS` and parent record as any launch. It takes whatever `cswap run` does: a slot number, email or alias. cswap keeps each account's running-session files in its own profile (`~/.claude-swap-backup/sessions/<n>-<email>/sessions/`), and ccs reads those too, so a session on another account is listed, nested and messaged like any other, however it was started. ccs remembers the account each session ran on (`session-accounts.json` beside the settings), so a resume (Enter, `Ctrl+F`, `ccs launch --resume` with no `--account`) and `ccs restart` start it on the same account, never on the default login by mistake.
 
 agy asks "Trust this folder?" the first time it starts in a folder, and until someone answers in its tab a launched agy session doesn't start. ccs can answer it for you, but only for folders you choose. Add `agy_trusted_roots` to ccs's settings (`~/Library/Application Support/ccs/settings.json` on macOS) with the folders whose subfolders you trust:
 

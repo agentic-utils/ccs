@@ -76,7 +76,7 @@ func ReadLiveSessions() map[string]bool {
 // early.
 func ClaudeRunning() map[string]bool {
 	live := make(map[string]bool)
-	files, _ := filepath.Glob(filepath.Join(GetSessionsDir(), "*.json"))
+	files := SessionFiles()
 	for _, f := range files {
 		var s struct {
 			SessionID string `json:"sessionId"`
@@ -127,7 +127,9 @@ func ScanSessions(prev map[string]LiveSession) map[string]LiveSession {
 		stat            SessionStat
 	}
 	byPid := make(map[int][]candidate)
-	files, _ := filepath.Glob(filepath.Join(GetSessionsDir(), "*.json"))
+	accounts := map[string]string{} // sessions in a cswap profile: their account
+	files := SessionFiles()
+	defer func() { noteProfileSessions(accounts) }()
 	for _, f := range files {
 		var s struct {
 			SessionFile
@@ -140,6 +142,9 @@ func ScanSessions(prev map[string]LiveSession) map[string]LiveSession {
 		}
 		if proc.PIDAlive(s.Pid) {
 			byPid[s.Pid] = append(byPid[s.Pid], candidate{s.SessionID, s.ProcStart, s.Kind, s.Stat()})
+			if d := filepath.Dir(f); d != GetSessionsDir() {
+				accounts[s.SessionID] = cachedProfileAccount(filepath.Dir(d))
+			}
 		}
 	}
 	// Check each process before mapping sessions: a stale file whose pid was
@@ -202,7 +207,7 @@ func LiveAmong(pids []int) map[string]LiveSession {
 			Pid       int    `json:"pid"`
 			ProcStart string `json:"procStart"`
 		}
-		data, err := os.ReadFile(filepath.Join(GetSessionsDir(), strconv.Itoa(pid)+".json"))
+		data, err := os.ReadFile(sessionFilePath(pid))
 		if err != nil || json.Unmarshal(data, &s) != nil || s.SessionID == "" || s.Pid != pid || !proc.PIDAlive(pid) {
 			continue
 		}
@@ -228,7 +233,7 @@ func LiveAmong(pids []int) map[string]LiveSession {
 // session or the pid was recycled; checked is false when the start time
 // couldn't be compared (no procStart, or ps couldn't say).
 func StillTheSession(pid int, id string) (f SessionFile, same, checked bool) {
-	data, err := os.ReadFile(filepath.Join(GetSessionsDir(), strconv.Itoa(pid)+".json"))
+	data, err := os.ReadFile(sessionFilePath(pid))
 	var s struct {
 		SessionFile
 		ProcStart string `json:"procStart"`
@@ -248,7 +253,7 @@ func LiveStart(pid int, id string) (start string, ok bool) {
 	if pid <= 0 {
 		return "", false
 	}
-	data, err := os.ReadFile(filepath.Join(GetSessionsDir(), strconv.Itoa(pid)+".json"))
+	data, err := os.ReadFile(sessionFilePath(pid))
 	var s struct {
 		SessionID string `json:"sessionId"`
 		ProcStart string `json:"procStart"`
@@ -298,8 +303,7 @@ func OpenResumeTab(conv transcript.Conversation, claudeFlags []string) (bool, er
 		if err != nil {
 			return false, nil
 		}
-		args = append([]string{claudePath, "--resume", conv.SessionID}, claudeFlags...)
-		args = append(args, ResumeRemoteControlArgs(conv, claudeFlags)...)
+		args = ResumeArgs(claudePath, conv.SessionID, append(slices.Clone(claudeFlags), ResumeRemoteControlArgs(conv, claudeFlags)...))
 	}
 	// tmux first: inside tmux the iTerm tab would land outside the session.
 	if handled, err := ResumeInTmuxWindow(cwd, args); handled {
@@ -1076,6 +1080,11 @@ type LaunchOpts struct {
 	NoPreamble               bool             // the brief as given, without PreamblePath's text before it
 	OnTab                    func(tty string) // called once the tab is open, before the wait for the session
 	RecordParent             bool             // note the calling session as its parent (launch_session, ccs launch; never a restart)
+	// Account starts a Claude Code session on that claude.ai account,
+	// through `cswap run <account> --` (a slot number, email or alias). A
+	// resume with none takes the account the session last ran on.
+	Account string
+	cswap   string // cswap's path, set by LaunchSession when Account is
 	// RemoteControl starts a Claude Code session with Remote Control on
 	// under its name (state.RemoteControlArgs), whatever ^T V says: a
 	// restart of a session that had it on.
@@ -1208,6 +1217,11 @@ func launchScript(o LaunchOpts, bin, dir string) string {
 	}
 	b.WriteString("[ -f ~/.claude.secret ] && source ~/.claude.secret\n")
 	args := []string{proc.ShellQuote(bin)}
+	if o.Account != "" && o.cswap != "" {
+		// cswap execs claude (found on PATH) with the account's profile as
+		// CLAUDE_CONFIG_DIR; everything after -- is claude's.
+		args = []string{proc.ShellQuote(o.cswap), "run", proc.ShellQuote(o.Account), "--"}
+	}
 	if o.Resume != "" {
 		args = append(args, "--resume", proc.ShellQuote(o.Resume))
 	}
@@ -1315,6 +1329,16 @@ func launchSession(o LaunchOpts) (Launched, error) {
 			kind = "agy conversation"
 		}
 		return Launched{}, fmt.Errorf("no %s %q to resume", kind, o.Resume)
+	}
+	if o.Account == "" && o.Resume != "" && !o.Codex && !o.Agy {
+		o.Account = AccountFor(o.Resume) // the account it last ran on, never the default by mistake
+	}
+	if err := checkAccount(o); err != nil {
+		return Launched{}, err
+	}
+	if o.Account != "" {
+		o.cswap, _ = LookCswap()
+		state.LogActivity("launch %s: on account %s, through cswap run", o.Name, o.Account)
 	}
 	if o.Cwd == "" {
 		o.Cwd, _ = os.Getwd()
@@ -1455,7 +1479,7 @@ func launchSession(o LaunchOpts) (Launched, error) {
 var LaunchRetype = 4 * time.Second
 
 // LauncherRunning: a process on tty runs the launcher, or the claude or
-// codex it execs.
+// codex it execs (through cswap run, for a launch with an account).
 var LauncherRunning = func(tty, script string) bool {
 	proc.Fresh() // it was typed moments ago: a listing from before can't say
 	out, err := proc.PsAll()
@@ -1469,7 +1493,7 @@ var LauncherRunning = func(tty, script string) bool {
 			continue
 		}
 		cmd := strings.Join(f[2:], " ")
-		if strings.Contains(cmd, script) || strings.Contains(f[2], "claude") || strings.Contains(f[2], "codex") || strings.Contains(f[2], "agy") {
+		if strings.Contains(cmd, script) || strings.Contains(cmd, "cswap run") || strings.Contains(f[2], "claude") || strings.Contains(f[2], "codex") || strings.Contains(f[2], "agy") {
 			return true
 		}
 	}
@@ -1887,8 +1911,9 @@ func RunLaunch(args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&o.Codex, "codex", false, "start codex instead of claude")
 	fs.BoolVar(&o.Agy, "agy", false, "start agy instead of claude")
 	fs.BoolVar(&o.NoPreamble, "no-preamble", false, "don't start the brief with the text of "+TildePath(PreamblePath()))
+	fs.StringVar(&o.Account, "account", "", "the claude.ai account to start it on, through cswap run: a slot number, email or alias (a resume defaults to the account it last ran on)")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: ccs launch --name <name> (--brief <file> | --resume <id>) [--codex | --agy] [--cwd <dir>] [--no-preamble]")
+		fmt.Fprintln(stderr, "usage: ccs launch --name <name> (--brief <file> | --resume <id>) [--codex | --agy] [--account <cswap account>] [--cwd <dir>] [--no-preamble]")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -1981,7 +2006,7 @@ func (f SessionFile) Stat() SessionStat {
 
 func ReadSessionFile(pid int) (SessionFile, error) {
 	var f SessionFile
-	data, err := os.ReadFile(filepath.Join(GetSessionsDir(), strconv.Itoa(pid)+".json"))
+	data, err := os.ReadFile(sessionFilePath(pid))
 	if err != nil {
 		return f, err
 	}
@@ -2163,7 +2188,7 @@ func PeerToken(pid int, socket string) string {
 	}
 	for _, p := range paths {
 		sum := sha256.Sum256([]byte(p))
-		data, err := os.ReadFile(filepath.Join(GetSessionsDir(), fmt.Sprintf("%d.%s.key", pid, hex.EncodeToString(sum[:]))))
+		data, err := os.ReadFile(filepath.Join(filepath.Dir(sessionFilePath(pid)), fmt.Sprintf("%d.%s.key", pid, hex.EncodeToString(sum[:]))))
 		if err != nil {
 			continue
 		}

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -725,14 +726,17 @@ func Main(v string) {
 		os.Exit(1)
 	}
 
-	execArgs := []string{"claude", "--resume", conv.SessionID}
-	execArgs = append(execArgs, claudeFlags...)
+	extra := append([]string{}, claudeFlags...)
 	if final.fork {
-		execArgs = append(execArgs, "--fork-session")
+		extra = append(extra, "--fork-session")
 	}
-	execArgs = append(execArgs, sessions.ResumeRemoteControlArgs(*conv, execArgs)...)
+	extra = append(extra, sessions.ResumeRemoteControlArgs(*conv, extra)...)
+	// On the account it last ran on (through cswap run), else claude itself.
+	execArgs := sessions.ResumeArgs(claudePath, conv.SessionID, extra)
+	bin := execArgs[0]
+	execArgs[0] = filepath.Base(bin)
 
-	syscall.Exec(claudePath, execArgs, os.Environ())
+	syscall.Exec(bin, execArgs, os.Environ())
 }
 
 // withEnvClaudeArgs puts CCS_CLAUDE_ARGS ahead of the -- flags, so the command line wins where claude takes the last value.

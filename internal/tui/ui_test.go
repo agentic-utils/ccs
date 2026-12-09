@@ -965,10 +965,10 @@ func TestWheelScrollsWhateverIsUnderThePointer(t *testing.T) {
 		t.Errorf("wheel down over preview should come forward again, got %d", m.previewScroll)
 	}
 
-	// Over the list: the selection moves.
+	// Over the list: the selection stays (scrollList moves only the view).
 	m = m.handleMouse(tea.MouseMsg{X: 10, Y: listTop + 1, Button: tea.MouseButtonWheelDown, Action: tea.MouseActionPress})
-	if m.cursor != 1 {
-		t.Errorf("wheel over list should move the selection, cursor=%d", m.cursor)
+	if m.cursor != 0 {
+		t.Errorf("wheel over list should leave the selection, cursor=%d", m.cursor)
 	}
 
 	// Clicking a row selects it.
@@ -2247,6 +2247,94 @@ func TestClickOnListRowKeepsTheListStill(t *testing.T) {
 		m = res.(model)
 		if got := m.listStart(m.listRows(), listHeight); got != start {
 			t.Errorf("table=%v: ↑ to a row on screen scrolled the list from %d to %d", table, start, got)
+		}
+	}
+}
+
+// manyModel is a list longer than the screen, so the list's view can scroll.
+func manyModel(t *testing.T, n int) model {
+	t.Helper()
+	var convs []transcript.Conversation
+	for i := 0; i < n; i++ {
+		convs = append(convs, transcript.Conversation{SessionID: fmt.Sprint("s", i), LastTimestamp: fmt.Sprintf("2026-09-29T10:%02d:00Z", 59-i),
+			Messages: []transcript.Message{{Role: "user", Text: fmt.Sprint("said-", i)}}})
+	}
+	m := initialModel(buildItems(convs), "", nil)
+	m.width, m.height = 120, 20
+	return m
+}
+
+func TestWheelScrollsTheListNotTheSelection(t *testing.T) {
+	for _, table := range []bool{false, true} {
+		m := manyModel(t, 40)
+		m.table = table
+		listTop, h, _ := m.listLayout()
+		wheel := func(m model, b tea.MouseButton) model {
+			res, _ := m.Update(tea.MouseMsg{X: 5, Y: listTop + 1, Button: b, Action: tea.MouseActionPress})
+			return res.(model)
+		}
+		sel := m.selectedSession()
+		m = wheel(m, tea.MouseButtonWheelDown)
+		m = wheel(m, tea.MouseButtonWheelDown)
+		if m.selectedSession() != sel || m.previewScroll != 0 {
+			t.Fatalf("table=%v: the wheel moved the selection to %q", table, m.selectedSession())
+		}
+		rows := m.listRows()
+		start, _, _ := m.listView(rows, h)
+		if start < 2*listWheelRows || start > 2*listWheelRows+2 || rows[start].part > 0 {
+			t.Fatalf("table=%v: two notches should scroll the view about %d rows to a session's first row, start=%d", table, 2*listWheelRows, start)
+		}
+		if at := slices.IndexFunc(rows, func(r listRow) bool { return r.item == m.cursor }); at >= start {
+			t.Errorf("table=%v: the selected row (row %d) should have scrolled out of view, start=%d", table, at, start)
+		}
+
+		// A refresh or re-sort leaves the view where the wheel put it.
+		res, _ := m.Update(chatTickResult{id: "s5", stat: sessions.SessionStat{Status: "idle"}})
+		m = res.(model)
+		if again, _, _ := m.listView(m.listRows(), h); again != start {
+			t.Errorf("table=%v: a sort jumped the view from %d to %d", table, start, again)
+		}
+
+		// A click selects the row under the pointer at the scrolled offset.
+		r := start + 2
+		for rows[r].item < 0 {
+			r++
+		}
+		want := rows[r].item
+		res, _ = m.Update(tea.MouseMsg{X: 5, Y: listTop + r - start, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+		m = res.(model)
+		if m.cursor != want {
+			t.Errorf("table=%v: click on screen row %d selected %d, want %d", table, r-start, m.cursor, want)
+		}
+
+		// Scrolled to the very end and back up, clamped at both ends.
+		for i := 0; i < 50; i++ {
+			m = wheel(m, tea.MouseButtonWheelDown)
+		}
+		rows = m.listRows()
+		if end, _, _ := m.listView(rows, h); end+h < len(rows) || end > len(rows)-h+1 {
+			t.Errorf("table=%v: the wheel should stop at the list's end, start=%d of %d rows", table, end, len(rows))
+		}
+		for i := 0; i < 50; i++ {
+			m = wheel(m, tea.MouseButtonWheelUp)
+		}
+		if top, _, _ := m.listView(m.listRows(), h); top != 0 {
+			t.Errorf("table=%v: the wheel should stop at the top, start=%d", table, top)
+		}
+
+		// Scrolled off the selection, a key that moves it brings it back.
+		for i := 0; i < 50; i++ {
+			m = wheel(m, tea.MouseButtonWheelDown)
+		}
+		m.cursor = 0
+		m.listFree = true
+		m.listTop = len(m.listRows()) - h
+		m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+		rows = m.listRows()
+		start, _, _ = m.listView(rows, h)
+		at := slices.IndexFunc(rows, func(r listRow) bool { return r.item == m.cursor })
+		if m.listFree || at < start || at >= start+h {
+			t.Errorf("table=%v: ↓ should bring the selection (row %d) into view, start=%d free=%v", table, at, start, m.listFree)
 		}
 	}
 }

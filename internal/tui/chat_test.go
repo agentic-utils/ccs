@@ -161,12 +161,9 @@ func TestScrollingKeepsTypingInTheMessageBox(t *testing.T) {
 		{"up", func(m model) model { m, _ = key(m, tea.KeyMsg{Type: tea.KeyUp}); return m }},
 		{"ctrl+n", func(m model) model { m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlN}); return m }},
 		{"ctrl+p", func(m model) model { m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlP}); return m }},
-		{"wheel down", func(m model) model {
-			res, _ := m.Update(tea.MouseMsg{X: 2, Y: listTop + 1, Button: tea.MouseButtonWheelDown, Action: tea.MouseActionPress})
-			return res.(model)
-		}},
-		{"wheel up", func(m model) model {
-			res, _ := m.Update(tea.MouseMsg{X: 2, Y: listTop + 1, Button: tea.MouseButtonWheelUp, Action: tea.MouseActionPress})
+		{"click", func(m model) model {
+			other := 1 - m.cursor
+			res, _ := m.Update(tea.MouseMsg{X: 2, Y: listTop + slices.IndexFunc(m.listRows(), func(r listRow) bool { return r.item == other }), Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
 			return res.(model)
 		}},
 	}

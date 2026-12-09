@@ -86,8 +86,9 @@ type model struct {
 	filtered         []listItem
 	textInput        textinput.Model
 	cursor           int
-	listTop          int // the list's first row in view as last drawn; listStart moves it only as far as the selection needs
-	previewScroll    int // lines scrolled back from the newest message; 0 shows the latest at the bottom
+	listTop          int  // the list's first row in view as last drawn; listStart moves it only as far as the selection needs
+	listFree         bool // the wheel scrolled the list: listStart keeps listTop even with the selection out of view, until a key moves the selection or the search
+	previewScroll    int  // lines scrolled back from the newest message; 0 shows the latest at the bottom
 	width            int
 	table            bool                 // ^T T: the full-width table instead of the sidebar
 	parents          map[string]string    // spawned SessionID -> the session whose claude -p started it
@@ -444,8 +445,8 @@ func (m model) paneWidth() int {
 }
 
 // handleMouse sends the wheel to whatever is under the pointer: the
-// conversation preview scrolls, the list moves its selection. A click on a
-// list row selects it.
+// conversation preview scrolls, and so does the list's view (scrollList),
+// leaving the selection where it is. A click on a list row selects it.
 func (m model) handleMouse(msg tea.MouseMsg) model {
 	if m.snoozeOpen || m.autoFocusOpen || m.rcOpen || len(m.reopen) > 0 || m.reorgPlan != nil || m.offerShown() {
 		return m // keyboard only while it's open
@@ -513,9 +514,8 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 			m.previewScroll = min(m.previewScroll+3, m.maxPreviewScroll()) // back towards older messages
 		case onPreview:
 			m.previewScroll = max(0, m.previewScroll-3) // forward towards the newest
-		case m.step(map[bool]int{true: -1, false: 1}[up]):
-			m.previewScroll = 0
-			m.selectionMoved()
+		default:
+			m.scrollList(map[bool]int{true: -listWheelRows, false: listWheelRows}[up])
 		}
 	case tea.MouseButtonLeft:
 		if msg.Y == 1 && !bandAbove { // the search row
@@ -1412,8 +1412,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		before = m.driftSig()
 	}
 	wasIdle := m.idle()
+	selBefore, queryBefore := m.selectedSession(), m.textInput.Value()
 	res, cmd := m.update(msg)
 	n := res.(model)
+	if _, isKey := msg.(tea.KeyMsg); isKey && n.listFree && (n.selectedSession() != selBefore || n.textInput.Value() != queryBefore) {
+		n.listFree = false // a key moved the selection or the search: show the selection again
+	}
 	if wake := n.wakeIfUsed(msg, wasIdle); wake != nil {
 		cmd = tea.Batch(cmd, wake)
 	}
@@ -4471,6 +4475,13 @@ func namesSection(name string, n int, it *listItem) bool {
 // moved only as far as it takes to show the whole selection, so selecting a
 // row already on screen (a click, an arrow) never scrolls the list.
 func (m model) listStart(rows []listRow, h int) int {
+	if m.listFree { // scrolled by the wheel: the view stays where it was put
+		start := max(0, min(m.listTop, len(rows)-h))
+		for start < len(rows) && rows[start].part > 0 {
+			start++
+		}
+		return start
+	}
 	first, last := -1, 0
 	for r, row := range rows {
 		if row.item == m.cursor {
@@ -4495,6 +4506,27 @@ func (m model) listStart(rows []listRow, h int) int {
 		start++
 	}
 	return start
+}
+
+// listWheelRows is how far one wheel notch scrolls the list, as the preview's 3.
+const listWheelRows = 3
+
+// scrollList moves the list's view by n screen rows (negative up), clamped
+// to its ends, without touching the selection: the selected row may scroll
+// out of view until a key moves the selection (listFree). A view never opens
+// on half a session: down rounds on to the next session, up back to the one
+// the row belongs to.
+func (m *model) scrollList(n int) {
+	_, h, _ := m.listLayout()
+	rows := m.listRows()
+	start := max(0, min(m.listStart(rows, h)+n, len(rows)-h))
+	for n > 0 && start < len(rows) && rows[start].part > 0 {
+		start++
+	}
+	for n < 0 && start > 0 && start < len(rows) && rows[start].part > 0 {
+		start--
+	}
+	m.listTop, m.listFree = start, true
 }
 
 // noteListTop keeps where the list is in view, for listStart next time.

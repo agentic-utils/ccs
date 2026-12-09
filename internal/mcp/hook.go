@@ -156,19 +156,21 @@ func RunHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if slices.Contains(args[1:], "--print") {
 			for _, h := range ourHooks {
 				b, _ := json.MarshalIndent(hookEntryFor(h, hookCommandFor(h.Sub)), "", "  ")
-				fmt.Fprintf(stdout, "Add this under hooks.%s in %s:\n%s\n", h.Event, path, b)
+				fmt.Fprintf(stdout, "add this under hooks.%s in %s:\n%s\n", h.Event, sessions.TildePath(path), b)
 			}
 			return 0
 		}
 		changedAt := time.Now()
-		msg, edit, err := editHookSettingsReport(path, args[0] == "install")
+		install := args[0] == "install"
+		edit, err := editHookSettingsReport(path, install)
 		if err != nil {
 			fmt.Fprintln(stderr, "ccs hook:", err)
 			return 1
 		}
-		fmt.Fprintln(stdout, msg)
-		if args[0] == "install" && len(edit.Changed) > 0 {
-			reloadReport(edit, changedAt, stdout)
+		colour := colourOut(stdout)
+		fmt.Fprint(stdout, formatHookEdit(edit, install, colour))
+		if install && len(edit.Changed) > 0 {
+			reloadReport(edit, changedAt, stdout, colour)
 		}
 		return 0
 	}
@@ -669,23 +671,27 @@ func withoutOursFor(entries []any, sub string) []any {
 
 // editHookSettings adds (or removes) ccs's hooks (ourHooks) in Claude
 // Code's settings, keeping everything else as it was and a copy of the old
-// file beside it.
+// file beside it, and says what it did as `ccs hook install` prints it,
+// without colour.
 func editHookSettings(path string, install bool) (string, error) {
-	msg, _, err := editHookSettingsReport(path, install)
-	return msg, err
+	edit, err := editHookSettingsReport(path, install)
+	if err != nil {
+		return "", err
+	}
+	return formatHookEdit(edit, install, false), nil
 }
 
-// editHookSettingsReport is editHookSettings, also saying what it changed.
-func editHookSettingsReport(path string, install bool) (string, hookEdit, error) {
-	var edit hookEdit
+// editHookSettingsReport is editHookSettings, saying what it changed.
+func editHookSettingsReport(path string, install bool) (hookEdit, error) {
+	edit := hookEdit{Path: path}
 	raw, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", edit, err
+		return edit, err
 	}
 	settings := map[string]any{}
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &settings); err != nil {
-			return "", edit, fmt.Errorf("%s isn't valid JSON, so it was left alone: %v", path, err)
+			return edit, fmt.Errorf("%s isn't valid JSON, so it was left alone: %v", path, err)
 		}
 	}
 	hooks, _ := settings["hooks"].(map[string]any)
@@ -698,7 +704,7 @@ func editHookSettingsReport(path string, install bool) (string, hookEdit, error)
 	if pr, _ := hooks["PermissionRequest"].([]any); pr != nil {
 		edit.OldPermission = ourTimeout(pr, "permission")
 	}
-	var changed, updated []string
+	var changed []string
 	for _, h := range ourHooks {
 		entries, _ := hooks[h.Event].([]any)
 		ours := slices.ContainsFunc(entries, func(e any) bool { return isOurHookFor(e, h.Sub) })
@@ -707,12 +713,21 @@ func editHookSettingsReport(path string, install bool) (string, hookEdit, error)
 			had = slices.ContainsFunc(entries, func(e any) bool { return isCurrentHookFor(e, h) })
 		}
 		if had == install {
+			c := hookUpToDate
+			if !install {
+				c = hookNotThere
+			}
+			edit.Hooks = append(edit.Hooks, hookChange{Event: h.Event, Change: c})
 			continue
 		}
 		changed = append(changed, h.Event)
+		c := hookRemoved
 		if install && ours {
-			updated = append(updated, h.Event)
+			c = hookUpdated
+		} else if install {
+			c = hookAdded
 		}
+		edit.Hooks = append(edit.Hooks, hookChange{Event: h.Event, Change: c})
 		kept := withoutOursFor(entries, h.Sub)
 		if install {
 			kept = append(kept, hookEntryFor(h, hookCommandFor(h.Sub)))
@@ -724,14 +739,13 @@ func editHookSettingsReport(path string, install bool) (string, hookEdit, error)
 		}
 	}
 	edit.Changed = changed
-	switch {
-	case install && len(changed) == 0:
-		return "ccs's hooks are already in " + path, edit, nil
-	case !install && len(changed) == 0:
-		if _, err := os.Stat(path + backupSuffix); err == nil {
-			os.WriteFile(path+removedSuffix, nil, 0o600)
+	if len(changed) == 0 {
+		if !install {
+			if _, err := os.Stat(path + backupSuffix); err == nil {
+				os.WriteFile(path+removedSuffix, nil, 0o600)
+			}
 		}
-		return "ccs's hooks aren't in " + path, edit, nil
+		return edit, nil
 	}
 	if len(hooks) == 0 {
 		delete(settings, "hooks")
@@ -740,28 +754,23 @@ func editHookSettingsReport(path string, install bool) (string, hookEdit, error)
 	}
 	out, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
-		return "", edit, err
+		return edit, err
 	}
 	if len(raw) > 0 {
 		if err := os.WriteFile(path+backupSuffix, raw, 0o600); err != nil {
-			return "", edit, err
+			return edit, err
 		}
+		edit.Backup = true
 	}
 	if err := writeThrough(path, append(out, '\n')); err != nil {
-		return "", edit, err
+		return edit, err
 	}
 	if install {
 		os.Remove(path + removedSuffix)
 	} else {
 		os.WriteFile(path+removedSuffix, nil, 0o600)
 	}
-	if install && len(updated) == len(changed) {
-		return "updated ccs's " + hookList(changed) + " in " + path + " (the old file is beside it, .before-ccs-hook). Claude Code reloads it in running sessions.", edit, nil
-	}
-	if install {
-		return "added ccs's " + hookList(changed) + " to " + path + " (the old file is beside it, .before-ccs-hook). Claude Code reloads it in running sessions.", edit, nil
-	}
-	return "removed ccs's " + hookList(changed) + " from " + path, edit, nil
+	return edit, nil
 }
 
 // The files `ccs hook install` and `uninstall` leave beside Claude Code's
@@ -893,41 +902,20 @@ func hooksLost(path string) bool {
 	return errors.Is(err, os.ErrNotExist)
 }
 
-// runHookStatus is `ccs hook status`: each hook installed or missing, exit
-// 1 when any is missing.
+// runHookStatus is `ccs hook status`: each hook installed, missing or out
+// of date, exit 1 when any is missing or out of date.
 func runHookStatus(stdout, stderr io.Writer) int {
 	st, err := HookStatus()
 	if err != nil {
 		fmt.Fprintln(stderr, "ccs hook:", err)
 		return 1
 	}
-	missing := 0
-	for _, s := range st {
-		state := "installed"
-		if !s.Installed {
-			state, missing = "missing", missing+1
-		} else if s.Stale {
-			state, missing = "out of date", missing+1
-		}
-		fmt.Fprintf(stdout, "%-18s %s\n", s.Event, state)
-	}
-	if missing > 0 {
-		fmt.Fprintf(stdout, "run `ccs hook install` to add or update them (%s)\n", claudeSettingsPath())
+	text, bad := formatHookStatus(claudeSettingsPath(), st, colourOut(stdout))
+	fmt.Fprint(stdout, text)
+	if bad > 0 {
 		return 1
 	}
 	return 0
-}
-
-// hookList names hooks as a sentence does: "Stop hook", "PermissionRequest
-// and Stop hooks", "PermissionRequest, Stop and SessionStart hooks".
-func hookList(events []string) string {
-	switch len(events) {
-	case 0:
-		return "hooks"
-	case 1:
-		return events[0] + " hook"
-	}
-	return strings.Join(events[:len(events)-1], ", ") + " and " + events[len(events)-1] + " hooks"
 }
 
 func newPromptID() string {

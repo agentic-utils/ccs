@@ -106,7 +106,10 @@ func pruneReloads(now time.Time) {
 
 // hookEdit is what editHookSettings changed, for reloadReport.
 type hookEdit struct {
-	Changed []string // events whose ccs hook was added, updated or removed
+	Path    string       // the settings file, as given
+	Hooks   []hookChange // every one of ourHooks and what happened to it
+	Backup  bool         // the old file was kept beside it (backupSuffix)
+	Changed []string     // events whose ccs hook was added, updated or removed
 	// ConfirmsReload: the settings already ran ccs's ConfigChange hook
 	// before this edit, so running sessions can say they reloaded it.
 	ConfirmsReload bool
@@ -122,22 +125,22 @@ var (
 	reloadSessions = func() map[string]sessions.LiveSession { return hookSessions() }
 )
 
+// reloadNote is the last line of an install that needs no restart.
+const reloadNote = "no restart needed: running sessions reload it within seconds"
+
 // reloadReport says, after an install changed the settings at changedAt,
 // whether any running session needs a restart: none does when each has
 // reloaded them, which it waits up to reloadWait to hear. Questions already
 // held keep the timeout their hook started with.
-func reloadReport(edit hookEdit, changedAt time.Time, out io.Writer) {
+func reloadReport(edit hookEdit, changedAt time.Time, out io.Writer, colour bool) {
 	defer pruneReloads(changedAt)
 	if held, err := HeldPrompts(); err == nil && len(held) > 0 && edit.OldPermission > 0 && edit.OldPermission < HookTimeout && slices.Contains(edit.Changed, "PermissionRequest") {
-		fmt.Fprintf(out, "%d held question(s) started before this change and keep the old %s limit: answer them before then, or they go back to their tab.\n", len(held), edit.OldPermission)
+		fmt.Fprintf(out, "%s still go back to their tab after the old %s\n", plural(len(held), "held question"), shortDuration(edit.OldPermission))
 	}
 	live := reloadSessions()
-	if !edit.ConfirmsReload {
-		fmt.Fprintln(out, "No restart needed: Claude Code reloads hook settings in running sessions within seconds. From the next change, `ccs hook install` confirms it for each session.")
-		return
-	}
-	if len(live) == 0 {
-		fmt.Fprintln(out, "No restart needed: no Claude Code session is running.")
+	if !edit.ConfirmsReload || len(live) == 0 {
+		// The edit that adds the ConfigChange hook can't confirm anything.
+		fmt.Fprintln(out, reloadNote)
 		return
 	}
 	deadline := changedAt.Add(reloadWait)
@@ -156,12 +159,35 @@ func reloadReport(edit hookEdit, changedAt time.Time, out io.Writer) {
 		reloadSleep(reloadPoll)
 	}
 	if len(missing) == 0 {
-		fmt.Fprintf(out, "No restart needed: all %d running session(s) reloaded the hooks.\n", len(live))
+		fmt.Fprintf(out, "no restart needed: %s reloaded it\n", allSessions(len(live)))
 		return
 	}
 	slices.Sort(missing)
-	fmt.Fprintf(out, "%d of %d running session(s) reloaded the hooks. These didn't say so within %s, so they may still run the old hooks; restart them if they don't pick it up: %s\n",
-		len(live)-len(missing), len(live), reloadWait, strings.Join(missing, ", "))
+	fmt.Fprintf(out, "%d of %s reloaded it; no reply within %s from:\n", len(live)-len(missing), plural(len(live), "running session"), shortDuration(reloadWait))
+	for _, m := range missing {
+		fmt.Fprintf(out, "  %s %s\n", paint(colour, ansiRed, "✗"), m)
+	}
+	fmt.Fprintln(out, "restart those if they don't pick up the change")
+}
+
+// shortDuration is d without zero units: 31m, 1h30m, 45s.
+func shortDuration(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
+}
+
+// allSessions is "the running session" or "all n running sessions".
+func allSessions(n int) string {
+	if n == 1 {
+		return "the running session"
+	}
+	return fmt.Sprintf("all %d running sessions", n)
 }
 
 // sessionLabel is a session's name, else its id's first 8 characters.

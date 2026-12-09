@@ -282,7 +282,7 @@ func TestHookInstall(t *testing.T) {
 	if old, _ := os.ReadFile(path + ".before-ccs-hook"); !strings.Contains(string(old), "guard") {
 		t.Error("the old settings are kept beside them")
 	}
-	if msg, _ := editHookSettings(path, true); !strings.Contains(msg, "already") {
+	if msg, _ := editHookSettings(path, true); !strings.Contains(msg, "up to date") {
 		t.Errorf("installing twice: %q", msg)
 	}
 	if msg, err := editHookSettings(path, false); err != nil || !strings.Contains(msg, "removed") {

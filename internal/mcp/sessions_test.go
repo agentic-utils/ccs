@@ -3,6 +3,8 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -259,5 +261,35 @@ func TestSessionRowQueued(t *testing.T) {
 	idle := sessions.LiveSession{PID: 1, Stat: sessions.SessionStat{Status: "idle", Since: now}}
 	if r := sessionRow(conv, idle, true, now); r.Queued != nil {
 		t.Errorf("idle: %q", r.Queued)
+	}
+}
+
+// A running Codex session counts its subagents, Codex threads of their
+// own, from their rollouts: two in a turn, one finished.
+func TestSessionRowCountsCodexSubagents(t *testing.T) {
+	old, home := transcript.CodexHome, t.TempDir() // its own, so its rollouts reach no other test
+	transcript.CodexHome = func() string { return home }
+	t.Cleanup(func() { transcript.CodexHome = old; transcript.ResetCodexSubagents() })
+	const parent = "0ccccccc-0000-7000-8000-000000000001"
+	dir := filepath.Join(home, "sessions", "2026", "11", "05")
+	os.MkdirAll(dir, 0o700)
+	for i, busy := range []bool{true, true, false} {
+		thread := fmt.Sprintf("0ccccccc-0000-7000-8000-00000000000%d", i+2)
+		lines := `{"timestamp":"2026-11-05T10:00:00.000Z","type":"session_meta","payload":{"id":"` + thread + `","cwd":"/w","source":{"subagent":{"thread_spawn":{"parent_thread_id":"` + parent + `","depth":1}}}}}` + "\n" +
+			`{"timestamp":"2026-11-05T10:00:01.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}` + "\n" +
+			`{"timestamp":"2026-11-05T10:00:01.500Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"tidy the doohickey"}]}}` + "\n" // a rollout with no message parses as nothing
+		if !busy {
+			lines += `{"timestamp":"2026-11-05T10:00:02.000Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t1"}}` + "\n"
+		}
+		os.WriteFile(filepath.Join(dir, "rollout-2026-11-05T10-00-00-"+thread+".jsonl"), []byte(lines), 0o600)
+	}
+	transcript.ResetCodexSubagents()
+	live := sessions.LiveSession{PID: 1, Codex: true, Stat: sessions.SessionStat{Status: "busy"}}
+	r := sessionRow(transcript.Conversation{SessionID: parent, Kind: transcript.KindCodex, CodexBusy: true}, live, true, time.Now())
+	if r.Subagents != 2 {
+		t.Errorf("subagents = %d, want 2", r.Subagents)
+	}
+	if !strings.Contains(r.liveLine(time.Now()), "2 subagent(s)") {
+		t.Errorf("its live line names them: %s", r.liveLine(time.Now()))
 	}
 }

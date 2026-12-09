@@ -88,6 +88,9 @@ func (m model) subagentRunning(conv transcript.Conversation, s transcript.Subage
 // runningSubagents counts conv's subagents still going: only while it's
 // open in claude, whose exit takes them with it.
 func (m model) runningSubagents(conv transcript.Conversation) int {
+	if conv.Kind == transcript.KindCodex { // its subagents are threads of their own, judged by their rollouts
+		return transcript.CodexSubagentsRunning(conv, time.Now())
+	}
 	if !m.live[conv.SessionID] {
 		return 0
 	}
@@ -103,6 +106,9 @@ func (m model) runningSubagents(conv transcript.Conversation) int {
 // subagentLines is the preview header's subagents, width wide: one line per
 // running one (at most maxTaskLines), then one counting the rest.
 func (m model) subagentLines(conv transcript.Conversation, width int) []string {
+	if conv.Kind == transcript.KindCodex {
+		return codexSubagentLines(conv, width)
+	}
 	subs := transcript.SubagentsOf(conv)
 	if len(subs) == 0 {
 		return nil
@@ -120,11 +126,53 @@ func (m model) subagentLines(conv transcript.Conversation, width int) []string {
 		default:
 			running++
 			if running <= transcript.MaxTaskLines {
-				age := strings.TrimSuffix(transcript.FormatAgo(s.Started.Format(time.RFC3339), time.Now()), " ago")
-				lines = append(lines, fmt.Sprintf("\033[%sm◆\033[0m %s \033[90m· %s\033[0m", transcript.SubagentColour, s.Name, age))
+				lines = append(lines, subagentLine(s.Name, s.Started))
 			}
 		}
 	}
+	return subagentBlock(lines, running, idle, finished, ended, width)
+}
+
+// subagentLine is one running subagent's line in the preview header.
+func subagentLine(name string, started time.Time) string {
+	age := strings.TrimSuffix(transcript.FormatAgo(started.Format(time.RFC3339), time.Now()), " ago")
+	return fmt.Sprintf("\033[%sm◆\033[0m %s \033[90m· %s\033[0m", transcript.SubagentColour, name, age)
+}
+
+// codexSubagentLines is subagentLines for a Codex thread: its subagents
+// written within SubagentCallMax (transcript.CodexSubagentsOf). One whose
+// turn is open but isn't running (quiet past SubagentIdle with its parent's
+// turn over, or past SubagentCallMax) is idle; one whose turn ended is
+// finished. A Codex subagent has no process of its own, so none "ended
+// with the session".
+func codexSubagentLines(conv transcript.Conversation, width int) []string {
+	subs := transcript.CodexSubagentsOf(conv)
+	if len(subs) == 0 {
+		return nil
+	}
+	now := time.Now()
+	var lines []string
+	running, idle, finished := 0, 0, 0
+	for _, s := range subs {
+		switch {
+		case !s.Conv.CodexBusy:
+			finished++
+		case !transcript.CodexSubagentRunning(s, conv.CodexBusy, now):
+			idle++
+		default:
+			running++
+			if running <= transcript.MaxTaskLines {
+				started, _ := time.Parse(time.RFC3339, s.Conv.FirstTimestamp)
+				lines = append(lines, subagentLine(s.Name, started))
+			}
+		}
+	}
+	return subagentBlock(lines, running, idle, finished, 0, width)
+}
+
+// subagentBlock finishes the Subagents block: the running lines, then one
+// counting the rest, the first headed "Subagents:".
+func subagentBlock(lines []string, running, idle, finished, ended, width int) []string {
 	var rest []string
 	if more := running - transcript.MaxTaskLines; more > 0 {
 		rest = append(rest, fmt.Sprintf("+%d more running", more))

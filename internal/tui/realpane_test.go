@@ -17,24 +17,39 @@ type fakeBorrower struct {
 	focused  int
 	released int
 	header   []string
+	band     []string
 	rows     int
+	bandRows int
 	pane     string // what Show reports for a non-zero pid
 }
 
-func (f *fakeBorrower) Show(pid, rows int) (sessions.BorrowState, error) {
+func (f *fakeBorrower) Show(pid, bandRows, rows int) (sessions.BorrowState, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.shown = append(f.shown, pid)
 	if pid == 0 {
 		return sessions.BorrowState{}, nil
 	}
-	return sessions.BorrowState{Pane: f.pane, HeaderTTY: "/dev/ttys999", HeaderCol: 90}, nil
+	return sessions.BorrowState{Pane: f.pane, BandTTY: "/dev/ttys998", BandCol: 120, HeaderTTY: "/dev/ttys999", HeaderCol: 90}, nil
 }
-func (f *fakeBorrower) SetHeaderRows(n int) error { f.mu.Lock(); f.rows = n; f.mu.Unlock(); return nil }
-func (f *fakeBorrower) DrawHeader(l []string) error {
+func (f *fakeBorrower) SetRows(part sessions.Part, n int) error {
 	f.mu.Lock()
-	f.header = l
-	f.mu.Unlock()
+	defer f.mu.Unlock()
+	if part == sessions.Band {
+		f.bandRows = n
+	} else {
+		f.rows = n
+	}
+	return nil
+}
+func (f *fakeBorrower) Draw(part sessions.Part, l []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if part == sessions.Band {
+		f.band = l
+	} else {
+		f.header = l
+	}
 	return nil
 }
 func (f *fakeBorrower) Focus() error   { f.mu.Lock(); f.focused++; f.mu.Unlock(); return nil }
@@ -167,5 +182,68 @@ func TestRealPaneSkipsSessionsItCantBorrow(t *testing.T) {
 	m.table = true
 	if got := m.borrowTarget(); got != "" {
 		t.Errorf("borrowTarget in the table = %q", got)
+	}
+}
+
+// The borrowed layout reads as ccs's own screen: the band across the top has
+// the title and search rows, ccs's pane the list alone, and the header pane
+// the preview header with no rule of its own (tmux's border is the rule).
+func TestRealPaneSplitsCCSsScreenAcrossThePanes(t *testing.T) {
+	m, f := realPaneModel(t)
+	m, cmd := chordT(m, "p")
+	m = drive(m, cmd)
+	if !m.listOnly() {
+		t.Fatal("not borrowed")
+	}
+	f.mu.Lock()
+	band, header, bandRows, rows := strip2(strings.Join(f.band, "\n")), f.header, f.bandRows, f.rows
+	f.mu.Unlock()
+	if !strings.Contains(band, "ccs") || !strings.Contains(band, "coding cli sessions") {
+		t.Errorf("band = %q, want ccs's title row", band)
+	}
+	if !strings.Contains(band, "/") || len(strings.Split(band, "\n")) < 2 {
+		t.Errorf("band = %q, want the search row under the title", band)
+	}
+	if bandRows != len(f.band) || rows != len(header) {
+		t.Errorf("rows set band %d header %d, drawn %d and %d", bandRows, rows, len(f.band), len(header))
+	}
+	for _, l := range header {
+		if strings.Contains(l, "───") || strings.TrimSpace(strip2(l)) == "" {
+			t.Errorf("header pane line %q: want no rule or blank line", strip2(l))
+		}
+	}
+	view := strip2(m.drawView())
+	if strings.Contains(view, "coding cli sessions") || strings.Contains(view, "──┬") {
+		t.Errorf("ccs's pane = %q, want the list alone", view)
+	}
+	if !strings.Contains(view, "Busy one") {
+		t.Errorf("ccs's pane = %q, want the list", view)
+	}
+	if top, h, _ := m.listLayout(); top != 0 || h != m.height {
+		t.Errorf("listLayout = %d, %d; want the list from row 0, all %d rows", top, h, m.height)
+	}
+}
+
+// A chord's hint rows: the first two in the band, the rest over the list.
+func TestRealPaneChordRowsOverflowOntoTheList(t *testing.T) {
+	m, f := realPaneModel(t)
+	m, cmd := chordT(m, "p")
+	m = drive(m, cmd)
+	m.width = 40 // narrow enough for the ^T hint to need more than two rows
+	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyCtrlT})
+	m = drive(m, cmd)
+	rows := m.chordHint(m.width)
+	if len(rows) < 3 {
+		t.Fatalf("chord rows = %d, want more than 2 at width 40", len(rows))
+	}
+	f.mu.Lock()
+	band := strip2(strings.Join(f.band, "\n"))
+	f.mu.Unlock()
+	if !strings.Contains(band, strip2(rows[0])) {
+		t.Errorf("band = %q, want the chord's first row %q", band, strip2(rows[0]))
+	}
+	lines := strings.Split(strip2(m.drawView()), "\n")
+	if strings.TrimSpace(lines[0]) != strings.TrimSpace(strip2(rows[2])) {
+		t.Errorf("ccs's top row = %q, want the chord's third row %q", lines[0], strip2(rows[2]))
 	}
 }

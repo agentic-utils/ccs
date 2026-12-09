@@ -2,6 +2,7 @@ package github
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -33,8 +34,15 @@ func TestUnresolvedThreadsNeedYou(t *testing.T) {
 		group int
 		want  string
 	}{
-		{PRInfo{State: "OPEN", MergeState: "CLEAN", Checks: "SUCCESS", Unresolved: 2}, PRFix, "2 unresolved threads"},
-		{PRInfo{State: "OPEN", MergeState: "UNSTABLE", Checks: "PENDING", Unresolved: 1}, PRFix, "1 unresolved thread"},
+		{PRInfo{State: "OPEN", MergeState: "CLEAN", Checks: "SUCCESS", Unresolved: 2, Unanswered: 2}, PRFix, "2 unanswered threads"},
+		{PRInfo{State: "OPEN", MergeState: "UNSTABLE", Checks: "PENDING", Unresolved: 1, Unanswered: 1}, PRFix, "1 unanswered thread"},
+		{PRInfo{State: "OPEN", MergeState: "CLEAN", Checks: "SUCCESS", Unresolved: 3, Unanswered: 1}, PRFix, "3 unresolved, 1 unanswered"},
+		// all answered: waiting on the reviewer to resolve them, never ready
+		{PRInfo{State: "OPEN", MergeState: "CLEAN", Checks: "SUCCESS", Unresolved: 3}, PRWaiting, "3 unresolved threads, all answered"},
+		{PRInfo{State: "OPEN", MergeState: "UNSTABLE", Checks: "SUCCESS", Unresolved: 1}, PRWaiting, "1 unresolved thread, answered"},
+		{PRInfo{State: "OPEN", MergeState: "BLOCKED", Review: "CHANGES_REQUESTED", Unresolved: 1}, PRFix, "changes requested"},
+		{PRInfo{State: "OPEN", MergeState: "BEHIND", Unresolved: 1}, PRFix, "behind its base"},
+		{PRInfo{State: "OPEN", MergeState: "CLEAN", Checks: "SUCCESS", Unresolved: 1, BlockedBy: []string{prB}}, PRWaiting, "blocked: after r#2"},
 		// conflicts and failing checks still say so first
 		{PRInfo{State: "OPEN", MergeState: "DIRTY", Unresolved: 1}, PRFix, "conflicts"},
 		{PRInfo{State: "OPEN", MergeState: "BLOCKED", Checks: "FAILURE", Failing: []string{"test"}, Unresolved: 1}, PRFix, "checks failing: test"},
@@ -52,9 +60,13 @@ func TestThreadsBeyondTheBatchAreNotClear(t *testing.T) {
 	if g, why := p.Status(); g == PRReady || !strings.Contains(why, "100 review threads") {
 		t.Errorf("unread threads: never ready: %d %q", g, why)
 	}
-	p.Unresolved = 2
-	if _, why := p.Status(); why != "2 unresolved threads" {
-		t.Errorf("an unresolved one read is the reason: %q", why)
+	p.Unresolved, p.Unanswered = 2, 1
+	if g, why := p.Status(); g != PRFix || why != "2 unresolved, 1 unanswered" {
+		t.Errorf("an unanswered one read is the reason: %d %q", g, why)
+	}
+	p.Unanswered = 0 // answered among the first 100, more unread: can't say all answered
+	if g, why := p.Status(); g != PRWaiting || !strings.Contains(why, "100 review threads") {
+		t.Errorf("answered threads read, more unread: %d %q", g, why)
 	}
 }
 
@@ -64,18 +76,82 @@ func TestNeedsReviewNeedsAThreadCount(t *testing.T) {
 	if p.NeedsReview() {
 		t.Error("threads never counted: not yet")
 	}
-	if p.Threads = &one; p.NeedsReview() {
-		t.Error("an unresolved thread: no")
+	p.Threads, p.Unanswered = &one, map[string]int64{"T1": 7}
+	if p.NeedsReview() {
+		t.Error("an unanswered thread: no")
 	}
+	if g, why := p.status(); g != PRFix || why != "1 unanswered thread" {
+		t.Errorf("ccs prs shows the unanswered thread: %d %q", g, why)
+	}
+	p.Unanswered = nil
+	if !p.NeedsReview() {
+		t.Error("an unresolved thread you've answered is the reviewer's: a review can be asked for")
+	}
+	if g, why := p.status(); g != PRWaiting || why != "1 unresolved thread, answered" {
+		t.Errorf("ccs prs: answered threads wait on the reviewer: %d %q", g, why)
+	}
+	if p.Review = "approved"; p.ready() {
+		t.Error("approved with a thread open, even answered: never ready")
+	}
+	p.Review = "required"
 	if p.Threads = &zero; !p.NeedsReview() {
 		t.Error("green, counted, none open: yes")
 	}
 	if g, why := p.status(); g != PRWaiting || why != "review required" {
 		t.Errorf("ccs prs: %d %q", g, why)
 	}
-	p.Threads = &one
-	if g, why := p.status(); g != PRFix || why != "1 unresolved thread" {
+	p.Threads, p.Unanswered = &one, map[string]int64{"T1": 7}
+	if g, why := p.status(); g != PRFix || why != "1 unanswered thread" {
 		t.Errorf("ccs prs shows the threads: %d %q", g, why)
+	}
+	two := 2
+	p.Threads = &two
+	if g, why := p.status(); g != PRFix || why != "2 unresolved, 1 unanswered" {
+		t.Errorf("ccs prs counts both: %d %q", g, why)
+	}
+}
+
+// The batch lookup reads each unresolved thread's last author and judges it
+// answered as the watcher does: the gh viewer, or a --self-logins the
+// watcher saved.
+func TestGhPRBatchCountsUnansweredThreads(t *testing.T) {
+	oldSelves := threadSelves
+	t.Cleanup(func() { threadSelves = oldSelves })
+	threadSelves = map[string]bool{}
+	SavePRWatchState(PRWatchState{PRs: map[string]*WatchedPR{}, SelfLogins: []string{"helper-bot"}})
+	t.Cleanup(func() { os.Remove(PRWatchStatePath()) })
+	dir := t.TempDir()
+	gh := filepath.Join(dir, "gh")
+	thread := func(resolved bool, by string) string {
+		return fmt.Sprintf(`{"isResolved":%t,"comments":{"nodes":[{"author":{"login":%q}}]}}`, resolved, by)
+	}
+	nodes := func(ts ...string) string {
+		return fmt.Sprintf(`{"totalCount":%d,"nodes":[%s]}`, len(ts), strings.Join(ts, ","))
+	}
+	pr := func(n int, threads string) string {
+		return fmt.Sprintf(`{"pullRequest":{"number":%d,"title":"t","state":"OPEN","isDraft":false,"mergeStateStatus":"CLEAN","reviewDecision":"REVIEW_REQUIRED","reviewThreads":%s,"commits":{"nodes":[]}}}`, n, threads)
+	}
+	body := fmt.Sprintf(`{"data":{"viewer":{"login":"Me"},"p0":%s,"p1":%s}}`,
+		pr(1, nodes(thread(false, "me"), thread(false, "helper-bot"), thread(true, "reviewer"))),
+		pr(2, nodes(thread(false, "me"), thread(false, "reviewer"), thread(false, "reviewer"))))
+	os.WriteFile(filepath.Join(dir, "body.json"), []byte(body), 0o644)
+	os.WriteFile(gh, []byte(`#!/bin/sh
+case "$*" in *'viewer{login}'*'comments(last:1){nodes{author{login}}}'*) ;; *) exit 3;; esac
+cat '`+filepath.Join(dir, "body.json")+`'
+`), 0o755)
+	got, err := QueryPRs(gh, []string{prA, prB})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := got[prA]; a.Unresolved != 2 || a.Unanswered != 0 {
+		t.Errorf("answered by the viewer and a saved self login: %+v", a)
+	} else if g, why := a.Status(); g != PRWaiting || why != "2 unresolved threads, all answered" {
+		t.Errorf("all answered waits on the reviewer: %d %q", g, why)
+	}
+	if b := got[prB]; b.Unresolved != 3 || b.Unanswered != 2 {
+		t.Errorf("a reviewer's last comment is unanswered: %+v", b)
+	} else if g, why := b.Status(); g != PRFix || why != "3 unresolved, 2 unanswered" {
+		t.Errorf("unanswered needs you: %d %q", g, why)
 	}
 }
 

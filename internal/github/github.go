@@ -89,17 +89,21 @@ func (p *WatchedPR) openBlocked() []string { return openBlockers(p.BlockedBy, p.
 // threadsClear: its review threads were counted and none is unresolved.
 func (p *WatchedPR) threadsClear() bool { return p.Threads != nil && *p.Threads == 0 }
 
+// threadsAnswered: its review threads were counted and every unresolved one
+// has your reply last, so resolving them is the reviewer's call.
+func (p *WatchedPR) threadsAnswered() bool { return p.Threads != nil && len(p.Unanswered) == 0 }
+
 // ready: approved, checks green, no unresolved thread, not a draft, and
 // waiting for no other PR to merge first.
 func (p *WatchedPR) ready() bool {
 	return p.State == "open" && !p.Draft && p.Checks == "success" && p.threadsClear() && p.Review == "approved" && len(p.BlockedBy) == 0
 }
 
-// NeedsReview: green, no unresolved thread and not a draft, waiting for an
-// approval. The one test of whether to ask anyone for a review (review
-// batching uses it too).
+// NeedsReview: green, no unanswered thread (one you've replied to waits on
+// the reviewer) and not a draft, waiting for an approval. The one test of
+// whether to ask anyone for a review (review batching uses it too).
 func (p *WatchedPR) NeedsReview() bool {
-	return p.State == "open" && !p.Draft && p.Checks == "success" && p.threadsClear() && p.Review == "required"
+	return p.State == "open" && !p.Draft && p.Checks == "success" && p.threadsAnswered() && p.Review == "required"
 }
 
 // PRWatchState is the watcher's record, kept between passes and restarts.
@@ -111,6 +115,9 @@ type PRWatchState struct {
 	Updated time.Time             `json:"updated"` // the last complete pass
 	PRs     map[string]*WatchedPR `json:"prs"`
 	Version int                   `json:"version,omitempty"` // 2: Awaiting is kept
+	// SelfLogins is threadSelves as the watcher ran with it (--author and
+	// --self-logins), so the list judges a thread answered by the same test.
+	SelfLogins []string `json:"self_logins,omitempty"`
 }
 
 // ReviewMoved answers ccs watch --review and its flags, and ccs review,
@@ -189,7 +196,7 @@ func notNeededReason(p *WatchedPR, asked string) string {
 		return "draft"
 	case p.Checks != "success":
 		return "checks"
-	case !p.threadsClear():
+	case !p.threadsAnswered():
 		return "threads"
 	}
 	return ""
@@ -420,7 +427,7 @@ func WatchPass(author, owner string, now time.Time) error {
 			p.Awaiting = p.AskedHead != "" && p.AskedHead == p.Head && p.NeedsReview()
 		}
 	}
-	next := PRWatchState{Author: author, Owner: owner, Started: old.Started, Updated: now, PRs: map[string]*WatchedPR{}, Version: PRWatchVersion}
+	next := PRWatchState{Author: author, Owner: owner, Started: old.Started, Updated: now, PRs: map[string]*WatchedPR{}, Version: PRWatchVersion, SelfLogins: slices.Sorted(maps.Keys(threadSelves))}
 	local := LocalActs(now)                                           // what the sessions' transcripts say they opened and merged
 	order := newMergeOrder(LoadDepends(), old.PRs, open, merged, now) // the merge order declared with ccs depends
 	var events []PREvent
@@ -1023,6 +1030,36 @@ func SetThreadSelves(author, extra string) {
 	}
 }
 
+// threadAuthor is a review comment's author; nil for a deleted account.
+type threadAuthor struct {
+	Login string `json:"login"`
+}
+
+// answeredBy is the one test of whether a thread's last comment answers it:
+// its author is one of ops, the operator's logins (lower case).
+func answeredBy(ops map[string]bool, a *threadAuthor) bool {
+	return a != nil && ops[strings.ToLower(a.Login)]
+}
+
+// operatorLogins is the operator for the list's batch lookup: viewer (the
+// login gh asks as), threadSelves when set in this process, and the
+// --self-logins a ccs watch saved, so both paths judge a thread alike.
+func operatorLogins(viewer string) map[string]bool {
+	ops := maps.Clone(threadSelves)
+	if ops == nil {
+		ops = map[string]bool{}
+	}
+	if viewer != "" {
+		ops[strings.ToLower(viewer)] = true
+	}
+	if st, ok := LoadPRWatchState(); ok {
+		for _, l := range st.SelfLogins {
+			ops[strings.ToLower(l)] = true
+		}
+	}
+	return ops
+}
+
 // unresolvedThreads is how many of a PR's review threads are unresolved,
 // and of those the unanswered: thread id to its last comment's id, where
 // that comment isn't the operator's (threadSelves). A small GraphQL query a
@@ -1057,10 +1094,8 @@ func unresolvedThreads(p WatchedPR) (int, map[string]int64, error) {
 								IsResolved bool   `json:"isResolved"`
 								Comments   struct {
 									Nodes []struct {
-										DatabaseID int64 `json:"databaseId"`
-										Author     *struct {
-											Login string `json:"login"`
-										} `json:"author"`
+										DatabaseID int64         `json:"databaseId"`
+										Author     *threadAuthor `json:"author"`
 									} `json:"nodes"`
 								} `json:"comments"`
 							} `json:"nodes"`
@@ -1083,7 +1118,7 @@ func unresolvedThreads(p WatchedPR) (int, map[string]int64, error) {
 			n++
 			if c := t.Comments.Nodes; len(c) > 0 {
 				last := c[len(c)-1]
-				if last.Author == nil || !threadSelves[strings.ToLower(last.Author.Login)] {
+				if !answeredBy(threadSelves, last.Author) {
 					unanswered[t.ID] = last.DatabaseID
 				}
 			}
@@ -1808,8 +1843,8 @@ func (p *WatchedPR) status() (int, string) {
 		return PRFix, "conflicts"
 	case p.Checks == "failing":
 		return PRFix, "checks failing: " + strings.Join(p.Failing, ", ")
-	case p.Threads != nil && *p.Threads > 0:
-		return PRFix, threadsText(*p.Threads)
+	case p.Threads != nil && len(p.Unanswered) > 0:
+		return PRFix, threadsText(*p.Threads, len(p.Unanswered))
 	case p.Review == "changes_requested":
 		return PRFix, "changes requested"
 	case len(p.openBlocked()) > 0 && p.AutoMerge:
@@ -1822,6 +1857,8 @@ func (p *WatchedPR) status() (int, string) {
 		return PRWaiting, blockedText(p.BlockedBy, p.ClosedAfter)
 	case p.Checks == "pending":
 		return PRWaiting, "checks running"
+	case p.Threads != nil && *p.Threads > 0: // all answered: the reviewer's to resolve, never ready meanwhile
+		return PRWaiting, threadsText(*p.Threads, 0)
 	case p.Review == "approved":
 		return PRReady, "ready to merge"
 	}
@@ -2719,19 +2756,34 @@ type PRInfo struct {
 	Checks     string   // the head commit's check rollup: SUCCESS, FAILURE, ERROR, PENDING, EXPECTED or ""
 	Failing    []string // the names of its failing checks, first seen first
 	Unresolved int      // its unresolved review threads (of the first 100)
+	// Unanswered: those of Unresolved whose last comment isn't the
+	// operator's (answeredBy, operatorLogins): they need you; the rest wait
+	// on the reviewer to resolve them.
+	Unanswered int
 	// ThreadsUnread: more threads than the batch reads and none of those
-	// unresolved, so it can't be called clear (the watcher reads them all).
+	// unanswered, so it can't be called clear or all answered (the watcher
+	// reads them all).
 	ThreadsUnread bool
 	BlockedBy     []string // the PRs it must merge after that haven't merged (ccs depends)
 	ClosedAfter   []string // those of BlockedBy closed without merging
 }
 
-// threadsText is "1 unresolved thread" or "N unresolved threads".
-func threadsText(n int) string {
-	if n == 1 {
-		return "1 unresolved thread"
+// threadsText is how a PR's unresolved review threads stand, given how
+// many of them are unanswered (the last comment isn't yours): "2 unanswered
+// threads", "3 unresolved, 1 unanswered" (both need you), or "3 unresolved
+// threads, all answered" (waiting on the reviewer to resolve them).
+func threadsText(unresolved, unanswered int) string {
+	switch {
+	case unanswered == 0 && unresolved == 1:
+		return "1 unresolved thread, answered"
+	case unanswered == 0:
+		return fmt.Sprintf("%d unresolved threads, all answered", unresolved)
+	case unanswered < unresolved:
+		return fmt.Sprintf("%d unresolved, %d unanswered", unresolved, unanswered)
+	case unanswered == 1:
+		return "1 unanswered thread"
 	}
-	return fmt.Sprintf("%d unresolved threads", n)
+	return fmt.Sprintf("%d unanswered threads", unanswered)
 }
 
 // failingNames is the failing checks for a status line: at most three, then +N.
@@ -2812,12 +2864,18 @@ func (p PRInfo) Status() (int, string) {
 		return PRFix, "optional checks failing" + p.failingNames()
 	case p.Checks == "FAILURE" || p.Checks == "ERROR":
 		return PRFix, "checks failing" + p.failingNames()
-	case p.Unresolved > 0: // never ready while a review thread is open, even if GitHub would merge it
-		return PRFix, threadsText(p.Unresolved)
+	case p.Unanswered > 0: // a reviewer waits on your reply
+		return PRFix, threadsText(p.Unresolved, p.Unanswered)
 	case p.ThreadsUnread:
 		return PRWaiting, "over 100 review threads: see them on GitHub"
 	case len(p.BlockedBy) > 0: // never ready before what it waits for has merged
 		return PRWaiting, blockedText(p.BlockedBy, p.ClosedAfter)
+	case p.Unresolved > 0 && p.Review == "CHANGES_REQUESTED":
+		return PRFix, "changes requested"
+	case p.Unresolved > 0 && p.MergeState == "BEHIND":
+		return PRFix, "behind its base"
+	case p.Unresolved > 0: // all answered: the reviewer's to resolve; never ready while one is open, even if GitHub would merge it
+		return PRWaiting, threadsText(p.Unresolved, 0)
 	case p.MergeState == "CLEAN" || p.MergeState == "HAS_HOOKS":
 		return PRReady, "ready to merge"
 	case p.MergeState == "UNSTABLE" && (p.Checks == "PENDING" || p.Checks == "EXPECTED"):
@@ -2871,10 +2929,10 @@ var failedCheck = map[string]bool{"FAILURE": true, "TIMED_OUT": true, "CANCELLED
 
 func QueryPRs(gh string, urls []string) (map[string]PRInfo, error) {
 	var q strings.Builder
-	q.WriteString("query{")
+	q.WriteString("query{viewer{login} ")
 	for i, u := range urls {
 		p := transcript.PRURL.FindStringSubmatch(u) // validated when parsed; owner and repo are [A-Za-z0-9_.-]
-		fmt.Fprintf(&q, `p%d:repository(owner:%q,name:%q){pullRequest(number:%s){number title state isDraft mergeStateStatus reviewDecision reviewThreads(first:100){totalCount nodes{isResolved}} commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:50){nodes{...on CheckRun{name conclusion} ...on StatusContext{context state}}}}}}}}}`, i, p[1], p[2], p[3])
+		fmt.Fprintf(&q, `p%d:repository(owner:%q,name:%q){pullRequest(number:%s){number title state isDraft mergeStateStatus reviewDecision reviewThreads(first:100){totalCount nodes{isResolved comments(last:1){nodes{author{login}}}}} commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:50){nodes{...on CheckRun{name conclusion} ...on StatusContext{context state}}}}}}}}}`, i, p[1], p[2], p[3])
 	}
 	q.WriteString("}")
 	if until, ok := limitedUntil("graphql", time.Now()); ok { // the shared backoff (ghCall)
@@ -2899,7 +2957,12 @@ func QueryPRs(gh string, urls []string) (map[string]PRInfo, error) {
 				ReviewDecision   string
 				ReviewThreads    struct {
 					TotalCount int
-					Nodes      []struct{ IsResolved bool }
+					Nodes      []struct {
+						IsResolved bool
+						Comments   struct {
+							Nodes []struct{ Author *threadAuthor }
+						}
+					}
 				}
 				Commits struct {
 					Nodes []struct {
@@ -2925,6 +2988,17 @@ func QueryPRs(gh string, urls []string) (map[string]PRInfo, error) {
 		}
 		return nil, err
 	}
+	var who struct {
+		Data struct {
+			Viewer *threadAuthor
+		}
+	}
+	json.Unmarshal(raw, &who) // decoded above already; "viewer" in Data is no PR
+	var viewer string
+	if who.Data.Viewer != nil {
+		viewer = who.Data.Viewer.Login
+	}
+	ops := operatorLogins(viewer)
 	out := map[string]PRInfo{}
 	for i, u := range urls {
 		r, answered := resp.Data[fmt.Sprintf("p%d", i)]
@@ -2938,11 +3012,15 @@ func QueryPRs(gh string, urls []string) (map[string]PRInfo, error) {
 		pr := r.PullRequest
 		info := PRInfo{Number: pr.Number, Title: transcript.CleanText(pr.Title), State: pr.State, Draft: pr.IsDraft, MergeState: pr.MergeStateStatus, Review: pr.ReviewDecision}
 		for _, t := range pr.ReviewThreads.Nodes {
-			if !t.IsResolved {
-				info.Unresolved++
+			if t.IsResolved {
+				continue
+			}
+			info.Unresolved++
+			if c := t.Comments.Nodes; len(c) > 0 && !answeredBy(ops, c[len(c)-1].Author) {
+				info.Unanswered++
 			}
 		}
-		info.ThreadsUnread = info.Unresolved == 0 && pr.ReviewThreads.TotalCount > len(pr.ReviewThreads.Nodes)
+		info.ThreadsUnread = info.Unanswered == 0 && pr.ReviewThreads.TotalCount > len(pr.ReviewThreads.Nodes)
 		if n := pr.Commits.Nodes; len(n) > 0 && n[0].Commit.StatusCheckRollup != nil {
 			roll := n[0].Commit.StatusCheckRollup
 			info.Checks = roll.State

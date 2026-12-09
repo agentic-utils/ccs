@@ -174,6 +174,9 @@ Key bindings:
  Moving around
   ↑/↓, Ctrl+P/N   Move through the list
   PgUp/PgDn       Scroll the conversation (the mouse wheel too)
+  Shift+↑/↓       The conversation's oldest / newest message; scrolled back,
+                  a Jump to bottom bar shows (a click on it goes down too)
+                  and the message you asked pins at the top
   Ctrl+] / Ctrl+\  Jump to the next / previous search hit
   Esc             On a nested session, select the one it's nested under
                   (each press one level up); at the top, clear the search

@@ -83,6 +83,10 @@ type previewCache struct {
 	key    previewKey
 	lines  []string
 	stamps []previewStamp
+	// prompts is where each user message starts in lines (promptStarts),
+	// worked out once per build; promptsOK says it has been.
+	prompts   []int
+	promptsOK bool
 	// resume is where the last build without a search left off, so a
 	// conversation that only grew is drawn from there (canResume) instead
 	// of again from the start: a big busy session adds a message or tool
@@ -152,6 +156,7 @@ func (c *previewCache) drop(id string) {
 		return
 	}
 	c.key, c.lines, c.stamps, c.resume = previewKey{}, nil, nil, nil
+	c.prompts, c.promptsOK = nil, false
 	c.recent = slices.DeleteFunc(c.recent, func(r *previewResume) bool { return r.id == id })
 	c.building = previewKey{}
 	c.gen++
@@ -401,6 +406,7 @@ func (m *model) applyPreviewBuilt(b previewBuilt) {
 	}
 	c.setResume(nil, b.resume)
 	c.key, c.lines, c.stamps = b.key, b.lines, b.stamps
+	c.prompts, c.promptsOK = nil, false
 }
 
 // queuedShown is what conv's queue holds now: only while it runs mid-turn
@@ -456,6 +462,7 @@ func cachedPreview(c *previewCache, conv transcript.Conversation, query string, 
 		}
 		var next *previewResume
 		c.lines, c.stamps, next = buildPreviewFrom(conv, query, width, from)
+		c.prompts, c.promptsOK = nil, false
 		c.key = key
 		c.setResume(from, next)
 	}
@@ -512,6 +519,123 @@ func scrollWindow(n, rows, back int) (start, end int) {
 	back = min(back, max(0, n-rows))
 	start = max(0, n-rows-back)
 	return start, min(start+rows, n)
+}
+
+// previewWindow is which of the preview's lines show in rows rows at the
+// current scroll, and the user message pinned in the top row above them as
+// Claude Code's terminal pins it (its first line's index, -1 for none): the
+// last one whose ❯ row has scrolled off the top. The pinned row is reserved,
+// never drawn over a line: the window gives up its top line to it and the
+// bottom stays where previewScroll puts it. Never while a search is typed:
+// that view is excerpts, and a hit jumped to (jumpHit) belongs at the top.
+func (m model) previewWindow(lines []string, rows int) (start, end, sticky int) {
+	start, end = scrollWindow(len(lines), rows, m.previewScroll)
+	if m.searching() || rows < 4 {
+		return start, end, -1
+	}
+	// A question on the top row (or the row the pin would leave on top) is
+	// in view itself: pinning would only push it off.
+	p := m.stickyAt(lines, start+2)
+	if p < 0 || p >= start {
+		return start, end, -1
+	}
+	start, end = scrollWindow(len(lines), rows-1, m.previewScroll)
+	return start, end, p
+}
+
+// stickyAt is the first line of the last user message that starts above
+// line start, -1 when none does.
+func (m model) stickyAt(lines []string, start int) int {
+	prompts := m.preview.promptsIn(lines)
+	i := sort.SearchInts(prompts, start)
+	if i == 0 {
+		return -1
+	}
+	return prompts[i-1]
+}
+
+// promptsIn is promptStarts of lines, worked out once per build when lines
+// are the cache's own.
+func (c *previewCache) promptsIn(lines []string) []int {
+	if c == nil || len(lines) == 0 || len(c.lines) != len(lines) || &c.lines[0] != &lines[0] {
+		return promptStarts(lines)
+	}
+	if !c.promptsOK {
+		c.prompts, c.promptsOK = promptStarts(lines), true
+	}
+	return c.prompts
+}
+
+// promptStarts is the index of each user message's first row (❯, userRows)
+// in lines, in order.
+func promptStarts(lines []string) []int {
+	var out []int
+	for i, l := range lines {
+		if l, _ := splitMark(l); strings.HasPrefix(l, userBg+"❯ ") {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// stickyRow is the pinned user message: its first row, width wide on the
+// user's grey, with … when the message goes on past it.
+func stickyRow(lines []string, p, width int) string {
+	first, _ := splitMark(lines[p])
+	text := strings.TrimRight(ansi.Strip(first), " ")
+	if p+1 < len(lines) {
+		if next, _ := splitMark(lines[p+1]); strings.HasPrefix(next, userBg) {
+			text += " …"
+		}
+	}
+	text = ansi.Truncate(text, width, "…")
+	return userBg + text + strings.Repeat(" ", max(width-ansi.StringWidth(text), 0)) + "\033[0m"
+}
+
+// Jump to bottom: the bar on the preview's bottom row while it's scrolled
+// back from the newest message, as Claude Code shows one (a dim reverse
+// block); Shift+↓ or a click on it goes to the newest message.
+const (
+	jumpBarLong  = " Jump to bottom (shift+↓ or click) ↓ "
+	jumpBarShort = " Jump to bottom ↓ "
+)
+
+// jumpBarText is the bar that fits a pane width wide, "" when none does.
+func jumpBarText(width int) string {
+	for _, t := range []string{jumpBarLong, jumpBarShort} {
+		if ansi.StringWidth(t)+2 <= width {
+			return t
+		}
+	}
+	return ""
+}
+
+// withJumpBar draws the bar over the right end of line, width wide.
+func withJumpBar(line string, width int) string {
+	bar := jumpBarText(width)
+	if bar == "" {
+		return line
+	}
+	keep := width - ansi.StringWidth(bar) - 1
+	left := ansi.Truncate(line, keep, "")
+	left += "\033[0m\033]8;;\033\\" + strings.Repeat(" ", max(keep-ansi.StringWidth(left), 0)) // ends any style or link it cut
+	return left + " \033[2;7m" + bar + "\033[0m"
+}
+
+// onJumpBar says screen cell (x, y) is on the Jump to bottom bar as drawn.
+func (m model) onJumpBar(x, y int) bool {
+	if len(m.filtered) == 0 {
+		return false
+	}
+	top, rows, left := m.msgArea()
+	lines := m.previewLines()
+	_, end, _ := m.previewWindow(lines, rows)
+	bar := jumpBarText(m.paneWidth() - 1)
+	if end >= len(lines) || bar == "" || y != top+rows-1 {
+		return false
+	}
+	from := left + m.paneWidth() - 1 - ansi.StringWidth(bar)
+	return x >= from && x < from+ansi.StringWidth(bar)
 }
 
 // buildPreviewLines builds the scrollable message lines of a conversation
@@ -1821,7 +1945,7 @@ func (m model) renderPreview(item listItem, height int) string {
 	if msgHeight < 1 {
 		msgHeight = 1
 	}
-	start, end := scrollWindow(len(msgLines), msgHeight, m.previewScroll)
+	start, end, sticky := m.previewWindow(msgLines, msgHeight)
 	visibleMsgLines := msgLines[start:end]
 
 	// The header's first line says when the top visible message happened.
@@ -1846,7 +1970,13 @@ func (m model) renderPreview(item listItem, height int) string {
 			visibleMsgLines[i] = highlightLine(visibleMsgLines[i], a, b)
 		}
 	}
-	if top, size, ok := scrollThumb(len(msgLines), start, msgHeight); ok {
+	if sticky >= 0 { // the reserved top row: what was asked for the part in view
+		visibleMsgLines = append([]string{stickyRow(msgLines, sticky, m.paneWidth()-1)}, visibleMsgLines...)
+	}
+	if n := len(visibleMsgLines); n > 0 && end < len(msgLines) { // scrolled back: the way down
+		visibleMsgLines[n-1] = withJumpBar(visibleMsgLines[n-1], m.paneWidth()-1)
+	}
+	if top, size, ok := scrollThumb(len(msgLines), start, len(visibleMsgLines)); ok {
 		for i := range visibleMsgLines {
 			visibleMsgLines[i] = withBar(visibleMsgLines[i], m.paneWidth(), barCell(i, top, size))
 		}

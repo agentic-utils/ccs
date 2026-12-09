@@ -1547,7 +1547,7 @@ func movesOnly(msg tea.Msg) bool {
 		return true
 	case tea.KeyMsg:
 		switch msg.String() {
-		case "up", "down", "pgup", "pgdown", "ctrl+p", "ctrl+n":
+		case "up", "down", "pgup", "pgdown", "shift+up", "shift+down", "ctrl+p", "ctrl+n":
 			return true
 		}
 	}
@@ -3315,6 +3315,16 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.previewScroll = max(0, m.previewScroll-10) // forward
 			return m, nil
 
+		case "shift+down": // the Jump to bottom bar's key
+			stats.Record("tui.jump_bottom", stats.Key)
+			m.previewScroll = 0
+			return m, nil
+
+		case "shift+up": // the oldest message
+			stats.Record("tui.jump_top", stats.Key)
+			m.previewScroll = m.maxPreviewScroll()
+			return m, nil
+
 		}
 		if chord { // a ^X chord no action took never edits a text box
 			return m, nil
@@ -3502,6 +3512,7 @@ func (m model) shortcuts() [][2]string {
 	group("moving around")
 	add(len(m.filtered) > 1, "↑↓ ^P/N", "move through the list")
 	add(sel, "pgup/dn", "scroll the conversation (the mouse wheel too)")
+	add(sel, "shift+↑↓", "oldest / newest message (or click Jump to bottom)")
 	add(sel && m.searching() && len(m.hitLines()) > 0, "^] ^\\", "jump to the next / previous search hit")
 	switch nested := sel && m.parentRow(m.cursor) >= 0; {
 	case !m.chatFocus && nested:

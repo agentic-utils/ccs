@@ -234,6 +234,8 @@ var Registry = []Info{
 	{"watch.session_started", "a session started"},
 	{"watch.session_ended", "a session ended"},
 	{"watch.session_reaped", "an idle session with nothing open closed by ccs watch"},
+	{"watch.session_nudged", "an idle session with open unblocked todos nudged by ccs watch"},
+	{"watch.session_nudge_failed", "a nudge about open todos couldn't be sent"},
 	{"watch.session_reap_failed", "ccs watch tried to close an idle session and it stayed running (open todos turned up in its turn, say)"},
 	{"watch.child_turn", "a child's finished turn decided: told to its orchestrator or skipped"},
 	{"watch.nudged", "a session nudged about its PR"},

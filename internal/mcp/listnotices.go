@@ -67,7 +67,10 @@ func listNotices(cs []sessions.ListChange) []listNotice {
 			where = c.Owner + "'s " + c.List
 		}
 		line := fmt.Sprintf("- %s %s #%d on %s: %s", c.Who(), c.Verb, c.Item, where, quoteItem(c.Text))
-		if c.Detail != "" {
+		switch {
+		case c.Verb == "unblocked":
+			line = fmt.Sprintf("- #%d on %s is unblocked (%s): %s", c.Item, where, c.Detail, quoteItem(c.Text))
+		case c.Detail != "":
 			line = fmt.Sprintf("- %s edited #%d on %s: %s", c.Who(), c.Item, where, c.Detail)
 		}
 		b.lines = append(b.lines, line)

@@ -36,6 +36,9 @@ type Item struct {
 	// ccs's own popup before lists became view-only there. Its assignee may
 	// reopen it only when someone else ticked it.
 	DoneBy string `json:"done_by,omitempty"`
+	// BlockedBy is what it waits on (blockers.go): it doesn't count as work
+	// to do now while any holds.
+	BlockedBy []Blocker `json:"blocked_by,omitempty"`
 }
 
 // Open: not ticked yet.
@@ -271,7 +274,8 @@ func WithLists(f func(l *ListsFile) bool) error {
 	}
 	defer unlock()
 	lf := LoadLists()
-	if !f(&lf) {
+	changed := f(&lf)
+	if swept := lf.sweepBlockers(time.Now(), nil); !changed && !swept {
 		return nil
 	}
 	cutoff := time.Now().Add(-itemDoneKeep)
@@ -381,6 +385,8 @@ func mayChange(a ListActor, owner string, s *SessionLists, parents ParentsFile) 
 // ItemChange is one change to an item: the fields given replace its own.
 type ItemChange struct {
 	Text, Link, Assignee *string
+	// BlockedBy replaces its blockers (ParseBlocker's forms); empty clears them.
+	BlockedBy *[]string
 }
 
 // cleanItemText is an item's text as kept: cleaned of escapes and control
@@ -445,6 +451,26 @@ func (c ItemChange) clean() (ItemChange, error) {
 		out.Assignee = &s
 	}
 	return out, nil
+}
+
+// blockers is c's BlockedBy parsed, checked against the item's own list l
+// (self its id, 0 when new) and the other sessions' lists; nil when unset.
+func (c ItemChange) blockers(l *List, self int, now time.Time) (*[]Blocker, error) {
+	if c.BlockedBy == nil {
+		return nil, nil
+	}
+	bs, err := ParseBlockers(*c.BlockedBy, now)
+	if err != nil {
+		return nil, err
+	}
+	var others ListsFile
+	if slices.ContainsFunc(bs, func(b Blocker) bool { return b.Session != "" }) {
+		others = LoadLists() // read outside the lock: a check, not a promise
+	}
+	if err := checkRefs(bs, l, self, others); err != nil {
+		return nil, err
+	}
+	return &bs, nil
 }
 
 // changeList runs f on o's list under the lock, once a has been allowed to
@@ -551,7 +577,8 @@ func doneBy(a ListActor) string {
 }
 
 // AddItem puts an item on o's list, making the list if it has none.
-func AddItem(a ListActor, o ListOwner, text, link, assignee string, now time.Time) (Item, error) {
+// blockedBy, when given, is what it waits on (ParseBlocker's forms).
+func AddItem(a ListActor, o ListOwner, text, link, assignee string, now time.Time, blockedBy ...string) (Item, error) {
 	c, err := ItemChange{Text: &text, Link: &link, Assignee: &assignee}.clean()
 	if err != nil {
 		return Item{}, err
@@ -563,6 +590,13 @@ func AddItem(a ListActor, o ListOwner, text, link, assignee string, now time.Tim
 		}
 		l.Next = max(l.Next, 1)
 		added = Item{ID: l.Next, Text: *c.Text, Link: *c.Link, Assignee: *c.Assignee, Created: now.UTC()}
+		if len(blockedBy) > 0 {
+			bs, err := ItemChange{BlockedBy: &blockedBy}.blockers(l, added.ID, now)
+			if err != nil {
+				return err
+			}
+			added.BlockedBy = *bs
+		}
 		l.Next++
 		l.Items = append(l.Items, added)
 		ch.note("added", added, added.Assignee)
@@ -598,15 +632,18 @@ func TickItem(a ListActor, o ListOwner, id int, reopen bool, now time.Time) (Ite
 	return got, err
 }
 
-// EditItem changes item id's text, link or assignee (those given).
+// EditItem changes item id's text, link, assignee or blockers (those given).
 func EditItem(a ListActor, o ListOwner, id int, c ItemChange) (Item, error) {
+	blockedBy := c.BlockedBy
 	c, err := c.clean()
 	if err != nil {
 		return Item{}, err
 	}
-	if c.Text == nil && c.Link == nil && c.Assignee == nil {
-		return Item{}, errors.New("nothing to change: give text, link or assignee")
+	c.BlockedBy = blockedBy
+	if c.Text == nil && c.Link == nil && c.Assignee == nil && c.BlockedBy == nil {
+		return Item{}, errors.New("nothing to change: give text, link, assignee or blocked_by")
 	}
+	now := time.Now()
 	var got Item
 	err = changeList(a, o, false, 0, nil, func(l *List, ch *ListChange) error {
 		it := l.item(id)
@@ -614,6 +651,17 @@ func EditItem(a ListActor, o ListOwner, id int, c ItemChange) (Item, error) {
 			return fmt.Errorf("%s's %s list has no item %d", o.Name, o.kind(), id)
 		}
 		was := *it
+		was.BlockedBy = slices.Clone(it.BlockedBy)
+		bs, err := c.blockers(l, id, now)
+		if err != nil {
+			return err
+		}
+		if bs != nil {
+			if !it.Open() && len(*bs) > 0 {
+				return fmt.Errorf("#%d is done: reopen it before marking it blocked", id)
+			}
+			it.BlockedBy = keepSetAt(it.BlockedBy, *bs)
+		}
 		if c.Text != nil {
 			it.Text = *c.Text
 		}

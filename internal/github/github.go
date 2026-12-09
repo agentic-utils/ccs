@@ -395,9 +395,10 @@ type SessionTickOpts struct {
 var SessionTickDrain func()
 
 // afterPass runs what follows a successful pass: the status line files,
-// then the nudges.
+// the list items' PR blockers that have cleared, then the nudges.
 func afterPass(nudge bool) {
 	logStatusLines("", time.Now())
+	clearPRBlockers(time.Now())
 	if nudge {
 		if err := NudgeTick(time.Now()); err != nil {
 			fmt.Fprintln(os.Stderr, "ccs watch:", err)

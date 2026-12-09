@@ -33,7 +33,7 @@ type ListChange struct {
 	List    string    `json:"list"`
 	Item    int       `json:"item"`
 	Text    string    `json:"text"`             // the item's text after the change (a drop's, before)
-	Verb    string    `json:"verb"`             // added, ticked, reopened, edited, dropped
+	Verb    string    `json:"verb"`             // added, ticked, reopened, edited, dropped, unblocked
 	Detail  string    `json:"detail,omitempty"` // an edit's: what changed, old -> new
 	By      string    `json:"by,omitempty"`     // the changing session's name
 	ByID    string    `json:"by_id,omitempty"`
@@ -75,6 +75,9 @@ func editDetail(was, now Item) string {
 	}
 	if was.Assignee != now.Assignee {
 		parts = append(parts, "assignee "+orNone(was.Assignee)+" -> "+orNone(now.Assignee))
+	}
+	if b, n := blockersText(was.BlockedBy), blockersText(now.BlockedBy); b != n {
+		parts = append(parts, "blocked by "+orNone(b)+" -> "+orNone(n))
 	}
 	return strings.Join(parts, ", ")
 }

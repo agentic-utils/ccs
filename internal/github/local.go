@@ -38,6 +38,8 @@ type ghAct struct {
 	Bare    bool      // merge: names no PR ccs can read (the current branch, or a shell variable)
 	Disable bool      // gh pr merge --disable-auto: turns auto-merge off, merges nothing
 	Mixed   bool      // create: the command ran other gh commands too, so the address printed may be theirs
+	Script  bool      // create: the command ran a script the session wrote that runs gh pr create
+	Created string    // create: the PR Claude Code itself recorded the call creating (its result's gitOperation)
 }
 
 // PRActor is the local session behind something that happened to a PR.
@@ -77,6 +79,7 @@ type localFile struct {
 	prs     []string
 	acts    []ghAct
 	pending map[string][]int // tool-use id to the acts awaiting its result
+	scripts []string         // files the session wrote that run gh pr create
 }
 
 func scanLocalActs(now time.Time) *localActs {
@@ -161,7 +164,9 @@ func (f *localFile) read(path string) {
 		switch {
 		case bytes.Contains(line, []byte(`"pr-link"`)) || bytes.Contains(line, []byte(`"custom-title"`)):
 			f.record(line)
-		case bytes.Contains(line, []byte("gh pr ")) || len(f.pending) > 0 && bytes.Contains(line, []byte(`"tool_result"`)):
+		case bytes.Contains(line, []byte("gh pr ")) || len(f.pending) > 0 && bytes.Contains(line, []byte(`"tool_result"`)),
+			len(f.scripts) > 0 && bytes.Contains(line, []byte(`"name":"Bash"`)),
+			(bytes.Contains(line, []byte(`"name":"Write"`)) || bytes.Contains(line, []byte(`"name":"Edit"`))) && ghCreateCall.Match(line):
 			f.tools(line)
 		}
 	}
@@ -193,18 +198,24 @@ func (f *localFile) tools(line []byte) {
 		Message   struct {
 			Content json.RawMessage `json:"content"`
 		} `json:"message"`
+		ToolUseResult json.RawMessage `json:"toolUseResult"`
 	}
 	if json.Unmarshal(line, &rec) != nil || len(rec.Message.Content) == 0 || rec.Message.Content[0] != '[' {
 		return
 	}
 	var blocks []struct {
-		Type      string                   `json:"type"`
-		ID        string                   `json:"id"`
-		Name      string                   `json:"name"`
-		Input     struct{ Command string } `json:"input"`
-		ToolUseID string                   `json:"tool_use_id"`
-		IsError   bool                     `json:"is_error"`
-		Content   json.RawMessage          `json:"content"`
+		Type  string `json:"type"`
+		ID    string `json:"id"`
+		Name  string `json:"name"`
+		Input struct {
+			Command   string `json:"command"`
+			FilePath  string `json:"file_path"`
+			Content   string `json:"content"`
+			NewString string `json:"new_string"`
+		} `json:"input"`
+		ToolUseID string          `json:"tool_use_id"`
+		IsError   bool            `json:"is_error"`
+		Content   json.RawMessage `json:"content"`
 	}
 	if json.Unmarshal(rec.Message.Content, &blocks) != nil {
 		return
@@ -212,8 +223,18 @@ func (f *localFile) tools(line []byte) {
 	at, _ := time.Parse(time.RFC3339, rec.Timestamp)
 	for _, b := range blocks {
 		switch {
+		case b.Type == "tool_use" && (b.Name == "Write" || b.Name == "Edit"):
+			// A script the session wrote to open PRs: running it is a create,
+			// though its command never says gh pr create.
+			if p := b.Input.FilePath; p != "" && !slices.Contains(f.scripts, p) && ghCreateCall.MatchString(b.Input.Content+"\n"+b.Input.NewString) {
+				f.scripts = append(f.scripts, p)
+			}
 		case b.Type == "tool_use" && b.Name == "Bash":
-			for _, a := range ghActs(b.Input.Command) {
+			acts := ghActs(b.Input.Command)
+			if !slices.ContainsFunc(acts, func(a ghAct) bool { return !a.Merge }) && f.runsScript(b.Input.Command) {
+				acts = append(acts, ghAct{Script: true})
+			}
+			for _, a := range acts {
 				a.Session, a.At = f.session, at
 				if f.pending == nil {
 					f.pending = map[string][]int{}
@@ -223,13 +244,18 @@ func (f *localFile) tools(line []byte) {
 			}
 		case b.Type == "tool_result" && f.pending[b.ToolUseID] != nil:
 			printed := transcript.GHOutputPRs(transcript.ResultText(b.Content))
+			created := createdPR(rec.ToolUseResult)
 			for _, i := range f.pending[b.ToolUseID] {
 				a := &f.acts[i]
 				a.Done, a.Failed = at, b.IsError
-				// A create's PR is the one it printed; a merge that names none
-				// (a shell variable) may still have printed the one it meant.
-				if !a.Merge && !a.Mixed || a.Merge && a.Bare {
+				// A create's PR is the one it printed, or the one Claude Code
+				// recorded it creating (opener weighs each); a merge that names
+				// none (a shell variable) may still have printed the one it meant.
+				if !a.Merge || a.Bare {
 					a.URLs = printed
+				}
+				if !a.Merge {
+					a.Created = created
 				}
 			}
 			delete(f.pending, b.ToolUseID)
@@ -244,9 +270,65 @@ var (
 	// create or a merge: with one in the same command, whose address a
 	// create's output holds can't be told.
 	ghOtherCmd = regexp.MustCompile(`gh (pr (view|list|status|checks|edit|comment|review|ready|close|reopen|diff|checkout)|api|search|issue|run|repo)\b`)
+	// ghCreateCall is a gh pr create in a script's text: a shell line, or an
+	// argument list (`["gh", "pr", "create"`, `gh("pr", "create"`), quotes
+	// escaped or not, since it is also matched against a raw transcript line.
+	ghCreateCall = regexp.MustCompile(`\bgh\b[\s"'\\(),\[]*pr\b[\s"'\\,]*create\b`)
 	// ghMergeValued are gh pr merge's flags that take a value.
 	ghMergeValued = []string{"-R", "--repo", "-b", "--body", "-F", "--body-file", "-t", "--subject", "-A", "--author-email", "--match-head-commit"}
 )
+
+// runsScript: cmd names one of the scripts the session wrote to open PRs, by
+// its path or its file name standing alone (`python3 open_prs.py`,
+// `S=/tmp/open_prs.py; python3 $S`).
+func (f *localFile) runsScript(cmd string) bool {
+	for _, p := range f.scripts {
+		if strings.Contains(cmd, p) {
+			return true
+		}
+		base := filepath.Base(p)
+		for i := 0; ; {
+			j := strings.Index(cmd[i:], base)
+			if j < 0 {
+				break
+			}
+			j += i
+			end := j + len(base)
+			if (j == 0 || !fileNameByte(cmd[j-1])) && (end == len(cmd) || !fileNameByte(cmd[end])) {
+				return true
+			}
+			i = j + 1
+		}
+	}
+	return false
+}
+
+// fileNameByte can be part of a file's name, so a name next to it is a
+// different name (`my_open_prs.py`, `open_prs.py.bak`).
+func fileNameByte(c byte) bool {
+	return c == '_' || c == '-' || c == '.' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// createdPR is the PR Claude Code recorded a Bash call creating, in the
+// result line's toolUseResult (gitOperation.pr with action "created"); ""
+// when it recorded none (gone after a prune, or a create it can't see).
+func createdPR(raw json.RawMessage) string {
+	var r struct {
+		GitOperation struct {
+			PR struct {
+				URL    string `json:"url"`
+				Action string `json:"action"`
+			} `json:"pr"`
+		} `json:"gitOperation"`
+	}
+	if len(raw) == 0 || raw[0] != '{' || json.Unmarshal(raw, &r) != nil {
+		return ""
+	}
+	if pr := r.GitOperation.PR; pr.Action == "created" && transcript.PRURL.MatchString(pr.URL) {
+		return pr.URL
+	}
+	return ""
+}
 
 // cmdWrappers run the command after them (`env X=1 gh …`, `time gh …`), as
 // shell keywords do (`do gh …`, `then gh …`).
@@ -456,21 +538,42 @@ func (a *ghAct) within(t time.Time) bool {
 // done: the call came back, and not as an error.
 func (a *ghAct) done() bool { return !a.At.IsZero() && !a.Done.IsZero() && !a.Failed }
 
-// opener is the session whose gh pr create printed p's address, at the time
-// GitHub says p was created when that is known; nil when none did.
+// opener is the session whose gh pr create opened p, at the time GitHub says
+// p was created when that is known; nil when none did. Sure evidence is a
+// create Claude Code recorded as creating p (gitOperation), or a plain create
+// (not Mixed) that printed p's address. A Mixed create, beside other gh
+// commands, counts for nothing else: the address may be theirs, and the
+// create may not have run. A script the session wrote that runs gh pr create
+// (a loop over repos) printed what it opened, but may have printed other PRs
+// too (a gh pr list), so its address is weaker: it counts only when GitHub's
+// creation time is known and falls within the call, no sure create anywhere
+// opened p, and no other session's script printed it too.
 func (l *localActs) opener(p *WatchedPR) *PRActor {
 	if l == nil {
 		return nil
 	}
 	created, err := time.Parse(time.RFC3339, p.CreatedAt)
+	var weak *ghAct
+	ambiguous := false
 	for i := range l.acts {
 		a := &l.acts[i]
-		if a.Merge || !a.done() || !slices.Contains(a.URLs, p.URL) {
+		if a.Merge || !a.done() {
 			continue
 		}
-		if err != nil || a.within(created) {
+		printed := slices.Contains(a.URLs, p.URL)
+		switch {
+		case (a.Created == p.URL || printed && !a.Mixed && !a.Script) && (err != nil || a.within(created)):
 			return l.actor(a)
+		case printed && a.Script && err == nil && a.within(created):
+			if weak == nil {
+				weak = a
+			} else if weak.Session != a.Session {
+				ambiguous = true
+			}
 		}
+	}
+	if weak != nil && !ambiguous {
+		return l.actor(weak)
 	}
 	return nil
 }

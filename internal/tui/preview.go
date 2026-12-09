@@ -1917,24 +1917,48 @@ func sessionStats(conv transcript.Conversation) []string {
 const maxCodeLines = 8
 
 // looksLikeDrawing says a fenced block is a diagram or text chart rather than
-// code, a diff or a log, so it's shown whole as Claude Code shows it: a
-// mermaid block, or one drawn with box-drawing, block, shape or arrow
-// characters, or ASCII boxes and arrows (+--, -->).
+// code, a diff or a log, so it's shown whole as Claude Code shows it, and its
+// lines are cut at the pane's edge rather than wrapped: a mermaid block, or a
+// block with no language (or text) at least a third of whose lines are drawn
+// (drawnLine).
 func looksLikeDrawing(lang string, body []string) bool {
-	if strings.EqualFold(lang, "mermaid") {
+	switch strings.ToLower(firstField(lang)) {
+	case "mermaid":
+		return true
+	case "", "text", "txt", "plain", "plaintext", "ascii":
+	default:
+		return false
+	}
+	drawn, lines := 0, 0
+	for _, l := range body {
+		if strings.TrimSpace(l) == "" {
+			continue
+		}
+		lines++
+		if drawnLine(l) {
+			drawn++
+		}
+	}
+	return drawn > 0 && drawn*3 >= lines
+}
+
+// drawnLine says a line is part of a picture: it has box-drawing, block,
+// shape or arrow characters, ASCII box edges or arrows (+--, -->), or nothing
+// but ASCII drawing characters (| + - = < > v ^ / \ _ . : * #).
+func drawnLine(l string) bool {
+	if strings.Contains(l, "+--") || strings.Contains(l, "--+") || strings.Contains(l, "-->") || strings.Contains(l, "<--") {
 		return true
 	}
-	for _, l := range body {
-		if strings.Contains(l, "+--") || strings.Contains(l, "--+") || strings.Contains(l, "-->") || strings.Contains(l, "<--") {
+	only := true
+	for _, r := range l {
+		if (r >= 0x2500 && r <= 0x25FF) || (r >= 0x2190 && r <= 0x21FF) {
 			return true
 		}
-		for _, r := range l {
-			if (r >= 0x2500 && r <= 0x25FF) || (r >= 0x2190 && r <= 0x21FF) {
-				return true
-			}
+		if r != ' ' && !strings.ContainsRune("|+-=<>v^/\\_.:*#", r) {
+			only = false
 		}
 	}
-	return false
+	return only
 }
 
 func containsFold(s, query string) bool {
@@ -1974,7 +1998,10 @@ func bodyLines(text, query string, width int) []string {
 	const indent = "  "
 	var out []string
 	inCode := false
-	var listIndents []int // the indents of the list items above, for nesting
+	drawing := false       // the open code block is a diagram: cut, never wrapped
+	var spans [][]codeSpan // the open code block's colours, nil for one colour
+	codeLine := 0          // the next line of the open code block
+	var listIndents []int  // the indents of the list items above, for nesting
 	lines := strings.Split(text, "\n")
 	for li := 0; li < len(lines); li++ {
 		line := lines[li]
@@ -1988,12 +2015,16 @@ func bodyLines(text, query string, width int) []string {
 					end++
 				}
 				body := lines[li+1 : end]
-				if len(body) > maxCodeLines && !looksLikeDrawing(lang, body) && !containsFold(strings.Join(body, "\n"), query) {
+				drawing = looksLikeDrawing(lang, body)
+				spans, codeLine = nil, 0
+				if len(body) > maxCodeLines && !drawing && !containsFold(strings.Join(body, "\n"), query) {
 					if lang == "" {
 						lang = "code"
 					}
 					out = append(out, indent+fmt.Sprintf("\033[90m▸ %s · %d lines\033[0m", lang, len(body)))
 					li, inCode = end, false // skip to the closing fence
+				} else if !drawing {
+					spans = codeSpans(lang, body)
 				}
 			}
 			continue // the fence itself carries no content
@@ -2011,8 +2042,19 @@ func bodyLines(text, query string, width int) []string {
 		hangW := 0 // hang's width on screen: a quote's bars carry escape codes
 		switch {
 		case inCode:
-			styled = "\033[36m" + highlightStyled(line, query) + "\033[39m"
+			if codeLine < len(spans) {
+				styled = colourCodeLine(spans[codeLine], query)
+			} else {
+				styled = "\033[36m" + highlightStyled(line, query) + "\033[39m"
+			}
+			codeLine++
 			hang = "  "
+			if drawing && width > len(indent)+1 {
+				// A diagram keeps its shape: a line too wide is cut at the
+				// pane's edge, never wrapped onto the next.
+				out = append(out, indent+ansi.Truncate(styled, width-len(indent)-1, "…"))
+				continue
+			}
 		case strings.HasPrefix(trimmed, ">"):
 			// A blockquote, as Claude Code draws one: a dim ▎ for each level
 			// down the left of every line, wrapped ones too, and the text in

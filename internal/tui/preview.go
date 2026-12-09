@@ -1912,8 +1912,30 @@ func sessionStats(conv transcript.Conversation) []string {
 }
 
 // maxCodeLines is the longest fenced code block (a diff, a log) shown inline;
-// longer ones collapse to a one-line summary unless the search matches inside.
+// longer ones collapse to a one-line summary unless the search matches inside
+// or the block is a drawing (looksLikeDrawing).
 const maxCodeLines = 8
+
+// looksLikeDrawing says a fenced block is a diagram or text chart rather than
+// code, a diff or a log, so it's shown whole as Claude Code shows it: a
+// mermaid block, or one drawn with box-drawing, block, shape or arrow
+// characters, or ASCII boxes and arrows (+--, -->).
+func looksLikeDrawing(lang string, body []string) bool {
+	if strings.EqualFold(lang, "mermaid") {
+		return true
+	}
+	for _, l := range body {
+		if strings.Contains(l, "+--") || strings.Contains(l, "--+") || strings.Contains(l, "-->") || strings.Contains(l, "<--") {
+			return true
+		}
+		for _, r := range l {
+			if (r >= 0x2500 && r <= 0x25FF) || (r >= 0x2190 && r <= 0x21FF) {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 func containsFold(s, query string) bool {
 	terms := strings.Fields(strings.ToLower(query))
@@ -1924,7 +1946,13 @@ var (
 	mdBold   = regexp.MustCompile(`\*\*([^*\n]+?)\*\*`)
 	mdCode   = regexp.MustCompile("`([^`\n]+)`")
 	mdBullet = regexp.MustCompile(`^(\s*)([-*+]|\d+[.)])\s+`)
-	mdHead   = regexp.MustCompile(`^#{1,6}\s+`)
+	mdHead   = regexp.MustCompile(`^(#{1,6})\s+`)
+	// *italic* and _italic_: a marker not touching a word or another marker
+	// outside, nor a space inside, so `2 * 3 * 4`, snake_case and a `* item`
+	// bullet stay as they are
+	mdItalic = regexp.MustCompile(`(^|[^*\w\\])\*([^\s*](?:[^*\n]*[^\s*])?)\*($|[^*\w])`)
+	mdUnder  = regexp.MustCompile(`(^|[^_\w\\])_([^\s_](?:[^_\n]*[^\s_])?)_($|[^_\w])`)
+	mdStrike = regexp.MustCompile(`~~([^~\n]+?)~~`)
 	ansiSeq  = regexp.MustCompile(`\x1b\[[0-9;]*m|\x1b\]8;[^\x1b]*\x1b\\`)
 	// a markdown link, or a bare address (trailing punctuation left out)
 	anyLink = regexp.MustCompile(`\[([^\]\n]+)\]\(((?:https?|file)://[^)\s]+)\)|https?://[^\s<>()\[\]"'\x60\x1b]*[^\s<>()\[\]"'\x60\x1b.,;:!?*]`)
@@ -1946,6 +1974,7 @@ func bodyLines(text, query string, width int) []string {
 	const indent = "  "
 	var out []string
 	inCode := false
+	var listIndents []int // the indents of the list items above, for nesting
 	lines := strings.Split(text, "\n")
 	for li := 0; li < len(lines); li++ {
 		line := lines[li]
@@ -1959,7 +1988,7 @@ func bodyLines(text, query string, width int) []string {
 					end++
 				}
 				body := lines[li+1 : end]
-				if len(body) > maxCodeLines && !containsFold(strings.Join(body, "\n"), query) {
+				if len(body) > maxCodeLines && !looksLikeDrawing(lang, body) && !containsFold(strings.Join(body, "\n"), query) {
 					if lang == "" {
 						lang = "code"
 					}
@@ -1969,9 +1998,9 @@ func bodyLines(text, query string, width int) []string {
 			}
 			continue // the fence itself carries no content
 		}
-		if !inCode && isTableRow(trimmed) && li+1 < len(lines) && mdTableSep.MatchString(strings.TrimSpace(lines[li+1])) {
+		if !inCode && li+1 < len(lines) && tableStart(trimmed, strings.TrimSpace(lines[li+1])) {
 			end := li + 2
-			for end < len(lines) && isTableRow(strings.TrimSpace(lines[end])) {
+			for end < len(lines) && tableRowLike(strings.TrimSpace(lines[end])) {
 				end++
 			}
 			out = append(out, renderTable(lines[li:end], query, width-len(indent), indent)...)
@@ -1979,23 +2008,47 @@ func bodyLines(text, query string, width int) []string {
 			continue
 		}
 		var styled, hang string
+		hangW := 0 // hang's width on screen: a quote's bars carry escape codes
 		switch {
 		case inCode:
 			styled = "\033[36m" + highlightStyled(line, query) + "\033[39m"
 			hang = "  "
+		case strings.HasPrefix(trimmed, ">"):
+			// A blockquote, as Claude Code draws one: a dim ▎ for each level
+			// down the left of every line, wrapped ones too, and the text in
+			// italics (its own italics are part of that).
+			depth, q := quoteDepth(trimmed)
+			hang = strings.Repeat(quoteBar, depth)
+			hangW = 2 * depth
+			if q == "" {
+				out = append(out, indent+strings.TrimSuffix(hang, " "))
+				continue
+			}
+			styled = hang + "\033[3m" + highlightStyled(strings.ReplaceAll(inlineMarkdown(q), "\033[23m", ""), query) + "\033[23m"
 		case mdHead.MatchString(trimmed):
-			styled = "\033[1;4m" + highlightStyled(inlineMarkdown(mdHead.ReplaceAllString(trimmed, "")), query) + "\033[0m"
+			// Claude Code: a top-level heading bold, italic and underlined, the rest bold.
+			m := mdHead.FindStringSubmatch(trimmed)
+			style := "\033[1m"
+			if len(m[1]) == 1 {
+				style = "\033[1;3;4m"
+			}
+			styled = style + highlightStyled(inlineMarkdown(trimmed[len(m[0]):]), query) + "\033[0m"
 		default:
 			if m := mdBullet.FindStringSubmatch(line); m != nil {
-				hang = strings.Repeat(" ", len(m[0])) // continuation lines line up with the text
+				line, hang = listMarker(line, m, &listIndents)
+			} else if trimmed != "" && line[0] != ' ' && line[0] != '\t' {
+				listIndents = listIndents[:0] // a paragraph ends the list
 			}
 			styled = highlightStyled(inlineMarkdown(line), query)
 		}
-		if width <= len(indent)+len(hang)+10 {
+		if hangW == 0 {
+			hangW = len(hang)
+		}
+		if width <= len(indent)+hangW+10 {
 			out = append(out, indent+styled)
 			continue
 		}
-		wrapped := strings.Split(ansi.Wrap(styled, width-len(indent)-len(hang)-1, ""), "\n")
+		wrapped := strings.Split(ansi.Wrap(styled, width-len(indent)-hangW-1, ""), "\n")
 		spaced := softBreaks(styled, wrapped)
 		for j, w := range carryStyles(wrapped) {
 			if j == 0 {
@@ -2011,6 +2064,64 @@ func bodyLines(text, query string, width int) []string {
 var mdTableSep = regexp.MustCompile(`^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$`)
 
 func isTableRow(s string) bool { return strings.HasPrefix(s, "|") && strings.Count(s, "|") >= 2 }
+
+// tableStart says head and sep (both trimmed) begin a GFM table: a header
+// row then its |---| line. Edge pipes are optional (`a | b` over `--- | ---`),
+// but then the separator needs a pipe, or a plain `---` under a line of prose
+// with a | in it would read as one.
+func tableStart(head, sep string) bool {
+	if !mdTableSep.MatchString(sep) {
+		return false
+	}
+	if isTableRow(head) {
+		return true
+	}
+	return strings.Contains(head, "|") && strings.Contains(sep, "|")
+}
+
+// tableRowLike says a trimmed line carries on a table: any non-blank line
+// with a pipe, as GFM reads it.
+func tableRowLike(s string) bool { return s != "" && strings.Contains(s, "|") }
+
+// quoteBar is one level of a blockquote's left edge, as Claude Code draws it.
+const quoteBar = "\033[2m▎\033[22m "
+
+// quoteDepth reads a blockquote line's `>` markers (`> > x` and `>> x` alike)
+// and returns how deep it is and its text.
+func quoteDepth(trimmed string) (int, string) {
+	depth := 0
+	for strings.HasPrefix(trimmed, ">") {
+		depth++
+		trimmed = strings.TrimLeft(trimmed[1:], " ")
+	}
+	return depth, trimmed
+}
+
+// listMarker draws a list item's marker as Claude Code does: every bullet a
+// `-`, and an ordered item one level down lettered (a. b. c.). indents holds
+// the indents of the items above it in this list, which tell its level. It
+// returns the line and the hang that lines its wrapped text up under the
+// item's text.
+func listMarker(line string, m []string, indents *[]int) (string, string) {
+	ind := len(m[1])
+	st := *indents
+	for len(st) > 0 && st[len(st)-1] >= ind {
+		st = st[:len(st)-1]
+	}
+	level := len(st)
+	*indents = append(st, ind)
+	marker := m[2]
+	switch {
+	case marker == "*" || marker == "+":
+		marker = "-"
+	case level == 1 && marker[0] >= '0' && marker[0] <= '9':
+		if n, err := strconv.Atoi(marker[:len(marker)-1]); err == nil && n >= 1 && n <= 26 {
+			marker = string(rune('a'+n-1)) + marker[len(marker)-1:]
+		}
+	}
+	prefix := m[1] + marker + " "
+	return prefix + line[len(m[0]):], strings.Repeat(" ", len(prefix))
+}
 
 func tableCells(row string) []string {
 	row = strings.TrimSpace(row)
@@ -2095,8 +2206,11 @@ func sum(xs []int) int {
 // text since then as its own.
 func inlineMarkdown(s string) string {
 	const styleOpen = "\033\x02"
-	s = mdCode.ReplaceAllString(s, styleOpen+"36m$1"+styleOpen+"39m")
+	s = mdCode.ReplaceAllString(s, styleOpen+codeSpanColour+"m$1"+styleOpen+"39m")
 	s = mdBold.ReplaceAllString(s, styleOpen+"1m$1"+styleOpen+"22m")
+	if strings.ContainsAny(s, "*_~") {
+		s = emphasis(s, styleOpen)
+	}
 	// [text](url) -> underlined text, then a web address in grey without
 	// https:// (a file:// link shows its text alone, as Claude Code does); a
 	// bare address in full, scheme and all. All clickable.
@@ -2107,15 +2221,61 @@ func inlineMarkdown(s string) string {
 			text, target = link, link
 		}
 		url := strings.TrimPrefix(strings.TrimPrefix(target, "https://"), "http://")
+		// blue as in Claude Code, and underlined, which says it's a link
+		// where a terminal doesn't
+		const on, off = "\033[94;4m", "\033[24;39m"
 		switch {
 		case text == target:
-			return "\033[4m" + hyperlink(target, target) + "\033[24m"
+			return on + hyperlink(target, target) + off
 		case text == url || strings.HasPrefix(target, "file://"):
-			return "\033[4m" + hyperlink(target, text) + "\033[24m"
+			return on + hyperlink(target, text) + off
 		}
-		return "\033[4m" + hyperlink(target, text) + "\033[24m \033[90m(" + hyperlink(target, url) + ")\033[39m"
+		return on + hyperlink(target, text) + off + " \033[90m(" + hyperlink(target, url) + ")\033[39m"
 	})
 	return strings.ReplaceAll(s, styleOpen, "\033[")
+}
+
+// codeSpanColour is an inline `code` span's colour, Claude Code's light blue.
+const codeSpanColour = "38;5;153"
+
+// emphasis renders *italic*, _italic_ and ~~strikethrough~~ in s, whose code
+// spans are already marked with open (inlineMarkdown). Code spans and web
+// addresses are left alone, so `a*b*c` and https://x/_y_/ keep their markers.
+// Bold went first, so ***x*** is bold and italic.
+func emphasis(s, open string) string {
+	codeOn, codeOff := open+codeSpanColour+"m", open+"39m"
+	var b strings.Builder
+	rest := s
+	for rest != "" {
+		// the next protected run: a code span, else an address
+		lo, hi := len(rest), len(rest)
+		if i := strings.Index(rest, codeOn); i >= 0 {
+			if j := strings.Index(rest[i:], codeOff); j >= 0 {
+				lo, hi = i, i+j+len(codeOff)
+			}
+		}
+		if loc := anyLink.FindStringIndex(rest[:lo]); loc != nil {
+			lo, hi = loc[0], loc[1]
+		}
+		b.WriteString(emphasise(rest[:lo], open))
+		b.WriteString(rest[lo:hi])
+		rest = rest[hi:]
+	}
+	return b.String()
+}
+
+// emphasise renders the emphasis in plain text. A marker's outside character
+// is part of its match, so `*a* *b*` takes a second pass to reach *b*.
+func emphasise(s, open string) string {
+	if !strings.ContainsAny(s, "*_~") {
+		return s
+	}
+	s = mdStrike.ReplaceAllString(s, open+"9m$1"+open+"29m")
+	for range 2 {
+		s = mdItalic.ReplaceAllString(s, "$1"+open+"3m$2"+open+"23m$3")
+		s = mdUnder.ReplaceAllString(s, "$1"+open+"3m$2"+open+"23m$3")
+	}
+	return s
 }
 
 // hyperlink makes text a terminal link to url (OSC 8: iTerm2, kitty, WezTerm,

@@ -273,7 +273,9 @@ func (m *model) applyLive(updated []transcript.Conversation) {
 		shown[item.conv.SessionID] = true
 	}
 	terms := strings.Fields(strings.ToLower(m.searchQuery()))
-	filtered := make([]listItem, 0, len(m.filtered)+len(updated))
+	filtered := make([]listItem, 0, len(m.filtered)+len(m.foldedAway)+len(updated)) // room for sortList to put the folded ones back
+	// Folded away, but changed and matching, so back in filtered now.
+	var back map[string]bool
 	for _, item := range items {
 		match := shown[item.conv.SessionID]
 		if _, changed := byID[item.conv.SessionID]; changed {
@@ -285,7 +287,16 @@ func (m *model) applyLive(updated []transcript.Conversation) {
 		}
 		if match {
 			filtered = append(filtered, item)
+			if !shown[item.conv.SessionID] && len(m.foldedAway) > 0 {
+				if back == nil {
+					back = map[string]bool{}
+				}
+				back[item.conv.SessionID] = true
+			}
 		}
+	}
+	if len(back) > 0 { // sortList's restoreFolded mustn't list it twice
+		m.foldedAway = slices.DeleteFunc(slices.Clone(m.foldedAway), func(id string) bool { return back[id] })
 	}
 	m.items, m.filtered = items, filtered
 	m.cursor = min(m.cursor, max(0, len(filtered)-1))

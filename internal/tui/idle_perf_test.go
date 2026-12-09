@@ -17,6 +17,23 @@ func BenchmarkSortList(b *testing.B) {
 	}
 }
 
+// BenchmarkSortListFolded is BenchmarkSortList with the list's own fold on,
+// as in ccs itself: the closed sessions outside the tree and the
+// orchestrator's closed children are folded away, so each sort puts them
+// back and takes them out again.
+func BenchmarkSortListFolded(b *testing.B) {
+	foldsTop = true
+	b.Cleanup(func() { foldsTop = false })
+	m := bigTreeModel(b, 40, 4, 600)
+	if len(m.foldedAway) == 0 {
+		b.Fatal("nothing folded away")
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		m.sortList()
+	}
+}
+
 // BenchmarkIdleHeldPoll is a held poll's answer, nothing held, and the
 // frame after it, with that list: what an idle ccs does about once a second.
 func BenchmarkIdleHeldPoll(b *testing.B) {

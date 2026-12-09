@@ -52,13 +52,12 @@ type RestartOpts struct {
 
 // restartTarget is the session a restart stops and resumes.
 type restartTarget struct {
-	pid      int
-	id, cwd  string
-	tty      string
-	status   string
-	statusAt int64
-	remote   bool   // Remote Control was on: the resumed session turns it on again, named
-	account  string // the claude.ai account it runs on (cswap run), "" for the default login
+	pid     int
+	id, cwd string
+	tty     string
+	stat    SessionStat // by StatNow: a busy left in the file after the turn ended reads idle
+	remote  bool        // Remote Control was on: the resumed session turns it on again, named
+	account string      // the claude.ai account it runs on (cswap run), "" for the default login
 }
 
 // findRestartTarget is the one running Claude Code session called name, with
@@ -107,7 +106,7 @@ func findRestartTarget(name, id string) (restartTarget, error) {
 	if !Resumable(f.SessionID, false) {
 		return restartTarget{}, fmt.Errorf("%s (pid %d) has no transcript to resume yet, so a restart would lose it", name, pid)
 	}
-	return restartTarget{pid: pid, id: f.SessionID, cwd: cwd, tty: tty, status: f.Status, statusAt: f.StatusUpdatedAt, remote: f.BridgeSessionID != "", account: AccountOf(pid)}, nil
+	return restartTarget{pid: pid, id: f.SessionID, cwd: cwd, tty: tty, stat: FileStat(f), remote: f.BridgeSessionID != "", account: AccountOf(pid)}, nil
 }
 
 // midTurn: the session is working, or waiting on a menu or prompt mid-turn.
@@ -185,13 +184,13 @@ func RestartSession(o RestartOpts) (string, error) {
 	if IsCaller(t.pid) {
 		return restartSelf(o, t)
 	}
-	if midTurn(t.status) && !o.Force {
+	if midTurn(t.stat.Status) && !o.Force {
 		since := ""
-		if t.statusAt > 0 {
-			since = " for " + time.Since(time.UnixMilli(t.statusAt)).Round(time.Second).String()
+		if !t.stat.Since.IsZero() {
+			since = " for " + time.Since(t.stat.Since).Round(time.Second).String()
 		}
 		what := "working"
-		if t.status == "waiting" {
+		if t.stat.Status == "waiting" {
 			what = "waiting on a menu or prompt"
 		}
 		return "", fmt.Errorf("%s is mid-turn (%s%s), and a restart would stop it where it is: wait for it to go idle, or pass --force (force on the tool) to restart it anyway", o.Name, what, since)
@@ -270,8 +269,9 @@ func RestartAfterTurn(name string, pid int, id string, timeout time.Duration) (s
 		case err == nil && cur.SessionID != id:
 			return "", fmt.Errorf("%s's conversation changed (a /clear?) before its turn ended: nothing was stopped", name)
 		case err == nil:
-			sawBusy = sawBusy || midTurn(cur.Status)
-			if cur.Status == "idle" && (sawBusy || cur.StatusUpdatedAt > started.UnixMilli()) {
+			st := FileStat(cur)
+			sawBusy = sawBusy || midTurn(st.Status)
+			if st.Status == "idle" && (sawBusy || st.Since.After(started)) {
 				how = "its turn ended"
 			}
 		}

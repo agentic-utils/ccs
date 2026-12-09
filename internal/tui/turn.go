@@ -154,8 +154,8 @@ func turnKeyNow(pid int, id, name string, act turnAct, unverified bool) (string,
 	switch {
 	case !same || (!checked && unverified):
 		return unsent(name + "'s session has changed")
-	case f.Status != "busy":
-		return unsent(name + " is " + statusWords(f.Status) + " now, not mid-turn")
+	case fileStatus(f) != "busy":
+		return unsent(name + " is " + statusWords(fileStatus(f)) + " now, not mid-turn")
 	case heldFor(id):
 		return unsent("ccs holds a question for " + name)
 	}
@@ -184,8 +184,10 @@ var turnEffect = func(pid int, path string, off, statusAt int64, act turnAct) bo
 			return true
 		}
 		if act.stat == turnInterrupt.stat {
-			if f, err := sessions.ReadSessionFile(pid); err == nil && f.Status != "busy" && f.StatusUpdatedAt > statusAt {
-				return true
+			if f, err := sessions.ReadSessionFile(pid); err == nil {
+				if st := sessions.FileStat(f); st.Status != "busy" && st.Since.UnixMilli() > statusAt {
+					return true
+				}
 			}
 		}
 		if time.Now().After(deadline) {

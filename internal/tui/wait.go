@@ -63,15 +63,8 @@ func (m *model) setStat(id string, st sessions.SessionStat) {
 	if st.Status == "" {
 		return
 	}
-	if st.Status == "busy" {
-		// Claude Code can leave busy in the file after the turn ends; the
-		// transcript says when it really did. Waiting is never overridden,
-		// and Codex's and agy's status already comes from their own records.
-		if i, ok := m.itemAt(id); ok && m.items[i].conv.Kind != transcript.KindCodex && m.items[i].conv.Kind != transcript.KindAgy {
-			if end, over := m.items[i].conv.TurnOver(st.Since); over {
-				st.Status, st.Since = "idle", end
-			}
-		}
+	if i, ok := m.itemAt(id); ok {
+		st = sessions.StatNow(st, &m.items[i].conv) // busy left in the file after the turn ended reads idle
 	}
 	if m.chatStatus == nil {
 		m.chatStatus = make(map[string]sessions.SessionStat)

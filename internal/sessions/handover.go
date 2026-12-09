@@ -245,7 +245,7 @@ func childNames(cs []MovedChild) []string {
 var childRunning = func() func(name, id string) string {
 	ids, names := map[string]string{}, map[string]string{}
 	for id, s := range ScanSessions(nil) {
-		st := cmp.Or(s.Stat.Status, "running")
+		st := cmp.Or(LiveStat(id, s).Status, "running")
 		if s.Codex || s.Agy {
 			st = "running"
 		}

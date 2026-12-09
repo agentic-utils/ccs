@@ -151,10 +151,7 @@ func sessionRow(conv transcript.Conversation, l sessions.LiveSession, ok bool, n
 	if !ok {
 		return r
 	}
-	st := l.Stat
-	if end, over := conv.TurnOver(st.Since); over && st.Status == "busy" && conv.Kind != transcript.KindCodex && conv.Kind != transcript.KindAgy {
-		st.Status, st.Since = "idle", end // busy left in the file after its turn ended, as the TUI's setStat reads it
-	}
+	st := sessions.StatNow(l.Stat, &conv) // busy left in the file after its turn ended reads idle
 	r.Live, r.PID, r.Status, r.WaitingFor = true, l.PID, st.Status, st.WaitingFor
 	if l.Stat.Name != "" {
 		r.Name = l.Stat.Name

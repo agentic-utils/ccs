@@ -280,7 +280,7 @@ func triageOf(conv transcript.Conversation, l sessions.LiveSession, prs []github
 	if n := transcript.LastSaid(conv.Messages); n >= 0 {
 		t.LastSaid = cut(strings.Join(strings.Fields(transcript.CleanText(conv.Messages[n].Text)), " "), 300)
 	}
-	since := l.Stat.Since
+	since := sessions.StatNow(l.Stat, &conv).Since // an idle one's turn end, when the file still says busy
 	if since.IsZero() || (r.Status != "idle" && r.Status != "waiting") {
 		if last, err := time.Parse(time.RFC3339Nano, conv.LastTimestamp); err == nil && (since.IsZero() || r.Status == "") {
 			since = last

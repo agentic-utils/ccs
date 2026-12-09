@@ -1035,3 +1035,142 @@ func TestClosedLineColoursOnlyItsLabel(t *testing.T) {
 		}
 	}
 }
+
+// foldFixtures are lists that fold sessions away: the list's own fold with
+// an orchestrator's fold inside it, closed and open (a page shown), and
+// nested orchestrator folds.
+var foldFixtures = map[string]func(*testing.T) model{
+	"top fold closed": func(t *testing.T) model { return topFoldModel(t, 30) },
+	"top fold open": func(t *testing.T) model {
+		m := topFoldModel(t, 30)
+		m.openClosed = map[string]bool{topFoldID: true}
+		m.refilter()
+		return m
+	},
+	"tree folds": closedFixture,
+	"big open fold": func(t *testing.T) model {
+		m := bigFoldModel(t)
+		m.openClosed = map[string]bool{"boss-id": true}
+		m.refilter()
+		return m
+	},
+}
+
+// listShape is everything sortList decides about the list, row by row
+// (order, nesting, sections, folds and their lines), then what it folded away.
+func listShape(m model) []string {
+	line := func(l *closedLine) string {
+		if l == nil {
+			return "-"
+		}
+		return fmt.Sprintf("%s/%d/%v/%v/%d/%v/%q", l.id, l.n, l.open, l.footer, l.shown, l.top, l.guides)
+	}
+	var out []string
+	for _, it := range m.filtered {
+		var after []string
+		for _, l := range it.linesAfter {
+			after = append(after, line(&l))
+		}
+		out = append(out, fmt.Sprintf("%s depth=%d family=%d kids=%d guides=%q last=%v cooling=%v closedKids=%d hide=%v fold=%s foldDepth=%d before=%s inTop=%v after=%v",
+			it.conv.SessionID, it.depth, it.familyState, it.kids, it.guides, it.lastKid, it.cooling, it.closedKids, it.hideClosed,
+			line(it.fold), it.foldDepth, line(it.lineBefore), it.inTopFold, after))
+	}
+	return append(out, fmt.Sprintf("away=%v end=%s", slices.Sorted(slices.Values(m.foldedAway)), line(m.topFoldEnd)))
+}
+
+// noDuplicates fails when a session is listed twice, or listed and folded away.
+func noDuplicates(t *testing.T, m model) {
+	t.Helper()
+	seen := map[string]bool{}
+	for _, it := range m.filtered {
+		if seen[it.conv.SessionID] {
+			t.Errorf("%s is listed twice", it.conv.SessionID)
+		}
+		seen[it.conv.SessionID] = true
+	}
+	for _, id := range m.foldedAway {
+		if seen[id] {
+			t.Errorf("%s is listed and folded away", id)
+		}
+		seen[id] = true
+	}
+}
+
+// Sorting again puts the folded sessions back and takes them out again
+// without changing anything: after any number of sorts, and after a live
+// tick changes a folded-away session, the list is what a fresh sort of the
+// same sessions gives, with the selection kept; a search still shows every
+// match, folding nothing.
+func TestSortingAgainMatchesAFreshSort(t *testing.T) {
+	for name, build := range foldFixtures {
+		t.Run(name, func(t *testing.T) {
+			m := build(t)
+			if len(m.foldedAway) == 0 {
+				t.Fatal("the fixture folds sessions away")
+			}
+			want := listShape(m)
+			m.cursor = len(m.filtered) / 2
+			sel := m.filtered[m.cursor].conv.SessionID
+			for range 3 {
+				m.sortList()
+			}
+			if got := listShape(m); !slices.Equal(got, want) {
+				t.Errorf("sorting again changes the list:\ngot  %s\nwant %s", strings.Join(got, "\n     "), strings.Join(want, "\n     "))
+			}
+			if got := m.filtered[m.cursor].conv.SessionID; got != sel {
+				t.Errorf("the selection moved: %s, want %s", got, sel)
+			}
+			noDuplicates(t, m)
+
+			// A live tick brings a folded-away session back into the list
+			// itself, still closed: sorting mustn't add it a second time.
+			away := m.foldedAway[len(m.foldedAway)/2]
+			i, ok := m.itemAt(away)
+			if !ok {
+				t.Fatalf("%s isn't in the items", away)
+			}
+			c := m.items[i].conv
+			c.Messages = append(slices.Clone(c.Messages), transcript.Message{Role: "assistant", Text: "y", Ts: c.LastTimestamp})
+			c.ReadAt = time.Now()
+			m.applyLive([]transcript.Conversation{c})
+			m.sortList()
+			noDuplicates(t, m)
+			fresh := m
+			fresh.refilter()
+			if got, want := listShape(m), listShape(fresh); !slices.Equal(got, want) {
+				t.Errorf("after a live tick the list isn't a fresh sort's:\ngot  %s\nwant %s", strings.Join(got, "\n     "), strings.Join(want, "\n     "))
+			}
+			if got := m.filtered[m.cursor].conv.SessionID; got != sel {
+				t.Errorf("the live tick moved the selection: %s, want %s", got, sel)
+			}
+
+			m.textInput.SetValue(c.Title) // not m.items[i]: the live tick re-sorted m.items
+			m.updateFilter()
+			if len(m.foldedAway) != 0 || !slices.ContainsFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == away }) {
+				t.Errorf("a search folds nothing and lists %s: %d folded away", away, len(m.foldedAway))
+			}
+		})
+	}
+}
+
+// A sort keeps m.filtered's array: the folds take sessions out in place and
+// putting them back appends into the room they left, so no sort copies the
+// whole list (each sort did, through foldTop's slices.Concat, about 17% of
+// the TUI's allocations; BenchmarkSortListFolded measures it).
+func TestSortListKeepsItsArray(t *testing.T) {
+	for name, build := range foldFixtures {
+		t.Run(name, func(t *testing.T) {
+			m := build(t)
+			if len(m.foldedAway) == 0 {
+				t.Fatal("the fixture folds sessions away")
+			}
+			array := &m.filtered[0]
+			for range 3 {
+				m.sortList()
+				if &m.filtered[0] != array {
+					t.Fatal("a sort copied the list into a new array")
+				}
+			}
+		})
+	}
+}

@@ -491,31 +491,42 @@ func (m *model) foldTop() {
 		shown = m.foldShownCount(topFoldID, len(shut))
 	}
 	line := &closedLine{n: len(shut), open: showing, id: topFoldID, top: true, shown: shown}
-	rest := make([]listItem, 0, end-start)
+	// The section becomes its open families, then the closed ones shown, in
+	// place (permute, as sortItems does): the folded ones go to the end of
+	// it and are cut off, so m.filtered keeps its array and restoreFolded's
+	// next append copies nothing.
+	order := make([]int, 0, end-start) // m.filtered[start:end]'s new order, as offsets into it
 	for _, f := range open {
-		rest = append(rest, m.filtered[f[0]:f[1]]...)
+		for i := f[0]; i < f[1]; i++ {
+			order = append(order, i-start)
+		}
 	}
-	opened := len(rest)
-	for k, f := range shut {
-		for _, it := range m.filtered[f[0]:f[1]] {
-			if k >= shown {
-				m.foldedAway = append(m.foldedAway, it.conv.SessionID)
-				m.foldOf[it.conv.SessionID] = topFoldID
-				continue
-			}
+	opened := len(order)
+	for _, f := range shut[:shown] {
+		for i := f[0]; i < f[1]; i++ {
+			it := &m.filtered[i]
 			it.inTopFold = true
 			if it.fold == nil {
 				it.fold = line
 			}
-			rest = append(rest, it)
+			order = append(order, i-start)
 		}
 	}
-	after := m.filtered[end:]
-	m.filtered = slices.Concat(m.filtered[:start], rest, after)
+	kept := start + len(order)
+	for _, f := range shut[shown:] {
+		for i := f[0]; i < f[1]; i++ {
+			id := m.filtered[i].conv.SessionID
+			m.foldedAway = append(m.foldedAway, id)
+			m.foldOf[id] = topFoldID
+			order = append(order, i-start)
+		}
+	}
+	permute(m.filtered[start:end], order)
+	m.filtered = append(m.filtered[:kept], m.filtered[end:]...) // a memmove within the array
 	switch at := start + opened; {
 	case showing:
 		m.filtered[at].lineBefore = line
-		last := start + len(rest) - 1
+		last := kept - 1
 		footer := *line
 		footer.footer, footer.in = true, line // the footer is the fold's last row
 		m.filtered[last].linesAfter = append(m.filtered[last].linesAfter, footer)

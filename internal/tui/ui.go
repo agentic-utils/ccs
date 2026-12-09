@@ -762,21 +762,7 @@ func (m *model) sortList() {
 		return
 	}
 	id := m.filtered[min(m.cursor, len(m.filtered)-1)].conv.SessionID
-	if len(m.foldedAway) > 0 { // back in, as they are now, to be nested and counted again
-		away := map[string]bool{}
-		for _, a := range m.foldedAway {
-			away[a] = true
-		}
-		for _, it := range m.filtered { // a live tick can bring one back already
-			delete(away, it.conv.SessionID)
-		}
-		for _, it := range m.items {
-			if away[it.conv.SessionID] {
-				m.filtered = append(m.filtered, it)
-			}
-		}
-		m.foldedAway = nil
-	}
+	m.restoreFolded()
 	for i := range m.filtered { // once each: the comparisons below run n log n times
 		it := &m.filtered[i]
 		it.state, it.started = m.putAway(it.conv), startedAt(it.conv)
@@ -817,6 +803,32 @@ func (m *model) sortList() {
 		m.cursor = i
 	}
 	m.cursor = max(0, min(m.cursor, len(m.filtered)-1))
+}
+
+// restoreFolded puts the sessions the last sort folded away (m.foldedAway)
+// back into m.filtered, as they are now in m.items, to be nested and counted
+// again. Each is found through m.byID (itemAt, rebuilt at most once here),
+// never a scan of every item, and foldTrees and foldTop take them out in
+// place, so m.filtered's array still has room for them: a sort appends
+// without copying the list. A live tick that brings one back itself drops
+// it from m.foldedAway (applyLive), so none is listed twice. The append
+// order doesn't matter: sortList's first sort is total (session id last).
+func (m *model) restoreFolded() {
+	rebuilt := false
+	for _, id := range m.foldedAway {
+		i, ok := m.byID[id]
+		if !ok || i >= len(m.items) || m.items[i].conv.SessionID != id {
+			if rebuilt {
+				continue // gone from the list
+			}
+			rebuilt = true
+			if i, ok = m.itemAt(id); !ok {
+				continue
+			}
+		}
+		m.filtered = append(m.filtered, m.items[i])
+	}
+	m.foldedAway = nil
 }
 
 // sortItems stable-sorts items by less through an index, so a comparison

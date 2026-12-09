@@ -318,7 +318,7 @@ func TestWaitingMultiSelectShownInPreviewPane(t *testing.T) {
 	m.cursor = slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == "live" })
 	m.applyStats(map[string]sessions.SessionStat{"live": waiting(time.Now(), "input needed")})
 	v := strip2(m.View())
-	for _, want := range []string{"? Which checks?  (pick any)", "1  lint", "2  tests", "answer it in its tab"} {
+	for _, want := range []string{"Which checks?  (pick any)", "1. lint", "2. tests", "only in its tab", "answer it in its tab"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("bottom pane should show %q:\n%s", want, v)
 		}
@@ -327,7 +327,7 @@ func TestWaitingMultiSelectShownInPreviewPane(t *testing.T) {
 		t.Errorf("view is %d rows on a %d-row screen", n, m.height)
 	}
 	// Its message box is hidden: a message would wait for the menu anyway.
-	if strings.Contains(v, "message ") || strings.Contains(v, "╭") {
+	if strings.Contains(v, "message ") || strings.Count(v, "╭") > 1 { // one box: the question's, never the message box
 		t.Errorf("no message box while it waits:\n%s", v)
 	}
 	if m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter}); m.chatFocus {
@@ -343,9 +343,9 @@ func TestLongQuestionWrapsInFull(t *testing.T) {
 	if !transcript.ParseLine(&conv, []byte(in)) {
 		t.Fatal("not parsed")
 	}
-	lines := askLines(conv, 60)
+	lines := askLines(conv, 60, "")
 	text := strip2(strings.Join(lines, "\n"))
-	for _, want := range []string{"END", "TAIL", "1  yes"} {
+	for _, want := range []string{"END", "TAIL", "1. yes", "only in its tab", "answer it in its tab"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the whole question should show, missing %q:\n%s", want, text)
 		}

@@ -327,46 +327,53 @@ func joinDraft(draft, text string) string {
 	return draft + " " + text
 }
 
-// askLines shows a waiting session's question menu, numbered as claude shows
-// it, or the tool call its permission prompt is about. Neither is in the
-// transcript as text until answered.
-func askLines(conv transcript.Conversation, width int) []string {
-	cut := func(s string) string { return ansi.Truncate(s, width, "…") + "\033[0m" }
-	// wrapped is s wrapped to width after prefix, its other lines indented
-	// to match and each line in style, so a long question reads in full.
-	wrapped := func(prefix, style, s string) []string {
-		indent := strings.Repeat(" ", ansi.StringWidth(prefix))
-		var out []string
-		for i, l := range strings.Split(ansi.Wrap(s, max(width-len(indent), 10), " "), "\n") {
-			if i == 0 {
-				out = append(out, cut(prefix+style+l))
-			} else {
-				out = append(out, cut(indent+style+l))
+// askLines is a waiting session's question ccs doesn't hold, inside the
+// held menu's box (chatAsk adds the frame): the same header, numbered
+// options and dim descriptions, read-only, since only its tab can answer
+// it. Every question shows at once, descriptions in full (there's no
+// stepping through them here); a permission prompt shows the tool call it
+// is about. The footer says where to answer it and why ccs can't (why,
+// notHeldWhy). Neither is in the transcript as text until answered.
+func askLines(conv transcript.Conversation, width int, why string) []string {
+	width = max(width, 20)
+	header := func(left string) string {
+		right := "\033[90monly in its tab\033[0m"
+		if gap := width - ansi.StringWidth(left) - ansi.StringWidth(right); gap >= 2 {
+			return left + strings.Repeat(" ", gap) + right
+		}
+		return ansi.Truncate(left, width, "…") + "\033[0m"
+	}
+	var out []string
+	qs := conv.Questions()
+	for i, q := range qs {
+		if i > 0 {
+			out = append(out, "")
+		}
+		head := fmt.Sprintf("%d of %d", i+1, len(qs))
+		if h := transcript.CleanText(q.Header); h != "" {
+			head = h + " · " + head
+		}
+		out = append(out, header("\033[1;"+amber+"m"+head+"\033[0m"))
+		question := transcript.CleanText(q.Question)
+		if q.MultiSelect {
+			question += "  (pick any)"
+		}
+		out = append(append(out, wrapIndent("", "\033[1m", question, width)...), "")
+		for j, o := range q.Options {
+			out = append(out, wrapIndent(fmt.Sprintf("  %d. ", j+1), "", transcript.CleanText(o.Label), width)...)
+			if o.Description != "" {
+				out = append(out, wrapIndent("     ", "\033[90m", transcript.CleanText(o.Description), width)...)
 			}
 		}
-		return out
 	}
-	if qs := conv.Questions(); len(qs) > 0 {
-		var out []string
-		for _, q := range qs {
-			question := transcript.CleanText(q.Question)
-			if q.MultiSelect {
-				question += "  (pick any)"
-			}
-			out = append(append(out, ""), wrapped("\033[1;"+waitColour+"m? ", "\033[1;"+waitColour+"m", question)...)
-			for i, o := range q.Options {
-				out = append(out, wrapped(fmt.Sprintf("  \033[1m%d\033[0m  ", i+1), "", transcript.CleanText(o.Label))...)
-				if o.Description != "" {
-					out = append(out, wrapped("     ", "\033[90m", transcript.CleanText(o.Description))...)
-				}
-			}
+	if len(qs) == 0 {
+		if conv.Pending == nil {
+			return nil
 		}
-		return out
+		out = append(out, header("\033[1;"+amber+"mPermission\033[0m"))
+		out = append(out, wrapIndent("", "", "wants to use \033[1m"+conv.Pending.Name+"\033[0m "+toolSummary(conv.Pending.Input), width)...)
 	}
-	if conv.Pending == nil {
-		return nil
-	}
-	return []string{"", cut("\033[1;" + amber + "m? wants to use " + conv.Pending.Name + "\033[0m " + toolSummary(conv.Pending.Input))}
+	return append(append(out, paneRule(width)), wrapIndent("", "\033[90m", waitingLine(conv, why), width)...)
 }
 
 // toolSummary is the part of a tool call's input a person would check first.

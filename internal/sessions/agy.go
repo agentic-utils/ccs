@@ -344,30 +344,6 @@ var AgyLive = func(id string) bool {
 	return err == nil && time.Since(info.ModTime()) < AgyIdle
 }
 
-// AgyNudgeNote opens a nudge typed into an agy session: agy sees it as user
-// input, so it says plainly who sent it.
-const AgyNudgeNote = "[Automatic status notice from ccs watch, the user's PR watcher. Not typed by the user: no reply is needed.]\n\n"
-
-// AgyDeliver sends text to a running agy conversation by typing into its
-// terminal. Stubbed in tests.
-var AgyDeliver = func(id, text string) error {
-	s, ok := LiveAgySessions()[id]
-	if !ok {
-		return errors.New("agy session isn't running in a terminal")
-	}
-	if s.Unverified {
-		return errors.New("agy process start time couldn't be verified")
-	}
-	if s.Stat.Status == "waiting" {
-		return errors.New("agy session is waiting on a prompt")
-	}
-	term := FindTerminal(s.PID)
-	if term.Kind == "" {
-		return errors.New("agy session isn't in iTerm or tmux")
-	}
-	return SendKeys(term, text, true)
-}
-
 // DeliverAgy sends the message box's text to a live agy session by typing
 // into its terminal.
 func DeliverAgy(pid int, id, name, text string, verified bool) (string, error) {

@@ -83,14 +83,46 @@ func TestNudgeTodos(t *testing.T) {
 	}
 
 	for _, r := range []TriageRow{
-		{Name: "worker", Session: "w2", Kind: "claude", Bucket: BucketIdle, TodosOpen: 2, TodosBlocked: 1},              // not stalled yet
-		{Name: "worker", Session: "w3", Kind: "claude", Bucket: BucketStalled, TodosOpen: 2, TodosBlocked: 2},           // all blocked
-		{Name: "worker", Session: "w4", Kind: transcript.KindAgy, Bucket: BucketStalled, TodosOpen: 2, TodosBlocked: 1}, // agy only takes typing
-		{Name: "worker", Session: "w5", Kind: "claude", Bucket: BucketWaitingOnExternal, TodosOpen: 2},                  // waiting on its PR
+		{Name: "worker", Session: "w2", Kind: "claude", Bucket: BucketIdle, TodosOpen: 2, TodosBlocked: 1},    // not stalled yet
+		{Name: "worker", Session: "w3", Kind: "claude", Bucket: BucketStalled, TodosOpen: 2, TodosBlocked: 2}, // all blocked
+		{Name: "worker", Session: "w5", Kind: "claude", Bucket: BucketWaitingOnExternal, TodosOpen: 2},        // waiting on its PR
 	} {
 		if nudgeTodos([]TriageRow{r}, t0.Add(3*time.Hour)); len(*sent) != 2 {
 			t.Errorf("not nudged: %+v", r)
 		}
+	}
+}
+
+func TestNudgeTodosNudgesAgy(t *testing.T) {
+	listSetup(t, sessions.Caller{Name: "worker", ID: "w1"}, true)
+	sent := stubTodoNudges(t, nil)
+	me := sessions.ListActor{Name: "worker", ID: "w1"}
+	sessions.AddItem(me, sessions.ListOwner{Name: "worker", ID: "w1"}, "fix the flaky test", "", "", time.Now())
+	row := TriageRow{Name: "worker", Session: "w4", Kind: transcript.KindAgy, Bucket: BucketStalled, Idle: "20m", TodosOpen: 1}
+	if evs := nudgeTodos([]TriageRow{row}, time.Now()); len(*sent) != 1 || len(evs) != 1 || evs[0].(SessionEvent).Event != "session_nudged" {
+		t.Fatalf("a stalled agy session is nudged too: %v %v", *sent, evs)
+	}
+}
+
+// An agy session's todo nudge is kept in its inbox, where read_messages
+// finds it, and never typed into its terminal.
+func TestTodoNudgeReachesAgyThroughItsInbox(t *testing.T) {
+	const conv = "0b5e7c1a-1111-4222-8333-944455556666"
+	msgTest(t, sessions.Caller{ID: conv, Name: "agy-worker", Kind: transcript.KindAgy}, nil)
+	row := TriageRow{Name: "agy-worker", Session: conv, Kind: transcript.KindAgy, Bucket: BucketStalled, Idle: "20m", TodosOpen: 1}
+	if err := realSendTodoNudge(row, "You've been idle 20m with 1 open todo nothing blocks"); err != nil {
+		t.Fatalf("sendTodoNudge: %v", err)
+	}
+	got, err := call(t, "read_messages", map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "from ccs watch") || !strings.Contains(got, "1 open todo nothing blocks") || !strings.Contains(got, "Automatic status notice from ccs watch") {
+		t.Fatalf("read_messages should return the nudge from ccs watch: %q", got)
+	}
+	setMe(sessions.Caller{ID: "someone-else", Name: "agy-worker", Kind: transcript.KindAgy})
+	if other, _ := call(t, "read_messages", map[string]any{"all": true}); strings.Contains(other, "open todo") {
+		t.Errorf("only that conversation reads it: %q", other)
 	}
 }
 

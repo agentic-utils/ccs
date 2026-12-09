@@ -127,7 +127,8 @@ type checkState struct {
 // requiredState is the checks' verdict over the required ones only
 // (success, pending, failing, none), and the failing checks that aren't
 // required. A required check that hasn't reported yet is pending, as
-// GitHub shows it ("Expected").
+// GitHub shows it ("Expected"). A base that requires none is "none" too:
+// nothing passed that it asked for.
 func requiredState(all []checkState, required []string) (string, []string) {
 	var optional []string
 	seen := map[string]bool{}
@@ -159,10 +160,28 @@ func requiredState(all []checkState, required []string) (string, []string) {
 		return "failing", optional
 	case pending:
 		return "pending", optional
-	case len(all) == 0:
+	case len(all) == 0 || len(required) == 0:
 		return "none", optional
 	}
 	return "success", optional
+}
+
+// reviewChecks: its checks let it be asked for a review. Every check
+// green; or only optional checks failing, with no conflicts, while the base
+// requires at least one check and every required one passed. A base that
+// requires none, or whose rules couldn't be read, stays strict: a red PR
+// in an unprotected repo is never put to a reviewer.
+func (p *WatchedPR) reviewChecks() bool {
+	return p.Checks == "success" || p.onlyOptionalFailing() && p.RequiredChecks == "success" && !p.Conflicts
+}
+
+// reviewOptional is the optional checks failing on a PR that awaits review
+// anyway (reviewChecks), for needs_review to name; nil otherwise.
+func (p *WatchedPR) reviewOptional() []string {
+	if p.Checks == "success" {
+		return nil
+	}
+	return p.Optional
 }
 
 // onlyOptionalFailing: checks are failing, but none the base requires.

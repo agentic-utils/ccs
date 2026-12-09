@@ -1,10 +1,13 @@
 package github
 
 import (
+	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRequiredState(t *testing.T) {
@@ -21,8 +24,8 @@ func TestRequiredState(t *testing.T) {
 	if got, opt := requiredState(all, []string{"deepsource"}); got != "failing" || len(opt) != 0 {
 		t.Errorf("a required check failing: %s %v", got, opt)
 	}
-	if got, _ := requiredState(all, nil); got != "success" {
-		t.Errorf("nothing required: %s", got)
+	if got, opt := requiredState(all, nil); got != "none" || !slices.Equal(opt, []string{"deepsource"}) {
+		t.Errorf("nothing required: none, every failure optional: %s %v", got, opt)
 	}
 	if got, _ := requiredState(nil, nil); got != "none" {
 		t.Errorf("no checks: %s", got)
@@ -103,5 +106,61 @@ func TestOptionalFailingCheckLeavesThePRWaitingForTriage(t *testing.T) {
 	p, _ = PRDetails(WatchedPR{URL: "https://github.com/o/r/pull/1", Repo: "o/r", Number: 1})
 	if g, _ := p.triageStatus(); g != PRFix || p.RequiredChecks != "" {
 		t.Errorf("required checks unknown: every failure counts, as before: %d %+v", g, p)
+	}
+}
+
+// needs_review asks for a review of a PR whose required checks pass and
+// that has no conflicts, with only optional checks failing, and names them;
+// a base that requires no check, a required check failing, unreadable rules
+// or a conflict keep it strict.
+func TestNeedsReviewWithOnlyOptionalChecksFailing(t *testing.T) {
+	g := watchWorld(t)
+	stubRequired(t, []string{"test"}, nil)
+	now := time.Now()
+	a := &fakePR{repo: "o/a", number: 1, state: "open", head: "h1", base: "main", mergeable: "blocked",
+		runs: [][3]string{{"test", "completed", "success"}, {"coverage", "completed", "failure"}}}
+	g.prs = []*fakePR{a}
+	if got := passEvents(t, now); !slices.Equal(got, []string{"watch_started", "needs_review " + a.url()}) {
+		t.Fatalf("only an optional check failing: still awaits review: %v", got)
+	}
+	var e PREvent
+	raw, _ := os.ReadFile(PREventsPath())
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &e); err != nil || e.Event != "needs_review" || !slices.Equal(e.OptionalFailing, []string{"coverage"}) {
+		t.Errorf("needs_review names the optional checks failing: %+v %v", e, err)
+	}
+	s, _ := LoadPRWatchState()
+	if p := s.PRs[a.url()]; p.ready() || !p.Awaiting {
+		t.Errorf("awaiting review, never ready with a failed check: %+v", p)
+	}
+
+	// A conflict: no longer awaited.
+	a.mergeable = "dirty"
+	if got := passEvents(t, now.Add(3*time.Minute)); !slices.Equal(got, []string{"review_not_needed " + a.url(), "conflicts " + a.url()}) {
+		t.Errorf("a conflict ends the wait: %v", got)
+	}
+
+	for _, c := range []struct {
+		name     string
+		required []string
+		err      error
+		runs     [][3]string
+	}{
+		{"nothing required", nil, nil, [][3]string{{"test", "completed", "success"}, {"coverage", "completed", "failure"}}},
+		{"rules unreadable", nil, errors.New("403"), [][3]string{{"test", "completed", "success"}, {"coverage", "completed", "failure"}}},
+		{"required failing", []string{"test"}, nil, [][3]string{{"test", "completed", "failure"}, {"coverage", "completed", "success"}}},
+		{"required running", []string{"test"}, nil, [][3]string{{"test", "in_progress", ""}, {"coverage", "completed", "failure"}}},
+	} {
+		stubRequired(t, c.required, c.err)
+		pr := &fakePR{repo: "o/b", number: 2, state: "open", head: "b1", base: "main", mergeable: "blocked", runs: c.runs}
+		g.prs = []*fakePR{pr}
+		p, err := PRDetails(WatchedPR{URL: pr.url(), Repo: "o/b", Number: 2, State: "open"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.Threads, p.Unanswered = new(int), nil // threads clear: only the checks decide
+		if p.NeedsReview() {
+			t.Errorf("%s: never needs_review: %+v", c.name, p)
+		}
 	}
 }

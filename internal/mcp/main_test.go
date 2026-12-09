@@ -31,6 +31,10 @@ var (
 // TestMain keeps tests off the machine, as in tui's TestMain: launch_session
 // and close_session reach sessions' tab and process hooks, so those are
 // stubbed, and logs, settings and Codex's folder go to a temp folder.
+// realSendTodoNudge is sendTodoNudge before TestMain stubs it, for the
+// tests that deliver to an inbox in a temp folder.
+var realSendTodoNudge func(TriageRow, string) error
+
 func TestMain(m *testing.M) {
 	sessions.ProfileHomes = func() []string { return nil }            // never the machine's cswap profiles
 	proc.MayRun = func(string) bool { return true }                   // never the machine's own processes
@@ -58,6 +62,7 @@ func TestMain(m *testing.M) {
 	sessions.CloseTab = func(string) bool { return false }
 	sessions.SpawnRestartHelper = func(string, int, string, time.Duration) error { return errors.New("tests spawn no helper") }
 	sessions.SpawnListNotifier = func() error { return errors.New("tests spawn no helper") }
+	realSendTodoNudge = sendTodoNudge
 	sendTodoNudge = func(TriageRow, string) error { return errors.New("tests nudge no real session") }
 	sessions.FocusTTY = func(string, bool) bool { return false }
 	sessions.FindTerminal = func(int) sessions.Terminal { return sessions.Terminal{} }
@@ -70,7 +75,6 @@ func TestMain(m *testing.M) {
 	sessions.LiveCodexSessions = func() map[string]sessions.LiveSession { return nil }
 	prEnded = func(string) (string, error) { return "", errors.New("tests ask GitHub nothing") } // triage keeps the saved state's word
 	transcript.AgyHome = func() string { return filepath.Join(dir, "agy") }
-	sessions.AgyDeliver = func(string, string) error { return errors.New("tests deliver nothing to agy") }
 	sessions.LiveAgySessions = func() map[string]sessions.LiveSession { return nil }
 	sessions.AgyPresenceLocks = func() map[int]string { return nil }
 	liveSessions = func() map[string]sessions.LiveSession { return nil }

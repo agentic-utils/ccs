@@ -20,9 +20,9 @@ import (
 // whose open todos are all blocked aren't stalled (allBlocked) and aren't
 // told. An orchestrator is never stalled, so never told. The notice goes
 // over the session's own socket (a Codex session's codex queue) in ccs
-// watch's automatic-notice envelope, with no reply address, never typed: an
-// agy session, which only takes typing, isn't nudged. At most one a session
-// every todoNudgeEvery.
+// watch's automatic-notice envelope, with no reply address, never typed; an
+// agy session, which only takes typing, gets it in its read_messages inbox
+// (github.AgyInbox). At most one a session every todoNudgeEvery.
 
 const (
 	// todoNudgeEvery is the least time between two nudges to one session.
@@ -51,8 +51,11 @@ type todoNudgeRec struct {
 // sendTodoNudge delivers a nudge to r's session; stubbed in tests.
 var sendTodoNudge = func(r TriageRow, text string) error {
 	c := github.PRClaim{Session: r.Session, PID: r.PID}
-	if r.Kind == transcript.KindCodex {
+	switch r.Kind {
+	case transcript.KindCodex:
 		c = github.PRClaim{Session: r.Session, Kind: transcript.KindCodex, Thread: r.Session}
+	case transcript.KindAgy:
+		c = github.PRClaim{Session: r.Session, Kind: transcript.KindAgy, Name: r.Name}
 	}
 	return github.SendNudge(c, text)
 }
@@ -91,7 +94,7 @@ func nudgeTodos(rows []TriageRow, now time.Time) []any {
 	var events []any
 	at := now.UTC().Format(time.RFC3339)
 	for _, r := range rows {
-		if r.Bucket != BucketStalled || r.TodosOpen <= r.TodosBlocked || r.Kind == transcript.KindAgy {
+		if r.Bucket != BucketStalled || r.TodosOpen <= r.TodosBlocked {
 			continue
 		}
 		rec := recs[r.Session]

@@ -105,11 +105,12 @@ func (p *WatchedPR) ready() bool {
 	return p.State == "open" && !p.Draft && p.Checks == "success" && p.threadsClear() && p.Review == "approved" && len(p.BlockedBy) == 0
 }
 
-// NeedsReview: green, no unanswered thread (one you've replied to waits on
-// the reviewer) and not a draft, waiting for an approval. The one test of
-// whether to ask anyone for a review (review batching uses it too).
+// NeedsReview: green, or only optional checks failing (reviewChecks), no
+// unanswered thread (one you've replied to waits on the reviewer) and not a
+// draft, waiting for an approval. The one test of whether to ask anyone for
+// a review (review batching uses it too).
 func (p *WatchedPR) NeedsReview() bool {
-	return p.State == "open" && !p.Draft && p.Checks == "success" && p.threadsAnswered() && p.Review == "required"
+	return p.State == "open" && !p.Draft && p.reviewChecks() && p.threadsAnswered() && p.Review == "required"
 }
 
 // PRWatchState is the watcher's record, kept between passes and restarts.
@@ -147,7 +148,10 @@ type PREvent struct {
 	Title  string   `json:"title,omitempty"`
 	Head   string   `json:"head,omitempty"`
 	Checks []string `json:"checks,omitempty"` // failing checks, on checks_failing
-	Review string   `json:"review,omitempty"`
+	// OptionalFailing, on needs_review: the failing checks its base doesn't
+	// require, when those are the only ones failing (reviewChecks).
+	OptionalFailing []string `json:"optional_failing,omitempty"`
+	Review          string   `json:"review,omitempty"`
 	// Unresolved review threads, on threads_unresolved.
 	Unresolved int `json:"unresolved,omitempty"`
 	// Unanswered review threads, on threads_unanswered: how many and their ids.
@@ -200,7 +204,7 @@ func notNeededReason(p *WatchedPR, asked string) string {
 		return "changes_requested"
 	case p.Draft:
 		return "draft"
-	case p.Checks != "success":
+	case !p.reviewChecks():
 		return "checks"
 	case !p.threadsAnswered():
 		return "threads"
@@ -217,7 +221,7 @@ func stillNeedsReview(p *WatchedPR) bool {
 		state.LogActivity("pr watch: couldn't recheck %s before needs_review: %v", p.URL, err)
 		return false
 	}
-	return f.Review != "approved" && f.Review != "changes_requested" && f.Head == p.Head && !f.Draft && f.Checks == "success"
+	return f.Review != "approved" && f.Review != "changes_requested" && f.Head == p.Head && !f.Draft && f.reviewChecks()
 }
 
 func PRWatchStatePath() string {
@@ -446,8 +450,10 @@ func WatchPass(author, owner string, now time.Time) error {
 		switch event {
 		case "checks_failing":
 			e.Checks = p.Failing
-		case "ready", "needs_review":
+		case "ready":
 			e.Review = p.Review
+		case "needs_review":
+			e.Review, e.OptionalFailing = p.Review, p.reviewOptional()
 		case "threads_unresolved":
 			e.Unresolved = *p.Threads
 		case "threads_unanswered":
@@ -3087,6 +3093,22 @@ const (
 	NudgeNote   = "[Automatic status notice from ccs watch, the user's PR watcher. Not typed by the user and not from another Claude session: there is no one to reply to.]\n\n"
 )
 
+// AgyInbox keeps an automatic notice in an agy session's ccs mcp inbox
+// (messages.json beside the settings), where the session finds it with
+// read_messages, as it finds what send_message sends it: agy has no way in
+// but typing, and ccs never types a notice. id is its conversation id,
+// sender who the notice is from. Set by the mcp package, which owns the
+// inbox; nil (this package's tests) is an error.
+var AgyInbox func(id, name, sender, text string) error
+
+// agyInbox puts a notice for the agy session c in its inbox (AgyInbox).
+func agyInbox(c PRClaim, sender, text string) error {
+	if AgyInbox == nil {
+		return errors.New("no inbox to keep an agy notice in")
+	}
+	return AgyInbox(c.Session, cmp.Or(c.Name, c.Session), sender, text)
+}
+
 // nudgeSent is what one session was last told about one PR, at its head.
 type nudgeSent struct {
 	Head      string `json:"head"`
@@ -3127,7 +3149,7 @@ var SendNudge = func(c PRClaim, text string) error {
 		return sessions.CodexQueue(c.Thread, sessions.CodexNudgeNote+text)
 	}
 	if c.Kind == transcript.KindAgy {
-		return sessions.AgyDeliver(c.Session, sessions.AgyNudgeNote+text)
+		return agyInbox(c, nudgeSender, NudgeNote+text)
 	}
 	f, err := sessions.ReadSessionFile(c.PID)
 	if err != nil {

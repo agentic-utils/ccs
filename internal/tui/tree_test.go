@@ -784,7 +784,8 @@ func TestPinnedFoldHeadingAndClicks(t *testing.T) {
 		m.noteListTop()
 		listTop, listHeight, _ := m.listLayout()
 		rows := m.listRows()
-		start, pin, body := m.listView(rows, listHeight)
+		vp := m.listView(rows, listHeight)
+		start, pin, body := vp.start, vp.fold, vp.body
 		if pin == nil || pin.id != "boss-id" || body != listHeight-1 || start <= foldRow(rows, "boss-id", false) {
 			t.Fatalf("table %v: boss's heading is pinned (start %d): %v", table, start, pin)
 		}
@@ -813,7 +814,8 @@ func TestPinnedFoldHeadingAndClicks(t *testing.T) {
 		selectTitle(&m, "boss") // the top: the heading in its own place
 		m.noteListTop()
 		rows = m.listRows()
-		start, pin, _ = m.listView(rows, listHeight)
+		vp = m.listView(rows, listHeight)
+		start, pin = vp.start, vp.fold
 		h := foldRow(rows, "boss-id", false)
 		if pin != nil || h < start || h >= start+listHeight {
 			t.Fatalf("table %v: the heading is in view, unpinned: %d from %d", table, h, start)

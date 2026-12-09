@@ -2281,7 +2281,8 @@ func TestWheelScrollsTheListNotTheSelection(t *testing.T) {
 			t.Fatalf("table=%v: the wheel moved the selection to %q", table, m.selectedSession())
 		}
 		rows := m.listRows()
-		start, _, _ := m.listView(rows, h)
+		vp := m.listView(rows, h)
+		start := vp.start
 		if start < 2*listWheelRows || start > 2*listWheelRows+2 || rows[start].part > 0 {
 			t.Fatalf("table=%v: two notches should scroll the view about %d rows to a session's first row, start=%d", table, 2*listWheelRows, start)
 		}
@@ -2292,7 +2293,7 @@ func TestWheelScrollsTheListNotTheSelection(t *testing.T) {
 		// A refresh or re-sort leaves the view where the wheel put it.
 		res, _ := m.Update(chatTickResult{id: "s5", stat: sessions.SessionStat{Status: "idle"}})
 		m = res.(model)
-		if again, _, _ := m.listView(m.listRows(), h); again != start {
+		if again := m.listView(m.listRows(), h).start; again != start {
 			t.Errorf("table=%v: a sort jumped the view from %d to %d", table, start, again)
 		}
 
@@ -2302,7 +2303,7 @@ func TestWheelScrollsTheListNotTheSelection(t *testing.T) {
 			r++
 		}
 		want := rows[r].item
-		res, _ = m.Update(tea.MouseMsg{X: 5, Y: listTop + r - start, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+		res, _ = m.Update(tea.MouseMsg{X: 5, Y: listTop + vp.sel + r - start, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
 		m = res.(model)
 		if m.cursor != want {
 			t.Errorf("table=%v: click on screen row %d selected %d, want %d", table, r-start, m.cursor, want)
@@ -2313,13 +2314,13 @@ func TestWheelScrollsTheListNotTheSelection(t *testing.T) {
 			m = wheel(m, tea.MouseButtonWheelDown)
 		}
 		rows = m.listRows()
-		if end, _, _ := m.listView(rows, h); end+h < len(rows) || end > len(rows)-h+1 {
+		if end := m.listView(rows, h).start; end+h < len(rows) || end > len(rows)-h+1 {
 			t.Errorf("table=%v: the wheel should stop at the list's end, start=%d of %d rows", table, end, len(rows))
 		}
 		for i := 0; i < 50; i++ {
 			m = wheel(m, tea.MouseButtonWheelUp)
 		}
-		if top, _, _ := m.listView(m.listRows(), h); top != 0 {
+		if top := m.listView(m.listRows(), h).start; top != 0 {
 			t.Errorf("table=%v: the wheel should stop at the top, start=%d", table, top)
 		}
 
@@ -2332,7 +2333,7 @@ func TestWheelScrollsTheListNotTheSelection(t *testing.T) {
 		m.listTop = len(m.listRows()) - h
 		m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
 		rows = m.listRows()
-		start, _, _ = m.listView(rows, h)
+		start = m.listView(rows, h).start
 		at := slices.IndexFunc(rows, func(r listRow) bool { return r.item == m.cursor })
 		if m.listFree || at < start || at >= start+h {
 			t.Errorf("table=%v: ↓ should bring the selection (row %d) into view, start=%d free=%v", table, at, start, m.listFree)
@@ -2352,7 +2353,7 @@ func TestSelectingASessionScrollsTheWheeledListToIt(t *testing.T) {
 			m.scrollList(listWheelRows)
 		}
 		rows := m.listRows()
-		start, _, _ := m.listView(rows, h)
+		start := m.listView(rows, h).start
 		at := slices.IndexFunc(rows, func(r listRow) bool { return r.item == m.cursor })
 		if !m.listFree || at >= start {
 			t.Fatalf("viaTab=%v: the wheel should have scrolled the selection (row %d) out of view, start=%d", viaTab, at, start)
@@ -2368,10 +2369,69 @@ func TestSelectingASessionScrollsTheWheeledListToIt(t *testing.T) {
 			t.Fatalf("viaTab=%v: should have selected s39, on %s", viaTab, m.selectedSession())
 		}
 		rows = m.listRows()
-		start, _, _ = m.listView(rows, h)
+		start = m.listView(rows, h).start
 		at = slices.IndexFunc(rows, func(r listRow) bool { return r.item == m.cursor })
 		if m.listFree || at < start || at >= start+h {
 			t.Errorf("viaTab=%v: the selected row %d should be in view, start=%d h=%d free=%v", viaTab, at, start, h, m.listFree)
+		}
+	}
+}
+
+// While the wheel has scrolled the selected session out of view, it is
+// pinned at the edge it went off, drawn as selected with a rule between it
+// and the rows; a click on it scrolls back, and it goes once its own row is
+// in view again.
+func TestSelectionPinnedAtTheEdgeItScrolledOff(t *testing.T) {
+	for _, table := range []bool{false, true} {
+		m := manyModel(t, 40)
+		m.table = table
+		listTop, h, _ := m.listLayout()
+		k := m.rowsPerItem()
+		for i := 0; i < 3; i++ {
+			m.scrollList(listWheelRows)
+		}
+		rows := m.listRows()
+		v := m.listView(rows, h)
+		if v.sel != k+1 || v.selBelow || v.body != h-k-1 {
+			t.Fatalf("table=%v: the selection above the view is pinned at the top: %+v", table, v)
+		}
+		view := m.View()
+		if view != m.View() {
+			t.Errorf("table=%v: an idle frame changed", table)
+		}
+		lines := strings.Split(strip2(view), "\n")
+		if !strings.Contains(lines[listTop], "said-0 ") || !strings.Contains(lines[listTop+k], "┄┄┄") {
+			t.Errorf("table=%v: the pinned selection then its rule: %q / %q", table, lines[listTop], lines[listTop+k])
+		}
+		if r := rows[v.start]; r.item >= 0 && !strings.Contains(lines[listTop+k+1], fmt.Sprint("said-", r.item, " ")) {
+			t.Errorf("table=%v: the view's first row is under the rule: %q", table, lines[listTop+k+1])
+		}
+		back := m.handleMouse(tea.MouseMsg{X: 4, Y: listTop, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+		if back.cursor != 0 || back.listFree || back.listView(back.listRows(), h).sel != 0 {
+			t.Errorf("table=%v: a click on the pin scrolls back to the selection: cursor %d free %v", table, back.cursor, back.listFree)
+		}
+
+		m = manyModel(t, 40)
+		m.table = table
+		m.cursor = 30
+		m.noteListTop()
+		for i := 0; i < 50; i++ {
+			m.scrollList(-listWheelRows)
+		}
+		v = m.listView(m.listRows(), h)
+		if v.sel != k+1 || !v.selBelow || v.start != 0 || v.body != h-k-1 {
+			t.Fatalf("table=%v: the selection below the view is pinned at the bottom: %+v", table, v)
+		}
+		lines = strings.Split(strip2(m.View()), "\n")
+		if !strings.Contains(lines[listTop+h-k-1], "┄┄┄") || !strings.Contains(lines[listTop+h-k], "said-30 ") {
+			t.Errorf("table=%v: the rule then the pinned selection at the bottom: %q / %q", table, lines[listTop+h-k-1], lines[listTop+h-k])
+		}
+		for i := 0; i < 50 && m.listView(m.listRows(), h).sel > 0; i++ {
+			m.scrollList(listWheelRows)
+		}
+		v = m.listView(m.listRows(), h)
+		if at := rowOf(m, 30); v.sel != 0 || at < v.start || at >= v.start+v.body || m.cursor != 30 {
+			t.Errorf("table=%v: once its row is in view the pin goes: row %d, %+v", table, at, v)
 		}
 	}
 }

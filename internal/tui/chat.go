@@ -124,7 +124,7 @@ func (m model) chatAsk() []string {
 	if m.waitSignal(conv) != waitPrompt {
 		return nil
 	}
-	if h, _, held := m.heldDrawn(); held {
+	if h, _, held := m.heldOnPane(); held {
 		body, tail, room, review := m.heldParts(h)
 		var inner []string
 		if review {
@@ -478,7 +478,7 @@ func (m model) chatView() string {
 	box := m.chatBox(m.filtered[m.cursor].conv, m.chatInput, m.chatFocus, m.paneWidth())
 	if m.boxHidden() {
 		status, _, _ := strings.Cut(box, "\n")
-		if _, _, held := m.heldDrawn(); held { // the question in the message box's place, under its status line
+		if _, _, held := m.heldOnPane(); held { // the question in the message box's place, under its status line
 			return strings.Join(append([]string{status}, m.chatAsk()...), "\n")
 		}
 		return strings.Join(append(m.chatAsk(), status), "\n")

@@ -751,9 +751,9 @@ func (m *model) syncOrchestrator() {
 	}
 }
 
-// selectedSession is the selected session's id, "" with nothing listed.
+// selectedSession is the selected session's id, "" with nothing listed or the cursor past the list.
 func (m model) selectedSession() string {
-	if len(m.filtered) == 0 {
+	if m.cursor < 0 || m.cursor >= len(m.filtered) { // nothing listed, or a cursor not clamped yet
 		return ""
 	}
 	return m.filtered[m.cursor].conv.SessionID

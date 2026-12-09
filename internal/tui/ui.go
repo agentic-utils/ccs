@@ -165,6 +165,7 @@ type model struct {
 	heldPrompt       map[string]mcp.HeldPrompt     // prompts held by ccs serve or this ccs, by session (held.go)
 	heldAt           time.Time
 	heldBusy         bool
+	holdTaken        time.Time               // when this ccs took the hold (heldClaimGrace)
 	sorts            int                     // sortList runs, for tests
 	waitSeen         map[string]time.Time    // when ccs saw each session's current wait begin (setStat): its held copy may still be on its way (heldPending)
 	paneAt           time.Time               // when Update last finished: the bottom pane's clock (paneNow)

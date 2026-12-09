@@ -46,6 +46,15 @@ const (
 // once it has passed.
 const heldGrace = time.Second
 
+// heldClaimGrace is how long after this ccs takes the hold (startup, or the
+// restart into an update) the pane waits for a waiting session's held copy
+// rather than draw its question from the transcript. Prompts the last
+// holder handed back come back only when their hooks dial again (every
+// mcp hookRedial, a second) and the next ask lists them, so heldGrace from
+// the wait's first sighting in this process is too short: without it, a
+// question held before the restart flashed as the transcript's view.
+const heldClaimGrace = 3 * time.Second
+
 // answeredWait is the wait a held prompt ccs answered belonged to: its
 // statusUpdatedAt (since) and when the answer was sent (at). While the
 // session still reports that same wait, the answer just hasn't reached
@@ -89,16 +98,26 @@ func (m model) heldPending(id string) bool {
 	if now.Sub(m.heldGone[id]) < heldGrace {
 		return true
 	}
+	if m.claimGrace(now) {
+		return true // this ccs has just taken the hold: handed-back prompts are on their way
+	}
 	if m.heldPrompt == nil && !m.heldBusy {
 		return false
 	}
 	return now.Sub(m.waitSeen[id]) < heldGrace
 }
 
-// heldDue: some wait began within heldGrace and its held copy hasn't come.
+// claimGrace: this ccs took the hold within heldClaimGrace of now.
+func (m model) claimGrace(now time.Time) bool {
+	return !m.holdTaken.IsZero() && now.Sub(m.holdTaken) < heldClaimGrace
+}
+
+// heldDue: some wait began within heldGrace (or this ccs has just taken the
+// hold) and its held copy hasn't come.
 func (m model) heldDue() bool {
+	now := heldNow()
 	for id, t := range m.waitSeen {
-		if _, held := m.heldPrompt[id]; !held && heldNow().Sub(t) < heldGrace && m.chatStatus[id].Status == "waiting" {
+		if _, held := m.heldPrompt[id]; !held && (now.Sub(t) < heldGrace || m.claimGrace(now)) && m.chatStatus[id].Status == "waiting" {
 			return true
 		}
 	}
@@ -224,6 +243,9 @@ func claimHoldReal() {
 	}
 }
 
+// holdsNow: this ccs owns the hold; a var for tests, which never take it.
+var holdsNow = func() bool { return ownHold() != nil }
+
 // releaseHold gives the hold up on the way out (quit, an error, or the
 // restart into an update), handing every held prompt back with retry:
 // each hook dials the next holder, so its question isn't lost, dropped or
@@ -265,7 +287,11 @@ func (m *model) heldCmd() tea.Cmd {
 		return nil
 	}
 	m.heldAt = time.Now()
+	had := holdsNow()
 	claimHold()
+	if !had && holdsNow() {
+		m.holdTaken = heldNow() // prompts handed back by the last holder dial this one now
+	}
 	if !controlSock() {
 		m.dropHeld()
 		return nil

@@ -54,6 +54,7 @@ type resumeDoneMsg struct {
 // whether a parent can be resumed.
 var (
 	openResumeTab   = sessions.OpenResumeTab
+	accountOf       = sessions.AccountOf // the account a session runs on: small config files, read again only when they change
 	liveSessionPIDs = sessions.LiveSessionPIDs
 	resumable       = sessions.Resumable
 )

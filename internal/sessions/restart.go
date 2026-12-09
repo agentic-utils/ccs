@@ -48,6 +48,7 @@ type RestartOpts struct {
 	Force   bool             // restart it mid-turn, stopping it where it is
 	Timeout time.Duration    // restarting itself: how long to wait for its turn to end; GracefulTimeout if zero
 	OnTab   func(tty string) // called once the new tab is open
+	Account string           // resume it on this account (a cswap slot, alias or email) instead of the one it runs on
 }
 
 // restartTarget is the session a restart stops and resumes.
@@ -55,9 +56,10 @@ type restartTarget struct {
 	pid     int
 	id, cwd string
 	tty     string
-	stat    SessionStat // by StatNow: a busy left in the file after the turn ended reads idle
-	remote  bool        // Remote Control was on: the resumed session turns it on again, named
-	account string      // the claude.ai account it runs on (cswap run), "" for the default login
+	stat    SessionStat      // by StatNow: a busy left in the file after the turn ended reads idle
+	remote  bool             // Remote Control was on: the resumed session turns it on again, named
+	owner   transcript.Owner // the account its cswap profile is logged in as; zero on the default login
+	account string           // what to resume it on (resumeOn): a cswap slot, "" for claude itself
 }
 
 // findRestartTarget is the one running Claude Code session called name, with
@@ -106,7 +108,7 @@ func findRestartTarget(name, id string) (restartTarget, error) {
 	if !Resumable(f.SessionID, false) {
 		return restartTarget{}, fmt.Errorf("%s (pid %d) has no transcript to resume yet, so a restart would lose it", name, pid)
 	}
-	return restartTarget{pid: pid, id: f.SessionID, cwd: cwd, tty: tty, stat: FileStat(f), remote: f.BridgeSessionID != "", account: AccountOf(pid)}, nil
+	return restartTarget{pid: pid, id: f.SessionID, cwd: cwd, tty: tty, stat: FileStat(f), remote: f.BridgeSessionID != "", owner: pidOwner(pid)}, nil
 }
 
 // midTurn: the session is working, or waiting on a menu or prompt mid-turn.
@@ -181,7 +183,13 @@ func RestartSession(o RestartOpts) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if t.account, err = resumeOn(o.Account, t); err != nil {
+		return "", fmt.Errorf("%s: %w: nothing was stopped", o.Name, err)
+	}
 	if IsCaller(t.pid) {
+		if o.Account != "" {
+			return "", fmt.Errorf("%s can't move itself to another account: restart it from another session or a terminal, with --account", o.Name)
+		}
 		return restartSelf(o, t)
 	}
 	if midTurn(t.stat.Status) && !o.Force {
@@ -256,6 +264,9 @@ func RestartAfterTurn(name string, pid int, id string, timeout time.Duration) (s
 	if t.pid != pid || t.id != id {
 		return "", fmt.Errorf("%s is now pid %d, session %s, not the one that asked to restart: nothing was stopped", name, t.pid, t.id)
 	}
+	if t.account, err = resumeOn("", t); err != nil {
+		return "", fmt.Errorf("%s: %w: nothing was stopped", name, err)
+	}
 	started := time.Now()
 	deadline := started.Add(timeout)
 	sawBusy, how := false, ""
@@ -325,8 +336,9 @@ func RunRestart(args []string, stdout, stderr io.Writer) int {
 	force := fs.Bool("force", false, "restart it even mid-turn, stopping it where it is")
 	timeout := fs.Duration("timeout", GracefulTimeout, "a session restarting itself: how long to wait for its turn to end before stopping it anyway")
 	afterTurn := fs.String("after-turn", "", "used by ccs itself: <pid>:<session id> of a session restarting itself")
+	account := fs.String("account", "", "resume it on this claude.ai account instead (a cswap slot number, alias, or an email only one slot has)")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: ccs restart [--force] [--timeout 2m] <name>\n\nStop the named Claude Code session and resume the same conversation in a new tab, with the same name, folder and CCS_CLAUDE_ARGS. Refused while it is mid-turn, unless --force. Run by the session itself, it restarts once its turn ends.")
+		fmt.Fprintln(stderr, "usage: ccs restart [--force] [--account <slot>] [--timeout 2m] <name>\n\nStop the named Claude Code session and resume the same conversation in a new tab, with the same name, folder and CCS_CLAUDE_ARGS. Refused while it is mid-turn, unless --force. Run by the session itself, it restarts once its turn ends.")
 		fs.PrintDefaults()
 	}
 	name := ""
@@ -356,7 +368,7 @@ func RunRestart(args []string, stdout, stderr io.Writer) int {
 		}
 		msg, err = RestartAfterTurn(name, pid, id, *timeout)
 	} else {
-		msg, err = RestartSession(RestartOpts{Name: name, Force: *force, Timeout: *timeout})
+		msg, err = RestartSession(RestartOpts{Name: name, Force: *force, Timeout: *timeout, Account: *account})
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "ccs restart:", err)
@@ -364,6 +376,33 @@ func RunRestart(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintln(stdout, msg)
 	return 0
+}
+
+// resumeOn is the account to resume t on: the one asked for (an email only
+// if a single cswap slot has it), else the slot holding the account it runs
+// on now (its cswap profile's login, else its transcript's), "" for claude
+// itself. Worked out before anything is stopped, so a restart that couldn't
+// resume it on the right account stops nothing.
+func resumeOn(asked string, t restartTarget) (string, error) {
+	if asked != "" {
+		return resolveAccountName(asked)
+	}
+	return ResumeAccount(t.id, t.owner)
+}
+
+// pidOwner is the account pid's session is logged in as when it runs in a
+// cswap profile; zero for one on the default login, whose account its
+// transcript says (cswap switch changes the default login under it).
+func pidOwner(pid int) transcript.Owner {
+	path := sessionFilePath(pid)
+	dir := filepath.Dir(path)
+	if dir == GetSessionsDir() {
+		return transcript.Owner{}
+	}
+	if _, err := os.Stat(path); err != nil {
+		return transcript.Owner{}
+	}
+	return profileOwner(filepath.Dir(dir))
 }
 
 // accountFlag is --account for a session on another account, for a command

@@ -72,6 +72,13 @@ type Conversation struct {
 	Window         int        `json:"-"`                   // the context window the transcript states (Codex does); 0: inferred from the model
 	CodexBusy      bool       // a Codex session's last turn hasn't finished
 	AgyBusy        bool       // an agy session's last turn hasn't finished
+	// Owner is the claude.ai account and organisation a Claude Code session
+	// runs on, from its latest session-owner line (account.go); zero when
+	// the transcript has none.
+	Owner Owner `json:"owner,omitzero"`
+	// Plan is the plan a Codex session's rate limits name (plan_type), the
+	// latest seen; "" when none was.
+	Plan string `json:"plan,omitempty"`
 
 	// Built once at parse and shared through parseCache, so a refresh
 	// doesn't rebuild the search text of unchanged conversations.
@@ -152,6 +159,10 @@ type RawMessage struct {
 	CustomTitle    string `json:"customTitle"`
 	PRURL          string `json:"prUrl"` // pr-link: a PR a gh command in the session touched
 	AiTitle        string `json:"aiTitle"`
+	// session-owner: the claude.ai account and organisation the session
+	// runs on, written by Claude Code itself.
+	AccountUUID      string `json:"accountUuid"`
+	OrganizationUUID string `json:"organizationUuid"`
 
 	IsCompactSummary bool `json:"isCompactSummary"` // a compaction's summary of the conversation before it
 	// A message that arrived mid-turn (typed by the user, or from another
@@ -610,6 +621,8 @@ func parseLine(conv *Conversation, line []byte) bool {
 		case "stop_hook_summary": // written at every turn's end when Stop hooks run, turn_duration or not
 			noteTurnEnd(conv, 0, raw.Timestamp)
 		}
+	case "session-owner":
+		noteOwner(conv, raw.AccountUUID, raw.OrganizationUUID)
 	case "ai-title":
 		if conv.Title == "" {
 			conv.Title = raw.AiTitle
@@ -2011,6 +2024,9 @@ type codexPayload struct {
 		} `json:"last_token_usage"`
 		Window int `json:"model_context_window"`
 	} `json:"info"`
+	RateLimits *struct {
+		PlanType string `json:"plan_type"`
+	} `json:"rate_limits"`
 	Item *struct {
 		Type    string          `json:"type"`
 		Command json.RawMessage `json:"command"`
@@ -2118,6 +2134,9 @@ func parseCodexUncached(path string, info os.FileInfo) (*Conversation, error) {
 			continue
 		}
 		ts := rec.Timestamp
+		if rec.Type == "event_msg" && p.Type == "token_count" && p.RateLimits != nil {
+			notePlan(conv, p.RateLimits.PlanType) // with or without info
+		}
 		switch {
 		case rec.Type == "session_meta":
 			if conv.SessionID != "" { // a fork or resume carries its parent's meta too

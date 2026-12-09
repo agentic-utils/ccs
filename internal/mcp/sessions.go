@@ -129,6 +129,10 @@ type SessionRow struct {
 	Subagents   int      `json:"subagents,omitempty"`    // subagents running
 	LastMessage string   `json:"last_message,omitempty"` // when the last message was said (RFC3339)
 	Messages    int      `json:"messages,omitempty"`
+	// Account is the account it runs on, from what its agent records (a
+	// Claude session's cswap slot and organisation, Codex's login and plan,
+	// agy's project): sessions.AccountOf. Name "unknown" when it doesn't say.
+	Account sessions.Account `json:"account"`
 }
 
 // sessionRow is conv as a row; l is its live session, ok false when it isn't
@@ -136,7 +140,7 @@ type SessionRow struct {
 func sessionRow(conv transcript.Conversation, l sessions.LiveSession, ok bool, now time.Time) SessionRow {
 	r := SessionRow{Name: transcript.GetTopic(conv), Session: conv.SessionID, Kind: "claude", Cwd: conv.Cwd,
 		LastError: conv.LastError, LastErrorAt: conv.LastErrorTs, PRs: github.PRsOf(conv),
-		LastMessage: conv.LastTimestamp, Messages: len(conv.Messages)}
+		LastMessage: conv.LastTimestamp, Messages: len(conv.Messages), Account: sessions.AccountOf(conv)}
 	switch conv.Kind {
 	case transcript.KindCodex, transcript.KindAgy:
 		r.Kind = conv.Kind
@@ -336,7 +340,7 @@ func sessionsText(rows []SessionRow, now time.Time) string {
 		if r.LastMessage != "" {
 			last = " · last message " + transcript.FormatAgo(r.LastMessage, now)
 		}
-		fmt.Fprintf(&b, "%s · %s%s\n  %s · session %s · %s\n", r.Name, r.state(now), last, r.Kind, r.Session, r.Cwd)
+		fmt.Fprintf(&b, "%s · %s%s\n  %s · session %s · %s\n", r.Name, r.state(now), last, r.Account, r.Session, r.Cwd)
 		for _, d := range r.details(now) {
 			b.WriteString("  " + d + "\n")
 		}

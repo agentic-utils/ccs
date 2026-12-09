@@ -510,6 +510,15 @@ func (m model) heldDrawn() (mcp.HeldPrompt, transcript.Conversation, bool) {
 	if m.showUsage || m.helpOpen || m.popupOpen() {
 		return mcp.HeldPrompt{}, transcript.Conversation{}, false
 	}
+	return m.heldOnPane()
+}
+
+// heldOnPane is the held prompt the bottom pane draws, covered or not: under
+// help or a popup (an update's "ccs updated itself" among them) it stays the
+// held menu, inactive, rather than fall back to the transcript's view of a
+// question ccs holds. heldDrawn adds "and nothing covers it", for the keys
+// and for what counts as seen.
+func (m model) heldOnPane() (mcp.HeldPrompt, transcript.Conversation, bool) {
 	h, conv, ok := m.selectedHeld()
 	if !ok || m.waitSignal(conv) != waitPrompt {
 		return mcp.HeldPrompt{}, transcript.Conversation{}, false

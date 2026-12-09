@@ -1129,7 +1129,7 @@ func (m model) convByID() map[string]transcript.Conversation {
 }
 
 // selectSession puts the cursor on session id, clearing the search if it
-// hides it.
+// hides it, and scrolls a wheel-scrolled list back to it (listFree).
 func (m *model) selectSession(id string) {
 	find := func() int {
 		return slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == id })
@@ -1146,6 +1146,7 @@ func (m *model) selectSession(id string) {
 	if i := find(); i >= 0 {
 		m.cursor = i
 		m.previewScroll = 0
+		m.listFree = false // auto-select, Tab or a link chose it: scroll it into view, as a key move does
 		m.selectionMoved()
 	} else {
 		m.errorMsg = "That session isn't in the list (older than --max-age, or filtered out)"

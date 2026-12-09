@@ -138,11 +138,13 @@ func (m model) chatAsk() []string {
 	if m.heldPending(conv.SessionID) { // its held copy is due, or was just answered: never the transcript's view meanwhile
 		return nil
 	}
-	lines := askLines(conv, m.paneWidth()-2)
-	for i, l := range lines {
-		lines[i] = "  " + l
+	// Not held: the same box as a held menu, read-only (grey border), so
+	// every question looks alike; its footer says to answer it in its tab.
+	lines := askLines(conv, m.heldInner(), m.notHeldWhy(conv))
+	if len(lines) == 0 {
+		return nil
 	}
-	return cutAsk(lines, m.askLimit())
+	return heldBox(cutAsk(lines, max(m.askLimit()-2, 3)), m.paneWidth(), false)
 }
 
 // askLimit is how many rows the bottom pane gives a question ccs doesn't
@@ -478,10 +480,9 @@ func (m model) chatView() string {
 	box := m.chatBox(m.filtered[m.cursor].conv, m.chatInput, m.chatFocus, m.paneWidth())
 	if m.boxHidden() {
 		status, _, _ := strings.Cut(box, "\n")
-		if _, _, held := m.heldOnPane(); held { // the question in the message box's place, under its status line
-			return strings.Join(append([]string{status}, m.chatAsk()...), "\n")
-		}
-		return strings.Join(append(m.chatAsk(), status), "\n")
+		// The question in the message box's place, under its status line:
+		// held or not, it's the same box.
+		return strings.Join(append([]string{status}, m.chatAsk()...), "\n")
 	}
 	if run := m.runLines(); len(run) > 0 { // a ! command's output, above the box
 		return strings.Join(run, "\n") + "\n" + box
@@ -554,7 +555,10 @@ func (m model) chatBox(conv transcript.Conversation, in textinput.Model, focus b
 		left = "  " + m.sendNote[id]
 	case m.chatStatus[id].Status == "waiting" && m.heldPrompt[id].ID == "" && m.heldPending(id): // its held copy is due, or was just answered (heldGrace)
 		left = heldPendingLine
-	case m.chatStatus[id].Status == "waiting" && m.heldPrompt[id].ID == "": // menus and prompts never reach the transcript; a held one is drawn above
+	case m.chatStatus[id].Status == "waiting" && m.heldPrompt[id].ID == "" && len(conv.Questions()) == 0 && conv.Pending == nil:
+		// Nothing to draw (menus and prompts never reach the transcript, and
+		// this one isn't in it yet): the line says where it is. A question
+		// that is drawn says it in its box's footer (askLines).
 		left = "\033[1;" + amber + "m  ? " + waitingLine(conv, m.notHeldWhy(conv)) + "\033[0m"
 	}
 	width = full

@@ -184,6 +184,7 @@ func sessionRow(conv transcript.Conversation, l sessions.LiveSession, ok bool, n
 			r.Subagents++
 		}
 	}
+	r.Subagents += transcript.CodexSubagentsRunning(conv, now) // a Codex thread's, from their own rollouts (none for Claude)
 	return r
 }
 

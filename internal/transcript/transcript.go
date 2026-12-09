@@ -1645,6 +1645,7 @@ func DropParseCache() {
 	ParseCacheMu.Lock()
 	ParseCache = make(map[string]parsedFile)
 	ParseCacheMu.Unlock()
+	ResetCodexSubagents()
 	ReleaseScanSlot() // the memory it stood for is going back
 	debug.FreeOSMemory()
 }
@@ -2814,6 +2815,10 @@ type codexMeta struct {
 	Roots     []string        `json:"runtime_workspace_roots"`
 	Source    json.RawMessage `json:"source"`
 	Timestamp string          `json:"timestamp"`
+	// A subagent's: its place in the agent tree (/root/<task>) and the
+	// nickname Codex gave it.
+	AgentPath     string `json:"agent_path"`
+	AgentNickname string `json:"agent_nickname"`
 }
 
 // CodexRollouts is Codex's transcripts, newest first by name (each starts

@@ -247,3 +247,55 @@ func TestRealPaneChordRowsOverflowOntoTheList(t *testing.T) {
 		t.Errorf("ccs's top row = %q, want the chord's third row %q", lines[0], strip2(rows[2]))
 	}
 }
+
+// ^X F beside a borrowed pane opens and closes the details in the header
+// pane, which grows and shrinks to fit, as the preview header does natively.
+func TestRealPaneDetailsToggleResizesTheHeaderPane(t *testing.T) {
+	m, f := realPaneModel(t)
+	m.headerCollapsed = true
+	m, cmd := chordT(m, "p")
+	m = drive(m, cmd)
+	if !m.paneShown() {
+		t.Fatal("not borrowed")
+	}
+	state := func() (int, string) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.rows, strip2(strings.Join(f.header, "\n"))
+	}
+	closed, text := state()
+	if strings.Contains(text, "Project:") || !strings.Contains(text, "^X F details") {
+		t.Fatalf("details hidden: header pane = %q", text)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlX})
+	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("f")})
+	m = drive(m, cmd)
+	open, text := state()
+	if m.headerCollapsed || !strings.Contains(text, "Project:") || !strings.Contains(text, "Session:") {
+		t.Fatalf("^X F: collapsed %v, header pane = %q; want the details drawn", m.headerCollapsed, text)
+	}
+	if open <= closed || open != len(strings.Split(text, "\n")) {
+		t.Errorf("header pane rows %d after opening (were %d), want one per line drawn", open, closed)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlX})
+	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("f")})
+	m = drive(m, cmd)
+	if again, text := state(); again != closed || strings.Contains(text, "Project:") {
+		t.Errorf("^X F again: rows %d (want %d), header pane = %q", again, closed, text)
+	}
+	_ = m
+}
+
+// Beside a borrowed pane tmux's border is the divider: the list draws no │
+// of its own, and only a scrollbar's thumb when it overflows.
+func TestRealPaneListDrawsNoDivider(t *testing.T) {
+	m, _ := realPaneModel(t)
+	m, cmd := chordT(m, "p")
+	m = drive(m, cmd)
+	if !m.listOnly() {
+		t.Fatal("not borrowed")
+	}
+	if v := strip2(m.drawView()); strings.Contains(v, "│") {
+		t.Errorf("ccs's pane beside a borrowed one draws a divider:\n%s", v)
+	}
+}

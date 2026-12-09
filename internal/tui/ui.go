@@ -422,7 +422,7 @@ func (m model) listLayout() (listTop, listHeight, previewTop int) {
 // or while ^T L hides it. A search filters the list, so it shows while one is
 // typed and hides again once the search is cleared, ^T L staying as it was.
 func (m model) sidebarWidth() int {
-	if m.listOnly() && !m.table { // the session's own pane is beside ccs's: the list fills it, the last column its scrollbar
+	if m.listOnly() && !m.table { // the session's own pane is beside ccs's: the list fills it, tmux's border its divider, its last column the scrollbar when it has one
 		return max(m.width-1, 1)
 	}
 	if m.table || m.hideSidebar && !m.searching() {
@@ -4357,9 +4357,17 @@ func (m model) sidebarView() string {
 		} else if i < len(rows) {
 			left = m.sidebarRow(m.filtered[rows[i].item], rows[i].item == m.cursor, sw)[rows[i].part]
 		}
-		lines[r] = left + "\033[90m│\033[0m" // the divider doubles as the list's scrollbar
-		if bar {
+		switch {
+		case m.listOnly(): // tmux's border is the divider beside a borrowed pane: the thumb alone, no track
+			if bar && r-off >= top && r-off < top+size {
+				lines[r] = left + barCell(r-off, top, size)
+			} else {
+				lines[r] = left
+			}
+		case bar:
 			lines[r] = left + barCell(r-off, top, size)
+		default:
+			lines[r] = left + "\033[90m│\033[0m" // the divider doubles as the list's scrollbar
 		}
 		if r < len(pane) {
 			lines[r] += ansi.Truncate(pane[r], pw, "…")

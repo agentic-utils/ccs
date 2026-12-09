@@ -326,3 +326,49 @@ func TestKeeperGoesWhenItsSessionEnds(t *testing.T) {
 		t.Error("keeper kept a window for a session that ended")
 	}
 }
+
+// Only the header pane's keeper treats a click on its first row as the
+// summary line's.
+func TestKeeperArgsByRole(t *testing.T) {
+	b := testBorrower()
+	for role, want := range map[keeperRole]string{keeperSlot: "", keeperBand: " --header", keeperSummary: " --header --summary"} {
+		got := strings.Join(b.keeperArgs(role), " ")
+		base := strings.Join(b.keeperArgs(keeperSlot), " ")
+		if got != base+want {
+			t.Errorf("role %d: %q, want %q", role, got, base+want)
+		}
+	}
+}
+
+// Whatever lands in the band or the header pane goes back to ccs: its pane
+// takes the focus, keys are passed on, and a left click on the summary row
+// is ^X F.
+func TestKeeperHandsInputBackToCCS(t *testing.T) {
+	join := func(a []string) string { return strings.Join(a, " ") }
+	click := func(row int) []byte { return []byte(fmt.Sprintf("\033[<0;7;%dM\033[<0;7;%dm", row, row)) }
+	if got := join(keeperAct("%2", true, click(1))); got != "select-pane -t %2 ; send-keys -t %2 C-x f" {
+		t.Errorf("click on the summary = %q", got)
+	}
+	if got := join(keeperAct("%2", true, click(3))); got != "select-pane -t %2" {
+		t.Errorf("click on a detail row = %q, want the focus back only", got)
+	}
+	if got := join(keeperAct("%2", false, click(1))); got != "select-pane -t %2" {
+		t.Errorf("click on the band = %q, want the focus back only", got)
+	}
+	if got := join(keeperAct("%2", true, []byte("\x18f"))); got != "select-pane -t %2 ; send-keys -t %2 -H 18 66" {
+		t.Errorf("^X f typed in the header pane = %q, want it passed to ccs", got)
+	}
+	if got := join(keeperAct("%2", true, []byte("\033[<64;7;1M"))); got != "select-pane -t %2" {
+		t.Errorf("wheel on the summary = %q, want the focus back only", got)
+	}
+	if keeperAct("%2", true, nil) != nil {
+		t.Error("nothing read, yet a tmux call")
+	}
+}
+
+func TestSplitMouseKeepsOtherBytes(t *testing.T) {
+	keys, presses := splitMouse([]byte("a\033[<0;3;2Mb\033[<0;3;2mc\033[<"))
+	if string(keys) != "abc\033[<" || len(presses) != 1 || presses[0] != 2 {
+		t.Errorf("keys %q presses %v", keys, presses)
+	}
+}

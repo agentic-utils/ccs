@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/charmbracelet/x/term"
+
 	"github.com/agentic-utils/ccs/internal/proc"
 )
 
@@ -225,17 +227,17 @@ func (b *Borrower) makeColumn(bandRows, headerRows int) error {
 		return errors.New("ccs's pane is too narrow for the session beside the list")
 	}
 	bandRows, headerRows = max(bandRows, 1), max(headerRows, 1)
-	band, err := b.split(true, "-v", "-b", "-t", b.owner, "-l", strconv.Itoa(bandRows))
+	band, err := b.split(keeperBand, "-v", "-b", "-t", b.owner, "-l", strconv.Itoa(bandRows))
 	if err != nil {
 		return err
 	}
 	b.band, b.bandTTY, b.bandRows = band[0], band[1], bandRows
-	slot, err := b.split(false, "-h", "-t", b.owner, "-l", strconv.Itoa(cols))
+	slot, err := b.split(keeperSlot, "-h", "-t", b.owner, "-l", strconv.Itoa(cols))
 	if err != nil {
 		return err
 	}
 	b.slot = slot[0]
-	head, err := b.split(true, "-v", "-b", "-t", b.slot, "-l", strconv.Itoa(headerRows))
+	head, err := b.split(keeperSummary, "-v", "-b", "-t", b.slot, "-l", strconv.Itoa(headerRows))
 	if err != nil {
 		return err
 	}
@@ -243,12 +245,21 @@ func (b *Borrower) makeColumn(bandRows, headerRows int) error {
 	return nil
 }
 
-// split makes a keeper pane (a header one with header set), returning its
-// id and tty.
-func (b *Borrower) split(header bool, how ...string) ([]string, error) {
+// keeperRole is what a keeper pane is: the slot's placeholder, the band, or
+// the header pane, whose first row is the summary line.
+type keeperRole int
+
+const (
+	keeperSlot keeperRole = iota
+	keeperBand
+	keeperSummary
+)
+
+// split makes a keeper pane, returning its id and tty.
+func (b *Borrower) split(role keeperRole, how ...string) ([]string, error) {
 	args := append([]string{"split-window", "-d"}, how...)
 	args = append(args, "-P", "-F", "#{pane_id} #{pane_tty}")
-	out, err := TmuxRun(append(args, b.keeperArgs(header)...)...)
+	out, err := TmuxRun(append(args, b.keeperArgs(role)...)...)
 	if err != nil {
 		return nil, fmt.Errorf("tmux split-window: %w", err)
 	}
@@ -259,10 +270,13 @@ func (b *Borrower) split(header bool, how ...string) ([]string, error) {
 	return f[:2], nil
 }
 
-func (b *Borrower) keeperArgs(header bool) []string {
+func (b *Borrower) keeperArgs(role keeperRole) []string {
 	args := []string{b.exe, "pane-keeper", "--owner", b.owner, "--owner-pid", strconv.Itoa(b.ownerPID)}
-	if header {
+	if role != keeperSlot {
 		args = append(args, "--header")
+	}
+	if role == keeperSummary {
+		args = append(args, "--summary")
 	}
 	return args
 }
@@ -375,7 +389,7 @@ func (b *Borrower) Release() error {
 // closing its own pane. When the pane it stands in for has gone (that
 // session ended while borrowed), it exits too, as that pane would have.
 func RunPaneKeeper(args []string) int {
-	owner, ownerPID, header := "", 0, false
+	owner, ownerPID, header, summary := "", 0, false, false
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--owner":
@@ -390,6 +404,8 @@ func RunPaneKeeper(args []string) int {
 			}
 		case "--header":
 			header = true
+		case "--summary":
+			summary = true
 		}
 	}
 	self := os.Getenv("TMUX_PANE")
@@ -400,6 +416,8 @@ func RunPaneKeeper(args []string) int {
 	signal.Ignore(os.Interrupt) // a stray ^C in its pane mustn't close it
 	if !header {
 		fmt.Print("\033[?25l\r\n  ccs is showing the session that lives here beside its list.\r\n  It comes back when you pick another session in ccs, turn ^T P off or quit ccs.\r\n")
+	} else {
+		go keeperInput(owner, summary)
 	}
 	for {
 		if keeperStep(owner, ownerPID, self) {
@@ -407,6 +425,96 @@ func RunPaneKeeper(args []string) int {
 		}
 		time.Sleep(keeperPoll)
 	}
+}
+
+// keeperInput makes the band and the header pane part of ccs's screen: a
+// click there gives that pane tmux's focus, so without this ccs's keys would
+// go to the keeper and be lost. Anything that arrives (a click, a key) gives
+// ccs's pane the focus back, keys are passed on to it, and a click on the
+// header pane's first row (the summary line, with summary) is ^X F, as a
+// click on that line is in ccs's own preview. Mouse reports need tmux's
+// mouse on; without it a click never reaches the pane or moves the focus.
+func keeperInput(owner string, summary bool) {
+	fd := int(os.Stdin.Fd())
+	if _, err := term.MakeRaw(uintptr(fd)); err != nil {
+		return
+	}
+	fmt.Print("\033[?1000h\033[?1006h") // clicks, as SGR reports
+	buf := make([]byte, 256)
+	for {
+		n, err := os.Stdin.Read(buf)
+		if err != nil {
+			return
+		}
+		if args := keeperAct(owner, summary, buf[:n]); args != nil {
+			_, _ = TmuxRun(args...)
+		}
+	}
+}
+
+// keeperAct is the tmux command for what arrived in a band or header pane
+// (nil for nothing): ccs's pane takes the focus, the keys go to it, and a
+// left click on the summary row sends ^X F.
+func keeperAct(owner string, summary bool, in []byte) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	keys, rows := splitMouse(in)
+	args := []string{"select-pane", "-t", owner}
+	if len(keys) > 0 {
+		args = append(args, ";", "send-keys", "-t", owner, "-H")
+		for _, c := range keys {
+			args = append(args, fmt.Sprintf("%02x", c))
+		}
+	}
+	for _, r := range rows {
+		if summary && r == 1 {
+			args = append(args, ";", "send-keys", "-t", owner, "C-x", "f")
+			break
+		}
+	}
+	return args
+}
+
+// splitMouse takes the SGR mouse reports (ESC [ < b ; x ; y M|m) out of in,
+// returning the rest and the row (from 1) of each left-button press.
+func splitMouse(in []byte) (keys []byte, presses []int) {
+	for i := 0; i < len(in); {
+		if j, b, y, press, ok := sgrMouse(in[i:]); ok {
+			if press && b == 0 {
+				presses = append(presses, y)
+			}
+			i += j
+			continue
+		}
+		keys = append(keys, in[i])
+		i++
+	}
+	return keys, presses
+}
+
+// sgrMouse reads one SGR mouse report at the start of in: its length, its
+// button code, its row, and whether it's a press.
+func sgrMouse(in []byte) (n, button, row int, press, ok bool) {
+	if len(in) < 9 || string(in[:3]) != "\033[<" {
+		return 0, 0, 0, false, false
+	}
+	var nums [3]int
+	k, i := 0, 3
+	for ; i < len(in) && k < 3; i++ {
+		c := in[i]
+		switch {
+		case c >= '0' && c <= '9':
+			nums[k] = nums[k]*10 + int(c-'0')
+		case c == ';' && k < 2:
+			k++
+		case (c == 'M' || c == 'm') && k == 2:
+			return i + 1, nums[0], nums[2], c == 'M', true
+		default:
+			return 0, 0, 0, false, false
+		}
+	}
+	return 0, 0, 0, false, false
 }
 
 // keeperStep is one look: true when the keeper is done (and has put back

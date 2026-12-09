@@ -45,7 +45,13 @@ type WatchedPR struct {
 	Draft   bool     `json:"draft,omitempty"`
 	Checks  string   `json:"checks,omitempty"` // success, pending, failing, none
 	Failing []string `json:"failing,omitempty"`
-	Review  string   `json:"review,omitempty"` // approved, changes_requested, required
+	// Base is the branch it merges into. RequiredChecks is the checks'
+	// verdict over those Base requires (requiredChecks), "" when they
+	// couldn't be read, and Optional the failing checks it doesn't require.
+	Base           string   `json:"base,omitempty"`
+	RequiredChecks string   `json:"required_checks,omitempty"`
+	Optional       []string `json:"optional_failing,omitempty"`
+	Review         string   `json:"review,omitempty"` // approved, changes_requested, required
 	// ReviewBy is whose reviews decide Review: those asking for changes, else
 	// those approving, sorted.
 	ReviewBy  []string `json:"review_by,omitempty"`
@@ -925,12 +931,16 @@ func PRDetails(p WatchedPR) (*WatchedPR, error) {
 		Head           struct {
 			SHA string `json:"sha"`
 		} `json:"head"`
+		Base struct {
+			Ref string `json:"ref"`
+		} `json:"base"`
 	}
 	if err := ghJSON(&pr, fmt.Sprintf("%s/pulls/%d", base, p.Number)); err != nil {
 		return nil, err
 	}
 	n := p
 	n.Head, n.Draft, n.AutoMerge = pr.Head.SHA, pr.Draft, pr.AutoMerge != nil
+	n.Base, n.Failing, n.RequiredChecks, n.Optional = pr.Base.Ref, nil, "", nil
 	n.Conflicts = pr.MergeableState == "dirty"
 	n.conflictsUnknown = pr.MergeableState == "unknown" || pr.MergeableState == ""
 	var runs struct {
@@ -948,22 +958,38 @@ func PRDetails(p WatchedPR) (*WatchedPR, error) {
 		return nil, err
 	}
 	pending, total := false, 0
+	var each []checkState // by raw name, for requiredState
 	for _, c := range runs.CheckRuns {
 		total++
+		cs := checkState{name: c.Name}
 		switch {
 		case c.Status != "completed":
-			pending = true
+			pending, cs.pending = true, true
 		case failedCheck[strings.ToUpper(c.Conclusion)]:
-			n.Failing = append(n.Failing, transcript.CleanText(c.Name))
+			n.Failing, cs.failed = append(n.Failing, transcript.CleanText(c.Name)), true
 		}
+		each = append(each, cs)
 	}
 	for _, s := range status.Statuses {
 		total++
+		cs := checkState{name: s.Context}
 		switch s.State {
 		case "pending":
-			pending = true
+			pending, cs.pending = true, true
 		case "failure", "error":
-			n.Failing = append(n.Failing, transcript.CleanText(s.Context))
+			n.Failing, cs.failed = append(n.Failing, transcript.CleanText(s.Context)), true
+		}
+		each = append(each, cs)
+	}
+	if len(n.Failing) > 0 && n.Base != "" { // only a failure makes the difference
+		if req, err := requiredChecks(p.Repo, n.Base); err != nil {
+			state.LogActivity("pr watch: %s: required checks of %s: %v", p.URL, n.Base, err)
+		} else {
+			var opt []string
+			n.RequiredChecks, opt = requiredState(each, req)
+			for _, o := range opt {
+				n.Optional = append(n.Optional, transcript.CleanText(o))
+			}
 		}
 	}
 	slices.Sort(n.Failing)
@@ -983,7 +1009,7 @@ func PRDetails(p WatchedPR) (*WatchedPR, error) {
 		return nil, err
 	}
 	n.threadsUnknown = true
-	if n.Checks == "success" && !n.Draft { // only then could it be ready or need a review
+	if (n.Checks == "success" || n.onlyOptionalFailing()) && !n.Draft { // only then could it be ready or need a review, optional failures aside
 		if c, unanswered, err := unresolvedThreads(p); err != nil {
 			state.LogActivity("pr watch: %s: counting review threads: %v", p.URL, err)
 		} else {
@@ -1700,6 +1726,10 @@ type PRRow struct {
 	// merged, and WaitsOnClosed those of them closed without merging.
 	BlockedBy     []string `json:"blocked_by,omitempty"`
 	WaitsOnClosed []string `json:"waits_on_closed,omitempty"`
+	// OptionalFailing (triage only, OpenPRsByOwner): its failing checks
+	// when none of them is required by its base branch, so Group and Status
+	// are where its required checks put it.
+	OptionalFailing []string `json:"optional_failing,omitempty"`
 }
 
 // MergedRow is one line of ccs prs --merged: a PR ccs watch saw merge, and how.
@@ -2183,8 +2213,11 @@ func OpenPRsByOwner() (map[string][]PRRow, bool) {
 		if deps.Depends[u] != nil {
 			c.BlockedBy, c.ClosedAfter = listBlocked(u, deps, st, false)
 		}
-		g, why := c.status()
+		g, why := c.triageStatus()
 		row := PRRow{PR: u, Repo: c.Repo, Number: c.Number, Title: c.Title, Head: c.Head, NeedsReview: c.NeedsReview(), Group: groupNames[g], Status: why, BlockedBy: c.BlockedBy, WaitsOnClosed: c.ClosedAfter}
+		if c.onlyOptionalFailing() {
+			row.OptionalFailing = c.Optional
+		}
 		for _, cl := range claims.Claims[u] {
 			o := OwnerOf(cl, nil)
 			k := OwnerKey(o.Kind, o.Session)
@@ -3115,6 +3148,10 @@ func nudgeText(p *WatchedPR, reasons []string) string {
 			n := len(p.Unanswered)
 			what = append(what, fmt.Sprintf("%d review thread%s waiting on a reply", n, map[bool]string{true: "", false: "s"}[n == 1]))
 		case "checks":
+			if p.onlyOptionalFailing() {
+				what = append(what, fmt.Sprintf("optional checks failing (%s requires none of them): %s", p.Base, strings.Join(p.Failing, ", ")))
+				break
+			}
 			what = append(what, "checks failing: "+strings.Join(p.Failing, ", "))
 		case "conflicts":
 			what = append(what, "merge conflicts with its base")

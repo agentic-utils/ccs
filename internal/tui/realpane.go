@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -100,7 +101,11 @@ func (m *model) syncBorrow(force bool) tea.Cmd {
 		return nil
 	}
 	m.borrowWant, m.borrowBusy = want, true
-	b, band, rows := m.borrower, len(m.borrowBandLines(m.width)), len(m.borrowHeaderLines(80))
+	bandCols := m.width
+	if m.bandCols > 0 {
+		bandCols = m.bandCols
+	}
+	b, band, rows := m.borrower, len(m.borrowBandLines(bandCols)), len(m.borrowHeaderLines(80))
 	return func() tea.Msg {
 		pid := 0
 		if want != "" {
@@ -152,19 +157,24 @@ func (m model) borrowHeaderLines(cols int) []string {
 
 // borrowBandLines are the band's rows, cols wide: ccs's title row, then its
 // search row (or the prompt in its place) and any note, as ccs draws them
-// over its own list. A pending chord's rows are drawn at ccs's own width,
-// since View puts the rest of them over the list (drawView).
+// over its own list. A pending chord's hint is wrapped to the band's width
+// and drawn there whole, the band growing by the rows it needs until the
+// chord ends: ccs's own pane is only the list, far too narrow for it.
 func (m model) borrowBandLines(cols int) []string {
-	if m.chording() {
-		cols = m.width
+	cols = max(cols, 20)
+	rows := m.topRows(cols)
+	if hint := m.chordHint(cols); m.chording() && len(hint) > 2 && len(rows) >= 2 {
+		rows = slices.Concat(rows[:2], hint[2:], rows[2:])
 	}
-	return m.topRows(max(cols, 20))
+	return rows
 }
 
 // drawBorrowHeader redraws the band and the header pane when their text has
-// changed.
+// changed. The band is drawn whatever is selected, so a chord pressed just
+// after the selection moves still shows its hint; the header only while its
+// session is the one selected.
 func (m *model) drawBorrowHeader() tea.Cmd {
-	if !m.paneShown() {
+	if !m.listOnly() {
 		return nil
 	}
 	b := m.borrower
@@ -185,7 +195,7 @@ func (m *model) drawBorrowHeader() tea.Cmd {
 	if m.bandCols > 0 {
 		draw(sessions.Band, m.borrowBandLines(m.bandCols), &m.bandSent)
 	}
-	if m.borrowCols > 0 {
+	if m.borrowCols > 0 && m.paneShown() {
 		draw(sessions.Header, m.borrowHeaderLines(m.borrowCols), &m.borrowHeaderSent)
 	}
 	return tea.Batch(cmds...)

@@ -3364,14 +3364,11 @@ func (m model) View() string {
 // drawView draws the frame View hands out.
 func (m model) drawView() string {
 	screen := m.viewScreen()
-	if rows := m.chordHint(m.width); m.chording() && len(rows) > 2 { // the rows the title and search rows had no room for
+	bandAbove := m.listOnly() && !m.table && !m.showUsage                          // the band pane draws the whole hint (borrowBandLines)
+	if rows := m.chordHint(m.width); m.chording() && len(rows) > 2 && !bandAbove { // the rows the title and search rows had no room for
 		lines := strings.Split(screen, "\n")
-		at := 0 // over the list's top rows when the band pane has the first two
-		if !m.listOnly() || m.table || m.showUsage {
-			at = 2 // under the first two, in the title and search rows' places
-		}
-		for i := 2; i < len(rows) && i-2+at < len(lines); i++ {
-			lines[i-2+at] = rows[i]
+		for i := 2; i < len(rows) && i < len(lines); i++ { // under the first two, in the title and search rows' places
+			lines[i] = rows[i]
 		}
 		screen = strings.Join(lines, "\n")
 	}

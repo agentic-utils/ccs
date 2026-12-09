@@ -156,3 +156,29 @@ func TestAutoFocusWaitsWhileYouReadInCCS(t *testing.T) {
 		t.Error("in ccs on a session that needs nothing: it switches")
 	}
 }
+
+// ^T A doesn't switch the terminal off ccs while you're in ccs on a session
+// you picked under userSelectHold ago; out of ccs, or once the hold has
+// passed, it does.
+func TestAutoFocusHoldsYourPick(t *testing.T) {
+	fresh := func(pickedAgo time.Duration) model {
+		m := readingModel(t)
+		m.heldPrompt = nil
+		m.autoFocus = true
+		m.livePIDs = map[string]int{"menu": 4242}
+		m.chatStatus = map[string]sessions.SessionStat{"menu": waiting(time.Now(), "input needed")}
+		m.userPick, m.userPickAt = "live", heldNow().Add(-pickedAgo)
+		return m
+	}
+	if m := fresh(10 * time.Second); m.autoFocusCmd() != nil || m.focusBusy {
+		t.Error("in ccs, 10s after you picked a session: no switching away")
+	}
+	m := fresh(10 * time.Second)
+	m.blurred = true
+	if m.autoFocusCmd() == nil {
+		t.Error("ccs not focused: it switches")
+	}
+	if m := fresh(61 * time.Second); m.autoFocusCmd() == nil {
+		t.Error("61s after your pick: it switches")
+	}
+}

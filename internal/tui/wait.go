@@ -566,6 +566,10 @@ func (m *model) autoFocusCmd() tea.Cmd {
 		m.noteFocus(id, "reading", "auto-focus: %s is waiting; not switching while ccs is on a session waiting on you", m.focusName(id))
 		return nil
 	}
+	if ago, held := m.pickHeld(); !m.blurred && held && m.userPick != id { // you're in ccs on a session you just picked
+		m.noteFocus(id, "picked", "auto-focus held: you picked %s %ds ago; switching to %s once %v has passed", m.focusName(m.userPick), int(ago.Seconds()), m.focusName(id), userSelectHold)
+		return nil
+	}
 	if h := m.hosts[id]; h != "" { // no terminal to switch to (a background one too: attach is your call)
 		m.focusHandled[id] = m.chatStatus[id].Since
 		m.noteFocus(id, "hosted", "auto-focus: %s is waiting in %s, which ccs can't switch to", m.focusName(id), h)

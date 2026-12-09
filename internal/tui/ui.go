@@ -180,6 +180,9 @@ type model struct {
 	heldErr          string                  // the pane's last held-prompt error
 	selectHandled    map[string]string       // SessionID -> the wait (or held prompt) auto-select has dealt with
 	autoSelectAt     time.Time               // the last auto-select: the next waits autoFocusIdle after it, as after a key
+	userPick         string                  // the session you last selected yourself (a key or a click): auto-select and auto-focus leave it for userSelectHold
+	userPickAt       time.Time               // when you selected it
+	pickNoted        string                  // the wait auto-select last logged as held for userPick, so it's logged once
 	chatAfter        string                  // answered from ccs: this session's message box takes the keys once its menu has gone
 	chatAfterID      string                  // the held prompt that answer was for
 	serveQROpen      bool                    // ^T V W's popup while the agent runs: its address and QR code
@@ -567,6 +570,8 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 			m.cursor = i
 			m.previewScroll = 0
 			m.selectionMoved()
+		} else {
+			m.markUserPick() // a click on the selected row picks it again
 		}
 	}
 	return m
@@ -1432,6 +1437,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if _, isKey := msg.(tea.KeyMsg); isKey && n.listFree && (n.selectedSession() != selBefore || n.textInput.Value() != queryBefore) {
 		n.listFree = false // a key moved the selection or the search: show the selection again
 	}
+	n.noteUserPick(msg, selBefore)
 	if wake := n.wakeIfUsed(msg, wasIdle); wake != nil {
 		cmd = tea.Batch(cmd, wake)
 	}

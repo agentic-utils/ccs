@@ -631,6 +631,13 @@ func (m *model) autoSelect() {
 	if pick == "" {
 		return
 	}
+	if ago, held := m.pickHeld(); held && m.selectedSession() != pick {
+		if k := pick + " " + mark; m.pickNoted != k { // once per wait; it moves there once the hold ends
+			m.pickNoted = k
+			state.LogActivity("auto-select held: you picked %s %ds ago", m.focusName(m.userPick), int(ago.Seconds()))
+		}
+		return
+	}
 	m.selectHandled[pick] = mark
 	if len(m.filtered) > 0 && m.filtered[m.cursor].conv.SessionID == pick && (!held || m.heldFocus) {
 		return
@@ -644,6 +651,42 @@ func (m *model) autoSelect() {
 		m.heldFocus, m.heldAutoAt = true, heldNow()
 	}
 	state.LogActivity("auto-select: selected %s in ccs (%s)", m.focusName(pick), map[bool]string{true: "held in ccs too", false: "waiting in its tab"}[held])
+}
+
+// userSelectHold is how long a session you selected yourself stays
+// selected: auto-select doesn't move off it, and auto-focus doesn't switch
+// the terminal away from ccs, until this long after your last pick of it.
+const userSelectHold = 60 * time.Second
+
+// noteUserPick records a selection you made: a key or a click that moved
+// it (arrows, Tab, a link in ^O, a search), or Enter on the selected
+// session. Only input counts, so auto-select's own move (after this, in
+// Update) and a refresh that drops a session never start the hold.
+func (m *model) noteUserPick(msg tea.Msg, before string) {
+	var input, enter bool
+	switch k := msg.(type) {
+	case tea.KeyMsg:
+		input, enter = true, k.String() == "enter"
+	case tea.MouseMsg:
+		input = true
+	}
+	if input && (m.selectedSession() != before || enter) {
+		m.markUserPick()
+	}
+}
+
+// markUserPick starts (or restarts) the hold on the selected session.
+func (m *model) markUserPick() {
+	if id := m.selectedSession(); id != "" {
+		m.userPick, m.userPickAt = id, heldNow()
+	}
+}
+
+// pickHeld: the selection is still the session you picked, under
+// userSelectHold ago; and how long ago that was.
+func (m model) pickHeld() (time.Duration, bool) {
+	ago := heldNow().Sub(m.userPickAt)
+	return ago, m.userPick != "" && m.selectedSession() == m.userPick && ago < userSelectHold
 }
 
 // lastActive is when you last did anything in ccs that auto-select must

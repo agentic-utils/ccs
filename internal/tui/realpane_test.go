@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/sessions"
 )
@@ -224,27 +225,56 @@ func TestRealPaneSplitsCCSsScreenAcrossThePanes(t *testing.T) {
 	}
 }
 
-// A chord's hint rows: the first two in the band, the rest over the list.
-func TestRealPaneChordRowsOverflowOntoTheList(t *testing.T) {
-	m, f := realPaneModel(t)
-	m, cmd := chordT(m, "p")
-	m = drive(m, cmd)
-	m.width = 40 // narrow enough for the ^T hint to need more than two rows
-	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyCtrlT})
-	m = drive(m, cmd)
-	rows := m.chordHint(m.width)
-	if len(rows) < 3 {
-		t.Fatalf("chord rows = %d, want more than 2 at width 40", len(rows))
-	}
-	f.mu.Lock()
-	band := strip2(strings.Join(f.band, "\n"))
-	f.mu.Unlock()
-	if !strings.Contains(band, strip2(rows[0])) {
-		t.Errorf("band = %q, want the chord's first row %q", band, strip2(rows[0]))
-	}
-	lines := strings.Split(strip2(m.drawView()), "\n")
-	if strings.TrimSpace(lines[0]) != strings.TrimSpace(strip2(rows[2])) {
-		t.Errorf("ccs's top row = %q, want the chord's third row %q", lines[0], strip2(rows[2]))
+// A chord's hint beside a borrowed pane is wrapped to the band's width and
+// drawn whole in the band, which grows for it and shrinks back after: ccs's
+// own pane is only the narrow list, so nothing is drawn over it.
+func TestRealPaneChordHintFillsTheBand(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		key   tea.KeyType
+		pairs []string
+	}{{"^T", tea.KeyCtrlT, chordTPairs}, {"^X", tea.KeyCtrlX, chordXPairs}} {
+		t.Run(c.name, func(t *testing.T) {
+			m, f := realPaneModel(t)
+			m, cmd := chordT(m, "p")
+			m = drive(m, cmd)
+			if !m.paneShown() {
+				t.Fatal("not borrowed")
+			}
+			m.width, m.bandCols = 34, 60 // the list's narrow pane under a band too narrow for the hint in two rows
+			m, cmd = key(m, tea.KeyMsg{Type: c.key})
+			m = drive(m, cmd)
+			f.mu.Lock()
+			band, rows := append([]string(nil), f.band...), f.bandRows
+			f.mu.Unlock()
+			if len(band) < 3 || rows != len(band) {
+				t.Fatalf("band drawn %d rows, set to %d; want more than 2, one per row drawn", len(band), rows)
+			}
+			text := strip2(strings.Join(band, "\n"))
+			for i := 0; i+1 < len(c.pairs); i += 2 {
+				if want := c.pairs[i] + " " + c.pairs[i+1]; !strings.Contains(text, want) {
+					t.Errorf("band = %q, want %q", text, want)
+				}
+			}
+			for _, l := range band {
+				if w := ansi.StringWidth(l); w > 60 {
+					t.Errorf("band row %q is %d wide, want at most the band's 60", strip2(l), w)
+				}
+			}
+			view := strip2(m.drawView())
+			last := c.pairs[len(c.pairs)-1]
+			if strings.Contains(view, last) || !strings.Contains(view, "Busy one") {
+				t.Errorf("ccs's pane = %q, want the list alone, no hint rows over it", view)
+			}
+			m, cmd = key(m, tea.KeyMsg{Type: tea.KeyEsc}) // ends the chord
+			m = drive(m, cmd)
+			f.mu.Lock()
+			after, text := f.bandRows, strip2(strings.Join(f.band, "\n"))
+			f.mu.Unlock()
+			if m.chording() || after >= rows || strings.Contains(text, last) {
+				t.Errorf("after the chord: chording %v, band %d rows (was %d) = %q; want it back to the title and search rows", m.chording(), after, rows, text)
+			}
+		})
 	}
 }
 

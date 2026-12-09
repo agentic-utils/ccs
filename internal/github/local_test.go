@@ -165,6 +165,108 @@ func TestLocalActsFindWhoOpenedAPR(t *testing.T) {
 	}
 }
 
+// answeredCreated is a Bash result on which Claude Code recorded the call
+// creating pr (toolUseResult.gitOperation).
+func answeredCreated(id, out, pr string, at time.Time) string {
+	text, _ := json.Marshal(out)
+	return fmt.Sprintf(`{"type":"user","timestamp":%q,"message":{"content":[{"type":"tool_result","tool_use_id":%q,"is_error":false,"content":%s}]},"toolUseResult":{"stdout":%s,"gitOperation":{"pr":{"url":%q,"action":"created"}}}}`,
+		at.UTC().Format(time.RFC3339), id, text, text, pr)
+}
+
+// wrote is a Write call's line.
+func wrote(id, path, content string, at time.Time) string {
+	in, _ := json.Marshal(map[string]string{"file_path": path, "content": content})
+	return fmt.Sprintf(`{"type":"assistant","timestamp":%q,"message":{"content":[{"type":"tool_use","id":%q,"name":"Write","input":%s}]}}`, at.UTC().Format(time.RFC3339), id, in)
+}
+
+func TestGhCreateCallFindsCreatesInScripts(t *testing.T) {
+	for text, want := range map[string]bool{
+		"gh pr create --fill":                      true,
+		`url = gh("pr", "create", "-R", repo)`:     true,
+		`subprocess.run(["gh", "pr", "create"])`:   true,
+		`{"content":"gh(\"pr\", \"create\", x)"}`:  true, // as a raw transcript line holds it
+		`gh("pr", "list", "--head", BRANCH)`:       false,
+		"gh pr view 3":                             false,
+		"ghpr create":                              false,
+		`gh api repos/o/r/pulls -f title=x create`: false,
+	} {
+		if got := ghCreateCall.MatchString(text); got != want {
+			t.Errorf("%q: %t, want %t", text, got, want)
+		}
+	}
+}
+
+// A create beside another gh command takes Claude Code's own record of the
+// PR it created.
+func TestLocalActsTakeTheCreateClaudeCodeRecorded(t *testing.T) {
+	localWorld(t)
+	now := time.Now().Truncate(time.Second)
+	pr := "https://github.com/o/infra/pull/41"
+	created := now.Add(5 * time.Second).UTC().Format(time.RFC3339)
+	say(t, "p/s-folders.jsonl", named("folders"),
+		ran("t1", "gh run view 5 --log | grep -a 'Apply complete'; gh pr create --fill", now),
+		answeredCreated("t1", "Apply complete!\n"+pr, pr, now.Add(8*time.Second)))
+	if by := LocalActs(now).opener(&WatchedPR{URL: pr, CreatedAt: created}); by == nil || by.Name != "folders" {
+		t.Errorf("the PR Claude Code recorded the call creating: %+v", by)
+	}
+	// Without that record a Mixed create still takes no address.
+	other := "https://github.com/o/infra/pull/42"
+	say(t, "p/s-folders.jsonl", ran("t2", "gh pr view 42 --json url; gh pr create --fill", now),
+		answered("t2", other, false, now.Add(8*time.Second)))
+	if by := LocalActs(now).opener(&WatchedPR{URL: other, CreatedAt: created}); by != nil {
+		t.Errorf("an address beside another gh command, with no record: %+v", by)
+	}
+}
+
+// A session that opens PRs with a script it wrote (a loop over repos) opened
+// the ones the script printed while it ran.
+func TestLocalActsCreditAScriptTheSessionWrote(t *testing.T) {
+	localWorld(t)
+	now := time.Now().Truncate(time.Second)
+	script := "/tmp/scratch/scripts/open_prs.py"
+	body := "def gh(*a):\n    return subprocess.run([\"gh\", *a]).stdout\n" +
+		"existing = gh(\"pr\", \"list\", \"--head\", BRANCH)\nurl = gh(\"pr\", \"create\", \"-R\", repo)\n"
+	a, b := "https://github.com/o/widget/pull/182", "https://github.com/o/gadget/pull/38"
+	say(t, "p/s-owners.jsonl", named("owners"), wrote("w1", script, body, now),
+		ran("t1", "S="+script+"; python3 $S team widget gadget", now.Add(time.Second)))
+	at := func(d time.Duration) string { return now.Add(d).UTC().Format(time.RFC3339) }
+	if by := LocalActs(now).opener(&WatchedPR{URL: a, CreatedAt: at(10 * time.Second)}); by != nil {
+		t.Errorf("a script still running has opened nothing yet: %+v", by)
+	}
+	say(t, "p/s-owners.jsonl", answered("t1", "widget\tmain\t"+a+"\ngadget\tmain\t"+b+"\n", false, now.Add(time.Minute)))
+	l := LocalActs(now)
+	for _, u := range []string{a, b} {
+		if by := l.opener(&WatchedPR{URL: u, CreatedAt: at(20 * time.Second)}); by == nil || by.Name != "owners" {
+			t.Errorf("%s, printed by the session's own script as it ran: %+v", u, by)
+		}
+	}
+	if by := l.opener(&WatchedPR{URL: a}); by != nil {
+		t.Errorf("with no creation time a script's output decides nothing: %+v", by)
+	}
+	if by := l.opener(&WatchedPR{URL: a, CreatedAt: at(-time.Hour)}); by != nil {
+		t.Errorf("a PR made an hour before the script ran (its gh pr list) wasn't its: %+v", by)
+	}
+	// Another session's script printed it too: can't tell whose, so nobody's.
+	say(t, "p/s-other.jsonl", wrote("w1", "/tmp/other/mk.sh", "for r in x y; do gh pr create -R o/$r; done\n", now),
+		ran("t1", "cd /tmp/other && bash mk.sh", now), answered("t1", a, false, now.Add(time.Minute)))
+	if by := LocalActs(now).opener(&WatchedPR{URL: a, CreatedAt: at(20 * time.Second)}); by != nil {
+		t.Errorf("two sessions' scripts printed it: %+v", by)
+	}
+	// …unless a sure create says whose it is.
+	say(t, "p/s-sure.jsonl", named("sure"), ran("t1", "gh pr create --fill", now), answered("t1", a, false, now.Add(time.Minute)))
+	if by := LocalActs(now).opener(&WatchedPR{URL: a, CreatedAt: at(20 * time.Second)}); by == nil || by.Name != "sure" {
+		t.Errorf("a plain gh pr create that printed it wins over scripts: %+v", by)
+	}
+	// A file of another name, or one that opens no PRs, isn't a create.
+	localWorld(t)
+	say(t, "p/s-owners.jsonl", wrote("w1", script, body, now), wrote("w2", "/tmp/scratch/list.py", "gh(\"pr\", \"list\")\n", now),
+		ran("t1", "python3 /tmp/scratch/my_open_prs.py; python3 /tmp/scratch/list.py", now),
+		answered("t1", a, false, now.Add(time.Minute)))
+	if by := LocalActs(now).opener(&WatchedPR{URL: a, CreatedAt: at(20 * time.Second)}); by != nil {
+		t.Errorf("neither command runs the script that opens PRs: %+v", by)
+	}
+}
+
 func TestLocalActsFindHowAPRMerged(t *testing.T) {
 	localWorld(t)
 	now := time.Now().Truncate(time.Second)

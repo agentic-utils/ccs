@@ -35,6 +35,7 @@ type fakePR struct {
 	threadsFail bool         // the GraphQL thread count fails
 	threads     []fakeThread // when set, the unresolved threads instead of unresolved
 	updatedAt   string       // what the search says; empty leaves it out
+	base        string       // its base branch; empty leaves it out
 }
 
 // fakeThread is an unresolved review thread: its id, last comment id and who wrote it.
@@ -166,6 +167,9 @@ func (g *fakeGitHub) run(args ...string) ([]byte, error) {
 				state = "closed"
 			}
 			pull := map[string]any{"draft": p.draft, "mergeable_state": p.mergeable, "head": map[string]string{"sha": p.head}, "state": state, "merged_at": merged, "auto_merge": nil}
+			if p.base != "" {
+				pull["base"] = map[string]string{"ref": p.base}
+			}
 			if p.autoMerge {
 				pull["auto_merge"] = map[string]string{"merge_method": "merge"}
 			}

@@ -1,0 +1,188 @@
+package github
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Required checks: the checks a PR's base branch requires before a merge,
+// from its rulesets (rules/branches, readable with read access) and its
+// classic branch protection (the branch's protection summary). A failing
+// check outside them is optional: the list still shows it (a failed
+// optional check often skipped the build or deploy after it), but triage
+// doesn't call the PR's session stalled on it (OpenPRsByOwner,
+// triageStatus).
+
+// requiredTTL is how long one base branch's required checks are kept in a
+// process: rules change rarely, and every open PR on a base asks.
+const requiredTTL = 10 * time.Minute
+
+type requiredEntry struct {
+	at     time.Time
+	checks []string
+	err    error
+}
+
+var (
+	requiredMu    sync.Mutex
+	requiredCache = map[string]requiredEntry{}
+)
+
+// branchPath is a branch name for a REST path, each segment escaped.
+func branchPath(branch string) string {
+	parts := strings.Split(branch, "/")
+	for i, p := range parts {
+		parts[i] = url.PathEscape(p)
+	}
+	return strings.Join(parts, "/")
+}
+
+// requiredChecks is the check names repo's branch requires, sorted; an
+// error when either source can't be read, since a protection left unread
+// could require any check. Stubbed in tests.
+var requiredChecks = func(repo, branch string) ([]string, error) {
+	key := repo + "@" + branch
+	now := time.Now()
+	requiredMu.Lock()
+	e, ok := requiredCache[key]
+	requiredMu.Unlock()
+	if ok && now.Sub(e.at) < requiredTTL {
+		return e.checks, e.err
+	}
+	checks, err := fetchRequiredChecks(repo, branch)
+	requiredMu.Lock()
+	requiredCache[key] = requiredEntry{now, checks, err}
+	requiredMu.Unlock()
+	return checks, err
+}
+
+// fetchRequiredChecks asks GitHub for requiredChecks.
+func fetchRequiredChecks(repo, branch string) ([]string, error) {
+	if repo == "" || branch == "" {
+		return nil, errors.New("no base branch")
+	}
+	var rules []struct {
+		Type       string `json:"type"`
+		Parameters struct {
+			RequiredStatusChecks []struct {
+				Context string `json:"context"`
+			} `json:"required_status_checks"`
+		} `json:"parameters"`
+	}
+	if err := ghJSON(&rules, fmt.Sprintf("repos/%s/rules/branches/%s", repo, branchPath(branch))); err != nil {
+		return nil, fmt.Errorf("rulesets: %w", err)
+	}
+	var br struct {
+		Protected  bool `json:"protected"`
+		Protection *struct {
+			Enabled              bool `json:"enabled"`
+			RequiredStatusChecks *struct {
+				Contexts []string `json:"contexts"`
+				Checks   []struct {
+					Context string `json:"context"`
+				} `json:"checks"`
+			} `json:"required_status_checks"`
+		} `json:"protection"`
+	}
+	if err := ghJSON(&br, fmt.Sprintf("repos/%s/branches/%s", repo, branchPath(branch))); err != nil {
+		return nil, fmt.Errorf("branch protection: %w", err)
+	}
+	var out []string
+	for _, r := range rules {
+		if r.Type != "required_status_checks" {
+			continue
+		}
+		for _, c := range r.Parameters.RequiredStatusChecks {
+			out = append(out, c.Context)
+		}
+	}
+	if br.Protected {
+		if br.Protection == nil {
+			return nil, errors.New("branch protection: protected, but its rules weren't shown")
+		}
+		if rs := br.Protection.RequiredStatusChecks; rs != nil {
+			out = append(out, rs.Contexts...)
+			for _, c := range rs.Checks {
+				out = append(out, c.Context)
+			}
+		}
+	}
+	out = slices.DeleteFunc(out, func(s string) bool { return s == "" })
+	slices.Sort(out)
+	return slices.Compact(out), nil
+}
+
+// checkState is one check's outcome for requiredState.
+type checkState struct {
+	name    string
+	pending bool
+	failed  bool
+}
+
+// requiredState is the checks' verdict over the required ones only
+// (success, pending, failing, none), and the failing checks that aren't
+// required. A required check that hasn't reported yet is pending, as
+// GitHub shows it ("Expected").
+func requiredState(all []checkState, required []string) (string, []string) {
+	var optional []string
+	seen := map[string]bool{}
+	pending, failing := false, false
+	for _, c := range all {
+		if !slices.Contains(required, c.name) {
+			if c.failed {
+				optional = append(optional, c.name)
+			}
+			continue
+		}
+		seen[c.name] = true
+		switch {
+		case c.failed:
+			failing = true
+		case c.pending:
+			pending = true
+		}
+	}
+	for _, r := range required {
+		if !seen[r] {
+			pending = true
+		}
+	}
+	slices.Sort(optional)
+	optional = slices.Compact(optional)
+	switch {
+	case failing:
+		return "failing", optional
+	case pending:
+		return "pending", optional
+	case len(all) == 0:
+		return "none", optional
+	}
+	return "success", optional
+}
+
+// onlyOptionalFailing: checks are failing, but none the base requires.
+func (p *WatchedPR) onlyOptionalFailing() bool {
+	return p.Checks == "failing" && p.RequiredChecks != "" && p.RequiredChecks != "failing" && len(p.Optional) > 0
+}
+
+// triageStatus is status() for triage: when every failing check is
+// optional, the PR stands where its required checks put it (waiting on a
+// review, say), with the optional failures named after, so its session
+// isn't stalled on a check the base branch doesn't need.
+func (p *WatchedPR) triageStatus() (int, string) {
+	if !p.onlyOptionalFailing() {
+		return p.status()
+	}
+	c := *p
+	c.Checks = p.RequiredChecks
+	if c.Checks == "none" {
+		c.Checks = "success"
+	}
+	g, why := c.status()
+	return g, why + "; optional checks failing: " + strings.Join(p.Optional, ", ")
+}

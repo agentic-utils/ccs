@@ -1674,3 +1674,149 @@ func TestLinksPopupMouse(t *testing.T) {
 		t.Error("a click outside the popup closes it, opening nothing")
 	}
 }
+
+// stickyConv is two made-up turns, each reply far taller than the preview.
+func stickyConv() transcript.Conversation {
+	reply := func(tag string) string {
+		var b strings.Builder
+		for i := 0; i < 60; i++ {
+			fmt.Fprintf(&b, "%s reply line %d\n\n", tag, i)
+		}
+		return b.String()
+	}
+	return transcript.Conversation{SessionID: "sticky", Cwd: "/p", Messages: []transcript.Message{
+		{Role: "user", Text: "first question about widgets\nwith a second line", Ts: "2026-09-30T10:00:00Z"},
+		{Role: "assistant", Text: reply("alpha"), Ts: "2026-09-30T10:01:00Z"},
+		{Role: "user", Text: "second question about gadgets", Ts: "2026-09-30T10:02:00Z"},
+		{Role: "assistant", Text: reply("beta"), Ts: "2026-09-30T10:03:00Z"},
+	}}
+}
+
+// messageRows is the drawn preview's rows under its header, without colours.
+func messageRows(m model) []string {
+	conv := m.filtered[m.cursor].conv
+	rows := strings.Split(m.renderPreview(m.filtered[m.cursor], m.previewRenderHeight()), "\n")
+	rows = rows[len(m.previewHeader(conv, m.searchQuery())):]
+	for i, r := range rows {
+		rows[i] = strip2(r)
+	}
+	return rows
+}
+
+func TestStickyPromptPinsTheMessageAboveTheView(t *testing.T) {
+	m := selModel(stickyConv())
+	lines := m.previewLines()
+	prompts := promptStarts(lines)
+	if len(prompts) != 2 {
+		t.Fatalf("prompt rows %v, want 2", prompts)
+	}
+	rows := m.previewMessageRows(m.filtered[0].conv)
+	top := prompts[0] + 5 // inside the first reply
+	m.previewScroll = len(lines) - (rows - 1) - top
+	start, _, sticky := m.previewWindow(lines, rows)
+	if sticky != prompts[0] || start != top {
+		t.Fatalf("window start %d sticky %d, want %d and %d", start, sticky, top, prompts[0])
+	}
+	drawn := messageRows(m)
+	if !strings.HasPrefix(strings.TrimSpace(drawn[0]), "❯ first question about widgets …") {
+		t.Errorf("pinned row %q, want the first question cut with …", drawn[0])
+	}
+	if want := strings.TrimRight(strip2(unmarkAll([]string{lines[top]})[0]), " "); strings.TrimRight(drawn[1], " │┃") != want {
+		t.Errorf("row under the pin %q, want line %d %q: the pin must not cover it", drawn[1], top, want)
+	}
+	if len(drawn) != rows {
+		t.Errorf("%d rows drawn, want %d", len(drawn), rows)
+	}
+
+	// Past the second question, it's the one pinned.
+	m.previewScroll = len(lines) - (rows - 1) - (prompts[1] + 3)
+	if drawn := messageRows(m); !strings.Contains(drawn[0], "❯ second question about gadgets") || strings.Contains(drawn[0], "…") {
+		t.Errorf("pinned row %q, want the whole second question", drawn[0])
+	}
+
+	// With the question itself on screen, nothing is pinned.
+	m.previewScroll = m.maxPreviewScroll()
+	if _, _, s := m.previewWindow(lines, rows); s != -1 {
+		t.Errorf("pinned line %d at the top of the conversation, want none", s)
+	}
+	m.previewScroll = len(lines) - rows - prompts[1] // the second question on the top row
+	if _, _, s := m.previewWindow(lines, rows); s != -1 {
+		t.Errorf("pinned line %d with its question on the top row, want none", s)
+	}
+	m.previewScroll = len(lines) - rows - prompts[1] + 1 // on the second row: the pin would push it off
+	if _, _, s := m.previewWindow(lines, rows); s != -1 {
+		t.Errorf("pinned line %d with a question on the second row, want none", s)
+	}
+}
+
+func TestStickyPromptNeverWhileSearching(t *testing.T) {
+	m := selModel(stickyConv())
+	m.textInput.SetValue("reply")
+	lines := m.previewLines()
+	m.previewScroll = m.maxPreviewScroll() / 2
+	if _, _, s := m.previewWindow(lines, m.previewMessageRows(m.filtered[0].conv)); s != -1 {
+		t.Errorf("pinned line %d with a search typed, want none", s)
+	}
+}
+
+func TestJumpToBottomBar(t *testing.T) {
+	m := selModel(stickyConv())
+	if rows := messageRows(m); strings.Contains(strings.Join(rows, "\n"), "Jump to bottom") {
+		t.Fatal("Jump to bottom shown at the newest message")
+	}
+	m.previewScroll = 20
+	rows := messageRows(m)
+	if !strings.Contains(rows[len(rows)-1], strings.TrimSpace(jumpBarLong)) {
+		t.Fatalf("bottom row %q, want the Jump to bottom bar", rows[len(rows)-1])
+	}
+	if a, b := m.View(), m.View(); a != b {
+		t.Error("two idle frames differ")
+	}
+
+	// A click on it goes to the newest message.
+	x, y := screenOf(t, m, "Jump to bottom")
+	m, _ = mouse(m, x+2, y, tea.MouseActionPress)
+	m, _ = mouse(m, x+2, y, tea.MouseActionRelease)
+	if m.previewScroll != 0 {
+		t.Errorf("previewScroll %d after a click on Jump to bottom, want 0", m.previewScroll)
+	}
+
+	// A click elsewhere on that row doesn't.
+	m.previewScroll = 20
+	_, y = screenOf(t, m, "Jump to bottom")
+	_, _, paneX := m.msgArea()
+	m, _ = mouse(m, paneX+1, y, tea.MouseActionPress)
+	m, _ = mouse(m, paneX+1, y, tea.MouseActionRelease)
+	if m.previewScroll != 20 {
+		t.Errorf("previewScroll %d after a click beside the bar, want 20", m.previewScroll)
+	}
+}
+
+func TestShiftArrowsJumpToTheEnds(t *testing.T) {
+	m := selModel(stickyConv())
+	r, _ := m.Update(tea.KeyMsg{Type: tea.KeyShiftUp})
+	m = r.(model)
+	if want := m.maxPreviewScroll(); want == 0 || m.previewScroll != want {
+		t.Fatalf("previewScroll %d after Shift+↑, want the oldest message (%d)", m.previewScroll, want)
+	}
+	r, _ = m.Update(tea.KeyMsg{Type: tea.KeyShiftDown})
+	m = r.(model)
+	if m.previewScroll != 0 {
+		t.Errorf("previewScroll %d after Shift+↓, want 0", m.previewScroll)
+	}
+	if !movesOnly(tea.KeyMsg{Type: tea.KeyShiftDown}) || !movesOnly(tea.KeyMsg{Type: tea.KeyShiftUp}) {
+		t.Error("Shift+↑/↓ only scroll: they shouldn't re-sort the list")
+	}
+}
+
+func TestJumpBarFitsThePane(t *testing.T) {
+	for _, w := range []int{10, 20, 30, 80} {
+		line := withJumpBar(strings.Repeat("x", w), w)
+		if got := ansi.StringWidth(line); got != w {
+			t.Errorf("width %d: bar line is %d wide", w, got)
+		}
+	}
+	if jumpBarText(10) != "" {
+		t.Error("a bar on a 10-column pane")
+	}
+}

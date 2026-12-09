@@ -88,8 +88,12 @@ func (m model) pointAt(x, y int) (selPoint, bool) {
 	if y < top || y >= top+rows || len(lines) == 0 {
 		return selPoint{}, false
 	}
-	start, _ := scrollWindow(len(lines), rows, m.previewScroll)
-	line := min(start+y-top, len(lines)-1)
+	start, _, sticky := m.previewWindow(lines, rows)
+	row := y - top
+	if sticky >= 0 { // the pinned prompt takes the top row: it's the first line under it
+		row = max(row-1, 0)
+	}
+	line := min(start+row, len(lines)-1)
 	col := min(max(x-left, 0), max(m.paneWidth()-2, 0)) // never the scrollbar's column
 	return selPoint{line, col}, true
 }
@@ -154,6 +158,11 @@ func (m model) selectRelease() model {
 // under it, or show or hide the details from the summary line.
 func (m *model) clickPreview(x, y int) {
 	if len(m.filtered) == 0 {
+		return
+	}
+	if m.onJumpBar(x, y) { // the mouse's Shift+↓
+		stats.Record("tui.jump_bottom", stats.Mouse)
+		m.previewScroll = 0
 		return
 	}
 	_, _, previewTop := m.listLayout()

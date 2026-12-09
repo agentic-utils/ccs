@@ -70,6 +70,8 @@ var Registry = []Info{
 	{"tui.fork", "^F fork a session"},
 	{"tui.search", "type a search"},
 	{"tui.hit_jump", "^] / ^\\ jump to the next or previous search hit"},
+	{"tui.jump_bottom", "Shift+↓ or click Jump to bottom: the preview's newest message"},
+	{"tui.jump_top", "Shift+↑: the preview's oldest message"},
 	{"tui.links", "^O: open the session's popup (PRs, lists, links, artifacts)"},
 	{"tui.popup_tab", "^O then Tab, ←/→ or a click: switch tab"},
 	{"tui.link_open", "open a link (from ^O or a click)"},

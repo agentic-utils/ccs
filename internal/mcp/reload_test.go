@@ -88,8 +88,8 @@ func TestReloadReport(t *testing.T) {
 	reloadSleep = func(time.Duration) {}
 
 	var out bytes.Buffer
-	reloadReport(hookEdit{Changed: []string{"ConfigChange"}}, changedAt, &out)
-	if !strings.Contains(out.String(), "No restart needed") || !strings.Contains(out.String(), "From the next change") {
+	reloadReport(hookEdit{Changed: []string{"ConfigChange"}}, changedAt, &out, false)
+	if out.String() != reloadNote+"\n" {
 		t.Errorf("the edit that adds ConfigChange can't confirm: %s", out.String())
 	}
 
@@ -98,15 +98,16 @@ func TestReloadReport(t *testing.T) {
 	now := changedAt
 	reloadNow = func() time.Time { now = now.Add(time.Second); return now }
 	out.Reset()
-	reloadReport(hookEdit{Changed: []string{"Stop"}, ConfirmsReload: true}, changedAt, &out)
-	if s := out.String(); !strings.Contains(s, "1 of 2") || !strings.Contains(s, "bbbbbbbb") || strings.Contains(s, "worker") {
+	reloadReport(hookEdit{Changed: []string{"Stop"}, ConfirmsReload: true}, changedAt, &out, false)
+	want := "1 of 2 running sessions reloaded it; no reply within 8s from:\n  ✗ bbbbbbbb\nrestart those if they don't pick up the change\n"
+	if s := out.String(); s != want {
 		t.Errorf("names the one that didn't reload: %s", s)
 	}
 
 	configChange(t, "bbbbbbbb-2", changedAt.Add(time.Second))
 	out.Reset()
-	reloadReport(hookEdit{Changed: []string{"Stop"}, ConfirmsReload: true}, changedAt, &out)
-	if !strings.Contains(out.String(), "No restart needed: all 2") {
+	reloadReport(hookEdit{Changed: []string{"Stop"}, ConfirmsReload: true}, changedAt, &out, false)
+	if out.String() != "no restart needed: all 2 running sessions reloaded it\n" {
 		t.Errorf("both reloaded: %s", out.String())
 	}
 }
@@ -115,7 +116,7 @@ func TestEditReportsWhatItChanged(t *testing.T) {
 	path := claudeSettingsPath()
 	t.Cleanup(func() { os.Remove(path); os.Remove(path + backupSuffix); os.Remove(path + removedSuffix) })
 	os.WriteFile(path, []byte(`{"hooks":{"PermissionRequest":[{"matcher":"*","hooks":[{"type":"command","command":"/opt/homebrew/bin/ccs hook permission","timeout":1860}]}]}}`), 0o600)
-	_, edit, err := editHookSettingsReport(path, true)
+	edit, err := editHookSettingsReport(path, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +125,7 @@ func TestEditReportsWhatItChanged(t *testing.T) {
 	}
 	b, _ := os.ReadFile(path)
 	os.WriteFile(path, []byte(strings.Replace(string(b), "hook stop", "hook stop-old", 1)), 0o600)
-	_, edit, _ = editHookSettingsReport(path, true)
+	edit, _ = editHookSettingsReport(path, true)
 	if !edit.ConfirmsReload || edit.OldPermission != HookTimeout {
 		t.Errorf("with ConfigChange installed: %+v", edit)
 	}

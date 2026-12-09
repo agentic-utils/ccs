@@ -278,7 +278,7 @@ func TestHookInstallBoth(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
 	os.WriteFile(path, []byte(`{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"notify-me"}]}]}}`), 0o600)
 	msg, err := editHookSettings(path, true)
-	if err != nil || !strings.Contains(msg, "PermissionRequest, Stop, SessionStart, PreToolUse and ConfigChange hooks") {
+	if err != nil || strings.Count(msg, " added\n") != len(ourHooks) {
 		t.Fatalf("installs both: %v %q", err, msg)
 	}
 	var s struct {
@@ -300,13 +300,13 @@ func TestHookInstallBoth(t *testing.T) {
 	hooks["Stop"] = withoutOursFor(hooks["Stop"].([]any), "stop")
 	out, _ := json.Marshal(m)
 	os.WriteFile(path, out, 0o600)
-	if msg, _ := editHookSettings(path, true); !strings.Contains(msg, "added ccs's Stop hook") {
+	if msg, _ := editHookSettings(path, true); !strings.Contains(msg, "+ Stop               added") || !strings.Contains(msg, "✓ PermissionRequest  up to date") {
 		t.Errorf("adds only the missing one: %q", msg)
 	}
-	if msg, _ := editHookSettings(path, true); !strings.Contains(msg, "already") {
-		t.Errorf("both there: already: %q", msg)
+	if msg, _ := editHookSettings(path, true); !strings.Contains(msg, "up to date in") || strings.Count(msg, "\n") != 1 {
+		t.Errorf("both there: one line: %q", msg)
 	}
-	if msg, _ := editHookSettings(path, false); !strings.Contains(msg, "removed ccs's PermissionRequest, Stop, SessionStart, PreToolUse and ConfigChange hooks") {
+	if msg, _ := editHookSettings(path, false); strings.Count(msg, "removed") != len(ourHooks) {
 		t.Errorf("removes both: %q", msg)
 	}
 	b, _ = os.ReadFile(path)

@@ -321,7 +321,7 @@ func TestPreviewReadable(t *testing.T) {
 		t.Errorf("markdown markers should be rendered, not shown:\n%s", plain)
 	}
 	joined := strings.Join(lines, "\n")
-	if !strings.Contains(joined, "\033[1mbuild\033[22m") || !strings.Contains(joined, "\033[36mdocker build\033[39m") {
+	if !strings.Contains(joined, "\033[1mbuild\033[22m") || !strings.Contains(joined, "\033[38;5;153mdocker build\033[39m") {
 		t.Error("bold and inline code should be styled")
 	}
 	// A wrapped bullet's continuation lines line up with its text.
@@ -790,7 +790,7 @@ func TestLinksClickable(t *testing.T) {
 	lines := renderBody(text, "", 30)
 	for _, want := range []string{
 		"\033]8;;https://github.com/a/b/pull/7\033\\the\033]8;;\033\\",
-		"\033]8;;https://example.com/x?y=1\033\\https://example.com/x?y=1\033]8;;\033\\\033[24m.",
+		"\033]8;;https://example.com/x?y=1\033\\https://example.com/x?y=1\033]8;;\033\\\033[24;39m.",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing clickable link %q in:\n%q", want, joined)
@@ -843,7 +843,7 @@ func TestWrappedLinkStaysContainedAndClickable(t *testing.T) {
 		if strings.Count(l, "\033]8;;https") != strings.Count(l, "\033]8;;\033\\") {
 			t.Errorf("line %d leaves the link open: %q", i, l)
 		}
-		if strings.Contains(l, "\033[4m") && !strings.HasSuffix(l, "\033[0m") && !strings.HasSuffix(l, "\033[24m") {
+		if strings.Contains(l, "\033[94;4m") && !strings.HasSuffix(l, "\033[0m") && !strings.HasSuffix(l, "\033[24;39m") {
 			t.Errorf("line %d leaves the underline open: %q", i, l)
 		}
 	}

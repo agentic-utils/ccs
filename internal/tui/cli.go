@@ -742,7 +742,11 @@ func Main(v string) {
 	}
 	extra = append(extra, sessions.ResumeRemoteControlArgs(*conv, extra)...)
 	// On the account it last ran on (through cswap run), else claude itself.
-	execArgs := sessions.ResumeArgs(claudePath, conv.SessionID, extra)
+	execArgs, err := sessions.ResumeArgs(claudePath, *conv, extra)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
 	bin := execArgs[0]
 	execArgs[0] = filepath.Base(bin)
 

@@ -2,6 +2,8 @@ package sessions
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -16,30 +18,87 @@ import (
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
-// accountFixture is one made-up cswap profile, 4-pat_example.test, logged in
-// as pat@example.test, with a fake cswap on PATH and the account records in
-// a temp folder. It returns the profile's sessions folder.
+// Made-up ids: one login (accountA) in two organisations, and a second
+// login (accountB) in the team one, as cswap keeps them in three slots.
+const (
+	accountA = "aaaaaaaa-0000-4000-8000-000000000001"
+	accountB = "bbbbbbbb-0000-4000-8000-000000000002"
+	orgHome  = "11111111-0000-4000-8000-000000000001"
+	orgTeam  = "22222222-0000-4000-8000-000000000002"
+)
+
+var (
+	ownerHome = transcript.Owner{Account: accountA, Org: orgHome}
+	ownerTeam = transcript.Owner{Account: accountA, Org: orgTeam}
+	ownerB    = transcript.Owner{Account: accountB, Org: orgTeam}
+)
+
+// cswapSequence is cswap's sequence.json for the three made-up slots, slot
+// 1 active.
+const cswapSequence = `{"activeAccountNumber": 1, "accounts": {
+ "1": {"email": "pat@example.test", "uuid": "` + accountA + `", "organizationUuid": "` + orgHome + `", "organizationName": "Example Home"},
+ "2": {"email": "pat@example.test", "uuid": "` + accountA + `", "organizationUuid": "` + orgTeam + `", "organizationName": "Example Team"},
+ "3": {"email": "sam@example.test", "uuid": "` + accountB + `", "organizationUuid": "` + orgTeam + `", "organizationName": "Example Team"}}}`
+
+// loginJSON is a .claude.json logged in as o.
+func loginJSON(o transcript.Owner, email, org string) []byte {
+	return []byte(fmt.Sprintf(`{"oauthAccount":{"accountUuid":%q,"organizationUuid":%q,"emailAddress":%q,"organizationName":%q}}`, o.Account, o.Org, email, org))
+}
+
+// accountFixture is one made-up cswap profile, 2-pat_example.test, logged in
+// as slot 2's account (pat@example.test in Example Team), cswap's slots in
+// a temp file, the default login slot 1's, a fake cswap on PATH and the
+// account records in a temp folder. It returns the profile's sessions
+// folder and cswap's path.
 func accountFixture(t *testing.T) (profileSessions, cswap string) {
 	t.Helper()
 	root := t.TempDir()
-	home := filepath.Join(root, "4-pat_example.test")
+	home := filepath.Join(root, "2-pat_example.test")
 	profileSessions = filepath.Join(home, "sessions")
 	os.MkdirAll(profileSessions, 0o700)
-	os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"oauthAccount":{"emailAddress":"pat@example.test"}}`), 0o600)
+	os.WriteFile(filepath.Join(home, ".claude.json"), loginJSON(ownerTeam, "pat@example.test", "Example Team"), 0o600)
+	seq := filepath.Join(root, "sequence.json")
+	os.WriteFile(seq, []byte(cswapSequence), 0o600)
+	def := filepath.Join(root, "default.claude.json")
+	os.WriteFile(def, loginJSON(ownerHome, "pat@example.test", "Example Home"), 0o600)
 	bin := t.TempDir()
 	cswap = filepath.Join(bin, "cswap")
 	os.WriteFile(cswap, []byte("#!/bin/sh\nexit 0\n"), 0o700)
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	oldHomes, oldLook, oldSettings := ProfileHomes, LookCswap, state.SettingsPath
+	oldHomes, oldLook, oldSettings, oldSeq, oldDef := ProfileHomes, LookCswap, state.SettingsPath, CswapSequencePath, DefaultClaudeJSON
 	ProfileHomes = func() []string { return []string{home} }
 	LookCswap = func() (string, error) { return exec.LookPath("cswap") }
+	CswapSequencePath = func() string { return seq }
+	DefaultClaudeJSON = func() string { return def }
 	state.SettingsPath = filepath.Join(t.TempDir(), "settings.json")
-	noted, profileAccounts = sync.Map{}, sync.Map{}
+	noted, profileOwners = sync.Map{}, sync.Map{}
 	t.Cleanup(func() {
-		ProfileHomes, LookCswap, state.SettingsPath = oldHomes, oldLook, oldSettings
-		noted, profileAccounts = sync.Map{}, sync.Map{}
+		ProfileHomes, LookCswap, state.SettingsPath, CswapSequencePath, DefaultClaudeJSON = oldHomes, oldLook, oldSettings, oldSeq, oldDef
+		noted, profileOwners = sync.Map{}, sync.Map{}
 	})
 	return profileSessions, cswap
+}
+
+// projectsFixture points the transcripts at a temp folder and writes one
+// for id in it, with lines.
+func projectsFixture(t *testing.T, id string, lines ...string) string {
+	t.Helper()
+	projects := t.TempDir()
+	os.MkdirAll(filepath.Join(projects, "-w"), 0o700)
+	path := filepath.Join(projects, "-w", id+".jsonl")
+	body := `{"type":"user","sessionId":"` + id + `","cwd":"/w","message":{"role":"user","content":"hi"}}` + "\n"
+	for _, l := range lines {
+		body += l + "\n"
+	}
+	os.WriteFile(path, []byte(body), 0o600)
+	old := transcript.GetProjectsDir
+	transcript.GetProjectsDir = func() string { return projects }
+	t.Cleanup(func() { transcript.GetProjectsDir = old })
+	return path
+}
+
+func ownerLine(o transcript.Owner) string {
+	return fmt.Sprintf(`{"type":"session-owner","accountUuid":%q,"organizationUuid":%q,"sessionId":"s"}`, o.Account, o.Org)
 }
 
 func TestScanFindsASessionInACswapProfileAndRemembersItsAccount(t *testing.T) {
@@ -65,17 +124,20 @@ func TestScanFindsASessionInACswapProfileAndRemembersItsAccount(t *testing.T) {
 	if f, err := ReadSessionFile(pid); err != nil || f.Name != "on-other-account" {
 		t.Errorf("its file is read from its profile: %+v, %v", f, err)
 	}
-	if a := AccountOf(pid); a != "pat@example.test" {
-		t.Errorf("its account is its profile's login: %q", a)
+	if o := pidOwner(pid); o != ownerTeam {
+		t.Errorf("its account is its profile's login, by its ids: %+v", o)
 	}
-	if a := AccountOf(os.Getpid()); a != "" {
-		t.Errorf("a default-login session has none: %q", a)
+	if o := pidOwner(os.Getpid()); o.Known() {
+		t.Errorf("a default-login session's is its transcript's, not the default login's now: %+v", o)
 	}
-	if a := AccountFor("id-elsewhere"); a != "pat@example.test" {
-		t.Errorf("the scan remembers its account for a later resume: %q", a)
+	if o := ClaudeOwner(transcript.Conversation{SessionID: "id-elsewhere"}); o != ownerTeam {
+		t.Errorf("the scan remembers its account for a session whose transcript doesn't say yet: %+v", o)
 	}
-	if a := AccountFor("id-on-default-" + fmt.Sprint(os.Getpid())); a != "" {
-		t.Errorf("nothing recorded for the default login: %q", a)
+	if o := ClaudeOwner(transcript.Conversation{SessionID: "id-on-default-" + fmt.Sprint(os.Getpid())}); o.Known() {
+		t.Errorf("nothing recorded for the default login: %+v", o)
+	}
+	if a := AccountOf(transcript.Conversation{SessionID: "id-elsewhere"}); a.String() != "claude · slot 2 · Example Team" || a.Slot != 2 {
+		t.Errorf("shown as its cswap slot and organisation: %+v", a)
 	}
 }
 
@@ -88,17 +150,6 @@ func TestPeerTokenIsReadBesideTheProfilesSessionFile(t *testing.T) {
 	os.WriteFile(filepath.Join(profile, fmt.Sprintf("%d.%x.key", pid, sha256.Sum256([]byte(sock)))), []byte(`{"peerToken":"tok"}`), 0o600)
 	if got := PeerToken(pid, sock); got != "tok" {
 		t.Errorf("the key beside its session file: %q", got)
-	}
-}
-
-func TestProfileAccountFallsBackToTheSlotNumber(t *testing.T) {
-	home := filepath.Join(t.TempDir(), "7-sam_example.test")
-	os.MkdirAll(home, 0o700)
-	if a := profileAccount(home); a != "7" {
-		t.Errorf("no readable login: the slot from the folder's name, got %q", a)
-	}
-	if a := profileAccount(filepath.Join(t.TempDir(), "no-slot")); a != "" {
-		t.Errorf("not a cswap profile's name: nothing, got %q", a)
 	}
 }
 
@@ -132,13 +183,13 @@ func TestLaunchWithAnAccountRunsCswapAndRecordsTheParent(t *testing.T) {
 		write("1.json", os.Getpid(), "helper")
 		return "/dev/ttys042", nil
 	}
-	l, err := LaunchSession(LaunchOpts{Name: "helper", Brief: "look into it", Cwd: t.TempDir(), Account: "pat@example.test", RecordParent: true})
+	l, err := LaunchSession(LaunchOpts{Name: "helper", Brief: "look into it", Cwd: t.TempDir(), Account: "sam@example.test", RecordParent: true})
 	if err != nil || l.PID != os.Getpid() {
 		t.Fatalf("launched: %+v, %v", l, err)
 	}
 	body, _ := os.ReadFile(script)
-	if !strings.Contains(string(body), "exec '"+cswap+"' run 'pat@example.test' -- ") {
-		t.Errorf("the launcher runs claude through cswap:\n%s", body)
+	if !strings.Contains(string(body), "exec '"+cswap+"' run '3' -- ") {
+		t.Errorf("an email only one slot has goes to cswap as that slot, so cswap never chooses:\n%s", body)
 	}
 	if p := LoadParents().Parents["helper"]; p.Parent != "boss" {
 		t.Errorf("the parent is recorded as for any launch: %+v", p)
@@ -149,6 +200,8 @@ func TestLaunchRefusesAnAccountItCantUse(t *testing.T) {
 	sessionsFixture(t)
 	stubLaunch(t)
 	accountFixture(t)
+	opened := false
+	OpenLaunchTab = func(string) (string, error) { opened = true; return "", errors.New("no") }
 	cwd := t.TempDir()
 	for _, c := range []struct {
 		o    LaunchOpts
@@ -157,10 +210,15 @@ func TestLaunchRefusesAnAccountItCantUse(t *testing.T) {
 		{LaunchOpts{Name: "x", Brief: "b", Cwd: cwd, Account: "--switch"}, "slot number, email or alias"},
 		{LaunchOpts{Name: "x", Brief: "b", Cwd: cwd, Account: "a b"}, "slot number, email or alias"},
 		{LaunchOpts{Name: "x", Brief: "b", Cwd: cwd, Account: "3", Codex: true}, "not with --codex"},
+		{LaunchOpts{Name: "x", Brief: "b", Cwd: cwd, Account: "pat@example.test"}, "pat@example.test is in 2 cswap slots (1 · Example Home, 2 · Example Team): give the slot number"},
+		{LaunchOpts{Name: "x", Brief: "b", Cwd: cwd, Account: "PAT@example.test"}, "in 2 cswap slots"},
 	} {
 		if _, err := LaunchSession(c.o); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%+v: refused with %q, got %v", c.o, c.want, err)
 		}
+	}
+	if opened {
+		t.Error("a refused account opens no tab")
 	}
 	LookCswap = func() (string, error) { return "", exec.ErrNotFound }
 	if _, err := LaunchSession(LaunchOpts{Name: "x", Brief: "b", Cwd: cwd, Account: "3"}); err == nil || !strings.Contains(err.Error(), "cswap isn't installed") {
@@ -168,56 +226,81 @@ func TestLaunchRefusesAnAccountItCantUse(t *testing.T) {
 	}
 }
 
-func TestAResumeGoesToTheAccountTheSessionLastRanOn(t *testing.T) {
+func TestAResumeGoesToTheSlotHoldingItsAccount(t *testing.T) {
 	write := sessionsFixture(t)
 	stubLaunch(t)
 	_, cswap := accountFixture(t)
-	NoteAccount("id-earlier", "pat@example.test")
+	projectsFixture(t, "id-team", ownerLine(ownerHome), ownerLine(ownerTeam)) // resumed later on the team org: the latest wins
 
-	if args := ResumeArgs("/bin/claude", "id-earlier", []string{"--fork-session"}); !slices.Equal(args, []string{cswap, "run", "pat@example.test", "--", "--resume", "id-earlier", "--fork-session"}) {
-		t.Errorf("a tab's resume runs it through cswap on its account: %v", args)
+	conv := transcript.Conversation{SessionID: "id-team"}
+	if args, err := ResumeArgs("/bin/claude", conv, []string{"--fork-session"}); err != nil || !slices.Equal(args, []string{cswap, "run", "2", "--", "--resume", "id-team", "--fork-session"}) {
+		t.Errorf("a tab's resume runs it through cswap on the slot with its account and organisation, never the shared email: %v, %v", args, err)
 	}
-	if args := ResumeArgs("/bin/claude", "id-never-seen", nil); !slices.Equal(args, []string{"/bin/claude", "--resume", "id-never-seen"}) {
-		t.Errorf("one never seen on another account: claude itself: %v", args)
+	conv.Owner = ownerHome
+	if args, err := ResumeArgs("/bin/claude", conv, nil); err != nil || !slices.Equal(args, []string{"/bin/claude", "--resume", "id-team"}) {
+		t.Errorf("on the account the default login is: claude itself: %v, %v", args, err)
+	}
+	if args, err := ResumeArgs("/bin/claude", transcript.Conversation{SessionID: "id-never-seen"}, nil); err != nil || !slices.Equal(args, []string{"/bin/claude", "--resume", "id-never-seen"}) {
+		t.Errorf("one that never said: claude itself: %v, %v", args, err)
+	}
+	stranger := transcript.Owner{Account: accountB, Org: orgHome}
+	if _, err := ResumeArgs("/bin/claude", transcript.Conversation{SessionID: "id-x", Owner: stranger}, nil); !errors.Is(err, ErrAccount) || !strings.Contains(err.Error(), "no cswap slot holds") {
+		t.Errorf("an account no slot holds: refused, never the default login: %v", err)
 	}
 
-	projects := t.TempDir()
-	os.MkdirAll(filepath.Join(projects, "-w"), 0o700)
-	os.WriteFile(filepath.Join(projects, "-w", "id-earlier.jsonl"), []byte(`{"type":"user","sessionId":"id-earlier","cwd":"/w","message":{"role":"user","content":"hi"}}`+"\n"), 0o600)
-	oldProjects := transcript.GetProjectsDir
-	transcript.GetProjectsDir = func() string { return projects }
-	t.Cleanup(func() { transcript.GetProjectsDir = oldProjects })
 	var script string
 	OpenLaunchTab = func(s string) (string, error) {
 		script = s
 		write("1.json", os.Getpid(), "back")
 		return "/dev/ttys042", nil
 	}
-	if _, err := LaunchSession(LaunchOpts{Name: "back", Resume: "id-earlier", Cwd: t.TempDir()}); err != nil {
+	if _, err := LaunchSession(LaunchOpts{Name: "back", Resume: "id-team", Cwd: t.TempDir()}); err != nil {
 		t.Fatal(err)
 	}
 	body, _ := os.ReadFile(script)
-	if !strings.Contains(string(body), "run 'pat@example.test' -- --resume 'id-earlier'") {
-		t.Errorf("ccs launch --resume with no --account takes the one it last ran on:\n%s", body)
-	}
-
-	NoteAccount("id-earlier", "")
-	if a := AccountFor("id-earlier"); a != "" {
-		t.Errorf("seen on the default login again: forgotten, got %q", a)
+	if !strings.Contains(string(body), "run '2' -- --resume 'id-team'") {
+		t.Errorf("ccs launch --resume with no --account takes the slot it last ran on:\n%s", body)
 	}
 }
 
-func TestNoteAccountKeepsOthersAndDropsOldOnes(t *testing.T) {
+func TestAResumeWithNoCswapIsClaudeItself(t *testing.T) {
+	accountFixture(t)
+	CswapSequencePath = func() string { return filepath.Join(t.TempDir(), "none.json") }
+	if acct, err := ResumeAccount("id", ownerB); err != nil || acct != "" {
+		t.Errorf("no cswap: nowhere else to start it: %q, %v", acct, err)
+	}
+}
+
+func TestAnOlderRecordsSharedEmailIsRefused(t *testing.T) {
 	accountFixture(t)
 	withAccounts(func(m map[string]accountRec) bool {
-		m["ancient"] = accountRec{Account: "1", At: time.Now().Add(-accountKeep - time.Hour)}
-		m["recent"] = accountRec{Account: "2", At: time.Now()}
+		m["old-shared"] = accountRec{Account: "pat@example.test", At: time.Now()}
+		m["old-single"] = accountRec{Account: "sam@example.test", At: time.Now()}
 		return true
 	})
-	NoteAccount("new", "3")
+	if _, err := ResumeAccount("old-shared", transcript.Owner{}); !errors.Is(err, ErrAccount) {
+		t.Errorf("an email two slots share can't say which: %v", err)
+	}
+	if acct, err := ResumeAccount("old-single", transcript.Owner{}); err != nil || acct != "3" {
+		t.Errorf("an email one slot has is that slot: %q, %v", acct, err)
+	}
+}
+
+func TestNoteOwnerKeepsOthersAndDropsOldOnes(t *testing.T) {
+	accountFixture(t)
+	withAccounts(func(m map[string]accountRec) bool {
+		m["ancient"] = accountRec{AccountUUID: accountA, OrgUUID: orgHome, At: time.Now().Add(-accountKeep - time.Hour)}
+		m["recent"] = accountRec{AccountUUID: accountB, OrgUUID: orgTeam, At: time.Now()}
+		return true
+	})
+	NoteOwner("new", ownerTeam)
+	NoteOwner("ignored", transcript.Owner{Account: "not-a-uuid", Org: orgTeam})
 	m := loadAccounts()
-	if _, ok := m["ancient"]; ok || m["recent"].Account != "2" || m["new"].Account != "3" {
+	if _, ok := m["ancient"]; ok || m["recent"].owner() != ownerB || m["new"].owner() != ownerTeam {
 		t.Errorf("old records go, the rest stay: %+v", m)
+	}
+	if _, ok := m["ignored"]; ok {
+		t.Errorf("only ids are recorded: %+v", m)
 	}
 }
 
@@ -231,8 +314,8 @@ func TestRestartKeepsTheAccount(t *testing.T) {
 	if _, err := RestartSession(RestartOpts{Name: "worker"}); err != nil {
 		t.Fatal(err)
 	}
-	if len(r.launches) != 1 || r.launches[0].Account != "pat@example.test" {
-		t.Errorf("a session on another account is resumed on it: %+v", r.launches)
+	if len(r.launches) != 1 || r.launches[0].Account != "2" {
+		t.Errorf("a session on another account is resumed on its slot: %+v", r.launches)
 	}
 
 	r = newRestartFixture(t)
@@ -240,7 +323,112 @@ func TestRestartKeepsTheAccount(t *testing.T) {
 	from = filepath.Join(GetSessionsDir(), fmt.Sprintf("%d.json", r.pid))
 	os.Rename(from, filepath.Join(profile, filepath.Base(from)))
 	_, err := RestartSession(RestartOpts{Name: "worker"})
-	if err == nil || !strings.Contains(err.Error(), "--account 'pat@example.test'") {
-		t.Errorf("the command that brings it back names the account: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "--account '2'") {
+		t.Errorf("the command that brings it back names the slot: %v", err)
+	}
+}
+
+func TestRestartOnAnotherAccount(t *testing.T) {
+	r := newRestartFixture(t)
+	accountFixture(t)
+	if _, err := RestartSession(RestartOpts{Name: "worker", Account: "sam@example.test"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.launches) != 1 || r.launches[0].Account != "3" {
+		t.Errorf("moved to the account asked for, as its slot: %+v", r.launches)
+	}
+
+	r = newRestartFixture(t)
+	if _, err := RestartSession(RestartOpts{Name: "worker", Account: "pat@example.test"}); err == nil || !strings.Contains(err.Error(), "nothing was stopped") || r.signalled != 0 || len(r.launches) != 0 {
+		t.Errorf("a shared email is refused before anything stops: %v, %d stops", err, r.signalled)
+	}
+}
+
+func TestRestartRefusesWhenItCantTellTheAccount(t *testing.T) {
+	r := newRestartFixture(t)
+	accountFixture(t)
+	f, _ := os.OpenFile(r.transcript, os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString(ownerLine(transcript.Owner{Account: accountB, Org: orgHome}) + "\n") // a login no slot holds
+	f.Close()
+	if _, err := RestartSession(RestartOpts{Name: "worker"}); !errors.Is(err, ErrAccount) || r.signalled != 0 {
+		t.Errorf("refused, and nothing stopped: %v, %d stops", err, r.signalled)
+	}
+}
+
+func TestALaunchWhoseTabClosesFailsAtOnce(t *testing.T) {
+	sessionsFixture(t)
+	stubLaunch(t)
+	accountFixture(t)
+	LaunchRetype, LaunchWait = 0, time.Minute
+	OpenLaunchTab = func(string) (string, error) { return "/dev/ttys041", nil }
+	LauncherRunning = func(string, string) bool { return false }
+	RetypeLauncher = func(tty, _ string) error { return fmt.Errorf("%w: no iTerm session on %s", ErrTabGone, tty) }
+	start := time.Now()
+	_, err := LaunchSession(LaunchOpts{Name: "gone", Brief: "b", Cwd: t.TempDir(), Account: "3"})
+	if err == nil || !strings.Contains(err.Error(), "closed by itself") || !strings.Contains(err.Error(), "cswap run 3") {
+		t.Errorf("says the launcher exited, and what it ran: %v", err)
+	}
+	if time.Since(start) > 10*time.Second {
+		t.Errorf("no wait for a session that can't come: %s", time.Since(start))
+	}
+}
+
+// fakeIDToken is a JWT with claims and no real signature.
+func fakeIDToken(claims string) string {
+	enc := base64.RawURLEncoding.EncodeToString
+	return enc([]byte(`{"alg":"none"}`)) + "." + enc([]byte(claims)) + ".sig"
+}
+
+func TestAccountOfEveryAgent(t *testing.T) {
+	accountFixture(t)
+	codex, agy := t.TempDir(), filepath.Join(t.TempDir(), "antigravity-cli")
+	os.MkdirAll(agy, 0o700)
+	oldCodex, oldAgy := transcript.CodexHome, transcript.AgyHome
+	transcript.CodexHome = func() string { return codex }
+	transcript.AgyHome = func() string { return agy }
+	t.Cleanup(func() { transcript.CodexHome, transcript.AgyHome = oldCodex, oldAgy })
+
+	claude := func(o transcript.Owner) string {
+		return AccountOf(transcript.Conversation{SessionID: "c", Owner: o}).String()
+	}
+	if got := claude(ownerB); got != "claude · slot 3 · Example Team" {
+		t.Errorf("a cswap slot: %q", got)
+	}
+	if got := claude(transcript.Owner{}); got != "claude · unknown" {
+		t.Errorf("nothing says: %q", got)
+	}
+	CswapSequencePath = func() string { return filepath.Join(t.TempDir(), "none.json") }
+	if got := claude(ownerHome); got != "claude · pat@example.test · Example Home" {
+		t.Errorf("no cswap: the login that has it: %q", got)
+	}
+
+	conv := transcript.Conversation{Kind: transcript.KindCodex}
+	if got := AccountOf(conv).String(); got != "codex · unknown" {
+		t.Errorf("codex with no login: %q", got)
+	}
+	os.WriteFile(filepath.Join(codex, "auth.json"), []byte(`{"auth_mode":"chatgpt","tokens":{"id_token":"`+fakeIDToken(`{"email":"lee@example.test","https://api.openai.com/auth":{"chatgpt_plan_type":"pro"}}`)+`","access_token":"secret"}}`), 0o600)
+	if got := AccountOf(conv).String(); got != "codex · lee@example.test · pro" {
+		t.Errorf("codex's ChatGPT login and its plan: %q", got)
+	}
+	conv.Plan = "team"
+	if got := AccountOf(conv).String(); got != "codex · lee@example.test · team" {
+		t.Errorf("the plan its own rate limits named wins: %q", got)
+	}
+	os.WriteFile(filepath.Join(codex, "auth.json"), []byte(`{"auth_mode":"apikey","OPENAI_API_KEY":"sk-made-up-and-longer"}`), 0o600)
+	if got := AccountOf(transcript.Conversation{Kind: transcript.KindCodex}).String(); got != "codex · API key" || strings.Contains(got, "sk-") {
+		t.Errorf("an API key, never the key: %q", got)
+	}
+
+	gem := transcript.Conversation{Kind: transcript.KindAgy}
+	if got := AccountOf(gem).String(); got != "agy · unknown" {
+		t.Errorf("agy with nothing set: %q", got)
+	}
+	os.WriteFile(filepath.Join(filepath.Dir(agy), "google_accounts.json"), []byte(`{"active":"kim@example.test","old":[]}`), 0o600)
+	if got := AccountOf(gem).String(); got != "agy · kim@example.test · Google account" {
+		t.Errorf("agy's Google account: %q", got)
+	}
+	os.WriteFile(filepath.Join(agy, "settings.json"), []byte(`{"gcp":{"project":"example-project-1","location":"eu"}}`), 0o600)
+	if got := AccountOf(gem).String(); got != "agy · project example-project-1 · Vertex AI eu" {
+		t.Errorf("agy's Vertex AI project first: %q", got)
 	}
 }

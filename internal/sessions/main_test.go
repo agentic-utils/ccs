@@ -23,6 +23,8 @@ func TestMain(m *testing.M) {
 		os.Unsetenv(k)
 	}
 	dir, _ := os.MkdirTemp("", "ccs-test-sessions")
+	CswapSequencePath = func() string { return filepath.Join(dir, "cswap-sequence.json") } // never the machine's cswap slots
+	DefaultClaudeJSON = func() string { return filepath.Join(dir, "claude.json") }         // never the machine's login
 	state.UpdateLogPath = filepath.Join(dir, "update.log")
 	state.ActivityLogPath = filepath.Join(dir, "activity.log")
 	state.SettingsPath = filepath.Join(dir, "settings.json")

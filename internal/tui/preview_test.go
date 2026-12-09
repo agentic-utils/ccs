@@ -633,7 +633,7 @@ func TestHeaderFirstLineStaysPut(t *testing.T) {
 		// The details go beneath it, indented under its text, and repeat
 		// neither the name nor the size the summary already gives.
 		details := strip2(strings.Join(opened[1:len(m.previewHeader(conv, ""))], "\n"))
-		for _, want := range []string{"  Project: /code/api", "  Session: abc", "  Model:"} {
+		for _, want := range []string{"  Project: /code/api", "  Session: abc", "  Account: claude · unknown", "  Model:"} {
 			if !strings.Contains(details, want) {
 				t.Errorf("width %d: details should have %q:\n%s", width, want, details)
 			}
@@ -679,7 +679,17 @@ func TestHeaderSaysWhenTheTopMessageHappened(t *testing.T) {
 		t.Helper()
 		lines := strings.Split(m.renderPreview(item, 12), "\n")
 		n := len(m.previewHeader(conv, ""))
+		// The window can start on the blank row between two messages, which
+		// belongs to the message above it: its time is the one shown.
+		above := 0
+		for n < len(lines) && !strings.HasPrefix(strings.TrimSpace(strip2(lines[n])), "● reply") {
+			n, above = n+1, 1
+		}
+		if n == len(lines) {
+			t.Fatalf("no message in view:\n%s", strings.Join(lines, "\n"))
+		}
 		i, _ := strconv.Atoi(strings.Fields(strip2(lines[n]))[2]) // "● reply 16 │"
+		i -= above
 		want := humanWhen(transcript.FormatTimestamp(msgs[i].Ts), "Mon 2 Jan 15:04")
 		if !strings.HasSuffix(strip2(lines[0]), " "+want) {
 			t.Errorf("the top message's date and time should end the first line, want %q: %q", want, strip2(lines[0]))

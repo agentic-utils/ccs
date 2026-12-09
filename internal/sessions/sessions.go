@@ -127,7 +127,7 @@ func ScanSessions(prev map[string]LiveSession) map[string]LiveSession {
 		stat            SessionStat
 	}
 	byPid := make(map[int][]candidate)
-	accounts := map[string]string{} // sessions in a cswap profile: their account
+	accounts := map[string]transcript.Owner{} // sessions in a cswap profile: the account it is logged in as
 	files := SessionFiles()
 	defer func() { noteProfileSessions(accounts) }()
 	for _, f := range files {
@@ -143,7 +143,7 @@ func ScanSessions(prev map[string]LiveSession) map[string]LiveSession {
 		if proc.PIDAlive(s.Pid) {
 			byPid[s.Pid] = append(byPid[s.Pid], candidate{s.SessionID, s.ProcStart, s.Kind, s.Stat()})
 			if d := filepath.Dir(f); d != GetSessionsDir() {
-				accounts[s.SessionID] = cachedProfileAccount(filepath.Dir(d))
+				accounts[s.SessionID] = profileOwner(filepath.Dir(d))
 			}
 		}
 	}
@@ -303,7 +303,10 @@ func OpenResumeTab(conv transcript.Conversation, claudeFlags []string) (bool, er
 		if err != nil {
 			return false, nil
 		}
-		args = ResumeArgs(claudePath, conv.SessionID, append(slices.Clone(claudeFlags), ResumeRemoteControlArgs(conv, claudeFlags)...))
+		args, err = ResumeArgs(claudePath, conv, append(slices.Clone(claudeFlags), ResumeRemoteControlArgs(conv, claudeFlags)...))
+		if err != nil {
+			return true, err // handled: never resumed in place on the wrong account
+		}
 	}
 	// tmux first: inside tmux the iTerm tab would land outside the session.
 	if handled, err := ResumeInTmuxWindow(cwd, args); handled {
@@ -1081,8 +1084,9 @@ type LaunchOpts struct {
 	OnTab                    func(tty string) // called once the tab is open, before the wait for the session
 	RecordParent             bool             // note the calling session as its parent (launch_session, ccs launch; never a restart)
 	// Account starts a Claude Code session on that claude.ai account,
-	// through `cswap run <account> --` (a slot number, email or alias). A
-	// resume with none takes the account the session last ran on.
+	// through `cswap run <account> --` (a slot number or alias; an email only
+	// one slot has becomes its number). A resume with none takes the slot
+	// holding the account the session last ran on (ResumeAccount).
 	Account string
 	cswap   string // cswap's path, set by LaunchSession when Account is
 	// RemoteControl starts a Claude Code session with Remote Control on
@@ -1331,7 +1335,19 @@ func launchSession(o LaunchOpts) (Launched, error) {
 		return Launched{}, fmt.Errorf("no %s %q to resume", kind, o.Resume)
 	}
 	if o.Account == "" && o.Resume != "" && !o.Codex && !o.Agy {
-		o.Account = AccountFor(o.Resume) // the account it last ran on, never the default by mistake
+		// The slot holding the account it last ran on, never the default by
+		// mistake, nor an email cswap would have to choose for.
+		acct, err := ResumeAccount(o.Resume, transcript.Owner{})
+		if err != nil {
+			return Launched{}, err
+		}
+		o.Account = acct
+	} else if o.Account != "" && !o.Codex && !o.Agy {
+		acct, err := resolveAccountName(o.Account) // an email several slots share is refused
+		if err != nil {
+			return Launched{}, err
+		}
+		o.Account = acct
 	}
 	if err := checkAccount(o); err != nil {
 		return Launched{}, err
@@ -1440,7 +1456,12 @@ func launchSession(o LaunchOpts) (Launched, error) {
 			// nothing on the tab runs the launcher yet.
 			if !LauncherRunning(tty, script) {
 				state.LogActivity("launch %s: nothing ran the launcher on %s, typing it again", o.Name, tty)
-				if err := RetypeLauncher(tty, script); err != nil {
+				if err := RetypeLauncher(tty, script); errors.Is(err, ErrTabGone) {
+					// Nothing to wait for: what the tab ran has already exited.
+					os.Remove(starting)
+					state.LogActivity("launch %s: its tab on %s closed by itself: the launcher exited at once", o.Name, tty)
+					return Launched{}, launchExitedErr(o, tty, script)
+				} else if err != nil {
 					state.LogActivity("launch %s: couldn't type it again: %v", o.Name, err)
 				}
 			}
@@ -1472,6 +1493,17 @@ func launchSession(o LaunchOpts) (Launched, error) {
 		}
 		Sleep(250 * time.Millisecond)
 	}
+}
+
+// launchExitedErr is a launch whose tab closed by itself before a session
+// registered: the launcher, or what it execs, exited at once. Through cswap
+// run, cswap refusing the account (one it doesn't have, or an email two
+// slots share) is the likely cause, and its error went with the tab.
+func launchExitedErr(o LaunchOpts, tty, script string) error {
+	if o.Account != "" {
+		return fmt.Errorf("%s didn't start: its tab on %s closed by itself, so `cswap run %s` (or the claude it starts) exited at once; run `cswap run %s -- --version` in a terminal to see why", o.Name, tty, o.Account, proc.ShellQuote(o.Account))
+	}
+	return fmt.Errorf("%s didn't start: its tab on %s closed by itself, so the launcher exited at once; run %s in a terminal to see why", o.Name, tty, proc.ShellQuote(script))
 }
 
 // LaunchRetype is how long after typing the launcher ccs checks that
@@ -1516,10 +1548,15 @@ var RetypeLauncher = func(tty, script string) error {
 end tell`, tty, proc.ShellQuote(script))
 	out, err := proc.RunBounded(5*time.Second, nil, "osascript", "-e", as)
 	if err == nil && strings.TrimSpace(string(out)) != "typed" {
-		err = errors.New("no iTerm session on " + tty)
+		err = fmt.Errorf("%w: no iTerm session on %s", ErrTabGone, tty)
 	}
 	return err
 }
+
+// ErrTabGone: the launch's tab has closed. iTerm closes a tab whose process
+// exits, and the launcher execs claude (or cswap run), so a launch that ends
+// at once takes its tab with it.
+var ErrTabGone = errors.New("its tab closed")
 
 // Sleep is time.Sleep, stubbed in tests.
 var Sleep = time.Sleep
@@ -1911,7 +1948,7 @@ func RunLaunch(args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&o.Codex, "codex", false, "start codex instead of claude")
 	fs.BoolVar(&o.Agy, "agy", false, "start agy instead of claude")
 	fs.BoolVar(&o.NoPreamble, "no-preamble", false, "don't start the brief with the text of "+TildePath(PreamblePath()))
-	fs.StringVar(&o.Account, "account", "", "the claude.ai account to start it on, through cswap run: a slot number, email or alias (a resume defaults to the account it last ran on)")
+	fs.StringVar(&o.Account, "account", "", "the claude.ai account to start it on, through cswap run: a slot number or alias, or an email only one cswap slot has (a resume defaults to the slot holding the account it last ran on)")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: ccs launch --name <name> (--brief <file> | --resume <id>) [--codex | --agy] [--account <cswap account>] [--cwd <dir>] [--no-preamble]")
 		fs.PrintDefaults()

@@ -187,7 +187,7 @@ var mcpTools = []map[string]any{
 				"codex":    map[string]any{"type": "boolean", "description": "older spelling of agent codex; refused when agent names another"},
 				"agy":      map[string]any{"type": "boolean", "description": "older spelling of agent agy; refused when agent names another"},
 				"preamble": map[string]any{"type": "boolean", "description": "false to give the brief as it is, without the user's launch preamble; default true"},
-				"account":  map[string]any{"type": "string", "description": "the claude.ai account to start a claude session on, through cswap run: a cswap slot number, email or alias. A resume without one goes to the account the session last ran on"},
+				"account":  map[string]any{"type": "string", "description": "the claude.ai account to start a claude session on, through cswap run: a cswap slot number or alias, or an email only one slot has (an email several slots share, as when one login is in two organisations, is refused: give the slot). A resume without one goes to the cswap slot holding the account and organisation the session last ran on, and is refused when no slot holds it"},
 			},
 			"required": []string{"name", "cwd"},
 		},
@@ -231,6 +231,7 @@ var mcpTools = []map[string]any{
 				"session_id":      map[string]any{"type": "string", "description": "optional: refuse unless the session with this name is still this session id (nothing is stopped otherwise)"},
 				"force":           map[string]any{"type": "boolean", "description": "restart it even mid-turn; default false"},
 				"timeout_seconds": map[string]any{"type": "integer", "description": "restarting your own session: how long to wait for your turn to end before stopping it anyway; default 120, at most 900"},
+				"account":         map[string]any{"type": "string", "description": "optional: resume it on this claude.ai account instead of the one it runs on: a cswap slot number or alias, or an email only one slot has (one several slots share is refused). Not for your own session"},
 			},
 			"required": []string{"name"},
 		},
@@ -673,6 +674,7 @@ func restartCall(name string, raw json.RawMessage) (string, error) {
 		Force   bool   `json:"force"`
 		Timeout int    `json:"timeout_seconds"`
 		ID      string `json:"session_id"`
+		Account string `json:"account"`
 	}
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &a); err != nil {
@@ -687,7 +689,7 @@ func restartCall(name string, raw json.RawMessage) (string, error) {
 	done := make(chan result, 1)
 	go func() {
 		text, err := restartSession(sessions.RestartOpts{
-			Name: name, ID: a.ID, Force: a.Force,
+			Name: name, ID: a.ID, Force: a.Force, Account: a.Account,
 			Timeout: time.Duration(clampInt(a.Timeout, 120, 900)) * time.Second,
 			OnTab:   func(tty string) { tab <- tty },
 		})
@@ -940,6 +942,15 @@ func headerWith(c transcript.Conversation, size string) string {
 		kind, resume = transcript.KindCodex, "codex resume "
 	case transcript.KindAgy:
 		kind, resume = transcript.KindAgy, "agy --conversation "
+	default:
+		// On the cswap slot holding the account it ran on, as a resume from
+		// ccs would: never a bare email, which cswap can't place.
+		switch acct, err := sessions.ResumeAccountOf(c); {
+		case err != nil:
+			resume = "(no cswap slot holds its account: launch_session with account) claude --resume "
+		case acct != "":
+			resume = "cswap run " + acct + " -- --resume "
+		}
 	}
 	return fmt.Sprintf("%s · %s\n  kind %s · session %s · project %s · last active %s (%s) · %s\n  resume: cd %s && %s%s",
 		transcript.GetTopic(c), transcript.ShortModel(c), kind, c.SessionID, c.Cwd, transcript.FormatTimestamp(c.LastTimestamp), transcript.FormatAgo(c.LastTimestamp, time.Now()),
@@ -1018,6 +1029,7 @@ func mcpList(convs []transcript.Conversation, live map[string]sessions.LiveSessi
 	lists := sessions.LoadLists()
 	for i, c := range convs[:min(n, len(convs))] {
 		fmt.Fprintf(&b, "\n%d. %s\n", i+1, Header(c))
+		fmt.Fprintf(&b, "  account: %s\n", sessions.AccountOf(c))
 		if p := parents[c.SessionID]; p != "" {
 			fmt.Fprintf(&b, "  parent: %s\n", p)
 		}

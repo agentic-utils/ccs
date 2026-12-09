@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -298,6 +299,39 @@ func TestUntrustedTextIsCleanedWhereItEnters(t *testing.T) {
 		}
 	})
 
+	t.Run("accounts", func(t *testing.T) {
+		const acct, org = "aaaaaaaa-0000-4000-8000-000000000001", "11111111-0000-4000-8000-000000000001"
+		dir := t.TempDir()
+		seq, codex, agy := filepath.Join(dir, "sequence.json"), filepath.Join(dir, "codex"), filepath.Join(dir, "gemini", "antigravity-cli")
+		os.MkdirAll(codex, 0o700)
+		os.MkdirAll(agy, 0o700)
+		os.WriteFile(seq, []byte(jsonLine(t, map[string]any{"activeAccountNumber": 1, "accounts": map[string]any{
+			"4": map[string]any{"email": "pat@example.test", "uuid": acct, "organizationUuid": org, "organizationName": "Org" + poison}}})), 0o600)
+		os.WriteFile(filepath.Join(codex, "auth.json"), []byte(jsonLine(t, map[string]any{"auth_mode": "chatgpt", "tokens": map[string]any{
+			"id_token": "e30." + base64URL(jsonLine(t, map[string]any{"email": "lee" + poison + "@example.test", "https://api.openai.com/auth": map[string]any{"chatgpt_plan_type": "pro" + poison}})) + ".sig"}})), 0o600)
+		os.WriteFile(filepath.Join(agy, "settings.json"), []byte(jsonLine(t, map[string]any{"gcp": map[string]any{"project": "proj" + poison}})), 0o600)
+		os.WriteFile(filepath.Join(dir, "gemini", "google_accounts.json"), []byte(jsonLine(t, map[string]any{"active": "kim" + poison + "@example.test"})), 0o600)
+		oldSeq, oldCodex, oldAgy := sessions.CswapSequencePath, transcript.CodexHome, transcript.AgyHome
+		sessions.CswapSequencePath = func() string { return seq }
+		transcript.CodexHome = func() string { return codex }
+		transcript.AgyHome = func() string { return agy }
+		t.Cleanup(func() {
+			sessions.CswapSequencePath, transcript.CodexHome, transcript.AgyHome = oldSeq, oldCodex, oldAgy
+		})
+		for _, c := range []transcript.Conversation{
+			{Owner: transcript.Owner{Account: acct, Org: org}},
+			{Kind: transcript.KindCodex},
+			{Kind: transcript.KindAgy},
+		} {
+			if s := sessions.AccountOf(c).String(); poisoned(s) {
+				t.Errorf("an account as shown keeps the poison: %q", s)
+			}
+		}
+		if s := sessions.AccountOf(transcript.Conversation{Owner: transcript.Owner{Account: acct, Org: org}}).String(); s != "claude · slot 4 · Org" {
+			t.Errorf("cleaning lost the organisation: %q", s)
+		}
+	})
+
 	t.Run("Codex rollout", func(t *testing.T) {
 		home := t.TempDir()
 		old := transcript.CodexHome
@@ -322,3 +356,6 @@ func TestUntrustedTextIsCleanedWhereItEnters(t *testing.T) {
 		}
 	})
 }
+
+// base64URL is s as a JWT segment.
+func base64URL(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }

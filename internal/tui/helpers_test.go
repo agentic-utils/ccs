@@ -73,6 +73,8 @@ func TestMain(m *testing.M) {
 	}
 	// Keep tests from writing into the real update log.
 	dir, _ := os.MkdirTemp("", "ccs-test-log")
+	sessions.CswapSequencePath = func() string { return filepath.Join(dir, "cswap-sequence.json") } // never the machine's cswap slots
+	sessions.DefaultClaudeJSON = func() string { return filepath.Join(dir, "claude.json") }         // never the machine's login
 	state.UpdateLogPath = filepath.Join(dir, "update.log")
 	state.ActivityLogPath = filepath.Join(dir, "activity.log")
 	focusRecordPath = filepath.Join(dir, "auto-focus.json")

@@ -1650,6 +1650,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case resumeDoneMsg:
 		m.resuming = false
 		switch {
+		case errors.Is(msg.err, sessions.ErrAccount):
+			m.errorMsg = fmt.Sprintf("Not resumed: %v", msg.err)
 		case msg.err != nil:
 			m.errorMsg = fmt.Sprintf("Opening a new tab timed out, it may still have opened - check before retrying (%v)", msg.err)
 		case msg.opened && !msg.fork:

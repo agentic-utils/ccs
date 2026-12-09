@@ -17,6 +17,8 @@ func TestMain(m *testing.M) {
 	sessions.ProfileHomes = func() []string { return nil } // never the machine's cswap profiles
 	os.Setenv("CCS_NO_STATS", "1")                         // feature stats are tested in internal/stats; nothing else writes them
 	dir, _ := os.MkdirTemp("", "ccs-test-github")
+	sessions.CswapSequencePath = func() string { return filepath.Join(dir, "cswap-sequence.json") } // never the machine's cswap slots
+	sessions.DefaultClaudeJSON = func() string { return filepath.Join(dir, "claude.json") }         // never the machine's login
 	state.UpdateLogPath = filepath.Join(dir, "update.log")
 	state.ActivityLogPath = filepath.Join(dir, "activity.log")
 	state.SettingsPath = filepath.Join(dir, "settings.json")

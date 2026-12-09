@@ -543,15 +543,17 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 			return m
 		}
 		rows := m.listRows()
-		start, pin, _ := m.listView(rows, listHeight)
-		r := start + msg.Y - listTop
-		if pin != nil { // the pinned heading takes the top row: a click on it closes its fold
-			if msg.Y == listTop {
-				stats.Record("tui.tree_view", stats.Mouse)
-				m.toggleFold(pin.id, pin.name)
-				return m
-			}
-			r--
+		v := m.listView(rows, listHeight)
+		slot, r, _ := v.at(msg.Y - listTop)
+		switch slot {
+		case slotFold: // the pinned heading: a click on it closes its fold
+			stats.Record("tui.tree_view", stats.Mouse)
+			m.toggleFold(v.fold.id, v.fold.name)
+			return m
+		case slotSel, slotRule: // the pinned selection: scroll the list back to it
+			m.listFree = false
+			m.noteListTop()
+			return m
 		}
 		if r < len(rows) && rows[r].item < 0 && rows[r].fold != "" { // a "N closed" line: the mouse's ^X C
 			stats.Record("tui.tree_view", stats.Mouse)
@@ -4142,25 +4144,21 @@ func (m model) viewScreen() string {
 	b.WriteString("\n")
 
 	rows := m.listRows()
-	start, pin, body := m.listView(rows, listHeight)
-	top, size, bar := scrollThumb(len(rows), start, body)
-	for r := range listHeight {
+	v := m.listView(rows, listHeight)
+	top, size, bar := scrollThumb(len(rows), v.start, v.body)
+	for y := range listHeight {
 		line := ""
-		if pin != nil { // the pinned heading on the top row, the list below it
-			if r == 0 {
-				if bar {
-					line = withBar(m.stickyText(*pin), m.width, barCell(-1, top, size))
-				} else {
-					line = m.stickyText(*pin)
-				}
-				b.WriteString(line + "\n")
-				continue
-			}
-			r--
-		}
-		if i := start + r; i < len(rows) && rows[i].item < 0 {
+		slot, i, r := v.at(y)
+		switch {
+		case slot == slotFold: // the pinned heading on the top row, the list below it
+			line = m.stickyText(*v.fold)
+		case slot == slotRule:
+			line = " " + selRule(m.width-2)
+		case slot == slotSel: // the selection, pinned while its row is out of view
+			line = selectedStyle.Render(padRight("  "+m.formatListItem(m.pinnedItem(), true), m.width-1))
+		case i < len(rows) && rows[i].item < 0:
 			line = rows[i].header
-		} else if i < len(rows) {
+		case i < len(rows):
 			isSelected := rows[i].item == m.cursor
 			line = "  " + m.formatListItem(m.filtered[rows[i].item], isSelected)
 			if isSelected {
@@ -4348,7 +4346,7 @@ func (m model) sidebarView() string {
 	_, h, _ := m.listLayout()
 	sw, pw := m.sidebarWidth(), m.paneWidth()
 	rows := m.listRows()
-	start, pin, body := m.listView(rows, h)
+	v := m.listView(rows, h)
 	var pane []string
 	if len(m.filtered) > 0 && !m.listOnly() { // listOnly: the session's own pane is the preview
 		rows := m.chatRows()
@@ -4370,27 +4368,32 @@ func (m model) sidebarView() string {
 		}
 		return strings.Join(pane, "\n")
 	}
-	top, size, bar := scrollThumb(len(rows), start, body)
-	off := h - body // 1 while a fold's heading is pinned on the top row
+	top, size, bar := scrollThumb(len(rows), v.start, v.body)
 	lines := make([]string, h)
 	for r := range lines {
 		left := strings.Repeat(" ", sw)
-		if i := start + r - off; r < off {
-			left = padRight(ansi.Truncate(m.stickyText(*pin), sw, "…"), sw)
-		} else if i < len(rows) && rows[i].item < 0 {
+		slot, i, br := v.at(r)
+		switch {
+		case slot == slotFold:
+			left = padRight(ansi.Truncate(m.stickyText(*v.fold), sw, "…"), sw)
+		case slot == slotRule:
+			left = " " + selRule(sw-2) + " "
+		case slot == slotSel: // the selection, pinned while its row is out of view
+			left = m.sidebarRow(m.pinnedItem(), true, sw)[i]
+		case i < len(rows) && rows[i].item < 0:
 			left = padRight(rows[i].header, sw)
-		} else if i < len(rows) {
+		case i < len(rows):
 			left = m.sidebarRow(m.filtered[rows[i].item], rows[i].item == m.cursor, sw)[rows[i].part]
 		}
 		switch {
 		case m.listOnly(): // tmux's border is the divider beside a borrowed pane: the thumb alone, no track
-			if bar && r-off >= top && r-off < top+size {
-				lines[r] = left + barCell(r-off, top, size)
+			if bar && br >= top && br < top+size {
+				lines[r] = left + barCell(br, top, size)
 			} else {
 				lines[r] = left
 			}
 		case bar:
-			lines[r] = left + barCell(r-off, top, size)
+			lines[r] = left + barCell(br, top, size)
 		default:
 			lines[r] = left + "\033[90m│\033[0m" // the divider doubles as the list's scrollbar
 		}

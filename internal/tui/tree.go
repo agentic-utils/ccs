@@ -235,8 +235,8 @@ func (m *model) revealFolds() {
 	for range 100 { // each pass lists at least foldPage more, so this ends
 		_, h, _ := m.listLayout()
 		rows := m.listRows()
-		start, _, body := m.listView(rows, h)
-		end := min(len(rows), start+body)
+		v := m.listView(rows, h)
+		start, end := v.start, min(len(rows), v.start+v.body)
 		lastRow := map[string]int{} // each open fold's last row
 		for r, row := range rows {
 			for f := row.in; f != nil; f = f.in {
@@ -280,19 +280,95 @@ func stickyFold(rows []listRow, start int) (l closedLine, ok bool) {
 	return closedLine{}, false
 }
 
+// listViewport is the list's view of h rows, as listView lays it out from
+// the top: the selection pinned above the rows (sel rows, its rule
+// included, when it is above them), an open fold's heading (fold), body rows
+// of the list from start, and the selection pinned below them (when it is
+// below). Everything that draws the list or reads a click goes through it.
+type listViewport struct {
+	start, body int
+	fold        *closedLine
+	sel         int  // rows the pinned selection takes, its rule included: 0 while its own row is in view
+	selBelow    bool // pinned at the bottom: its row is below the view
+}
+
+// viewSlot is what one screen row of the list's view shows.
+type viewSlot int
+
+const (
+	slotRow  viewSlot = iota // a row of the list, rows[i]
+	slotFold                 // the pinned fold heading
+	slotSel                  // the pinned selection, part i
+	slotRule                 // the rule between the pinned selection and the rows
+)
+
+// at is what screen row y (0 at the view's top) shows: i is the row of rows
+// for a slotRow, the part for a slotSel; bar is the row's place in the
+// scrollbar's run beside the body, -1 beside anything pinned.
+func (v listViewport) at(y int) (slot viewSlot, i, bar int) {
+	if v.sel > 0 && !v.selBelow {
+		if y < v.sel-1 {
+			return slotSel, y, -1
+		}
+		if y == v.sel-1 {
+			return slotRule, 0, -1
+		}
+		y -= v.sel
+	}
+	if v.fold != nil {
+		if y == 0 {
+			return slotFold, 0, -1
+		}
+		y--
+	}
+	if y < v.body || v.sel == 0 || !v.selBelow {
+		return slotRow, v.start + y, y
+	}
+	y -= v.body
+	if y == 0 {
+		return slotRule, 0, -1
+	}
+	return slotSel, y - 1, -1
+}
+
 // listView is the list's view of h rows: the first row of rows in view, and,
 // when that falls inside an open fold whose heading has scrolled off, the
 // heading pinned on the view's top row, leaving body rows for the list.
-// Everything that draws the list or reads a click goes through it.
 //
 // The pin covers the view's top row, so the list below it starts one row
 // later and its bottom row stays where it was, unless the selection starts
 // on that top row, which then stays and the bottom row gives way. m.listTop
 // keeps listStart's own start, so pinning never moves the list on its own.
-func (m model) listView(rows []listRow, h int) (start int, pin *closedLine, body int) {
-	start = m.listStart(rows, h)
+//
+// While the wheel has scrolled the selection's own row out of view, the
+// selection is pinned at the edge it went off, a rule between it and the
+// rows: at the top when it is above them, at the bottom when below. It takes
+// its rows from the bottom of the body, so start, and every row drawn, stays
+// where it was; once its own row is in view again the pin goes.
+func (m model) listView(rows []listRow, h int) listViewport {
+	v := m.foldView(rows, h)
+	k := m.rowsPerItem() + 1 // the selection's rows and the rule
+	first, last := -1, -1
+	for r, row := range rows {
+		if row.item == m.cursor && row.item >= 0 {
+			if first < 0 {
+				first = r
+			}
+			last = r
+		}
+	}
+	if first < 0 || v.body <= k || first >= v.start && last < v.start+v.body {
+		return v
+	}
+	v.sel, v.selBelow, v.body = k, first >= v.start, v.body-k
+	return v
+}
+
+// foldView is listView without the selection's pin.
+func (m model) foldView(rows []listRow, h int) listViewport {
+	start := m.listStart(rows, h)
 	if _, ok := stickyFold(rows, start); !ok || h < 2 {
-		return start, nil, h
+		return listViewport{start: start, body: h}
 	}
 	s := start + 1
 	if start < len(rows) && rows[start].item == m.cursor {
@@ -302,9 +378,22 @@ func (m model) listView(rows []listRow, h int) (start int, pin *closedLine, body
 		s++
 	}
 	if l, ok := stickyFold(rows, s); ok {
-		return s, &l, h - 1
+		return listViewport{start: s, body: h - 1, fold: &l}
 	}
-	return start, nil, h
+	return listViewport{start: start, body: h}
+}
+
+// pinnedItem is the selected session as its pinned row draws it: without
+// its tree's connectors, which mean nothing away from its place.
+func (m model) pinnedItem() listItem {
+	it := m.filtered[m.cursor]
+	it.depth, it.foldDepth, it.kids, it.guides, it.lastKid = 0, 0, 0, "", false
+	return it
+}
+
+// selRule is the dim rule, w wide, between the pinned selection and the rows.
+func selRule(w int) string {
+	return "\033[90m" + strings.Repeat("┄", max(w, 0)) + "\033[0m"
 }
 
 // closedLineText draws a closed line in foldColour, lined up with the rows'

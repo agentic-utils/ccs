@@ -13,17 +13,20 @@ import (
 // The real session beside the list (^T P, opt-in, saved as real_pane;
 // docs/design/real-session-pane.md). With ccs in tmux, the selected live
 // Claude Code session's own pane is swapped in beside the list
-// (sessions.Borrower), with ccs's preview header drawn in a thin pane above
-// it. ccs's pane then draws only the list (listOnly). Sessions it can't
+// (sessions.Borrower), laid out as ccs draws its own screen: a band pane
+// across the top with ccs's title and search rows, and under it the list
+// (ccs's own pane, which then draws only the list: listOnly) beside the
+// session, with ccs's preview header in a thin pane over it. tmux's borders
+// stand in for ccs's rules. Sessions it can't
 // borrow (not on ccs's tmux server, Codex, an app, a subagent row), the
 // table layout, a typed search and the usage screen keep ccs's own view, the
 // borrowed pane going back first.
 
 // paneBorrower is sessions.Borrower, an interface so tests can stub it.
 type paneBorrower interface {
-	Show(pid, headerRows int) (sessions.BorrowState, error)
-	SetHeaderRows(rows int) error
-	DrawHeader(lines []string) error
+	Show(pid, bandRows, headerRows int) (sessions.BorrowState, error)
+	SetRows(part sessions.Part, rows int) error
+	Draw(part sessions.Part, lines []string) error
 	Focus() error
 	Release() error
 }
@@ -36,9 +39,9 @@ var newBorrower = func() paneBorrower {
 	return nil
 }
 
-// listColsFor is the list's width beside a borrowed pane in a window that
-// wide: what sidebarWidth gives it beside the preview.
-func listColsFor(windowWidth int) int { return min(max(windowWidth/4, 30), 48) }
+// listColsFor is the list's width beside a borrowed pane, out of ccs's pane
+// that wide: what sidebarWidth gives it beside the preview.
+func listColsFor(paneWidth int) int { return min(max(paneWidth/4, 30), 48) }
 
 // borrowDoneMsg is a Show's outcome: want is the session it was asked for
 // ("" for none).
@@ -97,13 +100,13 @@ func (m *model) syncBorrow(force bool) tea.Cmd {
 		return nil
 	}
 	m.borrowWant, m.borrowBusy = want, true
-	b, rows := m.borrower, len(m.borrowHeaderLines(80))
+	b, band, rows := m.borrower, len(m.borrowBandLines(m.width)), len(m.borrowHeaderLines(80))
 	return func() tea.Msg {
 		pid := 0
 		if want != "" {
 			pid = liveSessionPIDs()[want]
 		}
-		st, err := b.Show(pid, rows)
+		st, err := b.Show(pid, band, rows)
 		return borrowDoneMsg{want: want, st: st, err: err}
 	}
 }
@@ -114,10 +117,13 @@ func (m *model) applyBorrow(msg borrowDoneMsg) {
 	if msg.st.HeaderTTY != m.borrowTTY || msg.st.Pane == "" { // a new header pane, or none: draw it afresh
 		m.borrowHeaderSent = ""
 	}
-	m.borrowShown, m.borrowTTY = "", msg.st.HeaderTTY
-	m.borrowColumn = msg.st.HeaderTTY != ""
+	if msg.st.BandTTY != m.bandTTY || msg.st.Pane == "" { // the same for the band
+		m.bandSent = ""
+	}
+	m.borrowShown, m.borrowTTY, m.bandTTY = "", msg.st.HeaderTTY, msg.st.BandTTY
+	m.borrowColumn = msg.st.HeaderTTY != "" || msg.st.BandTTY != ""
 	if msg.st.Pane != "" {
-		m.borrowShown, m.borrowCols = msg.want, msg.st.HeaderCol
+		m.borrowShown, m.borrowCols, m.bandCols = msg.want, msg.st.HeaderCol, msg.st.BandCol
 	}
 	if msg.err != nil {
 		state.LogActivity("real pane: %v", msg.err)
@@ -129,7 +135,8 @@ func (m *model) applyBorrow(msg borrowDoneMsg) {
 }
 
 // borrowHeaderLines is ccs's preview header for the borrowed session, cols
-// wide, ending with a rule over the session.
+// wide. tmux's border under the header pane is the rule, so the header's
+// trailing blank line goes.
 func (m model) borrowHeaderLines(cols int) []string {
 	if len(m.filtered) == 0 {
 		return []string{""}
@@ -137,28 +144,51 @@ func (m model) borrowHeaderLines(cols int) []string {
 	mm := m
 	mm.paneCols = max(cols, 20)
 	h := mm.previewHeader(m.filtered[m.cursor].conv, "")
-	h[len(h)-1] = "\033[90m" + strings.Repeat("─", max(cols, 1)) + "\033[0m"
+	if len(h) > 1 && h[len(h)-1] == "" {
+		h = h[:len(h)-1]
+	}
 	return h
 }
 
-// drawBorrowHeader redraws the header pane when its text has changed.
+// borrowBandLines are the band's rows, cols wide: ccs's title row, then its
+// search row (or the prompt in its place) and any note, as ccs draws them
+// over its own list. A pending chord's rows are drawn at ccs's own width,
+// since View puts the rest of them over the list (drawView).
+func (m model) borrowBandLines(cols int) []string {
+	if m.chording() {
+		cols = m.width
+	}
+	return m.topRows(max(cols, 20))
+}
+
+// drawBorrowHeader redraws the band and the header pane when their text has
+// changed.
 func (m *model) drawBorrowHeader() tea.Cmd {
-	if !m.paneShown() || m.borrowCols <= 0 {
+	if !m.paneShown() {
 		return nil
 	}
-	lines := m.borrowHeaderLines(m.borrowCols)
-	text := strings.Join(lines, "\n")
-	if text == m.borrowHeaderSent {
-		return nil
-	}
-	m.borrowHeaderSent = text
 	b := m.borrower
-	return func() tea.Msg {
-		if err := b.SetHeaderRows(len(lines)); err != nil {
-			return borrowHeaderMsg{err: err}
+	var cmds []tea.Cmd
+	draw := func(part sessions.Part, lines []string, sent *string) {
+		text := strings.Join(lines, "\n")
+		if text == *sent {
+			return
 		}
-		return borrowHeaderMsg{err: b.DrawHeader(lines)}
+		*sent = text
+		cmds = append(cmds, func() tea.Msg {
+			if err := b.SetRows(part, len(lines)); err != nil {
+				return borrowHeaderMsg{err: err}
+			}
+			return borrowHeaderMsg{err: b.Draw(part, lines)}
+		})
 	}
+	if m.bandCols > 0 {
+		draw(sessions.Band, m.borrowBandLines(m.bandCols), &m.bandSent)
+	}
+	if m.borrowCols > 0 {
+		draw(sessions.Header, m.borrowHeaderLines(m.borrowCols), &m.borrowHeaderSent)
+	}
+	return tea.Batch(cmds...)
 }
 
 // focusBorrowedCmd gives the borrowed pane the keys.

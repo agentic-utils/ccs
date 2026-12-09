@@ -3,6 +3,7 @@ package sessions
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -15,12 +16,14 @@ type fakeTmux struct {
 	window map[string]string // pane id -> window id
 	tty    map[string]string
 	opts   map[string]string // pane id -> @ccs-borrowed
+	width  map[string]int    // pane id -> #{pane_width}; 100 when unset
+	winW   int               // every window's #{window_width}
 	next   int
 	calls  []string
 }
 
 func newFakeTmux() *fakeTmux {
-	f := &fakeTmux{window: map[string]string{}, tty: map[string]string{}, opts: map[string]string{}, next: 10}
+	f := &fakeTmux{window: map[string]string{}, tty: map[string]string{}, opts: map[string]string{}, width: map[string]int{}, winW: 200, next: 10}
 	f.add("%0", "@0", "/dev/ttys000") // ccs
 	f.add("%1", "@1", "/dev/ttys001") // a session in its own window
 	f.add("%2", "@2", "/dev/ttys002") // another
@@ -69,7 +72,12 @@ func (f *fakeTmux) one(a []string) (string, error) {
 		}
 		return b.String(), nil
 	case "display-message":
-		return "200\n", nil
+		w := f.width[arg(a, "-t")]
+		if w == 0 {
+			w = 100
+		}
+		r := strings.NewReplacer("#{pane_width}", strconv.Itoa(w), "#{window_width}", strconv.Itoa(f.winW))
+		return r.Replace(a[len(a)-1]) + "\n", nil
 	case "split-window":
 		t := arg(a, "-t")
 		w, ok := f.window[t]
@@ -129,7 +137,7 @@ func testBorrower() *Borrower {
 func TestBorrowSwapsTheSessionBesideCCS(t *testing.T) {
 	f := withFakeTmux(t)
 	b := testBorrower()
-	st, err := b.Show(1, 2)
+	st, err := b.Show(1, 3, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +152,7 @@ func TestBorrowSwapsTheSessionBesideCCS(t *testing.T) {
 	}
 
 	// The next one: the first goes home, the second comes in, one keeper.
-	if st, err = b.Show(2, 2); err != nil || st.Pane != "%2" {
+	if st, err = b.Show(2, 3, 2); err != nil || st.Pane != "%2" {
 		t.Fatalf("Show(2) = %+v, %v", st, err)
 	}
 	if f.window["%1"] != "@1" || f.window["%2"] != "@0" || f.window[b.slot] != "@2" {
@@ -152,7 +160,7 @@ func TestBorrowSwapsTheSessionBesideCCS(t *testing.T) {
 	}
 
 	// None: home again, the column gone.
-	if st, err = b.Show(0, 0); err != nil || st.Pane != "" {
+	if st, err = b.Show(0, 0, 0); err != nil || st.Pane != "" {
 		t.Fatalf("Show(0) = %+v, %v", st, err)
 	}
 	if f.window["%2"] != "@2" {
@@ -163,12 +171,91 @@ func TestBorrowSwapsTheSessionBesideCCS(t *testing.T) {
 	}
 }
 
+// ccs may share its window with other panes: the column is cut from ccs's
+// own pane, so the list keeps its share of that pane, not of the window.
+func TestBorrowSizesTheColumnFromCCSsPane(t *testing.T) {
+	f := withFakeTmux(t)
+	f.width["%0"] = 60 // ccs's pane, in a 200-wide window
+	b := testBorrower()
+	if _, err := b.Show(1, 3, 2); err != nil {
+		t.Fatal(err)
+	}
+	var splits []string
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, "split-window") {
+			splits = append(splits, c)
+		}
+	}
+	if len(splits) != 3 {
+		t.Fatalf("splits = %q, want the band, the slot and the header", splits)
+	}
+	// 60 wide, a list of 60/4 = 15 and a border: 44 for the session.
+	if !strings.Contains(splits[1], "-h -t %0 -l 44 ") {
+		t.Errorf("slot split = %q, want -h -t %%0 -l 44 (from ccs's 60-wide pane, not the window's 200)", splits[1])
+	}
+}
+
+func TestBorrowMakesAndRemovesTheBand(t *testing.T) {
+	f := withFakeTmux(t)
+	b := testBorrower()
+	st, err := b.Show(1, 3, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	band := b.band
+	if band == "" || st.BandTTY == "" || f.window[band] != "@0" {
+		t.Fatalf("band %q (state %+v) in %s, want one in ccs's window @0", band, st, f.window[band])
+	}
+	if c := f.calls; !containsCall(c, "split-window -d -v -b -t %0 -l 3 ") {
+		t.Errorf("calls = %q, want the band split above ccs's pane, 3 rows", c)
+	}
+	if st.BandCol != 100 || st.HeaderCol != 100 {
+		t.Errorf("widths = band %d header %d, want each pane's own (100)", st.BandCol, st.HeaderCol)
+	}
+	if _, err := b.Show(0, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.window[band]; ok || b.band != "" {
+		t.Errorf("the band %s was left behind", band)
+	}
+}
+
+// A part killed by hand: the whole layout is made again, the band first so
+// it still spans the list and the column.
+func TestBorrowRebuildsAMissingPart(t *testing.T) {
+	f := withFakeTmux(t)
+	b := testBorrower()
+	if _, err := b.Show(1, 3, 2); err != nil {
+		t.Fatal(err)
+	}
+	old := b.band
+	delete(f.window, old) // the band killed by hand
+	if _, err := b.Show(2, 3, 2); err != nil {
+		t.Fatal(err)
+	}
+	if b.band == "" || b.band == old || !b.complete() {
+		t.Errorf("borrower = %+v, want a new band and the column", b)
+	}
+	if len(f.window) != 3+3 {
+		t.Errorf("panes = %v, want the three sessions, a keeper, the header and the band", f.window)
+	}
+}
+
+func containsCall(calls []string, prefix string) bool {
+	for _, c := range calls {
+		if strings.HasPrefix(c, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 func TestBorrowLeavesPanesItShouldnt(t *testing.T) {
 	f := withFakeTmux(t)
 	f.add("%5", "@0", "/dev/ttys005") // a session already beside ccs
 	b := testBorrower()
 	for _, pid := range []int{5, 0, 9} { // beside ccs, ccs itself, not on this server
-		if st, err := b.Show(pid, 2); err != nil || st.Pane != "" {
+		if st, err := b.Show(pid, 3, 2); err != nil || st.Pane != "" {
 			t.Errorf("Show(%d) = %+v, %v; want nothing borrowed", pid, st, err)
 		}
 	}
@@ -180,13 +267,13 @@ func TestBorrowLeavesPanesItShouldnt(t *testing.T) {
 func TestBorrowForgetsAPaneThatEnded(t *testing.T) {
 	f := withFakeTmux(t)
 	b := testBorrower()
-	if _, err := b.Show(1, 2); err != nil {
+	if _, err := b.Show(1, 3, 2); err != nil {
 		t.Fatal(err)
 	}
 	header := b.header
 	delete(f.window, "%1")   // the session ended while borrowed
 	delete(f.window, b.slot) // and its keeper exited with it
-	if _, err := b.Show(0, 0); err != nil {
+	if _, err := b.Show(0, 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := f.window[header]; ok {
@@ -200,11 +287,11 @@ func TestBorrowForgetsAPaneThatEnded(t *testing.T) {
 func TestBorrowBreaksOutAPaneWhoseKeeperWasKilled(t *testing.T) {
 	f := withFakeTmux(t)
 	b := testBorrower()
-	if _, err := b.Show(1, 2); err != nil {
+	if _, err := b.Show(1, 3, 2); err != nil {
 		t.Fatal(err)
 	}
 	delete(f.window, b.slot) // the keeper killed by hand
-	if _, err := b.Show(0, 0); err != nil {
+	if _, err := b.Show(0, 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	if f.window["%1"] == "@0" {

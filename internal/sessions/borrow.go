@@ -14,9 +14,11 @@ import (
 )
 
 // Showing the selected session's real tmux pane beside ccs's list (^T P,
-// docs/design/real-session-pane.md). ccs's window gets a right-hand column:
-// a thin header pane ccs draws its preview header into, and under it a slot
-// held by a placeholder (the keeper, `ccs pane-keeper`). Borrowing a session
+// docs/design/real-session-pane.md). ccs's pane is split as its own screen is
+// drawn: a band across the top that ccs draws its title and search rows
+// into, and under it the list (ccs's own pane) beside a right-hand column: a
+// thin header pane ccs draws its preview header into, over a slot held by a
+// placeholder (the keeper, `ccs pane-keeper`). Borrowing a session
 // swaps its pane with the placeholder (swap-pane), so the session sits in the
 // slot and the placeholder in the session's own window; giving it back swaps
 // them again. Nothing else moves: the session keeps its pane id, process,
@@ -44,6 +46,9 @@ type Borrower struct {
 	exe      string // this ccs, which the keepers run
 	listCols func(windowWidth int) int
 	slot     string // the right-hand pane: the keeper, or the session borrowed in its place
+	band     string // the band across the top, over the list and the column
+	bandTTY  string
+	bandRows int
 	header   string // the header pane above the slot
 	headTTY  string
 	headRows int
@@ -53,12 +58,22 @@ type Borrower struct {
 // BorrowState is what a Borrower shows after a call.
 type BorrowState struct {
 	Pane      string // the borrowed pane, "" when none
+	BandTTY   string // the band's tty, for ccs to draw its title and search rows into
+	BandCol   int    // the band's width
 	HeaderTTY string // the header pane's tty, for ccs to draw into
 	HeaderCol int    // the header pane's width
 }
 
+// Part is one of the panes ccs draws into: the band or the header.
+type Part int
+
+const (
+	Band   Part = iota // across the top: ccs's title and search rows
+	Header             // over the borrowed session: its preview header
+)
+
 // NewBorrower is nil outside tmux (no $TMUX_PANE). listCols gives the list's
-// width for a window that wide, the rest going to the session.
+// width out of ccs's pane that wide, the rest going to the session.
 func NewBorrower(listCols func(int) int) *Borrower {
 	pane := os.Getenv("TMUX_PANE")
 	if os.Getenv("TMUX") == "" || pane == "" {
@@ -96,9 +111,9 @@ func borrowPanes() (map[string]tmuxPane, error) {
 // whatever was there; pid 0 gives it back and removes the column, so ccs
 // has its whole pane again. A pid whose pane isn't on ccs's tmux server, or
 // is already in ccs's window, isn't borrowed: the result's Pane is "" and
-// ccs draws its own view. headerRows is the header pane's height when it is
-// made.
-func (b *Borrower) Show(pid, headerRows int) (BorrowState, error) {
+// ccs draws its own view. bandRows and headerRows are the band's and the
+// header pane's heights when they are made.
+func (b *Borrower) Show(pid, bandRows, headerRows int) (BorrowState, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	panes, err := borrowPanes()
@@ -113,7 +128,7 @@ func (b *Borrower) Show(pid, headerRows int) (BorrowState, error) {
 			target = "" // ccs itself, or a pane already beside it
 		}
 	}
-	if target == b.borrowed && (target == "" && b.slot == "" && b.header == "" || target != "" && b.header != "") {
+	if target == b.borrowed && (target == "" && b.slot == "" && b.header == "" && b.band == "" || target != "" && b.complete()) {
 		return b.state(), nil
 	}
 	var args []string
@@ -122,12 +137,7 @@ func (b *Borrower) Show(pid, headerRows int) (BorrowState, error) {
 		b.borrowed = ""
 	}
 	if target == "" {
-		for _, p := range []string{b.slot, b.header} {
-			if p != "" {
-				args = append(args, "kill-pane", "-t", p, ";")
-			}
-		}
-		b.slot, b.header, b.headTTY = "", "", ""
+		args = append(args, b.killColumn()...)
 		if len(args) == 0 {
 			return b.state(), nil
 		}
@@ -139,7 +149,7 @@ func (b *Borrower) Show(pid, headerRows int) (BorrowState, error) {
 			return b.state(), err
 		}
 	}
-	if err := b.makeColumn(headerRows); err != nil {
+	if err := b.makeColumn(bandRows, headerRows); err != nil {
 		return b.state(), err
 	}
 	if _, err := TmuxRun("set-option", "-p", "-t", b.slot, borrowedOpt, target, ";", "swap-pane", "-d", "-s", target, "-t", b.slot); err != nil {
@@ -168,43 +178,85 @@ func (b *Borrower) forgetGone(panes map[string]tmuxPane) {
 	if _, ok := panes[b.header]; !ok && b.header != "" {
 		b.header, b.headTTY = "", ""
 	}
-	if b.slot == "" && b.header != "" { // a header with no slot under it would be a column of its own
-		_, _ = TmuxRun("kill-pane", "-t", b.header)
-		b.header, b.headTTY = "", ""
+	if _, ok := panes[b.band]; !ok && b.band != "" {
+		b.band, b.bandTTY = "", ""
 	}
 }
 
-// makeColumn makes the slot and the header pane above it, whichever is
-// missing.
-func (b *Borrower) makeColumn(headerRows int) error {
-	if b.slot == "" {
-		ww, err := TmuxRun("display-message", "-p", "-t", b.owner, "#{window_width}")
-		if err != nil {
-			return fmt.Errorf("tmux display-message: %w", err)
+// complete: the band, the header and the slot are all there.
+func (b *Borrower) complete() bool { return b.band != "" && b.header != "" && b.slot != "" }
+
+// killColumn is the tmux commands (each ending ";") that remove the slot,
+// the header and the band, whichever are there, forgetting them. Only with
+// nothing borrowed: the slot is then the keeper.
+func (b *Borrower) killColumn() []string {
+	var args []string
+	for _, p := range []string{b.slot, b.header, b.band} {
+		if p != "" {
+			args = append(args, "kill-pane", "-t", p, ";")
 		}
-		w, _ := strconv.Atoi(strings.TrimSpace(ww))
-		cols := w - b.listCols(w) - 1
-		if cols < 20 {
-			return errors.New("the window is too narrow for the session beside the list")
-		}
-		out, err := TmuxRun(append([]string{"split-window", "-d", "-h", "-t", b.owner, "-l", strconv.Itoa(cols), "-P", "-F", "#{pane_id}"}, b.keeperArgs(false)...)...)
-		if err != nil {
-			return fmt.Errorf("tmux split-window: %w", err)
-		}
-		b.slot = strings.TrimSpace(out)
 	}
-	if b.header == "" {
-		out, err := TmuxRun(append([]string{"split-window", "-d", "-v", "-b", "-t", b.slot, "-l", strconv.Itoa(max(headerRows, 1)), "-P", "-F", "#{pane_id} #{pane_tty} #{pane_width}"}, b.keeperArgs(true)...)...)
-		if err != nil {
-			return fmt.Errorf("tmux split-window: %w", err)
-		}
-		f := strings.Fields(out)
-		if len(f) < 2 {
-			return errors.New("tmux made no header pane")
-		}
-		b.header, b.headTTY, b.headRows = f[0], f[1], max(headerRows, 1)
+	b.slot, b.header, b.headTTY, b.band, b.bandTTY = "", "", "", "", ""
+	return args
+}
+
+// makeColumn splits ccs's pane into the band, the list and the column (the
+// header over the slot), as ccs draws its own screen. Nothing is borrowed
+// when it runs, so a part left from before is removed and all are made
+// again: the band must be split off first to span the list and the column.
+func (b *Borrower) makeColumn(bandRows, headerRows int) error {
+	if b.complete() {
+		return nil
 	}
+	if kill := b.killColumn(); len(kill) > 0 {
+		if _, err := TmuxRun(kill[:len(kill)-1]...); err != nil {
+			return fmt.Errorf("tmux kill-pane: %w", err)
+		}
+	}
+	// ccs's own pane, not the window: ccs may share its window with other
+	// panes, and the column is cut from ccs's pane alone.
+	pw, err := TmuxRun("display-message", "-p", "-t", b.owner, "#{pane_width}")
+	if err != nil {
+		return fmt.Errorf("tmux display-message: %w", err)
+	}
+	w, _ := strconv.Atoi(strings.TrimSpace(pw))
+	cols := w - b.listCols(w) - 1
+	if cols < 20 {
+		return errors.New("ccs's pane is too narrow for the session beside the list")
+	}
+	bandRows, headerRows = max(bandRows, 1), max(headerRows, 1)
+	band, err := b.split(true, "-v", "-b", "-t", b.owner, "-l", strconv.Itoa(bandRows))
+	if err != nil {
+		return err
+	}
+	b.band, b.bandTTY, b.bandRows = band[0], band[1], bandRows
+	slot, err := b.split(false, "-h", "-t", b.owner, "-l", strconv.Itoa(cols))
+	if err != nil {
+		return err
+	}
+	b.slot = slot[0]
+	head, err := b.split(true, "-v", "-b", "-t", b.slot, "-l", strconv.Itoa(headerRows))
+	if err != nil {
+		return err
+	}
+	b.header, b.headTTY, b.headRows = head[0], head[1], headerRows
 	return nil
+}
+
+// split makes a keeper pane (a header one with header set), returning its
+// id and tty.
+func (b *Borrower) split(header bool, how ...string) ([]string, error) {
+	args := append([]string{"split-window", "-d"}, how...)
+	args = append(args, "-P", "-F", "#{pane_id} #{pane_tty}")
+	out, err := TmuxRun(append(args, b.keeperArgs(header)...)...)
+	if err != nil {
+		return nil, fmt.Errorf("tmux split-window: %w", err)
+	}
+	f := strings.Fields(out)
+	if len(f) < 2 {
+		return nil, errors.New("tmux made no pane")
+	}
+	return f[:2], nil
 }
 
 func (b *Borrower) keeperArgs(header bool) []string {
@@ -216,12 +268,19 @@ func (b *Borrower) keeperArgs(header bool) []string {
 }
 
 func (b *Borrower) state() BorrowState {
-	s := BorrowState{Pane: b.borrowed, HeaderTTY: b.headTTY}
-	if b.header != "" {
-		if out, err := TmuxRun("display-message", "-p", "-t", b.header, "#{pane_width}"); err == nil {
-			s.HeaderCol, _ = strconv.Atoi(strings.TrimSpace(out))
+	s := BorrowState{Pane: b.borrowed, BandTTY: b.bandTTY, HeaderTTY: b.headTTY}
+	width := func(p string) int {
+		if p == "" {
+			return 0
 		}
+		out, err := TmuxRun("display-message", "-p", "-t", p, "#{pane_width}")
+		if err != nil {
+			return 0
+		}
+		n, _ := strconv.Atoi(strings.TrimSpace(out))
+		return n
 	}
+	s.BandCol, s.HeaderCol = width(b.band), width(b.header)
 	return s
 }
 
@@ -241,25 +300,32 @@ func paneOfTTY(panes map[string]tmuxPane, tty string) string {
 	return ""
 }
 
-// SetHeaderRows makes the header pane rows tall.
-func (b *Borrower) SetHeaderRows(rows int) error {
+// SetRows makes the band or the header pane rows tall.
+func (b *Borrower) SetRows(part Part, rows int) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.header == "" || rows == b.headRows || rows < 1 {
+	pane, have := b.header, &b.headRows
+	if part == Band {
+		pane, have = b.band, &b.bandRows
+	}
+	if pane == "" || rows == *have || rows < 1 {
 		return nil
 	}
-	if _, err := TmuxRun("resize-pane", "-t", b.header, "-y", strconv.Itoa(rows)); err != nil {
+	if _, err := TmuxRun("resize-pane", "-t", pane, "-y", strconv.Itoa(rows)); err != nil {
 		return err
 	}
-	b.headRows = rows
+	*have = rows
 	return nil
 }
 
-// DrawHeader writes lines over the header pane's screen. ccs writes to the
-// pane's tty itself: the keeper there only waits.
-func (b *Borrower) DrawHeader(lines []string) error {
+// Draw writes lines over the band's or the header pane's screen. ccs writes
+// to the pane's tty itself: the keeper there only waits.
+func (b *Borrower) Draw(part Part, lines []string) error {
 	b.mu.Lock()
 	tty := b.headTTY
+	if part == Band {
+		tty = b.bandTTY
+	}
 	b.mu.Unlock()
 	if tty == "" {
 		return nil
@@ -299,7 +365,7 @@ func (b *Borrower) Release() error {
 	if b == nil {
 		return nil
 	}
-	_, err := b.Show(0, 0)
+	_, err := b.Show(0, 0, 0)
 	return err
 }
 

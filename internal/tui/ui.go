@@ -345,6 +345,9 @@ type model struct {
 	borrowCols       int          // the header pane's width
 	borrowHeaderSent string       // what the header pane shows
 	borrowTTY        string       // the header pane's tty
+	bandCols         int          // the band pane's width
+	bandSent         string       // what the band pane shows
+	bandTTY          string       // the band pane's tty
 	paneCols         int          // paneWidth's answer when set (the header pane's width)
 	// Each session's PRs (prs.go): what GitHub said, by address.
 	prs        map[string]github.PRInfo
@@ -399,6 +402,9 @@ var mouseLeak = regexp.MustCompile(`^\x1b?\[?<\d+(;\d+){1,2}[Mm]?$|\[<\d+;\d+;\d
 // preview on: list rows start at listTop, listHeight of them, and the
 // preview starts at previewTop. Must match View.
 func (m model) listLayout() (listTop, listHeight, previewTop int) {
+	if m.listOnly() && !m.table && !m.showUsage { // the title and search rows are in the band pane above
+		return 0, max(m.height, 1), 0
+	}
 	sections := 1
 	if m.errorMsg != "" {
 		sections++
@@ -477,8 +483,9 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 	if msg.Action != tea.MouseActionPress {
 		return m
 	}
-	m.sel = previewSel{} // any click or scroll clears a selection
-	if msg.Button == tea.MouseButtonLeft && msg.Y == 1 && cswapPath() != "" {
+	m.sel = previewSel{}                  // any click or scroll clears a selection
+	bandAbove := m.listOnly() && !m.table // the title and search rows are in the band pane, not here
+	if msg.Button == tea.MouseButtonLeft && msg.Y == 1 && !bandAbove && cswapPath() != "" {
 		if start, end, ok := m.accountSpan(); ok && msg.X >= start && msg.X < end {
 			stats.Record("tui.account", stats.Mouse)
 			m.acctOpen, m.acctMsg, m.acctCursor = true, "", 0
@@ -510,7 +517,7 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 			m.selectionMoved()
 		}
 	case tea.MouseButtonLeft:
-		if msg.Y == 1 { // the search row
+		if msg.Y == 1 && !bandAbove { // the search row
 			m.chatFocus = false
 			return m
 		}
@@ -3342,8 +3349,12 @@ func (m model) drawView() string {
 	screen := m.viewScreen()
 	if rows := m.chordHint(m.width); m.chording() && len(rows) > 2 { // the rows the title and search rows had no room for
 		lines := strings.Split(screen, "\n")
-		for i := 2; i < len(rows) && i < len(lines); i++ {
-			lines[i] = rows[i]
+		at := 0 // over the list's top rows when the band pane has the first two
+		if !m.listOnly() || m.table || m.showUsage {
+			at = 2 // under the first two, in the title and search rows' places
+		}
+		for i := 2; i < len(rows) && i-2+at < len(lines); i++ {
+			lines[i-2+at] = rows[i]
 		}
 		screen = strings.Join(lines, "\n")
 	}
@@ -3868,17 +3879,12 @@ func overlayCentre(screen, box string, width, height int) string {
 	return strings.Join(lines, "\n")
 }
 
-// viewScreen draws the current screen: the session list or the usage screen.
-func (m model) viewScreen() string {
-	if m.width == 0 || m.height == 0 {
-		return "Loading..."
-	}
-
-	var b strings.Builder
-
-	// The list spans the full terminal width; TOPIC flexes to fill it.
-	tableWidth := m.width
-
+// topRows are the rows above the list: the title row (or a pending chord's
+// first row), then the search row or the prompt in its place, then any
+// error or note. width is the screen they're drawn on: ccs's own, or the
+// band pane across the top while a session is borrowed (^T P).
+func (m model) topRows(width int) []string {
+	m.width = width // searchRowParts and the error row read it
 	// Title line with help right-aligned
 	note := m.refreshNote()
 	if transcript.WorkerPanicked.Load() {
@@ -3955,11 +3961,12 @@ func (m model) viewScreen() string {
 		pairs, keep = []string{keyEnter, send, keyEsc, "search", "pgup/dn", "scroll", "?", "help"}, 1 // ? opens help on an empty box, as on the search
 	}
 	var chordRows []string
+	var titleRow string
 	if m.chording() { // what the next key does, over the title and search rows
-		chordRows = m.chordHint(tableWidth)
-		b.WriteString(chordRows[0] + "\n")
+		chordRows = m.chordHint(width)
+		titleRow = chordRows[0]
 	} else {
-		b.WriteString(headerLine(tableWidth, title, strings.Join(toggles, "  "), pairs, keep) + "\n")
+		titleRow = headerLine(width, title, strings.Join(toggles, "  "), pairs, keep)
 	}
 
 	// Search line or delete confirmation
@@ -4058,15 +4065,30 @@ func (m model) viewScreen() string {
 		sections = append(sections, "  "+errorStyle.Render(ansi.Truncate(msg, max(m.width-3, 1), "…")))
 	}
 
-	b.WriteString(strings.Join(sections, "\n") + "\n")
-	if m.listOnly() && !m.table && !m.showUsage { // the list alone in ccs's pane: a plain rule
-		b.WriteString("\033[90m" + strings.Repeat("─", m.width) + "\033[0m")
-	} else if sw := m.sidebarWidth(); sw > 0 && !m.showUsage { // a rule over the list and preview, joining the divider
-		b.WriteString("\033[90m" + strings.Repeat("─", sw) + "┬" + strings.Repeat("─", max(m.width-sw-1, 0)) + "\033[0m")
-	} else if !m.table && !m.showUsage { // ^T L hid the list: the rule over the preview alone
-		b.WriteString("\033[90m" + strings.Repeat("─", m.width) + "\033[0m")
+	return append([]string{titleRow}, sections...)
+}
+
+// viewScreen draws the current screen: the session list or the usage screen.
+func (m model) viewScreen() string {
+	if m.width == 0 || m.height == 0 {
+		return "Loading..."
 	}
-	b.WriteString("\n")
+
+	var b strings.Builder
+
+	listOnly := m.listOnly() && !m.table && !m.showUsage // the band pane above has these rows
+	var sections []string
+	if !listOnly {
+		top := m.topRows(m.width)
+		sections = top[1:]
+		b.WriteString(strings.Join(top, "\n") + "\n")
+		if sw := m.sidebarWidth(); sw > 0 && !m.showUsage { // a rule over the list and preview, joining the divider
+			b.WriteString("\033[90m" + strings.Repeat("─", sw) + "┬" + strings.Repeat("─", max(m.width-sw-1, 0)) + "\033[0m")
+		} else if !m.table && !m.showUsage { // ^T L hid the list: the rule over the preview alone
+			b.WriteString("\033[90m" + strings.Repeat("─", m.width) + "\033[0m")
+		}
+		b.WriteString("\n")
+	}
 
 	if m.showUsage {
 		b.WriteString(m.usageView(m.height - 2 - len(sections)))

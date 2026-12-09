@@ -79,6 +79,9 @@ type TriageRow struct {
 	waitReason string
 	LastSaid   string `json:"last_said,omitempty"`  // the last thing it or the user said, cut
 	TodosOpen  int    `json:"todos_open,omitempty"` // open items on its todos list (list_items)
+	// TodosBlocked is how many of those wait on something (blocked_by):
+	// a session whose open todos are all blocked is waiting_on_external.
+	TodosBlocked int `json:"todos_blocked,omitempty"`
 	// Reapable, on an idle, stalled or done session only: whether ccs watch
 	// would close it once idle for its --reap-after (10 minutes by
 	// default), and if not, ReapBlockedBy says why ("idle with 2 open
@@ -453,7 +456,9 @@ func triageRows(convs []transcript.Conversation, live map[string]sessions.LiveSe
 		}
 		r := triageOf(c, l, prs[ownerKey(kind, id)], wait, now, stallAfter)
 		r.Parent = parents[id]
-		r.TodosOpen = lists.OpenFor(r.Name, id, sessions.DefaultList)
+		_, sl := lists.Find(r.Name, id)
+		r.TodosOpen, r.TodosBlocked = sl.List(sessions.DefaultList).OpenSplit(now)
+		allBlocked(&r, sl.List(sessions.DefaultList), now)
 		rows = append(rows, r)
 	}
 	rc := newReapContext(rows)
@@ -469,6 +474,26 @@ func triageRows(convs []transcript.Conversation, live map[string]sessions.LiveSe
 		return rows[i].Session < rows[j].Session
 	})
 	return rows
+}
+
+// allBlocked moves an idle or stalled session whose open todos are all
+// blocked (blocked_by) to waiting_on_external: it waits on those, and has
+// nothing it could do now. The reason names the first blocked item.
+func allBlocked(r *TriageRow, todos *sessions.List, now time.Time) {
+	if r.TodosOpen == 0 || r.TodosBlocked < r.TodosOpen || r.Bucket != BucketIdle && r.Bucket != BucketStalled {
+		return
+	}
+	why := "all " + plural(r.TodosOpen, "open todo") + " blocked"
+	if r.TodosOpen == 1 {
+		why = "its open todo is blocked"
+	}
+	for _, t := range todos.Sorted() {
+		if t.Blocked(now) {
+			why += fmt.Sprintf(" (#%d %s)", t.ID, t.BlockedText(now))
+			break
+		}
+	}
+	r.Bucket, r.Reason = BucketWaitingOnExternal, why
 }
 
 // standingOrchestrators moves orchestrators out of done and stalled: one
@@ -512,7 +537,9 @@ func triageText(rows []TriageRow) string {
 		if r.Parent != "" {
 			fmt.Fprintf(&b, "  under %s\n", r.Parent)
 		}
-		if r.TodosOpen > 0 {
+		if r.TodosOpen > 0 && r.TodosBlocked > 0 {
+			fmt.Fprintf(&b, "  todos: %d open (%d blocked)\n", r.TodosOpen, r.TodosBlocked)
+		} else if r.TodosOpen > 0 {
 			fmt.Fprintf(&b, "  todos: %d open\n", r.TodosOpen)
 		}
 		if r.Reapable != nil && *r.Reapable {
@@ -729,6 +756,9 @@ func WatchSessions(o github.SessionTickOpts) error {
 		json.Unmarshal(data, &prev)
 	}
 	events := sessionEvents(rows, prev, now)
+	if o.NudgeTodos {
+		events = append(events, nudgeTodos(rows, now)...)
+	}
 	if err := github.WriteEventLines(events); err != nil {
 		return err
 	}

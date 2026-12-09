@@ -58,6 +58,7 @@ func TestMain(m *testing.M) {
 	sessions.CloseTab = func(string) bool { return false }
 	sessions.SpawnRestartHelper = func(string, int, string, time.Duration) error { return errors.New("tests spawn no helper") }
 	sessions.SpawnListNotifier = func() error { return errors.New("tests spawn no helper") }
+	sendTodoNudge = func(TriageRow, string) error { return errors.New("tests nudge no real session") }
 	sessions.FocusTTY = func(string, bool) bool { return false }
 	sessions.FindTerminal = func(int) sessions.Terminal { return sessions.Terminal{} }
 	Launchctl = func(...string) (string, error) { return "", errors.New("tests run no launchctl") }

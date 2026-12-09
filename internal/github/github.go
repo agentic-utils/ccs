@@ -312,7 +312,7 @@ func RunWatch(args []string) int {
 	author := fs.String("author", "", "PR author (default: the user gh is logged in as)")
 	owner := fs.String("owner", "", "GitHub owner (org or user) whose repos to watch (default: every owner)")
 	once := fs.Bool("once", false, "make one pass and exit")
-	noNudge := fs.Bool("no-nudge", false, "don't tell the sessions that claimed PRs (ccs claim) about failing checks, conflicts or new unanswered review threads")
+	noNudge := fs.Bool("no-nudge", false, "don't tell the sessions that claimed PRs (ccs claim) about failing checks, conflicts or new unanswered review threads, nor stalled sessions about their open unblocked todos")
 	selfLogins := fs.String("self-logins", "", "comma-separated GitHub logins whose replies also answer a review thread (bots or co-authors acting for you), besides --author")
 	noAutoClaim := fs.Bool("no-auto-claim", false, "don't claim a PR for the running Claude Code session whose gh pr create opened it")
 	noSessionEvents := fs.Bool("no-session-events", false, "don't emit session_stalled, session_done, session_active, session_started and session_ended as live sessions stall (idle with nothing pending), finish, work again, start and end")
@@ -320,7 +320,7 @@ func RunWatch(args []string) int {
 	reapAfter := fs.Duration("reap-after", 10*time.Minute, "how long a session under a parent must sit idle (or done) with nothing open (no open todos, PRs, Slack threads, tasks, subagents, wake-ups or running children or teammates; never an orchestrator) before ccs closes it as close_session does: a turn to hand over, then stopped (session_reaped, or session_reap_failed when it stays running)")
 	noReap := fs.Bool("no-reap", false, "never close idle sessions (no session_reaped or session_reap_failed)")
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "Usage: ccs watch [flags]\n\nWatch an author's open PRs and append one JSON line per change to\n%s (and stdout).\nEvents: watch_started, new, ready, needs_review, review_not_needed, checks_failing, checks_passed,\nconflicts, approved, changes_requested, threads_unresolved, threads_resolved, threads_unanswered, blocked, unblocked, blocked_automerge, merged_early, dependency_dropped, waits_on_closed (ccs depends), merged, closed, claimed; unless --no-session-events, session_stalled and session_done (a live session idle past --stall-after with nothing pending, or saying it is finished, as ccs sessions --triage buckets it), session_active (it left either), session_started and session_ended; unless --no-reap too, session_reaped (a session under a parent idle past --reap-after with nothing open, closed with a turn to hand over first; never Codex, agy, an orchestrator or a pinned session) and session_reap_failed (that close left it running); unless --no-nudge, nudged and nudge_failed (the live sessions that claimed a PR are told of its failing\nchecks, conflicts and new unanswered review threads). new says which local session opened the PR\n(opened_by, origin) and merged which one merged it or turned on auto-merge (merged_by, merge),\nread from the sessions' transcripts. Only one ccs watch runs at a time.\n\n", PREventsPath())
+		fmt.Fprintf(fs.Output(), "Usage: ccs watch [flags]\n\nWatch an author's open PRs and append one JSON line per change to\n%s (and stdout).\nEvents: watch_started, new, ready, needs_review, review_not_needed, checks_failing, checks_passed,\nconflicts, approved, changes_requested, threads_unresolved, threads_resolved, threads_unanswered, blocked, unblocked, blocked_automerge, merged_early, dependency_dropped, waits_on_closed (ccs depends), merged, closed, claimed; unless --no-session-events, session_stalled and session_done (a live session idle past --stall-after with nothing pending, or saying it is finished, as ccs sessions --triage buckets it), session_active (it left either), session_started and session_ended; unless --no-reap too, session_reaped (a session under a parent idle past --reap-after with nothing open, closed with a turn to hand over first; never Codex, agy, an orchestrator or a pinned session) and session_reap_failed (that close left it running); unless --no-nudge, nudged and nudge_failed (the live sessions that claimed a PR are told of its failing\nchecks, conflicts and new unanswered review threads), and with session events, session_nudged and session_nudge_failed (a stalled\nsession with open todos nothing blocks is told to work on one, mark it blocked, or tick or drop it; at most hourly). new says which local session opened the PR\n(opened_by, origin) and merged which one merged it or turned on auto-merge (merged_by, merge),\nread from the sessions' transcripts. Only one ccs watch runs at a time.\n\n", PREventsPath())
 		fs.PrintDefaults()
 	}
 	for _, a := range args {
@@ -356,7 +356,7 @@ func RunWatch(args []string) int {
 			afterPass(!*noNudge)
 		}
 		if SessionTick != nil && !*noSessionEvents {
-			o := SessionTickOpts{StallAfter: *stallAfter, ReapAfter: *reapAfter, Now: time.Now()}
+			o := SessionTickOpts{StallAfter: *stallAfter, ReapAfter: *reapAfter, Now: time.Now(), NudgeTodos: !*noNudge}
 			if *noReap || *reapAfter <= 0 {
 				o.ReapAfter = 0
 			}
@@ -387,6 +387,9 @@ var SessionTick func(SessionTickOpts) error
 type SessionTickOpts struct {
 	StallAfter, ReapAfter time.Duration
 	Now                   time.Time
+	// NudgeTodos: tell a stalled session with open unblocked todos to get on
+	// with them (off with --no-nudge, as PR nudges are).
+	NudgeTodos bool
 }
 
 // SessionTickDrain waits for the closes session ticks started (a reap waits

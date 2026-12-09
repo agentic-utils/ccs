@@ -42,8 +42,8 @@ type sessionStartRequest struct {
 }
 
 var (
-	// sessionStartDeadline is the most the hook spends; its timeout in the
-	// settings (sessionStartTimeout) is longer, so the hook always ends first.
+	// sessionStartDeadline is the most the hook spends: its real limit, since
+	// its timeout in the settings is hookTimeout (hookWatchdog is behind it).
 	sessionStartDeadline = 4 * time.Second
 	// startFileWait is how long it waits for the new session's own file,
 	// which Claude Code may write just after the hook starts.

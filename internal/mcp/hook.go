@@ -37,9 +37,11 @@ import (
 // in ccs's own folder.
 var hookSockPath = func() string { return filepath.Join(filepath.Dir(state.SettingsPath), "serve-hook.sock") }
 
-// hookTimeout is the timeout `ccs hook install` gives the permission hook in
-// Claude Code's settings (seconds), about 23 days: the hold has no limit of
-// its own, so this is the only one. Claude Code documents no maximum, but
+// hookTimeout is the timeout `ccs hook install` gives every one of its hooks
+// in Claude Code's settings (seconds), about 23 days, so the settings never
+// change for a new limit: each hook's real limit is its own deadline in this
+// binary, with hookWatchdog behind it. The permission hold has no limit of
+// its own, so for it this is the only one. Claude Code documents no maximum, but
 // it times hooks with a JavaScript timer, which can't wait more than
 // 2^31-1 ms (about 24.8 days; longer fires at once), so stay below that.
 // Once it passes, Claude Code stops the hook and the question is only in its
@@ -128,6 +130,7 @@ func RunHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, hookUsage)
 		return 2
 	}
+	defer armWatchdog(args[0])()
 	switch args[0] {
 	case "permission":
 		permissionHook(stdin, stdout)
@@ -141,6 +144,9 @@ func RunHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "pre-tool":
 		preToolHook(stdin, stdout)
 		return 0 // never fail or block a tool call: at most a note for the session
+	case "config-change":
+		configChangeHook(stdin, time.Now())
+		return 0 // print nothing and never fail: either could block the settings change
 	case "child-notices":
 		return runChildNotices(args[1:], stdout, stderr)
 	case "status":
@@ -154,19 +160,23 @@ func RunHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			}
 			return 0
 		}
-		msg, err := editHookSettings(path, args[0] == "install")
+		changedAt := time.Now()
+		msg, edit, err := editHookSettingsReport(path, args[0] == "install")
 		if err != nil {
 			fmt.Fprintln(stderr, "ccs hook:", err)
 			return 1
 		}
 		fmt.Fprintln(stdout, msg)
+		if args[0] == "install" && len(edit.Changed) > 0 {
+			reloadReport(edit, changedAt, stdout)
+		}
 		return 0
 	}
 	fmt.Fprintln(stderr, "ccs hook: unknown command", args[0])
 	return 2
 }
 
-const hookUsage = "usage: ccs hook permission | ccs hook stop | ccs hook session-start | ccs hook pre-tool | ccs hook child-notices on|off [--orchestrator <name>] | ccs hook install [--print] | ccs hook uninstall | ccs hook status"
+const hookUsage = "usage: ccs hook permission | ccs hook stop | ccs hook session-start | ccs hook pre-tool | ccs hook config-change | ccs hook child-notices on|off [--orchestrator <name>] | ccs hook install [--print] | ccs hook uninstall | ccs hook status"
 
 // runChildNotices is `ccs hook child-notices on|off`: whether an
 // orchestrator (the calling session, unless --orchestrator names one) is
@@ -516,18 +526,16 @@ type ourHook struct {
 
 // ourHooks: the permission prompt hand-off to ccs serve, the child-turn
 // notice to a session's orchestrator, and recording a new session's parent
-// when it starts, and warning a session about to act on a PR or Slack thread
-// another session owns.
+// when it starts, warning a session about to act on a PR or Slack thread
+// another session owns, and noting that a session reloaded its settings
+// (reload.go).
 var ourHooks = []ourHook{
 	{Event: "PermissionRequest", Sub: "permission", Timeout: hookTimeout, Matcher: "*"},
-	{Event: "Stop", Sub: "stop", Timeout: stopHookTimeout},
-	{Event: "SessionStart", Sub: "session-start", Timeout: sessionStartTimeout},
-	{Event: "PreToolUse", Sub: "pre-tool", Timeout: preToolTimeout, Matcher: preToolMatcher},
+	{Event: "Stop", Sub: "stop", Timeout: hookTimeout},
+	{Event: "SessionStart", Sub: "session-start", Timeout: hookTimeout},
+	{Event: "PreToolUse", Sub: "pre-tool", Timeout: hookTimeout, Matcher: preToolMatcher},
+	{Event: "ConfigChange", Sub: "config-change", Timeout: hookTimeout},
 }
-
-// sessionStartTimeout is the SessionStart hook's timeout in the settings, in
-// seconds: longer than sessionStartDeadline, so the hook ends first.
-const sessionStartTimeout = 10
 
 // hookCommand is the command the settings run for the permission hook.
 func hookCommand() string { return hookCommandFor("permission") }
@@ -663,19 +671,32 @@ func withoutOursFor(entries []any, sub string) []any {
 // Code's settings, keeping everything else as it was and a copy of the old
 // file beside it.
 func editHookSettings(path string, install bool) (string, error) {
+	msg, _, err := editHookSettingsReport(path, install)
+	return msg, err
+}
+
+// editHookSettingsReport is editHookSettings, also saying what it changed.
+func editHookSettingsReport(path string, install bool) (string, hookEdit, error) {
+	var edit hookEdit
 	raw, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", err
+		return "", edit, err
 	}
 	settings := map[string]any{}
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &settings); err != nil {
-			return "", fmt.Errorf("%s isn't valid JSON, so it was left alone: %v", path, err)
+			return "", edit, fmt.Errorf("%s isn't valid JSON, so it was left alone: %v", path, err)
 		}
 	}
 	hooks, _ := settings["hooks"].(map[string]any)
 	if hooks == nil {
 		hooks = map[string]any{}
+	}
+	if cc, _ := hooks["ConfigChange"].([]any); slices.ContainsFunc(cc, func(e any) bool { return isOurHookFor(e, "config-change") }) {
+		edit.ConfirmsReload = true
+	}
+	if pr, _ := hooks["PermissionRequest"].([]any); pr != nil {
+		edit.OldPermission = ourTimeout(pr, "permission")
 	}
 	var changed, updated []string
 	for _, h := range ourHooks {
@@ -702,14 +723,15 @@ func editHookSettings(path string, install bool) (string, error) {
 			hooks[h.Event] = kept
 		}
 	}
+	edit.Changed = changed
 	switch {
 	case install && len(changed) == 0:
-		return "ccs's hooks are already in " + path, nil
+		return "ccs's hooks are already in " + path, edit, nil
 	case !install && len(changed) == 0:
 		if _, err := os.Stat(path + backupSuffix); err == nil {
 			os.WriteFile(path+removedSuffix, nil, 0o600)
 		}
-		return "ccs's hooks aren't in " + path, nil
+		return "ccs's hooks aren't in " + path, edit, nil
 	}
 	if len(hooks) == 0 {
 		delete(settings, "hooks")
@@ -718,15 +740,15 @@ func editHookSettings(path string, install bool) (string, error) {
 	}
 	out, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
-		return "", err
+		return "", edit, err
 	}
 	if len(raw) > 0 {
 		if err := os.WriteFile(path+backupSuffix, raw, 0o600); err != nil {
-			return "", err
+			return "", edit, err
 		}
 	}
 	if err := writeThrough(path, append(out, '\n')); err != nil {
-		return "", err
+		return "", edit, err
 	}
 	if install {
 		os.Remove(path + removedSuffix)
@@ -734,12 +756,12 @@ func editHookSettings(path string, install bool) (string, error) {
 		os.WriteFile(path+removedSuffix, nil, 0o600)
 	}
 	if install && len(updated) == len(changed) {
-		return "updated ccs's " + hookList(changed) + " in " + path + " (the old file is beside it, .before-ccs-hook). Sessions started from now on use it; restart running ones to pick it up.", nil
+		return "updated ccs's " + hookList(changed) + " in " + path + " (the old file is beside it, .before-ccs-hook). Claude Code reloads it in running sessions.", edit, nil
 	}
 	if install {
-		return "added ccs's " + hookList(changed) + " to " + path + " (the old file is beside it, .before-ccs-hook). Sessions started from now on use it; restart running ones to pick it up.", nil
+		return "added ccs's " + hookList(changed) + " to " + path + " (the old file is beside it, .before-ccs-hook). Claude Code reloads it in running sessions.", edit, nil
 	}
-	return "removed ccs's " + hookList(changed) + " from " + path, nil
+	return "removed ccs's " + hookList(changed) + " from " + path, edit, nil
 }
 
 // The files `ccs hook install` and `uninstall` leave beside Claude Code's

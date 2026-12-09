@@ -30,10 +30,10 @@ func writeHooks(t *testing.T, subs ...string) {
 
 func TestHooksOutOfDate(t *testing.T) {
 	writeHooks(t, "permission") // installed before Stop and SessionStart existed
-	if got := strings.Join(HooksOutOfDate(), ","); got != "Stop,SessionStart,PreToolUse" {
+	if got := strings.Join(HooksOutOfDate(), ","); got != "Stop,SessionStart,PreToolUse,ConfigChange" {
 		t.Errorf("the two missing: %q", got)
 	}
-	writeHooks(t, "permission", "stop", "session-start", "pre-tool")
+	writeHooks(t, "permission", "stop", "session-start", "pre-tool", "config-change")
 	if got := HooksOutOfDate(); got != nil {
 		t.Errorf("all installed: %v", got)
 	}
@@ -63,7 +63,7 @@ func TestHookStatusPrintsTheMissing(t *testing.T) {
 		t.Error("status only reads the settings")
 	}
 
-	writeHooks(t, "permission", "stop", "session-start", "pre-tool")
+	writeHooks(t, "permission", "stop", "session-start", "pre-tool", "config-change")
 	out.Reset()
 	if code := RunHook([]string{"status"}, nil, &out, &errb); code != 0 || strings.Contains(out.String(), "missing") {
 		t.Errorf("all installed: exit %d\n%s", code, out.String())

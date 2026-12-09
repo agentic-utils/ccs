@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -307,7 +308,7 @@ func TestHookInstallUpdatesAnOldTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(path)
-	old := strings.Replace(string(b), `"timeout": 2000000`, `"timeout": 1860`, 1)
+	old := regexp.MustCompile(`(hook permission",\s*"timeout": )2000000`).ReplaceAllString(string(b), "${1}1860")
 	if old == string(b) {
 		t.Fatalf("no permission hook timeout to age: %s", b)
 	}

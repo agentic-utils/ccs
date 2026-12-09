@@ -39,10 +39,6 @@ const (
 	ChildTurnNote   = "[Automatic notice from ccs: a session you launched or adopted finished its turn. Not typed by the user and not from another Claude session: there is no one to reply to. Act on it as that session's orchestrator.]\n\n"
 )
 
-// stopHookTimeout is the timeout `ccs hook install` gives the Stop hook
-// (seconds); the hook itself gives up well before it.
-const stopHookTimeout = 15
-
 // childTurnDebounce: a notice for the same child within this long of the
 // last one, in the same bucket, is skipped; the next notice carries its
 // state anyway.
@@ -550,8 +546,8 @@ func stopHookTurn(stdin io.Reader, now time.Time) <-chan struct{} {
 	return finished
 }
 
-// stopHookDeadline is the most the Stop hook spends; Claude Code's own
-// timeout for it (stopHookTimeout) is longer, so the hook always ends first.
+// stopHookDeadline is the most the Stop hook spends: its real limit, since
+// its timeout in the settings is hookTimeout (hookWatchdog is behind it).
 var stopHookDeadline = 5 * time.Second
 
 // hookSessions is the running Claude sessions as their session files say,

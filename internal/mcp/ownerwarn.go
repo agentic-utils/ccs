@@ -29,11 +29,8 @@ import (
 // starts ccs.
 const preToolMatcher = `Bash|mcp__.*[Ss]lack.*`
 
-// preToolTimeout is its timeout in the settings (seconds); the hook gives
-// up well before it (preToolDeadline).
-const preToolTimeout = 10
-
-// preToolDeadline is the most the hook spends before printing nothing.
+// preToolDeadline is the most the hook spends before printing nothing: its
+// real limit, since its timeout in the settings is hookTimeout.
 var preToolDeadline = 3 * time.Second
 
 type preToolRequest struct {

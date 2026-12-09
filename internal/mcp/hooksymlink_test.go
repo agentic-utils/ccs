@@ -95,7 +95,7 @@ func TestHooksOutOfDateWhenLost(t *testing.T) {
 		t.Errorf("never installed: %v", got)
 	}
 	os.WriteFile(path+backupSuffix, []byte(`{}`), 0o600) // an earlier install's backup
-	if got := strings.Join(HooksOutOfDate(), ","); got != "PermissionRequest,Stop,SessionStart,PreToolUse" {
+	if got := strings.Join(HooksOutOfDate(), ","); got != "PermissionRequest,Stop,SessionStart,PreToolUse,ConfigChange" {
 		t.Errorf("lost: %q", got)
 	}
 

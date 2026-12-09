@@ -70,7 +70,8 @@ func (m model) fastClock(now time.Time) bool {
 		}
 		return false
 	}
-	return recent(m.waitSeen) || recent(m.heldGone) || len(m.heldAnswered) > 0
+	claimed := !m.holdTaken.IsZero() && now.Sub(m.holdTaken) < heldClaimGrace+time.Second
+	return recent(m.waitSeen) || recent(m.heldGone) || len(m.heldAnswered) > 0 || claimed
 }
 
 // cachedView is View through m.frame.

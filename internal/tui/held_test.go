@@ -405,3 +405,50 @@ func TestAutoFocusSkipsHeldPrompts(t *testing.T) {
 		t.Error("a held prompt's tab is never switched to")
 	}
 }
+
+// A session you selected yourself stays selected for userSelectHold:
+// a held prompt arriving 10s later waits, one arriving after the hold
+// moves the selection as before. Auto-select's own move and a message
+// that isn't input never start the hold.
+func TestAutoSelectHoldsYourPick(t *testing.T) {
+	offset := time.Duration(0)
+	old := heldNow
+	heldNow = func() time.Time { return time.Now().Add(offset) }
+	t.Cleanup(func() { heldNow = old })
+	m, _, _ := paneModel(t, mcp.HeldPrompt{ID: "p9", Session: "live", Tool: "Bash", Summary: "ls"})
+	m.cursor = slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID != "live" })
+	m.selectionMoved()
+	m.autoFocus, m.autoFocusTarget, m.lastKeyAt = true, focusCCS, time.Now().Add(-time.Hour)
+	picked := m.selectedSession()
+	selected := func(m model) bool { return m.filtered[m.cursor].conv.SessionID == "live" }
+
+	m.noteUserPick(liveMsg{}, "live")
+	if m.userPick != "" {
+		t.Fatal("a message that isn't input doesn't start the hold")
+	}
+	m.noteUserPick(tea.KeyMsg{Type: tea.KeyDown}, "live") // you moved onto it
+	if m.userPick != picked {
+		t.Fatalf("your pick is recorded: %q, want %q", m.userPick, picked)
+	}
+
+	offset = 10 * time.Second
+	if m.autoSelect(); selected(m) {
+		t.Error("10s after your pick: the selection stays")
+	}
+	offset = 61 * time.Second
+	if m.autoSelect(); !selected(m) || !m.heldFocus {
+		t.Errorf("61s after your pick: the held prompt is selected (selected %v, focused %v)", selected(m), m.heldFocus)
+	}
+	if _, held := m.pickHeld(); held {
+		t.Error("auto-select's own move doesn't start a hold")
+	}
+
+	// Enter on the selected session picks it again.
+	m.cursor = slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == picked })
+	m.selectionMoved()
+	m.userPick = ""
+	m.noteUserPick(tea.KeyMsg{Type: tea.KeyEnter}, picked)
+	if _, held := m.pickHeld(); !held {
+		t.Error("Enter on the selected session holds it")
+	}
+}

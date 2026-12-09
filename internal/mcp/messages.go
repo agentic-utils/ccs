@@ -335,6 +335,24 @@ func admit(s *msgStore, m storedMsg) error {
 	return nil
 }
 
+// keepNotice puts an automatic notice from sender (ccs watch, ccs claim) in
+// the inbox of the session id, unpushed, for read_messages to return: how
+// ccs's notices reach agy, which nothing reaches without typing.
+func keepNotice(sender, id, name, kind, text string) error {
+	m := storedMsg{ID: newMsgID(), From: msgParty{ID: strings.ReplaceAll(sender, " ", "-"), Name: sender, Kind: "ccs"}, To: msgParty{ID: id, Name: name, Kind: kind}, At: time.Now(), Text: text}
+	if err := withMessages(func(s *msgStore) bool { s.Messages = append(s.Messages, m); return true }); err != nil {
+		return err
+	}
+	state.LogActivity("notice %s: %s -> %s (%s): inbox only", m.ID, sender, name, kind)
+	return nil
+}
+
+func init() {
+	github.AgyInbox = func(id, name, sender, text string) error {
+		return keepNotice(sender, id, name, transcript.KindAgy, text)
+	}
+}
+
 // same: one session, by id (a name can pass to another session).
 func (p msgParty) same(o msgParty) bool { return p.ID == o.ID && p.Kind == o.Kind }
 

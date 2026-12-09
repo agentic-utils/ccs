@@ -53,7 +53,6 @@ func TestMain(m *testing.M) {
 	SpawnListNotifier = func() error { return errors.New("tests spawn no helper") }
 	CodexQueue = func(string, string) error { return errors.New("tests queue nothing") }
 	transcript.AgyHome = func() string { return filepath.Join(dir, "agy") }
-	AgyDeliver = func(string, string) error { return errors.New("tests deliver nothing to agy") }
 	LiveAgySessions = func() map[string]LiveSession { return nil }
 	AgyPresenceLocks = func() map[int]string { return nil }
 	LiveCodexSessions = func() map[string]LiveSession { return nil }

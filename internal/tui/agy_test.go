@@ -203,15 +203,16 @@ func TestAgyClaimNudgeAndOwnedBy(t *testing.T) {
 		t.Errorf("claim: %+v", c)
 	}
 
-	var gotID, gotText string
-	oldDeliver := sessions.AgyDeliver
-	sessions.AgyDeliver = func(id, text string) error { gotID, gotText = id, text; return nil }
-	t.Cleanup(func() { sessions.AgyDeliver = oldDeliver })
+	// A nudge to agy goes to its read_messages inbox, never its terminal.
+	var gotID, gotSender, gotText string
+	oldInbox := github.AgyInbox
+	github.AgyInbox = func(id, name, sender, text string) error { gotID, gotSender, gotText = id, sender, text; return nil }
+	t.Cleanup(func() { github.AgyInbox = oldInbox })
 	if err := github.SendNudge(c, "checks failing"); err != nil {
 		t.Fatalf("SendNudge: %v", err)
 	}
-	if gotID != agyConvA || !strings.HasPrefix(gotText, sessions.AgyNudgeNote) {
-		t.Errorf("nudge went to AgyDeliver: id=%q text=%q", gotID, gotText)
+	if gotID != agyConvA || gotSender != "ccs watch" || !strings.HasPrefix(gotText, github.NudgeNote) {
+		t.Errorf("nudge didn't go to the agy inbox: id=%q sender=%q text=%q", gotID, gotSender, gotText)
 	}
 
 	rep := github.PRsReport{

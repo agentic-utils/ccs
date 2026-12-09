@@ -27,8 +27,8 @@ var isAncestor = sessions.IsAncestor
 const (
 	claimSender = "ccs claim"
 	ClaimNote   = "[Automatic notice from ccs claim, the user's PR and Slack thread owner registry. Not typed by the user and not from another Claude session: there is no one to reply to.]\n\n"
-	// claimQueueNote opens the same notice queued into Codex or agy, which
-	// see it as user text.
+	// claimQueueNote opens the same notice queued into Codex, which sees it
+	// as user text.
 	claimQueueNote = "[Automatic notice from ccs claim, the user's PR and Slack thread owner registry. Not typed by the user: no reply is needed.]\n\n"
 )
 
@@ -40,7 +40,7 @@ var SendClaimNotice = func(c PRClaim, text string) error {
 		return sessions.CodexQueue(c.Thread, claimQueueNote+text)
 	}
 	if c.Kind == transcript.KindAgy {
-		return sessions.AgyDeliver(c.Session, claimQueueNote+text)
+		return agyInbox(c, claimSender, ClaimNote+text)
 	}
 	f, err := sessions.ReadSessionFile(c.PID)
 	if err != nil {

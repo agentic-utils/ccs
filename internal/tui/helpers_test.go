@@ -128,7 +128,6 @@ func TestMain(m *testing.M) {
 	transcript.CodexProcCwd = func(int) string { return "" }
 	// never the real agy: its data folder is a temp one, and nothing is delivered.
 	transcript.AgyHome = func() string { return filepath.Join(dir, "agy") }
-	sessions.AgyDeliver = func(string, string) error { return errors.New("tests deliver nothing to agy") }
 	sessions.LiveAgySessions = func() map[string]sessions.LiveSession { return nil }
 	sessions.AgyPresenceLocks = func() map[int]string { return nil }
 	proc.TTYOf = func(int) string { return "" }

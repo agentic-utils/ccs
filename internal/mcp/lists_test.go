@@ -255,3 +255,23 @@ func TestItemLineBoxes(t *testing.T) {
 		t.Errorf("ASCII boxes left: %q %q", open, done)
 	}
 }
+
+func TestListToolsBlockedBy(t *testing.T) {
+	listSetup(t, sessions.Caller{Name: "worker", ID: "id-w"}, true)
+	listTool(t, "list_add", map[string]any{"text": "fix the test"})
+	out, err := listTool(t, "list_add", map[string]any{"text": "merge #5023", "blocked_by": []string{"#1", "reviewer approval"}})
+	if err != nil || !strings.Contains(out, `blocked by #1, "reviewer approval"`) {
+		t.Fatalf("add blocked: %q %v", out, err)
+	}
+	out, _ = listTool(t, "list_items", nil)
+	if !strings.Contains(out, "worker's todos: 2 open (1 blocked), 0 done") {
+		t.Errorf("counts the blocked:\n%s", out)
+	}
+	if _, err := listTool(t, "list_edit", map[string]any{"id": 2, "blocked_by": []string{"#9"}}); err == nil {
+		t.Error("a blocker naming no item is refused")
+	}
+	out, err = listTool(t, "list_edit", map[string]any{"id": 2, "blocked_by": []string{}})
+	if err != nil || strings.Contains(out, "blocked by") {
+		t.Errorf("[] unblocks: %q %v", out, err)
+	}
+}

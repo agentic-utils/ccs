@@ -99,6 +99,9 @@ func (m model) todoLines(conv transcript.Conversation, width int) []string {
 	if more := open - shown; more > 0 {
 		rest = append(rest, fmt.Sprintf("+%d more open", more))
 	}
+	if _, blocked := todos.OpenSplit(time.Now()); blocked > 0 {
+		rest = append(rest, fmt.Sprintf("%d blocked", blocked))
+	}
 	if done := len(todos.Sorted()) - open; done > 0 {
 		rest = append(rest, fmt.Sprintf("%d done", done))
 	}
@@ -122,7 +125,8 @@ func (m model) todoLines(conv transcript.Conversation, width int) []string {
 	return lines
 }
 
-// itemExtras is an item's assignee and link, grey, after its text.
+// itemExtras is an item's assignee, link and, while open, what blocks it,
+// grey, after its text.
 func itemExtras(t sessions.Item) string {
 	var parts []string
 	if t.Assignee != "" {
@@ -130,6 +134,9 @@ func itemExtras(t sessions.Item) string {
 	}
 	if t.Link != "" {
 		parts = append(parts, hyperlink(t.Link, shortLink(t.Link)))
+	}
+	if b := t.BlockedText(time.Now()); b != "" {
+		parts = append(parts, b)
 	}
 	if len(parts) == 0 {
 		return ""

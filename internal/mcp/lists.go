@@ -37,11 +37,12 @@ var listTools = []map[string]any{
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"text":     map[string]any{"type": "string", "description": "the item, one line (at most 500 characters)"},
-				"link":     map[string]any{"type": "string", "description": "a PR or ticket address it's about"},
-				"assignee": map[string]any{"type": "string", "description": "the session doing it, by name (usually a child of yours); it may tick this item done itself"},
-				"list":     listProp,
-				"session":  sessionProp,
+				"text":       map[string]any{"type": "string", "description": "the item, one line (at most 500 characters)"},
+				"link":       map[string]any{"type": "string", "description": "a PR or ticket address it's about"},
+				"assignee":   map[string]any{"type": "string", "description": "the session doing it, by name (usually a child of yours); it may tick this item done itself"},
+				"blocked_by": blockedByProp,
+				"list":       listProp,
+				"session":    sessionProp,
 			},
 			"required": []string{"text"},
 		},
@@ -62,16 +63,17 @@ var listTools = []map[string]any{
 	},
 	{
 		"name":        "list_edit",
-		"description": "Change an item: its text, link or assignee (those you give; an empty link or assignee clears it). Only the list's session and the sessions above it may.",
+		"description": "Change an item: its text, link, assignee or what blocks it (those you give; an empty link or assignee clears it, and blocked_by [] unblocks it). Mark a todo blocked when it can't move until something else happens (another item, a PR, a reviewer), so it isn't counted as work you're sitting on. Only the list's session and the sessions above it may.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"id":       map[string]any{"type": "integer", "description": "the item's id"},
-				"text":     map[string]any{"type": "string", "description": "its new text"},
-				"link":     map[string]any{"type": "string", "description": "its new link; empty clears it"},
-				"assignee": map[string]any{"type": "string", "description": "its new assignee; empty clears it"},
-				"list":     listProp,
-				"session":  sessionProp,
+				"id":         map[string]any{"type": "integer", "description": "the item's id"},
+				"text":       map[string]any{"type": "string", "description": "its new text"},
+				"link":       map[string]any{"type": "string", "description": "its new link; empty clears it"},
+				"assignee":   map[string]any{"type": "string", "description": "its new assignee; empty clears it"},
+				"blocked_by": blockedByProp,
+				"list":       listProp,
+				"session":    sessionProp,
 			},
 			"required": []string{"id"},
 		},
@@ -90,6 +92,9 @@ var listTools = []map[string]any{
 		},
 	},
 }
+
+// blockedByProp is list_add's and list_edit's blocked_by.
+var blockedByProp = map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "what the item waits on, so it doesn't count as work to do now: \"#3\" (an open item on the same list), \"name#3\" (an open item on session name's todos, e.g. a reviewer's or your parent's), a PR address (https://github.com/owner/repo/pull/N), or a few words for a wait outside ccs (\"reviewer approval\"). Each clears itself: an item when it's ticked or dropped, a PR when it merges or closes, words after 7 days (set them again if still true); you're told when one clears. On list_edit it replaces the item's blockers; [] clears them. While every open todo of yours is blocked, triage calls you waiting_on_external and ccs watch neither reports you stalled nor nudges you"}
 
 var (
 	listProp    = map[string]any{"type": "string", "description": "which list: todos (the default), ideas, or any short lower-case name"}
@@ -124,17 +129,18 @@ func isListTool(name string) bool {
 // listArgs are every list tool's arguments; orchestrator is the first
 // release's name for session.
 type listArgs struct {
-	Session      string  `json:"session"`
-	Orchestrator string  `json:"orchestrator"`
-	List         string  `json:"list"`
-	All          bool    `json:"all"`
-	IncludeDone  bool    `json:"include_done"`
-	Tree         bool    `json:"tree"`
-	Text         *string `json:"text"`
-	Link         *string `json:"link"`
-	Assignee     *string `json:"assignee"`
-	ID           int     `json:"id"`
-	Reopen       bool    `json:"reopen"`
+	Session      string    `json:"session"`
+	Orchestrator string    `json:"orchestrator"`
+	List         string    `json:"list"`
+	All          bool      `json:"all"`
+	IncludeDone  bool      `json:"include_done"`
+	Tree         bool      `json:"tree"`
+	Text         *string   `json:"text"`
+	Link         *string   `json:"link"`
+	Assignee     *string   `json:"assignee"`
+	ID           int       `json:"id"`
+	Reopen       bool      `json:"reopen"`
+	BlockedBy    *[]string `json:"blocked_by"`
 }
 
 // listCall runs the list tools for the calling session.
@@ -180,7 +186,7 @@ func listCall(name string, raw json.RawMessage, now time.Time) (string, error) {
 		if a.Text == nil {
 			return "", errors.New("text is required")
 		}
-		t, err := sessions.AddItem(actor, owner, *a.Text, deref(a.Link), deref(a.Assignee), now)
+		t, err := sessions.AddItem(actor, owner, *a.Text, deref(a.Link), deref(a.Assignee), now, derefList(a.BlockedBy)...)
 		if err != nil {
 			return "", err
 		}
@@ -196,7 +202,7 @@ func listCall(name string, raw json.RawMessage, now time.Time) (string, error) {
 		}
 		return fmt.Sprintf("%s #%d on %s's %s: %s", verb, t.ID, owner.Name, kind, itemLine(t, now)), nil
 	case "list_edit":
-		t, err := sessions.EditItem(actor, owner, a.ID, sessions.ItemChange{Text: a.Text, Link: a.Link, Assignee: a.Assignee})
+		t, err := sessions.EditItem(actor, owner, a.ID, sessions.ItemChange{Text: a.Text, Link: a.Link, Assignee: a.Assignee, BlockedBy: a.BlockedBy})
 		if err != nil {
 			return "", err
 		}
@@ -209,6 +215,13 @@ func listCall(name string, raw json.RawMessage, now time.Time) (string, error) {
 		return fmt.Sprintf("dropped #%d from %s's %s: %s", t.ID, owner.Name, kind, t.Text), nil
 	}
 	return "", fmt.Errorf("unknown tool %q", name)
+}
+
+func derefList(s *[]string) []string {
+	if s == nil {
+		return nil
+	}
+	return *s
 }
 
 func deref(s *string) string {
@@ -227,6 +240,9 @@ func itemLine(t sessions.Item, now time.Time) string {
 	}
 	if t.Link != "" {
 		parts = append(parts, t.Link)
+	}
+	if b := t.BlockedText(now); b != "" {
+		parts = append(parts, b)
 	}
 	if !t.Open() {
 		parts = append(parts, "done "+transcript.FormatAgo(t.Done.Format(time.RFC3339), now))
@@ -250,11 +266,16 @@ func listsText(owner string, s *sessions.SessionLists, kind string, all, withDon
 			b.WriteString("\n")
 		}
 		l := s.List(k)
-		open, done := l.OpenCount(), 0
+		open, blocked := l.OpenSplit(now)
+		done := 0
 		if l != nil {
 			done = len(l.Items) - open
 		}
-		fmt.Fprintf(&b, "%s's %s: %d open, %d done\n", owner, k, open, done)
+		openText := fmt.Sprintf("%d open", open)
+		if blocked > 0 {
+			openText += fmt.Sprintf(" (%d blocked)", blocked)
+		}
+		fmt.Fprintf(&b, "%s's %s: %s, %d done\n", owner, k, openText, done)
 		for _, t := range l.Sorted() {
 			if !t.Open() && !withDone {
 				continue

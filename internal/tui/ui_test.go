@@ -14,6 +14,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/agentic-utils/ccs/internal/mcp"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/transcript"
@@ -2335,6 +2336,42 @@ func TestWheelScrollsTheListNotTheSelection(t *testing.T) {
 		at := slices.IndexFunc(rows, func(r listRow) bool { return r.item == m.cursor })
 		if m.listFree || at < start || at >= start+h {
 			t.Errorf("table=%v: ↓ should bring the selection (row %d) into view, start=%d free=%v", table, at, start, m.listFree)
+		}
+	}
+}
+
+// Auto-select and Tab bring the session they select into view, as a key
+// press does, even after the wheel scrolled the list away from it.
+func TestSelectingASessionScrollsTheWheeledListToIt(t *testing.T) {
+	for _, viaTab := range []bool{false, true} {
+		m := manyModel(t, 40)
+		m.filtered = m.items
+		m.lastKeyAt, m.autoFocus = time.Now().Add(-time.Hour), true
+		_, h, _ := m.listLayout()
+		for i := 0; i < 4; i++ {
+			m.scrollList(listWheelRows)
+		}
+		rows := m.listRows()
+		start, _, _ := m.listView(rows, h)
+		at := slices.IndexFunc(rows, func(r listRow) bool { return r.item == m.cursor })
+		if !m.listFree || at >= start {
+			t.Fatalf("viaTab=%v: the wheel should have scrolled the selection (row %d) out of view, start=%d", viaTab, at, start)
+		}
+		m.heldPrompt = map[string]mcp.HeldPrompt{"s39": {ID: "p39", Session: "s39", Tool: "Bash", At: time.Now()}}
+		m.live = map[string]bool{"s39": true}
+		if viaTab {
+			m, _ = key(m, tea.KeyMsg{Type: tea.KeyTab})
+		} else {
+			m.autoSelect()
+		}
+		if m.selectedSession() != "s39" {
+			t.Fatalf("viaTab=%v: should have selected s39, on %s", viaTab, m.selectedSession())
+		}
+		rows = m.listRows()
+		start, _, _ = m.listView(rows, h)
+		at = slices.IndexFunc(rows, func(r listRow) bool { return r.item == m.cursor })
+		if m.listFree || at < start || at >= start+h {
+			t.Errorf("viaTab=%v: the selected row %d should be in view, start=%d h=%d free=%v", viaTab, at, start, h, m.listFree)
 		}
 	}
 }

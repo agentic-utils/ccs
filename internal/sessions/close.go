@@ -246,8 +246,9 @@ func closeGracefulHold(name, id string, timeout time.Duration, onSent func(pid i
 				path = transcriptOf(f.SessionID)
 			}
 			arrived = arrived || path != "" && appendedHas(path, offset, ref)
-			sawBusy = sawBusy || cur.Status == "busy"
-			if arrived && cur.Status == "idle" && (sawBusy || cur.StatusUpdatedAt > sent.UnixMilli()) {
+			st := FileStat(cur)
+			sawBusy = sawBusy || st.Status == "busy"
+			if arrived && st.Status == "idle" && (sawBusy || st.Since.After(sent)) {
 				how = fmt.Sprintf("it went idle %s after being asked to wrap up", time.Since(sent).Round(time.Second))
 			}
 		}

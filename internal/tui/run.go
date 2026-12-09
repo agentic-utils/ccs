@@ -409,6 +409,10 @@ func (m model) slashRefusal(conv transcript.Conversation, text string) string {
 	return ""
 }
 
+// fileStatus is f's status by the one busy-or-idle rule (sessions.StatNow),
+// never the file's raw word.
+func fileStatus(f sessions.SessionFile) string { return sessions.FileStat(f).Status }
+
 // typeSlashNow finds pid's terminal and types text with Enter, after
 // checking everything again immediately before the keys: the same session
 // in the same process, idle, with no prompt ccs holds, and whatever recheck
@@ -421,8 +425,8 @@ func typeSlashNow(pid int, id, name, text string, unverified bool, recheck func(
 		switch {
 		case !same || (!checked && unverified):
 			return name + "'s session has changed"
-		case f.Status != "idle":
-			return word + " needs " + name + " idle; it's " + cmpOr(f.Status, "not idle")
+		case fileStatus(f) != "idle":
+			return word + " needs " + name + " idle; it's " + cmpOr(fileStatus(f), "not idle")
 		case heldFor(id):
 			return word + " needs " + name + " idle; ccs holds a question for it"
 		}

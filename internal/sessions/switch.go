@@ -136,7 +136,7 @@ func findSwitchSource(name, id string) (switchSource, error) {
 		got := ""
 		for sid, ls := range ScanSessions(nil) {
 			if ls.PID == s.pid {
-				got, s.start, s.status = sid, ls.Start, ls.Stat.Status
+				got, s.start, s.status = sid, ls.Start, LiveStat(sid, ls).Status
 				break
 			}
 		}

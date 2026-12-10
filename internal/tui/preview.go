@@ -673,6 +673,39 @@ func unmarkAll(lines []string) []string {
 	return lines
 }
 
+// tabStop is how far apart a terminal's tab stops are.
+const tabStop = 8
+
+// expandTabs turns each tab in text into the spaces that reach the next tab
+// stop, counted from the start of its line in display cells. Text keeps its
+// tabs (CleanText lets them through, since code and tool output use them),
+// but a tab can't be drawn: ansi.StringWidth counts it as no cell while the
+// terminal jumps to the next stop without painting the cells it skips, so
+// stale text shows through and the line runs wider than counted, wrapping
+// and pushing every row under it down. Lay out text only after this.
+func expandTabs(text string) string {
+	if !strings.Contains(text, "\t") {
+		return text
+	}
+	var b strings.Builder
+	col := 0
+	for _, r := range text {
+		switch r {
+		case '\t':
+			n := tabStop - col%tabStop
+			b.WriteString(strings.Repeat(" ", n))
+			col += n
+		case '\n':
+			b.WriteRune(r)
+			col = 0
+		default:
+			b.WriteRune(r)
+			col += ansi.StringWidth(string(r))
+		}
+	}
+	return b.String()
+}
+
 // softBreaks says, for each piece ansi.Wrap cut styled into, whether the wrap
 // dropped spaces before it (true) or cut a word in two (false).
 func softBreaks(styled string, pieces []string) []bool {
@@ -1685,7 +1718,7 @@ func wrapUnder(text, indent, style string, width int) []string {
 func wrapHanging(text, first, indent, style string, width int) []string {
 	w := max(width-ansi.StringWidth(indent)-1, 10)
 	var out []string
-	for _, line := range strings.Split(transcript.CleanText(text), "\n") {
+	for _, line := range strings.Split(expandTabs(transcript.CleanText(text)), "\n") {
 		pieces := strings.Split(ansi.Wrap(line, w, ""), "\n")
 		spaced := softBreaks(line, pieces)
 		for j, l := range pieces {
@@ -2125,6 +2158,7 @@ func renderBody(text, query string, width int) []string {
 
 // bodyLines is renderBody with soft-wrap marks, for the preview.
 func bodyLines(text, query string, width int) []string {
+	text = expandTabs(text)
 	if r := []rune(text); len(r) > transcript.MaxMessageRunes {
 		text = string(r[:transcript.MaxMessageRunes]) + fmt.Sprintf("\n… (%d more characters)", len(r)-transcript.MaxMessageRunes)
 	}

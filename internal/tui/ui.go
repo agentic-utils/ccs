@@ -3402,7 +3402,10 @@ func (m model) drawView() string {
 
 // clampFrame keeps the frame inside the terminal, whatever drew it: a row
 // that wraps or one too many scrolls the screen, which takes the title row
-// off the top and leaves stale rows behind.
+// off the top and leaves stale rows behind. A tab left in a row (text laid
+// out without expandTabs) becomes one space: StringWidth counts a tab as no
+// cell while the terminal skips to the next tab stop, so it would tear the
+// row however wide it was counted.
 func clampFrame(s string, w, h int) string {
 	if w <= 0 || h <= 0 {
 		return s
@@ -3410,6 +3413,10 @@ func clampFrame(s string, w, h int) string {
 	lines := strings.Split(s, "\n")
 	lines = lines[:min(len(lines), h)]
 	for i, l := range lines {
+		if strings.Contains(l, "\t") {
+			l = strings.ReplaceAll(l, "\t", " ")
+			lines[i] = l
+		}
 		if ansi.StringWidth(l) > w {
 			lines[i] = ansi.Truncate(l, w, "") + "\033[0m"
 		}

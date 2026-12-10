@@ -270,7 +270,7 @@ func (m model) runLimit() int { return max(m.heldLimit()-4, 5) }
 
 // runOutput is the command's output as lines wrapped to width.
 func (r *shellRun) runOutput(width int) []string {
-	text := strings.TrimRight(cleanOutput(r.res.Out), "\n")
+	text := expandTabs(strings.TrimRight(cleanOutput(r.res.Out), "\n"))
 	if text == "" {
 		return nil
 	}

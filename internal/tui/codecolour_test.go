@@ -18,7 +18,7 @@ func TestCodeBlocksAreColouredByLanguage(t *testing.T) {
 		}
 	}
 	got := strings.Split(ansi.Strip(joined), "\n")
-	want := []string{"  func main() {", "  \treturn \"hi\" // a note", "  }"}
+	want := []string{"  func main() {", "          return \"hi\" // a note", "  }"} // the tab drawn as spaces to its stop
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("colouring changed the text:\n%q\nwant\n%q", got, want)
 	}

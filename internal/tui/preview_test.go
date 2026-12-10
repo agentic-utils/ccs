@@ -1830,3 +1830,57 @@ func TestJumpBarFitsThePane(t *testing.T) {
 		t.Error("a bar on a 10-column pane")
 	}
 }
+
+// A tab drawn raw tears the screen: ansi.StringWidth counts it as no cell
+// while the terminal jumps to the next tab stop, leaving stale text in the
+// cells it skips and wrapping the row, which pushes every row under it down.
+// Tool output pasted into a message (tab-separated columns) did exactly that.
+func TestPreviewExpandsTabs(t *testing.T) {
+	const width = 60
+	text := "Ran it:\n    job-abc123\t1\t\t2026-01-02T03:04:05.678901Z\t2026-01-02T03:04:06.789012Z\n```\nfunc f() {\n\treturn\n}\n```"
+	conv := transcript.Conversation{Messages: []transcript.Message{{Role: "assistant", Text: text}}}
+	for _, l := range buildPreviewLines(conv, "", width) {
+		if strings.Contains(l, "\t") {
+			t.Errorf("preview line keeps a tab: %q", l)
+		}
+		if w := ansi.StringWidth(l); w > width {
+			t.Errorf("preview line is %d cells, wider than %d: %q", w, width, l)
+		}
+	}
+	for _, l := range wrapUnder("a\tb", "  ", "", width) {
+		if strings.Contains(l, "\t") {
+			t.Errorf("wrapped line keeps a tab: %q", l)
+		}
+	}
+}
+
+func TestExpandTabs(t *testing.T) {
+	for in, want := range map[string]string{
+		"":            "",
+		"no tabs":     "no tabs",
+		"\tx":         "        x",
+		"ab\tc":       "ab      c",
+		"12345678\tc": "12345678        c",
+		"a\n\tb":      "a\n        b",
+		"日本\tx":       "日本    x", // wide runes take two cells each
+		"a\t\tb":      "a               b",
+	} {
+		if got := expandTabs(in); got != want {
+			t.Errorf("expandTabs(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// clampFrame is the last line of defence: whatever drew a row, no tab
+// reaches the terminal and no row is wider than it.
+func TestClampFrameDropsTabs(t *testing.T) {
+	out := clampFrame("ab\tcd\n"+strings.Repeat("x", 9)+"\ty", 10, 5)
+	if strings.Contains(out, "\t") {
+		t.Fatalf("a tab reached the frame: %q", out)
+	}
+	for _, l := range strings.Split(out, "\n") {
+		if w := ansi.StringWidth(l); w > 10 {
+			t.Errorf("row is %d cells, wider than 10: %q", w, l)
+		}
+	}
+}

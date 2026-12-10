@@ -36,6 +36,7 @@ type fakePR struct {
 	threads     []fakeThread // when set, the unresolved threads instead of unresolved
 	updatedAt   string       // what the search says; empty leaves it out
 	base        string       // its base branch; empty leaves it out
+	decision    string       // GitHub's reviewDecision, answered with the threads
 }
 
 // fakeThread is an unresolved review thread: its id, last comment id and who wrote it.
@@ -134,7 +135,7 @@ func (g *fakeGitHub) run(args ...string) ([]byte, error) {
 				}
 				end := min(start+100, len(nodes))
 				more := end < len(nodes)
-				return json.Marshal(map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": map[string]any{"reviewThreads": map[string]any{
+				return json.Marshal(map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": map[string]any{"reviewDecision": p.decision, "reviewThreads": map[string]any{
 					"pageInfo": map[string]any{"hasNextPage": more, "endCursor": fmt.Sprint(end)}, "nodes": nodes[start:end]}}}}})
 			}
 		}

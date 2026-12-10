@@ -39,6 +39,9 @@ type Item struct {
 	// BlockedBy is what it waits on (blockers.go): it doesn't count as work
 	// to do now while any holds.
 	BlockedBy []Blocker `json:"blocked_by,omitempty"`
+	// extra is the fields it was read with that this build doesn't know,
+	// written back as they were (listkeep.go).
+	extra map[string]json.RawMessage
 }
 
 // Open: not ticked yet.
@@ -236,6 +239,7 @@ func LoadLists() ListsFile {
 			}
 		}
 	}
+	restoreBlockers(&f)
 	return f
 }
 
@@ -293,6 +297,7 @@ func WithLists(f func(l *ListsFile) bool) error {
 	if err := writeListsFile(path, lf); err != nil {
 		return err
 	}
+	saveBlockers(lf)
 	if len(lf.changes) > 0 {
 		if err := appendListChanges(lf.changes); err != nil {
 			state.LogActivity("list changes: %d not kept for their notice: %v", len(lf.changes), err)

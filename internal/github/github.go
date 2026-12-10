@@ -54,9 +54,13 @@ type WatchedPR struct {
 	Review         string   `json:"review,omitempty"` // approved, changes_requested, required
 	// ReviewBy is whose reviews decide Review: those asking for changes, else
 	// those approving, sorted.
-	ReviewBy  []string `json:"review_by,omitempty"`
-	Conflicts bool     `json:"conflicts,omitempty"`
-	Threads   *int     `json:"threads,omitempty"` // unresolved review threads; nil until counted (only GraphQL knows)
+	ReviewBy []string `json:"review_by,omitempty"`
+	// ReviewDecision is GitHub's reviewDecision (APPROVED, CHANGES_REQUESTED,
+	// REVIEW_REQUIRED, or "" when its base requires no review), read with the
+	// review threads; restrictReview lets it overrule Review.
+	ReviewDecision string `json:"review_decision,omitempty"`
+	Conflicts      bool   `json:"conflicts,omitempty"`
+	Threads        *int   `json:"threads,omitempty"` // unresolved review threads; nil until counted (only GraphQL knows)
 	// Unanswered: the unresolved threads whose last comment isn't the
 	// operator's (threadSelves), thread id to that comment's id.
 	Unanswered map[string]int64 `json:"unanswered,omitempty"`
@@ -548,8 +552,9 @@ func WatchPass(author, owner string, now time.Time) error {
 			if n.conflictsUnknown {
 				n.Conflicts = o.Conflicts
 			}
-			if n.threadsUnknown {
-				n.Threads, n.Unanswered = o.Threads, o.Unanswered
+			if n.threadsUnknown { // reviewDecision comes with the threads
+				n.Threads, n.Unanswered, n.ReviewDecision = o.Threads, o.Unanswered, o.ReviewDecision
+				n.restrictReview()
 			}
 		}
 		next.PRs[p.URL] = n
@@ -1019,11 +1024,13 @@ func PRDetails(p WatchedPR) (*WatchedPR, error) {
 		return nil, err
 	}
 	n.threadsUnknown = true
-	if (n.Checks == "success" || n.onlyOptionalFailing()) && !n.Draft { // only then could it be ready or need a review, optional failures aside
-		if c, unanswered, err := unresolvedThreads(p); err != nil {
+	// Only then could it be ready or need a review, optional failures aside;
+	// "none" too, since status() can call a PR with no checks ready.
+	if (n.Checks == "success" || n.Checks == "none" || n.onlyOptionalFailing()) && !n.Draft {
+		if c, unanswered, decision, err := unresolvedThreads(p); err != nil {
 			state.LogActivity("pr watch: %s: counting review threads: %v", p.URL, err)
 		} else {
-			n.Threads, n.Unanswered, n.threadsUnknown = &c, unanswered, false
+			n.Threads, n.Unanswered, n.ReviewDecision, n.threadsUnknown = &c, unanswered, decision, false
 		}
 	}
 	latest := map[string]string{} // each reviewer's last approve, request-changes or dismissal
@@ -1049,7 +1056,27 @@ func PRDetails(p WatchedPR) (*WatchedPR, error) {
 		n.Review, n.ReviewBy = "approved", approved
 	}
 	slices.Sort(n.ReviewBy)
+	n.restrictReview()
 	return &n, nil
+}
+
+// restrictReview lets GitHub's reviewDecision overrule the reviewers' latest
+// reviews, never the other way: an approval that doesn't satisfy the base's
+// rules (too few, no code owner, not after the last push, dismissed as
+// stale) leaves it REVIEW_REQUIRED, so it is never approved, and so never
+// ready. With no decision ("": the base requires no review, or it wasn't
+// read) the reviewers' latest reviews stand.
+func (p *WatchedPR) restrictReview() {
+	switch p.ReviewDecision {
+	case "REVIEW_REQUIRED":
+		if p.Review == "approved" {
+			p.Review, p.ReviewBy = "required", nil
+		}
+	case "CHANGES_REQUESTED":
+		if p.Review != "changes_requested" {
+			p.Review, p.ReviewBy = "changes_requested", nil
+		}
+	}
 }
 
 // threadSelves is the operator: the logins whose replies answer a review
@@ -1100,27 +1127,28 @@ func operatorLogins(viewer string) map[string]bool {
 // and of those the unanswered: thread id to its last comment's id, where
 // that comment isn't the operator's (threadSelves). A small GraphQL query a
 // page (REST doesn't say), every page read.
-func unresolvedThreads(p WatchedPR) (int, map[string]int64, error) {
+func unresolvedThreads(p WatchedPR) (int, map[string]int64, string, error) {
 	owner, name, _ := strings.Cut(p.Repo, "/")
 	n := 0
 	unanswered := map[string]int64{}
-	after := ""
+	after, decision := "", ""
 	for range ghMaxPages {
 		args := []string{"api", "graphql",
-			"-f", "query=query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id isResolved comments(last:1){nodes{databaseId author{login}}}}}}}}",
+			"-f", "query=query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewDecision reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id isResolved comments(last:1){nodes{databaseId author{login}}}}}}}}",
 			"-F", "owner=" + owner, "-F", "name=" + name, "-F", fmt.Sprintf("number=%d", p.Number)}
 		if after != "" {
 			args = append(args, "-f", "after="+after)
 		}
 		out, err := ghCall(args...)
 		if err != nil {
-			return 0, nil, err
+			return 0, nil, "", err
 		}
 		var resp struct {
 			Data struct {
 				Repository *struct {
 					PullRequest *struct {
-						ReviewThreads struct {
+						ReviewDecision string `json:"reviewDecision"`
+						ReviewThreads  struct {
 							PageInfo struct {
 								HasNextPage bool   `json:"hasNextPage"`
 								EndCursor   string `json:"endCursor"`
@@ -1141,12 +1169,14 @@ func unresolvedThreads(p WatchedPR) (int, map[string]int64, error) {
 			} `json:"data"`
 		}
 		if err := json.Unmarshal(out, &resp); err != nil {
-			return 0, nil, err
+			return 0, nil, "", err
 		}
 		if resp.Data.Repository == nil || resp.Data.Repository.PullRequest == nil {
-			return 0, nil, errors.New("pull request not found")
+			return 0, nil, "", errors.New("pull request not found")
 		}
-		rt := resp.Data.Repository.PullRequest.ReviewThreads
+		pr := resp.Data.Repository.PullRequest
+		decision = pr.ReviewDecision
+		rt := pr.ReviewThreads
 		for _, t := range rt.Nodes {
 			if t.IsResolved {
 				continue
@@ -1160,11 +1190,11 @@ func unresolvedThreads(p WatchedPR) (int, map[string]int64, error) {
 			}
 		}
 		if !rt.PageInfo.HasNextPage {
-			return n, unanswered, nil
+			return n, unanswered, decision, nil
 		}
 		after = rt.PageInfo.EndCursor
 	}
-	return 0, nil, fmt.Errorf("more than %d pages of review threads", ghMaxPages)
+	return 0, nil, "", fmt.Errorf("more than %d pages of review threads", ghMaxPages)
 }
 
 // newReplies: now has a thread, or a later reviewer comment on one, that
@@ -2885,6 +2915,14 @@ const (
 	PRClosed
 )
 
+// reviewStands: GitHub's reviewDecision doesn't hold it back. A PR whose
+// base's required approval doesn't stand (REVIEW_REQUIRED), or with changes
+// requested, is never ready, even when mergeStateStatus says CLEAN, as it can
+// for a viewer who may bypass the rules.
+func (p PRInfo) reviewStands() bool {
+	return p.Review != "REVIEW_REQUIRED" && p.Review != "CHANGES_REQUESTED"
+}
+
 // Status is p's group and what to say about it. GitHub's mergeStateStatus is
 // the verdict on "ready to merge" (branch protection, required checks and
 // reviews); the rest only explains why not.
@@ -2919,12 +2957,12 @@ func (p PRInfo) Status() (int, string) {
 		return PRFix, "behind its base"
 	case p.Unresolved > 0: // all answered: the reviewer's to resolve; never ready while one is open, even if GitHub would merge it
 		return PRWaiting, threadsText(p.Unresolved, 0)
-	case p.MergeState == "CLEAN" || p.MergeState == "HAS_HOOKS":
+	case p.reviewStands() && (p.MergeState == "CLEAN" || p.MergeState == "HAS_HOOKS"):
 		return PRReady, "ready to merge"
-	case p.MergeState == "UNSTABLE" && (p.Checks == "PENDING" || p.Checks == "EXPECTED"):
+	case p.reviewStands() && p.MergeState == "UNSTABLE" && (p.Checks == "PENDING" || p.Checks == "EXPECTED"):
 		// UNSTABLE is any optional check not passed yet, running included.
 		return PRReady, "ready to merge · optional checks running"
-	case p.MergeState == "UNSTABLE":
+	case p.reviewStands() && p.MergeState == "UNSTABLE":
 		return PRReady, "ready to merge"
 	case p.Review == "CHANGES_REQUESTED":
 		return PRFix, "changes requested"

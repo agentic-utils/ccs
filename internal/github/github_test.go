@@ -135,13 +135,24 @@ func TestGhPRBatchCountsUnansweredThreads(t *testing.T) {
 		pr(1, nodes(thread(false, "me"), thread(false, "helper-bot"), thread(true, "reviewer"))),
 		pr(2, nodes(thread(false, "me"), thread(false, "reviewer"), thread(false, "reviewer"))))
 	os.WriteFile(filepath.Join(dir, "body.json"), []byte(body), 0o644)
+	// The first query leaves out the last comments (they price each PR at
+	// ~100 nodes); only PRs with an unresolved thread are asked again with
+	// them. The fake answers the lean one without comments.
+	os.WriteFile(filepath.Join(dir, "lean.json"), []byte(strings.ReplaceAll(body, `"comments"`, `"x"`)), 0o644)
+	calls := filepath.Join(dir, "calls")
 	os.WriteFile(gh, []byte(`#!/bin/sh
-case "$*" in *'viewer{login}'*'comments(last:1){nodes{author{login}}}'*) ;; *) exit 3;; esac
-cat '`+filepath.Join(dir, "body.json")+`'
+case "$*" in *'viewer{login}'*) ;; *) exit 3;; esac
+case "$*" in
+*'comments(last:1){nodes{author{login}}}'*) echo full >> '`+calls+`'; cat '`+filepath.Join(dir, "body.json")+`' ;;
+*) echo lean >> '`+calls+`'; cat '`+filepath.Join(dir, "lean.json")+`' ;;
+esac
 `), 0o755)
 	got, err := QueryPRs(gh, []string{prA, prB})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(calls); string(b) != "lean\nfull\n" {
+		t.Errorf("a lean query, then one with comments for the PRs with unresolved threads: %q", b)
 	}
 	if a := got[prA]; a.Unresolved != 2 || a.Unanswered != 0 {
 		t.Errorf("answered by the viewer and a saved self login: %+v", a)

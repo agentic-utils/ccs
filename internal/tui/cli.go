@@ -633,6 +633,13 @@ func Main(v string) {
 	}
 	m.usageExclude = excludeDirs
 	m.fetchPRs = github.FetchPRs()
+	if m.fetchPRs != nil { // merged and closed PRs an earlier run looked up: never asked again
+		for u, p := range github.KnownFinalPRs() {
+			if _, have := m.prs[u]; !have {
+				m.prs[u] = p
+			}
+		}
+	}
 	// Subagents' PRs are read by the live tick (warmAll), never by a frame:
 	// the Tab hint asks every listed session's PRs on every frame.
 	github.BackgroundSubagentPRs(true)

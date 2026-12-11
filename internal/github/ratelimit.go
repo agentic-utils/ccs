@@ -1,11 +1,13 @@
 package github
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -157,6 +159,11 @@ const limitSpent = 100
 // remaining counts and resets, so a long backoff is checked again
 // (limitRecheck) rather than trusted for its whole length.
 func askAllowance(resource string) (allowance, bool) {
+	if resource == "graphql" {
+		if a, ok := graphqlAllowance(); ok {
+			return a, true
+		}
+	}
 	out, err := RunGH("api", "rate_limit")
 	var r struct {
 		Resources map[string]allowance `json:"resources"`
@@ -166,6 +173,45 @@ func askAllowance(resource string) (allowance, bool) {
 	}
 	a, ok := r.Resources[resource]
 	return a, ok
+}
+
+// graphqlProbe is the cheapest GraphQL request: a dry run of the rate
+// limit, priced at most 1 point and nothing when refused.
+var graphqlProbe = []string{"api", "-i", "graphql", "-f", "query=query{rateLimit(dryRun:true){cost}}"}
+
+// graphqlAllowance reads GraphQL's allowance from the X-RateLimit headers
+// of a GraphQL answer, the counter GitHub enforces. /rate_limit's graphql
+// line has disagreed with it for minutes on end (0 used there while GraphQL
+// answered 5000 used, 0 left), which made a spent allowance look like a
+// secondary limit and retried every minute. gh exits non-zero on a refusal
+// with the headers still on stdout, so they are read whatever the exit.
+func graphqlAllowance() (allowance, bool) {
+	out, _ := RunGH(graphqlProbe...)
+	if !bytes.HasPrefix(out, []byte("HTTP/")) {
+		return allowance{}, false
+	}
+	head, _, _ := bytes.Cut(bytes.ReplaceAll(out, []byte("\r\n"), []byte("\n")), []byte("\n\n"))
+	var a allowance
+	seen := 0
+	for _, l := range strings.Split(string(head), "\n") {
+		k, v, ok := strings.Cut(l, ":")
+		if !ok {
+			continue
+		}
+		n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+		if err != nil {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "x-ratelimit-limit":
+			a.Limit, seen = int(n), seen+1
+		case "x-ratelimit-remaining":
+			a.Remaining, seen = int(n), seen+1
+		case "x-ratelimit-reset":
+			a.Reset, seen = n, seen+1
+		}
+	}
+	return a, seen == 3
 }
 
 // limitReset asks GitHub when resource may be asked again, and says why. A

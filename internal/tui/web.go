@@ -122,9 +122,11 @@ type webServer struct {
 
 	prevMu sync.Mutex
 	prev   *previewCache // the conversation at the page's width, apart from the TUI's own
-	// bodyKey and body are the selected preview's HTML, converted once per build.
+	// bodyKey and body are the selected preview's HTML, converted once per
+	// build, and pins its user messages' pinned rows (webPins).
 	bodyKey previewKey
 	body    []string
+	pins    []webPin
 }
 
 // link is the page's secret address.
@@ -195,7 +197,7 @@ func webDropPreview(id string) {
 	}
 	s.prevMu.Lock()
 	s.prev.drop(id)
-	s.bodyKey, s.body = previewKey{}, nil
+	s.bodyKey, s.body, s.pins = previewKey{}, nil, nil
 	s.prevMu.Unlock()
 }
 
@@ -727,9 +729,31 @@ type webPage struct {
 	BoxFocus bool      `json:"boxFocus"`
 	BoxText  string    `json:"boxText"`
 	Live     bool      `json:"live"`
+	Pins     []webPin  `json:"pins,omitempty"` // the user messages' first lines, to pin as the terminal does
 	Modal    []string  `json:"modal"`
 	Usage    bool      `json:"usage"`
 	Keys     []webKeyH `json:"keys"`
+}
+
+// webPin is a user message the page pins at the top of the conversation
+// once its ❯ row has scrolled off, as the terminal does (previewWindow): At
+// is its first line in Body, Row the pinned row (stickyRow) as HTML.
+type webPin struct {
+	At  int    `json:"at"`
+	Row string `json:"row"`
+}
+
+// webPins is the pinned row of every user message in the preview lines,
+// before unmarkAll; none while a search is typed, whose view is excerpts.
+func webPins(lines []string, query string, cols int) []webPin {
+	if strings.TrimSpace(query) != "" {
+		return nil
+	}
+	var out []webPin
+	for _, p := range promptStarts(lines) {
+		out = append(out, webPin{At: p, Row: ansiHTML(stickyRow(lines, p, max(cols, 1)))})
+	}
+	return out
 }
 
 type webRow struct {
@@ -762,9 +786,10 @@ func (s *webServer) page(snap *webSnap, cols int) webPage {
 		s.prevMu.Lock()
 		if k := keyOf(*snap.conv, snap.query, cols); k != s.bodyKey || s.body == nil {
 			body := slices.Clone(cachedPreview(s.prev, *snap.conv, snap.query, cols)) // the cache's own lines stay as built
+			s.pins = webPins(body, snap.query, cols)
 			s.bodyKey, s.body = k, ansiLines(unmarkAll(body))
 		}
-		p.Body = s.body
+		p.Body, p.Pins = s.body, s.pins
 		s.prevMu.Unlock()
 	}
 	p.Bottom = ansiLines(snap.bottom)

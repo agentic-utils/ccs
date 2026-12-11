@@ -620,7 +620,7 @@ func TestAnsiHTMLRowsJoin(t *testing.T) {
 // row padding, a margin or a left border.
 func TestWebListRowsShareOneGrid(t *testing.T) {
 	css := string(webAppCSS)
-	const grid = "nav#list > div { padding: 0 4px; margin: 0; border-left: 3px solid transparent; }"
+	const grid = "nav#list > div { padding: 0 0 0 4px; margin: 0; border-left: 3px solid transparent; }"
 	if !strings.Contains(css, grid) {
 		t.Fatalf("the list's rows need one shared box: %s", grid)
 	}
@@ -652,6 +652,64 @@ func TestWebListRowsShareOneGrid(t *testing.T) {
 // The page is drawn at its own width, sent with the stream, not the
 // terminal's: the title and search rows across the page, the summary line
 // across the conversation pane. The terminal's own frame doesn't change.
+// The list column is sized to whole cells by the page (fitList), and every
+// row, the selected one's bar included, is drawn exactly that many cells
+// wide, so nothing stops short of the divider, in the table layout too.
+func TestWebListRowsFillTheColumn(t *testing.T) {
+	for _, table := range []bool{false, true} {
+		m := chatModel(t)
+		m.table = table
+		for _, lc := range []int{30, 46, 77} {
+			snap := m.webSnapshot(webSnapReq{force: true, listCols: lc})
+			sel := 0
+			for _, r := range snap.rows {
+				if r.id == "" {
+					continue
+				}
+				for _, l := range r.lines {
+					if w := ansi.StringWidth(l); r.sel && w != lc {
+						t.Errorf("table %v: the selected row is %d wide, want the column's %d: %q", table, w, lc, l)
+					} else if w > lc {
+						t.Errorf("table %v: a row is %d wide, over the column's %d", table, w, lc)
+					}
+				}
+				if r.sel {
+					sel++
+				}
+			}
+			if sel != 1 {
+				t.Fatalf("table %v: %d selected rows", table, sel)
+			}
+		}
+	}
+	js := string(webAppJS)
+	if !strings.Contains(js, `"&lcols=" + lc`) || !strings.Contains(js, "function fitList()") {
+		t.Fatal("the page must size its list to whole cells and send how many")
+	}
+}
+
+// The tab says ccs: its title, and an icon served under the secret path,
+// behind the same checks, which the CSP's img-src 'self' allows.
+func TestWebPageHasTitleAndIcon(t *testing.T) {
+	s := testWeb(t)
+	base := "/p/" + s.token
+	page := webReq(s, "GET", base+"/", "", nil)
+	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "<title>ccs</title>") ||
+		!strings.Contains(page.Body.String(), `<link rel="icon" href="`+base+`/icon.svg" type="image/svg+xml">`) {
+		t.Fatalf("the page needs the ccs title and its icon: %d %s", page.Code, page.Body.String())
+	}
+	if csp := page.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "img-src 'self'") {
+		t.Fatalf("the CSP must allow the page's own icon: %s", csp)
+	}
+	icon := webReq(s, "GET", base+"/icon.svg", "", nil)
+	if icon.Code != http.StatusOK || icon.Header().Get("Content-Type") != "image/svg+xml" || !strings.Contains(icon.Body.String(), ">ccs</text>") {
+		t.Fatalf("icon: %d %q %s", icon.Code, icon.Header().Get("Content-Type"), icon.Body.String())
+	}
+	if w := webReq(s, "GET", "/icon.svg", "", nil); w.Code != http.StatusNotFound {
+		t.Fatalf("outside the secret path the icon is a 404 like anything else: %d", w.Code)
+	}
+}
+
 func TestWebDrawsAtThePagesWidth(t *testing.T) {
 	m := chatModel(t)
 	termW := m.width

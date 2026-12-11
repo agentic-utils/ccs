@@ -51,6 +51,12 @@ var webAppJS []byte
 //go:embed webui/app.css
 var webAppCSS []byte
 
+// webIcon is the tab's icon: "ccs" on a dark square, served under the
+// secret path with the same checks, so the CSP's img-src 'self' covers it.
+//
+//go:embed webui/icon.svg
+var webIcon []byte
+
 var webIndex = template.Must(template.New("index").Parse(webIndexHTML))
 
 // webDefault is where the web UI listens unless that port is taken (ccs
@@ -66,16 +72,18 @@ const webReadWait = 30 * time.Second
 
 // Limits: streams at once, a POST's body, a pasted image's, and keys a second.
 const (
-	webMaxStreams = 3
-	webMaxBody    = 64 << 10
-	webMaxImage   = 10 << 20
-	webTick       = 300 * time.Millisecond
-	webFullEvery  = 30 * time.Second // a snapshot even when nothing changed (clocks, "5m ago")
-	webSnapWait   = 2 * time.Second
-	webListCols   = 46 // the list's width in cells, as the sidebar draws it
-	webMinCols    = 40
-	webMaxCols    = 240
-	webMaxTopCols = 600 // the title and search rows span the whole page, a wide browser's included
+	webMaxStreams  = 3
+	webMaxBody     = 64 << 10
+	webMaxImage    = 10 << 20
+	webTick        = 300 * time.Millisecond
+	webFullEvery   = 30 * time.Second // a snapshot even when nothing changed (clocks, "5m ago")
+	webSnapWait    = 2 * time.Second
+	webListCols    = 46  // the list's width in cells for a page that doesn't say (lcols)
+	webMinListCols = 24  // the narrowest list a page may ask for
+	webMaxListCols = 120 // and the widest
+	webMinCols     = 40
+	webMaxCols     = 240
+	webMaxTopCols  = 600 // the title and search rows span the whole page, a wide browser's included
 )
 
 // webSend hands a message to the running program; set by Main, nil in tests
@@ -249,6 +257,7 @@ func (s *webServer) handler() http.Handler {
 	mux.HandleFunc("GET /{$}", s.index)
 	mux.HandleFunc("GET /app.js", s.asset("text/javascript; charset=utf-8", webAppJS))
 	mux.HandleFunc("GET /app.css", s.asset("text/css; charset=utf-8", webAppCSS))
+	mux.HandleFunc("GET /icon.svg", s.asset("image/svg+xml", webIcon))
 	mux.HandleFunc("GET /events", s.stream)
 	mux.HandleFunc("POST /key", s.postKey)
 	mux.HandleFunc("POST /select", s.postSelect)
@@ -372,10 +381,12 @@ type (
 		force bool
 		// The page's own size in cells: topCols across the whole page (the
 		// title and search rows), paneCols across the conversation (its
-		// summary line, details and the status line under it). The terminal
-		// keeps its own; these only shape what the page is sent.
-		topCols, paneCols int
-		reply             chan *webSnap
+		// summary line, details and the status line under it), listCols
+		// across the list column, which the page sizes to exactly that many
+		// cells so every row and the selection bar reach its divider. The
+		// terminal keeps its own; these only shape what the page is sent.
+		topCols, paneCols, listCols int
+		reply                       chan *webSnap
 	}
 	webKeyMsg    struct{ key tea.KeyMsg }
 	webSelectMsg struct{ id string }
@@ -450,6 +461,10 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 			s.acct = [2]int{start, end}
 		}
 	}
+	listCols := webListCols
+	if req.listCols > 0 {
+		listCols = req.listCols
+	}
 	for _, r := range m.listRows() {
 		if r.item < 0 {
 			s.rows = append(s.rows, webRowSnap{header: r.header, fold: r.fold})
@@ -459,7 +474,7 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 			continue
 		}
 		it := m.filtered[r.item]
-		lines := m.sidebarRow(it, r.item == m.cursor, webListCols)
+		lines := m.sidebarRow(it, r.item == m.cursor, listCols)
 		s.rows = append(s.rows, webRowSnap{id: it.conv.SessionID, lines: lines, sel: r.item == m.cursor})
 	}
 	if m.showUsage && m.width > 0 && m.height > 0 {
@@ -649,6 +664,11 @@ func (s *webServer) stream(w http.ResponseWriter, r *http.Request) {
 	} else {
 		topCols = min(max(topCols, webMinCols), webMaxTopCols)
 	}
+	listCols := webListCols // the list column's, from a page that doesn't say
+	if n, err := fmt.Sscan(r.URL.Query().Get("lcols"), &listCols); n != 1 || err != nil {
+		listCols = webListCols
+	}
+	listCols = min(max(listCols, webMinListCols), webMaxListCols)
 	rc := http.NewResponseController(w)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.WriteHeader(http.StatusOK)
@@ -666,7 +686,7 @@ func (s *webServer) stream(w http.ResponseWriter, r *http.Request) {
 		}
 		force := time.Since(last) > webFullEvery
 		ch := make(chan *webSnap, 1)
-		got, err := webAsk(r.Context(), webSnapReq{gen: gen, clock: clock, force: force, topCols: topCols, paneCols: cols, reply: ch}, ch)
+		got, err := webAsk(r.Context(), webSnapReq{gen: gen, clock: clock, force: force, topCols: topCols, paneCols: cols, listCols: listCols, reply: ch}, ch)
 		if r.Context().Err() != nil {
 			return
 		}

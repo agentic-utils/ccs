@@ -43,8 +43,10 @@ nav#list { width: 400px; flex: none; overflow-y: auto; overflow-x: hidden; borde
    no vertical padding. So column N starts at the same x on every row, and a
    tree's guides run straight and unbroken from one row kind to the next, as
    in the terminal. Nothing below may change a row's padding, border or
-   margin (TestWebListRowsShareOneGrid). */
-nav#list > div { padding: 0 4px; margin: 0; border-left: 3px solid transparent; }
+   margin (TestWebListRowsShareOneGrid). No right padding: app.js sizes
+   the column to a whole number of cells (fitList) and ccs draws each row
+   that many cells wide, so the selection bar runs to the divider. */
+nav#list > div { padding: 0 0 0 4px; margin: 0; border-left: 3px solid transparent; }
 nav#list .row { cursor: pointer; }
 nav#list .row:hover { background: var(--panel); }
 nav#list .row.sel { border-left-color: var(--accent); background: var(--panel); }

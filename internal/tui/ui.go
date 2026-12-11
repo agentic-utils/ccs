@@ -3673,7 +3673,7 @@ func (m model) shortcuts() [][2]string {
 	add(!showHeadless, "^T H", "show headless runs (claude -p, codex exec)")
 	add(showHeadless, "^T H", "hide headless runs")
 	add(true, "^T A", "auto-focus a session that waits on you: ccs, its tab, both or off")
-	add(!m.webOn, "^T B", "the web UI: this ccs in a browser on this Mac, served while ccs runs, and opened now")
+	add(!m.webOn, "^T B", "the web UI: this ccs in a browser on this Mac, opened now")
 	add(m.webOn, "^T B", "stop the web UI (it starts with ccs while on)")
 	add(!m.serve.Installed, "^T V W", "set up ccs serve: try it on this Mac now, or set it up for your phone")
 	add(m.serve.Installed && !m.serve.Running, "^T V W", "start ccs serve, the sessions in a browser (its launchd agent)")

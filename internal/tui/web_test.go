@@ -31,7 +31,7 @@ func TestAnsiHTMLEscapesAndColours(t *testing.T) {
 
 func TestAnsiHTMLLinksAreHTTPOnly(t *testing.T) {
 	ok := ansiHTML("\033]8;;https://example.com/a?b=1&c=\"x\"\033\\link\033]8;;\033\\ after")
-	if !strings.Contains(ok, `<a href="https://example.com/a?b=1&amp;c=%22x%22" target="_blank" rel="noopener noreferrer">`) || !strings.Contains(ok, "link</a>") {
+	if !strings.Contains(ok, `<a href="https://example.com/a?b=1&amp;c=&#34;x&#34;" target="_blank" rel="noopener noreferrer">`) || !strings.Contains(ok, "link</a>") {
 		t.Fatalf("an http link: %s", ok)
 	}
 	for _, bad := range []string{"javascript:alert(1)", "file:///etc/passwd", "data:text/html,x", "//evil"} {
@@ -188,7 +188,7 @@ func TestWebSendGoesThroughTheBox(t *testing.T) {
 
 func TestWebSnapshotAndSelect(t *testing.T) {
 	m := chatModel(t)
-	if snap := m.webSnapshot(webSnapReq{gen: m.viewGen}); snap != nil {
+	if snap := m.webSnapshot(webSnapReq{gen: m.viewGen, clock: m.frameClock(frameNow())}); snap != nil {
 		t.Fatal("nothing changed: no snapshot")
 	}
 	snap := m.webSnapshot(webSnapReq{force: true})

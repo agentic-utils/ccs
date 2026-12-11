@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -34,6 +35,16 @@ func servingWatch(now time.Time) (PRWatchState, bool) {
 	if !PRWatchRunning() {
 		return PRWatchState{}, false
 	}
+	st, ok := cachedWatchState()
+	if !ok || now.Sub(st.Updated) > watchServeFresh {
+		return PRWatchState{}, false
+	}
+	return st, true
+}
+
+// cachedWatchState is pr-watch.json whatever its age, read again only when
+// the file changes.
+func cachedWatchState() (PRWatchState, bool) {
 	fi, err := os.Stat(PRWatchStatePath())
 	if err != nil {
 		return PRWatchState{}, false
@@ -44,10 +55,7 @@ func servingWatch(now time.Time) (PRWatchState, bool) {
 		watchCache.st, watchCache.ok = LoadPRWatchState()
 		watchCache.mod, watchCache.size = fi.ModTime(), fi.Size()
 	}
-	if !watchCache.ok || now.Sub(watchCache.st.Updated) > watchServeFresh {
-		return PRWatchState{}, false
-	}
-	return watchCache.st, true
+	return watchCache.st, watchCache.ok
 }
 
 // fromWatch splits urls into those a running, fresh ccs watch already
@@ -75,7 +83,7 @@ func fromWatch(urls []string, now time.Time) (map[string]PRInfo, []string) {
 // the watcher's (WatchedPR.status), the rules ccs prs uses.
 func watchedInfo(w *WatchedPR) PRInfo {
 	c := *w
-	info := PRInfo{Number: w.Number, Title: w.Title, State: strings.ToUpper(w.State), Draft: w.Draft, watched: &c}
+	info := PRInfo{Number: w.Number, Title: w.Title, State: strings.ToUpper(w.State), Draft: w.Draft, Watched: &c}
 	if w.Threads != nil {
 		info.Unresolved, info.Unanswered = *w.Threads, len(w.Unanswered)
 	}
@@ -83,76 +91,130 @@ func watchedInfo(w *WatchedPR) PRInfo {
 }
 
 // lookupPRs answers the list's lookups: from a serving ccs watch for the
-// PRs it holds, from GitHub (QueryPRs) for the rest only.
+// PRs it holds, from GitHub (QueryPRs) for the rest only. Every answer is
+// kept as the PR's last known status (keepKnownPRs). While GitHub
+// rate-limits the lookups, a PR it didn't answer gets its last known status
+// instead (lastKnown), marked AsOf, so a rate limit never hides what was
+// known; the error is still returned, so the list knows to wait.
 func lookupPRs(gh string, urls []string, now time.Time) (map[string]PRInfo, error) {
 	have, rest := fromWatch(urls, now)
-	if len(rest) == 0 {
-		keepFinalPRs(have, now)
-		return have, nil
-	}
-	got, err := QueryPRs(gh, rest)
 	if have == nil {
-		have = got
-	} else {
+		have = map[string]PRInfo{}
+	}
+	var err error
+	if len(rest) > 0 {
+		var got map[string]PRInfo
+		got, err = QueryPRs(gh, rest)
 		for u, p := range got {
 			have[u] = p
 		}
 	}
-	keepFinalPRs(have, now)
+	keepKnownPRs(have, now)
+	if IsRateLimited(err) {
+		var missing []string
+		for _, u := range rest {
+			if _, ok := have[u]; !ok {
+				missing = append(missing, u)
+			}
+		}
+		for u, p := range lastKnown(missing) {
+			have[u] = p
+		}
+	}
 	return have, err
 }
 
-// finalPRsPath keeps the PRs looked up merged or closed, which never change,
-// so a restarted list (an update restarts it) doesn't ask GitHub about each
-// of them again: hundreds of PRs a week of sessions links.
-func finalPRsPath() string { return filepath.Join(filepath.Dir(state.SettingsPath), "pr-final.json") }
-
-// finalKeep is how long a merged or closed PR is remembered; the list only
-// asks about PRs of sessions from the last week (prScope) unless selected.
-const finalKeep = 30 * 24 * time.Hour
-
-type finalPR struct {
-	Info PRInfo    `json:"info"`
-	At   time.Time `json:"at"` // when it was looked up
-}
-
-var finalMu sync.Mutex
-
-// KnownFinalPRs is the merged and closed PRs earlier lookups found.
-func KnownFinalPRs() map[string]PRInfo {
-	finalMu.Lock()
-	defer finalMu.Unlock()
+// lastKnown is the newest status known of each of urls without asking
+// GitHub: ccs watch's record whatever its age, or the one kept from an
+// earlier answer, whichever is newer. AsOf says when it was GitHub's.
+func lastKnown(urls []string) map[string]PRInfo {
+	st, _ := cachedWatchState()
+	known := loadKnownPRs()
 	out := map[string]PRInfo{}
-	for u, f := range loadFinalPRs() {
-		out[u] = f.Info
+	for _, u := range urls {
+		var best PRInfo
+		if w := st.PRs[u]; w != nil && !w.FullAt.IsZero() {
+			best = watchedInfo(w)
+			best.AsOf = w.FullAt
+		}
+		if k, ok := known[u]; ok && k.At.After(best.AsOf) {
+			best = k.Info
+			best.AsOf = k.At
+		}
+		if !best.AsOf.IsZero() {
+			out[u] = best
+		}
 	}
 	return out
 }
 
-func loadFinalPRs() map[string]finalPR {
-	var m map[string]finalPR
-	b, err := os.ReadFile(finalPRsPath())
+// knownPRsPath keeps every PR's last answer, so a restarted list (an update
+// restarts it) shows each PR's last known status at once: a merged or
+// closed one is never asked about again, and an open one is shown as it
+// was until its lookup lands, even while GitHub rate-limits it.
+func knownPRsPath() string { return filepath.Join(filepath.Dir(state.SettingsPath), "pr-known.json") }
+
+// knownKeep is how long a PR's last answer is kept; the list asks only
+// about PRs of sessions from the last week (prScope) unless selected.
+const knownKeep = 30 * 24 * time.Hour
+
+// knownRefresh: an unchanged answer is written again only this long after
+// the kept one, so the file isn't rewritten on every lookup.
+const knownRefresh = 10 * time.Minute
+
+type knownPR struct {
+	Info PRInfo    `json:"info"`
+	At   time.Time `json:"at"` // when GitHub (or the watcher) said so
+}
+
+var knownMu sync.Mutex
+
+// KnownPRs is every PR's last known status, as earlier lookups left it,
+// each marked AsOf when it was known.
+func KnownPRs() map[string]PRInfo {
+	out := map[string]PRInfo{}
+	for u, k := range loadKnownPRs() {
+		p := k.Info
+		p.AsOf = k.At
+		out[u] = p
+	}
+	return out
+}
+
+func loadKnownPRs() map[string]knownPR {
+	knownMu.Lock()
+	defer knownMu.Unlock()
+	return readKnownPRs()
+}
+
+func readKnownPRs() map[string]knownPR {
+	var m map[string]knownPR
+	b, err := os.ReadFile(knownPRsPath())
 	if err != nil || json.Unmarshal(b, &m) != nil || m == nil {
-		return map[string]finalPR{}
+		return map[string]knownPR{}
 	}
 	return m
 }
 
-// keepFinalPRs adds the merged and closed PRs among got to finalPRsPath,
-// dropping those older than finalKeep. The watcher's answers count too,
-// since it forgets a merged PR after a week.
-func keepFinalPRs(got map[string]PRInfo, now time.Time) {
-	finalMu.Lock()
-	defer finalMu.Unlock()
-	m := loadFinalPRs()
+// keepKnownPRs records got as each PR's last known status, dropping those
+// older than knownKeep. Only fresh answers: one marked AsOf is old news.
+func keepKnownPRs(got map[string]PRInfo, now time.Time) {
+	knownMu.Lock()
+	defer knownMu.Unlock()
+	m := readKnownPRs()
 	changed := false
 	for u, p := range got {
-		if _, have := m[u]; p.Final() && !have {
-			m[u], changed = finalPR{Info: p, At: now}, true
+		if !p.AsOf.IsZero() || p.State == "" {
+			continue
 		}
+		p.BlockedBy, p.ClosedAfter = nil, nil // the merge order is read as it is now, never kept
+		if k, ok := m[u]; ok && now.Sub(k.At) < knownRefresh && reflect.DeepEqual(k.Info, p) {
+			continue
+		}
+		m[u], changed = knownPR{Info: p, At: now}, true
 	}
-	for u, f := range m {
-		if now.Sub(f.At) > finalKeep {
+	for u, k := range m {
+		if now.Sub(k.At) > knownKeep {
 			delete(m, u)
 			changed = true
 		}
@@ -160,7 +222,7 @@ func keepFinalPRs(got map[string]PRInfo, now time.Time) {
 	if !changed {
 		return
 	}
-	if err := WriteJSON(finalPRsPath(), m); err != nil {
-		state.LogActivity("pr lookups: couldn't keep the merged and closed PRs: %v", err)
+	if err := WriteJSON(knownPRsPath(), m); err != nil {
+		state.LogActivity("pr lookups: couldn't keep the PRs' last known status: %v", err)
 	}
 }

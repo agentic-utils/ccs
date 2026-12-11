@@ -189,10 +189,13 @@ func (m model) prLines(conv transcript.Conversation, width, limit int, counts bo
 // prWhy is p's status as words. One not looked up yet says why when it
 // can't be: no gh, or GitHub rate-limiting the lookups (never "checking…"
 // then, which would stay up for as long as the backoff). One looked up
-// before keeps its last known status.
+// before keeps its last known status, with when it was known if that's
+// from an earlier run or a stale watcher (AsOf), until a fresh answer lands.
 func (m model) prWhy(p github.PRInfo) string {
 	_, why := p.Status()
 	switch {
+	case p.State != "" && !p.AsOf.IsZero() && !p.Final():
+		why += " · as of " + asOfText(p.AsOf, time.Now())
 	case p.State != "":
 	case m.fetchPRs == nil:
 		why = "needs gh to look it up"
@@ -580,4 +583,17 @@ func (m *model) applyPRs(msg prDoneMsg) {
 		m.prs[u] = p
 	}
 	m.prsGen++
+}
+
+// asOfText is when a last known status was known: "15:04" today, else
+// "Mon 15:04" within the week, else "2 Jan".
+func asOfText(at, now time.Time) string {
+	at, now = at.Local(), now.Local()
+	switch {
+	case at.YearDay() == now.YearDay() && at.Year() == now.Year():
+		return at.Format("15:04")
+	case now.Sub(at) < 6*24*time.Hour:
+		return at.Format("Mon 15:04")
+	}
+	return at.Format("2 Jan")
 }

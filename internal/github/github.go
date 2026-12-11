@@ -3081,9 +3081,13 @@ type PRInfo struct {
 	BlockedBy     []string // the PRs it must merge after that haven't merged (ccs depends)
 	ClosedAfter   []string // those of BlockedBy closed without merging
 
-	// watched: ccs watch's record of it, when the answer came from the
+	// Watched: ccs watch's record of it, when the answer came from the
 	// watcher's state (fromWatch): Status is then the watcher's verdict.
-	watched *WatchedPR
+	Watched *WatchedPR `json:",omitempty"`
+	// AsOf: when this answer was GitHub's, for one that isn't fresh: the
+	// last known status, kept across runs (knownPRsPath) or taken from a
+	// stale watcher while GitHub rate-limits the lookups. Zero when fresh.
+	AsOf time.Time `json:"-"`
 }
 
 // threadsText is how a PR's unresolved review threads stand, given how
@@ -3181,8 +3185,8 @@ func (p PRInfo) Status() (int, string) {
 		return PRClosed, "not found: deleted, or gh can't see it"
 	case p.State == "":
 		return PRWaiting, "checking…"
-	case p.watched != nil: // ccs watch's answer, by its rules, with the merge order as now
-		w := *p.watched
+	case p.Watched != nil: // ccs watch's answer, by its rules, with the merge order as now
+		w := *p.Watched
 		w.BlockedBy, w.ClosedAfter = p.BlockedBy, p.ClosedAfter
 		return w.status()
 	case p.Draft:

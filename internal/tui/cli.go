@@ -633,8 +633,8 @@ func Main(v string) {
 	}
 	m.usageExclude = excludeDirs
 	m.fetchPRs = github.FetchPRs()
-	if m.fetchPRs != nil { // merged and closed PRs an earlier run looked up: never asked again
-		for u, p := range github.KnownFinalPRs() {
+	if m.fetchPRs != nil { // each PR as an earlier run last knew it: merged and closed never asked again, open ones shown until their lookup lands
+		for u, p := range github.KnownPRs() {
 			if _, have := m.prs[u]; !have {
 				m.prs[u] = p
 			}

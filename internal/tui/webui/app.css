@@ -35,18 +35,29 @@ body { background: var(--bg); color: var(--fg); font: 13px/var(--lh) ui-monospac
 .term .bx { -webkit-text-fill-color: transparent; height: calc(var(--lh) + 2px); margin: -1px 0; }
 .term a { color: inherit; }
 .dim { opacity: .6; }
-header#top { padding: 4px 8px; border-bottom: 1px solid var(--line); overflow-x: auto; flex: none; }
+header#top { padding: 4px 8px; border-bottom: 1px solid var(--line); overflow: hidden; flex: none; }
 main { flex: 1; display: flex; min-height: 0; }
 nav#list { width: 400px; flex: none; overflow-y: auto; overflow-x: hidden; border-right: 1px solid var(--line); padding: 4px 0; }
-nav#list .row { padding: 0 4px; cursor: pointer; border-left: 3px solid transparent; }
+/* Every list row, a session's two lines, a section header and a "N closed"
+   fold line alike, is the same box: the selection bar's 3px, then 4px, and
+   no vertical padding. So column N starts at the same x on every row, and a
+   tree's guides run straight and unbroken from one row kind to the next, as
+   in the terminal. Nothing below may change a row's padding, border or
+   margin (TestWebListRowsShareOneGrid). */
+nav#list > div { padding: 0 4px; margin: 0; border-left: 3px solid transparent; }
+nav#list .row { cursor: pointer; }
 nav#list .row:hover { background: var(--panel); }
 nav#list .row.sel { border-left-color: var(--accent); background: var(--panel); }
-nav#list .hdr { padding: 6px 4px 1px; }
 nav#list .fold { cursor: pointer; }
 section#pane { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-#head { padding: 4px 8px; border-bottom: 1px solid var(--line); overflow-x: auto; flex: none; }
-#body { flex: 1; overflow: auto; padding: 4px 8px; outline: none; }
-#bottom { flex: none; overflow-x: auto; padding: 0 8px; max-height: 55vh; overflow-y: auto; }
+/* ccs draws the header, the summary line, the conversation and the bottom
+   at the page's own width (app.js sends it), so nothing here scrolls
+   sideways: a line that still comes out wider (a glyph the font draws wide)
+   is cut at the right, or in the conversation wrapped, never scrolled so
+   that its start is hidden. */
+#head { padding: 4px 8px; border-bottom: 1px solid var(--line); overflow: hidden; flex: none; cursor: default; }
+#body { flex: 1; overflow-x: hidden; overflow-y: auto; padding: 4px 8px; outline: none; white-space: pre-wrap; overflow-wrap: anywhere; }
+#bottom { flex: none; overflow-x: hidden; padding: 0 8px; max-height: 55vh; overflow-y: auto; }
 #boxform { flex: none; padding: 6px 8px; border-top: 1px solid var(--line); }
 #box { width: 100%; resize: vertical; font: inherit; color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
 #box:focus { outline: 2px solid var(--accent); }

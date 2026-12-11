@@ -75,6 +75,7 @@ const (
 	webListCols   = 46 // the list's width in cells, as the sidebar draws it
 	webMinCols    = 40
 	webMaxCols    = 240
+	webMaxTopCols = 600 // the title and search rows span the whole page, a wide browser's included
 )
 
 // webSend hands a message to the running program; set by Main, nil in tests
@@ -367,7 +368,12 @@ type (
 		gen   uint64
 		clock int64 // frameClock: a busy session's spinner and time move without a message
 		force bool
-		reply chan *webSnap
+		// The page's own size in cells: topCols across the whole page (the
+		// title and search rows), paneCols across the conversation (its
+		// summary line, details and the status line under it). The terminal
+		// keeps its own; these only shape what the page is sent.
+		topCols, paneCols int
+		reply             chan *webSnap
 	}
 	webKeyMsg    struct{ key tea.KeyMsg }
 	webSelectMsg struct{ id string }
@@ -391,6 +397,7 @@ type webSnap struct {
 	gen      uint64
 	clock    int64
 	top      []string // the title and search rows, or a pending chord's keys
+	acct     [2]int   // the account email's columns [start, end) on top's second row, a click opening ^T U; zero when it can't be
 	rows     []webRowSnap
 	sel      string
 	conv     *transcript.Conversation // the selected conversation, drawn at the page's width
@@ -422,10 +429,24 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 		return nil
 	}
 	s := &webSnap{gen: m.viewGen, clock: clock, query: m.textInput.Value(), keys: m.shortcuts(), usage: m.showUsage}
+	// Drawn at the page's size, not the terminal's: m is this call's copy,
+	// so the terminal's own frame is untouched.
+	topCols := m.width
+	if req.topCols > 0 {
+		topCols = req.topCols
+	}
+	if req.paneCols > 0 {
+		m.paneCols = req.paneCols
+	}
 	if m.chording() {
-		s.top = m.chordHint(max(m.width, 80))
-	} else if m.width > 0 {
-		s.top = m.topRows(m.width)
+		s.top = m.chordHint(max(topCols, 80))
+	} else if topCols > 0 {
+		s.top = m.topRows(topCols)
+		mm := m
+		mm.width = topCols
+		if start, end, ok := mm.accountSpan(); ok && cswapPath() != "" {
+			s.acct = [2]int{start, end}
+		}
 	}
 	for _, r := range m.listRows() {
 		if r.item < 0 {
@@ -620,6 +641,12 @@ func (s *webServer) stream(w http.ResponseWriter, r *http.Request) {
 		cols = 100
 	}
 	cols = min(max(cols, webMinCols), webMaxCols)
+	topCols := 0 // the terminal's, from a page that doesn't say
+	if n, err := fmt.Sscan(r.URL.Query().Get("tcols"), &topCols); n != 1 || err != nil {
+		topCols = 0
+	} else {
+		topCols = min(max(topCols, webMinCols), webMaxTopCols)
+	}
 	rc := http.NewResponseController(w)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.WriteHeader(http.StatusOK)
@@ -631,7 +658,7 @@ func (s *webServer) stream(w http.ResponseWriter, r *http.Request) {
 	for {
 		force := time.Since(last) > webFullEvery
 		ch := make(chan *webSnap, 1)
-		got, err := webAsk(r.Context(), webSnapReq{gen: gen, clock: clock, force: force, reply: ch}, ch)
+		got, err := webAsk(r.Context(), webSnapReq{gen: gen, clock: clock, force: force, topCols: topCols, paneCols: cols, reply: ch}, ch)
 		if r.Context().Err() != nil {
 			return
 		}
@@ -662,6 +689,7 @@ func (s *webServer) stream(w http.ResponseWriter, r *http.Request) {
 // webPage is a snapshot as the page reads it: HTML for every drawn line.
 type webPage struct {
 	Top      []string  `json:"top"`
+	Acct     []int     `json:"acct,omitempty"` // the account email's columns on Top's second row
 	Rows     []webRow  `json:"rows"`
 	Sel      string    `json:"sel"`
 	Head     []string  `json:"head"`
@@ -695,6 +723,9 @@ type webKeyH struct {
 func (s *webServer) page(snap *webSnap, cols int) webPage {
 	p := webPage{Sel: snap.sel, Box: snap.box, BoxFocus: snap.boxFocus, BoxText: snap.boxText, Live: snap.live, Usage: snap.usage}
 	p.Top = ansiLines(snap.top)
+	if snap.acct[1] > snap.acct[0] {
+		p.Acct = snap.acct[:]
+	}
 	for _, r := range snap.rows {
 		p.Rows = append(p.Rows, webRow{ID: r.id, Header: ansiHTML(r.header), Fold: r.fold, Lines: [2]string{ansiHTML(r.lines[0]), ansiHTML(r.lines[1])}, Sel: r.sel})
 	}

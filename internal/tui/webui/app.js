@@ -45,15 +45,29 @@
     })();
   }
 
-  // The page's width in characters, so the conversation wraps to it.
-  function cols() {
+  // One cell's width in pixels, measured in the page's own font.
+  function cellW() {
     const probe = document.createElement("span");
     probe.className = "term"; probe.style.visibility = "hidden"; probe.textContent = "M".repeat(20);
     body.appendChild(probe);
     const w = probe.getBoundingClientRect().width / 20;
     probe.remove();
-    return Math.max(40, Math.floor((body.clientWidth - 24) / (w || 8)));
+    return w || 8;
   }
+  // The page's width in cells, so ccs draws at it rather than at its
+  // terminal's: across the conversation pane (cols), which it wraps to, and
+  // across the whole page (tcols), for the title and search rows.
+  function cols() { return Math.max(40, Math.floor((body.clientWidth - 24) / cellW())); }
+  function tcols() { return Math.max(40, Math.floor((top.clientWidth - 16) / cellW()) - 1); } // a cell spare: fonts round
+  // The cell (line, column) a click landed on inside a .term element.
+  function cellAt(el, e) {
+    const r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+    const lh = parseFloat(cs.lineHeight) || 17.5;
+    const x = e.clientX - r.left - parseFloat(cs.paddingLeft) + el.scrollLeft;
+    const y = e.clientY - r.top - parseFloat(cs.paddingTop) + el.scrollTop;
+    return { line: Math.floor(y / lh), col: Math.floor(x / cellW()) };
+  }
+  let acct = null; // the account email's columns on the search row
 
   function lines(el, ls) {
     const html = (ls || []).join("\n");
@@ -62,6 +76,7 @@
 
   function render(s) {
     lines(top, s.top);
+    acct = s.acct || null;
     // The list: a row per session, its two lines from ccs's own sidebar.
     const frag = document.createDocumentFragment();
     for (const r of s.rows || []) {
@@ -134,7 +149,7 @@
 
   function connect() {
     if (es) es.close();
-    es = new EventSource(base + "/events?cols=" + cols());
+    es = new EventSource(base + "/events?cols=" + cols() + "&tcols=" + tcols());
     es.onopen = () => { conn.textContent = "live"; conn.className = ""; };
     es.onmessage = (e) => {
       const s = JSON.parse(e.data);
@@ -302,6 +317,20 @@
     if (row) post("/select", { id: row.dataset.id }).then(() => press(["enter"]), showErr);
   });
   bottom.addEventListener("click", () => body.focus());
+  // Clicks the TUI answers, made here the same way: through the key that
+  // does the same, so ccs decides as it does for its own click. The summary
+  // line (the preview header's first) shows or hides the details (^X F);
+  // a link on it opens as any link does.
+  head.addEventListener("click", (e) => {
+    if (e.target.closest("a") || !modal.hidden || getSelection().toString()) return;
+    if (cellAt(head, e).line === 0) press(["ctrl+x", "f"]);
+  });
+  // The account email in the search row opens the account switcher (^T U).
+  top.addEventListener("click", (e) => {
+    if (!acct || e.target.closest("a") || !modal.hidden) return;
+    const c = cellAt(top, e);
+    if (c.line === 1 && c.col >= acct[0] && c.col < acct[1]) press(["ctrl+t", "u"]);
+  });
   $("keysbtn").addEventListener("click", () => { keys.hidden = !keys.hidden; connect(); });
   let resized = 0;
   window.addEventListener("resize", () => { clearTimeout(resized); resized = setTimeout(connect, 300); });

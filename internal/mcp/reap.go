@@ -12,6 +12,7 @@ import (
 	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
+	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
 // ccs watch's reaper: each session tick, a Claude Code session under a
@@ -151,6 +152,8 @@ func reapBlock(r TriageRow, c reapContext, after time.Duration) string {
 		return "it has a shell running in the background"
 	case r.Bucket != BucketIdle && r.Bucket != BucketStalled && r.Bucket != BucketDone:
 		return "it is " + strings.ReplaceAll(r.Bucket, "_", " ")
+	case r.resumeHold != "":
+		return r.resumeHold
 	case r.TodosOpen > 0:
 		return fmt.Sprintf("idle with %s", plural(r.TodosOpen, "open todo"))
 	case len(r.OpenPRs) > 0:
@@ -275,3 +278,49 @@ func reapIdle(rows []TriageRow, after time.Duration, now time.Time) []string {
 
 // DrainReaps waits for the closes reapIdle started: github.SessionTickDrain.
 func DrainReaps() { reapWG.Wait() }
+
+// ReapResumeGrace is how long after a restart or resume a session is never
+// reaped: a resumed worker sits idle until its parent or an event gives it
+// work, and that idleness says nothing about whether it is done.
+const ReapResumeGrace = 30 * time.Minute
+
+// restartNoticeMark is the start of ccs restart's first prompt
+// (sessions.RestartNote), found in a transcript's user message.
+const restartNoticeMark = "Automatic notice from ccs restart"
+
+// resumeHold says why conv, whose claude process started at start, mustn't
+// be reaped yet as a session restarted or resumed (it has messages from
+// before its process started): within ReapResumeGrace of the start, while
+// its last message is ccs restart's notice, or while it has said nothing
+// since the start. "" when nothing holds it, or the start isn't known.
+func resumeHold(conv transcript.Conversation, start, now time.Time) string {
+	if start.IsZero() {
+		return ""
+	}
+	resumed, spoke := false, false
+	for _, m := range conv.Messages {
+		ts, err := time.Parse(time.RFC3339Nano, m.Ts)
+		if err != nil {
+			continue
+		}
+		if ts.Before(start) {
+			resumed = true
+		} else if m.Role == "assistant" {
+			spoke = true
+		}
+	}
+	if !resumed {
+		return "" // a new session: its brief starts its first turn
+	}
+	ago := max(now.Sub(start), 0)
+	switch {
+	case ago < ReapResumeGrace:
+		return fmt.Sprintf("it was restarted or resumed %s ago, under %s", shortAgo(ago), shortAgo(ReapResumeGrace))
+	case !spoke:
+		return "it was restarted or resumed and hasn't taken a turn since"
+	}
+	if n := transcript.LastSaid(conv.Messages); n >= 0 && conv.Messages[n].Role == "user" && strings.Contains(conv.Messages[n].Text, restartNoticeMark) {
+		return "its last message is ccs restart's notice: it hasn't taken a turn since"
+	}
+	return ""
+}

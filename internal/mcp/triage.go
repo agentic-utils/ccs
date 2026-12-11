@@ -78,6 +78,7 @@ type TriageRow struct {
 	WaitWhy    string `json:"wait_why,omitempty"`
 	waitReason string
 	lastLine   time.Time // its transcript's last message, for a turn gone quiet
+	resumeHold string    // why a just-restarted or just-resumed session isn't reaped yet (resumeHold), "" when nothing holds it
 	LastSaid   string    `json:"last_said,omitempty"`  // the last thing it or the user said, cut
 	TodosOpen  int       `json:"todos_open,omitempty"` // open items on its todos list (list_items)
 	// TodosBlocked is how many of those wait on something (blocked_by):
@@ -298,6 +299,7 @@ func triageOf(conv transcript.Conversation, l sessions.LiveSession, prs []github
 		t.OpenPRs = append(t.OpenPRs, TriagePR{p.PR, p.Group, p.Status, p.BlockedBy})
 	}
 	start, _ := time.Parse(time.ANSIC, strings.Join(strings.Fields(l.Start), " "))
+	t.resumeHold = resumeHold(conv, start, now)
 	scheds := transcript.PendingSchedules(conv, start, now)
 	t.Schedules = len(scheds)
 	if len(scheds) > 0 {

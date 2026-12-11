@@ -28,7 +28,7 @@ const (
 	BucketWorking           = "working"             // mid-turn
 	BucketWaitingOnExternal = "waiting_on_external" // CI, a reviewer, a merge order, its tasks, subagents or wake-ups
 	BucketDone              = "done"                // nothing open, and its last message says it's finished
-	BucketStalled           = "stalled"             // idle past the threshold with nothing pending
+	BucketStalled           = "stalled"             // idle past the threshold with nothing pending, or its last turn ended on an API error
 	BucketIdle              = "idle"                // idle, not long enough to call stalled
 )
 
@@ -74,8 +74,12 @@ type TriageRow struct {
 	Schedules   int    `json:"schedules,omitempty"`
 	// WaitUntil is when the mark it set with wait_until (ccs wait-until)
 	// ends (RFC3339), and WaitWhy what it said it waits for.
-	WaitUntil  string `json:"wait_until,omitempty"`
-	WaitWhy    string `json:"wait_why,omitempty"`
+	WaitUntil string `json:"wait_until,omitempty"`
+	WaitWhy   string `json:"wait_why,omitempty"`
+	// APIError is the API error its last turn ended on, with nothing after
+	// it (a stream the Mac's sleep cut short, an overload): the turn broke
+	// off, so it is stalled, never done, and never reaped.
+	APIError   string `json:"api_error,omitempty"`
 	waitReason string
 	lastLine   time.Time // its transcript's last message, for a turn gone quiet
 	resumeHold string    // why a just-restarted or just-resumed session isn't reaped yet (resumeHold), "" when nothing holds it
@@ -312,8 +316,23 @@ func triageOf(conv transcript.Conversation, l sessions.LiveSession, prs []github
 		t.WaitUntil, t.WaitWhy, t.waitReason = wait.Until.UTC().Format(time.RFC3339), wait.Why, waitText(*wait, now)
 	}
 	t.lastLine, _ = time.Parse(time.RFC3339Nano, conv.LastTimestamp)
+	t.APIError = endedOnError(conv, t.lastLine)
 	t.Bucket, t.Reason = classify(r, t, lastFrom(conv), scheds, now, stallAfter)
 	return t
+}
+
+// endedOnError is the API error conv's last turn ended on, "" when it has
+// none or anything was said after it (a later reply clears LastError
+// itself; a message the user sent since starts a turn of its own).
+func endedOnError(conv transcript.Conversation, last time.Time) string {
+	if conv.LastError == "" {
+		return ""
+	}
+	at, err := time.Parse(time.RFC3339Nano, conv.LastErrorTs)
+	if err != nil || at.Before(last) {
+		return ""
+	}
+	return cut(strings.Join(strings.Fields(transcript.CleanText(conv.LastError)), " "), 120)
 }
 
 // HungAfter is how long a busy session's transcript may stay silent before
@@ -354,6 +373,11 @@ func classify(r SessionRow, t TriageRow, said string, scheds []transcript.Schedu
 			return BucketStalled, "mid-turn for " + cmpOr(t.Idle, shortAgo(q)) + " with nothing written for " + shortAgo(q) + ": hung, or stuck in a foreground command"
 		}
 		return BucketWorking, "mid-turn for " + cmpOr(t.Idle, "a moment")
+	}
+	if t.APIError != "" && t.Tasks == 0 && t.Subagents == 0 && len(scheds) == 0 && t.WaitUntil == "" {
+		// Nothing will start its next turn: a turn cut short is no finish,
+		// and whatever it said before the error isn't where it stands.
+		return BucketStalled, "its last turn ended on an API error (" + t.APIError + ") " + cmpOr(t.Idle, "just now") + " ago: stuck, not finished; message it to carry on"
 	}
 	if said != "" && transcript.Asks(said) {
 		return BucketWaitingOnUser, "its last message asks: " + lastLine(said, 160)
@@ -400,7 +424,9 @@ func classify(r SessionRow, t TriageRow, said string, scheds []transcript.Schedu
 	if len(scheds) > 0 {
 		s := scheds[0]
 		w := "wakes " + s.Kind
-		if !s.Next.IsZero() {
+		if s.Overdue {
+			w = s.Kind + " due " + shortAgo(max(now.Sub(s.Next), 0)) + " ago, not fired yet"
+		} else if !s.Next.IsZero() {
 			w = "wakes in " + shortAgo(s.Next.Sub(now))
 		} else if s.Kind == "cron" {
 			w = "recurring cron"
@@ -535,6 +561,7 @@ func triageRows(convs []transcript.Conversation, live map[string]sessions.LiveSe
 		rows = append(rows, r)
 	}
 	rc := newReapContext(rows)
+	rc.now = now
 	standingOrchestrators(rows, rc)
 	markReapableWith(rows, rc, DefaultReapAfter)
 	sort.SliceStable(rows, func(i, j int) bool {

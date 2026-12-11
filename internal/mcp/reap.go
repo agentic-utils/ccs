@@ -37,11 +37,13 @@ type reapContext struct {
 	orchName    string
 	pinned      map[string]bool
 	threads     func(id string) []string
+	seen        func(id string) (first time.Time, known bool) // when ccs watch first saw it running (watchFirstSeen)
+	now         time.Time
 }
 
 // newReapContext reads the context for rows.
 func newReapContext(rows []TriageRow) reapContext {
-	c := reapContext{runningKids: map[string]int{}, hadKids: map[string]bool{}, pinned: pinnedSessions(), threads: threadClaims}
+	c := reapContext{runningKids: map[string]int{}, hadKids: map[string]bool{}, pinned: pinnedSessions(), threads: threadClaims, seen: watchFirstSeen(), now: time.Now()}
 	for _, r := range rows {
 		if r.Parent != "" {
 			c.runningKids[r.Parent]++
@@ -114,6 +116,45 @@ func parentSessionArg(cmd string) string {
 	return ""
 }
 
+// watchFirstSeen is when ccs watch first saw each session running, from
+// the record its session events keep (sessionEventRec.First): known false
+// for a session it has no record of, or whose end it has told since (a
+// resume is a new sighting). A record from before First was kept says
+// known with a zero time. Stubbed in tests.
+var watchFirstSeen = func() func(id string) (time.Time, bool) {
+	recs := map[string]sessionEventRec{}
+	if data, err := os.ReadFile(sessionEventsPath()); err == nil {
+		json.Unmarshal(data, &recs)
+	}
+	return func(id string) (time.Time, bool) {
+		rec, ok := recs[id]
+		if !ok || rec.Ended {
+			return time.Time{}, false
+		}
+		return rec.First, true
+	}
+}
+
+// firstSightHold says why r mustn't be reaped yet as a session ccs watch
+// has only just started tracking: not seen by it before this tick, or
+// first seen under ReapResumeGrace ago. Its idleness until then was never
+// watched (the watcher wasn't running, or the Mac slept through it), so
+// one sighting says nothing about whether it is done: the same grace as a
+// resume. "" when nothing holds it.
+func firstSightHold(r TriageRow, c reapContext) string {
+	if c.seen == nil {
+		return ""
+	}
+	first, known := c.seen(r.Session)
+	switch {
+	case !known:
+		return "ccs watch has only just seen it"
+	case !first.IsZero() && c.now.Sub(first) < ReapResumeGrace:
+		return fmt.Sprintf("ccs watch first saw it %s ago, under %s", shortAgo(max(c.now.Sub(first), 0)), shortAgo(ReapResumeGrace))
+	}
+	return ""
+}
+
 // threadClaims is github.ThreadsOf, stubbed in tests.
 var threadClaims = github.ThreadsOf
 
@@ -150,10 +191,14 @@ func reapBlock(r TriageRow, c reapContext, after time.Duration) string {
 		return "it is mid-turn" // a turn gone quiet is stalled, but only a person may stop it
 	case r.Status == "shell":
 		return "it has a shell running in the background"
+	case r.APIError != "":
+		return "its last turn ended on an API error (" + r.APIError + "): it is stuck, not finished"
 	case r.Bucket != BucketIdle && r.Bucket != BucketStalled && r.Bucket != BucketDone:
 		return "it is " + strings.ReplaceAll(r.Bucket, "_", " ")
 	case r.resumeHold != "":
 		return r.resumeHold
+	case firstSightHold(r, c) != "":
+		return firstSightHold(r, c)
 	case r.TodosOpen > 0:
 		return fmt.Sprintf("idle with %s", plural(r.TodosOpen, "open todo"))
 	case len(r.OpenPRs) > 0:
@@ -201,7 +246,7 @@ func markReapableWith(rows []TriageRow, c reapContext, after time.Duration) {
 		switch {
 		case r.TodosOpen > 0:
 			r.Reason += fmt.Sprintf("; idle with %s, so it won't be closed automatically", plural(r.TodosOpen, "open todo"))
-		case !ok && !notIdleLongEnough(*r, after):
+		case !ok && !notIdleLongEnough(*r, after) && r.APIError == "": // the API error already leads its reason
 			r.Reason += "; won't be closed automatically: " + why
 		}
 	}
@@ -230,6 +275,7 @@ var (
 // session_reap_failed with the close's error. It returns the sessions it started on.
 func reapIdle(rows []TriageRow, after time.Duration, now time.Time) []string {
 	c := newReapContext(rows)
+	c.now = now
 	closeFn := reapClose // read here, never in the goroutines, so a test's stub can be put back
 	var started []string
 	for _, r := range rows {

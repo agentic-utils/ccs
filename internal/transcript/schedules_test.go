@@ -36,6 +36,7 @@ func TestSchedules(t *testing.T) {
 	conv.Schedules = append(conv.Schedules, Schedule{ID: "old", Kind: "cron", Recurring: true, Set: ts(2 * time.Hour)},
 		Schedule{ID: "fired", Kind: "cron", Set: ts(time.Minute), Next: now.Add(-time.Second)},
 		Schedule{ID: "kept", Kind: "cron", Durable: true, Recurring: true, Set: ts(3 * time.Hour)})
+	conv.Messages = append(conv.Messages, Message{Role: "user", Text: "the fired job's prompt", Ts: ts(0)}) // it fired: a turn began after its time
 
 	var got []string
 	for _, s := range PendingSchedules(conv, since, now) {
@@ -80,5 +81,29 @@ func TestSchedules(t *testing.T) {
 	scheduleLines(&conv, "c7", "CronCreate", `{"cron":"0 9 * * *","prompt":"daily","durable":true}`, ts(3*time.Hour), "Scheduled.", `{"id":"aaa11111","humanSchedule":"Every day at 9:00 AM","recurring":true,"durable":false}`)
 	if p := PendingSchedules(conv, since, now); len(p) != 0 {
 		t.Errorf("no wakeup without a time Claude Code set, and a non-durable cron dies with its process: %+v", p)
+	}
+}
+
+// A one-shot wake-up due while the Mac slept hasn't fired until a turn
+// follows it: it stays pending (Overdue) for OverdueWake, so whatever looks
+// at the session first on waking doesn't take it for done.
+func TestOverdueWakeUnfired(t *testing.T) {
+	now := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
+	since := now.Add(-3 * time.Hour)
+	ts := func(ago time.Duration) string { return now.Add(-ago).Format(time.RFC3339Nano) }
+	var conv Conversation
+	conv.Messages = []Message{{Role: "assistant", Text: "checking back later", Ts: ts(45 * time.Minute)}}
+	scheduleLines(&conv, "w1", "ScheduleWakeup", `{"delaySeconds":900,"reason":"waiting on CI"}`, ts(45*time.Minute), "Scheduled.", fmt.Sprintf(`{"scheduledFor":%d}`, now.Add(-30*time.Minute).UnixMilli()))
+
+	p := PendingSchedules(conv, since, now)
+	if len(p) != 1 || !p[0].Overdue || p[0].Desc != "waiting on CI" {
+		t.Fatalf("due 30m ago with no turn since: pending and overdue, got %+v", p)
+	}
+	if p := PendingSchedules(conv, since, now.Add(OverdueWake)); len(p) != 0 {
+		t.Errorf("overdue past OverdueWake: no longer pending, got %+v", p)
+	}
+	conv.Messages = append(conv.Messages, Message{Role: "user", Text: "waiting on CI", Ts: ts(29 * time.Minute)})
+	if p := PendingSchedules(conv, since, now); len(p) != 0 {
+		t.Errorf("a turn after its time: it fired, got %+v", p)
 	}
 }

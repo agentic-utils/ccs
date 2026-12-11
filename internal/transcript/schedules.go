@@ -24,6 +24,7 @@ type Schedule struct {
 	Recurring bool
 	Durable   bool // written to disk: it outlives the process
 	Ended     bool // stopped, replaced by a later wakeup, or deleted
+	Overdue   bool // PendingSchedules: its time has passed with no turn since, so it hasn't fired yet
 }
 
 // schedCall is a ScheduleWakeup, CronCreate or CronDelete call awaiting its result.
@@ -178,14 +179,25 @@ func noteScheduleResult(conv *Conversation, id string, content json.RawMessage, 
 	}
 }
 
+// OverdueWake is how long past its time a one-shot wake-up that hasn't
+// fired yet still counts as pending: Claude Code's timers don't run while
+// the Mac sleeps, so one due during a sleep fires only once it wakes, and
+// whatever looks at the session first on waking must not take it for done.
+const OverdueWake = time.Hour
+
 // PendingSchedules is conv's wake-ups still to come, for a session open in a
 // claude process that started at since (zero when unknown): not ended, set
 // by that process unless durable, and a one-shot or wakeup with its time
-// still ahead. A recurring cron stays pending until deleted; once its first
-// recorded time has passed its next isn't known (Next zero). Soonest first,
-// those with no known time last.
+// still ahead, or past it by under OverdueWake with nothing in the
+// conversation since (it hasn't fired: Overdue). A recurring cron stays
+// pending until deleted; once its first recorded time has passed its next
+// isn't known (Next zero). Soonest first, those with no known time last.
 func PendingSchedules(conv Conversation, since, now time.Time) []Schedule {
 	var out []Schedule
+	var last time.Time // the conversation's latest message: a wake-up that fired started a turn
+	if n := len(conv.Messages); n > 0 {
+		last, _ = time.Parse(time.RFC3339Nano, conv.Messages[n-1].Ts)
+	}
 	for _, s := range conv.Schedules {
 		set, err := time.Parse(time.RFC3339Nano, s.Set)
 		if s.Ended || (!s.Durable && err == nil && set.Before(since)) {
@@ -193,7 +205,11 @@ func PendingSchedules(conv Conversation, since, now time.Time) []Schedule {
 		}
 		if !s.Next.IsZero() && !now.Before(s.Next) {
 			if !s.Recurring {
-				continue // it has fired
+				if last.Before(s.Next) && now.Sub(s.Next) < OverdueWake {
+					s.Overdue = true // due, but no turn since: it fires once claude gets to it
+					out = append(out, s)
+				}
+				continue // else it has fired
 			}
 			s.Next = time.Time{}
 		}

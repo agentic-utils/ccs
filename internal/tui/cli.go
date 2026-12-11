@@ -96,7 +96,9 @@ Usage: ccs [filter] [-- claude-flags...]
        ccs link install     Make ccs://session/<name> links switch to that session's tab (macOS);
                             also: ccs link status, ccs link uninstall
        ccs watch [flags]    Report changes to your open PRs as JSON lines, and tell the sessions
-                            that claimed them what's failing (see ccs watch --help)
+                            that claimed them what's failing (see ccs watch --help);
+                            ccs watch install [its flags] | uninstall | start | stop | status
+                            runs it as a launchd agent, so events land with no session open
        ccs claim <PR URL>   Record that the session running it owns the PR (--release drops it);
                             ccs watch does it for the session that opened a PR
                             (a Claude Code, Codex or agy session). A Slack thread too:
@@ -371,6 +373,9 @@ func Main(v string) {
 	}
 	if len(args) > 0 && args[0] == "profile" {
 		os.Exit(profiling.Run(args[1:], os.Stdout, os.Stderr))
+	}
+	if len(args) > 1 && args[0] == "watch" && mcp.IsWatchServiceCommand(args[1]) {
+		os.Exit(mcp.RunWatchService(args[1:], os.Stdout, os.Stderr))
 	}
 	if len(args) > 0 && args[0] == "watch" {
 		github.SessionTick, github.SessionTickDrain = mcp.WatchSessions, mcp.DrainReaps

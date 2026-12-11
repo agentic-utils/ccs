@@ -354,8 +354,9 @@ func LockPRWatch() (*os.File, error) {
 // a coordinating session to follow with tail -F. REST only: GitHub's GraphQL
 // search hits RESOURCE_LIMITS_EXCEEDED across many PRs.
 
-// RunWatch is `ccs watch`; it returns the exit code.
-func RunWatch(args []string) int {
+// runWatch is `ccs watch` (RunWatch); checkOnly stops once the flags are
+// parsed, for `ccs watch install` (CheckWatchFlags).
+func runWatch(args []string, checkOnly bool) int {
 	fs := flag.NewFlagSet("watch", flag.ContinueOnError)
 	interval := fs.Duration("interval", 3*time.Minute, "time between passes")
 	author := fs.String("author", "", "PR author (default: the user gh is logged in as)")
@@ -383,9 +384,15 @@ func RunWatch(args []string) int {
 	}
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
+			if checkOnly {
+				return watchHelped
+			}
 			return 0
 		}
 		return 2
+	}
+	if checkOnly {
+		return 0
 	}
 	if err := defaultAuthor(author); err != nil {
 		fmt.Fprintln(os.Stderr, "ccs watch:", err)
@@ -395,8 +402,7 @@ func RunWatch(args []string) int {
 	AutoClaim = !*noAutoClaim
 	lock, err := LockPRWatch()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
+		return watchLockRefused(err)
 	}
 	defer lock.Close()
 	var st *Streamer

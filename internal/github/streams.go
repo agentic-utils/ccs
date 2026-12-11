@@ -27,9 +27,12 @@ import (
 // server-sent event stream from its events_url.
 //
 // The invariant: a stream only ever makes ccs read a PR sooner, never
-// later. An event is a nudge, never a state: it marks the PR dirty, and a
-// quick pass reads that PR through the same diff as a full pass, so
-// pr-events.jsonl and the nudges read the same. A PR counts as streamed
+// later. An event is a nudge, never a state (its payload is only an
+// address, and a check suite's conclusion): it marks the PR dirty in the
+// parts it names (eventParts), and a quick pass reads just those parts of
+// that PR (prRead), the rest standing as its last read left them, through
+// the same diff as a full pass, so pr-events.jsonl and the nudges read the
+// same. Only a full read moves FullAt. A PR counts as streamed
 // (Streamer.streamed) only while its stream has stayed open since that PR
 // was last read, so nothing GitHub sent while it was down (GitHub replays
 // nothing) can be missing: a PR whose stream dropped is polled exactly as
@@ -48,7 +51,7 @@ import (
 
 // StreamFullEvery is how long a streamed PR goes at least between full
 // reads (plus its fullStagger): the safety net for anything an event missed.
-const StreamFullEvery = 4 * PRFullEvery
+const StreamFullEvery = 2 * PRFullEvery
 
 // DefaultStreamsMax is how many PRs ccs watch streams at most: GitHub allows
 // 100 subscriptions a token, shared with anything else using gh's token.
@@ -107,6 +110,24 @@ var streamEventTypes = []string{
 	"com.github.pull_request.merge_conflict.v1",
 	"com.github.pull_request.review.submitted.v1",
 	"com.github.pull_request.state.changed.v1",
+}
+
+// eventParts is what of a PR an event says changed, so a quick pass reads
+// only that (prRead). The events carry no state, only an address (a check
+// suite's, with its conclusion, or the pull's), so each is a pointer to
+// what to read. A review also reads the pull, whose updated_at it moves:
+// otherwise the next full pass would see the PR changed and read it all.
+// A new head is everything. Anything unknown is a full read.
+func eventParts(event string) readParts {
+	switch event {
+	case "com.github.pull_request.check_suite.status.changed.v1":
+		return partChecks
+	case "com.github.pull_request.review.submitted.v1":
+		return partPull | partReviews
+	case "com.github.pull_request.state.changed.v1", "com.github.pull_request.merge_conflict.v1":
+		return partPull
+	}
+	return partAll
 }
 
 // streamHost is the only address gh's token is ever sent to; tests point it
@@ -173,6 +194,7 @@ type Streamer struct {
 	bench   map[string]time.Time // PRs polled, not streamed, until then (the breaker)
 	undead  []string             // subscription ids whose delete failed: tried again each Sync
 	dirty   map[string]time.Time
+	parts   map[string]readParts // per dirty PR, what its events named (eventParts)
 	wake    chan struct{}
 	ctx     context.Context
 	stop    context.CancelFunc
@@ -187,7 +209,7 @@ type Streamer struct {
 // run left behind.
 func NewStreamer(max int) *Streamer {
 	ctx, stop := context.WithCancel(context.Background())
-	s := &Streamer{subs: map[string]*streamSub{}, max: max, bench: map[string]time.Time{}, dirty: map[string]time.Time{}, wake: make(chan struct{}, 1), ctx: ctx, stop: stop}
+	s := &Streamer{subs: map[string]*streamSub{}, max: max, bench: map[string]time.Time{}, dirty: map[string]time.Time{}, parts: map[string]readParts{}, wake: make(chan struct{}, 1), ctx: ctx, stop: stop}
 	s.undead = s.recorded()
 	s.deleteUndead()
 	return s
@@ -219,12 +241,14 @@ func (s *Streamer) streamed(pr string, read time.Time) bool {
 	return since != 0 && !read.IsZero() && since <= read.UnixNano()
 }
 
-// markDirty notes that pr may have changed (at is when ccs learned it).
-func (s *Streamer) markDirty(pr string, at time.Time) {
+// markDirty notes that pr may have changed (at is when ccs learned it), in
+// the parts named (eventParts); a burst's parts add up.
+func (s *Streamer) markDirty(pr string, at time.Time, parts readParts) {
 	s.mu.Lock()
 	if t, ok := s.dirty[pr]; !ok || at.Before(t) {
 		s.dirty[pr] = at
 	}
+	s.parts[pr] |= parts
 	s.mu.Unlock()
 	select {
 	case s.wake <- struct{}{}:
@@ -235,8 +259,16 @@ func (s *Streamer) markDirty(pr string, at time.Time) {
 // TakeDirty returns the dirty PRs, sorted, and when the first of them was
 // learned of, and clears them.
 func (s *Streamer) TakeDirty() ([]string, time.Time) {
+	prs, _, first := s.takeDirtyParts()
+	return prs, first
+}
+
+// takeDirtyParts is TakeDirty with what each PR's events named.
+func (s *Streamer) takeDirtyParts() ([]string, map[string]readParts, time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	parts := s.parts
+	s.parts = map[string]readParts{}
 	var first time.Time
 	prs := make([]string, 0, len(s.dirty))
 	for pr, at := range s.dirty {
@@ -247,7 +279,7 @@ func (s *Streamer) TakeDirty() ([]string, time.Time) {
 	}
 	slices.Sort(prs)
 	s.dirty = map[string]time.Time{}
-	return prs, first
+	return prs, parts, first
 }
 
 // Counts is how many subscriptions there are, how many streams are open,
@@ -788,10 +820,11 @@ func (s *Streamer) handle(ctx context.Context, sub *streamSub, e sseEvent) error
 		lag = fmt.Sprintf(", %.1fs after GitHub's time", now.Sub(at).Seconds())
 	}
 	state.LogActivity("pr streams: %s: %s%s", sub.pr, transcript.Truncate(transcript.CleanText(e.Event), 120), lag)
-	s.markDirty(sub.pr, now)
+	parts := eventParts(e.Event)
+	s.markDirty(sub.pr, now, parts)
 	time.AfterFunc(streamFollowUp, func() {
 		if ctx.Err() == nil && s.ctx.Err() == nil {
-			s.markDirty(sub.pr, now.Add(streamFollowUp))
+			s.markDirty(sub.pr, now.Add(streamFollowUp), parts)
 		}
 	})
 	return nil

@@ -1738,6 +1738,7 @@ func TestEveryChordHasAHint(t *testing.T) {
 		func(m *model) { m.linksOpen = true },
 		func(m *model) { m.snoozeOpen = true },
 		func(m *model) { m.autoFocusOpen = true },
+		func(m *model) { m.webMenuOpen = true },
 		func(m *model) { m.rcOpen = true },
 		func(m *model) { m.serveQROpen = true },
 		func(m *model) { m.setup = &serveSetup{} },

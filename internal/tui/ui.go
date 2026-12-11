@@ -261,8 +261,10 @@ type model struct {
 	autoUpdate        bool      // ^T I: install a new version once you're away (the default)
 	remoteControl     bool      // ^T V: Claude sessions ccs starts or resumes get Remote Control, named (state.RemoteControl)
 	webKeyAt          time.Time // lastKeyAt when the last key came from the web UI
-	webOn             bool      // ^T B: the web UI (web.go) is served while ccs runs
-	profileStop       func()    // ^T Q: a CPU profile is being recorded to profilePath; this stops it
+	webOn             bool      // the web UI (web.go) is served while ccs runs; ^T B's menu (webmenu.go) changes it
+	webMenuOpen       bool      // ^T B's menu (webMenuPopup)
+	webMenuCursor     int
+	profileStop       func() // ^T Q: a CPU profile is being recorded to profilePath; this stops it
 	profilePath       string
 	frame             *frameCache  // the last frame drawn (frame.go); nil: draw every time
 	viewGen           uint64       // moves on whenever a message may have changed what View draws
@@ -453,7 +455,7 @@ func (m model) paneWidth() int {
 // conversation preview scrolls, and so does the list's view (scrollList),
 // leaving the selection where it is. A click on a list row selects it.
 func (m model) handleMouse(msg tea.MouseMsg) model {
-	if m.snoozeOpen || m.autoFocusOpen || m.rcOpen || len(m.reopen) > 0 || m.reorgPlan != nil || m.offerShown() {
+	if m.snoozeOpen || m.autoFocusOpen || m.webMenuOpen || m.rcOpen || len(m.reopen) > 0 || m.reorgPlan != nil || m.offerShown() {
 		return m // keyboard only while it's open
 	}
 	if m.linksOpen {
@@ -2361,6 +2363,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.autoFocusOpen { // owns the keyboard until closed
 			return m.focusPickKey(k)
 		}
+		if m.webMenuOpen { // owns the keyboard until closed
+			return m.webMenuKey(k)
+		}
 		if m.rcOpen { // owns the keyboard until closed
 			return m.rcKey(k)
 		}
@@ -2670,7 +2675,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if k == "^t b" && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.web", stats.Key)
 			m.helpOpen = false
-			m.toggleWeb()
+			m.openWebMenu() // always the menu, on or off: nothing is applied by the key itself
 			return m, nil
 		}
 		if k == "^t i" && !m.prompting() && !m.acctOpen {
@@ -3510,6 +3515,7 @@ func (m model) overPopups() []popup {
 		{m.linksOpen, model.linksPopup},
 		{m.snoozeOpen, model.snoozePopup},
 		{m.autoFocusOpen, model.focusPopup},
+		{m.webMenuOpen, model.webMenuPopup},
 		{m.rcOpen, model.rcPopup},
 		{m.serveQROpen, model.serveQRPopup},
 		{m.setup != nil, model.serveSetupPopup},
@@ -3673,8 +3679,8 @@ func (m model) shortcuts() [][2]string {
 	add(!showHeadless, "^T H", "show headless runs (claude -p, codex exec)")
 	add(showHeadless, "^T H", "hide headless runs")
 	add(true, "^T A", "auto-focus a session that waits on you: ccs, its tab, both or off")
-	add(!m.webOn, "^T B", "the web UI: this ccs in a browser on this Mac, opened now")
-	add(m.webOn, "^T B", "stop the web UI (it starts with ccs while on)")
+	add(!m.webOn, "^T B", "the web UI, ccs in a browser on this Mac: open it, or turn it on")
+	add(m.webOn, "^T B", "the web UI, ccs in a browser on this Mac: open it, or turn it off")
 	add(!m.serve.Installed, "^T V W", "set up ccs serve: try it on this Mac now, or set it up for your phone")
 	add(m.serve.Installed && !m.serve.Running, "^T V W", "start ccs serve, the sessions in a browser (its launchd agent)")
 	add(m.serve.Running, "^T V W", "ccs serve's address and QR code; s stops it (asks first), e edits its setup")
@@ -4009,7 +4015,7 @@ func (m model) topRows(width int) []string {
 			toggles = append(toggles, toggleHint("^T L", "list", !m.hideSidebar))
 		}
 		if m.webOn { // on: say so, since the page can do anything this ccs can
-			toggles = append(toggles, toggleHint("^T B", "web", true))
+			toggles = append(toggles, "\033[1m^T B\033[22m web: \033[32mon\033[90m") // a menu, like ^T A's: open or turn off
 		}
 		if m.realPane { // on: say so, and how to go back to ccs's own view
 			toggles = append(toggles, toggleHint("^T P", "real pane", true))

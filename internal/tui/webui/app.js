@@ -153,6 +153,7 @@
     es.onopen = () => { conn.textContent = "live"; conn.className = ""; };
     es.onmessage = (e) => {
       const s = JSON.parse(e.data);
+      if (s.stopped) { es.close(); es = null; conn.textContent = s.stopped; conn.className = "down"; return; }
       if (s.error) { conn.textContent = s.error; conn.className = "down"; return; }
       conn.textContent = "live"; conn.className = "";
       render(s);

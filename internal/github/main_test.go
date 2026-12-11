@@ -21,6 +21,7 @@ func TestMain(m *testing.M) {
 	sessions.DefaultClaudeJSON = func() string { return filepath.Join(dir, "claude.json") }         // never the machine's login
 	state.UpdateLogPath = filepath.Join(dir, "update.log")
 	state.ActivityLogPath = filepath.Join(dir, "activity.log")
+	state.TreeWidthLogPath = filepath.Join(dir, "tree-width.jsonl")
 	state.SettingsPath = filepath.Join(dir, "settings.json")
 	state.MarksPath = filepath.Join(dir, "sessions.json")
 	// ccs prs checks only the claims' pids (github.LiveAmong): through each test's LiveByPID stub.

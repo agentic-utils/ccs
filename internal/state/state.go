@@ -3,6 +3,7 @@
 package state
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -59,6 +60,36 @@ func LogUpdate(format string, args ...any) { AppendLog(UpdateLogPath, format, ar
 var ActivityLogPath = filepath.Join(filepath.Dir(UpdateLogPath), "activity.log")
 
 func LogActivity(format string, args ...any) { AppendLog(ActivityLogPath, format, args...) }
+
+// TreeWidthLogPath is beside the update log: ccs watch's snapshots of how
+// many running sessions each running parent has, one JSON line per parent
+// per snapshot, kept for months of later analysis (TreeWidthCap).
+var TreeWidthLogPath = filepath.Join(filepath.Dir(UpdateLogPath), "tree-width.jsonl")
+
+// TreeWidthCap is how big tree-width.jsonl grows before it becomes .1 (the
+// one before that is dropped): about 200 bytes a line, ten parents a
+// snapshot and 144 snapshots a day is under 300KB a day, so the two files
+// hold six months or more.
+const TreeWidthCap = 32 << 20
+
+// AppendLines appends data, whole lines, to path, which becomes path.1
+// first once it is over limit bytes.
+func AppendLines(path string, data []byte, limit int64) error {
+	logMu.Lock()
+	defer logMu.Unlock()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	if info, err := os.Stat(path); err == nil && info.Size() > limit {
+		os.Rename(path, path+".1")
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	return errors.Join(err, f.Close())
+}
 
 // AppendLog adds a timestamped line to a log, capped at 1MB (the previous
 // 1MB kept as .1).

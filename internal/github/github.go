@@ -369,6 +369,7 @@ func runWatch(args []string, checkOnly bool) int {
 	selfLogins := fs.String("self-logins", "", "comma-separated GitHub logins whose replies also answer a review thread (bots or co-authors acting for you), besides --author")
 	noAutoClaim := fs.Bool("no-auto-claim", false, "don't claim a PR for the running Claude Code session whose gh pr create opened it")
 	noSessionEvents := fs.Bool("no-session-events", false, "don't emit session_stalled, session_done, session_active, session_started and session_ended as live sessions stall (idle with nothing pending), finish, work again, start and end")
+	noTreeWidth := fs.Bool("no-tree-width", false, "don't write the snapshots, about every ten minutes, of how many running sessions each running parent has (to "+filepath.Base(state.TreeWidthLogPath)+" beside the activity log, read by ccs tree-stats); --no-session-events stops them too")
 	stallAfter := fs.Duration("stall-after", 15*time.Minute, "how long a live session must be idle, with nothing pending, before session_stalled")
 	reapAfter := fs.Duration("reap-after", 10*time.Minute, "how long a session under a parent must sit idle (or done) with nothing open (no open todos, PRs, Slack threads, tasks, subagents, wake-ups or running children or teammates; never an orchestrator) before ccs closes it as close_session does: a turn to hand over, then stopped (session_reaped, or session_reap_failed when it stays running)")
 	noReap := fs.Bool("no-reap", false, "never close idle sessions (no session_reaped or session_reap_failed)")
@@ -435,7 +436,7 @@ func runWatch(args []string, checkOnly bool) int {
 			return 0
 		}
 		if SessionTick != nil && !*noSessionEvents {
-			o := SessionTickOpts{StallAfter: *stallAfter, ReapAfter: *reapAfter, Now: time.Now(), NudgeTodos: !*noNudge}
+			o := SessionTickOpts{StallAfter: *stallAfter, ReapAfter: *reapAfter, Now: time.Now(), NudgeTodos: !*noNudge, TreeWidth: !*noTreeWidth}
 			if *noReap || *reapAfter <= 0 {
 				o.ReapAfter = 0
 			}
@@ -525,6 +526,9 @@ type SessionTickOpts struct {
 	// NudgeTodos: tell a stalled session with open unblocked todos to get on
 	// with them (off with --no-nudge, as PR nudges are).
 	NudgeTodos bool
+	// TreeWidth: write a snapshot of how many running sessions each running
+	// parent has, about every ten minutes (off with --no-tree-width).
+	TreeWidth bool
 }
 
 // SessionTickDrain waits for the closes session ticks started (a reap waits

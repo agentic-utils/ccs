@@ -53,6 +53,7 @@ func TestMain(m *testing.M) {
 	sessions.DefaultClaudeJSON = func() string { return filepath.Join(dir, "claude.json") }         // never the machine's login
 	state.UpdateLogPath = filepath.Join(dir, "update.log")
 	state.ActivityLogPath = filepath.Join(dir, "activity.log")
+	state.TreeWidthLogPath = filepath.Join(dir, "tree-width.jsonl")
 	sessions.OpenRecordPath = filepath.Join(dir, "open-sessions.json") // close marks go beside it
 	sessions.HostProcOf = func(int) *sessions.HostProc { return nil }  // never this machine's terminals
 	state.SettingsPath = filepath.Join(dir, "settings.json")

@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/github"
+	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
@@ -470,6 +471,40 @@ func (m model) prLinkText(u string) string {
 // sessions are looked up when selected.
 const prScope = 7 * 24 * time.Hour
 
+// roundTrigger says why a round started: why (startup, ^R) when set, else
+// "after a refusal" when the last lookup was rate-limited until a time now
+// past (prLimit is cleared only by the next answer), else the schedule.
+func roundTrigger(why string, limit, now time.Time) string {
+	switch {
+	case why != "":
+		return why
+	case !limit.IsZero() && !limit.After(now):
+		return "after a refusal"
+	}
+	return "schedule"
+}
+
+// roundLogEvery: a scheduled round of one batch is logged at most this
+// often; any other round, a bigger one, or a selection asking about
+// roundLogSelected PRs or more, every time. About 4 lines an hour when all
+// is quiet.
+const (
+	roundLogEvery    = 15 * time.Minute
+	roundLogSelected = 10
+)
+
+// logRound writes a PR lookup round to the activity log: what started it,
+// how many PRs and how many requests (each a GraphQL call of up to
+// github.PRBatch PRs). So a burst of lookups can be traced to its cause.
+func (m *model) logRound(trigger string, prs, batches int) {
+	now := time.Now()
+	if trigger == "schedule" && batches <= 1 && now.Sub(m.prLogged) < roundLogEvery {
+		return
+	}
+	m.prLogged = now
+	state.LogActivity("pr lookups: %s round: %d PRs in %d requests", trigger, prs, batches)
+}
+
 type prDoneMsg struct {
 	infos map[string]github.PRInfo
 	err   error
@@ -527,6 +562,8 @@ func (m *model) prCmd() tea.Cmd {
 		for i := 0; i < len(urls); i += github.PRBatch {
 			m.prQueue = append(m.prQueue, urls[i:min(i+github.PRBatch, len(urls))])
 		}
+		m.logRound(roundTrigger(m.prTrigger, m.prLimit, time.Now()), len(urls), len(m.prQueue))
+		m.prTrigger = ""
 	}
 	if !m.prSelBusy && len(m.filtered) > 0 && m.previewSettled() { // not for each session scrolled past
 		conv := m.filtered[m.cursor].conv
@@ -549,6 +586,9 @@ func (m *model) prCmd() tea.Cmd {
 			}
 		}
 		if len(urls) > 0 {
+			if len(urls) >= roundLogSelected {
+				m.logRound("selection", len(urls), 1)
+			}
 			m.prSelBusy = true
 			cmds = append(cmds, fetch(urls, false))
 		}

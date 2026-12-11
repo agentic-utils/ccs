@@ -776,6 +776,9 @@ func sessionEvents(rows []TriageRow, prev map[string]sessionEventRec, now time.T
 // a ReapAfter, start closing the sessions the reap rule allows (reapIdle).
 func WatchSessions(o github.SessionTickOpts) error {
 	now, stallAfter := o.Now, o.StallAfter
+	// The orchestrator is never under a parent: drop any record that puts
+	// it there before triage reads the parents, so it can't be reaped.
+	sessions.DropOrchestratorParents()
 	live := liveSessions()
 	rows := triageRows(liveConversations(live), live, now, stallAfter, false) // the state is a moment old
 	if o.ReapAfter > 0 {

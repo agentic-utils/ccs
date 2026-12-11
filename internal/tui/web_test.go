@@ -1036,3 +1036,69 @@ func TestWebOtherBuildReloads(t *testing.T) {
 		}
 	}
 }
+
+// The page's list shows the selection pinned at its edge while its own row
+// is scrolled off, as the terminal's listView does: the row is sticky to both
+// edges, app.js marks which one for the dashed rule and scrolls back to it on
+// a click or when the selection moves, and ccs sends the selection drawn as
+// its pin (pinnedItem: no tree connectors) when that differs from its row.
+func TestWebPinsTheSelectedRow(t *testing.T) {
+	m := chatModel(t)
+	snap := m.webSnapshot(webSnapReq{force: true, listCols: 40})
+	for _, r := range snap.rows {
+		if r.pin != nil {
+			t.Fatalf("a row drawn as its pin needs no second copy: %+v", r)
+		}
+	}
+	m.filtered[m.cursor].depth, m.filtered[m.cursor].lastKid = 1, true
+	snap = m.webSnapshot(webSnapReq{force: true, listCols: 40})
+	var sel *webRowSnap
+	for i := range snap.rows {
+		if snap.rows[i].sel {
+			sel = &snap.rows[i]
+		}
+	}
+	if sel == nil || sel.pin == nil {
+		t.Fatalf("a nested selection needs its pin drawn apart: %+v", sel)
+	}
+	if strings.ContainsAny(strip2(sel.pin[0]+sel.pin[1]), "└├│") || !strings.ContainsAny(strip2(sel.lines[0]+sel.lines[1]), "└├") {
+		t.Fatalf("the pin drops the tree's connectors, the row keeps them: pin %q row %q", sel.pin, sel.lines)
+	}
+	css := string(webAppCSS)
+	for _, want := range []string{"nav#list .row.sel { position: sticky; top: -4px; bottom: -4px;", ".row.sel.pintop::after", ".row.sel.pinbot::before"} {
+		if !strings.Contains(css, want) {
+			t.Fatalf("app.css must pin the selected row with its rule: missing %s", want)
+		}
+	}
+	js := string(webAppJS)
+	for _, want := range []string{"function selPin()", `list.addEventListener("scroll", selPin`, "function revealSel()",
+		`if (s.sel !== sel) revealSel()`, `row.classList.contains("pintop") || row.classList.contains("pinbot")`, "r.pin"} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("app.js must pin the selection as the list scrolls: missing %s", want)
+		}
+	}
+}
+
+// A running session that its own open todos keep running shows ☐ N on its
+// grey row in the page's list too, in the terminal's colour: the page draws
+// the rows ccs's sidebarRow draws.
+func TestWebListShowsKeptOpenMark(t *testing.T) {
+	m := listModel(t)
+	addAs(t, "boss", "", "one", "", "")
+	addAs(t, "boss", "", "two", "", "")
+	m.reloadLists()
+	m.live = map[string]bool{"o": true}
+	m.cursor = 1 // unselected rows are coloured
+	snap := m.webSnapshot(webSnapReq{force: true, listCols: 40})
+	for _, r := range snap.rows {
+		if r.id != "o" {
+			continue
+		}
+		html := ansiHTML(r.lines[1])
+		if !strings.Contains(strip2(r.lines[1]), todoGlyph+" 2") || !strings.Contains(html, "color:"+ansi256(180)) {
+			t.Fatalf("the page's row needs the todo mark in its colour: %q", html)
+		}
+		return
+	}
+	t.Fatal("no row for the running session")
+}

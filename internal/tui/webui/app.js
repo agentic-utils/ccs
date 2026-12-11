@@ -160,6 +160,43 @@
     body.scrollTop = pinAt * lh;
   });
 
+  // The selected row, pinned at the list's edge while the wheel has
+  // scrolled its own row off, as the terminal's listView pins it: the CSS
+  // keeps it there (sticky to both edges), selPin says which edge, for the
+  // dashed rule's side, and draws it as ccs draws its pin (no tree
+  // connectors, which mean nothing away from its place). A sticky row's
+  // offsetTop is where it's drawn, so its own place is where the row before
+  // it ends.
+  function selPlace(cur) {
+    const prev = cur.previousElementSibling;
+    const top = prev ? prev.offsetTop + prev.offsetHeight : parseFloat(getComputedStyle(list).paddingTop) || 0;
+    return { top, bottom: top + cur.offsetHeight };
+  }
+  function selPin() {
+    const cur = list.querySelector(".row.sel");
+    if (!cur) return;
+    const p = selPlace(cur), above = p.top < list.scrollTop - 1;
+    const below = !above && p.bottom > list.scrollTop + list.clientHeight + 1;
+    cur.classList.toggle("pintop", above);
+    cur.classList.toggle("pinbot", below);
+    const pinned = above || below ? "1" : "";
+    if (cur.dataset.pin && (cur.dataset.pinned || "") !== pinned) {
+      cur.innerHTML = pinned ? cur.dataset.pin : cur.dataset.own;
+      cur.dataset.pinned = pinned;
+    }
+  }
+  // revealSel scrolls the list just far enough to show the selection's own
+  // row, as the terminal does when the selection moves or its pin is clicked.
+  function revealSel() {
+    const cur = list.querySelector(".row.sel");
+    if (!cur) return;
+    const p = selPlace(cur), pad = parseFloat(getComputedStyle(list).paddingTop) || 0;
+    if (p.top < list.scrollTop) list.scrollTop = p.top - pad;
+    else if (p.bottom > list.scrollTop + list.clientHeight) list.scrollTop = p.bottom - list.clientHeight + pad;
+    selPin();
+  }
+  list.addEventListener("scroll", selPin, { passive: true });
+
   function render(s) {
     lines(top, s.top);
     acct = s.acct || null;
@@ -171,6 +208,7 @@
         d.className = "row" + (r.sel ? " sel" : "");
         d.dataset.id = r.id;
         d.innerHTML = r.lines[0] + "\n" + r.lines[1];
+        if (r.pin) { d.dataset.own = d.innerHTML; d.dataset.pin = r.pin[0] + "\n" + r.pin[1]; }
       } else {
         d.className = "hdr" + (r.fold ? " fold" : "");
         if (r.fold) d.dataset.fold = r.fold;
@@ -181,9 +219,9 @@
     const listHTML = JSON.stringify(s.rows);
     if (list.dataset.sig !== listHTML) {
       list.replaceChildren(frag); list.dataset.sig = listHTML;
-      const cur = list.querySelector(".row.sel");
-      if (cur && s.sel !== sel) cur.scrollIntoView({ block: "nearest" });
+      if (s.sel !== sel) revealSel(); // moved by a key, Tab or a click: its own row comes into view
     }
+    selPin();
     // The conversation: newest at the bottom, staying there unless scrolled up.
     const changedSel = s.sel !== sel;
     const atEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
@@ -433,6 +471,9 @@
     const row = e.target.closest(".row"), fold = e.target.closest(".fold");
     if (e.target.closest("a")) return;
     boxBack = false;
+    // The pinned selection: scroll the list back to it, as the terminal's
+    // click on its pin does; it is selected already.
+    if (row && (row.classList.contains("pintop") || row.classList.contains("pinbot"))) { revealSel(); return; }
     if (row) syncDraft().then(() => post("/select", { id: row.dataset.id })).catch(showErr);
     else if (fold) post("/fold", { id: fold.dataset.fold }).catch(showErr);
   });

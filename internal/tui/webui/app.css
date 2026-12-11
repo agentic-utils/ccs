@@ -37,7 +37,7 @@ body { background: var(--bg); color: var(--fg); font: 13px/var(--lh) ui-monospac
 .dim { opacity: .6; }
 header#top { padding: 4px 8px; border-bottom: 1px solid var(--line); overflow: hidden; flex: none; }
 main { flex: 1; display: flex; min-height: 0; }
-nav#list { width: 400px; flex: none; overflow-y: auto; overflow-x: hidden; border-right: 1px solid var(--line); padding: 4px 0; }
+nav#list { position: relative; width: 400px; flex: none; overflow-y: auto; overflow-x: hidden; border-right: 1px solid var(--line); padding: 4px 0; }
 /* Every list row, a session's two lines, a section header and a "N closed"
    fold line alike, is the same box: the selection bar's 3px, then 4px, and
    no vertical padding. So column N starts at the same x on every row, and a
@@ -51,6 +51,20 @@ nav#list .row { cursor: pointer; }
 nav#list .row:hover { background: var(--panel); }
 nav#list .row.sel { border-left-color: var(--accent); background: var(--panel); }
 nav#list .fold { cursor: pointer; }
+/* The selection, pinned at the list's edge while its own row is scrolled
+   off, as the terminal pins it (listView): sticky to both edges, so it
+   stays at the top while above the rows in view and at the bottom while
+   below them. app.js marks which edge (selPin), and the dashed rule, a
+   row of its own as the terminal's ┄ rule is, sits on the side facing the
+   rows. Sticky offsets count from inside the list's 4px padding, so -4px
+   puts it right at the edge, with no strip of the rows behind showing. */
+nav#list .row.sel { position: sticky; top: -4px; bottom: -4px; z-index: 1; }
+nav#list .row.sel.pintop::after, nav#list .row.sel.pinbot::before {
+  content: ""; position: absolute; left: -3px; right: 0; height: var(--lh); pointer-events: none;
+  background: repeating-linear-gradient(90deg, var(--c8) 0 .5ch, transparent .5ch 1ch) 0 50% / 100% 1px no-repeat, var(--bg);
+}
+nav#list .row.sel.pintop::after { top: 100%; }
+nav#list .row.sel.pinbot::before { bottom: 100%; }
 section#pane { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
 /* The user message the part of the conversation in view answers, pinned
    over the conversation's top row once its own row has scrolled off, as the

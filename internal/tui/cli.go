@@ -124,7 +124,10 @@ Usage: ccs [filter] [-- claude-flags...]
                             (a new session's parent is recorded as it starts, however it was started)
                             and PreToolUse (a session posting to a Slack thread, or reviewing or
                             merging a PR, another running session claims is warned; never blocked)
-       ccs hook status      which of those are installed and which missing (exit 1 when any is)
+       ccs hook install|uninstall --agy [--print]   agy's question hook, in ~/.gemini/config/hooks.json:
+                            while ccs runs, agy's questions wait in ccs to be answered there (agy's
+                            tab shows them once ^X O sends them back, or ccs isn't running)
+       ccs hook status     which of those are installed and which missing (exit 1 when any is)
        ccs mcp [flags]      MCP server for Claude Code, Codex and agy (search earlier sessions,
                             message other sessions); add with ccs mcp install
        ccs mcp install --claude|--codex|--agy [--print]

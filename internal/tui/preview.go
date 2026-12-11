@@ -1888,6 +1888,9 @@ func renderToolIn(conv transcript.Conversation, t transcript.ToolUse, width int)
 		if !t.Answer {
 			return nil
 		}
+		if conv.Kind == transcript.KindAgy {
+			return renderAskAnswerBy(conv.Asks[t.Ask-1], "agy", width)
+		}
 		return renderAskAnswer(conv.Asks[t.Ask-1], width)
 	}
 	return toolLines(t, width)
@@ -1948,10 +1951,17 @@ const askDim = "\033[90m"
 // questions:" with each question's options; a result without the answers
 // (a pruned transcript) shows its text.
 func renderAskAnswer(a transcript.Ask, width int) []string {
-	title, lines := "Answered Claude's questions:", []string{}
+	return renderAskAnswerBy(a, "Claude", width)
+}
+
+// renderAskAnswerBy is renderAskAnswer for who asked: Claude, or agy, whose
+// ask_question ccs keeps as an Ask too. One answered from ccs through its
+// hook says so, as a Claude one allowed by the hook does.
+func renderAskAnswerBy(a transcript.Ask, who string, width int) []string {
+	title, lines := "Answered "+who+"'s questions:", []string{}
 	switch {
 	case a.Failed:
-		title = "Declined to answer Claude's questions:"
+		title = "Declined to answer " + who + "'s questions:"
 		for _, q := range a.Questions {
 			labels := make([]string, len(q.Options))
 			for i, o := range q.Options {
@@ -1980,13 +1990,17 @@ func renderAskAnswer(a transcript.Ask, width int) []string {
 			lines = append(lines, line)
 		}
 	}
-	if a.HookAllowed {
+	hook := a.HookAllowed || a.InCCS
+	switch {
+	case a.HookAllowed:
 		lines = append(lines, "Allowed by PermissionRequest hook")
+	case a.InCCS:
+		lines = append(lines, "Answered in ccs, through its hook")
 	}
 	out := []string{askDim + "●\033[0m " + title}
 	for i, l := range lines {
 		first := "     "
-		if i == 0 || (a.HookAllowed && i == len(lines)-1) {
+		if i == 0 || (hook && i == len(lines)-1) {
 			first = "  ⎿  "
 		}
 		indent := "     "

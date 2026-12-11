@@ -379,6 +379,24 @@ func paneHeader(left string, width int) string {
 	return ansi.Truncate(left, max(width, 10), "…")
 }
 
+// paneHeaderFor is paneHeader for h: an agy question isn't in its tab
+// while ccs holds it (agy shows it only once it's let go), so its right
+// side says ^X O sends it there instead.
+func paneHeaderFor(h mcp.HeldPrompt, left string, width int) string {
+	if h.Agent != transcript.KindAgy {
+		return paneHeader(left, width)
+	}
+	for _, right := range []string{
+		"\033[90mheld here · \033[1m" + openTabKey + "\033[22m sends it to its tab\033[0m",
+		"\033[90mheld here\033[0m",
+	} {
+		if gap := width - ansi.StringWidth(left) - ansi.StringWidth(right); gap >= 2 {
+			return left + strings.Repeat(" ", gap) + right
+		}
+	}
+	return ansi.Truncate(left, max(width, 10), "…")
+}
+
 // openTabKey goes to the selected session's tab from anywhere, a held
 // question's menu included.
 const openTabKey = "^X O"

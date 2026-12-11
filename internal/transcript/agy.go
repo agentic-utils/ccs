@@ -579,7 +579,11 @@ func parseAgyUncached(path string, info os.FileInfo) (*Conversation, error) {
 				conv.LastError, conv.LastErrorTs = "", ""
 			}
 			steps.results = steps.results[:0]
-			for _, tc := range rec.ToolCalls {
+			for i, tc := range rec.ToolCalls {
+				if tc.Name == "ask_question" && noteAgyAsk(conv, tc.Args["questions"], strconv.Itoa(rec.StepIndex)+"."+strconv.Itoa(i), rec.CreatedAt) {
+					steps.results = append(steps.results, len(conv.Tools)-1)
+					continue
+				}
 				name, arg := agyTool(tc.Name, tc.Args)
 				NoteTool(conv, name, arg, rec.CreatedAt)
 				steps.results = append(steps.results, len(conv.Tools)-1)
@@ -601,7 +605,9 @@ func parseAgyUncached(path string, info os.FileInfo) (*Conversation, error) {
 		case "SYSTEM_MESSAGE", "CONVERSATION_HISTORY":
 		default: // a tool call's result
 			if len(steps.results) > 0 {
-				if agyFailed(rec) {
+				if t := conv.Tools[steps.results[0]]; t.Ask > 0 && t.Ask <= len(conv.Asks) && !t.Answer {
+					noteAgyAnswer(conv, t.Ask-1, rec)
+				} else if agyFailed(rec) {
 					conv.Tools[steps.results[0]].Failed = true
 				}
 				steps.results = steps.results[1:]

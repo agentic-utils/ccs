@@ -1235,8 +1235,12 @@ func SpawnText(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-// Questions is the pending AskUserQuestion's Questions, if that's what's pending.
+// Questions is the pending AskUserQuestion's Questions, if that's what's pending;
+// for agy, its last ask_question while unanswered.
 func (c Conversation) Questions() []askQuestion {
+	if c.Kind == KindAgy {
+		return c.agyPendingQuestions()
+	}
 	if c.Pending == nil || c.Pending.Name != "AskUserQuestion" {
 		return nil
 	}

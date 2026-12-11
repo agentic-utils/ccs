@@ -31,6 +31,9 @@ type Ask struct {
 	// HookAllowed: a PermissionRequest hook allowed it (ccs hook permission,
 	// answered from ccs), as the transcript's hook_permission_decision says.
 	HookAllowed bool
+	// InCCS: agy's ask_question answered from ccs (ccs hook agy-question),
+	// which agy records as the call refused with the answers as its reason.
+	InCCS bool
 }
 
 // noteAskHook records a PermissionRequest hook allowing an AskUserQuestion

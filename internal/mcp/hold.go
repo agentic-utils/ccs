@@ -30,6 +30,7 @@ import (
 	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
+	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
 // HoldConfig says how a holder holds.
@@ -510,6 +511,12 @@ func (h *Holder) settled(p *heldPrompt, live map[string]sessions.LiveSession, no
 			st = t.Unix()
 		}
 		p.start.Store(st)
+	}
+	if p.req.Agent == transcript.KindAgy {
+		// agy shows the question only once the hook lets it through, so
+		// its tab can't have answered it: only the session ending (above)
+		// settles it.
+		return ""
 	}
 	at := int64(0)
 	if !ls.Stat.Since.IsZero() {

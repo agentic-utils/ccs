@@ -270,8 +270,10 @@ Key bindings:
                   off. It always opens this choice, on or off; off, nothing
                   selects or switches to a session for you
   Ctrl+T B        The web UI: this ccs in a browser on this Mac, every key and
-                  popup as here (not Ctrl+C), under a secret 127.0.0.1 link it
-                  opens; while on it starts with ccs. Again to stop it
+                  popup as here (not Ctrl+C), under a secret 127.0.0.1 link.
+                  Opens a menu: open it in your browser (turning it on first
+                  if it's off), turn it on without opening, or, while on, turn
+                  it off. While on it starts with ccs
   Ctrl+T I        Install ccs updates on their own once you're away (off by
                   default)
   Ctrl+T N        The newest ccs now: look for a newer release and install

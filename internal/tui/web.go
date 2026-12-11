@@ -110,6 +110,7 @@ type webServer struct {
 	token   string
 	streams atomic.Int32
 	limit   *webLimit
+	bye     atomic.Bool // turned off (webTurnOff): each stream says so once, then ends
 
 	prevMu sync.Mutex
 	prev   *previewCache // the conversation at the page's width, apart from the TUI's own
@@ -128,6 +129,7 @@ func webStart(addr, token string) (*webServer, error) {
 	webMu.Lock()
 	defer webMu.Unlock()
 	if webSrv != nil {
+		webSrv.bye.Store(false) // turned on again before it stopped
 		return webSrv, nil
 	}
 	if addr == "" {
@@ -656,6 +658,12 @@ func (s *webServer) stream(w http.ResponseWriter, r *http.Request) {
 	tick := time.NewTicker(webTick)
 	defer tick.Stop()
 	for {
+		if s.bye.Load() { // turned off: say so, so the page stops reconnecting
+			payload, _ := json.Marshal(map[string]string{"stopped": "Web UI turned off: ^T B in ccs turns it on again"})
+			fmt.Fprintf(w, "data: %s\n\n", payload)
+			rc.Flush()
+			return
+		}
 		force := time.Since(last) > webFullEvery
 		ch := make(chan *webSnap, 1)
 		got, err := webAsk(r.Context(), webSnapReq{gen: gen, clock: clock, force: force, topCols: topCols, paneCols: cols, reply: ch}, ch)
@@ -1030,27 +1038,6 @@ func (s *webServer) postImage(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"box": box})
-}
-
-// toggleWeb is ^T B: start the web UI and open it, or stop it. The choice
-// is saved, so ccs starts it with itself while on.
-func (m *model) toggleWeb() {
-	if m.webOn {
-		webStop()
-		m.webOn = false
-		saveSettings(m.settings())
-		m.note("Web UI stopped (^T B starts it again)")
-		return
-	}
-	s, err := webStart("", "")
-	if err != nil {
-		m.errorMsg = "Couldn't start the web UI: " + err.Error()
-		return
-	}
-	m.webOn = true
-	saveSettings(m.settings())
-	webOpen(s.link())
-	m.note("Web UI on, this Mac only, opened in your browser: " + s.link() + " (it starts with ccs while on; ^T B stops it)")
 }
 
 // webOpen opens the page in the browser; stubbed in tests.

@@ -233,24 +233,120 @@ func TestWebStartIsLoopbackOnly(t *testing.T) {
 	}
 }
 
-func TestWebToggleSavesTheChoice(t *testing.T) {
+// webMenuWith is ^T B's menu with its rows as drawn, the test failing
+// unless it opened.
+func webMenuWith(t *testing.T, m model) (model, string) {
+	t.Helper()
+	m, _ = chordT(m, "b")
+	if !m.webMenuOpen {
+		t.Fatal("^T B opens the web UI's menu")
+	}
+	return m, strip2(m.View())
+}
+
+func TestWebMenuTurnsOnOpensAndOff(t *testing.T) {
 	m := chatModel(t)
-	old := webDefault
-	webDefault = "127.0.0.1:0"
-	t.Cleanup(func() { webDefault = old; webStop() })
-	m, _ = chordT(m, "b")
-	if !m.webOn || !loadSettings().Web {
-		t.Fatal("^T B turns it on and saves it")
+	old, oldOpen, oldBye := webDefault, webOpen, webByeWait
+	webDefault, webByeWait = "127.0.0.1:0", 0
+	var opened []string
+	webOpen = func(l string) { opened = append(opened, l) }
+	t.Cleanup(func() { webDefault, webOpen, webByeWait = old, oldOpen, oldBye; webStop() })
+
+	// Off: open, or on without opening; never off. The key alone changes nothing.
+	m, v := webMenuWith(t, m)
+	if !strings.Contains(v, "1 Open in browser (turns it on first)") || !strings.Contains(v, "2 Turn on without opening") || strings.Contains(v, "Turn off") {
+		t.Fatalf("off, the menu offers open and on:\n%s", v)
 	}
-	if a, _ := webRunning(); a == "" {
-		t.Fatal("not running")
+	if m.webOn {
+		t.Fatal("^T B by itself turns nothing on")
 	}
-	m, _ = chordT(m, "b")
-	if m.webOn || loadSettings().Web {
-		t.Fatal("^T B again turns it off")
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.webMenuOpen || m.webOn {
+		t.Fatal("esc leaves it as it is")
 	}
+
+	// Turn on without opening.
+	m, _ = webMenuWith(t, m)
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("2")})
+	if m.webMenuOpen || !m.webOn || !loadSettings().Web {
+		t.Fatal("2 turns it on and saves it")
+	}
+	if a, _ := webRunning(); a == "" || len(opened) != 0 {
+		t.Fatalf("on without opening: running %q, opened %v", a, opened)
+	}
+	if head := strip2(strings.Split(m.View(), "\n")[0]); !strings.Contains(head, "^T B web: on") {
+		t.Fatalf("the header says it's on: %s", head)
+	}
+
+	// On: open, or off; never on again.
+	m, v = webMenuWith(t, m)
+	if !strings.Contains(v, "1 Open in browser") || strings.Contains(v, "turns it on first") || !strings.Contains(v, "2 Turn off") || strings.Contains(v, "without opening") {
+		t.Fatalf("on, the menu offers open and off:\n%s", v)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter}) // the cursor starts on open
+	if len(opened) != 1 || !strings.Contains(opened[0], "/p/") || !m.webOn {
+		t.Fatalf("enter opens the page: %v", opened)
+	}
+
+	// Off: saved at once; the server closes once the pages are told.
+	m, _ = webMenuWith(t, m)
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m.webOn || loadSettings().Web || cmd == nil {
+		t.Fatal("turn off saves it and stops the server after telling the pages")
+	}
+	cmd()
 	if a, _ := webRunning(); a != "" {
 		t.Fatal("still running")
+	}
+
+	// Open from off turns it on first.
+	m, _ = webMenuWith(t, m)
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("1")})
+	if !m.webOn || !loadSettings().Web || len(opened) != 2 {
+		t.Fatalf("open from off turns it on and opens it: on %v, opened %v", m.webOn, opened)
+	}
+}
+
+func TestWebTurnedOnAgainBeforeItStops(t *testing.T) {
+	m := chatModel(t)
+	old, oldBye := webDefault, webByeWait
+	webDefault, webByeWait = "127.0.0.1:0", 0
+	t.Cleanup(func() { webDefault, webByeWait = old, oldBye; webStop() })
+	m.webTurnOn(false)
+	cmd := m.webTurnOff()
+	m.webTurnOn(false) // before the bye wait is over
+	cmd()
+	if a, _ := webRunning(); a == "" || !m.webOn {
+		t.Fatal("turned on again before it stopped, it keeps serving")
+	}
+}
+
+func TestWebStreamSaysTurnedOff(t *testing.T) {
+	s := testWeb(t)
+	s.bye.Store(true)
+	w := webReq(s, "GET", "/p/"+s.token+"/events", "", nil)
+	if !strings.Contains(w.Body.String(), `"stopped"`) || !strings.Contains(w.Body.String(), "turned off") {
+		t.Fatalf("a turned-off web UI tells the page: %q", w.Body.String())
+	}
+}
+
+func TestWebMenuHelp(t *testing.T) {
+	m := chatModel(t)
+	find := func() string {
+		for _, k := range m.shortcuts() {
+			if k[0] == "^T B" {
+				return k[1]
+			}
+		}
+		return ""
+	}
+	if h := find(); !strings.Contains(h, "open it") || !strings.Contains(h, "turn it on") {
+		t.Fatalf("off, help says it opens or turns it on: %q", h)
+	}
+	m.webOn = true
+	if h := find(); !strings.Contains(h, "open it") || !strings.Contains(h, "turn it off") {
+		t.Fatalf("on, help says it's a menu to open or turn off: %q", h)
 	}
 }
 

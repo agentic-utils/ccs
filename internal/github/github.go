@@ -9,6 +9,7 @@ import (
 	"bufio"
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -18,6 +19,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -88,8 +90,47 @@ type WatchedPR struct {
 	// watch drops such a wait, so this lasts only while it couldn't.
 	ClosedAfter []string `json:"closed_after,omitempty"`
 
+	// HasStatuses: its head had commit statuses (not check runs) at the last
+	// read. Event Streams say nothing of commit statuses, so such a PR is
+	// polled as without --streams.
+	HasStatuses bool `json:"has_statuses,omitempty"`
+
 	conflictsUnknown bool // GitHub hadn't worked out mergeability yet: keep the last answer
 	threadsUnknown   bool // not counted this pass (checks not green, or the query failed): keep the last count
+	// pullState and pullUpdatedAt are the pull's own state (open, closed)
+	// and updated_at as PRDetails read them, for a quick pass, which has no
+	// search: dropEnded reads them and clears them. Meaningless elsewhere.
+	pullState, pullUpdatedAt string
+}
+
+// dropEnded is a quick pass's open PRs and their details without those the
+// read found closed or merged: the ending loop asks prEnd about them (a
+// second read, on purpose, so merged and closed are decided in one place).
+// A PR it read takes the pull's updatedAt, so the next search doesn't read
+// it again.
+func dropEnded(open []WatchedPR, details []*WatchedPR) ([]WatchedPR, []*WatchedPR) {
+	var keptOpen []WatchedPR
+	var kept []*WatchedPR
+	for i, p := range open {
+		d := details[i]
+		if d != nil && d.pullState != "" && d.pullState != "open" {
+			continue
+		}
+		if d != nil && d.pullUpdatedAt != "" {
+			d.UpdatedAt = d.pullUpdatedAt
+		}
+		if d != nil {
+			d.pullState, d.pullUpdatedAt = "", ""
+		}
+		keptOpen, kept = append(keptOpen, p), append(kept, d)
+	}
+	return keptOpen, kept
+}
+
+// searchView is p as the search gives it: what a quick pass starts from.
+// searchPRs fills the same fields.
+func searchView(p *WatchedPR) WatchedPR {
+	return WatchedPR{URL: p.URL, Repo: p.Repo, Number: p.Number, Title: p.Title, Draft: p.Draft, UpdatedAt: p.UpdatedAt, CreatedAt: p.CreatedAt, MergedAt: p.MergedAt, State: "open"}
 }
 
 // openBlocked is what it waits for that is still open (or not known): a
@@ -327,6 +368,8 @@ func RunWatch(args []string) int {
 	stallAfter := fs.Duration("stall-after", 15*time.Minute, "how long a live session must be idle, with nothing pending, before session_stalled")
 	reapAfter := fs.Duration("reap-after", 10*time.Minute, "how long a session under a parent must sit idle (or done) with nothing open (no open todos, PRs, Slack threads, tasks, subagents, wake-ups or running children or teammates; never an orchestrator) before ccs closes it as close_session does: a turn to hand over, then stopped (session_reaped, or session_reap_failed when it stays running)")
 	noReap := fs.Bool("no-reap", false, "never close idle sessions (no session_reaped or session_reap_failed)")
+	streams := fs.Bool("streams", state.WatchStreams(), "also follow the open PRs through GitHub Event Streams (public preview, not on every account): an event reads that PR at once, and a streamed PR with no commit statuses is read in full only every "+StreamFullEvery.String()+" or so; polling carries on for the rest and when streams fail or aren't enabled for the account. Subscriptions are deleted on exit. Default off; \""+state.WatchStreamsKey+"\": true in settings.json makes it on, --streams=false turns it off for one run")
+	streamsMax := fs.Int("streams-max", DefaultStreamsMax, "most PRs to stream at once (GitHub allows 100 subscriptions per token, shared with anything else using gh's token); the PRs most likely to change go first, the rest are polled")
 	fs.Usage = func() {
 		fmt.Fprintf(fs.Output(), "Usage: ccs watch [flags]\n\nWatch an author's open PRs and append one JSON line per change to\n%s (and stdout).\nEvents: watch_started, new, ready, needs_review, review_not_needed, checks_failing, checks_passed,\nconflicts, approved, changes_requested, threads_unresolved, threads_resolved, threads_unanswered, blocked, unblocked, blocked_automerge, merged_early, dependency_dropped, waits_on_closed (ccs depends), merged, closed, claimed; unless --no-session-events, session_stalled and session_done (a live session idle past --stall-after with nothing pending, or saying it is finished, as ccs sessions --triage buckets it), session_active (it left either), session_started and session_ended; unless --no-reap too, session_reaped (a session under a parent idle past --reap-after with nothing open, closed with a turn to hand over first; never Codex, agy, an orchestrator or a pinned session) and session_reap_failed (that close left it running); unless --no-nudge, nudged and nudge_failed (the live sessions that claimed a PR are told of its failing\nchecks, conflicts and new unanswered review threads), and with session events, session_nudged and session_nudge_failed (a stalled\nsession with open todos nothing blocks is told to work on one, mark it blocked, or tick or drop it; at most hourly). new says which local session opened the PR\n(opened_by, origin) and merged which one merged it or turned on auto-merge (merged_by, merge),\nread from the sessions' transcripts. Only one ccs watch runs at a time.\n\n", PREventsPath())
 		fs.PrintDefaults()
@@ -356,12 +399,31 @@ func RunWatch(args []string) int {
 		return 1
 	}
 	defer lock.Close()
+	var st *Streamer
+	stopped := context.Background()
+	if *streams && !*once {
+		st = NewStreamer(max(*streamsMax, 0))
+		defer st.Close() // every subscription deleted, whatever the exit
+		var cancel context.CancelFunc
+		stopped, cancel = signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+		defer cancel()
+		go func() { <-stopped.Done(); cancel() }() // caught once: a second signal stops it at once
+	}
+	takeCallCounts()
 	for {
-		if err := WatchPass(*author, *owner, time.Now()); err != nil {
+		start := time.Now()
+		if err := watchPass(*author, *owner, start, passOpts{streams: st}); err != nil {
 			fmt.Fprintln(os.Stderr, "ccs watch:", err)
 			state.LogActivity("pr watch: %v", err)
 		} else {
 			afterPass(!*noNudge)
+			if s, ok := LoadPRWatchState(); ok && st != nil && stopped.Err() == nil {
+				st.Sync(stopped, s, time.Now())
+			}
+		}
+		logPassSpend("full", st, start)
+		if stopped.Err() != nil {
+			return 0
 		}
 		if SessionTick != nil && !*noSessionEvents {
 			o := SessionTickOpts{StallAfter: *stallAfter, ReapAfter: *reapAfter, Now: time.Now(), NudgeTodos: !*noNudge}
@@ -379,8 +441,64 @@ func RunWatch(args []string) int {
 			}
 			return 0
 		}
-		time.Sleep(*interval)
+		if st == nil {
+			time.Sleep(*interval)
+			continue
+		}
+		if !waitStreams(stopped, st, *interval, func(prs []string, first time.Time) {
+			at := time.Now()
+			if err := watchPass(*author, *owner, at, passOpts{streams: st, quick: prs}); err != nil {
+				fmt.Fprintln(os.Stderr, "ccs watch:", err)
+				state.LogActivity("pr watch: quick pass: %v", err)
+				return
+			}
+			afterPass(!*noNudge)
+			state.LogActivity("pr watch: quick pass of %d PRs done %.1fs after the first event", len(prs), time.Since(first).Seconds())
+			logPassSpend("quick", st, at)
+		}) {
+			return 0
+		}
 	}
+}
+
+// waitStreams waits interval for the next full pass, running quick for the
+// PRs Event Streams make dirty meanwhile (a burst gathered over
+// StreamDebounce). It returns false when ccs watch is told to stop.
+func waitStreams(stopped context.Context, st *Streamer, interval time.Duration, quick func(prs []string, first time.Time)) bool {
+	next := time.NewTimer(interval)
+	defer next.Stop()
+	for {
+		select {
+		case <-stopped.Done():
+			return false
+		case <-next.C:
+			return true
+		case <-st.Wake():
+			select {
+			case <-stopped.Done():
+				return false
+			case <-time.After(StreamDebounce):
+			}
+			if prs, first := st.TakeDirty(); len(prs) > 0 {
+				quick(prs, first)
+			}
+		}
+	}
+}
+
+// logPassSpend logs what was spent of GitHub's allowance since the last such
+// line (the pass, and anything between: stream opens, a session tick), and
+// how the streams stand, for comparing ccs watch with and without --streams.
+func logPassSpend(kind string, st *Streamer, start time.Time) {
+	line := fmt.Sprintf("pr watch: %s pass in %.1fs; since the last line, %s", kind, time.Since(start).Seconds(), takeCallCounts())
+	if st != nil {
+		subs, open, events := st.Counts()
+		line += fmt.Sprintf("; streams: %d subscribed, %d open, %d events so far", subs, open, events)
+		if off := st.Off(); off != "" {
+			line += " (off: " + off + ")"
+		}
+	}
+	state.LogActivity("%s", line)
 }
 
 // SessionTick emits session_stalled and session_done for the live sessions
@@ -423,19 +541,45 @@ func afterPass(nudge bool) {
 // records what it finds and emits watch_started, so the first pass doesn't
 // report every PR as news. A search that fails leaves the state untouched.
 func WatchPass(author, owner string, now time.Time) error {
+	return watchPass(author, owner, now, passOpts{})
+}
+
+// passOpts is what sets one pass apart: the streams that say which PRs
+// are streamed (none without --streams), and for a quick pass the PRs Event
+// Streams said changed. A quick pass has no searches: only those PRs are
+// read, everything else stands as the state has it, and the events and
+// state are those a full pass would give; a PR the read finds closed or
+// merged goes through the full pass's ending, so merged and closed read the
+// same. It needs a full pass's state first.
+type passOpts struct {
+	streams *Streamer
+	quick   []string
+}
+
+// reads says a quick pass reads pr.
+func (o passOpts) reads(pr string) bool { return slices.Contains(o.quick, pr) }
+
+func watchPass(author, owner string, now time.Time, opts passOpts) error {
 	old, ok := LoadPRWatchState()
 	seeding := !ok || old.Author != author || old.Owner != owner
+	if seeding && opts.quick != nil {
+		return errors.New("a quick pass needs a full pass's state first")
+	}
 	if seeding {
 		old = PRWatchState{Author: author, Owner: owner, Started: now, PRs: map[string]*WatchedPR{}}
 	}
-	open, err := searchPRs(author, owner, "--state", "open")
-	if err != nil {
-		return fmt.Errorf("open PRs: %w", err)
-	}
-	since := max(old.Started.Unix(), now.Add(-MergedWindow).Unix())
-	merged, err := searchPRs(author, owner, "--merged-at", ">="+time.Unix(since, 0).UTC().Format(time.RFC3339))
-	if err != nil {
-		return fmt.Errorf("merged PRs: %w", err)
+	var open, merged []WatchedPR
+	if opts.quick == nil {
+		var err error
+		if open, err = searchPRs(author, owner, "--state", "open"); err != nil {
+			return fmt.Errorf("open PRs: %w", err)
+		}
+		since := max(old.Started.Unix(), now.Add(-MergedWindow).Unix())
+		if merged, err = searchPRs(author, owner, "--merged-at", ">="+time.Unix(since, 0).UTC().Format(time.RFC3339)); err != nil {
+			return fmt.Errorf("merged PRs: %w", err)
+		}
+	} else {
+		open = quickOpen(old.PRs)
 	}
 
 	if !seeding && old.Version < 2 {
@@ -446,8 +590,23 @@ func WatchPass(author, owner string, now time.Time) error {
 		}
 	}
 	next := PRWatchState{Author: author, Owner: owner, Started: old.Started, Updated: now, PRs: map[string]*WatchedPR{}, Version: PRWatchVersion, SelfLogins: slices.Sorted(maps.Keys(threadSelves))}
+	if opts.quick != nil {
+		next.Updated = old.Updated // the last complete pass: a quick one read only some PRs
+	}
+	details := prDetailsPass(open, old.PRs, now, opts) // open PRs: details for each, in parallel
+	if opts.quick != nil {
+		open, details = dropEnded(open, details)
+	}
 	local := LocalActs(now)                                           // what the sessions' transcripts say they opened and merged
 	order := newMergeOrder(LoadDepends(), old.PRs, open, merged, now) // the merge order declared with ccs depends
+	if opts.quick != nil {
+		order.unread = map[string]bool{}
+		for _, p := range open {
+			if !opts.reads(p.URL) {
+				order.unread[p.URL] = true
+			}
+		}
+	}
 	var events []PREvent
 	emit := func(p *WatchedPR, event string) {
 		e := PREvent{At: now.UTC().Format(time.RFC3339), Event: event, PR: p.URL, Repo: p.Repo, Number: p.Number, Title: p.Title, Head: p.Head}
@@ -528,8 +687,7 @@ func WatchPass(author, owner string, now time.Time) error {
 		}
 	}
 
-	// Open PRs: details for each, in parallel, then diff.
-	details := prDetailsPass(open, old.PRs, now)
+	// Open PRs: diff each one's details (read above) against what was known.
 	openSet := map[string]bool{}
 	for i, p := range open {
 		openSet[p.URL] = true
@@ -537,6 +695,7 @@ func WatchPass(author, owner string, now time.Time) error {
 		if n == nil { // couldn't be read: keep what was known, report nothing but its merge order
 			if o != nil {
 				c := *o
+				c.FullAt = time.Time{}           // read at the next pass, streamed or not: an event may be behind this failed read
 				c.BlockedBy = order.unmet(p.URL) // a dependency declared since still holds it
 				c.ClosedAfter = order.closedAfter(p.URL)
 				next.PRs[p.URL] = &c
@@ -626,7 +785,9 @@ func WatchPass(author, owner string, now time.Time) error {
 		if n.ready() && !prev.ready() {
 			emit(n, "ready")
 		}
-		if n.NeedsReview() && n.AskedHead != n.Head && stillNeedsReview(n) {
+		// The recheck reads the PR: a quick pass leaves it to the full pass,
+		// except for the PRs it was asked to read.
+		if n.NeedsReview() && n.AskedHead != n.Head && (opts.quick == nil || opts.reads(p.URL)) && stillNeedsReview(n) {
 			n.AskedHead, n.Awaiting = n.Head, true
 			emit(n, "needs_review")
 		}
@@ -941,6 +1102,8 @@ func PRDetails(p WatchedPR) (*WatchedPR, error) {
 	base := "repos/" + p.Repo
 	var pr struct {
 		Draft          bool      `json:"draft"`
+		State          string    `json:"state"`
+		UpdatedAt      string    `json:"updated_at"`
 		MergeableState string    `json:"mergeable_state"`
 		AutoMerge      *struct{} `json:"auto_merge"` // set while GitHub will merge it by itself
 		Head           struct {
@@ -955,6 +1118,7 @@ func PRDetails(p WatchedPR) (*WatchedPR, error) {
 	}
 	n := p
 	n.Head, n.Draft, n.AutoMerge = pr.Head.SHA, pr.Draft, pr.AutoMerge != nil
+	n.pullState, n.pullUpdatedAt, n.HasStatuses = pr.State, pr.UpdatedAt, false
 	n.Base, n.Failing, n.RequiredChecks, n.Optional = pr.Base.Ref, nil, "", nil
 	n.Conflicts = pr.MergeableState == "dirty"
 	n.conflictsUnknown = pr.MergeableState == "unknown" || pr.MergeableState == ""
@@ -985,6 +1149,7 @@ func PRDetails(p WatchedPR) (*WatchedPR, error) {
 		}
 		each = append(each, cs)
 	}
+	n.HasStatuses = len(status.Statuses) > 0
 	for _, s := range status.Statuses {
 		total++
 		cs := checkState{name: s.Context}
@@ -1276,13 +1441,30 @@ func fullStagger(pr string) time.Duration {
 
 // prSettled: what the search shows hasn't changed since old was read, and old
 // isn't waiting on anything a pass needs to see, so old can stand in for it.
-func prSettled(old *WatchedPR, p WatchedPR, now time.Time) bool {
-	if old == nil || old.State != "open" || old.Head == "" || p.UpdatedAt == "" || p.UpdatedAt != old.UpdatedAt || now.Sub(old.FullAt) >= PRFullEvery+fullStagger(p.URL) {
+//
+// A streamed PR (its Event Stream open since it was last read,
+// Streamer.streamed) is told of new pushes, finished check suites, reviews,
+// conflicts and state changes, so it is read in full only every
+// StreamFullEvery (plus its stagger), and checks still running count as
+// settled. Not if it has commit statuses, which no event covers: it is
+// polled as without --streams.
+func prSettled(old *WatchedPR, p WatchedPR, now time.Time, streamed bool) bool {
+	if old == nil || old.State != "open" || old.Head == "" || p.UpdatedAt == "" || p.UpdatedAt != old.UpdatedAt {
+		return false
+	}
+	streamed = streamed && !old.HasStatuses
+	every := PRFullEvery
+	if streamed {
+		every = StreamFullEvery
+	}
+	if now.Sub(old.FullAt) >= every+fullStagger(p.URL) {
 		return false
 	}
 	switch old.Checks {
 	case "failing":
 		return true
+	case "pending": // a check suite finishing is an event
+		return streamed
 	case "success": // a draft's threads are never counted, so it can't wait for them
 		return old.Threads != nil || old.Draft
 	case "none": // no checks, and none have come since the last push
@@ -1293,14 +1475,22 @@ func prSettled(old *WatchedPR, p WatchedPR, now time.Time) bool {
 }
 
 // prDetailsPass is prDetailsAll for one pass, reading only the PRs that aren't
-// settled; the rest keep what old says, with the search's title.
-func prDetailsPass(open []WatchedPR, old map[string]*WatchedPR, now time.Time) []*WatchedPR {
+// settled; the rest keep what old says, with the search's title. A quick
+// pass reads only the PRs its events named, whatever else is due.
+func prDetailsPass(open []WatchedPR, old map[string]*WatchedPR, now time.Time, o passOpts) []*WatchedPR {
 	details := make([]*WatchedPR, len(open))
 	var read []WatchedPR
 	var at []int
 	for i, p := range open {
-		if o := old[p.URL]; prSettled(o, p, now) {
-			n := *o
+		was := old[p.URL]
+		var skip bool
+		if o.quick != nil {
+			skip = was != nil && !o.reads(p.URL)
+		} else {
+			skip = was != nil && prSettled(was, p, now, o.streams.streamed(p.URL, was.FullAt))
+		}
+		if skip {
+			n := *was
 			n.Title, n.Draft = p.Title, p.Draft
 			n.conflictsUnknown, n.threadsUnknown = true, true // the last answers stand
 			details[i] = &n

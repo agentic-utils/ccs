@@ -133,6 +133,7 @@ func ghGet(path string) ([]byte, error) {
 	}
 	switch {
 	case status == 304 && have:
+		countNotModified()
 		now := time.Now() // still in use: keep it past pruneETags
 		os.Chtimes(etagFile(path), now, now)
 		return saved.Body, nil

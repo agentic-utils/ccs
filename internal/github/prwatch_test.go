@@ -37,6 +37,7 @@ type fakePR struct {
 	updatedAt   string       // what the search says; empty leaves it out
 	base        string       // its base branch; empty leaves it out
 	decision    string       // GitHub's reviewDecision, answered with the threads
+	statuses    [][2]string  // commit statuses on its head: context, state
 }
 
 // fakeThread is an unresolved review thread: its id, last comment id and who wrote it.
@@ -171,6 +172,9 @@ func (g *fakeGitHub) run(args ...string) ([]byte, error) {
 			if p.base != "" {
 				pull["base"] = map[string]string{"ref": p.base}
 			}
+			if p.updatedAt != "" {
+				pull["updated_at"] = p.updatedAt
+			}
 			if p.autoMerge {
 				pull["auto_merge"] = map[string]string{"merge_method": "merge"}
 			}
@@ -183,7 +187,11 @@ func (g *fakeGitHub) run(args ...string) ([]byte, error) {
 			a, b := page(len(runs))
 			return json.Marshal(map[string]any{"check_runs": runs[a:b]})
 		case path == commit+"status":
-			return []byte(`{"statuses":[]}`), nil
+			sts := []map[string]string{}
+			for _, s := range p.statuses {
+				sts = append(sts, map[string]string{"context": s[0], "state": s[1]})
+			}
+			return json.Marshal(map[string]any{"statuses": sts})
 		case strings.HasPrefix(path, base+"/reviews"):
 			var rs []map[string]any
 			for _, r := range p.reviews {
@@ -686,14 +694,14 @@ func TestNoChecksPRSettlesAfterAGrace(t *testing.T) {
 	now := time.Date(2026, 11, 3, 9, 0, 0, 0, time.UTC)
 	p := WatchedPR{URL: "https://github.com/o/r/pull/1", UpdatedAt: "2026-11-03T08:55:00Z"}
 	old := &WatchedPR{State: "open", Head: "h", Checks: "none", UpdatedAt: p.UpdatedAt, FullAt: now.Add(-time.Minute)}
-	if prSettled(old, p, now) {
+	if prSettled(old, p, now, false) {
 		t.Error("just pushed: its checks may still register")
 	}
-	if !prSettled(old, p, now.Add(noChecksGrace)) {
+	if !prSettled(old, p, now.Add(noChecksGrace), false) {
 		t.Error("no checks long after its last update: nothing to wait for")
 	}
 	old.Checks = "pending"
-	if prSettled(old, p, now.Add(noChecksGrace)) {
+	if prSettled(old, p, now.Add(noChecksGrace), false) {
 		t.Error("checks running are read every pass")
 	}
 }

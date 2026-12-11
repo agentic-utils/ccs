@@ -290,7 +290,7 @@ func countHits(conv transcript.Conversation, query string) int {
 	terms := strings.Fields(strings.ToLower(query))
 	n := 0
 	for _, msg := range conv.Messages {
-		if len(terms) > 0 && transcript.ContainsAll(strings.ToLower(msg.Text), terms) {
+		if len(terms) > 0 && transcript.ContainsAll(strings.ToLower(transcript.StripArtifactNotice(msg.Text)), terms) {
 			n++
 		}
 	}
@@ -939,7 +939,7 @@ func buildPreviewRange(conv transcript.Conversation, query string, width int, st
 	matchSet := make(map[int]bool)
 	if query != "" {
 		for i, msg := range conv.Messages {
-			if len(terms) > 0 && transcript.ContainsAll(strings.ToLower(msg.Text), terms) {
+			if len(terms) > 0 && transcript.ContainsAll(strings.ToLower(transcript.StripArtifactNotice(msg.Text)), terms) {
 				matchSet[i] = true
 			}
 		}
@@ -1047,6 +1047,11 @@ func buildPreviewRange(conv transcript.Conversation, query string, width int, st
 		drawTools(i)
 		msg := conv.Messages[i]
 		msg.Text = transcript.CleanText(msg.Text)
+		if msg.Role == "user" {
+			// Received messages and compaction summaries: the artifact notice
+			// is for the model, not a person reading the preview.
+			msg.Text = transcript.StripArtifactNotice(msg.Text)
+		}
 		newDay := stamp(msg.Ts)
 		marker := " " // ▶ marks a search match; hitLinesIn looks for it
 		if matchSet[i] {
@@ -1205,7 +1210,7 @@ func queuedLines(queue []transcript.QueuedMessage, width int) []string {
 			if ok {
 				q.Text = body // typed in ccs: the user's own words
 			}
-			out = append(out, userRows(markFirst(bodyLines(transcript.StripImageNote(q.Text), "", width), "❯"), width)...)
+			out = append(out, userRows(markFirst(bodyLines(transcript.StripImageNote(transcript.StripArtifactNotice(q.Text)), "", width), "❯"), width)...)
 		}
 		out = append(out, "\033[90m  ⎿ Queued\033[0m", "")
 	}

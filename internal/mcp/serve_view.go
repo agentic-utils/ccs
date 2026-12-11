@@ -133,6 +133,7 @@ func messageViews(conv transcript.Conversation, start, end int) []msgView {
 				v.Who += " · " + transcript.CleanText(m.Note)
 			}
 		default:
+			text = transcript.StripArtifactNotice(text) // for the model, not the person on the page
 			if tag, summary, ok := transcript.HarnessNote(text); ok {
 				v.Kind, v.Who = "note", tag
 				text = summary

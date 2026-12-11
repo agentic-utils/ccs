@@ -265,6 +265,42 @@ func TestTriageWithoutTranscript(t *testing.T) {
 	}
 }
 
+func TestTriageListsTabsStuckBeforeRegistering(t *testing.T) {
+	now := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
+	defer stubOwned(nil)()
+	old := startingTabs
+	t.Cleanup(func() { startingTabs = old })
+	startingTabs = func() []sessions.StartingTab {
+		return []sessions.StartingTab{
+			{Name: "stuck", Kind: "claude", TTY: "/dev/ttys050", Since: now.Add(-5 * time.Minute)},
+			{Name: "fresh", Kind: "codex", TTY: "/dev/ttys051", Since: now.Add(-5 * time.Second)},
+			{Name: "running", Kind: "claude", TTY: "/dev/ttys052", Since: now.Add(-time.Hour)},
+		}
+	}
+	live := map[string]sessions.LiveSession{"s-run": {PID: 1, Stat: sessions.SessionStat{Status: "busy", Name: "running"}}}
+	rows := TriageRows(nil, live, now, DefaultStallAfter)
+	by := map[string]TriageRow{}
+	for _, r := range rows {
+		by[r.Name] = r
+	}
+	if len(rows) != 3 {
+		t.Fatalf("the running session and the two starting tabs, no second row for a name that runs: %+v", rows)
+	}
+	s := by["stuck"]
+	if s.Bucket != BucketWaitingOnUser || !strings.Contains(s.Reason, "stuck before registering: answer it in its tab (/dev/ttys050)") || s.Status != "starting" || s.Idle != "5m" || s.Session != "" {
+		t.Errorf("a tab stuck past the grace waits on the user: %+v", s)
+	}
+	if rows[0].Name != "stuck" {
+		t.Errorf("listed first, with what needs someone: %+v", rows[0])
+	}
+	if f := by["fresh"]; f.Bucket != BucketWorking || f.Kind != "codex" || !strings.Contains(f.Reason, "starting in its tab") {
+		t.Errorf("a launch still within the grace is starting up: %+v", f)
+	}
+	if !strings.Contains(triageText(rows), "stuck · waiting_on_user") {
+		t.Errorf("the text says it too:\n%s", triageText(rows))
+	}
+}
+
 func TestSessionEvents(t *testing.T) {
 	now := time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC)
 	stalled := TriageRow{Name: "a", Session: "s-a", Kind: "claude", Bucket: BucketStalled, Reason: "idle 20m, nothing pending", Idle: "20m", IdleSeconds: 1200, IdleSince: "2026-11-17T11:40:00Z"}

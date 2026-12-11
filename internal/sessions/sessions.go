@@ -1148,6 +1148,109 @@ const startingFile = "starting"
 // find; a tab since reused by another session, or left with nothing on it,
 // isn't this name's: its marker is stale, so it is removed and logged.
 func startingOn(name string) string {
+	return startingOnWith(name, registeredTTYs)
+}
+
+// registeredTTYs is the ttys of every running session that has registered
+// (Claude Code's session files; Codex and agy have none to wait for).
+func registeredTTYs() map[string]bool {
+	ttys := map[string]bool{}
+	for _, s := range ScanSessions(nil) {
+		if !s.Codex && !s.Agy {
+			if tty := proc.TTYOf(s.PID); tty != "" {
+				ttys[tty] = true
+			}
+		}
+	}
+	return ttys
+}
+
+// StartingTab is a tab a launch of Name typed its launcher into that still
+// runs it, with no session registered from it yet: claude is most likely
+// stopped at a question in that tab (folder trust, say) before it writes its
+// session file. Since is when the launch typed it.
+type StartingTab struct {
+	Name  string
+	Kind  string // the agent its launcher starts: claude, codex or agy
+	TTY   string
+	Since time.Time
+}
+
+// launchKind is the agent the launcher in dir starts, from the program its
+// last exec line runs: codex, agy, else claude (claude itself or cswap run).
+func launchKind(dir string) string {
+	b, _ := os.ReadFile(filepath.Join(dir, "launch.sh"))
+	kind := "claude"
+	for _, line := range strings.Split(string(b), "\n") {
+		rest, ok := strings.CutPrefix(line, "exec ")
+		if !ok {
+			continue
+		}
+		prog, _, _ := strings.Cut(rest, " ")
+		switch filepath.Base(strings.Trim(prog, "'")) {
+		case "codex":
+			kind = transcript.KindCodex
+		case "agy":
+			kind = transcript.KindAgy
+		default:
+			kind = "claude"
+		}
+	}
+	return kind
+}
+
+// StartingGrace is how long a launch is given to register before a tab
+// still starting counts as stuck: LaunchSession waits LaunchWait for it.
+var StartingGrace = 30 * time.Second
+
+// Stuck: it has been starting past StartingGrace.
+func (s StartingTab) Stuck(now time.Time) bool { return now.Sub(s.Since) >= StartingGrace }
+
+// StartingTabs is every launch still starting (startingOn), by name. One
+// scan of the running sessions serves every name.
+func StartingTabs() []StartingTab {
+	entries, err := os.ReadDir(state.LaunchDir())
+	if err != nil {
+		return nil
+	}
+	var ttys map[string]bool
+	registered := func() map[string]bool {
+		if ttys == nil {
+			ttys = registeredTTYs()
+		}
+		return ttys
+	}
+	var out []StartingTab
+	for _, e := range entries {
+		name := e.Name()
+		if !e.IsDir() || !state.SessionName.MatchString(name) {
+			continue
+		}
+		marker := filepath.Join(state.LaunchDir(), name, startingFile)
+		info, err := os.Stat(marker)
+		if err != nil {
+			continue
+		}
+		if tty := startingOnWith(name, registered); tty != "" {
+			out = append(out, StartingTab{Name: name, Kind: launchKind(filepath.Join(state.LaunchDir(), name)), TTY: tty, Since: info.ModTime()})
+		}
+	}
+	return out
+}
+
+// StuckText says that name's launch hasn't registered a session yet, for
+// anything that looked for it running and found only its tab.
+func StuckText(name, tty string) string {
+	return fmt.Sprintf("%s hasn't registered a session yet: its tab (%s) is still starting, most likely stopped at a question such as folder trust. Answer it in its tab", name, tty)
+}
+
+// errStarting is the error for acting on name, which isn't running but
+// whose launch is still starting on tty.
+func errStarting(name, tty string) error {
+	return errors.New(StuckText(name, tty) + ", then try again")
+}
+
+func startingOnWith(name string, registered func() map[string]bool) string {
 	dir := filepath.Join(state.LaunchDir(), name)
 	marker := filepath.Join(dir, startingFile)
 	b, err := os.ReadFile(marker)
@@ -1166,10 +1269,8 @@ func startingOn(name string) string {
 	if !LauncherRunning(tty, filepath.Join(dir, "launch.sh")) {
 		return stale("nothing on that tab runs this name's launcher or the agent it started")
 	}
-	for _, s := range ScanSessions(nil) {
-		if !s.Codex && proc.TTYOf(s.PID) == tty {
-			return stale(fmt.Sprintf("a session (pid %d) has registered from that tab", s.PID))
-		}
+	if registered()[tty] {
+		return stale("a session has registered from that tab")
 	}
 	return tty
 }

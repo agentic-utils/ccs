@@ -216,8 +216,13 @@ func ClosedID(id string) bool {
 
 // notRunning is the error for closing name when no session by that name
 // runs. It notes the name closed (markClosedName): the caller meant it to
-// stop, so it is never offered for reopening.
+// stop, so it is never offered for reopening. A launch of name still
+// starting (stopped at a question before it registered) is said instead,
+// and nothing is noted: it may still come up.
 func notRunning(name string) error {
+	if tty := startingOn(name); tty != "" {
+		return errStarting(name, tty)
+	}
 	markClosedName(name)
 	return fmt.Errorf("no running session named %s", name)
 }

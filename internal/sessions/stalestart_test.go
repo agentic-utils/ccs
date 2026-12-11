@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/state"
@@ -87,6 +88,69 @@ func TestStaleStartingMarkerIsDroppedAndLogged(t *testing.T) {
 		proc.PsAll = func() (string, error) { return "52 ttys050 " + cmd + "\n", nil }
 		if tty := startingOn("worker-a"); tty != "/dev/ttys050" {
 			t.Errorf("%s is this launch, still starting: %q", cmd, tty)
+		}
+	}
+}
+
+// A launched tab stopped at a question before claude wrote its session file
+// is listed as starting, and restart and close say so rather than that
+// nothing by that name runs.
+func TestATabStuckBeforeRegisteringIsSaid(t *testing.T) {
+	sessionsFixture(t)
+	stubLaunch(t)
+	oldPs := proc.PsAll
+	t.Cleanup(func() { proc.PsAll = oldPs })
+
+	dir := filepath.Join(state.LaunchDir(), "stuck")
+	os.MkdirAll(dir, 0o700)
+	script := filepath.Join(dir, "launch.sh")
+	os.WriteFile(script, []byte("cd '/w'\nexec '/bin/cswap' 'run' '2' -- '/bin/claude' --name 'stuck'\n"), 0o600)
+	marker := filepath.Join(dir, startingFile)
+	os.WriteFile(marker, []byte("/dev/ttys050\n"), 0o600)
+	since := time.Now().Add(-time.Minute)
+	os.Chtimes(marker, since, since)
+	proc.PsAll = func() (string, error) { return "52 ttys050 /bin/zsh -l " + script + "\n", nil }
+
+	tabs := StartingTabs()
+	if len(tabs) != 1 || tabs[0].Name != "stuck" || tabs[0].TTY != "/dev/ttys050" || tabs[0].Kind != "claude" || !tabs[0].Stuck(time.Now()) {
+		t.Fatalf("listed, stuck past the grace: %+v", tabs)
+	}
+	if tabs[0].Stuck(since.Add(StartingGrace / 2)) {
+		t.Error("not stuck within the grace")
+	}
+
+	if _, err := RestartSession(RestartOpts{Name: "stuck"}); err == nil || !strings.Contains(err.Error(), "stuck hasn't registered a session yet: its tab (/dev/ttys050) is still starting") {
+		t.Errorf("restart says it's stuck in its tab: %v", err)
+	}
+	if _, err := CloseByName("stuck"); err == nil || !strings.Contains(err.Error(), "Answer it in its tab") {
+		t.Errorf("close says the same: %v", err)
+	}
+	if ClosedByName("stuck", time.Time{}) {
+		t.Error("it isn't noted closed: it may still come up")
+	}
+
+	// Once nothing on the tab runs the launcher, it's an ordinary no-such-session.
+	proc.PsAll = func() (string, error) { return "52 ttys050 -zsh\n", nil }
+	if _, err := CloseByName("stuck"); err == nil || !strings.Contains(err.Error(), "no running session named stuck") {
+		t.Errorf("%v", err)
+	}
+	if tabs := StartingTabs(); len(tabs) != 0 {
+		t.Errorf("nothing starting: %+v", tabs)
+	}
+}
+
+func TestLaunchKindReadsTheExecLine(t *testing.T) {
+	dir := t.TempDir()
+	for body, want := range map[string]string{
+		"exec '/opt/bin/codex' -a on-request\n":       "codex",
+		"exec '/opt/bin/agy' --add-dir x\n":           "agy",
+		"exec '/opt/bin/claude' --name x\n":           "claude",
+		"exec '/opt/bin/cswap' 'run' '2' -- claude\n": "claude",
+		"": "claude",
+	} {
+		os.WriteFile(filepath.Join(dir, "launch.sh"), []byte(body), 0o600)
+		if got := launchKind(dir); got != want {
+			t.Errorf("%q: %s, want %s", body, got, want)
 		}
 	}
 }

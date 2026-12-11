@@ -65,6 +65,7 @@ func TestMain(m *testing.M) {
 	revealFile = func(string) error { return errors.New("tests never open the file manager") }
 	foldsTop = false // most tests' sessions are old and not running: tree_test.go turns the list's own fold on
 	pbcopy = func(string) error { return errors.New("tests never write the clipboard") }
+	webOpen = func(string) {} // ^T B never opens a browser in a test
 	osc52 = func(string) {}
 	// Not in iTerm unless a test says so: inITerm also reads these, and a
 	// test must never drive the real iTerm (open tabs, type into sessions).

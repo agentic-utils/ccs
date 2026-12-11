@@ -172,6 +172,7 @@ func (m *model) applyRefresh(msg refreshMsg) {
 	m.hits = &hitCounter{byID: make(map[string]int)}
 	if !m.preview.keepsFor(selectedID, msg.items) {
 		m.preview.drop(selectedID)
+		webDropPreview(selectedID) // the page draws the same session at its own width, from its own cache
 	}
 	m.updateFilter()
 	for i, item := range m.filtered {

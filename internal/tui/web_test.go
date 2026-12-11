@@ -1,0 +1,395 @@
+package tui
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+func TestAnsiHTMLEscapesAndColours(t *testing.T) {
+	got := ansiHTML("\033[1;31m<script>alert(1)</script>\033[0m & \"q\"")
+	if strings.Contains(got, "<script>") || !strings.Contains(got, "&lt;script&gt;") {
+		t.Fatalf("text must be escaped: %s", got)
+	}
+	if !strings.Contains(got, "color:var(--c1)") || !strings.Contains(got, "font-weight:bold") {
+		t.Fatalf("bold red lost: %s", got)
+	}
+	if !strings.Contains(got, "&amp;") || !strings.Contains(got, "&#34;q&#34;") {
+		t.Fatalf("& and quotes must be escaped: %s", got)
+	}
+	if got := ansiHTML("\033[38;5;196mx\033[48;2;1;2;3my"); !strings.Contains(got, "#ff0000") || !strings.Contains(got, "#010203") {
+		t.Fatalf("256 and true colour: %s", got)
+	}
+}
+
+func TestAnsiHTMLLinksAreHTTPOnly(t *testing.T) {
+	ok := ansiHTML("\033]8;;https://example.com/a?b=1&c=\"x\"\033\\link\033]8;;\033\\ after")
+	if !strings.Contains(ok, `<a href="https://example.com/a?b=1&amp;c=&#34;x&#34;" target="_blank" rel="noopener noreferrer">`) || !strings.Contains(ok, "link</a>") {
+		t.Fatalf("an http link: %s", ok)
+	}
+	for _, bad := range []string{"javascript:alert(1)", "file:///etc/passwd", "data:text/html,x", "//evil"} {
+		if got := ansiHTML("\033]8;;" + bad + "\033\\x\033]8;;\033\\"); strings.Contains(got, "<a") {
+			t.Errorf("%s must not become a link: %s", bad, got)
+		}
+	}
+}
+
+func TestAnsiHTMLDropsOtherEscapes(t *testing.T) {
+	got := ansiHTML("a\033[2Jb\033]0;title\007c\033(Bd\x07e\x08f")
+	if got != "abcdef" {
+		t.Fatalf("other escapes and controls must go: %q", got)
+	}
+}
+
+func TestParseWebKey(t *testing.T) {
+	for in, want := range map[string]string{"ctrl+x": "ctrl+x", "enter": "enter", "shift+tab": "shift+tab", "esc": "esc",
+		"up": "up", "pgdown": "pgdown", "a": "a", "?": "?", " ": " ", "alt+b": "alt+b", "ctrl+]": "ctrl+]", "é": "é"} {
+		k, err := parseWebKey(in)
+		if err != nil || k.String() != want {
+			t.Errorf("%q: got %q, %v; want %q", in, k.String(), err, want)
+		}
+	}
+	for _, bad := range []string{"ctrl+c", "ctrl+z", "", "nonsense", "\x01"} {
+		if _, err := parseWebKey(bad); err == nil {
+			t.Errorf("%q must be refused", bad)
+		}
+	}
+}
+
+func TestWebPresses(t *testing.T) {
+	for in, want := range map[string][]string{"^X P": {"ctrl+x", "p"}, "^T V W": {"ctrl+t", "v", "w"}, "^F": {"ctrl+f"},
+		"enter": {"enter"}, keyBackTab: {"shift+tab"}, "^R": {"ctrl+r"}} {
+		if got := webPresses(in); !slices.Equal(got, want) {
+			t.Errorf("%q: got %v, want %v", in, got, want)
+		}
+	}
+	for _, none := range []string{"↑↓ ^P/N", "pgup/dn", "!cmd", "!! //", "Alt+↑↓", "type", "1-9"} {
+		if got := webPresses(none); got != nil {
+			t.Errorf("%q: got %v, want none", none, got)
+		}
+	}
+}
+
+func testWeb(t *testing.T) *webServer {
+	t.Helper()
+	return &webServer{addr: "127.0.0.1:7468", token: strings.Repeat("ab", 24), limit: newWebLimit(), prev: &previewCache{}}
+}
+
+func webReq(s *webServer, method, path, body string, hdr map[string]string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, "http://127.0.0.1:7468"+path, strings.NewReader(body))
+	r.Host = "127.0.0.1:7468"
+	for k, v := range hdr {
+		r.Header.Set(k, v)
+	}
+	w := httptest.NewRecorder()
+	s.handler().ServeHTTP(w, r)
+	return w
+}
+
+func TestWebChecks(t *testing.T) {
+	s := testWeb(t)
+	base := "/p/" + s.token
+	good := map[string]string{"Origin": "http://127.0.0.1:7468", "X-CCS-CSRF": s.csrfFor(), "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"}
+	var sent []tea.Msg
+	old := webSend
+	webSend = func(m tea.Msg) { sent = append(sent, m) }
+	t.Cleanup(func() { webSend = old })
+
+	if w := webReq(s, "GET", "/", "", nil); w.Code != http.StatusNotFound {
+		t.Errorf("no token: %d", w.Code)
+	}
+	if w := webReq(s, "GET", "/p/"+strings.Repeat("cd", 24)+"/", "", nil); w.Code != http.StatusNotFound {
+		t.Errorf("wrong token: %d", w.Code)
+	}
+	w := webReq(s, "GET", base+"/", "", nil)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), s.csrfFor()) {
+		t.Fatalf("the page: %d", w.Code)
+	}
+	if csp := w.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self'") || strings.Contains(csp, "unsafe-eval") || !strings.Contains(csp, "frame-ancestors 'none'") {
+		t.Errorf("CSP: %s", csp)
+	}
+	r := httptest.NewRequest("GET", "http://evil.example"+base+"/", nil)
+	r.Host = "evil.example"
+	rw := httptest.NewRecorder()
+	s.handler().ServeHTTP(rw, r)
+	if rw.Code != http.StatusMisdirectedRequest {
+		t.Errorf("DNS rebinding host: %d", rw.Code)
+	}
+	body := `{"keys":["ctrl+x","p"]}`
+	for name, drop := range map[string]string{"origin": "Origin", "csrf": "X-CCS-CSRF"} {
+		h := map[string]string{}
+		for k, v := range good {
+			if k != drop {
+				h[k] = v
+			}
+		}
+		if w := webReq(s, "POST", base+"/key", body, h); w.Code != http.StatusForbidden {
+			t.Errorf("no %s: %d", name, w.Code)
+		}
+	}
+	cross := map[string]string{}
+	for k, v := range good {
+		cross[k] = v
+	}
+	cross["Sec-Fetch-Site"] = "cross-site"
+	if w := webReq(s, "POST", base+"/key", body, cross); w.Code != http.StatusForbidden {
+		t.Errorf("cross-site: %d", w.Code)
+	}
+	if w := webReq(s, "PUT", base+"/key", body, good); w.Code != http.StatusMethodNotAllowed {
+		t.Errorf("PUT: %d", w.Code)
+	}
+	if len(sent) != 0 {
+		t.Fatalf("a refused request reached ccs: %v", sent)
+	}
+	if w := webReq(s, "POST", base+"/key", `{"keys":["ctrl+c"]}`, good); w.Code != http.StatusBadRequest || len(sent) != 0 {
+		t.Errorf("ctrl+c must be refused: %d %v", w.Code, sent)
+	}
+	if w := webReq(s, "POST", base+"/key", body, good); w.Code != http.StatusNoContent || len(sent) != 2 {
+		t.Fatalf("keys: %d %v", w.Code, sent)
+	}
+	if k := sent[0].(webKeyMsg).key.String(); k != "ctrl+x" {
+		t.Errorf("first key %q", k)
+	}
+	if w := webReq(s, "POST", base+"/select", `{"id":"s1"}`, good); w.Code != http.StatusNoContent || sent[2].(webSelectMsg).id != "s1" {
+		t.Errorf("select: %d", w.Code)
+	}
+}
+
+func TestWebSendGoesThroughTheBox(t *testing.T) {
+	s := testWeb(t)
+	good := map[string]string{"Origin": "http://127.0.0.1:7468", "X-CCS-CSRF": s.csrfFor(), "Content-Type": "application/json"}
+	var got webSendMsg
+	old := webSend
+	webSend = func(m tea.Msg) {
+		if sm, ok := m.(webSendMsg); ok {
+			got = sm
+			sm.done <- ""
+		}
+	}
+	t.Cleanup(func() { webSend = old })
+	b, _ := json.Marshal(map[string]string{"id": "live", "text": "  two\nlines  "})
+	if w := webReq(s, "POST", "/p/"+s.token+"/send", string(b), good); w.Code != http.StatusNoContent {
+		t.Fatalf("send: %d %s", w.Code, w.Body)
+	}
+	if got.id != "live" || got.text != "two lines" {
+		t.Fatalf("got %+v", got)
+	}
+	if w := webReq(s, "POST", "/p/"+s.token+"/send", `{"id":"live","text":"a\u0007b"}`, good); w.Code != http.StatusBadRequest {
+		t.Errorf("control characters: %d", w.Code)
+	}
+}
+
+func TestWebSnapshotAndSelect(t *testing.T) {
+	m := chatModel(t)
+	if snap := m.webSnapshot(webSnapReq{gen: m.viewGen, clock: m.frameClock(frameNow())}); snap != nil {
+		t.Fatal("nothing changed: no snapshot")
+	}
+	snap := m.webSnapshot(webSnapReq{force: true})
+	if snap == nil || len(snap.rows) == 0 || snap.sel == "" || len(snap.keys) == 0 {
+		t.Fatalf("snapshot: %+v", snap)
+	}
+	n, _ := m.Update(webSelectMsg{id: "live"})
+	m = n.(model)
+	if m.selectedSession() != "live" {
+		t.Fatalf("selected %q", m.selectedSession())
+	}
+	snap = m.webSnapshot(webSnapReq{force: true})
+	if snap.sel != "live" || !snap.live || !snap.box {
+		t.Fatalf("a live session has its box: %+v", snap)
+	}
+	// A key from the page is that key.
+	n, _ = m.Update(webKeyMsg{key: tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'?'}}})
+	if m = n.(model); !m.helpOpen {
+		t.Fatal("? from the page should do what ? does")
+	}
+}
+
+func TestWebStartIsLoopbackOnly(t *testing.T) {
+	if _, err := webStart("0.0.0.0:0", ""); err == nil {
+		webStop()
+		t.Fatal("a non-loopback address must be refused")
+	}
+	s, err := webStart("127.0.0.1:0", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(webStop)
+	if !strings.HasPrefix(s.link(), "http://127.0.0.1:") || len(s.token) != 48 {
+		t.Fatalf("link %s", s.link())
+	}
+	if again, _ := webStart("", ""); again != s {
+		t.Fatal("a running web UI is returned as it is")
+	}
+}
+
+func TestWebToggleSavesTheChoice(t *testing.T) {
+	m := chatModel(t)
+	old := webDefault
+	webDefault = "127.0.0.1:0"
+	t.Cleanup(func() { webDefault = old; webStop() })
+	m, _ = chordT(m, "b")
+	if !m.webOn || !loadSettings().Web {
+		t.Fatal("^T B turns it on and saves it")
+	}
+	if a, _ := webRunning(); a == "" {
+		t.Fatal("not running")
+	}
+	m, _ = chordT(m, "b")
+	if m.webOn || loadSettings().Web {
+		t.Fatal("^T B again turns it off")
+	}
+	if a, _ := webRunning(); a != "" {
+		t.Fatal("still running")
+	}
+}
+
+func TestWebSendKeepsSpacing(t *testing.T) {
+	s := testWeb(t)
+	good := map[string]string{"Origin": "http://127.0.0.1:7468", "X-CCS-CSRF": s.csrfFor(), "Content-Type": "application/json"}
+	var got webSendMsg
+	old := webSend
+	webSend = func(m tea.Msg) {
+		if sm, ok := m.(webSendMsg); ok {
+			got = sm
+			sm.done <- ""
+		}
+	}
+	t.Cleanup(func() { webSend = old })
+	b, _ := json.Marshal(map[string]string{"id": "live", "text": `!ls -- "a  b"`})
+	if w := webReq(s, "POST", "/p/"+s.token+"/send", string(b), good); w.Code != http.StatusNoContent {
+		t.Fatalf("send: %d", w.Code)
+	}
+	if got.text != `!ls -- "a  b"` {
+		t.Fatalf("spacing inside the line must stay: %q", got.text)
+	}
+}
+
+func TestWebSendRefusedWhileSomethingHasTheKeyboard(t *testing.T) {
+	m := chatModel(t)
+	m.helpOpen = true
+	ch := make(chan string, 1)
+	n, _ := m.Update(webSendMsg{id: "live", text: "hello", done: ch})
+	m = n.(model)
+	if why := <-ch; why == "" {
+		t.Fatal("an Enter with help open must not be sent")
+	}
+	if !m.helpOpen || m.chatInput.Value() != "" {
+		t.Fatal("nothing in ccs changes")
+	}
+	img := make(chan string, 1)
+	n, _ = m.Update(webImageMsg{id: "live", path: filepath.Join(t.TempDir(), "x.png"), done: img})
+	if r := <-img; !strings.HasPrefix(r, "!") {
+		t.Fatalf("an image with help open: %q", r)
+	}
+}
+
+func TestWebImageGoesOnlyToItsSession(t *testing.T) {
+	m := chatModel(t)
+	ch := make(chan string, 1)
+	n, _ := m.Update(webImageMsg{id: "gone", path: filepath.Join(t.TempDir(), "x.png"), done: ch})
+	m = n.(model)
+	if r := <-ch; !strings.HasPrefix(r, "!") {
+		t.Fatalf("a session not listed must be refused, not another's box: %q", r)
+	}
+	if m.pasted["live"] != nil || m.pasted["idle"] != nil {
+		t.Fatal("attached to another session")
+	}
+}
+
+func TestWebDraftIsKeptByCCS(t *testing.T) {
+	m := chatModel(t)
+	n, _ := m.Update(webSelectMsg{id: "live"})
+	m = n.(model)
+	n, _ = m.Update(webDraftMsg{id: "live", text: "half typed"})
+	m = n.(model)
+	if m.chatInput.Value() != "half typed" || m.lastKeyAt.IsZero() {
+		t.Fatalf("draft %q", m.chatInput.Value())
+	}
+	n, _ = m.Update(webDraftMsg{id: "idle", text: "elsewhere"})
+	if m = n.(model); m.chatInput.Value() != "half typed" {
+		t.Fatal("a draft for a session not selected must not land in this box")
+	}
+	if snap := m.webSnapshot(webSnapReq{force: true}); snap.boxText != "half typed" {
+		t.Fatalf("the page gets ccs's box back: %q", snap.boxText)
+	}
+}
+
+func TestWebImageMustBeWhatItClaims(t *testing.T) {
+	s := testWeb(t)
+	hdr := map[string]string{"Origin": "http://127.0.0.1:7468", "X-CCS-CSRF": s.csrfFor(), "Content-Type": "image/webp"}
+	if w := webReq(s, "POST", "/p/"+s.token+"/image?id=live", "\x00", hdr); w.Code != http.StatusBadRequest {
+		t.Fatalf("a NUL byte isn't a WebP: %d", w.Code)
+	}
+}
+
+func TestWebCSRFSurvivesARestart(t *testing.T) {
+	a, b := testWeb(t), testWeb(t)
+	if a.csrfFor() != b.csrfFor() {
+		t.Fatal("the same token must give the same CSRF token, so a page open across an update still posts")
+	}
+}
+
+func TestWebKeyNeverQuitsCCS(t *testing.T) {
+	m := chatModel(t)
+	m.filtered = nil // nothing listed: Enter in the search quits ccs
+	m.chatFocus = false
+	n, cmd := m.Update(webKeyMsg{key: tea.KeyMsg{Type: tea.KeyEnter}})
+	m = n.(model)
+	if m.quitting || cmd != nil {
+		t.Fatal("a key from the page must never quit the ccs serving it")
+	}
+	if m.errorMsg != webQuitNote {
+		t.Fatalf("note %q", m.errorMsg)
+	}
+}
+
+func TestWebClicksWaitWhileAPromptIsOpen(t *testing.T) {
+	m := chatModel(t)
+	m.helpOpen = true
+	before := m.selectedSession()
+	n, _ := m.Update(webSelectMsg{id: "live"})
+	if m = n.(model); m.selectedSession() != before || m.errorMsg != webBusyNote {
+		t.Fatalf("a click with a popup open moved the selection to %q", m.selectedSession())
+	}
+}
+
+func TestWebSendAfterItsRequestGaveUp(t *testing.T) {
+	m := chatModel(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	ch := make(chan string, 1)
+	n, _ := m.Update(webSendMsg{ctx: ctx, id: "live", text: "hello", done: ch})
+	if m = n.(model); m.chatInput.Value() != "" || len(ch) != 0 {
+		t.Fatal("a send the page was told failed must not go later")
+	}
+}
+
+func TestParseWebKeyAltDoesntGetRoundRefusals(t *testing.T) {
+	for _, k := range []string{"alt+ctrl+c", "alt+ctrl+z"} {
+		if _, err := parseWebKey(k); err == nil {
+			t.Errorf("%s must be refused", k)
+		}
+	}
+}
+
+func TestAnsiHTMLDropsStringEscapes(t *testing.T) {
+	if got := ansiHTML("a\033P1;2|secret\033\\b\033_apc\007c\033]0;t\033\\d"); got != "abcd" {
+		t.Fatalf("DCS, APC and OSC strings must go whole: %q", got)
+	}
+}
+
+func TestWebSendLimitIsTheBoxs(t *testing.T) {
+	s := testWeb(t)
+	good := map[string]string{"Origin": "http://127.0.0.1:7468", "X-CCS-CSRF": s.csrfFor(), "Content-Type": "application/json"}
+	b, _ := json.Marshal(map[string]string{"id": "live", "text": strings.Repeat("x", webBoxMax+1)})
+	if w := webReq(s, "POST", "/p/"+s.token+"/send", string(b), good); w.Code != http.StatusBadRequest {
+		t.Fatalf("over the box's limit must be refused, not cut short: %d", w.Code)
+	}
+}

@@ -1170,3 +1170,8 @@ var pages = template.Must(template.New("").Funcs(template.FuncMap{
 		return map[string]any{"P": p, "Base": base, "CSRF": csrf, "SID": sid, "SName": sname}
 	},
 }).Parse(pageTemplates))
+
+// OpenSecretLink opens a link that holds a secret (the web UI's) in the
+// browser as the preview's is opened: never on a command line, where ps
+// would show it. It returns at once.
+func OpenSecretLink(link string) { go openPreview(link) }

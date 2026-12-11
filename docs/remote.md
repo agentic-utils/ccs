@@ -124,6 +124,22 @@ Loopback is shared by every user on a Mac, so the preview has a login of its own
 
 The preview refuses the Access flags, answers only requests whose Host is `127.0.0.1`, `localhost` or `::1` (which stops DNS rebinding), and is read-only unless you add `--allow-write`. With it, writes work as they do remotely: same-origin only (`Origin` and `Sec-Fetch-Site`), with the form token, the confirm page, the limits and the activity log, so another website can't post to it. Programs running as you can read the printed link, as they can already run ccs, so stop the preview with ^C when you're done.
 
+## The web UI on this Mac (^T B)
+
+`^T B` in ccs serves ccs itself to a browser on this Mac: a desktop layout of the same list, conversation, bottom pane and popups. It's a different thing from `ccs serve`: it lives inside the ccs TUI's process, so it starts and stops with ccs (an update's restart serves it again at the same address and secret, so an open page reconnects), and it does everything the TUI does, because it is the TUI. The page draws the TUI's own rendering (turned from terminal colours into escaped HTML on the server, `webansi.go`) and sends key presses back, which ccs applies as if typed in its terminal. The message box sends its text through the TUI's own box and Enter, so a message goes over the session's socket and `!cmd`, `/cmd`, `!!` and `//` behave as they do in the TUI, including typing a slash command into the session's tab. That is the difference from `ccs serve`, which never runs or types anything: the web UI is only for the person sitting at this Mac, who could press the same keys in the terminal.
+
+Because it's that powerful, it's guarded as the preview is, and more:
+
+- **Loopback only**, on `127.0.0.1:7468` (or any free loopback port when that's taken), and only for a `Host` of `127.0.0.1`, `localhost` or `::1` (421 otherwise), which stops DNS rebinding.
+- **A secret path.** Everything lives under `/p/<secret>/`, a random 192-bit token compared in constant time; anything else gets a bare 404 and the path is never logged. ccs opens the link without putting it on a command line (the redirect file the preview uses).
+- **Writes are this page's alone.** Every POST must carry `Origin: http://<its Host>`, a same-origin `Sec-Fetch-Site` when the browser sends one, a JSON body, and an `X-CCS-CSRF` header matching the token in the page, which a cross-site form can't set. Keys are rate-limited (a burst of 120, then 30 a second), bodies capped at 64KB (10MB for a pasted image, whose bytes must be the image type they claim).
+- **Scripts only from the page itself.** The page's Content-Security-Policy allows scripts from its own origin only (one embedded file, no inline script, no eval), connections back to itself only, no frames, no forms. Every line of text is escaped on the server; a link becomes clickable only for an `http(s)` address.
+- **Nothing from the page quits ccs**: Ctrl+C and Ctrl+Z are refused, a key that would quit it (Enter with nothing listed) is undone with a note, and a session it would open in place of ccs (outside tmux and iTerm) is refused. A click, a send or a pasted image waits while a popup, prompt or chord has the keyboard, so it can never answer one.
+- **Logged:** each key's name (a letter is logged only as "a letter", never the text), each message box Enter (never the message), and each refusal, in the activity log.
+- **No prompt hold of its own.** Held questions are the TUI's, so the page answers them through the TUI's own menu, as the TUI does; it never takes the hold from ccs serve or another ccs.
+
+Programs running as you can read the link from the browser or ccs's environment across an update's restart, as they can already run ccs; that's out of scope, as for the preview.
+
 ## Setting it up
 
 The quickest way is ^T V then w in ccs. With no agent installed it opens a setup popup:

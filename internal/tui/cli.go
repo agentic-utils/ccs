@@ -267,6 +267,9 @@ Key bindings:
                   focused), tab (switch its iTerm tab or tmux pane), both, or
                   off. It always opens this choice, on or off; off, nothing
                   selects or switches to a session for you
+  Ctrl+T B        The web UI: this ccs in a browser on this Mac, every key and
+                  popup as here (not Ctrl+C), under a secret 127.0.0.1 link it
+                  opens; while on it starts with ccs. Again to stop it
   Ctrl+T I        Install ccs updates on their own once you're away (off by
                   default)
   Ctrl+T N        The newest ccs now: look for a newer release and install
@@ -574,6 +577,7 @@ func Main(v string) {
 	m.headerCollapsed = !s.HeaderOpen
 	m.autoUpdate = s.autoUpdateOn() // off unless turned on with ^T I
 	m.remoteControl = state.RemoteControl()
+	m.webOn = s.Web // ^T B: the web UI starts with ccs while on
 	if s.AutoUpdate == nil && s.found {
 		saveSettings(m.settings()) // pin what an older install had
 	}
@@ -642,12 +646,14 @@ func Main(v string) {
 	}
 	setTUIMemoryLimit()
 	m.frame = &frameCache{} // View hands the last frame back while nothing on it changed (frame.go)
+	startWebWith(&m)        // before NewProgram copies m, so a failure shows; its requests wait for webSend below
 	// 30 frames a second, not bubbletea's 60: nothing ccs draws moves faster
 	// than its 250ms fast tick, and each frame is a full View.
 	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithReportFocus(), tea.WithFPS(tuiFPS), tea.WithOutput(eraseSavedLines{os.Stdout}))
 	// The header says when ccs profile records this ccs. Never blocking:
 	// ^T Q starts and stops from Update, which a blocking Send would wait on.
 	profiling.SetOnChange(func() { go p.Send(profileChangedMsg{}) })
+	setWebSend(p.Send) // the web UI's keys and questions reach Update through the program
 	stopProfiles := serveProfiles(profiling.RoleTUI)
 	finalModel, err := p.Run()
 	profiling.SetOnChange(nil)
@@ -659,10 +665,12 @@ func Main(v string) {
 		stop()
 	}
 	sessions.CloseInboxes()
-	releaseBorrow(m.borrower)      // a session shown beside the list goes back to its own window
-	releaseHold("ccs quit")        // prompts it held are handed back: their hooks dial the next ccs
-	stopActiveRun(3 * time.Second) // a ! command never outlives this ccs (quit, error or an update's restart)
-	stopPreview()                  // a preview started from ^T V W lives only as long as this ccs
+	webAddr, webTok := webRunning() // read before it stops: an update's restart serves it again there
+	webStop()                       // first: the page stops sending keys to a ccs that has quit
+	releaseBorrow(m.borrower)       // a session shown beside the list goes back to its own window
+	releaseHold("ccs quit")         // prompts it held are handed back: their hooks dial the next ccs
+	stopActiveRun(3 * time.Second)  // a ! command never outlives this ccs (quit, error or an update's restart)
+	stopPreview()                   // a preview started from ^T V W lives only as long as this ccs
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
@@ -671,7 +679,9 @@ func Main(v string) {
 	if final.restart != "" {
 		// Hand the new version where the user was, so the update is seamless.
 		env := os.Environ()
-		if state, err := json.Marshal(final.uiState()); err == nil {
+		ui := final.uiState()
+		ui.WebAddr, ui.WebToken = webAddr, webTok
+		if state, err := json.Marshal(ui); err == nil {
 			env = append(env, restoreEnv+"="+string(state))
 		}
 		if final.autoInstalling { // the new ccs says it updated itself

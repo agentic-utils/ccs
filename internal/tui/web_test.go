@@ -10,7 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentic-utils/ccs/internal/sessions"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestAnsiHTMLEscapesAndColours(t *testing.T) {
@@ -414,5 +416,73 @@ func TestWebBoxGetsTheKeysBackAfterHiding(t *testing.T) {
 	}
 	if strings.Index(js, "boxBack = true") > strings.Index(js, "form.hidden = !s.box") {
 		t.Error("app.js must note the box had focus before hiding it, since hiding moves the focus")
+	}
+}
+
+// The page drew two message boxes for a live session: the TUI's bordered
+// box inside the bottom pane, then its own textarea. It shows one, its own,
+// so the bottom pane keeps the status line (and any ! output) and drops the
+// box; a question in the box's place is drawn as in the TUI. The terminal
+// keeps its box.
+func TestWebBottomHasNoSecondMessageBox(t *testing.T) {
+	m := chatModel(t)
+	n, _ := m.Update(webSelectMsg{id: "live"})
+	m = n.(model)
+	m.chatFocus = true
+	if !strings.Contains(m.chatView(), "╭") {
+		t.Fatal("the terminal keeps its bordered box")
+	}
+	snap := m.webSnapshot(webSnapReq{force: true})
+	if !snap.box || !snap.boxFocus {
+		t.Fatalf("box %v boxFocus %v", snap.box, snap.boxFocus)
+	}
+	if len(snap.bottom) != 1 {
+		t.Fatalf("only the status line under the conversation, got %q", snap.bottom)
+	}
+	for _, l := range snap.bottom {
+		if strings.ContainsAny(l, "╭╰│") || strings.Contains(l, "message Busy one") {
+			t.Fatalf("the TUI's box is drawn on the page: %q", snap.bottom)
+		}
+	}
+
+	// The ! mode hint comes from the draft the page keeps in ccs's box.
+	m.chatInput.SetValue("!ls")
+	snap = m.webSnapshot(webSnapReq{force: true})
+	if got := strings.TrimSpace(ansi.Strip(snap.bottom[0])); !strings.HasPrefix(got, "!") {
+		t.Fatalf("the status line should say where !ls runs: %q", got)
+	}
+
+	// Not focused: the page leaves typing with ccs's search.
+	m.chatInput.SetValue("")
+	m.chatFocus = false
+	if snap = m.webSnapshot(webSnapReq{force: true}); snap.boxFocus {
+		t.Fatal("boxFocus while ccs's box doesn't have the keys")
+	}
+
+	// A question in the box's place: as the TUI draws it.
+	m.chatStatus = map[string]sessions.SessionStat{"live": {Status: "waiting"}}
+	snap = m.webSnapshot(webSnapReq{force: true})
+	if snap.box || snap.boxFocus || !slices.Equal(snap.bottom, strings.Split(m.chatView(), "\n")) {
+		t.Fatalf("a waiting session's bottom pane is the TUI's: %q", snap.bottom)
+	}
+}
+
+// With ccs's box hidden from the page, typing meant for it goes to the
+// textarea, and the textarea mirrors ccs's draft while it isn't being edited.
+// There is no JS test runner, so this pins the served script.
+func TestWebTypingLandsInThePageBox(t *testing.T) {
+	js := string(webAppJS)
+	for _, want := range []string{
+		`boxKeys = !!s.boxFocus;`,
+		`if (boxKeys && !form.hidden && modal.hidden && !chord && [...k].length === 1 && !(k === "?" && !box.value)) {`,
+		`box.setRangeText(k, box.value.length, box.value.length, "end");`,
+		`else if (document.activeElement !== box && !draftT && !drafting && typeof s.boxText === "string" && box.value !== s.boxText) {`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("app.js lacks %q", want)
+		}
+	}
+	if strings.Index(js, "if (boxKeys && !form.hidden") > strings.Index(js, "press([k]);\n  });") {
+		t.Error("text for the box must be caught before the key goes to ccs")
 	}
 }

@@ -34,6 +34,7 @@ section#pane { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 #box { width: 100%; resize: vertical; font: inherit; color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
 #box:focus { outline: 2px solid var(--accent); }
 #box.bash { border-color: #fd5db1; }
+@media (prefers-color-scheme: light) { #box.bash { border-color: #ff0087; } }
 #err { color: var(--c1); padding: 0 8px; min-height: 0; }
 aside#keys { width: 340px; flex: none; overflow-y: auto; border-left: 1px solid var(--line); padding: 6px 8px; }
 aside#keys h3 { font-size: 12px; margin: 10px 0 4px; opacity: .7; text-transform: uppercase; letter-spacing: .04em; }

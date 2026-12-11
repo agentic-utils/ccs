@@ -455,9 +455,9 @@ func runWatch(args []string, checkOnly bool) int {
 			time.Sleep(*interval)
 			continue
 		}
-		if !waitStreams(stopped, st, *interval, func(prs []string, first time.Time) {
+		if !waitStreams(stopped, st, *interval, func(prs []string, parts map[string]readParts, first time.Time) {
 			at := time.Now()
-			if err := watchPass(*author, *owner, at, passOpts{streams: st, quick: prs, gapAfter: CatchUpAfter(*interval)}); err != nil {
+			if err := watchPass(*author, *owner, at, passOpts{streams: st, quick: prs, parts: parts, gapAfter: CatchUpAfter(*interval)}); err != nil {
 				fmt.Fprintln(os.Stderr, "ccs watch:", err)
 				state.LogActivity("pr watch: quick pass: %v", err)
 				return
@@ -474,7 +474,7 @@ func runWatch(args []string, checkOnly bool) int {
 // waitStreams waits interval for the next full pass, running quick for the
 // PRs Event Streams make dirty meanwhile (a burst gathered over
 // StreamDebounce). It returns false when ccs watch is told to stop.
-func waitStreams(stopped context.Context, st *Streamer, interval time.Duration, quick func(prs []string, first time.Time)) bool {
+func waitStreams(stopped context.Context, st *Streamer, interval time.Duration, quick func(prs []string, parts map[string]readParts, first time.Time)) bool {
 	next := time.NewTimer(interval)
 	defer next.Stop()
 	for {
@@ -489,8 +489,8 @@ func waitStreams(stopped context.Context, st *Streamer, interval time.Duration, 
 				return false
 			case <-time.After(StreamDebounce):
 			}
-			if prs, first := st.TakeDirty(); len(prs) > 0 {
-				quick(prs, first)
+			if prs, parts, first := st.takeDirtyParts(); len(prs) > 0 {
+				quick(prs, parts, first)
 			}
 		}
 	}
@@ -567,6 +567,9 @@ func WatchPass(author, owner string, now time.Time) error {
 type passOpts struct {
 	streams *Streamer
 	quick   []string
+	// parts: for a quick pass, what each PR's events named (eventParts);
+	// a PR with none, or none recorded, is read in full.
+	parts map[string]readParts
 	// gapAfter: a full pass whose last full pass is older than this catches
 	// up on what each PR did meanwhile (catchup.go); 0 never. catchUp is set
 	// by the pass itself when it does.
@@ -1147,8 +1150,61 @@ func ghPaged[T any](path, key string) ([]T, error) {
 	return nil, fmt.Errorf("%s: more than %d pages", path, ghMaxPages)
 }
 
-func PRDetails(p WatchedPR) (*WatchedPR, error) {
-	base := "repos/" + p.Repo
+// readParts is which parts of a PR a read asks GitHub about: an Event
+// Streams event names what changed, so a quick pass reads only that
+// (prRead), and everything else stands as the last read left it.
+type readParts uint8
+
+const (
+	partPull    readParts = 1 << iota // the pull: head, draft, base, mergeability, state, auto-merge
+	partChecks                        // the head's check runs and commit statuses
+	partReviews                       // the reviews, and the review threads (GraphQL)
+	partAll     = partPull | partChecks | partReviews
+)
+
+// PRDetails reads every part of p (a full read).
+func PRDetails(p WatchedPR) (*WatchedPR, error) { return prRead(p, partAll) }
+
+// prRead reads the parts of p that parts names, starting from p (the last
+// record) for the rest, which are marked unknown so the diff keeps their
+// last answers. Checks need the head, so with none known the pull is read
+// too. The review threads are counted whenever checks or reviews are read
+// and the PR could be ready (threadsCountable); counting reads the reviews
+// as well, since GitHub's reviewDecision only restricts them.
+func prRead(p WatchedPR, parts readParts) (*WatchedPR, error) {
+	if parts&partChecks != 0 && p.Head == "" {
+		parts |= partPull
+	}
+	n := p
+	n.pullState, n.pullUpdatedAt = "", ""
+	n.conflictsUnknown, n.threadsUnknown = true, true
+	if parts&partPull != 0 {
+		headWas := n.Head
+		if err := readPull(&n); err != nil {
+			return nil, err
+		}
+		if n.Head != headWas && parts&partChecks == 0 { // a new head: its checks are another commit's
+			parts |= partChecks
+		}
+	}
+	if parts&partChecks != 0 {
+		if err := readChecks(&n); err != nil {
+			return nil, err
+		}
+	}
+	if parts&(partChecks|partReviews) != 0 && n.threadsCountable() {
+		parts |= partReviews
+	}
+	if parts&partReviews != 0 {
+		if err := readReviews(&n); err != nil {
+			return nil, err
+		}
+	}
+	return &n, nil
+}
+
+// readPull reads the pull itself into n.
+func readPull(n *WatchedPR) error {
 	var pr struct {
 		Draft          bool      `json:"draft"`
 		State          string    `json:"state"`
@@ -1162,28 +1218,34 @@ func PRDetails(p WatchedPR) (*WatchedPR, error) {
 			Ref string `json:"ref"`
 		} `json:"base"`
 	}
-	if err := ghJSON(&pr, fmt.Sprintf("%s/pulls/%d", base, p.Number)); err != nil {
-		return nil, err
+	if err := ghJSON(&pr, fmt.Sprintf("repos/%s/pulls/%d", n.Repo, n.Number)); err != nil {
+		return err
 	}
-	n := p
 	n.Head, n.Draft, n.AutoMerge = pr.Head.SHA, pr.Draft, pr.AutoMerge != nil
-	n.pullState, n.pullUpdatedAt, n.HasStatuses = pr.State, pr.UpdatedAt, false
-	n.Base, n.Failing, n.RequiredChecks, n.Optional = pr.Base.Ref, nil, "", nil
+	n.pullState, n.pullUpdatedAt = pr.State, pr.UpdatedAt
+	n.Base = pr.Base.Ref
 	n.Conflicts = pr.MergeableState == "dirty"
 	n.conflictsUnknown = pr.MergeableState == "unknown" || pr.MergeableState == ""
+	return nil
+}
+
+// readChecks reads the head's check runs and commit statuses into n.
+func readChecks(n *WatchedPR) error {
+	base := "repos/" + n.Repo
+	n.Failing, n.RequiredChecks, n.Optional, n.HasStatuses = nil, "", nil, false
 	var runs struct {
 		CheckRuns []checkRun `json:"check_runs"`
 	}
 	// Every page: a failing or pending check after the first 100 still counts.
 	var err error
 	if runs.CheckRuns, err = ghPaged[checkRun](fmt.Sprintf("%s/commits/%s/check-runs", base, n.Head), "check_runs"); err != nil {
-		return nil, err
+		return err
 	}
 	var status struct {
 		Statuses []commitStatus `json:"statuses"`
 	}
 	if status.Statuses, err = ghPaged[commitStatus](fmt.Sprintf("%s/commits/%s/status", base, n.Head), "statuses"); err != nil {
-		return nil, err
+		return err
 	}
 	pending, total := false, 0
 	var each []checkState // by raw name, for requiredState
@@ -1211,8 +1273,8 @@ func PRDetails(p WatchedPR) (*WatchedPR, error) {
 		each = append(each, cs)
 	}
 	if len(n.Failing) > 0 && n.Base != "" { // only a failure makes the difference
-		if req, err := requiredChecks(p.Repo, n.Base); err != nil {
-			state.LogActivity("pr watch: %s: required checks of %s: %v", p.URL, n.Base, err)
+		if req, err := requiredChecks(n.Repo, n.Base); err != nil {
+			state.LogActivity("pr watch: %s: required checks of %s: %v", n.URL, n.Base, err)
 		} else {
 			var opt []string
 			n.RequiredChecks, opt = requiredState(each, req)
@@ -1233,16 +1295,27 @@ func PRDetails(p WatchedPR) (*WatchedPR, error) {
 	default:
 		n.Checks = "success"
 	}
-	reviews, err := ghPaged[prReview](fmt.Sprintf("%s/pulls/%d/reviews", base, p.Number), "") // every page: a later approval counts
+	return nil
+}
+
+// threadsCountable: only then could it be ready or need a review, optional
+// failures aside; "none" too, since status() can call a PR with no checks
+// ready.
+func (p *WatchedPR) threadsCountable() bool {
+	return (p.Checks == "success" || p.Checks == "none" || p.onlyOptionalFailing()) && !p.Draft
+}
+
+// readReviews reads the reviews, and the review threads when they count,
+// into n.
+func readReviews(n *WatchedPR) error {
+	reviews, err := ghPaged[prReview](fmt.Sprintf("repos/%s/pulls/%d/reviews", n.Repo, n.Number), "") // every page: a later approval counts
 	if err != nil {
-		return nil, err
+		return err
 	}
 	n.threadsUnknown = true
-	// Only then could it be ready or need a review, optional failures aside;
-	// "none" too, since status() can call a PR with no checks ready.
-	if (n.Checks == "success" || n.Checks == "none" || n.onlyOptionalFailing()) && !n.Draft {
-		if c, unanswered, decision, err := unresolvedThreads(p); err != nil {
-			state.LogActivity("pr watch: %s: counting review threads: %v", p.URL, err)
+	if n.threadsCountable() {
+		if c, unanswered, decision, err := unresolvedThreads(*n); err != nil {
+			state.LogActivity("pr watch: %s: counting review threads: %v", n.URL, err)
 		} else {
 			n.Threads, n.Unanswered, n.ReviewDecision, n.threadsUnknown = &c, unanswered, decision, false
 		}
@@ -1271,7 +1344,7 @@ func PRDetails(p WatchedPR) (*WatchedPR, error) {
 	}
 	slices.Sort(n.ReviewBy)
 	n.restrictReview()
-	return &n, nil
+	return nil
 }
 
 // restrictReview lets GitHub's reviewDecision overrule the reviewers' latest
@@ -1434,7 +1507,10 @@ func sortedKeys(m map[string]int64) []string {
 
 // prDetailsAll is prDetails for each PR, prWatchParallel at a time; a PR
 // that couldn't be read is nil (and logged).
-func prDetailsAll(open []WatchedPR) []*WatchedPR {
+func prDetailsAll(open []WatchedPR) []*WatchedPR { return prDetailsWith(open, PRDetails) }
+
+// prDetailsWith is prDetailsAll reading each PR with read.
+func prDetailsWith(open []WatchedPR, read func(WatchedPR) (*WatchedPR, error)) []*WatchedPR {
 	details := make([]*WatchedPR, len(open))
 	var wg sync.WaitGroup
 	var mu sync.Mutex
@@ -1447,7 +1523,7 @@ func prDetailsAll(open []WatchedPR) []*WatchedPR {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			d, err := PRDetails(p)
+			d, err := read(p)
 			switch {
 			case IsRateLimited(err): // one line for them all, not one a PR
 				mu.Lock()
@@ -1549,10 +1625,34 @@ func prDetailsPass(open []WatchedPR, old map[string]*WatchedPR, now time.Time, o
 		}
 		read, at = append(read, p), append(at, i)
 	}
-	for j, d := range prDetailsAll(read) {
-		if d != nil {
-			d.FullAt = now
+	// A quick pass reads of a PR only what its events named (partial),
+	// from its last record; only a full read moves FullAt, so the full read
+	// every StreamFullEvery still comes: the reconciliation that catches
+	// anything an event missed.
+	partial := func(p WatchedPR) (readParts, *WatchedPR) {
+		was := old[p.URL]
+		if o.quick == nil || o.catchUp || was == nil || was.State != "open" {
+			return partAll, nil
 		}
+		parts, ok := o.parts[p.URL]
+		if !ok || parts == 0 || parts == partAll {
+			return partAll, nil
+		}
+		return parts, was
+	}
+	for j, d := range prDetailsWith(read, func(p WatchedPR) (*WatchedPR, error) {
+		parts, was := partial(p)
+		if was == nil {
+			d, err := PRDetails(p)
+			if d != nil {
+				d.FullAt = now
+			}
+			return d, err
+		}
+		from := *was
+		from.Title = p.Title
+		return prRead(from, parts)
+	}) {
 		details[at[j]] = d
 	}
 	return details

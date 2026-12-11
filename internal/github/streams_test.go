@@ -111,7 +111,7 @@ func TestStreamedPRSettles(t *testing.T) {
 		t.Error("commit statuses: read in full every PRFullEvery, streamed or not")
 	}
 	old.HasStatuses = false
-	at := now.Add(2 * PRFullEvery)
+	at := old.FullAt.Add(PRFullEvery + fullStagger(p.URL) + time.Second) // due for a polled full read, not a streamed one
 	if prSettled(old, p, at, false) {
 		t.Error("polled, read in full after PRFullEvery and its stagger")
 	}

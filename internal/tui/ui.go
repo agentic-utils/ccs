@@ -367,6 +367,8 @@ type model struct {
 	prRound    int             // the round's requests in flight
 	prSelBusy  bool            // the selected session's own request is in flight
 	prSelAsked map[string]bool // asked for the selected session since the last round
+	prTrigger  string          // why the next round starts early: "startup", "^R"; "" is the minute's schedule
+	prLogged   time.Time       // when a round was last logged (logRound)
 	prSelected string          // the session whose PRs were last refreshed for being selected
 
 	revealed map[string]bool // headless sessions shown anyway: opened by selectSession
@@ -657,6 +659,7 @@ func initialModel(items []listItem, filterQuery string, claudeFlags []string) mo
 		hits:        &hitCounter{byID: make(map[string]int)},
 		prs:         make(map[string]github.PRInfo),
 		prSelAsked:  make(map[string]bool),
+		prTrigger:   "startup",
 		usedAt:      time.Now(), // just opened: in use
 	}
 	m.updateFilter()
@@ -4988,7 +4991,7 @@ func (m *model) refreshNow() tea.Cmd {
 	if m.refreshStarted.IsZero() {
 		cmds = append(cmds, m.startRefresh(true))
 	}
-	m.prNext = time.Time{} // the next Update starts a PR round
+	m.prNext, m.prTrigger = time.Time{}, "^R" // the next Update starts a PR round
 	if m.allowanceEnabled {
 		m.allowanceAt = time.Time{}
 		cmds = append(cmds, m.allowanceCmd())

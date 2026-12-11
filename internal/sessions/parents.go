@@ -343,6 +343,10 @@ func recordLaunchParent(name string, childPID int) (ParentRec, bool) {
 	if !ok || me.Name == name {
 		return ParentRec{}, false
 	}
+	if IsOrchestrator(name, "") {
+		state.LogActivity("launch %s: it is the orchestrator, so %s isn't recorded as its parent", name, me.Name)
+		return ParentRec{}, false
+	}
 	childID := ""
 	if childPID > 0 {
 		for id, s := range ScanSessions(nil) {
@@ -373,20 +377,9 @@ const SourceDefault = "default"
 // this fallback wrote) or was detached with ccs adopt --to none. Stubbed in
 // tests.
 var DefaultLaunchParent = func(name string) (Caller, bool) {
-	var r struct {
-		SessionID string `json:"session_id"`
-		Name      string `json:"name"`
-		Released  bool   `json:"released"`
-	}
-	data, legacy, err := state.ReadOrchestrator()
-	if err != nil || json.Unmarshal(data, &r) != nil || r.Released || r.SessionID == "" {
+	r, ok := readOrchestrator()
+	if !ok || r.Released || r.SessionID == "" {
 		return Caller{}, false
-	}
-	if r.Name == "" {
-		r.Name = "orchestrator" // the TUI's default name for it
-		if legacy {
-			r.Name = state.LegacyOrchestratorName
-		}
 	}
 	if name == r.Name {
 		return Caller{}, false
@@ -399,6 +392,84 @@ var DefaultLaunchParent = func(name string) (Caller, bool) {
 		return Caller{}, false
 	}
 	return Caller{ID: r.SessionID, Name: r.Name}, true
+}
+
+// orchRecord is orchestrator.json as the parent records need it.
+type orchRecord struct {
+	SessionID string `json:"session_id"`
+	Name      string `json:"name"`
+	Released  bool   `json:"released"`
+}
+
+// orchDefaultName is the name ccs orchestrator gives the orchestrator when
+// its record names none.
+const orchDefaultName = "orchestrator"
+
+// readOrchestrator reads orchestrator.json (or the legacy coordinator.json),
+// its name filled in with the default when it has none; false when there is
+// no readable record.
+func readOrchestrator() (orchRecord, bool) {
+	var r orchRecord
+	data, legacy, err := state.ReadOrchestrator()
+	if err != nil || json.Unmarshal(data, &r) != nil {
+		return orchRecord{}, false
+	}
+	if r.Name == "" {
+		r.Name = orchDefaultName // the TUI's default name for it
+		if legacy {
+			r.Name = state.LegacyOrchestratorName
+		}
+	}
+	return r, true
+}
+
+// IsOrchestrator says whether the session called name, or with session id,
+// is the orchestrator ccs set up: the session orchestrator.json records
+// (unless released), or the name it gives (ccs orchestrator's default name
+// when there is no record). The orchestrator is the top of every tree and
+// never anyone's child: a launch from inside another session, an adoption
+// or a brief never records a parent for it, and a scan drops one that
+// exists (DropOrchestratorParents), since a session under a parent can be
+// closed by ccs watch's reaper. Stubbed in tests.
+var IsOrchestrator = func(name, id string) bool {
+	r, ok := readOrchestrator()
+	if !ok {
+		return name == orchDefaultName
+	}
+	if id != "" && !r.Released && r.SessionID == id {
+		return true
+	}
+	return name != "" && name == r.Name
+}
+
+// orchestratorChild: rec makes the orchestrator someone's child.
+func orchestratorChild(rec ParentRec) bool {
+	return IsOrchestrator(rec.Child, rec.ChildID)
+}
+
+// DropOrchestratorParents removes every record that makes the orchestrator
+// a child, logging each, and returns how many it removed. A scan runs it
+// (RecordBriefParents, and ccs watch's session tick), so a record written
+// before the guard, or by hand, doesn't stand.
+func DropOrchestratorParents() int {
+	n := 0
+	WithParents(func(f *ParentsFile) bool {
+		n = dropOrchestratorParents(f)
+		return n > 0
+	})
+	return n
+}
+
+func dropOrchestratorParents(f *ParentsFile) int {
+	n := 0
+	for key, r := range f.Parents {
+		if orchestratorChild(r) {
+			delete(f.Parents, key)
+			state.LogActivity("parents: dropped the record putting the orchestrator %s under %s: the orchestrator never has a parent", cmp.Or(r.Child, r.ChildID), r.Parent)
+			n++
+		}
+	}
+	return n
 }
 
 func setParent(name, childID string, p Caller) error {
@@ -415,6 +486,12 @@ func SetParentsAt(recs []ParentRec, at time.Time) error {
 	at = at.UTC()
 	return WithParents(func(f *ParentsFile) bool {
 		for _, r := range recs {
+			if orchestratorChild(r) {
+				// The last guard for every writer (launch, adopt, reorg,
+				// handover, the SessionStart hook): never under anyone.
+				state.LogActivity("parents: not recording %s as the orchestrator's parent: the orchestrator never has a parent", r.Parent)
+				continue
+			}
 			r.At = at
 			key := cmp.Or(r.Child, r.ChildID)
 			f.Parents[key] = r
@@ -502,13 +579,14 @@ func briefRecs(convs []transcript.Conversation, f ParentsFile) []ParentRec {
 func RecordBriefParents(convs []transcript.Conversation) ([]ParentRec, error) {
 	var added []ParentRec
 	err := WithParents(func(f *ParentsFile) bool {
-		added = briefRecs(convs, *f)
+		dropped := dropOrchestratorParents(f)
+		added = slices.DeleteFunc(briefRecs(convs, *f), orchestratorChild)
 		at := time.Now().UTC()
 		for i := range added {
 			added[i].At = at
 			f.Parents[cmp.Or(added[i].Child, added[i].ChildID)] = added[i]
 		}
-		return len(added) > 0
+		return len(added) > 0 || dropped > 0
 	})
 	if err != nil {
 		return nil, err
@@ -582,19 +660,27 @@ func Adopt(child, parent string) (string, error) {
 	if p.Name == child {
 		return "", fmt.Errorf("%s can't be its own parent", child)
 	}
+	if IsOrchestrator(child, childIDOf(child, live)) {
+		return "", fmt.Errorf("%s is the orchestrator, which is never anyone's child: adopt its sessions under it instead", child)
+	}
 	if ancestorOf(child, p.Name) {
 		return "", fmt.Errorf("%s is under %s already: adopting it would make a loop", p.Name, child)
 	}
+	if err := setParent(child, childIDOf(child, live), p); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s is under %s now", child, p.Name), nil
+}
+
+// childIDOf is the running session called child's id among live, "" if none.
+func childIDOf(child string, live map[string]LiveSession) string {
 	childID := ""
 	for id, s := range live {
 		if s.Stat.Name == child || (s.Codex && CodexThreadName(id) == child) {
 			childID = id
 		}
 	}
-	if err := setParent(child, childID, p); err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("%s is under %s now", child, p.Name), nil
+	return childID
 }
 
 // ancestorOf: name is among the parents above who, by the records' names.

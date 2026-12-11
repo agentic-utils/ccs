@@ -2384,11 +2384,19 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// ccs's own actions are chords, Claude Code's pattern, so every other
 		// Ctrl letter edits text as in its prompt: ^X then a key acts on the
 		// selected session, ^T then a letter is a view or tool. The second key
-		// may be held with Ctrl (^X ^S is ^X S, as in Claude Code). k is the
-		// key, or "^x <key>" / "^t <key>" for a chord.
+		// may be held with Ctrl (^X ^S is ^X S, as in Claude Code), except
+		// ^X ^C: Ctrl held on the C interrupts a busy session's turn, as
+		// Claude Code's own Ctrl+C does, while ^X C is the closed fold. k is
+		// the key, or "^x <key>" / "^t <key>" for a chord.
 		k := msg.String()
 		chord := m.chording()
 		switch {
+		case m.chordX && k == "ctrl+c":
+			m.chordX = false
+			if slices.ContainsFunc(m.overPopups(), func(p popup) bool { return p.open }) {
+				return m, nil // a popup opened mid-chord: its Ctrl+C would quit ccs
+			}
+			k = "^x ^c"
 		case m.chordX:
 			m.chordX = false
 			k = "^x " + strings.TrimPrefix(k, "ctrl+")
@@ -2565,16 +2573,15 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if k == "^t y" && !m.prompting() && !m.acctOpen { // your usage, and back: the only key for the usage screen
 			return m, m.toggleUsage()
 		}
-		// ^X S, Claude Code's own send-now, and ^X Esc, its Esc that
-		// interrupts the turn (turn.go). Plain Esc never interrupts: it only
-		// leaves the box, so Esc Esc to walk up never stops a busy session.
-		// Ctrl+B is the message box's, below. ^X Esc on a session that isn't
-		// busy is what Esc after ^X always was: the chord cancelled, no note.
-		if (k == "^x s" || k == "^x esc") && !m.prompting() && !m.acctOpen && !m.showUsage {
-			if _, busy := m.busySelected(); k == "^x esc" && !busy {
-				return m, nil
-			}
-			act := map[string]turnAct{"^x s": turnSendNow, "^x esc": turnInterrupt}[k]
+		// ^X S, Claude Code's own send-now, and ^X ^C (Ctrl held for both),
+		// its Ctrl+C that interrupts the turn (turn.go). No Esc ever
+		// interrupts: Esc only leaves the box, and ^X Esc only cancels the
+		// chord (an unknown chord, below), so backing out of a ^X pressed by
+		// mistake never stops a busy session. Ctrl+B is the message box's,
+		// below. On a session ccs can't interrupt, turnKey's grey note says
+		// why; it never quits ccs.
+		if (k == "^x s" || k == "^x ^c") && !m.prompting() && !m.acctOpen && !m.showUsage {
+			act := map[string]turnAct{"^x s": turnSendNow, "^x ^c": turnInterrupt}[k]
 			stats.Record(act.stat, stats.Key)
 			return m, m.turnKey(act)
 		}
@@ -3181,7 +3188,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if m.stopRun() { // a ! command's box: stop it, or close it
 					return m, nil
 				}
-				// Never an interrupt, busy or not (that's ^X Esc): a stray
+				// Never an interrupt, busy or not (that's ^X ^C): a stray
 				// Esc meant to leave the box mustn't stop a running turn.
 				m.chatFocus = false // out of the box, the session still selected; the next Esc walks up
 				return m, nil
@@ -3583,7 +3590,7 @@ func (m model) overPopups() []popup {
 var keyRule = []string{
 	"single keys act now and leave nothing behind; a chord changes something",
 	"that stays: ^X then a key for the selected session, ^T then a letter for",
-	"views and tools. The ones that can't be undone ask first (not ^X Esc,",
+	"views and tools. The ones that can't be undone ask first (not ^X ^C,",
 	"ctrl+b and ^X S, Claude Code's own keys for a running turn, which don't ask)",
 }
 
@@ -3703,7 +3710,7 @@ func (m model) shortcuts() [][2]string {
 		}
 		// The turn keys, each only while it works now (turnRefusal).
 		conv := m.filtered[m.cursor].conv
-		add(m.turnRefusal(conv, turnInterrupt) == "", "^X Esc", "interrupt its turn now: Esc in its tab, as Claude Code's own (no y/n; your draft stays). Plain Esc never interrupts, so a quick Esc Esc only leaves the box and walks up")
+		add(m.turnRefusal(conv, turnInterrupt) == "", "^X ^C", "interrupt its turn now, Ctrl held for both keys: Esc in its tab, as Claude Code's own Ctrl+C (no y/n; your draft stays). Esc never interrupts, ^X Esc included, so a quick Esc Esc only leaves the box and walks up; ^X C without Ctrl is the closed fold")
 		add(m.turnRefusal(conv, turnSendNow) == "", "^X S", "send its queued message now: Claude Code's ^X ^S (or ctrl+enter), pressed in its tab")
 		add(m.restartable(id), "^X R", "restart it: stop, then resume this conversation in a new tab with the same flags; asks first")
 		add(m.restartable(id), "^X W", "hand its leftovers to its parent, then close it; its PRs and children move to the parent; asks first")
@@ -3806,7 +3813,7 @@ func headerLine(width int, title, toggles string, pairs []string, keep int) stri
 // when no chord is pending). Every "^x <key>" and "^t <letter>" Update
 // handles is in its list, in order; TestEveryChordHasAHint checks it.
 var (
-	chordXPairs = []string{switchLetter, "another agent", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "close", "N", "new", "O", "its tab", "P", "pin", "R", "restart", "S", "send now", "W", "hand over", "X", "prune", "Z", "snooze", keyEsc, "interrupt"}
+	chordXPairs = []string{switchLetter, "another agent", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "close", "N", "new", "O", "its tab", "P", "pin", "R", "restart", "S", "send now", "W", "hand over", "X", "prune", "Z", "snooze", "^C", "interrupt"}
 	chordTPairs = []string{"A", "auto-focus", "B", "web UI", "C", "copy reply", "G", "group", "H", "headless", "I", "auto-update", "J", "tab order", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "T", "table", "U", "account", "V", "remote, web", "Y", "usage"}
 )
 
@@ -4978,13 +4985,15 @@ type settings struct {
 // 2: views and tools moved from ^X to ^T, snooze to ^X Z, send now to ^X S,
 // switching agent (^X Z for a day) to ^X A.
 // 3: interrupting a busy session moved from Esc in its message box to ^X Esc.
-const keyLayout = 3
+// 4: interrupting moved again, from ^X Esc to ^X ^C (Ctrl held for both).
+const keyLayout = 4
 
 // keysMoved says, for each layout after the first (keysMoved[n-2] for
 // layout n), where the keys it moved went.
 var keysMoved = []string{
 	"views and tools are ^T now (^T T table, ^T Y usage, ^T V remote, ^T A auto-focus…); ^X A another agent, ^X Z snooze, ^X S send now",
-	"^X Esc interrupts a busy session; Esc only leaves the message box",
+	"Esc only leaves the message box, never interrupting a busy session",
+	"^X ^C (Ctrl held for both) interrupts a busy session; ^X Esc only cancels the chord, and ^X C is the closed fold",
 }
 
 // keysMovedNote is the grey note an install told about layout `from` sees

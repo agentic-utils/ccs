@@ -101,7 +101,7 @@ var Registry = []Info{
 	{"tui.kill", "^X K stop a session and close its tab"},
 	{"tui.open_tab", "^X O go to a session's tab, even while its question has the keys"},
 	{"tui.restart", "^X R restart a session"},
-	{"tui.turn_interrupt", "^X Esc interrupt the selected session's turn (Esc in its tab)"},
+	{"tui.turn_interrupt", "^X ^C interrupt the selected session's turn (Esc in its tab)"},
 	{"tui.turn_send_now", "^X S send its queued message now (Ctrl+X Ctrl+S in its tab)"},
 	{"tui.turn_background", "^X B move its running command to the background (Ctrl+B in its tab)"},
 	{"tui.handover", "^X W hand a session over to its parent and close it"},

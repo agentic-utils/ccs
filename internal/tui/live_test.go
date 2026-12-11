@@ -608,3 +608,36 @@ func TestAgentsAskedOnlyForBackgroundKinds(t *testing.T) {
 		t.Error("asked claude agents on a tick that doesn't ask")
 	}
 }
+
+// A session closed with ccs close after the offer went up (its tmux server
+// was killed first, so close found nothing running) leaves the offer on the
+// next live tick, and the offer closes once empty; nor is it offered again.
+func TestReopenOfferDropsSessionsClosedLater(t *testing.T) {
+	oldPath, oldDir := sessions.OpenRecordPath, sessions.GetSessionsDir
+	sessions.OpenRecordPath = filepath.Join(t.TempDir(), "open-sessions.json")
+	sessDir := t.TempDir()
+	sessions.GetSessionsDir = func() string { return sessDir }
+	t.Cleanup(func() { sessions.OpenRecordPath, sessions.GetSessionsDir = oldPath, oldDir })
+	went := time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)
+	convs := []transcript.Conversation{
+		{SessionID: "id-test", Title: "reopen-gone-test", Cwd: "/x/proj", LastTimestamp: went},
+		{SessionID: "id-other", Title: "other", Cwd: "/x/proj", LastTimestamp: went},
+	}
+	m := initialModel(buildItems(convs), "", nil)
+	res, _ := m.Update(liveMsg{crashed: sessions.Crashed{IDs: []string{"id-test"}, Host: "tmux"}})
+	if m = res.(model); len(m.reopen) != 1 {
+		t.Fatalf("offered %d, want 1", len(m.reopen))
+	}
+	// ccs close reopen-gone-test, with nothing running by that name.
+	if _, err := sessions.Close("reopen-gone-test", sessions.CloseOpts{Force: true}); err == nil {
+		t.Fatal("closing a session that isn't running succeeded")
+	}
+	res, _ = m.Update(liveMsg{})
+	if m = res.(model); len(m.reopen) != 0 {
+		t.Fatalf("still offered after ccs close: %v", m.reopen)
+	}
+	res, _ = m.Update(liveMsg{crashed: sessions.Crashed{IDs: []string{"id-test", "id-other"}, Host: "tmux"}})
+	if m = res.(model); len(m.reopen) != 1 || m.reopen[0].SessionID != "id-other" {
+		t.Errorf("offered %v, want only id-other", m.reopen)
+	}
+}

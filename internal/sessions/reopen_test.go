@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -165,5 +166,90 @@ func TestHostIn(t *testing.T) {
 		case want != "" && (h == nil || h.Name != want):
 			t.Errorf("%d: host %+v, want %s", pid, h, want)
 		}
+	}
+}
+
+func TestTmuxSocket(t *testing.T) {
+	def := filepath.Join("/private/tmp", "tmux-"+strconv.Itoa(os.Getuid()), "default")
+	for cmd, want := range map[string]string{
+		"tmux":                                   "",
+		"tmux new -s work":                       "",
+		"tmux: server":                           "",
+		"tmux -L ccsagytest new -d agy":          "ccsagytest",
+		"tmux -Lccsagytest new":                  "ccsagytest",
+		"tmux -f /x/tmux.conf -L lab new -d":     "lab",
+		"tmux -S /tmp/my.sock new":               "/tmp/my.sock",
+		"tmux -L default new":                    "",
+		"tmux -S " + def + " new":                "",
+		"tmux new -L notanoption":                "", // after the command: its own arguments
+		"/opt/homebrew/bin/tmux -u -L t2 attach": "t2",
+	} {
+		if got := tmuxSocket(cmd); got != want {
+			t.Errorf("tmuxSocket(%q) = %q, want %q", cmd, got, want)
+		}
+	}
+	tree := "1 0 /sbin/launchd\n600 1 tmux -L ccsagytest new -d agy\n601 600 agy --conversation x\n"
+	if h := hostIn(tree, 601); h == nil || h.Name != "tmux" || h.Socket != "ccsagytest" {
+		t.Errorf("host %+v, want tmux on ccsagytest", h)
+	}
+}
+
+// Sessions of a private tmux server (-L or -S) that goes are never offered:
+// kill-server and a crash look the same, and private servers are what scripts
+// and test runs start and kill on purpose. The default server's are, and so
+// is a private server's that ccs itself ran in.
+func TestPrivateTmuxServerNotOffered(t *testing.T) {
+	running := map[int]int64{11: 1100, 12: 1200, 13: 1300, 100: 1000, 200: 2000, 300: 3000}
+	fakeProcs(t, running)
+	hosts := map[int]*HostProc{
+		11: {PID: 100, Start: 1000, Name: "tmux", Socket: "ccsagytest"},
+		12: {PID: 200, Start: 2000, Name: "tmux"},
+		13: {PID: 300, Start: 3000, Name: "tmux", Socket: "mine", Mine: true},
+	}
+	HostProcOf = func(pid int) *HostProc { return hosts[pid] }
+	live := map[string]int{"id-private": 11, "id-default": 12, "id-mine": 13}
+	RecordOpen(live)
+	data, _ := os.ReadFile(OpenRecordPath)
+	var rec OpenRecord
+	if json.Unmarshal(data, &rec) != nil || rec.Procs["id-private"].Host.Socket != "ccsagytest" {
+		t.Fatalf("record lacks the socket: %s", data)
+	}
+	for _, pid := range []int{11, 12, 13, 100, 200, 300} {
+		delete(running, pid)
+	}
+	c := RecordOpen(map[string]int{})
+	if !slices.Equal(c.IDs, []string{"id-default", "id-mine"}) {
+		t.Errorf("offered %v, want [id-default id-mine]", c.IDs)
+	}
+	// The same rule after a restart, from the record.
+	if c := CrashedSince(rec, nil); !slices.Equal(c.IDs, []string{"id-default", "id-mine"}) {
+		t.Errorf("after a restart offered %v, want [id-default id-mine]", c.IDs)
+	}
+}
+
+// ccs close of a session that had already gone (its tmux server killed
+// first) records its name, so the offer drops it; a session of that name
+// that ran again after the close isn't matched.
+func TestCloseOfGoneSessionNotesName(t *testing.T) {
+	fakeProcs(t, map[int]int64{})
+	before := time.Now().Add(-time.Minute)
+	if ClosedByName("agy-test", before) {
+		t.Fatal("matched with no mark")
+	}
+	if err := notRunning("agy-test"); err == nil || err.Error() != "no running session named agy-test" {
+		t.Fatalf("error %v", err)
+	}
+	if !ClosedByName("agy-test", before) || !ClosedByName("agy-test", time.Time{}) {
+		t.Error("a session that went before the close is still offered")
+	}
+	if ClosedByName("agy-test", time.Now().Add(time.Minute)) {
+		t.Error("a session that ran again after the close is dropped")
+	}
+	if ClosedByName("other", before) || ClosedByName("", before) {
+		t.Error("another name matched")
+	}
+	markClosed("c", "id-c", 13)
+	if !ClosedID("id-c") || ClosedID("id-d") {
+		t.Error("ClosedID wrong")
 	}
 }

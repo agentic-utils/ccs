@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/agentic-utils/ccs/internal/proc"
+	"github.com/agentic-utils/ccs/internal/state"
 )
 
 // OpenRecord is what open-sessions.json holds: the sessions open on a boot,
@@ -33,11 +34,33 @@ type OpenProc struct {
 }
 
 // HostProc is the process a session's terminal lives in: the first macOS app
-// (iTerm, Terminal, an editor) or tmux server among its ancestors.
+// (iTerm, Terminal, an editor) or tmux server among its ancestors. For a tmux
+// server, Socket is the -L name or -S path it was started with ("" for the
+// default socket), and Mine says it's the server the recording ccs ran in.
 type HostProc struct {
-	PID   int    `json:"pid"`
-	Start int64  `json:"start"`
-	Name  string `json:"name"`
+	PID    int    `json:"pid"`
+	Start  int64  `json:"start"`
+	Name   string `json:"name"`
+	Socket string `json:"socket,omitempty"`
+	Mine   bool   `json:"mine,omitempty"`
+}
+
+// privateTmux: h is a tmux server on a socket of its own (tmux -L or -S),
+// not the default one, and not the server ccs itself runs in. A server
+// stopped with kill-server and one that crashed look the same (both leave
+// their socket file behind), and private servers are what scripts and test
+// runs start and kill on purpose, so their sessions are never offered.
+func (h *HostProc) privateTmux() bool {
+	return h != nil && h.Name == "tmux" && h.Socket != "" && !h.Mine
+}
+
+// offerable says whether a recorded session whose process and host have both
+// gone is offered for reopening, and why not when it isn't.
+func offerable(p OpenProc) (bool, string) {
+	if p.Host.privateTmux() {
+		return false, fmt.Sprintf("its tmux server (%s) was a private one, which ccs can't tell stopped on purpose from crashed", p.Host.Socket)
+	}
+	return true, ""
 }
 
 // LastOpenRecord is the record as last written, so an unchanged set isn't
@@ -152,9 +175,14 @@ func noteGone(live map[string]int, marks map[string]closedMark) Crashed {
 		case back || closedBy(marks, id, g.PID):
 			delete(lastOpen.gone, id)
 		case procGone(g.PID, g.Start) && procGone(g.Host.PID, g.Host.Start):
+			delete(lastOpen.gone, id)
+			if ok, why := offerable(g.OpenProc); !ok {
+				logReopen("reopen: not offering %s (pid %d): %s", id, g.PID, why)
+				continue
+			}
+			logReopen("reopen: offering %s (pid %d): it went with %s", id, g.PID, hostLabel(g.Host))
 			c.IDs = append(c.IDs, id)
 			c.Host = g.Host.Name
-			delete(lastOpen.gone, id)
 		case now.Sub(g.at) > GoneGrace:
 			delete(lastOpen.gone, id)
 		}
@@ -187,6 +215,22 @@ func recordProcs(ids []string, live map[string]int) map[string]OpenProc {
 	}
 	lastOpen.hosts = hosts
 	return procs
+}
+
+// logReopen is state.LogActivity, stubbed in tests.
+var logReopen = state.LogActivity
+
+// hostLabel names h for the log: the app, or tmux and its socket.
+func hostLabel(h *HostProc) string {
+	switch {
+	case h.Name != "tmux":
+		return h.Name
+	case h.Socket == "":
+		return "the default tmux server"
+	case h.Mine:
+		return fmt.Sprintf("the tmux server ccs ran in (%s)", h.Socket)
+	}
+	return fmt.Sprintf("tmux server %s", h.Socket)
 }
 
 // pidAlive is proc.PIDAlive, stubbed in tests.
@@ -225,6 +269,11 @@ func CrashedSince(rec OpenRecord, live map[string]int) Crashed {
 			continue
 		}
 		if procGone(p.PID, p.Start) && procGone(p.Host.PID, p.Host.Start) {
+			if ok, why := offerable(p); !ok {
+				logReopen("reopen: not offering %s (pid %d): %s", id, p.PID, why)
+				continue
+			}
+			logReopen("reopen: offering %s (pid %d): it went with %s", id, p.PID, hostLabel(p.Host))
 			c.IDs = append(c.IDs, id)
 			c.Host = p.Host.Name
 		}
@@ -249,7 +298,19 @@ var HostProcOf = func(pid int) *HostProc {
 		return nil
 	}
 	h.Start = t.Unix()
+	h.Mine = h.Name == "tmux" && h.PID == OwnTmuxPID()
 	return h
+}
+
+// OwnTmuxPID is the pid of the tmux server ccs runs in, from $TMUX
+// ("socket,pid,session"); 0 outside tmux. Stubbed in tests.
+var OwnTmuxPID = func() int {
+	f := strings.Split(os.Getenv("TMUX"), ",")
+	if len(f) < 2 {
+		return 0
+	}
+	pid, _ := strconv.Atoi(f[1])
+	return pid
 }
 
 // hostIn finds pid's host in a PsTree listing (pid, parent pid, command a
@@ -281,7 +342,11 @@ func hostIn(tree string, pid int) *HostProc {
 			return nil
 		}
 		if name := hostName(r.cmd); name != "" {
-			return &HostProc{PID: cur, Name: name}
+			h := &HostProc{PID: cur, Name: name}
+			if name == "tmux" {
+				h.Socket = tmuxSocket(r.cmd)
+			}
+			return h
 		}
 		cur = r.ppid
 	}
@@ -302,4 +367,45 @@ func hostName(cmd string) string {
 		return "tmux"
 	}
 	return ""
+}
+
+// tmuxSocket is the socket a tmux server's command line names: -L's name or
+// -S's path, "" for the default socket (no -L or -S, -L default, or -S at
+// the default path). tmux on macOS keeps the command line that started the
+// server; a server showing only "tmux: server" (Linux's title) can't be told
+// and counts as the default. Options come before tmux's command, and a
+// value may be joined to its flag (-Lname).
+func tmuxSocket(cmd string) string {
+	f := strings.Fields(cmd)
+	for i := 1; i < len(f); i++ {
+		a := f[i]
+		if !strings.HasPrefix(a, "-") || a == "-" {
+			break // tmux's command: no options after it
+		}
+		if a == "--" {
+			break
+		}
+		flag, val := a[:2], a[2:]
+		switch flag {
+		case "-L", "-S":
+			if val == "" && i+1 < len(f) {
+				i++
+				val = f[i]
+			}
+			if flag == "-L" && val == "default" || flag == "-S" && defaultTmuxPath(val) {
+				return ""
+			}
+			return val
+		case "-c", "-f", "-T":
+			if val == "" {
+				i++ // its value
+			}
+		}
+	}
+	return ""
+}
+
+// defaultTmuxPath: path is the default socket, <dir>/tmux-<uid>/default.
+func defaultTmuxPath(path string) bool {
+	return filepath.Base(path) == "default" && filepath.Base(filepath.Dir(path)) == fmt.Sprintf("tmux-%d", os.Getuid())
 }

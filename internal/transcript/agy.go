@@ -428,9 +428,37 @@ func AgyRecordBusy(rec AgyRecord) bool {
 	return false
 }
 
-// AgyResumeArgs is the agy command line that reopens conv.
+// AgyResumeArgs is the agy command line that reopens conv. A conversation ccs
+// launched gets its launch folder and ccs's settings folder again as
+// --add-dir, as ccs launch gave them (agyLaunchDirs): its name comes from
+// that folder (AgyLaunchName), so it keeps its name and the parent recorded
+// under it, and sessions.Named finds the resumed process by it.
 func AgyResumeArgs(bin string, conv Conversation) []string {
-	return []string{bin, "--conversation", conv.SessionID}
+	args := []string{bin, "--conversation", conv.SessionID}
+	for _, d := range agyLaunchDirs(conv.SessionID) {
+		args = append(args, "--add-dir", d)
+	}
+	return args
+}
+
+// agyLaunchDirs is the ccs launch folder conversation id was started with,
+// then ccs's settings folder, when it was launched by ccs and the folder is
+// still there; none otherwise. Stubbed in tests.
+var agyLaunchDirs = func(id string) []string {
+	sum, ok := AgySummaries()[id]
+	if !ok {
+		return nil
+	}
+	paths := AgyWorkspacePaths(sum.WorkspaceURIs)
+	name := AgyLaunchName(paths)
+	if name == "" {
+		return nil
+	}
+	dir := filepath.Join(state.LaunchDir(), name)
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return nil
+	}
+	return []string{dir, filepath.Dir(state.SettingsPath)}
 }
 
 func agyUserText(content string) string {

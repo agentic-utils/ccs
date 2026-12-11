@@ -593,6 +593,9 @@ func (m *model) reopenCmd(convs []transcript.Conversation) tea.Cmd {
 			if _, ok := live[conv.SessionID]; ok {
 				continue
 			}
+			if sessions.ClosedID(conv.SessionID) { // closed since the offer was answered
+				continue
+			}
 			opened, err := sessions.OpenResumeTab(conv, flags)
 			if err != nil {
 				done.err = err
@@ -609,7 +612,8 @@ func (m *model) reopenCmd(convs []transcript.Conversation) tea.Cmd {
 }
 
 // offerReopen adds the listed sessions among ids to the reopen offer, each
-// once. Sessions no longer listed aren't offered.
+// once. Sessions no longer listed, or closed with ccs close (reopenClosed),
+// aren't offered.
 func (m *model) offerReopen(ids []string) {
 	for _, id := range ids {
 		if slices.ContainsFunc(m.reopen, func(c transcript.Conversation) bool { return c.SessionID == id }) {
@@ -617,11 +621,52 @@ func (m *model) offerReopen(ids []string) {
 		}
 		for _, item := range m.items {
 			if item.conv.SessionID == id {
+				if why := m.reopenClosed(item.conv); why != "" {
+					state.LogActivity("reopen: not offering %s: %s", id, why)
+					break
+				}
 				m.reopen = append(m.reopen, item.conv)
 				break
 			}
 		}
 	}
+}
+
+// reopenClosed says why conv isn't to be reopened, "" when it may be: ccs
+// close (or ^X K, close_session) set out to stop it, or was asked to close
+// it by name after its last message, when it had already gone (its tmux
+// server killed first, say).
+func (m model) reopenClosed(conv transcript.Conversation) string {
+	if sessions.ClosedID(conv.SessionID) {
+		return "ccs close stopped it"
+	}
+	last, _ := time.Parse(time.RFC3339Nano, conv.LastTimestamp)
+	names := []string{conv.Title}
+	if st, ok := m.chatStatus[conv.SessionID]; ok {
+		names = append(names, st.Name)
+	}
+	for _, n := range names {
+		if sessions.ClosedByName(n, last) {
+			return fmt.Sprintf("ccs close was asked to close %s after it went", n)
+		}
+	}
+	return ""
+}
+
+// pruneReopen drops from an open reopen offer the sessions closed since it
+// was raised (reopenClosed), so a ccs close after a session went takes it
+// out of the offer; an offer left empty closes.
+func (m *model) pruneReopen() {
+	if len(m.reopen) == 0 {
+		return
+	}
+	m.reopen = slices.DeleteFunc(m.reopen, func(c transcript.Conversation) bool {
+		why := m.reopenClosed(c)
+		if why != "" {
+			state.LogActivity("reopen: dropped %s from the offer: %s", c.SessionID, why)
+		}
+		return why != ""
+	})
 }
 
 func (m model) reopenPopup() string {

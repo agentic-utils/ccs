@@ -180,7 +180,7 @@ func closeGracefulHold(name, id string, timeout time.Duration, onSent func(pid i
 	}
 	switch len(pids) {
 	case 0:
-		return "", g, fmt.Errorf("no running session named %s", name)
+		return "", g, notRunning(name)
 	case 1:
 	default:
 		return "", g, fmt.Errorf("%d running sessions are named %s (pids %v): close one by hand", len(pids), name, pids)

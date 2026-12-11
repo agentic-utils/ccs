@@ -4624,7 +4624,7 @@ func namesSection(name string, n int, it *listItem) bool {
 // row already on screen (a click, an arrow) never scrolls the list.
 func (m model) listStart(rows []listRow, h int) int {
 	if m.listFree { // scrolled by the wheel: the view stays where it was put
-		start := max(0, min(m.listTop, len(rows)-h))
+		start := max(0, min(m.listTop, m.listEnd(rows, h)))
 		for start < len(rows) && rows[start].part > 0 {
 			start++
 		}
@@ -4656,6 +4656,23 @@ func (m model) listStart(rows []listRow, h int) int {
 	return start
 }
 
+// listEnd is the furthest start the wheel can scroll the list's view to: its
+// last row on the bottom row. While the selection is above the view, listView
+// pins it on top with a rule, and those rows come out of the body, so the end
+// is that much further on; stopping at len(rows)-h there would leave the
+// list's last rows unreachable and the scrollbar's thumb short of the bottom.
+func (m model) listEnd(rows []listRow, h int) int {
+	end := max(0, len(rows)-h)
+	k := m.rowsPerItem() + 1 // the pinned selection's rows and its rule, as listView takes them
+	if h-1 <= k {            // too short for listView to pin it, even under a fold's heading
+		return end
+	}
+	if first := slices.IndexFunc(rows, func(r listRow) bool { return r.item >= 0 && r.item == m.cursor }); first >= 0 && first < end {
+		return end + k // the selection is above the view there: pinned on top
+	}
+	return end
+}
+
 // listWheelRows is how far one wheel notch scrolls the list, as the preview's 3.
 const listWheelRows = 3
 
@@ -4667,7 +4684,7 @@ const listWheelRows = 3
 func (m *model) scrollList(n int) {
 	_, h, _ := m.listLayout()
 	rows := m.listRows()
-	start := max(0, min(m.listStart(rows, h)+n, len(rows)-h))
+	start := max(0, min(m.listStart(rows, h)+n, m.listEnd(rows, h)))
 	for n > 0 && start < len(rows) && rows[start].part > 0 {
 		start++
 	}

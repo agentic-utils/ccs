@@ -2315,8 +2315,11 @@ func TestWheelScrollsTheListNotTheSelection(t *testing.T) {
 			m = wheel(m, tea.MouseButtonWheelDown)
 		}
 		rows = m.listRows()
-		if end := m.listView(rows, h).start; end+h < len(rows) || end > len(rows)-h+1 {
-			t.Errorf("table=%v: the wheel should stop at the list's end, start=%d of %d rows", table, end, len(rows))
+		// The selection is pinned on top by then, so the body is shorter and
+		// the list's last row sits on the bottom row (or one blank row above
+		// it, a view never opening on half a session).
+		if v := m.listView(rows, h); v.start+v.body < len(rows) || v.start+v.body > len(rows)+1 {
+			t.Errorf("table=%v: the wheel should stop at the list's end, %+v of %d rows", table, v, len(rows))
 		}
 		for i := 0; i < 50; i++ {
 			m = wheel(m, tea.MouseButtonWheelUp)
@@ -2433,6 +2436,154 @@ func TestSelectionPinnedAtTheEdgeItScrolledOff(t *testing.T) {
 		v = m.listView(m.listRows(), h)
 		if at := rowOf(m, 30); v.sel != 0 || at < v.start || at >= v.start+v.body || m.cursor != 30 {
 			t.Errorf("table=%v: once its row is in view the pin goes: row %d, %+v", table, at, v)
+		}
+	}
+}
+
+// scrollbarTreeModel lists, all made up, an orchestrator's tree with closed
+// folds at two levels, one of them open, then running sessions outside any
+// tree, after the blank row that parts the sections:
+//
+//	hub ─ lead-a ─ ▸ 6 closed
+//	    ├ lead-b ─ ▾ 5 closed (open)
+//	    ├ lead-c ─ ▸ 4 closed
+//	    └ ▸ 8 closed
+//
+//	solo-00 … solo-19
+func scrollbarTreeModel(t *testing.T) model {
+	t.Helper()
+	os.Remove(sessions.ParentsPath())
+	t.Cleanup(func() { os.Remove(sessions.ParentsPath()) })
+	now := time.Now().UTC()
+	conv := func(id string, ago time.Duration) transcript.Conversation {
+		return transcript.Conversation{SessionID: id + "-id", Title: id, LastTimestamp: now.Add(-ago).Format(time.RFC3339), Messages: []transcript.Message{{Role: "user", Text: "x"}}}
+	}
+	recs := map[string]string{"lead-a": "hub", "lead-b": "hub", "lead-c": "hub"}
+	convs := []transcript.Conversation{conv("hub", time.Minute), conv("lead-a", time.Minute), conv("lead-b", time.Minute), conv("lead-c", time.Minute)}
+	live := []string{"hub", "lead-a", "lead-b", "lead-c"}
+	for parent, n := range map[string]int{"lead-a": 6, "lead-b": 5, "lead-c": 4, "hub": 8} {
+		for i := range n {
+			name := fmt.Sprintf("%s-old-%02d", parent, i)
+			convs = append(convs, conv(name, 2*24*time.Hour+time.Duration(i)*time.Minute))
+			recs[name] = parent
+		}
+	}
+	for i := range 20 {
+		name := fmt.Sprintf("solo-%02d", i)
+		convs = append(convs, conv(name, time.Duration(i+2)*time.Minute))
+		live = append(live, name)
+	}
+	if err := sessions.WithParents(func(f *sessions.ParentsFile) bool {
+		for child, parent := range recs {
+			f.Parents[child] = sessions.ParentRec{Child: child, Parent: parent}
+		}
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m := initialModel(buildItems(convs), "", nil)
+	m.width, m.height = 110, 40
+	m.marks = &sessionMarks{Since: now.Add(-30 * time.Minute), Seen: map[string]time.Time{}}
+	m.live = map[string]bool{}
+	m.chatStatus = map[string]sessions.SessionStat{}
+	for _, name := range live {
+		m.live[name+"-id"] = true
+		m.chatStatus[name+"-id"] = sessions.SessionStat{Status: "idle"}
+	}
+	m.openClosed = map[string]bool{"lead-b-id": true}
+	m.launchLoaded = false
+	m.refilter()
+	return m
+}
+
+// thumbRows is where the list's scrollbar thumb is on screen, as the sidebar
+// and the table draw it: its first and last row of the list's h, -1 for none.
+func thumbRows(m model, rows []listRow, h int) (first, last int, lastRowShown bool) {
+	v := m.listView(rows, h)
+	top, size, ok := scrollThumb(len(rows), v.start, v.body)
+	first, last = -1, -1
+	for y := range h {
+		slot, i, br := v.at(y)
+		if slot == slotRow && i == len(rows)-1 {
+			lastRowShown = true
+		}
+		if ok && br >= 0 && br >= top && br < top+size {
+			if first < 0 {
+				first = y
+			}
+			last = y
+		}
+	}
+	return first, last, lastRowShown
+}
+
+// Wheeled down a list of trees with closed folds, the selection pinned on top
+// with its rule, the list's thumb moves down with it and reaches the bottom
+// row exactly when the list's last row is on screen. Stopping the view at
+// len(rows)-h, as if nothing were pinned, left the last rows (the sessions
+// below the trees) out of reach and the thumb stuck short of the bottom.
+func TestListScrollbarReachesTheEndUnderAPinnedSelection(t *testing.T) {
+	for _, table := range []bool{false, true} {
+		m := scrollbarTreeModel(t)
+		m.table = table
+		selectTitle(&m, "hub")
+		m.noteListTop()
+		listTop, h, _ := m.listLayout()
+		rows := m.listRows()
+		if !slices.ContainsFunc(rows, func(r listRow) bool { return r.fold != "" && r.line.open }) ||
+			!slices.ContainsFunc(rows, func(r listRow) bool { return r.fold != "" && !r.line.open }) {
+			t.Fatalf("table=%v: the list should have open and closed folds", table)
+		}
+		if len(rows) <= h {
+			t.Fatalf("table=%v: the list should run past the screen: %d rows, %d high", table, len(rows), h)
+		}
+		prevStart, prevFirst := -1, -1
+		reached := false
+		for step := 0; step < 200 && !reached; step++ {
+			m.scrollList(listWheelRows)
+			rows = m.listRows()
+			v := m.listView(rows, h)
+			if v.start <= prevStart {
+				t.Fatalf("table=%v step %d: the wheel stopped at start %d (%d rows, body %d) before the list's end", table, step, v.start, len(rows), v.body)
+			}
+			first, last, shown := thumbRows(m, rows, h)
+			if first < 0 {
+				t.Fatalf("table=%v step %d: no thumb", table, step)
+			}
+			if first < prevFirst {
+				t.Errorf("table=%v step %d: the thumb moved up, from row %d to %d", table, step, prevFirst, first)
+			}
+			if (last == h-1) != shown {
+				t.Errorf("table=%v step %d: the thumb ends on row %d of %d, the list's last row on screen: %v (start %d, body %d, %d rows)", table, step, last, h, shown, v.start, v.body, len(rows))
+			}
+			prevStart, prevFirst, reached = v.start, first, shown
+		}
+		if !reached {
+			t.Fatalf("table=%v: the wheel never brought the list's last row into view", table)
+		}
+		v := m.listView(rows, h)
+		if v.sel == 0 || v.selBelow {
+			t.Errorf("table=%v: the selection should be pinned on top at the end: %+v", table, v)
+		}
+		// One more notch changes nothing: the end is the end.
+		before := v
+		m.scrollList(listWheelRows)
+		if after := m.listView(m.listRows(), h); after.start != before.start || after.body != before.body || after.sel != before.sel {
+			t.Errorf("table=%v: a notch past the end moved the view: %+v to %+v", table, before, after)
+		}
+
+		// As drawn: the bottom row of the list has the thumb, and the last
+		// session is on screen.
+		lines := strings.Split(m.View(), "\n")
+		col := m.sidebarWidth()
+		if table {
+			col = m.width - 1
+		}
+		if cell := ansi.Strip(ansi.Cut(lines[listTop+h-1], col, col+1)); cell != "┃" {
+			t.Errorf("table=%v: the list's bottom row should have the thumb, got %q in %q", table, cell, strip2(lines[listTop+h-1]))
+		}
+		if last := m.filtered[len(m.filtered)-1].conv.Title; !strings.Contains(strip2(strings.Join(lines[listTop:listTop+h], "\n")), last) {
+			t.Errorf("table=%v: the list's last session, %s, should be on screen", table, last)
 		}
 	}
 }

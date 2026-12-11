@@ -502,6 +502,33 @@ func TestOrchestratorComesBackInItsOwnFolder(t *testing.T) {
 	}
 }
 
+func TestOrchestratorAccountFlag(t *testing.T) {
+	orchestratorFixture(t)
+	scripts := startsAs(t, orchestratorName)
+	oldLook := sessions.LookCswap
+	sessions.LookCswap = func() (string, error) { return "/bin/cswap", nil }
+	t.Cleanup(func() { sessions.LookCswap = oldLook })
+	orchestratorRecord{SessionID: "the-id"}.save()
+	proj := filepath.Join(transcript.GetProjectsDir(), "-w")
+	os.MkdirAll(proj, 0o700)
+	os.WriteFile(filepath.Join(proj, "the-id.jsonl"), []byte(`{"type":"user","cwd":"`+t.TempDir()+`","sessionId":"the-id","message":{"role":"user","content":"hi"}}`+"\n"), 0o600)
+	if out, code := runOrch("--account", "2"); code != 0 {
+		t.Fatalf("%d %s", code, out)
+	}
+	script, _ := os.ReadFile((*scripts)[0])
+	if !strings.Contains(string(script), "run '2' -- ") || !strings.Contains(string(script), "--resume 'the-id'") {
+		t.Errorf("resumed through cswap on the slot asked for:\n%s", script)
+	}
+
+	// Now it runs: --account can't move it, and says how.
+	if out, code := runOrch("--account", "2"); code == 0 || !strings.Contains(out, "ccs restart "+orchestratorName+" --account 2") || len(*scripts) != 1 {
+		t.Errorf("a running orchestrator isn't moved, nor a second started: %d %s", code, out)
+	}
+	if _, code := runOrch("--account", "2", "--release"); code != 2 {
+		t.Errorf("--account goes with opening it only: %d", code)
+	}
+}
+
 func TestOrchestratorRecreatedAfterItsTranscriptIsGone(t *testing.T) {
 	orchestratorFixture(t)
 	scripts := startsAs(t, orchestratorName)

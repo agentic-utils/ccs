@@ -112,7 +112,7 @@ func TestMain(m *testing.M) {
 	sessions.OrderTabs = func([]string) (int, error) { return 0, errors.New("tests move no tabs") }
 	focusPID = func(int, bool) bool { return false }
 	sessions.ExecScript = func(string) error { return errors.New("tests exec nothing") }
-	sessions.SpawnRestartHelper = func(string, int, string, time.Duration) error { return errors.New("tests spawn no helper") }
+	sessions.SpawnRestartHelper = func(string, int, string, time.Duration, string) error { return errors.New("tests spawn no helper") }
 	sessions.SpawnListNotifier = func() error { return errors.New("tests spawn no helper") }
 	flushListNotices = func() {}
 	mcpRun = func(string, ...string) ([]byte, error) { return nil, errors.New("tests run no claude or codex") }

@@ -188,9 +188,6 @@ func RestartSession(o RestartOpts) (string, error) {
 		return "", fmt.Errorf("%s: %w: nothing was stopped", o.Name, err)
 	}
 	if IsCaller(t.pid) {
-		if o.Account != "" {
-			return "", fmt.Errorf("%s can't move itself to another account: restart it from another session or a terminal, with --account", o.Name)
-		}
 		return restartSelf(o, t)
 	}
 	if midTurn(t.stat.Status) && !o.Force {
@@ -235,23 +232,38 @@ func restartSelf(o RestartOpts, t restartTarget) (string, error) {
 		return "", fmt.Errorf("%s: %v", o.Name, err)
 	}
 	unlock() // the helper takes it
-	if err := SpawnRestartHelper(o.Name, t.pid, t.id, o.Timeout); err != nil {
+	// The account asked for, resolved to its slot here, so the helper never
+	// works it out again; "" keeps the one it runs on.
+	account := ""
+	if o.Account != "" {
+		account = t.account
+	}
+	if err := SpawnRestartHelper(o.Name, t.pid, t.id, o.Timeout, account); err != nil {
 		return "", fmt.Errorf("couldn't start the restart of %s, so nothing was stopped: %v", o.Name, err)
 	}
-	state.LogActivity("restart %s: restarting itself (pid %d), once its turn ends", o.Name, t.pid)
-	return fmt.Sprintf("%s restarts once this turn ends (in %s at the latest): ccs stops it, then resumes this conversation in a new tab, whose first message says it was restarted. End the turn now; anything still running then is cut off.", o.Name, o.Timeout), nil
+	on := ""
+	if account != "" {
+		on = " on account " + account
+	}
+	state.LogActivity("restart %s: restarting itself (pid %d)%s, once its turn ends", o.Name, t.pid, on)
+	return fmt.Sprintf("%s restarts%s once this turn ends (in %s at the latest): ccs stops it, then resumes this conversation in a new tab, whose first message says it was restarted. End the turn now; anything still running then is cut off.", o.Name, on, o.Timeout), nil
 }
 
 // SpawnRestartHelper starts `ccs restart --after-turn` for name in its own
 // session (setsid), detached from the terminal and the caller, so it lives
-// on when the session it restarts, and the tab it ran in, go away. Stubbed
-// in tests.
-var SpawnRestartHelper = func(name string, pid int, id string, timeout time.Duration) error {
+// on when the session it restarts, and the tab it ran in, go away. account
+// (a cswap slot, "" for the one it runs on) is passed on as --account.
+// Stubbed in tests.
+var SpawnRestartHelper = func(name string, pid int, id string, timeout time.Duration, account string) error {
 	bin, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(bin, "restart", "--after-turn", fmt.Sprintf("%d:%s", pid, id), "--timeout", timeout.String(), name)
+	args := []string{"restart", "--after-turn", fmt.Sprintf("%d:%s", pid, id), "--timeout", timeout.String()}
+	if account != "" {
+		args = append(args, "--account", account)
+	}
+	cmd := exec.Command(bin, append(args, name)...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Dir = "/"
 	if err := cmd.Start(); err != nil {
@@ -262,8 +274,9 @@ var SpawnRestartHelper = func(name string, pid int, id string, timeout time.Dura
 
 // RestartAfterTurn is the helper's part of a session restarting itself:
 // wait until the session pid, conversation id, has finished the turn that
-// asked (it goes idle, or exits), or timeout passes, then stop and resume it.
-func RestartAfterTurn(name string, pid int, id string, timeout time.Duration) (string, error) {
+// asked (it goes idle, or exits), or timeout passes, then stop and resume it,
+// on account when given (ccs restart --account), else the one it runs on.
+func RestartAfterTurn(name string, pid int, id string, timeout time.Duration, account string) (string, error) {
 	if timeout <= 0 {
 		timeout = GracefulTimeout
 	}
@@ -279,7 +292,7 @@ func RestartAfterTurn(name string, pid int, id string, timeout time.Duration) (s
 	if t.pid != pid || t.id != id {
 		return "", fmt.Errorf("%s is now pid %d, session %s, not the one that asked to restart: nothing was stopped", name, t.pid, t.id)
 	}
-	if t.account, err = resumeOn("", t); err != nil {
+	if t.account, err = resumeOn(account, t); err != nil {
 		return "", fmt.Errorf("%s: %w: nothing was stopped", name, err)
 	}
 	if err := heldElsewhere(name, t); err != nil {
@@ -384,7 +397,7 @@ func RunRestart(args []string, stdout, stderr io.Writer) int {
 			fs.Usage()
 			return 2
 		}
-		msg, err = RestartAfterTurn(name, pid, id, *timeout)
+		msg, err = RestartAfterTurn(name, pid, id, *timeout, *account)
 	} else {
 		msg, err = RestartSession(RestartOpts{Name: name, Force: *force, Timeout: *timeout, Account: *account})
 	}

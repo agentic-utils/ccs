@@ -17,6 +17,7 @@ type restartFixture struct {
 	stopsSeen []int
 	launchErr []error // what each launch returns, in turn; nil after
 	spawned   []string
+	spawnAcct []string // the --account each helper was given
 }
 
 func newRestartFixture(t *testing.T) *restartFixture {
@@ -41,7 +42,8 @@ func newRestartFixture(t *testing.T) *restartFixture {
 		}
 		return Launched{PID: 4242, TTY: "/dev/ttys051"}, nil
 	}
-	SpawnRestartHelper = func(name string, pid int, id string, timeout time.Duration) error {
+	SpawnRestartHelper = func(name string, pid int, id string, timeout time.Duration, account string) error {
+		r.spawnAcct = append(r.spawnAcct, account)
 		r.spawned = append(r.spawned, name)
 		if pid != r.pid || id != r.id || timeout != time.Minute {
 			t.Errorf("helper for pid %d, session %s, %s", pid, id, timeout)
@@ -135,7 +137,7 @@ func TestRestartAfterTurnStopsOnceTheTurnEnds(t *testing.T) {
 	r.setStatus("busy", time.Now().Add(-time.Second))
 	done := make(chan error, 1)
 	go func() {
-		_, err := RestartAfterTurn("worker", r.pid, r.id, time.Minute)
+		_, err := RestartAfterTurn("worker", r.pid, r.id, time.Minute, "")
 		done <- err
 	}()
 	time.Sleep(100 * time.Millisecond)
@@ -159,7 +161,7 @@ func TestRestartAfterTurnStopsOnceTheTurnEnds(t *testing.T) {
 func TestRestartAfterTurnStopsAnywayAtTheTimeout(t *testing.T) {
 	r := newRestartFixture(t)
 	r.setStatus("busy", time.Now())
-	msg, err := RestartAfterTurn("worker", r.pid, r.id, 50*time.Millisecond)
+	msg, err := RestartAfterTurn("worker", r.pid, r.id, 50*time.Millisecond, "")
 	if err != nil || !strings.Contains(msg, "hadn't ended") || r.signalled != 1 || len(r.launches) != 1 {
 		t.Errorf("stopped where it was and resumed: %q %v, %d, %d", msg, err, r.signalled, len(r.launches))
 	}
@@ -167,7 +169,7 @@ func TestRestartAfterTurnStopsAnywayAtTheTimeout(t *testing.T) {
 
 func TestRestartAfterTurnLeavesAnotherSessionAlone(t *testing.T) {
 	r := newRestartFixture(t)
-	if _, err := RestartAfterTurn("worker", r.pid, "some-other-id", time.Minute); err == nil || r.signalled != 0 {
+	if _, err := RestartAfterTurn("worker", r.pid, "some-other-id", time.Minute, ""); err == nil || r.signalled != 0 {
 		t.Errorf("a different conversation under the name isn't stopped: %v, %d", err, r.signalled)
 	}
 }

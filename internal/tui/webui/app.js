@@ -1,0 +1,213 @@
+// ccs's web UI. Everything drawn here comes from the running ccs, already
+// escaped into HTML by the server (webansi.go); keys go back to ccs as key
+// presses, so each one does exactly what it does in the terminal.
+"use strict";
+(function () {
+  const base = document.querySelector('meta[name="ccs-base"]').content;
+  const csrf = document.querySelector('meta[name="ccs-csrf"]').content;
+  const $ = (id) => document.getElementById(id);
+  const top = $("top"), list = $("list"), head = $("head"), body = $("body"), bottom = $("bottom");
+  const form = $("boxform"), box = $("box"), err = $("err"), modal = $("modal"), keys = $("keys"), conn = $("conn");
+  let sel = "", es = null, chord = false, lastBody = "";
+
+  function post(path, data, type) {
+    const headers = { "X-CCS-CSRF": csrf };
+    let payload = data;
+    if (!type) { headers["Content-Type"] = "application/json"; payload = JSON.stringify(data); }
+    else headers["Content-Type"] = type;
+    return fetch(base + path, { method: "POST", headers, body: payload, credentials: "same-origin" }).then(async (r) => {
+      if (!r.ok) throw new Error((await r.text()).trim() || r.statusText);
+      return r.status === 204 ? null : r.json();
+    });
+  }
+  function showErr(e) { err.textContent = e ? String(e.message || e) : ""; }
+  // Keys go one request at a time, in order (fetches can land out of order),
+  // those pressed meanwhile batched into the next, at most 8 a request.
+  const pending = [];
+  let sending = false;
+  function press(ks) {
+    pending.push(...ks);
+    if (sending) return;
+    sending = true;
+    (function next() {
+      if (!pending.length) { sending = false; return; }
+      const batch = pending.splice(0, 8);
+      post("/key", { keys: batch }).then(() => showErr(""), showErr).finally(next);
+    })();
+  }
+
+  // The page's width in characters, so the conversation wraps to it.
+  function cols() {
+    const probe = document.createElement("span");
+    probe.className = "term"; probe.style.visibility = "hidden"; probe.textContent = "M".repeat(20);
+    body.appendChild(probe);
+    const w = probe.getBoundingClientRect().width / 20;
+    probe.remove();
+    return Math.max(40, Math.floor((body.clientWidth - 24) / (w || 8)));
+  }
+
+  function lines(el, ls) {
+    const html = (ls || []).join("\n");
+    if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
+  }
+
+  function render(s) {
+    lines(top, s.top);
+    // The list: a row per session, its two lines from ccs's own sidebar.
+    const frag = document.createDocumentFragment();
+    for (const r of s.rows || []) {
+      const d = document.createElement("div");
+      if (r.id) {
+        d.className = "row" + (r.sel ? " sel" : "");
+        d.dataset.id = r.id;
+        d.innerHTML = r.lines[0] + "\n" + r.lines[1];
+      } else {
+        d.className = "hdr" + (r.fold ? " fold" : "");
+        if (r.fold) d.dataset.fold = r.fold;
+        d.innerHTML = r.header || " ";
+      }
+      frag.appendChild(d);
+    }
+    const listHTML = JSON.stringify(s.rows);
+    if (list.dataset.sig !== listHTML) {
+      list.replaceChildren(frag); list.dataset.sig = listHTML;
+      const cur = list.querySelector(".row.sel");
+      if (cur && s.sel !== sel) cur.scrollIntoView({ block: "nearest" });
+    }
+    // The conversation: newest at the bottom, staying there unless scrolled up.
+    const changedSel = s.sel !== sel;
+    const atEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
+    lines(head, s.head);
+    const html = (s.body || []).join("\n");
+    if (html !== lastBody) {
+      body.innerHTML = html; lastBody = html;
+      if (changedSel || atEnd) body.scrollTop = body.scrollHeight;
+    }
+    lines(bottom, s.bottom);
+    form.hidden = !s.box;
+    if (changedSel) { box.value = ""; showErr(""); }
+    sel = s.sel;
+    // A popup, or the usage screen, on top.
+    if (s.modal && s.modal.length) {
+      lines(modal, s.modal); modal.hidden = false; modal.classList.toggle("full", !!s.usage);
+    } else modal.hidden = true;
+    renderKeys(s.keys || []);
+    chord = (s.top || []).length > 0 && /\^[XT]<\/span> <span[^>]*>(session|view, tools):/.test((s.top || [])[0]);
+  }
+
+  function renderKeys(ks) {
+    const sig = JSON.stringify(ks);
+    if (keys.dataset.sig === sig) return;
+    keys.dataset.sig = sig;
+    const out = [];
+    for (const k of ks) {
+      if (!k.key) { const h = document.createElement("h3"); h.textContent = k.what; out.push(h); continue; }
+      const b = document.createElement("button");
+      b.type = "button";
+      const kb = document.createElement("b"); kb.textContent = k.key;
+      b.append(kb, " " + k.what);
+      if (k.press && k.press.length) b.addEventListener("click", () => press(k.press));
+      else { b.disabled = true; b.title = "type it: this key takes text or has several forms"; }
+      out.push(b);
+    }
+    keys.replaceChildren(...out);
+  }
+
+  function connect() {
+    if (es) es.close();
+    es = new EventSource(base + "/events?cols=" + cols());
+    es.onopen = () => { conn.textContent = "live"; conn.className = ""; };
+    es.onmessage = (e) => {
+      const s = JSON.parse(e.data);
+      if (s.error) { conn.textContent = s.error; conn.className = "down"; return; }
+      conn.textContent = "live"; conn.className = "";
+      render(s);
+    };
+    es.onerror = () => { conn.textContent = "reconnecting… (ccs restarting or stopped)"; conn.className = "down"; };
+  }
+
+  // A key as bubbletea names it.
+  function keyName(e) {
+    if (e.metaKey || e.isComposing) return null;
+    const named = { Enter: "enter", Escape: "esc", Backspace: "backspace", Delete: "delete",
+      ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right",
+      PageUp: "pgup", PageDown: "pgdown", Home: "home", End: "end" };
+    if (e.key === "Tab") return e.shiftKey ? "shift+tab" : "tab";
+    let k = named[e.key];
+    if (k) {
+      if (e.key.startsWith("Arrow") || e.key === "Home" || e.key === "End") {
+        if (e.ctrlKey) k = "ctrl+" + k;
+        if (e.shiftKey) k = "shift+" + k;
+      }
+      return e.altKey ? "alt+" + k : k;
+    }
+    if (e.ctrlKey) {
+      let c = e.key.length === 1 ? e.key.toLowerCase() : "";
+      if (e.code && e.code.startsWith("Key")) c = e.code.slice(3).toLowerCase();
+      if (e.code === "BracketRight") c = "]";
+      if (e.code === "Backslash") c = "\\";
+      if (!c) return null;
+      return (e.altKey ? "alt+" : "") + "ctrl+" + c;
+    }
+    if (e.altKey && e.code && e.code.startsWith("Key")) return "alt+" + e.code.slice(3).toLowerCase();
+    if (e.key.length === 1 || [...e.key].length === 1) return e.altKey ? "alt+" + e.key : e.key;
+    return null;
+  }
+
+  document.addEventListener("keydown", (e) => {
+    if (e.target === box) return;
+    const k = keyName(e);
+    if (!k) return;
+    if (k === "ctrl+c") { showErr("Ctrl+C would quit ccs: it isn't sent from here"); e.preventDefault(); return; }
+    e.preventDefault();
+    press([k]);
+  });
+
+  // The message box: Enter sends through ccs's own box (a message, !cmd or
+  // /cmd as there); Esc leaves it, and ccs's chords and Tab still work.
+  box.addEventListener("keydown", (e) => {
+    const k = keyName(e);
+    if (chord && k) { e.preventDefault(); chord = false; press([k]); return; }
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      const text = box.value;
+      if (!text.trim()) { press(["enter"]); return; } // an empty box's Enter: its tab, as in ccs
+      post("/send", { id: sel, text }).then(() => { box.value = ""; box.classList.remove("bash"); showErr(""); }, showErr);
+      return;
+    }
+    if (e.key === "Escape") { e.preventDefault(); box.blur(); press(["esc"]); return; }
+    if (k === "tab" || k === "shift+tab" || (k && /^ctrl\+[xtofrlsb\]\\]$/.test(k) && !(k === "ctrl+b" && box.value))) {
+      e.preventDefault();
+      if (k === "ctrl+x" || k === "ctrl+t") chord = true;
+      press([k]);
+    }
+  });
+  box.addEventListener("input", () => box.classList.toggle("bash", box.value.startsWith("!") && !box.value.startsWith("!!")));
+  box.addEventListener("paste", (e) => {
+    const item = [...(e.clipboardData ? e.clipboardData.items : [])].find((i) => i.kind === "file" && i.type.startsWith("image/"));
+    if (!item) return;
+    e.preventDefault();
+    const blob = item.getAsFile();
+    post("/image?id=" + encodeURIComponent(sel), blob, blob.type).then((r) => {
+      const tags = (r && r.box || "").match(/\[Image #\d+\]/g) || [];
+      if (tags.length) box.value = (box.value ? box.value.replace(/\s*$/, " ") : "") + tags[tags.length - 1] + " ";
+      showErr("");
+    }, showErr);
+  });
+
+  list.addEventListener("click", (e) => {
+    const row = e.target.closest(".row"), fold = e.target.closest(".fold");
+    if (e.target.closest("a")) return;
+    if (row) post("/select", { id: row.dataset.id }).catch(showErr);
+    else if (fold) post("/fold", { id: fold.dataset.fold }).catch(showErr);
+  });
+  list.addEventListener("dblclick", (e) => {
+    const row = e.target.closest(".row");
+    if (row) post("/select", { id: row.dataset.id }).then(() => press(["enter"]), showErr);
+  });
+  bottom.addEventListener("click", () => body.focus());
+  $("keysbtn").addEventListener("click", () => { keys.hidden = !keys.hidden; connect(); });
+  let resized = 0;
+  window.addEventListener("resize", () => { clearTimeout(resized); resized = setTimeout(connect, 300); });
+  connect();
+})();

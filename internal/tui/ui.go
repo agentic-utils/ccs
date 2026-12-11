@@ -260,6 +260,7 @@ type model struct {
 	updateOpen        bool
 	autoUpdate        bool   // ^T I: install a new version once you're away (the default)
 	remoteControl     bool   // ^T V: Claude sessions ccs starts or resumes get Remote Control, named (state.RemoteControl)
+	webOn             bool   // ^T B: the web UI (web.go) is served while ccs runs
 	profileStop       func() // ^T Q: a CPU profile is being recorded to profilePath; this stops it
 	profilePath       string
 	frame             *frameCache  // the last frame drawn (frame.go); nil: draw every time
@@ -1422,6 +1423,13 @@ func (m model) Init() tea.Cmd {
 // selected session is live, and the fast refresh runs only while a live
 // session is selected.
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch w := msg.(type) {
+	case webSnapReq: // the web UI asking what to draw: it changes nothing
+		w.reply <- m.webSnapshot(w)
+		return m, nil
+	case webKeyMsg: // a key pressed on the web UI is that key, pressed here
+		msg = w.key
+	}
 	quiet := m.quietTick(msg)
 	// A frequent message that may change nothing: if it didn't (driftSig),
 	// the frame, the order and the header's counts stay as they were.
@@ -1567,6 +1575,9 @@ func movesOnly(msg tea.Msg) bool {
 }
 
 func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if n, cmd, ok := m.updateWeb(msg); ok {
+		return n, cmd
+	}
 	switch msg := msg.(type) {
 	case previewBuilt:
 		m.applyPreviewBuilt(msg)
@@ -2643,6 +2654,12 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.note("Recording a CPU profile: do what's slow, then ^T Q again")
 			return m, nil
 		}
+		if k == "^t b" && !m.prompting() && !m.acctOpen {
+			stats.Record("tui.web", stats.Key)
+			m.helpOpen = false
+			m.toggleWeb()
+			return m, nil
+		}
 		if k == "^t i" && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.auto_update", stats.Key)
 			m.helpOpen, m.autoUpdate = false, !m.autoUpdate
@@ -3643,6 +3660,8 @@ func (m model) shortcuts() [][2]string {
 	add(!showHeadless, "^T H", "show headless runs (claude -p, codex exec)")
 	add(showHeadless, "^T H", "hide headless runs")
 	add(true, "^T A", "auto-focus a session that waits on you: ccs, its tab, both or off")
+	add(!m.webOn, "^T B", "the web UI: this ccs in a browser on this Mac, served while ccs runs, and opened now")
+	add(m.webOn, "^T B", "stop the web UI (it starts with ccs while on)")
 	add(!m.serve.Installed, "^T V W", "set up ccs serve: try it on this Mac now, or set it up for your phone")
 	add(m.serve.Installed && !m.serve.Running, "^T V W", "start ccs serve, the sessions in a browser (its launchd agent)")
 	add(m.serve.Running, "^T V W", "ccs serve's address and QR code; s stops it (asks first), e edits its setup")
@@ -3720,7 +3739,7 @@ func headerLine(width int, title, toggles string, pairs []string, keep int) stri
 // handles is in its list, in order; TestEveryChordHasAHint checks it.
 var (
 	chordXPairs = []string{switchLetter, "another agent", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "close", "N", "new", "O", "its tab", "P", "pin", "R", "restart", "S", "send now", "W", "hand over", "X", "prune", "Z", "snooze"}
-	chordTPairs = []string{"A", "auto-focus", "C", "copy reply", "G", "group", "H", "headless", "I", "auto-update", "J", "tab order", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "T", "table", "U", "account", "V", "remote, web", "Y", "usage"}
+	chordTPairs = []string{"A", "auto-focus", "B", "web UI", "C", "copy reply", "G", "group", "H", "headless", "I", "auto-update", "J", "tab order", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "T", "table", "U", "account", "V", "remote, web", "Y", "usage"}
 )
 
 // chordHint is the hint for a pending chord: its prefix, then what each
@@ -3975,6 +3994,9 @@ func (m model) topRows(width int) []string {
 		}
 		if !m.table && m.hideSidebar { // the way back; a shown list speaks for itself
 			toggles = append(toggles, toggleHint("^T L", "list", !m.hideSidebar))
+		}
+		if m.webOn { // on: say so, since the page can do anything this ccs can
+			toggles = append(toggles, toggleHint("^T B", "web", true))
 		}
 		if m.realPane { // on: say so, and how to go back to ccs's own view
 			toggles = append(toggles, toggleHint("^T P", "real pane", true))
@@ -4845,6 +4867,9 @@ type settings struct {
 	ManualUpdate bool `json:"manual_update,omitempty"`
 	// LaunchAgent (^X N) is the agent it last started: claude, codex or agy.
 	LaunchAgent string `json:"launch_agent,omitempty"`
+	// Web (^T B): serve the web UI, this ccs in a browser on this Mac, while
+	// ccs runs. Off unless chosen.
+	Web bool `json:"web,omitempty"`
 	// KeyLayout is the newest key layout this user has been told about
 	// (keyLayout): an older one gets keysMovedNote once.
 	KeyLayout int  `json:"key_layout,omitempty"`
@@ -4882,7 +4907,7 @@ func (s settings) autoUpdateOn() bool {
 
 func (m model) settings() settings {
 	auto := m.autoUpdate
-	return settings{Table: m.table, Grouped: m.grouped, AutoFocus: m.autoFocus, AutoFocusTarget: m.autoFocusTarget, HideSidebar: m.hideSidebar, RealPane: m.realPane, OpenClosed: m.openFolds(), HeaderOpen: !m.headerCollapsed, AutoUpdate: &auto, LaunchAgent: m.launchAgent, KeyLayout: keyLayout}
+	return settings{Table: m.table, Grouped: m.grouped, AutoFocus: m.autoFocus, AutoFocusTarget: m.autoFocusTarget, HideSidebar: m.hideSidebar, RealPane: m.realPane, OpenClosed: m.openFolds(), HeaderOpen: !m.headerCollapsed, AutoUpdate: &auto, LaunchAgent: m.launchAgent, KeyLayout: keyLayout, Web: m.webOn}
 }
 
 // loadSettings reads them; a missing or unreadable file means the defaults.

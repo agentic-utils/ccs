@@ -194,6 +194,10 @@ type uiState struct {
 	// Drafts is unsent text in message boxes by session, so an update never
 	// waits on a forgotten draft (draftCarryMax caps it).
 	Drafts map[string]string `json:"drafts,omitempty"`
+	// WebAddr and WebToken are the web UI's address and secret, so an open
+	// page reconnects to the new ccs (^T B).
+	WebAddr  string `json:"web_addr,omitempty"`
+	WebToken string `json:"web_token,omitempty"`
 }
 
 func (m model) screenName() string {
@@ -214,6 +218,7 @@ func (m model) uiState() uiState {
 		Headless:      new(bool),
 	}
 	*s.Headless = showHeadless
+	s.WebAddr, s.WebToken = webRunning()
 	if d := m.draftsText(); len(d) > 0 {
 		s.Drafts = d
 	}
@@ -226,6 +231,7 @@ func (m model) uiState() uiState {
 // restore puts the user back where uiState says; anything that no longer
 // applies (a conversation that's gone) is skipped.
 func (m *model) restore(s uiState) {
+	webResume.addr, webResume.token = s.WebAddr, s.WebToken
 	m.textInput.SetValue(s.Query)
 	m.textInput.SetCursor(s.QueryCursor)
 	m.grouped = s.Grouped // before updateFilter, which sorts

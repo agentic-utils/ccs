@@ -127,6 +127,7 @@ var Registry = []Info{
 	{"tui.auto_focus_off", "^T A turn auto-focus off from its picker"},
 	{"tui.auto_focus_switch", "auto-focus switched to a waiting session's tab"},
 	{"tui.auto_update", "^T I toggle automatic updates"},
+	{"tui.web", "^T B toggle the web UI"},
 	{"tui.remote_control", "^T V then v: toggle Remote Control for sessions ccs starts"},
 	{"tui.remote_control_popup", "^T V open the Remote Control popup"},
 	{"tui.remote_control_now", "^T V then t: turn Remote Control on in the selected running session"},

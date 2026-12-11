@@ -382,3 +382,56 @@ func TestTimeoutRacesDrop(t *testing.T) {
 		h.Close("done")
 	}
 }
+
+// A prompt arrives about 25ms after its session stamps the wait, and its
+// hook sends that stamp, so it's bound at once. The live tick's scan was
+// read a moment before, while the session was still busy on the call that
+// asks, and lands after the prompt registered: that older status isn't an
+// answer. Only a status stamped after the wait ends it.
+func TestAScanFromBeforeItsWaitDoesntDropABoundPrompt(t *testing.T) {
+	stubPID(t, true)
+	wait := time.Now().Add(-25 * time.Millisecond)
+	stubOwnFile(t, "waiting", wait)
+	h := tuiHolder(t, focusedNow(), time.Minute)
+	out := runHook(t, askHook)
+	waitList(t, h)
+	if got := h.book.list("")[0].waitAt.Load(); got != wait.UnixMilli() {
+		t.Fatalf("bound to its hook's wait: %d, want %d", got, wait.UnixMilli())
+	}
+	h.Reconcile(waitingAt("busy", wait.Add(-3*time.Second))) // read before the wait
+	h.Reconcile(waitingAt("idle", wait.Add(-time.Millisecond)))
+	if len(h.List()) != 1 {
+		t.Fatal("a status from before its wait dropped it")
+	}
+	h.Reconcile(waitingAt("waiting", wait)) // still on that very wait
+	if len(h.List()) != 1 {
+		t.Fatal("its own wait on show dropped it")
+	}
+	h.Reconcile(waitingAt("busy", wait.Add(time.Second))) // answered in its tab
+	if len(h.List()) != 0 {
+		t.Fatal("a status after its wait drops it")
+	}
+	if got := hookOutput(t, out); got != "" {
+		t.Errorf("the hook prints nothing: %q", got)
+	}
+}
+
+// The same after an update's restart: the hook dials the new holder with
+// its wait, and a first scan read before that wait doesn't drop it.
+func TestAReheldPromptSurvivesAScanFromBeforeItsWait(t *testing.T) {
+	stubPID(t, true)
+	wait := time.Now().Add(-25 * time.Millisecond)
+	stubOwnFile(t, "waiting", wait)
+	out := handedOff(t)
+	b := tuiHolder(t, focusedNow(), time.Minute)
+	waitList(t, b)
+	if got := b.book.list("")[0].waitAt.Load(); got != wait.UnixMilli() {
+		t.Fatalf("held again on its own wait: %d, want %d", got, wait.UnixMilli())
+	}
+	b.Reconcile(waitingAt("busy", wait.Add(-3*time.Second)))
+	b.Reconcile(waitingAt("waiting", wait))
+	if len(b.List()) != 1 {
+		t.Fatal("dropped while its wait is still on show")
+	}
+	answerBlue(t, b, out)
+}

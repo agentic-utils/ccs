@@ -34,6 +34,7 @@ func TestNotHeldSaysWhy(t *testing.T) {
 	}
 	codex := ask
 	codex.Kind = transcript.KindCodex
+	agy := transcript.Conversation{SessionID: "s", Kind: transcript.KindAgy, Asks: []transcript.Ask{{Questions: []transcript.AskQuestion{{Question: "Which?", Options: []transcript.AskOption{{Label: "a"}}}}}}}
 	for _, c := range []struct {
 		name string
 		m    model
@@ -41,6 +42,9 @@ func TestNotHeldSaysWhy(t *testing.T) {
 		want string
 	}{
 		{"codex", model{}, codex, "ccs can't answer codex's questions"},
+		{"agy without ccs's hook", model{agyHookOff: true, heldPrompt: held}, agy, "run ccs hook install --agy"},
+		{"agy with no holder", model{}, agy, "nothing in ccs is holding questions"},
+		{"agy let go to its tab", model{heldPrompt: held}, agy, "it's shown in its tab, so ccs no longer holds it"},
 		{"no permission hook", model{permHookOff: true, heldPrompt: map[string]mcp.HeldPrompt{}}, ask, "run ccs hook install"},
 		{"waiting past Claude Code's hook limit", model{chatStatus: since(mcp.HookTimeout + time.Minute), heldPrompt: map[string]mcp.HeldPrompt{}}, ask, "Claude Code stopped ccs's hook after 23 days"},
 		{"past an older ccs's 31-minute timeout", model{permHookLimit: 31 * time.Minute, chatStatus: since(time.Hour), heldPrompt: map[string]mcp.HeldPrompt{}}, ask, "Claude Code stopped ccs's hook after 31 minutes, an older ccs's limit: run ccs hook install"},

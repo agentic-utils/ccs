@@ -7,6 +7,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/agentic-utils/ccs/internal/mcp"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
@@ -57,6 +58,18 @@ func TestHeldHeaderHintsOpenTab(t *testing.T) {
 	h := strip2(paneHeader("Colour · 1 of 1", 40))
 	if !strings.HasSuffix(h, "also in its tab") || strings.Contains(h, "^X O") {
 		t.Errorf("narrow header: %q", h)
+	}
+}
+
+// An agy question isn't in its tab while ccs holds it: the header says ^X O
+// sends it there.
+func TestHeldHeaderAgy(t *testing.T) {
+	h := strip2(paneHeaderFor(mcp.HeldPrompt{Agent: transcript.KindAgy}, "Pet · 1 of 1", 80))
+	if !strings.HasSuffix(h, "held here · ^X O sends it to its tab") || strings.Contains(h, "also in its tab") {
+		t.Errorf("agy header: %q", h)
+	}
+	if h := strip2(paneHeaderFor(mcp.HeldPrompt{}, "Pet · 1 of 1", 80)); !strings.Contains(h, "also in its tab") {
+		t.Errorf("Claude header: %q", h)
 	}
 }
 

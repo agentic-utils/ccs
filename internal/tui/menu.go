@@ -461,7 +461,7 @@ func (m model) menuLines(h mcp.HeldPrompt, width int, active bool) []string {
 		if len(qs) == 1 {
 			answers = "answer"
 		}
-		lines = append(lines, paneHeader(fmt.Sprintf("\033[1mReview\033[0m \033[90m· %d %s\033[0m", len(qs), answers), width), paneRule(width))
+		lines = append(lines, paneHeaderFor(h, fmt.Sprintf("\033[1mReview\033[0m \033[90m· %d %s\033[0m", len(qs), answers), width), paneRule(width))
 		for i, q := range qs {
 			num := fmt.Sprintf("%-3d", i+1)
 			lines = append(lines, wrapIndent(num, "\033[90m", q.Question, width)...)
@@ -480,7 +480,7 @@ func (m model) menuLines(h mcp.HeldPrompt, width int, active bool) []string {
 	if q.Header != "" {
 		head = q.Header + " · " + head
 	}
-	lines = append(lines, paneHeader("\033[1;"+amber+"m"+head+"\033[0m", width))
+	lines = append(lines, paneHeaderFor(h, "\033[1;"+amber+"m"+head+"\033[0m", width))
 	lines = append(lines, wrapIndent("", "\033[1m", q.Question, width)...)
 	lines = append(lines, "")
 	above := len(lines)

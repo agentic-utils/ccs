@@ -40,6 +40,10 @@ type HeldPrompt struct {
 	// "don't ask again" per suggestion ccs offers, No. None from an older
 	// ccs serve: then Yes and No.
 	Options []HeldOption `json:"options,omitempty"`
+	// Agent is "agy" for agy's question: unlike Claude Code's, its tab shows
+	// nothing until it's let go (the "mac" choice), so going to its tab lets
+	// it go.
+	Agent string `json:"agent,omitempty"`
 }
 
 // HeldQuestion is one question of a held AskUserQuestion.
@@ -76,7 +80,7 @@ type controlReply struct {
 func heldList(b *promptBook) []HeldPrompt {
 	var out []HeldPrompt
 	for _, p := range b.list("") {
-		h := HeldPrompt{ID: p.id, Session: p.req.SessionID, Tool: p.req.ToolName, At: p.at}
+		h := HeldPrompt{ID: p.id, Session: p.req.SessionID, Tool: p.req.ToolName, At: p.at, Agent: p.req.Agent}
 		if p.req.ToolName == "AskUserQuestion" {
 			var in askInput
 			json.Unmarshal(p.req.ToolInput, &in)

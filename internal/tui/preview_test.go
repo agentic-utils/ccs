@@ -1555,6 +1555,20 @@ func TestPreviewAskOneQuestionAndDeclined(t *testing.T) {
 	}
 }
 
+// agy's questions read as agy's, and one answered from ccs says so.
+func TestPreviewAgyAskAnswer(t *testing.T) {
+	ask := transcript.Ask{Questions: []transcript.AskQuestion{{Question: "Which pet?", Options: []transcript.AskOption{{Label: "Cat"}, {Label: "Dog"}}}}}
+	ask.Answered, ask.InCCS, ask.Answers = true, true, []transcript.AskAnswer{{Question: "Which pet?", Answer: "Dog"}}
+	conv := transcript.Conversation{Kind: transcript.KindAgy, Asks: []transcript.Ask{ask}}
+	got := strip2(strings.Join(renderToolIn(conv, transcript.ToolUse{Ask: 1, Answer: true}, 80), "\n"))
+	if got != "● Answered agy's questions:\n  ⎿  · Which pet? → Dog\n  ⎿  Answered in ccs, through its hook" {
+		t.Errorf("agy, answered in ccs:\n%s", got)
+	}
+	if lines := renderToolIn(conv, transcript.ToolUse{Ask: 1}, 80); lines != nil {
+		t.Errorf("the call itself draws nothing, as Claude's: %q", lines)
+	}
+}
+
 // Only a PermissionRequest hook's allow, for that very call, marks an ask.
 func TestAskHookDecision(t *testing.T) {
 	conv := transcript.Conversation{}

@@ -23,13 +23,14 @@ type hooksMsg struct {
 	missing   []string
 	permOff   bool          // the permission hook isn't installed, so no question reaches ccs to answer
 	permLimit time.Duration // its timeout in the settings, 0 unknown: Claude Code stops it then
+	agyOff    bool          // agy's hooks.json doesn't run ccs hook agy-question
 }
 
 // checkHooksCmd reads the settings off the UI goroutine: from each refresh
 // (once a minute) and when ccs gets the terminal's focus.
 func checkHooksCmd() tea.Msg {
 	off, limit := permissionHook()
-	return hooksMsg{missing: hooksOutOfDate(), permOff: off, permLimit: limit}
+	return hooksMsg{missing: hooksOutOfDate(), permOff: off, permLimit: limit, agyOff: !agyHookOn()}
 }
 
 // permissionHook says whether Claude Code's settings run `ccs hook
@@ -48,6 +49,10 @@ var permissionHook = func() (off bool, limit time.Duration) {
 	}
 	return false, 0
 }
+
+// agyHookOn is mcp.AgyHookInstalled: agy's hooks.json runs `ccs hook
+// agy-question`, so agy's questions come to ccs. Stubbed in tests.
+var agyHookOn = mcp.AgyHookInstalled
 
 // hooksNote is the header's note while hooks are missing.
 func (m model) hooksNote() string {

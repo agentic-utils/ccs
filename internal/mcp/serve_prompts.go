@@ -233,7 +233,10 @@ func noteSaid(note string) string {
 
 func promptDecision(p *heldPrompt, choice string, answers map[string][]string, other map[string]bool, notes map[string]string, who string) (hookReply, string, error) {
 	switch choice {
-	case "mac": // an older client's "back to its tab": the menu is there anyway, so only stop offering it here
+	case "mac": // back to its tab: Claude Code shows its menu there anyway, so this only stops offering it here
+		if p.req.Agent == transcript.KindAgy {
+			return hookReply{}, "Sent it back to its tab, where agy now shows it.", nil
+		}
 		return hookReply{}, "Stopped offering it here; it's in its tab.", nil
 	case choiceDeny:
 		// A permission prompt's No: its note (q0's) tells Claude what to do instead.

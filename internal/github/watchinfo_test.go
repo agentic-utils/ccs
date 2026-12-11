@@ -174,3 +174,25 @@ func TestRateLimitedLookupShowsTheLastKnownStatus(t *testing.T) {
 		t.Errorf("the newer of the kept answer and the watcher's: %+v", p)
 	}
 }
+
+// The merged and closed PRs v0.257.5 kept in pr-final.json are known after
+// an update from it, without asking GitHub; pr-known.json's answer wins.
+func TestKnownPRsStartFromTheFinalOnes(t *testing.T) {
+	t.Cleanup(func() { os.Remove(knownPRsPath()); os.Remove(finalPRsPath()) })
+	now := time.Now()
+	old := map[string]knownPR{
+		prA: {Info: PRInfo{Number: 1, State: "MERGED"}, At: now.Add(-time.Hour)},
+		prB: {Info: PRInfo{Number: 2, State: "CLOSED"}, At: now.Add(-time.Hour)},
+	}
+	if err := WriteJSON(finalPRsPath(), old); err != nil {
+		t.Fatal(err)
+	}
+	keepKnownPRs(map[string]PRInfo{prB: {Number: 2, State: "OPEN"}}, now) // reopened since
+	got := KnownPRs()
+	if p := got[prA]; p.State != "MERGED" || !p.Final() {
+		t.Errorf("a merged PR from pr-final.json: %+v", p)
+	}
+	if p := got[prB]; p.State != "OPEN" {
+		t.Errorf("pr-known.json's newer answer wins: %+v", p)
+	}
+}

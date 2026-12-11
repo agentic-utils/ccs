@@ -188,8 +188,24 @@ func loadKnownPRs() map[string]knownPR {
 }
 
 func readKnownPRs() map[string]knownPR {
+	m := readKnownFile(knownPRsPath())
+	// pr-final.json, the merged and closed PRs v0.257.5 kept (same shape),
+	// fills in what pr-known.json doesn't have yet, so the first start after
+	// an update from it doesn't forget them; knownKeep ages them out.
+	for u, k := range readKnownFile(finalPRsPath()) {
+		if _, ok := m[u]; !ok && k.Info.State != "" {
+			m[u] = k
+		}
+	}
+	return m
+}
+
+// finalPRsPath is where v0.257.5 kept the PRs it looked up merged or closed.
+func finalPRsPath() string { return filepath.Join(filepath.Dir(state.SettingsPath), "pr-final.json") }
+
+func readKnownFile(path string) map[string]knownPR {
 	var m map[string]knownPR
-	b, err := os.ReadFile(knownPRsPath())
+	b, err := os.ReadFile(path)
 	if err != nil || json.Unmarshal(b, &m) != nil || m == nil {
 		return map[string]knownPR{}
 	}

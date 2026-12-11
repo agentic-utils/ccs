@@ -10,8 +10,9 @@ import (
 
 // Owner is the claude.ai account and organisation a Claude Code session runs
 // on, as its own session-owner lines say: Claude Code writes one, with both
-// ids, as the session starts and again as it goes on. Its latest wins, since a
-// resume on another account appends its own.
+// ids, as the session starts and again as it goes on. Its latest wins, but a
+// resume on another account doesn't always append one, so ccs prefers the
+// account of the process it saw the session run in (sessions.ClaudeOwner).
 type Owner struct {
 	Account string `json:"account_uuid"`
 	Org     string `json:"organization_uuid"`

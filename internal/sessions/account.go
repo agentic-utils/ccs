@@ -285,16 +285,25 @@ func profileOwner(home string) transcript.Owner {
 
 var profileOwners sync.Map
 
-// accountRec is the account one session was seen running on: kept for a
-// session in a cswap profile, in case its transcript doesn't say (a session
-// that has written nothing yet). Account is an older ccs's record: an email
-// or slot, read only when there are no ids.
+// accountRec is the account one session was seen running on. ProcStart is
+// the claude process the scan saw it in (its session file's procStart): the
+// account comes from where that process runs (its cswap profile's login, or
+// the default login as it was when ccs first saw the process), and wins over
+// the transcript's session-owner lines, which a resume on another account
+// doesn't always add to. A record without it is an older ccs's, kept only
+// for a session whose transcript doesn't say. Account is an even older
+// record: an email or slot, read only when there are no ids.
 type accountRec struct {
 	Account     string    `json:"account,omitempty"`
 	AccountUUID string    `json:"account_uuid,omitempty"`
 	OrgUUID     string    `json:"organization_uuid,omitempty"`
+	ProcStart   string    `json:"proc_start,omitempty"`
 	At          time.Time `json:"at"`
 }
+
+// fromProcess: the record is of a claude process the scan saw, so it says
+// where the session last ran.
+func (r accountRec) fromProcess() bool { return r.ProcStart != "" && r.owner().Known() }
 
 func (r accountRec) owner() transcript.Owner {
 	if transcript.IsUUID(r.AccountUUID) && transcript.IsUUID(r.OrgUUID) {
@@ -334,20 +343,29 @@ func cachedAccounts() map[string]accountRec {
 // written once, not on every scan.
 var noted sync.Map
 
+// processOwner is one session's account as the scan saw its process.
+type processOwner struct {
+	owner     transcript.Owner
+	procStart string
+}
+
 // NoteOwner remembers that session id runs on owner. Written only when it
 // changes.
-func NoteOwner(id string, o transcript.Owner) {
+func NoteOwner(id string, o transcript.Owner) { noteOwner(id, processOwner{owner: o}) }
+
+func noteOwner(id string, p processOwner) {
+	o := p.owner
 	if id == "" || !transcript.IsUUID(o.Account) || !transcript.IsUUID(o.Org) {
 		return
 	}
-	if prev, ok := noted.Load(id); ok && prev == o {
+	if prev, ok := noted.Load(id); ok && prev == p {
 		return
 	}
 	err := withAccounts(func(m map[string]accountRec) bool {
-		if m[id].owner() == o && time.Since(m[id].At) < 24*time.Hour {
+		if m[id].owner() == o && m[id].ProcStart == p.procStart && time.Since(m[id].At) < 24*time.Hour {
 			return false
 		}
-		m[id] = accountRec{AccountUUID: o.Account, OrgUUID: o.Org, At: time.Now().UTC()}
+		m[id] = accountRec{AccountUUID: o.Account, OrgUUID: o.Org, ProcStart: p.procStart, At: time.Now().UTC()}
 		for k, r := range m {
 			if time.Since(r.At) > accountKeep {
 				delete(m, k)
@@ -356,7 +374,7 @@ func NoteOwner(id string, o transcript.Owner) {
 		return true
 	})
 	if err == nil {
-		noted.Store(id, o)
+		noted.Store(id, p)
 	}
 }
 
@@ -400,22 +418,54 @@ func withAccounts(f func(m map[string]accountRec) bool) error {
 	return nil
 }
 
-// noteProfileSessions remembers the account of each session whose file is
-// in a cswap profile, so a resume knows it even before its transcript does.
-func noteProfileSessions(found map[string]transcript.Owner) {
-	for id, o := range found {
-		NoteOwner(id, o)
+// noteLiveOwners remembers the account each live session's process runs
+// on, so the list, a resume and a restart know it whatever its transcript
+// says.
+func noteLiveOwners(found map[string]processOwner) {
+	for id, p := range found {
+		noteOwner(id, p)
 	}
 }
 
-// ClaudeOwner is the account Claude Code session conv runs on: its
-// transcript's latest session-owner, else the cswap profile ccs saw it
-// running in.
+// processRun names one claude process for an account record: its session
+// file's procStart, else (an older Claude Code writes none) its pid.
+func processRun(pid int, procStart string) string {
+	if procStart != "" {
+		return procStart
+	}
+	return "pid " + strconv.Itoa(pid)
+}
+
+// ownerAt is the account the claude process whose session file is at path
+// (session id, procStart) runs on: a cswap profile's login, else the
+// default login, as it was when ccs first saw that process (a record of the
+// same procStart), since cswap switch changes the default login under a
+// running session. Zero when nothing says.
+func ownerAt(path, id, procStart string) transcript.Owner {
+	dir := filepath.Dir(path)
+	if dir != GetSessionsDir() {
+		return profileOwner(filepath.Dir(dir))
+	}
+	if r := cachedAccounts()[id]; procStart != "" && r.ProcStart == procStart && r.owner().Known() {
+		return r.owner()
+	}
+	l, _ := readLogin(DefaultClaudeJSON())
+	return l.Owner
+}
+
+// ClaudeOwner is the account Claude Code session conv runs on, or last ran
+// on: the account of the claude process ccs last saw it in, else its
+// transcript's latest session-owner, else an older ccs's record of the
+// cswap profile it ran in.
 func ClaudeOwner(conv transcript.Conversation) transcript.Owner {
+	r := cachedAccounts()[conv.SessionID]
+	if r.fromProcess() {
+		return r.owner()
+	}
 	if conv.Owner.Known() {
 		return conv.Owner
 	}
-	return cachedAccounts()[conv.SessionID].owner()
+	return r.owner()
 }
 
 // ResumeAccount is what to start Claude Code session id on, as --account
@@ -424,6 +474,9 @@ func ClaudeOwner(conv transcript.Conversation) transcript.Owner {
 // ErrAccount when the session ran on an account no cswap slot holds now, or
 // an older record names an email several slots share.
 func ResumeAccount(id string, o transcript.Owner) (string, error) {
+	if r := cachedAccounts()[id]; !o.Known() && r.fromProcess() {
+		o = r.owner() // where it last ran, over a transcript a resume elsewhere didn't add to
+	}
 	if !o.Known() {
 		if p := transcript.TranscriptPath(id); p != "" {
 			o = transcript.OwnerOf(p)

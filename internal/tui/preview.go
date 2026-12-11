@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"hash/maphash"
 	"html"
+	"math"
 	neturl "net/url"
 	"os/exec"
 	"path/filepath"
@@ -172,8 +173,15 @@ type previewResume struct {
 	lastRole, lastDay string
 	id                string
 	width             int
-	lastMsg           transcript.Message // the last message drawn, to check it's still there
-	lastTool          transcript.ToolUse
+	// from is the first message drawn: a big conversation is built from its
+	// newest messages back only as far as the view needs (lazyPreview), and
+	// earlier parts are put above as it scrolls back (prependPreview).
+	from int
+	// above is about how many lines the messages before from would take,
+	// so a scrollbar or a page can show the whole; 0 once from is 0.
+	above    int
+	lastMsg  transcript.Message // the last message drawn, to check it's still there
+	lastTool transcript.ToolUse
 	// heads is the header line of each message drawn as one between
 	// sessions, in order: the only lines a peer note (conv.PeerNotes)
 	// changes, so a note that changes ("✓ arrived" once the other end has
@@ -319,7 +327,14 @@ func (m model) previewLines() []string {
 	if !ok {
 		return nil // still scrolling through the list: the header alone
 	}
-	return cachedPreview(m.preview, conv, query, width)
+	return cachedPreviewNeed(m.preview, conv, query, width, m.previewNeed())
+}
+
+// previewNeed is how many of the preview's lines the view needs built:
+// what's scrolled back, a screen, and a screen more above, so scrolling back
+// builds the next part before it's reached.
+func (m model) previewNeed() int {
+	return m.previewScroll + 2*max(m.height, 24)
 }
 
 // previewInput is what the selected conversation's preview is built from;
@@ -341,7 +356,9 @@ func (m model) previewPending(conv transcript.Conversation) bool {
 }
 
 // bigPreview is a conversation whose preview takes long enough to build from
-// the start (some 20µs a message) that it's built in the background.
+// the start (some 20µs a message) that a search of it, which needs all of
+// it, is built in the background; without one it's built in parts
+// (lazyPreview).
 func bigPreview(conv transcript.Conversation) bool {
 	return len(conv.Messages)+len(conv.Tools) >= backgroundPreviewMin
 }
@@ -367,7 +384,7 @@ func (m model) previewBuildCmd() tea.Cmd {
 		return nil
 	}
 	conv, query, width, ok := m.previewInput()
-	if !ok || !bigPreview(conv) {
+	if !ok || !bigPreview(conv) || query == "" { // without a search it's built in parts (lazyPreview)
 		return nil
 	}
 	key := keyOf(conv, query, width)
@@ -447,26 +464,175 @@ func (m *model) noteSelection() tea.Cmd {
 	return tea.Tick(previewDebounce, func(time.Time) tea.Msg { return previewSettledMsg{} })
 }
 
-// cachedPreview is buildPreviewLines memoised in c; a nil c (a model built
-// without initialModel, e.g. tests) isn't memoised.
+// cachedPreview is buildPreviewLines memoised in c, the whole conversation;
+// a nil c (a model built without initialModel, e.g. tests) isn't memoised.
 func cachedPreview(c *previewCache, conv transcript.Conversation, query string, width int) []string {
+	return cachedPreviewNeed(c, conv, query, width, -1)
+}
+
+// cachedPreviewNeed is cachedPreview building, without a search, only the
+// newest need lines or so of a big conversation (lazyPreview), and putting
+// earlier parts above as need grows (scrolling back); need < 0 is all of it.
+// A search is the matches, wherever they are, so it's built whole.
+func cachedPreviewNeed(c *previewCache, conv transcript.Conversation, query string, width, need int) []string {
 	if c == nil {
 		lines, _, _ := buildPreviewFrom(conv, query, width, nil)
 		return lines
 	}
+	if need < 0 {
+		need = math.MaxInt
+	}
 	key := keyOf(conv, query, width)
 	if c.key != key {
 		from := c.resumeFor(conv, query, width)
-		if from == nil && c.background && bigPreview(conv) {
+		if from == nil && c.background && bigPreview(conv) && query != "" {
 			return nil // previewBuildCmd builds it off the UI goroutine
 		}
+		start := 0
+		if from == nil && query == "" && lazyPreview(conv) {
+			start = cutBefore(conv, len(conv.Messages)-lazyChunk)
+		}
 		var next *previewResume
-		c.lines, c.stamps, next = buildPreviewFrom(conv, query, width, from)
+		c.lines, c.stamps, next = buildPreviewRange(conv, query, width, from, start, len(conv.Messages))
+		if from == nil && next != nil && start > 0 {
+			next.above = aboveGuess(len(next.lines), start, len(conv.Messages)-start)
+		}
 		c.prompts, c.promptsOK = nil, false
 		c.key = key
 		c.setResume(from, next)
 	}
+	if query == "" {
+		c.prependPreview(conv, width, need)
+	}
 	return c.lines
+}
+
+// lazyChunk is how many messages a part of a big conversation's preview
+// holds: the first one built when it's selected, and each one put above it
+// as it's scrolled back: some 20µs a message, so a part costs a few ms.
+const lazyChunk = 100
+
+// lazyPreview is a conversation big enough to build in parts, newest first.
+func lazyPreview(conv transcript.Conversation) bool {
+	return len(conv.Messages) >= 2*lazyChunk
+}
+
+// cutBefore is where a part may start, at or a little before message i:
+// not on a note (a harness or channel line), since consecutive notes stack
+// without a blank line and a part's first can't know the one above it.
+func cutBefore(conv transcript.Conversation, i int) int {
+	if i <= 0 {
+		return 0
+	}
+	for k := i; k > max(0, i-50); k-- {
+		msg := conv.Messages[k]
+		if msg.Role == "channel" {
+			continue
+		}
+		if _, _, note := transcript.HarnessNote(msg.Text); note && msg.Role == "user" {
+			continue
+		}
+		return k
+	}
+	return i
+}
+
+// aboveGuess is about how many lines the first from messages would take,
+// going by the lines the msgs after them took: something for a scrollbar.
+func aboveGuess(lines, from, msgs int) int {
+	if from <= 0 {
+		return 0
+	}
+	return max(1, lines*from/max(msgs, 1))
+}
+
+// prependPreview puts earlier parts above the built preview of conv until it
+// holds need lines or starts at the first message. Only on the build of
+// conv now in the cache (its resume point), which is what it carries on.
+func (c *previewCache) prependPreview(conv transcript.Conversation, width, need int) {
+	for len(c.lines) < need {
+		r := c.resume
+		if r == nil || r.from <= 0 || r.id != conv.SessionID || r.width != width || !r.canResume(conv, "", width) {
+			return
+		}
+		a := cutBefore(conv, r.from-lazyChunk)
+		if a >= r.from {
+			a = 0
+		}
+		part, _, seg := buildPreviewRange(conv, "", width, nil, a, r.from)
+		joined := joinParts(part, seg, r)
+		joined.above = 0
+		if a > 0 {
+			joined.above = max(r.above-(len(joined.lines)-len(r.lines)), 1)
+		}
+		var next *previewResume
+		c.lines, c.stamps, next = buildPreviewFrom(conv, "", width, joined) // nothing new: the tail again
+		c.prompts, c.promptsOK = nil, false
+		c.resume = next
+	}
+}
+
+// joinParts is resume point r with part (seg's lines, messages seg.from to
+// r.from) above it: r's "earlier messages" line gives way to the part, a
+// new day between them gets its row, and every line number moves down.
+func joinParts(part []string, seg, r *previewResume) *previewResume {
+	body := r.lines
+	shift := len(part)
+	drop := 0
+	if len(body) >= 2 && strings.Contains(body[0], " earlier messages") {
+		drop = 2 // the "... N earlier messages" line and the blank after it
+	}
+	body = body[drop:]
+	stamps := make([]previewStamp, 0, len(seg.stamps)+len(r.stamps))
+	stamps = append(stamps, seg.stamps...)
+	var dayRow []string
+	dayAt := -1
+	if len(r.stamps) > 0 && seg.lastDay != "" {
+		if day, _, _ := strings.Cut(r.stamps[0].when, " "); day != "" && day != seg.lastDay {
+			dayAt = r.stamps[0].line - drop
+			dayRow = []string{"\033[90m  " + humanWhen(day, "Mon 2 Jan") + "\033[0m", ""}
+		}
+	}
+	at := func(line int) int { // where an old line lands
+		line -= drop
+		if dayAt >= 0 && line >= dayAt {
+			line += len(dayRow)
+		}
+		return line + shift
+	}
+	for i, st := range r.stamps {
+		st.line = at(st.line)
+		if i == 0 && dayAt >= 0 {
+			st.line = dayAt + shift // the day row, as stamp puts it
+		}
+		stamps = append(stamps, st)
+	}
+	lines := make([]string, 0, len(part)+len(body)+len(dayRow))
+	lines = append(lines, part...)
+	if dayAt >= 0 {
+		lines = append(lines, body[:dayAt]...)
+		lines = append(lines, dayRow...)
+		lines = append(lines, body[dayAt:]...)
+	} else {
+		lines = append(lines, body...)
+	}
+	heads := slices.Clone(seg.heads)
+	for _, h := range r.heads {
+		h.line = at(h.line)
+		heads = append(heads, h)
+	}
+	j := *r
+	j.lines, j.stamps, j.heads, j.from = lines, stamps, heads, seg.from
+	return &j
+}
+
+// above is about how many lines the messages not built yet would take
+// above c's lines of conv (0 when it's built from the first).
+func (c *previewCache) above(conv transcript.Conversation) int {
+	if c == nil || c.resume == nil || c.resume.id != conv.SessionID || c.key.id != conv.SessionID {
+		return 0
+	}
+	return c.resume.above
 }
 
 // keyOf is the previewKey of conv's preview. Preview lines depend only on the
@@ -749,7 +915,23 @@ func buildPreview(conv transcript.Conversation, query string, width int) ([]stri
 // only without a search, and only when st.canResume), and where it left off
 // without a search, for the next one.
 func buildPreviewFrom(conv transcript.Conversation, query string, width int, st *previewResume) ([]string, []previewStamp, *previewResume) {
+	return buildPreviewRange(conv, query, width, st, 0, len(conv.Messages))
+}
+
+// buildPreviewRange is buildPreviewFrom drawing only messages [from, to)
+// and the tool calls among them (from is ignored when resuming from st, and
+// with a search, which is the matches wherever they are). A range that
+// stops short of the end (to < len) is a part to put above what's built
+// (prependPreview): it has no tail ("N more", the queue), and its resume
+// point carries only its lines, stamps, heads and last day.
+func buildPreviewRange(conv transcript.Conversation, query string, width int, st *previewResume, from, to int) ([]string, []previewStamp, *previewResume) {
 	var msgLines []string
+	end := len(conv.Messages)
+	if query != "" || st != nil {
+		from, to = 0, end
+	}
+	to = min(max(to, 0), end)
+	from = min(max(from, 0), to)
 
 	// Find messages containing the query
 	query = strings.TrimSpace(query) // spaces alone are no search
@@ -798,7 +980,11 @@ func buildPreviewFrom(conv transcript.Conversation, query string, width int, st 
 	lastShown := -1
 	lastRole := ""
 	nextTool := 0
-	start := 0
+	start := from
+	above := 0    // set by the caller for a part built (lazyPreview), kept by a resume
+	if from > 0 { // tool calls before message from belong to the part above
+		nextTool = sort.Search(len(conv.Tools), func(i int) bool { return conv.Tools[i].At >= from })
+	}
 	var heads []peerHead
 	if st != nil { // st is used once (cachedPreview replaces it), so appends may fill its spare room
 		stamps, lastDay, lastShown, lastRole, nextTool, start = st.stamps, st.lastDay, st.lastShown, st.lastRole, st.tools, st.next
@@ -841,7 +1027,7 @@ func buildPreviewFrom(conv transcript.Conversation, query string, width int, st 
 			nextTool++
 		}
 	}
-	for i := start; i < len(conv.Messages); i++ {
+	for i := start; i < to; i++ {
 		if !shown(i) {
 			continue
 		}
@@ -969,17 +1155,23 @@ func buildPreviewFrom(conv transcript.Conversation, query string, width int, st 
 
 		lastShown = i
 	}
+	if to < end { // a part to go above: the calls before message to are the next part's
+		return msgLines, stamps, &previewResume{lines: msgLines, stamps: stamps, lastDay: lastDay, id: conv.SessionID, width: width, heads: heads, from: from, next: to}
+	}
 	drawTools(len(conv.Messages))
 
 	var next *previewResume
 	if query == "" {
+		if st != nil {
+			from, above = st.from, st.above
+		}
 		// Kept with their spare room, so the next resume appends rather than
 		// copying thousands of lines. What's handed out below is clipped, so
 		// the lines added after (the queue, "N more") are a copy the next
 		// resume can't write over. A resume replaces the cache's lines as it
 		// builds, so st is used once.
 		next = &previewResume{lines: msgLines, stamps: stamps, lastShown: lastShown, next: len(conv.Messages),
-			tools: nextTool, lastRole: lastRole, lastDay: lastDay, id: conv.SessionID, width: width, heads: heads}
+			tools: nextTool, lastRole: lastRole, lastDay: lastDay, id: conv.SessionID, width: width, heads: heads, from: from, above: above}
 		if n := len(conv.Messages); n > 0 {
 			next.lastMsg = conv.Messages[n-1]
 		}
@@ -2012,7 +2204,8 @@ func (m model) renderPreview(item listItem, height int) string {
 	if n := len(visibleMsgLines); n > 0 && end < len(msgLines) { // scrolled back: the way down
 		visibleMsgLines[n-1] = withJumpBar(visibleMsgLines[n-1], m.paneWidth()-1)
 	}
-	if top, size, ok := scrollThumb(len(msgLines), start, len(visibleMsgLines)); ok {
+	above := m.preview.above(conv) // the part not built yet, so the bar shows the whole
+	if top, size, ok := scrollThumb(above+len(msgLines), above+start, len(visibleMsgLines)); ok {
 		for i := range visibleMsgLines {
 			visibleMsgLines[i] = withBar(visibleMsgLines[i], m.paneWidth(), barCell(i, top, size))
 		}

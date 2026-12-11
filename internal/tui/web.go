@@ -159,6 +159,10 @@ type webServer struct {
 	html    []string
 	pins    []webPin
 	bodyGen uint64
+	// above is about how many lines the conversation has before raw: a big
+	// one is built only as far back as a page has asked for (blines), so a
+	// page's bodyFrom counts these too and it asks for more as it scrolls.
+	above int
 }
 
 // webBodyLines is how much of the conversation a page gets at first: its
@@ -248,7 +252,7 @@ func webDropPreview(id string) {
 	}
 	s.prevMu.Lock()
 	s.prev.drop(id)
-	s.bodyKey, s.raw, s.html, s.pins = previewKey{}, nil, nil, nil
+	s.bodyKey, s.raw, s.html, s.pins, s.above = previewKey{}, nil, nil, nil, 0
 	s.bodyGen++
 	s.prevMu.Unlock()
 }
@@ -863,17 +867,23 @@ func (s *webServer) page(snap *webSnap, cols, bodyLines int, sent *webBodySent) 
 	p.Head = ansiLines(snap.head)
 	if snap.conv != nil {
 		s.prevMu.Lock()
-		if k := keyOf(*snap.conv, snap.query, cols); k != s.bodyKey || s.raw == nil {
-			body := slices.Clone(cachedPreview(s.prev, *snap.conv, snap.query, cols)) // the cache's own lines stay as built
+		// Built only as far back as the page asks (one line more, so a
+		// conversation with more before says so): a page that scrolls back
+		// asks for more, and the rest is never built or held.
+		built := cachedPreviewNeed(s.prev, *snap.conv, snap.query, cols, bodyLines+1)
+		if k := keyOf(*snap.conv, snap.query, cols); k != s.bodyKey || s.raw == nil || len(built) != len(s.raw) {
+			body := slices.Clone(built) // the cache's own lines stay as built
 			s.pins = webPins(body, snap.query, cols)
 			s.bodyKey, s.raw = k, unmarkAll(body)
 			s.html = make([]string, len(s.raw))
 			s.bodyGen++
 		}
+		s.above = s.prev.above(*snap.conv)
 		if sent != nil && sent.ok && sent.gen == s.bodyGen && sent.lines == bodyLines {
 			p.BodySame = true
 		} else {
 			p.Body, p.BodyFrom, p.Pins = s.window(bodyLines)
+			p.BodyFrom += s.above
 			if sent != nil {
 				*sent = webBodySent{gen: s.bodyGen, lines: bodyLines, ok: true}
 			}

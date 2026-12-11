@@ -104,7 +104,7 @@ func ownerLine(o transcript.Owner) string {
 func TestScanFindsASessionInACswapProfileAndRemembersItsAccount(t *testing.T) {
 	write := sessionsFixture(t)
 	profile, _ := accountFixture(t)
-	write("1.json", os.Getpid(), "on-default")
+	write(fmt.Sprintf("%d.json", os.Getpid()), os.Getpid(), "on-default") // named by its pid, as Claude Code names it, so pidOwner finds it
 	other := exec.Command("sleep", "30")
 	if err := other.Start(); err != nil {
 		t.Fatal(err)
@@ -127,14 +127,14 @@ func TestScanFindsASessionInACswapProfileAndRemembersItsAccount(t *testing.T) {
 	if o := pidOwner(pid); o != ownerTeam {
 		t.Errorf("its account is its profile's login, by its ids: %+v", o)
 	}
-	if o := pidOwner(os.Getpid()); o.Known() {
-		t.Errorf("a default-login session's is its transcript's, not the default login's now: %+v", o)
+	if o := pidOwner(os.Getpid()); o != ownerHome {
+		t.Errorf("a default-login session's is the default login's, as ccs first saw its process: %+v", o)
 	}
-	if o := ClaudeOwner(transcript.Conversation{SessionID: "id-elsewhere"}); o != ownerTeam {
-		t.Errorf("the scan remembers its account for a session whose transcript doesn't say yet: %+v", o)
+	if o := ClaudeOwner(transcript.Conversation{SessionID: "id-elsewhere", Owner: ownerHome}); o != ownerTeam {
+		t.Errorf("the scan remembers its process's account, over its transcript's: %+v", o)
 	}
-	if o := ClaudeOwner(transcript.Conversation{SessionID: "id-on-default-" + fmt.Sprint(os.Getpid())}); o.Known() {
-		t.Errorf("nothing recorded for the default login: %+v", o)
+	if o := ClaudeOwner(transcript.Conversation{SessionID: "id-on-default-" + fmt.Sprint(os.Getpid())}); o != ownerHome {
+		t.Errorf("the default login's account is recorded too: %+v", o)
 	}
 	if a := AccountOf(transcript.Conversation{SessionID: "id-elsewhere"}); a.String() != "claude · slot 2 · Example Team" || a.Slot != 2 {
 		t.Errorf("shown as its cswap slot and organisation: %+v", a)
@@ -263,6 +263,53 @@ func TestAResumeGoesToTheSlotHoldingItsAccount(t *testing.T) {
 	}
 }
 
+// A session resumed with no CLAUDE_CONFIG_DIR while cswap had made slot 2
+// the default login runs on slot 2, though its transcript still names slot
+// 1, where it first ran: the list, a restart and a later resume all follow
+// its process, and a cswap switch while it runs doesn't move it.
+func TestADefaultLoginSessionRunsOnTheLoginItsProcessStartedWith(t *testing.T) {
+	sessionsFixture(t)
+	stubLaunch(t)
+	_, cswap := accountFixture(t)
+	def := DefaultClaudeJSON()
+	os.WriteFile(def, loginJSON(ownerTeam, "pat@example.test", "Example Team"), 0o600) // cswap switch 2
+	const id = "id-resumed"
+	projectsFixture(t, id, ownerLine(ownerHome)) // first ran on slot 1
+	pid := os.Getpid()
+	file := filepath.Join(GetSessionsDir(), fmt.Sprintf("%d.json", pid))
+	writeFile := func(start string) {
+		os.WriteFile(file, []byte(fmt.Sprintf(`{"pid":%d,"sessionId":%q,"name":"resumed","status":"idle","procStart":%q}`, pid, id, start)), 0o600)
+	}
+	writeFile("Wed Dec  9 10:00:00 2026")
+	conv := transcript.Conversation{SessionID: id, Owner: ownerHome}
+
+	ScanSessions(nil)
+	if a := AccountOf(conv); a.Slot != 2 {
+		t.Errorf("shown on the slot its process runs on, not its transcript's: %+v", a)
+	}
+	if o := pidOwner(pid); o != ownerTeam {
+		t.Errorf("a restart keeps the account it runs on: %+v", o)
+	}
+
+	os.WriteFile(def, loginJSON(ownerHome, "pat@example.test", "Example Home Org"), 0o600) // cswap switch 1 while it runs (a different size, so no cache can miss it)
+	ScanSessions(nil)
+	if a := AccountOf(conv); a.Slot != 2 {
+		t.Errorf("a switch under a running session doesn't move it: %+v", a)
+	}
+	if args, err := ResumeArgs("/bin/claude", conv, nil); err != nil || !slices.Equal(args, []string{cswap, "run", "2", "--", "--resume", id}) {
+		t.Errorf("a resume goes to the slot it last ran on, not its transcript's: %v, %v", args, err)
+	}
+	if acct, err := ResumeAccount(id, transcript.Owner{}); err != nil || acct != "2" {
+		t.Errorf("by id alone too: %q, %v", acct, err)
+	}
+
+	writeFile("Thu Dec 10 09:00:00 2026") // resumed again, now on slot 1
+	ScanSessions(nil)
+	if a := AccountOf(conv); a.Slot != 1 {
+		t.Errorf("a new process takes the default login it started with: %+v", a)
+	}
+}
+
 func TestAResumeWithNoCswapIsClaudeItself(t *testing.T) {
 	accountFixture(t)
 	CswapSequencePath = func() string { return filepath.Join(t.TempDir(), "none.json") }
@@ -346,10 +393,13 @@ func TestRestartOnAnotherAccount(t *testing.T) {
 
 func TestRestartRefusesWhenItCantTellTheAccount(t *testing.T) {
 	r := newRestartFixture(t)
-	accountFixture(t)
-	f, _ := os.OpenFile(r.transcript, os.O_APPEND|os.O_WRONLY, 0)
-	f.WriteString(ownerLine(transcript.Owner{Account: accountB, Org: orgHome}) + "\n") // a login no slot holds
-	f.Close()
+	profile, _ := accountFixture(t)
+	// Its process runs in a profile logged in as a login no slot holds.
+	os.WriteFile(filepath.Join(filepath.Dir(profile), ".claude.json"), loginJSON(transcript.Owner{Account: accountB, Org: orgHome}, "sam@example.test", "Example Home"), 0o600)
+	from := filepath.Join(GetSessionsDir(), fmt.Sprintf("%d.json", r.pid))
+	if err := os.Rename(from, filepath.Join(profile, filepath.Base(from))); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := RestartSession(RestartOpts{Name: "worker"}); !errors.Is(err, ErrAccount) || r.signalled != 0 {
 		t.Errorf("refused, and nothing stopped: %v, %d stops", err, r.signalled)
 	}

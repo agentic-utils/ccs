@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -407,19 +408,25 @@ func resumeOn(asked string, t restartTarget) (string, error) {
 	return ResumeAccount(t.id, t.owner)
 }
 
-// pidOwner is the account pid's session is logged in as when it runs in a
-// cswap profile; zero for one on the default login, whose account its
-// transcript says (cswap switch changes the default login under it).
+// pidOwner is the account pid's session runs on, from where its process
+// runs (ownerAt): its cswap profile's login, else the default login as it
+// was when ccs first saw that process. Never its transcript's, which a
+// resume on another account doesn't always add to. Zero when its session
+// file can't be read.
 func pidOwner(pid int) transcript.Owner {
 	path := sessionFilePath(pid)
-	dir := filepath.Dir(path)
-	if dir == GetSessionsDir() {
+	data, err := os.ReadFile(path)
+	if err != nil {
 		return transcript.Owner{}
 	}
-	if _, err := os.Stat(path); err != nil {
+	var f struct {
+		SessionID string `json:"sessionId"`
+		ProcStart string `json:"procStart"`
+	}
+	if json.Unmarshal(data, &f) != nil {
 		return transcript.Owner{}
 	}
-	return profileOwner(filepath.Dir(dir))
+	return ownerAt(path, f.SessionID, processRun(pid, f.ProcStart))
 }
 
 // accountFlag is --account for a session on another account, for a command

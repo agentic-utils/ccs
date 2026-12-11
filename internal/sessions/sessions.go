@@ -123,13 +123,13 @@ const KeepTicks = 3
 // names another session (/clear).
 func ScanSessions(prev map[string]LiveSession) map[string]LiveSession {
 	type candidate struct {
-		id, start, kind string
-		stat            SessionStat
+		id, start, kind, file string
+		stat                  SessionStat
 	}
 	byPid := make(map[int][]candidate)
-	accounts := map[string]transcript.Owner{} // sessions in a cswap profile: the account it is logged in as
+	accounts := map[string]processOwner{} // each live session: the account its process runs on
 	files := SessionFiles()
-	defer func() { noteProfileSessions(accounts) }()
+	defer func() { noteLiveOwners(accounts) }()
 	for _, f := range files {
 		var s struct {
 			SessionFile
@@ -141,10 +141,7 @@ func ScanSessions(prev map[string]LiveSession) map[string]LiveSession {
 			continue
 		}
 		if proc.PIDAlive(s.Pid) {
-			byPid[s.Pid] = append(byPid[s.Pid], candidate{s.SessionID, s.ProcStart, s.Kind, s.Stat()})
-			if d := filepath.Dir(f); d != GetSessionsDir() {
-				accounts[s.SessionID] = profileOwner(filepath.Dir(d))
-			}
+			byPid[s.Pid] = append(byPid[s.Pid], candidate{s.SessionID, s.ProcStart, s.Kind, f, s.Stat()})
 		}
 	}
 	// Check each process before mapping sessions: a stale file whose pid was
@@ -162,6 +159,10 @@ func ScanSessions(prev map[string]LiveSession) map[string]LiveSession {
 		for _, c := range cs {
 			if match, checked := sameStart(c.start, actual[pid]); match {
 				live[c.id] = LiveSession{PID: pid, Stat: c.stat, Start: c.start, Unverified: !checked, Kind: c.kind}
+				run := processRun(pid, c.start)
+				if o := ownerAt(c.file, c.id, run); o.Known() {
+					accounts[c.id] = processOwner{owner: o, procStart: run}
+				}
 			}
 		}
 	}

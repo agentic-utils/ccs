@@ -39,7 +39,7 @@ CCS_CPUPROFILE=cpu.out ./ccs   # record a CPU profile of the whole run (or ^T Q 
 
 ## Release Process
 
-Merging to `main` releases automatically: `.github/workflows/ci.yaml` runs tests, bumps and pushes the tag from the conventional-commit prefixes (`feat:` minor, `fix:`/other patch, breaking-change major), then GoReleaser publishes and updates the Homebrew tap. Never tag by hand; `version` in `main.go` is injected at build time.
+Merging to `main` releases automatically: `.github/workflows/ci.yaml` runs tests, bumps and pushes the tag from the conventional-commit prefixes (`feat:` minor, `fix:`/other patch, breaking-change major), then GoReleaser publishes and updates the Homebrew tap. A merge whose commits since the last tag are all `docs:` or `test:` (merge commits ignored) makes no tag and no release, since its changelog would be empty. To release one anyway, run `gh workflow run CI --ref main -f force=true`. Never tag by hand; `version` in `main.go` is injected at build time.
 
 Turn on auto-merge as soon as a PR is opened: `gh pr merge <n> --auto --merge` (a merge commit, never squash, never `--admin`). The `main: tests must pass` ruleset requires the `test` check, so GitHub merges it once CI is green, without waiting to be asked; direct pushes to `main` are refused.
 

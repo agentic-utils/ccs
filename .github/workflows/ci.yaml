@@ -5,7 +5,14 @@ on:
     branches: [main]
   # Re-run a release by hand if a push event is lost:
   # gh workflow run CI --ref main
+  # Release even when every commit since the last tag is docs or test:
+  # gh workflow run CI --ref main -f force=true
   workflow_dispatch:
+    inputs:
+      force:
+        description: Release even if every commit since the last tag is docs or test
+        type: boolean
+        default: false
 
 jobs:
   test:
@@ -28,7 +35,37 @@ jobs:
         with:
           fetch-depth: 0
 
+      # A merge whose commits since the last v* tag are all docs: or test:
+      # (merge commits ignored) makes no tag and no release: its changelog
+      # would be empty, since .goreleaser.yaml leaves those prefixes out.
+      - name: Decide whether to release
+        id: gate
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          if [ "$FORCE" = "true" ]; then
+            echo "Forced by workflow_dispatch."
+            echo "release=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          last=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+          if [ -z "$last" ]; then
+            echo "No v* tag yet."
+            echo "release=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "Commits since $last:"
+          git log "$last..HEAD" --no-merges --format=%s
+          releasing=$(git log "$last..HEAD" --no-merges --format=%s | grep -Evc '^(docs|test)(\([^)]*\))?!?:' || true)
+          if [ "$releasing" -gt 0 ]; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Only docs: and test: commits since $last: no release."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Bump version and push tag
+        if: steps.gate.outputs.release == 'true'
         id: tag
         uses: mathieudutour/github-tag-action@v7
         with:
@@ -36,13 +73,16 @@ jobs:
           default_bump: patch
 
       - name: Fetch new tag
+        if: steps.gate.outputs.release == 'true'
         run: git fetch --tags
 
       - uses: actions/setup-go@v7
+        if: steps.gate.outputs.release == 'true'
         with:
           go-version: "1.24"
 
       - name: Run GoReleaser
+        if: steps.gate.outputs.release == 'true'
         uses: goreleaser/goreleaser-action@v7
         with:
           version: "~> v2"

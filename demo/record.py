@@ -90,7 +90,7 @@ def fixtures(home):
         with open(p, "w") as f:
             json.dump({"oauthAccount": {"emailAddress": "you@example.com", "organizationName": "Example Org"}}, f)
     with open(os.path.join(cfg, "settings.json"), "w") as f:
-        json.dump({"auto_update": False, "key_layout": 2}, f)  # the current keys: no "Keys moved" note
+        json.dump({"auto_update": False, "key_layout": 4}, f)  # the current keys: no "Keys moved" note
     gh = "https://github.com/example/"
     live = {}
     orch_dir, web_orch_dir = os.path.join(cfg, "orchestrator"), os.path.join(cfg, "web-orchestrator")
@@ -272,17 +272,12 @@ def main():
         (2.4, DOWN),           # a worker with a PR ready to merge
         (2.0, "\x0f"),         # ^O its links and PRs
         (2.2, ESC),
-        (0.8, "\x13"),         # ^S the message box
-        *[(0.07, c) for c in "!git log --oneline -3"],
-        (1.5, ENTER),          # a ! command: runs in the session's folder
-        (3.0, ESC),            # closes its output
-        (0.6, ESC),            # back to the search
-        (0.6, ""),
+        (0.8, ESC),            # back to the search
         *[(0.12, c) for c in "flaky"],
         (2.0, ESC),            # clear the search
         (1.0, "\x14y"),        # ^T Y: usage screen
         (3.0, ESC),            # back
-        (1.5, "\x03"),         # quit
+        (1.5, ""),             # ends here, before a quit clears the screen
     ]
 
     pid, fd = pty.fork()

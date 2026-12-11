@@ -1547,9 +1547,12 @@ func scanFiles(files []string, numWorkers int, cutoff time.Time, maxSize int64) 
 // GetConversationsFor parses only the sessions with these ids (a Claude
 // session's transcript, else a Codex thread's rollout), newest first: what
 // a question about the running sessions needs, at a few MB instead of the
-// ~650 MB a GetConversations over every transcript holds.
+// ~650 MB a GetConversations over every transcript holds. They are parsed
+// in parallel, as a full scan's are: the running sessions' transcripts can
+// add up to a GB, which one at a time took longer than an MCP client waits
+// for session_triage.
 func GetConversationsFor(ids []string) []Conversation {
-	var out []Conversation
+	var paths []string
 	for _, id := range ids {
 		path := TranscriptPath(id)
 		if path == "" {
@@ -1558,10 +1561,43 @@ func GetConversationsFor(ids []string) []Conversation {
 		if path == "" {
 			path = AgyTranscript(id)
 		}
-		if path == "" {
-			continue
+		if path != "" {
+			paths = append(paths, path)
 		}
-		if c := parseForScan(path, time.Time{}, 1024*1024*1024); c != nil {
+	}
+	// The largest first, so the one that takes longest never waits for a
+	// worker behind the small ones.
+	size := func(p string) int64 {
+		if info, err := os.Stat(p); err == nil {
+			return info.Size()
+		}
+		return 0
+	}
+	sizes := map[string]int64{}
+	for _, p := range paths {
+		sizes[p] = size(p)
+	}
+	sort.SliceStable(paths, func(i, j int) bool { return sizes[paths[i]] > sizes[paths[j]] })
+	parsed := make([]*Conversation, len(paths))
+	next := make(chan int)
+	var wg sync.WaitGroup
+	for range min(forWorkers(), len(paths)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range next {
+				parsed[i] = parseForScan(paths[i], time.Time{}, 1024*1024*1024)
+			}
+		}()
+	}
+	for i := range paths {
+		next <- i
+	}
+	close(next)
+	wg.Wait()
+	var out []Conversation
+	for _, c := range parsed {
+		if c != nil {
 			out = append(out, *c)
 		}
 	}
@@ -1569,6 +1605,9 @@ func GetConversationsFor(ids []string) []Conversation {
 	sort.Slice(out, func(i, j int) bool { return out[i].LastTimestamp > out[j].LastTimestamp })
 	return out
 }
+
+// forWorkers is how many transcripts GetConversationsFor parses at once.
+var forWorkers = func() int { return max(runtime.NumCPU(), 2) }
 
 // ParseRange parses the lines of the Claude Code transcript at path that
 // start at or after byte from and before byte to (to <= 0: the end), so

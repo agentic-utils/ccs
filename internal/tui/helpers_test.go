@@ -125,6 +125,7 @@ func TestMain(m *testing.M) {
 	mcp.Launchctl = func(...string) (string, error) { return "", errors.New("tests run no launchctl") }
 	proc.PsTree = func() (string, error) { return "", nil } // never the machine's own processes
 	sessions.CallingSession = func() (sessions.Caller, bool) { return sessions.Caller{}, false }
+	sessions.DefaultLaunchParent = func(string) (sessions.Caller, bool) { return sessions.Caller{}, false }
 	// never the real Codex: its data folder is a temp one, and nothing is queued.
 	transcript.CodexHome = func() string { return filepath.Join(dir, "codex") }
 	sessions.CodexQueue = func(string, string) error { return errors.New("tests queue nothing") }

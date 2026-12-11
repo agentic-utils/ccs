@@ -352,7 +352,7 @@ func sessionsText(rows []SessionRow, now time.Time) string {
 func RunSessions(args []string, stdout, stderr io.Writer, load func() ([]transcript.Conversation, error)) int {
 	fs := flag.NewFlagSet("sessions", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	asJSON := fs.Bool("json", false, "print JSON: {\"sessions\": [...]}")
+	asJSON := fs.Bool("json", false, "print JSON: {\"sessions\": [...]}; with --triage, {\"stall_after_seconds\": 900, \"sessions\": [...]}")
 	all := fs.Bool("all", false, "also the sessions that aren't running (the last 60 days), and one-shot headless runs")
 	triage := fs.Bool("triage", false, "put each running session in one bucket (waiting_on_user, working, waiting_on_external, done, stalled, idle) with a one-line reason, its open PRs and next wake-up")
 	stallAfter := fs.Duration("stall-after", DefaultStallAfter, "with --triage: how long an idle session with nothing pending waits before it is stalled")

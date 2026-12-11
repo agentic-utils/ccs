@@ -77,8 +77,9 @@ type TriageRow struct {
 	WaitUntil  string `json:"wait_until,omitempty"`
 	WaitWhy    string `json:"wait_why,omitempty"`
 	waitReason string
-	LastSaid   string `json:"last_said,omitempty"`  // the last thing it or the user said, cut
-	TodosOpen  int    `json:"todos_open,omitempty"` // open items on its todos list (list_items)
+	lastLine   time.Time // its transcript's last message, for a turn gone quiet
+	LastSaid   string    `json:"last_said,omitempty"`  // the last thing it or the user said, cut
+	TodosOpen  int       `json:"todos_open,omitempty"` // open items on its todos list (list_items)
 	// TodosBlocked is how many of those wait on something (blocked_by):
 	// a session whose open todos are all blocked is waiting_on_external.
 	TodosBlocked int `json:"todos_blocked,omitempty"`
@@ -308,8 +309,29 @@ func triageOf(conv transcript.Conversation, l sessions.LiveSession, prs []github
 	if wait != nil {
 		t.WaitUntil, t.WaitWhy, t.waitReason = wait.Until.UTC().Format(time.RFC3339), wait.Why, waitText(*wait, now)
 	}
+	t.lastLine, _ = time.Parse(time.RFC3339Nano, conv.LastTimestamp)
 	t.Bucket, t.Reason = classify(r, t, lastFrom(conv), scheds, now, stallAfter)
 	return t
+}
+
+// HungAfter is how long a busy session's transcript may stay silent before
+// triage stops calling it working: no tool call of Claude Code's runs that
+// long in the foreground (Bash stops at 10 minutes), and an API call answers
+// within minutes. A running subagent writes its own transcript, so a turn
+// waiting on one isn't judged by this. Process CPU says nothing here: a turn
+// waiting on the API, or on a command that sleeps, sits at 0% too.
+const HungAfter = time.Hour
+
+// quietTurn is how long t's busy turn has written nothing to its
+// transcript, 0 while it's under HungAfter or a subagent runs for it.
+func quietTurn(t TriageRow, now time.Time) time.Duration {
+	if t.lastLine.IsZero() || t.Subagents > 0 {
+		return 0
+	}
+	if d := now.Sub(t.lastLine); d >= HungAfter {
+		return d
+	}
+	return 0
 }
 
 // classify picks t's bucket and says why in one line.
@@ -325,7 +347,10 @@ func classify(r SessionRow, t TriageRow, said string, scheds []transcript.Schedu
 			return BucketWaitingOnUser, "asks you: " + cut(q, 160)
 		}
 		return BucketWaitingOnUser, "waiting on you: " + cmpOr(r.WaitingFor, "a menu or prompt")
-	case "busy", "shell":
+	case "busy":
+		if q := quietTurn(t, now); q > 0 {
+			return BucketStalled, "mid-turn for " + cmpOr(t.Idle, shortAgo(q)) + " with nothing written for " + shortAgo(q) + ": hung, or stuck in a foreground command"
+		}
 		return BucketWorking, "mid-turn for " + cmpOr(t.Idle, "a moment")
 	}
 	if said != "" && transcript.Asks(said) {
@@ -356,6 +381,11 @@ func classify(r SessionRow, t TriageRow, said string, scheds []transcript.Schedu
 		return BucketWaitingOnUser, strings.Join(ready, ", ") + " ready to merge: needs your go"
 	}
 	var ext []string
+	if r.Status == "shell" && t.Tasks == 0 {
+		// Claude Code's idle with a shell still running in the background:
+		// the turn is over, and that shell is what it waits on.
+		ext = append(ext, "a shell running in the background")
+	}
 	if t.WaitUntil != "" {
 		ext = append(ext, t.waitReason)
 	}
@@ -503,7 +533,7 @@ func allBlocked(r *TriageRow, todos *sessions.List, now time.Time) {
 func standingOrchestrators(rows []TriageRow, c reapContext) {
 	for i := range rows {
 		r := &rows[i]
-		if r.Bucket != BucketDone && r.Bucket != BucketStalled || !c.orchestrates(*r) {
+		if r.Bucket != BucketDone && r.Bucket != BucketStalled || r.Status == "busy" || !c.orchestrates(*r) {
 			continue
 		}
 		if n := c.runningKids[r.Name]; n > 0 {

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
@@ -257,5 +258,69 @@ func TestRenamedSessionKeepsItsAdoption(t *testing.T) {
 		if got := ParentNamesLoaded(convs[2:]); got["w-id"] != "sub-orch" {
 			t.Fatalf("only the worker loaded: its parent is sub-orch, got %v", got)
 		}
+	}
+}
+
+// A launch from outside any session (^X N, a shell) goes under the
+// orchestrator in orchestrator.json, so ccs watch may close it once it's
+// finished; never over a record of its own, a detach, a released
+// orchestrator, or the orchestrator itself.
+func TestRecordLaunchParentDefaultsToOrchestrator(t *testing.T) {
+	path := state.OrchestratorPath()
+	writeOrch := func(body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		os.WriteFile(path, []byte(body), 0o600)
+	}
+	t.Cleanup(func() { os.Remove(path) })
+	callAs(t, Caller{}, false)
+
+	os.Remove(path)
+	recordLaunchParent("loose", 0)
+	if _, ok := LoadParents().Parents["loose"]; ok {
+		t.Error("no orchestrator: no parent")
+	}
+
+	writeOrch(`{"session_id":"orch-id"}`)
+	if rec, ok := recordLaunchParent("worker", 0); !ok || rec.Source != SourceDefault {
+		t.Fatalf("recorded as the default: %+v %v", rec, ok)
+	}
+	if r := LoadParents().Parents["worker"]; r.Parent != "orchestrator" || r.ParentID != "orch-id" || r.Source != SourceDefault {
+		t.Errorf("under the orchestrator, its default name: %+v", r)
+	}
+	if _, ok := recordLaunchParent("worker", 0); !ok {
+		t.Error("its own default record is refreshed (the second call, once the pid is known)")
+	}
+
+	setParent("kept", "", Caller{ID: "sub-id", Name: "sub"})
+	recordLaunchParent("kept", 0)
+	if r := LoadParents().Parents["kept"]; r.Parent != "sub" {
+		t.Errorf("a record of its own stays: %+v", r)
+	}
+
+	WithParents(func(f *ParentsFile) bool {
+		if f.Detached == nil {
+			f.Detached = map[string]time.Time{}
+		}
+		f.Detached["free"] = time.Now()
+		return true
+	})
+	recordLaunchParent("free", 0)
+	if _, ok := LoadParents().Parents["free"]; ok {
+		t.Error("a detached name stays detached")
+	}
+
+	writeOrch(`{"session_id":"orch-id","name":"boss"}`)
+	recordLaunchParent("boss", 0)
+	if _, ok := LoadParents().Parents["boss"]; ok {
+		t.Error("never the orchestrator's own parent")
+	}
+
+	writeOrch(`{"session_id":"orch-id","released":true}`)
+	recordLaunchParent("after-release", 0)
+	if _, ok := LoadParents().Parents["after-release"]; ok {
+		t.Error("a released orchestrator takes nothing")
 	}
 }

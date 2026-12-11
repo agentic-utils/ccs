@@ -227,6 +227,9 @@ type PREvent struct {
 	// On claimed: the running session the claim was taken from (ccs claim
 	// --take, or by its orchestrator), which was told.
 	TakenFrom string `json:"taken_from,omitempty"`
+	// CaughtUp: rebuilt after a gap in the watch (catchup.go), at the time it
+	// happened, rather than seen as it changed.
+	CaughtUp bool `json:"caught_up,omitempty"`
 }
 
 // Where a PR came from, as WatchedPR.Origin and the new event say it.
@@ -418,7 +421,7 @@ func runWatch(args []string, checkOnly bool) int {
 	takeCallCounts()
 	for {
 		start := time.Now()
-		if err := watchPass(*author, *owner, start, passOpts{streams: st}); err != nil {
+		if err := watchPass(*author, *owner, start, passOpts{streams: st, gapAfter: CatchUpAfter(*interval)}); err != nil {
 			fmt.Fprintln(os.Stderr, "ccs watch:", err)
 			state.LogActivity("pr watch: %v", err)
 		} else {
@@ -453,7 +456,7 @@ func runWatch(args []string, checkOnly bool) int {
 		}
 		if !waitStreams(stopped, st, *interval, func(prs []string, first time.Time) {
 			at := time.Now()
-			if err := watchPass(*author, *owner, at, passOpts{streams: st, quick: prs}); err != nil {
+			if err := watchPass(*author, *owner, at, passOpts{streams: st, quick: prs, gapAfter: CatchUpAfter(*interval)}); err != nil {
 				fmt.Fprintln(os.Stderr, "ccs watch:", err)
 				state.LogActivity("pr watch: quick pass: %v", err)
 				return
@@ -560,6 +563,11 @@ func WatchPass(author, owner string, now time.Time) error {
 type passOpts struct {
 	streams *Streamer
 	quick   []string
+	// gapAfter: a full pass whose last full pass is older than this catches
+	// up on what each PR did meanwhile (catchup.go); 0 never. catchUp is set
+	// by the pass itself when it does.
+	gapAfter time.Duration
+	catchUp  bool
 }
 
 // reads says a quick pass reads pr.
@@ -570,6 +578,10 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 	seeding := !ok || old.Author != author || old.Owner != owner
 	if seeding && opts.quick != nil {
 		return errors.New("a quick pass needs a full pass's state first")
+	}
+	if !seeding && gapped(old, now, opts.gapAfter) {
+		// After a gap: a full pass, whatever woke it, and it catches up.
+		opts.quick, opts.catchUp = nil, true
 	}
 	if seeding {
 		old = PRWatchState{Author: author, Owner: owner, Started: now, PRs: map[string]*WatchedPR{}}
@@ -756,12 +768,31 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 		prev := o
 		if prev == nil || prev.State != "open" {
 			emit(n, "new")
+			if created := parseTime(n.CreatedAt); opts.catchUp && created.After(old.Updated) && created.Before(now) {
+				events[len(events)-1].At, events[len(events)-1].CaughtUp = created.UTC().Format(time.RFC3339), true
+			}
 			prev = &WatchedPR{State: "open"}
 		}
+		// seen is what the checks and the review are diffed against: what was
+		// known, or after a gap the state the catch-up ended in.
+		seen := prev
+		if opts.catchUp && n.FullAt.Equal(now) && (o == nil || o.State == "open") {
+			from := old.Updated
+			if o != nil && !o.FullAt.IsZero() {
+				from = o.FullAt
+			} else if o == nil {
+				if c := parseTime(n.CreatedAt); c.After(from) {
+					from = c
+				}
+			}
+			if ev, s, ok := caughtUp(n, *prev, o != nil, from, now, n.Head, n.ReviewDecision); ok {
+				events, seen = append(events, ev...), &s
+			}
+		}
 		switch {
-		case n.Checks == "failing" && (prev.Checks != "failing" || prev.Head != n.Head):
+		case n.Checks == "failing" && (seen.Checks != "failing" || seen.Head != n.Head):
 			emit(n, "checks_failing")
-		case n.Checks == "success" && o != nil && o.State == "open" && prev.Checks != "success":
+		case n.Checks == "success" && o != nil && o.State == "open" && seen.Checks != "success":
 			emit(n, "checks_passed")
 		}
 		if n.Conflicts && !prev.Conflicts {
@@ -769,7 +800,7 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 		}
 		// A reviewer's verdict, as it lands and whatever the checks say: ready
 		// and needs_review only speak once everything else is in order.
-		if n.Review != prev.Review && (n.Review == "approved" || n.Review == "changes_requested") {
+		if n.Review != seen.Review && (n.Review == "approved" || n.Review == "changes_requested") {
 			emit(n, n.Review)
 		}
 		if !n.threadsUnknown {
@@ -821,8 +852,10 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 		next.PRs[p.URL] = &n
 		if !seeding {
 			n.MergedBy, n.Merge = local.merger(&n, parseTime(n.MergedAt))
+			endAt := endedCatchUp(&events, &n, o, opts.catchUp, old.Updated, now)
 			notNeeded(&n, o)
 			emit(&n, "merged")
+			retime(&events, opts.catchUp, cmp.Or(parseTime(n.MergedAt), endAt), now)
 			if n.BlockedBy = order.early(n.URL, parseTime(n.MergedAt)); len(n.BlockedBy) > 0 {
 				emit(&n, "merged_early") // before what it was to wait for
 			}
@@ -854,14 +887,20 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 			n.MergedBy, n.Merge = local.merger(&n, parseTime(mergedAt))
 		}
 		next.PRs[url] = &n
+		endAt := endedCatchUp(&events, &n, o, opts.catchUp, old.Updated, now)
 		notNeeded(&n, o)
 		emit(&n, ended)
+		retime(&events, opts.catchUp, cmp.Or(parseTime(mergedAt), endAt), now)
 		if n.BlockedBy = order.early(url, parseTime(mergedAt)); ended == "merged" && len(n.BlockedBy) > 0 {
 			emit(&n, "merged_early")
 		}
 	}
 	if AutoClaim {
 		events = append(events, claimOpeners(&next, now)...)
+	}
+	if opts.catchUp {
+		events = caughtUpOrder(events)
+		state.LogActivity("pr watch: caught up after %s without a full pass", now.Sub(old.Updated).Round(time.Second))
 	}
 	if seeding {
 		events = append([]PREvent{{At: now.UTC().Format(time.RFC3339), Event: "watch_started", Review: fmt.Sprintf("%d open PRs by %s in %s", len(open), author, cmp.Or(owner, "any owner"))}}, events...)
@@ -1490,9 +1529,11 @@ func prDetailsPass(open []WatchedPR, old map[string]*WatchedPR, now time.Time, o
 	for i, p := range open {
 		was := old[p.URL]
 		var skip bool
-		if o.quick != nil {
+		switch {
+		case o.catchUp: // every PR is read, so it can be caught up on
+		case o.quick != nil:
 			skip = was != nil && !o.reads(p.URL)
-		} else {
+		default:
 			skip = was != nil && prSettled(was, p, now, o.streams.streamed(p.URL, was.FullAt))
 		}
 		if skip {

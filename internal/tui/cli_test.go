@@ -33,8 +33,8 @@ func TestHelpTextListsEveryKey(t *testing.T) {
 	for prefix, pairs := range map[string][]string{"Ctrl+X ": chordXPairs, "Ctrl+T ": chordTPairs} {
 		for i := 0; i < len(pairs); i += 2 {
 			k := pairs[i]
-			if k == keyEsc {
-				k = "Esc"
+			if k == "^C" {
+				k = "Ctrl+C"
 			}
 			keys = append(keys, prefix+k)
 		}

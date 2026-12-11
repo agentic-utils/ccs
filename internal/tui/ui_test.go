@@ -2112,7 +2112,7 @@ func TestMovedKeysNoteOnce(t *testing.T) {
 	}
 	os.WriteFile(state.SettingsPath, []byte(`{"table":true}`), 0o600) // an older install
 	m.noteMovedKeys(loadSettings())
-	if want := keysMovedNote(0); m.errorMsg != want || m.noteMsg != want || !strings.Contains(want, "^T T table") || !strings.Contains(want, "^X Esc interrupts") {
+	if want := keysMovedNote(0); m.errorMsg != want || m.noteMsg != want || !strings.Contains(want, "^T T table") || !strings.Contains(want, "^X ^C (Ctrl held for both) interrupts") {
 		t.Errorf("an older install gets the grey note once, every move since: %q", m.errorMsg)
 	}
 	if s := loadSettings(); s.KeyLayout != keyLayout {
@@ -2127,8 +2127,15 @@ func TestMovedKeysNoteOnce(t *testing.T) {
 	os.WriteFile(state.SettingsPath, []byte(`{"key_layout":2}`), 0o600)
 	m = initialModel(nil, "", nil)
 	m.noteMovedKeys(loadSettings())
-	if strings.Contains(m.errorMsg, "^T T table") || !strings.Contains(m.errorMsg, "^X Esc interrupts") {
-		t.Errorf("layout 2: only the Esc move: %q", m.errorMsg)
+	if strings.Contains(m.errorMsg, "^T T table") || !strings.Contains(m.errorMsg, "Esc only leaves") || !strings.Contains(m.errorMsg, "^X ^C") {
+		t.Errorf("layout 2: only the Esc and ^X ^C moves: %q", m.errorMsg)
+	}
+	// One told about layout 3 (^X Esc interrupted) hears only of ^X ^C.
+	os.WriteFile(state.SettingsPath, []byte(`{"key_layout":3}`), 0o600)
+	m = initialModel(nil, "", nil)
+	m.noteMovedKeys(loadSettings())
+	if strings.Contains(m.errorMsg, "Esc only leaves") || !strings.Contains(m.errorMsg, "^X ^C (Ctrl held for both) interrupts") {
+		t.Errorf("layout 3: only the ^X ^C move: %q", m.errorMsg)
 	}
 }
 

@@ -182,6 +182,7 @@ var mcpTools = []map[string]any{
 				"name":     map[string]any{"type": "string", "description": "the session's name: letters, digits, '.', '_' and '-'"},
 				"brief":    map[string]any{"type": "string", "description": "its first prompt"},
 				"resume":   map[string]any{"type": "string", "description": "a session id to resume instead (or as well)"},
+				"force":    map[string]any{"type": "boolean", "description": "resume the conversation even while a live process already has it open (refused otherwise, naming its pid and tab: two processes would write one transcript)"},
 				"cwd":      map[string]any{"type": "string", "description": "absolute path of the folder to start in"},
 				"agent":    map[string]any{"type": "string", "enum": []string{"claude", "codex", "agy"}, "description": "the agent to start: claude (default), codex, or agy (Gemini). An agy session in a folder it hasn't seen stops at agy's folder-trust question in its tab, so the call says it is still starting until that is answered"},
 				"codex":    map[string]any{"type": "boolean", "description": "older spelling of agent codex; refused when agent names another"},
@@ -476,7 +477,7 @@ func mcpSessionCall(name string, raw json.RawMessage) (string, error) {
 	var a struct {
 		Name, Brief, Resume, Cwd, Parent, Agent string
 		Account                                 string
-		Codex, Agy                              bool
+		Codex, Agy, Force                       bool
 		Preamble                                *bool
 	}
 	if len(raw) > 0 {
@@ -505,7 +506,7 @@ func mcpSessionCall(name string, raw json.RawMessage) (string, error) {
 	}
 	a.Codex, a.Agy = codex, agy
 	return capped("launch_session", a.Name, a.Name+" is still starting: check with list_sessions in a minute (its parent is recorded already; the outcome goes to ccs's activity log)", func() (string, error) {
-		l, err := launchFn(sessions.LaunchOpts{Name: a.Name, Brief: a.Brief, Resume: a.Resume, Cwd: a.Cwd, Codex: a.Codex, Agy: a.Agy, Account: a.Account, NoPreamble: a.Preamble != nil && !*a.Preamble, RecordParent: true})
+		l, err := launchFn(sessions.LaunchOpts{Name: a.Name, Brief: a.Brief, Resume: a.Resume, Cwd: a.Cwd, Codex: a.Codex, Agy: a.Agy, Account: a.Account, NoPreamble: a.Preamble != nil && !*a.Preamble, RecordParent: true, Force: a.Force})
 		if err != nil {
 			return "", err
 		}

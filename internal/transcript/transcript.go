@@ -151,6 +151,7 @@ type RawMessage struct {
 	IsAPIError     bool   `json:"isApiErrorMessage"` // a surfaced API failure (synthetic reply)
 	APIErrorStatus int    `json:"apiErrorStatus"`
 	Error          string `json:"error"`
+	APIErrorKind   string `json:"apiError"` // what went wrong, when Claude Code knows more than error says (computer_slept)
 	Timestamp      string `json:"timestamp"`
 	IsMeta         bool   `json:"isMeta"`     // harness-injected (e.g. the local-command caveat), not typed
 	Entrypoint     string `json:"entrypoint"` // cli, claude-desktop, sdk-ts (T3 Code) = interactive; sdk-cli = claude -p
@@ -718,7 +719,7 @@ func parseLine(conv *Conversation, line []byte) bool {
 	case "assistant":
 		conv.turnStirred = true
 		if raw.IsAPIError {
-			conv.LastError = strings.TrimSpace(fmt.Sprintf("%s %s", strconv.Itoa(raw.APIErrorStatus), raw.Error))
+			conv.LastError = apiErrorText(raw.APIErrorStatus, raw.Error, raw.APIErrorKind)
 			conv.LastErrorTs = raw.Timestamp
 		}
 		// Each reply's usage counts the whole conversation it was sent, so
@@ -3510,3 +3511,18 @@ func ShortAddr(a string) string {
 
 // subagentMetaGlob is filepath.Glob, counted in tests.
 var subagentMetaGlob = filepath.Glob
+
+// apiErrorText is an API error as LastError keeps it: the status, the
+// error, and Claude Code's own name for it when that says more (a status of
+// 0 and "server_error" for a stream cut by the Mac sleeping, whose apiError
+// is computer_slept).
+func apiErrorText(status int, err, kind string) string {
+	parts := []string{strconv.Itoa(status), err}
+	if status == 0 && kind != "" {
+		parts[0] = ""
+	}
+	if kind != "" && kind != err {
+		parts = append(parts, kind)
+	}
+	return strings.Join(strings.Fields(strings.Join(parts, " ")), " ")
+}

@@ -361,7 +361,7 @@ func LockPRWatch() (*os.File, error) {
 // parsed, for `ccs watch install` (CheckWatchFlags).
 func runWatch(args []string, checkOnly bool) int {
 	fs := flag.NewFlagSet("watch", flag.ContinueOnError)
-	interval := fs.Duration("interval", 3*time.Minute, "time between passes")
+	interval := fs.Duration("interval", 3*time.Minute, "time between full passes, and between checks of the running sessions (on their own clock, so a slow pass never holds them up)")
 	author := fs.String("author", "", "PR author (default: the user gh is logged in as)")
 	owner := fs.String("owner", "", "GitHub owner (org or user) whose repos to watch (default: every owner)")
 	once := fs.Bool("once", false, "make one pass and exit")
@@ -420,6 +420,29 @@ func runWatch(args []string, checkOnly bool) int {
 		go func() { <-stopped.Done(); cancel() }() // caught once: a second signal stops it at once
 	}
 	takeCallCounts()
+	var tick func() // one session tick: triage, events and reaping
+	if f := SessionTick; f != nil && !*noSessionEvents {
+		tick = func() {
+			o := SessionTickOpts{StallAfter: *stallAfter, ReapAfter: *reapAfter, Now: time.Now(), NudgeTodos: !*noNudge, TreeWidth: !*noTreeWidth}
+			if *noReap || *reapAfter <= 0 {
+				o.ReapAfter = 0
+			}
+			if err := f(o); err != nil {
+				fmt.Fprintln(os.Stderr, "ccs watch:", err)
+				state.LogActivity("session events: %v", err)
+			}
+		}
+	}
+	if tick != nil && !*once {
+		// Sessions are triaged on their own clock, never after a PR pass:
+		// a pass stalled on GitHub (timeouts, a Mac sleeping through one)
+		// would otherwise leave sessions unwatched for hours, to be judged
+		// on their first sight by idleness nobody saw.
+		ctx, stopTicks := context.WithCancel(stopped)
+		done := make(chan struct{})
+		go func() { defer close(done); sessionTicks(ctx, *interval, tick) }()
+		defer func() { stopTicks(); <-done }()
+	}
 	for {
 		start := time.Now()
 		if err := watchPass(*author, *owner, start, passOpts{streams: st, gapAfter: CatchUpAfter(*interval)}); err != nil {
@@ -435,17 +458,10 @@ func runWatch(args []string, checkOnly bool) int {
 		if stopped.Err() != nil {
 			return 0
 		}
-		if SessionTick != nil && !*noSessionEvents {
-			o := SessionTickOpts{StallAfter: *stallAfter, ReapAfter: *reapAfter, Now: time.Now(), NudgeTodos: !*noNudge, TreeWidth: !*noTreeWidth}
-			if *noReap || *reapAfter <= 0 {
-				o.ReapAfter = 0
-			}
-			if err := SessionTick(o); err != nil {
-				fmt.Fprintln(os.Stderr, "ccs watch:", err)
-				state.LogActivity("session events: %v", err)
-			}
-		}
 		if *once {
+			if tick != nil {
+				tick() // --once: the sessions after the pass, as one pass of each
+			}
 			if SessionTickDrain != nil {
 				SessionTickDrain() // closes the tick started finish before the process goes
 			}
@@ -467,6 +483,25 @@ func runWatch(args []string, checkOnly bool) int {
 			logPassSpend("quick", st, at)
 		}) {
 			return 0
+		}
+	}
+}
+
+// sessionTicks runs tick at once and then every interval, apart from the
+// PR passes, until ctx ends. A tick that runs long delays the next; ticks
+// never overlap.
+func sessionTicks(ctx context.Context, interval time.Duration, tick func()) {
+	if interval <= 0 {
+		interval = 3 * time.Minute // a ticker needs a positive period
+	}
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		tick()
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
 		}
 	}
 }

@@ -416,7 +416,7 @@ func worthTelling(row TriageRow, tail turnTail) []string {
 	if err := tail.Conv.LastError; err != "" {
 		why = append(why, "hit an API error: "+cut(strings.Join(strings.Fields(err), " "), 160))
 	}
-	if label, ok := toldBuckets[row.Bucket]; ok {
+	if label, ok := toldBuckets[row.Bucket]; ok && row.APIError == "" { // stalled on an API error: said above
 		if row.Reason != "" {
 			label += " (" + row.Reason + ")"
 		}

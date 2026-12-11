@@ -60,6 +60,11 @@ func TestMain(m *testing.M) {
 	state.MarksPath = filepath.Join(dir, "sessions.json")
 	state.LaunchDir = func() string { return filepath.Join(dir, "launch") }
 	startingTabs = func() []sessions.StartingTab { return nil } // no launch is starting unless a test says so
+	// ccs watch has known every session for long, unless a test says otherwise (firstSightHold).
+	readWatchFirstSeen = watchFirstSeen
+	watchFirstSeen = func() func(string) (time.Time, bool) {
+		return func(string) (time.Time, bool) { return time.Time{}, true }
+	}
 	sessions.OpenLaunchTab = func(string) (string, error) { return "", errors.New("tests open no tabs") }
 	sessions.RetypeLauncher = func(string, string) error { return errors.New("tests type into no tabs") }
 	sessions.CheckLaunchShell = func() error { return nil }

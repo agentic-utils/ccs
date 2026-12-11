@@ -1292,3 +1292,22 @@ func TestUnwrapPasted(t *testing.T) {
 		}
 	}
 }
+
+// A stream the Mac's sleep cut short: status 0 and a generic error, with
+// Claude Code's own name for it in apiError, which LastError keeps.
+func TestAPIErrorKindKept(t *testing.T) {
+	var c Conversation
+	ParseLine(&c, []byte(`{"type":"assistant","isApiErrorMessage":true,"error":"server_error","apiError":"computer_slept","message":{"model":"<synthetic>","content":[{"type":"text","text":"API Error: Your computer went to sleep mid-response"}],"usage":{"input_tokens":0,"output_tokens":0}},"timestamp":"2026-09-29T10:05:00Z"}`))
+	if c.LastError != "server_error computer_slept" || c.LastErrorTs != "2026-09-29T10:05:00Z" {
+		t.Errorf("LastError = %q at %q", c.LastError, c.LastErrorTs)
+	}
+	for _, tc := range []struct {
+		status    int
+		err, kind string
+		want      string
+	}{{429, "rate_limit", "", "429 rate_limit"}, {0, "server_error", "", "0 server_error"}, {529, "overloaded", "overloaded", "529 overloaded"}, {500, "server_error", "computer_slept", "500 server_error computer_slept"}} {
+		if got := apiErrorText(tc.status, tc.err, tc.kind); got != tc.want {
+			t.Errorf("apiErrorText(%d, %q, %q) = %q, want %q", tc.status, tc.err, tc.kind, got, tc.want)
+		}
+	}
+}

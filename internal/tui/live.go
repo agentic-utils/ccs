@@ -280,7 +280,7 @@ func (m *model) applyLive(updated []transcript.Conversation) {
 	for _, item := range items {
 		match := shown[item.conv.SessionID]
 		if _, changed := byID[item.conv.SessionID]; changed {
-			match = len(terms) == 0 || transcript.QueryMatches(item.searchLower, item.conv.Title, terms) // updateFilter's rule
+			match = len(terms) == 0 || m.matchItem(&item, terms) // updateFilter's rule, its rank afresh
 			// Most appends are tool calls: HITS only moves with new messages.
 			if m.hits != nil && newMessages[item.conv.SessionID] {
 				delete(m.hits.byID, item.conv.SessionID)

@@ -113,6 +113,56 @@ func TestMenuLettersGoToTheSearch(t *testing.T) {
 	}
 }
 
+// A question that comes up while the search holds text (or after a stray
+// letter went there) gets the keys once the search is cleared, behind the
+// guard: a key still being typed into the search is dropped, and the next
+// one, once you've paused, is the menu's. The search draws no cursor while
+// the menu has the keys, so focus never looks like it's in the search.
+func TestMenuGetsKeysBackWhenSearchClears(t *testing.T) {
+	m, calls, tick := menuPane(t, colour())
+	if m.searchHasKeys() {
+		t.Error("the menu has the keys, yet the search row draws its cursor")
+	}
+	m.textInput.SetValue("q") // typed before the question came up (the list left unfiltered, so the selection stays)
+	if m.heldKeysActive() {
+		t.Fatal("a search being typed has the keys")
+	}
+	if !m.searchHasKeys() {
+		t.Error("the search has the keys but draws no cursor")
+	}
+	m = keyType(m, tea.KeyBackspace)
+	if m.selectedSession() != "live" {
+		t.Fatalf("clearing the search moved the selection to %q", m.selectedSession())
+	}
+	if !m.heldKeysActive() || m.menuLeft != "" {
+		t.Fatalf("a cleared search gives the menu the keys back: active %v, left %q", m.heldKeysActive(), m.menuLeft)
+	}
+	if m.searchHasKeys() {
+		t.Error("the menu has the keys again, yet the search row draws its cursor")
+	}
+	m = keyType(m, tea.KeyEnter) // still typing: dropped, never sent
+	if len(*calls) != 0 || !strings.Contains(m.heldNote, "paused") || m.textInput.Value() != "" {
+		t.Fatalf("a key right after clearing is dropped: calls %+v note %q search %q", *calls, m.heldNote, m.textInput.Value())
+	}
+	tick(2 * time.Second)
+	m = press(m, "j")
+	if m.textInput.Value() != "" || !strings.Contains(strip2(m.View()), "enter sends → Green") {
+		t.Fatalf("after a pause, j is the menu's: search %q\n%s", m.textInput.Value(), strip2(m.View()))
+	}
+
+	// Left with Esc, it stays left when a search is typed and cleared.
+	m, _, _ = menuPane(t, colour())
+	m = keyType(m, tea.KeyEsc)
+	if m.menuLeft != "q1" {
+		t.Fatalf("Esc leaves the menu: left %q", m.menuLeft)
+	}
+	m.textInput.SetValue("q")
+	m = keyType(m, tea.KeyBackspace)
+	if m.selectedSession() != "live" || m.heldKeysActive() {
+		t.Error("a menu left with Esc took the keys back when the search cleared")
+	}
+}
+
 // Esc leaves the menu for the list: ↑/↓ then move the list, coming back to
 // it by selecting it again gives the menu the keys, as do → and Tab; ^P/^N
 // always move the list, menu or not.

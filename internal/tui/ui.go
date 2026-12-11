@@ -1484,11 +1484,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if n.showUsage || n.helpOpen || n.popupOpen() { // another screen took over: the pane loses the keys
 		n.heldFocus = false
 	}
-	// A search being typed takes the keys from a held menu for good: clearing
-	// it doesn't give them back; selecting the session again or → does.
+	// A search being typed has the keys (heldKeysActive). Clearing it gives
+	// them back to the selected session's menu, unless it was left with
+	// Esc, behind the guard (heldGuard), so keys still being typed into the
+	// search (a backspace, then Enter) are dropped rather than answer it.
 	if n.textInput.Value() != "" {
-		if h, _, ok := n.selectedHeld(); ok {
-			n.heldFocus, n.menuLeft = false, h.ID
+		n.heldFocus = false
+	} else if m.textInput.Value() != "" {
+		if h, _, ok := n.selectedHeld(); ok && n.menuLeft != h.ID {
+			n.heldAutoAt = heldNow()
 		}
 	}
 	n.showMenu(n.heldShown())

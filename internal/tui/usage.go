@@ -880,11 +880,15 @@ func (m model) searchRowParts() (prefix, usage, count string) {
 	}
 	pad := m.width - 2 - 2 - 40 - lipgloss.Width(usage) - len(count) - 1 // 2 for indent, 2 for "> ", 40 for textInput, -1 to shift left
 	search := m.textInput
-	if m.chatFocus {
-		search.Blur() // typing goes to a message box; one cursor on screen
+	if !m.searchHasKeys() {
+		search.Blur() // typing goes to a message box or a held menu; one cursor on screen
 	}
 	return "  " + search.View() + strings.Repeat(" ", max(pad, 1)), usage, count
 }
+
+// searchHasKeys: typing goes to the search, so it draws its cursor; not
+// while the message box or a held question's menu has the keys.
+func (m model) searchHasKeys() bool { return !m.chatFocus && !m.heldKeysActive() }
 
 // accountSpan is the screen columns [start, end) of the account email in the
 // search row, or ok=false when it isn't shown.

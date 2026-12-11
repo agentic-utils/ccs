@@ -156,9 +156,10 @@ func (m *model) noteGone(held map[string]mcp.HeldPrompt) {
 }
 
 // heldGuard and heldGuardGap pause the answer pane when ccs focused it by
-// itself (auto-select): keys in its first heldGuard, or while keys still
-// come less than heldGuardGap apart, were meant for the search or a message
-// box, so they're dropped with a note rather than answering the prompt.
+// itself (auto-select, or a cleared search handing the keys back): keys in
+// its first heldGuard, or while keys still come less than heldGuardGap
+// apart, were meant for the search or a message box, so they're dropped
+// with a note rather than answering the prompt.
 const (
 	heldGuard    = time.Second
 	heldGuardGap = 600 * time.Millisecond

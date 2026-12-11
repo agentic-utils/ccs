@@ -486,8 +486,9 @@ func (h *Holder) Reconcile(live map[string]sessions.LiveSession) {
 // prompt's wait with a newer time, or `idle`. So each prompt is bound to the
 // first wait stamped no earlier than its arrival (less waitSlack); an older
 // wait still on show is the file not caught up yet, never this prompt's.
-// Once bound, the status leaving `waiting`, or a newer wait, means it was
-// answered in its tab. A session missing from a scan (file unreadable or
+// Once bound, the status leaving `waiting` with a stamp no older than that
+// wait, or a newer wait, means it was answered in its tab; a status stamped
+// before the wait is a scan read before it began, and changes nothing. A session missing from a scan (file unreadable or
 // mid-rewrite) is unknown and keeps the copy; it ends only when its claude
 // process, as last seen, has exited.
 //
@@ -531,6 +532,13 @@ func (h *Holder) settled(p *heldPrompt, live map[string]sessions.LiveSession, no
 		case was > 0 && at > was:
 			return "answered in its tab" // the next prompt's wait
 		}
+		return ""
+	}
+	if was > 0 && at > 0 && at < was {
+		// A status stamped before this prompt's own wait was read before
+		// that wait began: a live tick's scan started just ahead of the
+		// hook (the session busy on the call that asks) and applied after
+		// it registered. Answering it in its tab stamps a newer status.
 		return ""
 	}
 	if was == 0 && now.Sub(p.at) < tabGrace {

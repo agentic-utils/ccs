@@ -230,15 +230,64 @@
     clearTimeout(draftT);
     draftT = setTimeout(() => { draftT = 0; syncDraft(true); }, 300);
   });
+  // An image into the session's box as [Image #N], one at a time, through
+  // ccs's own ^V path (pasted or dropped alike).
+  let images = Promise.resolve();
+  function attachImage(blob) {
+    const at = sel;
+    images = images.then(() => syncDraft(true)).then(() => post("/image?id=" + encodeURIComponent(at), blob, blob.type)).then((r) => {
+      if (sel === at && r && typeof r.box === "string") { box.value = r.box; box.classList.toggle("bash", isBash()); }
+      showErr("");
+    }, showErr);
+  }
   box.addEventListener("paste", (e) => {
     const item = [...(e.clipboardData ? e.clipboardData.items : [])].find((i) => i.kind === "file" && i.type.startsWith("image/"));
     if (!item) return;
     e.preventDefault();
-    const blob = item.getAsFile(), at = sel;
-    syncDraft(true).then(() => post("/image?id=" + encodeURIComponent(at), blob, blob.type)).then((r) => {
-      if (sel === at && r && typeof r.box === "string") { box.value = r.box; box.classList.toggle("bash", isBash()); }
-      showErr("");
-    }, showErr);
+    attachImage(item.getAsFile());
+  });
+  // Files dragged onto the page: images drop into the box anywhere while a
+  // live session's box shows. Any file drop is kept from the browser, which
+  // would otherwise leave the page to open it; anything else is ignored.
+  let dropT = 0;
+  const hasFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+  const dropping = (on) => { clearTimeout(dropT); document.body.classList.toggle("dropping", on); };
+  document.addEventListener("dragover", (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    const ok = !form.hidden;
+    e.dataTransfer.dropEffect = ok ? "copy" : "none";
+    dropping(ok);
+    if (ok) dropT = setTimeout(() => dropping(false), 200); // dragover repeats while it's over the page
+  });
+  document.addEventListener("dragleave", (e) => { if (!e.relatedTarget) dropping(false); });
+  document.addEventListener("drop", (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dropping(false);
+    if (form.hidden) return;
+    const imgs = [...e.dataTransfer.files].filter((f) => f.type.startsWith("image/"));
+    if (!imgs.length) return;
+    imgs.forEach(attachImage);
+    box.focus();
+  });
+
+  // The theme: the system's, or the one the footer's button picked (kept in
+  // this browser only).
+  const themeBtn = $("themebtn"), themes = ["auto", "dark", "light"];
+  function setTheme(t) {
+    if (t === "auto") document.documentElement.removeAttribute("data-theme");
+    else document.documentElement.dataset.theme = t;
+    themeBtn.textContent = "theme: " + t;
+  }
+  let theme = "auto";
+  try { theme = localStorage.getItem("ccs-theme") || "auto"; } catch (_) {}
+  if (!themes.includes(theme)) theme = "auto";
+  setTheme(theme);
+  themeBtn.addEventListener("click", () => {
+    theme = themes[(themes.indexOf(theme) + 1) % themes.length];
+    setTheme(theme);
+    try { localStorage.setItem("ccs-theme", theme); } catch (_) {}
   });
 
   list.addEventListener("click", (e) => {

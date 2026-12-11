@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/agentic-utils/ccs/internal/sessions"
 	tea "github.com/charmbracelet/bubbletea"
@@ -484,5 +485,33 @@ func TestWebTypingLandsInThePageBox(t *testing.T) {
 	}
 	if strings.Index(js, "if (boxKeys && !form.hidden") > strings.Index(js, "press([k]);\n  });") {
 		t.Error("text for the box must be caught before the key goes to ccs")
+	}
+}
+
+// Rows join up as in a terminal: a background is a cell-high block, and the
+// tree's guides are drawn by the page, not left to the font's glyphs.
+func TestAnsiHTMLRowsJoin(t *testing.T) {
+	got := ansiHTML("\033[90m│ ├ \033[0m\033[44mname\033[0m")
+	if strings.Count(got, `<span class="bx" style="background:`) != 2 || !strings.Contains(got, ">│</span>") || !strings.Contains(got, ">├</span>") {
+		t.Fatalf("box-drawing characters must be drawn by the page, keeping the character: %s", got)
+	}
+	if !strings.Contains(got, `<span class="bg" style="background:var(--c4)">name</span>`) {
+		t.Fatalf("a background must be a cell-high block: %s", got)
+	}
+	if !strings.Contains(ansiHTML("\033[7mx"), `class="bg"`) {
+		t.Fatal("reverse video is a background too")
+	}
+	if strings.Contains(ansiHTML("\033[31mx ▸ ✻ é"), "class=") {
+		t.Fatal("only backgrounds and box-drawing characters get a class")
+	}
+	// ├ reaches the top, right and bottom edges and not the left.
+	if css := boxCSS('├'); strings.Count(css, "linear-gradient") != 3 || strings.Contains(css, "0 50%/") {
+		t.Fatalf("├: %s", css)
+	}
+	if boxCSS('a') != "" || boxCSS(utf8.RuneError) != "" {
+		t.Fatal("other characters are text")
+	}
+	if got := ansiHTML("a\xe2\x94b"); got != "a\xe2\x94b" { // cut UTF-8 stays as it was
+		t.Fatalf("a cut character: %q", got)
 	}
 }

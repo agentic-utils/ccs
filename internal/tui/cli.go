@@ -51,7 +51,7 @@ Search and resume Claude Code conversations, with Codex and agy sessions beside 
 
 Usage: ccs [filter] [-- claude-flags...]
        ccs prune [flags]    Shrink large conversations (see ccs prune --help)
-       ccs orchestrator [--yes] [--no-mcp] [--adopt <session> | --release]
+       ccs orchestrator [--yes] [--no-mcp] [--account <slot>] [--adopt <session> | --release]
                             Open the session that runs your other sessions: its tab, resumed
                             if it isn't running, set up (with the ccs MCP server) if there is none;
                             ccs coordinator, its old name, still works

@@ -186,7 +186,7 @@ func setupOrchestrator(p orchestratorPlan, inPlace bool) (string, error) {
 		return "", err
 	}
 	if s.kind != orchNone {
-		return openOrchestrator(s, inPlace)
+		return openOrchestrator(s, inPlace, p.account)
 	}
 	return createOrchestrator(p, inPlace)
 }
@@ -390,8 +390,9 @@ func applyMCP(fixes []mcpFix) (done []string, errs []string) { return mcp.ApplyM
 
 // orchestratorPlan is what setting one up will change.
 type orchestratorPlan struct {
-	fixes []mcpFix
-	notes []string
+	fixes   []mcpFix
+	notes   []string
+	account string // start it on this claude.ai account (ccs orchestrator --account); "" the default login
 }
 
 func planOrchestrator(noMCP bool) orchestratorPlan {
@@ -399,7 +400,7 @@ func planOrchestrator(noMCP bool) orchestratorPlan {
 		return orchestratorPlan{}
 	}
 	fixes, notes := missingMCP()
-	return orchestratorPlan{fixes, notes}
+	return orchestratorPlan{fixes: fixes, notes: notes}
 }
 
 // lines are the changes, each as the user can check it.
@@ -454,7 +455,7 @@ func createOrchestrator(p orchestratorPlan, inPlace bool) (string, error) {
 	if err := rec.save(); err != nil {
 		return "", err
 	}
-	o := sessions.LaunchOpts{Name: orchestratorName, Brief: orchestratorPrompt, Cwd: orchestratorDir(), SessionID: id, Focus: true, Wait: orchestratorWait, InPlace: inPlace, NoPreamble: true}
+	o := sessions.LaunchOpts{Name: orchestratorName, Brief: orchestratorPrompt, Cwd: orchestratorDir(), SessionID: id, Focus: true, Wait: orchestratorWait, InPlace: inPlace, NoPreamble: true, Account: p.account}
 	if inPlace && len(done)+len(errs) > 0 {
 		fmt.Fprintln(os.Stderr, strings.Join(append(done, errs...), "\n"))
 	}
@@ -465,9 +466,15 @@ func createOrchestrator(p orchestratorPlan, inPlace bool) (string, error) {
 }
 
 // openOrchestrator goes to the one that exists: its tab if it's running,
-// resumed under its name if not.
-func openOrchestrator(s orchestratorState, inPlace bool) (string, error) {
+// resumed under its name if not. A resume goes on account (a cswap slot,
+// alias or email one slot has) when given, else on the account it last ran
+// on (sessions.ResumeAccount), never the default login by default. A running
+// one isn't moved: ccs restart --account does that.
+func openOrchestrator(s orchestratorState, inPlace bool, account string) (string, error) {
 	name := s.rec.name()
+	if account != "" && (s.kind == orchLive || s.kind == orchStarting) {
+		return "", fmt.Errorf("%s is already running (pid %d), so --account can't choose where it starts: ccs restart %s --account %s moves it", name, s.pid, name, account)
+	}
 	switch s.kind {
 	case orchLive, orchStarting:
 		if focusPID(s.pid, true) {
@@ -478,7 +485,7 @@ func openOrchestrator(s orchestratorState, inPlace bool) (string, error) {
 		}
 		return "", fmt.Errorf("%s is running (pid %d), but ccs can't switch to its tab from here", name, s.pid)
 	case orchResumable:
-		o := sessions.LaunchOpts{Name: name, Resume: s.rec.SessionID, Cwd: sessionCwd(s.rec.SessionID), Focus: true, Wait: orchestratorWait, InPlace: inPlace}
+		o := sessions.LaunchOpts{Name: name, Resume: s.rec.SessionID, Cwd: sessionCwd(s.rec.SessionID), Focus: true, Wait: orchestratorWait, InPlace: inPlace, Account: account}
 		if _, err := sessions.LaunchSession(o); err != nil {
 			return "", err
 		}
@@ -570,8 +577,9 @@ func runOrchestrator(args []string, stdin io.Reader, stdout, stderr io.Writer, i
 	noMCP := fs.Bool("no-mcp", false, "don't install the ccs MCP server")
 	adopt := fs.String("adopt", "", "make this existing session (a name or id) the orchestrator")
 	releaseIt := fs.Bool("release", false, "make the orchestrator an ordinary session again; it keeps running")
+	account := fs.String("account", "", "start or resume it on this claude.ai account (a cswap slot number, alias, or an email only one slot has); by default a resume takes the account it last ran on")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: ccs orchestrator [--yes] [--no-mcp] [--adopt <session> | --release]\n\nOpen the orchestrator: its tab if it's running, resumed if not, set up if there is none.")
+		fmt.Fprintln(stderr, "usage: ccs orchestrator [--yes] [--no-mcp] [--account <slot>] [--adopt <session> | --release]\n\nOpen the orchestrator: its tab if it's running, resumed if not (on the account it last ran on, unless --account), set up if there is none.")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -581,7 +589,7 @@ func runOrchestrator(args []string, stdin io.Reader, stdout, stderr io.Writer, i
 		fs.Usage()
 		return 2
 	}
-	if *releaseIt && *adopt != "" {
+	if *releaseIt && *adopt != "" || *account != "" && (*releaseIt || *adopt != "") {
 		fs.Usage()
 		return 2
 	}
@@ -611,7 +619,7 @@ func runOrchestrator(args []string, stdin io.Reader, stdout, stderr io.Writer, i
 		return 1
 	}
 	if s.kind != orchNone {
-		msg, err := openOrchestrator(s, inPlace)
+		msg, err := openOrchestrator(s, inPlace, *account)
 		if err != nil {
 			fmt.Fprintln(stderr, "ccs orchestrator:", err)
 			return 1
@@ -621,6 +629,7 @@ func runOrchestrator(args []string, stdin io.Reader, stdout, stderr io.Writer, i
 	}
 	release() // not across the question: setupOrchestrator looks again
 	p := planOrchestrator(*noMCP)
+	p.account = *account
 	fmt.Fprintln(stdout, "Set up an orchestrator: a session at the top of the list that starts one named session per task, tracks their PRs and merge order, and closes them when they finish.\n\nThis will:")
 	for _, l := range p.lines() {
 		fmt.Fprintln(stdout, "  "+l)
@@ -717,7 +726,7 @@ func orchestratorKeyCmd() tea.Msg {
 	if s.kind == orchNone {
 		return orchestratorOfferMsg{plan: planOrchestrator(false), opened: true}
 	}
-	text, err := openOrchestrator(s, false)
+	text, err := openOrchestrator(s, false, "")
 	return orchestratorDoneMsg{text, err, s.rec.SessionID}
 }
 

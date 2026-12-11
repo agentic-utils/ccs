@@ -391,6 +391,34 @@ func TestRestartOnAnotherAccount(t *testing.T) {
 	}
 }
 
+func TestASessionMovesItselfToAnotherAccountAfterItsTurn(t *testing.T) {
+	r := newRestartFixture(t)
+	accountFixture(t)
+	IsCaller = func(int) bool { return true }
+	r.setStatus("busy", time.Now()) // running ccs restart is its turn
+	msg, err := RestartSession(RestartOpts{Name: "worker", Timeout: time.Minute, Account: "sam@example.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.spawnAcct) != 1 || r.spawnAcct[0] != "3" || r.signalled != 0 || !strings.Contains(msg, "on account 3") {
+		t.Errorf("handed to the helper with the slot asked for, nothing stopped yet: %v, %d, %s", r.spawnAcct, r.signalled, msg)
+	}
+
+	r.setStatus("idle", time.Now().Add(time.Second)) // its turn ended
+	if _, err := RestartAfterTurn("worker", r.pid, r.id, time.Minute, "3"); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.launches) != 1 || r.launches[0].Account != "3" {
+		t.Errorf("the helper resumes it on that slot: %+v", r.launches)
+	}
+
+	r = newRestartFixture(t)
+	IsCaller = func(int) bool { return true }
+	if _, err := RestartSession(RestartOpts{Name: "worker", Account: "pat@example.test"}); err == nil || len(r.spawned) != 0 {
+		t.Errorf("a shared email is refused before any helper starts: %v, %v", err, r.spawned)
+	}
+}
+
 func TestRestartRefusesWhenItCantTellTheAccount(t *testing.T) {
 	r := newRestartFixture(t)
 	profile, _ := accountFixture(t)

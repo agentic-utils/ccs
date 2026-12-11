@@ -9,6 +9,10 @@
   const top = $("top"), list = $("list"), head = $("head"), body = $("body"), bottom = $("bottom");
   const form = $("boxform"), box = $("box"), err = $("err"), modal = $("modal"), keys = $("keys"), conn = $("conn");
   let sel = "", es = null, chord = false, lastBody = "", draftT = 0;
+  // boxBack: the box had the keys when ccs hid it (a question or a menu in
+  // its tab). Hiding drops the browser's focus to the page, so without this
+  // typing carried on into ccs's search once the box came back.
+  let boxBack = false;
 
   function post(path, data, type) {
     const headers = { "X-CCS-CSRF": csrf };
@@ -84,13 +88,18 @@
       if (changedSel || atEnd) body.scrollTop = body.scrollHeight;
     }
     lines(bottom, s.bottom);
+    if (!s.box && !form.hidden && document.activeElement === box) boxBack = true;
     form.hidden = !s.box;
-    if (changedSel) { clearTimeout(draftT); draftT = 0; box.value = s.boxText || ""; box.classList.toggle("bash", isBash()); showErr(""); }
+    if (changedSel) { boxBack = false; clearTimeout(draftT); draftT = 0; box.value = s.boxText || ""; box.classList.toggle("bash", isBash()); showErr(""); }
     sel = s.sel;
     // A popup, or the usage screen, on top.
-    if (s.modal && s.modal.length) {
+    const popup = !!(s.modal && s.modal.length);
+    if (popup) {
       lines(modal, s.modal); modal.hidden = false; modal.classList.toggle("full", !!s.usage);
     } else modal.hidden = true;
+    // The box is back for the same session it had the keys in: give them
+    // back, as ccs gives its own box the keys after a question is answered.
+    if (s.box && boxBack && !popup) { boxBack = false; box.focus(); }
     renderKeys(s.keys || []);
     chord = (s.top || []).length > 0 && /\^[XT]<\/span> <span[^>]*>(session|view, tools):/.test((s.top || [])[0]);
   }
@@ -159,6 +168,7 @@
     const k = keyName(e);
     if (!k) return;
     if (k === "ctrl+c") { showErr("Ctrl+C would quit ccs: it isn't sent from here"); e.preventDefault(); return; }
+    if (k === "esc") boxBack = false; // leaving for the list: the box stays left
     e.preventDefault();
     press([k]);
   });
@@ -214,6 +224,7 @@
   list.addEventListener("click", (e) => {
     const row = e.target.closest(".row"), fold = e.target.closest(".fold");
     if (e.target.closest("a")) return;
+    boxBack = false;
     if (row) syncDraft().then(() => post("/select", { id: row.dataset.id })).catch(showErr);
     else if (fold) post("/fold", { id: fold.dataset.fold }).catch(showErr);
   });

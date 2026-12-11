@@ -51,7 +51,11 @@ nav#list .row { cursor: pointer; }
 nav#list .row:hover { background: var(--panel); }
 nav#list .row.sel { border-left-color: var(--accent); background: var(--panel); }
 nav#list .fold { cursor: pointer; }
-section#pane { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+section#pane { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
+/* The user message the part of the conversation in view answers, pinned
+   over the conversation's top row once its own row has scrolled off, as the
+   terminal pins it (app.js's pinRow puts it there). */
+#pin { position: absolute; left: 0; right: 0; z-index: 1; padding: 4px 8px 0; overflow: hidden; background: var(--bg); cursor: pointer; }
 /* ccs draws the header, the summary line, the conversation and the bottom
    at the page's own width (app.js sends it), so nothing here scrolls
    sideways: a line that still comes out wider (a glyph the font draws wide)
@@ -76,7 +80,7 @@ aside#keys button { display: block; width: 100%; text-align: left; font: inherit
 aside#keys button:hover:not(:disabled) { background: var(--panel); }
 aside#keys button:disabled { cursor: default; opacity: .75; }
 aside#keys b { color: var(--accent); }
-#modal { position: fixed; inset: 6vh 50% auto auto; transform: translateX(50%); max-width: 94vw; max-height: 86vh; overflow: auto; background: var(--bg); border: 1px solid var(--accent); border-radius: 8px; padding: 8px 12px; box-shadow: 0 10px 40px rgba(0,0,0,.45); }
+#modal { position: fixed; inset: 50% 50% auto auto; transform: translate(50%, -50%); max-width: 94vw; max-height: 86vh; overflow: auto; background: var(--bg); border: 1px solid var(--accent); border-radius: 8px; padding: 8px 12px; box-shadow: 0 10px 40px rgba(0,0,0,.45); }
 #modal.full { inset: 3vh 2vw; transform: none; max-width: none; }
 footer { flex: none; border-top: 1px solid var(--line); padding: 3px 8px; display: flex; gap: 12px; align-items: center; }
 footer button { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 1px 8px; cursor: pointer; }

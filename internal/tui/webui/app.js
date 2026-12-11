@@ -6,7 +6,7 @@
   const base = document.querySelector('meta[name="ccs-base"]').content;
   const csrf = document.querySelector('meta[name="ccs-csrf"]').content;
   const $ = (id) => document.getElementById(id);
-  const top = $("top"), list = $("list"), head = $("head"), body = $("body"), bottom = $("bottom");
+  const top = $("top"), list = $("list"), head = $("head"), body = $("body"), bottom = $("bottom"), pin = $("pin");
   const form = $("boxform"), box = $("box"), err = $("err"), modal = $("modal"), keys = $("keys"), conn = $("conn");
   let sel = "", es = null, chord = false, lastBody = "", draftT = 0;
   // boxBack: the box had the keys when ccs hid it (a question or a menu in
@@ -88,6 +88,29 @@
     if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
   }
 
+  // The pinned user message, as the terminal's previewWindow pins it: the
+  // last one starting above the top row in view (two rows' grace, so one
+  // just scrolling off isn't pinned over itself), drawn over that row.
+  // Every line is exactly one row (--lh) and ccs wraps them to the pane, so
+  // the top row's line is the scroll offset over the row height.
+  let pins = [], pinAt = -1;
+  function pinRow() {
+    const cs = getComputedStyle(body), lh = parseFloat(cs.lineHeight) || 17.5;
+    const first = Math.floor(Math.max(0, body.scrollTop - parseFloat(cs.paddingTop)) / lh);
+    let p = null;
+    for (const x of pins) { if (x.at < first + 2) p = x; else break; }
+    if (!p || p.at >= first) { pin.hidden = true; pinAt = -1; return; }
+    pin.style.top = body.offsetTop + "px";
+    if (pin.dataset.html !== p.row) { pin.innerHTML = p.row; pin.dataset.html = p.row; }
+    pin.hidden = false; pinAt = p.at;
+  }
+  body.addEventListener("scroll", pinRow, { passive: true });
+  pin.addEventListener("click", () => {
+    if (pinAt < 0) return;
+    const lh = parseFloat(getComputedStyle(body).lineHeight) || 17.5;
+    body.scrollTop = pinAt * lh;
+  });
+
   function render(s) {
     lines(top, s.top);
     acct = s.acct || null;
@@ -121,6 +144,8 @@
       body.innerHTML = html; lastBody = html;
       if (changedSel || atEnd) body.scrollTop = body.scrollHeight;
     }
+    pins = s.pins || [];
+    pinRow();
     lines(bottom, s.bottom);
     if (!s.box && !form.hidden && document.activeElement === box) boxBack = true;
     form.hidden = !s.box;
@@ -161,10 +186,13 @@
     keys.replaceChildren(...out);
   }
 
+  // The columns ccs draws at: the list's first, since the conversation's
+  // width follows it.
+  function sizes() { const lc = fitList(); return "cols=" + cols() + "&tcols=" + tcols() + "&lcols=" + lc; }
   function connect() {
     if (es) es.close();
-    const lc = fitList(); // first: the conversation's width follows the list's
-    es = new EventSource(base + "/events?cols=" + cols() + "&tcols=" + tcols() + "&lcols=" + lc);
+    sent = sizes();
+    es = new EventSource(base + "/events?" + sent);
     es.onopen = () => { conn.textContent = "live"; conn.className = ""; };
     es.onmessage = (e) => {
       const s = JSON.parse(e.data);
@@ -349,6 +377,16 @@
   });
   $("keysbtn").addEventListener("click", () => { keys.hidden = !keys.hidden; connect(); });
   let resized = 0;
-  window.addEventListener("resize", () => { clearTimeout(resized); resized = setTimeout(connect, 300); });
+  // The sizes ccs draws at follow the page: a window resize, a zoom, a
+  // scrollbar appearing or the keys panel opening all change what fits, so
+  // any change in the columns measured reconnects at the new ones. Without
+  // that, ccs went on wrapping at the old width and lines ran past the pane.
+  let sent = "";
+  function remeasure() {
+    clearTimeout(resized);
+    resized = setTimeout(() => { if (sizes() !== sent) connect(); }, 300);
+  }
+  window.addEventListener("resize", remeasure);
+  if (window.ResizeObserver) { const ro = new ResizeObserver(remeasure); ro.observe(body); ro.observe(top); }
   connect();
 })();

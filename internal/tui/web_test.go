@@ -750,3 +750,94 @@ func TestWebDrawsAtThePagesWidth(t *testing.T) {
 		}
 	}
 }
+
+// A popup sits in the middle of the browser window both ways, as it does in
+// the terminal, at any window size: the page draws it as its own element,
+// so CSS centres it on the viewport rather than ccs on its rows.
+func TestWebPopupIsCentredOnThePage(t *testing.T) {
+	css := string(webAppCSS)
+	_, rest, ok := strings.Cut(css, "\n#modal {")
+	if !ok {
+		t.Fatal("app.css has no #modal rule")
+	}
+	rule, _, _ := strings.Cut(rest, "}")
+	for _, want := range []string{"position: fixed", "inset: 50% 50% auto auto", "transform: translate(50%, -50%)", "max-height: 86vh"} {
+		if !strings.Contains(rule, want) {
+			t.Fatalf("#modal must be centred on the window (%s): %s", want, rule)
+		}
+	}
+	// The usage screen fills the window instead, and must undo the centring.
+	_, rest, _ = strings.Cut(css, "\n#modal.full {")
+	full, _, _ := strings.Cut(rest, "}")
+	if !strings.Contains(full, "transform: none") || !strings.Contains(full, "inset: 3vh 2vw") {
+		t.Fatalf("#modal.full must fill the window: %s", full)
+	}
+}
+
+// The page pins the user message the part in view answers, as the terminal
+// does: the server sends each message's first line and pinned row, none
+// while a search is typed, and the page draws the last one above the top
+// row in view.
+func TestWebPinsUserMessages(t *testing.T) {
+	lines := []string{
+		userBg + "❯ first ask\033[0m",
+		userBg + "  goes on\033[0m",
+		"",
+		"● a reply",
+		"",
+		userBg + "❯ second ask\033[0m",
+		"● another reply",
+	}
+	pins := webPins(lines, "", 40)
+	if len(pins) != 2 || pins[0].At != 0 || pins[1].At != 5 {
+		t.Fatalf("pins = %+v, want the two user messages' first lines", pins)
+	}
+	if !strings.Contains(pins[0].Row, "first ask …") || !strings.Contains(pins[1].Row, "second ask") {
+		t.Fatalf("pinned rows = %q, %q", pins[0].Row, pins[1].Row)
+	}
+	if webPins(lines, "ask", 40) != nil {
+		t.Fatal("no pins while a search is typed: that view is excerpts")
+	}
+	js := string(webAppJS)
+	for _, want := range []string{"function pinRow()", `body.addEventListener("scroll", pinRow`, "s.pins"} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("app.js must pin the user message on scroll: missing %s", want)
+		}
+	}
+	if !strings.Contains(webIndexHTML, `id="pin"`) || !strings.Contains(string(webAppCSS), "\n#pin {") {
+		t.Fatal("the page needs its pinned row")
+	}
+}
+
+// ccs wraps the conversation at the width the page sends, so the page sends
+// it again whenever the pane's width changes, not only on a window resize
+// (a scrollbar, the keys panel, a zoom): otherwise lines run past the pane.
+func TestWebResendsItsSizeWhenThePaneChanges(t *testing.T) {
+	js := string(webAppJS)
+	for _, want := range []string{"new ResizeObserver(remeasure)", "ro.observe(body)", "sizes() !== sent", `window.addEventListener("resize", remeasure)`} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("app.js must reconnect at the pane's new size: missing %s", want)
+		}
+	}
+}
+
+// Tab goes to ccs, which moves to the next session that needs you, from
+// the page and from its message box alike; the browser's own focus moving
+// never takes it.
+func TestWebForwardsTab(t *testing.T) {
+	js := string(webAppJS)
+	if !strings.Contains(js, `if (e.key === "Tab") return e.shiftKey ? "shift+tab" : "tab";`) {
+		t.Fatal("keyName must name Tab and Shift+Tab")
+	}
+	_, boxKeys, _ := strings.Cut(js, `box.addEventListener("keydown"`)
+	if !strings.Contains(boxKeys, `k === "tab" || k === "shift+tab"`) {
+		t.Fatal("the message box must pass Tab to ccs")
+	}
+	m := chatModel(t)
+	before := m.cursor
+	res, _ := m.Update(webKeyMsg{key: tea.KeyMsg{Type: tea.KeyTab}})
+	after := res.(model)
+	if after.cursor == before && after.errorMsg != "nothing needs you" {
+		t.Fatal("Tab from the page must do what Tab does in ccs")
+	}
+}

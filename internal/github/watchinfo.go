@@ -1,6 +1,7 @@
 package github
 
 import (
+	"cmp"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -13,10 +14,19 @@ import (
 )
 
 // watchServeFresh is how old a running ccs watch's last full pass may be
-// for its state to answer the list's PR lookups. A watcher passes every few
-// minutes (and reads a streamed PR again on each of its events), so older
-// than this it is stuck or rate-limited, and the list asks GitHub itself.
+// for its state to answer the list's PR lookups as current. Older, up to
+// watchStuck, it still answers for the PRs it holds, marked AsOf its last
+// read: a watcher falls behind when GitHub refuses its searches (a spent
+// GraphQL allowance), and asking GitHub about every PR it holds just then
+// spent the allowance again the moment it came back (11 Dec: 3,762 PR
+// lookups in three minutes while the watcher caught up from a 26-minute
+// gap). It catches up by itself within a rate-limit window.
 const watchServeFresh = 15 * time.Minute
+
+// watchStuck: a running watcher whose last full pass is older than this
+// (longer than any rate-limit window, limitMax) is stuck, and the list asks
+// GitHub itself.
+const watchStuck = limitMax
 
 // watchCache keeps the last pr-watch.json read, read again only when the
 // file changes: the list asks once a minute and on every selection.
@@ -29,17 +39,18 @@ var watchCache struct {
 }
 
 // servingWatch is the running watcher's state when it may answer for the
-// PRs it holds (watchServeFresh), else false. Stubbed in tests through
-// PRWatchRunning and the state path.
-func servingWatch(now time.Time) (PRWatchState, bool) {
+// PRs it holds (within watchStuck), and whether it is behind (older than
+// watchServeFresh: its answers are then marked AsOf). Stubbed in tests
+// through PRWatchRunning and the state path.
+func servingWatch(now time.Time) (st PRWatchState, behind, ok bool) {
 	if !PRWatchRunning() {
-		return PRWatchState{}, false
+		return PRWatchState{}, false, false
 	}
-	st, ok := cachedWatchState()
-	if !ok || now.Sub(st.Updated) > watchServeFresh {
-		return PRWatchState{}, false
+	st, ok = cachedWatchState()
+	if !ok || now.Sub(st.Updated) > watchStuck {
+		return PRWatchState{}, false, false
 	}
-	return st, true
+	return st, now.Sub(st.Updated) > watchServeFresh, true
 }
 
 // cachedWatchState is pr-watch.json whatever its age, read again only when
@@ -58,23 +69,29 @@ func cachedWatchState() (PRWatchState, bool) {
 	return watchCache.st, watchCache.ok
 }
 
-// fromWatch splits urls into those a running, fresh ccs watch already
-// holds, as PRInfo, and the rest, which only GitHub can answer (another
-// author's PR a session touched, or one older than the watcher keeps).
-// With no watcher serving, every url is in rest.
+// fromWatch splits urls into those a running ccs watch already holds, as
+// PRInfo, and the rest, which only GitHub can answer (another author's PR a
+// session touched, or one older than the watcher keeps). A watcher that is
+// behind answers too, each PR marked AsOf when it last read it. With no
+// watcher serving, every url is in rest.
 func fromWatch(urls []string, now time.Time) (map[string]PRInfo, []string) {
-	st, ok := servingWatch(now)
+	st, behind, ok := servingWatch(now)
 	if !ok {
 		return nil, urls
 	}
 	have := map[string]PRInfo{}
 	var rest []string
 	for _, u := range urls {
-		if w := st.PRs[u]; w != nil {
-			have[u] = watchedInfo(w)
-		} else {
+		w := st.PRs[u]
+		if w == nil {
 			rest = append(rest, u)
+			continue
 		}
+		info := watchedInfo(w)
+		if behind {
+			info.AsOf = cmp.Or(w.FullAt, st.Updated)
+		}
+		have[u] = info
 	}
 	return have, rest
 }

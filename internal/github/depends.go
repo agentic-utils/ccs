@@ -292,9 +292,12 @@ var PREnd = func(pr string) (ended, mergedAt string, err error) {
 // (deps.Ends) is final and never asked again. Not knowing counts as not
 // merged. What GitHub says is kept in learned, for settleDepends to save.
 type mergeOrder struct {
-	deps    DependsFile
-	known   map[string]*WatchedPR
-	open    map[string]bool
+	deps  DependsFile
+	known map[string]*WatchedPR
+	open  map[string]bool
+	// unread: of open, those a quick pass took from the saved state without
+	// reading them: open as last seen, so mergedAt asks rather than trusts it.
+	unread  map[string]bool
 	merged  map[string]time.Time // each PR known to have merged, and when (zero: time unknown)
 	closed  map[string]bool      // each PR known to have closed without merging
 	fresh   map[string]bool      // of those, the ones GitHub said so of this pass
@@ -339,7 +342,7 @@ func (q *mergeOrder) mergedAt(u string) (bool, time.Time) {
 	if at, ok := q.merged[u]; ok {
 		return true, at
 	}
-	if q.open[u] || q.asked[u] {
+	if (q.open[u] && !q.unread[u]) || q.asked[u] {
 		return false, time.Time{}
 	}
 	if p := q.known[u]; p != nil && p.State == "closed" {

@@ -282,6 +282,7 @@ func ghCall(args ...string) ([]byte, error) {
 	if until, ok := limitedUntil(resource, time.Now()); ok {
 		return nil, &RateLimitedError{Resource: resource, Until: until}
 	}
+	countCall(resource)
 	out, err := RunGH(args...)
 	if err != nil && rateLimitRefusal(err) {
 		return out, refused(resource, "gh "+strings.Join(args[:min(len(args), 2)], " "), err)

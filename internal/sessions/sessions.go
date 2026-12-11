@@ -1083,6 +1083,9 @@ type LaunchOpts struct {
 	NoPreamble               bool             // the brief as given, without PreamblePath's text before it
 	OnTab                    func(tty string) // called once the tab is open, before the wait for the session
 	RecordParent             bool             // note the calling session as its parent (launch_session, ccs launch; never a restart)
+	// Force resumes Resume even while a live process already holds it
+	// (ResumeHolder): two processes then write one transcript.
+	Force bool
 	// Account starts a Claude Code session on that claude.ai account,
 	// through `cswap run <account> --` (a slot number or alias; an email only
 	// one slot has becomes its number). A resume with none takes the slot
@@ -1343,6 +1346,14 @@ func launchSession(o LaunchOpts) (Launched, error) {
 			kind = "agy conversation"
 		}
 		return Launched{}, fmt.Errorf("no %s %q to resume", kind, o.Resume)
+	}
+	if o.Resume != "" {
+		if h, held := ResumeHolder(o.Resume, resumeKind); held {
+			if !o.Force {
+				return Launched{}, fmt.Errorf("%s", h.errText(o.Resume, true))
+			}
+			state.LogActivity("launch %s: resuming %s with --force although pid %d holds it (%s)", o.Name, o.Resume, h.PID, h.How)
+		}
 	}
 	if o.Account == "" && o.Resume != "" && !o.Codex && !o.Agy {
 		// The slot holding the account it last ran on, never the default by
@@ -1991,9 +2002,10 @@ func RunLaunch(args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&o.Codex, "codex", false, "start codex instead of claude")
 	fs.BoolVar(&o.Agy, "agy", false, "start agy instead of claude")
 	fs.BoolVar(&o.NoPreamble, "no-preamble", false, "don't start the brief with the text of "+TildePath(PreamblePath()))
+	fs.BoolVar(&o.Force, "force", false, "resume --resume's conversation even while a live process already has it open")
 	fs.StringVar(&o.Account, "account", "", "the claude.ai account to start it on, through cswap run: a slot number or alias, or an email only one cswap slot has (a resume defaults to the slot holding the account it last ran on)")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: ccs launch --name <name> (--brief <file> | --resume <id>) [--codex | --agy] [--account <cswap account>] [--cwd <dir>] [--no-preamble]")
+		fmt.Fprintln(stderr, "usage: ccs launch --name <name> (--brief <file> | --resume <id> [--force]) [--codex | --agy] [--account <cswap account>] [--cwd <dir>] [--no-preamble]")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {

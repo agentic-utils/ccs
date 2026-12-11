@@ -109,13 +109,13 @@ func TestLaunchSessionSchemaHasAgent(t *testing.T) {
 		if string(enum) != `["claude","codex","agy"]` {
 			t.Errorf("enum: %s", enum)
 		}
-		for _, k := range []string{"name", "brief", "resume", "cwd", "agent", "codex", "agy", "preamble", "account"} {
+		for _, k := range []string{"name", "brief", "resume", "cwd", "agent", "codex", "agy", "preamble", "account", "force"} {
 			if _, ok := props[k]; !ok {
 				t.Errorf("missing %s", k)
 			}
 		}
-		if len(props) != 9 {
-			t.Errorf("want 9 fields, got %d", len(props))
+		if len(props) != 10 {
+			t.Errorf("want 10 fields, got %d", len(props))
 		}
 		return
 	}

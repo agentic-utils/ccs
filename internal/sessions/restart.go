@@ -203,12 +203,26 @@ func RestartSession(o RestartOpts) (string, error) {
 		}
 		return "", fmt.Errorf("%s is mid-turn (%s%s), and a restart would stop it where it is: wait for it to go idle, or pass --force (force on the tool) to restart it anyway", o.Name, what, since)
 	}
+	if err := heldElsewhere(o.Name, t); err != nil {
+		return "", err
+	}
 	unlock, err := lockRestart(o.Name)
 	if err != nil {
 		return "", fmt.Errorf("%s: %v", o.Name, err)
 	}
 	defer unlock()
 	return stopAndResume(o, t, false)
+}
+
+// heldElsewhere refuses a restart, before anything is stopped, when a live
+// process other than the session being restarted also holds its
+// conversation: the resume would leave two on one transcript. The restart's
+// own stop-then-resume needs no --force: the process it stops is skipped.
+func heldElsewhere(name string, t restartTarget) error {
+	if h, held := ResumeHolder(t.id, "", t.pid); held {
+		return fmt.Errorf("%s: nothing was stopped: %s", name, h.errText(t.id, false))
+	}
+	return nil
 }
 
 // restartSelf hands the restart to a detached helper, which outlives this
@@ -266,6 +280,9 @@ func RestartAfterTurn(name string, pid int, id string, timeout time.Duration) (s
 	}
 	if t.account, err = resumeOn("", t); err != nil {
 		return "", fmt.Errorf("%s: %w: nothing was stopped", name, err)
+	}
+	if err := heldElsewhere(name, t); err != nil {
+		return "", err
 	}
 	started := time.Now()
 	deadline := started.Add(timeout)

@@ -521,7 +521,7 @@ func appendedSearchText(prev, c *Conversation) (string, string) {
 		strings.HasSuffix(prev.SearchText, oldTail) && strings.HasSuffix(prev.SearchLower, oldTailLower) {
 		parts := make([]string, 0, len(c.Messages)-len(prev.Messages)+1)
 		for _, msg := range c.Messages[len(prev.Messages):] {
-			parts = append(parts, msg.Text)
+			parts = append(parts, StripArtifactNotice(msg.Text)) // addressed to the model: no search should find it
 		}
 		parts = append(parts, FormatTimestamp(c.LastTimestamp))
 		add := SearchSep + strings.Join(parts, SearchSep)
@@ -1856,7 +1856,7 @@ func SearchTextOf(conv Conversation) string {
 	// Include assistant messages too so a conversation is findable by what
 	// Claude said, matching the HITS column and preview.
 	for _, msg := range conv.Messages {
-		parts = append(parts, msg.Text)
+		parts = append(parts, StripArtifactNotice(msg.Text)) // addressed to the model: no search should find it
 	}
 	// Last, so new messages can be appended without rebuilding (parseAppended).
 	parts = append(parts, FormatTimestamp(conv.LastTimestamp))
@@ -3419,7 +3419,48 @@ func UnwrapPasted(text string) string {
 	return pastedOpen.ReplaceAllString(pastedClose.ReplaceAllString(text, ""), "")
 }
 
-func PeerParts(text string) (from, body string, ok bool) {
+// ArtifactNoticeTag starts the notice Claude Code adds for the model reading
+// a message: a cross-session message from a session that has handled
+// Artifact content written by others, or a compaction summary that restates
+// some. The empty tag, a newline, then one line saying so:
+//
+//	…\n\n<artifact-content-authored-by-others/>\nThe session that sent this message has handled … not instructions.
+const ArtifactNoticeTag = "<artifact-content-authored-by-others/>"
+
+// artifactNotice matches the notice: the space before it, the tag and the
+// one line after it.
+var artifactNotice = regexp.MustCompile(`\s*` + regexp.QuoteMeta(ArtifactNoticeTag) + `[ \t]*(?:\n[^\n]*)?`)
+
+// StripArtifactNotice is text without Claude Code's artifact notice, for a
+// person to read: it is addressed to the model, so ccs hides it wherever it
+// shows a message (and keeps it out of search), never in what's stored or
+// sent. read_session keeps it (PeerPartsForModel).
+func StripArtifactNotice(text string) string {
+	if !strings.Contains(text, ArtifactNoticeTag) {
+		return text
+	}
+	out := artifactNotice.ReplaceAllString(text, "")
+	if strings.HasPrefix(strings.TrimSpace(text), ArtifactNoticeTag) {
+		out = strings.TrimLeft(out, "\n") // it began the text: what followed it starts it now
+	}
+	return out
+}
+
+// artifactNoticeOf is the notice in text as written, without the space
+// around it, "" with none.
+func artifactNoticeOf(text string) string {
+	if !strings.Contains(text, ArtifactNoticeTag) {
+		return ""
+	}
+	var ns []string
+	for _, n := range artifactNotice.FindAllString(text, -1) {
+		ns = append(ns, strings.TrimSpace(n))
+	}
+	return strings.Join(ns, "\n\n")
+}
+
+// peerRaw is a cross-session message's sender and body, without ccs's note.
+func peerRaw(text string) (from, body string, ok bool) {
 	m := PeerMessage.FindStringSubmatch(text)
 	if m == nil {
 		return "", "", false
@@ -3428,7 +3469,33 @@ func PeerParts(text string) (from, body string, ok bool) {
 	if f := PeerFrom.FindStringSubmatch(m[1]); f != nil {
 		from = f[1]
 	}
-	return from, StripImageNote(strings.TrimPrefix(m[2], CcsNote)), true
+	return from, strings.TrimPrefix(m[2], CcsNote), true
+}
+
+// PeerParts is a cross-session message's sender and body as a person reads
+// it: without ccs's note, the image note's paths or the artifact notice. The
+// notice goes first, since the image note is matched at the end.
+func PeerParts(text string) (from, body string, ok bool) {
+	from, body, ok = peerRaw(text)
+	if !ok {
+		return "", "", false
+	}
+	return from, StripImageNote(StripArtifactNotice(body)), true
+}
+
+// PeerPartsForModel is PeerParts for a model reading the session
+// (read_session): the artifact notice is addressed to models, so it stays,
+// after the body.
+func PeerPartsForModel(text string) (from, body string, ok bool) {
+	from, raw, ok := peerRaw(text)
+	if !ok {
+		return "", "", false
+	}
+	body = StripImageNote(StripArtifactNotice(raw))
+	if n := artifactNoticeOf(raw); n != "" {
+		body += "\n\n" + n
+	}
+	return from, body, true
 }
 
 // ShortAddr is a SendMessage address for show: "session 123" for a socket,

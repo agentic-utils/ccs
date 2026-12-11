@@ -990,7 +990,7 @@ func mcpSearch(convs []transcript.Conversation, live map[string]sessions.LiveSes
 			h.rank = 0
 		}
 		for _, m := range c.Messages {
-			if transcript.ContainsAll(strings.ToLower(m.Text), terms) {
+			if transcript.ContainsAll(strings.ToLower(transcript.StripArtifactNotice(m.Text)), terms) {
 				h.hits++
 				if h.snippet == "" {
 					h.snippet = snippetAround(transcript.CleanText(m.Text), terms[0], 240)
@@ -1145,7 +1145,7 @@ func writeEntry(b *strings.Builder, c transcript.Conversation, e readEntry, i in
 	}
 	if m.Role == "user" {
 		who = "User"
-		if from, body, ok := transcript.PeerParts(text); ok {
+		if from, body, ok := transcript.PeerPartsForModel(text); ok {
 			who, text = "From "+from, body
 		} else if tag, summary, ok := transcript.HarnessNote(text); ok {
 			who, text = "Note", tag+" · "+summary

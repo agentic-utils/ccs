@@ -283,7 +283,7 @@ func triageOf(conv transcript.Conversation, l sessions.LiveSession, prs []github
 	r := sessionRow(conv, l, true, now)
 	t := TriageRow{Name: r.Name, Session: r.Session, Kind: r.Kind, Cwd: r.Cwd, PID: r.PID, Status: r.Status, Tasks: r.Tasks, Subagents: r.Subagents}
 	if n := transcript.LastSaid(conv.Messages); n >= 0 {
-		t.LastSaid = cut(strings.Join(strings.Fields(transcript.CleanText(conv.Messages[n].Text)), " "), 300)
+		t.LastSaid = cut(strings.Join(strings.Fields(transcript.CleanText(transcript.StripArtifactNotice(conv.Messages[n].Text))), " "), 300)
 	}
 	since := sessions.StatNow(l.Stat, &conv).Since // an idle one's turn end, when the file still says busy
 	if since.IsZero() || (r.Status != "idle" && r.Status != "waiting") {

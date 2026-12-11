@@ -45,7 +45,7 @@ func (q QueuedMessage) Plain() string {
 	from, body, ok := PeerParts(q.Text)
 	switch {
 	case !ok:
-		return StripImageNote(q.Text)
+		return StripImageNote(StripArtifactNotice(q.Text))
 	case from == CcsSender:
 		return body
 	}

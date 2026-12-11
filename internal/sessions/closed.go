@@ -2,6 +2,7 @@ package sessions
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -142,4 +143,81 @@ func openNow(live map[string]int, marks map[string]closedMark) []string {
 	}
 	slices.Sort(ids)
 	return ids
+}
+
+// closedNamesPath is closed-names.json beside the open-sessions record: the
+// names ccs close was asked to close when nothing by that name ran (its
+// process had already gone, as when its tmux server was killed first), each
+// with when. A reopen offer drops a session of that name whose last message
+// came before it (ClosedByName).
+func closedNamesPath() string {
+	return filepath.Join(filepath.Dir(OpenRecordPath), "closed-names.json")
+}
+
+// markClosedName records that ccs close was asked to close name while
+// nothing by that name ran, so a session that went before isn't offered for
+// reopening. Marks older than closedKeep are dropped as it writes.
+func markClosedName(name string) {
+	path := closedNamesPath()
+	if os.MkdirAll(filepath.Dir(path), 0o700) != nil {
+		return
+	}
+	lock, err := os.OpenFile(path+".lock", os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return
+	}
+	defer lock.Close()
+	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX) != nil {
+		return
+	}
+	names := readClosedNames()
+	for n, at := range names {
+		if time.Since(at) >= closedKeep {
+			delete(names, n)
+		}
+	}
+	names[name] = time.Now()
+	data, _ := json.Marshal(names)
+	if err := writeAtomic(path, data); err != nil {
+		state.LogActivity("close %s: couldn't note it closed: %v", name, err)
+		return
+	}
+	state.LogActivity("close %s: not running; noted closed, so it isn't offered for reopening", name)
+}
+
+func readClosedNames() map[string]time.Time {
+	names := map[string]time.Time{}
+	if data, err := os.ReadFile(closedNamesPath()); err == nil {
+		json.Unmarshal(data, &names)
+	}
+	if names == nil {
+		names = map[string]time.Time{}
+	}
+	return names
+}
+
+// ClosedByName says whether ccs close was asked to close a session called
+// name after last (its last message; zero when not known) and within
+// closedKeep, so it isn't to be reopened. A session of the same name that ran
+// again after the close has a later last message and isn't matched.
+func ClosedByName(name string, last time.Time) bool {
+	if name == "" {
+		return false
+	}
+	at, ok := readClosedNames()[name]
+	return ok && time.Since(at) < closedKeep && (last.IsZero() || at.After(last))
+}
+
+// ClosedID says whether ccs close set out to stop session id, in any process.
+func ClosedID(id string) bool {
+	_, ok := readClosed()[id]
+	return ok
+}
+
+// notRunning is the error for closing name when no session by that name
+// runs. It notes the name closed (markClosedName): the caller meant it to
+// stop, so it is never offered for reopening.
+func notRunning(name string) error {
+	markClosedName(name)
+	return fmt.Errorf("no running session named %s", name)
 }

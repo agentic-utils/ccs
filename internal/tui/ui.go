@@ -1893,6 +1893,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.agentsSoon = true // perhaps a claude --bg: say so without waiting a minute
 		}
 		m.live = msg.live
+		m.pruneReopen()
 		if len(msg.crashed.IDs) > 0 { // went with their terminal while ccs ran elsewhere
 			state.LogActivity("reopen: %d session(s) went with %s", len(msg.crashed.IDs), msg.crashed.Host)
 			if len(m.reopen) == 0 {

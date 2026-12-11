@@ -1735,7 +1735,7 @@ func CloseByNameID(name, id string) (string, error) {
 	}
 	switch len(pids) {
 	case 0:
-		return "", fmt.Errorf("no running session named %s", name)
+		return "", notRunning(name)
 	case 1:
 	default:
 		return "", fmt.Errorf("%d running sessions are named %s (pids %v): close one by hand", len(pids), name, pids)

@@ -113,6 +113,8 @@ Usage: ccs [filter] [-- claude-flags...]
        ccs orchestrator-report [--since 24h] [--json]   Each orchestrator's scorecard against
                             the previous saved day: response time, stalled and done minutes,
                             your nudges and corrections, hands-on work, merges, span
+       ccs tree-stats [--days 30] [--json]   Running children per running parent from ccs
+                            watch's snapshots: median, p90 and most, against the span and depth caps
        ccs serve --host <h> --team <t> --aud <tag> --email <e> [--allow-write]
                             the sessions as a web page, behind Cloudflare Access (docs/remote.md)
        ccs hook install|uninstall [--print]   ccs's Claude Code hooks: PermissionRequest (while
@@ -399,6 +401,9 @@ func Main(v string) {
 	}
 	if len(args) > 0 && args[0] == "orchestrator-report" {
 		os.Exit(mcp.RunReport(args[1:], os.Stdout, os.Stderr))
+	}
+	if len(args) > 0 && args[0] == "tree-stats" {
+		os.Exit(mcp.RunTreeStats(args[1:], os.Stdout, os.Stderr))
 	}
 	if len(args) > 0 && args[0] == "depends" {
 		os.Exit(github.RunDepends(args[1:], os.Stdout, os.Stderr))
@@ -803,7 +808,7 @@ var cliCommands = map[string]stats.Feature{
 	"claim": "cli.claim", "claims": "cli.claims", "review": "cli.review", "prs": "cli.prs",
 	"orchestrator-report": "cli.orchestrator_report", "depends": "cli.depends", "profile": "cli.profile",
 	"sessions": "cli.sessions", "mcp": "cli.mcp", "stats": "cli.stats", "list-notices": "cli.list_notices",
-	"wait-until": "cli.wait_until",
+	"wait-until": "cli.wait_until", "tree-stats": "cli.tree_stats",
 }
 
 // recordCLI counts the command (and, for the list, its flags, never their

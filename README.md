@@ -495,6 +495,17 @@ An orchestrator is the session `ccs orchestrator` set up, and any session that l
 
 It also flags more than 6 direct sessions (put a workstream under a sub-orchestrator) and a tree deeper than 2. Each run saves the scorecards as the day's, in `reports/<orchestrator>/<YYYY-MM-DD>.json` beside ccs's settings (`--no-save` doesn't), and compares each line with the newest earlier day: ▲ better, ▼ worse. MCP `orchestrator_report` is `ccs orchestrator-report --json` (`since_hours`, `orchestrator`, `save`).
 
+### How wide the trees get
+
+`launch-parents.json` keeps only each session's current parent, so it can't say afterwards how many sessions a parent had running at once. `ccs watch` records that: about every 10 minutes, with its session events, it appends one JSON line per running session that has running children to `tree-width.jsonl` beside the activity log (`~/Library/Logs/ccs/` on macOS). It becomes `tree-width.jsonl.1` at 32 MB, enough for months of snapshots. `--no-tree-width` turns it off, and `--no-session-events` stops it too.
+
+```json
+{"at":"2026-12-11T10:00:00Z","parent":"orchestrator","parent_id":"…","top":"orchestrator","depth":0,"children":5,"descendants":9,"max_depth_below":2}
+```
+
+Every count is of running sessions: `children` its direct ones, `descendants` every one under it, `max_depth_below` how many levels of them there are. `depth` is how many parents up its tree's `top` is, running or not; parents are the same records the list nests by. `ccs tree-stats` prints, over the last 30 days (`--days`, `--json`), the median, 90th percentile and most running children per parent per snapshot, for every parent together and each one, with how many snapshots went over 6 children or a tree deeper than 2, the caps the scorecard flags.
+
+
 ## Child-turn notices
 
 With ccs's Stop hook installed (`ccs hook install` adds it beside the PermissionRequest hook), an orchestrator is told when a session it launched or adopted finishes a turn worth telling, without waiting for the 15-minute stall:

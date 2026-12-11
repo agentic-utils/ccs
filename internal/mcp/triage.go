@@ -755,6 +755,11 @@ func WatchSessions(o github.SessionTickOpts) error {
 	if data, err := os.ReadFile(sessionEventsPath()); err == nil {
 		json.Unmarshal(data, &prev)
 	}
+	if o.TreeWidth {
+		if err := writeTreeWidth(rows, now); err != nil {
+			state.LogActivity("tree width: %v", err)
+		}
+	}
 	events := sessionEvents(rows, prev, now)
 	if o.NudgeTodos {
 		events = append(events, nudgeTodos(rows, now)...)

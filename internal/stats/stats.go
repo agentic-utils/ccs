@@ -169,6 +169,7 @@ var Registry = []Info{
 	{"cli.prs", "ccs prs"},
 	{"cli.orchestrator_report", "ccs orchestrator-report"},
 	{"cli.depends", "ccs depends"},
+	{"cli.tree_stats", "ccs tree-stats"},
 	{"cli.sessions", "ccs sessions"},
 	{"cli.wait_until", "ccs wait-until"},
 	{"cli.mcp", "ccs mcp"},

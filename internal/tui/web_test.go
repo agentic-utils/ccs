@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -821,17 +822,32 @@ func TestWebResendsItsSizeWhenThePaneChanges(t *testing.T) {
 	}
 }
 
-// Tab goes to ccs, which moves to the next session that needs you, from
-// the page and from its message box alike; the browser's own focus moving
-// never takes it.
+// Tab goes to ccs, which moves to the next session that needs you (Shift+Tab
+// the one before), from wherever the browser's focus is: a capture-phase
+// listener on the window takes it before any button, link or the message
+// box, and keeps the browser's tab order from moving focus instead. There
+// is no JS test runner, so this pins the served script.
 func TestWebForwardsTab(t *testing.T) {
 	js := string(webAppJS)
-	if !strings.Contains(js, `if (e.key === "Tab") return e.shiftKey ? "shift+tab" : "tab";`) {
-		t.Fatal("keyName must name Tab and Shift+Tab")
+	_, capture, ok := strings.Cut(js, `window.addEventListener("keydown", (e) => {`)
+	if !ok {
+		t.Fatal("Tab must be taken by a keydown listener on the window")
 	}
-	_, boxKeys, _ := strings.Cut(js, `box.addEventListener("keydown"`)
-	if !strings.Contains(boxKeys, `k === "tab" || k === "shift+tab"`) {
-		t.Fatal("the message box must pass Tab to ccs")
+	capture, _, _ = strings.Cut(capture, "}, true);")
+	for _, want := range []string{
+		`if (e.key !== "Tab" || e.isComposing || e.metaKey) return;`, // an IME keeps it
+		"e.preventDefault();",
+		"e.stopImmediatePropagation();",
+		`const k = e.shiftKey ? "shift+tab" : "tab";`,
+		"if (e.target === box) syncDraft().then(() => press([k]));", // the box's text first, as for its other keys
+		"else press([k]);",
+	} {
+		if !strings.Contains(capture, want) {
+			t.Fatalf("the window's Tab listener is missing %s", want)
+		}
+	}
+	if strings.Index(js, `window.addEventListener("keydown"`) > strings.Index(js, `document.addEventListener("keydown"`) {
+		t.Fatal("the Tab listener must be added before the page's other key listeners")
 	}
 	m := chatModel(t)
 	before := m.cursor
@@ -839,5 +855,100 @@ func TestWebForwardsTab(t *testing.T) {
 	after := res.(model)
 	if after.cursor == before && after.errorMsg != "nothing needs you" {
 		t.Fatal("Tab from the page must do what Tab does in ccs")
+	}
+	res, _ = m.Update(webKeyMsg{key: tea.KeyMsg{Type: tea.KeyShiftTab}})
+	after = res.(model)
+	if after.cursor == before && after.errorMsg != "nothing needs you" {
+		t.Fatal("Shift+Tab from the page must do what it does in ccs")
+	}
+}
+
+// A page gets the conversation's last lines, not all of it: a long session
+// sent whole froze the page each time it changed, and keys waited behind it.
+func TestWebSendsTheConversationsEnd(t *testing.T) {
+	s := testWeb(t)
+	for i := range 5000 {
+		s.raw = append(s.raw, fmt.Sprintf("line %d", i))
+	}
+	s.html = make([]string, len(s.raw))
+	s.pins = []webPin{{At: 10, Row: "a"}, {At: 2900, Row: "b"}, {At: 4000, Row: "c"}}
+	body, from, pins := s.window(webBodyLines)
+	if len(body) != webBodyLines || from != 3000 || body[0] != "line 3000" || body[len(body)-1] != "line 4999" {
+		t.Fatalf("window: %d lines from %d, first %q", len(body), from, body[0])
+	}
+	if s.html[0] != "" {
+		t.Fatal("lines before the window aren't converted")
+	}
+	// The pin in view, and the last one before it (pinned over the top).
+	if len(pins) != 2 || pins[0] != (webPin{At: -100, Row: "b"}) || pins[1] != (webPin{At: 1000, Row: "c"}) {
+		t.Fatalf("pins = %+v", pins)
+	}
+	if body, from, _ := s.window(webMaxBodyLines); len(body) != 5000 || from != 0 {
+		t.Fatal("asking for more than there is gives it all")
+	}
+	js := string(webAppJS)
+	for _, want := range []string{`"&blines=" + blines`, "s.bodySame", "s.bodyFrom", "blines *= 2; connect();"} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("app.js must ask for the conversation's end and more as it scrolls up: missing %s", want)
+		}
+	}
+}
+
+// An unchanged conversation isn't sent again: the list ticking, a clock or
+// the 30s refresh would otherwise resend all of it.
+func TestWebDoesntResendAnUnchangedConversation(t *testing.T) {
+	m := chatModel(t)
+	snap := m.webSnapshot(webSnapReq{force: true, paneCols: 80})
+	if snap == nil || snap.conv == nil {
+		t.Fatal("no conversation in the snapshot")
+	}
+	s := testWeb(t)
+	var sent webBodySent
+	first := s.page(snap, 80, webBodyLines, &sent)
+	if first.BodySame || len(first.Body) == 0 {
+		t.Fatalf("the first snapshot carries the conversation: %+v", first.Body)
+	}
+	if again := s.page(snap, 80, webBodyLines, &sent); !again.BodySame || again.Body != nil {
+		t.Fatal("the same conversation again must be left out")
+	}
+	if more := s.page(snap, 80, 2*webBodyLines, &sent); more.BodySame {
+		t.Fatal("a page asking for more lines gets them")
+	}
+	var other webBodySent // another page, or this one reconnected
+	if p := s.page(snap, 80, webBodyLines, &other); p.BodySame {
+		t.Fatal("a new stream gets the conversation")
+	}
+}
+
+// The page scrolls the conversation itself, so ccs's own Jump to bottom bar
+// (drawn into its preview window) never shows there: the page draws its own
+// and handles Shift+↓ and Shift+↑ itself, outside popups. There is no JS
+// test runner, so this pins the served script.
+func TestWebJumpToBottom(t *testing.T) {
+	if !strings.Contains(webIndexHTML, `<button id="jump"`) || !strings.Contains(string(webAppCSS), "\n#jump {") {
+		t.Fatal("the page needs its Jump to bottom bar")
+	}
+	if !strings.Contains(webIndexHTML, strings.TrimSpace(jumpBarLong)) {
+		t.Fatalf("the bar says what ccs's says: %q", jumpBarLong)
+	}
+	js := string(webAppJS)
+	for _, want := range []string{
+		"function jumpBar()",
+		`body.addEventListener("scroll", jumpBar`,
+		`jump.addEventListener("click", toEnd)`,
+		`if ((k === "shift+down" || k === "shift+up") && modal.hidden) {`,
+		`if (k === "shift+down") toEnd(); else toStart();`,
+		"toTop = true; blines = 1 << 20; connect();", // the oldest needs the whole conversation
+		"if (toTop && !from) { toTop = false; body.scrollTop = 0; }",
+	} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("app.js is missing %s", want)
+		}
+	}
+	// In the message box Shift+arrows select text: the box's own listener
+	// runs, and the document's leaves the box's keys alone.
+	_, doc, _ := strings.Cut(js, `document.addEventListener("keydown", (e) => {`)
+	if !strings.HasPrefix(strings.TrimSpace(doc), "if (e.target === box) return;") {
+		t.Fatal("the page's key listener must leave the message box's keys to it")
 	}
 }

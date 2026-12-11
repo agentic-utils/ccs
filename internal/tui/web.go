@@ -122,11 +122,34 @@ type webServer struct {
 
 	prevMu sync.Mutex
 	prev   *previewCache // the conversation at the page's width, apart from the TUI's own
-	// bodyKey and body are the selected preview's HTML, converted once per
-	// build, and pins its user messages' pinned rows (webPins).
+	// bodyKey and raw are the selected preview's lines, built once per
+	// change, html their HTML, converted only as a page asks for them
+	// ("" not yet), pins its user messages' pinned rows (webPins), and
+	// bodyGen counts the builds, so a stream knows its page has this one.
 	bodyKey previewKey
-	body    []string
+	raw     []string
+	html    []string
 	pins    []webPin
+	bodyGen uint64
+}
+
+// webBodyLines is how much of the conversation a page gets at first: its
+// last lines, the most a screen shows many times over. The page asks for
+// more (blines) as it scrolls up to the start of what it has. Sending a long
+// session whole (an orchestrator's ran to 229k lines, 80MB a snapshot) froze
+// the page for seconds each time it changed, so keys, Tab among them,
+// seemed not to work.
+const (
+	webBodyLines    = 2000
+	webMaxBodyLines = 1 << 20
+)
+
+// webBodySent is what a stream last sent of the conversation, so an
+// unchanged one isn't sent again.
+type webBodySent struct {
+	gen   uint64
+	lines int // the window asked for
+	ok    bool
 }
 
 // link is the page's secret address.
@@ -197,7 +220,8 @@ func webDropPreview(id string) {
 	}
 	s.prevMu.Lock()
 	s.prev.drop(id)
-	s.bodyKey, s.body, s.pins = previewKey{}, nil, nil
+	s.bodyKey, s.raw, s.html, s.pins = previewKey{}, nil, nil, nil
+	s.bodyGen++
 	s.prevMu.Unlock()
 }
 
@@ -671,6 +695,12 @@ func (s *webServer) stream(w http.ResponseWriter, r *http.Request) {
 		listCols = webListCols
 	}
 	listCols = min(max(listCols, webMinListCols), webMaxListCols)
+	bodyLines := webBodyLines // the conversation's last lines, as many as the page asks for (blines)
+	if n, err := fmt.Sscan(r.URL.Query().Get("blines"), &bodyLines); n != 1 || err != nil {
+		bodyLines = webBodyLines
+	}
+	bodyLines = min(max(bodyLines, webBodyLines), webMaxBodyLines)
+	var sent webBodySent
 	rc := http.NewResponseController(w)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.WriteHeader(http.StatusOK)
@@ -697,7 +727,7 @@ func (s *webServer) stream(w http.ResponseWriter, r *http.Request) {
 			payload, _ = json.Marshal(map[string]string{"error": err.Error()})
 		} else if got != nil {
 			gen, clock, last = got.gen, got.clock, time.Now()
-			payload, _ = json.Marshal(s.page(got, cols))
+			payload, _ = json.Marshal(s.page(got, cols, bodyLines, &sent))
 		}
 		if payload != nil {
 			rc.SetWriteDeadline(time.Now().Add(10 * time.Second))
@@ -724,6 +754,8 @@ type webPage struct {
 	Sel      string    `json:"sel"`
 	Head     []string  `json:"head"`
 	Body     []string  `json:"body"`
+	BodyFrom int       `json:"bodyFrom,omitempty"` // lines before Body not sent (the page asks for more with blines)
+	BodySame bool      `json:"bodySame,omitempty"` // Body and Pins are what this page has already: kept, not sent again
 	Bottom   []string  `json:"bottom"`
 	Box      bool      `json:"box"`
 	BoxFocus bool      `json:"boxFocus"`
@@ -772,7 +804,9 @@ type webKeyH struct {
 	Press []string `json:"press,omitempty"`
 }
 
-func (s *webServer) page(snap *webSnap, cols int) webPage {
+// page is the snapshot as the page reads it: the conversation's last
+// bodyLines lines, left out (BodySame) when sent says the page has them.
+func (s *webServer) page(snap *webSnap, cols, bodyLines int, sent *webBodySent) webPage {
 	p := webPage{Sel: snap.sel, Box: snap.box, BoxFocus: snap.boxFocus, BoxText: snap.boxText, Live: snap.live, Usage: snap.usage}
 	p.Top = ansiLines(snap.top)
 	if snap.acct[1] > snap.acct[0] {
@@ -784,12 +818,21 @@ func (s *webServer) page(snap *webSnap, cols int) webPage {
 	p.Head = ansiLines(snap.head)
 	if snap.conv != nil {
 		s.prevMu.Lock()
-		if k := keyOf(*snap.conv, snap.query, cols); k != s.bodyKey || s.body == nil {
+		if k := keyOf(*snap.conv, snap.query, cols); k != s.bodyKey || s.raw == nil {
 			body := slices.Clone(cachedPreview(s.prev, *snap.conv, snap.query, cols)) // the cache's own lines stay as built
 			s.pins = webPins(body, snap.query, cols)
-			s.bodyKey, s.body = k, ansiLines(unmarkAll(body))
+			s.bodyKey, s.raw = k, unmarkAll(body)
+			s.html = make([]string, len(s.raw))
+			s.bodyGen++
 		}
-		p.Body, p.Pins = s.body, s.pins
+		if sent != nil && sent.ok && sent.gen == s.bodyGen && sent.lines == bodyLines {
+			p.BodySame = true
+		} else {
+			p.Body, p.BodyFrom, p.Pins = s.window(bodyLines)
+			if sent != nil {
+				*sent = webBodySent{gen: s.bodyGen, lines: bodyLines, ok: true}
+			}
+		}
 		s.prevMu.Unlock()
 	}
 	p.Bottom = ansiLines(snap.bottom)
@@ -798,6 +841,26 @@ func (s *webServer) page(snap *webSnap, cols int) webPage {
 		p.Keys = append(p.Keys, webKeyH{Key: k[0], What: k[1], Press: webPresses(k[0])})
 	}
 	return p
+}
+
+// window is the conversation's last n lines as HTML (converted now if not
+// yet), how many come before them, and the pins counted from the first
+// sent: the ones in it, and the last before it, which the page pins while
+// it shows the window's top (its At is negative). Called with prevMu held.
+func (s *webServer) window(n int) ([]string, int, []webPin) {
+	from := max(0, len(s.raw)-n)
+	for i := from; i < len(s.raw); i++ {
+		if s.html[i] == "" && s.raw[i] != "" {
+			s.html[i] = ansiHTML(s.raw[i])
+		}
+	}
+	var pins []webPin
+	for i, pn := range s.pins {
+		if pn.At >= from || i+1 == len(s.pins) || s.pins[i+1].At >= from {
+			pins = append(pins, webPin{At: pn.At - from, Row: pn.Row})
+		}
+	}
+	return s.html[from:], from, pins
 }
 
 func ansiLines(ls []string) []string {

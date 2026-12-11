@@ -7,6 +7,7 @@
   const csrf = document.querySelector('meta[name="ccs-csrf"]').content;
   const $ = (id) => document.getElementById(id);
   const top = $("top"), list = $("list"), head = $("head"), body = $("body"), bottom = $("bottom"), pin = $("pin");
+  const jump = $("jump");
   const form = $("boxform"), box = $("box"), err = $("err"), modal = $("modal"), keys = $("keys"), conn = $("conn");
   let sel = "", es = null, chord = false, lastBody = "", draftT = 0;
   // boxBack: the box had the keys when ccs hid it (a question or a menu in
@@ -18,6 +19,13 @@
   // drafting: /draft posts still on their way, during which ccs's copy of
   // the draft is older than the textarea's.
   let boxKeys = false, drafting = 0;
+  // The conversation's last lines only (ccs sends blines of them, bodyFrom
+  // the count before), more asked for as it scrolls to the start of what it
+  // has: a long session sent whole froze the page each time it changed.
+  const bodyWant = 2000;
+  let blines = bodyWant, bodyFrom = 0, asking = false;
+  // toTop: Shift+↑ asked for the whole conversation, to show its start.
+  let toTop = false;
 
   function post(path, data, type) {
     const headers = { "X-CCS-CSRF": csrf };
@@ -105,6 +113,28 @@
     pin.hidden = false; pinAt = p.at;
   }
   body.addEventListener("scroll", pinRow, { passive: true });
+  // The page scrolls the conversation itself, so it draws ccs's Jump to
+  // bottom bar itself: over the pane's last row while scrolled back from
+  // the newest message. A click or Shift+↓ goes there; Shift+↑ to the
+  // oldest, the whole conversation fetched first.
+  function jumpBar() {
+    const back = body.scrollHeight - body.scrollTop - body.clientHeight >= 40;
+    jump.hidden = !back;
+    // Back at the newest: the last lines are enough again (more meant every
+    // change resent all of them).
+    if (!back && blines !== bodyWant && !toTop && !asking) { blines = bodyWant; connect(); }
+    if (back) jump.style.top = (body.offsetTop + body.clientHeight - jump.offsetHeight) + "px"; // measured once shown
+  }
+  function toEnd() { body.scrollTop = body.scrollHeight; jumpBar(); }
+  function toStart() {
+    if (bodyFrom > 0) { toTop = true; blines = 1 << 20; connect(); return; }
+    body.scrollTop = 0; jumpBar();
+  }
+  body.addEventListener("scroll", jumpBar, { passive: true });
+  jump.addEventListener("click", toEnd);
+  body.addEventListener("scroll", () => {
+    if (bodyFrom > 0 && !asking && body.scrollTop < body.clientHeight) { asking = true; blines *= 2; connect(); }
+  }, { passive: true });
   pin.addEventListener("click", () => {
     if (pinAt < 0) return;
     const lh = parseFloat(getComputedStyle(body).lineHeight) || 17.5;
@@ -139,16 +169,27 @@
     const changedSel = s.sel !== sel;
     const atEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
     lines(head, s.head);
-    const html = (s.body || []).join("\n");
-    if (html !== lastBody) {
-      body.innerHTML = html; lastBody = html;
-      if (changedSel || atEnd) body.scrollTop = body.scrollHeight;
+    if (!s.bodySame) { // else ccs left it out: the page has it already
+      const html = (s.body || []).join("\n"), from = s.bodyFrom || 0;
+      if (html !== lastBody) {
+        // Lines added above or dropped off the top move what's in view by
+        // that many rows: keep it where it was.
+        const shift = (bodyFrom - from) * (parseFloat(getComputedStyle(body).lineHeight) || 17.5), was = body.scrollTop;
+        body.innerHTML = html; lastBody = html;
+        if (changedSel || atEnd) body.scrollTop = body.scrollHeight;
+        else body.scrollTop = was + shift;
+      }
+      bodyFrom = from; asking = false;
+      pins = s.pins || [];
+      if (toTop && !from) { toTop = false; body.scrollTop = 0; }
     }
-    pins = s.pins || [];
     pinRow();
+    jumpBar();
     lines(bottom, s.bottom);
     if (!s.box && !form.hidden && document.activeElement === box) boxBack = true;
     form.hidden = !s.box;
+    if (changedSel) toTop = false;
+    if (changedSel && blines !== bodyWant) { blines = bodyWant; setTimeout(connect); } // a new session starts from its end
     if (changedSel) { boxBack = false; clearTimeout(draftT); draftT = 0; box.value = s.boxText || ""; box.classList.toggle("bash", isBash()); showErr(""); }
     else if (document.activeElement !== box && !draftT && !drafting && typeof s.boxText === "string" && box.value !== s.boxText) {
       // Not being edited here: the textarea shows ccs's draft, whatever changed it.
@@ -188,7 +229,7 @@
 
   // The columns ccs draws at: the list's first, since the conversation's
   // width follows it.
-  function sizes() { const lc = fitList(); return "cols=" + cols() + "&tcols=" + tcols() + "&lcols=" + lc; }
+  function sizes() { const lc = fitList(); return "cols=" + cols() + "&tcols=" + tcols() + "&lcols=" + lc + "&blines=" + blines; }
   function connect() {
     if (es) es.close();
     sent = sizes();
@@ -232,6 +273,21 @@
     return null;
   }
 
+  // Tab and Shift+Tab are ccs's (the next or previous session that needs
+  // you), from wherever the browser's focus is: a button, a link, the keys
+  // panel or the message box, as in ccs's own box. Taken here, on the
+  // window before anything else sees them, so the browser's tab order never
+  // moves focus instead. An IME composing text keeps them.
+  window.addEventListener("keydown", (e) => {
+    if (e.key !== "Tab" || e.isComposing || e.metaKey) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const k = e.shiftKey ? "shift+tab" : "tab";
+    chord = false;
+    if (e.target === box) syncDraft().then(() => press([k])); // ccs has the text before the selection moves
+    else press([k]);
+  }, true);
+
   document.addEventListener("keydown", (e) => {
     if (e.target === box) return;
     const k = keyName(e);
@@ -239,6 +295,10 @@
     if (k === "ctrl+c") { showErr("Ctrl+C would quit ccs: it isn't sent from here"); e.preventDefault(); return; }
     if (k === "esc") boxBack = false; // leaving for the list: the box stays left
     e.preventDefault();
+    if ((k === "shift+down" || k === "shift+up") && modal.hidden) { // the page's own scroll, not ccs's
+      if (k === "shift+down") toEnd(); else toStart();
+      return;
+    }
     // Text for ccs's box (it has the keys, as after selecting a live
     // session) goes in the page's box, the only one drawn. ? on an empty box
     // is still help, as in ccs.
@@ -266,7 +326,7 @@
       return;
     }
     if (e.key === "Escape") { e.preventDefault(); box.blur(); syncDraft().then(() => press(["esc"])); return; }
-    if (k === "tab" || k === "shift+tab" || (k && /^ctrl\+[xtofrlsb\]\\]$/.test(k) && !(k === "ctrl+b" && box.value))) {
+    if (k && /^ctrl\+[xtofrlsb\]\\]$/.test(k) && !(k === "ctrl+b" && box.value)) {
       e.preventDefault();
       if (k === "ctrl+x" || k === "ctrl+t") chord = true;
       syncDraft().then(() => press([k])); // ccs has the text before a key that may move the selection

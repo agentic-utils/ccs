@@ -26,6 +26,7 @@ type fakePR struct {
 	draft       bool
 	mergeable   string
 	runs        [][3]string // name, status, conclusion
+	started     []string    // runs[i]'s started_at, when set
 	reviews     [][2]string // login, state
 	mergedAt    time.Time
 	createdAt   time.Time // what the search says; zero leaves it out
@@ -181,8 +182,12 @@ func (g *fakeGitHub) run(args ...string) ([]byte, error) {
 			return json.Marshal(pull)
 		case strings.HasPrefix(path, commit+"check-runs"):
 			var runs []map[string]string
-			for _, r := range p.runs {
-				runs = append(runs, map[string]string{"name": r[0], "status": r[1], "conclusion": r[2]})
+			for i, r := range p.runs {
+				run := map[string]string{"name": r[0], "status": r[1], "conclusion": r[2]}
+				if i < len(p.started) {
+					run["started_at"] = p.started[i]
+				}
+				runs = append(runs, run)
 			}
 			a, b := page(len(runs))
 			return json.Marshal(map[string]any{"check_runs": runs[a:b]})

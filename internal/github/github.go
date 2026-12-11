@@ -1098,6 +1098,7 @@ type checkRun struct {
 	Name       string `json:"name"`
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion"`
+	StartedAt  string `json:"started_at"`
 }
 
 type commitStatus struct {
@@ -1249,7 +1250,15 @@ func readChecks(n *WatchedPR) error {
 	}
 	pending, total := false, 0
 	var each []checkState // by raw name, for requiredState
-	for _, c := range runs.CheckRuns {
+	names, concl, started := make([]string, len(runs.CheckRuns)), make([]string, len(runs.CheckRuns)), make([]string, len(runs.CheckRuns))
+	for i, c := range runs.CheckRuns {
+		names[i], concl[i], started[i] = c.Name, c.Conclusion, c.StartedAt
+	}
+	replaced := supersededCancels(names, concl, started)
+	for i, c := range runs.CheckRuns {
+		if replaced[i] {
+			continue
+		}
 		total++
 		cs := checkState{name: c.Name}
 		switch {
@@ -3359,6 +3368,25 @@ const PRBatch = 40
 // failedCheck is the check-run conclusions GitHub's rollup counts as failing.
 var failedCheck = map[string]bool{"FAILURE": true, "TIMED_OUT": true, "CANCELLED": true, "ACTION_REQUIRED": true, "STARTUP_FAILURE": true}
 
+// supersededCancels reports, for each check run, whether it is a cancelled
+// run that a later run of the same name on the same commit replaced, as a
+// workflow with `concurrency: cancel-in-progress` does when a review lands
+// seconds after a push. GitHub's rollup still counts such a run as failing;
+// the watcher doesn't. Only cancellations are forgiven: a failure stays
+// failing whatever ran after it. started is RFC 3339 UTC, as GitHub gives
+// it, so it orders as a string; a run with no start time is never forgiven.
+func supersededCancels(names, conclusions, started []string) []bool {
+	latest := map[string]string{}
+	for i, n := range names {
+		latest[n] = max(latest[n], started[i])
+	}
+	out := make([]bool, len(names))
+	for i, n := range names {
+		out[i] = strings.EqualFold(conclusions[i], "CANCELLED") && started[i] != "" && started[i] < latest[n]
+	}
+	return out
+}
+
 // QueryPRs asks about urls in GraphQL, in two steps priced apart. GitHub
 // charges a query by the nodes it could return, so each thread's last
 // comment (comments(last:1) under reviewThreads(first:100)) makes a PR cost
@@ -3407,7 +3435,7 @@ func queryPRs(gh string, urls []string, comments bool) (map[string]PRInfo, error
 	q.WriteString("query{viewer{login} ")
 	for i, u := range urls {
 		p := transcript.PRURL.FindStringSubmatch(u) // validated when parsed; owner and repo are [A-Za-z0-9_.-]
-		fmt.Fprintf(&q, `p%d:repository(owner:%q,name:%q){pullRequest(number:%s){number title state isDraft mergeStateStatus reviewDecision reviewThreads(first:100){totalCount nodes{%s}} commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:50){nodes{...on CheckRun{name conclusion} ...on StatusContext{context state}}}}}}}}}`, i, p[1], p[2], p[3], threadNode)
+		fmt.Fprintf(&q, `p%d:repository(owner:%q,name:%q){pullRequest(number:%s){number title state isDraft mergeStateStatus reviewDecision reviewThreads(first:100){totalCount nodes{%s}} commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:50){nodes{...on CheckRun{name conclusion startedAt} ...on StatusContext{context state}}}}}}}}}`, i, p[1], p[2], p[3], threadNode)
 	}
 	q.WriteString("}")
 	if until, ok := limitedUntil("graphql", time.Now()); ok { // the shared backoff (ghCall)
@@ -3446,8 +3474,8 @@ func queryPRs(gh string, urls []string, comments bool) (map[string]PRInfo, error
 								State    string
 								Contexts struct {
 									Nodes []struct {
-										Name, Conclusion string // a check run
-										Context, State   string // a commit status
+										Name, Conclusion, StartedAt string // a check run
+										Context, State              string // a commit status
 									}
 								}
 							}
@@ -3499,7 +3527,20 @@ func queryPRs(gh string, urls []string, comments bool) (map[string]PRInfo, error
 		if n := pr.Commits.Nodes; len(n) > 0 && n[0].Commit.StatusCheckRollup != nil {
 			roll := n[0].Commit.StatusCheckRollup
 			info.Checks = roll.State
-			for _, c := range roll.Contexts.Nodes {
+			nodes := roll.Contexts.Nodes
+			names, concl, started := make([]string, len(nodes)), make([]string, len(nodes)), make([]string, len(nodes))
+			for i, c := range nodes {
+				if c.Context == "" {
+					names[i], concl[i], started[i] = c.Name, c.Conclusion, c.StartedAt
+				}
+			}
+			replaced := supersededCancels(names, concl, started)
+			waiting := false
+			for i, c := range nodes {
+				if replaced[i] {
+					continue
+				}
+				waiting = waiting || (c.Context == "" && c.Conclusion == "") || c.State == "PENDING" || c.State == "EXPECTED"
 				// Names and titles come from GitHub: cleaned as they arrive.
 				name, failed := transcript.CleanText(c.Name), failedCheck[c.Conclusion]
 				if c.Context != "" { // a commit status rather than a check run
@@ -3507,6 +3548,15 @@ func queryPRs(gh string, urls []string, comments bool) (map[string]PRInfo, error
 				}
 				if failed && name != "" && !slices.Contains(info.Failing, name) {
 					info.Failing = append(info.Failing, name)
+				}
+			}
+			// GitHub's rollup fails on a replaced cancellation too: when that
+			// was all that failed, say what the rest say. Only when every
+			// context was read, so a failure past the first page still counts.
+			if (info.Checks == "FAILURE" || info.Checks == "ERROR") && len(info.Failing) == 0 && slices.Contains(replaced, true) && len(nodes) < 50 {
+				info.Checks = "SUCCESS"
+				if waiting {
+					info.Checks = "PENDING"
 				}
 			}
 		}

@@ -19,7 +19,7 @@
     <div id="body" class="term" tabindex="-1"></div>
     <div id="bottom" class="term"></div>
     <form id="boxform" hidden>
-      <textarea id="box" rows="2" placeholder="Message this session (enter sends; !cmd and /cmd as in ccs; paste an image)" aria-label="message"></textarea>
+      <textarea id="box" rows="2" placeholder="Message this session (enter sends; !cmd and /cmd as in ccs; paste or drop an image)" aria-label="message"></textarea>
     </form>
     <div id="err" role="status"></div>
   </section>
@@ -28,6 +28,7 @@
 <div id="modal" class="term" hidden role="dialog" aria-label="ccs popup"></div>
 <footer>
   <button id="keysbtn" type="button" title="Every key that works now; click one to press it">keys ?</button>
+  <button id="themebtn" type="button" title="Dark, light, or as the system is">theme: auto</button>
   <span id="conn">connecting…</span>
   <span class="dim">ccs {{.Version}} · this Mac only · keys go to ccs unless you're typing in the message box</span>
 </footer>

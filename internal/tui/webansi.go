@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // ansiStyle is the SGR state.
@@ -57,6 +58,70 @@ func (s ansiStyle) css() string {
 		b = append(b, "text-decoration:line-through")
 	}
 	return strings.Join(b, ";")
+}
+
+// filled says the span has a background: the page draws it as a cell-high
+// block (class "bg"), so a background fills the whole row, as a terminal
+// cell's does, with no strip between one row and the next.
+func (s ansiStyle) filled() bool { return s.bg != "" || s.reverse }
+
+// boxSegments are the box-drawing characters the page draws itself: the
+// weight (1 light, 2 heavy) of the line out of the cell's middle to the top,
+// right, bottom and left. A font's glyph spans its own ascent and descent,
+// not the page's line height, so drawn as text │ and ├ break between rows;
+// drawn as backgrounds, as xterm.js does, they reach the cell's edges at any
+// zoom. Rounded corners are drawn square.
+var boxSegments = map[rune][4]int{
+	'─': {0, 1, 0, 1}, '━': {0, 2, 0, 2}, '│': {1, 0, 1, 0}, '┃': {2, 0, 2, 0},
+	'┌': {0, 1, 1, 0}, '┏': {0, 2, 2, 0}, '┐': {0, 0, 1, 1}, '┓': {0, 0, 2, 2},
+	'└': {1, 1, 0, 0}, '┗': {2, 2, 0, 0}, '┘': {1, 0, 0, 1}, '┛': {2, 0, 0, 2},
+	'├': {1, 1, 1, 0}, '┣': {2, 2, 2, 0}, '┤': {1, 0, 1, 1}, '┫': {2, 0, 2, 2},
+	'┬': {0, 1, 1, 1}, '┳': {0, 2, 2, 2}, '┴': {1, 1, 0, 1}, '┻': {2, 2, 0, 2},
+	'┼': {1, 1, 1, 1}, '╋': {2, 2, 2, 2},
+	'╭': {0, 1, 1, 0}, '╮': {0, 0, 1, 1}, '╯': {1, 0, 0, 1}, '╰': {1, 1, 0, 0},
+	'╴': {0, 0, 0, 1}, '╵': {1, 0, 0, 0}, '╶': {0, 1, 0, 0}, '╷': {0, 0, 1, 0},
+	'╸': {0, 0, 0, 2}, '╹': {2, 0, 0, 0}, '╺': {0, 2, 0, 0}, '╻': {0, 0, 2, 0},
+}
+
+// blockFills are the block elements drawn as a filled part of the cell, so
+// a QR code's ▀ rows join up too: position and size of the fill.
+var blockFills = map[rune]string{
+	'█': "0 0/100% 100%", '▀': "0 0/100% 50%", '▄': "0 100%/100% 50%",
+	'▌': "0 0/50% 100%", '▐': "100% 0/50% 100%",
+}
+
+// boxCSS is the background that draws r, or "" for any other character.
+// Every value comes from the tables above.
+func boxCSS(r rune) string {
+	const fill = "linear-gradient(currentColor,currentColor) "
+	if f, ok := blockFills[r]; ok {
+		return "background:" + fill + f + " no-repeat"
+	}
+	seg, ok := boxSegments[r]
+	if !ok {
+		return ""
+	}
+	var layers []string
+	for side, w := range seg {
+		if w == 0 {
+			continue
+		}
+		t := fmt.Sprintf("var(--bx%d)", w)
+		long := "calc(50% + " + t + "/2)" // past the middle, so the joins meet
+		var at, size string
+		switch side {
+		case 0:
+			at, size = "50% 0", t+" "+long
+		case 1:
+			at, size = "100% 50%", long+" "+t
+		case 2:
+			at, size = "50% 100%", t+" "+long
+		case 3:
+			at, size = "0 50%", long+" "+t
+		}
+		layers = append(layers, fill+at+"/"+size+" no-repeat")
+	}
+	return "background:" + strings.Join(layers, ",")
 }
 
 // ansiBasic are the 16 colours, as CSS variables the page's theme sets.
@@ -193,7 +258,11 @@ func ansiHTML(line string) string {
 	}
 	openSpan := func() {
 		if css := st.css(); css != "" {
-			b.WriteString(`<span style="` + html.EscapeString(css) + `">`)
+			class := ""
+			if st.filled() {
+				class = `class="bg" `
+			}
+			b.WriteString(`<span ` + class + `style="` + html.EscapeString(css) + `">`)
 			open = true
 		}
 	}
@@ -211,6 +280,15 @@ func ansiHTML(line string) string {
 			if c < 0x20 && c != '\t' {
 				i++ // other control characters are never drawn
 				continue
+			}
+			if c >= 0x80 {
+				r, n := utf8.DecodeRuneInString(line[i:])
+				if css := boxCSS(r); css != "" {
+					flush()
+					b.WriteString(`<span class="bx" style="` + html.EscapeString(css) + `">` + string(r) + `</span>`)
+					i += n
+					continue
+				}
 			}
 			text.WriteByte(c)
 			i++

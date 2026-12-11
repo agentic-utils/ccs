@@ -4,24 +4,41 @@
   --c8: #75715e; --c9: #ff5c8d; --c10: #b6f23e; --c11: #f4eb84; --c12: #76e9ff; --c13: #be91ff; --c14: #3ac1b8; --c15: #f8f8f2;
   color-scheme: dark;
 }
+/* The theme: the system's, unless the footer's button picked one (data-theme). */
 @media (prefers-color-scheme: light) {
-  :root {
+  :root:not([data-theme="dark"]) {
     --bg: #fafaf7; --fg: #1d1d1b; --line: #d8d8d2; --panel: #f0f0ea; --accent: #7a4fd6;
     --c0: #1d1d1b; --c1: #c4144d; --c2: #3f7d12; --c3: #8a6d00; --c4: #0b6fa4; --c5: #7a4fd6; --c6: #10786f; --c7: #55554f;
     --c8: #77776f; --c9: #d6245f; --c10: #4d9416; --c11: #9c7d00; --c12: #1683bd; --c13: #8c62e6; --c14: #1a8d83; --c15: #000;
     color-scheme: light;
   }
 }
+:root[data-theme="light"] {
+  --bg: #fafaf7; --fg: #1d1d1b; --line: #d8d8d2; --panel: #f0f0ea; --accent: #7a4fd6;
+  --c0: #1d1d1b; --c1: #c4144d; --c2: #3f7d12; --c3: #8a6d00; --c4: #0b6fa4; --c5: #7a4fd6; --c6: #10786f; --c7: #55554f;
+  --c8: #77776f; --c9: #d6245f; --c10: #4d9416; --c11: #9c7d00; --c12: #1683bd; --c13: #8c62e6; --c14: #1a8d83; --c15: #000;
+  color-scheme: light;
+}
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
-body { background: var(--bg); color: var(--fg); font: 13px/1.35 ui-monospace, "SF Mono", Menlo, monospace; display: flex; flex-direction: column; overflow: hidden; }
-.term { white-space: pre; }
+/* --lh is one terminal row. Every line box is exactly that high, and a
+   background (.bg) or a box-drawing character (.bx, drawn by webansi.go as
+   backgrounds) is a block of that height, so rows join up as they do in a
+   terminal: no strip between a highlight's two rows, no break in a tree's
+   guides, whatever the zoom or font. */
+:root { --lh: 1.35em; --bx1: max(1px, .08em); --bx2: max(2px, .16em); }
+body { background: var(--bg); color: var(--fg); font: 13px/var(--lh) ui-monospace, "SF Mono", Menlo, monospace; display: flex; flex-direction: column; overflow: hidden; }
+.term { white-space: pre; line-height: var(--lh); }
+.term .bg, .term .bx { display: inline-block; height: var(--lh); vertical-align: top; }
+/* A box-drawing cell reaches 1px past the row above and below, so a row
+   boundary falling between device pixels never leaves a seam in a guide. */
+.term .bx { -webkit-text-fill-color: transparent; height: calc(var(--lh) + 2px); margin: -1px 0; }
 .term a { color: inherit; }
 .dim { opacity: .6; }
 header#top { padding: 4px 8px; border-bottom: 1px solid var(--line); overflow-x: auto; flex: none; }
 main { flex: 1; display: flex; min-height: 0; }
 nav#list { width: 400px; flex: none; overflow-y: auto; overflow-x: hidden; border-right: 1px solid var(--line); padding: 4px 0; }
-nav#list .row { padding: 1px 4px; cursor: pointer; border-left: 3px solid transparent; }
+nav#list .row { padding: 0 4px; cursor: pointer; border-left: 3px solid transparent; }
 nav#list .row:hover { background: var(--panel); }
 nav#list .row.sel { border-left-color: var(--accent); background: var(--panel); }
 nav#list .hdr { padding: 6px 4px 1px; }
@@ -34,7 +51,11 @@ section#pane { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 #box { width: 100%; resize: vertical; font: inherit; color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
 #box:focus { outline: 2px solid var(--accent); }
 #box.bash { border-color: #fd5db1; }
-@media (prefers-color-scheme: light) { #box.bash { border-color: #ff0087; } }
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) #box.bash { border-color: #ff0087; } }
+:root[data-theme="light"] #box.bash { border-color: #ff0087; }
+/* An image dragged over the page: it drops into the message box. */
+body.dropping #pane { outline: 2px dashed var(--accent); outline-offset: -3px; }
+body.dropping #box { outline: 2px solid var(--accent); }
 #err { color: var(--c1); padding: 0 8px; min-height: 0; }
 aside#keys { width: 340px; flex: none; overflow-y: auto; border-left: 1px solid var(--line); padding: 6px 8px; }
 aside#keys h3 { font-size: 12px; margin: 10px 0 4px; opacity: .7; text-transform: uppercase; letter-spacing: .04em; }

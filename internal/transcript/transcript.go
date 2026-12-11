@@ -1236,10 +1236,10 @@ func SpawnText(s string) string {
 }
 
 // Questions is the pending AskUserQuestion's Questions, if that's what's pending;
-// for agy, its last ask_question while unanswered.
+// for agy and Codex, their last question call while unanswered.
 func (c Conversation) Questions() []askQuestion {
-	if c.Kind == KindAgy {
-		return c.agyPendingQuestions()
+	if c.Kind == KindAgy || c.Kind == KindCodex {
+		return c.pendingAskQuestions()
 	}
 	if c.Pending == nil || c.Pending.Name != "AskUserQuestion" {
 		return nil
@@ -2054,6 +2054,11 @@ type codexPayload struct {
 	Roots     []string        `json:"runtime_workspace_roots"`
 	Model     string          `json:"model"`
 	Role      string          `json:"role"`
+	// function_call / function_call_output
+	Name    string          `json:"name"`
+	CallID  string          `json:"call_id"`
+	Args    json.RawMessage `json:"arguments"`
+	CallOut json.RawMessage `json:"output"`
 	// DurationMs is a task_complete's: how long the turn took.
 	DurationMs int64 `json:"duration_ms"`
 	Content    []struct {
@@ -2170,6 +2175,7 @@ func parseCodexUncached(path string, info os.FileInfo) (*Conversation, error) {
 	defer f.Close()
 	conv := &Conversation{Kind: KindCodex, FilePath: path, Size: info.Size()}
 	var meta codexMeta
+	asks := codexAsks{} // codexasks.go: question calls by id
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 1<<20), 64<<20)
 	m := markOf(conv)
@@ -2203,9 +2209,24 @@ func parseCodexUncached(path string, info os.FileInfo) (*Conversation, error) {
 			if p.Model != "" {
 				conv.Model, conv.ActiveModel = p.Model, p.Model
 			}
+		case rec.Type == "response_item" && p.Type == "function_call" && IsCodexQuestionTool(p.Name):
+			var args string
+			if json.Unmarshal(p.Args, &args) != nil {
+				args = string(p.Args)
+			}
+			asks.noteCall(conv, p.Name, args, p.CallID, ts)
+		case rec.Type == "response_item" && p.Type == "function_call_output" && len(asks) > 0:
+			var out string
+			if json.Unmarshal(p.CallOut, &out) != nil {
+				out = string(p.CallOut)
+			}
+			asks.noteOutput(conv, p.CallID, out, ts)
 		case rec.Type == "response_item" && p.Type == "message" && (p.Role == "user" || p.Role == "assistant"):
 			var parts []string
 			for _, c := range p.Content {
+				if p.Role == "user" && asks.noteReply(conv, c.Text, ts) {
+					continue
+				}
 				if c.Text != "" && !(p.Role == "user" && codexHarness(c.Text)) {
 					parts = append(parts, c.Text)
 				}

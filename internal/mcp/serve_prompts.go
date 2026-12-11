@@ -234,8 +234,8 @@ func noteSaid(note string) string {
 func promptDecision(p *heldPrompt, choice string, answers map[string][]string, other map[string]bool, notes map[string]string, who string) (hookReply, string, error) {
 	switch choice {
 	case "mac": // back to its tab: Claude Code shows its menu there anyway, so this only stops offering it here
-		if p.req.Agent == transcript.KindAgy {
-			return hookReply{}, "Sent it back to its tab, where agy now shows it.", nil
+		if p.req.Agent == transcript.KindAgy || p.req.Agent == transcript.KindCodex {
+			return hookReply{}, "Sent it back to its tab, where " + p.req.Agent + " now shows it.", nil
 		}
 		return hookReply{}, "Stopped offering it here; it's in its tab.", nil
 	case choiceDeny:

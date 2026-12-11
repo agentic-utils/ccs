@@ -101,6 +101,12 @@ func noteAgyAnswer(conv *Conversation, i int, rec AgyRecord) {
 		a.InCCS = true
 		text = text[at+len(AgyAnsweredInCCS):]
 	}
+	noteAnswerLines(a, text)
+}
+
+// noteAnswerLines reads "A<n>: answer" lines into a's answers (with ccs's
+// notes split off when ccs answered it), else keeps the text as its result.
+func noteAnswerLines(a *Ask, text string) {
 	for _, m := range agyAnswerLine.FindAllStringSubmatch(text, -1) {
 		n, _ := strconv.Atoi(m[1])
 		if n < 1 || n > len(a.Questions) {
@@ -119,15 +125,21 @@ func noteAgyAnswer(conv *Conversation, i int, rec AgyRecord) {
 	}
 }
 
-// agyPendingQuestions is the questions of an agy session's last ask_question
-// when it hasn't been answered yet.
-func (c Conversation) agyPendingQuestions() []askQuestion {
+// pendingAskQuestions is the questions of an agy or Codex session's last
+// question call when it hasn't been answered yet and the user hasn't
+// written since (Codex's asynchronous questions can be left unanswered).
+func (c Conversation) pendingAskQuestions() []askQuestion {
 	if len(c.Asks) == 0 {
 		return nil
 	}
 	a := c.Asks[len(c.Asks)-1]
 	if a.Answered {
 		return nil
+	}
+	for _, m := range c.Messages[min(a.At, len(c.Messages)):] {
+		if m.Role == "user" {
+			return nil
+		}
 	}
 	out := make([]askQuestion, 0, len(a.Questions))
 	for _, q := range a.Questions {

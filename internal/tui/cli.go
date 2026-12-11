@@ -127,6 +127,8 @@ Usage: ccs [filter] [-- claude-flags...]
        ccs hook install|uninstall --agy [--print]   agy's question hook, in ~/.gemini/config/hooks.json:
                             while ccs runs, agy's questions wait in ccs to be answered there (agy's
                             tab shows them once ^X O sends them back, or ccs isn't running)
+       ccs hook install|uninstall --codex [--print]   the same for Codex's questions, in
+                            ~/.codex/hooks.json (approve the new hook in codex's /hooks once)
        ccs hook status     which of those are installed and which missing (exit 1 when any is)
        ccs mcp [flags]      MCP server for Claude Code, Codex and agy (search earlier sessions,
                             message other sessions); add with ccs mcp install

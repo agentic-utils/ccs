@@ -118,6 +118,42 @@ func TestCodexStatOpenCall(t *testing.T) {
 	}
 }
 
+// A Codex question waits on the user from its call (held by ccs's hook, or
+// accepted into Codex's panel) until a reply, a refusal, or the user writes.
+func TestCodexStatQuestion(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "rollout-made-up.jsonl")
+	write := func(lines ...string) {
+		os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+	}
+	started := `{"timestamp":"2026-12-08T11:00:00Z","type":"event_msg","payload":{"type":"task_started"}}`
+	ask := `{"timestamp":"2026-12-08T11:00:05Z","type":"response_item","payload":{"type":"function_call","name":"request_user_input_async","call_id":"q1","arguments":"{}"}}`
+	accepted := `{"timestamp":"2026-12-08T11:00:06Z","type":"response_item","payload":{"type":"function_call_output","call_id":"q1","output":"{\"accepted\":true}"}}`
+	done := `{"timestamp":"2026-12-08T11:00:09Z","type":"event_msg","payload":{"type":"task_complete"}}`
+	blocked := `{"timestamp":"2026-12-08T11:00:06Z","type":"response_item","payload":{"type":"function_call_output","call_id":"q1","output":"Tool call blocked by PreToolUse hook: answers. Tool: request_user_input_async"}}`
+	reply := `{"timestamp":"2026-12-08T11:01:00Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<send_user_message_question_reply>\n[{\"answer\":\"x\",\"questionItemId\":\"[\\\"request_user_input_async\\\",\\\"q1\\\",0]\"}]\n</send_user_message_question_reply>"}]}}`
+	typed := `{"timestamp":"2026-12-08T11:01:00Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"never mind"}]}}`
+	askedAt := time.Date(2026, 12, 8, 11, 0, 5, 0, time.UTC)
+
+	write(started, ask)
+	if st := CodexStat(p); st.Status != "waiting" || st.Pending != "AskUserQuestion" || !st.Since.Equal(askedAt) {
+		t.Errorf("held by the hook: %+v", st)
+	}
+	write(started, ask, accepted, done)
+	if st := CodexStat(p); st.Status != "waiting" {
+		t.Errorf("waiting in Codex's panel after the turn: %+v", st)
+	}
+	for name, end := range map[string]string{"refused": blocked, "replied": reply, "typed": typed} {
+		lines := []string{started, ask, accepted, done, end}
+		if end == blocked {
+			lines = []string{started, ask, blocked, done}
+		}
+		write(lines...)
+		if st := CodexStat(p); st.Status != "idle" {
+			t.Errorf("%s: %+v", name, st)
+		}
+	}
+}
+
 // AgyStat's Pending is the first call of a planner step whose records
 // haven't come, since the step's record was written.
 func TestAgyStatOpenCall(t *testing.T) {

@@ -2758,7 +2758,80 @@ func CodexStat(path string) SessionStat {
 	if st.Status == "busy" {
 		st.Pending, st.PendingAt = codexOpenCall(path)
 	}
+	if at, ok := codexAskOpen(path); ok {
+		st.Status, st.Since, st.Pending, st.PendingAt = "waiting", at, "AskUserQuestion", at
+	}
 	return st
+}
+
+// codexAskOpen is when the oldest question Codex asked in the tail of the
+// rollout at path was asked, while one waits on the user: a question call
+// with no output yet (ccs's hook holds it, or request_user_input waits), or
+// a request_user_input_async one Codex accepted whose reply hasn't arrived.
+// A refused call or a reply answers it, and a message the user typed since
+// leaves it behind.
+func codexAskOpen(path string) (time.Time, bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return time.Time{}, false
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err == nil && info.Size() > 256<<10 {
+		f.Seek(info.Size()-256<<10, 0)
+	}
+	open := map[string]time.Time{}
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1<<20), 64<<20)
+	for sc.Scan() {
+		b := sc.Bytes()
+		if !bytes.Contains(b, []byte(`"call_id"`)) && !bytes.Contains(b, []byte(`"role":"user"`)) {
+			continue
+		}
+		var rec struct {
+			Timestamp string `json:"timestamp"`
+			Type      string `json:"type"`
+			Payload   struct {
+				Type    string          `json:"type"`
+				Name    string          `json:"name"`
+				Role    string          `json:"role"`
+				CallID  string          `json:"call_id"`
+				Output  json.RawMessage `json:"output"`
+				Content []struct {
+					Text string `json:"text"`
+				} `json:"content"`
+			} `json:"payload"`
+		}
+		if json.Unmarshal(b, &rec) != nil || rec.Type != "response_item" {
+			continue
+		}
+		switch p := rec.Payload; {
+		case p.Type == "function_call" && transcript.IsCodexQuestionTool(p.Name):
+			at, _ := time.Parse(time.RFC3339Nano, rec.Timestamp)
+			open[p.CallID] = at
+		case p.Type == "function_call_output":
+			if _, ok := open[p.CallID]; ok && !bytes.Contains(p.Output, []byte(`accepted`)) || bytes.Contains(p.Output, []byte("blocked by PreToolUse hook")) {
+				delete(open, p.CallID)
+			}
+		case p.Type == "message" && p.Role == "user":
+			for _, c := range p.Content {
+				if !transcript.CodexHarness(c.Text) {
+					clear(open) // the user wrote instead
+				}
+				for id := range open {
+					if strings.Contains(c.Text, id) {
+						delete(open, id) // its reply
+					}
+				}
+			}
+		}
+	}
+	var oldest time.Time
+	for _, at := range open {
+		if oldest.IsZero() || at.Before(oldest) {
+			oldest = at
+		}
+	}
+	return oldest, len(open) > 0
 }
 
 // codexOpenCall is the oldest function_call or custom_tool_call in the

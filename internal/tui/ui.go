@@ -4268,7 +4268,7 @@ const (
 	colModel   = 12
 	colCtx     = 5
 	colMsgs    = 5
-	colPRs     = 18 // "☐ 2 ✓1 ✗1 ◷1 ○1 +3": todos keeping it running, then the PR counts
+	colPRs     = 14 // "✓1 ✗1 ◷1 ○1 +3", or "☐ 2 ✓1 ◷1" with todos keeping it running
 	colHits    = 5  // "⌕123"
 	colSize    = 6
 	colGap     = 2 // spaces between columns
@@ -4343,8 +4343,8 @@ func (m model) formatListItem(item listItem, selected bool) string {
 }
 
 // tableStatusCell is statusCell right-aligned in the PRS column, cut at its
-// end on the rare row with every PR group and a long todo count, so nothing
-// past it moves.
+// end (…) on the rare row with four or more PR groups and todos, so titles
+// keep their width and nothing past it moves.
 func (m model) tableStatusCell(conv transcript.Conversation, coloured bool) string {
 	s := m.statusCell(conv, coloured)
 	if ansi.StringWidth(s) > colPRs {

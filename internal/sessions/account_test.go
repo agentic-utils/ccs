@@ -104,7 +104,7 @@ func ownerLine(o transcript.Owner) string {
 func TestScanFindsASessionInACswapProfileAndRemembersItsAccount(t *testing.T) {
 	write := sessionsFixture(t)
 	profile, _ := accountFixture(t)
-	write("1.json", os.Getpid(), "on-default")
+	write(fmt.Sprintf("%d.json", os.Getpid()), os.Getpid(), "on-default") // named by its pid, as Claude Code names it, so pidOwner finds it
 	other := exec.Command("sleep", "30")
 	if err := other.Start(); err != nil {
 		t.Fatal(err)

@@ -57,6 +57,20 @@
   // The page's width in cells, so ccs draws at it rather than at its
   // terminal's: across the conversation pane (cols), which it wraps to, and
   // across the whole page (tcols), for the title and search rows.
+  // fitList sizes the list column to a whole number of cells, as near its
+  // stylesheet width (400px, or 46vw on a narrow page) as fits, and returns
+  // that number: ccs draws every list row exactly that wide, so rows and the
+  // selection bar end at the divider whatever the browser's width or zoom.
+  const rowChrome = 7; // a row's 3px bar border and 4px left padding (app.css)
+  function fitList() {
+    list.style.width = "";
+    const want = list.getBoundingClientRect().width;
+    const extra = list.offsetWidth - list.clientWidth; // the divider and any scrollbar
+    const cw = cellW();
+    const n = Math.max(24, Math.min(120, Math.floor((want - extra - rowChrome) / cw)));
+    list.style.width = (n * cw + rowChrome + extra) + "px";
+    return n;
+  }
   function cols() { return Math.max(40, Math.floor((body.clientWidth - 24) / cellW())); }
   function tcols() { return Math.max(40, Math.floor((top.clientWidth - 16) / cellW()) - 1); } // a cell spare: fonts round
   // The cell (line, column) a click landed on inside a .term element.
@@ -149,7 +163,8 @@
 
   function connect() {
     if (es) es.close();
-    es = new EventSource(base + "/events?cols=" + cols() + "&tcols=" + tcols());
+    const lc = fitList(); // first: the conversation's width follows the list's
+    es = new EventSource(base + "/events?cols=" + cols() + "&tcols=" + tcols() + "&lcols=" + lc);
     es.onopen = () => { conn.textContent = "live"; conn.className = ""; };
     es.onmessage = (e) => {
       const s = JSON.parse(e.data);

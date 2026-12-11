@@ -447,7 +447,48 @@ func cmpOr(a, b string) string {
 // TriageRows is every running session's row, those needing someone first
 // (bucketOrder), then the longest idle.
 func TriageRows(convs []transcript.Conversation, live map[string]sessions.LiveSession, now time.Time, stallAfter time.Duration) []TriageRow {
-	return triageRows(convs, live, now, stallAfter, true)
+	return withStarting(triageRows(convs, live, now, stallAfter, true), now)
+}
+
+// startingTabs is sessions.StartingTabs, stubbed in tests.
+var startingTabs = sessions.StartingTabs
+
+// withStarting adds a row for each launched tab that still runs its
+// launcher with no session registered from it, which no scan of the running
+// sessions finds: past sessions.StartingGrace it is stuck at a question in
+// its tab (folder trust, say), so it waits on the user; before that it is
+// still starting up. A name that already has a row is left alone.
+func withStarting(rows []TriageRow, now time.Time) []TriageRow {
+	tabs := startingTabs()
+	if len(tabs) == 0 {
+		return rows
+	}
+	named := map[string]bool{}
+	for _, r := range rows {
+		named[r.Name] = true
+	}
+	parents := sessions.LoadParents().Parents
+	var add []TriageRow
+	for _, t := range tabs {
+		if named[t.Name] {
+			continue
+		}
+		d := max(now.Sub(t.Since), 0)
+		r := TriageRow{Name: t.Name, Kind: t.Kind, Parent: parents[t.Name].Parent, Idle: shortAgo(d), IdleSeconds: int64(d.Seconds()), IdleSince: t.Since.UTC().Format(time.RFC3339), Status: "starting"}
+		if t.Stuck(now) {
+			r.Bucket, r.Reason = BucketWaitingOnUser, "stuck before registering: answer it in its tab ("+t.TTY+"), most likely a folder-trust question"
+		} else {
+			r.Bucket, r.Reason = BucketWorking, "starting in its tab ("+t.TTY+"), no session registered yet"
+		}
+		add = append(add, r)
+	}
+	if len(add) == 0 {
+		return rows
+	}
+	// What needs someone first, as triageRows orders the rest.
+	out := append(rows, add...)
+	sort.SliceStable(out, func(i, j int) bool { return bucketOrder[out[i].Bucket] < bucketOrder[out[j].Bucket] })
+	return out
 }
 
 // triageRows is TriageRows; recheck asks GitHub about the PRs the saved

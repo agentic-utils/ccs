@@ -75,6 +75,9 @@ func findRestartTarget(name, id string) (restartTarget, error) {
 	}
 	switch len(pids) {
 	case 0:
+		if tty := startingOn(name); tty != "" {
+			return restartTarget{}, errStarting(name, tty)
+		}
 		return restartTarget{}, fmt.Errorf("no running session named %s: ccs launch --name %s --resume <id> starts it again", name, name)
 	case 1:
 	default:

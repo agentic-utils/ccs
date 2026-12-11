@@ -59,6 +59,7 @@ func TestMain(m *testing.M) {
 	state.SettingsPath = filepath.Join(dir, "settings.json")
 	state.MarksPath = filepath.Join(dir, "sessions.json")
 	state.LaunchDir = func() string { return filepath.Join(dir, "launch") }
+	startingTabs = func() []sessions.StartingTab { return nil } // no launch is starting unless a test says so
 	sessions.OpenLaunchTab = func(string) (string, error) { return "", errors.New("tests open no tabs") }
 	sessions.RetypeLauncher = func(string, string) error { return errors.New("tests type into no tabs") }
 	sessions.CheckLaunchShell = func() error { return nil }

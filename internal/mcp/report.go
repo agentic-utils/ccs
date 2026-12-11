@@ -550,7 +550,7 @@ func BuildReport(o ReportOpts) ([]Scorecard, error) {
 	var live []TriageRow
 	if o.Now.Sub(o.To).Abs() < 5*time.Minute {
 		l := liveSessions()
-		live = TriageRows(liveConversations(l), l, o.Now, DefaultStallAfter)
+		live = triageRows(liveConversations(l), l, o.Now, DefaultStallAfter, true) // running sessions only, not tabs still starting
 	}
 	var out []Scorecard
 	lists := sessions.LoadLists()

@@ -20,7 +20,7 @@ import (
 // has no control action that interrupts, a socket message with priority
 // "now" waits for the running tool call, and SIGINT quits the session).
 //
-//	esc       interrupt the turn (Esc, chat:cancel), from the message box
+//	^X Esc    interrupt the turn (Esc, chat:cancel)
 //	^X S      send the queued message now (Ctrl+X Ctrl+S, chat:sendNow)
 //	ctrl+b    move the running command to the background (Ctrl+B, task:background), from the message box
 //
@@ -42,7 +42,7 @@ type turnAct struct {
 }
 
 var (
-	turnInterrupt  = turnAct{"tui.turn_interrupt", "interrupt", sessions.KeyInterrupt, "esc", "[Request interrupted by user"}
+	turnInterrupt  = turnAct{"tui.turn_interrupt", "interrupt", sessions.KeyInterrupt, "^X Esc", "[Request interrupted by user"}
 	turnSendNow    = turnAct{"tui.turn_send_now", "send the queued message now", sessions.KeySendNow, "^X S", `"operation":"dequeue"`}
 	turnBackground = turnAct{"tui.turn_background", "move the running command to the background", sessions.KeyBackground, "ctrl+b", "manually backgrounded by user"}
 )
@@ -246,16 +246,13 @@ var turnHintWords = map[stats.Feature]string{
 }
 
 // turnHints are the Working… line's hints, as Claude Code's own "esc to
-// interrupt": Esc and Ctrl+B, each only while the message box has the keys
-// and it works now (turnRefusal), the key in bold as ? help names it.
+// interrupt": ^X Esc whenever it works now (turnRefusal), Ctrl+B only while
+// the message box has the keys too, the key in bold as ? help names it.
 func (m model) turnHints(conv transcript.Conversation) []string {
-	if !m.chatFocus {
-		return nil
-	}
 	var out []string
 	for _, act := range []turnAct{turnInterrupt, turnBackground} {
-		if act.stat == turnInterrupt.stat && m.runShown() {
-			continue // Esc stops or closes the command's box first
+		if act.stat == turnBackground.stat && !m.chatFocus {
+			continue // Ctrl+B is the message box's key
 		}
 		if m.turnRefusal(conv, act) == "" {
 			out = append(out, hints(act.chord, turnHintWords[act.stat]))

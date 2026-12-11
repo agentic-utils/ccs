@@ -75,7 +75,7 @@ func offered(m model, k string) bool {
 // needs a reply being written, so it's refused during the call with a note.
 func TestTurnBackgroundWhileBashRuns(t *testing.T) {
 	m, pressed := turnModel(t, turnConv(t, turnUser, turnBash, turnQueued), "busy")
-	if !offered(m, "ctrl+b") || offered(m, "^X S") || !strings.Contains(helpFor(m, keyEsc), "interrupt") {
+	if !offered(m, "ctrl+b") || offered(m, "^X S") || !offered(m, "^X Esc") {
 		t.Errorf("a Bash call running: ctrl+b and esc to interrupt offered, not ^X S: %v", m.shortcuts())
 	}
 	m, cmd := chord(m, "s")
@@ -133,24 +133,33 @@ func TestTurnSendNowWhileReplying(t *testing.T) {
 	}
 }
 
-// Esc in a busy session's message box presses Esc at once, as Claude Code's
-// own does: no y/n, the draft kept and the box keeping the keys, but
-// everything checked again just before the key.
+// escChord presses ^X then Esc: interrupt the selected session's turn.
+func escChord(m model) (model, tea.Cmd) {
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlX})
+	return key(m, tea.KeyMsg{Type: tea.KeyEsc})
+}
+
+// ^X Esc on a busy session presses Esc at once, as Claude Code's own Esc
+// does: no y/n, the draft kept and the box keeping the keys, but everything
+// checked again just before the key.
 func TestTurnInterruptPressesAtOnce(t *testing.T) {
 	m, pressed := turnModel(t, turnConv(t, turnUser, turnWriting), "busy")
 	for _, s := range m.shortcuts() {
-		if slices.Contains([]string{keyEsc, "^X S", "ctrl+b"}, s[0]) && strings.Contains(s[1], "asks first") {
+		if slices.Contains([]string{"^X Esc", "^X S", "ctrl+b"}, s[0]) && strings.Contains(s[1], "asks first") {
 			t.Errorf("%s mirrors Claude Code's key, which doesn't ask: %q", s[0], s[1])
 		}
 	}
+	if !offered(m, "^X Esc") || strings.Contains(helpFor(m, keyEsc), "interrupt its turn") {
+		t.Errorf("^X Esc offered to interrupt, plain Esc only leaves: %v", m.shortcuts())
+	}
 	m.chatInput.SetValue("half a thought")
-	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	m, cmd := escChord(m)
 	if cmd == nil || m.prompting() || !m.chatFocus {
-		t.Fatalf("Esc doesn't ask and keeps the box: prompting %v, cmd %v, focus %v", m.prompting(), cmd, m.chatFocus)
+		t.Fatalf("^X Esc doesn't ask and keeps the box: prompting %v, cmd %v, focus %v", m.prompting(), cmd, m.chatFocus)
 	}
 	m = runTurn(m, cmd)
 	if len(*pressed) != 1 || (*pressed)[0] != "Esc" || !strings.Contains(m.noteMsg, "✓ Interrupt") {
-		t.Errorf("Esc presses Esc: %v %q", *pressed, m.noteMsg)
+		t.Errorf("^X Esc presses Esc: %v %q", *pressed, m.noteMsg)
 	}
 	if m.chatInput.Value() != "half a thought" {
 		t.Errorf("the draft stays: %q", m.chatInput.Value())
@@ -159,22 +168,44 @@ func TestTurnInterruptPressesAtOnce(t *testing.T) {
 	// before it): nothing pressed.
 	*pressed = nil
 	writeTurnFile(t, "idle")
-	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	m, cmd = escChord(m)
 	m = runTurn(m, cmd)
 	if len(*pressed) != 0 || !strings.Contains(m.noteMsg, "Esc not pressed") {
 		t.Errorf("rechecked before the key: %v %q", *pressed, m.noteMsg)
 	}
-	// Idle: Esc leaves the box, as ever.
+	// Idle: ^X Esc is a cancelled chord, as Esc after ^X always was:
+	// nothing pressed, no note.
 	m, pressed = turnModel(t, turnConv(t, turnUser, turnWriting), "idle")
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
-	if len(*pressed) != 0 || m.chatFocus || !strings.Contains(helpFor(m, keyEsc), "") {
-		t.Errorf("idle: Esc leaves the box: %v %v", *pressed, m.chatFocus)
+	m, cmd = escChord(m)
+	if cmd != nil || len(*pressed) != 0 || m.noteMsg != "" || m.chording() {
+		t.Errorf("idle: ^X Esc cancels the chord quietly: %v %q", *pressed, m.noteMsg)
+	}
+}
+
+// Plain Esc never interrupts: on a busy session it leaves the box as on an
+// idle one, and a quick Esc Esc walks up, nothing pressed in its tab.
+func TestEscNeverInterrupts(t *testing.T) {
+	m, pressed := turnModel(t, turnConv(t, turnUser, turnWriting), "busy")
+	m.chatInput.SetValue("half a thought")
+	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	m = runTurn(m, cmd)
+	if len(*pressed) != 0 || m.chatFocus {
+		t.Fatalf("busy: Esc leaves the box and presses nothing: %v, focus %v", *pressed, m.chatFocus)
+	}
+	if m.chatInput.Value() != "half a thought" {
+		t.Errorf("the draft stays: %q", m.chatInput.Value())
+	}
+	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	m = runTurn(m, cmd)
+	if len(*pressed) != 0 || m.chatFocus {
+		t.Errorf("Esc Esc: still nothing pressed: %v, focus %v", *pressed, m.chatFocus)
 	}
 }
 
 // Never while it waits (Esc would answer no), never into a Codex, agy or
-// idle session, never while ccs holds its question. A busy session ccs
-// can't reach says why in a grey note, and Esc still leaves the box.
+// idle session, never while ccs holds its question. ^X Esc on a busy session
+// ccs can't interrupt says why in a grey note, and on one that isn't busy is
+// a cancelled chord with no note; plain Esc just leaves the box.
 func TestTurnKeysRefused(t *testing.T) {
 	for _, c := range []struct {
 		name, st, kind, want string
@@ -188,7 +219,7 @@ func TestTurnKeysRefused(t *testing.T) {
 			conv := turnConv(t, turnUser, turnBash)
 			conv.Kind = c.kind
 			m, pressed := turnModel(t, conv, c.st)
-			if offered(m, "^X S") || offered(m, "ctrl+b") || strings.Contains(helpFor(m, keyEsc), "interrupt") {
+			if offered(m, "^X S") || offered(m, "ctrl+b") || offered(m, "^X Esc") {
 				t.Errorf("%s: no turn key offered", c.name)
 			}
 			m, cmd := key(m, tea.KeyMsg{Type: tea.KeyCtrlB})
@@ -196,9 +227,14 @@ func TestTurnKeysRefused(t *testing.T) {
 				t.Errorf("%s: ctrl+b pressed %v", c.name, *pressed)
 			}
 			m.chatFocus = true
+			m, cmd = escChord(m)
+			if cmd != nil || len(*pressed) != 0 || (c.want == "") != (m.noteMsg == "") || !strings.Contains(m.noteMsg, c.want) {
+				t.Errorf("%s: ^X Esc: %v %q", c.name, *pressed, m.noteMsg)
+			}
+			m.chatFocus = true
 			m, cmd = key(m, tea.KeyMsg{Type: tea.KeyEsc})
-			if cmd != nil || len(*pressed) != 0 || !strings.Contains(m.noteMsg, c.want) || m.chatFocus {
-				t.Errorf("%s: %v %q focus %v", c.name, *pressed, m.noteMsg, m.chatFocus)
+			if cmd != nil || len(*pressed) != 0 || m.chatFocus {
+				t.Errorf("%s: Esc: %v focus %v", c.name, *pressed, m.chatFocus)
 			}
 		})
 	}
@@ -215,26 +251,26 @@ func TestWorkingLineHintsTheTurnKeys(t *testing.T) {
 	m, _ := turnModel(t, turnConv(t, turnUser, turnBash, turnQueued), "busy")
 	raw := status(m, 140)
 	got := strip2(raw)
-	if !strings.Contains(got, "Working… (") || !strings.Contains(got, "esc to interrupt · ctrl+b to run in background)") {
+	if !strings.Contains(got, "Working… (") || !strings.Contains(got, "^X Esc to interrupt · ctrl+b to run in background)") {
 		t.Errorf("a Bash call running: both hints, inside the facts: %q", got)
 	}
-	if !strings.Contains(raw, "\033[1mesc\033[22m to interrupt") || !strings.Contains(raw, "\033[1mctrl+b\033[22m to run in background") || !offered(m, keyEsc) || !offered(m, "ctrl+b") {
+	if !strings.Contains(raw, "\033[1m^X Esc\033[22m to interrupt") || !strings.Contains(raw, "\033[1mctrl+b\033[22m to run in background") || !offered(m, "^X Esc") || !offered(m, "ctrl+b") {
 		t.Errorf("the keys bold, as ? help names them: %q", raw)
 	}
 	m, _ = turnModel(t, turnConv(t, turnUser, turnQueued, turnWriting), "busy")
-	if got := strip2(status(m, 140)); !strings.Contains(got, "esc to interrupt") || strings.Contains(got, "ctrl+b") {
-		t.Errorf("writing a reply: esc only: %q", got)
+	if got := strip2(status(m, 140)); !strings.Contains(got, "^X Esc to interrupt") || strings.Contains(got, "ctrl+b") {
+		t.Errorf("writing a reply: ^X Esc only: %q", got)
 	}
 	// A note beside it keeps its room; the hints go first.
 	m.sendNote = map[string]string{"live": "a note that must be read in full"}
 	if got := strip2(status(m, 60)); !strings.Contains(got, "a note that must be read in full") || strings.Contains(got, "interrupt") {
 		t.Errorf("narrow, with a note: %q", got)
 	}
-	// The search has the keys: Esc is the search's, so no hints.
+	// The search has the keys: ^X Esc still works, Ctrl+B is the search's.
 	m, _ = turnModel(t, turnConv(t, turnUser, turnBash), "busy")
 	m.chatFocus = false
-	if got := strip2(status(m, 140)); strings.Contains(got, "interrupt") || strings.Contains(got, "ctrl+b") {
-		t.Errorf("box not focused: no hints: %q", got)
+	if got := strip2(status(m, 140)); !strings.Contains(got, "^X Esc to interrupt") || strings.Contains(got, "ctrl+b") {
+		t.Errorf("box not focused: ^X Esc only: %q", got)
 	}
 	// Held for a question: no hints.
 	m, _ = turnModel(t, turnConv(t, turnUser, turnBash), "busy")

@@ -175,8 +175,8 @@ Key bindings:
   Single keys act now and leave nothing behind; a chord changes something
   that stays (a mark, a setting, a file, whether it runs): Ctrl+X then a key
   for the selected session, Ctrl+T then a letter for views and tools. The
-  ones that can't be undone ask first. Esc, Ctrl+B and Ctrl+X S in a busy
-  session's message box don't: they are Claude Code's own keys for a running
+  ones that can't be undone ask first. Ctrl+X Esc, Ctrl+B and Ctrl+X S on a
+  busy session don't: they are Claude Code's own keys for a running
   turn, which don't ask there either. The second key may be held with Ctrl
   (Ctrl+X Ctrl+S), and after either prefix ccs lists what each key does.
 
@@ -210,9 +210,10 @@ Key bindings:
   /cmd            In its message box: type the slash command into its tab
                   (tmux or iTerm) so Claude Code runs it; only while idle
   !!x //x         Send "!x" or "/x" as an ordinary message
-  Esc             In a busy session's message box: interrupt its turn now,
-                  as Claude Code's own Esc (ccs presses Esc in its tab; your
-                  draft stays). Otherwise Esc leaves the box
+  Ctrl+X Esc      On a busy session: interrupt its turn now, as Claude
+                  Code's own Esc (ccs presses Esc in its tab; your draft
+                  stays). Plain Esc never interrupts: it leaves the message
+                  box, busy or not, so a quick Esc Esc only walks up
   Ctrl+B          In a busy session's message box, while it runs a command:
                   move it to the background, as Claude Code's own Ctrl+B.
                   Otherwise back a character. The Working… line names

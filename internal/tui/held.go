@@ -383,7 +383,7 @@ func paneHeader(left string, width int) string {
 // while ccs holds it (agy shows it only once it's let go), so its right
 // side says ^X O sends it there instead.
 func paneHeaderFor(h mcp.HeldPrompt, left string, width int) string {
-	if h.Agent != transcript.KindAgy {
+	if h.Agent != transcript.KindAgy && h.Agent != transcript.KindCodex {
 		return paneHeader(left, width)
 	}
 	for _, right := range []string{

@@ -1567,6 +1567,10 @@ func TestPreviewAgyAskAnswer(t *testing.T) {
 	if lines := renderToolIn(conv, transcript.ToolUse{Ask: 1}, 80); lines != nil {
 		t.Errorf("the call itself draws nothing, as Claude's: %q", lines)
 	}
+	conv.Kind = transcript.KindCodex
+	if got := strip2(strings.Join(renderToolIn(conv, transcript.ToolUse{Ask: 1, Answer: true}, 80), "\n")); !strings.HasPrefix(got, "● Answered Codex's questions:") {
+		t.Errorf("Codex's:\n%s", got)
+	}
 }
 
 // Only a PermissionRequest hook's allow, for that very call, marks an ask.

@@ -63,8 +63,9 @@ type hookRequest struct {
 	// for this prompt ("don't ask again"), kept as sent: a chosen one goes
 	// back to it unchanged, as updatedPermissions.
 	PermissionSuggestions []json.RawMessage `json:"permission_suggestions,omitempty"`
-	// Agent is "agy" for agy's ask_question (agyhook.go), held as an
-	// AskUserQuestion; "" for Claude Code's prompts.
+	// Agent is "agy" for agy's ask_question (agyhook.go) and "codex" for
+	// Codex's question tools (codexhook.go), held as an AskUserQuestion; ""
+	// for Claude Code's prompts.
 	Agent string `json:"agent,omitempty"`
 }
 
@@ -141,6 +142,9 @@ func RunHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "agy-question":
 		agyQuestionHook(stdin, stdout)
 		return 0 // never fail the call: agy shows the question unless ccs answered it
+	case "codex-question":
+		codexQuestionHook(stdin, stdout)
+		return 0 // never fail the call: Codex shows the question unless ccs answered it
 	case "stop":
 		stopHook(stdin, time.Now())
 		return 0 // never fail the turn's end, and print nothing: output could keep it going
@@ -160,6 +164,9 @@ func RunHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "install", "uninstall":
 		if slices.Contains(args[1:], "--agy") {
 			return runAgyHookInstall(args[0] == "install", slices.Contains(args[1:], "--print"), stdout, stderr)
+		}
+		if slices.Contains(args[1:], "--codex") {
+			return runCodexHookInstall(args[0] == "install", slices.Contains(args[1:], "--print"), stdout, stderr)
 		}
 		path := claudeSettingsPath()
 		if slices.Contains(args[1:], "--print") {
@@ -187,7 +194,7 @@ func RunHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 2
 }
 
-const hookUsage = "usage: ccs hook permission | ccs hook agy-question | ccs hook stop | ccs hook session-start | ccs hook pre-tool | ccs hook config-change | ccs hook child-notices on|off [--orchestrator <name>] | ccs hook install [--agy] [--print] | ccs hook uninstall [--agy] | ccs hook status"
+const hookUsage = "usage: ccs hook permission | ccs hook agy-question | ccs hook codex-question | ccs hook stop | ccs hook session-start | ccs hook pre-tool | ccs hook config-change | ccs hook child-notices on|off [--orchestrator <name>] | ccs hook install [--agy|--codex] [--print] | ccs hook uninstall [--agy|--codex] | ccs hook status"
 
 // runChildNotices is `ccs hook child-notices on|off`: whether an
 // orchestrator (the calling session, unless --orchestrator names one) is

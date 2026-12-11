@@ -1888,8 +1888,11 @@ func renderToolIn(conv transcript.Conversation, t transcript.ToolUse, width int)
 		if !t.Answer {
 			return nil
 		}
-		if conv.Kind == transcript.KindAgy {
+		switch conv.Kind {
+		case transcript.KindAgy:
 			return renderAskAnswerBy(conv.Asks[t.Ask-1], "agy", width)
+		case transcript.KindCodex:
+			return renderAskAnswerBy(conv.Asks[t.Ask-1], "Codex", width)
 		}
 		return renderAskAnswer(conv.Asks[t.Ask-1], width)
 	}

@@ -109,6 +109,7 @@ type model struct {
 	hooksMissing     []string             // ccs's hooks missing from Claude Code's settings, when some are there (hooks.go)
 	permHookOff      bool                 // the permission hook isn't installed: no question reaches ccs (hooks.go)
 	agyHookOff       bool                 // agy's hooks.json doesn't run ccs's question hook: no agy question reaches ccs (hooks.go)
+	codexHookOff     bool                 // Codex's hooks.json doesn't run ccs's question hook (hooks.go)
 	permHookLimit    time.Duration        // the permission hook's timeout in Claude Code's settings, 0 unknown: Claude Code stops it then (hooks.go)
 	menus            map[string]*heldMenu // each held question menu's progress, by prompt id (menu.go)
 	menuShown        string               // the held prompt whose menu is on screen: menuFresh starts when it changes
@@ -1976,6 +1977,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.hooksMissing = msg.missing
 		m.permHookOff = msg.permOff
 		m.agyHookOff = msg.agyOff
+		m.codexHookOff = msg.codexOff
 		m.permHookLimit = msg.permLimit
 		return m, nil
 
@@ -2602,7 +2604,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			open := m.openFromList(m.resumeCmd(conv, false))
 			// agy shows a question only once ccs lets it go, so going to its
 			// tab sends a held one back there to be answered.
-			if h, ok := m.heldPrompt[conv.SessionID]; ok && h.Agent == transcript.KindAgy {
+			if h, ok := m.heldPrompt[conv.SessionID]; ok && (h.Agent == transcript.KindAgy || h.Agent == transcript.KindCodex) {
 				return m, tea.Batch(m.answerHeldCmd(h, m.sessionName(conv), "mac", nil, nil, nil), open)
 			}
 			return m, open

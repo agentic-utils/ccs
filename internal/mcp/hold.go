@@ -512,9 +512,9 @@ func (h *Holder) settled(p *heldPrompt, live map[string]sessions.LiveSession, no
 		}
 		p.start.Store(st)
 	}
-	if p.req.Agent == transcript.KindAgy {
-		// agy shows the question only once the hook lets it through, so
-		// its tab can't have answered it: only the session ending (above)
+	if p.req.Agent == transcript.KindAgy || p.req.Agent == transcript.KindCodex {
+		// agy and Codex show the question only once the hook lets it
+		// through, so its tab can't have answered it: only the session ending (above)
 		// settles it.
 		return ""
 	}

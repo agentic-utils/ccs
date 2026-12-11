@@ -428,9 +428,8 @@ func waitingLine(conv transcript.Conversation, why string) string {
 }
 
 // notHeldWhy is why ccs holds no copy of a waiting session's question, so
-// only its tab can answer it: the agent has no hook for ccs (Codex), agy's
-// question hook isn't installed or its question was let go to its tab (agy
-// shows it only then), the permission hook isn't installed, Claude Code stopped its hook at its limit (the
+// only its tab can answer it: agy's or Codex's question hook isn't
+// installed, or its question was let go to its tab (they show it only then), the permission hook isn't installed, Claude Code stopped its hook at its limit (the
 // timeout its settings give the hook, permHookLimit, else mcp.HookTimeout;
 // an older ccs installed it with 31 minutes, and `ccs hook install` gives
 // it the current one), nothing in ccs is holding questions, or else what
@@ -438,15 +437,16 @@ func waitingLine(conv transcript.Conversation, why string) string {
 // never ran it for this prompt, or how far it got.
 func (m model) notHeldWhy(conv transcript.Conversation) string {
 	switch {
-	case conv.Kind == transcript.KindCodex:
-		return "ccs can't answer codex's questions"
 	case conv.Kind == transcript.KindAgy && m.agyHookOff:
 		return "ccs can answer agy's questions: run ccs hook install --agy"
-	case conv.Kind == transcript.KindAgy && m.heldPrompt == nil:
+	case conv.Kind == transcript.KindCodex && m.codexHookOff:
+		return "ccs can answer codex's questions: run ccs hook install --codex"
+	case (conv.Kind == transcript.KindAgy || conv.Kind == transcript.KindCodex) && m.heldPrompt == nil:
 		return "nothing in ccs is holding questions"
-	case conv.Kind == transcript.KindAgy:
-		// agy runs the hook before it shows the question, so one in its tab
-		// was let go to it (^X O), or asked before the hook was installed.
+	case conv.Kind == transcript.KindAgy || conv.Kind == transcript.KindCodex:
+		// agy and Codex run the hook before they show the question, so one
+		// in its tab was let go to it (^X O), asked before the hook was
+		// installed, or (Codex) the hook isn't trusted yet.
 		return "it's shown in its tab, so ccs no longer holds it"
 	case m.permHookOff:
 		return "ccs can't answer it: run ccs hook install"

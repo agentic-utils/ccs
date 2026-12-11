@@ -41,7 +41,9 @@ func TestNotHeldSaysWhy(t *testing.T) {
 		conv transcript.Conversation
 		want string
 	}{
-		{"codex", model{}, codex, "ccs can't answer codex's questions"},
+		{"codex without ccs's hook", model{codexHookOff: true, heldPrompt: held}, codex, "run ccs hook install --codex"},
+		{"codex with no holder", model{}, codex, "nothing in ccs is holding questions"},
+		{"codex let go to its tab", model{heldPrompt: held}, codex, "it's shown in its tab, so ccs no longer holds it"},
 		{"agy without ccs's hook", model{agyHookOff: true, heldPrompt: held}, agy, "run ccs hook install --agy"},
 		{"agy with no holder", model{}, agy, "nothing in ccs is holding questions"},
 		{"agy let go to its tab", model{heldPrompt: held}, agy, "it's shown in its tab, so ccs no longer holds it"},

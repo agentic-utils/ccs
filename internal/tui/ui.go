@@ -165,6 +165,7 @@ type model struct {
 	orderingTabs     bool                          // ^T J is putting the terminal tabs in list order
 	confirmServeStop bool                          // ^T V W asked whether to stop ccs serve's agent: y stops it
 	heldPrompt       map[string]mcp.HeldPrompt     // prompts held by ccs serve or this ccs, by session (held.go)
+	hookCalls        map[string]mcp.HookCall       // waiting sessions' last permission hook call, from heldCmd (notHeldWhy)
 	heldAt           time.Time
 	heldBusy         bool
 	holdTaken        time.Time               // when this ccs took the hold (heldClaimGrace)

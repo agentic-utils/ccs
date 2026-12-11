@@ -432,8 +432,9 @@ func waitingLine(conv transcript.Conversation, why string) string {
 // hook isn't installed, Claude Code stopped its hook at its limit (the
 // timeout its settings give the hook, permHookLimit, else mcp.HookTimeout;
 // an older ccs installed it with 31 minutes, and `ccs hook install` gives
-// it the current one), nothing in ccs is holding questions, or else its
-// hook never reached ccs.
+// it the current one), nothing in ccs is holding questions, or else what
+// the hook's own record of its last call says (hookCallWhy): Claude Code
+// never ran it for this prompt, or how far it got.
 func (m model) notHeldWhy(conv transcript.Conversation) string {
 	switch {
 	case conv.Kind == transcript.KindCodex || conv.Kind == transcript.KindAgy:
@@ -455,7 +456,43 @@ func (m model) notHeldWhy(conv transcript.Conversation) string {
 	if m.heldPrompt == nil {
 		return "nothing in ccs is holding questions"
 	}
-	return "its hook never reached ccs"
+	return m.hookCallWhy(conv.SessionID)
+}
+
+// hookCallGrace is how long after a wait begins its hook's call may not
+// have been read yet (heldCmd reads them every heldEvery).
+const hookCallGrace = 5 * time.Second
+
+// hookCallWhy says why a waiting session's prompt isn't held, from the
+// hook's record of its last call (mcp.HookCall): none for this wait means
+// Claude Code never ran the hook for it (as seen for some Bash prompts in
+// auto mode), else how far the hook got. No record read yet says only
+// that the hook hasn't reached ccs.
+func (m model) hookCallWhy(id string) string {
+	if m.hookCalls == nil {
+		return "its hook hasn't reached ccs"
+	}
+	since := m.chatStatus[id].Since
+	call, ok := m.hookCalls[id]
+	if !ok || !call.ForWait(since) {
+		if since.IsZero() || heldNow().Sub(since) < hookCallGrace {
+			return "its hook hasn't reached ccs yet"
+		}
+		return "Claude Code didn't run ccs's hook for this prompt"
+	}
+	switch call.Outcome {
+	case mcp.CallStarted:
+		return "its hook hasn't reached ccs yet"
+	case mcp.CallNoHolder:
+		return "its hook found nothing in ccs holding questions"
+	case mcp.CallUntrusted:
+		return "its hook refused ccs's socket, which isn't this user's own"
+	case mcp.CallNoAck:
+		return "ccs didn't answer its hook in time"
+	case mcp.CallTimedOut:
+		return "its hook gave up waiting"
+	}
+	return "ccs let it go to its tab" // held, then let go, settled or over
 }
 
 // hookLimitText says a hook's limit in whole days, hours or minutes.

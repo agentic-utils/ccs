@@ -268,6 +268,22 @@ var handBack = func(h *mcp.Holder, why string) { h.Handoff(why) }
 type heldMsg struct {
 	prompts []mcp.HeldPrompt
 	err     error
+	calls   map[string]mcp.HookCall // the hook's last call for each waiting session (notHeldWhy)
+}
+
+// lastHookCall reads a session's last permission hook call; stubbed in tests.
+var lastHookCall = mcp.LastHookCall
+
+// hookCallsOf reads the last hook call of each session given, off the UI
+// goroutine.
+func hookCallsOf(ids []string) map[string]mcp.HookCall {
+	calls := map[string]mcp.HookCall{}
+	for _, id := range ids {
+		if c, ok := lastHookCall(id); ok {
+			calls[id] = c
+		}
+	}
+	return calls
 }
 
 type heldDoneMsg struct {
@@ -298,14 +314,23 @@ func (m *model) heldCmd() tea.Cmd {
 		return nil
 	}
 	m.heldBusy = true
+	// Waiting sessions' hook calls come with the list, so notHeldWhy can
+	// say why one isn't held without reading anything while drawing.
+	var waiting []string
+	for id, st := range m.chatStatus {
+		if st.Status == "waiting" {
+			waiting = append(waiting, id)
+		}
+	}
 	return func() tea.Msg {
 		p, err := heldPrompts()
-		return heldMsg{p, err}
+		return heldMsg{prompts: p, err: err, calls: hookCallsOf(waiting)}
 	}
 }
 
 func (m *model) applyHeld(msg heldMsg) {
 	m.heldBusy = false
+	m.hookCalls = msg.calls
 	if msg.err != nil {
 		m.dropHeld()
 		return

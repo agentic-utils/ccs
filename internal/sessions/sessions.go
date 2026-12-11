@@ -1137,24 +1137,34 @@ func withPreamble(o LaunchOpts) string {
 const startingFile = "starting"
 
 // startingOn is the tty a launch of name is still starting on, "" if none: the
-// tab recorded by the launch runs its launcher (or the claude or codex it
-// execs), and no session has registered from that tab yet. A session that
-// did register is Named's to find; one on a tab since reused isn't this name's.
+// tab recorded by the launch runs this name's own launcher (or the claude,
+// codex or agy it execs for this launch: LauncherRunning reads each process's
+// command line, never only that the tty is busy), and no session has
+// registered from that tab yet. A session that did register is Named's to
+// find; a tab since reused by another session, or left with nothing on it,
+// isn't this name's: its marker is stale, so it is removed and logged.
 func startingOn(name string) string {
 	dir := filepath.Join(state.LaunchDir(), name)
-	b, err := os.ReadFile(filepath.Join(dir, startingFile))
+	marker := filepath.Join(dir, startingFile)
+	b, err := os.ReadFile(marker)
 	tty := strings.TrimSpace(string(b))
-	if err != nil || tty == "" {
+	if err != nil {
 		return ""
 	}
-	if !LauncherRunning(tty, filepath.Join(dir, "launch.sh")) {
-		os.Remove(filepath.Join(dir, startingFile))
+	stale := func(why string) string {
+		os.Remove(marker)
+		state.LogActivity("launch %s: dropped a stale starting marker (%s): %s", name, tty, why)
 		return ""
+	}
+	if tty == "" {
+		return stale("it names no tab")
+	}
+	if !LauncherRunning(tty, filepath.Join(dir, "launch.sh")) {
+		return stale("nothing on that tab runs this name's launcher or the agent it started")
 	}
 	for _, s := range ScanSessions(nil) {
 		if !s.Codex && proc.TTYOf(s.PID) == tty {
-			os.Remove(filepath.Join(dir, startingFile))
-			return ""
+			return stale(fmt.Sprintf("a session (pid %d) has registered from that tab", s.PID))
 		}
 	}
 	return tty
@@ -1510,8 +1520,9 @@ func launchExitedErr(o LaunchOpts, tty, script string) error {
 // something on the tab runs it.
 var LaunchRetype = 4 * time.Second
 
-// LauncherRunning: a process on tty runs the launcher, or the claude or
-// codex it execs (through cswap run, for a launch with an account).
+// LauncherRunning: a process on tty runs the launcher, or the claude, codex
+// or agy it execs for this launch (through cswap run, for a launch with an
+// account). Any other claude on the tty, or a shell, is not it.
 var LauncherRunning = func(tty, script string) bool {
 	proc.Fresh() // it was typed moments ago: a listing from before can't say
 	out, err := proc.PsAll()
@@ -1524,8 +1535,40 @@ var LauncherRunning = func(tty, script string) bool {
 		if len(f) < 3 || f[1] != short {
 			continue
 		}
-		cmd := strings.Join(f[2:], " ")
-		if strings.Contains(cmd, script) || strings.Contains(cmd, "cswap run") || strings.Contains(f[2], "claude") || strings.Contains(f[2], "codex") || strings.Contains(f[2], "agy") {
+		if runsLaunch(f[2:], script) {
+			return true
+		}
+	}
+	return false
+}
+
+// runsLaunch: a process with command line args runs the launcher script, or
+// the agent it execs: claude (or cswap run) with --name set to the launch
+// folder's name, or codex or agy with the launch folder as an --add-dir.
+// The launcher's folder is the name's own (state.LaunchDir()/<name>), so
+// both are this launch's and no other session's.
+func runsLaunch(args []string, script string) bool {
+	cmd := strings.Join(args, " ")
+	if strings.Contains(cmd, script) {
+		return true
+	}
+	dir := filepath.Dir(script)
+	name := filepath.Base(dir)
+	bin := filepath.Base(args[0])
+	agent := strings.Contains(bin, "claude") || strings.Contains(bin, "cswap") || strings.Contains(bin, "codex") || strings.Contains(bin, "agy") || strings.Contains(bin, "node") || strings.Contains(bin, "bun")
+	if !agent {
+		return false
+	}
+	for i := 1; i+1 < len(args); i++ {
+		switch {
+		case args[i] == "--name" && args[i+1] == name:
+			return true
+		case args[i] == "--add-dir" && args[i+1] == dir:
+			return true
+		}
+	}
+	for _, a := range args[1:] {
+		if a == "--name="+name || a == "--add-dir="+dir {
 			return true
 		}
 	}

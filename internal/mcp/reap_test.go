@@ -81,7 +81,7 @@ func TestReapBlockedByEachCondition(t *testing.T) {
 		{"open PR", func(r *TriageRow, _ *[]TriageRow) {
 			r.OpenPRs = []TriagePR{{PR: "https://github.com/o/r/pull/1", Group: "waiting"}}
 		}, "1 open PR"},
-		{"Slack thread", func(*TriageRow, *[]TriageRow) { threads = true }, "1 Slack thread"},
+		{"Slack thread", func(*TriageRow, *[]TriageRow) { threads = true }, "1 Slack thread (slack:C123/1700000000.000100)"},
 		{"background task", func(r *TriageRow, _ *[]TriageRow) { r.Tasks = 1 }, "background tasks"},
 		{"subagent", func(r *TriageRow, _ *[]TriageRow) { r.Subagents = 1 }, "subagents"},
 		{"wake-up", func(r *TriageRow, _ *[]TriageRow) { r.Schedules = 1 }, "wake-ups"},
@@ -94,6 +94,8 @@ func TestReapBlockedByEachCondition(t *testing.T) {
 			*rows = append(*rows, kid)
 		}, "1 running child"},
 		{"no parent", func(r *TriageRow, _ *[]TriageRow) { r.Parent = "" }, "no parent"},
+		{"a turn gone quiet", func(r *TriageRow, _ *[]TriageRow) { r.Status, r.Bucket = "busy", BucketStalled }, "mid-turn"},
+		{"a shell in the background", func(r *TriageRow, _ *[]TriageRow) { r.Status = "shell" }, "shell running in the background"},
 		{"the orchestrator by id", func(r *TriageRow, _ *[]TriageRow) { r.Session = "id-orch" }, "orchestrator"},
 		{"the orchestrator by name", func(r *TriageRow, _ *[]TriageRow) { r.Name = "orch" }, "orchestrator"},
 		{"pinned", func(*TriageRow, *[]TriageRow) { pinned = true }, "pinned"},
@@ -243,3 +245,33 @@ func TestReapBlockedByATeammateProcess(t *testing.T) {
 }
 
 var oldTeammateProcs = teammateProcs
+
+// Whatever holds a stalled session is in its reason, not just in
+// reap_blocked_by: a Slack thread it owns read "nothing pending" before.
+// The idle time still running out isn't repeated there.
+func TestTriageReasonNamesTheBlock(t *testing.T) {
+	stubReap(t)
+	threadClaims = func(id string) []string {
+		if id == "id-thread" {
+			return []string{"slack:D1/1700000000.000100"}
+		}
+		return nil
+	}
+	thread := idleRow("thread")
+	thread.Bucket, thread.Reason = BucketStalled, "idle 4h28m, nothing pending"
+	orphan := idleRow("orphan")
+	orphan.Parent, orphan.Reason = "", "idle 20m, nothing pending"
+	young := idleRow("young")
+	young.IdleSeconds, young.Idle, young.Reason = 120, "2m", "idle 2m, nothing pending"
+	rows := []TriageRow{thread, orphan, young}
+	markReapable(rows, 10*time.Minute)
+	if r := rows[0]; !strings.Contains(r.Reason, "won't be closed automatically: it owns 1 Slack thread (slack:D1/1700000000.000100)") {
+		t.Errorf("the thread is named in the reason: %q", r.Reason)
+	}
+	if r := rows[1]; !strings.Contains(r.Reason, "won't be closed automatically: it has no parent") {
+		t.Errorf("no parent is named in the reason: %q", r.Reason)
+	}
+	if r := rows[2]; r.Reason != "idle 2m, nothing pending" {
+		t.Errorf("the idle time running out isn't repeated: %q", r.Reason)
+	}
+}

@@ -33,7 +33,8 @@ type ParentRec struct {
 	At         time.Time `json:"at"`
 	// Source is what set it: "" a launch or adopt, "reorg" ccs reorg,
 	// "start" the SessionStart hook, "brief" a handoff brief's first line
-	// (RecordBriefParents).
+	// (RecordBriefParents), "default" a launch from outside any session put
+	// under the orchestrator (SourceDefault).
 	Source string `json:"source,omitempty"`
 }
 
@@ -328,9 +329,17 @@ func ancestorIn(byPID map[int]Caller) (Caller, bool) {
 
 // recordLaunchParent notes that the calling session launched name (childID
 // "" while it hasn't registered). A launch from outside any session (^X N,
-// a shell) records nothing and leaves an earlier record as it was.
+// a shell) goes under the orchestrator ccs set up (DefaultLaunchParent), so
+// ccs watch can close it once it's finished: ccs watch never closes a session
+// with no parent. With no orchestrator, or a name that already has a record
+// or was detached, it records nothing and leaves the record as it was.
 func recordLaunchParent(name string, childPID int) (ParentRec, bool) {
 	me, ok := CallingSession()
+	source := ""
+	if !ok {
+		me, ok = DefaultLaunchParent(name)
+		source = SourceDefault
+	}
 	if !ok || me.Name == name {
 		return ParentRec{}, false
 	}
@@ -343,11 +352,53 @@ func recordLaunchParent(name string, childPID int) (ParentRec, bool) {
 			}
 		}
 	}
-	if err := setParent(name, childID, me); err != nil {
+	rec := ParentRec{Child: name, ChildID: childID, Parent: me.Name, ParentID: me.ID, ParentKind: me.Kind, Source: source}
+	if err := SetParents([]ParentRec{rec}); err != nil {
 		state.LogActivity("launch %s: couldn't record its parent %s: %v", name, me.Name, err)
 		return ParentRec{}, false
 	}
-	return ParentRec{Child: name, ChildID: childID, Parent: me.Name, ParentID: me.ID, ParentKind: me.Kind}, true
+	if source == SourceDefault && childPID == 0 {
+		state.LogActivity("launch %s: launched from outside any session, so it goes under the orchestrator %s", name, me.Name)
+	}
+	return rec, true
+}
+
+// SourceDefault is a ParentRec's Source when a launch from outside any
+// session put it under the orchestrator.
+const SourceDefault = "default"
+
+// DefaultLaunchParent is the parent a launch from outside any session gets:
+// the orchestrator in orchestrator.json, unless it was released, name is
+// the orchestrator itself, or name already has a record (other than one
+// this fallback wrote) or was detached with ccs adopt --to none. Stubbed in
+// tests.
+var DefaultLaunchParent = func(name string) (Caller, bool) {
+	var r struct {
+		SessionID string `json:"session_id"`
+		Name      string `json:"name"`
+		Released  bool   `json:"released"`
+	}
+	data, legacy, err := state.ReadOrchestrator()
+	if err != nil || json.Unmarshal(data, &r) != nil || r.Released || r.SessionID == "" {
+		return Caller{}, false
+	}
+	if r.Name == "" {
+		r.Name = "orchestrator" // the TUI's default name for it
+		if legacy {
+			r.Name = state.LegacyOrchestratorName
+		}
+	}
+	if name == r.Name {
+		return Caller{}, false
+	}
+	f := LoadParents()
+	if _, ok := f.Detached[name]; ok {
+		return Caller{}, false
+	}
+	if old, ok := f.Parents[name]; ok && old.Source != SourceDefault {
+		return Caller{}, false
+	}
+	return Caller{ID: r.SessionID, Name: r.Name}, true
 }
 
 func setParent(name, childID string, p Caller) error {

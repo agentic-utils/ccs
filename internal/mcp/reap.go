@@ -145,6 +145,10 @@ func reapBlock(r TriageRow, c reapContext, after time.Duration) string {
 		return "it is an orchestrator (it has launched or adopted sessions)"
 	case c.pinned[r.Session]:
 		return "it is pinned"
+	case r.Status == "busy":
+		return "it is mid-turn" // a turn gone quiet is stalled, but only a person may stop it
+	case r.Status == "shell":
+		return "it has a shell running in the background"
 	case r.Bucket != BucketIdle && r.Bucket != BucketStalled && r.Bucket != BucketDone:
 		return "it is " + strings.ReplaceAll(r.Bucket, "_", " ")
 	case r.TodosOpen > 0:
@@ -157,18 +161,26 @@ func reapBlock(r TriageRow, c reapContext, after time.Duration) string {
 		return fmt.Sprintf("it has %s", plural(c.teammates[r.Session], "running teammate"))
 	case c.runningKids[r.Name] > 0:
 		return fmt.Sprintf("it has %s", plural(c.runningKids[r.Name], "running child"))
-	case r.IdleSince == "" || time.Duration(r.IdleSeconds)*time.Second < after:
+	case notIdleLongEnough(r, after):
 		return "idle " + cmpOr(r.Idle, "just now") + ", under " + shortAgo(after)
 	}
 	if t := c.threads(r.Session); len(t) > 0 {
-		return fmt.Sprintf("it owns %s", plural(len(t), "Slack thread"))
+		return fmt.Sprintf("it owns %s (%s)", plural(len(t), "Slack thread"), strings.Join(t, ", "))
 	}
 	return ""
 }
 
+// notIdleLongEnough says r hasn't sat idle for after yet: the one block
+// that lifts by itself, so triage's reason doesn't repeat it.
+func notIdleLongEnough(r TriageRow, after time.Duration) bool {
+	return r.IdleSince == "" || time.Duration(r.IdleSeconds)*time.Second < after
+}
+
 // markReapable sets each idle, stalled or done row's Reapable and, when it
-// isn't, why (ReapBlockedBy); one idle with open todos also says so in its
-// reason, so an orchestrator sees work left on a session nobody will close.
+// isn't, why (ReapBlockedBy). The reason says it too, so an orchestrator
+// reading only the reasons sees what holds a session nobody will close (a
+// Slack thread it owns, no parent, open todos), never just "nothing
+// pending"; only the idle time still running out isn't repeated there.
 func markReapable(rows []TriageRow, after time.Duration) {
 	markReapableWith(rows, newReapContext(rows), after)
 }
@@ -183,8 +195,11 @@ func markReapableWith(rows []TriageRow, c reapContext, after time.Duration) {
 		ok := why == ""
 		r.Reapable = &ok
 		r.ReapBlockedBy = why
-		if r.TodosOpen > 0 {
+		switch {
+		case r.TodosOpen > 0:
 			r.Reason += fmt.Sprintf("; idle with %s, so it won't be closed automatically", plural(r.TodosOpen, "open todo"))
+		case !ok && !notIdleLongEnough(*r, after):
+			r.Reason += "; won't be closed automatically: " + why
 		}
 	}
 }

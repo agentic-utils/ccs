@@ -165,7 +165,7 @@ func (m model) agentRow() string {
 
 // launchOptsFor is ^X N's launch with the chosen agent.
 func launchOptsFor(a launchAgent, name, brief, cwd string) sessions.LaunchOpts {
-	return sessions.LaunchOpts{Name: name, Brief: brief, Cwd: cwd, Codex: a.id == transcript.KindCodex, Agy: a.id == transcript.KindAgy}
+	return sessions.LaunchOpts{Name: name, Brief: brief, Cwd: cwd, Codex: a.id == transcript.KindCodex, Agy: a.id == transcript.KindAgy, RecordParent: true}
 }
 
 // launchLine is ^X N's row under the header: the agent choice at step 1,

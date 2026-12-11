@@ -3832,6 +3832,7 @@ func legendLines() string {
 	}
 	return "\033[90mcounts:\033[0m  " + strings.Join([]string{
 		item(hitGlyph, "36", "search hits"),
+		item(todoGlyph, todoColour, "open todos keeping it running"),
 	}, "  ") + "\n\033[90mPRs:\033[0m     " + strings.Join([]string{
 		pr(github.PRReady, "ready"),
 		pr(github.PRFix, "needs you"),
@@ -4267,7 +4268,7 @@ const (
 	colModel   = 12
 	colCtx     = 5
 	colMsgs    = 5
-	colPRs     = 14 // "✓1 ✗1 ◷1 ○1 ●3"
+	colPRs     = 14 // "✓1 ✗1 ◷1 ○1 +3", or "☐ 2 ✓1 ◷1" with todos keeping it running
 	colHits    = 5  // "⌕123"
 	colSize    = 6
 	colGap     = 2 // spaces between columns
@@ -4328,7 +4329,7 @@ func (m model) formatListItem(item listItem, selected bool) string {
 	// Format: when | project | topic | model | size | ctx | msgs | hits | prs (aligned columns)
 	if selected {
 		return fmt.Sprintf("%-*s  %-*s  %s%-*s  %-*s  %*s  %*s  %*d%s",
-			colWhen, when, colProject, project, marks, tw-mw, topic, colModel, model, colSize, size, colCtx, ctx, colMsgs, msgs, hits+"  "+m.prCell(item.conv, false))
+			colWhen, when, colProject, project, marks, tw-mw, topic, colModel, model, colSize, size, colCtx, ctx, colMsgs, msgs, hits+"  "+m.tableStatusCell(item.conv, false))
 	}
 	// Pad before colouring so the escape codes don't eat into the column width.
 	topic = colouredMarks + padRight(nest+paintTitle(title, m.titleColour(item)), tw-mw)
@@ -4338,7 +4339,18 @@ func (m model) formatListItem(item listItem, selected bool) string {
 		ctxCode = "2;31" // flashing: dim every other second
 	}
 	return fmt.Sprintf("\033[90m%-*s\033[0m  \033[1;33m%-*s\033[0m  %s  \033[37m%-*s\033[0m  \033[35m%*s\033[0m  \033["+ctxCode+"m%*s\033[0m  %*d\033[36m%s\033[0m  %s",
-		colWhen, when, colProject, project, topic, colModel, model, colSize, size, colCtx, ctx, colMsgs, msgs, hits, m.prCell(item.conv, true))
+		colWhen, when, colProject, project, topic, colModel, model, colSize, size, colCtx, ctx, colMsgs, msgs, hits, m.tableStatusCell(item.conv, true))
+}
+
+// tableStatusCell is statusCell right-aligned in the PRS column, cut at its
+// end (…) on the rare row with four or more PR groups and todos, so titles
+// keep their width and nothing past it moves.
+func (m model) tableStatusCell(conv transcript.Conversation, coloured bool) string {
+	s := m.statusCell(conv, coloured)
+	if ansi.StringWidth(s) > colPRs {
+		s = ansi.Truncate(s, colPRs, "…") + "\033[0m"
+	}
+	return strings.Repeat(" ", max(colPRs-ansi.StringWidth(s), 0)) + s
 }
 
 // nestPrefix marks a session started by the one above it: "└ ", indented
@@ -4668,7 +4680,7 @@ func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 	title := listTopic(conv, tw-ansi.StringWidth(nest))
 	topic := padRight(nest+title, tw)
 	colouredTopic := padRight(nest+paintTitle(title, m.titleColour(item)), tw)
-	prs := strings.TrimLeft(m.prCell(conv, !selected), " ")
+	prs := m.statusCell(conv, !selected) // its todos keeping it running, then its PRs
 	stats := strings.TrimSuffix(transcript.FormatAgo(conv.LastTimestamp, time.Now()), " ago")
 	if item.cooling { // it goes behind the closed line once closedCooldown has passed
 		stats = "closed " + stats

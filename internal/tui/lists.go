@@ -18,7 +18,8 @@ import (
 
 // Lists (sessions/lists.go): each session's named lists, todos first, kept
 // by ccs in lists.json. The preview's summary line shows its open todos
-// (☐ N, after ⧗ and ◆), its details a Todos block (the open todos, then the
+// (☐ N, after ⧗ and ◆; a running session's list row shows its own, keptOpenCell,
+// since they keep it from closing), its details a Todos block (the open todos, then the
 // other lists' counts), and ^O a tab for each list (hub.go) to read. A list
 // is how a session tracks its own work, so ccs only shows them: sessions
 // change them through ccs mcp's list tools.
@@ -312,6 +313,39 @@ func (m model) todoCell(conv transcript.Conversation, coloured bool) string {
 		return "\033[" + todoColour + "m" + s + "\033[0m"
 	}
 	return s
+}
+
+// keptOpenCell is the list's mark for a running session that its own open
+// todos keep running: "☐ N", beside the PR counts on the same row. Any close
+// of it (^X K, close_session, the idle reaper) is refused while its own
+// todos are open, until the user says what to do with them
+// (sessions.OpenTodosError); todos open on its children don't hold it, so
+// they aren't counted here (the preview's +M is for those). "" for a session
+// not running, or with none open. Plain for the selected row, else coloured.
+func (m model) keptOpenCell(conv transcript.Conversation, coloured bool) string {
+	if !m.live[conv.SessionID] {
+		return ""
+	}
+	n := m.todoOpenCount(conv)
+	if n == 0 {
+		return ""
+	}
+	s := todoGlyph + " " + fmt.Sprint(n)
+	if coloured {
+		return "\033[" + todoColour + "m" + s + "\033[0m"
+	}
+	return s
+}
+
+// statusCell is the list row's right-hand cell: keptOpenCell, then the PR
+// counts, a space between, unpadded; "" when neither has anything.
+func (m model) statusCell(conv transcript.Conversation, coloured bool) string {
+	todo := m.keptOpenCell(conv, coloured)
+	prs := prCountText(m.prCounts(conv), coloured)
+	if todo == "" || prs == "" {
+		return todo + prs
+	}
+	return todo + " " + prs
 }
 
 // runningNames is the names of the sessions the last live tick saw running.

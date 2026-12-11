@@ -326,7 +326,7 @@ func TestWebTurnedOnAgainBeforeItStops(t *testing.T) {
 func TestWebStreamSaysTurnedOff(t *testing.T) {
 	s := testWeb(t)
 	s.bye.Store(true)
-	w := webReq(s, "GET", "/p/"+s.token+"/events", "", nil)
+	w := webReq(s, "GET", "/p/"+s.token+"/events?b="+webBuild(), "", nil)
 	if !strings.Contains(w.Body.String(), `"stopped"`) || !strings.Contains(w.Body.String(), "turned off") {
 		t.Fatalf("a turned-off web UI tells the page: %q", w.Body.String())
 	}
@@ -950,5 +950,89 @@ func TestWebJumpToBottom(t *testing.T) {
 	_, doc, _ := strings.Cut(js, `document.addEventListener("keydown", (e) => {`)
 	if !strings.HasPrefix(strings.TrimSpace(doc), "if (e.target === box) return;") {
 		t.Fatal("the page's key listener must leave the message box's keys to it")
+	}
+}
+
+// The page names its build and loads its script and style under it, so a
+// reload after an update never runs a script the browser kept, and nothing
+// it loads may be cached.
+func TestWebPageLoadsVersionedAssets(t *testing.T) {
+	s := testWeb(t)
+	base := "/p/" + s.token
+	page := webReq(s, "GET", base+"/", "", nil)
+	html := page.Body.String()
+	b := webBuild()
+	if len(b) != 16 {
+		t.Fatalf("build id %q", b)
+	}
+	for _, want := range []string{
+		`<meta name="ccs-build" content="` + b + `">`,
+		`<link rel="stylesheet" href="` + base + `/app.css?v=` + b + `">`,
+		`<script src="` + base + `/app.js?v=` + b + `" defer></script>`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("the page must load %s: %s", want, html)
+		}
+	}
+	for _, p := range []string{"/", "/app.js?v=" + b, "/app.css?v=" + b} {
+		w := webReq(s, "GET", base+p, "", nil)
+		if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s: %d, Cache-Control %q", p, w.Code, w.Header().Get("Cache-Control"))
+		}
+	}
+	if js := webReq(s, "GET", base+"/app.js?v=old", "", nil); js.Body.String() != string(webAppJS) {
+		t.Fatal("app.js is served whatever its v")
+	}
+}
+
+// A page of another build (an update restarted ccs under it, or a page
+// from before builds were checked, which sends none) is told to reload on
+// its stream and never gets a snapshot in a protocol it may misread; its
+// posts are refused with 409, which makes it reload too.
+func TestWebOtherBuildReloads(t *testing.T) {
+	s := testWeb(t)
+	base := "/p/" + s.token
+	for _, q := range []string{"", "?b=0123456789abcdef", "?b=0123456789abcdef&cols=80"} {
+		w := webReq(s, "GET", base+"/events"+q, "", nil)
+		body := w.Body.String()
+		if w.Code != http.StatusOK || !strings.HasPrefix(body, "data: ") || strings.Count(body, "data: ") != 1 {
+			t.Fatalf("%q: %d %q", q, w.Code, body)
+		}
+		var got map[string]string
+		if err := json.Unmarshal([]byte(strings.TrimSpace(strings.TrimPrefix(body, "data: "))), &got); err != nil {
+			t.Fatalf("%q: %v", q, err)
+		}
+		if got["reload"] != webBuild() || got["stopped"] == "" {
+			t.Fatalf("%q: an old page must hear reload, and stopped for one that only knows that: %v", q, got)
+		}
+	}
+
+	var sent []tea.Msg
+	old := webSend
+	webSend = func(m tea.Msg) { sent = append(sent, m) }
+	t.Cleanup(func() { webSend = old })
+	good := map[string]string{"Origin": "http://127.0.0.1:7468", "X-CCS-CSRF": s.csrfFor(), "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"}
+	body := `{"keys":["j"]}`
+	good["X-CCS-Build"] = "0123456789abcdef"
+	if w := webReq(s, "POST", base+"/key", body, good); w.Code != http.StatusConflict || len(sent) != 0 {
+		t.Fatalf("a post from another build: %d %v", w.Code, sent)
+	}
+	good["X-CCS-Build"] = webBuild()
+	if w := webReq(s, "POST", base+"/key", body, good); w.Code != http.StatusNoContent || len(sent) != 1 {
+		t.Fatalf("a post from this build, with the same CSRF token after a reload: %d %v", w.Code, sent)
+	}
+
+	js := string(webAppJS)
+	for _, want := range []string{
+		`meta[name="ccs-build"]`,
+		`"/events?b=" + encodeURIComponent(build)`,
+		`if (s.reload) { reloadForBuild(`,
+		`"X-CCS-Build": build`,
+		`r.status === 409`,
+		`location.reload()`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Fatalf("app.js must send its build and reload on another: missing %s", want)
+		}
 	}
 }

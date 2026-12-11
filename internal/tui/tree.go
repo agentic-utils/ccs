@@ -534,6 +534,13 @@ func (m *model) running(c transcript.Conversation) bool {
 	return m.live[c.SessionID] || codexSubagentBusy(c) || m.subagentAliveRow(c) || justClosed(c)
 }
 
+// runningNow: c is running right now, for a search's order: open in claude
+// or codex, a busy codex subagent or a running subagent row. Unlike running,
+// one that just stopped (justClosed) doesn't count.
+func (m *model) runningNow(c transcript.Conversation) bool {
+	return m.live[c.SessionID] || codexSubagentBusy(c) || m.subagentAliveRow(c)
+}
+
 // foldTop moves the rest section's closed families (a top-level session
 // and its tree, none of it running) after its open ones, behind the list's
 // own fold, as nestFamilies does for a parent's closed sessions: closed, a

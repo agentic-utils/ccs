@@ -893,7 +893,7 @@ func Call(name string, raw json.RawMessage, load mcpSource) (string, error) {
 	switch name {
 	case "search_sessions":
 		convs = slices.DeleteFunc(slices.Clone(convs), func(c transcript.Conversation) bool { return transcript.HideFromSearch(c, a.Query) })
-		return mcpSearch(convs, a.Query, clampInt(a.MaxResults, 10, 50))
+		return mcpSearch(convs, liveSessions(), a.Query, clampInt(a.MaxResults, 10, 50))
 	case "list_sessions":
 		live := liveSessions()
 		if a.LiveOnly {
@@ -957,7 +957,11 @@ func headerWith(c transcript.Conversation, size string) string {
 		size, c.Cwd, resume, c.SessionID)
 }
 
-func mcpSearch(convs []transcript.Conversation, query string, n int) (string, error) {
+// mcpSearch orders as the list does while searching: running sessions
+// first, then those named after the query (its title, or a running one's
+// Claude Code name), then the words as a phrase, then the rest; within each,
+// most matching messages, then last active.
+func mcpSearch(convs []transcript.Conversation, live map[string]sessions.LiveSession, query string, n int) (string, error) {
 	query = strings.TrimSpace(query) // as the list reads it: "  foo " is "foo"
 	terms := strings.Fields(strings.ToLower(query))
 	if len(terms) == 0 {
@@ -965,6 +969,7 @@ func mcpSearch(convs []transcript.Conversation, query string, n int) (string, er
 	}
 	type hit struct {
 		c       transcript.Conversation
+		running bool
 		rank    int // matchRank: named after the query, then the words as a phrase, then the rest
 		hits    int
 		snippet string
@@ -975,10 +980,14 @@ func mcpSearch(convs []transcript.Conversation, query string, n int) (string, er
 		if lower == "" {
 			lower = strings.ToLower(transcript.SearchTextOf(c))
 		}
-		if !transcript.QueryMatches(lower, transcript.GetTopic(c), terms) {
+		l, running := live[c.SessionID]
+		if !transcript.QueryMatches(lower, c.Title, terms) && !transcript.NameMatches(l.Stat.Name, terms) {
 			continue
 		}
-		h := hit{c: c, rank: transcript.MatchRank(lower, transcript.GetTopic(c), terms)}
+		h := hit{c: c, running: running, rank: transcript.MatchRank(lower, c.Title, terms)}
+		if transcript.NameMatches(l.Stat.Name, terms) {
+			h.rank = 0
+		}
 		for _, m := range c.Messages {
 			if transcript.ContainsAll(strings.ToLower(m.Text), terms) {
 				h.hits++
@@ -990,6 +999,9 @@ func mcpSearch(convs []transcript.Conversation, query string, n int) (string, er
 		found = append(found, h)
 	}
 	sort.SliceStable(found, func(i, j int) bool {
+		if found[i].running != found[j].running {
+			return found[i].running
+		}
 		if found[i].rank != found[j].rank {
 			return found[i].rank < found[j].rank
 		}

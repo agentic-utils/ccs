@@ -565,25 +565,35 @@ func escFamily(t *testing.T) model {
 }
 
 // Esc walks up the family a level a press, then does what it always did at
-// the top: clear the search and go back to the top of the list.
+// the top: go back to the top of the list. A search lists the family flat,
+// so there Esc clears the search at once.
 func TestEscWalksUpToTheParentThenTheSearch(t *testing.T) {
 	m := moveTo(t, escFamily(t), "c-id")
-	m.textInput.SetValue("work") // matches all four: the family stays nested
-	m.updateFilter()
-	m = moveTo(t, m, "c-id")
 	m.chatFocus = false // as after a first Esc out of its message box
 	esc := tea.KeyMsg{Type: tea.KeyEsc}
 	m, _ = key(m, esc)
-	if selected(m) != "p-id" || m.textInput.Value() != "work" || m.chatFocus {
-		t.Fatalf("Esc on the child selects its parent, keeps the search and stays out of its box: %s, %q, focus %v", selected(m), m.textInput.Value(), m.chatFocus)
+	if selected(m) != "p-id" || m.chatFocus {
+		t.Fatalf("Esc on the child selects its parent and stays out of its box: %s, focus %v", selected(m), m.chatFocus)
 	}
 	m, _ = key(m, esc)
-	if selected(m) != "gp-id" || m.textInput.Value() != "work" {
-		t.Fatalf("Esc again selects the grandparent: %s, %q", selected(m), m.textInput.Value())
+	if selected(m) != "gp-id" {
+		t.Fatalf("Esc again selects the grandparent: %s", selected(m))
+	}
+	m, _ = key(m, esc)
+	if m.cursor != 0 || m.chatFocus {
+		t.Errorf("at the top Esc goes back to the top: cursor %d", m.cursor)
+	}
+
+	m.textInput.SetValue("work") // matches all four, listed flat
+	m.updateFilter()
+	m = moveTo(t, m, "c-id")
+	m.chatFocus = false
+	if d := m.filtered[m.cursor].depth; d != 0 {
+		t.Fatalf("a search lists the child flat: depth %d", d)
 	}
 	m, _ = key(m, esc)
 	if m.textInput.Value() != "" || m.cursor != 0 || m.chatFocus {
-		t.Errorf("at the top Esc clears the search and goes back to the top: %q, cursor %d", m.textInput.Value(), m.cursor)
+		t.Errorf("Esc on a flat match clears the search and goes back to the top: %q, cursor %d", m.textInput.Value(), m.cursor)
 	}
 }
 

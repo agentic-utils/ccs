@@ -37,6 +37,7 @@ type listItem struct {
 	searchText  string      // All searchable content
 	searchLower string      // searchText lowercased once, for case-insensitive filtering
 	rank        int         // matchRank for the current search, 0 without one
+	runningNow  bool        // while searching: open in claude or codex, or a busy subagent, as of the last sortList
 	depth       int         // nested under the session that started it (sortList)
 	familyCwd   string      // its top-level session's cwd, which ^T G groups the family by
 	state       int         // its putAway as of the last sortList: awake, settled or snoozed
@@ -685,12 +686,9 @@ func (m *model) updateFilter() {
 		terms := strings.Fields(queryLower)
 		next := make([]listItem, 0, len(source))
 		for _, item := range source {
-			if transcript.QueryMatches(item.searchLower, item.conv.Title, terms) {
+			if m.matchItem(&item, terms) {
 				next = append(next, item)
 			}
-		}
-		for i := range next {
-			next[i].rank = transcript.MatchRank(next[i].searchLower, next[i].conv.Title, terms)
 		}
 		m.filtered = next
 	}
@@ -703,6 +701,16 @@ func (m *model) updateFilter() {
 		m.cursor = max(0, len(m.filtered)-1)
 	}
 	m.previewScroll = 0
+}
+
+// matchItem is the list's search rule (transcript.QueryMatches, or its
+// Claude Code name has every word) and, when it matches, sets its rank.
+func (m *model) matchItem(it *listItem, terms []string) bool {
+	if !transcript.QueryMatches(it.searchLower, it.conv.Title, terms) && !transcript.NameMatches(m.chatStatus[it.conv.SessionID].Name, terms) {
+		return false
+	}
+	it.rank = transcript.MatchRank(it.searchLower, it.conv.Title, terms)
+	return true
 }
 
 // showHeadless (--all) lists headless runs (transcript.Conversation.headless) too.
@@ -767,8 +775,11 @@ func (m model) liveGroup(c transcript.Conversation) int {
 // rows move only when a new session appears: a session's state, unread
 // messages and PRs never reorder it (the title's colour shows the state, and
 // Tab finds what needs you). Put-away sessions (settled, snoozed) go to the
-// bottom and pinned ones to the top; while searching, the best match (named
-// after the query, then the words as a phrase) comes before started time.
+// bottom and pinned ones to the top. While searching the list is one flat
+// order with no trees or sections: running sessions first, then those named
+// after the query, then the words as a phrase, then the rest, newest started
+// within each, so a match is never held up or down by its family, a pin or
+// being put away.
 // It keeps the cursor on the same session. Update runs it after every
 // message but those that only move the selection (movesOnly) and those that
 // changed nothing (driftSig), which sort once a minute.
@@ -780,12 +791,30 @@ func (m *model) sortList() {
 	}
 	id := m.filtered[min(m.cursor, len(m.filtered)-1)].conv.SessionID
 	m.restoreFolded()
+	searching := m.searching()
+	var terms []string
+	if searching {
+		terms = strings.Fields(strings.ToLower(m.searchQuery()))
+	}
 	for i := range m.filtered { // once each: the comparisons below run n log n times
 		it := &m.filtered[i]
 		it.state, it.started = m.putAway(it.conv), startedAt(it.conv)
+		it.runningNow = false
+		if searching {
+			it.runningNow = m.runningNow(it.conv)
+			// Its Claude Code name (--name, a ccs launch name) counts as
+			// its name too, when it differs from the title.
+			if it.rank > 0 && transcript.NameMatches(m.chatStatus[it.conv.SessionID].Name, terms) {
+				it.rank = 0
+			}
+		}
 	}
 	sortItems(m.filtered, func(a, b *listItem) bool {
-		if a.state != b.state {
+		if searching { // one flat order: running, then name hits, phrase, the rest
+			if a.runningNow != b.runningNow {
+				return a.runningNow
+			}
+		} else if a.state != b.state {
 			return a.state < b.state
 		}
 		if a.rank != b.rank {
@@ -902,8 +931,12 @@ func (m *model) nestFamilies() {
 	kids := map[int][]int{}
 	launched := m.launchParents()
 	orch := make([]bool, n) // started others through ccs launch: an orchestrator
+	flat := m.searching()   // a search lists every match on its own, in sortList's order
 	for i, it := range m.filtered {
 		parent[i] = -1
+		if flat {
+			continue
+		}
 		if p, ok := at[launched[it.conv.SessionID]]; ok && p != i {
 			parent[i] = p
 			kids[p] = append(kids[p], i)
@@ -1066,10 +1099,12 @@ func (m *model) nestFamilies() {
 		for i := start + 1; i < end; i++ {
 			state = min(state, out[i].state)
 		}
-		if pin := m.familyPin(out[start:end]); pin >= 0 { // above every state, in pin order
+		if flat { // no sections while searching: pins, the orchestrator and put-away don't move a match
+			state = awake
+		} else if pin := m.familyPin(out[start:end]); pin >= 0 { // above every state, in pin order
 			state = pin - len(m.marks.Pinned)
 		}
-		if launches || m.orchID != "" && slices.ContainsFunc(out[start:end], func(it listItem) bool { return it.conv.SessionID == m.orchID }) {
+		if !flat && (launches || m.orchID != "" && slices.ContainsFunc(out[start:end], func(it listItem) bool { return it.conv.SessionID == m.orchID })) {
 			state = orchFamily // above the pins too
 		}
 		for i := start; i < end; i++ {

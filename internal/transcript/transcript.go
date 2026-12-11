@@ -1898,11 +1898,19 @@ func hasPhrase(s string, terms []string) bool {
 	return false
 }
 
+// NameMatches reports whether every word starts a word in name, its dashes
+// and underscores read as spaces: a name hit, which ranks first.
+func NameMatches(name string, terms []string) bool {
+	return name != "" && len(terms) > 0 && ContainsAll(nameWords(name), terms)
+}
+
 // MatchRank orders search results: 0 the session's name has every word,
 // 1 the words appear together as a phrase, 2 anything else that matches.
+// The name is the session's title (user-set, else Claude's own), never its
+// first message.
 func MatchRank(lower, name string, terms []string) int {
 	switch {
-	case name != "" && ContainsAll(nameWords(name), terms):
+	case NameMatches(name, terms):
 		return 0
 	case hasPhrase(lower, terms):
 		return 1
@@ -1915,7 +1923,7 @@ func MatchRank(lower, name string, terms []string) int {
 // (the same message, or the id/title/project), or every word appears in the
 // session's name with its dashes read as spaces.
 func QueryMatches(lower, name string, terms []string) bool {
-	if name != "" && ContainsAll(nameWords(name), terms) {
+	if NameMatches(name, terms) {
 		return true
 	}
 	if !ContainsAll(lower, terms) {

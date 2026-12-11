@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
@@ -117,9 +118,35 @@ func TestMCPNameMatchIgnoresDashes(t *testing.T) {
 			{Role: "user", Text: "checkout pdf gate"}, {Role: "user", Text: "checkout pdf gate again"}}},
 		{SessionID: "named", Title: "checkout-pdf-gate", LastTimestamp: "2026-10-01T00:00:00Z", Messages: []transcript.Message{{Role: "user", Text: "hello"}}},
 	}
-	got, _ := mcpSearch(convs, "checkout pdf gate", 5)
+	got, _ := mcpSearch(convs, nil, "checkout pdf gate", 5)
 	if !strings.Contains(got, "1. checkout-pdf-gate") {
 		t.Errorf("the session named after the words should come first, even with dashes:\n%s", got)
+	}
+}
+
+// search_sessions orders as the list does while searching: running sessions
+// first, name hits before message hits within each. A running session's
+// Claude Code name counts as its name, and a first message never does.
+func TestMCPSearchRunningThenNameHits(t *testing.T) {
+	convs := []transcript.Conversation{
+		{SessionID: "closed-name", Title: "deploy-notes", LastTimestamp: "2026-10-09T00:00:00Z", Messages: []transcript.Message{{Role: "user", Text: "notes"}}},
+		{SessionID: "closed-msg", LastTimestamp: "2026-10-08T00:00:00Z", Messages: []transcript.Message{{Role: "user", Text: "deploy on fridays"}}},
+		{SessionID: "live-msg", Title: "tidy", LastTimestamp: "2026-10-07T00:00:00Z", Messages: []transcript.Message{{Role: "user", Text: "fix the deploy"}}},
+		{SessionID: "live-tag", LastTimestamp: "2026-10-03T00:00:00Z", Messages: []transcript.Message{{Role: "user", Text: "hello"}}},
+		{SessionID: "live-name", Title: "deploy-pipeline", LastTimestamp: "2026-10-01T00:00:00Z", Messages: []transcript.Message{{Role: "user", Text: "hello"}}},
+	}
+	live := map[string]sessions.LiveSession{
+		"live-msg": {PID: 1}, "live-name": {PID: 2},
+		"live-tag": {PID: 3, Stat: sessions.SessionStat{Name: "deploy-bot"}},
+	}
+	got, _ := mcpSearch(convs, live, "deploy", 10)
+	last := -1
+	for _, id := range []string{"live-tag", "live-name", "live-msg", "closed-name", "closed-msg"} {
+		at := strings.Index(got, "session "+id+" ")
+		if at < last {
+			t.Fatalf("want live-tag, live-name, live-msg, closed-name, closed-msg; %s is out of place:\n%s", id, got)
+		}
+		last = at
 	}
 }
 
@@ -129,14 +156,14 @@ func TestMCPSearchTrimsSpaces(t *testing.T) {
 	convs := []transcript.Conversation{
 		{SessionID: "s", Title: "deploy fix", LastTimestamp: "2026-10-09T00:00:00Z", Messages: []transcript.Message{{Role: "user", Text: "deploy it"}}},
 	}
-	_, emptyErr := mcpSearch(convs, "", 5)
+	_, emptyErr := mcpSearch(convs, nil, "", 5)
 	for _, q := range []string{" ", "  ", "\t"} {
-		if _, err := mcpSearch(convs, q, 5); err == nil || emptyErr == nil || err.Error() != emptyErr.Error() {
+		if _, err := mcpSearch(convs, nil, q, 5); err == nil || emptyErr == nil || err.Error() != emptyErr.Error() {
 			t.Errorf("%q: %v, want %v as for no query", q, err, emptyErr)
 		}
 	}
-	want, _ := mcpSearch(convs, "deploy", 5)
-	if got, err := mcpSearch(convs, "  deploy ", 5); err != nil || got != want {
+	want, _ := mcpSearch(convs, nil, "deploy", 5)
+	if got, err := mcpSearch(convs, nil, "  deploy ", 5); err != nil || got != want {
 		t.Errorf("padded query:\n%s\nwant:\n%s", got, want)
 	}
 }

@@ -393,3 +393,26 @@ func TestWebSendLimitIsTheBoxs(t *testing.T) {
 		t.Fatalf("over the box's limit must be refused, not cut short: %d", w.Code)
 	}
 }
+
+// The page hides its message box while ccs hides its own (a question or a
+// menu in the session's tab), which drops the browser's focus to the page.
+// Seen by hand: typing carried on into ccs's search, where Enter opens the
+// top match. The page must give the box the keys back when it returns for
+// the same session, and forget that on Esc, a list click or a new
+// selection. There is no JS test runner, so this pins the served script.
+func TestWebBoxGetsTheKeysBackAfterHiding(t *testing.T) {
+	js := string(webAppJS)
+	for _, want := range []string{
+		`if (!s.box && !form.hidden && document.activeElement === box) boxBack = true;`,
+		`if (s.box && boxBack && !popup) { boxBack = false; box.focus(); }`,
+		`if (changedSel) { boxBack = false;`,
+		`if (k === "esc") boxBack = false;`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("app.js lacks %q", want)
+		}
+	}
+	if strings.Index(js, "boxBack = true") > strings.Index(js, "form.hidden = !s.box") {
+		t.Error("app.js must note the box had focus before hiding it, since hiding moves the focus")
+	}
+}

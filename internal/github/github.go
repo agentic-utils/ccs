@@ -3080,6 +3080,10 @@ type PRInfo struct {
 	ThreadsUnread bool
 	BlockedBy     []string // the PRs it must merge after that haven't merged (ccs depends)
 	ClosedAfter   []string // those of BlockedBy closed without merging
+
+	// watched: ccs watch's record of it, when the answer came from the
+	// watcher's state (fromWatch): Status is then the watcher's verdict.
+	watched *WatchedPR
 }
 
 // threadsText is how a PR's unresolved review threads stand, given how
@@ -3177,6 +3181,10 @@ func (p PRInfo) Status() (int, string) {
 		return PRClosed, "not found: deleted, or gh can't see it"
 	case p.State == "":
 		return PRWaiting, "checking…"
+	case p.watched != nil: // ccs watch's answer, by its rules, with the merge order as now
+		w := *p.watched
+		w.BlockedBy, w.ClosedAfter = p.BlockedBy, p.ClosedAfter
+		return w.status()
 	case p.Draft:
 		return PRWaiting, "draft"
 	case p.MergeState == "DIRTY":
@@ -3231,30 +3239,71 @@ func PRName(u string) string {
 }
 
 // FetchPRs is fetchPRs when gh is installed: nil otherwise, so PRs are
-// never looked up.
+// never looked up. A running ccs watch answers for the PRs it holds
+// (lookupPRs); GitHub is asked only about the rest.
 func FetchPRs() func([]string) (map[string]PRInfo, error) {
 	gh, err := exec.LookPath("gh")
 	if err != nil {
 		return nil
 	}
-	return func(urls []string) (map[string]PRInfo, error) { return QueryPRs(gh, urls) }
+	return func(urls []string) (map[string]PRInfo, error) { return lookupPRs(gh, urls, time.Now()) }
 }
 
 // PRBatch is how many PRs one GraphQL request asks about.
 const PRBatch = 40
 
-// ghPRBatch asks about urls in one GraphQL request (each PR an aliased
-// field). A PR that's gone or private comes back null with an error for that
-// field only, and gh exits non-zero, so the data is read whatever the exit.
 // failedCheck is the check-run conclusions GitHub's rollup counts as failing.
 var failedCheck = map[string]bool{"FAILURE": true, "TIMED_OUT": true, "CANCELLED": true, "ACTION_REQUIRED": true, "STARTUP_FAILURE": true}
 
+// QueryPRs asks about urls in GraphQL, in two steps priced apart. GitHub
+// charges a query by the nodes it could return, so each thread's last
+// comment (comments(last:1) under reviewThreads(first:100)) makes a PR cost
+// about 100 nodes where everything else costs about 3: a batch of 40 was 41
+// points with them, 2 without. So the first query leaves them out, and only
+// the PRs it finds with an unresolved thread are asked again with them, to
+// tell answered from unanswered. When that second query fails, those PRs are
+// left out of the answer (an unknown thread state is never shown as
+// answered) and the error is returned with the rest.
 func QueryPRs(gh string, urls []string) (map[string]PRInfo, error) {
+	out, err := queryPRs(gh, urls, false)
+	var again []string
+	for _, u := range urls {
+		if p, ok := out[u]; ok && p.Unresolved > 0 {
+			again = append(again, u)
+		}
+	}
+	if len(again) == 0 {
+		return out, err
+	}
+	full, err2 := queryPRs(gh, again, true)
+	for _, u := range again {
+		if p, ok := full[u]; ok {
+			out[u] = p
+		} else {
+			delete(out, u)
+		}
+	}
+	if err2 != nil && len(out) == 0 {
+		return nil, err2
+	}
+	return out, cmp.Or(err, err2)
+}
+
+// queryPRs asks about urls in one GraphQL request (each PR an aliased
+// field), with each unresolved thread's last comment only when comments is
+// set (QueryPRs says why). A PR that's gone or private comes back null with
+// an error for that field only, and gh exits non-zero, so the data is read
+// whatever the exit.
+func queryPRs(gh string, urls []string, comments bool) (map[string]PRInfo, error) {
+	threadNode := "isResolved"
+	if comments {
+		threadNode = "isResolved comments(last:1){nodes{author{login}}}"
+	}
 	var q strings.Builder
 	q.WriteString("query{viewer{login} ")
 	for i, u := range urls {
 		p := transcript.PRURL.FindStringSubmatch(u) // validated when parsed; owner and repo are [A-Za-z0-9_.-]
-		fmt.Fprintf(&q, `p%d:repository(owner:%q,name:%q){pullRequest(number:%s){number title state isDraft mergeStateStatus reviewDecision reviewThreads(first:100){totalCount nodes{isResolved comments(last:1){nodes{author{login}}}}} commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:50){nodes{...on CheckRun{name conclusion} ...on StatusContext{context state}}}}}}}}}`, i, p[1], p[2], p[3])
+		fmt.Fprintf(&q, `p%d:repository(owner:%q,name:%q){pullRequest(number:%s){number title state isDraft mergeStateStatus reviewDecision reviewThreads(first:100){totalCount nodes{%s}} commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:50){nodes{...on CheckRun{name conclusion} ...on StatusContext{context state}}}}}}}}}`, i, p[1], p[2], p[3], threadNode)
 	}
 	q.WriteString("}")
 	if until, ok := limitedUntil("graphql", time.Now()); ok { // the shared backoff (ghCall)

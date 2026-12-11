@@ -1,6 +1,7 @@
 package github
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -27,6 +28,17 @@ func limitEnv(t *testing.T, refused map[string]bool, rateLimit string) (calls *[
 		if len(args) == 2 && args[1] == "rate_limit" {
 			return []byte(rateLimit), nil
 		}
+		if fmt.Sprint(args) == fmt.Sprint(graphqlProbe) { // GraphQL's own headers, as rate_limit's graphql line has them
+			var r struct {
+				Resources map[string]allowance `json:"resources"`
+			}
+			json.Unmarshal([]byte(rateLimit), &r)
+			a, ok := r.Resources["graphql"]
+			if !ok {
+				return nil, errors.New("exit status 1")
+			}
+			return fmt.Appendf(nil, "HTTP/2.0 200 OK\r\nX-Ratelimit-Limit: %d\r\nX-Ratelimit-Remaining: %d\r\nX-Ratelimit-Reset: %d\r\n\r\n{}", a.Limit, a.Remaining, a.Reset), nil
+		}
 		if refused[ghResource(args)] {
 			return nil, errors.New("exit status 1: gh: API rate limit exceeded for user ID 1. (HTTP 403)")
 		}
@@ -42,6 +54,34 @@ func resetChecked() {
 	checkedMu.Lock()
 	checked = map[string]time.Time{}
 	checkedMu.Unlock()
+}
+
+// GraphQL's allowance is read from a GraphQL answer's own headers, which
+// GitHub enforces, not /rate_limit, which has said 0 used while GraphQL
+// refused with 5000 used: a spent allowance waits for its reset instead of
+// being called a secondary limit and retried every minute.
+func TestGraphQLBackoffReadsGraphQLsOwnHeaders(t *testing.T) {
+	now := time.Now()
+	reset := now.Add(2 * time.Minute).Truncate(time.Second)
+	calls := limitEnv(t, nil, `{"resources":{"graphql":{"limit":5000,"remaining":5000,"reset":1}}}`)
+	old := RunGH
+	t.Cleanup(func() { RunGH = old })
+	RunGH = func(args ...string) ([]byte, error) {
+		*calls = append(*calls, fmt.Sprint(args))
+		if fmt.Sprint(args) == fmt.Sprint(graphqlProbe) {
+			return fmt.Appendf(nil, "HTTP/2.0 200 OK\r\nX-Ratelimit-Limit: 5000\r\nX-Ratelimit-Remaining: 0\r\nX-Ratelimit-Used: 5000\r\nX-Ratelimit-Reset: %d\r\n\r\n{\"errors\":[{\"type\":\"RATE_LIMIT\"}]}", reset.Unix()), errors.New("exit status 1")
+		}
+		return old(args...)
+	}
+	until, why := limitReset("graphql", now)
+	if !until.Equal(reset) {
+		t.Errorf("spent per GraphQL's headers: until %v (%s), want the reset %v", until, why, reset)
+	}
+	for _, c := range *calls {
+		if c == "[api rate_limit]" {
+			t.Errorf("rate_limit asked though the headers answered: %v", *calls)
+		}
+	}
 }
 
 func TestLimitResetCountsNearlySpentAsSpent(t *testing.T) {
@@ -72,7 +112,7 @@ func TestLongBackoffIsCheckedAgain(t *testing.T) {
 	if _, err := ghCall("api", "graphql", "-f", "query=x"); err != nil {
 		t.Fatalf("allowance left: the call is made: %v", err)
 	}
-	if fmt.Sprint(*calls) != "[[api rate_limit] [api graphql -f query=x]]" {
+	if fmt.Sprint(*calls) != fmt.Sprint([][]string{graphqlProbe, {"api", "graphql", "-f", "query=x"}}) {
 		t.Errorf("rate_limit, then the call: %v", *calls)
 	}
 	if _, ok := loadGHLimits()["graphql"]; ok {

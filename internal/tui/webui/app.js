@@ -5,6 +5,24 @@
 (function () {
   const base = document.querySelector('meta[name="ccs-base"]').content;
   const csrf = document.querySelector('meta[name="ccs-csrf"]').content;
+  // build: the ccs this page came from. ccs refuses another build's stream
+  // (and 409s its posts) after an update restarts it, and the page reloads
+  // to get the new script, at most once a build a minute, so a page that
+  // keeps getting the old one stops with a message instead of looping.
+  const build = document.querySelector('meta[name="ccs-build"]').content;
+  function reloadForBuild(to, why) {
+    if (es) { es.close(); es = null; }
+    let tried = "";
+    try { tried = sessionStorage.getItem("ccs-reload") || ""; } catch (_) {}
+    const [want, at] = tried.split(" ");
+    if (want === to && Date.now() - Number(at) < 60000) {
+      conn.textContent = why + " (reloading didn't help: reload by hand)"; conn.className = "down";
+      return;
+    }
+    try { sessionStorage.setItem("ccs-reload", to + " " + Date.now()); } catch (_) {}
+    conn.textContent = "ccs was updated: reloading…"; conn.className = "down";
+    location.reload();
+  }
   const $ = (id) => document.getElementById(id);
   const top = $("top"), list = $("list"), head = $("head"), body = $("body"), bottom = $("bottom"), pin = $("pin");
   const jump = $("jump");
@@ -28,11 +46,12 @@
   let toTop = false;
 
   function post(path, data, type) {
-    const headers = { "X-CCS-CSRF": csrf };
+    const headers = { "X-CCS-CSRF": csrf, "X-CCS-Build": build };
     let payload = data;
     if (!type) { headers["Content-Type"] = "application/json"; payload = JSON.stringify(data); }
     else headers["Content-Type"] = type;
     return fetch(base + path, { method: "POST", headers, body: payload, credentials: "same-origin" }).then(async (r) => {
+      if (r.status === 409) reloadForBuild("post", "ccs was updated");
       if (!r.ok) throw new Error((await r.text()).trim() || r.statusText);
       return r.status === 204 ? null : r.json();
     });
@@ -233,10 +252,11 @@
   function connect() {
     if (es) es.close();
     sent = sizes();
-    es = new EventSource(base + "/events?" + sent);
+    es = new EventSource(base + "/events?b=" + encodeURIComponent(build) + "&" + sent);
     es.onopen = () => { conn.textContent = "live"; conn.className = ""; };
     es.onmessage = (e) => {
       const s = JSON.parse(e.data);
+      if (s.reload) { reloadForBuild(s.reload, s.stopped || "ccs was updated"); return; }
       if (s.stopped) { es.close(); es = null; conn.textContent = s.stopped; conn.className = "down"; return; }
       if (s.error) { conn.textContent = s.error; conn.className = "down"; return; }
       conn.textContent = "live"; conn.className = "";

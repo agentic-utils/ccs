@@ -59,6 +59,34 @@ var webIcon []byte
 
 var webIndex = template.Must(template.New("index").Parse(webIndexHTML))
 
+// webProto is the event stream's protocol: raise it whenever what /events
+// sends, or what the page posts, changes meaning, so a page from before is
+// told to reload rather than misread it.
+const webProto = 2
+
+// webBuild names this ccs's page: its version, protocol and the page's own
+// files. A page sends the build it was loaded with (b on /events, the
+// X-CCS-Build header on a POST); any other build is an older or newer page
+// than this server, and is told to reload. The assets' URLs carry it too,
+// so a reload never runs a script the browser kept from before.
+var webBuild = sync.OnceValue(func() string {
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\x00%d\x00", state.Version, webProto)
+	for _, b := range [][]byte{[]byte(webIndexHTML), webAppJS, webAppCSS} {
+		h.Write(b)
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
+})
+
+// webReloadMsg is what a page of another build hears on /events. A page
+// from before builds were checked knows only "stopped", which shows the
+// text and stops reconnecting, so it never draws the new protocol.
+func webReloadMsg() []byte {
+	payload, _ := json.Marshal(map[string]any{"reload": webBuild(), "stopped": "ccs was updated: reload this page"})
+	return payload
+}
+
 // webDefault is where the web UI listens unless that port is taken (ccs
 // serve's is 7467); then any free loopback port. A var for tests.
 var webDefault = "127.0.0.1:7468"
@@ -315,6 +343,10 @@ func (s *webServer) handler() http.Handler {
 				state.LogActivity("web: refused %s %s: %s", r.Method, r.URL.Path, why)
 				return
 			}
+			if staleBuild(r) { // 409 tells the page to reload
+				http.Error(w, "ccs was updated: reload this page", http.StatusConflict)
+				return
+			}
 			if !s.limit.allow(time.Now()) {
 				http.Error(w, "too many requests, slow down", http.StatusTooManyRequests)
 				return
@@ -375,6 +407,14 @@ func (s *webServer) postRefusal(r *http.Request) string {
 	return ""
 }
 
+// staleBuild: a POST from a page of another build (one that says; a page
+// from before builds were checked sends none, and its stream has been
+// stopped).
+func staleBuild(r *http.Request) bool {
+	b := r.Header.Get("X-CCS-Build")
+	return b != "" && b != webBuild()
+}
+
 // csrfFor is the page's CSRF token: a MAC of the path token, so it changes
 // with it and stays the same across an update's restart, which keeps the
 // token (a page open then still posts).
@@ -386,7 +426,7 @@ func (s *webServer) csrfFor() string {
 
 func (s *webServer) index(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	webIndex.Execute(w, map[string]string{"Base": "/p/" + s.token, "CSRF": s.csrfFor(), "Version": state.Version})
+	webIndex.Execute(w, map[string]string{"Base": "/p/" + s.token, "CSRF": s.csrfFor(), "Version": state.Version, "Build": webBuild()})
 }
 
 func (s *webServer) asset(ctype string, body []byte) http.HandlerFunc {
@@ -679,6 +719,11 @@ func (s *webServer) stream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.streams.Add(-1)
+	if r.URL.Query().Get("b") != webBuild() { // a page of another build: never feed it this protocol
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "data: %s\n\n", webReloadMsg())
+		return
+	}
 	cols := webMaxCols
 	if n, err := fmt.Sscan(r.URL.Query().Get("cols"), &cols); n != 1 || err != nil {
 		cols = 100

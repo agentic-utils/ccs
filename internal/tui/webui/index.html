@@ -6,10 +6,11 @@
 <meta name="referrer" content="same-origin">
 <meta name="ccs-base" content="{{.Base}}">
 <meta name="ccs-csrf" content="{{.CSRF}}">
+<meta name="ccs-build" content="{{.Build}}">
 <title>ccs</title>
 <link rel="icon" href="{{.Base}}/icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="{{.Base}}/app.css">
-<script src="{{.Base}}/app.js" defer></script>
+<link rel="stylesheet" href="{{.Base}}/app.css?v={{.Build}}">
+<script src="{{.Base}}/app.js?v={{.Build}}" defer></script>
 </head>
 <body>
 <header id="top" class="term" aria-label="ccs header"></header>

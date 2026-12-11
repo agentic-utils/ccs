@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mattn/go-runewidth"
 
+	"github.com/agentic-utils/ccs/internal/github"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
@@ -217,11 +218,74 @@ func TestTodoCountAndBlock(t *testing.T) {
 		t.Errorf("the summary counts open todos only: %q", cell)
 	}
 	if r := m.sidebarRow(m.filtered[m.cursor], false, 48); strings.Contains(r[0]+r[1], "☐") {
-		t.Errorf("the row shows no todo count: %q", r)
+		t.Errorf("a session not running has nothing keeping it open, so its row shows no todo count: %q", r)
 	}
 	lines := strip2(strings.Join(m.todoLines(m.filtered[m.cursor].conv, 100), "\n"))
 	if !strings.Contains(lines, "Todos:   ☐ one") || !strings.Contains(lines, "ideas 1 · ^O all") {
 		t.Errorf("block:\n%s", lines)
+	}
+}
+
+// A running session that its own open todos keep from closing shows ☐ N
+// beside its PR counts, in both layouts, coloured as the summary's count;
+// todos open on its children don't hold it, so they aren't counted.
+func TestKeptOpenByTodosMark(t *testing.T) {
+	m := listModel(t)
+	oldP := sessions.ParentsPath
+	dir := t.TempDir()
+	sessions.ParentsPath = func() string { return filepath.Join(dir, "launch-parents.json") }
+	t.Cleanup(func() { sessions.ParentsPath = oldP })
+	if err := sessions.SetParents([]sessions.ParentRec{{Child: "kid-a", Parent: "boss", ParentID: "o"}}); err != nil {
+		t.Fatal(err)
+	}
+	addAs(t, "boss", "", "one", "", "")
+	addAs(t, "boss", "", "two", "", "")
+	addAs(t, "boss", "ideas", "an idea", "", "")
+	addAs(t, "kid-a", "", "kid task", "", "")
+	m.launchLoaded = false
+	m.reloadParents()
+	m.reloadLists()
+	pr := "https://github.com/o/r/pull/1"
+	m.filtered[m.cursor].conv.PRs = []string{pr}
+	m.prs = map[string]github.PRInfo{pr: {State: "OPEN", MergeState: "CLEAN"}}
+	item := m.filtered[m.cursor]
+
+	if cell := m.keptOpenCell(item.conv, false); cell != "" {
+		t.Errorf("not running, so nothing keeps it open: %q", cell)
+	}
+	m.live = map[string]bool{"o": true}
+	if cell := m.keptOpenCell(item.conv, false); cell != "☐ 2" {
+		t.Errorf("its own open todos only, not ideas or its children's: %q", cell)
+	}
+	if cell := m.keptOpenCell(item.conv, true); !strings.Contains(cell, "\033["+todoColour+"m"+todoGlyph) {
+		t.Errorf("coloured as the summary's ☐: %q", cell)
+	}
+
+	r := m.sidebarRow(item, false, 48)
+	if strings.Contains(r[0], "☐") || !strings.HasSuffix(strip2(r[1]), "☐ 2 ✓1") {
+		t.Errorf("the grey row ends with the todo mark, then the PR counts: %q", r)
+	}
+	if w := ansi.StringWidth(r[1]); w > 48 {
+		t.Errorf("the grey row stays within the sidebar: %d wide", w)
+	}
+	sel := m.sidebarRow(item, true, 48)
+	if !strings.Contains(strip2(sel[1]), "☐ 2 ✓1") {
+		t.Errorf("the selected row shows it too: %q", sel)
+	}
+
+	plain := m.formatListItem(item, true)
+	if !strings.HasSuffix(plain, "☐ 2 ✓1") {
+		t.Errorf("the table's PRS column ends with the todo mark and the PR counts: %q", plain)
+	}
+	other := m.formatListItem(m.filtered[1], true)
+	if ansi.StringWidth(plain) != ansi.StringWidth(other) {
+		t.Errorf("the mark keeps rows the same width: %d and %d", ansi.StringWidth(plain), ansi.StringWidth(other))
+	}
+	if cell := m.tableStatusCell(item.conv, false); ansi.StringWidth(cell) != colPRs {
+		t.Errorf("the table's cell is the PRS column's width: %q", cell)
+	}
+	if !strings.Contains(strip2(legendLines()), "☐ open todos keeping it running") {
+		t.Errorf("? help explains it: %q", strip2(legendLines()))
 	}
 }
 

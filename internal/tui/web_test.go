@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -513,5 +514,85 @@ func TestAnsiHTMLRowsJoin(t *testing.T) {
 	}
 	if got := ansiHTML("a\xe2\x94b"); got != "a\xe2\x94b" { // cut UTF-8 stays as it was
 		t.Fatalf("a cut character: %q", got)
+	}
+}
+
+// Every list row kind (a session's two lines, a section header, a fold line)
+// is one box with one left edge, so column N sits at the same x on all of
+// them and a tree's guides run straight through: app.js builds each as a
+// div directly in the list, and only the one rule for those divs gives a
+// row padding, a margin or a left border.
+func TestWebListRowsShareOneGrid(t *testing.T) {
+	css := string(webAppCSS)
+	const grid = "nav#list > div { padding: 0 4px; margin: 0; border-left: 3px solid transparent; }"
+	if !strings.Contains(css, grid) {
+		t.Fatalf("the list's rows need one shared box: %s", grid)
+	}
+	bare := regexp.MustCompile(`(?s)/\*.*?\*/`).ReplaceAllString(css, "") // comments aren't rules
+	for _, rule := range strings.Split(bare, "}") {
+		sel, decl, ok := strings.Cut(rule, "{")
+		if !ok || !strings.Contains(sel, "nav#list") || strings.TrimSpace(sel) == "nav#list > div" {
+			continue
+		}
+		if strings.TrimSpace(sel) == "nav#list" || strings.HasPrefix(strings.TrimSpace(sel), "@media") {
+			continue // the list itself, not its rows
+		}
+		for _, d := range strings.Split(decl, ";") {
+			prop, _, _ := strings.Cut(strings.TrimSpace(d), ":")
+			prop = strings.TrimSpace(prop)
+			if strings.HasPrefix(prop, "padding") || strings.HasPrefix(prop, "margin") || prop == "border" ||
+				prop == "border-left" || prop == "border-left-width" || prop == "border-width" || prop == "width" {
+				t.Fatalf("%q sets %s: rows would no longer share one left edge", strings.TrimSpace(sel), prop)
+			}
+		}
+	}
+	js := string(webAppJS)
+	if strings.Count(js, `document.createElement("div")`) != 1 || !strings.Contains(js, `d.className = "row"`) ||
+		!strings.Contains(js, `d.className = "hdr"`) {
+		t.Fatal("app.js must build every list row kind as the same element")
+	}
+}
+
+// The page is drawn at its own width, sent with the stream, not the
+// terminal's: the title and search rows across the page, the summary line
+// across the conversation pane. The terminal's own frame doesn't change.
+func TestWebDrawsAtThePagesWidth(t *testing.T) {
+	m := chatModel(t)
+	termW := m.width
+	widest := func(ls []string) int {
+		w := 0
+		for _, l := range ls {
+			w = max(w, ansi.StringWidth(l))
+		}
+		return w
+	}
+	snap := m.webSnapshot(webSnapReq{force: true, topCols: termW + 60, paneCols: 30})
+	if w := widest(snap.top); w <= termW || w > termW+60 {
+		t.Fatalf("top drawn %d wide, want the page's %d (terminal %d)", w, termW+60, termW)
+	}
+	if len(snap.head) == 0 || ansi.StringWidth(snap.head[0]) > 30 { // it is wider at the terminal's 120
+		t.Fatalf("summary line drawn %q, want it cut to the pane's 30, not the terminal's width", snap.head)
+	}
+	if m.width != termW || m.paneCols != 0 {
+		t.Fatal("the terminal's own size must stay as it was")
+	}
+	js := string(webAppJS)
+	if !strings.Contains(js, `"&tcols=" + tcols()`) {
+		t.Fatal("the page must send its own width")
+	}
+	// A click on the summary line does what the TUI's does: ^X F.
+	if !strings.Contains(js, `head.addEventListener("click"`) || !strings.Contains(js, `press(["ctrl+x", "f"])`) {
+		t.Fatal("a click on the summary line must show or hide the details")
+	}
+	if !strings.Contains(js, `press(["ctrl+t", "u"])`) {
+		t.Fatal("a click on the account email must open the account switcher")
+	}
+	css := string(webAppCSS)
+	for _, id := range []string{"header#top {", "#head {", "#body {", "#bottom {"} {
+		_, rest, _ := strings.Cut(css, "\n"+id)
+		rule, _, _ := strings.Cut(rest, "}")
+		if strings.Contains(rule, "overflow-x: auto") || strings.Contains(rule, "overflow: auto") {
+			t.Fatalf("%s must never scroll sideways: %s", id, rule)
+		}
 	}
 }

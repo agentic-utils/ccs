@@ -67,8 +67,11 @@ func ServeLogPath() string { return filepath.Join(filepath.Dir(state.UpdateLogPa
 // it creates them so, and tightens ones already there, but only when they
 // are this user's own real folder and file. A symlink or another owner's is
 // refused, never followed or changed.
-func privateServeLog() error {
-	path := ServeLogPath()
+func privateServeLog() error { return privateLog(ServeLogPath(), "ccs serve") }
+
+// privateLog is privateServeLog for any agent's log; what names the agent
+// in its errors.
+func privateLog(path, what string) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -79,7 +82,7 @@ func privateServeLog() error {
 		return err
 	}
 	if !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 || ownerOf(fi) != uid {
-		return fmt.Errorf("%s isn't a folder of this user's own, so ccs serve's log isn't written there", dir)
+		return fmt.Errorf("%s isn't a folder of this user's own, so %s's log isn't written there", dir, what)
 	}
 	if fi.Mode().Perm() != 0o700 {
 		if err := os.Chmod(dir, 0o700); err != nil {
@@ -97,8 +100,9 @@ func privateServeLog() error {
 	return os.Chmod(path, 0o600)
 }
 
-func serviceDomain() string { return "gui/" + strconv.Itoa(os.Getuid()) }
-func serviceTarget() string { return serviceDomain() + "/" + ServeLabel }
+func serviceDomain() string        { return "gui/" + strconv.Itoa(os.Getuid()) }
+func serviceTarget() string        { return targetOf(ServeLabel) }
+func targetOf(label string) string { return serviceDomain() + "/" + label }
 
 func isServiceCommand(a string) bool {
 	switch a {
@@ -155,6 +159,14 @@ func RunService(args []string, stdout, stderr io.Writer) int {
 // servePlist is the agent's plist: this ccs, `serve` and the flags given,
 // checked as `ccs serve` checks them.
 func servePlist(bin string, flags []string) []byte {
+	return agentPlist(ServeLabel, append([]string{bin, "serve"}, flags...), ServeLogPath(), "Interactive", nil)
+}
+
+// agentPlist is a launchd agent's plist: label, its program and arguments,
+// where its output goes, launchd's ProcessType and its environment (none
+// when env is empty), with
+// the same lifecycle for every agent ccs installs (see the top of the file).
+func agentPlist(label string, argv []string, logPath, processType string, env [][2]string) []byte {
 	esc := func(s string) string {
 		var b bytes.Buffer
 		xml.EscapeText(&b, []byte(s))
@@ -166,15 +178,22 @@ func servePlist(bin string, flags []string) []byte {
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>` + ServeLabel + `</string>
+	<string>` + esc(label) + `</string>
 	<key>ProgramArguments</key>
 	<array>
 `)
-	for _, a := range append([]string{bin, "serve"}, flags...) {
+	for _, a := range argv {
 		b.WriteString("\t\t<string>" + esc(a) + "</string>\n")
 	}
-	b.WriteString(`	</array>
-	<key>RunAtLoad</key>
+	b.WriteString("\t</array>\n")
+	if len(env) > 0 {
+		b.WriteString("\t<key>EnvironmentVariables</key>\n\t<dict>\n")
+		for _, kv := range env {
+			b.WriteString("\t\t<key>" + esc(kv[0]) + "</key>\n\t\t<string>" + esc(kv[1]) + "</string>\n")
+		}
+		b.WriteString("\t</dict>\n")
+	}
+	b.WriteString(`	<key>RunAtLoad</key>
 	<false/>
 	<key>KeepAlive</key>
 	<dict>
@@ -184,11 +203,11 @@ func servePlist(bin string, flags []string) []byte {
 	<key>ThrottleInterval</key>
 	<integer>30</integer>
 	<key>ProcessType</key>
-	<string>Interactive</string>
+	<string>` + esc(processType) + `</string>
 	<key>StandardOutPath</key>
-	<string>` + esc(ServeLogPath()) + `</string>
+	<string>` + esc(logPath) + `</string>
 	<key>StandardErrorPath</key>
-	<string>` + esc(ServeLogPath()) + `</string>
+	<string>` + esc(logPath) + `</string>
 </dict>
 </plist>
 `)
@@ -288,12 +307,15 @@ type ServiceStatus struct {
 }
 
 // ServeServiceStatus reads the plist and `launchctl print`'s state.
-func ServeServiceStatus() ServiceStatus {
+func ServeServiceStatus() ServiceStatus { return agentStatus(ServeLabel, ServePlistPath()) }
+
+// agentStatus is any agent's ServiceStatus, by its label and plist.
+func agentStatus(label, plist string) ServiceStatus {
 	var st ServiceStatus
-	if _, err := os.Stat(ServePlistPath()); err == nil {
+	if _, err := os.Stat(plist); err == nil {
 		st.Installed = true
 	}
-	out, err := Launchctl("print", serviceTarget())
+	out, err := Launchctl("print", targetOf(label))
 	if err != nil {
 		return st
 	}

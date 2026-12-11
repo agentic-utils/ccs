@@ -8,7 +8,7 @@
   const $ = (id) => document.getElementById(id);
   const top = $("top"), list = $("list"), head = $("head"), body = $("body"), bottom = $("bottom");
   const form = $("boxform"), box = $("box"), err = $("err"), modal = $("modal"), keys = $("keys"), conn = $("conn");
-  let sel = "", es = null, chord = false, lastBody = "";
+  let sel = "", es = null, chord = false, lastBody = "", draftT = 0;
 
   function post(path, data, type) {
     const headers = { "X-CCS-CSRF": csrf };
@@ -85,7 +85,7 @@
     }
     lines(bottom, s.bottom);
     form.hidden = !s.box;
-    if (changedSel) { box.value = ""; showErr(""); }
+    if (changedSel) { clearTimeout(draftT); draftT = 0; box.value = s.boxText || ""; box.classList.toggle("bash", isBash()); showErr(""); }
     sel = s.sel;
     // A popup, or the usage screen, on top.
     if (s.modal && s.modal.length) {
@@ -167,30 +167,46 @@
   // /cmd as there); Esc leaves it, and ccs's chords and Tab still work.
   box.addEventListener("keydown", (e) => {
     const k = keyName(e);
-    if (chord && k) { e.preventDefault(); chord = false; press([k]); return; }
+    if (chord && k) { e.preventDefault(); chord = false; syncDraft().then(() => press([k])); return; }
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       const text = box.value;
       if (!text.trim()) { press(["enter"]); return; } // an empty box's Enter: its tab, as in ccs
-      post("/send", { id: sel, text }).then(() => { box.value = ""; box.classList.remove("bash"); showErr(""); }, showErr);
+      clearTimeout(draftT); draftT = 0;
+      const at = sel;
+      post("/send", { id: at, text }).then(() => { if (sel === at) { box.value = ""; box.classList.remove("bash"); } showErr(""); }, showErr);
       return;
     }
-    if (e.key === "Escape") { e.preventDefault(); box.blur(); press(["esc"]); return; }
+    if (e.key === "Escape") { e.preventDefault(); box.blur(); syncDraft().then(() => press(["esc"])); return; }
     if (k === "tab" || k === "shift+tab" || (k && /^ctrl\+[xtofrlsb\]\\]$/.test(k) && !(k === "ctrl+b" && box.value))) {
       e.preventDefault();
       if (k === "ctrl+x" || k === "ctrl+t") chord = true;
-      press([k]);
+      syncDraft().then(() => press([k])); // ccs has the text before a key that may move the selection
     }
   });
-  box.addEventListener("input", () => box.classList.toggle("bash", box.value.startsWith("!") && !box.value.startsWith("!!")));
+  function isBash() { return box.value.startsWith("!") && !box.value.startsWith("!!"); }
+  // ccs keeps the draft: it moves with the selection there, and counts as
+  // unsent text (so nothing selects another session or restarts meanwhile).
+  // Only what's still waiting to go (or, forced, the box as it is), so an
+  // untouched box never overwrites what was typed in ccs's own.
+  function syncDraft(force) {
+    if (!draftT && !force) return Promise.resolve();
+    clearTimeout(draftT); draftT = 0;
+    return post("/draft", { id: sel, text: box.value }).catch(() => {});
+  }
+  box.addEventListener("blur", () => { syncDraft(); });
+  box.addEventListener("input", () => {
+    box.classList.toggle("bash", isBash());
+    clearTimeout(draftT);
+    draftT = setTimeout(() => { draftT = 0; syncDraft(true); }, 300);
+  });
   box.addEventListener("paste", (e) => {
     const item = [...(e.clipboardData ? e.clipboardData.items : [])].find((i) => i.kind === "file" && i.type.startsWith("image/"));
     if (!item) return;
     e.preventDefault();
-    const blob = item.getAsFile();
-    post("/image?id=" + encodeURIComponent(sel), blob, blob.type).then((r) => {
-      const tags = (r && r.box || "").match(/\[Image #\d+\]/g) || [];
-      if (tags.length) box.value = (box.value ? box.value.replace(/\s*$/, " ") : "") + tags[tags.length - 1] + " ";
+    const blob = item.getAsFile(), at = sel;
+    syncDraft(true).then(() => post("/image?id=" + encodeURIComponent(at), blob, blob.type)).then((r) => {
+      if (sel === at && r && typeof r.box === "string") { box.value = r.box; box.classList.toggle("bash", isBash()); }
       showErr("");
     }, showErr);
   });
@@ -198,7 +214,7 @@
   list.addEventListener("click", (e) => {
     const row = e.target.closest(".row"), fold = e.target.closest(".fold");
     if (e.target.closest("a")) return;
-    if (row) post("/select", { id: row.dataset.id }).catch(showErr);
+    if (row) syncDraft().then(() => post("/select", { id: row.dataset.id })).catch(showErr);
     else if (fold) post("/fold", { id: fold.dataset.fold }).catch(showErr);
   });
   list.addEventListener("dblclick", (e) => {

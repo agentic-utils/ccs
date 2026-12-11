@@ -653,7 +653,7 @@ func Main(v string) {
 	// The header says when ccs profile records this ccs. Never blocking:
 	// ^T Q starts and stops from Update, which a blocking Send would wait on.
 	profiling.SetOnChange(func() { go p.Send(profileChangedMsg{}) })
-	webSend = p.Send // the web UI's keys and questions reach Update through the program
+	setWebSend(p.Send) // the web UI's keys and questions reach Update through the program
 	stopProfiles := serveProfiles(profiling.RoleTUI)
 	finalModel, err := p.Run()
 	profiling.SetOnChange(nil)
@@ -665,11 +665,12 @@ func Main(v string) {
 		stop()
 	}
 	sessions.CloseInboxes()
-	releaseBorrow(m.borrower)      // a session shown beside the list goes back to its own window
-	releaseHold("ccs quit")        // prompts it held are handed back: their hooks dial the next ccs
-	stopActiveRun(3 * time.Second) // a ! command never outlives this ccs (quit, error or an update's restart)
-	stopPreview()                  // a preview started from ^T V W lives only as long as this ccs
-	webStop()                      // the web UI lives only as long as this ccs (an update's restart serves it again)
+	webAddr, webTok := webRunning() // read before it stops: an update's restart serves it again there
+	webStop()                       // first: the page stops sending keys to a ccs that has quit
+	releaseBorrow(m.borrower)       // a session shown beside the list goes back to its own window
+	releaseHold("ccs quit")         // prompts it held are handed back: their hooks dial the next ccs
+	stopActiveRun(3 * time.Second)  // a ! command never outlives this ccs (quit, error or an update's restart)
+	stopPreview()                   // a preview started from ^T V W lives only as long as this ccs
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
@@ -678,7 +679,9 @@ func Main(v string) {
 	if final.restart != "" {
 		// Hand the new version where the user was, so the update is seamless.
 		env := os.Environ()
-		if state, err := json.Marshal(final.uiState()); err == nil {
+		ui := final.uiState()
+		ui.WebAddr, ui.WebToken = webAddr, webTok
+		if state, err := json.Marshal(ui); err == nil {
 			env = append(env, restoreEnv+"="+string(state))
 		}
 		if final.autoInstalling { // the new ccs says it updated itself

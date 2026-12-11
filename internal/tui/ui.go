@@ -258,10 +258,11 @@ type model struct {
 	notesFetching     bool      // a fetch is in flight (started at launch or by Ctrl+L)
 	updateShownAt     time.Time // popup ignores keys for a moment so in-flight typing can't answer it
 	updateOpen        bool
-	autoUpdate        bool   // ^T I: install a new version once you're away (the default)
-	remoteControl     bool   // ^T V: Claude sessions ccs starts or resumes get Remote Control, named (state.RemoteControl)
-	webOn             bool   // ^T B: the web UI (web.go) is served while ccs runs
-	profileStop       func() // ^T Q: a CPU profile is being recorded to profilePath; this stops it
+	autoUpdate        bool      // ^T I: install a new version once you're away (the default)
+	remoteControl     bool      // ^T V: Claude sessions ccs starts or resumes get Remote Control, named (state.RemoteControl)
+	webKeyAt          time.Time // lastKeyAt when the last key came from the web UI
+	webOn             bool      // ^T B: the web UI (web.go) is served while ccs runs
+	profileStop       func()    // ^T Q: a CPU profile is being recorded to profilePath; this stops it
 	profilePath       string
 	frame             *frameCache  // the last frame drawn (frame.go); nil: draw every time
 	viewGen           uint64       // moves on whenever a message may have changed what View draws
@@ -1428,7 +1429,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		w.reply <- m.webSnapshot(w)
 		return m, nil
 	case webKeyMsg: // a key pressed on the web UI is that key, pressed here
-		msg = w.key
+		res, cmd := m.Update(w.key)
+		after := res.(model)
+		if after.quitting && after.restart == "" { // Enter with nothing listed, say: it would take the page with it
+			m.errorMsg = webQuitNote
+			m.viewGen++
+			return m, nil
+		}
+		after.webKeyAt = after.lastKeyAt // the last key was the page's (resumeDoneMsg asks)
+		return after, cmd
 	}
 	quiet := m.quietTick(msg)
 	// A frequent message that may change nothing: if it didn't (driftSig),
@@ -1682,6 +1691,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.applyParentResume(msg)
 		case !msg.opened && m.updating:
 			m.errorMsg = "Update in progress - resume again once it finishes"
+		case !msg.opened && !m.webKeyAt.IsZero() && m.webKeyAt.Equal(m.lastKeyAt):
+			// Opened from the page, it would open in place of ccs (not in tmux or
+			// iTerm), which serves the page.
+			m.errorMsg = "ccs can only open it in place of itself here (not in tmux or iTerm): press Enter in ccs's own terminal"
 		case !msg.opened:
 			conv := msg.conv
 			m.selected, m.fork, m.quitting = &conv, msg.fork, true

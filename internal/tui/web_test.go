@@ -1,9 +1,11 @@
 package tui
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -77,7 +79,7 @@ func TestWebPresses(t *testing.T) {
 
 func testWeb(t *testing.T) *webServer {
 	t.Helper()
-	return &webServer{addr: "127.0.0.1:7468", token: strings.Repeat("ab", 24), csrf: "k", limit: newWebLimit(), prev: &previewCache{}}
+	return &webServer{addr: "127.0.0.1:7468", token: strings.Repeat("ab", 24), limit: newWebLimit(), prev: &previewCache{}}
 }
 
 func webReq(s *webServer, method, path, body string, hdr map[string]string) *httptest.ResponseRecorder {
@@ -204,7 +206,7 @@ func TestWebSnapshotAndSelect(t *testing.T) {
 	}
 	// A key from the page is that key.
 	n, _ = m.Update(webKeyMsg{key: tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'?'}}})
-	if m = n.(model); !m.helpOpen && !m.chatFocus {
+	if m = n.(model); !m.helpOpen {
 		t.Fatal("? from the page should do what ? does")
 	}
 }
@@ -245,5 +247,149 @@ func TestWebToggleSavesTheChoice(t *testing.T) {
 	}
 	if a, _ := webRunning(); a != "" {
 		t.Fatal("still running")
+	}
+}
+
+func TestWebSendKeepsSpacing(t *testing.T) {
+	s := testWeb(t)
+	good := map[string]string{"Origin": "http://127.0.0.1:7468", "X-CCS-CSRF": s.csrfFor(), "Content-Type": "application/json"}
+	var got webSendMsg
+	old := webSend
+	webSend = func(m tea.Msg) {
+		if sm, ok := m.(webSendMsg); ok {
+			got = sm
+			sm.done <- ""
+		}
+	}
+	t.Cleanup(func() { webSend = old })
+	b, _ := json.Marshal(map[string]string{"id": "live", "text": `!ls -- "a  b"`})
+	if w := webReq(s, "POST", "/p/"+s.token+"/send", string(b), good); w.Code != http.StatusNoContent {
+		t.Fatalf("send: %d", w.Code)
+	}
+	if got.text != `!ls -- "a  b"` {
+		t.Fatalf("spacing inside the line must stay: %q", got.text)
+	}
+}
+
+func TestWebSendRefusedWhileSomethingHasTheKeyboard(t *testing.T) {
+	m := chatModel(t)
+	m.helpOpen = true
+	ch := make(chan string, 1)
+	n, _ := m.Update(webSendMsg{id: "live", text: "hello", done: ch})
+	m = n.(model)
+	if why := <-ch; why == "" {
+		t.Fatal("an Enter with help open must not be sent")
+	}
+	if !m.helpOpen || m.chatInput.Value() != "" {
+		t.Fatal("nothing in ccs changes")
+	}
+	img := make(chan string, 1)
+	n, _ = m.Update(webImageMsg{id: "live", path: filepath.Join(t.TempDir(), "x.png"), done: img})
+	if r := <-img; !strings.HasPrefix(r, "!") {
+		t.Fatalf("an image with help open: %q", r)
+	}
+}
+
+func TestWebImageGoesOnlyToItsSession(t *testing.T) {
+	m := chatModel(t)
+	ch := make(chan string, 1)
+	n, _ := m.Update(webImageMsg{id: "gone", path: filepath.Join(t.TempDir(), "x.png"), done: ch})
+	m = n.(model)
+	if r := <-ch; !strings.HasPrefix(r, "!") {
+		t.Fatalf("a session not listed must be refused, not another's box: %q", r)
+	}
+	if m.pasted["live"] != nil || m.pasted["idle"] != nil {
+		t.Fatal("attached to another session")
+	}
+}
+
+func TestWebDraftIsKeptByCCS(t *testing.T) {
+	m := chatModel(t)
+	n, _ := m.Update(webSelectMsg{id: "live"})
+	m = n.(model)
+	n, _ = m.Update(webDraftMsg{id: "live", text: "half typed"})
+	m = n.(model)
+	if m.chatInput.Value() != "half typed" || m.lastKeyAt.IsZero() {
+		t.Fatalf("draft %q", m.chatInput.Value())
+	}
+	n, _ = m.Update(webDraftMsg{id: "idle", text: "elsewhere"})
+	if m = n.(model); m.chatInput.Value() != "half typed" {
+		t.Fatal("a draft for a session not selected must not land in this box")
+	}
+	if snap := m.webSnapshot(webSnapReq{force: true}); snap.boxText != "half typed" {
+		t.Fatalf("the page gets ccs's box back: %q", snap.boxText)
+	}
+}
+
+func TestWebImageMustBeWhatItClaims(t *testing.T) {
+	s := testWeb(t)
+	hdr := map[string]string{"Origin": "http://127.0.0.1:7468", "X-CCS-CSRF": s.csrfFor(), "Content-Type": "image/webp"}
+	if w := webReq(s, "POST", "/p/"+s.token+"/image?id=live", "\x00", hdr); w.Code != http.StatusBadRequest {
+		t.Fatalf("a NUL byte isn't a WebP: %d", w.Code)
+	}
+}
+
+func TestWebCSRFSurvivesARestart(t *testing.T) {
+	a, b := testWeb(t), testWeb(t)
+	if a.csrfFor() != b.csrfFor() {
+		t.Fatal("the same token must give the same CSRF token, so a page open across an update still posts")
+	}
+}
+
+func TestWebKeyNeverQuitsCCS(t *testing.T) {
+	m := chatModel(t)
+	m.filtered = nil // nothing listed: Enter in the search quits ccs
+	m.chatFocus = false
+	n, cmd := m.Update(webKeyMsg{key: tea.KeyMsg{Type: tea.KeyEnter}})
+	m = n.(model)
+	if m.quitting || cmd != nil {
+		t.Fatal("a key from the page must never quit the ccs serving it")
+	}
+	if m.errorMsg != webQuitNote {
+		t.Fatalf("note %q", m.errorMsg)
+	}
+}
+
+func TestWebClicksWaitWhileAPromptIsOpen(t *testing.T) {
+	m := chatModel(t)
+	m.helpOpen = true
+	before := m.selectedSession()
+	n, _ := m.Update(webSelectMsg{id: "live"})
+	if m = n.(model); m.selectedSession() != before || m.errorMsg != webBusyNote {
+		t.Fatalf("a click with a popup open moved the selection to %q", m.selectedSession())
+	}
+}
+
+func TestWebSendAfterItsRequestGaveUp(t *testing.T) {
+	m := chatModel(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	ch := make(chan string, 1)
+	n, _ := m.Update(webSendMsg{ctx: ctx, id: "live", text: "hello", done: ch})
+	if m = n.(model); m.chatInput.Value() != "" || len(ch) != 0 {
+		t.Fatal("a send the page was told failed must not go later")
+	}
+}
+
+func TestParseWebKeyAltDoesntGetRoundRefusals(t *testing.T) {
+	for _, k := range []string{"alt+ctrl+c", "alt+ctrl+z"} {
+		if _, err := parseWebKey(k); err == nil {
+			t.Errorf("%s must be refused", k)
+		}
+	}
+}
+
+func TestAnsiHTMLDropsStringEscapes(t *testing.T) {
+	if got := ansiHTML("a\033P1;2|secret\033\\b\033_apc\007c\033]0;t\033\\d"); got != "abcd" {
+		t.Fatalf("DCS, APC and OSC strings must go whole: %q", got)
+	}
+}
+
+func TestWebSendLimitIsTheBoxs(t *testing.T) {
+	s := testWeb(t)
+	good := map[string]string{"Origin": "http://127.0.0.1:7468", "X-CCS-CSRF": s.csrfFor(), "Content-Type": "application/json"}
+	b, _ := json.Marshal(map[string]string{"id": "live", "text": strings.Repeat("x", webBoxMax+1)})
+	if w := webReq(s, "POST", "/p/"+s.token+"/send", string(b), good); w.Code != http.StatusBadRequest {
+		t.Fatalf("over the box's limit must be refused, not cut short: %d", w.Code)
 	}
 }

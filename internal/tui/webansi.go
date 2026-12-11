@@ -264,8 +264,21 @@ func ansiHTML(line string) string {
 				}
 			}
 			i = end
-		default: // any other escape: two bytes
-			i += 2
+		case 'P', 'X', '^', '_': // a string to ST (or BEL), dropped
+			end := strings.Index(line[i+2:], "\x1b\\")
+			if bel := strings.IndexByte(line[i+2:], 0x07); bel >= 0 && (end < 0 || bel < end) {
+				i += 2 + bel + 1
+			} else if end >= 0 {
+				i += 2 + end + 2
+			} else {
+				i = len(line)
+			}
+		default: // any other escape, whole: intermediate bytes, then its final byte
+			j := i + 1
+			for j < len(line) && line[j] >= 0x20 && line[j] <= 0x2f {
+				j++
+			}
+			i = j + 1
 		}
 	}
 	closeSpan()

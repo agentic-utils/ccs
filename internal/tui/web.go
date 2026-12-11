@@ -28,7 +28,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -58,6 +57,13 @@ var webIndex = template.Must(template.New("index").Parse(webIndexHTML))
 // serve's is 7467); then any free loopback port. A var for tests.
 var webDefault = "127.0.0.1:7468"
 
+// webBoxMax is the message box's limit (chatInput.CharLimit): longer would
+// be cut short there without a word.
+const webBoxMax = 4000
+
+// webReadWait is how long a request has to arrive whole, headers and body.
+const webReadWait = 30 * time.Second
+
 // Limits: streams at once, a POST's body, a pasted image's, and keys a second.
 const (
 	webMaxStreams = 3
@@ -75,6 +81,21 @@ const (
 // unless a test sets it.
 var webSend func(tea.Msg)
 
+// webSender is webSend, read under webMu: Main sets it once the program
+// exists, while the server may already be answering a page left open.
+func webSender() func(tea.Msg) {
+	webMu.Lock()
+	defer webMu.Unlock()
+	return webSend
+}
+
+// setWebSend sets webSend under webMu.
+func setWebSend(f func(tea.Msg)) {
+	webMu.Lock()
+	webSend = f
+	webMu.Unlock()
+}
+
 // webSrv is the running web UI, if any.
 var (
 	webMu  sync.Mutex
@@ -86,12 +107,14 @@ type webServer struct {
 	srv     *http.Server
 	addr    string // host:port it listens on
 	token   string
-	csrf    string
 	streams atomic.Int32
 	limit   *webLimit
 
 	prevMu sync.Mutex
 	prev   *previewCache // the conversation at the page's width, apart from the TUI's own
+	// bodyKey and body are the selected preview's HTML, converted once per build.
+	bodyKey previewKey
+	body    []string
 }
 
 // link is the page's secret address.
@@ -122,7 +145,6 @@ func webStart(addr, token string) (*webServer, error) {
 		token = webToken()
 	}
 	s := &webServer{ln: ln, addr: ln.Addr().String(), token: token, limit: newWebLimit(), prev: &previewCache{}}
-	s.csrf = webToken()
 	s.srv = &http.Server{
 		Handler:           s.handler(),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -130,6 +152,7 @@ func webStart(addr, token string) (*webServer, error) {
 		// the page (a read deadline cancels its request), so a POST gets its
 		// own read deadline (handler) and each stream write its own (stream).
 		MaxHeaderBytes: 64 << 10,
+		IdleTimeout:    time.Minute,
 	}
 	go s.srv.Serve(ln)
 	webSrv = s
@@ -146,11 +169,23 @@ func webStop() {
 	if s == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	s.srv.Shutdown(ctx)
-	s.srv.Close()
+	s.srv.Close() // at once: an open page's stream would hold Shutdown, on the program's goroutine
 	state.LogActivity("web: stopped")
+}
+
+// webDropPreview forgets the page's build of session id's preview, as the
+// TUI's own is dropped when a scan finds its transcript changed.
+func webDropPreview(id string) {
+	webMu.Lock()
+	s := webSrv
+	webMu.Unlock()
+	if s == nil {
+		return
+	}
+	s.prevMu.Lock()
+	s.prev.drop(id)
+	s.bodyKey, s.body = previewKey{}, nil
+	s.prevMu.Unlock()
 }
 
 // webRunning is the running web UI's address and token, for an update's
@@ -217,6 +252,7 @@ func (s *webServer) handler() http.Handler {
 	mux.HandleFunc("POST /fold", s.postFold)
 	mux.HandleFunc("POST /send", s.postSend)
 	mux.HandleFunc("POST /image", s.postImage)
+	mux.HandleFunc("POST /draft", s.postDraft)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'")
@@ -224,6 +260,8 @@ func (s *webServer) handler() http.Handler {
 		h.Set("Referrer-Policy", "same-origin")
 		h.Set("Cache-Control", "no-store")
 		h.Set("X-Frame-Options", "DENY")
+		rc := http.NewResponseController(w)
+		rc.SetReadDeadline(time.Now().Add(webReadWait)) // before any check: a refused request can't hang on its body
 		if !s.strip(r) {
 			http.NotFound(w, r) // never logs the path: it may hold a mistyped token
 			return
@@ -248,10 +286,13 @@ func (s *webServer) handler() http.Handler {
 				max = webMaxImage
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, max)
-			http.NewResponseController(w).SetReadDeadline(time.Now().Add(30 * time.Second))
 		} else if r.Method != http.MethodGet {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
+		} else if r.URL.Path == "/events" {
+			// The stream lives as long as the page: a read deadline would
+			// cancel its request when it passed.
+			rc.SetReadDeadline(time.Time{})
 		}
 		mux.ServeHTTP(w, r)
 	})
@@ -297,9 +338,10 @@ func (s *webServer) postRefusal(r *http.Request) string {
 }
 
 // csrfFor is the page's CSRF token: a MAC of the path token, so it changes
-// with it.
+// with it and stays the same across an update's restart, which keeps the
+// token (a page open then still posts).
 func (s *webServer) csrfFor() string {
-	m := hmac.New(sha256.New, []byte(s.csrf))
+	m := hmac.New(sha256.New, []byte("ccs web csrf"))
 	m.Write([]byte(s.token))
 	return hex.EncodeToString(m.Sum(nil))
 }
@@ -323,17 +365,21 @@ type (
 	// changed since gen (and force isn't set).
 	webSnapReq struct {
 		gen   uint64
+		clock int64 // frameClock: a busy session's spinner and time move without a message
 		force bool
 		reply chan *webSnap
 	}
 	webKeyMsg    struct{ key tea.KeyMsg }
 	webSelectMsg struct{ id string }
 	webFoldMsg   struct{ id string }
+	webDraftMsg  struct{ id, text string }
 	webSendMsg   struct {
+		ctx      context.Context // the request's: once it gave up, nothing is sent
 		id, text string
 		done     chan string // the error, or "" when it went to the message box's Enter
 	}
 	webImageMsg struct {
+		ctx      context.Context
 		id, path string
 		done     chan string // the box's text after, or an error prefixed "!"
 	}
@@ -343,6 +389,7 @@ type (
 // terminal colours, turned into HTML off the program's goroutine.
 type webSnap struct {
 	gen     uint64
+	clock   int64
 	top     []string // the title and search rows, or a pending chord's keys
 	rows    []webRowSnap
 	sel     string
@@ -369,10 +416,11 @@ type webRowSnap struct {
 // webSnapshot is the page's view of m. It renders only what changed since
 // gen, so a quiet page costs one comparison per tick.
 func (m model) webSnapshot(req webSnapReq) *webSnap {
-	if !req.force && req.gen == m.viewGen {
+	clock := m.frameClock(frameNow())
+	if !req.force && req.gen == m.viewGen && req.clock == clock {
 		return nil
 	}
-	s := &webSnap{gen: m.viewGen, query: m.textInput.Value(), keys: m.shortcuts(), usage: m.showUsage}
+	s := &webSnap{gen: m.viewGen, clock: clock, query: m.textInput.Value(), keys: m.shortcuts(), usage: m.showUsage}
 	if m.chording() {
 		s.top = m.chordHint(max(m.width, 80))
 	} else if m.width > 0 {
@@ -401,6 +449,8 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 	if len(m.filtered) > 0 && m.cursor < len(m.filtered) {
 		it := m.filtered[m.cursor]
 		conv := it.conv
+		conv.PeerNotes = m.cachedPeerLabels(conv) // as previewInput: the other ends' labels
+		conv.Queue = m.queuedShown(conv)          // and what its queue holds now
 		s.sel, s.conv = conv.SessionID, &conv
 		s.head = m.previewHeader(conv, m.textInput.Value())
 		s.live = m.selectedLive()
@@ -418,9 +468,20 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case webSelectMsg:
+		m.usedAt = time.Now()
+		if !m.takesImages() {
+			m.errorMsg = webBusyNote
+			return m, nil, true
+		}
 		m.selectSession(msg.id)
+		m.markUserPick() // auto-select doesn't move off what was just clicked
 		return m, nil, true
 	case webFoldMsg:
+		m.usedAt = time.Now()
+		if !m.takesImages() {
+			m.errorMsg = webBusyNote
+			return m, nil, true
+		}
 		name := ""
 		for _, it := range m.items {
 			if it.conv.SessionID == msg.id {
@@ -429,10 +490,23 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 		}
 		m.toggleFold(msg.id, name)
 		return m, nil, true
+	case webDraftMsg:
+		if m.selectedSession() == msg.id && m.selectedLive() && !m.boxHidden() {
+			m.chatInput.SetValue(msg.text)
+			m.chatInput.CursorEnd()
+			m.chatFor = msg.id
+			m.lastKeyAt = time.Now()
+		}
+		return m, nil, true
 	case webImageMsg:
-		if m.selectedSession() != msg.id {
-			m.selectSession(msg.id)
-			m.syncChatDraft()
+		if webGaveUp(msg.ctx) {
+			os.Remove(msg.path)
+			return m, nil, true
+		}
+		if why := m.webBoxRefusal(msg.id); why != "" {
+			os.Remove(msg.path)
+			msg.done <- "!" + why
+			return m, nil, true
 		}
 		m.attachImage(msg.path)
 		if m.errorMsg != "" && !m.chatFocus {
@@ -442,28 +516,65 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 		}
 		return m, nil, true
 	case webSendMsg:
-		if m.selectedSession() != msg.id {
-			m.selectSession(msg.id)
-			m.syncChatDraft()
+		if webGaveUp(msg.ctx) { // the page was told it failed: sending now would send it twice
+			return m, nil, true
 		}
-		if m.selectedSession() != msg.id || !m.selectedLive() || m.boxHidden() {
-			msg.done <- "that session has no message box now (not running, or its question is showing)"
+		if why := m.webBoxRefusal(msg.id); why != "" {
+			msg.done <- why
 			return m, nil, true
 		}
 		m.chatFocus = true
+		m.errorMsg = ""
 		m.chatInput.SetValue(msg.text)
 		m.chatInput.CursorEnd()
-		msg.done <- ""
 		res, cmd := m.update(tea.KeyMsg{Type: tea.KeyEnter}) // the box's own Enter: !, /, !! and // as in the TUI
-		return res.(model), cmd, true
+		after := res.(model)
+		if after.chatInput.Value() != "" { // refused on the spot: the text stays in the box, as in the TUI
+			why := after.errorMsg
+			if why == "" {
+				why = "not sent: it's still in the box"
+			}
+			msg.done <- why
+		} else {
+			msg.done <- ""
+		}
+		return after, cmd, true
 	}
 	return m, nil, false
+}
+
+// webQuitNote is why a key from the page that would quit ccs did nothing.
+const webQuitNote = "that would quit ccs, which serves this page: quit it in its own terminal"
+
+// webBusyNote is why a click or a send from the page waits.
+const webBusyNote = "something else in ccs has the keyboard (a popup, a prompt or a ^X/^T key): finish or close it first"
+
+// webGaveUp says the request behind a message has already been answered
+// with a failure, so the message mustn't act.
+func webGaveUp(ctx context.Context) bool { return ctx != nil && ctx.Err() != nil }
+
+// webBoxRefusal says why session id's message box can't take a send or an
+// image from the page now, selecting it first if it isn't: it isn't
+// listed or running, its question is showing, or a popup, prompt or chord
+// has the keyboard (an Enter would answer that instead).
+func (m *model) webBoxRefusal(id string) string {
+	if !m.takesImages() {
+		return webBusyNote
+	}
+	if m.selectedSession() != id {
+		m.selectSession(id)
+		m.syncChatDraft()
+	}
+	if m.selectedSession() != id || !m.selectedLive() || m.boxHidden() {
+		return "that session has no message box now (not running, or its question is showing)"
+	}
+	return ""
 }
 
 // ask sends msg to the program and waits for its reply on ch, or gives up.
 func webAsk[T any](ctx context.Context, msg tea.Msg, ch chan T) (T, error) {
 	var zero T
-	send := webSend
+	send := webSender()
 	if send == nil {
 		return zero, errors.New("ccs isn't running")
 	}
@@ -496,13 +607,14 @@ func (s *webServer) stream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.WriteHeader(http.StatusOK)
 	var gen uint64
+	var clock int64
 	last := time.Time{}
 	tick := time.NewTicker(webTick)
 	defer tick.Stop()
 	for {
 		force := time.Since(last) > webFullEvery
 		ch := make(chan *webSnap, 1)
-		got, err := webAsk(r.Context(), webSnapReq{gen: gen, force: force, reply: ch}, ch)
+		got, err := webAsk(r.Context(), webSnapReq{gen: gen, clock: clock, force: force, reply: ch}, ch)
 		if r.Context().Err() != nil {
 			return
 		}
@@ -510,7 +622,7 @@ func (s *webServer) stream(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			payload, _ = json.Marshal(map[string]string{"error": err.Error()})
 		} else if got != nil {
-			gen, last = got.gen, time.Now()
+			gen, clock, last = got.gen, got.clock, time.Now()
 			payload, _ = json.Marshal(s.page(got, cols))
 		}
 		if payload != nil {
@@ -571,9 +683,12 @@ func (s *webServer) page(snap *webSnap, cols int) webPage {
 	p.Head = ansiLines(snap.head)
 	if snap.conv != nil {
 		s.prevMu.Lock()
-		body := slices.Clone(cachedPreview(s.prev, *snap.conv, snap.query, cols)) // the cache's own lines stay as built
+		if k := keyOf(*snap.conv, snap.query, cols); k != s.bodyKey || s.body == nil {
+			body := slices.Clone(cachedPreview(s.prev, *snap.conv, snap.query, cols)) // the cache's own lines stay as built
+			s.bodyKey, s.body = k, ansiLines(unmarkAll(body))
+		}
+		p.Body = s.body
 		s.prevMu.Unlock()
-		p.Body = ansiLines(unmarkAll(body))
 	}
 	p.Bottom = ansiLines(snap.bottom)
 	p.Modal = ansiLines(snap.modal)
@@ -657,6 +772,9 @@ func parseWebKey(s string) (tea.KeyMsg, error) {
 	if r, ok := strings.CutPrefix(s, "alt+"); ok && r != "" {
 		alt, rest = true, r
 	}
+	if webRefusedKeys[rest] {
+		return tea.KeyMsg{}, fmt.Errorf("%s isn't sent from the web page: it would stop ccs", s)
+	}
 	if rest == " " || rest == "space" {
 		return tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}, Alt: alt}, nil
 	}
@@ -696,12 +814,13 @@ func (s *webServer) postKey(w http.ResponseWriter, r *http.Request) {
 		}
 		msgs = append(msgs, km)
 	}
-	if webSend == nil {
+	send := webSender()
+	if send == nil {
 		http.Error(w, "ccs isn't running", http.StatusServiceUnavailable)
 		return
 	}
 	for _, km := range msgs {
-		webSend(webKeyMsg{key: km})
+		send(webKeyMsg{key: km})
 		// The key's name, never typed text: a letter is "a key".
 		name := km.String()
 		if km.Type == tea.KeyRunes {
@@ -720,11 +839,42 @@ func (s *webServer) postSelect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	if webSend == nil {
+	send := webSender()
+	if send == nil {
 		http.Error(w, "ccs isn't running", http.StatusServiceUnavailable)
 		return
 	}
-	webSend(webSelectMsg{id: b.ID})
+	send(webSelectMsg{id: b.ID})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// postDraft mirrors the page's message box into ccs's box for that session,
+// as typing there would: ccs keeps it as the session's draft when the
+// selection moves, and counts it as unsent text and as a key pressed.
+func (s *webServer) postDraft(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		ID   string `json:"id"`
+		Text string `json:"text"`
+	}
+	if err := webBody(r, &b); err != nil || b.ID == "" || utf8.RuneCountInString(b.Text) > webBoxMax {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	send := webSender()
+	if send == nil {
+		http.Error(w, "ccs isn't running", http.StatusServiceUnavailable)
+		return
+	}
+	text := strings.Map(func(c rune) rune {
+		if c == '\n' || c == '\r' || c == '\t' {
+			return ' '
+		}
+		if c < 0x20 || c == 0x7f {
+			return -1
+		}
+		return c
+	}, b.Text)
+	send(webDraftMsg{id: b.ID, text: text})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -736,11 +886,12 @@ func (s *webServer) postFold(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	if webSend == nil {
+	send := webSender()
+	if send == nil {
 		http.Error(w, "ccs isn't running", http.StatusServiceUnavailable)
 		return
 	}
-	webSend(webFoldMsg{id: b.ID})
+	send(webFoldMsg{id: b.ID})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -761,17 +912,21 @@ func (s *webServer) postSend(w http.ResponseWriter, r *http.Request) {
 	case text == "":
 		http.Error(w, "the message is empty", http.StatusBadRequest)
 		return
-	case utf8.RuneCountInString(text) > 8000:
-		http.Error(w, "the message is over 8000 characters", http.StatusBadRequest)
+	case utf8.RuneCountInString(text) > webBoxMax:
+		http.Error(w, fmt.Sprintf("the message is over %d characters, the message box's limit", webBoxMax), http.StatusBadRequest)
 		return
-	case strings.ContainsFunc(text, func(c rune) bool { return c < 0x20 && c != '\n' && c != '\t' || c == 0x7f }):
+	case strings.ContainsFunc(text, func(c rune) bool { return c < 0x20 && c != '\n' && c != '\r' && c != '\t' || c == 0x7f }):
 		http.Error(w, "the message contains control characters", http.StatusBadRequest)
 		return
 	}
-	// The TUI's box is one line: newlines become spaces, as a paste into it does.
-	text = strings.Join(strings.Fields(strings.ReplaceAll(text, "\t", " ")), " ")
+	// The TUI's box is one line: a line break or tab becomes one space, as a
+	// paste into it does. Spacing inside the line is kept (a quoted path in
+	// a !command, say).
+	text = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ").Replace(text)
 	ch := make(chan string, 1)
-	why, err := webAsk(r.Context(), webSendMsg{id: b.ID, text: text, done: ch}, ch)
+	ctx, cancel := context.WithTimeout(r.Context(), webSnapWait)
+	defer cancel()
+	why, err := webAsk(ctx, webSendMsg{ctx: ctx, id: b.ID, text: text, done: ch}, ch)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 		return
@@ -799,22 +954,23 @@ func (s *webServer) postImage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "couldn't read the image (over 10MB?)", http.StatusBadRequest)
 		return
 	}
-	if got := http.DetectContentType(data); got != r.Header.Get("Content-Type") && !(ext == ".webp" && got == "application/octet-stream") {
+	if got := http.DetectContentType(data); got != r.Header.Get("Content-Type") {
 		http.Error(w, "that isn't the image it says it is", http.StatusBadRequest)
 		return
 	}
-	dir := pastedDir()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	path, err := newPastedFile(ext) // swept after 30 days, as ^V's copies are
+	if err != nil {
 		http.Error(w, "couldn't save it", http.StatusInternalServerError)
 		return
 	}
-	path := filepath.Join(dir, "web-"+webToken()[:16]+ext)
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		http.Error(w, "couldn't save it", http.StatusInternalServerError)
 		return
 	}
 	ch := make(chan string, 1)
-	box, err := webAsk(r.Context(), webImageMsg{id: id, path: path, done: ch}, ch)
+	ctx, cancel := context.WithTimeout(r.Context(), webSnapWait)
+	defer cancel()
+	box, err := webAsk(ctx, webImageMsg{ctx: ctx, id: id, path: path, done: ch}, ch)
 	if err != nil { // not removed: ccs may still attach it once it answers (pastedDir is swept)
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 		return

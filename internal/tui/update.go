@@ -218,7 +218,6 @@ func (m model) uiState() uiState {
 		Headless:      new(bool),
 	}
 	*s.Headless = showHeadless
-	s.WebAddr, s.WebToken = webRunning()
 	if d := m.draftsText(); len(d) > 0 {
 		s.Drafts = d
 	}

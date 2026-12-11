@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -3371,6 +3372,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		case "shift+up": // the oldest message
 			stats.Record("tui.jump_top", stats.Key)
+			m.previewScroll = math.MaxInt / 4 // previewNeed: build back to the first message
 			m.previewScroll = m.maxPreviewScroll()
 			return m, nil
 

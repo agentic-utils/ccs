@@ -48,11 +48,11 @@ func orchestratorLike() []transcript.Conversation {
 	return append([]transcript.Conversation{orch}, workers...)
 }
 
-// TestBigPreviewBuildsInBackground: selecting a big conversation draws its
-// header and a placeholder at once and builds it off the UI goroutine;
-// once that lands it's drawn, and selecting it again after another session
-// carries on from that build rather than starting over.
-func TestBigPreviewBuildsInBackground(t *testing.T) {
+// TestBigPreviewDrawsItsNewestAtOnce: selecting a big conversation draws
+// its newest messages in the same frame, built in place from a part at its
+// end, with no placeholder and no background build; nothing before that
+// part is built.
+func TestBigPreviewDrawsItsNewestAtOnce(t *testing.T) {
 	m := initialModel(buildItems(orchestratorLike()), "", nil)
 	m.width, m.height = 200, 50
 	at := func(id string) int {
@@ -65,10 +65,35 @@ func TestBigPreviewBuildsInBackground(t *testing.T) {
 	m.cursor = at("w001")
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
 	m.cursor = at("orch") + 1
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyUp})
+	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyUp})
 	v := strip2(m.View())
-	if strings.Contains(v, "Done: Step 5999") || !strings.Contains(v, "drawing 6000 messages…") {
-		t.Fatalf("a big preview should show a placeholder while it's built:\n%s", v)
+	if !strings.Contains(v, "Done: Step 5999") || strings.Contains(v, "drawing 6000") {
+		t.Fatalf("the newest message should be drawn at once:\n%s", v)
+	}
+	if m.preview.building != (previewKey{}) {
+		t.Errorf("a background build started without a search (cmd %v)", cmd != nil)
+	}
+	if r := m.preview.resume; r == nil || r.from == 0 || r.from < 6000-2*lazyChunk {
+		t.Fatalf("built from message %v, want only a part at the end", r)
+	}
+	if strings.Contains(strings.Join(m.previewLines(), "\n"), "Step 0:") {
+		t.Error("the first message was built")
+	}
+}
+
+// TestBigSearchBuildsInBackground: a search over a big conversation needs
+// all of it, so it's built off the UI goroutine while the preview shows its
+// header and a placeholder; once that lands it's drawn.
+func TestBigSearchBuildsInBackground(t *testing.T) {
+	m := initialModel(buildItems(orchestratorLike()), "", nil)
+	m.width, m.height = 200, 50
+	m.textInput.SetValue("passes")
+	m.updateFilter()
+	m.cursor = slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == "orch" })
+	res, _ := m.Update(previewSettledMsg{})
+	m = res.(model)
+	if v := strip2(m.View()); !strings.Contains(v, "drawing 6000 messages…") {
+		t.Fatalf("a big search should show a placeholder while it's built:\n%s", v)
 	}
 	if m.preview.building.id != "orch" {
 		t.Fatal("no background build started")
@@ -77,22 +102,11 @@ func TestBigPreviewBuildsInBackground(t *testing.T) {
 		t.Error("a second build started while one runs")
 	}
 	k := m.preview.building
-	lines, stamps, next := buildPreviewFrom(m.filtered[m.cursor].conv, "", k.width, nil)
-	res, _ := m.Update(previewBuilt{k, m.preview.gen, lines, stamps, next})
+	lines, stamps, next := buildPreviewFrom(m.filtered[m.cursor].conv, k.query, k.width, nil)
+	res, _ = m.Update(previewBuilt{k, m.preview.gen, lines, stamps, next})
 	m = res.(model)
-	if v := strip2(m.View()); !strings.Contains(v, "Done: Step 5999") || strings.Contains(v, "drawing 6000") {
+	if v := strip2(m.View()); strings.Contains(v, "drawing 6000") {
 		t.Fatalf("the build should be drawn once it lands:\n%s", v)
-	}
-	// Away to a worker and back: drawn at once, with no build.
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
-	m.View()
-	m.cursor = at("orch") + 1
-	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyUp})
-	if m.preview.building != (previewKey{}) {
-		t.Errorf("selecting it again started a build (cmd %v)", cmd != nil)
-	}
-	if v := strip2(m.View()); !strings.Contains(v, "Done: Step 5999") {
-		t.Fatalf("selected again, it should be drawn at once:\n%s", v)
 	}
 }
 
@@ -102,6 +116,8 @@ func TestBigPreviewBuildsInBackground(t *testing.T) {
 func TestStaleBackgroundBuildIsIgnored(t *testing.T) {
 	m := initialModel(buildItems(orchestratorLike()), "", nil)
 	m.width, m.height = 200, 50
+	m.textInput.SetValue("passes")
+	m.updateFilter()
 	m.cursor = slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == "orch" })
 	res, _ := m.Update(previewSettledMsg{})
 	m = res.(model)
@@ -124,7 +140,8 @@ func TestStaleBackgroundBuildIsIgnored(t *testing.T) {
 // BenchmarkSelectOrchestrator is selecting the orchestrator's row after a
 // worker's, back and forth: ui-ms/op is what the keys wait for (the key's
 // Update and the frame drawn after it), the selections to the worker and
-// back together.
+// back together; body-ms/op is from the key on the orchestrator to its
+// newest message drawn, a build in the background included.
 func BenchmarkSelectOrchestrator(b *testing.B) { benchSelectOrchestrator(b, false) }
 
 // BenchmarkSelectOrchestratorCold is the same with every cache emptied
@@ -144,7 +161,7 @@ func benchSelectOrchestrator(b *testing.B, cold bool) {
 		b.Fatalf("%s isn't listed", id)
 		return -1
 	}
-	var ui time.Duration
+	var ui, body time.Duration
 	b.ReportAllocs()
 	for b.Loop() {
 		m.cursor = at("w001")
@@ -177,6 +194,8 @@ func benchSelectOrchestrator(b *testing.B, cold bool) {
 				b.Fatal("the orchestrator's newest message isn't drawn")
 			}
 		}
+		body += time.Since(start)
 	}
 	b.ReportMetric(ui.Seconds()*1000/float64(b.N), "ui-ms/op")
+	b.ReportMetric(body.Seconds()*1000/float64(b.N), "body-ms/op")
 }

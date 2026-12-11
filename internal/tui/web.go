@@ -388,21 +388,22 @@ type (
 // webSnap is what the program hands the page: its own drawing, still in
 // terminal colours, turned into HTML off the program's goroutine.
 type webSnap struct {
-	gen     uint64
-	clock   int64
-	top     []string // the title and search rows, or a pending chord's keys
-	rows    []webRowSnap
-	sel     string
-	conv    *transcript.Conversation // the selected conversation, drawn at the page's width
-	query   string
-	head    []string // the conversation's summary line and details
-	bottom  []string // the status line, a held question or a ! command's output
-	box     bool     // the message box is there (a live session, nothing hiding it)
-	boxText string   // what the TUI's message box holds (an image's [Image #N] lands here)
-	live    bool
-	modal   []string // the popup on top, or the usage screen
-	usage   bool
-	keys    [][2]string
+	gen      uint64
+	clock    int64
+	top      []string // the title and search rows, or a pending chord's keys
+	rows     []webRowSnap
+	sel      string
+	conv     *transcript.Conversation // the selected conversation, drawn at the page's width
+	query    string
+	head     []string // the conversation's summary line and details
+	bottom   []string // the status line, a held question or a ! command's output
+	box      bool     // the message box is there (a live session, nothing hiding it)
+	boxFocus bool     // ccs's box has the keys: typing on the page belongs in the page's box
+	boxText  string   // what the TUI's message box holds (an image's [Image #N] lands here)
+	live     bool
+	modal    []string // the popup on top, or the usage screen
+	usage    bool
+	keys     [][2]string
 }
 
 type webRowSnap struct {
@@ -455,12 +456,28 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 		s.head = m.previewHeader(conv, m.textInput.Value())
 		s.live = m.selectedLive()
 		if m.selectedLive() && !m.listOnly() && m.width > 0 {
-			s.bottom = strings.Split(m.chatView(), "\n")
+			s.bottom = m.webBottom()
 			s.box = !m.boxHidden()
+			s.boxFocus = s.box && m.chatFocus
 			s.boxText = m.chatInput.Value()
 		}
 	}
 	return s
+}
+
+// webBottom is chatView for the page: the page draws its own message box (a
+// textarea, which takes a pasted image and several lines), so the TUI's
+// bordered box is left out and the page shows one box. What sits above it
+// stays: a ! command's output and the status line, which carries delivery
+// status, the working line and the ! mode hint (from the draft the page
+// keeps in ccs's box). A question in the box's place is drawn as in the TUI.
+func (m model) webBottom() []string {
+	if m.boxHidden() {
+		return strings.Split(m.chatView(), "\n")
+	}
+	box := m.chatBox(m.filtered[m.cursor].conv, m.chatInput, m.chatFocus, m.paneWidth())
+	status, _, _ := strings.Cut(box, "\n")
+	return append(m.runLines(), status)
 }
 
 // updateWeb applies a message from the page; handled reports whether msg
@@ -644,18 +661,19 @@ func (s *webServer) stream(w http.ResponseWriter, r *http.Request) {
 
 // webPage is a snapshot as the page reads it: HTML for every drawn line.
 type webPage struct {
-	Top     []string  `json:"top"`
-	Rows    []webRow  `json:"rows"`
-	Sel     string    `json:"sel"`
-	Head    []string  `json:"head"`
-	Body    []string  `json:"body"`
-	Bottom  []string  `json:"bottom"`
-	Box     bool      `json:"box"`
-	BoxText string    `json:"boxText"`
-	Live    bool      `json:"live"`
-	Modal   []string  `json:"modal"`
-	Usage   bool      `json:"usage"`
-	Keys    []webKeyH `json:"keys"`
+	Top      []string  `json:"top"`
+	Rows     []webRow  `json:"rows"`
+	Sel      string    `json:"sel"`
+	Head     []string  `json:"head"`
+	Body     []string  `json:"body"`
+	Bottom   []string  `json:"bottom"`
+	Box      bool      `json:"box"`
+	BoxFocus bool      `json:"boxFocus"`
+	BoxText  string    `json:"boxText"`
+	Live     bool      `json:"live"`
+	Modal    []string  `json:"modal"`
+	Usage    bool      `json:"usage"`
+	Keys     []webKeyH `json:"keys"`
 }
 
 type webRow struct {
@@ -675,7 +693,7 @@ type webKeyH struct {
 }
 
 func (s *webServer) page(snap *webSnap, cols int) webPage {
-	p := webPage{Sel: snap.sel, Box: snap.box, BoxText: snap.boxText, Live: snap.live, Usage: snap.usage}
+	p := webPage{Sel: snap.sel, Box: snap.box, BoxFocus: snap.boxFocus, BoxText: snap.boxText, Live: snap.live, Usage: snap.usage}
 	p.Top = ansiLines(snap.top)
 	for _, r := range snap.rows {
 		p.Rows = append(p.Rows, webRow{ID: r.id, Header: ansiHTML(r.header), Fold: r.fold, Lines: [2]string{ansiHTML(r.lines[0]), ansiHTML(r.lines[1])}, Sel: r.sel})

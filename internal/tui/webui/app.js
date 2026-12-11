@@ -13,6 +13,11 @@
   // its tab). Hiding drops the browser's focus to the page, so without this
   // typing carried on into ccs's search once the box came back.
   let boxBack = false;
+  // boxKeys: ccs's own box has the keys. The page doesn't draw that box (its
+  // textarea is the one box), so typing meant for it goes to the textarea.
+  // drafting: /draft posts still on their way, during which ccs's copy of
+  // the draft is older than the textarea's.
+  let boxKeys = false, drafting = 0;
 
   function post(path, data, type) {
     const headers = { "X-CCS-CSRF": csrf };
@@ -91,6 +96,11 @@
     if (!s.box && !form.hidden && document.activeElement === box) boxBack = true;
     form.hidden = !s.box;
     if (changedSel) { boxBack = false; clearTimeout(draftT); draftT = 0; box.value = s.boxText || ""; box.classList.toggle("bash", isBash()); showErr(""); }
+    else if (document.activeElement !== box && !draftT && !drafting && typeof s.boxText === "string" && box.value !== s.boxText) {
+      // Not being edited here: the textarea shows ccs's draft, whatever changed it.
+      box.value = s.boxText; box.classList.toggle("bash", isBash());
+    }
+    boxKeys = !!s.boxFocus;
     sel = s.sel;
     // A popup, or the usage screen, on top.
     const popup = !!(s.modal && s.modal.length);
@@ -170,6 +180,15 @@
     if (k === "ctrl+c") { showErr("Ctrl+C would quit ccs: it isn't sent from here"); e.preventDefault(); return; }
     if (k === "esc") boxBack = false; // leaving for the list: the box stays left
     e.preventDefault();
+    // Text for ccs's box (it has the keys, as after selecting a live
+    // session) goes in the page's box, the only one drawn. ? on an empty box
+    // is still help, as in ccs.
+    if (boxKeys && !form.hidden && modal.hidden && !chord && [...k].length === 1 && !(k === "?" && !box.value)) {
+      box.focus();
+      box.setRangeText(k, box.value.length, box.value.length, "end");
+      box.dispatchEvent(new Event("input"));
+      return;
+    }
     press([k]);
   });
 
@@ -202,7 +221,8 @@
   function syncDraft(force) {
     if (!draftT && !force) return Promise.resolve();
     clearTimeout(draftT); draftT = 0;
-    return post("/draft", { id: sel, text: box.value }).catch(() => {});
+    drafting++;
+    return post("/draft", { id: sel, text: box.value }).catch(() => {}).finally(() => { drafting--; });
   }
   box.addEventListener("blur", () => { syncDraft(); });
   box.addEventListener("input", () => {

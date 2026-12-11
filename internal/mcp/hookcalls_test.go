@@ -3,29 +3,32 @@ package mcp
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
 
-// callsIn points the hook's call records at a folder of the test's own. The
-// hook a test runs has returned (hookOutput) before the cleanup puts it back.
-func callsIn(t *testing.T) string {
+// asSession is a hook input for a session of the test's own: hooks other
+// tests leave running write their records into the same folder (never
+// swapped, since they read it), so a test reads only its own session's.
+func asSession(t *testing.T, input string) (string, string) {
 	t.Helper()
-	dir := t.TempDir()
-	old := hookCallsDir
-	hookCallsDir = func() string { return dir }
-	t.Cleanup(func() { hookCallsDir = old })
-	return dir
+	id := "s-" + strings.NewReplacer("/", "-", " ", "-", "'", "", ",", "").Replace(t.Name())
+	if len(id) > 80 {
+		id = id[:80]
+	}
+	os.Remove(filepath.Join(hookCallsDir(), id+".json")) // an earlier run's (-count)
+	return strings.Replace(input, `"session_id":"s-1"`, `"session_id":"`+id+`"`, 1), id
 }
 
 func TestHookCallRecordsTheLastCall(t *testing.T) {
-	callsIn(t)
-	if _, ok := LastHookCall("s-1"); ok {
+	_, id := asSession(t, bashHook)
+	if _, ok := LastHookCall(id); ok {
 		t.Fatal("a record before any call")
 	}
-	noteHookCall("s-1", HookCall{At: 1000, Tool: "Bash", Outcome: CallStarted})
-	noteHookCall("s-1", HookCall{At: 1000, Tool: "Bash", WaitAt: 1500, Outcome: CallNoHolder})
-	got, ok := LastHookCall("s-1")
+	noteHookCall(id, HookCall{At: 1000, Tool: "Bash", Outcome: CallStarted})
+	noteHookCall(id, HookCall{At: 1000, Tool: "Bash", WaitAt: 1500, Outcome: CallNoHolder})
+	got, ok := LastHookCall(id)
 	if !ok || got != (HookCall{At: 1000, Tool: "Bash", WaitAt: 1500, Outcome: CallNoHolder}) {
 		t.Errorf("got %+v %v", got, ok)
 	}
@@ -39,7 +42,7 @@ func TestHookCallRecordsTheLastCall(t *testing.T) {
 }
 
 func TestPruneHookCallsDropsOldRecords(t *testing.T) {
-	dir := callsIn(t)
+	dir := hookCallsDir()
 	noteHookCall("old", HookCall{At: 1, Outcome: CallHeld})
 	noteHookCall("new", HookCall{At: 1, Outcome: CallHeld})
 	past := time.Now().Add(-hookCallKeep - time.Hour)

@@ -104,12 +104,12 @@ func decisionOf(t *testing.T, out string) map[string]any {
 }
 
 func TestHookWithNoServePrintsNothing(t *testing.T) {
-	callsIn(t)
+	input, id := asSession(t, bashHook)
 	before := time.Now().UnixMilli()
-	if out := hookOutput(t, runHook(t, bashHook)); out != "" {
+	if out := hookOutput(t, runHook(t, input)); out != "" {
 		t.Errorf("no ccs serve: the terminal asks as usual, so nothing is printed: %q", out)
 	}
-	if got, ok := LastHookCall("s-1"); !ok || got.Outcome != CallNoHolder || got.Tool != "Bash" || got.At < before {
+	if got, ok := LastHookCall(id); !ok || got.Outcome != CallNoHolder || got.Tool != "Bash" || got.At < before {
 		t.Errorf("recorded %+v %v, want Bash with no holder", got, ok)
 	}
 	if out := hookOutput(t, runHook(t, `not json`)); out != "" {
@@ -424,12 +424,12 @@ func TestHookTrustsOnlyServe(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			fakeServe(t, c.mode, c.reply)
-			callsIn(t)
+			input, id := asSession(t, c.input)
 			start := time.Now()
-			if out := hookOutput(t, runHook(t, c.input)); out != "" {
+			if out := hookOutput(t, runHook(t, input)); out != "" {
 				t.Errorf("printed %q", out)
 			}
-			if got, _ := LastHookCall("s-1"); got.Outcome != c.want {
+			if got, _ := LastHookCall(id); got.Outcome != c.want {
 				t.Errorf("recorded %+v, want outcome %s", got, c.want)
 			}
 			if time.Since(start) > 2*time.Second {
@@ -442,9 +442,9 @@ func TestHookTrustsOnlyServe(t *testing.T) {
 		fakeServe(t, 0o600, func(h hookHello) []string {
 			return ok(h, hookReply{Behavior: "allow", Answers: map[string]string{"Which colour?": "Blue"}})
 		})
-		callsIn(t)
-		d := decisionOf(t, hookOutput(t, runHook(t, askHook)))
-		if got, _ := LastHookCall("s-1"); got.Outcome != CallDecided || got.Tool != "AskUserQuestion" {
+		input, id := asSession(t, askHook)
+		d := decisionOf(t, hookOutput(t, runHook(t, input)))
+		if got, _ := LastHookCall(id); got.Outcome != CallDecided || got.Tool != "AskUserQuestion" {
 			t.Errorf("recorded %+v, want decided", got)
 		}
 		in := d["updatedInput"].(map[string]any)

@@ -502,6 +502,7 @@ type webRowSnap struct {
 	fold   string // a fold line: the session whose closed sessions it opens
 	lines  [2]string
 	sel    bool
+	pin    *[2]string // the selected row as pinned at the list's edge (pinnedItem), when it differs
 }
 
 // webSnapshot is the page's view of m. It renders only what changed since
@@ -545,7 +546,15 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 		}
 		it := m.filtered[r.item]
 		lines := m.sidebarRow(it, r.item == m.cursor, listCols)
-		s.rows = append(s.rows, webRowSnap{id: it.conv.SessionID, lines: lines, sel: r.item == m.cursor})
+		row := webRowSnap{id: it.conv.SessionID, lines: lines, sel: r.item == m.cursor}
+		if row.sel {
+			// The page pins the selection at the list's edge while its own
+			// row is scrolled off, drawn as the terminal's pin draws it.
+			if pin := m.sidebarRow(m.pinnedItem(), true, listCols); pin != lines {
+				row.pin = &pin
+			}
+		}
+		s.rows = append(s.rows, row)
 	}
 	if m.showUsage && m.width > 0 && m.height > 0 {
 		s.modal = strings.Split(m.usageView(m.height-2), "\n")
@@ -838,11 +847,12 @@ func webPins(lines []string, query string, cols int) []webPin {
 }
 
 type webRow struct {
-	ID     string    `json:"id,omitempty"`
-	Header string    `json:"header,omitempty"`
-	Fold   string    `json:"fold,omitempty"`
-	Lines  [2]string `json:"lines"`
-	Sel    bool      `json:"sel,omitempty"`
+	ID     string     `json:"id,omitempty"`
+	Header string     `json:"header,omitempty"`
+	Fold   string     `json:"fold,omitempty"`
+	Lines  [2]string  `json:"lines"`
+	Sel    bool       `json:"sel,omitempty"`
+	Pin    *[2]string `json:"pin,omitempty"` // the selected row as the page pins it at the list's edge, when it differs from Lines
 }
 
 // webKeyH is one entry of the help: a heading (no Key), or a key, what it
@@ -862,7 +872,11 @@ func (s *webServer) page(snap *webSnap, cols, bodyLines int, sent *webBodySent) 
 		p.Acct = snap.acct[:]
 	}
 	for _, r := range snap.rows {
-		p.Rows = append(p.Rows, webRow{ID: r.id, Header: ansiHTML(r.header), Fold: r.fold, Lines: [2]string{ansiHTML(r.lines[0]), ansiHTML(r.lines[1])}, Sel: r.sel})
+		row := webRow{ID: r.id, Header: ansiHTML(r.header), Fold: r.fold, Lines: [2]string{ansiHTML(r.lines[0]), ansiHTML(r.lines[1])}, Sel: r.sel}
+		if r.pin != nil {
+			row.Pin = &[2]string{ansiHTML(r.pin[0]), ansiHTML(r.pin[1])}
+		}
+		p.Rows = append(p.Rows, row)
 	}
 	p.Head = ansiLines(snap.head)
 	if snap.conv != nil {

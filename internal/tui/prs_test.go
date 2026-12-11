@@ -441,6 +441,34 @@ func TestChildPRsLookedUpWithTheParent(t *testing.T) {
 	}
 }
 
+// A PR's last known status from an earlier run, or from a stale watcher
+// while GitHub rate-limits the lookups, shows with when it was known; a
+// merged or closed one needs no date.
+func TestLastKnownPRStatusSaysAsOf(t *testing.T) {
+	m := model{fetchPRs: func([]string) (map[string]github.PRInfo, error) { return nil, nil }}
+	at := time.Now().Add(-time.Hour)
+	p := github.PRInfo{State: "OPEN", MergeState: "CLEAN", AsOf: at}
+	if got, want := m.prWhy(p), "ready to merge · as of "+at.Local().Format("15:04"); got != want && at.YearDay() == time.Now().YearDay() {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if got := m.prWhy(github.PRInfo{State: "MERGED", AsOf: at}); got != "merged" {
+		t.Errorf("a final PR has no date: %q", got)
+	}
+	if got := m.prWhy(github.PRInfo{State: "OPEN", MergeState: "CLEAN"}); got != "ready to merge" {
+		t.Errorf("a fresh answer has no date: %q", got)
+	}
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.Local)
+	for at, want := range map[time.Time]string{
+		now.Add(-time.Hour):           "11:00",
+		now.Add(-48 * time.Hour):      "Wed 12:00",
+		now.Add(-10 * 24 * time.Hour): "1 Dec",
+	} {
+		if got := asOfText(at, now); got != want {
+			t.Errorf("asOfText(%v) = %q, want %q", at, got, want)
+		}
+	}
+}
+
 func TestPRsRateLimitedSayUntilWhen(t *testing.T) {
 	limited := true
 	until := time.Now().Add(20 * time.Minute)

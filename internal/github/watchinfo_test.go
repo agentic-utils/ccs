@@ -1,6 +1,7 @@
 package github
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -112,24 +113,64 @@ echo '{"data":{"viewer":{"login":"me"},"p0":{"pullRequest":{"number":1,"title":"
 	}
 }
 
-// Merged and closed PRs are kept across runs, so a restarted list asks
-// GitHub nothing about them; open ones never are, and old ones go.
-func TestFinalPRsAreKeptAcrossRuns(t *testing.T) {
-	t.Cleanup(func() { os.Remove(finalPRsPath()) })
+// Every PR's last answer is kept across runs, marked with when it was
+// known; old ones go, and an unchanged answer isn't rewritten each lookup.
+func TestKnownPRsAreKeptAcrossRuns(t *testing.T) {
+	t.Cleanup(func() { os.Remove(knownPRsPath()) })
 	now := time.Now()
-	keepFinalPRs(map[string]PRInfo{
-		prA: {Number: 1, Title: "done", State: "MERGED"},
-		prB: {Number: 2, Title: "open", State: "OPEN"},
-	}, now.Add(-finalKeep-time.Hour))
-	keepFinalPRs(map[string]PRInfo{"https://github.com/o/r/pull/3": {Number: 3, State: "CLOSED"}}, now)
-	got := KnownFinalPRs()
-	if _, ok := got[prB]; ok {
-		t.Errorf("an open PR kept: %v", got)
-	}
+	keepKnownPRs(map[string]PRInfo{prA: {Number: 1, Title: "old", State: "MERGED"}}, now.Add(-knownKeep-time.Hour))
+	keepKnownPRs(map[string]PRInfo{
+		prB:                             {Number: 2, Title: "open", State: "OPEN", BlockedBy: []string{prA}},
+		"https://github.com/o/r/pull/3": {Number: 3, State: "CLOSED"},
+		"https://github.com/o/r/pull/4": {Number: 4, State: "OPEN", AsOf: now.Add(-time.Hour)}, // old news: not kept
+	}, now)
+	got := KnownPRs()
 	if _, ok := got[prA]; ok {
-		t.Errorf("a PR older than finalKeep kept: %v", got)
+		t.Errorf("a PR older than knownKeep kept: %v", got)
 	}
-	if p := got["https://github.com/o/r/pull/3"]; p.State != "CLOSED" || !p.Final() {
+	if p := got[prB]; p.State != "OPEN" || !p.AsOf.Equal(now) || p.BlockedBy != nil {
+		t.Errorf("an open PR's last answer, as of when it came, without the merge order: %+v", p)
+	}
+	if p := got["https://github.com/o/r/pull/3"]; !p.Final() {
 		t.Errorf("a closed PR forgotten: %v", got)
+	}
+	if _, ok := got["https://github.com/o/r/pull/4"]; ok {
+		t.Errorf("a last known status kept again as if fresh: %v", got)
+	}
+	fi, _ := os.Stat(knownPRsPath())
+	keepKnownPRs(map[string]PRInfo{prB: {Number: 2, Title: "open", State: "OPEN"}}, now.Add(time.Minute))
+	if fi2, _ := os.Stat(knownPRsPath()); !fi2.ModTime().Equal(fi.ModTime()) {
+		t.Error("an unchanged answer rewrote the file")
+	}
+}
+
+// While GitHub rate-limits the lookups, a PR keeps its last known status,
+// from the kept answers or a stale watcher, whichever is newer, marked AsOf,
+// and the rate limit is still reported.
+func TestRateLimitedLookupShowsTheLastKnownStatus(t *testing.T) {
+	t.Cleanup(func() { os.Remove(knownPRsPath()) })
+	now := time.Now()
+	watchedAt := now.Add(-2 * time.Hour)
+	threads := 0
+	limitEnv(t, map[string]bool{"graphql": true}, fmt.Sprintf(`{"resources":{"graphql":{"limit":5000,"remaining":0,"reset":%d}}}`, now.Add(time.Hour).Unix()))
+	watchServing(t, false, watchedAt, map[string]*WatchedPR{
+		prA: {URL: prA, Number: 1, Title: "from the watcher", State: "open", Checks: "failing", Failing: []string{"test"}, Threads: &threads, FullAt: watchedAt},
+		prB: {URL: prB, Number: 2, Title: "stale watcher", State: "open", FullAt: now.Add(-3 * time.Hour)},
+	})
+	keepKnownPRs(map[string]PRInfo{prB: {Number: 2, Title: "kept", State: "OPEN", MergeState: "CLEAN"}}, now.Add(-time.Hour))
+	dir := t.TempDir()
+	gh := filepath.Join(dir, "gh")
+	os.WriteFile(gh, []byte("#!/bin/sh\necho '{\"errors\":[{\"type\":\"RATE_LIMITED\",\"message\":\"API rate limit exceeded for user ID 1.\"}]}'\nexit 1\n"), 0o755)
+	got, err := lookupPRs(gh, []string{prA, prB}, now)
+	if !IsRateLimited(err) {
+		t.Errorf("the rate limit is still reported: %v", err)
+	}
+	if p := got[prA]; p.Title != "from the watcher" || !p.AsOf.Equal(watchedAt) {
+		t.Errorf("the watcher's record, however old: %+v", p)
+	} else if _, why := p.Status(); why != "checks failing: test" {
+		t.Errorf("its status as the watcher had it: %q", why)
+	}
+	if p := got[prB]; p.Title != "kept" || p.AsOf.IsZero() {
+		t.Errorf("the newer of the kept answer and the watcher's: %+v", p)
 	}
 }

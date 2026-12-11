@@ -232,40 +232,55 @@ func permissionHook(stdin io.Reader, stdout io.Writer) {
 	}
 	deadline := hookNow().Add(hookMaxWait)
 	own := &ownWait{session: req.SessionID, start: hookNow(), parent: hookParent()}
+	// Each step is recorded as the session's last hook call (hookcalls.go),
+	// so the TUI can tell a prompt the hook never saw from one it couldn't
+	// get to ccs, and say which.
+	note := func(outcome string) {
+		noteHookCall(req.SessionID, HookCall{At: own.start.UnixMilli(), Tool: req.ToolName, WaitAt: own.at(), Outcome: outcome})
+	}
+	note(CallStarted)
+	pruneHookCalls(own.start)
 	own.observe()
 	stopWatch := own.watch()
 	defer stopWatch()
-	reply, held := hookOnce(req, own.at(), deadline)
+	reply, held, miss := hookOnce(req, own.at(), deadline)
 	// No holder, but one just handed off (an update's restart): wait for
 	// the next, so a question asked in that gap still reaches ccs. The tab
 	// shows its menu meanwhile, and answering it there ends the wait.
 	for !held && handoffPending() && hookNow().Before(deadline) {
 		hookSleep(hookRedial)
 		if own.known() && own.over() {
+			note(CallOver)
 			return
 		}
-		reply, held = hookOnce(req, own.at(), deadline)
+		reply, held, miss = hookOnce(req, own.at(), deadline)
 	}
 	if !held {
+		note(miss)
 		return // no holder: the terminal asks
 	}
+	note(CallHeld)
 	// Held once: a holder going away (Retry, or the connection dropping
 	// with no reply, a crash) hands the prompt to the next one, so dial
 	// again until this prompt's own wait is over or the deadline passes.
 	for reply == nil {
 		if hookNow().After(deadline) {
+			note(CallTimedOut)
 			return
 		}
 		hookSleep(hookRedial)
 		if own.over() {
+			note(CallOver)
 			return // answered in its tab, or the session went on
 		}
-		reply, _ = hookOnce(req, own.at(), deadline)
+		reply, _, _ = hookOnce(req, own.at(), deadline)
 	}
 	decision := hookDecision(req, *reply)
 	if decision == nil {
+		note(CallLetGo)
 		return
 	}
+	note(CallDecided)
 	out, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{"hookEventName": "PermissionRequest", "decision": decision}})
 	fmt.Fprintln(stdout, string(out))
 }
@@ -287,45 +302,48 @@ var hookRedial = time.Second
 // a new nonce, and an acknowledgement. held is false when it never got as
 // far as the acknowledgement. The reply is nil when there is no final one:
 // not held, a Retry, or the connection closing before a reply.
-func hookOnce(req hookRequest, waitAt int64, deadline time.Time) (reply *hookReply, held bool) {
+func hookOnce(req hookRequest, waitAt int64, deadline time.Time) (reply *hookReply, held bool, miss string) {
 	path := hookSockPath()
 	if trustedSocket(path) != nil {
-		return nil, false
+		if _, err := os.Lstat(path); err != nil {
+			return nil, false, CallNoHolder
+		}
+		return nil, false, CallUntrusted
 	}
 	conn, err := net.DialTimeout("unix", path, 500*time.Millisecond)
 	if err != nil {
-		return nil, false // no ccs serve or TUI answering prompts
+		return nil, false, CallNoHolder // no ccs serve or TUI answering prompts
 	}
 	defer conn.Close()
 	// The kernel says who is listening, whatever the socket file looked
 	// like a moment ago: anything but this user isn't ccs.
 	if uid, err := hookPeerUID(conn); err != nil || uid != uint32(os.Getuid()) {
-		return nil, false
+		return nil, false, CallUntrusted
 	}
 	nonce := newPromptID() + newPromptID()
 	line, _ := json.Marshal(hookHello{Nonce: nonce, Request: req, WaitAt: waitAt})
 	conn.SetDeadline(time.Now().Add(hookAckWait))
 	if _, err := conn.Write(append(line, '\n')); err != nil {
-		return nil, false
+		return nil, false, CallNoAck
 	}
 	sc := bufio.NewScanner(conn)
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	var ack hookReply
 	if !sc.Scan() || json.Unmarshal(sc.Bytes(), &ack) != nil || !ack.Held || ack.Nonce != nonce {
-		return nil, false
+		return nil, false, CallNoAck
 	}
 	conn.SetDeadline(deadline.Add(time.Minute))
 	if !sc.Scan() {
-		return nil, true // the holder went with no reply (a crash): dial again
+		return nil, true, "" // the holder went with no reply (a crash): dial again
 	}
 	var r hookReply
 	if json.Unmarshal(sc.Bytes(), &r) != nil || r.Nonce != nonce {
-		return &hookReply{}, true // not this prompt's: no decision, the tab asks
+		return &hookReply{}, true, "" // not this prompt's: no decision, the tab asks
 	}
 	if r.Retry {
-		return nil, true
+		return nil, true, ""
 	}
-	return &r, true
+	return &r, true, ""
 }
 
 // hookPeerUID is peerUID; stubbed in tests.

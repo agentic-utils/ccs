@@ -104,8 +104,13 @@ func decisionOf(t *testing.T, out string) map[string]any {
 }
 
 func TestHookWithNoServePrintsNothing(t *testing.T) {
-	if out := hookOutput(t, runHook(t, bashHook)); out != "" {
+	input, id := asSession(t, bashHook)
+	before := time.Now().UnixMilli()
+	if out := hookOutput(t, runHook(t, input)); out != "" {
 		t.Errorf("no ccs serve: the terminal asks as usual, so nothing is printed: %q", out)
+	}
+	if got, ok := LastHookCall(id); !ok || got.Outcome != CallNoHolder || got.Tool != "Bash" || got.At < before {
+		t.Errorf("recorded %+v %v, want Bash with no holder", got, ok)
 	}
 	if out := hookOutput(t, runHook(t, `not json`)); out != "" {
 		t.Errorf("bad input: %q", out)
@@ -398,29 +403,34 @@ func TestHookTrustsOnlyServe(t *testing.T) {
 		mode  os.FileMode
 		input string
 		reply func(hookHello) []string
+		want  string // the outcome it records for the session (hookcalls.go)
 	}{
-		{"a socket others can use", 0o666, bashHook, func(h hookHello) []string { return ok(h, hookReply{Behavior: "allow"}) }},
-		{"no acknowledgement", 0o600, bashHook, func(hookHello) []string { return nil }},
+		{"a socket others can use", 0o666, bashHook, func(h hookHello) []string { return ok(h, hookReply{Behavior: "allow"}) }, CallUntrusted},
+		{"no acknowledgement", 0o600, bashHook, func(hookHello) []string { return nil }, CallNoAck},
 		{"an acknowledgement for another prompt", 0o600, bashHook, func(h hookHello) []string {
 			return []string{line(hookReply{Nonce: "replayed", Held: true}), line(hookReply{Nonce: "replayed", Behavior: "allow"})}
-		}},
+		}, CallNoAck},
 		{"an answer for another prompt", 0o600, bashHook, func(h hookHello) []string {
 			return []string{line(hookReply{Nonce: h.Nonce, Held: true}), line(hookReply{Nonce: "replayed", Behavior: "allow"})}
-		}},
+		}, CallLetGo},
 		{"answers on a permission prompt", 0o600, bashHook, func(h hookHello) []string {
 			return ok(h, hookReply{Behavior: "allow", Answers: map[string]string{"x": "y"}})
-		}},
+		}, CallLetGo},
 		{"an answer that isn't an option", 0o600, askHook, func(h hookHello) []string {
 			return ok(h, hookReply{Behavior: "allow", Answers: map[string]string{"Which colour?": "Green"}})
-		}},
-		{"a question left unanswered", 0o600, askHook, func(h hookHello) []string { return ok(h, hookReply{Behavior: "allow"}) }},
+		}, CallLetGo},
+		{"a question left unanswered", 0o600, askHook, func(h hookHello) []string { return ok(h, hookReply{Behavior: "allow"}) }, CallLetGo},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			fakeServe(t, c.mode, c.reply)
+			input, id := asSession(t, c.input)
 			start := time.Now()
-			if out := hookOutput(t, runHook(t, c.input)); out != "" {
+			if out := hookOutput(t, runHook(t, input)); out != "" {
 				t.Errorf("printed %q", out)
+			}
+			if got, _ := LastHookCall(id); got.Outcome != c.want {
+				t.Errorf("recorded %+v, want outcome %s", got, c.want)
 			}
 			if time.Since(start) > 2*time.Second {
 				t.Errorf("took %s: a silent listener must be given up on fast", time.Since(start))
@@ -432,7 +442,11 @@ func TestHookTrustsOnlyServe(t *testing.T) {
 		fakeServe(t, 0o600, func(h hookHello) []string {
 			return ok(h, hookReply{Behavior: "allow", Answers: map[string]string{"Which colour?": "Blue"}})
 		})
-		d := decisionOf(t, hookOutput(t, runHook(t, askHook)))
+		input, id := asSession(t, askHook)
+		d := decisionOf(t, hookOutput(t, runHook(t, input)))
+		if got, _ := LastHookCall(id); got.Outcome != CallDecided || got.Tool != "AskUserQuestion" {
+			t.Errorf("recorded %+v, want decided", got)
+		}
 		in := d["updatedInput"].(map[string]any)
 		if in["answers"].(map[string]any)["Which colour?"] != "Blue" || in["questions"] == nil || len(in) != 2 {
 			t.Errorf("decision %v", d)

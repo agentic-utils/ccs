@@ -73,7 +73,7 @@ echo '{"data":{"viewer":{"login":"me"},"p0":{"pullRequest":{"number":2,"title":"
 	}
 }
 
-// No watcher, or one whose last full pass is stale, answers nothing.
+// No watcher, or one stuck (no full pass within watchStuck), answers nothing.
 func TestLookupAsksGitHubWithoutAFreshWatcher(t *testing.T) {
 	now := time.Now()
 	for _, c := range []struct {
@@ -82,7 +82,7 @@ func TestLookupAsksGitHubWithoutAFreshWatcher(t *testing.T) {
 		updated time.Time
 	}{
 		{"not running", false, now},
-		{"stale", true, now.Add(-watchServeFresh - time.Minute)},
+		{"stuck", true, now.Add(-watchStuck - time.Minute)},
 	} {
 		watchServing(t, c.running, c.updated, map[string]*WatchedPR{prA: {URL: prA, Number: 1, State: "open"}})
 		have, rest := fromWatch([]string{prA}, now)

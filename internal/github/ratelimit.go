@@ -217,8 +217,29 @@ func graphqlAllowance() (allowance, bool) {
 // limitReset asks GitHub when resource may be asked again, and says why. A
 // spent primary allowance (spent) waits for its reset, at most limitMax; a
 // secondary limit (allowance left) or no answer backs off limitFallback.
+//
+// GraphQL has two counters with their own resets, and GitHub answers from
+// either: a probe right after a refusal can read the one with points left
+// (17:13:46 on 11 Dec: "2976 of 5000 left", refused again 3s later). So a
+// GraphQL refusal is probed up to limitProbes times, and any spent reading
+// sets the backoff, until that counter's reset.
 func limitReset(resource string, now time.Time) (time.Time, string) {
-	a, ok := askAllowance(resource)
+	probes := 1
+	if resource == "graphql" {
+		probes = limitProbes
+	}
+	var a allowance
+	ok := false
+	for range probes {
+		r, got := askAllowance(resource)
+		if !got {
+			continue
+		}
+		a, ok = r, true
+		if r.spent() && time.Unix(r.Reset, 0).After(now) {
+			break
+		}
+	}
 	noteChecked(resource, now)
 	if !ok {
 		return now.Add(limitFallback), "rate_limit unreadable"
@@ -273,9 +294,29 @@ func stillSpent(resource string, until, now time.Time) bool {
 	if !ok || a.spent() {
 		return true
 	}
+	// GraphQL's reading comes from its own headers, the counters it
+	// enforces, so allowance left only drops the backoff when it is the
+	// counter that set it (the same reset): the other counter having points
+	// says nothing about the spent one. /rate_limit (every other resource)
+	// has given readings that never matched, so any reading with allowance
+	// left drops it, as before.
+	if resource == "graphql" && !sameReset(a.Reset, until) {
+		return true
+	}
 	clearRateLimit(resource, until)
 	state.LogActivity("gh rate limit: %s has %d of %d left, dropping the backoff until %s", resource, a.Remaining, a.Limit, until.UTC().Format("15:04:05 UTC"))
 	return false
+}
+
+// limitProbes is how many times a GraphQL refusal is probed for a spent
+// counter (each probe is a dry run: at most 1 point, nothing when refused).
+const limitProbes = 3
+
+// sameReset says a reading's reset is the backoff's end: the backoff was
+// set to that counter's reset (to the second, as the header gives it).
+func sameReset(reset int64, until time.Time) bool {
+	d := reset - until.Unix()
+	return d >= -1 && d <= 1
 }
 
 // clearRateLimit drops resource's backoff if it still ends at until (a

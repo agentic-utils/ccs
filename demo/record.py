@@ -28,7 +28,8 @@ def conv_path(home, project, sid):
 
 def write_conv(home, project, turns, title=None, custom=False, model="claude-opus-5-5", ctx=80_000, ago=timedelta(hours=1),
                prs=(), ask=None):
-    """turns are (role, text); prs are PR addresses the session touched; ask is
+    """turns are (role, text), where a "tool" turn's text is (name, input), a
+    tool call, and a "took" turn's is the turn's length in ms, its end; prs are PR addresses the session touched; ask is
     a pending AskUserQuestion's input, left unanswered. Returns the session id
     and the pending tool call's id."""
     sid = str(uuid.uuid4())
@@ -38,7 +39,15 @@ def write_conv(home, project, turns, title=None, custom=False, model="claude-opu
     lines, tool = [], None
     for i, (role, text) in enumerate(turns):
         t += timedelta(minutes=3)
-        if role == "user":
+        if role == "took":
+            lines.append({"type": "system", "subtype": "turn_duration", "durationMs": text, "sessionId": sid, "timestamp": iso(t)})
+        elif role == "tool":
+            name, args = text
+            lines.append({"type": "assistant", "sessionId": sid, "timestamp": iso(t),
+                          "message": {"id": f"msg_{uuid.uuid4().hex[:12]}", "role": "assistant", "model": model,
+                                      "content": [{"type": "tool_use", "id": "toolu_" + uuid.uuid4().hex[:12], "name": name, "input": args}],
+                                      "usage": usage(int(ctx * (i + 1) / len(turns)))}})
+        elif role == "user":
             lines.append({"type": "user", "cwd": project, "sessionId": sid, "entrypoint": "cli", "timestamp": iso(t),
                           "message": {"role": "user", "content": text}})
         else:
@@ -132,19 +141,34 @@ def fixtures(home):
     live["mobile-settings"] = (mob, "waiting", web)
     dark, _ = write_conv(home, web, [
         ("user", "add dark mode to the settings page"),
+        ("tool", ("Grep", {"pattern": "color:", "path": "src/settings"})),
+        ("assistant", "The settings page hard-codes its colours in three files; moving them to theme tokens."),
+        ("tool", ("Edit", {"file_path": "src/settings/theme.css", "old_string": "#fff", "new_string": "var(--bg)"})),
+        ("tool", ("Bash", {"command": "npm test -- settings"})),
+        ("tool", ("Bash", {"command": "gh pr create --fill"})),
         ("assistant", "Done: the settings page reads the theme tokens, and a toggle sits in the header.\n\n"
                       "PR: https://github.com/example/web/pull/43, checks passing. Sent the HANDOVER to web-orchestrator."),
+        ("took", 412_000),
     ], title="dark-mode", custom=True, model="claude-sonnet-5-5", ctx=52_000, ago=timedelta(minutes=5), prs=[gh + "web/pull/43"])
     live["dark-mode"] = (dark, "idle", web)
     flaky, _ = write_conv(home, pay, [
         ("user", "the checkout test is flaky on CI, can you find out why?"),
+        ("tool", ("Bash", {"command": "gh run view 4121 --log-failed"})),
+        ("assistant", "The failure is in `test_checkout_total`; reading the test."),
+        ("tool", ("Read", {"file_path": "tests/test_checkout.py"})),
         ("assistant", "Found it. `test_checkout_total` depends on the **order of a dict** built from a set, so it passes or fails at random.\n\n"
                       "| run | result | order |\n|---|---|---|\n| #4120 | pass | a, b |\n| #4121 | fail | b, a |\n| #4122 | pass | a, b |\n\n"
                       "Fix: sort the line items before summing. See [the failing run](https://github.com/example/payments-api/actions/runs/4121)."),
+        ("took", 133_000),
         ("user", "nice, fix it and open a PR"),
+        ("tool", ("Edit", {"file_path": "checkout.py", "old_string": "items", "new_string": "sorted(items)"})),
+        ("tool", ("Bash", {"command": "pytest tests/test_checkout.py -q"})),
+        ("assistant", "Tests pass locally, 100 shuffled runs included. Opening the PR."),
+        ("tool", ("Bash", {"command": "gh pr create --fill"})),
         ("assistant", "Done:\n\n- sorted line items in `checkout.total()`\n- added a regression test that shuffles the input 100 times\n\n"
                       "```python\ndef total(items):\n    return sum(i.price for i in sorted(items, key=lambda i: i.sku))\n```\n\n"
                       "PR: https://github.com/example/payments-api/pull/812"),
+        ("took", 248_000),
         ("assistant", "CI is green on #812, so the flaky test is fixed and the PR is ready to merge."),
     ], title="fix-flaky-checkout", custom=True, ctx=212_000, ago=timedelta(minutes=4),
         prs=[gh + "payments-api/pull/808", gh + "payments-api/pull/812"])
@@ -272,7 +296,9 @@ def main():
         (2.4, DOWN),           # a worker with a PR ready to merge
         (2.0, "\x0f"),         # ^O its links and PRs
         (2.2, ESC),
-        (0.8, ESC),            # back to the search
+        (1.0, "\x14s"),        # ^T S: every step of each turn
+        (2.4, "\x14s"),        # ^T S again: folded to the prompt and the reply
+        (1.8, ESC),            # back to the search
         *[(0.12, c) for c in "flaky"],
         (2.0, ESC),            # clear the search
         (1.0, "\x14y"),        # ^T Y: usage screen

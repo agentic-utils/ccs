@@ -173,6 +173,10 @@ func (m *model) clickPreview(x, y int) {
 	if row < 0 || row >= len(lines) {
 		return
 	}
+	if id, ok := foldIn(lines[row]); ok { // anywhere on a fold line opens or closes it
+		m.toggleStepFold(id)
+		return
+	}
 	m.linkPending = linkAt(lines[row], x-paneX)
 	// A click anywhere on the summary line (its first) shows or hides the
 	// details; the detail rows below it hold links and stay put.

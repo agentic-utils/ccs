@@ -115,6 +115,8 @@ var Registry = []Info{
 	{"tui.group", "^T G group by folder"},
 	{"tui.reorg", "^T M plan a reorg into topics"},
 	{"tui.reorg_apply", "apply a reorg plan"},
+	{"tui.show_steps", "^T S show or fold each turn's steps in the preview"},
+	{"tui.open_steps", "click a fold line: open or close one turn's steps"},
 	{"tui.table", "^T T table layout"},
 	{"tui.hide_list", "^T L hide the session list"},
 	{"tui.real_pane", "^T P show the real session pane beside the list"},

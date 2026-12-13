@@ -187,6 +187,8 @@ type previewResume struct {
 	// changes, so a note that changes ("✓ arrived" once the other end has
 	// it) rewrites that line rather than the whole conversation.
 	heads []peerHead
+	// fold is the fold state it was drawn with (foldSum): a resume needs the same.
+	fold uint64
 }
 
 // peerHead is where a message between sessions has its "To"/"From" line,
@@ -217,7 +219,7 @@ func (h peerHead) text(marker, note, query string) string {
 // buildPreviewFrom rewrites in place (heads).
 func (st *previewResume) canResume(conv transcript.Conversation, query string, width int) bool {
 	if st == nil || query != "" || conv.SessionID != st.id || width != st.width ||
-		len(conv.Messages) < st.next || len(conv.Tools) < st.tools {
+		len(conv.Messages) < st.next || len(conv.Tools) < st.tools || st.fold != foldSum(conv) {
 		return false
 	}
 	if st.next > 0 {
@@ -344,9 +346,10 @@ func (m model) previewInput() (conv transcript.Conversation, query string, width
 		return conv, "", 0, false
 	}
 	conv = m.filtered[m.cursor].conv
-	conv.PeerNotes = m.cachedPeerLabels(conv)             // the other ends, which other sessions' transcripts show
-	conv.Queue = m.queuedShown(conv)                      // what its queue holds now, drawn at the end
-	return conv, m.searchQuery(), m.paneWidth() - 1, true // the last column is the scrollbar
+	conv.PeerNotes = m.cachedPeerLabels(conv)                                 // the other ends, which other sessions' transcripts show
+	conv.Queue = m.queuedShown(conv)                                          // what its queue holds now, drawn at the end
+	conv.FoldSteps, conv.OpenSteps = m.foldSteps, m.openSteps[conv.SessionID] // steps.go
+	return conv, m.searchQuery(), m.paneWidth() - 1, true                     // the last column is the scrollbar
 }
 
 // previewPending: the selected preview is being built in the background, so
@@ -520,8 +523,20 @@ func lazyPreview(conv transcript.Conversation) bool {
 // cutBefore is where a part may start, at or a little before message i:
 // not on a note (a harness or channel line), since consecutive notes stack
 // without a blank line and a part's first can't know the one above it.
+//
+// With steps folded (steps.go), a part starts just after an anchor instead,
+// so no stretch of steps is split between parts (what one hides depends on
+// all of it); with none before i, the whole conversation is one part.
 func cutBefore(conv transcript.Conversation, i int) int {
 	if i <= 0 {
+		return 0
+	}
+	if conv.FoldSteps {
+		for k := min(i, len(conv.Messages)); k > 0; k-- {
+			if anchorMsg(conv.Messages[k-1]) {
+				return k
+			}
+		}
 		return 0
 	}
 	for k := i; k > max(0, i-50); k-- {
@@ -638,7 +653,7 @@ func (c *previewCache) above(conv transcript.Conversation) int {
 // keyOf is the previewKey of conv's preview. Preview lines depend only on the
 // messages and tool calls, and on the width they're wrapped to.
 func keyOf(conv transcript.Conversation, query string, width int) previewKey {
-	return previewKey{conv.SessionID, len(conv.Messages), len(conv.Tools), width, query, notesSum(conv.PeerNotes), queueSum(conv.Queue)}
+	return previewKey{conv.SessionID, len(conv.Messages), len(conv.Tools), width, query, notesSum(conv.PeerNotes), queueSum(conv.Queue), foldSum(conv)}
 }
 
 // previewKey is what a built preview depends on. Asked on every frame, so
@@ -649,6 +664,7 @@ type previewKey struct {
 	msgs, tools, width int
 	query              string
 	notes, queue       uint64
+	fold               uint64 // foldSum: ^T S and the folds opened
 }
 
 var previewSeed = maphash.MakeSeed()
@@ -990,6 +1006,22 @@ func buildPreviewRange(conv transcript.Conversation, query string, width int, st
 		stamps, lastDay, lastShown, lastRole, nextTool, start = st.stamps, st.lastDay, st.lastShown, st.lastRole, st.tools, st.next
 		msgLines, heads = st.patchHeads(conv.PeerNotes)
 	}
+	// Folded steps (steps.go): never in a search, which unfolds every turn
+	// it matches in, as it shows only matches and their context anyway.
+	fold := conv.FoldSteps && query == ""
+	var plan foldPlan
+	if fold {
+		plan = planFolds(conv, start, nextTool, to)
+	}
+	// snap is the state where the last stretch, still open, begins: a build
+	// carries on from there, since what that stretch hides changes as it grows.
+	var snap *previewResume
+	takeSnap := func(i int) {
+		if fold && i == plan.openAt {
+			snap = &previewResume{lines: slices.Clone(msgLines), stamps: slices.Clone(stamps), heads: slices.Clone(heads),
+				lastShown: lastShown, next: i, tools: nextTool, lastRole: lastRole, lastDay: lastDay}
+		}
+	}
 	stamp := func(ts string) bool {
 		when := transcript.FormatTimestamp(ts)
 		if when == "" {
@@ -1006,6 +1038,19 @@ func buildPreviewRange(conv transcript.Conversation, query string, width int, st
 		lastDay = day
 		return true
 	}
+	// folded draws the fold line before the item at place, if one goes
+	// there, and says whether the item is hidden.
+	folded := func(place int, ts string) bool {
+		if !fold {
+			return false
+		}
+		if mk, ok := plan.marks[place]; ok {
+			stamp(ts)
+			msgLines = append(msgLines, foldLine(mk), "")
+			lastRole = ""
+		}
+		return plan.hide[place]
+	}
 
 	// Display messages with gaps. Tool calls and turn ends sit between them,
 	// except in a search, which is the matches and their context.
@@ -1013,6 +1058,10 @@ func buildPreviewRange(conv transcript.Conversation, query string, width int, st
 		for query == "" && nextTool < len(conv.Tools) && conv.Tools[nextTool].At <= upTo {
 			t := conv.Tools[nextTool]
 			if askCall(conv, t) { // drawn only once answered, as Claude Code does
+				nextTool++
+				continue
+			}
+			if folded(upTo+nextTool, t.Ts) {
 				nextTool++
 				continue
 			}
@@ -1028,6 +1077,7 @@ func buildPreviewRange(conv transcript.Conversation, query string, width int, st
 		}
 	}
 	for i := start; i < to; i++ {
+		takeSnap(i)
 		if !shown(i) {
 			continue
 		}
@@ -1046,6 +1096,10 @@ func buildPreviewRange(conv transcript.Conversation, query string, width int, st
 
 		drawTools(i)
 		msg := conv.Messages[i]
+		if folded(i+nextTool, msg.Ts) {
+			lastShown = i
+			continue
+		}
 		msg.Text = transcript.CleanText(msg.Text)
 		if msg.Role == "user" {
 			// Received messages and compaction summaries: the artifact notice
@@ -1163,6 +1217,7 @@ func buildPreviewRange(conv transcript.Conversation, query string, width int, st
 	if to < end { // a part to go above: the calls before message to are the next part's
 		return msgLines, stamps, &previewResume{lines: msgLines, stamps: stamps, lastDay: lastDay, id: conv.SessionID, width: width, heads: heads, from: from, next: to}
 	}
+	takeSnap(end)
 	drawTools(len(conv.Messages))
 
 	var next *previewResume
@@ -1183,6 +1238,18 @@ func buildPreviewRange(conv transcript.Conversation, query string, width int, st
 		if nextTool > 0 {
 			next.lastTool = conv.Tools[nextTool-1]
 		}
+		if snap != nil { // the open stretch is drawn again next time
+			snap.id, snap.width, snap.from, snap.above = conv.SessionID, width, from, above
+			snap.lastMsg, snap.lastTool = transcript.Message{}, transcript.ToolUse{}
+			if snap.next > 0 {
+				snap.lastMsg = conv.Messages[snap.next-1]
+			}
+			if snap.tools > 0 {
+				snap.lastTool = conv.Tools[snap.tools-1]
+			}
+			next = snap
+		}
+		next.fold = foldSum(conv)
 	}
 	msgLines, stamps = slices.Clip(msgLines), slices.Clip(stamps)
 	if lastShown < len(conv.Messages)-1 {
@@ -1352,7 +1419,7 @@ func (m model) visibleLinks() []linkItem {
 	cur, gap, last := "", "", "" // open link, plain text since last closed, last closed link
 	var text strings.Builder
 	finish := func() {
-		if last != "" && !seen[last] {
+		if last != "" && !seen[last] && !strings.HasPrefix(last, foldScheme) { // a fold line is no link to open
 			seen[last] = true
 			out = append(out, linkItem{url: last, text: strings.TrimSpace(text.String())})
 		}

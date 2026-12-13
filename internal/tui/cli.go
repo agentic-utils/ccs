@@ -270,6 +270,9 @@ Key bindings:
   Ctrl+T G        Group the list by folder (again to stop)
   Ctrl+T M        Move sessions into topics (ccs reorg): see Sonnet's plan, enter applies it
   Ctrl+T C        Copy the selected session's last reply to the clipboard
+  Ctrl+T S        Show every turn's steps in the preview, or fold them again
+                  into one ▸ N steps line (the default); a click on that line
+                  opens just that turn
   Ctrl+T T        The full table, every column, instead of the sidebar
   Ctrl+T L        Hide or show the session list, the preview taking its place
   Ctrl+T P        In tmux, show the selected session's real pane beside the list (off by default)
@@ -596,6 +599,7 @@ func Main(v string) {
 		m.openClosed[id] = true
 	}
 	m.headerCollapsed = !s.HeaderOpen
+	m.foldSteps = !s.ShowSteps      // initialModel leaves them shown, so tests see every step unless they fold them
 	m.autoUpdate = s.autoUpdateOn() // off unless turned on with ^T I
 	m.remoteControl = state.RemoteControl()
 	m.webOn = s.Web // ^T B: the web UI starts with ccs while on

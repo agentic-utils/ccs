@@ -114,6 +114,8 @@ type Conversation struct {
 	Tools         []ToolUse       // its tool calls and turn ends, for the preview; not messages, so counts, times and search ignore them
 	Asks          []Ask           // its AskUserQuestion menus and their answers (asks.go), for read_session; not messages either
 	PeerNotes     map[int]string  // set on the copy the preview draws: each peer message's other end (peerLabels)
+	FoldSteps     bool            // set on the copy the preview draws: fold each turn's steps into one line (^T S off)
+	OpenSteps     map[int]bool    // set on the copy the preview draws: folds opened by a click, by their first item's place
 	calls         []BgTask        // Bash/Agent/Monitor calls awaiting the result that says whether they went to the background
 	Tasks         []BgTask        // its background tasks (tasks.go)
 	Schedules     []Schedule      // its ScheduleWakeup and CronCreate wake-ups (schedules.go)

@@ -102,6 +102,8 @@ type model struct {
 	openClosed       map[string]bool      // ^X C: parents (by session id) whose closed sessions are shown (saved)
 	foldShown        map[string]int       // open folds (by session id) listed past their first foldPage, by how many (revealFolds; not saved)
 	headerCollapsed  bool                 // ^X F or a click on the summary line: the details under it are hidden
+	foldSteps        bool                 // each turn's steps folded into one line; ^T S shows them (steps.go)
+	openSteps        openFolds            // folds opened by a click, per session id, by fold id (steps.go)
 	selectedID       string               // the selected session, to see when it changes
 	selectedAt       time.Time            // when it was selected: its preview waits previewDebounce
 	marks            *sessionMarks        // when each session was last looked at (done)
@@ -2545,6 +2547,12 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			stats.Record("tui.copy_reply", stats.Key)
 			return m, m.copyReply()
 		}
+		if k == "^t s" && !m.prompting() && !m.acctOpen && !m.showUsage {
+			stats.Record("tui.show_steps", stats.Key)
+			m.helpOpen = false
+			m.toggleSteps()
+			return m, nil
+		}
 		if k == "^t t" && !m.prompting() && !m.acctOpen && !m.showUsage {
 			stats.Record("tui.table", stats.Key)
 			m.helpOpen, m.table = false, !m.table
@@ -3726,6 +3734,8 @@ func (m model) shortcuts() [][2]string {
 	add(m.grouped, "^T G", "stop grouping by folder")
 	add(m.reorgBusy == "", "^T M", "move sessions into topics: Sonnet plans, you accept or drop it")
 	add(len(m.filtered) > 0, "^T C", "copy its last reply; drag over the conversation to copy any text")
+	add(m.foldSteps, "^T S", "show each turn's steps in the preview; click a ▸ line for one turn")
+	add(!m.foldSteps, "^T S", "fold each turn's steps into one ▸ N steps line again")
 	add(!m.table, "^T T", "the full table, every column")
 	add(m.table, "^T T", "back to the sidebar")
 	add(!m.table && !m.hideSidebar, "^T L", "hide the list, the preview taking the whole width (↑↓ still move)")
@@ -3814,7 +3824,7 @@ func headerLine(width int, title, toggles string, pairs []string, keep int) stri
 // handles is in its list, in order; TestEveryChordHasAHint checks it.
 var (
 	chordXPairs = []string{switchLetter, "another agent", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "close", "N", "new", "O", "its tab", "P", "pin", "R", "restart", "S", "send now", "W", "hand over", "X", "prune", "Z", "snooze", "^C", "interrupt"}
-	chordTPairs = []string{"A", "auto-focus", "B", "web UI", "C", "copy reply", "G", "group", "H", "headless", "I", "auto-update", "J", "tab order", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "T", "table", "U", "account", "V", "remote, web", "Y", "usage"}
+	chordTPairs = []string{"A", "auto-focus", "B", "web UI", "C", "copy reply", "G", "group", "H", "headless", "I", "auto-update", "J", "tab order", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "S", "steps", "T", "table", "U", "account", "V", "remote, web", "Y", "usage"}
 )
 
 // chordHint is the hint for a pending chord: its prefix, then what each
@@ -4964,6 +4974,8 @@ type settings struct {
 	OpenClosed []string `json:"open_closed,omitempty"`
 	// HeaderOpen (^X F): the preview's full details, one line unless chosen.
 	HeaderOpen bool `json:"header_open,omitempty"`
+	// ShowSteps (^T S): every turn's steps in the preview, none folded.
+	ShowSteps bool `json:"show_steps,omitempty"`
 	// AutoUpdate (^T I) installs new versions once you're away instead of
 	// offering them. Off unless chosen; always written once known.
 	AutoUpdate *bool `json:"auto_update,omitempty"`
@@ -5024,7 +5036,7 @@ func (s settings) autoUpdateOn() bool {
 
 func (m model) settings() settings {
 	auto := m.autoUpdate
-	return settings{Table: m.table, Grouped: m.grouped, AutoFocus: m.autoFocus, AutoFocusTarget: m.autoFocusTarget, HideSidebar: m.hideSidebar, RealPane: m.realPane, OpenClosed: m.openFolds(), HeaderOpen: !m.headerCollapsed, AutoUpdate: &auto, LaunchAgent: m.launchAgent, KeyLayout: keyLayout, Web: m.webOn}
+	return settings{Table: m.table, Grouped: m.grouped, AutoFocus: m.autoFocus, AutoFocusTarget: m.autoFocusTarget, HideSidebar: m.hideSidebar, RealPane: m.realPane, OpenClosed: m.openFolds(), HeaderOpen: !m.headerCollapsed, ShowSteps: !m.foldSteps, AutoUpdate: &auto, LaunchAgent: m.launchAgent, KeyLayout: keyLayout, Web: m.webOn}
 }
 
 // loadSettings reads them; a missing or unreadable file means the defaults.

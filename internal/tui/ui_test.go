@@ -2185,8 +2185,9 @@ func TestHelpPopupScrollsToEveryShortcut(t *testing.T) {
 		if !strings.Contains(flat, "Stop is missing") || !strings.Contains(flat, "merged") {
 			t.Errorf("%v: the legend and the hooks note come last and are reachable", size)
 		}
-		// The wheel and PgUp go back to the top, and PgDn to the end.
-		for range 20 {
+		// The wheel and PgUp go back to the top, and PgDn to the end (60 pages
+		// is more than the longest help needs on a 12-row screen).
+		for range 60 {
 			m, _ = key(m, tea.KeyMsg{Type: tea.KeyPgUp})
 		}
 		m = m.handleMouse(tea.MouseMsg{Button: tea.MouseButtonWheelUp, Action: tea.MouseActionPress})
@@ -2197,7 +2198,7 @@ func TestHelpPopupScrollsToEveryShortcut(t *testing.T) {
 		if m.helpScroll != 3 {
 			t.Errorf("%v: the wheel scrolls 3 rows, at %d", size, m.helpScroll)
 		}
-		for range 20 {
+		for range 60 {
 			m, _ = key(m, tea.KeyMsg{Type: tea.KeyPgDown})
 		}
 		if strings.Contains(strip2(m.helpPopup()), "more below") {

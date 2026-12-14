@@ -217,7 +217,6 @@ func (m model) driftSig() uint64 {
 	str(m.menuLeft)
 	str(m.chatAfter)
 	str(m.chatAfterID)
-	flag(m.showUsage)
 	flag(m.helpOpen)
 	for _, p := range m.overPopups() {
 		flag(p.open)

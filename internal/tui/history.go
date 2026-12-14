@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"maps"
 	"slices"
 	"time"
 
@@ -12,7 +11,7 @@ import (
 
 // Back and forward through the sessions you've selected (Alt+←/→ on an
 // empty box), and one level of undo for the marks changed without asking
-// (^Z: pin, unpin, a pin move, snooze, settle, wake).
+// (^Z: pin, unpin, a pin move).
 
 // histMax is how many selections the history keeps.
 const histMax = 50
@@ -123,11 +122,9 @@ var undoWindow = 10 * time.Second
 
 // undoMarks is the marks as they were before the last quick change.
 type undoMarks struct {
-	what    string // what it undoes, for the note
-	pinned  []string
-	snoozed map[string]time.Time
-	settled map[string]string
-	at      time.Time
+	what   string // what it undoes, for the note
+	pinned []string
+	at     time.Time
 }
 
 // rememberMarks keeps the marks as they are now, before a quick change, so
@@ -136,19 +133,7 @@ func (m *model) rememberMarks() {
 	if m.marks == nil {
 		return
 	}
-	u := &undoMarks{
-		pinned:  slices.Clone(m.marks.Pinned),
-		snoozed: maps.Clone(m.marks.Snoozed),
-		settled: maps.Clone(m.marks.Settled),
-		at:      time.Now(),
-	}
-	if u.snoozed == nil { // putAwayNow writes into them once they're back
-		u.snoozed = map[string]time.Time{}
-	}
-	if u.settled == nil {
-		u.settled = map[string]string{}
-	}
-	m.undo = u
+	m.undo = &undoMarks{pinned: slices.Clone(m.marks.Pinned), at: time.Now()}
 }
 
 // changedMarks finishes a quick change remembered by rememberMarks: if the
@@ -159,7 +144,7 @@ func (m *model) changedMarks(what string) {
 	if u == nil || m.marks == nil {
 		return
 	}
-	if slices.Equal(u.pinned, m.marks.Pinned) && maps.EqualFunc(u.snoozed, m.marks.Snoozed, time.Time.Equal) && maps.Equal(u.settled, m.marks.Settled) {
+	if slices.Equal(u.pinned, m.marks.Pinned) {
 		m.undo = nil
 		return
 	}
@@ -178,8 +163,6 @@ func (m *model) undoKey() {
 		return
 	}
 	m.marks.Pinned = u.pinned
-	m.marks.Snoozed = u.snoozed
-	m.marks.Settled = u.settled
 	m.marks.save()
 	m.sortList()
 	m.note("undid: " + u.what)

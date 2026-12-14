@@ -4,7 +4,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/stats"
@@ -15,14 +14,6 @@ func TestCLICommandsAreRegisteredStats(t *testing.T) {
 		if !stats.Known(f) {
 			t.Errorf("ccs %s counts as %q, which isn't registered", cmd, f)
 		}
-	}
-	for _, f := range snoozeFeatures {
-		if !stats.Known(f) {
-			t.Errorf("snooze choice %q isn't registered", f)
-		}
-	}
-	if len(snoozeFeatures) != len(snoozeChoices(time.Now())) {
-		t.Errorf("%d snooze features for %d choices", len(snoozeFeatures), len(snoozeChoices(time.Now())))
 	}
 }
 

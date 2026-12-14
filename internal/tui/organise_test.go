@@ -123,53 +123,40 @@ func TestPinnedSectionKeepsOrder(t *testing.T) {
 	}
 }
 
-func TestSnoozeAndSettle(t *testing.T) {
+// A sessions.json from a ccs that had snooze still loads: its snoozed and
+// settled entries are ignored, the rest is kept, and the next save drops
+// them. Such a session lists with the rest, with no section of its own.
+func TestOldMarksWithSnoozeLoad(t *testing.T) {
 	now := time.Now().UTC()
+	old := `{"since":"2026-01-01T00:00:00Z","seen":{"s":"` + now.Format(time.RFC3339) + `"},"pinned":["p"],` +
+		`"snoozed":{"s":"` + now.Add(time.Hour).Format(time.RFC3339) + `"},"settled":{"o":"` + now.Format(time.RFC3339) + `"}}`
+	if err := os.WriteFile(state.MarksPath, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Remove(state.MarksPath) })
+	marks := loadMarks()
+	if len(marks.Pinned) != 1 || marks.Pinned[0] != "p" || marks.Seen["s"].IsZero() || !marks.Since.Equal(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("the rest of the marks load: %+v", marks)
+	}
+	marks.save()
+	data, err := os.ReadFile(state.MarksPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "snoozed") || strings.Contains(string(data), "settled") || !strings.Contains(string(data), `"pinned":["p"]`) {
+		t.Errorf("the next save drops snoozed and settled, keeping the pins: %s", data)
+	}
+
 	convs := []transcript.Conversation{
 		{SessionID: "s", Title: "sleepy", LastTimestamp: now.Format(time.RFC3339), Messages: []transcript.Message{{Role: "user", Text: "x"}}},
-		{SessionID: "o", Title: "other", LastTimestamp: now.Add(-time.Hour).Format(time.RFC3339), Messages: []transcript.Message{{Role: "user", Text: "x"}}},
+		{SessionID: "o", Title: "other", LastTimestamp: now.Format(time.RFC3339), Messages: []transcript.Message{{Role: "user", Text: "x"}}},
 	}
+	os.WriteFile(state.MarksPath, []byte(old), 0o600)
 	m := initialModel(buildItems(convs), "", nil)
 	m.width, m.height = 140, 30
 	m.marks = loadMarks()
 	m.sortList()
-	m.cursor = 0
-	m, _ = chord(m, "z")
-	if !m.snoozeOpen || !strings.Contains(strip2(m.View()), "until it does something (settle)") {
-		t.Fatalf("^X Z opens the picker:\n%s", strip2(m.View()))
-	}
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("1")})
-	v := listView(m)
-	if m.snoozeOpen || !strings.Contains(v, "settled 1") || strings.Index(v, "sleepy") < strings.Index(v, "other") {
-		t.Errorf("settled goes to the bottom:\n%s", v)
-	}
-	if m.filtered[m.cursor].conv.SessionID != "s" {
-		t.Error("the cursor stays on it")
-	}
-	m.filtered[m.cursor].conv.LastTimestamp = now.Add(time.Minute).Format(time.RFC3339)
-	m.sortList()
-	if strings.Contains(strip2(m.View()), "settled 1") {
-		t.Error("a new message wakes a settled session")
-	}
-	m, _ = chord(m, "z")
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
-	if !strings.Contains(strip2(m.View()), "snoozed 1") {
-		t.Errorf("snoozed for an hour:\n%s", strip2(m.View()))
-	}
-	m.live = map[string]bool{"s": true}
-	m.chatStatus = map[string]sessions.SessionStat{"s": {Status: "waiting"}}
-	m.sortList()
-	if v := strip2(m.View()); strings.Contains(v, "snoozed 1") || m.filtered[0].conv.SessionID != "s" {
-		t.Errorf("a question wakes it:\n%s", v)
-	}
-	m.chatStatus = map[string]sessions.SessionStat{"s": {Status: "idle"}}
-	m.sortList()
-	m, _ = chord(m, "z")
-	if m.snoozeOpen || strings.Contains(strip2(m.View()), "snoozed") {
-		t.Error("^X Z on a put-away session brings it back")
-	}
-	if got := loadMarks(); len(got.Snoozed)+len(got.Settled) != 0 {
-		t.Errorf("woken state saved: %+v", got)
+	if v := listView(m); strings.Contains(v, "snoozed") || strings.Contains(v, "settled") || !strings.Contains(v, "sleepy") || !strings.Contains(v, "other") {
+		t.Errorf("no snoozed or settled section:\n%s", v)
 	}
 }

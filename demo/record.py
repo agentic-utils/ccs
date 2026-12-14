@@ -301,8 +301,6 @@ def main():
         (1.8, ESC),            # back to the search
         *[(0.12, c) for c in "flaky"],
         (2.0, ESC),            # clear the search
-        (1.0, "\x14y"),        # ^T Y: usage screen
-        (3.0, ESC),            # back
         (1.5, ""),             # ends here, before a quit clears the screen
     ]
 

@@ -191,10 +191,6 @@ func TestMenuEscAndTheList(t *testing.T) {
 	if m = keyType(m, tea.KeyRight); !m.heldKeysActive() {
 		t.Error("→ gives the menu the keys again")
 	}
-	m = keyType(m, tea.KeyEsc)
-	if m = usageChord(m); !m.showUsage {
-		t.Errorf("^T Y opens the usage screen, even after Esc: usage %v", m.showUsage)
-	}
 }
 
 // A question that has just appeared ignores Enter, digits and Space for
@@ -216,24 +212,24 @@ func TestMenuFirstAppearanceGuard(t *testing.T) {
 	}
 }
 
-// The usage screen (^T Y) hides the menu: no key reaches it there, even
-// when it had focus from an auto-select, and coming back re-arms the
-// first-appearance guard.
-func TestMenuNotBehindTheUsageScreen(t *testing.T) {
+// The help popup hides the menu: no key reaches it there, even when it had
+// focus from an auto-select, and closing it re-arms the first-appearance
+// guard.
+func TestMenuNotBehindHelp(t *testing.T) {
 	m, calls, tick := menuPane(t, colour())
 	m.heldFocus = true
-	m = usageChord(m)
-	if !m.showUsage || m.heldFocus || m.heldKeysActive() {
-		t.Fatalf("usage open, the menu loses the keys: usage %v focus %v", m.showUsage, m.heldFocus)
+	m.helpOpen = true
+	if !m.heldFocus || m.heldKeysActive() {
+		t.Fatalf("help open, the menu loses the keys: focus %v", m.heldFocus)
 	}
 	m = press(m, "2")
 	m = keyType(m, tea.KeyEnter)
 	if len(*calls) != 0 {
-		t.Fatalf("a key on the usage screen answers nothing: %+v", *calls)
+		t.Fatalf("a key over help answers nothing: %+v", *calls)
 	}
-	m = keyType(m, tea.KeyTab)
-	if m.showUsage || !m.heldKeysActive() {
-		t.Fatal("back from usage, the menu has the keys")
+	m = keyType(m, tea.KeyEsc)
+	if m.helpOpen || !m.heldKeysActive() {
+		t.Fatalf("help closed, the menu has the keys: help %v", m.helpOpen)
 	}
 	m = keyType(m, tea.KeyEnter)
 	if len(*calls) != 0 {

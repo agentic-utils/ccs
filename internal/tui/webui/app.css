@@ -98,7 +98,6 @@ aside#keys button:hover:not(:disabled) { background: var(--panel); }
 aside#keys button:disabled { cursor: default; opacity: .75; }
 aside#keys b { color: var(--accent); }
 #modal { position: fixed; inset: 50% 50% auto auto; transform: translate(50%, -50%); max-width: 94vw; max-height: 86vh; overflow: auto; background: var(--bg); border: 1px solid var(--accent); border-radius: 8px; padding: 8px 12px; box-shadow: 0 10px 40px rgba(0,0,0,.45); }
-#modal.full { inset: 3vh 2vw; transform: none; max-width: none; }
 footer { flex: none; border-top: 1px solid var(--line); padding: 3px 8px; display: flex; gap: 12px; align-items: center; }
 footer button { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 1px 8px; cursor: pointer; }
 #conn.down { color: var(--c1); }

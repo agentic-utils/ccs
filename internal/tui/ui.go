@@ -40,9 +40,8 @@ type listItem struct {
 	runningNow  bool        // while searching: open in claude or codex, or a busy subagent, as of the last sortList
 	depth       int         // nested under the session that started it (sortList)
 	familyCwd   string      // its top-level session's cwd, which ^T G groups the family by
-	state       int         // its putAway as of the last sortList: awake, settled or snoozed
 	started     int64       // when it started (startedAt), Unix nanoseconds, as of the last sortList
-	familyState int         // the section its family is listed in: the least put away of its sessions' states, or a pin or orchestrator place (nestFamilies)
+	familyState int         // the section its family is listed in: restSec, or a pin or orchestrator place (nestFamilies)
 	kids        int         // sessions launched under it (an orchestrator's tree), any depth
 	guides      string      // in an orchestrator's tree: the │ and spaces its ancestors draw before its own connector
 	lastKid     bool        // the last of its parent's children: └, not ├
@@ -121,13 +120,11 @@ type model struct {
 	menuShown        string               // the held prompt whose menu is on screen: menuFresh starts when it changes
 	menuLeft         string               // the held prompt left with Esc: its keys go to the list until it's selected again (or →, Enter)
 	viewing          string               // the done session selected and seen: marked seen when the selection leaves it
-	snoozeOpen       bool                 // the ^X Z picker
 	rcOpen           bool                 // ^T V's Remote Control popup (remote.go)
 	rcRunning        bool                 // ^T V is typing /remote-control somewhere
-	snoozeCursor     int
-	autoFocus        bool   // ^T A: bring up a session that starts waiting on you, where autoFocusTarget says; off, nothing does
-	autoFocusTarget  string // ^T A's target: focusCCS, focusTab or focusBoth ("" is focusBoth, from before the choice)
-	autoFocusOpen    bool   // ^T A's target picker (focusPopup)
+	autoFocus        bool                 // ^T A: bring up a session that starts waiting on you, where autoFocusTarget says; off, nothing does
+	autoFocusTarget  string               // ^T A's target: focusCCS, focusTab or focusBoth ("" is focusBoth, from before the choice)
+	autoFocusOpen    bool                 // ^T A's target picker (focusPopup)
 	autoFocusCursor  int
 	focusBusy        bool                 // an auto-focus attempt is in flight
 	focusHeld        string               // the session auto-focus switched to; none other until it's answered
@@ -211,7 +208,7 @@ type model struct {
 	confirmRestart   string         // ^X R asked whether to restart this session: y restarts it
 	askTodos         *todosAsk      // a close held by open todos: m moves them, l leaves them, esc keeps it running
 	confirmHandover  string         // ^X W asked whether to hand this session over to its parent and close it: y does
-	confirmSwitch    *switchPrompt  // ^X Z asked which agent to switch this session to: y does
+	confirmSwitch    *switchPrompt  // ^X A asked which agent to switch this session to: y does
 	handoverTo       string         // with confirmHandover: the parent it goes to
 	reorgPlan        *reorgProposal // ^T M's plan, shown in its popup until enter applies it or esc drops it
 	reorgShownAt     time.Time      // when it came on screen: enter waits updateKeyGrace
@@ -307,11 +304,7 @@ type model struct {
 	offered           string // tag the offer popup last opened for, so a check opens it once
 	restart           string // after an upgrade: binary to exec once the TUI exits
 
-	// Usage screen (^T Y).
-	showUsage        bool
-	usage            usageData
-	usageLoading     bool
-	usageExclude     []string // project dirs to skip, as for the session list
+	// The search row's account and allowance.
 	allowance        []allowanceLimit
 	allowanceErr     error
 	allowanceAt      time.Time // last allowance fetch that returned, success or not
@@ -437,7 +430,7 @@ var mouseLeak = regexp.MustCompile(`^\x1b?\[?<\d+(;\d+){1,2}[Mm]?$|\[<\d+;\d+;\d
 // preview on: list rows start at listTop, listHeight of them, and the
 // preview starts at previewTop. Must match View.
 func (m model) listLayout() (listTop, listHeight, previewTop int) {
-	if m.listOnly() && !m.table && !m.showUsage { // the title and search rows are in the band pane above
+	if m.listOnly() && !m.table { // the title and search rows are in the band pane above
 		return 0, max(m.height, 1), 0
 	}
 	sections := 1
@@ -496,7 +489,7 @@ func (m model) paneWidth() int {
 // conversation preview scrolls, and so does the list's view (scrollList),
 // leaving the selection where it is. A click on a list row selects it.
 func (m model) handleMouse(msg tea.MouseMsg) model {
-	if m.snoozeOpen || m.autoFocusOpen || m.webMenuOpen || m.rcOpen || len(m.reopen) > 0 || m.reorgPlan != nil || m.offerShown() {
+	if m.autoFocusOpen || m.webMenuOpen || m.rcOpen || len(m.reopen) > 0 || m.reorgPlan != nil || m.offerShown() {
 		return m // keyboard only while it's open
 	}
 	if m.linksOpen {
@@ -518,7 +511,7 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 		}
 		return m
 	}
-	if m.popupOpen() || m.showUsage || m.prompting() {
+	if m.popupOpen() || m.prompting() {
 		m.sel = previewSel{}
 		return m
 	}
@@ -855,10 +848,6 @@ func (m *model) filterMatch(c transcript.Conversation, f transcript.Filter, now 
 			match = m.unseen(c)
 		case "pinned":
 			match = m.pinIndex(c.SessionID) >= 0
-		case "snoozed":
-			match = m.putAway(c) == snoozed
-		case "settled":
-			match = m.putAway(c) == settled
 		}
 	case transcript.FilterPR:
 		n := m.prCounts(c)
@@ -917,13 +906,10 @@ func (m *model) hideReorgRuns() {
 
 // liveGroup is a session's state, most urgent first: waiting on a menu or
 // prompt, idle with a question in its last message, idle (done ones too),
-// busy, closed (not running in claude or codex), then put away (settled,
-// snoozed). The list doesn't sort by it (sortList); it only says what state
-// a session is in.
+// busy, then closed (not running in claude or codex). The list doesn't sort
+// by it (sortList); it only says what state a session is in.
 func (m model) liveGroup(c transcript.Conversation) int {
 	switch {
-	case m.putAway(c) != awake: // the bottom sections: settled, snoozed
-		return 4 + m.putAway(c)
 	case !m.live[c.SessionID]:
 		return 4
 	case m.waitSignal(c) == waitPrompt:
@@ -939,12 +925,10 @@ func (m model) liveGroup(c transcript.Conversation) int {
 // sortList orders the list by when each session started, newest first, so
 // rows move only when a new session appears: a session's state, unread
 // messages and PRs never reorder it (the title's colour shows the state, and
-// Tab finds what needs you). Put-away sessions (settled, snoozed) go to the
-// bottom and pinned ones to the top. While searching the list is one flat
+// Tab finds what needs you). Pinned ones go to the top. While searching the list is one flat
 // order with no trees or sections: running sessions first, then those named
 // after the query, then the words as a phrase, then the rest, newest started
-// within each, so a match is never held up or down by its family, a pin or
-// being put away.
+// within each, so a match is never held up or down by its family or a pin.
 // It keeps the cursor on the same session. Update runs it after every
 // message but those that only move the selection (movesOnly) and those that
 // changed nothing (driftSig), which sort once a minute.
@@ -963,7 +947,7 @@ func (m *model) sortList() {
 	}
 	for i := range m.filtered { // once each: the comparisons below run n log n times
 		it := &m.filtered[i]
-		it.state, it.started = m.putAway(it.conv), startedAt(it.conv)
+		it.started = startedAt(it.conv)
 		it.runningNow = false
 		if searching {
 			it.runningNow = m.runningNow(it.conv)
@@ -975,12 +959,8 @@ func (m *model) sortList() {
 		}
 	}
 	sortItems(m.filtered, func(a, b *listItem) bool {
-		if searching { // one flat order: running, then name hits, phrase, the rest
-			if a.runningNow != b.runningNow {
-				return a.runningNow
-			}
-		} else if a.state != b.state {
-			return a.state < b.state
+		if searching && a.runningNow != b.runningNow { // one flat order: running, then name hits, phrase, the rest
+			return a.runningNow
 		}
 		if a.rank != b.rank {
 			return a.rank < b.rank
@@ -991,8 +971,7 @@ func (m *model) sortList() {
 		return a.conv.SessionID < b.conv.SessionID
 	})
 	m.nestFamilies()
-	// Sections (orchestrator, pinned, the rest, settled, snoozed), a family in
-	// its least put-away session's; with ^T G, folders within each, a group
+	// Sections (orchestrator, pinned, the rest); with ^T G, folders within each, a group
 	// where its first session lands, so groups go by their newest-started
 	// session. Families stay together under their top session's folder.
 	first := map[group]int{}
@@ -1260,14 +1239,11 @@ func (m *model) nestFamilies() {
 				}
 			}
 		}
-		state := out[start].state
-		for i := start + 1; i < end; i++ {
-			state = min(state, out[i].state)
-		}
-		if flat { // no sections while searching: pins, the orchestrator and put-away don't move a match
-			state = awake
-		} else if pin := m.familyPin(out[start:end]); pin >= 0 { // above every state, in pin order
-			state = pin - len(m.marks.Pinned)
+		state := restSec // no sections while searching: pins and the orchestrator don't move a match
+		if !flat {
+			if pin := m.familyPin(out[start:end]); pin >= 0 { // above every state, in pin order
+				state = pin - len(m.marks.Pinned)
+			}
 		}
 		if !flat && (launches || m.orchID != "" && slices.ContainsFunc(out[start:end], func(it listItem) bool { return it.conv.SessionID == m.orchID })) {
 			state = orchFamily // above the pins too
@@ -1340,8 +1316,10 @@ type group struct {
 }
 
 // orchFamily is the orchestrator's familyState and orchestratorSec its
-// section, above the pinned ones.
+// section, above the pinned ones; restSec is every other session's, the
+// list itself, below the pinned ones.
 const (
+	restSec         = 0
 	orchFamily      = -1 << 30
 	orchestratorSec = -2
 )
@@ -1369,12 +1347,6 @@ var pinnedSection = struct{ name, colour string }{"pinned", "1;37"}
 
 // orchestratorSection heads the orchestrator, above the pinned ones.
 var orchestratorSection = struct{ name, colour string }{orchestratorName, "1;37"}
-
-// putAwaySections name putAway's values, the list's sections below the
-// pins, and colour them. Awake sessions have no heading: they're the list.
-var putAwaySections = [...]struct{ name, colour string }{
-	awake: {}, settled: {"settled", "90"}, snoozed: {"snoozed", "90"},
-}
 
 // spawnParent is the session whose claude -p started c, "" if none is known.
 // Found once and kept; a miss is retried when the list grows.
@@ -1630,9 +1602,6 @@ func (m model) Init() tea.Cmd {
 	if m.allowanceEnabled {
 		cmds = append(cmds, m.allowanceCmd())
 	}
-	if m.showUsage { // restored onto the usage screen after an update
-		cmds = append(cmds, m.usageCmd())
-	}
 	if m.updatedFrom != "" && m.fetchNotes != nil { // what changed since the version it updated from
 		from := m.updatedFrom
 		cmds = append(cmds, func() tea.Msg {
@@ -1693,7 +1662,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd = tea.Batch(cmd, bang)
 	}
 	still := check && n.driftSig() == before
-	// The order also moves with the time (a snooze ends, a closed session's
+	// The order also moves with the time (a closed session's
 	// cooldown passes), so a still message sorts once a minute.
 	minute := time.Now().Unix() / 60
 	sorted := false
@@ -1732,7 +1701,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		n.noteListTop()
 		n.revealFolds()
 	}
-	if n.showUsage || n.helpOpen || n.popupOpen() { // another screen took over: the pane loses the keys
+	if n.helpOpen || n.popupOpen() { // another screen took over: the pane loses the keys
 		n.heldFocus = false
 	}
 	// A search being typed has the keys (heldKeysActive). Clearing it gives
@@ -2200,31 +2169,22 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else if m.restPending > 0 {
 			retry = loadRestCmd(restRetry) // the rest is still to come: not a minute from now
 		}
-		// The allowance (shown in the search row) refreshes with the list;
-		// the usage charts only while their screen is open.
-		usageCmds := []tea.Cmd{retry}
-		if m.allowanceEnabled || m.showUsage {
-			usageCmds = append(usageCmds, m.allowanceCmd())
-		}
-		if m.showUsage {
-			usageCmds = append(usageCmds, m.usageCmd())
+		// The allowance (shown in the search row) refreshes with the list.
+		cmds := []tea.Cmd{retry}
+		if m.allowanceEnabled {
+			cmds = append(cmds, m.allowanceCmd())
 		}
 		if msg.early {
-			return m, tea.Batch(usageCmds...) // the one-minute chain is still ticking on its own
+			return m, tea.Batch(cmds...) // the one-minute chain is still ticking on its own
 		}
 		// Claude Code's settings are read once a minute, with the scheduled scan.
-		return m, tea.Batch(append(usageCmds, checkHooksCmd, transcript.RefreshTick())...)
+		return m, tea.Batch(append(cmds, checkHooksCmd, transcript.RefreshTick())...)
 
 	case loadRestMsg:
 		if m.restPending == 0 || !m.refreshStarted.IsZero() { // loaded, or a scan running will bring them
 			return m, nil
 		}
 		return m, m.startRefresh(true)
-
-	case usageMsg:
-		m.usageLoading = false
-		m.usage = msg.data
-		return m, nil
 
 	case acctListMsg:
 		m.acctBusy = false
@@ -2611,9 +2571,6 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.openPalette()
 			return m, nil
 		}
-		if m.snoozeOpen { // owns the keyboard until closed
-			return m.snoozeKey(k)
-		}
 		if m.linksOpen { // owns the keyboard until closed
 			return m.popKey(k, msg)
 		}
@@ -2631,22 +2588,6 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.serveQROpen { // owns the keyboard until closed
 			return m.serveQRKey(k)
-		}
-		if k == "^x z" && len(m.filtered) > 0 && m.marks != nil && !m.prompting() && !m.acctOpen && !m.showUsage {
-			m.helpOpen = false
-			if m.refuseSubagent() {
-				return m, nil
-			}
-			if c := m.filtered[m.cursor].conv; m.putAway(c) != awake {
-				stats.Record("tui.wake", stats.Key)
-				m.rememberMarks()
-				m.wake(c.SessionID)
-				m.changedMarks("woke it")
-			} else {
-				stats.Record("tui.snooze", stats.Key)
-				m.snoozeOpen, m.snoozeCursor = true, 0
-			}
-			return m, nil
 		}
 		if m.reorgPlan != nil { // owns the keyboard until answered
 			switch msg.String() {
@@ -2747,43 +2688,40 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		if k == "^t c" && !m.prompting() && !m.acctOpen && !m.showUsage {
+		if k == "^t c" && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.copy_reply", stats.Key)
 			return m, m.copyReply()
 		}
-		if k == "^t s" && !m.prompting() && !m.acctOpen && !m.showUsage {
+		if k == "^t s" && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.show_steps", stats.Key)
 			m.helpOpen = false
 			m.toggleSteps()
 			return m, nil
 		}
-		if k == "^t t" && !m.prompting() && !m.acctOpen && !m.showUsage {
+		if k == "^t t" && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.table", stats.Key)
 			m.helpOpen, m.table = false, !m.table
 			saveSettings(m.settings())
 			m.chatInput.Width = chatInputWidth(m.paneWidth())
 			return m, nil
 		}
-		if k == "^t l" && !m.table && !m.prompting() && !m.acctOpen && !m.showUsage {
+		if k == "^t l" && !m.table && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.hide_list", stats.Key)
 			m.helpOpen, m.hideSidebar = false, !m.hideSidebar
 			saveSettings(m.settings())
 			m.chatInput.Width = chatInputWidth(m.paneWidth())
 			return m, nil
 		}
-		if k == "^t p" && !m.prompting() && !m.acctOpen && !m.showUsage {
+		if k == "^t p" && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.real_pane", stats.Key)
 			m.helpOpen = false
 			return m, m.toggleRealPane()
 		}
-		if k == "^x f" && !m.prompting() && !m.acctOpen && !m.showUsage {
+		if k == "^x f" && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.details", stats.Key)
 			m.helpOpen = false
 			m.toggleHeader()
 			return m, nil
-		}
-		if k == "^t y" && !m.prompting() && !m.acctOpen { // your usage, and back: the only key for the usage screen
-			return m, m.toggleUsage()
 		}
 		// ^X S, Claude Code's own send-now, and ^X ^C (Ctrl held for both),
 		// its Ctrl+C that interrupts the turn (turn.go). No Esc ever
@@ -2792,12 +2730,12 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// mistake never stops a busy session. Ctrl+B is the message box's,
 		// below. On a session ccs can't interrupt, turnKey's grey note says
 		// why; it never quits ccs.
-		if (k == "^x s" || k == "^x ^c") && !m.prompting() && !m.acctOpen && !m.showUsage {
+		if (k == "^x s" || k == "^x ^c") && !m.prompting() && !m.acctOpen {
 			act := map[string]turnAct{"^x s": turnSendNow, "^x ^c": turnInterrupt}[k]
 			stats.Record(act.stat, stats.Key)
 			return m, m.turnKey(act)
 		}
-		if k == "^t a" && !m.prompting() && !m.acctOpen && !m.showUsage {
+		if k == "^t a" && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.auto_focus", stats.Key)
 			m.helpOpen = false
 			// Always the picker (focusPopup), on or off: off is one of its
@@ -2805,7 +2743,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.autoFocusOpen, m.autoFocusCursor = true, max(slices.Index(focusTargets, m.focusTarget()), 0)
 			return m, nil
 		}
-		if k == "^t h" && !m.prompting() && !m.acctOpen && !m.showUsage {
+		if k == "^t h" && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.headless", stats.Key)
 			m.helpOpen, showHeadless = false, !showHeadless
 			sel := ""
@@ -2824,7 +2762,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// always goes there (a chord, since ^X already passes the menu by and
 		// nothing typed can answer it on the way). An exited session is
 		// resumed in a tab, as Enter on its row does (resumeCmd checks).
-		if k == "^x o" && len(m.filtered) > 0 && !m.prompting() && !m.acctOpen && !m.showUsage {
+		if k == "^x o" && len(m.filtered) > 0 && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.open_tab", stats.Key)
 			m.helpOpen = false
 			conv := m.filtered[m.cursor].conv
@@ -2836,7 +2774,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, open
 		}
-		if k == "^x k" && len(m.filtered) > 0 && !m.prompting() && !m.acctOpen && !m.showUsage {
+		if k == "^x k" && len(m.filtered) > 0 && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.kill", stats.Key)
 			m.helpOpen = false
 			if conv := m.filtered[m.cursor].conv; m.stoppable(conv.SessionID) {
@@ -2846,7 +2784,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		if k == "^x w" && len(m.filtered) > 0 && !m.prompting() && !m.acctOpen && !m.showUsage {
+		if k == "^x w" && len(m.filtered) > 0 && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.handover", stats.Key)
 			m.helpOpen = false
 			conv := m.filtered[m.cursor].conv
@@ -2862,10 +2800,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.confirmHandover, m.handoverTo = conv.SessionID, parent
 			return m, nil
 		}
-		if k == switchKey && len(m.filtered) > 0 && !m.prompting() && !m.acctOpen && !m.showUsage {
+		if k == switchKey && len(m.filtered) > 0 && !m.prompting() && !m.acctOpen {
 			return m.switchKeyPressed()
 		}
-		if k == "^x r" && len(m.filtered) > 0 && !m.prompting() && !m.acctOpen && !m.showUsage {
+		if k == "^x r" && len(m.filtered) > 0 && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.restart", stats.Key)
 			m.helpOpen = false
 			if id := m.filtered[m.cursor].conv.SessionID; m.restartable(id) {
@@ -2877,7 +2815,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		if k == "^t o" && !m.prompting() && !m.acctOpen && !m.showUsage {
+		if k == "^t o" && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.orchestrator", stats.Key)
 			m.helpOpen = false
 			switch {
@@ -2891,7 +2829,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		if k == "^t j" && !m.prompting() && !m.acctOpen && !m.showUsage {
+		if k == "^t j" && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.order_tabs", stats.Key)
 			m.helpOpen = false
 			switch {
@@ -2905,7 +2843,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		if k == "^x n" && !m.prompting() && !m.acctOpen && !m.showUsage {
+		if k == "^x n" && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.new_session", stats.Key)
 			m.helpOpen = false
 			if !sessions.CanOpenTabs() {
@@ -2998,7 +2936,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.rcOpen = true
 			return m, nil
 		}
-		if k == "^x p" && !m.prompting() && !m.acctOpen && !m.showUsage {
+		if k == "^x p" && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.pin", stats.Key)
 			m.helpOpen = false
 			if m.refuseSubagent() {
@@ -3007,12 +2945,12 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.togglePin()
 			return m, nil
 		}
-		if k == "ctrl+z" && !m.prompting() && !m.acctOpen && !m.showUsage {
+		if k == "ctrl+z" && !m.prompting() && !m.acctOpen {
 			m.helpOpen = false
 			m.undoKey()
 			return m, nil
 		}
-		if k == "^t m" && !m.prompting() && !m.acctOpen && !m.showUsage {
+		if k == "^t m" && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.reorg", stats.Key)
 			m.helpOpen = false
 			if m.reorgBusy != "" {
@@ -3023,25 +2961,25 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.note("Asking Sonnet to group every session by topic; the plan shows before anything moves")
 			return m, m.reorgPlanCmd()
 		}
-		if k == "^x c" && !m.prompting() && !m.acctOpen && !m.showUsage {
+		if k == "^x c" && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.tree_view", stats.Key)
 			m.helpOpen = false
 			m.toggleClosed()
 			return m, nil
 		}
-		if (k == "alt+up" || k == "alt+down") && !m.prompting() && !m.acctOpen && !m.showUsage && !m.chatFocus {
+		if (k == "alt+up" || k == "alt+down") && !m.prompting() && !m.acctOpen && !m.chatFocus {
 			stats.Record("tui.pin_move", stats.Key)
 			m.movePin(map[string]int{"alt+up": -1, "alt+down": 1}[k])
 			return m, nil
 		}
-		if k == "^t g" && !m.prompting() && !m.acctOpen && !m.showUsage {
+		if k == "^t g" && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.group", stats.Key)
 			m.helpOpen, m.grouped = false, !m.grouped
 			saveSettings(m.settings())
 			m.sortList()
 			return m, nil
 		}
-		if msg.String() == "ctrl+o" && !m.prompting() && !m.acctOpen && !m.showUsage {
+		if msg.String() == "ctrl+o" && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.links", stats.Key)
 			m.helpOpen = false
 			if len(m.filtered) == 0 {
@@ -3087,14 +3025,14 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.chatFocus {
 			box = m.chatInput.Value()
 		}
-		if msg.String() == "?" && box == "" && !m.prompting() && !m.showUsage {
+		if msg.String() == "?" && box == "" && !m.prompting() {
 			stats.Record("tui.help", stats.Key)
 			m.helpOpen, m.helpScroll = true, 0
 			return m, nil
 		}
 		// Alt+←/→ go back and forward through the sessions selected, on an
 		// empty box as ? is; after text they move by word.
-		if (k == "alt+left" || k == "alt+right") && box == "" && !m.prompting() && !m.showUsage && m.historyKey(k) {
+		if (k == "alt+left" || k == "alt+right") && box == "" && !m.prompting() && m.historyKey(k) {
 			return m, nil
 		}
 		if k == "^t u" && !m.prompting() {
@@ -3365,10 +3303,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if k := msg.String(); k == "tab" || k == "shift+tab" {
 			// Tab is only ever for the sessions that need you, then those
 			// with a PR ready to merge, then any other open PR: the next one
-			// after the selection, wrapping; Shift+Tab the one before. On
-			// the usage screen it goes back to the list first. With none it
-			// says so and does nothing else; ^T Y is the usage screen.
-			m.showUsage = false
+			// after the selection, wrapping; Shift+Tab the one before. With
+			// none it says so and does nothing else.
 			step, toWaiting, toPR := m.nextWaiting, stats.Feature("tui.next_waiting"), stats.Feature("tui.next_pr")
 			if k == "shift+tab" {
 				step, toWaiting, toPR = m.prevWaiting, "tui.prev_waiting", "tui.prev_pr"
@@ -3384,12 +3320,6 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.note("nothing needs you")
 			return m, nil
-		}
-		if m.showUsage && k == "esc" {
-			return m, m.toggleUsage() // back to the list
-		}
-		if m.showUsage && k != "ctrl+c" {
-			return m, nil // the usage screen has no other keys; typing mustn't edit a hidden search
 		}
 
 		// A finished ! command's box: ^S offers to send its result to the
@@ -3709,7 +3639,7 @@ func (m model) View() string {
 // drawView draws the frame View hands out.
 func (m model) drawView() string {
 	screen := m.viewScreen()
-	bandAbove := m.listOnly() && !m.table && !m.showUsage                          // the band pane draws the whole hint (borrowBandLines)
+	bandAbove := m.listOnly() && !m.table                                          // the band pane draws the whole hint (borrowBandLines)
 	if rows := m.chordHint(m.width); m.chording() && len(rows) > 2 && !bandAbove { // the rows the title and search rows had no room for
 		lines := strings.Split(screen, "\n")
 		for i := 2; i < len(rows) && i < len(lines); i++ { // under the first two, in the title and search rows' places
@@ -3801,7 +3731,6 @@ func (m model) overPopups() []popup {
 		{m.helpOpen, model.helpPopup},
 		{m.notesOpen, model.notesPopup},
 		{m.linksOpen, model.linksPopup},
-		{m.snoozeOpen, model.snoozePopup},
 		{m.autoFocusOpen, model.focusPopup},
 		{m.webMenuOpen, model.webMenuPopup},
 		{m.rcOpen, model.rcPopup},
@@ -3833,8 +3762,7 @@ const (
 )
 
 // shortcuts is the keys that do something right now on the list, for the
-// ? popup (the usage screen's header lists
-// their own): whether a conversation is selected and live, and whether the
+// ? popup: whether a conversation is selected and live, and whether the
 // message box has focus. An entry with no key is a group's heading; a
 // heading with nothing under it is left out.
 func (m model) shortcuts() [][2]string {
@@ -3920,13 +3848,6 @@ func (m model) shortcuts() [][2]string {
 	add(sel && m.marks != nil && !pinned, "^X P", "pin it to the top of the list")
 	add(pinned, "^X P", "unpin it")
 	add(pinned && len(m.marks.Pinned) > 1, "Alt+↑↓", "move it among the pinned sessions")
-	if sel && m.marks != nil {
-		if m.putAway(m.filtered[m.cursor].conv) != awake {
-			add(true, "^X Z", "bring it back from settled or snoozed")
-		} else {
-			add(true, "^X Z", "put it away: settle until its next message, or snooze it")
-		}
-	}
 	add(sel, "^X O", "go to its tab, even while its question has the keys")
 	add(sel && !live, "^X E", "edit its name, as /rename does")
 	add(sel && m.headerCollapsed, "^X F", "show its details under the summary line (or click the line)")
@@ -3984,8 +3905,6 @@ func (m model) shortcuts() [][2]string {
 	add(m.profileStop == nil, "^T Q", "record a CPU profile, for when ccs feels slow")
 	add(m.profileStop != nil, "^T Q", "stop recording and save the CPU profile")
 	add(hasCswap, "^T U", "switch Claude account (cswap)")
-	add(!m.showUsage, "^T Y", "your usage: 12h of token use, and your allowance")
-	add(m.showUsage, "^T Y/"+keyEsc, "back to the list")
 
 	group("ccs")
 	add(true, "^R", "refresh sessions, PRs and allowance now; check for an update")
@@ -3999,17 +3918,6 @@ func (m model) shortcuts() [][2]string {
 	add(true, "?", "this help, from an empty search or message box (after text it's a ?)")
 	add(true, "^C", "quit")
 	return out
-}
-
-// toggleUsage opens the usage screen (^T Y), or goes back from it (^T Y or
-// Esc; Tab goes back too, to the next session that needs you).
-func (m *model) toggleUsage() tea.Cmd {
-	m.showUsage = !m.showUsage
-	if m.showUsage {
-		stats.Record("tui.usage_screen", stats.Key)
-		return tea.Batch(m.usageCmd(), m.allowanceCmd())
-	}
-	return nil
 }
 
 // headerLine fits the title row into width so it never wraps (listLayout
@@ -4054,8 +3962,8 @@ func headerLine(width int, title, toggles string, pairs []string, keep int) stri
 // when no chord is pending). Every "^x <key>" and "^t <letter>" Update
 // handles is in its list, in order; TestEveryChordHasAHint checks it.
 var (
-	chordXPairs = []string{switchLetter, "another agent", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "close", "N", "new", "O", "its tab", "P", "pin", "R", "restart", "S", "send now", "W", "hand over", "X", "prune", "Z", "snooze", "^C", "interrupt"}
-	chordTPairs = []string{"A", "auto-focus", "B", "web UI", "C", "copy reply", "F", "commands", "G", "group", "H", "headless", "I", "auto-update", "J", "tab order", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "R", "notify", "S", "steps", "T", "table", "U", "account", "V", "remote, web", "Y", "usage"}
+	chordXPairs = []string{switchLetter, "another agent", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "close", "N", "new", "O", "its tab", "P", "pin", "R", "restart", "S", "send now", "W", "hand over", "X", "prune", "^C", "interrupt"}
+	chordTPairs = []string{"A", "auto-focus", "B", "web UI", "C", "copy reply", "F", "commands", "G", "group", "H", "headless", "I", "auto-update", "J", "tab order", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "R", "notify", "S", "steps", "T", "table", "U", "account", "V", "remote, web"}
 )
 
 // chordHint is the hint for a pending chord: its prefix, then what each
@@ -4171,7 +4079,7 @@ func (m model) helpLines(width int) []string {
 		}
 		out = append(out, wrapIndent(prefix, "", s[1], width)...)
 	}
-	if !m.showUsage {
+	{
 		out = append(out, "")
 		for _, l := range strings.Split(legendLines(), "\n") {
 			out = append(out, wrapIndent("", "", l, width)...)
@@ -4296,7 +4204,7 @@ func (m model) topRows(width int) []string {
 	}
 	// Each state with its key in front, in bold, as the hints read.
 	key := func(k string) string { return "\033[1m" + k + "\033[22m " }
-	if n := m.headerWaiting(); n > 0 && !m.showUsage { // they sort first in the list, held ones selected for you
+	if n := m.headerWaiting(); n > 0 { // they sort first in the list, held ones selected for you
 		status += fmt.Sprintf(" · %d waiting", n)
 	}
 	if m.reorgBusy != "" {
@@ -4310,7 +4218,7 @@ func (m model) topRows(width int) []string {
 	// The modes ^X toggles, on the right beside the key hints. Not while a
 	// chord is pending: then the row lists only what the next key does.
 	var toggles []string
-	if !m.showUsage && !m.chording() {
+	if !m.chording() {
 		toggles = append(toggles, m.focusToggle())
 		if m.serve.Installed { // set up for remote use: say whether it's reachable
 			toggles = append(toggles, toggleHint("^T V W", "web", m.serve.Running))
@@ -4338,15 +4246,12 @@ func (m model) topRows(width int) []string {
 		}
 	}
 	title := fmt.Sprintf("\033[1;36mccs\033[0m \033[90m· coding cli sessions · %s%s\033[0m\033[33m%s\033[0m", state.Version, note, status)
-	pairs, keep := []string{"^T Y", "usage", "?", "help", "^C", "quit"}, 2 // the rest are in ? help
-	pairs = slices.Insert(pairs, 2, paletteKey, "commands")                // and the command palette
-	if h := m.headerHint(); h != "" {                                      // Tab is only for the sessions that need you, then PRs
+	pairs, keep := []string{"?", "help", "^C", "quit"}, 2   // the rest are in ? help
+	pairs = slices.Insert(pairs, 0, paletteKey, "commands") // and the command palette
+	if h := m.headerHint(); h != "" {                       // Tab is only for the sessions that need you, then PRs
 		pairs = append([]string{keyTab, h}, pairs...)
 	}
-	if m.showUsage { // only these keys do anything there
-		pairs, keep = []string{keyEsc, "back", "^T U", "account", "^L", "changelog"}, 1 // every key it has, so no ? help
-		pairs = append(pairs, "^C", "quit")
-	} else if m.heldKeysActive() {
+	if m.heldKeysActive() {
 		pairs, keep = []string{keyEsc, "back to the list", "keys:", "menu", "?", "help"}, 2 // Esc's hint goes first when it's narrow
 	} else if m.chatFocus {
 		send := "send"
@@ -4442,8 +4347,6 @@ func (m model) topRows(width int) []string {
 			Render(fmt.Sprintf("Delete conversation \"%s\"?%s", transcript.Truncate(topic, 50), liveWarning)) +
 			"  \033[90m" + hints("y", "delete", "n/"+keyEsc, "cancel") + "\033[0m"
 		sections = append(sections, "  "+inputSection)
-	} else if m.showUsage {
-		sections = append(sections, "  \033[1;36mUsage\033[0m \033[90m· last 12h · "+keyEsc+" back\033[0m")
 	} else {
 		prefix, usage, count := m.searchRowParts()
 		inputSection = prefix + usage + "\033[90m" + count + "\033[0m"
@@ -4463,7 +4366,7 @@ func (m model) topRows(width int) []string {
 	return append([]string{titleRow}, sections...)
 }
 
-// viewScreen draws the current screen: the session list or the usage screen.
+// viewScreen draws the current screen: the session list.
 func (m model) viewScreen() string {
 	if m.width == 0 || m.height == 0 {
 		return "Loading..."
@@ -4471,24 +4374,18 @@ func (m model) viewScreen() string {
 
 	var b strings.Builder
 
-	listOnly := m.listOnly() && !m.table && !m.showUsage // the band pane above has these rows
-	var sections []string
+	listOnly := m.listOnly() && !m.table // the band pane above has these rows
 	if !listOnly {
 		top := m.topRows(m.width)
-		sections = top[1:]
 		b.WriteString(strings.Join(top, "\n") + "\n")
-		if sw := m.sidebarWidth(); sw > 0 && !m.showUsage { // a rule over the list and preview, joining the divider
+		if sw := m.sidebarWidth(); sw > 0 { // a rule over the list and preview, joining the divider
 			b.WriteString("\033[90m" + strings.Repeat("─", sw) + "┬" + strings.Repeat("─", max(m.width-sw-1, 0)) + "\033[0m")
-		} else if !m.table && !m.showUsage { // ^T L hid the list: the rule over the preview alone
+		} else if !m.table { // ^T L hid the list: the rule over the preview alone
 			b.WriteString("\033[90m" + strings.Repeat("─", m.width) + "\033[0m")
 		}
 		b.WriteString("\n")
 	}
 
-	if m.showUsage {
-		b.WriteString(m.usageView(m.height - 2 - len(sections)))
-		return b.String()
-	}
 	if !m.table {
 		b.WriteString(m.sidebarView())
 		return b.String()
@@ -4801,7 +4698,7 @@ type listRow struct {
 }
 
 // listRows lays the list out in screen rows: a header before each section
-// (after a blank row, except the first; none over the awake sessions, the
+// (after a blank row, except the first; none over the rest, the
 // list itself, or a lone session named as the section, namesSection), and with ^T G before each folder within it (sortList keeps a
 // section's and a group's sessions together).
 func (m model) listRows() []listRow {
@@ -4820,7 +4717,7 @@ func (m model) listRows() []listRow {
 	for i := range m.filtered {
 		it := &m.filtered[i]
 		if l := it.lineBefore; l != nil && !l.open { // closed: it ends the rest, before this row's section
-			if i > 0 && sectionOf(m.filtered[i-1].familyState) != awake {
+			if i > 0 && sectionOf(m.filtered[i-1].familyState) != restSec {
 				rows = append(rows, listRow{item: -1}) // no rest row above it: parted as a section would be
 			}
 			rows = append(rows, topLine(*l))
@@ -4834,7 +4731,7 @@ func (m model) listRows() []listRow {
 					sec.name += "s"
 				}
 			case s >= 0:
-				sec = putAwaySections[min(s, len(putAwaySections)-1)]
+				sec.name = "" // the rest: the list itself, no header
 			}
 			if i > 0 { // a blank row parts it from the section above
 				rows = append(rows, listRow{item: -1})
@@ -4857,7 +4754,7 @@ func (m model) listRows() []listRow {
 		}
 	}
 	if l := m.topFoldEnd; l != nil {
-		if n := len(m.filtered); n > 0 && sectionOf(m.filtered[n-1].familyState) != awake {
+		if n := len(m.filtered); n > 0 && sectionOf(m.filtered[n-1].familyState) != restSec {
 			rows = append(rows, listRow{item: -1})
 		}
 		rows = append(rows, topLine(*l))
@@ -5276,7 +5173,7 @@ const keyLayout = 4
 // keysMoved says, for each layout after the first (keysMoved[n-2] for
 // layout n), where the keys it moved went.
 var keysMoved = []string{
-	"views and tools are ^T now (^T T table, ^T Y usage, ^T V remote, ^T A auto-focus…); ^X A another agent, ^X Z snooze, ^X S send now",
+	"views and tools are ^T now (^T T table, ^T V remote, ^T A auto-focus…); ^X A another agent, ^X S send now",
 	"Esc only leaves the message box, never interrupting a busy session",
 	"^X ^C (Ctrl held for both) interrupts a busy session; ^X Esc only cancels the chord, and ^X C is the closed fold",
 }

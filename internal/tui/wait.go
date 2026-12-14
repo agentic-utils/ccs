@@ -117,10 +117,9 @@ func (m *model) applyStats(stats map[string]sessions.SessionStat) {
 }
 
 // needsYou: a live session waiting on the user now: a question ccs holds,
-// or a menu or prompt in its tab. A settled or snoozed session doesn't
-// count (one waiting on a menu is never put away anyway).
+// or a menu or prompt in its tab.
 func (m model) needsYou(c transcript.Conversation) bool {
-	if !m.live[c.SessionID] || m.putAway(c) != awake {
+	if !m.live[c.SessionID] {
 		return false
 	}
 	_, held := m.heldPrompt[c.SessionID]
@@ -143,13 +142,11 @@ const (
 // not the one being read now; an exited session shows no circle, so it
 // isn't a stop. The PR tiers count PRs as the PRS column does (prCounts:
 // not looked up yet or not found doesn't count; merged and closed aren't
-// open), live or not. A settled or snoozed session is never one.
+// open), live or not.
 func (m model) attention(c transcript.Conversation) int {
 	switch {
 	case m.needsYou(c):
 		return attentionWaits
-	case m.putAway(c) != awake:
-		return attentionNone
 	case !m.live[c.SessionID]: // no circle, so only its PRs can make it a stop
 	case m.waitSignal(c) == waitAsked:
 		return attentionAsked

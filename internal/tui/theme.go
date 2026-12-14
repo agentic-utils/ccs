@@ -21,8 +21,7 @@ import (
 //
 // Values are lipgloss colours: "0" to "15" the terminal's own 16, "16" to
 // "255" the xterm 256, "#rrggbb" truecolour. The light values are xterm
-// colours with enough contrast against white to read as text. The usage
-// screen's chart colours are here only for their light values; the web
+// colours with enough contrast against white to read as text. The web
 // view's (webansi.go) are its own.
 var (
 	palRed       = lipgloss.AdaptiveColor{Dark: "1", Light: "160"}           // \033[31m: errors, failing checks
@@ -67,13 +66,6 @@ var colourPalette = []struct {
 	{"brightRed", palBrightRed}, {"wait", palWait}, {"asked", palAsked}, {"todo", palTodo},
 	{"code", palCode}, {"purple", palPurple}, {"claude", palClaude}, {"task", palTask},
 	{"subagent", palSubagent}, {"userBg", palUserBg}, {"userText", palUserText}, {"bash", bashColour},
-	// The usage screen's charts (usageColours): bright on dark, deeper on light.
-	{"chartBlue", lipgloss.AdaptiveColor{Dark: "#54a0ff", Light: "#1f6fd1"}},
-	{"chartViolet", lipgloss.AdaptiveColor{Dark: "#aa78ff", Light: "#6f3fd6"}},
-	{"chartPink", lipgloss.AdaptiveColor{Dark: "#d696ff", Light: "#9a3fd0"}},
-	{"chartGreen", lipgloss.AdaptiveColor{Dark: "#34e096", Light: "#0a8a5a"}},
-	{"chartRed", lipgloss.AdaptiveColor{Dark: "#ff5860", Light: "#cc2a33"}},
-	{"chartYellow", lipgloss.AdaptiveColor{Dark: "#ffcd52", Light: "#a87400"}},
 }
 
 // theme is how paint changes a frame: set once by setupTheme, before the

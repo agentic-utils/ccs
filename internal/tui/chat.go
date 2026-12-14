@@ -62,7 +62,7 @@ func (m model) selectedLive() bool {
 // end up in the message box; the search gets typing back only when asked
 // (Esc in the box, or a click on the search row).
 func (m *model) selectionMoved() {
-	m.chatFocus = m.selectedLive() && !m.boxHidden() && !m.showUsage
+	m.chatFocus = m.selectedLive() && !m.boxHidden()
 	m.heldFocus, m.heldAutoAt, m.menuLeft = false, time.Time{}, ""
 	// A held prompt's outcome belongs to its session: it goes with the selection.
 	if m.heldNoteFor != "" && (len(m.filtered) == 0 || m.filtered[m.cursor].conv.SessionID != m.heldNoteFor) {
@@ -103,7 +103,7 @@ func (m *model) syncChatDraft() {
 // waits). Zero unless a live session is selected.
 // It is never more than paneRoom, so the preview's share is never negative.
 func (m model) chatRows() int {
-	if m.showUsage || !m.selectedLive() || m.listOnly() {
+	if !m.selectedLive() || m.listOnly() {
 		return 0
 	}
 	n := 4 + len(m.runLines())
@@ -373,7 +373,7 @@ func mn(m model, h mcp.HeldPrompt) *heldMenu {
 
 // chatTarget is the live session the fast refresh follows: the selected one.
 func (m model) chatTarget() (transcript.Conversation, bool) {
-	if m.showUsage || !m.selectedLive() {
+	if !m.selectedLive() {
 		return transcript.Conversation{}, false
 	}
 	return m.filtered[m.cursor].conv, true

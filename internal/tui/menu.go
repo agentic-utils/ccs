@@ -118,7 +118,7 @@ func (m *model) showMenu(h mcp.HeldPrompt, ok bool) {
 }
 
 // heldShown is the held prompt on screen: the bottom pane's, while nothing
-// covers it (the usage screen, help, a popup), so a menu hidden and shown
+// covers it (help, a popup), so a menu hidden and shown
 // again re-arms menuFresh.
 func (m model) heldShown() (mcp.HeldPrompt, bool) {
 	h, _, ok := m.heldDrawn()

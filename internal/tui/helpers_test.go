@@ -148,11 +148,6 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-func usageTestLine(id, reqID string, ts time.Time, in, create, c5, c1, read, out int) string {
-	return fmt.Sprintf(`{"type":"assistant","timestamp":%q,"requestId":%q,"message":{"id":%q,"usage":{"input_tokens":%d,"cache_creation_input_tokens":%d,"cache_read_input_tokens":%d,"output_tokens":%d,"cache_creation":{"ephemeral_5m_input_tokens":%d,"ephemeral_1h_input_tokens":%d}}}}`,
-		ts.UTC().Format(time.RFC3339), reqID, id, in, create, read, out, c5, c1) + "\n"
-}
-
 func mouseModel(t *testing.T) model {
 	t.Helper()
 	var convs []transcript.Conversation

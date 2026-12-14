@@ -254,10 +254,10 @@
     }
     boxKeys = !!s.boxFocus;
     sel = s.sel;
-    // A popup, or the usage screen, on top.
+    // A popup on top.
     const popup = !!(s.modal && s.modal.length);
     if (popup) {
-      lines(modal, s.modal); modal.hidden = false; modal.classList.toggle("full", !!s.usage);
+      lines(modal, s.modal); modal.hidden = false;
     } else modal.hidden = true;
     // The box is back for the same session it had the keys in: give them
     // back, as ccs gives its own box the keys after a question is answered.

@@ -73,14 +73,11 @@ func TestSearchOrderRunningThenNameHits(t *testing.T) {
 	}
 }
 
-// A search ignores sections: a pinned or put-away match takes its place in
-// the flat order, and no section heading is drawn.
+// A search ignores sections: a pinned match takes its place in the flat
+// order, and no section heading is drawn.
 func TestSearchOrderIgnoresSections(t *testing.T) {
 	m := searchOrderModel(t)
-	m.marks = &sessionMarks{
-		Pinned:  []string{"closed-msg"},
-		Snoozed: map[string]time.Time{"live-msg": time.Now().Add(time.Hour)},
-	}
+	m.marks = &sessionMarks{Pinned: []string{"closed-msg"}}
 	m.textInput.SetValue("deploy")
 	m.updateFilter()
 	want := "live-tag,live-name,kid,live-msg,closed-name,closed-msg,parent"

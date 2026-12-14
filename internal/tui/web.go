@@ -491,8 +491,7 @@ type webSnap struct {
 	boxFocus bool     // ccs's box has the keys: typing on the page belongs in the page's box
 	boxText  string   // what the TUI's message box holds (an image's [Image #N] lands here)
 	live     bool
-	modal    []string // the popup on top, or the usage screen
-	usage    bool
+	modal    []string // the popup on top
 	keys     [][2]string
 }
 
@@ -512,7 +511,7 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 	if !req.force && req.gen == m.viewGen && req.clock == clock {
 		return nil
 	}
-	s := &webSnap{gen: m.viewGen, clock: clock, query: m.freeQuery(), keys: m.shortcuts(), usage: m.showUsage}
+	s := &webSnap{gen: m.viewGen, clock: clock, query: m.freeQuery(), keys: m.shortcuts()}
 	// Drawn at the page's size, not the terminal's: m is this call's copy,
 	// so the terminal's own frame is untouched.
 	topCols := m.width
@@ -555,9 +554,6 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 			}
 		}
 		s.rows = append(s.rows, row)
-	}
-	if m.showUsage && m.width > 0 && m.height > 0 {
-		s.modal = strings.Split(m.usageView(m.height-2), "\n")
 	}
 	for _, p := range m.overPopups() {
 		if p.open {
@@ -821,7 +817,6 @@ type webPage struct {
 	Live     bool      `json:"live"`
 	Pins     []webPin  `json:"pins,omitempty"` // the user messages' first lines, to pin as the terminal does
 	Modal    []string  `json:"modal"`
-	Usage    bool      `json:"usage"`
 	Keys     []webKeyH `json:"keys"`
 }
 
@@ -866,7 +861,7 @@ type webKeyH struct {
 // page is the snapshot as the page reads it: the conversation's last
 // bodyLines lines, left out (BodySame) when sent says the page has them.
 func (s *webServer) page(snap *webSnap, cols, bodyLines int, sent *webBodySent) webPage {
-	p := webPage{Sel: snap.sel, Box: snap.box, BoxFocus: snap.boxFocus, BoxText: snap.boxText, Live: snap.live, Usage: snap.usage}
+	p := webPage{Sel: snap.sel, Box: snap.box, BoxFocus: snap.boxFocus, BoxText: snap.boxText, Live: snap.live}
 	p.Top = ansiLines(snap.top)
 	if snap.acct[1] > snap.acct[0] {
 		p.Acct = snap.acct[:]

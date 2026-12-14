@@ -114,15 +114,6 @@ func TestTabEarlierTiersBeatPRs(t *testing.T) {
 	}
 }
 
-// A snoozed session is never a stop, PRs or not.
-func TestTabPRsSkipPutAway(t *testing.T) {
-	m := prTabModel(t)
-	m.marks.Snoozed = map[string]time.Time{"menu": time.Now().Add(time.Hour)}
-	if m = tab(m); selected(m) == "menu" || m.attention(m.filtered[m.cursor].conv) != attentionOpenPR {
-		t.Fatalf("menu is snoozed: on %s, want one with an open PR", selected(m))
-	}
-}
-
 // The header asks where Tab goes on every frame: one look at each session's
 // PRs, not one per tier and again over the hidden ones. With nothing needing
 // you that was five passes over the list and five over every session.

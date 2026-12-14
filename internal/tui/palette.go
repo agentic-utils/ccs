@@ -39,7 +39,7 @@ type paletteRow struct {
 // paletteSeq turns a key label from shortcuts into the key presses that run
 // it, or nil when it isn't one action a replay can run (moving around,
 // typing, a menu's keys, and ?, which after a search's text types a ?).
-// A chord's letter may carry an alternative after a slash (^T Y/esc),
+// A chord's letter may carry an alternative after a slash (^X D/esc),
 // which is dropped.
 func paletteSeq(label string) []tea.KeyMsg {
 	named := map[string]tea.KeyMsg{

@@ -767,12 +767,6 @@ func TestWebPopupIsCentredOnThePage(t *testing.T) {
 			t.Fatalf("#modal must be centred on the window (%s): %s", want, rule)
 		}
 	}
-	// The usage screen fills the window instead, and must undo the centring.
-	_, rest, _ = strings.Cut(css, "\n#modal.full {")
-	full, _, _ := strings.Cut(rest, "}")
-	if !strings.Contains(full, "transform: none") || !strings.Contains(full, "inset: 3vh 2vw") {
-		t.Fatalf("#modal.full must fill the window: %s", full)
-	}
 }
 
 // The page pins the user message the part in view answers, as the terminal

@@ -19,7 +19,7 @@ func historyModel(t *testing.T) model {
 	}
 	m := initialModel(buildItems(convs), "", nil)
 	m.width, m.height = 140, 30
-	m.marks = &sessionMarks{Since: now, Seen: map[string]time.Time{}, Snoozed: map[string]time.Time{}, Settled: map[string]string{}}
+	m.marks = &sessionMarks{Since: now, Seen: map[string]time.Time{}}
 	m.sortList()
 	return m
 }
@@ -87,23 +87,24 @@ func TestHistoryKeysMoveByWordWithText(t *testing.T) {
 	}
 }
 
-func TestUndoSnooze(t *testing.T) {
+// ^Z undoes a pin: the note says what happened and how to undo it, the
+// undo is saved, the cursor stays, and there's one level only.
+func TestUndoPin(t *testing.T) {
 	m := historyModel(t)
 	m = jump(m, "b")
-	m, _ = chord(m, "z")
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("2")}) // for an hour
-	if _, ok := m.marks.Snoozed["b"]; !ok {
-		t.Fatal("not snoozed")
+	m, _ = chord(m, "p")
+	if p := m.marks.Pinned; len(p) != 1 || p[0] != "b" {
+		t.Fatalf("not pinned: %v", p)
 	}
-	if !strings.Contains(m.noteMsg, "snoozed it") || !strings.Contains(m.noteMsg, "^Z undo") {
+	if !strings.Contains(m.noteMsg, "pinned it") || !strings.Contains(m.noteMsg, "^Z undo") {
 		t.Errorf("the note says what happened and how to undo it: %q", m.noteMsg)
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlZ})
-	if len(m.marks.Snoozed) != 0 || len(m.marks.Settled) != 0 {
-		t.Errorf("^Z puts the marks back: %+v %+v", m.marks.Snoozed, m.marks.Settled)
+	if len(m.marks.Pinned) != 0 || !strings.Contains(m.noteMsg, "undid: pinned it") {
+		t.Errorf("^Z unpins it: %v %q", m.marks.Pinned, m.noteMsg)
 	}
-	if got := loadMarks(); len(got.Snoozed) != 0 {
-		t.Errorf("the undo is saved: %+v", got.Snoozed)
+	if got := loadMarks(); len(got.Pinned) != 0 {
+		t.Errorf("the undo is saved: %v", got.Pinned)
 	}
 	if m.selectedSession() != "b" {
 		t.Errorf("the cursor stays on it, got %q", m.selectedSession())
@@ -111,6 +112,31 @@ func TestUndoSnooze(t *testing.T) {
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlZ})
 	if !strings.Contains(m.noteMsg, "nothing to undo") {
 		t.Errorf("one level only: %q", m.noteMsg)
+	}
+}
+
+// ^X Z put a session away before snooze went: now it's an unknown chord and
+// changes nothing, so ^Z has nothing to undo after it.
+func TestCtrlXZDoesNothing(t *testing.T) {
+	m := historyModel(t)
+	m = jump(m, "b")
+	order := func(m model) (ids []string) {
+		for _, it := range m.filtered {
+			ids = append(ids, it.conv.SessionID)
+		}
+		return ids
+	}
+	before := order(m)
+	m, _ = chord(m, "z")
+	if got := order(m); strings.Join(got, ",") != strings.Join(before, ",") || m.selectedSession() != "b" {
+		t.Errorf("^X Z moved nothing: %v, was %v, on %q", got, before, m.selectedSession())
+	}
+	if m.popupOpen() || len(m.marks.Pinned) != 0 {
+		t.Errorf("no picker opens and no mark changes: popup %v pins %v", m.popupOpen(), m.marks.Pinned)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlZ})
+	if !strings.Contains(m.noteMsg, "nothing to undo") {
+		t.Errorf("nothing to undo after ^X Z: %q", m.noteMsg)
 	}
 }
 
@@ -133,14 +159,13 @@ func TestUndoPinRestoresOrder(t *testing.T) {
 func TestUndoAfterTheWindowDoesNothing(t *testing.T) {
 	m := historyModel(t)
 	m = jump(m, "b")
-	m, _ = chord(m, "z")
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("1")}) // settle
-	if _, ok := m.marks.Settled["b"]; !ok {
-		t.Fatal("not settled")
+	m, _ = chord(m, "p")
+	if len(m.marks.Pinned) != 1 {
+		t.Fatal("not pinned")
 	}
 	m.undo.at = time.Now().Add(-undoWindow - time.Second)
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlZ})
-	if _, ok := m.marks.Settled["b"]; !ok {
+	if len(m.marks.Pinned) != 1 {
 		t.Error("past the window, ^Z changes nothing")
 	}
 	if !strings.Contains(m.noteMsg, "nothing to undo") {

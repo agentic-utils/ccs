@@ -16,7 +16,7 @@ So "one session starts another with a task and finds out how it went" is native,
 
 1. **Seeing and opening background sessions.** They have no terminal, so ccs can't switch to them (like T3 Code's sessions, #171), but unlike those they can be opened: `claude attach <id>` in a new tab.
 2. **Handoff of context** between independently started sessions, with clear provenance.
-3. **Messages to closed sessions**, and work while ccs is closed (snooze wake-ups, auto-focus). Unsolved by anything native.
+3. **Messages to closed sessions**, and work while ccs is closed (auto-focus). Unsolved by anything native.
 
 ## Option 0: native features; ccs observes (recommended first)
 
@@ -41,7 +41,7 @@ Only if handoff between independent sessions proves wanted. Delegation is left t
 
 ## Option B: a `ccs daemon` relay
 
-A launchd agent (`brew services start ccs`) owning `~/.claude/ccs/relay.sock` and a state store; the TUI and `ccs mcp` become clients. Adds queued delivery to closed sessions and background work (snoozes, auto-focus) while the TUI is closed.
+A launchd agent (`brew services start ccs`) owning `~/.claude/ccs/relay.sock` and a state store; the TUI and `ccs mcp` become clients. Adds queued delivery to closed sessions and background work (auto-focus) while the TUI is closed.
 
 What it would need to be safe, from the review:
 
@@ -65,7 +65,7 @@ The running TUI queues and delivers while it's open; `ccs mcp` uses it when it's
 | Open a background session | yes, `claude attach` | yes | yes | yes |
 | Hand off context, live recipient | no | yes | yes | yes |
 | Message a closed session | no | refused | queued | queued while open |
-| Snoozes, auto-focus with ccs closed | no | no | yes | no |
+| Auto-focus with ccs closed | no | no | yes | no |
 | New authority for sessions | none | handoff only, opt-in | start and message, opt-in | as B |
 | New moving parts | none | one MCP tool | daemon, store, protocol | server inside the TUI |
 | Effort | small | medium | large | medium-large |

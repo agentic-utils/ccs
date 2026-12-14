@@ -58,11 +58,9 @@ func filterModel(t *testing.T) model {
 	}
 	m.heldPrompt = map[string]mcp.HeldPrompt{"held": {}}
 	m.marks = &sessionMarks{
-		Since:   now.Add(-30 * 24 * time.Hour),
-		Seen:    map[string]time.Time{"quiet": now, "gone": now, "pinme": now, "napping": now, "restful": now, "cx": now, "cxexec": now, "ag": now, "sub": now, "waiter": now, "held": now, "asker": now, "worker": now},
-		Pinned:  []string{"pinme"},
-		Snoozed: map[string]time.Time{"napping": now.Add(time.Hour)},
-		Settled: map[string]string{"restful": ago(3 * 24 * time.Hour)},
+		Since:  now.Add(-30 * 24 * time.Hour),
+		Seen:   map[string]time.Time{"quiet": now, "gone": now, "pinme": now, "napping": now, "restful": now, "cx": now, "cxexec": now, "ag": now, "sub": now, "waiter": now, "held": now, "asker": now, "worker": now},
+		Pinned: []string{"pinme"},
 	}
 	old := prsOf
 	prsOf = func(c transcript.Conversation) []string { return c.PRs }
@@ -103,8 +101,6 @@ func TestSearchFiltersEachQualifier(t *testing.T) {
 		{"is:closed", []string{"ag", "cx", "gone", "napping", "pinme", "restful", "sub"}}, // the headless run stays hidden
 		{"-is:live", []string{"ag", "cx", "gone", "napping", "pinme", "restful", "sub"}},
 		{"is:pinned", []string{"pinme"}},
-		{"is:snoozed", []string{"napping"}},
-		{"is:settled", []string{"restful"}},
 		{"is:headless", []string{"cxexec"}},
 		{"pr:any", []string{"finished", "gone", "worker"}},
 		{"pr:ready", []string{"finished"}},

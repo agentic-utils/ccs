@@ -1,5 +1,5 @@
 // Package tui is ccs's terminal UI, the bubbletea model with its list,
-// preview, message box, popups and usage screen, and its command line
+// preview, message box, popups, and its command line
 // (Main), which dispatches the subcommands to the other internal packages.
 package tui
 
@@ -171,7 +171,7 @@ Examples:
   ccs buyer -- --plan                Search "buyer", resume with plan mode
 
 Search filters (mixed with words; -is:closed and the like negate):
-  is:waiting|asked|busy|done|idle|live|closed|pinned|snoozed|settled|unread
+  is:waiting|asked|busy|done|idle|live|closed|pinned|unread
                    The session's state, as its title's colour shows it
   is:headless      Headless runs, hidden otherwise
   pr:any|ready|failing|open|merged
@@ -248,8 +248,6 @@ Key bindings:
                   when it has none), or hide them again; a click on the line too
   Ctrl+X P        Pin it to the top of the list (again to unpin)
   Alt+Up/Down     Move it among the pinned sessions
-  Ctrl+X Z        Put it away: settle until its next message, or snooze it
-                  (again to bring it back)
   Ctrl+X E        Edit its name, as /rename does (not while it's open in claude)
   Ctrl+X F        Show or hide its details under the summary line (clicking the line does too)
   Ctrl+X X        Shrink its file, keeping the dialogue; asks first, loses
@@ -345,10 +343,7 @@ Key bindings:
   Shift+Tab       The same, backwards: the one before the selection
   Alt+Left/Right  Back and forward through the sessions you selected (on an
                   empty search or message box; after text they move by word)
-  Ctrl+Z          Undo the last pin, unpin, pin move, snooze, settle or wake,
-                  within 10 seconds
-  Ctrl+T Y        Your usage: token use of every session in the last 12h, and
-                  your allowance (Ctrl+T Y or Esc to go back)
+  Ctrl+Z          Undo the last pin, unpin or pin move, within 10 seconds
   Ctrl+L          What changed in each ccs release
   ?               Show the shortcuts that apply right now (on an empty search or
                   message box; after text it types a ?)
@@ -670,7 +665,6 @@ func Main(v string) {
 			m.upgrade = selfupdate.ChooseUpgrader(exe)
 		}
 	}
-	m.usageExclude = excludeDirs
 	m.fetchPRs = github.FetchPRs()
 	if m.fetchPRs != nil { // each PR as an earlier run last knew it: merged and closed never asked again, open ones shown until their lookup lands
 		for u, p := range github.KnownPRs() {

@@ -90,16 +90,6 @@ func TestTabCyclesWithinATier(t *testing.T) {
 	}
 }
 
-// Snoozed or settled sessions are never a stop, whatever their tier.
-func TestTabSkipsPutAwaySessions(t *testing.T) {
-	m := attentionModel(t)
-	m.setStat("menu", sessions.SessionStat{Status: "busy", Since: time.Now()})
-	m.marks.Snoozed = map[string]time.Time{"asks": time.Now().Add(time.Hour)}
-	if m = tab(m); selected(m) != "live" {
-		t.Fatalf("asks is snoozed: on %s, want live", selected(m))
-	}
-}
-
 // A done one is read once you've looked at it and moved on, by the usual
 // rule: Tab doesn't mark it, and the one being read isn't a stop. With
 // nothing left, Tab says so.

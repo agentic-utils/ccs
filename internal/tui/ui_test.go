@@ -1052,11 +1052,6 @@ func TestHelpPopup(t *testing.T) {
 		t.Errorf("popup should list only the keys that apply:\n%s", v)
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
-	m.showUsage = true
-	if m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("?")}); m.helpOpen {
-		t.Error("the usage screen lists all its keys, so ? should do nothing there")
-	}
-	m.showUsage = false
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("?")})
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
 	if !m.helpOpen || m.textInput.Value() != "" {
@@ -1558,7 +1553,7 @@ func TestHeaderTogglesGreyWithOnGreen(t *testing.T) {
 	m.autoFocus, m.autoFocusTarget, m.autoUpdate = true, focusCCS, false
 	head := strings.Split(m.View(), "\n")[0]
 	plain := strip2(head)
-	if !strings.HasSuffix(plain, "^T A auto-focus: ccs  ^T I auto-update off   ^T Y usage  ^T F commands  ? help  ^C quit") {
+	if !strings.HasSuffix(plain, "^T A auto-focus: ccs  ^T I auto-update off   ^T F commands  ? help  ^C quit") {
 		t.Errorf("the toggles sit on the right, before the key hints: %q", plain)
 	}
 	if !strings.Contains(head, "auto-focus: \033[32mccs\033[90m") || !strings.Contains(head, "auto-update off") || strings.Contains(head, "\033[33m^") {
@@ -1598,7 +1593,7 @@ func TestQuestionMarkHelpOnlyOnAnEmptySearch(t *testing.T) {
 	if m, _ = key(m, q); m.helpOpen || m.textInput.Value() != "why?" {
 		t.Errorf("with a search typed, ? is text: help=%v search=%q", m.helpOpen, m.textInput.Value())
 	}
-	if head := strip2(strings.Split(m.View(), "\n")[0]); !strings.HasSuffix(head, "auto-focus off   ^T Y usage  ^T F commands  ? help  ^C quit") || strings.Contains(head, "^T G") {
+	if head := strip2(strings.Split(m.View(), "\n")[0]); !strings.HasSuffix(head, "auto-focus off   ^T F commands  ? help  ^C quit") || strings.Contains(head, "^T G") {
 		t.Errorf("header keys: %q", head)
 	}
 }
@@ -1736,7 +1731,6 @@ func TestEveryChordHasAHint(t *testing.T) {
 		func(m *model) { m.helpOpen = true },
 		func(m *model) { m.notesOpen = true },
 		func(m *model) { m.linksOpen = true },
-		func(m *model) { m.snoozeOpen = true },
 		func(m *model) { m.autoFocusOpen = true },
 		func(m *model) { m.webMenuOpen = true },
 		func(m *model) { m.rcOpen = true },
@@ -1816,7 +1810,7 @@ func TestScrollingDoesntSort(t *testing.T) {
 		{SessionID: "a", LastTimestamp: "2026-01-02"}, {SessionID: "b", LastTimestamp: "2026-01-01"},
 	}), "", nil)
 	m.width, m.height = 120, 30
-	m.marks = &sessionMarks{Settled: map[string]string{"a": "2026-01-02"}} // put away: a sort takes it to the bottom
+	m.marks = &sessionMarks{Pinned: []string{"b"}} // pinned: a sort takes it to the top
 	for _, msg := range []tea.Msg{tea.KeyMsg{Type: tea.KeyDown}, tea.MouseMsg{Button: tea.MouseButtonWheelUp, Action: tea.MouseActionPress}} {
 		res, _ := m.Update(msg)
 		if m = res.(model); m.filtered[0].conv.SessionID != "a" {

@@ -47,33 +47,28 @@ func TestTabCyclesThroughWaitingSessions(t *testing.T) {
 		t.Fatalf("two sessions wait: %v", order)
 	}
 	for i, want := range []string{order[0], order[1], order[0]} {
-		if m = tab(m); m.showUsage || selected(m) != want {
-			t.Fatalf("Tab %d: on %s (usage %v), want %s", i+1, selected(m), m.showUsage, want)
+		if m = tab(m); selected(m) != want {
+			t.Fatalf("Tab %d: on %s, want %s", i+1, selected(m), want)
 		}
 	}
 }
 
-// A question ccs holds counts, even before its status says waiting; a
-// snoozed one doesn't; with nothing waiting, Tab only says so: it's never
-// the usage screen.
-func TestTabCountsHeldSkipsSnoozedElseNothing(t *testing.T) {
+// A question ccs holds counts, even before its status says waiting; with
+// nothing waiting, Tab only says so.
+func TestTabCountsHeldElseNothing(t *testing.T) {
 	m := waitModel(t)
 	m.width, m.height = 140, 40
 	m.sortList()
 	before := selected(m)
-	if m = tab(m); m.showUsage || selected(m) != before || m.noteMsg != "nothing needs you" || m.errorMsg != m.noteMsg {
-		t.Fatalf("nothing waits: Tab stays on the list (%s, usage %v) with a grey note (%q)", selected(m), m.showUsage, m.errorMsg)
+	if m = tab(m); selected(m) != before || m.noteMsg != "nothing needs you" || m.errorMsg != m.noteMsg {
+		t.Fatalf("nothing waits: Tab stays on the list (%s) with a grey note (%q)", selected(m), m.errorMsg)
 	}
 	m.heldPrompt = map[string]mcp.HeldPrompt{"asks": {ID: "h1", Session: "asks", Tool: "Bash"}}
 	// Since now: nothing is done and unread, so only the held question could count.
-	m.marks = &sessionMarks{Since: time.Now(), Snoozed: map[string]time.Time{"asks": time.Now().Add(time.Hour)}}
-	if m.anyWaiting() {
-		t.Fatal("a snoozed session doesn't count")
-	}
 	m.marks = &sessionMarks{Since: time.Now()}
 	m.cursor = len(m.filtered) - 1
-	if m = tab(m); m.showUsage || selected(m) != "asks" {
-		t.Fatalf("a held question counts: on %s usage %v", selected(m), m.showUsage)
+	if m = tab(m); selected(m) != "asks" {
+		t.Fatalf("a held question counts: on %s", selected(m))
 	}
 }
 
@@ -92,55 +87,28 @@ func TestTabClearsASearchHidingTheTarget(t *testing.T) {
 	}
 }
 
-// The header says what Tab does, and ^T Y opens the usage screen while
-// sessions wait.
-func TestTabHintAndUsageChord(t *testing.T) {
+// The header says what Tab does only while something needs you.
+func TestTabHint(t *testing.T) {
 	m := waitModel(t)
 	m.width, m.height = 160, 40
 	m.sortList()
-	if head := strip2(strings.Split(m.View(), "\n")[0]); strings.Contains(head, "tab ") || !strings.Contains(head, "^T Y usage") {
-		t.Errorf("nothing waits: no Tab hint, ^T Y usage: %q", head)
+	if head := strip2(strings.Split(m.View(), "\n")[0]); strings.Contains(head, "tab ") || strings.Contains(head, "^T Y") {
+		t.Errorf("nothing waits: no Tab hint, no usage key: %q", head)
 	}
 	m = tabModel(t)
 	m.width = 160
-	head := strip2(strings.Split(m.View(), "\n")[0])
-	if !strings.Contains(head, "tab needs you") || !strings.Contains(head, "^T Y usage") {
+	if head := strip2(strings.Split(m.View(), "\n")[0]); !strings.Contains(head, "tab needs you") {
 		t.Errorf("something waits: %q", head)
-	}
-	if m = usageChord(m); !m.showUsage {
-		t.Fatal("^T Y opens the usage screen while sessions wait")
-	}
-	if m = usageChord(m); m.showUsage {
-		t.Fatal("^T Y again goes back")
 	}
 }
 
-// The usage screen is ^T Y's alone: Esc and ^T Y go back, and Tab there goes
-// back to the list and on to the next waiting session.
-func TestUsageScreenOnlyByChord(t *testing.T) {
+// ^T Y did nothing once the usage screen went: an unknown chord.
+func TestUsageChordDoesNothing(t *testing.T) {
 	m := tabModel(t)
 	m.width, m.height = 160, 40
-	if m = usageChord(m); !m.showUsage {
-		t.Fatal("^T Y opens the usage screen")
-	}
-	if v := strip2(m.View()); !strings.Contains(v, "esc back") || strings.Contains(v, "tab back") {
-		t.Errorf("the usage screen's hints say esc goes back: %q", strings.Split(v, "\n")[0])
-	}
-	if m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc}); m.showUsage {
-		t.Fatal("Esc goes back from the usage screen")
-	}
-	if m = usageChord(usageChord(m)); m.showUsage {
-		t.Fatal("^T Y again goes back")
-	}
-	m = usageChord(m)
-	if m = tab(m); m.showUsage || !m.needsYou(m.filtered[m.cursor].conv) {
-		t.Fatalf("Tab on the usage screen goes back and to a waiting session (%s, usage %v)", selected(m), m.showUsage)
-	}
-	idle := waitModel(t)
-	idle.width, idle.height = 160, 40
-	idle.sortList()
-	idle = usageChord(idle)
-	if idle = tab(idle); idle.showUsage {
-		t.Fatal("Tab on the usage screen with nothing waiting just goes back")
+	before, view := selected(m), strip2(m.View())
+	m = press(keyType(m, tea.KeyCtrlT), "y")
+	if selected(m) != before || m.chordT || m.textInput.Value() != "" {
+		t.Errorf("^T Y changes nothing: on %s, search %q\n%s\nwas\n%s", selected(m), m.textInput.Value(), strip2(m.View()), view)
 	}
 }

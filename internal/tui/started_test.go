@@ -25,7 +25,7 @@ func startedModel(t *testing.T) model {
 		mk("a", "10:00", "10:30", "done."), mk("b", "11:00", "11:05", "done."), mk("c", "09:00", "12:00", "done."),
 	}), "", nil)
 	m.width, m.height = 120, 30
-	m.marks = &sessionMarks{Since: time.Date(2026, 10, 23, 0, 0, 0, 0, time.UTC), Seen: map[string]time.Time{}, Settled: map[string]string{}, Snoozed: map[string]time.Time{}}
+	m.marks = &sessionMarks{Since: time.Date(2026, 10, 23, 0, 0, 0, 0, time.UTC), Seen: map[string]time.Time{}}
 	m.live = map[string]bool{"a": true, "b": true, "c": true}
 	m.chatStatus = map[string]sessions.SessionStat{"a": {Status: "idle"}, "b": {Status: "idle"}, "c": {Status: "idle"}}
 	m.sortList()
@@ -97,25 +97,22 @@ func TestStartedFallsBackToFileBirth(t *testing.T) {
 	}
 }
 
-// Pins stay on top in pin order; settled then snoozed sessions sit at the
-// bottom, whatever their start.
-func TestPinsTopPutAwayBottom(t *testing.T) {
+// Pins stay on top under their heading, whatever their start; the rest go
+// newest started first.
+func TestPinsTop(t *testing.T) {
 	m := startedModel(t)
 	m.marks.Pinned = []string{"c"}
-	m.marks.Settled["b"] = "2026-10-23T11:05:00Z"
-	m.sortList()
-	if got := startOrder(m); got != "c,a,b" {
-		t.Errorf("pinned on top, settled at the bottom: %s", got)
-	}
-	v := listView(m)
-	if !strings.Contains(v, "pinned 1") || !strings.Contains(v, "settled 1") || strings.Index(v, "pinned") > strings.Index(v, "settled") {
-		t.Errorf("the pinned and settled headings stay:\n%s", v)
-	}
-	m.marks.Pinned = nil
-	m.marks.Snoozed["a"] = time.Now().Add(time.Hour)
 	m.sortList()
 	if got := startOrder(m); got != "c,b,a" {
-		t.Errorf("settled, then snoozed, at the bottom: %s", got)
+		t.Errorf("pinned on top: %s", got)
+	}
+	if v := listView(m); !strings.Contains(v, "pinned 1") {
+		t.Errorf("the pinned heading stays:\n%s", v)
+	}
+	m.marks.Pinned = nil
+	m.sortList()
+	if got := startOrder(m); got != "b,a,c" {
+		t.Errorf("unpinned, newest started first: %s", got)
 	}
 }
 

@@ -20,7 +20,7 @@ import (
 // session, with ccs's preview header in a thin pane over it. tmux's borders
 // stand in for ccs's rules. Sessions it can't
 // borrow (not on ccs's tmux server, Codex, an app, a subagent row), the
-// table layout, a typed search and the usage screen keep ccs's own view, the
+// table layout, and a typed search keep ccs's own view, the
 // borrowed pane going back first.
 
 // paneBorrower is sessions.Borrower, an interface so tests can stub it.
@@ -69,7 +69,7 @@ func (m model) paneShown() bool {
 // borrowTarget is the session whose pane should be beside the list now, ""
 // for none.
 func (m model) borrowTarget() string {
-	if !m.realPane || m.borrower == nil || m.table || m.searching() || m.showUsage || m.orderingTabs || len(m.filtered) == 0 {
+	if !m.realPane || m.borrower == nil || m.table || m.searching() || m.orderingTabs || len(m.filtered) == 0 {
 		return ""
 	}
 	conv := m.filtered[m.cursor].conv

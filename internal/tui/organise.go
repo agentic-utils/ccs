@@ -1,20 +1,13 @@
 package tui
 
 import (
-	"fmt"
-	"strings"
-
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
-
 	"github.com/agentic-utils/ccs/internal/state"
-	"github.com/agentic-utils/ccs/internal/stats"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
@@ -25,11 +18,8 @@ type sessionMarks struct {
 	Since  time.Time            `json:"since"` // first run: nothing that finished before it is done
 	Seen   map[string]time.Time `json:"seen,omitempty"`
 	Pinned []string             `json:"pinned,omitempty"`
-	// Snoozed sessions sit in the snoozed section until a time; settled ones
-	// until their last message changes (kept here as it was). Either comes
-	// back early when it waits on a menu or prompt.
-	Snoozed map[string]time.Time `json:"snoozed,omitempty"`
-	Settled map[string]string    `json:"settled,omitempty"`
+	// An older ccs also kept "snoozed" and "settled" here; they're ignored
+	// on load and gone on the next save.
 }
 
 // loadMarks reads them; with no file, everything so far counts as seen.
@@ -44,17 +34,6 @@ func loadMarks() *sessionMarks {
 	}
 	if s.Seen == nil {
 		s.Seen = map[string]time.Time{}
-	}
-	if s.Snoozed == nil {
-		s.Snoozed = map[string]time.Time{}
-	}
-	if s.Settled == nil {
-		s.Settled = map[string]string{}
-	}
-	for id, t := range s.Snoozed { // woken while ccs wasn't running
-		if time.Now().After(t) {
-			delete(s.Snoozed, id)
-		}
 	}
 	for id, t := range s.Seen { // older than any session the list shows
 		if time.Since(t) > 365*24*time.Hour {
@@ -169,129 +148,4 @@ func (m *model) movePin(by int) {
 	m.marks.save()
 	m.sortList()
 	m.changedMarks(map[int]string{-1: "moved it up", 1: "moved it down"}[by])
-}
-
-// Put-away states (putAway), each a section at the bottom of the list.
-const (
-	awake = iota
-	settled
-	snoozed
-)
-
-// putAway is whether c is settled or snoozed now. A session waiting on a
-// menu or prompt is always awake: a question is never put away.
-func (m *model) putAway(c transcript.Conversation) int {
-	if m.marks == nil || m.live[c.SessionID] && m.waitSignal(c) == waitPrompt {
-		return awake
-	}
-	if t, ok := m.marks.Snoozed[c.SessionID]; ok && time.Now().Before(t) {
-		return snoozed
-	}
-	if last, ok := m.marks.Settled[c.SessionID]; ok && last == c.LastTimestamp {
-		return settled
-	}
-	return awake
-}
-
-// snoozeChoice is one line of the ^X Z picker: a time to snooze until, or
-// settle (zero until).
-type snoozeChoice struct {
-	label string
-	until time.Time
-}
-
-// snoozeChoices are the ^X Z picker's lines, from now.
-func snoozeChoices(now time.Time) []snoozeChoice {
-	morning := time.Date(now.Year(), now.Month(), now.Day()+1, 9, 0, 0, 0, now.Location())
-	return []snoozeChoice{
-		{"until it does something (settle)", time.Time{}},
-		{"for an hour", now.Add(time.Hour)},
-		{"for 4 hours", now.Add(4 * time.Hour)},
-		{"until tomorrow " + morning.Format("Mon 15:04"), morning},
-	}
-}
-
-// snoozeFeatures count each snoozeChoices entry, in its order.
-var snoozeFeatures = []stats.Feature{"tui.snooze_settle", "tui.snooze_1h", "tui.snooze_4h", "tui.snooze_tomorrow"}
-
-func recordSnooze(i int) {
-	if i >= 0 && i < len(snoozeFeatures) {
-		stats.Record(snoozeFeatures[i], stats.Key)
-	}
-}
-
-// putAwayNow settles or snoozes the selected session as chosen in the picker.
-func (m *model) putAwayNow(choice snoozeChoice) {
-	if m.marks == nil || len(m.filtered) == 0 {
-		return
-	}
-	c := m.filtered[m.cursor].conv
-	m.rememberMarks()
-	what := "settled it"
-	if choice.until.IsZero() {
-		m.marks.Settled[c.SessionID] = c.LastTimestamp
-	} else {
-		m.marks.Snoozed[c.SessionID] = choice.until
-		what = "snoozed it"
-	}
-	m.marks.save()
-	m.sortList()
-	m.changedMarks(what)
-}
-
-// wake brings a settled or snoozed session back.
-func (m *model) wake(id string) {
-	delete(m.marks.Snoozed, id)
-	delete(m.marks.Settled, id)
-	m.marks.save()
-	m.sortList()
-}
-
-// snoozePopup is the ^X Z picker.
-func (m model) snoozePopup() string {
-	var b strings.Builder
-	b.WriteString("\033[1mPut it away\033[0m\n\n")
-	for i, c := range snoozeChoices(time.Now()) {
-		row := fmt.Sprintf("%d %s", i+1, c.label)
-		if i == m.snoozeCursor {
-			row = "\033[1m› " + row + "\033[0m"
-		} else {
-			row = "  " + row
-		}
-		b.WriteString(row + "\n")
-	}
-	b.WriteString("\n\033[90mback early if it waits on you\033[0m\n")
-	b.WriteString("\n\033[90m" + hints("↑↓", "move", keyEnter, "put away", "1-4", "pick", "^X Z/"+keyEsc, "close") + "\033[0m")
-	return lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(palAccent).
-		Padding(1, 3).
-		Render(b.String())
-}
-
-// snoozeKey handles a key while the ^X Z picker is open.
-func (m model) snoozeKey(k string) (tea.Model, tea.Cmd) {
-	choices := snoozeChoices(time.Now())
-	switch k {
-	case "esc", "^x z":
-		m.snoozeOpen = false
-	case "ctrl+c":
-		m.quitting = true
-		return m, tea.Quit
-	case "up", "ctrl+p":
-		m.snoozeCursor = max(m.snoozeCursor-1, 0)
-	case "down", "ctrl+n":
-		m.snoozeCursor = min(m.snoozeCursor+1, len(choices)-1)
-	case "enter":
-		m.snoozeOpen = false
-		recordSnooze(m.snoozeCursor)
-		m.putAwayNow(choices[m.snoozeCursor])
-	default:
-		if len(k) == 1 && k[0] >= '1' && int(k[0]-'1') < len(choices) {
-			m.snoozeOpen = false
-			recordSnooze(int(k[0] - '1'))
-			m.putAwayNow(choices[k[0]-'1'])
-		}
-	}
-	return m, nil
 }

@@ -121,7 +121,7 @@ func TestPaletteSeq(t *testing.T) {
 		"^X P":      "ctrl+x p",
 		"^X ^C":     "ctrl+x ctrl+c",
 		"^T V W":    "ctrl+t v w",
-		"^T Y/esc":  "ctrl+t y",
+		"^X D/esc":  "ctrl+x d",
 		"^R":        "ctrl+r",
 		"^Z":        "ctrl+z",
 		"Alt+←":     "alt+left",

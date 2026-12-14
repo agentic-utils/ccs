@@ -205,13 +205,14 @@ func TestBusySelectionRedrawsEachTick(t *testing.T) {
 	}
 }
 
-// A still message doesn't sort, but one in a new minute does: a snooze ends
-// or a cooldown passes with nothing else happening.
+// A still message doesn't sort, but one in a new minute does: a cooldown
+// passes with nothing else happening. Here a pin made behind the list's back
+// stands in for whatever changed.
 func TestStillMessagesSortOnceAMinute(t *testing.T) {
 	at := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
 	m := frameModel(t, &at)
 	m.sortMinute = time.Now().Unix() / 60
-	m.marks = &sessionMarks{Settled: map[string]string{m.filtered[0].conv.SessionID: m.filtered[0].conv.LastTimestamp}}
+	m.marks = &sessionMarks{Pinned: []string{m.filtered[len(m.filtered)-1].conv.SessionID}}
 	first := m.filtered[0].conv.SessionID
 	res, _ := m.Update(heldRetryMsg{})
 	if m = res.(model); m.filtered[0].conv.SessionID != first {

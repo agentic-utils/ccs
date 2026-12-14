@@ -188,26 +188,22 @@ func TestUpdatePopupOverlaysEveryScreen(t *testing.T) {
 	m := initialModel(buildItems([]transcript.Conversation{{SessionID: "s", Title: "Some session", Messages: []transcript.Message{{Role: "user", Text: "x"}}}}), "", nil)
 	m.width, m.height = 140, 40
 	m.upgrade = &selfupdate.Upgrader{InstallFunc: func(string, func(string)) (string, error) { return "", nil }}
-	m.usage = usageData{now: time.Now(), buckets: make([]usageBucketTotals, usageBuckets)}
 	res, _ := m.Update(latestMsg{tag: "v0.37.0"})
 	m = res.(model)
 	strip := regexp.MustCompile("\033\\[[0-9;]*m")
-	for _, usage := range []bool{false, true} {
-		m.showUsage = usage
-		v := strip.ReplaceAllString(m.View(), "")
-		if !strings.Contains(v, "v0.37.0 is available") {
-			t.Errorf("usage=%v: popup not shown", usage)
+	v := strip.ReplaceAllString(m.View(), "")
+	if !strings.Contains(v, "v0.37.0 is available") {
+		t.Error("popup not shown")
+	}
+	if !strings.Contains(v, "coding cli sessions") {
+		t.Error("the screen behind the popup should stay visible")
+	}
+	for i, line := range strings.Split(v, "\n") {
+		if !strings.ContainsAny(line, "│╭╰") { // only the rows the popup covers
+			continue
 		}
-		if !strings.Contains(v, "coding cli sessions") {
-			t.Errorf("usage=%v: the screen behind the popup should stay visible", usage)
-		}
-		for i, line := range strings.Split(v, "\n") {
-			if !strings.ContainsAny(line, "│╭╰") { // only the rows the popup covers
-				continue
-			}
-			if w := utf8.RuneCountInString(line); w > m.width {
-				t.Errorf("usage=%v: line %d is %d wide, over the %d-column screen", usage, i, w, m.width)
-			}
+		if w := utf8.RuneCountInString(line); w > m.width {
+			t.Errorf("line %d is %d wide, over the %d-column screen", i, w, m.width)
 		}
 	}
 }
@@ -227,7 +223,6 @@ func TestUIStateSurvivesRestart(t *testing.T) {
 	before.updateFilter()
 	before.cursor = 0 // "band" matches only "c" (bandana)
 	before.previewScroll = 7
-	before.showUsage = true
 	saved, err := json.Marshal(before.uiState())
 	if err != nil {
 		t.Fatal(err)
@@ -246,17 +241,22 @@ func TestUIStateSurvivesRestart(t *testing.T) {
 	if len(after.filtered) != 1 || after.filtered[after.cursor].conv.SessionID != "c" {
 		t.Errorf("selection not restored: %+v", after.filtered)
 	}
-	if after.previewScroll != 7 || !after.showUsage || after.screenName() != "usage" {
-		t.Errorf("scroll=%d usage=%v", after.previewScroll, after.showUsage)
+	if after.previewScroll != 7 || after.screenName() != "list" {
+		t.Errorf("scroll=%d screen=%s", after.previewScroll, after.screenName())
 	}
-	if after.Init() == nil {
-		t.Error("restored onto the usage screen, Init should load the usage data")
+
+	// A state saved by a ccs that had the usage screen restores onto the list.
+	old := initialModel(buildItems([]transcript.Conversation{mk("z", "zebra")}), "", nil)
+	old.width, old.height = 120, 40
+	old.restore(uiState{Screen: "usage", Selected: "z"})
+	if old.screenName() != "list" || old.filtered[old.cursor].conv.SessionID != "z" || !strings.Contains(strip2(old.View()), "coding cli sessions") {
+		t.Errorf("an old usage state lands on the list: screen %s", old.screenName())
 	}
 
 	// A conversation that no longer exists is skipped, not an error.
 	gone := initialModel(buildItems([]transcript.Conversation{mk("z", "zebra")}), "", nil)
 	gone.restore(uiState{Screen: "list", Selected: "missing"})
-	if gone.cursor != 0 || gone.showUsage {
+	if gone.cursor != 0 {
 		t.Error("restoring a missing selection should leave a sane default")
 	}
 }

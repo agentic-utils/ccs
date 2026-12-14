@@ -30,7 +30,7 @@ func TestBackTabCyclesBackwards(t *testing.T) {
 	}
 	// From the last row (needs nothing) back: the later one first.
 	for i, want := range []string{order[1], order[0], order[1]} {
-		if m = backTab(m); m.showUsage || selected(m) != want {
+		if m = backTab(m); selected(m) != want {
 			t.Fatalf("Shift+Tab %d: on %s, want %s", i+1, selected(m), want)
 		}
 	}
@@ -72,9 +72,8 @@ func TestBackTabTierChoice(t *testing.T) {
 }
 
 // When the search hides every waiting session, Shift+Tab clears it to reach
-// one; with nothing waiting it only says so, and from the usage screen it
-// goes back to the list first.
-func TestBackTabHiddenNoneAndUsage(t *testing.T) {
+// one; with nothing waiting it only says so.
+func TestBackTabHiddenAndNone(t *testing.T) {
 	m := tabModel(t)
 	m.textInput.SetValue("Asking")
 	m.updateFilter()
@@ -86,17 +85,10 @@ func TestBackTabHiddenNoneAndUsage(t *testing.T) {
 	idle.width, idle.height = 140, 40
 	idle.sortList()
 	before := selected(idle)
-	if idle = backTab(idle); idle.showUsage || selected(idle) != before || idle.noteMsg != "nothing needs you" {
+	if idle = backTab(idle); selected(idle) != before || idle.noteMsg != "nothing needs you" {
 		t.Fatalf("nothing waits: stays on %s (now %s), note %q", before, selected(idle), idle.noteMsg)
 	}
 
-	m = tabModel(t)
-	if m = usageChord(m); !m.showUsage {
-		t.Fatal("^T Y opens the usage screen")
-	}
-	if m = backTab(m); m.showUsage || !m.needsYou(m.filtered[m.cursor].conv) {
-		t.Fatalf("Shift+Tab on the usage screen goes back and to a waiting session (%s, usage %v)", selected(m), m.showUsage)
-	}
 }
 
 // The held menu never catches Shift+Tab, as it never catches Tab: it goes

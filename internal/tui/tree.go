@@ -117,7 +117,7 @@ func (m model) foldOwner(i int) (id, name string, ok bool) {
 	if i >= 0 && i < len(m.filtered) && m.hasTopFold() {
 		// No parent's fold above it: the list's own, from any row of the rest
 		// section, or from anywhere once every one of its rows is behind it.
-		if m.filtered[i].familyState == awake || !slices.ContainsFunc(m.filtered, func(it listItem) bool { return it.familyState == awake }) {
+		if m.filtered[i].familyState == restSec || !slices.ContainsFunc(m.filtered, func(it listItem) bool { return it.familyState == restSec }) {
 			return topFoldID, "", true
 		}
 	}
@@ -576,7 +576,7 @@ var foldsTop = true
 // running: c counts as running for the closed folds: open in claude or
 // codex, a busy codex subagent or a running subagent row, or it stopped
 // within closedCooldown (still shown a while: justClosed).
-// Like the other helpers sortList calls per session (putAway, familyPin,
+// Like the other helpers sortList calls per session (familyPin,
 // subagentAliveRow, waitSignal), it takes a pointer: model is about 29KB,
 // and a value receiver copies all of it on every call, which made a sort
 // of 760 sessions five times slower (BenchmarkSortList).
@@ -606,12 +606,12 @@ func (m *model) foldTop() {
 	if m.searching() || !foldsTop {
 		return
 	}
-	start := slices.IndexFunc(m.filtered, func(it listItem) bool { return it.familyState == awake })
+	start := slices.IndexFunc(m.filtered, func(it listItem) bool { return it.familyState == restSec })
 	if start < 0 {
 		return
 	}
 	end := start
-	for end < len(m.filtered) && m.filtered[end].familyState == awake {
+	for end < len(m.filtered) && m.filtered[end].familyState == restSec {
 		end++
 	}
 	var open, shut [][2]int // families, as [from, to) in m.filtered

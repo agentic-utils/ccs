@@ -521,7 +521,7 @@ func (m model) heldPermissionShown() bool {
 // heldKeysActive: the menu (or a permission prompt's keys) takes keys now,
 // with no Enter first: the selected session's prompt is held, the search is
 // empty, nothing else has the keyboard (a box, a popup, a prompt, a chord,
-// the usage screen), and it hasn't been left with Esc (menuLeft) since it
+// help or a popup), and it hasn't been left with Esc (menuLeft) since it
 // was selected. heldFocus (Enter, a click, an auto-select) also gives it
 // the keys.
 func (m model) heldKeysActive() bool {
@@ -551,7 +551,7 @@ func (m model) heldKeysActive() bool {
 // screen, help, a popup). Drawing, key routing and the menu's appearance
 // clock all go by it, so the menu never takes a key it isn't showing.
 func (m model) heldDrawn() (mcp.HeldPrompt, transcript.Conversation, bool) {
-	if m.showUsage || m.helpOpen || m.popupOpen() {
+	if m.helpOpen || m.popupOpen() {
 		return mcp.HeldPrompt{}, transcript.Conversation{}, false
 	}
 	return m.heldOnPane()
@@ -628,7 +628,7 @@ func (m *model) heldPaneKey(msg tea.KeyMsg, prevKey time.Time) (tea.Cmd, bool) {
 // any box holds unsent text. Once per wait. A deliberate exception to "the
 // selection never changes without the user".
 func (m *model) autoSelect() {
-	if !m.focusInCCS() || m.showUsage || m.prompting() || m.heldFocus || m.textInput.Value() != "" || m.hasDraft() ||
+	if !m.focusInCCS() || m.prompting() || m.heldFocus || m.textInput.Value() != "" || m.hasDraft() ||
 		heldNow().Sub(m.lastActive()) < autoFocusIdle ||
 		slices.ContainsFunc(m.overPopups(), func(p popup) bool { return p.open }) {
 		return
@@ -781,7 +781,7 @@ func (m *model) keepChatAfterAnswer() {
 	if h, held := m.heldPrompt[id]; held && h.ID == m.chatAfterID || m.boxHidden() {
 		return // the answered one still showing: wait for it to go
 	}
-	if !m.selectedLive() || m.showUsage || m.popupOpen() || m.prompting() || m.textInput.Value() != "" {
+	if !m.selectedLive() || m.popupOpen() || m.prompting() || m.textInput.Value() != "" {
 		return
 	}
 	m.chatFocus, m.heldFocus, m.heldAutoAt = true, false, time.Time{}

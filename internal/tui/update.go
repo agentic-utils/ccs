@@ -200,12 +200,9 @@ type uiState struct {
 	WebToken string `json:"web_token,omitempty"`
 }
 
-func (m model) screenName() string {
-	if m.showUsage {
-		return "usage"
-	}
-	return "list"
-}
+// screenName is the screen to restore after an update. The list is the only
+// one now: an older ccs's "usage" restores onto the list.
+func (m model) screenName() string { return "list" }
 
 func (m model) uiState() uiState {
 	s := uiState{
@@ -254,7 +251,6 @@ func (m *model) restore(s uiState) {
 	// Not clamped here: the window size isn't known yet at startup; the
 	// preview clamps it when drawing.
 	m.previewScroll = max(0, s.PreviewScroll)
-	m.showUsage = s.Screen == "usage"
 	m.table = s.Table
 	for id, d := range s.Drafts { // the selected one's goes into the box at the next syncChatDraft
 		if m.chatDrafts == nil {
@@ -475,7 +471,7 @@ func (m model) waitReason() string {
 		return "a prompt open"
 	case m.resuming || m.orchBusy || len(m.reopen) > 0:
 		return "a session opening"
-	case m.linksOpen || m.snoozeOpen || m.autoFocusOpen ||
+	case m.linksOpen || m.autoFocusOpen ||
 		slices.ContainsFunc(m.overPopups()[2:], func(p popup) bool { return p.open }): // [0] the offer, [1] the updated note
 		return "a popup open"
 	}

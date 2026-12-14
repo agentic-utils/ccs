@@ -45,6 +45,7 @@ var AgyConvID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 type AgySummary struct {
 	ID            string `json:"conversation_id"`
 	Title         string `json:"title"`
+	Preview       string `json:"preview"` // the title, or while there's none (agy -p never gets one), the first prompt's start
 	WorkspaceURIs string `json:"workspace_uris"`
 	Status        string `json:"status"`
 	ParentID      string `json:"parent_conversation_id"`
@@ -201,6 +202,16 @@ func (s *agySteps) turnEnded(conv *Conversation, end time.Time) {
 	s.turnAt = time.Time{}
 }
 
+// firstUserText is conv's first user message, "" with none.
+func firstUserText(conv *Conversation) string {
+	for _, m := range conv.Messages {
+		if m.Role == "user" {
+			return m.Text
+		}
+	}
+	return ""
+}
+
 func agyTime(ts string) time.Time {
 	t, _ := time.Parse(time.RFC3339Nano, ts)
 	return t
@@ -276,7 +287,7 @@ var AgySummaryCache struct {
 // sqlite3. Stubbed in tests.
 var QueryAgySummaries = func(dbPath string) (map[string]AgySummary, error) {
 	out, err := proc.RunBounded(3*time.Second, nil, "sqlite3", "-json", dbPath,
-		"SELECT conversation_id, title, workspace_uris, status, parent_conversation_id, source, last_user_input_time FROM conversation_summaries;")
+		"SELECT conversation_id, title, preview, workspace_uris, status, parent_conversation_id, source, last_user_input_time FROM conversation_summaries;")
 	if err != nil {
 		return nil, err
 	}
@@ -461,11 +472,107 @@ var agyLaunchDirs = func(id string) []string {
 	return []string{dir, filepath.Dir(state.SettingsPath)}
 }
 
+// agyUserText is the prompt in a USER_INPUT record: inside <USER_REQUEST>.
+// agy cuts a long record's middle to "<truncated N bytes>", which can take
+// the closing tag with it; the prompt is then what's left before the cut.
 func agyUserText(content string) string {
 	if req := tagText(content, "USER_REQUEST"); req != "" {
 		return req
 	}
+	if rest, ok := strings.CutPrefix(strings.TrimSpace(content), "<USER_REQUEST>"); ok {
+		if i := agyTruncated.FindStringIndex(rest); i != nil {
+			rest = rest[:i[0]]
+		}
+		return strings.TrimSpace(rest)
+	}
 	return strings.TrimSpace(content)
+}
+
+// agyTruncated is the mark agy leaves where it cut a long record.
+var agyTruncated = regexp.MustCompile(`<truncated \d+ bytes>`)
+
+// agyPrintLine is the line agy's log writes when print mode (agy -p) opens
+// a conversation, measured with agy 1.5.29:
+// `printmode.go:…] Print mode: conversation=<id>, sending message`.
+var agyPrintLine = regexp.MustCompile(`Print mode: conversation=([0-9a-f-]{36})\b`)
+
+// AgyPrintCache is the agy -p conversations each of agy's logs names, kept
+// per log file by size and time.
+var AgyPrintCache struct {
+	sync.Mutex
+	files map[string]agyPrintLog
+}
+
+type agyPrintLog struct {
+	size int64
+	mod  time.Time
+	ids  []string
+}
+
+// AgyPrintRuns is the conversations agy's logs ($AGY_HOME/log/cli-*.log, one
+// per agy process) say print mode (agy -p) started. agy keeps only its
+// latest logs, so an older run may be missing: agyUntitledRun covers those.
+func AgyPrintRuns() map[string]bool {
+	paths, _ := filepath.Glob(filepath.Join(AgyHome(), "log", "cli-*.log"))
+	AgyPrintCache.Lock()
+	defer AgyPrintCache.Unlock()
+	if AgyPrintCache.files == nil {
+		AgyPrintCache.files = map[string]agyPrintLog{}
+	}
+	out := map[string]bool{}
+	seen := make(map[string]bool, len(paths))
+	for _, p := range paths {
+		seen[p] = true
+		info, err := os.Stat(p)
+		if err != nil {
+			continue
+		}
+		f, ok := AgyPrintCache.files[p]
+		if !ok || f.size != info.Size() || !f.mod.Equal(info.ModTime()) {
+			f = agyPrintLog{size: info.Size(), mod: info.ModTime(), ids: readAgyPrintLog(p)}
+			AgyPrintCache.files[p] = f
+		}
+		for _, id := range f.ids {
+			out[id] = true
+		}
+	}
+	for p := range AgyPrintCache.files {
+		if !seen[p] {
+			delete(AgyPrintCache.files, p)
+		}
+	}
+	return out
+}
+
+func readAgyPrintLog(path string) []string {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	var ids []string
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64<<10), 1<<20)
+	for sc.Scan() {
+		if m := agyPrintLine.FindSubmatch(sc.Bytes()); m != nil {
+			ids = append(ids, string(m[1]))
+		}
+	}
+	return ids
+}
+
+// agyUntitledRun: agy never titled conversation id (sum) and no prompt typed into
+// agy went to it (history.jsonl), its preview still being its first prompt's
+// start: how an agy -p run looks once agy's log of it is gone. agy titles a
+// conversation it's typed in, and writes each typed prompt to its history.
+func agyUntitledRun(id string, sum AgySummary, first string) bool {
+	if sum.Title != "" || sum.Preview == "" || first == "" {
+		return false
+	}
+	if _, typed := AgyHistoryWorkspaces()[id]; typed {
+		return false
+	}
+	return strings.HasPrefix(strings.TrimSpace(first), strings.TrimSpace(sum.Preview))
 }
 
 func agyUnquoteArg(s string) string {
@@ -527,7 +634,8 @@ func parseAgyUncached(path string, info os.FileInfo) (*Conversation, error) {
 		Size:      info.Size(),
 	}
 
-	if sum, ok := AgySummaries()[id]; ok {
+	sum, hasSum := AgySummaries()[id]
+	if hasSum {
 		paths := AgyWorkspacePaths(sum.WorkspaceURIs)
 		conv.Cwd = AgyPrimaryCwd(paths)
 		if name := AgyLaunchName(paths); name != "" {
@@ -549,7 +657,7 @@ func parseAgyUncached(path string, info os.FileInfo) (*Conversation, error) {
 		}
 	}
 
-	pendingGHPR := 0
+	pendingGHPR, prompts := 0, 0
 	var lastRec AgyRecord
 	hasRec := false
 	steps := agySteps{thought: -1}
@@ -582,6 +690,9 @@ func parseAgyUncached(path string, info os.FileInfo) (*Conversation, error) {
 		switch rec.Type {
 		case "USER_INPUT":
 			steps.results, steps.turnAt = nil, at
+			if prompts++; prompts > 1 {
+				conv.morePrompts = true // talked to after its first prompt: not a one-shot run
+			}
 			if text := agyUserText(rec.Content); text != "" {
 				conv.Messages = append(conv.Messages, Message{Role: "user", Text: text, Ts: rec.CreatedAt})
 			}
@@ -662,6 +773,9 @@ func parseAgyUncached(path string, info os.FileInfo) (*Conversation, error) {
 	}
 	if hasRec && !conv.AgyBusy {
 		conv.AgyBusy = AgyRecordBusy(lastRec)
+	}
+	if AgyPrintRuns()[id] || hasSum && agyUntitledRun(id, sum, firstUserText(conv)) {
+		conv.AgyPrint, conv.Spawned = true, true // nested under the session that ran it (findSpawnParent)
 	}
 	conv.ParsedBytes = conv.Size
 	FinishParse(conv)

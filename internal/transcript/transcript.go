@@ -94,6 +94,7 @@ type Conversation struct {
 	firstPrompt   string          // the first promptId seen
 	morePrompts   bool            // a second promptId: something talked to it after its first prompt
 	CodexExec     bool            // a Codex session started by codex exec
+	AgyPrint      bool            // an agy conversation started by agy -p (print mode), not typed in
 	Queued        []string        // recent messages the session has queued (peers, ccs's socket, or typed while it's busy), for delivery status
 	Queue         []QueuedMessage // messages still in its queue, not taken in yet (queue.go); QueuedNow is what to show
 	queueTaken    []string        // keys of queued messages a remove took out, until the copy taken in is seen (queue.go)
@@ -1068,8 +1069,17 @@ type SpawnCmd struct{ Ts, Text string }
 // claude --bg, cswap run … -p).
 func IsSpawn(cmd string) bool {
 	return strings.Contains(cmd, "claude") && (strings.Contains(cmd, " -p") || strings.Contains(cmd, "--print") || strings.Contains(cmd, "--bg") || strings.Contains(cmd, "--background")) ||
-		strings.Contains(cmd, "cswap run") || StartsCodex(cmd) ||
-		strings.Contains(cmd, "agy") && (strings.Contains(cmd, " -p") || strings.Contains(cmd, "--print") || strings.Contains(cmd, "--prompt "))
+		strings.Contains(cmd, "cswap run") || StartsCodex(cmd) || StartsAgyPrint(cmd)
+}
+
+// agyPrint is an agy command with -p, --print or --prompt (all print mode),
+// never --prompt-interactive, before the command's end.
+var agyPrint = regexp.MustCompile(`(?:^|[\s;&|(/])agy(?:\s[^;&|\n]*?)?\s(?:-p|--print|--prompt)(?:[\s=]|$)`)
+
+// StartsAgyPrint: a command that starts a one-shot agy run (agy -p), agy's
+// counterpart of codex exec.
+func StartsAgyPrint(cmd string) bool {
+	return agyPrint.MatchString(cmd)
 }
 
 // StartsCodex: a command that starts a codex exec run, directly or through
@@ -1078,7 +1088,8 @@ func StartsCodex(cmd string) bool {
 	return strings.Contains(cmd, "codex exec ") || strings.Contains(cmd, "codex e ") || strings.Contains(cmd, "codex-run.sh")
 }
 
-// SubagentSpawns is the codex runs conv's subagents started (StartsCodex),
+// SubagentSpawns is the codex and agy -p runs conv's subagents started
+// (StartsCodex, StartsAgyPrint),
 // from <session>/subagents/ and its workflows: a session often hands a
 // codex run to a subagent. Reread at most every subagentSpawnsTTL, and then
 // only what each transcript appended.
@@ -1151,7 +1162,7 @@ func (f *subSpawnFile) read(path string) {
 			return
 		}
 		f.off += int64(len(line))
-		if !bytes.Contains(line, []byte("codex")) || !bytes.Contains(line, []byte(`"Bash"`)) {
+		if !bytes.Contains(line, []byte("codex")) && !bytes.Contains(line, []byte("agy")) || !bytes.Contains(line, []byte(`"Bash"`)) {
 			continue
 		}
 		var rec struct {
@@ -1172,7 +1183,7 @@ func (f *subSpawnFile) read(path string) {
 			continue
 		}
 		for _, b := range blocks {
-			if b.Type == "tool_use" && b.Name == "Bash" && StartsCodex(b.Input.Command) {
+			if b.Type == "tool_use" && b.Name == "Bash" && (StartsCodex(b.Input.Command) || StartsAgyPrint(b.Input.Command)) {
 				f.spawns = append(f.spawns, SpawnCmd{rec.Timestamp, SpawnText(b.Input.Command)})
 			}
 		}
@@ -1255,7 +1266,7 @@ func (c Conversation) Questions() []askQuestion {
 }
 
 // Headless: a one-shot run nobody talks to (claude -p given a single prompt,
-// or codex exec) and nobody named; hidden from the list and ccs mcp unless
+// agy -p, or codex exec) and nobody named; hidden from the list and ccs mcp unless
 // --all (showHeadless). Apps you type in start sessions as cli,
 // claude-desktop or sdk-ts, never sdk-cli.
 func (c Conversation) Headless() bool {
@@ -1264,6 +1275,9 @@ func (c Conversation) Headless() bool {
 	}
 	if c.Kind == KindCodex {
 		return c.CodexExec && !c.IsCustomTitle
+	}
+	if c.Kind == KindAgy { // resumed and talked to, it has a second prompt
+		return c.AgyPrint && !c.morePrompts && !c.IsCustomTitle
 	}
 	return c.sdkCLI && !c.morePrompts && !c.IsCustomTitle
 }

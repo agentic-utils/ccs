@@ -60,10 +60,11 @@ func Asks(text string) bool {
 }
 
 // LastSaid is the index of the last message the session or the user said
-// (not one it sent another session, nor an event), -1 if none.
+// (not one it sent another session, an event, nor a compaction's summary),
+// -1 if none.
 func LastSaid(msgs []Message) int {
 	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Role != "sent" && msgs[i].Role != "channel" {
+		if r := msgs[i].Role; r != "sent" && r != "channel" && r != RoleCompact {
 			return i
 		}
 	}

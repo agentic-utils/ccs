@@ -839,7 +839,7 @@ func (m *model) attachCmd(conv transcript.Conversation, b sessions.BgSession) te
 			return attachDoneMsg{id: b.ID}
 		}
 		args := []string{claudePath, "attach", b.ID}
-		if handled, err := sessions.ResumeInTmuxWindow(cwd, args); handled {
+		if handled, err := sessions.ResumeInTmuxWindow(cwd, transcript.GetTopic(conv), args); handled {
 			return attachDoneMsg{b.ID, true, err}
 		}
 		opened, err := sessions.ResumeInITermTab(cwd, args)

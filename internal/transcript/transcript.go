@@ -36,12 +36,20 @@ import (
 
 // Message represents a conversation message
 type Message struct {
-	Role string `json:"role"` // user, assistant, or sent: a SendMessage to another session
+	Role string `json:"role"` // user, assistant, sent (a SendMessage to another session), channel (a plugin's event) or compact (a compaction's summary, RoleCompact)
 	Text string `json:"text"`
 	Ts   string `json:"ts"`
 	To   string `json:"to,omitempty"`   // sent: the address (uds:…sock or an agent id)
 	Note string `json:"note,omitempty"` // sent: its summary
 }
+
+// RoleCompact is a compaction's summary of the conversation before it
+// (isCompactSummary): written as a user line, but nobody typed it, so it is
+// drawn folded (CompactNote) and never counts as anyone speaking.
+const RoleCompact = "compact"
+
+// CompactNote is the one dim line a compaction's summary folds to.
+const CompactNote = "▸ compacted · summary of the conversation before"
 
 // Conversation represents a parsed conversation
 type Conversation struct {
@@ -670,6 +678,15 @@ func parseLine(conv *Conversation, line []byte) bool {
 			conv.Messages = append(conv.Messages, Message{Role: "channel", Text: text, Ts: raw.Timestamp})
 			break
 		}
+		if raw.IsCompactSummary && strings.TrimSpace(text) != "" {
+			// A compaction's summary of the conversation before: written as a
+			// user line, but nobody typed it (RoleCompact).
+			if conv.FirstTimestamp == "" {
+				conv.FirstTimestamp = raw.Timestamp
+			}
+			conv.Messages = append(conv.Messages, Message{Role: RoleCompact, Text: text, Ts: raw.Timestamp})
+			break
+		}
 		// Messages from other sessions (and from ccs) are harness-marked but
 		// are real conversation turns, so keep them.
 		if (!raw.IsMeta || PeerMessage.MatchString(text)) && strings.TrimSpace(text) != "" {
@@ -1285,10 +1302,10 @@ func (c Conversation) Headless() bool {
 func FinishParse(conv *Conversation) {
 	if len(conv.Messages) > 0 {
 		conv.LastTimestamp = conv.Messages[len(conv.Messages)-1].Ts
-		// An event arriving isn't the session saying anything: it doesn't make
-		// a session newer, unread or awake.
+		// An event arriving, or a compaction's summary, isn't the session
+		// saying anything: it doesn't make a session newer, unread or awake.
 		for i := len(conv.Messages) - 1; i >= 0; i-- {
-			if conv.Messages[i].Role != "channel" {
+			if r := conv.Messages[i].Role; r != "channel" && r != RoleCompact {
 				conv.LastTimestamp = conv.Messages[i].Ts
 				break
 			}
@@ -1810,7 +1827,7 @@ func Truncate(s string, maxLen int) string {
 }
 
 // GetTopic returns the session name (custom/ai title), else first user
-// message, else session ID, through CleanText: it's drawn in the list, the
+// message someone typed, else FallbackTopic, through CleanText: it's drawn in the list, the
 // preview header and prompts, and a transcript's text can carry escapes.
 func GetTopic(conv Conversation) string {
 	return CleanText(rawTopic(conv))
@@ -1823,7 +1840,38 @@ func rawTopic(conv Conversation) string {
 	if t, ok := MessageTopic(&conv); ok {
 		return t
 	}
-	return conv.SessionID
+	return FallbackTopic(conv)
+}
+
+// FallbackTopic names a session nothing titled and nobody typed in: its
+// folder's base name and the day it started ("api · 3 Nov"), else its id,
+// which stays searchable either way (SearchTextOf).
+func FallbackTopic(conv Conversation) string {
+	dir := strings.TrimRight(conv.Cwd, "/")
+	if dir == "" || dir == "unknown" {
+		return conv.SessionID
+	}
+	name := filepath.Base(dir)
+	if t, err := time.Parse(time.RFC3339, conv.FirstTimestamp); err == nil {
+		name += " · " + t.Local().Format("2 Jan")
+	}
+	return name
+}
+
+// untypedOpeners start a user line nobody typed as a prompt: an interrupt
+// marker, a compaction's summary (as older transcripts record it), a
+// harness caveat, a message from another session, a launch brief's preamble.
+var untypedOpeners = []string{"[Request interrupted", "Another Claude session", "This session is being continued", "Caveat:", "Standing rules for this session"}
+
+// UntypedOpener: text (trimmed) starts as a user line nobody typed does, so
+// it can't name the session or count as the user's.
+func UntypedOpener(text string) bool {
+	for _, p := range untypedOpeners {
+		if strings.HasPrefix(text, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // MessageTopic is the topic conv's messages give it, uncleaned, ignoring its
@@ -1838,6 +1886,9 @@ func MessageTopic(conv *Conversation) (string, bool) {
 		// messages) is tag-wrapped. ponytail: a real prompt starting with "<"
 		// is treated as harness text too.
 		if !strings.HasPrefix(msg.Text, "<") {
+			if UntypedOpener(strings.TrimSpace(msg.Text)) {
+				continue
+			}
 			return msg.Text, true
 		}
 		// Slash and ! commands: show the command itself.

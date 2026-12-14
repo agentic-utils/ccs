@@ -294,10 +294,8 @@ func typedByUser(content json.RawMessage) string {
 	if m := viaCCS.FindStringSubmatch(strings.TrimSpace(strings.TrimPrefix(t, "Another Claude session sent a message:"))); m != nil {
 		return strings.TrimSpace(m[1])
 	}
-	for _, p := range []string{"<", "[Request interrupted", "Another Claude session", "This session is being continued", "Caveat:", "Standing rules for this session"} {
-		if strings.HasPrefix(t, p) {
-			return ""
-		}
+	if strings.HasPrefix(t, "<") || transcript.UntypedOpener(t) {
+		return ""
 	}
 	return t
 }

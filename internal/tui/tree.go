@@ -399,11 +399,15 @@ func selRule(w int) string {
 // closedLineText draws a closed line in foldColour, lined up with the rows'
 // connectors: the tree's guides, then └ (it ends its parent's branch) and
 // ▸ N closed (hidden behind it) or ▾ N closed (nested below it), or, ending
-// the list's own open fold, ▴ hide N closed; and the key that changes that,
-// so it can be found where the closed sessions are. An open fold listing
+// the list's own open fold, ▴ hide N closed; and, on the one fold ^X C
+// would change now (foldOwner of the selection), that key, so a tree
+// doesn't repeat it on every line (? help lists it). An open fold listing
 // only some so far says so.
 func (m model) closedLineText(l closedLine) string {
-	label, hint := fmt.Sprintf("▸ %d closed", l.n), "^X C"
+	label, hint := fmt.Sprintf("▸ %d closed", l.n), ""
+	if id, _, ok := m.foldOwner(m.cursor); ok && id == l.id {
+		hint = "^X C"
+	}
 	switch {
 	case l.footer:
 		label = fmt.Sprintf("▴ hide %d closed", l.n)
@@ -411,7 +415,10 @@ func (m model) closedLineText(l closedLine) string {
 		label = fmt.Sprintf("▾ %d closed", l.n)
 	}
 	if l.open && (l.footer || !l.top) && l.shown < l.n {
-		hint += fmt.Sprintf(" · %d of %d listed, more as you scroll", l.shown, l.n)
+		if hint != "" {
+			hint += " · "
+		}
+		hint += fmt.Sprintf("%d of %d listed, more as you scroll", l.shown, l.n)
 	}
 	if l.top { // the list's own: no tree, so its ▸ sits where the rows' glyphs do
 		return m.foldLine("", label, hint)
@@ -432,7 +439,7 @@ func (m model) stickyText(l closedLine) string {
 // foldLine indents a closed line to the rows' connectors and draws it in
 // three parts: the tree's connectors in the grey every row's connectors
 // have, the label (▸ N closed) in foldColour, and " · " and the key hint
-// dim, as key hints are elsewhere.
+// dim, as key hints are elsewhere (nothing after the label with no hint).
 func (m model) foldLine(conn, label, hint string) string {
 	lead := " "
 	if m.grouped {
@@ -442,7 +449,11 @@ func (m model) foldLine(conn, label, hint string) string {
 	if conn != "" {
 		out += "\033[90m" + conn + "\033[0m"
 	}
-	return out + "\033[" + foldColour + "m" + label + "\033[0m" + "\033[90m · " + hint + "\033[0m"
+	out += "\033[" + foldColour + "m" + label + "\033[0m"
+	if hint == "" {
+		return out
+	}
+	return out + "\033[90m · " + hint + "\033[0m"
 }
 
 // inTree: the session is in the orchestrator section, drawn as a tree.

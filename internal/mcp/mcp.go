@@ -1143,6 +1143,9 @@ func writeEntry(b *strings.Builder, c transcript.Conversation, e readEntry, i in
 			text += "\n" + ev.Detail
 		}
 	}
+	if m.Role == transcript.RoleCompact {
+		who = "Compaction summary (not typed by the user)"
+	}
 	if m.Role == "user" {
 		who = "User"
 		if from, body, ok := transcript.PeerPartsForModel(text); ok {

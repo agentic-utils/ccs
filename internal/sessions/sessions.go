@@ -310,7 +310,7 @@ func OpenResumeTab(conv transcript.Conversation, claudeFlags []string) (bool, er
 		}
 	}
 	// tmux first: inside tmux the iTerm tab would land outside the session.
-	if handled, err := ResumeInTmuxWindow(cwd, args); handled {
+	if handled, err := ResumeInTmuxWindow(cwd, transcript.GetTopic(conv), args); handled {
 		return true, err
 	}
 	return ResumeInITermTab(cwd, args)
@@ -327,17 +327,60 @@ func ResumeRemoteControlArgs(conv transcript.Conversation, claudeFlags []string)
 	return state.RemoteControlArgs(conv.Title, false)
 }
 
-// ResumeInTmuxWindow opens args in a new background tmux window. handled is
+// ResumeInTmuxWindow opens args in a new background tmux window named after
+// the session (name: its title, else its topic; TmuxWindowName). handled is
 // false outside tmux. An error after trying means the window may or may not
 // have opened, so the caller must not launch another copy.
-func ResumeInTmuxWindow(cwd string, args []string) (handled bool, err error) {
+func ResumeInTmuxWindow(cwd, name string, args []string) (handled bool, err error) {
 	if os.Getenv("TMUX") == "" {
 		return false, nil
 	}
 	// -d leaves the current window (ccs) focused. tmux expands formats in -c,
 	// including #(command), so a '#' in the path must be escaped.
-	tmuxArgs := append([]string{"new-window", "-d", "-c", strings.ReplaceAll(cwd, "#", "##")}, args...)
-	return tabResult(proc.RunBounded(5*time.Second, nil, "tmux", tmuxArgs...))
+	tmuxArgs := []string{"new-window", "-d", "-P", "-F", "#{window_id}", "-c", strings.ReplaceAll(cwd, "#", "##")}
+	tmuxArgs = append(append(tmuxArgs, windowNameArgs(name)...), args...)
+	out, err := TmuxRun(tmuxArgs...)
+	if err == nil {
+		keepWindowName(strings.TrimSpace(out), name)
+	}
+	return tabResult(nil, err)
+}
+
+// windowNameMax is the most a window name ccs gives keeps of a session's
+// name, so a tmux status bar fits several.
+const windowNameMax = 24
+
+// TmuxWindowName is name as a tmux window name: cleaned of escapes and
+// control characters (transcript.CleanText), its whitespace one space, cut
+// to windowNameMax, and '#' doubled, since tmux expands formats in -n
+// (#(command) would run). "" when nothing is left.
+func TmuxWindowName(name string) string {
+	name = strings.Join(strings.Fields(transcript.CleanText(name)), " ")
+	if name == "" {
+		return ""
+	}
+	return strings.ReplaceAll(transcript.Truncate(name, windowNameMax), "#", "##")
+}
+
+// windowNameArgs is new-window's -n for a session called name, nothing
+// when it has no usable name.
+func windowNameArgs(name string) []string {
+	if n := TmuxWindowName(name); n != "" {
+		return []string{"-n", n}
+	}
+	return nil
+}
+
+// keepWindowName stops tmux renaming the window id ccs just opened and named
+// (tmux's automatic-rename would otherwise show the program's title, such
+// as Claude Code's version, and allow-rename what the program asks for).
+// Only that window's options change, never the global ones nor another
+// window's. Best effort: the window is open either way.
+func keepWindowName(id, name string) {
+	if id == "" || !strings.HasPrefix(id, "@") || TmuxWindowName(name) == "" {
+		return
+	}
+	_, _ = TmuxRun("set-option", "-w", "-t", id, "automatic-rename", "off", ";", "set-option", "-w", "-t", id, "allow-rename", "off")
 }
 
 // InITerm: running in iTerm, directly or in tmux inside it. tmux sets
@@ -1730,11 +1773,23 @@ var CheckLaunchShell = func() error {
 	return nil
 }
 
-// tmuxWindowArgs opens a background window on the launcher. Several words, so
+// tmuxWindowArgs opens a background window on the launcher, named after the
+// session (launchName), printing its tty and window id. Several words, so
 // tmux runs them directly: one word would go through a shell, which splits a
 // path with a space in it.
 func tmuxWindowArgs(script string) []string {
-	return []string{"new-window", "-d", "-P", "-F", "#{pane_tty}", launchShell, "-l", script}
+	args := []string{"new-window", "-d", "-P", "-F", "#{pane_tty} #{window_id}"}
+	args = append(args, windowNameArgs(launchName(script))...)
+	return append(args, launchShell, "-l", script)
+}
+
+// launchName is the session name a launcher is for: LaunchSession writes it
+// as launch.sh in a folder named after the session.
+func launchName(script string) string {
+	if filepath.Base(script) != "launch.sh" {
+		return ""
+	}
+	return filepath.Base(filepath.Dir(script))
 }
 
 // CanOpenTabs: launch has somewhere to open a tab.
@@ -1750,12 +1805,17 @@ var ExecScript = func(script string) error {
 // the end of the strip if iTerm's "new tabs at the end" is on), waits for its
 // shell to draw something, then types ctrl-U (any stray input gone) and the
 // launcher. The tab that had focus keeps it. Returns the new tab's tty.
-var OpenLaunchTab = func(script string) (string, error) {
+var OpenLaunchTab = openLaunchTab
+
+func openLaunchTab(script string) (string, error) {
 	if os.Getenv("TMUX") != "" {
-		out, err := proc.RunBounded(5*time.Second, nil, "tmux", tmuxWindowArgs(script)...)
-		tty := strings.TrimSpace(string(out))
+		out, err := TmuxRun(tmuxWindowArgs(script)...)
+		tty, id, _ := strings.Cut(strings.TrimSpace(out), " ")
 		if err == nil && tty == "" {
 			err = errors.New("tmux returned no tty")
+		}
+		if err == nil {
+			keepWindowName(id, launchName(script))
 		}
 		return tty, err
 	}

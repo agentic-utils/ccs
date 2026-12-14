@@ -11,7 +11,7 @@ import (
 // Every feature id written as a literal anywhere in ccs is registered: a
 // misspelt one would be dropped silently and its feature look never used.
 func TestRecordedLiteralsAreRegistered(t *testing.T) {
-	lit := regexp.MustCompile(`"((?:tui|cli|mcp|watch)\.[a-z0-9_]+)"`)
+	lit := regexp.MustCompile(`"((?:tui|cli|mcp|watch|hook|bg)\.[a-z0-9_]+)"`)
 	files, _ := filepath.Glob("../*/*.go")
 	main, _ := filepath.Glob("../../*.go")
 	files = append(files, main...)

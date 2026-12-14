@@ -1,13 +1,18 @@
 // Package stats counts which ccs features get used, on this machine only, so
 // the ones nobody reaches can be made easier to find or dropped.
 //
-// An event is the feature's id from the registry below, the time, the ccs
-// version, its context (tui, cli, mcp, watch) and, in the TUI, whether a key
-// or the mouse reached it. Nothing else can be written: Record drops any id
-// not in the registry and any via not in its enum, and Event has no other
-// field, so no session name, prompt, path, repo, PR or message text can get
-// in. Events go to one JSONL file a month beside settings.json; this package
-// never touches the network.
+// A use is counted by the feature's id from the registry below, the day, its
+// context (tui, cli, mcp, watch, bg) and, in the TUI, whether a key, the mouse
+// or ccs itself reached it, with the first and last time and the version at
+// the last use. Nothing else can be written: Record drops any id not in the
+// registry and any via not in its enum, and Count has no other field, so no
+// session name, prompt, path, repo, PR or message text can get in. Counts go
+// to one file a month beside settings.json; this package never touches the
+// network.
+//
+// The bg context is ccs's own machinery (hooks, ccs serve, helpers, a status
+// line asking for one session's PRs): counted, but reported apart, since
+// nobody chose a feature.
 //
 // On by default. Off with "feature_stats": false in settings.json (ccs stats
 // --off) or CCS_NO_STATS=1.
@@ -21,6 +26,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/agentic-utils/ccs/internal/state"
@@ -40,7 +46,8 @@ const (
 
 var vias = map[Via]bool{"": true, Key: true, Mouse: true, Auto: true}
 
-// Event is one line of a month's file. Only these fields exist.
+// Event is one line of a month's file as releases before counts wrote it,
+// read for the history they kept.
 type Event struct {
 	T   int64   `json:"t"`
 	F   Feature `json:"f"`
@@ -187,7 +194,9 @@ var Registry = []Info{
 	{"cli.mcp_install", "ccs mcp install"},
 	{"cli.stats", "ccs stats"},
 	{"cli.profile", "ccs profile"},
-	{"cli.list_notices", "ccs list-notices, the helper a list change starts"},
+	{"cli.list_notices", "ccs list-notices (counted as bg.list_notices since)"},
+	{"cli.hook", "ccs hook install, uninstall, status or child-notices"},
+	{"cli.serve", "ccs serve install, uninstall, start, stop, status or qr"},
 
 	// MCP tools.
 	{"mcp.search_sessions", "search_sessions"},
@@ -258,6 +267,20 @@ var Registry = []Info{
 	{"watch.child_turn", "a child's finished turn decided: told to its orchestrator or skipped"},
 	{"watch.nudged", "a session nudged about its PR"},
 	{"watch.nudge_failed", "a nudge failed"},
+
+	// Background: ccs's own machinery, which nobody chooses; reported apart.
+	{"bg.hook_permission", "ccs hook permission: a Claude Code permission prompt or question"},
+	{"bg.hook_pre_tool", "ccs hook pre-tool: a Claude Code tool call"},
+	{"bg.hook_stop", "ccs hook stop: a Claude Code turn ended"},
+	{"bg.hook_session_start", "ccs hook session-start: a Claude Code session started"},
+	{"bg.hook_config_change", "ccs hook config-change: Claude Code's settings changed"},
+	{"bg.hook_agy_question", "ccs hook agy-question: an agy question"},
+	{"bg.hook_codex_question", "ccs hook codex-question: a Codex question"},
+	{"bg.serve", "ccs serve started (its launchd agent or ^T B's preview)"},
+	{"bg.mcp", "ccs mcp started (one per Claude Code session)"},
+	{"bg.pane_keeper", "ccs pane-keeper, the placeholder ^T P starts in tmux"},
+	{"bg.list_notices", "ccs list-notices, the helper a list change starts"},
+	{"bg.prs_session", "ccs prs for one session or a status line (--claude-session-id, --codex-session-id, --statusline)"},
 }
 
 var known = func() map[Feature]bool {
@@ -280,21 +303,56 @@ func (f Feature) Context() string {
 // Dir holds the month files, beside settings.json.
 var Dir = func() string { return filepath.Join(filepath.Dir(state.SettingsPath), "stats") }
 
-// MaxFile is the size past which a month's file takes no more events.
-const MaxFile = 5 << 20
+// A month is one file of counts, YYYY-MM.counts.json: a JSON array of Count,
+// one for each day, feature and via that saw any use, so a month stays in
+// kilobytes however busy ccs is. Releases before it wrote YYYY-MM.jsonl, one
+// Event a line; those are still read, never written.
+
+// MaxFile is the size past which a month's counts file takes no new buckets:
+// a use then adds to that feature and via's latest bucket instead, so no
+// feature's counts are ever dropped. The registry bounds a month well under
+// it (every id, three vias, 31 days); this is only a backstop.
+const MaxFile = 4 << 20
 
 // Keep is how many months of files are kept.
 const Keep = 12
 
-const maxBuffered = 1000
+// Count is one bucket of a month's file: how often a feature was used on a
+// day, by one via. Only these fields exist, and every one is a registry id,
+// an enum, a number, a date or a checked version.
+type Count struct {
+	D     string  `json:"d"` // the day, local time, 2006-01-02
+	F     Feature `json:"f"`
+	C     string  `json:"c"`
+	Via   Via     `json:"via,omitempty"`
+	N     int     `json:"n"`
+	First int64   `json:"first"`
+	Last  int64   `json:"last"`
+	V     string  `json:"v"` // the version at the last use
+}
+
+func (c Count) key() string { return c.D + "|" + string(c.F) + "|" + string(c.Via) }
+
+// add folds o into c: counts summed, the earliest first, the latest last and
+// its version.
+func (c *Count) add(o Count) {
+	c.N += o.N
+	if o.First < c.First {
+		c.First = o.First
+	}
+	if o.Last >= c.Last {
+		c.Last, c.V = o.Last, o.V
+	}
+}
 
 var (
 	mu       sync.Mutex
-	buf      []Event
+	buf      = map[string]*Count{}
 	started  bool
 	pruned   bool
 	now      = time.Now
 	interval = 5 * time.Second
+	lockWait = 2 * time.Second
 )
 
 var versionRe = regexp.MustCompile(`^(dev|\d+(\.\d+){0,3})$`)
@@ -309,9 +367,9 @@ func version() string {
 	return "unknown"
 }
 
-// Record notes one use of f. It never blocks on disk: the event is buffered
-// and written by a background flush (or Flush). Unknown ids and vias are
-// dropped.
+// Record notes one use of f. It never blocks on disk: the use is counted in
+// memory and written by a background flush (or Flush). Unknown ids and vias
+// are dropped.
 func Record(f Feature, via Via) {
 	if !known[f] || !vias[via] {
 		return
@@ -319,12 +377,11 @@ func Record(f Feature, via Via) {
 	if f.Context() != "tui" {
 		via = ""
 	}
-	e := Event{T: now().Unix(), F: f, C: f.Context(), V: version(), Via: via}
+	t := now()
+	c := Count{D: t.Format("2006-01-02"), F: f, C: f.Context(), Via: via, N: 1, First: t.Unix(), Last: t.Unix(), V: version()}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(buf) < maxBuffered {
-		buf = append(buf, e)
-	}
+	merge(buf, c)
 	if !started {
 		started = true
 		go func() {
@@ -333,6 +390,14 @@ func Record(f Feature, via Via) {
 			}
 		}()
 	}
+}
+
+func merge(m map[string]*Count, c Count) {
+	if b := m[c.key()]; b != nil {
+		b.add(c)
+		return
+	}
+	m[c.key()] = &c
 }
 
 // Enabled reports whether stats are on: CCS_NO_STATS unset (or 0) and
@@ -354,46 +419,166 @@ func Enabled() bool {
 	return *s.On
 }
 
-// Flush writes what's buffered, in one append to this month's file. Call it
-// before the process execs or exits. Off, it drops the buffer unwritten.
+// Flush adds what's counted to this month's file, under a lock, since every
+// ccs process (the list, each ccs mcp, hooks, the watcher, the CLI) writes
+// there. Call it before the process execs or exits. Off, it drops the counts
+// unwritten. If the lock or the write fails the counts stay for the next
+// flush.
 func Flush() {
 	mu.Lock()
-	events := buf
-	buf = nil
+	pending := buf
+	buf = map[string]*Count{}
 	doPrune := !pruned
 	pruned = true
 	mu.Unlock()
-	if len(events) == 0 || !Enabled() {
+	if len(pending) == 0 || !Enabled() {
 		return
 	}
-	dir := Dir()
-	if os.MkdirAll(dir, 0o700) != nil {
-		return
+	if !write(pending, doPrune) {
+		mu.Lock()
+		for _, c := range pending {
+			merge(buf, *c)
+		}
+		mu.Unlock()
 	}
-	if doPrune {
-		pruneOld(dir)
-	}
-	var b strings.Builder
-	for _, e := range events {
-		line, _ := json.Marshal(e)
-		b.Write(line)
-		b.WriteByte('\n')
-	}
-	path := filepath.Join(dir, time.Unix(events[0].T, 0).Format("2006-01")+".jsonl")
-	if fi, err := os.Stat(path); err == nil && fi.Size() >= MaxFile {
-		return
-	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return
-	}
-	f.WriteString(b.String()) // one write, so processes never interleave
-	f.Close()
 }
 
-var monthFile = regexp.MustCompile(`^\d{4}-\d{2}\.jsonl$`)
+// write merges pending into its months' files, reporting whether it did.
+func write(pending map[string]*Count, doPrune bool) bool {
+	dir := Dir()
+	if os.MkdirAll(dir, 0o700) != nil {
+		return false
+	}
+	unlock, ok := lock(dir)
+	if !ok {
+		return false
+	}
+	defer unlock()
+	byMonth := map[string][]Count{}
+	for _, c := range pending {
+		byMonth[c.D[:7]] = append(byMonth[c.D[:7]], *c)
+	}
+	done := true
+	for month, counts := range byMonth {
+		if writeMonth(filepath.Join(dir, month+countsExt), counts) != nil {
+			done = false
+		}
+	}
+	if doPrune { // after the write, so a new month counts among the Keep
+		pruneOld(dir)
+	}
+	return done
+}
 
-// months lists the month files in dir, oldest first.
+// lock takes stats/.lock, waiting at most lockWait.
+func lock(dir string) (func(), bool) {
+	f, err := os.OpenFile(filepath.Join(dir, ".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, false
+	}
+	deadline := time.Now().Add(lockWait)
+	for syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		if time.Now().After(deadline) {
+			f.Close()
+			return nil, false
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return func() { syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, true
+}
+
+// writeMonth adds counts to path's buckets and writes it back atomically.
+// Held under the lock.
+func writeMonth(path string, counts []Count) error {
+	existing, size := readCounts(path)
+	m := make(map[string]*Count, len(existing)+len(counts))
+	latest := map[string]*Count{} // feature|via -> its latest bucket, for the cap
+	for i := range existing {
+		c := &existing[i]
+		if b := m[c.key()]; b != nil {
+			b.add(*c)
+			continue
+		}
+		m[c.key()] = c
+		if l := latest[string(c.F)+"|"+string(c.Via)]; l == nil || c.D > l.D {
+			latest[string(c.F)+"|"+string(c.Via)] = c
+		}
+	}
+	full := size >= MaxFile
+	for _, c := range counts {
+		if b := m[c.key()]; b != nil {
+			b.add(c)
+			continue
+		}
+		if l := latest[string(c.F)+"|"+string(c.Via)]; full && l != nil {
+			l.add(c)
+			continue
+		}
+		cc := c
+		m[c.key()] = &cc
+		latest[string(c.F)+"|"+string(c.Via)] = &cc
+	}
+	out := make([]Count, 0, len(m))
+	for _, c := range m {
+		out = append(out, *c)
+	}
+	sort.Slice(out, func(a, b int) bool { return out[a].key() < out[b].key() })
+	data, err := json.Marshal(out)
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".counts-*.tmp")
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(append(data, '\n'))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(f.Name(), 0o600)
+	}
+	if err != nil {
+		os.Remove(f.Name())
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}
+
+// readCounts reads a counts file, keeping only registered features, known
+// vias and checked versions, and its size.
+func readCounts(path string) ([]Count, int64) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, 0
+	}
+	var raw []Count
+	if json.Unmarshal(b, &raw) != nil {
+		return nil, int64(len(b))
+	}
+	out := raw[:0]
+	for _, c := range raw {
+		if !known[c.F] || !vias[c.Via] || c.N <= 0 || len(c.D) != 10 {
+			continue
+		}
+		c.C = c.F.Context()
+		if !versionRe.MatchString(c.V) {
+			c.V = "unknown"
+		}
+		out = append(out, c)
+	}
+	return out, int64(len(b))
+}
+
+const (
+	countsExt = ".counts.json"
+	linesExt  = ".jsonl"
+)
+
+var monthFile = regexp.MustCompile(`^\d{4}-\d{2}(\.counts\.json|\.jsonl)$`)
+
+// months lists the month files in dir, oldest first (a month's old line
+// file before its counts file).
 func months(dir string) []string {
 	entries, _ := os.ReadDir(dir)
 	var names []string
@@ -406,12 +591,26 @@ func months(dir string) []string {
 	return names
 }
 
-// pruneOld removes month files beyond the newest Keep.
+// pruneOld removes the files of months beyond the newest Keep.
 func pruneOld(dir string) {
 	names := months(dir)
-	for len(names) > Keep {
-		os.Remove(filepath.Join(dir, names[0]))
-		names = names[1:]
+	var ms []string
+	for _, n := range names {
+		if len(ms) == 0 || ms[len(ms)-1] != n[:7] {
+			ms = append(ms, n[:7])
+		}
+	}
+	if len(ms) <= Keep {
+		return
+	}
+	drop := map[string]bool{}
+	for _, m := range ms[:len(ms)-Keep] {
+		drop[m] = true
+	}
+	for _, n := range names {
+		if drop[n[:7]] {
+			os.Remove(filepath.Join(dir, n))
+		}
 	}
 }
 

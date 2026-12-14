@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -855,21 +854,65 @@ var cliCommands = map[string]stats.Feature{
 	"close": "cli.close", "restart": "cli.restart", "switch": "cli.switch", "link": "cli.link", "watch": "cli.watch",
 	"claim": "cli.claim", "claims": "cli.claims", "review": "cli.review", "prs": "cli.prs",
 	"orchestrator-report": "cli.orchestrator_report", "depends": "cli.depends", "profile": "cli.profile",
-	"sessions": "cli.sessions", "mcp": "cli.mcp", "stats": "cli.stats", "list-notices": "cli.list_notices",
-	"wait-until": "cli.wait_until", "tree-stats": "cli.tree_stats",
+	"sessions": "cli.sessions", "stats": "cli.stats", "list-notices": "bg.list_notices",
+	"wait-until": "cli.wait_until", "tree-stats": "cli.tree_stats", "pane-keeper": "bg.pane_keeper",
+}
+
+// backgroundHooks are the hooks Claude Code, Codex and agy run on their own:
+// machinery, counted under bg. ccs hook's other subcommands are a person's.
+var backgroundHooks = map[string]stats.Feature{
+	"permission": "bg.hook_permission", "pre-tool": "bg.hook_pre_tool", "stop": "bg.hook_stop",
+	"session-start": "bg.hook_session_start", "config-change": "bg.hook_config_change",
+	"agy-question": "bg.hook_agy_question", "codex-question": "bg.hook_codex_question",
+}
+
+// serveCommands are ccs serve's subcommands a person runs; ccs serve itself
+// is started by its launchd agent or ^T B's preview.
+var serveCommands = map[string]bool{"install": true, "uninstall": true, "start": true, "stop": true, "status": true, "qr": true}
+
+// commandFeature is the feature a subcommand counts as, or false when the
+// first word isn't one (the list, with a search).
+func commandFeature(args []string) (stats.Feature, bool) {
+	sub := ""
+	if len(args) > 1 {
+		sub = args[1]
+	}
+	switch args[0] {
+	case "hook":
+		if f, ok := backgroundHooks[sub]; ok {
+			return f, true
+		}
+		return "cli.hook", true
+	case "serve":
+		if serveCommands[sub] {
+			return "cli.serve", true
+		}
+		return "bg.serve", true
+	case "mcp":
+		if sub == "install" {
+			return "cli.mcp_install", true
+		}
+		return "bg.mcp", true
+	case "prs":
+		for _, a := range args[1:] {
+			name, _, _ := strings.Cut(a, "=")
+			if name == "--statusline" || name == "--claude-session-id" || name == "--codex-session-id" {
+				return "bg.prs_session", true
+			}
+		}
+	}
+	f, ok := cliCommands[args[0]]
+	return f, ok
 }
 
 // recordCLI counts the command (and, for the list, its flags, never their
 // values) and writes it straight away, since most commands end in os.Exit.
-// A status line's call isn't a use, and runs every few seconds, so it's left
-// out.
+// Hooks, helpers and a status line's PR lookups count under bg, which the
+// report shows apart.
 func recordCLI(args []string) {
-	if slices.Contains(args, "--statusline") {
-		return
-	}
 	defer stats.Flush()
 	if len(args) > 0 {
-		if f, ok := cliCommands[args[0]]; ok {
+		if f, ok := commandFeature(args); ok {
 			stats.Record(f, "")
 			return
 		}

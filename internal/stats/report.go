@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"text/tabwriter"
 	"time"
 )
@@ -34,9 +35,14 @@ type Report struct {
 	Since   string `json:"since,omitempty"` // the oldest event kept
 	Used    []Row  `json:"used"`
 	Never   []Row  `json:"never_used"`
+	// Background is ccs's own machinery (the bg context): hooks, helpers,
+	// ccs serve and ccs mcp starting, a status line's PR lookups.
+	Background []Row `json:"background,omitempty"`
 }
 
-// Build reads every month file and counts each registered feature.
+// Build reads every month file, counts files and the older line files alike,
+// and counts each registered feature. A day's bucket is in the 7 and 30 day
+// columns when its last use is.
 func Build(at time.Time) Report {
 	dir := Dir()
 	r := Report{Enabled: Enabled(), Dir: dir}
@@ -46,8 +52,45 @@ func Build(at time.Time) Report {
 		rows[i.ID] = &Row{Feature: i.ID, Context: i.ID.Context(), What: i.What}
 	}
 	var oldest int64
+	add := func(c Count) {
+		row := rows[c.F]
+		if row == nil || c.N <= 0 {
+			return // a feature since dropped, or a line that isn't ours
+		}
+		if oldest == 0 || c.First < oldest {
+			oldest = c.First
+		}
+		age := at.Sub(time.Unix(c.Last, 0))
+		row.Total += c.N
+		if age <= 7*24*time.Hour {
+			row.Last7 += c.N
+		}
+		if age <= 30*24*time.Hour {
+			row.Last30 += c.N
+		}
+		switch c.Via {
+		case Key:
+			row.Keys += c.N
+		case Mouse:
+			row.Mouse += c.N
+		}
+		if firsts[c.F] == 0 || c.First < firsts[c.F] {
+			firsts[c.F] = c.First
+		}
+		if c.Last > lasts[c.F] {
+			lasts[c.F] = c.Last
+		}
+	}
 	for _, name := range months(dir) {
-		f, err := os.Open(filepath.Join(dir, name))
+		path := filepath.Join(dir, name)
+		if strings.HasSuffix(name, countsExt) {
+			counts, _ := readCounts(path)
+			for _, c := range counts {
+				add(c)
+			}
+			continue
+		}
+		f, err := os.Open(path)
 		if err != nil {
 			continue
 		}
@@ -57,33 +100,7 @@ func Build(at time.Time) Report {
 			if json.Unmarshal(sc.Bytes(), &e) != nil {
 				continue
 			}
-			row := rows[e.F]
-			if row == nil {
-				continue // a feature since dropped, or a line that isn't ours
-			}
-			if oldest == 0 || e.T < oldest {
-				oldest = e.T
-			}
-			age := at.Sub(time.Unix(e.T, 0))
-			row.Total++
-			if age <= 7*24*time.Hour {
-				row.Last7++
-			}
-			if age <= 30*24*time.Hour {
-				row.Last30++
-			}
-			switch e.Via {
-			case Key:
-				row.Keys++
-			case Mouse:
-				row.Mouse++
-			}
-			if firsts[e.F] == 0 || e.T < firsts[e.F] {
-				firsts[e.F] = e.T
-			}
-			if e.T > lasts[e.F] {
-				lasts[e.F] = e.T
-			}
+			add(Count{F: e.F, Via: e.Via, N: 1, First: e.T, Last: e.T})
 		}
 		f.Close()
 	}
@@ -94,27 +111,36 @@ func Build(at time.Time) Report {
 	for n, i := range Registry {
 		order[i.ID] = n
 		row := rows[i.ID]
-		if row.Total == 0 {
+		switch {
+		case row.Total > 0:
+			row.First, row.Last = day(firsts[i.ID]), day(lasts[i.ID])
+			if row.Context == "bg" {
+				r.Background = append(r.Background, *row)
+			} else {
+				r.Used = append(r.Used, *row)
+			}
+		case row.Context != "bg":
 			r.Never = append(r.Never, *row)
-			continue
 		}
-		row.First, row.Last = day(firsts[i.ID]), day(lasts[i.ID])
-		r.Used = append(r.Used, *row)
 	}
-	ctxOrder := map[string]int{"tui": 0, "cli": 1, "mcp": 2, "watch": 3}
-	sort.SliceStable(r.Used, func(a, b int) bool {
-		x, y := r.Used[a], r.Used[b]
-		if x.Context != y.Context {
-			return ctxOrder[x.Context] < ctxOrder[y.Context]
+	ctxOrder := map[string]int{"tui": 0, "cli": 1, "mcp": 2, "hook": 3, "watch": 4}
+	byUse := func(rows []Row) func(a, b int) bool {
+		return func(a, b int) bool {
+			x, y := rows[a], rows[b]
+			if x.Context != y.Context {
+				return ctxOrder[x.Context] < ctxOrder[y.Context]
+			}
+			if x.Last30 != y.Last30 {
+				return x.Last30 > y.Last30
+			}
+			if x.Total != y.Total {
+				return x.Total > y.Total
+			}
+			return order[x.Feature] < order[y.Feature]
 		}
-		if x.Last30 != y.Last30 {
-			return x.Last30 > y.Last30
-		}
-		if x.Total != y.Total {
-			return x.Total > y.Total
-		}
-		return order[x.Feature] < order[y.Feature]
-	})
+	}
+	sort.SliceStable(r.Used, byUse(r.Used))
+	sort.SliceStable(r.Background, byUse(r.Background))
 	return r
 }
 
@@ -133,9 +159,10 @@ func Run(args []string, stdout, stderr io.Writer) int {
 How often each ccs feature was used on this machine, over 7 and 30 days,
 with first and last use, then the features never used.
 
-ccs records only a feature id, the time, the ccs version, where it ran (tui,
-cli, mcp, watch) and, in the list, key or mouse: never session names, prompts,
-paths, repos, PRs or message text. Files: %s, one a month, %d months kept.
+ccs records only counts: a feature id, the day, how many times, the first and
+last time, the ccs version, where it ran (tui, cli, mcp, watch, bg) and, in
+the list, key or mouse: never session names, prompts, paths, repos, PRs or
+message text. Background (bg) counts are ccs's own machinery, shown apart. Files: %s, one a month, %d months kept.
 Nothing is ever sent anywhere. Off: ccs stats --off, or CCS_NO_STATS=1.
 
 `, Dir(), Keep)
@@ -187,6 +214,15 @@ Nothing is ever sent anywhere. Off: ccs stats --off, or CCS_NO_STATS=1.
 		fmt.Fprintf(w, "%s\t%d\t%d\t%d\t%s\t%s\t%s\t%s\n", row.Feature, row.Last7, row.Last30, row.Total, km, row.First, row.Last, row.What)
 	}
 	w.Flush()
+	if len(r.Background) > 0 {
+		fmt.Fprintln(stdout, "\nBackground: ccs's own machinery, not a feature anyone chose:")
+		w = tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(w, "FEATURE\t7D\t30D\tALL\tFIRST\tLAST\tWHAT")
+		for _, row := range r.Background {
+			fmt.Fprintf(w, "%s\t%d\t%d\t%d\t%s\t%s\t%s\n", row.Feature, row.Last7, row.Last30, row.Total, row.First, row.Last, row.What)
+		}
+		w.Flush()
+	}
 	if len(r.Never) > 0 {
 		fmt.Fprintf(stdout, "\nNever used since %s:\n", r.Since)
 		w = tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)

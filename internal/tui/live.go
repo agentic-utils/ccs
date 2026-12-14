@@ -297,14 +297,14 @@ func (m *model) applyLive(updated []transcript.Conversation) {
 	for _, item := range m.filtered {
 		shown[item.conv.SessionID] = true
 	}
-	terms := strings.Fields(strings.ToLower(m.searchQuery()))
+	q := m.query()
 	filtered := make([]listItem, 0, len(m.filtered)+len(m.foldedAway)+len(updated)) // room for sortList to put the folded ones back
 	// Folded away, but changed and matching, so back in filtered now.
 	var back map[string]bool
 	for _, item := range items {
 		match := shown[item.conv.SessionID]
 		if _, changed := byID[item.conv.SessionID]; changed {
-			match = len(terms) == 0 || m.matchItem(&item, terms) // updateFilter's rule, its rank afresh
+			match = q.Empty() || m.matchItem(&item, q) // updateFilter's rule, its rank afresh
 			// Most appends are tool calls: HITS only moves with new messages.
 			if m.hits != nil && newMessages[item.conv.SessionID] {
 				delete(m.hits.byID, item.conv.SessionID)

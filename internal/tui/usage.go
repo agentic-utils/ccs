@@ -875,6 +875,9 @@ func (m model) acctPopup() string {
 func (m model) searchRowParts() (prefix, usage, count string) {
 	count = fmt.Sprintf("(%d/%d)", len(m.filtered), len(m.items))
 	usage = m.allowanceSummary()
+	if hint := m.filterHint(m.width - 2 - 2 - 40 - len(count) - 1 - 3); hint != "" {
+		usage = hint // in the account's place while a filter's value is typed
+	}
 	if usage != "" {
 		usage += "   "
 	}
@@ -886,6 +889,20 @@ func (m model) searchRowParts() (prefix, usage, count string) {
 	return "  " + search.View() + strings.Repeat(" ", max(pad, 1)), usage, count
 }
 
+// filterHint is the values a search filter takes while its value is being
+// typed ("is:", "pr:re"), dim, at most w wide: "is: waiting asked busy …".
+// "" otherwise.
+func (m model) filterHint(w int) string {
+	if !m.searchHasKeys() || w < 10 {
+		return ""
+	}
+	key, values := transcript.PendingFilter(m.textInput.Value())
+	if key == "" {
+		return ""
+	}
+	return "[90m" + transcript.Truncate(key+": "+strings.Join(values, " "), w) + "[0m"
+}
+
 // searchHasKeys: typing goes to the search, so it draws its cursor; not
 // while the message box or a held question's menu has the keys.
 func (m model) searchHasKeys() bool { return !m.chatFocus && !m.heldKeysActive() }
@@ -893,7 +910,7 @@ func (m model) searchHasKeys() bool { return !m.chatFocus && !m.heldKeysActive()
 // accountSpan is the screen columns [start, end) of the account email in the
 // search row, or ok=false when it isn't shown.
 func (m model) accountSpan() (start, end int, ok bool) {
-	if m.account == "" || m.showUsage || m.prompting() {
+	if m.account == "" || m.showUsage || m.prompting() || m.filterHint(m.width) != "" {
 		return 0, 0, false
 	}
 	prefix, _, _ := m.searchRowParts()

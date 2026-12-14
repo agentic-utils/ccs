@@ -2,10 +2,8 @@ package tui
 
 import (
 	"cmp"
-	"encoding/json"
 	"fmt"
 	"hash/maphash"
-	"html"
 	"math"
 	neturl "net/url"
 	"os/exec"
@@ -28,54 +26,6 @@ import (
 	"github.com/agentic-utils/ccs/internal/stats"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
-
-var (
-	teammateMsg  = regexp.MustCompile(`(?s)<teammate-message([^>]*)>\n(.*?)\n?</teammate-message>`)
-	teammateAttr = regexp.MustCompile(`(\w+)="([^"]*)"`)
-)
-
-type teammateBlock struct{ from, note, body string }
-
-// teammateBlocks splits a message from teammate agents (optionally after
-// "Another Claude session sent a message:") into one block per sender. A
-// JSON report's result becomes the body; a status with nothing to read
-// (idle, shutdown…) has an empty body and a short note instead.
-func teammateBlocks(text string) []teammateBlock {
-	if !strings.Contains(text, "<teammate-message") {
-		return nil
-	}
-	var out []teammateBlock
-	for _, m := range teammateMsg.FindAllStringSubmatch(text, -1) {
-		b := teammateBlock{from: "a teammate", body: strings.TrimSpace(m[2])}
-		for _, a := range teammateAttr.FindAllStringSubmatch(m[1], -1) {
-			switch a[1] {
-			case "teammate_id": // decoding can make a control (&#27;): clean after it
-				b.from = transcript.DecodeClean(html.UnescapeString(a[2]))
-			case "summary":
-				b.note = transcript.DecodeClean(html.UnescapeString(a[2]))
-			}
-		}
-		var status map[string]any
-		if strings.HasPrefix(b.body, "{") && json.Unmarshal([]byte(b.body), &status) == nil {
-			str := func(k string) string { v, _ := status[k].(string); return transcript.DecodeClean(v) } // JSON \u001b decodes to ESC
-			kind := strings.ReplaceAll(str("type"), "_", " ")
-			b.body = str("result")
-			if b.body == "" {
-				b.body = str("message")
-			}
-			note := kind
-			for _, k := range []string{"summary", "subject", "reason", "idleReason", "failureReason"} {
-				if v := str(k); v != "" && v != b.body {
-					note += " · " + v
-					break
-				}
-			}
-			b.note = note
-		}
-		out = append(out, b)
-	}
-	return out
-}
 
 // previewCache memoises buildPreviewLines for the selected conversation so the
 // preview isn't rebuilt (scanning every message) on every frame. It lives behind
@@ -533,7 +483,7 @@ func cutBefore(conv transcript.Conversation, i int) int {
 	}
 	if conv.FoldSteps {
 		for k := min(i, len(conv.Messages)); k > 0; k-- {
-			if anchorMsg(conv.Messages[k-1]) {
+			if transcript.AnchorMsg(conv.Messages[k-1]) {
 				return k
 			}
 		}
@@ -1009,15 +959,15 @@ func buildPreviewRange(conv transcript.Conversation, query string, width int, st
 	// Folded steps (steps.go): never in a search, which unfolds every turn
 	// it matches in, as it shows only matches and their context anyway.
 	fold := conv.FoldSteps && query == ""
-	var plan foldPlan
+	var plan transcript.FoldPlan
 	if fold {
-		plan = planFolds(conv, start, nextTool, to)
+		plan = transcript.PlanFolds(conv, start, nextTool, to)
 	}
 	// snap is the state where the last stretch, still open, begins: a build
 	// carries on from there, since what that stretch hides changes as it grows.
 	var snap *previewResume
 	takeSnap := func(i int) {
-		if fold && i == plan.openAt {
+		if fold && i == plan.OpenAt {
 			snap = &previewResume{lines: slices.Clone(msgLines), stamps: slices.Clone(stamps), heads: slices.Clone(heads),
 				lastShown: lastShown, next: i, tools: nextTool, lastRole: lastRole, lastDay: lastDay}
 		}
@@ -1044,12 +994,12 @@ func buildPreviewRange(conv transcript.Conversation, query string, width int, st
 		if !fold {
 			return false
 		}
-		if mk, ok := plan.marks[place]; ok {
+		if mk, ok := plan.Marks[place]; ok {
 			stamp(ts)
 			msgLines = append(msgLines, foldLine(mk), "")
 			lastRole = ""
 		}
-		return plan.hide[place]
+		return plan.Hide[place]
 	}
 
 	// Display messages with gaps. Tool calls and turn ends sit between them,
@@ -1057,7 +1007,7 @@ func buildPreviewRange(conv transcript.Conversation, query string, width int, st
 	drawTools := func(upTo int) {
 		for query == "" && nextTool < len(conv.Tools) && conv.Tools[nextTool].At <= upTo {
 			t := conv.Tools[nextTool]
-			if askCall(conv, t) { // drawn only once answered, as Claude Code does
+			if transcript.AskCall(conv, t) { // drawn only once answered, as Claude Code does
 				nextTool++
 				continue
 			}
@@ -1111,21 +1061,21 @@ func buildPreviewRange(conv transcript.Conversation, query string, width int, st
 		if matchSet[i] {
 			marker = "▶"
 		}
-		if blocks := teammateBlocks(msg.Text); blocks != nil && msg.Role == "user" {
+		if blocks := transcript.TeammateBlocks(msg.Text); blocks != nil && msg.Role == "user" {
 			// Messages from teammate agents: each under its own "From" header,
 			// JSON status reports unpacked; bare status pings are one dim line.
 			for _, b := range blocks {
-				if b.body == "" {
-					line := transcript.Truncate("▸ "+b.from+" · "+b.note, max(width-2, 20))
+				if b.Body == "" {
+					line := transcript.Truncate("▸ "+b.From+" · "+b.Note, max(width-2, 20))
 					msgLines = append(msgLines, "\033[90m"+marker+" "+highlight(line, query)+"\033[0m", "")
 					continue
 				}
-				head := fmt.Sprintf("\033[36m%s From %s\033[0m", marker, b.from)
-				if b.note != "" {
-					head += " \033[90m· " + highlight(b.note, query) + "\033[0m"
+				head := fmt.Sprintf("\033[36m%s From %s\033[0m", marker, b.From)
+				if b.Note != "" {
+					head += " \033[90m· " + highlight(b.Note, query) + "\033[0m"
 				}
 				msgLines = append(msgLines, head)
-				msgLines = append(msgLines, bodyLines(b.body, query, width)...)
+				msgLines = append(msgLines, bodyLines(b.Body, query, width)...)
 				msgLines = append(msgLines, "")
 			}
 			lastShown, lastRole = i, ""
@@ -1953,7 +1903,7 @@ func toolLines(t transcript.ToolUse, width int) []string {
 
 // renderToolIn draws a tool call of conv: an AskUserQuestion's answer as
 // Claude Code's terminal shows it, anything else through renderTool. The
-// call itself draws nothing (askCall), as in Claude Code, where the menu
+// call itself draws nothing (transcript.AskCall), as in Claude Code, where the menu
 // leaves no trace until it's answered.
 func renderToolIn(conv transcript.Conversation, t transcript.ToolUse, width int) []string {
 	if t.Ask > 0 && t.Ask <= len(conv.Asks) {
@@ -1969,12 +1919,6 @@ func renderToolIn(conv transcript.Conversation, t transcript.ToolUse, width int)
 		return renderAskAnswer(conv.Asks[t.Ask-1], width)
 	}
 	return toolLines(t, width)
-}
-
-// askCall: t is an AskUserQuestion call, not its answer, which the preview
-// leaves out.
-func askCall(conv transcript.Conversation, t transcript.ToolUse) bool {
-	return t.Ask > 0 && t.Ask <= len(conv.Asks) && !t.Answer
 }
 
 // wrapUnder wraps text to width under indent, every line indented, each line
@@ -2033,45 +1977,8 @@ func renderAskAnswer(a transcript.Ask, width int) []string {
 // ask_question ccs keeps as an Ask too. One answered from ccs through its
 // hook says so, as a Claude one allowed by the hook does.
 func renderAskAnswerBy(a transcript.Ask, who string, width int) []string {
-	title, lines := "Answered "+who+"'s questions:", []string{}
-	switch {
-	case a.Failed:
-		title = "Declined to answer " + who + "'s questions:"
-		for _, q := range a.Questions {
-			labels := make([]string, len(q.Options))
-			for i, o := range q.Options {
-				labels[i] = o.Label
-			}
-			line := "· " + q.Question
-			if len(labels) > 0 {
-				line += " (" + strings.Join(labels, " / ") + ")"
-			}
-			lines = append(lines, line)
-		}
-	case len(a.Answers) == 0:
-		if r := strings.Join(strings.Fields(a.Result), " "); r != "" {
-			lines = append(lines, transcript.Truncate(r, 200))
-		}
-	default:
-		for _, x := range a.Answers {
-			ans := x.Answer
-			if ans == "" {
-				ans = "(no option selected)"
-			}
-			line := "· " + x.Question + " → " + ans
-			if x.Notes != "" {
-				line += " · notes: " + x.Notes
-			}
-			lines = append(lines, line)
-		}
-	}
-	hook := a.HookAllowed || a.InCCS
-	switch {
-	case a.HookAllowed:
-		lines = append(lines, "Allowed by PermissionRequest hook")
-	case a.InCCS:
-		lines = append(lines, "Answered in ccs, through its hook")
-	}
+	title, lines := transcript.AskAnswerText(a, who)
+	hook := a.HookAllowed || a.InCCS // AskAnswerText's last line says so
 	out := []string{askDim + "●\033[0m " + title}
 	for i, l := range lines {
 		first := "     "

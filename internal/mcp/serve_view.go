@@ -13,6 +13,7 @@ import (
 	"image/png"
 	"math"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -73,16 +74,21 @@ func waitingOnYou(rows []TriageRow) int {
 	return n
 }
 
-// msgView is one message as a bubble.
+// msgView is one item of a session's page: a message as a bubble, a tool
+// call, a turn's end, an answered question, or a fold of a turn's steps.
 type msgView struct {
-	Kind     string // you, claude, peer, sent, note
+	Kind     string // you, claude, peer, sent, note, tool, end, fold
 	Who      string
 	Time     string // 15:04
-	Day      string // set on the first message of a day
+	Day      string // set on the first item of a day
 	Segments []segment
 	Lines    int
 	Long     bool
 	Summary  string // the first lines, for a folded message
+	// A fold: N steps, drawn inside it. Folds come from
+	// transcript.PlanFolds, as the TUI preview's do.
+	N     int
+	Steps []msgView
 }
 
 // segment is prose or a fenced code block.
@@ -113,61 +119,154 @@ func segments(text string) []segment {
 	return out
 }
 
-// messageViews turns conv's messages from start to end into bubbles.
+// agentOf is who answers in conv: Claude, Codex or agy.
+func agentOf(conv transcript.Conversation) string {
+	switch conv.Kind {
+	case transcript.KindCodex:
+		return "Codex"
+	case transcript.KindAgy:
+		return "agy"
+	}
+	return "Claude"
+}
+
+// messageViews is conv's messages from start to end, and the tool calls
+// among them, every step shown (?steps=all).
 func messageViews(conv transcript.Conversation, start, end int) []msgView {
-	agent := "Claude"
-	if conv.Kind == transcript.KindCodex {
-		agent = "Codex"
+	return pageViews(conv, start, end, false)
+}
+
+// pageViews is the page's items for messages [start, end): each message,
+// with the tool calls placed before it as the TUI preview places them
+// (transcript.FoldItems). With fold, each turn's steps fold into one
+// <details> as the preview folds them (transcript.PlanFolds): start and end
+// must then be stretch bounds (foldBounds), so no fold is split.
+func pageViews(conv transcript.Conversation, start, end int, fold bool) []msgView {
+	nextTool := sort.Search(len(conv.Tools), func(t int) bool { return conv.Tools[t].At >= start })
+	items := transcript.FoldItems(conv, start, nextTool, end)
+	var plan transcript.FoldPlan
+	if fold {
+		conv.OpenSteps = nil // the page opens folds itself, with <details>
+		plan = transcript.PlanFolds(conv, start, nextTool, end)
 	}
 	var out []msgView
+	folds := map[int]int{} // a fold's mark place -> its index in out
 	lastDay := ""
-	for _, m := range conv.Messages[start:end] {
-		text := transcript.CleanText(m.Text)
-		v := msgView{}
-		switch m.Role {
-		case "assistant":
-			v.Kind, v.Who = "claude", agent
-		case "sent":
-			v.Kind, v.Who = "sent", "To another session"
-			if m.Note != "" {
-				v.Who += " · " + transcript.CleanText(m.Note)
-			}
-		default:
-			text = transcript.StripArtifactNotice(text) // for the model, not the person on the page
-			if tag, summary, ok := transcript.HarnessNote(text); ok {
-				v.Kind, v.Who = "note", tag
-				text = summary
-			} else if from, body, ok := transcript.PeerParts(text); ok {
-				v.Kind, text = "peer", body
-				v.Who = "From " + from
-				if from == remoteSender {
-					v.Kind, v.Who = "you", "You, via ccs"
-				}
-			} else {
-				v.Kind, v.Who = "you", "You"
-				text = transcript.StripImageNote(text)
-			}
+	for _, it := range items {
+		v, ts, ok := itemView(conv, it)
+		if !ok {
+			continue
 		}
-		if ts, err := time.Parse(time.RFC3339, m.Ts); err == nil {
-			ts = ts.Local()
-			v.Time = ts.Format("15:04")
-			if day := ts.Format("Mon 2 Jan"); day != lastDay {
+		if t, err := time.Parse(time.RFC3339, ts); err == nil {
+			t = t.Local()
+			v.Time = t.Format("15:04")
+			if day := t.Format("Mon 2 Jan"); day != lastDay {
 				v.Day, lastDay = day, day
 			}
 		}
-		v.Segments = segments(text)
-		v.Lines = strings.Count(text, "\n") + 1
-		if v.Kind != "note" && v.Lines > msgFoldLines {
-			v.Long = true
-			lines := strings.SplitN(strings.TrimLeft(text, "\n"), "\n", 4)
-			v.Summary = strings.Join(lines[:min(3, len(lines))], "\n")
+		if mk, ok := plan.Marks[it.Place]; ok {
+			folds[it.Place] = len(out)
+			out = append(out, msgView{Kind: "fold", N: mk.N})
 		}
-		if len(v.Segments) == 0 && v.Kind != "note" {
-			continue
+		if plan.Hide[it.Place] {
+			if i, ok := folds[plan.In[it.Place]]; ok {
+				out[i].Steps = append(out[i].Steps, v)
+				continue
+			}
 		}
 		out = append(out, v)
 	}
 	return out
+}
+
+// itemView is one item as the page draws it, and its time; ok is false for
+// one with nothing to show.
+func itemView(conv transcript.Conversation, it transcript.FoldItem) (v msgView, ts string, ok bool) {
+	if it.Tool >= 0 {
+		t := conv.Tools[it.Tool]
+		switch {
+		case t.Took > 0:
+			glyph, _ := transcript.AgentGlyph(conv)
+			return msgView{Kind: "end", Who: glyph + " " + transcript.FormatDuration(t.Took)}, t.Ts, true
+		case t.Ask > 0 && t.Ask <= len(conv.Asks):
+			title, lines := transcript.AskAnswerText(conv.Asks[t.Ask-1], agentOf(conv))
+			v = msgView{Kind: "note", Who: title}
+			v.Segments = segments(transcript.CleanText(strings.Join(lines, "\n")))
+			return v, t.Ts, true
+		}
+		text := t.Name
+		if arg := transcript.CleanText(t.Arg); arg != "" {
+			text += "(" + arg + ")"
+		}
+		return msgView{Kind: "tool", Segments: []segment{{Code: true, Text: text}}, Lines: 1}, t.Ts, true
+	}
+	m := conv.Messages[it.At]
+	v, ok = messageView(conv, m)
+	return v, m.Ts, ok
+}
+
+// messageView is message m as a bubble.
+func messageView(conv transcript.Conversation, m transcript.Message) (msgView, bool) {
+	text := transcript.CleanText(m.Text)
+	v := msgView{}
+	switch m.Role {
+	case "assistant":
+		v.Kind, v.Who = "claude", agentOf(conv)
+	case "sent":
+		v.Kind, v.Who = "sent", "To another session"
+		if to := transcript.ShortAddr(m.To); to != "" {
+			v.Who = "To " + to
+		}
+		if m.Note != "" {
+			v.Who += " · " + transcript.CleanText(m.Note)
+		}
+	case "channel":
+		if ev, ok := transcript.ChannelParts(text); ok {
+			// Pushed in by a channel plugin: one line, as the preview draws it.
+			v.Kind, v.Who, text = "note", ev.Line(), ev.Link
+			break
+		}
+		v.Kind, v.Who = "claude", agentOf(conv)
+	default:
+		text = transcript.StripArtifactNotice(text) // for the model, not the person on the page
+		if blocks := transcript.TeammateBlocks(text); blocks != nil {
+			// From teammate agents: each sender's part under its name.
+			v.Kind, v.Who = "peer", "From "+blocks[0].From
+			var parts []string
+			for _, b := range blocks {
+				if len(blocks) > 1 || b.Note != "" {
+					parts = append(parts, b.From+" · "+b.Note)
+				}
+				if b.Body != "" {
+					parts = append(parts, b.Body)
+				}
+			}
+			text = strings.Join(parts, "\n\n")
+		} else if tag, summary, ok := transcript.HarnessNote(text); ok {
+			v.Kind, v.Who = "note", tag
+			text = summary
+		} else if from, body, ok := transcript.PeerParts(text); ok {
+			v.Kind, text = "peer", transcript.StripImageNote(body)
+			v.Who = "From " + from
+			if from == remoteSender {
+				v.Kind, v.Who = "you", "You, via ccs"
+			}
+		} else {
+			v.Kind, v.Who = "you", "You"
+			text = transcript.StripImageNote(text)
+		}
+	}
+	v.Segments = segments(text)
+	v.Lines = strings.Count(text, "\n") + 1
+	if v.Kind != "note" && v.Lines > msgFoldLines {
+		v.Long = true
+		lines := strings.SplitN(strings.TrimLeft(text, "\n"), "\n", 4)
+		v.Summary = strings.Join(lines[:min(3, len(lines))], "\n")
+	}
+	if len(v.Segments) == 0 && v.Kind != "note" {
+		return v, false
+	}
+	return v, true
 }
 
 // pageOf is the window of n messages an offset asks for: negative counts
@@ -179,6 +278,22 @@ func pageOf(n, offset int) (start, end int) {
 		start = min(offset, n)
 	}
 	return start, min(start+msgPage, n)
+}
+
+// foldBounds widens the page [start, end) of conv's messages to stretch
+// bounds, so a fold is never split between pages (what it hides depends on
+// all of its stretch): start goes back to just after an anchor (as the
+// TUI's cutBefore does with steps folded), end on to just after one. A
+// page's Newer link is its end, so the next page starts where this ended.
+func foldBounds(conv transcript.Conversation, start, end int) (int, int) {
+	n := len(conv.Messages)
+	for start > 0 && !transcript.AnchorMsg(conv.Messages[start-1]) {
+		start--
+	}
+	for end > start && end < n && !transcript.AnchorMsg(conv.Messages[end-1]) {
+		end++
+	}
+	return start, end
 }
 
 // refreshes says whether a page reloads itself: the sessions page always,

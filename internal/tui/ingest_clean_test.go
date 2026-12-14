@@ -261,12 +261,12 @@ func TestUntrustedTextIsCleanedWhereItEnters(t *testing.T) {
 		for _, l := range m.subagentLines(conv, 100) {
 			drawn["subagent"] = l
 		}
-		blocks := teammateBlocks(conv.Messages[len(conv.Messages)-2].Text)
-		if len(blocks) != 1 || !strings.Contains(blocks[0].from, "lead") || !strings.Contains(blocks[0].body, "done") {
+		blocks := transcript.TeammateBlocks(conv.Messages[len(conv.Messages)-2].Text)
+		if len(blocks) != 1 || !strings.Contains(blocks[0].From, "lead") || !strings.Contains(blocks[0].Body, "done") {
 			t.Fatalf("the teammate fixture wasn't decoded: %+v", blocks)
 		}
 		for _, b := range blocks {
-			drawn["teammate "+b.from] = b.from + " " + b.note + " " + b.body
+			drawn["teammate "+b.From] = b.From + " " + b.Note + " " + b.Body
 		}
 		for name, s := range drawn {
 			if poisoned(s) {

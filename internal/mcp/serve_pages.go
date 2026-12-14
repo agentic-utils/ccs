@@ -95,6 +95,14 @@ details summary{cursor:pointer;list-style:none}
 details summary::-webkit-details-marker{display:none}
 .more{color:var(--accent);font-size:14px;margin-top:6px}
 details[open] .fold-summary{display:none}
+.steps-toggle{margin:0 0 6px;font-size:14px;text-align:right}
+details.steps{margin:4px 0}
+details.steps>summary{color:var(--dim);font-size:13px;min-height:32px;display:flex;align-items:center;padding:0 6px}
+details.steps>summary::before{content:"▸ "}
+details.steps[open]>summary::before{content:"▾ "}
+.msg.end .who{margin:2px 6px}
+.msg.tool{margin:4px 0}
+.msg.tool pre{margin:0;font-size:12px;color:var(--dim);white-space:pre-wrap;overflow-wrap:anywhere}
 .composer{position:sticky;bottom:0;background:var(--bg);border-top:1px solid var(--line);margin:16px -16px 0;padding:10px 16px calc(10px + env(safe-area-inset-bottom))}
 textarea,input[type=text]{width:100%;font:inherit;font-size:16px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--fg)}
 textarea{min-height:88px;resize:vertical}
@@ -157,12 +165,10 @@ label.field{display:block;margin:14px 0 6px;font-weight:600}
 {{$sid := .ID}}{{$sname := .Name}}{{range .Prompts}}{{template "prompt" (promptArgs . $base $csrf $sid $sname)}}{{end}}
 {{if and .Ask (not .Prompts)}}<section class="card hold"><div class="title">Asking</div><pre class="wrap-text">{{.Ask.Question}}</pre>
 <p class="dim">Answer it in its tab, at the Mac: with the ccs hook installed (ccs hook install), ccs serve holds new prompts here to answer (docs/remote.md).</p></section>{{end}}
-<div class="pager">{{if .HasPrev}}<a href="{{$base}}/session?id={{.ID}}&offset={{.Prev}}">← Older</a>{{else}}<span>Start</span>{{end}}<a href="{{$base}}/session?id={{.ID}}">Latest</a>{{if .HasNext}}<a href="{{$base}}/session?id={{.ID}}&offset={{.Next}}">Newer →</a>{{else}}<span>Newest</span>{{end}}</div>
-{{range .Messages}}{{if .Day}}<div class="day">{{.Day}}</div>{{end}}
-<div class="msg {{.Kind}}"><div class="who">{{.Who}}{{if .Time}} · {{.Time}}{{end}}</div><div class="bubble">
-{{if .Long}}<details><summary><span class="fold-summary"><span class="p">{{.Summary}}</span><span class="more">Show all {{.Lines}} lines</span></span></summary>{{template "segments" .Segments}}</details>
-{{else}}{{template "segments" .Segments}}{{end}}</div></div>
-{{else}}<p class="empty">No messages yet.</p>{{end}}
+<div class="pager">{{if .HasPrev}}<a href="{{$base}}/session?id={{.ID}}&offset={{.Prev}}{{if .AllSteps}}&steps=all{{end}}">← Older</a>{{else}}<span>Start</span>{{end}}<a href="{{$base}}/session?id={{.ID}}{{if .AllSteps}}&steps=all{{end}}">Latest</a>{{if .HasNext}}<a href="{{$base}}/session?id={{.ID}}&offset={{.Next}}{{if .AllSteps}}&steps=all{{end}}">Newer →</a>{{else}}<span>Newest</span>{{end}}</div>
+<p class="steps-toggle">{{if .AllSteps}}<a href="{{$base}}/session?id={{.ID}}">Fold each turn's steps</a>{{else}}<a href="{{$base}}/session?id={{.ID}}&steps=all">Show all steps</a>{{end}}</p>
+{{range .Messages}}{{if eq .Kind "fold"}}<details class="steps"><summary>{{.N}} {{if eq .N 1}}step{{else}}steps{{end}}</summary>{{range .Steps}}{{template "item" .}}{{end}}</details>
+{{else}}{{template "item" .}}{{end}}{{else}}<p class="empty">No messages yet.</p>{{end}}
 {{if and $write .Live .Name}}
 {{if .Waiting}}<p class="dim">It's waiting on you: answer above, or in its tab, before sending a message.</p>
 {{else}}<form class="composer" method="post" action="{{$base}}/act">{{template "csrf" $csrf}}
@@ -180,6 +186,14 @@ label.field{display:block;margin:14px 0 6px;font-weight:600}
 </details>
 {{end}}{{end}}
 {{template "foot"}}{{end}}
+
+{{define "item"}}{{if .Day}}<div class="day">{{.Day}}</div>{{end}}
+{{if eq .Kind "end"}}<div class="msg end"><div class="who">{{.Who}}{{if .Time}} · {{.Time}}{{end}}</div></div>
+{{else if eq .Kind "tool"}}<div class="msg tool">{{template "segments" .Segments}}</div>
+{{else}}<div class="msg {{.Kind}}"><div class="who">{{.Who}}{{if .Time}} · {{.Time}}{{end}}</div><div class="bubble">
+{{if .Long}}<details><summary><span class="fold-summary"><span class="p">{{.Summary}}</span><span class="more">Show all {{.Lines}} lines</span></span></summary>{{template "segments" .Segments}}</details>
+{{else}}{{template "segments" .Segments}}{{end}}</div></div>
+{{end}}{{end}}
 
 {{define "segments"}}{{range .}}{{if .Code}}<pre>{{.Text}}</pre>{{else}}<p class="p">{{.Text}}</p>{{end}}{{end}}{{end}}
 

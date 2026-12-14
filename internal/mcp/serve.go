@@ -747,6 +747,7 @@ type sessionView struct {
 	Offset, Prev, Next     int
 	HasNext, Live, Codex   bool
 	HasPrev                bool
+	AllSteps               bool `json:"-"` // ?steps=all: every turn's steps shown, none folded
 	Ask                    *askView
 	Prompts                []promptView // held for the page by `ccs hook permission`
 	Messages               []msgView    `json:"-"` // the page's bubbles; the API keeps read_session's Text
@@ -782,6 +783,7 @@ func (s *server) session(r *http.Request) (sessionView, int, error) {
 	// A negative offset counts from the end, so -40 is the latest page and
 	// nothing is newer than it.
 	v := sessionView{ID: id, Text: text, Offset: offset, Prev: offset - 40, Next: offset + 40, HasNext: offset >= 0 || offset+40 < 0}
+	v.AllSteps = r.URL.Query().Get("steps") == "all"
 	if offset >= 0 {
 		v.Prev = max(0, offset-40)
 	}
@@ -795,7 +797,10 @@ func (s *server) session(r *http.Request) (sessionView, int, error) {
 	}
 	if conv, ok := s.conv(r.Context(), id); ok {
 		start, end := pageOf(len(conv.Messages), offset)
-		v.Messages, v.Total = messageViews(conv, start, end), len(conv.Messages)
+		if !v.AllSteps {
+			start, end = foldBounds(conv, start, end)
+		}
+		v.Messages, v.Total = pageViews(conv, start, end, !v.AllSteps), len(conv.Messages)
 		v.Prev, v.HasPrev = max(0, start-msgPage), start > 0
 		v.Next, v.HasNext = end, end < len(conv.Messages)
 		if v.Live && len(conv.Questions()) > 0 && conv.Pending != nil {

@@ -1365,7 +1365,7 @@ func findSpawnParent(c transcript.Conversation, items []listItem) string {
 	first := ""
 	for _, msg := range c.Messages {
 		if msg.Role == "user" {
-			first = transcript.SpawnText(msg.Text)
+			first = transcript.SpawnText(agyPrompt(c, msg.Text))
 			break
 		}
 	}
@@ -1394,24 +1394,46 @@ func findSpawnParent(c transcript.Conversation, items []listItem) string {
 		}
 	}
 	if best == "" && c.Kind == transcript.KindCodex && c.CodexExec {
-		best = codexStarter(start, c.SessionID, items)
+		best = runStarter(start, c.SessionID, items, transcript.StartsCodex, codexStartWindow)
+	}
+	if best == "" && c.Kind == transcript.KindAgy && c.AgyPrint {
+		best = runStarter(start, c.SessionID, items, transcript.StartsAgyPrint, agyStartWindow)
 	}
 	return best
+}
+
+// agyPrompt is text, c's first prompt, as the command that started it gave
+// it: agy -p --mode plan puts "/plan " before the prompt it records.
+func agyPrompt(c transcript.Conversation, text string) string {
+	if c.Kind != transcript.KindAgy {
+		return text
+	}
+	for _, mode := range []string{"/plan ", "/auto ", "/accept-edits "} {
+		if rest, ok := strings.CutPrefix(text, mode); ok {
+			return rest
+		}
+	}
+	return text
 }
 
 // codexStartWindow is how long before a codex exec run began the command
 // that started it may be: a few seconds in practice.
 const codexStartWindow = time.Minute
 
-// codexStarter finds the session that started a codex exec run when its
-// prompt isn't on the command line (codex-delegate's codex-run.sh -f
-// prompt.md): the one whose Bash call, its own or a subagent's, started
-// codex closest before the run began, within codexStartWindow. Only sessions
-// active then are read, so a run doesn't open every session's subagents.
-// ponytail: two sessions starting codex in the same moment can't be told
+// agyStartWindow is codexStartWindow for agy -p, which signs in and starts
+// its language server before it records the prompt: 5 to 20 seconds measured.
+const agyStartWindow = 2 * time.Minute
+
+// runStarter finds the session that started a codex exec or agy -p run when
+// its prompt isn't on the command line (codex-delegate's codex-run.sh -f
+// prompt.md, agy -p "$(cat brief.md)"): the one whose Bash call, its own or
+// a subagent's, started one (starts) closest before the run began, within
+// window. Only sessions active then are read, so a run doesn't open every
+// session's subagents.
+// ponytail: two sessions starting a run in the same moment can't be told
 // apart; the closer call wins.
-func codexStarter(start time.Time, self string, items []listItem) string {
-	best, bestGap := "", codexStartWindow
+func runStarter(start time.Time, self string, items []listItem, starts func(string) bool, window time.Duration) string {
+	best, bestGap := "", window
 	for _, it := range items {
 		c := it.conv
 		if c.SessionID == self || c.Kind == transcript.KindCodex {
@@ -1419,12 +1441,12 @@ func codexStarter(start time.Time, self string, items []listItem) string {
 		}
 		first, err1 := time.Parse(time.RFC3339, c.FirstTimestamp)
 		last, err2 := time.Parse(time.RFC3339, c.LastTimestamp)
-		if err1 != nil || err2 != nil || first.After(start) || last.Before(start.Add(-codexStartWindow)) {
+		if err1 != nil || err2 != nil || first.After(start) || last.Before(start.Add(-window)) {
 			continue
 		}
 		for _, s := range append(slices.Clone(c.Spawns), transcript.SubagentSpawns(c)...) {
 			t, err := time.Parse(time.RFC3339, s.Ts)
-			if gap := start.Sub(t); err == nil && transcript.StartsCodex(s.Text) && gap > -5*time.Second && gap < bestGap {
+			if gap := start.Sub(t); err == nil && starts(s.Text) && gap > -5*time.Second && gap < bestGap {
 				best, bestGap = c.SessionID, max(gap, -gap)
 			}
 		}

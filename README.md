@@ -307,6 +307,12 @@ Set `CCS_CLAUDE_ARGS` to pass flags to every `claude` ccs starts, ahead of any `
 export CCS_CLAUDE_ARGS="--permission-mode auto"
 ```
 
+### Light terminals and NO_COLOR
+
+ccs asks the terminal for its background colour when it starts, and on a light background it draws every colour in a darker shade that reads on white. Dark terminals look as they always have. If the guess is wrong (some terminals and multiplexers don't answer, and ccs then assumes dark), set `CCS_THEME=light` or `CCS_THEME=dark`.
+
+With [`NO_COLOR`](https://no-color.org) set to anything, ccs draws no colour at all. Bold, dim, underline and reverse stay, so the selected row shows in reverse. The QR code in `Ctrl+T V W` needs colour to scan, so with `NO_COLOR` use `ccs serve qr` in a terminal without it.
+
 ### Flags
 
 | Flag | Default | Description |

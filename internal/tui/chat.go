@@ -198,9 +198,9 @@ func (m model) heldInner() int { return m.paneWidth() - 4 }
 // rounded border, purple while it has the keys (as the message box is when
 // focused), grey otherwise, the full pane wide.
 func heldBox(inner []string, width int, active bool) []string {
-	border := lipgloss.Color("240")
+	border := palBorder
 	if active {
-		border = lipgloss.Color("62")
+		border = palIndigo
 	}
 	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(border).
 		Padding(0, 1).Width(max(width-2, 1)).Render(strings.Join(inner, "\n"))
@@ -655,9 +655,9 @@ func (m model) chatBox(conv transcript.Conversation, in textinput.Model, focus b
 	if !focus {
 		in.Blur() // no cursor while typing goes to the search
 	}
-	var border lipgloss.TerminalColor = lipgloss.Color("240")
+	var border lipgloss.TerminalColor = palBorder
 	if focus {
-		border = lipgloss.Color("62")
+		border = palIndigo
 	}
 	if bashMode(in.Value()) {
 		in = asBashMode(in)
@@ -677,10 +677,6 @@ func (m model) chatBox(conv transcript.Conversation, in textinput.Model, focus b
 		Width(max(width-2, 1)).Render(in.View())
 	return status + "\n" + box
 }
-
-// bashColour is Claude Code's bashBorder, the pink its prompt turns in bash
-// mode: rgb(255,0,135) in its light theme, rgb(253,93,177) in its dark one.
-var bashColour = lipgloss.AdaptiveColor{Light: "#ff0087", Dark: "#fd5db1"}
 
 // bashMode says whether the message box's text would run as a command, in
 // the session or in ccs: a single leading "!" ("!!" sends a literal "!" message), with

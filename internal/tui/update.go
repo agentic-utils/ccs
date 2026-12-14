@@ -314,7 +314,7 @@ func (m model) notesPopup() string {
 	}
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("39")).
+		BorderForeground(palAccent).
 		Padding(1, 3).
 		Width(width + 6). // fixed, so scrolling past longer or shorter lines doesn't resize it
 		Render("\033[1mchangelog\033[0m\n\n" + strings.Join(body, "\n") +
@@ -327,7 +327,7 @@ func (m model) updatePopup() string {
 	if m.readyNow() && m.updateErr == "" {
 		body = fmt.Sprintf("ccs %s is installed (this one is v%s).\n\n", m.readyTag, state.Version) +
 			m.heldUpdateNote() + hints(keyEnter, "restart into it", keyEsc, "later")
-		return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("214")).Padding(1, 3).Render(body)
+		return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(palAmber).Padding(1, 3).Render(body)
 	}
 	if len(m.changelog) > 0 {
 		body += m.changelogBlock() + "\n\n"
@@ -346,7 +346,7 @@ func (m model) updatePopup() string {
 	}
 	box := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("214")).
+		BorderForeground(palAmber).
 		Padding(1, 3).
 		Render(body)
 	return box
@@ -514,7 +514,7 @@ func (m model) updatedPopup() string {
 	body += "\033[90m" + hints(keyEnter+"/"+keyEsc, "close", "^T I", "stop updating on its own") + "\033[0m"
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("39")).
+		BorderForeground(palAccent).
 		Padding(1, 3).
 		Render(body)
 }

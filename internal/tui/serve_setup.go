@@ -345,7 +345,7 @@ func (m model) serveSetupPopup() string {
 	}
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("39")).
+		BorderForeground(palAccent).
 		Padding(1, 2).
 		Render(b.String())
 }

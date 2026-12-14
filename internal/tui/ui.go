@@ -73,11 +73,12 @@ type closedLine struct {
 	in     *closedLine // the open fold the line itself sits in (an outer one), nil for none; a footer's is its own fold
 }
 
-// selectedStyle highlights the cursor row. The rest of the UI is rendered with
-// raw ANSI escapes in View/formatListItem/renderPreview.
+// selectedStyle highlights the cursor row (in reverse under NO_COLOR,
+// setupTheme). The rest of the UI is rendered with raw ANSI escapes in
+// View/formatListItem/renderPreview, in palette colours.
 var selectedStyle = lipgloss.NewStyle().
-	Background(lipgloss.Color("62")).
-	Foreground(lipgloss.Color("230")).
+	Background(palIndigo).
+	Foreground(palSelText).
 	Bold(true)
 
 // model is the bubbletea application state
@@ -3721,7 +3722,7 @@ func (m model) drawView() string {
 			screen = overlayCentre(screen, p.draw(m), m.width, m.height)
 		}
 	}
-	return clampFrame(screen, m.width, m.height)
+	return paint(clampFrame(screen, m.width, m.height)) // the light theme or NO_COLOR (theme.go)
 }
 
 // clampFrame keeps the frame inside the terminal, whatever drew it: a row
@@ -4215,7 +4216,7 @@ func (m model) helpPopup() string {
 	b.WriteString("\033[90m" + keys + "\033[0m")
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("39")).
+		BorderForeground(palAccent).
 		Padding(0, 1, 0, 3).
 		Render(b.String())
 }
@@ -4369,14 +4370,14 @@ func (m model) topRows(width int) []string {
 	} else if m.confirmPrune {
 		conv := m.filtered[m.pruneIndex].conv
 		inputSection = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("214")). // Amber
+			Foreground(palAmber). // Amber
 			Render(fmt.Sprintf("Prune \"%s\"? %s -> %s, saves %s (keeps dialogue).",
 				transcript.Truncate(transcript.GetTopic(conv), 32), transcript.FormatBytes(conv.Size), transcript.FormatBytes(conv.Size-m.pruneSaved), transcript.FormatBytes(m.pruneSaved))) +
 			"  \033[90m" + hints("y", "prune", "n/"+keyEsc, "cancel") + "\033[0m"
 		sections = append(sections, "  "+inputSection)
 	} else if m.confirmServeStop {
 		inputSection = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("196")). // Red
+			Foreground(palBrightRed). // Red
 			Render("Stop ccs serve? Remote access ends until ^T V W starts it again.") +
 			"  \033[90m" + hints("y", "stop", "n/"+keyEsc, "cancel") + "\033[0m"
 		sections = append(sections, "  "+inputSection)
@@ -4389,7 +4390,7 @@ func (m model) topRows(width int) []string {
 			keys = hints("y", "stop", "n/"+keyEsc, "cancel")
 		}
 		inputSection = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("196")). // Red
+			Foreground(palBrightRed). // Red
 			Render(fmt.Sprintf(what, transcript.Truncate(m.sessionName(conv), 50))) +
 			"  \033[90m" + keys + "\033[0m"
 		sections = append(sections, "  "+inputSection)
@@ -4400,13 +4401,13 @@ func (m model) topRows(width int) []string {
 			keys = hints("m", "move them to "+transcript.Truncate(a.parent, 30)+" and close", "l", "close, leave them", keyEsc, "keep it running")
 		}
 		inputSection = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("214")). // Amber
+			Foreground(palAmber). // Amber
 			Render(q) + "  \033[90m" + keys + "\033[0m"
 		sections = append(sections, "  "+inputSection)
 	} else if i := slices.IndexFunc(m.filtered, func(it listItem) bool { return m.confirmHandover != "" && it.conv.SessionID == m.confirmHandover }); i >= 0 {
 		name := transcript.Truncate(m.sessionName(m.filtered[i].conv), 40)
 		inputSection = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("214")). // Amber
+			Foreground(palAmber). // Amber
 			Render(fmt.Sprintf("Hand %q over to %s and close it? It sends %s its leftovers first.", name, transcript.Truncate(m.handoverTo, 40), transcript.Truncate(m.handoverTo, 40))) +
 			"  \033[90m" + hints("y", "hand over", "n/"+keyEsc, "cancel") + "\033[0m"
 		sections = append(sections, "  "+inputSection)
@@ -4431,7 +4432,7 @@ func (m model) topRows(width int) []string {
 			liveWarning = " It is open in claude."
 		}
 		inputSection = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("196")). // Red
+			Foreground(palBrightRed). // Red
 			Render(fmt.Sprintf("Delete conversation \"%s\"?%s", transcript.Truncate(topic, 50), liveWarning)) +
 			"  \033[90m" + hints("y", "delete", "n/"+keyEsc, "cancel") + "\033[0m"
 		sections = append(sections, "  "+inputSection)
@@ -4445,9 +4446,9 @@ func (m model) topRows(width int) []string {
 
 	// Show error message if set
 	if m.errorMsg != "" {
-		errorStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("196"))
+		errorStyle := lipgloss.NewStyle().Foreground(palBrightRed)
 		if m.errorMsg == m.noteMsg {
-			errorStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("250"))
+			errorStyle = lipgloss.NewStyle().Foreground(palSoft)
 		}
 		msg := strings.Join(strings.Fields(m.errorMsg), " ") // one row: listLayout counts it as one
 		sections = append(sections, "  "+errorStyle.Render(ansi.Truncate(msg, max(m.width-3, 1), "…")))

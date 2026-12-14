@@ -148,7 +148,7 @@ func (m model) serveQRPopup() string {
 	b.WriteString("\n\033[90m" + hints("s", "stop it", "e", "edit setup", "^T V/"+keyEsc, "close") + "\033[0m")
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("39")).
+		BorderForeground(palAccent).
 		Padding(1, 2).
 		Render(b.String())
 }

@@ -243,7 +243,7 @@ func (m model) palettePopup() string {
 	b.WriteString("\n\033[90m" + ansi.Truncate(hints("↑↓", "move", keyEnter, "run", paletteKey+"/"+keyEsc, "close"), width, "…") + "\033[0m")
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("39")).
+		BorderForeground(palAccent).
 		Padding(0, 1).
 		Render(b.String())
 }

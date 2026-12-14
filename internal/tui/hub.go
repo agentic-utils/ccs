@@ -286,7 +286,7 @@ func (m model) linksPopup() string {
 	}
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("39")).
+		BorderForeground(palAccent).
 		Padding(1, 3).
 		Width(l.width + 6).
 		Render(m.tabRow(l.width, l) + "\n\n" + body)

@@ -180,6 +180,7 @@ func (m *model) drawBorrowHeader() tea.Cmd {
 	b := m.borrower
 	var cmds []tea.Cmd
 	draw := func(part sessions.Part, lines []string, sent *string) {
+		lines = paintLines(lines)
 		text := strings.Join(lines, "\n")
 		if text == *sent {
 			return

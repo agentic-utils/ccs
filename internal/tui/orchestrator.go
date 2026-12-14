@@ -813,7 +813,7 @@ func (m model) orchestratorPopup() string {
 		b.WriteString("\n")
 	}
 	b.WriteString("\033[90m" + wrap(hints(keyEnter, "set up", keyEsc, "not now, ^T O later")) + "\033[0m")
-	style := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("39")).Padding(1, 3)
+	style := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(palAccent).Padding(1, 3)
 	if compact {
 		style = style.Padding(0, 3)
 	}

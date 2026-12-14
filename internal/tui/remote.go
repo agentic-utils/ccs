@@ -155,7 +155,7 @@ func (m model) rcPopup() string {
 	b.WriteString("\n\033[90m" + hints("t", "this one", "a", "all", "v", "setting", "w", "web page", "^T V/"+keyEsc, "close") + "\033[0m")
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
-		BorderForeground(lipgloss.Color("39")).
+		BorderForeground(palAccent).
 		Padding(1, 3).
 		Render(b.String())
 }

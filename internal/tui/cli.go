@@ -704,6 +704,7 @@ func Main(v string) {
 		m.profileStop, m.profilePath = stop, path
 	}
 	setTUIMemoryLimit()
+	setupThemeFromEnv()     // before NewProgram: it asks the terminal for its background (theme.go)
 	m.frame = &frameCache{} // View hands the last frame back while nothing on it changed (frame.go)
 	startWebWith(&m)        // before NewProgram copies m, so a failure shows; its requests wait for webSend below
 	// 30 frames a second, not bubbletea's 60: nothing ccs draws moves faster
@@ -772,9 +773,9 @@ func Main(v string) {
 		os.Exit(1)
 	}
 
-	fmt.Printf("\033[1mResuming conversation %s in %s...\033[0m\n", conv.SessionID, cwd)
+	fmt.Print(paint(fmt.Sprintf("\033[1mResuming conversation %s in %s...\033[0m\n", conv.SessionID, cwd)))
 	if len(claudeFlags) > 0 {
-		fmt.Printf("\033[90mFlags: %s\033[0m\n", strings.Join(claudeFlags, " "))
+		fmt.Print(paint(fmt.Sprintf("\033[90mFlags: %s\033[0m\n", strings.Join(claudeFlags, " "))))
 	}
 	fmt.Println()
 

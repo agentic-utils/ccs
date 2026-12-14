@@ -220,6 +220,11 @@ func messageView(conv transcript.Conversation, m transcript.Message) (msgView, b
 		if m.Note != "" {
 			v.Who += " · " + transcript.CleanText(m.Note)
 		}
+	case transcript.RoleCompact:
+		// A compaction's summary: nobody typed it, so one folded note, as the
+		// preview draws it (transcript.CompactNote).
+		v.Kind, v.Who = "note", "compacted"
+		text = "summary of the conversation before"
 	case "channel":
 		if ev, ok := transcript.ChannelParts(text); ok {
 			// Pushed in by a channel plugin: one line, as the preview draws it.

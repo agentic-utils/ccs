@@ -96,6 +96,8 @@ func MsgStep(msg Message) StepKind {
 	switch {
 	case msg.Role == "sent":
 		return StepAnchor
+	case msg.Role == RoleCompact:
+		return StepNote
 	case msg.Role == "channel":
 		if _, ok := ChannelParts(text); ok {
 			return StepNote

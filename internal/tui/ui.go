@@ -450,8 +450,23 @@ func (m model) sidebarWidth() int {
 	if m.table || m.hideSidebar && !m.searching() {
 		return 0
 	}
-	return min(max(m.width/4, 30), 48)
+	return sidebarCols(m.width)
 }
+
+// sidebarCols is the sidebar's width on a terminal width wide: a third of
+// it, 30 to 64 columns, so titles fit on a wide terminal, but never so wide
+// that the preview beside it has under previewMin columns while the sidebar
+// could still give some back.
+func sidebarCols(width int) int {
+	return max(min(width/3, sidebarMax, width-1-previewMin), sidebarMin)
+}
+
+// The sidebar's bounds (sidebarCols), and the preview's width it gives way to.
+const (
+	sidebarMin = 30
+	sidebarMax = 64
+	previewMin = 80
+)
 
 // paneWidth is the preview's width: beside the sidebar and its │, or the whole terminal.
 func (m model) paneWidth() int {
@@ -3928,7 +3943,7 @@ func legendLines() string {
 		pr(github.PRFix, "needs you"),
 		pr(github.PRWaiting, "waiting"),
 		pr(prDraft, "draft"),
-		pr(github.PRMerged, "merged"),
+		pr(github.PRMerged, "merged (table only)"),
 	}, "  ")
 }
 
@@ -4438,7 +4453,7 @@ func (m model) formatListItem(item listItem, selected bool) string {
 // end (…) on the rare row with four or more PR groups and todos, so titles
 // keep their width and nothing past it moves.
 func (m model) tableStatusCell(conv transcript.Conversation, coloured bool) string {
-	s := m.statusCell(conv, coloured)
+	s := m.statusCell(conv, coloured, true)
 	if ansi.StringWidth(s) > colPRs {
 		s = ansi.Truncate(s, colPRs, "…") + "\033[0m"
 	}
@@ -4757,7 +4772,11 @@ func groupKey(cwd string) string {
 
 // sidebarRow is one session in the sidebar, w wide, on two rows: its marks
 // and title (and HITS while searching), then a grey line of when it was
-// last active, its context and project, with its PR counts on the right.
+// last active, its context and project, with its open todos and open PRs'
+// counts on the right (merged ones are in the preview, ^O and the table).
+// Short of room the grey line drops its context first, then the counts
+// (once the project is down to projectMin), and only then cuts the project
+// further; the age always stays (greyRow).
 func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 	conv := item.conv
 	marks, colouredMarks := m.listMarks(item)
@@ -4790,7 +4809,7 @@ func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 	title := listTopic(conv, tw-ansi.StringWidth(nest))
 	topic := padRight(nest+title, tw)
 	colouredTopic := padRight(nest+paintTitle(title, m.titleColour(item)), tw)
-	prs := m.statusCell(conv, !selected) // its todos keeping it running, then its PRs
+	prs := m.statusCell(conv, !selected, false) // its todos keeping it running, then its open PRs
 	stats := strings.TrimSuffix(transcript.FormatAgo(conv.LastTimestamp, time.Now()), " ago")
 	if item.cooling { // it goes behind the closed line once closedCooldown has passed
 		stats = "closed " + stats
@@ -4798,22 +4817,25 @@ func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 	if conv.Kind != "" {
 		stats = conv.Kind + " · " + stats
 	}
+	ctx := ""
 	if conv.ContextTokens > 0 {
-		stats += " · " + transcript.FormatTokens(conv.ContextTokens) + " ctx"
+		ctx = " · " + transcript.FormatTokens(conv.ContextTokens) + " ctx"
 	}
+	mid := ""
 	if b, ok := m.bg[conv.SessionID]; ok && m.live[conv.SessionID] {
-		stats += " · bg"
+		mid += " · bg"
 		if b.State != "" {
-			stats += " " + b.State
+			mid += " " + b.State
 		}
 	} else if h := m.hostedApp(conv.SessionID); h != "" && m.live[conv.SessionID] {
-		stats += " · in " + h
+		mid += " · in " + h
 	}
 	if _, ok := m.starting[conv.SessionID]; ok {
-		stats += " · " + startingText
+		mid += " · " + startingText
 	}
+	project := ""
 	if !m.headedBy(item) {
-		stats += " · " + projectName(conv.Cwd) // last: it's the one cut short
+		project = " · " + projectName(conv.Cwd) // last: it's the one cut short
 	}
 	// The grey row starts under the title: after the tree's lines, the
 	// marks' width and any nesting prefix.
@@ -4825,6 +4847,7 @@ func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 		indent = lead + greyConn + before + "│" + after
 		colouredIndent = lead + "\033[90m" + greyConn + "\033[0m" + before + "\033[90m│\033[0m" + after
 	}
+	stats, prs = greyRow(stats, ctx, mid, project, prs, w-ansi.StringWidth(indent)-1)
 	sw := w - ansi.StringWidth(indent) - ansi.StringWidth(prs) - 1
 	stats = padRight(transcript.Truncate(stats, sw), sw)
 	if selected { // the highlight marks it, no >
@@ -4838,6 +4861,29 @@ func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 		colouredIndent + "\033[90m" + stats + "\033[0m " + prs,
 	}
 }
+
+// greyRow fits a sidebar row's grey line into room columns (less the space
+// before the counts): age (with what goes before it), then its context, what
+// it runs in, and its project, with the counts cell on the right. Short of
+// room it drops the context first; then the project is cut, but the counts
+// go before it's cut below projectMin (so a long folder name can't push
+// them off, nor leave a bare "..."), and only then is the rest of it cut (by
+// the caller's Truncate). The age always stays.
+func greyRow(age, ctx, mid, project, cell string, room int) (stats, prs string) {
+	w := ansi.StringWidth
+	if w(age+ctx+mid+project)+w(cell) <= room {
+		return age + ctx + mid + project, cell
+	}
+	stats = age + mid + project
+	if w(age+mid)+min(w(project), ansi.StringWidth(" · ")+projectMin)+w(cell) <= room {
+		return stats, cell
+	}
+	return stats, ""
+}
+
+// projectMin is how much of the project's name the grey row keeps before it
+// drops the PR counts for room (greyRow).
+const projectMin = 12
 
 // headedBy: the header above item already names its folder, so its grey row
 // needn't: with ^T G, a session in its folder's group (a worktree's own name

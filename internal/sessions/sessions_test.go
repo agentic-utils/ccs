@@ -53,7 +53,7 @@ func TestLaunchOpensTabsInTmuxToo(t *testing.T) {
 func TestTmuxRunsTheLauncherDirectly(t *testing.T) {
 	args := tmuxWindowArgs("/home/a b/launch.sh")
 	// Everything after the options must be more than one word, or tmux hands it to a shell.
-	i := slices.Index(args, "#{pane_tty}") + 1
+	i := slices.Index(args, "#{pane_tty} #{window_id}") + 1
 	if got := args[i:]; len(got) < 2 || got[len(got)-1] != "/home/a b/launch.sh" {
 		t.Errorf("%q", got)
 	}
@@ -292,7 +292,7 @@ func TestResumeInITermTabSkipsOutsideITerm(t *testing.T) {
 
 func TestResumeInTmuxWindowSkipsOutsideTmux(t *testing.T) {
 	t.Setenv("TMUX", "")
-	if handled, _ := ResumeInTmuxWindow("/tmp", []string{"claude"}); handled {
+	if handled, _ := ResumeInTmuxWindow("/tmp", "x", []string{"claude"}); handled {
 		t.Error("should not open a window outside tmux")
 	}
 }
@@ -376,7 +376,7 @@ func TestTmuxCwdHashIsEscaped(t *testing.T) {
 	}
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	t.Setenv("TMUX", "fake")
-	if handled, err := ResumeInTmuxWindow("/tmp/#(id)", []string{"claude"}); !handled || err != nil {
+	if handled, err := ResumeInTmuxWindow("/tmp/#(id)", "", []string{"claude"}); !handled || err != nil {
 		t.Fatal(handled, err)
 	}
 	got, _ := os.ReadFile(log)

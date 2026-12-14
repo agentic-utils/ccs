@@ -10,6 +10,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/agentic-utils/ccs/internal/github"
 	"github.com/agentic-utils/ccs/internal/mcp"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
@@ -338,10 +339,16 @@ func (m model) keptOpenCell(conv transcript.Conversation, coloured bool) string 
 }
 
 // statusCell is the list row's right-hand cell: keptOpenCell, then the PR
-// counts, a space between, unpadded; "" when neither has anything.
-func (m model) statusCell(conv transcript.Conversation, coloured bool) string {
+// counts, a space between, unpadded; "" when neither has anything. Merged
+// PRs are counted only with merged (the table's column): nothing to act on,
+// so the sidebar's grey row leaves them to the preview and ^O.
+func (m model) statusCell(conv transcript.Conversation, coloured, merged bool) string {
 	todo := m.keptOpenCell(conv, coloured)
-	prs := prCountText(m.prCounts(conv), coloured)
+	n := m.prCounts(conv)
+	if !merged {
+		n[github.PRMerged] = 0
+	}
+	prs := prCountText(n, coloured)
 	if todo == "" || prs == "" {
 		return todo + prs
 	}

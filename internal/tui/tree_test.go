@@ -216,8 +216,8 @@ func TestTreeFollowsAdoption(t *testing.T) {
 // parent's "▸ N closed" line, at the end of the parent's branch, so it isn't
 // one click from being resumed. ^X C opens only the fold the selection sits
 // in, nesting them under a ▾ line that ends the branch as if it were their
-// parent, with no line after them, and again hides them. Both lines name
-// ^X C, and Esc on a closed session goes to its real parent. A search shows
+// parent, with no line after them, and again hides them. Only the line of
+// the fold ^X C would change names it, and Esc on a closed session goes to its real parent. A search shows
 // everything.
 func TestClosedSessionsBehindALine(t *testing.T) {
 	m := treeModel(t)
@@ -231,10 +231,10 @@ func TestClosedSessionsBehindALine(t *testing.T) {
 	if got := titles(); strings.Contains(got, "leaf") || strings.Contains(got, "fresh") {
 		t.Fatalf("closed sessions are hidden: %s", got)
 	}
-	if v := view(); !strings.Contains(v, "│   └ ▸ 1 closed · ^X C") || !strings.Contains(v, " └ ▸ 1 closed · ^X C") || !strings.Contains(v, "├ ✻ worker") {
-		t.Errorf("each parent's closed line ends its branch, names ^X C, its last live child a ├:\n%s", v)
-	}
 	selectTitle(&m, "hub")
+	if v := view(); !strings.Contains(v, "│   └ ▸ 1 closed") || strings.Contains(v, "│   └ ▸ 1 closed · ") || !strings.Contains(v, "\n   └ ▸ 1 closed · ^X C") || strings.Count(v, "closed · ^X C") != 1 || !strings.Contains(v, "├ ✻ worker") {
+		t.Errorf("each parent's closed line ends its branch, its last live child a ├; only the selection's fold names ^X C:\n%s", v)
+	}
 	m, _ = chord(m, "c")
 	if got := titles(); !strings.Contains(got, "fresh") || strings.Contains(got, "leaf") {
 		t.Errorf("^X C on hub shows hub's closed sessions only: %s", got)
@@ -247,7 +247,7 @@ func TestClosedSessionsBehindALine(t *testing.T) {
 		t.Errorf("closed sessions sit at their live siblings' level: %v", depth)
 	}
 	if v := view(); !strings.Contains(v, "\n   └ ▾ 1 closed · ^X C") || !strings.Contains(v, "\n     └ ✻ fresh") || strings.Contains(v, "hide 1 closed") || !strings.Contains(v, "│   └ ▸ 1 closed") || !strings.Contains(v, "├ ✻ worker") {
-		t.Errorf("shown, a ▾ line still names ^X C and ends hub's branch, they nest under it, nothing follows them; sub's fold stays closed:\n%s", v)
+		t.Errorf("shown, the selection's ▾ line still names ^X C and ends hub's branch, they nest under it, nothing follows them; sub's fold stays closed:\n%s", v)
 	}
 	selectTitle(&m, "fresh")
 	if p := m.parentRow(m.cursor); p < 0 || m.filtered[p].conv.Title != "hub" {
@@ -260,7 +260,7 @@ func TestClosedSessionsBehindALine(t *testing.T) {
 		t.Errorf("the note names the session: %q", m.errorMsg)
 	}
 	m, _ = chord(m, "c")
-	if got := titles(); !strings.Contains(got, "worker") || strings.Contains(got, "fresh") || !strings.Contains(view(), "▸ 1 closed · ^X C") {
+	if got := titles(); !strings.Contains(got, "worker") || strings.Contains(got, "fresh") || !strings.Contains(view(), "▸ 1 closed") {
 		t.Errorf("^X C again hides them: %s", got)
 	}
 	if len(loadSettings().OpenClosed) != 0 || !strings.Contains(m.errorMsg, "under hub hidden; ^X C shows them") {
@@ -462,7 +462,7 @@ func TestClosedSpawnedChildIsHidden(t *testing.T) {
 	if !strings.Contains(got, "running") || strings.Contains(got, "review done") {
 		t.Fatalf("the closed codex child is hidden, the running one shows: %s", got)
 	}
-	if v := strip2(m.View()); !strings.Contains(v, "└ ▸ 1 closed · ^X C") {
+	if v := strip2(m.View()); !strings.Contains(v, "└ ▸ 1 closed") {
 		t.Errorf("behind review-keda's closed line:\n%s", v)
 	}
 	selectTitle(&m, "review-keda")
@@ -710,7 +710,7 @@ func TestOpenFoldListsMoreAsItScrolls(t *testing.T) {
 	}
 	rows := m.listRows()
 	h := foldRow(rows, "boss-id", false)
-	if h < 0 || !strings.Contains(strip2(rows[h].header), "└ ▾ 50 closed · ^X C · 20 of 50 listed, more as you scroll") {
+	if h < 0 || !strings.Contains(strip2(rows[h].header), "└ ▾ 50 closed") || !strings.Contains(strip2(rows[h].header), " · 20 of 50 listed, more as you scroll") {
 		t.Fatalf("the heading counts all 50 and says more are behind it: %v", h)
 	}
 	if f := foldRow(rows, "boss-id", true); f >= 0 {
@@ -723,7 +723,7 @@ func TestOpenFoldListsMoreAsItScrolls(t *testing.T) {
 		t.Errorf("scrolling to the fold's end lists the rest: %d", n)
 	}
 	rows = m.listRows()
-	if h := foldRow(rows, "boss-id", false); h < 0 || strings.Contains(rows[h].header, "listed") || !strings.Contains(strip2(rows[h].header), "└ ▾ 50 closed · ^X C") {
+	if h := foldRow(rows, "boss-id", false); h < 0 || strings.Contains(rows[h].header, "listed") || !strings.Contains(strip2(rows[h].header), "└ ▾ 50 closed") {
 		t.Errorf("all listed, the heading just counts them")
 	}
 	selectTitle(&m, "old-05")
@@ -898,10 +898,10 @@ func TestClosedTopLevelSessionsFold(t *testing.T) {
 		}
 	}
 	v := strip2(m.View())
-	if !strings.Contains(v, "▸ 3 closed · ^X C") {
+	if !strings.Contains(v, "▸ 3 closed") {
 		t.Errorf("the list's own fold counts the three:\n%s", v)
 	}
-	if !strings.Contains(v, "└ ▸ 1 closed · ^X C") {
+	if !strings.Contains(v, "└ ▸ 1 closed") {
 		t.Errorf("boss's own fold is unchanged:\n%s", v)
 	}
 	rows := m.listRows()
@@ -925,7 +925,7 @@ func TestClosedTopLevelSessionsFold(t *testing.T) {
 		t.Errorf("opened, the closed ones follow the open ones: %s", got)
 	}
 	v = strip2(m.View())
-	if !strings.Contains(v, "▾ 3 closed · ^X C") || !strings.Contains(v, "▴ hide 3 closed · ^X C") {
+	if !strings.Contains(v, "▾ 3 closed") || !strings.Contains(v, "▴ hide 3 closed") {
 		t.Errorf("heading and footer:\n%s", v)
 	}
 	if m.filtered[m.cursor].conv.Title != "now" {
@@ -964,7 +964,7 @@ func TestTopFoldWithNoOpenRestSession(t *testing.T) {
 	if rows[n-1].fold != topFoldID || rows[n-2].item >= 0 || rows[n-2].header != "" {
 		t.Fatalf("a blank row then the line: %+v", rows[n-2:])
 	}
-	if !strings.Contains(strip2(rows[n-1].header), "▸ 5 closed · ^X C") {
+	if !strings.Contains(strip2(rows[n-1].header), "▸ 5 closed") {
 		t.Errorf("all five rest sessions are behind it: %q", strip2(rows[n-1].header))
 	}
 	selectTitle(&m, "pin")
@@ -990,7 +990,7 @@ func TestTopFoldPagesAndOpensForASelection(t *testing.T) {
 	}
 	rows := m.listRows()
 	f := foldRow(rows, topFoldID, true)
-	if f < 0 || !strings.Contains(strip2(rows[f].header), "▴ hide 43 closed · ^X C · 20 of 43 listed, more as you scroll") {
+	if f < 0 || !strings.Contains(strip2(rows[f].header), "▴ hide 43 closed") || !strings.Contains(strip2(rows[f].header), " · 20 of 43 listed, more as you scroll") {
 		t.Fatalf("the footer says how many are behind it")
 	}
 
@@ -1008,7 +1008,7 @@ func TestTopFoldPagesAndOpensForASelection(t *testing.T) {
 
 // A closed line colours only its label (▸ N closed and the like) in
 // foldColour: the tree's connectors are the grey every row's connectors are,
-// and " · ^X C" is dim, as key hints are. Every kind of closed line, in both
+// and a hint (" · ^X C", only on the selection's fold) is dim, as key hints are. Every kind of closed line, in both
 // layouts.
 func TestClosedLineColoursOnlyItsLabel(t *testing.T) {
 	const grey, accent = "\033[90m", "\033[" + foldColour + "m"
@@ -1019,12 +1019,12 @@ func TestClosedLineColoursOnlyItsLabel(t *testing.T) {
 		conn, label string
 		hint        string
 	}{
-		{"closed", closedLine{n: 148, guides: "│ "}, false, "│ └ ", "▸ 148 closed", " · ^X C"},
-		{"open", closedLine{n: 3, open: true, shown: 3, guides: "│ "}, false, "│ └ ", "▾ 3 closed", " · ^X C"},
-		{"open, partly listed", closedLine{n: 50, open: true, shown: 20, guides: "│ "}, false, "│ └ ", "▾ 50 closed", " · ^X C · 20 of 50 listed, more as you scroll"},
-		{"top footer", closedLine{n: 50, open: true, footer: true, shown: 20, top: true}, false, "", "▴ hide 50 closed", " · ^X C · 20 of 50 listed, more as you scroll"},
+		{"closed", closedLine{n: 148, guides: "│ "}, false, "│ └ ", "▸ 148 closed", ""},
+		{"open", closedLine{n: 3, open: true, shown: 3, guides: "│ "}, false, "│ └ ", "▾ 3 closed", ""},
+		{"open, partly listed", closedLine{n: 50, open: true, shown: 20, guides: "│ "}, false, "│ └ ", "▾ 50 closed", " · 20 of 50 listed, more as you scroll"},
+		{"top footer", closedLine{n: 50, open: true, footer: true, shown: 20, top: true}, false, "", "▴ hide 50 closed", " · 20 of 50 listed, more as you scroll"},
 		{"sticky", closedLine{n: 50, open: true, shown: 20, guides: "│ "}, true, "│ └ ", "▾ 50 closed", " · ^X C hide"},
-		{"top", closedLine{n: 5, top: true}, false, "", "▸ 5 closed", " · ^X C"},
+		{"top", closedLine{n: 5, top: true}, false, "", "▸ 5 closed", ""},
 		{"top sticky", closedLine{n: 5, open: true, top: true}, true, "", "▾ 5 closed", " · ^X C hide"},
 	}
 	for _, table := range []bool{false, true} {
@@ -1034,7 +1034,10 @@ func TestClosedLineColoursOnlyItsLabel(t *testing.T) {
 			if c.sticky {
 				got = m.stickyText(c.line)
 			}
-			want := accent + c.label + "\033[0m" + grey + c.hint + "\033[0m"
+			want := accent + c.label + "\033[0m"
+			if c.hint != "" {
+				want += grey + c.hint + "\033[0m"
+			}
 			if c.conn != "" {
 				want = grey + c.conn + "\033[0m" + want
 			}

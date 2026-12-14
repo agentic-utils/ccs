@@ -491,7 +491,7 @@ func cutBefore(conv transcript.Conversation, i int) int {
 	}
 	for k := i; k > max(0, i-50); k-- {
 		msg := conv.Messages[k]
-		if msg.Role == "channel" {
+		if msg.Role == "channel" || msg.Role == transcript.RoleCompact {
 			continue
 		}
 		if _, _, note := transcript.HarnessNote(msg.Text); note && msg.Role == "user" {
@@ -1051,7 +1051,7 @@ func buildPreviewRange(conv transcript.Conversation, query string, width int, st
 			continue
 		}
 		msg.Text = transcript.CleanText(msg.Text)
-		if msg.Role == "user" {
+		if msg.Role == "user" || msg.Role == transcript.RoleCompact {
 			// Received messages and compaction summaries: the artifact notice
 			// is for the model, not a person reading the preview.
 			msg.Text = transcript.StripArtifactNotice(msg.Text)
@@ -1128,6 +1128,21 @@ func buildPreviewRange(conv transcript.Conversation, query string, width int, st
 			note(line)
 			if ev.Detail != "" && containsFold(ev.Detail, query) {
 				msgLines = append(msgLines[:len(msgLines)-1], bodyLines(ev.Detail, query, width)...)
+				msgLines = append(msgLines, "")
+				lastRole = ""
+			}
+			continue
+		}
+		if msg.Role == transcript.RoleCompact {
+			// A compaction's summary: nobody typed it, so one dim line as a
+			// harness note, its body shown only if a search hit it.
+			line := transcript.CompactNote
+			if width > 0 {
+				line = transcript.Truncate(line, width-2)
+			}
+			note(highlight(line, query))
+			if query != "" && containsFold(msg.Text, query) {
+				msgLines = append(msgLines[:len(msgLines)-1], bodyLines(msg.Text, query, width)...)
 				msgLines = append(msgLines, "")
 				lastRole = ""
 			}

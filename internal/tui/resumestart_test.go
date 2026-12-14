@@ -1,0 +1,96 @@
+package tui
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/agentic-utils/ccs/internal/proc"
+	"github.com/agentic-utils/ccs/internal/sessions"
+	"github.com/agentic-utils/ccs/internal/transcript"
+)
+
+// A resume stopped at a question in its tab (folder trust, say) writes no
+// session file, so it isn't live: Enter on it again focuses that tab instead
+// of opening another copy, the row says it's starting, and once its session
+// file appears it is an ordinary live session.
+func TestEnterOnAResumeStillStartingFocusesItsTab(t *testing.T) {
+	dir := t.TempDir()
+	oldDir, oldPs, oldOpen, oldLive, oldFocus := sessions.GetSessionsDir, proc.PsAll, openResumeTab, liveSessionPIDs, focusPID
+	t.Cleanup(func() {
+		sessions.GetSessionsDir, proc.PsAll, openResumeTab, liveSessionPIDs, focusPID = oldDir, oldPs, oldOpen, oldLive, oldFocus
+	})
+	sessions.GetSessionsDir = func() string { return dir }
+	ps := ""
+	proc.PsAll = func() (string, error) { return ps, nil }
+	opens, focused := 0, 0
+	openResumeTab = func(transcript.Conversation, []string) (bool, error) { opens++; return true, nil }
+	live := map[string]int{}
+	liveSessionPIDs = func() map[string]int { return live }
+	focusPID = func(pid int, _ bool) bool { focused = pid; return true }
+
+	m := initialModel(buildItems([]transcript.Conversation{{
+		SessionID: "sess-made-up", Title: "made up", Cwd: "/tmp/demo-project",
+		FirstTimestamp: "2026-11-02T10:00:00Z", LastTimestamp: "2026-11-02T10:00:00Z",
+		Messages: []transcript.Message{{Role: "user", Text: "hello"}},
+	}}), "", nil)
+	m.width, m.height = 120, 30
+	enter := func(m model) model {
+		t.Helper()
+		res, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		m = res.(model)
+		if cmd == nil {
+			t.Fatalf("Enter did nothing: %q", m.errorMsg)
+		}
+		return run(m, cmd)
+	}
+
+	m = enter(m)
+	if opens != 1 {
+		t.Fatalf("the first Enter opens a tab: %d opens", opens)
+	}
+	// claude starts in it and stops at folder trust: a process with
+	// --resume on that tab, no session file. The grace for a tab ccs just
+	// opened has passed.
+	ps = "4321 ttys042 /opt/bin/claude --resume sess-made-up --name made-up\n"
+	clear(m.opened)
+	res, _ := m.Update(liveMsg{live: map[string]bool{}, starting: resumesStarting()})
+	m = res.(model)
+	if _, ok := m.starting["sess-made-up"]; !ok {
+		t.Fatal("the live tick reads it as starting")
+	}
+	if v := strip2(m.View()); !strings.Contains(v, startingText) {
+		t.Errorf("the row and preview say it's starting:\n%s", v)
+	}
+
+	m = enter(m)
+	if opens != 1 {
+		t.Errorf("a second Enter opened another copy: %d opens", opens)
+	}
+	if focused != 4321 {
+		t.Errorf("a second Enter focuses the starting tab: focused %d", focused)
+	}
+	if !strings.Contains(m.errorMsg, "still starting in its tab") {
+		t.Errorf("the note says why: %q", m.errorMsg)
+	}
+
+	// Trust answered: claude writes its session file and is live.
+	if err := os.WriteFile(filepath.Join(dir, "4321.json"), []byte(`{"sessionId":"sess-made-up","pid":4321}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s := resumesStarting(); len(s) != 0 {
+		t.Fatalf("a session file ends starting: %+v", s)
+	}
+	live["sess-made-up"] = 4321
+	res, _ = m.Update(liveMsg{live: map[string]bool{"sess-made-up": true}, starting: resumesStarting()})
+	m = res.(model)
+	if len(m.starting) != 0 {
+		t.Errorf("no longer starting once live: %+v", m.starting)
+	}
+	if v := strip2(m.View()); strings.Contains(v, startingText) {
+		t.Errorf("a live session doesn't say it's starting:\n%s", v)
+	}
+}

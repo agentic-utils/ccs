@@ -30,10 +30,11 @@ import (
 type liveTickMsg struct{ gen int }
 
 type focusDoneMsg struct {
-	pid   int
-	found bool
-	gone  bool   // the session wasn't running any more, so nothing was opened
-	name  string // with gone
+	pid      int
+	found    bool
+	gone     bool   // the session wasn't running any more, so nothing was opened
+	name     string // with gone or starting
+	starting bool   // pid is a resume still starting in its tab (sessions.ResumeStart): focused, not opened again
 }
 
 // resumeDoneMsg reports how Enter/Ctrl+F opened a conversation: in a new
@@ -57,7 +58,22 @@ var (
 	accountOf       = sessions.AccountOf // the account a session runs on: small config files, read again only when they change
 	liveSessionPIDs = sessions.LiveSessionPIDs
 	resumable       = sessions.Resumable
+	resumesStarting = sessions.ResumesStarting
 )
+
+// startingText is what the list and the preview say of a session whose
+// resume is still starting in its tab (sessions.ResumeStart): claude is most
+// likely stopped at a question there, such as folder trust.
+const startingText = "starting: answer its tab"
+
+// startingNote is Enter's note on a session still starting: its tab was
+// focused (found) and nothing was opened again.
+func startingNote(name string, found bool) string {
+	if !found {
+		return name + " is still starting in another tab, which ccs couldn't find: answer what it asks there (folder trust, say)"
+	}
+	return name + " is still starting in its tab: answer what it asks there (folder trust, say)"
+}
 
 type liveMsg struct {
 	live       map[string]bool
@@ -79,6 +95,8 @@ type liveMsg struct {
 	// Sessions recorded earlier that went with their terminal app or
 	// tmux server, offered for reopening.
 	crashed sessions.Crashed
+	// Resumes still starting in a tab, by session id: none of them live.
+	starting map[string]sessions.ResumeStart
 }
 
 // agentsDue: whether this live tick asks claude agents, since ago was the last
@@ -144,6 +162,12 @@ func (m model) liveCmd(askAgents bool) tea.Cmd {
 			}
 		}
 		sessions.NoteCodexExecs(scanned)
+		msg.starting = resumesStarting()
+		for id := range msg.starting {
+			if live[id] {
+				delete(msg.starting, id)
+			}
+		}
 		if record { // only once the last boot's record has been read
 			msg.crashed = sessions.RecordOpen(msg.pids)
 		}
@@ -342,6 +366,9 @@ func (m *model) opening(id string, fork bool) bool {
 		m.errorMsg = "Still opening the last one..."
 		return true
 	}
+	if _, ok := m.starting[id]; ok && !fork {
+		return false // the open focuses its tab (resumeCmd, focusCmd)
+	}
 	if t, ok := m.opened[id]; ok && !fork && time.Since(t) < sessions.OpenedGrace {
 		m.errorMsg = "Already opening in another tab"
 		return true
@@ -377,6 +404,9 @@ func (m *model) focusCmd(conv transcript.Conversation) tea.Cmd {
 	return func() tea.Msg {
 		pid, ok := sessions.LiveSessionPIDs()[conv.SessionID]
 		if !ok {
+			if s, ok := resumesStarting()[conv.SessionID]; ok {
+				return focusDoneMsg{pid: s.PID, found: focusPID(s.PID, true), starting: true, name: name}
+			}
 			return focusDoneMsg{gone: true, name: name}
 		}
 		return focusDoneMsg{pid: pid, found: focusPID(pid, true)}
@@ -417,10 +447,17 @@ func (m *model) resumeCmd(conv transcript.Conversation, fork bool) tea.Cmd {
 	if fork {
 		flags = append(flags, "--fork-session")
 	}
+	name := m.sessionName(conv)
 	return func() tea.Msg {
 		if !fork {
 			if pid, ok := liveSessionPIDs()[conv.SessionID]; ok {
 				return focusDoneMsg{pid: pid, found: focusPID(pid, true)}
+			}
+			// A resume of it still starting in a tab (stopped at folder
+			// trust, say) has no session file yet: focus that tab rather
+			// than start another copy.
+			if s, ok := resumesStarting()[conv.SessionID]; ok {
+				return focusDoneMsg{pid: s.PID, found: focusPID(s.PID, true), starting: true, name: name}
 			}
 		}
 		opened, err := openResumeTab(conv, flags)

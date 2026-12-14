@@ -10,8 +10,46 @@ import (
 	"testing"
 
 	"github.com/agentic-utils/ccs/internal/state"
+	"github.com/agentic-utils/ccs/internal/stats"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
+
+// Hooks, helpers and a status line's PR lookups count under bg, never as the
+// list starting; a person's commands keep their cli id.
+func TestCommandFeature(t *testing.T) {
+	cases := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"hook", "pre-tool"}, "bg.hook_pre_tool"},
+		{[]string{"hook", "stop"}, "bg.hook_stop"},
+		{[]string{"hook", "permission"}, "bg.hook_permission"},
+		{[]string{"hook", "session-start"}, "bg.hook_session_start"},
+		{[]string{"hook", "install"}, "cli.hook"},
+		{[]string{"hook"}, "cli.hook"},
+		{[]string{"serve", "--host", "x"}, "bg.serve"},
+		{[]string{"serve", "install"}, "cli.serve"},
+		{[]string{"mcp"}, "bg.mcp"},
+		{[]string{"mcp", "install"}, "cli.mcp_install"},
+		{[]string{"pane-keeper"}, "bg.pane_keeper"},
+		{[]string{"list-notices"}, "bg.list_notices"},
+		{[]string{"prs", "--claude-session-id", "x", "--json"}, "bg.prs_session"},
+		{[]string{"prs", "--codex-session-id=x"}, "bg.prs_session"},
+		{[]string{"prs", "--statusline"}, "bg.prs_session"},
+		{[]string{"prs", "--json"}, "cli.prs"},
+		{[]string{"claim", "x"}, "cli.claim"},
+		{[]string{"some", "search"}, ""},
+	}
+	for _, c := range cases {
+		f, ok := commandFeature(c.args)
+		if string(f) != c.want || ok != (c.want != "") {
+			t.Errorf("%v: got %q %v, want %q", c.args, f, ok, c.want)
+		}
+		if ok && !stats.Known(f) {
+			t.Errorf("%v: %q isn't registered", c.args, f)
+		}
+	}
+}
 
 func TestPrintHelp(t *testing.T) {
 	// Just call it to ensure no panics - we can't easily test stdout

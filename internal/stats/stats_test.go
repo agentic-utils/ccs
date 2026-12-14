@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,7 +29,7 @@ func setup(t *testing.T) string {
 	state.Version = "1.2.3"
 	t.Setenv("CCS_NO_STATS", "")
 	mu.Lock()
-	buf, started, pruned = nil, true, false // no background flusher in tests: Flush is called by hand
+	buf, started, pruned = map[string]*Count{}, true, false // no background flusher in tests: Flush is called by hand
 	mu.Unlock()
 	t.Cleanup(func() {
 		Flush()
@@ -37,58 +38,65 @@ func setup(t *testing.T) string {
 	return filepath.Join(dir, "stats")
 }
 
+// readLines returns every bucket in dir's counts files, as written.
 func readLines(t *testing.T, dir string) []map[string]any {
 	t.Helper()
 	var out []map[string]any
 	for _, name := range months(dir) {
+		if !strings.HasSuffix(name, countsExt) {
+			continue
+		}
 		b, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, l := range bytes.Split(bytes.TrimSpace(b), []byte("\n")) {
-			if len(l) == 0 {
-				continue
-			}
-			var m map[string]any
-			if err := json.Unmarshal(l, &m); err != nil {
-				t.Fatalf("bad line %q: %v", l, err)
-			}
-			out = append(out, m)
+		var ms []map[string]any
+		if err := json.Unmarshal(b, &ms); err != nil {
+			t.Fatalf("bad file %q: %v", b, err)
 		}
+		out = append(out, ms...)
 	}
 	return out
 }
 
 func TestRecordWritesOnlyTheSchema(t *testing.T) {
 	dir := setup(t)
+	at := time.Date(2026, 12, 15, 12, 0, 0, 0, time.Local)
+	now = func() time.Time { return at }
+	Record("tui.pin", Key)
 	Record("tui.pin", Key)
 	Record("cli.prs", Mouse) // via is only kept in the TUI
 	Flush()
 	lines := readLines(t, dir)
 	if len(lines) != 2 {
-		t.Fatalf("got %d lines, want 2", len(lines))
+		t.Fatalf("got %d buckets, want 2: %v", len(lines), lines)
 	}
+	byF := map[any]map[string]any{}
+	for _, l := range lines {
+		byF[l["f"]] = l
+	}
+	pin, prs := byF["tui.pin"], byF["cli.prs"]
 	var keys []string
-	for k := range lines[0] {
+	for k := range pin {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	if want := []string{"c", "f", "t", "v", "via"}; !reflect.DeepEqual(keys, want) {
+	if want := []string{"c", "d", "f", "first", "last", "n", "v", "via"}; !reflect.DeepEqual(keys, want) {
 		t.Errorf("keys %v, want %v", keys, want)
 	}
-	if lines[0]["f"] != "tui.pin" || lines[0]["c"] != "tui" || lines[0]["v"] != "1.2.3" || lines[0]["via"] != "key" {
-		t.Errorf("first line %v", lines[0])
+	if pin["c"] != "tui" || pin["v"] != "1.2.3" || pin["via"] != "key" || pin["n"] != 2.0 || pin["d"] != "2026-12-15" || pin["first"] != float64(at.Unix()) {
+		t.Errorf("pin bucket %v", pin)
 	}
-	if _, ok := lines[1]["via"]; ok || lines[1]["c"] != "cli" {
-		t.Errorf("cli line %v: want no via", lines[1])
+	if _, ok := prs["via"]; ok || prs["c"] != "cli" {
+		t.Errorf("cli bucket %v: want no via", prs)
 	}
 	// The struct itself can hold nothing else.
 	var fields []string
-	for i := 0; i < reflect.TypeOf(Event{}).NumField(); i++ {
-		fields = append(fields, reflect.TypeOf(Event{}).Field(i).Tag.Get("json"))
+	for i := 0; i < reflect.TypeOf(Count{}).NumField(); i++ {
+		fields = append(fields, reflect.TypeOf(Count{}).Field(i).Tag.Get("json"))
 	}
-	if want := []string{"t", "f", "c", "v", "via,omitempty"}; !reflect.DeepEqual(fields, want) {
-		t.Errorf("Event fields %v, want %v: a new field needs the same review as the registry", fields, want)
+	if want := []string{"d", "f", "c", "via,omitempty", "n", "first", "last", "v"}; !reflect.DeepEqual(fields, want) {
+		t.Errorf("Count fields %v, want %v: a new field needs the same review as the registry", fields, want)
 	}
 }
 
@@ -116,7 +124,7 @@ func TestNoSensitiveFieldCanBeWritten(t *testing.T) {
 	Flush()
 	lines := readLines(t, dir)
 	if len(lines) != 1 {
-		t.Fatalf("got %d lines, want only the help one: %v", len(lines), lines)
+		t.Fatalf("got %d buckets, want only the help one: %v", len(lines), lines)
 	}
 	if lines[0]["v"] != "unknown" {
 		t.Errorf("version %v written, want unknown", lines[0]["v"])
@@ -169,7 +177,7 @@ func TestOffSwitch(t *testing.T) {
 		Record("tui.pin", Key)
 		Flush()
 		if n := len(readLines(t, dir)); n != 1 {
-			t.Errorf("got %d lines after --on, want 1", n)
+			t.Errorf("got %d buckets after --on, want 1", n)
 		}
 	})
 	t.Run("on by default", func(t *testing.T) {
@@ -185,7 +193,7 @@ func TestOffSwitch(t *testing.T) {
 }
 
 func TestRegistryIDs(t *testing.T) {
-	id := regexp.MustCompile(`^(tui|cli|mcp|watch|hook)\.[a-z0-9_]+$`)
+	id := regexp.MustCompile(`^(tui|cli|mcp|watch|hook|bg)\.[a-z0-9_]+$`)
 	seen := map[Feature]bool{}
 	for _, i := range Registry {
 		if !id.MatchString(string(i.ID)) {
@@ -221,62 +229,234 @@ func TestNoNetworkImports(t *testing.T) {
 	}
 }
 
-func TestSizeCapAndRetention(t *testing.T) {
+func TestRetention(t *testing.T) {
 	dir := setup(t)
 	os.MkdirAll(dir, 0o700)
 	for i := 1; i <= Keep+2; i++ {
-		os.WriteFile(filepath.Join(dir, time.Date(2020, time.Month(i), 1, 0, 0, 0, 0, time.Local).Format("2006-01")+".jsonl"), nil, 0o600)
+		m := time.Date(2020, time.Month(i), 1, 0, 0, 0, 0, time.Local).Format("2006-01")
+		os.WriteFile(filepath.Join(dir, m+linesExt), nil, 0o600)
+		if i%2 == 0 {
+			os.WriteFile(filepath.Join(dir, m+countsExt), []byte("[]"), 0o600)
+		}
 	}
-	at := time.Date(2026, 11, 18, 12, 0, 0, 0, time.Local)
-	now = func() time.Time { return at }
-	full := filepath.Join(dir, "2026-11.jsonl")
-	os.WriteFile(full, make([]byte, MaxFile), 0o600)
 	Record("tui.pin", Key)
 	Flush()
-	if fi, _ := os.Stat(full); fi.Size() != MaxFile {
-		t.Errorf("a full month grew to %d", fi.Size())
+	names := months(dir)
+	seen := map[string]bool{}
+	for _, n := range names {
+		seen[n[:7]] = true
 	}
-	if names := months(dir); len(names) != Keep || names[0] == "2020-01.jsonl" {
-		t.Errorf("kept %v, want the newest %d", names, Keep)
+	if len(seen) != Keep || seen["2020-01"] || seen["2020-02"] || seen["2020-03"] {
+		t.Errorf("kept %v, want the newest %d months, both kinds of file", names, Keep)
+	}
+}
+
+// Past MaxFile a month takes no new buckets, but no use is dropped: it adds
+// to its feature's latest bucket, and a feature with none still gets one.
+func TestSizeCapNeverDropsAFeature(t *testing.T) {
+	dir := setup(t)
+	os.MkdirAll(dir, 0o700)
+	day1 := time.Date(2026, 12, 1, 12, 0, 0, 0, time.Local)
+	filler := []Count{{D: "2026-12-01", F: "mcp.list_prs", C: "mcp", N: 1, First: day1.Unix(), Last: day1.Unix(), V: "1.2.3"}}
+	filler = append(filler, Count{D: "2026-12-01", F: "tui.pin", C: "tui", Via: Key, N: 5, First: day1.Unix(), Last: day1.Unix(), V: "1.2.3"})
+	b, _ := json.Marshal(filler)
+	b = append(b, bytes.Repeat([]byte(" "), MaxFile)...) // valid JSON, over the cap
+	path := filepath.Join(dir, "2026-12"+countsExt)
+	os.WriteFile(path, b, 0o600)
+
+	day9 := day1.AddDate(0, 0, 8)
+	now = func() time.Time { return day9 }
+	Record("tui.pin", Key)
+	Record("tui.help", Key)
+	Flush()
+	counts, _ := readCounts(path)
+	pins, helps := 0, 0
+	for _, c := range counts {
+		switch c.F {
+		case "tui.pin":
+			pins++
+			if c.N != 6 || c.D != "2026-12-01" || c.Last != day9.Unix() {
+				t.Errorf("pin bucket %+v: want the new use added to the day-1 bucket", c)
+			}
+		case "tui.help":
+			helps++
+		}
+	}
+	if pins != 1 || helps != 1 {
+		t.Errorf("%d pin and %d help buckets, want 1 each", pins, helps)
+	}
+}
+
+// Many processes record at once: every use lands, none twice.
+func TestConcurrentFlushesKeepEveryCount(t *testing.T) {
+	dir := setup(t)
+	at := time.Date(2026, 12, 15, 12, 0, 0, 0, time.Local)
+	const writers, each = 16, 40
+	var wg sync.WaitGroup
+	for w := 0; w < writers; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			for i := 0; i < each; i++ {
+				// one "process": its own pending counts, its own lock file handle
+				m := map[string]*Count{}
+				for _, f := range []Feature{"cli.prs", "bg.hook_pre_tool"} {
+					merge(m, Count{D: at.Format("2006-01-02"), F: f, C: f.Context(), N: 1, First: at.Unix() + int64(w), Last: at.Unix() + int64(i), V: "1.2.3"})
+				}
+				for !write(m, false) {
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+	counts, _ := readCounts(filepath.Join(dir, "2026-12"+countsExt))
+	got := map[Feature]int{}
+	for _, c := range counts {
+		got[c.F] += c.N
+	}
+	if got["cli.prs"] != writers*each || got["bg.hook_pre_tool"] != writers*each || len(counts) != 2 {
+		t.Errorf("got %v in %d buckets, want %d each in 2", got, len(counts), writers*each)
+	}
+}
+
+// A month like December 2026's (about 90,000 uses, mostly a few
+// background features) stays in kilobytes, and even every registered feature
+// by every via on every day stays under the cap.
+func TestHeavyMonthStaysSmall(t *testing.T) {
+	dir := setup(t)
+	mix := []Feature{"cli.tui", "bg.hook_pre_tool", "bg.prs_session", "watch.child_turn", "cli.sessions", "mcp.send_message", "tui.open", "tui.box", "mcp.read_session", "watch.session_done"}
+	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.Local)
+	for d := 0; d < 31; d++ {
+		for i := 0; i < 3000; i++ {
+			now = func() time.Time { return start.AddDate(0, 0, d).Add(time.Duration(i) * 8 * time.Second) }
+			Record(mix[i%len(mix)], Key)
+		}
+		Flush()
+	}
+	path := filepath.Join(dir, "2026-12"+countsExt)
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Size() > 64<<10 {
+		t.Errorf("93,000 uses took %d bytes, want under 64 KB", fi.Size())
+	}
+	if n := Build(start.AddDate(0, 0, 31)); n.Used[0].Total+n.Background[0].Total == 0 {
+		t.Error("nothing counted")
+	}
+
+	os.Remove(path)
+	for d := 0; d < 31; d++ {
+		now = func() time.Time { return start.AddDate(0, 0, d).Add(time.Hour) }
+		for _, i := range Registry {
+			for _, v := range []Via{"", Key, Mouse, Auto} {
+				Record(i.ID, v)
+			}
+		}
+		Flush()
+	}
+	if fi, _ := os.Stat(path); fi.Size() >= MaxFile {
+		t.Errorf("every feature every day took %d bytes, over the %d cap", fi.Size(), MaxFile)
+	}
+}
+
+// events is a fixed set of uses, none near a 7 or 30 day edge.
+func events(at time.Time) []Event {
+	var es []Event
+	add := func(f Feature, via Via, daysAgo, n int) {
+		for i := 0; i < n; i++ {
+			es = append(es, Event{T: at.AddDate(0, 0, -daysAgo).Add(-time.Duration(i) * time.Minute).Unix(), F: f, C: f.Context(), V: "1.2.3", Via: via})
+		}
+	}
+	add("tui.pin", Key, 1, 3)
+	add("tui.pin", Mouse, 2, 1)
+	add("tui.pin", Key, 20, 2)
+	add("tui.pin", Key, 40, 1)
+	add("cli.prs", "", 3, 7)
+	add("mcp.list_prs", "", 12, 4)
+	add("bg.hook_stop", "", 1, 9)
+	return es
+}
+
+// Old line files still count, and the report is the same whichever way the
+// same uses were stored.
+func TestOldLinesGiveTheSameReport(t *testing.T) {
+	at := time.Date(2026, 12, 15, 12, 0, 0, 0, time.Local)
+	es := events(at)
+
+	dir := setup(t)
+	os.MkdirAll(dir, 0o700)
+	files := map[string]*bytes.Buffer{}
+	for _, e := range es {
+		m := time.Unix(e.T, 0).Format("2006-01")
+		if files[m] == nil {
+			files[m] = &bytes.Buffer{}
+		}
+		line, _ := json.Marshal(e)
+		files[m].Write(append(line, '\n'))
+	}
+	for m, b := range files {
+		b.WriteString("not json\n{\"t\":1,\"f\":\"tui.gone\"}\n")
+		os.WriteFile(filepath.Join(dir, m+linesExt), b.Bytes(), 0o600)
+	}
+	old := Build(at)
+
+	dir = setup(t)
+	for _, e := range es {
+		ts := e.T
+		now = func() time.Time { return time.Unix(ts, 0) }
+		Record(e.F, e.Via)
+	}
+	Flush()
+	counted := Build(at)
+	old.Dir, counted.Dir = "", ""
+	if !reflect.DeepEqual(old, counted) {
+		t.Errorf("line files gave\n%+v\ncounts gave\n%+v", old, counted)
+	}
+
+	// Both kinds in one month (December's line file, then counts) add up.
+	line, _ := json.Marshal(Event{T: at.AddDate(0, 0, -1).Unix(), F: "tui.pin", C: "tui", V: "1.2.3", Via: Key})
+	os.WriteFile(filepath.Join(dir, "2026-12"+linesExt), append(line, '\n'), 0o600)
+	both := Build(at)
+	if both.Used[0].Feature != "tui.pin" || both.Used[0].Total != counted.Used[0].Total+1 {
+		t.Errorf("pin with a line file beside the counts: %+v", both.Used[0])
 	}
 }
 
 func TestReport(t *testing.T) {
-	dir := setup(t)
+	setup(t)
 	at := time.Date(2026, 11, 18, 12, 0, 0, 0, time.Local)
-	for _, ago := range []int{1, 2, 20, 40} {
-		now = func() time.Time { return at.AddDate(0, 0, -ago) }
-		Record("tui.pin", Key)
+	for _, e := range events(at) {
+		ts := e.T
+		now = func() time.Time { return time.Unix(ts, 0) }
+		Record(e.F, e.Via)
 		Flush()
 	}
-	now = func() time.Time { return at.AddDate(0, 0, -3) }
-	Record("tui.pin", Mouse)
-	Record("mcp.list_prs", "")
-	Flush()
-	os.WriteFile(filepath.Join(dir, "2026-11.jsonl"), append(must(os.ReadFile(filepath.Join(dir, "2026-11.jsonl"))), []byte("not json\n{\"t\":1,\"f\":\"tui.gone\"}\n")...), 0o600)
 	r := Build(at)
-	if len(r.Used) != 2 {
-		t.Fatalf("used %+v", r.Used)
+	if len(r.Used) != 3 || len(r.Background) != 1 {
+		t.Fatalf("used %+v, background %+v", r.Used, r.Background)
 	}
 	pin := r.Used[0]
-	if pin.Feature != "tui.pin" || pin.Last7 != 3 || pin.Last30 != 4 || pin.Total != 5 || pin.Keys != 4 || pin.Mouse != 1 {
+	if pin.Feature != "tui.pin" || pin.Last7 != 4 || pin.Last30 != 6 || pin.Total != 7 || pin.Keys != 6 || pin.Mouse != 1 {
 		t.Errorf("pin row %+v", pin)
 	}
 	if pin.First != at.AddDate(0, 0, -40).Format("2006-01-02") || pin.Last != at.AddDate(0, 0, -1).Format("2006-01-02") {
 		t.Errorf("pin first/last %s %s", pin.First, pin.Last)
 	}
-	if len(r.Never) != len(Registry)-2 {
-		t.Errorf("never used %d, want %d", len(r.Never), len(Registry)-2)
+	if bg := r.Background[0]; bg.Feature != "bg.hook_stop" || bg.Total != 9 {
+		t.Errorf("background %+v", bg)
+	}
+	nonBG := 0
+	for _, i := range Registry {
+		if i.ID.Context() != "bg" {
+			nonBG++
+		}
+	}
+	if len(r.Never) != nonBG-3 {
+		t.Errorf("never used %d, want %d (background features never listed)", len(r.Never), nonBG-3)
 	}
 	var out bytes.Buffer
-	if Run(nil, &out, &out) != 0 || !strings.Contains(out.String(), "tui.pin") || !strings.Contains(out.String(), "Never used since") {
+	if Run(nil, &out, &out) != 0 || !strings.Contains(out.String(), "tui.pin") || !strings.Contains(out.String(), "Never used since") || !strings.Contains(out.String(), "Background:") {
 		t.Errorf("report:\n%s", out.String())
 	}
-}
-
-func must(b []byte, err error) []byte {
-	if err != nil {
-		panic(err)
-	}
-	return b
 }

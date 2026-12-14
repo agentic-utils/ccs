@@ -1,0 +1,164 @@
+package tui
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/agentic-utils/ccs/internal/transcript"
+)
+
+func paletteModel(t *testing.T) model {
+	t.Helper()
+	now := time.Now().UTC()
+	m := initialModel(buildItems([]transcript.Conversation{{SessionID: "a", Title: "session a", LastTimestamp: now.Format(time.RFC3339), Messages: []transcript.Message{{Role: "user", Text: "hi"}}}}), "", nil)
+	m.width, m.height = 140, 40
+	m.marks = &sessionMarks{Since: now, Seen: map[string]time.Time{}}
+	return m
+}
+
+func paletteKeys(m model) []string {
+	var keys []string
+	for _, r := range m.paletteShown() {
+		keys = append(keys, r.key)
+	}
+	return keys
+}
+
+func TestPaletteFiltersAndRunsAnAction(t *testing.T) {
+	m := paletteModel(t)
+	m, _ = chordT(m, "f")
+	if !m.paletteOpen {
+		t.Fatal("^T F opens the palette")
+	}
+	if !strings.Contains(strip2(m.View()), "commands") {
+		t.Error("the palette is drawn")
+	}
+	keys := paletteKeys(m)
+	if !slices.Contains(keys, "^X P") || slices.Contains(keys, paletteKey) {
+		t.Errorf("lists pin, never its own key: %v", keys)
+	}
+	m = typeIn(m, "pin")
+	keys = paletteKeys(m)
+	if len(keys) == 0 || keys[0] != "^X P" {
+		t.Fatalf("typing pin finds ^X P first: %v", keys)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m.paletteOpen {
+		t.Error("enter closes the palette")
+	}
+	if m.pinIndex("a") < 0 {
+		t.Error("enter on ^X P pinned the session, as the key would")
+	}
+	m, _ = chordT(m, "f")
+	if m.paletteInput.Value() != "" {
+		t.Error("the palette opens with an empty filter")
+	}
+	if keys := paletteKeys(m); len(keys) == 0 || keys[0] != "^X P" {
+		t.Errorf("the action just run comes first: %v", keys)
+	}
+	if !slices.ContainsFunc(m.paletteShown(), func(r paletteRow) bool { return r.key == "^X P" && strings.Contains(r.what, "unpin") }) {
+		t.Error("now pinned, the palette offers unpin")
+	}
+}
+
+func TestPaletteListsOnlyWhatApplies(t *testing.T) {
+	m := initialModel(nil, "", nil) // nothing selected
+	m.width, m.height = 140, 40
+	m, _ = chordT(m, "f")
+	keys := paletteKeys(m)
+	for _, k := range []string{"^X P", "^X D", "^F", "^X X"} {
+		if slices.Contains(keys, k) {
+			t.Errorf("%s needs a selected session, yet is listed: %v", k, keys)
+		}
+	}
+	for _, k := range keys {
+		if paletteSeq(k) == nil {
+			t.Errorf("%s is listed but can't be run", k)
+		}
+	}
+	if !slices.Contains(keys, "^R") {
+		t.Errorf("refresh always applies: %v", keys)
+	}
+	m = typeIn(m, "zzzz nothing")
+	if len(m.paletteShown()) != 0 || !strings.Contains(strip2(m.palettePopup()), "no action matches") {
+		t.Error("a filter matching nothing says so")
+	}
+}
+
+func TestPaletteActionsThatAskStillAsk(t *testing.T) {
+	m := paletteModel(t)
+	m, _ = chordT(m, "f")
+	m = typeIn(m, "delete transcript")
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if !m.confirmDelete {
+		t.Error("^X D from the palette asks y/n first, as the key does")
+	}
+	if len(m.items) != 1 {
+		t.Error("nothing is deleted before y")
+	}
+}
+
+func TestPaletteCloses(t *testing.T) {
+	m := paletteModel(t)
+	m, _ = chordT(m, "f")
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.paletteOpen {
+		t.Error("esc closes the palette")
+	}
+	m, _ = chordT(m, "f")
+	m, _ = chordT(m, "f")
+	if m.paletteOpen || m.chording() {
+		t.Error("^T F again closes it")
+	}
+}
+
+func TestPaletteSeq(t *testing.T) {
+	for label, want := range map[string]string{
+		"^X P":      "ctrl+x p",
+		"^X ^C":     "ctrl+x ctrl+c",
+		"^T V W":    "ctrl+t v w",
+		"^T Y/esc":  "ctrl+t y",
+		"^R":        "ctrl+r",
+		"^Z":        "ctrl+z",
+		"Alt+←":     "alt+left",
+		"Alt+→":     "alt+right",
+		historyKeys: "",
+		keyTab:      "tab",
+		"?":         "",
+		"↑↓ ^P/N":   "",
+		"!cmd":      "",
+		"A D":       "",
+		"pgup/dn":   "",
+	} {
+		var got []string
+		for _, k := range paletteSeq(label) {
+			got = append(got, k.String())
+		}
+		if g := strings.Join(got, " "); g != want {
+			t.Errorf("paletteSeq(%q) = %q, want %q", label, g, want)
+		}
+	}
+}
+
+func TestPaletteRunsBackThroughSelections(t *testing.T) {
+	m := historyModel(t)
+	m = jump(m, "a")
+	m = jump(m, "c")
+	m, _ = chordT(m, "f")
+	keys := paletteKeys(m)
+	if !slices.Contains(keys, "Alt+←") || !slices.Contains(keys, "Alt+→") || slices.Contains(keys, historyKeys) {
+		t.Fatalf("back and forward are a row each: %v", keys)
+	}
+	m = typeIn(m, "back selected")
+	if keys := paletteKeys(m); len(keys) == 0 || keys[0] != "Alt+←" {
+		t.Fatalf("typing back finds Alt+←: %v", keys)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m.paletteOpen || m.selectedSession() != "a" {
+		t.Errorf("Alt+← from the palette goes back to a: open=%v on %q", m.paletteOpen, m.selectedSession())
+	}
+}

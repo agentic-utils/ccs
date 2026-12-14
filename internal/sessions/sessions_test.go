@@ -368,20 +368,13 @@ func TestLiveSessionsDropsRecycledPid(t *testing.T) {
 }
 
 func TestTmuxCwdHashIsEscaped(t *testing.T) {
-	dir := t.TempDir()
-	log := filepath.Join(dir, "args")
-	fake := filepath.Join(dir, "tmux")
-	if err := os.WriteFile(fake, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > "+log+"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	t.Setenv("TMUX", "fake")
+	calls := stubTmux(t, "@3\n")
 	if handled, err := ResumeInTmuxWindow("/tmp/#(id)", "", []string{"claude"}); !handled || err != nil {
 		t.Fatal(handled, err)
 	}
-	got, _ := os.ReadFile(log)
-	if !strings.Contains(string(got), "/tmp/##(id)") {
-		t.Errorf("tmux -c must get '#' escaped, got args:\n%s", got)
+	if len(*calls) == 0 || !slices.Contains((*calls)[0], "/tmp/##(id)") {
+		t.Errorf("tmux -c must get '#' escaped, got args: %q", *calls)
 	}
 }
 

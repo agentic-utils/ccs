@@ -379,7 +379,7 @@ func TestBackgroundSessionsOpenWithAttach(t *testing.T) {
 		t.Errorf("opened in a new window: %+v", msg)
 	}
 	got, _ := os.ReadFile(log)
-	if !strings.Contains(string(got), "new-window|-d|-c|/p|"+filepath.Join(dir, "claude")+"|attach|k3x9|") {
+	if !strings.Contains(string(got), "new-window|-d|-P|-F|#{window_id}|-c|/p|-n|night job|"+filepath.Join(dir, "claude")+"|attach|k3x9|") {
 		t.Errorf("claude attach <short id> in a new tmux window, got %s", got)
 	}
 

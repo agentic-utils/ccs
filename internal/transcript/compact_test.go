@@ -40,13 +40,14 @@ func TestCompactSummaryIsNotTheUserSpeaking(t *testing.T) {
 		t.Error("it folds as a note, not an anchor the user typed")
 	}
 
-	// Only the summary: nothing said, and LastTimestamp isn't moved by it.
+	if conv.LastTimestamp != "2026-11-03T09:59:00Z" {
+		t.Errorf("a summary doesn't make the session newer: %q", conv.LastTimestamp)
+	}
+
+	// Only the summary: nothing said.
 	only := compactConv(t, "/work/demo-app")
 	if n := LastSaid(only.Messages); n != -1 {
 		t.Errorf("a summary is nobody speaking, got %d", n)
-	}
-	if only.LastTimestamp != "" {
-		t.Errorf("a summary doesn't make the session newer: %q", only.LastTimestamp)
 	}
 	if only.FirstTimestamp == "" {
 		t.Error("the session still started when its summary was written")

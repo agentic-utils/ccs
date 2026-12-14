@@ -266,7 +266,7 @@ func (m model) runShown() bool {
 // runLimit is the most rows the command box takes, borders included: with
 // the status line and message box under it, no more than two thirds of the
 // pane, as a held question's box.
-func (m model) runLimit() int { return max(m.heldLimit()-4, 5) }
+func (m model) runLimit() int { return min(max(m.heldLimit()-4, 5), max(m.paneRoom()-4, 0)) }
 
 // runOutput is the command's output as lines wrapped to width.
 func (r *shellRun) runOutput(width int) []string {

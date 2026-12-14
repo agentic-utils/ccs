@@ -4304,15 +4304,17 @@ func (m model) viewScreen() string {
 	b.WriteString("\n")
 
 	if len(m.filtered) > 0 {
-		rows := m.chatRows()
-		preview := m.renderPreview(m.filtered[m.cursor], previewHeight-rows)
+		rows := min(m.chatRows(), max(previewHeight, 0))
+		above := max(previewHeight-rows, 0)
+		preview := m.renderPreview(m.filtered[m.cursor], above)
 		if rows > 0 {
 			// Pin the message box to the bottom whatever the preview's length.
 			lines := strings.Split(preview, "\n")
-			for len(lines) < previewHeight-rows {
+			for len(lines) < above {
 				lines = append(lines, "")
 			}
-			preview = strings.Join(lines, "\n") + "\n" + m.chatView()
+			lines = append(lines[:above], fitPane(strings.Split(m.chatView(), "\n"), rows)...)
+			preview = strings.Join(lines, "\n")
 		}
 		b.WriteString(preview)
 	}
@@ -4487,13 +4489,14 @@ func (m model) sidebarView() string {
 	v := m.listView(rows, h)
 	var pane []string
 	if len(m.filtered) > 0 && !m.listOnly() { // listOnly: the session's own pane is the preview
-		rows := m.chatRows()
-		pane = strings.Split(m.renderPreview(m.filtered[m.cursor], h-rows), "\n")
+		rows := min(m.chatRows(), h) // never taller than the pane: a short terminal panicked here
+		above := h - rows
+		pane = strings.Split(m.renderPreview(m.filtered[m.cursor], above), "\n")
 		if rows > 0 { // pin the message box to the bottom whatever the preview's length
-			for len(pane) < h-rows {
+			for len(pane) < above {
 				pane = append(pane, "")
 			}
-			pane = append(pane[:h-rows], strings.Split(m.chatView(), "\n")...)
+			pane = append(pane[:above], fitPane(strings.Split(m.chatView(), "\n"), rows)...)
 		}
 	}
 	if sw == 0 { // ^T L hid the list: the preview alone

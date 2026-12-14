@@ -101,14 +101,40 @@ func (m *model) syncChatDraft() {
 // chatRows is the height the message area takes under the preview: what a
 // waiting session asks, a status line and the bordered box (hidden while it
 // waits). Zero unless a live session is selected.
+// It is never more than paneRoom, so the preview's share is never negative.
 func (m model) chatRows() int {
 	if m.showUsage || !m.selectedLive() || m.listOnly() {
 		return 0
 	}
+	n := 4 + len(m.runLines())
 	if m.boxHidden() {
-		return 1 + len(m.chatAsk())
+		n = 1 + len(m.chatAsk())
 	}
-	return 4 + len(m.runLines())
+	return min(n, m.paneRoom())
+}
+
+// paneRoom is the rows under the list (the sidebar: under the search) that
+// the preview and the bottom pane share. A short terminal can leave none.
+func (m model) paneRoom() int {
+	_, _, top := m.listLayout()
+	return max(m.height-top, 0)
+}
+
+// fitPane cuts the bottom pane's lines to n rows from the top, so what's
+// cut first is what sits highest (a command's output, the status line, a
+// question's header) and the message box's input line or a held box's
+// footer stays. With one row left that row is the input line (or the
+// footer's last row), not the box's bottom border.
+func fitPane(lines []string, n int) []string {
+	switch {
+	case len(lines) <= n:
+		return lines
+	case n <= 0:
+		return nil
+	case n == 1 && len(lines) >= 2:
+		return lines[len(lines)-2 : len(lines)-1]
+	}
+	return lines[len(lines)-n:]
 }
 
 // boxHidden: the selected session waits on a menu or prompt, which holds any
@@ -149,14 +175,17 @@ func (m model) chatAsk() []string {
 
 // askLimit is how many rows the bottom pane gives a question ccs doesn't
 // hold (only its tab can answer it): half the screen.
-func (m model) askLimit() int { return max(m.height/2, 3) }
+func (m model) askLimit() int { return min(max(m.height/2, 3), max(m.paneRoom()-1, 0)) }
 
 // heldLimit is how many rows a held prompt's box takes at most, borders
 // included: it grows to the menu, but the transcript above keeps at least
-// a third of the pane. heldRoom is what's inside the borders.
+// a third of the pane. On a short screen it still never takes more than
+// the pane less the status line above it, so heldParts lays the menu out
+// in what is really there, footer first. heldRoom is what's inside the
+// borders (negative when not even they fit).
 func (m model) heldLimit() int {
-	_, _, top := m.listLayout()
-	return max((m.height-top)*2/3-1, 7)
+	room := m.paneRoom()
+	return min(max(room*2/3-1, 7), max(room-1, 0))
 }
 
 func (m model) heldRoom() int { return m.heldLimit() - 2 }
@@ -180,6 +209,9 @@ func heldBox(inner []string, width int, active bool) []string {
 
 // cutAsk cuts a question taller than the pane; its tab shows the rest.
 func cutAsk(lines []string, limit int) []string {
+	if limit < 1 {
+		return nil
+	}
 	if len(lines) > limit {
 		return append(lines[:limit-1], "  \033[90m… its tab shows the rest\033[0m")
 	}
@@ -193,6 +225,9 @@ func cutAsk(lines []string, limit int) []string {
 func reviewWindow(lines []string, top, limit int) (out []string, atEnd bool) {
 	if len(lines) <= limit {
 		return lines, true
+	}
+	if limit < 2 { // no room for a line and "↓ more": nothing shows, so the end isn't seen
+		return nil, false
 	}
 	room := limit - 1
 	top = min(max(top, 0), len(lines)-room)
@@ -289,11 +324,11 @@ func (m model) noteBoxEnd(h mcp.HeldPrompt) int {
 // and, when boxEnd is a row (not -1), the rows down to it: the note box
 // open under that option. "↑ more" or "↓ more" where options are out of view.
 func cursorWindow(body []string, room, boxEnd int) []string {
+	if room <= 0 {
+		return nil
+	}
 	if len(body) <= room || room < 4 {
-		if len(body) > room && room > 0 {
-			return body[:room]
-		}
-		return body
+		return body[:min(room, len(body))]
 	}
 	head, rest := body[:1], body[1:]
 	at := 0
@@ -528,12 +563,10 @@ func (m model) chatView() string {
 		status, _, _ := strings.Cut(box, "\n")
 		// The question in the message box's place, under its status line:
 		// held or not, it's the same box.
-		return strings.Join(append([]string{status}, m.chatAsk()...), "\n")
+		return strings.Join(fitPane(append([]string{status}, m.chatAsk()...), m.paneRoom()), "\n")
 	}
-	if run := m.runLines(); len(run) > 0 { // a ! command's output, above the box
-		return strings.Join(run, "\n") + "\n" + box
-	}
-	return box
+	lines := append(m.runLines(), strings.Split(box, "\n")...) // a ! command's output, above the box
+	return strings.Join(fitPane(lines, m.paneRoom()), "\n")
 }
 
 // spinnerFrames are the working line's glyph, out and back as Claude Code's is.

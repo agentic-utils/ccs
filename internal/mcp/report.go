@@ -499,7 +499,10 @@ func firstMention(ms []mention, at time.Time, keys []string) float64 {
 type ReportOpts struct {
 	From, To     time.Time
 	Orchestrator string // "" for every one
-	Now          time.Time
+	// Names, when set, keeps only these orchestrators (with Orchestrator
+	// unset): ccs watch's daily scorecard builds only those due one.
+	Names []string
+	Now   time.Time
 }
 
 // errNoOrchestrator: nothing to report on.
@@ -518,7 +521,7 @@ func BuildReport(o ReportOpts) ([]Scorecard, error) {
 	}
 	names := make([]string, 0, len(nodes))
 	for n := range nodes {
-		if o.Orchestrator == "" || n == o.Orchestrator {
+		if (o.Orchestrator == "" && len(o.Names) == 0) || n == o.Orchestrator || slices.Contains(o.Names, n) {
 			names = append(names, n)
 		}
 	}

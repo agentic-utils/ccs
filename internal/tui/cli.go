@@ -95,7 +95,8 @@ Usage: ccs [filter] [-- claude-flags...]
        ccs link install     Make ccs://session/<name> links switch to that session's tab (macOS);
                             also: ccs link status, ccs link uninstall
        ccs watch [flags]    Report changes to your open PRs as JSON lines, and tell the sessions
-                            that claimed them what's failing (see ccs watch --help);
+                            that claimed them what's failing, and send each running orchestrator
+                            its scorecard once a day from 09:00 (see ccs watch --help);
                             ccs watch install [its flags] | uninstall | start | stop | status
                             runs it as a launchd agent, so events land with no session open
        ccs claim <PR URL>   Record that the session running it owns the PR (--release drops it);

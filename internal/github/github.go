@@ -374,9 +374,11 @@ func runWatch(args []string, checkOnly bool) int {
 	reapAfter := fs.Duration("reap-after", 10*time.Minute, "how long a session under a parent must sit idle (or done) with nothing open (no open todos, PRs, Slack threads, tasks, subagents, wake-ups or running children or teammates; never an orchestrator) before ccs closes it as close_session does: a turn to hand over, then stopped (session_reaped, or session_reap_failed when it stays running)")
 	noReap := fs.Bool("no-reap", false, "never close idle sessions (no session_reaped or session_reap_failed)")
 	streams := fs.Bool("streams", state.WatchStreams(), "also follow the open PRs through GitHub Event Streams (public preview, not on every account): an event reads that PR at once, and a streamed PR with no commit statuses is read in full only every "+StreamFullEvery.String()+" or so; polling carries on for the rest and when streams fail or aren't enabled for the account. Subscriptions are deleted on exit. Default off; \""+state.WatchStreamsKey+"\": true in settings.json makes it on, --streams=false turns it off for one run")
+	scorecardAt := fs.String("scorecard-at", DefaultScorecardAt, "local time (HH:MM) from which each running orchestrator is sent its daily scorecard (orchestrator_report), once a day on the first session check at or after it")
+	noScorecard := fs.Bool("no-scorecard", false, "don't send orchestrators their daily scorecard")
 	streamsMax := fs.Int("streams-max", DefaultStreamsMax, "most PRs to stream at once (GitHub allows 100 subscriptions per token, shared with anything else using gh's token); the PRs most likely to change go first, the rest are polled")
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "Usage: ccs watch [flags]\n\nWatch an author's open PRs and append one JSON line per change to\n%s (and stdout).\nEvents: watch_started, new, ready, needs_review, review_not_needed, checks_failing, checks_passed,\nconflicts, approved, changes_requested, threads_unresolved, threads_resolved, threads_unanswered, blocked, unblocked, blocked_automerge, merged_early, dependency_dropped, waits_on_closed (ccs depends), merged, closed, claimed; unless --no-session-events, session_stalled and session_done (a live session idle past --stall-after with nothing pending, or saying it is finished, as ccs sessions --triage buckets it), session_active (it left either), session_started and session_ended; unless --no-reap too, session_reaped (a session under a parent idle past --reap-after with nothing open, closed with a turn to hand over first; never Codex, agy, an orchestrator or a pinned session) and session_reap_failed (that close left it running); unless --no-nudge, nudged and nudge_failed (the live sessions that claimed a PR are told of its failing\nchecks, conflicts and new unanswered review threads), and with session events, session_nudged and session_nudge_failed (a stalled\nsession with open todos nothing blocks is told to work on one, mark it blocked, or tick or drop it; at most hourly). new says which local session opened the PR\n(opened_by, origin) and merged which one merged it or turned on auto-merge (merged_by, merge),\nread from the sessions' transcripts. Only one ccs watch runs at a time.\n\n", PREventsPath())
+		fmt.Fprintf(fs.Output(), "Usage: ccs watch [flags]\n\nWatch an author's open PRs and append one JSON line per change to\n%s (and stdout).\nEvents: watch_started, new, ready, needs_review, review_not_needed, checks_failing, checks_passed,\nconflicts, approved, changes_requested, threads_unresolved, threads_resolved, threads_unanswered, blocked, unblocked, blocked_automerge, merged_early, dependency_dropped, waits_on_closed (ccs depends), merged, closed, claimed; unless --no-session-events, session_stalled and session_done (a live session idle past --stall-after with nothing pending, or saying it is finished, as ccs sessions --triage buckets it), session_active (it left either), session_started and session_ended; unless --no-reap too, session_reaped (a session under a parent idle past --reap-after with nothing open, closed with a turn to hand over first; never Codex, agy, an orchestrator or a pinned session) and session_reap_failed (that close left it running); unless --no-nudge, nudged and nudge_failed (the live sessions that claimed a PR are told of its failing\nchecks, conflicts and new unanswered review threads), and with session events, session_nudged and session_nudge_failed (a stalled\nsession with open todos nothing blocks is told to work on one, mark it blocked, or tick or drop it; at most hourly); unless --no-scorecard,\nscorecard_sent and scorecard_failed (each running Claude Code orchestrator is sent its orchestrator_report scorecard once a day,\non the first session check at or after --scorecard-at). new says which local session opened the PR\n(opened_by, origin) and merged which one merged it or turned on auto-merge (merged_by, merge),\nread from the sessions' transcripts. Only one ccs watch runs at a time.\n\n", PREventsPath())
 		fs.PrintDefaults()
 	}
 	for _, a := range args {
@@ -393,6 +395,11 @@ func runWatch(args []string, checkOnly bool) int {
 			}
 			return 0
 		}
+		return 2
+	}
+	at, err := ParseScorecardAt(*scorecardAt)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "ccs watch:", err)
 		return 2
 	}
 	if checkOnly {
@@ -421,9 +428,10 @@ func runWatch(args []string, checkOnly bool) int {
 	}
 	takeCallCounts()
 	var tick func() // one session tick: triage, events and reaping
-	if f := SessionTick; f != nil && !*noSessionEvents {
+	if f := SessionTick; f != nil && (!*noSessionEvents || !*noScorecard) {
 		tick = func() {
-			o := SessionTickOpts{StallAfter: *stallAfter, ReapAfter: *reapAfter, Now: time.Now(), NudgeTodos: !*noNudge, TreeWidth: !*noTreeWidth}
+			o := SessionTickOpts{StallAfter: *stallAfter, ReapAfter: *reapAfter, Now: time.Now(), NudgeTodos: !*noNudge, TreeWidth: !*noTreeWidth,
+				NoEvents: *noSessionEvents, Scorecard: !*noScorecard, ScorecardAt: at}
 			if *noReap || *reapAfter <= 0 {
 				o.ReapAfter = 0
 			}
@@ -564,6 +572,27 @@ type SessionTickOpts struct {
 	// TreeWidth: write a snapshot of how many running sessions each running
 	// parent has, about every ten minutes (off with --no-tree-width).
 	TreeWidth bool
+	// NoEvents: no triage, session events, reaping, todo nudges or tree
+	// width (--no-session-events); the tick only sends daily scorecards.
+	NoEvents bool
+	// Scorecard: send each running orchestrator its daily scorecard on the
+	// first tick at or after ScorecardAt past local midnight (--scorecard-at;
+	// off with --no-scorecard).
+	Scorecard   bool
+	ScorecardAt time.Duration
+}
+
+// DefaultScorecardAt is --scorecard-at's default.
+const DefaultScorecardAt = "09:00"
+
+// ParseScorecardAt reads --scorecard-at, "HH:MM" in 24-hour local time, as
+// the time from midnight.
+func ParseScorecardAt(s string) (time.Duration, error) {
+	t, err := time.Parse("15:04", s)
+	if err != nil {
+		return 0, fmt.Errorf("--scorecard-at %q: want HH:MM in 24-hour local time, such as 09:00", s)
+	}
+	return time.Duration(t.Hour())*time.Hour + time.Duration(t.Minute())*time.Minute, nil
 }
 
 // SessionTickDrain waits for the closes session ticks started (a reap waits

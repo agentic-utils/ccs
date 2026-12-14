@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -113,6 +114,7 @@ type SessionRow struct {
 	Session     string   `json:"session"`
 	Kind        string   `json:"kind"` // claude or codex
 	Cwd         string   `json:"cwd,omitempty"`
+	Parent      string   `json:"parent,omitempty"` // its recorded parent's name, as list_sessions gives it
 	Live        bool     `json:"live"`
 	PID         int      `json:"pid,omitempty"`
 	Status      string   `json:"status,omitempty"`      // busy, idle, waiting (on the user) or shell
@@ -196,16 +198,17 @@ func sessionRow(conv transcript.Conversation, l sessions.LiveSession, ok bool, n
 // then asked, then with an error), then the most recently active; with all,
 // the sessions that aren't running follow, newest first. A running session
 // with no transcript yet (just started) has only what its session file says.
+// Each row's Parent is its recorded parent's name, resolved as list_sessions
+// resolves it (sessions.ParentNamesLoaded).
 func SessionRows(convs []transcript.Conversation, live map[string]sessions.LiveSession, all bool, now time.Time) []SessionRow {
 	var rows []SessionRow
 	seen := map[string]bool{}
 	for _, c := range convs {
-		l, ok := live[c.SessionID]
 		seen[c.SessionID] = true
-		if ok || all {
-			rows = append(rows, sessionRow(c, l, ok, now))
-		}
 	}
+	// A running session with no transcript yet is known by its session
+	// file's name, which is enough to find its parent record by.
+	var fresh []transcript.Conversation
 	for id, l := range live {
 		if !seen[id] {
 			c := transcript.Conversation{SessionID: id, Title: l.Stat.Name}
@@ -214,10 +217,22 @@ func SessionRows(convs []transcript.Conversation, live map[string]sessions.LiveS
 			} else if l.Agy {
 				c.Kind = transcript.KindAgy
 			}
-			r := sessionRow(c, l, true, now)
-			r.Name = l.Stat.Name
+			fresh = append(fresh, c)
+		}
+	}
+	parents := sessions.ParentNamesLoaded(append(slices.Clip(convs), fresh...))
+	for _, c := range convs {
+		l, ok := live[c.SessionID]
+		if ok || all {
+			r := sessionRow(c, l, ok, now)
+			r.Parent = parents[c.SessionID]
 			rows = append(rows, r)
 		}
+	}
+	for _, c := range fresh {
+		r := sessionRow(c, live[c.SessionID], true, now)
+		r.Name, r.Parent = c.Title, parents[c.SessionID]
+		rows = append(rows, r)
 	}
 	rank := func(r SessionRow) int {
 		switch {
@@ -340,7 +355,11 @@ func sessionsText(rows []SessionRow, now time.Time) string {
 		if r.LastMessage != "" {
 			last = " · last message " + transcript.FormatAgo(r.LastMessage, now)
 		}
-		fmt.Fprintf(&b, "%s · %s%s\n  %s · session %s · %s\n", r.Name, r.state(now), last, r.Account, r.Session, r.Cwd)
+		under := ""
+		if r.Parent != "" {
+			under = " · under " + r.Parent
+		}
+		fmt.Fprintf(&b, "%s · %s%s%s\n  %s · session %s · %s\n", r.Name, r.state(now), last, under, r.Account, r.Session, r.Cwd)
 		for _, d := range r.details(now) {
 			b.WriteString("  " + d + "\n")
 		}

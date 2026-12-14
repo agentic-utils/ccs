@@ -293,3 +293,60 @@ func TestSessionRowCountsCodexSubagents(t *testing.T) {
 		t.Errorf("its live line names them: %s", r.liveLine(time.Now()))
 	}
 }
+
+func TestSessionRowsCarryTheRecordedParent(t *testing.T) {
+	dir := t.TempDir()
+	old, oldLive := sessions.ParentsPath, liveSessions
+	t.Cleanup(func() { sessions.ParentsPath, liveSessions = old, oldLive })
+	sessions.ParentsPath = func() string { return filepath.Join(dir, "launch-parents.json") }
+	// fix-login was launched by pick-a-plan (listed); just-started, with no
+	// transcript yet, by an orchestrator that isn't loaded; migrate has no record.
+	os.WriteFile(sessions.ParentsPath(), []byte(`{"parents":{
+		"fix-login":{"child":"fix-login","child_id":"s-asked","parent":"pick-a-plan","parent_id":"s-menu","at":"2026-11-10T10:00:00Z"},
+		"just-started":{"child":"just-started","child_id":"s-new","parent":"night-shift","parent_id":"s-gone","at":"2026-11-10T10:00:00Z"}}}`), 0o600)
+
+	now := time.Now()
+	convs, live := statusConvs(t, now)
+	by := map[string]SessionRow{}
+	for _, r := range SessionRows(convs, live, false, now) {
+		by[r.Session] = r
+	}
+	if p := by["s-asked"].Parent; p != "pick-a-plan" {
+		t.Errorf("a listed parent: %q", p)
+	}
+	if p := by["s-new"].Parent; p != "night-shift" {
+		t.Errorf("a session with no transcript, under a parent not loaded, keeps the recorded name: %q", p)
+	}
+	if p := by["s-busy"].Parent; p != "" {
+		t.Errorf("no record, no parent: %q", p)
+	}
+
+	liveSessions = func() map[string]sessions.LiveSession { return live }
+	load := func() ([]transcript.Conversation, error) { return convs, nil }
+	var out, errs strings.Builder
+	RunSessions([]string{"--json"}, &out, &errs, load)
+	if !strings.Contains(out.String(), `"parent": "pick-a-plan"`) || !strings.Contains(out.String(), `"parent": "night-shift"`) {
+		t.Errorf("--json carries parent:\n%s", out.String())
+	}
+	var got struct {
+		Sessions []map[string]any `json:"sessions"`
+	}
+	json.Unmarshal([]byte(out.String()), &got)
+	for _, r := range got.Sessions {
+		if r["session"] == "s-busy" {
+			if _, ok := r["parent"]; ok {
+				t.Errorf("a session with no parent has no parent field: %v", r)
+			}
+		}
+	}
+	out.Reset()
+	RunSessions(nil, &out, &errs, load)
+	if !strings.Contains(out.String(), "· under pick-a-plan\n") || !strings.Contains(out.String(), "· under night-shift\n") {
+		t.Errorf("text says under <parent>:\n%s", out.String())
+	}
+	for _, line := range strings.Split(out.String(), "\n") {
+		if strings.HasPrefix(line, "migrate ·") && strings.Contains(line, "under") {
+			t.Errorf("no parent, no under: %q", line)
+		}
+	}
+}

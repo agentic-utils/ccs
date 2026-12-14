@@ -71,7 +71,7 @@ func (m model) msgArea() (top, rows, x int) {
 	_, _, previewTop := m.listLayout()
 	header := 0
 	if len(m.filtered) > 0 {
-		header = len(m.previewHeader(m.filtered[m.cursor].conv, m.searchQuery()))
+		header = len(m.previewHeader(m.filtered[m.cursor].conv, m.freeQuery()))
 	}
 	if sw := m.sidebarWidth(); sw > 0 {
 		x = sw + 1

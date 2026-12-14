@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/transcript"
@@ -147,6 +148,49 @@ func TestMCPSearchRunningThenNameHits(t *testing.T) {
 			t.Fatalf("want live-tag, live-name, live-msg, closed-name, closed-msg; %s is out of place:\n%s", id, got)
 		}
 		last = at
+	}
+}
+
+// search_sessions takes the list's filters it can answer, mixed with
+// words, and refuses those that need the list.
+func TestMCPSearchFilters(t *testing.T) {
+	recent := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
+	convs := []transcript.Conversation{
+		{SessionID: "busy-repo", Cwd: "/w/repo/.claude/worktrees/x", LastTimestamp: recent, Messages: []transcript.Message{{Role: "user", Text: "deploy it"}}},
+		{SessionID: "idle-repo", Cwd: "/w/repo", LastTimestamp: recent, Messages: []transcript.Message{{Role: "user", Text: "hello"}}},
+		{SessionID: "old-codex", Kind: transcript.KindCodex, Cwd: "/w/other", LastTimestamp: "2020-01-01T00:00:00Z", Messages: []transcript.Message{{Role: "user", Text: "deploy"}}},
+	}
+	live := map[string]sessions.LiveSession{
+		"busy-repo": {PID: 1, Stat: sessions.SessionStat{Status: "busy"}},
+		"idle-repo": {PID: 2, Stat: sessions.SessionStat{Status: "idle"}},
+	}
+	for _, tc := range []struct {
+		q         string
+		want, not []string
+	}{
+		{"in:repo", []string{"busy-repo", "idle-repo"}, []string{"old-codex"}},
+		{"is:busy", []string{"busy-repo"}, []string{"idle-repo", "old-codex"}},
+		{"-is:live deploy", []string{"old-codex"}, []string{"busy-repo"}},
+		{"kind:codex", []string{"old-codex"}, []string{"busy-repo"}},
+		{"age:<1d deploy", []string{"busy-repo"}, []string{"old-codex"}},
+	} {
+		got, err := mcpSearch(convs, live, tc.q, 10)
+		if err != nil {
+			t.Fatalf("%q: %v", tc.q, err)
+		}
+		for _, id := range tc.want {
+			if !strings.Contains(got, "session "+id+" ") {
+				t.Errorf("%q should list %s:\n%s", tc.q, id, got)
+			}
+		}
+		for _, id := range tc.not {
+			if strings.Contains(got, "session "+id+" ") {
+				t.Errorf("%q shouldn't list %s:\n%s", tc.q, id, got)
+			}
+		}
+	}
+	if _, err := mcpSearch(convs, live, "pr:ready", 10); err == nil {
+		t.Error("pr:ready needs the list's PR lookups: refused")
 	}
 }
 

@@ -512,7 +512,7 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 	if !req.force && req.gen == m.viewGen && req.clock == clock {
 		return nil
 	}
-	s := &webSnap{gen: m.viewGen, clock: clock, query: m.textInput.Value(), keys: m.shortcuts(), usage: m.showUsage}
+	s := &webSnap{gen: m.viewGen, clock: clock, query: m.freeQuery(), keys: m.shortcuts(), usage: m.showUsage}
 	// Drawn at the page's size, not the terminal's: m is this call's copy,
 	// so the terminal's own frame is untouched.
 	topCols := m.width
@@ -570,7 +570,7 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 		conv.PeerNotes = m.cachedPeerLabels(conv) // as previewInput: the other ends' labels
 		conv.Queue = m.queuedShown(conv)          // and what its queue holds now
 		s.sel, s.conv = conv.SessionID, &conv
-		s.head = m.previewHeader(conv, m.textInput.Value())
+		s.head = m.previewHeader(conv, m.freeQuery())
 		s.live = m.selectedLive()
 		if m.selectedLive() && !m.listOnly() && m.width > 0 {
 			s.bottom = m.webBottom()

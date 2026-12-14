@@ -691,33 +691,10 @@ func initialModel(items []listItem, filterQuery string, claudeFlags []string) mo
 }
 
 func (m *model) updateFilter() {
-	m.foldedAway = nil // rebuilt from m.items, folded sessions included
-	queryLower := strings.ToLower(m.searchQuery())
-	if queryLower == "" {
-		// Make a copy to avoid sharing backing array with m.items
-		m.filtered = make([]listItem, len(m.items))
-		copy(m.filtered, m.items)
-	} else {
-		// Incremental narrowing: if the new query contains the previous one, every
-		// item matching the new query already matched the old one, so filter the
-		// previous (smaller) result set instead of rescanning every conversation.
-		source := m.items
-		if m.lastFilterQuery != "" && strings.HasPrefix(queryLower, m.lastFilterQuery) {
-			source = m.filtered
-		}
-		terms := strings.Fields(queryLower)
-		next := make([]listItem, 0, len(source))
-		for _, item := range source {
-			if m.matchItem(&item, terms) {
-				next = append(next, item)
-			}
-		}
-		m.filtered = next
-	}
-	m.hideHeadless()
-	m.hideReorgRuns()
+	q := m.query()
+	m.filterItems(q, m.lastFilterQuery != "" && q.Narrows(transcript.ParseQuery(m.lastFilterQuery)))
 	m.sortList()
-	m.lastFilterQuery = queryLower
+	m.lastFilterQuery = strings.ToLower(m.searchQuery())
 	// Keep cursor in bounds
 	if m.cursor >= len(m.filtered) {
 		m.cursor = max(0, len(m.filtered)-1)
@@ -725,14 +702,161 @@ func (m *model) updateFilter() {
 	m.previewScroll = 0
 }
 
-// matchItem is the list's search rule (transcript.QueryMatches, or its
-// Claude Code name has every word) and, when it matches, sets its rank.
-func (m *model) matchItem(it *listItem, terms []string) bool {
+// filterItems rebuilds m.filtered for q. narrow filters the current results
+// instead of every session: every session matching the new query already
+// matched the old one (transcript.Query.Narrows), so only the smaller set
+// needs checking.
+func (m *model) filterItems(q transcript.Query, narrow bool) {
+	m.foldedAway = nil // rebuilt from m.items, folded sessions included
+	prev := transcript.ParseQuery(m.lastFilterQuery)
+	// The last results had headless runs taken out (hideHeadless): a query
+	// that now asks for them has to look at every session again.
+	if prev.Empty() || q.Has(transcript.FilterIs, "headless") && !prev.Has(transcript.FilterIs, "headless") {
+		narrow = false
+	}
+	if q.Empty() {
+		// Make a copy to avoid sharing backing array with m.items
+		m.filtered = make([]listItem, len(m.items))
+		copy(m.filtered, m.items)
+	} else {
+		source := m.items
+		if narrow {
+			source = m.filtered
+		}
+		next := make([]listItem, 0, len(source))
+		for _, item := range source {
+			if m.matchItem(&item, q) {
+				next = append(next, item)
+			}
+		}
+		m.filtered = next
+	}
+	m.hideHeadless(q)
+	m.hideReorgRuns()
+}
+
+// refilterState filters the list again when the search has a filter on a
+// session's state or PRs (stateFilters), which change while the query
+// doesn't, keeping the selection on its session if it still matches.
+func (m *model) refilterState() {
+	q := m.query()
+	if !stateFilters(q) {
+		return
+	}
+	id := m.selectedSession()
+	m.filterItems(q, false)
+	for i, it := range m.filtered {
+		if it.conv.SessionID == id {
+			m.cursor = i
+			break
+		}
+	}
+	m.cursor = min(m.cursor, max(0, len(m.filtered)-1))
+}
+
+// query is the search parsed into free words and filters
+// (transcript.ParseQuery).
+func (m model) query() transcript.Query { return transcript.ParseQuery(m.searchQuery()) }
+
+// freeQuery is the search's free words, without its filters: what HITS,
+// highlighting and the preview's matches look for.
+func (m model) freeQuery() string { return m.query().Free() }
+
+// hasFreeWords: the search has words to look for, not only filters, so
+// there are hits to count and jump to.
+func (m model) hasFreeWords() bool { return m.freeQuery() != "" }
+
+// stateFilters: q has a filter whose answer changes while the query
+// doesn't (a session's state, its pins, its PRs, its age).
+func stateFilters(q transcript.Query) bool {
+	for _, f := range q.Filters {
+		if f.Key == transcript.FilterPR || f.Key == transcript.FilterAge || f.Key == transcript.FilterIs && f.Value != "headless" {
+			return true
+		}
+	}
+	return false
+}
+
+// matchItem is the list's search rule: every filter holds (filterMatch) and
+// the free words match (transcript.QueryMatches, or its Claude Code name
+// has every word), and, when it matches, sets its rank.
+func (m *model) matchItem(it *listItem, q transcript.Query) bool {
+	now := time.Now()
+	for _, f := range q.Filters {
+		if !m.filterMatch(it.conv, f, now) {
+			return false
+		}
+	}
+	terms := q.Words
+	if len(terms) == 0 { // filters only: no hits, every match alike
+		it.rank = 2
+		return true
+	}
 	if !transcript.QueryMatches(it.searchLower, it.conv.Title, terms) && !transcript.NameMatches(m.chatStatus[it.conv.SessionID].Name, terms) {
 		return false
 	}
 	it.rank = transcript.MatchRank(it.searchLower, it.conv.Title, terms)
 	return true
+}
+
+// filterMatch applies one search filter to c. Those that need only the
+// conversation are transcript's (Filter.MatchConv); the rest read the
+// list's state: is: as the title's colour shows it (titleColour), pr: as
+// the PRS column counts (prCounts).
+func (m *model) filterMatch(c transcript.Conversation, f transcript.Filter, now time.Time) bool {
+	if ok, known := f.MatchConv(c, now); known {
+		return ok
+	}
+	match := false
+	live := m.live[c.SessionID]
+	switch f.Key {
+	case transcript.FilterIs:
+		_, held := m.heldPrompt[c.SessionID]
+		sig := m.waitSignal(c)
+		waiting := live && (held || sig == waitPrompt)
+		asked := live && !waiting && sig == waitAsked
+		busy := live && !waiting && !asked && m.chatStatus[c.SessionID].Status == "busy"
+		idle := live && !waiting && !asked && !busy
+		switch f.Value {
+		case "live":
+			match = live
+		case "closed":
+			match = !live
+		case "waiting":
+			match = waiting
+		case "asked":
+			match = asked
+		case "busy":
+			match = busy
+		case "idle":
+			match = idle
+		case "done":
+			match = idle && m.unseen(c)
+		case "unread":
+			match = m.unseen(c)
+		case "pinned":
+			match = m.pinIndex(c.SessionID) >= 0
+		case "snoozed":
+			match = m.putAway(c) == snoozed
+		case "settled":
+			match = m.putAway(c) == settled
+		}
+	case transcript.FilterPR:
+		n := m.prCounts(c)
+		switch f.Value {
+		case "any":
+			match = len(prsOf(c)) > 0
+		case "ready":
+			match = n[github.PRReady] > 0
+		case "failing":
+			match = n[github.PRFix] > 0
+		case "open":
+			match = n[github.PRReady]+n[github.PRFix]+n[github.PRWaiting]+n[prDraft] > 0
+		case "merged":
+			match = n[github.PRMerged] > 0
+		}
+	}
+	return match != f.Neg
 }
 
 // showHeadless (--all) lists headless runs (transcript.Conversation.headless) too.
@@ -743,8 +867,8 @@ var showHeadless bool
 // doesn't keep one: a script's claude -p loop would hang dozens under it.
 // Running doesn't count either: a backtest runs dozens at once, and a run
 // anyone talks to gets a second prompt and stops being headless.
-func (m *model) hideHeadless() {
-	if showHeadless {
+func (m *model) hideHeadless(q transcript.Query) {
+	if showHeadless || q.Has(transcript.FilterIs, "headless") { // is:headless asks for them
 		return
 	}
 	shown := func(c transcript.Conversation) bool {
@@ -766,7 +890,7 @@ func (m *model) hideReorgRuns() {
 	if !m.searching() {
 		return
 	}
-	q := m.searchQuery()
+	q := m.freeQuery()
 	m.filtered = slices.DeleteFunc(m.filtered, func(it listItem) bool {
 		return transcript.HideFromSearch(it.conv, q) && !m.revealed[it.conv.SessionID]
 	})
@@ -816,7 +940,7 @@ func (m *model) sortList() {
 	searching := m.searching()
 	var terms []string
 	if searching {
-		terms = strings.Fields(strings.ToLower(m.searchQuery()))
+		terms = m.query().Words
 	}
 	for i := range m.filtered { // once each: the comparisons below run n log n times
 		it := &m.filtered[i]
@@ -1555,6 +1679,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	minute := time.Now().Unix() / 60
 	sorted := false
 	if !movesOnly(msg) && (!still || minute != n.sortMinute) {
+		if n.textInput.Value() == queryBefore { // a new query was just filtered in full
+			n.refilterState() // a filter on state (is:busy) follows the sessions
+		}
 		n.sortList()
 		sorted = true
 	}
@@ -3682,7 +3809,8 @@ func (m model) shortcuts() [][2]string {
 	add(len(m.filtered) > 1, "↑↓ ^P/N", "move through the list")
 	add(sel, "pgup/dn", "scroll the conversation (the mouse wheel too)")
 	add(sel, "shift+↑↓", "oldest / newest message (or click Jump to bottom)")
-	add(sel && m.searching() && len(m.hitLines()) > 0, "^] ^\\", "jump to the next / previous search hit")
+	add(sel && m.hasFreeWords() && len(m.hitLines()) > 0, "^] ^\\", "jump to the next / previous search hit")
+	add(!m.chatFocus, "is: pr: in:", "narrow the search with filters: is:busy pr:ready age:<1d, -is:x not")
 	switch nested := sel && m.parentRow(m.cursor) >= 0; {
 	case !m.chatFocus && nested:
 		add(true, keyEsc, "select the session this one is nested under (again: its parent, then the search)")
@@ -4307,7 +4435,7 @@ func (m model) viewScreen() string {
 
 	// Column headers
 	hitsHead := ""
-	if m.searching() {
+	if m.hasFreeWords() {
 		hitsHead = fmt.Sprintf("  %*s", colHits, "HITS")
 	}
 	b.WriteString(fmt.Sprintf("  \033[90m%-*s  %-*s  %-*s  %-*s  %*s  %*s  %*s%s\033[0m\n",
@@ -4395,7 +4523,7 @@ func (m model) searching() bool { return m.searchQuery() != "" }
 // topicColWidth flexes the TOPIC column to fill the terminal width.
 func (m model) topicColWidth() int {
 	used := listIndent + colWhen + colProject + colModel + colCtx + colMsgs + colPRs + colSize + numGaps*colGap + 1 // +1: the scrollbar
-	if m.searching() {                                                                                              // HITS only means something with a search typed
+	if m.hasFreeWords() {                                                                                           // HITS only means something with words to find
 		used += colHits + colGap
 	}
 	if w := m.width - used; w > 10 {
@@ -4422,7 +4550,7 @@ func (m model) formatListItem(item listItem, selected bool) string {
 
 	// Number of messages containing the query (memoised per query).
 	hits := ""
-	if m.searching() {
+	if m.hasFreeWords() {
 		hits = fmt.Sprintf("  %*s", colHits, hitGlyph+fmt.Sprint(m.hitCount(item)))
 	}
 
@@ -4763,12 +4891,7 @@ func (m *model) noteListTop() {
 
 // groupKey is the folder a session is grouped under: its working directory,
 // with a worktree under .claude/worktrees counted as its repo.
-func groupKey(cwd string) string {
-	if i := strings.Index(cwd, "/.claude/worktrees/"); i >= 0 {
-		return cwd[:i]
-	}
-	return cwd
-}
+func groupKey(cwd string) string { return transcript.GroupFolder(cwd) }
 
 // sidebarRow is one session in the sidebar, w wide, on two rows: its marks
 // and title (and HITS while searching), then a grey line of when it was
@@ -4783,7 +4906,7 @@ func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 	// The title row's right: HITS while searching; the PR counts have the
 	// grey row below.
 	hits, colouredHits := "", ""
-	if m.searching() {
+	if m.hasFreeWords() {
 		hits = hitGlyph + fmt.Sprint(m.hitCount(item))
 		colouredHits = "\033[36m" + hits + "\033[0m"
 	}

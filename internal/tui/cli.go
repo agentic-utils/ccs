@@ -171,6 +171,18 @@ Examples:
   ccs -- --plan                      Resume with plan mode
   ccs buyer -- --plan                Search "buyer", resume with plan mode
 
+Search filters (mixed with words; -is:closed and the like negate):
+  is:waiting|asked|busy|done|idle|live|closed|pinned|snoozed|settled|unread
+                   The session's state, as its title's colour shows it
+  is:headless      Headless runs, hidden otherwise
+  pr:any|ready|failing|open|merged
+                   Its PRs, as the PRS column counts them (failing: needs you)
+  in:<folder>      Its folder (worktrees as their repo), by word start
+  age:<1d, age:>7d Since its last message (h, d, w)
+  kind:claude|codex|agy|subagent
+  Filters alone list every match with no hits; an unknown x:y is a word.
+  Typing is: (or pr:, kind:) lists its values at the right of the search
+
 Key bindings:
   Single keys act now and leave nothing behind; a chord changes something
   that stays (a mark, a setting, a file, whether it runs): Ctrl+X then a key

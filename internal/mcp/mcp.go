@@ -125,7 +125,7 @@ var mcpTools = []map[string]any{
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"query":            map[string]any{"type": "string", "description": "words to look for, all must appear"},
+				"query":            map[string]any{"type": "string", "description": "words to look for, all must appear, mixed with any filters: in:<folder> (by word start, worktrees as their repo), age:<1d or age:>7d (since its last message; h, d, w), kind:claude|codex|agy|subagent, is:live|closed|busy|idle|waiting|headless; -is:live and the like negate. Filters alone list every match"},
 				"project":          map[string]any{"type": "string", "description": "only sessions whose working directory contains this"},
 				"max_results":      map[string]any{"type": "integer", "description": "default 10, at most 50"},
 				"include_headless": map[string]any{"type": "boolean", "description": "also one-shot runs nobody talked to (claude -p with a single prompt, codex exec); default false"},
@@ -882,6 +882,9 @@ func Call(name string, raw json.RawMessage, load mcpSource) (string, error) {
 		}
 		return triageJSON(rows, stall), nil
 	}
+	if name == "search_sessions" && transcript.ParseQuery(a.Query).Has(transcript.FilterIs, "headless") {
+		a.Headless = true // is:headless asks for them, as in the list
+	}
 	if name != "read_session" && !a.Headless { // read_session reads any session by id
 		kept := convs[:0:0]
 		for _, c := range convs {
@@ -921,6 +924,41 @@ func Call(name string, raw json.RawMessage, load mcpSource) (string, error) {
 		return mcpRead(convs, a.SessionID, a.Query, a.Offset, clampInt(a.Limit, 40, 200))
 	}
 	return "", fmt.Errorf("unknown tool %q", name)
+}
+
+// mcpFilterKnown: search_sessions can apply f. Pins, unread marks, snoozes
+// and PRs are the list's, so only ccs's list filters by them.
+func mcpFilterKnown(f transcript.Filter) bool {
+	if f.Key != transcript.FilterIs {
+		return f.Key != transcript.FilterPR
+	}
+	return slices.Contains([]string{"live", "closed", "busy", "idle", "waiting", "headless"}, f.Value)
+}
+
+// mcpFiltersMatch applies search_sessions' filters (mcpFilterKnown) to c,
+// whose running session, if any, is l.
+func mcpFiltersMatch(filters []transcript.Filter, c transcript.Conversation, l sessions.LiveSession, running bool, now time.Time) bool {
+	for _, f := range filters {
+		if ok, known := f.MatchConv(c, now); known {
+			if !ok {
+				return false
+			}
+			continue
+		}
+		var match bool
+		switch f.Value {
+		case "live":
+			match = running
+		case "closed":
+			match = !running
+		case "busy", "idle", "waiting":
+			match = running && l.Stat.Status == f.Value
+		}
+		if match == f.Neg {
+			return false
+		}
+	}
+	return true
 }
 
 func clampInt(v, def, hi int) int {
@@ -964,10 +1002,17 @@ func headerWith(c transcript.Conversation, size string) string {
 // most matching messages, then last active.
 func mcpSearch(convs []transcript.Conversation, live map[string]sessions.LiveSession, query string, n int) (string, error) {
 	query = strings.TrimSpace(query) // as the list reads it: "  foo " is "foo"
-	terms := strings.Fields(strings.ToLower(query))
-	if len(terms) == 0 {
+	q := transcript.ParseQuery(query)
+	terms := q.Words
+	if q.Empty() {
 		return "", fmt.Errorf("query is empty")
 	}
+	for _, f := range q.Filters {
+		if !mcpFilterKnown(f) {
+			return "", fmt.Errorf("search_sessions can't filter by %s:%s (it needs ccs's list: pins, unread marks, PRs); it takes in:, age:, kind: and is:live, closed, busy, idle, waiting, headless", f.Key, f.Value)
+		}
+	}
+	now := time.Now()
 	type hit struct {
 		c       transcript.Conversation
 		running bool
@@ -982,7 +1027,10 @@ func mcpSearch(convs []transcript.Conversation, live map[string]sessions.LiveSes
 			lower = strings.ToLower(transcript.SearchTextOf(c))
 		}
 		l, running := live[c.SessionID]
-		if !transcript.QueryMatches(lower, c.Title, terms) && !transcript.NameMatches(l.Stat.Name, terms) {
+		if !mcpFiltersMatch(q.Filters, c, l, running, now) {
+			continue
+		}
+		if len(terms) > 0 && !transcript.QueryMatches(lower, c.Title, terms) && !transcript.NameMatches(l.Stat.Name, terms) {
 			continue
 		}
 		h := hit{c: c, running: running, rank: transcript.MatchRank(lower, c.Title, terms)}
@@ -990,7 +1038,7 @@ func mcpSearch(convs []transcript.Conversation, live map[string]sessions.LiveSes
 			h.rank = 0
 		}
 		for _, m := range c.Messages {
-			if transcript.ContainsAll(strings.ToLower(transcript.StripArtifactNotice(m.Text)), terms) {
+			if len(terms) > 0 && transcript.ContainsAll(strings.ToLower(transcript.StripArtifactNotice(m.Text)), terms) {
 				h.hits++
 				if h.snippet == "" {
 					h.snippet = snippetAround(transcript.CleanText(m.Text), terms[0], 240)

@@ -251,7 +251,7 @@ func countHits(conv transcript.Conversation, query string) int {
 
 // hitCount returns the memoised hit count for item under the current query.
 func (m model) hitCount(item listItem) int {
-	query := m.searchQuery()
+	query := m.freeQuery() // filters (is:busy) are no hits
 	if query == "" {
 		return 0
 	}
@@ -299,7 +299,7 @@ func (m model) previewInput() (conv transcript.Conversation, query string, width
 	conv.PeerNotes = m.cachedPeerLabels(conv)                                 // the other ends, which other sessions' transcripts show
 	conv.Queue = m.queuedShown(conv)                                          // what its queue holds now, drawn at the end
 	conv.FoldSteps, conv.OpenSteps = m.foldSteps, m.openSteps[conv.SessionID] // steps.go
-	return conv, m.searchQuery(), m.paneWidth() - 1, true                     // the last column is the scrollbar
+	return conv, m.freeQuery(), m.paneWidth() - 1, true                       // the last column is the scrollbar
 }
 
 // previewPending: the selected preview is being built in the background, so
@@ -662,7 +662,7 @@ func scrollWindow(n, rows, back int) (start, end int) {
 // that view is excerpts, and a hit jumped to (jumpHit) belongs at the top.
 func (m model) previewWindow(lines []string, rows int) (start, end, sticky int) {
 	start, end = scrollWindow(len(lines), rows, m.previewScroll)
-	if m.searching() || rows < 4 {
+	if m.hasFreeWords() || rows < 4 {
 		return start, end, -1
 	}
 	// A question on the top row (or the row the pin would leave on top) is
@@ -1314,7 +1314,7 @@ func (m model) hitLines() []int { return hitLinesIn(m.previewLines()) }
 // jumpHit scrolls the preview so the next (or previous) search hit is at the
 // top, wrapping round at either end.
 func (m *model) jumpHit(next bool) {
-	if len(m.filtered) == 0 || !m.searching() {
+	if len(m.filtered) == 0 || !m.hasFreeWords() {
 		return
 	}
 	lines := m.previewLines()
@@ -2024,7 +2024,7 @@ func (m model) maxPreviewScroll() int {
 // header, matching what View gives renderPreview.
 func (m model) previewMessageRows(conv transcript.Conversation) int {
 	_, _, previewTop := m.listLayout()
-	return max(m.height-previewTop-m.chatRows()-len(m.previewHeader(conv, m.searchQuery())), 1)
+	return max(m.height-previewTop-m.chatRows()-len(m.previewHeader(conv, m.freeQuery())), 1)
 }
 
 // previewHeader is the preview's fixed header (always visible above the
@@ -2169,7 +2169,7 @@ func (m *model) toggleHeader() {
 }
 
 func (m model) renderPreview(item listItem, height int) string {
-	query := m.searchQuery()
+	query := m.freeQuery()
 	conv := item.conv
 
 	header := m.previewHeader(conv, query) // fixed, always visible

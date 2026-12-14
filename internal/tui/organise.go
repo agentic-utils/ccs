@@ -137,14 +137,19 @@ func (m *model) togglePin() {
 	if m.marks == nil || len(m.filtered) == 0 {
 		return
 	}
-	id := m.filtered[m.cursor].conv.SessionID
+	c := m.filtered[m.cursor].conv
+	id := c.SessionID
+	m.rememberMarks()
+	what := "pinned "
 	if i := m.pinIndex(id); i >= 0 {
 		m.marks.Pinned = slices.Delete(m.marks.Pinned, i, i+1)
+		what = "unpinned "
 	} else {
 		m.marks.Pinned = append(m.marks.Pinned, id)
 	}
 	m.marks.save()
 	m.sortList()
+	m.changedMarks(what + markTitle(c))
 }
 
 // movePin (Alt+↑/↓) moves the selected pinned session up or down among the
@@ -153,14 +158,17 @@ func (m *model) movePin(by int) {
 	if len(m.filtered) == 0 {
 		return
 	}
-	i := m.pinIndex(m.filtered[m.cursor].conv.SessionID)
+	c := m.filtered[m.cursor].conv
+	i := m.pinIndex(c.SessionID)
 	if j := i + by; i < 0 || j < 0 || j >= len(m.marks.Pinned) {
 		return
 	}
+	m.rememberMarks()
 	p := m.marks.Pinned
 	p[i], p[i+by] = p[i+by], p[i]
 	m.marks.save()
 	m.sortList()
+	m.changedMarks(map[int]string{-1: "moved up ", 1: "moved down "}[by] + markTitle(c))
 }
 
 // Put-away states (putAway), each a section at the bottom of the list.
@@ -218,13 +226,17 @@ func (m *model) putAwayNow(choice snoozeChoice) {
 		return
 	}
 	c := m.filtered[m.cursor].conv
+	m.rememberMarks()
+	what := "settled "
 	if choice.until.IsZero() {
 		m.marks.Settled[c.SessionID] = c.LastTimestamp
 	} else {
 		m.marks.Snoozed[c.SessionID] = choice.until
+		what = "snoozed "
 	}
 	m.marks.save()
 	m.sortList()
+	m.changedMarks(what + markTitle(c))
 }
 
 // wake brings a settled or snoozed session back.

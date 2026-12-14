@@ -84,6 +84,9 @@ var selectedStyle = lipgloss.NewStyle().
 type model struct {
 	subagents map[string]transcript.Subagent // the subagent rows' meta, by row id, as of the last live tick (subagents.go)
 
+	hist selHistory // the sessions selected, for Alt+←/→ (history.go)
+	undo *undoMarks // the marks before the last quick change, for ^Z (history.go)
+
 	items            []listItem
 	filtered         []listItem
 	textInput        textinput.Model
@@ -1566,6 +1569,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	n.keepChatAfterAnswer()
 	n.autoSelect()
+	n.noteHistory(msg, n.textInput.Value() != queryBefore)
 	if !still || n.cursor != m.cursor {
 		n.noteListTop()
 		n.revealFolds()
@@ -2467,7 +2471,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if c := m.filtered[m.cursor].conv; m.putAway(c) != awake {
 				stats.Record("tui.wake", stats.Key)
+				m.rememberMarks()
 				m.wake(c.SessionID)
+				m.changedMarks("woke " + markTitle(c))
 			} else {
 				stats.Record("tui.snooze", stats.Key)
 				m.snoozeOpen, m.snoozeCursor = true, 0
@@ -2828,6 +2834,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.togglePin()
 			return m, nil
 		}
+		if k == "ctrl+z" && !m.prompting() && !m.acctOpen && !m.showUsage {
+			m.helpOpen = false
+			m.undoKey()
+			return m, nil
+		}
 		if k == "^t m" && !m.prompting() && !m.acctOpen && !m.showUsage {
 			stats.Record("tui.reorg", stats.Key)
 			m.helpOpen = false
@@ -2906,6 +2917,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.String() == "?" && box == "" && !m.prompting() && !m.showUsage {
 			stats.Record("tui.help", stats.Key)
 			m.helpOpen, m.helpScroll = true, 0
+			return m, nil
+		}
+		// Alt+←/→ go back and forward through the sessions selected, on an
+		// empty box as ? is; after text they move by word.
+		if (k == "alt+left" || k == "alt+right") && box == "" && !m.prompting() && !m.showUsage && m.historyKey(k) {
 			return m, nil
 		}
 		if k == "^t u" && !m.prompting() {
@@ -3794,6 +3810,10 @@ func (m model) shortcuts() [][2]string {
 	add(true, "^R", "refresh sessions, PRs and allowance now; check for an update")
 	add(true, keyTab, "needs you (question, asked, unread), then ready PRs, open PRs")
 	add(true, keyBackTab, "the same, backwards")
+	add(len(m.hist.entries) > 1, "Alt+←→", "back / forward through the sessions you selected (on an empty box)")
+	if u := m.undo; u != nil && u.what != "" && time.Since(u.at) <= undoWindow {
+		add(true, "^Z", "undo: "+u.what)
+	}
 	add(true, "^L", "what changed in each ccs release")
 	add(true, "?", "this help, from an empty search or message box (after text it's a ?)")
 	add(true, "^C", "quit")

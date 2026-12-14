@@ -1558,7 +1558,7 @@ func TestHeaderTogglesGreyWithOnGreen(t *testing.T) {
 	m.autoFocus, m.autoFocusTarget, m.autoUpdate = true, focusCCS, false
 	head := strings.Split(m.View(), "\n")[0]
 	plain := strip2(head)
-	if !strings.HasSuffix(plain, "^T A auto-focus: ccs  ^T I auto-update off   ^T Y usage  ? help  ^C quit") {
+	if !strings.HasSuffix(plain, "^T A auto-focus: ccs  ^T I auto-update off   ^T Y usage  ^T F commands  ? help  ^C quit") {
 		t.Errorf("the toggles sit on the right, before the key hints: %q", plain)
 	}
 	if !strings.Contains(head, "auto-focus: \033[32mccs\033[90m") || !strings.Contains(head, "auto-update off") || strings.Contains(head, "\033[33m^") {
@@ -1598,7 +1598,7 @@ func TestQuestionMarkHelpOnlyOnAnEmptySearch(t *testing.T) {
 	if m, _ = key(m, q); m.helpOpen || m.textInput.Value() != "why?" {
 		t.Errorf("with a search typed, ? is text: help=%v search=%q", m.helpOpen, m.textInput.Value())
 	}
-	if head := strip2(strings.Split(m.View(), "\n")[0]); !strings.HasSuffix(head, "auto-focus off   ^T Y usage  ? help  ^C quit") || strings.Contains(head, "^T G") {
+	if head := strip2(strings.Split(m.View(), "\n")[0]); !strings.HasSuffix(head, "auto-focus off   ^T Y usage  ^T F commands  ? help  ^C quit") || strings.Contains(head, "^T G") {
 		t.Errorf("header keys: %q", head)
 	}
 }
@@ -1745,6 +1745,7 @@ func TestEveryChordHasAHint(t *testing.T) {
 		func(m *model) { m.reopen = []transcript.Conversation{{SessionID: "s"}} },
 		func(m *model) { m.reorgPlan = &reorgProposal{} },
 		func(m *model) { m.orchOffer, m.orchSince = &orchestratorPlan{}, time.Now() },
+		func(m *model) { m.paletteOpen = true },
 	}
 	if n := len(m.overPopups()); n != len(opened) {
 		t.Fatalf("%d popups but %d opened here: a new popup needs a line above, so its hint is checked", n, len(opened))

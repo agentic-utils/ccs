@@ -321,6 +321,10 @@ Key bindings:
                   e edits its setup)
   Ctrl+T Q        Record a CPU profile, for when ccs feels slow; again to stop
                   (or set CCS_CPUPROFILE=path; ccs profile records one without you)
+  Ctrl+T F        Commands: every action that works now, filtered as you
+                  type (the search's word rule); enter runs it on the
+                  selection as its key would, y/n included; esc or Ctrl+T F
+                  closes it. Recently run ones come first
   Ctrl+T U        Switch Claude account (needs cswap)
 
  ccs

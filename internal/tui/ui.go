@@ -395,6 +395,13 @@ type model struct {
 	linksInput  textinput.Model // filters the links (linksShown)
 	linksCursor int             // into linksShown
 	linksTop    int             // the first of linksShown in view (linksView keeps the cursor in it)
+
+	paletteOpen   bool            // the command palette (^T F, palette.go) owns the keyboard
+	paletteInput  textinput.Model // filters its rows (paletteShown)
+	paletteCursor int             // into paletteShown
+	paletteTop    int             // the first of paletteShown in view
+	paletteRecent []string        // keys of actions run from it, newest first, listed first (memory only)
+
 	accts       []cswapAccount
 	acctCursor  int
 	acctBusy    bool       // a cswap command is running
@@ -674,6 +681,11 @@ func initialModel(items []listItem, filterQuery string, claudeFlags []string) mo
 	links.Placeholder = "type to filter..."
 	links.Cursor.SetMode(cursor.CursorStatic)
 	links.Focus()
+	palette := textinput.New()
+	palette.Prompt = "> "
+	palette.Placeholder = "type to filter actions..."
+	palette.Cursor.SetMode(cursor.CursorStatic)
+	palette.Focus()
 	m := model{
 		chatInput:   chat,
 		linksInput:  links,
@@ -691,6 +703,7 @@ func initialModel(items []listItem, filterQuery string, claudeFlags []string) mo
 		prTrigger:   "startup",
 		usedAt:      time.Now(), // just opened: in use
 	}
+	m.paletteInput = palette
 	m.updateFilter()
 	return m
 }
@@ -2583,8 +2596,18 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case m.chordT:
 			m.chordT = false
 			k = "^t " + strings.TrimPrefix(k, "ctrl+")
+		case k == "ctrl+t" && m.paletteOpen: // ^T F again closes the palette
+			m.chordT = true
+			return m, nil
 		case (k == "ctrl+x" || k == "ctrl+t") && !m.prompting() && !slices.ContainsFunc(m.overPopups(), func(p popup) bool { return p.open }):
 			m.chordX, m.chordT = k == "ctrl+x", k == "ctrl+t"
+			return m, nil
+		}
+		if m.paletteOpen { // owns the keyboard until closed
+			return m.paletteKeyMsg(k, msg)
+		}
+		if k == "^t f" && !m.prompting() && !m.acctOpen && !m.popupOpen() {
+			m.openPalette()
 			return m, nil
 		}
 		if m.snoozeOpen { // owns the keyboard until closed
@@ -3752,6 +3775,8 @@ func (m *model) keyboardBox() *textinput.Model {
 		return nil // only why it has no lists
 	case m.linksOpen:
 		return &m.linksInput
+	case m.paletteOpen:
+		return &m.paletteInput
 	}
 	if h, _, ok := m.selectedHeld(); ok && m.heldKeysActive() {
 		if mn := m.menus[h.ID]; mn != nil && mn.editing != boxNone {
@@ -3784,6 +3809,7 @@ func (m model) overPopups() []popup {
 		{len(m.reopen) > 0, model.reopenPopup},
 		{m.reorgPlan != nil, model.reorgPopup},
 		{m.offerShown(), model.orchestratorPopup},
+		{m.paletteOpen, model.palettePopup},
 	}
 }
 
@@ -3953,6 +3979,7 @@ func (m model) shortcuts() [][2]string {
 	add(!m.autoUpdate, "^T I", "install ccs updates on their own once you're away")
 	add(m.autoUpdate, "^T I", "stop installing ccs updates on their own")
 	add(true, "^T V", "Remote Control: on now in this or every running session, or at launch")
+	add(true, paletteKey, "commands: find any action by typing, and run it")
 	add(m.profileStop == nil, "^T Q", "record a CPU profile, for when ccs feels slow")
 	add(m.profileStop != nil, "^T Q", "stop recording and save the CPU profile")
 	add(hasCswap, "^T U", "switch Claude account (cswap)")
@@ -3963,7 +3990,7 @@ func (m model) shortcuts() [][2]string {
 	add(true, "^R", "refresh sessions, PRs and allowance now; check for an update")
 	add(true, keyTab, "needs you (question, asked, unread), then ready PRs, open PRs")
 	add(true, keyBackTab, "the same, backwards")
-	add(len(m.hist.entries) > 1, "Alt+←→", "back / forward through the sessions you selected (on an empty box)")
+	add(len(m.hist.entries) > 1, historyKeys, "back / forward through the sessions you selected (on an empty box)")
 	if u := m.undo; u != nil && u.what != "" && time.Since(u.at) <= undoWindow {
 		add(true, "^Z", "undo: "+u.what)
 	}
@@ -4027,7 +4054,7 @@ func headerLine(width int, title, toggles string, pairs []string, keep int) stri
 // handles is in its list, in order; TestEveryChordHasAHint checks it.
 var (
 	chordXPairs = []string{switchLetter, "another agent", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "close", "N", "new", "O", "its tab", "P", "pin", "R", "restart", "S", "send now", "W", "hand over", "X", "prune", "Z", "snooze", "^C", "interrupt"}
-	chordTPairs = []string{"A", "auto-focus", "B", "web UI", "C", "copy reply", "G", "group", "H", "headless", "I", "auto-update", "J", "tab order", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "R", "notify", "S", "steps", "T", "table", "U", "account", "V", "remote, web", "Y", "usage"}
+	chordTPairs = []string{"A", "auto-focus", "B", "web UI", "C", "copy reply", "F", "commands", "G", "group", "H", "headless", "I", "auto-update", "J", "tab order", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "R", "notify", "S", "steps", "T", "table", "U", "account", "V", "remote, web", "Y", "usage"}
 )
 
 // chordHint is the hint for a pending chord: its prefix, then what each
@@ -4305,6 +4332,7 @@ func (m model) topRows(width int) []string {
 	}
 	title := fmt.Sprintf("\033[1;36mccs\033[0m \033[90m· coding cli sessions · %s%s\033[0m\033[33m%s\033[0m", state.Version, note, status)
 	pairs, keep := []string{"^T Y", "usage", "?", "help", "^C", "quit"}, 2 // the rest are in ? help
+	pairs = slices.Insert(pairs, 2, paletteKey, "commands")                // and the command palette
 	if h := m.headerHint(); h != "" {                                      // Tab is only for the sessions that need you, then PRs
 		pairs = append([]string{keyTab, h}, pairs...)
 	}

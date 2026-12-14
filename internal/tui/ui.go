@@ -132,6 +132,8 @@ type model struct {
 	focusHeld        string               // the session auto-focus switched to; none other until it's answered
 	focusHandled     map[string]time.Time // SessionID -> the wait (statusUpdatedAt) auto-focus has dealt with
 	focusNoted       map[string]bool      // auto-focus steps logged, by session, step and wait
+	notify           string               // ^T R: notifyOff, notifyTerminal or notifyMac (notify.go)
+	notifyHandled    map[string]time.Time // SessionID -> the wait (statusUpdatedAt) notified of
 	height           int
 	listHeight       int // Calculated visible list height
 	selected         *transcript.Conversation
@@ -1993,7 +1995,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		for id := range m.pending {
 			m.checkDelivered(id)
 		}
-		cmds := []tea.Cmd{m.autoFocusCmd(), m.heldCmd(), listNoticeCmd}
+		cmds := []tea.Cmd{m.autoFocusCmd(), m.notifyCmd(), m.heldCmd(), listNoticeCmd}
 		if msg.tickGen == m.liveGen { // else a wake has started the chain afresh
 			cmds = append(cmds, m.nextLiveTick())
 		}
@@ -2818,6 +2820,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.updateTo != "" || m.restartReady != "" {
 				return m, m.armAutoTick()
 			}
+			return m, nil
+		}
+		if k == "^t r" && !m.prompting() && !m.acctOpen {
+			m.helpOpen = false
+			m.notifyKey()
 			return m, nil
 		}
 		if k == "^t n" && !m.prompting() && !m.acctOpen {
@@ -3812,6 +3819,9 @@ func (m model) shortcuts() [][2]string {
 	add(m.serve.Installed && !m.serve.Running, "^T V W", "start ccs serve, the sessions in a browser (its launchd agent)")
 	add(m.serve.Running, "^T V W", "ccs serve's address and QR code; s stops it (asks first), e edits its setup")
 	add(m.checkLatest != nil, "^T N", "the newest ccs now: look for a newer release and install it, or restart into one installed already")
+	add(m.notify == notifyOff, "^T R", "notify you when a session waits on you while you're away")
+	add(m.notify == notifyTerminal, "^T R", "notify with a macOS notification too")
+	add(m.notify == notifyMac, "^T R", "stop notifying when a session waits on you")
 	add(!m.autoUpdate, "^T I", "install ccs updates on their own once you're away")
 	add(m.autoUpdate, "^T I", "stop installing ccs updates on their own")
 	add(true, "^T V", "Remote Control: on now in this or every running session, or at launch")
@@ -3889,7 +3899,7 @@ func headerLine(width int, title, toggles string, pairs []string, keep int) stri
 // handles is in its list, in order; TestEveryChordHasAHint checks it.
 var (
 	chordXPairs = []string{switchLetter, "another agent", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "close", "N", "new", "O", "its tab", "P", "pin", "R", "restart", "S", "send now", "W", "hand over", "X", "prune", "Z", "snooze", "^C", "interrupt"}
-	chordTPairs = []string{"A", "auto-focus", "B", "web UI", "C", "copy reply", "G", "group", "H", "headless", "I", "auto-update", "J", "tab order", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "S", "steps", "T", "table", "U", "account", "V", "remote, web", "Y", "usage"}
+	chordTPairs = []string{"A", "auto-focus", "B", "web UI", "C", "copy reply", "G", "group", "H", "headless", "I", "auto-update", "J", "tab order", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "R", "notify", "S", "steps", "T", "table", "U", "account", "V", "remote, web", "Y", "usage"}
 )
 
 // chordHint is the hint for a pending chord: its prefix, then what each
@@ -4154,6 +4164,9 @@ func (m model) topRows(width int) []string {
 		}
 		if m.remoteControl { // on: say so, since it changes what every launch does
 			toggles = append(toggles, toggleHint("^T V", "remote control", true))
+		}
+		if m.notify != notifyOff { // on: say so, and which kind
+			toggles = append(toggles, m.notifyToggle())
 		}
 		if m.checkLatest != nil { // a release build: one that updates
 			toggles = append(toggles, toggleHint("^T I", "auto-update", m.autoUpdate))
@@ -5065,6 +5078,9 @@ type settings struct {
 	// AutoFocusTarget (^T A) is where auto-focus brings a waiting session
 	// up: ccs, tab or both; kept while it's off, so the picker starts there.
 	AutoFocusTarget string `json:"auto_focus_target,omitempty"`
+	// Notify (^T R) notifies you when a session waits on you while you're
+	// away: "terminal" (OSC 9 and a bell) or "mac" (macOS's too). Off unless chosen.
+	Notify string `json:"notify,omitempty"`
 	// HideSidebar (^T L): the sidebar layout shows the preview alone.
 	HideSidebar bool `json:"hide_sidebar,omitempty"`
 	// RealPane (^T P): in tmux, the selected session's real pane beside the
@@ -5138,7 +5154,7 @@ func (s settings) autoUpdateOn() bool {
 
 func (m model) settings() settings {
 	auto := m.autoUpdate
-	return settings{Table: m.table, Grouped: m.grouped, AutoFocus: m.autoFocus, AutoFocusTarget: m.autoFocusTarget, HideSidebar: m.hideSidebar, RealPane: m.realPane, OpenClosed: m.openFolds(), HeaderOpen: !m.headerCollapsed, ShowSteps: !m.foldSteps, AutoUpdate: &auto, LaunchAgent: m.launchAgent, KeyLayout: keyLayout, Web: m.webOn}
+	return settings{Table: m.table, Grouped: m.grouped, AutoFocus: m.autoFocus, AutoFocusTarget: m.autoFocusTarget, Notify: m.notify, HideSidebar: m.hideSidebar, RealPane: m.realPane, OpenClosed: m.openFolds(), HeaderOpen: !m.headerCollapsed, ShowSteps: !m.foldSteps, AutoUpdate: &auto, LaunchAgent: m.launchAgent, KeyLayout: keyLayout, Web: m.webOn}
 }
 
 // loadSettings reads them; a missing or unreadable file means the defaults.

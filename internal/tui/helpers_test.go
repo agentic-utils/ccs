@@ -80,6 +80,9 @@ func TestMain(m *testing.M) {
 	state.ActivityLogPath = filepath.Join(dir, "activity.log")
 	state.TreeWidthLogPath = filepath.Join(dir, "tree-width.jsonl")
 	focusRecordPath = filepath.Join(dir, "auto-focus.json")
+	notifyRecordPath = filepath.Join(dir, "notify.json")
+	notifyWrite = func(string) {}                            // never the real terminal
+	notifyMacRun = func(string, string) error { return nil } // never osascript
 	sessions.OpenRecordPath = filepath.Join(dir, "open-sessions.json")
 	sessions.HostProcOf = func(int) *sessions.HostProc { return nil } // never this machine's terminals
 	previewDebounce = 0                                               // tests check the preview right after moving

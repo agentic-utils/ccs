@@ -288,6 +288,11 @@ Key bindings:
                   Opens a menu: open it in your browser (turning it on first
                   if it's off), turn it on without opening, or, while on, turn
                   it off. While on it starts with ccs
+  Ctrl+T R        Notify you when a session starts waiting on a menu or
+                  prompt, or asks something, while you're away from ccs (not
+                  focused, or no key for 2s): once per wait, the terminal's
+                  own notification (OSC 9) and a bell. Steps off, terminal,
+                  terminal plus a macOS notification (off by default)
   Ctrl+T I        Install ccs updates on their own once you're away (off by
                   default)
   Ctrl+T N        The newest ccs now: look for a newer release and install
@@ -620,6 +625,8 @@ func Main(v string) {
 	if handled, ok := loadFocusRecord(); ok { // waits it switched to before a restart aren't switched to again
 		m.focusHandled, m.focusNoted = handled, map[string]bool{}
 	}
+	m.notify = s.Notify
+	m.notifyHandled = loadNotifyRecord() // waits notified of before a restart aren't notified of again
 	m.sortList()
 	m.restPending = rest // before restore, which waits for them when its session is among them
 	if saved := os.Getenv(restoreEnv); saved != "" {

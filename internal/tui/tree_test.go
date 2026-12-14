@@ -150,8 +150,9 @@ func TestTreeAlignment(t *testing.T) {
 		return -1
 	}
 	want := map[string]string{
-		"hub": "   ✻ hub", "worker": "   ├ ✻ worker", "sub": "   │ └ ✻ sub", "leaf": "   │   └ ✻ leaf",
-		"fresh": "   └ ✻ fresh", "ops": "   ✻ ops", "deploy": "   └ ✻ deploy",
+		"hub": "   ✻ hub", "worker": "  »├ ✻ worker", "sub": "   │ └ ✻ sub", "leaf": "   │   └ ✻ leaf",
+		"fresh": "  ●└ ✻ fresh", "ops": "   ✻ ops", "deploy": "   └ ✻ deploy", // state symbols keep the column before the tree
+
 	}
 	for name, w := range want {
 		if !strings.Contains(rows[name], w) {

@@ -516,6 +516,45 @@ func (m model) titleColour(it listItem) string {
 	return ""
 }
 
+// The state symbols in the marks column, each one cell in every terminal
+// and in tmux, drawn in its state's colour (titleColour) so a state never
+// rests on colour alone. Idle and not running have none, keeping the list
+// quiet. Static glyphs only: an idle frame must stay identical (refreshNote),
+// so busy is a half circle, never a spinner.
+const (
+	waitGlyph  = "»" // a menu or prompt waits on you
+	askedGlyph = "?" // idle, its last message asks something
+	busyGlyph  = "◐" // working
+	doneGlyph  = "●" // done since you last looked
+)
+
+// stateMark is a row's state symbol and its colour, the same state
+// titleColour paints the title in; "" for idle, not running, and a subagent
+// that isn't working (subagents have no waiting or unread state).
+func (m model) stateMark(it listItem) (glyph, colour string) {
+	conv := it.conv
+	if conv.Kind == transcript.KindSubagent {
+		if c := m.subagentTitleColour(conv); c == amber {
+			return busyGlyph, amber
+		}
+		return "", ""
+	}
+	if !m.live[conv.SessionID] {
+		return "", ""
+	}
+	switch m.titleColour(it) {
+	case waitColour:
+		return waitGlyph, waitColour
+	case askedColour:
+		return askedGlyph, askedColour
+	case amber:
+		return busyGlyph, amber
+	case doneColour:
+		return doneGlyph, doneColour
+	}
+	return "", ""
+}
+
 // paintTitle colours a title, leaving it as it is for "".
 func paintTitle(title, colour string) string {
 	if colour == "" {

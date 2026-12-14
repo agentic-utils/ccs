@@ -95,7 +95,7 @@ func TestUndoSnooze(t *testing.T) {
 	if _, ok := m.marks.Snoozed["b"]; !ok {
 		t.Fatal("not snoozed")
 	}
-	if !strings.Contains(m.noteMsg, "snoozed session b") || !strings.Contains(m.noteMsg, "^Z undo") {
+	if !strings.Contains(m.noteMsg, "snoozed it") || !strings.Contains(m.noteMsg, "^Z undo") {
 		t.Errorf("the note says what happened and how to undo it: %q", m.noteMsg)
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlZ})

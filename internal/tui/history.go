@@ -8,7 +8,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/agentic-utils/ccs/internal/stats"
-	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
 // Back and forward through the sessions you've selected (Alt+←/→ on an
@@ -184,13 +183,4 @@ func (m *model) undoKey() {
 	m.marks.save()
 	m.sortList()
 	m.note("undid: " + u.what)
-}
-
-// markTitle is c's title for a note.
-func markTitle(c transcript.Conversation) string {
-	t := transcript.GetTopic(c)
-	if r := []rune(t); len(r) > 40 {
-		t = string(r[:39]) + "…"
-	}
-	return t
 }

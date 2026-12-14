@@ -2473,7 +2473,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				stats.Record("tui.wake", stats.Key)
 				m.rememberMarks()
 				m.wake(c.SessionID)
-				m.changedMarks("woke " + markTitle(c))
+				m.changedMarks("woke it")
 			} else {
 				stats.Record("tui.snooze", stats.Key)
 				m.snoozeOpen, m.snoozeCursor = true, 0

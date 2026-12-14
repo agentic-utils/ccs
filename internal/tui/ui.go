@@ -399,6 +399,10 @@ type model struct {
 	linkPending string     // a clicked link, opened by Update (handleMouse can't return a command)
 	copyPending string     // text a drag selected, copied by Update (handleMouse can't return a command)
 	sel         previewSel // a drag selecting the preview's text (selection.go)
+
+	// Resumes still starting in a tab, with no session file yet (the live
+	// tick's sessions.ResumesStarting): Enter focuses their tab.
+	starting map[string]sessions.ResumeStart
 }
 
 // mouseFragment spots the rest of a split mouse report that mouseLeak can't
@@ -1873,7 +1877,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case focusDoneMsg:
 		m.resuming = false
-		if msg.gone {
+		if msg.starting {
+			state.LogActivity("resume %s: still starting in its tab (pid %d), focused it instead of opening another", msg.name, msg.pid)
+			m.note(startingNote(msg.name, msg.found))
+		} else if msg.gone {
 			m.errorMsg = "Couldn't find " + msg.name + "'s terminal right now: it may have exited"
 		} else if !msg.found {
 			m.errorMsg = "Session is open in claude but its terminal wasn't found - ^F forks it"
@@ -1937,6 +1944,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.bg = msg.bg
 			}
 		}
+		m.starting = msg.starting
 		m.syncOrchestrator()
 		m.reloadParents() // a launch or adoption from any session
 		m.reloadLists()   // a list tool call from any session
@@ -4800,6 +4808,9 @@ func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 		}
 	} else if h := m.hostedApp(conv.SessionID); h != "" && m.live[conv.SessionID] {
 		stats += " · in " + h
+	}
+	if _, ok := m.starting[conv.SessionID]; ok {
+		stats += " · " + startingText
 	}
 	if !m.headedBy(item) {
 		stats += " · " + projectName(conv.Cwd) // last: it's the one cut short

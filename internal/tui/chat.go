@@ -632,6 +632,8 @@ func (m model) chatBox(conv transcript.Conversation, in textinput.Model, focus b
 		left = "\033[90m  sent: " + chatSnippet(m.pending[id], width-40) + "\033[0m"
 	case m.sendNote[id] != "":
 		left = "  " + m.sendNote[id]
+	case m.starting[id] != (sessions.ResumeStart{}):
+		left = "\033[" + amber + "m  " + startingText + ": " + keyEnter + " opens it\033[0m"
 	case m.chatStatus[id].Status == "waiting" && m.heldPrompt[id].ID == "" && m.heldPending(id): // its held copy is due, or was just answered (heldGrace)
 		left = heldPendingLine
 	case m.chatStatus[id].Status == "waiting" && m.heldPrompt[id].ID == "" && len(conv.Questions()) == 0 && conv.Pending == nil:

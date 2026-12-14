@@ -4121,7 +4121,13 @@ func legendLines() string {
 		glyph, colour := prMark(group)
 		return item(glyph, colour, what)
 	}
-	return "\033[90mcounts:\033[0m  " + strings.Join([]string{
+	return "\033[90mstate:\033[0m   " + strings.Join([]string{
+		item(waitGlyph, waitColour, "waiting on you"),
+		item(askedGlyph, askedColour, "asked something"),
+		item(busyGlyph, amber, "working"),
+		item(doneGlyph, doneColour, "done, unread"),
+		item("○", "32", "in another app"),
+	}, "  ") + "\n\033[90mcounts:\033[0m  " + strings.Join([]string{
 		item(hitGlyph, "36", "search hits"),
 		item(todoGlyph, todoColour, "open todos keeping it running"),
 	}, "  ") + "\n\033[90mPRs:\033[0m     " + strings.Join([]string{
@@ -4664,45 +4670,33 @@ func listTopic(conv transcript.Conversation, w int) string {
 	return transcript.Truncate(transcript.GetTopic(conv), w)
 }
 
-// listMarks is a row's colMarks-wide status column, plain and coloured.
-func (m model) listMarks(item listItem) (string, string) {
+// statusIcons is a row's status icons, packed right in colMarks-2 cells,
+// plain and coloured.
+func (m model) statusIcons(item listItem) (string, string) {
 	conv := item.conv
 	// Status icons, packed right against the topic so titles stay aligned:
-	// ● open in a running claude (○ in an app ccs can't open; coloured by its
-	// state, magenta when it waits on you), ! its last
-	// action errored. A session another one started sits └ under it instead
-	// of a mark: entrypoint sdk-cli alone can't tell a script's claude -p from
-	// a session typed in through an app.
+	// the state's symbol (» waiting, ? asked, ◐ busy, ● done; ○ for an idle
+	// session in an app ccs can't open), ! its last action errored. A
+	// session another one started sits └ under it instead of a mark:
+	// entrypoint sdk-cli alone can't tell a script's claude -p from a session
+	// typed in through an app.
 	// ponytail: the glyphs are ambiguous-width, so a marked row may sit one
 	// cell off on CJK-width terminals - cosmetic only.
 	var icons, colouredIcons string
 	n := 0
-	// Green when idle, amber while busy, cyan when done since you looked,
-	// magenta when a menu or prompt waits on you, light magenta when idle and
-	// its last message asks something.
-	liveGlyph, liveColour := "●", "32"
-	if h := m.hostedApp(conv.SessionID); h != "" && h != sessions.T3App { // open in an app ccs can't switch to
-		liveGlyph = "○"
-	}
-	switch m.waitSignal(conv) { // the circle stays (● or ○ says whether ccs can open it); its colour says why
-	case waitPrompt:
-		liveColour = waitColour
-	case waitAsked:
-		liveColour = askedColour
-	default:
-		if m.chatStatus[conv.SessionID].Status == "busy" {
-			liveColour = amber
-		} else if m.unseen(conv) && conv.SessionID != m.viewing { // being read now: no longer unread
-			liveColour = doneColour
+	// The state's symbol (stateMark), in the title's colour, so the state
+	// never rests on colour alone; with none, a running session in an app ccs
+	// can't open shows a hollow ○ (its grey row names the app either way).
+	stateGlyph, stateColour := m.stateMark(item)
+	if stateGlyph == "" && m.live[conv.SessionID] {
+		if h := m.hostedApp(conv.SessionID); h != "" && h != sessions.T3App {
+			stateGlyph, stateColour = "○", "32"
 		}
 	}
-	// The title's colour says the state (titleColour), so the circle shows
-	// only what the colour can't: a session in an app ccs can't open (○).
-	dot := m.live[conv.SessionID] && liveGlyph == "○"
 	for _, s := range []struct {
 		on           bool
 		glyph, color string
-	}{{dot, liveGlyph, liveColour}, {conv.LastError != "", "!", "1;31"}} {
+	}{{stateGlyph != "", stateGlyph, stateColour}, {conv.LastError != "", "!", "1;31"}} {
 		if !s.on {
 			continue
 		}
@@ -4710,9 +4704,16 @@ func (m model) listMarks(item listItem) (string, string) {
 		icons += s.glyph
 		colouredIcons += "\033[" + s.color + "m" + s.glyph + "\033[0m"
 	}
-	glyph, colour := transcript.AgentGlyph(conv) // every row: which agent it is
 	pad := strings.Repeat(" ", colMarks-2-n)
-	return pad + icons + glyph + " ", pad + colouredIcons + "\033[" + colour + "m" + glyph + "\033[0m "
+	return pad + icons, pad + colouredIcons
+}
+
+// listMarks is a row's colMarks-wide marks column, plain and coloured: its
+// status icons (statusIcons), then the agent's glyph and a space.
+func (m model) listMarks(item listItem) (string, string) {
+	icons, colouredIcons := m.statusIcons(item)
+	glyph, colour := transcript.AgentGlyph(item.conv) // every row: which agent it is
+	return icons + glyph + " ", colouredIcons + "\033[" + colour + "m" + glyph + "\033[0m "
 }
 
 // sidebarView is the session list as a sidebar with the preview (and message
@@ -4978,15 +4979,17 @@ func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 	if m.grouped {
 		lead = "   "
 	}
-	// In an orchestrator's tree the connector goes before the marks, so the
-	// agent's glyph nests with the name: the marks' padding, then │ ├ └, then
-	// any ○ or !, the glyph and the title. The grey row carries the │ down.
+	// In an orchestrator's tree the connector goes between the status icons
+	// and the agent's glyph, so the glyph nests with the name while the state
+	// symbols keep the one column every row has: the icons, then │ ├ └, the
+	// glyph and the title. The grey row carries the │ down.
 	conn, greyConn := treeLines(item)
 	if conn != "" {
-		pad := strings.Repeat(" ", colMarks-2)
-		marks = pad + conn + strings.TrimLeft(marks, " ")
-		colouredMarks = pad + "\033[90m" + conn + "\033[0m" + strings.TrimLeft(colouredMarks, " ")
-		greyConn = pad + greyConn
+		icons, colouredIcons := m.statusIcons(item)
+		glyph, colour := transcript.AgentGlyph(conv)
+		marks = icons + conn + glyph + " "
+		colouredMarks = colouredIcons + "\033[90m" + conn + "\033[0m\033[" + colour + "m" + glyph + "\033[0m "
+		greyConn = strings.Repeat(" ", colMarks-2) + greyConn
 	}
 	mw := ansi.StringWidth(marks)
 	tw := w - len(lead) - mw - ansi.StringWidth(hits) - 1

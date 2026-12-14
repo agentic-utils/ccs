@@ -368,7 +368,7 @@ func TestBackgroundSessionsOpenWithAttach(t *testing.T) {
 	m.bg = map[string]sessions.BgSession{"bg1": {ID: "k3x9", State: "working"}}
 	m.chatStatus = map[string]sessions.SessionStat{"bg1": {Status: "busy"}}
 	v := strip2(m.View())
-	if !strings.Contains(v, "  ✻ night job") || strings.Contains(v, "○") || !strings.Contains(v, "bg working") {
+	if !strings.Contains(v, " ◐✻ night job") || strings.Contains(v, "○") || !strings.Contains(v, "bg working") {
 		t.Errorf("a background session can be opened, so it's never hollow, and says it's in the background:\n%s", v)
 	}
 	cmd := m.resumeCmd(conv, false)

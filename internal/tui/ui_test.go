@@ -1862,10 +1862,13 @@ func TestDotOnlyWhenItAdds(t *testing.T) {
 		t.Fatalf("%s not listed", id)
 		return ""
 	}
-	for _, id := range []string{"idle", "done", "pin"} {
+	for _, id := range []string{"idle", "pin"} {
 		if r := row(id); strings.Contains(r, "●") {
-			t.Errorf("%s: the title's colour says the state, no circle: %q", id, r)
+			t.Errorf("%s: idle has no state symbol: %q", id, r)
 		}
+	}
+	if r := row("done"); !strings.Contains(r, "●✻") {
+		t.Errorf("done and unread: the ● beside its colour: %q", r)
 	}
 	if r := row("app"); !strings.Contains(r, "○✻ app one") {
 		t.Errorf("hosted in another app keeps its hollow circle: %q", r)

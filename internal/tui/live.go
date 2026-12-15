@@ -55,7 +55,8 @@ type resumeDoneMsg struct {
 // whether a parent can be resumed.
 var (
 	openResumeTab   = sessions.OpenResumeTab
-	accountOf       = sessions.AccountOf // the account a session runs on: small config files, read again only when they change
+	accountOf       = sessions.AccountOf      // the account a session runs on: small config files, read again only when they change
+	onDefaultLogin  = sessions.OnDefaultLogin // a Claude Code session on the default login's account: the preview doesn't name it
 	liveSessionPIDs = sessions.LiveSessionPIDs
 	resumable       = sessions.Resumable
 	resumesStarting = sessions.ResumesStarting

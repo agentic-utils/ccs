@@ -1903,3 +1903,20 @@ func TestClampFrameDropsTabs(t *testing.T) {
 		}
 	}
 }
+
+func TestAccountLineOnlyForAnotherAccount(t *testing.T) {
+	conv := transcript.Conversation{SessionID: "abc", Title: "fix login", Cwd: "/code/api", Size: 2048,
+		Messages: []transcript.Message{{Role: "assistant", Text: "hello", Ts: "2026-09-11T10:00:00Z"}}}
+	m := initialModel([]listItem{{conv: conv}}, "", nil)
+	m.width, m.height = 140, 30
+	m.headerCollapsed = false
+	old := onDefaultLogin
+	t.Cleanup(func() { onDefaultLogin = old })
+	for _, onDefault := range []bool{true, false} {
+		onDefaultLogin = func(transcript.Conversation) bool { return onDefault }
+		got := strings.Contains(strip2(strings.Join(m.previewHeader(conv, ""), "\n")), "Account:")
+		if got == onDefault {
+			t.Errorf("on the default login %v: Account line shown %v", onDefault, got)
+		}
+	}
+}

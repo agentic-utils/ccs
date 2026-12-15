@@ -290,7 +290,9 @@ var profileOwners sync.Map
 // account comes from where that process runs (its cswap profile's login, or
 // the default login as it was when ccs first saw the process), and wins over
 // the transcript's session-owner lines, which a resume on another account
-// doesn't always add to. A record without it is an older ccs's, kept only
+// doesn't always add to, unless one was written since that process started
+// (laterOwner, ownerSince): that is Claude Code's own word on where the
+// process runs, newer than ccs's. A record without it is an older ccs's, kept only
 // for a session whose transcript doesn't say. Account is an even older
 // record: an email or slot, read only when there are no ids.
 type accountRec struct {
@@ -437,29 +439,97 @@ func processRun(pid int, procStart string) string {
 }
 
 // ownerAt is the account the claude process whose session file is at path
-// (session id, procStart) runs on: a cswap profile's login, else the
-// default login, as it was when ccs first saw that process (a record of the
-// same procStart), since cswap switch changes the default login under a
-// running session. Zero when nothing says.
+// (session id, procStart) runs on: a cswap profile's login; else the
+// transcript's latest session-owner when that process wrote it (laterOwner);
+// else the default login, as it was when ccs first saw that process (a
+// record of the same procStart), since cswap switch changes the default
+// login under a running session. Zero when nothing says.
 func ownerAt(path, id, procStart string) transcript.Owner {
 	dir := filepath.Dir(path)
 	if dir != GetSessionsDir() {
 		return profileOwner(filepath.Dir(dir))
 	}
-	if r := cachedAccounts()[id]; procStart != "" && r.ProcStart == procStart && r.owner().Known() {
+	r := cachedAccounts()[id]
+	if o := laterOwner(id, procStart, r); o.Known() {
+		return o
+	}
+	if procStart != "" && r.ProcStart == procStart && r.owner().Known() {
 		return r.owner()
 	}
 	l, _ := readLogin(DefaultClaudeJSON())
 	return l.Owner
 }
 
+// runStart is when the claude process run (a procStart, ANSIC in UTC)
+// started; for an older Claude Code's "pid N", when ccs first recorded it
+// (r, when it is that run's record). ok false when nothing says.
+func runStart(run string, r accountRec) (time.Time, bool) {
+	if t, err := time.ParseInLocation(time.ANSIC, strings.Join(strings.Fields(run), " "), time.UTC); err == nil {
+		return t, true
+	}
+	if run != "" && r.ProcStart == run && !r.At.IsZero() {
+		return r.At, true
+	}
+	return time.Time{}, false
+}
+
+// ownerSince: a session-owner line whose latest earlier timestamp is after
+// is later than the start of run. procStart is to the second, so a line
+// within that second isn't counted: it could be the process before's.
+func ownerSince(after time.Time, run string, r accountRec) bool {
+	since, ok := runStart(run, r)
+	return ok && !after.IsZero() && !after.Before(since.Add(time.Second))
+}
+
+// transcriptPaths keeps each live session's transcript path, so the scan
+// doesn't list the projects folder for each one every tick.
+var transcriptPaths sync.Map
+
+func ownerTranscript(id string) string {
+	if p, ok := transcriptPaths.Load(id); ok {
+		if _, err := os.Stat(p.(string)); err == nil {
+			return p.(string)
+		}
+	}
+	p := transcript.TranscriptPath(id)
+	if p != "" {
+		transcriptPaths.Store(id, p)
+	}
+	return p
+}
+
+// laterOwner is session id's latest session-owner when its transcript shows
+// it was written after the claude process run started, so by that process:
+// Claude Code's own record of the account it runs on, which beats the
+// default login as ccs read it when it first saw the process. r is the
+// session's record. Zero otherwise.
+func laterOwner(id, run string, r accountRec) transcript.Owner {
+	if _, ok := runStart(run, r); !ok {
+		return transcript.Owner{}
+	}
+	p := ownerTranscript(id)
+	if p == "" {
+		return transcript.Owner{}
+	}
+	if o, after := transcript.LatestOwner(p); o.Known() && ownerSince(after, run, r) {
+		return o
+	}
+	return transcript.Owner{}
+}
+
 // ClaudeOwner is the account Claude Code session conv runs on, or last ran
-// on: the account of the claude process ccs last saw it in, else its
-// transcript's latest session-owner, else an older ccs's record of the
-// cswap profile it ran in.
+// on: the account of the claude process ccs last saw it in, unless its
+// transcript's latest session-owner was written since that process started;
+// else its transcript's latest session-owner; else an older ccs's record of
+// the cswap profile it ran in.
 func ClaudeOwner(conv transcript.Conversation) transcript.Owner {
 	r := cachedAccounts()[conv.SessionID]
 	if r.fromProcess() {
+		if conv.Owner.Known() && conv.Owner != r.owner() {
+			if after, err := time.Parse(time.RFC3339Nano, conv.OwnerAfter); err == nil && ownerSince(after, r.ProcStart, r) {
+				return conv.Owner
+			}
+		}
 		return r.owner()
 	}
 	if conv.Owner.Known() {
@@ -476,6 +546,9 @@ func ClaudeOwner(conv transcript.Conversation) transcript.Owner {
 func ResumeAccount(id string, o transcript.Owner) (string, error) {
 	if r := cachedAccounts()[id]; !o.Known() && r.fromProcess() {
 		o = r.owner() // where it last ran, over a transcript a resume elsewhere didn't add to
+		if l := laterOwner(id, r.ProcStart, r); l.Known() {
+			o = l // unless that process wrote a session-owner since it started
+		}
 	}
 	if !o.Known() {
 		if p := transcript.TranscriptPath(id); p != "" {
@@ -640,6 +713,19 @@ func AccountOf(conv transcript.Conversation) Account {
 		a.Name, a.Plan = l.Email, l.OrgName
 	}
 	return a
+}
+
+// OnDefaultLogin: conv is a Claude Code session on the account the default
+// login is now (the cswap slot that's active), so the preview needn't say
+// which account it runs on. False when ccs can't tell, and for Codex and
+// agy, which keep one login each.
+func OnDefaultLogin(conv transcript.Conversation) bool {
+	if conv.Kind == transcript.KindCodex || conv.Kind == transcript.KindAgy {
+		return false
+	}
+	o := ClaudeOwner(conv)
+	l, ok := readLogin(DefaultClaudeJSON())
+	return ok && o.Known() && l.Owner == o
 }
 
 // codexAuth is the login in Codex's auth.json: its mode, and the claims of

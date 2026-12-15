@@ -104,7 +104,7 @@ func (m model) tabHolds(t string) bool {
 // action still running carries on; its outcome is in the activity log.
 func (m *model) closePopup() {
 	m.linksOpen, m.listPop, m.linkTabs = false, nil, nil
-	m.popChord, m.prAsk, m.prActNote, m.prActBad = false, nil, "", false
+	m.popChord, m.prAsk, m.prActNote, m.prActBad, m.prMergesWait = false, nil, "", false, nil
 }
 
 // popTabs is the ^O popup's tabs, in order.

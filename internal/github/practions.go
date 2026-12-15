@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"sync"
 
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/transcript"
@@ -15,7 +16,7 @@ import (
 type PRAction string
 
 const (
-	ActMerge     PRAction = "merge"       // gh pr merge --merge: a merge commit, never squash
+	ActMerge     PRAction = "merge"       // gh pr merge --merge (or the method the user picked)
 	ActAutoMerge PRAction = "auto_merge"  // gh pr merge --auto --merge: GitHub merges it once it may
 	ActAdmin     PRAction = "admin_merge" // gh pr merge --admin --merge: past checks and reviews
 	ActDraft     PRAction = "draft"       // gh pr ready --undo
@@ -24,15 +25,44 @@ const (
 	ActReopen    PRAction = "reopen"      // gh pr reopen
 )
 
-// Args is the gh command for a on the PR at url.
-func (a PRAction) Args(url string) []string {
+// MergeMethod is how a merge lands: a merge commit (ccs's default, always
+// used when the repo allows it), or squash or rebase, only ever when the
+// repo turned merge commits off and the user picked one.
+type MergeMethod string
+
+const (
+	MethodMerge  MergeMethod = "merge"
+	MethodSquash MergeMethod = "squash"
+	MethodRebase MergeMethod = "rebase"
+)
+
+// IsMerge says a merges the PR (merge, auto-merge, admin merge), so it takes
+// a MergeMethod.
+func (a PRAction) IsMerge() bool {
+	return a == ActMerge || a == ActAutoMerge || a == ActAdmin
+}
+
+// Args is the gh command for a on the PR at url, merging with a merge
+// commit.
+func (a PRAction) Args(url string) []string { return a.ArgsWith(url, MethodMerge) }
+
+// ArgsWith is the gh command for a on the PR at url, a merge landing by
+// method ("" is a merge commit); method means nothing to the other actions.
+func (a PRAction) ArgsWith(url string, method MergeMethod) []string {
+	flag := "--merge"
+	switch method {
+	case MethodSquash:
+		flag = "--squash"
+	case MethodRebase:
+		flag = "--rebase"
+	}
 	switch a {
 	case ActMerge:
-		return []string{"pr", "merge", url, "--merge"}
+		return []string{"pr", "merge", url, flag}
 	case ActAutoMerge:
-		return []string{"pr", "merge", url, "--auto", "--merge"}
+		return []string{"pr", "merge", url, "--auto", flag}
 	case ActAdmin:
-		return []string{"pr", "merge", url, "--admin", "--merge"}
+		return []string{"pr", "merge", url, "--admin", flag}
 	case ActDraft:
 		return []string{"pr", "ready", url, "--undo"}
 	case ActReady:
@@ -43,6 +73,95 @@ func (a PRAction) Args(url string) []string {
 		return []string{"pr", "reopen", url}
 	}
 	return nil
+}
+
+// RepoMerges is which merge methods a repo allows, from its settings.
+type RepoMerges struct {
+	Merge  bool `json:"allow_merge_commit"`
+	Squash bool `json:"allow_squash_merge"`
+	Rebase bool `json:"allow_rebase_merge"`
+}
+
+// Others is the methods other than a merge commit the repo allows, in the
+// order offered: squash, then rebase.
+func (r RepoMerges) Others() []MergeMethod {
+	var out []MergeMethod
+	if r.Squash {
+		out = append(out, MethodSquash)
+	}
+	if r.Rebase {
+		out = append(out, MethodRebase)
+	}
+	return out
+}
+
+// repoMerges caches each repo's answer ("owner/repo") for the process: a
+// repo's merge settings rarely change, and a wrong guess only costs a
+// refusal (MergeCommitsRefused), which offers the choice then.
+var (
+	repoMergesMu sync.Mutex
+	repoMerges   = map[string]RepoMerges{}
+)
+
+// repoMergesGet reads a repo's settings; through ghJSON, so the rate limit
+// and ETags apply. Stubbed in tests.
+var repoMergesGet = func(repo string) (RepoMerges, error) {
+	var r struct {
+		RepoMerges
+		Merge *bool `json:"allow_merge_commit"`
+	}
+	if err := ghJSON(&r, "repos/"+repo); err != nil {
+		return RepoMerges{}, err
+	}
+	if r.Merge == nil { // a token that can't see the settings: GitHub leaves them out
+		return RepoMerges{}, errors.New("GitHub didn't say which merge methods " + repo + " allows")
+	}
+	r.RepoMerges.Merge = *r.Merge
+	return r.RepoMerges, nil
+}
+
+// RepoOf is "owner/repo" from a PR address, "" for anything else.
+func RepoOf(url string) string {
+	if p := transcript.PRURL.FindStringSubmatch(url); p != nil {
+		return p[1] + "/" + p[2]
+	}
+	return ""
+}
+
+// CachedRepoMerges is the PR's repo's merge methods if this process already
+// knows them; it never asks GitHub, so it may run on the UI goroutine.
+func CachedRepoMerges(url string) (RepoMerges, bool) {
+	repoMergesMu.Lock()
+	defer repoMergesMu.Unlock()
+	r, ok := repoMerges[RepoOf(url)]
+	return r, ok
+}
+
+// LookupRepoMerges asks GitHub which merge methods the PR's repo allows,
+// once per repo per process; a failure isn't kept, so the next try asks
+// again. It blocks: call it off the UI goroutine.
+func LookupRepoMerges(url string) (RepoMerges, error) {
+	repo := RepoOf(url)
+	if repo == "" {
+		return RepoMerges{}, fmt.Errorf("not a PR address: %s", url)
+	}
+	if r, ok := CachedRepoMerges(url); ok {
+		return r, nil
+	}
+	r, err := repoMergesGet(repo)
+	if err != nil {
+		return RepoMerges{}, err
+	}
+	repoMergesMu.Lock()
+	repoMerges[repo] = r
+	repoMergesMu.Unlock()
+	return r, nil
+}
+
+// MergeCommitsRefused says err is GitHub refusing a merge commit because the
+// repo turned them off ("Merge commits are not allowed on this repository").
+func MergeCommitsRefused(err error) bool {
+	return err != nil && strings.Contains(strings.ToLower(err.Error()), "merge commits are not allowed")
 }
 
 // Done is how a reads once done: "merged", "auto-merge on", ...
@@ -78,17 +197,18 @@ type PRActResult struct {
 	TellErr []string
 }
 
-// ActOnPR runs a on the PR at url with gh, asks GitHub for the PR's state
+// ActOnPR runs a on the PR at url with gh (a merge landing by method, "" a
+// merge commit), asks GitHub for the PR's state
 // again (not the watcher, whose record is now behind), and tells each live
 // session that claims it (PRActionNotice). Nothing is told when gh failed.
 // It blocks: call it off the UI goroutine.
-func ActOnPR(a PRAction, url string) PRActResult {
+func ActOnPR(a PRAction, url string, method MergeMethod) PRActResult {
 	var r PRActResult
 	if !transcript.PRURL.MatchString(url) {
 		r.Err = fmt.Errorf("not a PR address: %s", url)
 		return r
 	}
-	args := a.Args(url)
+	args := a.ArgsWith(url, method)
 	if args == nil {
 		r.Err = fmt.Errorf("unknown PR action %q", a)
 		return r
@@ -100,7 +220,7 @@ func ActOnPR(a PRAction, url string) PRActResult {
 	if infos, err := PRActLookup(url); err == nil {
 		r.Info, r.InfoOK = infos[url]
 	}
-	r.Told, r.TellErr = tellOwners(a, url)
+	r.Told, r.TellErr = tellOwners(a, url, method)
 	return r
 }
 
@@ -123,9 +243,14 @@ const (
 	PRActionNote = "[Automatic notice from ccs: the user acted on a PR this session claims, from ccs's PR popup. Not typed by the user and not from another Claude session: there is no one to reply to.]\n\n"
 )
 
-// PRActionText is what an owning session is told.
-func PRActionText(a PRAction, url string) string {
-	s := fmt.Sprintf("The user %s %s from ccs.", map[PRAction]string{
+// PRActionText is what an owning session is told; method is how a merge
+// landed ("" a merge commit).
+func PRActionText(a PRAction, url string, method MergeMethod) string {
+	how := ""
+	if a.IsMerge() && method != "" && method != MethodMerge {
+		how = " (" + string(method) + ", since the repo allows no merge commits)"
+	}
+	s := fmt.Sprintf("The user %s %s from ccs%s.", map[PRAction]string{
 		ActMerge:     "merged",
 		ActAutoMerge: "turned on auto-merge (merge commit) for",
 		ActAdmin:     "merged, as admin past checks and reviews,",
@@ -133,7 +258,7 @@ func PRActionText(a PRAction, url string) string {
 		ActReady:     "marked ready for review",
 		ActClose:     "closed",
 		ActReopen:    "reopened",
-	}[a], url)
+	}[a], url, how)
 	switch a {
 	case ActMerge, ActAdmin:
 		s += " Clean up what was only for it (its worktree and local branch) and stop watching it."
@@ -169,14 +294,14 @@ var SendPRNotice = func(c PRClaim, text string) error {
 
 // tellOwners sends PRActionText to each live session claiming url, once per
 // session; told names those reached, failed says who wasn't and why.
-func tellOwners(a PRAction, url string) (told, failed []string) {
+func tellOwners(a PRAction, url string, method MergeMethod) (told, failed []string) {
 	claims := LoadClaims().Claims[url]
 	if len(claims) == 0 {
 		return nil, nil
 	}
 	live := LiveByPID()
 	seen := map[string]bool{}
-	text := PRActionText(a, url)
+	text := PRActionText(a, url, method)
 	for _, c := range claims {
 		if !claimLive(c, live) {
 			continue

@@ -1543,6 +1543,9 @@ func (m model) linksView() linksLayout {
 		rows = max(rows-2, 3) // listChangeHint, or the PR actions' line (prActLine)
 	}
 	l := linksLayout{width: min(max(m.width-12, 30), 90), rows: rows, linkLine: -1}
+	if m.linksTab == tabPRs { // a wrapped question or outcome takes more rows, the hint row kept
+		l.rows = max(l.rows-max(len(m.prActLines(l.width))-1, 0), 1)
+	}
 	l.shown = m.linksShown()
 	l.cur = min(max(m.linksCursor, 0), max(len(l.shown)-1, 0))
 	if l.cur < len(l.shown) && l.shown[l.cur].item != nil {

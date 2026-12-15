@@ -514,31 +514,46 @@ func (m model) titleColour(it listItem) string {
 }
 
 // The state symbols in the cell after the agent's glyph, right before the
-// title (stateCell), each one cell in every terminal
-// and in tmux, drawn in its state's colour (titleColour) so a state never
-// rests on colour alone. Idle and not running have none, keeping the list
-// quiet. Static glyphs only: an idle frame must stay identical (refreshNote),
-// so busy is a half circle, never a spinner.
+// title (stateCell), each one cell in every terminal and in tmux, drawn in
+// its state's colour (titleColour) so a state never rests on colour alone.
+// Every row has one, so there's never a blank cell between the glyph and
+// the name, and each shape differs from the others so NO_COLOR still tells
+// them apart. Static glyphs only: an idle frame must stay identical
+// (refreshNote), so busy is a half circle, never a spinner.
 const (
-	waitGlyph  = "»" // a menu or prompt waits on you
-	askedGlyph = "?" // idle, its last message asks something
-	busyGlyph  = "◐" // working
-	doneGlyph  = "●" // done since you last looked
+	waitGlyph   = "»" // a menu or prompt waits on you
+	askedGlyph  = "?" // idle, its last message asks something
+	busyGlyph   = "◐" // working
+	doneGlyph   = "●" // done since you last looked
+	idleGlyph   = "○" // running and idle
+	closedGlyph = "·" // not running (a subagent: finished)
+)
+
+// The colours of the two quiet states: palGreen and palGrey. The title of
+// an idle session stays plain and a closed one's dim (titleColour); only
+// the symbol takes the green.
+const (
+	idleColour   = "32"
+	closedColour = "90"
 )
 
 // stateMark is a row's state symbol and its colour, the same state
-// titleColour paints the title in; "" for idle, not running, and a subagent
-// that isn't working (subagents have no waiting or unread state).
+// titleColour paints the title in, with a green ○ for running and idle and
+// a grey · for not running. A subagent has ◐ while it works, ○ while it's
+// alive and quiet, and · once finished (no waiting or unread state).
 func (m model) stateMark(it listItem) (glyph, colour string) {
 	conv := it.conv
 	if conv.Kind == transcript.KindSubagent {
-		if c := m.subagentTitleColour(conv); c == amber {
+		switch m.subagentTitleColour(conv) {
+		case amber:
 			return busyGlyph, amber
+		case closedColour:
+			return closedGlyph, closedColour
 		}
-		return "", ""
+		return idleGlyph, idleColour
 	}
 	if !m.live[conv.SessionID] {
-		return "", ""
+		return closedGlyph, closedColour
 	}
 	switch m.titleColour(it) {
 	case waitColour:
@@ -550,7 +565,7 @@ func (m model) stateMark(it listItem) (glyph, colour string) {
 	case doneColour:
 		return doneGlyph, doneColour
 	}
-	return "", ""
+	return idleGlyph, idleColour
 }
 
 // paintTitle colours a title, leaving it as it is for "".

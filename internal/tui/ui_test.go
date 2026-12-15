@@ -661,11 +661,11 @@ func TestFormatListItemLiveMarker(t *testing.T) {
 		t.Errorf("not running: no circle, a dim title: %q", r)
 	}
 	m.live = map[string]bool{"s1": true}
-	if plain := rowText(m, item, true); !strings.Contains(plain, " ✻   Topic") || strings.Contains(plain, "●") {
-		t.Errorf("running: no circle, the title says it, got %q", plain)
+	if plain := rowText(m, item, true); !strings.Contains(plain, " ✻ ○ Topic") || strings.Contains(plain, "●") {
+		t.Errorf("running and idle: idle's ○, got %q", plain)
 	}
-	if coloured := rowText(m, item, false); !strings.Contains(coloured, "\033[38;5;173m✻\033[0m   Topic") {
-		t.Errorf("running and idle: a plain title, got %q", coloured)
+	if coloured := rowText(m, item, false); !strings.Contains(coloured, "\033[38;5;173m✻\033[0m \033[32m○\033[0m Topic") {
+		t.Errorf("running and idle: a green ○ and a plain title, got %q", coloured)
 	}
 }
 
@@ -674,11 +674,11 @@ func TestFormatListItemErrorAndLiveMarkers(t *testing.T) {
 	m := initialModel([]listItem{item}, "", nil)
 	m.width = 120
 	m.live = map[string]bool{"s1": true}
-	if got := rowText(m, item, true); !strings.Contains(got, "!✻   Topic") {
+	if got := rowText(m, item, true); !strings.Contains(got, "!✻ ○ Topic") {
 		t.Errorf("selected row = %q", got)
 	}
 	got := rowText(m, item, false)
-	if !strings.Contains(got, "\033[1;31m!\033[0m\033[38;5;173m✻\033[0m   Topic") {
+	if !strings.Contains(got, "\033[1;31m!\033[0m\033[38;5;173m✻\033[0m \033[32m○\033[0m Topic") {
 		t.Errorf("unselected row = %q", got)
 	}
 	// Same visible width as an unmarked row.
@@ -889,7 +889,7 @@ func TestSessionStatsAndErrorIcon(t *testing.T) {
 	}
 	m := initialModel(buildItems([]transcript.Conversation{conv}), "", nil)
 	m.width = 140
-	if !strings.Contains(rowText(m, m.items[0], true), "!✻   T") {
+	if !strings.Contains(rowText(m, m.items[0], true), "!✻ · T") {
 		t.Error("a session whose last action errored should show ! in the list")
 	}
 }
@@ -1128,8 +1128,8 @@ func TestLiveMarkerColours(t *testing.T) {
 		it := m.filtered[0]
 		return rowText(m, it, false)
 	}
-	if r := row("idle"); strings.Contains(r, "●") || !strings.Contains(r, "✻\033[0m   s ") {
-		t.Errorf("idle: no circle, a plain title: %q", r)
+	if r := row("idle"); strings.Contains(r, "●") || !strings.Contains(r, "✻\033[0m \033[32m○\033[0m s ") {
+		t.Errorf("idle: a green ○, a plain title: %q", r)
 	}
 	if r := row("busy"); !strings.Contains(r, "\033["+amber+"m") || strings.Contains(r, "●") {
 		t.Errorf("busy: an amber title: %q", r)
@@ -1774,15 +1774,15 @@ func TestDotOnlyWhenItAdds(t *testing.T) {
 		return ""
 	}
 	for _, id := range []string{"idle", "pin"} {
-		if r := row(id); strings.Contains(r, "●") {
-			t.Errorf("%s: idle has no state symbol: %q", id, r)
+		if r := row(id); strings.Contains(r, "●") || !strings.Contains(r, "✻ ○ ") {
+			t.Errorf("%s: idle has idle's ○, not done's ●: %q", id, r)
 		}
 	}
 	if r := row("done"); !strings.Contains(r, "✻ ● done") {
 		t.Errorf("done and unread: the ● beside its colour: %q", r)
 	}
 	if r := row("app"); !strings.Contains(r, "✻ ○ app one") {
-		t.Errorf("hosted in another app keeps its hollow circle: %q", r)
+		t.Errorf("idle in another app: idle's ○, the app named on its grey row: %q", r)
 	}
 }
 

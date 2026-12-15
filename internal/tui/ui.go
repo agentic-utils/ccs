@@ -396,6 +396,7 @@ type model struct {
 	linksInput  textinput.Model // filters the links (linksShown)
 	linksCursor int             // into linksShown
 	linksTop    int             // the first of linksShown in view (linksView keeps the cursor in it)
+	linksSub    int             // how far a highlighted list item taller than the popup's list is scrolled within itself
 	// PR actions on its PR rows (practions.go).
 	popChord  bool                 // ^X pressed in the popup: the next key picks a PR action
 	prAsk     *prAsk               // an action waiting for y/n

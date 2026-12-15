@@ -23,7 +23,9 @@ import (
 // preview that no other tab lists, and its artifacts. A tab with nothing in
 // it is left out, but todos. Every tab is drawn and moved alike (linkTabBody,
 // linksView): a filter box, a cursor, its place n/N beside the tabs; Enter
-// opens a link but does nothing on a list, which is read only. The PRs and
+// opens a link, and on a list, which is read only, the highlighted item's
+// link if it has one. A list's highlighted item is drawn in full
+// (expandItem). The PRs and
 // list tabs count the same thing, the open ones, own and children's. Tab /
 // Shift+Tab switch tabs, as do ←/→ while the filter is empty, and a click on
 // a tab. Each tab keeps its own filter and cursor while the popup is open.
@@ -131,7 +133,7 @@ func (m *model) switchTab(t string) {
 	if cur := m.linkTabs[m.linksTab]; cur != nil {
 		cur.filter, cur.cursor, cur.top = m.linksInput.Value(), m.linksCursor, m.linksTop
 	}
-	m.linksTab, m.popLast = t, t
+	m.linksTab, m.popLast, m.linksSub = t, t, 0
 	if isListTab(t) && m.linkTabs != nil && m.linkTabs[t] == nil {
 		m.linkTabs[t] = &linkTab{} // its rows are read afresh (tabItems); this keeps its filter and cursor
 	}
@@ -206,8 +208,14 @@ func (m model) popKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "pgdown":
 		m.moveLinks(m.linksView().rows)
 	case "enter":
-		if list {
-			break // a list is read only: nothing to open
+		if list { // a list is read only: Enter opens the highlighted item's link, if it has one
+			if shown := m.linksShown(); len(shown) > 0 {
+				if u := shown[min(max(m.linksCursor, 0), len(shown)-1)].url; u != "" {
+					stats.Record("tui.link_open", stats.Key)
+					return m, openLinkCmd(u)
+				}
+			}
+			break
 		}
 		if shown := m.linksShown(); len(shown) > 0 { // stays open for the next
 			stats.Record("tui.link_open", stats.Key)
@@ -220,7 +228,7 @@ func (m model) popKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		m.linksInput, cmd = editKey(m.linksInput, msg)
 		if m.linksInput.Value() != before {
-			m.linksCursor, m.linksTop = 0, 0
+			m.linksCursor, m.linksTop, m.linksSub = 0, 0, 0
 		}
 		return m, cmd
 	}

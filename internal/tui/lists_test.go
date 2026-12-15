@@ -86,7 +86,7 @@ func TestListPopupIsViewOnly(t *testing.T) {
 	waiting, _ := sessions.ListChangesWaiting(time.Second)
 	m = openPop(m)
 	v = strip2(m.View())
-	if !strings.Contains(v, "todos 2") || !strings.Contains(v, "☐ #1 merge the auth PR · @worker-a") {
+	if !strings.Contains(v, "todos 2") || !strings.Contains(v, "› ☐ #1 merge the auth PR") || !strings.Contains(v, "assigned to @worker-a") {
 		t.Errorf("popup:\n%s", v)
 	}
 	if !strings.Contains(v, listChangeHint) {
@@ -515,5 +515,243 @@ func TestListChildrenCountMatchesRows(t *testing.T) {
 	}
 	if v := strip2(m.View()); !strings.Contains(v, "10/10") || !strings.Contains(v, "› worker-c (closed) · ☐ #8 gamma task 8") {
 		t.Errorf("the last row reachable on a short screen:\n%s", v)
+	}
+}
+
+// words is n numbered words, "w01 w02 ...", text long enough to wrap.
+func words(n int) string {
+	var ws []string
+	for i := range n {
+		ws = append(ws, fmt.Sprintf("w%02d", i+1))
+	}
+	return strings.Join(ws, " ")
+}
+
+// setItem changes item id on boss's list as f says, as the list tools would.
+func setItem(t *testing.T, list string, id int, f func(*sessions.Item)) {
+	t.Helper()
+	err := sessions.WithLists(func(l *sessions.ListsFile) bool {
+		items := l.Sessions["boss"].List(list).Items
+		for i := range items {
+			if items[i].ID == id {
+				f(&items[i])
+			}
+		}
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The highlighted item is drawn whole, wrapped under its text; the others
+// stay one line, cut; moving the highlight moves which is whole.
+func TestListHighlightedItemShownInFull(t *testing.T) {
+	m := listModel(t)
+	m.width = 80
+	addAs(t, "boss", "", "first "+words(60)+" first-end", "", "")
+	addAs(t, "boss", "", "second "+words(60)+" second-end", "", "")
+	m = openPop(m)
+	v := strip2(m.View())
+	if !strings.Contains(v, "› ☐ #1 first w01") || !strings.Contains(v, "first-end") {
+		t.Fatalf("the highlighted item, whole:\n%s", v)
+	}
+	if strings.Contains(v, "second-end") || !strings.Contains(v, "  ☐ #2 second w01") {
+		t.Errorf("the other item is one line, cut:\n%s", v)
+	}
+	// Every line of it after the first starts under its text, after "☐ #1 ".
+	l := m.linksView()
+	if len(l.full) < 3 {
+		t.Fatalf("a long item takes several lines: %q", l.full)
+	}
+	indent := 2 + ansi.StringWidth("☐ #1 ")
+	for _, line := range l.full[1:] {
+		plain := ansi.Strip(line)
+		if !strings.HasPrefix(plain, strings.Repeat(" ", indent)) || plain[indent] == ' ' {
+			t.Errorf("line %q isn't indented %d under the text", plain, indent)
+		}
+		if w := ansi.StringWidth(plain); w > l.width-1 {
+			t.Errorf("line %q is %d wide, over %d", plain, w, l.width-1)
+		}
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+	v = strip2(m.View())
+	if m.linksCursor != 1 || !strings.Contains(v, "second-end") || strings.Contains(v, "first-end") {
+		t.Errorf("↓ shows the second whole and cuts the first again:\n%s", v)
+	}
+}
+
+// Under the highlighted item's text, dim, what the one-line row hides: its
+// link, what blocks it, its assignee, when it was ticked, only those it has.
+func TestExpandItemShowsOnlyItsFields(t *testing.T) {
+	plain := func(lines []string) string { return ansi.Strip(strings.Join(lines, "\n")) }
+	bare := sessions.Item{ID: 1, Text: "just text"}
+	lines, link := expandItem(&listDetail{lead: "☐ #1 ", item: bare}, 60)
+	if len(lines) != 1 || link != -1 || plain(lines) != "› ☐ #1 just text" {
+		t.Errorf("an item with nothing else is its text: %q, link line %d", plain(lines), link)
+	}
+	now := time.Now()
+	full := sessions.Item{ID: 2, Text: "with everything", Link: "https://github.com/o/r/pull/9", Assignee: "worker-a",
+		BlockedBy: []sessions.Blocker{{Text: "reviewer approval", At: now}}}
+	lines, link = expandItem(&listDetail{lead: "☐ #2 ", item: full}, 60)
+	got := plain(lines)
+	for _, want := range []string{"link https://github.com/o/r/pull/9", `blocked by "reviewer approval"`, "assigned to @worker-a"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in:\n%s", want, got)
+		}
+	}
+	if link < 0 || !strings.Contains(ansi.Strip(lines[link]), "link ") || !strings.Contains(lines[link], "\033]8;;https://github.com/o/r/pull/9") {
+		t.Errorf("the link line is a terminal link: %d %q", link, lines[link])
+	}
+	if strings.Contains(got, "ticked") {
+		t.Errorf("an open item has no ticked line:\n%s", got)
+	}
+	done := sessions.Item{ID: 3, Text: "finished", Done: now, DoneBy: "boss", BlockedBy: full.BlockedBy}
+	got = plain(func() []string { l, _ := expandItem(&listDetail{lead: "☒ #3 ", item: done}, 60); return l }())
+	if !strings.Contains(got, "ticked "+now.Format("Mon 2 Jan 15:04")) || !strings.Contains(got, "by boss") || strings.Contains(got, "blocked") || strings.Contains(got, "link") {
+		t.Errorf("a done item says when it was ticked, and nothing blocks it:\n%s", got)
+	}
+}
+
+// A narrow popup still draws the whole item, every line within its width,
+// and a lead too wide to hang the text under goes on a line of its own, cut
+// to fit.
+func TestExpandItemNarrow(t *testing.T) {
+	it := sessions.Item{ID: 1, Text: "a " + words(30) + " tail-end"}
+	for _, lead := range []string{"☐ #1 ", "a-long-child-session-name (closed) · ☐ #1 "} {
+		lines, _ := expandItem(&listDetail{lead: lead, item: it}, 29)
+		got := ansi.Strip(strings.Join(lines, "\n"))
+		if !strings.Contains(got, "tail-end") || !strings.Contains(got, "w30") {
+			t.Errorf("lead %q: not whole:\n%s", lead, got)
+		}
+		for _, l := range lines {
+			if w := ansi.StringWidth(ansi.Strip(l)); w > 29 {
+				t.Errorf("lead %q: %q is %d wide", lead, ansi.Strip(l), w)
+			}
+		}
+	}
+	m := listModel(t)
+	m.width = 42 // the popup's narrowest, 30 columns of text
+	addAs(t, "boss", "", it.Text, "", "")
+	m = openPop(m)
+	if v := strip2(m.View()); !strings.Contains(v, "tail-end") {
+		t.Errorf("a narrow popup draws it whole:\n%s", v)
+	}
+}
+
+// The view follows the highlighted item so all its lines are in view, and
+// one taller than the list scrolls within itself before the cursor moves on.
+func TestListExpandedItemStaysInView(t *testing.T) {
+	m := listModel(t)
+	m.width, m.height = 80, 30
+	for i := range 30 {
+		text := fmt.Sprintf("item %02d", i+1)
+		if i == 19 {
+			text = "long " + words(80) + " long-end"
+		}
+		addAs(t, "boss", "", text, "", "")
+	}
+	m = openPop(m)
+	for range 19 {
+		m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+	}
+	if v := strip2(m.View()); m.linksCursor != 19 || !strings.Contains(v, "› ☐ #20 long w01") || !strings.Contains(v, "long-end") {
+		t.Errorf("the long item's first and last lines in view:\n%s", v)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+	if v := strip2(m.View()); m.linksCursor != 20 || strings.Contains(v, "long-end") || !strings.Contains(v, "› ☐ #21 item 21") {
+		t.Errorf("moving on collapses it:\n%s", v)
+	}
+
+	// A list with three rows: the item scrolls within itself.
+	m.height = 15
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyUp})
+	l := m.linksView()
+	if !l.overflows() || m.linksCursor != 19 {
+		t.Fatalf("rows %d, item %d lines", l.rows, l.curLines())
+	}
+	if v := strip2(m.View()); !strings.Contains(v, "› ☐ #20 long w01") || strings.Contains(v, "long-end") {
+		t.Errorf("it opens at its start:\n%s", v)
+	}
+	steps := l.curLines() - l.rows
+	for range steps {
+		m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+	}
+	if v := strip2(m.View()); m.linksCursor != 19 || !strings.Contains(v, "long-end") {
+		t.Errorf("↓ reads it to its end, the cursor staying on it (sub %d):\n%s", m.linksSub, v)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+	if m.linksCursor != 20 || m.linksSub != 0 {
+		t.Errorf("past its end ↓ moves on: cursor %d, sub %d", m.linksCursor, m.linksSub)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyUp})
+	if v := strip2(m.View()); m.linksCursor != 19 || !strings.Contains(v, "long w01") {
+		t.Errorf("↑ back onto it shows its start:\n%s", v)
+	}
+}
+
+// A blocked open item says so on its one-line row, in words as well as the
+// box's colour, so it reads with NO_COLOR; the highlighted one says by what.
+func TestListBlockedItemsMarked(t *testing.T) {
+	m := listModel(t)
+	addAs(t, "boss", "", "free to do", "", "")
+	addAs(t, "boss", "", "waits on a review", "", "")
+	setItem(t, "todos", 2, func(it *sessions.Item) {
+		it.BlockedBy = []sessions.Blocker{{Text: "reviewer approval", At: time.Now()}}
+	})
+	m = openPop(m)
+	var blocked, free string
+	for _, r := range m.listTabRows("todos") {
+		if strings.Contains(r.text, "waits on a review") {
+			blocked = r.text
+		} else {
+			free = r.text
+		}
+	}
+	if !strings.Contains(ansi.Strip(blocked), "☐ #2 blocked · waits on a review") || !strings.Contains(blocked, "\033["+blockedColour+"m☐") {
+		t.Errorf("blocked row %q", blocked)
+	}
+	if strings.Contains(ansi.Strip(free), "blocked") {
+		t.Errorf("free row %q", free)
+	}
+	if got := repaint(blocked, true, nil); !strings.Contains(ansi.Strip(got), "blocked ·") || strings.Contains(got, blockedColour) {
+		t.Errorf("with NO_COLOR the word stays and the colour goes: %q", got)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+	if v := strip2(m.View()); !strings.Contains(v, "› ☐ #2 blocked · waits on a review") || !strings.Contains(v, `blocked by "reviewer approval"`) {
+		t.Errorf("highlighted, it says what blocks it:\n%s", v)
+	}
+	if lines := ansi.Strip(strings.Join(m.todoLines(m.filtered[m.cursor].conv, 100), "\n")); !strings.Contains(lines, "☐ blocked · waits on a review") {
+		t.Errorf("the preview's Todos block marks it too:\n%s", lines)
+	}
+}
+
+// Enter on a highlighted item with a link opens it; one without does nothing.
+func TestListEnterOpensItemLink(t *testing.T) {
+	m := listModel(t)
+	addAs(t, "boss", "", "no link", "", "")
+	addAs(t, "boss", "", "has a link", "https://github.com/o/r/pull/7", "")
+	m = openPop(m)
+	if _, cmd := key(m, tea.KeyMsg{Type: tea.KeyEnter}); cmd != nil {
+		t.Error("enter on an item with no link does nothing")
+	}
+	if v := strip2(m.View()); strings.Contains(v, "open its link") {
+		t.Errorf("no link, no enter hint:\n%s", v)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+	if v := strip2(m.View()); !strings.Contains(v, "open its link") {
+		t.Errorf("enter offered for its link:\n%s", v)
+	}
+	var opened []string
+	old := openURL
+	openURL = func(u string) error { opened = append(opened, u); return nil }
+	t.Cleanup(func() { openURL = old })
+	_, cmd := key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd == nil {
+		t.Fatal("enter opens its link")
+	}
+	cmd()
+	if len(opened) != 1 || opened[0] != "https://github.com/o/r/pull/7" {
+		t.Errorf("opened %q", opened)
 	}
 }

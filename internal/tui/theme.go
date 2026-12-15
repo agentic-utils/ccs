@@ -44,6 +44,7 @@ var (
 	palWait      = lipgloss.AdaptiveColor{Dark: "201", Light: "163"}         // waiting on you (waitColour)
 	palAsked     = lipgloss.AdaptiveColor{Dark: "219", Light: "169"}         // asked something (askedColour)
 	palTodo      = lipgloss.AdaptiveColor{Dark: "180", Light: "94"}          // todos (todoColour)
+	palBlocked   = lipgloss.AdaptiveColor{Dark: "136", Light: "130"}         // blocked list items (blockedColour)
 	palCode      = lipgloss.AdaptiveColor{Dark: "153", Light: "24"}          // inline code (codeSpanColour)
 	palPurple    = lipgloss.AdaptiveColor{Dark: "141", Light: "92"}          // merged PRs (prPurple)
 	palClaude    = lipgloss.AdaptiveColor{Dark: "173", Light: "166"}         // Claude's ✻
@@ -63,7 +64,7 @@ var colourPalette = []struct {
 	{"magenta", palMagenta}, {"cyan", palCyan}, {"white", palWhite}, {"grey", palGrey},
 	{"link", palLink}, {"accent", palAccent}, {"indigo", palIndigo}, {"selText", palSelText},
 	{"border", palBorder}, {"soft", palSoft}, {"amber", palAmber}, {"orange", palOrange},
-	{"brightRed", palBrightRed}, {"wait", palWait}, {"asked", palAsked}, {"todo", palTodo},
+	{"brightRed", palBrightRed}, {"wait", palWait}, {"asked", palAsked}, {"todo", palTodo}, {"blocked", palBlocked},
 	{"code", palCode}, {"purple", palPurple}, {"claude", palClaude}, {"task", palTask},
 	{"subagent", palSubagent}, {"userBg", palUserBg}, {"userText", palUserText}, {"bash", bashColour},
 }

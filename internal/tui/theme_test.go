@@ -71,7 +71,7 @@ func TestNamedColoursAreInThePalette(t *testing.T) {
 		dark[sgrOf(e.colour.Dark, false)], dark[sgrOf(e.colour.Dark, true)] = true, true
 	}
 	for name, sgr := range map[string]string{
-		"amber": amber, "prPurple": prPurple, "todoColour": todoColour, "foldColour": foldColour,
+		"amber": amber, "prPurple": prPurple, "todoColour": todoColour, "blockedColour": blockedColour, "foldColour": foldColour,
 		"codeSpanColour": codeSpanColour, "waitColour": waitColour, "askedColour": askedColour,
 		"doneColour": doneColour, "TaskColour": transcript.TaskColour, "SubagentColour": transcript.SubagentColour,
 		"userBg": strings.TrimSuffix(strings.TrimPrefix(userBg, "\033["), "m"),

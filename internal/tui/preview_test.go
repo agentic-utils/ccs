@@ -979,7 +979,7 @@ func TestLinksPopup(t *testing.T) {
 		{url: "https://e.io/z", text: "link text that wraps across more than one line here"},
 	}
 	if got := m.visibleLinks(); !reflect.DeepEqual(got, want) {
-		t.Errorf("visible links = %q, want %q", got, want)
+		t.Errorf("visible links = %+v, want %+v", got, want)
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlO})
 	if !m.linksOpen || m.linksTab != tabLinks {
@@ -1142,7 +1142,7 @@ func TestLinksPopupShowsAFileLinksPath(t *testing.T) {
 	m.width, m.height = 100, 40
 	want := []linkItem{{url: "file:///Users/someone/Some%20Folder/report.pdf", text: "the report"}}
 	if got := m.visibleLinks(); !reflect.DeepEqual(got, want) {
-		t.Errorf("visible links = %q, want %q", got, want)
+		t.Errorf("visible links = %+v, want %+v", got, want)
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlO})
 	if v := strip2(m.View()); !strings.Contains(v, "› the report /Users/someone/Some Folder/report.pdf") {

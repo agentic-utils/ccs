@@ -95,7 +95,7 @@ func (m model) todoLines(conv transcript.Conversation, width int) []string {
 			break
 		}
 		shown++
-		lines = append(lines, fmt.Sprintf("\033[%sm%s\033[0m %s", todoColour, todoGlyph, t.Text)+itemExtras(t))
+		lines = append(lines, fmt.Sprintf("%s %s%s", itemBox(t, todoColour), blockedTag(t), t.Text)+itemExtras(t))
 	}
 	var rest []string
 	if more := open - shown; more > 0 {
@@ -150,6 +150,119 @@ func itemExtras(t sessions.Item) string {
 func shortLink(u string) string {
 	u = strings.TrimPrefix(strings.TrimPrefix(u, "https://"), "http://")
 	return ansi.Truncate(u, 48, "…")
+}
+
+// blockedColour is a blocked open item's box and tag, a dim amber apart
+// from the todos' own colour. The tag says "blocked" in words, so it reads
+// with NO_COLOR too.
+const blockedColour = "38;5;136"
+
+// itemBox is t's box: blockedColour while it's open and blocked, else
+// colour ("" for the terminal's own).
+func itemBox(t sessions.Item, colour string) string {
+	if t.Blocked(time.Now()) {
+		colour = blockedColour
+	}
+	if colour == "" {
+		return t.Box()
+	}
+	return "\033[" + colour + "m" + t.Box() + "\033[39m"
+}
+
+// blockedTag goes before an open, blocked item's text wherever a list is
+// drawn: "blocked · ", the word in blockedColour; "" for any other item.
+func blockedTag(t sessions.Item) string {
+	if !t.Blocked(time.Now()) {
+		return ""
+	}
+	return "\033[" + blockedColour + "mblocked\033[39m · "
+}
+
+// listDetail is a list tab row's item as the highlighted row draws it in
+// full (expandItem): what goes before its text, the text, and what the
+// one-line row cuts off.
+type listDetail struct {
+	lead string // box, id, blocked tag and, for a child's item, its session's name
+	item sessions.Item
+}
+
+func newListDetail(lead string, t sessions.Item) *listDetail {
+	return &listDetail{lead: lead, item: t}
+}
+
+// expandItem is d drawn in full in width columns, for the highlighted row:
+// its text wrapped with a hanging indent under the text (after the lead),
+// then, dim and at the same indent, each of its link, what blocks it, its
+// assignee and when it was ticked that it has. A lead wider than half the
+// width goes on a line of its own, cut to fit, the text under it indented
+// two. Every line starts with the cursor's column, "› " on the first.
+// linkLine is the line its link is on, -1 for none.
+func expandItem(d *listDetail, width int) (lines []string, linkLine int) {
+	t := d.item
+	width = max(width, 12)
+	textW := width - 2
+	leadW := ansi.StringWidth(d.lead)
+	indent := leadW
+	var body []string
+	if leadW > textW/2 {
+		indent = 2
+		body = append(body, ansi.Truncate(d.lead, textW, "…"))
+	}
+	style := ""
+	if !t.Open() {
+		style = "\033[90m"
+	}
+	for i, l := range wrapPlain(t.Text, textW-indent) {
+		lead := strings.Repeat(" ", indent)
+		if i == 0 && indent == leadW {
+			lead = d.lead
+		}
+		body = append(body, lead+style+l+"\033[39m")
+	}
+	for i, l := range body {
+		mark := "  "
+		if i == 0 {
+			mark = "› "
+		}
+		lines = append(lines, "\033[1m"+mark+l+"\033[0m")
+	}
+	pad := "  " + strings.Repeat(" ", indent)
+	noteW := textW - indent
+	linkLine = -1
+	if t.Link != "" {
+		linkLine = len(lines)
+		lines = append(lines, pad+"\033[90mlink "+hyperlink(t.Link, ansi.Truncate(t.Link, max(noteW-5, 8), "…"))+"\033[0m")
+	}
+	var notes []string
+	if b := t.BlockedText(time.Now()); b != "" {
+		notes = append(notes, b)
+	}
+	if t.Assignee != "" {
+		notes = append(notes, "assigned to @"+t.Assignee)
+	}
+	if !t.Open() {
+		n := "ticked " + humanWhen(t.Done.Local().Format("2006-01-02 15:04"), "Mon 2 Jan 15:04")
+		if t.DoneBy != "" {
+			n += " by " + t.DoneBy
+		}
+		notes = append(notes, n)
+	}
+	for _, n := range notes {
+		for _, l := range wrapPlain(n, noteW) {
+			lines = append(lines, pad+"\033[90m"+l+"\033[0m")
+		}
+	}
+	return lines, linkLine
+}
+
+// wrapPlain wraps plain text to width columns at spaces, breaking a word
+// longer than the width, with no trailing spaces.
+func wrapPlain(s string, width int) []string {
+	var out []string
+	for _, l := range strings.Split(ansi.Wrap(s, max(width, 4), ""), "\n") {
+		out = append(out, strings.TrimRight(l, " "))
+	}
+	return out
 }
 
 // listPopup is the ^O popup's lists (hub.go): one session's, one tab a
@@ -220,11 +333,12 @@ func (m model) listTabRows(name string) []linkItem {
 	_, s := m.lists.Find(p.owner.Name, p.owner.ID)
 	var out []linkItem
 	for _, t := range s.List(name).Sorted() {
-		box, text := t.Box(), t.Text
+		lead := fmt.Sprintf("%s #%d %s", itemBox(t, ""), t.ID, blockedTag(t))
+		text := t.Text
 		if !t.Open() {
 			text = "\033[90m" + text + "\033[0m"
 		}
-		out = append(out, linkItem{url: t.Link, text: fmt.Sprintf("%s #%d %s", box, t.ID, text) + itemExtras(t)})
+		out = append(out, linkItem{url: t.Link, text: lead + text + itemExtras(t), item: newListDetail(lead, t)})
 	}
 	groups := m.lists.TreeOpen(m.launchRecs, p.owner.Name, p.owner.ID, name)
 	if len(groups) == 0 {
@@ -238,8 +352,8 @@ func (m model) listTabRows(name string) []linkItem {
 			who += " (closed)"
 		}
 		for _, t := range g.Items {
-			text := fmt.Sprintf("\033[90m%s ·\033[39m %s #%d %s", who, sessions.OpenBox, t.ID, t.Text) + itemExtras(t)
-			out = append(out, linkItem{url: t.Link, text: text, from: g.Name, section: sec})
+			lead := fmt.Sprintf("\033[90m%s ·\033[39m %s #%d %s", who, itemBox(t, ""), t.ID, blockedTag(t))
+			out = append(out, linkItem{url: t.Link, text: lead + t.Text + itemExtras(t), from: g.Name, section: sec, item: newListDetail(lead, t)})
 		}
 	}
 	return out

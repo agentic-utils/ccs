@@ -50,7 +50,7 @@ func listNotices(cs []sessions.ListChange) []listNotice {
 	type bucket struct {
 		owner bool // the recipient's own lists
 		lines []string
-		ticks []string // owners of items ticked, for the reopen hint
+		ticks []string // owners of items ticked or cancelled, for the reopen hint
 		n     int
 	}
 	buckets := map[string]*bucket{}
@@ -68,6 +68,8 @@ func listNotices(cs []sessions.ListChange) []listNotice {
 		}
 		line := fmt.Sprintf("- %s %s #%d on %s: %s", c.Who(), c.Verb, c.Item, where, quoteItem(c.Text))
 		switch {
+		case c.Verb == "cancelled" && c.Detail != "":
+			line = fmt.Sprintf("- %s cancelled #%d on %s (%s): %s", c.Who(), c.Item, where, c.Detail, quoteItem(c.Text))
 		case c.Verb == "unblocked":
 			line = fmt.Sprintf("- #%d on %s is unblocked (%s): %s", c.Item, where, c.Detail, quoteItem(c.Text))
 		case c.Detail != "":
@@ -75,7 +77,7 @@ func listNotices(cs []sessions.ListChange) []listNotice {
 		}
 		b.lines = append(b.lines, line)
 		b.n++
-		if c.Verb == "ticked" && !slices.Contains(b.ticks, c.Owner) {
+		if (c.Verb == "ticked" || c.Verb == "cancelled") && !slices.Contains(b.ticks, c.Owner) {
 			b.ticks = append(b.ticks, c.Owner)
 		}
 	}
@@ -102,9 +104,9 @@ func listNotices(cs []sessions.ListChange) []listNotice {
 		t.WriteString("\n\n")
 		if len(b.ticks) > 0 {
 			if b.owner {
-				t.WriteString("If you disagree with a tick, reopen it with list_done (reopen: true) and tell the user why. ")
+				t.WriteString("If you disagree with a tick or a cancel, reopen it with list_done (reopen: true) and tell the user why. ")
 			} else {
-				fmt.Fprintf(&t, "If you disagree with a tick, reopen it with list_done (reopen: true, session: %s) and tell the user why. ", strings.Join(b.ticks, " or "))
+				fmt.Fprintf(&t, "If you disagree with a tick or a cancel, reopen it with list_done (reopen: true, session: %s) and tell the user why. ", strings.Join(b.ticks, " or "))
 			}
 		}
 		t.WriteString("Read the list with list_items.")
@@ -121,8 +123,8 @@ func quoteItem(s string) string {
 	return fmt.Sprintf("%q", s)
 }
 
-// cancelToggles drops a tick and the reopen right after it (or the other
-// way round) of one item by one maker, with nothing else to that item in
+// cancelToggles drops a tick or a cancel and the reopen right after it (or
+// the other way round) of one item by one maker, with nothing else to that item in
 // between: a change taken back at once isn't news.
 func cancelToggles(cs []sessions.ListChange) []sessions.ListChange {
 	type key struct {
@@ -134,7 +136,7 @@ func cancelToggles(cs []sessions.ListChange) []sessions.ListChange {
 	for _, c := range cs {
 		k := key{c.Owner, c.List, c.Item}
 		if i, ok := last[k]; ok && out[i].Who() == c.Who() && out[i].ByID == c.ByID &&
-			(out[i].Verb == "ticked" && c.Verb == "reopened" || out[i].Verb == "reopened" && c.Verb == "ticked") {
+			(closes(out[i].Verb) && c.Verb == "reopened" || out[i].Verb == "reopened" && closes(c.Verb)) {
 			out = slices.Delete(out, i, i+1)
 			delete(last, k)
 			for kk, j := range last {
@@ -149,6 +151,9 @@ func cancelToggles(cs []sessions.ListChange) []sessions.ListChange {
 	}
 	return out
 }
+
+// closes: verb closes an item (ticks it done or cancels it).
+func closes(verb string) bool { return verb == "ticked" || verb == "cancelled" }
 
 // errNotRunning: the recipient isn't running, so it isn't told.
 var errNotRunning = fmt.Errorf("not running")

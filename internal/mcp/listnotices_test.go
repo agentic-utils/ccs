@@ -60,7 +60,7 @@ func TestListNoticeText(t *testing.T) {
 		"- top edited #2 on todos: \"write the docs\" -> \"write the README\"\n" +
 		"- top dropped #3 on todos: \"old idea\"\n" +
 		"- worker-a ticked #6 on todos: \"done by the worker\"\n\n" +
-		"If you disagree with a tick, reopen it with list_done (reopen: true) and tell the user why. Read the list with list_items."
+		"If you disagree with a tick or a cancel, reopen it with list_done (reopen: true) and tell the user why. Read the list with list_items."
 	if ns[0].Text != want || ns[0].N != 4 {
 		t.Errorf("owner's notice (%d):\n%s\nwant:\n%s", ns[0].N, ns[0].Text, want)
 	}

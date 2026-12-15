@@ -19,14 +19,14 @@ import (
 var listTools = []map[string]any{
 	{
 		"name":        "list_items",
-		"description": "Read one of your lists (todos unless you name another, such as ideas): each item with its id, open items first, then a count of the done ones, and the names of your other lists. As an orchestrator, keep your plan and loose ends on your todos list, not in your head. Pass session to read another session's lists by name; anyone may read any list. As an orchestrator, pass tree to see your whole tree's work too: after your own list, the open items on that list of every session below you (your children, their children..., running or closed), grouped by session, each with its id, link and assignee; act on one with list_done or list_edit, passing its session. Lists are kept by session name, so they survive /clear, a restart and a /rename.",
+		"description": "Read one of your lists (todos unless you name another, such as ideas): each item with its id, open items first, then counts of the done and the cancelled ones, and the names of your other lists. As an orchestrator, keep your plan and loose ends on your todos list, not in your head. Pass session to read another session's lists by name; anyone may read any list. As an orchestrator, pass tree to see your whole tree's work too: after your own list, the open items on that list of every session below you (your children, their children..., running or closed), grouped by session, each with its id, link and assignee; act on one with list_done, list_cancel or list_edit, passing its session. Lists are kept by session name, so they survive /clear, a restart and a /rename.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"list":         listProp,
 				"all":          map[string]any{"type": "boolean", "description": "every list instead of one; default false"},
 				"session":      sessionProp,
-				"include_done": map[string]any{"type": "boolean", "description": "also the done items (kept 7 days after they're ticked); default false"},
+				"include_done": map[string]any{"type": "boolean", "description": "also the closed items, done and cancelled (each kept 7 days after it was closed); default false"},
 				"tree":         map[string]any{"type": "boolean", "description": "also the open items of every session below this one (launched or adopted, at any depth), grouped by session, saying which are running; default false"},
 			},
 		},
@@ -49,12 +49,26 @@ var listTools = []map[string]any{
 	},
 	{
 		"name":        "list_done",
-		"description": "Tick an item done (reopen: open it again). The list's session and the sessions above it may; an item's assignee may tick it done, so a worker finishing its item ticks it on its orchestrator's list, passing session, and may reopen it when another session ticked it, never one it ticked itself. If you disagree with a tick you're told of, reopen it and tell the user why.",
+		"description": "Tick an item done: the work it names was done (if it no longer needs doing, list_cancel it instead). With reopen, open a done or cancelled item again. The list's session and the sessions above it may; an item's assignee may tick it done, so a worker finishing its item ticks it on its orchestrator's list, passing session, and may reopen it when another session closed it, never one it closed itself. If you disagree with a tick or a cancel you're told of, reopen it and tell the user why.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"id":      map[string]any{"type": "integer", "description": "the item's id, from list_items or list_add"},
-				"reopen":  map[string]any{"type": "boolean", "description": "open it again instead; default false"},
+				"reopen":  map[string]any{"type": "boolean", "description": "open it again instead, whether it was done or cancelled; default false"},
+				"list":    listProp,
+				"session": sessionProp,
+			},
+			"required": []string{"id"},
+		},
+	},
+	{
+		"name":        "list_cancel",
+		"description": "Cancel an item: close it without it being done, because it's no longer needed or another item or PR superseded it; say why in reason. It stays on the list, marked cancelled, for 7 days, as a done item does, and list_done with reopen opens it again. Use list_done when the work was done, and list_drop only for an item added by mistake. The same sessions may cancel an item as may tick it: the list's session, the sessions above it and the item's assignee.",
+		"inputSchema": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"id":      map[string]any{"type": "integer", "description": "the item's id, from list_items or list_add"},
+				"reason":  map[string]any{"type": "string", "description": "why, short and optional (at most 200 characters), such as \"superseded by #592\""},
 				"list":    listProp,
 				"session": sessionProp,
 			},
@@ -80,7 +94,7 @@ var listTools = []map[string]any{
 	},
 	{
 		"name":        "list_drop",
-		"description": "Remove an item for good (to finish one, use list_done). Only the list's session and the sessions above it may.",
+		"description": "Remove an item for good, leaving no record: only for one added by mistake. To close one, use list_done when it was done and list_cancel when it's no longer needed or was superseded. Only the list's session and the sessions above it may.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -94,7 +108,7 @@ var listTools = []map[string]any{
 }
 
 // blockedByProp is list_add's and list_edit's blocked_by.
-var blockedByProp = map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "what the item waits on, so it doesn't count as work to do now: \"#3\" (an open item on the same list), \"name#3\" (an open item on session name's todos, e.g. a reviewer's or your parent's), a PR address (https://github.com/owner/repo/pull/N), or a few words for a wait outside ccs (\"reviewer approval\"). Each clears itself: an item when it's ticked or dropped, a PR when it merges or closes, words after 7 days (set them again if still true); you're told when one clears. On list_edit it replaces the item's blockers; [] clears them. While every open todo of yours is blocked, triage calls you waiting_on_external and ccs watch neither reports you stalled nor nudges you"}
+var blockedByProp = map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "what the item waits on, so it doesn't count as work to do now: \"#3\" (an open item on the same list), \"name#3\" (an open item on session name's todos, e.g. a reviewer's or your parent's), a PR address (https://github.com/owner/repo/pull/N), or a few words for a wait outside ccs (\"reviewer approval\"). Each clears itself: an item when it's ticked, cancelled or dropped, a PR when it merges or closes, words after 7 days (set them again if still true); you're told when one clears. On list_edit it replaces the item's blockers; [] clears them. While every open todo of yours is blocked, triage calls you waiting_on_external and ccs watch neither reports you stalled nor nudges you"}
 
 var (
 	listProp    = map[string]any{"type": "string", "description": "which list: todos (the default), ideas, or any short lower-case name"}
@@ -140,6 +154,7 @@ type listArgs struct {
 	Assignee     *string   `json:"assignee"`
 	ID           int       `json:"id"`
 	Reopen       bool      `json:"reopen"`
+	Reason       string    `json:"reason"`
 	BlockedBy    *[]string `json:"blocked_by"`
 }
 
@@ -201,6 +216,12 @@ func listCall(name string, raw json.RawMessage, now time.Time) (string, error) {
 			verb = "reopened"
 		}
 		return fmt.Sprintf("%s #%d on %s's %s: %s", verb, t.ID, owner.Name, kind, itemLine(t, now)), nil
+	case "list_cancel":
+		t, err := sessions.CancelItem(actor, owner, a.ID, a.Reason, now)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("cancelled #%d on %s's %s: %s", t.ID, owner.Name, kind, itemLine(t, now)), nil
 	case "list_edit":
 		t, err := sessions.EditItem(actor, owner, a.ID, sessions.ItemChange{Text: a.Text, Link: a.Link, Assignee: a.Assignee, BlockedBy: a.BlockedBy})
 		if err != nil {
@@ -231,8 +252,9 @@ func deref(s *string) string {
 	return *s
 }
 
-// itemLine is one item as the tools print it: ☐ or ☒ (Item.Box), its text,
-// then its assignee, link and, once done, when.
+// itemLine is one item as the tools print it: ☐, ☒ or ⊘ (Item.Box), its
+// text, then its assignee, link and, once closed, when, by whom when known
+// and a cancel's reason.
 func itemLine(t sessions.Item, now time.Time) string {
 	parts := []string{t.Box() + " " + t.Text}
 	if t.Assignee != "" {
@@ -245,7 +267,18 @@ func itemLine(t sessions.Item, now time.Time) string {
 		parts = append(parts, b)
 	}
 	if !t.Open() {
-		parts = append(parts, "done "+transcript.FormatAgo(t.Done.Format(time.RFC3339), now))
+		verb := "done"
+		if t.IsCancelled() {
+			verb = "cancelled"
+		}
+		closed := verb + " " + transcript.FormatAgo(t.Done.Format(time.RFC3339), now)
+		if t.IsCancelled() && t.DoneBy != "" {
+			closed += " by " + t.DoneBy
+		}
+		if t.IsCancelled() && t.CancelReason != "" {
+			closed += ": " + t.CancelReason
+		}
+		parts = append(parts, closed)
 	}
 	return strings.Join(parts, " · ")
 }
@@ -267,22 +300,23 @@ func listsText(owner string, s *sessions.SessionLists, kind string, all, withDon
 		}
 		l := s.List(k)
 		open, blocked := l.OpenSplit(now)
-		done := 0
-		if l != nil {
-			done = len(l.Items) - open
-		}
+		done, cancelled := l.ClosedCounts()
 		openText := fmt.Sprintf("%d open", open)
 		if blocked > 0 {
 			openText += fmt.Sprintf(" (%d blocked)", blocked)
 		}
-		fmt.Fprintf(&b, "%s's %s: %s, %d done\n", owner, k, openText, done)
+		closedText := fmt.Sprintf("%d done", done)
+		if cancelled > 0 {
+			closedText += fmt.Sprintf(", %d cancelled", cancelled)
+		}
+		fmt.Fprintf(&b, "%s's %s: %s, %s\n", owner, k, openText, closedText)
 		for _, t := range l.Sorted() {
 			if !t.Open() && !withDone {
 				continue
 			}
 			fmt.Fprintf(&b, "  #%d %s\n", t.ID, itemLine(t, now))
 		}
-		if open == 0 && (done == 0 || !withDone) {
+		if open == 0 && (done+cancelled == 0 || !withDone) {
 			b.WriteString("  (nothing open)\n")
 		}
 	}
@@ -393,6 +427,6 @@ func treeText(owner, ownerID, kind string, now time.Time) string {
 	if n := len(below) - len(withItems); n > 0 {
 		fmt.Fprintf(&b, "%s below with nothing open\n", plural(n, "more session"))
 	}
-	b.WriteString("act on an item with list_done or list_edit, passing its session and id\n")
+	b.WriteString("act on an item with list_done, list_cancel or list_edit, passing its session and id\n")
 	return b.String()
 }

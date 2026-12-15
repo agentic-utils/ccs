@@ -33,8 +33,8 @@ type ListChange struct {
 	List    string    `json:"list"`
 	Item    int       `json:"item"`
 	Text    string    `json:"text"`             // the item's text after the change (a drop's, before)
-	Verb    string    `json:"verb"`             // added, ticked, reopened, edited, dropped, unblocked
-	Detail  string    `json:"detail,omitempty"` // an edit's: what changed, old -> new
+	Verb    string    `json:"verb"`             // added, ticked, cancelled, reopened, edited, dropped, unblocked
+	Detail  string    `json:"detail,omitempty"` // an edit's: what changed, old -> new; a cancel's: its reason
 	By      string    `json:"by,omitempty"`     // the changing session's name
 	ByID    string    `json:"by_id,omitempty"`
 	ByOwner bool      `json:"by_owner,omitempty"` // the owner made it itself: it isn't told

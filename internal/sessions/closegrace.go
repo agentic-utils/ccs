@@ -85,7 +85,7 @@ func unticked(how string) string {
 	if how == "" {
 		return ""
 	}
-	return fmt.Sprintf(" that it didn't tick, drop or hand over in its wrap-up turn (%s), though it was asked to first", how)
+	return fmt.Sprintf(" that it didn't tick, cancel, drop or hand over in its wrap-up turn (%s), though it was asked to first", how)
 }
 
 // errNoNotice marks a turn that couldn't start because no notice could

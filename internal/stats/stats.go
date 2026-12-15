@@ -129,6 +129,7 @@ var Registry = []Info{
 	{"tui.show_steps", "^T S show or fold each turn's steps in the preview"},
 	{"tui.open_steps", "click a fold line: open or close one turn's steps"},
 	{"tui.hide_list", "^T L hide the session list"},
+	{"tui.sidebar_width", "^T W or the divider: resize the session list"},
 	{"tui.real_pane", "^T P show the real session pane beside the list"},
 	{"tui.real_pane_focus", "Enter on a session shown beside the list"},
 	{"tui.auto_focus", "^T A open the auto-focus picker"},

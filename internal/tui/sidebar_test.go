@@ -10,17 +10,17 @@ import (
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
-// The sidebar takes a third of a wide terminal, up to sidebarMax, giving
+// The sidebar takes a quarter of a wide terminal, up to sidebarMax, giving
 // way to the preview's previewMin on a middling one, and never under
 // sidebarMin.
 func TestSidebarWidthGrowsOnAWideTerminal(t *testing.T) {
-	for width, want := range map[int]int{280: 64, 192: 64, 150: 50, 120: 39, 100: 30, 60: 30} {
+	for width, want := range map[int]int{280: 48, 192: 48, 170: 42, 150: 37, 120: 30, 100: 30, 60: 30} {
 		if got := sidebarCols(width); got != want {
 			t.Errorf("sidebarCols(%d) = %d, want %d", width, got, want)
 		}
 	}
 	m := model{width: 280, height: 40}
-	if m.sidebarWidth() != 64 || m.paneWidth() != 280-64-1 {
+	if m.sidebarWidth() != 48 || m.paneWidth() != 280-48-1 {
 		t.Errorf("sidebar %d, pane %d", m.sidebarWidth(), m.paneWidth())
 	}
 }

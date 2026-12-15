@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -246,7 +247,7 @@ func TestAgyRowsPreviewAndRefusals(t *testing.T) {
 	m.width, m.height = 140, 30
 	m.live = map[string]bool{agyConvA: true}
 	v := strip2(m.View())
-	if !strings.Contains(v, " ✦ flux") || !strings.Contains(v, " ✻ claude one") || !strings.Contains(v, "agy · ") {
+	if !regexp.MustCompile(` ✦ . flux`).MatchString(v) || !strings.Contains(v, " ✻   claude one") || !strings.Contains(v, "agy · ") {
 		t.Errorf("row glyph and agy prefix:\n%s", v)
 	}
 	if !strings.Contains(v, "Agent:   ✦ agy") || !strings.Contains(v, "of 1.0M") {

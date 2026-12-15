@@ -386,6 +386,10 @@ type model struct {
 	prErr    string
 	prLimit  time.Time                                        // GitHub rate-limited PR lookups until then (the last answer said so)
 	fetchPRs func([]string) (map[string]github.PRInfo, error) // nil: never look PRs up
+	// fetchPRsFresh is fetchPRs for the selected session's own request: the
+	// watcher answers only for what it read moments ago, GitHub for the
+	// rest (github.FetchPRsFresh). Nil: fetchPRs.
+	fetchPRsFresh func([]string) (map[string]github.PRInfo, error)
 	// Ctrl+O (hub.go): the popup of the session's PRs, lists, links in view
 	// and artifacts, a tab each; links etc. are the link tab shown.
 	linksOpen   bool

@@ -668,7 +668,7 @@ func Main(v string) {
 			m.upgrade = selfupdate.ChooseUpgrader(exe)
 		}
 	}
-	m.fetchPRs = github.FetchPRs()
+	m.fetchPRs, m.fetchPRsFresh = github.FetchPRs(), github.FetchPRsFresh()
 	if m.fetchPRs != nil { // each PR as an earlier run last knew it: merged and closed never asked again, open ones shown until their lookup lands
 		for u, p := range github.KnownPRs() {
 			if _, have := m.prs[u]; !have {

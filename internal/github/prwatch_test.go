@@ -58,6 +58,7 @@ type fakeGitHub struct {
 	searchFails bool
 	mergedSince []string
 	hideMerged  string // a merged PR the merged search leaves out (search lag)
+	staleOpen   string // an ended PR the open search still lists (search lag)
 }
 
 func (g *fakeGitHub) run(args ...string) ([]byte, error) {
@@ -72,7 +73,7 @@ func (g *fakeGitHub) run(args ...string) ([]byte, error) {
 		for _, p := range g.prs {
 			switch filter[0] {
 			case "--state":
-				if p.state != "open" {
+				if p.state != "open" && p.url() != g.staleOpen {
 					continue
 				}
 			case "--merged-at":
@@ -783,5 +784,95 @@ func TestWatchSkipsAnUnchangedGreenDraft(t *testing.T) {
 	}
 	if p := func() *WatchedPR { st, _ := LoadPRWatchState(); return st.PRs[a.url()] }(); p.Draft || p.Threads == nil {
 		t.Errorf("after ready: draft %v threads %v", p.Draft, p.Threads)
+	}
+}
+
+// GitHub's search can list a PR as open for minutes after it merged; the
+// pull read in the same pass already says so, and that pass says merged.
+func TestWatchEndsAPRTheOpenSearchStillLists(t *testing.T) {
+	g := watchWorld(t)
+	localWorld(t)
+	now := time.Now().Truncate(time.Second)
+	a := &fakePR{repo: "o/a", number: 1, state: "open", head: "h1", mergeable: "clean"}
+	pending(a)
+	g.prs = []*fakePR{a}
+	passEvents(t, now)
+	a.state, a.mergedAt = "merged", now.Add(time.Minute)
+	g.staleOpen, g.hideMerged = a.url(), a.url() // neither search has caught up
+	got := passEvents(t, now.Add(2*time.Minute))
+	if !slices.Contains(got, "merged "+a.url()) {
+		t.Fatalf("the pass that read it merged says so: %v", got)
+	}
+	if s, _ := LoadPRWatchState(); s.PRs[a.url()] == nil || s.PRs[a.url()].State != "merged" || s.PRs[a.url()].ReadAt.IsZero() {
+		t.Errorf("saved merged, with when it learned so: %+v", s.PRs[a.url()])
+	}
+	g.staleOpen, g.hideMerged = "", "" // the searches catch up
+	if got := passEvents(t, now.Add(5*time.Minute)); slices.Contains(got, "merged "+a.url()) {
+		t.Errorf("merged once only: %v", got)
+	}
+}
+
+// A quick pass that learns from GitHub, for the merge order, that a PR it
+// didn't read has merged says merged in that pass too, not only unblocked
+// for what waited on it; the next full pass, whose merged search lists it,
+// doesn't say it again.
+func TestQuickPassEndsAPrerequisiteItLearnsMerged(t *testing.T) {
+	g := watchWorld(t)
+	claimEnv(t)
+	localWorld(t)
+	now := time.Now().Truncate(time.Second)
+	first := &fakePR{repo: "o/app", number: 1, state: "open", head: "h1", mergeable: "clean"}
+	second := &fakePR{repo: "o/app", number: 2, state: "open", head: "h2", mergeable: "clean"}
+	pending(first)
+	pending(second)
+	g.prs = []*fakePR{first, second}
+	passEvents(t, now)
+	Depend(second.url(), []string{first.url()}, now)
+	if got := passEvents(t, now.Add(time.Minute)); !slices.Contains(got, "blocked "+second.url()) {
+		t.Fatalf("waits for the first: %v", got)
+	}
+	first.state, first.mergedAt = "merged", now.Add(90*time.Second)
+	asked := stubEnds(t, map[string][2]string{first.url(): {"merged", first.mergedAt.UTC().Format(time.RFC3339)}})
+	got := quickPass(t, now.Add(2*time.Minute), second.url())
+	if !strings.Contains(got, `"event":"unblocked"`) || !strings.Contains(got, `"event":"merged","pr":"`+first.url()) {
+		t.Fatalf("unblocked and merged in the same pass: %s", got)
+	}
+	if asked[first.url()] != 1 {
+		t.Errorf("asked once: %v", asked)
+	}
+	if s, _ := LoadPRWatchState(); s.PRs[first.url()].State != "merged" {
+		t.Errorf("saved merged: %+v", s.PRs[first.url()])
+	}
+	if got := passEvents(t, now.Add(4*time.Minute)); slices.Contains(got, "merged "+first.url()) {
+		t.Errorf("merged once only: %v", got)
+	}
+}
+
+// A record of a merge another ccs learned (depends.json's Ends) that GitHub,
+// asked again, contradicts leaves the PR open as the pass read it.
+func TestWatchKeepsAPROpenWhenGitHubSaysSo(t *testing.T) {
+	g := watchWorld(t)
+	claimEnv(t)
+	localWorld(t)
+	now := time.Now().Truncate(time.Second)
+	first := &fakePR{repo: "o/app", number: 1, state: "open", head: "h1", mergeable: "clean"}
+	second := &fakePR{repo: "o/app", number: 2, state: "open", head: "h2", mergeable: "clean"}
+	pending(first)
+	pending(second)
+	g.prs = []*fakePR{first, second}
+	passEvents(t, now)
+	Depend(second.url(), []string{first.url()}, now)
+	if err := WithDepends(func(d *DependsFile) bool {
+		d.Ends = map[string]*PREndRec{first.url(): {State: "merged", MergedAt: now.UTC().Format(time.RFC3339), Checked: now}}
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := passEvents(t, now.Add(time.Minute))
+	if slices.Contains(got, "merged "+first.url()) {
+		t.Errorf("GitHub says open: %v", got)
+	}
+	if s, _ := LoadPRWatchState(); s.PRs[first.url()] == nil || s.PRs[first.url()].State != "open" || s.PRs[first.url()].Head != "h1" {
+		t.Errorf("kept open as read: %+v", s.PRs[first.url()])
 	}
 }

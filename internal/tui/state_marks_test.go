@@ -46,9 +46,6 @@ func TestStateSymbols(t *testing.T) {
 		it := item(c.id)
 		mark := "\033[" + c.colour + "m" + c.glyph + "\033[0m"
 		title := "\033[" + c.colour + "m" + c.id + " row"
-		if r := m.formatListItem(it, false); !strings.Contains(r, mark) || !strings.Contains(r, title) {
-			t.Errorf("table, %s: %q and its title in %s: %q", c.id, c.glyph, c.colour, r)
-		}
 		if r := m.sidebarRow(it, false, 60)[0]; !strings.Contains(r, mark) || !strings.Contains(r, title) {
 			t.Errorf("sidebar, %s: %q and its title in %s: %q", c.id, c.glyph, c.colour, r)
 		}
@@ -58,13 +55,11 @@ func TestStateSymbols(t *testing.T) {
 	}
 	for _, id := range []string{"idle", "gone"} {
 		it := item(id)
-		for _, r := range []string{strip2(m.formatListItem(it, false)), strip2(m.sidebarRow(it, false, 60)[0])} {
-			if !strings.Contains(r, "✻   "+id) {
-				t.Errorf("%s: no state symbol: %q", id, r)
-			}
+		if r := strip2(m.sidebarRow(it, false, 60)[0]); !strings.Contains(r, "✻   "+id) {
+			t.Errorf("%s: no state symbol: %q", id, r)
 		}
 	}
-	if r := m.formatListItem(item("gone"), false); !strings.Contains(r, "\033[90mgone row") {
+	if r := rowText(m, item("gone"), false); !strings.Contains(r, "\033[90mgone row") {
 		t.Errorf("not running keeps its dim title: %q", r)
 	}
 }
@@ -112,38 +107,32 @@ func TestStateSymbolsUnderThemes(t *testing.T) {
 
 // The state's symbol sits by the title: after the margin (where a ! goes)
 // and any tree connector, after the agent's glyph, right before the name,
-// in both layouts, nested or not; a row with no state keeps the blank cell,
-// so names at one depth line up.
+// nested or not; a row with no state keeps the blank cell, so names at one
+// depth line up.
 func TestStateSymbolBesideTheTitle(t *testing.T) {
 	m := treeModel(t)
-	rowOf := func(title string, table bool) string {
-		m.table = table
+	rowOf := func(title string) string {
 		for _, it := range m.filtered {
 			if it.conv.Title == title {
-				if table {
-					return strip2(m.formatListItem(it, false))
-				}
 				return strip2(m.sidebarRow(it, false, 60)[0])
 			}
 		}
 		t.Fatalf("%s not listed", title)
 		return ""
 	}
-	for _, table := range []bool{false, true} {
-		for title, want := range map[string]string{
-			"hub": "✻   hub", "worker": "├ ✻ » worker", "sub": "│ └ ✻   sub", "fresh": "└ ✻ ● fresh",
-		} {
-			if r := rowOf(title, table); !strings.Contains(r, want) {
-				t.Errorf("table=%v %s: want %q in %q", table, title, want, r)
-			}
+	for title, want := range map[string]string{
+		"hub": "✻   hub", "worker": "├ ✻ » worker", "sub": "│ └ ✻   sub", "fresh": "└ ✻ ● fresh",
+	} {
+		if r := rowOf(title); !strings.Contains(r, want) {
+			t.Errorf("%s: want %q in %q", title, want, r)
 		}
-		col := func(title string) int { // in cells: every glyph here is one
-			r := rowOf(title, table)
-			return utf8.RuneCountInString(r[:strings.Index(r, " "+title)])
-		}
-		if col("worker") != col("fresh") || col("worker") != col("hub")+2 {
-			t.Errorf("table=%v: names at one depth line up, two cells in a level: hub %d, worker %d, fresh %d", table, col("hub"), col("worker"), col("fresh"))
-		}
+	}
+	col := func(title string) int { // in cells: every glyph here is one
+		r := rowOf(title)
+		return utf8.RuneCountInString(r[:strings.Index(r, " "+title)])
+	}
+	if col("worker") != col("fresh") || col("worker") != col("hub")+2 {
+		t.Errorf("names at one depth line up, two cells in a level: hub %d, worker %d, fresh %d", col("hub"), col("worker"), col("fresh"))
 	}
 
 	// Outside a tree: a spawned session's └ comes before the glyph too, and
@@ -156,9 +145,6 @@ func TestStateSymbolBesideTheTitle(t *testing.T) {
 	it := listItem{conv: conv, depth: 1}
 	if r := strip2(k.sidebarRow(it, false, 60)[0]); !strings.HasPrefix(r, "!└ ✻ ◐ kid row") {
 		t.Errorf("sidebar, spawned: %q", r)
-	}
-	if r := strip2(k.formatListItem(it, false)); !strings.Contains(r, " !└ ✻ ◐ kid row") {
-		t.Errorf("table, spawned: %q", r)
 	}
 	if r := strip2(k.sidebarRow(it, false, 60)[1]); !strings.HasPrefix(r, "       ") || strings.HasPrefix(r, "        ") {
 		t.Errorf("its grey line starts under its name: %q", r)

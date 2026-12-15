@@ -273,16 +273,9 @@ func TestKeptOpenByTodosMark(t *testing.T) {
 		t.Errorf("the selected row shows it too: %q", sel)
 	}
 
-	plain := m.formatListItem(item, true)
-	if !strings.HasSuffix(plain, "☐ 2 ✓1") {
-		t.Errorf("the table's PRS column ends with the todo mark and the PR counts: %q", plain)
-	}
-	other := m.formatListItem(m.filtered[1], true)
-	if ansi.StringWidth(plain) != ansi.StringWidth(other) {
-		t.Errorf("the mark keeps rows the same width: %d and %d", ansi.StringWidth(plain), ansi.StringWidth(other))
-	}
-	if cell := m.tableStatusCell(item.conv, false); ansi.StringWidth(cell) != colPRs {
-		t.Errorf("the table's cell is the PRS column's width: %q", cell)
+	other := m.sidebarRow(m.filtered[1], true, 48)
+	if ansi.StringWidth(sel[1]) != ansi.StringWidth(other[1]) {
+		t.Errorf("the mark keeps rows the same width: %d and %d", ansi.StringWidth(sel[1]), ansi.StringWidth(other[1]))
 	}
 	if !strings.Contains(strip2(legendLines()), "☐ open todos keeping it running") {
 		t.Errorf("? help explains it: %q", strip2(legendLines()))

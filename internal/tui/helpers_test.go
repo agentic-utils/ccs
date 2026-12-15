@@ -331,3 +331,10 @@ func runAcct(t *testing.T, m model, msg tea.Msg) model {
 	}
 	return m
 }
+
+// rowText is a session's sidebar row as drawn 80 wide: its title line, then
+// its grey line.
+func rowText(m model, it listItem, selected bool) string {
+	r := m.sidebarRow(it, selected, 80)
+	return r[0] + "\n" + r[1]
+}

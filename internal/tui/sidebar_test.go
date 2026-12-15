@@ -52,7 +52,7 @@ func TestGreyRowDropsContextThenCounts(t *testing.T) {
 }
 
 // The sidebar's grey row counts open PRs only: merged ones are in the
-// preview, ^O and the table's column.
+// preview and ^O.
 func TestSidebarRowLeavesOutMergedPRs(t *testing.T) {
 	merged, open := "https://github.com/o/r/pull/1", "https://github.com/o/r/pull/2"
 	conv := transcript.Conversation{SessionID: "s", Title: "work", Cwd: "/work/demo", PRs: []string{merged, open}}
@@ -62,9 +62,6 @@ func TestSidebarRowLeavesOutMergedPRs(t *testing.T) {
 	r := m.sidebarRow(m.filtered[0], false, m.sidebarWidth())
 	if grey := strings.TrimRight(strip2(r[1]), " "); !strings.HasSuffix(grey, "✓1") || strings.Contains(grey, "+1") {
 		t.Errorf("the grey row counts the open PR, not the merged one: %q", grey)
-	}
-	if cell := strings.TrimSpace(m.tableStatusCell(conv, false)); cell != "✓1 +1" {
-		t.Errorf("the table keeps its merged count: %q", cell)
 	}
 }
 

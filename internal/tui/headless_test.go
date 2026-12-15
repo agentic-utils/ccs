@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
-
 	"github.com/agentic-utils/ccs/internal/mcp"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
@@ -127,48 +125,40 @@ func TestMCPSkipsHeadless(t *testing.T) {
 	}
 }
 
-func TestHeadlessToggleKey(t *testing.T) {
-	defer func() { showHeadless = false }()
+// ^T H no longer shows headless runs; is:headless is the way to see them.
+func TestHeadlessShownOnlyByIsHeadless(t *testing.T) {
 	run := parsedSession("run", userLine("sdk-cli", "p1", "grant word"))
 	kept := parsedSession("kept", userLine("cli", "p1", "hello word"))
 	m := headlessModel(run, kept)
 	m.width, m.height = 170, 30
-	m.textInput.SetValue("word") // narrowing from the shown list would miss the hidden run
+	m, _ = chordT(m, "h")
+	if got := ids(m); showHeadless || !slices.Equal(got, []string{"kept"}) || m.textInput.Value() != "" {
+		t.Errorf("^T H does nothing: %v, search %q", got, m.textInput.Value())
+	}
+	m.textInput.SetValue("is:headless")
 	m.updateFilter()
-	m, _ = chordT(m, "h")
-	if got := ids(m); !showHeadless || !slices.Equal(got, []string{"kept", "run"}) {
-		t.Errorf("^T H shows headless runs, search kept: %v", got)
+	if got := ids(m); !slices.Equal(got, []string{"run"}) {
+		t.Errorf("is:headless shows the hidden run: %v", got)
 	}
-	if head := strip2(strings.Split(m.View(), "\n")[0]); strings.Contains(head, "headless") {
-		t.Errorf("the header doesn't mention headless runs: %q", head)
-	}
-	m, _ = chordT(m, "h")
-	if got := ids(m); showHeadless || !slices.Equal(got, []string{"kept"}) {
-		t.Errorf("^T H again hides them: %v", got)
-	}
-	if head := strip2(strings.Split(m.View(), "\n")[0]); strings.Contains(head, "headless") {
-		t.Errorf("the header doesn't mention headless runs: %q", head)
-	}
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlX}) // ^X pressed: its hints leave H out too
-	if head := strip2(strings.Split(m.View(), "\n")[0]); strings.Contains(head, "headless") {
-		t.Errorf("the ^X hints don't list it: %q", head)
+	m.textInput.SetValue("")
+	m.updateFilter()
+	if got := ids(m); !slices.Equal(got, []string{"kept"}) {
+		t.Errorf("clearing the search hides it again: %v", got)
 	}
 }
 
-func TestHeadlessToggleSurvivesRestart(t *testing.T) {
+// A restore state from a ccs with ^T H, ^T T and ^T G loads with those
+// ignored: headless runs stay hidden.
+func TestOldRestoreStateKeepsHeadlessHidden(t *testing.T) {
 	defer func() { showHeadless = false }()
-	m := headlessModel(parsedSession("kept", userLine("cli", "p1", "hello")))
-	showHeadless = true
-	s := m.uiState()
-	showHeadless = false
-	m.restore(s)
-	if !showHeadless {
-		t.Error("an update restart keeps headless runs shown")
+	var s uiState
+	if err := json.Unmarshal([]byte(`{"screen":"list","selected":"kept","table":true,"grouped":true,"headless":true}`), &s); err != nil {
+		t.Fatal(err)
 	}
-	showHeadless = true
-	m.restore(uiState{}) // from a ccs before ^T H: --all's choice stands
-	if !showHeadless {
-		t.Error("state without the field leaves the flag's choice")
+	m := headlessModel(parsedSession("run", userLine("sdk-cli", "p1", "grant")), parsedSession("kept", userLine("cli", "p1", "hello")))
+	m.restore(s)
+	if got := ids(m); showHeadless || !slices.Equal(got, []string{"kept"}) || m.filtered[m.cursor].conv.SessionID != "kept" {
+		t.Errorf("an old restore state leaves headless runs hidden and selects its session: %v", got)
 	}
 }
 

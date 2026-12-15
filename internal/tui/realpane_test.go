@@ -180,10 +180,6 @@ func TestRealPaneSkipsSessionsItCantBorrow(t *testing.T) {
 	if got := m.borrowTarget(); got != "" {
 		t.Errorf("borrowTarget on a session not running = %q", got)
 	}
-	m.table = true
-	if got := m.borrowTarget(); got != "" {
-		t.Errorf("borrowTarget in the table = %q", got)
-	}
 }
 
 // The borrowed layout reads as ccs's own screen: the band across the top has

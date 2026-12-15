@@ -540,7 +540,7 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 			s.rows = append(s.rows, webRowSnap{header: r.header, fold: r.fold})
 			continue
 		}
-		if r.part != 0 && !m.table {
+		if r.part != 0 {
 			continue
 		}
 		it := m.filtered[r.item]

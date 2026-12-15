@@ -923,8 +923,9 @@ func TestJumpBetweenSearchHits(t *testing.T) {
 	}
 	conv := transcript.Conversation{SessionID: "s", Cwd: "/p", Messages: msgs}
 	m := initialModel(buildItems([]transcript.Conversation{conv}), "needle", nil)
-	m.width, m.height = 100, 30
-	m.table = true // the hit positions below assume the table's preview height
+	// 18 rows: the preview gets the 15 rows below the title, search and
+	// rule, short enough that the middle hit isn't in the final screen.
+	m.width, m.height = 100, 18
 	hits := m.hitLines()
 	if len(hits) != 3 {
 		t.Fatalf("want 3 hits, got %v", hits)

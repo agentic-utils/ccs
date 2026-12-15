@@ -75,6 +75,7 @@ func TestTaskCountOnlyInThePreview(t *testing.T) {
 		PRs:   []string{"https://github.com/o/r/pull/1"},
 		Tasks: []transcript.BgTask{{ID: "b1", Kind: "bash", Desc: "watch", Started: time.Now().UTC().Format(time.RFC3339)}}}
 	m := initialModel(buildItems([]transcript.Conversation{conv}), "needle", nil)
+	m.width, m.height = 160, 40 // room for the preview's summary to keep every count
 	m.live = map[string]bool{"s": true}
 	m.prs = map[string]github.PRInfo{"https://github.com/o/r/pull/1": {State: "OPEN", MergeState: "CLEAN"}}
 	row := m.sidebarRow(m.filtered[0], false, 40)
@@ -83,10 +84,6 @@ func TestTaskCountOnlyInThePreview(t *testing.T) {
 	}
 	if !strings.HasSuffix(strings.TrimRight(strip2(row[0]), " "), "⌕1") || !strings.Contains(strip2(row[1]), "✓1") {
 		t.Errorf("hits at the title row's edge, PRs on the grey row: %q", strip2(row[0]+"\n"+row[1]))
-	}
-	m.width = 160
-	if line := m.formatListItem(m.filtered[0], false); strings.Contains(line, "⧗") {
-		t.Errorf("the table row shows no task count: %q", strip2(line))
 	}
 	if s := strip2(m.headerSummary(conv, "", "")); !strings.Contains(s, "⧗1") {
 		t.Errorf("the preview's summary keeps it: %q", s)

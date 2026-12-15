@@ -277,17 +277,13 @@ Key bindings:
   Ctrl+T J        Put the tabs of live sessions in list order: tmux windows in each
                   tmux session, iTerm tabs in each window (needs iTerm's Python
                   API on); other tabs stay put
-  Ctrl+T G        Group the list by folder (again to stop)
   Ctrl+T M        Move sessions into topics (ccs reorg): see Sonnet's plan, enter applies it
   Ctrl+T C        Copy the selected session's last reply to the clipboard
   Ctrl+T S        Show every turn's steps in the preview, or fold them again
                   into one ▸ N steps line (the default); a click on that line
                   opens just that turn
-  Ctrl+T T        The full table, every column, instead of the sidebar
   Ctrl+T L        Hide or show the session list, the preview taking its place
   Ctrl+T P        In tmux, show the selected session's real pane beside the list (off by default)
-  Ctrl+T H        Show or hide headless runs (claude -p, codex exec); --all
-                  starts shown
   Ctrl+T A        Auto-focus: when a session starts waiting on you, bring it up where
                   you pick: ccs (select it in the list, a held question's menu
                   focused), tab (switch its iTerm tab or tmux pane), both, or
@@ -611,7 +607,7 @@ func Main(v string) {
 	go sessions.RefreshLinkApp()
 	m := initialModel(items, filterQuery, claudeFlags)
 	s := loadSettings() // the view it was left in
-	m.table, m.grouped, m.autoFocus, m.hideSidebar, m.launchAgent, m.realPane = s.Table, s.Grouped, s.AutoFocus, s.HideSidebar, s.LaunchAgent, s.RealPane
+	m.autoFocus, m.hideSidebar, m.launchAgent, m.realPane = s.AutoFocus, s.HideSidebar, s.LaunchAgent, s.RealPane
 	m.autoFocusTarget = s.AutoFocusTarget
 	m.borrower = newBorrower() // nil outside tmux: ^T P then says so
 	m.openClosed = map[string]bool{}

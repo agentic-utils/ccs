@@ -39,7 +39,6 @@ type listItem struct {
 	rank        int         // matchRank for the current search, 0 without one
 	runningNow  bool        // while searching: open in claude or codex, or a busy subagent, as of the last sortList
 	depth       int         // nested under the session that started it (sortList)
-	familyCwd   string      // its top-level session's cwd, which ^T G groups the family by
 	started     int64       // when it started (startedAt), Unix nanoseconds, as of the last sortList
 	familyState int         // the section its family is listed in: restSec, or a pin or orchestrator place (nestFamilies)
 	kids        int         // sessions launched under it (an orchestrator's tree), any depth
@@ -49,10 +48,9 @@ type listItem struct {
 	closedKids  int         // its launched sessions that have closed (none of their tree running), behind a "N closed" line
 	hideClosed  bool        // closed, behind its parent's "▸ N closed" line until ^X C opens that fold
 	fold        *closedLine // the innermost open fold it's listed in (its "▾ N closed" heading), nil for none
-	foldDepth   int         // how many open fold headings it's nested under in its tree: outside the sidebar's tree, nestPrefix indents it that much more
+	foldDepth   int         // how many open fold headings it's nested under in its tree: outside an orchestrator's tree, nestPrefix indents it that much more
 	linesAfter  []closedLine
 	lineBefore  *closedLine // the list's own "N closed" line (foldTop), drawn before this row: closed, before its section's header; open, after it
-	inTopFold   bool        // listed inside the list's own open closed fold: no ^T G folder header of its own
 }
 
 // closedLine is a parent's "N closed" line in an orchestrator's tree, drawn
@@ -74,7 +72,7 @@ type closedLine struct {
 
 // selectedStyle highlights the cursor row (in reverse under NO_COLOR,
 // setupTheme). The rest of the UI is rendered with raw ANSI escapes in
-// View/formatListItem/renderPreview, in palette colours.
+// View/sidebarRow/renderPreview, in palette colours.
 var selectedStyle = lipgloss.NewStyle().
 	Background(palIndigo).
 	Foreground(palSelText).
@@ -95,10 +93,8 @@ type model struct {
 	listFree         bool // the wheel scrolled the list: listStart keeps listTop even with the selection out of view, until a key moves the selection or the search
 	previewScroll    int  // lines scrolled back from the newest message; 0 shows the latest at the bottom
 	width            int
-	table            bool                 // ^T T: the full-width table instead of the sidebar
 	parents          map[string]string    // spawned SessionID -> the session whose claude -p started it
 	noParent         map[string]int       // spawned SessionID -> len(items) when no parent was found
-	grouped          bool                 // ^T G: sessions grouped by folder
 	chordX           bool                 // ^X pressed: the next key picks an action on the selected session
 	chordT           bool                 // ^T pressed: the next key picks a view or tool
 	byID             map[string]int       // m.items by session id, for shownAncestor; rebuilt when an entry is stale
@@ -430,30 +426,25 @@ var mouseLeak = regexp.MustCompile(`^\x1b?\[?<\d+(;\d+){1,2}[Mm]?$|\[<\d+;\d+;\d
 // preview on: list rows start at listTop, listHeight of them, and the
 // preview starts at previewTop. Must match View.
 func (m model) listLayout() (listTop, listHeight, previewTop int) {
-	if m.listOnly() && !m.table { // the title and search rows are in the band pane above
+	if m.listOnly() { // the title and search rows are in the band pane above
 		return 0, max(m.height, 1), 0
 	}
 	sections := 1
 	if m.errorMsg != "" {
 		sections++
 	}
-	if !m.table { // the sidebar and the preview beside it, under title, sections, blank
-		listTop = sections + 2
-		return listTop, max(m.height-listTop, 1), listTop
-	}
-	listHeight = max(m.height*30/100, 3)
-	listTop = sections + 4 // title, sections, blank, column header, rule
-	return listTop, listHeight, listTop + listHeight + 1
+	listTop = sections + 2 // the sidebar and the preview beside it, under title, sections, rule
+	return listTop, max(m.height-listTop, 1), listTop
 }
 
-// sidebarWidth is the session list's width beside the preview, 0 in the table
-// or while ^T L hides it. A search filters the list, so it shows while one is
+// sidebarWidth is the session list's width beside the preview, 0 while ^T L
+// hides it. A search filters the list, so it shows while one is
 // typed and hides again once the search is cleared, ^T L staying as it was.
 func (m model) sidebarWidth() int {
-	if m.listOnly() && !m.table { // the session's own pane is beside ccs's: the list fills it, tmux's border its divider, its last column the scrollbar when it has one
+	if m.listOnly() { // the session's own pane is beside ccs's: the list fills it, tmux's border its divider, its last column the scrollbar when it has one
 		return max(m.width-1, 1)
 	}
-	if m.table || m.hideSidebar && !m.searching() {
+	if m.hideSidebar && !m.searching() {
 		return 0
 	}
 	return sidebarCols(m.width)
@@ -526,8 +517,8 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 	if msg.Action != tea.MouseActionPress {
 		return m
 	}
-	m.sel = previewSel{}                  // any click or scroll clears a selection
-	bandAbove := m.listOnly() && !m.table // the title and search rows are in the band pane, not here
+	m.sel = previewSel{}      // any click or scroll clears a selection
+	bandAbove := m.listOnly() // the title and search rows are in the band pane, not here
 	if msg.Button == tea.MouseButtonLeft && msg.Y == 1 && !bandAbove && cswapPath() != "" {
 		if start, end, ok := m.accountSpan(); ok && msg.X >= start && msg.X < end {
 			stats.Record("tui.account", stats.Mouse)
@@ -971,23 +962,9 @@ func (m *model) sortList() {
 		return a.conv.SessionID < b.conv.SessionID
 	})
 	m.nestFamilies()
-	// Sections (orchestrator, pinned, the rest); with ^T G, folders within each, a group
-	// where its first session lands, so groups go by their newest-started
-	// session. Families stay together under their top session's folder.
-	first := map[group]int{}
-	if m.grouped {
-		for i := range m.filtered {
-			if k := groupOf(&m.filtered[i]); first[k] == 0 {
-				first[k] = i + 1
-			}
-		}
-	}
-	sortItems(m.filtered, func(a, b *listItem) bool {
-		if a.familyState != b.familyState {
-			return a.familyState < b.familyState
-		}
-		return first[groupOf(a)] < first[groupOf(b)]
-	})
+	// Sections (orchestrator, pinned, the rest), stable, so each keeps the
+	// order above.
+	sortItems(m.filtered, func(a, b *listItem) bool { return a.familyState < b.familyState })
 	m.foldTop()
 	if i := slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == id }); i >= 0 {
 		m.cursor = i
@@ -1135,14 +1112,14 @@ func (m *model) nestFamilies() {
 	}
 	order := make([]int, 0, n) // the new list, as indexes into m.filtered
 	seen := make([]bool, n)
-	var walk func(i, depth int, cwd, guides string, last bool, in *closedLine, fd int)
-	walk = func(i, depth int, cwd, guides string, last bool, in *closedLine, fd int) {
+	var walk func(i, depth int, guides string, last bool, in *closedLine, fd int)
+	walk = func(i, depth int, guides string, last bool, in *closedLine, fd int) {
 		if seen[i] {
 			return
 		}
 		seen[i] = true
 		it := &m.filtered[i]
-		it.depth, it.familyCwd, it.guides, it.lastKid = depth, cwd, guides, last
+		it.depth, it.guides, it.lastKid = depth, guides, last
 		it.closedKids, it.hideClosed, it.linesAfter, it.fold, it.foldDepth = 0, false, nil, in, fd
 		order = append(order, i)
 		below := guides // the guides its children draw: │ under it while siblings follow it
@@ -1171,7 +1148,7 @@ func (m *model) nestFamilies() {
 		// parent's plus one, so Esc goes to the parent, never the line.
 		showing := m.showingClosed(it.conv.SessionID)
 		for j, k := range open {
-			walk(k, depth+1, cwd, below, j == len(open)-1 && len(shut) == 0, in, fd)
+			walk(k, depth+1, below, j == len(open)-1 && len(shut) == 0, in, fd)
 		}
 		it.closedKids = len(shut)
 		if len(shut) == 0 {
@@ -1187,7 +1164,7 @@ func (m *model) nestFamilies() {
 		inner := below + "  " // under the line's ▸ or ▾, as a child's connector sits under its parent's glyph
 		if !showing {
 			for j, k := range shut {
-				walk(k, depth+1, cwd, inner, j == len(shut)-1, line, fd+1)
+				walk(k, depth+1, inner, j == len(shut)-1, line, fd+1)
 			}
 			for _, k := range order[from:] {
 				m.filtered[k].hideClosed = true
@@ -1199,7 +1176,7 @@ func (m *model) nestFamilies() {
 		// last of those scrolls into view (revealFolds).
 		cut := -1
 		for j, k := range shut {
-			walk(k, depth+1, cwd, inner, j == line.shown-1, line, fd+1)
+			walk(k, depth+1, inner, j == line.shown-1, line, fd+1)
 			if j == line.shown-1 {
 				cut = len(order)
 			}
@@ -1216,8 +1193,8 @@ func (m *model) nestFamilies() {
 		for d := 0; parent[r] >= 0 && d < n; d++ { // up to its top session (d guards a cycle)
 			r = parent[r]
 		}
-		walk(r, 0, m.filtered[r].conv.Cwd, "", true, nil, 0)
-		walk(i, 0, m.filtered[i].conv.Cwd, "", true, nil, 0) // only reached by a cycle
+		walk(r, 0, "", true, nil, 0)
+		walk(i, 0, "", true, nil, 0) // only reached by a cycle
 	}
 	isOrch := make([]bool, len(order)) // orch, in the new order
 	for at, i := range order {
@@ -1297,22 +1274,6 @@ func (m *model) familyPin(family []listItem) int {
 		}
 	}
 	return pin
-}
-
-// groupOf is the ^T G group a session is listed under: its family's folder,
-// within its section. Pinned families keep their own order, ungrouped.
-func groupOf(it *listItem) group {
-	if it.familyState < 0 {
-		return group{state: it.familyState}
-	}
-	return group{it.familyState, groupKey(it.familyCwd)}
-}
-
-// group identifies a folder within a section; comparable, so building
-// one allocates nothing (sortList compares them n log n times).
-type group struct {
-	state  int
-	folder string
 }
 
 // orchFamily is the orchestrator's familyState and orchestratorSec its
@@ -2698,14 +2659,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.toggleSteps()
 			return m, nil
 		}
-		if k == "^t t" && !m.prompting() && !m.acctOpen {
-			stats.Record("tui.table", stats.Key)
-			m.helpOpen, m.table = false, !m.table
-			saveSettings(m.settings())
-			m.chatInput.Width = chatInputWidth(m.paneWidth())
-			return m, nil
-		}
-		if k == "^t l" && !m.table && !m.prompting() && !m.acctOpen {
+		if k == "^t l" && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.hide_list", stats.Key)
 			m.helpOpen, m.hideSidebar = false, !m.hideSidebar
 			saveSettings(m.settings())
@@ -2741,20 +2695,6 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// Always the picker (focusPopup), on or off: off is one of its
 			// rows, never applied by the key itself.
 			m.autoFocusOpen, m.autoFocusCursor = true, max(slices.Index(focusTargets, m.focusTarget()), 0)
-			return m, nil
-		}
-		if k == "^t h" && !m.prompting() && !m.acctOpen {
-			stats.Record("tui.headless", stats.Key)
-			m.helpOpen, showHeadless = false, !showHeadless
-			sel := ""
-			if len(m.filtered) > 0 {
-				sel = m.filtered[m.cursor].conv.SessionID
-			}
-			m.lastFilterQuery = "" // narrowing from the shown list would miss the runs it hid
-			m.updateFilter()
-			if i := slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == sel }); i >= 0 {
-				m.cursor = i
-			}
 			return m, nil
 		}
 		// ^X O: its tab, from anywhere. Enter belongs to a held question's
@@ -2970,13 +2910,6 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if (k == "alt+up" || k == "alt+down") && !m.prompting() && !m.acctOpen && !m.chatFocus {
 			stats.Record("tui.pin_move", stats.Key)
 			m.movePin(map[string]int{"alt+up": -1, "alt+down": 1}[k])
-			return m, nil
-		}
-		if k == "^t g" && !m.prompting() && !m.acctOpen {
-			stats.Record("tui.group", stats.Key)
-			m.helpOpen, m.grouped = false, !m.grouped
-			saveSettings(m.settings())
-			m.sortList()
 			return m, nil
 		}
 		if msg.String() == "ctrl+o" && !m.prompting() && !m.acctOpen {
@@ -3639,7 +3572,7 @@ func (m model) View() string {
 // drawView draws the frame View hands out.
 func (m model) drawView() string {
 	screen := m.viewScreen()
-	bandAbove := m.listOnly() && !m.table                                          // the band pane draws the whole hint (borrowBandLines)
+	bandAbove := m.listOnly()                                                      // the band pane draws the whole hint (borrowBandLines)
 	if rows := m.chordHint(m.width); m.chording() && len(rows) > 2 && !bandAbove { // the rows the title and search rows had no room for
 		lines := strings.Split(screen, "\n")
 		for i := 2; i < len(rows) && i < len(lines); i++ { // under the first two, in the title and search rows' places
@@ -3874,20 +3807,14 @@ func (m model) shortcuts() [][2]string {
 	group("^T then a letter: view and tools")
 	add(sessions.CanOpenTabs(), "^T O", "open the orchestrator, setting one up if there is none")
 	add(sessions.CanOpenTabs(), "^T J", "put the tabs of live sessions in list order (iTerm needs its Python API on)")
-	add(!m.grouped, "^T G", "group the list by folder")
-	add(m.grouped, "^T G", "stop grouping by folder")
 	add(m.reorgBusy == "", "^T M", "move sessions into topics: Sonnet plans, you accept or drop it")
 	add(len(m.filtered) > 0, "^T C", "copy its last reply; drag over the conversation to copy any text")
 	add(m.foldSteps, "^T S", "show each turn's steps in the preview; click a ▸ line for one turn")
 	add(!m.foldSteps, "^T S", "fold each turn's steps into one ▸ N steps line again")
-	add(!m.table, "^T T", "the full table, every column")
-	add(m.table, "^T T", "back to the sidebar")
-	add(!m.table && !m.hideSidebar, "^T L", "hide the list, the preview taking the whole width (↑↓ still move)")
-	add(!m.table && m.hideSidebar, "^T L", "show the list beside the preview again")
-	add(!m.table && !m.realPane && m.borrower != nil, "^T P", "show the selected session's real Claude Code pane beside the list, in place of the preview (tmux; Enter gives it the keys)")
-	add(!m.table && m.realPane, "^T P", "back to ccs's own preview: the session's pane goes back to its window")
-	add(!showHeadless, "^T H", "show headless runs (claude -p, codex exec)")
-	add(showHeadless, "^T H", "hide headless runs")
+	add(!m.hideSidebar, "^T L", "hide the list, the preview taking the whole width (↑↓ still move)")
+	add(m.hideSidebar, "^T L", "show the list beside the preview again")
+	add(!m.realPane && m.borrower != nil, "^T P", "show the selected session's real Claude Code pane beside the list, in place of the preview (tmux; Enter gives it the keys)")
+	add(m.realPane, "^T P", "back to ccs's own preview: the session's pane goes back to its window")
 	add(true, "^T A", "auto-focus a session that waits on you: ccs, its tab, both or off")
 	add(!m.webOn, "^T B", "the web UI, ccs in a browser on this Mac: open it, or turn it on")
 	add(m.webOn, "^T B", "the web UI, ccs in a browser on this Mac: open it, or turn it off")
@@ -3963,7 +3890,7 @@ func headerLine(width int, title, toggles string, pairs []string, keep int) stri
 // handles is in its list, in order; TestEveryChordHasAHint checks it.
 var (
 	chordXPairs = []string{switchLetter, "another agent", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "close", "N", "new", "O", "its tab", "P", "pin", "R", "restart", "S", "send now", "W", "hand over", "X", "prune", "^C", "interrupt"}
-	chordTPairs = []string{"A", "auto-focus", "B", "web UI", "C", "copy reply", "F", "commands", "G", "group", "H", "headless", "I", "auto-update", "J", "tab order", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "R", "notify", "S", "steps", "T", "table", "U", "account", "V", "remote, web"}
+	chordTPairs = []string{"A", "auto-focus", "B", "web UI", "C", "copy reply", "F", "commands", "I", "auto-update", "J", "tab order", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "R", "notify", "S", "steps", "U", "account", "V", "remote, web"}
 )
 
 // chordHint is the hint for a pending chord: its prefix, then what each
@@ -4043,7 +3970,7 @@ func legendLines() string {
 		pr(github.PRFix, "needs you"),
 		pr(github.PRWaiting, "waiting"),
 		pr(prDraft, "draft"),
-		pr(github.PRMerged, "merged (table only)"),
+		pr(github.PRMerged, "merged (in the details)"),
 	}, "  ")
 }
 
@@ -4223,7 +4150,7 @@ func (m model) topRows(width int) []string {
 		if m.serve.Installed { // set up for remote use: say whether it's reachable
 			toggles = append(toggles, toggleHint("^T V W", "web", m.serve.Running))
 		}
-		if !m.table && m.hideSidebar { // the way back; a shown list speaks for itself
+		if m.hideSidebar { // the way back; a shown list speaks for itself
 			toggles = append(toggles, toggleHint("^T L", "list", !m.hideSidebar))
 		}
 		if m.webOn { // on: say so, since the page can do anything this ccs can
@@ -4374,108 +4301,25 @@ func (m model) viewScreen() string {
 
 	var b strings.Builder
 
-	listOnly := m.listOnly() && !m.table // the band pane above has these rows
+	listOnly := m.listOnly() // the band pane above has these rows
 	if !listOnly {
 		top := m.topRows(m.width)
 		b.WriteString(strings.Join(top, "\n") + "\n")
 		if sw := m.sidebarWidth(); sw > 0 { // a rule over the list and preview, joining the divider
 			b.WriteString("\033[90m" + strings.Repeat("─", sw) + "┬" + strings.Repeat("─", max(m.width-sw-1, 0)) + "\033[0m")
-		} else if !m.table { // ^T L hid the list: the rule over the preview alone
+		} else { // ^T L hid the list: the rule over the preview alone
 			b.WriteString("\033[90m" + strings.Repeat("─", m.width) + "\033[0m")
 		}
 		b.WriteString("\n")
 	}
 
-	if !m.table {
-		b.WriteString(m.sidebarView())
-		return b.String()
-	}
-
-	// Calculate heights
-	listHeight := m.height * 30 / 100
-	if listHeight < 3 {
-		listHeight = 3
-	}
-	previewHeight := m.previewRenderHeight() + m.chatRows()
-
-	// Column headers
-	hitsHead := ""
-	if m.hasFreeWords() {
-		hitsHead = fmt.Sprintf("  %*s", colHits, "HITS")
-	}
-	b.WriteString(fmt.Sprintf("  \033[90m%-*s  %-*s  %-*s  %-*s  %*s  %*s  %*s%s\033[0m\n",
-		colWhen, "WHEN", colProject, "PROJECT", m.topicColWidth(), strings.Repeat(" ", colMarks)+"TOPIC", colModel, "MODEL", colSize, "SIZE", colCtx, "CTX", colMsgs, "MSGS", hitsHead+fmt.Sprintf("  %*s", colPRs, "PRS")))
-	b.WriteString(strings.Repeat("─", m.width))
-	b.WriteString("\n")
-
-	rows := m.listRows()
-	v := m.listView(rows, listHeight)
-	top, size, bar := scrollThumb(len(rows), v.start, v.body)
-	for y := range listHeight {
-		line := ""
-		slot, i, r := v.at(y)
-		switch {
-		case slot == slotFold: // the pinned heading on the top row, the list below it
-			line = m.stickyText(*v.fold)
-		case slot == slotRule:
-			line = " " + selRule(m.width-2)
-		case slot == slotSel: // the selection, pinned while its row is out of view
-			line = selectedStyle.Render(padRight("  "+m.formatListItem(m.pinnedItem(), true), m.width-1))
-		case i < len(rows) && rows[i].item < 0:
-			line = rows[i].header
-		case i < len(rows):
-			isSelected := rows[i].item == m.cursor
-			line = "  " + m.formatListItem(m.filtered[rows[i].item], isSelected)
-			if isSelected {
-				// Pad to full width for selection highlight
-				line = selectedStyle.Render(padRight(line, m.width-1)) // the highlight marks it, no >
-			}
-		}
-		if bar {
-			line = withBar(line, m.width, barCell(r, top, size))
-		}
-		b.WriteString(line + "\n")
-	}
-
-	// Preview section
-	b.WriteString(strings.Repeat("─", m.width))
-	b.WriteString("\n")
-
-	if len(m.filtered) > 0 {
-		rows := min(m.chatRows(), max(previewHeight, 0))
-		above := max(previewHeight-rows, 0)
-		preview := m.renderPreview(m.filtered[m.cursor], above)
-		if rows > 0 {
-			// Pin the message box to the bottom whatever the preview's length.
-			lines := strings.Split(preview, "\n")
-			for len(lines) < above {
-				lines = append(lines, "")
-			}
-			lines = append(lines[:above], fitPane(strings.Split(m.chatView(), "\n"), rows)...)
-			preview = strings.Join(lines, "\n")
-		}
-		b.WriteString(preview)
-	}
-
+	b.WriteString(m.sidebarView())
 	return b.String()
 }
 
-// Fixed list column widths. TOPIC is the flex column - it absorbs the rest of
-// the terminal width (see topicColWidth).
-const (
-	colWhen    = 8 // longest is "12mo ago"
-	colProject = 22
-	colModel   = 12
-	colCtx     = 5
-	colMsgs    = 5
-	colPRs     = 14 // "✓1 ✗1 ◷1 ○1 +3", or "☐ 2 ✓1 ◷1" with todos keeping it running
-	colHits    = 5  // "⌕123"
-	colSize    = 6
-	colGap     = 2 // spaces between columns
-	listIndent = 2 // leading "  " on each row
-	numGaps    = 7
-	colMarks   = 4 // the agent's glyph (✻ ⬡), a space, the state's symbol (◐ » ? ● ○) or a space, a space
-)
+// colMarks is the cells a row's marks take before its title: the agent's
+// glyph (✻ ⬡), a space, the state's symbol (◐ » ? ● ○) or a space, a space.
+const colMarks = 4
 
 // searching: a search is typed, so HITS has something to count.
 // searchQuery is the search as typed with the spaces around it trimmed: the
@@ -4484,78 +4328,6 @@ const (
 func (m model) searchQuery() string { return strings.TrimSpace(m.textInput.Value()) }
 
 func (m model) searching() bool { return m.searchQuery() != "" }
-
-// topicColWidth flexes the TOPIC column to fill the terminal width.
-func (m model) topicColWidth() int {
-	used := listIndent + colWhen + colProject + colModel + colCtx + colMsgs + colPRs + colSize + numGaps*colGap + 1 // +1: the scrollbar
-	if m.hasFreeWords() {                                                                                           // HITS only means something with words to find
-		used += colHits + colGap
-	}
-	if w := m.width - used; w > 10 {
-		return w
-	}
-	return 10
-}
-
-func (m model) formatListItem(item listItem, selected bool) string {
-	project := transcript.Truncate(projectName(item.conv.Cwd), colProject)
-
-	// The topic column: a ! in its first cell when the last action errored
-	// (errMark), then with ^T G an indent under the folder's header, the
-	// tree's connector, the agent's glyph and the state's symbol (listMarks),
-	// and the title, as in the sidebar.
-	errMark, colouredErr := m.errMark(item.conv)
-	marks, colouredMarks := m.listMarks(item)
-	conn, _ := rowConn(item)
-	if m.grouped {
-		conn = "  " + conn
-	}
-	mw := colMarks + ansi.StringWidth(conn)
-	tw := m.topicColWidth()
-	title := listTopic(item.conv, tw-mw)
-
-	// transcript.Message count
-	msgs := len(item.conv.Messages)
-
-	// Number of messages containing the query (memoised per query).
-	hits := ""
-	if m.hasFreeWords() {
-		hits = fmt.Sprintf("  %*s", colHits, hitGlyph+fmt.Sprint(m.hitCount(item)))
-	}
-
-	size := transcript.FormatBytes(item.conv.Size)
-
-	when := transcript.FormatAgo(item.conv.LastTimestamp, time.Now())
-
-	ctx := transcript.FormatTokens(item.conv.ContextTokens)
-	model := transcript.Truncate(transcript.ShortModel(item.conv), colModel)
-
-	// Format: when | project | topic | model | size | ctx | msgs | hits | prs (aligned columns)
-	if selected {
-		return fmt.Sprintf("%-*s  %-*s %s%s%-*s  %-*s  %*s  %*s  %*d%s",
-			colWhen, when, colProject, project, errMark, conn+marks, tw-mw, title, colModel, model, colSize, size, colCtx, ctx, colMsgs, msgs, hits+"  "+m.tableStatusCell(item.conv, false))
-	}
-	// Pad before colouring so the escape codes don't eat into the column width.
-	topic := colouredErr + greyText(conn) + colouredMarks + padRight(paintTitle(title, m.titleColour(item)), tw-mw)
-	// CTX is coloured by how full the context is (see ctxColour).
-	ctxCode, flash := transcript.CtxColour(item.conv.ContextTokens, item.conv.WindowSize())
-	if flash && time.Now().Unix()%2 == 1 {
-		ctxCode = "2;31" // flashing: dim every other second
-	}
-	return fmt.Sprintf("\033[90m%-*s\033[0m  \033[1;33m%-*s\033[0m %s  \033[37m%-*s\033[0m  \033[35m%*s\033[0m  \033["+ctxCode+"m%*s\033[0m  %*d\033[36m%s\033[0m  %s",
-		colWhen, when, colProject, project, topic, colModel, model, colSize, size, colCtx, ctx, colMsgs, msgs, hits, m.tableStatusCell(item.conv, true))
-}
-
-// tableStatusCell is statusCell right-aligned in the PRS column, cut at its
-// end (…) on the rare row with four or more PR groups and todos, so titles
-// keep their width and nothing past it moves.
-func (m model) tableStatusCell(conv transcript.Conversation, coloured bool) string {
-	s := m.statusCell(conv, coloured, true)
-	if ansi.StringWidth(s) > colPRs {
-		s = ansi.Truncate(s, colPRs, "…") + "\033[0m"
-	}
-	return strings.Repeat(" ", max(colPRs-ansi.StringWidth(s), 0)) + s
-}
 
 // nestPrefix marks a session started by the one above it: "└ ", indented
 // two more per level below the first.
@@ -4685,16 +4457,12 @@ func (m model) sidebarView() string {
 	return strings.Join(lines, "\n")
 }
 
-// rowsPerItem is how many screen rows a session takes in the list.
-func (m model) rowsPerItem() int {
-	if m.table {
-		return 1
-	}
-	return 2
-}
+// rowsPerItem is how many screen rows a session takes in the list: its
+// title, then its grey line.
+func (m model) rowsPerItem() int { return 2 }
 
 // listRow is one screen row of the list: row part of session item, or, when
-// item is -1, a group's header.
+// item is -1, a section's header, a blank row or a "N closed" line.
 type listRow struct {
 	item, part int
 	header     string
@@ -4706,18 +4474,16 @@ type listRow struct {
 
 // listRows lays the list out in screen rows: a header before each section
 // (after a blank row, except the first; none over the rest, the
-// list itself, or a lone session named as the section, namesSection), and with ^T G before each folder within it (sortList keeps a
-// section's and a group's sessions together).
+// list itself, or a lone session named as the section, namesSection);
+// sortList keeps a section's sessions together.
 func (m model) listRows() []listRow {
-	counts := map[group]int{}
 	sections := map[int]int{}
 	for i := range m.filtered {
-		counts[groupOf(&m.filtered[i])]++
 		if s := sectionOf(m.filtered[i].familyState); s != orchestratorSec || m.filtered[i].depth == 0 {
 			sections[s]++ // the orchestrator section counts its trees
 		}
 	}
-	rows := make([]listRow, 0, len(m.filtered)*m.rowsPerItem()+2*len(sections)+len(counts))
+	rows := make([]listRow, 0, len(m.filtered)*m.rowsPerItem()+2*len(sections))
 	topLine := func(l closedLine) listRow {
 		return listRow{item: -1, header: m.closedLineText(l), fold: l.id, foldName: l.name, line: l, in: l.in}
 	}
@@ -4746,9 +4512,6 @@ func (m model) listRows() []listRow {
 			if sec.name != "" && !namesSection(sec.name, sections[s], it) {
 				rows = append(rows, listRow{item: -1, header: fmt.Sprintf("  \033[%sm%s\033[0m \033[90m%d\033[0m", sec.colour, sec.name, sections[s])})
 			}
-		}
-		if k := groupOf(it); m.grouped && it.familyState >= 0 && !it.inTopFold && (i == 0 || k != groupOf(&m.filtered[i-1])) {
-			rows = append(rows, listRow{item: -1, header: fmt.Sprintf("    \033[1;37m%s\033[0m \033[90m%d\033[0m", projectName(groupKey(it.familyCwd)), counts[k])})
 		}
 		if l := it.lineBefore; l != nil && l.open { // open: it heads the closed rows, inside their section
 			rows = append(rows, topLine(*l))
@@ -4856,14 +4619,15 @@ func (m *model) noteListTop() {
 	m.listTop = m.listStart(m.listRows(), h) // listView pins a heading from here
 }
 
-// groupKey is the folder a session is grouped under: its working directory,
-// with a worktree under .claude/worktrees counted as its repo.
+// groupKey is the folder a session belongs to (reorg's folders, the in:
+// filter): its working directory, with a worktree under .claude/worktrees
+// counted as its repo.
 func groupKey(cwd string) string { return transcript.GroupFolder(cwd) }
 
 // sidebarRow is one session in the sidebar, w wide, on two rows: its marks
 // and title (and HITS while searching), then a grey line of when it was
 // last active, its context and project, with its open todos and open PRs'
-// counts on the right (merged ones are in the preview, ^O and the table).
+// counts on the right (merged ones are in the preview and ^O).
 // Short of room the grey line drops its context first, then the counts
 // (once the project is down to projectMin), and only then cuts the project
 // further; the age always stays (greyRow).
@@ -4878,17 +4642,13 @@ func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 		colouredHits = "\033[36m" + hits + "\033[0m"
 	}
 	// One cell of margin before the row, a red ! when its last action errored
-	// (errMark), so the glyphs sit under the search's >; with ^T G two more,
-	// so sessions sit in from their folder's header. Then the tree's
+	// (errMark), so the glyphs sit under the search's >. Then the tree's
 	// connector (rowConn: │ ├ └ in an orchestrator's tree, └ for a spawned
 	// session), the agent's glyph, the state's symbol and the title, so the
 	// state reads with its name and never crosses the tree's lines. The grey
 	// row carries the │ down.
 	errMark, colouredErr := m.errMark(conv)
 	blank := " "
-	if m.grouped {
-		blank = "   "
-	}
 	lead, colouredLead := errMark+blank[1:], colouredErr+blank[1:]
 	conn, greyConn := rowConn(item)
 	mw := ansi.StringWidth(marks)
@@ -4897,7 +4657,7 @@ func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 	topic := padRight(title, tw)
 	colouredTopic := padRight(paintTitle(title, m.titleColour(item)), tw)
 	marks, colouredMarks = conn+marks, greyText(conn)+colouredMarks
-	prs := m.statusCell(conv, !selected, false) // its todos keeping it running, then its open PRs
+	prs := m.statusCell(conv, !selected) // its todos keeping it running, then its open PRs
 	stats := strings.TrimSuffix(transcript.FormatAgo(conv.LastTimestamp, time.Now()), " ago")
 	if item.cooling { // it goes behind the closed line once closedCooldown has passed
 		stats = "closed " + stats
@@ -4973,15 +4733,14 @@ func greyRow(age, ctx, mid, project, cell string, room int) (stats, prs string) 
 const projectMin = 12
 
 // headedBy: the header above item already names its folder, so its grey row
-// needn't: with ^T G, a session in its folder's group (a worktree's own name
-// still differs, and stays), and the orchestrator under its own section, whose
-// folder is named after it.
+// needn't: the orchestrator under its own section, whose folder is named
+// after it.
 func (m model) headedBy(item listItem) bool {
 	name := projectName(item.conv.Cwd)
 	if sectionOf(item.familyState) == orchestratorSec {
 		return name == orchestratorSection.name
 	}
-	return m.grouped && item.familyState >= 0 && name == projectName(groupKey(item.familyCwd))
+	return false
 }
 
 // projectName is the last part of a session's working directory.
@@ -5126,8 +4885,9 @@ func (m *model) pruneConversation() {
 }
 
 type settings struct {
-	Table     bool `json:"table,omitempty"`
-	Grouped   bool `json:"grouped,omitempty"`
+	// table and grouped, from a ccs with the table (^T T) or folder groups
+	// (^T G), aren't fields: an old file loads with them ignored and the next
+	// save drops them.
 	AutoFocus bool `json:"auto_focus,omitempty"`
 	// AutoFocusTarget (^T A) is where auto-focus brings a waiting session
 	// up: ccs, tab or both; kept while it's off, so the picker starts there.
@@ -5175,7 +4935,7 @@ const keyLayout = 4
 // keysMoved says, for each layout after the first (keysMoved[n-2] for
 // layout n), where the keys it moved went.
 var keysMoved = []string{
-	"views and tools are ^T now (^T T table, ^T V remote, ^T A auto-focus…); ^X A another agent, ^X S send now",
+	"views and tools are ^T now (^T L list, ^T V remote, ^T A auto-focus…); ^X A another agent, ^X S send now",
 	"Esc only leaves the message box, never interrupting a busy session",
 	"^X ^C (Ctrl held for both) interrupts a busy session; ^X Esc only cancels the chord, and ^X C is the closed fold",
 }
@@ -5208,7 +4968,7 @@ func (s settings) autoUpdateOn() bool {
 
 func (m model) settings() settings {
 	auto := m.autoUpdate
-	return settings{Table: m.table, Grouped: m.grouped, AutoFocus: m.autoFocus, AutoFocusTarget: m.autoFocusTarget, Notify: m.notify, HideSidebar: m.hideSidebar, RealPane: m.realPane, OpenClosed: m.openFolds(), HeaderOpen: !m.headerCollapsed, ShowSteps: !m.foldSteps, AutoUpdate: &auto, LaunchAgent: m.launchAgent, KeyLayout: keyLayout, Web: m.webOn}
+	return settings{AutoFocus: m.autoFocus, AutoFocusTarget: m.autoFocusTarget, Notify: m.notify, HideSidebar: m.hideSidebar, RealPane: m.realPane, OpenClosed: m.openFolds(), HeaderOpen: !m.headerCollapsed, ShowSteps: !m.foldSteps, AutoUpdate: &auto, LaunchAgent: m.launchAgent, KeyLayout: keyLayout, Web: m.webOn}
 }
 
 // loadSettings reads them; a missing or unreadable file means the defaults.

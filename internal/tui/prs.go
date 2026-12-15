@@ -92,14 +92,12 @@ func (m model) prCounts(conv transcript.Conversation) (n [prDraft + 1]int) {
 	return
 }
 
-// prCell is the PRS column: "✓1 ✗1 ◷1 ○1 +3" (ready, needing you, waiting,
-// draft, merged; closed ones are in the preview's PR lines and ^O), blank
-// when there are none. Every
-// count has its glyph (the ? help lists them, legendLines). Plain for the
-// selected row, else coloured.
+// prCell is a session's PR counts: "✓1 ✗1 ◷1 ○1 +3" (ready, needing you,
+// waiting, draft, merged; closed ones are in the preview's PR lines and ^O),
+// "" when there are none. Every count has its glyph (the ? help lists them,
+// legendLines). Plain or coloured.
 func (m model) prCell(conv transcript.Conversation, coloured bool) string {
-	s := prCountText(m.prCounts(conv), coloured)
-	return strings.Repeat(" ", max(colPRs-ansi.StringWidth(s), 0)) + s
+	return prCountText(m.prCounts(conv), coloured)
 }
 
 // prCountText is counts by group as the PRS column writes them: "✓1 ✗1 ◷1

@@ -230,7 +230,7 @@ func (c *previewCache) stampAt(line int) string {
 }
 
 // hitCounter memoises HITS (messages containing the query) per conversation for
-// the current query, so formatListItem doesn't rescan every visible row's
+// the current query, so sidebarRow doesn't rescan every visible row's
 // messages on every frame. Pointer-held so it survives model value copies.
 type hitCounter struct {
 	query string

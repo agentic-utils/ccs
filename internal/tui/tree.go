@@ -442,11 +442,7 @@ func (m model) stickyText(l closedLine) string {
 // have, the label (▸ N closed) in foldColour, and " · " and the key hint
 // dim, as key hints are elsewhere (nothing after the label with no hint).
 func (m model) foldLine(conn, label, hint string) string {
-	lead := " "
-	if m.grouped {
-		lead = "   "
-	}
-	out := lead
+	out := " "
 	if conn != "" {
 		out += "\033[90m" + conn + "\033[0m"
 	}
@@ -479,7 +475,7 @@ func treeLines(it listItem) (title, grey string) {
 // rowConn is what goes between a row's margin and its agent's glyph, on its
 // title line and on its grey line: in an orchestrator's tree its connector
 // (treeLines), elsewhere a spawned session's └ (nestPrefix, with spaces of
-// its width below it), in both layouts. A folded row's foldDepth indents it
+// its width below it). A folded row's foldDepth indents it
 // further outside a tree.
 func rowConn(it listItem) (title, grey string) {
 	if inTree(it) {
@@ -603,7 +599,7 @@ func (m *model) runningNow(c transcript.Conversation) bool {
 func (m *model) foldTop() {
 	m.topFoldEnd = nil
 	for i := range m.filtered {
-		m.filtered[i].lineBefore, m.filtered[i].inTopFold = nil, false
+		m.filtered[i].lineBefore = nil
 	}
 	if m.searching() || !foldsTop {
 		return
@@ -653,7 +649,6 @@ func (m *model) foldTop() {
 	for _, f := range shut[:shown] {
 		for i := f[0]; i < f[1]; i++ {
 			it := &m.filtered[i]
-			it.inTopFold = true
 			if it.fold == nil {
 				it.fold = line
 			}

@@ -248,11 +248,10 @@ func TestCodexRowsAndPreview(t *testing.T) {
 			t.Errorf("%s must be one cell wide", g)
 		}
 	}
-	// The table's rows stay aligned whatever the agent.
-	m.table = true
-	a, b := m.formatListItem(m.filtered[0], true), m.formatListItem(m.filtered[1], true)
-	if ansi.StringWidth(a) != ansi.StringWidth(b) {
-		t.Errorf("rows differ in width: %d and %d", ansi.StringWidth(a), ansi.StringWidth(b))
+	// The sidebar's rows stay aligned whatever the agent.
+	a, b := m.sidebarRow(m.filtered[0], true, 40), m.sidebarRow(m.filtered[1], true, 40)
+	if ansi.StringWidth(a[0]) != ansi.StringWidth(b[0]) {
+		t.Errorf("rows differ in width: %d and %d", ansi.StringWidth(a[0]), ansi.StringWidth(b[0]))
 	}
 }
 

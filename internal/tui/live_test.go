@@ -315,8 +315,8 @@ func TestT3SessionOpensInT3(t *testing.T) {
 	m.live = map[string]bool{"t3": true}
 	m.hosts = map[string]string{"t3": "T3 Code"}
 	m.chatStatus = map[string]sessions.SessionStat{"t3": {Status: "idle"}}
-	if v := strip2(m.View()); !strings.Contains(v, "✻   from t3") || strings.Contains(v, "○") || !strings.Contains(v, "in T3 Code ·") {
-		t.Errorf("one ccs can open gets no hollow mark (its section says idle) and says where it runs:\n%s", v)
+	if v := strip2(m.View()); !strings.Contains(v, "✻ ○ from t3") || !strings.Contains(v, "in T3 Code ·") {
+		t.Errorf("idle, it has idle's ○ and says where it runs:\n%s", v)
 	}
 	dir := t.TempDir()
 	old := sessions.GetSessionsDir

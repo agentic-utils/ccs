@@ -3961,7 +3961,8 @@ func legendLines() string {
 		item(askedGlyph, askedColour, "asked something"),
 		item(busyGlyph, amber, "working"),
 		item(doneGlyph, doneColour, "done, unread"),
-		item("○", "32", "in another app"),
+		item(idleGlyph, idleColour, "idle"),
+		item(closedGlyph, closedColour, "not running"),
 	}, "  ") + "\n\033[90mcounts:\033[0m  " + strings.Join([]string{
 		item(hitGlyph, "36", "search hits"),
 		item(todoGlyph, todoColour, "open todos keeping it running"),
@@ -4318,7 +4319,7 @@ func (m model) viewScreen() string {
 }
 
 // colMarks is the cells a row's marks take before its title: the agent's
-// glyph (✻ ⬡), a space, the state's symbol (◐ » ? ● ○) or a space, a space.
+// glyph (✻ ⬡), a space, the state's symbol (» ? ◐ ● ○ ·), a space.
 const colMarks = 4
 
 // searching: a search is typed, so HITS has something to count.
@@ -4362,23 +4363,14 @@ func (m model) errMark(conv transcript.Conversation) (string, string) {
 }
 
 // stateCell is the one cell after the agent's glyph: the state's symbol
-// (stateMark) in the title's colour, so the state never rests on colour
-// alone; with none, a running session in an app ccs can't open shows a
-// hollow ○ (its grey row names the app either way); else a space, so names
-// at one depth stay lined up. Plain and coloured.
+// (stateMark) in its colour, so the state never rests on colour alone.
+// Every row has one, so names at one depth line up with no blank cell. A
+// session in an app ccs can't open says so on its grey row (in <app>), not
+// here. Plain and coloured.
 // ponytail: the glyphs are ambiguous-width, so a marked row may sit one
 // cell off on CJK-width terminals - cosmetic only.
 func (m model) stateCell(item listItem) (string, string) {
-	conv := item.conv
 	glyph, colour := m.stateMark(item)
-	if glyph == "" && m.live[conv.SessionID] {
-		if h := m.hostedApp(conv.SessionID); h != "" && h != sessions.T3App {
-			glyph, colour = "○", "32"
-		}
-	}
-	if glyph == "" {
-		return " ", " "
-	}
 	return glyph, "\033[" + colour + "m" + glyph + "\033[0m"
 }
 

@@ -143,6 +143,11 @@ func TestMain(m *testing.M) {
 	proc.TTYOf = func(int) string { return "" }
 	proc.SignalPID = func(int, syscall.Signal) error { return errors.New("tests signal nothing") }
 	github.Login = func() (string, error) { return "", errors.New("tests ask gh nothing") }
+	// Every repo allows merge commits unless a test says otherwise; GitHub is never asked.
+	prMergesCached = func(string) (github.RepoMerges, bool) { return github.RepoMerges{Merge: true}, true }
+	prMergesLookup = func(string) (github.RepoMerges, error) {
+		return github.RepoMerges{}, errors.New("tests ask gh nothing")
+	}
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)

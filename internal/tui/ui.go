@@ -398,12 +398,13 @@ type model struct {
 	linksTop    int             // the first of linksShown in view (linksView keeps the cursor in it)
 	linksSub    int             // how far a highlighted list item taller than the popup's list is scrolled within itself
 	// PR actions on its PR rows (practions.go).
-	popChord  bool                 // ^X pressed in the popup: the next key picks a PR action
-	prAsk     *prAsk               // an action waiting for y/n
-	prActing  string               // the PR an action is running on
-	prActNote string               // the last action's outcome, until the next key
-	prActBad  bool                 // prActNote is a failure
-	prActedAt map[string]time.Time // when an action here last saw each PR's state
+	popChord     bool                 // ^X pressed in the popup: the next key picks a PR action
+	prAsk        *prAsk               // an action waiting for y/n
+	prActing     string               // the PR an action is running on
+	prActNote    string               // the last action's outcome, until the next key
+	prActBad     bool                 // prActNote is a failure
+	prMergesWait *prMergesWait        // a merge key waiting for its repo's merge settings
+	prActedAt    map[string]time.Time // when an action here last saw each PR's state
 
 	paletteOpen   bool            // the command palette (^T F, palette.go) owns the keyboard
 	paletteInput  textinput.Model // filters its rows (paletteShown)
@@ -2187,6 +2188,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case prActDoneMsg:
 		m.applyPRAct(msg)
 		return m, nil
+
+	case prMergesMsg:
+		return m.applyPRMerges(msg), nil
 
 	case tea.FocusMsg: // terminals that report focus; without it ccs counts as focused
 		m.blurred = false

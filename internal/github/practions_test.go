@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/agentic-utils/ccs/internal/state"
 )
 
 // prActEnv stubs gh, the lookup and the notice sender for ActOnPR: ran is
@@ -63,7 +65,7 @@ func TestActOnPRRunsGHThenTellsLiveOwners(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	r := ActOnPR(ActMerge, claimA)
+	r := ActOnPR(ActMerge, claimA, "")
 	if r.Err != nil {
 		t.Fatal(r.Err)
 	}
@@ -86,7 +88,7 @@ func TestActOnPRFailureTellsNobody(t *testing.T) {
 	for pid := range live {
 		claimAs(t, live, pid, claimA)
 	}
-	r := ActOnPR(ActAdmin, claimA)
+	r := ActOnPR(ActAdmin, claimA, "")
 	if r.Err == nil || !strings.Contains(r.Err.Error(), "not mergeable") {
 		t.Errorf("gh's failure comes back: %v", r.Err)
 	}
@@ -101,7 +103,7 @@ func TestActOnPRNoticeFailureIsNamed(t *testing.T) {
 		claimAs(t, live, pid, claimA)
 	}
 	SendPRNotice = func(PRClaim, string) error { return errors.New("it has no message socket") }
-	r := ActOnPR(ActClose, claimA)
+	r := ActOnPR(ActClose, claimA, "")
 	if r.Err != nil || len(r.Told) != 0 || len(r.TellErr) != 1 || !strings.Contains(r.TellErr[0], "alpha: it has no message socket") {
 		t.Errorf("a notice that can't be sent is named, the action still done: %+v", r)
 	}
@@ -109,7 +111,7 @@ func TestActOnPRNoticeFailureIsNamed(t *testing.T) {
 
 func TestActOnPRRefusesWhatIsntAPR(t *testing.T) {
 	_, ran, _ := prActEnv(t, nil)
-	if r := ActOnPR(ActMerge, "https://example.com/x"); r.Err == nil || len(*ran) != 0 {
+	if r := ActOnPR(ActMerge, "https://example.com/x", ""); r.Err == nil || len(*ran) != 0 {
 		t.Errorf("only a PR address reaches gh: %v %v", r.Err, *ran)
 	}
 }
@@ -122,3 +124,120 @@ func TestPRActionNoticeIsAutomatic(t *testing.T) {
 
 // ccsSenderName is the from-name a message the user typed in ccs carries.
 const ccsSenderName = "the user, via ccs"
+
+// repoMergesEnv empties the per-process cache of repos' merge settings and
+// stubs gh with bodies, a repo's settings by path; calls counts each ask.
+func repoMergesEnv(t *testing.T, bodies map[string]string) (calls *int) {
+	t.Helper()
+	oldRun, oldSettings := RunGH, state.SettingsPath
+	repoMergesMu.Lock()
+	oldCache := repoMerges
+	repoMerges = map[string]RepoMerges{}
+	repoMergesMu.Unlock()
+	calls = new(int)
+	state.SettingsPath = t.TempDir() + "/settings.json"
+	RunGH = func(args ...string) ([]byte, error) {
+		*calls++
+		if len(args) > 1 {
+			if b, ok := bodies[args[1]]; ok {
+				return []byte(b), nil
+			}
+		}
+		return nil, errors.New("exit status 1: gh: Not Found (HTTP 404)")
+	}
+	t.Cleanup(func() {
+		RunGH, state.SettingsPath = oldRun, oldSettings
+		repoMergesMu.Lock()
+		repoMerges = oldCache
+		repoMergesMu.Unlock()
+	})
+	return calls
+}
+
+func TestRepoMergesReadOncePerRepo(t *testing.T) {
+	calls := repoMergesEnv(t, map[string]string{
+		"repos/acme/widgets": `{"allow_merge_commit":false,"allow_squash_merge":true,"allow_rebase_merge":true}`,
+		"repos/acme/gadgets": `{"allow_merge_commit":true,"allow_squash_merge":false,"allow_rebase_merge":false}`,
+	})
+	pr := "https://github.com/acme/widgets/pull/4"
+	if _, ok := CachedRepoMerges(pr); ok {
+		t.Fatal("nothing cached before the first ask")
+	}
+	r, err := LookupRepoMerges(pr)
+	if err != nil || r.Merge || !slices.Equal(r.Others(), []MergeMethod{MethodSquash, MethodRebase}) {
+		t.Fatalf("a repo with merge commits off: %+v %v", r, err)
+	}
+	asked := *calls
+	if r2, err := LookupRepoMerges("https://github.com/acme/widgets/pull/9"); err != nil || r2 != r || *calls != asked {
+		t.Errorf("a second PR in the same repo is answered from the cache: %+v %v, %d calls", r2, err, *calls)
+	}
+	if c, ok := CachedRepoMerges(pr); !ok || c != r {
+		t.Errorf("the cache holds it: %+v %v", c, ok)
+	}
+	if g, err := LookupRepoMerges("https://github.com/acme/gadgets/pull/1"); err != nil || !g.Merge || len(g.Others()) != 0 || *calls == asked {
+		t.Errorf("another repo is asked on its own: %+v %v", g, err)
+	}
+}
+
+func TestRepoMergesFailureIsNotCached(t *testing.T) {
+	calls := repoMergesEnv(t, map[string]string{"repos/acme/hidden": `{"name":"hidden"}`})
+	for _, pr := range []string{"https://github.com/acme/missing/pull/1", "https://github.com/acme/hidden/pull/1"} {
+		if _, err := LookupRepoMerges(pr); err == nil {
+			t.Errorf("%s: a failed read, or settings GitHub left out, is an error", pr)
+		}
+		if _, ok := CachedRepoMerges(pr); ok {
+			t.Errorf("%s: a failure isn't kept", pr)
+		}
+	}
+	before := *calls
+	LookupRepoMerges("https://github.com/acme/missing/pull/1")
+	if *calls == before {
+		t.Error("the next try asks again")
+	}
+}
+
+func TestMergeArgsTakeTheMethod(t *testing.T) {
+	u := "https://github.com/acme/widgets/pull/4"
+	want := map[PRAction]string{
+		ActMerge:     "pr merge " + u + " --squash",
+		ActAutoMerge: "pr merge " + u + " --auto --squash",
+		ActAdmin:     "pr merge " + u + " --admin --squash",
+		ActClose:     "pr close " + u,
+	}
+	for a, w := range want {
+		if got := strings.Join(a.ArgsWith(u, MethodSquash), " "); got != w {
+			t.Errorf("%s: %q, want %q", a, got, w)
+		}
+	}
+	if got := strings.Join(ActAdmin.ArgsWith(u, MethodRebase), " "); got != "pr merge "+u+" --admin --rebase" {
+		t.Errorf("rebase: %q", got)
+	}
+	if got := strings.Join(ActMerge.ArgsWith(u, ""), " "); got != "pr merge "+u+" --merge" {
+		t.Errorf("no method is a merge commit: %q", got)
+	}
+}
+
+func TestActOnPRPassesTheMethodAndSaysSo(t *testing.T) {
+	live, ran, told := prActEnv(t, nil)
+	for pid := range live {
+		claimAs(t, live, pid, claimA)
+	}
+	if r := ActOnPR(ActAdmin, claimA, MethodRebase); r.Err != nil {
+		t.Fatal(r.Err)
+	}
+	if len(*ran) != 1 || !slices.Contains((*ran)[0], "--rebase") || slices.Contains((*ran)[0], "--merge") {
+		t.Errorf("gh gets the method picked: %v", *ran)
+	}
+	if len(*told) != 1 || !strings.Contains((*told)[0], "(rebase, since the repo allows no merge commits)") {
+		t.Errorf("the owner is told how it merged: %q", *told)
+	}
+}
+
+func TestMergeCommitsRefused(t *testing.T) {
+	if !MergeCommitsRefused(errors.New("exit status 1: GraphQL: Merge commits are not allowed on this repository. (mergePullRequest)")) {
+		t.Error("GitHub's refusal is recognised")
+	}
+	if MergeCommitsRefused(errors.New("exit status 1: Pull request is not mergeable")) || MergeCommitsRefused(nil) {
+		t.Error("anything else isn't")
+	}
+}

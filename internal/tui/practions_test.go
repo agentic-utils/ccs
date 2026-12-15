@@ -6,6 +6,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/github"
 )
@@ -18,7 +19,7 @@ func stubPRAct(t *testing.T, after string, err error) *[]github.PRAction {
 	t.Helper()
 	old := prActRun
 	ran := &[]github.PRAction{}
-	prActRun = func(a github.PRAction, u string) github.PRActResult {
+	prActRun = func(a github.PRAction, u string, method github.MergeMethod) github.PRActResult {
 		*ran = append(*ran, a)
 		if err != nil {
 			return github.PRActResult{Err: err}
@@ -212,3 +213,196 @@ func TestPRActKeepsItsAnswerOverAnOlderWatcherRecord(t *testing.T) {
 type errorString string
 
 func (e errorString) Error() string { return string(e) }
+
+// stubMerges makes the PR's repo allow r, known from the start (cached) or
+// only once looked up; lookups counts the lookups. err fails every lookup.
+func stubMerges(t *testing.T, r github.RepoMerges, cached bool, err error) (lookups *int) {
+	t.Helper()
+	oldCached, oldLookup := prMergesCached, prMergesLookup
+	lookups = new(int)
+	known := cached
+	prMergesCached = func(string) (github.RepoMerges, bool) {
+		if !known {
+			return github.RepoMerges{}, false
+		}
+		return r, true
+	}
+	prMergesLookup = func(string) (github.RepoMerges, error) {
+		*lookups++
+		if err != nil {
+			return github.RepoMerges{}, err
+		}
+		known = true
+		return r, nil
+	}
+	t.Cleanup(func() { prMergesCached, prMergesLookup = oldCached, oldLookup })
+	return lookups
+}
+
+// stubPRActMethods replaces prActRun, recording each method; fail is gh's
+// error for a merge commit.
+func stubPRActMethods(t *testing.T, fail error) *[]github.MergeMethod {
+	t.Helper()
+	old := prActRun
+	got := &[]github.MergeMethod{}
+	prActRun = func(a github.PRAction, u string, method github.MergeMethod) github.PRActResult {
+		*got = append(*got, method)
+		if fail != nil && (method == "" || method == github.MethodMerge) {
+			return github.PRActResult{Err: fail}
+		}
+		return github.PRActResult{Info: github.PRInfo{State: "MERGED"}, InfoOK: true}
+	}
+	t.Cleanup(func() { prActRun = old })
+	return got
+}
+
+func TestPRMergeAllowedRepoAsksForAMergeCommit(t *testing.T) {
+	lookups := stubMerges(t, github.RepoMerges{Merge: true, Squash: true, Rebase: true}, false, nil)
+	got := stubPRActMethods(t, nil)
+	m := openPop(hubModel(t))
+	m, cmd := chord(m, "m")
+	if m.prMergesWait == nil || m.prAsk != nil || !strings.Contains(strip2(m.View()), "checking which merge methods o/r allows") {
+		t.Fatalf("the repo's settings are read first, saying so: %+v", m.prAsk)
+	}
+	m = runCmd(t, m, cmd)
+	if *lookups != 1 || m.prAsk == nil || len(m.prAsk.methods) != 0 || !strings.Contains(m.prAsk.text, "with a merge commit?") {
+		t.Fatalf("a repo that allows merge commits asks as before: %+v", m.prAsk)
+	}
+	m, cmd = yes(m)
+	m = runCmd(t, m, cmd)
+	if len(*got) != 1 || (*got)[0] != "" {
+		t.Errorf("a merge commit: %v", *got)
+	}
+	m.prActNote = ""
+	m.prs[hubPR] = github.PRInfo{State: "OPEN", MergeState: "CLEAN"}
+	if m, cmd = chord(m, "m"); cmd != nil || m.prAsk == nil || *lookups != 1 {
+		t.Errorf("known settings ask at once, never read again: %v %+v %d", cmd != nil, m.prAsk, *lookups)
+	}
+}
+
+func TestPRMergeOffOffersOnlyAllowedMethods(t *testing.T) {
+	stubMerges(t, github.RepoMerges{Squash: true, Rebase: true}, true, nil)
+	got := stubPRActMethods(t, nil)
+	m := openPop(hubModel(t))
+	m, cmd := chord(m, "m")
+	if cmd != nil || m.prAsk == nil || len(m.prAsk.methods) != 2 || m.prAsk.red {
+		t.Fatalf("merge commits off: a choice of the repo's methods: %+v", m.prAsk)
+	}
+	v := strip2(m.View())
+	if !strings.Contains(v, "Merge commits are off in o/r") || !strings.Contains(v, "s squash") || !strings.Contains(v, "r rebase") || !strings.Contains(v, "n cancel") || strings.Contains(v, "y yes") {
+		t.Errorf("the question says merge commits are off and offers squash, rebase and cancel:\n%s", v)
+	}
+	m, cmd = yes(m)
+	if cmd != nil || m.prAsk == nil {
+		t.Fatal("y isn't an answer to the choice")
+	}
+	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
+	runCmd(t, m, cmd)
+	if len(*got) != 1 || (*got)[0] != github.MethodSquash {
+		t.Errorf("s squashes: %v", *got)
+	}
+}
+
+func TestPRAdminMergeOffOffersRebaseOnlyInRed(t *testing.T) {
+	stubMerges(t, github.RepoMerges{Rebase: true}, true, nil)
+	got := stubPRActMethods(t, nil)
+	m := openPop(hubModel(t))
+	m, _ = chord(m, "a")
+	if m.prAsk == nil || m.prAsk.act != github.ActAdmin || !m.prAsk.red || len(m.prAsk.methods) != 1 || m.prAsk.methods[0] != github.MethodRebase {
+		t.Fatalf("admin merge, merge commits off, only rebase allowed: a red choice of rebase: %+v", m.prAsk)
+	}
+	if v := strip2(m.View()); strings.Contains(v, "s squash") || !strings.Contains(v, "r rebase") {
+		t.Errorf("only the methods the repo allows:\n%s", v)
+	}
+	if !strings.Contains(m.prActLine(90), "\033[1;31m") {
+		t.Error("the admin question stays red")
+	}
+	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
+	if cmd != nil || m.prAsk == nil {
+		t.Fatal("a method the repo doesn't allow isn't a key")
+	}
+	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
+	runCmd(t, m, cmd)
+	if len(*got) != 1 || (*got)[0] != github.MethodRebase {
+		t.Errorf("r rebases: %v", *got)
+	}
+}
+
+func TestPRAutoMergeOffCancels(t *testing.T) {
+	stubMerges(t, github.RepoMerges{Squash: true}, true, nil)
+	got := stubPRActMethods(t, nil)
+	m := hubModel(t)
+	m.prs[hubPR] = github.PRInfo{State: "OPEN", MergeState: "BLOCKED", Checks: "PENDING"}
+	m = openPop(m)
+	m, _ = chord(m, "m")
+	if m.prAsk == nil || m.prAsk.act != github.ActAutoMerge || len(m.prAsk.methods) != 1 {
+		t.Fatalf("auto-merge with merge commits off asks for a method: %+v", m.prAsk)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.prAsk != nil || len(*got) != 0 || !m.linksOpen {
+		t.Error("esc cancels, nothing run")
+	}
+}
+
+func TestPRMergeUnreadSettingsTriesAMergeCommitThenAsks(t *testing.T) {
+	lookups := stubMerges(t, github.RepoMerges{}, false, errorString("HTTP 403"))
+	got := stubPRActMethods(t, errorString("exit status 1: GraphQL: Merge commits are not allowed on this repository. (mergePullRequest)"))
+	m := openPop(hubModel(t))
+	m, cmd := chord(m, "a")
+	m = runCmd(t, m, cmd)
+	if *lookups != 1 || m.prAsk == nil || len(m.prAsk.methods) != 0 || !strings.Contains(m.prAsk.text, "as admin?") {
+		t.Fatalf("settings that can't be read ask as before: %+v", m.prAsk)
+	}
+	m, cmd = yes(m)
+	m = runCmd(t, m, cmd)
+	if len(*got) != 1 || (*got)[0] != "" {
+		t.Fatalf("a merge commit is tried first: %v", *got)
+	}
+	if m.prAsk == nil || !m.prAsk.red || len(m.prAsk.methods) != 2 || !strings.Contains(m.prAsk.text, "refused a merge commit") {
+		t.Fatalf("GitHub's refusal offers the choice then: %+v %q", m.prAsk, m.prActNote)
+	}
+	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
+	runCmd(t, m, cmd)
+	if len(*got) != 2 || (*got)[1] != github.MethodSquash {
+		t.Errorf("then the method picked: %v", *got)
+	}
+}
+
+func TestPRActionLongFailureWrapsInFull(t *testing.T) {
+	long := "exit status 1: GraphQL: Pull request is not mergeable because the base branch requires every conversation to be resolved and two approving reviews from code owners (mergePullRequest)"
+	stubPRAct(t, "", errorString(long))
+	m := openPop(hubModel(t))
+	m, _ = chord(m, "m")
+	m, cmd := yes(m)
+	m = runCmd(t, m, cmd)
+	width := m.linksView().width
+	lines := m.prActLines(width)
+	if len(lines) < 2 {
+		t.Fatalf("a long failure wraps onto more lines: %q", lines)
+	}
+	joined := ""
+	for _, l := range lines {
+		if w := ansi.StringWidth(l); w > width {
+			t.Errorf("a line wider than the popup (%d > %d): %q", w, width, l)
+		}
+		joined += " " + strings.TrimSpace(ansi.Strip(l))
+	}
+	if !strings.Contains(strings.Join(strings.Fields(joined), " "), "couldn't merge r#7: "+long) || strings.Contains(joined, "…") {
+		t.Errorf("the whole failure is shown, nothing cut: %q", joined)
+	}
+	if v := strip2(m.View()); !strings.Contains(v, "↑↓ move") || !strings.Contains(v, "(mergePullRequest)") {
+		t.Errorf("the hint row stays on screen with the failure's end:\n%s", v)
+	}
+}
+
+func TestPRActionHugeFailureIsCapped(t *testing.T) {
+	stubPRAct(t, "", errorString(strings.Repeat("a very long gh failure ", 80)))
+	m := openPop(hubModel(t))
+	m, _ = chord(m, "m")
+	m, cmd := yes(m)
+	m = runCmd(t, m, cmd)
+	lines := m.prActLines(m.linksView().width)
+	if len(lines) != prNoteMaxLines || !strings.Contains(ansi.Strip(lines[len(lines)-1]), "activity log") {
+		t.Errorf("at most %d lines, the last pointing at the activity log: %q", prNoteMaxLines, lines)
+	}
+}

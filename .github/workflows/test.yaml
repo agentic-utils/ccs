@@ -12,7 +12,7 @@ jobs:
 
       - uses: actions/setup-go@v7
         with:
-          go-version: "1.24"
+          go-version: "1.25"
 
       # The race detector over the whole suite: prompts are held and answered
       # across goroutines and sockets, and it costs about 10% more time.

@@ -617,6 +617,9 @@ func (m *model) applyPRs(msg prDoneMsg) {
 		m.prErr = transcript.Truncate(strings.TrimSpace(msg.err.Error()), 80)
 	}
 	for u, p := range msg.infos {
+		if m.staleAfterAct(u, p) {
+			continue // a record from before an action here: what it saw straight after stands
+		}
 		p.BlockedBy, p.ClosedAfter = github.BlockedNow(u)
 		m.prs[u] = p
 	}

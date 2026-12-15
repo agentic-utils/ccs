@@ -388,6 +388,13 @@ type model struct {
 	linksInput  textinput.Model // filters the links (linksShown)
 	linksCursor int             // into linksShown
 	linksTop    int             // the first of linksShown in view (linksView keeps the cursor in it)
+	// PR actions on its PR rows (practions.go).
+	popChord  bool                 // ^X pressed in the popup: the next key picks a PR action
+	prAsk     *prAsk               // an action waiting for y/n
+	prActing  string               // the PR an action is running on
+	prActNote string               // the last action's outcome, until the next key
+	prActBad  bool                 // prActNote is a failure
+	prActedAt map[string]time.Time // when an action here last saw each PR's state
 
 	paletteOpen   bool            // the command palette (^T F, palette.go) owns the keyboard
 	paletteInput  textinput.Model // filters its rows (paletteShown)
@@ -2164,6 +2171,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.applyPRs(msg)
 		return m, nil
 
+	case prActDoneMsg:
+		m.applyPRAct(msg)
+		return m, nil
+
 	case tea.FocusMsg: // terminals that report focus; without it ccs counts as focused
 		m.blurred = false
 		m.agentsSoon = true // background sessions' states, fresh for whoever's looking
@@ -3843,6 +3854,10 @@ func (m model) shortcuts() [][2]string {
 	}
 	add(sel, "^F", "fork it: a new session with the same history, in a new tab")
 	add(sel, "^O", "its PRs, its lists to read, links and artifacts")
+	add(sel, "^O ^X M", "on a PR row there: merge it, or auto-merge if not ready; asks first")
+	add(sel, "^O ^X D", "on a PR row there: turn it to a draft, or back to ready")
+	add(sel, "^O ^X A", "on a PR row there: merge as admin, past checks and reviews; asks")
+	add(sel, "^O ^X C", "on a PR row there: close it, or reopen a closed one; asks first")
 
 	group("^X then a key: this session")
 	if id, name, ok := m.foldOwner(m.cursor); sel && ok {

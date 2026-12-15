@@ -242,7 +242,11 @@ Key bindings:
                   A link tab filters as you type, Enter opens; a list's tab
                   is read only (up/down scroll a long one): a session keeps
                   its own lists, so message it to change one. Opens on the
-                  tab last used
+                  tab last used. On a PR row, Ctrl+X then M merges (a merge
+                  commit when it's ready, else auto-merge), D turns it to a
+                  draft or back to ready, A merges as admin past its checks
+                  and reviews, C closes or reopens it; all but D ask y/n,
+                  and a session that claims it is told
 
  Ctrl+X then a key: this session
   Ctrl+X C        Show the closed sessions under the selected session (its parent's

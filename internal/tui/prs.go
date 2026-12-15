@@ -514,7 +514,10 @@ const prParallel = 4
 
 // prCmd asks GitHub about PRs. Landing on a session refreshes its open PRs, in
 // a request of their own that never waits behind a round, and any PR not looked
-// up yet is asked about the same way. Once a
+// up yet is asked about the same way; so does each new round while it stays
+// selected. That request asks GitHub itself about any open PR the watcher
+// hasn't read within github.LandingFresh (fetchPRsFresh), so a merge the
+// watcher hasn't caught up with shows within a round. Once a
 // minute (prNext, after the last round has finished) a round asks about every
 // PR not yet merged or closed of the sessions that are live, active within
 // prScope or selected, prBatch at a time, prParallel requests at once, each
@@ -524,14 +527,15 @@ func (m *model) prCmd() tea.Cmd {
 		return nil
 	}
 	var cmds []tea.Cmd
-	fetch := func(urls []string, round bool) tea.Cmd {
-		f := m.fetchPRs
+	fetch := func(f func([]string) (map[string]github.PRInfo, error), urls []string, round bool) tea.Cmd {
 		return func() tea.Msg {
 			infos, err := f(urls)
 			return prDoneMsg{infos, err, round}
 		}
 	}
+	newRound := false
 	if m.prRound == 0 && len(m.prQueue) == 0 && time.Now().After(m.prNext) {
+		newRound = true
 		m.prNext, m.prSelAsked = time.Now().Add(transcript.RefreshInterval), map[string]bool{} // failures are retried once a round
 		cutoff := time.Now().Add(-prScope).UTC().Format(time.RFC3339)
 		selected := ""
@@ -570,7 +574,7 @@ func (m *model) prCmd() tea.Cmd {
 		var urls []string
 		for _, u := range prsOf(conv) {
 			p, have := m.prs[u]
-			if ((landed && !p.Final()) || (!have && !m.prSelAsked[u])) && len(urls) < github.PRBatch {
+			if (((landed || newRound) && !p.Final()) || (!have && !m.prSelAsked[u])) && len(urls) < github.PRBatch {
 				urls = append(urls, u)
 				m.prSelAsked[u] = true
 			}
@@ -588,12 +592,16 @@ func (m *model) prCmd() tea.Cmd {
 				m.logRound("selection", len(urls), 1)
 			}
 			m.prSelBusy = true
-			cmds = append(cmds, fetch(urls, false))
+			f := m.fetchPRs
+			if m.fetchPRsFresh != nil {
+				f = m.fetchPRsFresh
+			}
+			cmds = append(cmds, fetch(f, urls, false))
 		}
 	}
 	for m.prRound < prParallel && len(m.prQueue) > 0 {
 		m.prRound++
-		cmds = append(cmds, fetch(m.prQueue[0], true))
+		cmds = append(cmds, fetch(m.fetchPRs, m.prQueue[0], true))
 		m.prQueue = m.prQueue[1:]
 	}
 	return tea.Batch(cmds...)
@@ -619,6 +627,9 @@ func (m *model) applyPRs(msg prDoneMsg) {
 	for u, p := range msg.infos {
 		if m.staleAfterAct(u, p) {
 			continue // a record from before an action here: what it saw straight after stands
+		}
+		if have, ok := m.prs[u]; ok && p.Older(have) {
+			continue // the newer answer stands: a GitHub lookup over the watcher's older record, or the reverse
 		}
 		p.BlockedBy, p.ClosedAfter = github.BlockedNow(u)
 		m.prs[u] = p

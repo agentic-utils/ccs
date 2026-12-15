@@ -116,6 +116,7 @@ echo '{"data":{"viewer":{"login":"me"},"p0":{"pullRequest":{"number":1,"title":"
 // Every PR's last answer is kept across runs, marked with when it was
 // known; old ones go, and an unchanged answer isn't rewritten each lookup.
 func TestKnownPRsAreKeptAcrossRuns(t *testing.T) {
+	os.Remove(knownPRsPath()) // an earlier test's newer answers would rightly outlast this test's old one
 	t.Cleanup(func() { os.Remove(knownPRsPath()) })
 	now := time.Now()
 	keepKnownPRs(map[string]PRInfo{prA: {Number: 1, Title: "old", State: "MERGED"}}, now.Add(-knownKeep-time.Hour))
@@ -194,5 +195,68 @@ func TestKnownPRsStartFromTheFinalOnes(t *testing.T) {
 	}
 	if p := got[prB]; p.State != "OPEN" {
 		t.Errorf("pr-known.json's newer answer wins: %+v", p)
+	}
+}
+
+// Landing on a session asks GitHub about an open PR the watcher hasn't read
+// within LandingFresh (one whose merge it hasn't caught up with), and takes
+// the rest from the watcher; every answer says when it was read.
+func TestLandingLookupAsksAboutWhatTheWatcherReadLongAgo(t *testing.T) {
+	t.Cleanup(func() { os.Remove(knownPRsPath()) })
+	now := time.Now()
+	watchServing(t, true, now.Add(-time.Minute), map[string]*WatchedPR{
+		prA: {URL: prA, Number: 1, Title: "stale", State: "open", Review: "required", ReadAt: now.Add(-5 * time.Minute)},
+		prB: {URL: prB, Number: 2, Title: "fresh", State: "open", ReadAt: now.Add(-5 * time.Second)},
+		prC: {URL: prC, Number: 3, Title: "gone", State: "merged", ReadAt: now.Add(-time.Hour)},
+	})
+	dir := t.TempDir()
+	gh := filepath.Join(dir, "gh")
+	asked := filepath.Join(dir, "asked")
+	os.WriteFile(gh, []byte(`#!/bin/sh
+echo "$*" >> '`+asked+`'
+echo '{"data":{"viewer":{"login":"me"},"p0":{"pullRequest":{"number":1,"title":"stale","state":"MERGED","isDraft":false,"mergeStateStatus":"UNKNOWN","reviewDecision":"REVIEW_REQUIRED","reviewThreads":{"totalCount":0,"nodes":[]},"commits":{"nodes":[]}}}}}'
+`), 0o755)
+	got, err := lookupPRsWithin(gh, []string{prA, prB, prC}, now, LandingFresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(asked)
+	if !strings.Contains(string(b), "pullRequest(number:1)") || strings.Contains(string(b), "pullRequest(number:2)") || strings.Contains(string(b), "pullRequest(number:3)") {
+		t.Errorf("only the PR the watcher read long ago goes to GitHub: %s", b)
+	}
+	if got[prA].State != "MERGED" || !got[prA].Read.Equal(now) {
+		t.Errorf("GitHub's answer, read now: %+v", got[prA])
+	}
+	if got[prB].Title != "fresh" || !got[prB].Read.Equal(now.Add(-5*time.Second)) {
+		t.Errorf("the watcher's fresh record, read when it read it: %+v", got[prB])
+	}
+	if got[prC].State != "MERGED" {
+		t.Errorf("an ended record stands whatever its age: %+v", got[prC])
+	}
+	// The minute's lookups still take every PR from the watcher.
+	if have, rest := fromWatch([]string{prA, prB}, now); len(rest) != 0 || have[prA].State != "OPEN" {
+		t.Errorf("the round's lookup: %v %v", have, rest)
+	}
+}
+
+// Between two answers for one PR the one read later wins, either way round;
+// an answer whose time is unknown never counts as older.
+func TestOlderAnswerNeverReplacesANewer(t *testing.T) {
+	now := time.Now()
+	gh := PRInfo{State: "MERGED", Read: now}
+	watched := PRInfo{State: "OPEN", Read: now.Add(-3 * time.Minute)}
+	if !watched.Older(gh) || gh.Older(watched) {
+		t.Error("the GitHub answer read later wins over the watcher's older record")
+	}
+	later := PRInfo{State: "MERGED", Read: now.Add(time.Minute)}
+	if later.Older(gh) || !gh.Older(later) {
+		t.Error("and a watcher record read later wins over an earlier GitHub answer")
+	}
+	known := PRInfo{State: "OPEN", AsOf: now.Add(-time.Hour)}
+	if !known.Older(gh) {
+		t.Error("a last known status counts from when it was known")
+	}
+	if (PRInfo{State: "OPEN"}).Older(gh) || gh.Older(PRInfo{State: "OPEN"}) {
+		t.Error("an answer with no time is never older or newer")
 	}
 }

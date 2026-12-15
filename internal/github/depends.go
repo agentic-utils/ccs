@@ -362,6 +362,15 @@ func (q *mergeOrder) mergedAt(u string) (bool, time.Time) {
 	return true, q.merged[u]
 }
 
+// ended says the pass knows u has ended although the open search (or a
+// quick pass's saved state) still lists it: GitHub said this pass that it
+// merged or closed, or a merge was recorded earlier (depends.json's Ends).
+// It never asks.
+func (q *mergeOrder) ended(u string) bool {
+	_, merged := q.merged[u]
+	return merged || q.fresh[u]
+}
+
 // unmet is the prerequisites of pr that haven't merged.
 func (q *mergeOrder) unmet(pr string) []string {
 	return q.deps.unmetAfter(pr, func(a string) bool {

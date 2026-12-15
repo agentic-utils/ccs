@@ -587,3 +587,63 @@ func TestPRsOrderedReviewRequiredBeforeDraft(t *testing.T) {
 		t.Errorf("a child's PRs sort the same way: %v", kids[0].urls)
 	}
 }
+
+// A merge the watcher hasn't caught up with shows within a round: each new
+// round asks again about the selected session's open PRs through the
+// landing lookup (fetchPRsFresh, which goes to GitHub for what the watcher
+// read long ago), and the watcher's older record from the same round never
+// puts it back to open, whichever answer lands first.
+func TestSelectedSessionShowsAMergeWithinARound(t *testing.T) {
+	now := time.Now()
+	stale := github.PRInfo{State: "OPEN", Review: "REVIEW_REQUIRED", Read: now.Add(-3 * time.Minute)}
+	merged := github.PRInfo{State: "MERGED", Read: now}
+	for _, freshFirst := range []bool{true, false} {
+		m := initialModel(buildItems([]transcript.Conversation{
+			{SessionID: "a", LastTimestamp: now.UTC().Format(time.RFC3339), PRs: []string{prA}},
+		}), "", nil)
+		m.prs[prA] = stale
+		var round, fresh int
+		m.fetchPRs = func(urls []string) (map[string]github.PRInfo, error) {
+			round++
+			return map[string]github.PRInfo{prA: stale}, nil
+		}
+		m.fetchPRsFresh = func(urls []string) (map[string]github.PRInfo, error) {
+			fresh++
+			return map[string]github.PRInfo{prA: merged}, nil
+		}
+		m.prSelected = "a"               // landed already: only the new round asks
+		m.prNext = now.Add(-time.Second) // a round is due
+		var msgs []prDoneMsg
+		var collect func(tea.Msg)
+		collect = func(msg tea.Msg) {
+			switch msg := msg.(type) {
+			case tea.BatchMsg:
+				for _, c := range msg {
+					if c != nil {
+						collect(c())
+					}
+				}
+			case prDoneMsg:
+				msgs = append(msgs, msg)
+			}
+		}
+		if cmd := m.prCmd(); cmd != nil {
+			collect(cmd())
+		}
+		if round != 1 || fresh != 1 || len(msgs) != 2 {
+			t.Fatalf("the round and the selected session's own lookup: round %d, fresh %d, %d answers", round, fresh, len(msgs))
+		}
+		slices.SortFunc(msgs, func(x, y prDoneMsg) int {
+			if x.round == freshFirst {
+				return 1
+			}
+			return -1
+		})
+		for _, msg := range msgs {
+			m.applyPRs(msg)
+		}
+		if m.prs[prA].State != "MERGED" {
+			t.Errorf("fresh first %v: shown %s, want MERGED", freshFirst, m.prs[prA].State)
+		}
+	}
+}

@@ -71,8 +71,12 @@ type WatchedPR struct {
 	Ended      string           `json:"ended,omitempty"`      // when it merged or closed (RFC3339), to prune it later
 	UpdatedAt  string           `json:"updated_at,omitempty"` // GitHub's updatedAt from the search
 	FullAt     time.Time        `json:"full_at,omitzero"`     // when its details were last read
-	CreatedAt  string           `json:"created_at,omitempty"` // GitHub's createdAt from the search
-	MergedAt   string           `json:"merged_at,omitempty"`  // when GitHub says it merged
+	// ReadAt is when the watcher last learned anything of it from GitHub: a
+	// full or partial read, or its end. The list compares it with its own
+	// lookups', so the newer answer wins (WatchedPR.readAt).
+	ReadAt    time.Time `json:"read_at,omitzero"`
+	CreatedAt string    `json:"created_at,omitempty"` // GitHub's createdAt from the search
+	MergedAt  string    `json:"merged_at,omitempty"`  // when GitHub says it merged
 	// OpenedBy is the local session whose gh pr create opened it. Origin says
 	// what is known: OriginLocal, OriginNotLocal (first seen with no local
 	// session's gh pr create behind it), "" for one from before ccs looked.
@@ -98,17 +102,20 @@ type WatchedPR struct {
 	conflictsUnknown bool // GitHub hadn't worked out mergeability yet: keep the last answer
 	threadsUnknown   bool // not counted this pass (checks not green, or the query failed): keep the last count
 	// pullState and pullUpdatedAt are the pull's own state (open, closed)
-	// and updated_at as PRDetails read them, for a quick pass, which has no
-	// search: dropEnded reads them and clears them. Meaningless elsewhere.
+	// and updated_at as PRDetails read them, for dropEnded, which reads them
+	// and clears them. Meaningless elsewhere.
 	pullState, pullUpdatedAt string
 }
 
-// dropEnded is a quick pass's open PRs and their details without those the
-// read found closed or merged: the ending loop asks prEnd about them (a
-// second read, on purpose, so merged and closed are decided in one place).
-// A PR it read takes the pull's updatedAt, so the next search doesn't read
-// it again.
-func dropEnded(open []WatchedPR, details []*WatchedPR) ([]WatchedPR, []*WatchedPR) {
+// dropEnded is a pass's open PRs and their details without those the read
+// found closed or merged: the ending loop asks prEnd about them (a second
+// read, on purpose, so merged and closed are decided in one place). A full
+// pass needs it too: GitHub's search can list a PR as open for minutes after
+// it merged, and the pull read in the same pass already says so. In a quick
+// pass (takeUpdated), which has no search, a PR it read takes the pull's
+// updatedAt, so the next search doesn't read it again; a full pass keeps the
+// search's.
+func dropEnded(open []WatchedPR, details []*WatchedPR, takeUpdated bool) ([]WatchedPR, []*WatchedPR) {
 	var keptOpen []WatchedPR
 	var kept []*WatchedPR
 	for i, p := range open {
@@ -116,7 +123,7 @@ func dropEnded(open []WatchedPR, details []*WatchedPR) ([]WatchedPR, []*WatchedP
 		if d != nil && d.pullState != "" && d.pullState != "open" {
 			continue
 		}
-		if d != nil && d.pullUpdatedAt != "" {
+		if d != nil && takeUpdated && d.pullUpdatedAt != "" {
 			d.UpdatedAt = d.pullUpdatedAt
 		}
 		if d != nil {
@@ -683,9 +690,7 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 		next.Updated = old.Updated // the last complete pass: a quick one read only some PRs
 	}
 	details := prDetailsPass(open, old.PRs, now, opts) // open PRs: details for each, in parallel
-	if opts.quick != nil {
-		open, details = dropEnded(open, details)
-	}
+	open, details = dropEnded(open, details, opts.quick != nil)
 	local := LocalActs(now)                                           // what the sessions' transcripts say they opened and merged
 	order := newMergeOrder(LoadDepends(), old.PRs, open, merged, now) // the merge order declared with ccs depends
 	if opts.quick != nil {
@@ -916,7 +921,7 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 			continue
 		}
 		n := p
-		n.State, n.Ended = "merged", now.UTC().Format(time.RFC3339)
+		n.State, n.Ended, n.ReadAt = "merged", now.UTC().Format(time.RFC3339), now
 		if o != nil {
 			n.Head, n.OpenedBy, n.Origin = o.Head, o.OpenedBy, o.Origin
 		}
@@ -931,6 +936,23 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 				emit(&n, "merged_early") // before what it was to wait for
 			}
 		}
+	}
+
+	// Listed open but known to have ended: a prerequisite the merge order
+	// asked GitHub about this pass (a quick pass's unread PR), or one another
+	// ccs learned had merged (depends.json's Ends). It ends here, in this
+	// pass, as one gone from the open search does, rather than on the pass
+	// whose search catches up: the record it had is set aside in case
+	// GitHub, asked again below, says it's open after all.
+	listedOpen := map[string]*WatchedPR{}
+	for url := range openSet {
+		if o := old.PRs[url]; o == nil || o.State != "open" || mergedSet[url] || !order.ended(url) {
+			continue
+		}
+		listedOpen[url] = next.PRs[url]
+		delete(next.PRs, url)
+		delete(openSet, url)
+		events = slices.DeleteFunc(events, func(e PREvent) bool { return e.PR == url })
 	}
 
 	// Open before, gone now and not in the merged search: ask it directly.
@@ -949,11 +971,17 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 			if err != nil {
 				state.LogActivity("pr watch: %s: %v", url, err)
 			}
+			if kept, ok := listedOpen[url]; ok {
+				if kept != nil {
+					next.PRs[url] = kept
+				}
+				continue
+			}
 			next.PRs[url] = o
 			continue
 		}
 		n := *o
-		n.State, n.Ended, n.MergedAt = ended, now.UTC().Format(time.RFC3339), mergedAt
+		n.State, n.Ended, n.MergedAt, n.ReadAt = ended, now.UTC().Format(time.RFC3339), mergedAt, now
 		if ended == "merged" {
 			n.MergedBy, n.Merge = local.merger(&n, parseTime(mergedAt))
 		}
@@ -1726,9 +1754,21 @@ func prDetailsPass(open []WatchedPR, old map[string]*WatchedPR, now time.Time, o
 		from.Title = p.Title
 		return prRead(from, parts)
 	}) {
+		if d != nil {
+			d.ReadAt = now
+		}
 		details[at[j]] = d
 	}
 	return details
+}
+
+// readAt is when the watcher last learned anything of p: ReadAt, or for a
+// record from before it was kept, its last full read.
+func (p *WatchedPR) readAt() time.Time {
+	if p.ReadAt.After(p.FullAt) {
+		return p.ReadAt
+	}
+	return p.FullAt
 }
 
 // prEndState is "merged", "closed" or "open" for a PR the open search no
@@ -3261,6 +3301,26 @@ type PRInfo struct {
 	// last known status, kept across runs (knownPRsPath) or taken from a
 	// stale watcher while GitHub rate-limits the lookups. Zero when fresh.
 	AsOf time.Time `json:"-"`
+	// Read: when this answer was read from GitHub, by this lookup or by the
+	// watcher (WatchedPR.readAt); zero when unknown. KnownAt compares two
+	// answers, so an older one never replaces a newer.
+	Read time.Time `json:"-"`
+}
+
+// KnownAt is when p was GitHub's answer: Read, else AsOf, else zero
+// (unknown, which never counts as older or newer).
+func (p PRInfo) KnownAt() time.Time {
+	if !p.Read.IsZero() {
+		return p.Read
+	}
+	return p.AsOf
+}
+
+// Older says p was read before have was, both times known: the list keeps
+// have.
+func (p PRInfo) Older(have PRInfo) bool {
+	a, b := p.KnownAt(), have.KnownAt()
+	return !a.IsZero() && !b.IsZero() && a.Before(b)
 }
 
 // threadsText is how a PR's unresolved review threads stand, given how
@@ -3425,6 +3485,25 @@ func FetchPRs() func([]string) (map[string]PRInfo, error) {
 	}
 	return func(urls []string) (map[string]PRInfo, error) { return lookupPRs(gh, urls, time.Now()) }
 }
+
+// FetchPRsFresh is FetchPRs for the session just landed on: the watcher
+// answers only for a PR it read within LandingFresh (or one that has
+// ended), and GitHub is asked about the rest, so a PR the watcher hasn't
+// caught up with (one whose merge the search doesn't list yet) is shown as
+// it is now. Nil without gh.
+func FetchPRsFresh() func([]string) (map[string]PRInfo, error) {
+	gh, err := exec.LookPath("gh")
+	if err != nil {
+		return nil
+	}
+	return func(urls []string) (map[string]PRInfo, error) {
+		return lookupPRsWithin(gh, urls, time.Now(), LandingFresh)
+	}
+}
+
+// LandingFresh: how recently the watcher must have read an open PR to
+// answer for it when its session is landed on.
+const LandingFresh = 30 * time.Second
 
 // PRBatch is how many PRs one GraphQL request asks about.
 const PRBatch = 40

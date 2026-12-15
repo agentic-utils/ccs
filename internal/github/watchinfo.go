@@ -75,6 +75,12 @@ func cachedWatchState() (PRWatchState, bool) {
 // behind answers too, each PR marked AsOf when it last read it. With no
 // watcher serving, every url is in rest.
 func fromWatch(urls []string, now time.Time) (map[string]PRInfo, []string) {
+	return fromWatchWithin(urls, now, 0)
+}
+
+// fromWatchWithin is fromWatch where, with maxAge set, the watcher answers
+// for an open PR only if it read it within maxAge; the rest go to GitHub.
+func fromWatchWithin(urls []string, now time.Time, maxAge time.Duration) (map[string]PRInfo, []string) {
 	st, behind, ok := servingWatch(now)
 	if !ok {
 		return nil, urls
@@ -83,7 +89,7 @@ func fromWatch(urls []string, now time.Time) (map[string]PRInfo, []string) {
 	var rest []string
 	for _, u := range urls {
 		w := st.PRs[u]
-		if w == nil {
+		if w == nil || maxAge > 0 && w.State == "open" && now.Sub(w.readAt()) > maxAge {
 			rest = append(rest, u)
 			continue
 		}
@@ -100,7 +106,7 @@ func fromWatch(urls []string, now time.Time) (map[string]PRInfo, []string) {
 // the watcher's (WatchedPR.status), the rules ccs prs uses.
 func watchedInfo(w *WatchedPR) PRInfo {
 	c := *w
-	info := PRInfo{Number: w.Number, Title: w.Title, State: strings.ToUpper(w.State), Draft: w.Draft, Watched: &c}
+	info := PRInfo{Number: w.Number, Title: w.Title, State: strings.ToUpper(w.State), Draft: w.Draft, Watched: &c, Read: w.readAt()}
 	if w.Threads != nil {
 		info.Unresolved, info.Unanswered = *w.Threads, len(w.Unanswered)
 	}
@@ -114,7 +120,14 @@ func watchedInfo(w *WatchedPR) PRInfo {
 // instead (lastKnown), marked AsOf, so a rate limit never hides what was
 // known; the error is still returned, so the list knows to wait.
 func lookupPRs(gh string, urls []string, now time.Time) (map[string]PRInfo, error) {
-	have, rest := fromWatch(urls, now)
+	return lookupPRsWithin(gh, urls, now, 0)
+}
+
+// lookupPRsWithin is lookupPRs with fromWatchWithin's maxAge. Each answer
+// carries when it was read (PRInfo.Read): a GitHub answer now, a watcher's
+// when it read the PR.
+func lookupPRsWithin(gh string, urls []string, now time.Time, maxAge time.Duration) (map[string]PRInfo, error) {
+	have, rest := fromWatchWithin(urls, now, maxAge)
 	if have == nil {
 		have = map[string]PRInfo{}
 	}
@@ -123,6 +136,7 @@ func lookupPRs(gh string, urls []string, now time.Time) (map[string]PRInfo, erro
 		var got map[string]PRInfo
 		got, err = QueryPRs(gh, rest)
 		for u, p := range got {
+			p.Read = now
 			have[u] = p
 		}
 	}
@@ -150,15 +164,16 @@ func lastKnown(urls []string) map[string]PRInfo {
 	out := map[string]PRInfo{}
 	for _, u := range urls {
 		var best PRInfo
-		if w := st.PRs[u]; w != nil && !w.FullAt.IsZero() {
+		if w := st.PRs[u]; w != nil && !w.readAt().IsZero() {
 			best = watchedInfo(w)
-			best.AsOf = w.FullAt
+			best.AsOf = w.readAt()
 		}
 		if k, ok := known[u]; ok && k.At.After(best.AsOf) {
 			best = k.Info
 			best.AsOf = k.At
 		}
 		if !best.AsOf.IsZero() {
+			best.Read = best.AsOf
 			out[u] = best
 		}
 	}
@@ -192,7 +207,7 @@ func KnownPRs() map[string]PRInfo {
 	out := map[string]PRInfo{}
 	for u, k := range loadKnownPRs() {
 		p := k.Info
-		p.AsOf = k.At
+		p.AsOf, p.Read = k.At, k.At
 		out[u] = p
 	}
 	return out
@@ -241,10 +256,15 @@ func keepKnownPRs(got map[string]PRInfo, now time.Time) {
 			continue
 		}
 		p.BlockedBy, p.ClosedAfter = nil, nil // the merge order is read as it is now, never kept
-		if k, ok := m[u]; ok && now.Sub(k.At) < knownRefresh && reflect.DeepEqual(k.Info, p) {
+		at := cmp.Or(p.Read, now)             // when GitHub said so: a watcher's answer may be older than this lookup
+		p.Read = time.Time{}
+		if k, ok := m[u]; ok && (!at.After(k.At) || at.Sub(k.At) < knownRefresh) && reflect.DeepEqual(k.Info, p) {
 			continue
 		}
-		m[u], changed = knownPR{Info: p, At: now}, true
+		if k, ok := m[u]; ok && at.Before(k.At) {
+			continue // a newer answer is kept already
+		}
+		m[u], changed = knownPR{Info: p, At: at}, true
 	}
 	for u, k := range m {
 		if now.Sub(k.At) > knownKeep {

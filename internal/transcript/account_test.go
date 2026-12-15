@@ -66,3 +66,49 @@ func TestCodexPlanFromItsRateLimits(t *testing.T) {
 		t.Errorf("the plan its rate limits name, only in a plan's shape: %q", c.Plan)
 	}
 }
+
+func TestOwnerAfterIsTheLatestTimestampBeforeTheOwnerLine(t *testing.T) {
+	var c Conversation
+	ParseLine(&c, []byte(ownerRec(ownAccount, ownHome)))
+	if c.OwnerAfter != "" {
+		t.Errorf("nothing timestamped before it: %q", c.OwnerAfter)
+	}
+	ParseLine(&c, []byte(`{"type":"user","sessionId":"s","timestamp":"2026-12-09T11:00:00.000Z","message":{"role":"user","content":"hi"}}`))
+	ParseLine(&c, []byte(ownerRec(ownAccount, ownTeam)))
+	ParseLine(&c, []byte(`{"type":"assistant","sessionId":"s","timestamp":"2026-12-09T11:05:00.000Z","message":{"role":"assistant","content":"ok"}}`))
+	if c.Owner.Org != ownTeam || c.OwnerAfter != "2026-12-09T11:00:00.000Z" {
+		t.Errorf("the latest owner, after the line before it, not a later one: %+v %q", c.Owner, c.OwnerAfter)
+	}
+}
+
+func TestLatestOwnerReadsOnlyWhatWasAppended(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	at := func(ts string) string {
+		return `{"type":"user","sessionId":"s","timestamp":"` + ts + `","message":{"role":"user","content":"hi"}}` + "\n"
+	}
+	os.WriteFile(path, []byte(ownerRec(ownAccount, ownHome)+"\n"+at("2026-12-09T09:00:00Z")), 0o600)
+	o, after := LatestOwner(path)
+	if o.Org != ownHome || !after.IsZero() {
+		t.Errorf("an owner with nothing timestamped before it has no time: %+v %v", o, after)
+	}
+	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	f.WriteString(ownerRec(ownAccount, ownTeam) + "\n" + at("2026-12-09T12:00:00Z") + `{"type":"session-owner","accountUuid":"` + ownAccount)
+	f.Close()
+	o, after = LatestOwner(path)
+	if o.Org != ownTeam || !after.Equal(time.Date(2026, 12, 9, 9, 0, 0, 0, time.UTC)) {
+		t.Errorf("an appended owner, timed by the line before it, a half-written line not read: %+v %v", o, after)
+	}
+	f, _ = os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	f.WriteString(`","organizationUuid":"` + ownHome + `","sessionId":"s"}` + "\n")
+	f.Close()
+	if o, after = LatestOwner(path); o.Org != ownHome || !after.Equal(time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)) {
+		t.Errorf("the line finished later is read whole: %+v %v", o, after)
+	}
+	os.WriteFile(path, []byte(at("2026-12-09T13:00:00Z")), 0o600)
+	if o, _ = LatestOwner(path); o.Known() {
+		t.Errorf("a shrunk file is read afresh: %+v", o)
+	}
+	if o, _ = LatestOwner(filepath.Join(t.TempDir(), "missing.jsonl")); o.Known() {
+		t.Errorf("no file: %+v", o)
+	}
+}

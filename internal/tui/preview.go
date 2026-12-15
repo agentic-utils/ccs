@@ -2043,7 +2043,7 @@ func (m model) previewHeader(conv transcript.Conversation, query string) []strin
 	} else {
 		rows = append(rows, "\033[1;33mProject:\033[0m "+highlight(conv.Cwd, query))
 		rows = append(rows, "\033[1;33mSession:\033[0m "+highlight(conv.SessionID, query))
-		if conv.Kind != transcript.KindSubagent { // a subagent runs on its session's
+		if conv.Kind != transcript.KindSubagent && !onDefaultLogin(conv) { // a subagent runs on its session's; the default login's goes without saying
 			rows = append(rows, "\033[1;33mAccount:\033[0m "+accountOf(conv).String())
 		}
 		rows = append(rows, sessionStats(conv)...)

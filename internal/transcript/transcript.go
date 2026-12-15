@@ -84,6 +84,11 @@ type Conversation struct {
 	// runs on, from its latest session-owner line (account.go); zero when
 	// the transcript has none.
 	Owner Owner `json:"owner,omitzero"`
+	// OwnerAfter is the timestamp of the latest timestamped line before
+	// the latest session-owner line: session-owner lines carry none, and
+	// lines are appended in order, so Owner was written no earlier than
+	// this. "" when no timestamped line came before it.
+	OwnerAfter string `json:"-"`
 	// Plan is the plan a Codex session's rate limits name (plan_type), the
 	// latest seen; "" when none was.
 	Plan string `json:"plan,omitempty"`
@@ -96,6 +101,7 @@ type Conversation struct {
 	// and whether a user line was seen (it decides Spawned).
 	ParsedBytes   int64
 	sawUser       bool
+	lastLineTs    string          // the latest line's timestamp, for OwnerAfter
 	firstCwd      string          // the folder its first user line was in
 	lastCwd       string          // the folder its latest user line was in; Cwd falls back to it when firstCwd is gone (resolveCwd)
 	sdkCLI        bool            // its first user line's entrypoint is sdk-cli (claude -p)
@@ -620,6 +626,9 @@ func parseLine(conv *Conversation, line []byte) bool {
 		return false
 	}
 	noteEnds(conv, line)
+	if raw.Timestamp != "" {
+		conv.lastLineTs = raw.Timestamp
+	}
 	switch raw.Type {
 	case "custom-title":
 		conv.Title = raw.CustomTitle // user-set name wins over ai-title
@@ -634,7 +643,7 @@ func parseLine(conv *Conversation, line []byte) bool {
 			noteTurnEnd(conv, 0, raw.Timestamp)
 		}
 	case "session-owner":
-		noteOwner(conv, raw.AccountUUID, raw.OrganizationUUID)
+		noteOwner(conv, raw.AccountUUID, raw.OrganizationUUID, conv.lastLineTs)
 	case "ai-title":
 		if conv.Title == "" {
 			conv.Title = raw.AiTitle

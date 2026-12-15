@@ -71,10 +71,10 @@ func accountFixture(t *testing.T) (profileSessions, cswap string) {
 	CswapSequencePath = func() string { return seq }
 	DefaultClaudeJSON = func() string { return def }
 	state.SettingsPath = filepath.Join(t.TempDir(), "settings.json")
-	noted, profileOwners = sync.Map{}, sync.Map{}
+	noted, profileOwners, transcriptPaths = sync.Map{}, sync.Map{}, sync.Map{}
 	t.Cleanup(func() {
 		ProfileHomes, LookCswap, state.SettingsPath, CswapSequencePath, DefaultClaudeJSON = oldHomes, oldLook, oldSettings, oldSeq, oldDef
-		noted, profileOwners = sync.Map{}, sync.Map{}
+		noted, profileOwners, transcriptPaths = sync.Map{}, sync.Map{}, sync.Map{}
 	})
 	return profileSessions, cswap
 }
@@ -508,5 +508,115 @@ func TestAccountOfEveryAgent(t *testing.T) {
 	os.WriteFile(filepath.Join(agy, "settings.json"), []byte(`{"gcp":{"project":"example-project-1","location":"eu"}}`), 0o600)
 	if got := AccountOf(gem).String(); got != "agy · project example-project-1 · Vertex AI eu" {
 		t.Errorf("agy's Vertex AI project first: %q", got)
+	}
+}
+
+// tsLine is a transcript line stamped ts.
+func tsLine(ts string) string {
+	return `{"type":"assistant","sessionId":"s","timestamp":"` + ts + `","message":{"role":"assistant","content":"ok"}}`
+}
+
+// A default-folder session whose record says slot 2, frozen when ccs first
+// saw its process, but whose transcript has a session-owner for slot 1
+// written since that process started, runs on slot 1: the label, a resume
+// and a restart all follow Claude Code's own, newer record, and the scan
+// writes it over the old one.
+func TestASessionOwnerWrittenSinceItsProcessStartedBeatsTheRecord(t *testing.T) {
+	sessionsFixture(t)
+	stubLaunch(t)
+	accountFixture(t) // the default login: slot 1, Example Home
+	const id, run = "id-relabelled", "Wed Dec  9 10:00:00 2026"
+	path := projectsFixture(t, id, tsLine("2026-12-09T09:00:00Z"), ownerLine(ownerHome), tsLine("2026-12-09T11:00:00Z"), ownerLine(ownerHome))
+	noteOwner(id, processOwner{owner: ownerTeam, procStart: run})
+	noted = sync.Map{}
+	conv, err := transcript.ParseConversationFile(path, time.Time{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := AccountOf(*conv); a.Slot != 1 {
+		t.Errorf("shown on the slot its transcript names since the process started: %+v", a)
+	}
+	if acct, err := ResumeAccountOf(*conv); err != nil || acct != "" {
+		t.Errorf("resumed on the default login, which holds it: %q, %v", acct, err)
+	}
+	if acct, err := ResumeAccount(id, transcript.Owner{}); err != nil || acct != "" {
+		t.Errorf("by id alone too: %q, %v", acct, err)
+	}
+
+	pid := os.Getpid()
+	file := filepath.Join(GetSessionsDir(), fmt.Sprintf("%d.json", pid))
+	os.WriteFile(file, []byte(fmt.Sprintf(`{"pid":%d,"sessionId":%q,"name":"relabelled","status":"idle","procStart":%q}`, pid, id, run)), 0o600)
+	ScanSessions(nil)
+	if o := pidOwner(pid); o != ownerHome {
+		t.Errorf("a restart takes the same account: %+v", o)
+	}
+	if r := loadAccounts()[id]; r.owner() != ownerHome || r.ProcStart != run {
+		t.Errorf("the scan writes it over the record: %+v", r)
+	}
+	if o := ClaudeOwner(transcript.Conversation{SessionID: id}); o != ownerHome {
+		t.Errorf("so it holds for a copy not parsed: %+v", o)
+	}
+}
+
+// With nothing written since its process started, the record still wins:
+// a resume on another account doesn't always add a session-owner line, so
+// the transcript's older one says where it ran before.
+func TestTheRecordWinsWithNoLaterSessionOwner(t *testing.T) {
+	sessionsFixture(t)
+	stubLaunch(t)
+	_, cswap := accountFixture(t)
+	const id, run = "id-resumed-elsewhere", "Wed Dec  9 10:00:00 2026"
+	path := projectsFixture(t, id, tsLine("2026-12-09T09:00:00Z"), ownerLine(ownerHome), tsLine("2026-12-09T11:00:00Z"))
+	noteOwner(id, processOwner{owner: ownerTeam, procStart: run})
+	noted = sync.Map{}
+	conv, err := transcript.ParseConversationFile(path, time.Time{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := AccountOf(*conv); a.Slot != 2 {
+		t.Errorf("the record's slot: %+v", a)
+	}
+	if args, err := ResumeArgs("/bin/claude", *conv, nil); err != nil || !slices.Equal(args, []string{cswap, "run", "2", "--", "--resume", id}) {
+		t.Errorf("resumed where its process ran: %v, %v", args, err)
+	}
+	if acct, err := ResumeAccount(id, transcript.Owner{}); err != nil || acct != "2" {
+		t.Errorf("by id alone too: %q, %v", acct, err)
+	}
+	pid := os.Getpid()
+	file := filepath.Join(GetSessionsDir(), fmt.Sprintf("%d.json", pid))
+	os.WriteFile(file, []byte(fmt.Sprintf(`{"pid":%d,"sessionId":%q,"name":"resumed-elsewhere","status":"idle","procStart":%q}`, pid, id, run)), 0o600)
+	ScanSessions(nil)
+	if o := pidOwner(pid); o != ownerTeam {
+		t.Errorf("a restart keeps the record's account: %+v", o)
+	}
+}
+
+// A cswap profile's process runs on its profile's login, whatever its
+// transcript says since.
+func TestAProfilesProcessIgnoresItsTranscript(t *testing.T) {
+	sessionsFixture(t)
+	profile, _ := accountFixture(t)
+	const id, run = "id-in-profile", "Wed Dec  9 10:00:00 2026"
+	projectsFixture(t, id, tsLine("2026-12-09T11:00:00Z"), ownerLine(ownerHome))
+	file := filepath.Join(profile, "4242.json")
+	if o := ownerAt(file, id, run); o != ownerTeam {
+		t.Errorf("its profile's login: %+v", o)
+	}
+}
+
+func TestOnDefaultLoginIsTheActiveSlotsAccount(t *testing.T) {
+	accountFixture(t) // the default login: slot 1, Example Home
+	for _, c := range []struct {
+		conv transcript.Conversation
+		want bool
+	}{
+		{transcript.Conversation{SessionID: "id-home", Owner: ownerHome}, true},
+		{transcript.Conversation{SessionID: "id-team", Owner: ownerTeam}, false},
+		{transcript.Conversation{SessionID: "id-unknown"}, false},
+		{transcript.Conversation{SessionID: "id-codex", Kind: transcript.KindCodex, Owner: ownerHome}, false},
+	} {
+		if got := OnDefaultLogin(c.conv); got != c.want {
+			t.Errorf("%s: %v, want %v", c.conv.SessionID, got, c.want)
+		}
 	}
 }

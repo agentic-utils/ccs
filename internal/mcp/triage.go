@@ -846,29 +846,48 @@ func sessionEvents(rows []TriageRow, prev map[string]sessionEventRec, now time.T
 // a ReapAfter, start closing the sessions the reap rule allows (reapIdle).
 func WatchSessions(o github.SessionTickOpts) error {
 	now, stallAfter := o.Now, o.StallAfter
-	// The orchestrator is never under a parent: drop any record that puts
-	// it there before triage reads the parents, so it can't be reaped.
-	sessions.DropOrchestratorParents()
-	live := liveSessions()
-	rows := triageRows(liveConversations(live), live, now, stallAfter, false) // the state is a moment old
-	if o.ReapAfter > 0 {
-		reapIdle(rows, o.ReapAfter, now)
+	var live map[string]sessions.LiveSession
+	scanned := false
+	scan := func() map[string]sessions.LiveSession {
+		if !scanned {
+			live, scanned = liveSessions(), true
+		}
+		return live
 	}
-	prev := map[string]sessionEventRec{}
-	if data, err := os.ReadFile(sessionEventsPath()); err == nil {
-		json.Unmarshal(data, &prev)
-	}
-	if o.TreeWidth {
-		if err := writeTreeWidth(rows, now); err != nil {
-			state.LogActivity("tree width: %v", err)
+	if !o.NoEvents {
+		// The orchestrator is never under a parent: drop any record that puts
+		// it there before triage reads the parents, so it can't be reaped.
+		sessions.DropOrchestratorParents()
+		rows := triageRows(liveConversations(scan()), live, now, stallAfter, false) // the state is a moment old
+		if o.ReapAfter > 0 {
+			reapIdle(rows, o.ReapAfter, now)
+		}
+		prev := map[string]sessionEventRec{}
+		if data, err := os.ReadFile(sessionEventsPath()); err == nil {
+			json.Unmarshal(data, &prev)
+		}
+		if o.TreeWidth {
+			if err := writeTreeWidth(rows, now); err != nil {
+				state.LogActivity("tree width: %v", err)
+			}
+		}
+		events := sessionEvents(rows, prev, now)
+		if o.NudgeTodos {
+			events = append(events, nudgeTodos(rows, now)...)
+		}
+		if err := github.WriteEventLines(events); err != nil {
+			return err
+		}
+		if err := github.WriteJSON(sessionEventsPath(), prev); err != nil {
+			return err
 		}
 	}
-	events := sessionEvents(rows, prev, now)
-	if o.NudgeTodos {
-		events = append(events, nudgeTodos(rows, now)...)
+	if o.Scorecard {
+		sent, err := dailyScorecards(now, o.ScorecardAt, scan)
+		if err != nil {
+			state.LogActivity("daily scorecard: %v", err)
+		}
+		return github.WriteEventLines(sent)
 	}
-	if err := github.WriteEventLines(events); err != nil {
-		return err
-	}
-	return github.WriteJSON(sessionEventsPath(), prev)
+	return nil
 }

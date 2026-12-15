@@ -349,6 +349,14 @@ type model struct {
 	topFoldEnd  *closedLine       // the list's own closed "N closed" line when no row follows it: drawn after the last row
 	// hideSidebar (^T L): the sidebar layout shows only the preview, full width (saved).
 	hideSidebar bool
+	// sidebarOffset is the sidebar's width less the default's (resize.go;
+	// saved), 0 at the default. resizing is ^T W's mode, which owns the
+	// keyboard; dragSidebar a drag of the divider under way; dividerPressAt
+	// the last press on the divider, for a double-click.
+	sidebarOffset  int
+	resizing       bool
+	dragSidebar    bool
+	dividerPressAt time.Time
 	// The real session beside the list (^T P, realpane.go; realPane saved).
 	realPane         bool
 	borrower         paneBorrower // nil outside tmux
@@ -457,21 +465,22 @@ func (m model) sidebarWidth() int {
 	if m.hideSidebar && !m.searching() {
 		return 0
 	}
-	return sidebarCols(m.width)
+	return sidebarSized(m.width, m.sidebarOffset)
 }
 
-// sidebarCols is the sidebar's width on a terminal width wide: a third of
-// it, 30 to 64 columns, so titles fit on a wide terminal, but never so wide
-// that the preview beside it has under previewMin columns while the sidebar
-// could still give some back.
+// sidebarCols is the sidebar's default width on a terminal width wide: a
+// quarter of it, 30 to 48 columns (42 on 170), so a long title and its marks
+// fit, but never so wide that the preview beside it has under previewMin
+// columns while the sidebar could still give some back. A drag or ^T W
+// moves it from there (sidebarSized).
 func sidebarCols(width int) int {
-	return max(min(width/3, sidebarMax, width-1-previewMin), sidebarMin)
+	return max(min(width/4, sidebarMax, width-1-previewMin), sidebarMin)
 }
 
-// The sidebar's bounds (sidebarCols), and the preview's width it gives way to.
+// The sidebar's default bounds (sidebarCols), and the preview's width it gives way to.
 const (
 	sidebarMin = 30
-	sidebarMax = 64
+	sidebarMax = 48
 	previewMin = 80
 )
 
@@ -515,6 +524,9 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 	if m.popupOpen() || m.prompting() {
 		m.sel = previewSel{}
 		return m
+	}
+	if mm, done := m.dividerMouse(msg); done { // a drag or double-click on the divider
+		return mm
 	}
 	if m.sel.pressed { // a press on the preview: a click, or a drag that selects
 		switch msg.Action {
@@ -2557,6 +2569,13 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		prevKey := m.lastKeyAt
 		m.lastKeyAt = time.Now()
 		m.sel = previewSel{} // any key clears a selection
+		if m.resizing {      // ^T W owns the keyboard until Enter or Esc
+			mm, done := m.resizeKey(msg)
+			if done {
+				return mm, nil
+			}
+			m = mm
+		}
 		if h, _, ok := m.selectedHeld(); ok && m.menuLeft == h.ID && msg.String() == "right" && m.textInput.Value() == "" {
 			m.menuLeft = "" // give the held prompt the keys again
 			return m, nil
@@ -2746,6 +2765,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.helpOpen, m.hideSidebar = false, !m.hideSidebar
 			saveSettings(m.settings())
 			m.chatInput.Width = chatInputWidth(m.paneWidth())
+			return m, nil
+		}
+		if k == "^t w" && !m.prompting() && !m.acctOpen {
+			m.startResize()
 			return m, nil
 		}
 		if k == "^t p" && !m.prompting() && !m.acctOpen {
@@ -3899,6 +3922,7 @@ func (m model) shortcuts() [][2]string {
 	add(!m.foldSteps, "^T S", "fold each turn's steps into one ▸ N steps line again")
 	add(!m.hideSidebar, "^T L", "hide the list, the preview taking the whole width (↑↓ still move)")
 	add(m.hideSidebar, "^T L", "show the list beside the preview again")
+	add(m.resizeRefusal() == "", "^T W", "resize the list (←/→, 0 default, Enter done), or drag its divider")
 	add(!m.realPane && m.borrower != nil, "^T P", "show the selected session's real Claude Code pane beside the list, in place of the preview (tmux; Enter gives it the keys)")
 	add(m.realPane, "^T P", "back to ccs's own preview: the session's pane goes back to its window")
 	add(true, "^T A", "auto-focus a session that waits on you: ccs, its tab, both or off")
@@ -3976,7 +4000,7 @@ func headerLine(width int, title, toggles string, pairs []string, keep int) stri
 // handles is in its list, in order; TestEveryChordHasAHint checks it.
 var (
 	chordXPairs = []string{switchLetter, "another agent", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "close", "N", "new", "O", "its tab", "P", "pin", "R", "restart", "S", "send now", "W", "hand over", "X", "prune", "^C", "interrupt"}
-	chordTPairs = []string{"A", "auto-focus", "B", "web UI", "C", "copy reply", "F", "commands", "I", "auto-update", "J", "tab order", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "R", "notify", "S", "steps", "U", "account", "V", "remote, web"}
+	chordTPairs = []string{"A", "auto-focus", "B", "web UI", "C", "copy reply", "F", "commands", "I", "auto-update", "J", "tab order", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "R", "notify", "S", "steps", "U", "account", "V", "remote, web", "W", "list width"}
 )
 
 // chordHint is the hint for a pending chord: its prefix, then what each
@@ -4276,7 +4300,10 @@ func (m model) topRows(width int) []string {
 	}
 	var chordRows []string
 	var titleRow string
-	if m.chording() { // what the next key does, over the title and search rows
+	if m.resizing { // ^T W: the width and its keys, over the title and search rows
+		chordRows = m.resizeHint(width)
+		titleRow = chordRows[0]
+	} else if m.chording() { // what the next key does, over the title and search rows
 		chordRows = m.chordHint(width)
 		titleRow = chordRows[0]
 	} else {
@@ -4286,7 +4313,7 @@ func (m model) topRows(width int) []string {
 	// Search line or delete confirmation
 	var sections []string
 	var inputSection string
-	if m.chording() { // a chord can't start while any of these prompts is open
+	if m.chording() || m.resizing { // neither can start while any of these prompts is open
 		sections = append(sections, chordRows[1])
 	} else if m.launchStep > 0 {
 		sections = append(sections, m.launchLine())
@@ -4975,6 +5002,10 @@ type settings struct {
 	Notify string `json:"notify,omitempty"`
 	// HideSidebar (^T L): the sidebar layout shows the preview alone.
 	HideSidebar bool `json:"hide_sidebar,omitempty"`
+	// SidebarOffset (^T W, or a drag of the divider): the sidebar's width
+	// less the default's, so the default follows the terminal's width;
+	// absent at the default.
+	SidebarOffset int `json:"sidebar_offset,omitempty"`
 	// RealPane (^T P): in tmux, the selected session's real pane beside the
 	// list instead of ccs's preview. Off unless chosen.
 	RealPane bool `json:"real_pane,omitempty"`
@@ -5046,7 +5077,7 @@ func (s settings) autoUpdateOn() bool {
 
 func (m model) settings() settings {
 	auto := m.autoUpdate
-	return settings{AutoFocus: m.autoFocus, AutoFocusTarget: m.autoFocusTarget, Notify: m.notify, HideSidebar: m.hideSidebar, RealPane: m.realPane, OpenClosed: m.openFolds(), HeaderOpen: !m.headerCollapsed, ShowSteps: !m.foldSteps, AutoUpdate: &auto, LaunchAgent: m.launchAgent, KeyLayout: keyLayout, Web: m.webOn}
+	return settings{AutoFocus: m.autoFocus, AutoFocusTarget: m.autoFocusTarget, Notify: m.notify, HideSidebar: m.hideSidebar, SidebarOffset: m.sidebarOffset, RealPane: m.realPane, OpenClosed: m.openFolds(), HeaderOpen: !m.headerCollapsed, ShowSteps: !m.foldSteps, AutoUpdate: &auto, LaunchAgent: m.launchAgent, KeyLayout: keyLayout, Web: m.webOn}
 }
 
 // loadSettings reads them; a missing or unreadable file means the defaults.

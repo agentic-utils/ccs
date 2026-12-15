@@ -59,15 +59,21 @@ func (s *sessionMarks) save() {
 // unseen: c's last message came after you last looked at it in ccs (or
 // after ccs first ran, for one never looked at).
 func (m model) unseen(c transcript.Conversation) bool {
-	if m.marks == nil {
+	return unseenIn(m.marks, c)
+}
+
+// unseenIn is unseen against marks, for callers holding a *model (a model
+// is too big to copy per session in a sort).
+func unseenIn(marks *sessionMarks, c transcript.Conversation) bool {
+	if marks == nil {
 		return false
 	}
 	last, err := time.Parse(time.RFC3339, c.LastTimestamp)
 	if err != nil {
 		return false
 	}
-	seen := m.marks.Since
-	if t := m.marks.Seen[c.SessionID]; t.After(seen) {
+	seen := marks.Since
+	if t := marks.Seen[c.SessionID]; t.After(seen) {
 		seen = t
 	}
 	return last.After(seen)
@@ -76,22 +82,31 @@ func (m model) unseen(c transcript.Conversation) bool {
 // noteSeen notes the selected done session as being looked at while you can
 // see it (ccs has the terminal's focus and its preview is drawn), and marks
 // it seen once the selection moves off it. Its circle stops showing it
-// unread at once, but its place in the list waits for the move.
-func (m *model) noteSeen() {
+// unread at once, but its place in the list waits for the move. folds says
+// the one just marked read stopped within closedCooldown, so a sort would now
+// put it behind its closed line (stillCooling).
+func (m *model) noteSeen() (folds bool) {
 	sel := ""
 	if len(m.filtered) > 0 {
 		sel = m.filtered[m.cursor].conv.SessionID
 	}
 	if m.viewing != "" && m.viewing != sel {
 		m.markSeen(m.viewing)
+		folds = slices.ContainsFunc(m.filtered, func(it listItem) bool {
+			return it.conv.SessionID == m.viewing && !m.live[it.conv.SessionID] && justClosed(it.conv)
+		})
 		m.viewing = ""
 	}
 	if m.marks == nil || m.blurred || sel == "" || !m.previewSettled() {
-		return
+		return folds
 	}
-	if c := m.filtered[m.cursor].conv; m.liveGroup(c) == 2 && m.unseen(c) { // only once done: a busy one would write on every reply
+	// Only once done: a busy one would write on every reply. A closed one
+	// counts too, so reading it lets it go behind its closed line.
+	c := m.filtered[m.cursor].conv
+	if g := m.liveGroup(c); (g == 2 || g == 4 && !m.runningNow(c)) && m.unseen(c) {
 		m.viewing = sel
 	}
+	return folds
 }
 
 // markSeen records that you've looked at session id now.

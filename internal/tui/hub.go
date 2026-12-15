@@ -98,9 +98,11 @@ func (m model) tabHolds(t string) bool {
 	return false
 }
 
-// closePopup closes ^O. The tab it was on is kept for the next time.
+// closePopup closes ^O. The tab it was on is kept for the next time. A PR
+// action still running carries on; its outcome is in the activity log.
 func (m *model) closePopup() {
 	m.linksOpen, m.listPop, m.linkTabs = false, nil, nil
+	m.popChord, m.prAsk, m.prActNote, m.prActBad = false, nil, "", false
 }
 
 // popTabs is the ^O popup's tabs, in order.
@@ -165,6 +167,10 @@ func (m model) popKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+o":
 		m.closePopup()
 		return m, nil
+	}
+	m, cmd, done := m.prPopKey(k)
+	if done {
+		return m, cmd
 	}
 	list := isListTab(m.linksTab)
 	switch {

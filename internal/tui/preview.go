@@ -1521,8 +1521,8 @@ const (
 // as far as it takes to keep the cursor in it.
 func (m model) linksView() linksLayout {
 	rows := max(m.height-12, 3) // border, padding, title, filter and hints
-	if isListTab(m.linksTab) {
-		rows = max(rows-2, 3) // listChangeHint
+	if isListTab(m.linksTab) || m.linksTab == tabPRs {
+		rows = max(rows-2, 3) // listChangeHint, or the PR actions' line (prActLine)
 	}
 	l := linksLayout{width: min(max(m.width-12, 30), 90), rows: rows}
 	l.shown = m.linksShown()
@@ -1716,6 +1716,9 @@ func (m model) linkTabBody(l linksLayout) string {
 		b.WriteString("\n\033[90m" + ansi.Truncate(listChangeHint, width, "…") + "\033[0m\n")
 		b.WriteString("\n" + m.popHints("↑↓", "move"))
 		return b.String()
+	}
+	if m.linksTab == tabPRs {
+		b.WriteString("\n" + m.prActLine(width) + "\n")
 	}
 	b.WriteString("\n" + m.popHints("↑↓", "move", keyEnter, "open"))
 	return b.String()

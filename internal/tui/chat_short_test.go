@@ -17,7 +17,7 @@ import (
 // line) is cut to the rows under the list, the preview gets what's left
 // (never a negative share: sidebarView sliced pane[:h-rows] with rows one
 // more than h), and the frame fits the terminal. Every height from 1 to 15,
-// in the sidebar, with the sidebar hidden and in the table.
+// in the sidebar and with the sidebar hidden.
 func TestShortScreenBottomPane(t *testing.T) {
 	var out []string
 	for i := range 60 {
@@ -62,10 +62,9 @@ func TestShortScreenBottomPane(t *testing.T) {
 		name string
 		set  func(*model)
 	}{
-		{"sidebar", func(m *model) { m.table, m.hideSidebar = false, false }},
-		{"sidebar hidden", func(m *model) { m.table, m.hideSidebar = false, true }},
-		{"table", func(m *model) { m.table = true }},
-		{"sidebar with an error row", func(m *model) { m.table, m.errorMsg = false, "something failed" }},
+		{"sidebar", func(m *model) { m.hideSidebar = false }},
+		{"sidebar hidden", func(m *model) { m.hideSidebar = true }},
+		{"sidebar with an error row", func(m *model) { m.errorMsg = "something failed" }},
 	}
 	for _, c := range cases {
 		base := c.setup(t)

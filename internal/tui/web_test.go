@@ -655,32 +655,29 @@ func TestWebListRowsShareOneGrid(t *testing.T) {
 // across the conversation pane. The terminal's own frame doesn't change.
 // The list column is sized to whole cells by the page (fitList), and every
 // row, the selected one's bar included, is drawn exactly that many cells
-// wide, so nothing stops short of the divider, in the table layout too.
+// wide, so nothing stops short of the divider.
 func TestWebListRowsFillTheColumn(t *testing.T) {
-	for _, table := range []bool{false, true} {
-		m := chatModel(t)
-		m.table = table
-		for _, lc := range []int{30, 46, 77} {
-			snap := m.webSnapshot(webSnapReq{force: true, listCols: lc})
-			sel := 0
-			for _, r := range snap.rows {
-				if r.id == "" {
-					continue
-				}
-				for _, l := range r.lines {
-					if w := ansi.StringWidth(l); r.sel && w != lc {
-						t.Errorf("table %v: the selected row is %d wide, want the column's %d: %q", table, w, lc, l)
-					} else if w > lc {
-						t.Errorf("table %v: a row is %d wide, over the column's %d", table, w, lc)
-					}
-				}
-				if r.sel {
-					sel++
+	m := chatModel(t)
+	for _, lc := range []int{30, 46, 77} {
+		snap := m.webSnapshot(webSnapReq{force: true, listCols: lc})
+		sel := 0
+		for _, r := range snap.rows {
+			if r.id == "" {
+				continue
+			}
+			for _, l := range r.lines {
+				if w := ansi.StringWidth(l); r.sel && w != lc {
+					t.Errorf("the selected row is %d wide, want the column's %d: %q", w, lc, l)
+				} else if w > lc {
+					t.Errorf("a row is %d wide, over the column's %d", w, lc)
 				}
 			}
-			if sel != 1 {
-				t.Fatalf("table %v: %d selected rows", table, sel)
+			if r.sel {
+				sel++
 			}
+		}
+		if sel != 1 {
+			t.Fatalf("%d selected rows", sel)
 		}
 	}
 	js := string(webAppJS)

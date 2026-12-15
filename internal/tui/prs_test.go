@@ -11,7 +11,6 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/github"
 	"github.com/agentic-utils/ccs/internal/sessions"
@@ -260,9 +259,6 @@ func TestPRCellDraftApartFromWaiting(t *testing.T) {
 	if got := strings.TrimSpace(m.prCell(conv, false)); got != "✓1 ✗1 ◷1 ○2 +1" {
 		t.Errorf("ready, needs you, waiting, draft, merged: %q", got)
 	}
-	if got := m.prCell(conv, false); ansi.StringWidth(got) != colPRs {
-		t.Errorf("every group at once fits the column exactly: %q is %d wide, colPRs %d", got, ansi.StringWidth(got), colPRs)
-	}
 	coloured := m.prCell(conv, true)
 	for _, want := range []string{"\033[" + amber + "m◷1", "\033[90m○2", "\033[" + prPurple + "m+1"} {
 		if !strings.Contains(coloured, want) {
@@ -302,16 +298,6 @@ func TestHelpLegendNamesEveryCountGlyph(t *testing.T) {
 		if !strings.Contains(v, want) {
 			t.Errorf("legend missing %q:\n%s", want, v)
 		}
-	}
-}
-
-// The table's HITS carry the same ⌕ as the sidebar's.
-func TestTableHitsHaveGlyph(t *testing.T) {
-	conv := transcript.Conversation{SessionID: "s", Title: "work", Messages: []transcript.Message{{Role: "user", Text: "needle"}}}
-	m := initialModel(buildItems([]transcript.Conversation{conv}), "needle", nil)
-	m.width, m.height, m.table = 160, 40, true
-	if v := strip2(m.View()); !strings.Contains(v, " ⌕1") {
-		t.Errorf("table HITS should read ⌕1:\n%s", v)
 	}
 }
 

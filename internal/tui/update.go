@@ -188,9 +188,8 @@ type uiState struct {
 	QueryCursor   int    `json:"query_cursor"`
 	Selected      string `json:"selected"` // SessionID, so it survives a reordered list
 	PreviewScroll int    `json:"preview_scroll"`
-	Table         bool   `json:"table,omitempty"`    // ^T T: the full table, not the sidebar
-	Grouped       bool   `json:"grouped,omitempty"`  // ^T G: grouped by folder
-	Headless      *bool  `json:"headless,omitempty"` // ^T H: headless runs shown; nil (an older ccs) keeps --all's
+	// table, grouped and headless, from a ccs with ^T T, ^T G and ^T H, aren't
+	// fields: an older ccs's restore state loads with them ignored.
 	// Drafts is unsent text in message boxes by session, so an update never
 	// waits on a forgotten draft (draftCarryMax caps it).
 	Drafts map[string]string `json:"drafts,omitempty"`
@@ -210,11 +209,7 @@ func (m model) uiState() uiState {
 		Query:         m.textInput.Value(),
 		QueryCursor:   m.textInput.Position(),
 		PreviewScroll: m.previewScroll,
-		Table:         m.table,
-		Grouped:       m.grouped,
-		Headless:      new(bool),
 	}
-	*s.Headless = showHeadless
 	if d := m.draftsText(); len(d) > 0 {
 		s.Drafts = d
 	}
@@ -230,10 +225,6 @@ func (m *model) restore(s uiState) {
 	webResume.addr, webResume.token = s.WebAddr, s.WebToken
 	m.textInput.SetValue(s.Query)
 	m.textInput.SetCursor(s.QueryCursor)
-	m.grouped = s.Grouped // before updateFilter, which sorts
-	if s.Headless != nil {
-		showHeadless = *s.Headless
-	}
 	m.updateFilter()
 	found := false
 	for i, item := range m.filtered {
@@ -251,7 +242,6 @@ func (m *model) restore(s uiState) {
 	// Not clamped here: the window size isn't known yet at startup; the
 	// preview clamps it when drawing.
 	m.previewScroll = max(0, s.PreviewScroll)
-	m.table = s.Table
 	for id, d := range s.Drafts { // the selected one's goes into the box at the next syncChatDraft
 		if m.chatDrafts == nil {
 			m.chatDrafts = make(map[string]string)

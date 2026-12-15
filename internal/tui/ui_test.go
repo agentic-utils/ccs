@@ -22,19 +22,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-func TestFormatListItemShowsSize(t *testing.T) {
-	item := listItem{conv: transcript.Conversation{
-		SessionID:     "s1",
-		LastTimestamp: "2024-01-15T10:30:00Z",
-		Size:          75 * 1 << 20,
-		Messages:      []transcript.Message{{Role: "user", Text: "hi"}},
-	}}
-	m := initialModel([]listItem{item}, "", nil)
-	if got := m.formatListItem(item, false); !strings.Contains(got, "75MB") {
-		t.Errorf("list row should show the file size, got %q", got)
-	}
-}
-
 func TestDeleteConversation(t *testing.T) {
 	// Create a temp directory to simulate projects dir
 	tmpDir := t.TempDir()
@@ -199,7 +186,7 @@ func TestUpdateFilter(t *testing.T) {
 	}
 }
 
-func TestFormatListItem(t *testing.T) {
+func TestSidebarRowFormat(t *testing.T) {
 	// Timestamps render in local time, so pin the zone or this fails outside UTC.
 	defer func(l *time.Location) { time.Local = l }(time.Local)
 	time.Local = time.UTC
@@ -219,23 +206,20 @@ func TestFormatListItem(t *testing.T) {
 	m := initialModel([]listItem{item}, "", nil)
 
 	// Test selected formatting
-	result := m.formatListItem(item, true)
-	if !strings.Contains(result, "y ago") { // 2024 timestamp, rendered relative
+	result := rowText(m, item, true)
+	if !strings.Contains(result, "y · ") { // 2024 timestamp, rendered relative ("2y", the grey row drops " ago")
 		t.Errorf("formatted item should show how long ago it was active, got %q", result)
-	}
-	if !strings.Contains(result, "3") { // message count
-		t.Errorf("formatted item should contain message count")
 	}
 
 	// Test non-selected formatting (has ANSI codes)
-	result = m.formatListItem(item, false)
+	result = rowText(m, item, false)
 	if !strings.Contains(result, "\033[") {
 		t.Errorf("non-selected item should contain ANSI color codes")
 	}
 
 	// Test hit count with query
 	m.textInput.SetValue("message")
-	result = m.formatListItem(item, false)
+	result = rowText(m, item, false)
 	// Should show 2 hits (both user messages contain "message")
 	if !strings.Contains(result, "2") {
 		t.Errorf("should show hit count when query matches")
@@ -264,52 +248,15 @@ func TestNamedSessionHasNoMark(t *testing.T) {
 		Messages:      []transcript.Message{{Role: "user", Text: "just a first message"}},
 	}}
 	m := initialModel([]listItem{custom, aiTitled, fallback}, "", nil)
-	m.width = 120 // give TOPIC room so the title isn't truncated
 
 	// Nearly every launched session is named, so a mark for it is noise.
 	for _, it := range []listItem{custom, aiTitled, fallback} {
-		got := m.formatListItem(it, false)
+		got := rowText(m, it, false)
 		if strings.Contains(got, "✎") || !strings.Contains(got, transcript.GetTopic(it.conv)) {
 			t.Errorf("a title should show as it is, with no mark for a name you set: %q", got)
 		}
 		if row := m.sidebarRow(it, false, 40)[0]; strings.Contains(row, "✎") {
 			t.Errorf("the sidebar shouldn't mark a name you set either: %q", row)
-		}
-	}
-}
-
-func TestTopicColWidthFlexes(t *testing.T) {
-	fixed := listIndent + colWhen + colProject + colModel + colCtx + colMsgs + colPRs + colSize + numGaps*colGap + 1 // +1: the scrollbar
-	for _, w := range []int{110, 120, 200} {
-		m := model{width: w}
-		if got, want := m.topicColWidth(), w-fixed; got != want {
-			t.Errorf("topicColWidth(width=%d) = %d, want %d", w, got, want)
-		}
-		m.textInput.SetValue("auth") // HITS takes its column only while searching
-		if got, want := m.topicColWidth(), w-fixed-colHits-colGap; got != want {
-			t.Errorf("searching: topicColWidth(width=%d) = %d, want %d", w, got, want)
-		}
-	}
-	// Tiny terminal clamps to a minimum rather than going negative.
-	if got := (model{width: 20}).topicColWidth(); got != 10 {
-		t.Errorf("topicColWidth(width=20) = %d, want 10 (min)", got)
-	}
-}
-
-func TestFormatListItemFillsWidth(t *testing.T) {
-	item := listItem{conv: transcript.Conversation{
-		SessionID:     "s",
-		LastTimestamp: "2024-01-15T10:30:00Z",
-		Size:          1 << 20,
-		Messages:      []transcript.Message{{Role: "user", Text: "hi"}},
-	}}
-	for _, w := range []int{110, 120, 200} {
-		m := initialModel([]listItem{item}, "", nil)
-		m.width = w
-		// Selected row has no ANSI codes; its width + the 2-char row prefix
-		// added by View should fill the terminal exactly.
-		if got := ansi.StringWidth(m.formatListItem(item, true)); got != w-listIndent-1 { // the last column is the scrollbar
-			t.Errorf("width=%d: row length = %d, want %d", w, got, w-listIndent-1)
 		}
 	}
 }
@@ -485,7 +432,6 @@ func TestViewRendering(t *testing.T) {
 	m := initialModel(items, "", nil)
 	m.width = 120
 	m.height = 30
-	m.table = true // the column headers are the table's
 
 	output := m.View()
 
@@ -495,9 +441,6 @@ func TestViewRendering(t *testing.T) {
 	}
 	if !strings.Contains(output, "type to search") {
 		t.Error("output should contain search prompt")
-	}
-	if !strings.Contains(output, "WHEN") || !strings.Contains(output, "PROJECT") {
-		t.Error("output should contain column headers")
 	}
 	if !strings.Contains(output, "/test/project") {
 		t.Error("output should contain project path in preview")
@@ -714,14 +657,14 @@ func TestFormatListItemLiveMarker(t *testing.T) {
 	item := listItem{conv: transcript.Conversation{SessionID: "s1", Title: "Topic", Messages: []transcript.Message{{Role: "user", Text: "x"}}}}
 	m := initialModel([]listItem{item}, "", nil)
 	m.width = 120
-	if r := m.formatListItem(item, false); strings.Contains(r, "●") || !strings.Contains(r, "\033[90mTopic") {
+	if r := rowText(m, item, false); strings.Contains(r, "●") || !strings.Contains(r, "\033[90mTopic") {
 		t.Errorf("not running: no circle, a dim title: %q", r)
 	}
 	m.live = map[string]bool{"s1": true}
-	if plain := m.formatListItem(item, true); !strings.Contains(plain, "  ✻   Topic") || strings.Contains(plain, "●") {
+	if plain := rowText(m, item, true); !strings.Contains(plain, " ✻   Topic") || strings.Contains(plain, "●") {
 		t.Errorf("running: no circle, the title says it, got %q", plain)
 	}
-	if coloured := m.formatListItem(item, false); !strings.Contains(coloured, "\033[38;5;173m✻\033[0m   Topic") {
+	if coloured := rowText(m, item, false); !strings.Contains(coloured, "\033[38;5;173m✻\033[0m   Topic") {
 		t.Errorf("running and idle: a plain title, got %q", coloured)
 	}
 }
@@ -731,10 +674,10 @@ func TestFormatListItemErrorAndLiveMarkers(t *testing.T) {
 	m := initialModel([]listItem{item}, "", nil)
 	m.width = 120
 	m.live = map[string]bool{"s1": true}
-	if got := m.formatListItem(item, true); !strings.Contains(got, " !✻   Topic") {
+	if got := rowText(m, item, true); !strings.Contains(got, "!✻   Topic") {
 		t.Errorf("selected row = %q", got)
 	}
-	got := m.formatListItem(item, false)
+	got := rowText(m, item, false)
 	if !strings.Contains(got, "\033[1;31m!\033[0m\033[38;5;173m✻\033[0m   Topic") {
 		t.Errorf("unselected row = %q", got)
 	}
@@ -743,7 +686,7 @@ func TestFormatListItemErrorAndLiveMarkers(t *testing.T) {
 	strip := func(s string) int {
 		return utf8.RuneCountInString(regexp.MustCompile("\033\\[[0-9;]*m").ReplaceAllString(s, ""))
 	}
-	unmarked := m.formatListItem(plain, false)
+	unmarked := rowText(m, plain, false)
 	if strip(got) != strip(unmarked) {
 		t.Error("marked row width differs from unmarked row")
 	}
@@ -946,7 +889,7 @@ func TestSessionStatsAndErrorIcon(t *testing.T) {
 	}
 	m := initialModel(buildItems([]transcript.Conversation{conv}), "", nil)
 	m.width = 140
-	if !strings.Contains(m.formatListItem(m.items[0], true), "!✻   T") {
+	if !strings.Contains(rowText(m, m.items[0], true), "!✻   T") {
 		t.Error("a session whose last action errored should show ! in the list")
 	}
 }
@@ -1010,7 +953,6 @@ func TestLiveUpdateKeepsScrolledBackViewStill(t *testing.T) {
 	}
 	m := initialModel(buildItems([]transcript.Conversation{mk(60)}), "", nil)
 	m.width, m.height = 120, 40
-	m.table = true       // the sidebar's Size line changes with the messages
 	m.previewScroll = 20 // reading back in the history
 	before := m.View()
 	grown := mk(62) // two new messages arrive
@@ -1018,10 +960,11 @@ func TestLiveUpdateKeepsScrolledBackViewStill(t *testing.T) {
 	m.applyLive([]transcript.Conversation{grown})
 	b, a := strings.Split(strip2(before), "\n"), strings.Split(strip2(m.View()), "\n")
 	_, _, previewTop := m.listLayout()
+	pane := func(s string) string { return ansi.Cut(s, m.sidebarWidth()+1, m.width) } // the list beside it may change
 	// The header's summary line counts the messages, so it changes; the
 	// messages under it must not move.
 	for i := previewTop + len(m.previewHeader(grown, "")); i < len(b) && i < len(a); i++ {
-		if bare := func(s string) string { return strings.TrimRight(s, "┃│ ") }; bare(b[i]) != bare(a[i]) { // the scrollbar may move
+		if bare := func(s string) string { return strings.TrimRight(s, "┃│ ") }; bare(pane(b[i])) != bare(pane(a[i])) { // the scrollbar may move
 			t.Errorf("preview row %d moved:\n was %q\n now %q", i, b[i], a[i])
 		}
 	}
@@ -1183,7 +1126,7 @@ func TestLiveMarkerColours(t *testing.T) {
 	row := func(status string) string {
 		m.chatStatus = map[string]sessions.SessionStat{"s": {Status: status}}
 		it := m.filtered[0]
-		return m.formatListItem(it, false)
+		return rowText(m, it, false)
 	}
 	if r := row("idle"); strings.Contains(r, "●") || !strings.Contains(r, "✻\033[0m   s ") {
 		t.Errorf("idle: no circle, a plain title: %q", r)
@@ -1211,7 +1154,7 @@ func TestScrollThumb(t *testing.T) {
 	}
 }
 
-func TestSidebarAndTable(t *testing.T) {
+func TestSidebarLayout(t *testing.T) {
 	var convs []transcript.Conversation
 	for i := range 40 {
 		c := transcript.Conversation{SessionID: fmt.Sprint("s", i), Title: fmt.Sprint("session ", i), Cwd: "/p", Size: 2048,
@@ -1250,18 +1193,6 @@ func TestSidebarAndTable(t *testing.T) {
 	m = m.handleMouse(tea.MouseMsg{X: 5, Y: listTop + rowOf(m, 3) + 1, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
 	if m.cursor != 3 {
 		t.Errorf("clicking a sidebar row should select it, cursor=%d", m.cursor)
-	}
-
-	m, _ = chordT(m, "t")
-	if !m.table || !strings.Contains(m.View(), "PROJECT") {
-		t.Fatal("^T should show the full table with its columns")
-	}
-	if m.uiState().Table != true {
-		t.Error("the table choice should survive a restart after an update")
-	}
-	m, _ = chordT(m, "t")
-	if m.table {
-		t.Error("^T again should go back to the sidebar")
 	}
 }
 
@@ -1315,14 +1246,6 @@ func TestHideSidebar(t *testing.T) {
 		t.Error("? help offers ^T L to show the list again")
 	}
 
-	m, _ = chordT(m, "t")
-	if v := strip2(m.View()); !strings.Contains(v, "session 0") || strings.Contains(v, "^T L") {
-		t.Errorf("the table always lists, and has no ^T L toggle:\n%s", v)
-	}
-	if m, _ = chordT(m, "l"); !m.hideSidebar {
-		t.Error("^T L does nothing in the table")
-	}
-	m, _ = chordT(m, "t")
 	m, _ = chordT(m, "l")
 	if v := strip2(m.View()); m.hideSidebar || loadSettings().HideSidebar || !strings.Contains(v, "session 0") {
 		t.Errorf("^T L again shows the list, and saves that:\n%s", v)
@@ -1357,80 +1280,65 @@ func TestSearchShowsAHiddenSidebar(t *testing.T) {
 	}
 }
 
-func TestGroupByFolder(t *testing.T) {
+// ^T G, ^T T and ^T H are gone: each does nothing, and their letters are
+// free. The list keeps its order, the sidebar its place, headless runs stay
+// hidden and nothing is saved.
+func TestRemovedViewChordsDoNothing(t *testing.T) {
+	defer func(p string) { state.SettingsPath = p }(state.SettingsPath)
+	state.SettingsPath = filepath.Join(t.TempDir(), "settings.json")
 	conv := func(id, cwd, ts string) transcript.Conversation {
 		return transcript.Conversation{SessionID: id, Title: id, Cwd: cwd, LastTimestamp: ts, Messages: []transcript.Message{{Role: "user", Text: "hi"}}}
 	}
+	run := conv("run", "/c/api", "2026-10-23T13:00:00Z")
+	run.Kind, run.CodexExec = transcript.KindCodex, true // headless
 	m := initialModel(buildItems([]transcript.Conversation{
+		run,
 		conv("api-new", "/c/api", "2026-10-23T12:00:00Z"),
 		conv("ccs-tree", "/c/ccs/.claude/worktrees/x", "2026-10-23T11:00:00Z"),
 		conv("api-old", "/c/api", "2026-10-23T10:00:00Z"),
-		conv("ccs-main", "/c/ccs", "2026-10-23T09:00:00Z"),
 	}), "", nil)
 	m.width, m.height = 120, 30
-	m.live = map[string]bool{"ccs-main": true} // open in claude, which doesn't move its group
-	m.livePIDs = map[string]int{"ccs-main": os.Getpid()}
 	m.sortList()
 	m.cursor = slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == "api-old" })
-
-	m, _ = chordT(m, "g")
-	var order []string
-	for _, it := range m.filtered {
-		order = append(order, it.conv.SessionID)
+	order := func(m model) string {
+		var out []string
+		for _, it := range m.filtered {
+			out = append(out, it.conv.SessionID)
+		}
+		return strings.Join(out, " ")
 	}
-	// Groups by their newest-started session (api-new, then ccs-tree),
-	// newest first within each; being open in claude moves nothing.
-	if got := strings.Join(order, " "); got != "api-new api-old ccs-tree ccs-main" {
-		t.Errorf("folders by their newest session, worktrees with their repo: %s", got)
+	before, view := order(m), strip2(m.View())
+	if strings.Contains(before, "run") {
+		t.Fatalf("setup: the headless run is hidden: %s", before)
 	}
-	if m.filtered[m.cursor].conv.SessionID != "api-old" {
-		t.Error("grouping should keep the selection on its session")
-	}
-	listTop, _, _ := m.listLayout()
-	lines := strings.Split(strip2(m.View()), "\n")
-	// No state sections: a header per folder, and nothing else.
-	for at, want := range map[int]string{0: "api 2", 5: "ccs 2"} {
-		if !strings.Contains(lines[listTop+at], want) {
-			t.Errorf("row %d should be the header %q:\n%s", at, want, strings.Join(lines[listTop:listTop+10], "\n"))
+	for _, letter := range []string{"g", "t", "h"} {
+		m, _ = chordT(m, letter)
+		if got := order(m); got != before || m.filtered[m.cursor].conv.SessionID != "api-old" {
+			t.Errorf("^T %s: the list is %s, selection %s; want %s, api-old", strings.ToUpper(letter), got, m.filtered[m.cursor].conv.SessionID, before)
+		}
+		if v := strip2(m.View()); v != view || m.textInput.Value() != "" || m.sidebarWidth() == 0 {
+			t.Errorf("^T %s changed the screen:\n%s", strings.ToUpper(letter), v)
+		}
+		if _, err := os.Stat(state.SettingsPath); err == nil {
+			t.Errorf("^T %s saved settings", strings.ToUpper(letter))
 		}
 	}
-	for _, l := range lines[listTop : listTop+10] {
-		if strings.Contains(l, "idle") || strings.Contains(l, "closed") {
-			t.Errorf("no state heading: %q", l)
+	for _, s := range m.shortcuts() {
+		if s[0] == "^T G" || s[0] == "^T T" || s[0] == "^T H" {
+			t.Errorf("? help still lists %s: %s", s[0], s[1])
 		}
 	}
-	if folder, title := strings.Index(lines[listTop+5], "ccs"), strings.Index(lines[listTop+6], "ccs-tree"); title <= folder {
-		t.Errorf("a session should sit in from its folder's header: header at %d, title at %d", folder, title)
-	}
-	cur := m.cursor
-	m = m.handleMouse(tea.MouseMsg{X: 5, Y: listTop, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
-	if m.cursor != cur {
-		t.Error("clicking a group's header selects nothing")
-	}
-	m = m.handleMouse(tea.MouseMsg{X: 5, Y: listTop + 1, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
-	if m.filtered[m.cursor].conv.SessionID != "api-new" {
-		t.Errorf("clicking the row under a header should select its session, got %s", m.filtered[m.cursor].conv.SessionID)
-	}
-
-	// The folder header names the folder, so a session's grey row doesn't
-	// again; a worktree's own name does differ, and stays.
+	// No folder headers: the grey row names each session's folder, a
+	// worktree's its own.
 	grey := func(id string) string {
 		i := slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == id })
 		return strings.TrimSpace(strip2(m.sidebarRow(m.filtered[i], false, 40)[1]))
 	}
-	if g := grey("api-old"); strings.Contains(g, "api") {
-		t.Errorf("grouped: the folder isn't repeated under its header: %q", g)
+	if g := grey("api-old"); !strings.HasSuffix(g, "· api") {
+		t.Errorf("the grey row names the folder: %q", g)
 	}
 	if g := grey("ccs-tree"); !strings.HasSuffix(g, "· x") {
-		t.Errorf("grouped: a worktree keeps its own name: %q", g)
-	}
-
-	m, _ = chordT(m, "g")
-	if m.grouped || m.filtered[0].conv.SessionID != "api-new" || m.filtered[1].conv.SessionID != "ccs-tree" {
-		t.Error("^G again should go back to the usual order")
-	}
-	if g := grey("api-old"); !strings.HasSuffix(g, "· api") {
-		t.Errorf("ungrouped: the grey row names the folder: %q", g)
+		t.Errorf("a worktree keeps its own name: %q", g)
 	}
 
 	// The orchestrator sits under its own section, in a folder named after it.
@@ -1445,19 +1353,16 @@ func TestFrameNeverOutgrowsTheTerminal(t *testing.T) {
 		{SessionID: "a", Title: "🚀 漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字漢字 a long wide title", IsCustomTitle: true, Cwd: "/p/漢字漢字漢字漢字漢字漢字漢字", LastTimestamp: "2026-10-23T00:00:00Z", Messages: []transcript.Message{{Role: "user", Text: "hi"}}},
 		{SessionID: "b", Title: "plain", Cwd: "/p", LastTimestamp: "2026-10-22T00:00:00Z", Messages: []transcript.Message{{Role: "user", Text: "hi"}}},
 	}
-	for _, table := range []bool{false, true} {
-		for _, msg := range []string{"", strings.Repeat("long error ", 40), "two\nlines"} {
-			m := initialModel(buildItems(convs), "", nil)
-			m.width, m.height, m.errorMsg = 120, 30, msg
-			m.table = table
-			lines := strings.Split(m.View(), "\n")
-			if len(lines) > m.height || !strings.Contains(lines[0], "ccs") {
-				t.Errorf("table=%v error %.12q: %d rows for a %d-row terminal, first %q", table, msg, len(lines), m.height, lines[0])
-			}
-			for i, l := range lines {
-				if ansi.StringWidth(l) > m.width {
-					t.Errorf("table=%v error %.12q: row %d is %d wide, would wrap", table, msg, i, ansi.StringWidth(l))
-				}
+	for _, msg := range []string{"", strings.Repeat("long error ", 40), "two\nlines"} {
+		m := initialModel(buildItems(convs), "", nil)
+		m.width, m.height, m.errorMsg = 120, 30, msg
+		lines := strings.Split(m.View(), "\n")
+		if len(lines) > m.height || !strings.Contains(lines[0], "ccs") {
+			t.Errorf("error %.12q: %d rows for a %d-row terminal, first %q", msg, len(lines), m.height, lines[0])
+		}
+		for i, l := range lines {
+			if ansi.StringWidth(l) > m.width {
+				t.Errorf("error %.12q: row %d is %d wide, would wrap", msg, i, ansi.StringWidth(l))
 			}
 		}
 	}
@@ -1530,14 +1435,26 @@ func TestViewIsRememberedAcrossRestarts(t *testing.T) {
 		t.Fatal("no file: the defaults")
 	}
 	m := initialModel(buildItems([]transcript.Conversation{{SessionID: "s", Messages: []transcript.Message{{Role: "user", Text: "hi"}}}}), "", nil)
-	m, _ = chordT(m, "g")
-	m, _ = chordT(m, "t")
-	if got := loadSettings(); !got.Grouped || !got.Table {
-		t.Errorf("^G and ^T should be saved, got %+v", got)
+	m, _ = chordT(m, "l")
+	if got := loadSettings(); !got.HideSidebar {
+		t.Errorf("^T L should be saved, got %+v", got)
 	}
-	m, _ = chordT(m, "g")
-	if got := loadSettings(); got.Grouped || !got.Table {
-		t.Errorf("^G again should be saved too, got %+v", got)
+}
+
+// Settings from a ccs with the table (^T T) and folder groups (^T G) load,
+// the rest of them read, and the next save drops those two keys.
+func TestOldTableAndGroupedSettingsLoad(t *testing.T) {
+	defer func(p string) { state.SettingsPath = p }(state.SettingsPath)
+	state.SettingsPath = filepath.Join(t.TempDir(), "settings.json")
+	os.WriteFile(state.SettingsPath, []byte(`{"table":true,"grouped":true,"hide_sidebar":true,"feature_stats":false}`), 0o600)
+	got := loadSettings()
+	if !got.HideSidebar || !got.found {
+		t.Fatalf("the rest of an old file is read: %+v", got)
+	}
+	saveSettings(got)
+	b, _ := os.ReadFile(state.SettingsPath)
+	if s := string(b); strings.Contains(s, `"table"`) || strings.Contains(s, `"grouped"`) || !strings.Contains(s, `"hide_sidebar":true`) || !strings.Contains(s, `"feature_stats":false`) {
+		t.Errorf("the next save drops table and grouped, keeping the rest: %s", s)
 	}
 }
 
@@ -1850,7 +1767,7 @@ func TestDotOnlyWhenItAdds(t *testing.T) {
 	row := func(id string) string {
 		for _, it := range m.filtered {
 			if it.conv.SessionID == id {
-				return strip2(m.formatListItem(it, false))
+				return strip2(rowText(m, it, false))
 			}
 		}
 		t.Fatalf("%s not listed", id)
@@ -1959,7 +1876,7 @@ func TestHelpStatesTheRule(t *testing.T) {
 	for k, g := range map[string]string{
 		"^F": "this session", "^O": "",
 		"^X D": "^X then a key: this session", "^X K": "^X then a key: this session", "^X X": "^X then a key: this session", "^X F": "^X then a key: this session",
-		"^T G": "^T then a letter: view and tools", "^T L": "^T then a letter: view and tools",
+		"^T L": "^T then a letter: view and tools",
 	} {
 		if g != "" && in[k] != g {
 			t.Errorf("%s is under %q, want %q", k, in[k], g)
@@ -2110,7 +2027,7 @@ func TestMovedKeysNoteOnce(t *testing.T) {
 	}
 	os.WriteFile(state.SettingsPath, []byte(`{"table":true}`), 0o600) // an older install
 	m.noteMovedKeys(loadSettings())
-	if want := keysMovedNote(0); m.errorMsg != want || m.noteMsg != want || !strings.Contains(want, "^T T table") || !strings.Contains(want, "^X ^C (Ctrl held for both) interrupts") {
+	if want := keysMovedNote(0); m.errorMsg != want || m.noteMsg != want || !strings.Contains(want, "^T L list") || !strings.Contains(want, "^X ^C (Ctrl held for both) interrupts") {
 		t.Errorf("an older install gets the grey note once, every move since: %q", m.errorMsg)
 	}
 	if s := loadSettings(); s.KeyLayout != keyLayout {
@@ -2125,7 +2042,7 @@ func TestMovedKeysNoteOnce(t *testing.T) {
 	os.WriteFile(state.SettingsPath, []byte(`{"key_layout":2}`), 0o600)
 	m = initialModel(nil, "", nil)
 	m.noteMovedKeys(loadSettings())
-	if strings.Contains(m.errorMsg, "^T T table") || !strings.Contains(m.errorMsg, "Esc only leaves") || !strings.Contains(m.errorMsg, "^X ^C") {
+	if strings.Contains(m.errorMsg, "^T L list") || !strings.Contains(m.errorMsg, "Esc only leaves") || !strings.Contains(m.errorMsg, "^X ^C") {
 		t.Errorf("layout 2: only the Esc and ^X ^C moves: %q", m.errorMsg)
 	}
 	// One told about layout 3 (^X Esc interrupted) hears only of ^X ^C.
@@ -2221,48 +2138,46 @@ func TestClickOnListRowKeepsTheListStill(t *testing.T) {
 			LastTimestamp: time.Now().Add(-time.Duration(i) * time.Minute).Format(time.RFC3339),
 			Messages:      []transcript.Message{{Role: "user", Text: "hello"}}})
 	}
-	for _, table := range []bool{false, true} {
-		m := initialModel(buildItems(convs), "", nil)
-		m.width, m.height, m.table = 120, 40, table
-		listTop, listHeight, _ := m.listLayout()
-		for range 30 { // scroll down past the first screen, the selection at the bottom
-			m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
-		}
-		rows := m.listRows()
-		start := m.listStart(rows, listHeight)
-		if start == 0 {
-			t.Fatalf("table=%v: the list scrolled down before the click", table)
-		}
-		// A session in the middle of the screen, above the selection.
-		r := start + listHeight/2
-		for rows[r].item < 0 || rows[r].part > 0 {
-			r++
-		}
-		target := rows[r].item
-		if target == m.cursor {
-			t.Fatalf("table=%v: the clicked row is already selected", table)
-		}
-		title := m.filtered[target].conv.Title
-		y := listTop + r - start
-		before := strings.Split(strip2(m.View()), "\n")
-		res, _ := m.Update(tea.MouseMsg{X: 5, Y: y, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
-		m = res.(model)
-		if m.cursor != target {
-			t.Fatalf("table=%v: the click selects %s, cursor=%d", table, title, m.cursor)
-		}
-		if got := m.listStart(m.listRows(), listHeight); got != start {
-			t.Errorf("table=%v: the click scrolled the list from row %d to %d", table, start, got)
-		}
-		after := strings.Split(strip2(m.View()), "\n")
-		if !strings.Contains(after[y], title+" ") || !strings.Contains(before[y], title+" ") {
-			t.Errorf("table=%v: %s stays under the pointer: before %q, after %q", table, title, before[y], after[y])
-		}
-		// Moving on from there scrolls only as far as the selection needs.
-		res, _ = m.Update(tea.KeyMsg{Type: tea.KeyUp})
-		m = res.(model)
-		if got := m.listStart(m.listRows(), listHeight); got != start {
-			t.Errorf("table=%v: ↑ to a row on screen scrolled the list from %d to %d", table, start, got)
-		}
+	m := initialModel(buildItems(convs), "", nil)
+	m.width, m.height = 120, 40
+	listTop, listHeight, _ := m.listLayout()
+	for range 30 { // scroll down past the first screen, the selection at the bottom
+		m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+	}
+	rows := m.listRows()
+	start := m.listStart(rows, listHeight)
+	if start == 0 {
+		t.Fatalf("the list scrolled down before the click")
+	}
+	// A session in the middle of the screen, above the selection.
+	r := start + listHeight/2
+	for rows[r].item < 0 || rows[r].part > 0 {
+		r++
+	}
+	target := rows[r].item
+	if target == m.cursor {
+		t.Fatalf("the clicked row is already selected")
+	}
+	title := m.filtered[target].conv.Title
+	y := listTop + r - start
+	before := strings.Split(strip2(m.View()), "\n")
+	res, _ := m.Update(tea.MouseMsg{X: 5, Y: y, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	m = res.(model)
+	if m.cursor != target {
+		t.Fatalf("the click selects %s, cursor=%d", title, m.cursor)
+	}
+	if got := m.listStart(m.listRows(), listHeight); got != start {
+		t.Errorf("the click scrolled the list from row %d to %d", start, got)
+	}
+	after := strings.Split(strip2(m.View()), "\n")
+	if !strings.Contains(after[y], title+" ") || !strings.Contains(before[y], title+" ") {
+		t.Errorf("%s stays under the pointer: before %q, after %q", title, before[y], after[y])
+	}
+	// Moving on from there scrolls only as far as the selection needs.
+	res, _ = m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	m = res.(model)
+	if got := m.listStart(m.listRows(), listHeight); got != start {
+		t.Errorf("↑ to a row on screen scrolled the list from %d to %d", start, got)
 	}
 }
 
@@ -2280,81 +2195,78 @@ func manyModel(t *testing.T, n int) model {
 }
 
 func TestWheelScrollsTheListNotTheSelection(t *testing.T) {
-	for _, table := range []bool{false, true} {
-		m := manyModel(t, 40)
-		m.table = table
-		listTop, h, _ := m.listLayout()
-		wheel := func(m model, b tea.MouseButton) model {
-			res, _ := m.Update(tea.MouseMsg{X: 5, Y: listTop + 1, Button: b, Action: tea.MouseActionPress})
-			return res.(model)
-		}
-		sel := m.selectedSession()
+	m := manyModel(t, 40)
+	listTop, h, _ := m.listLayout()
+	wheel := func(m model, b tea.MouseButton) model {
+		res, _ := m.Update(tea.MouseMsg{X: 5, Y: listTop + 1, Button: b, Action: tea.MouseActionPress})
+		return res.(model)
+	}
+	sel := m.selectedSession()
+	m = wheel(m, tea.MouseButtonWheelDown)
+	m = wheel(m, tea.MouseButtonWheelDown)
+	if m.selectedSession() != sel || m.previewScroll != 0 {
+		t.Fatalf("the wheel moved the selection to %q", m.selectedSession())
+	}
+	rows := m.listRows()
+	vp := m.listView(rows, h)
+	start := vp.start
+	if start < 2*listWheelRows || start > 2*listWheelRows+2 || rows[start].part > 0 {
+		t.Fatalf("two notches should scroll the view about %d rows to a session's first row, start=%d", 2*listWheelRows, start)
+	}
+	if at := slices.IndexFunc(rows, func(r listRow) bool { return r.item == m.cursor }); at >= start {
+		t.Errorf("the selected row (row %d) should have scrolled out of view, start=%d", at, start)
+	}
+
+	// A refresh or re-sort leaves the view where the wheel put it.
+	res, _ := m.Update(chatTickResult{id: "s5", stat: sessions.SessionStat{Status: "idle"}})
+	m = res.(model)
+	if again := m.listView(m.listRows(), h).start; again != start {
+		t.Errorf("a sort jumped the view from %d to %d", start, again)
+	}
+
+	// A click selects the row under the pointer at the scrolled offset.
+	r := start + 2
+	for rows[r].item < 0 {
+		r++
+	}
+	want := rows[r].item
+	res, _ = m.Update(tea.MouseMsg{X: 5, Y: listTop + vp.sel + r - start, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	m = res.(model)
+	if m.cursor != want {
+		t.Errorf("click on screen row %d selected %d, want %d", r-start, m.cursor, want)
+	}
+
+	// Scrolled to the very end and back up, clamped at both ends.
+	for i := 0; i < 50; i++ {
 		m = wheel(m, tea.MouseButtonWheelDown)
+	}
+	rows = m.listRows()
+	// The selection is pinned on top by then, so the body is shorter and
+	// the list's last row sits on the bottom row (or one blank row above
+	// it, a view never opening on half a session).
+	if v := m.listView(rows, h); v.start+v.body < len(rows) || v.start+v.body > len(rows)+1 {
+		t.Errorf("the wheel should stop at the list's end, %+v of %d rows", v, len(rows))
+	}
+	for i := 0; i < 50; i++ {
+		m = wheel(m, tea.MouseButtonWheelUp)
+	}
+	if top := m.listView(m.listRows(), h).start; top != 0 {
+		t.Errorf("the wheel should stop at the top, start=%d", top)
+	}
+
+	// Scrolled off the selection, a key that moves it brings it back.
+	for i := 0; i < 50; i++ {
 		m = wheel(m, tea.MouseButtonWheelDown)
-		if m.selectedSession() != sel || m.previewScroll != 0 {
-			t.Fatalf("table=%v: the wheel moved the selection to %q", table, m.selectedSession())
-		}
-		rows := m.listRows()
-		vp := m.listView(rows, h)
-		start := vp.start
-		if start < 2*listWheelRows || start > 2*listWheelRows+2 || rows[start].part > 0 {
-			t.Fatalf("table=%v: two notches should scroll the view about %d rows to a session's first row, start=%d", table, 2*listWheelRows, start)
-		}
-		if at := slices.IndexFunc(rows, func(r listRow) bool { return r.item == m.cursor }); at >= start {
-			t.Errorf("table=%v: the selected row (row %d) should have scrolled out of view, start=%d", table, at, start)
-		}
-
-		// A refresh or re-sort leaves the view where the wheel put it.
-		res, _ := m.Update(chatTickResult{id: "s5", stat: sessions.SessionStat{Status: "idle"}})
-		m = res.(model)
-		if again := m.listView(m.listRows(), h).start; again != start {
-			t.Errorf("table=%v: a sort jumped the view from %d to %d", table, start, again)
-		}
-
-		// A click selects the row under the pointer at the scrolled offset.
-		r := start + 2
-		for rows[r].item < 0 {
-			r++
-		}
-		want := rows[r].item
-		res, _ = m.Update(tea.MouseMsg{X: 5, Y: listTop + vp.sel + r - start, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
-		m = res.(model)
-		if m.cursor != want {
-			t.Errorf("table=%v: click on screen row %d selected %d, want %d", table, r-start, m.cursor, want)
-		}
-
-		// Scrolled to the very end and back up, clamped at both ends.
-		for i := 0; i < 50; i++ {
-			m = wheel(m, tea.MouseButtonWheelDown)
-		}
-		rows = m.listRows()
-		// The selection is pinned on top by then, so the body is shorter and
-		// the list's last row sits on the bottom row (or one blank row above
-		// it, a view never opening on half a session).
-		if v := m.listView(rows, h); v.start+v.body < len(rows) || v.start+v.body > len(rows)+1 {
-			t.Errorf("table=%v: the wheel should stop at the list's end, %+v of %d rows", table, v, len(rows))
-		}
-		for i := 0; i < 50; i++ {
-			m = wheel(m, tea.MouseButtonWheelUp)
-		}
-		if top := m.listView(m.listRows(), h).start; top != 0 {
-			t.Errorf("table=%v: the wheel should stop at the top, start=%d", table, top)
-		}
-
-		// Scrolled off the selection, a key that moves it brings it back.
-		for i := 0; i < 50; i++ {
-			m = wheel(m, tea.MouseButtonWheelDown)
-		}
-		m.cursor = 0
-		m.listFree = true
-		m.listTop = len(m.listRows()) - h
-		m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
-		rows = m.listRows()
-		start = m.listView(rows, h).start
-		at := slices.IndexFunc(rows, func(r listRow) bool { return r.item == m.cursor })
-		if m.listFree || at < start || at >= start+h {
-			t.Errorf("table=%v: ↓ should bring the selection (row %d) into view, start=%d free=%v", table, at, start, m.listFree)
-		}
+	}
+	m.cursor = 0
+	m.listFree = true
+	m.listTop = len(m.listRows()) - h
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+	rows = m.listRows()
+	start = m.listView(rows, h).start
+	at := slices.IndexFunc(rows, func(r listRow) bool { return r.item == m.cursor })
+	if m.listFree || at < start || at >= start+h {
+		t.Errorf("↓ should bring the selection (row %d) into view, start=%d free=%v", at, start, m.listFree)
 	}
 }
 
@@ -2399,57 +2311,53 @@ func TestSelectingASessionScrollsTheWheeledListToIt(t *testing.T) {
 // and the rows; a click on it scrolls back, and it goes once its own row is
 // in view again.
 func TestSelectionPinnedAtTheEdgeItScrolledOff(t *testing.T) {
-	for _, table := range []bool{false, true} {
-		m := manyModel(t, 40)
-		m.table = table
-		listTop, h, _ := m.listLayout()
-		k := m.rowsPerItem()
-		for i := 0; i < 3; i++ {
-			m.scrollList(listWheelRows)
-		}
-		rows := m.listRows()
-		v := m.listView(rows, h)
-		if v.sel != k+1 || v.selBelow || v.body != h-k-1 {
-			t.Fatalf("table=%v: the selection above the view is pinned at the top: %+v", table, v)
-		}
-		view := m.View()
-		if view != m.View() {
-			t.Errorf("table=%v: an idle frame changed", table)
-		}
-		lines := strings.Split(strip2(view), "\n")
-		if !strings.Contains(lines[listTop], "said-0 ") || !strings.Contains(lines[listTop+k], "┄┄┄") {
-			t.Errorf("table=%v: the pinned selection then its rule: %q / %q", table, lines[listTop], lines[listTop+k])
-		}
-		if r := rows[v.start]; r.item >= 0 && !strings.Contains(lines[listTop+k+1], fmt.Sprint("said-", r.item, " ")) {
-			t.Errorf("table=%v: the view's first row is under the rule: %q", table, lines[listTop+k+1])
-		}
-		back := m.handleMouse(tea.MouseMsg{X: 4, Y: listTop, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
-		if back.cursor != 0 || back.listFree || back.listView(back.listRows(), h).sel != 0 {
-			t.Errorf("table=%v: a click on the pin scrolls back to the selection: cursor %d free %v", table, back.cursor, back.listFree)
-		}
+	m := manyModel(t, 40)
+	listTop, h, _ := m.listLayout()
+	k := m.rowsPerItem()
+	for i := 0; i < 3; i++ {
+		m.scrollList(listWheelRows)
+	}
+	rows := m.listRows()
+	v := m.listView(rows, h)
+	if v.sel != k+1 || v.selBelow || v.body != h-k-1 {
+		t.Fatalf("the selection above the view is pinned at the top: %+v", v)
+	}
+	view := m.View()
+	if view != m.View() {
+		t.Errorf("an idle frame changed")
+	}
+	lines := strings.Split(strip2(view), "\n")
+	if !strings.Contains(lines[listTop], "said-0 ") || !strings.Contains(lines[listTop+k], "┄┄┄") {
+		t.Errorf("the pinned selection then its rule: %q / %q", lines[listTop], lines[listTop+k])
+	}
+	if r := rows[v.start]; r.item >= 0 && !strings.Contains(lines[listTop+k+1], fmt.Sprint("said-", r.item, " ")) {
+		t.Errorf("the view's first row is under the rule: %q", lines[listTop+k+1])
+	}
+	back := m.handleMouse(tea.MouseMsg{X: 4, Y: listTop, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	if back.cursor != 0 || back.listFree || back.listView(back.listRows(), h).sel != 0 {
+		t.Errorf("a click on the pin scrolls back to the selection: cursor %d free %v", back.cursor, back.listFree)
+	}
 
-		m = manyModel(t, 40)
-		m.table = table
-		m.cursor = 30
-		m.noteListTop()
-		for i := 0; i < 50; i++ {
-			m.scrollList(-listWheelRows)
-		}
-		v = m.listView(m.listRows(), h)
-		if v.sel != k+1 || !v.selBelow || v.start != 0 || v.body != h-k-1 {
-			t.Fatalf("table=%v: the selection below the view is pinned at the bottom: %+v", table, v)
-		}
-		lines = strings.Split(strip2(m.View()), "\n")
-		if !strings.Contains(lines[listTop+h-k-1], "┄┄┄") || !strings.Contains(lines[listTop+h-k], "said-30 ") {
-			t.Errorf("table=%v: the rule then the pinned selection at the bottom: %q / %q", table, lines[listTop+h-k-1], lines[listTop+h-k])
-		}
-		for i := 0; i < 50 && m.listView(m.listRows(), h).sel > 0; i++ {
-			m.scrollList(listWheelRows)
-		}
-		v = m.listView(m.listRows(), h)
-		if at := rowOf(m, 30); v.sel != 0 || at < v.start || at >= v.start+v.body || m.cursor != 30 {
-			t.Errorf("table=%v: once its row is in view the pin goes: row %d, %+v", table, at, v)
-		}
+	m = manyModel(t, 40)
+	m.cursor = 30
+	m.noteListTop()
+	for i := 0; i < 50; i++ {
+		m.scrollList(-listWheelRows)
+	}
+	v = m.listView(m.listRows(), h)
+	if v.sel != k+1 || !v.selBelow || v.start != 0 || v.body != h-k-1 {
+		t.Fatalf("the selection below the view is pinned at the bottom: %+v", v)
+	}
+	lines = strings.Split(strip2(m.View()), "\n")
+	if !strings.Contains(lines[listTop+h-k-1], "┄┄┄") || !strings.Contains(lines[listTop+h-k], "said-30 ") {
+		t.Errorf("the rule then the pinned selection at the bottom: %q / %q", lines[listTop+h-k-1], lines[listTop+h-k])
+	}
+	for i := 0; i < 50 && m.listView(m.listRows(), h).sel > 0; i++ {
+		m.scrollList(listWheelRows)
+	}
+	v = m.listView(m.listRows(), h)
+	if at := rowOf(m, 30); v.sel != 0 || at < v.start || at >= v.start+v.body || m.cursor != 30 {
+		t.Errorf("once its row is in view the pin goes: row %d, %+v", at, v)
 	}
 }
 
@@ -2510,7 +2418,7 @@ func scrollbarTreeModel(t *testing.T) model {
 }
 
 // thumbRows is where the list's scrollbar thumb is on screen, as the sidebar
-// and the table draw it: its first and last row of the list's h, -1 for none.
+// draws it: its first and last row of the list's h, -1 for none.
 func thumbRows(m model, rows []listRow, h int) (first, last int, lastRowShown bool) {
 	v := m.listView(rows, h)
 	top, size, ok := scrollThumb(len(rows), v.start, v.body)
@@ -2536,67 +2444,61 @@ func thumbRows(m model, rows []listRow, h int) (first, last int, lastRowShown bo
 // len(rows)-h, as if nothing were pinned, left the last rows (the sessions
 // below the trees) out of reach and the thumb stuck short of the bottom.
 func TestListScrollbarReachesTheEndUnderAPinnedSelection(t *testing.T) {
-	for _, table := range []bool{false, true} {
-		m := scrollbarTreeModel(t)
-		m.table = table
-		selectTitle(&m, "hub")
-		m.noteListTop()
-		listTop, h, _ := m.listLayout()
-		rows := m.listRows()
-		if !slices.ContainsFunc(rows, func(r listRow) bool { return r.fold != "" && r.line.open }) ||
-			!slices.ContainsFunc(rows, func(r listRow) bool { return r.fold != "" && !r.line.open }) {
-			t.Fatalf("table=%v: the list should have open and closed folds", table)
-		}
-		if len(rows) <= h {
-			t.Fatalf("table=%v: the list should run past the screen: %d rows, %d high", table, len(rows), h)
-		}
-		prevStart, prevFirst := -1, -1
-		reached := false
-		for step := 0; step < 200 && !reached; step++ {
-			m.scrollList(listWheelRows)
-			rows = m.listRows()
-			v := m.listView(rows, h)
-			if v.start <= prevStart {
-				t.Fatalf("table=%v step %d: the wheel stopped at start %d (%d rows, body %d) before the list's end", table, step, v.start, len(rows), v.body)
-			}
-			first, last, shown := thumbRows(m, rows, h)
-			if first < 0 {
-				t.Fatalf("table=%v step %d: no thumb", table, step)
-			}
-			if first < prevFirst {
-				t.Errorf("table=%v step %d: the thumb moved up, from row %d to %d", table, step, prevFirst, first)
-			}
-			if (last == h-1) != shown {
-				t.Errorf("table=%v step %d: the thumb ends on row %d of %d, the list's last row on screen: %v (start %d, body %d, %d rows)", table, step, last, h, shown, v.start, v.body, len(rows))
-			}
-			prevStart, prevFirst, reached = v.start, first, shown
-		}
-		if !reached {
-			t.Fatalf("table=%v: the wheel never brought the list's last row into view", table)
-		}
-		v := m.listView(rows, h)
-		if v.sel == 0 || v.selBelow {
-			t.Errorf("table=%v: the selection should be pinned on top at the end: %+v", table, v)
-		}
-		// One more notch changes nothing: the end is the end.
-		before := v
+	m := scrollbarTreeModel(t)
+	selectTitle(&m, "hub")
+	m.noteListTop()
+	listTop, h, _ := m.listLayout()
+	rows := m.listRows()
+	if !slices.ContainsFunc(rows, func(r listRow) bool { return r.fold != "" && r.line.open }) ||
+		!slices.ContainsFunc(rows, func(r listRow) bool { return r.fold != "" && !r.line.open }) {
+		t.Fatalf("the list should have open and closed folds")
+	}
+	if len(rows) <= h {
+		t.Fatalf("the list should run past the screen: %d rows, %d high", len(rows), h)
+	}
+	prevStart, prevFirst := -1, -1
+	reached := false
+	for step := 0; step < 200 && !reached; step++ {
 		m.scrollList(listWheelRows)
-		if after := m.listView(m.listRows(), h); after.start != before.start || after.body != before.body || after.sel != before.sel {
-			t.Errorf("table=%v: a notch past the end moved the view: %+v to %+v", table, before, after)
+		rows = m.listRows()
+		v := m.listView(rows, h)
+		if v.start <= prevStart {
+			t.Fatalf("step %d: the wheel stopped at start %d (%d rows, body %d) before the list's end", step, v.start, len(rows), v.body)
 		}
+		first, last, shown := thumbRows(m, rows, h)
+		if first < 0 {
+			t.Fatalf("step %d: no thumb", step)
+		}
+		if first < prevFirst {
+			t.Errorf("step %d: the thumb moved up, from row %d to %d", step, prevFirst, first)
+		}
+		if (last == h-1) != shown {
+			t.Errorf("step %d: the thumb ends on row %d of %d, the list's last row on screen: %v (start %d, body %d, %d rows)", step, last, h, shown, v.start, v.body, len(rows))
+		}
+		prevStart, prevFirst, reached = v.start, first, shown
+	}
+	if !reached {
+		t.Fatalf("the wheel never brought the list's last row into view")
+	}
+	v := m.listView(rows, h)
+	if v.sel == 0 || v.selBelow {
+		t.Errorf("the selection should be pinned on top at the end: %+v", v)
+	}
+	// One more notch changes nothing: the end is the end.
+	before := v
+	m.scrollList(listWheelRows)
+	if after := m.listView(m.listRows(), h); after.start != before.start || after.body != before.body || after.sel != before.sel {
+		t.Errorf("a notch past the end moved the view: %+v to %+v", before, after)
+	}
 
-		// As drawn: the bottom row of the list has the thumb, and the last
-		// session is on screen.
-		lines := strings.Split(m.View(), "\n")
-		col := m.sidebarWidth()
-		if table {
-			col = m.width - 1
-		}
-		if cell := ansi.Strip(ansi.Cut(lines[listTop+h-1], col, col+1)); cell != "┃" {
-			t.Errorf("table=%v: the list's bottom row should have the thumb, got %q in %q", table, cell, strip2(lines[listTop+h-1]))
-		}
-		if last := m.filtered[len(m.filtered)-1].conv.Title; !strings.Contains(strip2(strings.Join(lines[listTop:listTop+h], "\n")), last) {
-			t.Errorf("table=%v: the list's last session, %s, should be on screen", table, last)
-		}
+	// As drawn: the bottom row of the list has the thumb, and the last
+	// session is on screen.
+	lines := strings.Split(m.View(), "\n")
+	col := m.sidebarWidth()
+	if cell := ansi.Strip(ansi.Cut(lines[listTop+h-1], col, col+1)); cell != "┃" {
+		t.Errorf("the list's bottom row should have the thumb, got %q in %q", cell, strip2(lines[listTop+h-1]))
+	}
+	if last := m.filtered[len(m.filtered)-1].conv.Title; !strings.Contains(strip2(strings.Join(lines[listTop:listTop+h], "\n")), last) {
+		t.Errorf("the list's last session, %s, should be on screen", last)
 	}
 }

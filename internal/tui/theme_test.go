@@ -154,21 +154,18 @@ func TestNoColorListHasNoColourAndShowsTheSelection(t *testing.T) {
 		t.Error("NO_COLOR wins over CCS_THEME")
 	}
 	m := mouseModel(t)
-	for _, table := range []bool{false, true} {
-		m.table = table
-		frame := m.View()
-		if u := colourUnits(frame); len(u) > 0 {
-			t.Errorf("table %v: NO_COLOR frame has colour: %q", table, u)
+	frame := m.View()
+	if u := colourUnits(frame); len(u) > 0 {
+		t.Errorf("NO_COLOR frame has colour: %q", u)
+	}
+	var sel string
+	for _, l := range strings.Split(frame, "\n") {
+		if strings.Contains(strip2(l), transcript.GetTopic(m.filtered[m.cursor].conv)) && reversed(l) {
+			sel = l
 		}
-		var sel string
-		for _, l := range strings.Split(frame, "\n") {
-			if strings.Contains(strip2(l), transcript.GetTopic(m.filtered[m.cursor].conv)) && reversed(l) {
-				sel = l
-			}
-		}
-		if sel == "" {
-			t.Errorf("table %v: no row shows the selection in reverse:\n%s", table, frame)
-		}
+	}
+	if sel == "" {
+		t.Errorf("no row shows the selection in reverse:\n%s", frame)
 	}
 }
 

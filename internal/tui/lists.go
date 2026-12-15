@@ -340,14 +340,12 @@ func (m model) keptOpenCell(conv transcript.Conversation, coloured bool) string 
 
 // statusCell is the list row's right-hand cell: keptOpenCell, then the PR
 // counts, a space between, unpadded; "" when neither has anything. Merged
-// PRs are counted only with merged (the table's column): nothing to act on,
-// so the sidebar's grey row leaves them to the preview and ^O.
-func (m model) statusCell(conv transcript.Conversation, coloured, merged bool) string {
+// PRs aren't counted: nothing to act on, so the grey row leaves them to the
+// preview and ^O.
+func (m model) statusCell(conv transcript.Conversation, coloured bool) string {
 	todo := m.keptOpenCell(conv, coloured)
 	n := m.prCounts(conv)
-	if !merged {
-		n[github.PRMerged] = 0
-	}
+	n[github.PRMerged] = 0
 	prs := prCountText(n, coloured)
 	if todo == "" || prs == "" {
 		return todo + prs

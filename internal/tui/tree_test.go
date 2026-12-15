@@ -782,60 +782,57 @@ func TestStickyFoldBoundaries(t *testing.T) {
 // both layouts, the rows below it are where a click lands, and a click on
 // the heading, pinned or in its place, closes the fold.
 func TestPinnedFoldHeadingAndClicks(t *testing.T) {
-	for _, table := range []bool{false, true} {
-		open := func() model { // a fresh model each time: a click closes the fold in the maps it shares
-			m := bigFoldModel(t)
-			m.table = table
-			m.openClosed = map[string]bool{"boss-id": true}
-			m.foldShown = map[string]int{"boss-id": 50}
-			m.refilter()
-			return m
-		}
-		m := open()
-		selectTitle(&m, "old-30")
-		m.noteListTop()
-		listTop, listHeight, _ := m.listLayout()
-		rows := m.listRows()
-		vp := m.listView(rows, listHeight)
-		start, pin, body := vp.start, vp.fold, vp.body
-		if pin == nil || pin.id != "boss-id" || body != listHeight-1 || start <= foldRow(rows, "boss-id", false) {
-			t.Fatalf("table %v: boss's heading is pinned (start %d): %v", table, start, pin)
-		}
-		lines := strings.Split(strip2(m.View()), "\n")
-		if !strings.Contains(lines[listTop], "└ ▾ 50 closed · ^X C hide") {
-			t.Errorf("table %v: the top list row is the pinned heading: %q", table, lines[listTop])
-		}
-		if rows[start].item >= 0 && !strings.Contains(lines[listTop+1], m.filtered[rows[start].item].conv.Title) {
-			t.Errorf("table %v: the row under the pin is the view's first: %q", table, lines[listTop+1])
-		}
-		// a click on the row under the pin selects what's drawn there
-		r := start
-		for rows[r].item < 0 {
-			r++
-		}
-		clicked := m.handleMouse(tea.MouseMsg{X: 4, Y: listTop + 1 + r - start, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
-		if clicked.cursor != rows[r].item {
-			t.Errorf("table %v: a click under the pin selects that row: %d, want %d", table, clicked.cursor, rows[r].item)
-		}
-		closed := m.handleMouse(tea.MouseMsg{X: 4, Y: listTop, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
-		if countPrefix(closed, "old-") != 0 || closed.filtered[closed.cursor].conv.Title != "boss" {
-			t.Errorf("table %v: a click on the pin closes the fold, the selection on its owner", table)
-		}
+	open := func() model { // a fresh model each time: a click closes the fold in the maps it shares
+		m := bigFoldModel(t)
+		m.openClosed = map[string]bool{"boss-id": true}
+		m.foldShown = map[string]int{"boss-id": 50}
+		m.refilter()
+		return m
+	}
+	m := open()
+	selectTitle(&m, "old-30")
+	m.noteListTop()
+	listTop, listHeight, _ := m.listLayout()
+	rows := m.listRows()
+	vp := m.listView(rows, listHeight)
+	start, pin, body := vp.start, vp.fold, vp.body
+	if pin == nil || pin.id != "boss-id" || body != listHeight-1 || start <= foldRow(rows, "boss-id", false) {
+		t.Fatalf("boss's heading is pinned (start %d): %v", start, pin)
+	}
+	lines := strings.Split(strip2(m.View()), "\n")
+	if !strings.Contains(lines[listTop], "└ ▾ 50 closed · ^X C hide") {
+		t.Errorf("the top list row is the pinned heading: %q", lines[listTop])
+	}
+	if rows[start].item >= 0 && !strings.Contains(lines[listTop+1], m.filtered[rows[start].item].conv.Title) {
+		t.Errorf("the row under the pin is the view's first: %q", lines[listTop+1])
+	}
+	// a click on the row under the pin selects what's drawn there
+	r := start
+	for rows[r].item < 0 {
+		r++
+	}
+	clicked := m.handleMouse(tea.MouseMsg{X: 4, Y: listTop + 1 + r - start, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	if clicked.cursor != rows[r].item {
+		t.Errorf("a click under the pin selects that row: %d, want %d", clicked.cursor, rows[r].item)
+	}
+	closed := m.handleMouse(tea.MouseMsg{X: 4, Y: listTop, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	if countPrefix(closed, "old-") != 0 || closed.filtered[closed.cursor].conv.Title != "boss" {
+		t.Errorf("a click on the pin closes the fold, the selection on its owner")
+	}
 
-		m = open()
-		selectTitle(&m, "boss") // the top: the heading in its own place
-		m.noteListTop()
-		rows = m.listRows()
-		vp = m.listView(rows, listHeight)
-		start, pin = vp.start, vp.fold
-		h := foldRow(rows, "boss-id", false)
-		if pin != nil || h < start || h >= start+listHeight {
-			t.Fatalf("table %v: the heading is in view, unpinned: %d from %d", table, h, start)
-		}
-		closed = m.handleMouse(tea.MouseMsg{X: 4, Y: listTop + h - start, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
-		if countPrefix(closed, "old-") != 0 {
-			t.Errorf("table %v: a click on the heading closes the fold", table)
-		}
+	m = open()
+	selectTitle(&m, "boss") // the top: the heading in its own place
+	m.noteListTop()
+	rows = m.listRows()
+	vp = m.listView(rows, listHeight)
+	start, pin = vp.start, vp.fold
+	h := foldRow(rows, "boss-id", false)
+	if pin != nil || h < start || h >= start+listHeight {
+		t.Fatalf("the heading is in view, unpinned: %d from %d", h, start)
+	}
+	closed = m.handleMouse(tea.MouseMsg{X: 4, Y: listTop + h - start, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	if countPrefix(closed, "old-") != 0 {
+		t.Errorf("a click on the heading closes the fold")
 	}
 }
 
@@ -1029,26 +1026,24 @@ func TestClosedLineColoursOnlyItsLabel(t *testing.T) {
 		{"top", closedLine{n: 5, top: true}, false, "", "▸ 5 closed", ""},
 		{"top sticky", closedLine{n: 5, open: true, top: true}, true, "", "▾ 5 closed", " · ^X C hide"},
 	}
-	for _, table := range []bool{false, true} {
-		for _, c := range cases {
-			m := model{table: table}
-			got := m.closedLineText(c.line)
-			if c.sticky {
-				got = m.stickyText(c.line)
-			}
-			want := accent + c.label + "\033[0m"
-			if c.hint != "" {
-				want += grey + c.hint + "\033[0m"
-			}
-			if c.conn != "" {
-				want = grey + c.conn + "\033[0m" + want
-			}
-			if !strings.HasSuffix(got, want) {
-				t.Errorf("table=%v %s: got %q, want it to end %q", table, c.name, got, want)
-			}
-			if strings.Count(got, accent) != 1 {
-				t.Errorf("table=%v %s: the accent should colour the label alone: %q", table, c.name, got)
-			}
+	for _, c := range cases {
+		m := model{}
+		got := m.closedLineText(c.line)
+		if c.sticky {
+			got = m.stickyText(c.line)
+		}
+		want := accent + c.label + "\033[0m"
+		if c.hint != "" {
+			want += grey + c.hint + "\033[0m"
+		}
+		if c.conn != "" {
+			want = grey + c.conn + "\033[0m" + want
+		}
+		if !strings.HasSuffix(got, want) {
+			t.Errorf("%s: got %q, want it to end %q", c.name, got, want)
+		}
+		if strings.Count(got, accent) != 1 {
+			t.Errorf("%s: the accent should colour the label alone: %q", c.name, got)
 		}
 	}
 }
@@ -1088,9 +1083,9 @@ func listShape(m model) []string {
 		for _, l := range it.linesAfter {
 			after = append(after, line(&l))
 		}
-		out = append(out, fmt.Sprintf("%s depth=%d family=%d kids=%d guides=%q last=%v cooling=%v closedKids=%d hide=%v fold=%s foldDepth=%d before=%s inTop=%v after=%v",
+		out = append(out, fmt.Sprintf("%s depth=%d family=%d kids=%d guides=%q last=%v cooling=%v closedKids=%d hide=%v fold=%s foldDepth=%d before=%s after=%v",
 			it.conv.SessionID, it.depth, it.familyState, it.kids, it.guides, it.lastKid, it.cooling, it.closedKids, it.hideClosed,
-			line(it.fold), it.foldDepth, line(it.lineBefore), it.inTopFold, after))
+			line(it.fold), it.foldDepth, line(it.lineBefore), after))
 	}
 	return append(out, fmt.Sprintf("away=%v end=%s", slices.Sorted(slices.Values(m.foldedAway)), line(m.topFoldEnd)))
 }

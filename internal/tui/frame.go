@@ -49,8 +49,8 @@ func (m model) frameClock(now time.Time) int64 {
 // fastClock: something on screen changes with the time faster than a
 // minute.
 func (m model) fastClock(now time.Time) bool {
-	if m.progress != nil || (m.run != nil && m.run.running) || m.table || len(m.pending) > 0 {
-		return true // update progress, the run's seconds, the table's flashing CTX, heldTimeout
+	if m.progress != nil || (m.run != nil && m.run.running) || len(m.pending) > 0 {
+		return true // update progress, the run's seconds, heldTimeout
 	}
 	if id := m.selectedSession(); id != "" && m.chatStatus[id].Status == "busy" {
 		return true // the working line

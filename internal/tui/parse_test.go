@@ -185,8 +185,8 @@ func TestFormatAgo(t *testing.T) {
 	}
 	for d, want := range cases {
 		ts := now.Add(-d).Format(time.RFC3339)
-		if got := transcript.FormatAgo(ts, now); got != want || len(got) > colWhen {
-			t.Errorf("formatAgo(-%v) = %q, want %q (max %d wide)", d, got, want, colWhen)
+		if got := transcript.FormatAgo(ts, now); got != want {
+			t.Errorf("formatAgo(-%v) = %q, want %q", d, got, want)
 		}
 	}
 	if transcript.FormatAgo("garbage", now) != "" {
@@ -196,7 +196,7 @@ func TestFormatAgo(t *testing.T) {
 
 func TestFormatTokens(t *testing.T) {
 	for n, want := range map[int]string{0: "", 950: "950", 12_345: "12k", 281_080: "281k", 1_234_567: "1.2M", 99_900_000: "99.9M", 4_096_900_000: "4.1B"} {
-		if got := transcript.FormatTokens(n); got != want || len(got) > colCtx {
+		if got := transcript.FormatTokens(n); got != want {
 			t.Errorf("formatTokens(%d) = %q, want %q", n, got, want)
 		}
 	}

@@ -22,6 +22,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/github"
+	"github.com/agentic-utils/ccs/internal/mcp"
 	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/stats"
 	"github.com/agentic-utils/ccs/internal/transcript"
@@ -2107,6 +2108,9 @@ func (m model) previewHeader(conv transcript.Conversation, query string) []strin
 	} else {
 		rows = append(rows, "\033[1;33mProject:\033[0m "+highlight(conv.Cwd, query))
 		rows = append(rows, "\033[1;33mSession:\033[0m "+highlight(conv.SessionID, query))
+		if others := m.copies(conv.SessionID); len(others) > 0 {
+			rows = append(rows, "\033[1;31mCopies:\033[0m "+mcp.CopiesText(m.livePIDs[conv.SessionID], others))
+		}
 		if conv.Kind != transcript.KindSubagent && !onDefaultLogin(conv) { // a subagent runs on its session's; the default login's goes without saying
 			rows = append(rows, "\033[1;33mAccount:\033[0m "+accountOf(conv).String())
 		}
@@ -2163,6 +2167,9 @@ func (m *model) headerSummary(conv transcript.Conversation, query, when string) 
 	}
 	if _, ok := m.starting[conv.SessionID]; ok {
 		parts = append(parts, "\033["+amber+"m"+startingText+"\033[0m")
+	}
+	if n := len(m.copies(conv.SessionID)); n > 0 {
+		parts = append(parts, "\033[1;31m"+copiesShort(n)+"\033[0m")
 	}
 	if s := transcript.ShortModel(conv); s != "" {
 		parts = append(parts, s)

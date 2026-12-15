@@ -7,6 +7,7 @@ import (
 	"io"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -135,6 +136,11 @@ type SessionRow struct {
 	// Claude session's cswap slot and organisation, Codex's login and plan,
 	// agy's project): sessions.AccountOf. Name "unknown" when it doesn't say.
 	Account sessions.Account `json:"account"`
+	// OtherPIDs is every other process running this same session, oldest
+	// first, when it was resumed more than once: PID is the copy ccs uses
+	// (the oldest, sessions.LiveSession.Copies), and these are the extras
+	// to close. ccs closes none of them itself.
+	OtherPIDs []int `json:"other_pids,omitempty"`
 }
 
 // sessionRow is conv as a row; l is its live session, ok false when it isn't
@@ -159,6 +165,7 @@ func sessionRow(conv transcript.Conversation, l sessions.LiveSession, ok bool, n
 	}
 	st := sessions.StatNow(l.Stat, &conv) // busy left in the file after its turn ended reads idle
 	r.Live, r.PID, r.Status, r.WaitingFor = true, l.PID, st.Status, st.WaitingFor
+	r.OtherPIDs = slices.Clone(l.Copies)
 	if l.Stat.Name != "" {
 		r.Name = l.Stat.Name
 	}
@@ -282,6 +289,9 @@ func (r SessionRow) state(now time.Time) string {
 // a line: its question, its error, its PRs, what it runs in the background.
 func (r SessionRow) details(now time.Time) []string {
 	var out []string
+	if len(r.OtherPIDs) > 0 {
+		out = append(out, CopiesText(r.PID, r.OtherPIDs))
+	}
 	if r.Question != "" {
 		out = append(out, "asks: "+strings.ReplaceAll(r.Question, "\n", "\n  "))
 	}
@@ -430,4 +440,14 @@ func RunSessions(args []string, stdout, stderr io.Writer, load func() ([]transcr
 	}
 	fmt.Fprint(stdout, sessionsText(rows, now))
 	return 0
+}
+
+// CopiesText says a session runs in more than one process: pid, the copy
+// ccs uses, and the others, which the user should close.
+func CopiesText(pid int, others []int) string {
+	extra := make([]string, len(others))
+	for i, o := range others {
+		extra[i] = strconv.Itoa(o)
+	}
+	return fmt.Sprintf("running %d times: ccs uses pid %d (the oldest); close the others (pid %s)", len(others)+1, pid, strings.Join(extra, ", "))
 }

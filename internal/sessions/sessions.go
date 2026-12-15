@@ -8,6 +8,7 @@ package sessions
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -109,6 +110,10 @@ type LiveSession struct {
 	Codex      bool   // a Codex session (codexLiveSessions), never kept from an earlier scan
 	Agy        bool   // an agy session (AgyLiveSessions), never kept from an earlier scan
 	Kind       string // its session file's kind: "interactive", "background", or "" (none written)
+	// Copies is every other live process with this session open, oldest
+	// first: extras that two resumes of one conversation left running
+	// (pickCopy says which one PID is). ccs flags them and closes none.
+	Copies []int
 }
 
 // KeepTicks is how long a session without a readable file is kept when its
@@ -155,15 +160,36 @@ func ScanSessions(prev map[string]LiveSession) map[string]LiveSession {
 	}
 	actual := proc.ProcessStartTimes(pids)
 	live := make(map[string]LiveSession)
+	copies := map[string][]liveCopy{} // every process with each session open: more than one when it was resumed twice
 	for pid, cs := range byPid {
 		for _, c := range cs {
 			if match, checked := sameStart(c.start, actual[pid]); match {
-				live[c.id] = LiveSession{PID: pid, Stat: c.stat, Start: c.start, Unverified: !checked, Kind: c.kind}
-				run := processRun(pid, c.start)
-				if o := ownerAt(c.file, c.id, run); o.Known() {
-					accounts[c.id] = processOwner{owner: o, procStart: run}
-				}
+				ls := LiveSession{PID: pid, Stat: c.stat, Start: c.start, Unverified: !checked, Kind: c.kind}
+				copies[c.id] = append(copies[c.id], liveCopy{ls, startedAt(c.start, actual[pid]), c.file})
 			}
+		}
+	}
+	// A process from the last scan whose file couldn't be read this time
+	// still has its session open: kept as one of its copies, so a briefly
+	// unreadable file can't hand the session to another copy for a tick.
+	for id, p := range prev {
+		if p.Codex || p.Agy || len(byPid[p.PID]) > 0 || !proc.PIDAlive(p.PID) {
+			continue
+		}
+		if match, checked := sameStart(p.Start, actual[p.PID]); match && (checked || p.misses < KeepTicks) {
+			ls := LiveSession{PID: p.PID, Start: p.Start, Unverified: p.Unverified, misses: p.misses + 1, Kind: p.Kind}
+			copies[id] = append(copies[id], liveCopy{ls: ls, started: startedAt(p.Start, actual[p.PID])})
+		}
+	}
+	for id, cs := range copies {
+		c := pickCopy(cs)
+		live[id] = c.ls
+		if c.file == "" { // kept from the last scan: nothing read this time
+			continue
+		}
+		run := processRun(c.ls.PID, c.ls.Start)
+		if o := ownerAt(c.file, id, run); o.Known() {
+			accounts[id] = processOwner{owner: o, procStart: run}
 		}
 	}
 	for id, c := range LiveCodexSessions() { // no session file: worked out afresh each time
@@ -174,14 +200,6 @@ func ScanSessions(prev map[string]LiveSession) map[string]LiveSession {
 	for id, a := range LiveAgySessions() { // no session file: worked out afresh each time
 		if _, ok := live[id]; !ok {
 			live[id] = a
-		}
-	}
-	for id, p := range prev {
-		if _, ok := live[id]; ok || p.Codex || p.Agy || len(byPid[p.PID]) > 0 || !proc.PIDAlive(p.PID) {
-			continue
-		}
-		if match, checked := sameStart(p.Start, actual[p.PID]); match && (checked || p.misses < KeepTicks) {
-			live[id] = LiveSession{PID: p.PID, Start: p.Start, Unverified: p.Unverified, misses: p.misses + 1, Kind: p.Kind}
 		}
 	}
 	return live
@@ -216,13 +234,68 @@ func LiveAmong(pids []int) map[string]LiveSession {
 		found = append(found, candidate{pid, s.SessionID, s.ProcStart, s.Stat()})
 	}
 	actual := proc.ProcessStartTimes(check)
-	live := make(map[string]LiveSession, len(found))
+	copies := map[string][]liveCopy{}
 	for _, c := range found {
 		if match, checked := sameStart(c.start, actual[c.pid]); match {
-			live[c.id] = LiveSession{PID: c.pid, Stat: c.stat, Start: c.start, Unverified: !checked}
+			ls := LiveSession{PID: c.pid, Stat: c.stat, Start: c.start, Unverified: !checked}
+			copies[c.id] = append(copies[c.id], liveCopy{ls: ls, started: startedAt(c.start, actual[c.pid])})
 		}
 	}
+	live := make(map[string]LiveSession, len(copies))
+	for id, cs := range copies {
+		live[id] = pickCopy(cs).ls
+	}
 	return live
+}
+
+// liveCopy is one process with a session open, while ScanSessions decides
+// which of a session's processes it reports.
+type liveCopy struct {
+	ls      LiveSession
+	started time.Time // zero when neither ps nor the session file says
+	file    string    // its session file
+}
+
+// pickCopy is the copy of a session ccs uses when several processes have it
+// open (one conversation resumed twice, say), with the others in its Copies:
+// the oldest process, then the lowest pid. Every scan picks the same one for
+// as long as it runs, so the status, the message box, focus and ccs
+// sessions all follow one process and don't flit between copies. Oldest
+// rather than the one whose file changed last: copies taking turns would
+// move that every few seconds, and the oldest is the tab first opened, so
+// the extras are the ones opened since.
+func pickCopy(cs []liveCopy) liveCopy {
+	slices.SortFunc(cs, func(a, b liveCopy) int {
+		switch {
+		case a.started.IsZero() != b.started.IsZero(): // a known start first
+			if a.started.IsZero() {
+				return 1
+			}
+			return -1
+		case !a.started.Equal(b.started):
+			return a.started.Compare(b.started)
+		}
+		return cmp.Compare(a.ls.PID, b.ls.PID)
+	})
+	c := cs[0]
+	c.ls.Copies = nil
+	for _, o := range cs[1:] {
+		c.ls.Copies = append(c.ls.Copies, o.ls.PID)
+	}
+	return c
+}
+
+// startedAt is when a process started: ps's answer, else its session
+// file's procStart (UTC), else zero.
+func startedAt(procStart string, actual time.Time) time.Time {
+	if !actual.IsZero() {
+		return actual
+	}
+	t, err := time.Parse(time.ANSIC, strings.Join(strings.Fields(procStart), " "))
+	if err != nil {
+		return time.Time{}
+	}
+	return t
 }
 
 // sameStart compares the session file's procStart (UTC) with the process's

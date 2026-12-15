@@ -4795,6 +4795,9 @@ func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 	if _, ok := m.starting[conv.SessionID]; ok {
 		mid += " · " + startingText
 	}
+	if n := len(m.copies(conv.SessionID)); n > 0 {
+		mid += " · " + copiesShort(n)
+	}
 	project := ""
 	if !m.headedBy(item) {
 		project = " · " + projectName(conv.Cwd) // last: it's the one cut short

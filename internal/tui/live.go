@@ -67,6 +67,20 @@ var (
 // likely stopped at a question there, such as folder trust.
 const startingText = "starting: answer its tab"
 
+// copies is the other processes running live session id, oldest first, when
+// it was resumed more than once (sessions.LiveSession.Copies): the list and
+// the preview say so, so the user can close the extras. ccs closes none.
+func (m model) copies(id string) []int {
+	if !m.live[id] {
+		return nil
+	}
+	return m.lastScan[id].Copies
+}
+
+// copiesShort is the row's and the preview summary's word for a session
+// running in n+1 processes.
+func copiesShort(n int) string { return fmt.Sprintf("running %d times", n+1) }
+
 // startingNote is Enter's note on a session still starting: its tab was
 // focused (found) and nothing was opened again.
 func startingNote(name string, found bool) string {
@@ -405,6 +419,7 @@ func (m *model) focusCmd(conv transcript.Conversation) tea.Cmd {
 	return func() tea.Msg {
 		pid, ok := sessions.LiveSessionPIDs()[conv.SessionID]
 		if !ok {
+			proc.Fresh() // a resume opened moments ago must show
 			if s, ok := resumesStarting()[conv.SessionID]; ok {
 				return focusDoneMsg{pid: s.PID, found: focusPID(s.PID, true), starting: true, name: name}
 			}
@@ -456,7 +471,10 @@ func (m *model) resumeCmd(conv transcript.Conversation, fork bool) tea.Cmd {
 			}
 			// A resume of it still starting in a tab (stopped at folder
 			// trust, say) has no session file yet: focus that tab rather
-			// than start another copy.
+			// than start another copy. The process listing is read
+			// afresh: a shared one can be a second old, from before a
+			// resume opened moments ago had started.
+			proc.Fresh()
 			if s, ok := resumesStarting()[conv.SessionID]; ok {
 				return focusDoneMsg{pid: s.PID, found: focusPID(s.PID, true), starting: true, name: name}
 			}

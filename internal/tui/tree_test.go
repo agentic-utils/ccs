@@ -514,6 +514,89 @@ func TestJustClosedSessionCoolsDown(t *testing.T) {
 	}
 }
 
+// coolingFresh is treeModel with fresh stopped 5 minutes ago and not read:
+// within closedCooldown, so still shown under hub.
+func coolingFresh(t *testing.T) model {
+	t.Helper()
+	m := treeModel(t)
+	delete(m.live, "fresh-id")
+	ageItem(&m, "fresh-id", 5*time.Minute)
+	m.refilter()
+	return m
+}
+
+func listed(m model, id string) bool {
+	return slices.ContainsFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == id })
+}
+
+// A closed nested session you haven't read cools down in view; one you have
+// read goes behind its parent's closed line at once.
+func TestReadClosedSessionFoldsAtOnce(t *testing.T) {
+	m := coolingFresh(t)
+	i := slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == "fresh-id" })
+	if i < 0 || !m.filtered[i].cooling {
+		t.Fatalf("unread: shown and cooling: %s", strings.Join(order(m), ","))
+	}
+	m.marks.Seen["fresh-id"] = time.Now()
+	m.refilter()
+	if listed(m, "fresh-id") || !strings.Contains(strip2(m.View()), "▸ 1 closed") {
+		t.Errorf("read: behind hub's closed line at once: %s", strings.Join(order(m), ","))
+	}
+}
+
+// Selected, a closed session stays in view even once read; moving off it
+// marks it read and puts it behind the closed line straight away, with the
+// cursor on the row moved to.
+func TestSelectedClosedSessionFoldsWhenLeft(t *testing.T) {
+	m := coolingFresh(t)
+	selectTitle(&m, "fresh")
+	if m.cursor == 0 {
+		t.Fatal("fresh has a row above it")
+	}
+	above := m.filtered[m.cursor-1].conv.SessionID
+	m.cursor--
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown}) // onto fresh: being read
+	if m.selectedSession() != "fresh-id" || m.viewing != "fresh-id" {
+		t.Fatalf("on fresh and reading it: %q viewing %q", m.selectedSession(), m.viewing)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyUp})
+	if listed(m, "fresh-id") {
+		t.Errorf("read and left: behind the closed line: %s", strings.Join(order(m), ","))
+	}
+	if !m.marks.Seen["fresh-id"].After(time.Now().Add(-time.Minute)) {
+		t.Error("leaving it marked it read")
+	}
+	if m.selectedSession() != above {
+		t.Errorf("the cursor stays on the row moved to: %q, want %q", m.selectedSession(), above)
+	}
+
+	// Read already and selected: a sort keeps it until the selection leaves.
+	m = coolingFresh(t)
+	selectTitle(&m, "fresh")
+	above = m.filtered[m.cursor-1].conv.SessionID
+	m.marks.Seen["fresh-id"] = time.Now()
+	m.refilter()
+	if !listed(m, "fresh-id") || m.selectedSession() != "fresh-id" {
+		t.Fatalf("read but selected: kept: %s", strings.Join(order(m), ","))
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyUp})
+	if listed(m, "fresh-id") || m.selectedSession() != above {
+		t.Errorf("left: folded, cursor on %q (want %q): %s", m.selectedSession(), above, strings.Join(order(m), ","))
+	}
+}
+
+// A selected session whose cooldown passes goes behind the closed line, and
+// the cursor goes to its parent, never off to another family.
+func TestFoldedSelectionMovesToItsParent(t *testing.T) {
+	m := coolingFresh(t)
+	selectTitle(&m, "fresh")
+	ageItem(&m, "fresh-id", closedCooldown+time.Minute)
+	m.refilter()
+	if listed(m, "fresh-id") || m.selectedSession() != "hub-id" {
+		t.Errorf("folded: cursor on its parent, got %q: %s", m.selectedSession(), strings.Join(order(m), ","))
+	}
+}
+
 // A named Codex session (no SessionStart hook to record its parent) nests
 // under the session whose transcript started it.
 func TestCodexSessionNestsUnderItsLauncher(t *testing.T) {

@@ -116,6 +116,9 @@ type model struct {
 	menuShown        string               // the held prompt whose menu is on screen: menuFresh starts when it changes
 	menuLeft         string               // the held prompt left with Esc: its keys go to the list until it's selected again (or →, Enter)
 	viewing          string               // the done session selected and seen: marked seen when the selection leaves it
+	keepShown        string               // the selection as the last sort began: a read closed session stays in view while selected (stillCooling)
+	keepNext         string               // the selection before filterItems rebuilt the list, for the next sort's keepShown (updateFilter)
+	keptFor          []string             // the closed sessions the last sort kept in view only because they were selected or being read: sort again once one isn't (keptLeft)
 	rcOpen           bool                 // ^T V's Remote Control popup (remote.go)
 	rcRunning        bool                 // ^T V is typing /remote-control somewhere
 	autoFocus        bool                 // ^T A: bring up a session that starts waiting on you, where autoFocusTarget says; off, nothing does
@@ -695,8 +698,15 @@ func initialModel(items []listItem, filterQuery string, claudeFlags []string) mo
 
 func (m *model) updateFilter() {
 	q := m.query()
+	sel := m.selectedSession()
+	m.keepNext = sel // filterItems rebuilds the list, and the cursor's index then names another session
 	m.filterItems(q, m.lastFilterQuery != "" && q.Narrows(transcript.ParseQuery(m.lastFilterQuery)))
 	m.sortList()
+	if _, folded := m.foldOf[sel]; folded { // it went behind a closed line: select the row it went under
+		if i := m.selectAfterSort(sel); i >= 0 {
+			m.cursor = i
+		}
+	}
 	m.lastFilterQuery = strings.ToLower(m.searchQuery())
 	// Keep cursor in bounds
 	if m.cursor >= len(m.filtered) {
@@ -926,10 +936,16 @@ func (m model) liveGroup(c transcript.Conversation) int {
 func (m *model) sortList() {
 	m.sortMinute = time.Now().Unix() / 60 // a still message sorts again only in another minute (Update)
 	m.sorts++
+	keep := m.keepNext
+	m.keepNext = ""
 	if len(m.filtered) == 0 {
 		return
 	}
 	id := m.filtered[min(m.cursor, len(m.filtered)-1)].conv.SessionID
+	if keep == "" {
+		keep = id
+	}
+	m.keepShown, m.keptFor = keep, m.keptFor[:0]
 	m.restoreFolded()
 	searching := m.searching()
 	var terms []string
@@ -966,10 +982,29 @@ func (m *model) sortList() {
 	// order above.
 	sortItems(m.filtered, func(a, b *listItem) bool { return a.familyState < b.familyState })
 	m.foldTop()
-	if i := slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == id }); i >= 0 {
+	if i := m.selectAfterSort(id); i >= 0 {
 		m.cursor = i
 	}
 	m.cursor = max(0, min(m.cursor, len(m.filtered)-1))
+}
+
+// selectAfterSort is where the cursor goes after a sort that started on
+// session id: its row, else, when a fold took it away (its cooldown passed
+// while selected), the row of the fold's owner, the parent whose closed line
+// it went behind, or that parent's own fold's owner, and so on up. -1 when
+// none is listed: the cursor then stays at its place, on a neighbour.
+func (m *model) selectAfterSort(id string) int {
+	for range len(m.foldOf) + 1 { // each step goes up a fold; the bound guards a cycle
+		if i := slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == id }); i >= 0 {
+			return i
+		}
+		owner, ok := m.foldOf[id]
+		if !ok || owner == topFoldID {
+			return -1
+		}
+		id = owner
+	}
+	return -1
 }
 
 // restoreFolded puts the sessions the last sort folded away (m.foldedAway)
@@ -1108,7 +1143,7 @@ func (m *model) nestFamilies() {
 	}
 	for i := range m.filtered { // a nested session that just closed: shown a while, marked
 		c := m.filtered[i].conv
-		m.filtered[i].cooling = parent[i] >= 0 && !m.live[c.SessionID] && !codexSubagentBusy(c) && !m.subagentAliveRow(c) && justClosed(c)
+		m.filtered[i].cooling = parent[i] >= 0 && !m.live[c.SessionID] && !codexSubagentBusy(c) && !m.subagentAliveRow(c) && m.stillCooling(c)
 	}
 	order := make([]int, 0, n) // the new list, as indexes into m.filtered
 	seen := make([]bool, n)
@@ -1343,9 +1378,10 @@ func (m *model) spawnParent(c transcript.Conversation) string {
 	return p
 }
 
-// closedCooldown is how long a nested session stays in view after its last
-// message once it isn't running, before it goes behind its parent's
-// "▸ N closed" line: time to look back at what just finished.
+// closedCooldown is how long a nested session you haven't read stays in view
+// after its last message once it isn't running, before it goes behind its
+// parent's "▸ N closed" line: time to look back at what just finished. One
+// you have read goes at once (stillCooling).
 const closedCooldown = 30 * time.Minute
 
 // justClosed: c's last message is within closedCooldown. Counted from the
@@ -1354,6 +1390,34 @@ const closedCooldown = 30 * time.Minute
 func justClosed(c transcript.Conversation) bool {
 	t, err := time.Parse(time.RFC3339, c.LastTimestamp)
 	return err == nil && time.Since(t) < closedCooldown
+}
+
+// stillCooling: c stopped within closedCooldown (justClosed) and stays in
+// view: you haven't read it yet (unseen), or it's selected or being read now.
+// One you have read goes behind the closed line at once, but never from under
+// the cursor: it goes once the selection leaves it, which is also when
+// noteSeen marks it read. With no marks to tell, nothing counts as read.
+func (m *model) stillCooling(c transcript.Conversation) bool {
+	if !justClosed(c) {
+		return false
+	}
+	if m.marks == nil || unseenIn(m.marks, c) {
+		return true
+	}
+	if id := c.SessionID; id != "" && (id == m.keepShown || id == m.viewing) {
+		if !slices.Contains(m.keptFor, id) {
+			m.keptFor = append(m.keptFor, id)
+		}
+		return true
+	}
+	return false
+}
+
+// keptLeft: a session the last sort kept in view only for being selected or
+// read (keptFor) is neither now, so a sort would put it behind its closed line.
+func (m *model) keptLeft() bool {
+	sel := m.selectedSession()
+	return slices.ContainsFunc(m.keptFor, func(id string) bool { return id != sel && id != m.viewing })
 }
 
 // codexSubagentBusy: c is a Codex subagent written to within
@@ -1637,7 +1701,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if settle := n.noteSelection(); settle != nil {
 		cmd = tea.Batch(cmd, settle)
 	}
-	n.noteSeen() // done sorts with idle, so this never moves a session
+	// Done sorts with idle, so reading one moves nothing, except a closed one
+	// just read, which goes behind its closed line.
+	if folds := n.noteSeen(); folds || n.keptLeft() {
+		// The selection left a read closed session the last sort kept in
+		// view only for it (or noteSeen has just marked it read): it goes
+		// behind its closed line now, not at the next sort.
+		n.sortList()
+	}
 	n.syncChatDraft()
 	if done, ok := msg.(borrowDoneMsg); ok {
 		n.applyBorrow(done)
@@ -4651,7 +4722,7 @@ func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 	marks, colouredMarks = conn+marks, greyText(conn)+colouredMarks
 	prs := m.statusCell(conv, !selected) // its todos keeping it running, then its open PRs
 	stats := strings.TrimSuffix(transcript.FormatAgo(conv.LastTimestamp, time.Now()), " ago")
-	if item.cooling { // it goes behind the closed line once closedCooldown has passed
+	if item.cooling { // it goes behind the closed line once closedCooldown has passed, or once read
 		stats = "closed " + stats
 	}
 	if conv.Kind != "" {

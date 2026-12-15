@@ -588,13 +588,14 @@ var foldsTop = true
 
 // running: c counts as running for the closed folds: open in claude or
 // codex, a busy codex subagent or a running subagent row, or it stopped
-// within closedCooldown (still shown a while: justClosed).
+// within closedCooldown and you haven't read it or are on it (still shown a
+// while: stillCooling).
 // Like the other helpers sortList calls per session (familyPin,
 // subagentAliveRow, waitSignal), it takes a pointer: model is about 29KB,
 // and a value receiver copies all of it on every call, which made a sort
 // of 760 sessions five times slower (BenchmarkSortList).
 func (m *model) running(c transcript.Conversation) bool {
-	return m.live[c.SessionID] || codexSubagentBusy(c) || m.subagentAliveRow(c) || justClosed(c)
+	return m.live[c.SessionID] || codexSubagentBusy(c) || m.subagentAliveRow(c) || m.stillCooling(c)
 }
 
 // runningNow: c is running right now, for a search's order: open in claude

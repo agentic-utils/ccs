@@ -4474,7 +4474,7 @@ const (
 	colGap     = 2 // spaces between columns
 	listIndent = 2 // leading "  " on each row
 	numGaps    = 7
-	colMarks   = 4 // status icons (● !) packed right, the agent's glyph (✻ ⬡), then a space
+	colMarks   = 4 // the agent's glyph (✻ ⬡), a space, the state's symbol (◐ » ? ● ○) or a space, a space
 )
 
 // searching: a search is typed, so HITS has something to count.
@@ -4500,15 +4500,19 @@ func (m model) topicColWidth() int {
 func (m model) formatListItem(item listItem, selected bool) string {
 	project := transcript.Truncate(projectName(item.conv.Cwd), colProject)
 
+	// The topic column: a ! in its first cell when the last action errored
+	// (errMark), then with ^T G an indent under the folder's header, the
+	// tree's connector, the agent's glyph and the state's symbol (listMarks),
+	// and the title, as in the sidebar.
+	errMark, colouredErr := m.errMark(item.conv)
 	marks, colouredMarks := m.listMarks(item)
-	mw := colMarks // the marks' width, and with ^T G an indent under the folder's header
+	conn, _ := rowConn(item)
 	if m.grouped {
-		marks, colouredMarks, mw = "  "+marks, "  "+colouredMarks, colMarks+2
+		conn = "  " + conn
 	}
+	mw := colMarks + ansi.StringWidth(conn)
 	tw := m.topicColWidth()
-	nest := m.treePrefix(item)
-	title := listTopic(item.conv, tw-mw-ansi.StringWidth(nest))
-	topic := nest + title
+	title := listTopic(item.conv, tw-mw)
 
 	// transcript.Message count
 	msgs := len(item.conv.Messages)
@@ -4528,17 +4532,17 @@ func (m model) formatListItem(item listItem, selected bool) string {
 
 	// Format: when | project | topic | model | size | ctx | msgs | hits | prs (aligned columns)
 	if selected {
-		return fmt.Sprintf("%-*s  %-*s  %s%-*s  %-*s  %*s  %*s  %*d%s",
-			colWhen, when, colProject, project, marks, tw-mw, topic, colModel, model, colSize, size, colCtx, ctx, colMsgs, msgs, hits+"  "+m.tableStatusCell(item.conv, false))
+		return fmt.Sprintf("%-*s  %-*s %s%s%-*s  %-*s  %*s  %*s  %*d%s",
+			colWhen, when, colProject, project, errMark, conn+marks, tw-mw, title, colModel, model, colSize, size, colCtx, ctx, colMsgs, msgs, hits+"  "+m.tableStatusCell(item.conv, false))
 	}
 	// Pad before colouring so the escape codes don't eat into the column width.
-	topic = colouredMarks + padRight(nest+paintTitle(title, m.titleColour(item)), tw-mw)
+	topic := colouredErr + greyText(conn) + colouredMarks + padRight(paintTitle(title, m.titleColour(item)), tw-mw)
 	// CTX is coloured by how full the context is (see ctxColour).
 	ctxCode, flash := transcript.CtxColour(item.conv.ContextTokens, item.conv.WindowSize())
 	if flash && time.Now().Unix()%2 == 1 {
 		ctxCode = "2;31" // flashing: dim every other second
 	}
-	return fmt.Sprintf("\033[90m%-*s\033[0m  \033[1;33m%-*s\033[0m  %s  \033[37m%-*s\033[0m  \033[35m%*s\033[0m  \033["+ctxCode+"m%*s\033[0m  %*d\033[36m%s\033[0m  %s",
+	return fmt.Sprintf("\033[90m%-*s\033[0m  \033[1;33m%-*s\033[0m %s  \033[37m%-*s\033[0m  \033[35m%*s\033[0m  \033["+ctxCode+"m%*s\033[0m  %*d\033[36m%s\033[0m  %s",
 		colWhen, when, colProject, project, topic, colModel, model, colSize, size, colCtx, ctx, colMsgs, msgs, hits, m.tableStatusCell(item.conv, true))
 }
 
@@ -4567,50 +4571,53 @@ func listTopic(conv transcript.Conversation, w int) string {
 	return transcript.Truncate(transcript.GetTopic(conv), w)
 }
 
-// statusIcons is a row's status icons, packed right in colMarks-2 cells,
-// plain and coloured.
-func (m model) statusIcons(item listItem) (string, string) {
-	conv := item.conv
-	// Status icons, packed right against the topic so titles stay aligned:
-	// the state's symbol (» waiting, ? asked, ◐ busy, ● done; ○ for an idle
-	// session in an app ccs can't open), ! its last action errored. A
-	// session another one started sits └ under it instead of a mark:
-	// entrypoint sdk-cli alone can't tell a script's claude -p from a session
-	// typed in through an app.
-	// ponytail: the glyphs are ambiguous-width, so a marked row may sit one
-	// cell off on CJK-width terminals - cosmetic only.
-	var icons, colouredIcons string
-	n := 0
-	// The state's symbol (stateMark), in the title's colour, so the state
-	// never rests on colour alone; with none, a running session in an app ccs
-	// can't open shows a hollow ○ (its grey row names the app either way).
-	stateGlyph, stateColour := m.stateMark(item)
-	if stateGlyph == "" && m.live[conv.SessionID] {
-		if h := m.hostedApp(conv.SessionID); h != "" && h != sessions.T3App {
-			stateGlyph, stateColour = "○", "32"
-		}
+// greyText is s in the grey the tree's lines are drawn in, "" for "".
+func greyText(s string) string {
+	if s == "" {
+		return ""
 	}
-	for _, s := range []struct {
-		on           bool
-		glyph, color string
-	}{{stateGlyph != "", stateGlyph, stateColour}, {conv.LastError != "", "!", "1;31"}} {
-		if !s.on {
-			continue
-		}
-		n++
-		icons += s.glyph
-		colouredIcons += "\033[" + s.color + "m" + s.glyph + "\033[0m"
-	}
-	pad := strings.Repeat(" ", colMarks-2-n)
-	return pad + icons, pad + colouredIcons
+	return "\033[90m" + s + "\033[0m"
 }
 
-// listMarks is a row's colMarks-wide marks column, plain and coloured: its
-// status icons (statusIcons), then the agent's glyph and a space.
+// errMark is the one cell in a row's left margin, before any tree lines: a
+// red ! when the session's last action errored, else a space; plain and
+// coloured. It sits apart from the state's symbol, which goes by the title.
+func (m model) errMark(conv transcript.Conversation) (string, string) {
+	if conv.LastError == "" {
+		return " ", " "
+	}
+	return "!", "\033[1;31m!\033[0m"
+}
+
+// stateCell is the one cell after the agent's glyph: the state's symbol
+// (stateMark) in the title's colour, so the state never rests on colour
+// alone; with none, a running session in an app ccs can't open shows a
+// hollow ○ (its grey row names the app either way); else a space, so names
+// at one depth stay lined up. Plain and coloured.
+// ponytail: the glyphs are ambiguous-width, so a marked row may sit one
+// cell off on CJK-width terminals - cosmetic only.
+func (m model) stateCell(item listItem) (string, string) {
+	conv := item.conv
+	glyph, colour := m.stateMark(item)
+	if glyph == "" && m.live[conv.SessionID] {
+		if h := m.hostedApp(conv.SessionID); h != "" && h != sessions.T3App {
+			glyph, colour = "○", "32"
+		}
+	}
+	if glyph == "" {
+		return " ", " "
+	}
+	return glyph, "\033[" + colour + "m" + glyph + "\033[0m"
+}
+
+// listMarks is a row's colMarks-wide marks, plain and coloured, right
+// before its title and after any tree connector (rowConn): the agent's
+// glyph, a space, the state's cell (stateCell) and a space, so the state
+// reads with the name it belongs to.
 func (m model) listMarks(item listItem) (string, string) {
-	icons, colouredIcons := m.statusIcons(item)
+	state, colouredState := m.stateCell(item)
 	glyph, colour := transcript.AgentGlyph(item.conv) // every row: which agent it is
-	return icons + glyph + " ", colouredIcons + "\033[" + colour + "m" + glyph + "\033[0m "
+	return glyph + " " + state + " ", "\033[" + colour + "m" + glyph + "\033[0m " + colouredState + " "
 }
 
 // sidebarView is the session list as a sidebar with the preview (and message
@@ -4870,30 +4877,26 @@ func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 		hits = hitGlyph + fmt.Sprint(m.hitCount(item))
 		colouredHits = "\033[36m" + hits + "\033[0m"
 	}
-	// One space before the marks, so their glyphs sit under the search's >;
-	// with ^T G two more, so sessions sit in from their folder's header.
-	lead := " "
+	// One cell of margin before the row, a red ! when its last action errored
+	// (errMark), so the glyphs sit under the search's >; with ^T G two more,
+	// so sessions sit in from their folder's header. Then the tree's
+	// connector (rowConn: │ ├ └ in an orchestrator's tree, └ for a spawned
+	// session), the agent's glyph, the state's symbol and the title, so the
+	// state reads with its name and never crosses the tree's lines. The grey
+	// row carries the │ down.
+	errMark, colouredErr := m.errMark(conv)
+	blank := " "
 	if m.grouped {
-		lead = "   "
+		blank = "   "
 	}
-	// In an orchestrator's tree the connector goes between the status icons
-	// and the agent's glyph, so the glyph nests with the name while the state
-	// symbols keep the one column every row has: the icons, then │ ├ └, the
-	// glyph and the title. The grey row carries the │ down.
-	conn, greyConn := treeLines(item)
-	if conn != "" {
-		icons, colouredIcons := m.statusIcons(item)
-		glyph, colour := transcript.AgentGlyph(conv)
-		marks = icons + conn + glyph + " "
-		colouredMarks = colouredIcons + "\033[90m" + conn + "\033[0m\033[" + colour + "m" + glyph + "\033[0m "
-		greyConn = strings.Repeat(" ", colMarks-2) + greyConn
-	}
+	lead, colouredLead := errMark+blank[1:], colouredErr+blank[1:]
+	conn, greyConn := rowConn(item)
 	mw := ansi.StringWidth(marks)
-	tw := w - len(lead) - mw - ansi.StringWidth(hits) - 1
-	nest := m.treePrefix(item)
-	title := listTopic(conv, tw-ansi.StringWidth(nest))
-	topic := padRight(nest+title, tw)
-	colouredTopic := padRight(nest+paintTitle(title, m.titleColour(item)), tw)
+	tw := w - len(blank) - ansi.StringWidth(conn) - mw - ansi.StringWidth(hits) - 1
+	title := listTopic(conv, tw)
+	topic := padRight(title, tw)
+	colouredTopic := padRight(paintTitle(title, m.titleColour(item)), tw)
+	marks, colouredMarks = conn+marks, greyText(conn)+colouredMarks
 	prs := m.statusCell(conv, !selected, false) // its todos keeping it running, then its open PRs
 	stats := strings.TrimSuffix(transcript.FormatAgo(conv.LastTimestamp, time.Now()), " ago")
 	if item.cooling { // it goes behind the closed line once closedCooldown has passed
@@ -4922,15 +4925,14 @@ func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 	if !m.headedBy(item) {
 		project = " · " + projectName(conv.Cwd) // last: it's the one cut short
 	}
-	// The grey row starts under the title: after the tree's lines, the
-	// marks' width and any nesting prefix.
-	gap := strings.Repeat(" ", mw-ansi.StringWidth(greyConn)+ansi.StringWidth(nest))
-	indent, colouredIndent := lead+greyConn+gap, lead+"\033[90m"+greyConn+"\033[0m"+gap
+	// The grey row starts under the title: after the margin, the tree's
+	// lines and the marks' width.
+	gap := strings.Repeat(" ", mw)
+	indent, colouredIndent := blank+greyConn+gap, blank+greyText(greyConn)+gap
 	if inTree(item) && item.kids > 0 { // a │ under its glyph joins it to its children's connectors
-		before := strings.Repeat(" ", mw-2-ansi.StringWidth(greyConn))
-		after := strings.Repeat(" ", 1+ansi.StringWidth(nest))
-		indent = lead + greyConn + before + "│" + after
-		colouredIndent = lead + "\033[90m" + greyConn + "\033[0m" + before + "\033[90m│\033[0m" + after
+		after := strings.Repeat(" ", mw-1)
+		indent = blank + greyConn + "│" + after
+		colouredIndent = blank + greyText(greyConn+"│") + after
 	}
 	stats, prs = greyRow(stats, ctx, mid, project, prs, w-ansi.StringWidth(indent)-1)
 	sw := w - ansi.StringWidth(indent) - ansi.StringWidth(prs) - 1
@@ -4942,7 +4944,7 @@ func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 		}
 	}
 	return [2]string{
-		lead + colouredMarks + colouredTopic + " " + colouredHits,
+		colouredLead + colouredMarks + colouredTopic + " " + colouredHits,
 		colouredIndent + "\033[90m" + stats + "\033[0m " + prs,
 	}
 }

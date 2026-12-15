@@ -107,7 +107,7 @@ func TestOrchestratorTrees(t *testing.T) {
 	if !strings.Contains(v, "orchestrators 2") {
 		t.Errorf("two trees: the header counts them\n%s", v)
 	}
-	if !strings.Contains(v, "✻ hub") || strings.Contains(v, "●1 ◦1 ✓1") {
+	if !strings.Contains(v, "✻   hub") || strings.Contains(v, "●1 ◦1 ✓1") {
 		t.Errorf("unfolded, the orchestrator's row has its fold mark and no counts (its sessions show their own)\n%s", v)
 	}
 }
@@ -150,9 +150,10 @@ func TestTreeAlignment(t *testing.T) {
 		return -1
 	}
 	want := map[string]string{
-		"hub": "   ✻ hub", "worker": "  »├ ✻ worker", "sub": "   │ └ ✻ sub", "leaf": "   │   └ ✻ leaf",
-		"fresh": "  ●└ ✻ fresh", "ops": "   ✻ ops", "deploy": "   └ ✻ deploy", // state symbols keep the column before the tree
-
+		// the ! margin, the tree's lines, the agent's glyph, then the state's
+		// symbol by the name (a blank cell with none, so names line up)
+		"hub": " ✻   hub", "worker": " ├ ✻ » worker", "sub": " │ └ ✻   sub", "leaf": " │   └ ✻   leaf",
+		"fresh": " └ ✻ ● fresh", "ops": " ✻   ops", "deploy": " └ ✻   deploy",
 	}
 	for name, w := range want {
 		if !strings.Contains(rows[name], w) {
@@ -163,7 +164,7 @@ func TestTreeAlignment(t *testing.T) {
 		t.Errorf("names at one depth share a column, two cells in per level:\n%s", strings.Join(lines, "\n"))
 	}
 	greys := map[string]string{ // each row's grey line: the tree's lines, then its age under its name
-		"hub": "   │ 1m", "worker": "   │ │ 1m", "sub": "   │   │ 1m", "leaf": "   │       1h", "fresh": "       1m",
+		"hub": " │   1m", "worker": " │ │   1m", "sub": " │   │   1m", "leaf": " │         1h", "fresh": "       1m",
 	}
 	for i, l := range lines {
 		for name, g := range greys {
@@ -233,7 +234,7 @@ func TestClosedSessionsBehindALine(t *testing.T) {
 		t.Fatalf("closed sessions are hidden: %s", got)
 	}
 	selectTitle(&m, "hub")
-	if v := view(); !strings.Contains(v, "│   └ ▸ 1 closed") || strings.Contains(v, "│   └ ▸ 1 closed · ") || !strings.Contains(v, "\n   └ ▸ 1 closed · ^X C") || strings.Count(v, "closed · ^X C") != 1 || !strings.Contains(v, "├ ✻ worker") {
+	if v := view(); !strings.Contains(v, "│   └ ▸ 1 closed") || strings.Contains(v, "│   └ ▸ 1 closed · ") || !strings.Contains(v, "\n └ ▸ 1 closed · ^X C") || strings.Count(v, "closed · ^X C") != 1 || !strings.Contains(v, "├ ✻ » worker") {
 		t.Errorf("each parent's closed line ends its branch, its last live child a ├; only the selection's fold names ^X C:\n%s", v)
 	}
 	m, _ = chord(m, "c")
@@ -247,7 +248,7 @@ func TestClosedSessionsBehindALine(t *testing.T) {
 	if depth["fresh"] != depth["worker"] {
 		t.Errorf("closed sessions sit at their live siblings' level: %v", depth)
 	}
-	if v := view(); !strings.Contains(v, "\n   └ ▾ 1 closed · ^X C") || !strings.Contains(v, "\n     └ ✻ fresh") || strings.Contains(v, "hide 1 closed") || !strings.Contains(v, "│   └ ▸ 1 closed") || !strings.Contains(v, "├ ✻ worker") {
+	if v := view(); !strings.Contains(v, "\n └ ▾ 1 closed · ^X C") || !strings.Contains(v, "\n   └ ✻   fresh") || strings.Contains(v, "hide 1 closed") || !strings.Contains(v, "│   └ ▸ 1 closed") || !strings.Contains(v, "├ ✻ » worker") {
 		t.Errorf("shown, the selection's ▾ line still names ^X C and ends hub's branch, they nest under it, nothing follows them; sub's fold stays closed:\n%s", v)
 	}
 	selectTitle(&m, "fresh")

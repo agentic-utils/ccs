@@ -9,6 +9,7 @@ import (
 
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/transcript"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // Orchestrator trees: a session that started others through launch_session
@@ -445,7 +446,7 @@ func (m model) foldLine(conn, label, hint string) string {
 	if m.grouped {
 		lead = "   "
 	}
-	out := lead + strings.Repeat(" ", colMarks-2)
+	out := lead
 	if conn != "" {
 		out += "\033[90m" + conn + "\033[0m"
 	}
@@ -463,8 +464,8 @@ func inTree(it listItem) bool { return sectionOf(it.familyState) == orchestrator
 // line and on its grey line: the │ its ancestors' later siblings carry
 // down, then its own ├ or └ (│ or space below it, on the grey line). A
 // child's connector sits under its parent's agent glyph, so its glyph sits
-// under the parent's name. "" for the tree's top and for any row outside a
-// tree.
+// under the parent's state cell and its name two cells in from the
+// parent's. "" for the tree's top and for any row outside a tree.
 func treeLines(it listItem) (title, grey string) {
 	if !inTree(it) || it.depth == 0 {
 		return "", ""
@@ -475,17 +476,17 @@ func treeLines(it listItem) (title, grey string) {
 	return it.guides + "├ ", it.guides + "│ "
 }
 
-// treePrefix is what goes before a title: a folded row's ▸N, and outside the
-// sidebar's tree layout (the table, a spawned session) its connector too.
-func (m model) treePrefix(it listItem) string {
-	if !inTree(it) {
-		return nestPrefix(it.depth + it.foldDepth)
+// rowConn is what goes between a row's margin and its agent's glyph, on its
+// title line and on its grey line: in an orchestrator's tree its connector
+// (treeLines), elsewhere a spawned session's └ (nestPrefix, with spaces of
+// its width below it), in both layouts. A folded row's foldDepth indents it
+// further outside a tree.
+func rowConn(it listItem) (title, grey string) {
+	if inTree(it) {
+		return treeLines(it)
 	}
-	conn, _ := treeLines(it)
-	if !m.table {
-		conn = "" // the sidebar draws it before the agent's glyph (sidebarRow)
-	}
-	return conn
+	n := nestPrefix(it.depth + it.foldDepth)
+	return n, strings.Repeat(" ", ansi.StringWidth(n))
 }
 
 // titleColour is the colour a row's title says its state in, in place of a
@@ -516,7 +517,8 @@ func (m model) titleColour(it listItem) string {
 	return ""
 }
 
-// The state symbols in the marks column, each one cell in every terminal
+// The state symbols in the cell after the agent's glyph, right before the
+// title (stateCell), each one cell in every terminal
 // and in tmux, drawn in its state's colour (titleColour) so a state never
 // rests on colour alone. Idle and not running have none, keeping the list
 // quiet. Static glyphs only: an idle frame must stay identical (refreshNote),

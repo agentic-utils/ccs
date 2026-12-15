@@ -265,7 +265,7 @@ ccs link install   # optional, macOS: make ccs://session/<name> links work
 
 ### From source
 
-Requires [Go](https://go.dev/doc/install) 1.24+.
+Requires [Go](https://go.dev/doc/install) 1.25+.
 
 ```bash
 go install github.com/agentic-utils/ccs@latest

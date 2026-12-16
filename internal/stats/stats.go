@@ -239,6 +239,8 @@ var Registry = []Info{
 	{"watch.checks_failing", "checks failing"},
 	{"watch.checks_passed", "checks passed"},
 	{"watch.conflicts", "merge conflicts"},
+	{"watch.draft", "a PR converted to draft"},
+	{"watch.ready_for_review", "a draft PR marked ready for review"},
 	{"watch.approved", "approved"},
 	{"watch.changes_requested", "changes requested"},
 	{"watch.threads_unresolved", "unresolved review threads"},

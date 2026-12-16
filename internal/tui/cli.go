@@ -380,6 +380,9 @@ func Main(v string) {
 	args := os.Args[1:]
 	state.InstallCrashLog(args) // first: a panic anywhere after this, in any goroutine, lands in crash.log
 	recordCLI(args)
+	if os.Getenv(updatedEnv) != "" { // an update's restart: this pid's children are the old ccs's
+		reapInherited()
+	}
 
 	if len(args) > 0 && args[0] == "stats" {
 		os.Exit(stats.Run(args[1:], os.Stdout, os.Stderr))
@@ -753,6 +756,7 @@ func Main(v string) {
 	releaseBorrow(m.borrower)       // a session shown beside the list goes back to its own window
 	releaseHold("ccs quit")         // prompts it held are handed back: their hooks dial the next ccs
 	stopActiveRun(3 * time.Second)  // a ! command never outlives this ccs (quit, error or an update's restart)
+	stopReorgRun()                  // nor a reorg's planning call
 	stopPreview()                   // a preview started from ^T V W lives only as long as this ccs
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)

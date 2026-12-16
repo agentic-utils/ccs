@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/rand"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode"
@@ -272,7 +274,50 @@ var reorgModel = func(ctx context.Context, name, prompt string) ([]byte, error) 
 	cmd.Dir = reorgRunDir()
 	os.MkdirAll(cmd.Dir, 0o700)
 	cmd.WaitDelay = 5 * time.Second
-	return cmd.Output()
+	return runReorgCmd(cmd)
+}
+
+// runReorgCmd runs the planning call as cmd.Output does (stderr kept for
+// the error), registered while it runs so stopReorgRun can end it.
+func runReorgCmd(cmd *exec.Cmd) ([]byte, error) {
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	reorgProc.Lock()
+	reorgProc.p = cmd.Process
+	reorgProc.Unlock()
+	err := cmd.Wait()
+	reorgProc.Lock()
+	reorgProc.p = nil
+	reorgProc.Unlock()
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		ee.Stderr = stderr.Bytes()
+	}
+	return stdout.Bytes(), err
+}
+
+// reorgProc is the planning call running now, if any.
+var reorgProc struct {
+	sync.Mutex
+	p *os.Process
+}
+
+// stopReorgRun kills a planning call still running, when ccs quits or
+// restarts into an update. Left alone, it outlives the ccs that asked (an
+// update's exec keeps the pid but forgets the child), answers nobody, and
+// stays a zombie under ccs once it ends. The next ccs reports the reorg as
+// cut off (checkReorgRun).
+func stopReorgRun() {
+	reorgProc.Lock()
+	p := reorgProc.p
+	reorgProc.Unlock()
+	if p != nil {
+		p.Kill()
+		state.LogActivity("reorg: stopped the planning run (pid %d) as ccs stops", p.Pid)
+	}
 }
 
 // parseReorg reads claude -p's JSON output (a list of events, or the result

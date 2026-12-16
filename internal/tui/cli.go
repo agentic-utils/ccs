@@ -213,7 +213,8 @@ Key bindings:
  This session
   Enter           Resume it in claude, in a new tab in tmux or iTerm; on one
                   open in claude, type in its message box, and Enter again on
-                  the empty box goes to its tab
+                  the empty box goes to its tab. From a search, the search is
+                  cleared, the session kept selected
   Ctrl+V          Paste a screenshot from the clipboard into a message to it
   !cmd            In its message box: type !cmd into its tab (tmux or
                   iTerm), so Claude Code, Codex or agy runs it in its own

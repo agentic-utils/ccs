@@ -3585,13 +3585,19 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// Two steps on a session with a message box: this Enter puts typing
 			// in the box, and Enter on the empty box goes to its tab. One waiting
 			// on a menu or prompt has no box, so Enter goes straight there.
+			// The search found it, and the keys now go to the session: the
+			// search is cleared so the whole list is back, the session still
+			// selected. An open clears it once the tab has opened instead
+			// (searchAfterOpen), so a failed open keeps it.
 			if m.selectedLive() && !m.boxHidden() {
 				stats.Record("tui.box", stats.Key)
+				m.clearSearchKeepingSelection()
 				m.chatFocus = true
 				return m, nil
 			}
 			if _, _, held := m.selectedHeld(); held { // answer it here (it's in its tab too)
 				stats.Record("tui.held_pane", stats.Key)
+				m.clearSearchKeepingSelection()
 				m.heldFocus, m.heldAutoAt = true, time.Time{}
 				return m, nil
 			}
@@ -3974,11 +3980,11 @@ func (m model) shortcuts() [][2]string {
 		add(true, keyEsc, "back to the list, keeping your answers (→ or tab returns to the menu)")
 		add(true, "^P ^N", "move the list, menu or not; any other letter types in the search")
 	case live && m.boxHidden() && m.heldPrompt[m.filtered[m.cursor].conv.SessionID].ID != "":
-		add(true, "→ "+keyEnter, "answer the prompt ccs holds for it, here: its question's menu, or its permission menu (yes, yes and don't ask again, no); it's in its tab too, and the first answer wins")
+		add(true, "→ "+keyEnter, "answer the prompt ccs holds for it, here: its question's menu, or its permission menu (yes, yes and don't ask again, no); it's in its tab too, and the first answer wins. Enter from a search clears the search first")
 	case live && m.boxHidden():
 		add(true, keyEnter, "go to its tab to answer it")
 	case live:
-		add(true, keyEnter, "type in its message box; enter again on the empty box goes to its tab")
+		add(true, keyEnter, "type in its message box (a search typed is cleared, the session kept selected); enter again on the empty box goes to its tab")
 		add(true, "^V", "paste a screenshot from the clipboard into a message to it")
 	default:
 		add(sel, keyEnter, "resume it in claude, in a new tab in tmux or iTerm")

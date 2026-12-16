@@ -224,7 +224,8 @@ type PREvent struct {
 	Reason string `json:"reason,omitempty"`
 	// On new: the local session whose gh pr create opened it, and origin
 	// (local, or not_local when none did). On merged: how it merged (merge:
-	// local, auto_merge or not_local) and the session that ran gh pr merge.
+	// local, auto_merge or not_local) and the session that ran gh pr merge,
+	// its inferred set when a script or a loop ccs couldn't read ran it.
 	OpenedBy *PRActor `json:"opened_by,omitempty"`
 	Origin   string   `json:"origin,omitempty"`
 	MergedBy *PRActor `json:"merged_by,omitempty"`
@@ -2342,6 +2343,9 @@ func (r MergedRow) how() string {
 	}
 	switch r.Merge {
 	case MergeLocal:
+		if r.MergedBy != nil && r.MergedBy.Inferred {
+			return "merged by " + who + " (inferred: a script or loop)"
+		}
 		return "merged by " + who
 	case MergeAuto:
 		return "auto-merge, turned on by " + who

@@ -171,6 +171,9 @@ func (m model) boardText(r github.PRRow, now time.Time) string {
 	glyph, colour := prMark(prGroup(p))
 	if p.State == "" {
 		colour = "90"
+		if r.Outside { // only the search's word on it: say why there's no status
+			why, p.Title = r.Status, cmpOr(p.Title, r.Title)
+		}
 	}
 	meta := transcript.CleanText(boardOwner(r))
 	if age := transcript.FormatAgo(r.CreatedAt, now); age != "" {

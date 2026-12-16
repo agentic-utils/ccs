@@ -208,3 +208,23 @@ func TestBoardTakesThePRActions(t *testing.T) {
 		t.Errorf("merged: %v %+v", *ran, m.prs[boardReady])
 	}
 }
+
+// A PR outside the watcher's owner shows its title and says its status
+// wasn't looked up, rather than a bare "checking".
+func TestBoardSaysWhenARowIsOutsideTheWatcher(t *testing.T) {
+	old := boardFetch
+	boardFetch = func(time.Time) (github.Board, error) {
+		return github.Board{PRsReport: github.PRsReport{Updated: time.Now(), PRs: []github.PRRow{
+			{PR: "https://github.com/elsewhere/tool/pull/7", Title: "outside change", Group: "waiting", Status: github.OutsideStatus, Outside: true, Unowned: true,
+				Info: github.PRInfo{Number: 7, Title: "outside change"}},
+		}}}, nil
+	}
+	t.Cleanup(func() { boardFetch = old })
+	m := openBoardKey(t, listModel(t))
+	v := strip2(m.View())
+	for _, s := range []string{"tool#7", "checks not looked up"} {
+		if !strings.Contains(v, s) {
+			t.Errorf("%q missing:\n%s", s, v)
+		}
+	}
+}

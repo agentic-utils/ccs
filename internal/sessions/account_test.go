@@ -620,3 +620,36 @@ func TestOnDefaultLoginIsTheActiveSlotsAccount(t *testing.T) {
 		}
 	}
 }
+
+// LoginName names the login a config holds as ccs shows accounts. When
+// cswap's autoswitch moves the default login to slot 2 and back, a run
+// started meanwhile is on slot 2, and its resume line says so: the session
+// owner it recorded, not the default login now.
+func TestLoginNameFollowsTheActiveSlot(t *testing.T) {
+	accountFixture(t)
+	root := t.TempDir()
+	onTeam := filepath.Join(root, "team.claude.json")
+	os.WriteFile(onTeam, loginJSON(ownerTeam, "pat@example.test", "Example Team"), 0o600)
+	if got := LoginName(onTeam); got != "cswap slot 2 · Example Team" {
+		t.Errorf("the default login switched to slot 2: %q", got)
+	}
+	if got := LoginName(DefaultClaudeJSON()); got != "cswap slot 1 · Example Home" {
+		t.Errorf("slot 1: %q", got)
+	}
+	noSlot := filepath.Join(root, "other.claude.json")
+	os.WriteFile(noSlot, loginJSON(transcript.Owner{Account: "cccccccc-0000-4000-8000-000000000003", Org: orgHome}, "kim@example.test", "Example Home"), 0o600)
+	if got := LoginName(noSlot); got != "kim@example.test [Example Home]" {
+		t.Errorf("a login no slot holds: %q", got)
+	}
+	if got := LoginName(filepath.Join(root, "missing.json")); got != "" {
+		t.Errorf("no config: %q", got)
+	}
+
+	// The run recorded slot 2's owner; the default login is slot 1 again.
+	id := "reorg-run-0000-4000-8000-000000000001"
+	projectsFixture(t, id, ownerLine(ownerTeam))
+	args, err := ResumeArgs("claude", transcript.Conversation{SessionID: id, Owner: ownerTeam}, nil)
+	if err != nil || len(args) < 4 || args[1] != "run" || args[2] != "2" {
+		t.Errorf("resumed on the slot it ran on: %v %v", args, err)
+	}
+}

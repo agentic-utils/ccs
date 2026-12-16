@@ -44,26 +44,25 @@ func yes(m model) (model, tea.Cmd) {
 	return key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
 }
 
-func TestPRMergeAsksThenMergesAndRefreshes(t *testing.T) {
+// heldPR is the made-up PR held back by branch protection: a review
+// required.
+var heldPR = github.PRInfo{State: "OPEN", MergeState: "BLOCKED", Review: "REVIEW_REQUIRED", Title: "made-up change"}
+
+func TestPRMergeReadyRunsAtOnceAndRefreshes(t *testing.T) {
 	ran := stubPRAct(t, "MERGED", nil)
 	m := openPop(hubModel(t))
-	if v := strip2(m.View()); !strings.Contains(v, "^X M merge") || !strings.Contains(v, "^X A admin merge") || !strings.Contains(v, "^X C close") {
-		t.Fatalf("a ready PR's row offers merge, admin merge and close:\n%s", v)
+	v := strip2(m.View())
+	for _, s := range []string{"^X M merge", "^X C close", "^X O open", "^X S its session"} {
+		if !strings.Contains(v, s) {
+			t.Errorf("a ready PR's row offers %q:\n%s", s, v)
+		}
+	}
+	if strings.Contains(v, "^X A") || strings.Contains(v, "admin merge") {
+		t.Errorf("no separate admin merge key:\n%s", v)
 	}
 	m, cmd := chord(m, "m")
-	if cmd != nil || m.prAsk == nil || m.prAsk.act != github.ActMerge || m.prAsk.red {
-		t.Fatalf("^X M on a ready PR asks to merge it: %+v", m.prAsk)
-	}
-	if v := strip2(m.View()); !strings.Contains(v, "Merge r#7 with a merge commit?") {
-		t.Errorf("the question says what it will do:\n%s", v)
-	}
-	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
-	if cmd != nil || m.prAsk == nil || m.linksInput.Value() != "" {
-		t.Fatal("a key that isn't y or n is ignored while it asks")
-	}
-	m, cmd = yes(m)
-	if m.prActing != hubPR {
-		t.Fatal("y starts it")
+	if m.prAsk != nil || cmd == nil || m.prActing != hubPR {
+		t.Fatalf("^X M on a ready PR merges it at once, asking nothing: %+v", m.prAsk)
 	}
 	m = runCmd(t, m, cmd)
 	if len(*ran) != 1 || (*ran)[0] != github.ActMerge {
@@ -77,21 +76,55 @@ func TestPRMergeAsksThenMergesAndRefreshes(t *testing.T) {
 	}
 }
 
-func TestPRMergeNotReadyTurnsOnAutoMerge(t *testing.T) {
-	stubPRAct(t, "OPEN", nil)
+func TestPRMergeWhileChecksRunTurnsOnAutoMergeAtOnce(t *testing.T) {
+	ran := stubPRAct(t, "OPEN", nil)
 	m := hubModel(t)
 	m.prs[hubPR] = github.PRInfo{State: "OPEN", MergeState: "BLOCKED", Checks: "PENDING", Title: "made-up change"}
 	m = openPop(m)
 	if v := strip2(m.View()); !strings.Contains(v, "^X M auto-merge") {
-		t.Errorf("a PR not ready offers auto-merge:\n%s", v)
+		t.Errorf("a PR whose checks run offers auto-merge:\n%s", v)
 	}
-	m, _ = chord(m, "m")
-	if m.prAsk == nil || m.prAsk.act != github.ActAutoMerge || !strings.Contains(m.prAsk.text, "auto-merge") {
-		t.Fatalf("^X M on a PR not ready asks to turn on auto-merge: %+v", m.prAsk)
+	m, cmd := chord(m, "m")
+	if m.prAsk != nil || cmd == nil {
+		t.Fatalf("^X M turns on auto-merge at once: %+v", m.prAsk)
 	}
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("n")})
-	if m.prAsk != nil || !m.linksOpen || m.prActing != "" {
-		t.Error("n cancels, the popup open")
+	runCmd(t, m, cmd)
+	if len(*ran) != 1 || (*ran)[0] != github.ActAutoMerge {
+		t.Errorf("auto-merge turned on: %v", *ran)
+	}
+}
+
+// A merge before what ccs depends says it waits on still asks, naming it.
+func TestPRMergeBeforeItsPrerequisiteAsks(t *testing.T) {
+	ran := stubPRAct(t, "MERGED", nil)
+	m := hubModel(t)
+	p := m.prs[hubPR]
+	p.BlockedBy = []string{"https://github.com/o/r/pull/6"}
+	m.prs[hubPR] = p
+	m = openPop(m)
+	if v := strip2(m.View()); !strings.Contains(v, "^X M merge") {
+		t.Errorf("judged as GitHub would, the wait set aside:\n%s", v)
+	}
+	m, cmd := chord(m, "m")
+	if cmd != nil || m.prAsk == nil || m.prAsk.act != github.ActMerge || m.prAsk.red || !strings.Contains(m.prAsk.text, "must merge after r#6") {
+		t.Fatalf("asks first, naming what it waits on: %+v", m.prAsk)
+	}
+	m, cmd = yes(m)
+	runCmd(t, m, cmd)
+	if len(*ran) != 1 || (*ran)[0] != github.ActMerge {
+		t.Errorf("y merges: %v", *ran)
+	}
+}
+
+// Conflicts: no merge gets past them, admin or not.
+func TestPRMergeRefusesConflicts(t *testing.T) {
+	ran := stubPRAct(t, "MERGED", nil)
+	m := hubModel(t)
+	m.prs[hubPR] = github.PRInfo{State: "OPEN", MergeState: "DIRTY", Title: "made-up change"}
+	m = openPop(m)
+	m, cmd := chord(m, "m")
+	if cmd != nil || m.prAsk != nil || len(*ran) != 0 || !strings.Contains(m.prActNote, "conflicts") {
+		t.Errorf("refused, saying why: %q %+v", m.prActNote, m.prAsk)
 	}
 }
 
@@ -121,19 +154,38 @@ func TestPRDraftToggleRunsAtOnce(t *testing.T) {
 	}
 }
 
-func TestPRAdminMergeAsksInRed(t *testing.T) {
+func TestPRMergeHeldBackAsksInRedForAnAdminMerge(t *testing.T) {
 	ran := stubPRAct(t, "MERGED", nil)
-	m := openPop(hubModel(t))
-	m, _ = chord(m, "a")
-	if m.prAsk == nil || m.prAsk.act != github.ActAdmin || !m.prAsk.red || !strings.Contains(m.prAsk.text, "bypasses") {
-		t.Fatalf("^X A asks in red, saying it bypasses the rules: %+v", m.prAsk)
+	m := hubModel(t)
+	m.prs[hubPR] = heldPR
+	m = openPop(m)
+	if v := strip2(m.View()); !strings.Contains(v, "^X M admin merge") {
+		t.Errorf("a PR branch protection holds offers an admin merge on ^X M:\n%s", v)
 	}
-	if !strings.Contains(m.prActLine(90), "\033[1;31mMerge r#7 as admin?") {
+	m, cmd := chord(m, "m")
+	if cmd != nil || m.prAsk == nil || m.prAsk.act != github.ActAdmin || !m.prAsk.red || !strings.Contains(m.prAsk.text, "review required") || !strings.Contains(m.prAsk.text, "bypasses") {
+		t.Fatalf("^X M asks in red, saying why it's held and that it bypasses the rules: %+v", m.prAsk)
+	}
+	if !strings.Contains(m.prActLine(90), "\033[1;31mr#7 is held back") {
 		t.Error("the admin question is drawn red")
+	}
+	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
+	if cmd != nil || m.prAsk == nil || m.linksInput.Value() != "" {
+		t.Fatal("a key that isn't y or n is ignored while it asks")
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
 	if m.prAsk != nil || !m.linksOpen || len(*ran) != 0 {
 		t.Error("esc cancels the question and leaves the popup open")
+	}
+	m, _ = chord(m, "m")
+	m, cmd = yes(m)
+	runCmd(t, m, cmd)
+	if len(*ran) != 1 || (*ran)[0] != github.ActAdmin {
+		t.Errorf("y merges as admin: %v", *ran)
+	}
+	m.prActNote = ""
+	if m, cmd = chord(m, "a"); cmd != nil || m.prAsk != nil || m.prActNote != "" {
+		t.Error("^X A does nothing any more")
 	}
 }
 
@@ -164,8 +216,7 @@ func TestPRCloseAndReopen(t *testing.T) {
 func TestPRActionFailureShowsRed(t *testing.T) {
 	stubPRAct(t, "", errorString("exit status 1: Pull request is not mergeable"))
 	m := openPop(hubModel(t))
-	m, _ = chord(m, "m")
-	m, cmd := yes(m)
+	m, cmd := chord(m, "m")
 	m = runCmd(t, m, cmd)
 	if !m.prActBad || !strings.Contains(m.prActNote, "couldn't merge r#7: exit status 1") || m.prs[hubPR].State != "OPEN" {
 		t.Errorf("a failure says so and changes nothing: %q %+v", m.prActNote, m.prs[hubPR])
@@ -176,7 +227,6 @@ func TestPRActionOneAtATime(t *testing.T) {
 	stubPRAct(t, "MERGED", nil)
 	m := openPop(hubModel(t))
 	m, _ = chord(m, "m")
-	m, _ = yes(m)
 	m, cmd := chord(m, "d")
 	if cmd != nil || !strings.Contains(m.prActNote, "still being acted on") {
 		t.Errorf("a second action waits for the first: %q", m.prActNote)
@@ -256,7 +306,7 @@ func stubPRActMethods(t *testing.T, fail error) *[]github.MergeMethod {
 	return got
 }
 
-func TestPRMergeAllowedRepoAsksForAMergeCommit(t *testing.T) {
+func TestPRMergeAllowedRepoMergesWithAMergeCommit(t *testing.T) {
 	lookups := stubMerges(t, github.RepoMerges{Merge: true, Squash: true, Rebase: true}, false, nil)
 	got := stubPRActMethods(t, nil)
 	m := openPop(hubModel(t))
@@ -264,19 +314,19 @@ func TestPRMergeAllowedRepoAsksForAMergeCommit(t *testing.T) {
 	if m.prMergesWait == nil || m.prAsk != nil || !strings.Contains(strip2(m.View()), "checking which merge methods o/r allows") {
 		t.Fatalf("the repo's settings are read first, saying so: %+v", m.prAsk)
 	}
-	m = runCmd(t, m, cmd)
-	if *lookups != 1 || m.prAsk == nil || len(m.prAsk.methods) != 0 || !strings.Contains(m.prAsk.text, "with a merge commit?") {
-		t.Fatalf("a repo that allows merge commits asks as before: %+v", m.prAsk)
+	res, cmd := m.Update(cmd())
+	m = res.(model)
+	if *lookups != 1 || m.prAsk != nil || cmd == nil || m.prActing != hubPR {
+		t.Fatalf("a repo that allows merge commits merges at once once they're read: %+v", m.prAsk)
 	}
-	m, cmd = yes(m)
 	m = runCmd(t, m, cmd)
 	if len(*got) != 1 || (*got)[0] != "" {
 		t.Errorf("a merge commit: %v", *got)
 	}
 	m.prActNote = ""
 	m.prs[hubPR] = github.PRInfo{State: "OPEN", MergeState: "CLEAN"}
-	if m, cmd = chord(m, "m"); cmd != nil || m.prAsk == nil || *lookups != 1 {
-		t.Errorf("known settings ask at once, never read again: %v %+v %d", cmd != nil, m.prAsk, *lookups)
+	if m, cmd = chord(m, "m"); cmd == nil || m.prActing != hubPR || *lookups != 1 {
+		t.Errorf("known settings merge at once, never read again: %v %d", cmd != nil, *lookups)
 	}
 }
 
@@ -306,8 +356,10 @@ func TestPRMergeOffOffersOnlyAllowedMethods(t *testing.T) {
 func TestPRAdminMergeOffOffersRebaseOnlyInRed(t *testing.T) {
 	stubMerges(t, github.RepoMerges{Rebase: true}, true, nil)
 	got := stubPRActMethods(t, nil)
-	m := openPop(hubModel(t))
-	m, _ = chord(m, "a")
+	m := hubModel(t)
+	m.prs[hubPR] = heldPR
+	m = openPop(m)
+	m, _ = chord(m, "m")
 	if m.prAsk == nil || m.prAsk.act != github.ActAdmin || !m.prAsk.red || len(m.prAsk.methods) != 1 || m.prAsk.methods[0] != github.MethodRebase {
 		t.Fatalf("admin merge, merge commits off, only rebase allowed: a red choice of rebase: %+v", m.prAsk)
 	}
@@ -347,10 +399,12 @@ func TestPRAutoMergeOffCancels(t *testing.T) {
 func TestPRMergeUnreadSettingsTriesAMergeCommitThenAsks(t *testing.T) {
 	lookups := stubMerges(t, github.RepoMerges{}, false, errorString("HTTP 403"))
 	got := stubPRActMethods(t, errorString("exit status 1: GraphQL: Merge commits are not allowed on this repository. (mergePullRequest)"))
-	m := openPop(hubModel(t))
-	m, cmd := chord(m, "a")
+	m := hubModel(t)
+	m.prs[hubPR] = heldPR
+	m = openPop(m)
+	m, cmd := chord(m, "m")
 	m = runCmd(t, m, cmd)
-	if *lookups != 1 || m.prAsk == nil || len(m.prAsk.methods) != 0 || !strings.Contains(m.prAsk.text, "as admin?") {
+	if *lookups != 1 || m.prAsk == nil || len(m.prAsk.methods) != 0 || !strings.Contains(m.prAsk.text, "as admin anyway?") {
 		t.Fatalf("settings that can't be read ask as before: %+v", m.prAsk)
 	}
 	m, cmd = yes(m)
@@ -372,8 +426,7 @@ func TestPRActionLongFailureWrapsInFull(t *testing.T) {
 	long := "exit status 1: GraphQL: Pull request is not mergeable because the base branch requires every conversation to be resolved and two approving reviews from code owners (mergePullRequest)"
 	stubPRAct(t, "", errorString(long))
 	m := openPop(hubModel(t))
-	m, _ = chord(m, "m")
-	m, cmd := yes(m)
+	m, cmd := chord(m, "m")
 	m = runCmd(t, m, cmd)
 	width := m.linksView().width
 	lines := m.prActLines(width)
@@ -398,8 +451,7 @@ func TestPRActionLongFailureWrapsInFull(t *testing.T) {
 func TestPRActionHugeFailureIsCapped(t *testing.T) {
 	stubPRAct(t, "", errorString(strings.Repeat("a very long gh failure ", 80)))
 	m := openPop(hubModel(t))
-	m, _ = chord(m, "m")
-	m, cmd := yes(m)
+	m, cmd := chord(m, "m")
 	m = runCmd(t, m, cmd)
 	lines := m.prActLines(m.linksView().width)
 	if len(lines) != prNoteMaxLines || !strings.Contains(ansi.Strip(lines[len(lines)-1]), "activity log") {

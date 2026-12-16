@@ -244,14 +244,16 @@ Key bindings:
                   links in view and artifacts, a tab each (only those with
                   something, but todos): Tab/Shift+Tab or left/right switch
                   (left/right on a link tab only while its filter is empty).
-                  A link tab filters as you type, Enter opens; a list's tab
+                  A link tab filters as you type, Enter opens (on a PR,
+                  shows its details; again hides them); a list's tab
                   is read only (up/down scroll a long one): a session keeps
                   its own lists, so message it to change one. Opens on the
                   tab last used. On a PR row, Ctrl+X then M merges (a merge
-                  commit when it's ready, else auto-merge), D turns it to a
-                  draft or back to ready, A merges as admin past its checks
-                  and reviews, C closes or reopens it; all but D ask y/n,
-                  and a session that claims it is told
+                  commit when it's ready, auto-merge while checks run, and
+                  when branch protection holds it, asks y/n in red to merge
+                  as admin), D turns it to a draft or back to ready, C
+                  closes or reopens it (asks y/n), O opens it, S goes to
+                  the session that owns it; a session that claims it is told
 
  Ctrl+X then a key: this session
   Ctrl+X C        Show the closed sessions under the selected session (its parent's
@@ -337,9 +339,9 @@ Key bindings:
                   grouped ready, needs you, waiting and draft, each with its
                   status, owner and age (from ccs watch, else ccs prs's shared
                   lookup, at most 10 minutes old): type to filter, Enter
-                  selects the session that owns it (else opens it), Ctrl+O
-                  opens it, Ctrl+X then M, D, A or C acts on it as in Ctrl+O;
-                  Ctrl+G or Esc closes
+                  shows its details (again hides them), Ctrl+O opens it,
+                  Ctrl+X then M, D, C, O or S acts on it as in Ctrl+O (S
+                  selects the session that owns it); Ctrl+G or Esc closes
   ↑↓ Enter 1-9    A prompt ccs holds, in the bottom pane: a question's menu, or a
                   permission prompt's rows as in its tab (Yes, Yes and don't ask
                   again, No and tell Claude what to do); Enter or a row's digit

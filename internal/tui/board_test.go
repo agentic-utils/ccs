@@ -69,7 +69,7 @@ func TestBoardGroupsEveryPRByReadiness(t *testing.T) {
 		}
 		at += i
 	}
-	for _, s := range []string{"all your open PRs 4", "a topic · 2d ago", "unowned", "opened by boss", "as of 3m ago", "no ccs watch running", "enter its session", "^G/esc close"} {
+	for _, s := range []string{"all your open PRs 4", "a topic · 2d ago", "unowned", "opened by boss", "as of 3m ago", "no ccs watch running", "enter details", "^O open", "^G/esc close"} {
 		if !strings.Contains(v, s) {
 			t.Errorf("%q missing:\n%s", s, v)
 		}
@@ -91,9 +91,34 @@ func TestBoardSaysWhenTheWatcherKeepsIt(t *testing.T) {
 	}
 }
 
-// Enter on a PR whose owner is listed selects that session and closes the
-// popup; on one with no owner it opens the PR, keeping the popup open.
-func TestBoardEnterGoesToTheOwner(t *testing.T) {
+// Enter shows a PR's details in place and Enter again hides them, asking
+// nothing of anyone: ^G's row already says who owns it.
+func TestBoardEnterShowsAndHidesDetails(t *testing.T) {
+	stubBoard(t, false)
+	owners := stubPROwners(t, github.ClaimRow{})
+	m := openBoardKey(t, listModel(t))
+	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyEnter}) // the ready one, claimed by u
+	if cmd != nil || !m.linksOpen || m.prOpen != boardReady {
+		t.Fatalf("Enter shows its details, the popup open, nothing run: %q", m.prOpen)
+	}
+	v := strip2(m.View())
+	for _, s := range []string{"title add the widget", "pr acme/widgets#11", "status ready to merge", "owned by a topic", "link https://github.com/acme/widgets/pull/11", "enter hide details"} {
+		if !strings.Contains(v, s) {
+			t.Errorf("%q missing:\n%s", s, v)
+		}
+	}
+	if *owners != 0 {
+		t.Error("the owners come from ^G's row, not the claims")
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m.prOpen != "" || strings.Contains(strip2(m.View()), "owned by") {
+		t.Error("Enter again hides them")
+	}
+}
+
+// ^X S selects the session that owns the PR and closes the popup; ^X O and
+// ^O open it in the browser, the popup staying open.
+func TestBoardChordsGoToTheOwnerAndOpen(t *testing.T) {
 	stubBoard(t, false)
 	var opened []string
 	oldOpen := openURL
@@ -104,31 +129,31 @@ func TestBoardEnterGoesToTheOwner(t *testing.T) {
 		t.Fatalf("starts on %q", m.filtered[m.cursor].conv.SessionID)
 	}
 	m = openBoardKey(t, m)
-	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyEnter}) // the ready one, claimed by u
-	if cmd != nil || m.linksOpen || m.boardOpen {
-		t.Fatal("Enter on an owned PR closes the popup, opening nothing")
-	}
-	if id := m.filtered[m.cursor].conv.SessionID; id != "u" {
-		t.Errorf("its owner selected: %q", id)
-	}
-	m = openBoardKey(t, m)
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown}) // the one needing you, unowned
-	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyEnter})
-	if !m.linksOpen || cmd == nil {
-		t.Fatal("Enter on an unowned PR opens it, the popup staying open")
+	m, cmd := chord(m, "o")
+	if cmd == nil || !m.linksOpen {
+		t.Fatal("^X O opens the highlighted PR, the popup staying open")
 	}
 	cmd()
-	if len(opened) != 1 || opened[0] != boardFix {
-		t.Errorf("opened %v", opened)
-	}
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyUp}) // back on the owned one: ^O opens it all the same
 	_, cmd = key(m, tea.KeyMsg{Type: tea.KeyCtrlO})
 	if cmd == nil {
 		t.Fatal("^O opens the highlighted PR")
 	}
 	cmd()
-	if len(opened) != 2 || opened[1] != boardReady {
+	if len(opened) != 2 || opened[0] != boardReady || opened[1] != boardReady {
 		t.Errorf("opened %v", opened)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown}) // the one needing you, unowned
+	m, _ = chord(m, "s")
+	if !m.linksOpen || !strings.Contains(m.prActNote, "no session in the list owns it") {
+		t.Errorf("^X S on an unowned PR says so, the popup open: %q", m.prActNote)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyUp}) // the ready one, claimed by u
+	m, cmd = chord(m, "s")
+	if cmd != nil || m.linksOpen || m.boardOpen {
+		t.Fatal("^X S on an owned PR closes the popup, opening nothing")
+	}
+	if id := m.filtered[m.cursor].conv.SessionID; id != "u" {
+		t.Errorf("its owner selected: %q", id)
 	}
 }
 
@@ -174,11 +199,10 @@ func TestBoardTakesThePRActions(t *testing.T) {
 	if v := strip2(m.View()); !strings.Contains(v, "^X M merge") {
 		t.Fatalf("the ready row offers merge:\n%s", v)
 	}
-	m, _ = chord(m, "m")
-	if m.prAsk == nil || m.prAsk.url != boardReady {
-		t.Fatalf("^X M asks to merge it: %+v", m.prAsk)
+	m, cmd := chord(m, "m")
+	if m.prAsk != nil || m.prActing != boardReady {
+		t.Fatalf("^X M merges it at once: %+v", m.prAsk)
 	}
-	m, cmd := yes(m)
 	m = runCmd(t, m, cmd)
 	if len(*ran) != 1 || m.prs[boardReady].State != "MERGED" {
 		t.Errorf("merged: %v %+v", *ran, m.prs[boardReady])

@@ -100,6 +100,11 @@ type WatchedPR struct {
 	// (ccs depends), and AutoMerge whether GitHub will merge it by itself.
 	BlockedBy []string `json:"blocked_by,omitempty"`
 	AutoMerge bool     `json:"auto_merge,omitempty"`
+	// AutoMergeMethod is how GitHub will merge it by itself (merge, squash,
+	// rebase), and HeadRef the branch it merges from, both from the pull's
+	// own read.
+	AutoMergeMethod string `json:"auto_merge_method,omitempty"`
+	HeadRef         string `json:"head_ref,omitempty"`
 	// ClosedAfter is those of BlockedBy that closed without merging: ccs
 	// watch drops such a wait, so this lasts only while it couldn't.
 	ClosedAfter []string `json:"closed_after,omitempty"`
@@ -1452,13 +1457,16 @@ func prRead(p WatchedPR, parts readParts) (*WatchedPR, error) {
 // readPull reads the pull itself into n.
 func readPull(n *WatchedPR) error {
 	var pr struct {
-		Draft          bool      `json:"draft"`
-		State          string    `json:"state"`
-		UpdatedAt      string    `json:"updated_at"`
-		MergeableState string    `json:"mergeable_state"`
-		AutoMerge      *struct{} `json:"auto_merge"` // set while GitHub will merge it by itself
-		Head           struct {
+		Draft          bool   `json:"draft"`
+		State          string `json:"state"`
+		UpdatedAt      string `json:"updated_at"`
+		MergeableState string `json:"mergeable_state"`
+		AutoMerge      *struct {
+			MergeMethod string `json:"merge_method"`
+		} `json:"auto_merge"` // set while GitHub will merge it by itself
+		Head struct {
 			SHA string `json:"sha"`
+			Ref string `json:"ref"`
 		} `json:"head"`
 		Base struct {
 			Ref string `json:"ref"`
@@ -1469,7 +1477,11 @@ func readPull(n *WatchedPR) error {
 	}
 	n.Head, n.Draft, n.AutoMerge = pr.Head.SHA, pr.Draft, pr.AutoMerge != nil
 	n.pullState, n.pullUpdatedAt = pr.State, pr.UpdatedAt
-	n.Base = pr.Base.Ref
+	n.Base, n.HeadRef = transcript.CleanText(pr.Base.Ref), transcript.CleanText(pr.Head.Ref)
+	n.AutoMergeMethod = ""
+	if pr.AutoMerge != nil {
+		n.AutoMergeMethod = strings.ToLower(transcript.CleanText(pr.AutoMerge.MergeMethod))
+	}
 	n.Conflicts = pr.MergeableState == "dirty"
 	n.conflictsUnknown = pr.MergeableState == "unknown" || pr.MergeableState == ""
 	return nil
@@ -3553,6 +3565,17 @@ type PRInfo struct {
 	// dismiss stale reviews still calls APPROVED: never ready.
 	StaleApproval bool `json:",omitempty"`
 
+	// HeadRef and BaseRef are the branches it merges from and into,
+	// AutoMerge whether GitHub will merge it by itself and AutoMergeMethod
+	// how (merge, squash, rebase), and CreatedAt and UpdatedAt GitHub's
+	// times (RFC 3339): read with the rest, never asked for on their own.
+	HeadRef         string `json:",omitempty"`
+	BaseRef         string `json:",omitempty"`
+	AutoMerge       bool   `json:",omitempty"`
+	AutoMergeMethod string `json:",omitempty"`
+	CreatedAt       string `json:",omitempty"`
+	UpdatedAt       string `json:",omitempty"`
+
 	// Watched: ccs watch's record of it, when the answer came from the
 	// watcher's state (fromWatch): Status is then the watcher's verdict.
 	Watched *WatchedPR `json:",omitempty"`
@@ -3843,7 +3866,7 @@ func queryPRs(gh string, urls []string, comments bool) (map[string]PRInfo, error
 	q.WriteString("query{viewer{login} ")
 	for i, u := range urls {
 		p := transcript.PRURL.FindStringSubmatch(u) // validated when parsed; owner and repo are [A-Za-z0-9_.-]
-		fmt.Fprintf(&q, `p%d:repository(owner:%q,name:%q){pullRequest(number:%s){number title state isDraft mergeStateStatus reviewDecision headRefOid latestOpinionatedReviews(first:30){nodes{state author{login} commit{oid}}} reviewThreads(first:100){totalCount nodes{%s}} commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:50){nodes{...on CheckRun{name conclusion startedAt} ...on StatusContext{context state}}}}}}}}}`, i, p[1], p[2], p[3], threadNode)
+		fmt.Fprintf(&q, `p%d:repository(owner:%q,name:%q){pullRequest(number:%s){number title state isDraft mergeStateStatus reviewDecision headRefOid headRefName baseRefName createdAt updatedAt autoMergeRequest{mergeMethod} latestOpinionatedReviews(first:30){nodes{state author{login} commit{oid}}} reviewThreads(first:100){totalCount nodes{%s}} commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:50){nodes{...on CheckRun{name conclusion startedAt} ...on StatusContext{context state}}}}}}}}}`, i, p[1], p[2], p[3], threadNode)
 	}
 	q.WriteString("}")
 	if until, ok := limitedUntil("graphql", time.Now()); ok { // the shared backoff (ghCall)
@@ -3868,6 +3891,11 @@ func queryPRs(gh string, urls []string, comments bool) (map[string]PRInfo, error
 				MergeStateStatus string
 				ReviewDecision   string
 				HeadRefOid       string
+				HeadRefName      string
+				BaseRefName      string
+				CreatedAt        string
+				UpdatedAt        string
+				AutoMergeRequest *struct{ MergeMethod string }
 				// Each reviewer's latest approval, request for changes or
 				// dismissal, with the commit it reviewed.
 				LatestOpinionatedReviews struct {
@@ -3932,7 +3960,11 @@ func queryPRs(gh string, urls []string, comments bool) (map[string]PRInfo, error
 			continue
 		}
 		pr := r.PullRequest
-		info := PRInfo{Number: pr.Number, Title: transcript.CleanText(pr.Title), State: pr.State, Draft: pr.IsDraft, MergeState: pr.MergeStateStatus, Review: pr.ReviewDecision}
+		info := PRInfo{Number: pr.Number, Title: transcript.CleanText(pr.Title), State: pr.State, Draft: pr.IsDraft, MergeState: pr.MergeStateStatus, Review: pr.ReviewDecision,
+			HeadRef: transcript.CleanText(pr.HeadRefName), BaseRef: transcript.CleanText(pr.BaseRefName), CreatedAt: transcript.CleanText(pr.CreatedAt), UpdatedAt: transcript.CleanText(pr.UpdatedAt)}
+		if a := pr.AutoMergeRequest; a != nil {
+			info.AutoMerge, info.AutoMergeMethod = true, strings.ToLower(transcript.CleanText(a.MergeMethod))
+		}
 		latest := map[string]reviewOf{}
 		for i, r := range pr.LatestOpinionatedReviews.Nodes {
 			who := fmt.Sprint(i) // a deleted account has no author: still one reviewer

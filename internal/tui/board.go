@@ -17,10 +17,11 @@ import (
 // session it came from, grouped ready, needs you, waiting, draft, each row
 // its status, repo#N, owner, age and title. It is the ^O popup (hub.go)
 // with one tab, tabAllPRs, so it filters, moves and takes the PR actions
-// (^X M/D/A/C) as ^O's PRs tab does. Enter selects the session that owns
-// the PR (its claim, else the session that opened it) and closes the
-// popup; with no owner in the list it opens the PR in the browser. ^O
-// always opens the highlighted PR; ^G or Esc closes.
+// (^X M/D/C/O/S) as ^O's PRs tab does. Enter shows the highlighted PR's
+// details in place, and Enter again hides them (prdetails.go). ^X S selects
+// the session that owns it (its claim, else the session that opened it)
+// and closes the popup; ^X O, or ^O, opens it in the browser; ^G or Esc
+// closes.
 //
 // The rows are ccs prs's (github.BoardPRs, off the UI goroutine, each time
 // it opens): a running ccs watch's state, else the shared fetch every ccs
@@ -200,23 +201,9 @@ func (m model) boardSession(u string) string {
 	return ""
 }
 
-// boardPick is Enter (or a click) on the PR u: its owning session selected
-// and the popup closed, or, with no owner in the list, u to open in the
-// browser, the popup kept open.
-func (m model) boardPick(u string, via stats.Via) (model, string) {
-	if id := m.boardSession(u); id != "" {
-		stats.Record("tui.all_prs_owner", via)
-		m.closePopup()
-		m.selectSession(id)
-		return m, ""
-	}
-	stats.Record("tui.link_open", via)
-	return m, u
-}
-
 // boardKey takes the all-PRs popup's own keys before ^O's: ^G closes it, ^O
-// opens the highlighted PR, Enter goes to its owner. handled is false for
-// the rest, which ^O's popup handles alike.
+// opens the highlighted PR. handled is false for the rest, which ^O's popup
+// handles alike (Enter shows a PR's details there).
 func (m model) boardKey(k string) (model, tea.Cmd, bool) {
 	if !m.boardOpen || m.prAsk != nil || m.popChord {
 		return m, nil, false
@@ -229,16 +216,6 @@ func (m model) boardKey(k string) (model, tea.Cmd, bool) {
 		if u := m.prRow(); u != "" {
 			stats.Record("tui.link_open", stats.Key)
 			return m, openLinkCmd(u), true
-		}
-		return m, nil, true
-	case "enter":
-		u := m.prRow()
-		if u == "" {
-			return m, nil, true
-		}
-		m, open := m.boardPick(u, stats.Key)
-		if open != "" {
-			return m, openLinkCmd(open), true
 		}
 		return m, nil, true
 	}

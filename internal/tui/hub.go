@@ -23,7 +23,8 @@ import (
 // preview that no other tab lists, and its artifacts. A tab with nothing in
 // it is left out, but todos. Every tab is drawn and moved alike (linkTabBody,
 // linksView): a filter box, a cursor, its place n/N beside the tabs; Enter
-// opens a link, and on a list, which is read only, the highlighted item's
+// opens a link, on a PR shows or hides its details (prdetails.go; ^X O
+// opens it), and on a list, which is read only, the highlighted item's
 // link if it has one. A list's highlighted item is drawn in full
 // (expandItem). The PRs and
 // list tabs count the same thing, the open ones, own and children's. Tab /
@@ -107,6 +108,7 @@ func (m model) tabHolds(t string) bool {
 func (m *model) closePopup() {
 	m.linksOpen, m.boardOpen, m.listPop, m.linkTabs = false, false, nil, nil
 	m.popChord, m.prAsk, m.prActNote, m.prActBad, m.prMergesWait = false, nil, "", false, nil
+	m.prOpen, m.prOwners, m.prOwnersAsk = "", nil, ""
 }
 
 // popTabs is the ^O popup's tabs, in order.
@@ -229,6 +231,10 @@ func (m model) popKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				}
 			}
 			break
+		}
+		if m.prRow() != "" { // a PR's details, shown or hidden (prdetails.go)
+			m = m.togglePR(stats.Key)
+			return m, m.ownersCmd()
 		}
 		if shown := m.linksShown(); len(shown) > 0 { // stays open for the next
 			stats.Record("tui.link_open", stats.Key)

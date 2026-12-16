@@ -13,13 +13,18 @@ import (
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
-// PR actions in the ^O popup: on a PR row, ^X then M merges (a merge
-// commit when GitHub says it's ready, else auto-merge), D turns it to a
-// draft or back to ready, A merges as admin past checks and reviews, C
-// closes or reopens it. The popup's filter box takes letters and the Ctrl
-// editing keys, so they're a chord of the popup's own (popChord), as ^X
-// acts on the selected thing outside it. Merge, admin merge and close ask
-// y/n first (prAsk), the admin one in red. One runs at a time (prActing),
+// PR actions in the ^O popup and ^G: on a PR row, ^X then M merges it, D
+// turns it to a draft or back to ready, C closes or reopens it, O opens it
+// in the browser and S selects the session that owns it (prdetails.go).
+// The popup's filter box takes letters and the Ctrl editing keys, so they're
+// a chord of the popup's own (popChord), as ^X acts on the selected thing
+// outside it. M is one key for every merge (mergeKind): a PR GitHub calls
+// ready merges at once (a merge commit), one waiting on its checks or on
+// GitHub turns on auto-merge at once, and one branch protection holds back
+// (review required, failing checks, changes requested, unanswered threads,
+// behind) asks y/n in red, saying why, before merging as admin past it.
+// Conflicts refuse. Only that admin merge, close and a merge before what
+// ccs depends says it waits on ask y/n first (prAsk). One runs at a time (prActing),
 // off the UI goroutine through prActRun (github.ActOnPR: gh, then GitHub
 // asked about the PR again, then each live session claiming it told over its
 // socket), and its outcome shows in the popup (prActNote) until the next key,
@@ -119,37 +124,55 @@ func (m model) prRow() string {
 	return u
 }
 
-// prKeys is what each of ^X M, D, A and C does to the PR p now, "" where
-// that key does nothing: merge or auto-merge, draft or ready, admin merge,
-// close or reopen.
-func prKeys(p github.PRInfo) (merge, draft, admin, closing string) {
+// prKeys is what each of ^X M, D and C does to the PR p now, "" where
+// that key does nothing: merge, auto-merge or admin merge (mergeKind),
+// draft or ready, close or reopen.
+func prKeys(p github.PRInfo) (merge, draft, closing string) {
 	switch p.State {
 	case "OPEN":
 		closing = "close"
 		if p.Draft {
-			return "", "ready", "", closing
+			return "", "ready", closing
 		}
-		merge = "auto-merge"
-		if g, _ := p.Status(); g == github.PRReady {
-			merge = "merge"
-		}
-		return merge, "draft", "admin merge", closing
+		merge, _ = mergeKind(p)
+		return merge, "draft", closing
 	case "CLOSED":
-		return "", "", "", "reopen"
+		return "", "", "reopen"
 	}
-	return "", "", "", ""
+	return "", "", ""
+}
+
+// mergeKind is what ^X M does to the open, non-draft PR p, judged as if
+// nothing it waits on (ccs depends) held it, and why: "merge" when GitHub
+// calls it ready (or mergeable with only optional checks failing),
+// "auto-merge" while it waits on its checks or on GitHub, "admin merge"
+// when branch protection holds it back, "" with conflicts, which no merge
+// gets past.
+func mergeKind(p github.PRInfo) (kind, why string) {
+	q := p
+	q.BlockedBy, q.ClosedAfter = nil, nil
+	g, why := q.Status()
+	switch {
+	case g == github.PRReady, strings.HasPrefix(why, "optional checks failing"):
+		return "merge", why
+	case why == "conflicts":
+		return "", why
+	case g == github.PRFix, why == "review required", why == github.StaleApproval, why == "blocked":
+		return "admin merge", why
+	}
+	return "auto-merge", why
 }
 
 // prActHints is the PR action line's keys for the highlighted row; while
 // ^X waits for its letter, the letters alone.
 func (m model) prActHints(u string) string {
-	merge, draft, admin, closing := prKeys(m.prs[u])
+	merge, draft, closing := prKeys(m.prs[u])
 	pre := "^X "
 	if m.popChord {
 		pre = ""
 	}
 	var pairs []string
-	for _, k := range []struct{ key, what string }{{"M", merge}, {"D", draft}, {"A", admin}, {"C", closing}} {
+	for _, k := range []struct{ key, what string }{{"M", merge}, {"D", draft}, {"C", closing}, {"O", "open"}, {"S", "its session"}} {
 		if k.what != "" {
 			pairs = append(pairs, pre+k.key, k.what)
 		}
@@ -252,17 +275,24 @@ func (m model) prPopKey(k string) (model, tea.Cmd, bool) {
 	}
 	if m.popChord {
 		m.popChord = false
-		key := map[string]string{"m": "merge", "d": "draft", "a": "admin", "c": "close"}[strings.ToLower(strings.TrimPrefix(k, "ctrl+"))]
+		letter := strings.ToLower(strings.TrimPrefix(k, "ctrl+"))
+		switch letter {
+		case "o": // open it in the browser
+			if u := m.prRow(); u != "" {
+				stats.Record("tui.link_open", stats.Key)
+				return m, openLinkCmd(u), true
+			}
+			return m, nil, true
+		case "s": // select the session that owns it
+			return m.prOwnerKey(), nil, true
+		}
+		key := map[string]string{"m": "merge", "d": "draft", "c": "close"}[letter]
 		if key == "" {
 			return m, nil, true // an unknown chord does nothing
 		}
 		m, cmd := m.prActKey(key)
-		if a := m.prAsk; a != nil && a.text == "" { // draft and ready don't ask
-			m.prAsk = nil
-			cmd := m.startPRAct(a.url, a.act, "")
-			return m, cmd, true
-		}
-		return m, cmd, true
+		m, run := m.runUnasked()
+		return m, tea.Batch(cmd, run), true
 	}
 	if k == "ctrl+x" {
 		m.popChord = true
@@ -273,26 +303,38 @@ func (m model) prPopKey(k string) (model, tea.Cmd, bool) {
 	return m, nil, false
 }
 
+// runUnasked starts an action that needs no answer (prAsk with no text:
+// draft, ready, and a merge or auto-merge nothing holds back) at once.
+func (m model) runUnasked() (model, tea.Cmd) {
+	a := m.prAsk
+	if a == nil || a.text != "" {
+		return m, nil
+	}
+	m.prAsk = nil
+	cmd := m.startPRAct(a.url, a.act, "")
+	return m, cmd
+}
+
 // applyPRMerges takes in a repo's merge settings for the key waiting on them:
-// asks now, unless the wait was dropped or the highlighted row has moved.
-// A failed read asks as before, with a merge commit.
-func (m model) applyPRMerges(msg prMergesMsg) model {
+// acts or asks now, unless the wait was dropped or the highlighted row has
+// moved. A failed read goes on as before, with a merge commit.
+func (m model) applyPRMerges(msg prMergesMsg) (model, tea.Cmd) {
 	w := m.prMergesWait
 	if w == nil || w.url != msg.url || w.key != msg.key {
-		return m
+		return m, nil
 	}
 	m.prMergesWait = nil
 	if !m.linksOpen || m.prRow() != msg.url {
-		return m
+		return m, nil
 	}
 	if msg.err != nil {
-		state.LogActivity("pr action: merge settings of %s: %v; asking for a merge commit", github.RepoOf(msg.url), msg.err)
+		state.LogActivity("pr action: merge settings of %s: %v; trying a merge commit", github.RepoOf(msg.url), msg.err)
 	}
 	m, _ = m.prActKeyWith(msg.key, &msg.merges, msg.err != nil)
-	return m
+	return m.runUnasked()
 }
 
-// prActKey works out what key (merge, draft, admin, close) does to the
+// prActKey works out what key (merge, draft, close) does to the
 // highlighted PR and asks, or says why it does nothing. A row that isn't a
 // PR ignores it. A merge first needs its repo's merge settings: the command
 // reads them when this process doesn't know them yet.
@@ -317,7 +359,7 @@ func (m model) prActKeyWith(key string, merges *github.RepoMerges, unknown bool)
 		m.prActNote, m.prActBad = name+" hasn't been looked up: nothing to act on yet", false
 		return m, nil
 	}
-	merge, draft, admin, closing := prKeys(p)
+	merge, draft, closing := prKeys(p)
 	ask := func(act github.PRAction, text string, red bool) (model, tea.Cmd) {
 		m.prAsk = &prAsk{url: u, act: act, text: text, red: red}
 		return m, nil
@@ -326,9 +368,10 @@ func (m model) prActKeyWith(key string, merges *github.RepoMerges, unknown bool)
 		m.prActNote, m.prActBad = name+": "+s, false
 		return m, nil
 	}
-	// askMerge asks for a merge: with a merge commit (text) when the repo
-	// allows one or its settings couldn't be read, else among the methods it
-	// allows (offText), after reading the settings if they aren't known.
+	// askMerge asks for a merge: with a merge commit (text; "" starts it
+	// with no question) when the repo allows one or its settings couldn't be
+	// read, else among the methods it allows (offText), after reading the
+	// settings if they aren't known.
 	askMerge := func(act github.PRAction, text, offText string, red bool) (model, tea.Cmd) {
 		r, ok := github.RepoMerges{}, false
 		if merges != nil {
@@ -353,20 +396,34 @@ func (m model) prActKeyWith(key string, merges *github.RepoMerges, unknown bool)
 	}
 	waits := ""
 	if len(p.BlockedBy) > 0 {
-		waits = " It must merge after " + strings.Join(p.BlockedBy, ", ") + " (ccs depends)."
+		waits = " It must merge after " + prNames(p.BlockedBy) + " (ccs depends)."
 	}
 	switch key {
 	case "merge":
+		_, held := mergeKind(p)
 		switch merge {
-		case "merge":
-			return askMerge(github.ActMerge, "Merge "+name+" with a merge commit?"+waits, "Merge "+name+" by which method?"+waits, false)
+		case "merge": // GitHub allows it: no question, unless ccs depends says it waits
+			text := ""
+			if waits != "" {
+				text = "Merge " + name + " with a merge commit?" + waits
+			}
+			return askMerge(github.ActMerge, text, "Merge "+name+" by which method?"+waits, false)
 		case "auto-merge":
-			_, now := p.Status()
-			return askMerge(github.ActAutoMerge, "Turn on auto-merge for "+name+" ("+now+"): GitHub merges it with a merge commit once it may?"+waits,
-				"Turn on auto-merge for "+name+" ("+now+"): GitHub merges it once it may, by which method?"+waits, false)
+			text := ""
+			if waits != "" {
+				text = "Turn on auto-merge for " + name + " (" + held + "): GitHub merges it with a merge commit once it may?" + waits
+			}
+			return askMerge(github.ActAutoMerge, text,
+				"Turn on auto-merge for "+name+" ("+held+"): GitHub merges it once it may, by which method?"+waits, false)
+		case "admin merge":
+			return askMerge(github.ActAdmin, name+" is held back: "+held+". Merge it as admin anyway? This bypasses its required checks and reviews."+waits,
+				name+" is held back: "+held+". Merge it as admin anyway, bypassing its required checks and reviews, by which method?"+waits, true)
 		}
-		if p.Draft {
+		switch {
+		case p.Draft:
 			return why("a draft: ^X D marks it ready first")
+		case held == "conflicts":
+			return why("conflicts with its base: resolve them first")
 		}
 		return why("already " + strings.ToLower(p.State))
 	case "draft":
@@ -377,15 +434,6 @@ func (m model) prActKeyWith(key string, merges *github.RepoMerges, unknown bool)
 			return ask(github.ActDraft, "", false)
 		}
 		return why("already " + strings.ToLower(p.State))
-	case "admin":
-		if admin == "" {
-			if p.Draft {
-				return why("a draft: ^X D marks it ready first")
-			}
-			return why("already " + strings.ToLower(p.State))
-		}
-		return askMerge(github.ActAdmin, "Merge "+name+" as admin? This bypasses its required checks and reviews."+waits,
-			"Merge "+name+" as admin, bypassing its required checks and reviews, by which method?"+waits, true)
 	case "close":
 		switch closing {
 		case "close":

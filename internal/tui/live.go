@@ -403,6 +403,9 @@ func (m *model) opening(id string, fork bool) bool {
 // exited, or whose file can't be read right now, is reported instead of
 // resumed a second time.
 func (m *model) focusCmd(conv transcript.Conversation) tea.Cmd {
+	if isCloudRow(conv) {
+		return m.cloudOpenCmd(conv)
+	}
 	if isLaunchRow(conv) {
 		return m.launchFocusCmd(conv)
 	}
@@ -443,6 +446,13 @@ func (m *model) focusCmd(conv transcript.Conversation) tea.Cmd {
 // a session resumed elsewhere since the last live tick is focused, not
 // resumed a second time. Forks always open a new session.
 func (m *model) resumeCmd(conv transcript.Conversation, fork bool) tea.Cmd {
+	if isCloudRow(conv) {
+		if fork {
+			m.note(cloudNote)
+			return nil
+		}
+		return m.cloudOpenCmd(conv)
+	}
 	if isLaunchRow(conv) {
 		if fork {
 			m.note(launchNote)

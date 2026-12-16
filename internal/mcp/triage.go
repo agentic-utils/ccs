@@ -53,6 +53,7 @@ type TriageRow struct {
 	Session string `json:"session"`
 	Kind    string `json:"kind"`
 	Parent  string `json:"parent,omitempty"` // the session that launched or adopted it, by name
+	URL     string `json:"url,omitempty"`    // a cloud session's claude.ai address
 	Cwd     string `json:"cwd,omitempty"`
 	PID     int    `json:"pid,omitempty"`
 	Bucket  string `json:"bucket"`
@@ -476,7 +477,7 @@ func cmpOr(a, b string) string {
 // TriageRows is every running session's row, those needing someone first
 // (bucketOrder), then the longest idle.
 func TriageRows(convs []transcript.Conversation, live map[string]sessions.LiveSession, now time.Time, stallAfter time.Duration) []TriageRow {
-	return withStarting(triageRows(convs, live, now, stallAfter, true), convs, now)
+	return withCloudTriage(withStarting(triageRows(convs, live, now, stallAfter, true), convs, now), now)
 }
 
 // SavedTriageRows is TriageRows from ccs watch's saved state alone: it never

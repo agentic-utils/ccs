@@ -161,8 +161,8 @@ func (m *model) applyRefresh(msg refreshMsg) {
 		selectedID = m.filtered[m.cursor].conv.SessionID
 	}
 	prevScroll := m.previewScroll
-	for _, it := range m.items { // subagent and launch rows come from the live tick, not the scan
-		if it.conv.Kind == transcript.KindSubagent || isLaunchRow(it.conv) {
+	for _, it := range m.items { // subagent, launch and cloud rows come from the live tick, not the scan
+		if it.conv.Kind == transcript.KindSubagent || isLaunchRow(it.conv) || isCloudRow(it.conv) {
 			msg.items = append(msg.items, it)
 		}
 	}

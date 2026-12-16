@@ -41,6 +41,7 @@ type fakePR struct {
 	decision    string       // GitHub's reviewDecision, answered with the threads
 	statuses    [][2]string  // commit statuses on its head: context, state
 	listedDraft *bool        // what the search says of draft, when it lags the pull; nil is draft
+	body        string       // the pull's body
 }
 
 // fakeThread is an unresolved review thread: its id, last comment id and who wrote it.
@@ -176,7 +177,7 @@ func (g *fakeGitHub) run(args ...string) ([]byte, error) {
 			if p.state != "open" {
 				state = "closed"
 			}
-			pull := map[string]any{"draft": p.draft, "mergeable_state": p.mergeable, "head": map[string]string{"sha": p.head}, "state": state, "merged_at": merged, "auto_merge": nil}
+			pull := map[string]any{"draft": p.draft, "mergeable_state": p.mergeable, "head": map[string]string{"sha": p.head}, "state": state, "merged_at": merged, "auto_merge": nil, "body": p.body}
 			if p.base != "" {
 				pull["base"] = map[string]string{"ref": p.base}
 			}

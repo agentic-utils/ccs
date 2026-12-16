@@ -105,6 +105,10 @@ type WatchedPR struct {
 	// own read.
 	AutoMergeMethod string `json:"auto_merge_method,omitempty"`
 	HeadRef         string `json:"head_ref,omitempty"`
+	// CloudSession is the claude.ai/code session its body links (session_…),
+	// from the pull's own read: what a cloud session puts on the PRs it
+	// opens. "" when it links none.
+	CloudSession string `json:"cloud_session,omitempty"`
 	// ClosedAfter is those of BlockedBy that closed without merging: ccs
 	// watch drops such a wait, so this lasts only while it couldn't.
 	ClosedAfter []string `json:"closed_after,omitempty"`
@@ -262,6 +266,10 @@ type PREvent struct {
 const (
 	OriginLocal    = "local"     // a local Claude Code session's gh pr create opened it
 	OriginNotLocal = "not_local" // none did: a cloud routine, the browser, the API, a Codex session
+	// OriginCloud: a cloud session ccs launched (ccs launch --cloud) opened
+	// it, as its body's claude.ai/code address says; OpenedBy is that
+	// session, by its name and id (session_…).
+	OriginCloud = "cloud"
 )
 
 // notNeededReason is why p, which was awaiting review at head asked, no
@@ -879,6 +887,7 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 	details := prDetailsPass(open, old.PRs, now, opts) // open PRs: details for each, in parallel
 	open, details = dropEnded(open, details, opts.quick != nil)
 	local := LocalActs(now)                                           // what the sessions' transcripts say they opened and merged
+	clouds := loadCloudOpeners()                                      // the cloud sessions ccs launched, for PRs whose body links one
 	order := newMergeOrder(LoadDepends(), old.PRs, open, merged, now) // the merge order declared with ccs depends
 	if opts.quick != nil {
 		order.unread = map[string]bool{}
@@ -1006,6 +1015,8 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 		if n.Origin != OriginLocal {
 			if by := local.opener(n); by != nil {
 				n.OpenedBy, n.Origin = by, OriginLocal
+			} else if by := clouds.opener(n); by != nil {
+				n.OpenedBy, n.Origin = by, OriginCloud
 			} else if !seeding && (o == nil || o.State != "open") {
 				n.Origin = OriginNotLocal // until a gh pr create whose result came late says otherwise
 			}
@@ -1690,6 +1701,7 @@ func readPull(n *WatchedPR) error {
 		State          string `json:"state"`
 		UpdatedAt      string `json:"updated_at"`
 		MergeableState string `json:"mergeable_state"`
+		Body           string `json:"body"`
 		AutoMerge      *struct {
 			MergeMethod string `json:"merge_method"`
 		} `json:"auto_merge"` // set while GitHub will merge it by itself
@@ -1707,6 +1719,7 @@ func readPull(n *WatchedPR) error {
 	n.Head, n.Draft, n.AutoMerge = pr.Head.SHA, pr.Draft, pr.AutoMerge != nil
 	n.pullState, n.pullUpdatedAt = pr.State, pr.UpdatedAt
 	n.Base, n.HeadRef = transcript.CleanText(pr.Base.Ref), transcript.CleanText(pr.Head.Ref)
+	n.CloudSession = sessions.CloudIDIn(pr.Body)
 	n.AutoMergeMethod = ""
 	if pr.AutoMerge != nil {
 		n.AutoMergeMethod = strings.ToLower(transcript.CleanText(pr.AutoMerge.MergeMethod))
@@ -2286,8 +2299,17 @@ func claimOpeners(st *PRWatchState, now time.Time) []PREvent {
 		if live == nil {
 			live = LiveByPID()
 		}
+		owner := p.OpenedBy.Session
+		parentName := ""
+		if p.Origin == OriginCloud { // a cloud session runs nowhere here: its parent owns its PRs
+			c, ok := sessions.CloudByID(owner)
+			if !ok || c.Parent == "" {
+				continue
+			}
+			owner, parentName = c.ParentID, c.Parent
+		}
 		for _, s := range live {
-			if s.Session == p.OpenedBy.Session {
+			if s.Session == owner || parentName != "" && s.Name == parentName { // by name too: a /clear gives the parent a new id
 				want[u] = s
 			}
 		}
@@ -3269,6 +3291,8 @@ func (r PRsReport) Text() string {
 	for _, p := range r.PRs {
 		owner := strings.Join(p.Owners, ", ")
 		switch {
+		case p.Unowned && p.OpenedBy != nil && p.Origin == OriginCloud:
+			owner = "UNOWNED: cloud session " + cmp.Or(p.OpenedBy.Name, p.OpenedBy.Session) + " opened it and its parent isn't running"
 		case p.Unowned && p.OpenedBy != nil:
 			owner = "UNOWNED: " + cmp.Or(p.OpenedBy.Name, p.OpenedBy.Session) + " opened it and isn't running"
 		case p.Unowned && p.Origin == OriginNotLocal:

@@ -20,7 +20,8 @@ import (
 // one the selection sits under (foldOwner), each fold on its own and kept
 // in the settings; a search shows every match, closed or not.
 
-// reloadParents rereads launch-parents.json when it changed, from each
+// reloadParents rereads launch-parents.json when it changed (and
+// cloud-sessions.json, whose sessions nest by their own records), from each
 // live tick, so a launch or adoption from any session shows up.
 func (m *model) reloadParents() {
 	info, err := os.Stat(sessions.ParentsPath())
@@ -28,11 +29,20 @@ func (m *model) reloadParents() {
 	if err == nil {
 		mod = info.ModTime()
 	}
-	if mod.Equal(m.launchMod) && m.launchLoaded {
+	cmod := time.Time{}
+	if info, err := os.Stat(sessions.CloudPath()); err == nil {
+		cmod = info.ModTime()
+	}
+	if mod.Equal(m.launchMod) && cmod.Equal(m.cloudMod) && m.launchLoaded {
 		return
 	}
-	m.launchMod, m.launchLoaded = mod, true
-	m.launchRecs = sessions.LoadParents()
+	if !cmod.Equal(m.cloudMod) || !m.launchLoaded {
+		m.cloud, m.cloudDirty = sessions.LoadCloud(), true
+	}
+	m.launchMod, m.cloudMod, m.launchLoaded = mod, cmod, true
+	// Cloud sessions nest by records of their own, never written to
+	// launch-parents.json.
+	m.launchRecs = sessions.CloudParents(sessions.LoadParents(), m.cloud, cloudRowID)
 	m.launchResN = -1
 	m.recountTree()
 }
@@ -552,6 +562,12 @@ func (m model) stateMark(it listItem) (glyph, colour string) {
 		}
 		return idleGlyph, idleColour
 	}
+	if isCloudRow(conv) { // its state isn't known here: idle while it may still run
+		if cloudActive(conv) {
+			return idleGlyph, idleColour
+		}
+		return closedGlyph, closedColour
+	}
 	if _, resuming := m.starting[conv.SessionID]; isLaunchRow(conv) || resuming { // still starting: waiting on its tab once it's been a while
 		if m.launchStuck(conv) {
 			return waitGlyph, waitColour
@@ -601,7 +617,7 @@ var foldsTop = true
 // and a value receiver copies all of it on every call, which made a sort
 // of 760 sessions five times slower (BenchmarkSortList).
 func (m *model) running(c transcript.Conversation) bool {
-	return m.live[c.SessionID] || codexSubagentBusy(c) || m.subagentAliveRow(c) || isLaunchRow(c) || m.stillCooling(c)
+	return m.live[c.SessionID] || codexSubagentBusy(c) || m.subagentAliveRow(c) || isLaunchRow(c) || cloudActive(c) || m.stillCooling(c)
 }
 
 // runningNow: c is running right now, for a search's order: open in claude

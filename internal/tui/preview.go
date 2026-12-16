@@ -2141,7 +2141,7 @@ func (m model) previewHeader(conv transcript.Conversation, query string) []strin
 		if others := m.copies(conv.SessionID); len(others) > 0 {
 			rows = append(rows, "\033[1;31mCopies:\033[0m "+mcp.CopiesText(m.livePIDs[conv.SessionID], others))
 		}
-		if conv.Kind != transcript.KindSubagent && !onDefaultLogin(conv) { // a subagent runs on its session's; the default login's goes without saying
+		if conv.Kind != transcript.KindSubagent && !isCloudRow(conv) && !onDefaultLogin(conv) { // a subagent runs on its session's; the default login's goes without saying
 			rows = append(rows, "\033[1;33mAccount:\033[0m "+accountOf(conv).String())
 		}
 		rows = append(rows, sessionStats(conv)...)

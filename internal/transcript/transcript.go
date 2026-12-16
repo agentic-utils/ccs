@@ -2091,6 +2091,10 @@ func GHOutputPRs(out string) []string {
 // KindCodex marks a Codex session; Claude's leave Kind empty.
 const KindCodex = "codex"
 
+// KindCloud marks a Claude Code cloud session on claude.ai (ccs launch
+// --cloud): a list row of its own, with no transcript on this machine.
+const KindCloud = "cloud"
+
 // AgentGlyph marks every row with the agent behind it, one cell wide: ✻,
 // the asterisk Claude Code draws, in Claude's orange; ⬡ for Codex; ✦ for agy.
 func AgentGlyph(conv Conversation) (glyph, colour string) {
@@ -2101,6 +2105,8 @@ func AgentGlyph(conv Conversation) (glyph, colour string) {
 		return "✦", "38;5;75"
 	case KindSubagent: // the ◆ its session's count uses
 		return "◆", SubagentColour
+	case KindCloud:
+		return "☁", "38;5;117"
 	}
 	return "✻", "38;5;173"
 }

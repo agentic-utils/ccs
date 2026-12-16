@@ -114,7 +114,9 @@ var openCache struct {
 type SessionRow struct {
 	Name        string   `json:"name"` // its title, or what getTopic shows for it
 	Session     string   `json:"session"`
-	Kind        string   `json:"kind"` // claude or codex
+	Kind        string   `json:"kind"`           // claude, codex, agy or cloud
+	URL         string   `json:"url,omitempty"`  // a cloud session's claude.ai address
+	Repo        string   `json:"repo,omitempty"` // a cloud session's GitHub repo (owner/repo)
 	Cwd         string   `json:"cwd,omitempty"`
 	Parent      string   `json:"parent,omitempty"` // its recorded parent's name, as list_sessions gives it
 	Live        bool     `json:"live"`
@@ -396,6 +398,9 @@ func (r SessionRow) startingWhy(now time.Time) string {
 // state is the row's status in words: "idle 5m", "waiting 2m: input needed",
 // "not running".
 func (r SessionRow) state(now time.Time) string {
+	if r.Kind == KindCloud {
+		return r.cloudState(now)
+	}
 	if !r.Live {
 		return "not running"
 	}
@@ -500,6 +505,10 @@ func sessionsText(rows []SessionRow, now time.Time) string {
 		if r.Parent != "" {
 			under = " · under " + r.Parent
 		}
+		if r.Kind == KindCloud {
+			b.WriteString(cloudText(r, now))
+			continue
+		}
 		if r.Status == "starting" {
 			resumes := ""
 			if r.Session != "" {
@@ -568,7 +577,7 @@ func RunSessions(args []string, stdout, stderr io.Writer, load func() ([]transcr
 		return 0
 	}
 	now := time.Now()
-	rows := withStartingRows(SessionRows(convs, live, *all, now), convs, now)
+	rows := withCloudRows(withStartingRows(SessionRows(convs, live, *all, now), convs, now), now)
 	if *asJSON {
 		if rows == nil {
 			rows = []SessionRow{}

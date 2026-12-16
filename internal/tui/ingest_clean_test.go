@@ -278,13 +278,13 @@ func TestUntrustedTextIsCleanedWhereItEnters(t *testing.T) {
 		m := initialModel(nil, "", nil)
 		m.width, m.height = 140, 60
 		m.openPRScreen()
-		m.prScr.sel, m.prScr.focus = u, focusPage
+		m.prScr.sel = u
 		m.prPages = map[string]*prPageState{u: {page: pg}}
 		m.prFiles = map[string]*prFilesState{u: {files: fs, at: time.Now()}}
 		if v := m.View(); poisoned(v) || !strings.Contains(v, "nit") {
 			t.Errorf("page drawn: %q", v)
 		}
-		m.prScr.focus = focusDiff
+		m.prDiffView = true
 		if v := m.View(); poisoned(v) {
 			t.Errorf("diff drawn: %q", v)
 		}

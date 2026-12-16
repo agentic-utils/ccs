@@ -340,15 +340,18 @@ Key bindings:
   Ctrl+G          The PR screen: every open PR of yours on the left, grouped
                   ready, needs you, waiting and draft (from ccs watch, else
                   ccs prs's shared lookup, at most 10 minutes old), the
-                  selected one's details on the right. Its keys are its own:
-                  ↑↓ (j/k) move, / filters, Enter or → opens the PR's page
-                  (its description and conversation: comments, reviews,
-                  review threads, resolved ones folded until t; ^P/^N the
-                  previous/next PR), f its files changed, Enter a file's
-                  diff (n/p next/previous file, ]/[ next/previous hunk), r
-                  reads it from GitHub again, Esc goes back a level.
-                  GitHub is asked only when a PR is opened, and not at all
-                  when it's unchanged. Ctrl+O opens the PR, Ctrl+X then M,
+                  selected one on the right as you move, no Enter needed:
+                  its details, description and conversation (comments,
+                  reviews, review threads, resolved ones folded until t),
+                  or with Tab its diff, every file in one stream. Its keys
+                  are its own: ↑↓ (j/k) move, / filters, Tab flips
+                  conversation and diff, n/p next/previous file and ]/[
+                  next/previous hunk, Space/b a page, ^D/^U half a page,
+                  all from the list; Enter or → gives the right pane the
+                  keys (↑↓ scroll, ^P/^N the previous/next PR, r reads it
+                  from GitHub again), Esc gives them back, then closes.
+                  GitHub is asked once the selection rests, and not at all
+                  when the PR is unchanged. Ctrl+O opens the PR, Ctrl+X then M,
                   D, C, O or S acts on it as in Ctrl+O (S goes to the
                   session that owns it); Ctrl+G closes the screen
   ↑↓ Enter 1-9    A prompt ccs holds, in the bottom pane: a question's menu, or a

@@ -79,7 +79,10 @@ type TriageRow struct {
 	// APIError is the API error its last turn ended on, with nothing after
 	// it (a stream the Mac's sleep cut short, an overload): the turn broke
 	// off, so it is stalled, never done, and never reaped.
-	APIError   string `json:"api_error,omitempty"`
+	APIError string `json:"api_error,omitempty"`
+	// Slack is what it is subscribed to through the slack-inbox plugin, as
+	// SessionRow.Slack: ids and counts, absent when nothing.
+	Slack      *sessions.SlackSubs `json:"slack,omitempty"`
 	waitReason string
 	lastLine   time.Time // its transcript's last message, for a turn gone quiet
 	resumeHold string    // why a just-restarted or just-resumed session isn't reaped yet (resumeHold), "" when nothing holds it
@@ -555,6 +558,11 @@ func triageRows(convs []transcript.Conversation, live map[string]sessions.LiveSe
 		}
 		r := triageOf(c, l, prs[ownerKey(kind, id)], wait, now, stallAfter)
 		r.Parent = parents[id]
+		if kind == "claude" {
+			if s := sessions.SlackSubsOf(id); !s.Empty() {
+				r.Slack = s
+			}
+		}
 		_, sl := lists.Find(r.Name, id)
 		r.TodosOpen, r.TodosBlocked = sl.List(sessions.DefaultList).OpenSplit(now)
 		allBlocked(&r, sl.List(sessions.DefaultList), now)
@@ -653,6 +661,9 @@ func triageText(rows []TriageRow) string {
 		}
 		if r.WaitUntil != "" {
 			fmt.Fprintf(&b, "  marked waiting until %s\n", r.WaitUntil)
+		}
+		for _, l := range r.Slack.Lines() {
+			b.WriteString("  " + l + "\n")
 		}
 	}
 	return b.String()

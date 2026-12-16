@@ -58,6 +58,7 @@ func TestMain(m *testing.M) {
 	sessions.HostProcOf = func(int) *sessions.HostProc { return nil }  // never this machine's terminals
 	state.SettingsPath = filepath.Join(dir, "settings.json")
 	state.MarksPath = filepath.Join(dir, "sessions.json")
+	sessions.SlackStateDir = func() string { return filepath.Join(dir, "slack-inbox") } // never the machine's Slack subscriptions
 	state.LaunchDir = func() string { return filepath.Join(dir, "launch") }
 	startingTabs = func() []sessions.StartingTab { return nil } // no launch is starting unless a test says so
 	// ccs watch has known every session for long, unless a test says otherwise (firstSightHold).

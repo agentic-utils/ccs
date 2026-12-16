@@ -141,6 +141,10 @@ type SessionRow struct {
 	// (the oldest, sessions.LiveSession.Copies), and these are the extras
 	// to close. ccs closes none of them itself.
 	OtherPIDs []int `json:"other_pids,omitempty"`
+	// Slack is what a running Claude Code session is subscribed to through
+	// the slack-inbox plugin (sessions.SlackSubsOf): ids and counts, never
+	// message text. Absent when it holds nothing.
+	Slack *sessions.SlackSubs `json:"slack,omitempty"`
 }
 
 // sessionRow is conv as a row; l is its live session, ok false when it isn't
@@ -198,6 +202,11 @@ func sessionRow(conv transcript.Conversation, l sessions.LiveSession, ok bool, n
 		}
 	}
 	r.Subagents += transcript.CodexSubagentsRunning(conv, now) // a Codex thread's, from their own rollouts (none for Claude)
+	if r.Kind == "claude" {
+		if s := sessions.SlackSubsOf(conv.SessionID); !s.Empty() {
+			r.Slack = s
+		}
+	}
 	return r
 }
 
@@ -318,6 +327,7 @@ func (r SessionRow) details(now time.Time) []string {
 	if len(bg) > 0 {
 		out = append(out, "running: "+strings.Join(bg, ", "))
 	}
+	out = append(out, r.Slack.Lines()...)
 	names := func(urls []string) string {
 		out := make([]string, len(urls))
 		for i, u := range urls {

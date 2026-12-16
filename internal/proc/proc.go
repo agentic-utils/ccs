@@ -185,9 +185,25 @@ var RunShell = func(ctx context.Context, dir, shell, line string, timeout time.D
 }
 
 // PIDAlive probes pid with signal 0; EPERM still means the process exists.
+// A zombie (exited, not yet reaped by its parent) answers signal 0 too, but
+// isn't running, so it counts as gone.
 func PIDAlive(pid int) bool {
 	err := syscall.Kill(pid, 0)
-	return err == nil || err == syscall.EPERM
+	return (err == nil || err == syscall.EPERM) && !state.Zombie(pid)
+}
+
+// StartReaped starts cmd and waits for it in the background, so it never
+// stays a zombie under a long-running ccs (ccs mcp, ccs watch, the TUI)
+// once it exits. For a child ccs doesn't wait on itself: a detached helper
+// or an opener such as open or xdg-open. Process.Release is no substitute:
+// it frees Go's handle and reaps nothing. If this ccs exits first, the child
+// is handed to init, which reaps it.
+func StartReaped(cmd *exec.Cmd) error {
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go cmd.Wait()
+	return nil
 }
 
 // ProcessStartTimes returns each pid's start time: read in-process where

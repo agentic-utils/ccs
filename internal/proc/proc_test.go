@@ -3,8 +3,12 @@ package proc
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -54,5 +58,63 @@ func TestDetachedCommandIsLogged(t *testing.T) {
 	// The start comes first, so a command that hangs still leaves a line.
 	if s, e := strings.Index(string(got), "-> started, up to 5s"), strings.Index(string(got), "exit status 3"); s < 0 || s > e {
 		t.Errorf("want the start logged before the outcome:\n%s", got)
+	}
+}
+
+// reaped waits until pid is gone for good: not even a zombie answers
+// kill -0 once its parent has waited for it.
+func reaped(t *testing.T, pid int) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("pid %d was never reaped (zombie: %v)", pid, state.Zombie(pid))
+		}
+	}
+}
+
+func TestStartReapedReapsTheChild(t *testing.T) {
+	cmd := exec.Command("/bin/sh", "-c", "exit 0")
+	if err := StartReaped(cmd); err != nil {
+		t.Fatal(err)
+	}
+	reaped(t, cmd.Process.Pid)
+	if err := StartReaped(exec.Command("/no/such/ccs-test-binary")); err == nil {
+		t.Error("a child that can't start is an error")
+	}
+}
+
+func TestTimedOutCommandIsReaped(t *testing.T) {
+	// The shell prints its pid, then becomes sleep, which the deadline kills.
+	out, err := RunBounded(300*time.Millisecond, nil, "/bin/sh", "-c", "echo $$; exec sleep 30")
+	if !errors.Is(err, ErrTimedOut) {
+		t.Fatalf("want a timeout, got %v", err)
+	}
+	pid, perr := strconv.Atoi(strings.TrimSpace(string(out)))
+	if perr != nil {
+		t.Fatalf("no pid in %q", out)
+	}
+	reaped(t, pid)
+}
+
+func TestPIDAliveCountsAZombieAsGone(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("no process state to read on this platform")
+	}
+	cmd := exec.Command("/bin/sh", "-c", "exit 0")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Wait() })
+	pid := cmd.Process.Pid
+	for deadline := time.Now().Add(10 * time.Second); !state.Zombie(pid); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("pid %d never became a zombie", pid)
+		}
+	}
+	if PIDAlive(pid) {
+		t.Error("a zombie isn't running")
+	}
+	if !PIDAlive(os.Getpid()) {
+		t.Error("this process is running")
 	}
 }

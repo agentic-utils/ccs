@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -724,12 +725,25 @@ func Main(v string) {
 	profiling.SetOnChange(func() { go p.Send(profileChangedMsg{}) })
 	setWebSend(p.Send) // the web UI's keys and questions reach Update through the program
 	stopProfiles := serveProfiles(profiling.RoleTUI)
+	// bubbletea turns SIGTERM into a quit no Update sees: noted here so the
+	// activity log can say so. Only while Run catches them anyway, so their
+	// effect is unchanged.
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
 	finalModel, err := p.Run()
+	signal.Stop(sigs)
+	var sig os.Signal
+	select {
+	case sig = <-sigs:
+	default:
+	}
+	recordUncaughtPanic(err) // a panic bubbletea caught where no guard was
 	profiling.SetOnChange(nil)
 	stopProfiles() // a profile it's recording is written, never left on
 	stats.Flush()  // before any exec or exit below, which skip the background flush
 	// After a panic bubbletea hands back no model, only the error.
 	final, _ := unguard(finalModel).(model)
+	state.LogActivity("tui: stopping: %s", quitReason(err, final, sig)) // why, before the hand-back line that follows
 	if stop := final.profileStop; stop != nil {
 		stop()
 	}

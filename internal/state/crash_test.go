@@ -7,7 +7,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // useCrashDir points the logs at a temp folder for one test.
@@ -131,5 +133,59 @@ func TestUnseenCrashOnce(t *testing.T) {
 	}
 	if _, ok := UnseenCrash(); ok {
 		t.Error("a crash should be mentioned once")
+	}
+}
+
+// zombieChild starts a child that exits at once and is never waited for
+// until the test ends, so it stays a zombie meanwhile.
+func zombieChild(t *testing.T) int {
+	t.Helper()
+	if !zombieReadable {
+		t.Skip("no process state to read on this platform")
+	}
+	cmd := exec.Command("/bin/sh", "-c", "exit 0")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Wait() })
+	pid := cmd.Process.Pid
+	for deadline := time.Now().Add(10 * time.Second); !Zombie(pid); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("pid %d never became a zombie", pid)
+		}
+	}
+	return pid
+}
+
+func TestZombieCountsAsGone(t *testing.T) {
+	pid := zombieChild(t)
+	if err := syscall.Kill(pid, 0); err != nil {
+		t.Fatalf("a zombie still answers kill -0, which is the bug: %v", err)
+	}
+	if crashPIDAlive(pid) {
+		t.Error("a zombie must count as gone")
+	}
+	if !crashPIDAlive(os.Getpid()) {
+		t.Error("this process is running")
+	}
+	if Zombie(os.Getpid()) || Zombie(0) || Zombie(-1) {
+		t.Error("only a zombie is a zombie")
+	}
+}
+
+func TestSweepTakesAZombiesSpool(t *testing.T) {
+	useCrashDir(t)
+	pid := zombieChild(t)
+	spool := CrashSpoolDir()
+	os.MkdirAll(spool, 0o700)
+	file := filepath.Join(spool, fmt.Sprintf("%d-1.log", pid))
+	os.WriteFile(file, []byte(fmt.Sprintf("started x · ccs 1 · pid %d · ccs list-notices\nfatal error: concurrent map writes\n", pid)), 0o600)
+	SweepCrashes()
+	if _, err := os.Stat(file); err == nil {
+		t.Error("a zombie's spool file should be swept")
+	}
+	data, _ := os.ReadFile(CrashLogPath())
+	if !strings.Contains(string(data), "concurrent map writes") || !strings.Contains(string(data), "ccs list-notices") {
+		t.Errorf("its crash should reach crash.log:\n%s", data)
 	}
 }

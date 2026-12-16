@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/state"
 )
 
@@ -231,8 +232,5 @@ var SpawnListNotifier = func() error {
 	cmd := exec.Command(bin, "list-notices")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Dir = "/"
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	return cmd.Process.Release()
+	return proc.StartReaped(cmd) // never Release: that reaps nothing, and a long-running caller collects zombies
 }

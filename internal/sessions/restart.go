@@ -269,10 +269,7 @@ var SpawnRestartHelper = func(name string, pid int, id string, timeout time.Dura
 	cmd := exec.Command(bin, append(args, name)...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Dir = "/"
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	return cmd.Process.Release()
+	return proc.StartReaped(cmd) // never Release: that reaps nothing, and a long-running caller collects zombies
 }
 
 // RestartAfterTurn is the helper's part of a session restarting itself:

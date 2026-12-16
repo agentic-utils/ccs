@@ -62,6 +62,10 @@ type fakeGitHub struct {
 	mergedSince []string
 	hideMerged  string // a merged PR the merged search leaves out (search lag)
 	staleOpen   string // an ended PR the open search still lists (search lag)
+	// byOwner: the search keeps only repos of the owners --owner names
+	// (any, with none); searchOwners records each search's, comma-joined.
+	byOwner      bool
+	searchOwners []string
 }
 
 func (g *fakeGitHub) run(args ...string) ([]byte, error) {
@@ -73,7 +77,17 @@ func (g *fakeGitHub) run(args ...string) ([]byte, error) {
 		}
 		var rows []map[string]any
 		filter := args[len(args)-2:]
+		var owners []string
+		for i, a := range args[:len(args)-1] {
+			if a == "--owner" {
+				owners = append(owners, args[i+1])
+			}
+		}
+		g.searchOwners = append(g.searchOwners, strings.Join(owners, ","))
 		for _, p := range g.prs {
+			if o, _, _ := strings.Cut(p.repo, "/"); g.byOwner && len(owners) > 0 && !slices.Contains(owners, o) {
+				continue
+			}
 			switch filter[0] {
 			case "--state":
 				if p.state != "open" && p.url() != g.staleOpen {

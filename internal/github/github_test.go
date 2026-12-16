@@ -193,6 +193,12 @@ func TestWatchDefaultsToTheGhUserInEveryOwner(t *testing.T) {
 	if i := slices.Index(args, "--owner"); i < 0 || args[i+1] != "o" {
 		t.Errorf("--owner o: %v", args)
 	}
+	calls := 0
+	RunGH = func(a ...string) ([]byte, error) { args = a; calls++; return []byte("[]"), nil }
+	searchPRs("someone", "b,A", "--state", "open")
+	if want := []string{"search", "prs", "--author", "someone", "--owner", "a", "--owner", "b"}; calls != 1 || !slices.Equal(args[:len(want)], want) {
+		t.Errorf("several owners: one search with each --owner: %d calls, %v", calls, args)
+	}
 }
 
 func TestRemovedReviewFlagsSayWhereReviewsWent(t *testing.T) {

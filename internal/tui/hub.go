@@ -71,6 +71,8 @@ func (m *model) openPopup() {
 		m.listsWhy = "a subagent has no lists of its own: they're its session's"
 	case isLaunchRow(conv):
 		m.listsWhy = "still starting: its lists show once its session registers"
+	case isCloudRow(conv):
+		m.listsWhy = "a cloud session keeps no ccs lists"
 	case o.Name == "":
 		m.listsWhy = "lists are kept by session name: name it first (^X E, or /rename in its tab)"
 	default:

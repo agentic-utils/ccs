@@ -445,6 +445,12 @@ type model struct {
 	// Launches still starting in a tab with no session registered, by
 	// their row's id (launching.go): each has a row of its own.
 	launching map[string]sessions.StartingTab
+	// Cloud sessions from cloud-sessions.json (cloud.go), read by
+	// reloadParents when the file changes; cloudDirty until applyCloud has
+	// brought their rows up to it.
+	cloud      sessions.CloudFile
+	cloudMod   time.Time
+	cloudDirty bool
 }
 
 // mouseFragment spots the rest of a split mouse report that mouseLeak can't
@@ -2083,6 +2089,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.searchAfterOpen(msg.err == nil)
 		return m, nil
 
+	case cloudOpenMsg:
+		m.applyCloudOpen(msg)
+		return m, nil
 	case launchFocusMsg:
 		m.applyLaunchFocus(msg)
 		m.searchAfterOpen(msg.found)
@@ -2184,6 +2193,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if msg.launchKnown && msg.gen == m.gen && !m.prompting() {
 			m.applyLaunching(msg.launching)
+		}
+		if m.cloudDirty && !m.prompting() {
+			m.applyCloud()
 		}
 		if len(msg.updated) > 0 && msg.gen == m.gen && !m.prompting() {
 			m.applyLive(msg.updated)
@@ -4857,6 +4869,9 @@ func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 	}
 	if isLaunchRow(conv) {
 		mid += " · " + m.launchText(conv)
+	}
+	if isCloudRow(conv) {
+		mid += " · cloud"
 	}
 	if n := len(m.copies(conv.SessionID)); n > 0 {
 		mid += " · " + copiesShort(n)

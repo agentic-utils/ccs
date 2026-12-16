@@ -1231,7 +1231,7 @@ type (
 func (m model) reorgPlanCmd() tea.Cmd {
 	convs := make([]transcript.Conversation, 0, len(m.items))
 	for i := range m.items {
-		if !isLaunchRow(m.items[i].conv) { // a launch still starting isn't a session yet
+		if !isLaunchRow(m.items[i].conv) && !isCloudRow(m.items[i].conv) { // a launch still starting isn't a session yet, nor is a cloud one here
 			convs = append(convs, m.items[i].conv)
 		}
 	}

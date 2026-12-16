@@ -187,6 +187,7 @@ var mcpTools = []map[string]any{
 				"agent":    map[string]any{"type": "string", "enum": []string{"claude", "codex", "agy"}, "description": "the agent to start: claude (default), codex, or agy (Gemini). An agy session in a folder it hasn't seen stops at agy's folder-trust question in its tab, so the call says it is still starting until that is answered"},
 				"codex":    map[string]any{"type": "boolean", "description": "older spelling of agent codex; refused when agent names another"},
 				"agy":      map[string]any{"type": "boolean", "description": "older spelling of agent agy; refused when agent names another"},
+				"cloud":    map[string]any{"type": "boolean", "description": "start a Claude Code cloud session on claude.ai (claude --cloud) instead of a local one, for the GitHub repo checked out in cwd (refused when cwd has no GitHub origin; the cloud must be able to reach that repo). Returns its claude.ai address; nothing runs locally afterwards, and its state isn't known here, so list_sessions shows it as kind cloud. Not with resume, account, or agent codex or agy"},
 				"preamble": map[string]any{"type": "boolean", "description": "false to give the brief as it is, without the user's launch preamble; default true"},
 				"account":  map[string]any{"type": "string", "description": "the claude.ai account to start a claude session on, through cswap run: a cswap slot number or alias, or an email only one slot has (an email several slots share, as when one login is in two organisations, is refused: give the slot). A resume without one goes to the cswap slot holding the account and organisation the session last ran on, and is refused when no slot holds it"},
 			},
@@ -482,7 +483,7 @@ func mcpSessionCall(name string, raw json.RawMessage) (string, error) {
 	var a struct {
 		Name, Brief, Resume, Cwd, Parent, Agent string
 		Account                                 string
-		Codex, Agy, Force                       bool
+		Codex, Agy, Force, Cloud                bool
 		Preamble                                *bool
 	}
 	if len(raw) > 0 {
@@ -510,6 +511,18 @@ func mcpSessionCall(name string, raw json.RawMessage) (string, error) {
 		return "", err
 	}
 	a.Codex, a.Agy = codex, agy
+	if a.Cloud {
+		if a.Codex || a.Agy {
+			return "", errors.New("cloud starts Claude Code on claude.ai: not with agent codex or agy")
+		}
+		return capped("launch_session", a.Name, a.Name+" is still starting in the cloud: claude --cloud is creating it; list_sessions shows it (kind cloud, with its address) once it has, and the outcome goes to ccs's activity log", func() (string, error) {
+			s, err := cloudLaunchFn(sessions.LaunchOpts{Name: a.Name, Brief: a.Brief, Resume: a.Resume, Cwd: a.Cwd, Account: a.Account, Cloud: true, NoPreamble: a.Preamble != nil && !*a.Preamble, RecordParent: true})
+			if err != nil {
+				return "", err
+			}
+			return sessions.CloudText(s), nil
+		})
+	}
 	return capped("launch_session", a.Name, a.Name+" is still starting: check with list_sessions in a minute (its parent is recorded already; the outcome goes to ccs's activity log)", func() (string, error) {
 		l, err := launchFn(sessions.LaunchOpts{Name: a.Name, Brief: a.Brief, Resume: a.Resume, Cwd: a.Cwd, Codex: a.Codex, Agy: a.Agy, Account: a.Account, NoPreamble: a.Preamble != nil && !*a.Preamble, RecordParent: true, Force: a.Force})
 		if err != nil {
@@ -548,6 +561,10 @@ func launchAgent(agent string, codex, agy bool) (bool, bool, error) {
 
 // launchFn is launch_session's work; tests stub it.
 var launchFn = sessions.LaunchSession
+
+// cloudLaunchFn is sessions.LaunchCloud, stubbed in tests: the real one
+// creates a session on claude.ai.
+var cloudLaunchFn = sessions.LaunchCloud
 
 // sessionCallCap is the longest launch_session or close_session holds the
 // reply. The server answers one request at a time, and clients give a tool
@@ -925,7 +942,7 @@ func Call(name string, raw json.RawMessage, load mcpSource) (string, error) {
 			}
 			convs = kept
 		}
-		return startingList(a.Parent, live, every) + mcpList(convs, live, parents, clampInt(a.Limit, 20, 100)), nil
+		return startingList(a.Parent, live, every) + cloudList(a.Parent, time.Now()) + mcpList(convs, live, parents, clampInt(a.Limit, 20, 100)), nil
 	case "read_session":
 		return mcpRead(convs, a.SessionID, a.Query, a.Offset, clampInt(a.Limit, 40, 200))
 	}

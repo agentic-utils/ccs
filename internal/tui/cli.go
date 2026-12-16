@@ -55,8 +55,9 @@ Usage: ccs [filter] [-- claude-flags...]
                             Open the session that runs your other sessions: its tab, resumed
                             if it isn't running, set up (with the ccs MCP server) if there is none;
                             ccs coordinator, its old name, still works
-       ccs launch --name <name> (--brief <file> | --resume <id>) [--codex | --agy] [--cwd <dir>] [--no-preamble]
+       ccs launch --name <name> (--brief <file> | --resume <id>) [--codex | --agy | --cloud] [--cwd <dir>] [--no-preamble]
                             Start a named claude (or codex / agy) session in a new iTerm tab or tmux window;
+                            --cloud starts a Claude Code cloud session on claude.ai for --cwd's GitHub repo instead;
                             a new session's brief starts with launch-preamble.md beside ccs's settings, if you keep one;
                             the session that ran it becomes its parent, and the list draws it under that one
        ccs adopt <name> [--to <parent> | --to none]

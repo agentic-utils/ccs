@@ -69,6 +69,12 @@ func TestMain(m *testing.M) {
 		return func(string) (time.Time, bool) { return time.Time{}, true }
 	}
 	sessions.OpenLaunchTab = func(string) (string, error) { return "", errors.New("tests open no tabs") }
+	cloudLaunchFn = func(sessions.LaunchOpts) (sessions.CloudSession, error) {
+		return sessions.CloudSession{}, errors.New("tests start no cloud sessions")
+	}
+	sessions.RunCloudCLI = func(string, string, string, string, string) (string, error) {
+		return "", errors.New("tests start no cloud sessions")
+	}
 	sessions.RetypeLauncher = func(string, string) error { return errors.New("tests type into no tabs") }
 	sessions.CheckLaunchShell = func() error { return nil }
 	sessions.CloseTab = func(string) bool { return false }

@@ -149,6 +149,15 @@ func ScanSessions(prev map[string]LiveSession) map[string]LiveSession {
 			byPid[s.Pid] = append(byPid[s.Pid], candidate{s.SessionID, s.ProcStart, s.Kind, f, s.Stat()})
 		}
 	}
+	// claude --cloud writes a session file of its own for the seconds it
+	// takes to start a cloud session: not a session anyone works in.
+	candidates := make(map[int]bool, len(byPid))
+	for pid := range byPid {
+		candidates[pid] = true
+	}
+	for pid := range cloudLaunchPIDs(candidates) {
+		delete(byPid, pid)
+	}
 	// Check each process before mapping sessions: a stale file whose pid was
 	// recycled must not overwrite the live file for the same session.
 	pids := make(map[string]int, len(byPid)+len(prev))
@@ -1193,6 +1202,7 @@ func LinkStatus(stdout io.Writer) int {
 type LaunchOpts struct {
 	Name, Brief, Resume, Cwd string
 	Codex, Agy               bool
+	Cloud                    bool             // a cloud session on claude.ai (LaunchCloud), not a local one
 	SessionID                string           // claude's id for a new session, known before it starts
 	Focus                    bool             // bring its tab to the front: it needs an answer there
 	Wait                     time.Duration    // how long it may take to start; launchWait if zero
@@ -1603,6 +1613,9 @@ func LaunchSession(o LaunchOpts) (Launched, error) {
 }
 
 func launchSession(o LaunchOpts) (Launched, error) {
+	if o.Cloud {
+		return Launched{}, errors.New("a cloud session starts through LaunchCloud")
+	}
 	if o.Codex && o.Agy {
 		return Launched{}, errors.New("pick one of --codex or --agy, not both")
 	}
@@ -2319,11 +2332,12 @@ func RunLaunch(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&o.Cwd, "cwd", "", "the folder to start in (default: this one)")
 	fs.BoolVar(&o.Codex, "codex", false, "start codex instead of claude")
 	fs.BoolVar(&o.Agy, "agy", false, "start agy instead of claude")
+	fs.BoolVar(&o.Cloud, "cloud", false, "start a Claude Code cloud session (claude --cloud) on claude.ai instead, for the GitHub repo checked out in --cwd; nothing runs locally once it starts")
 	fs.BoolVar(&o.NoPreamble, "no-preamble", false, "don't start the brief with the text of "+TildePath(PreamblePath()))
 	fs.BoolVar(&o.Force, "force", false, "resume --resume's conversation even while a live process already has it open")
 	fs.StringVar(&o.Account, "account", "", "the claude.ai account to start it on, through cswap run: a slot number or alias, or an email only one cswap slot has (a resume defaults to the slot holding the account it last ran on)")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: ccs launch --name <name> (--brief <file> | --resume <id> [--force]) [--codex | --agy] [--account <cswap account>] [--cwd <dir>] [--no-preamble]")
+		fmt.Fprintln(stderr, "usage: ccs launch --name <name> (--brief <file> | --resume <id> [--force]) [--codex | --agy | --cloud] [--account <cswap account>] [--cwd <dir>] [--no-preamble]")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -2342,6 +2356,15 @@ func RunLaunch(args []string, stdout, stderr io.Writer) int {
 		o.Brief = strings.TrimRight(string(data), "\n")
 	}
 	o.RecordParent = true
+	if o.Cloud {
+		s, err := LaunchCloud(o)
+		if err != nil {
+			fmt.Fprintln(stderr, "ccs launch:", err)
+			return 1
+		}
+		fmt.Fprintln(stdout, CloudText(s))
+		return 0
+	}
 	l, err := LaunchSession(o)
 	if err != nil {
 		fmt.Fprintln(stderr, "ccs launch:", err)

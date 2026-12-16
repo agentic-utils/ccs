@@ -185,6 +185,8 @@ func (m *model) refuseSubagent() bool {
 		m.note(launchNote)
 	case c.Kind == transcript.KindSubagent:
 		m.note(subagentNote)
+	case isCloudRow(c):
+		m.note(cloudNote)
 	default:
 		return false
 	}

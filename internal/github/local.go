@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
@@ -794,4 +795,26 @@ func PRCmds(cmd string) []PRCmd {
 		out = append(out, PRCmd{Merge: a.Merge, Auto: a.Auto, Disable: a.Disable, Mixed: a.Mixed, URLs: a.URLs, Nums: a.Nums})
 	}
 	return out
+}
+
+// cloudOpeners is the cloud sessions ccs launched, by id
+// (sessions.LoadCloud), for crediting a PR to the one its body links.
+type cloudOpeners map[string]sessions.CloudSession
+
+func loadCloudOpeners() cloudOpeners {
+	out := cloudOpeners{}
+	for _, s := range sessions.LoadCloud().Sessions {
+		out[s.ID] = s
+	}
+	return out
+}
+
+// opener is the cloud session p's body links (WatchedPR.CloudSession), nil
+// when it links none. A session ccs didn't launch (one started on claude.ai
+// itself) is still that session, with no name.
+func (c cloudOpeners) opener(p *WatchedPR) *PRActor {
+	if p.CloudSession == "" {
+		return nil
+	}
+	return &PRActor{Name: c[p.CloudSession].Name, Session: p.CloudSession}
 }

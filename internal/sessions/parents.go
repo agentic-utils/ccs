@@ -67,7 +67,7 @@ const (
 // SessionStart record from before Via was kept.
 func (r ParentRec) Launched() bool {
 	switch r.Source {
-	case "", SourceDefault, "reorg", "handover", "switch":
+	case "", SourceDefault, "reorg", "handover", "switch", SourceCloud:
 		return true
 	case "start":
 		return r.Via == ViaProcess || r.Via == ViaLaunchSession

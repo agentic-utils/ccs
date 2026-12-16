@@ -1,0 +1,355 @@
+package sessions
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/agentic-utils/ccs/internal/proc"
+	"github.com/agentic-utils/ccs/internal/state"
+	"github.com/agentic-utils/ccs/internal/transcript"
+)
+
+// Cloud sessions: Claude Code sessions that run on claude.ai/code, started
+// with `claude --cloud "<brief>"` (ccs launch --cloud, launch_session's
+// cloud). claude --cloud wants a terminal, so ccs runs it under a pseudo-
+// terminal (`script`), reads the session's address from what it prints and
+// lets it exit: nothing runs on this machine afterwards. Each one is kept in
+// cloud-sessions.json beside the settings, with the session that launched
+// it, so the list nests it under that session and ccs watch credits it with
+// the PRs it opens (their body links its claude.ai/code address).
+//
+// Claude Code keeps no local record of a cloud session's progress that ccs
+// can read (claude agents --json lists only local ones), so its state is
+// only "cloud": follow it through its address or its PRs.
+
+// CloudSession is one cloud session ccs launched.
+type CloudSession struct {
+	Name     string    `json:"name"`
+	ID       string    `json:"id"`  // session_…, as its address names it
+	URL      string    `json:"url"` // https://claude.ai/code/session_…
+	Parent   string    `json:"parent,omitempty"`
+	ParentID string    `json:"parent_id,omitempty"`
+	Started  time.Time `json:"started"`
+	Cwd      string    `json:"cwd,omitempty"`  // the folder it was launched from
+	Repo     string    `json:"repo,omitempty"` // owner/repo of that folder's GitHub remote
+}
+
+// CloudFile is cloud-sessions.json.
+type CloudFile struct {
+	Sessions []CloudSession `json:"sessions"`
+}
+
+// CloudKeep is how long a cloud session stays recorded after it started.
+const CloudKeep = 30 * 24 * time.Hour
+
+// CloudPath is cloud-sessions.json beside the session marks. Stubbed in tests.
+var CloudPath = func() string { return filepath.Join(filepath.Dir(state.MarksPath), "cloud-sessions.json") }
+
+// LoadCloud reads the records without the lock (a reader sees the old or the
+// new file, never half of one). The text claude printed is cleaned as it
+// enters (transcript.CleanText).
+func LoadCloud() CloudFile {
+	var f CloudFile
+	if data, err := os.ReadFile(CloudPath()); err == nil {
+		json.Unmarshal(data, &f)
+	}
+	for i, s := range f.Sessions {
+		s.Name, s.Parent, s.Cwd, s.Repo = transcript.CleanText(s.Name), transcript.CleanText(s.Parent), transcript.CleanText(s.Cwd), transcript.CleanText(s.Repo)
+		f.Sessions[i] = s
+	}
+	f.Sessions = slices.DeleteFunc(f.Sessions, func(s CloudSession) bool { return !cloudID.MatchString(s.ID) })
+	return f
+}
+
+// CloudByID is the recorded cloud session with id (session_…).
+func CloudByID(id string) (CloudSession, bool) {
+	for _, s := range LoadCloud().Sessions {
+		if s.ID == id {
+			return s, true
+		}
+	}
+	return CloudSession{}, false
+}
+
+// WithCloud changes the records under a flock, written through a unique temp
+// file; f returns whether to save. Records older than CloudKeep go.
+func WithCloud(f func(c *CloudFile) bool) error {
+	path := CloudPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	lock, err := os.OpenFile(path+".lock", os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	c := LoadCloud()
+	if !f(&c) {
+		return nil
+	}
+	cut := time.Now().Add(-CloudKeep)
+	c.Sessions = slices.DeleteFunc(c.Sessions, func(s CloudSession) bool { return s.Started.Before(cut) })
+	data, err := json.MarshalIndent(c, "", " ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), "cloud-sessions-*.tmp")
+	if err != nil {
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		os.Remove(tmp.Name())
+		return err
+	}
+	tmp.Close()
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		os.Remove(tmp.Name())
+		return err
+	}
+	return nil
+}
+
+// cloudID is a cloud session's id, and cloudURL its address in what claude
+// --cloud prints ("View: https://claude.ai/code/session_…?from=cli") and in
+// the PRs it opens (a footer link to the same address).
+var (
+	cloudID  = regexp.MustCompile(`^session_[A-Za-z0-9]{8,64}$`)
+	cloudURL = regexp.MustCompile(`https://claude\.ai/code/(session_[A-Za-z0-9]{8,64})`)
+)
+
+// CloudIDIn is the first cloud session address in text (a PR's body, claude
+// --cloud's output), by id, "" if none.
+func CloudIDIn(text string) string {
+	if m := cloudURL.FindStringSubmatch(text); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// CloudURL is the address of the cloud session id.
+func CloudURL(id string) string { return "https://claude.ai/code/" + id }
+
+// IsCloudLaunch: a process with command line args is claude --cloud, which
+// writes a session file of its own (an auto-named one, in the repo's folder)
+// for the few seconds it runs. It isn't a session anyone works in, so the
+// scan leaves it out.
+func IsCloudLaunch(args []string) bool {
+	if len(args) < 2 {
+		return false
+	}
+	bin := filepath.Base(args[0])
+	if !strings.Contains(bin, "claude") && bin != "node" && bin != "bun" {
+		return false
+	}
+	for _, a := range args[1:] {
+		if a == "--cloud" || strings.HasPrefix(a, "--cloud=") {
+			return true
+		}
+	}
+	return false
+}
+
+// cloudLaunchPIDs is which of pids run claude --cloud, from the shared
+// process listing.
+func cloudLaunchPIDs(pids map[int]bool) map[int]bool {
+	if len(pids) == 0 {
+		return nil
+	}
+	out, err := proc.PsAll()
+	if err != nil {
+		return nil
+	}
+	var found map[int]bool
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 4 {
+			continue
+		}
+		var pid int
+		if _, err := fmt.Sscan(f[0], &pid); err != nil || !pids[pid] {
+			continue
+		}
+		if IsCloudLaunch(f[2:]) {
+			if found == nil {
+				found = map[int]bool{}
+			}
+			found[pid] = true
+		}
+	}
+	return found
+}
+
+// GitHubRepoOf is the owner/repo of dir's origin remote on github.com, ""
+// with an error when dir isn't a git checkout or its origin isn't on GitHub.
+// Stubbed in tests.
+var GitHubRepoOf = func(dir string) (string, error) {
+	out, err := proc.RunCommandIn(dir, 5*time.Second, nil, true, "git", "remote", "get-url", "origin")
+	if err != nil {
+		return "", fmt.Errorf("%s has no git origin remote: a cloud session clones the repo from GitHub", dir)
+	}
+	return githubRepo(strings.TrimSpace(string(out)), dir)
+}
+
+// githubRepo is owner/repo from a GitHub remote address (https or ssh).
+func githubRepo(remote, dir string) (string, error) {
+	r := remote
+	for _, p := range []string{"https://github.com/", "http://github.com/", "ssh://git@github.com/", "git@github.com:"} {
+		if rest, ok := strings.CutPrefix(r, p); ok {
+			rest = strings.TrimSuffix(strings.TrimSuffix(rest, "/"), ".git")
+			if parts := strings.Split(rest, "/"); len(parts) == 2 && parts[0] != "" && parts[1] != "" {
+				return rest, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("%s's origin (%s) isn't a GitHub repo: a cloud session clones the repo from GitHub", dir, remote)
+}
+
+// CloudWait is how long claude --cloud may take to create the session and
+// print its address.
+var CloudWait = 3 * time.Minute
+
+// RunCloudCLI runs bin --cloud <brief> --name <name> in dir under a pseudo-
+// terminal, since claude --cloud wants one, writing what it prints to log,
+// and returns that text. Stubbed in tests: the real one creates a session on
+// claude.ai.
+var RunCloudCLI = func(bin, dir, name, brief, log string) (string, error) {
+	var args []string
+	if runtime.GOOS == "linux" { // util-linux: the command is one shell string
+		cmd := strings.Join([]string{proc.ShellQuote(bin), "--cloud", proc.ShellQuote(brief), "--name", proc.ShellQuote(name)}, " ")
+		args = []string{"-q", "-e", "-c", cmd, log}
+	} else { // BSD script: the file, then the command's own words, no shell between
+		args = []string{"-q", log, bin, "--cloud", brief, "--name", name}
+	}
+	out, err := proc.RunCommandIn(dir, CloudWait, nil, true, "script", args...)
+	text := string(out)
+	if b, rerr := os.ReadFile(log); rerr == nil {
+		text = string(b)
+	}
+	return text, err
+}
+
+// LaunchCloud starts o as a cloud session: claude --cloud with the brief
+// (after the launch preamble, as a local launch's), named o.Name, from the
+// GitHub checkout o.Cwd. The calling session is recorded as its parent.
+// Nothing runs locally once it returns.
+func LaunchCloud(o LaunchOpts) (CloudSession, error) {
+	switch {
+	case o.Codex || o.Agy:
+		return CloudSession{}, errors.New("--cloud starts Claude Code on claude.ai: not with --codex or --agy")
+	case o.Resume != "":
+		return CloudSession{}, errors.New("--cloud starts a new session: open an existing one at its claude.ai address")
+	case o.Account != "":
+		return CloudSession{}, errors.New("--cloud runs on the account claude is logged in to: not with --account")
+	case !state.SessionName.MatchString(o.Name):
+		return CloudSession{}, fmt.Errorf("name %q: use letters, digits, '.', '_' and '-' (at most 64)", o.Name)
+	case o.Brief == "":
+		return CloudSession{}, errors.New("a cloud session needs a brief")
+	}
+	if o.Cwd == "" {
+		o.Cwd, _ = os.Getwd()
+	}
+	if abs, err := filepath.Abs(o.Cwd); err == nil {
+		o.Cwd = abs
+	}
+	if info, err := os.Stat(o.Cwd); err != nil || !info.IsDir() {
+		return CloudSession{}, fmt.Errorf("no folder %s", o.Cwd)
+	}
+	repo, err := GitHubRepoOf(o.Cwd)
+	if err != nil {
+		return CloudSession{}, err
+	}
+	for _, s := range LoadCloud().Sessions {
+		if s.Name == o.Name && time.Since(s.Started) < 24*time.Hour {
+			return CloudSession{}, fmt.Errorf("a cloud session named %s was launched %s: %s", o.Name, transcript.FormatAgo(s.Started.UTC().Format(time.RFC3339), time.Now()), s.URL)
+		}
+	}
+	bin, err := LookBin("claude")
+	if err != nil {
+		return CloudSession{}, fmt.Errorf("claude isn't installed: %v", err)
+	}
+	dir := filepath.Join(state.LaunchDir(), o.Name)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return CloudSession{}, err
+	}
+	brief := briefText(o)
+	if err := os.WriteFile(filepath.Join(dir, "brief.md"), []byte(brief), 0o600); err != nil {
+		return CloudSession{}, err
+	}
+	log := filepath.Join(dir, "cloud.log")
+	state.LogActivity("launch %s: starting a cloud session for %s from %s", o.Name, repo, o.Cwd)
+	out, runErr := RunCloudCLI(bin, o.Cwd, o.Name, brief, log)
+	id := CloudIDIn(transcript.CleanText(out))
+	if id == "" {
+		why := "it printed no claude.ai/code session address"
+		if runErr != nil {
+			why = runErr.Error()
+		}
+		state.LogActivity("launch %s: no cloud session: %s", o.Name, why)
+		return CloudSession{}, fmt.Errorf("claude --cloud didn't start a session (%s): see %s", why, TildePath(log))
+	}
+	s := CloudSession{Name: o.Name, ID: id, URL: CloudURL(id), Started: time.Now().UTC(), Cwd: o.Cwd, Repo: repo}
+	if o.RecordParent {
+		if me, ok := CallingSession(); ok && me.Name != o.Name {
+			s.Parent, s.ParentID = me.Name, me.ID
+		} else if me, ok := DefaultLaunchParent(o.Name); ok {
+			s.Parent, s.ParentID = me.Name, me.ID
+		}
+	}
+	if err := WithCloud(func(c *CloudFile) bool {
+		c.Sessions = slices.DeleteFunc(c.Sessions, func(x CloudSession) bool { return x.ID == id })
+		c.Sessions = append(c.Sessions, s)
+		return true
+	}); err != nil {
+		state.LogActivity("launch %s: couldn't record cloud session %s: %v", o.Name, id, err)
+		return s, fmt.Errorf("started %s but couldn't record it: %v", s.URL, err)
+	}
+	state.LogActivity("launch %s: cloud session %s (%s), parent %q", o.Name, id, repo, s.Parent)
+	return s, nil
+}
+
+// SourceCloud is a ParentRec's Source for a cloud session's parent
+// (CloudParents): never written to launch-parents.json.
+const SourceCloud = "cloud"
+
+// CloudText says what a cloud launch came to.
+func CloudText(s CloudSession) string {
+	t := fmt.Sprintf("launched %s in the cloud for %s: %s", s.Name, s.Repo, s.URL)
+	if s.Parent != "" {
+		t += " (under " + s.Parent + ")"
+	}
+	return t + "\nIts state isn't known on this machine: follow it at that address or through its PRs, which ccs watch credits to it."
+}
+
+// CloudParents is f with a record for each cloud session that has a parent,
+// keyed and resolved by rowID(its id) so it never meets a local session's
+// name: what the list nests cloud rows by.
+func CloudParents(f ParentsFile, c CloudFile, rowID func(string) string) ParentsFile {
+	if len(c.Sessions) == 0 {
+		return f
+	}
+	out := ParentsFile{Parents: make(map[string]ParentRec, len(f.Parents)+len(c.Sessions)), Detached: f.Detached}
+	for k, v := range f.Parents {
+		out.Parents[k] = v
+	}
+	for _, s := range c.Sessions {
+		if s.Parent == "" {
+			continue
+		}
+		key := rowID(s.ID)
+		out.Parents[key] = ParentRec{ChildID: key, Parent: s.Parent, ParentID: s.ParentID, At: s.Started, Source: SourceCloud}
+	}
+	return out
+}

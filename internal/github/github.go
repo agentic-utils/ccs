@@ -2812,6 +2812,44 @@ func OpenPRsByOwner() (map[string][]PRRow, bool) {
 	return out, true
 }
 
+// SavedPRs is where each of urls stands by ccs watch's saved state alone,
+// with no network: an open PR's Group and Status by the list's rules
+// (status, a failed check of any kind needing you, its merge order applied
+// as ccs prs applies it offline), "draft" for a draft, "merged" or
+// "closed" for one that ended, and "unknown" for one the watcher doesn't
+// follow (another author's, or one it hasn't seen). ok is false with no
+// saved state. Rows keep urls' order. ccs serve's session page reads it,
+// so a page request never asks GitHub.
+func SavedPRs(urls []string) (rows []PRRow, ok bool) {
+	st, ok := LoadPRWatchState()
+	if !ok {
+		return nil, false
+	}
+	deps := LoadDepends()
+	for _, u := range urls {
+		row := PRRow{PR: u, Group: "unknown", Status: "not followed by ccs watch"}
+		if p := st.PRs[u]; p != nil {
+			row.Repo, row.Number, row.Title = p.Repo, p.Number, p.Title
+			switch p.State {
+			case "open":
+				c := *p
+				if deps.Depends[u] != nil {
+					c.BlockedBy, c.ClosedAfter = listBlocked(u, deps, st, false)
+				}
+				g, why := c.status()
+				row.Group, row.Status, row.BlockedBy = groupNames[g], why, c.BlockedBy
+				if c.Draft { // counted apart from waiting, as the list counts it
+					row.Group = "draft"
+				}
+			case "merged", "closed":
+				row.Group, row.Status = p.State, p.State
+			}
+		}
+		rows = append(rows, row)
+	}
+	return rows, true
+}
+
 // StatusLine is ccs prs --statusline: counts only, "" when there's nothing.
 func (r PRsReport) StatusLine() string {
 	var ready, fix, unowned int

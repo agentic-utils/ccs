@@ -752,6 +752,7 @@ type sessionView struct {
 	Prompts                []promptView // held for the page by `ccs hook permission`
 	Messages               []msgView    `json:"-"` // the page's bubbles; the API keeps read_session's Text
 	Total                  int          // messages in the conversation
+	Header                 headerView   `json:"-"` // model, context, PRs, artifact, tasks, as the TUI preview's header
 }
 
 // askView is a waiting session's pending question, shown but never answered
@@ -787,22 +788,32 @@ func (s *server) session(r *http.Request) (sessionView, int, error) {
 	if offset >= 0 {
 		v.Prev = max(0, offset-40)
 	}
+	names := map[string]string{} // each running session's name, as the sessions page lists it
 	if rows, err := s.triage(r.Context()); err == nil {
 		for _, row := range rows {
+			names[row.Session] = row.Name
 			if row.Session == id {
 				v.Name, v.Status, v.Live, v.Codex = row.Name, row.Status, row.PID > 0, row.Kind == transcript.KindCodex
 				v.Prompts = s.promptViews(id, map[string]string{id: row.Name})
 			}
 		}
 	}
-	if conv, ok := s.conv(r.Context(), id); ok {
+	convs, _ := s.load(r.Context())
+	if conv, ok := convOf(convs, id); ok {
+		live := liveSessions()
+		l, running := live[id]
+		v.Header = sessionHeader(conv, l, running && v.Live, s.now())
 		start, end := pageOf(len(conv.Messages), offset)
 		if !v.AllSteps {
 			start, end = foldBounds(conv, start, end)
 		}
 		v.Messages, v.Total = pageViews(conv, start, end, !v.AllSteps), len(conv.Messages)
+		labelSent(v.Messages, sentLabels(conv, convs, live, names))
 		v.Prev, v.HasPrev = max(0, start-msgPage), start > 0
 		v.Next, v.HasNext = end, end < len(conv.Messages)
+		if !v.HasNext && v.Live {
+			v.Messages = append(v.Messages, queuedViews(conv, v.Status)...)
+		}
 		if v.Live && len(conv.Questions()) > 0 && conv.Pending != nil {
 			v.Ask = &askView{ID: conv.Pending.ID, Question: conv.PendingAsk()}
 		}
@@ -810,11 +821,8 @@ func (s *server) session(r *http.Request) (sessionView, int, error) {
 	return v, http.StatusOK, nil
 }
 
-func (s *server) conv(ctx context.Context, id string) (transcript.Conversation, bool) {
-	convs, err := s.load(ctx)
-	if err != nil {
-		return transcript.Conversation{}, false
-	}
+// convOf is the conversation with session id id among convs.
+func convOf(convs []transcript.Conversation, id string) (transcript.Conversation, bool) {
 	for _, c := range convs {
 		if c.SessionID == id {
 			return c, true

@@ -112,6 +112,13 @@ label.field{display:block;margin:14px 0 6px;font-weight:600}
 .actions{margin-top:14px}
 .actions summary{display:flex;align-items:center;min-height:44px;color:var(--dim)}
 .empty{text-align:center;color:var(--dim);padding:40px 0}
+.facts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.facts .chip.ok{border-color:var(--ok);color:var(--ok)}.facts .chip.warn{border-color:var(--warn);color:var(--warn)}.facts .chip.bad{border-color:var(--bad);color:var(--bad)}
+.chip.merged{border-color:var(--ext);color:var(--ext)}.chip.draft{color:var(--done)}
+.facts-list{margin:6px 0 0;padding:0;list-style:none;color:var(--dim);font-size:14px}
+.facts-list li{margin:2px 0}
+.arrived{color:var(--ok)}
+.queued{color:var(--dim);font-size:12px;margin:2px 6px 0;text-align:right}
 </style></head><body>
 <header class="bar"><div class="wrap">
 <a class="brand" href="{{$.Base}}/">ccs</a>
@@ -162,6 +169,7 @@ label.field{display:block;margin:14px 0 6px;font-weight:600}
 <p class="dim" style="margin:14px 0 0"><a href="{{$base}}/">← Sessions</a></p>
 <h1>{{if .Name}}{{.Name}}{{else}}{{.ID}}{{end}}</h1>
 <div class="dim">{{if .Live}}running{{if .Status}} · {{.Status}}{{end}}{{else}}not running{{end}}{{if .Total}} · {{.Total}} messages{{end}}</div>
+{{template "header" .Header}}
 {{$sid := .ID}}{{$sname := .Name}}{{range .Prompts}}{{template "prompt" (promptArgs . $base $csrf $sid $sname)}}{{end}}
 {{if and .Ask (not .Prompts)}}<section class="card hold"><div class="title">Asking</div><pre class="wrap-text">{{.Ask.Question}}</pre>
 <p class="dim">Answer it in its tab, at the Mac: with the ccs hook installed (ccs hook install), ccs serve holds new prompts here to answer (docs/remote.md).</p></section>{{end}}
@@ -187,12 +195,23 @@ label.field{display:block;margin:14px 0 6px;font-weight:600}
 {{end}}{{end}}
 {{template "foot"}}{{end}}
 
+{{define "header"}}{{if not .Empty}}{{/* the TUI preview header's facts */}}
+<div class="facts">{{if .Model}}<span class="chip">{{.Model}}</span>{{end}}{{if .Context}}<span class="chip {{.CtxLevel}}">{{.Context}} context</span>{{end}}
+{{if .Counts}}<span class="chip">PRs{{range .Counts}} {{.Glyph}}{{.N}}{{end}}</span>{{end}}
+{{if .Tasks}}<span class="chip">⧗{{len .Tasks}} running</span>{{end}}{{if .Agents}}<span class="chip">◆{{len .Agents}} {{if eq (len .Agents) 1}}subagent{{else}}subagents{{end}}</span>{{end}}</div>
+{{if .Open}}<div class="chips">{{range .Open}}<span class="chip {{.Group}}">{{prName .PR}} · {{.Status}}</span>{{end}}</div>{{end}}
+{{if .Ended}}<div class="dim">{{.Ended}} merged or closed</div>{{end}}
+{{if .Names}}<div class="dim">PRs: {{range $i, $n := .Names}}{{if $i}}, {{end}}{{$n}}{{end}} (no ccs watch state to say where they stand)</div>{{end}}
+{{with .Artifact}}<div class="dim">Artifact: <a href="{{.URL}}" rel="noopener noreferrer" target="_blank">{{.Title}}</a>{{if .Opened}} · opened{{end}}{{if .More}} · {{.More}} more{{end}}</div>{{end}}
+{{if or .Tasks .Agents}}<ul class="facts-list">{{range .Tasks}}<li>⧗ {{.}}</li>{{end}}{{range .Agents}}<li>◆ {{.}}</li>{{end}}</ul>{{end}}
+{{end}}{{end}}
+
 {{define "item"}}{{if .Day}}<div class="day">{{.Day}}</div>{{end}}
 {{if eq .Kind "end"}}<div class="msg end"><div class="who">{{.Who}}{{if .Time}} · {{.Time}}{{end}}</div></div>
 {{else if eq .Kind "tool"}}<div class="msg tool">{{template "segments" .Segments}}</div>
-{{else}}<div class="msg {{.Kind}}"><div class="who">{{.Who}}{{if .Time}} · {{.Time}}{{end}}</div><div class="bubble">
+{{else}}<div class="msg {{.Kind}}"><div class="who">{{.Who}}{{if .Arrived}} · <span class="arrived">✓ arrived</span>{{end}}{{if .Time}} · {{.Time}}{{end}}</div><div class="bubble">
 {{if .Long}}<details><summary><span class="fold-summary"><span class="p">{{.Summary}}</span><span class="more">Show all {{.Lines}} lines</span></span></summary>{{template "segments" .Segments}}</details>
-{{else}}{{template "segments" .Segments}}{{end}}</div></div>
+{{else}}{{template "segments" .Segments}}{{end}}</div>{{if .Queued}}<div class="queued">⎿ Queued</div>{{end}}</div>
 {{end}}{{end}}
 
 {{define "segments"}}{{range .}}{{if .Code}}<pre>{{.Text}}</pre>{{else}}<p class="p">{{.Text}}</p>{{end}}{{end}}{{end}}

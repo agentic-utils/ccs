@@ -196,9 +196,12 @@ func newListDetail(lead string, t sessions.Item) *listDetail {
 
 // expandItem is d drawn in full in width columns, for the highlighted row:
 // its text wrapped with a hanging indent under the text (after the lead),
-// then, dim and at the same indent, each of its link, what blocks it, its
+// then, at the same indent, each of its link, what blocks it, its
 // assignee and when it was ticked or cancelled, by whom, and a cancel's
-// reason, that it has. A lead wider than half the
+// reason, that it has: the label dim and, while the item is open, the value
+// in a colour of its own (the link as the preview draws links, what blocks
+// it in blockedColour, the rest the normal text colour), so it never reads
+// as one of the done items below; a done item's lines stay all grey. A lead wider than half the
 // width goes on a line of its own, cut to fit, the text under it indented
 // two. Every line starts with the cursor's column, "› " on the first.
 // linkLine is the line its link is on, -1 for none.
@@ -233,38 +236,85 @@ func expandItem(d *listDetail, width int) (lines []string, linkLine int) {
 	}
 	pad := "  " + strings.Repeat(" ", indent)
 	noteW := textW - indent
+	open := t.Open()
 	linkLine = -1
 	if t.Link != "" {
 		linkLine = len(lines)
-		lines = append(lines, pad+"\033[90mlink "+hyperlink(t.Link, ansi.Truncate(t.Link, max(noteW-5, 8), "…"))+"\033[0m")
+		on, off := linkOn, linkOff
+		if !open {
+			on, off = "", ""
+		}
+		lines = append(lines, pad+detailDim+"link"+detailOff(open)+" "+on+hyperlink(t.Link, ansi.Truncate(t.Link, max(noteW-5, 8), "…"))+off+"\033[0m")
 	}
-	var notes []string
+	var notes []detailNote
 	if b := t.BlockedText(time.Now()); b != "" {
-		notes = append(notes, b)
+		notes = append(notes, detailNote{"blocked by", strings.TrimPrefix(b, "blocked by "), "\033[" + blockedColour + "m"})
 	}
 	if t.Assignee != "" {
-		notes = append(notes, "assigned to @"+t.Assignee)
+		notes = append(notes, detailNote{"assigned to", "@" + t.Assignee, ""})
 	}
-	if !t.Open() {
-		verb := "ticked "
+	if !open {
+		verb := "ticked"
 		if t.IsCancelled() {
-			verb = "cancelled "
+			verb = "cancelled"
 		}
-		n := verb + humanWhen(t.Done.Local().Format("2006-01-02 15:04"), "Mon 2 Jan 15:04")
+		n := humanWhen(t.Done.Local().Format("2006-01-02 15:04"), "Mon 2 Jan 15:04")
 		if t.DoneBy != "" {
 			n += " by " + t.DoneBy
 		}
-		notes = append(notes, n)
+		notes = append(notes, detailNote{verb, n, ""})
 		if t.IsCancelled() && t.CancelReason != "" {
-			notes = append(notes, "reason: "+t.CancelReason)
+			notes = append(notes, detailNote{"reason:", t.CancelReason, ""})
 		}
 	}
 	for _, n := range notes {
-		for _, l := range wrapPlain(n, noteW) {
-			lines = append(lines, pad+"\033[90m"+l+"\033[0m")
-		}
+		lines = append(lines, n.lines(pad, noteW, open)...)
 	}
 	return lines, linkLine
+}
+
+// detailDim is an expanded item's field labels, and the whole of a done
+// item's detail lines, the grey the done items are drawn in.
+const detailDim = "\033[90m"
+
+// linkOn and linkOff are a link's style in an open item's details, as the
+// preview draws links: bright blue, underlined.
+const linkOn, linkOff = "\033[94;4m", "\033[24;39m"
+
+// detailOff ends a label: the grey stays on for a done item, so its whole
+// line reads as done, and goes for an open one, whose value has its own
+// colour.
+func detailOff(open bool) string {
+	if open {
+		return "\033[39m"
+	}
+	return ""
+}
+
+// detailNote is one of an expanded item's detail lines: a dim label, then
+// its value in colour (an SGR sequence, "" for the normal text colour)
+// while the item is open, all grey once it's done.
+type detailNote struct {
+	label, value, colour string
+}
+
+// lines is n wrapped to width columns after pad, the label dim on the
+// first line and the value's colour carried onto every line it wraps to.
+func (n detailNote) lines(pad string, width int, open bool) []string {
+	plain := n.label + " " + n.value
+	var out []string
+	for i, l := range wrapPlain(plain, width) {
+		switch {
+		case !open:
+			l = detailDim + l
+		case i == 0 && strings.HasPrefix(l, n.label):
+			l = detailDim + n.label + "\033[39m" + n.colour + l[len(n.label):]
+		default:
+			l = n.colour + l
+		}
+		out = append(out, pad+l+"\033[0m")
+	}
+	return out
 }
 
 // wrapPlain wraps plain text to width columns at spaces, breaking a word

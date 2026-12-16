@@ -106,16 +106,13 @@ func (m model) tabHolds(t string) bool {
 // closePopup closes ^O. The tab it was on is kept for the next time. A PR
 // action still running carries on; its outcome is in the activity log.
 func (m *model) closePopup() {
-	m.linksOpen, m.boardOpen, m.listPop, m.linkTabs = false, false, nil, nil
+	m.linksOpen, m.listPop, m.linkTabs = false, nil, nil
 	m.popChord, m.prAsk, m.prActNote, m.prActBad, m.prMergesWait = false, nil, "", false, nil
 	m.prOpen, m.prOwners, m.prOwnersAsk = "", nil, ""
 }
 
 // popTabs is the ^O popup's tabs, in order.
 func (m model) popTabs() []string {
-	if m.boardOpen {
-		return []string{tabAllPRs}
-	}
 	var out []string
 	if t := m.linkTabs[tabPRs]; t != nil && len(t.items) > 0 {
 		out = append(out, tabPRs)
@@ -174,16 +171,14 @@ func (m model) popKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.quitting = true
 		return m, tea.Quit
 	}
-	if m, cmd, done := m.boardKey(k); done { // ^G's own keys (board.go)
-		return m, cmd
-	}
 	switch k {
 	case "ctrl+o":
 		m.closePopup()
 		return m, nil
-	case "ctrl+g": // from ^O's popup straight to every PR
+	case "ctrl+g": // from ^O's popup straight to the PR screen
 		stats.Record("tui.all_prs", stats.Key)
-		return m, m.openBoard()
+		m.closePopup()
+		return m, m.openPRScreen()
 	}
 	m, cmd, done := m.prPopKey(k)
 	if done {
@@ -262,8 +257,6 @@ func (m model) tabLabel(t string) string {
 	switch {
 	case t == tabPRs:
 		return fmt.Sprintf("PRs %d", m.prOpenCount(m.linkTabs[t].items))
-	case t == tabAllPRs:
-		return fmt.Sprintf("all your open PRs %d", len(m.linkTabs[t].items))
 	case isListTab(t):
 		name := strings.TrimPrefix(t, tabListPrefix)
 		return fmt.Sprintf("%s %d", name, m.listTabCount(name))
@@ -332,9 +325,6 @@ func (m model) linksPopup() string {
 func (m model) popHints(pairs ...string) string {
 	if len(m.popTabs()) > 1 {
 		pairs = append(pairs, keyTab, "next tab")
-	}
-	if m.boardOpen {
-		return "\033[90m" + hints(append(pairs, "^G/"+keyEsc, "close")...) + "\033[0m"
 	}
 	return "\033[90m" + hints(append(pairs, "^O/"+keyEsc, "close")...) + "\033[0m"
 }

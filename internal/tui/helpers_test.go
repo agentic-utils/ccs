@@ -59,6 +59,11 @@ func TestMain(m *testing.M) {
 	github.LiveAmong = func([]int) map[int]github.PRClaim { return github.LiveByPID() }
 	github.SendClaimNotice = func(github.PRClaim, string) error { return nil }        // a taken claim's notice never reaches a real session
 	boardFetch = func(time.Time) (github.Board, error) { return github.Board{}, nil } // ^G never asks gh; board_test.go sets its rows
+	fetchPRPage = func(string, string, bool) (github.PRPage, error) {
+		return github.PRPage{}, errors.New("no GitHub in tests")
+	} // the PR screen never asks gh
+	fetchPRFiles = func(string) ([]github.PRFile, error) { return nil, errors.New("no GitHub in tests") }
+	ghBackoff = func(time.Time) []string { return nil } // never the machine's gh-limit.json
 	statusDir, _ := os.MkdirTemp("", "ccs-test-statusline")
 	github.StatusLineDir = func() string { return statusDir } // never the real TMPDIR the status line reads
 	claimHold = func() {}                                     // a test never takes the real hold lock or sockets

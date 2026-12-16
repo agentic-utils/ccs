@@ -403,9 +403,11 @@ type model struct {
 	linksCursor int             // into linksShown
 	linksTop    int             // the first of linksShown in view (linksView keeps the cursor in it)
 	linksSub    int             // how far a highlighted list item taller than the popup's list is scrolled within itself
-	// Ctrl+G (board.go): the same popup holding every open PR of yours, one
-	// tab (tabAllPRs), from ccs prs's list.
-	boardOpen     bool
+	// Ctrl+G (board.go, prscreen.go): the PR screen, every open PR of yours
+	// from ccs prs's list, with the selected one's page.
+	prScr         *prScreen
+	prPages       map[string]*prPageState  // each PR's page as read this run (prscreen.go)
+	prFiles       map[string]*prFilesState // each PR's files as read this run
 	board         []github.PRRow
 	boardAt       time.Time // when GitHub was last asked for it (PRsReport.Updated)
 	boardWatching bool      // a running ccs watch keeps it current
@@ -419,7 +421,7 @@ type model struct {
 	prActBad     bool                   // prActNote is a failure
 	prMergesWait *prMergesWait          // a merge key waiting for its repo's merge settings
 	prActedAt    map[string]time.Time   // when an action here last saw each PR's state
-	prOpen       string                 // the PR row whose details Enter showed in ^G or ^O (prdetails.go), "" for none
+	prOpen       string                 // the PR row whose details Enter showed in ^O (prdetails.go), "" for none
 	prOwners     map[string]prOwnerInfo // claims read for PR details while the popup is open
 	prOwnersAsk  string                 // a PR whose claims togglePR wants read (ownersCmd)
 
@@ -526,6 +528,9 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 	}
 	if m.linksOpen {
 		return m.linksMouse(msg)
+	}
+	if m.prScr != nil && !m.popupOpen() {
+		return m.prScreenMouse(msg)
 	}
 	if m.helpOpen { // the wheel scrolls the shortcuts, nothing else reacts
 		if msg.Button == tea.MouseButtonWheelUp {
@@ -2219,10 +2224,17 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case prDoneMsg:
 		m.applyPRs(msg)
-		return m, nil
+		return m, m.prScreenFollow()
 
 	case boardMsg:
 		m.applyBoard(msg)
+		return m, m.prScreenFollow()
+
+	case prPageMsg:
+		return m, m.applyPRPage(msg)
+
+	case prFilesMsg:
+		m.applyPRFiles(msg)
 		return m, nil
 
 	case prActDoneMsg:
@@ -2682,6 +2694,27 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.paletteOpen { // owns the keyboard until closed
 			return m.paletteKeyMsg(k, msg)
 		}
+		if m.prScr != nil && m.helpOpen { // the ? popup over the PR screen
+			switch k {
+			case "?", "esc":
+				m.helpOpen = false
+			case "up", "ctrl+p", "ctrl+k":
+				m.scrollHelp(-1)
+			case "down", "ctrl+n", "ctrl+j":
+				m.scrollHelp(1)
+			case "pgup":
+				m.scrollHelp(-m.helpRows())
+			case "pgdown", " ":
+				m.scrollHelp(m.helpRows())
+			case "ctrl+c":
+				m.quitting = true
+				return m, tea.Quit
+			}
+			return m, nil
+		}
+		if m.prScr != nil && !m.popupOpen() { // the PR screen owns the keyboard (prscreen.go)
+			return m.prScreenKey(k, msg)
+		}
 		if k == "^t f" && !m.prompting() && !m.acctOpen && !m.popupOpen() {
 			m.openPalette()
 			return m, nil
@@ -3082,7 +3115,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.String() == "ctrl+g" && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.all_prs", stats.Key)
 			m.helpOpen = false
-			return m, m.openBoard()
+			return m, m.openPRScreen()
 		}
 		if msg.String() == "ctrl+l" && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.changelog", stats.Key)
@@ -3735,8 +3768,8 @@ func (m model) View() string {
 // drawView draws the frame View hands out.
 func (m model) drawView() string {
 	screen := m.viewScreen()
-	bandAbove := m.listOnly()                                                      // the band pane draws the whole hint (borrowBandLines)
-	if rows := m.chordHint(m.width); m.chording() && len(rows) > 2 && !bandAbove { // the rows the title and search rows had no room for
+	bandAbove := m.listOnly()                                                                        // the band pane draws the whole hint (borrowBandLines)
+	if rows := m.chordHint(m.width); m.chording() && len(rows) > 2 && !bandAbove && m.prScr == nil { // the rows the title and search rows had no room for
 		lines := strings.Split(screen, "\n")
 		for i := 2; i < len(rows) && i < len(lines); i++ { // under the first two, in the title and search rows' places
 			lines[i] = rows[i]
@@ -3802,6 +3835,8 @@ func (m *model) keyboardBox() *textinput.Model {
 		return nil // only why it has no lists
 	case m.linksOpen:
 		return &m.linksInput
+	case m.prScr != nil && m.prScr.filtering && !m.popupOpen():
+		return &m.prScr.filter
 	case m.paletteOpen:
 		return &m.paletteInput
 	}
@@ -3816,7 +3851,7 @@ func (m *model) keyboardBox() *textinput.Model {
 // keyboardOwned: a popup or form with no text box of its own has the
 // keyboard, so nothing typed or pasted may reach a box beneath it.
 func (m model) keyboardOwned() bool {
-	return slices.ContainsFunc(m.overPopups(), func(p popup) bool { return p.open })
+	return m.prScr != nil || slices.ContainsFunc(m.overPopups(), func(p popup) bool { return p.open })
 }
 
 func (m model) overPopups() []popup {
@@ -3873,6 +3908,9 @@ func (m model) shortcuts() [][2]string {
 			out = out[:n-1]
 		}
 		out = append(out, [2]string{"", title})
+	}
+	if m.prScr != nil {
+		return m.prScreenShortcuts()
 	}
 	hasCswap := cswapPath() != ""
 	sel := len(m.filtered) > 0
@@ -4005,7 +4043,7 @@ func (m model) shortcuts() [][2]string {
 
 	group("ccs")
 	add(true, "^R", "refresh sessions, PRs and allowance now; check for an update")
-	add(true, "^G", "every open PR of yours by readiness; enter shows a PR's details")
+	add(true, "^G", "the PR screen: your open PRs, their conversations and changed code")
 	add(true, keyTab, "needs you (question, asked, unread), then ready PRs, open PRs")
 	add(true, keyBackTab, "the same, backwards")
 	add(len(m.hist.entries) > 1, historyKeys, "back / forward through the sessions you selected (on an empty box)")
@@ -4476,10 +4514,14 @@ func (m model) topRows(width int) []string {
 	return append([]string{titleRow}, sections...)
 }
 
-// viewScreen draws the current screen: the session list.
+// viewScreen draws the current screen: the session list, or the PR
+// screen (^G, prscreen.go) while it's open.
 func (m model) viewScreen() string {
 	if m.width == 0 || m.height == 0 {
 		return "Loading..."
+	}
+	if m.prScr != nil {
+		return m.prScreenView()
 	}
 
 	var b strings.Builder

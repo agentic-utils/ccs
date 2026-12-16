@@ -1436,11 +1436,6 @@ func (m model) visibleLinks() []linkItem {
 // linkText is how l reads in the ^O popup; a PR's is drawn from its status
 // now, so a lookup that lands while the popup is open shows.
 func (m model) linkText(l linkItem) string {
-	if m.boardOpen && l.text == "" {
-		if r, ok := m.boardRow(l.url); ok {
-			return m.boardText(r, time.Now())
-		}
-	}
 	if l.text == "" && l.from != "" {
 		return "\033[90m" + transcript.CleanText(l.from) + " ·\033[39m " + m.prLinkText(l.url)
 	}
@@ -1547,9 +1542,6 @@ func (m model) linksView() linksLayout {
 	rows := max(m.height-12, 3) // border, padding, title, filter and hints
 	if isListTab(m.linksTab) || isPRTab(m.linksTab) {
 		rows = max(rows-2, 3) // listChangeHint, or the PR actions' line (prActLine)
-	}
-	if m.linksTab == tabAllPRs {
-		rows = max(rows-1, 3) // where its rows came from (boardStatus)
 	}
 	l := linksLayout{width: min(max(m.width-12, 30), 90), rows: rows, linkLine: -1}
 	if isPRTab(m.linksTab) { // a wrapped question or outcome takes more rows, the hint row kept
@@ -1801,11 +1793,6 @@ func (m model) linkTabBody(l linksLayout) string {
 	enterDoes := "details"
 	if cur < len(shown) && m.prDetailRow(shown[cur]) {
 		enterDoes = "hide details"
-	}
-	if m.linksTab == tabAllPRs {
-		b.WriteString("\n" + m.boardStatus(width, time.Now()) + "\n" + m.prActLine(width) + "\n")
-		b.WriteString("\n" + m.popHints("↑↓", "move", keyEnter, enterDoes, "^O", "open"))
-		return b.String()
 	}
 	if m.linksTab == tabPRs {
 		b.WriteString("\n" + m.prActLine(width) + "\n")

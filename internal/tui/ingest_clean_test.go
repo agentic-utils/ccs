@@ -244,6 +244,52 @@ func TestUntrustedTextIsCleanedWhereItEnters(t *testing.T) {
 		}
 	})
 
+	t.Run("GitHub PR page and files", func(t *testing.T) {
+		const u = "https://github.com/acme/widgets/pull/9"
+		P := jsonPoison
+		page := `{"data":{"repository":{"pullRequest":{"body":"desc` + P + `","updatedAt":"2026-01-02T10:00:00Z","headRefOid":"abc` + P + `","author":{"login":"al` + P + `"},` +
+			`"comments":{"totalCount":1,"nodes":[{"author":{"login":"bo` + P + `"},"body":"hi` + P + `","createdAt":"2026-01-02T09:00:00Z"}]},` +
+			`"reviews":{"totalCount":1,"nodes":[{"author":{"login":"cy` + P + `"},"state":"APPROVED","body":"ok` + P + `","submittedAt":"2026-01-02T09:30:00Z"}]},` +
+			`"reviewThreads":{"totalCount":1,"nodes":[{"isResolved":false,"isOutdated":false,"path":"a.go` + P + `","line":1,"originalLine":1,"diffSide":"RIGHT","comments":{"totalCount":1,"nodes":[{"author":{"login":"di` + P + `"},"body":"nit` + P + `","createdAt":"2026-01-02T09:10:00Z"}]}}]}}}}}`
+		files := `[{"filename":"a.go` + P + `","status":"modified","additions":1,"deletions":0,"patch":"@@ -1 +1 @@\n+x` + P + `"}]`
+		prev := github.RunGH
+		github.RunGH = func(args ...string) ([]byte, error) {
+			if len(args) > 1 && args[1] == "graphql" {
+				return []byte(page), nil
+			}
+			return []byte("HTTP/2.0 200 OK\r\n\r\n" + files), nil
+		}
+		t.Cleanup(func() { github.RunGH = prev })
+		pg, err := github.FetchPRPage(u, "", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fs, err := github.FetchPRFiles(u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, v := range map[string]any{"page": pg, "files": fs} {
+			walkStrings(reflect.ValueOf(v), name, func(path, s string) {
+				if anyControl(s) {
+					t.Errorf("%s: %q", path, s)
+				}
+			})
+		}
+		m := initialModel(nil, "", nil)
+		m.width, m.height = 140, 60
+		m.openPRScreen()
+		m.prScr.sel, m.prScr.focus = u, focusPage
+		m.prPages = map[string]*prPageState{u: {page: pg}}
+		m.prFiles = map[string]*prFilesState{u: {files: fs, at: time.Now()}}
+		if v := m.View(); poisoned(v) || !strings.Contains(v, "nit") {
+			t.Errorf("page drawn: %q", v)
+		}
+		m.prScr.focus = focusDiff
+		if v := m.View(); poisoned(v) {
+			t.Errorf("diff drawn: %q", v)
+		}
+	})
+
 	t.Run("drawn", func(t *testing.T) {
 		m := initialModel(buildItems([]transcript.Conversation{conv}), "", nil)
 		m.width, m.height = 140, 60

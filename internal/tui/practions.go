@@ -110,6 +110,9 @@ var prActVerb = map[github.PRAction]string{
 
 // prRow is the highlighted row's PR address, "" when it isn't a PR.
 func (m model) prRow() string {
+	if m.prScr != nil {
+		return m.prScr.sel
+	}
 	if isListTab(m.linksTab) {
 		return ""
 	}
@@ -168,7 +171,7 @@ func mergeKind(p github.PRInfo) (kind, why string) {
 func (m model) prActHints(u string) string {
 	merge, draft, closing := prKeys(m.prs[u])
 	pre := "^X "
-	if m.popChord {
+	if m.popChord || (m.prScr != nil && m.chordX) {
 		pre = ""
 	}
 	var pairs []string
@@ -324,7 +327,7 @@ func (m model) applyPRMerges(msg prMergesMsg) (model, tea.Cmd) {
 		return m, nil
 	}
 	m.prMergesWait = nil
-	if !m.linksOpen || m.prRow() != msg.url {
+	if (!m.linksOpen && m.prScr == nil) || m.prRow() != msg.url {
 		return m, nil
 	}
 	if msg.err != nil {

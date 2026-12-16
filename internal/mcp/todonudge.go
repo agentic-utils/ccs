@@ -23,10 +23,24 @@ import (
 // watch's automatic-notice envelope, with no reply address, never typed; an
 // agy session, which only takes typing, gets it in its read_messages inbox
 // (github.AgyInbox). At most one a session every todoNudgeEvery.
+//
+// A session whose last turn ended in an API error (TriageRow.APIError) is
+// stalled at once, and a nudge to it during an outage only starts a turn
+// that fails the same way. So while its turns keep ending in an API error,
+// each nudge doubles the wait before the next (todoNudgeWait: 1h, 2h, 4h,
+// at most todoNudgeErrMax), and the first skipped pass of each wait is
+// logged. A turn that ends without one (not busy, no APIError) resets it.
+// A probe for the API being down everywhere was left out: the backoff
+// already bounds the cost to a handful of nudges a day, and a probe built
+// from other sessions' errors would also hold back a session whose error
+// was its own (one account's rate limit).
 
 const (
 	// todoNudgeEvery is the least time between two nudges to one session.
 	todoNudgeEvery = time.Hour
+	// todoNudgeErrMax caps the doubled wait for a session whose turns keep
+	// ending in an API error.
+	todoNudgeErrMax = 8 * time.Hour
 	// todoNudgeRetry is how soon a nudge that couldn't be sent is tried again.
 	todoNudgeRetry = 15 * time.Minute
 	// todoNudgeKeep: a record older than this is dropped.
@@ -42,10 +56,28 @@ var todoNudgesPath = func() string {
 }
 
 // todoNudgeRec is one session's last nudge (At) or failed attempt (Failed).
+// ErrNudges counts the nudges sent in a row while its last turn ended in an
+// API error, and SkipLogged is the At whose wait has had its skip logged.
 type todoNudgeRec struct {
-	Name   string    `json:"name,omitempty"`
-	At     time.Time `json:"at,omitzero"`
-	Failed time.Time `json:"failed,omitzero"`
+	Name       string    `json:"name,omitempty"`
+	At         time.Time `json:"at,omitzero"`
+	Failed     time.Time `json:"failed,omitzero"`
+	ErrNudges  int       `json:"err_nudges,omitempty"`
+	SkipLogged time.Time `json:"skip_logged,omitzero"`
+}
+
+// todoNudgeWait is the least time after rec.At before r is nudged again:
+// todoNudgeEvery, doubled for each nudge sent while its turns ended in an
+// API error, up to todoNudgeErrMax.
+func todoNudgeWait(r TriageRow, rec todoNudgeRec) time.Duration {
+	if r.APIError == "" {
+		return todoNudgeEvery
+	}
+	wait := todoNudgeEvery
+	for i := 0; i < rec.ErrNudges && wait < todoNudgeErrMax; i++ {
+		wait *= 2
+	}
+	return min(wait, todoNudgeErrMax)
 }
 
 // sendTodoNudge delivers a nudge to r's session; stubbed in tests.
@@ -94,11 +126,26 @@ func nudgeTodos(rows []TriageRow, now time.Time) []any {
 	var events []any
 	at := now.UTC().Format(time.RFC3339)
 	for _, r := range rows {
+		rec, had := recs[r.Session]
+		if had && rec.ErrNudges > 0 && r.APIError == "" && r.Status != "busy" {
+			// A turn ended without an API error: the API answers again.
+			rec.ErrNudges, rec.SkipLogged = 0, time.Time{}
+			recs[r.Session] = rec
+			changed = true
+		}
 		if r.Bucket != BucketStalled || r.TodosOpen <= r.TodosBlocked {
 			continue
 		}
-		rec := recs[r.Session]
-		if now.Sub(rec.At) < todoNudgeEvery || now.Sub(rec.Failed) < todoNudgeRetry {
+		if now.Sub(rec.Failed) < todoNudgeRetry {
+			continue
+		}
+		if wait := todoNudgeWait(r, rec); now.Sub(rec.At) < wait {
+			if r.APIError != "" && rec.ErrNudges > 0 && !rec.SkipLogged.Equal(rec.At) {
+				state.LogActivity("todo nudge %s: skipped until %s: its last turn ended on an API error (%s) after %s in a row", r.Name, rec.At.Add(wait).Local().Format("15:04"), r.APIError, plural(rec.ErrNudges, "nudge"))
+				rec.SkipLogged = rec.At
+				recs[r.Session] = rec
+				changed = true
+			}
 			continue
 		}
 		if !loaded {
@@ -116,6 +163,9 @@ func nudgeTodos(rows []TriageRow, now time.Time) []any {
 			state.LogActivity("todo nudge %s: %v", r.Name, err)
 		} else {
 			rec.At, rec.Failed = now, time.Time{}
+			if r.APIError != "" {
+				rec.ErrNudges++
+			}
 			state.LogActivity("todo nudge %s: idle %s with %s", r.Name, r.Idle, e.Reason)
 		}
 		recs[r.Session] = rec

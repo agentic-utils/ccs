@@ -126,6 +126,7 @@ func (m *model) startRefresh(early bool) tea.Cmd {
 		items, err := reload()
 		if err == nil {
 			recordBriefParents(items)
+			recordTranscriptClouds(items)
 		}
 		return refreshMsg{items: items, err: err, live: sessions.ReadLiveSessions(), gen: gen, early: early}
 	}
@@ -147,6 +148,22 @@ func recordBriefParents(items []listItem) {
 	}
 	for _, r := range added {
 		state.LogActivity("brief parents: %s is under %s (its brief names it)", cmp.Or(r.Child, r.ChildID), r.Parent)
+	}
+}
+
+// recordTranscriptClouds records the cloud sessions listed sessions
+// launched with claude --cloud themselves (not through ccs launch --cloud),
+// so they show as cloud rows under them: the next live tick's
+// reloadParents reads the change. Off the UI goroutine, from each scan.
+func recordTranscriptClouds(items []listItem) {
+	var convs []transcript.Conversation
+	for i := range items {
+		if len(items[i].conv.CloudLaunches) > 0 {
+			convs = append(convs, items[i].conv)
+		}
+	}
+	if _, err := sessions.RecordTranscriptClouds(convs); err != nil {
+		state.LogActivity("cloud sessions: couldn't record those read from transcripts: %v", err)
 	}
 }
 

@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,6 +42,9 @@ type CloudSession struct {
 	Started  time.Time `json:"started"`
 	Cwd      string    `json:"cwd,omitempty"`  // the folder it was launched from
 	Repo     string    `json:"repo,omitempty"` // owner/repo of that folder's GitHub remote
+	// Source is how it was found: "" for ccs launch --cloud, SourceTranscript
+	// for a launch read from its parent's transcript (RecordTranscriptClouds).
+	Source string `json:"source,omitempty"`
 }
 
 // CloudFile is cloud-sessions.json.
@@ -345,11 +349,82 @@ func CloudParents(f ParentsFile, c CloudFile, rowID func(string) string) Parents
 		out.Parents[k] = v
 	}
 	for _, s := range c.Sessions {
-		if s.Parent == "" {
+		if s.Parent == "" && s.ParentID == "" {
 			continue
 		}
 		key := rowID(s.ID)
 		out.Parents[key] = ParentRec{ChildID: key, Parent: s.Parent, ParentID: s.ParentID, At: s.Started, Source: SourceCloud}
 	}
 	return out
+}
+
+// SourceTranscript is a CloudSession's Source when RecordTranscriptClouds
+// found it in the transcript of the session that launched it.
+const SourceTranscript = "transcript"
+
+// transcriptClouds is a record for each cloud launch in convs
+// (Conversation.CloudLaunches) that c doesn't hold yet: an id ccs launch
+// --cloud recorded, or one recorded before, keeps its record. The session
+// whose transcript shows the launch is its parent; it is named by the
+// launch's --name or brief file, else cloud- and the start of its id.
+func transcriptClouds(convs []transcript.Conversation, c CloudFile, now time.Time) []CloudSession {
+	have := map[string]bool{}
+	for _, s := range c.Sessions {
+		have[s.ID] = true
+	}
+	var out []CloudSession
+	for _, conv := range convs {
+		for _, l := range conv.CloudLaunches {
+			if have[l.ID] || !cloudID.MatchString(l.ID) {
+				continue
+			}
+			at, err := time.Parse(time.RFC3339Nano, l.At)
+			if err != nil || now.Sub(at) > CloudKeep {
+				continue
+			}
+			have[l.ID] = true
+			s := CloudSession{Name: cloudShortName(l), ID: l.ID, URL: CloudURL(l.ID), ParentID: conv.SessionID, Started: at.UTC(), Cwd: conv.Cwd, Source: SourceTranscript}
+			if conv.IsCustomTitle && state.SessionName.MatchString(conv.Title) {
+				s.Parent = conv.Title
+			}
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// cloudShortName is l's name when it is a session name, else cloud- and
+// the first 8 characters of its id after session_.
+func cloudShortName(l transcript.CloudLaunch) string {
+	if l.Name != "" && state.SessionName.MatchString(l.Name) {
+		return l.Name
+	}
+	id := strings.TrimPrefix(l.ID, "session_")
+	return "cloud-" + id[:min(8, len(id))]
+}
+
+// RecordTranscriptClouds adds to cloud-sessions.json the cloud sessions
+// convs launched themselves (claude --cloud run from their Bash, not
+// through ccs launch --cloud), worked out again under the lock so a record
+// written meanwhile wins. It returns the records it added. Reading only, and
+// taking no lock, when there is nothing new.
+func RecordTranscriptClouds(convs []transcript.Conversation) ([]CloudSession, error) {
+	now := time.Now()
+	if !slices.ContainsFunc(convs, func(c transcript.Conversation) bool { return len(c.CloudLaunches) > 0 }) ||
+		len(transcriptClouds(convs, LoadCloud(), now)) == 0 {
+		return nil, nil
+	}
+	var added []CloudSession
+	err := WithCloud(func(c *CloudFile) bool {
+		added = transcriptClouds(convs, *c, now)
+		c.Sessions = append(c.Sessions, added...)
+		return len(added) > 0
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range added {
+		state.LogActivity("cloud %s: %s launched it (read from its transcript): %s", s.Name, cmp.Or(s.Parent, s.ParentID), s.URL)
+	}
+	return added, nil
 }

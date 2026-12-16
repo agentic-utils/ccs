@@ -48,9 +48,11 @@ func cloudActive(c transcript.Conversation) bool {
 // search finds it.
 func cloudRowConv(s sessions.CloudSession) transcript.Conversation {
 	at := s.Started.UTC().Format(time.RFC3339Nano)
-	text := "Cloud session on claude.ai: " + s.URL + "\n\n" +
-		"- Repo: " + s.Repo + "\n" +
-		"- Launched from: " + s.Cwd + "\n"
+	text := "Cloud session on claude.ai: " + s.URL + "\n\n"
+	if s.Repo != "" { // a launch read from a transcript doesn't say which repo
+		text += "- Repo: " + s.Repo + "\n"
+	}
+	text += "- Launched from: " + s.Cwd + "\n"
 	if s.Parent != "" {
 		text += "- Launched by: " + s.Parent + "\n"
 	}

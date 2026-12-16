@@ -15,6 +15,7 @@ import (
 
 	"github.com/agentic-utils/ccs/internal/github"
 	"github.com/agentic-utils/ccs/internal/sessions"
+	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
@@ -38,9 +39,19 @@ func UseLiveLoads() {
 		for id := range liveSessions() {
 			ids = append(ids, id)
 		}
-		return transcript.GetConversationsFor(ids), nil
+		return recordClouds(transcript.GetConversationsFor(ids)), nil
 	}
 	LoadOne = loadOne
+}
+
+// recordClouds records the cloud sessions convs launched themselves
+// (sessions.RecordTranscriptClouds), so the cloud rows of this very call
+// show them, and returns convs.
+func recordClouds(convs []transcript.Conversation) []transcript.Conversation {
+	if _, err := sessions.RecordTranscriptClouds(convs); err != nil {
+		state.LogActivity("cloud sessions: couldn't record those read from transcripts: %v", err)
+	}
+	return convs
 }
 
 // LoadOne, set by ccs itself (UseLiveLoads) and never in tests, parses only

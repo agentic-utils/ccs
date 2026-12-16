@@ -255,3 +255,85 @@ func TestWithCloudDropsOldRecords(t *testing.T) {
 		t.Errorf("kept %+v", s)
 	}
 }
+
+func TestLaunchCloudPrefersTheCloudPreamble(t *testing.T) {
+	got := stubCloud(t, madeUpCloudOutput, nil)
+	os.WriteFile(PreamblePath(), []byte("local rules"), 0o600)
+	t.Cleanup(func() { os.Remove(PreamblePath()) })
+	if err := os.WriteFile(CloudPreamblePath(), []byte("cloud rules"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Remove(CloudPreamblePath()) })
+	if _, err := LaunchCloud(LaunchOpts{Name: "made-up-cloud-pre", Brief: "the ask", Cwd: t.TempDir(), Cloud: true}); err != nil {
+		t.Fatal(err)
+	}
+	if (*got)[3] != "cloud rules\n\nthe ask" {
+		t.Errorf("cloud brief: %q", (*got)[3])
+	}
+	// A local launch still takes the local preamble.
+	if b := withPreamble(LaunchOpts{Brief: "the ask"}); b != "local rules\n\nthe ask" {
+		t.Errorf("local brief: %q", b)
+	}
+	// NoPreamble still means none.
+	if b := withPreamble(LaunchOpts{Brief: "the ask", Cloud: true, NoPreamble: true}); b != "the ask" {
+		t.Errorf("no preamble: %q", b)
+	}
+}
+
+func TestRecordTranscriptCloudsMergesWithLaunchRecords(t *testing.T) {
+	stubCloud(t, madeUpCloudOutput, nil)
+	now := time.Now().UTC()
+	at := now.Add(-time.Hour).Format(time.RFC3339Nano)
+	// ccs launch --cloud recorded one id already: its record wins.
+	WithCloud(func(c *CloudFile) bool {
+		c.Sessions = []CloudSession{{Name: "made-up-launched", ID: "session_01MadeUpKnown0001", URL: CloudURL("session_01MadeUpKnown0001"), Parent: "made-up-orch", ParentID: "orch-id", Started: now, Repo: "example-org/widgets"}}
+		return true
+	})
+	convs := []transcript.Conversation{
+		{SessionID: "orch-id", Title: "made-up-orch", IsCustomTitle: true, Cwd: "/made/up/orch", CloudLaunches: []transcript.CloudLaunch{
+			{ID: "session_01MadeUpKnown0001", At: at, Name: "other-name"},
+			{ID: "session_01MadeUpFound0002", At: at, Name: "fix-widgets"},
+			{ID: "session_01MadeUpNoName003", At: at},
+			{ID: "session_01MadeUpTooOld004", At: now.Add(-CloudKeep - time.Hour).Format(time.RFC3339Nano)},
+		}},
+		// A session with no name of its own still parents by id.
+		{SessionID: "plain-id", Title: "a first prompt, not a name", Cwd: "/made/up/plain", CloudLaunches: []transcript.CloudLaunch{
+			{ID: "session_01MadeUpPlain0005", At: at, Name: "bad name!"},
+		}},
+	}
+	added, err := RecordTranscriptClouds(convs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(added) != 3 {
+		t.Fatalf("added %+v", added)
+	}
+	byID := map[string]CloudSession{}
+	for _, s := range LoadCloud().Sessions {
+		byID[s.ID] = s
+	}
+	if k := byID["session_01MadeUpKnown0001"]; k.Name != "made-up-launched" || k.Repo != "example-org/widgets" || k.Source != "" {
+		t.Errorf("the launch record was changed: %+v", k)
+	}
+	if f := byID["session_01MadeUpFound0002"]; f.Name != "fix-widgets" || f.Parent != "made-up-orch" || f.ParentID != "orch-id" || f.Cwd != "/made/up/orch" || f.Source != SourceTranscript || f.URL != CloudURL(f.ID) {
+		t.Errorf("found: %+v", f)
+	}
+	if n := byID["session_01MadeUpNoName003"]; n.Name != "cloud-01MadeUp" {
+		t.Errorf("unnamed: %+v", n)
+	}
+	if _, ok := byID["session_01MadeUpTooOld004"]; ok {
+		t.Error("recorded a launch older than CloudKeep")
+	}
+	if p := byID["session_01MadeUpPlain0005"]; p.Parent != "" || p.ParentID != "plain-id" || p.Name != "cloud-01MadeUp" {
+		t.Errorf("plain: %+v", p)
+	}
+	// Again: nothing new, nothing written.
+	if added, err := RecordTranscriptClouds(convs); err != nil || len(added) != 0 {
+		t.Errorf("second pass added %+v, %v", added, err)
+	}
+	// A cloud row with only a parent id still nests.
+	f := CloudParents(ParentsFile{Parents: map[string]ParentRec{}}, LoadCloud(), func(id string) string { return "cloud:" + id })
+	if r, ok := f.Parents["cloud:session_01MadeUpPlain0005"]; !ok || r.ParentID != "plain-id" {
+		t.Errorf("parents: %+v", f.Parents)
+	}
+}

@@ -110,7 +110,7 @@ func TestEditAgyHooks(t *testing.T) {
 	}
 	b, _ := os.ReadFile(path)
 	keys, _, err := orderedObject(b)
-	if err != nil || strings.Join(keys, ",") != "zeta,alpha,"+agyHookName {
+	if err != nil || strings.Join(keys, ",") != "zeta,alpha,"+agyHookName+","+agyInboxHookName {
 		t.Fatalf("keys = %v (%v)\n%s", keys, err, b)
 	}
 	if !strings.Contains(string(b), `"matcher": "ask_question"`) || !strings.Contains(string(b), "hook agy-question") {

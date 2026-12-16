@@ -142,6 +142,9 @@ func RunHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "agy-question":
 		agyQuestionHook(stdin, stdout)
 		return 0 // never fail the call: agy shows the question unless ccs answered it
+	case "agy-inbox":
+		agyInboxHook(stdin, stdout)
+		return 0 // never fail the call or the turn's end: {} means agy carries on as usual
 	case "codex-question":
 		codexQuestionHook(stdin, stdout)
 		return 0 // never fail the call: Codex shows the question unless ccs answered it
@@ -194,7 +197,7 @@ func RunHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 2
 }
 
-const hookUsage = "usage: ccs hook permission | ccs hook agy-question | ccs hook codex-question | ccs hook stop | ccs hook session-start | ccs hook pre-tool | ccs hook config-change | ccs hook child-notices on|off [--orchestrator <name>] | ccs hook install [--agy|--codex] [--print] | ccs hook uninstall [--agy|--codex] | ccs hook status"
+const hookUsage = "usage: ccs hook permission | ccs hook agy-question | ccs hook agy-inbox | ccs hook codex-question | ccs hook stop | ccs hook session-start | ccs hook pre-tool | ccs hook config-change | ccs hook child-notices on|off [--orchestrator <name>] | ccs hook install [--agy|--codex] [--print] | ccs hook uninstall [--agy|--codex] | ccs hook status"
 
 // runChildNotices is `ccs hook child-notices on|off`: whether an
 // orchestrator (the calling session, unless --orchestrator names one) is

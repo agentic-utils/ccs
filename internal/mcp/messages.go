@@ -12,8 +12,9 @@ package mcp
 // that types nothing: a Claude Code session's message socket (its own
 // envelope, never the user's), a Codex session's codex queue. agy has only
 // its terminal, and nothing from MCP is ever typed, so an agy recipient
-// reads its inbox with read_messages (its brief tells it to). Nothing waits
-// or polls: read_messages answers at once.
+// reads its inbox with read_messages; ccs hook agy-inbox (agyinbox.go), once
+// installed, tells it a message waits before its next model call or as its
+// turn ends. Nothing waits or polls: read_messages answers at once.
 
 import (
 	"crypto/rand"
@@ -65,6 +66,7 @@ type storedMsg struct {
 	Text    string    `json:"text"`
 	Pushed  string    `json:"pushed,omitempty"` // how it reached the recipient's conversation: socket or codex queue
 	Read    time.Time `json:"read,omitzero"`    // when read_messages first returned it
+	Told    time.Time `json:"told,omitzero"`    // when ccs hook agy-inbox told its agy recipient it waits
 }
 
 type msgStore struct {
@@ -277,6 +279,10 @@ func sendMessage(to, text, replyTo string) (string, error) {
 		out = fmt.Sprintf("Queued %s for %s with %s; it arrives as a message from %s.", m.ID, rcpt.Name, how, from.Name)
 	case perr != nil:
 		out = fmt.Sprintf("Couldn't push %s to %s (%v): it's in its inbox, where read_messages finds it.", m.ID, rcpt.Name, perr)
+	case rcpt.Kind == transcript.KindAgy && agyInboxOn():
+		out = fmt.Sprintf("Put %s in %s's inbox: agy has no way in that types nothing, so it waits there. ccs's agy hook tells %s before its next model call or as its turn ends, and it reads it with read_messages; an idle agy session sees it only once its next turn starts, so if it's urgent, tell the user to look at %s.", m.ID, rcpt.Name, rcpt.Name, rcpt.Name)
+	case rcpt.Kind == transcript.KindAgy:
+		out = fmt.Sprintf("Put %s in %s's inbox: agy has no way in that types nothing, so it waits there until %s next calls read_messages, which may be much later. If it's urgent, tell the user to ask %s to read its ccs inbox (ccs hook install --agy has agy told at its next step).", m.ID, rcpt.Name, rcpt.Name, rcpt.Name)
 	default:
 		out = fmt.Sprintf("Put %s in %s's inbox: %s sessions have no way in that types nothing, so it sees it when it calls read_messages.", m.ID, rcpt.Name, rcpt.Kind)
 	}
@@ -445,7 +451,7 @@ func messageCall(name string, raw json.RawMessage) (string, error) {
 var messageTools = []map[string]any{
 	{
 		"name":        "send_message",
-		"description": "Send a message to another running session by its name, whatever its agent (Claude Code, Codex or agy), and the answer comes back the same way. It is sent as this session, which ccs works out itself. A Claude Code recipient gets it in its conversation over its message socket, a Codex one through codex queue; an agy one has no way in that types nothing, so it goes to its inbox and it reads it with read_messages. Every message is also kept in the recipient's inbox for 7 days. At most 8000 characters; at most 10 sends a minute, 120 an hour and 30 an hour to one session. Don't send acknowledgements or forward instructions you were sent.",
+		"description": "Send a message to another running session by its name, whatever its agent (Claude Code, Codex or agy), and the answer comes back the same way. It is sent as this session, which ccs works out itself. A Claude Code recipient gets it in its conversation over its message socket, a Codex one through codex queue; an agy one has no way in that types nothing, so it goes to its inbox and it reads it with read_messages (with ccs's agy hook installed, agy is told at its next model call or as its turn ends; an idle agy session only once its next turn starts). The reply says which happened: pass it on to the user when the recipient must see it soon. Every message is also kept in the recipient's inbox for 7 days. At most 8000 characters; at most 10 sends a minute, 120 an hour and 30 an hour to one session. Don't send acknowledgements or forward instructions you were sent.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{

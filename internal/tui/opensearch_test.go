@@ -2,10 +2,15 @@ package tui
 
 import (
 	"errors"
+	"fmt"
+	"os"
+	"slices"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
@@ -159,5 +164,79 @@ func TestOpenWithNoSearchLeavesTheList(t *testing.T) {
 	res, _ = m.Update(cmd())
 	if m = res.(model); m.cursor != 2 || len(m.filtered) != 3 {
 		t.Error("an open with no search typed should change nothing in the list")
+	}
+}
+
+// longLiveModel lists 60 made-up sessions, the oldest of them "needle", open
+// in claude, so it sits far below the first screen.
+func longLiveModel(t *testing.T) model {
+	t.Helper()
+	dir := t.TempDir()
+	old := sessions.GetSessionsDir
+	sessions.GetSessionsDir = func() string { return dir }
+	t.Cleanup(func() { sessions.GetSessionsDir = old })
+	var convs []transcript.Conversation
+	for i := range 60 {
+		id, title := fmt.Sprint("s", i), fmt.Sprint("session ", i)
+		if i == 55 {
+			id, title = "needle", "needle in the list"
+		}
+		ts := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC).Add(-time.Duration(i) * time.Hour).Format(time.RFC3339)
+		convs = append(convs, transcript.Conversation{SessionID: id, Title: title, Cwd: "/p", FirstTimestamp: ts, LastTimestamp: ts,
+			Messages: []transcript.Message{{Role: "user", Text: "hello"}}})
+	}
+	m := initialModel(buildItems(convs), "", nil)
+	m.width, m.height = 120, 40
+	m.live = map[string]bool{"needle": true}
+	m.livePIDs = map[string]int{"needle": os.Getpid()}
+	return m
+}
+
+// Enter from a search on a session with a message box clears the search,
+// keeps that session selected and in view, and gives its box the keys.
+func TestEnterFromSearchClearsItAndFocusesTheSession(t *testing.T) {
+	m := longLiveModel(t)
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("needle")})
+	if len(m.filtered) != 1 || m.selectedSession() != "needle" {
+		t.Fatalf("the search should find only needle, got %d rows", len(m.filtered))
+	}
+	if m.chatFocus {
+		t.Fatal("typing a search should leave the keys in the search")
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m.textInput.Value() != "" {
+		t.Errorf("enter should clear the search, still %q", m.textInput.Value())
+	}
+	if len(m.filtered) != 60 {
+		t.Errorf("the whole list should be back, got %d rows", len(m.filtered))
+	}
+	if got := m.selectedSession(); got != "needle" {
+		t.Fatalf("the selection should stay on needle, got %s", got)
+	}
+	if !m.chatFocus {
+		t.Error("its message box should have the keys")
+	}
+	_, listHeight, _ := m.listLayout()
+	rows := m.listRows()
+	start := m.listStart(rows, listHeight)
+	r := slices.IndexFunc(rows, func(row listRow) bool { return row.item == m.cursor })
+	if r < start || r >= start+listHeight {
+		t.Errorf("the selection should be in view: row %d, view %d-%d", r, start, start+listHeight-1)
+	}
+}
+
+// Enter with no search typed puts the keys in the box and changes nothing in
+// the list, as before.
+func TestEnterWithNoSearchOnlyFocusesTheBox(t *testing.T) {
+	m := longLiveModel(t)
+	i := slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == "needle" })
+	m.cursor = i
+	m.chatFocus = false
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m.cursor != i || len(m.filtered) != 60 || m.textInput.Value() != "" {
+		t.Errorf("enter with no search should leave the list as it was: cursor %d (was %d), %d rows", m.cursor, i, len(m.filtered))
+	}
+	if !m.chatFocus {
+		t.Error("its message box should have the keys")
 	}
 }

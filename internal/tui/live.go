@@ -537,10 +537,14 @@ func (m *model) searchAfterOpen(ok bool) {
 	if !ok || q == "" || m.textInput.Value() != q {
 		return
 	}
-	id := ""
-	if len(m.filtered) > 0 {
-		id = m.filtered[m.cursor].conv.SessionID
-	}
+	m.clearSearchKeepingSelection()
+}
+
+// clearSearchKeepingSelection empties the search so the whole list is back,
+// with the selection still on the session it was on (its folds opened if it
+// went behind one) and scrolled into view. Focus is left as it was.
+func (m *model) clearSearchKeepingSelection() {
+	id := m.selectedSession()
 	m.textInput.SetValue("")
 	m.updateFilter()
 	if id == "" {
@@ -553,6 +557,7 @@ func (m *model) searchAfterOpen(ok bool) {
 	if i := find(); i >= 0 {
 		m.cursor = i
 	}
+	m.listFree = false
 }
 
 // closedParent is conv's recorded parent when it is listed, not running and

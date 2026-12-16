@@ -88,6 +88,35 @@ def git_repo(path, commits):
         run("add", "CHANGES")
         run("commit", "-q", "-m", msg)
 
+def pr_watch(cfg, live, gh):
+    """A fresh ccs watch state, so ^G lists every open PR in its groups without
+    asking GitHub: (repo#n, title, opened by, branch, created, extra fields)."""
+    rows = [
+        ("web/pull/43", "Dark mode for the settings page", "dark-mode", "dark-mode",
+         timedelta(hours=2), {"checks": "success", "review": "approved", "review_by": ["sam-example"]}),
+        ("payments-api/pull/812", "Sort line items before summing", "fix-flaky-checkout", "sort-line-items",
+         timedelta(hours=1), {"checks": "success", "review": "approved", "review_by": ["kim-example"], "auto_merge": True,
+                              "auto_merge_method": "merge"}),
+        ("web/pull/41", "Single-column settings on mobile", "mobile-settings", "mobile-settings",
+         timedelta(minutes=50), {"checks": "failing", "failing": ["lint"], "review": "required"}),
+        ("infra/pull/97", "Lock timeout for migrations", "staging-deploy-timeout", "migration-lock-timeout",
+         timedelta(minutes=30), {"checks": "pending", "review": "required"}),
+        ("web/pull/45", "Settings page screenshots in the docs", "dark-mode", "settings-docs",
+         timedelta(minutes=20), {"checks": "success", "review": "required", "draft": True}),
+    ]
+    prs = {}
+    for path, title, who, branch, ago, extra in rows:
+        url = gh + path
+        repo, num = path.split("/pull/")
+        prs[url] = {"url": url, "repo": "example/" + repo, "number": int(num), "title": title, "state": "open",
+                    "head": uuid.uuid4().hex[:12], "base": "main", "head_ref": branch, "threads": 0,
+                    "opened_by": {"name": who, "session": live[who][0]}, "origin": "local",
+                    "created_at": iso(NOW - ago), "updated_at": iso(NOW - ago / 3),
+                    "full_at": iso(NOW - timedelta(minutes=1)), "read_at": iso(NOW - timedelta(minutes=1)), **extra}
+    with open(os.path.join(cfg, "pr-watch.json"), "w") as f:
+        json.dump({"author": "demo-dev", "owner": "", "started": iso(NOW - timedelta(days=1)),
+                   "updated": iso(datetime.now(timezone.utc)), "prs": prs, "version": 2}, f)
+
 def fixtures(home):
     """Writes the transcripts and returns the live ones as {name: (session id, status, cwd)}, plus
     what the waiting session's question needs."""
@@ -149,7 +178,7 @@ def fixtures(home):
         ("assistant", "Done: the settings page reads the theme tokens, and a toggle sits in the header.\n\n"
                       "PR: https://github.com/example/web/pull/43, checks passing. Sent the HANDOVER to web-orchestrator."),
         ("took", 412_000),
-    ], title="dark-mode", custom=True, model="claude-sonnet-5-5", ctx=52_000, ago=timedelta(minutes=5), prs=[gh + "web/pull/43"])
+    ], title="dark-mode", custom=True, model="claude-sonnet-5-5", ctx=52_000, ago=timedelta(minutes=5), prs=[gh + "web/pull/43", gh + "web/pull/45"])
     live["dark-mode"] = (dark, "idle", web)
     flaky, _ = write_conv(home, pay, [
         ("user", "the checkout test is flaky on CI, can you find out why?"),
@@ -186,6 +215,7 @@ def fixtures(home):
     with open(os.path.join(cfg, "launch-parents.json"), "w") as f:  # who launched whom, as ccs launch records it
         json.dump({"parents": {child: {"child": child, "child_id": live[child][0], "parent": parent, "parent_id": live[parent][0],
                                        "at": iso(NOW - timedelta(hours=1))} for child, parent in tree.items()}}, f)
+    pr_watch(cfg, live, gh)
     with open(os.path.join(cfg, "lists.json"), "w") as f:  # the orchestrator's lists, as list_add keeps them
         made = iso(NOW - timedelta(hours=2))
         json.dump({"sessions": {"orchestrator": {"owner_id": live["orchestrator"][0], "lists": {
@@ -296,6 +326,10 @@ def main():
         (2.4, DOWN),           # a worker with a PR ready to merge
         (2.0, "\x0f"),         # ^O its links and PRs
         (2.2, ESC),
+        (1.0, "\x07"),         # ^G: every open PR, grouped ready, needs you, waiting, draft
+        (2.4, DOWN),
+        (1.0, ENTER),          # Enter: that PR's details in place
+        (3.0, ESC),            # close
         (1.0, "\x14s"),        # ^T S: every step of each turn
         (2.4, "\x14s"),        # ^T S again: folded to the prompt and the reply
         (1.8, ESC),            # back to the search

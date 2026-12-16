@@ -164,3 +164,39 @@ func TestNeedsReviewWithOnlyOptionalChecksFailing(t *testing.T) {
 		}
 	}
 }
+
+// A base that requires only a check that runs before the tests (a build
+// job, say) leaves the test shards optional, as GitHub has them: with the
+// build green and two shards red, GitHub calls the PR mergeable, so
+// needs_review asks for its review and names the shards under
+// optional_failing. Making a shard required is what holds it back.
+func TestNeedsReviewFollowsTheBasesRequiredChecksOnly(t *testing.T) {
+	g := watchWorld(t)
+	stubRequired(t, []string{"build"}, nil)
+	now := time.Now()
+	runs := [][3]string{
+		{"setup", "completed", "success"}, {"build", "completed", "success"},
+		{"pytest (1)", "completed", "success"}, {"pytest (2)", "completed", "failure"},
+		{"pytest (3)", "completed", "failure"}, {"pytest (4)", "completed", "success"},
+		{"coverage", "completed", "skipped"}, {"deploy", "completed", "skipped"},
+	}
+	a := &fakePR{repo: "o/a", number: 1, state: "open", head: "h1", base: "main", mergeable: "blocked", runs: runs}
+	g.prs = []*fakePR{a}
+	if got := passEvents(t, now); !slices.Equal(got, []string{"watch_started", "needs_review " + a.url()}) {
+		t.Fatalf("GitHub requires only build: %v", got)
+	}
+	s, _ := LoadPRWatchState()
+	if p := s.PRs[a.url()]; p.Checks != "failing" || !slices.Equal(p.Optional, []string{"pytest (2)", "pytest (3)"}) || !slices.Equal(p.reviewOptional(), []string{"pytest (2)", "pytest (3)"}) {
+		t.Errorf("the red shards are named as optional: %+v", p)
+	}
+
+	stubRequired(t, []string{"build", "pytest (2)"}, nil)
+	p, err := PRDetails(WatchedPR{URL: a.url(), Repo: "o/a", Number: 1, State: "open"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Threads, p.Unanswered = new(int), nil
+	if p.NeedsReview() {
+		t.Errorf("a required shard failing: never needs_review: %+v", p)
+	}
+}

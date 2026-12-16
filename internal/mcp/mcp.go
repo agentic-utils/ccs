@@ -291,12 +291,12 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "depends",
-		"description": "The recorded merge order (as ccs depends): with pr and after, record that pr must not merge before each PR in after has (added to what it already waits for; a PR waiting for itself or a circle is refused); with pr and drop, forget what pr waits for; with neither, list every record as JSON (pr, after, waiting: those of after not known to have merged, by: the session that recorded it). ccs watch holds a waiting PR's ready event, list_prs shows it in blocked_by, and blocked_automerge and merged_early events say when auto-merge is on for it or it merged first. A wait on a PR closed without merging is dropped by ccs watch (a dependency_dropped event); until then the list's closed field and list_prs' waits_on_closed name it. ccs refuses no merge itself. A PR is its address, owner/repo#N, or repo#N when ccs knows one repo of that name.",
+		"description": "The recorded merge order (as ccs depends): with pr and after, record that pr must not merge before each of after has happened: a PR merging, a PR's merge commit reaching a branch (<PR>@<branch>), or a commit reaching a branch (owner/repo@<sha>[:<branch>], the repo's default branch when none is named; for a repo that merges into staging and promotes to main, wait on the commit or PR being on main) (added to what it already waits for; a PR waiting for itself or a circle is refused); with pr and drop, forget what pr waits for; with neither, list every record as JSON (pr, after, waiting: those of after not known to have merged, by: the session that recorded it). ccs watch holds a waiting PR's ready event, list_prs shows it in blocked_by, and blocked_automerge and merged_early events say when auto-merge is on for it or it merged first. A wait on a PR closed without merging is dropped by ccs watch (a dependency_dropped event); until then the list's closed field and list_prs' waits_on_closed name it. ccs refuses no merge itself. A PR is its address, owner/repo#N, or repo#N when ccs knows one repo of that name.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"pr":    map[string]any{"type": "string", "description": "the PR that must wait"},
-				"after": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "the PRs that must merge first"},
+				"after": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "what must come first: PRs that must merge (address, owner/repo#N or repo#N), <PR>@<branch> (its merge commit on that branch), or owner/repo@<sha>[:<branch>] (that commit on the branch; default the repo's default branch)"},
 				"drop":  map[string]any{"type": "boolean", "description": "forget what pr waits for instead; default false"},
 			},
 		},

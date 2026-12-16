@@ -3559,8 +3559,12 @@ func (p PRInfo) Status() (int, string) {
 // MaxPRLines is how many PRs the preview header lists; ^O lists them all.
 const MaxPRLines = 5
 
-// PRName is "repo#N" from a PR address.
+// PRName is "repo#N" from a PR address, and a commit or PR wait's short
+// name ("repo@abc1234 on main", "repo#N on main") from one (dependref.go).
 func PRName(u string) string {
+	if n, ok := refName(u); ok {
+		return n
+	}
 	if p := transcript.PRURL.FindStringSubmatch(u); p != nil {
 		return p[2] + "#" + p[3]
 	}

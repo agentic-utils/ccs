@@ -430,7 +430,10 @@ func retarget(name, oldID, newID string, to Agent) []string {
 			if !ok {
 				return false
 			}
-			r.ChildID, r.Source, r.At = newID, "switch", time.Now().UTC()
+			if r.Launched() { // a record that doesn't count as a launch stays one that doesn't (Launched)
+				r.Source = "switch"
+			}
+			r.ChildID, r.At = newID, time.Now().UTC()
 			f.Parents[name] = r
 			return true
 		})

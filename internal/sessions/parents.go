@@ -34,8 +34,45 @@ type ParentRec struct {
 	// Source is what set it: "" a launch or adopt, "reorg" ccs reorg,
 	// "start" the SessionStart hook, "brief" a handoff brief's first line
 	// (RecordBriefParents), "default" a launch from outside any session put
-	// under the orchestrator (SourceDefault).
+	// under the orchestrator (SourceDefault), "handover" moved to the parent
+	// of a session closed with --handover, "switch" moved to a session that
+	// replaced its child, "reorg-run" a ccs reorg's own claude -p run.
 	Source string `json:"source,omitempty"`
+	// Via is how the SessionStart hook found a "start" record's parent:
+	// ViaProcess, ViaLaunchSession or ViaCommand; "" for any other source,
+	// and for a "start" record from a ccs that didn't keep it.
+	Via string `json:"via,omitempty"`
+}
+
+// How the SessionStart hook found a session's parent (ParentRec.Via).
+const (
+	// ViaProcess: the new session's process runs under the parent's.
+	ViaProcess = "process"
+	// ViaLaunchSession: the parent's transcript called launch_session with
+	// the new session's name.
+	ViaLaunchSession = "launch_session"
+	// ViaCommand: a Bash command in the parent's transcript named the new
+	// session (session-handoff's open-tab.sh, claude --name, ccs launch).
+	ViaCommand = "command"
+)
+
+// Launched says whether r shows its parent launched or adopted its child
+// through ccs (ccs launch, launch_session, ccs adopt, adopt_session), the
+// test of an orchestrator: a launch or adoption (""), a launch from outside
+// any session put under the orchestrator (SourceDefault), a ccs reorg the
+// user accepted, a handover or a switch (both move an existing record), and
+// a SessionStart record whose child's process ran under the parent's or
+// whose parent called launch_session for it. Not a handoff brief's first
+// line, a command that merely named the child, a reorg's own run, or a
+// SessionStart record from before Via was kept.
+func (r ParentRec) Launched() bool {
+	switch r.Source {
+	case "", SourceDefault, "reorg", "handover", "switch":
+		return true
+	case "start":
+		return r.Via == ViaProcess || r.Via == ViaLaunchSession
+	}
+	return false
 }
 
 // ParentsFile is launch-parents.json: one record per child name, the latest

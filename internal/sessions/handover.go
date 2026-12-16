@@ -214,7 +214,10 @@ func moveChildren(child, childID string, p HandoverParent, kind, source string, 
 				kept++
 				continue // a closed child stays where it is
 			}
-			r.Parent, r.ParentID, r.ParentKind, r.Source, r.At = p.Name, p.ID, kind, source, time.Now().UTC()
+			if r.Launched() { // a record that isn't a ccs launch stays one that isn't (Launched)
+				r.Source = source
+			}
+			r.Parent, r.ParentID, r.ParentKind, r.At = p.Name, p.ID, kind, time.Now().UTC()
 			f.Parents[k] = r
 			moved = append(moved, MovedChild{Name: cmp.Or(r.Child, k), Status: st})
 		}

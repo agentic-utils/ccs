@@ -50,10 +50,20 @@ var (
 	startFileWait = 2 * time.Second
 	// startEvidenceWindow is how far back a launching command counts.
 	startEvidenceWindow = 15 * time.Minute
-	// startPPID and startTranscript are stubbed in tests.
+	// startPPID, startTranscript and startEntrypoint are stubbed in tests.
 	startPPID       = os.Getppid
 	startTranscript = transcript.TranscriptPath
+	// startEntrypoint is how the new session was started, from the
+	// environment Claude Code passes its hooks: sdk-cli is claude -p.
+	startEntrypoint = func() string { return os.Getenv("CLAUDE_CODE_ENTRYPOINT") }
 )
+
+// viaWhy is the activity log's words for each ParentRec.Via.
+var viaWhy = map[string]string{
+	sessions.ViaProcess:       "its process runs under that session's",
+	sessions.ViaLaunchSession: "that session called launch_session for it",
+	sessions.ViaCommand:       "its transcript ran the command that started it",
+}
 
 func sessionStartHook(stdin io.Reader, now time.Time) {
 	raw, err := io.ReadAll(io.LimitReader(stdin, 1<<20))
@@ -89,23 +99,53 @@ func recordStartParent(id string, now time.Time) {
 	}
 	name := me.Stat.Name
 	key := cmp.Or(name, id)
-	if r, ok := sessions.LoadParents().Parents[key]; ok && r.ChildID == id {
-		return // launch_session or ccs launch got there first
+	if e := startEntrypoint(); e == "sdk-cli" && name == "" {
+		// claude -p: a one-shot run some session's Bash started, never a
+		// session it launched. The list nests it by its prompt
+		// (findSpawnParent); a record would make its parent an
+		// orchestrator, and send it the daily scorecard.
+		state.LogActivity("ccs hook session-start: %s is a claude -p run, so no parent is recorded", key)
+		return
 	}
-	parent, how := startParent(id, name, me.PID, live, now)
+	if r, ok := sessions.LoadParents().Parents[key]; ok {
+		if r.ChildID == id {
+			return // launch_session or ccs launch got there first
+		}
+		if pendingLaunch(r, name, now) {
+			// ccs launch or launch_session recorded it by name before the
+			// tab opened, and fills in the id once the session registers,
+			// unless the caller stops waiting first: fill it in now, so it
+			// stays their record and isn't replaced by a weaker guess.
+			r.ChildID = id
+			if err := sessions.SetParents([]sessions.ParentRec{r}); err != nil {
+				state.LogActivity("ccs hook session-start: couldn't fill in %s's id under %s: %v", key, r.Parent, err)
+			}
+			return
+		}
+	}
+	parent, via := startParent(id, name, me.PID, live, now)
 	if parent.ID == "" {
 		return
 	}
-	rec := sessions.ParentRec{Child: name, ChildID: id, Parent: parent.Name, ParentID: parent.ID, ParentKind: parent.Kind, Source: "start"}
+	rec := sessions.ParentRec{Child: name, ChildID: id, Parent: parent.Name, ParentID: parent.ID, ParentKind: parent.Kind, Source: "start", Via: via}
 	if err := sessions.SetParents([]sessions.ParentRec{rec}); err != nil {
 		state.LogActivity("ccs hook session-start: couldn't record %s under %s: %v", key, parent.Name, err)
 		return
 	}
-	state.LogActivity("ccs hook session-start: %s is under %s (%s)", key, parent.Name, how)
+	state.LogActivity("ccs hook session-start: %s is under %s (%s)", key, parent.Name, viaWhy[via])
+}
+
+// pendingLaunch: r is a launch's record for the session called name,
+// written by name before its tab opened (no id yet) within
+// startEvidenceWindow of now.
+func pendingLaunch(r sessions.ParentRec, name string, now time.Time) bool {
+	return name != "" && r.ChildID == "" && (r.Source == "" || r.Source == sessions.SourceDefault) &&
+		now.Sub(r.At) <= startEvidenceWindow && r.At.Before(now.Add(time.Minute))
 }
 
 // startParent is the session that started id: by process ancestry, else by
-// the newest command in a running session's transcript naming it.
+// the newest command in a running session's transcript naming it; via is
+// which (a ParentRec.Via).
 func startParent(id, name string, myPID int, live map[string]sessions.LiveSession, now time.Time) (sessions.Caller, string) {
 	byPID := map[int]string{}
 	for sid, s := range live {
@@ -132,7 +172,7 @@ func startParent(id, name string, myPID int, live map[string]sessions.LiveSessio
 				break
 			}
 			if sid, ok := byPID[pid]; ok && pid != myPID {
-				return sessions.Caller{ID: sid, Name: live[sid].Stat.Name}, "its process runs under that session's"
+				return sessions.Caller{ID: sid, Name: live[sid].Stat.Name}, sessions.ViaProcess
 			}
 			pid = ppid[pid]
 		}
@@ -142,36 +182,39 @@ func startParent(id, name string, myPID int, live map[string]sessions.LiveSessio
 	}
 	var best sessions.Caller
 	var bestAt time.Time
+	bestVia := ""
 	for sid, s := range live {
 		if sid == id || s.Codex {
 			continue
 		}
-		if at, ok := launchedIn(startTranscript(sid), name, now); ok && at.After(bestAt) {
-			best, bestAt = sessions.Caller{ID: sid, Name: s.Stat.Name}, at
+		if at, via, ok := launchedIn(startTranscript(sid), name, now); ok && at.After(bestAt) {
+			best, bestAt, bestVia = sessions.Caller{ID: sid, Name: s.Stat.Name}, at, via
 		}
 	}
 	if best.ID == "" {
 		return best, ""
 	}
-	return best, "its transcript ran the command that started it"
+	return best, bestVia
 }
 
 // startTailBytes is how much of a transcript's end launchedIn reads.
 const startTailBytes = 2 << 20
 
 // launchedIn is when the transcript at path last started a session called
-// name within startEvidenceWindow: a Bash command transcript.LaunchNames
-// finds it in, or a launch_session call with that name.
-func launchedIn(path, name string, now time.Time) (time.Time, bool) {
+// name within startEvidenceWindow, and how (a ParentRec.Via): a
+// launch_session call with that name (ViaLaunchSession), or a Bash command
+// transcript.LaunchNames finds it in (ViaCommand).
+func launchedIn(path, name string, now time.Time) (time.Time, string, bool) {
 	f, err := os.Open(path)
 	if path == "" || err != nil {
-		return time.Time{}, false
+		return time.Time{}, "", false
 	}
 	defer f.Close()
 	if info, err := f.Stat(); err == nil && info.Size() > startTailBytes {
 		f.Seek(info.Size()-startTailBytes, io.SeekStart)
 	}
 	var last time.Time
+	via := ""
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 1<<20), 64<<20)
 	for sc.Scan() {
@@ -207,12 +250,17 @@ func launchedIn(path, name string, now time.Time) (time.Time, bool) {
 			if b.Type != "tool_use" {
 				continue
 			}
-			named := strings.HasSuffix(b.Name, "launch_session") && b.Input.Name == name ||
-				b.Name == "Bash" && slices.Contains(transcript.LaunchNames(b.Input.Command), name)
-			if named && at.After(last) {
-				last = at
+			how := ""
+			switch {
+			case strings.HasSuffix(b.Name, "launch_session") && b.Input.Name == name:
+				how = sessions.ViaLaunchSession
+			case b.Name == "Bash" && slices.Contains(transcript.LaunchNames(b.Input.Command), name):
+				how = sessions.ViaCommand
+			}
+			if how != "" && at.After(last) {
+				last, via = at, how
 			}
 		}
 	}
-	return last, !last.IsZero()
+	return last, via, !last.IsZero()
 }

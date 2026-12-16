@@ -159,7 +159,10 @@ func dailyScorecards(now time.Time, at time.Duration, live func() map[string]ses
 	}
 	nodes, _, _ := orgTree()
 	var pending []string
-	for name := range nodes {
+	for name, node := range nodes {
+		if !node.Orchestrator {
+			continue // a worker with sessions under it gets no scorecard (orgTree)
+		}
 		r := recs[name]
 		if r.Day != day && now.Sub(r.Failed) >= scorecardRetry {
 			pending = append(pending, name)

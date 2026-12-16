@@ -404,7 +404,8 @@ func runWatch(args []string, checkOnly bool) int {
 	fs := flag.NewFlagSet("watch", flag.ContinueOnError)
 	interval := fs.Duration("interval", 3*time.Minute, "time between full passes, and between checks of the running sessions (on their own clock, so a slow pass never holds them up)")
 	author := fs.String("author", "", "PR author (default: the user gh is logged in as)")
-	owner := fs.String("owner", "", "GitHub owner (org or user) whose repos to watch (default: every owner)")
+	owner := new(string)
+	fs.Var(ownersFlag{owner}, "owner", "GitHub owner (org or user) whose repos to watch; repeat it or separate with commas for several (--owner a,b --owner c); default: every owner")
 	once := fs.Bool("once", false, "make one pass and exit")
 	noNudge := fs.Bool("no-nudge", false, "don't tell the sessions that claimed PRs (ccs claim) about failing checks, conflicts or new unanswered review threads, nor stalled sessions about their open unblocked todos")
 	selfLogins := fs.String("self-logins", "", "comma-separated GitHub logins whose replies also answer a review thread (bots or co-authors acting for you), besides --author")
@@ -816,9 +817,13 @@ func afterPass(nudge bool) {
 }
 
 // WatchPass makes one pass: fetch, diff against the saved state, emit,
-// save. With no saved state (or one for another author/owner) it only
-// records what it finds and emits watch_started, so the first pass doesn't
-// report every PR as news. A search that fails leaves the state untouched.
+// save. With no saved state (or one for another author) it only records
+// what it finds and emits watch_started, so the first pass doesn't report
+// every PR as news. owner is an owner set (OwnerSet); when it differs from
+// the state's, only the PRs in the owners' repos the state didn't cover
+// are recorded that way (joined), those of owners no longer watched are
+// forgotten without events, and the rest are diffed as usual. A search
+// that fails leaves the state untouched.
 func WatchPass(author, owner string, now time.Time) error {
 	return watchPass(author, owner, now, passOpts{})
 }
@@ -847,10 +852,25 @@ type passOpts struct {
 func (o passOpts) reads(pr string) bool { return slices.Contains(o.quick, pr) }
 
 func watchPass(author, owner string, now time.Time, opts passOpts) error {
+	owner = OwnerSet(owner)
 	old, ok := LoadPRWatchState()
-	seeding := !ok || old.Author != author || old.Owner != owner
-	if seeding && opts.quick != nil {
+	seeding := !ok || old.Author != author
+	reowned := !seeding && !sameOwners(old.Owner, owner)
+	if (seeding || reowned) && opts.quick != nil {
 		return errors.New("a quick pass needs a full pass's state first")
+	}
+	// joined says a PR is in a repo this pass covers and the state didn't
+	// (every repo when seeding): recorded quietly, as a first pass records
+	// everything, so a newly watched owner's PRs aren't news.
+	joined := func(string) bool { return seeding }
+	if reowned {
+		was := old.Owner
+		joined = func(repo string) bool { return !ownersCover(was, repo) }
+		for u, p := range old.PRs { // an owner no longer watched: forgotten, not ended
+			if !ownersCover(owner, p.Repo) {
+				delete(old.PRs, u)
+			}
+		}
 	}
 	if !seeding && gapped(old, now, opts.gapAfter) {
 		// After a gap: a full pass, whatever woke it, and it catches up.
@@ -989,7 +1009,7 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 				c.BlockedBy = order.unmet(p.URL) // a dependency declared since still holds it
 				c.ClosedAfter = order.closedAfter(p.URL)
 				next.PRs[p.URL] = &c
-				if !seeding && o.State == "open" {
+				if !joined(p.Repo) && o.State == "open" {
 					orderEvents(&c, o)
 				}
 			}
@@ -1017,11 +1037,11 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 				n.OpenedBy, n.Origin = by, OriginLocal
 			} else if by := clouds.opener(n); by != nil {
 				n.OpenedBy, n.Origin = by, OriginCloud
-			} else if !seeding && (o == nil || o.State != "open") {
+			} else if !joined(p.Repo) && (o == nil || o.State != "open") {
 				n.Origin = OriginNotLocal // until a gh pr create whose result came late says otherwise
 			}
 		}
-		if seeding {
+		if joined(p.Repo) {
 			// Awaiting review already: said now, so a consumer starting
 			// with the watcher knows (once per head, as ever).
 			if n.NeedsReview() && stillNeedsReview(n) {
@@ -1134,7 +1154,7 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 			n.Head, n.OpenedBy, n.Origin = o.Head, o.OpenedBy, o.Origin
 		}
 		next.PRs[p.URL] = &n
-		if !seeding {
+		if !joined(p.Repo) {
 			n.MergedBy, n.Merge = local.merger(&n, parseTime(n.MergedAt))
 			endAt := endedCatchUp(&events, &n, o, opts.catchUp, old.Updated, now)
 			notNeeded(&n, o)
@@ -1209,8 +1229,14 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 		events = caughtUpOrder(events)
 		state.LogActivity("pr watch: caught up after %s without a full pass", now.Sub(old.Updated).Round(time.Second))
 	}
-	if seeding {
-		events = append([]PREvent{{At: now.UTC().Format(time.RFC3339), Event: "watch_started", Review: fmt.Sprintf("%d open PRs by %s in %s", len(open), author, cmp.Or(owner, "any owner"))}}, events...)
+	if seeding || reowned {
+		// Also when the owners change: what's watched starts afresh, and
+		// the newly watched owners' PRs were recorded without events.
+		what := fmt.Sprintf("%d open PRs by %s in %s", len(open), author, ownerText(owner))
+		if reowned {
+			what += " (was " + ownerText(old.Owner) + ")"
+		}
+		events = append([]PREvent{{At: now.UTC().Format(time.RFC3339), Event: "watch_started", Review: what}}, events...)
 	}
 	if ghStopped() {
 		// Told to stop mid-pass: what gh didn't answer would read as failed
@@ -1352,7 +1378,7 @@ var boardLogin struct {
 var BoardPRs = func(now time.Time) (Board, error) {
 	author, owner := "", ""
 	if st, ok := LoadPRWatchState(); ok {
-		author, owner = st.Author, st.Owner
+		author, owner = st.Author, OwnerSet(st.Owner)
 	} else {
 		boardLogin.Lock()
 		author = boardLogin.login
@@ -1509,12 +1535,13 @@ func defaultAuthor(author *string) error {
 	return nil
 }
 
-// searchPRs is gh search prs for author's PRs in owner's repos, with extra
+// searchPRs is gh search prs for author's PRs in the repos of owner (an
+// owner set, OwnerSet), in one search however many owners it has, with extra
 // filters; blank or malformed entries are dropped.
 func searchPRs(author, owner string, filters ...string) ([]WatchedPR, error) {
 	args := []string{"search", "prs", "--author", author}
-	if owner != "" { // else every owner's repos
-		args = append(args, "--owner", owner)
+	for _, o := range ownerList(owner) { // none: every owner's repos
+		args = append(args, "--owner", o) // gh ORs them in one search
 	}
 	args = append(append(args, "--sort", "updated", "--limit", "200", "--json", "url,title,number,repository,isDraft,updatedAt,createdAt,closedAt"), filters...)
 	out, err := ghCall(args...)
@@ -2932,7 +2959,7 @@ func prsFetchLock() string { return filepath.Join(filepath.Dir(state.SettingsPat
 func loadPRsFetch(author, owner string) (prsFetch, bool) {
 	var f prsFetch
 	b, err := os.ReadFile(prsFetchPath())
-	if err != nil || json.Unmarshal(b, &f) != nil || f.Author != author || f.Owner != owner {
+	if err != nil || json.Unmarshal(b, &f) != nil || f.Author != author || !sameOwners(f.Owner, owner) {
 		return prsFetch{}, false
 	}
 	return f, true
@@ -3002,7 +3029,7 @@ var EndState = func(pr string) (string, error) {
 // sessions and of PRs the state knows merged or closed.
 func PRsList(author, owner string, offline bool, now time.Time) (PRsReport, error) {
 	st, ok := LoadPRWatchState()
-	ok = ok && st.Author == author && st.Owner == owner
+	ok = ok && st.Author == author && sameOwners(st.Owner, owner)
 	var rep PRsReport
 	open := map[string]*WatchedPR{}
 	ended := map[string]bool{}
@@ -3174,7 +3201,7 @@ func OpenPRsByOwner() (map[string][]PRRow, bool) {
 	prs := st.PRs
 	// ccs prs's shared fetch when it is newer, or the only answer: the
 	// lookup order every PR reader shares (lookupPRs), still read only.
-	if f, fok := cachedFetch(); fok && (!ok || f.Updated.After(st.Updated) && f.Author == st.Author && f.Owner == st.Owner) {
+	if f, fok := cachedFetch(); fok && (!ok || f.Updated.After(st.Updated) && f.Author == st.Author && sameOwners(f.Owner, st.Owner)) {
 		prs, ok = f.PRs, true
 	}
 	if !ok {
@@ -3357,7 +3384,8 @@ func RunPRs(args []string, stdout, stderr io.Writer) int {
 	line := fs.Bool("statusline", false, "print one short line of counts from saved state, without asking GitHub")
 	offline := fs.Bool("offline", false, "list from ccs watch's saved state only, however old, never asking GitHub")
 	author := fs.String("author", "", "PR author (default: the user gh is logged in as, or the running ccs watch's)")
-	owner := fs.String("owner", "", "GitHub owner (org or user) whose repos to list (default: every owner, or the running ccs watch's)")
+	owner := new(string)
+	fs.Var(ownersFlag{owner}, "owner", "GitHub owner (org or user) whose repos to list; repeat it or separate with commas for several; default: every owner, or the running ccs watch's")
 	claudeID := fs.String("claude-session-id", "", "only the PRs this Claude Code session claims")
 	codexID := fs.String("codex-session-id", "", "only the PRs this Codex session (thread id) claims")
 	agyID := fs.String("agy-session-id", "", "only the PRs this agy session (conversation id) claims")
@@ -3389,8 +3417,8 @@ func RunPRs(args []string, stdout, stderr io.Writer) int {
 	if *author == "" {
 		ownerSet := false
 		fs.Visit(func(f *flag.Flag) { ownerSet = ownerSet || f.Name == "owner" })
-		if st, ok := LoadPRWatchState(); ok && (!ownerSet || st.Owner == *owner) {
-			*author, *owner = st.Author, st.Owner
+		if st, ok := LoadPRWatchState(); ok && (!ownerSet || sameOwners(st.Owner, *owner)) {
+			*author, *owner = st.Author, OwnerSet(st.Owner)
 		} else if *line {
 			return 0 // nothing saved to count, and no network
 		} else if !*offline { // offline with nothing saved: an empty list, never asking gh who you are

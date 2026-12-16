@@ -1446,6 +1446,7 @@ func (m model) prScreenShortcuts() [][2]string {
 	case !sc.pane:
 		add("↑↓ j k", "move through your PRs; the right pane follows, no Enter needed")
 		add("g G", "the first / last PR")
+		add("pgup pgdn", "half a page of PRs")
 		add(keyEnter+" →", "give the right pane the keys")
 		add("/", "filter the PRs (esc clears the filter, then closes the screen)")
 		add("r", "ask for your PRs again")

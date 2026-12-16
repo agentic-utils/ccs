@@ -84,6 +84,37 @@ func TestHelpTextListsEveryKey(t *testing.T) {
 	}
 }
 
+// TestHelpNamesSubcommandFlags keeps --help's synopses in step with flags
+// the subcommands parse, which it has lagged before.
+func TestHelpNamesSubcommandFlags(t *testing.T) {
+	var buf bytes.Buffer
+	old := os.Stdout
+	r, w, _ := os.Pipe()
+	os.Stdout = w
+	printHelp()
+	w.Close()
+	os.Stdout = old
+	buf.ReadFrom(r)
+	for _, want := range []string{
+		"ccs close [--force | --handover] [--todos move|leave] [--timeout 2m] <name>",
+		"ccs restart [--force] [--account <slot>] [--timeout 2m] <name>",
+		"[--force] [--timeout 2m]", // ccs switch
+		"--resume <id> [--force]",  // ccs launch
+		"[--orchestrator <name>] [--json] [--no-save]",
+		"--take", "--offline",
+		"ccs serve --preview",
+		"StopFailure", "ConfigChange",
+		"out of date", // ccs hook status
+	} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("--help should say %q", want)
+		}
+	}
+	if strings.Contains(buf.String(), "install|uninstall [--print]") {
+		t.Error("--help offers --print with uninstall, which prints the install text")
+	}
+}
+
 func TestWithEnvClaudeArgs(t *testing.T) {
 	got := withEnvClaudeArgs("  --mcp-config /a.json\t--x ", []string{"--plan"})
 	want := []string{"--mcp-config", "/a.json", "--x", "--plan"}

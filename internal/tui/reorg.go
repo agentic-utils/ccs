@@ -1130,7 +1130,7 @@ func runReorgCLI(args []string, stdin io.Reader, stdout, stderr io.Writer, inter
 		case "--yes", "-y":
 			yes = true
 		default:
-			fmt.Fprintf(stderr, "usage: ccs reorg [--dry-run] [--yes] | --undo\n  regroups every session by topic with one Sonnet call, so no orchestrator looks after more than %d topics.\n  Shows the plan and asks before it launches orchestrators and tells live sessions who they report to.\n  --dry-run shows the plan only; --yes applies it without asking.\n  --undo puts back the parent records the last reorg wrote, after showing when it ran and asking (--yes skips);\n  launches and adopts since stay, and sessions it launched keep running\n", reorgMaxTopics)
+			fmt.Fprintf(stderr, "usage: ccs reorg [--dry-run] [--yes] | --undo\n  regroups the running sessions, and those closed in the last 7 days, by topic with one Sonnet call, so no orchestrator looks after more than %d topics.\n  Shows the plan and asks before it launches orchestrators and tells live sessions who they report to.\n  --dry-run shows the plan only; --yes applies it without asking.\n  --undo puts back the parent records the last reorg wrote, after showing when it ran and asking (--yes skips);\n  launches and adopts since stay, and sessions it launched keep running\n", reorgMaxTopics)
 			return 2
 		}
 	}

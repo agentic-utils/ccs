@@ -107,14 +107,24 @@ func procArgs(pid int) string {
 
 // parseProcArgs reads a kern.procargs2 buffer; see procArgs.
 func parseProcArgs(b []byte) string {
-	if len(b) < 4 {
+	args := procArgv(b)
+	if len(args) == 0 {
 		return ""
+	}
+	return psVis(strings.Join(args, " "))
+}
+
+// procArgv is the arguments in a kern.procargs2 buffer, each whole, nil when
+// it can't be read.
+func procArgv(b []byte) []string {
+	if len(b) < 4 {
+		return nil
 	}
 	argc := int(binary.LittleEndian.Uint32(b))
 	b = b[4:]
 	end := strings.IndexByte(string(b), 0) // past the executable's path
 	if end < 0 || argc <= 0 {
-		return ""
+		return nil
 	}
 	b = b[end:]
 	for len(b) > 0 && b[0] == 0 {
@@ -130,7 +140,20 @@ func parseProcArgs(b []byte) string {
 		args = append(args, string(b[:end]))
 		b = b[end+1:]
 	}
-	return psVis(strings.Join(args, " "))
+	return args
+}
+
+// readArgv is pid's arguments from kern.procargs2; see Argv.
+func readArgv(pid int) ([]string, error) {
+	b, err := unix.SysctlRaw("kern.procargs2", pid)
+	if err != nil {
+		return nil, err
+	}
+	args := procArgv(b)
+	if len(args) == 0 {
+		return nil, fmt.Errorf("no arguments for pid %d", pid)
+	}
+	return args, nil
 }
 
 // psVis writes control characters as ps does, \ooo in octal (a newline in

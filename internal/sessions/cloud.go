@@ -166,32 +166,23 @@ func IsCloudLaunch(args []string) bool {
 	return false
 }
 
-// cloudLaunchPIDs is which of pids run claude --cloud, from the shared
-// process listing.
+// cloudLaunchPIDs is which of pids run claude --cloud, from each one's
+// own arguments (proc.Argv), never a process listing's text: split on
+// spaces, that turns a running session's brief into words, and a brief that
+// mentions --cloud would drop the session from the scan. A process whose
+// arguments can't be read isn't a launch: a launcher shown for its few
+// seconds is better than a session hidden.
 func cloudLaunchPIDs(pids map[int]bool) map[int]bool {
-	if len(pids) == 0 {
-		return nil
-	}
-	out, err := proc.PsAll()
-	if err != nil {
-		return nil
-	}
 	var found map[int]bool
-	for _, line := range strings.Split(out, "\n") {
-		f := strings.Fields(line)
-		if len(f) < 4 {
+	for pid := range pids {
+		args, err := proc.Argv(pid)
+		if err != nil || !IsCloudLaunch(args) {
 			continue
 		}
-		var pid int
-		if _, err := fmt.Sscan(f[0], &pid); err != nil || !pids[pid] {
-			continue
+		if found == nil {
+			found = map[int]bool{}
 		}
-		if IsCloudLaunch(f[2:]) {
-			if found == nil {
-				found = map[int]bool{}
-			}
-			found[pid] = true
-		}
+		found[pid] = true
 	}
 	return found
 }

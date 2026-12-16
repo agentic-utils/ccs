@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -183,24 +184,42 @@ func TestGitHubRepo(t *testing.T) {
 }
 
 // claude --cloud writes a session file for the seconds it runs: the scan
-// leaves it out, so it never shows as a stray session.
+// leaves it out, so it never shows as a stray session. A session whose
+// brief only mentions --cloud is a session like any other: its arguments
+// are read whole (proc.Argv), never split from a listing's text.
 func TestScanSessionsHidesClaudeCloud(t *testing.T) {
 	home := t.TempDir()
-	oldDir, oldHomes, oldStarts, oldPs := GetSessionsDir, ProfileHomes, proc.ProcessStartTimes, proc.PsAll
+	oldDir, oldHomes, oldStarts, oldArgv := GetSessionsDir, ProfileHomes, proc.ProcessStartTimes, proc.Argv
 	t.Cleanup(func() {
-		GetSessionsDir, ProfileHomes, proc.ProcessStartTimes, proc.PsAll = oldDir, oldHomes, oldStarts, oldPs
+		GetSessionsDir, ProfileHomes, proc.ProcessStartTimes, proc.Argv = oldDir, oldHomes, oldStarts, oldArgv
 	})
 	dir := filepath.Join(home, "sessions")
 	GetSessionsDir = func() string { return dir }
 	ProfileHomes = func() []string { return nil }
 	os.MkdirAll(dir, 0o755)
-	cloud, local := os.Getpid(), os.Getppid() // alive for the whole test
-	start := time.Date(2026, 11, 2, 21, 20, 3, 0, time.UTC)
-	proc.ProcessStartTimes = func(map[string]int) map[int]time.Time { return map[int]time.Time{cloud: start, local: start} }
-	proc.PsAll = func() (string, error) {
-		return fmt.Sprintf("%d ttys001 /made/up/claude --cloud fix-it --name made-up\n%d ttys002 /made/up/claude --name made-up-local\n", cloud, local), nil
+	// Each alive for the whole test.
+	sleeper := exec.Command("sleep", "60")
+	if err := sleeper.Start(); err != nil {
+		t.Fatal(err)
 	}
-	for pid, id := range map[int]string{cloud: "sess-cloud-launch", local: "sess-local"} {
+	t.Cleanup(func() { sleeper.Process.Kill(); sleeper.Wait() })
+	cloud, local, mentions := os.Getpid(), os.Getppid(), sleeper.Process.Pid
+	start := time.Date(2026, 11, 2, 21, 20, 3, 0, time.UTC)
+	proc.ProcessStartTimes = func(map[string]int) map[int]time.Time {
+		return map[int]time.Time{cloud: start, local: start, mentions: start}
+	}
+	proc.Argv = func(pid int) ([]string, error) {
+		switch pid {
+		case cloud:
+			return []string{"/made/up/claude", "--cloud", "fix it", "--name", "made-up"}, nil
+		case local:
+			return []string{"/made/up/claude", "--name", "made-up-local"}, nil
+		case mentions:
+			return []string{"/made/up/claude", "--name", "made-up-worker", "Teach ccs launch --cloud a preamble.\nRun claude --cloud only through ccs."}, nil
+		}
+		return nil, errors.New("no such process")
+	}
+	for pid, id := range map[int]string{cloud: "sess-cloud-launch", local: "sess-local", mentions: "sess-mentions-cloud"} {
 		body := fmt.Sprintf(`{"pid":%d,"sessionId":%q,"procStart":%q,"status":"idle","name":"auto-name"}`, pid, id, start.Format(time.ANSIC))
 		os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d.json", pid)), []byte(body), 0o600)
 	}
@@ -210,6 +229,27 @@ func TestScanSessionsHidesClaudeCloud(t *testing.T) {
 	}
 	if _, ok := live["sess-local"]; !ok {
 		t.Error("the local session is gone too")
+	}
+	if _, ok := live["sess-mentions-cloud"]; !ok {
+		t.Error("a session whose brief mentions --cloud was dropped as a cloud launch")
+	}
+}
+
+func TestCloudLaunchPIDsReadsWholeArguments(t *testing.T) {
+	old := proc.Argv
+	t.Cleanup(func() { proc.Argv = old })
+	proc.Argv = func(pid int) ([]string, error) {
+		switch pid {
+		case 10:
+			return []string{"claude", "--cloud", "x"}, nil
+		case 11: // the brief names the option, as one argument
+			return []string{"claude", "--name", "w", "use claude --cloud via ccs launch --cloud"}, nil
+		}
+		return nil, errors.New("unreadable")
+	}
+	got := cloudLaunchPIDs(map[int]bool{10: true, 11: true, 12: true})
+	if len(got) != 1 || !got[10] {
+		t.Errorf("cloudLaunchPIDs = %v, want only 10", got)
 	}
 }
 

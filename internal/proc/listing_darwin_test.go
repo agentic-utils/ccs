@@ -22,6 +22,20 @@ func TestParseProcArgs(t *testing.T) {
 	}
 }
 
+// procArgv keeps each argument whole, spaces and all.
+func TestProcArgv(t *testing.T) {
+	buf := binary.LittleEndian.AppendUint32(nil, 4)
+	buf = append(buf, "/made/up/claude\x00\x00claude\x00--name\x00w\x00a brief about --cloud\x00HOME=/x\x00"...)
+	got := procArgv(buf)
+	if want := []string{"claude", "--name", "w", "a brief about --cloud"}; strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("procArgv = %q, want %q", got, want)
+	}
+	// This test's own process.
+	if args, err := Argv(os.Getpid()); err != nil || len(args) == 0 || args[0] != os.Args[0] {
+		t.Errorf("Argv(self) = %q, %v; want it to start %q", args, err, os.Args[0])
+	}
+}
+
 // The in-process listing has this test's own process as ps would print it.
 func TestSysListingHasThisProcess(t *testing.T) {
 	rows, err := sysListing()

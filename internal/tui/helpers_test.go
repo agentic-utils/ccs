@@ -135,6 +135,7 @@ func TestMain(m *testing.M) {
 	agyHooksOutOfDate = func() []string { return nil }
 	codexHookOn = func() bool { return false } // never the real Codex hooks.json
 	proc.PsAll = func() (string, error) { return "", nil }
+	proc.Argv = func(int) ([]string, error) { return nil, errors.New("no process arguments in tests") }
 	serveStatus = func() mcp.ServiceStatus { return mcp.ServiceStatus{} } // never launchd
 	mcp.Launchctl = func(...string) (string, error) { return "", errors.New("tests run no launchctl") }
 	proc.PsTree = func() (string, error) { return "", nil } // never the machine's own processes

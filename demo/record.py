@@ -326,10 +326,15 @@ def main():
         (2.4, DOWN),           # a worker with a PR ready to merge
         (2.0, "\x0f"),         # ^O its links and PRs
         (2.2, ESC),
-        (1.0, "\x07"),         # ^G: every open PR, grouped ready, needs you, waiting, draft
-        (2.4, DOWN),
-        (1.0, ENTER),          # Enter: that PR's details in place
-        (3.0, ESC),            # close
+        (1.0, "\x07"),         # ^G: the PR screen, every open PR grouped on the left, the selected one on the right
+        (2.6, DOWN),           # the right pane follows the selection, with no Enter
+        (2.4, "\t"),           # Tab: its diff, every file in one stream
+        (2.0, "n"),            # n: the next file
+        (1.4, "]"),            # ]: the next change
+        (1.6, "\t"),           # Tab: back to the conversation
+        (1.6, "a"),            # a: approve it? asks y/n first
+        (1.8, "n"),            # n: not approved
+        (1.4, "\x07"),         # ^G: back to the sessions
         (1.0, "\x14s"),        # ^T S: every step of each turn
         (2.4, "\x14s"),        # ^T S again: folded to the prompt and the reply
         (1.8, ESC),            # back to the search

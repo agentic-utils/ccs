@@ -864,7 +864,7 @@ var cliCommands = map[string]stats.Feature{
 // backgroundHooks are the hooks Claude Code, Codex and agy run on their own:
 // machinery, counted under bg. ccs hook's other subcommands are a person's.
 var backgroundHooks = map[string]stats.Feature{
-	"permission": "bg.hook_permission", "pre-tool": "bg.hook_pre_tool", "stop": "bg.hook_stop",
+	"permission": "bg.hook_permission", "pre-tool": "bg.hook_pre_tool", "stop": "bg.hook_stop", "stop-failure": "bg.hook_stop_failure",
 	"session-start": "bg.hook_session_start", "config-change": "bg.hook_config_change",
 	"agy-question": "bg.hook_agy_question", "agy-inbox": "bg.hook_agy_inbox", "codex-question": "bg.hook_codex_question",
 }

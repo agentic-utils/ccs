@@ -275,6 +275,7 @@ var Registry = []Info{
 	{"bg.hook_permission", "ccs hook permission: a Claude Code permission prompt or question"},
 	{"bg.hook_pre_tool", "ccs hook pre-tool: a Claude Code tool call"},
 	{"bg.hook_stop", "ccs hook stop: a Claude Code turn ended"},
+	{"bg.hook_stop_failure", "ccs hook stop-failure: a Claude Code turn ended on an API error"},
 	{"bg.hook_session_start", "ccs hook session-start: a Claude Code session started"},
 	{"bg.hook_config_change", "ccs hook config-change: Claude Code's settings changed"},
 	{"bg.hook_agy_question", "ccs hook agy-question: an agy question"},

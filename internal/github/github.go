@@ -19,7 +19,6 @@ import (
 	"maps"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -307,9 +306,16 @@ func PREventsPath() string {
 	return filepath.Join(filepath.Dir(state.UpdateLogPath), "pr-events.jsonl")
 }
 
-// RunGH runs gh; tests stub it.
-var RunGH = func(args ...string) ([]byte, error) {
-	out, err := proc.RunBounded(30*time.Second, nil, "gh", args...)
+// RunGH runs gh; tests stub it. It honours ghContext: once ccs watch is
+// told to stop, gh isn't started and a running gh is killed.
+var RunGH = defaultRunGH
+
+func defaultRunGH(args ...string) ([]byte, error) {
+	ctx := ghContext()
+	out, err := proc.RunBoundedCtx(ctx, 30*time.Second, nil, "gh", args...)
+	if ctx.Err() != nil && err != nil {
+		return out, fmt.Errorf("%w: %w", ErrStopped, err)
+	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && len(exit.Stderr) > 0 {
 		err = fmt.Errorf("%w: %s", err, strings.TrimSpace(string(exit.Stderr)))
@@ -437,23 +443,41 @@ func runWatch(args []string, checkOnly bool) int {
 	if err != nil {
 		return watchLockRefused(err)
 	}
-	defer lock.Close()
+	defer lock.Close() // last: released once everything below has finished
+	// SIGTERM, SIGINT or SIGHUP cancels stopped, which every wait, back-off
+	// and gh call honours (ghContext), so ccs watch is out within about
+	// stopGrace. Caught once: a second signal stops it at once.
+	stopped, cancel := watchStopContext()
+	defer cancel()
+	go func() { <-stopped.Done(); cancel() }()
+	defer setGHContext(stopped)()
+	// exitBy is when the waits at exit give up, counted from the first to
+	// ask, so together they take stopGrace, not each of them.
+	exitBy := sync.OnceValue(func() time.Time { return time.Now().Add(stopGrace) })
 	var st *Streamer
-	stopped := context.Background()
 	if *streams && !*once {
 		st = NewStreamer(max(*streamsMax, 0))
-		defer st.Close() // every subscription deleted, whatever the exit
-		var cancel context.CancelFunc
-		stopped, cancel = signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
-		defer cancel()
-		go func() { <-stopped.Done(); cancel() }() // caught once: a second signal stops it at once
+		// Every subscription deleted, whatever the exit; told to stop, in
+		// stopGrace at most, the rest recorded for the next run.
+		defer func() {
+			wait := streamCloseWait
+			if stopped.Err() != nil {
+				wait = max(time.Until(exitBy()), stopGrace/4)
+			}
+			// gh calls stopped with the watch: the deletes get their own
+			// time, and are killed at its end.
+			ctx, end := context.WithTimeout(context.Background(), wait)
+			defer end()
+			defer setGHContext(ctx)()
+			st.CloseWithin(wait)
+		}()
 	}
 	takeCallCounts()
 	var tick func() // one session tick: triage, events and reaping
 	if f := SessionTick; f != nil && (!*noSessionEvents || !*noScorecard) {
 		tick = func() {
 			o := SessionTickOpts{StallAfter: *stallAfter, ReapAfter: *reapAfter, Now: time.Now(), NudgeTodos: !*noNudge, TreeWidth: !*noTreeWidth,
-				NoEvents: *noSessionEvents, Scorecard: !*noScorecard, ScorecardAt: at}
+				NoEvents: *noSessionEvents, Scorecard: !*noScorecard, ScorecardAt: at, Stopped: stopped}
 			if *noReap || *reapAfter <= 0 {
 				o.ReapAfter = 0
 			}
@@ -471,14 +495,25 @@ func runWatch(args []string, checkOnly bool) int {
 		ctx, stopTicks := context.WithCancel(stopped)
 		done := make(chan struct{})
 		go func() { defer close(done); sessionTicks(ctx, *interval, tick) }()
-		defer func() { stopTicks(); <-done }()
+		defer func() {
+			stopTicks()
+			if stopped.Err() == nil {
+				<-done
+			} else if !waitBy(done, exitBy()) {
+				// Its files are written whole (temp file and rename), so
+				// leaving it mid-tick loses that tick, never a file.
+				state.LogActivity("pr watch: stopping with a session tick still running")
+			}
+		}()
 	}
 	for {
 		start := time.Now()
 		if err := watchPass(*author, *owner, start, passOpts{streams: st, gapAfter: CatchUpAfter(*interval)}); err != nil {
-			fmt.Fprintln(os.Stderr, "ccs watch:", err)
-			state.LogActivity("pr watch: %v", err)
-		} else {
+			if stopped.Err() == nil || !errors.Is(err, ErrStopped) {
+				fmt.Fprintln(os.Stderr, "ccs watch:", err)
+				state.LogActivity("pr watch: %v", err)
+			}
+		} else if stopped.Err() == nil {
 			afterPass(!*noNudge)
 			if s, ok := LoadPRWatchState(); ok && st != nil && stopped.Err() == nil {
 				st.Sync(stopped, s, time.Now())
@@ -486,33 +521,57 @@ func runWatch(args []string, checkOnly bool) int {
 		}
 		logPassSpend("full", st, start)
 		if stopped.Err() != nil {
+			state.LogActivity("pr watch: stopped by a signal")
 			return 0
 		}
 		if *once {
 			if tick != nil {
-				tick() // --once: the sessions after the pass, as one pass of each
+				untilStopped(stopped, tick) // --once: the sessions after the pass, as one pass of each
 			}
 			if SessionTickDrain != nil {
-				SessionTickDrain() // closes the tick started finish before the process goes
+				untilStopped(stopped, SessionTickDrain) // closes the tick started finish before the process goes
 			}
 			return 0
 		}
 		if st == nil {
-			time.Sleep(*interval)
+			if !sleepCtx(stopped, *interval) {
+				state.LogActivity("pr watch: stopped by a signal")
+				return 0
+			}
 			continue
 		}
 		if !waitStreams(stopped, st, *interval, func(prs []string, parts map[string]readParts, first time.Time) {
 			at := time.Now()
 			if err := watchPass(*author, *owner, at, passOpts{streams: st, quick: prs, parts: parts, gapAfter: CatchUpAfter(*interval)}); err != nil {
-				fmt.Fprintln(os.Stderr, "ccs watch:", err)
-				state.LogActivity("pr watch: quick pass: %v", err)
+				if stopped.Err() == nil || !errors.Is(err, ErrStopped) {
+					fmt.Fprintln(os.Stderr, "ccs watch:", err)
+					state.LogActivity("pr watch: quick pass: %v", err)
+				}
+				return
+			}
+			if stopped.Err() != nil {
 				return
 			}
 			afterPass(!*noNudge)
 			state.LogActivity("pr watch: quick pass of %d PRs done %.1fs after the first event", len(prs), time.Since(first).Seconds())
 			logPassSpend("quick", st, at)
 		}) {
+			state.LogActivity("pr watch: stopped by a signal")
 			return 0
+		}
+	}
+}
+
+// untilStopped runs f, returning when it does or, once stopped ends, after
+// stopGrace at most: f is then left to the process's exit.
+func untilStopped(stopped context.Context, f func()) {
+	done := make(chan struct{})
+	go func() { defer close(done); f() }()
+	select {
+	case <-done:
+	case <-stopped.Done():
+		if !waitBy(done, time.Now().Add(stopGrace)) {
+			state.LogActivity("pr watch: stopping before a session tick finished")
 		}
 	}
 }
@@ -602,7 +661,14 @@ type SessionTickOpts struct {
 	// off with --no-scorecard).
 	Scorecard   bool
 	ScorecardAt time.Duration
+	// Stopped ends when ccs watch is told to stop: the tick then starts
+	// nothing it couldn't finish (no reaping, which closes sessions). Nil
+	// never ends.
+	Stopped context.Context
 }
+
+// Stopping says the tick's ccs watch has been told to stop.
+func (o SessionTickOpts) Stopping() bool { return o.Stopped != nil && o.Stopped.Err() != nil }
 
 // DefaultScorecardAt is --scorecard-at's default.
 const DefaultScorecardAt = "09:00"
@@ -1028,6 +1094,12 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 	}
 	if seeding {
 		events = append([]PREvent{{At: now.UTC().Format(time.RFC3339), Event: "watch_started", Review: fmt.Sprintf("%d open PRs by %s in %s", len(open), author, cmp.Or(owner, "any owner"))}}, events...)
+	}
+	if ghStopped() {
+		// Told to stop mid-pass: what gh didn't answer would read as failed
+		// lookups. Nothing is written, so the state stays the last whole
+		// pass's and the next run makes this one again.
+		return ErrStopped
 	}
 	if err := writePREvents(events); err != nil {
 		return fmt.Errorf("writing events: %w", err)

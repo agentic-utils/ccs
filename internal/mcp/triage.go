@@ -870,7 +870,8 @@ func WatchSessions(o github.SessionTickOpts) error {
 		// it there before triage reads the parents, so it can't be reaped.
 		sessions.DropOrchestratorParents()
 		rows := triageRows(liveConversations(scan()), live, now, stallAfter, false) // the state is a moment old
-		if o.ReapAfter > 0 {
+		// Never start closing a session on the way out.
+		if o.ReapAfter > 0 && !o.Stopping() {
 			reapIdle(rows, o.ReapAfter, now)
 		}
 		prev := map[string]sessionEventRec{}

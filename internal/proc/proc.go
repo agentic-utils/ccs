@@ -36,9 +36,27 @@ func RunCommand(timeout time.Duration, env []string, detach bool, name string, a
 	return RunCommandIn("", timeout, env, detach, name, args...)
 }
 
+// RunBoundedCtx is RunBounded that also stops when parent ends: the command
+// is killed and the error wraps parent's (context.Canceled once a caller is
+// told to stop), so a process shutting down never waits out a deadline.
+func RunBoundedCtx(parent context.Context, timeout time.Duration, env []string, name string, args ...string) ([]byte, error) {
+	if err := parent.Err(); err != nil {
+		return nil, fmt.Errorf("%s: not run: %w", name, err)
+	}
+	out, err := runCommand(parent, "", timeout, env, false, name, args...)
+	if perr := parent.Err(); perr != nil && err != nil && !errors.Is(err, perr) {
+		err = fmt.Errorf("%s: stopped: %w", name, perr)
+	}
+	return out, err
+}
+
 // RunCommandIn is runCommand in another folder.
 func RunCommandIn(dir string, timeout time.Duration, env []string, detach bool, name string, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	return runCommand(context.Background(), dir, timeout, env, detach, name, args...)
+}
+
+func runCommand(parent context.Context, dir string, timeout time.Duration, env []string, detach bool, name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir

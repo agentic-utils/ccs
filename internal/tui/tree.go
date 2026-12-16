@@ -495,7 +495,7 @@ func (m model) titleColour(it listItem) string {
 	if conv.Kind == transcript.KindSubagent {
 		return m.subagentTitleColour(conv)
 	}
-	if !m.live[conv.SessionID] {
+	if !m.live[conv.SessionID] { // a launch still starting too: dim, its mark and grey row say why
 		return "90"
 	}
 	switch m.waitSignal(conv) {
@@ -552,6 +552,12 @@ func (m model) stateMark(it listItem) (glyph, colour string) {
 		}
 		return idleGlyph, idleColour
 	}
+	if isLaunchRow(conv) { // still starting: waiting on its tab once it's been a while
+		if m.launchStuck(conv) {
+			return waitGlyph, waitColour
+		}
+		return busyGlyph, amber
+	}
 	if !m.live[conv.SessionID] {
 		return closedGlyph, closedColour
 	}
@@ -595,7 +601,7 @@ var foldsTop = true
 // and a value receiver copies all of it on every call, which made a sort
 // of 760 sessions five times slower (BenchmarkSortList).
 func (m *model) running(c transcript.Conversation) bool {
-	return m.live[c.SessionID] || codexSubagentBusy(c) || m.subagentAliveRow(c) || m.stillCooling(c)
+	return m.live[c.SessionID] || codexSubagentBusy(c) || m.subagentAliveRow(c) || isLaunchRow(c) || m.stillCooling(c)
 }
 
 // runningNow: c is running right now, for a search's order: open in claude

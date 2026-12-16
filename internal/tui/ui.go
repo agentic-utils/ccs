@@ -430,6 +430,9 @@ type model struct {
 	// Resumes still starting in a tab, with no session file yet (the live
 	// tick's sessions.ResumesStarting): Enter focuses their tab.
 	starting map[string]sessions.ResumeStart
+	// Launches still starting in a tab with no session registered, by
+	// their row's id (launching.go): each has a row of its own.
+	launching map[string]sessions.StartingTab
 }
 
 // mouseFragment spots the rest of a split mouse report that mouseLeak can't
@@ -2064,6 +2067,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.searchAfterOpen(msg.err == nil)
 		return m, nil
 
+	case launchFocusMsg:
+		m.applyLaunchFocus(msg)
+		m.searchAfterOpen(msg.found)
+		return m, nil
+
 	case focusDoneMsg:
 		m.resuming = false
 		if msg.starting {
@@ -2153,6 +2161,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if msg.subsKnown && msg.gen == m.gen && !m.prompting() {
 			msg.updated = append(msg.updated, m.applySubagents(msg.subRows, msg.subStats)...)
+		}
+		if msg.launchKnown && msg.gen == m.gen && !m.prompting() {
+			m.applyLaunching(msg.launching)
 		}
 		if len(msg.updated) > 0 && msg.gen == m.gen && !m.prompting() {
 			m.applyLive(msg.updated)
@@ -4798,6 +4809,9 @@ func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 	}
 	if _, ok := m.starting[conv.SessionID]; ok {
 		mid += " · " + startingText
+	}
+	if isLaunchRow(conv) {
+		mid += " · " + m.launchText(conv)
 	}
 	if n := len(m.copies(conv.SessionID)); n > 0 {
 		mid += " · " + copiesShort(n)

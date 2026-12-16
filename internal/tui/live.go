@@ -112,6 +112,10 @@ type liveMsg struct {
 	crashed sessions.Crashed
 	// Resumes still starting in a tab, by session id: none of them live.
 	starting map[string]sessions.ResumeStart
+	// Launches still starting in a tab with no session registered
+	// (launching.go), when launchKnown.
+	launching   []sessions.StartingTab
+	launchKnown bool
 }
 
 // agentsDue: whether this live tick asks claude agents, since ago was the last
@@ -177,6 +181,7 @@ func (m model) liveCmd(askAgents bool) tea.Cmd {
 			}
 		}
 		sessions.NoteCodexExecs(scanned)
+		msg.launching, msg.launchKnown = startingLaunches(scanned), true
 		msg.starting = resumesStarting()
 		for id := range msg.starting {
 			if live[id] {
@@ -396,6 +401,9 @@ func (m *model) opening(id string, fork bool) bool {
 // exited, or whose file can't be read right now, is reported instead of
 // resumed a second time.
 func (m *model) focusCmd(conv transcript.Conversation) tea.Cmd {
+	if isLaunchRow(conv) {
+		return m.launchFocusCmd(conv)
+	}
 	if conv.Kind == transcript.KindSubagent { // it runs inside its session: that's what opens
 		p, ok := m.subagentParentOf(conv)
 		if !ok {
@@ -433,6 +441,13 @@ func (m *model) focusCmd(conv transcript.Conversation) tea.Cmd {
 // a session resumed elsewhere since the last live tick is focused, not
 // resumed a second time. Forks always open a new session.
 func (m *model) resumeCmd(conv transcript.Conversation, fork bool) tea.Cmd {
+	if isLaunchRow(conv) {
+		if fork {
+			m.note(launchNote)
+			return nil
+		}
+		return m.launchFocusCmd(conv)
+	}
 	if conv.Kind == transcript.KindSubagent { // Enter opens its session; there's nothing of its own to fork
 		p, ok := m.subagentParentOf(conv)
 		if fork || !ok {

@@ -177,10 +177,17 @@ func (m *model) subagentParentOf(c transcript.Conversation) (transcript.Conversa
 // its own to fork, rename, prune, delete, pin or put away; says so with a
 // grey note.
 func (m *model) refuseSubagent() bool {
-	if len(m.filtered) == 0 || m.filtered[m.cursor].conv.Kind != transcript.KindSubagent {
+	if len(m.filtered) == 0 {
 		return false
 	}
-	m.note(subagentNote)
+	switch c := m.filtered[m.cursor].conv; {
+	case isLaunchRow(c): // nor has a launch still starting (launching.go)
+		m.note(launchNote)
+	case c.Kind == transcript.KindSubagent:
+		m.note(subagentNote)
+	default:
+		return false
+	}
 	return true
 }
 

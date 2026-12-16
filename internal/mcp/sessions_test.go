@@ -350,3 +350,57 @@ func TestSessionRowsCarryTheRecordedParent(t *testing.T) {
 		}
 	}
 }
+
+// A launch still starting in its tab, with no session registered from it,
+// is a row of its own in ccs sessions and list_sessions: starting, its tab,
+// and waiting on the user once it's been starting past the grace.
+func TestSessionsListLaunchesStillStarting(t *testing.T) {
+	now := time.Now()
+	old, oldLive := startingTabs, liveSessions
+	t.Cleanup(func() { startingTabs, liveSessions = old, oldLive })
+	startingTabs = func() []sessions.StartingTab {
+		return []sessions.StartingTab{
+			{Name: "made-up-stuck", Kind: "claude", TTY: "/dev/ttys070", Cwd: "/w/app", Since: now.Add(-5 * time.Minute)},
+			{Name: "made-up-fresh", Kind: "codex", TTY: "/dev/ttys071", Cwd: "/w/other", Since: now.Add(-5 * time.Second)},
+			{Name: "made-up-running", Kind: "claude", TTY: "/dev/ttys072", Since: now.Add(-time.Hour)},
+		}
+	}
+	live := map[string]sessions.LiveSession{"s-run": {PID: 1, Stat: sessions.SessionStat{Status: "idle", Name: "made-up-running"}}}
+	liveSessions = func() map[string]sessions.LiveSession { return live }
+	load := func() ([]transcript.Conversation, error) { return nil, nil }
+
+	var out, errs strings.Builder
+	if code := RunSessions([]string{"--json"}, &out, &errs, load); code != 0 {
+		t.Fatalf("exit %d: %s", code, errs.String())
+	}
+	var got struct {
+		Sessions []SessionRow `json:"sessions"`
+	}
+	if err := json.Unmarshal([]byte(out.String()), &got); err != nil || len(got.Sessions) != 3 {
+		t.Fatalf("the running session and two starting launches, no second row for a name that runs: %v\n%s", err, out.String())
+	}
+	if s := got.Sessions[0]; s.Name != "made-up-stuck" || s.Status != "starting" || s.TTY != "/dev/ttys070" || s.Cwd != "/w/app" || !s.Live || s.Session != "" {
+		t.Errorf("a stuck launch comes first, as waiting does: %+v", s)
+	}
+	if !strings.Contains(out.String(), `"status": "starting"`) || !strings.Contains(out.String(), `"tty": "/dev/ttys070"`) {
+		t.Errorf("field names are the interface: %s", out.String())
+	}
+
+	out.Reset()
+	RunSessions(nil, &out, &errs, load)
+	for _, want := range []string{"made-up-stuck · starting 5m: no session registered yet, most likely a folder-trust question in its tab (/dev/ttys070)",
+		"made-up-fresh · starting", "in its tab (/dev/ttys071)"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("text lacks %q:\n%s", want, out.String())
+		}
+	}
+
+	text, err := Call("list_sessions", nil, load)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, "Starting (launched, no session registered yet):") || !strings.Contains(text, "- made-up-stuck (claude, /w/app): starting 5m") ||
+		!strings.Contains(text, "- made-up-fresh (codex, /w/other)") || strings.Contains(text, "- made-up-running") {
+		t.Errorf("list_sessions lists the launches still starting first:\n%s", text)
+	}
+}

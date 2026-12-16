@@ -101,6 +101,7 @@ func TestMain(m *testing.M) {
 	sessions.URLHandlerApp = func() string { return "" }
 	// launch and close never touch real tabs or processes unless a test stubs them.
 	state.LaunchDir = func() string { return filepath.Join(dir, "launch") }
+	startingLaunches = func(map[string]sessions.LiveSession) []sessions.StartingTab { return nil } // no launch is starting unless a test says so
 	sessions.OpenLaunchTab = func(string) (string, error) { return "", errors.New("tests open no tabs") }
 	sessions.RetypeLauncher = func(string, string) error { return errors.New("tests type into no tabs") }
 	sessions.SendKey = func(sessions.Terminal, sessions.Key) error { return errors.New("tests press no keys") }

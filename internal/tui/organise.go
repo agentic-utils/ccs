@@ -111,7 +111,7 @@ func (m *model) noteSeen() (folds bool) {
 
 // markSeen records that you've looked at session id now.
 func (m *model) markSeen(id string) {
-	if m.marks != nil {
+	if m.marks != nil && !isLaunchID(id) { // a launch row isn't a session to remember
 		m.marks.Seen[id] = time.Now()
 		m.marks.save()
 	}

@@ -2,12 +2,14 @@ package mcp
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/agentic-utils/ccs/internal/sessions"
+	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
@@ -143,5 +145,63 @@ func TestNudgeTodosRetriesAFailure(t *testing.T) {
 	}
 	if nudgeTodos([]TriageRow{row}, t0.Add(todoNudgeRetry+time.Minute)); len(*sent) != 1 {
 		t.Error("retried after todoNudgeRetry")
+	}
+}
+
+// A session whose turns keep ending in an API error is nudged ever less
+// often (1h, 2h, 4h ...), its skips logged once a wait, and a turn that ends
+// without an error starts it again at the hourly pace.
+func TestNudgeTodosBacksOffOnAPIErrors(t *testing.T) {
+	listSetup(t, sessions.Caller{Name: "worker", ID: "w1"}, true)
+	sent := stubTodoNudges(t, nil)
+	t0 := time.Now()
+	sessions.AddItem(sessions.ListActor{Name: "worker", ID: "w1"}, sessions.ListOwner{Name: "worker", ID: "w1"}, "fix the flaky test", "", "", t0)
+	errored := TriageRow{Name: "worker", Session: "w1", Kind: "claude", Bucket: BucketStalled, Status: "idle", Idle: "1m", TodosOpen: 1, APIError: "server_error connection_failed"}
+	skips := func() int {
+		b, _ := os.ReadFile(state.ActivityLogPath)
+		return strings.Count(string(b), "todo nudge worker: skipped")
+	}
+	logged := skips()
+	step := func(at time.Duration, r TriageRow, want int, why string) {
+		t.Helper()
+		nudgeTodos([]TriageRow{r}, t0.Add(at))
+		if len(*sent) != want {
+			t.Fatalf("%s: %d nudges, want %d", why, len(*sent), want)
+		}
+	}
+
+	step(0, errored, 1, "the first nudge goes as usual")
+	step(61*time.Minute, errored, 1, "after a nudge that ended on an API error, it waits 2h")
+	if got := skips() - logged; got != 1 {
+		t.Errorf("the skip is logged: %d lines", got)
+	}
+	step(90*time.Minute, errored, 1, "still within 2h")
+	if got := skips() - logged; got != 1 {
+		t.Errorf("logged once a wait, not every pass: %d lines", got)
+	}
+	step(2*time.Hour+time.Minute, errored, 2, "nudged again after 2h")
+	step(5*time.Hour, errored, 2, "then waits 4h")
+	busy := errored
+	busy.Bucket, busy.Status, busy.APIError = BucketWorking, "busy", ""
+	step(5*time.Hour+time.Minute, busy, 2, "a busy turn has no error yet")
+	step(5*time.Hour+2*time.Minute, errored, 2, "a busy turn doesn't reset the backoff")
+	step(6*time.Hour+2*time.Minute, errored, 3, "nudged again after 4h")
+	if got := skips() - logged; got != 2 {
+		t.Errorf("one skip line for each wait: %d lines", got)
+	}
+
+	good := errored
+	good.Bucket, good.APIError = BucketIdle, ""
+	step(6*time.Hour+30*time.Minute, good, 3, "a good reply nudges nothing")
+	step(7*time.Hour+3*time.Minute, errored, 4, "after a good reply the next error waits only the hour")
+	step(8*time.Hour+4*time.Minute, errored, 4, "and backs off again from there")
+
+	for n, want := range map[int]time.Duration{0: time.Hour, 1: 2 * time.Hour, 3: todoNudgeErrMax, 10: todoNudgeErrMax} {
+		if got := todoNudgeWait(errored, todoNudgeRec{ErrNudges: n}); got != want {
+			t.Errorf("wait after %d errored nudges: %s, want %s", n, got, want)
+		}
+	}
+	if got := todoNudgeWait(good, todoNudgeRec{ErrNudges: 5}); got != todoNudgeEvery {
+		t.Errorf("no API error, the usual hour: %s", got)
 	}
 }

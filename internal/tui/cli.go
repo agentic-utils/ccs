@@ -366,6 +366,7 @@ Key bindings:
 func Main(v string) {
 	state.Version = v
 	args := os.Args[1:]
+	state.InstallCrashLog(args) // first: a panic anywhere after this, in any goroutine, lands in crash.log
 	recordCLI(args)
 
 	if len(args) > 0 && args[0] == "stats" {
@@ -611,7 +612,8 @@ func Main(v string) {
 	// Update as typed text; mouseLeak drops those before the search box.
 	go sessions.RefreshLinkApp()
 	m := initialModel(items, filterQuery, claudeFlags)
-	s := loadSettings() // the view it was left in
+	m.crashNote = unseenCrashNote() // a crash no ccs has mentioned: said once
+	s := loadSettings()             // the view it was left in
 	m.autoFocus, m.hideSidebar, m.launchAgent, m.realPane = s.AutoFocus, s.HideSidebar, s.LaunchAgent, s.RealPane
 	m.autoFocusTarget = s.AutoFocusTarget
 	m.sidebarOffset = s.SidebarOffset
@@ -705,7 +707,7 @@ func Main(v string) {
 	startWebWith(&m)        // before NewProgram copies m, so a failure shows; its requests wait for webSend below
 	// 30 frames a second, not bubbletea's 60: nothing ccs draws moves faster
 	// than its 250ms fast tick, and each frame is a full View.
-	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithReportFocus(), tea.WithFPS(tuiFPS), tea.WithOutput(eraseSavedLines{os.Stdout}))
+	p := tea.NewProgram(guarded{m}, tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithReportFocus(), tea.WithFPS(tuiFPS), tea.WithOutput(eraseSavedLines{os.Stdout}))
 	// The header says when ccs profile records this ccs. Never blocking:
 	// ^T Q starts and stops from Update, which a blocking Send would wait on.
 	profiling.SetOnChange(func() { go p.Send(profileChangedMsg{}) })
@@ -716,7 +718,7 @@ func Main(v string) {
 	stopProfiles() // a profile it's recording is written, never left on
 	stats.Flush()  // before any exec or exit below, which skip the background flush
 	// After a panic bubbletea hands back no model, only the error.
-	final, _ := finalModel.(model)
+	final, _ := unguard(finalModel).(model)
 	if stop := final.profileStop; stop != nil {
 		stop()
 	}

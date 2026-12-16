@@ -556,7 +556,7 @@ func (m *model) dispatchBang(conv transcript.Conversation, text string) tea.Cmd 
 		defer func() {
 			if r := recover(); r != nil {
 				transcript.RecoverWorkerValue(r)
-				msg = sendDoneMsg{id: id, note: "✗ Internal error, logged to " + transcript.WorkerPanicLog, err: errors.New("panic"), text: text}
+				msg = sendDoneMsg{id: id, note: "✗ Internal error, logged to " + transcript.WorkerPanicLog(), err: errors.New("panic"), text: text}
 			}
 		}()
 		word, _, _ := strings.Cut(text, " ")

@@ -316,7 +316,8 @@ func TestOwnPruneResetsParseState(t *testing.T) {
 
 func TestRecoverWorkerKeepsProcessAlive(t *testing.T) {
 	old := transcript.WorkerPanicLog
-	transcript.WorkerPanicLog = filepath.Join(t.TempDir(), "panic.log")
+	logPath := filepath.Join(t.TempDir(), "panic.log")
+	transcript.WorkerPanicLog = func() string { return logPath }
 	defer func() { transcript.WorkerPanicLog = old; transcript.WorkerPanicked.Store(false) }()
 	done := make(chan struct{})
 	go func() {
@@ -326,7 +327,7 @@ func TestRecoverWorkerKeepsProcessAlive(t *testing.T) {
 		_ = p.Size // nil dereference
 	}()
 	<-done
-	logged, _ := os.ReadFile(transcript.WorkerPanicLog)
+	logged, _ := os.ReadFile(logPath)
 	if !transcript.WorkerPanicked.Load() || !strings.Contains(string(logged), "nil pointer") {
 		t.Errorf("panic should be recovered and logged, got %q", logged)
 	}

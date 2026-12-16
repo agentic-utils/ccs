@@ -231,6 +231,9 @@ func limitReset(resource string, now time.Time) (time.Time, string) {
 	var a allowance
 	ok := false
 	for range probes {
+		if ghStopped() {
+			break // stopping: no answer, so the fallback
+		}
 		r, got := askAllowance(resource)
 		if !got {
 			continue
@@ -287,7 +290,7 @@ func recheckDue(resource string, now time.Time) bool {
 // backoff is dropped (for every process) and false is returned. No answer
 // keeps it.
 func stillSpent(resource string, until, now time.Time) bool {
-	if until.Sub(now) <= limitFallback || !recheckDue(resource, now) {
+	if until.Sub(now) <= limitFallback || ghStopped() || !recheckDue(resource, now) {
 		return true
 	}
 	a, ok := askAllowance(resource)
@@ -365,6 +368,9 @@ func noteRateLimit(resource string, until time.Time) {
 // limited it fails at once without running gh, and a rate-limit refusal
 // starts a backoff until GitHub's reset time.
 func ghCall(args ...string) ([]byte, error) {
+	if ghStopped() {
+		return nil, ErrStopped
+	}
 	resource := ghResource(args)
 	if until, ok := limitedUntil(resource, time.Now()); ok {
 		return nil, &RateLimitedError{Resource: resource, Until: until}

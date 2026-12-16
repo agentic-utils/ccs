@@ -530,7 +530,14 @@ func (s *Streamer) end(sub *streamSub) {
 // Close closes every stream, then deletes every subscription, at most
 // streamCloseWait in all: what isn't deleted by then is recorded for the
 // next run.
-func (s *Streamer) Close() {
+func (s *Streamer) Close() { s.CloseWithin(streamCloseWait) }
+
+// CloseWithin is Close in at most wait: ccs watch told to stop gives it
+// stopGrace.
+func (s *Streamer) CloseWithin(wait time.Duration) {
+	deadline, end := context.WithTimeout(context.Background(), wait)
+	defer end()
+	timeout := deadline.Done() // stays closed once it ends, so every wait below sees it
 	s.mu.Lock()
 	ids := s.undead
 	var subs []*streamSub
@@ -544,7 +551,10 @@ func (s *Streamer) Close() {
 	s.mu.Unlock()
 	s.stop()
 	for _, sub := range subs {
-		<-sub.done
+		select {
+		case <-sub.done:
+		case <-timeout: // a stream slow to end: its subscription is still deleted, or recorded
+		}
 	}
 	var mu sync.Mutex
 	left := map[string]bool{}
@@ -566,7 +576,6 @@ func (s *Streamer) Close() {
 			}
 		}()
 	}
-	timeout := time.After(streamCloseWait)
 feed:
 	for _, id := range ids {
 		select {

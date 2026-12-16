@@ -137,7 +137,7 @@ func boardOwner(r github.PRRow) string {
 // now, then repo#N, owner, age and title.
 func (m model) boardText(r github.PRRow, now time.Time) string {
 	p := m.prs[r.PR]
-	why := m.prWhy(p)
+	why := m.prWhyFor(r.PR, p)
 	glyph, colour := prMark(prGroup(p))
 	if p.State == "" {
 		colour = "90"
@@ -161,7 +161,7 @@ func (m model) boardLines(r github.PRRow, now time.Time) (string, string) {
 	if p.State == "" {
 		colour = "90"
 	}
-	why := m.prWhy(p)
+	why := m.prWhyFor(r.PR, p)
 	if p.State == "" && r.Outside { // only the search's word on it: say why there's no status
 		why, p.Title = r.Status, cmpOr(p.Title, r.Title)
 	}

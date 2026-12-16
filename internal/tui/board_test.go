@@ -549,7 +549,7 @@ func TestPRScreenTakesThePRActions(t *testing.T) {
 		t.Fatalf("the ready PR offers merge:\n%s", v)
 	}
 	m, cmd := chord(m, "m")
-	if m.prAsk != nil || m.prActing != boardReady {
+	if m.prAsk != nil || !acting(m, boardReady) {
 		t.Fatalf("^X M merges it at once: %+v", m.prAsk)
 	}
 	m = runCmd(t, m, cmd)

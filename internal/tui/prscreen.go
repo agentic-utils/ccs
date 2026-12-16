@@ -423,7 +423,7 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m, cmd, _ := m.prPopKey(k)
 		return m, cmd
 	}
-	m.prActNote, m.prActBad = "", false // shown until the next key
+	m.keySeen() // shown until the next key
 	if letter, ok := strings.CutPrefix(k, "^x "); ok {
 		if strings.Contains("mdcos", letter) && len(letter) == 1 {
 			m.popChord = true

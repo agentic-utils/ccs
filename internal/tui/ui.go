@@ -418,8 +418,9 @@ type model struct {
 	// PR actions on its PR rows (practions.go).
 	popChord     bool                   // ^X pressed in the popup: the next key picks a PR action
 	prAsk        *prAsk                 // an action waiting for y/n
-	prActing     string                 // the PR an action is running on
-	prActNote    string                 // the last action's outcome, until the next key
+	prActing     map[string]prRun       // the actions running, by PR (at most prActMax)
+	prDone       map[string]prOutcome   // each PR's last action's outcome, until a key is pressed while it shows
+	prActNote    string                 // a note on the last key (why it did nothing), until the next key
 	prActBad     bool                   // prActNote is a failure
 	prMergesWait *prMergesWait          // a merge key waiting for its repo's merge settings
 	prActedAt    map[string]time.Time   // when an action here last saw each PR's state

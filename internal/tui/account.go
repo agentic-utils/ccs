@@ -209,7 +209,7 @@ func (m *model) allowanceCmd() tea.Cmd {
 		defer func() {
 			if r := recover(); r != nil {
 				transcript.RecoverWorkerValue(r)
-				msg = allowanceMsg{err: fmt.Errorf("internal error, logged to %s", transcript.WorkerPanicLog)}
+				msg = allowanceMsg{err: fmt.Errorf("internal error, logged to %s", transcript.WorkerPanicLog())}
 			}
 		}()
 		limits, err := fetchAllowance(time.Now())
@@ -313,7 +313,7 @@ func (m *model) acctListCmd() tea.Cmd {
 		defer func() {
 			if r := recover(); r != nil {
 				transcript.RecoverWorkerValue(r)
-				msg = acctListMsg{err: fmt.Errorf("internal error, logged to %s", transcript.WorkerPanicLog)}
+				msg = acctListMsg{err: fmt.Errorf("internal error, logged to %s", transcript.WorkerPanicLog())}
 			}
 		}()
 		out, err := proc.RunBounded(15*time.Second, nil, bin, "list", "--json")
@@ -345,7 +345,7 @@ func (m *model) cswapActionCmd(what, done string, args ...string) tea.Cmd {
 		defer func() {
 			if r := recover(); r != nil {
 				transcript.RecoverWorkerValue(r)
-				msg = acctActionMsg{what: what, err: fmt.Errorf("internal error, logged to %s", transcript.WorkerPanicLog)}
+				msg = acctActionMsg{what: what, err: fmt.Errorf("internal error, logged to %s", transcript.WorkerPanicLog())}
 			}
 		}()
 		out, err := proc.RunCommand(60*time.Second, nil, true, bin, args...)

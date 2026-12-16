@@ -1426,30 +1426,27 @@ func parseForScan(path string, cutoff time.Time, maxSize int64) (conv *Conversat
 	return conv
 }
 
-// WorkerPanicLog is where recoverWorker records panics; WorkerPanicked makes
-// the header say so.
+// WorkerPanicLog is where RecoverWorker records panics (crash.log, beside
+// the other logs; stubbed in tests); WorkerPanicked makes the header say so.
 var (
-	WorkerPanicLog = filepath.Join(os.TempDir(), "ccs-panic.log")
+	WorkerPanicLog = state.CrashLogPath
 	WorkerPanicked atomic.Bool
 )
 
 // RecoverWorker, deferred in goroutines ccs starts itself, stops a panic there
 // from killing the process. bubbletea only recovers its own event loop, so an
 // unrecovered worker panic exits without restoring the terminal and leaves it
-// garbled. The stack is appended to workerPanicLog.
+// garbled. The stack is appended to WorkerPanicLog.
 func RecoverWorker() {
 	if r := recover(); r != nil {
 		RecoverWorkerValue(r)
 	}
 }
 
-// RecoverWorkerValue records a recovered panic value (see recoverWorker).
+// RecoverWorkerValue records a recovered panic value (see RecoverWorker).
 func RecoverWorkerValue(r any) {
 	WorkerPanicked.Store(true)
-	if f, err := os.OpenFile(WorkerPanicLog, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
-		fmt.Fprintf(f, "%s ccs %s: panic: %v\n%s\n", time.Now().Format(time.RFC3339), state.Version, r, debug.Stack())
-		f.Close()
-	}
+	state.RecordPanicTo(WorkerPanicLog(), "recovered", "a worker", r, debug.Stack())
 }
 
 func GetConversations(cutoff time.Time, maxSize int64, excludeDirs []string) ([]Conversation, error) {

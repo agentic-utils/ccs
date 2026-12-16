@@ -764,7 +764,7 @@ func (m *model) sendLine(conv transcript.Conversation, draft, payload string) te
 		defer func() {
 			if r := recover(); r != nil {
 				transcript.RecoverWorkerValue(r)
-				msg = sendDoneMsg{id: id, note: "✗ Internal error, logged to " + transcript.WorkerPanicLog, err: errors.New("panic"), text: draft}
+				msg = sendDoneMsg{id: id, note: "✗ Internal error, logged to " + transcript.WorkerPanicLog(), err: errors.New("panic"), text: draft}
 			}
 		}()
 		deliver := deliverMessage

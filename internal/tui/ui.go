@@ -107,6 +107,7 @@ type model struct {
 	selectedAt       time.Time            // when it was selected: its preview waits previewDebounce
 	marks            *sessionMarks        // when each session was last looked at (done)
 	blurred          bool                 // the terminal says ccs isn't focused: nothing is being seen
+	crashNote        string               // a crash an earlier ccs had, named once in the header (crash.go)
 	hooksMissing     []string             // ccs's hooks missing from Claude Code's settings, when some are there (hooks.go)
 	permHookOff      bool                 // the permission hook isn't installed: no question reaches ccs (hooks.go)
 	agyHookOff       bool                 // agy's hooks.json doesn't run ccs's question hook: no agy question reaches ccs (hooks.go)
@@ -4231,7 +4232,10 @@ func (m model) topRows(width int) []string {
 	// Title line with help right-aligned
 	note := m.refreshNote()
 	if transcript.WorkerPanicked.Load() {
-		note += " · internal error, logged to " + transcript.WorkerPanicLog
+		note += " · internal error, logged to " + transcript.WorkerPanicLog()
+	}
+	if m.crashNote != "" {
+		note += " · " + m.crashNote
 	}
 	if m.updateCheckFailed && m.updateTo == "" {
 		note += " · update check failed"

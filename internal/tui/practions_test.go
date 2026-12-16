@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -61,15 +62,15 @@ func TestPRMergeReadyRunsAtOnceAndRefreshes(t *testing.T) {
 		t.Errorf("no separate admin merge key:\n%s", v)
 	}
 	m, cmd := chord(m, "m")
-	if m.prAsk != nil || cmd == nil || m.prActing != hubPR {
+	if m.prAsk != nil || cmd == nil || !acting(m, hubPR) {
 		t.Fatalf("^X M on a ready PR merges it at once, asking nothing: %+v", m.prAsk)
 	}
 	m = runCmd(t, m, cmd)
 	if len(*ran) != 1 || (*ran)[0] != github.ActMerge {
 		t.Errorf("one merge ran: %v", *ran)
 	}
-	if m.prActing != "" || m.prs[hubPR].State != "MERGED" || !strings.Contains(m.prActNote, "r#7 merged; told worker") {
-		t.Errorf("its outcome shows and its row is refreshed: %q %+v", m.prActNote, m.prs[hubPR])
+	if len(m.prActing) != 0 || m.prs[hubPR].State != "MERGED" || !strings.Contains(m.prDone[hubPR].note, "r#7 merged; told worker") {
+		t.Errorf("its outcome shows and its row is refreshed: %q %+v", m.prDone[hubPR].note, m.prs[hubPR])
 	}
 	if !m.linksOpen {
 		t.Error("the popup stays open")
@@ -218,8 +219,8 @@ func TestPRActionFailureShowsRed(t *testing.T) {
 	m := openPop(hubModel(t))
 	m, cmd := chord(m, "m")
 	m = runCmd(t, m, cmd)
-	if !m.prActBad || !strings.Contains(m.prActNote, "couldn't merge r#7: exit status 1") || m.prs[hubPR].State != "OPEN" {
-		t.Errorf("a failure says so and changes nothing: %q %+v", m.prActNote, m.prs[hubPR])
+	if !m.prDone[hubPR].bad || !strings.Contains(m.prDone[hubPR].note, "couldn't merge r#7: exit status 1") || m.prs[hubPR].State != "OPEN" {
+		t.Errorf("a failure says so and changes nothing: %q %+v", m.prDone[hubPR].note, m.prs[hubPR])
 	}
 }
 
@@ -316,7 +317,7 @@ func TestPRMergeAllowedRepoMergesWithAMergeCommit(t *testing.T) {
 	}
 	res, cmd := m.Update(cmd())
 	m = res.(model)
-	if *lookups != 1 || m.prAsk != nil || cmd == nil || m.prActing != hubPR {
+	if *lookups != 1 || m.prAsk != nil || cmd == nil || !acting(m, hubPR) {
 		t.Fatalf("a repo that allows merge commits merges at once once they're read: %+v", m.prAsk)
 	}
 	m = runCmd(t, m, cmd)
@@ -325,7 +326,7 @@ func TestPRMergeAllowedRepoMergesWithAMergeCommit(t *testing.T) {
 	}
 	m.prActNote = ""
 	m.prs[hubPR] = github.PRInfo{State: "OPEN", MergeState: "CLEAN"}
-	if m, cmd = chord(m, "m"); cmd == nil || m.prActing != hubPR || *lookups != 1 {
+	if m, cmd = chord(m, "m"); cmd == nil || !acting(m, hubPR) || *lookups != 1 {
 		t.Errorf("known settings merge at once, never read again: %v %d", cmd != nil, *lookups)
 	}
 }
@@ -457,4 +458,130 @@ func TestPRActionHugeFailureIsCapped(t *testing.T) {
 	if len(lines) != prNoteMaxLines || !strings.Contains(ansi.Strip(lines[len(lines)-1]), "activity log") {
 		t.Errorf("at most %d lines, the last pointing at the activity log: %q", prNoteMaxLines, lines)
 	}
+}
+
+// twoPRModel is hubModel with a second ready PR in the same session,
+// highlighted after the first in ^O.
+func twoPRModel(t *testing.T) (model, string) {
+	t.Helper()
+	m := hubModel(t)
+	other := "https://github.com/o/r/pull/8"
+	m.prs[other] = github.PRInfo{State: "OPEN", MergeState: "CLEAN", Title: "another made-up change"}
+	for _, list := range [][]listItem{m.items, m.filtered} {
+		for i := range list {
+			if list[i].conv.SessionID == "o" {
+				list[i].conv.PRs = append(list[i].conv.PRs, other)
+			}
+		}
+	}
+	return openPop(m), other
+}
+
+// rowTo moves ^O's highlight onto u.
+func rowTo(t *testing.T, m model, u string) model {
+	t.Helper()
+	for range 5 {
+		if m.prRow() == u {
+			return m
+		}
+		m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+	}
+	for range 5 {
+		if m.prRow() == u {
+			return m
+		}
+		m, _ = key(m, tea.KeyMsg{Type: tea.KeyUp})
+	}
+	t.Fatalf("no row for %s", u)
+	return m
+}
+
+func TestPRActionsOnTwoPRsRunAtOnceAndFinishInEitherOrder(t *testing.T) {
+	ran := stubPRAct(t, "MERGED", nil)
+	m, other := twoPRModel(t)
+	m = rowTo(t, m, hubPR)
+	m, first := chord(m, "m")
+	m = rowTo(t, m, other)
+	m, second := chord(m, "m")
+	if first == nil || second == nil || !acting(m, hubPR) || !acting(m, other) {
+		t.Fatalf("a merge on another PR starts while the first runs: %v %v %q", first != nil, second != nil, m.prActNote)
+	}
+	v := strip2(m.View())
+	if !strings.Contains(v, "r#7 merging…") || !strings.Contains(v, "r#8 merging…") {
+		t.Errorf("each PR's row says it's merging:\n%s", v)
+	}
+	if !strings.Contains(v, "r#8: merging…") {
+		t.Errorf("the highlighted PR's line says so too:\n%s", v)
+	}
+	// The second finishes first: the first is still running, its row unchanged.
+	res, _ := m.Update(second())
+	m = rowTo(t, res.(model), other) // its row may have moved, merged
+	if !acting(m, hubPR) || acting(m, other) || m.prs[other].State != "MERGED" || m.prs[hubPR].State != "OPEN" {
+		t.Fatalf("only the second is done: %+v", m.prActing)
+	}
+	if v := strip2(m.View()); !strings.Contains(v, "r#8 merged; told worker") || !strings.Contains(v, "r#7 merging…") {
+		t.Errorf("the second's outcome shows on its row's line, the first still merging:\n%s", v)
+	}
+	res, _ = m.Update(first())
+	m = res.(model)
+	if len(m.prActing) != 0 || m.prs[hubPR].State != "MERGED" || len(*ran) != 2 {
+		t.Fatalf("both done: %+v %v", m.prActing, *ran)
+	}
+	if !strings.Contains(m.prDone[hubPR].note, "r#7 merged") || !strings.Contains(m.prDone[other].note, "r#8 merged") {
+		t.Errorf("each outcome is its own PR's, the later never wiping the earlier: %+v", m.prDone)
+	}
+	// A key pressed while one outcome shows clears that one only.
+	shown := m.prRow()
+	rest := map[string]string{hubPR: other, other: hubPR}[shown]
+	if rest == "" {
+		t.Fatalf("a PR row is highlighted: %q", shown)
+	}
+	m.keySeen()
+	if _, ok := m.prDone[shown]; ok {
+		t.Error("the outcome on show goes with the next key")
+	}
+	if _, ok := m.prDone[rest]; !ok {
+		t.Error("the other PR's outcome waits for its row")
+	}
+}
+
+func TestPRActionSecondOnTheSamePRRefused(t *testing.T) {
+	ran := stubPRAct(t, "MERGED", nil)
+	m, other := twoPRModel(t)
+	m = rowTo(t, m, other)
+	m, cmd := chord(m, "m")
+	if cmd == nil {
+		t.Fatal("the merge starts")
+	}
+	m, again := chord(m, "c")
+	if again != nil || m.prAsk != nil || !strings.Contains(m.prActNote, "r#8 is still being acted on") {
+		t.Errorf("a second action on the same PR is refused: %q %+v", m.prActNote, m.prAsk)
+	}
+	runCmd(t, m, cmd)
+	if len(*ran) != 1 {
+		t.Errorf("one action ran: %v", *ran)
+	}
+}
+
+func TestPRActionsCappedAtOnce(t *testing.T) {
+	ran := stubPRAct(t, "MERGED", nil)
+	m := openPop(hubModel(t))
+	m.prActing = map[string]prRun{}
+	for i := range prActMax {
+		m.prActing["https://github.com/o/r/pull/"+strconv.Itoa(100+i)] = prRun{act: github.ActMerge}
+	}
+	m, cmd := chord(m, "m")
+	if cmd != nil || acting(m, hubPR) || len(*ran) != 0 || !strings.Contains(m.prActNote, "the most at once") {
+		t.Errorf("past the cap a merge is refused, saying so, nothing queued: %q", m.prActNote)
+	}
+	delete(m.prActing, "https://github.com/o/r/pull/100")
+	if m, cmd = chord(m, "m"); cmd == nil || !acting(m, hubPR) {
+		t.Errorf("one finishing makes room: %q", m.prActNote)
+	}
+}
+
+// acting: an action is running on u.
+func acting(m model, u string) bool {
+	_, ok := m.prActing[u]
+	return ok
 }

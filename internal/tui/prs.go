@@ -207,7 +207,7 @@ func (m model) prWhy(p github.PRInfo) string {
 // prLine is one PR: "✓ ccs#113 title · ready to merge", the number a link.
 func (m model) prLine(u string) string {
 	p := m.prs[u]
-	why := m.prWhy(p)
+	why := m.prWhyFor(u, p)
 	glyph, colour := prMark(prGroup(p))
 	if p.State == "" { // not looked up yet
 		colour = "90"
@@ -457,7 +457,7 @@ func (m model) childPRLineOf(urls []string) string {
 // title, so a long title is what gets cut.
 func (m model) prLinkText(u string) string {
 	p := m.prs[u]
-	why := m.prWhy(p)
+	why := m.prWhyFor(u, p)
 	glyph, colour := prMark(prGroup(p))
 	if p.State == "" {
 		colour = "90"

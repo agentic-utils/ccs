@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,11 +25,16 @@ import (
 // (review required, failing checks, changes requested, unanswered threads,
 // behind) asks y/n in red, saying why, before merging as admin past it.
 // Conflicts refuse. Only that admin merge, close and a merge before what
-// ccs depends says it waits on ask y/n first (prAsk). One runs at a time (prActing),
-// off the UI goroutine through prActRun (github.ActOnPR: gh, then GitHub
-// asked about the PR again, then each live session claiming it told over its
-// socket), and its outcome shows in the popup (prActNote) until the next key,
-// wrapped to the popup's width (prActLines).
+// ccs depends says it waits on ask y/n first (prAsk). Actions on different
+// PRs run at once, at most prActMax of them (prActing, by PR; past that, and
+// for a second action on a PR one is running on, a note says to wait, and
+// nothing is queued), each off the UI goroutine through prActRun
+// (github.ActOnPR: gh, then GitHub asked about the PR again, then each live
+// session claiming it told over its socket). While one runs its PR's row
+// says what it's doing (prWhyFor), and its outcome is its PR's (prDone):
+// shown, wrapped to the popup's width (prActLines), while that PR's row is
+// highlighted, until the next key pressed there, so one finishing never
+// wipes another's.
 //
 // A merge is a merge commit whenever the PR's repo allows one. Before asking
 // to merge, ccs reads which methods the repo allows (github.LookupRepoMerges,
@@ -40,6 +46,22 @@ import (
 
 // prActRun runs an action; stubbed in tests.
 var prActRun = github.ActOnPR
+
+// prActMax caps the PR actions running at once, so a key held down can't
+// start dozens of gh calls.
+const prActMax = 4
+
+// prRun is an action running on a PR.
+type prRun struct {
+	act    github.PRAction
+	method github.MergeMethod
+}
+
+// prOutcome is an action's outcome, kept for its PR until seen.
+type prOutcome struct {
+	note string
+	bad  bool
+}
 
 // prMergesCached and prMergesLookup are a repo's merge settings, from what
 // this process knows and from GitHub; stubbed in tests (TestMain).
@@ -85,6 +107,30 @@ type prActDoneMsg struct {
 // prNoteMaxLines caps the outcome's lines in the popup; the whole of it is in
 // the activity log.
 const prNoteMaxLines = 6
+
+// prActDoing is each action as its PR's row says it while it runs.
+var prActDoing = map[github.PRAction]string{
+	github.ActMerge:     "merging…",
+	github.ActAutoMerge: "turning on auto-merge…",
+	github.ActAdmin:     "admin merging…",
+	github.ActDraft:     "turning to a draft…",
+	github.ActReady:     "marking ready…",
+	github.ActClose:     "closing…",
+	github.ActReopen:    "reopening…",
+}
+
+// prWhyFor is prWhy for u's row: what an action running on it is doing, or,
+// while a failure's note waits to be seen, that it failed first.
+func (m model) prWhyFor(u string, p github.PRInfo) string {
+	if r, ok := m.prActing[u]; ok {
+		return prActDoing[r.act]
+	}
+	why := m.prWhy(p)
+	if o, ok := m.prDone[u]; ok && o.bad {
+		return "action failed · " + why
+	}
+	return why
+}
 
 // prActStat is each action's stats id.
 var prActStat = map[github.PRAction]stats.Feature{
@@ -220,27 +266,59 @@ func (m model) prActLines(width int) []string {
 		}
 		return lines
 	case m.prActNote != "":
-		colour := "\033[90m"
-		if m.prActBad {
-			colour = "\033[31m"
-		}
-		var lines []string
-		for _, para := range strings.Split(m.prActNote, "\n") {
-			lines = append(lines, wrapIndent("", colour, para, width)...)
-		}
-		if len(lines) > prNoteMaxLines {
-			lines = append(lines[:prNoteMaxLines-1], "\033[90m"+ansi.Truncate("… the whole message is in the activity log", width, "…")+"\033[0m")
-		}
-		return lines
+		return noteLines(m.prActNote, m.prActBad, width)
 	case m.prMergesWait != nil:
 		return []string{"\033[90m" + ansi.Truncate(github.PRName(m.prMergesWait.url)+": checking which merge methods "+github.RepoOf(m.prMergesWait.url)+" allows…", width, "…") + "\033[0m"}
-	case m.prActing != "":
-		return []string{"\033[90m" + ansi.Truncate(github.PRName(m.prActing)+": working…", width, "…") + "\033[0m"}
 	}
-	if u := m.prRow(); u != "" {
-		return []string{"\033[90m" + ansi.Truncate(m.prActHints(u), width, "…") + "\033[0m"}
+	u := m.prRow()
+	if u == "" {
+		return nil
 	}
-	return nil
+	if o, ok := m.prDone[u]; ok {
+		return noteLines(o.note, o.bad, width)
+	}
+	if r, ok := m.prActing[u]; ok {
+		return []string{"\033[90m" + ansi.Truncate(github.PRName(u)+": "+prActDoing[r.act], width, "…") + "\033[0m"}
+	}
+	return []string{"\033[90m" + ansi.Truncate(m.prActHints(u), width, "…") + "\033[0m"}
+}
+
+// noteLines is an outcome's lines, each paragraph wrapped to width, red when
+// bad, at most prNoteMaxLines.
+func noteLines(note string, bad bool, width int) []string {
+	colour := "\033[90m"
+	if bad {
+		colour = "\033[31m"
+	}
+	var lines []string
+	for _, para := range strings.Split(note, "\n") {
+		lines = append(lines, wrapIndent("", colour, para, width)...)
+	}
+	if len(lines) > prNoteMaxLines {
+		lines = append(lines[:prNoteMaxLines-1], "\033[90m"+ansi.Truncate("… the whole message is in the activity log", width, "…")+"\033[0m")
+	}
+	return lines
+}
+
+// shownOutcome is the PR whose outcome prActLines draws now, "" for none.
+func (m model) shownOutcome() string {
+	if m.prAsk != nil || m.prActNote != "" || m.prMergesWait != nil {
+		return ""
+	}
+	u := m.prRow()
+	if _, ok := m.prDone[u]; !ok {
+		return ""
+	}
+	return u
+}
+
+// keySeen clears what a key press ends: the popup's note and the outcome
+// on show, each shown until the next key.
+func (m *model) keySeen() {
+	if u := m.shownOutcome(); u != "" {
+		delete(m.prDone, u)
+	}
+	m.prActNote, m.prActBad = "", false
 }
 
 // prPopKey takes the popup's PR keys: a question's answer, ^X and its
@@ -299,10 +377,10 @@ func (m model) prPopKey(k string) (model, tea.Cmd, bool) {
 	}
 	if k == "ctrl+x" {
 		m.popChord = true
-		m.prActNote, m.prActBad = "", false
+		m.keySeen()
 		return m, nil, true
 	}
-	m.prActNote, m.prActBad = "", false // shown until the next key
+	m.keySeen() // shown until the next key
 	return m, nil, false
 }
 
@@ -353,8 +431,8 @@ func (m model) prActKeyWith(key string, merges *github.RepoMerges, unknown bool)
 		return m, nil
 	}
 	name := github.PRName(u)
-	if m.prActing != "" {
-		m.prActNote, m.prActBad = github.PRName(m.prActing)+" is still being acted on: wait for it", false
+	if busy := m.prActBusy(u); busy != "" {
+		m.prActNote, m.prActBad = busy, false
 		return m, nil
 	}
 	p := m.prs[u]
@@ -449,13 +527,30 @@ func (m model) prActKeyWith(key string, merges *github.RepoMerges, unknown bool)
 	return m, nil
 }
 
+// prActBusy says why no action can start on u now: one is running on it,
+// or prActMax are running. "" when one can.
+func (m model) prActBusy(u string) string {
+	if _, ok := m.prActing[u]; ok {
+		return github.PRName(u) + " is still being acted on: wait for it"
+	}
+	if len(m.prActing) >= prActMax {
+		return strconv.Itoa(len(m.prActing)) + " PR actions are running, the most at once: wait for one to finish"
+	}
+	return ""
+}
+
 // startPRAct runs act on u off the UI goroutine, a merge landing by method
-// ("" a merge commit).
+// ("" a merge commit). It refuses, saying why, while prActBusy says so.
 func (m *model) startPRAct(u string, act github.PRAction, method github.MergeMethod) tea.Cmd {
-	if m.prActing != "" {
+	if busy := m.prActBusy(u); busy != "" {
+		m.prActNote, m.prActBad = busy, false
 		return nil
 	}
-	m.prActing = u
+	if m.prActing == nil {
+		m.prActing = map[string]prRun{}
+	}
+	m.prActing[u] = prRun{act: act, method: method}
+	delete(m.prDone, u)
 	m.prActNote, m.prActBad = "", false
 	stats.Record(prActStat[act], stats.Key)
 	how := ""
@@ -468,16 +563,23 @@ func (m *model) startPRAct(u string, act github.PRAction, method github.MergeMet
 	}
 }
 
-// applyPRAct takes in an action's outcome: the note in the popup, the PR's
+// applyPRAct takes in an action's outcome: its PR's note (prDone), the PR's
 // status as GitHub gave it straight after (kept over the watcher's record
-// until that is newer, prActedAt), and the activity log.
+// until that is newer, prActedAt), and the activity log. Other PRs' actions
+// and notes are left as they are.
 func (m *model) applyPRAct(msg prActDoneMsg) {
-	m.prActing = ""
+	delete(m.prActing, msg.url)
 	name := github.PRName(msg.url)
+	done := func(note string, bad bool) {
+		if m.prDone == nil {
+			m.prDone = map[string]prOutcome{}
+		}
+		m.prDone[msg.url] = prOutcome{note: note, bad: bad}
+	}
 	r := msg.res
 	if r.Err != nil {
 		state.LogActivity("pr action: %s %s: failed: %v", msg.act, msg.url, r.Err)
-		if msg.act.IsMerge() && (msg.method == "" || msg.method == github.MethodMerge) && github.MergeCommitsRefused(r.Err) {
+		if msg.act.IsMerge() && (msg.method == "" || msg.method == github.MethodMerge) && github.MergeCommitsRefused(r.Err) && m.prAsk == nil {
 			// Its settings couldn't be read (or have changed): ask now, offering
 			// what the repo is known to allow, else both.
 			methods := []github.MergeMethod{github.MethodSquash, github.MethodRebase}
@@ -494,7 +596,9 @@ func (m *model) applyPRAct(msg prActDoneMsg) {
 			m.prAsk = &prAsk{url: msg.url, act: msg.act, text: text, red: msg.act == github.ActAdmin, methods: methods}
 			return
 		}
-		m.prActNote, m.prActBad = "couldn't "+prActVerb[msg.act]+" "+name+": "+transcript.CleanText(strings.TrimSpace(r.Err.Error())), true
+		// Another question has the keys (or it's no merge commit refusal):
+		// the failure is its PR's note; ^X M again asks then.
+		done("couldn't "+prActVerb[msg.act]+" "+name+": "+transcript.CleanText(strings.TrimSpace(r.Err.Error())), true)
 		return
 	}
 	note := name + " " + msg.act.Done()
@@ -507,7 +611,7 @@ func (m *model) applyPRAct(msg prActDoneMsg) {
 	if len(r.TellErr) > 0 {
 		note += "; couldn't tell " + strings.Join(r.TellErr, "; ")
 	}
-	m.prActNote, m.prActBad = note, false
+	done(note, false)
 	state.LogActivity("pr action: %s %s: done; told %v; couldn't tell %v", msg.act, msg.url, r.Told, r.TellErr)
 	if r.InfoOK {
 		if m.prs == nil {

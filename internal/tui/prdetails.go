@@ -137,7 +137,7 @@ func (m model) prNotes(it linkItem, p github.PRInfo) []detailNote {
 	if p.State == "" {
 		colour = "90"
 	}
-	why := m.prWhy(p)
+	why := m.prWhyFor(it.url, p)
 	if r, ok := m.boardRow(it.url); ok && r.Outside && p.State == "" {
 		why = r.Status // only a search's word on it
 	}

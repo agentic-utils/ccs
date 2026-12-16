@@ -511,9 +511,12 @@ func runWatch(args []string, checkOnly bool) int {
 			}
 		}()
 	}
+	pace := newStreamPace()
+	gapAfter := CatchUpAfter(*interval)
 	for {
 		start := time.Now()
-		if err := watchPass(*author, *owner, start, passOpts{streams: st, gapAfter: CatchUpAfter(*interval)}); err != nil {
+		pace.fullAt = start.Round(0)
+		if err := watchPass(*author, *owner, start, passOpts{streams: st, gapAfter: gapAfter}); err != nil {
 			if stopped.Err() == nil || !errors.Is(err, ErrStopped) {
 				fmt.Fprintln(os.Stderr, "ccs watch:", err)
 				state.LogActivity("pr watch: %v", err)
@@ -545,9 +548,9 @@ func runWatch(args []string, checkOnly bool) int {
 			}
 			continue
 		}
-		if !waitStreams(stopped, st, *interval, func(prs []string, parts map[string]readParts, first time.Time) {
+		if !waitStreams(stopped, st, *interval, pace, func(prs []string, parts map[string]readParts, first time.Time) {
 			at := time.Now()
-			if err := watchPass(*author, *owner, at, passOpts{streams: st, quick: prs, parts: parts, gapAfter: CatchUpAfter(*interval)}); err != nil {
+			if err := watchPass(*author, *owner, at, passOpts{streams: st, quick: prs, parts: parts, gapAfter: pace.catchUpGap(at, gapAfter)}); err != nil {
 				if stopped.Err() == nil || !errors.Is(err, ErrStopped) {
 					fmt.Fprintln(os.Stderr, "ccs watch:", err)
 					state.LogActivity("pr watch: quick pass: %v", err)
@@ -600,26 +603,124 @@ func sessionTicks(ctx context.Context, interval time.Duration, tick func()) {
 	}
 }
 
+// streamQuickGap is the least time from the end of one stream-triggered
+// pass to the start of the next. StreamDebounce gathers one burst, but a
+// push's check suites finish over tens of seconds and every event is read
+// again streamFollowUp (30s) later, so with tens of PRs streaming, events
+// never stop for long: without a gap each one started a pass of its own,
+// every few seconds. 20s folds most of a push's suites into one or two
+// passes, stays under streamFollowUp so the follow-up read still gets a
+// pass of its own after GitHub's API has caught up, and caps stream passes
+// at three a minute however many PRs stream, while a PR that changed is
+// still read within about 20s, against the 3-minute poll.
+const streamQuickGap = 20 * time.Second
+
+// streamPace says when Event Streams may start a pass: StreamDebounce after
+// the first event of a burst, no sooner than gap after the last stream pass
+// ended, and never while GitHub's core allowance (which a quick pass reads
+// PRs with) is backed off. The full passes keep their own clock.
+type streamPace struct {
+	debounce, gap time.Duration
+	lastQuick     time.Time // when the last stream pass ended
+	// fullAt is when the last full pass (or stream pass made a catch-up
+	// pass) started, by the wall clock, which goes on through a sleep.
+	fullAt time.Time
+	// limited is core's backoff (limitedUntil); stubbed in tests.
+	limited func(now time.Time) (time.Time, bool)
+	// recheck: while core is backed off, the backoff is read again this
+	// often (streamLimitRecheck), since another ccs may clear it early.
+	recheck time.Duration
+}
+
+func newStreamPace() *streamPace {
+	return &streamPace{debounce: StreamDebounce, gap: streamQuickGap, recheck: streamLimitRecheck, limited: func(now time.Time) (time.Time, bool) {
+		return limitedUntil("core", now)
+	}}
+}
+
+// streamLimitRecheck is streamPace.recheck.
+const streamLimitRecheck = time.Minute
+
+// wait is how long from now until a stream pass may start (0: now), and
+// why when it is held for core's backoff.
+func (p *streamPace) wait(now time.Time) (time.Duration, string) {
+	if until, ok := p.limited(now); ok {
+		return min(until.Sub(now), p.recheck), "GitHub core rate limit until " + until.UTC().Format("15:04:05 UTC")
+	}
+	if !p.lastQuick.IsZero() {
+		if d := p.lastQuick.Add(p.gap).Sub(now); d > 0 {
+			return d, ""
+		}
+	}
+	return 0, ""
+}
+
+// catchUpGap is the gapAfter a stream pass at now runs with. A stream pass
+// after a gap becomes a full catch-up pass (watchPass), which is how a
+// watcher waking from a sleep catches up at the first event. That is only
+// so when no full pass has started for gapAfter by the wall clock: full
+// passes that start on time but fail (a search backed off) leave the state
+// looking gapped, and every event would otherwise make a full pass.
+func (p *streamPace) catchUpGap(now time.Time, gapAfter time.Duration) time.Duration {
+	wall := now.Round(0)
+	if gapAfter <= 0 || (!p.fullAt.IsZero() && wall.Sub(p.fullAt) <= gapAfter) {
+		return 0
+	}
+	p.fullAt = wall
+	return gapAfter
+}
+
 // waitStreams waits interval for the next full pass, running quick for the
-// PRs Event Streams make dirty meanwhile (a burst gathered over
-// StreamDebounce). It returns false when ccs watch is told to stop.
-func waitStreams(stopped context.Context, st *Streamer, interval time.Duration, quick func(prs []string, parts map[string]readParts, first time.Time)) bool {
+// PRs Event Streams make dirty meanwhile, as pace allows: events that come
+// while a pass is held stay dirty and are read together by the next one.
+// It returns false when ccs watch is told to stop.
+func waitStreams(stopped context.Context, st *Streamer, interval time.Duration, pace *streamPace, quick func(prs []string, parts map[string]readParts, first time.Time)) bool {
 	next := time.NewTimer(interval)
 	defer next.Stop()
+	var hold *time.Timer // armed while dirty PRs wait for their pass
+	var holdC <-chan time.Time
+	arm := func(d time.Duration) {
+		if hold != nil {
+			hold.Stop()
+		}
+		hold = time.NewTimer(d)
+		holdC = hold.C
+	}
+	defer func() {
+		if hold != nil {
+			hold.Stop()
+		}
+	}()
+	if st.hasDirty() { // left from before the full pass, held for a backoff
+		arm(pace.debounce)
+	}
+	heldFor := ""
 	for {
+		wake := st.Wake()
+		if holdC != nil {
+			wake = nil // already waiting: what comes meanwhile joins that pass
+		}
 		select {
 		case <-stopped.Done():
 			return false
 		case <-next.C:
 			return true
-		case <-st.Wake():
-			select {
-			case <-stopped.Done():
-				return false
-			case <-time.After(StreamDebounce):
+		case <-wake:
+			arm(pace.debounce)
+		case <-holdC:
+			holdC = nil
+			if d, why := pace.wait(time.Now()); d > 0 {
+				if why != "" && why != heldFor {
+					state.LogActivity("pr watch: stream events wait: %s", why)
+				}
+				heldFor = why
+				arm(d)
+				continue
 			}
+			heldFor = ""
 			if prs, parts, first := st.takeDirtyParts(); len(prs) > 0 {
 				quick(prs, parts, first)
+				pace.lastQuick = time.Now()
 			}
 		}
 	}

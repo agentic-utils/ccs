@@ -256,6 +256,13 @@ func (s *Streamer) markDirty(pr string, at time.Time, parts readParts) {
 	}
 }
 
+// hasDirty says a PR is waiting to be read.
+func (s *Streamer) hasDirty() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.dirty) > 0
+}
+
 // TakeDirty returns the dirty PRs, sorted, and when the first of them was
 // learned of, and clears them.
 func (s *Streamer) TakeDirty() ([]string, time.Time) {

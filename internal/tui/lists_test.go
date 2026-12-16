@@ -613,6 +613,46 @@ func TestExpandItemShowsOnlyItsFields(t *testing.T) {
 	}
 }
 
+// An open item's detail lines keep their labels dim but draw the values in
+// colour (the link as the preview's links, what blocks it amber, the
+// assignee in the normal colour), so they never look like the done items'
+// grey; a done item's detail lines stay all grey.
+func TestExpandItemDetailColours(t *testing.T) {
+	now := time.Now()
+	open := sessions.Item{ID: 8, Text: "open one", Link: "https://example.com/x", Assignee: "worker-a",
+		BlockedBy: []sessions.Blocker{{Text: "a review", At: now}}}
+	lines, link := expandItem(&listDetail{lead: "☐ #8 ", item: open}, 60)
+	find := func(lines []string, word string) string {
+		for _, l := range lines {
+			if strings.Contains(ansi.Strip(l), word) {
+				return l
+			}
+		}
+		t.Fatalf("no line with %q in %q", word, lines)
+		return ""
+	}
+	if l := lines[link]; !strings.Contains(l, "\033[90mlink\033[39m \033[94;4m\033]8;;https://example.com/x") || !strings.Contains(l, "\033[24;39m") {
+		t.Errorf("the link line: dim label, then the link styled as the preview's: %q", l)
+	}
+	if l := find(lines, "blocked by"); !strings.Contains(l, "\033[90mblocked by\033[39m\033["+blockedColour+"m \"a review\"") {
+		t.Errorf("what blocks it is amber after a dim label: %q", l)
+	}
+	if l := find(lines, "assigned to"); !strings.Contains(l, "\033[90massigned to\033[39m @worker-a") {
+		t.Errorf("the assignee is in the normal colour after a dim label: %q", l)
+	}
+	done := sessions.Item{ID: 3, Text: "finished", Link: "https://example.com/y", Assignee: "worker-a", Done: now, DoneBy: "boss"}
+	dl, dlink := expandItem(&listDetail{lead: "☒ #3 ", item: done}, 60)
+	for _, l := range dl[1:] {
+		body := strings.TrimLeft(l, " ")
+		if !strings.HasPrefix(body, "\033[90m") || strings.Contains(l, "\033[39m") || strings.Contains(l, "\033[94;4m") {
+			t.Errorf("a done item's detail line is grey throughout: %q", l)
+		}
+	}
+	if dl[dlink] == lines[link] || find(dl, "assigned to") == find(lines, "assigned to") {
+		t.Errorf("open and done detail lines must differ in style")
+	}
+}
+
 // A narrow popup still draws the whole item, every line within its width,
 // and a lead too wide to hang the text under goes on a line of its own, cut
 // to fit.

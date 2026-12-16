@@ -126,9 +126,11 @@ Usage: ccs [filter] [-- claude-flags...]
                             (a new session's parent is recorded as it starts, however it was started)
                             and PreToolUse (a session posting to a Slack thread, or reviewing or
                             merging a PR, another running session claims is warned; never blocked)
-       ccs hook install|uninstall --agy [--print]   agy's question hook, in ~/.gemini/config/hooks.json:
+       ccs hook install|uninstall --agy [--print]   agy's hooks, in ~/.gemini/config/hooks.json:
                             while ccs runs, agy's questions wait in ccs to be answered there (agy's
-                            tab shows them once ^X O sends them back, or ccs isn't running)
+                            tab shows them once ^X O sends them back, or ccs isn't running), and
+                            agy is told when messages wait in its read_messages inbox (before its
+                            next model call, or as its turn ends)
        ccs hook install|uninstall --codex [--print]   the same for Codex's questions, in
                             ~/.codex/hooks.json (approve the new hook in codex's /hooks once)
        ccs hook status     which of those are installed and which missing (exit 1 when any is)
@@ -864,7 +866,7 @@ var cliCommands = map[string]stats.Feature{
 var backgroundHooks = map[string]stats.Feature{
 	"permission": "bg.hook_permission", "pre-tool": "bg.hook_pre_tool", "stop": "bg.hook_stop",
 	"session-start": "bg.hook_session_start", "config-change": "bg.hook_config_change",
-	"agy-question": "bg.hook_agy_question", "codex-question": "bg.hook_codex_question",
+	"agy-question": "bg.hook_agy_question", "agy-inbox": "bg.hook_agy_inbox", "codex-question": "bg.hook_codex_question",
 }
 
 // serveCommands are ccs serve's subcommands a person runs; ccs serve itself

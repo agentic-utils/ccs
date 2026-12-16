@@ -26,6 +26,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -212,13 +213,33 @@ func agyHookEntry(command string) map[string]any {
 	}}}
 }
 
+// agyNamedHook is one of the named hooks ccs keeps in agy's hooks.json.
+type agyNamedHook struct {
+	name  string
+	entry map[string]any
+}
+
+// agyHooks are ccs's named hooks in agy's hooks.json, in the order they're
+// added: the question hook and the inbox hook (agyinbox.go).
+func agyHooks() []agyNamedHook {
+	return []agyNamedHook{
+		{agyHookName, agyHookEntry(hookCommandFor("agy-question"))},
+		{agyInboxHookName, agyInboxEntry(hookCommandFor("agy-inbox"))},
+	}
+}
+
 // runAgyHookInstall is `ccs hook install --agy` and `ccs hook uninstall
-// --agy`: ccs's question hook in agy's hooks.json. agy loads hooks.json
-// again for each turn, so running sessions pick it up at their next one.
+// --agy`: ccs's question and inbox hooks in agy's hooks.json. agy loads
+// hooks.json again for each turn, so running sessions pick them up at their
+// next one.
 func runAgyHookInstall(install, printOnly bool, stdout, stderr io.Writer) int {
 	path := agyHooksPath()
 	if printOnly {
-		b, _ := json.MarshalIndent(map[string]any{agyHookName: agyHookEntry(hookCommandFor("agy-question"))}, "", "  ")
+		all := map[string]any{}
+		for _, h := range agyHooks() {
+			all[h.name] = h.entry
+		}
+		b, _ := json.MarshalIndent(all, "", "  ")
 		fmt.Fprintf(stdout, "add this to %s:\n%s\n", sessions.TildePath(path), b)
 		return 0
 	}
@@ -229,19 +250,22 @@ func runAgyHookInstall(install, printOnly bool, stdout, stderr io.Writer) int {
 	}
 	switch {
 	case install && changed:
-		fmt.Fprintf(stdout, "added ccs's question hook to %s: agy's questions now come to ccs while it runs (from each session's next turn)\n", sessions.TildePath(path))
+		fmt.Fprintf(stdout, "added ccs's question and inbox hooks to %s: agy's questions now come to ccs while it runs, and agy is told when messages wait in its ccs inbox (from each session's next turn)\n", sessions.TildePath(path))
 	case install:
-		fmt.Fprintf(stdout, "%s already runs ccs's question hook\n", sessions.TildePath(path))
+		fmt.Fprintf(stdout, "%s already runs ccs's question and inbox hooks\n", sessions.TildePath(path))
 	case changed:
-		fmt.Fprintf(stdout, "removed ccs's question hook from %s\n", sessions.TildePath(path))
+		fmt.Fprintf(stdout, "removed ccs's question and inbox hooks from %s\n", sessions.TildePath(path))
 	default:
-		fmt.Fprintf(stdout, "%s doesn't run ccs's question hook\n", sessions.TildePath(path))
+		fmt.Fprintf(stdout, "%s doesn't run ccs's hooks\n", sessions.TildePath(path))
 	}
 	return 0
 }
 
 // AgyHookInstalled says whether agy's hooks.json runs ccs's question hook.
-func AgyHookInstalled() bool {
+func AgyHookInstalled() bool { return agyHookPresent(agyHookName) }
+
+// agyHookPresent says whether agy's hooks.json has the named hook.
+func agyHookPresent(name string) bool {
 	b, err := os.ReadFile(agyHooksPath())
 	if err != nil {
 		return false
@@ -250,14 +274,14 @@ func AgyHookInstalled() bool {
 	if json.Unmarshal(b, &hooks) != nil {
 		return false
 	}
-	_, ok := hooks[agyHookName]
+	_, ok := hooks[name]
 	return ok
 }
 
-// editAgyHooks adds (install) or removes ccs's named hook in agy's
-// hooks.json, keeping every other hook and their order, with the file as it
-// was kept beside it as .before-ccs-hook. changed is false when there was
-// nothing to do.
+// editAgyHooks adds (install) or removes ccs's named hooks (agyHooks) in
+// agy's hooks.json, keeping every other hook and their order, with the file
+// as it was kept beside it as .before-ccs-hook. changed is false when there
+// was nothing to do.
 func editAgyHooks(install bool) (changed bool, err error) {
 	path := agyHooksPath()
 	b, err := os.ReadFile(path)
@@ -268,24 +292,21 @@ func editAgyHooks(install bool) (changed bool, err error) {
 	if err != nil {
 		return false, fmt.Errorf("%s: %w", path, err)
 	}
-	entry, _ := json.Marshal(agyHookEntry(hookCommandFor("agy-question")))
-	at := -1
-	for i, k := range keys {
-		if k == agyHookName {
-			at = i
+	for _, h := range agyHooks() {
+		entry, _ := json.Marshal(h.entry)
+		at := slices.Index(keys, h.name)
+		switch {
+		case install && at >= 0 && compactJSON(vals[at]) == string(entry):
+		case install && at >= 0:
+			vals[at], changed = entry, true
+		case install:
+			keys, vals, changed = append(keys, h.name), append(vals, entry), true
+		case at >= 0:
+			keys, vals, changed = slices.Delete(keys, at, at+1), slices.Delete(vals, at, at+1), true
 		}
 	}
-	switch {
-	case install && at >= 0 && compactJSON(vals[at]) == string(entry):
+	if !changed {
 		return false, nil
-	case install && at >= 0:
-		vals[at] = entry
-	case install:
-		keys, vals = append(keys, agyHookName), append(vals, entry)
-	case at < 0:
-		return false, nil
-	default:
-		keys, vals = append(keys[:at], keys[at+1:]...), append(vals[:at], vals[at+1:]...)
 	}
 	out := writeOrderedObject(keys, vals)
 	if len(b) > 0 {

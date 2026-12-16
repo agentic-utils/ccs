@@ -278,6 +278,7 @@ var Registry = []Info{
 	{"bg.hook_session_start", "ccs hook session-start: a Claude Code session started"},
 	{"bg.hook_config_change", "ccs hook config-change: Claude Code's settings changed"},
 	{"bg.hook_agy_question", "ccs hook agy-question: an agy question"},
+	{"bg.hook_agy_inbox", "ccs hook agy-inbox: agy told of its inbox"},
 	{"bg.hook_codex_question", "ccs hook codex-question: a Codex question"},
 	{"bg.serve", "ccs serve started (its launchd agent or ^T B's preview)"},
 	{"bg.mcp", "ccs mcp started (one per Claude Code session)"},

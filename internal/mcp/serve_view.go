@@ -89,6 +89,14 @@ type msgView struct {
 	// transcript.PlanFolds, as the TUI preview's do.
 	N     int
 	Steps []msgView
+	// Idx is the message it draws (a message's view only), for its peer
+	// label; Arrived: a sent message the recipient's transcript holds;
+	// Queued: a message queued mid-turn and not taken in yet; note is a
+	// sent message's summary, kept for labelSent.
+	Idx     int
+	Arrived bool
+	Queued  bool
+	note    string
 }
 
 // segment is prose or a fenced code block.
@@ -202,6 +210,7 @@ func itemView(conv transcript.Conversation, it transcript.FoldItem) (v msgView, 
 	}
 	m := conv.Messages[it.At]
 	v, ok = messageView(conv, m)
+	v.Idx = it.At
 	return v, m.Ts, ok
 }
 
@@ -218,7 +227,8 @@ func messageView(conv transcript.Conversation, m transcript.Message) (msgView, b
 			v.Who = "To " + to
 		}
 		if m.Note != "" {
-			v.Who += " · " + transcript.CleanText(m.Note)
+			v.note = " · " + transcript.CleanText(m.Note)
+			v.Who += v.note
 		}
 	case transcript.RoleCompact:
 		// A compaction's summary: nobody typed it, so one folded note, as the

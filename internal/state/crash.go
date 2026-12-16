@@ -88,10 +88,13 @@ func spoolPID(name string) int {
 	return pid
 }
 
-// crashPIDAlive is proc.PIDAlive, which state can't import.
+// crashPIDAlive is proc.PIDAlive, which state can't import: kill -0, and
+// not a zombie. A process that has exited but whose parent never reaped it
+// (a long-running ccs mcp's helpers, before they were waited for) still
+// answers kill -0, and its spool file would never be swept.
 var crashPIDAlive = func(pid int) bool {
 	err := syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
+	return (err == nil || errors.Is(err, syscall.EPERM)) && !Zombie(pid)
 }
 
 // SweepCrashes moves the spool files of processes that have gone into

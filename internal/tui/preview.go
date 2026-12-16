@@ -1825,7 +1825,7 @@ var openURL = func(u string) error {
 	if runtime.GOOS == "darwin" {
 		opener = "open"
 	}
-	return exec.Command(opener, u).Start()
+	return proc.StartReaped(exec.Command(opener, u))
 }
 
 // fileLinkPath is the local path a file:// link names, %20 and the like
@@ -1845,12 +1845,12 @@ func fileLinkPath(u string) (string, error) {
 // (openLinkCmd). Stubbed in tests.
 var revealFile = func(path string) error {
 	if runtime.GOOS == "darwin" {
-		return exec.Command("open", "-R", path).Start()
+		return proc.StartReaped(exec.Command("open", "-R", path))
 	}
 	if _, err := proc.RunBounded(3*time.Second, nil, "dbus-send", showItemsArgs(path)...); err == nil {
 		return nil
 	}
-	return exec.Command("xdg-open", filepath.Dir(path)).Start()
+	return proc.StartReaped(exec.Command("xdg-open", filepath.Dir(path)))
 }
 
 // showItemsArgs is dbus-send's arguments for FileManager1.ShowItems on path.

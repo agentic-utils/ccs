@@ -102,7 +102,7 @@ func TestGhActsReadsCreateAndMergeCommands(t *testing.T) {
 		`url=$(gh pr create --fill) && echo "$url"`:            {{}},
 		`echo "made $(gh pr create --fill)"`:                   {{}},
 		"(cd r && gh pr merge 6 --merge)":                      {{merge: true, nums: []int{6}}},
-		"for p in 1 2; do gh pr merge \"$p\" --merge; done":    {{merge: true, bare: true}},
+		"for p in 1 2; do gh pr merge \"$p\" --merge; done":    {{merge: true, nums: []int{1, 2}}},
 		"if true; then { gh pr merge 6; }; fi":                 {{merge: true, nums: []int{6}}},
 		"gh pr view 6 >/dev/null 2>&1 && gh pr merge 6 --auto": {{merge: true, auto: true, nums: []int{6}}},
 	} {
@@ -117,6 +117,183 @@ func TestGhActsReadsCreateAndMergeCommands(t *testing.T) {
 				t.Errorf("%q: act %d is %+v, want %+v", cmd, i, a, w)
 			}
 		}
+	}
+}
+
+// A gh pr merge in a loop names each item of the loop's literal list, with
+// --repo/-R as given; a list built at run time names nothing ccs can read.
+func TestGhActsExpandLoopLists(t *testing.T) {
+	u := func(ns ...int) []string {
+		var out []string
+		for _, n := range ns {
+			out = append(out, fmt.Sprintf("https://github.com/o/r/pull/%d", n))
+		}
+		return out
+	}
+	type want struct {
+		bare bool
+		urls []string
+		nums []int
+	}
+	for cmd, w := range map[string]want{
+		"for n in 101 102 103; do gh pr merge $n --repo o/r --merge; done":                              {urls: u(101, 102, 103)},
+		"for pr in 7 8\ndo\n  gh pr merge \"${pr}\" -R o/r --squash && echo ok\ndone":                   {urls: u(7, 8)},
+		"for n in {7..9}; do gh pr merge \"$n\" -R o/r; done":                                           {urls: u(7, 8, 9)},
+		"for n in '#4' \"5\"; do gh pr merge $n --repo=o/r; done":                                       {urls: u(4, 5)},
+		"for u in https://github.com/o/r/pull/3 https://github.com/o/r/pull/4; do gh pr merge $u; done": {urls: u(3, 4)},
+		"for n in 1 2; do gh pr merge $n --merge; done":                                                 {nums: []int{1, 2}},
+		"echo 11 12 | xargs -n1 gh pr merge --repo o/r --merge":                                         {urls: u(11, 12)},
+		"printf '%s\\n' 11 12 | xargs -I{} gh pr merge {} -R o/r --merge":                               {urls: u(11, 12)},
+		"while read -r n; do gh pr merge $n -R o/r; done <<< \"21 22\"":                                 {urls: u(21, 22)},
+		"while read n; do gh pr merge \"$n\" -R o/r; done <<EOF\n21\n22\nEOF":                           {urls: u(21, 22)},
+		"printf '%s\\n' 21 22 | while IFS= read -r n; do gh pr merge $n -R o/r; done":                   {urls: u(21, 22)},
+		// Partly literal: the rest may be any PR, so it stays Bare as well.
+		"for n in 101 $MORE; do gh pr merge $n -R o/r; done": {bare: true, urls: u(101)},
+		// Lists built at run time, a file, or a variable from elsewhere.
+		"for n in $(seq 101 103); do gh pr merge $n -R o/r; done":                       {bare: true},
+		"for n in $(gh pr list -R o/r -q '.[].number'); do gh pr merge $n -R o/r; done": {bare: true},
+		"gh pr list -R o/r -q '.[].number' | xargs -n1 gh pr merge -R o/r":              {bare: true},
+		"while read n; do gh pr merge $n -R o/r; done < prs.txt":                        {bare: true},
+		"for m in 1 2; do echo; done; gh pr merge $n -R o/r":                            {bare: true},
+	} {
+		got := ghActs(cmd)
+		if len(got) != 1 {
+			t.Errorf("%q: %d acts, want 1: %+v", cmd, len(got), got)
+			continue
+		}
+		if a := got[0]; !a.Merge || a.Bare != w.bare || !slices.Equal(a.URLs, w.urls) || !slices.Equal(a.Nums, w.nums) {
+			t.Errorf("%q: %+v, want %+v", cmd, a, w)
+		}
+	}
+	// xargs running something else that only prints the words merged nothing.
+	if got := ghActs("echo 1 2 | xargs -n1 echo gh pr merge -R o/r"); len(got) != 0 {
+		t.Errorf("xargs echo: %+v", got)
+	}
+}
+
+func TestTextNamesAPR(t *testing.T) {
+	p := &WatchedPR{URL: "https://github.com/o/widget/pull/12", Repo: "o/widget", Number: 12}
+	for text, want := range map[string]bool{
+		"merged https://github.com/o/widget/pull/12":  true,
+		"https://github.com/o/widget/pull/12.":        true,
+		"https://github.com/o/widget/pull/123":        false,
+		"REPO = 'o/widget'\nPRS = [10, 12, 14]":       true,
+		"gh pr merge $n -R O/Widget\nmerging #12 ...": true,
+		"REPO = 'o/widget'\nPRS = [120, 112, 1.12]":   false,
+		"REPO = 'o/widget-ui'\nPRS = [12]":            false,
+		"REPO = 'foo/widget'\nPRS = [12]":             false,
+		"PRS = [12]":                                  false,
+		"":                                            false,
+	} {
+		if got := textNames(text, p); got != want {
+			t.Errorf("%q: %t, want %t", text, got, want)
+		}
+	}
+}
+
+// The merges a session ran from a loop with literal numbers and --repo are
+// its own, outright; a PR no transcript names stays not_local.
+func TestLocalActsCreditALoopsMerges(t *testing.T) {
+	localWorld(t)
+	now := time.Now().Truncate(time.Second)
+	say(t, "p/s-sweep.jsonl", named("sweep"),
+		ran("t1", "for n in 201 202 203; do gh pr merge $n --repo o/widget --merge --delete-branch; done", now),
+		answered("t1", "", false, now.Add(30*time.Second)))
+	l := LocalActs(now)
+	for _, n := range []int{201, 202, 203} {
+		p := &WatchedPR{URL: fmt.Sprintf("https://github.com/o/widget/pull/%d", n), Repo: "o/widget", Number: n}
+		if by, how := l.merger(p, now.Add(time.Duration(n-200)*8*time.Second)); by == nil || by.Name != "sweep" || by.Inferred || how != MergeLocal {
+			t.Errorf("#%d, listed in the loop: %+v %q", n, by, how)
+		}
+	}
+	for _, p := range []*WatchedPR{
+		{URL: "https://github.com/o/widget/pull/204", Repo: "o/widget", Number: 204},
+		{URL: "https://github.com/o/gadget/pull/202", Repo: "o/gadget", Number: 202},
+	} {
+		if by, how := l.merger(p, now.Add(10*time.Second)); by != nil || how != MergeNotLocal {
+			t.Errorf("%s, which no transcript names, merged as the loop ran: %+v %q", p.URL, by, how)
+		}
+	}
+	p := &WatchedPR{URL: "https://github.com/o/widget/pull/201", Repo: "o/widget", Number: 201}
+	if by, how := l.merger(p, now.Add(time.Hour)); by != nil || how != MergeNotLocal {
+		t.Errorf("merged an hour after the loop ended: %+v %q", by, how)
+	}
+}
+
+// A script the session wrote with Write and then ran merged the PRs it names,
+// by inference; one it doesn't name, or merged at another time, it didn't.
+func TestLocalActsInferAScriptsMerges(t *testing.T) {
+	localWorld(t)
+	now := time.Now().Truncate(time.Second)
+	script := "/tmp/scratch/merge_ready.py"
+	body := "import subprocess\nREPO = \"o/widget\"\nfor n in [301, 302]:\n" +
+		"    subprocess.run([\"gh\", \"pr\", \"merge\", str(n), \"-R\", REPO, \"--merge\"], check=True)\n"
+	say(t, "p/s-tidy.jsonl", named("tidy"), wrote("w1", script, body, now.Add(-time.Minute)),
+		ran("t1", "python3 "+script, now))
+	p := &WatchedPR{URL: "https://github.com/o/widget/pull/301", Repo: "o/widget", Number: 301}
+	if by, how := LocalActs(now).merger(p, now.Add(5*time.Second)); by != nil || how != "" {
+		t.Errorf("a script still running has said nothing yet: %+v %q", by, how)
+	}
+	say(t, "p/s-tidy.jsonl", answered("t1", "done\n", false, now.Add(20*time.Second)))
+	l := LocalActs(now)
+	for _, n := range []int{301, 302} {
+		p := &WatchedPR{URL: fmt.Sprintf("https://github.com/o/widget/pull/%d", n), Repo: "o/widget", Number: n}
+		if by, how := l.merger(p, now.Add(10*time.Second)); by == nil || by.Name != "tidy" || !by.Inferred || how != MergeLocal {
+			t.Errorf("#%d, named by the script it ran: %+v %q", n, by, how)
+		}
+	}
+	for _, p := range []*WatchedPR{
+		{URL: "https://github.com/o/widget/pull/303", Repo: "o/widget", Number: 303},
+		{URL: "https://github.com/o/gadget/pull/301", Repo: "o/gadget", Number: 301},
+	} {
+		if by, how := l.merger(p, now.Add(10*time.Second)); by != nil || how != MergeNotLocal {
+			t.Errorf("%s, which the script doesn't name: %+v %q", p.URL, by, how)
+		}
+	}
+	if by, how := l.merger(p, now.Add(time.Hour)); by != nil || how != MergeNotLocal {
+		t.Errorf("merged an hour after the script ended: %+v %q", by, how)
+	}
+	// Another session's script naming it too: can't tell whose.
+	say(t, "p/s-other.jsonl", wrote("w1", "/tmp/other/m.sh", "gh pr merge 301 -R o/widget\n", now),
+		ran("t1", "bash /tmp/other/m.sh", now), answered("t1", "", false, now.Add(20*time.Second)))
+	if by, how := LocalActs(now).merger(p, now.Add(10*time.Second)); by != nil || how != MergeNotLocal {
+		t.Errorf("two sessions' scripts name it: %+v %q", by, how)
+	}
+	// …unless a session's own gh pr merge names it outright.
+	say(t, "p/s-sure.jsonl", named("sure"), ran("t1", "gh pr merge 301 -R o/widget --merge", now.Add(5*time.Second)),
+		answered("t1", "", false, now.Add(12*time.Second)))
+	if by, how := LocalActs(now).merger(p, now.Add(10*time.Second)); by == nil || by.Name != "sure" || by.Inferred || how != MergeLocal {
+		t.Errorf("a gh pr merge naming it wins over scripts: %+v %q", by, how)
+	}
+	// A file of another name, or one rewritten to merge nothing, merges nothing.
+	localWorld(t)
+	say(t, "p/s-tidy.jsonl", wrote("w1", script, body, now.Add(-time.Minute)),
+		ran("t1", "python3 /tmp/scratch/my_merge_ready.py", now), answered("t1", "", false, now.Add(20*time.Second)),
+		wrote("w2", script, "print('o/widget 301')\n", now.Add(time.Minute)),
+		ran("t2", "python3 "+script, now.Add(2*time.Minute)), answered("t2", "", false, now.Add(3*time.Minute)))
+	for _, at := range []time.Time{now.Add(10 * time.Second), now.Add(150 * time.Second)} {
+		if by, how := LocalActs(now).merger(p, at); by != nil || how != MergeNotLocal {
+			t.Errorf("at %v no merge script ran: %+v %q", at.Sub(now), by, how)
+		}
+	}
+}
+
+// A loop over a list ccs can't read merges by inference what its command or
+// output names, and nothing else.
+func TestLocalActsInferAnUnreadLoopsMerges(t *testing.T) {
+	localWorld(t)
+	now := time.Now().Truncate(time.Second)
+	say(t, "p/s-loop.jsonl", named("loop"),
+		ran("t1", "for n in $(gh pr list -R o/widget --json number -q '.[].number'); do echo \"merging $n\"; gh pr merge $n -R o/widget --merge; done", now),
+		answered("t1", "merging 401\nmerging 402\n", false, now.Add(20*time.Second)))
+	l := LocalActs(now)
+	p := &WatchedPR{URL: "https://github.com/o/widget/pull/402", Repo: "o/widget", Number: 402}
+	if by, how := l.merger(p, now.Add(10*time.Second)); by == nil || by.Name != "loop" || !by.Inferred || how != MergeLocal {
+		t.Errorf("printed by the loop as it ran: %+v %q", by, how)
+	}
+	p = &WatchedPR{URL: "https://github.com/o/widget/pull/403", Repo: "o/widget", Number: 403}
+	if by, how := l.merger(p, now.Add(10*time.Second)); by != nil || how != MergeNotLocal {
+		t.Errorf("named nowhere: %+v %q", by, how)
 	}
 }
 

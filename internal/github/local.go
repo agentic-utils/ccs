@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -38,14 +39,33 @@ type ghAct struct {
 	Bare    bool      // merge: names no PR ccs can read (the current branch, or a shell variable)
 	Disable bool      // gh pr merge --disable-auto: turns auto-merge off, merges nothing
 	Mixed   bool      // create: the command ran other gh commands too, so the address printed may be theirs
-	Script  bool      // create: the command ran a script the session wrote that runs gh pr create
+	Script  bool      // the command ran a script the session wrote that runs gh pr create (a create) or gh pr merge (a merge)
 	Created string    // create: the PR Claude Code itself recorded the call creating (its result's gitOperation)
+	// Text is what a merge that names no PR ccs can read (Bare, or a Script)
+	// leaves to go on: the command, the scripts it ran and its output, capped
+	// at maxActText. A PR it names is an inferred merge (means).
+	Text string
+}
+
+// maxActText caps ghAct.Text and a script's text kept in localFile.merges.
+const maxActText = 32 << 10
+
+// capText keeps the first maxActText bytes of s.
+func capText(s string) string {
+	if len(s) > maxActText {
+		return s[:maxActText]
+	}
+	return s
 }
 
 // PRActor is the local session behind something that happened to a PR.
 type PRActor struct {
 	Name    string `json:"name,omitempty"` // the session's name, "" when it has none
 	Session string `json:"session"`        // its id
+	// Inferred: no command of the session's names the PR outright. Its gh
+	// pr merge ran inside a script or over a list ccs can't read, and the
+	// script, the command or its output names the PR (means).
+	Inferred bool `json:"inferred,omitempty"`
 }
 
 // localSlack is how far a transcript's clock and GitHub's may disagree.
@@ -78,8 +98,9 @@ type localFile struct {
 	name    string
 	prs     []string
 	acts    []ghAct
-	pending map[string][]int // tool-use id to the acts awaiting its result
-	scripts []string         // files the session wrote that run gh pr create
+	pending map[string][]int  // tool-use id to the acts awaiting its result
+	scripts []string          // files the session wrote that run gh pr create
+	merges  map[string]string // files the session wrote that run gh pr merge, to their text (capped)
 }
 
 func scanLocalActs(now time.Time) *localActs {
@@ -165,8 +186,9 @@ func (f *localFile) read(path string) {
 		case bytes.Contains(line, []byte(`"pr-link"`)) || bytes.Contains(line, []byte(`"custom-title"`)):
 			f.record(line)
 		case bytes.Contains(line, []byte("gh pr ")) || len(f.pending) > 0 && bytes.Contains(line, []byte(`"tool_result"`)),
-			len(f.scripts) > 0 && bytes.Contains(line, []byte(`"name":"Bash"`)),
-			(bytes.Contains(line, []byte(`"name":"Write"`)) || bytes.Contains(line, []byte(`"name":"Edit"`))) && ghCreateCall.Match(line):
+			len(f.scripts)+len(f.merges) > 0 && bytes.Contains(line, []byte(`"name":"Bash"`)),
+			(bytes.Contains(line, []byte(`"name":"Write"`)) || bytes.Contains(line, []byte(`"name":"Edit"`))) &&
+				(ghCreateCall.Match(line) || ghMergeCall.Match(line) || len(f.merges) > 0):
 			f.tools(line)
 		}
 	}
@@ -226,13 +248,51 @@ func (f *localFile) tools(line []byte) {
 		case b.Type == "tool_use" && (b.Name == "Write" || b.Name == "Edit"):
 			// A script the session wrote to open PRs: running it is a create,
 			// though its command never says gh pr create.
-			if p := b.Input.FilePath; p != "" && !slices.Contains(f.scripts, p) && ghCreateCall.MatchString(b.Input.Content+"\n"+b.Input.NewString) {
+			text := b.Input.Content + "\n" + b.Input.NewString
+			if p := b.Input.FilePath; p != "" && !slices.Contains(f.scripts, p) && ghCreateCall.MatchString(text) {
 				f.scripts = append(f.scripts, p)
 			}
+			// One to merge PRs: kept with its text, which names the PRs it
+			// merges (an edit adds its new text to what was there).
+			if p := b.Input.FilePath; p != "" {
+				old, known := f.merges[p]
+				switch {
+				case b.Name == "Write" && ghMergeCall.MatchString(text):
+					old = ""
+				case b.Name == "Write" && known:
+					delete(f.merges, p) // rewritten as something else
+					continue
+				case !known && !ghMergeCall.MatchString(text):
+					continue
+				}
+				if f.merges == nil {
+					f.merges = map[string]string{}
+				}
+				f.merges[p] = capText(old + text)
+			}
 		case b.Type == "tool_use" && b.Name == "Bash":
-			acts := ghActs(b.Input.Command)
-			if !slices.ContainsFunc(acts, func(a ghAct) bool { return !a.Merge }) && f.runsScript(b.Input.Command) {
+			cmd := b.Input.Command
+			acts := ghActs(cmd)
+			if !slices.ContainsFunc(acts, func(a ghAct) bool { return !a.Merge }) && runsFile(cmd, f.scripts) {
 				acts = append(acts, ghAct{Script: true})
+			}
+			// A merge naming nothing ccs can read keeps the command, to
+			// which its output is added, for an inferred merge.
+			for i := range acts {
+				if acts[i].Merge && acts[i].Bare {
+					acts[i].Text = capText(cmd)
+				}
+			}
+			// A script the session wrote to merge PRs: its merges are
+			// inferred from what it, the command and the output name.
+			text, ran := cmd, false
+			for _, p := range slices.Sorted(maps.Keys(f.merges)) {
+				if runsFile(cmd, []string{p}) {
+					text, ran = text+"\n"+f.merges[p], true
+				}
+			}
+			if ran {
+				acts = append(acts, ghAct{Merge: true, Script: true, Bare: true, Text: capText(text)})
 			}
 			for _, a := range acts {
 				a.Session, a.At = f.session, at
@@ -243,7 +303,8 @@ func (f *localFile) tools(line []byte) {
 				f.acts = append(f.acts, a)
 			}
 		case b.Type == "tool_result" && f.pending[b.ToolUseID] != nil:
-			printed := transcript.GHOutputPRs(transcript.ResultText(b.Content))
+			out := transcript.ResultText(b.Content)
+			printed := transcript.GHOutputPRs(out)
 			created := createdPR(rec.ToolUseResult)
 			for _, i := range f.pending[b.ToolUseID] {
 				a := &f.acts[i]
@@ -251,8 +312,16 @@ func (f *localFile) tools(line []byte) {
 				// A create's PR is the one it printed, or the one Claude Code
 				// recorded it creating (opener weighs each); a merge that names
 				// none (a shell variable) may still have printed the one it meant.
-				if !a.Merge || a.Bare {
+				switch {
+				case !a.Merge:
 					a.URLs = printed
+				case a.Bare:
+					for _, u := range printed {
+						if !slices.Contains(a.URLs, u) {
+							a.URLs = append(a.URLs, u)
+						}
+					}
+					a.Text = capText(a.Text + "\n" + out)
 				}
 				if !a.Merge {
 					a.Created = created
@@ -274,15 +343,17 @@ var (
 	// argument list (`["gh", "pr", "create"`, `gh("pr", "create"`), quotes
 	// escaped or not, since it is also matched against a raw transcript line.
 	ghCreateCall = regexp.MustCompile(`\bgh\b[\s"'\\(),\[]*pr\b[\s"'\\,]*create\b`)
+	// ghMergeCall is a gh pr merge in a script's text, as ghCreateCall.
+	ghMergeCall = regexp.MustCompile(`\bgh\b[\s"'\\(),\[]*pr\b[\s"'\\,]*merge\b`)
 	// ghMergeValued are gh pr merge's flags that take a value.
 	ghMergeValued = []string{"-R", "--repo", "-b", "--body", "-F", "--body-file", "-t", "--subject", "-A", "--author-email", "--match-head-commit"}
 )
 
-// runsScript: cmd names one of the scripts the session wrote to open PRs, by
-// its path or its file name standing alone (`python3 open_prs.py`,
+// runsFile: cmd names one of the scripts the session wrote (paths), by its
+// path or its file name standing alone (`python3 open_prs.py`,
 // `S=/tmp/open_prs.py; python3 $S`).
-func (f *localFile) runsScript(cmd string) bool {
-	for _, p := range f.scripts {
+func runsFile(cmd string, paths []string) bool {
+	for _, p := range paths {
 		if strings.Contains(cmd, p) {
 			return true
 		}
@@ -479,15 +550,17 @@ func ghActs(cmd string) []ghAct {
 		acts = append(acts, ghAct{Mixed: ghOtherCmd.MatchString(cmd) || creates > 1})
 	}
 	for _, idx := range ghMergeCmd.FindAllStringSubmatchIndex(cmd, -1) {
-		if !words[idx[0]] {
+		// xargs runs it (`… | xargs -n1 gh pr merge -R o/r`): gh follows
+		// xargs's options, which commandWords can't tell from a command.
+		producer, byXargs := xargsArgs(cmd, idx[0], words)
+		if !words[idx[0]] && !byXargs {
 			continue
 		}
-		m := []string{cmd[idx[0]:idx[1]], cmd[idx[2]:idx[3]]}
 		a := ghAct{Merge: true}
-		repo, words := "", strings.Fields(m[1])
+		repo, args := "", strings.Fields(cmd[idx[2]:idx[3]])
 		var named []string
-		for i := 0; i < len(words); i++ {
-			w := strings.Trim(words[i], `"'`)
+		for i := 0; i < len(args); i++ {
+			w := strings.Trim(args[i], `"'`)
 			flag, val, hasVal := strings.Cut(w, "=")
 			switch {
 			case w == "--auto":
@@ -495,9 +568,9 @@ func ghActs(cmd string) []ghAct {
 			case w == "--disable-auto":
 				a.Disable = true
 			case slices.Contains(ghMergeValued, flag):
-				if !hasVal && i+1 < len(words) {
+				if !hasVal && i+1 < len(args) {
 					i++
-					val = strings.Trim(words[i], `"'`)
+					val = strings.Trim(args[i], `"'`)
 				}
 				if flag == "-R" || flag == "--repo" {
 					repo = strings.TrimPrefix(val, "https://github.com/")
@@ -507,21 +580,57 @@ func ghActs(cmd string) []ghAct {
 				named = append(named, w)
 			}
 		}
+		// A loop's variable names each item of its literal list; a list ccs
+		// can't read leaves the merge Bare, as a variable alone does.
+		unread := false
 		for _, w := range named {
-			n, err := strconv.Atoi(strings.TrimPrefix(w, "#"))
-			switch {
-			case transcript.PRURL.MatchString(w):
-				a.URLs = append(a.URLs, w)
-			case err == nil && n > 0 && repo != "":
-				a.URLs = append(a.URLs, "https://github.com/"+repo+"/pull/"+strconv.Itoa(n))
-			case err == nil && n > 0:
-				a.Nums = append(a.Nums, n)
+			v := shellVar(w)
+			if v == "" {
+				a.name(w, repo)
+				continue
+			}
+			items, found, literal := loopItems(cmd, idx[0], v, words)
+			unread = unread || !found || !literal
+			for _, it := range items {
+				a.name(it, repo)
 			}
 		}
-		a.Bare = len(a.URLs)+len(a.Nums) == 0
+		if byXargs {
+			// Its items go where {} is, or after the arguments.
+			items, literal := producerItems(producer)
+			unread = unread || !literal
+			for _, it := range items {
+				a.name(it, repo)
+			}
+		}
+		a.Bare = unread || len(a.URLs)+len(a.Nums) == 0
 		acts = append(acts, a)
 	}
 	return acts
+}
+
+// name notes a PR a merge's argument w names: an address, or a number (of
+// repo when --repo gave one). Anything else (a branch) names none ccs reads.
+func (a *ghAct) name(w, repo string) {
+	w = strings.Trim(w, `"'`)
+	n, err := strconv.Atoi(strings.TrimPrefix(w, "#"))
+	var u string
+	switch {
+	case transcript.PRURL.MatchString(w):
+		u = w
+	case err == nil && n > 0 && repo != "":
+		u = "https://github.com/" + repo + "/pull/" + strconv.Itoa(n)
+	case err == nil && n > 0:
+		if !slices.Contains(a.Nums, n) {
+			a.Nums = append(a.Nums, n)
+		}
+		return
+	default:
+		return
+	}
+	if !slices.Contains(a.URLs, u) {
+		a.URLs = append(a.URLs, u)
+	}
 }
 
 // actor is the session behind a.
@@ -578,15 +687,24 @@ func (l *localActs) opener(p *WatchedPR) *PRActor {
 	return nil
 }
 
-// means: the merge a is of p. Its command names p's address, or p is one of
-// the session's own PRs (Claude Code's pr-link records) and the command names
-// its number or nothing (the current branch, a shell variable). A bare number
-// alone could be any repo's PR.
-func (l *localActs) means(a *ghAct, p *WatchedPR) bool {
-	if slices.Contains(a.URLs, p.URL) {
-		return true
+// means: the merge a is of p, surely or by inference. Sure: its command names
+// p's address (a loop's literal list included), or p is one of the session's
+// own PRs (Claude Code's pr-link records) and the command names its number or
+// nothing (the current branch, a shell variable). A bare number alone could
+// be any repo's PR. Inferred, for a merge that names nothing ccs can read (a
+// variable bound by no literal list) or a script the session wrote that runs
+// gh pr merge: the command, the script or the output names p (its address, or
+// its repo and number), or, for a script, p is one of the session's own PRs.
+// --auto and --disable-auto are never inferred: they merge nothing then.
+func (l *localActs) means(a *ghAct, p *WatchedPR) (sure, inferred bool) {
+	own := slices.Contains(l.prs[a.Session], p.URL)
+	if !a.Script && (slices.Contains(a.URLs, p.URL) || own && (a.Bare || slices.Contains(a.Nums, p.Number))) {
+		return true, false
 	}
-	return slices.Contains(l.prs[a.Session], p.URL) && (a.Bare || slices.Contains(a.Nums, p.Number))
+	if !a.Bare || a.Auto || a.Disable {
+		return false, false
+	}
+	return false, a.Script && (own || slices.Contains(a.URLs, p.URL)) || textNames(a.Text, p)
 }
 
 // Merge attributions, as the merged event's merge field says them.
@@ -598,18 +716,24 @@ const (
 
 // merger is how p, merged at mergedAt, came to merge: the session whose gh pr
 // merge ran then, else the last one to run gh pr merge --auto on it before,
-// unless auto-merge was turned off again since. "" when it can't be told yet:
-// no merge time, or a gh pr merge of it that hasn't come back.
+// unless auto-merge was turned off again since, else the session whose
+// inferred merge (means) ran then, as long as only one session's did; that
+// one is marked Inferred. "" when it can't be told yet: no merge time, or a
+// gh pr merge of it that hasn't come back.
 func (l *localActs) merger(p *WatchedPR, mergedAt time.Time) (*PRActor, string) {
 	if l == nil || mergedAt.IsZero() {
 		return nil, ""
 	}
-	var direct, auto *ghAct
+	var direct, auto, guess *ghAct
 	var disabled time.Time // when auto-merge was last turned off
-	running := false
+	running, ambiguous := false, false
 	for i := range l.acts {
 		a := &l.acts[i]
-		if !a.Merge || a.Failed || !l.means(a, p) {
+		if !a.Merge || a.Failed {
+			continue
+		}
+		sure, inferred := l.means(a, p)
+		if !sure && !inferred {
 			continue
 		}
 		switch {
@@ -623,10 +747,17 @@ func (l *localActs) merger(p *WatchedPR, mergedAt time.Time) (*PRActor, string) 
 			if !a.At.After(mergedAt.Add(localSlack)) && (auto == nil || a.At.After(auto.At)) {
 				auto = a
 			}
-		case a.within(mergedAt):
+		case !a.within(mergedAt):
+		case sure:
 			if direct == nil || a.At.After(direct.At) {
 				direct = a
 			}
+		case guess == nil || guess.Session == a.Session:
+			if guess == nil || a.At.After(guess.At) {
+				guess = a
+			}
+		default:
+			ambiguous = true // two sessions' scripts or loops could have merged it
 		}
 	}
 	switch {
@@ -636,6 +767,10 @@ func (l *localActs) merger(p *WatchedPR, mergedAt time.Time) (*PRActor, string) 
 		return l.actor(auto), MergeAuto
 	case running:
 		return nil, ""
+	case guess != nil && !ambiguous:
+		by := l.actor(guess)
+		by.Inferred = true
+		return by, MergeLocal
 	}
 	return nil, MergeNotLocal
 }

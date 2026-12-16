@@ -286,6 +286,8 @@ func (lf *ListsFile) clearedRef(owner, kind string, b Blocker) string {
 	switch {
 	case it == nil:
 		return b.String() + " was dropped"
+	case it.IsCancelled():
+		return b.String() + " was cancelled"
 	case !it.Open():
 		return b.String() + " was ticked done"
 	}

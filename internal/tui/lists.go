@@ -104,8 +104,12 @@ func (m model) todoLines(conv transcript.Conversation, width int) []string {
 	if _, blocked := todos.OpenSplit(time.Now()); blocked > 0 {
 		rest = append(rest, fmt.Sprintf("%d blocked", blocked))
 	}
-	if done := len(todos.Sorted()) - open; done > 0 {
+	done, cancelled := todos.ClosedCounts()
+	if done > 0 {
 		rest = append(rest, fmt.Sprintf("%d done", done))
+	}
+	if cancelled > 0 {
+		rest = append(rest, fmt.Sprintf("%d cancelled", cancelled))
 	}
 	for _, k := range s.Names() {
 		if k != sessions.DefaultList {
@@ -193,7 +197,8 @@ func newListDetail(lead string, t sessions.Item) *listDetail {
 // expandItem is d drawn in full in width columns, for the highlighted row:
 // its text wrapped with a hanging indent under the text (after the lead),
 // then, dim and at the same indent, each of its link, what blocks it, its
-// assignee and when it was ticked that it has. A lead wider than half the
+// assignee and when it was ticked or cancelled, by whom, and a cancel's
+// reason, that it has. A lead wider than half the
 // width goes on a line of its own, cut to fit, the text under it indented
 // two. Every line starts with the cursor's column, "› " on the first.
 // linkLine is the line its link is on, -1 for none.
@@ -241,11 +246,18 @@ func expandItem(d *listDetail, width int) (lines []string, linkLine int) {
 		notes = append(notes, "assigned to @"+t.Assignee)
 	}
 	if !t.Open() {
-		n := "ticked " + humanWhen(t.Done.Local().Format("2006-01-02 15:04"), "Mon 2 Jan 15:04")
+		verb := "ticked "
+		if t.IsCancelled() {
+			verb = "cancelled "
+		}
+		n := verb + humanWhen(t.Done.Local().Format("2006-01-02 15:04"), "Mon 2 Jan 15:04")
 		if t.DoneBy != "" {
 			n += " by " + t.DoneBy
 		}
 		notes = append(notes, n)
+		if t.IsCancelled() && t.CancelReason != "" {
+			notes = append(notes, "reason: "+t.CancelReason)
+		}
 	}
 	for _, n := range notes {
 		for _, l := range wrapPlain(n, noteW) {

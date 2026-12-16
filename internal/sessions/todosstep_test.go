@@ -24,7 +24,7 @@ func TestCloseNoticesSettleTodosFirst(t *testing.T) {
 			t.Errorf("%s: no required first step: %s", what, n)
 			continue
 		}
-		for _, want := range []string{"list_items", "list_done", "list_drop"} {
+		for _, want := range []string{"list_items", "list_done", "list_cancel"} {
 			if i := strings.Index(n, want); i < step {
 				t.Errorf("%s: %q missing or before step 1: %s", what, want, n)
 			}
@@ -75,7 +75,7 @@ func TestGraceNoticeWithoutParentSettlesTodosFirst(t *testing.T) {
 func TestOpenTodosErrorSaysTheyWerentTicked(t *testing.T) {
 	items := []Item{{ID: 2, Text: "write the docs"}}
 	e := &OpenTodosError{Name: "w", Items: items, How: "it went idle"}
-	if got := e.Error(); !strings.Contains(got, "not closed: w still has 1 open todo(s) that it didn't tick, drop or hand over in its wrap-up turn (it went idle)") || !strings.Contains(got, "#2 write the docs") {
+	if got := e.Error(); !strings.Contains(got, "not closed: w still has 1 open todo(s) that it didn't tick, cancel, drop or hand over in its wrap-up turn (it went idle)") || !strings.Contains(got, "#2 write the docs") {
 		t.Errorf("after a turn: %s", got)
 	}
 	e.How = ""

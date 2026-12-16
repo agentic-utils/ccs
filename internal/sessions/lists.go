@@ -36,6 +36,13 @@ type Item struct {
 	// ccs's own popup before lists became view-only there. Its assignee may
 	// reopen it only when someone else ticked it.
 	DoneBy string `json:"done_by,omitempty"`
+	// Cancelled: it was closed without being done (no longer needed, or
+	// superseded); Done and DoneBy then say when and by whom, so it's kept
+	// and swept as a done item is, and an older ccs, which keeps this field
+	// without knowing it (listkeep.go), still reads it as closed.
+	// CancelReason is the optional why ("superseded by #592").
+	Cancelled    bool   `json:"cancelled,omitempty"`
+	CancelReason string `json:"cancel_reason,omitempty"`
 	// BlockedBy is what it waits on (blockers.go): it doesn't count as work
 	// to do now while any holds.
 	BlockedBy []Blocker `json:"blocked_by,omitempty"`
@@ -44,8 +51,15 @@ type Item struct {
 	extra map[string]json.RawMessage
 }
 
-// Open: not ticked yet.
+// Open: neither ticked done nor cancelled yet.
 func (t Item) Open() bool { return t.Done.IsZero() }
+
+// IsCancelled: closed by list_cancel, not done. An open item is never
+// cancelled, whatever an older ccs's reopen left in the field.
+func (t Item) IsCancelled() bool { return !t.Open() && t.Cancelled }
+
+// IsDone: ticked done, not cancelled.
+func (t Item) IsDone() bool { return !t.Open() && !t.Cancelled }
 
 // OpenBox and DoneBox mark an open and a done item wherever ccs draws a list
 // (the preview, ^O, the MCP tools' text). Both are East Asian neutral, one
@@ -58,12 +72,19 @@ func (t Item) Open() bool { return t.Done.IsZero() }
 const (
 	OpenBox = "☐"
 	DoneBox = "☒"
+	// CancelledBox marks a cancelled item: a different shape from both,
+	// so it reads without colour. ⊘ (U+2298) is East Asian neutral, one
+	// cell, and not emoji, as the boxes are.
+	CancelledBox = "⊘"
 )
 
-// Box is OpenBox or DoneBox, as t is open or done.
+// Box is OpenBox, DoneBox or CancelledBox, as t is open, done or cancelled.
 func (t Item) Box() string {
-	if t.Open() {
+	switch {
+	case t.Open():
 		return OpenBox
+	case t.Cancelled:
+		return CancelledBox
 	}
 	return DoneBox
 }
@@ -86,6 +107,22 @@ func (l *List) OpenCount() int {
 		}
 	}
 	return n
+}
+
+// ClosedCounts is how many items are done and how many cancelled.
+func (l *List) ClosedCounts() (done, cancelled int) {
+	if l == nil {
+		return 0, 0
+	}
+	for _, t := range l.Items {
+		switch {
+		case t.IsCancelled():
+			cancelled++
+		case t.IsDone():
+			done++
+		}
+	}
+	return done, cancelled
 }
 
 // Sorted is the items open first, each part in the order added.
@@ -170,7 +207,8 @@ const (
 	itemLinkMax  = 2048               // bytes in its link
 	listItemsMax = 500                // items in one list, done ones included
 	listsMax     = 10                 // lists one session may have
-	itemDoneKeep = 7 * 24 * time.Hour // a done item is dropped this long after it was ticked
+	itemDoneKeep = 7 * 24 * time.Hour // a done or cancelled item is dropped this long after it was closed
+	reasonMax    = 200                // runes in a cancel reason
 )
 
 // ListName is what a list may be called: short, lower case, so todos and
@@ -268,7 +306,8 @@ func (f ListsFile) OpenFor(name, id, kind string) int {
 }
 
 // WithLists changes the lists under a flock, written through a unique temp
-// file; f returns whether to save. Done items past itemDoneKeep, empty
+// file; f returns whether to save. Done and cancelled items past
+// itemDoneKeep, empty
 // lists and sessions with none are dropped on the way.
 func WithLists(f func(l *ListsFile) bool) error {
 	path := ListsPath()
@@ -516,7 +555,7 @@ func changeList(a ListActor, o ListOwner, create bool, id int, rule assigneeRule
 		}
 		if !allowed {
 			who := cmp.Or(a.Name, "this session")
-			ferr = fmt.Errorf("%s may not change %s's lists: only %s and the sessions above it may (an item's assignee may tick that item done, and reopen it when someone else ticked it)", who, o.Name, o.Name)
+			ferr = fmt.Errorf("%s may not change %s's lists: only %s and the sessions above it may (an item's assignee may tick that item done or cancel it, and reopen it when someone else closed it)", who, o.Name, o.Name)
 			return false
 		}
 		if s == nil {
@@ -558,20 +597,24 @@ func changeList(a ListActor, o ListOwner, create bool, id int, rule assigneeRule
 // change the list, may not make this change: "" when it may.
 type assigneeRule func(a ListActor, it *Item) string
 
-// mayTick: an assignee may tick its item done.
+// mayTick: an assignee may tick its item done, or cancel it.
 func mayTick(ListActor, *Item) string { return "" }
 
-// mayReopen: an assignee may reopen its item only when someone else ticked
-// it (another session); never one it ticked itself, nor one
-// whose ticker isn't known.
+// mayReopen: an assignee may reopen its item only when someone else closed
+// it (ticked or cancelled it: another session); never one it closed
+// itself, nor one whose closer isn't known.
 func mayReopen(a ListActor, it *Item) string {
+	verb := "ticked"
+	if it.IsCancelled() {
+		verb = "cancelled"
+	}
 	switch {
 	case it.Open():
 		return ""
 	case it.DoneBy == a.Name:
-		return fmt.Sprintf("you ticked #%d yourself, so only the list's session and those above it may reopen it", it.ID)
+		return fmt.Sprintf("you %s #%d yourself, so only the list's session and those above it may reopen it", verb, it.ID)
 	case it.DoneBy == "":
-		return fmt.Sprintf("#%d was ticked before ccs kept who ticked items, so only the list's session and those above it may reopen it", it.ID)
+		return fmt.Sprintf("#%d was %s before ccs kept who closed items, so only the list's session and those above it may reopen it", it.ID, verb)
 	}
 	return ""
 }
@@ -610,8 +653,9 @@ func AddItem(a ListActor, o ListOwner, text, link, assignee string, now time.Tim
 	return added, err
 }
 
-// TickItem marks item id done (reopen: open it again). Its assignee may
-// tick it done, and reopen it when someone else ticked it.
+// TickItem marks item id done (reopen: open it again, whether it was done
+// or cancelled). Its assignee may tick it done, and reopen it when someone
+// else closed it. Ticking a cancelled item done makes it done.
 func TickItem(a ListActor, o ListOwner, id int, reopen bool, now time.Time) (Item, error) {
 	var got Item
 	rule := assigneeRule(mayTick)
@@ -626,11 +670,56 @@ func TickItem(a ListActor, o ListOwner, id int, reopen bool, now time.Time) (Ite
 		switch {
 		case reopen && !it.Open():
 			it.Done, it.DoneBy = time.Time{}, ""
+			it.Cancelled, it.CancelReason = false, ""
 			ch.note("reopened", *it, it.Assignee)
-		case !reopen && it.Open():
+		case !reopen && (it.Open() || it.Cancelled):
 			it.Done, it.DoneBy = now.UTC(), doneBy(a)
+			it.Cancelled, it.CancelReason = false, ""
 			ch.note("ticked", *it, it.Assignee)
 		}
+		got = *it
+		return nil
+	})
+	return got, err
+}
+
+// cleanReason is a cancel reason as kept: cleaned and on one line as an
+// item's text is, "" allowed; refused when too long.
+func cleanReason(s string) (string, error) {
+	s = strings.Join(strings.Fields(transcript.CleanText(s)), " ")
+	if n := utf8.RuneCountInString(s); n > reasonMax {
+		return "", fmt.Errorf("reason is %d characters, over %d: keep it short (\"superseded by #592\")", n, reasonMax)
+	}
+	return s, nil
+}
+
+// CancelItem closes item id without it being done: no longer needed, or
+// superseded. reason, optional, says why. It's kept as a done item is
+// (itemDoneKeep after it was cancelled), reopened with TickItem's reopen,
+// and the same sessions may cancel it as may tick it: the list's session,
+// those above it and the item's assignee. Cancelling a done item makes it
+// cancelled; cancelling a cancelled one again changes only its reason.
+func CancelItem(a ListActor, o ListOwner, id int, reason string, now time.Time) (Item, error) {
+	reason, err := cleanReason(reason)
+	if err != nil {
+		return Item{}, err
+	}
+	var got Item
+	err = changeList(a, o, false, id, mayTick, func(l *List, ch *ListChange) error {
+		it := l.item(id)
+		if it == nil {
+			return fmt.Errorf("%s's %s list has no item %d", o.Name, o.kind(), id)
+		}
+		if it.IsCancelled() && it.CancelReason == reason {
+			got = *it
+			return nil
+		}
+		if !it.IsCancelled() {
+			it.Done, it.DoneBy = now.UTC(), doneBy(a)
+		}
+		it.Cancelled, it.CancelReason = true, reason
+		ch.note("cancelled", *it, it.Assignee)
+		ch.Detail = reason
 		got = *it
 		return nil
 	})
@@ -663,7 +752,7 @@ func EditItem(a ListActor, o ListOwner, id int, c ItemChange) (Item, error) {
 		}
 		if bs != nil {
 			if !it.Open() && len(*bs) > 0 {
-				return fmt.Errorf("#%d is done: reopen it before marking it blocked", id)
+				return fmt.Errorf("#%d is closed: reopen it before marking it blocked", id)
 			}
 			it.BlockedBy = keepSetAt(it.BlockedBy, *bs)
 		}

@@ -42,7 +42,7 @@ var GracefulPoll = time.Second
 func todosStep(to string, held bool) string {
 	var b strings.Builder
 	b.WriteString("Step 1, required, before anything else: go through your own ccs todos (list_items) and settle every open item. " +
-		"Tick each item you have finished with list_done (finished work left open reads as work you didn't do), and drop each one that no longer matters with list_drop")
+		"Tick each item you have finished with list_done (finished work left open reads as work you didn't do), and cancel each one that no longer matters with list_cancel, giving the reason")
 	if to != "" {
 		fmt.Fprintf(&b, "; hand each item someone else should carry on to %s with send_message, then tick it", to)
 	}

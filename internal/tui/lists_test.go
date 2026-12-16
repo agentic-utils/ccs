@@ -366,7 +366,7 @@ func TestListGlyphsAreOneCell(t *testing.T) {
 	boxes := map[rune]bool{'☐': true, '☒': true}
 	// · is ccs's separator on every row, ambiguous but in the coding fonts
 	// themselves (0xProto, Menlo, Monaco), so never a fallback glyph
-	for _, r := range sessions.OpenBox + sessions.DoneBox + todoGlyph + strings.ReplaceAll(extras, "·", "") {
+	for _, r := range sessions.OpenBox + sessions.DoneBox + sessions.CancelledBox + todoGlyph + strings.ReplaceAll(extras, "·", "") {
 		if r < 0x80 {
 			continue
 		}
@@ -398,7 +398,7 @@ func TestListGlyphsAreOneCell(t *testing.T) {
 func boxNotSpaced(s string) string {
 	plain := []rune(ansi.Strip(s))
 	for i, r := range plain {
-		if r != '☐' && r != '☒' {
+		if r != '☐' && r != '☒' && r != '⊘' {
 			continue
 		}
 		if i+1 >= len(plain) || plain[i+1] != ' ' {
@@ -753,5 +753,63 @@ func TestListEnterOpensItemLink(t *testing.T) {
 	cmd()
 	if len(opened) != 1 || opened[0] != "https://github.com/o/r/pull/7" {
 		t.Errorf("opened %q", opened)
+	}
+}
+
+// A cancelled item shows in ^O with its own mark, ⊘, not colour alone, its
+// text dim; highlighted, its details say when it was cancelled, by whom and
+// why. The tab stays view-only: it still says to message the session.
+func TestListCancelledItemDrawn(t *testing.T) {
+	m := listModel(t)
+	o := sessions.ListOwner{Name: "boss", ID: "o"}
+	me := sessions.ListActor{Name: "boss"}
+	for _, s := range []string{"paint the fence", "sweep the yard", "mow the lawn"} {
+		if _, err := sessions.AddItem(me, o, s, "", "", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := time.Now()
+	if _, err := sessions.CancelItem(me, o, 2, "superseded by #3", at); err != nil {
+		t.Fatal(err)
+	}
+	sessions.TickItem(me, o, 3, false, at)
+	m.reloadLists()
+	conv := m.filtered[m.cursor].conv
+	block := ansi.Strip(strings.Join(m.todoLines(conv, 100), "\n"))
+	if !strings.Contains(block, "1 done · 1 cancelled") {
+		t.Errorf("todos block counts cancelled apart:\n%s", block)
+	}
+	m = openPop(m)
+	rows := m.listTabRows("todos")
+	var all []string
+	for _, r := range rows {
+		all = append(all, ansi.Strip(r.text))
+		if b := boxNotSpaced(r.text); b != "" {
+			t.Errorf("row %q: box then %q", ansi.Strip(r.text), b)
+		}
+	}
+	joined := strings.Join(all, "\n")
+	for _, want := range []string{"☐ #1 paint the fence", "⊘ #2 sweep the yard", "☒ #3 mow the lawn"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("no %q in:\n%s", want, joined)
+		}
+	}
+	for _, r := range rows {
+		if strings.Contains(r.text, "sweep the yard") && !strings.Contains(r.text, "\033[90msweep the yard") {
+			t.Errorf("a cancelled item's text is dim: %q", r.text)
+		}
+	}
+	it := savedList(sessions.DefaultList).Sorted()[1]
+	got := ansi.Strip(strings.Join(func() []string { l, _ := expandItem(&listDetail{lead: "⊘ #2 ", item: it}, 60); return l }(), "\n"))
+	for _, want := range []string{"cancelled " + at.Format("Mon 2 Jan 15:04"), "by boss", "reason: superseded by #3"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("details lack %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "ticked") {
+		t.Errorf("a cancelled item called ticked:\n%s", got)
+	}
+	if v := strip2(m.View()); !strings.Contains(v, listChangeHint) {
+		t.Errorf("the tab no longer says how lists change:\n%s", v)
 	}
 }

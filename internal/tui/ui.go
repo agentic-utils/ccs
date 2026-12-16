@@ -411,13 +411,16 @@ type model struct {
 	boardBusy     bool      // a fetch is running
 	boardErr      string
 	// PR actions on its PR rows (practions.go).
-	popChord     bool                 // ^X pressed in the popup: the next key picks a PR action
-	prAsk        *prAsk               // an action waiting for y/n
-	prActing     string               // the PR an action is running on
-	prActNote    string               // the last action's outcome, until the next key
-	prActBad     bool                 // prActNote is a failure
-	prMergesWait *prMergesWait        // a merge key waiting for its repo's merge settings
-	prActedAt    map[string]time.Time // when an action here last saw each PR's state
+	popChord     bool                   // ^X pressed in the popup: the next key picks a PR action
+	prAsk        *prAsk                 // an action waiting for y/n
+	prActing     string                 // the PR an action is running on
+	prActNote    string                 // the last action's outcome, until the next key
+	prActBad     bool                   // prActNote is a failure
+	prMergesWait *prMergesWait          // a merge key waiting for its repo's merge settings
+	prActedAt    map[string]time.Time   // when an action here last saw each PR's state
+	prOpen       string                 // the PR row whose details Enter showed in ^G or ^O (prdetails.go), "" for none
+	prOwners     map[string]prOwnerInfo // claims read for PR details while the popup is open
+	prOwnersAsk  string                 // a PR whose claims togglePR wants read (ownersCmd)
 
 	paletteOpen   bool            // the command palette (^T F, palette.go) owns the keyboard
 	paletteInput  textinput.Model // filters its rows (paletteShown)
@@ -2226,7 +2229,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case prMergesMsg:
-		return m.applyPRMerges(msg), nil
+		return m.applyPRMerges(msg)
+
+	case prOwnersMsg:
+		m.applyPROwners(msg)
+		return m, nil
 
 	case tea.FocusMsg: // terminals that report focus; without it ccs counts as focused
 		m.blurred = false
@@ -2508,6 +2515,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if u := m.linkPending; u != "" {
 			m.linkPending = ""
 			return m, openLinkCmd(u)
+		}
+		if cmd := m.ownersCmd(); cmd != nil {
+			return m, cmd
 		}
 		if t := m.copyPending; t != "" {
 			m.copyPending = ""
@@ -3923,10 +3933,12 @@ func (m model) shortcuts() [][2]string {
 	}
 	add(sel, "^F", "fork it: a new session with the same history, in a new tab")
 	add(sel, "^O", "its PRs, its lists to read, links and artifacts")
-	add(sel, "^O ^X M", "on a PR row there: merge it, or auto-merge if not ready; asks first")
+	add(sel, "^O "+keyEnter, "on a PR row there: show its details; again hides them")
+	add(sel, "^O ^X M", "on a PR row there: merge, auto-merge, or asks in red to merge as admin")
 	add(sel, "^O ^X D", "on a PR row there: turn it to a draft, or back to ready")
-	add(sel, "^O ^X A", "on a PR row there: merge as admin, past checks and reviews; asks")
 	add(sel, "^O ^X C", "on a PR row there: close it, or reopen a closed one; asks first")
+	add(sel, "^O ^X O", "on a PR row there: open it in the browser")
+	add(sel, "^O ^X S", "on a PR row there: go to the session that owns it")
 
 	group("^X then a key: this session")
 	if id, name, ok := m.foldOwner(m.cursor); sel && ok {
@@ -3991,7 +4003,7 @@ func (m model) shortcuts() [][2]string {
 
 	group("ccs")
 	add(true, "^R", "refresh sessions, PRs and allowance now; check for an update")
-	add(true, "^G", "every open PR of yours by readiness; enter goes to its session")
+	add(true, "^G", "every open PR of yours by readiness; enter shows a PR's details")
 	add(true, keyTab, "needs you (question, asked, unread), then ready PRs, open PRs")
 	add(true, keyBackTab, "the same, backwards")
 	add(len(m.hist.entries) > 1, historyKeys, "back / forward through the sessions you selected (on an empty box)")

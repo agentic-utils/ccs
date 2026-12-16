@@ -1557,8 +1557,11 @@ func (m model) linksView() linksLayout {
 	}
 	l.shown = m.linksShown()
 	l.cur = min(max(m.linksCursor, 0), max(len(l.shown)-1, 0))
-	if l.cur < len(l.shown) && l.shown[l.cur].item != nil {
+	switch {
+	case l.cur < len(l.shown) && l.shown[l.cur].item != nil:
 		l.full, l.linkLine = expandItem(l.shown[l.cur].item, l.width-1) // the scrollbar's column kept free
+	case l.cur < len(l.shown) && m.prDetailRow(l.shown[l.cur]): // Enter showed its details (prdetails.go)
+		l.full, l.linkLine = m.expandPR(l.shown[l.cur], l.width-1)
 	}
 	l.disp = dispRows(l.shown, l.cur, len(l.full))
 	l.at = l.rowOf(l.cur)
@@ -1710,16 +1713,16 @@ func (m model) linksMouse(msg tea.MouseMsg) model {
 			if l.start+r-l.at == l.linkLine {
 				stats.Record("tui.link_open", stats.Mouse)
 				m.linkPending = l.shown[d].url // its link, as Enter opens it
+				return m
+			}
+			if isPRTab(m.linksTab) { // as Enter: its details hidden
+				m = m.togglePR(stats.Mouse)
 			}
 			return m
 		}
-		if m.boardOpen { // as Enter: its session, else the PR in the browser
-			if u := m.openLinkAt(d); u != "" {
-				picked, open := m.boardPick(u, stats.Mouse)
-				picked.linkPending = open
-				return picked
-			}
-			return m
+		if isPRTab(m.linksTab) && transcript.PRURL.MatchString(l.shown[d].url) { // as Enter: its details shown
+			m.openLinkAt(d)
+			return m.togglePR(stats.Mouse)
 		}
 		if !isListTab(m.linksTab) {
 			stats.Record("tui.link_open", stats.Mouse)
@@ -1795,13 +1798,19 @@ func (m model) linkTabBody(l linksLayout) string {
 		}
 		return b.String()
 	}
+	enterDoes := "details"
+	if cur < len(shown) && m.prDetailRow(shown[cur]) {
+		enterDoes = "hide details"
+	}
 	if m.linksTab == tabAllPRs {
 		b.WriteString("\n" + m.boardStatus(width, time.Now()) + "\n" + m.prActLine(width) + "\n")
-		b.WriteString("\n" + m.popHints("↑↓", "move", keyEnter, "its session", "^O", "open"))
+		b.WriteString("\n" + m.popHints("↑↓", "move", keyEnter, enterDoes, "^O", "open"))
 		return b.String()
 	}
 	if m.linksTab == tabPRs {
 		b.WriteString("\n" + m.prActLine(width) + "\n")
+		b.WriteString("\n" + m.popHints("↑↓", "move", keyEnter, enterDoes))
+		return b.String()
 	}
 	b.WriteString("\n" + m.popHints("↑↓", "move", keyEnter, "open"))
 	return b.String()

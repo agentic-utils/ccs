@@ -81,6 +81,8 @@ var Registry = []Info{
 	{"tui.jump_top", "Shift+↑: the preview's oldest message"},
 	{"tui.links", "^O: open the session's popup (PRs, lists, links, artifacts)"},
 	{"tui.popup_tab", "^O then Tab, ←/→ or a click: switch tab"},
+	{"tui.all_prs", "^G: open every open PR of yours, by readiness"},
+	{"tui.all_prs_owner", "^G then Enter or a click: select the PR's owning session"},
 	{"tui.link_open", "open a link (from ^O or a click)"},
 	{"tui.pr_merge", "^O ^X M on a ready PR: merge it (a merge commit)"},
 	{"tui.pr_auto_merge", "^O ^X M on a PR not ready: turn on auto-merge"},

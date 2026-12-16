@@ -350,6 +350,9 @@ Key bindings:
                   all from the list; Enter or → gives the right pane the
                   keys (↑↓ scroll, ^P/^N the previous/next PR, r reads it
                   from GitHub again), Esc gives them back, then closes.
+                  a approves it, x requests changes, c comments (on the
+                  line under the diff's cursor while the diff has the keys,
+                  else on the PR), as you on GitHub, each asking y/n first.
                   GitHub is asked once the selection rests, and not at all
                   when the PR is unchanged. Ctrl+O opens the PR, Ctrl+X then M,
                   D, C, O or S acts on it as in Ctrl+O (S goes to the

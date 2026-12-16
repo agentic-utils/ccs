@@ -259,6 +259,7 @@ var mcpTools = []map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"merged":  map[string]any{"type": "boolean", "description": "list the PRs merged in the last week instead of the open ones; default false"},
+				"offline": map[string]any{"type": "boolean", "description": "from ccs watch's saved state only, however old, never asking GitHub (as ccs prs --offline); default false"},
 				"tree":    map[string]any{"type": "boolean", "description": "only the PRs this session (or session) and every session below it (launched or adopted, at any depth) touched, as ccs's preview and ^O count them, each with touched_by, the sessions that did; reads their transcripts; default false"},
 				"session": map[string]any{"type": "string", "description": "with tree: whose tree, by session name; default yours"},
 			},
@@ -409,6 +410,7 @@ func prCall(name string, raw json.RawMessage) (string, error) {
 		Take        bool     `json:"take"`
 		After       []string `json:"after"`
 		Drop        bool     `json:"drop"`
+		Offline     bool     `json:"offline"`
 	}
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &a); err != nil {
@@ -442,6 +444,9 @@ func prCall(name string, raw json.RawMessage) (string, error) {
 		args = []string{"--json"}
 		if a.Merged {
 			args = append(args, "--merged")
+		}
+		if a.Offline {
+			args = append(args, "--offline")
 		}
 	case "depends":
 		run = github.RunDepends

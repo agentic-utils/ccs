@@ -586,6 +586,7 @@ ccs claim https://github.com/o/r/pull/12
 ccs prs                  # one line per PR
 ccs prs --json           # the same, for scripts
 ccs prs --statusline     # e.g. "PRs 3 ready · 1 need you · 2 unowned", from saved state only
+ccs prs --offline --json # the list from ccs watch's saved state only, however old, never asking GitHub
 ccs prs --claude-session-id <id> --statusline   # one session's PRs: "PRs ✓1 ✗1 2" (ready, need you, waiting)
 ccs prs --codex-session-id <thread id> --json   # a Codex session's
 ccs prs --agy-session-id <conv id> --json       # an agy session's

@@ -40,6 +40,7 @@ It's built for a phone and has no scripts at all.
   - Messages queued mid-turn show after the latest message, marked "Queued", while the session runs a turn, as in the TUI. A message it sent says "✓ arrived", naming the recipient, once the recipient's transcript holds it.
 - **Refreshing:** with no scripts, the sessions page and a waiting session's page reload every 10 seconds. A session that isn't waiting never reloads, so a message being typed isn't lost; while it waits, its message box is hidden. A reload closes any fold you opened; "Show all steps" keeps them all open across reloads.
 - **Home screen:** it can be added to a phone's home screen, with its own name, icon and full-screen display.
+- **No GitHub calls:** no page or `/api/` request asks GitHub, so reloading spends none of its quota and never waits on it. The sessions page, the waiting badge and the PRs page read `ccs watch`'s saved state however old (`ccs prs --offline`); a PR it calls ready that has merged since shows as ready until `ccs watch`'s next pass.
 
 ## Answering from afar
 

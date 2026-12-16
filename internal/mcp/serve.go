@@ -442,11 +442,11 @@ func (s *server) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.triagePage)
 	mux.HandleFunc("GET /session", s.sessionPage)
-	mux.HandleFunc("GET /prs", s.textPage("PRs", "list_prs", nil))
+	mux.HandleFunc("GET /prs", s.textPage("PRs", "list_prs", savedPRsArgs))
 	mux.HandleFunc("GET /launch", s.launchPage)
 	mux.HandleFunc("GET /api/triage", s.triageJSON)
 	mux.HandleFunc("GET /api/session", s.sessionJSON)
-	mux.HandleFunc("GET /api/prs", s.textJSON("list_prs"))
+	mux.HandleFunc("GET /api/prs", s.textJSON("list_prs", savedPRsArgs))
 	mux.HandleFunc("POST /act", s.act)
 	mux.HandleFunc("GET /manifest.webmanifest", s.manifest)
 	mux.HandleFunc("GET /icon.svg", s.iconSVG)
@@ -705,12 +705,14 @@ func (s *server) fail(w http.ResponseWriter, r *http.Request, code int, msg stri
 	s.renderCode(w, r, code, "message", map[string]string{"Heading": "Couldn't do that", "Text": msg})
 }
 
+// triage is every page's view of the running sessions, from the saved
+// watcher state only (SavedTriageRows): a page request never asks GitHub.
 func (s *server) triage(ctx context.Context) ([]TriageRow, error) {
 	convs, err := s.load(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return TriageRows(convs, liveSessions(), s.now(), DefaultStallAfter), nil
+	return SavedTriageRows(convs, liveSessions(), s.now(), DefaultStallAfter), nil
 }
 
 func (s *server) triagePage(w http.ResponseWriter, r *http.Request) {
@@ -860,9 +862,13 @@ func (s *server) textPage(title, tool string, args json.RawMessage) http.Handler
 	}
 }
 
-func (s *server) textJSON(tool string) http.HandlerFunc {
+// savedPRsArgs is list_prs from ccs watch's saved state only (offline), so
+// the PRs page never asks GitHub.
+var savedPRsArgs = json.RawMessage(`{"offline":true}`)
+
+func (s *server) textJSON(tool string, args json.RawMessage) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		text, err := serveCall(tool, nil, s.loader(r.Context()))
+		text, err := serveCall(tool, args, s.loader(r.Context()))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return

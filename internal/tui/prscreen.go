@@ -26,40 +26,44 @@ import (
 //
 // The screen is a focused pane: it owns the keyboard, so its keys are
 // single letters, and the ^X chords act on the selected PR as in ^O's PRs
-// tab (^X M/D/C/O/S, practions.go). The focus (prScreen.focus) moves list →
-// page → files → diff:
+// tab (^X M/D/C/O/S, practions.go). The keys go to the list or to the right
+// pane (prScreen.pane), and the right pane shows the PR's conversation or
+// its diff (model.prDiffView, kept while ccs runs, so ^G reopens on the
+// view last used):
 //
-//   - list: ↑↓ (j/k, ^P/^N) move, Enter or → opens the PR's page, f its files,
+//   - the right pane follows the selection with no Enter: what ccs holds of
+//     the PR shows at once (its details, the page saved on disk, files read
+//     this run), and GitHub is asked once the selection has rested
+//     previewDebounce (prSettledMsg), as the session preview waits.
+//   - Tab (or Shift+Tab) flips the right pane between the conversation and
+//     the diff, wherever the keys are, keeping each view's place.
+//   - list: ↑↓ (j/k, ^P/^N) move, Enter or → gives the right pane the keys,
 //     / filters the rows (Enter or Esc leaves the box), r asks for the rows
-//     again; the right pane shows what ccs already holds of it (prdetails.go's
-//     notes, and its page if read this run), asking GitHub nothing.
-//   - page: its details, its description rendered as the preview renders a
-//     message, and its conversation (issue comments, reviews, review threads)
-//     in time order, resolved threads folded until t; ↑↓ PgUp/PgDn scroll, r
-//     reads it again, f its files, Esc or ← back to the list.
-//   - files: each file changed with its additions and deletions; Enter or →
-//     opens its diff, Esc or ← back to the page.
-//   - diff: the file's patch coloured as GitHub does (red, green, hunk
-//     headers), review threads at their lines; n/p next and previous file,
-//     ]/[ next and previous hunk; Esc or ← back to the files. A file GitHub
-//     gives no patch for (binary, too large) or one over diffMaxLines is
-//     summarised, not drawn.
+//     again, Esc clears the filter, then closes the screen.
+//   - right pane: ↑↓ j k scroll a line, PgUp/PgDn a page, g/G top and bottom,
+//     ^P/^N the previous / next PR in the same view, r reads it again, Esc or
+//     ← gives the list the keys back.
+//   - from either: n/p the next / previous file and ]/[ the next / previous
+//     hunk (from the conversation they flip to the diff), Space/b a page down
+//     / up, ^D/^U half a page, t shows or folds resolved threads, so a PR can
+//     be read without leaving the list.
+//   - the conversation: its details, its description rendered as the
+//     preview renders a message, and its conversation (issue comments,
+//     reviews, review threads) in time order, resolved threads folded.
+//   - the diff: every file in one stream as GitHub's Files tab draws it, a
+//     header row before each, patches coloured (red, green, hunk headers),
+//     review threads at their lines; the heading names the file and hunk the
+//     view is in. A file GitHub gives no patch for (binary, too large) or one
+//     over diffMaxLines is summarised, not drawn.
 //
-// GitHub is asked only when a PR is opened (Enter, f) or r is pressed:
-// github.FetchPRPage, one GraphQL query saved by the PR's updatedAt, so
-// opening one the shared state says is unchanged costs nothing, and
-// github.FetchPRFiles, REST through the ETag cache. Never polled: an open
-// page is read again only when the shared state (m.prs, from the board's
-// fetch or a session's PR round) says its updatedAt moved (prScreenFollow).
-// The title row says as of when, and GitHub's back-off when it is refusing.
-
-// The screen's focus.
-const (
-	focusList = iota
-	focusPage
-	focusFiles
-	focusDiff
-)
+// GitHub is asked only for the selected PR once it has rested, on Tab to
+// the diff, or when r is pressed: github.FetchPRPage, one GraphQL query
+// saved by the PR's updatedAt, so a PR the shared state says is unchanged
+// costs nothing, and github.FetchPRFiles (only while the diff is shown),
+// REST through the ETag cache. Never polled: the selected page is read again
+// only when the shared state (m.prs, from the board's fetch or a session's
+// PR round) says its updatedAt moved (prScreenFollow). The title row says as
+// of when, and GitHub's back-off when it is refusing.
 
 // diffMaxLines is the most patch lines drawn for one file; a larger one is
 // summarised.
@@ -67,17 +71,17 @@ const diffMaxLines = 4000
 
 // prScreen is the PR screen's state while it is open.
 type prScreen struct {
-	sel          string // the selected PR's address
-	top          int    // the first list row in view
-	filter       textinput.Model
-	filtering    bool // the filter box has the keys
-	focus        int
-	pageScroll   int
-	showResolved bool
-	fileCur      int
-	fileTop      int
-	diffScroll   int
-	cache        *prPageCache // the page's drawn lines, kept between frames
+	sel           string // the selected PR's address
+	top           int    // the first list row in view
+	filter        textinput.Model
+	filtering     bool // the filter box has the keys
+	pane          bool // the right pane has the keys
+	pageScroll    int
+	showResolved  bool
+	diffScroll    int
+	settlePending bool         // a click moved the selection: Update starts its rest (prRest)
+	cache         *prPageCache // the page's drawn lines, kept between frames
+	diffCache     *prDiffCache // the diff's drawn lines
 }
 
 // prPageCache is the right pane's lines for one key, so a frame redrawn
@@ -86,6 +90,17 @@ type prPageCache struct {
 	key   string
 	lines []string
 }
+
+// prDiffCache is the diff stream drawn for one key: its lines and where
+// each hunk and each file starts.
+type prDiffCache struct {
+	key          string
+	lines        []string
+	hunks, files []int
+}
+
+// prSettledMsg comes back previewDebounce after the selection moved to url.
+type prSettledMsg struct{ url string }
 
 // prPageState is a PR's page as read this run.
 type prPageState struct {
@@ -121,6 +136,7 @@ type prFilesMsg struct {
 var (
 	fetchPRPage  = github.FetchPRPage
 	fetchPRFiles = github.FetchPRFiles
+	cachedPRPage = github.CachedPRPage
 	ghBackoff    = github.Backoff
 )
 
@@ -132,12 +148,78 @@ func (m *model) openPRScreen() tea.Cmd {
 	f.Placeholder = "filter"
 	f.Cursor.SetMode(cursor.CursorStatic)
 	f.Focus()
-	m.prScr = &prScreen{filter: f, cache: &prPageCache{}}
-	if rows := m.prScreenRows(); len(rows) > 0 {
-		m.prScr.sel = rows[0].url
-	}
+	m.prScr = &prScreen{filter: f, cache: &prPageCache{}, diffCache: &prDiffCache{}}
 	m.chatFocus = false
-	return m.boardCmd()
+	var sel tea.Cmd
+	if rows := m.prScreenRows(); len(rows) > 0 {
+		sel = m.selectPR(rows[0].url)
+	}
+	return tea.Batch(m.boardCmd(), sel)
+}
+
+// selectPR makes u the selected PR: each view back at its top, the page
+// saved on disk shown at once when none was read this run, and GitHub
+// asked once the selection has rested (prRest).
+func (m *model) selectPR(u string) tea.Cmd {
+	sc := m.prScr
+	if sc == nil || u == sc.sel {
+		return nil
+	}
+	sc.sel = u
+	sc.pageScroll, sc.diffScroll = 0, 0
+	if u == "" {
+		return nil
+	}
+	if st := m.prPages[u]; st == nil || st.page.URL == "" {
+		if p, ok := cachedPRPage(u); ok {
+			if m.prPages == nil {
+				m.prPages = map[string]*prPageState{}
+			}
+			if st == nil {
+				st = &prPageState{}
+				m.prPages[u] = st
+			}
+			st.page = p
+		}
+	}
+	return m.prRest()
+}
+
+// prRest waits previewDebounce for the selection to rest, then reads
+// what the right pane shows (prPaneFetch); with no debounce (tests), at
+// once.
+func (m *model) prRest() tea.Cmd {
+	sc := m.prScr
+	if sc == nil || sc.sel == "" {
+		return nil
+	}
+	if previewDebounce == 0 {
+		return m.prPaneFetch()
+	}
+	u := sc.sel
+	return tea.Tick(previewDebounce, func(time.Time) tea.Msg { return prSettledMsg{u} })
+}
+
+// applyPRSettled reads the right pane's PR when the selection is still on
+// the one that started the wait.
+func (m *model) applyPRSettled(msg prSettledMsg) tea.Cmd {
+	if m.prScr == nil || m.prScr.sel != msg.url {
+		return nil // moved on since: that PR's own wait reads it
+	}
+	return m.prPaneFetch()
+}
+
+// prPaneFetch reads the selected PR's page, and its files while the diff
+// is shown; each skips what it holds already current.
+func (m *model) prPaneFetch() tea.Cmd {
+	sc := m.prScr
+	if sc == nil || sc.sel == "" {
+		return nil
+	}
+	if m.prDiffView {
+		return tea.Batch(m.pageCmd(sc.sel, false), m.filesCmd(sc.sel, false))
+	}
+	return m.pageCmd(sc.sel, false)
 }
 
 // closePRScreen goes back to the session list. A PR action still running
@@ -178,18 +260,15 @@ func (m model) prScreenCursor(rows []linkItem) int {
 	return max(slices.IndexFunc(rows, func(l linkItem) bool { return l.url == m.prScr.sel }), 0)
 }
 
-// moveScreen moves the selection n rows, clamped.
-func (m *model) moveScreen(n int) {
+// moveScreen moves the selection n rows, clamped, and starts the new
+// selection's rest.
+func (m *model) moveScreen(n int) tea.Cmd {
 	rows := m.prScreenRows()
 	if len(rows) == 0 {
-		m.prScr.sel = ""
-		return
+		return m.selectPR("")
 	}
 	i := min(max(m.prScreenCursor(rows)+n, 0), len(rows)-1)
-	if rows[i].url != m.prScr.sel {
-		m.prScr.sel = rows[i].url
-		m.prScr.pageScroll, m.prScr.fileCur, m.prScr.fileTop, m.prScr.diffScroll = 0, 0, 0, 0
-	}
+	return m.selectPR(rows[i].url)
 }
 
 // pageCmd reads the selected PR's page off the UI goroutine: the saved one
@@ -281,7 +360,7 @@ func (m *model) applyPRPage(msg prPageMsg) tea.Cmd {
 		st.page = msg.page
 	}
 	sc := m.prScr
-	if sc == nil || sc.sel != msg.url || (sc.focus != focusFiles && sc.focus != focusDiff) {
+	if sc == nil || sc.sel != msg.url || !m.prDiffView {
 		return nil
 	}
 	if fs := m.prFiles[msg.url]; fs != nil && !fs.at.IsZero() && fs.head != st.page.Head {
@@ -306,17 +385,14 @@ func (m *model) applyPRFiles(msg prFilesMsg) {
 		return
 	}
 	st.err, st.files, st.head, st.at = "", msg.files, m.pageHead(msg.url), time.Now()
-	if sc := m.prScr; sc != nil && sc.sel == msg.url {
-		sc.fileCur = min(sc.fileCur, max(len(st.files)-1, 0))
-	}
 }
 
-// prScreenFollow reads the open PR's page again when the shared state says
-// it changed since it was read: never a poll, only a change someone else
-// already saw.
+// prScreenFollow reads the selected PR's page again when the shared state
+// says it changed since it was read: never a poll, only a change someone
+// else already saw.
 func (m *model) prScreenFollow() tea.Cmd {
 	sc := m.prScr
-	if sc == nil || sc.sel == "" || sc.focus == focusList {
+	if sc == nil || sc.sel == "" {
 		return nil
 	}
 	st := m.prPages[sc.sel]
@@ -359,15 +435,14 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			sc.filtering = false
 			return m, nil
 		case "up", "down", "ctrl+p", "ctrl+n":
-			m.moveScreen(map[string]int{"up": -1, "ctrl+p": -1, "down": 1, "ctrl+n": 1}[k])
-			return m, nil
+			return m, m.moveScreen(map[string]int{"up": -1, "ctrl+p": -1, "down": 1, "ctrl+n": 1}[k])
 		}
 		before := sc.filter.Value()
 		var cmd tea.Cmd
 		sc.filter, cmd = editKey(sc.filter, msg)
 		if sc.filter.Value() != before {
 			sc.top = 0
-			m.moveScreen(0) // onto a row still shown
+			return m, tea.Batch(cmd, m.moveScreen(0)) // onto a row still shown
 		}
 		return m, cmd
 	}
@@ -385,15 +460,86 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
-	switch sc.focus {
-	case focusList:
-		return m.prListKey(k)
-	case focusPage:
-		return m.prPageKey(k)
-	case focusFiles:
-		return m.prFilesKey(k)
+	if cmd, ok := m.prEitherKey(k); ok {
+		return m, cmd
 	}
-	return m.prDiffKey(k)
+	if sc.pane {
+		return m.prPaneKey(k)
+	}
+	return m.prListKey(k)
+}
+
+// prEitherKey is a key that does the same with the keys on the list or on
+// the right pane: flipping the view, reading the right pane (a page, half a
+// page, file to file, hunk to hunk) and folding resolved threads, so a PR
+// can be read without leaving the list. ok is false for any other key.
+func (m *model) prEitherKey(k string) (tea.Cmd, bool) {
+	sc := m.prScr
+	half := max(m.prBodyRows()/2, 1)
+	switch k {
+	case "tab", "shift+tab":
+		return m.flipPRView(), true
+	case " ", "b", "ctrl+d", "ctrl+u", "t", "n", "p", "]", "[":
+		if sc.sel == "" {
+			return nil, true // nothing to read
+		}
+	}
+	switch k {
+	case " ":
+		m.scrollPane(m.prBodyRows() - 1)
+	case "b":
+		m.scrollPane(-(m.prBodyRows() - 1))
+	case "ctrl+d":
+		m.scrollPane(half)
+	case "ctrl+u":
+		m.scrollPane(-half)
+	case "t":
+		sc.showResolved = !sc.showResolved
+	case "n", "p", "]", "[":
+		if !m.prDiffView { // the diff first, where it was left
+			return m.flipPRView(), true
+		}
+		_, hunks, files := m.diffLines(m.prPaneWidth())
+		stops := files
+		if k == "]" || k == "[" {
+			stops = hunks
+		}
+		sc.diffScroll = nextStop(stops, sc.diffScroll, k == "n" || k == "]")
+	default:
+		return nil, false
+	}
+	return nil, true
+}
+
+// nextStop is the first of stops (ascending) after at, or with forward
+// false the last before it; at itself when there's none that way.
+func nextStop(stops []int, at int, forward bool) int {
+	if forward {
+		for _, s := range stops {
+			if s > at {
+				return s
+			}
+		}
+		return at
+	}
+	for i := len(stops) - 1; i >= 0; i-- {
+		if stops[i] < at {
+			return stops[i]
+		}
+	}
+	return at
+}
+
+// flipPRView switches the right pane between the conversation and the
+// diff, each keeping its place, and reads what the diff needs.
+func (m *model) flipPRView() tea.Cmd {
+	m.prDiffView = !m.prDiffView
+	if m.prDiffView {
+		stats.Record("tui.pr_diff", stats.Key)
+	} else {
+		stats.Record("tui.pr_page", stats.Key)
+	}
+	return m.prPaneFetch()
 }
 
 // prListKey is a key with the list focused.
@@ -403,22 +549,21 @@ func (m model) prListKey(k string) (tea.Model, tea.Cmd) {
 	case "esc":
 		if sc.filter.Value() != "" {
 			sc.filter.SetValue("")
-			m.moveScreen(0)
-			return m, nil
+			return m, m.moveScreen(0)
 		}
 		m.closePRScreen()
 	case "up", "k", "ctrl+p":
-		m.moveScreen(-1)
+		return m, m.moveScreen(-1)
 	case "down", "j", "ctrl+n":
-		m.moveScreen(1)
+		return m, m.moveScreen(1)
 	case "pgup":
-		m.moveScreen(-m.prBodyRows())
+		return m, m.moveScreen(-m.prBodyRows() / 2)
 	case "pgdown":
-		m.moveScreen(m.prBodyRows())
+		return m, m.moveScreen(m.prBodyRows() / 2)
 	case "home", "g":
-		m.moveScreen(-1 << 20)
+		return m, m.moveScreen(-1 << 20)
 	case "end", "G":
-		m.moveScreen(1 << 20)
+		return m, m.moveScreen(1 << 20)
 	case "/":
 		sc.filtering = true
 	case "r":
@@ -428,164 +573,62 @@ func (m model) prListKey(k string) (tea.Model, tea.Cmd) {
 		if sc.sel == "" {
 			return m, nil
 		}
-		stats.Record("tui.pr_page", stats.Key)
-		sc.focus, sc.pageScroll = focusPage, 0
-		return m, m.pageCmd(sc.sel, false)
-	case "f":
-		return m.openFiles()
+		sc.pane = true
+		return m, m.prPaneFetch() // no wait: it's the one wanted
 	}
 	return m, nil
 }
 
-// openFiles shows the selected PR's files, reading them (and its page, for
-// its review threads) when they aren't held.
-func (m model) openFiles() (tea.Model, tea.Cmd) {
-	sc := m.prScr
-	if sc.sel == "" {
-		return m, nil
-	}
-	stats.Record("tui.pr_files", stats.Key)
-	sc.focus = focusFiles
-	return m, tea.Batch(m.pageCmd(sc.sel, false), m.filesCmd(sc.sel, false))
-}
-
-// prPageKey is a key with the page focused.
-func (m model) prPageKey(k string) (tea.Model, tea.Cmd) {
+// prPaneKey is a key with the right pane focused, the conversation or the
+// diff.
+func (m model) prPaneKey(k string) (tea.Model, tea.Cmd) {
 	sc := m.prScr
 	switch k {
 	case "esc", "left", "h":
-		sc.focus = focusList
+		sc.pane = false
 	case "up", "k":
-		m.scrollPage(-1)
+		m.scrollPane(-1)
 	case "down", "j":
-		m.scrollPage(1)
+		m.scrollPane(1)
 	case "pgup":
-		m.scrollPage(-m.prBodyRows())
-	case "pgdown", " ":
-		m.scrollPage(m.prBodyRows())
-	case "home", "g":
-		sc.pageScroll = 0
-	case "end", "G":
-		m.scrollPage(1 << 20)
-	case "ctrl+p", "ctrl+n": // the next PR's page, as the list would open it
-		m.moveScreen(map[string]int{"ctrl+p": -1, "ctrl+n": 1}[k])
-		return m, m.pageCmd(sc.sel, false)
-	case "t":
-		sc.showResolved = !sc.showResolved
-	case "r":
-		stats.Record("tui.pr_screen_refresh", stats.Key)
-		return m, m.pageCmd(sc.sel, true)
-	case "f":
-		return m.openFiles()
-	}
-	return m, nil
-}
-
-// prFilesKey is a key with the files list focused.
-func (m model) prFilesKey(k string) (tea.Model, tea.Cmd) {
-	sc := m.prScr
-	n := len(m.screenFiles())
-	switch k {
-	case "esc", "left", "h":
-		sc.focus = focusPage
-	case "up", "k", "ctrl+p":
-		sc.fileCur = max(sc.fileCur-1, 0)
-	case "down", "j", "ctrl+n":
-		sc.fileCur = min(sc.fileCur+1, max(n-1, 0))
-	case "pgup":
-		sc.fileCur = max(sc.fileCur-m.prBodyRows(), 0)
+		m.scrollPane(-(m.prBodyRows() - 1))
 	case "pgdown":
-		sc.fileCur = min(sc.fileCur+m.prBodyRows(), max(n-1, 0))
+		m.scrollPane(m.prBodyRows() - 1)
 	case "home", "g":
-		sc.fileCur = 0
+		m.scrollPane(-1 << 30)
 	case "end", "G":
-		sc.fileCur = max(n-1, 0)
+		m.scrollPane(1 << 30)
+	case "ctrl+p", "ctrl+n": // the next PR in the same view, as the list would show it
+		return m, m.moveScreen(map[string]int{"ctrl+p": -1, "ctrl+n": 1}[k])
 	case "r":
 		stats.Record("tui.pr_screen_refresh", stats.Key)
-		return m, tea.Batch(m.pageCmd(sc.sel, true), m.filesCmd(sc.sel, true))
-	case "enter", "right", "l":
-		if n > 0 {
-			stats.Record("tui.pr_diff", stats.Key)
-			sc.focus, sc.diffScroll = focusDiff, 0
+		if m.prDiffView {
+			return m, tea.Batch(m.pageCmd(sc.sel, true), m.filesCmd(sc.sel, true))
 		}
+		return m, m.pageCmd(sc.sel, true)
 	}
 	return m, nil
 }
 
-// prDiffKey is a key with a file's diff focused.
-func (m model) prDiffKey(k string) (tea.Model, tea.Cmd) {
-	sc := m.prScr
-	n := len(m.screenFiles())
-	switch k {
-	case "esc", "left", "h":
-		sc.focus = focusFiles
-	case "up", "k":
-		m.scrollDiff(-1)
-	case "down", "j":
-		m.scrollDiff(1)
-	case "pgup":
-		m.scrollDiff(-m.prBodyRows())
-	case "pgdown", " ":
-		m.scrollDiff(m.prBodyRows())
-	case "home", "g":
-		sc.diffScroll = 0
-	case "end", "G":
-		m.scrollDiff(1 << 20)
-	case "n":
-		if sc.fileCur < n-1 {
-			sc.fileCur++
-			sc.diffScroll = 0
-		}
-	case "p":
-		if sc.fileCur > 0 {
-			sc.fileCur--
-			sc.diffScroll = 0
-		}
-	case "]", "[":
-		_, hunks := m.diffLines(m.prPaneWidth())
-		if k == "]" {
-			for _, h := range hunks {
-				if h > sc.diffScroll {
-					sc.diffScroll = h
-					break
-				}
-			}
-		} else {
-			for i := len(hunks) - 1; i >= 0; i-- {
-				if hunks[i] < sc.diffScroll {
-					sc.diffScroll = hunks[i]
-					break
-				}
-			}
-		}
-	case "r":
-		stats.Record("tui.pr_screen_refresh", stats.Key)
-		return m, tea.Batch(m.pageCmd(sc.sel, true), m.filesCmd(sc.sel, true))
+// scrollPane scrolls whichever view the right pane shows n rows.
+func (m *model) scrollPane(n int) {
+	if m.prDiffView {
+		m.scrollDiff(n)
+	} else {
+		m.scrollPage(n)
 	}
-	return m, nil
 }
 
 // scrollPage scrolls the page n rows, clamped.
 func (m *model) scrollPage(n int) {
 	lines := m.pageLines(m.prPaneWidth())
-	m.prScr.pageScroll = min(max(m.prScr.pageScroll+n, 0), max(len(lines)-m.prBodyRows(), 0))
+	m.prScr.pageScroll = min(max(m.prScr.pageScroll+n, 0), max(len(lines)-(m.prBodyRows()-1), 0))
 }
 
 // scrollDiff scrolls the diff n rows, clamped.
 func (m *model) scrollDiff(n int) {
-	lines, _ := m.diffLines(m.prPaneWidth())
-	m.prScr.diffScroll = min(max(m.prScr.diffScroll+n, 0), max(len(lines)-1, 0)) // past the end, so the last hunk can sit at the top
-}
-
-// screenFiles is the selected PR's files as held, nil before they're read.
-func (m model) screenFiles() []github.PRFile {
-	if m.prScr == nil {
-		return nil
-	}
-	if st := m.prFiles[m.prScr.sel]; st != nil {
-		return st.files
-	}
-	return nil
+	lines, _, _ := m.diffLines(m.prPaneWidth())
+	m.prScr.diffScroll = min(max(m.prScr.diffScroll+n, 0), max(len(lines)-1, 0)) // past the end, so the last file can sit at the top
 }
 
 // The screen's layout: the title row, a rule, the panes, then the PR
@@ -649,14 +692,26 @@ func (m model) prScreenHints() string {
 	switch {
 	case sc.filtering:
 		pairs = []string{"type", "filter", keyEnter + "/" + keyEsc, "done"}
-	case sc.focus == focusList:
-		pairs = []string{"↑↓", "move", keyEnter, "open", "f", "files", "/", "filter", "r", "refresh", keyEsc, "back"}
-	case sc.focus == focusPage:
-		pairs = []string{"↑↓", "scroll", "^P/^N", "prev/next PR", "f", "files", "t", map[bool]string{true: "fold resolved", false: "show resolved"}[sc.showResolved], "r", "refresh", keyEsc, "list"}
-	case sc.focus == focusFiles:
-		pairs = []string{"↑↓", "move", keyEnter, "diff", "r", "refresh", keyEsc, "page"}
 	default:
-		pairs = []string{"↑↓", "scroll", "n/p", "file", "]/[", "hunk", "r", "refresh", keyEsc, "files"}
+		other, here := "diff", "conversation"
+		if m.prDiffView {
+			other, here = "conversation", "diff"
+		}
+		if sc.pane {
+			pairs = []string{"↑↓", "scroll", keyTab, other}
+		} else {
+			pairs = []string{"↑↓", "move", keyTab, other, keyEnter, "into the " + here, "space/b", "page"}
+		}
+		if m.prDiffView {
+			pairs = append(pairs, "n/p", "file", "]/[", "hunk")
+		} else {
+			pairs = append(pairs, "n", "files")
+		}
+		if sc.pane {
+			pairs = append(pairs, "^P/^N", "PR", "t", map[bool]string{true: "fold resolved", false: "resolved"}[sc.showResolved], "r", "refresh", keyEsc, "list")
+		} else {
+			pairs = append(pairs, "/", "filter", "r", "refresh", keyEsc, "back")
+		}
 	}
 	pairs = append(pairs, "^G", "close", "?", "help")
 	return "\033[90m" + hints(pairs...) + "\033[0m"
@@ -705,7 +760,7 @@ func (m model) prListPane(width, rows int) []string {
 		first, second := m.boardLines(r, now)
 		if i == cur {
 			mark := "\033[1m› "
-			if sc.focus == focusList {
+			if !sc.pane {
 				mark = "\033[1;7m› "
 			}
 			first = mark + ansi.Strip(first) + "\033[0m"
@@ -735,8 +790,9 @@ func (m model) prListPane(width, rows int) []string {
 	return out
 }
 
-// prRightPane is the right pane's lines: a heading saying what it shows,
-// then the page, the files or a diff, scrolled.
+// prRightPane is the right pane's lines: a heading naming the two views
+// (the one shown marked, reversed while the pane has the keys) and saying
+// what it shows, then the conversation or the diff, scrolled.
 func (m model) prRightPane(width, rows int) []string {
 	sc := m.prScr
 	if sc.sel == "" {
@@ -746,25 +802,15 @@ func (m model) prRightPane(width, rows int) []string {
 	var head string
 	var lines []string
 	var scroll int
-	switch sc.focus {
-	case focusFiles:
-		head, lines = m.filesHeading(), m.fileLines(width)
-		scroll = max(sc.fileCur-body+1, 0)
-		sc.fileTop = scroll
-	case focusDiff:
+	if m.prDiffView {
 		head = m.diffHeading()
-		lines, _ = m.diffLines(width)
-		scroll = sc.diffScroll
-	default:
-		head, lines = m.pageHeading(), m.pageLines(width)
-		scroll = sc.pageScroll
-	}
-	if sc.focus == focusDiff {
-		scroll = min(max(scroll, 0), max(len(lines)-1, 0))
+		lines, _, _ = m.diffLines(width)
+		scroll = min(max(sc.diffScroll, 0), max(len(lines)-1, 0))
 	} else {
-		scroll = min(max(scroll, 0), max(len(lines)-body, 0))
+		head, lines = m.pageHeading(), m.pageLines(width)
+		scroll = min(max(sc.pageScroll, 0), max(len(lines)-body, 0))
 	}
-	out := []string{" " + ansi.Truncate(head, width-2, "…") + "\033[0m"}
+	out := []string{" " + ansi.Truncate(m.prViewTabs()+" "+head, width-2, "…") + "\033[0m"}
 	thumb, size, bar := scrollThumb(len(lines), scroll, body)
 	for i := scroll; i < min(scroll+body, len(lines)); i++ {
 		line := lines[i]
@@ -774,6 +820,21 @@ func (m model) prRightPane(width, rows int) []string {
 		out = append(out, line)
 	}
 	return out
+}
+
+// prViewTabs is the right pane's two views as tabs, Tab between them: the
+// one shown bold and underlined, reversed while the pane has the keys.
+func (m model) prViewTabs() string {
+	tab := func(name string, on bool) string {
+		switch {
+		case on && m.prScr.pane:
+			return "\033[1;7m " + name + " \033[0m"
+		case on:
+			return "\033[1;4m" + name + "\033[0m"
+		}
+		return "\033[90m" + name + "\033[0m"
+	}
+	return tab("conversation", !m.prDiffView) + " " + tab("diff", m.prDiffView) + " \033[90m│\033[0m"
 }
 
 // pageHeading is the page's heading: which PR, and how current its page is.
@@ -791,8 +852,6 @@ func (m model) pageHeading() string {
 		}
 	case st != nil && st.page.URL != "":
 		s += " \033[90m· as of " + agoText(st.page.Fetched, time.Now()) + "\033[0m"
-	case sc.focus == focusList:
-		s += " \033[90m· enter reads its description and conversation\033[0m"
 	}
 	return s
 }
@@ -845,13 +904,7 @@ func (m model) buildPageLines(width int, page github.PRPage, busy bool) []string
 	on, off := linkOn, linkOff
 	out = append(out, " "+detailDim+"link"+detailOff(open)+" "+on+hyperlink(sc.sel, ansi.Truncate(sc.sel, max(width-8, 8), "…"))+off+"\033[0m")
 	if page.URL != sc.sel {
-		out = append(out, "")
-		switch {
-		case busy:
-			out = append(out, " \033[90mreading its description and conversation…\033[0m")
-		case sc.focus == focusList:
-			out = append(out, " \033[90menter reads its description and conversation\033[0m")
-		}
+		out = append(out, "", " \033[90mreading its description and conversation…\033[0m")
 		return out
 	}
 	rule := func(s string) string {
@@ -1017,31 +1070,6 @@ func (m model) threadLines(t github.PRThread, width int, inDiff bool) []string {
 	return out
 }
 
-// filesHeading is the files list's heading: how many and their totals.
-func (m model) filesHeading() string {
-	sc := m.prScr
-	st := m.prFiles[sc.sel]
-	s := "\033[1m" + prAddress(sc.sel) + " · files changed\033[0m"
-	switch {
-	case st == nil || (st.busy && st.at.IsZero()):
-		return s + " \033[90m· reading from GitHub…\033[0m"
-	case st.err != "":
-		s += " \033[31m· " + st.err + "\033[0m"
-	}
-	add, del := 0, 0
-	for _, f := range st.files {
-		add += f.Additions
-		del += f.Deletions
-	}
-	if !st.at.IsZero() {
-		s += fmt.Sprintf(" \033[90m%d ·\033[0m \033[32m+%d\033[0m \033[31m−%d\033[0m \033[90m· as of %s\033[0m", len(st.files), add, del, agoText(st.at, time.Now()))
-	}
-	if st.busy {
-		s += " \033[90m· reading…\033[0m"
-	}
-	return s
-}
-
 // prFileStatus is a PR file's status letter and colour.
 func prFileStatus(s string) (string, string) {
 	switch s {
@@ -1057,81 +1085,132 @@ func prFileStatus(s string) (string, string) {
 	return "M", "\033[33m"
 }
 
-// fileLines is the files list drawn width wide, the selected one marked.
-func (m model) fileLines(width int) []string {
-	sc := m.prScr
-	files := m.screenFiles()
-	if len(files) == 0 {
-		if st := m.prFiles[sc.sel]; st != nil && !st.at.IsZero() {
-			return []string{" \033[90mno files changed\033[0m"}
-		}
-		return nil
-	}
-	var out []string
-	for i, f := range files {
-		letter, colour := prFileStatus(f.Status)
-		counts := fmt.Sprintf("\033[32m+%d\033[0m \033[31m−%d\033[0m", f.Additions, f.Deletions)
-		name := f.Path
-		if f.Previous != "" && f.Previous != f.Path {
-			name = f.Previous + " → " + f.Path
-		}
-		room := width - 6 - ansi.StringWidth(ansi.Strip(counts)) - 1
-		name = ansi.Truncate(name, max(room, 8), "…")
-		mark := "  "
-		if i == sc.fileCur {
-			mark, name = "\033[1m› ", "\033[1m"+name+"\033[22m"
-		}
-		pad := strings.Repeat(" ", max(room-ansi.StringWidth(ansi.Strip(name)), 1))
-		out = append(out, mark+colour+letter+"\033[39m "+name+pad+counts+"\033[0m")
-	}
-	return out
-}
-
-// diffHeading is the diff's heading: the file, its counts, which file of
-// how many and which hunk the view is in.
+// diffHeading is the diff's heading: which PR, how many files and lines,
+// then the file and hunk the top of the view is in (a sticky header, as
+// GitHub keeps the file's name in view), and how current the files are.
 func (m model) diffHeading() string {
 	sc := m.prScr
-	files := m.screenFiles()
-	if sc.fileCur >= len(files) {
-		return "\033[90mno file\033[0m"
+	s := "\033[1m" + prAddress(sc.sel) + "\033[0m"
+	st := m.prFiles[sc.sel]
+	switch {
+	case st == nil || (st.busy && st.at.IsZero()):
+		return s + " \033[90m· reading its files…\033[0m"
+	case st.err != "":
+		s += " \033[31m· " + st.err + "\033[0m"
 	}
-	f := files[sc.fileCur]
-	_, hunks := m.diffLines(m.prPaneWidth())
-	h := 0
-	for i, at := range hunks {
-		if at <= sc.diffScroll {
-			h = i + 1
-		}
+	if st.at.IsZero() {
+		return s
 	}
-	s := fmt.Sprintf("\033[1m%s\033[0m \033[32m+%d\033[0m \033[31m−%d\033[0m \033[90m· file %d/%d", f.Path, f.Additions, f.Deletions, sc.fileCur+1, len(files))
-	if len(hunks) > 0 {
-		s += fmt.Sprintf(" · hunk %d/%d", max(h, 1), len(hunks))
+	files := st.files
+	add, del := 0, 0
+	for _, f := range files {
+		add += f.Additions
+		del += f.Deletions
 	}
-	return s + "\033[0m"
+	s += fmt.Sprintf(" \033[90m%d files\033[0m \033[32m+%d\033[0m \033[31m−%d\033[0m", len(files), add, del)
+	_, hunks, starts := m.diffLines(m.prPaneWidth())
+	if f := stopIndex(starts, sc.diffScroll); f >= 0 && f < len(files) {
+		s += fmt.Sprintf(" \033[90m· file %d/%d\033[0m \033[1m%s\033[0m", f+1, len(files), files[f].Path)
+	}
+	if h := stopIndex(hunks, sc.diffScroll); len(hunks) > 0 {
+		s += fmt.Sprintf(" \033[90m· hunk %d/%d\033[0m", max(h+1, 1), len(hunks))
+	}
+	if st.busy {
+		s += " \033[90m· reading…\033[0m"
+	} else {
+		s += " \033[90m· as of " + agoText(st.at, time.Now()) + "\033[0m"
+	}
+	return s
 }
 
-// diffLines is the selected file's diff drawn width wide (its last column
-// the scrollbar's) and the lines its hunks start on: each line with its old
-// and new line numbers, removed lines red, added green, hunk headers cyan,
-// and the PR's review threads under the line each is on (one outdated or
-// off the diff at the top). A file with no patch, or one over diffMaxLines,
-// is a summary.
-func (m model) diffLines(width int) ([]string, []int) {
-	sc := m.prScr
-	files := m.screenFiles()
-	if sc == nil || sc.fileCur >= len(files) {
-		return nil, nil
+// stopIndex is the index of the last of stops (ascending) at or before at,
+// -1 when at is before them all.
+func stopIndex(stops []int, at int) int {
+	i := -1
+	for j, s := range stops {
+		if s <= at {
+			i = j
+		}
 	}
-	f := files[sc.fileCur]
-	var threads []github.PRThread
-	if st := m.prPages[sc.sel]; st != nil {
-		for _, t := range st.page.Threads {
+	return i
+}
+
+// diffLines is the selected PR's diff as one stream, every file in turn as
+// GitHub's Files tab draws them, width wide (its last column the
+// scrollbar's), with the lines its hunks and its files start on. Kept in
+// prScreen.diffCache until anything it's drawn from changes.
+func (m model) diffLines(width int) ([]string, []int, []int) {
+	sc := m.prScr
+	if sc == nil {
+		return nil, nil, nil
+	}
+	st := m.prFiles[sc.sel]
+	if st == nil || st.at.IsZero() {
+		msg := "reading its files from GitHub…"
+		if st != nil && st.err != "" && !st.busy {
+			msg = "couldn't read its files: r tries again"
+		}
+		return []string{" \033[90m" + msg + "\033[0m"}, nil, nil
+	}
+	var page github.PRPage
+	if ps := m.prPages[sc.sel]; ps != nil {
+		page = ps.page
+	}
+	key := fmt.Sprint(sc.sel, width, st.at.UnixNano(), len(st.files), page.Fetched.UnixNano(), page.URL, sc.showResolved)
+	if c := sc.diffCache; c != nil && c.key == key {
+		return c.lines, c.hunks, c.files
+	}
+	var lines []string
+	var hunks, starts []int
+	if len(st.files) == 0 {
+		lines = []string{" \033[90mno files changed\033[0m"}
+	}
+	for i, f := range st.files {
+		if i > 0 {
+			lines = append(lines, "")
+		}
+		starts = append(starts, len(lines))
+		lines = append(lines, fileHeader(f, width-1))
+		var threads []github.PRThread
+		for _, t := range page.Threads {
 			if t.Path == f.Path {
 				threads = append(threads, t)
 			}
 		}
+		body, hs := m.fileDiffLines(f, threads, width-1)
+		for _, h := range hs {
+			hunks = append(hunks, len(lines)+h)
+		}
+		lines = append(lines, body...)
 	}
-	w := width - 1
+	if c := sc.diffCache; c != nil {
+		c.key, c.lines, c.hunks, c.files = key, lines, hunks, starts
+	}
+	return lines, hunks, starts
+}
+
+// fileHeader is a file's row in the diff stream: its status letter, its
+// path (and the one it was renamed from), its counts, then a rule.
+func fileHeader(f github.PRFile, width int) string {
+	letter, colour := prFileStatus(f.Status)
+	name := f.Path
+	if f.Previous != "" && f.Previous != f.Path {
+		name = f.Previous + " → " + f.Path
+	}
+	counts := fmt.Sprintf("\033[32m+%d\033[0m \033[31m−%d\033[0m", f.Additions, f.Deletions)
+	room := max(width-6-ansi.StringWidth(ansi.Strip(counts))-2, 8)
+	name = ansi.Truncate(name, room, "…")
+	s := " " + colour + "\033[1m" + letter + "\033[0m \033[1m" + name + "\033[0m " + counts + " "
+	return s + "\033[90m" + strings.Repeat("─", max(width-ansi.StringWidth(ansi.Strip(s)), 0)) + "\033[0m"
+}
+
+// fileDiffLines is one file's patch drawn width wide and the lines its
+// hunks start on: each line with its old and new line numbers, removed
+// lines red, added green, hunk headers cyan, and its review threads under
+// the line each is on (one outdated or off the diff at the top, one on a
+// line the patch doesn't show at the end). A file with no patch, or one
+// over diffMaxLines, is a summary.
+func (m model) fileDiffLines(f github.PRFile, threads []github.PRThread, w int) ([]string, []int) {
 	if f.Patch == "" {
 		why := "binary, or too large for GitHub to show"
 		if f.Additions+f.Deletions == 0 {
@@ -1220,8 +1299,10 @@ func hunkStart(h string) (int, int) {
 }
 
 // prScreenMouse is the mouse on the PR screen, a shortcut for its keys: the
-// wheel moves the list or scrolls the right pane under the pointer, and a
-// click on a list row selects it as ↑↓ would.
+// wheel moves the list or scrolls the right pane under the pointer, a click
+// on a list row selects it as ↑↓ would (giving the list the keys), and a
+// click on the right pane gives it the keys as Enter would. A selection
+// moved here starts its rest from Update (settlePending).
 func (m model) prScreenMouse(msg tea.MouseMsg) model {
 	if msg.Action != tea.MouseActionPress {
 		return m
@@ -1229,21 +1310,31 @@ func (m model) prScreenMouse(msg tea.MouseMsg) model {
 	sc := m.prScr
 	lw := m.prListWidth()
 	up := msg.Button == tea.MouseButtonWheelUp
+	before := sc.sel
+	defer func() {
+		if sc.sel != before {
+			sc.settlePending = true
+		}
+	}()
 	switch msg.Button {
 	case tea.MouseButtonWheelUp, tea.MouseButtonWheelDown:
 		n := map[bool]int{true: -3, false: 3}[up]
-		switch {
-		case msg.X < lw:
-			m.moveScreen(n / 3)
-		case sc.focus == focusDiff:
-			m.scrollDiff(n)
-		case sc.focus == focusFiles:
-			sc.fileCur = min(max(sc.fileCur+n/3, 0), max(len(m.screenFiles())-1, 0))
-		default:
-			m.scrollPage(n)
+		if msg.X < lw {
+			if rows := m.prScreenRows(); len(rows) > 0 {
+				i := min(max(m.prScreenCursor(rows)+n/3, 0), len(rows)-1)
+				sc.sel, sc.pageScroll, sc.diffScroll = rows[i].url, 0, 0
+			}
+			return m
 		}
+		m.scrollPane(n)
 	case tea.MouseButtonLeft:
-		if msg.X >= lw || msg.Y < 2 {
+		if msg.Y < 2 {
+			return m
+		}
+		if msg.X > lw {
+			if sc.sel != "" {
+				sc.pane = true
+			}
 			return m
 		}
 		row := msg.Y - 2 // under the title and the rule
@@ -1261,8 +1352,10 @@ func (m model) prScreenMouse(msg tea.MouseMsg) model {
 				d++
 			}
 			if row == d-r || row == d+1-r {
-				sc.sel, sc.focus = it.url, focusList
-				sc.pageScroll, sc.fileCur, sc.diffScroll = 0, 0, 0
+				if it.url != sc.sel {
+					sc.sel, sc.pageScroll, sc.diffScroll = it.url, 0, 0
+				}
+				sc.pane = false
 				return m
 			}
 			d += 2
@@ -1272,7 +1365,7 @@ func (m model) prScreenMouse(msg tea.MouseMsg) model {
 }
 
 // prScreenShortcuts is the ? popup's keys on the PR screen, for where the
-// focus is.
+// keys are.
 func (m model) prScreenShortcuts() [][2]string {
 	sc := m.prScr
 	out := [][2]string{{"", "the PR screen"}}
@@ -1281,31 +1374,28 @@ func (m model) prScreenShortcuts() [][2]string {
 	case sc.filtering:
 		add("type", "filter the PRs by status, repo#N, owner or title")
 		add(keyEnter+" "+keyEsc, "leave the filter box, keeping what's typed")
-	case sc.focus == focusList:
-		add("↑↓ j k", "move through your PRs; the right pane shows the selected one")
-		add(keyEnter+" →", "open its page: details, description and conversation")
-		add("f", "the files it changes, with additions and deletions")
+	case !sc.pane:
+		add("↑↓ j k", "move through your PRs; the right pane follows, no Enter needed")
+		add("g G", "the first / last PR")
+		add(keyEnter+" →", "give the right pane the keys")
 		add("/", "filter the PRs (esc clears the filter, then closes the screen)")
 		add("r", "ask for your PRs again")
 		add(keyEsc, "back to the session list")
-	case sc.focus == focusPage:
-		add("↑↓ pgup/dn", "scroll the page (g top, G bottom)")
-		add("^P ^N", "the previous / next PR's page")
-		add("t", "show or fold resolved review threads")
-		add("f", "the files it changes")
-		add("r", "read its description and conversation from GitHub again")
-		add(keyEsc+" ←", "back to the list")
-	case sc.focus == focusFiles:
-		add("↑↓ j k", "move through the files")
-		add(keyEnter+" →", "the file's diff")
-		add("r", "read the files from GitHub again")
-		add(keyEsc+" ←", "back to the page")
 	default:
-		add("↑↓ pgup/dn", "scroll the diff (g top, G bottom)")
-		add("n p", "the next / previous file")
+		add("↑↓ j k", "scroll a line")
+		add("pgup pgdn", "scroll a page (g top, G bottom)")
+		add("^P ^N", "the previous / next PR, in the same view")
+		add("r", "read it from GitHub again")
+		add(keyEsc+" ←", "give the list the keys back")
+	}
+	if !sc.filtering {
+		out = append(out, [2]string{"", "reading the selected PR, from the list or the pane"})
+		add(keyTab, "flip between its conversation and its diff")
+		add("space b", "a page down / up")
+		add("^D ^U", "half a page down / up")
+		add("n p", "the next / previous file in the diff (from the conversation, opens the diff)")
 		add("] [", "the next / previous hunk")
-		add("r", "read the files from GitHub again")
-		add(keyEsc+" ←", "back to the files")
+		add("t", "show or fold resolved review threads")
 	}
 	out = append(out, [2]string{"", "the selected PR"})
 	add("^X M", "merge it (auto-merge while it waits; asks before an admin merge)")

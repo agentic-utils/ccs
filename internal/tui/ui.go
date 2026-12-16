@@ -406,6 +406,7 @@ type model struct {
 	// Ctrl+G (board.go, prscreen.go): the PR screen, every open PR of yours
 	// from ccs prs's list, with the selected one's page.
 	prScr         *prScreen
+	prDiffView    bool                     // the screen's right pane shows the diff, not the conversation (Tab), kept while ccs runs
 	prPages       map[string]*prPageState  // each PR's page as read this run (prscreen.go)
 	prFiles       map[string]*prFilesState // each PR's files as read this run
 	board         []github.PRRow
@@ -1859,7 +1860,7 @@ func sameStat(a, b sessions.SessionStat) bool {
 // a wheel's burst of events would otherwise run dozens of times a second.
 func movesOnly(msg tea.Msg) bool {
 	switch msg := msg.(type) {
-	case tea.MouseMsg, previewSettledMsg:
+	case tea.MouseMsg, previewSettledMsg, prSettledMsg:
 		return true
 	case tea.KeyMsg:
 		switch msg.String() {
@@ -2239,8 +2240,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.prScreenFollow()
 
 	case boardMsg:
-		m.applyBoard(msg)
-		return m, m.prScreenFollow()
+		sel := m.applyBoard(msg)
+		return m, tea.Batch(sel, m.prScreenFollow())
+
+	case prSettledMsg:
+		return m, m.applyPRSettled(msg)
 
 	case prPageMsg:
 		return m, m.applyPRPage(msg)
@@ -2534,6 +2538,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.MouseMsg:
 		m.lastMouse = time.Now()
 		m = m.handleMouse(msg)
+		if m.prScr != nil && m.prScr.settlePending { // a click or the wheel moved the PR screen's selection
+			m.prScr.settlePending = false
+			return m, m.prRest()
+		}
 		if m.acctPending {
 			m.acctPending = false
 			return m, m.acctListCmd()

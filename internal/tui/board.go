@@ -66,12 +66,13 @@ func (m *model) boardCmd() tea.Cmd {
 
 // applyBoard takes ccs prs's answer: its rows, and each PR's record into
 // m.prs unless the one there is newer (or from straight after an action
-// here). The screen's selection stays on its PR (prScreen.sel).
-func (m *model) applyBoard(msg boardMsg) {
+// here). The screen's selection stays on its PR (prScreen.sel); with none
+// yet, the first row is selected and its rest started.
+func (m *model) applyBoard(msg boardMsg) tea.Cmd {
 	m.boardBusy = false
 	if msg.err != nil {
 		m.boardErr = transcript.Truncate(strings.TrimSpace(msg.err.Error()), 120)
-		return
+		return nil
 	}
 	m.boardErr = ""
 	m.board, m.boardAt, m.boardWatching = msg.b.PRs, msg.b.Updated, msg.b.Watching
@@ -91,9 +92,10 @@ func (m *model) applyBoard(msg boardMsg) {
 	m.prsGen++
 	if sc := m.prScr; sc != nil && sc.sel == "" {
 		if rows := m.prScreenRows(); len(rows) > 0 {
-			sc.sel = rows[0].url
+			return m.selectPR(rows[0].url)
 		}
 	}
+	return nil
 }
 
 // boardItems is the screen's rows: ccs prs's, under boardSections' headings,

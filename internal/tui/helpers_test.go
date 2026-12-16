@@ -63,7 +63,8 @@ func TestMain(m *testing.M) {
 		return github.PRPage{}, errors.New("no GitHub in tests")
 	} // the PR screen never asks gh
 	fetchPRFiles = func(string) ([]github.PRFile, error) { return nil, errors.New("no GitHub in tests") }
-	ghBackoff = func(time.Time) []string { return nil } // never the machine's gh-limit.json
+	cachedPRPage = func(string) (github.PRPage, bool) { return github.PRPage{}, false } // never the machine's saved pages
+	ghBackoff = func(time.Time) []string { return nil }                                 // never the machine's gh-limit.json
 	statusDir, _ := os.MkdirTemp("", "ccs-test-statusline")
 	github.StatusLineDir = func() string { return statusDir } // never the real TMPDIR the status line reads
 	claimHold = func() {}                                     // a test never takes the real hold lock or sockets

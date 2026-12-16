@@ -141,6 +141,7 @@ func TestMain(m *testing.M) {
 	claudeSettingsPath = func() string { return filepath.Join(dir, "claude-settings.json") }
 	transcript.CodexHome = func() string { return filepath.Join(dir, "codex") }
 	proc.PsAll = func() (string, error) { return "", nil }
+	proc.Argv = func(int) ([]string, error) { return nil, errors.New("no process arguments in tests") }
 	proc.PsTree = func() (string, error) { return "", nil }
 	sessions.CallingSession = func() (sessions.Caller, bool) { return sessions.Caller{}, false } // never this machine's sessions
 	sessions.DefaultLaunchParent = func(string) (sessions.Caller, bool) { return sessions.Caller{}, false }

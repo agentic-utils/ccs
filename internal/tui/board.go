@@ -9,33 +9,23 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/github"
-	"github.com/agentic-utils/ccs/internal/stats"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
-// The all-PRs popup (^G, one press): every open PR of yours, whatever
+// The PR screen's rows (^G, prscreen.go): every open PR of yours, whatever
 // session it came from, grouped ready, needs you, waiting, draft, each row
-// its status, repo#N, owner, age and title. It is the ^O popup (hub.go)
-// with one tab, tabAllPRs, so it filters, moves and takes the PR actions
-// (^X M/D/C/O/S) as ^O's PRs tab does. Enter shows the highlighted PR's
-// details in place, and Enter again hides them (prdetails.go). ^X S selects
-// the session that owns it (its claim, else the session that opened it)
-// and closes the popup; ^X O, or ^O, opens it in the browser; ^G or Esc
-// closes.
+// its status, repo#N, owner, age and title.
 //
 // The rows are ccs prs's (github.BoardPRs, off the UI goroutine, each time
-// it opens): a running ccs watch's state, else the shared fetch every ccs
+// the screen opens): a running ccs watch's state, else the shared fetch every ccs
 // process uses (at most one GitHub pass per 10 minutes between them), so
 // opening it never adds lookups of its own. Each row's record goes into
 // m.prs (applyBoard) unless a newer answer is there, so drawing and the PR
 // actions read one place. Session PRs keep their own 1-minute rounds
 // (prCmd).
 
-// tabAllPRs is the all-PRs popup's one tab.
-const tabAllPRs = "all"
-
 // isPRTab: tab t lists PRs, so it takes the PR actions (practions.go).
-func isPRTab(t string) bool { return t == tabPRs || t == tabAllPRs }
+func isPRTab(t string) bool { return t == tabPRs }
 
 // boardFetch is github.BoardPRs; stubbed in tests.
 var boardFetch = github.BoardPRs
@@ -62,21 +52,6 @@ func boardSection(r github.PRRow) string {
 	return "waiting"
 }
 
-// openBoard opens the all-PRs popup on what it last had and asks for it
-// afresh. The tab ^O opens on next is kept.
-func (m *model) openBoard() tea.Cmd {
-	if m.linksOpen {
-		m.closePopup()
-	}
-	last := m.popLast
-	m.linkTabs = map[string]*linkTab{tabAllPRs: {items: m.boardItems()}}
-	m.listPop, m.listsWhy = nil, ""
-	m.linksOpen, m.boardOpen, m.linksTab = true, true, ""
-	m.switchTab(tabAllPRs)
-	m.popLast = last
-	return m.boardCmd()
-}
-
 // boardCmd asks for the PRs, one fetch at a time.
 func (m *model) boardCmd() tea.Cmd {
 	if m.boardBusy {
@@ -91,7 +66,7 @@ func (m *model) boardCmd() tea.Cmd {
 
 // applyBoard takes ccs prs's answer: its rows, and each PR's record into
 // m.prs unless the one there is newer (or from straight after an action
-// here). An open popup's rows follow, the cursor kept on its PR.
+// here). The screen's selection stays on its PR (prScreen.sel).
 func (m *model) applyBoard(msg boardMsg) {
 	m.boardBusy = false
 	if msg.err != nil {
@@ -114,21 +89,14 @@ func (m *model) applyBoard(msg boardMsg) {
 		m.prs[r.PR] = p
 	}
 	m.prsGen++
-	if !m.boardOpen || m.linkTabs[tabAllPRs] == nil {
-		return
+	if sc := m.prScr; sc != nil && sc.sel == "" {
+		if rows := m.prScreenRows(); len(rows) > 0 {
+			sc.sel = rows[0].url
+		}
 	}
-	at := m.prRow()
-	items := m.boardItems()
-	m.linkTabs[tabAllPRs].items, m.links = items, items
-	if i := slices.IndexFunc(m.linksShown(), func(l linkItem) bool { return l.url == at }); i >= 0 {
-		m.linksCursor = i
-	} else {
-		m.linksCursor = min(m.linksCursor, max(len(m.linksShown())-1, 0))
-	}
-	m.linksTop = m.linksView().start
 }
 
-// boardItems is the popup's rows: ccs prs's, under boardSections' headings,
+// boardItems is the screen's rows: ccs prs's, under boardSections' headings,
 // in its order within each.
 func (m model) boardItems() []linkItem {
 	var out []linkItem
@@ -182,6 +150,27 @@ func (m model) boardText(r github.PRRow, now time.Time) string {
 	return "\033[" + colour + "m" + glyph + "\033[39m " + github.PRName(r.PR) + " \033[" + colour + "m" + why + "\033[39m · \033[90m" + meta + "\033[39m · " + transcript.CleanText(p.Title)
 }
 
+// boardLines is r as the PR screen's list draws it, in two rows as the
+// session list does: its mark, repo#N and title, then its status, owner
+// and age in grey.
+func (m model) boardLines(r github.PRRow, now time.Time) (string, string) {
+	p := m.prs[r.PR]
+	glyph, colour := prMark(prGroup(p))
+	if p.State == "" {
+		colour = "90"
+	}
+	why := m.prWhy(p)
+	if p.State == "" && r.Outside { // only the search's word on it: say why there's no status
+		why, p.Title = r.Status, cmpOr(p.Title, r.Title)
+	}
+	first := "\033[" + colour + "m" + glyph + "\033[39m " + github.PRName(r.PR) + " " + transcript.CleanText(p.Title)
+	second := "\033[" + colour + "m" + why + "\033[90m · " + transcript.CleanText(boardOwner(r))
+	if age := transcript.FormatAgo(r.CreatedAt, now); age != "" {
+		second += " · " + age
+	}
+	return first, second + "\033[0m"
+}
+
 // boardSession is the listed session that owns u: a claiming session's,
 // else the one whose gh pr create opened it; "" for none in the list.
 func (m model) boardSession(u string) string {
@@ -204,28 +193,7 @@ func (m model) boardSession(u string) string {
 	return ""
 }
 
-// boardKey takes the all-PRs popup's own keys before ^O's: ^G closes it, ^O
-// opens the highlighted PR. handled is false for the rest, which ^O's popup
-// handles alike (Enter shows a PR's details there).
-func (m model) boardKey(k string) (model, tea.Cmd, bool) {
-	if !m.boardOpen || m.prAsk != nil || m.popChord {
-		return m, nil, false
-	}
-	switch k {
-	case "ctrl+g":
-		m.closePopup()
-		return m, nil, true
-	case "ctrl+o":
-		if u := m.prRow(); u != "" {
-			stats.Record("tui.link_open", stats.Key)
-			return m, openLinkCmd(u), true
-		}
-		return m, nil, true
-	}
-	return m, nil, false
-}
-
-// boardStatus is the popup's line over its hint row: where the rows came
+// boardStatus is the screen's title-row note: where the rows came
 // from and as of when, or why there are none.
 func (m model) boardStatus(width int, now time.Time) string {
 	var s string

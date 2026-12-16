@@ -336,13 +336,20 @@ Key bindings:
 
  ccs
   Ctrl+R          Refresh sessions, PRs and allowance now; check for an update
-  Ctrl+G          Every open PR of yours, whatever session it came from,
-                  grouped ready, needs you, waiting and draft, each with its
-                  status, owner and age (from ccs watch, else ccs prs's shared
-                  lookup, at most 10 minutes old): type to filter, Enter
-                  shows its details (again hides them), Ctrl+O opens it,
-                  Ctrl+X then M, D, C, O or S acts on it as in Ctrl+O (S
-                  selects the session that owns it); Ctrl+G or Esc closes
+  Ctrl+G          The PR screen: every open PR of yours on the left, grouped
+                  ready, needs you, waiting and draft (from ccs watch, else
+                  ccs prs's shared lookup, at most 10 minutes old), the
+                  selected one's details on the right. Its keys are its own:
+                  ↑↓ (j/k) move, / filters, Enter or → opens the PR's page
+                  (its description and conversation: comments, reviews,
+                  review threads, resolved ones folded until t; ^P/^N the
+                  previous/next PR), f its files changed, Enter a file's
+                  diff (n/p next/previous file, ]/[ next/previous hunk), r
+                  reads it from GitHub again, Esc goes back a level.
+                  GitHub is asked only when a PR is opened, and not at all
+                  when it's unchanged. Ctrl+O opens the PR, Ctrl+X then M,
+                  D, C, O or S acts on it as in Ctrl+O (S goes to the
+                  session that owns it); Ctrl+G closes the screen
   ↑↓ Enter 1-9    A prompt ccs holds, in the bottom pane: a question's menu, or a
                   permission prompt's rows as in its tab (Yes, Yes and don't ask
                   again, No and tell Claude what to do); Enter or a row's digit

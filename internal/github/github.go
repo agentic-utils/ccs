@@ -1329,7 +1329,7 @@ var Login = func() (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// Board is the list's all-PRs popup's answer: ccs prs's list, and whether a
+// Board is the PR screen's (^G) answer: ccs prs's list, and whether a
 // running ccs watch keeps it current (else it is the shared fetch's, at
 // most prsFresh old, or the watcher's last state).
 type Board struct {
@@ -1337,14 +1337,14 @@ type Board struct {
 	Watching bool
 }
 
-// boardLogin is the gh login the all-PRs popup asked for, kept for the
+// boardLogin is the gh login the PR screen (^G) asked for, kept for the
 // process so each opening doesn't ask again.
 var boardLogin struct {
 	sync.Mutex
 	login string
 }
 
-// BoardPRs is ccs prs for the list's all-PRs popup, with ccs prs's
+// BoardPRs is ccs prs for the PR screen (^G), with ccs prs's
 // defaults: the saved watcher state's author and owner, else the gh user's
 // PRs in every owner's repos. Without a running ccs watch it goes through
 // the shared fetch (sharedFetch: one GitHub pass per prsFresh across every
@@ -2685,7 +2685,7 @@ type PRRow struct {
 	// mergeability until something looks it up.
 	Outside bool `json:"outside,omitempty"`
 	// Info is the same record as the list's PRInfo (ccs prs's lists only),
-	// so the all-PRs popup shows and acts on it without asking GitHub.
+	// so the PR screen (^G) shows and acts on it without asking GitHub.
 	Info PRInfo `json:"-"`
 }
 

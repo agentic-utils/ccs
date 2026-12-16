@@ -1,0 +1,345 @@
+package github
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/agentic-utils/ccs/internal/state"
+	"github.com/agentic-utils/ccs/internal/transcript"
+)
+
+// A PR's page for the TUI's PR screen (^G): its description and its
+// conversation (issue comments, reviews with their bodies, review threads
+// with their comments), read only when the screen opens the PR, never
+// polled. One GraphQL query reads all of it (FetchPRPage), and the answer
+// is saved in prPageDir keyed by the PR's updatedAt, so opening a PR whose
+// updatedAt the shared state still gives makes no call at all. Its files
+// and their patches (FetchPRFiles) are a REST list through ghGet, so
+// reading them again unchanged is a free 304. Every string is cleaned with
+// transcript.CleanText as it is read.
+
+// prPageKeep is how long a saved page is kept unread.
+const prPageKeep = 7 * 24 * time.Hour
+
+// prPageMax is how many of each list one query reads; more are counted, not
+// read, and the screen says so.
+const prPageMax = 100
+
+func prPageDir() string { return filepath.Join(filepath.Dir(state.SettingsPath), "pr-pages") }
+
+func prPageFile(u string) string {
+	sum := sha256.Sum256([]byte(u))
+	return filepath.Join(prPageDir(), hex.EncodeToString(sum[:16])+".json")
+}
+
+// PRComment is one comment: an issue comment, or one in a review thread.
+type PRComment struct {
+	Author string `json:"author"`
+	Body   string `json:"body"`
+	At     string `json:"at"`
+}
+
+// PRReview is one review: who, its verdict (APPROVED, CHANGES_REQUESTED,
+// COMMENTED, DISMISSED) and its body.
+type PRReview struct {
+	Author string `json:"author"`
+	State  string `json:"state"`
+	Body   string `json:"body"`
+	At     string `json:"at"`
+}
+
+// PRThread is one review thread: the file and line it is on (Line on the
+// diff's new side, or OriginalLine once outdated; Side LEFT for the old
+// side), whether it is resolved or outdated, and its comments in order.
+type PRThread struct {
+	Path         string      `json:"path"`
+	Line         int         `json:"line,omitempty"`
+	OriginalLine int         `json:"original_line,omitempty"`
+	Side         string      `json:"side,omitempty"`
+	Resolved     bool        `json:"resolved,omitempty"`
+	Outdated     bool        `json:"outdated,omitempty"`
+	Comments     []PRComment `json:"comments"`
+	More         int         `json:"more,omitempty"` // comments not read
+}
+
+// At is when the thread began: its first comment's time.
+func (t PRThread) At() string {
+	if len(t.Comments) == 0 {
+		return ""
+	}
+	return t.Comments[0].At
+}
+
+// PRPage is what the PR screen shows of a PR beyond its record: its
+// description and conversation, as of Fetched, for the PR at UpdatedAt and
+// head Head. More* count what wasn't read (past prPageMax).
+type PRPage struct {
+	URL          string      `json:"url"`
+	Author       string      `json:"author,omitempty"`
+	Body         string      `json:"body"`
+	UpdatedAt    string      `json:"updated_at"`
+	Head         string      `json:"head,omitempty"`
+	Fetched      time.Time   `json:"fetched"`
+	Comments     []PRComment `json:"comments,omitempty"`
+	Reviews      []PRReview  `json:"reviews,omitempty"`
+	Threads      []PRThread  `json:"threads,omitempty"`
+	MoreComments int         `json:"more_comments,omitempty"`
+	MoreReviews  int         `json:"more_reviews,omitempty"`
+	MoreThreads  int         `json:"more_threads,omitempty"`
+}
+
+// CachedPRPage is the page saved for u, if any.
+func CachedPRPage(u string) (PRPage, bool) {
+	var p PRPage
+	b, err := os.ReadFile(prPageFile(u))
+	if err != nil || json.Unmarshal(b, &p) != nil || p.URL != u {
+		return PRPage{}, false
+	}
+	return p, true
+}
+
+// FetchPRPage is u's page: the saved one when updatedAt (the shared state's
+// for it) is the one it was read at and force is false, else one GraphQL
+// query, saved. A failed query returns the saved page, if any, with the
+// error, so the screen can show it as of when it was read.
+func FetchPRPage(u, updatedAt string, force bool) (PRPage, error) {
+	saved, have := CachedPRPage(u)
+	if have && !force && updatedAt != "" && saved.UpdatedAt == updatedAt {
+		return saved, nil
+	}
+	p, err := queryPRPage(u)
+	if err != nil {
+		if have {
+			return saved, err
+		}
+		return PRPage{}, err
+	}
+	if err := WriteJSON(prPageFile(u), p); err != nil {
+		state.LogActivity("pr page: couldn't save %s: %v", u, err)
+	}
+	prunePRPages(time.Now())
+	return p, nil
+}
+
+// prPageQuery reads a PR's description and conversation in one query.
+const prPageQuery = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){` +
+	`body updatedAt headRefOid author{login} ` +
+	`comments(first:100){totalCount nodes{author{login} body createdAt}} ` +
+	`reviews(first:100){totalCount nodes{author{login} state body submittedAt}} ` +
+	`reviewThreads(first:100){totalCount nodes{isResolved isOutdated path line originalLine diffSide comments(first:50){totalCount nodes{author{login} body createdAt}}}}` +
+	`}}}`
+
+type pageAuthor struct {
+	Login string `json:"login"`
+}
+
+func (a *pageAuthor) name() string {
+	if a == nil || a.Login == "" {
+		return "ghost"
+	}
+	return transcript.CleanText(a.Login)
+}
+
+type pageComment struct {
+	Author    *pageAuthor `json:"author"`
+	Body      string      `json:"body"`
+	CreatedAt string      `json:"createdAt"`
+}
+
+func (c pageComment) clean() PRComment {
+	return PRComment{Author: c.Author.name(), Body: transcript.CleanText(c.Body), At: transcript.CleanText(c.CreatedAt)}
+}
+
+// queryPRPage asks GitHub for u's page.
+func queryPRPage(u string) (PRPage, error) {
+	m := transcript.PRURL.FindStringSubmatch(u)
+	if m == nil {
+		return PRPage{}, fmt.Errorf("%s: not a PR address", u)
+	}
+	out, err := ghCall("api", "graphql", "-f", "query="+prPageQuery,
+		"-F", "owner="+m[1], "-F", "name="+m[2], "-F", "number="+m[3])
+	if err != nil {
+		return PRPage{}, err
+	}
+	return parsePRPage(u, out, time.Now())
+}
+
+// parsePRPage reads the query's answer into a page, cleaned.
+func parsePRPage(u string, out []byte, now time.Time) (PRPage, error) {
+	var resp struct {
+		Data struct {
+			Repository *struct {
+				PullRequest *struct {
+					Body       string      `json:"body"`
+					UpdatedAt  string      `json:"updatedAt"`
+					HeadRefOid string      `json:"headRefOid"`
+					Author     *pageAuthor `json:"author"`
+					Comments   struct {
+						TotalCount int           `json:"totalCount"`
+						Nodes      []pageComment `json:"nodes"`
+					} `json:"comments"`
+					Reviews struct {
+						TotalCount int `json:"totalCount"`
+						Nodes      []struct {
+							Author      *pageAuthor `json:"author"`
+							State       string      `json:"state"`
+							Body        string      `json:"body"`
+							SubmittedAt string      `json:"submittedAt"`
+						} `json:"nodes"`
+					} `json:"reviews"`
+					ReviewThreads struct {
+						TotalCount int `json:"totalCount"`
+						Nodes      []struct {
+							IsResolved   bool   `json:"isResolved"`
+							IsOutdated   bool   `json:"isOutdated"`
+							Path         string `json:"path"`
+							Line         int    `json:"line"`
+							OriginalLine int    `json:"originalLine"`
+							DiffSide     string `json:"diffSide"`
+							Comments     struct {
+								TotalCount int           `json:"totalCount"`
+								Nodes      []pageComment `json:"nodes"`
+							} `json:"comments"`
+						} `json:"nodes"`
+					} `json:"reviewThreads"`
+				} `json:"pullRequest"`
+			} `json:"repository"`
+		} `json:"data"`
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	if err := json.Unmarshal(out, &resp); err != nil {
+		return PRPage{}, fmt.Errorf("%s: reading GitHub's answer: %w", PRName(u), err)
+	}
+	if resp.Data.Repository == nil || resp.Data.Repository.PullRequest == nil {
+		if len(resp.Errors) > 0 {
+			return PRPage{}, errors.New(transcript.CleanText(resp.Errors[0].Message))
+		}
+		return PRPage{}, fmt.Errorf("%s: not found", PRName(u))
+	}
+	pr := resp.Data.Repository.PullRequest
+	p := PRPage{
+		URL:       u,
+		Author:    pr.Author.name(),
+		Body:      transcript.CleanText(pr.Body),
+		UpdatedAt: transcript.CleanText(pr.UpdatedAt),
+		Head:      transcript.CleanText(pr.HeadRefOid),
+		Fetched:   now,
+	}
+	for _, c := range pr.Comments.Nodes {
+		p.Comments = append(p.Comments, c.clean())
+	}
+	p.MoreComments = max(pr.Comments.TotalCount-len(pr.Comments.Nodes), 0)
+	for _, r := range pr.Reviews.Nodes {
+		if r.State == "PENDING" { // a draft review nobody else sees
+			continue
+		}
+		p.Reviews = append(p.Reviews, PRReview{Author: r.Author.name(), State: transcript.CleanText(r.State), Body: transcript.CleanText(r.Body), At: transcript.CleanText(r.SubmittedAt)})
+	}
+	p.MoreReviews = max(pr.Reviews.TotalCount-len(pr.Reviews.Nodes), 0)
+	for _, t := range pr.ReviewThreads.Nodes {
+		th := PRThread{Path: transcript.CleanText(t.Path), Line: t.Line, OriginalLine: t.OriginalLine, Side: transcript.CleanText(t.DiffSide),
+			Resolved: t.IsResolved, Outdated: t.IsOutdated, More: max(t.Comments.TotalCount-len(t.Comments.Nodes), 0)}
+		for _, c := range t.Comments.Nodes {
+			th.Comments = append(th.Comments, c.clean())
+		}
+		p.Threads = append(p.Threads, th)
+	}
+	p.MoreThreads = max(pr.ReviewThreads.TotalCount-len(pr.ReviewThreads.Nodes), 0)
+	return p, nil
+}
+
+// prunePRPages drops saved pages unread for prPageKeep, at most once per
+// etagPruneEvery per process.
+var (
+	pagePruneMu   sync.Mutex
+	lastPagePrune time.Time
+)
+
+func prunePRPages(now time.Time) {
+	pagePruneMu.Lock()
+	if now.Sub(lastPagePrune) < etagPruneEvery {
+		pagePruneMu.Unlock()
+		return
+	}
+	lastPagePrune = now
+	pagePruneMu.Unlock()
+	entries, err := os.ReadDir(prPageDir())
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if info, err := e.Info(); err == nil && now.Sub(info.ModTime()) > prPageKeep {
+			os.Remove(filepath.Join(prPageDir(), e.Name()))
+		}
+	}
+}
+
+// PRFile is one file a PR changes: its path (and the one it was renamed
+// from), how (added, removed, modified, renamed...), its line counts and
+// its patch, empty when GitHub gives none (a binary file, or one too large).
+type PRFile struct {
+	Path      string `json:"path"`
+	Previous  string `json:"previous,omitempty"`
+	Status    string `json:"status"`
+	Additions int    `json:"additions"`
+	Deletions int    `json:"deletions"`
+	Patch     string `json:"patch,omitempty"`
+}
+
+// FetchPRFiles is the files u changes with their patches: GitHub's files
+// list through ghGet (ETag-cached, so an unchanged PR answers 304 for
+// free), every page (GitHub lists at most 3000 files).
+func FetchPRFiles(u string) ([]PRFile, error) {
+	m := transcript.PRURL.FindStringSubmatch(u)
+	if m == nil {
+		return nil, fmt.Errorf("%s: not a PR address", u)
+	}
+	type fileJSON struct {
+		Filename         string `json:"filename"`
+		PreviousFilename string `json:"previous_filename"`
+		Status           string `json:"status"`
+		Additions        int    `json:"additions"`
+		Deletions        int    `json:"deletions"`
+		Patch            string `json:"patch"`
+	}
+	raw, err := ghPaged[fileJSON]("repos/"+m[1]+"/"+m[2]+"/pulls/"+m[3]+"/files", "")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]PRFile, 0, len(raw))
+	for _, f := range raw {
+		out = append(out, PRFile{
+			Path:      transcript.CleanText(f.Filename),
+			Previous:  transcript.CleanText(f.PreviousFilename),
+			Status:    transcript.CleanText(f.Status),
+			Additions: f.Additions,
+			Deletions: f.Deletions,
+			Patch:     transcript.CleanText(f.Patch),
+		})
+	}
+	return out, nil
+}
+
+// Backoff is GitHub's refusals as ccs has recorded them, read from the
+// shared file only (never asking GitHub): each resource ccs isn't asking
+// until a time after now, "core until 15:04", sorted; empty when none.
+func Backoff(now time.Time) []string {
+	var out []string
+	for r, until := range loadGHLimits() {
+		if until.After(now) && !until.After(now.Add(limitMax)) {
+			out = append(out, r+" until "+until.Local().Format("15:04"))
+		}
+	}
+	sort.Strings(out)
+	return out
+}

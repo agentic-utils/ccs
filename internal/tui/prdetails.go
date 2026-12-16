@@ -14,7 +14,7 @@ import (
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
-// A PR row's details in ^G and ^O's PRs tab: Enter expands the highlighted
+// A PR row's details in ^O's PRs tab (and the PR screen's notes, prscreen.go): Enter expands the highlighted
 // row in place (m.prOpen, its address) and Enter again collapses it. The
 // details are what ccs already holds, never a GitHub call: the PR's record
 // in m.prs (the watcher's when it has one, so reviewers, how it was opened
@@ -137,7 +137,11 @@ func (m model) prNotes(it linkItem, p github.PRInfo) []detailNote {
 	if p.State == "" {
 		colour = "90"
 	}
-	add("status", m.prWhy(p), "\033["+colour+"m")
+	why := m.prWhy(p)
+	if r, ok := m.boardRow(it.url); ok && r.Outside && p.State == "" {
+		why = r.Status // only a search's word on it
+	}
+	add("status", why, "\033["+colour+"m")
 	failing := p.Failing
 	if len(failing) == 0 && w != nil {
 		failing = w.Failing
@@ -339,7 +343,7 @@ func (m model) prOwnerSession(u string) string {
 	if w := m.prs[u].Watched; w != nil && w.OpenedBy != nil && listed(w.OpenedBy.Session) {
 		return w.OpenedBy.Session
 	}
-	if m.boardOpen {
+	if m.prScr != nil {
 		return ""
 	}
 	if i := slices.IndexFunc(m.links, func(l linkItem) bool { return l.url == u }); i >= 0 && m.links[i].from != "" {
@@ -373,6 +377,7 @@ func (m model) prOwnerKey() model {
 	}
 	stats.Record("tui.all_prs_owner", stats.Key)
 	m.closePopup()
+	m.closePRScreen()
 	m.selectSession(id)
 	return m
 }

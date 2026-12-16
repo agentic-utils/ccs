@@ -66,7 +66,7 @@ func TestHelpTextListsEveryKey(t *testing.T) {
 	w.Close()
 	os.Stdout = old
 	buf.ReadFrom(r)
-	keys := []string{"Ctrl+L", "?", "Tab", "Ctrl+R", "Ctrl+F", "Single keys act now and leave nothing behind"}
+	keys := []string{"Ctrl+L", "?", "Tab", "Ctrl+R", "Ctrl+F", "Ctrl+G", "Single keys act now and leave nothing behind"}
 	// Every chord of both prefixes, as ccs's hint rows list them.
 	for prefix, pairs := range map[string][]string{"Ctrl+X ": chordXPairs, "Ctrl+T ": chordTPairs} {
 		for i := 0; i < len(pairs); i += 2 {

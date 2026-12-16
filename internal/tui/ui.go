@@ -402,6 +402,14 @@ type model struct {
 	linksCursor int             // into linksShown
 	linksTop    int             // the first of linksShown in view (linksView keeps the cursor in it)
 	linksSub    int             // how far a highlighted list item taller than the popup's list is scrolled within itself
+	// Ctrl+G (board.go): the same popup holding every open PR of yours, one
+	// tab (tabAllPRs), from ccs prs's list.
+	boardOpen     bool
+	board         []github.PRRow
+	boardAt       time.Time // when GitHub was last asked for it (PRsReport.Updated)
+	boardWatching bool      // a running ccs watch keeps it current
+	boardBusy     bool      // a fetch is running
+	boardErr      string
 	// PR actions on its PR rows (practions.go).
 	popChord     bool                 // ^X pressed in the popup: the next key picks a PR action
 	prAsk        *prAsk               // an action waiting for y/n
@@ -2201,6 +2209,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.applyPRs(msg)
 		return m, nil
 
+	case boardMsg:
+		m.applyBoard(msg)
+		return m, nil
+
 	case prActDoneMsg:
 		m.applyPRAct(msg)
 		return m, nil
@@ -3046,6 +3058,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.openPopup()
 			return m, nil
+		}
+		if msg.String() == "ctrl+g" && !m.prompting() && !m.acctOpen {
+			stats.Record("tui.all_prs", stats.Key)
+			m.helpOpen = false
+			return m, m.openBoard()
 		}
 		if msg.String() == "ctrl+l" && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.changelog", stats.Key)
@@ -3966,6 +3983,7 @@ func (m model) shortcuts() [][2]string {
 
 	group("ccs")
 	add(true, "^R", "refresh sessions, PRs and allowance now; check for an update")
+	add(true, "^G", "every open PR of yours by readiness; enter goes to its session")
 	add(true, keyTab, "needs you (question, asked, unread), then ready PRs, open PRs")
 	add(true, keyBackTab, "the same, backwards")
 	add(len(m.hist.entries) > 1, historyKeys, "back / forward through the sessions you selected (on an empty box)")

@@ -1212,6 +1212,44 @@ var Login = func() (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
+// Board is the list's all-PRs popup's answer: ccs prs's list, and whether a
+// running ccs watch keeps it current (else it is the shared fetch's, at
+// most prsFresh old, or the watcher's last state).
+type Board struct {
+	PRsReport
+	Watching bool
+}
+
+// boardLogin is the gh login the all-PRs popup asked for, kept for the
+// process so each opening doesn't ask again.
+var boardLogin struct {
+	sync.Mutex
+	login string
+}
+
+// BoardPRs is ccs prs for the list's all-PRs popup, with ccs prs's
+// defaults: the saved watcher state's author and owner, else the gh user's
+// PRs in every owner's repos. Without a running ccs watch it goes through
+// the shared fetch (sharedFetch: one GitHub pass per prsFresh across every
+// ccs process). Stubbed in tests.
+var BoardPRs = func(now time.Time) (Board, error) {
+	author, owner := "", ""
+	if st, ok := LoadPRWatchState(); ok {
+		author, owner = st.Author, st.Owner
+	} else {
+		boardLogin.Lock()
+		author = boardLogin.login
+		err := defaultAuthor(&author)
+		boardLogin.login = author
+		boardLogin.Unlock()
+		if err != nil {
+			return Board{}, err
+		}
+	}
+	rep, err := PRsList(author, owner, false, now)
+	return Board{PRsReport: rep, Watching: PRWatchRunning()}, err
+}
+
 // defaultAuthor fills an empty --author with ghUser, failing loudly when gh
 // can't say who it is.
 func defaultAuthor(author *string) error {
@@ -2377,6 +2415,11 @@ type PRRow struct {
 	// when none of them is required by its base branch, so Group and Status
 	// are where its required checks put it.
 	OptionalFailing []string `json:"optional_failing,omitempty"`
+	// CreatedAt is when it was opened (GitHub's createdAt), when known.
+	CreatedAt string `json:"created_at,omitempty"`
+	// Info is the same record as the list's PRInfo (ccs prs's lists only),
+	// so the all-PRs popup shows and acts on it without asking GitHub.
+	Info PRInfo `json:"-"`
 }
 
 // MergedRow is one line of ccs prs --merged: a PR ccs watch saw merge, and how.
@@ -2831,7 +2874,10 @@ func PRsList(author, owner string, offline bool, now time.Time) (PRsReport, erro
 
 	for u, p := range open {
 		g, why := p.status()
-		row := PRRow{PR: u, Repo: p.Repo, Number: p.Number, Title: p.Title, Head: p.Head, NeedsReview: p.NeedsReview(), Group: groupNames[g], Status: why, OpenedBy: p.OpenedBy, Origin: p.Origin, BlockedBy: p.BlockedBy, WaitsOnClosed: p.ClosedAfter}
+		row := PRRow{PR: u, Repo: p.Repo, Number: p.Number, Title: p.Title, Head: p.Head, NeedsReview: p.NeedsReview(), Group: groupNames[g], Status: why, OpenedBy: p.OpenedBy, Origin: p.Origin, BlockedBy: p.BlockedBy, WaitsOnClosed: p.ClosedAfter, CreatedAt: p.CreatedAt}
+		row.Info = watchedInfo(p)
+		row.Info.BlockedBy, row.Info.ClosedAfter = p.BlockedBy, p.ClosedAfter
+		row.Info.Read = cmp.Or(row.Info.Read, rep.Updated) // a shared fetch's record says no read time of its own
 		for _, c := range claims.Claims[u] {
 			o := OwnerOf(c, live)
 			row.Owners = append(row.Owners, o.Name)

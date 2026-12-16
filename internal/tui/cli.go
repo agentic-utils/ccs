@@ -332,6 +332,13 @@ Key bindings:
 
  ccs
   Ctrl+R          Refresh sessions, PRs and allowance now; check for an update
+  Ctrl+G          Every open PR of yours, whatever session it came from,
+                  grouped ready, needs you, waiting and draft, each with its
+                  status, owner and age (from ccs watch, else ccs prs's shared
+                  lookup, at most 10 minutes old): type to filter, Enter
+                  selects the session that owns it (else opens it), Ctrl+O
+                  opens it, Ctrl+X then M, D, A or C acts on it as in Ctrl+O;
+                  Ctrl+G or Esc closes
   ↑↓ Enter 1-9    A prompt ccs holds, in the bottom pane: a question's menu, or a
                   permission prompt's rows as in its tab (Yes, Yes and don't ask
                   again, No and tell Claude what to do); Enter or a row's digit

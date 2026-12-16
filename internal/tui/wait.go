@@ -145,7 +145,7 @@ const (
 // open), live or not.
 func (m model) attention(c transcript.Conversation) int {
 	switch {
-	case m.needsYou(c):
+	case m.needsYou(c), m.launchStuck(c): // a launch stuck at a question in its tab
 		return attentionWaits
 	case !m.live[c.SessionID]: // no circle, so only its PRs can make it a stop
 	case m.waitSignal(c) == waitAsked:
@@ -272,7 +272,7 @@ func (m model) anyWaiting() bool {
 func (m *model) waitingCount() int {
 	n := 0
 	for _, it := range m.items {
-		if m.waitSignal(it.conv) == waitPrompt {
+		if m.waitSignal(it.conv) == waitPrompt || m.launchStuck(it.conv) {
 			n++
 		}
 	}

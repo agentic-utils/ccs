@@ -1289,7 +1289,27 @@ type StartingTab struct {
 	Name  string
 	Kind  string // the agent its launcher starts: claude, codex or agy
 	TTY   string
+	Cwd   string // the folder its launcher starts in, "" if it doesn't say
 	Since time.Time
+}
+
+// launchCwd is the folder the launcher in dir starts in, from the first
+// line launchScript writes ("cd '<folder>' || exit 1"), "" when there's
+// none.
+func launchCwd(dir string) string {
+	b, _ := os.ReadFile(filepath.Join(dir, "launch.sh"))
+	for _, line := range strings.Split(string(b), "\n") {
+		rest, ok := strings.CutPrefix(line, "cd ")
+		if !ok {
+			continue
+		}
+		quoted := strings.TrimSuffix(rest, " || exit 1")
+		if len(quoted) < 2 || quoted[0] != '\'' || quoted[len(quoted)-1] != '\'' {
+			return ""
+		}
+		return strings.ReplaceAll(quoted[1:len(quoted)-1], `'\''`, "'")
+	}
+	return ""
 }
 
 // launchKind is the agent the launcher in dir starts, from the program its
@@ -1325,6 +1345,36 @@ func (s StartingTab) Stuck(now time.Time) bool { return now.Sub(s.Since) >= Star
 // StartingTabs is every launch still starting (startingOn), by name. One
 // scan of the running sessions serves every name.
 func StartingTabs() []StartingTab {
+	return startingTabs(registeredTTYs)
+}
+
+// StartingTabsIn is StartingTabs against a scan the caller already has
+// (ScanSessions), so the list's live tick doesn't scan twice, with each
+// session's tty from one process listing (proc.PsAll) rather than a ps a
+// session.
+func StartingTabsIn(scanned map[string]LiveSession) []StartingTab {
+	return startingTabs(func() map[string]bool {
+		pids := map[string]bool{}
+		for _, s := range scanned {
+			if !s.Codex && !s.Agy {
+				pids[strconv.Itoa(s.PID)] = true
+			}
+		}
+		ttys := map[string]bool{}
+		out, _ := proc.PsAll()
+		for _, line := range strings.Split(out, "\n") {
+			f := strings.Fields(line)
+			if len(f) >= 2 && pids[f[0]] && f[1] != "??" {
+				ttys["/dev/"+f[1]] = true
+			}
+		}
+		return ttys
+	})
+}
+
+// startingTabs is StartingTabs; scan gives the registered sessions' ttys,
+// asked only once a marker is found.
+func startingTabs(scan func() map[string]bool) []StartingTab {
 	entries, err := os.ReadDir(state.LaunchDir())
 	if err != nil {
 		return nil
@@ -1332,7 +1382,7 @@ func StartingTabs() []StartingTab {
 	var ttys map[string]bool
 	registered := func() map[string]bool {
 		if ttys == nil {
-			ttys = registeredTTYs()
+			ttys = scan()
 		}
 		return ttys
 	}
@@ -1348,7 +1398,8 @@ func StartingTabs() []StartingTab {
 			continue
 		}
 		if tty := startingOnWith(name, registered); tty != "" {
-			out = append(out, StartingTab{Name: name, Kind: launchKind(filepath.Join(state.LaunchDir(), name)), TTY: tty, Since: info.ModTime()})
+			dir := filepath.Join(state.LaunchDir(), name)
+			out = append(out, StartingTab{Name: name, Kind: launchKind(dir), TTY: tty, Cwd: launchCwd(dir), Since: info.ModTime()})
 		}
 	}
 	return out
@@ -1487,6 +1538,11 @@ type Launched struct {
 	// Not a failure: the session shows up once that's answered.
 	Starting bool
 	Script   string // the launcher, with Starting
+	// Untrusted is the Claude Code config that doesn't mark the launch's
+	// folder (or any folder above it) as trusted, "" when it does or can't
+	// be read (ClaudeTrusts): its tab then waits on the folder-trust
+	// question.
+	Untrusted string
 }
 
 // Text says what a launch of name came to, for the command, the MCP tool and
@@ -1494,6 +1550,9 @@ type Launched struct {
 func (l Launched) Text(name string) string {
 	switch {
 	case l.Starting:
+		if l.Untrusted != "" {
+			return fmt.Sprintf("%s is still starting on %s (launcher %s): its folder isn't trusted in Claude Code's config (%s), so its tab waits on the folder-trust question until you answer it there. Don't launch it again; it is running once ccs sessions lists it", name, l.TTY, l.Script, l.Untrusted)
+		}
 		return fmt.Sprintf("%s is still starting on %s (launcher %s): no session has registered yet, so a folder-trust question may be waiting in that tab. Don't launch it again; it is running once ccs sessions lists it", name, l.TTY, l.Script)
 	case l.thread != "" && l.agy:
 		return fmt.Sprintf("launched %s: pid %d, %s, agy conversation %s", name, l.PID, l.TTY, l.thread)
@@ -1725,7 +1784,13 @@ func launchSession(o LaunchOpts) (Launched, error) {
 				// Up, but not registered: the marker stays, so the name isn't
 				// launched twice.
 				state.LogActivity("launch %s: still starting on %s after %s", o.Name, tty, wait)
-				return Launched{TTY: tty, Starting: true, Script: script}, nil
+				l := Launched{TTY: tty, Starting: true, Script: script}
+				if !o.Codex && !o.Agy && o.Account == "" { // a cswap account keeps its own config
+					if cfg := DefaultClaudeJSON(); ClaudeTrusts(cfg, o.Cwd) == TrustNo {
+						l.Untrusted = cfg
+					}
+				}
+				return l, nil
 			}
 			os.Remove(starting)
 			return Launched{TTY: tty}, fmt.Errorf("%s didn't start within %s: nothing in the tab on %s runs its launcher (%s)", o.Name, wait, tty, script)
@@ -1865,6 +1930,17 @@ func launchName(script string) string {
 	return filepath.Base(filepath.Dir(script))
 }
 
+// iTermNameLine is the AppleScript that names the new iTerm session s after
+// the session it launches, as tmuxWindowArgs names a tmux window, so a tab
+// still waiting on a question shows whose it is; "" with no usable name.
+// Claude Code may set its own title later; best effort.
+func iTermNameLine(name string) string {
+	if !state.SessionName.MatchString(name) {
+		return ""
+	}
+	return fmt.Sprintf("set name of s to %q", name)
+}
+
 // CanOpenTabs: launch has somewhere to open a tab.
 func CanOpenTabs() bool { return os.Getenv("TMUX") != "" || InITerm() }
 
@@ -1909,9 +1985,10 @@ func openLaunchTab(script string) (string, error) {
 		delay 0.1
 	end repeat
 	delay 0.3
+	%s
 	tell s to write text ((character id 21) & %q)
 	return tty of s
-end tell`, proc.ShellQuote(script))
+end tell`, iTermNameLine(launchName(script)), proc.ShellQuote(script))
 	out, err := proc.RunBounded(15*time.Second, nil, "osascript", "-e", as)
 	tty := strings.TrimSpace(string(out))
 	if err == nil && tty == "" {

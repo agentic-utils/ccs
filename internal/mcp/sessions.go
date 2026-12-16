@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"cmp"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -118,7 +119,8 @@ type SessionRow struct {
 	Parent      string   `json:"parent,omitempty"` // its recorded parent's name, as list_sessions gives it
 	Live        bool     `json:"live"`
 	PID         int      `json:"pid,omitempty"`
-	Status      string   `json:"status,omitempty"`      // busy, idle, waiting (on the user) or shell
+	Status      string   `json:"status,omitempty"`      // busy, idle, waiting (on the user), shell, or starting (a launch with no session registered yet)
+	TTY         string   `json:"tty,omitempty"`         // with starting: the tab its launcher runs in
 	Since       string   `json:"since,omitempty"`       // when it entered that status (RFC3339)
 	WaitingFor  string   `json:"waiting_for,omitempty"` // with waiting: "permission prompt", "input needed"
 	Question    string   `json:"question,omitempty"`    // with waiting: the menu or the tool call it asks about
@@ -241,11 +243,20 @@ func SessionRows(convs []transcript.Conversation, live map[string]sessions.LiveS
 		r.Name, r.Parent = c.Title, parents[c.SessionID]
 		rows = append(rows, r)
 	}
+	sortSessionRows(rows, now)
+	return rows
+}
+
+// sortSessionRows puts rows in SessionRows' order: waiting on the user
+// first (a launch stuck before registering among them), then asked, then
+// with an error, then the rest running, then those not running; the most
+// recently active first within each.
+func sortSessionRows(rows []SessionRow, now time.Time) {
 	rank := func(r SessionRow) int {
 		switch {
 		case !r.Live:
 			return 4
-		case r.Status == "waiting":
+		case r.Status == "waiting", r.Status == "starting" && r.stuck(now):
 			return 0
 		case r.Asked:
 			return 1
@@ -263,7 +274,59 @@ func SessionRows(convs []transcript.Conversation, live map[string]sessions.LiveS
 		}
 		return rows[i].Session < rows[j].Session
 	})
+}
+
+// stuck: a starting row has been starting past sessions.StartingGrace, so
+// it waits on a question in its tab.
+func (r SessionRow) stuck(now time.Time) bool {
+	t, err := time.Parse(time.RFC3339, r.Since)
+	return err == nil && now.Sub(t) >= sessions.StartingGrace
+}
+
+// startingRows is a row for each launch still starting in its tab with no
+// session registered from it (sessions.StartingTabs, as session_triage
+// adds them), leaving out any name in have: Status starting, no session id
+// yet, its tab's tty.
+func startingRows(have map[string]bool) []SessionRow {
+	tabs := startingTabs()
+	if len(tabs) == 0 {
+		return nil
+	}
+	parents := sessions.LoadParents().Parents
+	var rows []SessionRow
+	for _, t := range tabs {
+		if have[t.Name] {
+			continue
+		}
+		rows = append(rows, SessionRow{Name: t.Name, Kind: t.Kind, Cwd: t.Cwd, Parent: parents[t.Name].Parent, Live: true,
+			Status: "starting", TTY: t.TTY, Since: t.Since.UTC().Format(time.RFC3339), Account: sessions.Account{Agent: cmp.Or(t.Kind, "claude"), Name: "unknown"}})
+	}
 	return rows
+}
+
+// withStartingRows adds startingRows to rows, in SessionRows' order.
+func withStartingRows(rows []SessionRow, now time.Time) []SessionRow {
+	have := map[string]bool{}
+	for _, r := range rows {
+		if r.Live {
+			have[r.Name] = true
+		}
+	}
+	add := startingRows(have)
+	if len(add) == 0 {
+		return rows
+	}
+	rows = append(rows, add...)
+	sortSessionRows(rows, now)
+	return rows
+}
+
+// startingWhy is what a starting row waits on, for its state.
+func (r SessionRow) startingWhy(now time.Time) string {
+	if r.stuck(now) {
+		return "no session registered yet, most likely a folder-trust question in its tab (" + r.TTY + "): answer it there"
+	}
+	return "no session registered yet, in its tab (" + r.TTY + ")"
 }
 
 // state is the row's status in words: "idle 5m", "waiting 2m: input needed",
@@ -281,6 +344,9 @@ func (r SessionRow) state(now time.Time) string {
 	}
 	if r.WaitingFor != "" {
 		s += ": " + r.WaitingFor
+	}
+	if r.Status == "starting" {
+		s += ": " + r.startingWhy(now)
 	}
 	return s
 }
@@ -369,6 +435,10 @@ func sessionsText(rows []SessionRow, now time.Time) string {
 		if r.Parent != "" {
 			under = " · under " + r.Parent
 		}
+		if r.Status == "starting" {
+			fmt.Fprintf(&b, "%s · %s%s\n  %s\n", r.Name, r.state(now), under, r.Cwd)
+			continue
+		}
 		fmt.Fprintf(&b, "%s · %s%s%s\n  %s · session %s · %s\n", r.Name, r.state(now), last, under, r.Account, r.Session, r.Cwd)
 		for _, d := range r.details(now) {
 			b.WriteString("  " + d + "\n")
@@ -429,7 +499,7 @@ func RunSessions(args []string, stdout, stderr io.Writer, load func() ([]transcr
 		return 0
 	}
 	now := time.Now()
-	rows := SessionRows(convs, live, *all, now)
+	rows := withStartingRows(SessionRows(convs, live, *all, now), now)
 	if *asJSON {
 		if rows == nil {
 			rows = []SessionRow{}

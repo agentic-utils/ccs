@@ -68,6 +68,8 @@ func (m *model) openPopup() {
 	switch o := listOwner(conv); {
 	case conv.Kind == transcript.KindSubagent:
 		m.listsWhy = "a subagent has no lists of its own: they're its session's"
+	case isLaunchRow(conv):
+		m.listsWhy = "still starting: its lists show once its session registers"
 	case o.Name == "":
 		m.listsWhy = "lists are kept by session name: name it first (^X E, or /rename in its tab)"
 	default:

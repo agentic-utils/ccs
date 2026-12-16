@@ -1053,9 +1053,11 @@ type (
 
 // reorgPlanCmd asks for a plan over the listed sessions, off the UI goroutine.
 func (m model) reorgPlanCmd() tea.Cmd {
-	convs := make([]transcript.Conversation, len(m.items))
+	convs := make([]transcript.Conversation, 0, len(m.items))
 	for i := range m.items {
-		convs[i] = m.items[i].conv
+		if !isLaunchRow(m.items[i].conv) { // a launch still starting isn't a session yet
+			convs = append(convs, m.items[i].conv)
+		}
 	}
 	return func() tea.Msg {
 		p, err := planReorg(convs)

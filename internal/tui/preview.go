@@ -2168,6 +2168,9 @@ func (m *model) headerSummary(conv transcript.Conversation, query, when string) 
 	if _, ok := m.starting[conv.SessionID]; ok {
 		parts = append(parts, "\033["+amber+"m"+startingText+"\033[0m")
 	}
+	if isLaunchRow(conv) {
+		parts = append(parts, "\033["+amber+"m"+m.launchText(conv)+"\033[0m")
+	}
 	if n := len(m.copies(conv.SessionID)); n > 0 {
 		parts = append(parts, "\033[1;31m"+copiesShort(n)+"\033[0m")
 	}

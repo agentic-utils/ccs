@@ -220,7 +220,8 @@ type agyNamedHook struct {
 }
 
 // agyHooks are ccs's named hooks in agy's hooks.json, in the order they're
-// added: the question hook and the inbox hook (agyinbox.go).
+// added: the question hook and the inbox hook (agyinbox.go). A new one goes
+// in agyHookNames too, so the out-of-date check covers it.
 func agyHooks() []agyNamedHook {
 	return []agyNamedHook{
 		{agyHookName, agyHookEntry(hookCommandFor("agy-question"))},
@@ -266,16 +267,94 @@ func AgyHookInstalled() bool { return agyHookPresent(agyHookName) }
 
 // agyHookPresent says whether agy's hooks.json has the named hook.
 func agyHookPresent(name string) bool {
+	hooks, ok := agyHooksFile()
+	if !ok {
+		return false
+	}
+	_, there := hooks[name]
+	return there
+}
+
+// agyHooksFile is agy's hooks.json by hook name; ok is false when it can't
+// be read or isn't a JSON object.
+func agyHooksFile() (hooks map[string]json.RawMessage, ok bool) {
 	b, err := os.ReadFile(agyHooksPath())
 	if err != nil {
-		return false
+		return nil, false
 	}
-	var hooks map[string]json.RawMessage
 	if json.Unmarshal(b, &hooks) != nil {
-		return false
+		return nil, false
 	}
-	_, ok := hooks[name]
-	return ok
+	return hooks, true
+}
+
+// agyHookNames are the names of ccs's hooks in agy's hooks.json (agyHooks),
+// in the order they're added.
+var agyHookNames = []string{agyHookName, agyInboxHookName}
+
+// agyHookStates says which of ccs's named hooks agy's hooks.json has; ok is
+// false when it can't be read.
+func agyHookStates() (installed map[string]bool, ok bool) {
+	hooks, ok := agyHooksFile()
+	if !ok {
+		return nil, false
+	}
+	installed = map[string]bool{}
+	for _, name := range agyHookNames {
+		_, installed[name] = hooks[name]
+	}
+	return installed, true
+}
+
+// AgyHooksOutOfDate is the names of ccs's hooks missing from agy's
+// hooks.json while at least one of them is there: installed by a ccs that
+// had fewer (before the inbox hook, say), so `ccs hook install --agy` adds
+// the rest. None there is a choice, and an unreadable file says nothing:
+// both nil.
+func AgyHooksOutOfDate() []string {
+	installed, ok := agyHookStates()
+	if !ok {
+		return nil
+	}
+	var missing []string
+	some := false
+	for _, name := range agyHookNames {
+		if installed[name] {
+			some = true
+		} else {
+			missing = append(missing, name)
+		}
+	}
+	if !some {
+		return nil
+	}
+	return missing
+}
+
+// formatAgyHookStatus is agy's part of `ccs hook status`, empty when none of
+// ccs's hooks are in agy's hooks.json (never installed is a choice) or it
+// can't be read: a row a hook, and what to run when any is missing. bad
+// counts the missing ones.
+func formatAgyHookStatus(colour bool) (string, int) {
+	installed, ok := agyHookStates()
+	if !ok || !slices.ContainsFunc(agyHookNames, func(n string) bool { return installed[n] }) {
+		return "", 0
+	}
+	rows := make([]hookChange, 0, len(agyHookNames))
+	bad := 0
+	for _, name := range agyHookNames {
+		c := hookInstalled
+		if !installed[name] {
+			c, bad = hookMissing, bad+1
+		}
+		rows = append(rows, hookChange{Event: name, Change: c})
+	}
+	var b strings.Builder
+	hookRows(&b, agyHooksPath(), rows, colour)
+	if bad > 0 {
+		b.WriteString("run ccs hook install --agy to add them\n")
+	}
+	return b.String(), bad
 }
 
 // editAgyHooks adds (install) or removes ccs's named hooks (agyHooks) in

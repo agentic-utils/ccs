@@ -157,6 +157,29 @@ func TestHooksOutOfDateNote(t *testing.T) {
 	}
 }
 
+// agy's hooks installed before the inbox hook existed: the header says to
+// run ccs hook install --agy, and ? help names the missing one.
+func TestAgyHooksOutOfDateNote(t *testing.T) {
+	m, _ := familyModel(t)
+	m.width = 220 // room for every header toggle
+	res, _ := m.Update(hooksMsg{agyMissing: []string{"ccs-inbox"}})
+	m = res.(model)
+	view := strip2(m.View())
+	if !strings.Contains(view, "agy hooks out of date: run ccs hook install --agy") {
+		t.Errorf("the header says so while one is missing:\n%s", view)
+	}
+	if strings.Contains(strings.ReplaceAll(view, "agy hooks out of date", ""), "hooks out of date") {
+		t.Error("Claude Code's hooks are all there: no note for them")
+	}
+	if !strings.Contains(strip2(strings.Join(m.helpLines(200), "\n")), "ccs-inbox is missing from agy's hooks.json") {
+		t.Error("? help names it")
+	}
+	res, _ = m.Update(hooksMsg{})
+	if strings.Contains(res.(model).View(), "agy hooks out of date") {
+		t.Error("all installed: the note goes")
+	}
+}
+
 // Each scan records a parent for a session its handoff brief names, so a
 // session started by open-tab.sh without the SessionStart hook nests.
 func TestRefreshRecordsBriefParents(t *testing.T) {

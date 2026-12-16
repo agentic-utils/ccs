@@ -125,7 +125,8 @@ func TestMain(m *testing.M) {
 	orchestratorProbe = func() tea.Msg { return nil }
 	hooksOutOfDate = func() []string { return nil } // never the real Claude Code settings
 	permissionHook = func() (bool, time.Duration) { return false, 0 }
-	agyHookOn = func() bool { return false }   // never the real agy hooks.json
+	agyHookOn = func() bool { return false } // never the real agy hooks.json
+	agyHooksOutOfDate = func() []string { return nil }
 	codexHookOn = func() bool { return false } // never the real Codex hooks.json
 	proc.PsAll = func() (string, error) { return "", nil }
 	serveStatus = func() mcp.ServiceStatus { return mcp.ServiceStatus{} } // never launchd

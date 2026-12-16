@@ -945,15 +945,20 @@ func hooksLost(path string) bool {
 }
 
 // runHookStatus is `ccs hook status`: each hook installed, missing or out
-// of date, exit 1 when any is missing or out of date.
+// of date, then agy's when any of ccs's are in its hooks.json, exit 1 when
+// any is missing or out of date.
 func runHookStatus(stdout, stderr io.Writer) int {
 	st, err := HookStatus()
 	if err != nil {
 		fmt.Fprintln(stderr, "ccs hook:", err)
 		return 1
 	}
-	text, bad := formatHookStatus(claudeSettingsPath(), st, colourOut(stdout))
+	colour := colourOut(stdout)
+	text, bad := formatHookStatus(claudeSettingsPath(), st, colour)
 	fmt.Fprint(stdout, text)
+	agy, agyBad := formatAgyHookStatus(colour)
+	fmt.Fprint(stdout, agy)
+	bad += agyBad
 	if bad > 0 {
 		return 1
 	}

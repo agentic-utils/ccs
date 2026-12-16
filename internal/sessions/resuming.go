@@ -2,8 +2,10 @@ package sessions
 
 import (
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/agentic-utils/ccs/internal/proc"
 )
@@ -16,8 +18,15 @@ import (
 // trusted the folder, say), so until then the session isn't live and Enter
 // would open another copy. PID is one of its processes, for focusing the tab.
 type ResumeStart struct {
-	PID int
-	TTY string // as ps names it, "ttys003"
+	PID   int
+	TTY   string    // as ps names it, "ttys003"
+	Since time.Time // when that process started, zero if ps can't say
+}
+
+// Stuck: it has been starting past StartingGrace, as a launch's tab is
+// (StartingTab.Stuck); never with no start time.
+func (r ResumeStart) Stuck(now time.Time) bool {
+	return !r.Since.IsZero() && now.Sub(r.Since) >= StartingGrace
 }
 
 // ResumesStarting is every Claude Code session being resumed in a terminal
@@ -32,7 +41,79 @@ func ResumesStarting() map[string]ResumeStart {
 	if err != nil {
 		return nil
 	}
-	return resumesStartingIn(out, registeredPIDs())
+	starting := resumesStartingIn(out, registeredPIDs())
+	if len(starting) == 0 {
+		return starting
+	}
+	pids := make(map[string]int, len(starting))
+	for _, r := range starting {
+		pids[strconv.Itoa(r.PID)] = r.PID
+	}
+	at := proc.ProcessStartTimes(pids)
+	for id, r := range starting {
+		r.Since = at[r.PID]
+		starting[id] = r
+	}
+	return starting
+}
+
+// devTTY is a tty as ps names it ("ttys003") as a launch records it
+// ("/dev/ttys003").
+func devTTY(tty string) string {
+	if tty == "" || strings.HasPrefix(tty, "/dev/") {
+		return tty
+	}
+	return "/dev/" + tty
+}
+
+// WithResumes is tabs (launches still starting) and resumes (ResumesStarting)
+// as one list: a launch whose tab runs one of the resumes (ccs restart,
+// which resumes through a launch) gets that session's id, and every other
+// resume is a StartingTab of its own, by its session id with no name (the
+// caller names it from its conversation), kind claude, its tab and its
+// process's start. A resume ps gives no start for takes now as its start,
+// so it is never called stuck.
+func WithResumes(tabs []StartingTab, resumes map[string]ResumeStart) []StartingTab {
+	if len(resumes) == 0 {
+		return tabs
+	}
+	onTTY := make(map[string]int, len(tabs))
+	for i, t := range tabs {
+		onTTY[t.TTY] = i
+	}
+	ids := make([]string, 0, len(resumes))
+	for id := range resumes {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	out := slices.Clone(tabs)
+	for _, id := range ids {
+		r := resumes[id]
+		tty := devTTY(r.TTY)
+		if i, ok := onTTY[tty]; ok {
+			out[i].SessionID = id
+			continue
+		}
+		since := r.Since
+		if since.IsZero() {
+			since = time.Now()
+		}
+		out = append(out, StartingTab{SessionID: id, Kind: "claude", TTY: tty, Since: since})
+	}
+	return out
+}
+
+// WithoutResumed is tabs less the launches whose tab runs one of resumes:
+// the list shows those on the resumed session's own row (ccs restart).
+func WithoutResumed(tabs []StartingTab, resumes map[string]ResumeStart) []StartingTab {
+	if len(resumes) == 0 || len(tabs) == 0 {
+		return tabs
+	}
+	resumed := make(map[string]bool, len(resumes))
+	for _, r := range resumes {
+		resumed[devTTY(r.TTY)] = true
+	}
+	return slices.DeleteFunc(slices.Clone(tabs), func(t StartingTab) bool { return resumed[t.TTY] })
 }
 
 // registeredPIDs is every pid with a session file in any profile, alive or

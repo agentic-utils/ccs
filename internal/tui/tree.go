@@ -552,7 +552,7 @@ func (m model) stateMark(it listItem) (glyph, colour string) {
 		}
 		return idleGlyph, idleColour
 	}
-	if isLaunchRow(conv) { // still starting: waiting on its tab once it's been a while
+	if _, resuming := m.starting[conv.SessionID]; isLaunchRow(conv) || resuming { // still starting: waiting on its tab once it's been a while
 		if m.launchStuck(conv) {
 			return waitGlyph, waitColour
 		}

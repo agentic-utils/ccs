@@ -135,7 +135,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "list_sessions",
-		"description": "List the most recently active Claude Code sessions, newest first. Each says its kind (claude or codex), session id, project folder, last message time and the command that resumes it, whether or not it is running, and its parent: the session that launched it through launch_session or ccs launch, or adopted it with adopt_session. A session that is running also says what it is doing (as ccs sessions): busy, idle or waiting on the user and since when, the question or permission prompt it waits on, whether its last message asks something, its last API error, its PRs, and the background tasks and subagents it runs. Launches still starting in their tab (no session registered yet, as while a folder-trust question waits there) are listed first as starting. live_only keeps just the running ones.",
+		"description": "List the most recently active Claude Code sessions, newest first. Each says its kind (claude or codex), session id, project folder, last message time and the command that resumes it, whether or not it is running, and its parent: the session that launched it through launch_session or ccs launch, or adopted it with adopt_session. A session that is running also says what it is doing (as ccs sessions): busy, idle or waiting on the user and since when, the question or permission prompt it waits on, whether its last message asks something, its last API error, its PRs, and the background tasks and subagents it runs. Launches and resumes still starting in their tab (no session registered yet, as while a folder-trust question waits there) are listed first as starting. live_only keeps just the running ones.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -900,6 +900,7 @@ func Call(name string, raw json.RawMessage, load mcpSource) (string, error) {
 		return mcpSearch(convs, liveSessions(), a.Query, clampInt(a.MaxResults, 10, 50))
 	case "list_sessions":
 		live := liveSessions()
+		every := convs // a resume still starting isn't live, but is named from its conversation
 		if a.LiveOnly {
 			kept := convs[:0:0]
 			for _, c := range convs {
@@ -919,7 +920,7 @@ func Call(name string, raw json.RawMessage, load mcpSource) (string, error) {
 			}
 			convs = kept
 		}
-		return startingList(a.Parent, live) + mcpList(convs, live, parents, clampInt(a.Limit, 20, 100)), nil
+		return startingList(a.Parent, live, every) + mcpList(convs, live, parents, clampInt(a.Limit, 20, 100)), nil
 	case "read_session":
 		return mcpRead(convs, a.SessionID, a.Query, a.Offset, clampInt(a.Limit, 40, 200))
 	}
@@ -1078,21 +1079,25 @@ func mcpSearch(convs []transcript.Conversation, live map[string]sessions.LiveSes
 	return b.String(), nil
 }
 
-// startingList is list_sessions' lines for launches still starting in their
-// tab with no session registered (startingRows), under parent when given,
-// "" when there are none: no scan of the running sessions finds them.
-func startingList(parent string, live map[string]sessions.LiveSession) string {
-	have := map[string]bool{}
-	for _, l := range live {
-		have[l.Stat.Name] = true
+// startingList is list_sessions' lines for launches and resumes still
+// starting in their tab with no session registered (startingRows), under
+// parent when given, "" when there are none: no scan of the running
+// sessions finds them. convs names the resumes.
+func startingList(parent string, live map[string]sessions.LiveSession, convs []transcript.Conversation) string {
+	haveName, haveID := map[string]bool{}, map[string]bool{}
+	for id, l := range live {
+		haveName[l.Stat.Name], haveID[id] = true, true
 	}
 	now := time.Now()
 	var b strings.Builder
-	for _, r := range startingRows(have) {
+	for _, r := range startingRows(haveName, haveID, convs) {
 		if parent != "" && r.Parent != parent {
 			continue
 		}
 		fmt.Fprintf(&b, "- %s (%s, %s): %s\n", r.Name, cmp.Or(r.Kind, "claude"), r.Cwd, r.state(now))
+		if r.Session != "" {
+			fmt.Fprintf(&b, "  resuming session %s\n", r.Session)
+		}
 		if r.Parent != "" {
 			fmt.Fprintf(&b, "  parent: %s\n", r.Parent)
 		}
@@ -1100,7 +1105,7 @@ func startingList(parent string, live map[string]sessions.LiveSession) string {
 	if b.Len() == 0 {
 		return ""
 	}
-	return "Starting (launched, no session registered yet):\n" + b.String() + "\n"
+	return "Starting (launched or resumed, no session registered yet):\n" + b.String() + "\n"
 }
 
 func mcpList(convs []transcript.Conversation, live map[string]sessions.LiveSession, parents map[string]string, n int) string {

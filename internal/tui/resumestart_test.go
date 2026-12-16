@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -92,5 +93,48 @@ func TestEnterOnAResumeStillStartingFocusesItsTab(t *testing.T) {
 	}
 	if v := strip2(m.View()); strings.Contains(v, startingText) {
 		t.Errorf("a live session doesn't say it's starting:\n%s", v)
+	}
+}
+
+// A session ccs just opened counts as live (m.opened) only until its resume
+// shows as still starting in its tab: from then the row says starting, the
+// session isn't live, and once it has been starting past
+// launchNeedsYouAfter it needs you, as a stuck launch does.
+func TestOpenedGivesWayToAResumeStillStarting(t *testing.T) {
+	m := initialModel(buildItems([]transcript.Conversation{{
+		SessionID: "sess-opened", Title: "made up", Cwd: "/tmp/demo-project",
+		FirstTimestamp: "2026-11-02T10:00:00Z", LastTimestamp: "2026-11-02T10:00:00Z",
+		Messages: []transcript.Message{{Role: "user", Text: "hello"}},
+	}}), "", nil)
+	m.width, m.height = 120, 30
+	conv := m.items[0].conv
+	m.opened["sess-opened"] = time.Now()
+
+	res, _ := m.Update(liveMsg{live: map[string]bool{}})
+	m = res.(model)
+	if !m.live["sess-opened"] {
+		t.Fatal("just opened, nothing seen yet: kept live for the grace")
+	}
+
+	res, _ = m.Update(liveMsg{live: map[string]bool{}, starting: map[string]sessions.ResumeStart{
+		"sess-opened": {PID: 4321, TTY: "ttys042", Since: time.Now().Add(-2 * time.Minute)},
+	}})
+	m = res.(model)
+	if _, ok := m.opened["sess-opened"]; ok || m.live["sess-opened"] {
+		t.Errorf("starting in its tab takes over from opened: opened %v, live %v", m.opened, m.live["sess-opened"])
+	}
+	if !m.launchStuck(conv) || m.attention(conv) != attentionWaits || m.waitingCount() != 1 {
+		t.Errorf("a resume starting past the grace needs you: stuck %v, attention %d, waiting %d", m.launchStuck(conv), m.attention(conv), m.waitingCount())
+	}
+	if v := strip2(m.View()); !strings.Contains(v, startingText) {
+		t.Errorf("the row says it's starting:\n%s", v)
+	}
+
+	res, _ = m.Update(liveMsg{live: map[string]bool{}, starting: map[string]sessions.ResumeStart{
+		"sess-opened": {PID: 4321, TTY: "ttys042", Since: time.Now()},
+	}})
+	m = res.(model)
+	if m.launchStuck(conv) || m.waitingCount() != 0 {
+		t.Error("a resume that has only just started doesn't need you yet")
 	}
 }

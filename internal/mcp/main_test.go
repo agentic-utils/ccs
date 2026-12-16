@@ -62,6 +62,7 @@ func TestMain(m *testing.M) {
 	state.LaunchDir = func() string { return filepath.Join(dir, "launch") }
 	agyHooksPath = func() string { return filepath.Join(dir, "gemini", "hooks.json") } // never the machine's agy hooks
 	startingTabs = func() []sessions.StartingTab { return nil }                        // no launch is starting unless a test says so
+	startingConvs = func([]string) []transcript.Conversation { return nil }
 	// ccs watch has known every session for long, unless a test says otherwise (firstSightHold).
 	readWatchFirstSeen = watchFirstSeen
 	watchFirstSeen = func() func(string) (time.Time, bool) {

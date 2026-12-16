@@ -113,9 +113,13 @@ func watchedInfo(w *WatchedPR) PRInfo {
 	return info
 }
 
-// lookupPRs answers the list's lookups: from a serving ccs watch for the
-// PRs it holds, from GitHub (QueryPRs) for the rest only. Every answer is
-// kept as the PR's last known status (keepKnownPRs). While GitHub
+// lookupPRs answers the list's lookups in the one order every PR reader
+// shares, asking GitHub (QueryPRs) only about what none of the others
+// covers: a serving ccs watch for the PRs it holds (fromWatchWithin), then
+// ccs prs's shared fetch while it is fresh (fromFetchWithin), then an answer
+// another ccs process (or this one) wrote to pr-known.json within
+// knownShare, or a merged or closed one whatever its age (fromKnownWithin).
+// Every answer is kept as the PR's last known status (keepKnownPRs). While GitHub
 // rate-limits the lookups, a PR it didn't answer gets its last known status
 // instead (lastKnown), marked AsOf, so a rate limit never hides what was
 // known; the error is still returned, so the list knows to wait.
@@ -123,13 +127,18 @@ func lookupPRs(gh string, urls []string, now time.Time) (map[string]PRInfo, erro
 	return lookupPRsWithin(gh, urls, now, 0)
 }
 
-// lookupPRsWithin is lookupPRs with fromWatchWithin's maxAge. Each answer
-// carries when it was read (PRInfo.Read): a GitHub answer now, a watcher's
-// when it read the PR.
+// lookupPRsWithin is lookupPRs with a maxAge every source honours. Each
+// answer carries when it was read (PRInfo.Read): a GitHub answer now, a
+// watcher's when it read the PR, the shared fetch's when it ran, a kept
+// answer's when it was GitHub's.
 func lookupPRsWithin(gh string, urls []string, now time.Time, maxAge time.Duration) (map[string]PRInfo, error) {
 	have, rest := fromWatchWithin(urls, now, maxAge)
 	if have == nil {
 		have = map[string]PRInfo{}
+	}
+	if shareLookups {
+		rest = fromFetchWithin(have, urls, rest, now, maxAge)
+		rest = fromKnownWithin(have, rest, now, maxAge)
 	}
 	var err error
 	if len(rest) > 0 {
@@ -191,8 +200,113 @@ func knownPRsPath() string { return filepath.Join(filepath.Dir(state.SettingsPat
 const knownKeep = 30 * 24 * time.Hour
 
 // knownRefresh: an unchanged answer is written again only this long after
-// the kept one, so the file isn't rewritten on every lookup.
-const knownRefresh = 10 * time.Minute
+// the kept one, so the file isn't rewritten on every lookup. Well under
+// knownShare, since the time kept is what lets another ccs process take
+// the answer instead of asking GitHub again.
+const knownRefresh = 20 * time.Second
+
+// knownShare is how recent an open PR's answer in pr-known.json must be for
+// a lookup to take it instead of asking GitHub: the list's round interval,
+// so with several ccs processes open each PR is asked about about once a
+// minute between them, not once a minute by each.
+const knownShare = time.Minute
+
+// shareLookups turns on the shared fetch and pr-known.json as answers
+// (lookupPRsWithin). Only a test turns it off, to measure the calls they save.
+var shareLookups = true
+
+// fetchCache keeps the last prs-fetch.json read, read again only when the
+// file changes, as watchCache does for the watcher's state.
+var fetchCache struct {
+	sync.Mutex
+	path string
+	mod  time.Time
+	size int64
+	f    prsFetch
+	ok   bool
+}
+
+// cachedFetch is prs-fetch.json whatever its author, owner or age.
+func cachedFetch() (prsFetch, bool) {
+	path := prsFetchPath()
+	fi, err := os.Stat(path)
+	if err != nil {
+		return prsFetch{}, false
+	}
+	fetchCache.Lock()
+	defer fetchCache.Unlock()
+	if path != fetchCache.path || !fi.ModTime().Equal(fetchCache.mod) || fi.Size() != fetchCache.size {
+		var f prsFetch
+		b, err := os.ReadFile(path)
+		fetchCache.ok = err == nil && json.Unmarshal(b, &f) == nil && f.PRs != nil
+		fetchCache.f, fetchCache.path, fetchCache.mod, fetchCache.size = f, path, fi.ModTime(), fi.Size()
+	}
+	return fetchCache.f, fetchCache.ok
+}
+
+// fromFetchWithin answers from ccs prs's shared fetch (prs-fetch.json),
+// while it is under prsFresh old (and, with maxAge set, under maxAge), for
+// each PR of urls it lists: those in rest, and those a watcher that is
+// behind answered with an older record. It returns what is left for the
+// next source. A PR it doesn't list may have ended, so it stays in rest.
+func fromFetchWithin(have map[string]PRInfo, urls, rest []string, now time.Time, maxAge time.Duration) []string {
+	f, ok := cachedFetch()
+	age := now.Sub(f.Updated)
+	if !ok || age >= prsFresh || maxAge > 0 && age > maxAge {
+		return rest
+	}
+	asked := map[string]bool{}
+	for _, u := range rest {
+		asked[u] = true
+	}
+	var left []string
+	for _, u := range urls {
+		w := f.PRs[u]
+		if w == nil {
+			if asked[u] {
+				left = append(left, u)
+			}
+			continue
+		}
+		if h, ok := have[u]; ok && (h.AsOf.IsZero() || !h.AsOf.Before(f.Updated)) {
+			continue // the watcher's own answer is current
+		}
+		info := watchedInfo(w)
+		info.Read = cmp.Or(w.readAt(), f.Updated)
+		if info.Read.After(f.Updated) {
+			info.Read = f.Updated
+		}
+		have[u] = info
+	}
+	return left
+}
+
+// fromKnownWithin answers from pr-known.json for each PR of rest whose
+// kept answer is under knownShare old (and under maxAge, when set), or
+// merged or closed whatever its age, since those don't change. It returns
+// what is left for GitHub.
+func fromKnownWithin(have map[string]PRInfo, rest []string, now time.Time, maxAge time.Duration) []string {
+	if len(rest) == 0 {
+		return rest
+	}
+	limit := knownShare
+	if maxAge > 0 && maxAge < limit {
+		limit = maxAge
+	}
+	known := loadKnownPRs()
+	var left []string
+	for _, u := range rest {
+		k, ok := known[u]
+		if !ok || k.Info.State == "" || !k.Info.Final() && now.Sub(k.At) >= limit {
+			left = append(left, u)
+			continue
+		}
+		p := k.Info
+		p.Read = k.At
+		have[u] = p
+	}
+	return left
+}
 
 type knownPR struct {
 	Info PRInfo    `json:"info"`

@@ -2688,10 +2688,16 @@ func PRsList(author, owner string, offline bool, now time.Time) (PRsReport, erro
 	live := LiveAmong(claimPIDs(claims))
 	// A claimed PR not open in the list has ended, or isn't the author's:
 	// ask, at most every endCheckEvery (online only), so ended ones are dropped.
+	// One already known merged or closed (pr-known.json, lookupPRs's order) needs no asking.
 	if !offline {
+		known := loadKnownPRs()
 		var unknown []string
 		for u := range claims.Claims {
 			if open[u] == nil && !ended[u] {
+				if k, ok := known[u]; ok && k.Info.Final() {
+					ended[u] = true
+					continue
+				}
 				unknown = append(unknown, u)
 			}
 		}
@@ -2773,19 +2779,26 @@ func PRsList(author, owner string, offline bool, now time.Time) (PRsReport, erro
 func OwnerKey(kind, id string) string { return kind + " " + id }
 
 // OpenPRsByOwner is each claimant's open PRs, by OwnerKey, from ccs watch's
-// saved state and the claims as they stand: read only, with no network and
-// no pruning, so a caller holding its own snapshot of the live sessions
-// (triage) can't lose a claim to a second scan that missed one. ok is false
-// with no saved state. Each owner's PRs are sorted by address.
+// saved state (ccs prs's shared fetch when that is newer) and the claims as
+// they stand: read only, with no network and no pruning, so a caller
+// holding its own snapshot of the live sessions (triage) can't lose a claim
+// to a second scan that missed one. ok is false with neither saved. Each
+// owner's PRs are sorted by address.
 func OpenPRsByOwner() (map[string][]PRRow, bool) {
 	st, ok := LoadPRWatchState()
+	prs := st.PRs
+	// ccs prs's shared fetch when it is newer, or the only answer: the
+	// lookup order every PR reader shares (lookupPRs), still read only.
+	if f, fok := cachedFetch(); fok && (!ok || f.Updated.After(st.Updated) && f.Author == st.Author && f.Owner == st.Owner) {
+		prs, ok = f.PRs, true
+	}
 	if !ok {
 		return nil, false
 	}
 	deps := LoadDepends()
 	claims := LoadClaims()
 	out := map[string][]PRRow{}
-	for u, p := range st.PRs {
+	for u, p := range prs {
 		if p.State != "open" || len(claims.Claims[u]) == 0 {
 			continue
 		}
@@ -3680,6 +3693,7 @@ func queryPRs(gh string, urls []string, comments bool) (map[string]PRInfo, error
 	if until, ok := limitedUntil("graphql", time.Now()); ok { // the shared backoff (ghCall)
 		return nil, &RateLimitedError{Resource: "graphql", Until: until}
 	}
+	countCall("graphql") // runs gh itself, not through ghCall, so counted here
 	raw, runErr := proc.RunBounded(30*time.Second, []string{"GH_PROMPT_DISABLED=1"}, gh, "api", "graphql", "-f", "query="+q.String())
 	if runErr != nil {
 		if why := graphqlRefusal(raw); why != "" {

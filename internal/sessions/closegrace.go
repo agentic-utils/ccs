@@ -408,7 +408,7 @@ func MoveOpenTodos(from, fromID string, p HandoverParent) ([]Item, error) {
 	var ferr error
 	now := time.Now().UTC()
 	err := WithLists(func(lf *ListsFile) bool {
-		_, src := lf.Find(from, fromID)
+		srcKey, src := lf.Find(from, fromID)
 		sl := src.List(DefaultList)
 		if sl.OpenCount() == 0 {
 			return false
@@ -430,6 +430,7 @@ func MoveOpenTodos(from, fromID string, p HandoverParent) ([]Item, error) {
 			dl = &List{Next: 1}
 			dst.Lists[DefaultList] = dl
 		}
+		newID := map[int]int{} // from's item id -> its copy's on p's todos
 		for i := range sl.Items {
 			it := &sl.Items[i]
 			if !it.Open() {
@@ -445,10 +446,90 @@ func MoveOpenTodos(from, fromID string, p HandoverParent) ([]Item, error) {
 			dl.Items = append(dl.Items, t)
 			it.Done, it.DoneBy = now, movedBy
 			moved = append(moved, t)
+			newID[it.ID] = t.ID
 		}
-		return len(moved) > 0
+		if len(moved) == 0 {
+			return false
+		}
+		m := todoMove{src: src, srcKeys: []string{srcKey, from}, dst: p.Name, dstID: dst.OwnerID, newID: newID}
+		for i := range sl.Items {
+			if n, ok := newID[sl.Items[i].ID]; ok && len(sl.Items[i].BlockedBy) > 0 {
+				t := dl.item(n)
+				t.BlockedBy = m.carried(sl.Items[i].BlockedBy)
+				moved[slices.IndexFunc(moved, func(x Item) bool { return x.ID == n })] = *t
+			}
+		}
+		m.repoint(lf, dl)
+		return true
 	})
 	return moved, errors.Join(err, ferr)
+}
+
+// todoMove is one MoveOpenTodos: from's todos (src, kept under any of
+// srcKeys) copied to dst's todos, newID mapping each moved item's id to its
+// copy's. Blockers move with the items: the work hasn't finished, it has
+// changed hands, so neither a moved item's own blockers nor another item's
+// blocker on a moved one may clear as if it were done.
+type todoMove struct {
+	src     *SessionLists
+	srcKeys []string
+	dst     string
+	dstID   string
+	newID   map[int]int
+}
+
+// names: b names an item on from's todos.
+func (m todoMove) names(b Blocker) bool {
+	if b.ID == 0 {
+		return false
+	}
+	return b.SessionID != "" && b.SessionID == m.src.OwnerID || b.Session != "" && slices.Contains(m.srcKeys, b.Session)
+}
+
+// carried is a moved item's blockers as its copy on dst's todos keeps them:
+// one on another moved item names that item's copy ("#N" on dst's todos);
+// one on an item of from's todos that didn't move keeps naming it there;
+// the rest are kept as they were.
+func (m todoMove) carried(bs []Blocker) []Blocker {
+	out := make([]Blocker, 0, len(bs))
+	for _, b := range bs {
+		if b.ID != 0 && (b.Session == "" || m.names(b)) {
+			if n, ok := m.newID[b.ID]; ok {
+				b.Session, b.SessionID, b.ID = "", "", n
+			} else {
+				b.Session, b.SessionID = m.srcKeys[0], m.src.OwnerID
+			}
+		}
+		out = append(out, b)
+	}
+	return out
+}
+
+// repoint makes every other open item's blocker on a moved item name its
+// copy instead, on dst's todos (dl): "#N" there, dst#N elsewhere. The
+// copies' own blockers were already carried, and name no moved item.
+func (m todoMove) repoint(lf *ListsFile, dl *List) {
+	for _, s := range lf.Sessions {
+		for _, l := range s.Lists {
+			for i := range l.Items {
+				it := &l.Items[i]
+				if !it.Open() {
+					continue
+				}
+				for j, b := range it.BlockedBy {
+					n, ok := m.newID[b.ID]
+					if !ok || !m.names(b) {
+						continue
+					}
+					if l == dl {
+						it.BlockedBy[j] = Blocker{ID: n, At: b.At}
+					} else {
+						it.BlockedBy[j] = Blocker{Session: m.dst, SessionID: m.dstID, ID: n, At: b.At}
+					}
+				}
+			}
+		}
+	}
 }
 
 // withFrom is text with " (from <name>)" added, cut so the whole stays

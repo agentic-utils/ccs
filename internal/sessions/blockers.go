@@ -1,7 +1,6 @@
 package sessions
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"regexp"
@@ -29,11 +28,15 @@ import (
 // Blocker is one thing an item waits on: an item (ID, on Session's todos, or
 // on the item's own list when Session is ""), a PR (its address), or Text.
 type Blocker struct {
-	Session string    `json:"session,omitempty"`
-	ID      int       `json:"id,omitempty"`
-	PR      string    `json:"pr,omitempty"`
-	Text    string    `json:"text,omitempty"`
-	At      time.Time `json:"at"` // when it was set
+	Session string `json:"session,omitempty"`
+	// SessionID is that session's id as lists.json had it when the blocker
+	// was set (its OwnerID), so a /rename since, which moves its lists to
+	// the new name, still finds the item instead of reading it as dropped.
+	SessionID string    `json:"session_id,omitempty"`
+	ID        int       `json:"id,omitempty"`
+	PR        string    `json:"pr,omitempty"`
+	Text      string    `json:"text,omitempty"`
+	At        time.Time `json:"at"` // when it was set
 }
 
 const (
@@ -182,7 +185,7 @@ func (f ListsFile) UnblockedOpen(name, id, kind string, now time.Time) []Item {
 // checkRefs refuses item blockers that name no item: on l (the item's own
 // list, self excluded) or on another session's todos as lists.json has them.
 func checkRefs(bs []Blocker, l *List, self int, others ListsFile) error {
-	for _, b := range bs {
+	for i, b := range bs {
 		switch {
 		case b.ID == 0:
 			continue
@@ -197,6 +200,7 @@ func checkRefs(bs []Blocker, l *List, self int, others ListsFile) error {
 			if it := s.List(DefaultList).item(b.ID); it == nil || !it.Open() {
 				return fmt.Errorf("%s isn't an open item on %s's todos", b, b.Session)
 			}
+			bs[i].SessionID = s.OwnerID
 		}
 	}
 	return nil
@@ -278,11 +282,7 @@ func (lf *ListsFile) clearedRef(owner, kind string, b Blocker) string {
 	if b.ID == 0 {
 		return ""
 	}
-	where, list := cmp.Or(b.Session, owner), kind
-	if b.Session != "" {
-		list = DefaultList
-	}
-	it := lf.Sessions[where].List(list).itemOrNil(b.ID)
+	it := lf.blockerList(owner, kind, b).itemOrNil(b.ID)
 	switch {
 	case it == nil:
 		return b.String() + " was dropped"
@@ -292,6 +292,26 @@ func (lf *ListsFile) clearedRef(owner, kind string, b Blocker) string {
 		return b.String() + " was ticked done"
 	}
 	return ""
+}
+
+// blockerList is the list item blocker b of owner's list kind names: the
+// item's own list, or b.Session's todos, found by the session id recorded
+// with it first (its lists move to its new name on a /rename) and then by
+// name. nil when there is none.
+func (lf *ListsFile) blockerList(owner, kind string, b Blocker) *List {
+	if b.Session == "" {
+		return lf.Sessions[owner].List(kind)
+	}
+	if b.SessionID != "" {
+		for _, s := range lf.Sessions {
+			if s.OwnerID == b.SessionID {
+				if l := s.List(DefaultList); l.itemOrNil(b.ID) != nil {
+					return l
+				}
+			}
+		}
+	}
+	return lf.Sessions[b.Session].List(DefaultList)
 }
 
 // ClearPRBlockers drops the PR blockers whose PR has ended: ended says

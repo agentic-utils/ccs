@@ -111,6 +111,7 @@ type model struct {
 	hooksMissing     []string             // ccs's hooks missing from Claude Code's settings, when some are there (hooks.go)
 	permHookOff      bool                 // the permission hook isn't installed: no question reaches ccs (hooks.go)
 	agyHookOff       bool                 // agy's hooks.json doesn't run ccs's question hook: no agy question reaches ccs (hooks.go)
+	agyHooksMissing  []string             // ccs's agy hooks missing while some are installed: the header says so (hooks.go)
 	codexHookOff     bool                 // Codex's hooks.json doesn't run ccs's question hook (hooks.go)
 	permHookLimit    time.Duration        // the permission hook's timeout in Claude Code's settings, 0 unknown: Claude Code stops it then (hooks.go)
 	menus            map[string]*heldMenu // each held question menu's progress, by prompt id (menu.go)
@@ -2244,6 +2245,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.hooksMissing = msg.missing
 		m.permHookOff = msg.permOff
 		m.agyHookOff = msg.agyOff
+		m.agyHooksMissing = msg.agyMissing
 		m.codexHookOff = msg.codexOff
 		m.permHookLimit = msg.permLimit
 		return m, nil
@@ -4183,7 +4185,12 @@ func (m model) helpLines(width int) []string {
 		}
 	}
 	if len(m.hooksMissing) > 0 {
-		note := fmt.Sprintf("hooks out of date: %s %s missing from Claude Code's settings; run \033[1mccs hook install\033[22m (ccs hook status lists them)", strings.Join(m.hooksMissing, ", "), map[bool]string{true: "is", false: "are"}[len(m.hooksMissing) == 1])
+		note := fmt.Sprintf("hooks out of date: %s missing from Claude Code's settings; run \033[1mccs hook install\033[22m (ccs hook status lists them)", missingText(m.hooksMissing))
+		out = append(out, "")
+		out = append(out, wrapIndent("", "\033[33m", note, width)...)
+	}
+	if len(m.agyHooksMissing) > 0 {
+		note := fmt.Sprintf("agy hooks out of date: %s missing from agy's hooks.json; run \033[1mccs hook install --agy\033[22m (ccs hook status lists them)", missingText(m.agyHooksMissing))
 		out = append(out, "")
 		out = append(out, wrapIndent("", "\033[33m", note, width)...)
 	}

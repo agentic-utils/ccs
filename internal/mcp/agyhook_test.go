@@ -150,3 +150,93 @@ func TestAgyPromptNotSettledByStatus(t *testing.T) {
 		t.Fatal("the Claude Code case changed")
 	}
 }
+
+// A hooks.json with only the question hook, as a ccs from before the inbox
+// hook installed it, is out of date and names the inbox hook; none of ccs's
+// hooks is a choice, and an unreadable file says nothing. `ccs hook status`
+// lists agy's hooks only once one is there, and fails while one is missing.
+func TestAgyHooksOutOfDate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config", "hooks.json")
+	old := agyHooksPath
+	agyHooksPath = func() string { return path }
+	t.Cleanup(func() { agyHooksPath = old })
+	os.MkdirAll(filepath.Dir(path), 0o700)
+	write := func(s string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	status := func() (string, int) {
+		var out, errb bytes.Buffer
+		code := runHookStatus(&out, &errb)
+		return out.String(), code
+	}
+
+	if got := AgyHooksOutOfDate(); got != nil {
+		t.Errorf("no hooks.json: %v", got)
+	}
+	if out, _ := status(); strings.Contains(out, "hooks.json") || strings.Contains(out, "--agy") {
+		t.Errorf("no hooks.json: status says nothing of agy:\n%s", out)
+	}
+
+	write(`{"mine":{"Stop":[{"type":"command","command":"x"}]}}`)
+	if got := AgyHooksOutOfDate(); got != nil {
+		t.Errorf("none of ccs's: a choice, not out of date: %v", got)
+	}
+	if out, _ := status(); strings.Contains(out, agyHookName) {
+		t.Errorf("none of ccs's: status lists no agy hooks:\n%s", out)
+	}
+
+	write(`{"mine":{},"` + agyHookName + `":{"PreToolUse":[]}}`)
+	if got := AgyHooksOutOfDate(); len(got) != 1 || got[0] != agyInboxHookName {
+		t.Errorf("question hook only: %v, want [%s]", got, agyInboxHookName)
+	}
+	out, code := status()
+	if code != 1 {
+		t.Errorf("a missing agy hook fails status: exit %d", code)
+	}
+	if !hasHookRow(out, agyHookName, "installed") || !hasHookRow(out, agyInboxHookName, "missing") || !strings.Contains(out, "run ccs hook install --agy") {
+		t.Errorf("status rows:\n%s", out)
+	}
+
+	write(`{"` + agyInboxHookName + `":{}}`)
+	if got := AgyHooksOutOfDate(); len(got) != 1 || got[0] != agyHookName {
+		t.Errorf("inbox hook only: %v, want [%s]", got, agyHookName)
+	}
+
+	write(`{"` + agyHookName + `":{},"` + agyInboxHookName + `":{}}`)
+	if got := AgyHooksOutOfDate(); got != nil {
+		t.Errorf("both there: %v", got)
+	}
+	if out, _ := status(); strings.Contains(out, "--agy") || !hasHookRow(out, agyInboxHookName, "installed") {
+		t.Errorf("both there: listed, nothing to run:\n%s", out)
+	}
+
+	write(`not json`)
+	if got := AgyHooksOutOfDate(); got != nil {
+		t.Errorf("unreadable: %v", got)
+	}
+}
+
+// agyHookNames names every hook install adds, so the check can't miss one.
+func TestAgyHookNamesMatchInstall(t *testing.T) {
+	var names []string
+	for _, h := range agyHooks() {
+		names = append(names, h.name)
+	}
+	if strings.Join(names, ",") != strings.Join(agyHookNames, ",") {
+		t.Errorf("agyHooks %v, agyHookNames %v", names, agyHookNames)
+	}
+}
+
+// hasHookRow says whether status output has the row for name with change.
+func hasHookRow(out, name, change string) bool {
+	for _, l := range strings.Split(out, "\n") {
+		f := strings.Fields(l)
+		if len(f) >= 3 && f[1] == name && strings.Join(f[2:], " ") == change {
+			return true
+		}
+	}
+	return false
+}

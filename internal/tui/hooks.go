@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -20,18 +21,19 @@ var hooksOutOfDate = mcp.HooksOutOfDate
 // hooksMsg is the hooks missing from the settings, nil when none are (or
 // none of ccs's are there and that was the user's choice).
 type hooksMsg struct {
-	missing   []string
-	permOff   bool          // the permission hook isn't installed, so no question reaches ccs to answer
-	permLimit time.Duration // its timeout in the settings, 0 unknown: Claude Code stops it then
-	agyOff    bool          // agy's hooks.json doesn't run ccs hook agy-question
-	codexOff  bool          // Codex's hooks.json doesn't run ccs hook codex-question
+	missing    []string
+	permOff    bool          // the permission hook isn't installed, so no question reaches ccs to answer
+	permLimit  time.Duration // its timeout in the settings, 0 unknown: Claude Code stops it then
+	agyOff     bool          // agy's hooks.json doesn't run ccs hook agy-question
+	agyMissing []string      // ccs's agy hooks missing while some are installed (mcp.AgyHooksOutOfDate)
+	codexOff   bool          // Codex's hooks.json doesn't run ccs hook codex-question
 }
 
 // checkHooksCmd reads the settings off the UI goroutine: from each refresh
 // (once a minute) and when ccs gets the terminal's focus.
 func checkHooksCmd() tea.Msg {
 	off, limit := permissionHook()
-	return hooksMsg{missing: hooksOutOfDate(), permOff: off, permLimit: limit, agyOff: !agyHookOn(), codexOff: !codexHookOn()}
+	return hooksMsg{missing: hooksOutOfDate(), permOff: off, permLimit: limit, agyOff: !agyHookOn(), agyMissing: agyHooksOutOfDate(), codexOff: !codexHookOn()}
 }
 
 // permissionHook says whether Claude Code's settings run `ccs hook
@@ -55,13 +57,35 @@ var permissionHook = func() (off bool, limit time.Duration) {
 // agy-question`, so agy's questions come to ccs. Stubbed in tests.
 var agyHookOn = mcp.AgyHookInstalled
 
+// agyHooksOutOfDate is mcp.AgyHooksOutOfDate: ccs's hooks missing from
+// agy's hooks.json while some are there, as after installing them with a
+// ccs from before the inbox hook. Stubbed in tests.
+var agyHooksOutOfDate = mcp.AgyHooksOutOfDate
+
 // codexHookOn is mcp.CodexHookInstalled. Stubbed in tests.
 var codexHookOn = mcp.CodexHookInstalled
 
-// hooksNote is the header's note while hooks are missing.
+// hooksNote is the header's note while hooks are missing: Claude Code's,
+// agy's, or both.
 func (m model) hooksNote() string {
-	if len(m.hooksMissing) == 0 {
+	var notes []string
+	if len(m.hooksMissing) > 0 {
+		notes = append(notes, "hooks out of date: run ccs hook install")
+	}
+	if len(m.agyHooksMissing) > 0 {
+		notes = append(notes, "agy hooks out of date: run ccs hook install --agy")
+	}
+	if len(notes) == 0 {
 		return ""
 	}
-	return "\033[90mhooks out of date: run ccs hook install\033[0m"
+	return "\033[90m" + strings.Join(notes, " · ") + "\033[0m"
+}
+
+// missingText is names joined, with "is" or "are" after them.
+func missingText(names []string) string {
+	verb := "are"
+	if len(names) == 1 {
+		verb = "is"
+	}
+	return strings.Join(names, ", ") + " " + verb
 }

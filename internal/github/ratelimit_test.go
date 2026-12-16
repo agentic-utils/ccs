@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"sync"
 	"syscall"
@@ -420,5 +421,270 @@ func TestPRWatchRunning(t *testing.T) {
 	os.WriteFile(prWatchLockPath(), []byte("999999999\n"), 0o600)
 	if PRWatchRunning() {
 		t.Error("the pid it names has exited: not running")
+	}
+}
+
+// secondaryEnv stubs gh as limitEnv does, with GitHub refusing every core
+// call for its secondary limit while answer is "refuse"; rate_limit shows
+// core allowance left.
+func secondaryEnv(t *testing.T, answer *string) (calls *[]string) {
+	t.Helper()
+	calls = limitEnv(t, nil, `{"resources":{"core":{"limit":5000,"remaining":4000,"reset":1}}}`)
+	RunGH = func(args ...string) ([]byte, error) {
+		*calls = append(*calls, fmt.Sprint(args))
+		if len(args) == 2 && args[1] == "rate_limit" {
+			return []byte(`{"resources":{"core":{"limit":5000,"remaining":4000,"reset":1}}}`), nil
+		}
+		if *answer == "refuse" {
+			return nil, errors.New("exit status 1: gh: You have exceeded a secondary rate limit. Please wait a few minutes before you try again. (HTTP 403)")
+		}
+		return []byte(`{}`), nil
+	}
+	return calls
+}
+
+// endBackoff moves resource's backoff into the past, as if it had run out,
+// keeping its run of refusals.
+func endBackoff(resource string) {
+	past := time.Now().Add(-time.Second)
+	withGHLimits(func(l *ghLimits) bool {
+		l.until[resource] = past
+		if s, ok := l.strikes[resource]; ok {
+			s.Until = past
+			l.strikes[resource] = s
+		}
+		return true
+	})
+}
+
+// wantWait checks a refusal backed off want from when it was made.
+func wantWait(t *testing.T, err error, before time.Time, want time.Duration, what string) {
+	t.Helper()
+	var rl *RateLimitedError
+	if !errors.As(err, &rl) {
+		t.Fatalf("%s: not a rate-limit refusal: %v", what, err)
+	}
+	if rl.Until.Before(before.Add(want)) || rl.Until.After(time.Now().Add(want)) {
+		t.Errorf("%s: backs off until %v, want %s from %v", what, rl.Until, want, before)
+	}
+}
+
+func TestSecondaryBackoffDoublesToTheCap(t *testing.T) {
+	answer := "refuse"
+	calls := secondaryEnv(t, &answer)
+	for i, want := range []time.Duration{1, 2, 4, 8, 16, 30, 30} {
+		want *= time.Minute
+		before := time.Now()
+		_, err := ghCall("api", "repos/o/r/pulls/1")
+		wantWait(t, err, before, want, fmt.Sprintf("refusal %d", i+1))
+		if s := loadGHState().strikes["core"]; s.N != i+1 {
+			t.Errorf("refusal %d: the shared count is %d", i+1, s.N)
+		}
+		// While it stands, nothing runs gh.
+		n := len(*calls)
+		if _, err := ghCall("api", "repos/o/r/pulls/2"); !IsRateLimited(err) || len(*calls) != n {
+			t.Errorf("refusal %d: the backoff holds without gh: %v %v", i+1, err, *calls)
+		}
+		endBackoff("core")
+	}
+	for _, c := range *calls {
+		if c == "[api rate_limit]" {
+			t.Errorf("GitHub named its secondary limit: rate_limit isn't asked: %v", *calls)
+		}
+	}
+}
+
+func TestSecondaryBackoffWithAllowanceLeftDoublesToo(t *testing.T) {
+	// A refusal that doesn't name the secondary limit, with core allowance
+	// left, is one as well.
+	limitEnv(t, map[string]bool{"core": true}, `{"resources":{"core":{"limit":5000,"remaining":4000,"reset":1}}}`)
+	for _, want := range []time.Duration{time.Minute, 2 * time.Minute} {
+		before := time.Now()
+		_, err := ghCall("api", "repos/o/r/pulls/1")
+		wantWait(t, err, before, want, "allowance left")
+		endBackoff("core")
+	}
+}
+
+func TestSecondaryBackoffResetsAfterASuccess(t *testing.T) {
+	answer := "refuse"
+	secondaryEnv(t, &answer)
+	for range 3 {
+		ghCall("api", "repos/o/r/pulls/1")
+		endBackoff("core")
+	}
+	answer = "ok"
+	if _, err := ghCall("api", "repos/o/r/pulls/1"); err != nil {
+		t.Fatalf("answered: %v", err)
+	}
+	if s, ok := loadGHState().strikes["core"]; ok {
+		t.Errorf("a success ends the run: %+v", s)
+	}
+	answer = "refuse"
+	before := time.Now()
+	_, err := ghCall("api", "repos/o/r/pulls/1")
+	wantWait(t, err, before, limitFallback, "first refusal after a success")
+}
+
+func TestSecondaryBackoffForgetsAnOldRun(t *testing.T) {
+	answer := "refuse"
+	secondaryEnv(t, &answer)
+	old := time.Now().Add(-strikeForget - time.Minute)
+	WriteJSON(ghLimitPath(), ghLimits{strikes: map[string]limitStrike{"core": {N: 5, At: old, Until: old.Add(16 * time.Minute)}}})
+	before := time.Now()
+	_, err := ghCall("api", "repos/o/r/pulls/1")
+	wantWait(t, err, before, limitFallback, "a run over strikeForget old")
+}
+
+// gh api -i output of a secondary-limit refusal, with a Retry-After.
+func secondaryRefusal(retry string) []byte {
+	return []byte("HTTP/2.0 403 Forbidden\r\nContent-Type: application/json\r\nRetry-After: " + retry + "\r\n\r\n{\"message\":\"You have exceeded a secondary rate limit. Please wait a few minutes before you try again.\"}")
+}
+
+func TestRetryAfterWins(t *testing.T) {
+	for _, c := range []struct {
+		retry string
+		prior int // refusals in a row before this one
+		want  time.Duration
+	}{
+		{"300", 0, 5 * time.Minute},
+		{"300", 4, 5 * time.Minute},          // shorter than the doubled 16m: still Retry-After
+		{"7200", 0, secondaryMax},            // capped
+		{"0", 2, 4 * time.Minute},            // none asked for: doubled
+		{"not a number", 1, 2 * time.Minute}, // unreadable: doubled
+	} {
+		calls := limitEnv(t, nil, `{}`)
+		RunGH = func(args ...string) ([]byte, error) {
+			*calls = append(*calls, fmt.Sprint(args))
+			// gh's error doesn't say why; the body does.
+			return secondaryRefusal(c.retry), errors.New("exit status 1")
+		}
+		if c.prior > 0 {
+			at := time.Now().Add(-time.Minute)
+			WriteJSON(ghLimitPath(), ghLimits{strikes: map[string]limitStrike{"core": {N: c.prior, At: at, Until: at}}})
+		}
+		before := time.Now()
+		_, err := ghGet("repos/o/r/pulls/1")
+		wantWait(t, err, before, c.want, "Retry-After "+c.retry)
+		if s := loadGHState().strikes["core"]; s.N != c.prior+1 {
+			t.Errorf("Retry-After %s: still counted, %d", c.retry, s.N)
+		}
+	}
+}
+
+func TestRetryAfterHeaderAsADate(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	out := secondaryRefusal(now.Add(3 * time.Minute).UTC().Format(http.TimeFormat))
+	if got := retryAfterHeader(out, now); got != 3*time.Minute {
+		t.Errorf("an HTTP date: %v", got)
+	}
+	if got := retryAfterHeader([]byte(`{"message":"Retry-After: 300"}`), now); got != 0 {
+		t.Errorf("no headers, nothing read from the body: %v", got)
+	}
+}
+
+func TestSecondaryCountIsSharedThroughTheFile(t *testing.T) {
+	answer := "refuse"
+	secondaryEnv(t, &answer)
+	// Another process was refused three times in a row; its backoff has
+	// run out. This one's first refusal is the fourth.
+	at := time.Now().Add(-time.Minute)
+	WriteJSON(ghLimitPath(), ghLimits{strikes: map[string]limitStrike{"core": {N: 3, At: at, Until: at}}})
+	before := time.Now()
+	_, err := ghCall("api", "repos/o/r/pulls/1")
+	wantWait(t, err, before, 8*time.Minute, "the fourth refusal across processes")
+
+	// Two processes refused at once (both asked before either wrote) count
+	// once: the second keeps the first's backoff.
+	endBackoff("core")
+	now := time.Now()
+	first, fresh1 := noteSecondary("core", now, 0)
+	second, fresh2 := noteSecondary("core", now, 0)
+	if !fresh1 || fresh2 || second.N != first.N || !second.Until.Equal(first.Until) {
+		t.Errorf("one refusal, counted once: %+v %v, %+v %v", first, fresh1, second, fresh2)
+	}
+
+	// Many processes at once, under the lock: every fresh refusal counts.
+	endBackoff("core")
+	start := loadGHState().strikes["core"].N
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			noteSecondary("core", time.Now(), 0)
+		}()
+	}
+	wg.Wait()
+	if n := loadGHState().strikes["core"].N; n != start+1 {
+		t.Errorf("refusals while the first's backoff stands count once: %d, want %d", n, start+1)
+	}
+}
+
+func TestSecondaryBackoffIsNeverRechecked(t *testing.T) {
+	// rate_limit shows allowance left all through a secondary limit: a
+	// long secondary backoff isn't dropped on its word.
+	answer := "refuse"
+	calls := secondaryEnv(t, &answer)
+	now := time.Now()
+	until := now.Add(8 * time.Minute)
+	WriteJSON(ghLimitPath(), ghLimits{
+		until:   map[string]time.Time{"core": until},
+		strikes: map[string]limitStrike{"core": {N: 4, At: now, Until: until}},
+	})
+	if got, ok := limitedUntil("core", now); !ok || !got.Equal(until) || len(*calls) != 0 {
+		t.Errorf("held, rate_limit not asked: %v %v %v", got, ok, *calls)
+	}
+}
+
+func TestHourlyBackoffIsUnchangedByARun(t *testing.T) {
+	// A spent allowance waits for its reset whatever run of secondary
+	// refusals stands, and adds nothing to it.
+	reset := time.Now().Add(20 * time.Minute).Truncate(time.Second)
+	limitEnv(t, map[string]bool{"core": true}, fmt.Sprintf(`{"resources":{"core":{"limit":5000,"remaining":0,"reset":%d}}}`, reset.Unix()))
+	at := time.Now().Add(-time.Minute)
+	WriteJSON(ghLimitPath(), ghLimits{strikes: map[string]limitStrike{"core": {N: 2, At: at, Until: at}}})
+	_, err := ghCall("api", "repos/o/r/pulls/1")
+	var rl *RateLimitedError
+	if !errors.As(err, &rl) || !rl.Until.Equal(reset) {
+		t.Fatalf("until GitHub's reset: %v", err)
+	}
+	if s := loadGHState().strikes["core"]; s.N != 2 {
+		t.Errorf("the run isn't counted on: %+v", s)
+	}
+}
+
+func TestRefusalOf(t *testing.T) {
+	exit := errors.New("exit status 1")
+	for _, c := range []struct {
+		out     string
+		err     error
+		refused bool
+	}{
+		{"", errors.New("exit status 1: gh: You have exceeded a secondary rate limit. (HTTP 403)"), true},
+		{"", errors.New("exit status 1: gh: You have triggered an abuse detection mechanism. (HTTP 403)"), true},
+		{"", errors.New("exit status 1: gh: Too Many Requests (HTTP 429)"), true},
+		{string(secondaryRefusal("60")), exit, true},
+		{"HTTP/2.0 429 Too Many Requests\r\n\r\n{}", exit, true},
+		// A 403 for something else, and a body that only quotes the words.
+		{"HTTP/2.0 403 Forbidden\r\n\r\n{\"message\":\"Resource not accessible by integration\"}", exit, false},
+		{"HTTP/2.0 404 Not Found\r\n\r\n{\"title\":\"secondary rate limit\"}", exit, false},
+		{"", errors.New("exit status 1: gh: Not Found (HTTP 404)"), false},
+		{string(secondaryRefusal("60")), nil, false},
+	} {
+		if _, got := refusalOf([]byte(c.out), c.err); got != c.refused {
+			t.Errorf("refusalOf(%q, %v) = %v, want %v", c.out, c.err, got, c.refused)
+		}
+	}
+}
+
+func TestGHLimitsReadsTheOldFile(t *testing.T) {
+	limitEnv(t, nil, `{}`)
+	until := time.Now().Add(time.Hour).Truncate(time.Second)
+	WriteJSON(ghLimitPath(), map[string]time.Time{"graphql": until})
+	noteSecondary("core", time.Now(), 0)
+	l := loadGHState()
+	if !l.until["graphql"].Equal(until) || l.strikes["core"].N != 1 || l.until["core"].IsZero() {
+		t.Errorf("an older ccs's backoff kept beside the run: %+v", l)
 	}
 }

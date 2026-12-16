@@ -115,6 +115,25 @@ func splitHTTP(out []byte) (status int, etag string, body []byte) {
 	return status, etag, body
 }
 
+// httpHeader is header name's value in gh api -i output, "" when the output
+// has no status line or no such header. Only the head is read, never the
+// body.
+func httpHeader(out []byte, name string) string {
+	if !bytes.HasPrefix(out, []byte("HTTP/")) {
+		return ""
+	}
+	head, _, found := bytes.Cut(out, []byte("\r\n\r\n"))
+	if !found {
+		head, _, _ = bytes.Cut(out, []byte("\n\n"))
+	}
+	for _, l := range strings.Split(strings.ReplaceAll(string(head), "\r\n", "\n"), "\n")[1:] {
+		if k, v, ok := strings.Cut(l, ":"); ok && strings.EqualFold(strings.TrimSpace(k), name) {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
 // ghGet is a REST GET of path through ghCall, made conditional on the saved
 // answer's ETag; a 304 returns the saved body.
 func ghGet(path string) ([]byte, error) {

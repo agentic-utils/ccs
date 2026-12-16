@@ -10,7 +10,9 @@ PRS = {  # owner/repo#n: (title, state, mergeStateStatus, reviewDecision, rollup
     "example/infra#97": ("Lock timeout for migrations", "OPEN", "BLOCKED", "REVIEW_REQUIRED", "PENDING", None),
     "example/web#41": ("Single-column settings on mobile", "OPEN", "BLOCKED", "REVIEW_REQUIRED", "FAILURE", "lint"),
     "example/web#43": ("Dark mode for the settings page", "OPEN", "CLEAN", "APPROVED", "SUCCESS", None),
+    "example/web#45": ("Settings page screenshots in the docs", "OPEN", "CLEAN", "REVIEW_REQUIRED", "SUCCESS", None),
 }
+DRAFTS = {"example/web#45"}
 
 def pr(key):
     if key not in PRS:
@@ -20,7 +22,7 @@ def pr(key):
     if failed:
         nodes.append({"name": failed, "conclusion": "FAILURE"})
     return {"pullRequest": {
-        "number": int(key.split("#")[1]), "title": title, "state": state, "isDraft": False,
+        "number": int(key.split("#")[1]), "title": title, "state": state, "isDraft": key in DRAFTS,
         "mergeStateStatus": merge, "reviewDecision": review,
         "reviewThreads": {"totalCount": 0, "nodes": []},
         "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": rollup, "contexts": {"nodes": nodes}}}}]},

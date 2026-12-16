@@ -6,7 +6,7 @@
 
 Launch, watch, search and resume your coding CLI sessions across [Claude Code](https://claude.ai/claude-code), [Codex](https://github.com/openai/codex), and [Antigravity CLI (`agy`)](https://antigravity.google).
 
-![Demo: an orchestrator with a sub-orchestrator and their workers as a tree, each running session's state shown by a symbol and colour (» waiting, ◐ busy, ○ idle), its children's PRs, todos and ideas as tabs of the ^O popup, drawn ☐ open and ☒ done, a worker's handover, Tab to a session waiting on a question answered from its menu in the bottom pane, the Working… line, a worker's PRs tab, its turn's steps folded into one ▸ 5 steps line and shown with ^T S, and a search highlighting its hits in a preview with a table and coloured code](demo.gif)
+![Demo: an orchestrator with a sub-orchestrator and their workers as a tree, each running session's state shown by a symbol and colour (» waiting, ◐ busy, ○ idle), its children's PRs, todos and ideas as tabs of the ^O popup, drawn ☐ open and ☒ done, a worker's handover, Tab to a session waiting on a question answered from its menu in the bottom pane, the Working… line, a worker's PRs tab, every open PR in the ^G popup grouped ready, needs you, waiting and draft with one PR's details shown in place, its turn's steps folded into one ▸ 5 steps line and shown with ^T S, and a search highlighting its hits in a preview with a table and coloured code](demo.gif)
 
 ## Supported CLIs
 

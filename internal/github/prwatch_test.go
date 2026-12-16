@@ -28,6 +28,7 @@ type fakePR struct {
 	runs        [][3]string // name, status, conclusion
 	started     []string    // runs[i]'s started_at, when set
 	reviews     [][2]string // login, state
+	reviewOn    []string    // reviews[i]'s commit_id, when set and not empty
 	mergedAt    time.Time
 	createdAt   time.Time // what the search says; zero leaves it out
 	autoMerge   bool      // GitHub will merge it by itself
@@ -205,8 +206,12 @@ func (g *fakeGitHub) run(args ...string) ([]byte, error) {
 			return json.Marshal(map[string]any{"statuses": sts})
 		case strings.HasPrefix(path, base+"/reviews"):
 			var rs []map[string]any
-			for _, r := range p.reviews {
-				rs = append(rs, map[string]any{"user": map[string]string{"login": r[0]}, "state": r[1]})
+			for i, r := range p.reviews {
+				rv := map[string]any{"user": map[string]string{"login": r[0]}, "state": r[1]}
+				if i < len(p.reviewOn) && p.reviewOn[i] != "" {
+					rv["commit_id"] = p.reviewOn[i]
+				}
+				rs = append(rs, rv)
 			}
 			a, b := page(len(rs))
 			return json.Marshal(rs[a:b])

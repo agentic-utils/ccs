@@ -86,6 +86,7 @@ type reviewAt struct {
 	} `json:"user"`
 	State       string `json:"state"`
 	SubmittedAt string `json:"submitted_at"`
+	CommitID    string `json:"commit_id"` // the head it reviewed
 }
 
 // replayHead is one head the PR had: when it arrived (zero for the head it
@@ -99,9 +100,10 @@ type replayHead struct {
 
 // verdict is one reviewer's review or a dismissal, at its time.
 type verdict struct {
-	at    time.Time
-	login string
-	state string // APPROVED, CHANGES_REQUESTED or DISMISSED
+	at     time.Time
+	login  string
+	state  string // APPROVED, CHANGES_REQUESTED or DISMISSED
+	commit string // the head it reviewed
 }
 
 // replay is a PR's history since it was last read.
@@ -217,7 +219,7 @@ func readReplay(p *WatchedPR, was, now string, from time.Time) (*replay, error) 
 			continue
 		}
 		if t := parseTime(rv.SubmittedAt); !t.IsZero() {
-			r.verdicts = append(r.verdicts, verdict{at: t, login: rv.User.Login, state: state})
+			r.verdicts = append(r.verdicts, verdict{at: t, login: rv.User.Login, state: state, commit: rv.CommitID})
 		}
 	}
 	slices.SortStableFunc(r.verdicts, func(a, b verdict) int { return a.at.Compare(b.at) })
@@ -316,38 +318,24 @@ func (h *replayHead) checksAt(t time.Time) (checks string, failing []string) {
 	return "success", nil
 }
 
-// reviewAt is the reviewers' verdict at t, as PRDetails reads it, held to
-// GitHub's review decision now (decision), so an approval its rules don't
-// count is never said.
-func (r *replay) reviewAt(t time.Time, decision string) (string, []string) {
-	latest := map[string]string{}
+// reviewAt is the reviewers' verdict at t with head the PR's head then, as
+// PRDetails reads it (an approval counts only on head: reviewVerdict), held
+// to GitHub's review decision now (decision), so an approval its rules
+// don't count is never said. stale is reviewVerdict's.
+func (r *replay) reviewAt(t time.Time, head, decision string) (review string, by, stale []string) {
+	latest := map[string]reviewOf{}
 	for _, v := range r.verdicts {
 		if v.at.After(t) {
 			break
 		}
 		if v.login != "" {
-			latest[v.login] = v.state
+			latest[v.login] = reviewOf{state: v.state, commit: v.commit}
 		}
 	}
-	p := WatchedPR{Review: "required", ReviewDecision: decision}
-	var approved, changes []string
-	for who, s := range latest {
-		switch s {
-		case "CHANGES_REQUESTED":
-			changes = append(changes, who)
-		case "APPROVED":
-			approved = append(approved, who)
-		}
-	}
-	switch {
-	case len(changes) > 0:
-		p.Review, p.ReviewBy = "changes_requested", changes
-	case len(approved) > 0:
-		p.Review, p.ReviewBy = "approved", approved
-	}
-	slices.Sort(p.ReviewBy)
+	p := WatchedPR{ReviewDecision: decision}
+	p.Review, p.ReviewBy, p.StaleBy = reviewVerdict(latest, head)
 	p.restrictReview()
-	return p.Review, p.ReviewBy
+	return p.Review, p.ReviewBy, p.StaleBy
 }
 
 // catchUp replays p's history from from to until (or its end), starting from
@@ -402,12 +390,12 @@ func catchUp(p *WatchedPR, was WatchedPR, known bool, from, until time.Time, dec
 			seen.Head, seen.Checks, seen.Failing = h.sha, checks, failing
 		}
 		if reviewed[t.Unix()] {
-			review, by := r.reviewAt(t, decision)
+			review, by, stale := r.reviewAt(t, seen.Head, decision)
 			if review != seen.Review && (review == "approved" || review == "changes_requested") {
 				e := emit(t, review, seen.Head)
 				e.Review, e.By = review, by
 			}
-			seen.Review, seen.ReviewBy = review, by
+			seen.Review, seen.ReviewBy, seen.StaleBy = review, by, stale
 		}
 	}
 	return events, seen

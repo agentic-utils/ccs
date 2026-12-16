@@ -880,7 +880,11 @@ func WatchSessions(o github.SessionTickOpts) error {
 		// The orchestrator is never under a parent: drop any record that puts
 		// it there before triage reads the parents, so it can't be reaped.
 		sessions.DropOrchestratorParents()
-		rows := triageRows(liveConversations(scan()), live, now, stallAfter, false) // the state is a moment old
+		convs := liveConversations(scan())
+		// Cloud sessions the running ones launched with claude --cloud
+		// themselves, so this pass's PRs credit them.
+		recordClouds(convs)
+		rows := triageRows(convs, live, now, stallAfter, false) // the state is a moment old
 		// Never start closing a session on the way out.
 		if o.ReapAfter > 0 && !o.Stopping() {
 			reapIdle(rows, o.ReapAfter, now)

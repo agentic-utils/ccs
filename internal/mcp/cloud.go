@@ -105,7 +105,7 @@ func cloudText(r SessionRow, now time.Time) string {
 	if r.Parent != "" {
 		under = " · under " + r.Parent
 	}
-	fmt.Fprintf(&b, "%s · %s%s\n  %s · %s · %s\n", r.Name, r.cloudState(now), under, r.URL, r.Repo, r.Cwd)
+	fmt.Fprintf(&b, "%s · %s%s\n  %s\n", r.Name, r.cloudState(now), under, strings.Join(slices.DeleteFunc([]string{r.URL, r.Repo, r.Cwd}, func(x string) bool { return x == "" }), " · "))
 	for _, d := range r.details(now) {
 		b.WriteString("  " + d + "\n")
 	}
@@ -122,7 +122,11 @@ func cloudList(parent string, now time.Time) string {
 	var b strings.Builder
 	b.WriteString("Cloud sessions (kind cloud, on claude.ai; their state isn't known here, so follow their address or PRs):\n")
 	for _, r := range rows {
-		fmt.Fprintf(&b, "- %s (cloud, %s): launched %s\n  %s\n", r.Name, r.Repo, transcript.FormatAgo(r.Since, now), r.URL)
+		kind := "cloud"
+		if r.Repo != "" {
+			kind += ", " + r.Repo
+		}
+		fmt.Fprintf(&b, "- %s (%s): launched %s\n  %s\n", r.Name, kind, transcript.FormatAgo(r.Since, now), r.URL)
 		if r.Parent != "" {
 			fmt.Fprintf(&b, "  parent: %s\n", r.Parent)
 		}

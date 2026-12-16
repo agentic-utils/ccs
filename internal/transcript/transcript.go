@@ -121,6 +121,8 @@ type Conversation struct {
 	artifactCalls []artifactCall  // Artifact calls awaiting their result
 	Spawns        []SpawnCmd      // claude -p commands it ran, to find the sessions they started
 	Launches      []string        // names it started with launch_session or ccs launch, oldest first: evidence for ccs reorg
+	CloudLaunches []CloudLaunch   // cloud sessions it launched with claude --cloud, by the address a result then showed (cloudlaunch.go)
+	cloudPending  []cloudPend     // cloud launch calls still waiting for that address
 	Peers         []PeerRef       // its messages to and from other sessions, to link the two ends
 	outputs       []replyOutput   // each reply's output tokens, for the working line's count this turn
 	turnEnd       time.Time       // the last turn end the transcript records (turn_duration, stop_hook_summary, Codex's task_complete)
@@ -827,6 +829,7 @@ func trackTools(conv *Conversation, content json.RawMessage, ts string, line []b
 			noteResult(conv, b.ToolUseID, b.Content)
 			noteScheduleResult(conv, b.ToolUseID, b.Content, b.IsError, line, ts)
 			noteArtifactResult(conv, b.ToolUseID, b.Content, b.IsError, line, ts)
+			noteCloudResult(conv, b.ToolUseID, b.Content, ts)
 			if i := askAwaiting(conv, b.ToolUseID); i >= 0 {
 				noteAskResult(conv, i, b.Content, b.IsError, line, ts)
 			}
@@ -844,6 +847,7 @@ func trackTools(conv *Conversation, content json.RawMessage, ts string, line []b
 			noteCall(conv, call, ts)
 			noteScheduleCall(conv, call)
 			noteArtifactCall(conv, call)
+			noteCloudCall(conv, call, ts)
 			if call.Name == "SendMessage" {
 				noteSent(conv, call.Input, ts) // drawn as a "To" message, not a tool call
 			} else if call.Name != "AskUserQuestion" || !noteAsk(conv, call, ts) {

@@ -1344,7 +1344,8 @@ func snippetAround(s, term string, width int) string {
 // Claude Code keeps out of the protocol stream.
 func Main(cutoff time.Time, maxSize int64, excludeDirs []string) {
 	load := func() ([]transcript.Conversation, error) {
-		return transcript.GetConversations(cutoff, maxSize, excludeDirs)
+		convs, err := transcript.GetConversations(cutoff, maxSize, excludeDirs)
+		return recordClouds(convs), err
 	}
 	UseLiveLoads()
 	AfterCall = transcript.DropParseCache

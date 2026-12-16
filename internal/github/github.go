@@ -2330,7 +2330,7 @@ func claimOpeners(st *PRWatchState, now time.Time) []PREvent {
 		parentName := ""
 		if p.Origin == OriginCloud { // a cloud session runs nowhere here: its parent owns its PRs
 			c, ok := sessions.CloudByID(owner)
-			if !ok || c.Parent == "" {
+			if !ok || c.Parent == "" && c.ParentID == "" {
 				continue
 			}
 			owner, parentName = c.ParentID, c.Parent

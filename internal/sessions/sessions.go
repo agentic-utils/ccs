@@ -1235,6 +1235,25 @@ func PreamblePath() string {
 	return filepath.Join(filepath.Dir(state.SettingsPath), "launch-preamble.md")
 }
 
+// CloudPreamblePath is the text a cloud session's brief (LaunchCloud)
+// starts with in PreamblePath's place, when the file exists: a session on
+// claude.ai has no local tabs, worktrees or ccs, so the local rules are
+// wrong for it. Without it a cloud launch takes PreamblePath as before.
+func CloudPreamblePath() string {
+	return filepath.Join(filepath.Dir(state.SettingsPath), "cloud-preamble.md")
+}
+
+// preambleFor is the preamble file o's brief starts with: CloudPreamblePath
+// for a cloud launch when that file exists, else PreamblePath.
+func preambleFor(o LaunchOpts) string {
+	if o.Cloud {
+		if _, err := os.Stat(CloudPreamblePath()); err == nil {
+			return CloudPreamblePath()
+		}
+	}
+	return PreamblePath()
+}
+
 // withPreamble is a new session's brief after PreamblePath's text. A resumed
 // session's prompt, an empty brief and NoPreamble are left as they are.
 // briefText is the brief file's text: withPreamble, with a newline first
@@ -1254,7 +1273,7 @@ func withPreamble(o LaunchOpts) string {
 	if o.NoPreamble || o.Resume != "" || o.Brief == "" {
 		return o.Brief
 	}
-	pre, err := os.ReadFile(PreamblePath())
+	pre, err := os.ReadFile(preambleFor(o))
 	if p := strings.TrimSpace(string(pre)); err == nil && p != "" {
 		return p + "\n\n" + o.Brief
 	}
@@ -2333,7 +2352,7 @@ func RunLaunch(args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&o.Codex, "codex", false, "start codex instead of claude")
 	fs.BoolVar(&o.Agy, "agy", false, "start agy instead of claude")
 	fs.BoolVar(&o.Cloud, "cloud", false, "start a Claude Code cloud session (claude --cloud) on claude.ai instead, for the GitHub repo checked out in --cwd; nothing runs locally once it starts")
-	fs.BoolVar(&o.NoPreamble, "no-preamble", false, "don't start the brief with the text of "+TildePath(PreamblePath()))
+	fs.BoolVar(&o.NoPreamble, "no-preamble", false, "don't start the brief with the text of "+TildePath(PreamblePath())+" (with --cloud, "+TildePath(CloudPreamblePath())+" when it exists)")
 	fs.BoolVar(&o.Force, "force", false, "resume --resume's conversation even while a live process already has it open")
 	fs.StringVar(&o.Account, "account", "", "the claude.ai account to start it on, through cswap run: a slot number or alias, or an email only one cswap slot has (a resume defaults to the slot holding the account it last ran on)")
 	fs.Usage = func() {

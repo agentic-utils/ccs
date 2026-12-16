@@ -986,9 +986,11 @@ var webKeyNames = func() map[string]tea.KeyType {
 	return out
 }()
 
-// webRefusedKeys can't come from the page: ctrl+c quits the ccs serving it,
-// ctrl+z would stop it.
-var webRefusedKeys = map[string]bool{"ctrl+c": true, "ctrl+z": true}
+// webRefusedKeys can't come from the page: ctrl+c quits the ccs serving it.
+// ctrl+z is allowed: bubbletea holds the terminal raw, so ctrl+z is only ever
+// a key message (^Z undo), and ccs is suspended only by a tea.Suspend command,
+// which it never returns.
+var webRefusedKeys = map[string]bool{"ctrl+c": true}
 
 // parseWebKey turns the page's name for a key into the key press, as
 // bubbletea would have read it from the terminal.

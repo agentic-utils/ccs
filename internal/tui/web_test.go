@@ -55,13 +55,13 @@ func TestAnsiHTMLDropsOtherEscapes(t *testing.T) {
 
 func TestParseWebKey(t *testing.T) {
 	for in, want := range map[string]string{"ctrl+x": "ctrl+x", "enter": "enter", "shift+tab": "shift+tab", "esc": "esc",
-		"up": "up", "pgdown": "pgdown", "a": "a", "?": "?", " ": " ", "alt+b": "alt+b", "ctrl+]": "ctrl+]", "é": "é"} {
+		"up": "up", "pgdown": "pgdown", "a": "a", "?": "?", " ": " ", "alt+b": "alt+b", "ctrl+]": "ctrl+]", "é": "é", "ctrl+z": "ctrl+z"} {
 		k, err := parseWebKey(in)
 		if err != nil || k.String() != want {
 			t.Errorf("%q: got %q, %v; want %q", in, k.String(), err, want)
 		}
 	}
-	for _, bad := range []string{"ctrl+c", "ctrl+z", "", "nonsense", "\x01"} {
+	for _, bad := range []string{"ctrl+c", "", "nonsense", "\x01"} {
 		if _, err := parseWebKey(bad); err == nil {
 			t.Errorf("%q must be refused", bad)
 		}
@@ -473,9 +473,37 @@ func TestWebSendAfterItsRequestGaveUp(t *testing.T) {
 }
 
 func TestParseWebKeyAltDoesntGetRoundRefusals(t *testing.T) {
-	for _, k := range []string{"alt+ctrl+c", "alt+ctrl+z"} {
+	for _, k := range []string{"alt+ctrl+c"} {
 		if _, err := parseWebKey(k); err == nil {
 			t.Errorf("%s must be refused", k)
+		}
+	}
+}
+
+// ctrl+z from the page is the undo key, as in the terminal: it reaches the
+// model as KeyCtrlZ and never suspends ccs.
+func TestWebCtrlZUndoesAndDoesntSuspend(t *testing.T) {
+	km, err := parseWebKey("ctrl+z")
+	if err != nil || km.Type != tea.KeyCtrlZ {
+		t.Fatalf("ctrl+z from the page: %v, %v", km, err)
+	}
+	m := historyModel(t)
+	m = jump(m, "b")
+	m, _ = chord(m, "p")
+	if p := m.marks.Pinned; len(p) != 1 || p[0] != "b" {
+		t.Fatalf("not pinned: %v", p)
+	}
+	n, cmd := m.Update(webKeyMsg{key: km})
+	m = n.(model)
+	if len(m.marks.Pinned) != 0 || !strings.Contains(m.noteMsg, "undid: pinned it") {
+		t.Errorf("a web ctrl+z undoes the pin: %v %q", m.marks.Pinned, m.noteMsg)
+	}
+	if m.quitting {
+		t.Error("a web ctrl+z must not quit ccs")
+	}
+	if cmd != nil {
+		if _, ok := cmd().(tea.SuspendMsg); ok {
+			t.Error("a web ctrl+z must not suspend ccs")
 		}
 	}
 }

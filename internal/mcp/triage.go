@@ -476,7 +476,7 @@ func cmpOr(a, b string) string {
 // TriageRows is every running session's row, those needing someone first
 // (bucketOrder), then the longest idle.
 func TriageRows(convs []transcript.Conversation, live map[string]sessions.LiveSession, now time.Time, stallAfter time.Duration) []TriageRow {
-	return withStarting(triageRows(convs, live, now, stallAfter, true), now)
+	return withStarting(triageRows(convs, live, now, stallAfter, true), convs, now)
 }
 
 // startingTabs is sessions.StartingTabs, stubbed in tests.
@@ -486,24 +486,26 @@ var startingTabs = sessions.StartingTabs
 // launcher with no session registered from it, which no scan of the running
 // sessions finds: past sessions.StartingGrace it is stuck at a question in
 // its tab (folder trust, say), so it waits on the user; before that it is
-// still starting up. A name that already has a row is left alone.
-func withStarting(rows []TriageRow, now time.Time) []TriageRow {
-	tabs := startingTabs()
+// still starting up. A resume still starting (a tab with a session id) is
+// one too, named from convs (startingNamed). A name or session that already
+// has a row is left alone.
+func withStarting(rows []TriageRow, convs []transcript.Conversation, now time.Time) []TriageRow {
+	tabs := startingNamed(convs)
 	if len(tabs) == 0 {
 		return rows
 	}
-	named := map[string]bool{}
+	named, ids := map[string]bool{}, map[string]bool{}
 	for _, r := range rows {
-		named[r.Name] = true
+		named[r.Name], ids[r.Session] = true, true
 	}
 	parents := sessions.LoadParents().Parents
 	var add []TriageRow
 	for _, t := range tabs {
-		if named[t.Name] {
+		if named[t.Name] || t.SessionID != "" && ids[t.SessionID] {
 			continue
 		}
 		d := max(now.Sub(t.Since), 0)
-		r := TriageRow{Name: t.Name, Kind: t.Kind, Parent: parents[t.Name].Parent, Idle: shortAgo(d), IdleSeconds: int64(d.Seconds()), IdleSince: t.Since.UTC().Format(time.RFC3339), Status: "starting"}
+		r := TriageRow{Name: t.Name, Session: t.SessionID, Cwd: t.Cwd, Kind: t.Kind, Parent: parents[t.Name].Parent, Idle: shortAgo(d), IdleSeconds: int64(d.Seconds()), IdleSince: t.Since.UTC().Format(time.RFC3339), Status: "starting"}
 		if t.Stuck(now) {
 			r.Bucket, r.Reason = BucketWaitingOnUser, "stuck before registering: answer it in its tab ("+t.TTY+"), most likely a folder-trust question"
 		} else {

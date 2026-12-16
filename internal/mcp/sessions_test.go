@@ -399,8 +399,91 @@ func TestSessionsListLaunchesStillStarting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(text, "Starting (launched, no session registered yet):") || !strings.Contains(text, "- made-up-stuck (claude, /w/app): starting 5m") ||
+	if !strings.Contains(text, "Starting (launched or resumed, no session registered yet):") || !strings.Contains(text, "- made-up-stuck (claude, /w/app): starting 5m") ||
 		!strings.Contains(text, "- made-up-fresh (codex, /w/other)") || strings.Contains(text, "- made-up-running") {
 		t.Errorf("list_sessions lists the launches still starting first:\n%s", text)
+	}
+}
+
+// A resume still starting in its tab (Enter in the list, ccs restart) is a
+// starting row named after its conversation, standing for that session:
+// ccs sessions --all shows no second, not-running row for it, and
+// list_sessions and session_triage list it too.
+func TestSessionsListResumesStillStarting(t *testing.T) {
+	now := time.Now()
+	old, oldLive := startingTabs, liveSessions
+	t.Cleanup(func() { startingTabs, liveSessions = old, oldLive })
+	startingTabs = func() []sessions.StartingTab {
+		return []sessions.StartingTab{{SessionID: "sess-made-up", Kind: "claude", TTY: "/dev/ttys080", Since: now.Add(-5 * time.Minute)}}
+	}
+	liveSessions = func() map[string]sessions.LiveSession { return nil }
+	convs := []transcript.Conversation{{SessionID: "sess-made-up", Title: "made-up-resume", IsCustomTitle: true, Cwd: "/w/app",
+		FirstTimestamp: "2026-11-02T10:00:00Z", LastTimestamp: "2026-11-02T10:00:00Z", Messages: []transcript.Message{{Role: "user", Text: "hello"}}}}
+	load := func() ([]transcript.Conversation, error) { return convs, nil }
+
+	var out, errs strings.Builder
+	if code := RunSessions([]string{"--json", "--all"}, &out, &errs, load); code != 0 {
+		t.Fatalf("exit %d: %s", code, errs.String())
+	}
+	var got struct {
+		Sessions []SessionRow `json:"sessions"`
+	}
+	if err := json.Unmarshal([]byte(out.String()), &got); err != nil || len(got.Sessions) != 1 {
+		t.Fatalf("one row for the session, starting: %v\n%s", err, out.String())
+	}
+	if s := got.Sessions[0]; s.Name != "made-up-resume" || s.Session != "sess-made-up" || s.Status != "starting" || s.TTY != "/dev/ttys080" || s.Cwd != "/w/app" || !s.Live {
+		t.Errorf("the resume's row: %+v", s)
+	}
+
+	out.Reset()
+	RunSessions(nil, &out, &errs, load)
+	if !strings.Contains(out.String(), "made-up-resume · starting 5m: no session registered yet, most likely a folder-trust question in its tab (/dev/ttys080)") ||
+		!strings.Contains(out.String(), "resuming session sess-made-up · /w/app") {
+		t.Errorf("text:\n%s", out.String())
+	}
+
+	text, err := Call("list_sessions", json.RawMessage(`{"live_only":true}`), load)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, "Starting (launched or resumed, no session registered yet):") || !strings.Contains(text, "- made-up-resume (claude, /w/app): starting 5m") ||
+		!strings.Contains(text, "resuming session sess-made-up") {
+		t.Errorf("list_sessions lists it, live_only too:\n%s", text)
+	}
+
+	defer stubOwned(nil)()
+	rows := TriageRows(convs, nil, now, DefaultStallAfter)
+	if len(rows) != 1 || rows[0].Name != "made-up-resume" || rows[0].Session != "sess-made-up" || rows[0].Bucket != BucketWaitingOnUser || rows[0].Status != "starting" {
+		t.Errorf("session_triage: a resume stuck past the grace waits on the user: %+v", rows)
+	}
+
+	// Once it registers it is an ordinary running session: no starting row.
+	liveSessions = func() map[string]sessions.LiveSession {
+		return map[string]sessions.LiveSession{"sess-made-up": {PID: 1, Stat: sessions.SessionStat{Status: "idle", Name: "made-up-resume"}}}
+	}
+	if text, _ := Call("list_sessions", nil, load); strings.Contains(text, "Starting (") {
+		t.Errorf("a session running has no starting line:\n%s", text)
+	}
+}
+
+// A resume whose conversation the caller didn't load (a live-only load) is
+// named from its own transcript, else by its id.
+func TestStartingNamedParsesMissingConversations(t *testing.T) {
+	old, oldConvs := startingTabs, startingConvs
+	t.Cleanup(func() { startingTabs, startingConvs = old, oldConvs })
+	startingTabs = func() []sessions.StartingTab {
+		return []sessions.StartingTab{{SessionID: "sess-a"}, {SessionID: "sess-b"}, {Name: "made-up-restart", SessionID: "sess-c"}, {Name: "made-up-new"}}
+	}
+	var asked []string
+	startingConvs = func(ids []string) []transcript.Conversation {
+		asked = ids
+		return []transcript.Conversation{{SessionID: "sess-a", Title: "made-up-a", IsCustomTitle: true, Cwd: "/w/a"}}
+	}
+	tabs := startingNamed(nil)
+	if fmt.Sprint(asked) != "[sess-a sess-b sess-c]" {
+		t.Errorf("parses only the resumes' conversations: %v", asked)
+	}
+	if tabs[0].Name != "made-up-a" || tabs[0].Cwd != "/w/a" || tabs[1].Name != "sess-b" || tabs[2].Name != "made-up-restart" || tabs[3].Name != "made-up-new" {
+		t.Errorf("named: %+v", tabs)
 	}
 }

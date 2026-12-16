@@ -2145,9 +2145,13 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.syncOrchestrator()
 		m.reloadParents() // a launch or adoption from any session
 		m.reloadLists()   // a list tool call from any session
-		// Keep sessions ccs just opened live until claude's own file shows up.
+		// Keep sessions ccs just opened live until claude's own file shows
+		// up, or until the resume shows as still starting in its tab
+		// (m.starting), which then says so: a session waiting there on a
+		// question isn't live, and its row says starting, not running.
 		for id, t := range m.opened {
-			if msg.live[id] || time.Since(t) >= sessions.OpenedGrace {
+			_, starting := m.starting[id]
+			if msg.live[id] || starting || time.Since(t) >= sessions.OpenedGrace {
 				delete(m.opened, id)
 				continue
 			}

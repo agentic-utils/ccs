@@ -93,11 +93,15 @@ func (m *model) applyLaunching(tabs []sessions.StartingTab) {
 	}
 }
 
-// launchStuck: c is a launch row that has been starting past
+// launchStuck: c is a launch row, or a session whose resume is still
+// starting in its tab (m.starting), that has been starting past
 // launchNeedsYouAfter, so it waits on a question in its tab.
 func (m model) launchStuck(c transcript.Conversation) bool {
-	t, ok := m.launching[c.SessionID]
-	return ok && time.Since(t.Since) >= launchNeedsYouAfter
+	if t, ok := m.launching[c.SessionID]; ok {
+		return time.Since(t.Since) >= launchNeedsYouAfter
+	}
+	r, ok := m.starting[c.SessionID]
+	return ok && !r.Since.IsZero() && time.Since(r.Since) >= launchNeedsYouAfter
 }
 
 // launchText is what the list and the preview say of a launch row.

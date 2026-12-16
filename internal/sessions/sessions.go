@@ -1284,13 +1284,17 @@ func registeredTTYs() map[string]bool {
 // StartingTab is a tab a launch of Name typed its launcher into that still
 // runs it, with no session registered from it yet: claude is most likely
 // stopped at a question in that tab (folder trust, say) before it writes its
-// session file. Since is when the launch typed it.
+// session file. Since is when the launch typed it. A resume still starting
+// (ResumesStarting, through WithResumes) is one too, with SessionID the
+// session it resumes and Since its process's start; a launch that resumes
+// (ccs restart) carries its SessionID as well.
 type StartingTab struct {
-	Name  string
-	Kind  string // the agent its launcher starts: claude, codex or agy
-	TTY   string
-	Cwd   string // the folder its launcher starts in, "" if it doesn't say
-	Since time.Time
+	Name      string
+	SessionID string // the session a resume resumes, "" for a new launch
+	Kind      string // the agent its launcher starts: claude, codex or agy
+	TTY       string
+	Cwd       string // the folder its launcher starts in, "" if it doesn't say
+	Since     time.Time
 }
 
 // launchCwd is the folder the launcher in dir starts in, from the first
@@ -1342,10 +1346,12 @@ var StartingGrace = 30 * time.Second
 // Stuck: it has been starting past StartingGrace.
 func (s StartingTab) Stuck(now time.Time) bool { return now.Sub(s.Since) >= StartingGrace }
 
-// StartingTabs is every launch still starting (startingOn), by name. One
-// scan of the running sessions serves every name.
+// StartingTabs is every launch still starting (startingOn), by name, and
+// every resume still starting in a tab (ResumesStarting: Enter in the list,
+// a parent it resumed, ^X R or ccs restart), by session id (WithResumes).
+// One scan of the running sessions serves every name.
 func StartingTabs() []StartingTab {
-	return startingTabs(registeredTTYs)
+	return WithResumes(startingTabs(registeredTTYs), ResumesStarting())
 }
 
 // StartingTabsIn is StartingTabs against a scan the caller already has

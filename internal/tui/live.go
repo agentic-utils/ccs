@@ -181,13 +181,15 @@ func (m model) liveCmd(askAgents bool) tea.Cmd {
 			}
 		}
 		sessions.NoteCodexExecs(scanned)
-		msg.launching, msg.launchKnown = startingLaunches(scanned), true
 		msg.starting = resumesStarting()
 		for id := range msg.starting {
 			if live[id] {
 				delete(msg.starting, id)
 			}
 		}
+		// A launch that resumes (^X R, ccs restart) shows on the resumed
+		// session's own row, as any resume still starting does.
+		msg.launching, msg.launchKnown = sessions.WithoutResumed(startingLaunches(scanned), msg.starting), true
 		if record { // only once the last boot's record has been read
 			msg.crashed = sessions.RecordOpen(msg.pids)
 		}

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/agentic-utils/ccs/internal/proc"
 )
@@ -59,7 +60,7 @@ func TestResumesStartingChecksEveryProfile(t *testing.T) {
 	proc.PsAll = func() (string, error) {
 		return "700 ttys007 /opt/bin/claude --resume sess-x\n", nil
 	}
-	if got := ResumesStarting(); got["sess-x"] != (ResumeStart{PID: 700, TTY: "ttys007"}) {
+	if got := ResumesStarting(); got["sess-x"].PID != 700 || got["sess-x"].TTY != "ttys007" {
 		t.Fatalf("with no session file, sess-x is starting: %+v", got)
 	}
 	if err := os.MkdirAll(filepath.Join(profile, "sessions"), 0o755); err != nil {
@@ -70,5 +71,48 @@ func TestResumesStartingChecksEveryProfile(t *testing.T) {
 	}
 	if got := ResumesStarting(); len(got) != 0 {
 		t.Errorf("once the profile's session file appears, nothing is starting: %+v", got)
+	}
+}
+
+// Resumes still starting join the launches still starting: a launch whose
+// tab runs a resume (ccs restart) takes its session id, any other resume is
+// a tab of its own by id, and WithoutResumed leaves out the launches a
+// resume covers.
+func TestWithResumes(t *testing.T) {
+	now := time.Now()
+	tabs := []StartingTab{
+		{Name: "made-up-restart", Kind: "claude", TTY: "/dev/ttys010", Since: now.Add(-time.Minute)},
+		{Name: "made-up-new", Kind: "codex", TTY: "/dev/ttys011", Since: now},
+	}
+	resumes := map[string]ResumeStart{
+		"sess-restart": {PID: 10, TTY: "ttys010", Since: now.Add(-time.Minute)},
+		"sess-enter":   {PID: 12, TTY: "ttys012", Since: now.Add(-2 * time.Minute)},
+		"sess-no-time": {PID: 13, TTY: "ttys013"},
+	}
+	got := WithResumes(tabs, resumes)
+	if len(got) != 4 {
+		t.Fatalf("two launches and two resumes of their own: %+v", got)
+	}
+	if got[0].SessionID != "sess-restart" || got[0].Name != "made-up-restart" || got[1].SessionID != "" {
+		t.Errorf("the restart's launch carries the session it resumes, the new launch none: %+v", got[:2])
+	}
+	if r := got[2]; r.SessionID != "sess-enter" || r.Name != "" || r.Kind != "claude" || r.TTY != "/dev/ttys012" || !r.Since.Equal(now.Add(-2*time.Minute)) || !r.Stuck(now) {
+		t.Errorf("a resume is a tab by its id, with its process's start: %+v", r)
+	}
+	if r := got[3]; r.SessionID != "sess-no-time" || r.Stuck(now) {
+		t.Errorf("a resume ps gives no start for is never stuck: %+v", r)
+	}
+	if tabs[0].SessionID != "" {
+		t.Error("the caller's tabs are left as they were")
+	}
+	if (ResumeStart{}).Stuck(now) || !resumes["sess-enter"].Stuck(now) {
+		t.Error("ResumeStart.Stuck goes by its start, past StartingGrace")
+	}
+	left := WithoutResumed(tabs, resumes)
+	if len(left) != 1 || left[0].Name != "made-up-new" {
+		t.Errorf("only the launch no resume covers is left: %+v", left)
+	}
+	if len(WithResumes(tabs, nil)) != 2 || len(WithoutResumed(tabs, nil)) != 2 {
+		t.Error("no resumes, nothing changes")
 	}
 }

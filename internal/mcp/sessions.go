@@ -292,39 +292,94 @@ func (r SessionRow) stuck(now time.Time) bool {
 	return err == nil && now.Sub(t) >= sessions.StartingGrace
 }
 
-// startingRows is a row for each launch still starting in its tab with no
-// session registered from it (sessions.StartingTabs, as session_triage
-// adds them), leaving out any name in have: Status starting, no session id
-// yet, its tab's tty.
-func startingRows(have map[string]bool) []SessionRow {
+// startingConvs parses the conversations startingNamed names resumes from
+// when the caller has none for them; transcript.GetConversationsFor,
+// stubbed in tests.
+var startingConvs = transcript.GetConversationsFor
+
+// startingNamed is startingTabs with each resume (a StartingTab with a
+// SessionID and no name) named after its conversation, from convs or else
+// parsed on its own (a live-only load has no transcript for a session not
+// yet running), its folder from there too; its id when there's none.
+func startingNamed(convs []transcript.Conversation) []sessions.StartingTab {
 	tabs := startingTabs()
+	byID := map[string]transcript.Conversation{}
+	var missing []string
+	for _, t := range tabs {
+		if t.SessionID != "" && byID[t.SessionID].SessionID == "" {
+			if i := slices.IndexFunc(convs, func(c transcript.Conversation) bool { return c.SessionID == t.SessionID }); i >= 0 {
+				byID[t.SessionID] = convs[i]
+			} else {
+				missing = append(missing, t.SessionID)
+			}
+		}
+	}
+	if len(missing) > 0 {
+		for _, c := range startingConvs(missing) {
+			byID[c.SessionID] = c
+		}
+	}
+	for i, t := range tabs {
+		if t.SessionID == "" {
+			continue
+		}
+		c, ok := byID[t.SessionID]
+		if t.Name == "" {
+			t.Name = t.SessionID
+			if ok {
+				t.Name = transcript.GetTopic(c)
+			}
+		}
+		if t.Cwd == "" && ok && c.Cwd != "unknown" {
+			t.Cwd = c.Cwd
+		}
+		tabs[i] = t
+	}
+	return tabs
+}
+
+// startingRows is a row for each launch or resume still starting in its tab
+// with no session registered from it (startingNamed, as session_triage adds
+// them), leaving out any name in haveName and any session in haveID (both
+// running): Status starting, its tab's tty, a resume's session id (none
+// for a new launch).
+func startingRows(haveName, haveID map[string]bool, convs []transcript.Conversation) []SessionRow {
+	tabs := startingNamed(convs)
 	if len(tabs) == 0 {
 		return nil
 	}
 	parents := sessions.LoadParents().Parents
 	var rows []SessionRow
 	for _, t := range tabs {
-		if have[t.Name] {
+		if haveName[t.Name] || t.SessionID != "" && haveID[t.SessionID] {
 			continue
 		}
-		rows = append(rows, SessionRow{Name: t.Name, Kind: t.Kind, Cwd: t.Cwd, Parent: parents[t.Name].Parent, Live: true,
+		rows = append(rows, SessionRow{Name: t.Name, Session: t.SessionID, Kind: t.Kind, Cwd: t.Cwd, Parent: parents[t.Name].Parent, Live: true,
 			Status: "starting", TTY: t.TTY, Since: t.Since.UTC().Format(time.RFC3339), Account: sessions.Account{Agent: cmp.Or(t.Kind, "claude"), Name: "unknown"}})
 	}
 	return rows
 }
 
-// withStartingRows adds startingRows to rows, in SessionRows' order.
-func withStartingRows(rows []SessionRow, now time.Time) []SessionRow {
-	have := map[string]bool{}
+// withStartingRows adds startingRows to rows, in SessionRows' order. A
+// resume's row stands for that session: its not-running row (--all) goes.
+func withStartingRows(rows []SessionRow, convs []transcript.Conversation, now time.Time) []SessionRow {
+	haveName, haveID := map[string]bool{}, map[string]bool{}
 	for _, r := range rows {
 		if r.Live {
-			have[r.Name] = true
+			haveName[r.Name], haveID[r.Session] = true, true
 		}
 	}
-	add := startingRows(have)
+	add := startingRows(haveName, haveID, convs)
 	if len(add) == 0 {
 		return rows
 	}
+	resumed := map[string]bool{}
+	for _, r := range add {
+		if r.Session != "" {
+			resumed[r.Session] = true
+		}
+	}
+	rows = slices.DeleteFunc(rows, func(r SessionRow) bool { return !r.Live && resumed[r.Session] })
 	rows = append(rows, add...)
 	sortSessionRows(rows, now)
 	return rows
@@ -446,7 +501,11 @@ func sessionsText(rows []SessionRow, now time.Time) string {
 			under = " · under " + r.Parent
 		}
 		if r.Status == "starting" {
-			fmt.Fprintf(&b, "%s · %s%s\n  %s\n", r.Name, r.state(now), under, r.Cwd)
+			resumes := ""
+			if r.Session != "" {
+				resumes = "resuming session " + r.Session + " · "
+			}
+			fmt.Fprintf(&b, "%s · %s%s\n  %s%s\n", r.Name, r.state(now), under, resumes, r.Cwd)
 			continue
 		}
 		fmt.Fprintf(&b, "%s · %s%s%s\n  %s · session %s · %s\n", r.Name, r.state(now), last, under, r.Account, r.Session, r.Cwd)
@@ -509,7 +568,7 @@ func RunSessions(args []string, stdout, stderr io.Writer, load func() ([]transcr
 		return 0
 	}
 	now := time.Now()
-	rows := withStartingRows(SessionRows(convs, live, *all, now), now)
+	rows := withStartingRows(SessionRows(convs, live, *all, now), convs, now)
 	if *asJSON {
 		if rows == nil {
 			rows = []SessionRow{}

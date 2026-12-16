@@ -1353,7 +1353,135 @@ var BoardPRs = func(now time.Time) (Board, error) {
 		}
 	}
 	rep, err := PRsList(author, owner, false, now)
-	return Board{PRsReport: rep, Watching: PRWatchRunning()}, err
+	if err != nil {
+		return Board{PRsReport: rep, Watching: PRWatchRunning()}, err
+	}
+	b := Board{PRsReport: rep, Watching: PRWatchRunning()}
+	if owner != "" { // the list covers one owner's repos: the rest from one author-wide search
+		b.PRs = append(b.PRs, outsideRows(author, rep.PRs, now)...)
+	}
+	return b, nil
+}
+
+// OutsideStatus is the status of a row from the author-wide search, a PR in
+// a repo ccs watch's --owner leaves out: only what a search says of it.
+const OutsideStatus = "outside ccs watch's --owner: checks not looked up"
+
+// outsideRows is the author's open PRs that rows doesn't hold, from one
+// author-wide search shared by every ccs process (sharedSearch), each with
+// only what a search knows (title, draft, times) and its claims; nothing
+// when the search fails (logged).
+func outsideRows(author string, rows []PRRow, now time.Time) []PRRow {
+	found, err := sharedSearch(author, now)
+	if err != nil {
+		state.LogActivity("all PRs: no author-wide search: %v", err)
+		return nil
+	}
+	have := map[string]bool{}
+	for _, r := range rows {
+		have[r.PR] = true
+	}
+	claims := LoadClaims()
+	live := LiveAmong(claimPIDs(claims))
+	var out []PRRow
+	for _, p := range found {
+		if have[p.URL] || p.State != "open" {
+			continue
+		}
+		have[p.URL] = true
+		row := PRRow{PR: p.URL, Repo: p.Repo, Number: p.Number, Title: p.Title, Group: "waiting", Status: OutsideStatus, CreatedAt: p.CreatedAt, Outside: true}
+		if p.Draft {
+			row.Status = "draft"
+		}
+		row.Info = PRInfo{Number: p.Number, Title: p.Title, Draft: p.Draft, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
+		for _, c := range claims.Claims[p.URL] {
+			o := OwnerOf(c, live)
+			row.Owners = append(row.Owners, o.Name)
+			row.OwnersDetail = append(row.OwnersDetail, o)
+		}
+		row.Unowned = len(row.Owners) == 0
+		out = append(out, row)
+	}
+	slices.SortFunc(out, func(a, b PRRow) int { return strings.Compare(a.PR, b.PR) })
+	return out
+}
+
+// prsSearch is the last author-wide search of open PRs, shared by every ccs
+// process (prsSearchPath) as prsFetch is: Tried when one last tried, and
+// Updated and PRs what the last success found.
+type prsSearch struct {
+	Author  string      `json:"author"`
+	Tried   time.Time   `json:"tried"`
+	Updated time.Time   `json:"updated"`
+	PRs     []WatchedPR `json:"prs"`
+}
+
+func prsSearchPath() string {
+	return filepath.Join(filepath.Dir(state.SettingsPath), "prs-search.json")
+}
+func prsSearchLock() string {
+	return filepath.Join(filepath.Dir(state.SettingsPath), "prs-search.lock")
+}
+
+func loadPRsSearch(author string) (prsSearch, bool) {
+	var f prsSearch
+	b, err := os.ReadFile(prsSearchPath())
+	if err != nil || json.Unmarshal(b, &f) != nil || f.Author != author {
+		return prsSearch{}, false
+	}
+	return f, true
+}
+
+// sharedSearch is one gh search prs of author's open PRs in every owner's
+// repos, with no details: across every ccs process at most one try each
+// prsFresh, successful or not, one at a time; the rest use what the last
+// success found. err when there's nothing to use.
+func sharedSearch(author string, now time.Time) ([]WatchedPR, error) {
+	usable := func(f prsSearch, ok bool) ([]WatchedPR, error) {
+		if ok && !f.Updated.IsZero() {
+			return f.PRs, nil
+		}
+		return nil, fmt.Errorf("another ccs searched GitHub at %s, with no answer to use yet", f.Tried.Format(time.RFC3339))
+	}
+	f, ok := loadPRsSearch(author)
+	if ok && now.Sub(f.Tried) < prsFresh {
+		return usable(f, ok)
+	}
+	if err := os.MkdirAll(filepath.Dir(prsSearchLock()), 0o700); err != nil {
+		return nil, err
+	}
+	lock, err := os.OpenFile(prsSearchLock(), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	defer lock.Close()
+	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		return usable(f, ok) // another ccs is searching right now
+	}
+	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+	if f, ok = loadPRsSearch(author); ok && now.Sub(f.Tried) < prsFresh {
+		return usable(f, ok)
+	}
+	if !ok {
+		f = prsSearch{Author: author}
+	}
+	f.Tried = now
+	if err := WriteJSON(prsSearchPath(), f); err != nil { // the try counts even if this process dies in it
+		return nil, err
+	}
+	prs, err := searchPRs(author, "", "--state", "open")
+	if err != nil {
+		if !f.Updated.IsZero() {
+			state.LogActivity("all PRs: using the author-wide search from %s: %v", f.Updated.Format(time.RFC3339), err)
+			return f.PRs, nil
+		}
+		return nil, err
+	}
+	f.Updated, f.PRs = now, prs
+	if err := WriteJSON(prsSearchPath(), f); err != nil {
+		state.LogActivity("all PRs: couldn't save the author-wide search: %v", err)
+	}
+	return f.PRs, nil
 }
 
 // defaultAuthor fills an empty --author with ghUser, failing loudly when gh
@@ -2530,6 +2658,10 @@ type PRRow struct {
 	OptionalFailing []string `json:"optional_failing,omitempty"`
 	// CreatedAt is when it was opened (GitHub's createdAt), when known.
 	CreatedAt string `json:"created_at,omitempty"`
+	// Outside: the all-PRs list's row for a PR in a repo ccs watch's
+	// --owner leaves out, from the author-wide search: no checks, reviews or
+	// mergeability until something looks it up.
+	Outside bool `json:"outside,omitempty"`
 	// Info is the same record as the list's PRInfo (ccs prs's lists only),
 	// so the all-PRs popup shows and acts on it without asking GitHub.
 	Info PRInfo `json:"-"`

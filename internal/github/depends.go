@@ -21,7 +21,8 @@ import (
 )
 
 // Merge order: `ccs depends <PR> --after <PR>` records that one PR must not
-// merge before another has. ccs watch then holds the dependent's ready event,
+// merge before another has (or before a commit, or another PR's merge
+// commit, is on a branch: dependref.go). ccs watch then holds the dependent's ready event,
 // ccs prs shows it blocked, and the events say at once when auto-merge is on
 // for a blocked PR or one merged early. ccs refuses no merge: GitHub's
 // auto-merge, the browser and other machines are out of its reach, so it
@@ -144,37 +145,17 @@ func resolvePR(ref string) (string, error) {
 	if m[1] != "" {
 		return address(m[1], m[2], m[3]), nil
 	}
-	owners := map[string]bool{}
-	note := func(u string) {
-		if p := transcript.PRURL.FindStringSubmatch(u); p != nil && p[2] == m[2] {
-			owners[p[1]] = true
-		}
-	}
-	st, _ := LoadPRWatchState()
-	for u := range st.PRs {
-		note(u)
-	}
-	for u := range LoadClaims().Claims {
-		note(u)
-	}
-	for u, d := range LoadDepends().Depends {
-		note(u)
-		for _, a := range d.After {
-			note(a)
-		}
-	}
-	switch len(owners) {
+	switch owners := knownOwners(m[2]); len(owners) {
 	case 0:
 		return "", fmt.Errorf("ccs knows no repo called %s: give %s as owner/%s#%s or its address", m[2], ref, m[2], m[3])
 	case 1:
-		for o := range owners {
-			return address(o, m[2], m[3]), nil
-		}
+		return address(owners[0], m[2], m[3]), nil
 	}
 	return "", fmt.Errorf("more than one owner has a repo called %s: give %s as owner/%s#%s", m[2], ref, m[2], m[3])
 }
 
-// dependsOn: pr waits, through any chain, for target.
+// dependsOn: pr waits, through any chain, for target. A wait on a PR
+// reaching a branch is a wait on that PR.
 func (d DependsFile) dependsOn(pr, target string, seen map[string]bool) bool {
 	if seen[pr] {
 		return false
@@ -185,15 +166,16 @@ func (d DependsFile) dependsOn(pr, target string, seen map[string]bool) bool {
 		return false
 	}
 	for _, a := range dep.After {
-		if a == target || d.dependsOn(a, target, seen) {
+		if b := basePR(a); b == target || d.dependsOn(b, target, seen) {
 			return true
 		}
 	}
 	return false
 }
 
-// Depend records that pr must merge after each of after. A PR can't wait for
-// itself, nor for one that waits for it.
+// Depend records that pr must merge after each of after (PRs, or commits or
+// PRs reaching a branch: dependref.go). A PR can't wait for itself (on any
+// branch), nor for one that waits for it.
 func Depend(pr string, after []string, now time.Time) (string, error) {
 	by := ""
 	if me, err := callingSession(); err == nil {
@@ -208,7 +190,7 @@ func Depend(pr string, after []string, now time.Time) (string, error) {
 		}
 		added := false
 		for _, a := range after {
-			if a == pr {
+			if basePR(a) == pr {
 				failed = fmt.Errorf("%s can't wait for itself", PRName(pr))
 				return false
 			}
@@ -330,7 +312,7 @@ func newMergeOrder(deps DependsFile, known map[string]*WatchedPR, open, merged [
 // ask is PREnd, its answer kept in learned.
 func (q *mergeOrder) ask(u string) (ended, at string, err error) {
 	q.asked[u] = true
-	ended, at, err = PREnd(u)
+	ended, at, err = prereqEnd(u)
 	if err == nil {
 		q.learned[u] = &PREndRec{State: ended, MergedAt: at, Checked: q.now}
 	}
@@ -547,7 +529,7 @@ func listBlocked(u string, deps DependsFile, st PRWatchState, online bool) (bloc
 			return !slices.Contains(st.PRs[u].BlockedBy, a)
 		}
 		if online {
-			ended, _, err := PREnd(a)
+			ended, _, err := prereqEnd(a)
 			if err == nil && ended == "closed" {
 				closed = append(closed, a)
 			}
@@ -723,7 +705,7 @@ func settle(st PRWatchState, learned map[string]*PREndRec, now time.Time, prune 
 			break
 		}
 		asked++
-		ended, at, err := PREnd(u)
+		ended, at, err := prereqEnd(u)
 		if err != nil {
 			state.LogActivity("ccs depends: couldn't tell whether %s has merged: %v", u, err)
 			continue
@@ -842,11 +824,11 @@ func RunDepends(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("depends", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var after afterFlag
-	fs.Var(&after, "after", "a PR that must merge first (repeat for several)")
+	fs.Var(&after, "after", "what must come first (repeat for several): a PR that must merge, <PR>@<branch>, or owner/repo@<sha>[:<branch>]")
 	drop := fs.Bool("drop", false, "forget what the PR waits for")
 	asJSON := fs.Bool("json", false, "print the list as JSON")
 	fs.Usage = func() {
-		fmt.Fprint(stderr, "Usage: ccs depends                          list the recorded merge order\n       ccs depends <PR> --after <PR>...     <PR> must not merge before the others have\n       ccs depends <PR> --drop              forget what <PR> waits for\n\nA PR is its address, owner/repo#N, or repo#N. ccs watch holds a waiting PR's ready\nevent, ccs prs shows it blocked, and blocked_automerge and merged_early say when\nauto-merge is on for it or it merged first. A wait on a PR closed without merging\nis dropped by ccs watch (dependency_dropped). ccs refuses no merge itself.\n\n")
+		fmt.Fprint(stderr, "Usage: ccs depends                          list the recorded merge order\n       ccs depends <PR> --after <PR>...     <PR> must not merge before the others have\n       ccs depends <PR> --after <PR>@<branch>\n                                            ... before the other's merge commit is on <branch>\n       ccs depends <PR> --after owner/repo@<sha>[:<branch>]\n                                            ... before that commit is on <branch> (default: the\n                                            repo's default branch)\n       ccs depends <PR> --drop              forget what <PR> waits for\n\nA PR is its address, owner/repo#N, or repo#N. ccs watch holds a waiting PR's ready\nevent, ccs prs shows it blocked, and blocked_automerge and merged_early say when\nauto-merge is on for it or it merged first. A wait on a PR closed without merging\nis dropped by ccs watch (dependency_dropped). ccs refuses no merge itself.\n\n")
 		fs.PrintDefaults()
 	}
 	var refs []string
@@ -911,7 +893,7 @@ func RunDepends(args []string, stdout, stderr io.Writer) int {
 	}
 	var afters []string
 	for _, a := range after {
-		u, err := resolvePR(a)
+		u, err := resolveAfter(a)
 		if err != nil {
 			return fail(err)
 		}

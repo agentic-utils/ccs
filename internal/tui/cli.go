@@ -109,7 +109,9 @@ Usage: ccs [filter] [-- claude-flags...]
                             --merged lists what merged and which session merged it
        ccs depends <PR> --after <PR>   Record that a PR must not merge before another has; ccs watch
                             and ccs prs then show it blocked and say if it merges early
-                            (ccs depends lists them, --drop forgets one)
+                            (ccs depends lists them, --drop forgets one); --after also takes
+                            <PR>@<branch> or owner/repo@<sha>[:<branch>]: wait until that
+                            merge commit or commit is on the branch
        ccs orchestrator-report [--since 24h] [--json]   Each orchestrator's scorecard against
                             the previous saved day: response time, stalled and done minutes,
                             your nudges and corrections, hands-on work, merges, span

@@ -552,6 +552,16 @@ ccs depends                                 # what waits for what
 ccs depends infra#5080 --drop
 ```
 
+A repo that merges into a staging branch and promotes to its release branch later needs more than "after that PR merged": the prerequisite merging into staging leaves production without it. Wait for a commit, or a PR's merge commit, to be on a branch instead:
+
+```bash
+ccs depends app#12 --after acme/lib@3f9c2e1           # that commit on lib's default branch
+ccs depends app#12 --after acme/lib@3f9c2e1:release   # on a branch you name
+ccs depends app#12 --after lib#40@main                # lib#40 merged, and its merge commit on main
+```
+
+A commit is `owner/repo@<sha>`, `repo@<sha>` when ccs knows one repo of that name, or the commit's address, each with an optional `:<branch>`; without one, the repo's default branch is looked up when you declare it, and a commit GitHub can't compare with its branch is refused. It counts as there once GitHub's compare of the branch with the commit says `behind` or `identical`, asked once a pass while it isn't (through the same cached, conditional requests as everything else) and never again once it is. `<PR>@<branch>` waits for the PR to merge and then for its merge commit on that branch; a PR closed without merging is dropped as below. Promoting by squash or cherry-pick makes new commits, so the original is never on the branch: wait on the promoted commit then. These show as `blocked: after lib@3f9c2e1 on main` or `lib#40 on main`, in `after` on the events as stored (`acme/lib@3f9c2e1:main`, `https://github.com/acme/lib/pull/40@main`). When a commit reached its branch isn't known, so `merged_early` never fires for one.
+
 While the prerequisite hasn't merged, `ccs prs` and the list show the PR as `blocked: after infra#5137`, never ready, and `ccs watch` holds its `ready` event. `ccs watch` emits `blocked` and `unblocked` as that changes, `blocked_automerge` the moment auto-merge is on for a blocked PR (its owning session is told how to turn it off, and `ccs prs` lists it as needing you), and `merged_early` if it merges first anyway; each carries the PRs it waits for in `after`. A prerequisite can be anyone's PR: GitHub is asked about one the watch doesn't cover. The record is dropped when the PR merges or closes.
 
 A prerequisite closed without merging never will merge, so `ccs watch` forgets that wait on its next pass (once GitHub confirms the PR is still closed, so a reopened one keeps its wait) and emits `dependency_dropped` for the waiting PR, with the forgotten PRs in `after` and `reason` `closed without merging`; the PR is free once nothing else holds it (`unblocked`). Waits on other PRs stay. If the record can't be written, the wait stays and is called what it is: `waits_on_closed` (the closed PRs in `after`), and `ccs prs`, the list and `ccs depends` show `waits on a closed PR: infra#5137 (closed without merging; ccs depends --drop to free it)`, never plain `blocked`, and no auto-merge warning for it. A later pass drops it once it can. A merged prerequisite works as before.

@@ -29,6 +29,7 @@ func TestMain(m *testing.M) {
 	state.ActivityLogPath = filepath.Join(dir, "activity.log")
 	state.SettingsPath = filepath.Join(dir, "settings.json")
 	state.MarksPath = filepath.Join(dir, "sessions.json")
+	SlackStateDir = func() string { return filepath.Join(dir, "slack-inbox") } // never the machine's Slack subscriptions
 	state.LaunchDir = func() string { return filepath.Join(dir, "launch") }
 	OpenRecordPath = filepath.Join(dir, "open-sessions.json")
 	HostProcOf = func(int) *HostProc { return nil } // never this machine's terminals

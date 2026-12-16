@@ -715,6 +715,27 @@ func AccountOf(conv transcript.Conversation) Account {
 	return a
 }
 
+// LoginName is the account the Claude Code config claudeJSON (a
+// .claude.json) is logged in as, as ccs shows it: "cswap slot 2 · Example
+// Org" when a cswap slot holds it, else its email and organisation; "" when
+// it can't tell.
+func LoginName(claudeJSON string) string {
+	l, ok := readLogin(claudeJSON)
+	if !ok {
+		return ""
+	}
+	if s, ok := slotFor(l.Owner); ok {
+		return "cswap slot " + slotLabel(s)
+	}
+	if l.Email == "" {
+		return ""
+	}
+	if l.OrgName != "" {
+		return l.Email + " [" + l.OrgName + "]"
+	}
+	return l.Email
+}
+
 // OnDefaultLogin: conv is a Claude Code session on the account the default
 // login is now (the cswap slot that's active), so the preview needn't say
 // which account it runs on. False when ccs can't tell, and for Codex and

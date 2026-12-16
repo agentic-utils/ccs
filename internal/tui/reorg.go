@@ -3,6 +3,7 @@ package tui
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -21,6 +23,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/transcript"
@@ -43,9 +46,12 @@ const (
 	reorgMaxTopics   = 3
 	reorgSender      = "ccs reorg"
 	reorgNote        = "[Automatic notice from ccs reorg, which regroups the user's sessions by topic so no orchestrator looks after too many. Not typed by the user and not from another session: there is no one to reply to.]\n\n"
-	reorgTimeout     = 10 * time.Minute
 	reorgPromptRunes = 200
 )
+
+// reorgTimeout is how long planning may take before ccs stops the run and
+// says so. A var for tests.
+var reorgTimeout = 10 * time.Minute
 
 // reorgRow is one session as the model sees it, keyed by a short id.
 type reorgRow struct {
@@ -78,29 +84,121 @@ const reorgSchema = `{"type":"object","properties":{"topics":{"type":"array","it
 
 const reorgSystem = "You organise a user's coding-agent sessions into topics under orchestrator sessions. Answer only with the structured result."
 
-// reorgRows is every session the model sees: the listed ones that aren't
-// headless runs, oldest first, each with a unique short key.
-func reorgRows(convs []transcript.Conversation, live map[string]sessions.LiveSession) []reorgRow {
+// reorgRecent is how long after its last message a closed session is still
+// asked about. A week covers a working week and the weekend after it, and is
+// the window the PR rounds use (prScope): a closed session older than that
+// keeps whatever parent it has, and its topic has usually moved on, so
+// asking about it only makes the prompt longer and slower.
+const reorgRecent = 7 * 24 * time.Hour
+
+// reorgPromptCap is the most the rows may add to the prompt, in bytes (about
+// 30k tokens): past it, the oldest closed sessions are left out.
+const reorgPromptCap = 120_000
+
+// reorgSkipped counts the sessions reorgRows left out, for the popup and the
+// log: closed and quiet for over reorgRecent, or past reorgPromptCap.
+type reorgSkipped struct{ Older, OverCap int }
+
+// reorgRows is every session the model sees, oldest first, each with a
+// unique short key: the running ones and those closed within reorgRecent,
+// never subagent rows, headless runs or earlier reorg runs. The recorded
+// parents of a session it keeps are kept too, however old, so the tree
+// above it is in the prompt. Running sessions (and their parents) always
+// fit; closed ones go in newest first while the rows stay under
+// reorgPromptCap.
+func reorgRows(convs []transcript.Conversation, live map[string]sessions.LiveSession) ([]reorgRow, reorgSkipped) {
 	parents := sessions.ParentNames(convs)
-	var rows []reorgRow
-	keys := map[string]bool{}
+	cutoff := time.Now().Add(-reorgRecent)
+	var cands []reorgRow
+	byTitle := map[string]int{}
 	for _, c := range convs {
-		if c.Headless() || isReorgRun(c.Title) {
+		if c.Headless() || isReorgRun(c.Title) || c.Kind == transcript.KindSubagent {
 			continue
 		}
-		key := c.SessionID
-		for n := 8; n < len(c.SessionID); n++ {
-			if k := c.SessionID[:n]; !keys[k] {
+		s, ok := live[c.SessionID]
+		cands = append(cands, reorgRow{Key: c.SessionID, Conv: c, Live: ok, PID: s.PID, Parent: parents[c.SessionID]})
+		i := len(cands) - 1
+		if c.Title == "" {
+			continue
+		}
+		if j, seen := byTitle[c.Title]; !seen || ok && !cands[j].Live || ok == cands[j].Live && c.LastTimestamp > cands[j].Conv.LastTimestamp {
+			byTitle[c.Title] = i
+		}
+	}
+	recent := func(r reorgRow) bool {
+		t, err := time.Parse(time.RFC3339, r.Conv.LastTimestamp)
+		return err == nil && t.After(cutoff)
+	}
+	// Running first, then closed ones newest first.
+	order := make([]int, len(cands))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int {
+		ra, rb := cands[a], cands[b]
+		if ra.Live != rb.Live {
+			if ra.Live {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(rb.Conv.LastTimestamp, ra.Conv.LastTimestamp)
+	})
+	kept := make([]bool, len(cands))
+	used := 0
+	var skip reorgSkipped
+	for _, i := range order {
+		if kept[i] {
+			continue
+		}
+		r := cands[i]
+		if !r.Live && !recent(r) {
+			continue // counted below, unless a kept session's parent
+		}
+		chain, cost := []int{i}, len(reorgLine(r))
+		for at, seen := r.Parent, map[string]bool{r.Conv.Title: true}; at != "" && !seen[at]; {
+			seen[at] = true
+			j, ok := byTitle[at]
+			if !ok {
+				break
+			}
+			if !kept[j] {
+				chain = append(chain, j)
+				cost += len(reorgLine(cands[j]))
+			}
+			at = cands[j].Parent
+		}
+		if !r.Live && used+cost > reorgPromptCap {
+			skip.OverCap++
+			continue
+		}
+		used += cost
+		for _, j := range chain {
+			kept[j] = true
+		}
+	}
+	var rows []reorgRow
+	keys := map[string]bool{}
+	for i, r := range cands {
+		if !kept[i] {
+			if !r.Live && !recent(r) {
+				skip.Older++
+			}
+			continue
+		}
+		key := r.Conv.SessionID
+		for n := 8; n < len(key); n++ {
+			if k := key[:n]; !keys[k] {
 				key = k
 				break
 			}
 		}
 		keys[key] = true
-		s, ok := live[c.SessionID]
-		rows = append(rows, reorgRow{Key: key, Conv: c, Live: ok, PID: s.PID, Parent: parents[c.SessionID]})
+		r.Key = key
+		rows = append(rows, r)
 	}
 	slices.SortStableFunc(rows, func(a, b reorgRow) int { return cmp.Compare(a.Conv.FirstTimestamp, b.Conv.FirstTimestamp) })
-	return rows
+	return rows, skip
 }
 
 // firstPrompt is a session's first user message on one line, cut short.
@@ -132,16 +230,21 @@ func reorgPrompt(rows []reorgRow) string {
 Rows, oldest first, tab-separated: key, name, kind, live or closed, folder, started, last active, recorded parent, sessions it launched, first prompt.
 `, reorgMaxTopics, reorgMaxTopics)
 	for _, r := range rows {
-		c := r.Conv
-		state := "closed"
-		if r.Live {
-			state = "live"
-		}
-		fmt.Fprintf(&b, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.Key, cmp.Or(c.Title, "-"), cmp.Or(c.Kind, "claude"), state,
-			sessions.TildePath(groupKey(c.Cwd)), shortTime(c.FirstTimestamp), shortTime(c.LastTimestamp), cmp.Or(r.Parent, "-"),
-			cmp.Or(strings.Join(c.Launches, ","), "-"), firstPrompt(c))
+		b.WriteString(reorgLine(r))
 	}
 	return b.String()
+}
+
+// reorgLine is one session's row in the prompt, tab-separated.
+func reorgLine(r reorgRow) string {
+	c := r.Conv
+	state := "closed"
+	if r.Live {
+		state = "live"
+	}
+	return fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.Key, cmp.Or(c.Title, "-"), cmp.Or(c.Kind, "claude"), state,
+		sessions.TildePath(groupKey(c.Cwd)), shortTime(c.FirstTimestamp), shortTime(c.LastTimestamp), cmp.Or(r.Parent, "-"),
+		cmp.Or(strings.Join(c.Launches, ","), "-"), firstPrompt(c))
 }
 
 func shortTime(ts string) string {
@@ -160,10 +263,12 @@ func shortTime(ts string) string {
 // top orchestrator, with the prompt and the plan in its transcript.
 // cmd.Output keeps stderr for the error. Stubbed in tests.
 var reorgModel = func(ctx context.Context, name, prompt string) ([]byte, error) {
+	env, _ := reorgEnv()
 	cmd := exec.CommandContext(ctx, "claude", "-p", "--model", "sonnet", "--name", name, "--tools", "", "--strict-mcp-config",
 		"--setting-sources", "", "--settings", `{"disableAllHooks":true}`, "--disable-slash-commands",
 		"--system-prompt", reorgSystem, "--output-format", "json", "--json-schema", reorgSchema)
 	cmd.Stdin = strings.NewReader(prompt)
+	cmd.Env = env
 	cmd.Dir = reorgRunDir()
 	os.MkdirAll(cmd.Dir, 0o700)
 	cmd.WaitDelay = 5 * time.Second
@@ -316,6 +421,8 @@ type reorgProposal struct {
 	orchs   []reorgOrch
 	rows    []reorgRow
 	dropped []string
+	skipped reorgSkipped // sessions the model wasn't asked about
+	account string       // the account the planning run used, "" when ccs can't tell
 }
 
 // checkPlan turns the model's plan into what ccs will do, enforcing what the
@@ -761,23 +868,35 @@ func topOrchestrator(convs []transcript.Conversation) transcript.Conversation {
 }
 
 // planReorg asks the model for a plan over convs and checks it. Nothing
-// changes yet.
+// changes yet. While it plans, reorg-run.json says so (noteReorgRun), so a
+// ccs that starts after this one was cut off can tell the user.
 func planReorg(convs []transcript.Conversation) (reorgProposal, error) {
-	rows := reorgRows(convs, sessions.ScanSessions(nil))
+	rows, skipped := reorgRows(convs, sessions.ScanSessions(nil))
 	ctx, cancel := context.WithTimeout(context.Background(), reorgTimeout)
 	defer cancel()
 	name := reorgRunName(time.Now())
+	account := reorgAccount()
+	prompt := reorgPrompt(rows)
+	state.LogActivity("reorg %s: planning on %s, %d sessions in a %d-byte prompt (%d closed over %s and %d over the size cap left out)",
+		name, cmp.Or(account, "the active login"), len(rows), len(prompt), skipped.Older, reorgDays(), skipped.OverCap)
+	clear := noteReorgRun(name, "planning")
+	defer clear()
 	var runRec sessions.ParentRec
 	if top := topOrchestrator(convs); top.SessionID != "" {
 		runRec = sessions.ParentRec{Child: name, Parent: cmp.Or(top.Title, top.SessionID), ParentID: top.SessionID, Source: "reorg-run"}
 		sessions.SetParents([]sessions.ParentRec{runRec})
 	}
-	out, err := reorgModel(ctx, name, reorgPrompt(rows))
+	out, err := reorgModel(ctx, name, prompt)
 	if err == nil {
 		_, err = parseReorg(out)
 	}
 	if err != nil && runRec.Child != "" {
 		sessions.DropParent(name, runRec) // a failed plan leaves nothing behind
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		err = fmt.Errorf("no plan after %s, so ccs stopped the planning run (%s); nothing moved", reorgTimeout.String(), name)
+		state.LogActivity("reorg %s: timed out after %s; nothing moved", name, reorgTimeout)
+		return reorgProposal{}, err
 	}
 	if err != nil {
 		var ee *exec.ExitError
@@ -788,15 +907,17 @@ func planReorg(convs []transcript.Conversation) (reorgProposal, error) {
 			}
 			err = fmt.Errorf("%w: %s", err, tail)
 		}
-		state.LogActivity("reorg: claude -p failed: %v", err)
+		state.LogActivity("reorg %s: claude -p failed: %v", name, err)
 		return reorgProposal{}, fmt.Errorf("claude -p: %w", err)
 	}
 	plan, err := parseReorg(out)
 	if err != nil {
-		state.LogActivity("reorg: %v", err)
+		state.LogActivity("reorg %s: %v", name, err)
 		return reorgProposal{}, err
 	}
-	return checkPlan(plan, rows), nil
+	p := checkPlan(plan, rows)
+	p.skipped, p.account = skipped, account
+	return p, nil
 }
 
 // reorgLines is the checked plan as the user sees it before saying yes:
@@ -849,6 +970,15 @@ func reorgLines(p reorgProposal) []string {
 	}
 	for _, d := range p.dropped {
 		out = append(out, "  left out: "+d)
+	}
+	if n := p.skipped.Older; n > 0 {
+		out = append(out, fmt.Sprintf("not asked about: %d closed sessions quiet for over %s (they stay where they are)", n, reorgDays()))
+	}
+	if n := p.skipped.OverCap; n > 0 {
+		out = append(out, fmt.Sprintf("not asked about: %d older closed sessions past the prompt's size cap (the newest were kept)", n))
+	}
+	if p.account != "" {
+		out = append(out, "planned on "+p.account)
 	}
 	return out
 }
@@ -924,6 +1054,7 @@ func applyProposal(p reorgProposal) (reorgResult, error) {
 	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
 		return reorgResult{}, errors.New("another reorg is running")
 	}
+	defer noteReorgRun(reorgRunName(time.Now()), "reorganising")()
 	live := sessions.ScanSessions(nil)
 	if what := stale(p, live); what != "" {
 		return reorgResult{}, fmt.Errorf("not applied: %s since the plan was made, so ask for a new one", what)
@@ -1158,4 +1289,120 @@ func (m model) reorgPopup() string {
 		BorderForeground(palAccent).
 		Padding(1, 3).
 		Render(b.String())
+}
+
+// reorgDays is reorgRecent as the popup and the log say it: "7 days".
+func reorgDays() string { return fmt.Sprintf("%d days", int(reorgRecent.Hours()/24)) }
+
+// reorgEnv is the planning run's environment: ccs's own, less a
+// CLAUDE_CONFIG_DIR that points at a cswap profile, which a ccs started from
+// a `cswap run` session inherits. So the run is on the login claude itself
+// uses now (the active cswap slot, whatever cswap's autoswitch made it),
+// never on another slot because of where ccs was started. claudeJSON is the
+// config that login is in, for reorgAccount.
+func reorgEnv() (env []string, claudeJSON string) {
+	dir := os.Getenv("CLAUDE_CONFIG_DIR")
+	profile := dir != "" && slices.ContainsFunc(sessions.ProfileHomes(), func(h string) bool { return filepath.Clean(h) == filepath.Clean(dir) })
+	for _, kv := range os.Environ() {
+		if profile && strings.HasPrefix(kv, "CLAUDE_CONFIG_DIR=") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	if !profile {
+		return env, sessions.DefaultClaudeJSON() // CLAUDE_CONFIG_DIR's, else ~/.claude.json
+	}
+	home, _ := os.UserHomeDir()
+	return env, filepath.Join(home, ".claude.json")
+}
+
+// reorgAccount names the account the planning run starts on, as ccs shows
+// accounts ("cswap slot 2 · Example Org"), "" when ccs can't tell. Shown in
+// the plan and logged, since cswap's autoswitch can move the active login
+// between two reorgs. Stubbed in tests.
+var reorgAccount = func() string {
+	_, cfg := reorgEnv()
+	return sessions.LoginName(cfg)
+}
+
+// reorgRunRec is reorg-run.json beside the marks while a reorg plans or
+// applies: which run, and the ccs process doing it. A ccs that starts and
+// finds one its own process didn't write, from a process that isn't running
+// any more (or from this pid before an update's restart, which keeps the
+// pid), knows that reorg was cut off and says so (checkReorgRun).
+type reorgRunRec struct {
+	Name    string    `json:"name"`
+	Phase   string    `json:"phase"` // planning or reorganising
+	PID     int       `json:"pid"`
+	Token   string    `json:"token"` // this process's, so an exec'd ccs on the same pid isn't taken for it
+	Started time.Time `json:"started"`
+}
+
+func reorgRunPath() string { return filepath.Join(filepath.Dir(state.MarksPath), "reorg-run.json") }
+
+// reorgToken is this process's mark in reorg-run.json.
+var reorgToken = rand.Text()
+
+// noteReorgRun records a reorg starting phase and returns what clears it:
+// the record goes only if it is still this one.
+func noteReorgRun(name, phase string) func() {
+	rec := reorgRunRec{Name: name, Phase: phase, PID: os.Getpid(), Token: reorgToken, Started: time.Now().UTC()}
+	data, _ := json.Marshal(rec)
+	path := reorgRunPath()
+	os.MkdirAll(filepath.Dir(path), 0o700)
+	tmp := path + "." + strconv.Itoa(os.Getpid()) + ".tmp"
+	if os.WriteFile(tmp, data, 0o600) == nil {
+		os.Rename(tmp, path)
+	}
+	return func() {
+		if cur, ok := readReorgRun(); ok && cur.Token == rec.Token && cur.Name == rec.Name && cur.Phase == rec.Phase {
+			os.Remove(path)
+		}
+	}
+}
+
+func readReorgRun() (reorgRunRec, bool) {
+	data, err := os.ReadFile(reorgRunPath())
+	if err != nil {
+		return reorgRunRec{}, false
+	}
+	var r reorgRunRec
+	return r, json.Unmarshal(data, &r) == nil && r.Name != ""
+}
+
+// reorgInterruptedMsg is a reorg an earlier ccs didn't finish, to say so.
+type reorgInterruptedMsg struct{ text string }
+
+// checkReorgRun, at startup: a reorg-run.json another ccs process left
+// behind, from a process that's gone (or this pid before a restart into an
+// update), is a reorg cut off part way. It is logged, removed and reported
+// once. One from a ccs still running is that ccs's reorg, left alone, unless
+// it's older than planning could take, which means its writer died and the
+// pid was used again.
+func checkReorgRun() tea.Msg {
+	r, ok := readReorgRun()
+	if !ok || r.Token == reorgToken {
+		return nil
+	}
+	stuck := time.Since(r.Started) > reorgTimeout+time.Minute && r.Phase == "planning"
+	if r.PID != os.Getpid() && proc.PIDAlive(r.PID) && !stuck {
+		return nil
+	}
+	os.Remove(reorgRunPath())
+	var text string
+	if r.Phase == "planning" {
+		text = fmt.Sprintf("the reorg (%s) was cut off while planning (ccs restarted or quit): nothing moved; ^T M plans again", r.Name)
+	} else {
+		text = fmt.Sprintf("the reorg (%s) was cut off while applying: some sessions may have moved; ccs reorg --undo puts the old parents back", r.Name)
+	}
+	state.LogActivity("%s", text)
+	return reorgInterruptedMsg{text}
+}
+
+// reorgOn is " (on <account>)" for the planning note, "" when unknown.
+func reorgOn(account string) string {
+	if account == "" {
+		return ""
+	}
+	return " (on " + account + ")"
 }

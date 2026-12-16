@@ -349,6 +349,9 @@ func (m model) updateBlocker() string {
 	if m.menuInProgress() {
 		return "a question half answered"
 	}
+	if m.reorgBusy != "" { // planning's claude -p dies with ccs, and applying stops half done
+		return "a reorg is running"
+	}
 	return ""
 }
 
@@ -393,11 +396,21 @@ func logHandBack() {
 
 // heldUpdateNote tells the offer's reader that questions held now survive the
 // restart: each hook dials the new ccs, which holds it again.
+// It also warns that a reorg running now is cut off by the restart: an
+// automatic update waits for it, Enter on the offer doesn't.
 func (m model) heldUpdateNote() string {
-	if n := heldCount(); n > 0 {
-		return fmt.Sprintf("%d held question(s) come back once ccs restarts.\n\n", n)
+	var s string
+	switch m.reorgBusy {
+	case "planning":
+		s = "A reorg is planning: restarting now cuts it off, and nothing moves (run ^T M again after).\n\n"
+	case "":
+	default:
+		s = "A reorg is " + m.reorgBusy + ": restarting now stops it part way (ccs reorg --undo puts the old parents back).\n\n"
 	}
-	return ""
+	if n := heldCount(); n > 0 {
+		s += fmt.Sprintf("%d held question(s) come back once ccs restarts.\n\n", n)
+	}
+	return s
 }
 
 // changelogBlock fits the changelog into the popup: lines cut to the popup's

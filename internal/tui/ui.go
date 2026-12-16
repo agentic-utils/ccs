@@ -1653,7 +1653,7 @@ func runStarter(start time.Time, self string, items []listItem, starts func(stri
 func (m model) Init() tea.Cmd {
 	var cmds []tea.Cmd
 	if m.reload != nil {
-		cmds = append(cmds, transcript.RefreshTick(), liveTick(), waitReceipt, reopenCheckCmd, orchestratorProbe)
+		cmds = append(cmds, transcript.RefreshTick(), liveTick(), waitReceipt, reopenCheckCmd, orchestratorProbe, checkReorgRun)
 		if m.restPending > 0 {
 			cmds = append(cmds, loadRestCmd(0))
 		}
@@ -1973,6 +1973,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		}
 		m.searchAfterOpen(msg.err == nil && msg.opened)
+		return m, nil
+
+	case reorgInterruptedMsg:
+		m.note(msg.text)
 		return m, nil
 
 	case reorgPlannedMsg:
@@ -3040,7 +3044,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			m.reorgBusy = "planning"
-			m.note("Asking Sonnet to group every session by topic; the plan shows before anything moves")
+			m.note("Asking Sonnet" + reorgOn(reorgAccount()) + " to group recent sessions by topic; the plan shows before anything moves")
 			return m, m.reorgPlanCmd()
 		}
 		if k == "^x c" && !m.prompting() && !m.acctOpen {

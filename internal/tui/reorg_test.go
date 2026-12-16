@@ -40,11 +40,11 @@ func TestReorgRowsAndPrompt(t *testing.T) {
 	t.Cleanup(func() { os.Remove(sessions.ParentsPath()) })
 	sessions.SetParents([]sessions.ParentRec{{Child: "worker", Parent: "hub"}})
 	convs := []transcript.Conversation{
-		{SessionID: "aaaaaaaa-2", Title: "worker", FirstTimestamp: "2026-11-02T10:00:00Z", Messages: []transcript.Message{{Role: "user", Text: "fix the\nlogin tests"}}},
+		{SessionID: "aaaaaaaa-2", Title: "worker", FirstTimestamp: "2026-11-02T10:00:00Z", LastTimestamp: time.Now().UTC().Format(time.RFC3339), Messages: []transcript.Message{{Role: "user", Text: "fix the\nlogin tests"}}},
 		{SessionID: "aaaaaaaa-1", Title: "hub", FirstTimestamp: "2026-11-01T10:00:00Z", Launches: []string{"worker"}},
 		{SessionID: "headless", Kind: transcript.KindCodex, CodexExec: true},
 	}
-	rows := reorgRows(convs, map[string]sessions.LiveSession{"aaaaaaaa-1": {PID: 7}})
+	rows, _ := reorgRows(convs, map[string]sessions.LiveSession{"aaaaaaaa-1": {PID: 7}})
 	if len(rows) != 2 || rows[0].Conv.Title != "hub" || rows[0].Key == rows[1].Key || !rows[0].Live || rows[1].Live || rows[1].Parent != "hub" {
 		t.Fatalf("headless left out, oldest first, unique keys, live and parent known: %+v", rows)
 	}

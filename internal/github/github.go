@@ -3199,6 +3199,7 @@ func RunPRs(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	asJSON := fs.Bool("json", false, "print JSON")
 	line := fs.Bool("statusline", false, "print one short line of counts from saved state, without asking GitHub")
+	offline := fs.Bool("offline", false, "list from ccs watch's saved state only, however old, never asking GitHub")
 	author := fs.String("author", "", "PR author (default: the user gh is logged in as, or the running ccs watch's)")
 	owner := fs.String("owner", "", "GitHub owner (org or user) whose repos to list (default: every owner, or the running ccs watch's)")
 	claudeID := fs.String("claude-session-id", "", "only the PRs this Claude Code session claims")
@@ -3226,7 +3227,9 @@ func RunPRs(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	// Defaults: the running ccs watch's author and owner (no network, for
-	// --statusline), else the gh user's PRs in every owner's repos.
+	// --statusline and --offline), else the gh user's PRs in every owner's
+	// repos.
+	noNetwork := *line || *offline
 	if *author == "" {
 		ownerSet := false
 		fs.Visit(func(f *flag.Flag) { ownerSet = ownerSet || f.Name == "owner" })
@@ -3234,12 +3237,14 @@ func RunPRs(args []string, stdout, stderr io.Writer) int {
 			*author, *owner = st.Author, st.Owner
 		} else if *line {
 			return 0 // nothing saved to count, and no network
-		} else if err := defaultAuthor(author); err != nil {
-			fmt.Fprintln(stderr, "ccs prs:", err)
-			return 1
+		} else if !*offline { // offline with nothing saved: an empty list, never asking gh who you are
+			if err := defaultAuthor(author); err != nil {
+				fmt.Fprintln(stderr, "ccs prs:", err)
+				return 1
+			}
 		}
 	}
-	rep, err := PRsList(*author, *owner, *line, time.Now())
+	rep, err := PRsList(*author, *owner, noNetwork, time.Now())
 	if err != nil {
 		fmt.Fprintln(stderr, "ccs prs:", err)
 		return 1

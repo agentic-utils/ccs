@@ -479,6 +479,14 @@ func TriageRows(convs []transcript.Conversation, live map[string]sessions.LiveSe
 	return withStarting(triageRows(convs, live, now, stallAfter, true), convs, now)
 }
 
+// SavedTriageRows is TriageRows from ccs watch's saved state alone: it never
+// asks GitHub whether a PR the state calls ready has merged since
+// (recheckReady), so ccs serve's pages, which a phone reloads every few
+// seconds, spend no GitHub quota and never wait on it.
+func SavedTriageRows(convs []transcript.Conversation, live map[string]sessions.LiveSession, now time.Time, stallAfter time.Duration) []TriageRow {
+	return withStarting(triageRows(convs, live, now, stallAfter, false), convs, now)
+}
+
 // startingTabs is sessions.StartingTabs, stubbed in tests.
 var startingTabs = sessions.StartingTabs
 

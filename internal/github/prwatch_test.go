@@ -39,6 +39,7 @@ type fakePR struct {
 	base        string       // its base branch; empty leaves it out
 	decision    string       // GitHub's reviewDecision, answered with the threads
 	statuses    [][2]string  // commit statuses on its head: context, state
+	listedDraft *bool        // what the search says of draft, when it lags the pull; nil is draft
 }
 
 // fakeThread is an unresolved review thread: its id, last comment id and who wrote it.
@@ -82,7 +83,11 @@ func (g *fakeGitHub) run(args ...string) ([]byte, error) {
 					continue
 				}
 			}
-			row := map[string]any{"url": p.url(), "title": "t" + fmt.Sprint(p.number), "number": p.number, "isDraft": p.draft, "updatedAt": p.updatedAt, "repository": map[string]string{"nameWithOwner": p.repo}, "closedAt": "0001-01-01T00:00:00Z"}
+			listed := p.draft
+			if p.listedDraft != nil {
+				listed = *p.listedDraft
+			}
+			row := map[string]any{"url": p.url(), "title": "t" + fmt.Sprint(p.number), "number": p.number, "isDraft": listed, "updatedAt": p.updatedAt, "repository": map[string]string{"nameWithOwner": p.repo}, "closedAt": "0001-01-01T00:00:00Z"}
 			if !p.createdAt.IsZero() {
 				row["createdAt"] = p.createdAt.UTC().Format(time.RFC3339)
 			}

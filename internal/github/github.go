@@ -47,6 +47,12 @@ type WatchedPR struct {
 	Draft   bool     `json:"draft,omitempty"`
 	Checks  string   `json:"checks,omitempty"` // success, pending, failing, none
 	Failing []string `json:"failing,omitempty"`
+	// ListedDraft is what the open search said of Draft when the pull was
+	// last read. Draft itself is the pull's answer: the search can go on
+	// listing a PR converted to draft (or back) as it was, with the same
+	// updatedAt, so a pass that skips the PR keeps Draft, and the search
+	// changing its mind since the read (prSettled) is a reason to read it.
+	ListedDraft bool `json:"listed_draft,omitempty"`
 	// Base is the branch it merges into. RequiredChecks is the checks'
 	// verdict over those Base requires (requiredChecks), "" when they
 	// couldn't be read, and Optional the failing checks it doesn't require.
@@ -874,6 +880,16 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 		if n.Conflicts && !prev.Conflicts {
 			emit(n, "conflicts")
 		}
+		// Converted to draft or back, whatever the head: GitHub's own
+		// converted_to_draft and ready_for_review. A PR new to the watcher
+		// says neither: new carries no draft flag to flip from.
+		if o != nil && o.State == "open" && n.Draft != o.Draft {
+			if n.Draft {
+				emit(n, "draft")
+			} else {
+				emit(n, "ready_for_review")
+			}
+		}
 		// A reviewer's verdict, as it lands and whatever the checks say: ready
 		// and needs_review only speak once everything else is in order.
 		if n.Review != seen.Review && (n.Review == "approved" || n.Review == "changes_requested") {
@@ -1678,6 +1694,9 @@ func prSettled(old *WatchedPR, p WatchedPR, now time.Time, streamed bool) bool {
 	if old == nil || old.State != "open" || old.Head == "" || p.UpdatedAt == "" || p.UpdatedAt != old.UpdatedAt {
 		return false
 	}
+	if p.Draft != old.ListedDraft { // converted to draft or back since the read
+		return false
+	}
 	streamed = streamed && !old.HasStatuses
 	every := PRFullEvery
 	if streamed {
@@ -1719,7 +1738,8 @@ func prDetailsPass(open []WatchedPR, old map[string]*WatchedPR, now time.Time, o
 		}
 		if skip {
 			n := *was
-			n.Title, n.Draft = p.Title, p.Draft
+			// Draft stays the pull's: the search's can lag it.
+			n.Title = p.Title
 			n.conflictsUnknown, n.threadsUnknown = true, true // the last answers stand
 			details[i] = &n
 			continue
@@ -1756,6 +1776,13 @@ func prDetailsPass(open []WatchedPR, old map[string]*WatchedPR, now time.Time, o
 	}) {
 		if d != nil {
 			d.ReadAt = now
+			// What the search says now, to tell a later change from lag. A
+			// quick pass doesn't search: its PRs are old records.
+			if was := old[read[j].URL]; o.quick != nil && was != nil {
+				d.ListedDraft = was.ListedDraft
+			} else {
+				d.ListedDraft = read[j].Draft
+			}
 		}
 		details[at[j]] = d
 	}

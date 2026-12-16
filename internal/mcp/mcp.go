@@ -298,7 +298,7 @@ var mcpTools = []map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"pr":    map[string]any{"type": "string", "description": "the PR that must wait"},
-				"after": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "what must come first: PRs that must merge (address, owner/repo#N or repo#N), <PR>@<branch> (its merge commit on that branch), or owner/repo@<sha>[:<branch>] (that commit on the branch; default the repo's default branch)"},
+				"after": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "what must come first: PRs that must merge (address, owner/repo#N or repo#N), <PR>@<branch> (its merge commit on that branch), or a commit, owner/repo@<sha>, repo@<sha> or its address, each with an optional :<branch> (that commit on the branch; default the repo's default branch)"},
 				"drop":  map[string]any{"type": "boolean", "description": "forget what pr waits for instead; default false"},
 			},
 		},

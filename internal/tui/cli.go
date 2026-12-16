@@ -55,7 +55,8 @@ Usage: ccs [filter] [-- claude-flags...]
                             Open the session that runs your other sessions: its tab, resumed
                             if it isn't running, set up (with the ccs MCP server) if there is none;
                             ccs coordinator, its old name, still works
-       ccs launch --name <name> (--brief <file> | --resume <id>) [--codex | --agy | --cloud] [--cwd <dir>] [--no-preamble]
+       ccs launch --name <name> (--brief <file> | --resume <id> [--force]) [--codex | --agy | --cloud]
+                            [--account <slot>] [--cwd <dir>] [--no-preamble]
                             Start a named claude (or codex / agy) session in a new iTerm tab or tmux window;
                             --cloud starts a Claude Code cloud session on claude.ai for --cwd's GitHub repo instead;
                             a new session's brief starts with launch-preamble.md beside ccs's settings, if you keep one;
@@ -68,18 +69,19 @@ Usage: ccs [filter] [-- claude-flags...]
                             one Sonnet call plans it, you see the plan and answer y/N (--yes for scripts);
                             then it launches the orchestrators it needs and tells live sessions;
                             --undo puts back the records the last one wrote, after asking
-       ccs close [--force] [--timeout 2m] <name>
+       ccs close [--force | --handover] [--todos move|leave] [--timeout 2m] <name>
                             Close the named session and its tab. A Claude Code session first gets a
                             turn (2m at most) to review its todos and hand open items to its parent or
                             a sibling; then its PR and Slack claims and children move to its parent,
-                            which is told (and its open todos, if it ran out of time). Codex and agy
-                            are stopped at once, their todos and claims moved by ccs. --force stops
-                            it at once, with no turn and no handover (--handover refuses without a parent)
-       ccs restart [--force] <name>
+                            which is told. Open todos keep it running until --todos says move (to the
+                            parent's todos) or leave. Codex and agy get no turn. --force stops it at
+                            once, with no turn and no handover; --handover refuses without a running parent
+       ccs restart [--force] [--account <slot>] [--timeout 2m] <name>
                             Stop the named session and resume the same conversation in a new tab, with
                             the same name, folder and flags; refused mid-turn unless --force. A session
-                            restarting itself restarts once its turn ends
-       ccs switch <name> --to claude|codex|agy [--id <session id>] [--force]
+                            restarting itself restarts once its turn ends; --account resumes it on
+                            another cswap slot
+       ccs switch <name> --to claude|codex|agy [--id <session id>] [--force] [--timeout 2m]
                             Carry a session on in another agent: close it (a running Claude Code session
                             first writes a handover note), then start the new agent with the same name and
                             folder, briefed with its first prompt, the note, its PRs, git state and last
@@ -101,41 +103,51 @@ Usage: ccs [filter] [-- claude-flags...]
                             its scorecard once a day from 09:00 (see ccs watch --help);
                             ccs watch install [its flags] | uninstall | start | stop | status
                             runs it as a launchd agent, so events land with no session open
-       ccs claim <PR URL>   Record that the session running it owns the PR (--release drops it);
+       ccs claim <PR URL>   Record that the session running it owns the PR (--release drops it,
+                            --take takes it from a running owner);
                             ccs watch does it for the session that opened a PR
                             (a Claude Code, Codex or agy session). A Slack thread too:
                             ccs claim slack:<channel id>/<thread ts>, or its Slack link
        ccs claims [<PR or thread>]   What running sessions claim, threads then PRs, with their
                             owners (--json, --threads); with one, who owns it
-       ccs prs [flags]      Your open PRs with their owning sessions (--json, --statusline, --claude-session-id / --codex-session-id / --agy-session-id <id>);
+       ccs prs [flags]      Your open PRs with their owning sessions (--json, --statusline, --offline, --owner, --author,
+                            --claude-session-id / --codex-session-id / --agy-session-id <id>);
                             --merged lists what merged and which session merged it
        ccs depends <PR> --after <PR>   Record that a PR must not merge before another has; ccs watch
                             and ccs prs then show it blocked and say if it merges early
                             (ccs depends lists them, --drop forgets one); --after also takes
                             <PR>@<branch> or owner/repo@<sha>[:<branch>]: wait until that
                             merge commit or commit is on the branch
-       ccs orchestrator-report [--since 24h] [--json]   Each orchestrator's scorecard against
-                            the previous saved day: response time, stalled and done minutes,
-                            your nudges and corrections, hands-on work, merges, span
+       ccs orchestrator-report [--since 24h] [--orchestrator <name>] [--json] [--no-save]
+                            Each orchestrator's scorecard against the previous saved day: response
+                            time, stalled and done minutes, your nudges and corrections, hands-on
+                            work, merges, span
        ccs tree-stats [--days 30] [--json]   Running children per running parent from ccs
                             watch's snapshots: median, p90 and most, against the span and depth caps
        ccs serve --host <h> --team <t> --aud <tag> --email <e> [--allow-write]
-                            the sessions as a web page, behind Cloudflare Access (docs/remote.md)
-       ccs hook install|uninstall [--print]   ccs's Claude Code hooks: PermissionRequest (while
+                            the sessions as a web page, behind Cloudflare Access (docs/remote.md);
+                            ccs serve --preview [--allow-write] for the same pages on this Mac only;
+                            ccs serve install [its flags] | uninstall | start | stop | status | qr
+                            runs it as a launchd agent
+       ccs hook install [--print] | uninstall   ccs's Claude Code hooks: PermissionRequest (while
                             ccs serve --allow-write runs, prompts wait there to be answered),
                             Stop (an orchestrator is told each time a session under it ends a turn;
-                            ccs hook child-notices on|off turns that off for one), SessionStart
+                            ccs hook child-notices on|off turns that off for one), StopFailure (the
+                            same when a turn ends on an API error), SessionStart
                             (a new session's parent is recorded as it starts, however it was started)
                             and PreToolUse (a session posting to a Slack thread, or reviewing or
                             merging a PR, another running session claims is warned; never blocked)
-       ccs hook install|uninstall --agy [--print]   agy's hooks, in ~/.gemini/config/hooks.json:
+                            and ConfigChange (lets ccs hook install confirm each running session
+                            reloaded its settings; no restart is needed)
+       ccs hook install --agy [--print] | uninstall --agy   agy's hooks, in ~/.gemini/config/hooks.json:
                             while ccs runs, agy's questions wait in ccs to be answered there (agy's
                             tab shows them once ^X O sends them back, or ccs isn't running), and
                             agy is told when messages wait in its read_messages inbox (before its
                             next model call, or as its turn ends)
-       ccs hook install|uninstall --codex [--print]   the same for Codex's questions, in
+       ccs hook install --codex [--print] | uninstall --codex   the same for Codex's questions, in
                             ~/.codex/hooks.json (approve the new hook in codex's /hooks once)
-       ccs hook status     which of those are installed and which missing (exit 1 when any is)
+       ccs hook status     which of those are installed, missing or out of date, agy's
+                            included (exit 1 when any is missing or out of date)
        ccs mcp [flags]      MCP server for Claude Code, Codex and agy (search earlier sessions,
                             message other sessions); add with ccs mcp install
        ccs mcp install --claude|--codex|--agy [--print]
@@ -339,12 +351,15 @@ Key bindings:
   Ctrl+R          Refresh sessions, PRs and allowance now; check for an update
   Ctrl+G          The PR screen: every open PR of yours on the left, grouped
                   ready, needs you, waiting and draft (from ccs watch, else
-                  ccs prs's shared lookup, at most 10 minutes old), the
+                  ccs prs's shared lookup, at most 10 minutes old; with ccs watch
+                  --owner, your PRs elsewhere too, their checks not looked
+                  up), the
                   selected one on the right as you move, no Enter needed:
                   its details, description and conversation (comments,
                   reviews, review threads, resolved ones folded until t),
                   or with Tab its diff, every file in one stream. Its keys
-                  are its own: ↑↓ (j/k) move, / filters, Tab flips
+                  are its own: ↑↓ (j/k) move, g/G first/last, / filters, r
+                  asks for the list again, Tab flips
                   conversation and diff, n/p next/previous file and ]/[
                   next/previous hunk, Space/b a page, ^D/^U half a page,
                   all from the list; Enter or → gives the right pane the
@@ -356,7 +371,8 @@ Key bindings:
                   GitHub is asked once the selection rests, and not at all
                   when the PR is unchanged. Ctrl+O opens the PR, Ctrl+X then M,
                   D, C, O or S acts on it as in Ctrl+O (S goes to the
-                  session that owns it); Ctrl+G closes the screen
+                  session that owns it); Ctrl+G closes the screen, ? lists
+                  its keys
   ↑↓ Enter 1-9    A prompt ccs holds, in the bottom pane: a question's menu, or a
                   permission prompt's rows as in its tab (Yes, Yes and don't ask
                   again, No and tell Claude what to do); Enter or a row's digit

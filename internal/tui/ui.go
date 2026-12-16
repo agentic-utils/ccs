@@ -407,6 +407,7 @@ type model struct {
 	// from ccs prs's list, with the selected one's page.
 	prScr         *prScreen
 	prDiffView    bool                     // the screen's right pane shows the diff, not the conversation (Tab), kept while ccs runs
+	prPosting     string                   // the PR a review post is running on (prreview.go)
 	prPages       map[string]*prPageState  // each PR's page as read this run (prscreen.go)
 	prFiles       map[string]*prFilesState // each PR's files as read this run
 	board         []github.PRRow
@@ -2249,6 +2250,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case prPageMsg:
 		return m, m.applyPRPage(msg)
 
+	case prReviewDoneMsg:
+		return m, m.applyPRReview(msg)
+
 	case prFilesMsg:
 		m.applyPRFiles(msg)
 		return m, nil
@@ -3861,6 +3865,11 @@ func (m *model) keyboardBox() *textinput.Model {
 		return nil // only why it has no lists
 	case m.linksOpen:
 		return &m.linksInput
+	case m.prScr != nil && m.prScr.review != nil && !m.popupOpen():
+		if m.prScr.review.typing {
+			return &m.prScr.review.box // a pasted review lands in its box
+		}
+		return nil
 	case m.prScr != nil && m.prScr.filtering && !m.popupOpen():
 		return &m.prScr.filter
 	case m.paletteOpen:

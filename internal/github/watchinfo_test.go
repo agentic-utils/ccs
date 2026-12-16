@@ -15,8 +15,13 @@ func watchServing(t *testing.T, running bool, updated time.Time, prs map[string]
 	t.Helper()
 	old := PRWatchRunning
 	PRWatchRunning = func() bool { return running }
+	// Another test's kept answers or shared fetch would answer before GitHub.
+	os.Remove(knownPRsPath())
+	os.Remove(prsFetchPath())
 	t.Cleanup(func() {
 		PRWatchRunning = old
+		os.Remove(knownPRsPath())
+		os.Remove(prsFetchPath())
 		os.Remove(PRWatchStatePath())
 		watchCache.Lock()
 		watchCache.ok = false
@@ -139,7 +144,7 @@ func TestKnownPRsAreKeptAcrossRuns(t *testing.T) {
 		t.Errorf("a last known status kept again as if fresh: %v", got)
 	}
 	fi, _ := os.Stat(knownPRsPath())
-	keepKnownPRs(map[string]PRInfo{prB: {Number: 2, Title: "open", State: "OPEN"}}, now.Add(time.Minute))
+	keepKnownPRs(map[string]PRInfo{prB: {Number: 2, Title: "open", State: "OPEN"}}, now.Add(knownRefresh/2))
 	if fi2, _ := os.Stat(knownPRsPath()); !fi2.ModTime().Equal(fi.ModTime()) {
 		t.Error("an unchanged answer rewrote the file")
 	}

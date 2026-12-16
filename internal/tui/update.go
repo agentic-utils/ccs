@@ -2,15 +2,19 @@ package tui
 
 import (
 	"fmt"
+	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/selfupdate"
 	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/transcript"
@@ -524,4 +528,41 @@ func humanWait(d time.Duration) string {
 		return fmt.Sprintf("%dh%02dm", int(d.Hours()), int(d.Minutes())%60)
 	}
 	return fmt.Sprintf("%dm", max(1, int((d+time.Minute-1)/time.Minute)))
+}
+
+// reapInherited waits, in the background, for every child this process has
+// as it starts. An update's restart execs the new ccs in place, keeping the
+// pid, so the old one's children (a reorg's planning call, a helper) are
+// now children nobody waits for: each stayed a zombie under ccs once it
+// ended, and a zombie answers kill -0, which kept a dead session looking
+// live. Only called right after that restart, before this ccs starts
+// anything, so every child it finds is inherited.
+func reapInherited() {
+	out, err := proc.PsTree()
+	if err != nil {
+		return
+	}
+	for _, pid := range childrenIn(out, os.Getpid()) {
+		go func() {
+			var ws syscall.WaitStatus
+			syscall.Wait4(pid, &ws, 0, nil)
+		}()
+	}
+}
+
+// childrenIn is the pids whose parent is self in a PsTree listing ("pid
+// ppid command" lines).
+func childrenIn(listing string, self int) []int {
+	var pids []int
+	parent := strconv.Itoa(self)
+	for _, line := range strings.Split(listing, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 2 || f[1] != parent {
+			continue
+		}
+		if pid, err := strconv.Atoi(f[0]); err == nil && pid != self {
+			pids = append(pids, pid)
+		}
+	}
+	return pids
 }

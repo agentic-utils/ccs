@@ -63,6 +63,11 @@ type WatchedPR struct {
 	// ReviewBy is whose reviews decide Review: those asking for changes, else
 	// those approving, sorted.
 	ReviewBy []string `json:"review_by,omitempty"`
+	// StaleBy: the reviewers whose approval is on an older commit than Head,
+	// sorted, when no approval is on Head and nobody asks for changes. Such
+	// an approval doesn't count (Review stays required): a repo that doesn't
+	// dismiss stale reviews still shows it, but it approved other code.
+	StaleBy []string `json:"stale_by,omitempty"`
 	// ReviewDecision is GitHub's reviewDecision (APPROVED, CHANGES_REQUESTED,
 	// REVIEW_REQUIRED, or "" when its base requires no review), read with the
 	// review threads; restrictReview lets it overrule Review.
@@ -234,7 +239,10 @@ type PREvent struct {
 	// since they couldn't be forgotten.
 	After []string `json:"after,omitempty"`
 	// On approved and changes_requested: the reviewers whose reviews say so.
-	By        []string `json:"by,omitempty"`
+	By []string `json:"by,omitempty"`
+	// On needs_review: the reviewers whose approval is on an older commit
+	// (WatchedPR.StaleBy), so it asks them again.
+	StaleBy   []string `json:"stale_by,omitempty"`
 	SessionID string   `json:"session_id,omitempty"`
 	Auto      bool     `json:"auto,omitempty"`
 	// On claimed: the running session the claim was taken from (ccs claim
@@ -716,7 +724,7 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 		case "ready":
 			e.Review = p.Review
 		case "needs_review":
-			e.Review, e.OptionalFailing = p.Review, p.reviewOptional()
+			e.Review, e.OptionalFailing, e.StaleBy = p.Review, p.reviewOptional(), p.StaleBy
 		case "threads_unresolved":
 			e.Unresolved = *p.Threads
 		case "threads_unanswered":
@@ -1218,7 +1226,8 @@ type prReview struct {
 	User struct {
 		Login string `json:"login"`
 	} `json:"user"`
-	State string `json:"state"`
+	State    string `json:"state"`
+	CommitID string `json:"commit_id"` // the head it reviewed
 }
 
 // ghMaxPages bounds ghPaged and the thread pages: past it a PR is unread,
@@ -1307,6 +1316,23 @@ func prRead(p WatchedPR, parts readParts) (*WatchedPR, error) {
 	if parts&partReviews != 0 {
 		if err := readReviews(&n); err != nil {
 			return nil, err
+		}
+	}
+	if len(n.StaleBy) > 0 && parts&partPull == 0 {
+		// An approval counts only on the head (reviewVerdict): one on
+		// another commit than the head the last pass read may be on a newer
+		// head, so read the pull before calling it stale.
+		headWas := n.Head
+		if err := readPull(&n); err != nil {
+			return nil, err
+		}
+		if n.Head != headWas { // a new head: its checks are another commit's
+			if err := readChecks(&n); err != nil {
+				return nil, err
+			}
+			if err := readReviews(&n); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return &n, nil
@@ -1437,32 +1463,59 @@ func readReviews(n *WatchedPR) error {
 			n.Threads, n.Unanswered, n.ReviewDecision, n.threadsUnknown = &c, unanswered, decision, false
 		}
 	}
-	latest := map[string]string{} // each reviewer's last approve, request-changes or dismissal
+	latest := map[string]reviewOf{} // each reviewer's last approve, request-changes or dismissal
 	for _, r := range reviews {
 		if r.State == "APPROVED" || r.State == "CHANGES_REQUESTED" || r.State == "DISMISSED" {
-			latest[r.User.Login] = r.State
+			latest[r.User.Login] = reviewOf{state: r.State, commit: r.CommitID}
 		}
 	}
-	n.Review, n.ReviewBy = "required", nil
-	var approved, changes []string
-	for who, s := range latest {
-		switch s {
-		case "CHANGES_REQUESTED":
-			changes = append(changes, who)
-		case "APPROVED":
-			approved = append(approved, who)
-		}
-	}
-	switch {
-	case len(changes) > 0:
-		n.Review, n.ReviewBy = "changes_requested", changes
-	case len(approved) > 0:
-		n.Review, n.ReviewBy = "approved", approved
-	}
-	slices.Sort(n.ReviewBy)
+	n.Review, n.ReviewBy, n.StaleBy = reviewVerdict(latest, n.Head)
 	n.restrictReview()
 	return nil
 }
+
+// reviewOf is one reviewer's latest review: its state and the commit it
+// reviewed ("" when not known).
+type reviewOf struct {
+	state, commit string
+}
+
+// reviewVerdict sums the reviewers' latest reviews (login to review) at head:
+// changes_requested when any asks for changes, approved when any approves
+// head, else required. An approval counts only on head: one on an older
+// commit (a repo that doesn't dismiss stale reviews keeps it as APPROVED)
+// approved other code, so it leaves the PR required, with its reviewers in
+// stale. An approval whose commit isn't known, or with no head known,
+// counts as on head. by is sorted, as is stale.
+func reviewVerdict(latest map[string]reviewOf, head string) (review string, by, stale []string) {
+	var approved, changes []string
+	for who, r := range latest {
+		switch r.state {
+		case "CHANGES_REQUESTED":
+			changes = append(changes, who)
+		case "APPROVED":
+			if r.commit == "" || head == "" || r.commit == head {
+				approved = append(approved, who)
+			} else {
+				stale = append(stale, who)
+			}
+		}
+	}
+	slices.Sort(stale)
+	switch {
+	case len(changes) > 0:
+		slices.Sort(changes)
+		return "changes_requested", changes, nil
+	case len(approved) > 0:
+		slices.Sort(approved)
+		return "approved", approved, nil
+	}
+	return "required", nil, stale
+}
+
+// StaleApproval is the status of a PR whose only approvals are on an older
+// commit than its head: waiting, as for a review.
+const StaleApproval = "approved on an older commit"
 
 // restrictReview lets GitHub's reviewDecision overrule the reviewers' latest
 // reviews, never the other way: an approval that doesn't satisfy the base's
@@ -1478,7 +1531,7 @@ func (p *WatchedPR) restrictReview() {
 		}
 	case "CHANGES_REQUESTED":
 		if p.Review != "changes_requested" {
-			p.Review, p.ReviewBy = "changes_requested", nil
+			p.Review, p.ReviewBy, p.StaleBy = "changes_requested", nil, nil
 		}
 	}
 }
@@ -2412,6 +2465,8 @@ func (p *WatchedPR) status() (int, string) {
 		return PRWaiting, threadsText(*p.Threads, 0)
 	case p.Review == "approved":
 		return PRReady, "ready to merge"
+	case len(p.StaleBy) > 0:
+		return PRWaiting, StaleApproval
 	}
 	return PRWaiting, "review required"
 }
@@ -3320,6 +3375,10 @@ type PRInfo struct {
 	ThreadsUnread bool
 	BlockedBy     []string // the PRs it must merge after that haven't merged (ccs depends)
 	ClosedAfter   []string // those of BlockedBy closed without merging
+	// StaleApproval: its only approvals are on an older commit than its head
+	// and nobody asks for changes (reviewVerdict), which a repo that doesn't
+	// dismiss stale reviews still calls APPROVED: never ready.
+	StaleApproval bool `json:",omitempty"`
 
 	// Watched: ccs watch's record of it, when the answer came from the
 	// watcher's state (fromWatch): Status is then the watcher's verdict.
@@ -3402,7 +3461,7 @@ func OrderRank(g int, why string) int {
 		return 1
 	case PRWaiting:
 		switch why {
-		case "review required":
+		case "review required", StaleApproval:
 			return 2
 		case "draft":
 			return 4
@@ -3429,7 +3488,7 @@ const (
 // requested, is never ready, even when mergeStateStatus says CLEAN, as it can
 // for a viewer who may bypass the rules.
 func (p PRInfo) reviewStands() bool {
-	return p.Review != "REVIEW_REQUIRED" && p.Review != "CHANGES_REQUESTED"
+	return p.Review != "REVIEW_REQUIRED" && p.Review != "CHANGES_REQUESTED" && !p.StaleApproval
 }
 
 // Status is p's group and what to say about it. GitHub's mergeStateStatus is
@@ -3483,6 +3542,8 @@ func (p PRInfo) Status() (int, string) {
 		return PRFix, "behind its base"
 	case p.Checks == "PENDING" || p.Checks == "EXPECTED":
 		return PRWaiting, "checks running"
+	case p.StaleApproval:
+		return PRWaiting, StaleApproval
 	case p.Review == "REVIEW_REQUIRED":
 		return PRWaiting, "review required"
 	case p.MergeState == "UNKNOWN":
@@ -3605,7 +3666,7 @@ func queryPRs(gh string, urls []string, comments bool) (map[string]PRInfo, error
 	q.WriteString("query{viewer{login} ")
 	for i, u := range urls {
 		p := transcript.PRURL.FindStringSubmatch(u) // validated when parsed; owner and repo are [A-Za-z0-9_.-]
-		fmt.Fprintf(&q, `p%d:repository(owner:%q,name:%q){pullRequest(number:%s){number title state isDraft mergeStateStatus reviewDecision reviewThreads(first:100){totalCount nodes{%s}} commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:50){nodes{...on CheckRun{name conclusion startedAt} ...on StatusContext{context state}}}}}}}}}`, i, p[1], p[2], p[3], threadNode)
+		fmt.Fprintf(&q, `p%d:repository(owner:%q,name:%q){pullRequest(number:%s){number title state isDraft mergeStateStatus reviewDecision headRefOid latestOpinionatedReviews(first:30){nodes{state author{login} commit{oid}}} reviewThreads(first:100){totalCount nodes{%s}} commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:50){nodes{...on CheckRun{name conclusion startedAt} ...on StatusContext{context state}}}}}}}}}`, i, p[1], p[2], p[3], threadNode)
 	}
 	q.WriteString("}")
 	if until, ok := limitedUntil("graphql", time.Now()); ok { // the shared backoff (ghCall)
@@ -3628,7 +3689,17 @@ func queryPRs(gh string, urls []string, comments bool) (map[string]PRInfo, error
 				IsDraft          bool
 				MergeStateStatus string
 				ReviewDecision   string
-				ReviewThreads    struct {
+				HeadRefOid       string
+				// Each reviewer's latest approval, request for changes or
+				// dismissal, with the commit it reviewed.
+				LatestOpinionatedReviews struct {
+					Nodes []struct {
+						State  string
+						Author *threadAuthor
+						Commit *struct{ Oid string }
+					}
+				}
+				ReviewThreads struct {
 					TotalCount int
 					Nodes      []struct {
 						IsResolved bool
@@ -3684,6 +3755,21 @@ func queryPRs(gh string, urls []string, comments bool) (map[string]PRInfo, error
 		}
 		pr := r.PullRequest
 		info := PRInfo{Number: pr.Number, Title: transcript.CleanText(pr.Title), State: pr.State, Draft: pr.IsDraft, MergeState: pr.MergeStateStatus, Review: pr.ReviewDecision}
+		latest := map[string]reviewOf{}
+		for i, r := range pr.LatestOpinionatedReviews.Nodes {
+			who := fmt.Sprint(i) // a deleted account has no author: still one reviewer
+			if r.Author != nil && r.Author.Login != "" {
+				who = r.Author.Login
+			}
+			rv := reviewOf{state: r.State}
+			if r.Commit != nil {
+				rv.commit = r.Commit.Oid
+			}
+			latest[who] = rv
+		}
+		if review, _, stale := reviewVerdict(latest, pr.HeadRefOid); review == "required" && len(stale) > 0 {
+			info.StaleApproval = true
+		}
 		for _, t := range pr.ReviewThreads.Nodes {
 			if t.IsResolved {
 				continue

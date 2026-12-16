@@ -170,6 +170,8 @@ func readReportEvents(path string) ([]reportEvent, error) {
 type orgNode struct {
 	Name, ID string
 	Kids     []string
+	// Orchestrator: it gets a scorecard (orgTree says which do).
+	Orchestrator bool
 }
 
 // reportTopID is the orchestrator ccs orchestrator set up, from
@@ -190,10 +192,27 @@ var reportTopID = func() (id, name string) {
 	return r.SessionID, r.Name
 }
 
-// orgTree is every orchestrator (a session that launched another, and the
-// one in orchestrator.json) and, for each name, its parent's.
+// reportChildSpawned says whether the Claude Code session id was started
+// by a script or a team lead (claude -p, a teammate) rather than launched
+// to be talked to; false when its transcript can't say. Stubbed in tests.
+var reportChildSpawned = func(id string) bool {
+	if id == "" {
+		return false
+	}
+	spawned, _ := transcript.StartedSpawned(transcript.TranscriptPath(id))
+	return spawned
+}
+
+// orgTree is every session with others recorded under it and, for each
+// name, its parent's. Only an orchestrator (Orchestrator) gets a scorecard:
+// the one in orchestrator.json, and a session that launched or adopted
+// another through ccs (sessions.ParentRec.Launched) that isn't a claude -p
+// run or a teammate. A parent only of those, or only by a handoff brief or
+// a command that named its child, is a worker: it stays in the tree, so
+// what is under it counts for the orchestrator above, but is sent nothing.
 func orgTree() (nodes map[string]*orgNode, parentOf map[string]string, top string) {
 	nodes, parentOf = map[string]*orgNode{}, map[string]string{}
+	spawned := map[string]bool{}
 	for name, p := range sessions.LoadParents().Parents {
 		child := cmp.Or(p.Child, name)
 		if p.Parent == "" || child == p.Parent {
@@ -207,6 +226,20 @@ func orgTree() (nodes map[string]*orgNode, parentOf map[string]string, top strin
 		}
 		n.ID = cmp.Or(n.ID, p.ParentID)
 		n.Kids = append(n.Kids, child)
+		if n.Orchestrator || !p.Launched() {
+			continue
+		}
+		if p.ChildID != "" {
+			s, ok := spawned[p.ChildID]
+			if !ok {
+				s = reportChildSpawned(p.ChildID)
+				spawned[p.ChildID] = s
+			}
+			if s {
+				continue
+			}
+		}
+		n.Orchestrator = true
 	}
 	id, name := reportTopID()
 	if id != "" {
@@ -222,6 +255,7 @@ func orgTree() (nodes map[string]*orgNode, parentOf map[string]string, top strin
 			}
 			nodes[top].ID = id
 		}
+		nodes[top].Orchestrator = true
 	}
 	for _, n := range nodes {
 		slices.Sort(n.Kids)
@@ -506,13 +540,17 @@ type ReportOpts struct {
 }
 
 // errNoOrchestrator: nothing to report on.
-var errNoOrchestrator = errors.New("no orchestrator found: none in orchestrator.json, and no session has launched another through ccs launch or launch_session")
+var errNoOrchestrator = errors.New("no orchestrator found: none in orchestrator.json, and no session has launched or adopted another through ccs launch, launch_session or adopt")
 
 // BuildReport is every orchestrator's scorecard for the period, the top one
 // first.
 func BuildReport(o ReportOpts) ([]Scorecard, error) {
 	nodes, _, top := orgTree()
-	if len(nodes) == 0 {
+	found := false
+	for _, n := range nodes {
+		found = found || n.Orchestrator
+	}
+	if !found {
 		return nil, errNoOrchestrator
 	}
 	events, err := readReportEvents(github.PREventsPath())
@@ -520,7 +558,10 @@ func BuildReport(o ReportOpts) ([]Scorecard, error) {
 		return nil, err
 	}
 	names := make([]string, 0, len(nodes))
-	for n := range nodes {
+	for n, node := range nodes {
+		if !node.Orchestrator {
+			continue // a worker: what is under it counts for the orchestrator above
+		}
 		if (o.Orchestrator == "" && len(o.Names) == 0) || n == o.Orchestrator || slices.Contains(o.Names, n) {
 			names = append(names, n)
 		}

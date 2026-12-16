@@ -17,11 +17,12 @@ import (
 func startFixture(t *testing.T, live map[string]sessions.LiveSession, tree string, ppid int, transcripts map[string]string) {
 	t.Helper()
 	os.Remove(sessions.ParentsPath())
-	oldSessions, oldTree, oldPPID, oldTranscript, oldWait := hookSessions, proc.PsTree, startPPID, startTranscript, startFileWait
+	oldSessions, oldTree, oldPPID, oldTranscript, oldWait, oldEntry := hookSessions, proc.PsTree, startPPID, startTranscript, startFileWait, startEntrypoint
 	t.Cleanup(func() {
-		hookSessions, proc.PsTree, startPPID, startTranscript, startFileWait = oldSessions, oldTree, oldPPID, oldTranscript, oldWait
+		hookSessions, proc.PsTree, startPPID, startTranscript, startFileWait, startEntrypoint = oldSessions, oldTree, oldPPID, oldTranscript, oldWait, oldEntry
 		os.Remove(sessions.ParentsPath())
 	})
+	startEntrypoint = func() string { return "cli" }
 	hookSessions = func() map[string]sessions.LiveSession { return live }
 	proc.PsTree = func() (string, error) { return tree, nil }
 	startPPID = func() int { return ppid }
@@ -44,8 +45,52 @@ func TestSessionStartParentByAncestry(t *testing.T) {
 		"300 200 sh -c ccs hook session-start\n200 150 claude --name kid\n150 100 zsh -c claude --name kid\n100 1 claude", 300, nil)
 	startHook("kid-id", "startup")
 	r := sessions.LoadParents().Parents["kid"]
-	if r.Parent != "orch" || r.ParentID != "orch-id" || r.ChildID != "kid-id" || r.Source != "start" {
-		t.Errorf("kid under orch, recorded at start: %+v", r)
+	if r.Parent != "orch" || r.ParentID != "orch-id" || r.ChildID != "kid-id" || r.Source != "start" || r.Via != sessions.ViaProcess {
+		t.Errorf("kid under orch, recorded at start by its process: %+v", r)
+	}
+	if !r.Launched() {
+		t.Error("a session whose process runs under another's was launched by it")
+	}
+}
+
+// A claude -p run from a session's Bash is a one-shot run, not a session it
+// launched: no record, so its parent isn't made an orchestrator.
+func TestSessionStartSkipsClaudeP(t *testing.T) {
+	startFixture(t, map[string]sessions.LiveSession{"worker-id": live("worker", 100), "run-id": live("", 200)},
+		"300 200 sh -c ccs hook session-start\n200 150 claude -p report\n150 100 zsh -c claude -p report\n100 1 claude", 300, nil)
+	startEntrypoint = func() string { return "sdk-cli" }
+	startHook("run-id", "startup")
+	if f := sessions.LoadParents(); len(f.Parents) != 0 {
+		t.Errorf("no record for a claude -p run: %+v", f.Parents)
+	}
+}
+
+// launch_session records the parent by name before the tab opens and fills
+// in the id once the session registers; when the hook runs first it fills
+// the id in and keeps the launch's record, never one of its own.
+func TestSessionStartFillsAPendingLaunch(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "lead.jsonl")
+	line := fmt.Sprintf(`{"type":"assistant","timestamp":%q,"message":{"content":[{"type":"tool_use","name":"mcp__ccs__launch_session","input":{"name":"kid"}}]}}`,
+		time.Now().UTC().Format(time.RFC3339))
+	os.WriteFile(p, []byte(line+"\n"), 0o600)
+	startFixture(t, map[string]sessions.LiveSession{"lead-id": live("lead", 100), "kid-id": live("kid", 200)},
+		"300 200 sh\n200 1 claude", 300, map[string]string{"lead-id": p})
+	sessions.SetParents([]sessions.ParentRec{{Child: "kid", Parent: "lead", ParentID: "lead-id"}})
+	startHook("kid-id", "startup")
+	r := sessions.LoadParents().Parents["kid"]
+	if r.Parent != "lead" || r.ChildID != "kid-id" || r.Source != "" || !r.Launched() {
+		t.Errorf("the launch's record, with the id filled in: %+v", r)
+	}
+
+	// A launch record from long ago is no pending launch: the hook works
+	// the parent out afresh (here by the launch_session call).
+	os.Remove(sessions.ParentsPath())
+	sessions.SetParentsAt([]sessions.ParentRec{{Child: "kid", Parent: "old", ParentID: "old-id"}}, time.Now().Add(-time.Hour))
+	startHook("kid-id", "startup")
+	r = sessions.LoadParents().Parents["kid"]
+	if r.Parent != "lead" || r.Source != "start" || r.Via != sessions.ViaLaunchSession || !r.Launched() {
+		t.Errorf("found again, by the launch_session call: %+v", r)
 	}
 }
 
@@ -77,8 +122,12 @@ func TestSessionStartParentByTranscript(t *testing.T) {
 		t.Fatal("a resume keeps the parent it has: nothing recorded")
 	}
 	startHook("kid-id", "startup")
-	if r := sessions.LoadParents().Parents["istiod-1-31-upgrade"]; r.Parent != "istiod-upstream-bug-search" || r.ParentID != "worker-id" || r.Source != "start" {
+	r := sessions.LoadParents().Parents["istiod-1-31-upgrade"]
+	if r.Parent != "istiod-upstream-bug-search" || r.ParentID != "worker-id" || r.Source != "start" || r.Via != sessions.ViaCommand {
 		t.Errorf("under the session that just ran open-tab.sh for it: %+v", r)
+	}
+	if r.Launched() {
+		t.Error("a command naming it isn't a ccs launch: it doesn't make its parent an orchestrator")
 	}
 }
 

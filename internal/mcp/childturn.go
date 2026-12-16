@@ -9,6 +9,11 @@ package mcp
 // automatic-notice envelope (never the user's). Every decision, told or
 // skipped, is a child_turn line in pr-events.jsonl. It never prints anything,
 // so it can't stop the turn from ending.
+//
+// Claude Code doesn't run Stop when a turn ends on an API error: it runs
+// StopFailure instead, and `ccs hook stop-failure` (the same code) always
+// tells the parent, naming the error (failureText), with the same parent
+// lookup, debounce and off switch; its child_turn line has failed set.
 
 import (
 	"bufio"
@@ -63,12 +68,63 @@ var closeNotice = regexp.MustCompile(`^(Another Claude session sent a message:\s
 // background task's notification: nobody asked anything by it.
 var harnessPrompt = regexp.MustCompile(`^<(task-notification|system-reminder)>`)
 
-// stopRequest is the part of Claude Code's Stop hook input ccs uses.
+// stopRequest is the part of Claude Code's Stop and StopFailure hook input
+// ccs uses. Claude Code runs StopFailure instead of Stop when a turn ends on
+// an API error; its error fields are kept raw, so a shape ccs doesn't expect
+// loses only them, never the notice.
 type stopRequest struct {
 	SessionID      string `json:"session_id"`
 	TranscriptPath string `json:"transcript_path"`
 	Event          string `json:"hook_event_name"`
 	StopHookActive bool   `json:"stop_hook_active"`
+
+	ErrorType    json.RawMessage `json:"error"`                  // StopFailure: rate_limit, server_error, ...
+	ErrorDetails json.RawMessage `json:"error_details"`          // StopFailure: more about it, when known
+	LastMessage  json.RawMessage `json:"last_assistant_message"` // StopFailure: the error text the conversation shows
+}
+
+// failed: the turn ended on an API error (StopFailure).
+func (r stopRequest) failed() bool { return r.Event == "StopFailure" }
+
+// rawText is a JSON value as one line of clean text: a string's own text,
+// anything else (an object, a number) compact JSON; "" for null or nothing.
+func rawText(raw json.RawMessage) string {
+	if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		var b bytes.Buffer
+		if json.Compact(&b, raw) != nil {
+			return ""
+		}
+		s = b.String()
+	}
+	return strings.Join(strings.Fields(transcript.CleanText(s)), " ")
+}
+
+// failureText names the API error a turn ended on, from the hook's input
+// (its type, the text the conversation shows, its details), else from the
+// transcript's last error, else only that there was one.
+func failureText(req stopRequest, tail turnTail) string {
+	kind, msg, details := rawText(req.ErrorType), rawText(req.LastMessage), rawText(req.ErrorDetails)
+	if msg == "" {
+		msg = strings.Join(strings.Fields(tail.Conv.LastError), " ")
+	}
+	var parts []string
+	if kind != "" {
+		parts = append(parts, kind)
+	}
+	if msg != "" {
+		parts = append(parts, msg)
+	}
+	if details != "" && !strings.Contains(msg, details) {
+		parts = append(parts, details)
+	}
+	if len(parts) == 0 {
+		return "unknown"
+	}
+	return cut(strings.Join(parts, " · "), 200)
 }
 
 // ChildTurnEvent is a child_turn line in pr-events.jsonl.
@@ -87,6 +143,10 @@ type ChildTurnEvent struct {
 	PRs       []TriagePR `json:"prs,omitempty"`
 	Delivered bool       `json:"delivered"`
 	Error     string     `json:"error,omitempty"` // why it wasn't delivered
+	// Failed: the turn ended on an API error (Claude Code's StopFailure
+	// hook, which runs instead of Stop), named in APIError.
+	Failed   bool   `json:"failed,omitempty"`
+	APIError string `json:"api_error,omitempty"`
 }
 
 // childNotices is child-notices.json beside the settings: the orchestrators
@@ -432,10 +492,19 @@ func noticeKey(e ChildTurnEvent, tail turnTail) string {
 	if len(tail.PRActs) > 0 {
 		key += "|" + strings.Join(tail.PRActs, ",")
 	}
-	if tail.Conv.LastError != "" {
+	if tail.Conv.LastError != "" || e.Failed {
 		key += "|error"
 	}
+	if e.Failed {
+		key += "|failed"
+	}
 	return key
+}
+
+// failureWhy is why a turn that ended on an API error is told: always, with
+// the error first and what it did to PRs before it failed after.
+func failureWhy(apiErr string, tail turnTail) []string {
+	return append([]string{"turn ended on an API error: " + apiErr}, tail.PRActs...)
 }
 
 // childTurnText is the notice the parent gets: why first, then where the
@@ -443,7 +512,9 @@ func noticeKey(e ChildTurnEvent, tail turnTail) string {
 func childTurnText(e ChildTurnEvent) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s %s\n", e.Session, strings.Join(e.Why, " · "))
-	if _, told := toldBuckets[e.Bucket]; !told && e.Bucket != "" {
+	// A failed turn's bucket is triage's reading of a transcript that may not
+	// show the error yet, so the error alone says where it stands.
+	if _, told := toldBuckets[e.Bucket]; !told && e.Bucket != "" && !e.Failed {
 		fmt.Fprintf(&b, "now %s", e.Bucket)
 		if e.Reason != "" {
 			fmt.Fprintf(&b, " (%s)", e.Reason)
@@ -524,7 +595,7 @@ func stopHookTurn(stdin io.Reader, now time.Time) <-chan struct{} {
 		return finished
 	}
 	var req stopRequest
-	if json.Unmarshal(raw, &req) != nil || req.Event != "Stop" || req.SessionID == "" || req.StopHookActive {
+	if json.Unmarshal(raw, &req) != nil || (req.Event != "Stop" && !req.failed()) || req.SessionID == "" || req.StopHookActive {
 		close(finished)
 		return finished
 	}
@@ -533,7 +604,7 @@ func stopHookTurn(stdin io.Reader, now time.Time) <-chan struct{} {
 		e, ok := childTurn(req, now)
 		if ok {
 			if err := github.AppendEventLines([]any{e}); err != nil {
-				state.LogActivity("ccs hook stop: couldn't write child_turn for %s: %v", e.Session, err)
+				state.LogActivity("%s: couldn't write child_turn for %s: %v", hookLabel(req), e.Session, err)
 			}
 		}
 	}()
@@ -541,9 +612,17 @@ func stopHookTurn(stdin io.Reader, now time.Time) <-chan struct{} {
 	case <-finished:
 	case <-time.After(stopHookDeadline):
 		// A slow disk or a stuck socket must not hold the turn's end: give up.
-		state.LogActivity("ccs hook stop: gave up on session %s after %s", req.SessionID, stopHookDeadline)
+		state.LogActivity("%s: gave up on session %s after %s", hookLabel(req), req.SessionID, stopHookDeadline)
 	}
 	return finished
+}
+
+// hookLabel is the activity log's name for the hook req came to.
+func hookLabel(req stopRequest) string {
+	if req.failed() {
+		return "ccs hook stop-failure"
+	}
+	return "ccs hook stop"
 }
 
 // stopHookDeadline is the most the Stop hook spends: its real limit, since
@@ -639,18 +718,24 @@ func childTurn(req stopRequest, now time.Time) (ChildTurnEvent, bool) {
 	path := cmpOr(req.TranscriptPath, transcript.TranscriptPath(req.SessionID))
 	tail, err := readTurnTail(path, req.SessionID)
 	if err != nil {
-		state.LogActivity("ccs hook stop: %s: %v", me.Stat.Name, err)
+		state.LogActivity("%s: %s: %v", hookLabel(req), me.Stat.Name, err)
 		return ChildTurnEvent{}, false
 	}
 	e := ChildTurnEvent{At: now.UTC().Format(time.RFC3339), Event: "child_turn", Session: cmpOr(me.Stat.Name, rec.Child), SessionID: req.SessionID, Parent: rec.Parent, ParentID: cmpOr(pid, rec.ParentID)}
+	if req.failed() {
+		e.Failed, e.APIError = true, failureText(req, tail)
+	}
 	skip := func(why string) (ChildTurnEvent, bool) {
 		e.Skipped = why
 		return e, true
 	}
-	if tail.byNotice() {
+	// A failed turn is told even when a notice started it or it messaged the
+	// parent before failing: the parent can't otherwise learn the child is
+	// stuck. A close notice's turn never is: its session is going anyway.
+	if tail.Close || (!e.Failed && tail.byNotice()) {
 		return skip("started by an automatic ccs notice") // telling the parent would cascade up the tree
 	}
-	if ppid != 0 {
+	if ppid != 0 && !e.Failed {
 		socket := parentSocket(ppid)
 		for _, to := range tail.SentTo {
 			if toParent(to, rec.Parent, socket) {
@@ -673,7 +758,9 @@ func childTurn(req stopRequest, now time.Time) (ChildTurnEvent, bool) {
 	standingOrchestrators(rows, reapContext{runningKids: map[string]int{}, hadKids: hadKids()}) // a sub-orchestrator between events isn't done
 	row = rows[0]
 	e.Bucket, e.Reason, e.Last, e.PRs = row.Bucket, row.Reason, row.LastSaid, row.OpenPRs
-	if e.Why = worthTelling(row, tail); len(e.Why) == 0 {
+	if e.Failed {
+		e.Why = failureWhy(e.APIError, tail)
+	} else if e.Why = worthTelling(row, tail); len(e.Why) == 0 {
 		// Idle after routine work, or waiting on CI, a reviewer, its tasks
 		// or a wake-up: nothing the parent can act on, and ccs watch nudges
 		// the child when a check fails.
@@ -703,7 +790,7 @@ func childTurn(req stopRequest, now time.Time) (ChildTurnEvent, bool) {
 	}
 	if err := sendChildTurn(ppid, pid, childTurnText(e)); err != nil {
 		e.Error = err.Error()
-		state.LogActivity("ccs hook stop: couldn't tell %s about %s: %v", rec.Parent, e.Session, err)
+		state.LogActivity("%s: couldn't tell %s about %s: %v", hookLabel(req), rec.Parent, e.Session, err)
 		return e, true
 	}
 	e.Delivered = true

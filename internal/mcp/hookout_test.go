@@ -30,6 +30,7 @@ func TestHookInstallOutput(t *testing.T) {
 	want := "ccs hooks in ~/.claude/settings.json\n" +
 		"  ↻ PermissionRequest  updated\n" +
 		"  + Stop               added\n" +
+		"  + StopFailure        added\n" +
 		"  + SessionStart       added\n" +
 		"  + PreToolUse         added\n" +
 		"  + ConfigChange       added\n" +

@@ -529,3 +529,177 @@ func TestChildTurnQuiet(t *testing.T) {
 		t.Errorf("a told line and a skipped line: %+v", evs)
 	}
 }
+
+// failure is a StopFailure hook input for kid's turn, as Claude Code sends it.
+func failure(path string, fields map[string]any) stopRequest {
+	in := map[string]any{"session_id": "k1", "transcript_path": path, "hook_event_name": "StopFailure"}
+	for k, v := range fields {
+		in[k] = v
+	}
+	b, _ := json.Marshal(in)
+	var req stopRequest
+	json.Unmarshal(b, &req)
+	return req
+}
+
+var rateLimited = map[string]any{"error": "rate_limit", "error_details": "429 Too Many Requests", "last_assistant_message": "API Error: Rate limit reached"}
+
+func TestStopFailureNotice(t *testing.T) {
+	path, sent := childTurnFixture(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	// A turn that would be routine for Stop: ended on an API error, it's told.
+	turn(t, path, now.Add(-2*time.Minute), "rename the helper", say("Renamed the helper."))
+
+	in, _ := json.Marshal(map[string]any{"session_id": "k1", "transcript_path": path, "hook_event_name": "StopFailure", "error": "rate_limit", "error_details": "429 Too Many Requests", "last_assistant_message": "API Error: Rate limit reached"})
+	var out, errb bytes.Buffer
+	if code := RunHook([]string{"stop-failure"}, bytes.NewReader(in), &out, &errb); code != 0 || out.Len() != 0 || errb.Len() != 0 {
+		t.Fatalf("exits 0 and prints nothing: %d %q %q", code, out.String(), errb.String())
+	}
+	if len(*sent) != 1 {
+		t.Fatalf("one notice: %+v", *sent)
+	}
+	n := (*sent)[0]
+	if n.pid != 10 || n.parentID != "b1" {
+		t.Errorf("to boss's pid and id: %+v", n)
+	}
+	if want := "kid turn ended on an API error: rate_limit · API Error: Rate limit reached · 429 Too Many Requests\n"; !strings.HasPrefix(n.text, want) {
+		t.Errorf("the notice names the error first:\n%s", n.text)
+	}
+	if strings.Contains(n.text, "now ") {
+		t.Errorf("no triage bucket for a failed turn:\n%s", n.text)
+	}
+	evs := childEvents(t)
+	if len(evs) != 1 || !evs[0].Failed || !evs[0].Delivered || evs[0].Skipped != "" ||
+		evs[0].APIError != "rate_limit · API Error: Rate limit reached · 429 Too Many Requests" {
+		t.Errorf("one delivered child_turn line marked failed: %+v", evs)
+	}
+
+	// The same failure within the debounce: skipped. Past it: told again.
+	if e, ok := childTurn(failure(path, rateLimited), now.Add(10*time.Second)); told(e, ok) || !e.Failed || !strings.HasPrefix(e.Skipped, "same as the notice") {
+		t.Errorf("a repeat within 30s is skipped: %+v", e)
+	}
+	if e, ok := childTurn(failure(path, rateLimited), now.Add(time.Minute)); !told(e, ok) {
+		t.Errorf("past the window it's told again: %+v", e)
+	}
+	// A Stop notice in the window doesn't hide a failure: another key.
+	turn(t, path, now, "carry on", say("All done."))
+	if e, ok := childTurn(stop(path), now.Add(2*time.Minute)); !told(e, ok) {
+		t.Fatalf("done is told: %+v", e)
+	}
+	if e, ok := childTurn(failure(path, rateLimited), now.Add(2*time.Minute+time.Second)); !told(e, ok) {
+		t.Errorf("a failure after a done notice is told: %+v", e)
+	}
+
+	// Turned off for boss: skipped, and the line says so.
+	SetChildNotices("boss", false, now)
+	if e, ok := childTurn(failure(path, rateLimited), now.Add(time.Hour)); told(e, ok) || e.Skipped != "notices off for boss" || !e.Failed {
+		t.Errorf("off for boss: skipped: %+v", e)
+	}
+	SetChildNotices("boss", true, now)
+
+	// No running parent: the line says so, nothing sent.
+	*sent = nil
+	live := hookSessions
+	hookSessions = func() map[string]sessions.LiveSession { return map[string]sessions.LiveSession{"k1": live()["k1"]} }
+	if e, ok := childTurn(failure(path, rateLimited), now.Add(2*time.Hour)); !ok || e.Delivered || e.Error != "parent not running" || len(*sent) != 0 {
+		t.Errorf("parent not running: %+v", e)
+	}
+}
+
+func TestStopFailureTellsWhatStopSkips(t *testing.T) {
+	path, sent := childTurnFixture(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	at := now.Add(-2 * time.Minute)
+
+	// Started by a ccs watch nudge: Stop skips it, a failure is told.
+	turn(t, path, at, strings.Replace(viaCCSMsg, "the user, via ccs", "ccs watch", 1), say("Looking at the check."))
+	if e, ok := childTurn(stop(path), now); told(e, ok) {
+		t.Errorf("Stop: a nudge's turn isn't told: %+v", e)
+	}
+	if e, ok := childTurn(failure(path, rateLimited), now); !told(e, ok) {
+		t.Errorf("StopFailure: a nudge's turn that failed is told: %+v", e)
+	}
+	// It messaged the parent, then failed: told, since the message can't say it failed.
+	turn(t, path, at, "open the PR", say("Sent."), map[string]any{"type": "tool_use", "name": "SendMessage", "input": map[string]any{"to": "boss", "message": "on it"}})
+	if e, ok := childTurn(failure(path, map[string]any{"error": "server_error"}), now.Add(time.Hour)); !told(e, ok) || e.APIError != "server_error" {
+		t.Errorf("a turn that messaged the parent and failed is told: %+v", e)
+	}
+	// A close notice's turn: never told, failed or not.
+	turn(t, path, at, "Another Claude session sent a message:\n<cross-session-message from-name=\"ccs close\">\n[x]\n\nwrap up\n</cross-session-message>", say("Wrapping up."))
+	if e, ok := childTurn(failure(path, rateLimited), now.Add(2*time.Hour)); told(e, ok) {
+		t.Errorf("a close notice's turn isn't told: %+v", e)
+	}
+	if len(*sent) != 2 {
+		t.Errorf("two notices in all: %d", len(*sent))
+	}
+}
+
+func TestFailureText(t *testing.T) {
+	path, _ := childTurnFixture(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	at := now.Add(-2 * time.Minute)
+	// The payload names nothing: the transcript's last API error does.
+	apiErr := map[string]any{"type": "assistant", "timestamp": at.Add(80 * time.Second).Format(time.RFC3339Nano), "isApiErrorMessage": true, "apiErrorStatus": 529, "error": "overloaded", "message": map[string]any{"role": "assistant", "content": []map[string]any{say("API Error: overloaded")}}}
+	writeLines(t, path, userLine(at, "go", false), apiErr)
+	tail, err := readTurnTail(path, "k1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		fields map[string]any
+		want   string
+	}{
+		{nil, tail.Conv.LastError},
+		{map[string]any{"error": "server_error"}, "server_error · " + tail.Conv.LastError},
+		{map[string]any{"error": "billing_error", "last_assistant_message": "API Error: \x1b[31mcredit\x1b]8;;https://x\x07 low\x1b[0m"}, "billing_error · API Error: credit low"},
+		{map[string]any{"error": "invalid_request", "error_details": map[string]any{"status": 400}}, "invalid_request · " + tail.Conv.LastError + ` · {"status":400}`},
+		{map[string]any{"last_assistant_message": "API Error: 529 Overloaded", "error_details": "529 Overloaded"}, "API Error: 529 Overloaded"},
+	} {
+		if got := failureText(failure(path, c.fields), tail); got != c.want {
+			t.Errorf("%v: %q, want %q", c.fields, got, c.want)
+		}
+	}
+	if tail.Conv.LastError == "" {
+		t.Error("the fixture has an API error")
+	}
+	if got := failureText(failure(path, map[string]any{"error": 7}), turnTail{}); got != "7" {
+		t.Errorf("a number: %q", got)
+	}
+	if got := failureText(failure(path, nil), turnTail{}); got != "unknown" {
+		t.Errorf("nothing at all: %q", got)
+	}
+}
+
+func TestStopFailureHookInstalled(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if _, err := editHookSettings(path, true); err != nil {
+		t.Fatal(err)
+	}
+	var s struct {
+		Hooks map[string][]map[string]any `json:"hooks"`
+	}
+	b, _ := os.ReadFile(path)
+	json.Unmarshal(b, &s)
+	fails := s.Hooks["StopFailure"]
+	if len(fails) != 1 || !isOurHookFor(fails[0], "stop-failure") || isOurHookFor(fails[0], "stop") || fails[0]["matcher"] != nil {
+		t.Errorf("StopFailure runs ccs hook stop-failure for every error type: %s", b)
+	}
+	if stops := s.Hooks["Stop"]; len(stops) != 1 || isOurHookFor(stops[0], "stop-failure") {
+		t.Errorf("Stop keeps its own: %s", b)
+	}
+	st, err := hookStatusIn(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range st {
+		if h.Event == "StopFailure" && (!h.Installed || h.Stale) {
+			t.Errorf("status: StopFailure installed: %+v", h)
+		}
+	}
+	if _, err := editHookSettings(path, false); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path); strings.Contains(string(b), "StopFailure") {
+		t.Errorf("uninstall removes it: %s", b)
+	}
+}

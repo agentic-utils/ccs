@@ -151,6 +151,9 @@ func RunHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "stop":
 		stopHook(stdin, time.Now())
 		return 0 // never fail the turn's end, and print nothing: output could keep it going
+	case "stop-failure":
+		stopHook(stdin, time.Now()) // StopFailure, Stop's twin for a turn ended by an API error
+		return 0                    // Claude Code ignores its output and exit code; print nothing all the same
 	case "session-start":
 		sessionStartHook(stdin, time.Now())
 		return 0 // never fail a session's start, and print nothing: it would become its context
@@ -197,7 +200,7 @@ func RunHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 2
 }
 
-const hookUsage = "usage: ccs hook permission | ccs hook agy-question | ccs hook agy-inbox | ccs hook codex-question | ccs hook stop | ccs hook session-start | ccs hook pre-tool | ccs hook config-change | ccs hook child-notices on|off [--orchestrator <name>] | ccs hook install [--agy|--codex] [--print] | ccs hook uninstall [--agy|--codex] | ccs hook status"
+const hookUsage = "usage: ccs hook permission | ccs hook agy-question | ccs hook agy-inbox | ccs hook codex-question | ccs hook stop | ccs hook stop-failure | ccs hook session-start | ccs hook pre-tool | ccs hook config-change | ccs hook child-notices on|off [--orchestrator <name>] | ccs hook install [--agy|--codex] [--print] | ccs hook uninstall [--agy|--codex] | ccs hook status"
 
 // runChildNotices is `ccs hook child-notices on|off`: whether an
 // orchestrator (the calling session, unless --orchestrator names one) is
@@ -564,13 +567,15 @@ type ourHook struct {
 }
 
 // ourHooks: the permission prompt hand-off to ccs serve, the child-turn
-// notice to a session's orchestrator, and recording a new session's parent
-// when it starts, warning a session about to act on a PR or Slack thread
-// another session owns, and noting that a session reloaded its settings
-// (reload.go).
+// notice to a session's orchestrator (Stop, and StopFailure, which Claude
+// Code runs instead of Stop when a turn ends on an API error), and
+// recording a new session's parent when it starts, warning a session about
+// to act on a PR or Slack thread another session owns, and noting that a
+// session reloaded its settings (reload.go).
 var ourHooks = []ourHook{
 	{Event: "PermissionRequest", Sub: "permission", Timeout: hookTimeout, Matcher: "*"},
 	{Event: "Stop", Sub: "stop", Timeout: hookTimeout},
+	{Event: "StopFailure", Sub: "stop-failure", Timeout: hookTimeout},
 	{Event: "SessionStart", Sub: "session-start", Timeout: hookTimeout},
 	{Event: "PreToolUse", Sub: "pre-tool", Timeout: hookTimeout, Matcher: preToolMatcher},
 	{Event: "ConfigChange", Sub: "config-change", Timeout: hookTimeout},

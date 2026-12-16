@@ -209,6 +209,7 @@ func sessionLabel(id string, s sessions.LiveSession) string {
 var hookWatchdog = map[string]time.Duration{
 	"permission":    HookTimeout - 30*time.Second, // hookMaxWait ends it a minute short of Claude Code's limit
 	"stop":          30 * time.Second,             // stopHookDeadline
+	"stop-failure":  30 * time.Second,             // stopHookDeadline
 	"agy-inbox":     8 * time.Second,              // below agyInboxTimeout
 	"session-start": 30 * time.Second,             // sessionStartDeadline
 	"pre-tool":      30 * time.Second,             // preToolDeadline

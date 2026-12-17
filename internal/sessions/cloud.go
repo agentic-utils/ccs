@@ -48,11 +48,45 @@ type CloudSession struct {
 	// Source is how it was found: "" for ccs launch --cloud, SourceTranscript
 	// for a launch read from its parent's transcript (RecordTranscriptClouds).
 	Source string `json:"source,omitempty"`
+	// Dismissed is when the user put it away (^X K on its row): it still
+	// runs on claude.ai, but nothing lists it. The record stays, so the
+	// transcript that launched it doesn't add it again.
+	Dismissed time.Time `json:"dismissed,omitzero"`
 }
 
 // CloudFile is cloud-sessions.json.
 type CloudFile struct {
 	Sessions []CloudSession `json:"sessions"`
+}
+
+// Shown is f less the sessions the user dismissed: what every view lists.
+func (f CloudFile) Shown() CloudFile {
+	return CloudFile{Sessions: slices.DeleteFunc(slices.Clone(f.Sessions), func(s CloudSession) bool { return !s.Dismissed.IsZero() })}
+}
+
+// DismissCloud puts the recorded cloud session id away: it carries on on
+// claude.ai (nothing here can stop it), but no view lists it again.
+func DismissCloud(id string) (CloudSession, error) {
+	var got CloudSession
+	err := WithCloud(func(c *CloudFile) bool {
+		for i, s := range c.Sessions {
+			if s.ID == id {
+				if s.Dismissed.IsZero() {
+					c.Sessions[i].Dismissed = time.Now().UTC()
+				}
+				got = c.Sessions[i]
+				return true
+			}
+		}
+		return false
+	})
+	if err == nil && got.ID == "" {
+		err = fmt.Errorf("no cloud session %s is recorded", id)
+	}
+	if err == nil {
+		state.LogActivity("cloud %s dismissed: no longer listed (%s)", got.Name, got.URL)
+	}
+	return got, err
 }
 
 // CloudKeep is how long a cloud session stays recorded after it started.
@@ -71,6 +105,9 @@ func LoadCloud() CloudFile {
 	}
 	for i, s := range f.Sessions {
 		s.Name, s.Parent, s.Cwd, s.Repo = transcript.CleanText(s.Name), transcript.CleanText(s.Parent), transcript.CleanText(s.Cwd), transcript.CleanText(s.Repo)
+		if s.Source == SourceTranscript && s.Name == oldShortName(s.ID) {
+			s.Name = idName(s.ID) // named before idName: every id starts alike
+		}
 		f.Sessions[i] = s
 	}
 	f.Sessions = slices.DeleteFunc(f.Sessions, func(s CloudSession) bool { return !cloudID.MatchString(s.ID) })
@@ -451,13 +488,26 @@ func transcriptClouds(convs []transcript.Conversation, c CloudFile, now time.Tim
 	return out
 }
 
-// cloudShortName is l's name when it is a session name, else cloud- and
-// the first 8 characters of its id after session_.
+// cloudShortName is l's name when it is a session name, else idName.
 func cloudShortName(l transcript.CloudLaunch) string {
 	if l.Name != "" && state.SessionName.MatchString(l.Name) {
 		return l.Name
 	}
-	id := strings.TrimPrefix(l.ID, "session_")
+	return idName(l.ID)
+}
+
+// idName is cloud- and the last 8 characters of id: ids start alike
+// (session_01QUnP8 on every one seen), so their start named many sessions
+// the same.
+func idName(id string) string {
+	id = strings.TrimPrefix(id, "session_")
+	return "cloud-" + id[max(0, len(id)-8):]
+}
+
+// oldShortName is the name an older ccs gave a launch with none: cloud- and
+// the first 8 characters of its id.
+func oldShortName(id string) string {
+	id = strings.TrimPrefix(id, "session_")
 	return "cloud-" + id[:min(8, len(id))]
 }
 

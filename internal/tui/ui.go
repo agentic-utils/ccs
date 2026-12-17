@@ -2122,6 +2122,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case cloudOpenMsg:
 		m.applyCloudOpen(msg)
 		return m, nil
+	case cloudDismissedMsg:
+		m.applyCloudDismissed(msg)
+		return m, nil
 	case launchFocusMsg:
 		m.applyLaunchFocus(msg)
 		m.searchAfterOpen(msg.found)
@@ -2955,7 +2958,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if k == "^x k" && len(m.filtered) > 0 && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.kill", stats.Key)
 			m.helpOpen = false
-			if conv := m.filtered[m.cursor].conv; m.stoppable(conv.SessionID) {
+			if conv := m.filtered[m.cursor].conv; isCloudRow(conv) {
+				return m, dismissCloudCmd(conv)
+			} else if m.stoppable(conv.SessionID) {
 				m.confirmStop = conv.SessionID
 			} else {
 				m.errorMsg = "^X K stops a live session in a terminal tab, or a background one; this one isn't"
@@ -4048,7 +4053,9 @@ func (m model) shortcuts() [][2]string {
 	add(sel, "^X X", "shrink its file, keeping the dialogue; asks first, loses /rewind")
 	if sel {
 		id := m.filtered[m.cursor].conv.SessionID
-		if _, bg := m.bg[id]; bg && m.stoppable(id) {
+		if isCloudRow(m.filtered[m.cursor].conv) {
+			add(true, "^X K", "take this cloud session off the list, at once (it carries on on claude.ai)")
+		} else if _, bg := m.bg[id]; bg && m.stoppable(id) {
 			add(true, "^X K", "stop this background session; asks first")
 		} else if m.stoppable(id) {
 			add(true, "^X K", "close this session and its tab after a turn (2m at most) to hand its todos over; asks first, f stops it at once")

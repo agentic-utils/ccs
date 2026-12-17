@@ -82,6 +82,24 @@ func TestCloudSessionsAreListedUnderTheirParent(t *testing.T) {
 	if m.cursorOf(row) < 0 {
 		t.Error("a refresh dropped the cloud row")
 	}
+
+	// ^X K takes it off the list at once, asking nothing, and it stays off
+	// once the records are read again.
+	m.cursor = m.cursorOf(row)
+	m, cmd = chord(m, "k")
+	if cmd == nil || m.prompting() {
+		t.Fatalf("^X K on a cloud row dismisses it at once: %q", m.errorMsg)
+	}
+	m = run(m, cmd)
+	if m.cursorOf(row) >= 0 || !strings.Contains(m.errorMsg, "made-up-cloud is off the list") {
+		t.Fatalf("the row is gone: %q", m.errorMsg)
+	}
+	m.launchLoaded = false
+	m.reloadParents()
+	m.applyCloud()
+	if m.cursorOf(row) >= 0 {
+		t.Error("reading the records again brought it back")
+	}
 }
 
 func mustItem(t *testing.T, m model, id string) int {

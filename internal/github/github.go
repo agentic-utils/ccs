@@ -913,7 +913,7 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 	var open, merged []WatchedPR
 	if opts.quick == nil {
 		var err error
-		if open, err = searchPRs(author, owner, "--state", "open"); err != nil {
+		if open, err = searchOpenPRs(author, owner); err != nil {
 			return fmt.Errorf("open PRs: %w", err)
 		}
 		since := max(old.Started.Unix(), now.Add(-MergedWindow).Unix())
@@ -1549,7 +1549,7 @@ func sharedSearch(author string, now time.Time) ([]WatchedPR, error) {
 	if err := WriteJSON(prsSearchPath(), f); err != nil { // the try counts even if this process dies in it
 		return nil, err
 	}
-	prs, err := searchPRs(author, "", "--state", "open")
+	prs, err := searchOpenPRs(author, "")
 	if err != nil {
 		if !f.Updated.IsZero() {
 			state.LogActivity("all PRs: using the author-wide search from %s: %v", f.Updated.Format(time.RFC3339), err)
@@ -1576,6 +1576,12 @@ func defaultAuthor(author *string) error {
 	}
 	*author = login
 	return nil
+}
+
+// Filter at GitHub so archived repositories cannot crowd active PRs out
+// of the search limit. Merged history still includes archived repositories.
+func searchOpenPRs(author, owner string) ([]WatchedPR, error) {
+	return searchPRs(author, owner, "--archived=false", "--state", "open")
 }
 
 // searchPRs is gh search prs for author's PRs in the repos of owner (an
@@ -2944,7 +2950,7 @@ func rowRank(r PRRow) int {
 // FetchOpenPRs asks GitHub (REST) for the author's open PRs; one that
 // couldn't be read is left out. Stubbed in tests.
 var FetchOpenPRs = func(author, owner string) (map[string]*WatchedPR, error) {
-	open, err := searchPRs(author, owner, "--state", "open")
+	open, err := searchOpenPRs(author, owner)
 	if err != nil {
 		return nil, err
 	}

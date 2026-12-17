@@ -72,12 +72,11 @@ func TestSearchTextLeavesOutArtifactNotice(t *testing.T) {
 		t.Errorf("full: %q", text)
 	}
 	prev := conv
-	prev.SearchText = text
 	prev.SearchLower = strings.ToLower(text)
 	next := conv
 	next.Messages = append(append([]Message{}, conv.Messages...), Message{Role: "user", Text: peerWith("planner", "and the docs\n\n"+testNotice)})
-	got, lower := appendedSearchText(&prev, &next)
-	if got != SearchTextOf(next) || lower != strings.ToLower(got) {
+	got := appendedSearchText(&prev, &next)
+	if got != strings.ToLower(SearchTextOf(next)) {
 		t.Errorf("incremental differs from full: %q", got)
 	}
 	if strings.Contains(got, "pages by other people") {

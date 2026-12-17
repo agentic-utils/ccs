@@ -2,7 +2,6 @@ package transcript
 
 import (
 	"os"
-	"strings"
 	"sync/atomic"
 )
 
@@ -62,8 +61,7 @@ func parseSubagentWhole(path, parentID, name, cwd string) (*Conversation, error)
 		if conv.Cwd == "unknown" && cwd != "" {
 			conv.Cwd = cwd
 		}
-		conv.SearchText = SearchTextOf(*conv) // with its kind and title
-		conv.SearchLower = strings.ToLower(conv.SearchText)
+		conv.SearchLower = SearchLowerOf(*conv) // with its kind and title
 	}
 	ParseCacheMu.Lock()
 	ParseCache[path] = parsedFile{info.Size(), info.ModTime(), conv}

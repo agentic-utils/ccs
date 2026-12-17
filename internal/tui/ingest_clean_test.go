@@ -95,7 +95,7 @@ func assertCleanConv(t *testing.T, conv transcript.Conversation) {
 			strings.HasPrefix(path, ".Queue[") && strings.HasSuffix(path, ".key") || strings.HasPrefix(path, ".queueTaken[") { // queue keys: matched, never drawn
 			return
 		}
-		if path == ".SearchText" || path == ".SearchLower" {
+		if path == ".SearchLower" {
 			s = strings.ReplaceAll(s, transcript.SearchSep, "") // its own part separator, never drawn
 		}
 		if anyControl(s) {

@@ -50,8 +50,8 @@ func TestDeleteConversation(t *testing.T) {
 	}
 
 	items := []listItem{
-		{conv: conv1, searchText: "test1"},
-		{conv: conv2, searchText: "test2"},
+		{conv: conv1},
+		{conv: conv2},
 	}
 
 	// Create model with test data
@@ -116,9 +116,9 @@ func TestDeleteConversationInvalidIndex(t *testing.T) {
 
 func TestUpdateFilterIncrementalNarrowing(t *testing.T) {
 	items := []listItem{
-		{conv: transcript.Conversation{SessionID: "1"}, searchText: "auth gateway", searchLower: "auth gateway"},
-		{conv: transcript.Conversation{SessionID: "2"}, searchText: "auth service", searchLower: "auth service"},
-		{conv: transcript.Conversation{SessionID: "3"}, searchText: "billing", searchLower: "billing"},
+		{conv: transcript.Conversation{SessionID: "1"}, searchLower: "auth gateway"},
+		{conv: transcript.Conversation{SessionID: "2"}, searchLower: "auth service"},
+		{conv: transcript.Conversation{SessionID: "3"}, searchLower: "billing"},
 	}
 	m := initialModel(items, "", nil)
 
@@ -142,9 +142,9 @@ func TestUpdateFilterIncrementalNarrowing(t *testing.T) {
 
 func TestUpdateFilter(t *testing.T) {
 	items := []listItem{
-		{conv: transcript.Conversation{SessionID: "test-1"}, searchText: "Hello World foo", searchLower: "hello world foo"},
-		{conv: transcript.Conversation{SessionID: "test-2"}, searchText: "Goodbye World bar", searchLower: "goodbye world bar"},
-		{conv: transcript.Conversation{SessionID: "test-3"}, searchText: "Hello bar baz", searchLower: "hello bar baz"},
+		{conv: transcript.Conversation{SessionID: "test-1"}, searchLower: "hello world foo"},
+		{conv: transcript.Conversation{SessionID: "test-2"}, searchLower: "goodbye world bar"},
+		{conv: transcript.Conversation{SessionID: "test-3"}, searchLower: "hello bar baz"},
 	}
 
 	m := initialModel(items, "", nil)
@@ -202,7 +202,7 @@ func TestSidebarRowFormat(t *testing.T) {
 		},
 	}
 
-	item := listItem{conv: conv, searchText: ""}
+	item := listItem{conv: conv}
 	m := initialModel([]listItem{item}, "", nil)
 
 	// Test selected formatting
@@ -263,9 +263,9 @@ func TestNamedSessionHasNoMark(t *testing.T) {
 
 func TestUpdateKeyboardNavigation(t *testing.T) {
 	items := []listItem{
-		{conv: transcript.Conversation{SessionID: "test-1"}, searchText: "first"},
-		{conv: transcript.Conversation{SessionID: "test-2"}, searchText: "second"},
-		{conv: transcript.Conversation{SessionID: "test-3"}, searchText: "third"},
+		{conv: transcript.Conversation{SessionID: "test-1"}},
+		{conv: transcript.Conversation{SessionID: "test-2"}},
+		{conv: transcript.Conversation{SessionID: "test-3"}},
 	}
 
 	m := initialModel(items, "", nil)
@@ -335,7 +335,6 @@ func TestUpdateDeleteConfirmation(t *testing.T) {
 				Cwd:       "/test",
 				Messages:  []transcript.Message{{Role: "user", Text: "test message"}},
 			},
-			searchText: "test",
 		},
 		{
 			conv: transcript.Conversation{
@@ -343,7 +342,6 @@ func TestUpdateDeleteConfirmation(t *testing.T) {
 				Cwd:       "/test2",
 				Messages:  []transcript.Message{{Role: "user", Text: "keep message"}},
 			},
-			searchText: "keep",
 		},
 	}
 
@@ -396,7 +394,7 @@ func TestUpdateDeleteConfirmation(t *testing.T) {
 
 func TestUpdateCtrlU(t *testing.T) {
 	items := []listItem{
-		{conv: transcript.Conversation{SessionID: "test-1"}, searchText: "hello"},
+		{conv: transcript.Conversation{SessionID: "test-1"}},
 	}
 
 	m := initialModel(items, "initial query", nil)
@@ -425,7 +423,6 @@ func TestViewRendering(t *testing.T) {
 					{Role: "user", Text: "test message", Ts: "2024-01-15T10:00:00Z"},
 				},
 			},
-			searchText: "test",
 		},
 	}
 
@@ -524,7 +521,6 @@ func TestDeleteConversationFullFlow(t *testing.T) {
 				FilePath:  file1,
 				Messages:  []transcript.Message{{Role: "user", Text: "delete this"}},
 			},
-			searchText: "delete",
 		},
 		{
 			conv: transcript.Conversation{
@@ -532,7 +528,6 @@ func TestDeleteConversationFullFlow(t *testing.T) {
 				FilePath:  file2,
 				Messages:  []transcript.Message{{Role: "user", Text: "keep this"}},
 			},
-			searchText: "keep",
 		},
 	}
 
@@ -1923,7 +1918,7 @@ func spacedModel(t *testing.T) model {
 		for n := range 8 {
 			c.Messages = append(c.Messages, transcript.Message{Role: "user", Text: "deploy step " + string(rune('a'+n))})
 		}
-		c.SearchText = ""
+		c.SearchLower = ""
 		m.items[i] = buildItems([]transcript.Conversation{c})[0]
 	}
 	m.textInput.SetValue("")
@@ -2004,7 +1999,7 @@ func TestPaddedSearchMatchesUnpadded(t *testing.T) {
 		p.updateFilter()
 		c := m.filtered[0].conv
 		c.Messages = append(c.Messages, transcript.Message{Role: "assistant", Text: "deployed"})
-		c.SearchText = ""
+		c.SearchLower = ""
 		m.applyLive([]transcript.Conversation{c})
 		p.applyLive([]transcript.Conversation{c})
 		if got, want := startOrder(m), startOrder(p); got != want || len(m.filtered) != 3 {

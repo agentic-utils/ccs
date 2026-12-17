@@ -93,9 +93,13 @@ type Conversation struct {
 	// latest seen; "" when none was.
 	Plan string `json:"plan,omitempty"`
 
-	// Built once at parse and shared through parseCache, so a refresh
-	// doesn't rebuild the search text of unchanged conversations.
-	SearchText, SearchLower string
+	// SearchLower is the search text (SearchTextOf) lower-cased, built once
+	// at parse and shared through ParseCache, so a refresh doesn't rebuild
+	// it for unchanged conversations. Only the lower-cased copy is kept:
+	// matching never needs the original case, and a second copy of every
+	// message beside Messages was a quarter of the list's heap.
+	// SearchTextOf builds the original on demand (ccs --dump).
+	SearchLower string
 
 	// Incremental parsing state: bytes consumed up to the last complete line,
 	// and whether a user line was seen (it decides Spawned).
@@ -451,8 +455,7 @@ func ParseConversationUncached(path string, info os.FileInfo) (*Conversation, er
 		return nil, nil
 	}
 	FinishParse(conv)
-	conv.SearchText = SearchTextOf(*conv)
-	conv.SearchLower = strings.ToLower(conv.SearchText)
+	conv.SearchLower = SearchLowerOf(*conv)
 	return conv, nil
 }
 
@@ -518,7 +521,7 @@ func ParseAppended(prev *Conversation) (*Conversation, error) {
 	FinishParse(&c)
 	// Rebuilt exactly as a full parse would, and only when something it
 	// covers changed: most appends are tool calls with no searchable text.
-	c.SearchText, c.SearchLower = appendedSearchText(prev, &c)
+	c.SearchLower = appendedSearchText(prev, &c)
 	if info, err := file.Stat(); err == nil {
 		ParseCacheMu.Lock()
 		ParseCache[c.FilePath] = parsedFile{c.Size, info.ModTime(), &c}
@@ -527,29 +530,27 @@ func ParseAppended(prev *Conversation) (*Conversation, error) {
 	return &c, nil
 }
 
-// appendedSearchText returns c's search text, identical to searchTextOf(c).
-// When only messages were added it extends prev's instead: searchTextOf ends
-// with the last timestamp, so swap that suffix for the new messages and the
-// new timestamp, lowercasing just the new part. Anything else rebuilds.
-func appendedSearchText(prev, c *Conversation) (string, string) {
-	if len(c.Messages) == len(prev.Messages) && c.Title == prev.Title && c.Cwd == prev.Cwd && c.FirstTimestamp == prev.FirstTimestamp {
-		return prev.SearchText, prev.SearchLower
+// appendedSearchText returns c's lower-cased search text, identical to
+// SearchLowerOf(c). When only messages were added it extends prev's instead:
+// SearchTextOf ends with the last timestamp, so swap that suffix for the new
+// messages and the new timestamp, lowercasing just the new part. Anything
+// else rebuilds.
+func appendedSearchText(prev, c *Conversation) string {
+	if len(c.Messages) == len(prev.Messages) && c.Title == prev.Title && c.Cwd == prev.Cwd && c.FirstTimestamp == prev.FirstTimestamp && prev.SearchLower != "" {
+		return prev.SearchLower
 	}
-	oldTail := SearchSep + FormatTimestamp(prev.LastTimestamp)
-	oldTailLower := strings.ToLower(oldTail)
+	oldTail := strings.ToLower(SearchSep + FormatTimestamp(prev.LastTimestamp))
 	if len(c.Messages) > len(prev.Messages) && c.Title == prev.Title && c.Cwd == prev.Cwd && c.FirstTimestamp == prev.FirstTimestamp &&
-		strings.HasSuffix(prev.SearchText, oldTail) && strings.HasSuffix(prev.SearchLower, oldTailLower) {
+		strings.HasSuffix(prev.SearchLower, oldTail) {
 		parts := make([]string, 0, len(c.Messages)-len(prev.Messages)+1)
 		for _, msg := range c.Messages[len(prev.Messages):] {
 			parts = append(parts, StripArtifactNotice(msg.Text)) // addressed to the model: no search should find it
 		}
 		parts = append(parts, FormatTimestamp(c.LastTimestamp))
 		add := SearchSep + strings.Join(parts, SearchSep)
-		return strings.TrimSuffix(prev.SearchText, oldTail) + add,
-			strings.TrimSuffix(prev.SearchLower, oldTailLower) + strings.ToLower(add)
+		return strings.TrimSuffix(prev.SearchLower, oldTail) + strings.ToLower(add)
 	}
-	text := SearchTextOf(*c)
-	return text, strings.ToLower(text)
+	return SearchLowerOf(*c)
 }
 
 // consumeLines parses JSONL records from r into conv. complete counts bytes
@@ -1941,6 +1942,37 @@ func SearchTextOf(conv Conversation) string {
 	return strings.Join(parts, SearchSep)
 }
 
+// SearchLowerOf is strings.ToLower(SearchTextOf(conv)), built part by part
+// into one buffer, so a parse never holds the original-case text and its
+// lower-cased copy at once. The same result: SearchSep is ASCII, and
+// strings.ToLower maps rune by rune, so lowering the parts and joining them
+// is lowering the joined text (an invalid byte decodes alone either way).
+func SearchLowerOf(conv Conversation) string {
+	head := conv.SessionID
+	if conv.Kind != "" {
+		head += " " + conv.Kind
+	}
+	parts := make([]string, 0, len(conv.Messages)+5)
+	parts = append(parts, head, conv.Title, conv.Cwd, FormatTimestamp(conv.FirstTimestamp))
+	for _, msg := range conv.Messages {
+		parts = append(parts, StripArtifactNotice(msg.Text))
+	}
+	parts = append(parts, FormatTimestamp(conv.LastTimestamp))
+	n := len(SearchSep) * (len(parts) - 1)
+	for _, p := range parts {
+		n += len(p)
+	}
+	var b strings.Builder
+	b.Grow(n) // ToLower can change a part's length (İ), so this is a hint
+	for i, p := range parts {
+		if i > 0 {
+			b.WriteString(SearchSep)
+		}
+		b.WriteString(strings.ToLower(p))
+	}
+	return b.String()
+}
+
 // SearchSep separates the parts of a session's search text (its id/title/
 // project, each message, the last timestamp), so a multi-word query can
 // require every word in the same part, as HITS counts them.
@@ -2373,8 +2405,7 @@ func parseCodexUncached(path string, info os.FileInfo) (*Conversation, error) {
 	cleanSince(conv, m) // the last record's additions, and the title
 	conv.ParsedBytes = conv.Size
 	FinishParse(conv)
-	conv.SearchText = SearchTextOf(*conv)
-	conv.SearchLower = strings.ToLower(conv.SearchText)
+	conv.SearchLower = SearchLowerOf(*conv)
 	return conv, nil
 }
 

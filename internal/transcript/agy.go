@@ -779,7 +779,6 @@ func parseAgyUncached(path string, info os.FileInfo) (*Conversation, error) {
 	}
 	conv.ParsedBytes = conv.Size
 	FinishParse(conv)
-	conv.SearchText = SearchTextOf(*conv)
-	conv.SearchLower = strings.ToLower(conv.SearchText)
+	conv.SearchLower = SearchLowerOf(*conv)
 	return conv, nil
 }

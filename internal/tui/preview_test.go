@@ -104,8 +104,8 @@ func TestHighlight(t *testing.T) {
 
 func TestPreviewLinesCachedUntilSelectionOrQueryChanges(t *testing.T) {
 	items := []listItem{
-		{conv: transcript.Conversation{SessionID: "s1", Messages: []transcript.Message{{Role: "user", Text: "alpha"}}}, searchText: "alpha"},
-		{conv: transcript.Conversation{SessionID: "s2", Messages: []transcript.Message{{Role: "user", Text: "beta"}}}, searchText: "beta"},
+		{conv: transcript.Conversation{SessionID: "s1", Messages: []transcript.Message{{Role: "user", Text: "alpha"}}}},
+		{conv: transcript.Conversation{SessionID: "s2", Messages: []transcript.Message{{Role: "user", Text: "beta"}}}},
 	}
 	m := initialModel(items, "", nil)
 
@@ -166,7 +166,7 @@ func TestRenderPreview(t *testing.T) {
 		},
 	}
 
-	item := listItem{conv: conv, searchText: "test"}
+	item := listItem{conv: conv}
 	m := initialModel([]listItem{item}, "query", nil)
 
 	preview := m.renderPreview(item, 20)

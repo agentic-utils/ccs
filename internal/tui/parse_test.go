@@ -51,28 +51,28 @@ func TestBuildItems(t *testing.T) {
 	}
 
 	// Search text should contain all user messages
-	if !strings.Contains(items[0].searchText, "first message") || !strings.Contains(items[0].searchText, "second message") {
-		t.Errorf("search text should contain all user messages, got %q", items[0].searchText)
+	if !strings.Contains(items[0].searchLower, "first message") || !strings.Contains(items[0].searchLower, "second message") {
+		t.Errorf("search text should contain all user messages, got %q", items[0].searchLower)
 	}
 
 	// Search text should also contain assistant messages (findable by what Claude said)
-	if !strings.Contains(items[0].searchText, "response 1") || !strings.Contains(items[0].searchText, "response 2") {
-		t.Errorf("search text should contain assistant messages, got %q", items[0].searchText)
+	if !strings.Contains(items[0].searchLower, "response 1") || !strings.Contains(items[0].searchLower, "response 2") {
+		t.Errorf("search text should contain assistant messages, got %q", items[0].searchLower)
 	}
 
 	// Search text should contain session ID
-	if !strings.Contains(items[0].searchText, "session1") {
-		t.Errorf("search text should contain session ID, got %q", items[0].searchText)
+	if !strings.Contains(items[0].searchLower, "session1") {
+		t.Errorf("search text should contain session ID, got %q", items[0].searchLower)
 	}
 
 	// Search text should contain cwd
-	if !strings.Contains(items[0].searchText, "/home/user/project1") {
-		t.Errorf("search text should contain cwd, got %q", items[0].searchText)
+	if !strings.Contains(items[0].searchLower, "/home/user/project1") {
+		t.Errorf("search text should contain cwd, got %q", items[0].searchLower)
 	}
 
-	// searchLower must be the lowercased searchText, precomputed for filtering
-	if items[0].searchLower != strings.ToLower(items[0].searchText) {
-		t.Errorf("searchLower = %q, want lowercased searchText %q", items[0].searchLower, strings.ToLower(items[0].searchText))
+	// searchLower must be the lowercased search text, precomputed for filtering
+	if want := strings.ToLower(transcript.SearchTextOf(conversations[0])); items[0].searchLower != want {
+		t.Errorf("searchLower = %q, want lowercased search text %q", items[0].searchLower, want)
 	}
 
 	// Second item should be for session2
@@ -118,8 +118,8 @@ func TestBuildItemsProjectExtraction(t *testing.T) {
 	items := buildItems(conversations)
 
 	// Search text should contain full path
-	if !strings.Contains(items[0].searchText, "/home/user/my-project") {
-		t.Errorf("search text should contain full path, got %q", items[0].searchText)
+	if !strings.Contains(items[0].searchLower, "/home/user/my-project") {
+		t.Errorf("search text should contain full path, got %q", items[0].searchLower)
 	}
 }
 
@@ -162,8 +162,8 @@ func TestParsedSearchTextSharedThroughCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	item := buildItems([]transcript.Conversation{*conv})[0]
-	if !strings.Contains(item.searchLower, "needle") || item.searchText != conv.SearchText {
-		t.Errorf("item should carry the parsed search text, got %q", item.searchText)
+	if !strings.Contains(item.searchLower, "needle") || item.searchLower != conv.SearchLower {
+		t.Errorf("item should carry the parsed search text, got %q", item.searchLower)
 	}
 }
 

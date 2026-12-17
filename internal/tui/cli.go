@@ -579,7 +579,7 @@ func Main(v string) {
 			conversations, _ := transcript.GetConversations(cutoff, maxSize, excludeDirs)
 			items := buildItems(conversations)
 			for _, item := range items {
-				line := strings.ReplaceAll(item.searchText, transcript.SearchSep, " ")
+				line := strings.ReplaceAll(transcript.SearchTextOf(item.conv), transcript.SearchSep, " ")
 				if filter != "" {
 					line = highlight(line, filter)
 				}

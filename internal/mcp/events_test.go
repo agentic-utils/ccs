@@ -94,7 +94,9 @@ func TestEventSubscriptions(t *testing.T) {
 		}
 		return s
 	}
-	call("one", "subscribe_events")
+	if result := call("one", "subscribe_events"); !strings.Contains(result, "does not activate Slack thread monitoring") {
+		t.Fatal(result)
+	}
 	call("one", "subscribe_events")
 	if strings.Count(call("one", "list_events"), sampleTarget) != 1 || strings.Contains(call("two", "list_events"), sampleTarget) {
 		t.Fatal("isolation")

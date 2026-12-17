@@ -22,7 +22,7 @@ import (
 	"github.com/agentic-utils/ccs/internal/state"
 )
 
-const coverage = "Only future logged events. Watch covers check and review transitions, unanswered review comments and merges, no general comments. Slack only includes replies already captured by slack-inbox."
+const coverage = "Passive log only. This does not activate Slack thread monitoring or add PRs to watch. Only future logged events. Watch covers check and review transitions, unanswered review comments and merges, no general comments. Slack only includes replies already captured by slack-inbox."
 
 func init() {
 	for _, op := range []string{"subscribe_events", "unsubscribe_events", "list_events"} {

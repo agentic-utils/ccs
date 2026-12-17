@@ -829,6 +829,9 @@ func Call(name string, raw json.RawMessage, load mcpSource) (string, error) {
 	if name == "send_message" || name == "read_messages" {
 		return messageCall(name, raw)
 	}
+	if name == "subscribe_events" || name == "unsubscribe_events" || name == "list_events" {
+		return eventCall(name, raw)
+	}
 	if name == "profile_ccs" {
 		return profileCall(raw)
 	}
@@ -1360,6 +1363,9 @@ func Main(cutoff time.Time, maxSize int64, excludeDirs []string) {
 	}
 	UseLiveLoads()
 	AfterCall = transcript.DropParseCache
+	stopEvents := make(chan struct{})
+	go eventLoop(stopEvents)
+	defer close(stopEvents)
 	err := RunMCP(os.Stdin, os.Stdout, load)
 	stats.Flush()
 	if err != nil {

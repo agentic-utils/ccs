@@ -2162,14 +2162,15 @@ type CodexRecord struct {
 
 // codexPayload is the union of the payload fields ccs reads.
 type codexPayload struct {
-	Type      string          `json:"type"`
-	ID        string          `json:"id"`
-	Cwd       string          `json:"cwd"`
-	Timestamp string          `json:"timestamp"`
-	Source    json.RawMessage `json:"source"`
-	Roots     []string        `json:"runtime_workspace_roots"`
-	Model     string          `json:"model"`
-	Role      string          `json:"role"`
+	Type         string          `json:"type"`
+	ID           string          `json:"id"`
+	Cwd          string          `json:"cwd"`
+	Timestamp    string          `json:"timestamp"`
+	Source       json.RawMessage `json:"source"`
+	ParentThread string          `json:"parent_thread_id"`
+	Roots        []string        `json:"runtime_workspace_roots"`
+	Model        string          `json:"model"`
+	Role         string          `json:"role"`
 	// function_call / function_call_output
 	Name    string          `json:"name"`
 	CallID  string          `json:"call_id"`
@@ -2316,9 +2317,12 @@ func parseCodexUncached(path string, info os.FileInfo) (*Conversation, error) {
 				continue
 			}
 			conv.SessionID, conv.Cwd, conv.FirstTimestamp = p.ID, p.Cwd, p.Timestamp
-			meta = codexMeta{ID: p.ID, Cwd: p.Cwd, Roots: p.Roots}
+			meta = codexMeta{ID: p.ID, Cwd: p.Cwd, Roots: p.Roots, Source: p.Source, ParentThread: p.ParentThread}
 			source, parent := codexSource(p.Source)
-			conv.Spawned = source == "exec" || source == "subagent"
+			if meta.ParentThread != "" {
+				parent = meta.ParentThread
+			}
+			conv.Spawned = source == "exec" || meta.Spawned()
 			conv.CodexExec = source == "exec"
 			conv.ParentID = parent
 		case rec.Type == "turn_context":

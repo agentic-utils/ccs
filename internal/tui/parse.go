@@ -228,7 +228,21 @@ func (c *previewCache) keepsFor(id string, items []listItem) bool {
 // buildItems creates list items from conversations
 func buildItems(conversations []transcript.Conversation) []listItem {
 	items := make([]listItem, 0, len(conversations))
-	for _, conv := range conversations {
+	// Several rollouts can describe one thread. Keep its latest activity,
+	// without collapsing different threads that reused a launch name.
+	codex := map[string]int{}
+	for i := range conversations {
+		c := &conversations[i]
+		if c.Kind == transcript.KindCodex && c.SessionID != "" {
+			if j, ok := codex[c.SessionID]; !ok || conversations[j].LastTimestamp < c.LastTimestamp {
+				codex[c.SessionID] = i
+			}
+		}
+	}
+	for i, conv := range conversations {
+		if conv.Kind == transcript.KindCodex && conv.SessionID != "" && codex[conv.SessionID] != i {
+			continue
+		}
 		if conv.SearchLower == "" { // not from parseConversationFile (e.g. tests)
 			conv.SearchLower = transcript.SearchLowerOf(conv)
 		}

@@ -328,14 +328,16 @@ type model struct {
 	// Orchestrator trees (tree.go): launch-parents.json as last read, each
 	// listed session's resolved parent, and the folded trees' sessions,
 	// kept out of m.filtered until the next updateFilter or sortList.
-	launchRecs   sessions.ParentsFile
-	launchMod    time.Time
-	launchLoaded bool
-	launchRes    map[string]string
-	launchKids   map[string][]string // launchRes turned round: each parent's children
-	launchResN   int
-	launchGen    int // moves on whenever launchKids is worked out again
-	prsGen       int // moves on whenever m.prs takes in an answer
+	launchRecs                   sessions.ParentsFile
+	launchMod                    time.Time
+	launchLoaded                 bool
+	launchRes                    map[string]string
+	launchKids                   map[string][]string // launchRes turned round: each parent's children
+	launchListGen, launchEditGen int
+	launchLive                   map[string]bool
+	launchResN                   int
+	launchGen                    int // moves on whenever launchKids is worked out again
+	prsGen                       int // moves on whenever m.prs takes in an answer
 	// Lists (lists.go): lists.json as last read, and the ^O popup's lists.
 	lists       sessions.ListsFile
 	listsMod    time.Time

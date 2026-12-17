@@ -262,3 +262,30 @@ func TestLaunchScriptPassesTheCodexReviewer(t *testing.T) {
 		}
 	}
 }
+
+func TestParsedChildrenDoNotInheritLaunchName(t *testing.T) {
+	codexHomeFor(t)
+	launchedWithSubagents(t, "tower", time.Now())
+	for _, path := range transcript.CodexRollouts() {
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = fmt.Fprintln(f, `{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}}`)
+		f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := transcript.ParseCodexFile(path, time.Time{}, 0)
+		if err != nil || c == nil {
+			t.Fatalf("parse %s: %v", path, err)
+		}
+		if c.SessionID == cxMain {
+			if c.Title != "tower" {
+				t.Errorf("main title %q", c.Title)
+			}
+		} else if c.Title == "tower" || !c.Spawned || c.ParentID != cxMain {
+			t.Errorf("child %s inherited title or lost parent", c.SessionID)
+		}
+	}
+}

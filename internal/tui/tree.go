@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -48,7 +49,7 @@ func (m *model) reloadParents() {
 }
 
 // launchParents is each listed session's recorded parent, by session id,
-// worked out again when the records or the list's length change.
+// worked out again when the records, rows or live identities change.
 func (m *model) launchParents() map[string]string {
 	if !m.launchLoaded {
 		m.reloadParents()
@@ -60,12 +61,13 @@ func (m *model) launchParents() map[string]string {
 		m.launchKids = nil
 		return nil
 	}
-	if m.launchResN != len(m.items) {
+	if m.launchResN != len(m.items) || m.launchListGen != m.listGen || m.launchEditGen != m.gen || !maps.Equal(m.launchLive, m.live) {
+		m.launchListGen, m.launchEditGen, m.launchLive = m.listGen, m.gen, maps.Clone(m.live)
 		convs := make([]transcript.Conversation, len(m.items))
 		for i := range m.items {
 			convs[i] = m.items[i].conv
 		}
-		m.launchRes, m.launchResN = sessions.ResolveParents(convs, m.launchRecs), len(m.items)
+		m.launchRes, m.launchResN = sessions.ResolveLiveParents(convs, m.launchRecs, m.live), len(m.items)
 		m.launchKids = map[string][]string{}
 		m.launchGen++
 		for child, parent := range m.launchRes {

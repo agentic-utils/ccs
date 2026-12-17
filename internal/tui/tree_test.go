@@ -1269,3 +1269,34 @@ func TestSortListKeepsItsArray(t *testing.T) {
 		})
 	}
 }
+
+func TestLiveLaunchIdentity(t *testing.T) {
+	row := func(id, name, at string) transcript.Conversation {
+		return transcript.Conversation{Kind: transcript.KindCodex, SessionID: id, Title: name, LastTimestamp: at}
+	}
+	m := model{launchLoaded: true, live: map[string]bool{}, items: buildItems([]transcript.Conversation{
+		row("a", "tower", "1"), row("b", "tower", "4"), row("w", "scout", "2"), row("a", "tower", "3"),
+	})}
+	m.launchRecs.Parents = map[string]sessions.ParentRec{"scout": {Child: "scout", ChildID: "w", Parent: "tower", ParentID: "a"}}
+	if len(m.items) != 3 || m.items[2].conv.LastTimestamp != "3" {
+		t.Fatal("expected latest rollout per thread")
+	}
+	check := func(want string) {
+		t.Helper()
+		if got := m.launchParents()["w"]; got != want {
+			t.Fatalf("parent %q, want %q", got, want)
+		}
+	}
+	check("b")
+	m.live["a"] = true
+	check("a")
+	m.items[2].conv.Title = "renamed"
+	m.gen++
+	check("a")
+	delete(m.live, "a")
+	m.live["b"] = true
+	check("b")
+	m.items[0].conv.Title = "other"
+	m.listGen++
+	check("a")
+}

@@ -819,6 +819,12 @@ func RunAdopt(args []string, stdout, stderr io.Writer) int {
 // newest. Records whose ends aren't both listed, and any that would make a
 // loop, are left out.
 func ResolveParents(convs []transcript.Conversation, f ParentsFile) map[string]string {
+	return ResolveLiveParents(convs, f, nil)
+}
+
+// ResolveLiveParents prefers a listed live endpoint, even after a rename.
+// Once it closes, a replacement under the recorded name can take over.
+func ResolveLiveParents(convs []transcript.Conversation, f ParentsFile, live map[string]bool) map[string]string {
 	if len(f.Parents) == 0 {
 		return nil
 	}
@@ -829,11 +835,16 @@ func ResolveParents(convs []transcript.Conversation, f ParentsFile) map[string]s
 		if c.Title == "" {
 			continue
 		}
-		if n, ok := newest[c.Title]; !ok || c.LastTimestamp > n.LastTimestamp {
+		n, ok := newest[c.Title]
+		if !ok || (live[c.SessionID] && !live[n.SessionID]) ||
+			(live[c.SessionID] == live[n.SessionID] && c.LastTimestamp > n.LastTimestamp) {
 			newest[c.Title] = c
 		}
 	}
 	find := func(name, id string) (string, bool) {
+		if id != "" && ids[id] && live[id] {
+			return id, newest[name].SessionID == id
+		}
 		if c, ok := newest[name]; ok {
 			return c.SessionID, true
 		}

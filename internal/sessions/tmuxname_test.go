@@ -91,3 +91,54 @@ func TestLaunchWindowIsNamedAfterTheSession(t *testing.T) {
 		t.Errorf("the new window keeps its name: %q", *calls)
 	}
 }
+
+func TestLaunchTmuxDiscovery(t *testing.T) {
+	for _, key := range []string{"TMUX", "TERM_PROGRAM", "LC_TERMINAL", "ITERM_SESSION_ID"} {
+		t.Setenv(key, "")
+	}
+	old := TmuxRun
+	t.Cleanup(func() { TmuxRun = old })
+	opts := LaunchOpts{DiscoverTmux: true}
+	for _, out := range []string{"", "$2\n$3\n", "bad", "$2:1", "$2\n"} {
+		TmuxRun = func(args ...string) (string, error) {
+			if !slices.Equal(args, []string{"list-sessions", "-F", "#{session_id}"}) {
+				t.Fatalf("unexpected discovery %v", args)
+			}
+			return out, nil
+		}
+		open, err := launchOpener(opts)
+		if out != "$2\n" {
+			if err == nil || open != nil {
+				t.Fatalf("accepted %q", out)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		TmuxRun = func(args ...string) (string, error) {
+			if len(args) < 3 || !slices.Equal(args[:3], []string{"new-window", "-t", "$2:"}) {
+				t.Fatalf("unexpected launch %v", args)
+			}
+			return "/dev/ttys042", nil
+		}
+		if tty, err := open("/tmp/example/launch.sh"); err != nil || tty != "/dev/ttys042" {
+			t.Fatalf("%q %v", tty, err)
+		}
+	}
+	TmuxRun = old // TestMain refuses tmux
+	if _, err := launchOpener(opts); err == nil {
+		t.Fatal("ignored failed discovery")
+	}
+	TmuxRun = func(...string) (string, error) { t.Fatal("unexpected probe"); return "", nil }
+	if _, err := launchOpener(LaunchOpts{}); err == nil {
+		t.Fatal("ordinary launch opted into discovery")
+	}
+	for _, key := range []string{"TMUX", "ITERM_SESSION_ID"} {
+		t.Setenv(key, "example")
+		if _, err := launchOpener(opts); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(key, "")
+	}
+}

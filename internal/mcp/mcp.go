@@ -529,7 +529,7 @@ func mcpSessionCall(name string, raw json.RawMessage) (string, error) {
 		})
 	}
 	return capped("launch_session", a.Name, a.Name+" is still starting: check with list_sessions in a minute (its parent is recorded already; the outcome goes to ccs's activity log)", func() (string, error) {
-		l, err := launchFn(sessions.LaunchOpts{Name: a.Name, Brief: a.Brief, Resume: a.Resume, Cwd: a.Cwd, Codex: a.Codex, Agy: a.Agy, Account: a.Account, NoPreamble: a.Preamble != nil && !*a.Preamble, RecordParent: true, Force: a.Force})
+		l, err := launchFn(sessions.LaunchOpts{DiscoverTmux: true, Name: a.Name, Brief: a.Brief, Resume: a.Resume, Cwd: a.Cwd, Codex: a.Codex, Agy: a.Agy, Account: a.Account, NoPreamble: a.Preamble != nil && !*a.Preamble, RecordParent: true, Force: a.Force})
 		if err != nil {
 			return "", err
 		}

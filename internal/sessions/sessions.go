@@ -1206,6 +1206,7 @@ type LaunchOpts struct {
 	SessionID                string           // claude's id for a new session, known before it starts
 	Focus                    bool             // bring its tab to the front: it needs an answer there
 	Wait                     time.Duration    // how long it may take to start; launchWait if zero
+	DiscoverTmux             bool             // MCP may lack terminal environment variables
 	InPlace                  bool             // no tab: replace this process with it
 	NoPreamble               bool             // the brief as given, without PreamblePath's text before it
 	NoHandback               bool             // a cloud launch that doesn't hand back to its parent (LaunchCloud's handbackText)
@@ -1709,8 +1710,9 @@ func launchSession(o LaunchOpts) (Launched, error) {
 	if !proc.ShellSafe(o.Cwd) {
 		return Launched{}, fmt.Errorf("folder %q can't go into a shell command", o.Cwd)
 	}
-	if !CanOpenTabs() && !o.InPlace {
-		return Launched{}, errors.New("not in iTerm or tmux: launch opens a tab there")
+	openTab, tabErr := launchOpener(o)
+	if tabErr != nil {
+		return Launched{}, tabErr
 	}
 	if err := CheckLaunchShell(); err != nil {
 		return Launched{}, err
@@ -1768,7 +1770,7 @@ func launchSession(o LaunchOpts) (Launched, error) {
 	if o.RecordParent {
 		rec, recorded = recordLaunchParent(o.Name, 0)
 	}
-	tty, err := OpenLaunchTab(script)
+	tty, err := openTab(script)
 	if err != nil {
 		if recorded && !errors.Is(err, proc.ErrTimedOut) {
 			DropParent(o.Name, rec) // no tab opened: nothing will start
@@ -1789,6 +1791,9 @@ func launchSession(o LaunchOpts) (Launched, error) {
 	}
 	deadline := time.Now().Add(wait)
 	retypeAt := time.Now().Add(LaunchRetype)
+	if !CanOpenTabs() {
+		retypeAt = time.Time{}
+	}
 	for {
 		if !retypeAt.IsZero() && time.Now().After(retypeAt) {
 			retypeAt = time.Time{}
@@ -2016,17 +2021,47 @@ var ExecScript = func(script string) error {
 // launcher. The tab that had focus keeps it. Returns the new tab's tty.
 var OpenLaunchTab = openLaunchTab
 
+// Keep the selected session local to this launch. MCP calls can overlap.
+// list-sessions never starts a server. A session ID avoids name matching
+// and a trailing colon leaves the window index up to tmux.
+func launchOpener(o LaunchOpts) (func(string) (string, error), error) {
+	if o.InPlace || CanOpenTabs() {
+		return OpenLaunchTab, nil
+	}
+	if !o.DiscoverTmux {
+		return nil, errors.New("not in iTerm or tmux: launch opens a tab there")
+	}
+	out, err := TmuxRun("list-sessions", "-F", "#{session_id}")
+	if err != nil {
+		return nil, fmt.Errorf("not in iTerm or tmux: cannot list tmux sessions: %w", err)
+	}
+	id := strings.TrimSuffix(out, "\n")
+	digits, ok := strings.CutPrefix(id, "$")
+	if _, err := strconv.ParseUint(digits, 10, 32); !ok || err != nil {
+		return nil, errors.New("not in iTerm or tmux: expected exactly one tmux session")
+	}
+	return func(script string) (string, error) { return openTmuxLaunch(script, id+":") }, nil
+}
+
+func openTmuxLaunch(script, target string) (string, error) {
+	args := tmuxWindowArgs(script)
+	if target != "" {
+		args = append([]string{"new-window", "-t", target}, args[1:]...)
+	}
+	out, err := TmuxRun(args...)
+	tty, id, _ := strings.Cut(strings.TrimSpace(out), " ")
+	if err == nil && tty == "" {
+		err = errors.New("tmux returned no tty")
+	}
+	if err == nil {
+		keepWindowName(id, launchName(script))
+	}
+	return tty, err
+}
+
 func openLaunchTab(script string) (string, error) {
 	if os.Getenv("TMUX") != "" {
-		out, err := TmuxRun(tmuxWindowArgs(script)...)
-		tty, id, _ := strings.Cut(strings.TrimSpace(out), " ")
-		if err == nil && tty == "" {
-			err = errors.New("tmux returned no tty")
-		}
-		if err == nil {
-			keepWindowName(id, launchName(script))
-		}
-		return tty, err
+		return openTmuxLaunch(script, "")
 	}
 	as := fmt.Sprintf(`tell application "iTerm2"
 	if (count of windows) = 0 then

@@ -68,6 +68,7 @@ func TestMain(m *testing.M) {
 	watchFirstSeen = func() func(string) (time.Time, bool) {
 		return func(string) (time.Time, bool) { return time.Time{}, true }
 	}
+	sessions.TmuxRun = func(...string) (string, error) { return "", errors.New("tests run no tmux") }
 	sessions.OpenLaunchTab = func(string) (string, error) { return "", errors.New("tests open no tabs") }
 	cloudLaunchFn = func(sessions.LaunchOpts) (sessions.CloudSession, error) {
 		return sessions.CloudSession{}, errors.New("tests start no cloud sessions")

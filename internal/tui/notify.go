@@ -12,6 +12,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/agentic-utils/ccs/internal/proc"
+	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/stats"
 	"github.com/agentic-utils/ccs/internal/transcript"
@@ -122,6 +123,9 @@ func (m model) notifyText(id string, conv transcript.Conversation, signal int) (
 		text = firstLine(conv.PendingAsk())
 		if text == "" {
 			text = m.chatStatus[id].WaitingFor
+			if text == sessions.ApprovalProbably {
+				title = strings.TrimSuffix(title, " needs you") + " may need you"
+			}
 		}
 	case waitAsked:
 		if n := lastSaid(conv.Messages); n >= 0 {

@@ -43,10 +43,10 @@ func TestNotHeldSaysWhy(t *testing.T) {
 	}{
 		{"codex without ccs's hook", model{codexHookOff: true, heldPrompt: held}, codex, "run ccs hook install --codex"},
 		{"codex with no holder", model{}, codex, "nothing in ccs is holding questions"},
-		{"codex let go to its tab", model{heldPrompt: held}, codex, "it's shown in its tab, so ccs no longer holds it"},
+		{"codex without a recorded hold", model{heldPrompt: held}, codex, "ccs has no held prompt for this session"},
 		{"agy without ccs's hook", model{agyHookOff: true, heldPrompt: held}, agy, "run ccs hook install --agy"},
 		{"agy with no holder", model{}, agy, "nothing in ccs is holding questions"},
-		{"agy let go to its tab", model{heldPrompt: held}, agy, "it's shown in its tab, so ccs no longer holds it"},
+		{"agy without a recorded hold", model{heldPrompt: held}, agy, "ccs has no held prompt for this session"},
 		{"no permission hook", model{permHookOff: true, heldPrompt: map[string]mcp.HeldPrompt{}}, ask, "run ccs hook install"},
 		{"waiting past Claude Code's hook limit", model{chatStatus: since(mcp.HookTimeout + time.Minute), heldPrompt: map[string]mcp.HeldPrompt{}}, ask, "Claude Code stopped ccs's hook after 23 days"},
 		{"past an older ccs's 31-minute timeout", model{permHookLimit: 31 * time.Minute, chatStatus: since(time.Hour), heldPrompt: map[string]mcp.HeldPrompt{}}, ask, "Claude Code stopped ccs's hook after 31 minutes, an older ccs's limit: run ccs hook install"},
@@ -93,5 +93,19 @@ func TestHeldListBringsHookCalls(t *testing.T) {
 	m.applyHeld(heldMsg{calls: calls})
 	if m.hookCalls["a"].Tool != "Bash" {
 		t.Errorf("applyHeld kept %+v", m.hookCalls)
+	}
+}
+
+func TestGuessedApprovalIsUncertain(t *testing.T) {
+	m := waitModel(t)
+	conv := transcript.Conversation{Kind: transcript.KindCodex, SessionID: "live"}
+	m.chatStatus = map[string]sessions.SessionStat{"live": {Status: "waiting", WaitingFor: sessions.ApprovalProbably, Name: "example"}}
+	line := m.chatBox(conv, m.chatInput, false, 160)
+	if !strings.Contains(line, "possible approval") || strings.Contains(line, "its question") {
+		t.Error(line)
+	}
+	title, body := m.notifyText("live", conv, waitPrompt)
+	if !strings.Contains(title, "may need you") || body != sessions.ApprovalProbably {
+		t.Error(title, body)
 	}
 }

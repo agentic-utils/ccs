@@ -171,3 +171,30 @@ func TestAgyStatOpenCall(t *testing.T) {
 		t.Errorf("its record came: nothing open, got %+v", st)
 	}
 }
+
+func TestCodexPollingApproval(t *testing.T) {
+	stubStartedUnder(t, false)
+	path := filepath.Join(t.TempDir(), "rollout-example.jsonl")
+	const start = `{"timestamp":"2026-12-08T11:00:00Z","type":"event_msg","payload":{"type":"task_started"}}`
+	const poll = `{"timestamp":"2026-12-08T11:00:01Z","type":"response_item","payload":{"type":"custom_tool_call","name":"exec","call_id":"p","input":"for (;;) { await tools.exec_command({cmd:'date'}); await new Promise(r => setTimeout(r, 5000)) }"}}`
+	const cmd = `{"timestamp":"2026-12-08T11:00:02Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"c","arguments":"{}"}}`
+	const done = `{"type":"response_item","payload":{"type":"function_call_output","call_id":"c","output":"ok"}}`
+	const ask = `{"timestamp":"2026-12-08T11:00:03Z","type":"response_item","payload":{"type":"function_call","name":"request_user_input","call_id":"q"}}`
+	for _, tc := range []struct{ name, lines, status, pending string }{
+		{"between polls", poll, "busy", ""},
+		{"qualified", strings.Replace(poll, `"exec"`, `"functions.exec"`, 1), "busy", ""},
+		{"parallel command", poll + "\n" + cmd, "waiting", "exec_command"},
+		{"completed", poll + "\n" + cmd + "\n" + done, "busy", ""},
+		{"question", poll + "\n" + ask, "waiting", "AskUserQuestion"},
+		{"explicit approval", strings.Replace(poll, "cmd:'date'", "cmd:'date', sandbox_permissions:'require_escalated'", 1), "waiting", "exec"},
+		{"ordinary exec", strings.Replace(poll, "await new Promise", "new Promise", 1), "waiting", "exec"},
+	} {
+		if err := os.WriteFile(path, []byte(start+"\n"+tc.lines+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		got := GuessApproval(CodexStat(path), 4242, time.Date(2026, 12, 8, 11, 5, 0, 0, time.UTC))
+		if got.Status != tc.status || got.Pending != tc.pending {
+			t.Errorf("%s: %+v", tc.name, got)
+		}
+	}
+}

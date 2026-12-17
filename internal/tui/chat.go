@@ -464,7 +464,7 @@ func waitingLine(conv transcript.Conversation, why string) string {
 
 // notHeldWhy is why ccs holds no copy of a waiting session's question, so
 // only its tab can answer it: agy's or Codex's question hook isn't
-// installed, or its question was let go to its tab (they show it only then), the permission hook isn't installed, Claude Code stopped its hook at its limit (the
+// installed, no held prompt is visible, Claude Code stopped its hook at its limit (the
 // timeout its settings give the hook, permHookLimit, else mcp.HookTimeout;
 // an older ccs installed it with 31 minutes, and `ccs hook install` gives
 // it the current one), nothing in ccs is holding questions, or else what
@@ -479,10 +479,8 @@ func (m model) notHeldWhy(conv transcript.Conversation) string {
 	case (conv.Kind == transcript.KindAgy || conv.Kind == transcript.KindCodex) && m.heldPrompt == nil:
 		return "nothing in ccs is holding questions"
 	case conv.Kind == transcript.KindAgy || conv.Kind == transcript.KindCodex:
-		// agy and Codex run the hook before they show the question, so one
-		// in its tab was let go to it (^X O), asked before the hook was
-		// installed, or (Codex) the hook isn't trusted yet.
-		return "it's shown in its tab, so ccs no longer holds it"
+		// Absence alone cannot establish that a hook ever held it.
+		return "ccs has no held prompt for this session"
 	case m.permHookOff:
 		return "ccs can't answer it: run ccs hook install"
 	}
@@ -634,6 +632,8 @@ func (m model) chatBox(conv transcript.Conversation, in textinput.Model, focus b
 		left = "  " + m.sendNote[id]
 	case m.starting[id] != (sessions.ResumeStart{}):
 		left = "\033[" + amber + "m  " + startingText + ": " + keyEnter + " opens it\033[0m"
+	case m.chatStatus[id].WaitingFor == sessions.ApprovalProbably && m.heldPrompt[id].ID == "" && len(conv.Questions()) == 0 && conv.Pending == nil:
+		left = "\033[1;" + amber + "m  ? possible approval · " + keyEnter + " opens its tab to check\033[0m"
 	case m.chatStatus[id].Status == "waiting" && m.heldPrompt[id].ID == "" && m.heldPending(id): // its held copy is due, or was just answered (heldGrace)
 		left = heldPendingLine
 	case m.chatStatus[id].Status == "waiting" && m.heldPrompt[id].ID == "" && len(conv.Questions()) == 0 && conv.Pending == nil:

@@ -3336,7 +3336,7 @@ func codexAskOpen(path string) (time.Time, bool) {
 	return oldest, len(open) > 0
 }
 
-// codexOpenCall is the oldest function_call or custom_tool_call in the
+// codexOpenCall is the oldest potential approval call in the
 // tail of the rollout at path that has no output yet, and when it was
 // written; "" when every call has one. Calls before the turn's task_started don't
 // count.
@@ -3364,9 +3364,11 @@ func codexOpenCall(path string) (string, time.Time) {
 		var rec struct {
 			Timestamp string `json:"timestamp"`
 			Payload   struct {
-				Type   string `json:"type"`
-				Name   string `json:"name"`
-				CallID string `json:"call_id"`
+				Type      string `json:"type"`
+				Name      string `json:"name"`
+				Input     string `json:"input"`
+				Arguments string `json:"arguments"`
+				CallID    string `json:"call_id"`
 			} `json:"payload"`
 		}
 		if json.Unmarshal(b, &rec) != nil {
@@ -3377,6 +3379,11 @@ func codexOpenCall(path string) (string, time.Time) {
 			clear(open)
 		case "function_call", "custom_tool_call":
 			at, _ := time.Parse(time.RFC3339Nano, rec.Timestamp)
+			// A timer between short commands leaves no child process.
+			// Exclude it before selecting the oldest parallel call.
+			if codexTimedWait(p.Name, p.Input) || codexTimedWait(p.Name, p.Arguments) {
+				continue
+			}
 			open[p.CallID] = call{transcript.CleanText(p.Name), at}
 		case "function_call_output", "custom_tool_call_output":
 			delete(open, p.CallID)

@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -85,6 +86,20 @@ func startedUnderPS(pid int, after time.Time) bool {
 		if !ok || !t.Before(after) {
 			return true
 		}
+	}
+	return false
+}
+
+// Match awaited sleeps, not a timeout callback or an arbitrary long exec.
+// An explicit escalation can still be waiting for permission inside the loop.
+var awaitedSleep = regexp.MustCompile(`\bawait\s+(new\s+Promise\s*\(\s*(\([^)]*\)|\w+)\s*=>\s*\{?\s*setTimeout|sleep|tools\.clock__sleep)\s*\(`)
+
+func codexTimedWait(name, code string) bool {
+	switch strings.TrimPrefix(name, "functions.") {
+	case "sleep", "wait", "clock.sleep", "clock__sleep":
+		return true
+	case "exec":
+		return !strings.Contains(code, "require_escalated") && awaitedSleep.MatchString(code)
 	}
 	return false
 }

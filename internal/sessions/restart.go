@@ -61,6 +61,7 @@ type restartTarget struct {
 	remote  bool             // Remote Control was on: the resumed session turns it on again, named
 	owner   transcript.Owner // the account its cswap profile is logged in as; zero on the default login
 	account string           // what to resume it on (resumeOn): a cswap slot, "" for claude itself
+	codex   bool             // a Codex TUI: its thread is resumed with codex resume
 }
 
 // findRestartTarget is the one running Claude Code session called name, with
@@ -86,7 +87,10 @@ func findRestartTarget(name, id string) (restartTarget, error) {
 	pid := pids[0]
 	f, err := ReadSessionFile(pid)
 	if err != nil || f.SessionID == "" {
-		return restartTarget{}, fmt.Errorf("%s (pid %d) isn't a Claude Code session (%s): ccs restart resumes Claude Code sessions only, since only they have a session file that tells busy from idle; close it and launch it again resuming its id", name, pid, notClaude(pid))
+		if t, ok, err := codexRestartTarget(name, id, pid); ok {
+			return t, err
+		}
+		return restartTarget{}, fmt.Errorf("%s (pid %d) isn't a Claude Code or Codex session (%s): ccs restart resumes Claude Code and Codex sessions only, since only they say whether they're busy or idle; close it and launch it again resuming its id", name, pid, notClaude(pid))
 	}
 	if f.Name != name {
 		return restartTarget{}, fmt.Errorf("pid %d is now another session (%s)", pid, f.Name)
@@ -113,6 +117,43 @@ func findRestartTarget(name, id string) (restartTarget, error) {
 		return restartTarget{}, fmt.Errorf("%s (pid %d) has no transcript to resume yet, so a restart would lose it", name, pid)
 	}
 	return restartTarget{pid: pid, id: f.SessionID, cwd: cwd, tty: tty, stat: FileStat(f), remote: f.BridgeSessionID != "", owner: pidOwner(pid)}, nil
+}
+
+// codexRestartTarget is findRestartTarget for a Codex TUI, ok false when
+// pid isn't one: its thread from LiveCodexSessions, busy or idle from its
+// rollout (CodexStat, as the list has it), its folder from the rollout.
+func codexRestartTarget(name, id string, pid int) (restartTarget, bool, error) {
+	CodexLiveCache.Lock()
+	CodexLiveCache.Out = nil // a fresh look: the thread decides what is resumed
+	CodexLiveCache.Unlock()
+	thread, s := "", LiveSession{}
+	for th, ls := range LiveCodexSessions() {
+		if ls.PID == pid {
+			thread, s = th, ls
+		}
+	}
+	if thread == "" {
+		return restartTarget{}, false, nil
+	}
+	if s.Unverified {
+		return restartTarget{}, true, fmt.Errorf("%s (pid %d): its start time couldn't be checked, so it may be another process now: nothing was stopped", name, pid)
+	}
+	if id != "" && thread != id {
+		return restartTarget{}, true, fmt.Errorf("%s (pid %d) isn't session %s any more: nothing was stopped", name, pid, id)
+	}
+	path := transcript.CodexRollout(thread)
+	m, ok := transcript.ReadCodexMeta(path)
+	if !ok || m.Cwd == "" {
+		return restartTarget{}, true, fmt.Errorf("%s (pid %d) has no transcript that says which folder it runs in, so a restart would lose it", name, pid)
+	}
+	if m.Spawned() {
+		return restartTarget{}, true, fmt.Errorf("%s (pid %d) is on thread %s, which Codex started inside another: nothing was stopped", name, pid, thread)
+	}
+	tty := proc.TTYOf(pid)
+	if tty == "" {
+		return restartTarget{}, true, fmt.Errorf("%s (pid %d) has no terminal: an app started it, restart it there", name, pid)
+	}
+	return restartTarget{pid: pid, id: thread, cwd: m.Cwd, tty: tty, stat: s.Stat, codex: true}, true, nil
 }
 
 // midTurn: the session is working, or waiting on a menu or prompt mid-turn.
@@ -191,6 +232,11 @@ func RestartSession(o RestartOpts) (string, error) {
 		return "", fmt.Errorf("%s: %w: nothing was stopped", o.Name, err)
 	}
 	if IsCaller(t.pid) {
+		if t.codex {
+			// The helper waits for the turn to end by the session file,
+			// which Codex doesn't write.
+			return "", fmt.Errorf("%s is this Codex session itself, which can't restart itself yet: ask the session above it, or the user, to run ccs restart %s", o.Name, o.Name)
+		}
 		return restartSelf(o, t)
 	}
 	if midTurn(t.stat.Status) && !o.Force {
@@ -346,7 +392,7 @@ func stopAndResume(o RestartOpts, t restartTarget, exited bool) (string, error) 
 	} else if err != nil {
 		state.LogActivity("restart %s: stopped, but %v", o.Name, err) // its tab, most likely: the resume goes on
 	}
-	lo := LaunchOpts{Name: o.Name, Resume: t.id, Cwd: t.cwd, Brief: RestartNote + restartText, NoPreamble: true, OnTab: o.OnTab, RemoteControl: t.remote, Account: t.account}
+	lo := LaunchOpts{Name: o.Name, Resume: t.id, Cwd: t.cwd, Brief: RestartNote + restartText, NoPreamble: true, OnTab: o.OnTab, RemoteControl: t.remote, Account: t.account, Codex: t.codex}
 	l, err := launch(lo)
 	if err != nil && l.TTY == "" {
 		// Nothing opened: a shell or iTerm hiccup. Once more.
@@ -355,7 +401,11 @@ func stopAndResume(o RestartOpts, t restartTarget, exited bool) (string, error) 
 		l, err = launch(lo)
 	}
 	if err != nil {
-		return "", fmt.Errorf("stopped %s, but couldn't resume it: %v. Bring it back with: ccs launch --name %s --resume %s --cwd %s%s", o.Name, err, o.Name, t.id, proc.ShellQuote(t.cwd), accountFlag(t.account))
+		agent := ""
+		if t.codex {
+			agent = " --codex"
+		}
+		return "", fmt.Errorf("stopped %s, but couldn't resume it: %v. Bring it back with: ccs launch%s --name %s --resume %s --cwd %s%s", o.Name, err, agent, o.Name, t.id, proc.ShellQuote(t.cwd), accountFlag(t.account))
 	}
 	return fmt.Sprintf("restarted %s (was pid %d): %s", o.Name, t.pid, l.Text(o.Name)), nil
 }
@@ -415,6 +465,12 @@ func RunRestart(args []string, stdout, stderr io.Writer) int {
 // itself. Worked out before anything is stopped, so a restart that couldn't
 // resume it on the right account stops nothing.
 func resumeOn(asked string, t restartTarget) (string, error) {
+	if t.codex {
+		if asked != "" {
+			return "", errors.New("--account is for Claude Code sessions (cswap): a Codex session runs on Codex's own login")
+		}
+		return "", nil
+	}
 	if asked != "" {
 		return resolveAccountName(asked)
 	}

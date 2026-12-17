@@ -2512,22 +2512,85 @@ var CodexProcCwd = func(pid int) string {
 // it, or fork it into a new thread, with ccs launch's sandbox (network on,
 // the user's approval mode, ccs's state writable).
 func CodexResumeArgs(bin string, conv Conversation, fork bool) []string {
-	sub := "resume"
 	if fork {
-		sub = "fork"
+		// codex fork takes no extra folders, by --add-dir or writable_roots:
+		// "Cannot verify custom rules or additional directories when forking
+		// a saved thread" (codex-cli 0.178).
+		return append([]string{bin, "fork", conv.SessionID}, codexSandboxFlags()...)
 	}
-	return append([]string{bin, sub, conv.SessionID}, CodexSandboxArgs()...)
+	var dirs []string
+	if m, ok := ReadCodexMeta(CodexRollout(conv.SessionID)); ok {
+		if name := CodexLaunchName(m); name != "" {
+			dirs = append(dirs, filepath.Join(state.LaunchDir(), name)) // so sessions.Named still finds it
+		}
+	}
+	return append([]string{bin, "resume", conv.SessionID}, CodexResumeSandboxArgs(dirs...)...)
 }
 
-// CodexSandboxArgs is how ccs starts Codex: the user's own approval mode;
-// network on (Codex's sandbox has none by default, so git and gh fail);
-// ccs's state writable, for ccs claim; then any launch folders.
+// codexSandboxFlags are the flags every Codex start shares: the user's own
+// approval mode, and network on (Codex's sandbox has none by default, so
+// git and gh fail).
+func codexSandboxFlags() []string {
+	return []string{"-s", "workspace-write", "-a", "on-request", "-c", "sandbox_workspace_write.network_access=true"}
+}
+
+// CodexSandboxArgs is how ccs starts a new Codex thread: codexSandboxFlags,
+// then any launch folders and ccs's state writable (for ccs claim) as
+// --add-dir, which Codex records as the thread's workspace roots
+// (CodexLaunchName reads the name from them).
 func CodexSandboxArgs(dirs ...string) []string {
-	args := []string{"-s", "workspace-write", "-a", "on-request", "-c", "sandbox_workspace_write.network_access=true"}
-	for _, d := range dirs {
+	args := codexSandboxFlags()
+	for _, d := range CodexWritable(dirs...) {
 		args = append(args, "--add-dir", d)
 	}
-	return append(args, "--add-dir", filepath.Dir(state.SettingsPath))
+	return args
+}
+
+// CodexResumeSandboxArgs is CodexSandboxArgs for codex resume, which refuses
+// --add-dir ("Cannot confirm --add-dir in the current workspace before
+// resuming", codex-cli 0.177): the same folders are made writable through
+// sandbox_workspace_write.writable_roots instead, which it applies.
+func CodexResumeSandboxArgs(dirs ...string) []string {
+	return append(codexSandboxFlags(), "-c", CodexWritableRoots(CodexWritable(dirs...)))
+}
+
+// CodexWritable is dirs, then ccs's state folder.
+func CodexWritable(dirs ...string) []string {
+	return append(append([]string(nil), dirs...), filepath.Dir(state.SettingsPath))
+}
+
+// CodexWritableRootsKey is the config key CodexResumeSandboxArgs sets.
+const CodexWritableRootsKey = "sandbox_workspace_write.writable_roots"
+
+// CodexWritableRoots is the -c value making dirs writable: a TOML array of
+// basic strings (JSON's string escapes are TOML's).
+func CodexWritableRoots(dirs []string) string {
+	q := make([]string, len(dirs))
+	for i, d := range dirs {
+		b, _ := json.Marshal(d)
+		q[i] = string(b)
+	}
+	return CodexWritableRootsKey + "=[" + strings.Join(q, ",") + "]"
+}
+
+// CodexWritableIn is the folders a codex command line makes writable:
+// each --add-dir (or --add-dir=), and the writable_roots a -c sets.
+func CodexWritableIn(args []string) []string {
+	var out []string
+	for i, a := range args {
+		switch {
+		case a == "--add-dir" && i+1 < len(args):
+			out = append(out, args[i+1])
+		case strings.HasPrefix(a, "--add-dir="):
+			out = append(out, strings.TrimPrefix(a, "--add-dir="))
+		case strings.HasPrefix(a, CodexWritableRootsKey+"="):
+			var dirs []string
+			if json.Unmarshal([]byte(strings.TrimPrefix(a, CodexWritableRootsKey+"=")), &dirs) == nil {
+				out = append(out, dirs...)
+			}
+		}
+	}
+	return out
 }
 
 // BgTask is a background task a session started: a Bash command, a Monitor
@@ -3025,6 +3088,21 @@ type codexMeta struct {
 	// nickname Codex gave it.
 	AgentPath     string `json:"agent_path"`
 	AgentNickname string `json:"agent_nickname"`
+	// Set on every thread Codex starts inside another (spawn_agent's
+	// subagents, multi-agent v2's, the approvals reviewer's
+	// guardian_review): the thread that started it.
+	ParentThread string `json:"parent_thread_id"`
+}
+
+// Spawned says the thread was started inside another thread (a subagent or
+// a reviewer), so it is never a session of its own: Codex refuses to
+// resume one by itself, and it runs in its parent's process.
+func (m codexMeta) Spawned() bool {
+	if m.ParentThread != "" {
+		return true
+	}
+	src, _ := codexSource(m.Source)
+	return src == "subagent"
 }
 
 // CodexRollouts is Codex's transcripts, newest first by name (each starts
@@ -3069,8 +3147,12 @@ func ReadCodexMeta(path string) (codexMeta, bool) {
 }
 
 // CodexLaunchName is the name ccs launch gave a thread: its launch folder is
-// one of the thread's workspace roots. "" for a thread ccs didn't launch.
+// one of the thread's workspace roots. "" for a thread ccs didn't launch,
+// and for one spawned inside it, whose roots are its parent's.
 func CodexLaunchName(m codexMeta) string {
+	if m.Spawned() {
+		return ""
+	}
 	base := state.LaunchDir() + string(filepath.Separator)
 	for _, r := range m.Roots {
 		if name, ok := strings.CutPrefix(r, base); ok && state.SessionName.MatchString(name) {

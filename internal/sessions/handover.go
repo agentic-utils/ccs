@@ -258,15 +258,18 @@ var childRunning = func() func(name, id string) string {
 		}
 	}
 	if out, err := proc.PsAll(); err == nil {
-		prefix := "--add-dir " + state.LaunchDir() + string(filepath.Separator)
+		base := state.LaunchDir() + string(filepath.Separator)
 		for _, line := range strings.Split(out, "\n") {
 			if !strings.Contains(line, "codex") && !strings.Contains(line, "agy") {
 				continue
 			}
-			if _, rest, ok := strings.Cut(line, prefix); ok {
-				name, _, _ := strings.Cut(rest, " ")
-				if names[name] == "" {
-					names[name] = "running"
+			for _, prefix := range []string{"--add-dir " + base, `"` + base} { // a codex resume names it in writable_roots
+				if _, rest, ok := strings.Cut(line, prefix); ok {
+					name, _, _ := strings.Cut(rest, " ")
+					name, _, _ = strings.Cut(name, `"`)
+					if state.SessionName.MatchString(name) && names[name] == "" {
+						names[name] = "running"
+					}
 				}
 			}
 		}

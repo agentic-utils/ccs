@@ -1,0 +1,228 @@
+package sessions
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/agentic-utils/ccs/internal/proc"
+	"github.com/agentic-utils/ccs/internal/state"
+	"github.com/agentic-utils/ccs/internal/transcript"
+)
+
+// realCallingSession is CallingSession before TestMain stubs it.
+var realCallingSession = CallingSession
+
+const (
+	cxMain  = "01a282c2-e39d-7e50-b62d-2f0e62b465fc"
+	cxSub   = "01a282c3-ba81-70c1-988b-3fb7d7ff762e"
+	cxGuard = "01a282d5-21c5-72b2-a296-030576b3fca2"
+)
+
+// codexHomeFor gives the test a Codex folder of its own.
+func codexHomeFor(t *testing.T) {
+	t.Helper()
+	old := transcript.CodexHome
+	home := t.TempDir()
+	transcript.CodexHome = func() string { return home }
+	t.Cleanup(func() { transcript.CodexHome = old })
+}
+
+// codexRollout writes a rollout whose session_meta is meta, started at
+// stamp (rollouts sort by name, newest first), written at mod.
+func codexRollout(t *testing.T, stamp string, meta map[string]any, mod time.Time) {
+	t.Helper()
+	dir := filepath.Join(transcript.CodexHome(), "sessions", "2026", "12", "17")
+	os.MkdirAll(dir, 0o700)
+	b, _ := json.Marshal(map[string]any{"type": "session_meta", "payload": meta})
+	path := filepath.Join(dir, "rollout-2026-12-17T"+stamp+"-"+meta["id"].(string)+".jsonl")
+	if err := os.WriteFile(path, append(b, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	os.Chtimes(path, mod, mod)
+}
+
+// launchedWithSubagents writes, for a session ccs launched as name, its
+// main thread and two threads Codex started inside it later, as codex-cli
+// 0.177 writes them: a multi-agent v2 subagent and the approvals reviewer.
+// Both inherit the main thread's cwd and workspace roots.
+func launchedWithSubagents(t *testing.T, name string, now time.Time) {
+	t.Helper()
+	roots := []string{"/w", filepath.Join(state.LaunchDir(), name), filepath.Dir(state.SettingsPath)}
+	codexRollout(t, "06-48-00", map[string]any{"id": cxMain, "session_id": cxMain, "cwd": "/w", "runtime_workspace_roots": roots, "source": "cli", "thread_source": "user"}, now.Add(-time.Minute))
+	codexRollout(t, "06-49-55", map[string]any{"id": cxSub, "session_id": cxMain, "parent_thread_id": cxMain, "cwd": "/w", "runtime_workspace_roots": roots, "thread_source": "subagent",
+		"source": map[string]any{"subagent": map[string]any{"thread_spawn": map[string]any{"parent_thread_id": cxMain, "depth": 1, "agent_path": "/root/release"}}}}, now)
+	codexRollout(t, "06-50-10", map[string]any{"id": cxGuard, "session_id": cxMain, "parent_thread_id": cxMain, "cwd": "/w", "runtime_workspace_roots": roots, "thread_source": "guardian_review",
+		"source": map[string]any{"subagent": map[string]any{"other": "guardian"}}}, now)
+}
+
+// Bug: ccs recorded a multi-agent v2 subagent's thread as the session's
+// (the newest rollout with its launch folder), which Codex then refused to
+// resume, and the list's session flipped between threads, so ccs watch
+// wrote session_ended and session_started for a session still running.
+func TestCodexThreadIsNeverASubagents(t *testing.T) {
+	codexHomeFor(t)
+	now := time.Now()
+	launchedWithSubagents(t, "platform-backlog-orchestrator", now)
+	if got := CodexThreadFor("platform-backlog-orchestrator"); got != cxMain {
+		t.Errorf("the launch's own thread, not a newer one spawned inside it: %s", got)
+	}
+	tui := []string{"-s", "workspace-write", "--add-dir", filepath.Join(state.LaunchDir(), "platform-backlog-orchestrator")}
+	if got := codexThreadOf(tui, transcript.CodexRollouts(), now.Add(-time.Hour), 4242); got != cxMain {
+		t.Errorf("the TUI's thread: %s", got)
+	}
+	if got := CodexName(cxSub); got == "platform-backlog-orchestrator" {
+		t.Error("a subagent doesn't go by its parent's launch name")
+	}
+
+	// A TUI found by its folder: the newest rollout there that is a
+	// session of its own.
+	codexCwds.set(codexProc{4243, now.Add(-time.Hour)}, "/w")
+	t.Cleanup(func() { codexCwds.forgetBut(nil, nil) })
+	if got := codexThreadOf(nil, transcript.CodexRollouts(), now.Add(-time.Hour), 4243); got != cxMain {
+		t.Errorf("by folder: %s", got)
+	}
+}
+
+// Bug: codex resume refuses --add-dir ("Cannot confirm --add-dir in the
+// current workspace before resuming"), so ccs launch --resume of a Codex
+// thread died at once. A resume makes the same folders writable through
+// writable_roots, which ccs still reads back to find the session.
+func TestCodexResumeLaunchHasNoAddDir(t *testing.T) {
+	dir := filepath.Join(state.LaunchDir(), "coverage-orchestrator")
+	resume := launchScript(LaunchOpts{Name: "coverage-orchestrator", Codex: true, Resume: cxMain, Cwd: "/w"}, "/bin/codex", dir)
+	if strings.Contains(resume, "--add-dir") {
+		t.Errorf("codex resume refuses --add-dir:\n%s", resume)
+	}
+	if !strings.Contains(resume, "resume '"+cxMain+"'") {
+		t.Errorf("resumes the thread:\n%s", resume)
+	}
+	want := transcript.CodexWritableRoots([]string{dir, filepath.Dir(state.SettingsPath)})
+	if !strings.Contains(resume, proc.ShellQuote(want)) {
+		t.Errorf("the launch and state folders as writable_roots (%s):\n%s", want, resume)
+	}
+	fresh := launchScript(LaunchOpts{Name: "coverage-orchestrator", Codex: true, Cwd: "/w"}, "/bin/codex", dir)
+	if !strings.Contains(fresh, "--add-dir "+proc.ShellQuote(dir)) {
+		t.Errorf("a new thread still gets --add-dir, which Codex records as its roots:\n%s", fresh)
+	}
+
+	// The resumed process is still the launch's, and still that name's.
+	argv := append([]string{"/bin/codex", "resume", cxMain}, transcript.CodexResumeSandboxArgs(dir)...)
+	if !runsLaunch(argv, filepath.Join(dir, "launch.sh")) {
+		t.Error("runsLaunch reads writable_roots")
+	}
+	oldPS := proc.PsAll
+	t.Cleanup(func() { proc.PsAll = oldPS })
+	proc.PsAll = func() (string, error) {
+		return "  101 ttys001 " + strings.Join(argv, " ") + "\n", nil // ps shows arguments unquoted
+	}
+	if pids, _ := Named("coverage-orchestrator"); len(pids) != 1 || pids[0] != 101 {
+		t.Errorf("Named finds a resumed codex by its writable_roots: %v", pids)
+	}
+	if pids, _ := Named("coverage"); len(pids) != 0 {
+		t.Errorf("only the whole folder name counts: %v", pids)
+	}
+}
+
+// Bug: Codex starts its MCP servers without CODEX_THREAD_ID, so ccs mcp
+// called from a Codex session couldn't tell who called (list tools said
+// "couldn't tell which session is calling", then refused session=<own
+// name>). The codex TUI is the MCP server's parent.
+func TestCallingSessionFindsACodexAncestor(t *testing.T) {
+	codexHomeFor(t)
+	launchedWithSubagents(t, "coverage-orchestrator", time.Now())
+	senderTest(t, fmt.Sprintf("%d %d x\n%d 700 x\n700 1 codex", os.Getpid(), os.Getppid(), os.Getppid()),
+		map[string]LiveSession{cxMain: {PID: 700, Codex: true}})
+	t.Setenv("CODEX_THREAD_ID", "")
+	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", "")
+	c, ok := realCallingSession()
+	if !ok || c.ID != cxMain || c.Kind != transcript.KindCodex || c.Name != "coverage-orchestrator" {
+		t.Fatalf("the codex TUI above the MCP server, by its launch name: %+v %v", c, ok)
+	}
+
+	// An unverified pid may be recycled.
+	senderTest(t, fmt.Sprintf("%d 700 x\n700 1 codex", os.Getppid()), map[string]LiveSession{cxMain: {PID: 700, Codex: true, Unverified: true}})
+	if c, ok := realCallingSession(); ok {
+		t.Errorf("unverified: %+v", c)
+	}
+}
+
+// Bug: adopt_session refused a Codex session as the parent ("no running
+// session named ..."), since a Codex session has no session file name.
+func TestAdoptUnderACodexSession(t *testing.T) {
+	newHandoverFixture(t)
+	codexHomeFor(t)
+	launchedWithSubagents(t, "ci-speed-orchestrator", time.Now())
+	old := LiveCodexSessions
+	LiveCodexSessions = func() map[string]LiveSession { return map[string]LiveSession{cxMain: {PID: 987660, Codex: true}} }
+	t.Cleanup(func() { LiveCodexSessions = old })
+	if _, err := Adopt("worker", "ci-speed-orchestrator"); err != nil {
+		t.Fatal(err)
+	}
+	if rec := LoadParents().Parents["worker"]; rec.Parent != "ci-speed-orchestrator" || rec.ParentID != cxMain || rec.ParentKind != transcript.KindCodex {
+		t.Fatalf("record: %+v", rec)
+	}
+}
+
+// Bug: a Codex session resumed by hand (plain codex resume, no launch
+// folder on its command line) lost its claims within a minute: CodexLive
+// looked only for the launch folder. A running TUI on the thread is live.
+func TestCodexLiveCountsATUIOnTheThread(t *testing.T) {
+	codexHomeFor(t)
+	launchedWithSubagents(t, "magento-shipping-tax-history", time.Now().Add(-48*time.Hour))
+	oldPS, oldLive := proc.PsAll, LiveCodexSessions
+	t.Cleanup(func() { proc.PsAll, LiveCodexSessions = oldPS, oldLive })
+	proc.PsAll = func() (string, error) { return "  101 ttys001 codex resume " + cxMain + "\n", nil }
+	LiveCodexSessions = func() map[string]LiveSession { return nil }
+	if CodexLive(cxMain) {
+		t.Fatal("no TUI on it, no launch folder, quiet for two days: not live")
+	}
+	LiveCodexSessions = func() map[string]LiveSession { return map[string]LiveSession{cxMain: {PID: 101, Codex: true}} }
+	if !CodexLive(cxMain) {
+		t.Error("a codex TUI resumed by hand on the thread is live")
+	}
+}
+
+// restart_session refused every Codex session. Now an idle Codex TUI (one
+// resumed by hand included: no launch folder on its command line) is
+// stopped and its own thread resumed through the launcher as Codex; one
+// mid-turn is refused unless forced, and one restarting itself is refused.
+func TestRestartACodexSession(t *testing.T) {
+	r := newRestartFixture(t)
+	os.Remove(filepath.Join(GetSessionsDir(), fmt.Sprintf("%d.json", r.pid))) // Codex writes no session file
+	codexHomeFor(t)
+	launchedWithSubagents(t, "worker", time.Now())
+	status := "busy"
+	old := LiveCodexSessions
+	LiveCodexSessions = func() map[string]LiveSession {
+		return map[string]LiveSession{cxMain: {PID: r.pid, Codex: true, Stat: SessionStat{Status: status}}}
+	}
+	t.Cleanup(func() { LiveCodexSessions = old })
+
+	if _, err := RestartSession(RestartOpts{Name: "worker"}); err == nil || !strings.Contains(err.Error(), "mid-turn") || r.signalled != 0 {
+		t.Fatalf("busy: refused, nothing stopped: %v (%d stops)", err, r.signalled)
+	}
+	IsCaller = func(int) bool { return true }
+	if _, err := RestartSession(RestartOpts{Name: "worker"}); err == nil || !strings.Contains(err.Error(), "can't restart itself") || len(r.spawned) != 0 {
+		t.Fatalf("itself: refused: %v", err)
+	}
+	IsCaller = func(int) bool { return false }
+	if _, err := RestartSession(RestartOpts{Name: "worker", Account: "2"}); err == nil || r.signalled != 0 {
+		t.Fatalf("--account is cswap's, refused for Codex: %v", err)
+	}
+
+	status = "idle"
+	if _, err := RestartSession(RestartOpts{Name: "worker"}); err != nil {
+		t.Fatal(err)
+	}
+	if r.signalled != 1 || len(r.launches) != 1 {
+		t.Fatalf("stopped then resumed once: %d stops, %d launches", r.signalled, len(r.launches))
+	}
+	if o := r.launches[0]; !o.Codex || o.Resume != cxMain || o.Cwd != "/w" || o.Name != "worker" || o.Account != "" {
+		t.Errorf("resumes its own thread with codex, in its folder: %+v", o)
+	}
+}

@@ -21,7 +21,7 @@ func stubAgyLive(t *testing.T, name string, pid int) {
 func TestRestartAndGracefulCloseRefuseAgy(t *testing.T) {
 	stubAgyLive(t, "gem-worker", 987654)
 	if _, err := findRestartTarget("gem-worker", ""); err == nil ||
-		!strings.Contains(err.Error(), "(an agy session)") || !strings.Contains(err.Error(), "Claude Code sessions only") {
+		!strings.Contains(err.Error(), "(an agy session)") || !strings.Contains(err.Error(), "Claude Code and Codex sessions only") {
 		t.Errorf("restart: %v", err)
 	}
 	_, _, err := closeGraceful("gem-worker", "", time.Second, nil, func(string) string { return "" })

@@ -270,16 +270,24 @@ type Caller struct {
 }
 
 // CallingSession is the session this process runs under: the Codex thread
-// in CODEX_THREAD_ID, else the first ancestor that is a live Claude Code
-// session's process (the MCP server is its session's child; ccs launch run
-// from Bash a grandchild). Stubbed in tests.
+// in CODEX_THREAD_ID (or agy conversation), which Codex gives the commands
+// it runs, else the first ancestor that is a running session's process:
+// Claude Code's (the MCP server is its session's child; ccs launch run from
+// Bash a grandchild), or a Codex or agy TUI's, since Codex starts its MCP
+// servers without CODEX_THREAD_ID. Stubbed in tests.
 var CallingSession = func() (Caller, bool) {
 	if c, ok := callerFromEnv(); ok {
 		return c, true
 	}
 	byPID := map[int]Caller{}
 	for id, s := range ScanSessions(nil) {
-		if !s.Codex && !s.Agy {
+		switch {
+		case s.Unverified && (s.Codex || s.Agy):
+		case s.Codex:
+			byPID[s.PID] = Caller{ID: id, Name: CodexName(id), Kind: transcript.KindCodex}
+		case s.Agy:
+			byPID[s.PID] = Caller{ID: id, Name: AgyName(id), Kind: transcript.KindAgy}
+		default:
 			byPID[s.PID] = Caller{ID: id, Name: s.Stat.Name}
 		}
 	}
@@ -677,7 +685,10 @@ func Adopt(child, parent string) (string, error) {
 	} else {
 		var found []Caller
 		for id, s := range live {
-			if !s.Codex && s.Stat.Name == parent {
+			switch {
+			case s.Codex && CodexName(id) == parent: // a Codex session file carries no name
+				found = append(found, Caller{ID: id, Name: parent, Kind: transcript.KindCodex})
+			case !s.Codex && s.Stat.Name == parent:
 				c := Caller{ID: id, Name: parent}
 				if s.Agy {
 					c.Kind = transcript.KindAgy
@@ -713,7 +724,7 @@ func Adopt(child, parent string) (string, error) {
 func childIDOf(child string, live map[string]LiveSession) string {
 	childID := ""
 	for id, s := range live {
-		if s.Stat.Name == child || (s.Codex && CodexThreadName(id) == child) {
+		if s.Stat.Name == child || (s.Codex && CodexName(id) == child) {
 			childID = id
 		}
 	}

@@ -18,11 +18,12 @@ import (
 	"time"
 
 	"github.com/agentic-utils/ccs/internal/github"
+	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
 )
 
-const coverage = "Passive log only. This does not activate Slack thread monitoring or add PRs to watch. Only future logged events. Watch covers check and review transitions, unanswered review comments and merges, no general comments. Slack only includes replies already captured by slack-inbox."
+const coverage = "Registration only. Requires a running updated ccs watch for PR transitions and new general comments, or compatible slack-inbox for internal channel thread replies. Listener health, access and GitHub coverage unverified. No D/G, whole channels, external or own Slack messages."
 
 func init() {
 	for _, op := range []string{"subscribe_events", "unsubscribe_events", "list_events"} {
@@ -59,6 +60,7 @@ func eventPath(target string) string {
 // No free-form fields cross the queue boundary.
 func notice(target string, line []byte) (string, string) {
 	var e struct {
+		CommentID                    int64 `json:"comment_id"`
 		Event, PR, Kind, Channel, Ts string
 		Thread                       string `json:"thread_ts"`
 		External                     bool
@@ -71,12 +73,20 @@ func notice(target string, line []byte) (string, string) {
 	switch {
 	case eventPR.MatchString(target) && strings.EqualFold(e.PR, target):
 		switch e.Event {
+		case "issue_comment":
+			if e.CommentID <= 0 {
+				return "", ""
+			}
+			label = fmt.Sprintf("PR comment #issuecomment-%d", e.CommentID)
+			key = label
 		case "checks_passed", "checks_failing", "approved", "changes_requested", "threads_unresolved", "threads_resolved", "threads_unanswered", "merged", "closed", "conflicts", "needs_review":
 			label = e.Event
 		default:
 			return "", ""
 		}
-		key = string(line)
+		if key == "" {
+			key = string(line)
+		}
 	case eventSlack.MatchString(target) && e.Kind == "message" && !e.External && !e.Own && e.Channel+":"+e.Thread == target && e.Ts != e.Thread && eventTS.MatchString(e.Ts):
 		label = "Slack reply " + e.Ts
 		key = e.Ts
@@ -88,6 +98,7 @@ func notice(target string, line []byte) (string, string) {
 
 type eventCursor struct {
 	Target string
+	Since  time.Time
 	Offset int64
 	Anchor string
 	Skip   bool
@@ -95,8 +106,9 @@ type eventCursor struct {
 	Failed bool
 }
 type eventBook struct {
-	Subs []*eventCursor
-	Next int
+	Renewed time.Time
+	Subs    []*eventCursor
+	Next    int
 }
 
 func eventFile(id string) string {
@@ -106,6 +118,9 @@ func eventFile(id string) string {
 // Serialize the cursor commit with delivery across duplicate MCP processes.
 // A busy caller gets a retry instead of waiting behind a slow queue.
 func withEvents(id string, fn func(*eventBook) error) error {
+	return editEvents(id, fn, nil)
+}
+func editEvents(id string, fn func(*eventBook) error, sync func(*eventBook)) error {
 	path := eventFile(id)
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
@@ -130,8 +145,24 @@ func withEvents(id string, fn func(*eventBook) error) error {
 	if err = fn(&b); err != nil {
 		return err
 	}
+	now := time.Now()
+	refresh := len(b.Subs) > 0 && now.Sub(b.Renewed) >= time.Minute
+	if refresh {
+		b.Renewed = now
+		for _, c := range b.Subs {
+			if c.Since.IsZero() {
+				c.Since = now.UTC()
+			}
+		}
+	}
 	out, err := json.Marshal(b)
-	if err != nil || bytes.Equal(data, out) {
+	if err == nil && bytes.Equal(data, out) {
+		if sync != nil {
+			sync(&b)
+		}
+		return nil
+	}
+	if err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".events-*")
@@ -147,7 +178,15 @@ func withEvents(id string, fn func(*eventBook) error) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	return os.Rename(tmp.Name(), path)
+	if err = os.Rename(tmp.Name(), path); err != nil {
+		return err
+	}
+	if sync != nil {
+		sync(&b)
+	} else if refresh {
+		_ = registerThreads(id, &b)
+	}
+	return nil
 }
 
 var eventOwner atomic.Pointer[string]
@@ -172,11 +211,12 @@ func changeEvents(id, name string, raw json.RawMessage) (string, error) {
 	if eventPR.MatchString(t) {
 		t = strings.ToLower(t)
 	}
-	if name != "list_events" && (len(t) > 240 || (!eventPR.MatchString(t) && !eventSlack.MatchString(t))) {
+	if name != "list_events" && (len(t) > 240 || strings.Contains(t, "/../") || strings.Contains(t, "/./") || (!eventPR.MatchString(t) && !eventSlack.MatchString(t))) {
 		return "", errors.New("expected one PR URL or channel:thread_ts")
 	}
 	result := coverage
-	err := withEvents(id, func(b *eventBook) error {
+	var registrationErr error
+	err := editEvents(id, func(b *eventBook) error {
 		for i, c := range b.Subs {
 			if name == "list_events" {
 				result += fmt.Sprintf("\n%s (queue failure: %t)", c.Target, c.Failed)
@@ -200,6 +240,10 @@ func changeEvents(id, name string, raw json.RawMessage) (string, error) {
 			return errors.New("full")
 		}
 		f, err := os.Open(eventPath(t))
+		if os.IsNotExist(err) && eventPR.MatchString(t) {
+			b.Subs = append(b.Subs, &eventCursor{Target: t, Since: time.Now().UTC(), Anchor: fmt.Sprintf("%x", sha256.Sum256(nil))})
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -208,13 +252,16 @@ func changeEvents(id, name string, raw json.RawMessage) (string, error) {
 		if err != nil || !info.Mode().IsRegular() {
 			return errors.New("missing log")
 		}
-		c := &eventCursor{Target: t, Offset: info.Size()}
+		c := &eventCursor{Target: t, Since: time.Now().UTC(), Offset: info.Size()}
 		c.Anchor = eventAnchor(f, c.Offset)
 		b.Subs = append(b.Subs, c)
 		return nil
-	})
+	}, func(b *eventBook) { registrationErr = registerThreads(id, b) })
 	if err != nil {
 		return "", errors.New("subscription unavailable: check source log, private state and 16 target limit, or retry if delivery in progress")
+	}
+	if registrationErr != nil {
+		return result + "; Slack registration or removal FAILED. Local preferences saved. Check listener state directory and retry.", nil
 	}
 	return result, nil
 }
@@ -261,6 +308,15 @@ func (c *eventCursor) step(path string, send func(string) error) {
 		line := rest[:i]
 		rest = rest[i+1:]
 		msg, key := notice(c.Target, line)
+		if msg != "" && eventPR.MatchString(c.Target) {
+			var comment struct {
+				Event string
+				At    time.Time
+			}
+			if json.Unmarshal(line, &comment) == nil && comment.Event == "issue_comment" && comment.At.Before(c.Since.Truncate(time.Second)) {
+				msg = ""
+			}
+		}
 		if !c.Skip && msg != "" && !slices.Contains(c.Seen, key) {
 			c.Failed = send(msg) != nil
 			if c.Failed {
@@ -301,6 +357,9 @@ func eventLoop(stop <-chan struct{}) {
 				if len(b.Subs) == 0 {
 					return nil
 				}
+				if time.Since(b.Renewed) >= time.Minute && sessions.EventThread() != id {
+					return errors.New("caller gone")
+				}
 				start := b.Next % len(b.Subs)
 				for j := range b.Subs {
 					i := (start + j) % len(b.Subs)
@@ -327,4 +386,53 @@ func eventLoop(stop <-chan struct{}) {
 			})
 		}
 	}
+}
+
+// Only this verified thread owns the prefixed file. Listener readers see
+// either complete snapshot, never a partially written conversation.
+func registerThreads(id string, b *eventBook) error {
+	var rows []sessions.SlackSub
+	for _, c := range b.Subs {
+		if eventSlack.MatchString(c.Target) {
+			ch, ts, _ := strings.Cut(c.Target, ":")
+			rows = append(rows, sessions.SlackSub{Conversation: ch, Thread: ts})
+		}
+	}
+	root := sessions.SlackStateDir()
+	dir := filepath.Join(root, "subscriptions")
+	path := filepath.Join(dir, "ccs-codex-"+id+".json")
+	if len(rows) > 0 && filepath.IsAbs(root) && proc.TrustedDir(root) == nil {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return err
+		}
+	}
+	if !filepath.IsAbs(root) || proc.TrustedDir(root) != nil || proc.TrustedDir(dir) != nil {
+		if len(rows) == 0 {
+			if _, err := os.Lstat(path); os.IsNotExist(err) {
+				return nil
+			}
+		}
+		return errors.New("listener directory unavailable")
+	}
+	if len(rows) == 0 {
+		err := os.Remove(path)
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".ccs-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	err = json.NewEncoder(f).Encode(map[string]any{"inbox": false, "conversations": rows})
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(f.Name(), path)
 }

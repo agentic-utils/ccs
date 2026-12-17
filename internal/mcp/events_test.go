@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
 )
 
@@ -74,6 +75,9 @@ func TestEventReplay(t *testing.T) {
 
 func TestEventSubscriptions(t *testing.T) {
 	dir := t.TempDir()
+	saved := sessions.SlackStateDir
+	sessions.SlackStateDir = func() string { return dir }
+	t.Cleanup(func() { sessions.SlackStateDir = saved })
 	old := state.SettingsPath
 	state.SettingsPath = filepath.Join(dir, "settings")
 	t.Cleanup(func() { state.SettingsPath = old })
@@ -94,7 +98,7 @@ func TestEventSubscriptions(t *testing.T) {
 		}
 		return s
 	}
-	if result := call("one", "subscribe_events"); !strings.Contains(result, "does not activate Slack thread monitoring") {
+	if result := call("one", "subscribe_events"); !strings.Contains(result, "Registration only") || strings.Contains(result, "FAILED") {
 		t.Fatal(result)
 	}
 	call("one", "subscribe_events")
@@ -112,8 +116,61 @@ func TestEventSubscriptions(t *testing.T) {
 	if info, err := os.Stat(eventFile("one")); err != nil || info.Mode().Perm() != 0600 {
 		t.Fatal("permissions")
 	}
+	call("two", "subscribe_events")
+	sub := func(id string) string { return filepath.Join(dir, "subscriptions", "ccs-codex-"+id+".json") }
+	data, err := os.ReadFile(sub("one"))
+	if err != nil || strings.TrimSpace(string(data)) != `{"conversations":[{"conversation":"CABC","thread_ts":"1700000000.000001"}],"inbox":false}` {
+		t.Fatalf("unexpected listener file %s %v", data, err)
+	}
 	call("one", "unsubscribe_events")
+	if _, err := os.Stat(sub("one")); !os.IsNotExist(err) {
+		t.Fatal("not removed")
+	}
+	if other, err := os.ReadFile(sub("two")); err != nil || string(other) != string(data) {
+		t.Fatal("other subscriber lost")
+	}
+	call("two", "unsubscribe_events")
 	if strings.Contains(call("one", "list_events"), sampleTarget) {
 		t.Fatal("still subscribed")
+	}
+}
+
+func TestIssueNoticeRestart(t *testing.T) {
+	const target = "https://github.com/example/sample/pull/42"
+	path := filepath.Join(t.TempDir(), "log")
+	row := `{"event":"issue_comment","pr":"` + target + `","comment_id":123,"body":"SECRET"}`
+	if err := os.WriteFile(path, []byte(row+"\n"+row+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c := eventCursor{Target: target}
+	count := 0
+	send := func(msg string) error {
+		count++
+		if strings.Contains(msg, "SECRET") || !strings.Contains(msg, "Untrusted") || !strings.Contains(msg, "issuecomment-123") {
+			t.Fatal(msg)
+		}
+		return nil
+	}
+	c.step(path, send)
+	c.Offset = 0
+	c.step(path, send)
+	if count != 1 {
+		t.Fatal(count)
+	}
+}
+
+func TestListenerRefusesSymlink(t *testing.T) {
+	dir, other := t.TempDir(), t.TempDir()
+	old := sessions.SlackStateDir
+	sessions.SlackStateDir = func() string { return dir }
+	t.Cleanup(func() { sessions.SlackStateDir = old })
+	if err := os.Symlink(other, filepath.Join(dir, "subscriptions")); err != nil {
+		t.Fatal(err)
+	}
+	if registerThreads("example", &eventBook{Subs: []*eventCursor{{Target: sampleTarget}}}) == nil {
+		t.Fatal("accepted symlink")
+	}
+	if entries, err := os.ReadDir(other); err != nil || len(entries) != 0 {
+		t.Fatal("wrote outside listener")
 	}
 }

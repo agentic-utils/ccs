@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -370,14 +371,22 @@ func TestRecordTranscriptCloudsMergesWithLaunchRecords(t *testing.T) {
 	if f := byID["session_01MadeUpFound0002"]; f.Name != "fix-widgets" || f.Parent != "made-up-orch" || f.ParentID != "orch-id" || f.Cwd != "/made/up/orch" || f.Source != SourceTranscript || f.URL != CloudURL(f.ID) {
 		t.Errorf("found: %+v", f)
 	}
-	if n := byID["session_01MadeUpNoName003"]; n.Name != "cloud-01MadeUp" {
+	if n := byID["session_01MadeUpNoName003"]; n.Name != "cloud-oName003" {
 		t.Errorf("unnamed: %+v", n)
 	}
 	if _, ok := byID["session_01MadeUpTooOld004"]; ok {
 		t.Error("recorded a launch older than CloudKeep")
 	}
-	if p := byID["session_01MadeUpPlain0005"]; p.Parent != "" || p.ParentID != "plain-id" || p.Name != "cloud-01MadeUp" {
+	if p := byID["session_01MadeUpPlain0005"]; p.Parent != "" || p.ParentID != "plain-id" || p.Name != "cloud-lain0005" {
 		t.Errorf("plain: %+v", p)
+	}
+	// A dismissed one stays recorded, so the transcript that launched it
+	// doesn't bring it back, and no view lists it.
+	if _, err := DismissCloud("session_01MadeUpNoName003"); err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(LoadCloud().Shown().Sessions, func(s CloudSession) bool { return s.ID == "session_01MadeUpNoName003" }) {
+		t.Error("a dismissed session is still shown")
 	}
 	// Again: nothing new, nothing written.
 	if added, err := RecordTranscriptClouds(convs); err != nil || len(added) != 0 {
@@ -513,5 +522,33 @@ func TestBridgeIDOfReadsTheSessionFile(t *testing.T) {
 	}
 	if got := bridgeIDOfFile("sess-not-running"); got != "" {
 		t.Errorf("not running: %q", got)
+	}
+}
+
+// Cloud session ids start alike, so a session with no name of its own is
+// named by the end of its id; one an older ccs named by its start is renamed
+// as it is read, and a name of its own is kept.
+func TestCloudSessionsNamedByTheirIDsEnd(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cloud-sessions.json")
+	old := CloudPath
+	CloudPath = func() string { return path }
+	t.Cleanup(func() { CloudPath = old })
+	now := time.Now().UTC()
+	if err := WithCloud(func(c *CloudFile) bool {
+		c.Sessions = []CloudSession{
+			{Name: "cloud-01QUnP8j", ID: "session_01QUnP8j31VdTL5dKaLnhDyU", Started: now, Source: SourceTranscript},
+			{Name: "cloud-01QUnP8j", ID: "session_01QUnP8jYU2tqVTsnNTARThm", Started: now, Source: SourceTranscript},
+			{Name: "cloud-01QUnP8j", ID: "session_01QUnP8jkJgn5DKj1vwj4hNp", Started: now}, // ccs launch --cloud's own name
+		}
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := LoadCloud().Sessions
+	if got[0].Name != "cloud-KaLnhDyU" || got[1].Name != "cloud-nNTARThm" || got[2].Name != "cloud-01QUnP8j" {
+		t.Errorf("names: %q %q %q", got[0].Name, got[1].Name, got[2].Name)
+	}
+	if _, err := DismissCloud("session_01NoSuchSession0"); err == nil {
+		t.Error("dismissing one that isn't recorded is an error")
 	}
 }

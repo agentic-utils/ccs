@@ -37,7 +37,7 @@ func (m *model) reloadParents() {
 		return
 	}
 	if !cmod.Equal(m.cloudMod) || !m.launchLoaded {
-		m.cloud, m.cloudDirty = sessions.LoadCloud(), true
+		m.cloud, m.cloudDirty = sessions.LoadCloud().Shown(), true
 	}
 	m.launchMod, m.cloudMod, m.launchLoaded = mod, cmod, true
 	// Cloud sessions nest by records of their own, never written to

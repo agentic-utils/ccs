@@ -26,7 +26,7 @@ const KindCloud = "cloud"
 
 // cloudSessions is the cloud sessions to list at now, newest first.
 func cloudSessions(now time.Time) []sessions.CloudSession {
-	all := sessions.LoadCloud().Sessions
+	all := sessions.LoadCloud().Shown().Sessions
 	out := slices.DeleteFunc(slices.Clone(all), func(s sessions.CloudSession) bool { return now.Sub(s.Started) > cloudShowFor })
 	slices.SortFunc(out, func(a, b sessions.CloudSession) int { return b.Started.Compare(a.Started) })
 	return out

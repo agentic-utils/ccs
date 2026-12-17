@@ -114,7 +114,39 @@ func (m *model) applyCloud() {
 }
 
 // cloudNote is the grey note for anything a cloud row can't do.
-const cloudNote = "A cloud session on claude.ai: Enter opens it in the browser; nothing else can be done to it from here"
+const cloudNote = "A cloud session on claude.ai: Enter opens it in the browser, ^X K takes it off the list; nothing else can be done to it from here"
+
+// dismissCloudCmd takes cloud row c off the list (^X K), at once: nothing
+// here can stop a cloud session, so this only stops listing it.
+func dismissCloudCmd(c transcript.Conversation) tea.Cmd {
+	id := strings.TrimPrefix(c.SessionID, cloudRowPrefix)
+	return func() tea.Msg {
+		s, err := dismissCloud(id)
+		return cloudDismissedMsg{id: id, name: s.Name, err: err}
+	}
+}
+
+// dismissCloud is sessions.DismissCloud, stubbed in tests.
+var dismissCloud = sessions.DismissCloud
+
+// cloudDismissedMsg reports dismissCloudCmd.
+type cloudDismissedMsg struct {
+	id, name string
+	err      error
+}
+
+// applyCloudDismissed drops the row at once (the file's change would
+// otherwise wait for the next live tick) and says what happened.
+func (m *model) applyCloudDismissed(msg cloudDismissedMsg) {
+	if msg.err != nil {
+		m.errorMsg = "Couldn't take it off the list: " + msg.err.Error()
+		return
+	}
+	m.cloud.Sessions = slices.DeleteFunc(m.cloud.Sessions, func(s sessions.CloudSession) bool { return s.ID == msg.id })
+	m.launchRecs = sessions.CloudParents(sessions.LoadParents(), m.cloud, cloudRowID)
+	m.applyCloud()
+	m.note(msg.name + " is off the list; it carries on on claude.ai if it was still running")
+}
 
 // cloudOpenCmd opens cloud row c's address in the browser (Enter).
 func (m *model) cloudOpenCmd(c transcript.Conversation) tea.Cmd {

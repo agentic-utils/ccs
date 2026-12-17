@@ -872,6 +872,13 @@ func Call(name string, raw json.RawMessage, load mcpSource) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("couldn't read sessions: %v", err)
 	}
+	var live map[string]sessions.LiveSession
+	if name == "list_sessions" {
+		// Fill gaps before filtering so excluded transcripts cannot reappear
+		// as fresh sessions. Use the same scan for live_only and live lines.
+		live = liveSessions()
+		convs = append(slices.Clip(convs), freshSessions(convs, live)...)
+	}
 	if a.Project != "" {
 		p := strings.ToLower(a.Project)
 		kept := convs[:0:0]
@@ -926,7 +933,6 @@ func Call(name string, raw json.RawMessage, load mcpSource) (string, error) {
 		convs = slices.DeleteFunc(slices.Clone(convs), func(c transcript.Conversation) bool { return transcript.HideFromSearch(c, a.Query) })
 		return mcpSearch(convs, liveSessions(), a.Query, clampInt(a.MaxResults, 10, 50))
 	case "list_sessions":
-		live := liveSessions()
 		every := convs // a resume still starting isn't live, but is named from its conversation
 		if a.LiveOnly {
 			kept := convs[:0:0]

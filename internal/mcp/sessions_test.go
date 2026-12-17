@@ -186,11 +186,11 @@ func TestMCPListSessionsSaysWhatLiveOnesDo(t *testing.T) {
 			t.Errorf("list_sessions lacks %q:\n%s", want, text)
 		}
 	}
-	if n := strings.Count(text, "live: "); n != 3 {
+	if n := strings.Count(text, "live: "); n != 4 {
 		t.Errorf("only running sessions get a live line: %d\n%s", n, text)
 	}
 	text, _ = Call("list_sessions", json.RawMessage(`{"live_only":true}`), load)
-	if strings.Contains(text, "old work") || !strings.HasPrefix(text, "3 sessions") {
+	if strings.Contains(text, "old work") || !strings.HasPrefix(text, "4 sessions") {
 		t.Errorf("live_only:\n%s", text)
 	}
 }
@@ -486,4 +486,39 @@ func TestStartingNamedParsesMissingConversations(t *testing.T) {
 	if tabs[0].Name != "made-up-a" || tabs[0].Cwd != "/w/a" || tabs[1].Name != "sess-b" || tabs[2].Name != "made-up-restart" || tabs[3].Name != "made-up-new" {
 		t.Errorf("named: %+v", tabs)
 	}
+}
+
+func TestListSessionsFreshCodexChild(t *testing.T) {
+	dir := t.TempDir()
+	old, oldLive := sessions.ParentsPath, liveSessions
+	t.Cleanup(func() { sessions.ParentsPath, liveSessions = old, oldLive })
+	sessions.ParentsPath = func() string { return filepath.Join(dir, "parents.json") }
+	if err := os.WriteFile(sessions.ParentsPath(), []byte(`{"parents":{"sprout":{"child":"sprout","parent":"garden","at":"2026-11-10T10:00:00Z"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	convs, live := statusConvs(t, time.Now())
+	live["s-new"] = sessions.LiveSession{PID: 14, Codex: true, Stat: sessions.SessionStat{Name: "sprout", Cwd: "/code/green", Status: "busy"}}
+	liveSessions = func() map[string]sessions.LiveSession { return live }
+	load := func() ([]transcript.Conversation, error) { return convs, nil }
+	check := func(args, want string) {
+		t.Helper()
+		got, err := Call("list_sessions", json.RawMessage(args), load)
+		if err != nil || !strings.HasPrefix(got, want) {
+			t.Fatalf("%s: %v\n%s", args, err, got)
+		}
+		if want == "1 sessions" {
+			for _, part := range []string{"kind codex · session s-new", "parent: garden", "live: busy"} {
+				if !strings.Contains(got, part) {
+					t.Errorf("missing %q in %s", part, got)
+				}
+			}
+		}
+	}
+	const query = `{"parent":"garden","live_only":true,"limit":1}`
+	check(query, "1 sessions")
+	check(`{"parent":"garden","project":"green"}`, "1 sessions")
+	check(`{"parent":"garden","project":"other"}`, "0 sessions")
+	delete(live, "s-new")
+	convs = append(convs, transcript.Conversation{SessionID: "s-new", Title: "sprout", Kind: transcript.KindCodex})
+	check(query, "0 sessions")
 }

@@ -323,6 +323,25 @@ func callerFromEnv() (Caller, bool) {
 // is, the thread or conversation the environment names. Never a name the
 // caller gives. Stubbed in tests.
 var SenderSession = func() (Caller, bool) {
+	if c, ok := liveAncestor(); ok {
+		return c, true
+	}
+	return callerFromEnv()
+}
+
+// EventThread requires a live ancestor, never the environment fallback.
+func EventThread() string {
+	c, ok := liveAncestor()
+	if !ok || c.Kind != transcript.KindCodex || !transcript.CodexThreadID.MatchString(c.ID) {
+		return ""
+	}
+	if id := os.Getenv("CODEX_THREAD_ID"); id != "" && id != c.ID {
+		return ""
+	}
+	return c.ID
+}
+
+func liveAncestor() (Caller, bool) {
 	byPID := map[int]Caller{}
 	for id, s := range ScanSessions(nil) {
 		switch {
@@ -335,10 +354,7 @@ var SenderSession = func() (Caller, bool) {
 			byPID[s.PID] = Caller{ID: id, Name: s.Stat.Name, Kind: "claude"}
 		}
 	}
-	if c, ok := ancestorIn(byPID); ok {
-		return c, true
-	}
-	return callerFromEnv()
+	return ancestorIn(byPID)
 }
 
 // ancestorIn is the first of this process's ancestors in byPID.

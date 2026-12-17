@@ -1208,6 +1208,7 @@ type LaunchOpts struct {
 	Wait                     time.Duration    // how long it may take to start; launchWait if zero
 	InPlace                  bool             // no tab: replace this process with it
 	NoPreamble               bool             // the brief as given, without PreamblePath's text before it
+	NoHandback               bool             // a cloud launch that doesn't hand back to its parent (LaunchCloud's handbackText)
 	OnTab                    func(tty string) // called once the tab is open, before the wait for the session
 	RecordParent             bool             // note the calling session as its parent (launch_session, ccs launch; never a restart)
 	// Force resumes Resume even while a live process already holds it
@@ -2353,10 +2354,11 @@ func RunLaunch(args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&o.Agy, "agy", false, "start agy instead of claude")
 	fs.BoolVar(&o.Cloud, "cloud", false, "start a Claude Code cloud session (claude --cloud) on claude.ai instead, for the GitHub repo checked out in --cwd; nothing runs locally once it starts")
 	fs.BoolVar(&o.NoPreamble, "no-preamble", false, "don't start the brief with the text of "+TildePath(PreamblePath())+" (with --cloud, "+TildePath(CloudPreamblePath())+" when it exists)")
+	fs.BoolVar(&o.NoHandback, "no-handback", false, "with --cloud: launch without the hand-back to this session (needed when this session has Remote Control off or there is none)")
 	fs.BoolVar(&o.Force, "force", false, "resume --resume's conversation even while a live process already has it open")
 	fs.StringVar(&o.Account, "account", "", "the claude.ai account to start it on, through cswap run: a slot number or alias, or an email only one cswap slot has (a resume defaults to the slot holding the account it last ran on)")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: ccs launch --name <name> (--brief <file> | --resume <id> [--force]) [--codex | --agy | --cloud] [--account <cswap account>] [--cwd <dir>] [--no-preamble]")
+		fmt.Fprintln(stderr, "usage: ccs launch --name <name> (--brief <file> | --resume <id> [--force]) [--codex | --agy | --cloud] [--account <cswap account>] [--cwd <dir>] [--no-preamble] [--no-handback]")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -2375,6 +2377,10 @@ func RunLaunch(args []string, stdout, stderr io.Writer) int {
 		o.Brief = strings.TrimRight(string(data), "\n")
 	}
 	o.RecordParent = true
+	if o.NoHandback && !o.Cloud {
+		fmt.Fprintln(stderr, "ccs launch: --no-handback is for --cloud")
+		return 2
+	}
 	if o.Cloud {
 		s, err := LaunchCloud(o)
 		if err != nil {

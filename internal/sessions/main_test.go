@@ -63,6 +63,7 @@ func TestMain(m *testing.M) {
 	transcript.CodexProcCwd = func(int) string { return "" }
 	proc.PsAll = func() (string, error) { return "", nil }
 	proc.Argv = func(int) ([]string, error) { return nil, errors.New("no process arguments in tests") }
+	BridgeIDOf = func(string) string { return "" } // never this machine's Remote Control
 	RunCloudCLI = func(string, string, string, string, string) (string, error) {
 		return "", errors.New("tests start no cloud sessions")
 	}

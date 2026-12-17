@@ -205,7 +205,6 @@ type model struct {
 	servePreview     previewState            // the preview child started from it, as shown
 	serveCheckedAt   time.Time
 	serveChecking    bool
-	confirmRestart   string         // ^X R asked whether to restart this session: y restarts it
 	askTodos         *todosAsk      // a close held by open todos: m moves them, l leaves them, esc keeps it running
 	confirmHandover  string         // ^X W asked whether to hand this session over to its parent and close it: y does
 	confirmSwitch    *switchPrompt  // ^X A asked which agent to switch this session to: y does
@@ -215,7 +214,6 @@ type model struct {
 	reorgReady       *reorgProposal // a plan that came back while the user was typing: it opens once they pause
 	reorgScroll      int            // the popup's first line in view
 	reorgBusy        string         // what ^T M is doing: "planning", "reorganising", or ""
-	restartForce     bool           // with confirmRestart: it was mid-turn when asked, so y forces it
 
 	// transcript.Message box for the selected live session (see chat*).
 	chatFocus  bool // typing goes to the message box, not the search
@@ -681,7 +679,7 @@ func (m model) stoppable(id string) bool {
 func (m model) chording() bool { return m.chordX || m.chordT }
 
 func (m model) prompting() bool {
-	return m.renaming || m.confirmDelete || m.confirmPrune || m.confirmStop != "" || m.confirmServeStop || m.confirmRestart != "" || m.confirmHandover != "" || m.askTodos != nil || m.confirmSwitch != nil || m.launchStep > 0
+	return m.renaming || m.confirmDelete || m.confirmPrune || m.confirmStop != "" || m.confirmServeStop || m.confirmHandover != "" || m.askTodos != nil || m.confirmSwitch != nil || m.launchStep > 0
 }
 
 // restartable reports whether ^X R can restart the session: a live Claude
@@ -2994,9 +2992,18 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				// A restart resumes it under its name through ccs launch.
 				m.note(fmt.Sprintf("^X R restarts a session by its name, and %q isn't one ccs can launch under: resume it by hand with Enter after closing it", transcript.Truncate(m.restartName(conv), 40)))
 			default:
-				m.confirmRestart = id
+				// At once, no y/n: the user's choice. Mid-turn it is forced,
+				// stopping the turn where it is (the restart's own refusal
+				// would otherwise send them back to press it again).
 				st := m.chatStatus[id].Status
-				m.restartForce = st == "busy" || st == "waiting"
+				force := st == "busy" || st == "waiting"
+				name := m.restartName(conv)
+				if force {
+					m.note("Restarting " + name + ", stopping its turn where it is...")
+				} else {
+					m.note("Restarting " + name + "...")
+				}
+				return m, restartCmd(name, force)
 			}
 			return m, nil
 		}
@@ -3438,26 +3445,6 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Handle switch confirmation mode
 		if m.confirmSwitch != nil {
 			return m.switchConfirmKey(msg.String())
-		}
-
-		// Handle restart confirmation mode
-		if id := m.confirmRestart; id != "" {
-			switch msg.String() {
-			case "y", "Y":
-				m.confirmRestart = ""
-				i := slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == id })
-				if i < 0 || !m.restartable(id) {
-					m.errorMsg = "It isn't running any more"
-					return m, nil
-				}
-				name := m.restartName(m.filtered[i].conv)
-				m.note("Restarting " + name + "...")
-				return m, restartCmd(name, m.restartForce)
-			case "n", "N", "esc":
-				m.confirmRestart = ""
-				return m, nil
-			}
-			return m, nil // Ignore all other keys
 		}
 
 		// Handle prune confirmation mode
@@ -3946,7 +3933,8 @@ var keyRule = []string{
 	"single keys act now and leave nothing behind; a chord changes something",
 	"that stays: ^X then a key for the selected session, ^T then a letter for",
 	"views and tools. The ones that can't be undone ask first (not ^X ^C,",
-	"ctrl+b and ^X S, Claude Code's own keys for a running turn, which don't ask)",
+	"ctrl+b and ^X S, Claude Code's own keys for a running turn, which don't ask,",
+	"nor ^X R: a restart resumes the same conversation)",
 }
 
 // Compact key labels, shared by every hint so they stay consistent.
@@ -4069,7 +4057,7 @@ func (m model) shortcuts() [][2]string {
 		conv := m.filtered[m.cursor].conv
 		add(m.turnRefusal(conv, turnInterrupt) == "", "^X ^C", "interrupt its turn now, Ctrl held for both keys: Esc in its tab, as Claude Code's own Ctrl+C (no y/n; your draft stays). Esc never interrupts, ^X Esc included, so a quick Esc Esc only leaves the box and walks up; ^X C without Ctrl is the closed fold")
 		add(m.turnRefusal(conv, turnSendNow) == "", "^X S", "send its queued message now: Claude Code's ^X ^S (or ctrl+enter), pressed in its tab")
-		add(m.restartable(id), "^X R", "restart it (Claude Code, Codex or agy): stop, then resume this conversation in a new tab with the same flags; asks first")
+		add(m.restartable(id), "^X R", "restart it (Claude Code, Codex or agy) at once: stop it, mid-turn too, then resume this conversation in a new tab with the same flags")
 		add(m.handoverable(id), "^X W", "hand its leftovers to its parent, then close it; its PRs and children move to the parent; asks first")
 		add(m.switchRefusal(conv) == "", switchHint, "carry it on in another agent (Claude, Codex or Gemini): closes it, then starts that agent with the same name and folder, briefed with a handover; the new one gets the brief, not its memory, and takes its place, children and PRs; asks first")
 	}
@@ -4537,17 +4525,6 @@ func (m model) topRows(width int) []string {
 		sections = append(sections, "  "+inputSection)
 	} else if m.confirmSwitch != nil {
 		sections = append(sections, "  "+m.switchLine())
-	} else if i := slices.IndexFunc(m.filtered, func(it listItem) bool { return m.confirmRestart != "" && it.conv.SessionID == m.confirmRestart }); i >= 0 {
-		name := transcript.Truncate(m.sessionName(m.filtered[i].conv), 50)
-		what, colour := fmt.Sprintf("Restart %q? It stops, then resumes this conversation in a new tab.", name), "214" // Amber
-		if m.restartForce {
-			what, colour = fmt.Sprintf("%q is mid-turn: restart it anyway, stopping it where it is?", name), "196" // Red
-		}
-		inputSection = lipgloss.NewStyle().
-			Foreground(lipgloss.Color(colour)).
-			Render(what) +
-			"  \033[90m" + hints("y", "restart", "n/"+keyEsc, "cancel") + "\033[0m"
-		sections = append(sections, "  "+inputSection)
 	} else if m.confirmDelete {
 		conv := m.filtered[m.deleteIndex].conv
 		topic := transcript.GetTopic(conv)

@@ -936,7 +936,7 @@ func (m model) buildPageLines(width int, page github.PRPage, busy bool) []string
 		}
 		out = append(out, "")
 	}
-	for _, n := range m.prNotes(it, p) {
+	for _, n := range m.pageNotes(it, p, page, busy) {
 		if n.label == "title" {
 			continue
 		}

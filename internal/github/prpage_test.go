@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentic-utils/ccs/internal/state"
 )
@@ -82,5 +83,20 @@ func TestFetchPRFilesReadsTheFilesList(t *testing.T) {
 	}
 	if len(paths) != 1 || !strings.HasPrefix(paths[0], "repos/acme/widgets/pulls/9/files?per_page=100") {
 		t.Errorf("one REST page: %v", paths)
+	}
+}
+
+func TestPageLatestOpinions(t *testing.T) {
+	raw := strings.Replace(pageAnswer, `"author":null`, `"author":{"login":"dev","name":"Dev Example"},
+ "latestOpinionatedReviews":{"totalCount":5,"nodes":[
+ {"author":{"login":"cy"},"state":"DISMISSED"},
+ {"author":{"login":"bob"},"state":"CHANGES_REQUESTED"},
+ {"author":{"login":"z"},"state":"APPROVED","commit":{"oid":"gone"}},
+ {"author":{"login":"a"},"state":"APPROVED","commit":{"oid":"old"}},
+ {"author":{"login":"b"},"state":"APPROVED","commit":{"oid":"abc"}}]},
+ "commits":{"nodes":[{"commit":{"oid":"abc","parents":{"totalCount":1,"nodes":[{"oid":"old"}]}}}]}`, 1)
+	p, err := parsePRPage(pageURL, []byte(raw), time.Time{})
+	if err != nil || p.AuthorName != "Dev Example" || p.Incomplete || len(p.Approvals) != 3 || p.Approvals[0].Login != "a" || p.Approvals[0].Behind != 1 || p.Approvals[1].Behind != 0 || p.Approvals[2].Behind != -1 {
+		t.Fatalf("%+v %v", p, err)
 	}
 }

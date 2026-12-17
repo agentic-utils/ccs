@@ -381,3 +381,79 @@ func (m model) prOwnerKey() model {
 	m.selectSession(id)
 	return m
 }
+
+// pageNotes combines the status snapshot with the selected conversation.
+// A cached page from another revision cannot verify the current head.
+func (m model) pageNotes(it linkItem, p github.PRInfo, page github.PRPage, busy bool) []detailNote {
+	if page.URL != it.url {
+		page = github.PRPage{}
+	}
+	author := cmpOr(page.Author, "unknown")
+	if page.AuthorName != "" && page.AuthorName != author {
+		author += " (" + page.AuthorName + ")"
+	}
+	extra := []detailNote{{"author", transcript.CleanText(author), ""}}
+	uncertain := busy || page.Head == "" || page.Incomplete || !page.OpinionsRead || p.UpdatedAt != "" && page.UpdatedAt != p.UpdatedAt
+	if st := m.prPages[it.url]; st != nil && st.err != "" {
+		uncertain = true
+	}
+	expected := p.Review == "APPROVED" || p.StaleApproval
+	if w := p.Watched; w != nil {
+		expected = expected || w.Review == "approved" || len(w.StaleBy) > 0
+		uncertain = uncertain || w.Head != "" && w.Head != page.Head
+	}
+	missing := false
+	stale := p.StaleApproval
+	for _, a := range page.Approvals {
+		ref := "commit unknown"
+		if a.Commit != "" {
+			ref = a.Commit[:min(7, len(a.Commit))]
+		}
+		switch {
+		case uncertain || a.Commit == "":
+			ref += " · unverified"
+			missing = true
+		case a.Commit == page.Head:
+			ref += " · current head"
+		default:
+			stale = true
+			if a.Behind > 0 {
+				ref += fmt.Sprintf(" · %d behind", a.Behind)
+			} else {
+				ref += " · different commit, distance unknown"
+			}
+		}
+		extra = append(extra, detailNote{"approved by", transcript.CleanText(a.Login + " · " + ref), ""})
+	}
+	if page.Incomplete {
+		extra = append(extra, detailNote{"approvals", "incomplete", ""})
+	}
+	warning := ""
+	if stale {
+		warning = "stale approval"
+	}
+	if missing || page.Incomplete || expected && len(page.Approvals) == 0 {
+		warning = "approval unverified"
+	}
+	var out []detailNote
+	for _, n := range m.prNotes(it, p) {
+		if n.label == "status" {
+			if warning != "" && !p.Final() {
+				detail := strings.ReplaceAll(n.value, "ready to merge", "")
+				n.value = warning
+				if detail = strings.Trim(detail, " ·"); detail != "" {
+					n.value += " · " + detail
+				}
+				n.colour = "\033[33m"
+			}
+			out = append(out, n)
+			out = append(out, extra...)
+			continue
+		}
+		if n.label == "review" && (page.OpinionsRead || len(page.Approvals) > 0) && (strings.HasPrefix(n.value, "approved") || strings.HasPrefix(n.value, "approval on")) {
+			continue
+		}
+		out = append(out, n)
+	}
+	return out
+}

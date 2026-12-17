@@ -1296,7 +1296,7 @@ func TestLiveLaunchIdentity(t *testing.T) {
 	delete(m.live, "a")
 	m.live["b"] = true
 	check("b")
-	m.items[1].conv.Title = "other"
+	m.items[0].conv.Title = "other"
 	m.listGen++
 	check("a")
 }

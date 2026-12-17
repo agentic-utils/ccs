@@ -209,7 +209,8 @@ Key bindings:
   for the selected session, Ctrl+T then a letter for views and tools. The
   ones that can't be undone ask first. Ctrl+X Ctrl+C, Ctrl+B and Ctrl+X S
   on a busy session don't: they are Claude Code's own keys for a running
-  turn, which don't ask there either. The second key may be held with Ctrl
+  turn, which don't ask there either. Ctrl+X R doesn't either: a restart
+  resumes the same conversation. The second key may be held with Ctrl
   (Ctrl+X Ctrl+S), except C: Ctrl+X Ctrl+C interrupts, Ctrl+X C is the
   closed fold. After either prefix ccs lists what each key does.
 
@@ -288,7 +289,7 @@ Key bindings:
                   in its tab (while it writes a reply, not during a tool call;
                   only in a busy Claude Code session in iTerm or tmux)
   Ctrl+X R        Restart it: stop it, then resume the same conversation in a
-                  new tab with the same name, folder and flags; asks first
+                  new tab with the same name, folder and flags; at once, mid-turn too
   Ctrl+X W        Hand it over: it sends its parent its leftovers, then it's
                   closed and its PRs and child sessions move to the parent
   Ctrl+X A        Carry it on in another agent: pick Claude, Codex or Gemini

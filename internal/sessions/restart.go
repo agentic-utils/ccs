@@ -62,6 +62,7 @@ type restartTarget struct {
 	owner   transcript.Owner // the account its cswap profile is logged in as; zero on the default login
 	account string           // what to resume it on (resumeOn): a cswap slot, "" for claude itself
 	codex   bool             // a Codex TUI: its thread is resumed with codex resume
+	agy     bool             // an agy TUI: its conversation is resumed with agy --conversation
 }
 
 // findRestartTarget is the one running Claude Code session called name, with
@@ -90,7 +91,10 @@ func findRestartTarget(name, id string) (restartTarget, error) {
 		if t, ok, err := codexRestartTarget(name, id, pid); ok {
 			return t, err
 		}
-		return restartTarget{}, fmt.Errorf("%s (pid %d) isn't a Claude Code or Codex session (%s): ccs restart resumes Claude Code and Codex sessions only, since only they say whether they're busy or idle; close it and launch it again resuming its id", name, pid, notClaude(pid))
+		if t, ok, err := agyRestartTarget(name, id, pid); ok {
+			return t, err
+		}
+		return restartTarget{}, fmt.Errorf("%s (pid %d) isn't a Claude Code, Codex or agy session ccs can see (%s): ccs restart resumes those only, since it has to know whether it is busy or idle; close it and launch it again resuming its id", name, pid, notClaude(pid))
 	}
 	if f.Name != name {
 		return restartTarget{}, fmt.Errorf("pid %d is now another session (%s)", pid, f.Name)
@@ -154,6 +158,63 @@ func codexRestartTarget(name, id string, pid int) (restartTarget, bool, error) {
 		return restartTarget{}, true, fmt.Errorf("%s (pid %d) has no terminal: an app started it, restart it there", name, pid)
 	}
 	return restartTarget{pid: pid, id: thread, cwd: m.Cwd, tty: tty, stat: s.Stat, codex: true}, true, nil
+}
+
+// agyRestartTarget is findRestartTarget for an agy TUI, ok false when pid
+// isn't one: its conversation from LiveAgySessions, busy or idle as AgyStat
+// has it (the list's), its folder from its transcript.
+func agyRestartTarget(name, id string, pid int) (restartTarget, bool, error) {
+	AgyLiveCache.Lock()
+	AgyLiveCache.Out = nil // a fresh look: the conversation decides what is resumed
+	AgyLiveCache.Unlock()
+	conv, s := "", LiveSession{}
+	for c, ls := range LiveAgySessions() {
+		if ls.PID == pid {
+			conv, s = c, ls
+		}
+	}
+	if conv == "" {
+		return restartTarget{}, false, nil
+	}
+	if s.Unverified {
+		return restartTarget{}, true, fmt.Errorf("%s (pid %d): its start time couldn't be checked, so it may be another process now: nothing was stopped", name, pid)
+	}
+	if id != "" && conv != id {
+		return restartTarget{}, true, fmt.Errorf("%s (pid %d) isn't session %s any more: nothing was stopped", name, pid, id)
+	}
+	cwd := agyCwd(conv)
+	if cwd == "" || cwd == "unknown" {
+		return restartTarget{}, true, fmt.Errorf("%s (pid %d) has no transcript that says which folder it runs in, so a restart would lose it", name, pid)
+	}
+	tty := proc.TTYOf(pid)
+	if tty == "" {
+		return restartTarget{}, true, fmt.Errorf("%s (pid %d) has no terminal: an app started it, restart it there", name, pid)
+	}
+	return restartTarget{pid: pid, id: conv, cwd: cwd, tty: tty, stat: s.Stat, agy: true}, true, nil
+}
+
+// agyCwd is the folder agy conversation id runs in, from its transcript
+// (agy's own records, or a ccs launch's cwd file); stubbed in tests.
+var agyCwd = func(id string) string {
+	path := transcript.AgyTranscript(id)
+	if path == "" {
+		return ""
+	}
+	if c, err := transcript.ParseAgyFile(path, time.Time{}, 0); err == nil && c != nil {
+		return c.Cwd
+	}
+	return ""
+}
+
+// agent is the target's agent as the user knows it.
+func (t restartTarget) agent() string {
+	switch {
+	case t.codex:
+		return "Codex"
+	case t.agy:
+		return "agy"
+	}
+	return "Claude Code"
 }
 
 // midTurn: the session is working, or waiting on a menu or prompt mid-turn.
@@ -232,10 +293,10 @@ func RestartSession(o RestartOpts) (string, error) {
 		return "", fmt.Errorf("%s: %w: nothing was stopped", o.Name, err)
 	}
 	if IsCaller(t.pid) {
-		if t.codex {
+		if t.codex || t.agy {
 			// The helper waits for the turn to end by the session file,
-			// which Codex doesn't write.
-			return "", fmt.Errorf("%s is this Codex session itself, which can't restart itself yet: ask the session above it, or the user, to run ccs restart %s", o.Name, o.Name)
+			// which Codex and agy don't write.
+			return "", fmt.Errorf("%s is this %s session itself, which can't restart itself yet: ask the session above it, or the user, to run ccs restart %s", o.Name, t.agent(), o.Name)
 		}
 		return restartSelf(o, t)
 	}
@@ -392,7 +453,7 @@ func stopAndResume(o RestartOpts, t restartTarget, exited bool) (string, error) 
 	} else if err != nil {
 		state.LogActivity("restart %s: stopped, but %v", o.Name, err) // its tab, most likely: the resume goes on
 	}
-	lo := LaunchOpts{Name: o.Name, Resume: t.id, Cwd: t.cwd, Brief: RestartNote + restartText, NoPreamble: true, OnTab: o.OnTab, RemoteControl: t.remote, Account: t.account, Codex: t.codex}
+	lo := LaunchOpts{Name: o.Name, Resume: t.id, Cwd: t.cwd, Brief: RestartNote + restartText, NoPreamble: true, OnTab: o.OnTab, RemoteControl: t.remote, Account: t.account, Codex: t.codex, Agy: t.agy}
 	l, err := launch(lo)
 	if err != nil && l.TTY == "" {
 		// Nothing opened: a shell or iTerm hiccup. Once more.
@@ -402,8 +463,8 @@ func stopAndResume(o RestartOpts, t restartTarget, exited bool) (string, error) 
 	}
 	if err != nil {
 		agent := ""
-		if t.codex {
-			agent = " --codex"
+		if t.codex || t.agy {
+			agent = " --" + strings.ToLower(t.agent())
 		}
 		return "", fmt.Errorf("stopped %s, but couldn't resume it: %v. Bring it back with: ccs launch%s --name %s --resume %s --cwd %s%s", o.Name, err, agent, o.Name, t.id, proc.ShellQuote(t.cwd), accountFlag(t.account))
 	}
@@ -465,9 +526,9 @@ func RunRestart(args []string, stdout, stderr io.Writer) int {
 // itself. Worked out before anything is stopped, so a restart that couldn't
 // resume it on the right account stops nothing.
 func resumeOn(asked string, t restartTarget) (string, error) {
-	if t.codex {
+	if t.codex || t.agy {
 		if asked != "" {
-			return "", errors.New("--account is for Claude Code sessions (cswap): a Codex session runs on Codex's own login")
+			return "", errors.New("--account is for Claude Code sessions (cswap): a Codex or agy session runs on its own login")
 		}
 		return "", nil
 	}

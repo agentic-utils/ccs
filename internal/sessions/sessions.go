@@ -1809,8 +1809,8 @@ func launchSession(o LaunchOpts) (Launched, error) {
 		}
 		pids, _ := Named(o.Name)
 		thread := ""
-		if o.Codex && o.Resume != "" {
-			thread = o.Resume // the thread it resumes, never a newer one in its roots
+		if (o.Codex || o.Agy) && o.Resume != "" {
+			thread = o.Resume // the thread or conversation it resumes, never a newer one in its roots
 		} else if o.Codex {
 			thread = CodexThreadFor(o.Name) // queue and claim need it
 		} else if o.Agy {
@@ -2059,7 +2059,7 @@ end tell`, iTermNameLine(launchName(script)), proc.ShellQuote(script))
 
 // Named is the pids of running sessions called name: claude sessions
 // whose session file says so (its pid checked against the file's start
-// time), codex TUIs whose thread goes by name (CodexName), and codex or agy
+// time), codex and agy TUIs whose thread goes by name (CodexName, AgyName), and codex or agy
 // sessions ccs launched (their launch folder on their command line).
 func Named(name string) ([]int, error) {
 	var pids []int
@@ -2072,6 +2072,11 @@ func Named(name string) ([]int, error) {
 	// title: one resumed by hand has no launch folder on its command line.
 	for id, s := range LiveCodexSessions() {
 		if !s.Unverified && !containsInt(pids, s.PID) && CodexName(id) == name {
+			pids = append(pids, s.PID)
+		}
+	}
+	for id, s := range LiveAgySessions() { // as Codex: one resumed by hand
+		if !s.Unverified && !containsInt(pids, s.PID) && AgyName(id) == name {
 			pids = append(pids, s.PID)
 		}
 	}

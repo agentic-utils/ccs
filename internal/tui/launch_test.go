@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -188,8 +189,8 @@ func TestLaunchResumeNeedsATranscript(t *testing.T) {
 	}
 }
 
-// ^X R asks first, then y restarts the session by its name; one mid-turn
-// asks in red, and y then forces it.
+// ^X R restarts the session by its name at once, with no y/n; one
+// mid-turn is forced, stopping its turn where it is.
 func TestRestartFromTheList(t *testing.T) {
 	old := restartSession
 	t.Cleanup(func() { restartSession = old })
@@ -201,24 +202,15 @@ func TestRestartFromTheList(t *testing.T) {
 	m := initialModel(buildItems([]transcript.Conversation{{SessionID: "s1", Title: "one", LastTimestamp: "2026-11-03T10:00:00Z"}}), "", nil)
 	m.width, m.height = 120, 30
 	m, cmd := chord(m, "r")
-	if cmd != nil || m.confirmRestart != "" || !strings.Contains(m.errorMsg, "^X R restarts") {
+	if cmd != nil || !strings.Contains(m.errorMsg, "^X R restarts") {
 		t.Fatalf("a session that isn't running can't be restarted: %q", m.errorMsg)
 	}
 	m.errorMsg = ""
 	m.live = map[string]bool{"s1": true}
 	m.livePIDs = map[string]int{"s1": 999999}
 	m, cmd = chord(m, "r")
-	if cmd != nil || m.confirmRestart != "s1" || m.restartForce || !strings.Contains(m.View(), "Restart \"one\"?") {
-		t.Fatalf("^X R asks first: %q", m.confirmRestart)
-	}
-	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyEsc})
-	if cmd != nil || m.confirmRestart != "" || len(got) != 0 {
-		t.Fatal("esc cancels it")
-	}
-	m, _ = chord(m, "r")
-	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
-	if cmd == nil || m.confirmRestart != "" {
-		t.Fatal("y restarts it")
+	if cmd == nil || m.prompting() || !strings.Contains(m.errorMsg, "Restarting one") {
+		t.Fatalf("^X R restarts at once, asking nothing: %q", m.errorMsg)
 	}
 	res, _ := m.Update(cmd())
 	m = res.(model)
@@ -227,14 +219,13 @@ func TestRestartFromTheList(t *testing.T) {
 	}
 
 	m.chatStatus = map[string]sessions.SessionStat{"s1": {Status: "busy"}}
-	m, _ = chord(m, "r")
-	if !m.restartForce || !strings.Contains(m.View(), "mid-turn") {
-		t.Fatal("mid-turn, it says so")
+	m, cmd = chord(m, "r")
+	if cmd == nil || m.prompting() || !strings.Contains(m.errorMsg, "stopping its turn") {
+		t.Fatalf("mid-turn: at once, saying it stops the turn: %q", m.errorMsg)
 	}
-	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
 	cmd()
 	if len(got) != 2 || !got[1].Force {
-		t.Errorf("y forces it: %+v", got)
+		t.Errorf("mid-turn is forced: %+v", got)
 	}
 }
 
@@ -338,5 +329,43 @@ func TestLaunchAgentChoice(t *testing.T) {
 	m2, _ = chord(m2, "n")
 	if m2.launchStep != 0 || !strings.Contains(m2.errorMsg, "none is on PATH") {
 		t.Errorf("none on PATH says so: %d %q", m2.launchStep, m2.errorMsg)
+	}
+}
+
+// ^X R restarts a running Codex or agy session too, by its whole name, while
+// ^X W's handover, which needs Claude Code's socket, still refuses them.
+func TestRestartCodexAndAgyFromTheList(t *testing.T) {
+	old := restartSession
+	t.Cleanup(func() { restartSession = old })
+	var got []sessions.RestartOpts
+	restartSession = func(o sessions.RestartOpts) (string, error) {
+		got = append(got, o)
+		return "restarted " + o.Name, nil
+	}
+	long := "codex-worker-with-a-name-longer-than-thirty-characters"
+	m := initialModel(buildItems([]transcript.Conversation{
+		{SessionID: "cx", Kind: transcript.KindCodex, Title: long, LastTimestamp: "2026-11-03T10:00:00Z"},
+		{SessionID: "ag", Kind: transcript.KindAgy, Title: "gem-worker", LastTimestamp: "2026-11-03T09:00:00Z"},
+	}), "", nil)
+	m.width, m.height = 160, 30
+	m.live = map[string]bool{"cx": true, "ag": true}
+	m.livePIDs = map[string]int{"cx": 999998, "ag": 999997}
+	for _, id := range []string{"cx", "ag"} {
+		m.cursor = slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == id })
+		m.errorMsg = ""
+		m, _ = chord(m, "w")
+		if m.confirmHandover != "" || !strings.Contains(m.errorMsg, "^X W hands a live Claude Code session") {
+			t.Fatalf("%s: ^X W refuses: %q", id, m.errorMsg)
+		}
+		m.errorMsg = ""
+		var cmd tea.Cmd
+		m, cmd = chord(m, "r")
+		if cmd == nil {
+			t.Fatalf("%s: ^X R restarts it: %q", id, m.errorMsg)
+		}
+		cmd()
+	}
+	if len(got) != 2 || got[0].Name != long || got[1].Name != "gem-worker" {
+		t.Errorf("restarted by their whole names: %+v", got)
 	}
 }

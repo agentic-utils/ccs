@@ -2998,8 +2998,15 @@ var CodexLive = func(thread string) bool {
 	if m, ok := transcript.ReadCodexMeta(path); ok {
 		if name := transcript.CodexLaunchName(m); name != "" {
 			pids, err := Named(name)
-			if err == nil {
-				return len(pids) > 0
+			if err == nil && len(pids) > 0 {
+				return true
+			}
+			// No process is final only when the process list could be read:
+			// Codex's sandbox refuses ps, and Named then finds nothing with
+			// no error, so a ccs prs or ccs claims a Codex session ran
+			// dropped every live Codex session's claims.
+			if _, psErr := proc.PsAll(); err == nil && psErr == nil {
+				return false
 			}
 		}
 	}

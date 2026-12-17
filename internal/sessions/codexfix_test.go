@@ -2,6 +2,7 @@ package sessions
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -224,5 +225,26 @@ func TestRestartACodexSession(t *testing.T) {
 	}
 	if o := r.launches[0]; !o.Codex || o.Resume != cxMain || o.Cwd != "/w" || o.Name != "worker" || o.Account != "" {
 		t.Errorf("resumes its own thread with codex, in its folder: %+v", o)
+	}
+}
+
+// Bug: a Codex session running ccs prs or ccs claims inside Codex's sandbox,
+// where ps is refused, found no process for any launched Codex session and
+// so pruned every Codex claim, though they all ran. No process counts only
+// when the process list was read; otherwise the transcript's age decides.
+func TestCodexLiveWhenPsIsRefused(t *testing.T) {
+	codexHomeFor(t)
+	launchedWithSubagents(t, "coverage-orchestrator", time.Now())
+	oldLive, oldPS := LiveCodexSessions, proc.PsAll
+	t.Cleanup(func() { LiveCodexSessions, proc.PsAll = oldLive, oldPS })
+	LiveCodexSessions = func() map[string]LiveSession { return nil } // what the sandbox sees
+
+	proc.PsAll = func() (string, error) { return "", errors.New("fork/exec /bin/ps: operation not permitted") }
+	if !CodexLive(cxMain) {
+		t.Error("ps refused: a thread written a minute ago is live")
+	}
+	proc.PsAll = func() (string, error) { return "  1 ?? /sbin/launchd\n", nil }
+	if CodexLive(cxMain) {
+		t.Error("ps read, and no codex runs it: not live")
 	}
 }

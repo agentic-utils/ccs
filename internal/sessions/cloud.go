@@ -34,14 +34,17 @@ import (
 
 // CloudSession is one cloud session ccs launched.
 type CloudSession struct {
-	Name     string    `json:"name"`
-	ID       string    `json:"id"`  // session_…, as its address names it
-	URL      string    `json:"url"` // https://claude.ai/code/session_…
-	Parent   string    `json:"parent,omitempty"`
-	ParentID string    `json:"parent_id,omitempty"`
-	Started  time.Time `json:"started"`
-	Cwd      string    `json:"cwd,omitempty"`  // the folder it was launched from
-	Repo     string    `json:"repo,omitempty"` // owner/repo of that folder's GitHub remote
+	Name     string `json:"name"`
+	ID       string `json:"id"`  // session_…, as its address names it
+	URL      string `json:"url"` // https://claude.ai/code/session_…
+	Parent   string `json:"parent,omitempty"`
+	ParentID string `json:"parent_id,omitempty"`
+	// ParentBridgeID is the claude.ai id (its Remote Control bridgeSessionId)
+	// of the session it hands back to, "" when launched with NoHandback.
+	ParentBridgeID string    `json:"parent_bridge_id,omitempty"`
+	Started        time.Time `json:"started"`
+	Cwd            string    `json:"cwd,omitempty"`  // the folder it was launched from
+	Repo           string    `json:"repo,omitempty"` // owner/repo of that folder's GitHub remote
 	// Source is how it was found: "" for ccs launch --cloud, SourceTranscript
 	// for a launch read from its parent's transcript (RecordTranscriptClouds).
 	Source string `json:"source,omitempty"`
@@ -216,17 +219,27 @@ func githubRepo(remote, dir string) (string, error) {
 // print its address.
 var CloudWait = 3 * time.Minute
 
-// RunCloudCLI runs bin --cloud <brief> --name <name> in dir under a pseudo-
-// terminal, since claude --cloud wants one, writing what it prints to log,
-// and returns that text. Stubbed in tests: the real one creates a session on
-// claude.ai.
+// cloudArgs is claude's arguments for a cloud launch. --permission-mode auto
+// starts it in auto mode, so it runs without asking for each tool call (a
+// cloud session otherwise starts in Accept edits; the same mode given
+// through --settings' defaultMode is ignored).
+func cloudArgs(brief, name string) []string {
+	return []string{"--cloud", brief, "--name", name, "--permission-mode", "auto"}
+}
+
+// RunCloudCLI runs bin with cloudArgs in dir under a pseudo-terminal, since
+// claude --cloud wants one, writing what it prints to log, and returns that
+// text. Stubbed in tests: the real one creates a session on claude.ai.
 var RunCloudCLI = func(bin, dir, name, brief, log string) (string, error) {
 	var args []string
 	if runtime.GOOS == "linux" { // util-linux: the command is one shell string
-		cmd := strings.Join([]string{proc.ShellQuote(bin), "--cloud", proc.ShellQuote(brief), "--name", proc.ShellQuote(name)}, " ")
-		args = []string{"-q", "-e", "-c", cmd, log}
+		words := []string{proc.ShellQuote(bin)}
+		for _, a := range cloudArgs(brief, name) {
+			words = append(words, proc.ShellQuote(a))
+		}
+		args = []string{"-q", "-e", "-c", strings.Join(words, " "), log}
 	} else { // BSD script: the file, then the command's own words, no shell between
-		args = []string{"-q", log, bin, "--cloud", brief, "--name", name}
+		args = append([]string{"-q", log, bin}, cloudArgs(brief, name)...)
 	}
 	out, err := proc.RunCommandIn(dir, CloudWait, nil, true, "script", args...)
 	text := string(out)
@@ -271,6 +284,20 @@ func LaunchCloud(o LaunchOpts) (CloudSession, error) {
 			return CloudSession{}, fmt.Errorf("a cloud session named %s was launched %s: %s", o.Name, transcript.FormatAgo(s.Started.UTC().Format(time.RFC3339), time.Now()), s.URL)
 		}
 	}
+	parent, hasParent := cloudParent(o.Name)
+	var bridge string
+	if !o.NoHandback {
+		if !hasParent {
+			return CloudSession{}, errors.New("a cloud session hands back to the session that launched it, and this launch runs under none: launch it from a session with Remote Control on, or pass --no-handback (launch_session's no_handback)")
+		}
+		if parent.Kind != "" && parent.Kind != "claude" {
+			return CloudSession{}, fmt.Errorf("%s is a %s session, which a cloud session can't hand back to: launch it from a Claude Code session with Remote Control on, or pass --no-handback (launch_session's no_handback)", cmp.Or(parent.Name, parent.ID), parent.Kind)
+		}
+		if bridge = BridgeIDOf(parent.ID); bridge == "" {
+			return CloudSession{}, fmt.Errorf("%s has Remote Control off, so a cloud session can't hand back to it: turn it on there with /remote-control and launch again, or pass --no-handback (launch_session's no_handback)", cmp.Or(parent.Name, parent.ID))
+		}
+		o.Brief = handbackText(o.Name, cmp.Or(parent.Name, parent.ID), bridge) + "\n\n" + o.Brief
+	}
 	bin, err := LookBin("claude")
 	if err != nil {
 		return CloudSession{}, fmt.Errorf("claude isn't installed: %v", err)
@@ -295,13 +322,9 @@ func LaunchCloud(o LaunchOpts) (CloudSession, error) {
 		state.LogActivity("launch %s: no cloud session: %s", o.Name, why)
 		return CloudSession{}, fmt.Errorf("claude --cloud didn't start a session (%s): see %s", why, TildePath(log))
 	}
-	s := CloudSession{Name: o.Name, ID: id, URL: CloudURL(id), Started: time.Now().UTC(), Cwd: o.Cwd, Repo: repo}
-	if o.RecordParent {
-		if me, ok := CallingSession(); ok && me.Name != o.Name {
-			s.Parent, s.ParentID = me.Name, me.ID
-		} else if me, ok := DefaultLaunchParent(o.Name); ok {
-			s.Parent, s.ParentID = me.Name, me.ID
-		}
+	s := CloudSession{Name: o.Name, ID: id, URL: CloudURL(id), Started: time.Now().UTC(), Cwd: o.Cwd, Repo: repo, ParentBridgeID: bridge}
+	if o.RecordParent && hasParent {
+		s.Parent, s.ParentID = parent.Name, parent.ID
 	}
 	if err := WithCloud(func(c *CloudFile) bool {
 		c.Sessions = slices.DeleteFunc(c.Sessions, func(x CloudSession) bool { return x.ID == id })
@@ -311,8 +334,52 @@ func LaunchCloud(o LaunchOpts) (CloudSession, error) {
 		state.LogActivity("launch %s: couldn't record cloud session %s: %v", o.Name, id, err)
 		return s, fmt.Errorf("started %s but couldn't record it: %v", s.URL, err)
 	}
-	state.LogActivity("launch %s: cloud session %s (%s), parent %q", o.Name, id, repo, s.Parent)
+	state.LogActivity("launch %s: cloud session %s (%s), parent %q, hands back to %q", o.Name, id, repo, s.Parent, bridge)
 	return s, nil
+}
+
+// cloudParent is the session a cloud launch of name runs under: the calling
+// session, else the orchestrator a launch from outside any session goes
+// under (DefaultLaunchParent).
+func cloudParent(name string) (Caller, bool) {
+	if me, ok := CallingSession(); ok && me.Name != name {
+		return me, true
+	}
+	return DefaultLaunchParent(name)
+}
+
+// BridgeIDOf is the claude.ai id of the running Claude Code session id: its
+// session file's bridgeSessionId, set while Remote Control is on; "" when it
+// isn't running here or Remote Control is off. Stubbed in tests.
+var BridgeIDOf = bridgeIDOfFile
+
+func bridgeIDOfFile(id string) string {
+	s, ok := ScanSessions(nil)[id]
+	if !ok || s.Codex || s.Agy {
+		return ""
+	}
+	f, err := ReadSessionFile(s.PID)
+	if err != nil || f.SessionID != id {
+		return ""
+	}
+	return f.BridgeSessionID
+}
+
+// handbackText is the part of a cloud session's brief, after the preamble
+// and before the ask, that has it report to the session that launched it.
+// SendMessage by name reaches only sessions on its own machine; the
+// claude-code-remote MCP server's send_message reaches a local session with
+// Remote Control on by its claude.ai id. Its first send is refused until the
+// user approves it on a trusted device (one card per cloud session), so it
+// sends "started" at once, while the user who launched it is likely there.
+func handbackText(name, parent, bridge string) string {
+	return fmt.Sprintf(`## Hand-back
+
+You were launched by the local Claude Code session %[2]s, whose claude.ai id is %[3]s. Report to it with the claude-code-remote MCP server's send_message tool, session_id %[3]s (SendMessage by name can't reach it: it runs on another machine).
+
+1. Your very first step, before anything else: send it "started: %[1]s". If that is refused with a content_digest (elevated_session_untrusted_device), call confirm_repository_trust with that content_digest at once, which asks the user to approve on a trusted device, then send it again once approved: a refused send is not repeated by itself.
+2. When you have finished, send it your hand-back: what you finished, with PR links; what is left; and anything it must do.
+3. If a send still fails, say so in your final message.`, name, parent, bridge)
 }
 
 // SourceCloud is a ParentRec's Source for a cloud session's parent

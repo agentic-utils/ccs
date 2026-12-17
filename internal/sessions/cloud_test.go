@@ -20,10 +20,17 @@ import (
 // records file. It returns what the stub claude was run with.
 func stubCloud(t *testing.T, out string, runErr error) *[]string {
 	t.Helper()
-	oldRun, oldRepo, oldBin, oldCaller, oldPath := RunCloudCLI, GitHubRepoOf, LookBin, CallingSession, CloudPath
+	oldRun, oldRepo, oldBin, oldCaller, oldPath, oldBridge, oldDefault := RunCloudCLI, GitHubRepoOf, LookBin, CallingSession, CloudPath, BridgeIDOf, DefaultLaunchParent
 	t.Cleanup(func() {
-		RunCloudCLI, GitHubRepoOf, LookBin, CallingSession, CloudPath = oldRun, oldRepo, oldBin, oldCaller, oldPath
+		RunCloudCLI, GitHubRepoOf, LookBin, CallingSession, CloudPath, BridgeIDOf, DefaultLaunchParent = oldRun, oldRepo, oldBin, oldCaller, oldPath, oldBridge, oldDefault
 	})
+	DefaultLaunchParent = func(string) (Caller, bool) { return Caller{}, false }
+	BridgeIDOf = func(id string) string {
+		if id == "parent-id-1" {
+			return madeUpBridge
+		}
+		return ""
+	}
 	records := filepath.Join(t.TempDir(), "cloud-sessions.json")
 	CloudPath = func() string { return records }
 	LookBin = func(string) (string, error) { return "/made/up/claude", nil }
@@ -36,6 +43,9 @@ func stubCloud(t *testing.T, out string, runErr error) *[]string {
 	}
 	return &got
 }
+
+// madeUpBridge is the made-up parent's claude.ai id (Remote Control on).
+const madeUpBridge = "session_01MadeUpBridgeXYZ789"
 
 // What claude --cloud prints, colour codes and all: the address after View:.
 const madeUpCloudOutput = "\x1b[1mCreated cloud session\x1b[0m\r\nView: https://claude.ai/code/session_01MadeUpAbcDEF123?from=cli&m=0\r\nResume with: claude --teleport session_01MadeUpAbcDEF123\r\n"
@@ -50,14 +60,14 @@ func TestLaunchCloudRecordsTheSessionUnderItsParent(t *testing.T) {
 	if s.ID != "session_01MadeUpAbcDEF123" || s.URL != "https://claude.ai/code/session_01MadeUpAbcDEF123" {
 		t.Errorf("id %q url %q", s.ID, s.URL)
 	}
-	if s.Parent != "made-up-parent" || s.ParentID != "parent-id-1" || s.Repo != "example-org/widgets" || s.Cwd != dir {
+	if s.Parent != "made-up-parent" || s.ParentID != "parent-id-1" || s.ParentBridgeID != madeUpBridge || s.Repo != "example-org/widgets" || s.Cwd != dir {
 		t.Errorf("record: %+v", s)
 	}
-	if (*got)[0] != "/made/up/claude" || (*got)[1] != dir || (*got)[2] != "made-up-cloud" || (*got)[3] != "fix the widget" {
+	if (*got)[0] != "/made/up/claude" || (*got)[1] != dir || (*got)[2] != "made-up-cloud" || !strings.HasSuffix((*got)[3], "\n\nfix the widget") {
 		t.Errorf("claude --cloud run with %q", *got)
 	}
 	recs := LoadCloud().Sessions
-	if len(recs) != 1 || recs[0].ID != s.ID || recs[0].Parent != "made-up-parent" {
+	if len(recs) != 1 || recs[0].ID != s.ID || recs[0].Parent != "made-up-parent" || recs[0].ParentBridgeID != madeUpBridge {
 		t.Fatalf("records: %+v", recs)
 	}
 	if r, ok := CloudByID(s.ID); !ok || r.Name != "made-up-cloud" {
@@ -81,8 +91,10 @@ func TestLaunchCloudStartsTheBriefWithThePreamble(t *testing.T) {
 	if _, err := LaunchCloud(LaunchOpts{Name: "made-up-pre", Brief: "the ask", Cwd: t.TempDir(), Cloud: true}); err != nil {
 		t.Fatal(err)
 	}
-	if (*got)[3] != "made-up preamble\n\nthe ask" {
-		t.Errorf("brief: %q", (*got)[3])
+	// The preamble, then the hand-back, then the ask.
+	b := (*got)[3]
+	if !strings.HasPrefix(b, "made-up preamble\n\n## Hand-back\n") || !strings.HasSuffix(b, "\n\nthe ask") {
+		t.Errorf("brief: %q", b)
 	}
 }
 
@@ -304,7 +316,7 @@ func TestLaunchCloudPrefersTheCloudPreamble(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Remove(CloudPreamblePath()) })
-	if _, err := LaunchCloud(LaunchOpts{Name: "made-up-cloud-pre", Brief: "the ask", Cwd: t.TempDir(), Cloud: true}); err != nil {
+	if _, err := LaunchCloud(LaunchOpts{Name: "made-up-cloud-pre", Brief: "the ask", Cwd: t.TempDir(), Cloud: true, NoHandback: true}); err != nil {
 		t.Fatal(err)
 	}
 	if (*got)[3] != "cloud rules\n\nthe ask" {
@@ -375,5 +387,131 @@ func TestRecordTranscriptCloudsMergesWithLaunchRecords(t *testing.T) {
 	f := CloudParents(ParentsFile{Parents: map[string]ParentRec{}}, LoadCloud(), func(id string) string { return "cloud:" + id })
 	if r, ok := f.Parents["cloud:session_01MadeUpPlain0005"]; !ok || r.ParentID != "plain-id" {
 		t.Errorf("parents: %+v", f.Parents)
+	}
+}
+
+func TestCloudArgsStartInAutoMode(t *testing.T) {
+	got := strings.Join(cloudArgs("the ask", "made-up-cloud"), " ")
+	if got != "--cloud the ask --name made-up-cloud --permission-mode auto" {
+		t.Errorf("args: %q", got)
+	}
+}
+
+func TestLaunchCloudHandsBackToItsParent(t *testing.T) {
+	got := stubCloud(t, madeUpCloudOutput, nil)
+	if _, err := LaunchCloud(LaunchOpts{Name: "made-up-cloud", Brief: "the ask", Cwd: t.TempDir(), Cloud: true, RecordParent: true}); err != nil {
+		t.Fatal(err)
+	}
+	b := (*got)[3]
+	for _, want := range []string{
+		"## Hand-back", "made-up-parent", madeUpBridge, "claude-code-remote", "send_message",
+		`"started: made-up-cloud"`, "confirm_repository_trust", "content_digest", "PR links", "say so in your final message",
+	} {
+		if !strings.Contains(b, want) {
+			t.Errorf("brief lacks %q:\n%s", want, b)
+		}
+	}
+	if !strings.HasPrefix(b, "## Hand-back\n") || !strings.HasSuffix(b, "\n\nthe ask") {
+		t.Errorf("the hand-back isn't before the ask: %q", b)
+	}
+}
+
+func TestLaunchCloudHandsBackToTheOrchestratorFromOutsideAnySession(t *testing.T) {
+	got := stubCloud(t, madeUpCloudOutput, nil)
+	CallingSession = func() (Caller, bool) { return Caller{}, false }
+	DefaultLaunchParent = func(string) (Caller, bool) { return Caller{ID: "parent-id-1", Name: "made-up-orchestrator"}, true }
+	s, err := LaunchCloud(LaunchOpts{Name: "made-up-cloud", Brief: "the ask", Cwd: t.TempDir(), Cloud: true, RecordParent: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Parent != "made-up-orchestrator" || s.ParentBridgeID != madeUpBridge || !strings.Contains((*got)[3], "made-up-orchestrator") {
+		t.Errorf("record %+v, brief %q", s, (*got)[3])
+	}
+}
+
+func TestLaunchCloudRefusesWithoutRemoteControl(t *testing.T) {
+	got := stubCloud(t, madeUpCloudOutput, nil)
+	BridgeIDOf = func(string) string { return "" }
+	_, err := LaunchCloud(LaunchOpts{Name: "made-up-cloud", Brief: "the ask", Cwd: t.TempDir(), Cloud: true, RecordParent: true})
+	if err == nil || !strings.Contains(err.Error(), "/remote-control") || !strings.Contains(err.Error(), "made-up-parent") || !strings.Contains(err.Error(), "--no-handback") {
+		t.Errorf("err: %v", err)
+	}
+	if len(*got) != 0 || len(LoadCloud().Sessions) != 0 {
+		t.Errorf("a refused launch ran claude (%q) or recorded something", *got)
+	}
+	// A Codex parent has no claude.ai id to send to.
+	BridgeIDOf = func(string) string { return madeUpBridge }
+	CallingSession = func() (Caller, bool) {
+		return Caller{ID: "thread-1", Name: "made-up-codex", Kind: transcript.KindCodex}, true
+	}
+	if _, err := LaunchCloud(LaunchOpts{Name: "made-up-cloud", Brief: "the ask", Cwd: t.TempDir(), Cloud: true}); err == nil || !strings.Contains(err.Error(), "codex") {
+		t.Errorf("codex parent: %v", err)
+	}
+	// With no parent at all.
+	CallingSession = func() (Caller, bool) { return Caller{}, false }
+	if _, err := LaunchCloud(LaunchOpts{Name: "made-up-cloud", Brief: "the ask", Cwd: t.TempDir(), Cloud: true}); err == nil || !strings.Contains(err.Error(), "--no-handback") {
+		t.Errorf("no parent: %v", err)
+	}
+	if len(*got) != 0 {
+		t.Error("claude ran with no parent to hand back to")
+	}
+}
+
+func TestLaunchCloudNoHandback(t *testing.T) {
+	got := stubCloud(t, madeUpCloudOutput, nil)
+	BridgeIDOf = func(string) string { return "" } // Remote Control off: fine without hand-back
+	s, err := LaunchCloud(LaunchOpts{Name: "made-up-cloud", Brief: "the ask", Cwd: t.TempDir(), Cloud: true, RecordParent: true, NoHandback: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if (*got)[3] != "the ask" || s.ParentBridgeID != "" || s.Parent != "made-up-parent" {
+		t.Errorf("brief %q, record %+v", (*got)[3], s)
+	}
+}
+
+func TestRunLaunchNoHandbackNeedsCloud(t *testing.T) {
+	stubCloud(t, madeUpCloudOutput, nil)
+	brief := filepath.Join(t.TempDir(), "brief.md")
+	os.WriteFile(brief, []byte("the ask\n"), 0o600)
+	var out, errs bytes.Buffer
+	if code := RunLaunch([]string{"--name", "made-up-cli", "--brief", brief, "--no-handback"}, &out, &errs); code != 2 || !strings.Contains(errs.String(), "--cloud") {
+		t.Errorf("exit %d: %s", code, errs.String())
+	}
+	errs.Reset()
+	BridgeIDOf = func(string) string { return "" }
+	if code := RunLaunch([]string{"--name", "made-up-cli", "--brief", brief, "--cwd", t.TempDir(), "--cloud", "--no-handback"}, &out, &errs); code != 0 {
+		t.Errorf("exit %d: %s", code, errs.String())
+	}
+}
+
+// BridgeIDOf (bridgeIDOfFile) reads the running session's file, and only its own.
+func TestBridgeIDOfReadsTheSessionFile(t *testing.T) {
+	home := t.TempDir()
+	oldDir, oldHomes, oldStarts, oldArgv := GetSessionsDir, ProfileHomes, proc.ProcessStartTimes, proc.Argv
+	t.Cleanup(func() {
+		GetSessionsDir, ProfileHomes, proc.ProcessStartTimes, proc.Argv = oldDir, oldHomes, oldStarts, oldArgv
+	})
+	dir := filepath.Join(home, "sessions")
+	GetSessionsDir = func() string { return dir }
+	ProfileHomes = func() []string { return nil }
+	os.MkdirAll(dir, 0o755)
+	on, off := os.Getpid(), os.Getppid()
+	start := time.Date(2026, 11, 2, 21, 20, 3, 0, time.UTC)
+	proc.ProcessStartTimes = func(map[string]int) map[int]time.Time { return map[int]time.Time{on: start, off: start} }
+	proc.Argv = func(int) ([]string, error) { return []string{"/made/up/claude"}, nil }
+	write := func(pid int, id, bridge string) {
+		body := fmt.Sprintf(`{"pid":%d,"sessionId":%q,"procStart":%q,"status":"idle","bridgeSessionId":%q}`, pid, id, start.Format(time.ANSIC), bridge)
+		os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d.json", pid)), []byte(body), 0o600)
+	}
+	write(on, "sess-rc-on", madeUpBridge)
+	write(off, "sess-rc-off", "")
+	if got := bridgeIDOfFile("sess-rc-on"); got != madeUpBridge {
+		t.Errorf("on: %q", got)
+	}
+	if got := bridgeIDOfFile("sess-rc-off"); got != "" {
+		t.Errorf("off: %q", got)
+	}
+	if got := bridgeIDOfFile("sess-not-running"); got != "" {
+		t.Errorf("not running: %q", got)
 	}
 }

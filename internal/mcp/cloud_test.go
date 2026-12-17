@@ -78,8 +78,14 @@ func TestLaunchSessionCloud(t *testing.T) {
 	if err != nil || !strings.Contains(text, "https://claude.ai/code/session_01MadeUpAbcDEF123") {
 		t.Fatalf("%q %v", text, err)
 	}
-	if !got.Cloud || !got.RecordParent || got.Brief != "fix it" || got.Cwd != "/made/up/widgets" {
+	if !got.Cloud || !got.RecordParent || got.Brief != "fix it" || got.Cwd != "/made/up/widgets" || got.NoHandback {
 		t.Errorf("opts: %+v", got)
+	}
+	if _, err := call(t, "launch_session", map[string]any{"name": "made-up-cloud", "brief": "fix it", "cwd": "/made/up/widgets", "cloud": true, "no_handback": true}); err != nil || !got.NoHandback {
+		t.Errorf("no_handback: %v %+v", err, got)
+	}
+	if _, err := call(t, "launch_session", map[string]any{"name": "x", "brief": "b", "cwd": "/made/up", "no_handback": true}); err == nil {
+		t.Error("no_handback without cloud launched")
 	}
 	if _, err := call(t, "launch_session", map[string]any{"name": "x", "brief": "b", "cwd": "/made/up", "cloud": true, "agent": "codex"}); err == nil {
 		t.Error("cloud with codex launched")

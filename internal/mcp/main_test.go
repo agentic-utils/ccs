@@ -72,6 +72,7 @@ func TestMain(m *testing.M) {
 	cloudLaunchFn = func(sessions.LaunchOpts) (sessions.CloudSession, error) {
 		return sessions.CloudSession{}, errors.New("tests start no cloud sessions")
 	}
+	sessions.BridgeIDOf = func(string) string { return "" } // never this machine's Remote Control
 	sessions.RunCloudCLI = func(string, string, string, string, string) (string, error) {
 		return "", errors.New("tests start no cloud sessions")
 	}

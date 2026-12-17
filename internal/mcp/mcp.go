@@ -179,17 +179,18 @@ var mcpTools = []map[string]any{
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"name":     map[string]any{"type": "string", "description": "the session's name: letters, digits, '.', '_' and '-'"},
-				"brief":    map[string]any{"type": "string", "description": "its first prompt"},
-				"resume":   map[string]any{"type": "string", "description": "a session id to resume instead (or as well)"},
-				"force":    map[string]any{"type": "boolean", "description": "resume the conversation even while a live process already has it open (refused otherwise, naming its pid and tab: two processes would write one transcript)"},
-				"cwd":      map[string]any{"type": "string", "description": "absolute path of the folder to start in"},
-				"agent":    map[string]any{"type": "string", "enum": []string{"claude", "codex", "agy"}, "description": "the agent to start: claude (default), codex, or agy (Gemini). An agy session in a folder it hasn't seen stops at agy's folder-trust question in its tab, so the call says it is still starting until that is answered"},
-				"codex":    map[string]any{"type": "boolean", "description": "older spelling of agent codex; refused when agent names another"},
-				"agy":      map[string]any{"type": "boolean", "description": "older spelling of agent agy; refused when agent names another"},
-				"cloud":    map[string]any{"type": "boolean", "description": "start a Claude Code cloud session on claude.ai (claude --cloud) instead of a local one, for the GitHub repo checked out in cwd (refused when cwd has no GitHub origin; the cloud must be able to reach that repo). Returns its claude.ai address; nothing runs locally afterwards, and its state isn't known here, so list_sessions shows it as kind cloud. Not with resume, account, or agent codex or agy"},
-				"preamble": map[string]any{"type": "boolean", "description": "false to give the brief as it is, without the user's launch preamble; default true"},
-				"account":  map[string]any{"type": "string", "description": "the claude.ai account to start a claude session on, through cswap run: a cswap slot number or alias, or an email only one slot has (an email several slots share, as when one login is in two organisations, is refused: give the slot). A resume without one goes to the cswap slot holding the account and organisation the session last ran on, and is refused when no slot holds it"},
+				"name":        map[string]any{"type": "string", "description": "the session's name: letters, digits, '.', '_' and '-'"},
+				"brief":       map[string]any{"type": "string", "description": "its first prompt"},
+				"resume":      map[string]any{"type": "string", "description": "a session id to resume instead (or as well)"},
+				"force":       map[string]any{"type": "boolean", "description": "resume the conversation even while a live process already has it open (refused otherwise, naming its pid and tab: two processes would write one transcript)"},
+				"cwd":         map[string]any{"type": "string", "description": "absolute path of the folder to start in"},
+				"agent":       map[string]any{"type": "string", "enum": []string{"claude", "codex", "agy"}, "description": "the agent to start: claude (default), codex, or agy (Gemini). An agy session in a folder it hasn't seen stops at agy's folder-trust question in its tab, so the call says it is still starting until that is answered"},
+				"codex":       map[string]any{"type": "boolean", "description": "older spelling of agent codex; refused when agent names another"},
+				"agy":         map[string]any{"type": "boolean", "description": "older spelling of agent agy; refused when agent names another"},
+				"cloud":       map[string]any{"type": "boolean", "description": "start a Claude Code cloud session on claude.ai (claude --cloud) instead of a local one, for the GitHub repo checked out in cwd (refused when cwd has no GitHub origin; the cloud must be able to reach that repo). Returns its claude.ai address; nothing runs locally afterwards, and its state isn't known here, so list_sessions shows it as kind cloud. It starts in auto mode and hands back to you: its brief tells it to send you \"started: <name>\" at once, and its hand-back when it finishes, with the claude-code-remote MCP server's send_message to your claude.ai id; both arrive in your conversation as a message from its session_… id. That needs Remote Control on in your session (/remote-control): without it the launch is refused unless no_handback is set. The user approves its first send once, on a trusted device. Not with resume, account, or agent codex or agy"},
+				"no_handback": map[string]any{"type": "boolean", "description": "with cloud: launch without the hand-back, so it neither reports to you nor needs Remote Control on in your session"},
+				"preamble":    map[string]any{"type": "boolean", "description": "false to give the brief as it is, without the user's launch preamble; default true"},
+				"account":     map[string]any{"type": "string", "description": "the claude.ai account to start a claude session on, through cswap run: a cswap slot number or alias, or an email only one slot has (an email several slots share, as when one login is in two organisations, is refused: give the slot). A resume without one goes to the cswap slot holding the account and organisation the session last ran on, and is refused when no slot holds it"},
 			},
 			"required": []string{"name", "cwd"},
 		},
@@ -484,6 +485,7 @@ func mcpSessionCall(name string, raw json.RawMessage) (string, error) {
 		Name, Brief, Resume, Cwd, Parent, Agent string
 		Account                                 string
 		Codex, Agy, Force, Cloud                bool
+		NoHandback                              bool `json:"no_handback"`
 		Preamble                                *bool
 	}
 	if len(raw) > 0 {
@@ -511,12 +513,15 @@ func mcpSessionCall(name string, raw json.RawMessage) (string, error) {
 		return "", err
 	}
 	a.Codex, a.Agy = codex, agy
+	if a.NoHandback && !a.Cloud {
+		return "", errors.New("no_handback is for cloud launches")
+	}
 	if a.Cloud {
 		if a.Codex || a.Agy {
 			return "", errors.New("cloud starts Claude Code on claude.ai: not with agent codex or agy")
 		}
 		return capped("launch_session", a.Name, a.Name+" is still starting in the cloud: claude --cloud is creating it; list_sessions shows it (kind cloud, with its address) once it has, and the outcome goes to ccs's activity log", func() (string, error) {
-			s, err := cloudLaunchFn(sessions.LaunchOpts{Name: a.Name, Brief: a.Brief, Resume: a.Resume, Cwd: a.Cwd, Account: a.Account, Cloud: true, NoPreamble: a.Preamble != nil && !*a.Preamble, RecordParent: true})
+			s, err := cloudLaunchFn(sessions.LaunchOpts{Name: a.Name, Brief: a.Brief, Resume: a.Resume, Cwd: a.Cwd, Account: a.Account, Cloud: true, NoPreamble: a.Preamble != nil && !*a.Preamble, NoHandback: a.NoHandback, RecordParent: true})
 			if err != nil {
 				return "", err
 			}

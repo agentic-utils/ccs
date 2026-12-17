@@ -201,6 +201,35 @@ func TestWatchDefaultsToTheGhUserInEveryOwner(t *testing.T) {
 	}
 }
 
+func TestSearchOpenPRsExcludesArchivedBeforeLimit(t *testing.T) {
+	old := RunGH
+	defer func() { RunGH = old }()
+	const active = "https://github.com/example/active/pull/1"
+	const archived = "https://github.com/example/archived/pull/2"
+	RunGH = func(args ...string) ([]byte, error) {
+		if slices.Contains(args, "--merged-at") {
+			if slices.Contains(args, "--archived=false") {
+				return []byte("[]"), nil
+			}
+			return []byte(`[{"url":"` + archived + `","closedAt":"2025-02-01T00:00:00Z"}]`), nil
+		}
+		if !slices.Contains(args, "--archived=false") {
+			return []byte(`[{"url":"` + archived + `"}]`), nil
+		}
+		return []byte(`[{"url":"` + active + `"}]`), nil
+	}
+	for _, owner := range []string{"", "example"} {
+		got, err := searchOpenPRs("someone", owner)
+		if err != nil || len(got) != 1 || got[0].URL != active {
+			t.Fatalf("open owner %q: %v, %v", owner, got, err)
+		}
+	}
+	got, err := searchPRs("someone", "", "--merged-at", ">=2025-01-01")
+	if err != nil || len(got) != 1 || got[0].URL != archived || got[0].MergedAt == "" {
+		t.Fatalf("merged history: %v, %v", got, err)
+	}
+}
+
 func TestRemovedReviewFlagsSayWhereReviewsWent(t *testing.T) {
 	for _, args := range [][]string{{"--review"}, {"--once", "-review-channel=C1"}, {"--dry-run"}, {"--review-hook", "x"}} {
 		if got := RunWatch(args); got != 2 {

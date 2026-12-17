@@ -2531,7 +2531,44 @@ func CodexResumeArgs(bin string, conv Conversation, fork bool) []string {
 // approval mode, and network on (Codex's sandbox has none by default, so
 // git and gh fail).
 func codexSandboxFlags() []string {
-	return []string{"-s", "workspace-write", "-a", "on-request", "-c", "sandbox_workspace_write.network_access=true"}
+	flags := []string{"-s", "workspace-write", "-a", "on-request", "-c", "sandbox_workspace_write.network_access=true"}
+	if r := CodexReviewer(); r != "" {
+		// A thread keeps the reviewer it was created with, and codex resume
+		// brings that back over config.toml's: threads made with "user" kept
+		// sending every approval to the user with "auto_review" configured.
+		flags = append(flags, "-c", `approvals_reviewer="`+r+`"`)
+	}
+	return flags
+}
+
+// codexReviewerValue is a value approvals_reviewer may take, as ccs passes it
+// on (anything else is left to Codex's own config).
+var codexReviewerValue = regexp.MustCompile(`^[a-z_]{1,32}$`)
+
+// CodexReviewer is approvals_reviewer from $CODEX_HOME/config.toml's top
+// level (before any [table]), "" when it isn't set or can't be read.
+func CodexReviewer() string {
+	data, err := os.ReadFile(filepath.Join(CodexHome(), "config.toml"))
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") {
+			return "" // past the top level
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok || strings.TrimSpace(k) != "approvals_reviewer" {
+			continue
+		}
+		v, _, _ = strings.Cut(v, "#")
+		v = strings.Trim(strings.TrimSpace(v), `"'`)
+		if codexReviewerValue.MatchString(v) {
+			return v
+		}
+		return ""
+	}
+	return ""
 }
 
 // CodexSandboxArgs is how ccs starts a new Codex thread: codexSandboxFlags,

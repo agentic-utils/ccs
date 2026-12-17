@@ -1512,7 +1512,7 @@ func launchScript(o LaunchOpts, bin, dir string) string {
 			flags = transcript.CodexResumeSandboxArgs(dir)
 		}
 		for i, a := range flags {
-			if (i > 0 && flags[i-1] == "--add-dir") || strings.HasPrefix(a, transcript.CodexWritableRootsKey+"=") { // the folders; the flags themselves are plain words
+			if (i > 0 && flags[i-1] == "--add-dir") || strings.HasPrefix(a, transcript.CodexWritableRootsKey+"=") || strings.ContainsRune(a, '"') { // the folders and quoted values; the flags themselves are plain words
 				a = proc.ShellQuote(a)
 			}
 			args = append(args, a)

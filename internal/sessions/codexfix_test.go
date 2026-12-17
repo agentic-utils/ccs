@@ -248,3 +248,17 @@ func TestCodexLiveWhenPsIsRefused(t *testing.T) {
 		t.Error("ps read, and no codex runs it: not live")
 	}
 }
+
+// The launcher passes config.toml's approvals reviewer quoted, so zsh hands
+// Codex the TOML string whole on a new thread and a resume alike.
+func TestLaunchScriptPassesTheCodexReviewer(t *testing.T) {
+	codexHomeFor(t)
+	if err := os.WriteFile(filepath.Join(transcript.CodexHome(), "config.toml"), []byte("approvals_reviewer = \"auto_review\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range []LaunchOpts{{Name: "w", Codex: true, Cwd: "/w"}, {Name: "w", Codex: true, Cwd: "/w", Resume: cxMain}} {
+		if s := launchScript(o, "/bin/codex", t.TempDir()); !strings.Contains(s, ` -c 'approvals_reviewer="auto_review"' `) {
+			t.Errorf("resume %q: the reviewer, quoted:\n%s", o.Resume, s)
+		}
+	}
+}

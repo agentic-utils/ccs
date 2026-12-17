@@ -187,10 +187,11 @@ func (p *WatchedPR) NeedsReview() bool {
 // PRWatchState is the watcher's record, kept between passes and restarts.
 // Updated says how fresh it is, for readers such as ccs prs.
 type PRWatchState struct {
-	Author  string    `json:"author"`
-	Owner   string    `json:"owner"`
-	Started time.Time `json:"started"` // the first pass: merges before it are never news
-	Updated time.Time `json:"updated"` // the last complete pass, when it started
+	Subscriptions map[string]subscriptionSnapshot `json:"subscriptions,omitempty"`
+	Author        string                          `json:"author"`
+	Owner         string                          `json:"owner"`
+	Started       time.Time                       `json:"started"` // the first pass: merges before it are never news
+	Updated       time.Time                       `json:"updated"` // the last complete pass, when it started
 	// Finished is when the last complete pass ended (zero from an older
 	// ccs): a gap (gapped) is counted from it, so a slow pass is never
 	// itself a gap.
@@ -1287,7 +1288,13 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 	if err := writePREvents(events); err != nil {
 		return fmt.Errorf("writing events: %w", err)
 	}
+	next.Subscriptions = old.Subscriptions
 	if opts.quick == nil {
+		if extra := pollSubscriptions(&next, now); len(extra) > 0 {
+			if err := appendEventLines(extra); err != nil {
+				return err
+			}
+		}
 		next.Finished = now.Add(time.Since(began)) // now's clock, so a test's fixed now stays consistent
 	}
 	if err := SavePRWatchState(next); err != nil {
@@ -1773,6 +1780,7 @@ func prRead(p WatchedPR, parts readParts) (*WatchedPR, error) {
 // readPull reads the pull itself into n.
 func readPull(n *WatchedPR) error {
 	var pr struct {
+		MergedAt       string `json:"merged_at"`
 		Draft          bool   `json:"draft"`
 		State          string `json:"state"`
 		UpdatedAt      string `json:"updated_at"`
@@ -1794,6 +1802,7 @@ func readPull(n *WatchedPR) error {
 	}
 	n.Head, n.Draft, n.AutoMerge = pr.Head.SHA, pr.Draft, pr.AutoMerge != nil
 	n.pullState, n.pullUpdatedAt = pr.State, pr.UpdatedAt
+	n.MergedAt = pr.MergedAt
 	n.Base, n.HeadRef = transcript.CleanText(pr.Base.Ref), transcript.CleanText(pr.Head.Ref)
 	n.CloudSession = sessions.CloudIDIn(pr.Body)
 	n.AutoMergeMethod = ""

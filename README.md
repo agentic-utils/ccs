@@ -104,16 +104,24 @@ and queue failures. Call `unsubscribe_events` with the same target when
 finished. A busy response means retry after the current delivery.
 Cancellation cannot recall queued notices.
 
-The source log must already exist. Only changes recorded by `ccs watch`
-reach you, including check results, review decisions, unresolved or
-unanswered review threads (including new unanswered comments), conflicts,
-closure and merge. Subscribing does not extend watch coverage. General PR
-comments and individual review submissions without a transition are absent.
-Slack reads slack-inbox's default events.jsonl or `SLACK_INBOX_LOG`.
-Set that variable for custom log paths. The listener filters before writing,
-so replies may be missing unless already captured independently. CCS never
-registers with Slack. Own and external messages, reactions, D/G conversations
-and whole channels are excluded.
+Run an updated `ccs watch` for PR notices. Each full pass (default every
+three minutes) groups targets by URL, reuses discovered results and tracks
+other PRs separately from claims and nudges. The first read establishes a
+baseline for check, conflict, review and closure transitions. New general
+comments are identified by their issue comment ID, including on the first
+poll from the subscription second. Edits and deletions have no notices.
+The watcher persists the newest creation second and IDs at that second.
+It retries failed page sets from the previous cursor.
+
+For Slack, run slack-inbox with an existing events.jsonl (set
+`SLACK_INBOX_LOG` for a custom log). CCS atomically replaces its own
+`subscriptions/ccs-codex-<thread id>.json` in the listener state directory.
+The listener combines those files and refreshes on traffic after two seconds.
+Only exact C-channel threads qualify. Own and external replies, reactions,
+whole channels and D/G conversations are excluded from delivery. Registration
+cannot confirm listener health, permissions or watch coverage. Both sources
+age out after 72 hours without renewal. The live MCP renews every minute.
+Existing saved targets enrol on restart.
 
 Each verified Codex thread keeps up to 16 targets beside settings in a
 private file. New subscriptions start at EOF. The same thread resumes its

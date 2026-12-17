@@ -187,12 +187,16 @@ func (p *WatchedPR) NeedsReview() bool {
 // PRWatchState is the watcher's record, kept between passes and restarts.
 // Updated says how fresh it is, for readers such as ccs prs.
 type PRWatchState struct {
-	Author  string                `json:"author"`
-	Owner   string                `json:"owner"`
-	Started time.Time             `json:"started"` // the first pass: merges before it are never news
-	Updated time.Time             `json:"updated"` // the last complete pass
-	PRs     map[string]*WatchedPR `json:"prs"`
-	Version int                   `json:"version,omitempty"` // 2: Awaiting is kept
+	Author  string    `json:"author"`
+	Owner   string    `json:"owner"`
+	Started time.Time `json:"started"` // the first pass: merges before it are never news
+	Updated time.Time `json:"updated"` // the last complete pass, when it started
+	// Finished is when the last complete pass ended (zero from an older
+	// ccs): a gap (gapped) is counted from it, so a slow pass is never
+	// itself a gap.
+	Finished time.Time             `json:"finished,omitempty"`
+	PRs      map[string]*WatchedPR `json:"prs"`
+	Version  int                   `json:"version,omitempty"` // 2: Awaiting is kept
 	// SelfLogins is threadSelves as the watcher ran with it (--author and
 	// --self-logins), so the list judges a thread answered by the same test.
 	SelfLogins []string `json:"self_logins,omitempty"`
@@ -536,6 +540,7 @@ func runWatch(args []string, checkOnly bool) int {
 				st.Sync(stopped, s, time.Now())
 			}
 		}
+		pace.fullAt = time.Now().Round(0) // a gap is counted from the end of the last full pass
 		logPassSpend("full", st, start)
 		if stopped.Err() != nil {
 			state.LogActivity("pr watch: stopped by a signal")
@@ -667,7 +672,8 @@ func (p *streamPace) wait(now time.Time) (time.Duration, string) {
 // catchUpGap is the gapAfter a stream pass at now runs with. A stream pass
 // after a gap becomes a full catch-up pass (watchPass), which is how a
 // watcher waking from a sleep catches up at the first event. That is only
-// so when no full pass has started for gapAfter by the wall clock: full
+// so when no full pass has started or ended for gapAfter by the wall clock
+// (RunWatch sets fullAt at both, so a slow full pass isn't a gap): full
 // passes that start on time but fail (a search backed off) leave the state
 // looking gapped, and every event would otherwise make a full pass.
 func (p *streamPace) catchUpGap(now time.Time, gapAfter time.Duration) time.Duration {
@@ -735,11 +741,32 @@ func waitStreams(stopped context.Context, st *Streamer, interval time.Duration, 
 	}
 }
 
+// passPhases is where one pass's time went, for the pass's log line: the
+// searches, the details of the open PRs (read of them read, the rest
+// settled), and on a catch-up pass the histories read for the replay.
+type passPhases struct {
+	search, details, replay time.Duration
+	open, read, replays     int
+	catchUp                 bool
+}
+
+// lastPhases is the last pass's passPhases (watchPass sets it, logPassSpend
+// reads it; both on ccs watch's one pass goroutine).
+var lastPhases passPhases
+
+func (p passPhases) String() string {
+	s := fmt.Sprintf("search %.1fs, details %.1fs for %d of %d PRs", p.search.Seconds(), p.details.Seconds(), p.read, p.open)
+	if p.catchUp {
+		s += fmt.Sprintf(", catch-up history %.1fs for %d PRs", p.replay.Seconds(), p.replays)
+	}
+	return s
+}
+
 // logPassSpend logs what was spent of GitHub's allowance since the last such
 // line (the pass, and anything between: stream opens, a session tick), and
 // how the streams stand, for comparing ccs watch with and without --streams.
 func logPassSpend(kind string, st *Streamer, start time.Time) {
-	line := fmt.Sprintf("pr watch: %s pass in %.1fs; since the last line, %s", kind, time.Since(start).Seconds(), takeCallCounts())
+	line := fmt.Sprintf("pr watch: %s pass in %.1fs (%s); since the last line, %s", kind, time.Since(start).Seconds(), lastPhases, takeCallCounts())
 	if st != nil {
 		subs, open, events := st.Counts()
 		line += fmt.Sprintf("; streams: %d subscribed, %d open, %d events so far", subs, open, events)
@@ -852,6 +879,9 @@ type passOpts struct {
 func (o passOpts) reads(pr string) bool { return slices.Contains(o.quick, pr) }
 
 func watchPass(author, owner string, now time.Time, opts passOpts) error {
+	began := time.Now()
+	var phases passPhases
+	defer func() { lastPhases = phases }()
 	owner = OwnerSet(owner)
 	old, ok := LoadPRWatchState()
 	seeding := !ok || old.Author != author
@@ -875,6 +905,7 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 	if !seeding && gapped(old, now, opts.gapAfter) {
 		// After a gap: a full pass, whatever woke it, and it catches up.
 		opts.quick, opts.catchUp = nil, true
+		phases.catchUp = true
 	}
 	if seeding {
 		old = PRWatchState{Author: author, Owner: owner, Started: now, PRs: map[string]*WatchedPR{}}
@@ -892,6 +923,7 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 	} else {
 		open = quickOpen(old.PRs)
 	}
+	phases.search = time.Since(began)
 
 	if !seeding && old.Version < 2 {
 		// From before Awaiting was kept: a PR asked about at its current head
@@ -902,10 +934,25 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 	}
 	next := PRWatchState{Author: author, Owner: owner, Started: old.Started, Updated: now, PRs: map[string]*WatchedPR{}, Version: PRWatchVersion, SelfLogins: slices.Sorted(maps.Keys(threadSelves))}
 	if opts.quick != nil {
-		next.Updated = old.Updated // the last complete pass: a quick one read only some PRs
+		next.Updated, next.Finished = old.Updated, old.Finished // the last complete pass: a quick one read only some PRs
 	}
+	mark := time.Now()
 	details := prDetailsPass(open, old.PRs, now, opts) // open PRs: details for each, in parallel
+	phases.details, phases.open = time.Since(mark), len(open)
+	for _, d := range details {
+		if d != nil && d.ReadAt.Equal(now) {
+			phases.read++
+		}
+	}
 	open, details = dropEnded(open, details, opts.quick != nil)
+	var replays map[string]replayRead
+	if opts.catchUp {
+		// Each PR's history, read in parallel before the diff, which takes
+		// the PRs one at a time.
+		mark = time.Now()
+		replays = prefetchReplays(open, details, old.PRs, old.Updated, now, joined)
+		phases.replay, phases.replays = time.Since(mark), len(replays)
+	}
 	local := LocalActs(now)                                           // what the sessions' transcripts say they opened and merged
 	clouds := loadCloudOpeners()                                      // the cloud sessions ccs launched, for PRs whose body links one
 	order := newMergeOrder(LoadDepends(), old.PRs, open, merged, now) // the merge order declared with ccs depends
@@ -1070,16 +1117,9 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 		// seen is what the checks and the review are diffed against: what was
 		// known, or after a gap the state the catch-up ended in.
 		seen := prev
-		if opts.catchUp && n.FullAt.Equal(now) && (o == nil || o.State == "open") {
-			from := old.Updated
-			if o != nil && !o.FullAt.IsZero() {
-				from = o.FullAt
-			} else if o == nil {
-				if c := parseTime(n.CreatedAt); c.After(from) {
-					from = c
-				}
-			}
-			if ev, s, ok := caughtUp(n, *prev, o != nil, from, now, n.Head, n.ReviewDecision); ok {
+		if replaysFor(opts.catchUp, n, o, now) {
+			from := catchUpFrom(n, o, old.Updated)
+			if ev, s, ok := caughtUp(n, *prev, o != nil, from, now, n.Head, n.ReviewDecision, replays); ok {
 				events, seen = append(events, ev...), &s
 			}
 		}
@@ -1227,7 +1267,7 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 	}
 	if opts.catchUp {
 		events = caughtUpOrder(events)
-		state.LogActivity("pr watch: caught up after %s without a full pass", now.Sub(old.Updated).Round(time.Second))
+		state.LogActivity("pr watch: caught up after %s without a full pass", now.Sub(lastPassEnd(old)).Round(time.Second))
 	}
 	if seeding || reowned {
 		// Also when the owners change: what's watched starts afresh, and
@@ -1246,6 +1286,9 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 	}
 	if err := writePREvents(events); err != nil {
 		return fmt.Errorf("writing events: %w", err)
+	}
+	if opts.quick == nil {
+		next.Finished = now.Add(time.Since(began)) // now's clock, so a test's fixed now stays consistent
 	}
 	if err := SavePRWatchState(next); err != nil {
 		return err

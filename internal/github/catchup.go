@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/agentic-utils/ccs/internal/state"
@@ -46,9 +47,83 @@ func CatchUpAfter(interval time.Duration) time.Duration {
 	return max(2*interval, time.Minute)
 }
 
-// gapped: the last full pass is older than after (0: never).
+// gapped: the last full pass ended longer than after ago (0: never). It
+// counts from the end, never the start: a pass that takes longer than after
+// (a hundred PRs, a slow network) would otherwise make the next pass a
+// catch-up, which reads every PR's history and takes longer still, so
+// every pass after it would catch up too.
 func gapped(old PRWatchState, now time.Time, after time.Duration) bool {
-	return after > 0 && !old.Updated.IsZero() && now.Sub(old.Updated) > after
+	end := lastPassEnd(old)
+	return after > 0 && !end.IsZero() && now.Sub(end) > after
+}
+
+// lastPassEnd is when the last full pass ended: Finished, or for a state
+// from before it was kept, when that pass started.
+func lastPassEnd(s PRWatchState) time.Time {
+	if s.Finished.After(s.Updated) {
+		return s.Finished
+	}
+	return s.Updated
+}
+
+// replaysFor: a catch-up pass replays the history of n, an open PR it read
+// in full this pass (o is what was known of it).
+func replaysFor(catchUp bool, n, o *WatchedPR, now time.Time) bool {
+	return catchUp && n.FullAt.Equal(now) && (o == nil || o.State == "open")
+}
+
+// catchUpFrom is when an open PR's replay starts: its last full read, else
+// for a PR new to the watcher when it was opened, if after the last pass.
+func catchUpFrom(n, o *WatchedPR, updated time.Time) time.Time {
+	from := updated
+	if o != nil && !o.FullAt.IsZero() {
+		from = o.FullAt
+	} else if o == nil {
+		if c := parseTime(n.CreatedAt); c.After(from) {
+			from = c
+		}
+	}
+	return from
+}
+
+// replayRead is one PR's history as prefetchReplays read it.
+type replayRead struct {
+	r   *replay
+	err error
+}
+
+// prefetchReplays reads the history of every open PR a catch-up pass will
+// replay (replaysFor, and not joined), prWatchParallel at a time, by
+// address. The diff takes the PRs one at a time, so reading each there in
+// turn made a catch-up over a hundred PRs take about seven minutes.
+func prefetchReplays(open []WatchedPR, details []*WatchedPR, old map[string]*WatchedPR, updated, now time.Time, joined func(string) bool) map[string]replayRead {
+	out := map[string]replayRead{}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, prWatchParallel)
+	for i, p := range open {
+		n, o := details[i], old[p.URL]
+		if n == nil || joined(p.Repo) || !replaysFor(true, n, o, now) {
+			continue
+		}
+		was := ""
+		if o != nil {
+			was = o.Head
+		}
+		from := catchUpFrom(n, o, updated)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			r, err := readReplay(n, was, n.Head, from)
+			mu.Lock()
+			out[n.URL] = replayRead{r, err}
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	return out
 }
 
 type timelineEvent struct {
@@ -453,8 +528,14 @@ func caughtUpOrder(events []PREvent) []PREvent {
 // caughtUp is catchUp for an open PR n the pass read, from what was known
 // of it (prev, known false for a PR new to the watcher) at from; ok false
 // when its history couldn't be read (logged), and the pass diffs as usual.
-func caughtUp(n *WatchedPR, prev WatchedPR, known bool, from, until time.Time, head, decision string) ([]PREvent, WatchedPR, bool) {
-	r, err := readReplay(n, prev.Head, head, from)
+// The history comes from read (prefetchReplays) when it has n, else it is
+// read here.
+func caughtUp(n *WatchedPR, prev WatchedPR, known bool, from, until time.Time, head, decision string, read map[string]replayRead) ([]PREvent, WatchedPR, bool) {
+	got, ok := read[n.URL]
+	if !ok {
+		got.r, got.err = readReplay(n, prev.Head, head, from)
+	}
+	r, err := got.r, got.err
 	if err != nil {
 		state.LogActivity("pr watch: couldn't catch up on %s: %v", n.URL, err)
 		return nil, prev, false

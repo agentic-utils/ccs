@@ -235,3 +235,96 @@ func TestWatchCatchUpFallsBackToTheDiff(t *testing.T) {
 		t.Errorf("the end state, now: %q", d)
 	}
 }
+
+// A gap counts from the end of the last full pass, never its start; a state
+// from before Finished was kept counts from Updated.
+func TestGappedCountsFromThePassEnd(t *testing.T) {
+	t0 := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+	slow := PRWatchState{Updated: t0, Finished: t0.Add(7 * time.Minute)} // a seven-minute pass
+	if gapped(slow, t0.Add(10*time.Minute), 6*time.Minute) {
+		t.Error("three minutes after a slow pass ended is no gap")
+	}
+	if !gapped(slow, t0.Add(14*time.Minute), 6*time.Minute) {
+		t.Error("seven minutes after it ended is a gap")
+	}
+	if old := (PRWatchState{Updated: t0}); !gapped(old, t0.Add(10*time.Minute), 6*time.Minute) {
+		t.Error("an older state counts from Updated")
+	}
+	if gapped(slow, t0.Add(time.Hour), 0) {
+		t.Error("0 never catches up")
+	}
+}
+
+// A full pass that took longer than the gap doesn't make the next pass a
+// catch-up: each catch-up reads every PR's history and takes longer still,
+// so every pass after one slow pass caught up.
+func TestWatchSlowPassIsNotAGap(t *testing.T) {
+	g := watchWorld(t)
+	var timelines atomic.Int32
+	t0 := time.Now().Add(-3 * time.Hour).Truncate(time.Second)
+	a := &fakePR{repo: "o/a", number: 1, state: "open", head: "h1", mergeable: "clean"}
+	pending(a)
+	g.prs = []*fakePR{a}
+	hist := map[string]*fakeHistory{a.url(): {timeline: []map[string]any{{"event": "committed", "sha": "h1", "committer": map[string]string{"date": ts(t0.Add(-time.Hour))}}}}}
+	withHistory(t, g, hist, &timelines)
+	passEvents(t, t0)
+	s, ok := LoadPRWatchState()
+	if !ok || s.Finished.Before(s.Updated) {
+		t.Fatalf("a full pass records when it ended: %+v", s)
+	}
+	s.Finished = t0.Add(7 * time.Minute) // as if the pass took seven minutes
+	if err := SavePRWatchState(s); err != nil {
+		t.Fatal(err)
+	}
+	gapEvents(t, t0.Add(10*time.Minute)) // ten minutes after it started, three after it ended
+	if n := timelines.Load(); n != 0 {
+		t.Errorf("no catch-up three minutes after the last pass ended: %d timeline reads", n)
+	}
+	s, _ = LoadPRWatchState()
+	s.Finished = time.Time{} // a state from an older ccs: counted from Updated
+	if err := SavePRWatchState(s); err != nil {
+		t.Fatal(err)
+	}
+	gapEvents(t, t0.Add(20*time.Minute))
+	if n := timelines.Load(); n != 1 {
+		t.Errorf("an older state's gap counts from Updated: %d timeline reads", n)
+	}
+}
+
+// A catch-up reads the PRs' histories in parallel, prWatchParallel at most at
+// once, before the diff: read in the diff, one PR after another, a catch-up
+// over a hundred PRs took about seven minutes.
+func TestWatchCatchUpReadsHistoriesInParallel(t *testing.T) {
+	g := watchWorld(t)
+	var timelines atomic.Int32
+	t0 := time.Now().Add(-3 * time.Hour).Truncate(time.Second)
+	hist := map[string]*fakeHistory{}
+	for i := range 3 * prWatchParallel {
+		p := &fakePR{repo: fmt.Sprintf("o/r%d", i), number: i + 1, state: "open", head: fmt.Sprintf("h%d", i), mergeable: "clean"}
+		pending(p)
+		g.prs = append(g.prs, p)
+		hist[p.url()] = &fakeHistory{timeline: []map[string]any{{"event": "committed", "sha": p.head, "committer": map[string]string{"date": ts(t0.Add(-time.Hour))}}}}
+	}
+	withHistory(t, g, hist, &timelines)
+	passEvents(t, t0)
+	var inFlight, most atomic.Int32
+	served := RunGH
+	RunGH = func(args ...string) ([]byte, error) {
+		if len(args) > 1 && strings.HasSuffix(strings.SplitN(args[1], "?", 2)[0], "/timeline") {
+			n := inFlight.Add(1)
+			defer inFlight.Add(-1)
+			for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		return served(args...)
+	}
+	t.Cleanup(func() { RunGH = served })
+	gapEvents(t, t0.Add(time.Hour))
+	if n := timelines.Load(); n != int32(len(g.prs)) {
+		t.Errorf("each PR's history read once: %d of %d", n, len(g.prs))
+	}
+	if m := most.Load(); m < 2 || m > prWatchParallel {
+		t.Errorf("histories read %d at once, want between 2 and %d", m, prWatchParallel)
+	}
+}

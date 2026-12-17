@@ -1504,11 +1504,15 @@ func launchScript(o LaunchOpts, bin, dir string) string {
 		if o.Resume != "" {
 			args = append(args, "resume", proc.ShellQuote(o.Resume))
 		}
-		// Its launch folder first among the writable ones: sessionsNamed finds
-		// it by that.
+		// Its launch folder first among the writable ones: Named finds it by
+		// that. A resume can't take --add-dir, so it gets them as
+		// writable_roots (CodexResumeSandboxArgs).
 		flags := transcript.CodexSandboxArgs(dir)
+		if o.Resume != "" {
+			flags = transcript.CodexResumeSandboxArgs(dir)
+		}
 		for i, a := range flags {
-			if i > 0 && flags[i-1] == "--add-dir" { // the folders; the flags themselves are plain words
+			if (i > 0 && flags[i-1] == "--add-dir") || strings.HasPrefix(a, transcript.CodexWritableRootsKey+"=") { // the folders; the flags themselves are plain words
 				a = proc.ShellQuote(a)
 			}
 			args = append(args, a)
@@ -1805,7 +1809,9 @@ func launchSession(o LaunchOpts) (Launched, error) {
 		}
 		pids, _ := Named(o.Name)
 		thread := ""
-		if o.Codex {
+		if o.Codex && o.Resume != "" {
+			thread = o.Resume // the thread it resumes, never a newer one in its roots
+		} else if o.Codex {
 			thread = CodexThreadFor(o.Name) // queue and claim need it
 		} else if o.Agy {
 			thread = AgyConvFor(o.Name)
@@ -1877,7 +1883,8 @@ var LauncherRunning = func(tty, script string) bool {
 
 // runsLaunch: a process with command line args runs the launcher script, or
 // the agent it execs: claude (or cswap run) with --name set to the launch
-// folder's name, or codex or agy with the launch folder as an --add-dir.
+// folder's name, or codex or agy with the launch folder as an --add-dir
+// (a codex resume: among its writable_roots).
 // The launcher's folder is the name's own (state.LaunchDir()/<name>), so
 // both are this launch's and no other session's.
 func runsLaunch(args []string, script string) bool {
@@ -1905,7 +1912,21 @@ func runsLaunch(args []string, script string) bool {
 			return true
 		}
 	}
-	return false
+	return slices.Contains(transcript.CodexWritableIn(args[1:]), dir)
+}
+
+// launchMarked: a ps line (arguments unquoted, joined by spaces) names dir
+// as a folder it made writable: --add-dir dir, or dir quoted in a codex
+// resume's writable_roots (transcript.CodexResumeSandboxArgs).
+func launchMarked(cmd, dir string) bool {
+	return strings.Contains(cmd+" ", "--add-dir "+dir+" ") ||
+		(strings.Contains(cmd, transcript.CodexWritableRootsKey+"=") && strings.Contains(cmd, strconvQuote(dir)))
+}
+
+// strconvQuote is dir as CodexWritableRoots writes it.
+func strconvQuote(dir string) string {
+	b, _ := json.Marshal(dir)
+	return string(b)
 }
 
 // RetypeLauncher types ctrl-U and the launcher into the iTerm session on tty.
@@ -2038,8 +2059,8 @@ end tell`, iTermNameLine(launchName(script)), proc.ShellQuote(script))
 
 // Named is the pids of running sessions called name: claude sessions
 // whose session file says so (its pid checked against the file's start
-// time), and codex sessions ccs launched (their --add-dir is the name's
-// launch folder).
+// time), codex TUIs whose thread goes by name (CodexName), and codex or agy
+// sessions ccs launched (their launch folder on their command line).
 func Named(name string) ([]int, error) {
 	var pids []int
 	for _, s := range ScanSessions(nil) {
@@ -2047,18 +2068,25 @@ func Named(name string) ([]int, error) {
 			pids = append(pids, s.PID)
 		}
 	}
+	// Codex TUIs on a thread that goes by name, by launch folder or Codex's
+	// title: one resumed by hand has no launch folder on its command line.
+	for id, s := range LiveCodexSessions() {
+		if !s.Unverified && !containsInt(pids, s.PID) && CodexName(id) == name {
+			pids = append(pids, s.PID)
+		}
+	}
 	out, err := proc.PsAll()
 	if err != nil {
 		return pids, nil // claude's sessions are still known
 	}
-	marker := "--add-dir " + filepath.Join(state.LaunchDir(), name) + " " // ps shows arguments unquoted
+	dir := filepath.Join(state.LaunchDir(), name)
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Fields(line)
 		if len(f) < 3 {
 			continue
 		}
-		cmd := strings.Join(f[2:], " ") + " "
-		if (!strings.Contains(cmd, "codex") && !strings.Contains(cmd, "agy")) || !strings.Contains(cmd, marker) {
+		cmd := strings.Join(f[2:], " ")
+		if (!strings.Contains(cmd, "codex") && !strings.Contains(cmd, "agy")) || !launchMarked(cmd, dir) {
 			continue
 		}
 		if pid, err := strconv.Atoi(f[0]); err == nil && !containsInt(pids, pid) {
@@ -2928,11 +2956,13 @@ func CodexThreadName(thread string) string {
 }
 
 // CodexThreadFor is the thread ccs launch started under name: the newest
-// transcript with the name's launch folder among its workspace roots.
+// transcript with the name's launch folder among its workspace roots, never
+// one spawned inside it (a subagent's or reviewer's thread inherits its
+// parent's roots, and Codex refuses to resume one by itself).
 func CodexThreadFor(name string) string {
 	dir := filepath.Join(state.LaunchDir(), name)
 	for _, p := range transcript.CodexRollouts() {
-		if m, ok := transcript.ReadCodexMeta(p); ok && containsString(m.Roots, dir) {
+		if m, ok := transcript.ReadCodexMeta(p); ok && !m.Spawned() && containsString(m.Roots, dir) {
 			return m.ID
 		}
 	}
@@ -2948,13 +2978,17 @@ func containsString(s []string, v string) bool {
 	return false
 }
 
-// CodexLive says whether a Codex claim's session is still open: for a thread
-// ccs launched, a codex process with its launch folder is running; for any
-// other, its transcript was written within codexIdle. Stubbed in tests.
+// CodexLive says whether a Codex claim's session is still open: a codex TUI
+// on the thread is running (LiveCodexSessions: resumed by hand too); else,
+// for a thread ccs launched, a codex process with its launch folder is; for
+// any other, its transcript was written within codexIdle. Stubbed in tests.
 var CodexLive = func(thread string) bool {
 	path := transcript.CodexRollout(thread)
 	if path == "" {
 		return false
+	}
+	if _, ok := LiveCodexSessions()[thread]; ok {
+		return true
 	}
 	if m, ok := transcript.ReadCodexMeta(path); ok {
 		if name := transcript.CodexLaunchName(m); name != "" {
@@ -3081,11 +3115,11 @@ func codexThreadOf(args, rollouts []string, start time.Time, pid int) string {
 		if a == "resume" && i+1 < len(args) && transcript.CodexThreadID.MatchString(args[i+1]) { // a fork starts a new thread
 			return args[i+1]
 		}
-		if a == "--add-dir" && i+1 < len(args) {
-			if name, ok := strings.CutPrefix(args[i+1], state.LaunchDir()+string(filepath.Separator)); ok && state.SessionName.MatchString(name) {
-				if th := CodexThreadFor(name); th != "" {
-					return th
-				}
+	}
+	for _, d := range transcript.CodexWritableIn(args) {
+		if name, ok := strings.CutPrefix(d, state.LaunchDir()+string(filepath.Separator)); ok && state.SessionName.MatchString(name) {
+			if th := CodexThreadFor(name); th != "" {
+				return th
 			}
 		}
 	}
@@ -3106,7 +3140,7 @@ func codexThreadOf(args, rollouts []string, start time.Time, pid int) string {
 		if err != nil || info.ModTime().Before(start) || !info.ModTime().After(bestMod) {
 			continue
 		}
-		if m, ok := transcript.ReadCodexMeta(p); ok && m.Cwd == cwd {
+		if m, ok := transcript.ReadCodexMeta(p); ok && m.Cwd == cwd && !m.Spawned() { // a subagent's thread writes in the same folder
 			best, bestMod = m.ID, info.ModTime()
 		}
 	}

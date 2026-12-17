@@ -91,8 +91,8 @@ func TestLaunchScript(t *testing.T) {
 		t.Errorf("codex: the user's approval mode, network on, its launch folder (marking it) and ccs's state writable:\n%s", got)
 	}
 	got = launchScript(LaunchOpts{Name: "n", Resume: "r1", Cwd: "/w", Codex: true}, "/bin/codex", dir)
-	if !strings.Contains(got, `exec '/bin/codex' resume 'r1' -s`) {
-		t.Errorf("codex resume:\n%s", got)
+	if !strings.Contains(got, `exec '/bin/codex' resume 'r1' -s workspace-write -a on-request -c sandbox_workspace_write.network_access=true -c 'sandbox_workspace_write.writable_roots=["/c/launch/n",`) || strings.Contains(got, "--add-dir") {
+		t.Errorf("codex resume: its folders as writable_roots, since codex resume refuses --add-dir:\n%s", got)
 	}
 }
 

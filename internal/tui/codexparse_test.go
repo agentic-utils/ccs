@@ -277,8 +277,9 @@ func TestCodexSessionsRefuseRenameDeletePrune(t *testing.T) {
 func TestCodexResumeAndSend(t *testing.T) {
 	conv := transcript.Conversation{SessionID: cxA, Kind: transcript.KindCodex}
 	args := strings.Join(transcript.CodexResumeArgs("codex", conv, false), " ")
-	if !strings.HasPrefix(args, "codex resume "+cxA+" -s workspace-write -a on-request -c sandbox_workspace_write.network_access=true --add-dir ") {
-		t.Errorf("resume with ccs launch's sandbox: %s", args)
+	if !strings.HasPrefix(args, "codex resume "+cxA+" -s workspace-write -a on-request -c sandbox_workspace_write.network_access=true -c sandbox_workspace_write.writable_roots=[") ||
+		strings.Contains(args, "--add-dir") {
+		t.Errorf("resume with ccs launch's sandbox, its folders as writable_roots (codex resume refuses --add-dir): %s", args)
 	}
 	if args := transcript.CodexResumeArgs("codex", conv, true); args[1] != "fork" {
 		t.Errorf("a fork: %v", args)

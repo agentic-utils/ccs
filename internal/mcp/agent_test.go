@@ -84,6 +84,9 @@ func TestLaunchSessionAgentRoutes(t *testing.T) {
 	if !got[0].Agy || got[0].Codex || !got[0].RecordParent || got[0].Name != "gem" {
 		t.Errorf("agy: %+v", got[0])
 	}
+	if !got[1].DiscoverTmux {
+		t.Error("MCP launch omitted tmux discovery")
+	}
 	if !got[1].Codex || got[1].Agy {
 		t.Errorf("codex: %+v", got[1])
 	}

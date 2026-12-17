@@ -918,7 +918,7 @@ func TestParseAppendedReadsOnlyNewLines(t *testing.T) {
 		t.Error("prev must not be modified")
 	}
 	full, _ := ParseConversationUncached(path, mustStat(t, path))
-	if full.SearchText == "" || len(full.Messages) != len(c.Messages) || full.ParsedBytes != c.ParsedBytes {
+	if full.SearchLower == "" || len(full.Messages) != len(c.Messages) || full.ParsedBytes != c.ParsedBytes {
 		t.Errorf("incremental and full parse disagree: %d/%d msgs, %d/%d bytes", len(c.Messages), len(full.Messages), c.ParsedBytes, full.ParsedBytes)
 	}
 
@@ -974,8 +974,8 @@ func TestParseAppendedResumesAfterLineCaughtMidWrite(t *testing.T) {
 		t.Fatalf("should resume at the partial line, got %+v, %v", c, err)
 	}
 	full, _ := ParseConversationUncached(path, mustStat(t, path))
-	if c.SearchText != full.SearchText {
-		t.Errorf("incremental search text differs from a full parse:\n%q\n%q", c.SearchText, full.SearchText)
+	if c.SearchLower != full.SearchLower {
+		t.Errorf("incremental search text differs from a full parse:\n%q\n%q", c.SearchLower, full.SearchLower)
 	}
 }
 
@@ -992,8 +992,8 @@ func TestParseAppendedSearchTextMatchesFullParse(t *testing.T) {
 	appendTo(t, path, `{"type":"assistant","message":{"content":[{"type":"text","text":"beta"}]},"timestamp":"2026-09-25T10:02:00Z"}`+"\n")
 	c, _ = ParseAppended(c)
 	full, _ := ParseConversationUncached(path, mustStat(t, path))
-	if c.SearchText != full.SearchText || !strings.Contains(c.SearchLower, "/newproject") {
-		t.Errorf("drift from full parse:\n%q\n%q", c.SearchText, full.SearchText)
+	if c.SearchLower != full.SearchLower || !strings.Contains(c.SearchLower, "/newproject") {
+		t.Errorf("drift from full parse:\n%q\n%q", c.SearchLower, full.SearchLower)
 	}
 }
 
@@ -1009,7 +1009,7 @@ func TestAppendedSearchTextEqualsFullParseAcrossManyTicks(t *testing.T) {
 		c, _ = ParseAppended(c)
 	}
 	full, _ := ParseConversationUncached(path, mustStat(t, path))
-	if c.SearchText != full.SearchText || c.SearchLower != full.SearchLower {
+	if c.SearchLower != full.SearchLower || c.SearchLower != strings.ToLower(SearchTextOf(*full)) {
 		t.Errorf("drift after appends:\n%q\n%q", c.SearchLower, full.SearchLower)
 	}
 }
@@ -1308,6 +1308,24 @@ func TestAPIErrorKindKept(t *testing.T) {
 	}{{429, "rate_limit", "", "429 rate_limit"}, {0, "server_error", "", "0 server_error"}, {529, "overloaded", "overloaded", "529 overloaded"}, {500, "server_error", "computer_slept", "500 server_error computer_slept"}} {
 		if got := apiErrorText(tc.status, tc.err, tc.kind); got != tc.want {
 			t.Errorf("apiErrorText(%d, %q, %q) = %q, want %q", tc.status, tc.err, tc.kind, got, tc.want)
+		}
+	}
+}
+
+// SearchLowerOf lowers the parts one by one; it must be exactly the old
+// strings.ToLower of the joined text, whatever the parts hold: a kind,
+// letters whose lower case changes length (İ), invalid UTF-8 cut at a part's
+// end, and an artifact notice left out.
+func TestSearchLowerOfEqualsLoweredSearchText(t *testing.T) {
+	convs := []Conversation{
+		{},
+		{SessionID: "S1", Title: "Fix LOGIN", Cwd: "/Users/X/Project", FirstTimestamp: "2026-01-02T03:04:05Z", LastTimestamp: "2026-01-02T04:04:05Z",
+			Messages: []Message{{Role: "user", Text: "Hello İstanbul ẞ Σ"}, {Role: "assistant", Text: "cut \xe2\x82"}, {Role: "user", Text: "\x82 after ÀÉ"}}},
+		{SessionID: "c1", Kind: KindCodex, Title: "Codex RUN", Messages: []Message{{Role: "user", Text: peerWith("planner", "Deploy\n\n"+testNotice)}}},
+	}
+	for i, c := range convs {
+		if got, want := SearchLowerOf(c), strings.ToLower(SearchTextOf(c)); got != want {
+			t.Errorf("conv %d:\n got %q\nwant %q", i, got, want)
 		}
 	}
 }

@@ -1047,7 +1047,7 @@ func mcpSearch(convs []transcript.Conversation, live map[string]sessions.LiveSes
 	for _, c := range convs {
 		lower := c.SearchLower
 		if lower == "" {
-			lower = strings.ToLower(transcript.SearchTextOf(c))
+			lower = transcript.SearchLowerOf(c)
 		}
 		l, running := live[c.SessionID]
 		if !mcpFiltersMatch(q.Filters, c, l, running, now) {

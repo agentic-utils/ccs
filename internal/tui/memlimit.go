@@ -4,6 +4,7 @@ import (
 	"os"
 	"runtime/debug"
 	"runtime/metrics"
+	"sync/atomic"
 	"time"
 )
 
@@ -63,10 +64,83 @@ func setTUIMemoryLimit() {
 	if os.Getenv("GOMEMLIMIT") != "" {
 		return
 	}
+	limitFollows.Store(true)
 	tuneMemoryLimit(liveHeap())
 	go func() {
 		for range time.Tick(memoryLimitEvery) {
 			tuneMemoryLimit(liveHeap())
 		}
 	}()
+}
+
+// limitFollows: setTUIMemoryLimit keeps the limit following the live heap
+// (no GOMEMLIMIT), so a release may move it at once too.
+var limitFollows atomic.Bool
+
+// Returning memory after a scan. A full scan swaps in new parsed copies of
+// every changed transcript; the old ones become garbage, and the runtime
+// keeps their pages until its background scavenger gets to them, which it
+// does slowly and only down towards the soft limit (twice the live heap), so
+// the footprint macOS shows sits near that limit, not near what the list
+// holds. releaseAfterScan collects and returns them once per applied scan.
+//
+// It doesn't fight the limit: the limit counts the memory the runtime
+// keeps, so returning pages only moves the footprint further under it, and
+// the forced collection measures the live heap the limit follows afresh.
+
+// releaseDelay is how long after a scan is applied memory is returned: the
+// frame showing the new list is drawn first, so the collection never runs
+// under it.
+var releaseDelay = 2 * time.Second
+
+// releaseSlack is how far the memory the runtime keeps may sit above the
+// live heap before a scan's release is worth a forced collection: below it,
+// stacks, metadata and the scavenger's own lag, not old copies.
+const releaseSlack = 256 << 20
+
+// freeOSMemory collects and returns freed memory to the system; tests stub
+// it.
+var freeOSMemory = debug.FreeOSMemory
+
+// footprint is the memory the runtime keeps from the system (mapped, less
+// what it has returned) and the live heap the last collection found; tests
+// stub it.
+var footprint = func() (kept, live uint64) {
+	s := []metrics.Sample{{Name: "/memory/classes/total:bytes"}, {Name: "/memory/classes/heap/released:bytes"}}
+	metrics.Read(s)
+	if s[0].Value.Kind() != metrics.KindUint64 || s[1].Value.Kind() != metrics.KindUint64 {
+		return 0, 0
+	}
+	return s[0].Value.Uint64() - s[1].Value.Uint64(), liveHeap()
+}
+
+// releasing is set while a release is waiting or running, so a scan landing
+// meanwhile adds none: at most one per scan, never two at once.
+var releasing atomic.Bool
+
+// worthReleasing: the runtime keeps more than releaseSlack beyond the live
+// heap. A live heap of 0 (no collection yet) says nothing, so no.
+func worthReleasing(kept, live uint64) bool {
+	return live > 0 && kept > live+releaseSlack
+}
+
+// releaseAfterScan returns the memory a just-applied scan freed, off the UI
+// goroutine and after releaseDelay. Called from applyRefresh; the stubs are
+// read here, on the caller's goroutine, so the timer's goroutine reads no
+// package variable a test may swap.
+func releaseAfterScan() {
+	if kept, live := footprint(); !worthReleasing(kept, live) {
+		return
+	}
+	if !releasing.CompareAndSwap(false, true) {
+		return
+	}
+	free, follow := freeOSMemory, limitFollows.Load()
+	time.AfterFunc(releaseDelay, func() {
+		defer releasing.Store(false)
+		free()
+		if follow {
+			tuneMemoryLimit(liveHeap())
+		}
+	})
 }

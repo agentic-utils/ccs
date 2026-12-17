@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"sort"
-	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -199,6 +198,7 @@ func (m *model) applyRefresh(msg refreshMsg) {
 			break
 		}
 	}
+	releaseAfterScan() // the old parsed copies are garbage now (memlimit.go)
 }
 
 // ============================================================================
@@ -229,11 +229,10 @@ func (c *previewCache) keepsFor(id string, items []listItem) bool {
 func buildItems(conversations []transcript.Conversation) []listItem {
 	items := make([]listItem, 0, len(conversations))
 	for _, conv := range conversations {
-		if conv.SearchText == "" { // not from parseConversationFile (e.g. tests)
-			conv.SearchText = transcript.SearchTextOf(conv)
-			conv.SearchLower = strings.ToLower(conv.SearchText)
+		if conv.SearchLower == "" { // not from parseConversationFile (e.g. tests)
+			conv.SearchLower = transcript.SearchLowerOf(conv)
 		}
-		items = append(items, listItem{conv: conv, searchText: conv.SearchText, searchLower: conv.SearchLower})
+		items = append(items, listItem{conv: conv, searchLower: conv.SearchLower})
 	}
 	return items
 }

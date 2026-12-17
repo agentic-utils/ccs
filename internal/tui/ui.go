@@ -34,8 +34,7 @@ import (
 // listItem holds display and search data for a conversation
 type listItem struct {
 	conv        transcript.Conversation
-	searchText  string      // All searchable content
-	searchLower string      // searchText lowercased once, for case-insensitive filtering
+	searchLower string      // the conversation's search text (transcript.SearchTextOf), lower-cased once at parse
 	rank        int         // matchRank for the current search, 0 without one
 	runningNow  bool        // while searching: open in claude or codex, or a busy subagent, as of the last sortList
 	depth       int         // nested under the session that started it (sortList)
@@ -5033,7 +5032,7 @@ func (m *model) renameConversation(name string) {
 	transcript.ParseCacheMu.Unlock()
 	c := conv
 	c.Title, c.IsCustomTitle = name, true
-	c.SearchText = "" // rebuilt by buildItems, exactly as a full parse would
+	c.SearchLower = "" // rebuilt by buildItems, exactly as a full parse would
 	renamed := buildItems([]transcript.Conversation{c})[0]
 	for _, items := range [][]listItem{m.items, m.filtered} {
 		for i := range items {

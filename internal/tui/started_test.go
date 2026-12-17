@@ -126,7 +126,7 @@ func TestSearchRankBeforeStartTime(t *testing.T) {
 		} else {
 			c.Messages = append(c.Messages, transcript.Message{Role: "user", Text: "deploy it"})
 		}
-		c.SearchText = ""
+		c.SearchLower = ""
 		m.items[i] = buildItems([]transcript.Conversation{c})[0]
 	}
 	m.textInput.SetValue("deploy")

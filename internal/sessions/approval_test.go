@@ -130,7 +130,7 @@ func TestCodexStatQuestion(t *testing.T) {
 	accepted := `{"timestamp":"2026-12-08T11:00:06Z","type":"response_item","payload":{"type":"function_call_output","call_id":"q1","output":"{\"accepted\":true}"}}`
 	done := `{"timestamp":"2026-12-08T11:00:09Z","type":"event_msg","payload":{"type":"task_complete"}}`
 	blocked := `{"timestamp":"2026-12-08T11:00:06Z","type":"response_item","payload":{"type":"function_call_output","call_id":"q1","output":"Tool call blocked by PreToolUse hook: answers. Tool: request_user_input_async"}}`
-	reply := `{"timestamp":"2026-12-08T11:01:00Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<send_user_message_question_reply>\n[{\"answer\":\"x\",\"questionItemId\":\"[\\"request_user_input_async\\",\\"q1\\",0]\"}]\n</send_user_message_question_reply>"}]}}`
+	reply := `{"timestamp":"2026-12-08T11:01:00Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<send_user_message_question_reply>\n[{\"answer\":\"x\",\"questionItemId\":\"[\\\"request_user_input_async\\\",\\\"q1\\\",0]\"}]\n</send_user_message_question_reply>"}]}}`
 	typed := `{"timestamp":"2026-12-08T11:01:00Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"never mind"}]}}`
 	askedAt := time.Date(2026, 12, 8, 11, 0, 5, 0, time.UTC)
 

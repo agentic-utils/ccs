@@ -1019,7 +1019,12 @@ func buildPreviewRange(conv transcript.Conversation, query string, width int, st
 			if t.Took > 0 {
 				msgLines = append(msgLines, turnEnd(conv, t), "")
 			} else {
-				msgLines = append(msgLines, renderToolIn(conv, t, width)...)
+				if _, nested := plan.In[upTo+nextTool]; nested {
+					// Hidden items already skipped. Align bullets with the count in "  ▾ N steps".
+					msgLines = append(msgLines, indentedToolLines(t, width, "    ")...)
+				} else {
+					msgLines = append(msgLines, renderToolIn(conv, t, width)...)
+				}
 				msgLines = append(msgLines, "")
 			}
 			lastRole = ""
@@ -1972,30 +1977,35 @@ func renderTool(t transcript.ToolUse, width int) []string {
 
 // toolLines is renderTool with soft-wrap marks, for the preview.
 func toolLines(t transcript.ToolUse, width int) []string {
+	return indentedToolLines(t, width, "")
+}
+
+func indentedToolLines(t transcript.ToolUse, width int, pad string) []string {
+	width -= len(pad)
 	text := t.Name
 	if arg := transcript.CleanText(t.Arg); arg != "" {
 		text += "(" + strings.ReplaceAll(arg, "\t", "    ") + ")"
 	}
 	var out []string
 	for _, line := range strings.Split(text, "\n") {
-		if width <= 12 {
-			out = append(out, "  "+line)
+		if width <= 12 && pad == "" {
+			out = append(out, pad+"  "+line)
 			continue
 		}
-		pieces := strings.Split(ansi.Wrap(line, width-3, ""), "\n")
+		pieces := strings.Split(ansi.Wrap(line, max(1, width-3), ""), "\n")
 		spaced := softBreaks(line, pieces)
 		for j, w := range pieces {
 			if j > 0 {
-				out = append(out, softMark(spaced[j])+"  "+strings.TrimLeft(w, " "))
+				out = append(out, softMark(spaced[j])+pad+"  "+strings.TrimLeft(w, " "))
 				continue
 			}
-			out = append(out, "  "+w)
+			out = append(out, pad+"  "+w)
 		}
 	}
-	if rest, ok := strings.CutPrefix(out[0], "  "+t.Name); ok {
-		out[0] = "● \033[1m" + t.Name + "\033[22m" + rest
+	if rest, ok := strings.CutPrefix(out[0], pad+"  "+t.Name); ok {
+		out[0] = pad + "● \033[1m" + t.Name + "\033[22m" + rest
 	} else { // a name too long for the line, wrapped
-		out[0] = "● " + strings.TrimPrefix(out[0], "  ")
+		out[0] = pad + "● " + strings.TrimPrefix(out[0], pad+"  ")
 	}
 	if t.Failed {
 		out[len(out)-1] += " \033[31m· failed\033[39m"

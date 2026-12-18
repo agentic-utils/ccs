@@ -6,16 +6,15 @@ with that text. Try `^build-` for a prefix or `build|test` for alternatives.
 Matching ignores case by default. Use `(?-i)Build` for exact case or
 `(?m)^ERROR` for line starts within messages.
 
-Queries with regexp operators use the entire input as a pattern, including
-spaces and filter-like words. Escape literal operators with a backslash.
-Plain words and filters keep their usual behaviour. A dot in a path containing
-a slash stays literal unless another regexp operator is present.
-The temporary `re:` prefix from v0.297.0 is no longer needed. Remove it from
-saved patterns.
+All free text forms one pattern. Spaces match spaces and a dot matches
+one character even in paths. Use `src/main\.go` to match a literal dot.
+Plain `cat` also finds `catalogue` and `scatter`. Use `\bcat\b` for a whole word.
+Recognised filters stay separate. For example, `is:busy ^build-` searches
+busy sessions. Use `(is:busy)` to find the filter text itself.
 
 Names, IDs, folders, agent kinds, timestamps and messages match separately.
 HITS counts matching messages once each. Empty matches are ignored. Invalid
-patterns show a hint as you type.
+patterns show a hint and keep the last valid results while you edit.
 
 ```bash
 # Search recent conversations (last 60 days, files <1GB)

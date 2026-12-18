@@ -60,14 +60,24 @@ func TestDirectRegexAndOrdinarySearch(t *testing.T) {
 	for q, want := range map[string][]string{
 		"^work":        {"waiter", "worker"},
 		"waiter|quiet": {"quiet", "waiter"},
-		"login fixing": {"worker"},
-		"re:^work":     nil,
+		"login fixing": nil,
+		"is:busy ^fix": {"worker"},
 	} {
 		if got := search(&m, q); !slices.Equal(got, want) {
 			t.Errorf("%q: got %v, want %v", q, got, want)
 		}
 	}
-	if patternFor("src/main.go") != nil || patternFor("is:busy login") != nil {
-		t.Fatal("plain path or filter became regexp")
+	if q := sessionQuery("is:busy (?-i)Foo  BAR kind:claude"); q.Free() != "(?-i)Foo  BAR" || len(q.Filters) != 2 {
+		t.Fatal(q)
+	}
+	m = initialModel([]listItem{{conv: transcript.Conversation{SessionID: "file", Cwd: "src/mainXgo"}}}, "src/main.go", nil)
+	if len(m.filtered) != 1 {
+		t.Fatal("dot in path must match any character")
+	}
+	if len(search(&m, "src/[")) != 1 || !strings.Contains(m.filterHint(60), "Invalid regex") {
+		t.Fatal("invalid edit lost results")
+	}
+	if len(search(&m, `src/main\.go`)) != 0 {
+		t.Fatal("escaped dot matched X")
 	}
 }

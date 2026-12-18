@@ -790,14 +790,16 @@ func (m *model) updateFilter() {
 	q := m.query()
 	sel := m.selectedSession()
 	m.keepNext = sel // filterItems rebuilds the list, and the cursor's index then names another session
-	m.filterItems(q, patternFor(m.searchQuery()) == nil && patternFor(m.lastFilterQuery) == nil && m.lastFilterQuery != "" && q.Narrows(transcript.ParseQuery(m.lastFilterQuery)))
+	m.filterItems(q)
 	m.sortList()
 	if _, folded := m.foldOf[sel]; folded { // it went behind a closed line: select the row it went under
 		if i := m.selectAfterSort(sel); i >= 0 {
 			m.cursor = i
 		}
 	}
-	m.lastFilterQuery = m.searchQuery()
+	if p := patternFor(sessionQuery(m.searchQuery()).Free()); p == nil || p.err == nil {
+		m.lastFilterQuery = m.searchQuery()
+	}
 	// Keep cursor in bounds
 	if m.cursor >= len(m.filtered) {
 		m.cursor = max(0, len(m.filtered)-1)
@@ -805,27 +807,15 @@ func (m *model) updateFilter() {
 	m.previewScroll = 0
 }
 
-// filterItems rebuilds m.filtered for q. narrow filters the current results
-// instead of every session: every session matching the new query already
-// matched the old one (transcript.Query.Narrows), so only the smaller set
-// needs checking.
-func (m *model) filterItems(q transcript.Query, narrow bool) {
-	m.foldedAway = nil // rebuilt from m.items, folded sessions included
-	prev := transcript.ParseQuery(m.lastFilterQuery)
-	// The last results had headless runs taken out (hideHeadless): a query
-	// that now asks for them has to look at every session again.
-	if prev.Empty() || q.Has(transcript.FilterIs, "headless") && !prev.Has(transcript.FilterIs, "headless") {
-		narrow = false
-	}
+// A regex edit can widen the result set even when appending characters.
+func (m *model) filterItems(q transcript.Query) {
+	m.foldedAway = nil
 	if q.Empty() {
 		// Make a copy to avoid sharing backing array with m.items
 		m.filtered = make([]listItem, len(m.items))
 		copy(m.filtered, m.items)
 	} else {
 		source := m.items
-		if narrow {
-			source = m.filtered
-		}
 		next := make([]listItem, 0, len(source))
 		for _, item := range source {
 			if m.matchItem(&item, q) {
@@ -847,7 +837,7 @@ func (m *model) refilterState() {
 		return
 	}
 	id := m.selectedSession()
-	m.filterItems(q, false)
+	m.filterItems(q)
 	for i, it := range m.filtered {
 		if it.conv.SessionID == id {
 			m.cursor = i
@@ -857,14 +847,13 @@ func (m *model) refilterState() {
 	m.cursor = min(m.cursor, max(0, len(m.filtered)-1))
 }
 
-// query is the search parsed into free words and filters
-// (transcript.ParseQuery).
+// Keep results, hits and preview on the same valid query during an edit.
 func (m model) query() transcript.Query {
-	raw := m.searchQuery()
-	if patternFor(raw) != nil {
-		return transcript.Query{Words: []string{raw}}
+	q := sessionQuery(m.searchQuery())
+	if p := patternFor(q.Free()); p != nil && p.err != nil {
+		return sessionQuery(m.lastFilterQuery)
 	}
-	return transcript.ParseQuery(raw)
+	return q
 }
 
 // freeQuery is the search's free words, without its filters: what HITS,
@@ -888,9 +877,7 @@ func stateFilters(q transcript.Query) bool {
 	return false
 }
 
-// matchItem is the list's search rule: every filter holds (filterMatch) and
-// the free words match (transcript.QueryMatches, or its Claude Code name
-// has every word), and, when it matches, sets its rank.
+// Apply filters separately from the single free-text expression.
 func (m *model) matchItem(it *listItem, q transcript.Query) bool {
 	now := time.Now()
 	for _, f := range q.Filters {
@@ -898,20 +885,10 @@ func (m *model) matchItem(it *listItem, q transcript.Query) bool {
 			return false
 		}
 	}
-	if len(q.Words) == 1 {
-		if p := patternFor(q.Words[0]); p != nil {
-			return p.err == nil && p.matchItem(it, m.chatStatus[it.conv.SessionID].Name)
-		}
+	if p := patternFor(q.Free()); p != nil {
+		return p.matchItem(it, m.chatStatus[it.conv.SessionID].Name)
 	}
-	terms := q.Words
-	if len(terms) == 0 { // filters only: no hits, every match alike
-		it.rank = 2
-		return true
-	}
-	if !transcript.QueryMatches(it.searchLower, it.conv.Title, terms) && !transcript.NameMatches(m.chatStatus[it.conv.SessionID].Name, terms) {
-		return false
-	}
-	it.rank = transcript.MatchRank(it.searchLower, it.conv.Title, terms)
+	it.rank = 2
 	return true
 }
 
@@ -1051,10 +1028,7 @@ func (m *model) sortList() {
 	m.keepShown, m.keptFor = keep, m.keptFor[:0]
 	m.restoreFolded()
 	searching := m.searching()
-	var terms []string
-	if searching && patternFor(m.searchQuery()) == nil {
-		terms = m.query().Words
-	}
+	pattern := patternFor(m.freeQuery())
 	for i := range m.filtered { // once each: the comparisons below run n log n times
 		it := &m.filtered[i]
 		it.started = startedAt(it.conv)
@@ -1063,13 +1037,13 @@ func (m *model) sortList() {
 			it.runningNow = m.runningNow(it.conv)
 			// Its Claude Code name (--name, a ccs launch name) counts as
 			// its name too, when it differs from the title.
-			if it.rank > 0 && transcript.NameMatches(m.chatStatus[it.conv.SessionID].Name, terms) {
+			if it.rank > 0 && pattern != nil && pattern.matches(m.chatStatus[it.conv.SessionID].Name) {
 				it.rank = 0
 			}
 		}
 	}
 	sortItems(m.filtered, func(a, b *listItem) bool {
-		if searching && a.runningNow != b.runningNow { // one flat order: running, then name hits, phrase, the rest
+		if searching && a.runningNow != b.runningNow { // one flat order: running, then name hits, then the rest
 			return a.runningNow
 		}
 		if a.rank != b.rank {

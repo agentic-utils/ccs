@@ -15,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -2439,8 +2438,7 @@ func messageMatcher(query string) func(string) bool {
 	if p := patternFor(query); p != nil {
 		return p.matches
 	}
-	terms := strings.Fields(strings.ToLower(query))
-	return func(s string) bool { return len(terms) > 0 && transcript.ContainsAll(strings.ToLower(s), terms) }
+	return func(string) bool { return false }
 }
 
 var (
@@ -2482,7 +2480,9 @@ func bodyLines(text, query string, width int) []string {
 		}
 		lines := carryStyles(strings.Split(styled, "\n"))
 		for i := range lines {
-			lines[i] = "  " + lines[i]
+			// Restore the highlight terminator that userRows uses to
+			// reapply its background after each match and wrapped line.
+			lines[i] = "  " + strings.ReplaceAll(lines[i], "\033[0m", "\033[49;39m")
 		}
 		return lines
 	} else if p != nil {
@@ -2848,48 +2848,10 @@ func highlightStyled(s, query string) string {
 }
 
 func highlight(text, query string) string {
-	if query == "" {
-		return text
-	}
 	if p := patternFor(query); p != nil {
 		return p.highlight(text)
 	}
-	tr := []rune(text)
-	lr := []rune(strings.ToLower(text))
-	// Each word of the query is highlighted wherever it appears, longest first.
-	terms := strings.Fields(strings.ToLower(query))
-	sort.Slice(terms, func(a, b int) bool { return len([]rune(terms[a])) > len([]rune(terms[b])) })
-
-	// Match on runes so multibyte text (CJK, emoji) is never sliced mid-rune.
-	// ponytail: a handful of runes change length when lowercased (İ, Kelvin K),
-	// which breaks the lr/tr index alignment - bail to plain text rather than
-	// emit corrupted bytes. Highlighting those is not worth the complexity.
-	if len(lr) != len(tr) || len(terms) == 0 {
-		return text
-	}
-
-	var result strings.Builder
-	for i := 0; i < len(tr); {
-		n := 0
-		for _, t := range terms {
-			if q := []rune(t); i+len(q) <= len(tr) && string(lr[i:i+len(q)]) == t &&
-				(i == 0 || !(unicode.IsLetter(lr[i-1]) || unicode.IsDigit(lr[i-1]))) { // word starts only, as the search matches
-				n = len(q)
-				break
-			}
-		}
-		if n > 0 {
-			// Yellow background, black text for highlight
-			result.WriteString("\033[43;30m")
-			result.WriteString(string(tr[i : i+n]))
-			result.WriteString("\033[49;39m")
-			i += n
-		} else {
-			result.WriteRune(tr[i])
-			i++
-		}
-	}
-	return result.String()
+	return text
 }
 
 func padRight(s string, length int) string {

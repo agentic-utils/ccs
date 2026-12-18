@@ -121,7 +121,6 @@ func (m *model) applySubagents(rows []transcript.Conversation, subs map[string]t
 		}
 	}
 	m.items = append(items, buildItems(rows)...)
-	m.lastFilterQuery = "" // a full pass: the new rows were never matched
 	m.updateFilter()
 	if i := m.cursorOf(selectedID); i >= 0 {
 		m.cursor = i

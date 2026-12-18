@@ -775,7 +775,6 @@ func (m *model) refilter() {
 	if len(m.filtered) > 0 {
 		sel = m.filtered[m.cursor].conv.SessionID
 	}
-	m.lastFilterQuery = "" // narrowing from the shown list would miss what it hid
 	m.updateFilter()
 	if i := slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == sel }); i >= 0 {
 		m.cursor = i

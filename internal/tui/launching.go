@@ -85,7 +85,6 @@ func (m *model) applyLaunching(tabs []sessions.StartingTab) {
 	}
 	slices.SortFunc(rows, func(a, b transcript.Conversation) int { return strings.Compare(a.SessionID, b.SessionID) })
 	m.items = append(items, buildItems(rows)...)
-	m.lastFilterQuery = "" // a full pass: the new rows were never matched
 	m.updateFilter()
 	if i := m.cursorOf(selectedID); i >= 0 {
 		m.cursor = i

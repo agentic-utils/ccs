@@ -114,11 +114,11 @@ func TestDeleteConversationInvalidIndex(t *testing.T) {
 	// (deleteConversation returns early for invalid index)
 }
 
-func TestUpdateFilterIncrementalNarrowing(t *testing.T) {
+func TestUpdateFilterEdits(t *testing.T) {
 	items := []listItem{
-		{conv: transcript.Conversation{SessionID: "1"}, searchLower: "auth gateway"},
-		{conv: transcript.Conversation{SessionID: "2"}, searchLower: "auth service"},
-		{conv: transcript.Conversation{SessionID: "3"}, searchLower: "billing"},
+		{conv: transcript.Conversation{SessionID: "1", Title: "auth gateway"}},
+		{conv: transcript.Conversation{SessionID: "2", Title: "auth service"}},
+		{conv: transcript.Conversation{SessionID: "3", Title: "billing"}},
 	}
 	m := initialModel(items, "", nil)
 
@@ -130,8 +130,8 @@ func TestUpdateFilterIncrementalNarrowing(t *testing.T) {
 			t.Fatalf("query %q: got %d results, want %d", q, len(m.filtered), want)
 		}
 	}
-	check("auth", 2)         // full scan
-	check("auth gateway", 1) // narrowing: filters the previous 2, not all 3
+	check("auth", 2) // full scan
+	check("auth gateway", 1)
 	if m.filtered[0].conv.SessionID != "1" {
 		t.Errorf("narrowed result should be session 1, got %s", m.filtered[0].conv.SessionID)
 	}
@@ -142,9 +142,9 @@ func TestUpdateFilterIncrementalNarrowing(t *testing.T) {
 
 func TestUpdateFilter(t *testing.T) {
 	items := []listItem{
-		{conv: transcript.Conversation{SessionID: "test-1"}, searchLower: "hello world foo"},
-		{conv: transcript.Conversation{SessionID: "test-2"}, searchLower: "goodbye world bar"},
-		{conv: transcript.Conversation{SessionID: "test-3"}, searchLower: "hello bar baz"},
+		{conv: transcript.Conversation{SessionID: "test-1", Title: "hello world foo"}},
+		{conv: transcript.Conversation{SessionID: "test-2", Title: "goodbye world bar"}},
+		{conv: transcript.Conversation{SessionID: "test-3", Title: "hello bar baz"}},
 	}
 
 	m := initialModel(items, "", nil)
@@ -1049,34 +1049,23 @@ func TestPrunePromptHints(t *testing.T) {
 	}
 }
 
-func TestSearchMatchesWordsAndDashedNames(t *testing.T) {
-	convs := []transcript.Conversation{
-		{SessionID: "a", Title: "self-revoke-access", Messages: []transcript.Message{{Role: "user", Text: "let people drop their own access"}}},
-		{SessionID: "b", Title: "other", Messages: []transcript.Message{{Role: "user", Text: "revoke the token, then the self check"}}},
-		{SessionID: "c", Title: "unrelated", Messages: []transcript.Message{{Role: "user", Text: "nothing here"}}},
+func TestSearchSpaceIsLiteral(t *testing.T) {
+	c := transcript.Conversation{SessionID: "a", Title: "self-revoke", Messages: []transcript.Message{{Text: "revoke then self"}}}
+	m := initialModel(buildItems([]transcript.Conversation{c}), "self revoke", nil)
+	if len(m.filtered) != 0 || countHits(c, "self revoke") != 0 || highlight("revoke then self", "self revoke") != "revoke then self" {
+		t.Fatal("space became a word separator")
 	}
-	m := initialModel(buildItems(convs), "self revoke", nil)
-	var got []string
-	for _, it := range m.filtered {
-		got = append(got, it.conv.SessionID)
-	}
-	if strings.Join(got, ",") != "a,b" {
-		t.Errorf("every word must appear, in any order, or in the dashed name: got %v", got)
-	}
-	if n := countHits(convs[1], "self revoke"); n != 1 {
-		t.Errorf("a message with both words is a hit, got %d", n)
-	}
-	if h := strip2(highlight("revoke the self", "self revoke")); h != "revoke the self" || !strings.Contains(highlight("revoke the self", "self revoke"), "\033[43;30mself") {
-		t.Errorf("each word is highlighted: %q", highlight("revoke the self", "self revoke"))
+	if len(search(&m, "self.revoke")) != 1 {
+		t.Fatal("dot must match dash")
 	}
 }
 
 func TestWordsMustShareAMessage(t *testing.T) {
 	convs := []transcript.Conversation{
-		{SessionID: "split", Title: "x", Messages: []transcript.Message{{Role: "user", Text: "self check"}, {Role: "user", Text: "revoke it"}}},
+		{SessionID: "split", Title: "x", Messages: []transcript.Message{{Role: "user", Text: "revoke check"}, {Role: "user", Text: "self it"}}},
 		{SessionID: "together", Title: "y", Messages: []transcript.Message{{Role: "user", Text: "revoke your own access, self service"}}},
 	}
-	m := initialModel(buildItems(convs), "self revoke", nil)
+	m := initialModel(buildItems(convs), "revoke.*self", nil)
 	if len(m.filtered) != 1 || m.filtered[0].conv.SessionID != "together" {
 		t.Errorf("words in different messages shouldn't match (HITS would be 0): %v", m.filtered)
 	}
@@ -1086,30 +1075,27 @@ func TestWordsMustShareAMessage(t *testing.T) {
 	}
 }
 
-func TestSearchWordStartsAndRanking(t *testing.T) {
+func TestSearchSubstringAndRanking(t *testing.T) {
 	convs := []transcript.Conversation{
 		{SessionID: "inside", LastTimestamp: "2026-10-09T03:00:00Z", Messages: []transcript.Message{{Role: "user", Text: "it fixed itself, then we revoked the key"}}},
 		{SessionID: "apart", LastTimestamp: "2026-10-09T02:00:00Z", Messages: []transcript.Message{{Role: "user", Text: "self service: revoke your own access"}}},
 		{SessionID: "phrase", LastTimestamp: "2026-10-08T00:00:00Z", Messages: []transcript.Message{{Role: "user", Text: "add a self-revoke button"}}},
 		{SessionID: "named", Title: "self-revoke-access", LastTimestamp: "2026-10-01T00:00:00Z", Messages: []transcript.Message{{Role: "user", Text: "hello"}}},
 	}
-	m := initialModel(buildItems(convs), "self revoke", nil)
+	m := initialModel(buildItems(convs), "self.*(then|service)", nil)
 	var got []string
 	for _, it := range m.filtered {
 		got = append(got, it.conv.SessionID)
 	}
-	if strings.Join(got, ",") != "named,phrase,apart" {
-		t.Errorf("want name match, then phrase, then the rest; \"itself\" isn't \"self\": got %v", got)
+	if strings.Join(got, ",") != "inside,apart" {
+		t.Fatal(got)
 	}
-	if h := highlight("itself self", "self"); strings.Count(h, "\033[43;30m") != 1 {
-		t.Errorf("only word starts are highlighted: %q", h)
+	if h := highlight("itself self", "self"); strings.Count(h, "\033[43;30m") != 2 {
+		t.Fatal(h)
 	}
-	// Typing more narrows from the previous results without losing any.
-	m = initialModel(buildItems(convs), "self rev", nil)
-	m.textInput.SetValue("self revoke")
-	m.updateFilter()
-	if len(m.filtered) != 3 {
-		t.Errorf("narrowing lost results: %d", len(m.filtered))
+	search(&m, "self.*revoke")
+	if len(m.filtered) != 4 || m.filtered[0].conv.SessionID != "named" {
+		t.Fatal("expected name first and all four matches")
 	}
 }
 

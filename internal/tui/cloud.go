@@ -105,7 +105,6 @@ func (m *model) applyCloud() {
 	}
 	m.items = append(items, buildItems(rows)...)
 	m.launchResN = -1 // nest the new rows
-	m.lastFilterQuery = ""
 	m.updateFilter()
 	if i := m.cursorOf(selectedID); i >= 0 {
 		m.cursor = i

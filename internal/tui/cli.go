@@ -193,7 +193,10 @@ Examples:
 
   ccs '^build-(api|web)$'            Go regexp, (?-i) for exact case
 
-Search filters (mixed with words; -is:closed and the like negate):
+  All free text is one Go regexp. Escape literal dots (main\.go), even in paths.
+  ccs 'is:busy ^build-'             Busy sessions matching the pattern
+
+Search filters (mixed with the pattern; -is:closed and the like negate):
   is:waiting|asked|busy|done|idle|live|closed|pinned|unread
                    The session's state, as its title's colour shows it
   is:headless      Headless runs, hidden otherwise
@@ -202,7 +205,7 @@ Search filters (mixed with words; -is:closed and the like negate):
   in:<folder>      Its folder (worktrees as their repo), by word start
   age:<1d, age:>7d Since its last message (h, d, w)
   kind:claude|codex|agy|subagent
-  Filters alone list every match with no hits; an unknown x:y is a word.
+  Filters alone list every match with no hits; an unknown x:y stays in the pattern.
   Typing is: (or pr:, kind:) lists its values at the right of the search
 
 Key bindings:

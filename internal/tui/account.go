@@ -468,6 +468,12 @@ func (m model) filterHint(w int) string {
 	if !m.searchHasKeys() || w < 10 {
 		return ""
 	}
+	if p := patternFor(m.searchQuery()); p != nil {
+		if p.err != nil {
+			return "\033[31m" + transcript.Truncate("Invalid regex: "+strings.TrimPrefix(p.err.Error(), "error parsing regexp: "), w) + "\033[0m"
+		}
+		return ""
+	}
 	key, values := transcript.PendingFilter(m.textInput.Value())
 	if key == "" {
 		return ""

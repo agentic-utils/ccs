@@ -240,10 +240,10 @@ type hitCounter struct {
 
 // countHits is the number of a conversation's messages containing query.
 func countHits(conv transcript.Conversation, query string) int {
-	terms := strings.Fields(strings.ToLower(query))
+	matches := messageMatcher(query)
 	n := 0
 	for _, msg := range conv.Messages {
-		if len(terms) > 0 && transcript.ContainsAll(strings.ToLower(transcript.StripArtifactNotice(msg.Text)), terms) {
+		if matches(transcript.StripArtifactNotice(msg.Text)) {
 			n++
 		}
 	}
@@ -902,11 +902,11 @@ func buildPreviewRange(conv transcript.Conversation, query string, width int, st
 
 	// Find messages containing the query
 	query = strings.TrimSpace(query) // spaces alone are no search
-	terms := strings.Fields(strings.ToLower(query))
+	matches := messageMatcher(query)
 	matchSet := make(map[int]bool)
 	if query != "" {
 		for i, msg := range conv.Messages {
-			if len(terms) > 0 && transcript.ContainsAll(strings.ToLower(transcript.StripArtifactNotice(msg.Text)), terms) {
+			if matches(transcript.StripArtifactNotice(msg.Text)) {
 				matchSet[i] = true
 			}
 		}
@@ -2426,8 +2426,15 @@ func drawnLine(l string) bool {
 }
 
 func containsFold(s, query string) bool {
+	return messageMatcher(query)(s)
+}
+
+func messageMatcher(query string) func(string) bool {
+	if p := patternFor(query); p != nil {
+		return p.matches
+	}
 	terms := strings.Fields(strings.ToLower(query))
-	return len(terms) > 0 && transcript.ContainsAll(strings.ToLower(s), terms)
+	return func(s string) bool { return len(terms) > 0 && transcript.ContainsAll(strings.ToLower(s), terms) }
 }
 
 var (
@@ -2456,6 +2463,25 @@ func renderBody(text, query string, width int) []string {
 
 // bodyLines is renderBody with soft-wrap marks, for the preview.
 func bodyLines(text, query string, width int) []string {
+	// Match the complete source before markdown or wrapping can split
+	// a span or introduce false anchors inside a message.
+	if p := patternFor(query); p != nil && p.matches(text) {
+		if r := []rune(text); len(r) > transcript.MaxMessageRunes {
+			text = string(r[:transcript.MaxMessageRunes]) + "…"
+		}
+		// Reset fully so carryStyles retains only the active match.
+		styled := expandTabs(strings.ReplaceAll(p.highlight(text), "\033[49;39m", "\033[0m"))
+		if width > 12 {
+			styled = ansi.Wrap(styled, width-2, "")
+		}
+		lines := carryStyles(strings.Split(styled, "\n"))
+		for i := range lines {
+			lines[i] = "  " + lines[i]
+		}
+		return lines
+	} else if p != nil {
+		query = ""
+	}
 	text = expandTabs(text)
 	if r := []rune(text); len(r) > transcript.MaxMessageRunes {
 		text = string(r[:transcript.MaxMessageRunes]) + fmt.Sprintf("\n… (%d more characters)", len(r)-transcript.MaxMessageRunes)
@@ -2818,6 +2844,9 @@ func highlightStyled(s, query string) string {
 func highlight(text, query string) string {
 	if query == "" {
 		return text
+	}
+	if p := patternFor(query); p != nil {
+		return p.highlight(text)
 	}
 	tr := []rune(text)
 	lr := []rune(strings.ToLower(text))

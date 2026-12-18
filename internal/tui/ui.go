@@ -163,7 +163,7 @@ type model struct {
 	kidPRs           *childPRCache                 // memoised childPRs for the selected conversation
 	hits             *hitCounter                   // memoised per-query hit counts, keyed by SessionID
 	searchPending    bool                          // an edit is waiting for the scan to finish or the first matches to arrive
-	lastFilterQuery  string                        // lowercased query the current m.filtered was built from
+	lastFilterQuery  string                        // query the current m.filtered was built from
 	live             map[string]bool               // SessionIDs attached to a running claude process
 	livePIDs         map[string]int                // live SessionID -> claude pid (for its session file and socket)
 	hosts            map[string]string             // live sessions run by an app with no terminal (hostOf): ccs can't switch to them
@@ -789,14 +789,14 @@ func (m *model) updateFilter() {
 	q := m.query()
 	sel := m.selectedSession()
 	m.keepNext = sel // filterItems rebuilds the list, and the cursor's index then names another session
-	m.filterItems(q, m.lastFilterQuery != "" && q.Narrows(transcript.ParseQuery(m.lastFilterQuery)))
+	m.filterItems(q, patternFor(m.searchQuery()) == nil && patternFor(m.lastFilterQuery) == nil && m.lastFilterQuery != "" && q.Narrows(transcript.ParseQuery(m.lastFilterQuery)))
 	m.sortList()
 	if _, folded := m.foldOf[sel]; folded { // it went behind a closed line: select the row it went under
 		if i := m.selectAfterSort(sel); i >= 0 {
 			m.cursor = i
 		}
 	}
-	m.lastFilterQuery = strings.ToLower(m.searchQuery())
+	m.lastFilterQuery = m.searchQuery()
 	// Keep cursor in bounds
 	if m.cursor >= len(m.filtered) {
 		m.cursor = max(0, len(m.filtered)-1)
@@ -858,11 +858,25 @@ func (m *model) refilterState() {
 
 // query is the search parsed into free words and filters
 // (transcript.ParseQuery).
-func (m model) query() transcript.Query { return transcript.ParseQuery(m.searchQuery()) }
+func (m model) query() transcript.Query {
+	raw := m.searchQuery()
+	if patternFor(raw) != nil {
+		return transcript.Query{Words: []string{raw}}
+	}
+	return transcript.ParseQuery(raw)
+}
 
 // freeQuery is the search's free words, without its filters: what HITS,
 // highlighting and the preview's matches look for.
-func (m model) freeQuery() string { return m.query().Free() }
+func (m model) freeQuery() string {
+	free := m.query().Free()
+	// ParseQuery lowercases words and removes filters. Neither may turn
+	// a literal search into a regexp in the preview.
+	if strings.HasPrefix(free, "re:") && !strings.HasPrefix(m.searchQuery(), "re:") {
+		return "RE:" + free[3:]
+	}
+	return free
+}
 
 // hasFreeWords: the search has words to look for, not only filters, so
 // there are hits to count and jump to.
@@ -887,6 +901,11 @@ func (m *model) matchItem(it *listItem, q transcript.Query) bool {
 	for _, f := range q.Filters {
 		if !m.filterMatch(it.conv, f, now) {
 			return false
+		}
+	}
+	if len(q.Words) == 1 && strings.HasPrefix(q.Words[0], "re:") && strings.HasPrefix(m.searchQuery(), "re:") {
+		if p := patternFor(q.Words[0]); p != nil {
+			return p.err == nil && p.matchItem(it, m.chatStatus[it.conv.SessionID].Name)
 		}
 	}
 	terms := q.Words
@@ -1038,7 +1057,7 @@ func (m *model) sortList() {
 	m.restoreFolded()
 	searching := m.searching()
 	var terms []string
-	if searching {
+	if searching && patternFor(m.searchQuery()) == nil {
 		terms = m.query().Words
 	}
 	for i := range m.filtered { // once each: the comparisons below run n log n times
@@ -4027,6 +4046,7 @@ func (m model) shortcuts() [][2]string {
 	add(sel, "pgup/dn", "scroll the conversation (the mouse wheel too)")
 	add(sel, "shift+↑↓", "oldest / newest message (or click Jump to bottom)")
 	add(sel && m.hasFreeWords() && len(m.hitLines()) > 0, "^] ^\\", "jump to the next / previous search hit")
+	add(!m.chatFocus, "re:<pattern>", "Go regexp, ignores case unless prefixed with (?-i)")
 	add(!m.chatFocus, "is: pr: in:", "narrow the search with filters: is:busy pr:ready age:<1d, -is:x not")
 	switch nested := sel && m.parentRow(m.cursor) >= 0; {
 	case !m.chatFocus && nested:

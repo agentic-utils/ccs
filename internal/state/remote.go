@@ -2,6 +2,7 @@ package state
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 )
@@ -29,10 +30,24 @@ func RemoteControl() bool {
 func SetRemoteControl(on bool) error {
 	raw := map[string]json.RawMessage{}
 	if b, err := os.ReadFile(SettingsPath); err == nil {
-		json.Unmarshal(b, &raw)
+		if err := json.Unmarshal(b, &raw); err != nil {
+			return fmt.Errorf("decode %s: %w", SettingsPath, err)
+		}
+		if raw == nil {
+			return fmt.Errorf("decode %s: expected a JSON object, got null", SettingsPath)
+		}
+	} else if !os.IsNotExist(err) {
+		return err
 	}
 	raw[RemoteControlKey], _ = json.Marshal(on)
-	data, _ := json.Marshal(raw)
+	data, err := json.Marshal(raw)
+	if err != nil {
+		return err
+	}
+	return writeRemoteSettings(data)
+}
+
+func writeRemoteSettings(data []byte) error {
 	dir := filepath.Dir(SettingsPath)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -48,11 +63,13 @@ func SetRemoteControl(on bool) error {
 	if err == nil {
 		err = os.Chmod(f.Name(), 0o600)
 	}
+	if err == nil {
+		err = os.Rename(f.Name(), SettingsPath)
+	}
 	if err != nil {
 		os.Remove(f.Name())
-		return err
 	}
-	return os.Rename(f.Name(), SettingsPath)
+	return err
 }
 
 // RemoteControlArgs are the claude flags that turn Remote Control on under

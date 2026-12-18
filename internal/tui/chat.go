@@ -157,7 +157,7 @@ func (m model) chatAsk() []string {
 			out, _ := reviewWindow(body, mn(m, h).revTop, room)
 			inner = append(out, tail...)
 		} else {
-			inner = append(cursorWindow(body, room, m.noteBoxEnd(h)), tail...)
+			inner = append(cursorWindow(body, room, m.editorEnd(h)), tail...)
 		}
 		return heldBox(inner, m.paneWidth(), m.heldKeysActive())
 	}
@@ -298,11 +298,11 @@ func (m model) heldSplit(h mcp.HeldPrompt, pane []string) (body, tail []string, 
 	return pane[:n], pane[n:], mnu.step >= len(h.Questions)
 }
 
-// noteBoxEnd is the body row of a held question's open note box's last
+// editorEnd is the body row of a held question's open editor's last
 // line (drawn under the highlighted option), or -1 with no box open.
-func (m model) noteBoxEnd(h mcp.HeldPrompt) int {
+func (m model) editorEnd(h mcp.HeldPrompt) int {
 	mnu := mn(m, h)
-	if mnu.editing != boxNote || mnu.step >= len(h.Questions) {
+	if mnu.editing == boxNone || mnu.step >= len(h.Questions) {
 		return -1
 	}
 	q := h.Questions[mnu.step]
@@ -322,7 +322,7 @@ func (m model) noteBoxEnd(h mcp.HeldPrompt) int {
 // line and the highlighted "❯" row on screen (a row starting with it: a
 // preview beside the options can hold a ❯ of its own),
 // and, when boxEnd is a row (not -1), the rows down to it: the note box
-// open under that option. "↑ more" or "↓ more" where options are out of view.
+// or wrapped Other field. "↑ more" or "↓ more" where options are out of view.
 func cursorWindow(body []string, room, boxEnd int) []string {
 	if room <= 0 {
 		return nil

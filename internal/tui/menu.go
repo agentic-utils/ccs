@@ -517,7 +517,9 @@ func (m model) menuLines(h mcp.HeldPrompt, width int, active bool) []string {
 	}
 	if len(qs) == 1 { // no review: say what Enter sends, with its note, as the review would
 		lines = append(lines, paneRule(width))
-		lines = append(lines, wrapIndent("\033[90menter sends\033[0m → ", "\033[1m", mn.pending(q), width)...)
+		if mn.cursor < len(q.Options) || q.Multi {
+			lines = append(lines, wrapIndent("\033[90menter sends\033[0m → ", "\033[1m", mn.pending(q), width)...)
+		}
 		if nt := mn.notes[mn.step]; nt != "" {
 			lines = append(lines, wrapIndent("     note: ", "\033[90m", nt, width)...)
 		}
@@ -555,7 +557,7 @@ func (mn *heldMenu) optionLines(q mcp.HeldQuestion, ow int, active bool) []strin
 	return lines
 }
 
-// optionRows is optionLines with boxEnd, the index of the open note box's
+// optionRows is optionLines with boxEnd, the index of the open editor's
 // last row (-1 with none), which cursorWindow keeps on screen with "❯".
 func (mn *heldMenu) optionRows(q mcp.HeldQuestion, ow int, active bool) (lines []string, boxEnd int) {
 	boxEnd = -1
@@ -620,6 +622,9 @@ func (mn *heldMenu) optionRows(q mcp.HeldQuestion, ow int, active bool) (lines [
 		}
 	}
 	lines = append(lines, mn.otherLines(cursor(n)+number(n)+mark, q, ow, active)...)
+	if mn.editing == boxOther {
+		boxEnd = len(lines) - 1
+	}
 	if noteAt == n {
 		lines = append(lines, wrapIndent(strings.Repeat(" ", 2+len(number(n)))+"note: ", "\033[90m", mn.notes[mn.step], ow)...)
 	}
@@ -792,30 +797,26 @@ func descLines(text, indent string, width, most int) []string {
 	return out
 }
 
-// pending is what Enter would send for this question now: the highlighted
-// option, the ticked ones of a pick-any question, or Other…'s text.
+// pending summarises the selection. The focused field already shows the draft.
 func (mn *heldMenu) pending(q mcp.HeldQuestion) string {
-	t := strings.TrimSpace(mn.otherText())
-	if q.Multi {
-		var out []string
-		for _, n := range mn.picks[mn.step] {
-			out = append(out, q.Options[n])
-		}
-		if t != "" {
-			out = append(out, "(Other) "+t)
-		}
-		if len(out) == 0 {
-			return "nothing ticked yet"
-		}
-		return strings.Join(out, ", ")
-	}
-	if mn.cursor < len(q.Options) {
+	if !q.Multi {
 		return q.Options[mn.cursor]
 	}
-	if t != "" {
-		return "(Other) " + t
+	var out []string
+	for _, n := range mn.picks[mn.step] {
+		out = append(out, q.Options[n])
 	}
-	return "nothing yet: type your answer"
+	if t := strings.TrimSpace(mn.otherText()); t != "" {
+		label := "(Other)"
+		if mn.editing != boxOther {
+			label += " " + t
+		}
+		out = append(out, label)
+	}
+	if len(out) == 0 {
+		return "nothing ticked yet"
+	}
+	return strings.Join(out, ", ")
 }
 
 // otherText is the Other… field's text now: the field's while it has the

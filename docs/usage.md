@@ -1,5 +1,16 @@
 # Usage
 
+Start the search box or initial CLI query with `re:` for a Go regular expression.
+For example, `ccs 're:^build-(api|web)$'` finds either name or a whole message
+with that text. The entire pattern after the prefix includes spaces and
+filter-like words. Matching ignores case by default. Use `re:(?-i)Build` for
+exact case or `re:(?m)^ERROR` for line starts within messages.
+
+Names, IDs, folders, agent kinds, timestamps and messages match separately.
+HITS counts matching messages once each. Empty matches are ignored. Invalid
+patterns show a hint as you type. Without the prefix, words, paths and filters
+work as usual.
+
 ```bash
 # Search recent conversations (last 60 days, files <1GB)
 ccs

@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"encoding/json"
 	"regexp"
 	"slices"
 	"strconv"
@@ -13,11 +14,8 @@ import (
 // Codex and agy record nothing while a tool call waits for the user to
 // approve it: the call is open (SessionStat.Pending) exactly as one that
 // runs is. GuessApproval tells them apart by the agent's process: an
-// approved command runs as a process under it, so a call open for
-// ApprovalGuessAfter with nothing started under the agent since it began is
-// most likely waiting on an approval. An MCP call can't be told this way
-// (its server is a child started long before), so a slow MCP call past the
-// threshold reads as a wait too: hence "probably" (docs/design/subagent-visibility.md).
+// approved command normally starts a child. For Codex, a missing child
+// alone is insufficient: background work can run in an existing server.
 
 // ApprovalGuessAfter is how long a call stays open, with nothing started
 // under the agent, before GuessApproval calls it a wait.
@@ -38,7 +36,7 @@ var longByDesign = map[string]bool{"wait": true, "sleep": true}
 // ApprovalGuessAfter with no process started under pid since it began. Any
 // doubt (no pid, no listing, a start time unknown) leaves it busy.
 func GuessApproval(st SessionStat, pid int, now time.Time) SessionStat {
-	if st.Status != "busy" || st.Pending == "" || pid <= 0 || longByDesign[st.Pending] ||
+	if st.ambiguousCodexCall || st.Status != "busy" || st.Pending == "" || pid <= 0 || longByDesign[st.Pending] ||
 		st.PendingAt.IsZero() || now.Sub(st.PendingAt) < ApprovalGuessAfter {
 		return st
 	}
@@ -100,6 +98,23 @@ func codexTimedWait(name, code string) bool {
 		return true
 	case "exec":
 		return !strings.Contains(code, "require_escalated") && awaitedSleep.MatchString(code)
+	}
+	return false
+}
+
+// Wrapped exec calls carry JavaScript instead of JSON. Match a literal
+// permission property, not just a mention of the value in a command.
+var wrappedEscalation = regexp.MustCompile(`(?:^|[,{])\s*["']?sandbox_permissions["']?\s*:\s*["']require_escalated["']`)
+
+func codexEscalation(name, input, args string) bool {
+	switch strings.TrimPrefix(name, "functions.") {
+	case "exec":
+		return wrappedEscalation.MatchString(input) || wrappedEscalation.MatchString(args)
+	case "exec_command", "shell", "shell_command":
+		var opts struct {
+			Permissions string `json:"sandbox_permissions"`
+		}
+		return json.Unmarshal([]byte(args), &opts) == nil && opts.Permissions == "require_escalated"
 	}
 	return false
 }

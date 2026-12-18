@@ -130,7 +130,7 @@ func TestCodexStatQuestion(t *testing.T) {
 	accepted := `{"timestamp":"2026-12-08T11:00:06Z","type":"response_item","payload":{"type":"function_call_output","call_id":"q1","output":"{\"accepted\":true}"}}`
 	done := `{"timestamp":"2026-12-08T11:00:09Z","type":"event_msg","payload":{"type":"task_complete"}}`
 	blocked := `{"timestamp":"2026-12-08T11:00:06Z","type":"response_item","payload":{"type":"function_call_output","call_id":"q1","output":"Tool call blocked by PreToolUse hook: answers. Tool: request_user_input_async"}}`
-	reply := `{"timestamp":"2026-12-08T11:01:00Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<send_user_message_question_reply>\n[{\"answer\":\"x\",\"questionItemId\":\"[\\\"request_user_input_async\\\",\\\"q1\\\",0]\"}]\n</send_user_message_question_reply>"}]}}`
+	reply := `{"timestamp":"2026-12-08T11:01:00Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<send_user_message_question_reply>\n[{\"answer\":\"x\",\"questionItemId\":\"[\\"request_user_input_async\\",\\"q1\\",0]\"}]\n</send_user_message_question_reply>"}]}}`
 	typed := `{"timestamp":"2026-12-08T11:01:00Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"never mind"}]}}`
 	askedAt := time.Date(2026, 12, 8, 11, 0, 5, 0, time.UTC)
 
@@ -180,19 +180,30 @@ func TestCodexPollingApproval(t *testing.T) {
 	const cmd = `{"timestamp":"2026-12-08T11:00:02Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","call_id":"c","arguments":"{}"}}`
 	const done = `{"type":"response_item","payload":{"type":"function_call_output","call_id":"c","output":"ok"}}`
 	const ask = `{"timestamp":"2026-12-08T11:00:03Z","type":"response_item","payload":{"type":"function_call","name":"request_user_input","call_id":"q"}}`
+	escalated := strings.Replace(cmd, "{}", `{\"sandbox_permissions\":\"require_escalated\"}`, 1)
+	background := strings.Replace(cmd, "exec_command", "write_stdin", 1)
 	for _, tc := range []struct{ name, lines, status, pending string }{
+		{"background poll", background, "busy", "write_stdin"},
+		{"long wait", strings.Replace(cmd, "exec_command", "wait_agent", 1), "busy", "wait_agent"},
+		{"slow server", strings.Replace(cmd, "exec_command", "read_records", 1), "busy", "read_records"},
+		{"stale escalation", escalated + "\n" + start + "\n" + background, "busy", "write_stdin"},
+		{"parallel escalation", strings.Replace(background, `"c"`, `"b"`, 1) + "\n" + escalated, "waiting", "exec_command"},
+		{"answered escalation", escalated + "\n" + done, "busy", ""},
 		{"between polls", poll, "busy", ""},
 		{"qualified", strings.Replace(poll, `"exec"`, `"functions.exec"`, 1), "busy", ""},
-		{"parallel command", poll + "\n" + cmd, "waiting", "exec_command"},
+		{"parallel command", poll + "\n" + cmd, "busy", "exec_command"},
 		{"completed", poll + "\n" + cmd + "\n" + done, "busy", ""},
 		{"question", poll + "\n" + ask, "waiting", "AskUserQuestion"},
 		{"explicit approval", strings.Replace(poll, "cmd:'date'", "cmd:'date', sandbox_permissions:'require_escalated'", 1), "waiting", "exec"},
-		{"ordinary exec", strings.Replace(poll, "await new Promise", "new Promise", 1), "waiting", "exec"},
+		{"ordinary exec", strings.Replace(poll, "await new Promise", "new Promise", 1), "busy", "exec"},
 	} {
 		if err := os.WriteFile(path, []byte(start+"\n"+tc.lines+"\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
 		got := GuessApproval(CodexStat(path), 4242, time.Date(2026, 12, 8, 11, 5, 0, 0, time.UTC))
+		if codexQueueOnly(got) != (tc.pending != "") {
+			t.Errorf("%s: unexpected delivery guard: %+v", tc.name, got)
+		}
 		if got.Status != tc.status || got.Pending != tc.pending {
 			t.Errorf("%s: %+v", tc.name, got)
 		}

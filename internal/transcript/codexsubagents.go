@@ -62,7 +62,10 @@ func codexSubagentMeta(path string) (codexKid, bool) {
 	if !ok {
 		return codexKid{}, false
 	}
-	_, parent := codexSource(m.Source)
+	_, parent, guardian := codexSource(m.Source)
+	if guardian {
+		return codexKid{}, true
+	}
 	name := ""
 	if p := strings.TrimRight(m.AgentPath, "/"); p != "" {
 		name = filepath.Base(p)

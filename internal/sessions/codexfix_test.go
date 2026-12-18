@@ -277,6 +277,12 @@ func TestParsedChildrenDoNotInheritLaunchName(t *testing.T) {
 			t.Fatal(err)
 		}
 		c, err := transcript.ParseCodexFile(path, time.Time{}, 0)
+		if strings.HasSuffix(path, cxGuard+".jsonl") {
+			if err != nil || c != nil {
+				t.Fatalf("expected hidden Guardian classifier, got %v, %v", c, err)
+			}
+			continue
+		}
 		if err != nil || c == nil {
 			t.Fatalf("parse %s: %v", path, err)
 		}

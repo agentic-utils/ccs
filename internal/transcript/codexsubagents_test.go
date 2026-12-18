@@ -3,6 +3,7 @@ package transcript
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -116,3 +117,37 @@ func ownCodexHome(t *testing.T) {
 
 // transcript30m is half an hour: past SubagentIdle, inside SubagentCallMax.
 func transcript30m() time.Duration { return 30 * time.Minute }
+
+func TestGuardianClassifierHidden(t *testing.T) {
+	ownCodexHome(t)
+	writeCodexRollout(t, csParent, "", "", true)
+	writeCodexRollout(t, csKidA, csParent, "/root/reviewer", true)
+	index := `{"id":"` + csParent + `","thread_name":"Guardian review"}`
+	if err := os.WriteFile(filepath.Join(CodexHome(), "session_index.jsonl"), []byte(index), 0600); err != nil {
+		t.Fatal(err)
+	}
+	path := writeCodexRollout(t, csKidB, "", "", true)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	review := strings.Replace(string(data), `"source":"cli"`, `"parent_thread_id":"`+csParent+`","source":{"subagent":{"other":"guardian"}}`, 1)
+	if err := os.WriteFile(path, []byte(review), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if c := parseForScan(path, time.Time{}, 0); c != nil {
+		t.Fatal("classifier visible in full scan")
+	}
+	rows := GetConversationsFor([]string{csParent, csKidA, csKidB})
+	visible := map[string]Conversation{}
+	for _, c := range rows {
+		visible[c.SessionID] = c
+	}
+	parent := visible[csParent]
+	if len(rows) != 2 || parent.Title != "Guardian review" || visible[csKidA].ParentID != csParent {
+		t.Fatalf("unexpected visible sessions: %+v", rows)
+	}
+	if n := CodexSubagentsRunning(parent, time.Now()); n != 1 {
+		t.Fatalf("running = %d, want only the spawned reviewer", n)
+	}
+}

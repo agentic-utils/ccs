@@ -2218,22 +2218,23 @@ type codexPayload struct {
 
 // codexSource is a session_meta's source: "cli", "vscode", "exec", or a
 // subagent object naming the thread that spawned it.
-func codexSource(raw json.RawMessage) (source, parent string) {
+func codexSource(raw json.RawMessage) (source, parent string, guardian bool) {
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
-		return s, ""
+		return s, "", false
 	}
 	var o struct {
 		Subagent struct {
+			Other       string `json:"other"`
 			ThreadSpawn struct {
 				Parent string `json:"parent_thread_id"`
 			} `json:"thread_spawn"`
 		} `json:"subagent"`
 	}
 	if json.Unmarshal(raw, &o) == nil {
-		return "subagent", o.Subagent.ThreadSpawn.Parent
+		return "subagent", o.Subagent.ThreadSpawn.Parent, o.Subagent.Other == "guardian"
 	}
-	return "", ""
+	return "", "", false
 }
 
 // codexHarness: user-role text Codex adds itself (AGENTS.md, the
@@ -2318,7 +2319,10 @@ func parseCodexUncached(path string, info os.FileInfo) (*Conversation, error) {
 			}
 			conv.SessionID, conv.Cwd, conv.FirstTimestamp = p.ID, p.Cwd, p.Timestamp
 			meta = codexMeta{ID: p.ID, Cwd: p.Cwd, Roots: p.Roots, Source: p.Source, ParentThread: p.ParentThread}
-			source, parent := codexSource(p.Source)
+			source, parent, guardian := codexSource(p.Source)
+			if guardian { // Internal permission classifier, never a session row.
+				return nil, nil
+			}
 			if meta.ParentThread != "" {
 				parent = meta.ParentThread
 			}
@@ -3142,7 +3146,7 @@ func (m codexMeta) Spawned() bool {
 	if m.ParentThread != "" {
 		return true
 	}
-	src, _ := codexSource(m.Source)
+	src, _, _ := codexSource(m.Source)
 	return src == "subagent"
 }
 

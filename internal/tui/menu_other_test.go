@@ -41,8 +41,8 @@ func TestMenuOtherFieldTakesEveryKey(t *testing.T) {
 	if len(mn.notes) != 0 || len(mn.picks[0]) != 0 || m.textInput.Value() != "" || len(*calls) != 0 {
 		t.Fatalf("nothing else took a key: notes %v picks %v search %q calls %+v", mn.notes, mn.picks, m.textInput.Value(), *calls)
 	}
-	if v := strip2(m.View()); !strings.Contains(v, "❯ 4. "+answer) || !strings.Contains(v, "enter sends → (Other) "+answer) {
-		t.Fatalf("the text is drawn on the row itself, and the footer says it's what Enter sends:\n%s", v)
+	if v := strip2(m.View()); !strings.Contains(v, "❯ 4. "+answer) || strings.Count(v, answer) != 1 || strings.Contains(v, "enter sends") {
+		t.Fatalf("expected the draft only in the editor:\n%s", v)
 	}
 	m = keyType(m, tea.KeyEnter)
 	if len(*calls) != 1 || (*calls)[0].labels[0][0] != answer || !(*calls)[0].other[0] {
@@ -225,5 +225,39 @@ func TestMenuNoteChoosesTheOption(t *testing.T) {
 	m = press(m, "n")
 	if p := m.menus["q2"].picks[1]; len(p) != 0 {
 		t.Fatalf("a pick-any question's note ticks nothing: %v", p)
+	}
+}
+
+func TestMenuOtherSingleQuestionMulti(t *testing.T) {
+	h := colour()
+	h.Questions[0].Multi = true
+	m, calls, _ := menuPane(t, h)
+	m = typeLikeATerminal(m, " ")
+	m = keyType(m, tea.KeyUp)
+	m = typeLikeATerminal(m, "violet")
+	if v := strip2(m.View()); strings.Count(v, "violet") != 1 || !strings.Contains(v, "enter sends → Red, (Other)") {
+		t.Fatalf("expected ticks and a single draft:\n%s", v)
+	}
+	m = keyType(m, tea.KeyEnter)
+	if len(*calls) != 1 || (*calls)[0].labels[0][0] != "Red, violet" || !(*calls)[0].other[0] {
+		t.Fatalf("expected both answers: %+v", *calls)
+	}
+}
+
+func TestMenuOtherWrappedFooter(t *testing.T) {
+	h := colour()
+	m, _, _ := menuPane(t, h)
+	m.width, m.height = 80, 22
+	m = keyType(m, tea.KeyUp)
+	mn := m.menus[h.ID]
+	mn.notes[0] = "keep me"
+	mn.box.SetValue(strings.Repeat("draft ", 60) + "Z")
+	mn.box.CursorEnd()
+	_, tail, _, _ := m.heldParts(h)
+	if v := strip2(strings.Join(tail, "\n")); !strings.Contains(v, "note: keep me") || strings.Contains(v, "draft") {
+		t.Fatalf("expected only note and controls below editor:\n%s", v)
+	}
+	if v := strings.Join(boxRows(m), "\n"); !strings.Contains(v, "Z") {
+		t.Fatalf("end of draft scrolled away:\n%s", v)
 	}
 }

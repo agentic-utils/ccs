@@ -175,6 +175,7 @@ func TestListPopupCursor(t *testing.T) {
 	if strings.Contains(v, "enter") {
 		t.Errorf("a read-only list offers no enter:\n%s", v)
 	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown}) // focus the first result
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
 	if m.linksCursor != 1 || !strings.Contains(strip2(m.View()), "2/40") {
 		t.Errorf("↓ moves the cursor: %d", m.linksCursor)
@@ -574,6 +575,7 @@ func TestListHighlightedItemShownInFull(t *testing.T) {
 			t.Errorf("line %q is %d wide, over %d", plain, w, l.width-1)
 		}
 	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown}) // focus the first result
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
 	v = strip2(m.View())
 	if m.linksCursor != 1 || !strings.Contains(v, "second-end") || strings.Contains(v, "first-end") {
@@ -692,7 +694,7 @@ func TestListExpandedItemStaysInView(t *testing.T) {
 		addAs(t, "boss", "", text, "", "")
 	}
 	m = openPop(m)
-	for range 19 {
+	for range 20 {
 		m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
 	}
 	if v := strip2(m.View()); m.linksCursor != 19 || !strings.Contains(v, "› ☐ #20 long w01") || !strings.Contains(v, "long-end") {
@@ -757,6 +759,7 @@ func TestListBlockedItemsMarked(t *testing.T) {
 	if got := repaint(blocked, true, nil); !strings.Contains(ansi.Strip(got), "blocked ·") || strings.Contains(got, blockedColour) {
 		t.Errorf("with NO_COLOR the word stays and the colour goes: %q", got)
 	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown}) // focus the first result
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
 	if v := strip2(m.View()); !strings.Contains(v, "› ☐ #2 blocked · waits on a review") || !strings.Contains(v, `blocked by "reviewer approval"`) {
 		t.Errorf("highlighted, it says what blocks it:\n%s", v)
@@ -778,6 +781,7 @@ func TestListEnterOpensItemLink(t *testing.T) {
 	if v := strip2(m.View()); strings.Contains(v, "open its link") {
 		t.Errorf("no link, no enter hint:\n%s", v)
 	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown}) // focus the first result
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
 	if v := strip2(m.View()); !strings.Contains(v, "open its link") {
 		t.Errorf("enter offered for its link:\n%s", v)

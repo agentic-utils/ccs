@@ -115,7 +115,9 @@ func TestFilterCaretDuringNavigation(t *testing.T) {
 				stubPage(t)
 				m = listType(openBoardKey(t, listModel(t)), "/")
 			} else {
-				m = openPop(hubModel(t))
+				m = hubModel(t)
+				addAs(t, "boss", "", "acorn", "", "")
+				m = openPop(m)
 				m.switchTab(tab)
 			}
 			navigating := func() bool {
@@ -141,6 +143,52 @@ func TestFilterCaretDuringNavigation(t *testing.T) {
 					t.Fatalf("expected active filter with %q", want)
 				}
 			}
+		})
+	}
+}
+
+func TestFilterReturn(t *testing.T) {
+	for _, tab := range []string{tabPRs, "list:todos", "board"} {
+		t.Run(tab, func(t *testing.T) {
+			var m model
+			query := "made"
+			if tab == "board" {
+				stubBoard(t, false)
+				stubPage(t)
+				m = listType(openBoardKey(t, listModel(t)), "/")
+				query = "boss"
+			} else {
+				m = hubModel(t)
+				addAs(t, "boss", "", "made here", "", "")
+				addAs(t, "boss", "", "another item", "", "")
+				m = openPop(m)
+				m.switchTab(tab)
+			}
+			check := func(k tea.KeyType, want int, value string) {
+				t.Helper()
+				m, _ = key(m, tea.KeyMsg{Type: k})
+				next, _ := m.Update(cursor.BlinkMsg{})
+				m = next.(model)
+				active, row := m.linksNavigating, m.linksCursor
+				if tab == "board" {
+					active, row = m.prScr.navigating, m.prScreenCursor(m.prScreenRows())
+				}
+				if active != (want >= 0) || active && row != want || m.keyboardBox().Value() != value || m.keyboardBox().Position() != len(value) {
+					t.Fatalf("%v: browsing %v row %d filter %q, want row %d filter %q", k, active, row, m.keyboardBox().Value(), want, value)
+				}
+			}
+			if tab != tabPRs {
+				check(tea.KeyDown, 0, "")
+				check(tea.KeyDown, 1, "")
+				check(tea.KeyUp, 0, "")
+				check(tea.KeyUp, -1, "")
+			}
+			m = listType(m, query)
+			check(tea.KeyDown, 0, query)
+			check(tea.KeyUp, -1, query)
+			m = listType(m, "zzzz")
+			check(tea.KeyDown, -1, query+"zzzz")
+			check(tea.KeyUp, -1, query+"zzzz")
 		})
 	}
 }

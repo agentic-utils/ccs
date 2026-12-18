@@ -212,10 +212,23 @@ func (m model) popKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch k {
 	case "esc":
 		m.closePopup()
-	case "up", "ctrl+p":
-		m.moveLinks(-1)
-	case "down", "ctrl+n":
-		m.moveLinks(1)
+	case "up", "ctrl+p", "down", "ctrl+n":
+		down := k == "down" || k == "ctrl+n"
+		switch {
+		case len(m.linksShown()) == 0:
+			m.linksNavigating = false
+		case !m.linksNavigating:
+			if down {
+				m.linksCursor, m.linksTop, m.linksSub = 0, 0, 0
+				m.linksNavigating = true
+			}
+		case down:
+			m.moveLinks(1)
+		case m.linksCursor == 0 && m.linksSub == 0:
+			m.linksNavigating = false
+		default:
+			m.moveLinks(-1)
+		}
 	case "pgup":
 		m.moveLinks(-m.linksView().rows)
 	case "pgdown":

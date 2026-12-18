@@ -2474,7 +2474,9 @@ func bodyLines(text, query string, width int) []string {
 		}
 		lines := carryStyles(strings.Split(styled, "\n"))
 		for i := range lines {
-			lines[i] = "  " + lines[i]
+			// Restore the highlight terminator that userRows uses to
+			// reapply its background after each match and wrapped line.
+			lines[i] = "  " + strings.ReplaceAll(lines[i], "\033[0m", "\033[49;39m")
 		}
 		return lines
 	} else if p != nil {

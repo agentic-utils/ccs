@@ -869,13 +869,7 @@ func (m model) query() transcript.Query {
 // freeQuery is the search's free words, without its filters: what HITS,
 // highlighting and the preview's matches look for.
 func (m model) freeQuery() string {
-	free := m.query().Free()
-	// ParseQuery lowercases words and removes filters. Neither may turn
-	// a literal search into a regexp in the preview.
-	if strings.HasPrefix(free, "re:") && !strings.HasPrefix(m.searchQuery(), "re:") {
-		return "RE:" + free[3:]
-	}
-	return free
+	return m.query().Free()
 }
 
 // hasFreeWords: the search has words to look for, not only filters, so
@@ -903,7 +897,7 @@ func (m *model) matchItem(it *listItem, q transcript.Query) bool {
 			return false
 		}
 	}
-	if len(q.Words) == 1 && strings.HasPrefix(q.Words[0], "re:") && strings.HasPrefix(m.searchQuery(), "re:") {
+	if len(q.Words) == 1 {
 		if p := patternFor(q.Words[0]); p != nil {
 			return p.err == nil && p.matchItem(it, m.chatStatus[it.conv.SessionID].Name)
 		}
@@ -4046,7 +4040,7 @@ func (m model) shortcuts() [][2]string {
 	add(sel, "pgup/dn", "scroll the conversation (the mouse wheel too)")
 	add(sel, "shift+↑↓", "oldest / newest message (or click Jump to bottom)")
 	add(sel && m.hasFreeWords() && len(m.hitLines()) > 0, "^] ^\\", "jump to the next / previous search hit")
-	add(!m.chatFocus, "re:<pattern>", "Go regexp, ignores case unless prefixed with (?-i)")
+	add(!m.chatFocus, "^build-|test$", "search with a Go regexp, (?-i) for exact case")
 	add(!m.chatFocus, "is: pr: in:", "narrow the search with filters: is:busy pr:ready age:<1d, -is:x not")
 	switch nested := sel && m.parentRow(m.cursor) >= 0; {
 	case !m.chatFocus && nested:

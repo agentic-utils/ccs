@@ -191,7 +191,7 @@ Examples:
   ccs -- --plan                      Resume with plan mode
   ccs buyer -- --plan                Search "buyer", resume with plan mode
 
-  ccs 're:^build-(api|web)$'         Go regexp, ignores case unless (?-i) starts the pattern
+  ccs '^build-(api|web)$'            Go regexp, (?-i) for exact case
 
 Search filters (mixed with words; -is:closed and the like negate):
   is:waiting|asked|busy|done|idle|live|closed|pinned|unread

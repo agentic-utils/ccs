@@ -22,8 +22,9 @@ var recentPatterns struct {
 }
 
 func patternFor(raw string) *searchPattern {
-	expr, ok := strings.CutPrefix(raw, "re:")
-	if !ok {
+	// Keep word-start matching and filter parsing for ordinary queries.
+	// A dot alone in a path is usually part of a file name.
+	if !strings.ContainsAny(raw, `^$|()[]{}*+?\`) && (!strings.Contains(raw, ".") || strings.Contains(raw, "/")) {
 		return nil
 	}
 	recentPatterns.Lock()
@@ -33,7 +34,7 @@ func patternFor(raw string) *searchPattern {
 			return p
 		}
 	}
-	re, err := regexp.Compile("(?i)" + expr)
+	re, err := regexp.Compile("(?i)" + raw)
 	p := &searchPattern{raw, re, err}
 	recentPatterns.entries[1] = recentPatterns.entries[0]
 	recentPatterns.entries[0] = p
@@ -41,7 +42,7 @@ func patternFor(raw string) *searchPattern {
 }
 
 func (p *searchPattern) matches(s string) bool {
-	if p.raw == "re:" || p.re == nil || s == "" {
+	if p.re == nil || s == "" {
 		return false
 	}
 	// Avoid collecting every occurrence
@@ -80,7 +81,7 @@ func (p *searchPattern) matchItem(it *listItem, name string) bool {
 }
 
 func (p *searchPattern) highlight(s string) string {
-	if p.raw == "re:" || p.re == nil {
+	if p.re == nil {
 		return s
 	}
 	var b strings.Builder

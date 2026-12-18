@@ -3224,6 +3224,45 @@ func PRsList(author, owner string, offline bool, now time.Time) (PRsReport, erro
 		}
 	}
 
+	appendBoardRows(&rep, open, claims, live)
+	return rep, nil
+}
+
+// SavedBoard reads one watcher snapshot without searching, checking ends
+// or pruning claims. Ended PRs still matter to the session list.
+func SavedBoard() (Board, map[string]PRInfo, bool) {
+	st, ok := LoadPRWatchState()
+	if !ok {
+		return Board{}, nil, false
+	}
+	b := Board{Watching: PRWatchRunning()}
+	b.Updated = st.Updated
+	open := map[string]*WatchedPR{}
+	ended := map[string]PRInfo{}
+	deps := LoadDepends()
+	for u, p := range st.PRs {
+		if p == nil {
+			continue
+		}
+		switch p.State {
+		case "open":
+			c := *p
+			if len(deps.Depends) > 0 {
+				c.BlockedBy, c.ClosedAfter = listBlocked(u, deps, st, false)
+			}
+			open[u] = &c
+		case "merged", "closed":
+			info := watchedInfo(p)
+			info.Read = cmp.Or(info.Read, st.Updated)
+			ended[u] = info
+		}
+	}
+	claims := LoadClaims()
+	appendBoardRows(&b.PRsReport, open, claims, LiveAmong(claimPIDs(claims)))
+	return b, ended, true
+}
+
+func appendBoardRows(rep *PRsReport, open map[string]*WatchedPR, claims ClaimsFile, live map[int]PRClaim) {
 	for u, p := range open {
 		g, why := p.status()
 		row := PRRow{PR: u, Repo: p.Repo, Number: p.Number, Title: p.Title, Head: p.Head, NeedsReview: p.NeedsReview(), Group: groupNames[g], Status: why, OpenedBy: p.OpenedBy, Origin: p.Origin, BlockedBy: p.BlockedBy, WaitsOnClosed: p.ClosedAfter, CreatedAt: p.CreatedAt}
@@ -3241,7 +3280,7 @@ func PRsList(author, owner string, offline bool, now time.Time) (PRsReport, erro
 	slices.SortFunc(rep.PRs, func(a, b PRRow) int {
 		return cmp.Or(rowRank(a)-rowRank(b), strings.Compare(a.PR, b.PR))
 	})
-	return rep, nil
+
 }
 
 // OwnerKey is how OpenPRsByOwner keys an owner: its kind ("claude" or

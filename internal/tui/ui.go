@@ -412,7 +412,8 @@ type model struct {
 	board         []github.PRRow
 	boardAt       time.Time // when GitHub was last asked for it (PRsReport.Updated)
 	boardWatching bool      // a running ccs watch keeps it current
-	boardBusy     bool      // a fetch is running
+	watchFile     os.FileInfo
+	boardBusy     bool // a fetch is running
 	boardErr      string
 	// PR actions on its PR rows (practions.go).
 	popChord     bool                   // ^X pressed in the popup: the next key picks a PR action
@@ -1695,7 +1696,7 @@ func runStarter(start time.Time, self string, items []listItem, starts func(stri
 func (m model) Init() tea.Cmd {
 	var cmds []tea.Cmd
 	if m.reload != nil {
-		cmds = append(cmds, transcript.RefreshTick(), liveTick(), waitReceipt, reopenCheckCmd, orchestratorProbe, checkReorgRun)
+		cmds = append(cmds, m.savedBoardCmd(), transcript.RefreshTick(), liveTick(), waitReceipt, reopenCheckCmd, orchestratorProbe, checkReorgRun)
 		if m.restPending > 0 {
 			cmds = append(cmds, loadRestCmd(0))
 		}
@@ -1841,8 +1842,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if build := n.previewBuildCmd(); build != nil { // a big preview is drawn in the background
 		cmd = tea.Batch(cmd, build)
 	}
-	if pr := n.prCmd(); pr != nil {
-		cmd = tea.Batch(cmd, pr)
+	if _, saved := msg.(savedBoardMsg); !saved {
+		if pr := n.prCmd(); pr != nil {
+			cmd = tea.Batch(cmd, pr)
+		}
 	}
 	if hd := n.drawBorrowHeader(); hd != nil {
 		cmd = tea.Batch(cmd, hd)
@@ -2153,7 +2156,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if ask {
 			m.agentsAt, m.agentsSoon = time.Now(), false
 		}
-		return m, tea.Batch(m.liveCmd(ask), m.serveCheckCmd(), m.heldCmd())
+		return m, tea.Batch(m.savedBoardCmd(), m.liveCmd(ask), m.serveCheckCmd(), m.heldCmd())
 
 	case heldMsg:
 		m.applyHeld(msg)
@@ -2267,6 +2270,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case prDoneMsg:
 		m.applyPRs(msg)
 		return m, m.prScreenFollow()
+
+	case savedBoardMsg:
+		m.applySavedBoard(msg)
+		return m, nil
 
 	case boardMsg:
 		sel := m.applyBoard(msg)

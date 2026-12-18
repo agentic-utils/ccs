@@ -6,9 +6,7 @@ import (
 	"time"
 )
 
-// stepsConv is a made-up session: a finished turn (a prompt, three tool
-// calls with the agent's messages between them, the reply, the turn's end),
-// then a second turn still running (a call, a message, the call it runs now).
+// A finished turn and a running turn, both with prose before more tools.
 func stepsConv() Conversation {
 	ts := "2026-10-01T10:00:00Z"
 	return Conversation{SessionID: "fold",
@@ -22,9 +20,10 @@ func stepsConv() Conversation {
 		},
 		Tools: []ToolUse{
 			{At: 1, Name: "Bash", Arg: "ls src", Ts: ts},
-			{At: 2, Name: "Read", Arg: "/src/login.go", Ts: ts},
-			{At: 3, Name: "Edit", Arg: "/src/login.go", Ts: ts},
+			{At: 1, Name: "Read", Arg: "/src/login.go", Ts: ts},
+			{At: 1, Name: "Edit", Arg: "/src/login.go", Ts: ts},
 			{At: 4, Took: 6*time.Minute + 53*time.Second, Ts: ts},
+			{At: 5, Name: "Shell", Arg: "pwd", Ts: ts},
 			{At: 5, Name: "Bash", Arg: "grep -rn login docs", Ts: ts},
 			{At: 6, Name: "Bash", Arg: "sed -n 1,10p README.md", Ts: ts},
 		},
@@ -58,11 +57,11 @@ func TestPlanFoldsKeepsThePromptAndTheReply(t *testing.T) {
 			shown = append(shown, what(conv, it))
 		}
 	}
-	want := "fix the login flow|Done: the login flow works.|end|thanks, now the docs|Bash(sed -n 1,10p README.md)"
+	want := "fix the login flow|Looking at the code.|Found it, editing.|Done: the login flow works.|end|thanks, now the docs|Reading the docs.|Bash(sed -n 1,10p README.md)"
 	if got := strings.Join(shown, "|"); got != want {
 		t.Errorf("shown:\n got %s\nwant %s", got, want)
 	}
-	if len(hidden) != 7 {
+	if len(hidden) != 5 {
 		t.Errorf("hidden: %q", hidden)
 	}
 	if len(plan.Marks) != 2 {
@@ -75,8 +74,8 @@ func TestPlanFoldsKeepsThePromptAndTheReply(t *testing.T) {
 			t.Errorf("a fold's mark sits on its first hidden item: %d", at)
 		}
 	}
-	if !ns[5] || !ns[2] {
-		t.Errorf("5 steps then 2 (the running turn): %+v", plan.Marks)
+	if !ns[3] || !ns[2] {
+		t.Errorf("3 steps then 2 (the running turn): %+v", plan.Marks)
 	}
 	for place := range plan.Hide {
 		if _, ok := plan.Marks[plan.In[place]]; !ok {
@@ -143,5 +142,19 @@ func TestAskAnswerText(t *testing.T) {
 	title, lines = AskAnswerText(Ask{Failed: true, Questions: []AskQuestion{{Question: "Go on?", Options: []AskOption{{Label: "Yes"}, {Label: "No"}}}}}, "Claude")
 	if title != "Declined to answer Claude's questions:" || len(lines) != 1 || lines[0] != "· Go on? (Yes / No)" {
 		t.Errorf("%q %q", title, lines)
+	}
+}
+
+func TestAnswerBetweenToolRuns(t *testing.T) {
+	c := Conversation{
+		Messages: []Message{{Role: "user", Text: "Which colour?"}, {Role: "assistant", Text: "Blue."}, {Role: "assistant", Text: "Confirmed."}},
+		Tools:    []ToolUse{{At: 1, Name: "Read"}, {At: 1, Name: "Read"}, {At: 2, Name: "Shell"}, {At: 2, Name: "Shell"}},
+	}
+	for _, open := range []bool{false, true} {
+		c.OpenSteps = map[int]bool{1: open}
+		p := PlanFolds(c, 0, 0, len(c.Messages))
+		if len(p.Marks) != 2 || p.Marks[1].N != 2 || p.Marks[4].N != 2 || p.Hide[3] || p.Hide[6] || p.Hide[1] == open || !p.Hide[4] {
+			t.Fatalf("independent folds around answer (open=%v): %+v", open, p)
+		}
 	}
 }

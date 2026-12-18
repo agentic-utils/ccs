@@ -8,9 +8,7 @@ import (
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
-// foldChat is a made-up session for the page's folds: a finished turn (a
-// prompt, three calls with the agent's messages between them, the reply,
-// the turn's end), then a turn still running.
+// A finished turn and a running turn, both with prose before more tools.
 func foldChat() transcript.Conversation {
 	ts := time.Date(2026, 11, 18, 10, 0, 0, 0, time.UTC).Format(time.RFC3339)
 	return transcript.Conversation{SessionID: "s-1", Title: "worker", Cwd: "/r", LastTimestamp: ts,
@@ -24,9 +22,10 @@ func foldChat() transcript.Conversation {
 		},
 		Tools: []transcript.ToolUse{
 			{At: 1, Name: "Bash", Arg: "ls src", Ts: ts},
-			{At: 2, Name: "Read", Arg: "/src/login.go", Ts: ts},
-			{At: 3, Name: "Edit", Arg: "/src/login.go", Ts: ts},
+			{At: 1, Name: "Read", Arg: "/src/login.go", Ts: ts},
+			{At: 1, Name: "Edit", Arg: "/src/login.go", Ts: ts},
 			{At: 4, Took: 6*time.Minute + 53*time.Second, Ts: ts},
+			{At: 5, Name: "Shell", Arg: "pwd", Ts: ts},
 			{At: 5, Name: "Bash", Arg: "grep -rn login docs", Ts: ts},
 			{At: 6, Name: "Bash", Arg: "sed -n 1,10p README.md", Ts: ts},
 		},
@@ -51,13 +50,13 @@ func TestPageFoldsEachTurnsSteps(t *testing.T) {
 	for _, v := range views {
 		top = append(top, viewText(v))
 	}
-	want := []string{"you:You fix the login flow", "fold:", "claude:Claude Done: the login flow works.", "end:✻ 6m 53s",
-		"you:You thanks, now the docs", "fold:", "tool: Bash(sed -n 1,10p README.md)"}
+	want := []string{"you:You fix the login flow", "fold:", "claude:Claude Looking at the code.", "claude:Claude Found it, editing.", "claude:Claude Done: the login flow works.", "end:✻ 6m 53s",
+		"you:You thanks, now the docs", "fold:", "claude:Claude Reading the docs.", "tool: Bash(sed -n 1,10p README.md)"}
 	if strings.Join(top, "|") != strings.Join(want, "|") {
 		t.Fatalf("page:\n got %q\nwant %q", top, want)
 	}
-	if views[1].N != 5 || len(views[1].Steps) != 5 || views[5].N != 2 || len(views[5].Steps) != 2 {
-		t.Errorf("folds hold their steps: %+v / %+v", views[1], views[5])
+	if views[1].N != 3 || len(views[1].Steps) != 3 || views[7].N != 2 || len(views[7].Steps) != 2 {
+		t.Errorf("folds hold their steps: %+v / %+v", views[1], views[7])
 	}
 	if got := viewText(views[1].Steps[0]); got != "tool: Bash(ls src)" {
 		t.Errorf("a fold's steps are in order: %q", got)
@@ -117,7 +116,7 @@ func TestServeSessionFoldsSteps(t *testing.T) {
 	liveAs(t, "busy")
 	tok := signJWT(t, testKey, "RS256", goodClaims())
 	page := request(s, "GET", "/session?id=s-1", tok, nil, nil).Body.String()
-	for _, want := range []string{`<details class="steps"><summary>5 steps</summary>`, `<summary>2 steps</summary>`, "Done: the login flow works.", "steps=all"} {
+	for _, want := range []string{`<details class="steps"><summary>3 steps</summary>`, `<summary>2 steps</summary>`, "Done: the login flow works.", "steps=all"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the folded page lacks %q", want)
 		}

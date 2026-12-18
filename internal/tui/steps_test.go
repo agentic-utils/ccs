@@ -13,9 +13,7 @@ import (
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
-// foldConv is a made-up session: a finished turn (a prompt, three tool
-// calls with the agent's messages between them, the reply, the turn's end),
-// then a second turn still running (a call, a message, the call it runs now).
+// A finished turn and a running turn, both with prose before more tools.
 func foldConv() transcript.Conversation {
 	ts := "2026-10-01T10:00:00Z"
 	return transcript.Conversation{SessionID: "fold", Title: "fix login",
@@ -29,9 +27,10 @@ func foldConv() transcript.Conversation {
 		},
 		Tools: []transcript.ToolUse{
 			{At: 1, Name: "Bash", Arg: "ls src", Ts: ts},
-			{At: 2, Name: "Read", Arg: "/src/login.go", Ts: ts},
-			{At: 3, Name: "Edit", Arg: "/src/login.go", Ts: ts},
+			{At: 1, Name: "Read", Arg: "/src/login.go", Ts: ts},
+			{At: 1, Name: "Edit", Arg: "/src/login.go", Ts: ts},
 			{At: 4, Took: 6*time.Minute + 53*time.Second, Ts: ts},
+			{At: 5, Name: "Shell", Arg: "pwd", Ts: ts},
 			{At: 5, Name: "Bash", Arg: "grep -rn login docs", Ts: ts},
 			{At: 6, Name: "Bash", Arg: "sed -n 1,10p README.md", Ts: ts},
 		},
@@ -52,18 +51,23 @@ func TestStepsFoldToPromptAndReply(t *testing.T) {
 	}
 	conv.FoldSteps = true
 	got := foldedText(conv, "")
-	for _, want := range []string{"❯ fix the login flow", "▸ 5 steps", "● Done: the login flow works.", "✻ 6m 53s",
+	for _, want := range []string{"❯ fix the login flow", "▸ 3 steps", "● Done: the login flow works.", "✻ 6m 53s",
 		"❯ thanks, now the docs", "▸ 2 steps", "● Bash(sed -n 1,10p README.md)"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("folded, %q should show:\n%s", want, got)
 		}
 	}
-	for _, gone := range []string{"Looking at the code.", "Found it", "Bash(ls src)", "Read(", "Edit(", "Reading the docs.", "grep -rn"} {
+	for _, gone := range []string{"Bash(ls src)", "Read(", "Edit(", "grep -rn"} {
 		if strings.Contains(got, gone) {
 			t.Errorf("folded, %q should be hidden:\n%s", gone, got)
 		}
 	}
-	if strings.Index(got, "▸ 5 steps") > strings.Index(got, "Done: the login") {
+	for _, reply := range []string{"Looking at the code.", "Found it, editing.", "Reading the docs."} {
+		if strings.Count(got, reply) != 1 {
+			t.Errorf("expected %q once in %s", reply, got)
+		}
+	}
+	if strings.Index(got, "▸ 3 steps") > strings.Index(got, "Done: the login") {
 		t.Errorf("the fold line comes before the reply:\n%s", got)
 	}
 }
@@ -82,12 +86,12 @@ func TestOpeningOneFold(t *testing.T) {
 	}
 	conv.OpenSteps = map[int]bool{ids[0]: true}
 	got := foldedText(conv, "")
-	for _, want := range []string{"▾ 5 steps", "Looking at the code.", "Bash(ls src)", "▸ 2 steps"} {
+	for _, want := range []string{"▾ 3 steps", "Looking at the code.", "Bash(ls src)", "▸ 2 steps"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("first fold open: %q should show:\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, "Reading the docs.") {
+	if strings.Contains(got, "grep -rn") {
 		t.Errorf("only the opened fold shows its steps:\n%s", got)
 	}
 }
@@ -119,13 +123,13 @@ func TestFoldKeepsTriggerAndSkipsSingleSteps(t *testing.T) {
 	if !strings.Contains(got, "Sure, checking.") || strings.Contains(got, "▸ 1 step") {
 		t.Errorf("a single step isn't worth a fold line:\n%s", got)
 	}
-	for _, want := range []string{"build 42 finished", "▸ 2 steps", "The build passed."} {
+	for _, want := range []string{"build 42 finished", "Checking the build.", "Still checking.", "The build passed."} {
 		if !strings.Contains(got, want) {
 			t.Errorf("%q should show (the note that started the turn stays):\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, "Still checking.") {
-		t.Errorf("interim messages fold:\n%s", got)
+	if strings.Contains(got, " steps") {
+		t.Errorf("prose alone should never fold:\n%s", got)
 	}
 }
 
@@ -179,7 +183,7 @@ func TestStepsKeyAndClick(t *testing.T) {
 	if !m.foldSteps || loadSettings().ShowSteps {
 		t.Fatal("^T S should fold the steps and save it")
 	}
-	if !strings.Contains(strip2(strings.Join(m.previewLines(), "\n")), "▸ 5 steps") {
+	if !strings.Contains(strip2(strings.Join(m.previewLines(), "\n")), "▸ 3 steps") {
 		t.Fatal("folded after ^T S")
 	}
 	for _, l := range m.visibleLinks() {
@@ -191,7 +195,7 @@ func TestStepsKeyAndClick(t *testing.T) {
 	// A click anywhere on a fold line opens it, and keeps it on the same row.
 	row := func() int {
 		for i, l := range strings.Split(m.renderPreview(m.filtered[m.cursor], m.previewRenderHeight()), "\n") {
-			if strings.Contains(strip2(l), "5 steps") {
+			if strings.Contains(strip2(l), "3 steps") {
 				return i
 			}
 		}
@@ -209,14 +213,14 @@ func TestStepsKeyAndClick(t *testing.T) {
 	}
 	click()
 	got := strip2(strings.Join(m.previewLines(), "\n"))
-	if !strings.Contains(got, "▾ 5 steps") || !strings.Contains(got, "Looking at the code.") {
+	if !strings.Contains(got, "▾ 3 steps") || !strings.Contains(got, "Looking at the code.") {
 		t.Fatalf("a click should open the fold:\n%s", got)
 	}
 	if now := row(); now != r {
 		t.Errorf("the opened fold line moved from row %d to %d", r, now)
 	}
 	click()
-	if strings.Contains(strip2(strings.Join(m.previewLines(), "\n")), "Looking at the code.") {
+	if strings.Contains(strip2(strings.Join(m.previewLines(), "\n")), "Bash(ls src)") {
 		t.Error("a second click folds it again")
 	}
 

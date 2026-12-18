@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -75,21 +76,9 @@ func (m *model) applyBoard(msg boardMsg) tea.Cmd {
 		return nil
 	}
 	m.boardErr = ""
-	m.board, m.boardAt, m.boardWatching = msg.b.PRs, msg.b.Updated, msg.b.Watching
-	if m.prs == nil {
-		m.prs = map[string]github.PRInfo{}
+	if !msg.b.Updated.Before(m.boardAt) {
+		m.installBoard(msg.b, nil)
 	}
-	for _, r := range m.board {
-		p := r.Info
-		if p.State == "" || m.staleAfterAct(r.PR, p) {
-			continue
-		}
-		if have, ok := m.prs[r.PR]; ok && p.Older(have) {
-			continue
-		}
-		m.prs[r.PR] = p
-	}
-	m.prsGen++
 	if sc := m.prScr; sc != nil && sc.sel == "" {
 		if rows := m.prScreenRows(); len(rows) > 0 {
 			return m.selectPR(rows[0].url)
@@ -224,4 +213,79 @@ func agoText(t, now time.Time) string {
 		return "just now"
 	}
 	return transcript.FormatAgo(t.UTC().Format(time.RFC3339), now)
+}
+
+// The watcher replaces its file atomically. Stat on the live tick, doing
+// all disk and owner lookups in the command and sending only changes.
+type savedBoardMsg struct {
+	prev, file os.FileInfo
+	b          github.Board
+	ended      map[string]github.PRInfo
+}
+
+func (m model) savedBoardCmd() tea.Cmd {
+	prev := m.watchFile
+	return func() tea.Msg {
+		fi, err := os.Stat(github.PRWatchStatePath())
+		if err != nil || (prev != nil && os.SameFile(prev, fi) && prev.ModTime().Equal(fi.ModTime()) && prev.Size() == fi.Size()) {
+			return nil
+		}
+		b, ended, ok := github.SavedBoard()
+		if !ok {
+			return nil
+		}
+		return savedBoardMsg{prev, fi, b, ended}
+	}
+}
+
+// Leave any foreground fetch and its error alone. Selecting through
+// selectPR or following the detail page here would schedule GitHub work.
+func (m *model) applySavedBoard(msg savedBoardMsg) {
+	if msg.prev != m.watchFile {
+		return
+	} // another command landed first
+	m.watchFile = msg.file
+	if msg.b.Updated.Before(m.boardAt) {
+		return
+	}
+	seen := map[string]bool{}
+	for _, r := range msg.b.PRs {
+		seen[r.PR] = true
+	}
+	for _, r := range m.board {
+		if r.Outside && !seen[r.PR] && !msg.ended[r.PR].Final() {
+			msg.b.PRs = append(msg.b.PRs, r)
+		}
+	}
+	m.installBoard(msg.b, msg.ended)
+	if sc := m.prScr; sc != nil {
+		rows := m.prScreenRows()
+		if !slices.ContainsFunc(rows, func(r linkItem) bool { return r.url == sc.sel }) {
+			sc.sel = ""
+			if len(rows) > 0 {
+				sc.sel = rows[0].url
+			}
+			sc.pageScroll, sc.diffScroll, sc.diffCur = 0, 0, 0
+		}
+	}
+}
+
+func (m *model) installBoard(b github.Board, ended map[string]github.PRInfo) {
+	m.board, m.boardAt, m.boardWatching = b.PRs, b.Updated, b.Watching
+	if m.prs == nil {
+		m.prs = map[string]github.PRInfo{}
+	}
+	put := func(u string, p github.PRInfo) {
+		if p.State == "" || m.staleAfterAct(u, p) || p.Older(m.prs[u]) {
+			return
+		}
+		m.prs[u] = p
+	}
+	for _, r := range m.board {
+		put(r.PR, r.Info)
+	}
+	for u, p := range ended {
+		put(u, p)
+	}
+	m.prsGen++
 }

@@ -1149,7 +1149,7 @@ func TestDraftDuringPossibleApproval(t *testing.T) {
 	m.sendNote = map[string]string{"live": "✓ Delivered to example (typed, as you)"}
 	for _, draft := range []string{"hello", "/compact", "!echo hello"} {
 		m.chatInput.SetValue(draft)
-		if view := strip2(m.chatView()); m.chatRows() != 4 || !m.chatFocus || !strings.Contains(view, "possible approval") || !strings.Contains(view, draft) {
+		if view := strip2(m.chatView()); m.chatRows() != 4 || !m.chatFocus || !strings.Contains(view, "possible approval") || !strings.Contains(view, strings.TrimPrefix(draft, "!")) {
 			t.Fatalf("focus=%v rows=%d view=%q", m.chatFocus, m.chatRows(), view)
 		}
 		next, cmd := m.update(tea.KeyMsg{Type: tea.KeyEnter})

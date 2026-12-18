@@ -3555,7 +3555,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if m.selectedLive() {
 					// Drafting during a suspected approval must never type into
 					// its tab, including through the ! and / command paths.
-					if m.waitSignal(m.filtered[m.cursor].conv) == waitPrompt {
+					if conv := m.filtered[m.cursor].conv; m.waitSignal(conv) == waitPrompt && m.possibleApproval(conv) {
 						m.errorMsg = "Not sent: check the prompt in its tab first"
 						return m, nil
 					}

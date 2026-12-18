@@ -2497,3 +2497,46 @@ func TestListScrollbarReachesTheEndUnderAPinnedSelection(t *testing.T) {
 		t.Errorf("the list's last session, %s, should be on screen", last)
 	}
 }
+
+func TestSearchEditSelectsFirst(t *testing.T) {
+	items := buildItems([]transcript.Conversation{
+		{SessionID: "body", Messages: []transcript.Message{{Role: "user", Text: "find amber here"}}},
+		{SessionID: "name", Title: "amber", Messages: []transcript.Message{{Role: "user", Text: "hello"}}},
+	})
+	step := func(m model, msg tea.Msg) model {
+		next, _ := m.Update(msg)
+		return next.(model)
+	}
+	for _, key := range []tea.KeyMsg{
+		{Type: tea.KeyRunes, Runes: []rune("b")},
+		{Type: tea.KeyRunes, Runes: []rune("ber"), Paste: true},
+		{Type: tea.KeyBackspace},
+	} {
+		m := initialModel(slices.Clone(items), "am", nil)
+		m.width, m.height = 100, 30
+		m.cursor, m.listTop, m.previewScroll, m.listFree = 1, 1, 5, true
+		m = step(m, key)
+		if len(m.filtered) != 2 || m.selectedSession() != "name" || m.selectedID != "name" || m.listFree || m.listTop != 0 || m.previewScroll != 0 || m.chatFocus || !m.textInput.Focused() {
+			t.Fatalf("%v: query %q selected %q preview %q top %d", key, m.textInput.Value(), m.selectedSession(), m.selectedID, m.listTop)
+		}
+	}
+	for _, navigate := range []bool{false, true} {
+		m := initialModel(slices.Clone(items), "am", nil)
+		m.restPending = 1
+		m = step(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("z")})
+		if len(m.filtered) != 0 || m.cursor != 0 {
+			t.Fatal("expected empty results")
+		}
+		m = step(m, tea.KeyMsg{Type: tea.KeyBackspace})
+		want := "early"
+		if navigate {
+			m = step(m, tea.KeyMsg{Type: tea.KeyDown})
+			want = "body"
+		}
+		more := buildItems([]transcript.Conversation{{SessionID: "early", Title: "amber", LastTimestamp: "2026-01-01T00:00:00Z", Messages: []transcript.Message{{Role: "user", Text: "hello"}}}})
+		m = step(m, refreshMsg{items: append(more, items...)})
+		if m.selectedSession() != want {
+			t.Fatalf("navigate %v: got %q want %q", navigate, m.selectedSession(), want)
+		}
+	}
+}

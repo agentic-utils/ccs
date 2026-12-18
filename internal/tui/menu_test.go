@@ -123,7 +123,8 @@ func TestMenuGetsKeysBackWhenSearchClears(t *testing.T) {
 	if m.searchHasKeys() {
 		t.Error("the menu has the keys, yet the search row draws its cursor")
 	}
-	m.textInput.SetValue("q") // typed before the question came up (the list left unfiltered, so the selection stays)
+	m.items = []listItem{m.filtered[m.cursor]} // clearing search selects the first row, here the menu owner
+	m.textInput.SetValue("q")                  // typed before the question came up (the list left unfiltered, so the selection stays)
 	if m.heldKeysActive() {
 		t.Fatal("a search being typed has the keys")
 	}
@@ -156,6 +157,7 @@ func TestMenuGetsKeysBackWhenSearchClears(t *testing.T) {
 	if m.menuLeft != "q1" {
 		t.Fatalf("Esc leaves the menu: left %q", m.menuLeft)
 	}
+	m.items = []listItem{m.filtered[m.cursor]} // clearing search selects the first row, here the menu owner
 	m.textInput.SetValue("q")
 	m = keyType(m, tea.KeyBackspace)
 	if m.selectedSession() != "live" || m.heldKeysActive() {

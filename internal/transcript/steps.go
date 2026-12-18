@@ -8,19 +8,8 @@ import (
 	"strings"
 )
 
-// Folded steps, shared by the TUI preview and ccs serve's session page so
-// the two fold the same turns the same way: the prompt, one "▸ N steps"
-// line, then the reply.
-//
-// A conversation is drawn as a run of items (each message, with the tool
-// calls placed before it). Anchors split it into stretches: the user's own
-// messages, messages between sessions (From, To, teammates), an answered
-// question and a turn's end (✻). Within a stretch, notes before its first
-// step stay (what started the turn), and of the rest only one item shows:
-// the stretch's last message from the agent once an anchor has closed it,
-// or its latest item while it's still the last (a running turn, so you see
-// what it's doing). The rest fold into a line at the first one hidden,
-// once there are MinFold. Folding only hides: every fold can be opened.
+// Both views fold runs of tools and accompanying notes between replies.
+// Keep leading notifications and the latest activity of a running turn.
 
 // MinFold is the fewest steps worth a fold line: one step is no shorter folded.
 const MinFold = 2
@@ -203,7 +192,7 @@ func PlanFolds(conv Conversation, start, nextTool, to int) FoldPlan {
 	runAt := make([]int, len(items)) // the loop step of the first item of each item's stretch (anchors: their own)
 	for j, it := range items {
 		runAt[j] = it.At
-		if it.Kind == StepAnchor {
+		if it.Kind == StepAnchor || it.Kind == StepReply {
 			plan.fold(conv, run, true)
 			run = run[:0]
 			continue
@@ -250,33 +239,21 @@ func (p *FoldPlan) fold(conv Conversation, run []FoldItem, closed bool) {
 		k++ // what started the turn: a task notification, a PR event
 	}
 	rest := run[k:]
-	if len(rest)-1 < MinFold {
+	if !closed && len(rest) > 0 {
+		rest = rest[:len(rest)-1]
+	}
+	if len(rest) < MinFold {
 		return
 	}
-	keep := len(rest) - 1
-	if closed {
-		for j := len(rest) - 1; j >= 0; j-- {
-			if rest[j].Kind == StepReply {
-				keep = j
-				break
-			}
-		}
-	}
-	first := 0
-	if keep == 0 {
-		first = 1
-	}
 	open := conv.OpenSteps[id]
-	at := rest[first].Place
-	p.Marks[at] = FoldMark{N: len(rest) - 1, ID: id, Open: open}
+	at := rest[0].Place
+	p.Marks[at] = FoldMark{N: len(rest), ID: id, Open: open}
 	if open {
 		return
 	}
-	for j, it := range rest {
-		if j != keep {
-			p.Hide[it.Place] = true
-			p.In[it.Place] = at
-		}
+	for _, it := range rest {
+		p.Hide[it.Place] = true
+		p.In[it.Place] = at
 	}
 }
 

@@ -10,9 +10,7 @@ import (
 )
 
 // Folded steps: without a search, and unless ^T S shows them, the preview
-// folds the steps of each turn (tool calls, the agent's messages between
-// them, harness and channel notes) into one dim "▸ N steps" line, as Claude
-// Code's terminal leaves a finished turn: the prompt, then the reply. Which
+// folds tool runs between replies into dim "▸ N steps" lines. Which
 // items fold is transcript.PlanFolds (internal/transcript/steps.go), shared
 // with ccs serve's session page so the two never fold differently; this
 // file draws its marks and handles ^T S and a click on a fold line, which

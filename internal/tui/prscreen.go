@@ -442,8 +442,20 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			sc.filtering = false
 			return m, nil
 		case "up", "down", "ctrl+p", "ctrl+n":
-			sc.navigating = true
-			return m, m.moveScreen(map[string]int{"up": -1, "ctrl+p": -1, "down": 1, "ctrl+n": 1}[k])
+			rows := m.prScreenRows()
+			down := k == "down" || k == "ctrl+n"
+			if len(rows) == 0 || (!down && (!sc.navigating || m.prScreenCursor(rows) == 0)) {
+				sc.navigating = false
+				return m, nil
+			}
+			if !sc.navigating {
+				sc.navigating = true
+				return m, m.selectPR(rows[0].url)
+			}
+			if down {
+				return m, m.moveScreen(1)
+			}
+			return m, m.moveScreen(-1)
 		}
 		sc.navigating = false
 		before := sc.filter.Value()
@@ -769,6 +781,8 @@ func (m model) prListPane(width, rows int) []string {
 		in.Width = max(width-4, 4)
 		if !sc.filtering || sc.navigating {
 			in.Blur()
+		} else {
+			in.Prompt = "\033[1;36m" + in.Prompt + "\033[0m"
 		}
 		out = append(out, " "+in.View(), "")
 	}

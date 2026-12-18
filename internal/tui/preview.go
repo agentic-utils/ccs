@@ -1745,6 +1745,8 @@ func (m model) linkTabBody(l linksLayout) string {
 	// Blur only the copy so the next edit reaches the focused input.
 	if m.linksNavigating {
 		in.Blur()
+	} else {
+		in.Prompt = "\033[1;36m" + in.Prompt + "\033[0m"
 	}
 	in.Width = width - 4
 	b.WriteString(in.View() + "\n\n")

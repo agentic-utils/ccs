@@ -988,6 +988,7 @@ func TestLinksPopup(t *testing.T) {
 	if v := strip2(m.View()); !strings.Contains(v, "› the release notes github.com/a/b/releases") || !strings.Contains(v, "link text") {
 		t.Errorf("popup should list the links:\n%s", v)
 	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown}) // focus the first result
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
 	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyEnter})
 	if !m.linksOpen || cmd == nil {

@@ -853,3 +853,69 @@ func TestListCancelledItemDrawn(t *testing.T) {
 		t.Errorf("the tab no longer says how lists change:\n%s", v)
 	}
 }
+
+func TestListTabSnapshot(t *testing.T) {
+	m := listModel(t)
+	m.listPop = newListPopup(sessions.ListOwner{Name: "boss", ID: "o"})
+	m.listTabCount("todos")
+	if _, err := sessions.AddItem(sessions.ListActor{Name: "boss"}, m.listPop.owner, "first", "", "", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	m.reloadLists()
+	if m.listTabCount("todos") != 1 {
+		t.Fatal("stale list")
+	}
+	oldPath := sessions.ParentsPath
+	dir := t.TempDir()
+	sessions.ParentsPath = func() string { return filepath.Join(dir, "parents.json") }
+	t.Cleanup(func() { sessions.ParentsPath = oldPath })
+	if err := sessions.SetParents([]sessions.ParentRec{{Child: "leaf", ChildID: "l", Parent: "old", ParentID: "o"}}); err != nil {
+		t.Fatal(err)
+	}
+	m.lists.Sessions["previous"] = &sessions.SessionLists{OwnerID: "l", Lists: map[string]*sessions.List{"todos": {Items: []sessions.Item{{ID: 1, Text: "second"}}}}}
+	m.reloadParents()
+	if m.listTabCount("todos") != 2 {
+		t.Fatal("renamed child missing")
+	}
+	cached := m.listTabData("todos")
+	rows := m.listTabRows("todos")
+	if len(rows) != 2 || rows[0].from != "" || rows[1].from != "leaf" || !strings.Contains(rows[1].text, "(closed)") {
+		t.Fatalf("rows %+v", rows)
+	}
+	m.lastScan = map[string]sessions.LiveSession{"l": {Stat: sessions.SessionStat{Name: "leaf"}}}
+	if strings.Contains(m.listTabRows("todos")[1].text, "(closed)") || m.listTabCount("ideas") != 0 || m.listTabData("todos") != cached {
+		t.Fatal("live label or tab reuse")
+	}
+	m.listPop.owner.ID = "other"
+	if m.listTabCount("todos") != 1 {
+		t.Fatal("wrong parent identity")
+	}
+}
+
+func BenchmarkListTabScroll(b *testing.B) {
+	var m model
+	m.listPop = newListPopup(sessions.ListOwner{Name: "root"})
+	m.launchRecs.Parents = make(map[string]sessions.ParentRec)
+	m.lists.Sessions = make(map[string]*sessions.SessionLists)
+	for i := range 1000 {
+		name := fmt.Sprintf("leaf-%04d", i)
+		m.launchRecs.Parents[name] = sessions.ParentRec{Child: name, ChildID: name, Parent: "root"}
+		m.lists.Sessions["old-"+name] = &sessions.SessionLists{OwnerID: name, Lists: map[string]*sessions.List{"todos": {Items: []sessions.Item{{ID: 1, Text: "water plants"}}}}}
+	}
+	for _, cold := range []bool{true, false} {
+		b.Run(fmt.Sprintf("reload=%t", cold), func(b *testing.B) {
+			if m.listTabCount("todos") != 1000 {
+				b.Fatal("missing rows")
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				if cold {
+					m.resetListTabs()
+				}
+				if len(m.listTabRows("todos")) != m.listTabCount("todos") {
+					b.Fatal("count mismatch")
+				}
+			}
+		})
+	}
+}

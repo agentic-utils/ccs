@@ -162,6 +162,7 @@ type model struct {
 	peerNotes        *peerLabelCache               // memoised peerLabels for the selected conversation
 	kidPRs           *childPRCache                 // memoised childPRs for the selected conversation
 	hits             *hitCounter                   // memoised per-query hit counts, keyed by SessionID
+	searchPending    bool                          // an edit is waiting for the scan to finish or the first matches to arrive
 	lastFilterQuery  string                        // lowercased query the current m.filtered was built from
 	live             map[string]bool               // SessionIDs attached to a running claude process
 	livePIDs         map[string]int                // live SessionID -> claude pid (for its session file and socket)
@@ -774,6 +775,13 @@ func initialModel(items []listItem, filterQuery string, claudeFlags []string) mo
 	m.paletteInput = palette
 	m.updateFilter()
 	return m
+}
+
+func (m *model) firstSearchResult() {
+	m.cursor, m.listTop, m.previewScroll = 0, 0, 0
+	m.listFree, m.chatFocus = false, false
+	m.restoreSel, m.restoreFrom = "", ""
+	m.searchPending = m.searching() && (m.restPending > 0 || !m.refreshStarted.IsZero() || len(m.filtered) == 0)
 }
 
 func (m *model) updateFilter() {
@@ -1758,6 +1766,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if _, isKey := msg.(tea.KeyMsg); isKey && n.listFree && (n.selectedSession() != selBefore || n.textInput.Value() != queryBefore) {
 		n.listFree = false // a key moved the selection or the search: show the selection again
 	}
+	if n.textInput.Value() == queryBefore && n.searchPending && (n.selectedSession() != selBefore || n.listFree || n.chatFocus) {
+		switch msg.(type) {
+		case tea.KeyMsg, tea.MouseMsg:
+			n.searchPending = false
+		}
+	}
 	n.noteUserPick(msg, selBefore)
 	if wake := n.wakeIfUsed(msg, wasIdle); wake != nil {
 		cmd = tea.Batch(cmd, wake)
@@ -1777,6 +1791,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		n.sortList()
 		sorted = true
+	}
+	// A delayed scan can supply a better match. Once it lands, ordinary
+	// refreshes keep the selected session as usual.
+	if n.searchPending && (m.restPending > 0 && n.restPending == 0 ||
+		!m.refreshStarted.IsZero() && n.refreshStarted.IsZero() ||
+		len(m.filtered) == 0 && len(n.filtered) > 0) {
+		n.firstSearchResult()
 	}
 	if settle := n.noteSelection(); settle != nil {
 		cmd = tea.Batch(cmd, settle)
@@ -3599,6 +3620,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.textInput.Value() != "" {
 				m.textInput.SetValue("")
 				m.updateFilter()
+				m.firstSearchResult()
 			}
 			if m.cursor != 0 {
 				m.cursor, m.previewScroll = 0, 0
@@ -3822,6 +3844,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			stats.Record("tui.search", stats.Key) // a search begun, never its words
 		}
 		m.updateFilter()
+		m.firstSearchResult()
 	}
 	return m, cmd
 }

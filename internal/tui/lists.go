@@ -48,6 +48,7 @@ func (m *model) reloadLists() {
 	}
 	m.listsMod, m.listsLoaded = mod, true
 	m.lists = sessions.LoadLists()
+	m.resetListTabs()
 	m.recountTree()
 }
 
@@ -333,7 +334,44 @@ func wrapPlain(s string, width int) []string {
 // tab is drawn as the link tabs are (filter box, cursor, n/N beside the
 // tabs), from listTabRows.
 type listPopup struct {
+	tabs  map[sessions.ListOwner]*listTabData
 	owner sessions.ListOwner // owner.List is the list shown
+}
+
+// Cache the ordered items and count together for this popup. Live labels
+// and expiring blockers are still rendered from current state on each draw.
+type listTabData struct {
+	own    []sessions.Item
+	groups []sessions.TreeList
+	count  int
+}
+
+// Replace the popup on either snapshot change so older model copies
+// cannot populate the new cache with stale items.
+func (m *model) resetListTabs() {
+	if p := m.listPop; p != nil {
+		m.listPop = &listPopup{owner: p.owner}
+	}
+}
+
+func (m model) listTabData(name string) *listTabData {
+	p := m.listPop
+	key := p.owner
+	key.List = name
+	if d := p.tabs[key]; d != nil {
+		return d
+	}
+	_, s := m.lists.Find(key.Name, key.ID)
+	l := s.List(name)
+	d := &listTabData{own: l.Sorted(), count: l.OpenCount(), groups: m.lists.TreeOpen(m.launchRecs, key.Name, key.ID, name)}
+	for _, g := range d.groups {
+		d.count += len(g.Items)
+	}
+	if p.tabs == nil {
+		p.tabs = make(map[sessions.ListOwner]*listTabData)
+	}
+	p.tabs[key] = d
+	return d
 }
 
 // newListPopup is o's lists for the ^O popup, on its todos.
@@ -392,9 +430,9 @@ func (m model) listTabRows(name string) []linkItem {
 	if p == nil {
 		return nil
 	}
-	_, s := m.lists.Find(p.owner.Name, p.owner.ID)
+	data := m.listTabData(name)
 	var out []linkItem
-	for _, t := range s.List(name).Sorted() {
+	for _, t := range data.own {
 		lead := fmt.Sprintf("%s #%d %s", itemBox(t, ""), t.ID, blockedTag(t))
 		text := t.Text
 		if !t.Open() {
@@ -402,7 +440,7 @@ func (m model) listTabRows(name string) []linkItem {
 		}
 		out = append(out, linkItem{url: t.Link, text: lead + text + itemExtras(t), item: newListDetail(lead, t)})
 	}
-	groups := m.lists.TreeOpen(m.launchRecs, p.owner.Name, p.owner.ID, name)
+	groups := data.groups
 	if len(groups) == 0 {
 		return out
 	}
@@ -428,12 +466,7 @@ func (m model) listTabCount(name string) int {
 	if p == nil {
 		return 0
 	}
-	_, s := m.lists.Find(p.owner.Name, p.owner.ID)
-	n := s.List(name).OpenCount()
-	for _, g := range m.lists.TreeOpen(m.launchRecs, p.owner.Name, p.owner.ID, name) {
-		n += len(g.Items)
-	}
-	return n
+	return m.listTabData(name).count
 }
 
 // recountTree works out treeTodos again, from the lists and the launch

@@ -144,6 +144,7 @@ func (m *model) applyCloudDismissed(msg cloudDismissedMsg) {
 	}
 	m.cloud.Sessions = slices.DeleteFunc(m.cloud.Sessions, func(s sessions.CloudSession) bool { return s.ID == msg.id })
 	m.launchRecs = sessions.CloudParents(sessions.LoadParents(), m.cloud, cloudRowID)
+	m.resetListTabs()
 	m.applyCloud()
 	m.note(msg.name + " is off the list; it carries on on claude.ai if it was still running")
 }

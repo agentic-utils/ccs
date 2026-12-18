@@ -19,5 +19,9 @@ jobs:
       - name: Run tests
         run: go test -race -v -cover ./...
 
+      - name: Benchmark list scrolling on pull requests
+        if: github.event_name == 'pull_request'
+        run: go test -run '^$' -bench '^BenchmarkListTabScroll$' -benchtime=300ms ./internal/tui
+
       - name: Build
         run: go build -o ccs .

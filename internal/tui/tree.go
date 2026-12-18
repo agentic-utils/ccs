@@ -44,6 +44,7 @@ func (m *model) reloadParents() {
 	// Cloud sessions nest by records of their own, never written to
 	// launch-parents.json.
 	m.launchRecs = sessions.CloudParents(sessions.LoadParents(), m.cloud, cloudRowID)
+	m.resetListTabs()
 	m.launchResN = -1
 	m.recountTree()
 }

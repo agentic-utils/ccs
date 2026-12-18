@@ -128,7 +128,7 @@ func TestFoldKeepsTriggerAndSkipsSingleSteps(t *testing.T) {
 			t.Errorf("%q should show (the note that started the turn stays):\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, "▸") {
+	if strings.Contains(got, " steps") {
 		t.Errorf("prose alone should never fold:\n%s", got)
 	}
 }

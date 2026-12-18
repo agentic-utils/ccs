@@ -3553,6 +3553,12 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					return m, m.openFromList(m.focusCmd(m.filtered[m.cursor].conv))
 				}
 				if m.selectedLive() {
+					// Drafting during a suspected approval must never type into
+					// its tab, including through the ! and / command paths.
+					if m.waitSignal(m.filtered[m.cursor].conv) == waitPrompt {
+						m.errorMsg = "Not sent: check the prompt in its tab first"
+						return m, nil
+					}
 					if cmd, done := m.commandLine(); done { // ! and / lines: only ever from a key pressed here
 						return m, cmd
 					}

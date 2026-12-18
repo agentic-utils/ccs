@@ -1140,3 +1140,27 @@ func TestJoinedTypedMessageArrived(t *testing.T) {
 		t.Error("a socket send ending another line isn't delivered")
 	}
 }
+
+func TestDraftDuringPossibleApproval(t *testing.T) {
+	m := chatModel(t)
+	m.applyStats(map[string]sessions.SessionStat{"live": waiting(time.Now(), sessions.ApprovalProbably)})
+	m = moveTo(t, m, "live")
+	m.filtered[m.cursor].conv.Kind = transcript.KindCodex
+	m.sendNote = map[string]string{"live": "✓ Delivered to example (typed, as you)"}
+	for _, draft := range []string{"hello", "/compact", "!echo hello"} {
+		m.chatInput.SetValue(draft)
+		if view := strip2(m.chatView()); m.chatRows() != 4 || !m.chatFocus || !strings.Contains(view, "possible approval") || !strings.Contains(view, draft) {
+			t.Fatalf("focus=%v rows=%d view=%q", m.chatFocus, m.chatRows(), view)
+		}
+		next, cmd := m.update(tea.KeyMsg{Type: tea.KeyEnter})
+		got := next.(model)
+		if cmd != nil || got.sending || got.chatInput.Value() != draft || got.errorMsg == "" {
+			t.Fatalf("expected refused send with draft %q retained", draft)
+		}
+	}
+	m.chatStatus["live"] = waiting(time.Now(), "input needed")
+	m.paneAt = time.Now().Add(time.Minute)
+	if view := strip2(m.chatView()); !m.boxHidden() || strings.Contains(view, "Delivered") || !strings.Contains(view, "tab") {
+		t.Fatalf("tab-only wait: %q", view)
+	}
+}

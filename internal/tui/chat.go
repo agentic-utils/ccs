@@ -140,7 +140,19 @@ func fitPane(lines []string, n int) []string {
 // boxHidden: the selected session waits on a menu or prompt, which holds any
 // message until it's answered, so the bottom pane shows the question instead.
 func (m model) boxHidden() bool {
-	return m.selectedLive() && m.waitSignal(m.filtered[m.cursor].conv) == waitPrompt
+	if !m.selectedLive() {
+		return false
+	}
+	conv := m.filtered[m.cursor].conv
+	// A guessed approval with nothing to show still allows drafting.
+	// Keep waitSignal intact for notifications and delivery safeguards.
+	return m.waitSignal(conv) == waitPrompt && !m.possibleApproval(conv)
+}
+
+func (m model) possibleApproval(conv transcript.Conversation) bool {
+	id := conv.SessionID
+	return m.chatStatus[id].WaitingFor == sessions.ApprovalProbably &&
+		m.heldPrompt[id].ID == "" && conv.Pending == nil && len(conv.Questions()) == 0
 }
 
 // chatAsk is the selected session's question menu (or permission request)
@@ -628,12 +640,8 @@ func (m model) chatBox(conv transcript.Conversation, in textinput.Model, focus b
 		left = "\033[90m  sent: " + chatSnippet(m.pending[id], width-48) + " · Claude sees it after its current step\033[0m"
 	case m.pending[id] != "":
 		left = "\033[90m  sent: " + chatSnippet(m.pending[id], width-40) + "\033[0m"
-	case m.sendNote[id] != "":
-		left = "  " + m.sendNote[id]
-	case m.starting[id] != (sessions.ResumeStart{}):
-		left = "\033[" + amber + "m  " + startingText + ": " + keyEnter + " opens it\033[0m"
-	case m.chatStatus[id].WaitingFor == sessions.ApprovalProbably && m.heldPrompt[id].ID == "" && len(conv.Questions()) == 0 && conv.Pending == nil:
-		left = "\033[1;" + amber + "m  ? possible approval · " + keyEnter + " opens its tab to check\033[0m"
+	case st.Status == "waiting" && m.possibleApproval(conv):
+		left = "\033[1;" + amber + "m  ? possible approval · draft only · Esc then " + keyEnter + " opens its tab to check\033[0m"
 	case m.chatStatus[id].Status == "waiting" && m.heldPrompt[id].ID == "" && m.heldPending(id): // its held copy is due, or was just answered (heldGrace)
 		left = heldPendingLine
 	case m.chatStatus[id].Status == "waiting" && m.heldPrompt[id].ID == "" && len(conv.Questions()) == 0 && conv.Pending == nil:
@@ -641,6 +649,10 @@ func (m model) chatBox(conv transcript.Conversation, in textinput.Model, focus b
 		// this one isn't in it yet): the line says where it is. A question
 		// that is drawn says it in its box's footer (askLines).
 		left = "\033[1;" + amber + "m  ? " + waitingLine(conv, m.notHeldWhy(conv)) + "\033[0m"
+	case m.sendNote[id] != "":
+		left = "  " + m.sendNote[id]
+	case m.starting[id] != (sessions.ResumeStart{}):
+		left = "\033[" + amber + "m  " + startingText + ": " + keyEnter + " opens it\033[0m"
 	}
 	width = full
 	// The key hints go before a note beside the line is cut for them.

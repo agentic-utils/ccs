@@ -229,3 +229,34 @@ func TestStepsKeyAndClick(t *testing.T) {
 		t.Error("^T S again shows every step, saved")
 	}
 }
+
+func TestExpandedToolIndent(t *testing.T) {
+	c := foldConv()
+	c.FoldSteps = true
+	c.Tools[0].Arg = strings.Repeat("x", 48)
+	const width = 36
+	closed := buildPreviewLines(c, "", width)
+	for i, line := range closed {
+		id, ok := foldIn(line)
+		if !ok {
+			continue
+		}
+		c.OpenSteps = map[int]bool{id: true}
+		open := buildPreviewLines(c, "", width)
+		if got, ok := foldIn(open[i]); !ok || got != id {
+			t.Fatal("lost fold target")
+		}
+		body := strip2(strings.Join(open, "\n"))
+		for _, want := range []string{"\n  ▾ 3 steps", "\n    ● Bash(" + strings.Repeat("x", 24) + "\n      " + strings.Repeat("x", 24) + ")", "\n    ● Read(", "\n    ● Edit(", "\n● Looking at the code.", "\n● Done: the login flow works."} {
+			if !strings.Contains(body, want) {
+				t.Errorf("missing %q in %s", want, body)
+			}
+		}
+		delete(c.OpenSteps, id)
+		if !slices.Equal(closed, buildPreviewLines(c, "", width)) || strings.Contains(strings.Join(closed, ""), c.Tools[1].Arg) {
+			t.Fatal("collapse did not restore hidden steps")
+		}
+		return
+	}
+	t.Fatal("missing fold")
+}

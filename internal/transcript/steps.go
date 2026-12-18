@@ -168,7 +168,7 @@ type FoldMark struct {
 }
 
 // FoldPlan is what folding hides of the items a build draws, by place:
-// Hide the items hidden, In the place of the mark each hidden item folds
+// Hide the items hidden, In the place of the mark each grouped item folds
 // into, Marks the fold lines, and OpenAt, the message whose loop step draws
 // the first item of the last stretch, still open (no anchor after it yet):
 // a build carries on from there next time (-1 for none).
@@ -248,11 +248,10 @@ func (p *FoldPlan) fold(conv Conversation, run []FoldItem, closed bool) {
 	open := conv.OpenSteps[id]
 	at := rest[0].Place
 	p.Marks[at] = FoldMark{N: len(rest), ID: id, Open: open}
-	if open {
-		return
-	}
 	for _, it := range rest {
-		p.Hide[it.Place] = true
+		if !open {
+			p.Hide[it.Place] = true
+		}
 		p.In[it.Place] = at
 	}
 }

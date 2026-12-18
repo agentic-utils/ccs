@@ -2498,8 +2498,9 @@ type SessionStat struct {
 	// and PendingAt when it began: neither CLI records an approval wait, so
 	// GuessApproval works one out from these. Unset for Claude Code, whose
 	// session file says waiting itself.
-	Pending   string
-	PendingAt time.Time
+	Pending            string
+	PendingAt          time.Time
+	ambiguousCodexCall bool // open without explicit escalation, queue only
 }
 
 // SessionFile is the part of ~/.claude/sessions/<pid>.json ccs uses.
@@ -3258,7 +3259,7 @@ func (c *codexCwdCache) forgetBut(tuis []codexTUI, starts map[int]time.Time) {
 func CodexStat(path string) SessionStat {
 	st := codexTurnStat(path)
 	if st.Status == "busy" {
-		st.Pending, st.PendingAt = codexOpenCall(path)
+		st.Pending, st.PendingAt, st.ambiguousCodexCall = codexOpenCall(path)
 	}
 	if at, ok := codexAskOpen(path); ok {
 		st.Status, st.Since, st.Pending, st.PendingAt = "waiting", at, "AskUserQuestion", at
@@ -3336,29 +3337,28 @@ func codexAskOpen(path string) (time.Time, bool) {
 	return oldest, len(open) > 0
 }
 
-// codexOpenCall is the oldest potential approval call in the
-// tail of the rollout at path that has no output yet, and when it was
-// written; "" when every call has one. Calls before the turn's task_started don't
-// count.
-func codexOpenCall(path string) (string, time.Time) {
+// codexOpenCall prefers the oldest explicit escalation over ordinary
+// parallel work. The final result marks a call with no approval evidence.
+func codexOpenCall(path string) (string, time.Time, bool) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", time.Time{}
+		return "", time.Time{}, false
 	}
 	defer f.Close()
 	if info, err := f.Stat(); err == nil && info.Size() > 256<<10 {
 		f.Seek(info.Size()-256<<10, 0)
 	}
 	type call struct {
-		name string
-		at   time.Time
+		explicit bool
+		name     string
+		at       time.Time
 	}
 	open := map[string]call{}
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 1<<20), 64<<20)
 	for sc.Scan() {
 		b := sc.Bytes()
-		if !bytes.Contains(b, []byte(`"call_id"`)) && !bytes.Contains(b, []byte(`"task_started"`)) {
+		if !bytes.Contains(b, []byte(`"call_id"`)) && !bytes.Contains(b, []byte(`"event_msg"`)) {
 			continue
 		}
 		var rec struct {
@@ -3375,27 +3375,29 @@ func codexOpenCall(path string) (string, time.Time) {
 			continue
 		}
 		switch p := rec.Payload; p.Type {
-		case "task_started":
+		case "task_started", "task_complete", "turn_aborted":
 			clear(open)
 		case "function_call", "custom_tool_call":
 			at, _ := time.Parse(time.RFC3339Nano, rec.Timestamp)
-			// A timer between short commands leaves no child process.
-			// Exclude it before selecting the oldest parallel call.
-			if codexTimedWait(p.Name, p.Input) || codexTimedWait(p.Name, p.Arguments) {
+			if p.CallID == "" || at.IsZero() {
 				continue
 			}
-			open[p.CallID] = call{transcript.CleanText(p.Name), at}
+			explicit := codexEscalation(p.Name, p.Input, p.Arguments)
+			if !explicit && (codexTimedWait(p.Name, p.Input) || codexTimedWait(p.Name, p.Arguments)) {
+				continue
+			}
+			open[p.CallID] = call{explicit, transcript.CleanText(p.Name), at}
 		case "function_call_output", "custom_tool_call_output":
 			delete(open, p.CallID)
 		}
 	}
 	var oldest call
 	for _, c := range open { // parallel calls: the one open longest
-		if oldest.name == "" || c.at.Before(oldest.at) {
+		if oldest.name == "" || (c.explicit && !oldest.explicit) || (c.explicit == oldest.explicit && c.at.Before(oldest.at)) {
 			oldest = c
 		}
 	}
-	return oldest.name, oldest.at
+	return oldest.name, oldest.at, oldest.name != "" && !oldest.explicit
 }
 
 // codexTurnStat is CodexStat's status and time, from the turn events alone.
@@ -3439,7 +3441,7 @@ func codexTurnStat(path string) SessionStat {
 // probably waiting on an approval (GuessApproval), which typed keys could
 // answer.
 func DeliverCodexMessage(pid int, id, name, text string, verified bool) (string, error) {
-	if verified && pid > 0 && !hasControlRune(text) && !codexAwaitsApproval(pid, id) {
+	if verified && pid > 0 && !hasControlRune(text) && !codexNeedsQueue(id) {
 		where, err := TypeKeys(pid, text, true)
 		switch {
 		case where != "" && err == nil:
@@ -3453,11 +3455,18 @@ func DeliverCodexMessage(pid int, id, name, text string, verified bool) (string,
 	return DeliverCodex(id, name, text)
 }
 
-// codexAwaitsApproval: Codex thread id, in pid, is probably waiting on an
-// approval. Stubbed in tests.
-var codexAwaitsApproval = func(pid int, id string) bool {
+func codexNeedsQueue(id string) bool {
 	path := transcript.CodexRollout(id)
-	return path != "" && GuessApproval(CodexStat(path), pid, time.Now()).WaitingFor == ApprovalProbably
+	if path == "" {
+		return false
+	}
+	return codexQueueOnly(CodexStat(path))
+}
+
+// An open tool can still prompt without declaring escalation. Never
+// send keystrokes into an uncertain prompt, even during the grace period.
+func codexQueueOnly(st SessionStat) bool {
+	return st.Status == "waiting" || st.Pending != ""
 }
 
 func hasControlRune(s string) bool {

@@ -22,9 +22,7 @@ var recentPatterns struct {
 }
 
 func patternFor(raw string) *searchPattern {
-	// Keep word-start matching and filter parsing for ordinary queries.
-	// A dot alone in a path is usually part of a file name.
-	if !strings.ContainsAny(raw, `^$|()[]{}*+?\`) && (!strings.Contains(raw, ".") || strings.Contains(raw, "/")) {
+	if raw == "" {
 		return nil
 	}
 	recentPatterns.Lock()
@@ -101,4 +99,34 @@ func (p *searchPattern) highlight(s string) string {
 	}
 	b.WriteString(s[last:])
 	return b.String()
+}
+
+// sessionQuery removes recognised filters without folding case or
+// normalising spaces inside the expression. Keep each free run verbatim.
+func sessionQuery(raw string) transcript.Query {
+	var q transcript.Query
+	start, end := -1, 0
+	for _, word := range strings.Fields(raw) {
+		i := end + strings.Index(raw[end:], word)
+		if strings.Contains(word, ":") {
+			token := transcript.ParseQuery(word)
+			if len(token.Words) == 0 {
+				if start >= 0 {
+					q.Words = append(q.Words, raw[start:end])
+					start = -1
+				}
+				q.Filters = append(q.Filters, token.Filters...)
+				end = i + len(word)
+				continue
+			}
+		}
+		if start < 0 {
+			start = i
+		}
+		end = i + len(word)
+	}
+	if start >= 0 {
+		q.Words = append(q.Words, raw[start:end])
+	}
+	return q
 }

@@ -182,6 +182,7 @@ type model struct {
 	paneAt           time.Time               // when Update last finished: the bottom pane's clock (paneNow)
 	heldAnswered     map[string]answeredWait // the wait each held prompt ccs answered was part of: hidden while the status still reports it
 	heldGone         map[string]time.Time    // when each session's held prompt left the list (answered, sent back): its status may still say waiting
+	searchQuestion   string                  // prompt explicitly focused over a non-empty query
 	heldFocus        bool                    // the bottom pane's held prompt has the keys
 	heldAutoAt       time.Time               // when an auto-select focused it (zero: by hand, or the guard has passed)
 	heldNote         string                  // the pane's last held-prompt outcome
@@ -609,11 +610,11 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 		}
 	case tea.MouseButtonLeft:
 		if msg.Y == 1 && !bandAbove { // the search row
-			m.chatFocus = false
+			m.chatFocus, m.heldFocus = false, false
 			return m
 		}
-		if _, _, held := m.selectedHeld(); held && m.chatRows() > 0 && msg.Y >= m.height-m.chatRows() && msg.X >= paneX { // the held prompt's pane
-			m.heldFocus, m.heldAutoAt = true, time.Time{}
+		if h, _, held := m.selectedHeld(); held && m.chatRows() > 0 && msg.Y >= m.height-m.chatRows() && msg.X >= paneX { // the held prompt's pane
+			m.focusHeldPane(h)
 			return m
 		}
 		if m.chatRows() > 0 && !m.boxHidden() && msg.Y >= m.height-3 && msg.X >= paneX { // the message box
@@ -1821,11 +1822,17 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// Esc, behind the guard (heldGuard), so keys still being typed into the
 	// search (a backspace, then Enter) are dropped rather than answer it.
 	if n.textInput.Value() != "" {
-		n.heldFocus = false
-	} else if m.textInput.Value() != "" {
+		h, _, drawn := n.heldDrawn()
+		if !drawn || n.textInput.Value() != queryBefore || n.selectedSession() != selBefore || n.searchQuestion != h.ID {
+			n.heldFocus = false
+		}
+	} else if queryBefore != "" {
 		if h, _, ok := n.selectedHeld(); ok && n.menuLeft != h.ID {
 			n.heldAutoAt = heldNow()
 		}
+	}
+	if !n.heldFocus || n.textInput.Value() == "" {
+		n.searchQuestion = ""
 	}
 	n.showMenu(n.heldShown())
 	n.noteReview()
@@ -3644,10 +3651,12 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.chatFocus = true
 				return m, nil
 			}
-			if _, _, held := m.selectedHeld(); held { // answer it here (it's in its tab too)
+			if h, _, held := m.selectedHeld(); held { // answer it here (it's in its tab too)
 				stats.Record("tui.held_pane", stats.Key)
-				m.clearSearchKeepingSelection()
-				m.heldFocus, m.heldAutoAt = true, time.Time{}
+				if len(h.Questions) == 0 {
+					m.clearSearchKeepingSelection()
+				}
+				m.focusHeldPane(h)
 				return m, nil
 			}
 			// A live session's tab is focused, not resumed again (resumeCmd checks).
@@ -4034,6 +4043,8 @@ func (m model) shortcuts() [][2]string {
 		add(m.heldPreviewScrolls(), "pgup/dn", "a preview taller than its box: scroll it (the mouse wheel over it too); it starts at the top for each option")
 		add(true, keyEsc, "back to the list, keeping your answers (→ or tab returns to the menu)")
 		add(true, "^P ^N", "move the list, menu or not; any other letter types in the search")
+	case live && m.boxHidden() && m.textInput.Value() != "" && len(m.heldPrompt[m.filtered[m.cursor].conv.SessionID].Questions) > 0:
+		add(true, keyEnter, "focus the question without clearing the search (esc returns to search)")
 	case live && m.boxHidden() && m.heldPrompt[m.filtered[m.cursor].conv.SessionID].ID != "":
 		add(true, "→ "+keyEnter, "answer the prompt ccs holds for it, here: its question's menu, or its permission menu (yes, yes and don't ask again, no); it's in its tab too, and the first answer wins. Enter from a search clears the search first")
 	case live && m.boxHidden():

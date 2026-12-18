@@ -180,3 +180,40 @@ func TestMenuShortReviewSendsAtOnce(t *testing.T) {
 		t.Fatalf("a review that fits sends on Enter: %+v\n%s", *calls, strip2(m.View()))
 	}
 }
+
+func TestFilteredQuestionFocus(t *testing.T) {
+	for _, answer := range []string{"Green", "j2"} {
+		t.Run(answer, func(t *testing.T) {
+			m, calls, tick := menuPane(t, colour())
+			m = keyType(m, tea.KeyEsc)
+			for _, k := range []string{"b", "u", "s", "y"} {
+				m = press(m, k)
+			}
+			tick(time.Second)
+			if m.selectedSession() != "live" || !m.searchHasKeys() || !strings.Contains(strip2(m.View()), "focus question") {
+				t.Fatalf("expected a filtered question with a focus hint:\n%s", strip2(m.View()))
+			}
+			m = keyType(keyType(m, tea.KeyLeft), tea.KeyRight)
+			m = redraw(keyType(m, tea.KeyEnter))
+			tick(time.Second)
+			if !m.heldKeysActive() || len(*calls) != 0 || m.textInput.Value() != "busy" {
+				t.Fatal("Enter should only focus the question")
+			}
+			if answer == "Green" {
+				m = keyType(m, tea.KeyDown)
+			} else {
+				m = press(press(keyType(m, tea.KeyUp), "j"), "2")
+				m = keyType(m, tea.KeyEsc)
+				if !m.searchHasKeys() || len(*calls) != 0 || m.textInput.Value() != "busy" {
+					t.Fatal("Esc should return to the unchanged query without sending")
+				}
+				m = keyType(m, tea.KeyEnter)
+				tick(time.Second)
+			}
+			m = keyType(m, tea.KeyEnter)
+			if len(*calls) != 1 || strings.Join((*calls)[0].labels[0], "") != answer || m.selectedSession() != "live" || m.textInput.Value() != "busy" {
+				t.Fatalf("answer %q: calls %+v, session %q, query %q", answer, *calls, m.selectedSession(), m.textInput.Value())
+			}
+		})
+	}
+}

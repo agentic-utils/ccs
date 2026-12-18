@@ -506,7 +506,9 @@ func (m model) heldPaneLines(h mcp.HeldPrompt) []string {
 	case m.heldNote != "" && (m.heldNoteFor == "" || m.heldNoteFor == h.Session):
 		lines = append(lines, "\033[90m"+m.heldNote+"\033[0m")
 	}
-	if !active {
+	if !active && len(h.Questions) > 0 && m.textInput.Value() != "" {
+		lines = append(lines, paneHints(keyEnter, "focus question", keyEsc, "back to search"))
+	} else if !active {
 		lines = append(lines, paneHints("→", "answer it here", keyEnter, "the same", openTabKey, "its tab"))
 	}
 	return lines
@@ -516,6 +518,14 @@ func (m model) heldPaneLines(h mcp.HeldPrompt) []string {
 func (m model) heldPermissionShown() bool {
 	h, ok := m.heldShown()
 	return ok && len(h.Questions) == 0
+}
+
+// Only an explicit click or Enter can transfer a search to this question.
+func (m *model) focusHeldPane(h mcp.HeldPrompt) {
+	m.heldFocus, m.heldAutoAt = true, time.Time{}
+	if len(h.Questions) > 0 && m.textInput.Value() != "" {
+		m.searchQuestion = h.ID
+	}
 }
 
 // heldKeysActive: the menu (or a permission prompt's keys) takes keys now,
@@ -534,10 +544,8 @@ func (m model) heldKeysActive() bool {
 	if !ok {
 		return false
 	}
-	// A search being typed has the keys, whatever focused the menu before:
-	// Enter or a digit there must never answer the prompt.
 	if m.textInput.Value() != "" {
-		return false
+		return m.heldFocus && m.searchQuestion != "" && m.searchQuestion == h.ID
 	}
 	if m.heldFocus {
 		return true

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/bubbles/cursor"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
@@ -101,5 +102,45 @@ func TestPopupIdleFrameStill(t *testing.T) {
 	m := openPop(hubModel(t))
 	if a, b := m.View(), m.View(); a != b {
 		t.Error("the popup's frame changed with nothing happening")
+	}
+}
+
+func TestFilterCaretDuringNavigation(t *testing.T) {
+	for _, tab := range []string{tabPRs, "list:todos", "board"} {
+		t.Run(tab, func(t *testing.T) {
+			board := tab == "board"
+			var m model
+			if board {
+				stubBoard(t, false)
+				stubPage(t)
+				m = listType(openBoardKey(t, listModel(t)), "/")
+			} else {
+				m = openPop(hubModel(t))
+				m.switchTab(tab)
+			}
+			navigating := func() bool {
+				if board {
+					return m.prScr.filtering && m.prScr.navigating
+				}
+				return m.linksNavigating
+			}
+			for i, want := range []string{"a", "ac"} {
+				if i == 0 {
+					m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+				} else {
+					next, _ := m.Update(tea.MouseMsg{X: 2, Y: 6, Button: tea.MouseButtonWheelUp, Action: tea.MouseActionPress})
+					m = next.(model)
+				}
+				next, _ := m.Update(cursor.BlinkMsg{})
+				m = next.(model)
+				if !navigating() {
+					t.Fatal("caret visible after row movement and blink")
+				}
+				m = listType(m, want[i:])
+				if in := m.keyboardBox(); navigating() || in == nil || in.Value() != want {
+					t.Fatalf("expected active filter with %q", want)
+				}
+			}
+		})
 	}
 }

@@ -91,6 +91,7 @@ func (m *model) openPopup() {
 			want = tabs[i]
 		}
 	}
+	m.linksNavigating = false
 	m.switchTab(want)
 }
 
@@ -240,6 +241,7 @@ func (m model) popKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 	default:
+		m.linksNavigating = false
 		before := m.linksInput.Value()
 		var cmd tea.Cmd
 		m.linksInput, cmd = editKey(m.linksInput, msg)

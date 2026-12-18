@@ -1578,6 +1578,7 @@ func (m model) linksView() linksLayout {
 // highlighted item taller than the list scrolls within itself a row at a
 // time first (n of ±1: the arrows and the wheel), so all of it can be read.
 func (m *model) moveLinks(n int) {
+	m.linksNavigating = true
 	if l := m.linksView(); l.overflows() && (n == 1 || n == -1) {
 		sub := min(max(m.linksSub, 0), l.curLines()-l.rows)
 		if sub+n >= 0 && sub+n <= l.curLines()-l.rows {
@@ -1687,6 +1688,7 @@ func (m model) linksMouse(msg tea.MouseMsg) model {
 	}
 	switch {
 	case row == linksFilterRow:
+		m.linksNavigating = false
 		if p := col - ansi.StringWidth(m.linksInput.Prompt); p >= 0 && ansi.StringWidth(m.linksInput.Value()) < l.width-4-ansi.StringWidth(m.linksInput.Prompt) {
 			m.linksInput.SetCursor(p) // the box isn't scrolled sideways, so a column is a character
 		}
@@ -1736,6 +1738,10 @@ func (m model) linkTabBody(l linksLayout) string {
 	list := isListTab(m.linksTab)
 	var b strings.Builder
 	in := m.linksInput
+	// Blur only the copy so the next edit reaches the focused input.
+	if m.linksNavigating {
+		in.Blur()
+	}
 	in.Width = width - 4
 	b.WriteString(in.View() + "\n\n")
 	top, size, bar := scrollThumb(len(l.disp), start, end-start)

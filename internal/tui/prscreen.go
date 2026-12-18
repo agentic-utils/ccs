@@ -74,6 +74,7 @@ type prScreen struct {
 	sel           string // the selected PR's address
 	top           int    // the first list row in view
 	filter        textinput.Model
+	navigating    bool // moving through rows with the filter still open
 	filtering     bool // the filter box has the keys
 	pane          bool // the right pane has the keys
 	pageScroll    int
@@ -441,8 +442,10 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			sc.filtering = false
 			return m, nil
 		case "up", "down", "ctrl+p", "ctrl+n":
+			sc.navigating = true
 			return m, m.moveScreen(map[string]int{"up": -1, "ctrl+p": -1, "down": 1, "ctrl+n": 1}[k])
 		}
+		sc.navigating = false
 		before := sc.filter.Value()
 		var cmd tea.Cmd
 		sc.filter, cmd = editKey(sc.filter, msg)
@@ -575,6 +578,7 @@ func (m model) prListKey(k string) (tea.Model, tea.Cmd) {
 	case "end", "G":
 		return m, m.moveScreen(1 << 20)
 	case "/":
+		sc.navigating = false
 		sc.filtering = true
 	case "r":
 		stats.Record("tui.pr_screen_refresh", stats.Key)
@@ -763,7 +767,7 @@ func (m model) prListPane(width, rows int) []string {
 	if sc.filtering || sc.filter.Value() != "" {
 		in := sc.filter
 		in.Width = max(width-4, 4)
-		if !sc.filtering {
+		if !sc.filtering || sc.navigating {
 			in.Blur()
 		}
 		out = append(out, " "+in.View(), "")
@@ -1389,6 +1393,7 @@ func (m model) prScreenMouse(msg tea.MouseMsg) model {
 	case tea.MouseButtonWheelUp, tea.MouseButtonWheelDown:
 		n := map[bool]int{true: -3, false: 3}[up]
 		if msg.X < lw {
+			sc.navigating = sc.filtering
 			if rows := m.prScreenRows(); len(rows) > 0 {
 				i := min(max(m.prScreenCursor(rows)+n/3, 0), len(rows)-1)
 				sc.sel, sc.pageScroll, sc.diffScroll = rows[i].url, 0, 0

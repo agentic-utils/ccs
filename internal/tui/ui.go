@@ -395,15 +395,16 @@ type model struct {
 	fetchPRsFresh func([]string) (map[string]github.PRInfo, error)
 	// Ctrl+O (hub.go): the popup of the session's PRs, lists, links in view
 	// and artifacts, a tab each; links etc. are the link tab shown.
-	linksOpen   bool
-	linksTab    string              // the tab shown (tabPRs, tabListPrefix+name...)
-	popLast     string              // the tab last shown, where ^O opens next
-	linkTabs    map[string]*linkTab // each link tab's rows, filter and cursor while open
-	links       []linkItem
-	linksInput  textinput.Model // filters the links (linksShown)
-	linksCursor int             // into linksShown
-	linksTop    int             // the first of linksShown in view (linksView keeps the cursor in it)
-	linksSub    int             // how far a highlighted list item taller than the popup's list is scrolled within itself
+	linksOpen       bool
+	linksTab        string              // the tab shown (tabPRs, tabListPrefix+name...)
+	popLast         string              // the tab last shown, where ^O opens next
+	linkTabs        map[string]*linkTab // each link tab's rows, filter and cursor while open
+	links           []linkItem
+	linksNavigating bool            // hide the caret while moving between rows
+	linksInput      textinput.Model // filters the links (linksShown)
+	linksCursor     int             // into linksShown
+	linksTop        int             // the first of linksShown in view (linksView keeps the cursor in it)
+	linksSub        int             // how far a highlighted list item taller than the popup's list is scrolled within itself
 	// Ctrl+G (board.go, prscreen.go): the PR screen, every open PR of yours
 	// from ccs prs's list, with the selected one's page.
 	prScr         *prScreen
@@ -3841,7 +3842,15 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	if _, isKey := msg.(tea.KeyMsg); !isKey {
 		if in := m.keyboardBox(); in != nil {
+			before := in.Value()
 			*in, cmd = editKey(*in, msg)
+			if in.Value() != before { // a paste, never a blink tick
+				if in == &m.linksInput {
+					m.linksNavigating = false
+				} else if m.prScr != nil && in == &m.prScr.filter {
+					m.prScr.navigating = false
+				}
+			}
 			return m, cmd
 		}
 		if m.keyboardOwned() {

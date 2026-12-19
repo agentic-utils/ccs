@@ -3161,6 +3161,10 @@ func CodexLiveSessions() map[string]LiveSession {
 			s.Start = start.UTC().Format(time.ANSIC)
 		}
 		s.Stat = GuessApproval(CodexStat(transcript.CodexRollout(thread)), t.pid, time.Now())
+		// Keep all other PIDs visible to callers requiring a unique process.
+		if prior, ok := out[thread]; ok {
+			s.Copies = append(prior.Copies, prior.PID)
+		}
 		out[thread] = s
 	}
 	CodexLiveCache.at, CodexLiveCache.Out = time.Now(), out

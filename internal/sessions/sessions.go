@@ -2236,6 +2236,11 @@ func CloseByNameID(name, id string) (string, error) {
 // offers it for reopening after a restart, even if it couldn't be stopped.
 // Each step goes to the activity log.
 func CloseSession(name string, pid int, id string) (string, error) {
+	return CloseChecked(name, pid, id, nil)
+}
+
+// CloseChecked lets an automatic close veto the signal after identity verification.
+func CloseChecked(name string, pid int, id string, check func() error) (string, error) {
 	tty := proc.TTYOf(pid)
 	if tty == "" {
 		return "", fmt.Errorf("%s (pid %d) has no terminal: an app or claude --bg started it, close it there", name, pid)
@@ -2246,6 +2251,11 @@ func CloseSession(name string, pid int, id string) (string, error) {
 	start := startOf(pid) // the process checked: a pid recycled later is never it
 	if err := SameSession(name, pid, id); err != nil {
 		return "", err
+	}
+	if check != nil {
+		if err := check(); err != nil {
+			return "", err
+		}
 	}
 	err := proc.SignalPID(pid, syscall.SIGTERM)
 	markClosed(name, id, pid) // whatever comes of it, it isn't to be reopened

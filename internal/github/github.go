@@ -1322,7 +1322,7 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 		for url, sub := range next.Subscriptions {
 			if p := sub.Last; p != nil && (p.State == "merged" || p.State == "closed") {
 				ended[url] = p.State
-				delete(next.Subscriptions, url)
+				// Keep terminal evidence until the next full poll drops retired targets.
 			}
 		}
 		next.Finished = now.Add(time.Since(began)) // now's clock, so a test's fixed now stays consistent

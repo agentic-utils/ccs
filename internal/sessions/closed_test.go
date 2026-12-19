@@ -190,3 +190,50 @@ func TestRecordOpenLeavesOutClosed(t *testing.T) {
 		t.Errorf("a mark for an ended process is kept: %v", readClosed())
 	}
 }
+
+func TestCloseRetiresEventsOnlyAfterExit(t *testing.T) {
+	for _, automatic := range []bool{false, true} {
+		t.Run(fmt.Sprintf("automatic=%t", automatic), func(t *testing.T) {
+			pid, _, _, _ := stuckClose(t, nil)
+			const id = "00000000-0000-0000-0000-000000000007"
+			root := t.TempDir()
+			old, slack := state.SettingsPath, SlackStateDir
+			state.SettingsPath = filepath.Join(root, "settings")
+			SlackStateDir = func() string { return root }
+			t.Cleanup(func() { state.SettingsPath, SlackStateDir = old, slack })
+			data := fmt.Sprintf(`{"pid":%d,"sessionId":%q,"name":"stuck"}`, pid, id)
+			if err := os.WriteFile(filepath.Join(GetSessionsDir(), fmt.Sprintf("%d.json", pid)), []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := EditEvents(id, true, func(b *EventBook) error {
+				b.Subs = []*EventCursor{{Target: "CABC:1700000000.000001"}}
+				return nil
+			}, nil); err != nil {
+				t.Fatal(err)
+			}
+			paths := []string{EventFile(id), filepath.Join(root, "subscriptions", "ccs-codex-"+id+".json")}
+			if _, err := CloseChecked("stuck", pid, id, func() error { return fmt.Errorf("veto") }); err == nil {
+				t.Fatal("ignored veto")
+			}
+			for _, path := range paths {
+				if _, err := os.Stat(path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var err error
+			if automatic {
+				_, err = CloseChecked("stuck", pid, id, func() error { return nil })
+			} else {
+				_, err = CloseSession("stuck", pid, id)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, path := range paths {
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Fatal(path, err)
+				}
+			}
+		})
+	}
+}

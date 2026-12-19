@@ -14,11 +14,9 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
-
 	"time"
 
 	"github.com/agentic-utils/ccs/internal/github"
-
 	"github.com/agentic-utils/ccs/internal/sessions"
 )
 

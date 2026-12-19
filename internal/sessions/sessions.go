@@ -2283,6 +2283,7 @@ func CloseChecked(name string, pid int, id string, check func() error) (string, 
 	} else {
 		state.LogActivity("close %s: pid %d exited", name, pid)
 	}
+	DropEvents(id)
 	if !CloseTab(tty) {
 		if TTYEmptied(tty) {
 			state.LogActivity("close %s: its tab on %s closed itself", name, tty)

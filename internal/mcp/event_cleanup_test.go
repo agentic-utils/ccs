@@ -1,0 +1,89 @@
+package mcp
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/agentic-utils/ccs/internal/sessions"
+	"github.com/agentic-utils/ccs/internal/state"
+)
+
+func TestEventCleanup(t *testing.T) {
+	root := t.TempDir()
+	old, slack := state.SettingsPath, sessions.SlackStateDir
+	state.SettingsPath = filepath.Join(root, "settings")
+	sessions.SlackStateDir = func() string { return root }
+	t.Cleanup(func() { state.SettingsPath, sessions.SlackStateDir = old, slack })
+	const first = "00000000-0000-0000-0000-000000000001"
+	const second = "00000000-0000-0000-0000-000000000002"
+	const target = "https://github.com/example/sample/pull/42"
+	listener := func(id string) string { return filepath.Join(root, "subscriptions", "ccs-codex-"+id+".json") }
+	for _, id := range []string{first, second} {
+		if err := withEvents(id, func(b *eventBook) error {
+			b.Subs = []*sessions.EventCursor{{Target: target}, {Target: sampleTarget}, {Target: target + "1", Offset: 42}}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, err := os.ReadFile(listener(second))
+	if err != nil || !strings.Contains(string(before), "1700000000.000001") {
+		t.Fatal(err, string(before))
+	}
+	done := make(chan struct{})
+	err = withEvents(first, func(b *eventBook) error {
+		b.Renewed = time.Now().Add(-time.Hour)
+		go func() { defer close(done); sessions.FinishPRs(map[string]string{target: "merged"}, time.Now()) }()
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	for _, id := range []string{first, second} {
+		if err := withEvents(id, func(b *eventBook) error {
+			if len(b.Subs) != 2 || b.Subs[0].Target != sampleTarget || b.Subs[1].Offset != 42 || len(b.Pending) != 1 {
+				t.Fatalf("cleanup %+v", b)
+			}
+			if deliverTerminal(b, func(string) error { return errors.New("retry") }) == nil || len(b.Pending) != 1 {
+				t.Fatal("lost notice")
+			}
+			return deliverTerminal(b, func(msg string) error {
+				if !strings.Contains(msg, "merged") || !strings.Contains(msg, target) {
+					t.Fatal(msg)
+				}
+				return nil
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sessions.DropEvents(first)
+	for _, path := range []string{listener(first), eventFile(first)} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatal(path, err)
+		}
+	}
+	after, err := os.ReadFile(listener(second))
+	if err != nil || string(after) != string(before) {
+		t.Fatal("other listener changed", err)
+	}
+	if err := sessions.EditEvents(second, false, func(b *eventBook) error { b.Renewed = time.Now().Add(-73 * time.Hour); return nil }, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := withEvents(second, func(b *eventBook) error {
+		if len(b.Subs)+len(b.Pending) != 0 {
+			t.Fatal("expired book revived")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(listener(second)); !os.IsNotExist(err) {
+		t.Fatal("expired listener revived")
+	}
+}

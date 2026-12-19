@@ -905,6 +905,11 @@ func WatchSessions(o github.SessionTickOpts) error {
 		if err := github.WriteEventLines(events); err != nil {
 			return err
 		}
+		for _, raw := range events {
+			if e, ok := raw.(SessionEvent); ok && e.Event == "session_ended" && e.Kind == "codex" {
+				sessions.DropEvents(e.SessionID)
+			}
+		}
 		if err := github.WriteJSON(sessionEventsPath(), prev); err != nil {
 			return err
 		}

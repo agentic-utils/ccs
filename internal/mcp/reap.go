@@ -15,7 +15,7 @@ import (
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
-// ccs watch's reaper: each session tick, a Claude Code session under a
+// ccs watch's reaper: each session tick, a Claude Code or Codex session under a
 // parent that has sat idle (or done) for ReapAfter with nothing open is
 // closed as close_session closes it: a turn to hand over, two minutes at
 // most, then stopped, its claims and children moved to its parent. One idle
@@ -177,7 +177,9 @@ var pinnedSessions = func() map[string]bool {
 // it may. The first rule that holds it is the one named.
 func reapBlock(r TriageRow, c reapContext, after time.Duration) string {
 	switch {
-	case r.Kind != "claude":
+	case r.Kind == transcript.KindCodex && (r.Status != "idle" || r.PID <= 0 || r.Session == "" || r.Name == "" || r.TodosBlocked > 0):
+		return "Codex needs a known idle process with no blocked todos"
+	case r.Kind != "claude" && r.Kind != transcript.KindCodex:
 		return r.Kind + " sessions are never closed automatically"
 	case r.Parent == "":
 		return "it has no parent (a session you started yourself is never closed automatically)"
@@ -295,7 +297,13 @@ func reapIdle(rows []TriageRow, after time.Duration, now time.Time) []string {
 		reapWG.Add(1)
 		go func(r TriageRow) {
 			defer reapWG.Done()
-			text, err := closeFn(r.Name, r.Session, why)
+			var text string
+			var err error
+			if r.Kind == transcript.KindCodex {
+				text, err = reapCodex(r, after, why)
+			} else {
+				text, err = closeFn(r.Name, r.Session, why)
+			}
 			ev := SessionEvent{At: time.Now().UTC().Format(time.RFC3339), Event: "session_reaped", Session: r.Name, SessionID: r.Session, Kind: r.Kind, Cwd: r.Cwd, Parent: r.Parent, Reason: r.Reason, Idle: r.Idle, IdleSeconds: r.IdleSeconds}
 			reapMu.Lock()
 			delete(reapBusy, r.Session)

@@ -99,7 +99,7 @@ func TestReapBlockedByEachCondition(t *testing.T) {
 		{"the orchestrator by id", func(r *TriageRow, _ *[]TriageRow) { r.Session = "id-orch" }, "orchestrator"},
 		{"the orchestrator by name", func(r *TriageRow, _ *[]TriageRow) { r.Name = "orch" }, "orchestrator"},
 		{"pinned", func(*TriageRow, *[]TriageRow) { pinned = true }, "pinned"},
-		{"Codex", func(r *TriageRow, _ *[]TriageRow) { r.Kind = "codex" }, "codex sessions are never"},
+		{"Codex", func(r *TriageRow, _ *[]TriageRow) { r.Kind = "codex" }, "Codex needs"},
 		{"agy", func(r *TriageRow, _ *[]TriageRow) { r.Kind = "agy" }, "agy sessions are never"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

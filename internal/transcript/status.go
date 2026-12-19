@@ -118,3 +118,9 @@ func (c Conversation) PendingAsk() string {
 	}
 	return strings.TrimSpace("wants to use " + c.Pending.Name + " " + ToolSummary(c.Pending.Input))
 }
+
+// CompletedAt distinguishes an actual turn completion from an abort,
+// which also looks idle in Codex's process status.
+func (c Conversation) CompletedAt(at time.Time) bool {
+	return !at.IsZero() && c.turnEnd.Equal(at) && !c.CodexBusy
+}

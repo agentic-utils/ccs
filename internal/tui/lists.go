@@ -426,13 +426,17 @@ func childrenSection(groups []sessions.TreeList) string {
 // childrenSection heading. An item's link is its row's address; the lists
 // are read only, so Enter does nothing with it.
 func (m model) listTabRows(name string) []linkItem {
+	return m.popupListRows(name, false)
+}
+
+func (m model) popupListRows(name string, fold bool) []linkItem {
 	p := m.listPop
 	if p == nil {
 		return nil
 	}
 	data := m.listTabData(name)
 	var out []linkItem
-	for _, t := range data.own {
+	add := func(t sessions.Item) {
 		lead := fmt.Sprintf("%s #%d %s", itemBox(t, ""), t.ID, blockedTag(t))
 		text := t.Text
 		if !t.Open() {
@@ -440,21 +444,36 @@ func (m model) listTabRows(name string) []linkItem {
 		}
 		out = append(out, linkItem{url: t.Link, text: lead + text + itemExtras(t), item: newListDetail(lead, t)})
 	}
-	groups := data.groups
-	if len(groups) == 0 {
-		return out
+	// Sorted puts open items first, including blocked ones.
+	own := data.own
+	for len(own) > 0 && (!fold || own[0].Open()) {
+		add(own[0])
+		own = own[1:]
 	}
-	sec := childrenSection(groups)
-	running := m.runningNames()
-	for _, g := range groups {
-		who := g.Name
-		if !running[g.Name] {
-			who += " (closed)"
+	groups := data.groups
+	if len(groups) > 0 {
+		sec := childrenSection(groups)
+		running := m.runningNames()
+		for _, g := range groups {
+			who := g.Name
+			if !running[g.Name] {
+				who += " (closed)"
+			}
+			for _, t := range g.Items {
+				lead := fmt.Sprintf("\033[90m%s ·\033[39m %s #%d %s", who, itemBox(t, ""), t.ID, blockedTag(t))
+				out = append(out, linkItem{url: t.Link, text: lead + t.Text + itemExtras(t), from: g.Name, section: sec, item: newListDetail(lead, t)})
+			}
 		}
-		for _, t := range g.Items {
-			lead := fmt.Sprintf("\033[90m%s ·\033[39m %s #%d %s", who, itemBox(t, ""), t.ID, blockedTag(t))
-			out = append(out, linkItem{url: t.Link, text: lead + t.Text + itemExtras(t), from: g.Name, section: sec, item: newListDetail(lead, t)})
+	}
+	if fold && len(own) > 0 {
+		var expanded bool
+		out, expanded = m.finishedRow(out, len(own))
+		if !expanded {
+			return out
 		}
+	}
+	for _, t := range own {
+		add(t)
 	}
 	return out
 }

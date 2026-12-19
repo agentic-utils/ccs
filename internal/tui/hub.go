@@ -45,9 +45,10 @@ const (
 // linkTab is one link tab's rows, taken when the popup opens, and its
 // filter, cursor and view while another tab is shown.
 type linkTab struct {
-	items       []linkItem
-	filter      string
-	cursor, top int
+	finishedOpen bool
+	items        []linkItem
+	filter       string
+	cursor, top  int
 }
 
 func isListTab(t string) bool { return strings.HasPrefix(t, tabListPrefix) }
@@ -234,6 +235,9 @@ func (m model) popKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "pgdown":
 		m.moveLinks(m.linksView().rows)
 	case "enter":
+		if rows := m.linksShown(); len(rows) > 0 && m.toggleFinished(rows, min(max(m.linksCursor, 0), len(rows)-1)) {
+			return m, nil
+		}
 		if list { // a list is read only: Enter opens the highlighted item's link, if it has one
 			if shown := m.linksShown(); len(shown) > 0 {
 				if u := shown[min(max(m.linksCursor, 0), len(shown)-1)].url; u != "" {

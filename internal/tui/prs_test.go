@@ -544,7 +544,13 @@ func TestPRTabCountsOpen(t *testing.T) {
 	if !strings.Contains(v, "PRs 2 ") || !strings.Contains(v, "1/3") {
 		t.Errorf("the tab counts the open PRs:\n%s", v)
 	}
-	open, head, done := strings.Index(v, "kid-b · ✗ r#3"), strings.Index(v, "─ done ─"), strings.Index(v, "+ r#1 merged")
+	if !strings.Contains(v, "▸ 1 finished") || strings.Contains(v, "+ r#1 merged") {
+		t.Fatalf("collapsed PRs: %s", v)
+	}
+	m.linksCursor = 2
+	m = pressKey(m, tea.KeyEnter)
+	v = strip2(m.View())
+	open, head, done := strings.Index(v, "kid-b · ✗ r#3"), strings.Index(v, "▾ 1 finished"), strings.Index(v, "+ r#1 merged")
 	if open < 0 || head < open || done < head {
 		t.Errorf("the done heading sits between the open and the merged:\n%s", v)
 	}

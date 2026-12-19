@@ -1376,6 +1376,7 @@ func openLinkCmd(u string) tea.Cmd {
 // a section come after those without, under a dim heading naming it,
 // drawn once before the first row of each section shown.
 type linkItem struct {
+	disclosure               bool
 	url, text, from, section string
 	item                     *listDetail // a list tab's item, drawn in full while highlighted; nil on a link tab
 }
@@ -1452,13 +1453,29 @@ func (m model) linkText(l linkItem) string {
 // linksShown is the ^O popup's links matching what's typed in it, by the
 // search's word rule over the text as shown and the address.
 func (m model) linksShown() []linkItem {
-	items := m.tabItems()
 	terms := strings.Fields(strings.ToLower(m.linksInput.Value()))
 	if len(terms) == 0 {
-		return items
+		if m.linksTab == "list:todos" && m.listPop != nil {
+			return m.popupListRows("todos", true)
+		}
+		if m.linksTab == tabPRs {
+			for i, it := range m.links {
+				if it.section == prDoneSection {
+					out, expanded := m.finishedRow(slices.Clone(m.links[:i]), len(m.links)-i)
+					if expanded {
+						for _, r := range m.links[i:] {
+							r.section = ""
+							out = append(out, r)
+						}
+					}
+					return out
+				}
+			}
+		}
+		return m.tabItems()
 	}
 	var out []linkItem
-	for _, l := range items {
+	for _, l := range m.tabItems() {
 		if transcript.QueryMatches(strings.ToLower(ansi.Strip(m.linkText(l))+" "+l.url), "", terms) {
 			out = append(out, l)
 		}
@@ -1500,7 +1517,7 @@ type linksLayout struct {
 func dispRows(shown []linkItem, cur, n int) []int {
 	out := make([]int, 0, len(shown)+n)
 	for i, l := range shown {
-		if l.section != "" && (i == 0 || shown[i-1].section != l.section) {
+		if (l.disclosure && i > 0) || l.section != "" && (i == 0 || shown[i-1].section != l.section) {
 			out = append(out, -(i + 1))
 		}
 		out = append(out, i)
@@ -1707,6 +1724,9 @@ func (m model) linksMouse(msg tea.MouseMsg) model {
 		if d < 0 {
 			return m // a section's heading
 		}
+		if m.toggleFinished(l.shown, d) {
+			return m
+		}
 		if d == l.cur && l.full != nil {
 			if l.start+r-l.at == l.linkLine {
 				stats.Record("tui.link_open", stats.Mouse)
@@ -1758,7 +1778,11 @@ func (m model) linkTabBody(l linksLayout) string {
 	for r := start; r < end; r++ {
 		var row string
 		if d := l.disp[r]; d < 0 {
-			row = "\033[90m" + ansi.Truncate("─ "+shown[-d-1].section+" ─", rowW-2, "…") + "\033[0m"
+			if shown[-d-1].disclosure {
+				row = ""
+			} else {
+				row = "\033[90m" + ansi.Truncate("─ "+shown[-d-1].section+" ─", rowW-2, "…") + "\033[0m"
+			}
 		} else if d == cur && l.full != nil {
 			row = l.full[r-l.at]
 		} else {
@@ -1769,7 +1793,7 @@ func (m model) linkTabBody(l linksLayout) string {
 				addr = transcript.CleanText(p) // where enter reveals it, %20 decoded
 			}
 			row = text
-			if plain := ansi.Strip(text); !list && plain != addr && plain != it.url && !transcript.PRURL.MatchString(it.url) {
+			if plain := ansi.Strip(text); !it.disclosure && !list && plain != addr && plain != it.url && !transcript.PRURL.MatchString(it.url) {
 				row += " \033[90m" + addr + "\033[39m"
 			}
 			row = ansi.Truncate(row, rowW-2, "…")
@@ -1795,7 +1819,9 @@ func (m model) linkTabBody(l linksLayout) string {
 	}
 	if list {
 		b.WriteString("\n\033[90m" + ansi.Truncate(listChangeHint, width, "…") + "\033[0m\n")
-		if cur < len(shown) && shown[cur].url != "" {
+		if cur < len(shown) && shown[cur].disclosure {
+			b.WriteString("\n" + m.popHints("↑↓", "move", keyEnter, "toggle finished"))
+		} else if cur < len(shown) && shown[cur].url != "" {
 			b.WriteString("\n" + m.popHints("↑↓", "move", keyEnter, "open its link"))
 		} else {
 			b.WriteString("\n" + m.popHints("↑↓", "move"))
@@ -1803,6 +1829,9 @@ func (m model) linkTabBody(l linksLayout) string {
 		return b.String()
 	}
 	enterDoes := "details"
+	if cur < len(shown) && shown[cur].disclosure {
+		enterDoes = "toggle finished"
+	}
 	if cur < len(shown) && m.prDetailRow(shown[cur]) {
 		enterDoes = "hide details"
 	}
@@ -2939,4 +2968,27 @@ func artifactTitle(a transcript.Artifact) string {
 		return t
 	}
 	return strings.TrimPrefix(a.URL, "https://")
+}
+
+// Keep the disclosure selectable. Its gap uses the same non-selectable
+// display slot as a section heading, shared by scrolling and hit testing.
+func (m model) finishedRow(rows []linkItem, n int) ([]linkItem, bool) {
+	tab := m.linkTabs[m.linksTab]
+	expanded := tab != nil && tab.finishedOpen
+	arrow := "▸"
+	if expanded {
+		arrow = "▾"
+	}
+	return append(rows, linkItem{disclosure: true, text: fmt.Sprintf("%s %d finished", arrow, n)}), expanded
+}
+
+func (m *model) toggleFinished(rows []linkItem, i int) bool {
+	tab := m.linkTabs[m.linksTab]
+	if !rows[i].disclosure || tab == nil {
+		return false
+	}
+	tab.finishedOpen = !tab.finishedOpen
+	m.linksCursor, m.linksSub, m.linksNavigating = i, 0, true
+	m.linksTop = m.linksView().start
+	return true
 }

@@ -135,6 +135,11 @@ func TestPRDetailsMergedAndUnwatched(t *testing.T) {
 	noGitHub(t, &m)
 	m.prs[hubPR] = github.PRInfo{State: "MERGED", Title: "made-up change", Watched: &github.WatchedPR{State: "merged", Merge: github.MergeLocal, MergedBy: &github.PRActor{Name: "builder"}}}
 	m = openPop(m)
+	if rows := m.linksShown(); len(rows) != 1 || !rows[0].disclosure {
+		t.Fatalf("finished only: %v", rows)
+	}
+	m = pressKey(m, tea.KeyEnter)
+	m = pressKey(m, tea.KeyDown)
 	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyEnter})
 	res, _ := m.Update(cmd())
 	m = res.(model)

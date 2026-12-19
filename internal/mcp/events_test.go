@@ -5,8 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
+	"github.com/agentic-utils/ccs/internal/github"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
 )
@@ -172,5 +174,63 @@ func TestListenerRefusesSymlink(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(other); err != nil || len(entries) != 0 {
 		t.Fatal("wrote outside listener")
+	}
+}
+
+func TestDelayedPRDelivery(t *testing.T) {
+	old := state.SettingsPath
+	t.Cleanup(func() { state.SettingsPath = old })
+	state.SettingsPath = filepath.Join(t.TempDir(), "settings")
+	const url = "https://github.com/example/project/pull/7"
+	path := filepath.Join(t.TempDir(), "events")
+	save := func(status, head string) {
+		t.Helper()
+		if err := github.SavePRWatchState(github.PRWatchState{PRs: map[string]*github.WatchedPR{url: {State: status, Head: head}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, end := range []string{"merged", "closed"} {
+		save("open", "first")
+		lines := ""
+		for _, kind := range []string{"checks_passed", "checks_failing", end} {
+			lines += `{"pr":"` + url + `","head":"first","event":"` + kind + `"}` + "\n"
+		}
+		if err := os.WriteFile(path, []byte(lines), 0600); err != nil {
+			t.Fatal(err)
+		}
+		c := eventCursor{Target: url}
+		attempts := 0
+		c.step(path, func(msg string) error { attempts++; return errors.New("busy") })
+		if attempts != 1 || c.Offset != 0 {
+			t.Fatal("expected retry")
+		}
+		save(end, "second")
+		got := ""
+		c.step(path, func(msg string) error { got = msg; return nil })
+		if !strings.Contains(got, end) || c.Offset != int64(len(lines)) {
+			t.Fatalf("delayed delivery %q offset %d", got, c.Offset)
+		}
+	}
+	save("open", "second")
+	f, err := os.OpenFile(github.PRWatchStatePath()+".publish", os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	c := eventCursor{Target: url}
+	unexpected := func(string) error { t.Fatal("unexpected delivery"); return nil }
+	c.step(path, unexpected)
+	if c.Offset != 0 {
+		t.Fatal("advanced during publication")
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	c.step(path, unexpected)
+	if c.Offset == 0 {
+		t.Fatal("superseded events blocked cursor")
 	}
 }

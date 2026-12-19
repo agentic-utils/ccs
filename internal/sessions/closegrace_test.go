@@ -1,8 +1,10 @@
 package sessions
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/state"
+	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
 // addTodo puts an open item on name's todos list, as name itself.
@@ -266,8 +269,11 @@ func TestRunCloseForceAndTodos(t *testing.T) {
 }
 
 func TestManualCodexQueue(t *testing.T) {
-	for _, mode := range []string{"ok", "failed", "changed", "force", "claude"} {
+	for _, mode := range []string{"ok", "failed", "changed", "force", "claude", "accepted", "wrong", "echo", "partial"} {
 		t.Run(mode, func(t *testing.T) {
+			codexHomeFor(t)
+			codexRollout(t, "06-48-00", map[string]any{"id": cxMain}, time.Now())
+			codexRollout(t, "06-49-00", map[string]any{"id": cxSub}, time.Now())
 			h := newHandoverFixture(t)
 			h.stubNotices(t, nil)
 			name, id, signals := "worker", h.id, &h.signalled
@@ -283,19 +289,19 @@ func TestManualCodexQueue(t *testing.T) {
 				for k, v := range oldLive() {
 					live[k] = v
 				}
-				live["thread-guide"] = LiveSession{PID: 987654, Codex: true, Start: start}
+				live[cxMain] = LiveSession{PID: 987654, Codex: true, Start: start}
 				return live
 			}
 			proc.PsAll = func() (string, error) {
 				ps, _ := oldPs()
 				return ps + fmt.Sprintf("\n987654 ttys002 /bin/codex --add-dir %s do it\n", filepath.Join(state.LaunchDir(), "guide")), nil
 			}
-			if err := SetParents([]ParentRec{{Child: name, ChildID: id, Parent: "guide", ParentID: "thread-guide", ParentKind: "codex"}}); err != nil {
+			if err := SetParents([]ParentRec{{Child: name, ChildID: id, Parent: "guide", ParentID: cxMain, ParentKind: "codex"}}); err != nil {
 				t.Fatal(err)
 			}
 			var sent []string
 			CodexQueue = func(thread, body string) error {
-				if thread != "thread-guide" || !strings.Contains(body, "Agent data") || len(sent) == 0 && *signals != 0 {
+				if thread != cxMain || !strings.Contains(body, "Agent data") || len(sent) == 0 && *signals != 0 {
 					t.Fatalf("unexpected queue %s %s", thread, body)
 				}
 				sent = append(sent, body)
@@ -305,12 +311,25 @@ func TestManualCodexQueue(t *testing.T) {
 				if mode == "changed" {
 					start = "second"
 				}
+				if mode != "accepted" {
+					kind := "user_message"
+					if mode == "echo" {
+						kind = "agent_message"
+					}
+					if mode == "wrong" {
+						thread = cxSub
+					}
+					if mode == "partial" {
+						body += " extra"
+					}
+					appendReceipt(t, thread, kind, body)
+				}
 				return nil
 			}
 			addTodo(t, name, "finish parser")
 			_, err := Close(name, CloseOpts{ID: id, Timeout: time.Second, RequireParent: mode == "ok", Force: mode == "force", Todos: TodosMove})
 			switch mode {
-			case "failed", "changed":
+			case "failed", "changed", "accepted", "wrong", "echo", "partial":
 				if err == nil || *signals != 0 || len(h.moves) != 0 || len(openTodos(name, id)) != 1 || len(sent) != 1 {
 					t.Fatalf("unsafe close: %v %v", err, sent)
 				}
@@ -319,7 +338,7 @@ func TestManualCodexQueue(t *testing.T) {
 					t.Fatalf("force: %v %v", err, sent)
 				}
 			default:
-				if err != nil || *signals != 1 || len(sent) != 2 || len(h.moves) != 1 || len(openTodos("guide", "thread-guide")) != 1 {
+				if err != nil || *signals != 1 || len(sent) != 2 || len(h.moves) != 1 || len(openTodos("guide", cxMain)) != 1 {
 					t.Fatalf("handover: %v %v", err, sent)
 				}
 				if mode == "claude" && (!strings.Contains(sent[0], "Handed over to lead.") || LoadParents().Parents["helper"].ParentKind != "codex") {
@@ -327,5 +346,17 @@ func TestManualCodexQueue(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func appendReceipt(t *testing.T, id, kind, body string) {
+	t.Helper()
+	f, err := os.OpenFile(transcript.CodexRollout(id), os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := json.NewEncoder(f).Encode(map[string]any{"type": "event_msg", "payload": map[string]string{"type": kind, "message": body}}); err != nil {
+		t.Fatal(err)
 	}
 }

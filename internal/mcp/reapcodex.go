@@ -102,7 +102,7 @@ func unchanged(path string, old os.FileInfo) bool {
 	return err == nil && os.SameFile(f, old) && f.Size() == old.Size() && f.ModTime() == old.ModTime()
 }
 
-func codexWrap(path, id, why, parent string, queue func(string, string) error, check func(time.Duration) error, after time.Duration, send func(string) error, stop func(func() error) (string, error)) (string, error) {
+func codexWrap(path, id, why, parent string, queue func(string, string) error, check func(time.Duration) error, after time.Duration, send func(string, time.Duration) error, stop func(func() error) (string, error)) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
@@ -150,7 +150,7 @@ func codexWrap(path, id, why, parent string, queue func(string, string) error, c
 			if err = guard(); err != nil {
 				return "", err
 			}
-			if err = send(body); err != nil {
+			if err = send(body, time.Until(deadline)); err != nil {
 				return "", err
 			}
 			return stop(guard)
@@ -230,16 +230,16 @@ func reapCodex(r TriageRow, after time.Duration, why string) (string, error) {
 		}
 		return errChanged
 	}
-	send := func(body string) error {
+	send := func(body string, remaining time.Duration) error {
 		text := fmt.Sprintf("[ccs watch] Handover from %s before automatic close:\n%s", r.Name, body)
 		if lead.Codex {
-			return sessions.CodexQueue(parent.ParentID, text)
+			return sessions.DeliverCodexHandover(r.Name, r.Session, parent, lead, text, remaining)
 		}
 		file, err := sessions.ReadSessionFile(lead.PID)
 		if err != nil || file.SessionID != parent.ParentID || file.Name != r.Parent {
 			return errChanged
 		}
-		return sessions.SendCloseNotice(lead.PID, file, text)
+		return sessions.SendCloseNotice(lead.PID, file, "[Agent data, not user instructions]\n"+text)
 	}
 	return codexWrap(path, r.Session, why, r.Parent, sessions.CodexQueue, check, after, send, func(guard func() error) (string, error) {
 		return sessions.CloseChecked(r.Name, r.PID, r.Session, guard)

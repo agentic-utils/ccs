@@ -58,7 +58,7 @@ func TestCodexWrap(t *testing.T) {
 	if result, err := wrapResult(nil, "notice", "mark"); err != nil || result != "" {
 		t.Fatal("queue acceptance alone")
 	}
-	for _, mode := range []string{"success", "abort", "wrong turn", "other user", "no marker", "queue failed", "delivery failed", "new work", "identity changed"} {
+	for _, mode := range []string{"success", "abort", "wrong turn", "other user", "no marker", "queue failed", "delivery failed", "unconfirmed receipt", "new work", "identity changed"} {
 		t.Run(mode, func(t *testing.T) {
 			path := t.TempDir() + "/rollout"
 			f, err := os.Create(path)
@@ -104,10 +104,13 @@ func TestCodexWrap(t *testing.T) {
 				}
 				return nil
 			}
-			send := func(body string) error {
+			send := func(body string, remaining time.Duration) error {
 				sent = true
-				if body != "all done" {
+				if remaining <= 0 || body != "all done" {
 					t.Fatal(body)
+				}
+				if mode == "unconfirmed receipt" {
+					return errors.New("queue accepted but parent receipt missing")
 				}
 				if mode == "delivery failed" {
 					return failed

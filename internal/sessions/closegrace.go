@@ -3,6 +3,7 @@ package sessions
 import (
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -156,10 +157,18 @@ func Close(name string, o CloseOpts) (string, error) {
 		if id == "" || idOfNamed(name) != id {
 			return fmt.Errorf("cannot verify child %s", name)
 		}
+		path := g.path
+		if path == "" {
+			path = transcript.CodexRollout(id)
+		}
+		before, statErr := os.Stat(path)
+		if path != "" && statErr != nil {
+			return statErr
+		}
 		said := ""
 		if g.path != "" {
 			said = lastSaidBy(g.path)
-		} else if path := transcript.CodexRollout(id); path != "" {
+		} else if path != "" {
 			if c, err := transcript.ParseCodexFile(path, time.Time{}, 0); err == nil && c != nil && c.SessionID == id {
 				said = lastAssistant(c)
 			}
@@ -167,10 +176,19 @@ func Close(name string, o CloseOpts) (string, error) {
 		if said == "" {
 			said = "No assistant message available. Review the session transcript."
 		}
-		if err := p.queue(name, id, fmt.Sprintf("Handover from %s (%s) before close:\n%s", name, id, said)); err != nil {
+		if err := p.deliver(name, id, fmt.Sprintf("Handover from %s (%s) before close:\n%s", name, id, said), o.Timeout); err != nil {
 			return fmt.Errorf("handover to %s failed: %w", p.Name, err)
 		}
-		return p.verifyQueue(name, id)
+		if path != "" {
+			now, err := os.Stat(path)
+			if err != nil || !os.SameFile(before, now) || before.Size() != now.Size() || !before.ModTime().Equal(now.ModTime()) {
+				return fmt.Errorf("child transcript changed during handover")
+			}
+		}
+		if idOfNamed(name) != id {
+			return fmt.Errorf("child changed during handover")
+		}
+		return hold(id, g.how)
 	}
 	if o.SkipTurn {
 		id := o.ID
@@ -401,7 +419,7 @@ func afterClose(name string, g graceful, p *HandoverParent, perr error, answer s
 	}
 	seenText := "not seen"
 	if p.Kind == transcript.KindCodex {
-		seenText = "via Codex queue"
+		seenText = "recorded in parent rollout"
 	} else if seen {
 		seenText = "seen"
 	}

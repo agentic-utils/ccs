@@ -89,6 +89,11 @@ func TestSessionRows(t *testing.T) {
 }
 
 func TestRunSessions(t *testing.T) {
+	// Other tests can leave a watcher snapshot cached after removing its file.
+	oldWatchedOpen := watchedOpen
+	t.Cleanup(func() { watchedOpen = oldWatchedOpen })
+	watchedOpen = func() map[string]bool { return nil }
+
 	now := time.Now()
 	convs, live := statusConvs(t, now)
 	old := liveSessions
@@ -127,6 +132,16 @@ func TestRunSessions(t *testing.T) {
 	if !strings.Contains(out.String(), "old work · not running") {
 		t.Errorf("--all:\n%s", out.String())
 	}
+
+	t.Run("watcher knows none are open", func(t *testing.T) {
+		previous := watchedOpen
+		t.Cleanup(func() { watchedOpen = previous })
+		watchedOpen = func() map[string]bool { return map[string]bool{} }
+		var output strings.Builder
+		if code := RunSessions(nil, &output, &errs, load); code != 0 || !strings.Contains(output.String(), "no open PRs (1 merged, closed or not yours)") {
+			t.Fatalf("exit %d: %s\n%s", code, errs.String(), output.String())
+		}
+	})
 
 	out.Reset()
 	liveSessions = func() map[string]sessions.LiveSession { return nil }

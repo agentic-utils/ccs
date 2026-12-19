@@ -75,3 +75,18 @@ func TestSubscriptionOutsideDiscovery(t *testing.T) {
 		t.Fatal(events)
 	}
 }
+
+func TestObsoleteSubscriptionEvent(t *testing.T) {
+	const url = "https://github.com/example/project/pull/7"
+	s := PRWatchState{Subscriptions: map[string]subscriptionSnapshot{url: {Last: &WatchedPR{State: "open", Head: "new", Checks: "success"}}}}
+	if !s.Obsolete(url, "approved", "old") || s.Obsolete(url, "approved", "new") || !s.Obsolete(url, "checks_failing", "new") {
+		t.Fatal("wrong explicit subscription decision")
+	}
+	s.PRs = map[string]*WatchedPR{"https://github.com/Example/Project/pull/7": {State: "merged"}}
+	if !s.Obsolete(url, "checks_passed", "") || s.Obsolete(url, "merged", "old") {
+		t.Fatal("quick pass must take precedence")
+	}
+	if (PRWatchState{}).Obsolete(url, "approved", "old") {
+		t.Fatal("missing state suppressed event")
+	}
+}

@@ -79,7 +79,6 @@ func pollSubscriptions(next *PRWatchState, now time.Time) []any {
 			prev.Since = start.Truncate(time.Second)
 			prev.Seen = map[int64]bool{}
 		}
-		emit := func(kind string) { events = append(events, map[string]any{"event": kind, "pr": url, "at": now.UTC()}) }
 		if p := known[url]; p != nil {
 			prev.Last = p
 		} else {
@@ -95,7 +94,9 @@ func pollSubscriptions(next *PRWatchState, now time.Time) []any {
 					if p.conflictsUnknown {
 						p.Conflicts = prev.Last.Conflicts
 					}
-					subscriptionChanges(prev.Last, p, emit)
+					subscriptionChanges(prev.Last, p, func(kind string) {
+						events = append(events, map[string]any{"event": kind, "pr": url, "at": now.UTC(), "head": p.Head})
+					})
 				}
 				prev.Last = p
 			}
@@ -193,4 +194,32 @@ func subscriptionRead(p WatchedPR, old *WatchedPR, now time.Time) (*WatchedPR, e
 		return nil, err
 	}
 	return &p, nil
+}
+
+// Obsolete requires positive evidence. Quick passes refresh PRs but retain
+// the preceding full pass's subscription snapshots.
+func (s PRWatchState) Obsolete(url, event, head string) bool {
+	p := s.Subscriptions[strings.ToLower(url)].Last
+	for key, current := range s.PRs {
+		if current != nil && strings.EqualFold(key, url) {
+			p = current
+			break
+		}
+	}
+	if p == nil {
+		return false
+	}
+	if event == "merged" || event == "closed" {
+		return p.State != "" && p.State != event
+	}
+	if p.State == "merged" || p.State == "closed" || (head != "" && p.Head != "" && head != p.Head) {
+		return true
+	}
+	switch event {
+	case "checks_passed":
+		return p.Checks != "" && p.Checks != "success"
+	case "checks_failing":
+		return p.Checks != "" && p.Checks != "failing"
+	}
+	return false
 }

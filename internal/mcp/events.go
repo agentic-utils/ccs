@@ -295,6 +295,7 @@ func (c *eventCursor) step(path string, send func(string) error) {
 	if err != nil && err != io.EOF {
 		return
 	}
+	var snapshot *github.PRWatchState
 	rest := buf[:n]
 	for len(rest) > 0 {
 		i := bytes.IndexByte(rest, '\n')
@@ -309,12 +310,28 @@ func (c *eventCursor) step(path string, send func(string) error) {
 		rest = rest[i+1:]
 		msg, key := notice(c.Target, line)
 		if msg != "" && eventPR.MatchString(c.Target) {
-			var comment struct {
-				Event string
-				At    time.Time
+			var event struct {
+				Event, Head string
+				At          time.Time
 			}
-			if json.Unmarshal(line, &comment) == nil && comment.Event == "issue_comment" && comment.At.Before(c.Since.Truncate(time.Second)) {
-				msg = ""
+			if json.Unmarshal(line, &event) == nil {
+				if event.Event == "issue_comment" {
+					if event.At.Before(c.Since.Truncate(time.Second)) {
+						msg = ""
+					}
+				} else {
+					if snapshot == nil {
+						var ready bool
+						snapshot, ready = github.DeliverySnapshot()
+						if !ready {
+							break
+						}
+					}
+					if snapshot.Obsolete(c.Target, event.Event, event.Head) {
+						c.Failed = false
+						msg = ""
+					}
+				}
 			}
 		}
 		if !c.Skip && msg != "" && !slices.Contains(c.Seen, key) {

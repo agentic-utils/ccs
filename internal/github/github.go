@@ -1285,6 +1285,19 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 		// pass's and the next run makes this one again.
 		return ErrStopped
 	}
+	// Events become visible before their snapshot. Let delivery retry while
+	// this pass is publishing, including during explicit subscription reads.
+	if err := os.MkdirAll(filepath.Dir(PRWatchStatePath()), 0700); err != nil {
+		return err
+	}
+	publication, err := os.OpenFile(PRWatchStatePath()+".publish", os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return err
+	}
+	defer publication.Close()
+	if err := syscall.Flock(int(publication.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
 	if err := writePREvents(events); err != nil {
 		return fmt.Errorf("writing events: %w", err)
 	}
@@ -4685,4 +4698,17 @@ func withNudgeState(f func(s *nudgeState) bool) error {
 		return err
 	}
 	return nil
+}
+
+// DeliverySnapshot returns false while the watcher is publishing. Older
+// watchers have no publication lock. Missing state proves nothing stale.
+func DeliverySnapshot() (*PRWatchState, bool) {
+	if f, err := os.Open(PRWatchStatePath() + ".publish"); err == nil {
+		defer f.Close()
+		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, false
+		}
+	}
+	s, _ := LoadPRWatchState()
+	return &s, true
 }

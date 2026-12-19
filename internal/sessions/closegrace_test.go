@@ -269,7 +269,7 @@ func TestRunCloseForceAndTodos(t *testing.T) {
 }
 
 func TestManualCodexQueue(t *testing.T) {
-	for _, mode := range []string{"ok", "failed", "changed", "force", "claude", "accepted", "wrong", "echo", "partial"} {
+	for _, mode := range []string{"ok", "failed", "changed", "force", "claude", "accepted", "wrong", "echo", "partial", "wrong marker", "stale marker"} {
 		t.Run(mode, func(t *testing.T) {
 			codexHomeFor(t)
 			codexRollout(t, "06-48-00", map[string]any{"id": cxMain}, time.Now())
@@ -300,11 +300,22 @@ func TestManualCodexQueue(t *testing.T) {
 				t.Fatal(err)
 			}
 			var sent []string
+			var stale string
 			CodexQueue = func(thread, body string) error {
 				if thread != cxMain || !strings.Contains(body, "Agent data") || len(sent) == 0 && *signals != 0 {
 					t.Fatalf("unexpected queue %s %s", thread, body)
 				}
 				sent = append(sent, body)
+				if mode == "stale marker" {
+					if stale == "" {
+						stale = body
+						return errors.New("queue outcome unknown")
+					}
+					if stale == body {
+						t.Fatal("retry reused the previous receipt marker")
+					}
+					return nil
+				}
 				if mode == "failed" {
 					return errors.New("offline")
 				}
@@ -319,6 +330,14 @@ func TestManualCodexQueue(t *testing.T) {
 					if mode == "wrong" {
 						thread = cxSub
 					}
+					if mode == "wrong marker" {
+						prefix, rest, ok := strings.Cut(body, "\nReceipt ")
+						_, payload, found := strings.Cut(rest, "\n")
+						if !ok || !found {
+							t.Fatal("missing receipt marker")
+						}
+						body = prefix + "\nReceipt unrelated\n" + payload
+					}
 					if mode == "partial" {
 						body += " extra"
 					}
@@ -327,10 +346,21 @@ func TestManualCodexQueue(t *testing.T) {
 				return nil
 			}
 			addTodo(t, name, "finish parser")
+			if err := SetParents([]ParentRec{{Child: "helper", Parent: name, ParentID: id}}); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "stale marker" {
+				// The first delivery arrives late, before the retry takes its snapshot.
+				if _, err := Close(name, CloseOpts{ID: id, Timeout: time.Second, Todos: TodosMove}); err == nil || stale == "" || *signals != 0 {
+					t.Fatal("expected uncertain first delivery")
+				}
+				appendReceipt(t, cxMain, "user_message", stale)
+				sent = nil
+			}
 			_, err := Close(name, CloseOpts{ID: id, Timeout: time.Second, RequireParent: mode == "ok", Force: mode == "force", Todos: TodosMove})
 			switch mode {
-			case "failed", "changed", "accepted", "wrong", "echo", "partial":
-				if err == nil || *signals != 0 || len(h.moves) != 0 || len(openTodos(name, id)) != 1 || len(sent) != 1 {
+			case "failed", "changed", "accepted", "wrong", "echo", "partial", "wrong marker", "stale marker":
+				if err == nil || *signals != 0 || len(h.moves) != 0 || len(openTodos(name, id)) != 1 || len(sent) != 1 || LoadParents().Parents["helper"].ParentID != id || len(openTodos("guide", cxMain)) != 0 {
 					t.Fatalf("unsafe close: %v %v", err, sent)
 				}
 			case "force":

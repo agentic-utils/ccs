@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/agentic-utils/ccs/internal/github"
+	"github.com/agentic-utils/ccs/internal/proc"
+	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
+	"github.com/agentic-utils/ccs/internal/transcript"
 	"os"
 	"strings"
 	"testing"
@@ -48,7 +51,7 @@ func TestCodexReapClaims(t *testing.T) {
 		if err := os.WriteFile(github.ClaimsPath(), []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if noCodexClaims("sprout") {
+		if codexClaims("sprout") == nil {
 			t.Fatal(data)
 		}
 	}
@@ -127,6 +130,118 @@ func TestCodexWrap(t *testing.T) {
 			_, err = codexWrap(path, "sprout", "idle", "tree", queue, check, time.Minute, send, stop)
 			if closed != (mode == "success") || closed != (err == nil) || closed && !sent {
 				t.Fatalf("closed %v sent %v err %v", closed, sent, err)
+			}
+		})
+	}
+}
+
+func TestReapCodexThroughFinalGuard(t *testing.T) {
+	for _, tc := range []struct{ mode, want string }{
+		{"merged", ""}, {"open", "PR claim"}, {"unknown", "PR claim"}, {"closed", "PR claim"}, {"copies", "ambiguous child"}, {"stale", "no newer"}, {"changed", "process identity changed"}, {"work", "thread claim"}, {"mismatch", "idle time differs"},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			stubReap(t)
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("CLAUDE_CONFIG_DIR", home)
+			settings, marks, root := state.SettingsPath, state.MarksPath, transcript.CodexHome
+			live, tty, queue, stop, prs := liveSessions, proc.TTYOf, sessions.CodexQueue, closeReapedCodex, ownedPRs
+			t.Cleanup(func() {
+				state.SettingsPath, state.MarksPath, transcript.CodexHome = settings, marks, root
+				liveSessions, proc.TTYOf, sessions.CodexQueue, closeReapedCodex, ownedPRs = live, tty, queue, stop, prs
+			})
+			state.SettingsPath, state.MarksPath = home+"/settings.json", home+"/marks.json"
+			transcript.CodexHome = func() string { return home }
+			ownedPRs = func(time.Time) map[string][]github.PRRow { return nil }
+			proc.TTYOf = func(int) string { return "tty1" }
+			const id = "11111111-1111-1111-1111-111111111111"
+			dir := home + "/sessions/2026/01/01"
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			path := dir + "/rollout-example-" + id + ".jsonl"
+			write := func(path, data string) {
+				t.Helper()
+				if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(sessions.ParentsPath(), `{"parents":{"sprout":{"child":"sprout","parent":"garden","parent_id":"lead","parent_kind":"codex"}}}`)
+			write(github.ClaimsPath(), `{"claims":{"pr":[{"thread":"`+id+`"}]}}`)
+			status := "merged"
+			if tc.mode == "open" || tc.mode == "closed" || tc.mode == "unknown" {
+				status = tc.mode
+			}
+			write(github.PRWatchStatePath(), `{"prs":{"pr":{"state":"`+status+`"}}}`)
+			f, err := os.Create(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			at := time.Now().UTC().Add(-time.Hour).Truncate(time.Millisecond)
+			emit := func(kind string, payload map[string]any) {
+				if err := json.NewEncoder(f).Encode(map[string]any{"timestamp": at, "type": kind, "payload": payload}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			emit("session_meta", map[string]any{"id": id, "timestamp": at, "source": "cli", "runtime_workspace_roots": []string{state.LaunchDir() + "/sprout"}})
+			emit("response_item", map[string]any{"type": "message", "role": "assistant", "content": []map[string]string{{"text": "Done."}}})
+			emit("event_msg", map[string]any{"type": "task_complete", "turn_id": "old"})
+			start := at.Add(-time.Hour).Format(time.ANSIC)
+			sent, closed := false, false
+			liveSessions = func() map[string]sessions.LiveSession {
+				child := sessions.LiveSession{PID: 101, Start: start, Codex: true, Stat: sessions.CodexStat(path)}
+				if tc.mode == "copies" {
+					child.Copies = []int{103}
+				}
+				if tc.mode == "mismatch" {
+					child.Stat.Since = child.Stat.Since.Add(time.Millisecond)
+				}
+				if sent && tc.mode == "changed" {
+					child.Start = "different"
+				}
+				return map[string]sessions.LiveSession{id: child, "lead": {PID: 102, Start: start, Codex: true}}
+			}
+			sessions.CodexQueue = func(target, msg string) error {
+				if target == "lead" {
+					sent = true
+					if !strings.Contains(msg, "All done.") {
+						t.Fatal("wrong handover")
+					}
+					if tc.mode == "work" {
+						write(github.ClaimsPath(), `{"threads":{"topic":[{"session":"`+id+`"}]}}`)
+					}
+					return nil
+				}
+				if target != id {
+					t.Fatal(target)
+				}
+				_, tail, _ := strings.Cut(msg, "exactly ")
+				answer := strings.Fields(tail)[0] + " All done."
+				if tc.mode != "stale" {
+					at = time.Now().UTC().Truncate(time.Millisecond)
+				}
+				emit("event_msg", map[string]any{"type": "task_started", "turn_id": "new"})
+				emit("event_msg", map[string]any{"type": "user_message", "message": msg})
+				emit("response_item", map[string]any{"type": "message", "role": "assistant", "content": []map[string]string{{"text": answer}}})
+				emit("event_msg", map[string]any{"type": "task_complete", "turn_id": "new", "last_agent_message": answer})
+				return nil
+			}
+			closeReapedCodex = func(name string, pid int, thread string, guard func() error) (string, error) {
+				if !sent || name != "sprout" || pid != 101 || thread != id {
+					t.Fatal("wrong close target or order")
+				}
+				if err := guard(); err != nil {
+					return "", err
+				}
+				closed = true
+				return "closed", nil
+			}
+			r := idleRow("sprout")
+			r.Kind, r.Session, r.Parent, r.PID = "codex", id, "garden", 101
+			_, err = reapCodex(r, DefaultReapAfter, "idle")
+			if closed != (tc.want == "") || (err == nil) != (tc.want == "") || err != nil && !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("closed=%v err=%v", closed, err)
 			}
 		})
 	}

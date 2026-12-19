@@ -169,7 +169,7 @@ func TestListenerRefusesSymlink(t *testing.T) {
 	if err := os.Symlink(other, filepath.Join(dir, "subscriptions")); err != nil {
 		t.Fatal(err)
 	}
-	if registerThreads("example", &eventBook{Subs: []*eventCursor{{Target: sampleTarget}}}) == nil {
+	if registerThreads("example", &eventBook{Subs: []*sessions.EventCursor{{Target: sampleTarget}}}) == nil {
 		t.Fatal("accepted symlink")
 	}
 	if entries, err := os.ReadDir(other); err != nil || len(entries) != 0 {

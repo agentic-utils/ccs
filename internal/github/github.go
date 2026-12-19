@@ -1306,6 +1306,12 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 	if err := writePREvents(events); err != nil {
 		return fmt.Errorf("writing events: %w", err)
 	}
+	ended := map[string]string{}
+	for _, e := range events {
+		if e.Event == "merged" || e.Event == "closed" {
+			ended[strings.ToLower(e.PR)] = e.Event
+		}
+	}
 	next.Subscriptions = old.Subscriptions
 	if opts.quick == nil {
 		if extra := pollSubscriptions(&next, now); len(extra) > 0 {
@@ -1313,11 +1319,18 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 				return err
 			}
 		}
+		for url, sub := range next.Subscriptions {
+			if p := sub.Last; p != nil && (p.State == "merged" || p.State == "closed") {
+				ended[url] = p.State
+				delete(next.Subscriptions, url)
+			}
+		}
 		next.Finished = now.Add(time.Since(began)) // now's clock, so a test's fixed now stays consistent
 	}
 	if err := SavePRWatchState(next); err != nil {
 		return err
 	}
+	sessions.FinishPRs(ended, now)
 	settleDepends(&next, order.learned, now) // only once what they said is written and saved
 	clearDropped(dropped)
 	return nil

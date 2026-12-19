@@ -996,7 +996,7 @@ func buildPreviewRange(conv transcript.Conversation, query string, width int, st
 		}
 		if mk, ok := plan.Marks[place]; ok {
 			stamp(ts)
-			msgLines = append(msgLines, foldLine(mk), "")
+			msgLines = append(msgLines, foldLine(mk, width), "")
 			lastRole = ""
 		}
 		return plan.Hide[place]

@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Both views fold runs of tools and accompanying notes between replies.
@@ -162,9 +163,10 @@ func FoldItems(conv Conversation, start, nextTool, to int) []FoldItem {
 
 // FoldMark is a fold line, drawn before the item at its place.
 type FoldMark struct {
-	N    int  // the steps it holds
-	ID   int  // its stretch's first item's place, OpenSteps' key
-	Open bool // opened: its steps drawn under it
+	Runtime time.Duration
+	N       int  // the steps it holds
+	ID      int  // its stretch's first item's place, OpenSteps' key
+	Open    bool // opened: its steps drawn under it
 }
 
 // FoldPlan is what folding hides of the items a build draws, by place:
@@ -247,7 +249,7 @@ func (p *FoldPlan) fold(conv Conversation, run []FoldItem, closed bool) {
 	}
 	open := conv.OpenSteps[id]
 	at := rest[0].Place
-	p.Marks[at] = FoldMark{N: len(rest), ID: id, Open: open}
+	p.Marks[at] = FoldMark{Runtime: groupedRuntime(conv, rest), N: len(rest), ID: id, Open: open}
 	for _, it := range rest {
 		if !open {
 			p.Hide[it.Place] = true
@@ -300,4 +302,34 @@ func AskAnswerText(a Ask, who string) (title string, lines []string) {
 		lines = append(lines, "Answered in ccs, through its hook")
 	}
 	return title, lines
+}
+
+// Completed tools arrive in end-time order. Walk backwards and merge
+// overlapping intervals, leaving any gaps between calls out of the total.
+func groupedRuntime(conv Conversation, items []FoldItem) time.Duration {
+	var total time.Duration
+	var left, right, previous time.Time
+	for i := len(items) - 1; i >= 0; i-- {
+		it := items[i]
+		if it.Kind != StepTool {
+			return 0
+		}
+		tool := conv.Tools[it.Tool]
+		if tool.Runtime <= 0 {
+			return 0
+		}
+		end, err := time.Parse(time.RFC3339Nano, tool.Ts)
+		if err != nil || end.IsZero() || (i < len(items)-1 && end.After(previous)) {
+			return 0
+		}
+		previous = end
+		start := end.Add(-tool.Runtime)
+		if i == len(items)-1 || end.Before(left) {
+			total += right.Sub(left)
+			left, right = start, end
+		} else if start.Before(left) {
+			left = start
+		}
+	}
+	return total + right.Sub(left)
 }

@@ -824,6 +824,25 @@ func TestListCancelledItemDrawn(t *testing.T) {
 		t.Errorf("todos block counts cancelled apart:\n%s", block)
 	}
 	m = openPop(m)
+	m.switchTab("list:todos")
+	if rows := m.linksShown(); len(rows) != 2 || rows[1].text != "▸ 2 finished" {
+		t.Fatalf("mixed: %v", rows)
+	}
+	m.linksInput.SetValue("sweep")
+	if rows := m.linksShown(); len(rows) != 1 || rows[0].item == nil {
+		t.Fatalf("finished match: %v", rows)
+	}
+	m.linksInput.SetValue("absent")
+	if len(m.linksShown()) != 0 {
+		t.Fatal("empty filter result has a disclosure")
+	}
+	m.linksInput.SetValue("")
+	m = pressKey(m, tea.KeyDown)
+	m = pressKey(m, tea.KeyEnter)
+	m.reloadLists()
+	if rows := m.linksShown(); len(rows) != 4 || rows[1].text != "▾ 2 finished" {
+		t.Fatalf("refresh: %v", rows)
+	}
 	rows := m.listTabRows("todos")
 	var all []string
 	for _, r := range rows {

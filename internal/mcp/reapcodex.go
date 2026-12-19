@@ -18,8 +18,6 @@ import (
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
-var errChanged = errors.New("Codex close cancelled: missing evidence or changed session")
-
 // Only the first turn appended after the snapshot can answer the notice.
 // The final message is the handover itself. The watcher delivers it, so
 // success doesn't depend on recognising an agent's claim to have sent it.
@@ -34,7 +32,7 @@ func wrapResult(data []byte, notice, mark string) (string, error) {
 	for sc.Scan() {
 		var rec transcript.CodexRecord
 		if json.Unmarshal(sc.Bytes(), &rec) != nil {
-			return "", errChanged
+			return "", cancelled("malformed rollout record")
 		}
 		if rec.Type == "response_item" {
 			var item struct {
@@ -42,7 +40,7 @@ func wrapResult(data []byte, notice, mark string) (string, error) {
 				Content    []struct{ Text string }
 			}
 			if json.Unmarshal(rec.Payload, &item) != nil {
-				return "", errChanged
+				return "", cancelled("malformed response item")
 			}
 			if item.Type == "message" && item.Role == "user" {
 				for _, part := range item.Content {
@@ -50,7 +48,7 @@ func wrapResult(data []byte, notice, mark string) (string, error) {
 						continue
 					}
 					if turn == "" || userItem || strings.TrimSpace(part.Text) != notice {
-						return "", errChanged
+						return "", cancelled("unexpected user input")
 					}
 					userItem = true
 				}
@@ -58,7 +56,7 @@ func wrapResult(data []byte, notice, mark string) (string, error) {
 		}
 		if rec.Type != "event_msg" {
 			if answer != "" {
-				return "", errChanged
+				return "", cancelled("activity after completion")
 			}
 			continue
 		}
@@ -68,28 +66,28 @@ func wrapResult(data []byte, notice, mark string) (string, error) {
 			Last          string `json:"last_agent_message"`
 		}
 		if json.Unmarshal(rec.Payload, &e) != nil {
-			return "", errChanged
+			return "", cancelled("malformed event")
 		}
 		if answer != "" && e.Type != "token_count" {
-			return "", errChanged
+			return "", cancelled("event after completion")
 		}
 		switch e.Type {
 		case "task_started":
 			if turn != "" || e.Turn == "" {
-				return "", errChanged
+				return "", cancelled("unexpected handover turn")
 			}
 			turn = e.Turn
 		case "user_message":
 			if turn == "" || received || strings.TrimSpace(e.Message) != notice {
-				return "", errChanged
+				return "", cancelled("unexpected user message")
 			}
 			received = true
 		case "turn_aborted", "error", "task_failed", "shutdown_complete":
-			return "", errChanged
+			return "", cancelled("handover interrupted")
 		case "task_complete":
 			body, ok := strings.CutPrefix(e.Last, mark+" ")
 			if !(received || userItem) || turn != e.Turn || !ok || strings.TrimSpace(body) == "" {
-				return "", errChanged
+				return "", cancelled("unconfirmed handover reply")
 			}
 			answer = body
 		}
@@ -118,7 +116,7 @@ func codexWrap(path, id, why, parent string, queue func(string, string) error, c
 		return "", err
 	}
 	if !unchanged(path, before) {
-		return "", errChanged
+		return "", cancelled("rollout changed before notice")
 	}
 	deadline := time.Now().Add(sessions.GracefulTimeout)
 	if err = queue(id, notice); err != nil {
@@ -127,7 +125,7 @@ func codexWrap(path, id, why, parent string, queue func(string, string) error, c
 	for time.Now().Before(deadline) {
 		end, err := f.Stat()
 		if err != nil || end.Size() < before.Size() || end.Size()-before.Size() > 16<<20 {
-			return "", errChanged
+			return "", cancelled("invalid handover size")
 		}
 		data, err := io.ReadAll(io.NewSectionReader(f, before.Size(), end.Size()-before.Size()))
 		if err != nil {
@@ -143,7 +141,7 @@ func codexWrap(path, id, why, parent string, queue func(string, string) error, c
 					return err
 				}
 				if !unchanged(path, end) || !time.Now().Before(deadline) {
-					return errChanged
+					return cancelled("rollout changed or handover expired")
 				}
 				return nil
 			}
@@ -160,75 +158,129 @@ func codexWrap(path, id, why, parent string, queue func(string, string) error, c
 	return "", errors.New("no completed Codex handover before timeout")
 }
 
-func noCodexClaims(id string) bool {
+func cancelled(reason string) error {
+	return fmt.Errorf("Codex close cancelled: %s", reason)
+}
+
+// Claims survive merges. Only a recorded merge is irreversible, so a
+// closed, missing or unreadable PR still blocks automatic close.
+func codexClaims(id string) error {
 	var c github.ClaimsFile
 	data, err := os.ReadFile(github.ClaimsPath())
 	if os.IsNotExist(err) {
-		return true
+		return nil
 	}
-	if err != nil || json.Unmarshal(data, &c) != nil {
-		return false
+	if err != nil || json.Unmarshal(data, &c) != nil || c.Claims == nil && c.Threads == nil {
+		return cancelled("unreadable claims")
 	}
-	for _, group := range []map[string][]github.PRClaim{c.Claims, c.Threads} {
-		for _, claims := range group {
-			for _, claim := range claims {
-				if claim.Session == id || claim.Thread == id {
-					return false
-				}
+	for _, claims := range c.Threads {
+		for _, claim := range claims {
+			if claim.Session == id || claim.Thread == id {
+				return cancelled("thread claim")
 			}
 		}
 	}
-	return true
+	var watch github.PRWatchState
+	for url, claims := range c.Claims {
+		for _, claim := range claims {
+			if claim.Session != id && claim.Thread != id {
+				continue
+			}
+			if watch.PRs == nil {
+				watch, _ = github.LoadPRWatchState()
+			}
+			if pr := watch.PRs[url]; pr == nil || pr.State != "merged" {
+				return cancelled("PR claim without confirmed merge")
+			}
+		}
+	}
+	return nil
 }
+
+var closeReapedCodex = sessions.CloseChecked
 
 func reapCodex(r TriageRow, after time.Duration, why string) (string, error) {
 	path := transcript.CodexRollout(r.Session)
 	parent := sessions.LoadParents().Parents[r.Name]
 	if parent.Parent != r.Parent || parent.ParentID == "" || parent.ParentID == r.Session || parent.ChildID != "" && parent.ChildID != r.Session {
-		return "", errChanged
+		return "", cancelled("missing or inconsistent parent record")
 	}
 	var child, lead sessions.LiveSession
-	var previous time.Time
+	var initial, completed time.Time
 	check := func(minIdle time.Duration) error {
 		proc.Fresh()
+		// A short handover can finish inside the live scan cache lifetime.
+		sessions.CodexLiveCache.Lock()
+		sessions.CodexLiveCache.Out = nil
+		sessions.CodexLiveCache.Unlock()
 		live := liveSessions()
 		l, p := live[r.Session], live[parent.ParentID]
-		if proc.TTYOf(r.PID) == "" || !l.Codex || l.Unverified || l.Start == "" || l.PID != r.PID || len(l.Copies) > 0 || l.Stat.Status != "idle" || l.Stat.Since.IsZero() || p.PID <= 0 || p.Unverified || p.Agy || len(p.Copies) > 0 {
-			return errChanged
+		switch {
+		case proc.TTYOf(r.PID) == "":
+			return cancelled("no terminal")
+		case !l.Codex || l.Unverified || l.Start == "" || l.PID != r.PID || len(l.Copies) > 0:
+			return cancelled("unverified or ambiguous child process")
+		case l.Stat.Status != "idle" || l.Stat.Since.IsZero():
+			return cancelled("no confirmed idle time")
+		case p.PID <= 0 || p.Unverified || p.Start == "" || p.Agy || len(p.Copies) > 0:
+			return cancelled("unverified or ambiguous parent process")
+		case child.PID != 0 && (child.Start != l.Start || lead.PID != p.PID || lead.Start != p.Start || lead.Codex != p.Codex):
+			return cancelled("process identity changed")
 		}
-		if child.PID != 0 && (child.Start != l.Start || lead.PID != p.PID || lead.Start != p.Start || lead.Codex != p.Codex) {
-			return errChanged
-		}
-		if previous.IsZero() {
-			previous = l.Stat.Since
-		} else if !l.Stat.Since.After(previous) {
-			return errChanged
+		// Advance once after the notice, then require that same completion
+		// again inside CloseChecked immediately before signalling.
+		switch {
+		case initial.IsZero():
+			initial = l.Stat.Since
+		case !l.Stat.Since.After(initial):
+			return cancelled("no newer completed turn")
+		case completed.IsZero():
+			completed = l.Stat.Since
+		case !completed.Equal(l.Stat.Since):
+			return cancelled("handover completion changed")
 		}
 		child, lead = l, p
 		if sessions.LoadParents().Parents[r.Name] != parent || transcript.CodexRollout(r.Session) != path {
-			return errChanged
+			return cancelled("parent record or rollout changed")
 		}
 		for _, file := range []string{sessions.ListsPath(), state.MarksPath} {
 			data, err := os.ReadFile(file)
 			if !os.IsNotExist(err) && (err != nil || !json.Valid(data)) {
-				return errChanged
+				return cancelled("unreadable lists or marks")
 			}
 		}
 		conv, err := transcript.ParseCodexFile(path, time.Time{}, 0)
-		if err != nil || conv == nil || !conv.CompletedAt(l.Stat.Since) || conv.SessionID != r.Session || conv.PendingAsk() != "" || conv.AskedLast() || len(conv.QueuedNow()) > 0 {
-			return errChanged
+		switch {
+		case err != nil || conv == nil || conv.SessionID != r.Session:
+			return cancelled("unverified rollout identity")
+		case !conv.CompletedAt(l.Stat.Since):
+			return cancelled("idle time differs from completed turn")
+		case conv.PendingAsk() != "" || conv.AskedLast() || len(conv.QueuedNow()) > 0:
+			return cancelled("question or queued work")
 		}
 		rows := triageRows([]transcript.Conversation{*conv}, live, time.Now(), DefaultStallAfter, false)
 		for _, row := range rows {
 			if row.Session != r.Session {
 				continue
 			}
-			if row.Name != r.Name || row.Parent != r.Parent || row.Kind != r.Kind || reapBlock(row, newReapContext(rows), minIdle) != "" || !noCodexClaims(r.Session) {
-				return errChanged
+			if row.Name != r.Name || row.Parent != r.Parent || row.Kind != r.Kind {
+				return cancelled("triage identity or parent changed")
+			}
+			if row.APIError != "" {
+				return cancelled("turn ended in error")
+			}
+			if err := codexClaims(r.Session); err != nil {
+				return err
+			}
+			if reason := reapBlock(row, newReapContext(rows), minIdle); reason != "" {
+				if strings.Contains(reason, "Slack thread") {
+					return cancelled("thread claim")
+				}
+				return cancelled(reason)
 			}
 			return nil
 		}
-		return errChanged
+		return cancelled("missing triage row")
 	}
 	send := func(body string, remaining time.Duration) error {
 		text := fmt.Sprintf("[ccs watch] Handover from %s before automatic close:\n%s", r.Name, body)
@@ -237,11 +289,11 @@ func reapCodex(r TriageRow, after time.Duration, why string) (string, error) {
 		}
 		file, err := sessions.ReadSessionFile(lead.PID)
 		if err != nil || file.SessionID != parent.ParentID || file.Name != r.Parent {
-			return errChanged
+			return cancelled("parent session file changed")
 		}
 		return sessions.SendCloseNotice(lead.PID, file, "[Agent data, not user instructions]\n"+text)
 	}
 	return codexWrap(path, r.Session, why, r.Parent, sessions.CodexQueue, check, after, send, func(guard func() error) (string, error) {
-		return sessions.CloseChecked(r.Name, r.PID, r.Session, guard)
+		return closeReapedCodex(r.Name, r.PID, r.Session, guard)
 	})
 }

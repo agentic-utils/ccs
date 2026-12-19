@@ -22,13 +22,15 @@ import (
 // its leftovers to its parent first, after which what it owned (its PR
 // claims, its child sessions) moves to the parent, and the parent is told.
 
-// HandoverParent is the running Claude Code session a handover from child
+// HandoverParent is the running session a handover from child
 // goes to: its recorded parent (launch, adoption, a brief), by session id
 // when the record has one, else by name.
 type HandoverParent struct {
-	Name, ID string
-	PID      int
-	File     SessionFile
+	Name, ID    string
+	Kind, Start string
+	record      ParentRec
+	PID         int
+	File        SessionFile
 }
 
 // agentArticle names a non-Claude agent kind with its article: "a Codex",
@@ -70,7 +72,19 @@ func parentOf(child string) (HandoverParent, error) {
 	if !ok || rec.Parent == "" {
 		return HandoverParent{}, none
 	}
-	if rec.ParentKind == transcript.KindCodex || rec.ParentKind == transcript.KindAgy {
+	if rec.ParentKind == transcript.KindCodex {
+		proc.Fresh()
+		CodexLiveCache.Lock()
+		CodexLiveCache.Out = nil
+		CodexLiveCache.Unlock()
+		l := LiveCodexSessions()[rec.ParentID]
+		ids, _ := Named(rec.Parent)
+		if rec.ParentID == "" || child == rec.Parent || rec.ChildID == rec.ParentID || !l.Codex || l.Unverified || l.Start == "" || l.PID <= 0 || len(l.Copies) != 0 || len(ids) != 1 || ids[0] != l.PID {
+			return HandoverParent{}, fmt.Errorf("cannot verify Codex parent %s for %s", rec.Parent, child)
+		}
+		return HandoverParent{Name: rec.Parent, ID: rec.ParentID, PID: l.PID, Kind: rec.ParentKind, Start: l.Start, record: rec}, nil
+	}
+	if rec.ParentKind == transcript.KindAgy {
 		return HandoverParent{}, fmt.Errorf("%s's parent %s is %s session, which can't be sent a handover: use ^X K to close it, or adopt it to a Claude Code session first", child, rec.Parent, agentArticle(rec.ParentKind))
 	}
 	var pids []int
@@ -318,4 +332,19 @@ func handoverParentNote(child string, g graceful, seen bool, said string, claims
 		fmt.Fprintf(&b, "\n%d closed child session(s) stay under %s in the list.", kept, child)
 	}
 	return b.String()
+}
+
+func (p HandoverParent) verifyQueue(child, id string) error {
+	current, err := parentOf(child)
+	if err != nil || current.record != p.record || current.PID != p.PID || current.Start != p.Start || id == p.ID || p.record.ChildID != "" && p.record.ChildID != id {
+		return fmt.Errorf("cannot verify handover from %s to %s", child, p.Name)
+	}
+	return nil
+}
+
+func (p HandoverParent) queue(child, id, text string) error {
+	if err := p.verifyQueue(child, id); err != nil {
+		return err
+	}
+	return CodexQueue(p.ID, agentData+text)
 }

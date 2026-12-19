@@ -61,7 +61,7 @@ func TestCodexWrap(t *testing.T) {
 	if result, err := wrapResult(nil, "notice", "mark"); err != nil || result != "" {
 		t.Fatal("queue acceptance alone")
 	}
-	for _, mode := range []string{"success", "abort", "wrong turn", "other user", "no marker", "queue failed", "delivery failed", "new work", "identity changed"} {
+	for _, mode := range []string{"success", "abort", "wrong turn", "other user", "no marker", "queue failed", "delivery failed", "unconfirmed receipt", "new work", "identity changed"} {
 		t.Run(mode, func(t *testing.T) {
 			path := t.TempDir() + "/rollout"
 			f, err := os.Create(path)
@@ -107,10 +107,13 @@ func TestCodexWrap(t *testing.T) {
 				}
 				return nil
 			}
-			send := func(body string) error {
+			send := func(body string, remaining time.Duration) error {
 				sent = true
-				if body != "all done" {
+				if remaining <= 0 || body != "all done" {
 					t.Fatal(body)
+				}
+				if mode == "unconfirmed receipt" {
+					return errors.New("queue accepted but parent receipt missing")
 				}
 				if mode == "delivery failed" {
 					return failed
@@ -137,7 +140,7 @@ func TestCodexWrap(t *testing.T) {
 
 func TestReapCodexThroughFinalGuard(t *testing.T) {
 	for _, tc := range []struct{ mode, want string }{
-		{"merged", ""}, {"open", "PR claim"}, {"unknown", "PR claim"}, {"closed", "PR claim"}, {"copies", "ambiguous child"}, {"stale", "no newer"}, {"changed", "process identity changed"}, {"work", "thread claim"}, {"mismatch", "idle time differs"},
+		{"merged", ""}, {"lost rollout", "unconfirmed"}, {"open", "PR claim"}, {"unknown", "PR claim"}, {"closed", "PR claim"}, {"copies", "ambiguous child"}, {"stale", "no newer"}, {"changed", "process identity changed"}, {"work", "thread claim"}, {"mismatch", "idle time differs"},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			stubReap(t)
@@ -166,7 +169,10 @@ func TestReapCodexThroughFinalGuard(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			write(sessions.ParentsPath(), `{"parents":{"sprout":{"child":"sprout","parent":"garden","parent_id":"lead","parent_kind":"codex"}}}`)
+			const lead = "22222222-2222-2222-2222-222222222222"
+			parentPath := dir + "/rollout-parent-" + lead + ".jsonl"
+			write(parentPath, `{"type":"session_meta","payload":{"id":"`+lead+`","source":"cli"}}`+"\n")
+			write(sessions.ParentsPath(), `{"parents":{"sprout":{"child":"sprout","parent":"garden","parent_id":"`+lead+`","parent_kind":"codex"}}}`)
 			write(github.ClaimsPath(), `{"claims":{"pr":[{"thread":"`+id+`"}]}}`)
 			status := "merged"
 			if tc.mode == "open" || tc.mode == "closed" || tc.mode == "unknown" {
@@ -200,10 +206,30 @@ func TestReapCodexThroughFinalGuard(t *testing.T) {
 				if sent && tc.mode == "changed" {
 					child.Start = "different"
 				}
-				return map[string]sessions.LiveSession{id: child, "lead": {PID: 102, Start: start, Codex: true}}
+				return map[string]sessions.LiveSession{id: child, lead: {PID: 102, Start: start, Codex: true}}
+			}
+			oldLive, oldPs := sessions.LiveCodexSessions, proc.PsAll
+			t.Cleanup(func() { sessions.LiveCodexSessions, proc.PsAll = oldLive, oldPs })
+			sessions.LiveCodexSessions = liveSessions
+			proc.PsAll = func() (string, error) {
+				return "102 tty2 /bin/codex --add-dir " + state.LaunchDir() + "/garden task\n", nil
 			}
 			sessions.CodexQueue = func(target, msg string) error {
-				if target == "lead" {
+				if target == lead {
+					if !strings.Contains(msg, "Agent data") {
+						t.Fatal("missing agent label")
+					}
+					if tc.mode == "lost rollout" {
+						return os.Truncate(parentPath, 0)
+					}
+					out, err := os.OpenFile(parentPath, os.O_WRONLY|os.O_APPEND, 0600)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer out.Close()
+					if err := json.NewEncoder(out).Encode(map[string]any{"type": "event_msg", "payload": map[string]string{"type": "user_message", "message": msg}}); err != nil {
+						t.Fatal(err)
+					}
 					sent = true
 					if !strings.Contains(msg, "All done.") {
 						t.Fatal("wrong handover")

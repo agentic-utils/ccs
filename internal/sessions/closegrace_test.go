@@ -1,8 +1,10 @@
 package sessions
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/state"
+	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
 // addTodo puts an open item on name's todos list, as name itself.
@@ -203,7 +206,7 @@ func codexChild(t *testing.T, h *handoverFixture) (pid int, signalled *int) {
 		return fmt.Sprintf("  %d ttys001 /bin/codex --add-dir %s do it\n", pid, filepath.Join(state.LaunchDir(), "cx")), nil
 	}
 	LiveCodexSessions = func() map[string]LiveSession {
-		return map[string]LiveSession{"thread-cx": {PID: pid, Codex: true}}
+		return map[string]LiveSession{cxGuard: {PID: pid, Codex: true}}
 	}
 	n := 0
 	signalled = &n
@@ -216,7 +219,7 @@ func codexChild(t *testing.T, h *handoverFixture) (pid int, signalled *int) {
 		<-exited
 		return err
 	}
-	if err := SetParents([]ParentRec{{Child: "cx", ChildID: "thread-cx", Parent: "lead", ParentID: "id-lead"}}); err != nil {
+	if err := SetParents([]ParentRec{{Child: "cx", ChildID: cxGuard, Parent: "lead", ParentID: "id-lead"}}); err != nil {
 		t.Fatal(err)
 	}
 	return pid, signalled
@@ -242,7 +245,7 @@ func TestCodexGetsNoNoticeButItsTodosMove(t *testing.T) {
 	if got := openTodos("lead", "id-lead"); len(got) != 1 || got[0].Text != "port the parser (from cx)" {
 		t.Errorf("its todo moved to lead: %+v (%s)", got, msg)
 	}
-	if len(h.moves) != 1 || h.moves[0] != [2]string{"thread-cx", "lead"} {
+	if len(h.moves) != 1 || h.moves[0] != [2]string{cxGuard, "lead"} {
 		t.Errorf("its claims moved: %v", h.moves)
 	}
 	if told := strings.Join(h.notices[h.leadPID], ""); !strings.Contains(told, "cx was closed") || !strings.Contains(told, "port the parser") {
@@ -262,5 +265,148 @@ func TestRunCloseForceAndTodos(t *testing.T) {
 	errOut.Reset()
 	if code := RunClose([]string{"--force", "--todos", "leave", "worker"}, &out, &errOut); code != 0 || h.signalled != 1 {
 		t.Errorf("force, leaving them: exit %d %s", code, errOut.String())
+	}
+}
+
+func TestManualCodexQueue(t *testing.T) {
+	for _, mode := range []string{"ok", "failed", "changed", "force", "claude", "accepted", "wrong", "echo", "partial", "wrong marker", "stale marker", "missing", "missing required"} {
+		t.Run(mode, func(t *testing.T) {
+			codexHomeFor(t)
+			codexRollout(t, "06-48-00", map[string]any{"id": cxMain}, time.Now())
+			codexRollout(t, "06-49-00", map[string]any{"id": cxSub}, time.Now())
+			h := newHandoverFixture(t)
+			h.stubNotices(t, nil)
+			name, id, signals := "worker", h.id, &h.signalled
+			if mode != "claude" {
+				name, id = "cx", cxGuard
+				_, signals = codexChild(t, h)
+				codexRollout(t, "06-50-00", map[string]any{"id": id, "source": "cli", "timestamp": "2026-12-17T06:50:00Z"}, time.Now())
+				if !strings.HasPrefix(mode, "missing") && mode != "force" {
+					f, err := os.OpenFile(transcript.CodexRollout(id), os.O_APPEND|os.O_WRONLY, 0600)
+					if err != nil {
+						t.Fatal(err)
+					}
+					_, err = fmt.Fprintln(f, `{"timestamp":"2026-12-17T06:50:01Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Review parser"}]}}
+{"timestamp":"2026-12-17T06:50:02Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Parser reviewed."}]}}`)
+					f.Close()
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			oldLive, oldPs, oldQueue := LiveCodexSessions, proc.PsAll, CodexQueue
+			t.Cleanup(func() { LiveCodexSessions, proc.PsAll, CodexQueue = oldLive, oldPs, oldQueue })
+			start := "first"
+			LiveCodexSessions = func() map[string]LiveSession {
+				live := map[string]LiveSession{}
+				for k, v := range oldLive() {
+					live[k] = v
+				}
+				live[cxMain] = LiveSession{PID: 987654, Codex: true, Start: start}
+				return live
+			}
+			proc.PsAll = func() (string, error) {
+				ps, _ := oldPs()
+				return ps + fmt.Sprintf("\n987654 ttys002 /bin/codex --add-dir %s do it\n", filepath.Join(state.LaunchDir(), "guide")), nil
+			}
+			if err := SetParents([]ParentRec{{Child: name, ChildID: id, Parent: "guide", ParentID: cxMain, ParentKind: "codex"}}); err != nil {
+				t.Fatal(err)
+			}
+			var sent []string
+			var stale string
+			CodexQueue = func(thread, body string) error {
+				if thread != cxMain || !strings.Contains(body, "Agent data") || len(sent) == 0 && *signals != 0 {
+					t.Fatalf("unexpected queue %s %s", thread, body)
+				}
+				sent = append(sent, body)
+				if mode == "stale marker" {
+					if stale == "" {
+						stale = body
+						return errors.New("queue outcome unknown")
+					}
+					if stale == body {
+						t.Fatal("retry reused the previous receipt marker")
+					}
+					return nil
+				}
+				if mode == "failed" {
+					return errors.New("offline")
+				}
+				if mode == "changed" {
+					start = "second"
+				}
+				if mode != "accepted" {
+					kind := "user_message"
+					if mode == "echo" {
+						kind = "agent_message"
+					}
+					if mode == "wrong" {
+						thread = cxSub
+					}
+					if mode == "wrong marker" {
+						prefix, rest, ok := strings.Cut(body, "\nReceipt ")
+						_, payload, found := strings.Cut(rest, "\n")
+						if !ok || !found {
+							t.Fatal("missing receipt marker")
+						}
+						body = prefix + "\nReceipt unrelated\n" + payload
+					}
+					if mode == "partial" {
+						body += " extra"
+					}
+					appendReceipt(t, thread, kind, body)
+				}
+				return nil
+			}
+			addTodo(t, name, "finish parser")
+			if err := SetParents([]ParentRec{{Child: "helper", Parent: name, ParentID: id}}); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "stale marker" {
+				// The first delivery arrives late, before the retry takes its snapshot.
+				if _, err := Close(name, CloseOpts{ID: id, Timeout: time.Second, Todos: TodosMove}); err == nil || stale == "" || *signals != 0 {
+					t.Fatal("expected uncertain first delivery")
+				}
+				appendReceipt(t, cxMain, "user_message", stale)
+				sent = nil
+			}
+			_, err := Close(name, CloseOpts{ID: id, Timeout: time.Second, RequireParent: mode == "ok" || mode == "missing required", Force: mode == "force", Todos: TodosMove})
+			switch mode {
+			case "missing", "missing required":
+				if err == nil || !strings.Contains(err.Error(), "missing assistant report") || *signals != 0 || len(sent) != 0 || len(h.moves) != 0 || len(openTodos(name, id)) != 1 || len(openTodos("guide", cxMain)) != 0 || LoadParents().Parents["helper"].ParentID != id {
+					t.Fatalf("unsafe close without report: %v %v", err, sent)
+				}
+			case "failed", "changed", "accepted", "wrong", "echo", "partial", "wrong marker", "stale marker":
+				if err == nil || *signals != 0 || len(h.moves) != 0 || len(openTodos(name, id)) != 1 || len(sent) != 1 || LoadParents().Parents["helper"].ParentID != id || len(openTodos("guide", cxMain)) != 0 {
+					t.Fatalf("unsafe close: %v %v", err, sent)
+				}
+			case "force":
+				if err != nil || *signals != 1 || len(sent) != 0 || len(h.moves) != 0 {
+					t.Fatalf("force: %v %v", err, sent)
+				}
+			default:
+				if err != nil || *signals != 1 || len(sent) != 2 || len(h.moves) != 1 || len(openTodos("guide", cxMain)) != 1 {
+					t.Fatalf("handover: %v %v", err, sent)
+				}
+				if mode == "ok" && !strings.Contains(sent[0], "Parser reviewed.") {
+					t.Fatal(sent)
+				}
+				if mode == "claude" && (!strings.Contains(sent[0], "Handed over to lead.") || LoadParents().Parents["helper"].ParentKind != "codex") {
+					t.Fatal(sent)
+				}
+			}
+		})
+	}
+}
+
+func appendReceipt(t *testing.T, id, kind, body string) {
+	t.Helper()
+	f, err := os.OpenFile(transcript.CodexRollout(id), os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := json.NewEncoder(f).Encode(map[string]any{"type": "event_msg", "payload": map[string]string{"type": kind, "message": body}}); err != nil {
+		t.Fatal(err)
 	}
 }

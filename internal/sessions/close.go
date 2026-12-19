@@ -108,6 +108,10 @@ func lastSaidBy(path string) string {
 	if err != nil || c == nil {
 		return ""
 	}
+	return lastAssistant(c)
+}
+
+func lastAssistant(c *transcript.Conversation) string {
 	for i := len(c.Messages) - 1; i >= 0; i-- {
 		if m := c.Messages[i]; m.Role == "assistant" && strings.TrimSpace(m.Text) != "" {
 			text := transcript.CleanText(strings.TrimSpace(m.Text))

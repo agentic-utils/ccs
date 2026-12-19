@@ -837,8 +837,10 @@ func TestListCancelledItemDrawn(t *testing.T) {
 		t.Fatal("empty filter result has a disclosure")
 	}
 	m.linksInput.SetValue("")
+	m.linksNavigating = true
 	m = pressKey(m, tea.KeyDown)
 	m = pressKey(m, tea.KeyEnter)
+	m.listsLoaded = false
 	m.reloadLists()
 	if rows := m.linksShown(); len(rows) != 4 || rows[1].text != "▾ 2 finished" {
 		t.Fatalf("refresh: %v", rows)

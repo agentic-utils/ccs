@@ -1213,10 +1213,22 @@ func TestLinksPopupFiltersPRsByStatus(t *testing.T) {
 	m.width, m.height = 100, 20
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlO})
 	v := strip2(m.View())
+	if !strings.Contains(v, "▸ 24 finished") || strings.Contains(v, "r#1 merged") {
+		t.Fatalf("collapsed: %s", v)
+	}
+	m.linksInput.SetValue("merged")
+	if len(m.linksShown()) != 24 {
+		t.Fatal("filter should reveal merged PRs")
+	}
+	m.linksInput.SetValue("")
+	m.moveLinks(1)
+	m = pressKey(m, tea.KeyEnter)
+	m.moveLinks(-1)
+	v = strip2(m.View())
 	if !strings.Contains(v, "› ✓ r#25 ready to merge · go") || !strings.Contains(v, "+ r#1 merged · a very long") {
 		t.Errorf("each PR's status before its title, ready first:\n%s", v)
 	}
-	if strings.Contains(v, "r#24 ") || !strings.Contains(v, "1/25") || !strings.Contains(v, "┃") {
+	if strings.Contains(v, "r#24 ") || !strings.Contains(v, "1/26") || !strings.Contains(v, "┃") {
 		t.Errorf("a list taller than the screen scrolls, with a scrollbar:\n%s", v)
 	}
 	for _, r := range "ready" {

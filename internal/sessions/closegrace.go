@@ -173,8 +173,8 @@ func Close(name string, o CloseOpts) (string, error) {
 				said = lastAssistant(c)
 			}
 		}
-		if said == "" {
-			said = "No assistant message available. Review the session transcript."
+		if strings.TrimSpace(said) == "" {
+			return fmt.Errorf("cannot hand over %s to %s: missing assistant report", name, p.Name)
 		}
 		if err := p.deliver(name, id, fmt.Sprintf("Handover from %s (%s) before close:\n%s", name, id, said), o.Timeout); err != nil {
 			return fmt.Errorf("handover to %s failed: %w", p.Name, err)

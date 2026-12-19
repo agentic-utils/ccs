@@ -206,7 +206,7 @@ func codexChild(t *testing.T, h *handoverFixture) (pid int, signalled *int) {
 		return fmt.Sprintf("  %d ttys001 /bin/codex --add-dir %s do it\n", pid, filepath.Join(state.LaunchDir(), "cx")), nil
 	}
 	LiveCodexSessions = func() map[string]LiveSession {
-		return map[string]LiveSession{"thread-cx": {PID: pid, Codex: true}}
+		return map[string]LiveSession{cxGuard: {PID: pid, Codex: true}}
 	}
 	n := 0
 	signalled = &n
@@ -219,7 +219,7 @@ func codexChild(t *testing.T, h *handoverFixture) (pid int, signalled *int) {
 		<-exited
 		return err
 	}
-	if err := SetParents([]ParentRec{{Child: "cx", ChildID: "thread-cx", Parent: "lead", ParentID: "id-lead"}}); err != nil {
+	if err := SetParents([]ParentRec{{Child: "cx", ChildID: cxGuard, Parent: "lead", ParentID: "id-lead"}}); err != nil {
 		t.Fatal(err)
 	}
 	return pid, signalled
@@ -245,7 +245,7 @@ func TestCodexGetsNoNoticeButItsTodosMove(t *testing.T) {
 	if got := openTodos("lead", "id-lead"); len(got) != 1 || got[0].Text != "port the parser (from cx)" {
 		t.Errorf("its todo moved to lead: %+v (%s)", got, msg)
 	}
-	if len(h.moves) != 1 || h.moves[0] != [2]string{"thread-cx", "lead"} {
+	if len(h.moves) != 1 || h.moves[0] != [2]string{cxGuard, "lead"} {
 		t.Errorf("its claims moved: %v", h.moves)
 	}
 	if told := strings.Join(h.notices[h.leadPID], ""); !strings.Contains(told, "cx was closed") || !strings.Contains(told, "port the parser") {
@@ -269,7 +269,7 @@ func TestRunCloseForceAndTodos(t *testing.T) {
 }
 
 func TestManualCodexQueue(t *testing.T) {
-	for _, mode := range []string{"ok", "failed", "changed", "force", "claude", "accepted", "wrong", "echo", "partial", "wrong marker", "stale marker"} {
+	for _, mode := range []string{"ok", "failed", "changed", "force", "claude", "accepted", "wrong", "echo", "partial", "wrong marker", "stale marker", "missing", "missing required"} {
 		t.Run(mode, func(t *testing.T) {
 			codexHomeFor(t)
 			codexRollout(t, "06-48-00", map[string]any{"id": cxMain}, time.Now())
@@ -278,8 +278,21 @@ func TestManualCodexQueue(t *testing.T) {
 			h.stubNotices(t, nil)
 			name, id, signals := "worker", h.id, &h.signalled
 			if mode != "claude" {
-				name, id = "cx", "thread-cx"
+				name, id = "cx", cxGuard
 				_, signals = codexChild(t, h)
+				codexRollout(t, "06-50-00", map[string]any{"id": id, "source": "cli", "timestamp": "2026-12-17T06:50:00Z"}, time.Now())
+				if !strings.HasPrefix(mode, "missing") && mode != "force" {
+					f, err := os.OpenFile(transcript.CodexRollout(id), os.O_APPEND|os.O_WRONLY, 0600)
+					if err != nil {
+						t.Fatal(err)
+					}
+					_, err = fmt.Fprintln(f, `{"timestamp":"2026-12-17T06:50:01Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Review parser"}]}}
+{"timestamp":"2026-12-17T06:50:02Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Parser reviewed."}]}}`)
+					f.Close()
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
 			}
 			oldLive, oldPs, oldQueue := LiveCodexSessions, proc.PsAll, CodexQueue
 			t.Cleanup(func() { LiveCodexSessions, proc.PsAll, CodexQueue = oldLive, oldPs, oldQueue })
@@ -357,8 +370,12 @@ func TestManualCodexQueue(t *testing.T) {
 				appendReceipt(t, cxMain, "user_message", stale)
 				sent = nil
 			}
-			_, err := Close(name, CloseOpts{ID: id, Timeout: time.Second, RequireParent: mode == "ok", Force: mode == "force", Todos: TodosMove})
+			_, err := Close(name, CloseOpts{ID: id, Timeout: time.Second, RequireParent: mode == "ok" || mode == "missing required", Force: mode == "force", Todos: TodosMove})
 			switch mode {
+			case "missing", "missing required":
+				if err == nil || !strings.Contains(err.Error(), "missing assistant report") || *signals != 0 || len(sent) != 0 || len(h.moves) != 0 || len(openTodos(name, id)) != 1 || len(openTodos("guide", cxMain)) != 0 || LoadParents().Parents["helper"].ParentID != id {
+					t.Fatalf("unsafe close without report: %v %v", err, sent)
+				}
 			case "failed", "changed", "accepted", "wrong", "echo", "partial", "wrong marker", "stale marker":
 				if err == nil || *signals != 0 || len(h.moves) != 0 || len(openTodos(name, id)) != 1 || len(sent) != 1 || LoadParents().Parents["helper"].ParentID != id || len(openTodos("guide", cxMain)) != 0 {
 					t.Fatalf("unsafe close: %v %v", err, sent)
@@ -370,6 +387,9 @@ func TestManualCodexQueue(t *testing.T) {
 			default:
 				if err != nil || *signals != 1 || len(sent) != 2 || len(h.moves) != 1 || len(openTodos("guide", cxMain)) != 1 {
 					t.Fatalf("handover: %v %v", err, sent)
+				}
+				if mode == "ok" && !strings.Contains(sent[0], "Parser reviewed.") {
+					t.Fatal(sent)
 				}
 				if mode == "claude" && (!strings.Contains(sent[0], "Handed over to lead.") || LoadParents().Parents["helper"].ParentKind != "codex") {
 					t.Fatal(sent)

@@ -51,8 +51,8 @@ func TestStepsFoldToPromptAndReply(t *testing.T) {
 	}
 	conv.FoldSteps = true
 	got := foldedText(conv, "")
-	for _, want := range []string{"❯ fix the login flow", "▸ 3 steps", "● Done: the login flow works.", "✻ 6m 53s",
-		"❯ thanks, now the docs", "▸ 2 steps", "● Bash(sed -n 1,10p README.md)"} {
+	for _, want := range []string{"❯ fix the login flow", "3 steps ›", "● Done: the login flow works.", "✻ 6m 53s",
+		"❯ thanks, now the docs", "2 steps ›", "● Bash(sed -n 1,10p README.md)"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("folded, %q should show:\n%s", want, got)
 		}
@@ -67,7 +67,7 @@ func TestStepsFoldToPromptAndReply(t *testing.T) {
 			t.Errorf("expected %q once in %s", reply, got)
 		}
 	}
-	if strings.Index(got, "▸ 3 steps") > strings.Index(got, "Done: the login") {
+	if strings.Index(got, "3 steps ›") > strings.Index(got, "Done: the login") {
 		t.Errorf("the fold line comes before the reply:\n%s", got)
 	}
 }
@@ -86,7 +86,7 @@ func TestOpeningOneFold(t *testing.T) {
 	}
 	conv.OpenSteps = map[int]bool{ids[0]: true}
 	got := foldedText(conv, "")
-	for _, want := range []string{"▾ 3 steps", "Looking at the code.", "Bash(ls src)", "▸ 2 steps"} {
+	for _, want := range []string{"3 steps ⌄", "Looking at the code.", "Bash(ls src)", "2 steps ›"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("first fold open: %q should show:\n%s", want, got)
 		}
@@ -120,7 +120,7 @@ func TestFoldKeepsTriggerAndSkipsSingleSteps(t *testing.T) {
 		Tools: []transcript.ToolUse{{At: 3, Took: time.Second, Ts: ts}, {At: 7, Took: time.Second, Ts: ts}},
 	}
 	got := foldedText(conv, "")
-	if !strings.Contains(got, "Sure, checking.") || strings.Contains(got, "▸ 1 step") {
+	if !strings.Contains(got, "Sure, checking.") || strings.Contains(got, "1 step ›") {
 		t.Errorf("a single step isn't worth a fold line:\n%s", got)
 	}
 	for _, want := range []string{"build 42 finished", "Checking the build.", "Still checking.", "The build passed."} {
@@ -183,7 +183,7 @@ func TestStepsKeyAndClick(t *testing.T) {
 	if !m.foldSteps || loadSettings().ShowSteps {
 		t.Fatal("^T S should fold the steps and save it")
 	}
-	if !strings.Contains(strip2(strings.Join(m.previewLines(), "\n")), "▸ 3 steps") {
+	if !strings.Contains(strip2(strings.Join(m.previewLines(), "\n")), "3 steps ›") {
 		t.Fatal("folded after ^T S")
 	}
 	for _, l := range m.visibleLinks() {
@@ -213,7 +213,7 @@ func TestStepsKeyAndClick(t *testing.T) {
 	}
 	click()
 	got := strip2(strings.Join(m.previewLines(), "\n"))
-	if !strings.Contains(got, "▾ 3 steps") || !strings.Contains(got, "Looking at the code.") {
+	if !strings.Contains(got, "3 steps ⌄") || !strings.Contains(got, "Looking at the code.") {
 		t.Fatalf("a click should open the fold:\n%s", got)
 	}
 	if now := row(); now != r {
@@ -247,7 +247,7 @@ func TestExpandedToolIndent(t *testing.T) {
 			t.Fatal("lost fold target")
 		}
 		body := strip2(strings.Join(open, "\n"))
-		for _, want := range []string{"\n  ▾ 3 steps", "\n    ● Bash(" + strings.Repeat("x", 24) + "\n      " + strings.Repeat("x", 24) + ")", "\n    ● Read(", "\n    ● Edit(", "\n● Looking at the code.", "\n● Done: the login flow works."} {
+		for _, want := range []string{"\n  3 steps ⌄", "\n    ● Bash(" + strings.Repeat("x", 24) + "\n      " + strings.Repeat("x", 24) + ")", "\n    ● Read(", "\n    ● Edit(", "\n● Looking at the code.", "\n● Done: the login flow works."} {
 			if !strings.Contains(body, want) {
 				t.Errorf("missing %q in %s", want, body)
 			}
@@ -275,11 +275,33 @@ func TestLiveToolIndent(t *testing.T) {
 		}
 		return body
 	}
-	if !strings.Contains(check(), "▸ 2 steps") {
+	if !strings.Contains(check(), "2 steps ›") {
 		t.Fatal("missing preceding fold")
 	}
 	c.Tools = c.Tools[6:]
 	check() // first tool, below the fold threshold
 	c.FoldSteps = false
 	check()
+}
+
+func TestTimedSteps(t *testing.T) {
+	c := foldConv()
+	c.FoldSteps = true
+	for i, sec := range []string{"10:00:10", "10:00:12", "16:00:10"} {
+		c.Tools[i].Runtime = 10 * time.Second
+		c.Tools[i].Ts = "2026-10-01T" + sec + "Z"
+	}
+	if got := foldedText(c, ""); !strings.Contains(got, "Worked for 22s over 3 steps ›") || !strings.Contains(got, "2 steps ›") {
+		t.Fatal(got)
+	}
+	c.OpenSteps = map[int]bool{1: true}
+	if got := foldedText(c, ""); !strings.Contains(got, "Worked for 22s over 3 steps ⌄") {
+		t.Fatal(got)
+	}
+	for _, ts := range []string{"", "bad", "2026-10-01T09:00:00Z"} {
+		c.Tools[1].Ts = ts
+		if got := foldedText(c, ""); strings.Contains(got, "Worked for") {
+			t.Fatal(got)
+		}
+	}
 }

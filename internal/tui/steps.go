@@ -4,34 +4,41 @@ import (
 	"hash/maphash"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/agentic-utils/ccs/internal/stats"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
 // Folded steps: without a search, and unless ^T S shows them, the preview
-// folds tool runs between replies into dim "▸ N steps" lines. Which
+// folds tool runs between replies into dim "N steps ›" lines. Which
 // items fold is transcript.PlanFolds (internal/transcript/steps.go), shared
 // with ccs serve's session page so the two never fold differently; this
 // file draws its marks and handles ^T S and a click on a fold line, which
 // opens or closes that one (OpenSteps).
 
-// foldScheme marks a fold line: its text is a link to foldScheme+id, which
-// clickPreview reads back and ^O never lists.
+// An empty OSC 8 marker keeps the id for clickPreview without making
+// any visible characters into an underlined terminal link.
 const foldScheme = "ccs-fold:"
 
-// foldLine draws mark: a dim "▸ 12 steps" (▾ while opened), a link that
-// clickPreview reads as its id.
-func foldLine(mark transcript.FoldMark) string {
-	glyph := "▸"
-	if mark.Open {
-		glyph = "▾"
-	}
-	word := "steps"
+func foldLine(mark transcript.FoldMark, width int) string {
+	count := strconv.Itoa(mark.N) + " steps"
 	if mark.N == 1 {
-		word = "step"
+		count = "1 step"
 	}
-	return "\033[90m  " + hyperlink(foldScheme+strconv.Itoa(mark.ID), glyph+" "+strconv.Itoa(mark.N)+" "+word) + "\033[0m"
+	glyph := " ›"
+	if mark.Open {
+		glyph = " ⌄"
+	}
+	label := count
+	if mark.Runtime >= time.Second {
+		timed := "Worked for " + transcript.FormatDuration(mark.Runtime) + " over " + count
+		if len([]rune(timed))+4 <= width {
+			label = timed
+		}
+	}
+	marker := "\033]8;;" + foldScheme + strconv.Itoa(mark.ID) + "\033\\\033]8;;\033\\"
+	return marker + "\033[90m  " + label + glyph + "\033[0m"
 }
 
 // foldIn is the id of the fold line line is, if it is one.

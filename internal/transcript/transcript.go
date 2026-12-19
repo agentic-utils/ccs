@@ -912,7 +912,8 @@ type ToolUse struct {
 	Name, Arg string
 	Ts        string
 	Took      time.Duration
-	Failed    bool // its result said it failed (agy's, which records it)
+	Runtime   time.Duration // recorded execution time ending at Ts, separate from turn ends
+	Failed    bool          // its result said it failed (agy's, which records it)
 	// Ask, when set, is an AskUserQuestion call: conv.Asks[Ask-1]. Answer
 	// marks the entry its result added where it arrived, so the question and
 	// its answer are each drawn once and the preview only ever grows.
@@ -2201,9 +2202,11 @@ type codexPayload struct {
 		PlanType string `json:"plan_type"`
 	} `json:"rate_limits"`
 	Item *struct {
-		Type    string          `json:"type"`
-		Command json.RawMessage `json:"command"`
-		Output  string          `json:"aggregated_output"`
+		Type       string          `json:"type"`
+		Command    json.RawMessage `json:"command"`
+		Output     string          `json:"aggregated_output"`
+		DurationMs json.RawMessage `json:"duration_ms"`
+		Duration   json.RawMessage `json:"duration"`
 		// McpToolCall
 		Server    string          `json:"server"`
 		Tool      string          `json:"tool"`
@@ -2419,7 +2422,9 @@ func parseCodexUncached(path string, info os.FileInfo) (*Conversation, error) {
 
 // noteCodexTool records an item that is a tool call, named as Claude's are.
 func noteCodexTool(conv *Conversation, p codexPayload, ts string) {
-	switch it := p.Item; it.Type {
+	before := len(conv.Tools)
+	it := p.Item
+	switch it.Type {
 	case "CommandExecution":
 		NoteTool(conv, "Shell", strings.TrimSpace(codexShellText(it.Command)), ts)
 	case "McpToolCall":
@@ -2431,6 +2436,27 @@ func noteCodexTool(conv *Conversation, p codexPayload, ts string) {
 			NoteTool(conv, "WebSearch", oneLine(it.Query), ts)
 		}
 	}
+	if len(conv.Tools) > before {
+		conv.Tools[before].Runtime = executionTime(it.DurationMs, it.Duration)
+	}
+}
+
+// Keep optional timing separate from decoding the item. Unknown formats
+// must never make a tool disappear from the transcript.
+func executionTime(ms, raw json.RawMessage) time.Duration {
+	const limit = 24 * time.Hour
+	if len(ms) > 0 {
+		var n int64
+		if json.Unmarshal(ms, &n) == nil && n > 0 && n <= limit.Milliseconds() {
+			return time.Duration(n) * time.Millisecond
+		}
+		return 0
+	}
+	var d struct{ Secs, Nanos *int64 }
+	if len(raw) == 0 || json.Unmarshal(raw, &d) != nil || d.Secs == nil || d.Nanos == nil || *d.Secs < 0 || *d.Secs >= 86400 || *d.Nanos < 0 || *d.Nanos >= 1e9 {
+		return 0
+	}
+	return time.Duration(*d.Secs)*time.Second + time.Duration(*d.Nanos)
 }
 
 // codexShellText is the script of a command run as [shell, -lc, script], else

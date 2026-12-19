@@ -291,11 +291,11 @@ func TestTimedSteps(t *testing.T) {
 		c.Tools[i].Runtime = 10 * time.Second
 		c.Tools[i].Ts = "2026-10-01T" + sec + "Z"
 	}
-	if got := foldedText(c, ""); !strings.Contains(got, "Worked for 22s ›") || !strings.Contains(got, "2 steps ›") {
+	if got := foldedText(c, ""); !strings.Contains(got, "Worked for 22s over 3 steps ›") || !strings.Contains(got, "2 steps ›") {
 		t.Fatal(got)
 	}
 	c.OpenSteps = map[int]bool{1: true}
-	if got := foldedText(c, ""); !strings.Contains(got, "Worked for 22s · 3 steps ⌄") {
+	if got := foldedText(c, ""); !strings.Contains(got, "Worked for 22s over 3 steps ⌄") {
 		t.Fatal(got)
 	}
 	for _, ts := range []string{"", "bad", "2026-10-01T09:00:00Z"} {

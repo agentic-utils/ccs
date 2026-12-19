@@ -32,10 +32,7 @@ func foldLine(mark transcript.FoldMark, width int) string {
 	}
 	label := count
 	if mark.Runtime >= time.Second {
-		timed := "Worked for " + transcript.FormatDuration(mark.Runtime)
-		if mark.Open {
-			timed += " · " + count
-		}
+		timed := "Worked for " + transcript.FormatDuration(mark.Runtime) + " over " + count
 		if len([]rune(timed))+4 <= width {
 			label = timed
 		}

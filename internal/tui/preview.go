@@ -1456,7 +1456,7 @@ func (m model) linksShown() []linkItem {
 	terms := strings.Fields(strings.ToLower(m.linksInput.Value()))
 	if len(terms) == 0 {
 		if m.linksTab == "list:todos" && m.listPop != nil {
-			return m.listRows("todos", true)
+			return m.popupListRows("todos", true)
 		}
 		if m.linksTab == tabPRs {
 			for i, it := range m.links {

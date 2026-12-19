@@ -426,10 +426,10 @@ func childrenSection(groups []sessions.TreeList) string {
 // childrenSection heading. An item's link is its row's address; the lists
 // are read only, so Enter does nothing with it.
 func (m model) listTabRows(name string) []linkItem {
-	return m.listRows(name, false)
+	return m.popupListRows(name, false)
 }
 
-func (m model) listRows(name string, fold bool) []linkItem {
+func (m model) popupListRows(name string, fold bool) []linkItem {
 	p := m.listPop
 	if p == nil {
 		return nil

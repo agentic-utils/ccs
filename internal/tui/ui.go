@@ -690,7 +690,7 @@ func (m model) prompting() bool {
 
 // restartable reports whether ^X R can restart the session: a live Claude
 // Code, Codex or agy session in a terminal tab (not a background one or an
-// app's). ^X W's handover, which needs a Claude Code session, asks
+// app's). ^X W's handover, asks
 // handoverable.
 func (m model) restartable(id string) bool {
 	if !m.live[id] {
@@ -707,15 +707,14 @@ func (m model) restartable(id string) bool {
 	return live && m.hostedApp(id) == ""
 }
 
-// handoverable: ^X W can hand the session over, a restartable Claude Code
-// one (Codex and agy have no socket to get the notice).
+// handoverable: ^X W can hand the session over, with parent compatibility checked by Close.
 func (m model) handoverable(id string) bool {
 	if !m.restartable(id) {
 		return false
 	}
 	i := slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == id })
 	k := m.filtered[i].conv.Kind
-	return k != transcript.KindCodex && k != transcript.KindAgy
+	return k != transcript.KindAgy
 }
 
 // restartName is the name ^X R restarts conv by: its session file's, else
@@ -2997,10 +2996,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.helpOpen = false
 			conv := m.filtered[m.cursor].conv
 			if !m.handoverable(conv.SessionID) {
-				m.errorMsg = "^X W hands a live Claude Code session in a terminal tab over to its parent; this one isn't"
+				m.errorMsg = "^X W hands a live Claude Code session or Codex session in a terminal tab over to its parent; this one isn't"
 				return m, nil
 			}
-			parent, err := handoverParent(m.sessionName(conv))
+			parent, err := handoverParent(m.restartName(conv))
 			if err != nil {
 				m.errorMsg = err.Error()
 				return m, nil
@@ -3462,7 +3461,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.errorMsg = "It isn't running any more"
 					return m, nil
 				}
-				name := m.sessionName(m.filtered[i].conv)
+				name := m.restartName(m.filtered[i].conv)
 				m.note(fmt.Sprintf("Asking %s to hand over to %s; it closes once it's done", name, m.handoverTo))
 				return m, handoverCmd(name, id)
 			case "n", "N", "esc":

@@ -333,8 +333,11 @@ func TestLaunchAgentChoice(t *testing.T) {
 }
 
 // ^X R restarts a running Codex or agy session too, by its whole name, while
-// ^X W's handover, which needs Claude Code's socket, still refuses them.
+// ^X W also accepts a Codex child.
 func TestRestartCodexAndAgyFromTheList(t *testing.T) {
+	oldParent := handoverParent
+	t.Cleanup(func() { handoverParent = oldParent })
+	handoverParent = func(name string) (string, error) { return "lead", nil }
 	old := restartSession
 	t.Cleanup(func() { restartSession = old })
 	var got []sessions.RestartOpts
@@ -354,7 +357,12 @@ func TestRestartCodexAndAgyFromTheList(t *testing.T) {
 		m.cursor = slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == id })
 		m.errorMsg = ""
 		m, _ = chord(m, "w")
-		if m.confirmHandover != "" || !strings.Contains(m.errorMsg, "^X W hands a live Claude Code session") {
+		if id == "cx" {
+			if m.confirmHandover != id {
+				t.Fatal(m.errorMsg)
+			}
+			m.confirmHandover = ""
+		} else if m.confirmHandover != "" || !strings.Contains(m.errorMsg, "^X W hands a live Claude Code session") {
 			t.Fatalf("%s: ^X W refuses: %q", id, m.errorMsg)
 		}
 		m.errorMsg = ""

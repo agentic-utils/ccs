@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/agentic-utils/ccs/internal/state"
+	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
 // Every close of a Claude Code session gives it a turn first: a notice asks
@@ -103,7 +104,7 @@ func Close(name string, o CloseOpts) (string, error) {
 		o.Timeout = GracefulTimeout
 	}
 	p, perr := parentOf(name)
-	if perr != nil && o.RequireParent {
+	if perr != nil && (o.RequireParent || !o.Force && LoadParents().Parents[name].ParentKind == transcript.KindCodex) {
 		return "", perr
 	}
 	var parent *HandoverParent
@@ -142,12 +143,41 @@ func Close(name string, o CloseOpts) (string, error) {
 		}
 		return msg + moveTodosAnswered(name, id, parent, o.Todos), nil
 	}
+	// A Codex parent has no socket. Forward the child's last answer before
+	// signalling it, then recheck both ends after the queue call.
+	prepare := func(g graceful) error {
+		if err := hold(g.sessionID, g.how); err != nil {
+			return err
+		}
+		if p.Kind != transcript.KindCodex {
+			return nil
+		}
+		id := g.sessionID
+		if id == "" || idOfNamed(name) != id {
+			return fmt.Errorf("cannot verify child %s", name)
+		}
+		said := ""
+		if g.path != "" {
+			said = lastSaidBy(g.path)
+		} else if path := transcript.CodexRollout(id); path != "" {
+			if c, err := transcript.ParseCodexFile(path, time.Time{}, 0); err == nil && c != nil && c.SessionID == id {
+				said = lastAssistant(c)
+			}
+		}
+		if said == "" {
+			said = "No assistant message available. Review the session transcript."
+		}
+		if err := p.queue(name, id, fmt.Sprintf("Handover from %s (%s) before close:\n%s", name, id, said)); err != nil {
+			return fmt.Errorf("handover to %s failed: %w", p.Name, err)
+		}
+		return p.verifyQueue(name, id)
+	}
 	if o.SkipTurn {
 		id := o.ID
 		if id == "" {
 			id = idOfNamed(name)
 		}
-		if err := hold(id, ""); err != nil {
+		if err := prepare(graceful{sessionID: id}); err != nil {
 			return "", err
 		}
 		msg, err := CloseByNameID(name, id)
@@ -157,9 +187,9 @@ func Close(name string, o CloseOpts) (string, error) {
 		return msg + afterClose(name, graceful{sessionID: id, how: "stopped once the user answered for its open todos"}, parent, perr, o.Todos), nil
 	}
 	notice := func(ref string) string { return graceNoticeText(o.Timeout, ref, o.Why, parent, name) }
-	msg, g, err := closeGracefulVia(name, o.ID, o.Timeout, o.OnSent, notice, func(g graceful) error { return hold(g.sessionID, g.how) })
+	msg, g, err := closeGracefulVia(name, o.ID, o.Timeout, o.OnSent, notice, prepare)
 	switch {
-	case errors.Is(err, errNoNotice) && !o.RequireParent:
+	case errors.Is(err, errNoNotice) && (!o.RequireParent || p.Kind == transcript.KindCodex && LiveCodexSessions()[idOfNamed(name)].Codex):
 		// Codex, agy, no socket, or a send that failed: no turn, so its
 		// todos are checked now, and it's stopped as it is.
 		state.LogActivity("close %s: %v; stopping it at once", name, err)
@@ -167,7 +197,7 @@ func Close(name string, o CloseOpts) (string, error) {
 		if id == "" {
 			id = idOfNamed(name)
 		}
-		if herr := hold(id, ""); herr != nil {
+		if herr := prepare(graceful{sessionID: id}); herr != nil {
 			return "", herr
 		}
 		if msg, err = CloseByNameID(name, id); err != nil {
@@ -215,6 +245,12 @@ func moveTodosAnswered(name, id string, p *HandoverParent, answer string) string
 // tellParent sends p an automatic notice about child, if it still runs as
 // it did; failures are only logged.
 func tellParent(child string, p HandoverParent, text string) {
+	if p.Kind == transcript.KindCodex {
+		if err := p.queue(child, idOfNamed(child), text); err != nil {
+			state.LogActivity("close %s: %v", child, err)
+		}
+		return
+	}
 	f, err := ReadSessionFile(p.PID)
 	if err != nil || f.SessionID != p.ID {
 		state.LogActivity("close %s: %s isn't running as it was, so it wasn't told", child, p.Name)
@@ -265,6 +301,11 @@ func graceNoticeText(timeout time.Duration, ref, why string, p *HandoverParent, 
 	if len(sibs) > 0 {
 		to += " or a sibling better placed for it (" + strings.Join(sibs, ", ") + ")"
 	}
+	if p.Kind == transcript.KindCodex {
+		b.WriteString(strings.Replace(closeNoticeText(timeout, ref, true), todosStep("", true), todosStep(to, true), 1))
+		b.WriteString(" ccs will forward your final message to " + p.Name + " as your handover.")
+		return b.String()
+	}
 	b.WriteString(handoverNoticeText(timeout, ref, *p, to, true))
 	return b.String()
 }
@@ -301,6 +342,11 @@ func siblingsOf(child, parent string) []string {
 // adds. With no parent, its open todos are only reported.
 func afterClose(name string, g graceful, p *HandoverParent, perr error, answer string) string {
 	open := openTodos(name, g.sessionID)
+	if p != nil && p.Kind == transcript.KindCodex {
+		if err := p.verifyQueue(name, g.sessionID); err != nil {
+			return fmt.Sprintf("\n%v; claims, children and todos left in place", err)
+		}
+	}
 	if p == nil {
 		why := "no running parent"
 		if perr != nil {
@@ -312,7 +358,7 @@ func afterClose(name string, g graceful, p *HandoverParent, perr error, answer s
 		}
 		return fmt.Sprintf("\nno running parent to hand over to; %d open todo(s) left on its list, as asked: %s", len(open), todoTexts(open))
 	}
-	seen := g.path != "" && handoverSeen(g.path, g.offset, *p)
+	seen := p.Kind == "" && g.path != "" && handoverSeen(g.path, g.offset, *p)
 	var claims []string
 	var err error
 	if MoveClaims != nil && g.sessionID != "" {
@@ -320,7 +366,7 @@ func afterClose(name string, g graceful, p *HandoverParent, perr error, answer s
 			state.LogActivity("close %s: couldn't move its claims to %s: %v", name, p.Name, err)
 		}
 	}
-	children, kept := moveChildren(name, g.sessionID, *p, "", "handover", true)
+	children, kept := moveChildren(name, g.sessionID, *p, p.Kind, "handover", true)
 	var moved []Item
 	left := open
 	if answer == TodosMove && len(open) > 0 {
@@ -331,23 +377,32 @@ func afterClose(name string, g graceful, p *HandoverParent, perr error, answer s
 	}
 	state.LogActivity("close %s: handed over to %s (handover message seen: %t); moved claims %v, children %v (%d closed left under it), %d todo(s); %d todo(s) left open", name, p.Name, seen, claims, children, kept, len(moved), len(left))
 	said := ""
-	if !seen && g.path != "" {
+	if p.Kind == "" && !seen && g.path != "" {
 		said = lastSaidBy(g.path)
 	}
 	tell := handoverParentNote(name, g, seen, said, claims, children, kept) + todosNote(moved, left, p.Name)
 	var b strings.Builder
-	switch f, err := ReadSessionFile(p.PID); {
-	case err != nil || f.SessionID != p.ID:
-		state.LogActivity("close %s: %s isn't running as it was, so it wasn't told", name, p.Name)
-		fmt.Fprintf(&b, "\n%s isn't running as it was, so it wasn't told", p.Name)
-	default:
-		if err := SendCloseNotice(p.PID, f, tell); err != nil {
-			state.LogActivity("close %s: couldn't tell %s: %v", name, p.Name, err)
+	if p.Kind == transcript.KindCodex {
+		tell = strings.Replace(tell, "Its handover message to you: not seen in its transcript.", "", 1)
+		if err := p.queue(name, g.sessionID, tell); err != nil {
 			fmt.Fprintf(&b, "\ncouldn't tell %s: %v", p.Name, err)
+		}
+	} else {
+		switch f, err := ReadSessionFile(p.PID); {
+		case err != nil || f.SessionID != p.ID:
+			state.LogActivity("close %s: %s isn't running as it was, so it wasn't told", name, p.Name)
+			fmt.Fprintf(&b, "\n%s isn't running as it was, so it wasn't told", p.Name)
+		default:
+			if err := SendCloseNotice(p.PID, f, tell); err != nil {
+				state.LogActivity("close %s: couldn't tell %s: %v", name, p.Name, err)
+				fmt.Fprintf(&b, "\ncouldn't tell %s: %v", p.Name, err)
+			}
 		}
 	}
 	seenText := "not seen"
-	if seen {
+	if p.Kind == transcript.KindCodex {
+		seenText = "via Codex queue"
+	} else if seen {
 		seenText = "seen"
 	}
 	fmt.Fprintf(&b, "\nhanded over to %s (its handover message: %s); moved to %s: %d claim(s), %d child session(s), %d todo(s)", p.Name, seenText, p.Name, len(claims), len(children), len(moved))

@@ -264,3 +264,68 @@ func TestRunCloseForceAndTodos(t *testing.T) {
 		t.Errorf("force, leaving them: exit %d %s", code, errOut.String())
 	}
 }
+
+func TestManualCodexQueue(t *testing.T) {
+	for _, mode := range []string{"ok", "failed", "changed", "force", "claude"} {
+		t.Run(mode, func(t *testing.T) {
+			h := newHandoverFixture(t)
+			h.stubNotices(t, nil)
+			name, id, signals := "worker", h.id, &h.signalled
+			if mode != "claude" {
+				name, id = "cx", "thread-cx"
+				_, signals = codexChild(t, h)
+			}
+			oldLive, oldPs, oldQueue := LiveCodexSessions, proc.PsAll, CodexQueue
+			t.Cleanup(func() { LiveCodexSessions, proc.PsAll, CodexQueue = oldLive, oldPs, oldQueue })
+			start := "first"
+			LiveCodexSessions = func() map[string]LiveSession {
+				live := map[string]LiveSession{}
+				for k, v := range oldLive() {
+					live[k] = v
+				}
+				live["thread-guide"] = LiveSession{PID: 987654, Codex: true, Start: start}
+				return live
+			}
+			proc.PsAll = func() (string, error) {
+				ps, _ := oldPs()
+				return ps + fmt.Sprintf("\n987654 ttys002 /bin/codex --add-dir %s do it\n", filepath.Join(state.LaunchDir(), "guide")), nil
+			}
+			if err := SetParents([]ParentRec{{Child: name, ChildID: id, Parent: "guide", ParentID: "thread-guide", ParentKind: "codex"}}); err != nil {
+				t.Fatal(err)
+			}
+			var sent []string
+			CodexQueue = func(thread, body string) error {
+				if thread != "thread-guide" || !strings.Contains(body, "Agent data") || len(sent) == 0 && *signals != 0 {
+					t.Fatalf("unexpected queue %s %s", thread, body)
+				}
+				sent = append(sent, body)
+				if mode == "failed" {
+					return errors.New("offline")
+				}
+				if mode == "changed" {
+					start = "second"
+				}
+				return nil
+			}
+			addTodo(t, name, "finish parser")
+			_, err := Close(name, CloseOpts{ID: id, Timeout: time.Second, RequireParent: mode == "ok", Force: mode == "force", Todos: TodosMove})
+			switch mode {
+			case "failed", "changed":
+				if err == nil || *signals != 0 || len(h.moves) != 0 || len(openTodos(name, id)) != 1 || len(sent) != 1 {
+					t.Fatalf("unsafe close: %v %v", err, sent)
+				}
+			case "force":
+				if err != nil || *signals != 1 || len(sent) != 0 || len(h.moves) != 0 {
+					t.Fatalf("force: %v %v", err, sent)
+				}
+			default:
+				if err != nil || *signals != 1 || len(sent) != 2 || len(h.moves) != 1 || len(openTodos("guide", "thread-guide")) != 1 {
+					t.Fatalf("handover: %v %v", err, sent)
+				}
+				if mode == "claude" && (!strings.Contains(sent[0], "Handed over to lead.") || LoadParents().Parents["helper"].ParentKind != "codex") {
+					t.Fatal(sent)
+				}
+			}
+		})
+	}
+}

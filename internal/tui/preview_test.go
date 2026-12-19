@@ -453,7 +453,7 @@ func TestToolCallsInPreview(t *testing.T) {
 	}
 	plain := strip2(strings.Join(buildPreviewLines(*conv, "", 60), "\n"))
 	for _, want := range []string{
-		"● Checking.\n\n● Bash(cd /x && ls\n    indented **stars**\n      cat y)\n\n",
+		"● Checking.\n\n    ● Bash(cd /x && ls\n        indented **stars**\n          cat y)\n\n",
 		"● Write(/a/b.go)\n",
 		"● ccs - list_prs (MCP)\n",
 	} {

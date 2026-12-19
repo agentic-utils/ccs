@@ -260,3 +260,26 @@ func TestExpandedToolIndent(t *testing.T) {
 	}
 	t.Fatal("missing fold")
 }
+
+func TestLiveToolIndent(t *testing.T) {
+	c := foldConv()
+	c.FoldSteps = true
+	c.Tools[6].Arg = strings.Repeat("x", 48)
+	const width = 36
+	check := func() string {
+		t.Helper()
+		body := strip2(strings.Join(buildPreviewLines(c, "", width), "\n"))
+		want := "\n    ● Bash(" + strings.Repeat("x", 24) + "\n      " + strings.Repeat("x", 24) + ")"
+		if !strings.Contains(body, want) || !strings.Contains(body, "\n● Reading the docs.") {
+			t.Fatalf("live tool or prose moved:\n%s", body)
+		}
+		return body
+	}
+	if !strings.Contains(check(), "▸ 2 steps") {
+		t.Fatal("missing preceding fold")
+	}
+	c.Tools = c.Tools[6:]
+	check() // first tool, below the fold threshold
+	c.FoldSteps = false
+	check()
+}

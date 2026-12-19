@@ -1019,12 +1019,7 @@ func buildPreviewRange(conv transcript.Conversation, query string, width int, st
 			if t.Took > 0 {
 				msgLines = append(msgLines, turnEnd(conv, t), "")
 			} else {
-				if _, nested := plan.In[upTo+nextTool]; nested {
-					// Hidden items already skipped. Align bullets with the count in "  ▾ N steps".
-					msgLines = append(msgLines, indentedToolLines(t, width, "    ")...)
-				} else {
-					msgLines = append(msgLines, renderToolIn(conv, t, width)...)
-				}
+				msgLines = append(msgLines, renderToolIn(conv, t, width)...)
 				msgLines = append(msgLines, "")
 			}
 			lastRole = ""
@@ -2061,7 +2056,8 @@ func renderToolIn(conv transcript.Conversation, t transcript.ToolUse, width int)
 		}
 		return renderAskAnswer(conv.Asks[t.Ask-1], width)
 	}
-	return toolLines(t, width)
+	// Align with the count in "  ▾ N steps" even before a fold exists.
+	return indentedToolLines(t, width, "    ")
 }
 
 // wrapUnder wraps text to width under indent, every line indented, each line

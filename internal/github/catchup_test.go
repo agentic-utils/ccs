@@ -328,3 +328,35 @@ func TestWatchCatchUpReadsHistoriesInParallel(t *testing.T) {
 		t.Errorf("histories read %d at once, want between 2 and %d", m, prWatchParallel)
 	}
 }
+
+func TestCatchUpStaggeredChecks(t *testing.T) {
+	from := time.Unix(1700000000, 0).UTC()
+	at := func(i time.Duration) time.Time { return from.Add(i * time.Minute) }
+	run := func(name, result string, start time.Duration) checkRunAt {
+		return checkRunAt{Name: name, Status: "completed", Conclusion: result, StartedAt: ts(at(start)), CompletedAt: ts(at(start + 1))}
+	}
+	r := &replay{heads: []replayHead{
+		{sha: "a", runs: []checkRunAt{
+			run("build", "success", 1), run("test", "success", 3),
+			run("lint", "failure", 5), run("lint", "failure", 7),
+			run("lint", "success", 9),
+		}},
+		{sha: "b", arrived: at(11), statuses: []statusAt{
+			{Context: "test", State: "success", CreatedAt: ts(at(11))},
+			{Context: "test", State: "pending", CreatedAt: ts(at(12))},
+		}},
+	}}
+	was := WatchedPR{Head: "a", Checks: "success"}
+	events, seen := catchUp(&was, was, true, from, at(13), "", r)
+	want := []string{
+		"checks_failing a " + ts(at(6)) + " true",
+		"checks_passed a " + ts(at(10)) + " true",
+		"checks_passed b " + ts(at(11)) + " true",
+	}
+	if got := describe(events, was.URL); !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if seen.Head != "b" || seen.Checks != "success" {
+		t.Errorf("final diff baseline = %s %s", seen.Head, seen.Checks)
+	}
+}

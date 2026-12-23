@@ -416,8 +416,8 @@ func (r *replay) reviewAt(t time.Time, head, decision string) (review string, by
 // catchUp replays p's history from from to until (or its end), starting from
 // was, what the watcher last knew of it (a PR new to the watcher: just
 // open, and known false, so it gets no checks_passed, as in the diff). It
-// returns the transitions, each at its own time, and the state the replay
-// ended in, which the pass then diffs against. decision is GitHub's
+// returns the transitions, each at its own time, and the comparison state
+// for the final diff (the last decisive check result on this head). decision is GitHub's
 // review decision now.
 func catchUp(p *WatchedPR, was WatchedPR, known bool, from, until time.Time, decision string, r *replay) ([]PREvent, WatchedPR) {
 	if !r.endAt.IsZero() && r.endAt.Before(until) {
@@ -455,14 +455,22 @@ func catchUp(p *WatchedPR, was WatchedPR, known bool, from, until time.Time, dec
 	}
 	for _, t := range instants {
 		if h := r.headAt(t); h != nil {
+			if seen.Head != h.sha {
+				seen.Head, seen.Checks, seen.Failing = h.sha, "", nil
+			}
+			// Staggered jobs and retries can take the aggregate back to
+			// pending between identical results. Keep the last outcome
+			// through those gaps, including for the final live diff.
 			checks, failing := h.checksAt(t)
 			switch {
-			case checks == "failing" && (seen.Checks != "failing" || seen.Head != h.sha):
+			case checks == "failing" && seen.Checks != "failing":
 				emit(t, "checks_failing", h.sha).Checks = failing
 			case checks == "success" && known && seen.Checks != "success":
 				emit(t, "checks_passed", h.sha)
 			}
-			seen.Head, seen.Checks, seen.Failing = h.sha, checks, failing
+			if checks == "success" || checks == "failing" {
+				seen.Checks, seen.Failing = checks, failing
+			}
 		}
 		if reviewed[t.Unix()] {
 			review, by, stale := r.reviewAt(t, seen.Head, decision)

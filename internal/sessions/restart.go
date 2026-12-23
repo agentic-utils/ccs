@@ -454,12 +454,27 @@ func stopAndResume(o RestartOpts, t restartTarget, exited bool) (string, error) 
 		state.LogActivity("restart %s: stopped, but %v", o.Name, err) // its tab, most likely: the resume goes on
 	}
 	lo := LaunchOpts{Name: o.Name, Resume: t.id, Cwd: t.cwd, Brief: RestartNote + restartText, NoPreamble: true, OnTab: o.OnTab, RemoteControl: t.remote, Account: t.account, Codex: t.codex, Agy: t.agy}
-	l, err := launch(lo)
+	resume := func() (Launched, error) {
+		if t.codex {
+			// ResumeHolder scans live sessions before checking command lines.
+			// Refresh both layers after close, including on retry. Never skip
+			// the old PID here: it may already belong to another process.
+			proc.Fresh()
+			if _, err := proc.PsAll(); err != nil {
+				return Launched{}, fmt.Errorf("cannot check for running Codex processes: %w", err)
+			}
+			CodexLiveCache.Lock()
+			CodexLiveCache.Out = nil
+			CodexLiveCache.Unlock()
+		}
+		return launch(lo)
+	}
+	l, err := resume()
 	if err != nil && l.TTY == "" {
 		// Nothing opened: a shell or iTerm hiccup. Once more.
 		state.LogActivity("restart %s: resume failed (%v), trying again in %s", o.Name, err, RestartRetry)
 		Sleep(RestartRetry)
-		l, err = launch(lo)
+		l, err = resume()
 	}
 	if err != nil {
 		agent := ""

@@ -112,3 +112,18 @@ func TestRestartRefusesWhenAnotherProcessHoldsTheConversation(t *testing.T) {
 		t.Errorf("nothing stopped or resumed: %d stops, %d launches", r.signalled, len(r.launches))
 	}
 }
+
+func TestCodexRestartChecksReusedPIDAfterExit(t *testing.T) {
+	r := newRestartFixture(t)
+	target := restartTarget{pid: r.pid, id: r.id, codex: true}
+	stubPs(t, fmt.Sprintf("%d ttys060 codex resume %s\n", r.pid, r.id))
+	launch = func(o LaunchOpts) (Launched, error) {
+		if h, held := ResumeHolder(o.Resume, transcript.KindCodex); held && h.PID == r.pid && !o.Force {
+			return Launched{}, fmt.Errorf("replacement holds transcript")
+		}
+		return Launched{}, nil
+	}
+	if _, err := stopAndResume(RestartOpts{Name: "worker", Force: true}, target, true); err == nil || !strings.Contains(err.Error(), "replacement holds transcript") {
+		t.Fatalf("expected replacement to block resume, got %v", err)
+	}
+}

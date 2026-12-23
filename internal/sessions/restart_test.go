@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/agentic-utils/ccs/internal/proc"
 )
 
 // restartFixture is gracefulFixture's worker with the launch, the caller
@@ -196,5 +198,53 @@ func TestRunRestartUsage(t *testing.T) {
 	var errs strings.Builder
 	if code := RunRestart([]string{"nobody"}, io.Discard, &errs); code != 1 || !strings.Contains(errs.String(), "no running session named nobody") {
 		t.Errorf("no such session: %d %s", code, errs.String())
+	}
+}
+
+func TestCodexRestartRefreshesBeforeEachResume(t *testing.T) {
+	r := newRestartFixture(t)
+	target := restartTarget{pid: r.pid, id: r.id, codex: true}
+	oldPs := proc.PsAll
+	CodexLiveCache.Lock()
+	old := CodexLiveCache.Out
+	CodexLiveCache.Unlock()
+	t.Cleanup(func() {
+		proc.PsAll = oldPs
+		CodexLiveCache.Lock()
+		CodexLiveCache.Out = old
+		CodexLiveCache.Unlock()
+	})
+	seed := func() {
+		CodexLiveCache.Lock()
+		CodexLiveCache.Out = map[string]LiveSession{r.id: {PID: r.pid}}
+		CodexLiveCache.Unlock()
+	}
+	seed()
+	reads, attempts := 0, 0
+	proc.PsAll = func() (string, error) {
+		reads++
+		return "", nil
+	}
+	launch = func(o LaunchOpts) (Launched, error) {
+		attempts++
+		CodexLiveCache.Lock()
+		_, stale := CodexLiveCache.Out[r.id]
+		CodexLiveCache.Unlock()
+		if stale || reads < attempts || o.Force || o.Resume != r.id || !o.Codex {
+			t.Fatalf("stale=%v reads=%d attempt=%d opts=%+v", stale, reads, attempts, o)
+		}
+		if attempts == 1 {
+			seed()
+			return Launched{}, errors.New("tab failed")
+		}
+		return Launched{}, nil
+	}
+	opts := RestartOpts{Name: "worker", Force: true}
+	if _, err := stopAndResume(opts, target, true); err != nil || attempts != 2 {
+		t.Fatalf("attempts=%d err=%v", attempts, err)
+	}
+	proc.PsAll = func() (string, error) { return "", errors.New("listing unavailable") }
+	if _, err := stopAndResume(opts, target, true); err == nil || !strings.Contains(err.Error(), "listing unavailable") || attempts != 2 {
+		t.Fatalf("uncertain listing: attempts=%d err=%v", attempts, err)
 	}
 }

@@ -31,8 +31,10 @@ import (
 // session-owner lines in its transcript (transcript.Owner: account and
 // organisation ids). An email can't say it: one login can be in several
 // organisations, and cswap keeps each as a slot of its own, so cswap refuses
-// a shared email as ambiguous. A resume maps the owner to the cswap slot that
-// has it now (CswapSlots), never to an email, and refuses when no slot does.
+// a shared email as ambiguous. ccs shows the owner as the cswap slot that has
+// it now (CswapSlots). It never decides where a session starts: every launch,
+// resume, fork and restart is on the login plain claude uses, unless the
+// caller names an account (--account).
 
 // ProfileHomes is every cswap account profile: the folder that is
 // CLAUDE_CONFIG_DIR for a `cswap run` session. Stubbed in tests.
@@ -98,15 +100,6 @@ var AccountName = regexp.MustCompile(`^[A-Za-z0-9_.@+][A-Za-z0-9_.@+-]{0,127}$`)
 
 // LookCswap finds cswap. Stubbed in tests.
 var LookCswap = func() (string, error) { return LookBin("cswap") }
-
-// ErrAccount marks a launch or resume refused because ccs can't tell which
-// account to start it on, or the one given is ambiguous.
-var ErrAccount = errors.New("account")
-
-// accountErr is an ErrAccount with its reason.
-func accountErr(format string, a ...any) error {
-	return fmt.Errorf("%w: %s", ErrAccount, fmt.Sprintf(format, a...))
-}
 
 // fileCache keeps what was read from small config files by path, until the
 // file's size or time changes: the list asks on every draw.
@@ -293,10 +286,8 @@ var profileOwners sync.Map
 // doesn't always add to, unless one was written since that process started
 // (laterOwner, ownerSince): that is Claude Code's own word on where the
 // process runs, newer than ccs's. A record without it is an older ccs's, kept only
-// for a session whose transcript doesn't say. Account is an even older
-// record: an email or slot, read only when there are no ids.
+// for a session whose transcript doesn't say.
 type accountRec struct {
-	Account     string    `json:"account,omitempty"`
 	AccountUUID string    `json:"account_uuid,omitempty"`
 	OrgUUID     string    `json:"organization_uuid,omitempty"`
 	ProcStart   string    `json:"proc_start,omitempty"`
@@ -421,8 +412,7 @@ func withAccounts(f func(m map[string]accountRec) bool) error {
 }
 
 // noteLiveOwners remembers the account each live session's process runs
-// on, so the list, a resume and a restart know it whatever its transcript
-// says.
+// on, so the list knows it whatever its transcript says.
 func noteLiveOwners(found map[string]processOwner) {
 	for id, p := range found {
 		noteOwner(id, p)
@@ -520,8 +510,8 @@ func laterOwner(id, run string, r accountRec) transcript.Owner {
 // ClaudeOwner is the account Claude Code session conv runs on, or last ran
 // on: the account of the claude process ccs last saw it in, unless its
 // transcript's latest session-owner was written since that process started;
-// else its transcript's latest session-owner; else an older ccs's record of
-// the cswap profile it ran in.
+// else its transcript's latest session-owner; else an older ccs's record.
+// For showing only: a resume doesn't follow it.
 func ClaudeOwner(conv transcript.Conversation) transcript.Owner {
 	r := cachedAccounts()[conv.SessionID]
 	if r.fromProcess() {
@@ -536,59 +526,6 @@ func ClaudeOwner(conv transcript.Conversation) transcript.Owner {
 		return conv.Owner
 	}
 	return r.owner()
-}
-
-// ResumeAccount is what to start Claude Code session id on, as --account
-// takes it: its cswap slot number, or "" for claude itself (the default
-// login is that account, or ccs can't tell and nothing says otherwise). An
-// ErrAccount when the session ran on an account no cswap slot holds now, or
-// an older record names an email several slots share.
-func ResumeAccount(id string, o transcript.Owner) (string, error) {
-	if r := cachedAccounts()[id]; !o.Known() && r.fromProcess() {
-		o = r.owner() // where it last ran, over a transcript a resume elsewhere didn't add to
-		if l := laterOwner(id, r.ProcStart, r); l.Known() {
-			o = l // unless that process wrote a session-owner since it started
-		}
-	}
-	if !o.Known() {
-		if p := transcript.TranscriptPath(id); p != "" {
-			o = transcript.OwnerOf(p)
-		}
-	}
-	return resumeAccount(id, o)
-}
-
-// ResumeAccountOf is ResumeAccount for a parsed conversation, whose owner
-// the parse already read: its transcript isn't read again.
-func ResumeAccountOf(conv transcript.Conversation) (string, error) {
-	return resumeAccount(conv.SessionID, ClaudeOwner(conv))
-}
-
-func resumeAccount(id string, o transcript.Owner) (string, error) {
-	if !o.Known() {
-		rec := cachedAccounts()[id]
-		if o = rec.owner(); !o.Known() {
-			if rec.Account == "" {
-				return "", nil // never seen on another account
-			}
-			return resolveAccountName(rec.Account) // an older ccs's record
-		}
-	}
-	if l, ok := readLogin(DefaultClaudeJSON()); ok && l.Owner == o {
-		return "", nil // the default login is that account: claude itself
-	}
-	if s, ok := slotFor(o); ok {
-		return strconv.Itoa(s.Number), nil
-	}
-	if _, _, ok := CswapSlots(); !ok {
-		state.LogActivity("resume %s: it ran on another account than the default login, and there is no cswap to start it on that one", id)
-		return "", nil
-	}
-	org := "an organisation"
-	if l, ok := loginOf(o); ok && l.OrgName != "" {
-		org = l.OrgName
-	}
-	return "", accountErr("session %s ran on an account in %s that no cswap slot holds: add it to cswap, or give the account to start it on", id, org)
 }
 
 // resolveAccountName is the --account to pass cswap for a: an email only one
@@ -619,7 +556,7 @@ func resolveAccountName(a string) (string, error) {
 	for _, s := range match {
 		names = append(names, slotLabel(s))
 	}
-	return "", accountErr("%s is in %d cswap slots (%s): give the slot number", a, len(match), strings.Join(names, ", "))
+	return "", fmt.Errorf("%s is in %d cswap slots (%s): give the slot number", a, len(match), strings.Join(names, ", "))
 }
 
 // slotLabel is a slot as ccs shows it: "2 · Example Org".
@@ -648,29 +585,33 @@ func checkAccount(o LaunchOpts) error {
 	return nil
 }
 
-// ResumeArgs is the command that resumes Claude Code session conv: claude
-// itself, or through cswap run on the slot holding the account it ran on,
-// so a resume never puts it on another organisation by mistake. extra
-// follows --resume id. An ErrAccount when ResumeAccount can't tell.
-func ResumeArgs(claudePath string, conv transcript.Conversation, extra []string) ([]string, error) {
-	args := append([]string{claudePath, "--resume", conv.SessionID}, extra...)
-	o := ClaudeOwner(conv)
-	if !o.Known() {
-		o = transcript.Owner{} // ResumeAccount reads its transcript's tail: a copy not parsed whole
+// ResumeArgs is the command that resumes Claude Code session id: claude
+// itself, so on the login plain claude uses, whatever account the session ran
+// on before. extra follows --resume id.
+func ResumeArgs(claudePath, id string, extra []string) []string {
+	return append([]string{claudePath, "--resume", id}, extra...)
+}
+
+// DefaultLoginEnv is ccs's environment less a CLAUDE_CONFIG_DIR that points
+// at a cswap profile, which a ccs started from a `cswap run` session
+// inherits: for a claude that takes this process's environment, so it is on
+// the login claude itself uses now (the active cswap slot, whatever cswap's
+// autoswitch made it), never on another slot because of where ccs was
+// started. claudeJSON is the config that login is in.
+func DefaultLoginEnv() (env []string, claudeJSON string) {
+	dir := os.Getenv("CLAUDE_CONFIG_DIR")
+	profile := dir != "" && slices.ContainsFunc(ProfileHomes(), func(h string) bool { return filepath.Clean(h) == filepath.Clean(dir) })
+	for _, kv := range os.Environ() {
+		if profile && strings.HasPrefix(kv, "CLAUDE_CONFIG_DIR=") {
+			continue
+		}
+		env = append(env, kv)
 	}
-	acct, err := ResumeAccount(conv.SessionID, o)
-	if err != nil {
-		return nil, err
+	if !profile {
+		return env, DefaultClaudeJSON() // CLAUDE_CONFIG_DIR's, else ~/.claude.json
 	}
-	if acct == "" || !AccountName.MatchString(acct) {
-		return args, nil
-	}
-	cswap, err := LookCswap()
-	if err != nil {
-		return nil, accountErr("session %s ran on cswap account %s, and cswap isn't installed", conv.SessionID, acct)
-	}
-	state.LogActivity("resume %s: on account %s, through cswap run", conv.SessionID, acct)
-	return append([]string{cswap, "run", acct, "--"}, args[1:]...), nil
+	home, _ := os.UserHomeDir()
+	return env, filepath.Join(home, ".claude.json")
 }
 
 // Account is the account a session runs on, the same shape for every agent:

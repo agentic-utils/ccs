@@ -49,53 +49,7 @@ func notePlan(conv *Conversation, plan string) {
 	}
 }
 
-// ownerTail is how far back from its end OwnerOf reads a transcript: the
-// lines repeat through a session, so the latest is near the end.
-const ownerTail = 16 << 20
-
 var ownerMarker = []byte(`"type":"session-owner"`)
-
-// OwnerOf is the latest session-owner a transcript records, from its last
-// ownerTail bytes, without parsing the rest: for a resume, which has only the
-// session's id. Zero when there is none (an older Claude Code, or a file
-// too long since its last one).
-func OwnerOf(path string) Owner {
-	f, err := os.Open(path)
-	if err != nil {
-		return Owner{}
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return Owner{}
-	}
-	start := max(info.Size()-ownerTail, 0)
-	data, err := io.ReadAll(io.NewSectionReader(f, start, info.Size()-start))
-	if err != nil {
-		return Owner{}
-	}
-	for len(data) > 0 {
-		i := bytes.LastIndex(data, ownerMarker)
-		if i < 0 {
-			return Owner{}
-		}
-		lineStart := bytes.LastIndexByte(data[:i], '\n') + 1
-		end := bytes.IndexByte(data[i:], '\n')
-		line := data[lineStart:]
-		if end >= 0 {
-			line = data[lineStart : i+end]
-		}
-		var raw RawMessage
-		if json.Unmarshal(line, &raw) == nil && raw.Type == "session-owner" && IsUUID(raw.AccountUUID) && IsUUID(raw.OrganizationUUID) {
-			return Owner{Account: raw.AccountUUID, Org: raw.OrganizationUUID}
-		}
-		data = data[:lineStart]
-		if lineStart == 0 {
-			break
-		}
-	}
-	return Owner{}
-}
 
 // ownerScan is how far back from its end LatestOwner starts reading a
 // transcript it hasn't read before, or one that grew by more since: Claude

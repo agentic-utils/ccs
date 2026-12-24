@@ -32,25 +32,6 @@ func TestSessionOwnerIsTheLatestOneRecorded(t *testing.T) {
 	}
 }
 
-func TestOwnerOfReadsTheTranscriptsTail(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "s.jsonl")
-	body := ownerRec(ownAccount, ownHome) + "\n" +
-		`{"type":"user","sessionId":"s","message":{"role":"user","content":"mentions \"type\":\"session-owner\" in passing"}}` + "\n" +
-		ownerRec(ownAccount, ownTeam) + "\n" +
-		`{"type":"assistant","sessionId":"s","message":{"role":"assistant","content":"says \"type\":\"session-owner\" too"}}` + "\n"
-	os.WriteFile(path, []byte(body), 0o600)
-	if o := OwnerOf(path); o != (Owner{Account: ownAccount, Org: ownTeam}) {
-		t.Errorf("the latest session-owner line, not a message quoting one: %+v", o)
-	}
-	os.WriteFile(path, []byte(`{"type":"user","sessionId":"s","message":{"role":"user","content":"hi"}}`+"\n"), 0o600)
-	if o := OwnerOf(path); o.Known() {
-		t.Errorf("none recorded: %+v", o)
-	}
-	if o := OwnerOf(filepath.Join(t.TempDir(), "missing.jsonl")); o.Known() {
-		t.Errorf("no file: %+v", o)
-	}
-}
-
 func TestCodexPlanFromItsRateLimits(t *testing.T) {
 	ownCodexHome(t) // never TestMain's shared CodexHome, which other tests scan
 	path := writeCodexRollout(t, csOther, "", "", false)

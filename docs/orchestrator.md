@@ -6,7 +6,7 @@ It's optional: everything else in ccs works without one. ccs offers to set one u
 
 ```bash
 ccs orchestrator                  # open it: its tab if it's running, resumed if not, set up if there is none
-ccs orchestrator --account 2      # resume it (or set it up) on cswap slot 2; by default a resume takes the account it last ran on
+ccs orchestrator --account 2      # resume it (or set it up) on cswap slot 2; by default the login claude itself uses
 ccs orchestrator --adopt my-hub   # make an existing session the orchestrator instead
 ccs orchestrator --release        # make it an ordinary session again; it keeps running
 ```

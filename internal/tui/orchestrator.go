@@ -467,9 +467,8 @@ func createOrchestrator(p orchestratorPlan, inPlace bool) (string, error) {
 
 // openOrchestrator goes to the one that exists: its tab if it's running,
 // resumed under its name if not. A resume goes on account (a cswap slot,
-// alias or email one slot has) when given, else on the account it last ran
-// on (sessions.ResumeAccount), never the default login by default. A running
-// one isn't moved: ccs restart --account does that.
+// alias or email one slot has) when given, else on the login plain claude
+// uses. A running one isn't moved: ccs restart --account does that.
 func openOrchestrator(s orchestratorState, inPlace bool, account string) (string, error) {
 	name := s.rec.name()
 	if account != "" && (s.kind == orchLive || s.kind == orchStarting) {
@@ -577,9 +576,9 @@ func runOrchestrator(args []string, stdin io.Reader, stdout, stderr io.Writer, i
 	noMCP := fs.Bool("no-mcp", false, "don't install the ccs MCP server")
 	adopt := fs.String("adopt", "", "make this existing session (a name or id) the orchestrator")
 	releaseIt := fs.Bool("release", false, "make the orchestrator an ordinary session again; it keeps running")
-	account := fs.String("account", "", "start or resume it on this claude.ai account (a cswap slot number, alias, or an email only one slot has); by default a resume takes the account it last ran on")
+	account := fs.String("account", "", "start or resume it on this claude.ai account (a cswap slot number, alias, or an email only one slot has); by default the login claude itself uses")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: ccs orchestrator [--yes] [--no-mcp] [--account <slot>] [--adopt <session> | --release]\n\nOpen the orchestrator: its tab if it's running, resumed if not (on the account it last ran on, unless --account), set up if there is none.")
+		fmt.Fprintln(stderr, "usage: ccs orchestrator [--yes] [--no-mcp] [--account <slot>] [--adopt <session> | --release]\n\nOpen the orchestrator: its tab if it's running, resumed if not (on the login claude itself uses, unless --account), set up if there is none.")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {

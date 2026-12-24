@@ -265,7 +265,7 @@ func shortTime(ts string) string {
 // top orchestrator, with the prompt and the plan in its transcript.
 // cmd.Output keeps stderr for the error. Stubbed in tests.
 var reorgModel = func(ctx context.Context, name, prompt string) ([]byte, error) {
-	env, _ := reorgEnv()
+	env, _ := sessions.DefaultLoginEnv()
 	cmd := exec.CommandContext(ctx, "claude", "-p", "--model", "sonnet", "--name", name, "--tools", "", "--strict-mcp-config",
 		"--setting-sources", "", "--settings", `{"disableAllHooks":true}`, "--disable-slash-commands",
 		"--system-prompt", reorgSystem, "--output-format", "json", "--json-schema", reorgSchema)
@@ -1339,34 +1339,12 @@ func (m model) reorgPopup() string {
 // reorgDays is reorgRecent as the popup and the log say it: "7 days".
 func reorgDays() string { return fmt.Sprintf("%d days", int(reorgRecent.Hours()/24)) }
 
-// reorgEnv is the planning run's environment: ccs's own, less a
-// CLAUDE_CONFIG_DIR that points at a cswap profile, which a ccs started from
-// a `cswap run` session inherits. So the run is on the login claude itself
-// uses now (the active cswap slot, whatever cswap's autoswitch made it),
-// never on another slot because of where ccs was started. claudeJSON is the
-// config that login is in, for reorgAccount.
-func reorgEnv() (env []string, claudeJSON string) {
-	dir := os.Getenv("CLAUDE_CONFIG_DIR")
-	profile := dir != "" && slices.ContainsFunc(sessions.ProfileHomes(), func(h string) bool { return filepath.Clean(h) == filepath.Clean(dir) })
-	for _, kv := range os.Environ() {
-		if profile && strings.HasPrefix(kv, "CLAUDE_CONFIG_DIR=") {
-			continue
-		}
-		env = append(env, kv)
-	}
-	if !profile {
-		return env, sessions.DefaultClaudeJSON() // CLAUDE_CONFIG_DIR's, else ~/.claude.json
-	}
-	home, _ := os.UserHomeDir()
-	return env, filepath.Join(home, ".claude.json")
-}
-
 // reorgAccount names the account the planning run starts on, as ccs shows
 // accounts ("cswap slot 2 · Example Org"), "" when ccs can't tell. Shown in
 // the plan and logged, since cswap's autoswitch can move the active login
 // between two reorgs. Stubbed in tests.
 var reorgAccount = func() string {
-	_, cfg := reorgEnv()
+	_, cfg := sessions.DefaultLoginEnv()
 	return sessions.LoginName(cfg)
 }
 

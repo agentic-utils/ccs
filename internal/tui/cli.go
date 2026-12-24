@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -81,8 +80,8 @@ Usage: ccs [filter] [-- claude-flags...]
        ccs restart [--force] [--account <slot>] [--timeout 2m] <name>
                             Stop the named session and resume the same conversation in a new tab, with
                             the same name, folder and flags; refused mid-turn unless --force. A session
-                            restarting itself restarts once its turn ends; --account resumes it on
-                            another cswap slot
+                            restarting itself restarts once its turn ends. It resumes on the login claude
+                            itself uses; --account resumes it on that cswap slot instead
        ccs switch <name> --to claude|codex|agy [--id <session id>] [--force] [--timeout 2m]
                             Carry a session on in another agent: close it (a running Claude Code session
                             first writes a handover note), then start the new agent with the same name and
@@ -880,16 +879,8 @@ func Main(v string) {
 		extra = append(extra, "--fork-session")
 	}
 	extra = append(extra, sessions.ResumeRemoteControlArgs(*conv, extra)...)
-	// On the account it last ran on (through cswap run), else claude itself.
-	execArgs, err := sessions.ResumeArgs(claudePath, *conv, extra)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
-	}
-	bin := execArgs[0]
-	execArgs[0] = filepath.Base(bin)
-
-	syscall.Exec(bin, execArgs, os.Environ())
+	env, _ := sessions.DefaultLoginEnv() // never a cswap profile this ccs was started under
+	syscall.Exec(claudePath, sessions.ResumeArgs("claude", conv.SessionID, extra), env)
 }
 
 // withEnvClaudeArgs puts CCS_CLAUDE_ARGS ahead of the -- flags, so the command line wins where claude takes the last value.

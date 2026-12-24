@@ -106,7 +106,7 @@ func scorecardDue(now time.Time, at time.Duration) (day string, due bool) {
 // the one with its recorded id, else the only one with its name (a /clear
 // keeps the name and changes the id). ok is false when none runs, or when
 // it is Codex or agy, which can't take a socket notice.
-func liveOrchestrator(node *orgNode, live map[string]sessions.LiveSession) (id string, ls sessions.LiveSession, ok bool) {
+func liveOrchestrator(node *sessions.OrgNode, live map[string]sessions.LiveSession) (id string, ls sessions.LiveSession, ok bool) {
 	if l, found := live[node.ID]; node.ID != "" && found {
 		id, ls = node.ID, l
 	} else {

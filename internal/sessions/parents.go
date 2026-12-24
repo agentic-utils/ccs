@@ -94,9 +94,19 @@ var ParentsPath = func() string { return filepath.Join(filepath.Dir(state.MarksP
 // LoadParents reads the records without the lock (a reader sees the old or
 // the new file, never half of one).
 func LoadParents() ParentsFile {
+	f, _ := readParents()
+	return f
+}
+
+// readParents is LoadParents saying why the records couldn't be read; no
+// file yet is no records, not an error.
+func readParents() (ParentsFile, error) {
 	var f ParentsFile
-	if data, err := os.ReadFile(ParentsPath()); err == nil {
-		json.Unmarshal(data, &f)
+	data, err := os.ReadFile(ParentsPath())
+	if err == nil {
+		err = json.Unmarshal(data, &f)
+	} else if os.IsNotExist(err) {
+		err = nil
 	}
 	if f.Parents == nil {
 		f.Parents = map[string]ParentRec{}
@@ -104,7 +114,7 @@ func LoadParents() ParentsFile {
 	if f.Detached == nil {
 		f.Detached = map[string]time.Time{}
 	}
-	return f
+	return f, err
 }
 
 // WithParents changes the records under a flock, written through a unique
@@ -679,7 +689,8 @@ func DropParent(key string, rec ParentRec) {
 // child names, as if it had launched it; to "none" drops its record, so it
 // goes back to the list's ordinary sections. The parent must be running
 // (it's the one that will look after it); the child needn't be. Either may
-// be given by name or by session id (adopteeOf, runningCaller).
+// be given by name or by session id (adopteeOf, runningCaller). Taking the
+// tree over its caps is never refused: the reply warns (capWarning).
 func Adopt(child, parent string) (string, error) {
 	live := ScanSessions(nil)
 	c, err := adopteeOf(child, live)
@@ -719,10 +730,15 @@ func Adopt(child, parent string) (string, error) {
 	if LoadParents().isAbove(loopName, c.id, p.Name, p.ID) {
 		return "", fmt.Errorf("%s is under %s already: adopting it would make a loop", p.Name, c.label())
 	}
+	before, beforeErr := readParents()
 	if err := c.setParent(p); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%s is under %s now", c.label(), p.Name), nil
+	msg := fmt.Sprintf("%s is under %s now", c.label(), p.Name)
+	if w := c.capWarning(p, before, beforeErr, live); w != "" {
+		msg += "\n" + w
+	}
+	return msg, nil
 }
 
 // adoptee is the session an adoption moves. Its record is kept under its

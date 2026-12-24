@@ -99,6 +99,21 @@ An orchestrator is the session `ccs orchestrator` set up, and any session that l
 
 It also flags more than 6 direct sessions (put a workstream under a sub-orchestrator) and a tree deeper than 2. Each run saves the scorecards as the day's, in `reports/<orchestrator>/<YYYY-MM-DD>.json` beside ccs's settings (`--no-save` doesn't), and compares each line with the newest earlier day: ▲ better, ▼ worse. MCP `orchestrator_report` is `ccs orchestrator-report --json` (`since_hours`, `orchestrator`, `save`).
 
+### Over the caps
+
+The caps are 6 running direct sessions under one parent and a tree 2 levels deep. A launch (`ccs launch`, `launch_session`, `Ctrl+X N`) or an adoption (`ccs adopt`, `adopt_session`) that goes over one is never refused, held up or asked about: it goes ahead, and the reply ends with a line saying what is over and what to do:
+
+```
+warning: orchestrator now has 7 direct sessions, over the cap of 6. api-orchestrator (3 direct, same folder) could take it: ccs adopt fix-login --to api-orchestrator
+warning: fix-login is 3 levels below orchestrator, over the cap of 2. api-orchestrator (3 direct) could take it: ccs adopt fix-login --to api-orchestrator
+```
+
+It counts as the scorecard does, with the same code, so the two agree. Direct sessions are the running ones; for the session `ccs orchestrator` set up they include every running session with no parent. Depth is over every recorded session, running or not, below the highest orchestrator above it.
+
+The session it names is running, in the same tree, and has room under both caps. For a tree too deep it is the nearest session above the parent that fits. Otherwise it is a sub-orchestrator (it launched or adopted sessions and has some running, or its name ends `-orchestrator`): one that works in the same folder as the new session, or has a running session that does, comes first (a repo's `.claude/worktrees` count as the repo), then the one with the fewest direct sessions. When none fits, it says to start one.
+
+A restart, a resume of a session already under that parent, and adopting one again add nobody, so they don't warn. Nor does a cloud launch: the scorecard doesn't count cloud sessions, whose state isn't known here. The check reads the session files and `launch-parents.json`, never a transcript of a Claude Code session or GitHub; when it can't tell, it says nothing and the activity log says why. Each warning goes to the activity log too.
+
 ### How wide the trees get
 
 `launch-parents.json` keeps only each session's current parent, so it can't say afterwards how many sessions a parent had running at once. `ccs watch` records that: about every 10 minutes, with its session events, it appends one JSON line per running session that has running children to `tree-width.jsonl` beside the activity log (`~/Library/Logs/ccs/` on macOS). It becomes `tree-width.jsonl.1` at 32 MB, enough for months of snapshots. `--no-tree-width` turns it off, and `--no-session-events` stops it too.

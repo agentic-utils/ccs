@@ -18,6 +18,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/agentic-utils/ccs/internal/github"
@@ -214,7 +215,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "adopt_session",
-		"description": "Make a session the child of another, as if that one had launched it: the list then draws it in that orchestrator's tree, and list_sessions and session_triage give it as its parent. With no parent, the calling session adopts it; parent \"none\" detaches it. launch_session already does this for the sessions it starts (the latest launch or adoption wins), so this is for handing a session to another orchestrator or taking one over. Both sessions can be given by name or by session id (or a unique prefix of one, at least 8 characters): use the id for a session whose name has spaces or punctuation, or shares its name with another.",
+		"description": "Make a session the child of another, as if that one had launched it: the list then draws it in that orchestrator's tree, and list_sessions and session_triage give it as its parent. With no parent, the calling session adopts it; parent \"none\" detaches it. launch_session already does this for the sessions it starts (the latest launch or adoption wins), so this is for handing a session to another orchestrator or taking one over. Both sessions can be given by name or by session id (or a unique prefix of one, at least 8 characters): use the id for a session whose name has spaces or punctuation, or shares its name with another. It is never refused for the tree's size: over 6 running direct sessions under the parent, or more than 2 levels, the reply ends with a warning naming a session that could take it; act on it with another adopt_session.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -528,13 +529,20 @@ func mcpSessionCall(name string, raw json.RawMessage) (string, error) {
 			return sessions.CloudText(s), nil
 		})
 	}
-	return capped("launch_session", a.Name, a.Name+" is still starting: check with list_sessions in a minute (its parent is recorded already; the outcome goes to ccs's activity log)", func() (string, error) {
-		l, err := launchFn(sessions.LaunchOpts{DiscoverTmux: true, Name: a.Name, Brief: a.Brief, Resume: a.Resume, Cwd: a.Cwd, Codex: a.Codex, Agy: a.Agy, Account: a.Account, NoPreamble: a.Preamble != nil && !*a.Preamble, RecordParent: true, Force: a.Force})
+	// A slow start is answered before the launch returns: its warning about
+	// the tree's caps, known before the tab opens, goes in that answer too.
+	var warning atomic.Value
+	text, err := capped("launch_session", a.Name, a.Name+" is still starting: check with list_sessions in a minute (its parent is recorded already; the outcome goes to ccs's activity log)", func() (string, error) {
+		l, err := launchFn(sessions.LaunchOpts{DiscoverTmux: true, Name: a.Name, Brief: a.Brief, Resume: a.Resume, Cwd: a.Cwd, Codex: a.Codex, Agy: a.Agy, Account: a.Account, NoPreamble: a.Preamble != nil && !*a.Preamble, RecordParent: true, Force: a.Force, OnWarning: func(w string) { warning.Store(w) }})
 		if err != nil {
 			return "", err
 		}
 		return l.Text(a.Name), nil
 	})
+	if w, ok := warning.Load().(string); ok && err == nil && !strings.Contains(text, w) {
+		text += "\n" + w
+	}
+	return text, err
 }
 
 // launchAgent is launch_session's agent as LaunchOpts' flags: agent

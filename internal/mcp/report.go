@@ -30,20 +30,9 @@ import (
 // launched whom) and the orchestrator's own transcript. Every number says how
 // it is counted, so the orchestrator can check it against the evidence.
 
-// Span limits: more direct sessions than maxSpan, or a tree deeper than
-// maxDepth, is a breach the scorecard flags.
-const (
-	maxSpan  = 6
-	maxDepth = 2
-)
-
 // responseCap is how long after an event the orchestrator's first mention of
 // it still counts as its response; later, or never, it was missed.
 const responseCap = 4 * time.Hour
-
-// topName is what the orchestrator recorded in orchestrator.json is called
-// when no session name for it is known.
-const topName = "orchestrator"
 
 // Dist is a set of durations, in minutes.
 type Dist struct {
@@ -77,7 +66,7 @@ type Scorecard struct {
 	To           time.Time `json:"to"`
 
 	// The tree: sessions under it (all depths), its direct ones running
-	// now, its depth, and breaches of maxSpan/maxDepth.
+	// now, its depth, and breaches of sessions.MaxSpan/sessions.MaxDepth.
 	Sessions int      `json:"sessions"`
 	Direct   int      `json:"direct_live"`
 	Depth    int      `json:"depth"`
@@ -165,32 +154,8 @@ func readReportEvents(path string) ([]reportEvent, error) {
 	return out, nil
 }
 
-// orgNode is one orchestrator: its name, session id and the names of the
-// sessions it launched.
-type orgNode struct {
-	Name, ID string
-	Kids     []string
-	// Orchestrator: it gets a scorecard (orgTree says which do).
-	Orchestrator bool
-}
-
-// reportTopID is the orchestrator ccs orchestrator set up, from
-// orchestrator.json beside the settings (or coordinator.json, from before the
-// rename, until ccs has copied it); "" when there is none.
-var reportTopID = func() (id, name string) {
-	var r struct {
-		SessionID string `json:"session_id"`
-		Name      string `json:"name"`
-	}
-	data, legacy, err := state.ReadOrchestrator()
-	if err == nil {
-		json.Unmarshal(data, &r)
-	}
-	if legacy && r.Name == "" {
-		r.Name = state.LegacyOrchestratorName // ccs called it that before the rename
-	}
-	return r.SessionID, r.Name
-}
+// reportTopID is the orchestrator ccs orchestrator set up. Stubbed in tests.
+var reportTopID = sessions.OrchestratorID
 
 // reportChildSpawned says whether the Claude Code session id was started
 // by a script or a team lead (claude -p, a teammate) rather than launched
@@ -210,79 +175,24 @@ var reportChildSpawned = func(id string) bool {
 // run or a teammate. A parent only of those, or only by a handoff brief or
 // a command that named its child, is a worker: it stays in the tree, so
 // what is under it counts for the orchestrator above, but is sent nothing.
-func orgTree() (nodes map[string]*orgNode, parentOf map[string]string, top string) {
-	nodes, parentOf = map[string]*orgNode{}, map[string]string{}
+func orgTree() (nodes map[string]*sessions.OrgNode, parentOf map[string]string, top string) {
 	spawned := map[string]bool{}
-	for name, p := range sessions.LoadParents().Parents {
-		child := cmp.Or(p.Child, name)
-		if p.Parent == "" || child == p.Parent {
-			continue
+	launched := func(p sessions.ParentRec) bool {
+		if !p.Launched() {
+			return false
 		}
-		parentOf[child] = p.Parent
-		n := nodes[p.Parent]
-		if n == nil {
-			n = &orgNode{Name: p.Parent}
-			nodes[p.Parent] = n
+		if p.ChildID == "" {
+			return true
 		}
-		n.ID = cmp.Or(n.ID, p.ParentID)
-		n.Kids = append(n.Kids, child)
-		if n.Orchestrator || !p.Launched() {
-			continue
+		s, ok := spawned[p.ChildID]
+		if !ok {
+			s = reportChildSpawned(p.ChildID)
+			spawned[p.ChildID] = s
 		}
-		if p.ChildID != "" {
-			s, ok := spawned[p.ChildID]
-			if !ok {
-				s = reportChildSpawned(p.ChildID)
-				spawned[p.ChildID] = s
-			}
-			if s {
-				continue
-			}
-		}
-		n.Orchestrator = true
+		return !s
 	}
 	id, name := reportTopID()
-	if id != "" {
-		for _, n := range nodes {
-			if n.ID == id {
-				top = n.Name
-			}
-		}
-		if top == "" {
-			top = cmp.Or(strings.TrimSpace(name), topName)
-			if nodes[top] == nil {
-				nodes[top] = &orgNode{Name: top}
-			}
-			nodes[top].ID = id
-		}
-		nodes[top].Orchestrator = true
-	}
-	for _, n := range nodes {
-		slices.Sort(n.Kids)
-	}
-	return nodes, parentOf, top
-}
-
-// subtree is every name under name, with the depth below it.
-func subtree(nodes map[string]*orgNode, name string) (names map[string]bool, depth int) {
-	names = map[string]bool{}
-	var walk func(n string, d int)
-	walk = func(n string, d int) {
-		node := nodes[n]
-		if node == nil {
-			return
-		}
-		for _, k := range node.Kids {
-			if names[k] || k == name {
-				continue
-			}
-			names[k] = true
-			depth = max(depth, d+1)
-			walk(k, d+1)
-		}
-	}
-	walk(name, 0)
-	return names, depth
+	return sessions.OrgTree(sessions.LoadParents(), id, name, launched)
 }
 
 // User message patterns, matched on the lowercased text. idleNudge: the user
@@ -598,7 +508,7 @@ func BuildReport(o ReportOpts) ([]Scorecard, error) {
 	lists := sessions.LoadLists()
 	for _, name := range names {
 		node := nodes[name]
-		members, depth := subtree(nodes, name)
+		members, depth := sessions.Subtree(nodes, name)
 		all := name == top // the top one answers for every session and every PR
 		in := func(session, id string) bool {
 			if session == name || (id != "" && id == node.ID) {
@@ -618,10 +528,6 @@ func BuildReport(o ReportOpts) ([]Scorecard, error) {
 			tr, _ = readOrchTranscript(p, o.From, o.To.Add(responseCap))
 		}
 		sc.score(events, tr, in, ownerOf, all)
-		kids := map[string]bool{}
-		for _, k := range node.Kids {
-			kids[k] = true
-		}
 		for _, r := range live {
 			if !in(r.Name, r.Session) {
 				continue
@@ -630,29 +536,19 @@ func BuildReport(o ReportOpts) ([]Scorecard, error) {
 			if r.Bucket == BucketStalled || r.Bucket == BucketDone || r.Bucket == BucketIdle {
 				sc.Inactive++
 			}
-			if kids[r.Name] || (all && !hasParentIn(r.Name, nodes, name)) {
+			if sessions.IsDirect(nodes, top, name, r.Name, r.Session) {
 				sc.Direct++
 			}
 		}
-		if sc.Direct > maxSpan {
-			sc.Breaches = append(sc.Breaches, fmt.Sprintf("%d direct sessions, over %d: put a workstream under a sub-orchestrator", sc.Direct, maxSpan))
+		if sc.Direct > sessions.MaxSpan {
+			sc.Breaches = append(sc.Breaches, fmt.Sprintf("%d direct sessions, over %d: put a workstream under a sub-orchestrator", sc.Direct, sessions.MaxSpan))
 		}
-		if depth > maxDepth {
-			sc.Breaches = append(sc.Breaches, fmt.Sprintf("tree %d deep, over %d", depth, maxDepth))
+		if depth > sessions.MaxDepth {
+			sc.Breaches = append(sc.Breaches, fmt.Sprintf("tree %d deep, over %d", depth, sessions.MaxDepth))
 		}
 		out = append(out, sc)
 	}
 	return out, nil
-}
-
-// hasParentIn: name was launched by some orchestrator other than top.
-func hasParentIn(name string, nodes map[string]*orgNode, top string) bool {
-	for n, node := range nodes {
-		if n != top && slices.Contains(node.Kids, name) {
-			return true
-		}
-	}
-	return false
 }
 
 // score fills in the numbers counted from the events and the transcript.

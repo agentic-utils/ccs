@@ -134,7 +134,7 @@ func TestTreeStatsAndReadingRotatedFile(t *testing.T) {
 		older.Write(line(time.Duration(i)*time.Hour, "boss", i, 0, 1))
 	}
 	newer.WriteString("not json\n")
-	newer.Write(line(time.Minute, "lead", 3, 1, 2)) // 1 + 2 levels: over maxDepth
+	newer.Write(line(time.Minute, "lead", 3, 1, 2)) // 1 + 2 levels: over MaxDepth
 	os.WriteFile(state.TreeWidthLogPath+".1", older.Bytes(), 0o644)
 	os.WriteFile(state.TreeWidthLogPath, newer.Bytes(), 0o644)
 

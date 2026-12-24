@@ -61,7 +61,9 @@ Usage: ccs [filter] [-- claude-flags...]
                             in auto mode, which hands back to this session (it needs /remote-control on here;
                             --no-handback launches without);
                             a new session's brief starts with launch-preamble.md beside ccs's settings, if you keep one;
-                            the session that ran it becomes its parent, and the list draws it under that one
+                            the session that ran it becomes its parent, and the list draws it under that one;
+                            over 6 running direct sessions, or more than 2 levels deep, it still starts, with a
+                            warning naming a sub-orchestrator that could take it (ccs adopt warns the same)
        ccs adopt <name or id> [--to <parent> | --to none]
                             Move that session under the calling session (or --to's) in the list;
                             a session id (or its first 8 characters or more) works for either,

@@ -1209,6 +1209,10 @@ type LaunchOpts struct {
 	NoHandback               bool             // a cloud launch that doesn't hand back to its parent (LaunchCloud's handbackText)
 	OnTab                    func(tty string) // called once the tab is open, before the wait for the session
 	RecordParent             bool             // note the calling session as its parent (launch_session, ccs launch; never a restart)
+	// OnWarning is called, before the tab opens, with the warning that this
+	// launch takes its parent's tree over its caps (capWarning), if it does:
+	// for a caller that answers before LaunchSession returns.
+	OnWarning func(string)
 	// Force resumes Resume even while a live process already holds it
 	// (ResumeHolder): two processes then write one transcript.
 	Force bool
@@ -1584,11 +1588,21 @@ type Launched struct {
 	Untrusted string
 	// Asks is what a resume's tab most likely asks (ResumeAsks).
 	Asks StartQuestion
+	// Warning is that it took its parent's tree over its caps, "" when it
+	// didn't (capWarning).
+	Warning string
 }
 
 // Text says what a launch of name came to, for the command, the MCP tool and
-// the list.
+// the list, with its warning on a line of its own.
 func (l Launched) Text(name string) string {
+	if l.Warning != "" {
+		return l.outcome(name) + "\n" + l.Warning
+	}
+	return l.outcome(name)
+}
+
+func (l Launched) outcome(name string) string {
 	switch {
 	case l.Starting:
 		if l.Untrusted != "" {
@@ -1628,7 +1642,15 @@ func Resumable(id string, codex bool) bool {
 
 // LaunchSession starts o in a new iTerm tab and waits until it's running.
 func LaunchSession(o LaunchOpts) (Launched, error) {
+	warning, tell := "", o.OnWarning
+	o.OnWarning = func(w string) {
+		warning = w
+		if tell != nil {
+			tell(w)
+		}
+	}
 	l, err := launchSession(o)
+	l.Warning = warning
 	// The parent was recorded by name before the tab opened (launchSession);
 	// now that the child's pid is known, fill in its session id.
 	if o.RecordParent && !o.InPlace && l.PID > 0 {
@@ -1760,7 +1782,13 @@ func launchSession(o LaunchOpts) (Launched, error) {
 	var rec ParentRec
 	recorded := false
 	if o.RecordParent {
+		before, beforeErr := readParents()
 		rec, recorded = recordLaunchParent(o.Name, 0)
+		if recorded {
+			if w := launchCapWarning(o, rec, before, beforeErr); w != "" {
+				o.OnWarning(w)
+			}
+		}
 	}
 	tty, err := openTab(script)
 	if err != nil {

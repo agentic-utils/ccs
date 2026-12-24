@@ -96,9 +96,11 @@ func OrgTree(f ParentsFile, topID, topName string, launched func(ParentRec) bool
 	return nodes, parentOf, top
 }
 
-// Subtree is every name recorded under name, running or not, with the depth
-// below it.
-func Subtree(nodes map[string]*OrgNode, name string) (names map[string]bool, depth int) {
+// Subtree is every name recorded under name, running or not, and how many
+// levels below it the deepest running one is. A closed session with nothing
+// running under it adds no depth; one with something running under it still
+// counts as a level, since the list keeps its row and draws them under it.
+func Subtree(nodes map[string]*OrgNode, name string, running func(name string) bool) (names map[string]bool, depth int) {
 	names = map[string]bool{}
 	var walk func(n string, d int)
 	walk = func(n string, d int) {
@@ -111,7 +113,9 @@ func Subtree(nodes map[string]*OrgNode, name string) (names map[string]bool, dep
 				continue
 			}
 			names[k] = true
-			depth = max(depth, d+1)
+			if running(k) {
+				depth = max(depth, d+1)
+			}
 			walk(k, d+1)
 		}
 	}
@@ -154,8 +158,8 @@ type capMove struct {
 type capCheck struct {
 	capMove
 	direct int    // the parent's running direct sessions, when over MaxSpan
-	levels int    // how deep the session, or what is under it, sits below top, when over MaxDepth
-	below  int    // how many levels of sessions it has of its own
+	levels int    // how deep the session, or what runs under it, sits below top, when over MaxDepth
+	below  int    // how many levels below it its own deepest running session is
 	top    string // the highest orchestrator above it
 	// to is the running session that could take it within both caps, with its
 	// running direct sessions now; "" when none can.
@@ -168,7 +172,7 @@ func (c capCheck) over() bool { return c.direct > 0 || c.levels > 0 }
 
 // checkCaps says whether mv, already recorded in f, took the tree over a cap
 // and who could take the session instead. It counts as the scorecard does:
-// direct sessions are the running ones in live, depth is every recorded one.
+// direct sessions and depth are of the running ones, in live.
 func checkCaps(f ParentsFile, topID, topName string, live map[string]LiveSession, mv capMove) capCheck {
 	c := capCheck{capMove: mv}
 	nodes, parentOf, top := OrgTree(f, topID, topName, ParentRec.Launched)
@@ -206,14 +210,14 @@ func checkCaps(f ParentsFile, topID, topName string, live map[string]LiveSession
 		}
 		return 0, name
 	}
-	under, below := Subtree(nodes, mv.child)
+	under, below := Subtree(nodes, mv.child, func(name string) bool { return running[name] > 0 })
 	c.below = below
 	at, highest := level(mv.parent)
 	c.top = highest
 	if d := direct(mv.parent) + 1; mv.running && d > MaxSpan {
 		c.direct = d
 	}
-	if d := at + 1 + below; d > MaxDepth {
+	if d := at + 1 + below; (mv.running || below > 0) && d > MaxDepth {
 		c.levels = d
 	}
 	if !c.over() {
@@ -236,8 +240,9 @@ func checkCaps(f ParentsFile, topID, topName string, live map[string]LiveSession
 	}
 	// A sub-orchestrator: a session that launched or adopted others and still
 	// has some running, or is named as one (new, with none yet), so a worker
-	// that once launched a helper isn't suggested. A SessionStart record may be a claude -p run,
-	// which only its transcript would say, so it doesn't count here.
+	// that once launched a helper isn't suggested. A SessionStart record may
+	// be a claude -p run, which only its transcript would say, so it doesn't
+	// count here.
 	subs := map[string]bool{}
 	for _, r := range f.Parents {
 		if r.Launched() && r.Source != "start" {

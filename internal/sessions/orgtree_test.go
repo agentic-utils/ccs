@@ -139,12 +139,42 @@ func TestCapsTooDeep(t *testing.T) {
 	// with two levels nowhere.
 	c.run("hub", "/hub")
 	c.under("mover", "m1")
+	if got := c.launch("mover", "sub", "/s"); got.levels != 0 {
+		t.Errorf("a closed session of its own adds no depth: %+v", got)
+	}
+	c.run("m1", "/s")
 	if got := c.launch("mover", "sub", "/s"); got.levels != 3 || got.to != "hub" || !strings.Contains(got.text(), "the sessions under mover go 3 levels below hub") {
 		t.Errorf("its own session counts: %+v %s", got, got.text())
 	}
 	c.under("m1", "m2")
+	c.run("m2", "/s")
 	if got := c.launch("mover", "sub", "/s"); got.to != "" || !strings.Contains(got.text(), "No parent brings it within the cap") {
 		t.Errorf("%+v %s", got, got.text())
+	}
+}
+
+// Depth is of running sessions: closed ones add none, unless something still
+// runs under them, which the list draws there too.
+func TestCapsDepthCountsRunningSessions(t *testing.T) {
+	c := newCapTree()
+	c.run("hub", "/hub")
+	c.under("hub", "sub")
+	c.under("sub", "deep")
+	adopt := func(name string, running bool) capCheck {
+		c.under("deep", name)
+		return checkCaps(c.f, "id-hub", "hub", c.live, capMove{child: name, id: "id-" + name, arg: name, parent: "deep", running: running})
+	}
+	if got := adopt("closed", false); got.over() {
+		t.Errorf("a closed session three levels down: %+v", got)
+	}
+	c.run("live", "/w")
+	if got := adopt("live", true); got.levels != 3 || got.top != "hub" {
+		t.Errorf("a running one under two closed parents is where the records put it: %+v", got)
+	}
+	c.under("closed", "kid")
+	c.run("kid", "/w")
+	if got := adopt("closed", false); got.levels != 4 {
+		t.Errorf("a closed one with a running session under it: %+v", got)
 	}
 }
 

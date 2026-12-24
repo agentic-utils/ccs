@@ -110,6 +110,40 @@ func reportFixture(t *testing.T) (t0 time.Time) {
 	return t0
 }
 
+// Only running sessions make a tree too deep, so the flag goes once they
+// have closed.
+func TestReportDepthCountsRunningSessions(t *testing.T) {
+	t0 := reportFixture(t) // boss > sub > worker-one
+	if err := sessions.SetParents([]sessions.ParentRec{{Child: "deep", ChildID: "deep-id", Parent: "worker-one", ParentID: "worker-one-id"}}); err != nil {
+		t.Fatal(err)
+	}
+	old := liveSessions
+	t.Cleanup(func() { liveSessions = old })
+	now := t0.Add(5 * time.Hour)
+	for _, tc := range []struct {
+		running []string
+		depth   int
+	}{
+		{[]string{"boss", "sub", "worker-one"}, 2}, // deep has closed
+		{[]string{"boss", "sub", "worker-one", "deep"}, 3},
+		{[]string{"boss", "sub", "deep"}, 3}, // under a closed parent
+	} {
+		live := map[string]sessions.LiveSession{}
+		for i, n := range tc.running {
+			live[n+"-id"] = sessions.LiveSession{PID: 11 + i, Stat: sessions.SessionStat{Name: n, Status: "idle"}}
+		}
+		liveSessions = func() map[string]sessions.LiveSession { return live }
+		cards, err := BuildReport(ReportOpts{Orchestrator: "boss", From: t0, To: now, Now: now})
+		if err != nil || len(cards) != 1 {
+			t.Fatalf("%+v, %v", cards, err)
+		}
+		c := cards[0]
+		if flagged := strings.Contains(strings.Join(c.Breaches, "; "), "deep, over"); c.Sessions != 4 || c.Depth != tc.depth || flagged != (tc.depth > sessions.MaxDepth) {
+			t.Errorf("%v running: %d sessions, %d deep, breaches %q; want 4 and %d", tc.running, c.Sessions, c.Depth, c.Breaches, tc.depth)
+		}
+	}
+}
+
 func TestBuildReport(t *testing.T) {
 	t0 := reportFixture(t)
 	cards, err := BuildReport(ReportOpts{From: t0, To: t0.Add(3 * time.Hour), Now: t0.Add(10 * time.Hour)})
@@ -120,8 +154,8 @@ func TestBuildReport(t *testing.T) {
 		t.Fatalf("boss (the one in orchestrator.json) first, then sub: %+v", cards)
 	}
 	b := cards[0]
-	if b.Sessions != 3 || b.Depth != 2 {
-		t.Errorf("boss's tree: 3 sessions, 2 deep: %d %d", b.Sessions, b.Depth)
+	if b.Sessions != 3 || b.Depth != 0 {
+		t.Errorf("boss's tree: 3 sessions, no depth for a period that ended before now: %d %d", b.Sessions, b.Depth)
 	}
 	// Response: the stall (answered 12m later), the finish (never named), ready (5m).
 	if b.Response.N != 2 || b.Response.Missed != 1 || b.Response.P50 != 5 || b.Response.P90 != 12 {

@@ -65,8 +65,10 @@ type Scorecard struct {
 	From         time.Time `json:"from"`
 	To           time.Time `json:"to"`
 
-	// The tree: sessions under it (all depths), its direct ones running
-	// now, its depth, and breaches of sessions.MaxSpan/sessions.MaxDepth.
+	// The tree: sessions recorded under it (all depths), and, only when the
+	// period ends now, its direct ones running, how far below it the deepest
+	// running one is (sessions.Subtree), and breaches of
+	// sessions.MaxSpan/sessions.MaxDepth.
 	Sessions int      `json:"sessions"`
 	Direct   int      `json:"direct_live"`
 	Depth    int      `json:"depth"`
@@ -504,11 +506,15 @@ func BuildReport(o ReportOpts) ([]Scorecard, error) {
 		l := liveSessions()
 		live = triageRows(liveConversations(l), l, o.Now, DefaultStallAfter, true) // running sessions only, not tabs still starting
 	}
+	running := map[string]bool{}
+	for _, r := range live {
+		running[r.Name] = true
+	}
 	var out []Scorecard
 	lists := sessions.LoadLists()
 	for _, name := range names {
 		node := nodes[name]
-		members, depth := sessions.Subtree(nodes, name)
+		members, depth := sessions.Subtree(nodes, name, func(n string) bool { return running[n] })
 		all := name == top // the top one answers for every session and every PR
 		in := func(session, id string) bool {
 			if session == name || (id != "" && id == node.ID) {

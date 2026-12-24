@@ -10,6 +10,7 @@ package github
 // (oldestLive), and ccs prs and ccs claims drop the rest, logging it once.
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -130,7 +131,7 @@ func settleClaim(target string, cs []PRClaim, me PRClaim, take bool, live map[in
 	name := ownerName(owner, live)
 	var why string
 	switch {
-	case isAncestor(me.Name, me.Session, name):
+	case isAncestor(me.Name, me.Session, name, cmp.Or(owner.Session, owner.Thread)):
 		why = "as its orchestrator"
 	case take:
 		why = "with ccs claim --take"

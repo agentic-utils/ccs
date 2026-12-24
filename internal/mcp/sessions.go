@@ -357,6 +357,12 @@ func startingNamed(convs []transcript.Conversation) []sessions.StartingTab {
 	return tabs
 }
 
+// startingParent is the recorded parent's name of a session still starting.
+func startingParent(f sessions.ParentsFile, name, id string) string {
+	r, _ := f.RecordFor(name, id)
+	return r.Parent
+}
+
 // startingRows is a row for each launch or resume still starting in its tab
 // with no session registered from it (startingNamed, as session_triage adds
 // them), leaving out any name in haveName and any session in haveID (both
@@ -367,13 +373,13 @@ func startingRows(haveName, haveID map[string]bool, convs []transcript.Conversat
 	if len(tabs) == 0 {
 		return nil
 	}
-	parents := sessions.LoadParents().Parents
+	parents := sessions.LoadParents()
 	var rows []SessionRow
 	for _, t := range tabs {
 		if haveName[t.Name] || t.SessionID != "" && haveID[t.SessionID] {
 			continue
 		}
-		rows = append(rows, SessionRow{Name: t.Name, Session: t.SessionID, Kind: t.Kind, Cwd: t.Cwd, Parent: parents[t.Name].Parent, Live: true,
+		rows = append(rows, SessionRow{Name: t.Name, Session: t.SessionID, Kind: t.Kind, Cwd: t.Cwd, Parent: startingParent(parents, t.Name, t.SessionID), Live: true,
 			Status: "starting", TTY: t.TTY, Since: t.Since.UTC().Format(time.RFC3339), Account: sessions.Account{Agent: cmp.Or(t.Kind, "claude"), Name: "unknown"}})
 	}
 	return rows

@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -75,8 +76,9 @@ func (r ParentRec) Launched() bool {
 	return false
 }
 
-// ParentsFile is launch-parents.json: one record per child name, the latest
-// launch or adoption winning.
+// ParentsFile is launch-parents.json: one record per child name (or, for
+// one adopted by session id or with no name, per id: recordByID), the
+// latest launch or adoption winning.
 type ParentsFile struct {
 	Parents map[string]ParentRec `json:"parents"`
 	// Detached is each child `ccs adopt <name> --to none` detached, by the
@@ -533,10 +535,6 @@ func dropOrchestratorParents(f *ParentsFile) int {
 	return n
 }
 
-func setParent(name, childID string, p Caller) error {
-	return SetParents([]ParentRec{{Child: name, ChildID: childID, Parent: p.Name, ParentID: p.ID, ParentKind: p.Kind}})
-}
-
 // SetParents writes recs under one lock, each keyed by its child's name, or
 // its id when it has no name, stamped now.
 func SetParents(recs []ParentRec) error { return SetParentsAt(recs, time.Now()) }
@@ -557,6 +555,7 @@ func SetParentsAt(recs []ParentRec, at time.Time) error {
 			key := cmp.Or(r.Child, r.ChildID)
 			f.Parents[key] = r
 			delete(f.Detached, key) // an explicit record ends a detach
+			delete(f.Detached, r.ChildID)
 		}
 		return len(recs) > 0
 	})
@@ -621,6 +620,9 @@ func briefRecs(convs []transcript.Conversation, f ParentsFile) []ParentRec {
 		if _, ok := f.Detached[key]; ok {
 			continue
 		}
+		if _, ok := f.Detached[c.SessionID]; ok {
+			continue
+		}
 		name, ok := BriefParent(firstUserText(c))
 		if !ok || name == child {
 			continue
@@ -668,72 +670,310 @@ func DropParent(key string, rec ParentRec) {
 }
 
 // Adopt makes parent ("" for the calling session) the parent of the session
-// named child, as if it had launched it; to "none" drops its record, so it
+// child names, as if it had launched it; to "none" drops its record, so it
 // goes back to the list's ordinary sections. The parent must be running
-// (it's the one that will look after it); the child needn't be.
+// (it's the one that will look after it); the child needn't be. Either may
+// be given by name or by session id (adopteeOf, runningCaller).
 func Adopt(child, parent string) (string, error) {
-	if !state.SessionName.MatchString(child) {
-		return "", fmt.Errorf("name %q: use letters, digits, '.', '_' and '-' (at most 64)", child)
+	live := ScanSessions(nil)
+	c, err := adopteeOf(child, live)
+	if err != nil {
+		return "", err
 	}
 	if parent == "none" {
-		had := false
-		err := WithParents(func(f *ParentsFile) bool {
-			_, had = f.Parents[child]
-			delete(f.Parents, child)
-			f.Detached[child] = time.Now().UTC() // a brief's first line mustn't put it back
-			return true
-		})
+		had, err := c.detach()
 		if err != nil {
 			return "", err
 		}
 		if !had {
-			return child + " had no parent", nil
+			return c.label() + " had no parent", nil
 		}
-		return child + " has no parent now", nil
+		return c.label() + " has no parent now", nil
 	}
 	var p Caller
-	live := ScanSessions(nil)
 	if parent == "" {
 		var ok bool
 		if p, ok = CallingSession(); !ok {
 			return "", errors.New("not run from a Claude Code or Codex session: name the parent with --to")
 		}
-	} else {
-		var found []Caller
-		for id, s := range live {
-			switch {
-			case s.Codex && CodexName(id) == parent: // a Codex session file carries no name
-				found = append(found, Caller{ID: id, Name: parent, Kind: transcript.KindCodex})
-			case !s.Codex && s.Stat.Name == parent:
-				c := Caller{ID: id, Name: parent}
-				if s.Agy {
-					c.Kind = transcript.KindAgy
-				}
-				found = append(found, c)
-			}
-		}
-		switch len(found) {
-		case 0:
-			return "", fmt.Errorf("no running session named %s", parent)
-		case 1:
-			p = found[0]
-		default:
-			return "", fmt.Errorf("%d running sessions are named %s", len(found), parent)
-		}
-	}
-	if p.Name == child {
-		return "", fmt.Errorf("%s can't be its own parent", child)
-	}
-	if IsOrchestrator(child, childIDOf(child, live)) {
-		return "", fmt.Errorf("%s is the orchestrator, which is never anyone's child: adopt its sessions under it instead", child)
-	}
-	if ancestorOf(child, p.Name) {
-		return "", fmt.Errorf("%s is under %s already: adopting it would make a loop", p.Name, child)
-	}
-	if err := setParent(child, childIDOf(child, live), p); err != nil {
+	} else if p, err = runningCaller(parent, live); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%s is under %s now", child, p.Name), nil
+	p.Name = cmp.Or(p.Name, p.ID)
+	if !c.byID && p.Name == c.name || c.id != "" && p.ID == c.id {
+		return "", fmt.Errorf("%s can't be its own parent", c.label())
+	}
+	if IsOrchestrator(c.name, c.id) {
+		return "", fmt.Errorf("%s is the orchestrator, which is never anyone's child: adopt its sessions under it instead", c.label())
+	}
+	loopName := c.name
+	if c.byID {
+		loopName = "" // others may share its title: only its id tells
+	}
+	if LoadParents().isAbove(loopName, c.id, p.Name, p.ID) {
+		return "", fmt.Errorf("%s is under %s already: adopting it would make a loop", p.Name, c.label())
+	}
+	if err := c.setParent(p); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s is under %s now", c.label(), p.Name), nil
+}
+
+// adoptee is the session an adoption moves. Its record is kept under its
+// name, as a launch's is, unless byID: one given by session id whose name
+// can't stand for it (not a session name, shared, or not running, when who
+// else has it isn't known) has its record kept under its id.
+type adoptee struct {
+	id, name string // either may be "": an unnamed session, or a name nothing runs
+	byID     bool
+}
+
+// adoptIDPrefix is an argument that may be a session id or the start of
+// one: at least 8 characters, so a short name (cafe) is never taken for one.
+var adoptIDPrefix = regexp.MustCompile(`^[0-9a-f][0-9a-f-]{7,35}$`)
+
+// adopteeOf is the session arg names. A name a running session or a record
+// has is always that name; otherwise a session id, or a unique prefix of
+// one, is that session; anything else is a name, running or not.
+func adopteeOf(arg string, live map[string]LiveSession) (adoptee, error) {
+	id := childIDOf(arg, live)
+	rec, recorded := LoadParents().Parents[arg]
+	if adoptIDPrefix.MatchString(arg) && id == "" && (!recorded || recordByID(arg, rec)) {
+		ids := transcript.SessionIDsWithPrefix(arg)
+		for x := range live { // one too new to have a transcript
+			if strings.HasPrefix(x, arg) && !slices.Contains(ids, x) {
+				ids = append(ids, x)
+			}
+		}
+		got, err := oneID(arg, ids)
+		if err != nil {
+			return adoptee{}, err
+		}
+		if got != "" {
+			return adopteeByID(got, live), nil
+		}
+		if len(arg) == 36 {
+			return adoptee{}, fmt.Errorf("no session with id %s", arg)
+		}
+	}
+	if !state.SessionName.MatchString(arg) {
+		return adoptee{}, fmt.Errorf("name %q: use letters, digits, '.', '_' and '-' (at most 64), or give its session id (list_sessions shows it)", arg)
+	}
+	return adoptee{id: id, name: arg}, nil
+}
+
+// adopteeByID is the session with id: under its name when that is a session
+// name and it is the one running session that has it.
+func adopteeByID(id string, live map[string]LiveSession) adoptee {
+	c := adoptee{id: id, byID: true}
+	s, running := live[id]
+	if !running {
+		if convs := transcript.GetConversationsFor([]string{id}); len(convs) == 1 {
+			c.name = convs[0].Title
+		}
+		return c
+	}
+	c.name = liveName(id, s)
+	same := 0
+	for x, o := range live {
+		if liveName(x, o) == c.name {
+			same++
+		}
+	}
+	c.byID = same != 1 || !state.SessionName.MatchString(c.name)
+	return c
+}
+
+// oneID is the one of ids that prefix means: itself when whole, "" when
+// there are none, an error listing them when there are several.
+func oneID(prefix string, ids []string) (string, error) {
+	switch {
+	case len(ids) == 0:
+		return "", nil
+	case len(ids) == 1:
+		return ids[0], nil
+	case slices.Contains(ids, prefix):
+		return prefix, nil
+	}
+	slices.Sort(ids)
+	return "", fmt.Errorf("%d sessions have an id starting %s: %s", len(ids), prefix, strings.Join(ids, ", "))
+}
+
+// liveName is what running session s, with id, is called.
+func liveName(id string, s LiveSession) string {
+	switch {
+	case s.Codex: // a Codex session file carries no name
+		return CodexName(id)
+	case s.Agy:
+		return cmp.Or(s.Stat.Name, AgyName(id))
+	}
+	return s.Stat.Name
+}
+
+// runningCaller is the one running session called arg, else the one whose
+// id is or starts with arg.
+func runningCaller(arg string, live map[string]LiveSession) (Caller, error) {
+	caller := func(id string) Caller {
+		c := Caller{ID: id, Name: liveName(id, live[id])}
+		switch s := live[id]; {
+		case s.Codex:
+			c.Kind = transcript.KindCodex
+		case s.Agy:
+			c.Kind = transcript.KindAgy
+		}
+		return c
+	}
+	var named, ids []string
+	for id, s := range live {
+		if s.Codex && CodexName(id) == arg || !s.Codex && s.Stat.Name == arg {
+			named = append(named, id)
+		}
+		if strings.HasPrefix(id, arg) {
+			ids = append(ids, id)
+		}
+	}
+	switch len(named) {
+	case 0:
+	case 1:
+		return caller(named[0]), nil
+	default:
+		return Caller{}, fmt.Errorf("%d running sessions are named %s: give the session id of one", len(named), arg)
+	}
+	if adoptIDPrefix.MatchString(arg) {
+		if id, err := oneID(arg, ids); err != nil {
+			return Caller{}, err
+		} else if id != "" {
+			return caller(id), nil
+		}
+	}
+	return Caller{}, fmt.Errorf("no running session named %s", arg)
+}
+
+// label is what messages call it.
+func (c adoptee) label() string {
+	switch {
+	case !c.byID:
+		return c.name
+	case c.name == "":
+		return c.id
+	}
+	return fmt.Sprintf("%q (%s)", c.name, c.id)
+}
+
+// setParent records p as its parent, dropping what an earlier adoption by
+// the other key left.
+func (c adoptee) setParent(p Caller) error {
+	return WithParents(func(f *ParentsFile) bool {
+		key := c.name
+		if c.byID {
+			key = c.id
+		}
+		for k, r := range f.Parents {
+			if c.id != "" && r.ChildID == c.id && (c.byID || recordByID(k, r)) {
+				delete(f.Parents, k)
+			}
+		}
+		f.Parents[key] = ParentRec{Child: c.name, ChildID: c.id, Parent: p.Name, ParentID: p.ID, ParentKind: p.Kind, At: time.Now().UTC()}
+		delete(f.Detached, key)
+		delete(f.Detached, c.id)
+		return true
+	})
+}
+
+// detach drops its record, saying whether it had one, and leaves a mark so
+// that neither a brief's first line nor a record kept for another session
+// of its name puts it back.
+func (c adoptee) detach() (had bool, err error) {
+	err = WithParents(func(f *ParentsFile) bool {
+		now := time.Now().UTC()
+		if c.byID {
+			_, had = f.RecordFor(c.name, c.id)
+			for k, r := range f.Parents {
+				if r.ChildID == c.id {
+					delete(f.Parents, k)
+				}
+			}
+			f.Detached[c.id] = now
+			return true
+		}
+		_, had = f.Parents[c.name]
+		delete(f.Parents, c.name)
+		f.Detached[c.name] = now
+		// One adopted by id has its record there: the running session's,
+		// else the only one with this name.
+		var kept []string
+		for k, r := range f.Parents {
+			if recordByID(k, r) && (r.ChildID == c.id || c.id == "" && r.Child == c.name) {
+				kept = append(kept, k)
+			}
+		}
+		if len(kept) == 1 {
+			had = true
+			delete(f.Parents, kept[0])
+			f.Detached[kept[0]] = now
+		}
+		return true
+	})
+	return had, err
+}
+
+// recordByID: the record kept under key is for exactly the session with
+// that id, whatever others share its title: an adoption by session id, or
+// a session with no name.
+func recordByID(key string, r ParentRec) bool { return r.ChildID != "" && key == r.ChildID }
+
+// anyByID: some record is kept by id, so a name alone may miss one.
+func (f ParentsFile) anyByID() bool {
+	for k, r := range f.Parents {
+		if recordByID(k, r) {
+			return true
+		}
+	}
+	return false
+}
+
+// detachedSince: the session with id was detached by id after r was
+// written, so r (kept under a name it shares) doesn't speak for it.
+func (f ParentsFile) detachedSince(id string, r ParentRec) bool {
+	t, ok := f.Detached[id]
+	return ok && !r.At.After(t)
+}
+
+// RecordFor is the record of the session called name with session id (""
+// when not known), as ResolveParents picks it: the later of the one under
+// its name and the one kept by its id, else the latest under a name it had
+// before a rename.
+func (f ParentsFile) RecordFor(name, id string) (ParentRec, bool) {
+	best, found := f.Parents[name]
+	if id == "" {
+		return best, found
+	}
+	if r, ok := f.Parents[id]; ok && (!found || r.At.After(best.At)) {
+		best, found = r, true
+	}
+	if !found {
+		was := ""
+		for k, r := range f.Parents {
+			if r.ChildID == id && (!found || r.At.After(best.At) || r.At.Equal(best.At) && k > was) {
+				best, was, found = r, k, true
+			}
+		}
+	}
+	if found && f.detachedSince(id, best) {
+		return ParentRec{}, false
+	}
+	return best, found
+}
+
+// recordOf is RecordFor over the saved records, looking up the running
+// session's id when the caller has only its name and some record is kept
+// by id.
+func recordOf(name, id string) (ParentRec, bool) {
+	f := LoadParents()
+	if id == "" && f.anyByID() {
+		id = idOfNamed(name)
+	}
+	return f.RecordFor(name, id)
 }
 
 // childIDOf is the running session called child's id among live, "" if none.
@@ -747,43 +987,33 @@ func childIDOf(child string, live map[string]LiveSession) string {
 	return childID
 }
 
-// ancestorOf: name is among the parents above who, by the records' names.
-func ancestorOf(name, who string) bool {
-	f := LoadParents()
+// isAbove: the session called name, or with session id (either may be ""),
+// is among the parents above the session called who with id whoID.
+func (f ParentsFile) isAbove(name, id, who, whoID string) bool {
 	for range len(f.Parents) + 1 {
-		r, ok := f.Parents[who]
+		r, ok := f.RecordFor(who, whoID)
 		if !ok {
 			return false
 		}
-		if r.Parent == name {
+		if name != "" && r.Parent == name || id != "" && r.ParentID == id {
 			return true
 		}
-		who = r.Parent
+		who, whoID = r.Parent, r.ParentID
 	}
 	return false
 }
 
 // IsAncestor: the session called name, or with session id, is among the
-// parents above child (a name) in the records. ccs claim lets an
-// orchestrator take a claim from any session under it.
-func IsAncestor(name, id, child string) bool {
-	f := LoadParents()
-	for range len(f.Parents) + 1 {
-		r, ok := f.Parents[child]
-		if !ok {
-			return false
-		}
-		if (name != "" && r.Parent == name) || (id != "" && r.ParentID == id) {
-			return true
-		}
-		child = r.Parent
-	}
-	return false
+// parents above the one called child (childID "" when not known) in the
+// records. ccs claim lets an orchestrator take a claim from any session
+// under it.
+func IsAncestor(name, id, child, childID string) bool {
+	return LoadParents().isAbove(name, id, child, childID)
 }
 
-// RunAdopt is `ccs adopt <name> [--to <parent>|none]`.
+// RunAdopt is `ccs adopt <name or id> [--to <parent>|none]`.
 func RunAdopt(args []string, stdout, stderr io.Writer) int {
-	usage := "usage: ccs adopt <name> [--to <parent> | --to none]\n  makes the calling session (or --to's) the parent of the session named <name>; --to none detaches it"
+	usage := "usage: ccs adopt <name or session id> [--to <parent> | --to none]\n  makes the calling session (or --to's) the parent of that session; --to none detaches it.\n  A session id may be cut to a unique prefix of at least 8 characters, for the parent too"
 	var name, to string
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; {
@@ -815,7 +1045,8 @@ func RunAdopt(args []string, stdout, stderr io.Writer) int {
 // ResolveParents is each session's recorded parent among convs, by session
 // id: a record's child is the newest session with its name (a /clear makes
 // a new id under the same name), else the one with its id; its parent
-// likewise by name, else id. Older sessions with that name follow the
+// likewise by name, else id. A record kept by id (recordByID) is only ever
+// that session's. Older sessions with that name follow the
 // newest. Records whose ends aren't both listed, and any that would make a
 // loop, are left out.
 func ResolveParents(convs []transcript.Conversation, f ParentsFile) map[string]string {
@@ -857,8 +1088,14 @@ func ResolveLiveParents(convs []transcript.Conversation, f ParentsFile, live map
 	won := map[string]claim{}
 	for key, r := range f.Parents {
 		child, byName := find(r.Child, r.ChildID)
+		if recordByID(key, r) {
+			child, byName = "", true
+			if ids[key] {
+				child = key
+			}
+		}
 		parent, _ := find(r.Parent, r.ParentID)
-		if child == "" || parent == "" || child == parent {
+		if child == "" || parent == "" || child == parent || f.detachedSince(child, r) {
 			continue
 		}
 		// Two records can reach one session: a renamed session is still
@@ -876,6 +1113,9 @@ func ResolveLiveParents(convs []transcript.Conversation, f ParentsFile, live map
 	// says otherwise: records are kept one per name, so they'd have none.
 	for _, c := range convs {
 		if _, ok := out[c.SessionID]; ok || c.Title == "" {
+			continue
+		}
+		if _, ok := f.Detached[c.SessionID]; ok {
 			continue
 		}
 		n := newest[c.Title]
@@ -899,7 +1139,7 @@ func ResolveLiveParents(convs []transcript.Conversation, f ParentsFile, live map
 // claim is how a record reached the session it names, for ResolveParents
 // to choose between two records that reach one session.
 type claim struct {
-	byName bool // by the name it has now, not by a saved id
+	byName bool // by the name it has now or a record kept by its id, not by a name's saved id
 	at     time.Time
 	key    string
 }
@@ -933,12 +1173,18 @@ func ParentNamesLoaded(convs []transcript.Conversation) map[string]string {
 	}
 	resolved := maps.Clone(out)
 	won := map[string]claim{}
-	for key, r := range LoadParents().Parents {
+	f := LoadParents()
+	for key, r := range f.Parents {
 		child, named := byName[r.Child], true
-		if child == "" && ids[r.ChildID] {
+		if recordByID(key, r) {
+			child = ""
+			if ids[key] {
+				child = key
+			}
+		} else if child == "" && ids[r.ChildID] {
 			child, named = r.ChildID, false
 		}
-		if child == "" || resolved[child] != "" || r.Parent == "" {
+		if child == "" || f.detachedSince(child, r) || resolved[child] != "" || r.Parent == "" {
 			continue
 		}
 		c := claim{named, r.At, key} // as in ResolveParents

@@ -62,8 +62,10 @@ Usage: ccs [filter] [-- claude-flags...]
                             --no-handback launches without);
                             a new session's brief starts with launch-preamble.md beside ccs's settings, if you keep one;
                             the session that ran it becomes its parent, and the list draws it under that one
-       ccs adopt <name> [--to <parent> | --to none]
-                            Move the named session under the calling session (or --to's) in the list;
+       ccs adopt <name or id> [--to <parent> | --to none]
+                            Move that session under the calling session (or --to's) in the list;
+                            a session id (or its first 8 characters or more) works for either,
+                            for a name with spaces or one that several sessions share;
                             --to none detaches it
        ccs reorg [--dry-run] [--yes] | --undo
                             Move sessions into topics so no orchestrator looks after more than 3:

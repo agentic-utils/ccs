@@ -134,3 +134,39 @@ func TestLaterCallsArentBlockedBehindASlowLaunch(t *testing.T) {
 		t.Errorf("both answered well before the launch finished: %s", took)
 	}
 }
+
+// launch_session's answer carries the warning about the tree's caps, once,
+// whether the launch ends in time or is still starting.
+func TestLaunchSessionCarriesTheCapWarning(t *testing.T) {
+	old, oldCap := launchFn, sessionCallCap
+	const w = "warning: hub now has 7 direct sessions, over the cap of 6. start one"
+	release, ended := make(chan struct{}), make(chan struct{}, 2)
+	slow := false
+	launchFn = func(o sessions.LaunchOpts) (sessions.Launched, error) {
+		defer func() { ended <- struct{}{} }()
+		o.OnWarning(w)
+		if slow {
+			<-release
+		}
+		return sessions.Launched{PID: 42, TTY: "/dev/ttys001", Warning: w}, nil
+	}
+	call := func() string {
+		text, err := mcpSessionCall("launch_session", json.RawMessage(`{"name":"new","cwd":"/tmp","brief":"hi"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return text
+	}
+	sessionCallCap = 5 * time.Second
+	if got := call(); strings.Count(got, w) != 1 || !strings.HasPrefix(got, "launched new") {
+		t.Errorf("in time: %q", got)
+	}
+	<-ended
+	slow, sessionCallCap = true, 50*time.Millisecond
+	if got := call(); strings.Count(got, w) != 1 || !strings.Contains(got, "still starting") {
+		t.Errorf("past the cap: %q", got)
+	}
+	close(release)
+	<-ended
+	launchFn, sessionCallCap = old, oldCap
+}

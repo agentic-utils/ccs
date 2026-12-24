@@ -2018,6 +2018,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m.note(fmt.Sprintf("Started %s (pid %d, %s)", msg.name, msg.l.PID, msg.l.TTY))
 		}
+		if msg.err == nil && msg.l.Warning != "" { // over the tree's caps: said, never refused
+			m.note(m.noteMsg + "; " + msg.l.Warning)
+		}
 		return m, nil
 
 	case setupDoneMsg:

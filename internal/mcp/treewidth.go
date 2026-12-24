@@ -14,13 +14,14 @@ import (
 	"sort"
 	"time"
 
+	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
 )
 
 // Tree width: how many running sessions each running parent has, sampled by
 // ccs watch's session tick (WatchSessions) about every treeWidthEvery into
 // state.TreeWidthLogPath, so the spread of a session tree over time can be
-// measured against maxSpan and maxDepth afterwards (ccs tree-stats).
+// measured against sessions.MaxSpan and sessions.MaxDepth afterwards (ccs tree-stats).
 // launch-parents.json keeps only each session's current parent, so it can't
 // answer that on its own.
 
@@ -171,9 +172,9 @@ type TreeStat struct {
 	Median    float64 `json:"median"`
 	P90       float64 `json:"p90"`
 	Max       int     `json:"max"`
-	OverSpan  int     `json:"over_span"`  // samples with more than maxSpan children
+	OverSpan  int     `json:"over_span"`  // samples with more than sessions.MaxSpan children
 	MaxDepth  int     `json:"max_depth"`  // deepest running tree seen (depth + levels below)
-	OverDepth int     `json:"over_depth"` // samples whose running tree is deeper than maxDepth
+	OverDepth int     `json:"over_depth"` // samples whose running tree is deeper than sessions.MaxDepth
 }
 
 // treeStats is the distribution over lines, every parent first, then each
@@ -203,12 +204,12 @@ func treeStat(parent string, lines []TreeWidthLine) TreeStat {
 	for _, l := range lines {
 		kids = append(kids, float64(l.Children))
 		s.Max = max(s.Max, l.Children)
-		if l.Children > maxSpan {
+		if l.Children > sessions.MaxSpan {
 			s.OverSpan++
 		}
 		d := l.Depth + l.MaxDepthBelow
 		s.MaxDepth = max(s.MaxDepth, d)
-		if d > maxDepth {
+		if d > sessions.MaxDepth {
 			s.OverDepth++
 		}
 	}
@@ -228,7 +229,7 @@ func RunTreeStats(args []string, stdout, stderr io.Writer) int {
 	days := fs.Int("days", 30, "the period: this many days up to now")
 	asJSON := fs.Bool("json", false, "print JSON: {\"stats\": [...]}, every parent first")
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "usage: ccs tree-stats [--days 30] [--json]\n\nRunning children per running parent, from the snapshots ccs watch writes about every %s\nto %s: the median, 90th percentile and most,\nand how often a parent had more than %d (maxSpan) or its tree was deeper than %d (maxDepth).\n", treeWidthEvery, state.TreeWidthLogPath, maxSpan, maxDepth)
+		fmt.Fprintf(stderr, "usage: ccs tree-stats [--days 30] [--json]\n\nRunning children per running parent, from the snapshots ccs watch writes about every %s\nto %s: the median, 90th percentile and most,\nand how often a parent had more than %d (the span cap) or its tree was deeper than %d (the depth cap).\n", treeWidthEvery, state.TreeWidthLogPath, sessions.MaxSpan, sessions.MaxDepth)
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -252,7 +253,7 @@ func RunTreeStats(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "no snapshots in the last %d days (ccs watch writes them to %s)\n", *days, state.TreeWidthLogPath)
 		return 0
 	}
-	fmt.Fprintf(stdout, "%-28s %7s %6s %5s %4s %9s %9s %10s\n", "PARENT", "SAMPLES", "MEDIAN", "P90", "MAX", "OVER "+fmt.Sprint(maxSpan), "MAX DEPTH", "OVER DEPTH")
+	fmt.Fprintf(stdout, "%-28s %7s %6s %5s %4s %9s %9s %10s\n", "PARENT", "SAMPLES", "MEDIAN", "P90", "MAX", "OVER "+fmt.Sprint(sessions.MaxSpan), "MAX DEPTH", "OVER DEPTH")
 	for _, s := range stats {
 		fmt.Fprintf(stdout, "%-28s %7d %6.1f %5.1f %4d %9d %9d %10d\n", cmp.Or(s.Parent, "(every parent)"), s.Samples, s.Median, s.P90, s.Max, s.OverSpan, s.MaxDepth, s.OverDepth)
 	}

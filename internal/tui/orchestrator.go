@@ -31,7 +31,7 @@ import (
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
-// The orchestrator: one Claude Code session, in its own section atop the list, that starts a named session
+// The orchestrator: one Claude Code session, atop the list with the rest drawn under it, that starts a named session
 // per ask, tracks their PRs and closes them. `ccs orchestrator` and ^T O open
 // it, resume it, or set it up, and never make a second one.
 
@@ -748,7 +748,7 @@ func markOrchestratorAnswered() {
 
 // syncOrchestrator follows the record, which `ccs orchestrator` may change while
 // the list is open, and the session itself, whose id /clear changes: that
-// session gets the section above all others.
+// session goes above all others, with the parentless ones drawn under it.
 func (m *model) syncOrchestrator() {
 	rec := loadOrchestrator()
 	if rec.SessionID != "" && followLive(&rec, m.lastScan) {

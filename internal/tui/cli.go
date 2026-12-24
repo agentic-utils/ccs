@@ -227,7 +227,8 @@ Key bindings:
                   and the message you asked pins at the top
   Ctrl+] / Ctrl+\  Jump to the next / previous search hit
   Esc             On a nested session, select the one it's nested under
-                  (each press one level up); at the top, clear the search
+                  (each press one level up; with an orchestrator set up, every
+                  session is under it); at the top, clear the search
                   and go back to the top
 
  This session

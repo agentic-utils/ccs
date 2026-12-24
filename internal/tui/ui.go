@@ -40,6 +40,7 @@ type listItem struct {
 	depth       int         // nested under the session that started it (sortList)
 	started     int64       // when it started (startedAt), Unix nanoseconds, as of the last sortList
 	familyState int         // the section its family is listed in: restSec, or a pin or orchestrator place (nestFamilies)
+	tree        bool        // its family is drawn as a tree with connectors: the orchestrator's, or one that launched others
 	kids        int         // sessions launched under it (an orchestrator's tree), any depth
 	guides      string      // in an orchestrator's tree: the │ and spaces its ancestors draw before its own connector
 	lastKid     bool        // the last of its parent's children: └, not ├
@@ -326,7 +327,7 @@ type model struct {
 	orchBusy  bool              // opening or setting it up: never twice at once
 	orchAsked bool              // the open offer came from ^T O
 	orchSince time.Time         // when the offer last came on screen: keys wait for its grace
-	orchID    string            // the orchestrator session, listed in its own section
+	orchID    string            // the orchestrator session, listed first with every parentless session drawn under it (nestFamilies)
 	// Orchestrator trees (tree.go): launch-parents.json as last read, each
 	// listed session's resolved parent, and the folded trees' sessions,
 	// kept out of m.filtered until the next updateFilter or sortList.
@@ -1152,6 +1153,14 @@ func (m *model) step(dir int) bool {
 // nestFamilies puts each shown spawned session right under the shown session
 // that started it (depth 1, its own children depth 2…). A family sits where
 // its first member was in the sorted list: its newest-started session's place.
+//
+// With the orchestrator (m.orchID) listed, every other session with no parent
+// of its own is drawn under it too, its own tree with it, unless its family
+// is pinned: one tree, and no list or closed fold of its own below it. That
+// is only how the list is drawn. No parent is recorded, and nothing that acts
+// on a session's parent or children (launchParents, launchKids: resuming a
+// closed parent, handovers, children's PRs and todos, ccs watch's closing of
+// finished sessions) sees it.
 func (m *model) nestFamilies() {
 	n := len(m.filtered)
 	m.foldOf = map[string]string{}
@@ -1164,9 +1173,13 @@ func (m *model) nestFamilies() {
 	launched := m.launchParents()
 	orch := make([]bool, n) // started others through ccs launch: an orchestrator
 	flat := m.searching()   // a search lists every match on its own, in sortList's order
+	top := -1               // the orchestrator's row, when it's listed: never anyone's child
+	if i, ok := at[m.orchID]; ok && m.orchID != "" && !flat {
+		top = i
+	}
 	for i, it := range m.filtered {
 		parent[i] = -1
-		if flat {
+		if flat || i == top {
 			continue
 		}
 		if p, ok := at[launched[it.conv.SessionID]]; ok && p != i {
@@ -1187,6 +1200,9 @@ func (m *model) nestFamilies() {
 			kids[p] = append(kids[p], i)
 			orch[p] = true
 		}
+	}
+	if top >= 0 {
+		m.drawUnder(top, parent, kids, at)
 	}
 	// A nested session, launched or spawned, is closed when nothing in its
 	// tree runs; it waits behind its parent's "N closed" line. A
@@ -1318,8 +1334,9 @@ func (m *model) nestFamilies() {
 		for end < len(out) && out[end].depth > 0 {
 			end++
 		}
-		launches := slices.Contains(isOrch[start:end], true)
-		if launches { // each session's tree below it: how many, and what needs a look
+		isTop := !flat && m.orchID != "" && out[start].conv.SessionID == m.orchID
+		tree := isTop || slices.Contains(isOrch[start:end], true)
+		if tree { // each session's tree below it: how many, and what needs a look
 			for i := end - 1; i >= start; i-- {
 				out[i].kids = 0
 				for j := i + 1; j < end && out[j].depth > out[i].depth; j++ {
@@ -1333,15 +1350,45 @@ func (m *model) nestFamilies() {
 				state = pin - len(m.marks.Pinned)
 			}
 		}
-		if !flat && (launches || m.orchID != "" && slices.ContainsFunc(out[start:end], func(it listItem) bool { return it.conv.SessionID == m.orchID })) {
+		if isTop {
 			state = orchFamily // above the pins too
 		}
 		for i := start; i < end; i++ {
-			out[i].familyState = state
+			out[i].familyState, out[i].tree = state, tree
 		}
 		start = end
 	}
 	m.foldTrees()
+}
+
+// drawUnder makes every session with no parent, and so its whole tree, a
+// child of the one at top in nestFamilies' parent and kids, in the list's
+// order among top's own children. A family with a pinned session keeps its
+// place in the pinned section.
+func (m *model) drawUnder(top int, parent []int, kids map[int][]int, at map[string]int) {
+	root := func(i int) int {
+		for d := 0; parent[i] >= 0 && d < len(parent); d++ { // d guards a cycle
+			i = parent[i]
+		}
+		return i
+	}
+	pinned := map[int]bool{}
+	if m.marks != nil {
+		for _, id := range m.marks.Pinned {
+			if i, ok := at[id]; ok {
+				pinned[root(i)] = true
+			}
+		}
+	}
+	for i := range parent {
+		// A cycle has no parentless session: the one its walk stops at goes
+		// under top, which ends it.
+		if r := root(i); r != top && !pinned[r] {
+			parent[r] = top
+			kids[top] = append(kids[top], r)
+		}
+	}
+	slices.Sort(kids[top]) // indexes into m.filtered, so the list's order
 }
 
 // foldTrees takes the sessions under each folded orchestrator out of
@@ -1388,8 +1435,8 @@ func (m *model) familyPin(family []listItem) int {
 }
 
 // orchFamily is the orchestrator's familyState and orchestratorSec its
-// section, above the pinned ones; restSec is every other session's, the
-// list itself, below the pinned ones.
+// section, one tree above the pinned ones with no heading; restSec is every
+// other session's, the list itself, below the pinned ones.
 const (
 	restSec         = 0
 	orchFamily      = -1 << 30
@@ -1416,9 +1463,6 @@ const (
 
 // pinnedSection heads the pinned sessions, above the rest.
 var pinnedSection = struct{ name, colour string }{"pinned", "1;37"}
-
-// orchestratorSection heads the orchestrator, above the pinned ones.
-var orchestratorSection = struct{ name, colour string }{orchestratorName, "1;37"}
 
 // spawnParent is the session whose claude -p started c, "" if none is known.
 // Found once and kept; a miss is retried when the list grows.
@@ -4782,18 +4826,18 @@ type listRow struct {
 	in         *closedLine // the innermost open fold the row is listed in (stickyFold, revealFolds), nil for none
 }
 
-// listRows lays the list out in screen rows: a header before each section
-// (after a blank row, except the first; none over the rest, the
-// list itself, or a lone session named as the section, namesSection);
-// sortList keeps a section's sessions together.
+// listRows lays the list out in screen rows: a blank row between sections and
+// a header over the pinned one. The orchestrator's tree has none, since its
+// own row says what it is, nor has the rest, the list itself. sortList keeps
+// a section's sessions together.
 func (m model) listRows() []listRow {
-	sections := map[int]int{}
+	pinned := 0
 	for i := range m.filtered {
-		if s := sectionOf(m.filtered[i].familyState); s != orchestratorSec || m.filtered[i].depth == 0 {
-			sections[s]++ // the orchestrator section counts its trees
+		if s := sectionOf(m.filtered[i].familyState); s != orchestratorSec && s < restSec {
+			pinned++
 		}
 	}
-	rows := make([]listRow, 0, len(m.filtered)*m.rowsPerItem()+2*len(sections))
+	rows := make([]listRow, 0, len(m.filtered)*m.rowsPerItem()+6)
 	topLine := func(l closedLine) listRow {
 		return listRow{item: -1, header: m.closedLineText(l), fold: l.id, foldName: l.name, line: l, in: l.in}
 	}
@@ -4806,21 +4850,11 @@ func (m model) listRows() []listRow {
 			rows = append(rows, topLine(*l))
 		}
 		if s := sectionOf(it.familyState); i == 0 || s != sectionOf(m.filtered[i-1].familyState) {
-			sec := pinnedSection
-			switch {
-			case s == orchestratorSec:
-				sec = orchestratorSection
-				if sections[s] > 1 {
-					sec.name += "s"
-				}
-			case s >= 0:
-				sec.name = "" // the rest: the list itself, no header
-			}
 			if i > 0 { // a blank row parts it from the section above
 				rows = append(rows, listRow{item: -1})
 			}
-			if sec.name != "" && !namesSection(sec.name, sections[s], it) {
-				rows = append(rows, listRow{item: -1, header: fmt.Sprintf("  \033[%sm%s\033[0m \033[90m%d\033[0m", sec.colour, sec.name, sections[s])})
+			if s != orchestratorSec && s < restSec {
+				rows = append(rows, listRow{item: -1, header: fmt.Sprintf("  \033[%sm%s\033[0m \033[90m%d\033[0m", pinnedSection.colour, pinnedSection.name, pinned)})
 			}
 		}
 		if l := it.lineBefore; l != nil && l.open { // open: it heads the closed rows, inside their section
@@ -4840,12 +4874,6 @@ func (m model) listRows() []listRow {
 		rows = append(rows, topLine(*l))
 	}
 	return rows
-}
-
-// namesSection: a section of one session titled as the section itself (the
-// orchestrator, named orchestrator) needs no header; the row says it already.
-func namesSection(name string, n int, it *listItem) bool {
-	return n == 1 && transcript.GetTopic(it.conv) == name
 }
 
 // listStart is the first of h rows in view: where the list was (listTop),
@@ -5001,14 +5029,14 @@ func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 		mid += " · " + copiesShort(n)
 	}
 	project := ""
-	if !m.headedBy(item) {
+	if !m.namesFolder(conv) {
 		project = " · " + projectName(conv.Cwd) // last: it's the one cut short
 	}
 	// The grey row starts under the title: after the margin, the tree's
 	// lines and the marks' width.
 	gap := strings.Repeat(" ", mw)
 	indent, colouredIndent := blank+greyConn+gap, blank+greyText(greyConn)+gap
-	if inTree(item) && item.kids > 0 { // a │ under its glyph joins it to its children's connectors
+	if item.tree && item.kids > 0 { // a │ under its glyph joins it to its children's connectors
 		after := strings.Repeat(" ", mw-1)
 		indent = blank + greyConn + "│" + after
 		colouredIndent = blank + greyText(greyConn+"│") + after
@@ -5051,15 +5079,10 @@ func greyRow(age, ctx, mid, project, cell string, room int) (stats, prs string) 
 // drops the PR counts for room (greyRow).
 const projectMin = 12
 
-// headedBy: the header above item already names its folder, so its grey row
-// needn't: the orchestrator under its own section, whose folder is named
-// after it.
-func (m model) headedBy(item listItem) bool {
-	name := projectName(item.conv.Cwd)
-	if sectionOf(item.familyState) == orchestratorSec {
-		return name == orchestratorSection.name
-	}
-	return false
+// namesFolder: c is the orchestrator and its title already names its folder
+// (orchestrator, in the folder ccs made for it), so its grey row needn't.
+func (m model) namesFolder(c transcript.Conversation) bool {
+	return m.orchID != "" && c.SessionID == m.orchID && projectName(c.Cwd) == transcript.GetTopic(c)
 }
 
 // projectName is the last part of a session's working directory.

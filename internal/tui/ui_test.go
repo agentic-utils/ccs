@@ -1322,10 +1322,18 @@ func TestRemovedViewChordsDoNothing(t *testing.T) {
 		t.Errorf("a worktree keeps its own name: %q", g)
 	}
 
-	// The orchestrator sits under its own section, in a folder named after it.
+	// The orchestrator, in a folder named as it is, needn't say it twice; a
+	// session drawn under it in that folder still names it.
 	orch := listItem{conv: conv("orch", "/cfg/ccs/orchestrator", "2026-10-23T12:00:00Z"), familyState: orchFamily}
+	orch.conv.Title = "orchestrator"
+	child := orch
+	child.conv.SessionID = "child"
+	m.orchID = "orch"
 	if g := strings.TrimSpace(strip2(m.sidebarRow(orch, false, 40)[1])); strings.Contains(g, "orchestrator") {
-		t.Errorf("the orchestrator's grey row doesn't repeat its section's name: %q", g)
+		t.Errorf("the orchestrator's grey row doesn't repeat its name: %q", g)
+	}
+	if g := strings.TrimSpace(strip2(m.sidebarRow(child, false, 40)[1])); !strings.HasSuffix(g, "· orchestrator") {
+		t.Errorf("another session names its folder: %q", g)
 	}
 }
 

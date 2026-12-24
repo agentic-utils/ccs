@@ -758,7 +758,7 @@ func TestOrchestratorInPlaceOutsideTabs(t *testing.T) {
 	}
 }
 
-func TestOrchestratorHasItsOwnSectionAbovePinned(t *testing.T) {
+func TestOrchestratorSitsAbovePinned(t *testing.T) {
 	orchestratorFixture(t)
 	now := time.Now().UTC()
 	at := now.Format(time.RFC3339)
@@ -770,14 +770,15 @@ func TestOrchestratorHasItsOwnSectionAbovePinned(t *testing.T) {
 	m := initialModel(buildItems(convs), "", nil)
 	m.width, m.height = 140, 30
 	m.marks = &sessionMarks{Since: now, Seen: map[string]time.Time{}, Pinned: []string{"a"}}
+	m.live = map[string]bool{"b": true}
 	m.sortList()
 	if strings.Contains(strip2(m.View()), "orchestrator 1") {
-		t.Fatal("no record: no section")
+		t.Fatal("no heading")
 	}
 	orchestratorRecord{SessionID: "c"}.save()
 	m.syncOrchestrator()
-	if m.filtered[0].conv.SessionID != "c" || m.filtered[1].conv.SessionID != "a" {
-		t.Fatalf("orchestrator, then pinned: %s %s", m.filtered[0].conv.SessionID, m.filtered[1].conv.SessionID)
+	if m.filtered[0].conv.SessionID != "c" || m.filtered[1].conv.SessionID != "b" || m.filtered[1].depth != 1 || m.filtered[2].conv.SessionID != "a" || m.filtered[2].depth != 0 {
+		t.Fatalf("the orchestrator with the parentless session under it, then the pinned one: %v", order(m))
 	}
 	v := strip2(m.View())
 	co, pin := strings.Index(v, orchestratorName), strings.Index(v, "pinned 1")
@@ -785,7 +786,7 @@ func TestOrchestratorHasItsOwnSectionAbovePinned(t *testing.T) {
 		t.Errorf("section order:\n%s", v)
 	}
 	if strings.Contains(v, "orchestrator 1") {
-		t.Errorf("a lone session named orchestrator needs no orchestrator header over it:\n%s", v)
+		t.Errorf("the orchestrator has no heading:\n%s", v)
 	}
 	if slices.Contains(m.marks.Pinned, "c") {
 		t.Errorf("it isn't a pin: %v", m.marks.Pinned)
@@ -1135,26 +1136,23 @@ func TestNoZshChangesNothing(t *testing.T) {
 	}
 }
 
-func TestOrchestratorHeaderOnlyWhenItSaysSomething(t *testing.T) {
+func TestOrchestratorNeverHasAHeading(t *testing.T) {
 	orchestratorFixture(t)
 	at := time.Now().UTC().Format(time.RFC3339)
-	for _, tc := range []struct {
-		title  string
-		header bool
-	}{{orchestratorName, false}, {"triage everything", true}} {
+	for _, title := range []string{orchestratorName, "triage everything"} {
 		m := initialModel(buildItems([]transcript.Conversation{
 			{SessionID: "b", Title: "another", LastTimestamp: at, Messages: []transcript.Message{{Role: "user", Text: "x"}}},
-			{SessionID: "c", Title: tc.title, LastTimestamp: at, Messages: []transcript.Message{{Role: "user", Text: "y"}}},
+			{SessionID: "c", Title: title, LastTimestamp: at, Messages: []transcript.Message{{Role: "user", Text: "y"}}},
 		}), "", nil)
 		m.width, m.height = 140, 30
 		orchestratorRecord{SessionID: "c"}.save()
 		m.syncOrchestrator()
 		rows := m.listRows()
-		if got := rows[0].item == -1; got != tc.header {
-			t.Errorf("%q: header first %v, want %v", tc.title, got, tc.header)
+		if slices.ContainsFunc(rows, func(r listRow) bool { return r.item == -1 }) {
+			t.Errorf("%q: a heading or blank row in one tree", title)
 		}
-		if v := strip2(m.View()); strings.Contains(v, "orchestrator 1") != tc.header {
-			t.Errorf("%q:\n%s", tc.title, v)
+		if v := strip2(m.View()); strings.Contains(v, "orchestrator 1") {
+			t.Errorf("%q:\n%s", title, v)
 		}
 	}
 }

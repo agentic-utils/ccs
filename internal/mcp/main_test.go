@@ -79,7 +79,7 @@ func TestMain(m *testing.M) {
 	}
 	sessions.RetypeLauncher = func(string, string) error { return errors.New("tests type into no tabs") }
 	sessions.CheckLaunchShell = func() error { return nil }
-	sessions.CloseTab = func(string) bool { return false }
+	sessions.CloseTab = func(sessions.Tab) sessions.TabClose { return sessions.TabNotFound }
 	sessions.SpawnRestartHelper = func(string, int, string, time.Duration, string) error { return errors.New("tests spawn no helper") }
 	sessions.SpawnListNotifier = func() error { return errors.New("tests spawn no helper") }
 	realSendTodoNudge = sendTodoNudge

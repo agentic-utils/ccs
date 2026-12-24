@@ -59,20 +59,6 @@ func TestTmuxRunsTheLauncherDirectly(t *testing.T) {
 	}
 }
 
-func TestCloseCountsAWindowGoneWithItsSessionAsClosed(t *testing.T) {
-	t.Setenv("TMUX", "/tmp/s,1,0")
-	for _, k := range []string{"TERM_PROGRAM", "LC_TERMINAL", "ITERM_SESSION_ID"} {
-		t.Setenv(k, "")
-	}
-	bin := t.TempDir()
-	os.WriteFile(filepath.Join(bin, "tmux"), []byte("#!/bin/sh\necho '/dev/ttys1 other:0.0'\n"), 0o700)
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	// Reads the real closeTab, which TestMain stubs.
-	if !realCloseTab("/dev/ttys9") {
-		t.Error("no pane on that tty in tmux: its window closed itself")
-	}
-}
-
 func TestLaunchScript(t *testing.T) {
 	dir := "/c/launch/n"
 	got := launchScript(LaunchOpts{Name: "n", Brief: "do it", Cwd: "/w"}, "/bin/claude", dir)
@@ -692,7 +678,7 @@ func TestCloseStopsThenClosesTheTab(t *testing.T) {
 	proc.TTYOf = func(int) string { return "/dev/ttys044" }
 	CloseWait = 2 * time.Second
 	var closed []string
-	CloseTab = func(tty string) bool {
+	CloseTab = func(tab Tab) TabClose {
 		if proc.PIDAlive(pid) {
 			select {
 			case <-exited:
@@ -700,8 +686,8 @@ func TestCloseStopsThenClosesTheTab(t *testing.T) {
 				t.Error("the tab is closed only after the process has exited")
 			}
 		}
-		closed = append(closed, tty)
-		return true
+		closed = append(closed, tab.TTY)
+		return TabClosed
 	}
 	proc.SignalPID = func(p int, sig syscall.Signal) error {
 		if p != pid {
@@ -741,7 +727,7 @@ func TestCloseRefusals(t *testing.T) {
 	proc.SignalPID = func(int, syscall.Signal) error { return nil } // ignores it
 	CloseWait = 200 * time.Millisecond
 	tabClosed := false
-	CloseTab = func(string) bool { tabClosed = true; return true }
+	CloseTab = func(Tab) TabClose { tabClosed = true; return TabClosed }
 	if _, err := CloseSession("stuck", os.Getpid(), stuck); err == nil || !strings.Contains(err.Error(), "still running 200ms after SIGKILL") || tabClosed {
 		t.Errorf("a process that won't exit even on SIGKILL keeps its tab: %v, closed %v", err, tabClosed)
 	}
@@ -786,7 +772,13 @@ func TestCloseSessionTabGone(t *testing.T) {
 			return err
 		}
 		var asked []string
-		CloseTab = func(tty string) bool { asked = append(asked, tty); return tabFound }
+		CloseTab = func(tab Tab) TabClose {
+			asked = append(asked, tab.TTY)
+			if tabFound {
+				return TabClosed
+			}
+			return TabNotFound
+		}
 		proc.PsAll = ps
 		msg, err := CloseSession("gone", pid, fmt.Sprintf("id-gone-%d", pid))
 		return msg, pid, asked, err
@@ -1085,9 +1077,9 @@ func fakeFocusTools(t *testing.T, panes, clients, osascript string, iterm bool) 
 	os.WriteFile(filepath.Join(dir, "tmux"), []byte("#!"+sh+"\ncase \"$1\" in\nlist-panes) printf '"+panes+"';;\nlist-clients) printf '"+clients+"';;\n*) echo \"tmux $*\" >> "+log+";;\nesac\n"), 0o755)
 	os.WriteFile(filepath.Join(dir, "osascript"), []byte("#!"+sh+"\necho \"osascript $*\" >> "+log+"\nprintf '"+osascript+"'\n"), 0o755)
 	t.Setenv("PATH", dir)
-	old := ITermRunning
-	ITermRunning = func() bool { return iterm }
-	t.Cleanup(func() { ITermRunning = old })
+	old, oldTmux := ITermRunning, TmuxRun
+	ITermRunning, TmuxRun = func() bool { return iterm }, runTmux // the fake one
+	t.Cleanup(func() { ITermRunning, TmuxRun = old, oldTmux })
 	return log
 }
 

@@ -72,7 +72,7 @@ func newGracefulFixture(t *testing.T) *gracefulFixture {
 	transcript.GetProjectsDir = func() string { return projects }
 	proc.TTYOf = func(int) string { return "/dev/ttys050" }
 	CloseWait, GracefulPoll = 2*time.Second, 10*time.Millisecond
-	CloseTab = func(tty string) bool { g.tabs = append(g.tabs, tty); return true }
+	CloseTab = func(t Tab) TabClose { g.tabs = append(g.tabs, t.TTY); return TabClosed }
 	proc.SignalPID = func(p int, sig syscall.Signal) error {
 		g.signalled++
 		err := syscall.Kill(p, sig)

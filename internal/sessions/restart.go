@@ -60,6 +60,7 @@ type restartTarget struct {
 	pid     int
 	id, cwd string
 	tty     string
+	tab     Tab         // set by RestartAfterTurn, whose session may exit by itself
 	stat    SessionStat // by StatNow: a busy left in the file after the turn ended reads idle
 	remote  bool        // Remote Control was on: the resumed session turns it on again, named
 	account string      // the account asked for (resumeOn): a cswap slot, "" for the default login
@@ -412,6 +413,7 @@ func RestartAfterTurn(name string, pid int, id string, timeout time.Duration, ac
 	if err := heldElsewhere(name, t); err != nil {
 		return "", err
 	}
+	t.tab = FindTab(t.tty)
 	started := time.Now()
 	deadline := started.Add(timeout)
 	sawBusy, how := false, ""
@@ -462,7 +464,7 @@ func stopAndResume(o RestartOpts, t restartTarget, exited bool) (string, error) 
 		}
 	}
 	if exited {
-		CloseTab(t.tty)
+		CloseTab(t.tab)
 	} else if _, err := CloseChecked(o.Name, t.pid, t.id, o.Check); err != nil && proc.PIDAlive(t.pid) {
 		if DropHeldClaims != nil {
 			DropHeldClaims(t.id)

@@ -33,16 +33,25 @@ var OrderTabs = func(ttys []string) (moved int, err error) {
 		moved += n
 		errs = append(errs, err)
 	}
-	if InITerm() {
+	if InITerm() && (len(rank) == 0 || anyMayBeITerm(ttys)) {
 		tried = true
 		n, err := orderITerm(rank)
 		moved += n
 		errs = append(errs, err)
 	}
+	if !tried && InITerm() {
+		return 0, errors.New("none of these sessions is in an iTerm tab")
+	}
 	if !tried {
 		return 0, errors.New("ordering tabs works in tmux and iTerm, and this is neither")
 	}
 	return moved, errors.Join(errs...)
+}
+
+// anyMayBeITerm: a session on ttys may be in iTerm, so its tabs are worth
+// asking about.
+func anyMayBeITerm(ttys []string) bool {
+	return slices.ContainsFunc(ttys, func(t string) bool { return t != "" && mayBeITerm(t) })
 }
 
 // slotOrder is the new order of tabs, each given as the ttys in it, as
@@ -144,7 +153,9 @@ func tmuxSwaps(s tmuxSession, order []int) [][2]string {
 }
 
 // TmuxRun runs one tmux command. Stubbed in tests.
-var TmuxRun = func(args ...string) (string, error) {
+var TmuxRun = runTmux
+
+func runTmux(args ...string) (string, error) {
 	out, err := proc.RunBounded(5*time.Second, nil, "tmux", args...)
 	return string(out), err
 }

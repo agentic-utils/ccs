@@ -480,16 +480,27 @@ func FocusSession(pid int, activate bool) bool {
 	return FocusTTY("/dev/"+tty, activate)
 }
 
+// tmuxTargetFormat lists panes as TmuxPaneForTTY reads them, each target one
+// switch-client takes.
+const tmuxTargetFormat = "#{pane_tty} #{session_name}:#{window_index}.#{pane_index}"
+
 // FocusTTY selects the tmux pane or iTerm tab on tty. Stubbed in tests.
-var FocusTTY = func(tty string, activate bool) bool {
-	if os.Getenv("TMUX") != "" {
-		panes, err := proc.RunBounded(5*time.Second, nil, "tmux", "list-panes", "-a", "-F", "#{pane_tty} #{session_name}:#{window_index}.#{pane_index}")
-		if target := TmuxPaneForTTY(string(panes), tty); err == nil && target != "" {
-			_, err := proc.RunBounded(5*time.Second, nil, "tmux", "switch-client", "-t", target, ";", "select-window", "-t", target, ";", "select-pane", "-t", target)
-			return err == nil
-		}
+var FocusTTY = realFocusTTY
+
+func realFocusTTY(tty string, activate bool) bool {
+	inTmux := os.Getenv("TMUX") != ""
+	if !inTmux && !InITerm() {
+		return false
 	}
-	if !InITerm() {
+	panes, err := TmuxRun("list-panes", "-a", "-F", tmuxTargetFormat)
+	if target := TmuxPaneForTTY(panes, tty); err == nil && target != "" {
+		if !inTmux { // ccs in an iTerm tab, the session in tmux
+			return focusTmuxTarget(target, activate) == nil
+		}
+		_, err := TmuxRun("switch-client", "-t", target, ";", "select-window", "-t", target, ";", "select-pane", "-t", target)
+		return err == nil
+	}
+	if !InITerm() || !mayBeITerm(tty) {
 		return false
 	}
 	out, err := iTermSelect(tty, activate)
@@ -852,11 +863,11 @@ func openLink(raw string) (string, error) {
 // the front. The handler app starts ccs with neither $TMUX nor $TERM_PROGRAM,
 // so unlike focusTTY this asks tmux and iTerm directly. It never starts iTerm.
 func RealFocusLinkTTY(tty string) error {
-	panes, err := proc.RunBounded(5*time.Second, nil, "tmux", "list-panes", "-a", "-F", "#{pane_tty} #{session_name}:#{window_index}.#{pane_index}")
-	if target := TmuxPaneForTTY(string(panes), tty); err == nil && target != "" {
-		return focusTmuxTarget(target)
+	panes, err := TmuxRun("list-panes", "-a", "-F", tmuxTargetFormat)
+	if target := TmuxPaneForTTY(panes, tty); err == nil && target != "" {
+		return focusTmuxTarget(target, true)
 	}
-	if !ITermRunning() {
+	if !ITermRunning() || !mayBeITerm(tty) {
 		return errors.New("it isn't in a tmux window or an iTerm tab")
 	}
 	out, err := iTermSelect(tty, true)
@@ -871,18 +882,18 @@ func RealFocusLinkTTY(tty string) error {
 
 // focusTmuxTarget points tmux's most recently active client at target, then
 // raises that client's iTerm tab if it has one. A client in another terminal
-// switches but its window stays where it is.
-func focusTmuxTarget(target string) error {
-	out, err := proc.RunBounded(5*time.Second, nil, "tmux", "list-clients", "-F", "#{client_activity} #{client_tty}")
-	client := latestTmuxClient(string(out))
+// switches but its window stays where it is. activate is iTermSelect's.
+func focusTmuxTarget(target string, activate bool) error {
+	out, err := TmuxRun("list-clients", "-F", "#{client_activity} #{client_tty}")
+	client := latestTmuxClient(out)
 	if err != nil || client == "" {
 		return errors.New("its tmux session isn't attached to a terminal")
 	}
-	if _, err := proc.RunBounded(5*time.Second, nil, "tmux", "switch-client", "-c", client, "-t", target, ";", "select-window", "-t", target, ";", "select-pane", "-t", target); err != nil {
+	if _, err := TmuxRun("switch-client", "-c", client, "-t", target, ";", "select-window", "-t", target, ";", "select-pane", "-t", target); err != nil {
 		return fmt.Errorf("tmux wouldn't switch: %v", err)
 	}
-	if ITermRunning() {
-		iTermSelect(client, true)
+	if ITermRunning() && mayBeITerm(client) {
+		iTermSelect(client, activate)
 	}
 	return nil
 }
@@ -1958,7 +1969,17 @@ func strconvQuote(dir string) string {
 }
 
 // RetypeLauncher types ctrl-U and the launcher into the iTerm session on tty.
-var RetypeLauncher = func(tty, script string) error {
+// ErrTabGone when the tab has closed. A tmux window runs the launcher itself,
+// so there's nothing to type there.
+var RetypeLauncher = retypeLauncher
+
+func retypeLauncher(tty, script string) error {
+	if ttyGone(tty) {
+		return fmt.Errorf("%w: nothing is on %s any more", ErrTabGone, tty)
+	}
+	if !mayBeITerm(tty) {
+		return fmt.Errorf("%s isn't an iTerm tab, so nothing was typed", tty)
+	}
 	as := fmt.Sprintf(`tell application "iTerm2"
 	repeat with w in windows
 		repeat with t in tabs of w
@@ -2250,8 +2271,9 @@ func CloseByNameID(name, id string) (string, error) {
 }
 
 // CloseSession stops pid (SIGTERM, as quitting does), confirms it exited,
-// then closes its tab: the tmux pane, or the iTerm session on its tty, one
-// osascript call per tab (closing several in one loop shifts the indexes).
+// then closes its tab, looked up before the signal (FindTab): the tmux pane,
+// or the iTerm session on its tty, one osascript call per tab (closing
+// several in one loop shifts the indexes).
 // Stopping first means iTerm never asks whether to close a running job.
 // id is the session the caller means to stop (a Codex session's thread):
 // it's checked against what pid runs immediately before the signal, and
@@ -2274,6 +2296,7 @@ func CloseChecked(name string, pid int, id string, check func() error) (string, 
 	if id == "" {
 		return "", fmt.Errorf("%s (pid %d): which session it should be isn't known, so nothing was stopped", name, pid)
 	}
+	tab := FindTab(tty)   // now: once the session has gone, its pane may have too
 	start := startOf(pid) // the process checked: a pid recycled later is never it
 	if err := SameSession(name, pid, id); err != nil {
 		return "", err
@@ -2310,8 +2333,8 @@ func CloseChecked(name string, pid int, id string, check func() error) (string, 
 		state.LogActivity("close %s: pid %d exited", name, pid)
 	}
 	DropEvents(id)
-	if !CloseTab(tty) {
-		if TTYEmptied(tty) {
+	if closed := CloseTab(tab); closed != TabClosed {
+		if closed == TabGone || TTYEmptied(tty) {
 			state.LogActivity("close %s: its tab on %s closed itself", name, tty)
 			return fmt.Sprintf("closed %s (pid %d, %s; its tab closed itself)", name, pid, tty), nil
 		}
@@ -2412,37 +2435,6 @@ func TTYEmptied(tty string) bool {
 		}
 		Sleep(100 * time.Millisecond)
 	}
-}
-
-// CloseTab closes the tmux pane or iTerm session on tty.
-var CloseTab = realCloseTab
-
-func realCloseTab(tty string) bool {
-	if os.Getenv("TMUX") != "" {
-		panes, err := proc.RunBounded(5*time.Second, nil, "tmux", "list-panes", "-a", "-F", "#{pane_tty} #{session_name}:#{window_index}.#{pane_index}")
-		if target := TmuxPaneForTTY(string(panes), tty); err == nil && target != "" {
-			_, err := proc.RunBounded(5*time.Second, nil, "tmux", "kill-pane", "-t", target)
-			return err == nil
-		}
-		// A window launch opened runs the launcher itself, so it went with the session.
-		if err == nil && !InITerm() {
-			return true
-		}
-	}
-	as := fmt.Sprintf(`tell application "iTerm2"
-	repeat with w in windows
-		repeat with t in tabs of w
-			repeat with s in sessions of t
-				if tty of s is %q then
-					tell s to close
-					return "closed"
-				end if
-			end repeat
-		end repeat
-	end repeat
-end tell`, tty)
-	out, err := proc.RunBounded(5*time.Second, nil, "osascript", "-e", as)
-	return err == nil && strings.TrimSpace(string(out)) == "closed"
 }
 
 // RunLaunch is `ccs launch`.

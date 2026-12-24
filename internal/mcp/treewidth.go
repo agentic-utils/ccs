@@ -44,8 +44,10 @@ type TreeWidthLine struct {
 	Top   string `json:"top"`
 	Depth int    `json:"depth"`
 	// Children are its running direct children, Descendants its running
-	// sessions at every depth, MaxDepthBelow how many levels of running
-	// sessions are under it (1 when its children have none running).
+	// sessions at every depth, MaxDepthBelow how many levels below it the
+	// deepest of those is (1 when its children have none running), a closed
+	// session between them counting as a level, as in the scorecard's depth
+	// (sessions.Subtree).
 	Children      int `json:"children"`
 	Descendants   int `json:"descendants"`
 	MaxDepthBelow int `json:"max_depth_below"`
@@ -54,7 +56,7 @@ type TreeWidthLine struct {
 // treeWidthLines is the snapshot of rows (the running sessions, each with
 // its parent's name as triageRows resolves it): one line per running
 // session with a running child, by name. parentOf, every recorded parent
-// by name (orgTree's), carries the depth past a parent that isn't running.
+// by name (orgTree's), carries the depth past sessions that aren't running.
 func treeWidthLines(rows []TriageRow, parentOf map[string]string, at time.Time) []TreeWidthLine {
 	ids, up := map[string]string{}, map[string]string{}
 	kids := map[string][]string{}
@@ -75,16 +77,31 @@ func treeWidthLines(rows []TriageRow, parentOf map[string]string, at time.Time) 
 		}
 	}
 	parent := func(name string) string { return cmp.Or(up[name], parentOf[name]) }
+	under := map[string][]string{} // every recorded child, running or not
+	for child := range parentOf {
+		under[parent(child)] = append(under[parent(child)], child)
+	}
+	for child, p := range up {
+		if _, recorded := parentOf[child]; !recorded {
+			under[p] = append(under[p], child)
+		}
+	}
 	var below func(name string, seen map[string]bool) (desc, depth int)
 	below = func(name string, seen map[string]bool) (desc, depth int) {
-		for _, k := range kids[name] {
+		for _, k := range under[name] {
 			if seen[k] {
 				continue
 			}
 			seen[k] = true
 			d, dd := below(k, seen)
-			desc += 1 + d
-			depth = max(depth, dd+1)
+			desc += d
+			if _, running := ids[k]; running {
+				desc++
+				depth = max(depth, 1)
+			}
+			if dd > 0 {
+				depth = max(depth, dd+1)
+			}
 		}
 		return desc, depth
 	}

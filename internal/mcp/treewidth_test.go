@@ -60,6 +60,35 @@ func TestTreeWidthLinesCountsRunningSessionsOnly(t *testing.T) {
 	}
 }
 
+// The scorecard and tree-stats measure one depth, past a closed session too.
+func TestTreeWidthDepthAgreesWithTheScorecard(t *testing.T) {
+	f := sessions.ParentsFile{Parents: map[string]sessions.ParentRec{}}
+	for child, parent := range map[string]string{"solo": "boss", "gone": "boss", "orphan": "gone", "old": "orphan", "older": "old"} {
+		f.Parents[child] = sessions.ParentRec{Child: child, Parent: parent, ParentID: parent + "-id"}
+	}
+	nodes, parentOf, _ := sessions.OrgTree(f, "boss-id", "boss", sessions.ParentRec.Launched)
+	for _, tc := range []struct {
+		running []string
+		depth   int
+	}{
+		{[]string{"boss", "solo"}, 1},                  // everything deeper has closed
+		{[]string{"boss", "solo", "orphan"}, 2},        // under a closed parent: where it was
+		{[]string{"boss", "solo", "orphan", "old"}, 3}, // running, too deep
+	} {
+		run := map[string]bool{}
+		var rows []TriageRow
+		for _, n := range tc.running {
+			run[n] = true
+			rows = append(rows, TriageRow{Name: n, Session: n + "-id", Parent: parentOf[n]})
+		}
+		names, depth := sessions.Subtree(nodes, "boss", func(n string) bool { return run[n] })
+		lines := treeWidthLines(rows, parentOf, time.Now())
+		if len(names) != 5 || depth != tc.depth || lines[0].Parent != "boss" || lines[0].MaxDepthBelow != tc.depth || lines[0].Descendants != len(tc.running)-1 {
+			t.Errorf("%v running: scorecard %d deep of %d sessions, tree-stats %+v; want %d deep", tc.running, depth, len(names), lines[0], tc.depth)
+		}
+	}
+}
+
 func TestTreeWidthLinesSurvivesALoop(t *testing.T) {
 	rows := []TriageRow{{Name: "a", Parent: "b"}, {Name: "b", Parent: "a"}}
 	got := treeWidthLines(rows, nil, time.Now())

@@ -97,7 +97,7 @@ An orchestrator is the session `ccs orchestrator` set up, and any session that l
 
 `ccs watch` sends each running orchestrator its own scorecard once a day, on its first session check at or after 09:00 local time (`--scorecard-at 08:30` to change it, `--no-scorecard` to turn it off). If the watcher wasn't running at 09:00, it sends on its first check after it comes back that day. The notice is the scorecard as `ccs orchestrator-report` prints it for that orchestrator over the last 24 hours, with the trend arrows, and one line asking it to name its worst line and the one change it'll make today. It goes over the session's own socket as an automatic notice from `ccs watch`, with no reply address and never typed. Codex and agy orchestrators can't take it and are skipped, as is one that isn't running. The report is built only for the orchestrators due one, and saved as the day's, as `ccs orchestrator-report` saves it. Each send writes `scorecard_sent` (`{at, event, session, session_id, day}`) to `pr-events.jsonl`; a failed one writes `scorecard_failed` with `error`, is logged to the activity log and is tried again after 15 minutes. What was sent is kept in `scorecards.json` beside ccs's settings, under a lock, so a restart never sends one twice in a day.
 
-It also flags more than 6 direct sessions (put a workstream under a sub-orchestrator) and a tree deeper than 2. Each run saves the scorecards as the day's, in `reports/<orchestrator>/<YYYY-MM-DD>.json` beside ccs's settings (`--no-save` doesn't), and compares each line with the newest earlier day: ▲ better, ▼ worse. MCP `orchestrator_report` is `ccs orchestrator-report --json` (`since_hours`, `orchestrator`, `save`).
+It also flags more than 6 direct sessions (put a workstream under a sub-orchestrator) and a tree whose deepest running session is more than 2 levels down. Each run saves the scorecards as the day's, in `reports/<orchestrator>/<YYYY-MM-DD>.json` beside ccs's settings (`--no-save` doesn't), and compares each line with the newest earlier day: ▲ better, ▼ worse. MCP `orchestrator_report` is `ccs orchestrator-report --json` (`since_hours`, `orchestrator`, `save`).
 
 ### Over the caps
 
@@ -108,7 +108,7 @@ warning: orchestrator now has 7 direct sessions, over the cap of 6. api-orchestr
 warning: fix-login is 3 levels below orchestrator, over the cap of 2. api-orchestrator (3 direct) could take it: ccs adopt fix-login --to api-orchestrator
 ```
 
-It counts as the scorecard does, with the same code, so the two agree. Direct sessions are the running ones; for the session `ccs orchestrator` set up they include every running session with no parent. Depth is over every recorded session, running or not, below the highest orchestrator above it.
+It counts as the scorecard does, with the same code, so the two agree. Direct sessions are the running ones; for the session `ccs orchestrator` set up they include every running session with no parent. Depth is how far below the highest orchestrator the deepest running session is. A closed session with nothing running under it adds nothing. One with a running session under it still counts as a level, since the list keeps its row and draws that session under it.
 
 The session it names is running, in the same tree, and has room under both caps. For a tree too deep it is the nearest session above the parent that fits. Otherwise it is a sub-orchestrator (it launched or adopted sessions and has some running, or its name ends `-orchestrator`): one that works in the same folder as the new session, or has a running session that does, comes first (a repo's `.claude/worktrees` count as the repo), then the one with the fewest direct sessions. When none fits, it says to start one.
 
@@ -122,7 +122,7 @@ A restart, a resume of a session already under that parent, and adopting one aga
 {"at":"2026-12-11T10:00:00Z","parent":"orchestrator","parent_id":"…","top":"orchestrator","depth":0,"children":5,"descendants":9,"max_depth_below":2}
 ```
 
-Every count is of running sessions: `children` its direct ones, `descendants` every one under it, `max_depth_below` how many levels of them there are. `depth` is how many parents up its tree's `top` is, running or not; parents are the same records the list nests by. `ccs tree-stats` prints, over the last 30 days (`--days`, `--json`), the median, 90th percentile and most running children per parent per snapshot, for every parent together and each one, with how many snapshots went over 6 children or a tree deeper than 2, the caps the scorecard flags.
+Every count is of running sessions: `children` its direct ones, `descendants` every one under it, `max_depth_below` how many levels down the deepest is, counted as the scorecard counts depth. `depth` is how many parents up its tree's `top` is, running or not; parents are the same records the list nests by. `ccs tree-stats` prints, over the last 30 days (`--days`, `--json`), the median, 90th percentile and most running children per parent per snapshot, for every parent together and each one, with how many snapshots went over 6 children or a tree deeper than 2, the caps the scorecard flags.
 
 
 ## Child-turn notices

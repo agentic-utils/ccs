@@ -84,7 +84,7 @@ func TestOrgTreeOnlyRealOrchestrators(t *testing.T) {
 	if parentOf["run-1"] != "scripter" || parentOf["scripter"] != "boss" {
 		t.Errorf("a worker's children stay in the tree: %v", parentOf)
 	}
-	if names, _ := sessions.Subtree(nodes, "boss"); !names["run-1"] || !names["kid-brief"] {
+	if names, _ := sessions.Subtree(nodes, "boss", func(string) bool { return true }); !names["run-1"] || !names["kid-brief"] {
 		t.Errorf("what is under a worker counts for the orchestrator above: %v", names)
 	}
 }

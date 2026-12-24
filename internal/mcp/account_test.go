@@ -11,9 +11,9 @@ import (
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
-// A session's account shows in list_sessions and ccs sessions, and its
-// resume command goes to the cswap slot holding it, never a bare email.
-func TestSessionsShowTheirAccountAndResumeOnItsSlot(t *testing.T) {
+// A session's account shows in list_sessions and ccs sessions, while its
+// resume command is plain claude, on the default login, whichever it is.
+func TestSessionsShowTheirAccountAndResumeOnTheDefaultLogin(t *testing.T) {
 	const acct, home, team = "aaaaaaaa-0000-4000-8000-000000000001", "11111111-0000-4000-8000-000000000001", "22222222-0000-4000-8000-000000000002"
 	seq := filepath.Join(t.TempDir(), "sequence.json")
 	os.WriteFile(seq, []byte(`{"activeAccountNumber":1,"accounts":{
@@ -28,7 +28,7 @@ func TestSessionsShowTheirAccountAndResumeOnItsSlot(t *testing.T) {
 	text := mcpList(convs, nil, nil, 20)
 	for _, want := range []string{
 		"account: claude · slot 2 · Example Team",
-		"resume: cd /code/payments && cswap run 2 -- --resume aaaa-1111",
+		"resume: cd /code/payments && claude --resume aaaa-1111",
 		"account: claude · unknown",
 		"resume: cd /code/infra && claude --resume aaab-2222",
 	} {

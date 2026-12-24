@@ -190,7 +190,7 @@ var mcpTools = []map[string]any{
 				"cloud":       map[string]any{"type": "boolean", "description": "start a Claude Code cloud session on claude.ai (claude --cloud) instead of a local one, for the GitHub repo checked out in cwd (refused when cwd has no GitHub origin; the cloud must be able to reach that repo). Returns its claude.ai address; nothing runs locally afterwards, and its state isn't known here, so list_sessions shows it as kind cloud. It starts in auto mode and hands back to you: its brief tells it to send you \"started: <name>\" at once, and its hand-back when it finishes, with the claude-code-remote MCP server's send_message to your claude.ai id; both arrive in your conversation as a message from its session_… id. That needs Remote Control on in your session (/remote-control): without it the launch is refused unless no_handback is set. The user approves its first send once, on a trusted device. Not with resume, account, or agent codex or agy"},
 				"no_handback": map[string]any{"type": "boolean", "description": "with cloud: launch without the hand-back, so it neither reports to you nor needs Remote Control on in your session"},
 				"preamble":    map[string]any{"type": "boolean", "description": "false to give the brief as it is, without the user's launch preamble; default true"},
-				"account":     map[string]any{"type": "string", "description": "the claude.ai account to start a claude session on, through cswap run: a cswap slot number or alias, or an email only one slot has (an email several slots share, as when one login is in two organisations, is refused: give the slot). A resume without one goes to the cswap slot holding the account and organisation the session last ran on, and is refused when no slot holds it"},
+				"account":     map[string]any{"type": "string", "description": "the claude.ai account to start a claude session on, through cswap run: a cswap slot number or alias, or an email only one slot has (an email several slots share, as when one login is in two organisations, is refused: give the slot). Without one, a resume included, it starts on the login claude itself uses, whatever account the session ran on before"},
 			},
 			"required": []string{"name", "cwd"},
 		},
@@ -234,7 +234,7 @@ var mcpTools = []map[string]any{
 				"session_id":      map[string]any{"type": "string", "description": "optional: refuse unless the session with this name is still this session id (nothing is stopped otherwise)"},
 				"force":           map[string]any{"type": "boolean", "description": "restart it even mid-turn; default false"},
 				"timeout_seconds": map[string]any{"type": "integer", "description": "restarting your own session: how long to wait for your turn to end before stopping it anyway; default 120, at most 900"},
-				"account":         map[string]any{"type": "string", "description": "optional: resume it on this claude.ai account instead of the one it runs on: a cswap slot number or alias, or an email only one slot has (one several slots share is refused). Not for your own session"},
+				"account":         map[string]any{"type": "string", "description": "optional: resume it on this claude.ai account instead of the login claude itself uses: a cswap slot number or alias, or an email only one slot has (one several slots share is refused). Not for your own session"},
 			},
 			"required": []string{"name"},
 		},
@@ -1018,15 +1018,6 @@ func headerWith(c transcript.Conversation, size string) string {
 		kind, resume = transcript.KindCodex, "codex resume "
 	case transcript.KindAgy:
 		kind, resume = transcript.KindAgy, "agy --conversation "
-	default:
-		// On the cswap slot holding the account it ran on, as a resume from
-		// ccs would: never a bare email, which cswap can't place.
-		switch acct, err := sessions.ResumeAccountOf(c); {
-		case err != nil:
-			resume = "(no cswap slot holds its account: launch_session with account) claude --resume "
-		case acct != "":
-			resume = "cswap run " + acct + " -- --resume "
-		}
 	}
 	return fmt.Sprintf("%s · %s\n  kind %s · session %s · project %s · last active %s (%s) · %s\n  resume: cd %s && %s%s",
 		transcript.GetTopic(c), transcript.ShortModel(c), kind, c.SessionID, c.Cwd, transcript.FormatTimestamp(c.LastTimestamp), transcript.FormatAgo(c.LastTimestamp, time.Now()),

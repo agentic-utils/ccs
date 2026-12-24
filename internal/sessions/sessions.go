@@ -386,10 +386,7 @@ func OpenResumeTab(conv transcript.Conversation, claudeFlags []string) (bool, er
 		if err != nil {
 			return false, nil
 		}
-		args, err = ResumeArgs(claudePath, conv, append(slices.Clone(claudeFlags), ResumeRemoteControlArgs(conv, claudeFlags)...))
-		if err != nil {
-			return true, err // handled: never resumed in place on the wrong account
-		}
+		args = ResumeArgs(claudePath, conv.SessionID, append(slices.Clone(claudeFlags), ResumeRemoteControlArgs(conv, claudeFlags)...))
 	}
 	// tmux first: inside tmux the iTerm tab would land outside the session.
 	if handled, err := ResumeInTmuxWindow(cwd, transcript.GetTopic(conv), args); handled {
@@ -1217,8 +1214,8 @@ type LaunchOpts struct {
 	Force bool
 	// Account starts a Claude Code session on that claude.ai account,
 	// through `cswap run <account> --` (a slot number or alias; an email only
-	// one slot has becomes its number). A resume with none takes the slot
-	// holding the account the session last ran on (ResumeAccount).
+	// one slot has becomes its number). With none, a resume included, it is
+	// on the login plain claude uses.
 	Account string
 	cswap   string // cswap's path, set by LaunchSession when Account is
 	// RemoteControl starts a Claude Code session with Remote Control on
@@ -1676,15 +1673,7 @@ func launchSession(o LaunchOpts) (Launched, error) {
 			state.LogActivity("launch %s: resuming %s with --force although pid %d holds it (%s)", o.Name, o.Resume, h.PID, h.How)
 		}
 	}
-	if o.Account == "" && o.Resume != "" && !o.Codex && !o.Agy {
-		// The slot holding the account it last ran on, never the default by
-		// mistake, nor an email cswap would have to choose for.
-		acct, err := ResumeAccount(o.Resume, transcript.Owner{})
-		if err != nil {
-			return Launched{}, err
-		}
-		o.Account = acct
-	} else if o.Account != "" && !o.Codex && !o.Agy {
+	if o.Account != "" && !o.Codex && !o.Agy {
 		acct, err := resolveAccountName(o.Account) // an email several slots share is refused
 		if err != nil {
 			return Launched{}, err
@@ -2009,9 +1998,12 @@ func iTermNameLine(name string) string {
 // CanOpenTabs: launch has somewhere to open a tab.
 func CanOpenTabs() bool { return os.Getenv("TMUX") != "" || InITerm() }
 
-// ExecScript replaces this process with a launcher. Stubbed in tests.
+// ExecScript replaces this process with a launcher, on the default login
+// (a launcher with an account runs cswap, which sets its own). Stubbed in
+// tests.
 var ExecScript = func(script string) error {
-	return syscall.Exec(script, []string{script}, os.Environ())
+	env, _ := DefaultLoginEnv()
+	return syscall.Exec(script, []string{script}, env)
 }
 
 // OpenLaunchTab opens a background tmux window running the launcher or, outside
@@ -2435,7 +2427,7 @@ func RunLaunch(args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&o.NoPreamble, "no-preamble", false, "don't start the brief with the text of "+TildePath(PreamblePath())+" (with --cloud, "+TildePath(CloudPreamblePath())+" when it exists)")
 	fs.BoolVar(&o.NoHandback, "no-handback", false, "with --cloud: launch without the hand-back to this session (needed when this session has Remote Control off or there is none)")
 	fs.BoolVar(&o.Force, "force", false, "resume --resume's conversation even while a live process already has it open")
-	fs.StringVar(&o.Account, "account", "", "the claude.ai account to start it on, through cswap run: a slot number or alias, or an email only one cswap slot has (a resume defaults to the slot holding the account it last ran on)")
+	fs.StringVar(&o.Account, "account", "", "the claude.ai account to start it on, through cswap run: a slot number or alias, or an email only one cswap slot has (default, a resume included: the login claude itself uses)")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: ccs launch --name <name> (--brief <file> | --resume <id> [--force]) [--codex | --agy | --cloud] [--account <cswap account>] [--cwd <dir>] [--no-preamble] [--no-handback]")
 		fs.PrintDefaults()

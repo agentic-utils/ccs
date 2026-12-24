@@ -248,36 +248,3 @@ func TestReorgPromptCap(t *testing.T) {
 		t.Errorf("the rest counted: %d rows, %+v", len(rows), skip)
 	}
 }
-
-// A ccs started from a `cswap run` session carries that profile's
-// CLAUDE_CONFIG_DIR: the planning run drops it, so it uses the login claude
-// itself has now. Any other CLAUDE_CONFIG_DIR is the user's and stays.
-func TestReorgEnvDropsACswapProfile(t *testing.T) {
-	profile := t.TempDir()
-	home := t.TempDir()
-	old := sessions.ProfileHomes
-	sessions.ProfileHomes = func() []string { return []string{profile} }
-	t.Cleanup(func() { sessions.ProfileHomes = old })
-	t.Setenv("HOME", home)
-	t.Setenv("CLAUDE_CONFIG_DIR", profile+"/")
-	env, cfg := reorgEnv()
-	for _, kv := range env {
-		if strings.HasPrefix(kv, "CLAUDE_CONFIG_DIR=") {
-			t.Errorf("a cswap profile's config dir is dropped: %s", kv)
-		}
-	}
-	if cfg != filepath.Join(home, ".claude.json") {
-		t.Errorf("the account is read from the default login: %s", cfg)
-	}
-
-	mine := t.TempDir()
-	t.Setenv("CLAUDE_CONFIG_DIR", mine)
-	env, _ = reorgEnv()
-	found := false
-	for _, kv := range env {
-		found = found || kv == "CLAUDE_CONFIG_DIR="+mine
-	}
-	if !found {
-		t.Error("a CLAUDE_CONFIG_DIR that isn't a cswap profile stays")
-	}
-}

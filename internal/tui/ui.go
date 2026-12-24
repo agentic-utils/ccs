@@ -2196,7 +2196,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.resuming = false
 		if msg.starting {
 			state.LogActivity("resume %s: still starting in its tab (pid %d), focused it instead of opening another", msg.name, msg.pid)
-			m.note(startingNote(msg.name, msg.found))
+			m.note(startingNote(msg.name, msg.found, msg.asks))
 		} else if msg.gone {
 			m.errorMsg = "Couldn't find " + msg.name + "'s terminal right now: it may have exited"
 		} else if !msg.found {

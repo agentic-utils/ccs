@@ -135,7 +135,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "list_sessions",
-		"description": "List the most recently active Claude Code sessions, newest first. Each says its kind (claude or codex), session id, project folder, last message time and the command that resumes it, whether or not it is running, and its parent: the session that launched it through launch_session or ccs launch, or adopted it with adopt_session. A session that is running also says what it is doing (as ccs sessions): busy, idle or waiting on the user and since when, the question or permission prompt it waits on, whether its last message asks something, its last API error, its PRs, and the background tasks and subagents it runs. Launches and resumes still starting in their tab (no session registered yet, as while a folder-trust question waits there) are listed first as starting. live_only keeps just the running ones.",
+		"description": "List the most recently active Claude Code sessions, newest first. Each says its kind (claude or codex), session id, project folder, last message time and the command that resumes it, whether or not it is running, and its parent: the session that launched it through launch_session or ccs launch, or adopted it with adopt_session. A session that is running also says what it is doing (as ccs sessions): busy, idle or waiting on the user and since when, the question or permission prompt it waits on, whether its last message asks something, its last API error, its PRs, and the background tasks and subagents it runs. Launches and resumes still starting in their tab (no session registered yet, as while a folder-trust question, or on a resume the one whether to continue a session that belongs to another account, waits there) are listed first as starting. live_only keeps just the running ones.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -175,7 +175,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "launch_session",
-		"description": "Start a new named session of an agent (claude, the default; codex; or agy, which is Gemini) in a new iTerm tab or tmux window, with a brief as its first prompt or resuming an earlier session, and wait until it runs. Returns its pid and tty, or says it is still starting (its tab is up but no session has registered, as while a folder-trust question waits there): that is not a failure, and the name is refused if launched again meanwhile. A new session's brief starts with the user's launch-preamble.md, when they keep one beside ccs's settings.",
+		"description": "Start a new named session of an agent (claude, the default; codex; or agy, which is Gemini) in a new iTerm tab or tmux window, with a brief as its first prompt or resuming an earlier session, and wait until it runs. Returns its pid and tty, or says it is still starting (its tab is up but no session has registered, as while a folder-trust question, or on a resume the one whether to continue a session that belongs to another account, waits there): that is not a failure, and the name is refused if launched again meanwhile. A new session's brief starts with the user's launch-preamble.md, when they keep one beside ccs's settings.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{

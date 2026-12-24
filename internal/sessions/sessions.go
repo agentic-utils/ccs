@@ -1319,6 +1319,7 @@ func registeredTTYs() map[string]bool {
 type StartingTab struct {
 	Name      string
 	SessionID string // the session a resume resumes, "" for a new launch
+	PID       int    // with SessionID: the resume's process (ResumeStart.PID)
 	Kind      string // the agent its launcher starts: claude, codex or agy
 	TTY       string
 	Cwd       string // the folder its launcher starts in, "" if it doesn't say
@@ -1442,7 +1443,7 @@ func startingTabs(scan func() map[string]bool) []StartingTab {
 // StuckText says that name's launch hasn't registered a session yet, for
 // anything that looked for it running and found only its tab.
 func StuckText(name, tty string) string {
-	return fmt.Sprintf("%s hasn't registered a session yet: its tab (%s) is still starting, most likely stopped at a question such as folder trust. Answer it in its tab", name, tty)
+	return fmt.Sprintf("%s hasn't registered a session yet: its tab (%s) is still starting, most likely stopped at a question such as folder trust or, for a resume, whether to continue a session that belongs to another account. Answer it in its tab", name, tty)
 }
 
 // errStarting is the error for acting on name, which isn't running but
@@ -1581,6 +1582,8 @@ type Launched struct {
 	// be read (ClaudeTrusts): its tab then waits on the folder-trust
 	// question.
 	Untrusted string
+	// Asks is what a resume's tab most likely asks (ResumeAsks).
+	Asks StartQuestion
 }
 
 // Text says what a launch of name came to, for the command, the MCP tool and
@@ -1591,7 +1594,7 @@ func (l Launched) Text(name string) string {
 		if l.Untrusted != "" {
 			return fmt.Sprintf("%s is still starting on %s (launcher %s): its folder isn't trusted in Claude Code's config (%s), so its tab waits on the folder-trust question until you answer it there. Don't launch it again; it is running once ccs sessions lists it", name, l.TTY, l.Script, l.Untrusted)
 		}
-		return fmt.Sprintf("%s is still starting on %s (launcher %s): no session has registered yet, so a folder-trust question may be waiting in that tab. Don't launch it again; it is running once ccs sessions lists it", name, l.TTY, l.Script)
+		return fmt.Sprintf("%s is still starting on %s (launcher %s): no session has registered yet, so %s may be waiting in that tab. Don't launch it again; it is running once ccs sessions lists it", name, l.TTY, l.Script, l.Asks)
 	case l.thread != "" && l.agy:
 		return fmt.Sprintf("launched %s: pid %d, %s, agy conversation %s", name, l.PID, l.TTY, l.thread)
 	case l.thread != "":
@@ -1828,6 +1831,9 @@ func launchSession(o LaunchOpts) (Launched, error) {
 					if cfg := DefaultClaudeJSON(); ClaudeTrusts(cfg, o.Cwd) == TrustNo {
 						l.Untrusted = cfg
 					}
+				}
+				if !o.Codex && !o.Agy && o.Resume != "" {
+					l.Asks = ResumeAsks(ResumesStarting()[o.Resume].PID, transcript.Conversation{SessionID: o.Resume}, o.Cwd)
 				}
 				return l, nil
 			}

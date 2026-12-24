@@ -287,7 +287,7 @@ func TestTriageListsTabsStuckBeforeRegistering(t *testing.T) {
 		t.Fatalf("the running session and the two starting tabs, no second row for a name that runs: %+v", rows)
 	}
 	s := by["stuck"]
-	if s.Bucket != BucketWaitingOnUser || !strings.Contains(s.Reason, "stuck before registering: answer it in its tab (/dev/ttys050)") || s.Status != "starting" || s.Idle != "5m" || s.Session != "" {
+	if s.Bucket != BucketWaitingOnUser || !strings.Contains(s.Reason, "stuck before registering: answer it in its tab (/dev/ttys050), most likely a folder-trust question") || s.Status != "starting" || s.Idle != "5m" || s.Session != "" {
 		t.Errorf("a tab stuck past the grace waits on the user: %+v", s)
 	}
 	if rows[0].Name != "stuck" {

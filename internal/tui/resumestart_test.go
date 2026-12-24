@@ -20,13 +20,14 @@ import (
 // file appears it is an ordinary live session.
 func TestEnterOnAResumeStillStartingFocusesItsTab(t *testing.T) {
 	dir := t.TempDir()
-	oldDir, oldPs, oldOpen, oldLive, oldFocus := sessions.GetSessionsDir, proc.PsAll, openResumeTab, liveSessionPIDs, focusPID
+	oldDir, oldPs, oldOpen, oldLive, oldFocus, oldAsks := sessions.GetSessionsDir, proc.PsAll, openResumeTab, liveSessionPIDs, focusPID, resumeAsks
 	t.Cleanup(func() {
-		sessions.GetSessionsDir, proc.PsAll, openResumeTab, liveSessionPIDs, focusPID = oldDir, oldPs, oldOpen, oldLive, oldFocus
+		sessions.GetSessionsDir, proc.PsAll, openResumeTab, liveSessionPIDs, focusPID, resumeAsks = oldDir, oldPs, oldOpen, oldLive, oldFocus, oldAsks
 	})
 	sessions.GetSessionsDir = func() string { return dir }
 	ps := ""
 	proc.PsAll = func() (string, error) { return ps, nil }
+	resumeAsks = func(int, transcript.Conversation, string) sessions.StartQuestion { return sessions.AsksAccount }
 	opens, focused := 0, 0
 	openResumeTab = func(transcript.Conversation, []string) (bool, error) { opens++; return true, nil }
 	live := map[string]int{}
@@ -74,7 +75,7 @@ func TestEnterOnAResumeStillStartingFocusesItsTab(t *testing.T) {
 	if focused != 4321 {
 		t.Errorf("a second Enter focuses the starting tab: focused %d", focused)
 	}
-	if !strings.Contains(m.errorMsg, "still starting in its tab") {
+	if !strings.Contains(m.errorMsg, "still starting in its tab") || !strings.Contains(m.errorMsg, "belongs to another account") {
 		t.Errorf("the note says why: %q", m.errorMsg)
 	}
 

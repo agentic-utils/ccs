@@ -160,6 +160,8 @@ type SessionRow struct {
 	// the slack-inbox plugin (sessions.SlackSubsOf): ids and counts, never
 	// message text. Absent when it holds nothing.
 	Slack *sessions.SlackSubs `json:"slack,omitempty"`
+	// asks is what a starting row's tab most likely asks, for startingWhy.
+	asks sessions.StartQuestion
 }
 
 // sessionRow is conv as a row; l is its live session, ok false when it isn't
@@ -316,12 +318,25 @@ func (r SessionRow) stuck(now time.Time) bool {
 // stubbed in tests.
 var startingConvs = transcript.GetConversationsFor
 
+// startingTab is a tab still starting and what it most likely asks.
+type startingTab struct {
+	sessions.StartingTab
+	asks sessions.StartQuestion
+}
+
+// resumeAsks is sessions.ResumeAsks, stubbed in tests.
+var resumeAsks = sessions.ResumeAsks
+
 // startingNamed is startingTabs with each resume (a StartingTab with a
 // SessionID and no name) named after its conversation, from convs or else
 // parsed on its own (a live-only load has no transcript for a session not
-// yet running), its folder from there too; its id when there's none.
-func startingNamed(convs []transcript.Conversation) []sessions.StartingTab {
-	tabs := startingTabs()
+// yet running), its folder from there too; its id when there's none. One
+// stuck past the grace also gets what its tab most likely asks.
+func startingNamed(convs []transcript.Conversation) []startingTab {
+	var tabs []startingTab
+	for _, t := range startingTabs() {
+		tabs = append(tabs, startingTab{StartingTab: t})
+	}
 	byID := map[string]transcript.Conversation{}
 	var missing []string
 	for _, t := range tabs {
@@ -352,6 +367,10 @@ func startingNamed(convs []transcript.Conversation) []sessions.StartingTab {
 		if t.Cwd == "" && ok && c.Cwd != "unknown" {
 			t.Cwd = c.Cwd
 		}
+		if t.Stuck(time.Now()) {
+			c.SessionID = t.SessionID // c is empty when there's no transcript
+			t.asks = resumeAsks(t.PID, c, t.Cwd)
+		}
 		tabs[i] = t
 	}
 	return tabs
@@ -380,7 +399,7 @@ func startingRows(haveName, haveID map[string]bool, convs []transcript.Conversat
 			continue
 		}
 		rows = append(rows, SessionRow{Name: t.Name, Session: t.SessionID, Kind: t.Kind, Cwd: t.Cwd, Parent: startingParent(parents, t.Name, t.SessionID), Live: true,
-			Status: "starting", TTY: t.TTY, Since: t.Since.UTC().Format(time.RFC3339), Account: sessions.Account{Agent: cmp.Or(t.Kind, "claude"), Name: "unknown"}})
+			Status: "starting", TTY: t.TTY, Since: t.Since.UTC().Format(time.RFC3339), Account: sessions.Account{Agent: cmp.Or(t.Kind, "claude"), Name: "unknown"}, asks: t.asks})
 	}
 	return rows
 }
@@ -413,7 +432,7 @@ func withStartingRows(rows []SessionRow, convs []transcript.Conversation, now ti
 // startingWhy is what a starting row waits on, for its state.
 func (r SessionRow) startingWhy(now time.Time) string {
 	if r.stuck(now) {
-		return "no session registered yet, most likely a folder-trust question in its tab (" + r.TTY + "): answer it there"
+		return "no session registered yet, most likely " + r.asks.String() + ", in its tab (" + r.TTY + "): answer it there"
 	}
 	return "no session registered yet, in its tab (" + r.TTY + ")"
 }

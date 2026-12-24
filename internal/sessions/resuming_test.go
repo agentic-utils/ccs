@@ -93,10 +93,10 @@ func TestWithResumes(t *testing.T) {
 	if len(got) != 4 {
 		t.Fatalf("two launches and two resumes of their own: %+v", got)
 	}
-	if got[0].SessionID != "sess-restart" || got[0].Name != "made-up-restart" || got[1].SessionID != "" {
+	if got[0].SessionID != "sess-restart" || got[0].PID != 10 || got[0].Name != "made-up-restart" || got[1].SessionID != "" {
 		t.Errorf("the restart's launch carries the session it resumes, the new launch none: %+v", got[:2])
 	}
-	if r := got[2]; r.SessionID != "sess-enter" || r.Name != "" || r.Kind != "claude" || r.TTY != "/dev/ttys012" || !r.Since.Equal(now.Add(-2*time.Minute)) || !r.Stuck(now) {
+	if r := got[2]; r.SessionID != "sess-enter" || r.PID != 12 || r.Name != "" || r.Kind != "claude" || r.TTY != "/dev/ttys012" || !r.Since.Equal(now.Add(-2*time.Minute)) || !r.Stuck(now) {
 		t.Errorf("a resume is a tab by its id, with its process's start: %+v", r)
 	}
 	if r := got[3]; r.SessionID != "sess-no-time" || r.Stuck(now) {

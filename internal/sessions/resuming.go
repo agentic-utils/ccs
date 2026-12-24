@@ -68,7 +68,7 @@ func devTTY(tty string) string {
 
 // WithResumes is tabs (launches still starting) and resumes (ResumesStarting)
 // as one list: a launch whose tab runs one of the resumes (ccs restart,
-// which resumes through a launch) gets that session's id, and every other
+// which resumes through a launch) gets that session's id and pid, and every other
 // resume is a StartingTab of its own, by its session id with no name (the
 // caller names it from its conversation), kind claude, its tab and its
 // process's start. A resume ps gives no start for takes now as its start,
@@ -91,14 +91,14 @@ func WithResumes(tabs []StartingTab, resumes map[string]ResumeStart) []StartingT
 		r := resumes[id]
 		tty := devTTY(r.TTY)
 		if i, ok := onTTY[tty]; ok {
-			out[i].SessionID = id
+			out[i].SessionID, out[i].PID = id, r.PID
 			continue
 		}
 		since := r.Since
 		if since.IsZero() {
 			since = time.Now()
 		}
-		out = append(out, StartingTab{SessionID: id, Kind: "claude", TTY: tty, Since: since})
+		out = append(out, StartingTab{SessionID: id, PID: r.PID, Kind: "claude", TTY: tty, Since: since})
 	}
 	return out
 }

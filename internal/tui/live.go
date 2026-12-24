@@ -32,9 +32,10 @@ type liveTickMsg struct{ gen int }
 type focusDoneMsg struct {
 	pid      int
 	found    bool
-	gone     bool   // the session wasn't running any more, so nothing was opened
-	name     string // with gone or starting
-	starting bool   // pid is a resume still starting in its tab (sessions.ResumeStart): focused, not opened again
+	gone     bool                   // the session wasn't running any more, so nothing was opened
+	name     string                 // with gone or starting
+	starting bool                   // pid is a resume still starting in its tab (sessions.ResumeStart): focused, not opened again
+	asks     sessions.StartQuestion // with starting: what that tab most likely asks
 }
 
 // resumeDoneMsg reports how Enter/Ctrl+F opened a conversation: in a new
@@ -60,11 +61,12 @@ var (
 	liveSessionPIDs = sessions.LiveSessionPIDs
 	resumable       = sessions.Resumable
 	resumesStarting = sessions.ResumesStarting
+	resumeAsks      = sessions.ResumeAsks // what a resume still starting most likely asks: reads its process, so off the UI goroutine
 )
 
 // startingText is what the list and the preview say of a session whose
 // resume is still starting in its tab (sessions.ResumeStart): claude is most
-// likely stopped at a question there, such as folder trust.
+// likely stopped at a question there (startingNote names it on Enter).
 const startingText = "starting: answer its tab"
 
 // copies is the other processes running live session id, oldest first, when
@@ -82,12 +84,13 @@ func (m model) copies(id string) []int {
 func copiesShort(n int) string { return fmt.Sprintf("running %d times", n+1) }
 
 // startingNote is Enter's note on a session still starting: its tab was
-// focused (found) and nothing was opened again.
-func startingNote(name string, found bool) string {
+// focused (found) and nothing was opened again. asks is what it most likely
+// waits on.
+func startingNote(name string, found bool, asks sessions.StartQuestion) string {
 	if !found {
-		return name + " is still starting in another tab, which ccs couldn't find: answer what it asks there (folder trust, say)"
+		return name + " is still starting in another tab, which ccs couldn't find: answer what it asks there, most likely " + asks.String()
 	}
-	return name + " is still starting in its tab: answer what it asks there (folder trust, say)"
+	return name + " is still starting in its tab: answer what it asks there, most likely " + asks.String()
 }
 
 type liveMsg struct {
@@ -434,7 +437,7 @@ func (m *model) focusCmd(conv transcript.Conversation) tea.Cmd {
 		if !ok {
 			proc.Fresh() // a resume opened moments ago must show
 			if s, ok := resumesStarting()[conv.SessionID]; ok {
-				return focusDoneMsg{pid: s.PID, found: focusPID(s.PID, true), starting: true, name: name}
+				return focusDoneMsg{pid: s.PID, found: focusPID(s.PID, true), starting: true, asks: resumeAsks(s.PID, conv, conv.Cwd), name: name}
 			}
 			return focusDoneMsg{gone: true, name: name}
 		}
@@ -503,7 +506,7 @@ func (m *model) resumeCmd(conv transcript.Conversation, fork bool) tea.Cmd {
 			// resume opened moments ago had started.
 			proc.Fresh()
 			if s, ok := resumesStarting()[conv.SessionID]; ok {
-				return focusDoneMsg{pid: s.PID, found: focusPID(s.PID, true), starting: true, name: name}
+				return focusDoneMsg{pid: s.PID, found: focusPID(s.PID, true), starting: true, asks: resumeAsks(s.PID, conv, conv.Cwd), name: name}
 			}
 		}
 		opened, err := openResumeTab(conv, flags)

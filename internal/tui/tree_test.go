@@ -75,17 +75,10 @@ func TestOrchestratorTrees(t *testing.T) {
 	if !strings.Contains(got, "ops, deploy") {
 		t.Errorf("a second orchestrator with its own tree: %s", got)
 	}
-	if !strings.HasSuffix(got, "loner") {
-		t.Errorf("a session nobody launched stays in its ordinary section, below: %s", got)
-	}
-	for _, it := range m.filtered {
-		if want := it.conv.Title != "loner"; (sectionOf(it.familyState) == orchestratorSec) != want {
-			t.Errorf("%s in the orchestrator section: %v", it.conv.Title, !want)
+	for _, it := range m.filtered { // no orchestrator set up: all in the ordinary list
+		if it.familyState != restSec || it.tree != (it.conv.Title != "loner") {
+			t.Errorf("%s: section %d, in a tree %v", it.conv.Title, it.familyState, it.tree)
 		}
-	}
-	hub := m.filtered[0]
-	if hub.conv.Title != "hub" && m.filtered[0].conv.Title != "ops" {
-		t.Fatalf("an orchestrator first: %s", got)
 	}
 	for _, it := range m.filtered {
 		switch it.conv.Title {
@@ -104,8 +97,8 @@ func TestOrchestratorTrees(t *testing.T) {
 		}
 	}
 	v := strip2(m.View())
-	if !strings.Contains(v, "orchestrators 2") {
-		t.Errorf("two trees: the header counts them\n%s", v)
+	if strings.Contains(v, "orchestrator") {
+		t.Errorf("no heading over the trees\n%s", v)
 	}
 	if !strings.Contains(v, "✻ ○ hub") || strings.Contains(v, "●1 ◦1 ✓1") {
 		t.Errorf("unfolded, the orchestrator's row has its fold mark and no counts (its sessions show their own)\n%s", v)
@@ -208,7 +201,7 @@ func TestTreeFollowsAdoption(t *testing.T) {
 		t.Errorf("deploy moved under hub: %s", got)
 	}
 	for _, it := range m.filtered {
-		if it.conv.Title == "ops" && sectionOf(it.familyState) == orchestratorSec {
+		if it.conv.Title == "ops" && it.tree {
 			t.Errorf("ops launched nothing now: an ordinary session again")
 		}
 	}
@@ -1033,11 +1026,36 @@ func TestClosedTopLevelSessionsFold(t *testing.T) {
 	}
 }
 
+// With no orchestrator set up, a closed tree goes behind the list's own fold
+// whole, and shows there with its connectors and its own fold inside it.
+func TestTopFoldHoldsAClosedTree(t *testing.T) {
+	m := topFoldModel(t, 0)
+	delete(m.live, "boss-id")
+	ageItem(&m, "boss-id", 2*time.Hour)
+	m.refilter()
+	if got := shownTitles(m); got["boss"] || got["kid"] || !got["now"] {
+		t.Fatalf("boss's tree is folded away: %v", order(m))
+	}
+	m.openClosed = map[string]bool{topFoldID: true, "boss-id": true}
+	m.refilter()
+	v := strip2(m.View())
+	if !strings.Contains(v, "▾ 4 closed") || !strings.Contains(v, "└ ▾ 1 closed") || !strings.Contains(v, "└ ✻ · kid") {
+		t.Errorf("both folds open, one inside the other:\n%s", v)
+	}
+	for _, it := range m.filtered {
+		if it.conv.Title == "kid" && (it.fold == nil || it.fold.id != "boss-id" || it.fold.in == nil || it.fold.in.id != topFoldID) {
+			t.Errorf("kid's fold sits inside the list's own: %+v", it.fold)
+		}
+	}
+	noDuplicates(t, m)
+}
+
 // With nothing open in the rest section, the line still ends the list,
 // parted from the pins by a blank row, and ^X C from a pinned row opens it.
 func TestTopFoldWithNoOpenRestSession(t *testing.T) {
 	m := topFoldModel(t, 0)
-	m.live = map[string]bool{"boss-id": true}
+	m.live = map[string]bool{}
+	ageItem(&m, "boss-id", 2*time.Hour)
 	ageItem(&m, "cool-id", 2*time.Hour)
 	ageItem(&m, "now-id", 2*time.Hour)
 	m.refilter()
@@ -1046,8 +1064,8 @@ func TestTopFoldWithNoOpenRestSession(t *testing.T) {
 	if rows[n-1].fold != topFoldID || rows[n-2].item >= 0 || rows[n-2].header != "" {
 		t.Fatalf("a blank row then the line: %+v", rows[n-2:])
 	}
-	if !strings.Contains(strip2(rows[n-1].header), "▸ 5 closed") {
-		t.Errorf("all five rest sessions are behind it: %q", strip2(rows[n-1].header))
+	if !strings.Contains(strip2(rows[n-1].header), "▸ 6 closed") {
+		t.Errorf("all six top-level sessions are behind it: %q", strip2(rows[n-1].header))
 	}
 	selectTitle(&m, "pin")
 	m, _ = chord(m, "c")
@@ -1142,6 +1160,21 @@ var foldFixtures = map[string]func(*testing.T) model{
 		m.refilter()
 		return m
 	},
+	"top fold open on a closed tree": func(t *testing.T) model {
+		m := topFoldModel(t, 30)
+		delete(m.live, "boss-id")
+		ageItem(&m, "boss-id", 2*time.Hour)
+		m.openClosed = map[string]bool{topFoldID: true, "boss-id": true}
+		m.refilter()
+		return m
+	},
+	"under the orchestrator": func(t *testing.T) model { return underOrchestrator(t) },
+	"under the orchestrator, fold open": func(t *testing.T) model {
+		m := underOrchestrator(t)
+		m.openClosed = map[string]bool{"main-id": true}
+		m.refilter()
+		return m
+	},
 	"tree folds": closedFixture,
 	"big open fold": func(t *testing.T) model {
 		m := bigFoldModel(t)
@@ -1166,8 +1199,8 @@ func listShape(m model) []string {
 		for _, l := range it.linesAfter {
 			after = append(after, line(&l))
 		}
-		out = append(out, fmt.Sprintf("%s depth=%d family=%d kids=%d guides=%q last=%v cooling=%v closedKids=%d hide=%v fold=%s foldDepth=%d before=%s after=%v",
-			it.conv.SessionID, it.depth, it.familyState, it.kids, it.guides, it.lastKid, it.cooling, it.closedKids, it.hideClosed,
+		out = append(out, fmt.Sprintf("%s depth=%d family=%d tree=%v kids=%d guides=%q last=%v cooling=%v closedKids=%d hide=%v fold=%s foldDepth=%d before=%s after=%v",
+			it.conv.SessionID, it.depth, it.familyState, it.tree, it.kids, it.guides, it.lastKid, it.cooling, it.closedKids, it.hideClosed,
 			line(it.fold), it.foldDepth, line(it.lineBefore), after))
 	}
 	return append(out, fmt.Sprintf("away=%v end=%s", slices.Sorted(slices.Values(m.foldedAway)), line(m.topFoldEnd)))
@@ -1299,4 +1332,158 @@ func TestLiveLaunchIdentity(t *testing.T) {
 	m.items[0].conv.Title = "other"
 	m.listGen++
 	check("a")
+}
+
+// underOrchestrator is topFoldModel's list with an orchestrator set up, main,
+// started before them all. Only task is recorded as launched by it.
+func underOrchestrator(t *testing.T) model {
+	t.Helper()
+	m := topFoldModel(t, 0)
+	sessions.WithParents(func(f *sessions.ParentsFile) bool {
+		f.Parents["task"] = sessions.ParentRec{Child: "task", Parent: "main"}
+		return true
+	})
+	at := time.Now().UTC().Format(time.RFC3339)
+	for _, name := range []string{"main", "task"} {
+		m.items = append(m.items, buildItems([]transcript.Conversation{{SessionID: name + "-id", Title: name, IsCustomTitle: true, FirstTimestamp: "2026-01-02T03:04:05Z", LastTimestamp: at,
+			Messages: []transcript.Message{{Role: "user", Text: "x"}}}})...)
+		m.live[name+"-id"] = true
+		m.chatStatus[name+"-id"] = sessions.SessionStat{Status: "idle"}
+	}
+	m.orchID = "main-id"
+	m.launchLoaded = false
+	m.gen++
+	m.refilter()
+	return m
+}
+
+// With an orchestrator set up, every session with no parent is drawn under
+// it, another parent's tree whole: one tree, no heading, no list and no
+// closed fold of its own below it. Pinned ones keep their section.
+func TestEverythingSitsUnderTheOrchestrator(t *testing.T) {
+	m := underOrchestrator(t)
+	if m.filtered[0].conv.Title != "main" {
+		t.Fatalf("the orchestrator first: %v", order(m))
+	}
+	depth := map[string]int{}
+	for _, it := range m.filtered {
+		depth[it.conv.Title] = it.depth
+		if want := map[bool]int{true: -1, false: orchestratorSec}[it.conv.Title == "pin"]; sectionOf(it.familyState) != want {
+			t.Errorf("%s in section %d, want %d", it.conv.Title, sectionOf(it.familyState), want)
+		}
+	}
+	for title, want := range map[string]int{"main": 0, "task": 1, "boss": 1, "now": 1, "cool": 1, "pin": 0} {
+		if d, ok := depth[title]; !ok || d != want {
+			t.Errorf("%s at depth %d (listed %v), want %d", title, d, ok, want)
+		}
+	}
+	for _, title := range []string{"old-claude", "old-agy", "older-agy", "kid"} {
+		if _, ok := depth[title]; ok {
+			t.Errorf("%s waits behind a fold: %v", title, order(m))
+		}
+	}
+	if m.hasTopFold() {
+		t.Error("the list has no closed fold of its own")
+	}
+	v := strip2(m.View())
+	if strings.Contains(v, "orchestrator") || !strings.Contains(v, "└ ▸ 3 closed") || !strings.Contains(v, "└ ▸ 1 closed") || !strings.Contains(v, "pinned 1") {
+		t.Errorf("no heading, the closed ones in the orchestrator's own fold, boss's kid in boss's:\n%s", v)
+	}
+
+	selectTitle(&m, "main")
+	m, _ = chord(m, "c")
+	if got := shownTitles(m); !got["old-claude"] || !got["old-agy"] || !got["older-agy"] || got["kid"] {
+		t.Errorf("^X C on the orchestrator shows them: %v", order(m))
+	}
+	selectTitle(&m, "old-agy")
+	if p := m.parentRow(m.cursor); p != 0 {
+		t.Errorf("Esc goes up to the row it's drawn under: %d", p)
+	}
+
+	// A search is one flat list.
+	m.textInput.SetValue("old")
+	m.updateFilter()
+	for _, it := range m.filtered {
+		if it.depth != 0 || it.familyState != restSec || it.tree {
+			t.Errorf("%s: depth %d, section %d, tree %v in a search", it.conv.Title, it.depth, it.familyState, it.tree)
+		}
+	}
+}
+
+// A pinned session with no parent keeps its whole tree with it in the
+// pinned section, and an orchestrator that isn't listed draws nothing under
+// it: the ordinary list and its own fold, as with none set up.
+func TestOrchestratorNestingLeavesPinsAndAMissingOneAlone(t *testing.T) {
+	m := underOrchestrator(t)
+	m.marks.Pinned = []string{"boss-id"}
+	m.live["kid-id"] = true
+	m.chatStatus["kid-id"] = sessions.SessionStat{Status: "idle"}
+	m.refilter()
+	for _, it := range m.filtered {
+		if title := it.conv.Title; (title == "boss" || title == "kid") && (sectionOf(it.familyState) != -1 || !it.tree) {
+			t.Errorf("%s stays pinned, drawn as a tree: section %d, tree %v", title, sectionOf(it.familyState), it.tree)
+		}
+	}
+	if v := strip2(m.View()); !strings.Contains(v, "└ ✻ ○ kid") {
+		t.Errorf("a pinned tree keeps its connectors:\n%s", v)
+	}
+
+	m = underOrchestrator(t)
+	m.orchID = "gone-id"
+	m.refilter()
+	if !m.hasTopFold() || slices.ContainsFunc(m.filtered, func(it listItem) bool { return sectionOf(it.familyState) == orchestratorSec }) {
+		t.Errorf("not listed: the ordinary list: %v", order(m))
+	}
+}
+
+// The orchestrator never goes under anything, and parents that name each
+// other (each other's child by the records) still list every session once.
+func TestOrchestratorNestingSurvivesALoop(t *testing.T) {
+	m := underOrchestrator(t)
+	m.reloadParents()
+	m.launchRes = map[string]string{"main-id": "now-id", "now-id": "cool-id", "cool-id": "now-id"}
+	m.launchListGen, m.launchEditGen = m.listGen, m.gen
+	m.sortList()
+	if m.filtered[0].conv.Title != "main" || m.filtered[0].depth != 0 {
+		t.Errorf("the orchestrator stays on top: %v", order(m))
+	}
+	noDuplicates(t, m)
+	if n := len(m.filtered) + len(m.foldedAway); n != len(m.items) {
+		t.Errorf("%d listed or folded away of %d: %v", n, len(m.items), order(m))
+	}
+}
+
+// Sitting under the orchestrator is only how the list is drawn: no parent is
+// recorded, and nothing that follows a session's real parent or children
+// sees one. A recorded parent would let ccs watch close a session the user
+// started, and resuming one would open the orchestrator too.
+func TestSittingUnderTheOrchestratorIsDrawingOnly(t *testing.T) {
+	m := underOrchestrator(t)
+	before, _ := os.ReadFile(sessions.ParentsPath())
+	m.sortList()
+	if after, _ := os.ReadFile(sessions.ParentsPath()); string(after) != string(before) {
+		t.Errorf("the records changed:\n%s\nwas\n%s", after, before)
+	}
+	parents := m.launchParents()
+	for _, id := range []string{"now-id", "boss-id", "old-claude-id"} {
+		if p, ok := parents[id]; ok {
+			t.Errorf("%s has a parent: %s", id, p)
+		}
+	}
+	if got := m.launchKids["main-id"]; !slices.Equal(got, []string{"task-id"}) {
+		t.Errorf("the orchestrator's children are the ones it launched: %v", got)
+	}
+
+	delete(m.live, "main-id") // a closed orchestrator isn't reopened with them
+	m.sortList()
+	for _, id := range []string{"old-claude-id", "task-id"} {
+		i, ok := m.itemAt(id)
+		if !ok {
+			t.Fatalf("%s isn't in the items", id)
+		}
+		has := m.closedParent(m.items[i].conv) != nil
+		if want := id == "task-id"; has != want {
+			t.Errorf("%s: resuming it resumes the orchestrator: %v, want %v", id, has, want)
+		}
+	}
 }

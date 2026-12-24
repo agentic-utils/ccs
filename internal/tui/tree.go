@@ -14,9 +14,12 @@ import (
 )
 
 // Orchestrator trees: a session that started others through launch_session
-// or ccs launch (or adopted them, ccs adopt / adopt_session) is a
-// orchestrator. Its family sits in the orchestrator section as a tree, the
-// sessions it launched indented under it, sub-orchestrators' under theirs.
+// or ccs launch (or adopted them, ccs adopt / adopt_session) is an
+// orchestrator. Its family is drawn as a tree, the sessions it launched
+// indented under it, sub-orchestrators' under theirs. The one ccs
+// orchestrator set up (m.orchID) comes first, with every session that has no
+// parent drawn under it as well (nestFamilies, drawUnder); without one, trees
+// sit in the ordinary list.
 // ^X C shows or hides the closed sessions behind one "N closed" line, the
 // one the selection sits under (foldOwner), each fold on its own and kept
 // in the settings; a search shows every match, closed or not.
@@ -466,9 +469,6 @@ func (m model) foldLine(conn, label, hint string) string {
 	return out + "\033[90m · " + hint + "\033[0m"
 }
 
-// inTree: the session is in the orchestrator section, drawn as a tree.
-func inTree(it listItem) bool { return sectionOf(it.familyState) == orchestratorSec }
-
 // treeLines is what an orchestrator's tree draws before a row, on its title
 // line and on its grey line: the │ its ancestors' later siblings carry
 // down, then its own ├ or └ (│ or space below it, on the grey line). A
@@ -476,7 +476,7 @@ func inTree(it listItem) bool { return sectionOf(it.familyState) == orchestrator
 // under the parent's state cell and its name two cells in from the
 // parent's. "" for the tree's top and for any row outside a tree.
 func treeLines(it listItem) (title, grey string) {
-	if !inTree(it) || it.depth == 0 {
+	if !it.tree || it.depth == 0 {
 		return "", ""
 	}
 	if it.lastKid {
@@ -491,7 +491,7 @@ func treeLines(it listItem) (title, grey string) {
 // its width below it). A folded row's foldDepth indents it
 // further outside a tree.
 func rowConn(it listItem) (title, grey string) {
-	if inTree(it) {
+	if it.tree {
 		return treeLines(it)
 	}
 	n := nestPrefix(it.depth + it.foldDepth)
@@ -602,7 +602,8 @@ func paintTitle(title, colour string) string {
 }
 
 // topFoldID is the list's own fold: the closed top-level sessions of the
-// rest section (no parent, not pinned, not in an orchestrator's tree),
+// rest section (no parent, not pinned) and their trees, when no orchestrator
+// is listed (with one, they're in its fold and the rest section is empty),
 // behind one "▸ N closed" line at the end of it. Kept in m.openClosed with
 // the parents' folds, so it starts closed and ^X C or a click opens it.
 const topFoldID = "~top"
@@ -635,8 +636,8 @@ func (m *model) runningNow(c transcript.Conversation) bool {
 // own fold, as nestFamilies does for a parent's closed sessions: closed, a
 // "▸ N closed" line ends the section and they go to m.foldedAway; open, a
 // "▾ N closed" heading leads them and a footer ends them, foldPage families
-// at a time. Pinned sessions, orchestrators' trees and put-away sections
-// are left alone, and a search folds nothing.
+// at a time. Pinned sessions and the orchestrator's tree are left alone, and
+// a search folds nothing.
 func (m *model) foldTop() {
 	m.topFoldEnd = nil
 	for i := range m.filtered {
@@ -689,9 +690,11 @@ func (m *model) foldTop() {
 	opened := len(order)
 	for _, f := range shut[:shown] {
 		for i := f[0]; i < f[1]; i++ {
+			// Its own tree's folds sit inside this one.
 			it := &m.filtered[i]
-			if it.fold == nil {
-				it.fold = line
+			it.fold = foldWithin(it.fold, line)
+			for l := range it.linesAfter {
+				it.linesAfter[l].in = foldWithin(it.linesAfter[l].in, line)
 			}
 			order = append(order, i-start)
 		}
@@ -719,6 +722,22 @@ func (m *model) foldTop() {
 	default:
 		m.topFoldEnd = line
 	}
+}
+
+// foldWithin puts the fold f, or the outermost one f is in, inside outer, and
+// returns the innermost: f, or outer when f is nil.
+func foldWithin(f, outer *closedLine) *closedLine {
+	if f == nil {
+		return outer
+	}
+	o := f
+	for o.in != nil && o != outer {
+		o = o.in
+	}
+	if o != outer {
+		o.in = outer
+	}
+	return f
 }
 
 // openFoldsOf opens the folds hiding session id, outermost first, each far

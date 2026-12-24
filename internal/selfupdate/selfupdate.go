@@ -234,19 +234,32 @@ func NewerVersion(tag, current string) bool {
 // LatestRelease finds the newest ccs release tag from where GitHub's
 // releases/latest page redirects (.../releases/tag/v0.25.0). The web redirect
 // isn't subject to the REST API's 60/hour unauthenticated limit, which shared
-// office IPs exhaust.
+// office IPs exhaust. It goes through downloadTransport, so an address that
+// stalls is passed over for the next.
 func LatestRelease() (string, error) {
 	client := http.Client{
-		Timeout:       10 * time.Second,
+		Timeout:       15 * time.Second, // room for an address to stall (addrAttemptTimeout) and the next to answer
+		Transport:     downloadTransport,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	resp, err := client.Head("https://github.com/agentic-utils/ccs/releases/latest")
+	req, err := http.NewRequestWithContext(context.WithValue(context.Background(), quietDial{}, true), http.MethodHead, releasesLatestURL, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
 	}
 	resp.Body.Close()
 	return releaseTagFromURL(resp.Header.Get("Location"))
 }
+
+var releasesLatestURL = "https://github.com/agentic-utils/ccs/releases/latest" // stubbed in tests
+
+// quietDial, set in a request's context, keeps dialTLSAnyAddr from logging
+// each connection: the release check makes one every couple of minutes, which
+// would fill the update log. Whoever asked logs its error.
+type quietDial struct{}
 
 func releaseTagFromURL(loc string) (string, error) {
 	_, tag, ok := strings.Cut(loc, "/releases/tag/")
@@ -645,6 +658,7 @@ var downloadTransport = &http.Transport{
 	Proxy:               http.ProxyFromEnvironment,
 	DialTLSContext:      dialTLSAnyAddr,
 	TLSHandshakeTimeout: 10 * time.Second,
+	IdleConnTimeout:     90 * time.Second, // as Go's default: one kept longer may be dead, after a sleep or a change of network
 }
 
 var (
@@ -671,16 +685,20 @@ func dialTLSAnyAddr(ctx context.Context, network, hostport string) (net.Conn, er
 		_, bj := failedAddrs.Load(addrs[j])
 		return !bi && bj
 	})
+	logf := state.LogUpdate
+	if ctx.Value(quietDial{}) != nil {
+		logf = func(string, ...any) {}
+	}
 	var lastErr error
 	for _, a := range addrs {
 		start := time.Now()
 		conn, err := tlsDialOne(ctx, network, net.JoinHostPort(a, port), host)
 		if err == nil {
-			state.LogUpdate("connect %s via %s: ok in %s", host, a, time.Since(start).Round(time.Millisecond))
+			logf("connect %s via %s: ok in %s", host, a, time.Since(start).Round(time.Millisecond))
 			return conn, nil
 		}
 		failedAddrs.Store(a, true)
-		state.LogUpdate("connect %s via %s: %v after %s, trying next address", host, a, err, time.Since(start).Round(time.Millisecond))
+		logf("connect %s via %s: %v after %s, trying next address", host, a, err, time.Since(start).Round(time.Millisecond))
 		lastErr = err
 	}
 	return nil, fmt.Errorf("no address for %s worked: %w", host, lastErr)

@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -92,6 +93,30 @@ type changelogMsg struct {
 type upgradeDoneMsg struct {
 	path string
 	err  error
+}
+
+// localAddr is this end of a connection in a network error ("read tcp
+// 10.0.0.2:53211->20.6.7.17:443: ..."), whose port differs every time.
+var localAddr = regexp.MustCompile(`\S+->`)
+
+// noteUpdateCheck keeps whether the last release check failed, for the
+// header, and writes why to the update log: once for each error, not at
+// every retry, and once more when a check works again.
+func (m *model) noteUpdateCheck(err error) {
+	m.updateCheckFailed = err != nil
+	why := ""
+	if err != nil {
+		why = localAddr.ReplaceAllString(err.Error(), "")
+	}
+	if why == m.updateCheckLogged {
+		return
+	}
+	m.updateCheckLogged = why
+	if err != nil {
+		state.LogUpdate("update check failed: %v", err)
+	} else {
+		state.LogUpdate("update check works again")
+	}
 }
 
 func (m model) checkUpdateCmd(kind checkKind) tea.Cmd {

@@ -11,6 +11,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -516,5 +517,47 @@ func TestCellarVersion(t *testing.T) {
 	var u *Upgrader
 	if v, p := u.Installed(); v != "" || p != "" {
 		t.Error("no upgrader: nothing known")
+	}
+}
+
+// The release check passes over an address that doesn't answer, as downloads
+// do, and leaves the update log alone, since it runs every couple of minutes.
+func TestLatestReleaseFallsBackPastBadAddress(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/agentic-utils/ccs/releases/tag/v1.2.3", http.StatusFound)
+	}))
+	defer srv.Close()
+	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
+
+	oldResolve, oldDial, oldTLS, oldURL, oldLog := resolveHost, dialAddr, downloadTLSConfig, releasesLatestURL, state.UpdateLogPath
+	defer func() {
+		resolveHost, dialAddr, downloadTLSConfig, releasesLatestURL, state.UpdateLogPath = oldResolve, oldDial, oldTLS, oldURL, oldLog
+	}()
+	state.UpdateLogPath = filepath.Join(t.TempDir(), "update.log")
+	failedAddrs.Range(func(k, _ any) bool { failedAddrs.Delete(k); return true })
+	pool := x509.NewCertPool()
+	pool.AddCert(srv.Certificate())
+	downloadTLSConfig = &tls.Config{RootCAs: pool}
+	releasesLatestURL = "https://example.com:" + port + "/releases/latest"
+	downloadTransport.CloseIdleConnections()
+	resolveHost = func(context.Context, string) ([]string, error) { return []string{"192.0.2.1", "192.0.2.2"}, nil }
+	up := true
+	dialAddr = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if !up || strings.HasPrefix(addr, "192.0.2.1:") {
+			return nil, errors.New("unreachable")
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, "127.0.0.1:"+port)
+	}
+
+	if tag, err := LatestRelease(); err != nil || tag != "v1.2.3" {
+		t.Errorf("the second address answers: %q, %v", tag, err)
+	}
+	up = false
+	downloadTransport.CloseIdleConnections()
+	if _, err := LatestRelease(); err == nil || !strings.Contains(err.Error(), "unreachable") {
+		t.Errorf("no address answers, and the error says why: %v", err)
+	}
+	if b, _ := os.ReadFile(state.UpdateLogPath); len(b) > 0 {
+		t.Errorf("the check logs no connections: %s", b)
 	}
 }

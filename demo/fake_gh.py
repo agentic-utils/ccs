@@ -80,41 +80,57 @@ FILES = {
     ],
 }
 
+def watched(key):
+    """The PR's record in the watcher state record.py wrote, so every answer agrees with it on the head and times."""
+    try:
+        with open(os.path.join(os.environ["HOME"], "Library", "Application Support", "ccs", "pr-watch.json")) as f:
+            prs = json.load(f)["prs"]
+        owner, rest = key.split("/")
+        repo, num = rest.split("#")
+        return prs[f"https://github.com/{owner}/{repo}/pull/{num}"]
+    except (OSError, KeyError, ValueError):
+        return {}
+
+def opinions(key, head):
+    """Each reviewer's latest verdict, given on the PR's head."""
+    reviews = PAGES[key][3] if key in PAGES else []
+    return {"totalCount": len(reviews), "nodes": [
+        {"author": {"login": a}, "state": s, "commit": {"oid": head}} for a, s, _, _ in reviews]}
+
 def pr(key):
     if key not in PRS:
         return None
     title, state, merge, review, rollup, failed = PRS[key]
+    w = watched(key)
+    head = w.get("head", "")
     nodes = [{"name": "test", "conclusion": "SUCCESS" if rollup != "PENDING" else ""}]
     if failed:
         nodes.append({"name": failed, "conclusion": "FAILURE"})
     return {"pullRequest": {
         "number": int(key.split("#")[1]), "title": title, "state": state, "isDraft": key in DRAFTS,
         "mergeStateStatus": merge, "reviewDecision": review,
+        "headRefOid": head, "headRefName": w.get("head_ref", ""), "baseRefName": w.get("base", ""),
+        "createdAt": w.get("created_at", ""), "updatedAt": w.get("updated_at", ""),
+        "autoMergeRequest": {"mergeMethod": "MERGE"} if w.get("auto_merge") else None,
+        "latestOpinionatedReviews": opinions(key, head),
         "reviewThreads": {"totalCount": 0, "nodes": []},
         "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": rollup, "contexts": {"nodes": nodes}}}}]},
     }}
-
-def updated_at(key):
-    """The watcher state's updatedAt for the PR, so the screen sees the page as current and asks no more."""
-    try:
-        with open(os.path.join(os.environ["HOME"], "Library", "Application Support", "ccs", "pr-watch.json")) as f:
-            prs = json.load(f)["prs"]
-        owner, rest = key.split("/")
-        repo, num = rest.split("#")
-        return prs[f"https://github.com/{owner}/{repo}/pull/{num}"]["updated_at"]
-    except (OSError, KeyError, ValueError):
-        return ago(5)
 
 def page(key):
     if key not in PAGES:
         return {"data": {"repository": None}}
     author, body, comments, reviews, threads = PAGES[key]
+    w = watched(key)
+    head = w.get("head", "")
     c = lambda a, b, m: {"author": {"login": a}, "body": b, "createdAt": ago(m)}
     ts = [{"isResolved": res, "isOutdated": False, "path": path, "line": line, "originalLine": line, "diffSide": "RIGHT",
            "comments": {"totalCount": len(cs), "nodes": [c(*x) for x in cs]}} for path, line, res, cs in threads]
     return {"data": {"repository": {"pullRequest": {
-        "body": body, "updatedAt": updated_at(key), "headRefOid": "3f9c2ab0d1e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8",
-        "author": {"login": author},
+        "body": body, "updatedAt": w.get("updated_at", ago(5)), "headRefOid": head,
+        "author": {"login": author, "name": "Demo Dev"},
+        "latestOpinionatedReviews": opinions(key, head),
+        "commits": {"nodes": [{"commit": {"oid": head, "parents": {"totalCount": 0, "nodes": []}}}]},
         "comments": {"totalCount": len(comments), "nodes": [c(*x) for x in comments]},
         "reviews": {"totalCount": len(reviews), "nodes": [
             {"author": {"login": a}, "state": s, "body": b, "submittedAt": ago(m)} for a, s, b, m in reviews]},
@@ -142,7 +158,7 @@ if args[:1] == ["api"] and len(args) > 1 and args[1] != "graphql":
     sys.exit(0)
 query = next((a[len("query="):] for a in args if a.startswith("query=")), "")
 fields = dict(a.split("=", 1) for a in args if "=" in a and not a.startswith("query="))
-if "headRefOid author{login}" in query and "number" in fields:
+if "headRefOid author{" in query and "number" in fields:
     print(json.dumps(page(f"{fields['owner']}/{fields['name']}#{fields['number']}")))
     sys.exit(0)
 data = {}

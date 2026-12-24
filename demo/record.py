@@ -221,7 +221,7 @@ def fixtures(home):
         json.dump({"sessions": {"orchestrator": {"owner_id": live["orchestrator"][0], "lists": {
             "todos": {"next": 5, "items": [
                 {"id": 1, "text": "ship the settings page on mobile", "assignee": "web-orchestrator", "created": made},
-                {"id": 2, "text": "fix the flaky checkout test", "link": gh + "web/pull/38", "assignee": "fix-flaky-checkout", "created": made},
+                {"id": 2, "text": "fix the flaky checkout test", "link": gh + "payments-api/pull/812", "assignee": "fix-flaky-checkout", "created": made},
                 {"id": 3, "text": "find why last night's staging deploy timed out", "assignee": "staging-deploy-timeout", "created": made},
                 {"id": 4, "text": "tell the team the webhook retries are live", "created": made, "done": iso(NOW - timedelta(minutes=40))}]},
             "ideas": {"next": 3, "items": [

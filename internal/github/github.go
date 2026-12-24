@@ -506,6 +506,7 @@ func runWatch(args []string, checkOnly bool) int {
 			}
 		}
 	}
+	endTicks := func() {} // no more session ticks, once the one running ends
 	if tick != nil && !*once {
 		// Sessions are triaged on their own clock, never after a PR pass:
 		// a pass stalled on GitHub (timeouts, a Mac sleeping through one)
@@ -514,6 +515,7 @@ func runWatch(args []string, checkOnly bool) int {
 		ctx, stopTicks := context.WithCancel(stopped)
 		done := make(chan struct{})
 		go func() { defer close(done); sessionTicks(ctx, *interval, tick) }()
+		endTicks = func() { stopTicks(); <-done }
 		defer func() {
 			stopTicks()
 			if stopped.Err() == nil {
@@ -525,14 +527,25 @@ func runWatch(args []string, checkOnly bool) int {
 			}
 		}()
 	}
-	executable, _ := os.Executable()
-	replaced := watchReplacement(watchBinaryPath(executable, os.Args[0]))
+	restartDue := watchUpgrade()
 	pace := newStreamPace()
 	gapAfter := CatchUpAfter(*interval)
 	for {
 		start := time.Now()
-		if !*once && replaced() {
-			warnWatchUpgrade(start)
+		if !*once && restartDue(start) {
+			// Between passes, so the last one's state and events are saved.
+			// The sessions being closed get their full turn first.
+			untilStopped(stopped, func() {
+				endTicks()
+				if SessionTickDrain != nil {
+					SessionTickDrain()
+				}
+			})
+			if stopped.Err() != nil {
+				state.LogActivity("pr watch: stopped by a signal")
+				return 0
+			}
+			return watchUpgradeExit
 		}
 		pace.fullAt = start.Round(0)
 		if err := watchPass(*author, *owner, start, passOpts{streams: st, gapAfter: gapAfter}); err != nil {

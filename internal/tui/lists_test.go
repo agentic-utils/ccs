@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -545,57 +546,265 @@ func setItem(t *testing.T, list string, id int, f func(*sessions.Item)) {
 	}
 }
 
-// The highlighted item is drawn whole, wrapped under its text; the others
-// stay one line, cut; moving the highlight moves which is whole.
-func TestListHighlightedItemShownInFull(t *testing.T) {
-	m := listModel(t)
-	m.width = 80
-	addAs(t, "boss", "", "first "+words(60)+" first-end", "", "")
-	addAs(t, "boss", "", "second "+words(60)+" second-end", "", "")
-	m = openPop(m)
-	v := strip2(m.View())
-	if !strings.Contains(v, "› ☐ #1 first w01") || !strings.Contains(v, "first-end") {
-		t.Fatalf("the highlighted item, whole:\n%s", v)
-	}
-	if strings.Contains(v, "second-end") || !strings.Contains(v, "  ☐ #2 second w01") {
-		t.Errorf("the other item is one line, cut:\n%s", v)
-	}
-	// Every line of it after the first starts under its text, after "☐ #1 ".
-	l := m.linksView()
-	if len(l.full) < 3 {
-		t.Fatalf("a long item takes several lines: %q", l.full)
-	}
-	indent := 2 + ansi.StringWidth("☐ #1 ")
-	for _, line := range l.full[1:] {
-		plain := ansi.Strip(line)
-		if !strings.HasPrefix(plain, strings.Repeat(" ", indent)) || plain[indent] == ' ' {
-			t.Errorf("line %q isn't indented %d under the text", plain, indent)
+// Every open item is drawn whole, wrapped under its text, highlighted or
+// not; moving the highlight changes no row's height, and the highlighted one
+// is marked on every line, not by colour or by being the only one expanded.
+func TestListOpenItemsShownInFull(t *testing.T) {
+	for _, width := range []int{42, 80, 140} {
+		m := listModel(t)
+		m.width, m.height = width, 90
+		addAs(t, "boss", "", "first "+words(40)+" first_end", "", "")
+		addAs(t, "boss", "", "second "+words(40)+" second_end", "", "")
+		m = openPop(m)
+		m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown}) // focus the first result
+		v := strip2(m.View())
+		for _, want := range []string{"› ☐ #1 first w01", "first_end", "  ☐ #2 second w01", "second_end"} {
+			if !strings.Contains(v, want) {
+				t.Fatalf("%d cols: no %q, both items whole:\n%s", width, want, v)
+			}
 		}
-		if w := ansi.StringWidth(plain); w > l.width-1 {
-			t.Errorf("line %q is %d wide, over %d", plain, w, l.width-1)
+		l := m.linksView()
+		if len(l.full[0]) < 3 || len(l.full[1]) < 3 {
+			t.Fatalf("%d cols: long items take several lines: %q", width, l.full)
 		}
-	}
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown}) // focus the first result
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
-	v = strip2(m.View())
-	if m.linksCursor != 1 || !strings.Contains(v, "second-end") || strings.Contains(v, "first-end") {
-		t.Errorf("↓ shows the second whole and cuts the first again:\n%s", v)
+		// Every line after an item's first starts under its text, after "☐ #1 ".
+		indent := ansi.StringWidth("☐ #1 ")
+		for i, mark := range []string{"│ ", "  "} {
+			for _, line := range l.full[i][1:] {
+				plain := ansi.Strip(line)
+				rest, ok := strings.CutPrefix(plain, mark+strings.Repeat(" ", indent))
+				if !ok || strings.HasPrefix(rest, " ") {
+					t.Errorf("%d cols: line %q isn't %q and the text's indent", width, plain, mark)
+				}
+				if w := ansi.StringWidth(plain); w > l.width-1 {
+					t.Errorf("%d cols: line %q is %d wide, over %d", width, plain, w, l.width-1)
+				}
+			}
+		}
+		m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+		after := m.linksView()
+		if m.linksCursor != 1 || !slices.Equal(after.disp, l.disp) || after.start != l.start {
+			t.Errorf("%d cols: moving the highlight moved the rows: %v then %v", width, l.disp, after.disp)
+		}
+		if v := strip2(m.View()); !strings.Contains(v, "  ☐ #1 first w01") || !strings.Contains(v, "› ☐ #2 second w01") || !strings.Contains(v, "first_end") {
+			t.Errorf("%d cols: ↓ moves only the mark:\n%s", width, v)
+		}
 	}
 }
 
-// Under the highlighted item's text, dim, what the one-line row hides: its
+// fullListModel is boss with an open, a linked and assigned, a blocked and
+// two closed todos, a closed idea, and a child's long, linked item.
+func fullListModel(t *testing.T) model {
+	t.Helper()
+	m := listModel(t)
+	oldP := sessions.ParentsPath
+	dir := t.TempDir()
+	sessions.ParentsPath = func() string { return filepath.Join(dir, "launch-parents.json") }
+	t.Cleanup(func() { sessions.ParentsPath = oldP })
+	if err := sessions.SetParents([]sessions.ParentRec{{Child: "kid", Parent: "boss", ParentID: "o"}}); err != nil {
+		t.Fatal(err)
+	}
+	addAs(t, "boss", "", "paint "+words(30)+" paint_end", "", "")
+	addAs(t, "boss", "", "sweep "+words(30)+" sweep_end", "https://example.com/sweep", "worker-a")
+	addAs(t, "boss", "", "mow "+words(30)+" mow_end", "", "")
+	addAs(t, "boss", "", "rake "+words(30)+" rake_end", "", "")
+	addAs(t, "boss", "", "prune "+words(30)+" prune_end", "", "")
+	addAs(t, "boss", "ideas", "shelve "+words(30)+" shelve_end", "", "")
+	addAs(t, "kid", "", "water "+words(30)+" water_end", "https://example.com/water", "")
+	setItem(t, "todos", 3, func(it *sessions.Item) {
+		it.BlockedBy = []sessions.Blocker{{Text: "dry weather", At: time.Now()}}
+	})
+	me, o := sessions.ListActor{Name: "boss"}, sessions.ListOwner{Name: "boss", ID: "o"}
+	if _, err := sessions.TickItem(me, o, 4, false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sessions.CancelItem(me, o, 5, "no time", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	o.List = "ideas"
+	if _, err := sessions.TickItem(me, o, 1, false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	m.launchLoaded = false
+	m.reloadParents()
+	m.reloadLists()
+	return m
+}
+
+// Own, blocked and children's open items are all whole with their details;
+// closed ones are folded away on every list, then one line each until
+// highlighted.
+func TestListFullItemsAndClosedOnes(t *testing.T) {
+	for _, width := range []int{42, 140} {
+		m := fullListModel(t)
+		m.width, m.height = width, 120
+		m = openPop(m)
+		m.switchTab("list:todos")
+		v := strip2(m.View())
+		for _, want := range []string{"paint_end", "sweep_end", "mow_end", "water_end", "link https://", "assigned to", "@worker-a", "blocked by", "from children", "▸ 2 finished"} {
+			if !strings.Contains(v, want) {
+				t.Errorf("%d cols: no %q:\n%s", width, want, v)
+			}
+		}
+		if strings.Contains(v, "rake") || strings.Contains(v, "prune") {
+			t.Errorf("%d cols: closed items are folded away:\n%s", width, v)
+		}
+		m.linksCursor = len(m.linksShown()) - 1
+		m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+		l := m.linksView()
+		n := len(l.shown)
+		if n != 7 || l.lines(n-1) != 1 || l.lines(n-2) != 1 {
+			t.Fatalf("%d cols: %d rows, closed ones one line each: %v", width, n, l.disp)
+		}
+		m.moveLinks(1)
+		if l := m.linksView(); l.lines(n-2) < 3 || l.lines(n-1) != 1 {
+			t.Errorf("%d cols: a highlighted closed item is whole, the other one line: %v", width, l.disp)
+		}
+		m.switchTab("list:ideas")
+		if rows := m.linksShown(); len(rows) != 1 || rows[0].text != "▸ 1 finished" {
+			t.Errorf("%d cols: closed ideas fold too: %+v", width, rows)
+		}
+	}
+}
+
+// A click on any open item's link line opens it and takes the cursor there;
+// one elsewhere on the item only takes the cursor.
+func TestListClickOnFullItem(t *testing.T) {
+	m := fullListModel(t)
+	m.width, m.height = 140, 90
+	m = openPop(m)
+	at := func(m model, text string) (x, y int) {
+		for row, l := range strings.Split(strip2(m.View()), "\n") {
+			if i := strings.Index(l, text); i >= 0 {
+				return ansi.StringWidth(l[:i]) + 1, row
+			}
+		}
+		t.Fatalf("no %q on screen", text)
+		return 0, 0
+	}
+	click := func(m model, text string) model {
+		x, y := at(m, text)
+		return m.linksMouse(tea.MouseMsg{X: x, Y: y, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	}
+	if got := click(m, "sweep_end"); got.linksCursor != 1 || got.linkPending != "" {
+		t.Errorf("a click on its last text line highlights it: %d %q", got.linksCursor, got.linkPending)
+	}
+	if got := click(m, "https://example.com/sweep"); got.linksCursor != 1 || got.linkPending != "https://example.com/sweep" {
+		t.Errorf("a click on its link opens it: %d %q", got.linksCursor, got.linkPending)
+	}
+	if got := click(m, "https://example.com/water"); got.linksCursor != 3 || got.linkPending != "https://example.com/water" {
+		t.Errorf("a child's too: %d %q", got.linksCursor, got.linkPending)
+	}
+	if got := click(m, "from children"); got.linksCursor != 0 || got.linkPending != "" || !got.linksOpen {
+		t.Errorf("a heading does nothing: %d %q", got.linksCursor, got.linkPending)
+	}
+}
+
+// Paging counts drawn lines: every line of a list of tall items, some taller
+// than the popup, comes into view on the way down and on the way up. A
+// scrollbar click puts the view where it was clicked, the cursor in it.
+func TestListPagingAndScrollbarByLines(t *testing.T) {
+	m := listModel(t)
+	m.width, m.height = 80, 20
+	for i := range 12 {
+		n := 25
+		if i == 5 {
+			n = 110 // an item holds 500 characters
+		}
+		addAs(t, "boss", "", fmt.Sprintf("item %02d %s", i+1, words(n)), "", "")
+	}
+	m = openPop(m)
+	l := m.linksView()
+	total := len(l.disp)
+	if total <= 12 || l.lines(5) <= l.rows {
+		t.Fatalf("%d lines, item 6 takes %d of %d rows", total, l.lines(5), l.rows)
+	}
+	for _, k := range []tea.KeyType{tea.KeyPgDown, tea.KeyPgUp} {
+		seen := map[int]bool{}
+		for range 40 {
+			l := m.linksView()
+			for r := l.start; r < l.end; r++ {
+				seen[r] = true
+			}
+			m, _ = key(m, tea.KeyMsg{Type: k})
+		}
+		want := 11
+		if k == tea.KeyPgUp {
+			want = 0
+		}
+		if m.linksCursor != want {
+			t.Errorf("%v ends on row %d, want %d", k, m.linksCursor, want)
+		}
+		if k == tea.KeyPgDown && len(seen) != total {
+			t.Errorf("paging down showed %d of %d lines", len(seen), total)
+		}
+	}
+	for start := range total - l.rows + 1 {
+		m.linksCursor, m.linksTop, m.linksSub = 0, 0, 0
+		m.scrollLinksTo(start)
+		got := m.linksView()
+		if got.at >= got.end || got.at+got.curLines() <= got.start {
+			t.Fatalf("scrolled to %d, the cursor is out of view", start)
+		}
+		if off := got.start - start; off > l.lines(0) || -off > l.lines(0) {
+			t.Errorf("scrolled to %d, the view starts at %d", start, got.start)
+		}
+	}
+	if l := m.linksView(); l.end != total {
+		t.Errorf("the bottom of the scrollbar shows the end: %d of %d", l.end, total)
+	}
+}
+
+// Open items are wrapped once, not on every frame; a change of width or of
+// what an item says draws it again.
+func TestListFullItemsKept(t *testing.T) {
+	m := fullListModel(t)
+	m = openPop(m)
+	a, b := m.linksView(), m.linksView()
+	if &a.full[1][0] != &b.full[1][0] {
+		t.Error("the same item wrapped again")
+	}
+	m.width = 60
+	if c := m.linksView(); len(c.full[1]) <= len(a.full[1]) {
+		t.Errorf("narrower, it takes more lines: %d then %d", len(a.full[1]), len(c.full[1]))
+	}
+	m.lastScan = map[string]sessions.LiveSession{"k": {Stat: sessions.SessionStat{Name: "kid"}}}
+	if v := strip2(m.View()); strings.Contains(v, "kid (closed)") {
+		t.Errorf("a child that started again still reads closed:\n%s", v)
+	}
+}
+
+func BenchmarkListTabFrame(b *testing.B) {
+	var m model
+	m.width, m.height = 140, 50
+	m.linksTab = "list:todos"
+	m.listPop = newListPopup(sessions.ListOwner{Name: "root"})
+	l := &sessions.List{}
+	for i := range 500 {
+		l.Items = append(l.Items, sessions.Item{ID: i + 1, Text: words(60), Link: "https://example.com/x"})
+	}
+	m.lists.Sessions = map[string]*sessions.SessionLists{"root": {Lists: map[string]*sessions.List{"todos": l}}}
+	b.ReportAllocs()
+	for b.Loop() {
+		if len(m.linksView().disp) < 1000 {
+			b.Fatal("items not in full")
+		}
+	}
+}
+
+// Under an item's text drawn in full, dim, what a one-line row hides: its
 // link, what blocks it, its assignee, when it was ticked, only those it has.
 func TestExpandItemShowsOnlyItsFields(t *testing.T) {
 	plain := func(lines []string) string { return ansi.Strip(strings.Join(lines, "\n")) }
 	bare := sessions.Item{ID: 1, Text: "just text"}
-	lines, link := expandItem(&listDetail{lead: "☐ #1 ", item: bare}, 60)
+	lines, link := expandItem(&listDetail{lead: "☐ #1 ", item: bare}, 60, true)
 	if len(lines) != 1 || link != -1 || plain(lines) != "› ☐ #1 just text" {
 		t.Errorf("an item with nothing else is its text: %q, link line %d", plain(lines), link)
 	}
 	now := time.Now()
 	full := sessions.Item{ID: 2, Text: "with everything", Link: "https://github.com/o/r/pull/9", Assignee: "worker-a",
 		BlockedBy: []sessions.Blocker{{Text: "reviewer approval", At: now}}}
-	lines, link = expandItem(&listDetail{lead: "☐ #2 ", item: full}, 60)
+	lines, link = expandItem(&listDetail{lead: "☐ #2 ", item: full}, 60, true)
 	got := plain(lines)
 	for _, want := range []string{"link https://github.com/o/r/pull/9", `blocked by "reviewer approval"`, "assigned to @worker-a"} {
 		if !strings.Contains(got, want) {
@@ -609,7 +818,7 @@ func TestExpandItemShowsOnlyItsFields(t *testing.T) {
 		t.Errorf("an open item has no ticked line:\n%s", got)
 	}
 	done := sessions.Item{ID: 3, Text: "finished", Done: now, DoneBy: "boss", BlockedBy: full.BlockedBy}
-	got = plain(func() []string { l, _ := expandItem(&listDetail{lead: "☒ #3 ", item: done}, 60); return l }())
+	got = plain(func() []string { l, _ := expandItem(&listDetail{lead: "☒ #3 ", item: done}, 60, false); return l }())
 	if !strings.Contains(got, "ticked "+now.Format("Mon 2 Jan 15:04")) || !strings.Contains(got, "by boss") || strings.Contains(got, "blocked") || strings.Contains(got, "link") {
 		t.Errorf("a done item says when it was ticked, and nothing blocks it:\n%s", got)
 	}
@@ -623,7 +832,7 @@ func TestExpandItemDetailColours(t *testing.T) {
 	now := time.Now()
 	open := sessions.Item{ID: 8, Text: "open one", Link: "https://example.com/x", Assignee: "worker-a",
 		BlockedBy: []sessions.Blocker{{Text: "a review", At: now}}}
-	lines, link := expandItem(&listDetail{lead: "☐ #8 ", item: open}, 60)
+	lines, link := expandItem(&listDetail{lead: "☐ #8 ", item: open}, 60, false)
 	find := func(lines []string, word string) string {
 		for _, l := range lines {
 			if strings.Contains(ansi.Strip(l), word) {
@@ -643,7 +852,7 @@ func TestExpandItemDetailColours(t *testing.T) {
 		t.Errorf("the assignee is in the normal colour after a dim label: %q", l)
 	}
 	done := sessions.Item{ID: 3, Text: "finished", Link: "https://example.com/y", Assignee: "worker-a", Done: now, DoneBy: "boss"}
-	dl, dlink := expandItem(&listDetail{lead: "☒ #3 ", item: done}, 60)
+	dl, dlink := expandItem(&listDetail{lead: "☒ #3 ", item: done}, 60, false)
 	for _, l := range dl[1:] {
 		body := strings.TrimLeft(l, " ")
 		if !strings.HasPrefix(body, "\033[90m") || strings.Contains(l, "\033[39m") || strings.Contains(l, "\033[94;4m") {
@@ -661,7 +870,7 @@ func TestExpandItemDetailColours(t *testing.T) {
 func TestExpandItemNarrow(t *testing.T) {
 	it := sessions.Item{ID: 1, Text: "a " + words(30) + " tail-end"}
 	for _, lead := range []string{"☐ #1 ", "a-long-child-session-name (closed) · ☐ #1 "} {
-		lines, _ := expandItem(&listDetail{lead: lead, item: it}, 29)
+		lines, _ := expandItem(&listDetail{lead: lead, item: it}, 29, true)
 		got := ansi.Strip(strings.Join(lines, "\n"))
 		if !strings.Contains(got, "tail-end") || !strings.Contains(got, "w30") {
 			t.Errorf("lead %q: not whole:\n%s", lead, got)
@@ -701,8 +910,8 @@ func TestListExpandedItemStaysInView(t *testing.T) {
 		t.Errorf("the long item's first and last lines in view:\n%s", v)
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
-	if v := strip2(m.View()); m.linksCursor != 20 || strings.Contains(v, "long-end") || !strings.Contains(v, "› ☐ #21 item 21") {
-		t.Errorf("moving on collapses it:\n%s", v)
+	if v := strip2(m.View()); m.linksCursor != 20 || !strings.Contains(v, "long-end") || !strings.Contains(v, "› ☐ #21 item 21") {
+		t.Errorf("moving on leaves it whole:\n%s", v)
 	}
 
 	// A list with three rows: the item scrolls within itself.
@@ -732,8 +941,8 @@ func TestListExpandedItemStaysInView(t *testing.T) {
 	}
 }
 
-// A blocked open item says so on its one-line row, in words as well as the
-// box's colour, so it reads with NO_COLOR; the highlighted one says by what.
+// A blocked open item says so on its row, in words as well as the box's
+// colour, so it reads with NO_COLOR, and by what under its text.
 func TestListBlockedItemsMarked(t *testing.T) {
 	m := listModel(t)
 	addAs(t, "boss", "", "free to do", "", "")
@@ -865,7 +1074,7 @@ func TestListCancelledItemDrawn(t *testing.T) {
 		}
 	}
 	it := savedList(sessions.DefaultList).Sorted()[1]
-	got := ansi.Strip(strings.Join(func() []string { l, _ := expandItem(&listDetail{lead: "⊘ #2 ", item: it}, 60); return l }(), "\n"))
+	got := ansi.Strip(strings.Join(func() []string { l, _ := expandItem(&listDetail{lead: "⊘ #2 ", item: it}, 60, true); return l }(), "\n"))
 	for _, want := range []string{"cancelled " + at.Format("Mon 2 Jan 15:04"), "by boss", "reason: superseded by #3"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("details lack %q:\n%s", want, got)

@@ -25,8 +25,9 @@ import (
 // linksView): a filter box, a cursor, its place n/N beside the tabs; Enter
 // opens a link, on a PR shows or hides its details (prdetails.go; ^X O
 // opens it), and on a list, which is read only, the highlighted item's
-// link if it has one. A list's highlighted item is drawn in full
-// (expandItem). The PRs and
+// link if it has one. A list's open items are all drawn in full
+// (expandItem), its closed ones folded away, then one line each until
+// highlighted. The PRs and
 // list tabs count the same thing, the open ones, own and children's. Tab /
 // Shift+Tab switch tabs, as do ←/→ while the filter is empty, and a click on
 // a tab. Each tab keeps its own filter and cursor while the popup is open.
@@ -231,9 +232,9 @@ func (m model) popKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.moveLinks(-1)
 		}
 	case "pgup":
-		m.moveLinks(-m.linksView().rows)
+		m.pageLinks(-1)
 	case "pgdown":
-		m.moveLinks(m.linksView().rows)
+		m.pageLinks(1)
 	case "enter":
 		if rows := m.linksShown(); len(rows) > 0 && m.toggleFinished(rows, min(max(m.linksCursor, 0), len(rows)-1)) {
 			return m, nil

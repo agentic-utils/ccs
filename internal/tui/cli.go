@@ -271,7 +271,8 @@ Key bindings:
                   (left/right on a link tab only while its filter is empty).
                   A link tab filters as you type, Enter opens (on a PR,
                   shows its details; again hides them); a list's tab
-                  is read only (up/down scroll a long one): a session keeps
+                  is read only, open items in full and finished ones
+                  folded (up/down scroll a long one): a session keeps
                   its own lists, so message it to change one. Opens on the
                   tab last used. On a PR row, Ctrl+X then M merges (a merge
                   commit when it's ready, auto-merge while checks run, and

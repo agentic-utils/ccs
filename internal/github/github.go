@@ -852,6 +852,10 @@ var SessionTickDrain func()
 // afterPass runs what follows a successful pass: the status line files,
 // the list items' PR blockers that have cleared, then the nudges.
 func afterPass(nudge bool) {
+	// Also with --no-auto-claim, and for Slack threads.
+	if err := CarryClaims(); err != nil {
+		state.LogActivity("pr watch: couldn't carry a restarted session's claims over: %v", err)
+	}
 	logStatusLines("", time.Now())
 	clearPRBlockers(time.Now())
 	if nudge {
@@ -2419,10 +2423,14 @@ var AutoClaim = true
 // a claimed event for each. Only Claude Code sessions: the transcripts read
 // for who opened what are theirs.
 func claimOpeners(st *PRWatchState, now time.Time) []PREvent {
+	if err := CarryClaims(); err != nil { // a restarted session's own come first
+		state.LogActivity("pr watch: couldn't carry a restarted session's claims over: %v", err)
+	}
+	restarting := heldPRs(now)
 	want := map[string]PRClaim{}
 	var live map[int]PRClaim
 	for u, p := range st.PRs {
-		if p.State != "open" || p.OpenedBy == nil {
+		if p.State != "open" || p.OpenedBy == nil || restarting[u] {
 			continue
 		}
 		if live == nil {
@@ -2695,6 +2703,9 @@ func Claim(pr string, release bool, now time.Time) (string, error) {
 // it runs. The name must be one running session's. With take, a PR or thread
 // another running session owns moves to it, and that session is told.
 func ClaimAs(pr, name string, release, take bool, now time.Time) (string, error) {
+	if err := CarryClaims(); err != nil {
+		state.LogActivity("ccs claim: couldn't carry a restarted session's claims over: %v", err)
+	}
 	if IsThreadRef(pr) {
 		return claimThread(pr, name, release, take, now)
 	}

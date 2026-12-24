@@ -64,6 +64,17 @@ func notClaude(pid int) string {
 // leaves claims as they are.
 var MoveClaims func(from, to string) ([]string, error)
 
+// A restart's part in the claims registry, set by the github package as
+// MoveClaims is: HoldClaims keeps a copy of the claims session id's process
+// pid holds, before it is stopped; CarryClaims gives every held session that
+// runs again its claims back; DropHeldClaims forgets id's, when it wasn't
+// stopped after all.
+var (
+	HoldClaims     func(id string, pid int) error
+	CarryClaims    func() error
+	DropHeldClaims func(id string)
+)
+
 // parentOf finds child's running parent, or says why there is none to hand
 // over to. id is child's session id, "" when the caller has only its name
 // (looked up when a record is kept by id). Nothing is sent or stopped

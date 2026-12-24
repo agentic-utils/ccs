@@ -438,10 +438,21 @@ var launch = LaunchSession
 // stopAndResume stops t (unless it already exited, then only its tab is
 // closed) and resumes its conversation in a new tab. A failed resume is
 // tried once more; if that fails too, the error says how to bring it back.
+//
+// Its PR and Slack thread claims go to the new process: a claim ends with
+// the process that made it, and this is still the same session.
 func stopAndResume(o RestartOpts, t restartTarget, exited bool) (string, error) {
+	if HoldClaims != nil {
+		if err := HoldClaims(t.id, t.pid); err != nil {
+			state.LogActivity("restart %s: couldn't keep its claims for the resumed session: %v", o.Name, err)
+		}
+	}
 	if exited {
 		CloseTab(t.tty)
 	} else if _, err := CloseSession(o.Name, t.pid, t.id); err != nil && proc.PIDAlive(t.pid) {
+		if DropHeldClaims != nil {
+			DropHeldClaims(t.id)
+		}
 		return "", fmt.Errorf("couldn't stop %s, so it wasn't restarted: %v", o.Name, err)
 	} else if err != nil {
 		state.LogActivity("restart %s: stopped, but %v", o.Name, err) // its tab, most likely: the resume goes on
@@ -475,6 +486,11 @@ func stopAndResume(o RestartOpts, t restartTarget, exited bool) (string, error) 
 			agent = " --" + strings.ToLower(t.agent())
 		}
 		return "", fmt.Errorf("stopped %s, but couldn't resume it: %v. Bring it back with: ccs launch%s --name %s --resume %s --cwd %s%s", o.Name, err, agent, o.Name, t.id, proc.ShellQuote(t.cwd), accountFlag(t.account))
+	}
+	if CarryClaims != nil { // one still starting gets them from ccs watch, once it registers
+		if err := CarryClaims(); err != nil {
+			state.LogActivity("restart %s: couldn't give it its claims back: %v", o.Name, err)
+		}
 	}
 	return fmt.Sprintf("restarted %s (was pid %d): %s", o.Name, t.pid, l.Text(o.Name)), nil
 }

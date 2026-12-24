@@ -4202,7 +4202,7 @@ func (m model) shortcuts() [][2]string {
 	add(m.notify == notifyMac, "^T R", "stop notifying when a session waits on you")
 	add(!m.autoUpdate, "^T I", "install ccs updates on their own once you're away")
 	add(m.autoUpdate, "^T I", "stop installing ccs updates on their own")
-	add(!m.restartOutdated, "^T K", "auto-restart: restart idle sessions onto a newer Claude Code")
+	add(!m.restartOutdated, "^T K", "auto-restart idle sessions for a newer Claude Code")
 	add(m.restartOutdated, "^T K", "turn auto-restart off: no restarts for a newer Claude Code")
 	add(true, "^T V", "Remote Control: on now in this or every running session, or at launch")
 	add(true, paletteKey, "commands: find any action by typing, and run it")

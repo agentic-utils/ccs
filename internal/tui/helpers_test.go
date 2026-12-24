@@ -119,7 +119,7 @@ func TestMain(m *testing.M) {
 	sessions.ClearInput = func(sessions.Terminal) error { return nil }
 	sessions.ClearDelay = 0
 	sessions.CheckLaunchShell = func() error { return nil }
-	sessions.CloseTab = func(string) bool { return false }
+	sessions.CloseTab = func(sessions.Tab) sessions.TabClose { return sessions.TabNotFound }
 	sessions.FocusTTY = func(string, bool) bool { return false }
 	sessions.OrderTabs = func([]string) (int, error) { return 0, errors.New("tests move no tabs") }
 	focusPID = func(int, bool) bool { return false }

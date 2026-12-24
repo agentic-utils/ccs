@@ -33,14 +33,20 @@ var FindTerminal = func(pid int) Terminal {
 	if err != nil || tty == "" || tty == "??" {
 		return Terminal{}
 	}
-	tty = "/dev/" + tty
-	if os.Getenv("TMUX") != "" {
-		panes, err := proc.RunBounded(5*time.Second, nil, "tmux", "list-panes", "-a", "-F", "#{pane_tty} #{pane_id}")
-		if target := TmuxPaneForTTY(string(panes), tty); err == nil && target != "" {
-			return Terminal{"tmux pane", target}
-		}
+	return terminalOn("/dev/" + tty)
+}
+
+// terminalOn is the terminal on tty, for a ccs in tmux or iTerm. tmux is
+// asked first even without $TMUX: a ccs in an iTerm tab can type into a
+// session in tmux, and iTerm has no such tty.
+func terminalOn(tty string) Terminal {
+	if os.Getenv("TMUX") == "" && !InITerm() {
+		return Terminal{}
 	}
-	if InITerm() {
+	if p, _ := paneOn(nil, tty); p != nil {
+		return Terminal{"tmux pane", p.id}
+	}
+	if InITerm() && mayBeITerm(tty) {
 		return Terminal{"iTerm tab", tty}
 	}
 	return Terminal{}

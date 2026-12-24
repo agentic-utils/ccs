@@ -71,7 +71,7 @@ func stuckClose(t *testing.T, onTerm func(pid int)) (pid int, id string, sent *[
 		}
 		return nil
 	}
-	CloseTab = func(tty string) bool { closed = append(closed, tty); return true }
+	CloseTab = func(t Tab) TabClose { closed = append(closed, t.TTY); return TabClosed }
 	rec, _ := json.Marshal(OpenRecord{Boot: "b", Sessions: []string{"id-other", id}})
 	os.WriteFile(OpenRecordPath, rec, 0o600)
 	return pid, id, &signals, &closed

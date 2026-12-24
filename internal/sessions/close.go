@@ -212,6 +212,7 @@ func closeGracefulHold(name, id string, timeout time.Duration, onSent func(pid i
 	if tty == "" {
 		return "", g, fmt.Errorf("%s (pid %d) has no terminal: an app or claude --bg started it, close it there", name, pid)
 	}
+	tab := FindTab(tty) // while it runs: should it exit by itself, its pane may go too
 	path := transcriptOf(f.SessionID)
 	var offset int64
 	if info, err := os.Stat(path); err == nil {
@@ -282,7 +283,7 @@ func closeGracefulHold(name, id string, timeout time.Duration, onSent func(pid i
 		return "", g, fmt.Errorf("%s (pid %d): %s, and the process now runs another conversation, so nothing was stopped", name, pid, how)
 	}
 	if !proc.PIDAlive(pid) {
-		CloseTab(tty)
+		CloseTab(tab)
 		return fmt.Sprintf("%s (pid %d): %s%s", name, pid, how, said), g, nil
 	}
 	if hold != nil {

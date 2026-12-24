@@ -45,7 +45,8 @@ func TestMain(m *testing.M) {
 	OpenLaunchTab = func(string) (string, error) { return "", errors.New("tests open no tabs") }
 	RetypeLauncher = func(string, string) error { return errors.New("tests type into no tabs") }
 	CheckLaunchShell = func() error { return nil }
-	CloseTab = func(string) bool { return false }
+	CloseTab = func(Tab) TabClose { return TabNotFound }
+	ttyGone = func(string) bool { return false } // the made-up ttys of tests all exist
 	FocusTTY = func(string, bool) bool { return false }
 	TmuxRun = func(...string) (string, error) { return "", errors.New("tests run no tmux") }
 	ITermAPI = func() (iTermAPI, error) { return nil, errors.New("tests talk to no iTerm") }

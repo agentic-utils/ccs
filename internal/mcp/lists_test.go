@@ -275,3 +275,30 @@ func TestListToolsBlockedBy(t *testing.T) {
 		t.Errorf("[] unblocks: %q %v", out, err)
 	}
 }
+
+// Notes go in with list_add and list_edit and come back whole from
+// list_items; a tool's answer and the tree only say there are some.
+func TestListToolsNotes(t *testing.T) {
+	listSetup(t, sessions.Caller{Name: "worker", ID: "id-w"}, true)
+	out, err := listTool(t, "list_add", map[string]any{"text": "ship the release", "notes": "commit abc\nthen tag it"})
+	if err != nil || !strings.Contains(out, "ship the release · has notes") || strings.Contains(out, "commit abc") {
+		t.Fatalf("add: %q %v", out, err)
+	}
+	out, _ = listTool(t, "list_items", nil)
+	if !strings.Contains(out, "  #1 ☐ ship the release\n      notes: commit abc\n        then tag it\n") {
+		t.Errorf("list_items gives them back:\n%s", out)
+	}
+	if err := sessions.SetParents([]sessions.ParentRec{{Child: "worker", Parent: "boss"}}); err != nil {
+		t.Fatal(err)
+	}
+	out, _ = listTool(t, "list_items", map[string]any{"session": "boss", "tree": true})
+	if !strings.Contains(out, "#1 ☐ ship the release · has notes") || strings.Contains(out, "commit abc") {
+		t.Errorf("the tree only says so:\n%s", out)
+	}
+	if out, err := listTool(t, "list_edit", map[string]any{"id": 1, "notes": ""}); err != nil || strings.Contains(out, "notes") {
+		t.Errorf("empty clears them: %q %v", out, err)
+	}
+	if _, err := listTool(t, "list_add", map[string]any{"text": strings.Repeat("x", 121)}); err == nil || !strings.Contains(err.Error(), "in notes") {
+		t.Errorf("a long text is refused, pointing at notes: %v", err)
+	}
+}

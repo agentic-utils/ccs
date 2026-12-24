@@ -21,24 +21,31 @@ import (
 // nudge counted blocked items as work to do again.
 //
 // Two guards. An Item keeps any JSON field this build doesn't know and
-// writes it back (extra), so from here on a field added later survives an
-// older writer. And every save also writes each open item's blockers to
-// list-blockers.json, which no older ccs reads or writes; LoadLists puts
-// them back on an open item that has lost them, matched by owner (by name,
-// else owner id), list, item id and created time. Only a ccs that knows
-// blockers clears one, and it rewrites both files when it does.
+// writes it back (extra), so a field added later survives any writer from
+// v0.250.1 on. And every save also writes each open item's blockers to
+// list-blockers.json and every item's notes to list-notes.json, which no
+// ccs from before that field reads or writes; LoadLists puts them back on an
+// item that has lost them, matched by owner (by name, else owner id), list,
+// item id and created time. Only a ccs that knows the field clears it, and
+// it rewrites both files when it does. A file per field, since a ccs that
+// knows one field and not the next rewrites the files it knows.
 
-// BlockersPath is list-blockers.json beside lists.json. Stubbed in tests.
-var BlockersPath = func() string { return filepath.Join(filepath.Dir(ListsPath()), "list-blockers.json") }
+// BlockersPath is list-blockers.json beside lists.json, NotesPath
+// list-notes.json. Stubbed through ListsPath in tests.
+var (
+	BlockersPath = func() string { return filepath.Join(filepath.Dir(ListsPath()), "list-blockers.json") }
+	NotesPath    = func() string { return filepath.Join(filepath.Dir(ListsPath()), "list-notes.json") }
+)
 
-// blockersFile is every open item's blockers, by owner (lists.json's key).
-type blockersFile struct {
-	Owners map[string]*blockersOwner `json:"owners"`
+// keptFile is one field of the items that have it, by owner (lists.json's
+// key).
+type keptFile[V any] struct {
+	Owners map[string]*keptOwner[V] `json:"owners"`
 }
 
-type blockersOwner struct {
-	OwnerID string                             `json:"owner_id,omitempty"`
-	Lists   map[string]map[string]blockersKept `json:"lists"` // list -> item id -> its blockers
+type keptOwner[V any] struct {
+	OwnerID string                  `json:"owner_id,omitempty"`
+	Lists   map[string]map[string]V `json:"lists"` // list -> item id -> its field
 }
 
 type blockersKept struct {
@@ -46,61 +53,95 @@ type blockersKept struct {
 	BlockedBy []Blocker `json:"blocked_by"`
 }
 
-// blockersOf is lf's open items' blockers as list-blockers.json keeps them.
-func blockersOf(lf ListsFile) blockersFile {
-	out := blockersFile{Owners: map[string]*blockersOwner{}}
+type notesKept struct {
+	Created time.Time `json:"created"`
+	Notes   string    `json:"notes"`
+}
+
+// saveBlockers writes lf's open items' blockers to list-blockers.json,
+// under the lists lock.
+func saveBlockers(lf ListsFile) {
+	saveKept(lf, BlockersPath(), "blockers", func(it Item) (blockersKept, bool) {
+		return blockersKept{Created: it.Created, BlockedBy: it.BlockedBy}, it.Open() && len(it.BlockedBy) > 0
+	})
+}
+
+// saveNotes writes lf's items' notes to list-notes.json, under the lists
+// lock.
+func saveNotes(lf ListsFile) {
+	saveKept(lf, NotesPath(), "notes", func(it Item) (notesKept, bool) {
+		return notesKept{Created: it.Created, Notes: it.Notes}, it.Notes != ""
+	})
+}
+
+// saveKept writes what pick gives of each item (false: nothing to keep) to
+// path. If that fails the file is removed, so a stale copy can never put
+// back what has since been cleared.
+func saveKept[V any](lf ListsFile, path, what string, pick func(Item) (V, bool)) {
+	out := keptFile[V]{Owners: map[string]*keptOwner[V]{}}
 	for owner, s := range lf.Sessions {
 		for kind, l := range s.Lists {
 			for _, it := range l.Items {
-				if !it.Open() || len(it.BlockedBy) == 0 {
+				v, ok := pick(it)
+				if !ok {
 					continue
 				}
 				o := out.Owners[owner]
 				if o == nil {
-					o = &blockersOwner{OwnerID: s.OwnerID, Lists: map[string]map[string]blockersKept{}}
+					o = &keptOwner[V]{OwnerID: s.OwnerID, Lists: map[string]map[string]V{}}
 					out.Owners[owner] = o
 				}
 				if o.Lists[kind] == nil {
-					o.Lists[kind] = map[string]blockersKept{}
+					o.Lists[kind] = map[string]V{}
 				}
-				o.Lists[kind][strconv.Itoa(it.ID)] = blockersKept{Created: it.Created, BlockedBy: it.BlockedBy}
+				o.Lists[kind][strconv.Itoa(it.ID)] = v
 			}
 		}
 	}
-	return out
-}
-
-// saveBlockers writes lf's blockers to list-blockers.json, under the lists
-// lock. If that fails the file is removed, so a stale copy can never put
-// back a blocker that has since cleared.
-func saveBlockers(lf ListsFile) {
-	path := BlockersPath()
-	if err := writeListsFile(path, blockersOf(lf)); err != nil {
-		state.LogActivity("list blockers: not kept beside lists.json: %v", err)
+	if err := writeListsFile(path, out); err != nil {
+		state.LogActivity("list %s: not kept beside lists.json: %v", what, err)
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			state.LogActivity("list blockers: stale copy not removed: %v", err)
+			state.LogActivity("list %s: stale copy not removed: %v", what, err)
 		}
 	}
 }
 
-// restoreBlockers puts back the blockers an older ccs dropped: on each open
-// item with none, those list-blockers.json keeps for the same owner, list,
-// id and created time. Whether any came back.
-func restoreBlockers(lf *ListsFile) bool {
-	data, err := os.ReadFile(BlockersPath())
+// restoreBlockers puts back the blockers an older ccs dropped, on each open
+// item with none.
+func restoreBlockers(lf *ListsFile) {
+	restoreKept(lf, BlockersPath(), func(it *Item, k blockersKept) {
+		if it.Open() && len(it.BlockedBy) == 0 && k.Created.Equal(it.Created) {
+			it.BlockedBy = k.BlockedBy
+		}
+	})
+}
+
+// restoreNotes puts back the notes an older ccs dropped, on each item with
+// none, closed ones too: one may be reopened.
+func restoreNotes(lf *ListsFile) {
+	restoreKept(lf, NotesPath(), func(it *Item, k notesKept) {
+		if it.Notes == "" && k.Created.Equal(it.Created) {
+			it.Notes = k.Notes
+		}
+	})
+}
+
+// restoreKept calls put on each item path keeps something for, under the
+// same owner (by name, else owner id), list and id.
+func restoreKept[V any](lf *ListsFile, path string, put func(*Item, V)) {
+	data, err := os.ReadFile(path)
 	if err != nil {
-		return false
+		return
 	}
-	var kept blockersFile
-	if json.Unmarshal(data, &kept) != nil || len(kept.Owners) == 0 {
-		return false
+	var kept keptFile[V]
+	if json.Unmarshal(data, &kept) != nil {
+		return
 	}
-	restored := false
 	for owner, s := range lf.Sessions {
 		o := kept.Owners[owner]
 		if o == nil && s.OwnerID != "" {
 			for _, c := range kept.Owners {
-				if c.OwnerID == s.OwnerID {
+				if c != nil && c.OwnerID == s.OwnerID {
 					o = c
 					break
 				}
@@ -112,18 +153,12 @@ func restoreBlockers(lf *ListsFile) bool {
 		for kind, l := range s.Lists {
 			byID := o.Lists[kind]
 			for i := range l.Items {
-				it := &l.Items[i]
-				if !it.Open() || len(it.BlockedBy) > 0 {
-					continue
-				}
-				if k, ok := byID[strconv.Itoa(it.ID)]; ok && k.Created.Equal(it.Created) && len(k.BlockedBy) > 0 {
-					it.BlockedBy = k.BlockedBy
-					restored = true
+				if k, ok := byID[strconv.Itoa(l.Items[i].ID)]; ok {
+					put(&l.Items[i], k)
 				}
 			}
 		}
 	}
-	return restored
 }
 
 // itemFields is the JSON names Item's own fields use.

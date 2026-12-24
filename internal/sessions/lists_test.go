@@ -206,7 +206,7 @@ func TestListsCleanWhatEnters(t *testing.T) {
 	for _, bad := range []struct{ text, link, assignee string }{
 		{"", "", ""},
 		{"   \n ", "", ""},
-		{strings.Repeat("x", itemTextMax+1), "", ""},
+		{strings.Repeat("x", itemTitleMax+1), "", ""},
 		{"ok", "javascript:alert(1)", ""},
 		{"ok", "not a url", ""},
 		{"ok", "https://", ""},

@@ -48,7 +48,7 @@ func todosStep(to string, held bool) string {
 	}
 	b.WriteString(". Don't skip this or leave it for last.")
 	if held {
-		b.WriteString(" Anything still open when you go idle keeps this session running until the user decides what to do with it, so don't leave items open that you could settle now.")
+		b.WriteString(" Anything still open when you go idle keeps this session running until the user decides what to do with it, so don't leave items open that you could settle now. The user reads what you leave open: make its text one plain sentence saying what is left and for what, with the detail in its notes (list_edit).")
 	}
 	return b.String()
 }

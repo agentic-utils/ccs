@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -53,14 +54,30 @@ func openPop(m model) model {
 
 func savedList(kind string) *sessions.List { return sessions.LoadLists().Sessions["boss"].List(kind) }
 
-// addAs puts an item on owner's list as owner itself, as its list tools do.
+// addAs puts an item on owner's list as owner itself, as its list tools do,
+// or, with a text longer than they take now, as an older ccs did.
 func addAs(t *testing.T, owner, list, text, link, assignee string) {
 	t.Helper()
 	o := sessions.ListOwner{Name: owner, List: list}
 	if owner == "boss" {
 		o.ID = "o"
 	}
-	if _, err := sessions.AddItem(sessions.ListActor{Name: owner}, o, text, link, assignee, time.Now()); err != nil {
+	title := text
+	if len(text) > 120 {
+		title = "long"
+	}
+	it, err := sessions.AddItem(sessions.ListActor{Name: owner}, o, title, link, assignee, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if title == text {
+		return
+	}
+	if err := sessions.WithLists(func(l *sessions.ListsFile) bool {
+		items := l.Sessions[owner].List(cmp.Or(list, sessions.DefaultList)).Items
+		items[slices.IndexFunc(items, func(i sessions.Item) bool { return i.ID == it.ID })].Text = text
+		return true
+	}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -771,7 +788,7 @@ func TestListPagingAndScrollbarByLines(t *testing.T) {
 	for i := range 12 {
 		n := 25
 		if i == 5 {
-			n = 110 // an item holds 500 characters
+			n = 110 // an older ccs took 500 characters
 		}
 		addAs(t, "boss", "", fmt.Sprintf("item %02d %s", i+1, words(n)), "", "")
 	}
@@ -1212,5 +1229,67 @@ func BenchmarkListTabScroll(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+// An item's notes are drawn dim under it while it's highlighted, last, so
+// its other lines stay put; otherwise a mark says there are some. The filter
+// finds them either way, and the preview's Todos block never shows them.
+func TestListNotesUnderTheHighlighted(t *testing.T) {
+	for _, width := range []int{42, 80, 120} {
+		m := listModel(t)
+		m.width, m.height = width, 40
+		addAs(t, "boss", "", "Ship the release", "https://example.com/r", "")
+		addAs(t, "boss", "", "Water the plants", "", "")
+		setItem(t, "todos", 1, func(it *sessions.Item) { it.Notes = "commit abc\n\nthen " + words(30) + " notes_end" })
+		m = openPop(m)
+		m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+		l := m.linksView()
+		lines := func(m model) int { l := m.linksView(); return l.end - l.start + l.pad } // the key hints may wrap when narrow
+		tall := lines(m)
+		on := ansi.Strip(strings.Join(l.full[0], "\n"))
+		if !strings.Contains(on, "› ☐ #1 Ship the release\n│      link https://example.com/r\n│      notes commit abc\n") || !strings.Contains(on, "notes_end") || strings.Contains(on, "·") {
+			t.Errorf("%d cols: highlighted:\n%s", width, on)
+		}
+		for _, line := range l.full[0] {
+			if w := ansi.StringWidth(line); w > l.width-1 {
+				t.Errorf("%d cols: %q is %d wide", width, ansi.Strip(line), w)
+			}
+			if strings.Contains(line, "w01") && !strings.Contains(line, detailDim) {
+				t.Errorf("%d cols: notes aren't dim: %q", width, line)
+			}
+		}
+		m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+		if lines(m) != tall || m.linksView().pad == 0 {
+			t.Errorf("%d cols: the list changed height with the notes: %d then %d", width, tall, lines(m))
+		}
+		off := ansi.Strip(strings.Join(m.linksView().full[0], "\n"))
+		if off != "  ☐ #1 Ship the release · notes\n       link https://example.com/r" {
+			t.Errorf("%d cols: not highlighted:\n%s", width, off)
+		}
+		if v := strip2(strings.Join(m.todoLines(m.filtered[m.cursor].conv, 100), "\n")); strings.Contains(v, "commit") || strings.Contains(v, "notes") {
+			t.Errorf("%d cols: the Todos block has titles only:\n%s", width, v)
+		}
+		if m = listType(m, "abc"); len(m.linksShown()) != 1 {
+			t.Errorf("%d cols: the filter finds notes: %+v", width, m.linksShown())
+		}
+	}
+}
+
+// A clicked item stays under the pointer when the notes above it go.
+func TestListClickHoldsTheRow(t *testing.T) {
+	m := listModel(t)
+	m.width, m.height = 80, 24
+	for i := range 20 {
+		addAs(t, "boss", "", fmt.Sprintf("item %02d", i+1), "", "")
+	}
+	setItem(t, "todos", 10, func(it *sessions.Item) { it.Notes = "one\ntwo\nthree" })
+	m = openPop(m)
+	m.linksCursor, m.linksTop = 9, 5
+	l := m.linksView()
+	at := l.first[11] - l.start
+	m.openLinkAt(11)
+	if l := m.linksView(); m.linksCursor != 11 || l.at-l.start != at {
+		t.Errorf("row %d moved to %d", at, l.at-l.start)
 	}
 }

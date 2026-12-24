@@ -94,7 +94,7 @@ func mcpHandle(method string, params json.RawMessage, load mcpSource) (any, map[
 				"launch_session starts a named session in a new iTerm tab or tmux window and close_session stops one and closes its tab; restart_session stops one and resumes it in a new tab (your own once your turn ends). A session you launch is your child, and adopt_session moves one under you (or another session). " +
 				"list_prs lists the user's open PRs with the session that owns each (or with merged, the recent merges and who merged them); claim_pr records the owner of a PR or a Slack thread, list_claims says who owns one, and depends the order PRs must merge in. " +
 				"send_message messages another running session by name, whatever its agent (Claude Code, Codex or agy), as this session; read_messages returns messages sent to this session that didn't arrive in its conversation (always so for agy): call it when your brief or a message says to. " +
-				"list_items, list_add, list_done, list_cancel, list_edit and list_drop keep your own lists (todos by default, or any name such as ideas), kept under your session name (an orchestrator keeps its plan on its todos); pass session to read another's, or to tick an item it assigned you. " +
+				"list_items, list_add, list_done, list_cancel, list_edit and list_drop keep your own lists (todos by default, or any name such as ideas), kept under your session name (an orchestrator keeps its plan on its todos); an item's text is a short plain title the user reads, and your working detail goes in its notes; pass session to read another's, or to tick an item it assigned you. " +
 				"profile_ccs records a CPU, heap or trace profile of a running ccs (the TUI by default) that stops by itself.",
 		}, nil
 	case "ping":

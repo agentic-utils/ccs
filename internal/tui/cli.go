@@ -274,8 +274,8 @@ Key bindings:
                   A link tab filters as you type, Enter opens (on a PR,
                   shows its details; again hides them); a list's tab
                   is read only, open items in full and finished ones
-                  folded (up/down scroll a long one): a session keeps
-                  its own lists, so message it to change one. Opens on the
+                  folded (up/down scroll a long one), the highlighted
+                  one's notes under it: a session keeps its own lists, so message it to change one. Opens on the
                   tab last used. On a PR row, Ctrl+X then M merges (a merge
                   commit when it's ready, auto-merge while checks run, and
                   when branch protection holds it, asks y/n in red to merge

@@ -103,7 +103,7 @@ func todoNudgeText(r TriageRow, open []sessions.Item) string {
 		}
 		fmt.Fprintf(&b, "  #%d %s\n", t.ID, cut(t.Text, 160))
 	}
-	b.WriteString("Work on one now. If one can't move until something else happens, mark it blocked with list_edit blocked_by (\"#3\", \"session#3\", a PR address, or a few words such as \"reviewer approval\"), so it stops counting; tick or drop any that are done or no longer wanted. If you're waiting on purpose until a known time, use wait_until.")
+	b.WriteString("Work on one now. If one can't move until something else happens, mark it blocked with list_edit blocked_by (\"#3\", \"session#3\", a PR address, or a few plain words on who or what you wait for, such as \"Sam's approval of the registry change\"), so it stops counting; tick or drop any that are done or no longer wanted. If you're waiting on purpose until a known time, use wait_until. Keep each item's text a plain sentence the user can read, with your working detail in its notes (list_edit).")
 	return b.String()
 }
 

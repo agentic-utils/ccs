@@ -41,7 +41,7 @@ type Blocker struct {
 
 const (
 	blockersMax     = 10                 // per item
-	blockerTextMax  = 200                // runes in a free-text blocker
+	blockerTextMax  = 80                 // runes in a free-text blocker, when it's set (checkText)
 	blockerTextKeep = 7 * 24 * time.Hour // a free-text blocker clears itself this long after it was set
 )
 
@@ -69,15 +69,21 @@ func ParseBlocker(s string, now time.Time) (Blocker, error) {
 	case strings.HasPrefix(s, "https://github.com/") && strings.Contains(s, "/pull/"):
 		return b, fmt.Errorf("blocker %q: give a PR as https://github.com/owner/repo/pull/N", s)
 	default:
-		if n := utf8.RuneCountInString(s); n > blockerTextMax {
-			return b, fmt.Errorf("blocker is %d characters, over %d: say what it waits on in a few words", n, blockerTextMax)
-		}
 		b.Text = s
 	}
 	if b.Text == "" && b.PR == "" && b.ID <= 0 {
 		return b, fmt.Errorf("blocker %q: an item id starts at 1", s)
 	}
 	return b, nil
+}
+
+// checkText refuses words over blockerTextMax: for a blocker being set, not
+// one an item already has.
+func (b Blocker) checkText() error {
+	if n := utf8.RuneCountInString(b.Text); n > blockerTextMax {
+		return fmt.Errorf("blocked_by is %d characters, over %d: say in a few plain words who or what is awaited, and put the detail in notes", n, blockerTextMax)
+	}
+	return nil
 }
 
 // ParseBlockers reads every entry, dropping repeats; nil for none.

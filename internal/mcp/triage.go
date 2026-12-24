@@ -494,7 +494,7 @@ var startingTabs = sessions.StartingTabs
 // withStarting adds a row for each launched tab that still runs its
 // launcher with no session registered from it, which no scan of the running
 // sessions finds: past sessions.StartingGrace it is stuck at a question in
-// its tab (folder trust, say), so it waits on the user; before that it is
+// its tab (startingTab.asks), so it waits on the user; before that it is
 // still starting up. A resume still starting (a tab with a session id) is
 // one too, named from convs (startingNamed). A name or session that already
 // has a row is left alone.
@@ -516,7 +516,7 @@ func withStarting(rows []TriageRow, convs []transcript.Conversation, now time.Ti
 		d := max(now.Sub(t.Since), 0)
 		r := TriageRow{Name: t.Name, Session: t.SessionID, Cwd: t.Cwd, Kind: t.Kind, Parent: startingParent(parents, t.Name, t.SessionID), Idle: shortAgo(d), IdleSeconds: int64(d.Seconds()), IdleSince: t.Since.UTC().Format(time.RFC3339), Status: "starting"}
 		if t.Stuck(now) {
-			r.Bucket, r.Reason = BucketWaitingOnUser, "stuck before registering: answer it in its tab ("+t.TTY+"), most likely a folder-trust question"
+			r.Bucket, r.Reason = BucketWaitingOnUser, "stuck before registering: answer it in its tab ("+t.TTY+"), most likely "+t.asks.String()
 		} else {
 			r.Bucket, r.Reason = BucketWorking, "starting in its tab ("+t.TTY+"), no session registered yet"
 		}

@@ -403,7 +403,7 @@ func TestSessionsListLaunchesStillStarting(t *testing.T) {
 
 	out.Reset()
 	RunSessions(nil, &out, &errs, load)
-	for _, want := range []string{"made-up-stuck · starting 5m: no session registered yet, most likely a folder-trust question in its tab (/dev/ttys070)",
+	for _, want := range []string{"made-up-stuck · starting 5m: no session registered yet, most likely a folder-trust question, in its tab (/dev/ttys070)",
 		"made-up-fresh · starting", "in its tab (/dev/ttys071)"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("text lacks %q:\n%s", want, out.String())
@@ -429,7 +429,15 @@ func TestSessionsListResumesStillStarting(t *testing.T) {
 	old, oldLive := startingTabs, liveSessions
 	t.Cleanup(func() { startingTabs, liveSessions = old, oldLive })
 	startingTabs = func() []sessions.StartingTab {
-		return []sessions.StartingTab{{SessionID: "sess-made-up", Kind: "claude", TTY: "/dev/ttys080", Since: now.Add(-5 * time.Minute)}}
+		return []sessions.StartingTab{{SessionID: "sess-made-up", PID: 80, Kind: "claude", TTY: "/dev/ttys080", Since: now.Add(-5 * time.Minute)}}
+	}
+	oldAsks := resumeAsks
+	t.Cleanup(func() { resumeAsks = oldAsks })
+	resumeAsks = func(pid int, c transcript.Conversation, cwd string) sessions.StartQuestion {
+		if pid != 80 || c.SessionID != "sess-made-up" || cwd != "/w/app" {
+			t.Errorf("asked of pid %d, %q in %q", pid, c.SessionID, cwd)
+		}
+		return sessions.AsksAccount
 	}
 	liveSessions = func() map[string]sessions.LiveSession { return nil }
 	convs := []transcript.Conversation{{SessionID: "sess-made-up", Title: "made-up-resume", IsCustomTitle: true, Cwd: "/w/app",
@@ -452,7 +460,7 @@ func TestSessionsListResumesStillStarting(t *testing.T) {
 
 	out.Reset()
 	RunSessions(nil, &out, &errs, load)
-	if !strings.Contains(out.String(), "made-up-resume · starting 5m: no session registered yet, most likely a folder-trust question in its tab (/dev/ttys080)") ||
+	if !strings.Contains(out.String(), "made-up-resume · starting 5m: no session registered yet, most likely the question whether to continue a session that belongs to another account, in its tab (/dev/ttys080)") ||
 		!strings.Contains(out.String(), "resuming session sess-made-up · /w/app") {
 		t.Errorf("text:\n%s", out.String())
 	}
@@ -462,13 +470,15 @@ func TestSessionsListResumesStillStarting(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(text, "Starting (launched or resumed, no session registered yet):") || !strings.Contains(text, "- made-up-resume (claude, /w/app): starting 5m") ||
+		!strings.Contains(text, "belongs to another account") ||
 		!strings.Contains(text, "resuming session sess-made-up") {
 		t.Errorf("list_sessions lists it, live_only too:\n%s", text)
 	}
 
 	defer stubOwned(nil)()
 	rows := TriageRows(convs, nil, now, DefaultStallAfter)
-	if len(rows) != 1 || rows[0].Name != "made-up-resume" || rows[0].Session != "sess-made-up" || rows[0].Bucket != BucketWaitingOnUser || rows[0].Status != "starting" {
+	if len(rows) != 1 || rows[0].Name != "made-up-resume" || rows[0].Session != "sess-made-up" || rows[0].Bucket != BucketWaitingOnUser || rows[0].Status != "starting" ||
+		!strings.Contains(rows[0].Reason, "most likely the question whether to continue a session that belongs to another account") {
 		t.Errorf("session_triage: a resume stuck past the grace waits on the user: %+v", rows)
 	}
 

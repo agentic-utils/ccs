@@ -328,14 +328,14 @@ func TestListsFromChildren(t *testing.T) {
 	}
 	m = openPop(m)
 	v := strip2(m.View())
-	for _, want := range []string{"todos 4", "1/4", "› ☐ #1 own", "─ from children · 3 open on 2 sessions ─", "  kid-a · ☐ #1 kid task", "  grandkid (closed) · ☐ #1 deep task", "  grandkid (closed) · ☐ #2 deep two"} {
+	for _, want := range []string{"todos 4", "1/4", "› ☐ #1 own", "─ from children · 3 open on 2 sessions ─", "│  kid-a · 1 ", "│    ☐ #1 kid task", "│  grandkid (closed) · 2 ", "│    ☐ #1 deep task", "│    ☐ #2 deep two"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("^O's todos tab shows the children's items, a closed one's too, counted in its tab (missing %q):\n%s", want, v)
 		}
 	}
 	// The filter matches the child's name as well as the item's text.
 	m = listType(m, "grandkid")
-	if v := strip2(m.View()); !strings.Contains(v, "1/2") || !strings.Contains(v, "› grandkid (closed) · ☐ #1 deep task") || strings.Contains(v, "kid task") || strings.Contains(v, "#1 own") {
+	if v := strip2(m.View()); !strings.Contains(v, "1/2") || !strings.Contains(v, "│  grandkid (closed) · 2 ") || !strings.Contains(v, "› ☐ #1 deep task") || strings.Contains(v, "kid task") || strings.Contains(v, "#1 own") {
 		t.Errorf("filtered to grandkid's rows:\n%s", v)
 	}
 
@@ -452,7 +452,7 @@ func TestListBoxesAreFollowedBySpace(t *testing.T) {
 		}
 	}
 	joined := strings.Join(all, "\n")
-	for _, want := range []string{"☐ #1 paint the fence", "☒ #2 sweep the yard", "kid (closed) · ☐ #1 water the plants"} {
+	for _, want := range []string{"☐ #1 paint the fence", "☒ #2 sweep the yard", "☐ #1 water the plants"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("no %q in:\n%s", want, joined)
 		}
@@ -507,7 +507,7 @@ func TestListChildrenCountMatchesRows(t *testing.T) {
 	if strings.Contains(v, "more on") {
 		t.Errorf("nothing folded away:\n%s", v)
 	}
-	if !strings.Contains(v, "worker-c (closed) · ☐ #8 gamma task 8") || !strings.Contains(v, "worker-a · ☐ #1 alpha task") {
+	if !strings.Contains(v, "│  worker-c (closed) · 8 ") || !strings.Contains(v, "☐ #8 gamma task 8") || !strings.Contains(v, "│  worker-a · 1 ") {
 		t.Errorf("running and closed children both listed, the closed one marked:\n%s", v)
 	}
 	// A short screen scrolls the same rows, the heading counting them all.
@@ -515,7 +515,7 @@ func TestListChildrenCountMatchesRows(t *testing.T) {
 	for range 5 {
 		m, _ = key(m, tea.KeyMsg{Type: tea.KeyPgDown})
 	}
-	if v := strip2(m.View()); !strings.Contains(v, "10/10") || !strings.Contains(v, "› worker-c (closed) · ☐ #8 gamma task 8") {
+	if v := strip2(m.View()); !strings.Contains(v, "10/10") || !strings.Contains(v, "› ☐ #8 gamma task 8") || !strings.Contains(v, "message worker-c to change its lists") {
 		t.Errorf("the last row reachable on a short screen:\n%s", v)
 	}
 }
@@ -553,8 +553,8 @@ func TestListOpenItemsShownInFull(t *testing.T) {
 	for _, width := range []int{42, 80, 140} {
 		m := listModel(t)
 		m.width, m.height = width, 90
-		addAs(t, "boss", "", "first "+words(40)+" first_end", "", "")
-		addAs(t, "boss", "", "second "+words(40)+" second_end", "", "")
+		addAs(t, "boss", "", "first "+words(60)+" first_end", "", "")
+		addAs(t, "boss", "", "second "+words(60)+" second_end", "", "")
 		m = openPop(m)
 		m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown}) // focus the first result
 		v := strip2(m.View())
@@ -667,6 +667,66 @@ func TestListFullItemsAndClosedOnes(t *testing.T) {
 	}
 }
 
+// A list tab uses the popup's width: an item's text starts within a few cells
+// of the left edge and everything under it hangs there too, a child's items
+// like the session's own, and the child is named once, over its items,
+// however many it has. At every width the popup fits the screen.
+func TestListTabUsesItsWidth(t *testing.T) {
+	const kid = "a-child-with-quite-a-name"
+	for _, width := range []int{50, 80, 140, 220} {
+		m := listModel(t)
+		oldP := sessions.ParentsPath
+		dir := t.TempDir()
+		sessions.ParentsPath = func() string { return filepath.Join(dir, "launch-parents.json") }
+		t.Cleanup(func() { sessions.ParentsPath = oldP })
+		if err := sessions.SetParents([]sessions.ParentRec{{Child: kid, Parent: "boss", ParentID: "o"}}); err != nil {
+			t.Fatal(err)
+		}
+		addAs(t, "boss", "", "own "+words(60), "https://example.com/own", "")
+		for i := range 3 {
+			addAs(t, kid, "", fmt.Sprintf("task%d %s", i+1, words(60)), "https://example.com/kid", "")
+		}
+		m.launchLoaded = false
+		m.reloadParents()
+		m.reloadLists()
+		m.width, m.height = width, 90
+		m = openPop(m)
+		l := m.linksView()
+		if want := min(width-8, linksMaxWidth); l.width != want {
+			t.Errorf("%d cols: %d wide inside, want %d", width, l.width, want)
+		}
+		v := strip2(m.linksPopup())
+		if n := strings.Count(v, kid); n != 1 || !strings.Contains(v, "│  "+kid+" (closed) · 3 ") {
+			t.Errorf("%d cols: the child named %d times, want once over its items:\n%s", width, n, v)
+		}
+		for _, row := range strings.Split(v, "\n") {
+			if w := ansi.StringWidth(row); w > width-2 {
+				t.Errorf("%d cols: a popup row is %d wide: %q", width, w, row)
+			}
+		}
+		for i, full := range l.full {
+			for r, line := range full {
+				text := strings.TrimLeft(ansi.Strip(line), " ›│☐#0123456789")
+				if at := ansi.StringWidth(ansi.Strip(line)) - ansi.StringWidth(text); at > 8 {
+					t.Errorf("%d cols: item %d line %d starts at column %d: %q", width, i, r, at, ansi.Strip(line))
+				}
+			}
+		}
+		// Up to the child's first item from below, both headings come with it.
+		m.height = 24
+		m.linksNavigating = true
+		for range 3 {
+			m.moveLinks(1)
+		}
+		for range 2 {
+			m.moveLinks(-1)
+		}
+		if l := m.linksView(); l.curLines()+2 <= l.rows && !strings.Contains(strip2(m.linksPopup()), "─ from children") {
+			t.Errorf("%d cols: the headings stay off screen:\n%s", width, strip2(m.linksPopup()))
+		}
+	}
+}
+
 // A click on any open item's link line opens it and takes the cursor there;
 // one elsewhere on the item only takes the cursor.
 func TestListClickOnFullItem(t *testing.T) {
@@ -695,8 +755,10 @@ func TestListClickOnFullItem(t *testing.T) {
 	if got := click(m, "https://example.com/water"); got.linksCursor != 3 || got.linkPending != "https://example.com/water" {
 		t.Errorf("a child's too: %d %q", got.linksCursor, got.linkPending)
 	}
-	if got := click(m, "from children"); got.linksCursor != 0 || got.linkPending != "" || !got.linksOpen {
-		t.Errorf("a heading does nothing: %d %q", got.linksCursor, got.linkPending)
+	for _, heading := range []string{"from children", "kid (closed)"} {
+		if got := click(m, heading); got.linksCursor != 0 || got.linkPending != "" || !got.linksOpen {
+			t.Errorf("heading %q does nothing: %d %q", heading, got.linksCursor, got.linkPending)
+		}
 	}
 }
 
@@ -705,7 +767,7 @@ func TestListClickOnFullItem(t *testing.T) {
 // scrollbar click puts the view where it was clicked, the cursor in it.
 func TestListPagingAndScrollbarByLines(t *testing.T) {
 	m := listModel(t)
-	m.width, m.height = 80, 20
+	m.width, m.height = 80, 16
 	for i := range 12 {
 		n := 25
 		if i == 5 {
@@ -865,11 +927,10 @@ func TestExpandItemDetailColours(t *testing.T) {
 }
 
 // A narrow popup still draws the whole item, every line within its width,
-// and a lead too wide to hang the text under goes on a line of its own, cut
-// to fit.
+// at the narrowest the popup gets too.
 func TestExpandItemNarrow(t *testing.T) {
 	it := sessions.Item{ID: 1, Text: "a " + words(30) + " tail-end"}
-	for _, lead := range []string{"☐ #1 ", "a-long-child-session-name (closed) · ☐ #1 "} {
+	for _, lead := range []string{"☐ #1 ", "☐ #12345 "} {
 		lines, _ := expandItem(&listDetail{lead: lead, item: it}, 29, true)
 		got := ansi.Strip(strings.Join(lines, "\n"))
 		if !strings.Contains(got, "tail-end") || !strings.Contains(got, "w30") {
@@ -882,7 +943,7 @@ func TestExpandItemNarrow(t *testing.T) {
 		}
 	}
 	m := listModel(t)
-	m.width = 42 // the popup's narrowest, 30 columns of text
+	m.width = 38 // the popup's narrowest, 30 columns of text
 	addAs(t, "boss", "", it.Text, "", "")
 	m = openPop(m)
 	if v := strip2(m.View()); !strings.Contains(v, "tail-end") {
@@ -915,7 +976,7 @@ func TestListExpandedItemStaysInView(t *testing.T) {
 	}
 
 	// A list with three rows: the item scrolls within itself.
-	m.height = 15
+	m.height = 13
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyUp})
 	l := m.linksView()
 	if !l.overflows() || m.linksCursor != 19 {
@@ -970,8 +1031,8 @@ func TestListBlockedItemsMarked(t *testing.T) {
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown}) // focus the first result
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
-	if v := strip2(m.View()); !strings.Contains(v, "› ☐ #2 blocked · waits on a review") || !strings.Contains(v, `blocked by "reviewer approval"`) {
-		t.Errorf("highlighted, it says what blocks it:\n%s", v)
+	if v := strip2(m.linksPopup()); !strings.Contains(v, "› ☐ #2 waits on a review") || !strings.Contains(v, `blocked by "reviewer approval"`) || strings.Contains(v, "blocked ·") {
+		t.Errorf("in full, its own line says what blocks it, once:\n%s", v)
 	}
 	if lines := ansi.Strip(strings.Join(m.todoLines(m.filtered[m.cursor].conv, 100), "\n")); !strings.Contains(lines, "☐ blocked · waits on a review") {
 		t.Errorf("the preview's Todos block marks it too:\n%s", lines)
@@ -1113,11 +1174,11 @@ func TestListTabSnapshot(t *testing.T) {
 	}
 	cached := m.listTabData("todos")
 	rows := m.listTabRows("todos")
-	if len(rows) != 2 || rows[0].from != "" || rows[1].from != "leaf" || !strings.Contains(rows[1].text, "(closed)") {
+	if len(rows) != 2 || rows[0].from != "" || rows[1].from != "leaf" || rows[1].group != "leaf (closed)" {
 		t.Fatalf("rows %+v", rows)
 	}
 	m.lastScan = map[string]sessions.LiveSession{"l": {Stat: sessions.SessionStat{Name: "leaf"}}}
-	if strings.Contains(m.listTabRows("todos")[1].text, "(closed)") || m.listTabCount("ideas") != 0 || m.listTabData("todos") != cached {
+	if m.listTabRows("todos")[1].group != "leaf" || m.listTabCount("ideas") != 0 || m.listTabData("todos") != cached {
 		t.Fatal("live label or tab reuse")
 	}
 	m.listPop.owner.ID = "other"

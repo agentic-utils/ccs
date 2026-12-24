@@ -104,7 +104,8 @@ Usage: ccs [filter] [-- claude-flags...]
                             that claimed them what's failing, and send each running orchestrator
                             its scorecard once a day from 09:00 (see ccs watch --help);
                             ccs watch install [its flags] | uninstall | start | stop | status
-                            runs it as a launchd agent, so events land with no session open
+                            runs it as a launchd agent that starts at login, so events
+                            land with no session open
        ccs claim <PR URL>   Record that the session running it owns the PR (--release drops it,
                             --take takes it from a running owner);
                             ccs watch does it for the session that opened a PR

@@ -2,9 +2,13 @@ package mcp
 
 // ccs watch as a per-user launchd agent (`ccs watch install|uninstall|start|
 // stop|status`), so PR events and nudges keep landing in pr-events.jsonl with
-// no session open. Its lifecycle is ccs serve's (service.go): written by
-// install, never started at login, restarted by launchd only after a crash,
-// and stop unloads it. It runs `ccs watch` with the flags given at install,
+// no session open. Its lifecycle is ccs serve's (service.go) but for one
+// thing: it starts at login (RunAtLoad). install only writes the plist, which
+// launchd loads at the next login; start loads it now; launchd restarts it
+// only after a failure, at most every 30 seconds, which is also how it waits
+// for the network or gh's login (ccs watch exits 1 when gh can't say who the
+// user is); stop unloads it until the next login, and uninstall is for good.
+// It runs `ccs watch` with the flags given at install,
 // checked as ccs watch checks them, and holds ccs watch's own single-instance
 // lock (github.LockPRWatch) like any other ccs watch: start refuses while one
 // runs outside the agent, and an agent that loses the race for the lock
@@ -68,6 +72,9 @@ func RunWatchService(args []string, stdout, stderr io.Writer) int {
 		msg, err = StopWatchService()
 	case "status":
 		msg = watchStatusText(WatchServiceStatus(), github.PRWatchPID())
+		if watchPlistOutdated() {
+			msg += "\nits plist is from an older ccs and doesn't start at login: run ccs watch install again with the same flags (they're in " + WatchPlistPath() + ")"
+		}
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "ccs watch:", err)
@@ -87,6 +94,8 @@ func watchStatusText(st ServiceStatus, pid int) string {
 		msg = "not installed: ccs watch install [ccs watch's flags] writes it"
 	case st.Running:
 		msg = fmt.Sprintf("running (pid %d), %s; its output: %s", st.PID, WatchPlistPath(), WatchLogPath())
+	case st.Loaded:
+		msg = "installed, not running now: it stopped, and " + WatchLogPath() + " says why; launchd tries again within about 30 seconds if it failed, else ccs watch start runs it"
 	default:
 		msg = "installed, not running: ccs watch start runs it"
 	}
@@ -94,6 +103,17 @@ func watchStatusText(st ServiceStatus, pid int) string {
 		msg += fmt.Sprintf("\na ccs watch runs outside the agent (pid %d)", pid)
 	}
 	return msg
+}
+
+// watchPlistOutdated says the installed plist doesn't start the agent at
+// login, as those written before ccs watch's agent did.
+func watchPlistOutdated() bool {
+	b, err := os.ReadFile(WatchPlistPath())
+	if err != nil {
+		return false
+	}
+	_, after, _ := strings.Cut(string(b), "<key>RunAtLoad</key>")
+	return !strings.HasPrefix(strings.TrimSpace(after), "<true/>")
 }
 
 // watchAgentEnv is the agent's environment: the installing shell's PATH, so
@@ -111,12 +131,14 @@ func watchAgentEnv() [][2]string {
 // ProcessType Standard, not serve's Interactive: nobody waits on it, but
 // Background would let macOS delay its timers and throttle its passes.
 func watchPlist(bin string, flags []string) []byte {
-	return agentPlist(WatchLabel, append([]string{bin, "watch"}, flags...), WatchLogPath(), "Standard", watchAgentEnv())
+	return agentPlist(WatchLabel, append([]string{bin, "watch"}, flags...), WatchLogPath(), "Standard", true, watchAgentEnv())
 }
 
 // InstallWatchService writes the agent's plist (0600, as serve's), with
-// flags already checked by github.CheckWatchFlags. A running agent keeps its
-// old flags until it's stopped and started again.
+// flags already checked by github.CheckWatchFlags. It starts nothing now
+// (start does, which refuses beside a ccs watch run by hand): launchd loads
+// the plist at the next login. A running agent keeps its old flags until
+// it's stopped and started again, or the next login.
 func InstallWatchService(flags []string) (string, error) {
 	if github.OnceIn(flags) {
 		return "", errors.New("--once isn't for the background agent: it would make one pass and stay stopped; run ccs watch --once in a terminal")
@@ -137,12 +159,12 @@ func InstallWatchService(flags []string) (string, error) {
 		return "", err
 	}
 	st := WatchServiceStatus()
-	msg := "wrote " + path + ": ccs watch start runs it"
+	msg := "wrote " + path + ": it starts at your next login; ccs watch start runs it now"
 	switch pid := github.PRWatchPID(); {
 	case st.Running:
-		msg = "wrote " + path + ": the running agent keeps its old flags until ccs watch stop, then start"
+		msg = "wrote " + path + ": it starts at login; the running agent keeps its old flags until then, or until ccs watch stop, then start"
 	case pid != 0:
-		msg = fmt.Sprintf("wrote %s: a ccs watch already runs outside the agent (pid %d); stop it, then ccs watch start", path, pid)
+		msg = fmt.Sprintf("wrote %s: it starts at your next login, not now, since a ccs watch already runs outside the agent (pid %d); to switch now, stop that one, then ccs watch start", path, pid)
 	}
 	state.LogActivity("pr watch: agent installed: %s", path)
 	return msg, nil
@@ -190,10 +212,16 @@ func StartWatchService() (string, error) {
 		return "", fmt.Errorf("launchctl bootstrap: %v %s", err, strings.TrimSpace(out))
 	}
 	state.LogActivity("pr watch: agent started")
-	return "started ccs watch's agent (its output: " + WatchLogPath() + "; events: " + github.PREventsPath() + ")", nil
+	login := "it also starts at login"
+	if watchPlistOutdated() {
+		login = "it won't start at login until ccs watch install is run again"
+	}
+	return "started ccs watch's agent; " + login + " (its output: " + WatchLogPath() + "; events: " + github.PREventsPath() + ")", nil
 }
 
-// StopWatchService unloads the agent, so it stays stopped. launchd sends it
+// StopWatchService unloads the agent, so it stays stopped until the next
+// login, when launchd loads its plist again; uninstall is for good. launchd
+// sends it
 // SIGTERM, on which ccs watch deletes its Event Streams subscriptions. A
 // ccs watch running outside the agent is never touched.
 func StopWatchService() (string, error) {
@@ -204,7 +232,7 @@ func StopWatchService() (string, error) {
 		return "", fmt.Errorf("launchctl bootout: %v %s", err, strings.TrimSpace(out))
 	}
 	state.LogActivity("pr watch: agent stopped")
-	return "stopped ccs watch's agent", nil
+	return "stopped ccs watch's agent until your next login (ccs watch uninstall stops it for good)", nil
 }
 
 // WatchServiceStatus reads the agent's plist and `launchctl print`'s state.

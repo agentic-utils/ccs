@@ -51,9 +51,16 @@ func TestWatchInstallWritesTheAgent(t *testing.T) {
 			t.Fatalf("%v wrote the plist", c.args)
 		}
 	}
+	out.Reset()
 	args := []string{"install", "--interval", "5m", "--owner", "a&b", "--once=false", "--streams"}
 	if code := RunWatchService(args, &out, &errb); code != 0 {
 		t.Fatalf("install: %d %s", code, errb.String())
+	}
+	if msg := out.String(); !strings.Contains(msg, "starts at your next login") || !strings.Contains(msg, "ccs watch start runs it now") {
+		t.Errorf("install says when it starts: %q", msg)
+	}
+	if state != "" {
+		t.Error("install itself starts nothing")
 	}
 	info, err := os.Stat(WatchPlistPath())
 	if err != nil || info.Mode().Perm() != 0o600 {
@@ -67,7 +74,7 @@ func TestWatchInstallWritesTheAgent(t *testing.T) {
 		"<string>a&amp;b</string>",
 		"<key>PATH</key>\n\t\t<string>/opt/homebrew/bin:/usr/bin:/bin</string>",
 		"<key>" + github.WatchAgentEnv + "</key>\n\t\t<string>1</string>",
-		"<key>RunAtLoad</key>\n\t<false/>",
+		"<key>RunAtLoad</key>\n\t<true/>",
 		"<key>KeepAlive</key>\n\t<dict>\n\t\t<key>SuccessfulExit</key>\n\t\t<false/>",
 		"<key>ThrottleInterval</key>\n\t<integer>30</integer>",
 		"<key>ProcessType</key>\n\t<string>Standard</string>",
@@ -83,8 +90,8 @@ func TestWatchInstallWritesTheAgent(t *testing.T) {
 	if fi, err := os.Stat(WatchLogPath()); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Errorf("the agent's log is private before launchd writes it: %v %v", fi, err)
 	}
-	// serve's plist is unchanged by the shared writer.
-	if p := string(servePlist("/x/ccs", nil)); !strings.Contains(p, "<string>Interactive</string>") || strings.Contains(p, "EnvironmentVariables") {
+	// serve's plist is unchanged by the shared writer: never at login.
+	if p := string(servePlist("/x/ccs", nil)); !strings.Contains(p, "<string>Interactive</string>") || !strings.Contains(p, "<key>RunAtLoad</key>\n\t<false/>") || strings.Contains(p, "EnvironmentVariables") {
 		t.Errorf("serve's plist changed:\n%s", p)
 	}
 }
@@ -105,7 +112,7 @@ func TestWatchServiceStartStopStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	if st := WatchServiceStatus(); !st.Installed || st.Running {
-		t.Errorf("installed, not running (RunAtLoad false): %+v", st)
+		t.Errorf("installed, not running until started or the next login: %+v", st)
 	}
 
 	// A ccs watch already running by hand: start refuses, says what to do,
@@ -122,7 +129,7 @@ func TestWatchServiceStartStopStatus(t *testing.T) {
 	if msg := watchStatusText(WatchServiceStatus(), pid); !strings.Contains(msg, "outside the agent (pid 999)") {
 		t.Errorf("status names the hand-run watcher: %q", msg)
 	}
-	if msg, _ := InstallWatchService(nil); !strings.Contains(msg, "pid 999") {
+	if msg, _ := InstallWatchService(nil); !strings.Contains(msg, "pid 999") || !strings.Contains(msg, "next login, not now") {
 		t.Errorf("install names the hand-run watcher: %q", msg)
 	}
 
@@ -150,13 +157,16 @@ func TestWatchServiceStartStopStatus(t *testing.T) {
 	// Loaded but not running (it exited, lost the lock, or crashed): start
 	// loads it afresh.
 	state = "not running"
+	if msg := watchStatusText(WatchServiceStatus(), 0); !strings.Contains(msg, "launchd tries again") || !strings.Contains(msg, WatchLogPath()) {
+		t.Errorf("status of an agent that stopped by itself: %q", msg)
+	}
 	target := "gui/" + strconv.Itoa(os.Getuid()) + "/" + WatchLabel
 	if _, err := StartWatchService(); err != nil || !slices.Contains(*calls, "bootout "+target) || state != "running" {
 		t.Errorf("start after an exit: %v %v", err, *calls)
 	}
 	n = len(*calls)
-	if _, err := StopWatchService(); err != nil || WatchServiceStatus().Loaded {
-		t.Errorf("stop unloads it, so it stays stopped: %v", err)
+	if msg, err := StopWatchService(); err != nil || WatchServiceStatus().Loaded || !strings.Contains(msg, "until your next login") {
+		t.Errorf("stop unloads it until the next login, and says so: %q %v", msg, err)
 	}
 	if after := (*calls)[n:]; !slices.Contains(after, "bootout "+target) || slices.ContainsFunc(after, func(c string) bool { return strings.HasPrefix(c, "kill") }) {
 		t.Errorf("stop boots the job out, never only kills it: %v", after)
@@ -172,6 +182,42 @@ func TestWatchServiceStartStopStatus(t *testing.T) {
 	}
 	if msg, _ := UninstallWatchService(); msg != "not installed" {
 		t.Errorf("uninstall twice: %q", msg)
+	}
+}
+
+// An agent installed before it started at login is named by status, and
+// start doesn't claim it will.
+func TestWatchStatusNamesAnOldPlist(t *testing.T) {
+	os.RemoveAll(LaunchAgentsDir())
+	state := ""
+	stubLaunchctl(t, &state)
+	pid := 0
+	stubWatchPID(t, &pid)
+	status := func() string {
+		var out, errb strings.Builder
+		if code := RunWatchService([]string{"status"}, &out, &errb); code != 0 {
+			t.Fatalf("status: %d %s", code, errb.String())
+		}
+		return out.String()
+	}
+	if s := status(); strings.Contains(s, "older ccs") {
+		t.Errorf("not installed: %q", s)
+	}
+	if _, err := InstallWatchService(nil); err != nil {
+		t.Fatal(err)
+	}
+	if s := status(); strings.Contains(s, "older ccs") {
+		t.Errorf("a current plist: %q", s)
+	}
+	old := agentPlist(WatchLabel, []string{"/x/ccs", "watch"}, WatchLogPath(), "Standard", false, nil)
+	if err := os.WriteFile(WatchPlistPath(), old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s := status(); !strings.Contains(s, "older ccs") || !strings.Contains(s, "ccs watch install") {
+		t.Errorf("an old plist needs a reinstall: %q", s)
+	}
+	if msg, err := StartWatchService(); err != nil || !strings.Contains(msg, "won't start at login") {
+		t.Errorf("start with an old plist: %q %v", msg, err)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/state"
@@ -77,7 +78,13 @@ func watchLockRefused(err error) int {
 // PRWatchPID is the pid of the running ccs watch, from the pid LockPRWatch
 // wrote, or 0 when none runs. As PRWatchRunning, it never takes the lock.
 // Stubbed in tests.
-var PRWatchPID = func() int {
+var PRWatchPID = watchPID
+
+// watchPID reads the pid LockPRWatch wrote. The file outlives a crash or a
+// power cut (the flock doesn't), so after a restart its pid may be another
+// program's: a process that started after the file was written isn't the
+// watcher that wrote it.
+func watchPID() int {
 	b, err := os.ReadFile(prWatchLockPath())
 	if err != nil {
 		return 0
@@ -85,6 +92,12 @@ var PRWatchPID = func() int {
 	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
 	if err != nil || pid <= 0 || !proc.PIDAlive(pid) {
 		return 0
+	}
+	if fi, err := os.Stat(prWatchLockPath()); err == nil {
+		start, ok := proc.ProcessStartTimes(map[string]int{"": pid})[pid]
+		if ok && start.After(fi.ModTime().Add(2*time.Second)) {
+			return 0
+		}
 	}
 	return pid
 }

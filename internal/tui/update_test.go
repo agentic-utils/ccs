@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -160,6 +161,42 @@ func TestUpdateCheckFailureShowsInHeader(t *testing.T) {
 	res, _ = m.Update(latestMsg{tag: "v0.0.1"})
 	if m = res.(model); strings.Contains(m.View(), "update check failed") {
 		t.Error("a later successful check clears it")
+	}
+}
+
+// Why a check failed goes to the update log once, not at every retry.
+func TestUpdateCheckErrorLoggedOncePerChange(t *testing.T) {
+	defer func(p string) { state.UpdateLogPath = p }(state.UpdateLogPath)
+	state.UpdateLogPath = t.TempDir() + "/update.log"
+	m := initialModel(nil, "", nil)
+	for _, err := range []error{
+		nil, // a check that works says nothing
+		errors.New("read tcp 10.0.0.2:50001->192.0.2.1:443: reset"),
+		errors.New("read tcp 10.0.0.2:50002->192.0.2.1:443: reset"), // the same, from another port
+		errors.New("no such host"),
+		errors.New("no such host"),
+		nil,
+		nil,
+		errors.New("no such host"),
+	} {
+		res, _ := m.Update(latestMsg{tag: "v0.0.1", err: err})
+		m = res.(model)
+	}
+	b, _ := os.ReadFile(state.UpdateLogPath)
+	var got []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if i := strings.Index(l, "update check "); i >= 0 {
+			got = append(got, l[i:])
+		}
+	}
+	want := []string{
+		"update check failed: read tcp 10.0.0.2:50001->192.0.2.1:443: reset",
+		"update check failed: no such host",
+		"update check works again",
+		"update check failed: no such host",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("logged:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 

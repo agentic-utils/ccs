@@ -296,6 +296,7 @@ type model struct {
 	updatedOpen       bool
 	updateErr         string // last install failure, shown in the popup with a retry
 	updateCheckFailed bool
+	updateCheckLogged string // the failed check's error last logged (noteUpdateCheck)
 	updateHeld        bool   // popup waited behind another prompt; restart its key grace when it shows
 	updateWaitWhy     string // the waitReason last logged as "update waits: <why>"
 	restartReady      string // an installed ccs newer than this one, to restart into once you're away
@@ -2474,7 +2475,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.checkUpdateCmd(checkChain)
 
 	case latestMsg:
-		m.updateCheckFailed = msg.err != nil
+		m.noteUpdateCheck(msg.err)
 		var next tea.Cmd // only the chain schedules the next check, so ^R and ^T N never start another
 		if msg.kind == checkChain {
 			wait := updateCheckInterval

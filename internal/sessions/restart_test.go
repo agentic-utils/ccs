@@ -248,3 +248,43 @@ func TestCodexRestartRefreshesBeforeEachResume(t *testing.T) {
 		t.Fatalf("uncertain listing: attempts=%d err=%v", attempts, err)
 	}
 }
+
+func TestRestartCarriesItsClaimsOver(t *testing.T) {
+	oldHold, oldCarry, oldDrop := HoldClaims, CarryClaims, DropHeldClaims
+	t.Cleanup(func() { HoldClaims, CarryClaims, DropHeldClaims = oldHold, oldCarry, oldDrop })
+	var r *restartFixture
+	var steps []string
+	HoldClaims = func(id string, pid int) error {
+		if id != r.id || pid != r.pid || r.signalled != 0 {
+			t.Errorf("held for the session, before its stop: %s, pid %d, %d stops", id, pid, r.signalled)
+		}
+		steps = append(steps, "hold")
+		return nil
+	}
+	CarryClaims = func() error {
+		if len(r.launches) == 0 {
+			t.Error("carried before the resume")
+		}
+		steps = append(steps, "carry")
+		return nil
+	}
+	DropHeldClaims = func(string) { steps = append(steps, "drop") }
+
+	r = newRestartFixture(t)
+	if _, err := RestartSession(RestartOpts{Name: "worker"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(steps, " "); got != "hold carry" {
+		t.Errorf("a restart: %s", got)
+	}
+
+	// A failed resume keeps them, for the command that brings it back.
+	r, steps = newRestartFixture(t), nil
+	r.launchErr = []error{errors.New("iTerm said no"), errors.New("still no")}
+	if _, err := RestartSession(RestartOpts{Name: "worker"}); err == nil {
+		t.Fatal("the resume failed")
+	}
+	if got := strings.Join(steps, " "); got != "hold" {
+		t.Errorf("a failed resume: %s", got)
+	}
+}

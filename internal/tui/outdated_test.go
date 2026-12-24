@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/agentic-utils/ccs/internal/mcp"
 	"github.com/agentic-utils/ccs/internal/state"
@@ -34,41 +35,71 @@ func outdatedModel() model {
 	return m
 }
 
-func pressKeepCurrent(m model) (model, tea.Cmd) {
+func pressAutoRestart(m model) (model, tea.Cmd) {
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlT})
 	return key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("k")})
 }
 
-func TestKeepCurrentIsOffUntilTurnedOn(t *testing.T) {
+func TestAutoRestartIsOffUntilTurnedOn(t *testing.T) {
 	resets := stubOutdated(t, true)
 	m := outdatedModel()
-	if m.restartOutdated || strings.Contains(strip2(m.View()), "keep current") {
-		t.Fatal("on, or in the header, without being asked for")
+	if m.restartOutdated {
+		t.Fatal("on without being asked for")
 	}
-	m, _ = pressKeepCurrent(m)
+	if v := strip2(m.View()); !strings.Contains(v, "^T K auto-restart off") {
+		t.Errorf("the header doesn't say it's off:\n%s", v)
+	}
+	m, _ = pressAutoRestart(m)
 	if !m.restartOutdated || !m.outArmed || !loadSettings().RestartOutdated || *resets != 1 {
 		t.Fatalf("on %v, ticking %v, saved %v, %d resets", m.restartOutdated, m.outArmed, loadSettings().RestartOutdated, *resets)
 	}
-	if v := strip2(m.View()); !strings.Contains(v, "^T K keep current on") {
+	if v := strip2(m.View()); !strings.Contains(v, "^T K auto-restart on") {
 		t.Errorf("the header doesn't say it's on:\n%s", v)
 	}
-	m, _ = pressKeepCurrent(m)
+	m, _ = pressAutoRestart(m)
 	if m.restartOutdated || loadSettings().RestartOutdated {
 		t.Error("^T K turns it off again")
 	}
+	if !strings.HasPrefix(m.noteMsg, "Auto-restart off: ") {
+		t.Errorf("the note says it's off: %q", m.noteMsg)
+	}
 }
 
-func TestKeepCurrentNeedsTmux(t *testing.T) {
+// "off" is in the header all the time, so where there's no room for it the
+// other toggles stay, and it is the one that goes.
+func TestAutoRestartOffNeverCostsTheOtherToggles(t *testing.T) {
+	stubOutdated(t, true)
+	m := outdatedModel()
+	m.checkLatest = func() (string, error) { return "", nil }
+	gone := false
+	for m.width = 220; m.width >= 60; m.width-- {
+		head := strip2(strings.Split(m.View(), "\n")[0])
+		has := strings.Contains(head, "^T K auto-restart off")
+		others := strings.Contains(head, "^T A auto-focus off") && strings.Contains(head, "^T I auto-update off")
+		if has && !others {
+			t.Fatalf("at %d columns it is there and the others aren't: %q", m.width, head)
+		}
+		if w := lipgloss.Width(head); w > m.width {
+			t.Fatalf("at %d columns the title row is %d wide: %q", m.width, w, head)
+		}
+		gone = gone || !has && others
+	}
+	if !gone {
+		t.Error("no width keeps the others without it")
+	}
+}
+
+func TestAutoRestartNeedsTmux(t *testing.T) {
 	stubOutdated(t, false)
-	m, _ := pressKeepCurrent(outdatedModel())
+	m, _ := pressAutoRestart(outdatedModel())
 	if m.restartOutdated || !strings.Contains(m.errorMsg, "tmux") {
 		t.Errorf("refused, saying why: %v %q", m.restartOutdated, m.errorMsg)
 	}
 }
 
-func TestKeepCurrentReportsWhatItDid(t *testing.T) {
+func TestAutoRestartReportsWhatItDid(t *testing.T) {
 	stubOutdated(t, true)
-	m, _ := pressKeepCurrent(outdatedModel())
+	m, _ := pressAutoRestart(outdatedModel())
 	res, _ := m.Update(outdatedMsg{mcp.OutdatedResult{Name: "worker", From: "2.1.9", To: "2.1.10"}})
 	m = res.(model)
 	if m.errorMsg != "Restarted worker: Claude Code 2.1.9 → 2.1.10" || m.noteMsg != m.errorMsg || !m.outArmed {
@@ -79,14 +110,14 @@ func TestKeepCurrentReportsWhatItDid(t *testing.T) {
 	if !strings.Contains(m.errorMsg, "worker isn't back") || m.noteMsg == m.errorMsg {
 		t.Errorf("a failure is an error, not a note: %q", m.errorMsg)
 	}
-	if v := strip2(m.View()); !strings.Contains(v, "keep current stopped") {
+	if v := strip2(m.View()); !strings.Contains(v, "auto-restart stopped") {
 		t.Errorf("the header says they stopped:\n%s", v)
 	}
 }
 
-func TestKeepCurrentLooksAtTheRunningSessions(t *testing.T) {
+func TestAutoRestartLooksAtTheRunningSessions(t *testing.T) {
 	stubOutdated(t, true)
-	m, _ := pressKeepCurrent(outdatedModel())
+	m, _ := pressAutoRestart(outdatedModel())
 	var got map[string]transcript.Conversation
 	restartOutdated = func(g *mcp.OutdatedGuard, convs map[string]transcript.Conversation) mcp.OutdatedResult {
 		got = convs

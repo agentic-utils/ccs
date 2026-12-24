@@ -1459,7 +1459,7 @@ func TestHeaderTogglesGreyWithOnGreen(t *testing.T) {
 	m.autoFocus, m.autoFocusTarget, m.autoUpdate = true, focusCCS, false
 	head := strings.Split(m.View(), "\n")[0]
 	plain := strip2(head)
-	if !strings.HasSuffix(plain, "^T A auto-focus: ccs  ^T I auto-update off   ^T F commands  ? help  ^C quit") {
+	if !strings.HasSuffix(plain, "^T A auto-focus: ccs  ^T K auto-restart off  ^T I auto-update off   ^T F commands  ? help  ^C quit") {
 		t.Errorf("the toggles sit on the right, before the key hints: %q", plain)
 	}
 	if !strings.Contains(head, "auto-focus: \033[32mccs\033[90m") || !strings.Contains(head, "auto-update off") || strings.Contains(head, "\033[33m^") {
@@ -1487,7 +1487,7 @@ func TestHeaderShowsAutoFocusKey(t *testing.T) {
 
 func TestQuestionMarkHelpOnlyOnAnEmptySearch(t *testing.T) {
 	m := initialModel(buildItems([]transcript.Conversation{{SessionID: "s", Messages: []transcript.Message{{Role: "user", Text: "hi"}}}}), "", nil)
-	m.width, m.height = 120, 30
+	m.width, m.height = 170, 30
 	q := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("?")}
 	if m, _ = key(m, q); !m.helpOpen {
 		t.Fatal("? on an empty search opens help")
@@ -1499,7 +1499,7 @@ func TestQuestionMarkHelpOnlyOnAnEmptySearch(t *testing.T) {
 	if m, _ = key(m, q); m.helpOpen || m.textInput.Value() != "why?" {
 		t.Errorf("with a search typed, ? is text: help=%v search=%q", m.helpOpen, m.textInput.Value())
 	}
-	if head := strip2(strings.Split(m.View(), "\n")[0]); !strings.HasSuffix(head, "auto-focus off   ^T F commands  ? help  ^C quit") || strings.Contains(head, "^T G") {
+	if head := strip2(strings.Split(m.View(), "\n")[0]); !strings.HasSuffix(head, "auto-focus off  ^T K auto-restart off   ^T F commands  ? help  ^C quit") || strings.Contains(head, "^T G") {
 		t.Errorf("header keys: %q", head)
 	}
 }
@@ -1575,9 +1575,9 @@ func TestTextBoxesEditLikeClaudeCode(t *testing.T) {
 	if m.textInput.Value() != "fix the login " || !m.chordT {
 		t.Errorf("^T starts a chord and never edits the box: %q", m.textInput.Value())
 	}
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("k")}) // ^T K is no chord (^X K stops a session)
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("k")}) // ^T K is auto-restart (^X K stops a session)
 	if got := m.textInput.Value(); got != "fix the login " || m.chording() || m.confirmStop != "" {
-		t.Errorf("an unknown chord does nothing and types nothing: %q", got)
+		t.Errorf("^T K types nothing and stops nothing: %q", got)
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlX})
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")}) // auto-focus moved to ^T A

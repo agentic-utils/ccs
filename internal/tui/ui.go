@@ -364,7 +364,7 @@ type model struct {
 	// The real session beside the list (^T P, realpane.go; realPane saved).
 	realPane bool
 	borrower paneBorrower // nil outside tmux
-	// Keep current (^T K, outdated.go; restartOutdated saved).
+	// Auto-restart (^T K, outdated.go; restartOutdated saved).
 	restartOutdated  bool
 	outGuard         *mcp.OutdatedGuard
 	outArmed         bool   // its tick, or a look, is on its way
@@ -4202,8 +4202,8 @@ func (m model) shortcuts() [][2]string {
 	add(m.notify == notifyMac, "^T R", "stop notifying when a session waits on you")
 	add(!m.autoUpdate, "^T I", "install ccs updates on their own once you're away")
 	add(m.autoUpdate, "^T I", "stop installing ccs updates on their own")
-	add(!m.restartOutdated, "^T K", "keep sessions current: restart idle ones onto a newer Claude Code")
-	add(m.restartOutdated, "^T K", "stop restarting idle sessions onto a newer Claude Code")
+	add(!m.restartOutdated, "^T K", "auto-restart: when a newer Claude Code is installed, restart idle sessions onto it")
+	add(m.restartOutdated, "^T K", "turn auto-restart off: no more restarting idle sessions onto a newer Claude Code")
 	add(true, "^T V", "Remote Control: on now in this or every running session, or at launch")
 	add(true, paletteKey, "commands: find any action by typing, and run it")
 	add(m.profileStop == nil, "^T Q", "record a CPU profile, for when ccs feels slow")
@@ -4260,6 +4260,13 @@ func headerLine(width int, title, toggles string, pairs []string, keep int) stri
 	return "  " + title + strings.Repeat(" ", pad) + "\033[90m" + help + "\033[0m"
 }
 
+// togglesFit reports whether headerLine shows toggles at this width, with
+// only the hint pairs it always keeps beside them.
+func togglesFit(width int, title, toggles string, pairs []string, keep int) bool {
+	kept := pairs[max(len(pairs)-2*keep, 0):]
+	return 2+ansi.StringWidth(title)+1+ansi.StringWidth(toggles+"   "+hints(kept...)) <= width
+}
+
 // toggleHint is a mode's key, name and state for the header: grey, with
 // only "on" in green, so the modes that are on stand out.
 // chordXPairs and chordTPairs are the hints while ^X or ^T waits for its
@@ -4268,7 +4275,7 @@ func headerLine(width int, title, toggles string, pairs []string, keep int) stri
 // handles is in its list, in order; TestEveryChordHasAHint checks it.
 var (
 	chordXPairs = []string{switchLetter, "another agent", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "close", "N", "new", "O", "its tab", "P", "pin", "R", "restart", "S", "send now", "W", "hand over", "X", "prune", "^C", "interrupt"}
-	chordTPairs = []string{"A", "auto-focus", "B", "web UI", "C", "copy reply", "F", "commands", "I", "auto-update", "J", "tab order", "K", "keep current", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "R", "notify", "S", "steps", "U", "account", "V", "remote, web", "W", "list width"}
+	chordTPairs = []string{"A", "auto-focus", "B", "web UI", "C", "copy reply", "F", "commands", "I", "auto-update", "J", "tab order", "K", "auto-restart", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "R", "notify", "S", "steps", "U", "account", "V", "remote, web", "W", "list width"}
 )
 
 // chordHint is the hint for a pending chord: its prefix, then what each
@@ -4532,6 +4539,7 @@ func (m model) topRows(width int) []string {
 	// The modes ^X toggles, on the right beside the key hints. Not while a
 	// chord is pending: then the row lists only what the next key does.
 	var toggles []string
+	restartOff := -1
 	if !m.chording() {
 		toggles = append(toggles, m.focusToggle())
 		if m.serve.Installed { // set up for remote use: say whether it's reachable
@@ -4546,14 +4554,16 @@ func (m model) topRows(width int) []string {
 		if m.realPane { // on: say so, and how to go back to ccs's own view
 			toggles = append(toggles, toggleHint("^T P", "real pane", true))
 		}
-		if m.restartOutdated { // on: say so, since it restarts sessions by itself
-			toggles = append(toggles, m.outdatedToggle())
-		}
 		if m.remoteControl { // on: say so, since it changes what every launch does
 			toggles = append(toggles, toggleHint("^T V", "remote control", true))
 		}
 		if m.notify != notifyOff { // on: say so, and which kind
 			toggles = append(toggles, m.notifyToggle())
+		}
+		if m.restartOutdated {
+			toggles = append(toggles, m.outdatedToggle())
+		} else {
+			restartOff = len(toggles) // where it goes, if there's room
 		}
 		if m.checkLatest != nil { // a release build: one that updates
 			toggles = append(toggles, toggleHint("^T I", "auto-update", m.autoUpdate))
@@ -4586,6 +4596,14 @@ func (m model) topRows(width int) []string {
 		chordRows = m.chordHint(width)
 		titleRow = chordRows[0]
 	} else {
+		// The toggles go all together when they don't fit, so auto-restart's
+		// "off", there all the time, gives way first: it never costs the rest.
+		if restartOff >= 0 {
+			all := slices.Insert(slices.Clone(toggles), restartOff, m.outdatedToggle())
+			if togglesFit(width, title, strings.Join(all, "  "), pairs, keep) {
+				toggles = all
+			}
+		}
 		titleRow = headerLine(width, title, strings.Join(toggles, "  "), pairs, keep)
 	}
 

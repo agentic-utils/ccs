@@ -323,8 +323,11 @@ func agentStatus(label, plist string) ServiceStatus {
 	}
 	st.Loaded = true
 	for _, line := range strings.Split(out, "\n") {
-		k, v, ok := strings.Cut(strings.TrimSpace(line), " = ")
-		if !ok {
+		// The job's own facts are indented by one tab. Deeper blocks (its
+		// endpoints, say) have a state of their own.
+		line, own := strings.CutPrefix(line, "\t")
+		k, v, ok := strings.Cut(strings.TrimRight(line, " \r"), " = ")
+		if !own || !ok {
 			continue
 		}
 		switch k {

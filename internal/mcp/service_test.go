@@ -21,7 +21,8 @@ func stubLaunchctl(t *testing.T, state *string) *[]string {
 			if *state == "" {
 				return "Could not find service", errors.New("exit status 113")
 			}
-			return "gui/501/" + ServeLabel + " = {\n\tstate = " + *state + "\n\tpid = 4321\n}\n", nil
+			// As launchctl prints it: nested blocks have states of their own.
+			return "gui/501/" + ServeLabel + " = {\n\tactive count = 1\n\tstate = " + *state + "\n\n\tpid = 4321\n\tresource coalition = {\n\t\tID = 9\n\t\tstate = active\n\t}\n\n\tjob state = " + *state + "\n}\n", nil
 		}
 		if args[0] == "bootstrap" {
 			*state = "running"

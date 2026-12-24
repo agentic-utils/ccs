@@ -14,7 +14,7 @@ import (
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
-// ^T K, keep current (restart_outdated in the settings, off by default):
+// ^T K, auto-restart (restart_outdated in the settings, off by default):
 // idle sessions on an older Claude Code are restarted onto the installed one
 // by themselves. internal/mcp/outdated.go decides which and when; here are
 // the key, the tick, and what only the list knows: the session selected or
@@ -51,20 +51,20 @@ func (m *model) armOutdated() tea.Cmd {
 // toggleOutdated is ^T K.
 func (m *model) toggleOutdated() tea.Cmd {
 	if !m.restartOutdated && !inTmux() {
-		m.note("^T K restarts sessions only when ccs runs in tmux with them: elsewhere it can't see whether a prompt holds unsent text")
+		m.note("Auto-restart works only when ccs runs in tmux with the sessions: elsewhere it can't see whether a prompt holds unsent text")
 		return nil
 	}
 	m.restartOutdated, m.outStopped = !m.restartOutdated, ""
 	saveSettings(m.settings())
 	m.syncOutdated()
 	if !m.restartOutdated {
-		m.note("Keep current off: sessions stay on the Claude Code they started with")
+		m.note("Auto-restart off: ccs won't restart sessions for a newer Claude Code")
 		return nil
 	}
 	if err := resetOutdated(); err != nil {
-		state.LogActivity("keep current: couldn't clear the last failure: %v", err)
+		state.LogActivity("auto-restart: couldn't clear the last failure: %v", err)
 	}
-	m.note("Keep current on: a session idle for an hour on an older Claude Code is restarted onto the installed one, one at a time")
+	m.note("Auto-restart on: when a newer Claude Code is installed, sessions idle for an hour restart onto it, one at a time")
 	return m.armOutdated()
 }
 
@@ -126,7 +126,7 @@ func (m *model) applyOutdated(res mcp.OutdatedResult) tea.Cmd {
 	m.outStopped = res.Stopped
 	switch {
 	case res.Failed != "":
-		m.errorMsg = "Keep current stopped: " + res.Failed
+		m.errorMsg = "Auto-restart stopped: " + res.Failed
 	case res.Name != "":
 		stats.Record("tui.keep_current_restart", stats.Auto)
 		m.note(fmt.Sprintf("Restarted %s: Claude Code %s → %s", res.Name, res.From, res.To))
@@ -134,15 +134,19 @@ func (m *model) applyOutdated(res mcp.OutdatedResult) tea.Cmd {
 	return m.armOutdated()
 }
 
-// outdatedToggle is the header's word on it, shown only while it's on.
+// outdatedToggle is the header's word on it: on, off, or why it's on but
+// restarting nothing.
 func (m model) outdatedToggle() string {
+	if !m.restartOutdated {
+		return toggleHint("^T K", "auto-restart", false)
+	}
 	if !inTmux() {
-		return "\033[1m^T K\033[22m keep current: needs tmux"
+		return "\033[1m^T K\033[22m auto-restart: needs tmux"
 	}
 	if m.outStopped != "" {
-		return "\033[1m^T K\033[22m keep current \033[31mstopped\033[90m"
+		return "\033[1m^T K\033[22m auto-restart \033[31mstopped\033[90m"
 	}
-	return toggleHint("^T K", "keep current", true)
+	return toggleHint("^T K", "auto-restart", true)
 }
 
 // finishOutdated waits, as ccs exits, for a restart under way: ending

@@ -19,7 +19,7 @@ import (
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
-// Keeping sessions on the installed Claude Code (^T K in the list, off by
+// Auto-restart onto the installed Claude Code (^T K in the list, off by
 // default): a session running an older one is restarted once it has sat
 // idle for OutdatedIdle with nothing running in it, one at a time,
 // OutdatedGap apart. It is resumed with no message, so it takes no turn,
@@ -120,7 +120,7 @@ func (g *OutdatedGuard) noteHeld(id, name, why string) {
 	}
 	if g.held[id] != why {
 		g.held[id] = why
-		state.LogActivity("keep current: %s waits: %s", name, why)
+		state.LogActivity("auto-restart: %s waits: %s", name, why)
 	}
 }
 
@@ -266,7 +266,7 @@ func RestartOutdated(g *OutdatedGuard, convs map[string]transcript.Conversation)
 			return failOutdated(st, p.Name, p.Version, fmt.Sprintf("ccs ended while it was restarting %s, which isn't running. Bring it back with: ccs launch --name %s --resume %s --cwd %s", p.Name, p.Name, p.ID, proc.ShellQuote(p.Cwd)))
 		}
 		if err := st.save(); err != nil {
-			state.LogActivity("keep current: %v", err)
+			state.LogActivity("auto-restart: %v", err)
 			return OutdatedResult{}
 		}
 	}
@@ -281,7 +281,7 @@ func RestartOutdated(g *OutdatedGuard, convs map[string]transcript.Conversation)
 		}
 		st.Failed = nil
 		if err := st.save(); err != nil {
-			state.LogActivity("keep current: %v", err)
+			state.LogActivity("auto-restart: %v", err)
 			return OutdatedResult{}
 		}
 	}
@@ -442,7 +442,7 @@ func restartOutdated(g *OutdatedGuard, st outdatedState, r TriageRow, was sessio
 	if err != nil && !stopped {
 		delete(st.Restarts, r.Session)
 		if serr := st.save(); serr != nil {
-			state.LogActivity("keep current: %v", serr)
+			state.LogActivity("auto-restart: %v", serr)
 		}
 		g.mu.Lock()
 		if g.later == nil {
@@ -476,9 +476,9 @@ func restartOutdated(g *OutdatedGuard, st outdatedState, r TriageRow, was sessio
 		return failOutdated(st, old.Name, want, fmt.Sprintf("%s came back on Claude Code %s, not %s", old.Name, cmpOr(got, "(version unknown)"), want))
 	}
 	if err := st.save(); err != nil {
-		state.LogActivity("keep current: %v", err)
+		state.LogActivity("auto-restart: %v", err)
 	}
-	state.LogActivity("keep current: restarted %s, idle %s: Claude Code %s to %s", old.Name, r.Idle, old.Version, got)
+	state.LogActivity("auto-restart: restarted %s, idle %s: Claude Code %s to %s", old.Name, r.Idle, old.Version, got)
 	return OutdatedResult{Name: old.Name, From: old.Version, To: got}
 }
 
@@ -486,8 +486,8 @@ func restartOutdated(g *OutdatedGuard, st outdatedState, r TriageRow, was sessio
 func failOutdated(st outdatedState, name, version, text string) OutdatedResult {
 	st.Failed = &outdatedFailure{Name: name, Text: text, Version: version}
 	if err := st.save(); err != nil {
-		state.LogActivity("keep current: %v", err)
+		state.LogActivity("auto-restart: %v", err)
 	}
-	state.LogActivity("keep current: stopped after %s: %s", name, text)
+	state.LogActivity("auto-restart: stopped after %s: %s", name, text)
 	return OutdatedResult{Failed: text, Stopped: name}
 }

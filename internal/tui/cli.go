@@ -339,10 +339,9 @@ Key bindings:
                   terminal plus a macOS notification (off by default)
   Ctrl+T I        Install ccs updates on their own once you're away (off by
                   default)
-  Ctrl+T K        Keep sessions current: one idle for an hour with nothing
-                  running, on an older Claude Code than the installed one,
-                  is restarted onto it by itself, one at a time (tmux only,
-                  off by default)
+  Ctrl+T K        Auto-restart: when a newer Claude Code is installed,
+                  sessions idle for an hour with nothing running restart
+                  onto it, one at a time (tmux only, off by default)
   Ctrl+T N        The newest ccs now: look for a newer release and install
                   it, or restart into one installed already
   Ctrl+T V        Remote Control: t turns it on now in the selected session,

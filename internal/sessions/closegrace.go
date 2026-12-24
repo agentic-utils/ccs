@@ -94,8 +94,18 @@ func unticked(how string) string {
 // reach the session: Close then stops it at once.
 var errNoNotice = errors.New("no notice could be sent")
 
-// Close closes the one running session called name as described above.
+// Close closes the one running session called name as described above. No
+// automatic restart stops it, or the parent it hands over to, meanwhile.
 func Close(name string, o CloseOpts) (string, error) {
+	names := []string{name}
+	if p, err := parentOf(name, o.ID); err == nil {
+		names = append(names, p.Name)
+	}
+	defer HoldClosing(names...)()
+	return closeNow(name, o)
+}
+
+func closeNow(name string, o CloseOpts) (string, error) {
 	switch o.Todos {
 	case "", TodosMove, TodosLeave:
 	default:

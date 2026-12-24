@@ -49,6 +49,10 @@ type RestartOpts struct {
 	Timeout time.Duration    // restarting itself: how long to wait for its turn to end; GracefulTimeout if zero
 	OnTab   func(tty string) // called once the new tab is open
 	Account string           // resume it on this account (a cswap slot, alias or email) instead of the default login
+	// Check makes it an automatic restart: Check runs last before the stop
+	// and its error leaves the session running, a close under way refuses it,
+	// and the session is resumed with no message, so it takes no turn.
+	Check func() error
 }
 
 // restartTarget is the session a restart stops and resumes.
@@ -291,6 +295,9 @@ func RestartSession(o RestartOpts) (string, error) {
 		return "", fmt.Errorf("%s: %w: nothing was stopped", o.Name, err)
 	}
 	if IsCaller(t.pid) {
+		if o.Check != nil {
+			return "", fmt.Errorf("ccs runs inside %s", o.Name)
+		}
 		if t.codex || t.agy {
 			// The helper waits for the turn to end by the session file,
 			// which Codex and agy don't write.
@@ -317,6 +324,13 @@ func RestartSession(o RestartOpts) (string, error) {
 		return "", fmt.Errorf("%s: %v", o.Name, err)
 	}
 	defer unlock()
+	if o.Check != nil {
+		free, err := lockAgainstCloses(o.Name)
+		if err != nil {
+			return "", err
+		}
+		defer free()
+	}
 	return stopAndResume(o, t, false)
 }
 
@@ -449,7 +463,7 @@ func stopAndResume(o RestartOpts, t restartTarget, exited bool) (string, error) 
 	}
 	if exited {
 		CloseTab(t.tty)
-	} else if _, err := CloseSession(o.Name, t.pid, t.id); err != nil && proc.PIDAlive(t.pid) {
+	} else if _, err := CloseChecked(o.Name, t.pid, t.id, o.Check); err != nil && proc.PIDAlive(t.pid) {
 		if DropHeldClaims != nil {
 			DropHeldClaims(t.id)
 		}
@@ -458,6 +472,9 @@ func stopAndResume(o RestartOpts, t restartTarget, exited bool) (string, error) 
 		state.LogActivity("restart %s: stopped, but %v", o.Name, err) // its tab, most likely: the resume goes on
 	}
 	lo := LaunchOpts{Name: o.Name, Resume: t.id, Cwd: t.cwd, Brief: RestartNote + restartText, NoPreamble: true, OnTab: o.OnTab, RemoteControl: t.remote, Account: t.account, Codex: t.codex, Agy: t.agy}
+	if o.Check != nil {
+		lo.Brief = ""
+	}
 	resume := func() (Launched, error) {
 		if t.codex {
 			// ResumeHolder scans live sessions before checking command lines.

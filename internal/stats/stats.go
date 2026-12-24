@@ -149,6 +149,8 @@ var Registry = []Info{
 	{"tui.auto_focus_off", "^T A turn auto-focus off from its picker"},
 	{"tui.auto_focus_switch", "auto-focus switched to a waiting session's tab"},
 	{"tui.auto_update", "^T I toggle automatic updates"},
+	{"tui.keep_current", "^T K restart idle sessions onto a newer Claude Code by themselves, or stop"},
+	{"tui.keep_current_restart", "an idle session was restarted onto a newer Claude Code"},
 	{"tui.notify_terminal", "^T R notify with the terminal's notification and bell"},
 	{"tui.notify_mac", "^T R notify with macOS's notification too"},
 	{"tui.notify_off", "^T R turn notifications off"},

@@ -200,6 +200,7 @@ func codexClaims(id string) error {
 var closeReapedCodex = sessions.CloseChecked
 
 func reapCodex(r TriageRow, after time.Duration, why string) (string, error) {
+	defer sessions.HoldClosing(r.Name, r.Parent)()
 	path := transcript.CodexRollout(r.Session)
 	parent, _ := sessions.LoadParents().RecordFor(r.Name, r.Session)
 	if parent.Parent != r.Parent || parent.ParentID == "" || parent.ParentID == r.Session || parent.ChildID != "" && parent.ChildID != r.Session {

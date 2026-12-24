@@ -338,6 +338,10 @@ Key bindings:
                   terminal plus a macOS notification (off by default)
   Ctrl+T I        Install ccs updates on their own once you're away (off by
                   default)
+  Ctrl+T K        Keep sessions current: one idle for an hour with nothing
+                  running, on an older Claude Code than the installed one,
+                  is restarted onto it by itself, one at a time (tmux only,
+                  off by default)
   Ctrl+T N        The newest ccs now: look for a newer release and install
                   it, or restart into one installed already
   Ctrl+T V        Remote Control: t turns it on now in the selected session,
@@ -674,6 +678,8 @@ func Main(v string) {
 	m.crashNote = unseenCrashNote() // a crash no ccs has mentioned: said once
 	s := loadSettings()             // the view it was left in
 	m.autoFocus, m.hideSidebar, m.launchAgent, m.realPane = s.AutoFocus, s.HideSidebar, s.LaunchAgent, s.RealPane
+	m.restartOutdated = s.RestartOutdated
+	m.outArmed = m.restartOutdated && inTmux() // Init starts its tick
 	m.autoFocusTarget = s.AutoFocusTarget
 	m.sidebarOffset = s.SidebarOffset
 	m.borrower = newBorrower() // nil outside tmux: ^T P then says so
@@ -798,6 +804,7 @@ func Main(v string) {
 	webAddr, webTok := webRunning() // read before it stops: an update's restart serves it again there
 	webStop()                       // first: the page stops sending keys to a ccs that has quit
 	releaseBorrow(m.borrower)       // a session shown beside the list goes back to its own window
+	finishOutdated(final)           // a session stopped for a restart is resumed first
 	releaseHold("ccs quit")         // prompts it held are handed back: their hooks dial the next ccs
 	stopActiveRun(3 * time.Second)  // a ! command never outlives this ccs (quit, error or an update's restart)
 	stopReorgRun()                  // nor a reorg's planning call

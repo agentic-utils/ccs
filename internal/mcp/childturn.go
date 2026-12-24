@@ -667,11 +667,15 @@ func childTurn(req stopRequest, now time.Time) (ChildTurnEvent, bool) {
 	findRec := func(name string) (sessions.ParentRec, bool) {
 		var rec sessions.ParentRec
 		found := false
+		mine := false // rec is by its id, which beats its name
 		for key, r := range parents {
-			if r.ChildID == req.SessionID {
-				return r, r.Parent != ""
-			}
-			if name != "" && (r.Child == name || key == name) {
+			switch {
+			case r.ChildID == req.SessionID:
+				if !mine || r.At.After(rec.At) {
+					rec, found, mine = r, r.Parent != "", true
+				}
+			case mine || r.ChildID != "" && key == r.ChildID: // kept by id: another session's, whatever its title
+			case name != "" && (r.Child == name || key == name):
 				rec, found = r, r.Parent != ""
 			}
 		}

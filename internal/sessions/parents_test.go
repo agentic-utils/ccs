@@ -22,6 +22,11 @@ func callAs(t *testing.T, c Caller, ok bool) {
 	t.Cleanup(func() { os.Remove(ParentsPath()) })
 }
 
+// setParent records p as the parent of the session called name.
+func setParent(name, childID string, p Caller) error {
+	return SetParents([]ParentRec{{Child: name, ChildID: childID, Parent: p.Name, ParentID: p.ID, ParentKind: p.Kind}})
+}
+
 func TestRecordLaunchParent(t *testing.T) {
 	callAs(t, Caller{ID: "orch-id", Name: "orchestrator"}, true)
 	recordLaunchParent("worker", 0)

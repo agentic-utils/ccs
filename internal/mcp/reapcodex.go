@@ -201,7 +201,7 @@ var closeReapedCodex = sessions.CloseChecked
 
 func reapCodex(r TriageRow, after time.Duration, why string) (string, error) {
 	path := transcript.CodexRollout(r.Session)
-	parent := sessions.LoadParents().Parents[r.Name]
+	parent, _ := sessions.LoadParents().RecordFor(r.Name, r.Session)
 	if parent.Parent != r.Parent || parent.ParentID == "" || parent.ParentID == r.Session || parent.ChildID != "" && parent.ChildID != r.Session {
 		return "", cancelled("missing or inconsistent parent record")
 	}
@@ -240,7 +240,7 @@ func reapCodex(r TriageRow, after time.Duration, why string) (string, error) {
 			return cancelled("handover completion changed")
 		}
 		child, lead = l, p
-		if sessions.LoadParents().Parents[r.Name] != parent || transcript.CodexRollout(r.Session) != path {
+		if now, _ := sessions.LoadParents().RecordFor(r.Name, r.Session); now != parent || transcript.CodexRollout(r.Session) != path {
 			return cancelled("parent record or rollout changed")
 		}
 		for _, file := range []string{sessions.ListsPath(), state.MarksPath} {

@@ -104,8 +104,8 @@ func Close(name string, o CloseOpts) (string, error) {
 	if o.Timeout <= 0 {
 		o.Timeout = GracefulTimeout
 	}
-	p, perr := parentOf(name)
-	if perr != nil && (o.RequireParent || !o.Force && LoadParents().Parents[name].ParentKind == transcript.KindCodex) {
+	p, perr := parentOf(name, o.ID)
+	if perr != nil && (o.RequireParent || !o.Force && parentKind(name, o.ID) == transcript.KindCodex) {
 		return "", perr
 	}
 	var parent *HandoverParent
@@ -228,6 +228,13 @@ func Close(name string, o CloseOpts) (string, error) {
 		return "", err
 	}
 	return msg + afterClose(name, g, parent, perr, o.Todos), nil
+}
+
+// parentKind is the kind of the parent recorded for the session called name
+// with id, "" for Claude Code or none.
+func parentKind(name, id string) string {
+	r, _ := recordOf(name, id)
+	return r.ParentKind
 }
 
 // idOfNamed is the session id the one running session called name has

@@ -214,12 +214,12 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "adopt_session",
-		"description": "Make a session the child of another, as if that one had launched it: the list then draws it in that orchestrator's tree, and list_sessions and session_triage give it as its parent. With no parent, the calling session adopts it; parent \"none\" detaches it. launch_session already does this for the sessions it starts (the latest launch or adoption wins), so this is for handing a session to another orchestrator or taking one over.",
+		"description": "Make a session the child of another, as if that one had launched it: the list then draws it in that orchestrator's tree, and list_sessions and session_triage give it as its parent. With no parent, the calling session adopts it; parent \"none\" detaches it. launch_session already does this for the sessions it starts (the latest launch or adoption wins), so this is for handing a session to another orchestrator or taking one over. Both sessions can be given by name or by session id (or a unique prefix of one, at least 8 characters): use the id for a session whose name has spaces or punctuation, or shares its name with another.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"name":   map[string]any{"type": "string", "description": "the child session's name"},
-				"parent": map[string]any{"type": "string", "description": "the running session to put it under; default the calling session; \"none\" to detach it"},
+				"name":   map[string]any{"type": "string", "description": "the child session's name, or its session id (or a unique prefix, at least 8 characters)"},
+				"parent": map[string]any{"type": "string", "description": "the running session to put it under, by name or session id; default the calling session; \"none\" to detach it"},
 			},
 			"required": []string{"name"},
 		},

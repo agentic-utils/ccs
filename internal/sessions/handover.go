@@ -65,10 +65,12 @@ func notClaude(pid int) string {
 var MoveClaims func(from, to string) ([]string, error)
 
 // parentOf finds child's running parent, or says why there is none to hand
-// over to. Nothing is sent or stopped either way.
-func parentOf(child string) (HandoverParent, error) {
+// over to. id is child's session id, "" when the caller has only its name
+// (looked up when a record is kept by id). Nothing is sent or stopped
+// either way.
+func parentOf(child, id string) (HandoverParent, error) {
 	none := fmt.Errorf("%s has no running parent: use ^X K to close it, or adopt it first", child)
-	rec, ok := LoadParents().Parents[child]
+	rec, ok := recordOf(child, id)
 	if !ok || rec.Parent == "" {
 		return HandoverParent{}, none
 	}
@@ -115,7 +117,7 @@ func parentOf(child string) (HandoverParent, error) {
 // HandoverParentName is the running parent a handover from child would go
 // to, or why there is none.
 func HandoverParentName(child string) (string, error) {
-	p, err := parentOf(child)
+	p, err := parentOf(child, "")
 	return p.Name, err
 }
 
@@ -223,7 +225,11 @@ func moveChildren(child, childID string, p HandoverParent, kind, source string, 
 			if k == child || !isChild {
 				continue
 			}
-			st := status(cmp.Or(r.Child, k), r.ChildID)
+			name := cmp.Or(r.Child, k)
+			if recordByID(k, r) {
+				name = "" // another session may run under its title
+			}
+			st := status(name, r.ChildID)
 			if liveOnly && st == "" {
 				kept++
 				continue // a closed child stays where it is
@@ -335,7 +341,7 @@ func handoverParentNote(child string, g graceful, seen bool, said string, claims
 }
 
 func (p HandoverParent) verifyQueue(child, id string) error {
-	current, err := parentOf(child)
+	current, err := parentOf(child, id)
 	if err != nil || current.record != p.record || current.PID != p.PID || current.Start != p.Start || id == p.ID || p.record.ChildID != "" && p.record.ChildID != id {
 		return fmt.Errorf("cannot verify handover from %s to %s", child, p.Name)
 	}

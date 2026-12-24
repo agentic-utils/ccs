@@ -507,14 +507,14 @@ func withStarting(rows []TriageRow, convs []transcript.Conversation, now time.Ti
 	for _, r := range rows {
 		named[r.Name], ids[r.Session] = true, true
 	}
-	parents := sessions.LoadParents().Parents
+	parents := sessions.LoadParents()
 	var add []TriageRow
 	for _, t := range tabs {
 		if named[t.Name] || t.SessionID != "" && ids[t.SessionID] {
 			continue
 		}
 		d := max(now.Sub(t.Since), 0)
-		r := TriageRow{Name: t.Name, Session: t.SessionID, Cwd: t.Cwd, Kind: t.Kind, Parent: parents[t.Name].Parent, Idle: shortAgo(d), IdleSeconds: int64(d.Seconds()), IdleSince: t.Since.UTC().Format(time.RFC3339), Status: "starting"}
+		r := TriageRow{Name: t.Name, Session: t.SessionID, Cwd: t.Cwd, Kind: t.Kind, Parent: startingParent(parents, t.Name, t.SessionID), Idle: shortAgo(d), IdleSeconds: int64(d.Seconds()), IdleSince: t.Since.UTC().Format(time.RFC3339), Status: "starting"}
 		if t.Stuck(now) {
 			r.Bucket, r.Reason = BucketWaitingOnUser, "stuck before registering: answer it in its tab ("+t.TTY+"), most likely a folder-trust question"
 		} else {

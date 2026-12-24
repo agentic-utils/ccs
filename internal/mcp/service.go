@@ -159,14 +159,16 @@ func RunService(args []string, stdout, stderr io.Writer) int {
 // servePlist is the agent's plist: this ccs, `serve` and the flags given,
 // checked as `ccs serve` checks them.
 func servePlist(bin string, flags []string) []byte {
-	return agentPlist(ServeLabel, append([]string{bin, "serve"}, flags...), ServeLogPath(), "Interactive", nil)
+	return agentPlist(ServeLabel, append([]string{bin, "serve"}, flags...), ServeLogPath(), "Interactive", false, nil)
 }
 
 // agentPlist is a launchd agent's plist: label, its program and arguments,
-// where its output goes, launchd's ProcessType and its environment (none
-// when env is empty), with
-// the same lifecycle for every agent ccs installs (see the top of the file).
-func agentPlist(label string, argv []string, logPath, processType string, env [][2]string) []byte {
+// where its output goes, launchd's ProcessType, whether it starts at login
+// (RunAtLoad: ccs watch's does, ccs serve's never, since it exposes a web
+// page) and its environment (none when env is empty). The rest of the
+// lifecycle is the same for every agent ccs installs (see the top of the
+// file).
+func agentPlist(label string, argv []string, logPath, processType string, atLogin bool, env [][2]string) []byte {
 	esc := func(s string) string {
 		var b bytes.Buffer
 		xml.EscapeText(&b, []byte(s))
@@ -194,7 +196,7 @@ func agentPlist(label string, argv []string, logPath, processType string, env []
 		b.WriteString("\t</dict>\n")
 	}
 	b.WriteString(`	<key>RunAtLoad</key>
-	<false/>
+	<` + strconv.FormatBool(atLogin) + `/>
 	<key>KeepAlive</key>
 	<dict>
 		<key>SuccessfulExit</key>

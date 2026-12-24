@@ -3020,16 +3020,9 @@ var FetchOpenPRs = func(author, owner string) (map[string]*WatchedPR, error) {
 const watchTrust = 75 * time.Minute
 
 // PRWatchRunning says a ccs watch is running: the pid LockPRWatch wrote is
-// alive. Never by taking the lock, which would make a ccs watch starting at
+// alive and still that process (watchPID). Never by taking the lock, which would make a ccs watch starting at
 // that moment think another runs. Stubbed in tests.
-var PRWatchRunning = func() bool {
-	b, err := os.ReadFile(prWatchLockPath())
-	if err != nil {
-		return false
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
-	return err == nil && pid > 0 && proc.PIDAlive(pid)
-}
+var PRWatchRunning = func() bool { return watchPID() != 0 }
 
 // prsFetch is the last time ccs prs asked GitHub itself, shared by every
 // ccs process (prsFetchPath): Tried is when it last tried, and Updated and

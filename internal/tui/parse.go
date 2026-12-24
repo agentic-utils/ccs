@@ -124,10 +124,24 @@ func (m *model) startRefresh(early bool) tea.Cmd {
 	return func() tea.Msg {
 		items, err := reload()
 		if err == nil {
+			recordBranchParents(items) // first: a branch's copied brief may name an older parent
 			recordBriefParents(items)
 			recordTranscriptClouds(items)
 		}
 		return refreshMsg{items: items, err: err, live: sessions.ReadLiveSessions(), gen: gen, early: early}
+	}
+}
+
+// recordBranchParents puts each listed session branched from one with a
+// parent under the same parent (sessions.RecordBranchParents, which logs
+// each); the next live tick's reloadParents shows it. Off the UI goroutine.
+func recordBranchParents(items []listItem) {
+	convs := make([]transcript.Conversation, len(items))
+	for i := range items {
+		convs[i] = items[i].conv
+	}
+	if _, err := sessions.RecordBranchParents(convs); err != nil {
+		state.LogActivity("branch parents: couldn't record: %v", err)
 	}
 }
 

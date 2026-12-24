@@ -37,7 +37,8 @@ type ParentRec struct {
 	// (RecordBriefParents), "default" a launch from outside any session put
 	// under the orchestrator (SourceDefault), "handover" moved to the parent
 	// of a session closed with --handover, "switch" moved to a session that
-	// replaced its child, "reorg-run" a ccs reorg's own claude -p run.
+	// replaced its child, "reorg-run" a ccs reorg's own claude -p run,
+	// "branch" the parent of the session it was branched from (branch.go).
 	Source string `json:"source,omitempty"`
 	// Via is how the SessionStart hook found a "start" record's parent:
 	// ViaProcess, ViaLaunchSession or ViaCommand; "" for any other source,
@@ -556,6 +557,7 @@ func SetParentsAt(recs []ParentRec, at time.Time) error {
 			f.Parents[key] = r
 			delete(f.Detached, key) // an explicit record ends a detach
 			delete(f.Detached, r.ChildID)
+			f.dropBranchRecord(r.ChildID, key) // and replaces a parent it only inherited
 		}
 		return len(recs) > 0
 	})
@@ -604,6 +606,7 @@ func briefRecs(convs []transcript.Conversation, f ParentsFile) []ParentRec {
 			newest[c.Title] = c
 		}
 	}
+	x := newParentIndex(convs, f)
 	var recs []ParentRec
 	for _, c := range convs {
 		child := ""
@@ -622,6 +625,9 @@ func briefRecs(convs []transcript.Conversation, f ParentsFile) []ParentRec {
 		}
 		if _, ok := f.Detached[c.SessionID]; ok {
 			continue
+		}
+		if _, _, detached := x.inherited(c); detached {
+			continue // its brief is the detached original's, copied
 		}
 		name, ok := BriefParent(firstUserText(c))
 		if !ok || name == child {

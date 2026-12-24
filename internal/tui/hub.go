@@ -330,16 +330,16 @@ func (m model) tabAt(col int) string {
 // linksPopup is the ^O popup: the tab row, then the tab shown.
 func (m model) linksPopup() string {
 	l := m.linksView()
-	body := m.linkTabBody(l)
+	body := "\n" + m.linkTabBody(l)
 	if isListTab(m.linksTab) && m.listPop == nil {
-		body = "\033[90m" + ansi.Truncate(m.listsWhy, l.width, "…") + "\033[0m\n\n" + m.popHints()
+		body = "\n\n\033[90m" + ansi.Truncate(m.listsWhy, l.width, "…") + "\033[0m\n\n" + m.popHints()
 	}
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(palAccent).
-		Padding(1, 3).
-		Width(l.width + 6).
-		Render(m.tabRow(l.width, l) + "\n\n" + body)
+		Padding(0, linksPadLeft-1).
+		Width(l.width + 2*(linksPadLeft-1)).
+		Render(m.tabRow(l.width, l) + body)
 }
 
 // popHints is the hint row's keys for switching tabs and closing, after

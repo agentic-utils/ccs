@@ -1656,22 +1656,23 @@ func TestLinksPopupMouse(t *testing.T) {
 	}
 	cx, cy := find(m, "lnk03")
 	// The wheel moves the cursor a row a notch, as ↑/↓ do; the view follows
-	// only once the cursor reaches its edge. The list has 12 rows here.
+	// only once the cursor reaches its edge.
+	rows := m.linksView().rows
 	m, _ = mouse(m, tea.MouseButtonWheelDown, cx, cy)
 	if v := strip2(m.View()); !strings.Contains(v, "lnk00") || !strings.Contains(v, "› lnk01") {
 		t.Errorf("a notch down moves the cursor one row, the view staying put:\n%s", v)
 	}
-	for range 11 {
+	for range rows - 1 {
 		m, _ = mouse(m, tea.MouseButtonWheelDown, cx, cy)
 	}
-	if v := strip2(m.View()); strings.Contains(v, "lnk00") || !strings.Contains(v, "› lnk12") || !strings.Contains(v, "lnk01") {
+	if v := strip2(m.View()); strings.Contains(v, "lnk00") || !strings.Contains(v, fmt.Sprintf("› lnk%02d", rows)) || !strings.Contains(v, "lnk01") {
 		t.Errorf("past the bottom edge the view follows the cursor by one row:\n%s", v)
 	}
 	m, _ = mouse(m, tea.MouseButtonWheelUp, cx, cy)
-	if v := strip2(m.View()); strings.Contains(v, "lnk00") || !strings.Contains(v, "› lnk11") {
+	if v := strip2(m.View()); strings.Contains(v, "lnk00") || !strings.Contains(v, fmt.Sprintf("› lnk%02d", rows-1)) {
 		t.Errorf("a notch up moves the cursor back, the view staying put:\n%s", v)
 	}
-	for range 11 {
+	for range rows - 1 {
 		m, _ = mouse(m, tea.MouseButtonWheelUp, cx, cy)
 	}
 	if v := strip2(m.View()); !strings.Contains(v, "› lnk00") {
@@ -1692,11 +1693,11 @@ func TestLinksPopupMouse(t *testing.T) {
 		t.Errorf("opened %q, want %q, the cursor on it", opened, want)
 	}
 
-	// The scrollbar is the content's last column: four in from the right
+	// The scrollbar is the content's last column: three in from the right
 	// corner (border and padding). Its last row scrolls to the end.
 	rx, _ := find(m, "╮")
 	_, hy := find(m, "move")
-	m, cmd = mouse(m, tea.MouseButtonLeft, rx-4, hy-2)
+	m, cmd = mouse(m, tea.MouseButtonLeft, rx-linksPadLeft, hy-2)
 	if v := strip2(m.View()); cmd != nil || !strings.Contains(v, "lnk49") || strings.Contains(v, "lnk05") {
 		t.Errorf("a click on the scrollbar's end scrolls there and opens nothing:\n%s", v)
 	}

@@ -1369,10 +1369,14 @@ func openLinkCmd(u string) tea.Cmd {
 // linkItem is one row of the ^O popup: its address and text, or for a PR
 // (no text) the child session it's listed under, from (childPRs). Rows with
 // a section come after those without, under a dim heading naming it,
-// drawn once before the first row of each section shown.
+// drawn once before the first row of each section shown; within one, rows of
+// a group (a list's items from one child) come under a heading of their own
+// naming it and counting its groupN items.
 type linkItem struct {
 	disclosure               bool
 	url, text, from, section string
+	group                    string // the child's name, "(closed)" after it when it isn't running
+	groupN                   int
 	item                     *listDetail // a list tab's item, drawn in full while open or highlighted; nil on a link tab
 }
 
@@ -1446,7 +1450,8 @@ func (m model) linkText(l linkItem) string {
 }
 
 // linksShown is the ^O popup's links matching what's typed in it, by the
-// search's word rule over the text as shown and the address.
+// search's word rule over the text as shown, the group it's under and the
+// address.
 func (m model) linksShown() []linkItem {
 	terms := strings.Fields(strings.ToLower(m.linksInput.Value()))
 	if len(terms) == 0 {
@@ -1471,7 +1476,7 @@ func (m model) linksShown() []linkItem {
 	}
 	var out []linkItem
 	for _, l := range m.tabItems() {
-		if transcript.QueryMatches(strings.ToLower(ansi.Strip(m.linkText(l))+" "+l.url), "", terms) {
+		if transcript.QueryMatches(strings.ToLower(l.group+" "+ansi.Strip(m.linkText(l))+" "+l.url), "", terms) {
 			out = append(out, l)
 		}
 	}
@@ -1494,7 +1499,7 @@ func (m model) tabItems() []linkItem {
 // linksLayout is the ^O popup as drawn: its text width, the screen rows the
 // list has, the rows shown, the cursor (into shown) and the part of disp in
 // view (start, end). disp is the list's screen rows: i >= 0 is shown[i],
-// -(i+1) the section heading over shown[i]. A list tab's open items, and its
+// -(k+1) the heading heads[k]. A list tab's open items, and its
 // highlighted one, are drawn in full (expandItem), as is a PR whose details
 // are shown: full[i] is shown[i]'s lines (nil for a one-line row), one disp
 // row each from first[i] on, and linkLine[i] the one its link is on (-1 for
@@ -1505,6 +1510,7 @@ type linksLayout struct {
 	width, rows, cur, start, end int
 	shown                        []linkItem
 	disp                         []int
+	heads                        []string
 	full                         [][]string
 	first, linkLine              []int
 	at                           int
@@ -1512,19 +1518,41 @@ type linksLayout struct {
 
 // dispRows is shown's screen rows, and the first of each: each row, taking
 // as many as it has lines in full, with its section's heading before the
-// first row of each section.
-func dispRows(shown []linkItem, full [][]string) (disp, first []int) {
+// first row of each section, then its group's before the first of each
+// group, and a blank one before the finished row. heads is those headings as
+// drawn. They start at the left edge, the rows under them two columns in.
+func dispRows(shown []linkItem, full [][]string) (disp, first []int, heads []string) {
 	disp, first = make([]int, 0, len(shown)), make([]int, len(shown))
+	head := func(s string) {
+		heads = append(heads, s)
+		disp = append(disp, -len(heads))
+	}
 	for i, l := range shown {
-		if (l.disclosure && i > 0) || l.section != "" && (i == 0 || shown[i-1].section != l.section) {
-			disp = append(disp, -(i + 1))
+		var prev linkItem
+		if i > 0 {
+			prev = shown[i-1]
+		}
+		if l.disclosure && i > 0 {
+			head("")
+		}
+		if l.section != "" && l.section != prev.section {
+			head("\033[90m─ " + l.section + " ─")
+		}
+		if l.group != "" && (l.group != prev.group || l.section != prev.section) {
+			head(groupHeading(l))
 		}
 		first[i] = len(disp)
 		for range max(len(full[i]), 1) {
 			disp = append(disp, i)
 		}
 	}
-	return disp, first
+	return disp, first, heads
+}
+
+// groupHeading is the heading over l's group: the child's name in the lists'
+// colour, then dim whether it's closed and how many open items it has.
+func groupHeading(l linkItem) string {
+	return fmt.Sprintf("\033[%sm%s\033[90m%s · %d", todoColour, l.from, strings.TrimPrefix(l.group, l.from), l.groupN)
 }
 
 // lines is how many screen rows shown[i] takes.
@@ -1547,22 +1575,26 @@ func (l linksLayout) overflows() bool { return l.curLines() > l.rows }
 // linksTabRow, a link tab's filter box row linksFilterRow and its list
 // starts at row linksListRow.
 const (
-	linksPadTop    = 2
-	linksPadLeft   = 4
+	linksPadTop    = 1
+	linksPadLeft   = 3
 	linksTabRow    = 0
-	linksFilterRow = 2
-	linksListRow   = 4
+	linksFilterRow = 1
+	linksListRow   = 3
 )
+
+// linksMaxWidth is the popup's widest text: past it a wrapped item's lines
+// get hard to follow back to the left edge.
+const linksMaxWidth = 120
 
 // linksView works out linksLayout: the view starts at linksTop, moved only
 // as far as it takes to keep the cursor in it.
 func (m model) linksView() linksLayout {
-	rows := max(m.height-12, 3) // border, padding, title, filter and hints
+	rows := max(m.height-9, 3) // a row clear above and below, the border, the tabs, filter and hints, a blank row either side of the list
 	if isListTab(m.linksTab) || isPRTab(m.linksTab) {
-		rows = max(rows-2, 3) // listChangeHint, or the PR actions' line (prActLine)
+		rows = max(rows-1, 3) // listChangeHint, or the PR actions' line (prActLine)
 	}
-	l := linksLayout{width: min(max(m.width-12, 30), 90), rows: rows}
-	if isPRTab(m.linksTab) { // a wrapped question or outcome takes more rows, the hint row kept
+	l := linksLayout{width: min(max(m.width-8, 30), linksMaxWidth), rows: rows} // border and padding, a column clear either side
+	if isPRTab(m.linksTab) {                                                    // a wrapped question or outcome takes more rows, the hint row kept
 		l.rows = max(l.rows-max(len(m.prActLines(l.width))-1, 0), 1)
 	}
 	l.shown = m.linksShown()
@@ -1579,7 +1611,7 @@ func (m model) linksView() linksLayout {
 			l.full[i], l.linkLine[i] = m.expandPR(it, l.width-1)
 		}
 	}
-	l.disp, l.first = dispRows(l.shown, l.full)
+	l.disp, l.first, l.heads = dispRows(l.shown, l.full)
 	if l.cur < len(l.first) {
 		l.at = l.first[l.cur]
 	}
@@ -1590,8 +1622,8 @@ func (m model) linksView() linksLayout {
 		l.start = l.at + min(max(m.linksSub, 0), l.curLines()-l.rows)
 	case l.at < l.start:
 		l.start = l.at
-		if l.at > 0 && l.disp[l.at-1] < 0 && l.curLines() < l.rows {
-			l.start-- // its heading with it, when there's room for both
+		for l.start > 0 && l.disp[l.start-1] < 0 && l.at-l.start+l.curLines() < l.rows {
+			l.start-- // its headings with it, as many as there's room for
 		}
 	case last >= l.start+l.rows: // every line of it in view
 		l.start = last - l.rows + 1
@@ -1808,7 +1840,7 @@ func (m model) linksMouse(msg tea.MouseMsg) model {
 // linksShown, the cursor on one row, each section's heading over its first
 // row; a list taller than the screen scrolls with the cursor, with a
 // scrollbar. A list's tab draws its open items in full (l.full), ends
-// with listChangeHint and offers Enter only for an item with a link.
+// with listHint and offers Enter only for an item with a link.
 func (m model) linkTabBody(l linksLayout) string {
 	width, shown, cur, start, end := l.width, l.shown, l.cur, l.start, l.end
 	list := isListTab(m.linksTab)
@@ -1830,11 +1862,7 @@ func (m model) linkTabBody(l linksLayout) string {
 	for r := start; r < end; r++ {
 		var row string
 		if d := l.disp[r]; d < 0 {
-			if shown[-d-1].disclosure {
-				row = ""
-			} else {
-				row = "\033[90m" + ansi.Truncate("─ "+shown[-d-1].section+" ─", rowW-2, "…") + "\033[0m"
-			}
+			row = ansi.Truncate(l.heads[-d-1], rowW, "…") + "\033[0m"
 		} else if l.full[d] != nil {
 			row = l.full[d][r-l.first[d]]
 		} else {
@@ -1870,13 +1898,17 @@ func (m model) linkTabBody(l linksLayout) string {
 		b.WriteString("\033[90mno links match\033[0m\n")
 	}
 	if list {
-		b.WriteString("\n\033[90m" + ansi.Truncate(listChangeHint, width, "…") + "\033[0m\n")
+		hint := listChangeHint
+		if cur < len(shown) {
+			hint = listHint(shown[cur])
+		}
+		b.WriteString("\n\033[90m" + ansi.Truncate(hint, width, "…") + "\033[0m\n")
 		if cur < len(shown) && shown[cur].disclosure {
-			b.WriteString("\n" + m.popHints("↑↓", "move", keyEnter, "toggle finished"))
+			b.WriteString(m.popHints("↑↓", "move", keyEnter, "toggle finished"))
 		} else if cur < len(shown) && shown[cur].url != "" {
-			b.WriteString("\n" + m.popHints("↑↓", "move", keyEnter, "open its link"))
+			b.WriteString(m.popHints("↑↓", "move", keyEnter, "open its link"))
 		} else {
-			b.WriteString("\n" + m.popHints("↑↓", "move"))
+			b.WriteString(m.popHints("↑↓", "move"))
 		}
 		return b.String()
 	}
@@ -1889,7 +1921,7 @@ func (m model) linkTabBody(l linksLayout) string {
 	}
 	if m.linksTab == tabPRs {
 		b.WriteString("\n" + m.prActLine(width) + "\n")
-		b.WriteString("\n" + m.popHints("↑↓", "move", keyEnter, enterDoes))
+		b.WriteString(m.popHints("↑↓", "move", keyEnter, enterDoes))
 		return b.String()
 	}
 	b.WriteString("\n" + m.popHints("↑↓", "move", keyEnter, "open"))

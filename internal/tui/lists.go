@@ -186,7 +186,7 @@ func blockedTag(t sessions.Item) string {
 // listDetail is a list tab row's item as drawn in full (expandItem): what
 // goes before its text, the text, and what a one-line row cuts off.
 type listDetail struct {
-	lead string // box, id, blocked tag and, for a child's item, its session's name
+	lead string // box and id: what blocks it has a line of its own (expandItem), so no blockedTag
 	item sessions.Item
 }
 
@@ -201,9 +201,7 @@ func newListDetail(lead string, t sessions.Item) *listDetail {
 // reason, that it has: the label dim and, while the item is open, the value
 // in a colour of its own (the link as the preview draws links, what blocks
 // it in blockedColour, the rest the normal text colour), so it never reads
-// as one of the done items below; a done item's lines stay all grey. A lead wider than half the
-// width goes on a line of its own, cut to fit, the text under it indented
-// two. Every line starts with the cursor's two columns: while highlighted,
+// as one of the done items below; a done item's lines stay all grey. Every line starts with the cursor's two columns: while highlighted,
 // "› " on the first and a "│" down the rest, so the whole item reads as the
 // highlighted one, without colour too, among others drawn in full; else
 // blank. The text is bold while highlighted. An item takes the same lines
@@ -212,20 +210,15 @@ func expandItem(d *listDetail, width int, cur bool) (lines []string, linkLine in
 	t := d.item
 	width = max(width, 12)
 	textW := width - 2
-	leadW := ansi.StringWidth(d.lead)
-	indent := leadW
+	indent := ansi.StringWidth(d.lead)
 	var body []string
-	if leadW > textW/2 {
-		indent = 2
-		body = append(body, ansi.Truncate(d.lead, textW, "…"))
-	}
 	style := ""
 	if !t.Open() {
 		style = "\033[90m"
 	}
 	for i, l := range wrapPlain(t.Text, textW-indent) {
 		lead := strings.Repeat(" ", indent)
-		if i == 0 && indent == leadW {
+		if i == 0 {
 			lead = d.lead
 		}
 		body = append(body, lead+style+l+"\033[39m")
@@ -450,8 +443,17 @@ func listNoticeCmd() tea.Msg {
 }
 
 // listChangeHint is the list tabs' last line: the lists are the session's
-// own, so they change by asking it.
+// own, so they change by asking it. On a child's item it names the child
+// (listHint), so whose item is highlighted shows with its heading scrolled off.
 const listChangeHint = "message the session to change its lists"
+
+// listHint is listChangeHint for the highlighted row it.
+func listHint(it linkItem) string {
+	if it.from == "" {
+		return listChangeHint
+	}
+	return "message " + it.from + " to change its lists"
+}
 
 // childrenSection is the heading over a list tab's items from the sessions
 // below: how many open items on how many sessions, counted from the same
@@ -465,11 +467,16 @@ func childrenSection(groups []sessions.TreeList) string {
 	return fmt.Sprintf("from children · %d open on %s", total, plural(len(names), "session"))
 }
 
+// itemLead is what a list tab's item starts with: its box and id.
+func itemLead(t sessions.Item) string {
+	return fmt.Sprintf("%s #%d ", itemBox(t, ""), t.ID)
+}
+
 // listTabRows is list name's rows for the popup's tab: the session's own items,
 // open first, then the open items on that list of every session below it
 // (sessions.TreeOpen: running or closed, since an item left open on a closed
-// session is still open), each led by its session's name, under a
-// childrenSection heading. An item's link is its row's address; the lists
+// session is still open), under a childrenSection heading and then one a
+// session naming it (linkItem.group). An item's link is its row's address; the lists
 // are read only, so Enter does nothing with it.
 func (m model) listTabRows(name string) []linkItem {
 	return m.popupListRows(name, false)
@@ -483,12 +490,12 @@ func (m model) popupListRows(name string, fold bool) []linkItem {
 	data := m.listTabData(name)
 	var out []linkItem
 	add := func(t sessions.Item) {
-		lead := fmt.Sprintf("%s #%d %s", itemBox(t, ""), t.ID, blockedTag(t))
+		lead := itemLead(t)
 		text := t.Text
 		if !t.Open() {
 			text = "\033[90m" + text + "\033[0m"
 		}
-		out = append(out, linkItem{url: t.Link, text: lead + text + itemExtras(t), item: newListDetail(lead, t)})
+		out = append(out, linkItem{url: t.Link, text: lead + blockedTag(t) + text + itemExtras(t), item: newListDetail(lead, t)})
 	}
 	// Sorted puts open items first, including blocked ones.
 	own := data.own
@@ -506,8 +513,9 @@ func (m model) popupListRows(name string, fold bool) []linkItem {
 				who += " (closed)"
 			}
 			for _, t := range g.Items {
-				lead := fmt.Sprintf("\033[90m%s ·\033[39m %s #%d %s", who, itemBox(t, ""), t.ID, blockedTag(t))
-				out = append(out, linkItem{url: t.Link, text: lead + t.Text + itemExtras(t), from: g.Name, section: sec, item: newListDetail(lead, t)})
+				lead := itemLead(t)
+				out = append(out, linkItem{url: t.Link, text: lead + blockedTag(t) + t.Text + itemExtras(t), from: g.Name,
+					section: sec, group: who, groupN: len(g.Items), item: newListDetail(lead, t)})
 			}
 		}
 	}

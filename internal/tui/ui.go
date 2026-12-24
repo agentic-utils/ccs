@@ -362,19 +362,24 @@ type model struct {
 	dragSidebar    bool
 	dividerPressAt time.Time
 	// The real session beside the list (^T P, realpane.go; realPane saved).
-	realPane         bool
-	borrower         paneBorrower // nil outside tmux
-	borrowWant       string       // the session last asked for ("" none)
-	borrowShown      string       // the session whose pane is beside the list
-	borrowColumn     bool         // the header and slot panes exist
-	borrowBusy       bool         // a Show is running
-	borrowCols       int          // the header pane's width
-	borrowHeaderSent string       // what the header pane shows
-	borrowTTY        string       // the header pane's tty
-	bandCols         int          // the band pane's width
-	bandSent         string       // what the band pane shows
-	bandTTY          string       // the band pane's tty
-	paneCols         int          // paneWidth's answer when set (the header pane's width)
+	realPane bool
+	borrower paneBorrower // nil outside tmux
+	// Keep current (^T K, outdated.go; restartOutdated saved).
+	restartOutdated  bool
+	outGuard         *mcp.OutdatedGuard
+	outArmed         bool   // its tick, or a look, is on its way
+	outStopped       string // the session whose failed restart stopped them
+	borrowWant       string // the session last asked for ("" none)
+	borrowShown      string // the session whose pane is beside the list
+	borrowColumn     bool   // the header and slot panes exist
+	borrowBusy       bool   // a Show is running
+	borrowCols       int    // the header pane's width
+	borrowHeaderSent string // what the header pane shows
+	borrowTTY        string // the header pane's tty
+	bandCols         int    // the band pane's width
+	bandSent         string // what the band pane shows
+	bandTTY          string // the band pane's tty
+	paneCols         int    // paneWidth's answer when set (the header pane's width)
 	// Each session's PRs (prs.go): what GitHub said, by address.
 	prs        map[string]github.PRInfo
 	prNext     time.Time       // when the next round is due
@@ -1744,6 +1749,9 @@ func (m model) Init() tea.Cmd {
 	if m.checkLatest != nil {
 		cmds = append(cmds, m.checkUpdateCmd(checkChain))
 	}
+	if m.outArmed { // set by Main, which can't start it
+		cmds = append(cmds, outdatedTick())
+	}
 	if m.allowanceEnabled {
 		cmds = append(cmds, m.allowanceCmd())
 	}
@@ -1850,6 +1858,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if b := n.syncBorrow(live && n.realPane); b != nil { // the live tick asks again: a pane may have closed
 		cmd = tea.Batch(cmd, b)
 	}
+	n.syncOutdated()
 	if n.chatFocus && (!n.selectedLive() || n.boxHidden() || n.listOnly()) {
 		n.chatFocus = false
 	}
@@ -2553,6 +2562,12 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case outdatedTickMsg:
+		return m, m.outdatedCmd()
+
+	case outdatedMsg:
+		return m, m.applyOutdated(msg.res)
+
 	case autoUpdateTickMsg:
 		m.autoTickArmed = false
 		if m.updating || !m.autoUpdate || m.upgrade == nil || (m.updateTo == "" && m.restartReady == "") {
@@ -3156,6 +3171,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.helpOpen = false
 			m.openWebMenu() // always the menu, on or off: nothing is applied by the key itself
 			return m, nil
+		}
+		if k == "^t k" && !m.prompting() && !m.acctOpen {
+			stats.Record("tui.keep_current", stats.Key)
+			m.helpOpen = false
+			return m, m.toggleOutdated()
 		}
 		if k == "^t i" && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.auto_update", stats.Key)
@@ -4182,6 +4202,8 @@ func (m model) shortcuts() [][2]string {
 	add(m.notify == notifyMac, "^T R", "stop notifying when a session waits on you")
 	add(!m.autoUpdate, "^T I", "install ccs updates on their own once you're away")
 	add(m.autoUpdate, "^T I", "stop installing ccs updates on their own")
+	add(!m.restartOutdated, "^T K", "keep sessions current: restart idle ones onto a newer Claude Code")
+	add(m.restartOutdated, "^T K", "stop restarting idle sessions onto a newer Claude Code")
 	add(true, "^T V", "Remote Control: on now in this or every running session, or at launch")
 	add(true, paletteKey, "commands: find any action by typing, and run it")
 	add(m.profileStop == nil, "^T Q", "record a CPU profile, for when ccs feels slow")
@@ -4246,7 +4268,7 @@ func headerLine(width int, title, toggles string, pairs []string, keep int) stri
 // handles is in its list, in order; TestEveryChordHasAHint checks it.
 var (
 	chordXPairs = []string{switchLetter, "another agent", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "close", "N", "new", "O", "its tab", "P", "pin", "R", "restart", "S", "send now", "W", "hand over", "X", "prune", "^C", "interrupt"}
-	chordTPairs = []string{"A", "auto-focus", "B", "web UI", "C", "copy reply", "F", "commands", "I", "auto-update", "J", "tab order", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "R", "notify", "S", "steps", "U", "account", "V", "remote, web", "W", "list width"}
+	chordTPairs = []string{"A", "auto-focus", "B", "web UI", "C", "copy reply", "F", "commands", "I", "auto-update", "J", "tab order", "K", "keep current", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "R", "notify", "S", "steps", "U", "account", "V", "remote, web", "W", "list width"}
 )
 
 // chordHint is the hint for a pending chord: its prefix, then what each
@@ -4523,6 +4545,9 @@ func (m model) topRows(width int) []string {
 		}
 		if m.realPane { // on: say so, and how to go back to ccs's own view
 			toggles = append(toggles, toggleHint("^T P", "real pane", true))
+		}
+		if m.restartOutdated { // on: say so, since it restarts sessions by itself
+			toggles = append(toggles, m.outdatedToggle())
 		}
 		if m.remoteControl { // on: say so, since it changes what every launch does
 			toggles = append(toggles, toggleHint("^T V", "remote control", true))
@@ -5244,6 +5269,9 @@ type settings struct {
 	// RealPane (^T P): in tmux, the selected session's real pane beside the
 	// list instead of ccs's preview. Off unless chosen.
 	RealPane bool `json:"real_pane,omitempty"`
+	// RestartOutdated (^T K): idle sessions on an older Claude Code are
+	// restarted onto the installed one. Off unless chosen.
+	RestartOutdated bool `json:"restart_outdated,omitempty"`
 	// OpenClosed (^X C): the parents, by session id, whose closed sessions
 	// are shown; every other fold is closed. An older ccs's tree_view, one
 	// view for every tree, isn't read.
@@ -5312,7 +5340,7 @@ func (s settings) autoUpdateOn() bool {
 
 func (m model) settings() settings {
 	auto := m.autoUpdate
-	return settings{AutoFocus: m.autoFocus, AutoFocusTarget: m.autoFocusTarget, Notify: m.notify, HideSidebar: m.hideSidebar, SidebarOffset: m.sidebarOffset, RealPane: m.realPane, OpenClosed: m.openFolds(), HeaderOpen: !m.headerCollapsed, ShowSteps: !m.foldSteps, AutoUpdate: &auto, LaunchAgent: m.launchAgent, KeyLayout: keyLayout, Web: m.webOn}
+	return settings{AutoFocus: m.autoFocus, AutoFocusTarget: m.autoFocusTarget, Notify: m.notify, HideSidebar: m.hideSidebar, SidebarOffset: m.sidebarOffset, RealPane: m.realPane, RestartOutdated: m.restartOutdated, OpenClosed: m.openFolds(), HeaderOpen: !m.headerCollapsed, ShowSteps: !m.foldSteps, AutoUpdate: &auto, LaunchAgent: m.launchAgent, KeyLayout: keyLayout, Web: m.webOn}
 }
 
 // loadSettings reads them; a missing or unreadable file means the defaults.

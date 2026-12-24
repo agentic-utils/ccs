@@ -299,6 +299,13 @@ func triageOf(conv transcript.Conversation, l sessions.LiveSession, prs []github
 			since = last
 		}
 	}
+	start := processStart(l)
+	holdStart := start
+	if c, ok := carriedIdle(conv, start); ok && r.Status == "idle" {
+		// ccs restarted it onto a newer Claude Code and it has done nothing
+		// since: no new activity, finish or resume, the same idleness.
+		since, holdStart = c.IdleSince, c.Start
+	}
 	if !since.IsZero() {
 		d := max(now.Sub(since), 0)
 		t.IdleSince, t.IdleSeconds, t.Idle = since.UTC().Format(time.RFC3339), int64(d.Seconds()), shortAgo(d)
@@ -306,8 +313,7 @@ func triageOf(conv transcript.Conversation, l sessions.LiveSession, prs []github
 	for _, p := range prs {
 		t.OpenPRs = append(t.OpenPRs, TriagePR{p.PR, p.Group, p.Status, p.BlockedBy})
 	}
-	start, _ := time.Parse(time.ANSIC, strings.Join(strings.Fields(l.Start), " "))
-	t.resumeHold = resumeHold(conv, start, now)
+	t.resumeHold = resumeHold(conv, holdStart, now)
 	scheds := transcript.PendingSchedules(conv, start, now)
 	t.Schedules = len(scheds)
 	if len(scheds) > 0 {

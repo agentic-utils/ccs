@@ -2527,6 +2527,8 @@ type SessionFile struct {
 	// Kind is "interactive" or "background" (claude --bg); older Claude
 	// Code writes none.
 	Kind string `json:"kind"`
+	// Version is the Claude Code the process runs, such as 2.1.357.
+	Version string `json:"version"`
 }
 
 // cleaned is f with the text another program wrote cleaned as it enters
@@ -2534,6 +2536,7 @@ type SessionFile struct {
 // not drawn.
 func (f SessionFile) cleaned() SessionFile {
 	f.Name, f.Status, f.WaitingFor, f.Cwd = transcript.CleanText(f.Name), transcript.CleanText(f.Status), transcript.CleanText(f.WaitingFor), transcript.CleanText(f.Cwd)
+	f.Version = transcript.CleanText(f.Version)
 	return f
 }
 

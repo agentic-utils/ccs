@@ -353,6 +353,9 @@ func (m model) updateBlocker() string {
 	if m.menuInProgress() {
 		return "a question half answered"
 	}
+	if m.outGuard != nil && m.outGuard.Busy() != "" {
+		return "a session is being restarted"
+	}
 	if m.reorgBusy != "" { // planning's claude -p dies with ccs, and applying stops half done
 		return "a reorg is running"
 	}

@@ -183,9 +183,8 @@ func blockedTag(t sessions.Item) string {
 	return "\033[" + blockedColour + "mblocked\033[39m · "
 }
 
-// listDetail is a list tab row's item as the highlighted row draws it in
-// full (expandItem): what goes before its text, the text, and what the
-// one-line row cuts off.
+// listDetail is a list tab row's item as drawn in full (expandItem): what
+// goes before its text, the text, and what a one-line row cuts off.
 type listDetail struct {
 	lead string // box, id, blocked tag and, for a child's item, its session's name
 	item sessions.Item
@@ -195,8 +194,8 @@ func newListDetail(lead string, t sessions.Item) *listDetail {
 	return &listDetail{lead: lead, item: t}
 }
 
-// expandItem is d drawn in full in width columns, for the highlighted row:
-// its text wrapped with a hanging indent under the text (after the lead),
+// expandItem is d drawn in full in width columns, as every open item is,
+// and a closed one while highlighted (cur): its text wrapped with a hanging indent under the text (after the lead),
 // then, at the same indent, each of its link, what blocks it, its
 // assignee and when it was ticked or cancelled, by whom, and a cancel's
 // reason, that it has: the label dim and, while the item is open, the value
@@ -204,9 +203,12 @@ func newListDetail(lead string, t sessions.Item) *listDetail {
 // it in blockedColour, the rest the normal text colour), so it never reads
 // as one of the done items below; a done item's lines stay all grey. A lead wider than half the
 // width goes on a line of its own, cut to fit, the text under it indented
-// two. Every line starts with the cursor's column, "› " on the first.
-// linkLine is the line its link is on, -1 for none.
-func expandItem(d *listDetail, width int) (lines []string, linkLine int) {
+// two. Every line starts with the cursor's two columns: while highlighted,
+// "› " on the first and a "│" down the rest, so the whole item reads as the
+// highlighted one, without colour too, among others drawn in full; else
+// blank. The text is bold while highlighted. An item takes the same lines
+// highlighted or not. linkLine is the line its link is on, -1 for none.
+func expandItem(d *listDetail, width int, cur bool) (lines []string, linkLine int) {
 	t := d.item
 	width = max(width, 12)
 	textW := width - 2
@@ -228,14 +230,13 @@ func expandItem(d *listDetail, width int) (lines []string, linkLine int) {
 		}
 		body = append(body, lead+style+l+"\033[39m")
 	}
-	for i, l := range body {
-		mark := "  "
-		if i == 0 {
-			mark = "› "
+	for _, l := range body {
+		if cur {
+			l = "\033[1m" + l
 		}
-		lines = append(lines, "\033[1m"+mark+l+"\033[0m")
+		lines = append(lines, l+"\033[0m")
 	}
-	pad := "  " + strings.Repeat(" ", indent)
+	pad := strings.Repeat(" ", indent)
 	noteW := textW - indent
 	open := t.Open()
 	linkLine = -1
@@ -271,7 +272,49 @@ func expandItem(d *listDetail, width int) (lines []string, linkLine int) {
 	for _, n := range notes {
 		lines = append(lines, n.lines(pad, noteW, open)...)
 	}
+	for i := range lines {
+		switch {
+		case !cur:
+			lines[i] = "  " + lines[i]
+		case i == 0:
+			lines[i] = "\033[1m› " + lines[i]
+		default:
+			lines[i] = "\033[1m│\033[0m " + lines[i]
+		}
+	}
 	return lines, linkLine
+}
+
+// itemKey is everything expandItem draws an open item from, so an item that
+// reads differently (a session that stopped, a blocker that ran out) is
+// drawn again.
+type itemKey struct{ lead, text, link, assignee, blocked string }
+
+// itemLines is an open item drawn in full, not highlighted.
+type itemLines struct {
+	lines []string
+	link  int
+}
+
+// openItemLines is expandItem for an open item that isn't highlighted, kept
+// while the popup shows it at this width: a list tab draws all its open
+// items in full, so a long list would otherwise be wrapped again on every
+// frame and key.
+func (p *listPopup) openItemLines(d *listDetail, width int) ([]string, int) {
+	if p == nil {
+		return expandItem(d, width, false)
+	}
+	if p.drawn == nil || p.drawnWidth != width {
+		p.drawn, p.drawnWidth = map[itemKey]itemLines{}, width
+	}
+	t := d.item
+	k := itemKey{d.lead, t.Text, t.Link, t.Assignee, t.BlockedText(time.Now())}
+	e, ok := p.drawn[k]
+	if !ok {
+		e.lines, e.link = expandItem(d, width, false)
+		p.drawn[k] = e
+	}
+	return e.lines, e.link
 }
 
 // detailDim is an expanded item's field labels, and the whole of a done
@@ -336,6 +379,9 @@ func wrapPlain(s string, width int) []string {
 type listPopup struct {
 	tabs  map[sessions.ListOwner]*listTabData
 	owner sessions.ListOwner // owner.List is the list shown
+
+	drawn      map[itemKey]itemLines // openItemLines, at drawnWidth
+	drawnWidth int
 }
 
 // Cache the ordered items and count together for this popup. Live labels

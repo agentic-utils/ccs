@@ -81,7 +81,7 @@ ccs orchestrator-report                       # every orchestrator, the last 24 
 ccs orchestrator-report --since 72h --orchestrator orchestrator --json
 ```
 
-An orchestrator is the session `ccs orchestrator` set up, and any session that launched or adopted another through `ccs launch`, `launch_session`, `ccs adopt` or `adopt_session` (`launch-parents.json`). A session whose only children are `claude -p` runs, teammates, or sessions it opened some other way (a handoff script, `claude --name` in a new tab) is a worker: what is under it counts for the orchestrator above it, and it gets no scorecard. Each orchestrator gets a scorecard over the sessions under it; the one from `ccs orchestrator` answers for every session and PR. Everything is counted from what is already on disk: `pr-events.jsonl`, the parent records and the orchestrator's own transcript.
+An orchestrator is the session `ccs orchestrator` set up, and any session that launched or adopted another through `ccs launch`, `launch_session`, `ccs adopt` or `adopt_session` (`launch-parents.json`). A session whose only children are `claude -p` runs, teammates, branches of other sessions, or sessions it opened some other way (a handoff script, `claude --name` in a new tab) is a worker: what is under it counts for the orchestrator above it, and it gets no scorecard. Each orchestrator gets a scorecard over the sessions under it; the one from `ccs orchestrator` answers for every session and PR. Everything is counted from what is already on disk: `pr-events.jsonl`, the parent records and the orchestrator's own transcript.
 
 | Line | How it is counted |
 |---|---|

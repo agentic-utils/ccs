@@ -884,6 +884,9 @@ func WatchSessions(o github.SessionTickOpts) error {
 		// Cloud sessions the running ones launched with claude --cloud
 		// themselves, so this pass's PRs credit them.
 		recordClouds(convs)
+		if _, err := sessions.RecordBranchParents(convs); err != nil {
+			state.LogActivity("branch parents: couldn't record: %v", err)
+		}
 		rows := triageRows(convs, live, now, stallAfter, false) // the state is a moment old
 		// Never start closing a session on the way out.
 		if o.ReapAfter > 0 && !o.Stopping() {

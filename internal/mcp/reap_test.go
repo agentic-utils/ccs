@@ -275,3 +275,24 @@ func TestTriageReasonNamesTheBlock(t *testing.T) {
 		t.Errorf("the idle time running out isn't repeated: %q", r.Reason)
 	}
 }
+
+// A branch has its original's parent, but the todos and claims that say
+// whether its work is done are still the original's: it is never reaped on
+// that parent alone. An adoption of its own ends that.
+func TestReapNeverClosesABranch(t *testing.T) {
+	stubReap(t)
+	os.Remove(sessions.ParentsPath())
+	t.Cleanup(func() { os.Remove(sessions.ParentsPath()) })
+	r := idleRow("w")
+	rec := sessions.ParentRec{Child: "w", ChildID: r.Session, Parent: "lead", ParentID: "id-lead", Source: sessions.SourceBranch}
+	for source, want := range map[string]string{sessions.SourceBranch: "branched from another session", "": ""} {
+		rec.Source = source
+		if err := sessions.SetParents([]sessions.ParentRec{rec}); err != nil {
+			t.Fatal(err)
+		}
+		why := reapBlock(r, newReapContext([]TriageRow{r}), 10*time.Minute)
+		if (want == "") != (why == "") || !strings.Contains(why, want) {
+			t.Errorf("source %q: blocked by %q, want %q", source, why, want)
+		}
+	}
+}

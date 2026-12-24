@@ -39,6 +39,7 @@ type reapContext struct {
 	threads     func(id string) []string
 	seen        func(id string) (first time.Time, known bool) // when ccs watch first saw it running (watchFirstSeen)
 	now         time.Time
+	branched    map[string]bool // session ids whose parent was only inherited from the session they were branched from
 }
 
 // newReapContext reads the context for rows.
@@ -50,6 +51,7 @@ func newReapContext(rows []TriageRow) reapContext {
 		}
 	}
 	c.hadKids = hadKids()
+	c.branched = branchedIDs()
 	c.teammates = teammateProcs()
 	c.orchID, c.orchName = reportTopID()
 	return c
@@ -64,6 +66,17 @@ func hadKids() map[string]bool {
 		}
 		if p.ParentID != "" {
 			out[p.ParentID] = true
+		}
+	}
+	return out
+}
+
+// branchedIDs is each session with a sessions.SourceBranch record.
+func branchedIDs() map[string]bool {
+	out := map[string]bool{}
+	for _, p := range sessions.LoadParents().Parents {
+		if p.Source == sessions.SourceBranch {
+			out[p.ChildID] = true
 		}
 	}
 	return out
@@ -187,6 +200,10 @@ func reapBlock(r TriageRow, c reapContext, after time.Duration) string {
 		return "it is the orchestrator"
 	case c.isOrchestrator(r):
 		return "it is an orchestrator (it has launched or adopted sessions)"
+	case c.branched[r.Session]:
+		// Its todos, claims and pin are still the original's, so nothing
+		// here can say whether it has work open.
+		return "it was branched from another session, which may still hold its todos and claims"
 	case c.pinned[r.Session]:
 		return "it is pinned"
 	case r.Status == "busy":

@@ -1487,3 +1487,33 @@ func TestSittingUnderTheOrchestratorIsDrawingOnly(t *testing.T) {
 		}
 	}
 }
+
+// A branched session is drawn under its original's parent, not straight
+// under the orchestrator as a session with no parent is.
+func TestBranchIsDrawnUnderItsOriginalsParent(t *testing.T) {
+	m := underOrchestrator(t)
+	sessions.WithParents(func(f *sessions.ParentsFile) bool {
+		f.Parents["origin"] = sessions.ParentRec{Child: "origin", ChildID: "origin-id", Parent: "task", ParentID: "task-id"}
+		return true
+	})
+	at := time.Now().UTC().Format(time.RFC3339)
+	items := buildItems([]transcript.Conversation{
+		{SessionID: "branch-id", Title: "carry on (Branch)", IsCustomTitle: true, ForkedFrom: "origin-id", LastTimestamp: at, Messages: []transcript.Message{{Role: "user", Text: "x"}}},
+		{SessionID: "stray-id", Title: "stray (Branch)", IsCustomTitle: true, ForkedFrom: "unknown-id", LastTimestamp: at, Messages: []transcript.Message{{Role: "user", Text: "x"}}},
+	})
+	recordBranchParents(items)
+	m.items = append(m.items, items...)
+	m.live["branch-id"], m.live["stray-id"] = true, true
+	m.launchLoaded = false
+	m.gen++
+	m.refilter()
+	for id, want := range map[string]string{"branch-id": "task", "stray-id": "main"} {
+		i := slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == id })
+		if i < 0 {
+			t.Fatalf("%s isn't listed: %v", id, order(m))
+		}
+		if p := m.parentRow(i); p < 0 || m.filtered[p].conv.Title != want {
+			t.Errorf("%s under row %d, want %s: %v", id, p, want, order(m))
+		}
+	}
+}

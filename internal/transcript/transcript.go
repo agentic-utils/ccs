@@ -77,9 +77,13 @@ type Conversation struct {
 	Cost           float64    `json:"cost,omitempty"`      // Codex: USD at OpenAI's prices (openAIPrices); 0 when a model isn't in the table
 	Unpriced       bool       `json:"unpriced,omitempty"`  // Codex: some usage came from a model openAIPrices doesn't have
 	ParentID       string     `json:"parent_id,omitempty"` // a Codex or agy subagent's parent thread/conversation
-	Window         int        `json:"-"`                   // the context window the transcript states (Codex does); 0: inferred from the model
-	CodexBusy      bool       // a Codex session's last turn hasn't finished
-	AgyBusy        bool       // an agy session's last turn hasn't finished
+	// ForkedFrom is the session this one was branched from: the lines copied
+	// into a branch each name it (forkedFrom), the latest winning. "" for a
+	// session that isn't a branch. Raw: matched, never drawn.
+	ForkedFrom string `json:"forked_from,omitempty"`
+	Window     int    `json:"-"` // the context window the transcript states (Codex does); 0: inferred from the model
+	CodexBusy  bool   // a Codex session's last turn hasn't finished
+	AgyBusy    bool   // an agy session's last turn hasn't finished
 	// Owner is the claude.ai account and organisation a Claude Code session
 	// runs on, from its latest session-owner line (account.go); zero when
 	// the transcript has none.
@@ -187,6 +191,8 @@ type RawMessage struct {
 	// runs on, written by Claude Code itself.
 	AccountUUID      string `json:"accountUuid"`
 	OrganizationUUID string `json:"organizationUuid"`
+
+	ForkedFrom json.RawMessage `json:"forkedFrom"` // on a line copied into a branch: {sessionId, messageUuid} of the original
 
 	IsCompactSummary bool `json:"isCompactSummary"` // a compaction's summary of the conversation before it
 	// A message that arrived mid-turn (typed by the user, or from another
@@ -631,6 +637,14 @@ func parseLine(conv *Conversation, line []byte) bool {
 	noteEnds(conv, line)
 	if raw.Timestamp != "" {
 		conv.lastLineTs = raw.Timestamp
+	}
+	if len(raw.ForkedFrom) > 0 {
+		var from struct {
+			SessionID string `json:"sessionId"`
+		}
+		if json.Unmarshal(raw.ForkedFrom, &from) == nil && from.SessionID != "" {
+			conv.ForkedFrom = from.SessionID
+		}
 	}
 	switch raw.Type {
 	case "custom-title":

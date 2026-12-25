@@ -57,6 +57,15 @@ read_before: changing what ccs records as a decision, how it is read from transc
 - ^O's tab (`dectab.go`) is the session's own by id, or by name since a /clear changes the id, then each worker's under its name. It is left out when empty, and `decWant` waits for the first read when ^O was last on it.
 - Under `decNarrow` (60) columns the date and who go under the title, and labels over their text.
 
+## Sending one back
+
+- ^X B on a decision (`decback.go`), in the screen or the tab, is a popup over it: what the user would rather have, who gets it, and the message as it will be read. No y/n: seeing it while typing is the check. Enter sends, Esc drops it.
+- `backTo` picks who: the session that decided if it runs (by id, else by name after a /clear), else the nearest running session above it, else the orchestrator, else nobody and nothing opens.
+- It is worked out again on Enter. If it changed while they typed, the popup shows the new one and waits for another Enter.
+- `deliverBack` is the message box's own path, so it is typed or sent as the user, and the session's message box follows the delivery.
+- Only a send that worked is saved (`decisions.SendBack`): the user's decision, in their words, with the old options and `Replaces`. The old one stays, with `ChangedBy`. A failed send keeps their words in the popup.
+- A decision that was changed already can't be sent back: the newer one can.
+
 ## Secrets
 
 - `Decision.clean` is the only way into the store, and puts every text through `Redact`: known token shapes, private keys, passwords in addresses, `password = ...` values and long random-looking runs.

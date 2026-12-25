@@ -393,6 +393,9 @@ func (m model) prPopKey(k string) (model, tea.Cmd, bool) {
 				return m, openLinkCmd(u), true
 			}
 			return m, nil, true
+		case "b": // send a decision back
+			m.tabBack()
+			return m, nil, true
 		case "s": // select the session that owns it
 			return m.prOwnerKey(), nil, true
 		}

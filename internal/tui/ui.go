@@ -419,6 +419,8 @@ type model struct {
 	linksSub        int             // how far a highlighted list item taller than the popup's list is scrolled within itself
 	decs            *decScreen      // ^T D (decscreen.go): the decisions screen
 	decRec          *decRecord      // the decisions record as last read, nil until something shows it
+	back            *sendBack       // ^X B on a decision: sending it back (decback.go)
+	backNote        string          // how the last one sent back went, until the next key
 	decWant         bool            // ^O was last on its decisions tab, whose rows are still being read
 	// Ctrl+G (board.go, prscreen.go): the PR screen, every open PR of yours
 	// from ccs prs's list, with the selected one's page.
@@ -569,8 +571,11 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 		}
 		return m
 	}
-	if m.linksOpen {
+	if m.linksOpen && m.back == nil {
 		return m.linksMouse(msg)
+	}
+	if m.back != nil {
+		return m
 	}
 	if m.decs != nil {
 		return m.decMouse(msg)
@@ -2501,6 +2506,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case prBatchMsg:
 		return m, m.applyPRBatch(msg)
 
+	case backDoneMsg:
+		return m.applyBack(msg)
+
 	case decisionsMsg:
 		m.applyDecisions(msg)
 		return m, nil
@@ -2965,7 +2973,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case m.chordT:
 			m.chordT = false
 			k = "^t " + strings.TrimPrefix(k, "ctrl+")
-		case k == "ctrl+t" && (m.paletteOpen || m.away.open || m.decs != nil): // ^T F again closes the palette, ^T D the decisions, ^T H the away summary, which ^T Y leaves too
+		case k == "ctrl+t" && m.back == nil && (m.paletteOpen || m.away.open || m.decs != nil): // ^T F again closes the palette, ^T D the decisions, ^T H the away summary, which ^T Y leaves too
 			m.chordT = true
 			return m, nil
 		case (k == "ctrl+x" || k == "ctrl+t") && !m.prompting() && !slices.ContainsFunc(m.overPopups(), func(p popup) bool { return p.open }):
@@ -2975,6 +2983,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.prBatch != nil { // over ^O or the PR screen: owns the keyboard until closed
 			return m.batchKey(k)
 		}
+		if m.back != nil { // over ^O or the decisions screen: owns the keyboard until closed
+			return m.backKey(k, msg)
+		}
+		m.backNote = ""    // shown until the next key
 		if m.paletteOpen { // owns the keyboard until closed
 			return m.paletteKeyMsg(k, msg)
 		}
@@ -4163,6 +4175,11 @@ func (m *model) keyboardBox() *textinput.Model {
 	switch {
 	case m.prBatch != nil: // over the popup or screen whose box that would be
 		return nil
+	case m.back != nil:
+		if m.back.sending {
+			return nil
+		}
+		return &m.back.box
 	case m.setup != nil:
 		if m.setup.step == setupForm && m.setup.focus >= 0 && m.setup.focus < len(m.setup.fields) {
 			return &m.setup.fields[m.setup.focus]
@@ -4218,6 +4235,7 @@ func (m model) overPopups() []popup {
 		{m.paletteOpen, model.palettePopup},
 		{m.decs != nil, model.decPopup},
 		{m.prBatch != nil, model.batchPopup},
+		{m.back != nil, model.backPopup},
 	}
 }
 

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
 	"time"
 
@@ -122,11 +123,16 @@ func (m model) decisionTabFoot(l linksLayout) string {
 	if _, n := decisionsShown(m.links, m.linksInput.Value()); n > 0 {
 		note = goAheadNote(n)
 	}
+	note = cmp.Or(m.backNote, note)
+	if m.popChord {
+		return "\n\033[90m" + ansi.Truncate(note, l.width, "…") + "\033[0m\n\033[90m" + hints("B", "send it back", "O", "its link", keyEsc, "never mind") + "\033[0m"
+	}
 	pairs := []string{"↑↓", "move"}
 	if l.cur < len(l.shown) {
 		if l.shown[l.cur].from != "" {
 			pairs = append(pairs, keyEnter, "its session")
 		}
+		pairs = append(pairs, "^X B", "send it back")
 		if l.shown[l.cur].url != "" {
 			pairs = append(pairs, "^X O", "its link")
 		}
@@ -144,6 +150,13 @@ func (m model) decisionTabLink() string {
 		return shown[m.linksCursor].url
 	}
 	return ""
+}
+
+// tabBack is ^X B on the tab: the highlighted decision sent back.
+func (m *model) tabBack() {
+	if shown := m.linksShown(); m.linksOpen && m.linksTab == tabDecisions && m.linksCursor < len(shown) {
+		m.backNote = m.startBack(shown[m.linksCursor].dec.Decision)
+	}
 }
 
 // openTabDecision is Enter on the tab: the worker's session that made it.

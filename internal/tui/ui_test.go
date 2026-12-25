@@ -1366,6 +1366,7 @@ func TestEveryChordHasAHint(t *testing.T) {
 		func(m *model) { m.paletteOpen = true },
 		func(m *model) { m.openDecisions() },
 		func(m *model) { m.prBatch = &prBatch{urls: []string{hubPR}} },
+		func(m *model) { m.back = &sendBack{to: "s"} },
 	}
 	if n := len(m.overPopups()); n != len(opened) {
 		t.Fatalf("%d popups but %d opened here: a new popup needs a line above, so its hint is checked", n, len(opened))

@@ -332,7 +332,7 @@ func (m model) editorEnd(h mcp.HeldPrompt) int {
 	if end < 0 {
 		return -1
 	}
-	return 2 + len(wrapIndent("", "\033[1m", q.Question, width)) + end // the header, the question, a blank
+	return 2 + len(questionLines(q, width)) + end // the header, the question, a blank
 }
 
 // cursorWindow fits a question's body into room lines, keeping its header

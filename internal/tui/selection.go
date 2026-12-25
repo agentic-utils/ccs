@@ -213,7 +213,7 @@ func selectionText(lines []string, from, to selPoint) string {
 			piece = ansi.Cut(plain, start, end)
 		}
 		if mark != 0 {
-			piece = strings.TrimLeft(piece, " ") // the indent it was wrapped under
+			piece = strings.TrimLeft(piece, " ▎") // the indent, and a quote's bars, it was wrapped under
 		}
 		piece = strings.TrimRight(piece, " ") // a user row's padding
 		if l > from.line {

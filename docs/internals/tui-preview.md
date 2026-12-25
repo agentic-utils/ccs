@@ -18,7 +18,7 @@ read_before: changing how a conversation is drawn, folded, scrolled, selected or
 
 ## Rendering a message
 
-- `renderBody()` / `transcript.HarnessNote()` - preview readability: each message is wrapped to the preview width with a hanging indent (`ansi.Wrap`, ANSI-aware), markdown rendered as Claude Code's terminal draws it (see 1), messages shown in full up to `transcript.MaxMessageRunes`.
+- `renderBody()` / `transcript.HarnessNote()` - preview readability: each message is wrapped with a hanging indent (`ansi.Wrap`, ANSI-aware; how wide: see 2), markdown rendered as Claude Code's terminal draws it (see 1), messages shown in full up to `transcript.MaxMessageRunes`.
   - (1) bold, italics (`*x*`/`_x_`, `emphasis`, never inside code spans or addresses), ~~strikethrough~~, inline code in light blue (`codeSpanColour`)
     - a top heading is bold, italic and underlined and the rest bold, bullets all `-` with an ordered item one level down lettered (`listMarker`)
     - blockquotes are drawn as a dim `▎` a level down every line, wrapped ones too, with italic text (`quoteBar`, `quoteDepth`)
@@ -26,6 +26,11 @@ read_before: changing how a conversation is drawn, folded, scrolled, selected or
     - tables are drawn as aligned columns via `renderTable` (edge pipes optional, `tableStart`), widest columns cut with … to fit
     - (a) a `file://` link, `%20` and all, as its text alone, as Claude Code shows it
       - `anyLink` takes http(s) and file targets
+  - (2) prose (replies, your own messages, lists, quotes, headings, notes, answered questions) wraps at `proseWidth` (100) characters, or at the pane's width when that is less (`prosePane`)
+    - code blocks, drawings, tables, tool calls and command output keep the pane's full width, as do the grey row and the rules
+    - with a search typed the raw text is wrapped by the same rule (`wrapSource`)
+    - `dimNote` cuts a one-line note to the pane as before, then wraps it, so the narrower text hides no words
+    - the ^G screen's description and comments and the ^T B page draw these same lines, so they wrap there too
 - Fenced code blocks over `maxCodeLines` collapse to `▸ lang · N lines` unless the search matches inside or it is a drawing (`looksLikeDrawing`: mermaid, or a block with no language or `text` with at least a third of its lines drawn (`drawnLine`: box-drawing, block or arrow characters, ASCII +-- boxes and --> arrows, or nothing but ASCII drawing characters)
 - a drawing's lines are cut with … at the pane's edge, never wrapped
 - a block whose language chroma knows is coloured (see 1), shown whole as Claude Code shows it.
@@ -125,7 +130,7 @@ read_before: changing how a conversation is drawn, folded, scrolled, selected or
 - `renderPreview` draws it in reverse video (`selCols`, `highlightLine`)
 - the next click, key or scroll clears it.
 - Letting go copies `selectionText`: the lines as shown without ANSI codes, each line's first two columns (● ❯ ▶ or the indent) left out, so code keeps its own indentation, user rows' padding trimmed, and a line wrapped to fit joined back onto the one above.
-- That needs the soft-wrap marks: `bodyLines`, `toolLines` and `wrapUnder` start each continuation line with `softSpace` (the wrap dropped a space) or `softJoin` (a word cut in two), worked out by `softBreaks`
+- That needs the soft-wrap marks: `bodyLines`, `wrapSource`, `toolLines` and `wrapUnder` start each continuation line with `softSpace` (the wrap dropped a space) or `softJoin` (a word cut in two), worked out by `softBreaks`
 - they stay in `cachedPreview`'s lines, `renderPreview` strips them from what it draws (`splitMark`), and `renderBody`, `renderTool`, `buildPreview`/`buildPreviewLines` return lines without them (`unmarkAll`).
 - `copyCmd` → `writeClipboard`: `pbcopy` (`proc.RunInput`, `clipboardTimeout`), plus OSC 52 (`osc52`, wrapped for tmux) when `$SSH_TTY` is set or there's no pbcopy
 - `copiedMsg` notes `copied N chars`.

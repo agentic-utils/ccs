@@ -80,7 +80,7 @@ read_before: changing how a permission prompt or question is held, drawn or answ
 - A question answered from ccs leaves that session's message box with the keys once it has gone from the pane (`chatAfter`/`chatAfterID`, `keepChatAfterAnswer`), unless the same session's next question is drawn first, whose menu takes them
 - moving the selection drops it.
 - Outcomes in `heldNote`, errors (ErrOutcomeUnknown as unknown, never failed) in `heldErr`.
-- The pane is drawn inside the message box's frame (see 1), in Claude Code's menu style: `paneHeader` (see 2), `descLines` (descriptions dim, wrapped, indented, two lines then …), the highlighted option's preview (see 3) beside the options from `menuPreviewSide` (90) inner columns (`previewColumns`, `besideColumn`) and under them on a narrower pane (one dim line saying where it is when even a 3-row box won't fit), `cursorWindow` finding ❯ only at a row's start since a preview can hold one
+- The pane is drawn inside the message box's frame (see 1), in Claude Code's menu style: `paneHeader` (see 2), `descLines` (descriptions dim, wrapped, indented, two lines then …; see 4), the highlighted option's preview (see 3) beside the options from `menuPreviewSide` (90) inner columns (`previewColumns`, `besideColumn`) and under them on a narrower pane (one dim line saying where it is when even a 3-row box won't fit), `cursorWindow` finding ❯ only at a row's start since a preview can hold one
   - (1) `heldBox`: the same rounded border, purple while it has the keys
     - `heldLimit` caps it at two thirds of the pane so the transcript keeps a third, `heldRoom` inside the borders, `heldInner` its text width
     - `heldParts` is the split both drawing and `noteReview` use, a short screen dropping the footer's rule and `enter sends` before the hint row
@@ -90,6 +90,9 @@ read_before: changing how a permission prompt or question is held, drawn or answ
     - `previewBox`: a grey box, its text verbatim with its line breaks, long lines wrapped, tabs as four spaces, "no preview" for an option without one, at most as tall as leaves `previewReserve` rows for the footer (`previewFit`)
     - a taller preview scrolls inside it (see a): PgUp/PgDn page it less a line while it has more than its box shows (`previewPage`, `previewScrolls`, the hint row then saying `pgup/dn preview`), the wheel over the box scrolls it three lines (`overPreviewBox`, found as drawn), and its right edge is a scrollbar (`scrollThumb`, `barCell`)
       - (a) `previewView`, `scrollPreview`, `mn.prevTop` for the option in `prevAt`, which `notePreview` resets to the top whenever the highlighted option or question changes
+  - (4) the question, descriptions, notes and the review wrap at `proseWidth` (100) in a wider box, which stays as wide as the pane
+    - `descLines` then allows more lines in proportion, so a description shows as many words as the full width would
+    - option labels stay one line, cut at the box's width
 - `read_session` shows each option's preview (`AskOption.Preview`, `AskQuestion.Text`) and ccs serve's page under its option, and one hint row (`paneHintsFit`: only the keys that work at that step, ↑↓ dropped first when narrow)
 - `heldSplit` keeps the footer (what Enter sends, a permission prompt's open No box, the hint row, the outcome note) on screen while the body scrolls (`cursorWindow` follows ❯, `reviewWindow` the review).
 - An answer's outcome note (`heldNoteFor`) shows only while its session is selected.

@@ -306,7 +306,7 @@ func notNeededReason(p *WatchedPR, asked string) string {
 func stillNeedsReview(p *WatchedPR) bool {
 	f, err := ReviewRecheck(*p)
 	if err != nil {
-		state.LogActivity("pr watch: couldn't recheck %s before needs_review: %v", p.URL, err)
+		logUnlessOut(err, "pr watch: couldn't recheck %s before needs_review: %v", p.URL, err)
 		return false
 	}
 	return f.Review != "approved" && f.Review != "changes_requested" && f.Head == p.Head && !f.Draft && f.reviewChecks()
@@ -335,11 +335,16 @@ func defaultRunGH(args ...string) ([]byte, error) {
 	if ctx.Err() != nil && err != nil {
 		return out, fmt.Errorf("%w: %w", ErrStopped, err)
 	}
+	return out, withStderr(err)
+}
+
+// withStderr adds what a command that failed said on stderr to its error.
+func withStderr(err error) error {
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && len(exit.Stderr) > 0 {
-		err = fmt.Errorf("%w: %s", err, strings.TrimSpace(string(exit.Stderr)))
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(exit.Stderr)))
 	}
-	return out, err
+	return err
 }
 
 // prWatchParallel is how many PRs one pass asks about at once.
@@ -549,7 +554,17 @@ func runWatch(args []string, checkOnly bool) int {
 			return watchUpgradeExit
 		}
 		pace.fullAt = start.Round(0)
-		if err := watchPass(*author, *owner, start, passOpts{streams: st, gapAfter: gapAfter}); err != nil {
+		err := watchPass(*author, *owner, start, passOpts{streams: st, gapAfter: gapAfter})
+		if errors.Is(err, ErrUnreachable) && !*once && stopped.Err() == nil {
+			// No line for this pass: the outage has its own. The next pass
+			// starts as soon as GitHub answers, not an interval later.
+			noteMissed(nil, 1)
+			fmt.Fprintln(os.Stderr, "ccs watch:", err)
+			if waitReachable(stopped) {
+				continue
+			}
+		}
+		if err != nil {
 			if stopped.Err() == nil || !errors.Is(err, ErrStopped) {
 				fmt.Fprintln(os.Stderr, "ccs watch:", err)
 				state.LogActivity("pr watch: %v", err)
@@ -585,6 +600,13 @@ func runWatch(args []string, checkOnly bool) int {
 		if !waitStreams(stopped, st, *interval, pace, func(prs []string, parts map[string]readParts, first time.Time) {
 			at := time.Now()
 			if err := watchPass(*author, *owner, at, passOpts{streams: st, quick: prs, parts: parts, gapAfter: pace.catchUpGap(at, gapAfter)}); err != nil {
+				if errors.Is(err, ErrUnreachable) {
+					noteMissed(prs, 1)
+					for _, pr := range prs { // read once GitHub is back
+						st.markDirty(pr, first, cmp.Or(parts[pr], partAll))
+					}
+					return
+				}
 				if stopped.Err() == nil || !errors.Is(err, ErrStopped) {
 					fmt.Fprintln(os.Stderr, "ccs watch:", err)
 					state.LogActivity("pr watch: quick pass: %v", err)
@@ -756,6 +778,9 @@ func waitStreams(stopped context.Context, st *Streamer, interval time.Duration, 
 			if prs, parts, first := st.takeDirtyParts(); len(prs) > 0 {
 				quick(prs, parts, first)
 				pace.lastQuick = time.Now()
+				if loadOutage() != nil {
+					return true // to the full pass, which waits for GitHub to be back
+				}
 			}
 		}
 	}
@@ -903,7 +928,7 @@ type passOpts struct {
 func (o passOpts) reads(pr string) bool { return slices.Contains(o.quick, pr) }
 
 func watchPass(author, owner string, now time.Time, opts passOpts) error {
-	began := time.Now()
+	began, unreachedBefore := time.Now(), unreached.Load()
 	var phases passPhases
 	defer func() { lastPhases = phases }()
 	owner = OwnerSet(owner)
@@ -1261,7 +1286,7 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 		ended, mergedAt, err := prEnd(o)
 		if err != nil || ended == "open" { // unknown or still open (search lag): keep it as it was
 			if err != nil {
-				state.LogActivity("pr watch: %s: %v", url, err)
+				logUnlessOut(err, "pr watch: %s: %v", url, err)
 			}
 			if kept, ok := listedOpen[url]; ok {
 				if kept != nil {
@@ -1285,6 +1310,12 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 		if n.BlockedBy = order.early(url, parseTime(mergedAt)); ended == "merged" && len(n.BlockedBy) > 0 {
 			emit(&n, "merged_early")
 		}
+	}
+	if unreached.Load() != unreachedBefore {
+		// GitHub went out of reach mid-pass, so some PRs, histories or
+		// threads went unread. Nothing is written, as when told to stop: the
+		// pass made once it's back sees everything since the last whole one.
+		return fmt.Errorf("pass cut short: %w", ErrUnreachable)
 	}
 	if AutoClaim {
 		events = append(events, claimOpeners(&next, now)...)
@@ -1510,7 +1541,7 @@ const OutsideStatus = "outside ccs watch's --owner: checks not looked up"
 func outsideRows(author string, rows []PRRow, now time.Time) []PRRow {
 	found, err := sharedSearch(author, now)
 	if err != nil {
-		state.LogActivity("all PRs: no author-wide search: %v", err)
+		logUnlessOut(err, "all PRs: no author-wide search: %v", err)
 		return nil
 	}
 	have := map[string]bool{}
@@ -1608,7 +1639,7 @@ func sharedSearch(author string, now time.Time) ([]WatchedPR, error) {
 	prs, err := searchOpenPRs(author, "")
 	if err != nil {
 		if !f.Updated.IsZero() {
-			state.LogActivity("all PRs: using the author-wide search from %s: %v", f.Updated.Format(time.RFC3339), err)
+			logUnlessOut(err, "all PRs: using the author-wide search from %s: %v", f.Updated.Format(time.RFC3339), err)
 			return f.PRs, nil
 		}
 		return nil, err
@@ -1916,7 +1947,7 @@ func readChecks(n *WatchedPR) error {
 	}
 	if len(n.Failing) > 0 && n.Base != "" { // only a failure makes the difference
 		if req, err := requiredChecks(n.Repo, n.Base); err != nil {
-			state.LogActivity("pr watch: %s: required checks of %s: %v", n.URL, n.Base, err)
+			logUnlessOut(err, "pr watch: %s: required checks of %s: %v", n.URL, n.Base, err)
 		} else {
 			var opt []string
 			n.RequiredChecks, opt = requiredState(each, req)
@@ -1957,7 +1988,7 @@ func readReviews(n *WatchedPR) error {
 	n.threadsUnknown = true
 	if n.threadsCountable() {
 		if c, unanswered, decision, err := unresolvedThreads(*n); err != nil {
-			state.LogActivity("pr watch: %s: counting review threads: %v", n.URL, err)
+			logUnlessOut(err, "pr watch: %s: counting review threads: %v", n.URL, err)
 		} else {
 			n.Threads, n.Unanswered, n.ReviewDecision, n.threadsUnknown = &c, unanswered, decision, false
 		}
@@ -2183,7 +2214,7 @@ func prDetailsWith(open []WatchedPR, read func(WatchedPR) (*WatchedPR, error)) [
 	details := make([]*WatchedPR, len(open))
 	var wg sync.WaitGroup
 	var mu sync.Mutex
-	var limited []string
+	var limited, missed []string
 	var limitErr error
 	sem := make(chan struct{}, prWatchParallel)
 	for i, p := range open {
@@ -2198,6 +2229,10 @@ func prDetailsWith(open []WatchedPR, read func(WatchedPR) (*WatchedPR, error)) [
 				mu.Lock()
 				limited, limitErr = append(limited, p.URL), err
 				mu.Unlock()
+			case errors.Is(err, ErrUnreachable): // counted in the outage's line
+				mu.Lock()
+				missed = append(missed, p.URL)
+				mu.Unlock()
 			case err != nil:
 				state.LogActivity("pr watch: %s skipped this pass: %v", p.URL, err)
 			default:
@@ -2206,6 +2241,7 @@ func prDetailsWith(open []WatchedPR, read func(WatchedPR) (*WatchedPR, error)) [
 		}()
 	}
 	wg.Wait()
+	noteMissed(missed, 0)
 	if len(limited) > 0 {
 		state.LogActivity("pr watch: %d PRs skipped this pass: %v", len(limited), limitErr)
 	}
@@ -3118,7 +3154,7 @@ func sharedFetch(author, owner string, now time.Time) (prsFetch, error) {
 	prs, err := FetchOpenPRs(author, owner)
 	if err != nil {
 		if f.PRs != nil {
-			state.LogActivity("ccs prs: using GitHub's answer from %s: %v", f.Updated.Format(time.RFC3339), err)
+			logUnlessOut(err, "ccs prs: using GitHub's answer from %s: %v", f.Updated.Format(time.RFC3339), err)
 			return f, nil
 		}
 		return f, err
@@ -3178,7 +3214,7 @@ func PRsList(author, owner string, offline bool, now time.Time) (PRsReport, erro
 			if !ok {
 				return rep, err
 			}
-			state.LogActivity("ccs prs: using ccs watch's state from %s: %v", st.Updated.Format(time.RFC3339), err)
+			logUnlessOut(err, "ccs prs: using ccs watch's state from %s: %v", st.Updated.Format(time.RFC3339), err)
 			fromState(st)
 			break
 		}
@@ -4382,8 +4418,14 @@ func queryPRs(gh string, urls []string, comments bool) (map[string]PRInfo, error
 	if until, ok := limitedUntil("graphql", time.Now()); ok { // the shared backoff (ghCall)
 		return nil, &RateLimitedError{Resource: "graphql", Until: until}
 	}
-	countCall("graphql") // runs gh itself, not through ghCall, so counted here
-	raw, runErr := proc.RunBounded(30*time.Second, []string{"GH_PROMPT_DISABLED=1"}, gh, "api", "graphql", "-f", "query="+q.String())
+	raw, runErr := reaching(true, func() ([]byte, error) {
+		countCall("graphql") // runs gh itself, not through ghCall, so counted here
+		out, err := proc.RunBounded(30*time.Second, []string{"GH_PROMPT_DISABLED=1"}, gh, "api", "graphql", "-f", "query="+q.String())
+		return out, withStderr(err)
+	})
+	if errors.Is(runErr, ErrUnreachable) {
+		return nil, runErr
+	}
 	if runErr != nil {
 		if why := graphqlRefusal(raw); why != "" {
 			return nil, refused("graphql", fmt.Sprintf("a lookup of %d PRs", len(urls)), fmt.Errorf("%w: %s", runErr, why))

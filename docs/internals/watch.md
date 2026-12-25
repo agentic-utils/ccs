@@ -51,7 +51,7 @@ read_before: changing the PR watcher, its events, streams, nudges or launchd age
 - Each pass, REST through `github.RunGH` (stubbed in tests; never a GraphQL search, which hits RESOURCE_LIMITS_EXCEEDED): `gh search prs --state open`, and merged ones with `--merged-at ">=<max(watch start, now - mergedWindow)>"` (never a moving date window with a result cap, which makes old merges look new)
 - per open PR not settled (`github.prSettled`: its search `updatedAt` unchanged and its checks failing, green with threads counted, or none for `noChecksGrace` since that update; read in full anyway after `PRFullEvery` plus its own `fullStagger`, so PRs read together don't fall due together) (`github.PRDetails`, `github.prWatchParallel` at once) the pull, its head's check runs and statuses, and its reviews (see 1).
   - (1) each reviewer's latest approve, request-changes or dismissal, overruled by GitHub's `reviewDecision`, read with the thread count, through `restrictReview`: REVIEW_REQUIRED is never approved, CHANGES_REQUESTED is changes requested
-    - with none, the base requiring no review, the latest reviews stand
+    - with none, the base requiring no review, the latest reviews stand, and one nobody has reviewed is `ReviewNotRequired` (`not_required`): ready when GitHub would merge it (`mergeable`), never `needs_review`. Unread (`Threads` nil) isn't none: it stays `required`
     - an approval counts only on the head, `reviewVerdict`, by its `commit_id`: one on an older commit, which a repo that doesn't dismiss stale reviews keeps as APPROVED, leaves the PR `required` with `StaleBy`, status `StaleApproval` ("approved on an older commit"), and `needs_review` asks again at the new head with `stale_by`
     - `prRead` reads the pull again before calling an approval stale when this read didn't
     - the list's GraphQL lookup reads `headRefOid` and `latestOpinionatedReviews` into `PRInfo.StaleApproval` by the same rule, and the catch-up replay's `reviewAt` judges against the head then
@@ -60,6 +60,10 @@ read_before: changing the PR watcher, its events, streams, nudges or launchd age
   - (1) `rules/branches/<base>` and the branch's classic protection summary
     - an unreadable or hidden one is unknown, so every failure counts
 - threads are then counted as for a green PR.
+- `internal/github/queue.go`: the merge state and queue (`queueFields`, `ghQueue`: `MergeState`, `HasQueue`, `Queued`, `QueueStuck` for an UNMERGEABLE entry, `Dequeued` the reason when the timeline's last push or queue event is a removal that wasn't a merge or by hand) come with `unresolvedThreads`' query and the list's (`queryPRs`), so `WatchedPR.status` and `PRInfo.Status` agree
+  - neither queue moves updatedAt, so `refreshQueues` asks about the settled PRs `queueChanges` names, in one GraphQL query per `PRBatch` a full pass (none when there are none)
+  - `keepQueue` drops the last answer once the head moves or its checks aren't green
+  - `ready()` is false in a queue or dropped from one
 - `status()` and the list are unchanged
 - `OpenPRsByOwner` (triage) uses `triageStatus`: with only optional failures the PR stands where its required checks put it, `PRRow.OptionalFailing` naming them, so a session waiting on review isn't stalled
 - the checks nudge says they're optional.

@@ -188,8 +188,10 @@ func (m model) popKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "ctrl+g": // from ^O's popup straight to the PR screen
 		stats.Record("tui.all_prs", stats.Key)
+		u := m.prRow() // the highlighted PR, "" off the PRs tab
 		m.closePopup()
-		return m, m.openPRScreen()
+		open := m.openPRScreen()
+		return m, tea.Batch(open, m.seekPR(u))
 	case needsChord: // or to the needs-you screen, back to it when ^O was opened over it
 		m.closePopup()
 		if m.needs == nil {

@@ -72,6 +72,7 @@ const diffMaxLines = 4000
 // prScreen is the PR screen's state while it is open.
 type prScreen struct {
 	sel           string // the selected PR's address
+	want          string // the PR to select once an answer lists it (seekPR), until another is selected
 	top           int    // the first list row in view
 	filter        textinput.Model
 	navigating    bool // moving through rows with the filter still open
@@ -161,6 +162,23 @@ func (m *model) openPRScreen() tea.Cmd {
 	return tea.Batch(m.boardCmd(), sel)
 }
 
+// seekPR selects u, the PR the screen was opened on, now if it's listed, else
+// when the answer being waited for lists it (applyBoard).
+func (m *model) seekPR(u string) tea.Cmd {
+	if u == "" || m.prScr == nil {
+		return nil
+	}
+	if !m.prListed(u) {
+		m.prScr.want = u
+		return nil
+	}
+	return m.selectPR(u)
+}
+
+func (m model) prListed(u string) bool {
+	return slices.ContainsFunc(m.prScreenRows(), func(l linkItem) bool { return l.url == u })
+}
+
 // selectPR makes u the selected PR: each view back at its top, the page
 // saved on disk shown at once when none was read this run, and GitHub
 // asked once the selection has rested (prRest).
@@ -169,7 +187,7 @@ func (m *model) selectPR(u string) tea.Cmd {
 	if sc == nil || u == sc.sel {
 		return nil
 	}
-	sc.sel = u
+	sc.sel, sc.want = u, ""
 	sc.pageScroll, sc.diffScroll, sc.diffCur = 0, 0, 0
 	if u == "" {
 		return nil

@@ -29,7 +29,7 @@ import (
 // prReview is a review action being written.
 type prReview struct {
 	post github.ReviewPost
-	what string // what it is: "comment on widget.go:12"
+	what string // what it is: "comment on acme/widgets#11 · widget.go:12"
 	box  textinput.Model
 }
 
@@ -81,7 +81,7 @@ func (m *model) prReviewStart(k string) (tea.Cmd, bool) {
 			return nil, true
 		}
 		r.post.Kind, r.post.Path, r.post.Line, r.post.Side, r.post.Commit = github.ReviewLine, t.path, t.line, t.side, head
-		r.what = fmt.Sprintf("comment on %s:%d", t.path, t.line)
+		r.what = fmt.Sprintf("comment on %s · %s:%d", addr, t.path, t.line)
 		if t.side == "LEFT" {
 			r.what += " (the removed line)"
 		}

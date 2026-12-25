@@ -148,7 +148,7 @@ func TestPRScreenListsEveryPRByReadiness(t *testing.T) {
 		}
 		at += i
 	}
-	for _, s := range []string{"your open PRs 4", "widgets#11 · ready to merge · a topic", "conflicts · unowned", "review required · unowned", "as of 3m ago", "no ccs watch running",
+	for _, s := range []string{"your open PRs 4", "widgets#11 · ready to merge · a topic", "conflicts · unowned", "gadgets#13 · review required", "as of 3m ago", "no ccs watch running",
 		"add the widget", "status ready to merge", "owned by a topic", "conversation diff", "description · by alice",
 		"tab diff", "enter into the conversation", "^D/^U scroll it", "/ filter", "esc back"} {
 		if !strings.Contains(v, s) {
@@ -876,5 +876,49 @@ func TestPRScreenOpensOnTheHighlightedPR(t *testing.T) {
 	m.selectPR(boardWait)
 	if m.prScr.want != "" {
 		t.Error("selecting another PR drops the wait for the first")
+	}
+}
+
+// How long a PR has been open is at the right edge of its row whatever the
+// width, and s puts the longest open first in each group.
+func TestPRScreenAgesAndOldestFirst(t *testing.T) {
+	stubBoard(t, true)
+	stubPage(t)
+	m := openBoardKey(t, listModel(t))
+	now := time.Now()
+	r, _ := m.boardRow(boardWait)
+	r.Owners = []string{"a-session-with-a-name-far-too-long-for-its-row"}
+	for _, w := range []int{27, 40, 57} {
+		_, second := m.boardLines(r, now, w)
+		if s := strip2(second); !strings.HasSuffix(s, " 2d") || ansi.StringWidth(s) != w {
+			t.Errorf("%d columns: %q", w, s)
+		}
+	}
+
+	const older = "https://github.com/acme/widgets/pull/20"
+	m.board = append(m.board, github.PRRow{PR: older, Group: "waiting", CreatedAt: now.Add(-90 * time.Hour).UTC().Format(time.RFC3339)},
+		github.PRRow{PR: "https://github.com/acme/widgets/pull/21", Group: "waiting"})
+	order := func() string {
+		var s []string
+		for _, it := range m.boardItems() {
+			s = append(s, github.PRName(it.url))
+		}
+		return strings.Join(s, " ")
+	}
+	usual := "widgets#11 widgets#12 gadgets#13 widgets#20 widgets#21 gadgets#14"
+	if order() != usual {
+		t.Fatalf("usual order: %s", order())
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+	sel := m.prScr.sel
+	m, _ = key(m, runes("s"))
+	if order() != "widgets#11 widgets#12 widgets#20 gadgets#13 widgets#21 gadgets#14" {
+		t.Errorf("oldest first in each group, one of unknown age last: %s", order())
+	}
+	if m.prScr.sel != sel || !strings.Contains(strip2(m.View()), "oldest first") {
+		t.Errorf("the selection stays (%s) and the title says the order", m.prScr.sel)
+	}
+	if m, _ = key(m, runes("s")); order() != usual {
+		t.Errorf("s again: %s", order())
 	}
 }

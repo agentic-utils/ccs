@@ -127,7 +127,7 @@ read_before: changing the list: order, rows, marks, sections, pins, nesting, sid
 - A child nests under its parent when that is shown, else under the nearest shown session above it (`shownAncestor`: launch parent or spawn parent, up to five levels), so a headless codex exec's subagents sit under the Claude session that ran the exec.
 - A Claude subagent's row (`transcript.KindSubagent`) is `Spawned` with its session as `ParentID`, so it nests the same way, and counts as running while not finished (`subagentAliveRow`), so it never waits behind a closed line.
 - Esc on a nested row selects its parent row (`parentRow`: the nearest shallower row above, which is always listed, since a fold or closed line hides a parent's tree with it), one level a press with the search kept
-- at a top-level row Esc clears the search and goes to the top as before.
+- at a top-level row Esc clears the search, keeping the selection (`clearSearchKeepingSelection`); with none typed it goes to the top.
 - With the orchestrator listed, a session with no parent of its own is drawn under it (`drawUnder`, drawing only), so Esc there goes to the orchestrator
 
 ## Layout

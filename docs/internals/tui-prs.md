@@ -92,8 +92,8 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
     - `boardFetch`, stubbed in tests
 - `PRRow.Info` (json `-`, `watchedInfo` plus the merge order, `Read` the report's time when the record has none) goes into `m.prs` in `applyBoard` unless a newer answer or one from straight after an action is there (`Older`, `staleAfterAct`), so drawing (see 1) and the PR actions (`isPRTab`: ^X M/D/C/O/S as on ^O's PRs tab) read one place
   - (1) `boardText`: status, repo#N, `PRRow.Owner` (claims.md), age from `PRRow.CreatedAt`, title
-- the rows (`boardItems`) go under `boardSections` (ready, needs you, waiting, draft: `boardSection`, draft being ccs prs's `draft` status within waiting), rebuilt with the cursor kept on its PR when an answer lands.
-- drawn two rows a PR in the screen's list (`boardLines` through `github.StackedPR`: mark and short title; then repo#N, short status, owner and age; a PR also listed under another address once, `boardRepeats`), `boardText` the one-line form its filter matches.
+- the rows (`boardItems`) go under `boardSections` (ready, needs you, waiting, draft: `boardSection`, draft being ccs prs's `draft` status within waiting), rebuilt with the cursor kept on its PR when an answer lands. `s` (`m.prOldest`, kept while ccs runs) puts the longest open first within each group.
+- drawn two rows a PR in the screen's list (`boardLines` through `github.StackedPR`: mark and short title; then repo#N, short status, owner and, never cut, how long it's been open at the right edge; a PR also listed under another address once, `boardRepeats`), `boardText` the one-line form its filter matches.
 - `boardSession` and `prOwnerSession` find the listed session that owns a PR for ^X S.
 - `boardStatus` says where the rows came from and how old (`from ccs watch · as of`, or `no ccs watch running: ccs watch keeps this current`), or the fetch's error.
 - Session PRs keep their own 1-minute rounds (`prCmd`)

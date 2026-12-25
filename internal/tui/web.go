@@ -513,7 +513,7 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 	if !req.force && req.gen == m.viewGen && req.clock == clock {
 		return nil
 	}
-	s := &webSnap{gen: m.viewGen, clock: clock, query: m.freeQuery(), keys: m.shortcuts()}
+	s := &webSnap{gen: m.viewGen, clock: clock, query: m.previewQuery(), keys: m.shortcuts()}
 	// Drawn at the page's size, not the terminal's: m is this call's copy,
 	// so the terminal's own frame is untouched.
 	topCols := m.width

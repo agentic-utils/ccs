@@ -433,6 +433,8 @@ type model struct {
 	prScr         *prScreen
 	usage         usageState               // ^T E (usage.go): where the Claude allowance goes
 	needs         *needsScreen             // ^Y (needs.go): everything waiting on you, in the sidebar's place
+	prOldest      bool                     // the screen lists the longest open PR first in each group (s), kept while ccs runs
+	hitSought     string                   // the session and search seekHit last scrolled for
 	prDiffView    bool                     // the screen's right pane shows the diff, not the conversation (Tab), kept while ccs runs
 	prPosting     string                   // the PR a review post is running on (prreview.go)
 	prPages       map[string]*prPageState  // each PR's page as read this run (prscreen.go)
@@ -882,6 +884,7 @@ func initialModel(items []listItem, filterQuery string, claudeFlags []string) mo
 }
 
 func (m *model) firstSearchResult() {
+	m.hitSought = "" // its scroll is put back below
 	m.cursor, m.listTop, m.previewScroll = 0, 0, 0
 	m.listFree, m.chatFocus = false, false
 	m.restoreSel, m.restoreFrom = "", ""
@@ -2143,6 +2146,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	n.showMenu(n.heldShown())
 	n.noteReview()
 	n.notePreview()
+	n.seekHit()
 	n.paneAt = heldNow()                                  // the pane's clock for this frame (paneNow)
 	changed := !still || sorted || n.driftSig() != before // Update's own steps since may have changed something
 	if changed || !n.hdr.valid || n.hdrMinute != minute {
@@ -3911,8 +3915,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "esc":
 			// Esc on a nested session selects the session it's nested
 			// under, one level a press, the search left as it is. At a
-			// top-level session it clears the search and goes back to the
-			// top of the list; Ctrl+C quits.
+			// top-level session it clears the search, staying on the
+			// session it found, or without one goes back to the top of
+			// the list; Ctrl+C quits.
 			if p := m.parentRow(m.cursor); p >= 0 {
 				stats.Record("tui.esc_parent", stats.Key)
 				m.cursor, m.previewScroll = p, 0
@@ -3920,6 +3925,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				// Typing stays out of a live parent's message box, so
 				// the next Esc walks on up rather than leaving the box.
 				m.chatFocus = false
+				return m, nil
+			}
+			if m.textInput.Value() != "" && len(m.filtered) > 0 {
+				m.clearSearchKeepingSelection()
+				m.chatFocus, m.searchPending = false, false
 				return m, nil
 			}
 			if m.textInput.Value() != "" {
@@ -4355,7 +4365,7 @@ func (m model) shortcuts() [][2]string {
 	case !m.chatFocus && nested:
 		add(true, keyEsc, "select the session this one is nested under (again: its parent, then the search)")
 	case !m.chatFocus && m.textInput.Value() != "":
-		add(true, keyEsc, "clear the search and go back to the top")
+		add(true, keyEsc, "clear the search, staying on its session; with none typed, back to the top")
 	}
 
 	group("this session")

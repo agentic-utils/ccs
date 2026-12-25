@@ -636,6 +636,10 @@ func (m model) prListKey(k string) (tea.Model, tea.Cmd) {
 	case "/":
 		sc.navigating = false
 		sc.filtering = true
+	case "s": // the selection stays on its PR
+		stats.Record("tui.pr_screen_sort", stats.Key)
+		m.prOldest = !m.prOldest
+		return m, m.moveScreen(0)
 	case "r":
 		stats.Record("tui.pr_screen_refresh", stats.Key)
 		return m, m.boardCmd()
@@ -774,7 +778,7 @@ func (m model) prScreenView() string {
 	lw, pw := m.prListWidth(), m.prPaneWidth()
 	foot := m.prFootLines()
 	rows := max(m.height-2-len(foot), 4)
-	title := "\033[1mccs · your open PRs\033[0m \033[90m" + m.prScreenCount() + m.markedText() + " · " + ansi.Strip(m.boardStatus(m.width, time.Now())) + "\033[0m"
+	title := "\033[1mccs · your open PRs\033[0m \033[90m" + m.prScreenCount() + m.markedText() + map[bool]string{true: " · oldest first"}[m.prOldest] + " · " + ansi.Strip(m.boardStatus(m.width, time.Now())) + "\033[0m"
 	if b := ghBackoff(time.Now()); len(b) > 0 {
 		title += " \033[33m· GitHub refusing: " + strings.Join(b, ", ") + "\033[0m"
 	}
@@ -827,7 +831,7 @@ func (m model) prScreenHints() string {
 		if sc.pane {
 			pairs = append(pairs, "a/x", "approve/changes", "c", map[bool]string{true: "comment on line", false: "comment"}[m.prDiffView], "^P/^N", "PR", "t", map[bool]string{true: "fold resolved", false: "resolved"}[sc.showResolved], "r", "refresh", keyEsc, "list")
 		} else {
-			pairs = append(pairs, "a/x/c", "review", "/", "filter", "r", "refresh", keyEsc, "back")
+			pairs = append(pairs, "a/x/c", "review", "/", "filter", "s", map[bool]string{true: "usual order", false: "oldest first"}[m.prOldest], "r", "refresh", keyEsc, "back")
 		}
 	}
 	pairs = append(pairs, "^G", "close", "?", "help")
@@ -1566,6 +1570,7 @@ func (m model) prScreenShortcuts() [][2]string {
 		add("pgup pgdn", "half a page of PRs")
 		add(keyEnter+" →", "give the right pane the keys")
 		add("/", "filter the PRs (esc clears the filter, then closes the screen)")
+		add("s", "the longest open first in each group, or back to the usual order")
 		add("r", "ask for your PRs again")
 		add(keyEsc, "back to the session list")
 	default:

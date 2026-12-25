@@ -299,7 +299,7 @@ func TestPRScreenRowsReadAtAGlance(t *testing.T) {
 	if got := strip2(first); got != "✗ Refuse a second watering on the same day" {
 		t.Errorf("first line %q", got)
 	}
-	if got := strip2(second); got != "  garden-api#15 · 2 checks failing · garden-api-fixes · 2d ago" {
+	if got := strip2(second); got != "  garden-api#15 · 2 checks failing · garden-api-fixes"+strings.Repeat(" ", 15)+"2d" {
 		t.Errorf("second line %q", got)
 	}
 	m.prs[r.PR] = github.PRInfo{}

@@ -1321,8 +1321,11 @@ func TestEscGoesBackToTheTop(t *testing.T) {
 	}
 	m.textInput.SetValue("hi")
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
-	if m.textInput.Value() != "" || m.cursor != 0 {
-		t.Errorf("Esc clears the search and goes back to the top: search %q, cursor %d", m.textInput.Value(), m.cursor)
+	if m.textInput.Value() != "" || m.cursor != 3 {
+		t.Errorf("Esc clears the search and stays on the session: search %q, cursor %d", m.textInput.Value(), m.cursor)
+	}
+	if m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc}); m.cursor != 0 {
+		t.Errorf("Esc again goes back to the top: cursor %d", m.cursor)
 	}
 }
 

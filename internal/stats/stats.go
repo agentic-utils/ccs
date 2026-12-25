@@ -94,6 +94,7 @@ var Registry = []Info{
 	{"tui.link_open", "open a link (from ^O or a click)"},
 	{"tui.pr_merge", "^O ^X M on a ready PR: merge it (a merge commit)"},
 	{"tui.pr_mark", "^O space, or m on the PR screen: mark a ready PR to merge with others"},
+	{"tui.pr_screen_sort", "s on the PR screen: the longest open first, or the usual order"},
 	{"tui.pr_mark_all", "^O ^X A, or M on the PR screen: mark every ready PR shown"},
 	{"tui.pr_merge_marked", "^X M with marks, then y: merge the marked PRs"},
 	{"tui.pr_auto_merge", "^O ^X M on a PR not ready: turn on auto-merge"},

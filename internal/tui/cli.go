@@ -246,8 +246,9 @@ Key bindings:
   Ctrl+] / Ctrl+\  Jump to the next / previous search hit
   Esc             On a nested session, select the one it's nested under
                   (each press one level up; with an orchestrator set up, every
-                  session is under it); at the top, clear the search
-                  and go back to the top
+                  session is under it); at the top, clear the search,
+                  staying on the session it found; with none typed, go
+                  back to the top
 
  This session
   Enter           Resume it in claude, in a new tab in tmux or iTerm; on one
@@ -434,8 +435,8 @@ Key bindings:
                   its details, description and conversation (comments,
                   reviews, review threads, resolved ones folded until t),
                   or with Tab its diff, every file in one stream. Its keys
-                  are its own: ↑↓ (j/k) move, g/G first/last, / filters, r
-                  asks for the list again, Tab flips
+                  are its own: ↑↓ (j/k) move, g/G first/last, / filters, s
+                  puts the longest open first, r asks for the list again, Tab flips
                   conversation and diff, n/p next/previous file and ]/[
                   next/previous hunk, ^D/^U half a page, all from the
                   list, where Space marks a PR to merge with others (Ctrl+X A

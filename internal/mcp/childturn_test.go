@@ -755,3 +755,41 @@ func TestChildTurnOldNameReused(t *testing.T) {
 		t.Errorf("not boss's child: %+v %+v", e, *sent)
 	}
 }
+
+// Claude Code often runs the Stop hook before the turn's reply is in the
+// transcript: the reply in the hook's own input counts, and only once.
+func TestChildTurnReplyNotWrittenYet(t *testing.T) {
+	path, sent := childTurnFixture(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	const reply = "Fixed the flake.\n\nShould I also bump the timeout?"
+	in := func(text string) string {
+		raw, _ := json.Marshal(map[string]any{"session_id": "k1", "transcript_path": path, "hook_event_name": "Stop", "last_assistant_message": text})
+		return string(raw)
+	}
+	writeLines(t, path, userLine(now.Add(-time.Minute), "earlier ask", false), assistantLine(now.Add(-50*time.Second), say("Which test?")), userLine(now.Add(-30*time.Second), "the login test", false))
+	stopHook(strings.NewReader(in(reply)), now)
+	if len(*sent) != 1 || !strings.Contains((*sent)[0].text, "needs the user (its last message asks: Should I also bump the timeout?)") || !strings.Contains((*sent)[0].text, `last: "Fixed the flake. Should I also bump the timeout?"`) {
+		t.Fatalf("judged by the reply, not the prompt: %+v", *sent)
+	}
+
+	tail := func(raw string) turnTail {
+		tt, err := readTurnTail(path, "k1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tt.addReply(json.RawMessage(raw), now)
+		return tt
+	}
+	n := len(tail(`null`).Conv.Messages)
+	for _, raw := range []string{``, `""`, `{"text":"another shape"}`} {
+		if got := len(tail(raw).Conv.Messages); got != n {
+			t.Errorf("%q adds nothing: %d messages, want %d", raw, got, n)
+		}
+	}
+	turn(t, path, now.Add(-2*time.Minute), "the login test", say(reply))
+	written := len(tail(`null`).Conv.Messages)
+	quoted, _ := json.Marshal(reply)
+	if got := len(tail(string(quoted)).Conv.Messages); got != written {
+		t.Errorf("a reply already written is not added again: %d messages, want %d", got, written)
+	}
+}

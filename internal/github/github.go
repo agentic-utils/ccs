@@ -1535,6 +1535,7 @@ var BoardPRs = func(now time.Time) (Board, error) {
 	if owner != "" { // the list covers one owner's repos: the rest from one author-wide search
 		b.PRs = append(b.PRs, outsideRows(author, rep.PRs, now)...)
 	}
+	markOpeners(b.PRs)
 	return b, nil
 }
 
@@ -2868,6 +2869,9 @@ type PRRow struct {
 	// a session here should own it.
 	OpenedBy *PRActor `json:"opened_by,omitempty"`
 	Origin   string   `json:"origin,omitempty"`
+	// OpenerRunning: nobody claims it, but the session that opened it (a
+	// cloud session's parent) was running when the list was made (markOpeners).
+	OpenerRunning bool `json:"opener_running,omitempty"`
 	// BlockedBy is the PRs it must merge after (ccs depends) that haven't
 	// merged, and WaitsOnClosed those of them closed without merging.
 	BlockedBy     []string `json:"blocked_by,omitempty"`
@@ -3383,6 +3387,7 @@ func SavedBoard() (Board, map[string]PRInfo, bool) {
 	}
 	claims := LoadClaims()
 	appendBoardRows(&b.PRsReport, open, claims, LiveAmong(claimPIDs(claims)))
+	markOpeners(b.PRs)
 	return b, ended, true
 }
 
@@ -3542,10 +3547,14 @@ func (r PRsReport) Text() string {
 	for _, p := range r.PRs {
 		owner := strings.Join(p.Owners, ", ")
 		switch {
+		case p.Unowned && p.OpenerRunning && p.Origin == OriginCloud:
+			owner = "UNCLAIMED: cloud session " + p.opener() + " opened it and its parent is running"
+		case p.Unowned && p.OpenerRunning:
+			owner = "UNCLAIMED: " + p.opener() + " opened it and is running"
 		case p.Unowned && p.OpenedBy != nil && p.Origin == OriginCloud:
-			owner = "UNOWNED: cloud session " + cmp.Or(p.OpenedBy.Name, p.OpenedBy.Session) + " opened it and its parent isn't running"
+			owner = "UNOWNED: cloud session " + p.opener() + " opened it and its parent isn't running"
 		case p.Unowned && p.OpenedBy != nil:
-			owner = "UNOWNED: " + cmp.Or(p.OpenedBy.Name, p.OpenedBy.Session) + " opened it and isn't running"
+			owner = "UNOWNED: " + p.opener() + " opened it and isn't running"
 		case p.Unowned && p.Origin == OriginNotLocal:
 			owner = "UNOWNED: no local session opened it"
 		case p.Unowned:
@@ -3657,8 +3666,9 @@ func RunPRs(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "ccs prs:", err)
 		return 1
 	}
-	if !*line {
+	if !*line { // the status line runs for every session, and only counts
 		rep = rep.oncePerPR()
+		markOpeners(rep.PRs)
 	}
 	one := *claudeID != "" || *codexID != "" || *agyID != ""
 	if *claudeID != "" {

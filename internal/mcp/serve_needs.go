@@ -107,11 +107,16 @@ func (s *server) needs(k *serveLook) []Need {
 		}
 	}
 	repeats := github.RepeatedPRs(k.board.PRs, func(string) string { return "" })
+	names := make(map[string]string, len(k.live))
+	for id, l := range k.live {
+		names[id] = l.Stat.Name
+	}
+	running := github.RunningIn(names)
 	for i, pr := range k.board.PRs {
 		if repeats[i] {
 			continue
 		}
-		if x, ok := NeedPR(pr, pr.Info, func(id string) bool { _, ok := k.live[id]; return ok }); ok {
+		if x, ok := NeedPR(pr, pr.Info, running); ok {
 			out = append(out, x)
 		}
 	}

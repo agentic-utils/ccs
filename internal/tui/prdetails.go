@@ -186,6 +186,9 @@ func (m model) prNotes(it linkItem, p github.PRInfo) []detailNote {
 	}
 	add("opened by", openedText(openedBy, origin), "")
 	if !p.Final() {
+		if !inBoard {
+			r = github.PRRow{OpenedBy: openedBy, Origin: origin}
+		}
 		add("owned by", m.ownerText(it.url, r, inBoard), "")
 	}
 	if p.State == "MERGED" && w != nil {
@@ -277,7 +280,6 @@ func openedText(by *github.PRActor, origin string) string {
 // ownerText is who owns the PR at u: ^G's row's owners, else the claims
 // read for its details; "checking…" until they're read.
 func (m model) ownerText(u string, r github.PRRow, inBoard bool) string {
-	names := r.Owners
 	if !inBoard {
 		o, ok := m.prOwners[u]
 		switch {
@@ -286,12 +288,9 @@ func (m model) ownerText(u string, r github.PRRow, inBoard bool) string {
 		case o.err != nil:
 			return "couldn't read the claims: " + transcript.Truncate(o.err.Error(), 80)
 		}
-		names = o.row.Owners
+		r.Owners = o.row.Owners
 	}
-	if len(names) == 0 {
-		return "nobody: no running session claims it"
-	}
-	return transcript.CleanText(strings.Join(names, ", "))
+	return r.OwnerWhy(m.sessionRuns)
 }
 
 // mergedText is how w merged, as ccs watch saw it; "" when it wasn't

@@ -1,0 +1,106 @@
+---
+title: Keys, chords and help
+read_before: changing any key, chord, hint, --help or ? popup entry
+---
+
+# Keys, chords and help
+
+## Which key does what, and the rule
+
+- Keys follow Claude Code's prompt: in a text box (the search, the message box) every Ctrl letter edits text as it does there (^A/^E start/end, ^K/^U kill to end/start, ^W kill word, ^Y paste back, Alt+B/F words; `editKey` adds the ^Y the text box lacks).
+- ccs's own actions are chords, Claude Code's own pattern for app actions, under two prefixes (`chordX`, `chordT`, `chording()`; `k = "^x <key>"` or `"^t <letter>"`; the second key may be held with Ctrl, so ^X ^S is ^X S and ^T ^A is ^T A, except ^X ^C, which interrupts (^X C is the closed fold); an unknown chord does nothing, never edits text, and ^T never edits a box).
+- ^X then a key acts on the selected session: ^X C closed (the closed sessions under the selected session's fold), ^X D delete, ^X E edit its name, ^X F full details, ^X K kill (see 1), ^X N new session (in its folder), ^X O open its tab (see 2), ^X P pin, ^X R restart, ^X S send now and ^X ^C interrupt (the turn keys, in [message-box.md](message-box.md)), ^X W wrap up and hand over to the parent, ^X X prune
+  - (1) stop a background session, or close a session in a terminal tab after its turn to hand over: y, or f at once
+    - asks first
+  - (2) from anywhere, a held question's menu included, which has Enter
+    - a chord, since ccs can't tell Ctrl+Enter from Enter
+- ^X A another agent (`ccs switch`, `switchLetter` in switch.go: carry the session on in Claude, Codex or Gemini).
+- ^T then a letter is a view, a setting or a tool: ^T A auto-focus, ^T C copy the selected session's last reply, ^T F find an action (the command palette, `palette.go`), ^T H what happened while you were away (`away.go`), ^T I install updates automatically, ^T J tabs in list order, ^T K auto-restart (see 1), ^T L list (hide the sidebar), ^T W width (resize the sidebar), ^T M move into topics (ccs reorg), ^T N the newest ccs now (look and install at once; U and I were taken), ^T O open the orchestrator, ^T P real pane (the selected session's own tmux pane beside the list), ^T Q a CPU profile, ^T S steps (show every turn's steps in the preview, `steps.go`), ^T U user account, ^T V Remote Control (see 2), ^T Y needs you (one list of everything waiting on you, `needs.go`).
+  - (1) idle sessions onto a newer Claude Code
+    - K starts no word of its name: it was released in v0.307.0 as "keep current", A and R were taken, and moving a released key costs more than the mismatch
+  - (2) a popup: t this session now, a every running one, v the setting for sessions ccs starts, w ccs serve, the web page: start or stop its launchd agent, stopping asks y/n
+- Where Claude Code has a chord for the same thing, ccs uses its letter, so a hand that knows Claude Code does the same here: ^X S (Claude Code's ^X ^S, chat:sendNow), ^X K (^X ^K kills its agents; here it stops the session).
+- ^X Enter, Claude Code's queue-submit, is no ccs chord: the message box's Enter already queues a message for a busy session.
+- Single keys that edit nothing stay single: ^R refresh, ^L changelog log, ^O open (the session's popup: PRs, lists to read, links, artifacts), ^G the PR screen, every open PR of yours (see 1), ^F fork, ? help on an empty search or message box, Tab next session that needs you (see 2), PgUp/PgDn scroll, Shift+↑/↓ the oldest / newest message, Alt+←/→ back / forward through the sessions selected (only on an empty box, as ?; with text they move by word), ^Z undo the last quick mark change (history.go) (no End or Home: Mac keyboards lack them, and in a box they move the cursor), Alt+↑/↓ move a pinned session.
+  - (1) board.go, prscreen.go
+    - a single key by the maintainer's choice, not a ^T chord: it is the view reached for most across sessions, so it takes one press.
+    - ^G edits nothing in ccs's boxes, which have no external editor, the action Claude Code's prompt binds it to
+    - the action it held went to a chord in d751010, and it is the one exception to "every action added since has been a chord"
+  - (2) `nextWaiting`, by strict priority over `attention`'s tiers: a question ccs holds or a menu or prompt in its tab (`needsYou`), then an idle session whose last message asks something (`waitAsked`), then a done one not read (see a), then a session with a PR ready to merge (`attentionReady`: `prCounts`' `PRReady`, the PRS column's ✓), then one with any other open PR (see b), live or exited
+    - (a) the cyan ●: live, `liveGroup` 2, `unseen`, not `viewing`
+      - an exited session has no circle so isn't a stop
+      - looking at it and moving on marks it read as usual
+    - (b) `attentionOpenPR`: fix, waiting or draft
+      - not looked up, not found, merged and closed don't count
+    - the header's hint is `tabHint` (`needs you`, or `PRs` once only the PR tiers have any), and `anyWaiting` is the first three tiers only
+    - each press goes to the highest tier that has any, re-checked every press, so a new held question is always next
+    - within it, the next after the selection in list order, wrapping (Shift+Tab, `prevWaiting`: the same tier, the one before, wrapping; the held pane passes it on as it does Tab)
+    - clears a search hiding it
+    - with none it says "nothing needs you" and does nothing else
+- The rule, stated at the top of the ? popup and --help (`keyRule`): single keys act now and leave nothing behind
+- a chord changes something that stays (a mark, a setting, a file, whether a session runs), ^X for the selected session and ^T for views and tools, and the ones that can't be undone (^X D delete, ^X K stop, ^X X prune) ask y/n first.
+- ^X R restarts at once without asking, by the user's choice, since it resumes the same conversation.
+- The exception is ^X ^C, Ctrl+B and ^X S on a busy session: they mirror Claude Code's own keys for a running turn, which don't ask, so they act at once (every guard in `turnRefusal` and `turnKeyNow` still applies).
+- A new action is a chord: ^X when it acts on the selected session, ^T when it is a view, a setting or a tool, with a letter that starts its word
+- when the letter is taken, pick the action's next clear word.
+- Moving a key bumps `keyLayout` and rewrites `keysMovedNote`, so existing installs are told once where it went.
+- Update the header hints, `shortcuts()`, `--help`, docs/usage.md and the tests together
+
+## Why some actions are single keys
+
+- Why some actions are single keys and others chords: the text boxes edit like Claude Code's prompt, so ^A ^B ^E ^H ^K ^U ^W ^Y edit text, and ^M ^I ^[ are Enter, Tab and Esc.
+- That leaves only a few Ctrl letters that edit nothing (^C ^L ^O ^R ^S ^V), so most actions have to be chords.
+- ^T is a prefix rather than a key of its own: Claude Code binds it to its todo list, not to editing, and one prefix makes room for every view and setting
+- ^X alone ran out of letters.
+- The current single keys are what was left over: when the boxes moved to Claude Code's editing keys (d751010), the actions on keys that clashed (^A ^E ^G ^T ^U ^W) became chords and the rest kept their key, and every action added since has been a chord, but one: ^G, the PR screen (board.go, prscreen.go), is a single key because the maintainer asked for it at one press, as the view reached for most across sessions.
+- ^G edits nothing in ccs's boxes (Claude Code's prompt uses it for an external editor, which ccs has none of), so it costs no editing key.
+- That history left ^D (delete) a single key while ^X P (pin) was a chord, so delete moved to ^X D, which frees ^D to delete forward in the boxes again.
+- ^F (fork) still takes over the text box's forward-a-character.
+- Don't add a single key just because a Ctrl letter looks free
+- check it against the editing keys above and the text box's own keymap first
+
+## Focused panes
+
+- A focused pane is like a popup: it owns the keyboard and takes single keys of its own.
+- The PR screen (^G, prscreen.go) is one: letters are its keys (`/` opens its filter box), Tab is its own (conversation and diff) rather than next-session-that-needs-you, and the ^X chords act on its selected PR
+- keys that read the right pane without moving the list (Space, b, ^D, ^U, n, p, ], [, t, Tab) work whether the list or the pane has the keys, as do m and M, which mark PRs to merge together, and a, x and c, which review the PR as the user on GitHub and always ask y/n first.
+- The held-prompt menu takes its keys as soon as its session is selected with the search empty and nothing else has the keyboard (`heldKeysActive`; never behind help, a popup or a chord): ↑/↓, j/k, digits (highlight only), Space, ←, Enter, n (a note, choosing a single-select's highlighted option), Esc (with ❯ on Other… every key but ↑/↓, Enter and Esc types in its field) (see 1) and T as Claude Code's own menu does (see 2)
+  - (1) back to the list from any step, `menuLeft`, until → or selecting it again
+    - ← goes back a question
+    - Tab is never the menu's: it goes to the next session that needs you
+  - (2) a permission prompt: ↑/↓, j/k, Enter or a digit sends its row at once, A yes and D no at once, Esc
+    - no y/n
+- ^P/^N always move the list and any letter it doesn't use goes to the search, which then has the keys until it's cleared again (the menu gets them back behind `heldGuard`, unless it was left with Esc)
+- none of them is a global key
+
+## Every key shows its hint
+
+- Every prefix and every popup shows its keys and what they do as soon as it opens, all of them, wrapped to the terminal's width rather than cut: a pending ^X or ^T draws `chordHint` (`chordXPairs`, `chordTPairs`) over the title and search rows, and over the top of the list when it needs more rows
+- a popup ends with its `hints(...)` row.
+- `TestEveryChordHasAHint` checks every prefix at 80, 120 and 200 columns, that every chord ? help offers is in its prefix's row, and that every popup in `overPopups` draws its keys, so a new prefix, chord or popup can't ship without its hint
+
+## The title row and chord hints
+
+- `headerLine()` - the title row never wraps (`listLayout` counts it as one row): on a narrow terminal hint pairs drop from the end, keeping help and quit, then the toggles go, all together, then the title is cut with ….
+- Auto-restart's `off`, there all the time, is left out first when the toggles wouldn't fit with it (`togglesFit`), so it never costs the others.
+- While ^X or ^T waits for its second key (`chording()`), `chordHint` replaces the title and search rows (and the top of the list, when it needs more rows) with the prefix and every key of `chordXPairs` or `chordTPairs` and what it does, no on/off toggles (beside a borrowed pane, ^T P, the whole hint goes in the band at its width, `borrowBandLines`)
+- add a new chord there as well as to `shortcuts()`
+
+## The ? popup
+
+- `shortcuts()` / `hints()` / `helpPopup()` - the ? popup is in groups (moving around, this session, ^X on this session, ^X view and tools, ccs; an entry with no key is a heading, dropped when nothing under it applies), each line saying what happens
+- `--help` and docs/usage.md use the same wording.
+- Key hints everywhere use the compact labels (`keyEnter` enter, `keyTab` tab, `keyEsc` esc, `^F` for Ctrl+F; keys bold) via `hints()`.
+- The header shows only the common keys
+- ? opens a popup of the keys that work right now, from `shortcuts()` (screen, selection, live or not, message box focus, a search typed, cswap installed; add new keys there with their condition).
+- The popup owns the keyboard (?/Esc close, Ctrl+C quits) and is overlaid last.
+- It is never taller or wider than the screen: `helpLines` is every row, each entry wrapped under its key column to `helpWidth`, and `helpPopup` shows `helpRows` of them from `helpScroll` (↑↓ ^P/N ^J/K, PgUp/PgDn, space, the wheel; reset when it opens), with a scrollbar and `N–M of T, more below` in its footer when they don't all fit
+
+## The command palette (^T F)
+
+- `palette.go` - the command palette (^T F, `paletteKey`): a popup in `overPopups` that owns the keyboard (`paletteKeyMsg`, `paletteInput` an `editKey` box).
+- Its rows are `shortcuts()` (the ? help list, so one list and the same conditions) whose key `paletteSeq` can turn into key presses (^X/^T chords, ^R, ^L, ^O, ^F, ^S, ^Z, Ctrl+B, Tab, ⇧Tab, and `historyKeys`' Alt+←→ as a back row and a forward row; movement, typing and menu keys are left out), filtered by `transcript.QueryMatches` over what it does and its key
+- `paletteRecent` (memory only, `paletteRecentMax`) puts recently run ones first.
+- Enter (`runPaletteRow`) closes it and replays the keys through `Update`, so an action runs exactly as its key does, y/n included
+- the palette has no action code of its own.
+- ^T F while it's open starts a ^T chord that closes it

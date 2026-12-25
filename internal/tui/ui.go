@@ -4168,7 +4168,7 @@ func (m model) overPopups() []popup {
 
 // keyRule is how ccs decides between a single key and a ^X chord, at the
 // top of the ? popup and --help: a single key does something now and leaves
-// nothing behind; a chord changes something that stays. AGENTS.md says why.
+// nothing behind; a chord changes something that stays. docs/internals/keys.md says why.
 var keyRule = []string{
 	"single keys act now and leave nothing behind; a chord changes something",
 	"that stays: ^X then a key for the selected session, ^T then a letter for",

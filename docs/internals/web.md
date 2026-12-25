@@ -1,0 +1,46 @@
+---
+title: The web UI inside the TUI
+read_before: changing ^T B, web.go, webansi.go, webmenu.go or webui/
+---
+
+# The web UI inside the TUI
+
+## The web UI (^T B)
+
+- `web.go`, `webansi.go`, `webui/` (embedded index.html, app.js, app.css, and icon.svg, the tab's "ccs" icon at `/icon.svg` under the secret path) - the web UI (see 1): an HTTP server inside the TUI's process (`webStart`/`webStop`, `webSrv`; started by Main before NewProgram when on, `startWebWith`; `webSend` is `p.Send`; stopped at quit; an update's restart carries `uiState.WebAddr`/`WebToken` into `webResume` so an open page reconnects).
+  - (1) ^T B, a menu like ^T A's, `webmenu.go`: `webMenuPopup`, `webMenuKey`, rows by state from `webMenuRows`: open (`webTurnOn(true)`, starting it first if off), on without opening (off only) and off (on only, `webTurnOff`: `webServer.bye` makes each open stream send `{"stopped":…}` once so the page stops reconnecting, then `webStopIfBye` closes it after `webByeWait` unless `webStart` turned it on again meanwhile)
+    - `settings.Web`, `webOn`
+    - header `^T B web: on`
+- It draws nothing of its own: `webSnapshot` (answering `webSnapReq` at the very top of `Update`, nil while `viewGen` hasn't moved) hands over `topRows` (or `chordHint`), each list row's `sidebarRow` at the page's `listCols` (see 1), `previewHeader`, `webBottom` (see 2), the open popup's `draw`, and `shortcuts()`
+  - (1) `lcols`
+    - `webListCols` when it doesn't say: app.js's `fitList` sizes the list column to a whole number of cells near its stylesheet width and sends that, and rows have no right padding, so every row and the selection bar end at the divider, `TestWebListRowsFillTheColumn`
+  - (2) `chatView` without the bordered box: the page's textarea is the one message box, under the status line and any `!` output
+    - `boxFocus` tells the page when ccs's box has the keys, so typed text lands in the textarea, which otherwise mirrors `boxText`
+- all at the page's own size, never the terminal's (see 1), the popup (`#modal`) centred on the window both ways in CSS (`TestWebPopupIsCentredOnThePage`), the user message the part in view answers pinned over the conversation's top row as `previewWindow` pins it (see 2), the selection pinned at the list's top or bottom edge while the wheel has scrolled its own row off, as `listView` pins it (see 3), and the conversation is `cachedPreviewNeed` at the page's width in the server's own `previewCache`, built only as far back as the page asks (`blines`), so the rest is never built or held (`webServer.above` adds the guess for it to `BodyFrom`), sent as its last `webBodyLines` (2000) lines (see 4), more as the page scrolls near the top (see 5), and left out (`BodySame`) while the stream's page already has that build (`webBodySent`, `bodyGen`): a long session sent whole (229k lines, 80MB a snapshot) froze the page on every change and keys, Tab among them, seemed lost.
+  - (1) `webSnapReq.topCols` across the page for `topRows`, `paneCols` set as `m.paneCols` on the call's copy for the summary line and bottom
+    - app.js sends `cols`, `tcols` and `lcols` with `/events` and reconnects whenever they change, window resize or not: a `ResizeObserver` on the conversation and title rows, `remeasure`, `sizes()`
+  - (2) `webPins`: each `promptStarts` line's `stickyRow`, none while searching
+    - app.js's `pinRow` on scroll, `#pin`
+  - (3) `.row.sel` sticky to both edges in app.css
+    - app.js's `selPin` on the list's scroll marks `pintop`/`pinbot` for the dashed rule on the side facing the rows and draws it as `webRow.Pin`, the `pinnedItem` row ccs sends when it differs
+    - `revealSel` scrolls to its own row when the selection changes (a key, Tab, a click) or the pinned row is clicked
+    - `TestWebPinsTheSelectedRow`
+  - (4) `window`: converted to HTML only as asked, `BodyFrom` the lines before, pins counted from the window with the last one before it at a negative `At`
+  - (5) `blines`, doubled, up to `webMaxBodyLines`
+    - back to 2000 at the newest message or a new selection
+- The page scrolls the conversation itself, so it draws its own Jump to bottom bar (`#jump`, `jumpBar`) and handles Shift+↓/↑ (newest; oldest, fetching the whole conversation first) while no popup is open
+- in the message box they select text.
+- Tab and Shift+Tab are taken by a capture-phase keydown listener on the window (preventDefault, stopImmediatePropagation; an IME composing keeps them) and sent to ccs from any focus, the box's draft first (`TestWebForwardsTab`)
+- nothing on the page scrolls sideways, and every list row kind (session, header, fold line) is one box (`nav#list > div`) so columns line up (`TestWebListRowsShareOneGrid`)
+- `ansiHTML` (see 1) turns them into HTML, streamed as server-sent events (`stream`, every `webTick` when changed, `webMaxStreams`).
+  - (1) webansi.go, the trust boundary: escapes all text, SGR to inline styles, OSC 8 to `<a>` for http(s) only, every other escape dropped
+    - a background is a `bg` span and each box-drawing or block character in `boxSegments`/`blockFills` a `bx` span drawn as CSS backgrounds by `boxCSS`, both cell-high blocks under app.css's `--lh`, so rows and tree guides join as in a terminal
+- Input is key presses: `webKeyMsg` becomes the `tea.KeyMsg` at the top of `Update` (see 1), plus `webSelectMsg` (`selectSession`), `webFoldMsg` (`toggleFold`), `webSendMsg` (the text into `chatInput`, then the box's own Enter) and `webImageMsg` (`attachImage`; the page posts pasted and dropped images alike through `/image`), in `updateWeb`.
+  - (1) `parseWebKey` from bubbletea's own names, `webRefusedKeys` ctrl+c only: ctrl+z is ^Z undo, since raw mode makes it a key and ccs never returns `tea.Suspend`
+- Clicks the TUI answers go as the key that does the same: the summary line (head's first) presses ^X F, and the account email (`webSnap.acct`, from `accountSpan` at the page's width, only with cswap) ^T U
+- links are `<a>`s and the wheel scrolls each pane natively.
+- The page's theme is the system's or the footer button's pick (`data-theme`, localStorage).
+- `webPresses` turns a help entry's key into presses for the page's keys panel.
+- Every request is under `/p/<token>/` (`strip`), Host-checked (`webLocalHost`), and every POST needs Origin, Sec-Fetch-Site, `X-CCS-CSRF` (`csrfFor`) and JSON (`postRefusal`, `webBody`), rate-limited (`webLimit`).
+- Tests stub `webOpen`
+- `webDefault` is a var for them

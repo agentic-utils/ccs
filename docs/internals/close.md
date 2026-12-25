@@ -1,0 +1,53 @@
+---
+title: Closing and handing over
+read_before: changing ccs close, close_session, ^X K, ^X W or a handover
+---
+
+# Closing and handing over
+
+## Every close
+
+- Every close (see 1) gives a Claude Code session a turn: `graceNoticeText` (see 2) through `closeGracefulHold`, whose `hold` runs once the wait ends and just before the stop: todos still open (`openTodos`, its todos list) with no `CloseOpts.Todos` answer leave it running and return an `*OpenTodosError` (see 3), at the timeout too, since todos never move without the user.
+  - (1) `internal/sessions/closegrace.go`, `sessions.Close(name, CloseOpts)`: `ccs close`, `close_session`, ^X K, the reaper
+  - (2) the handover notice below when `parentOf` finds a running parent, else `closeNoticeText`
+    - both open with `todosStep`, a required Step 1 before anything else: tick finished items with list_done, cancel stale ones with list_cancel, hand items to the parent or a sibling (`siblingsOf`) with send_message and tick them
+    - ccs switch's notice has the same first step
+    - `Why` opens it, the reaper's reason
+  - (3) listing them, and after a turn saying it didn't tick, cancel, drop or hand them over though asked to first, `unticked`
+    - the parent is told by `tellParent`
+- `Todos` is `TodosMove` (refused up front with no running parent) or `TodosLeave`
+- `MoveOpenTodos` copies the open items to the parent's todos with `(from <name>)` (`withFrom`), link and assignee kept, and ticks the originals done by `movedBy` ("ccs close"), under one `WithLists`.
+- Blockers move with them (`todoMove`): a copy keeps its own (`carried`: one on another moved item names that copy), and any other open item's blocker on a moved item names its copy on the parent's todos (`repoint`), so a move never unblocks anything.
+- After the stop `afterClose` moves its PR and Slack claims (`MoveClaims`) and running children (see 1) to the parent, todos as answered, and sends the parent `handoverParentNote` + `todosNote`: whether its handover was seen (see 2), each child moved with its status, the idle ones named for the parent to close (ccs closes none itself), and how many closed children stayed
+  - (1) `moveChildren` with liveOnly, Source `handover`
+    - `childRunning`, stubbed in tests, reads the running sessions once and gives each its status
+    - closed children stay under it, counted
+  - (2) `handoverSeen`: a SendMessage or a ccs `send_message` call, `transcript.MessagesSession`, to the parent by name, name [ref] or socket, after the notice
+- with no parent it only reports open todos.
+- `Force` stops at once (`CloseByNameID`), no turn and no handover, still held by unanswered open todos
+- `SkipTurn` (the TUI's answer right after a held turn) stops at once and still hands over.
+- A session no notice can reach (`graceful.noNotice`: no session file (Codex, agy), no socket, a failed send; `errNoNotice` via `noNoticeErr`) gets no turn: its todos are checked, then it's stopped and handed over as above.
+- `RequireParent` (`CloseHandover`: `--handover`, ^X W) refuses without a running parent and when the notice can't be sent.
+- `TellSession` sends any running Claude session an automatic notice (close_session tells its caller of a held close through `tellCaller`).
+- `ccs close [--force] [--todos move|leave] [--timeout 2m] [--handover] <name>` (`RunClose`; `--graceful` is the default, kept).
+- Restart (^X R) doesn't hand over: it resumes the same conversation, which keeps its todos, claims and children.
+- Tests stub `SendCloseNotice`, `MoveClaims`, `ListsPath` (`newGracefulFixture`), `proc.PsAll` and `LiveCodexSessions` for a Codex child
+
+## The wrap-up-only close, and handover
+
+- The wrap-up-only close (see 1): sends the one Claude Code session of that name a notice over its socket (see 2) asking it to stop at a safe point, remove its worktrees and say what's left, then polls (`GracefulPoll`) until it is idle after the notice: the notice's reference is in its transcript past where it ended at the send (`appendedHas`), and its status is idle with a `statusUpdatedAt` later than the send, or it was seen busy since (a session file with no status time).
+  - (1) `internal/sessions/close.go`, `CloseGracefully`, used by tests and, through `closeGraceful`, by `ccs switch`
+  - (2) `SendCloseNotice`: `SendEnvelope` with `closeSender` "ccs close" and `CloseNote`, an automatic notice, never `ccsSender`/`CcsNote`
+    - no typing fallback, no return address
+- Then `CloseSession` as ever, the result carrying the session's last message (`lastSaidBy`).
+- At the timeout it is stopped anyway, saying whether the notice never showed (held for approval) or it hadn't gone idle.
+- A notice that can't be sent stops nothing
+- a session with no session file (Codex) is refused.
+- Tests stub `SendCloseNotice`.
+- Both go through `closeGraceful`, which takes the notice's text and returns what it saw (`graceful`: pid, session id, transcript and its offset at the send, the notice's mark, how it ended).
+- The handover parts live in `internal/sessions/handover.go`: `parentOf` finds the running parent (see 1) and refuses, sending and stopping nothing, when there is none ("<name> has no running parent: use ^X K to close it, or adopt it first"), it isn't running, or it's Codex.
+  - (1) `parentOf`, `HandoverParentName`: the launch-parents record's parent, by its session id when recorded, else the one running session with its name
+    - it must be a Claude Code session with a socket
+- The notice (`handoverNoticeText`) asks the session to SendMessage the parent, by name and by its `uds:` address, the session-handoff skill's handback (what it finished with PR URLs; every piece of leftover work; everything it created that should go: worktrees and branches, background processes with pid and command, temp files), keeping worktrees and processes that hold leftover work, then say in one line that it has handed over.
+- Once it's closed: its PR claims move to the parent (see 1), its running children are re-parented to the parent (`moveChildren`, Source `handover`; closed ones stay), both logged, and the parent gets an automatic notice in ccs close's envelope (`handoverParentNote`): the child, how the close ended, whether a SendMessage to the parent (by name or socket) is in the child's transcript after the notice (`handoverSeen`), with the child's last message when it isn't, and the claims and children that moved
+  - (1) `sessions.MoveClaims`, set by the github package's `init` to `github.MoveClaims`: `ClaimAs` for the parent, then the closed session's claims dropped

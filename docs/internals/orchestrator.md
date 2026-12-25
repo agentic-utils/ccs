@@ -1,0 +1,144 @@
+---
+title: The orchestrator, session trees and reorg
+read_before: changing ccs orchestrator, parents and children in the list, closed folds or ccs reorg
+---
+
+# The orchestrator, session trees and reorg
+
+## ccs orchestrator
+
+- `orchestrator.go` (with `orchestrator.md`, the role, embedded) - `ccs orchestrator` (see 1), ^T O (`orchestratorKeyCmd`) and the once-only popup (see 2): one Claude session that coordinates the rest, listed first, above pinned, with every session that has no parent drawn under it (`orchFamily`, `orchestratorSec`, `orchID`; `nestFamilies`, `drawUnder`).
+  - (1) `runOrchestrator`
+    - `--account` goes to the resume (`openOrchestrator`'s account) or the new launch (`orchestratorPlan.account`) as `LaunchOpts.Account`, and is refused for a running one, naming `ccs restart --account`
+    - without it, and always from ^T O, a resume is on the login plain `claude` uses
+  - (2) `orchestratorProbe` at startup, `orchestratorPopup`, `orchOffer`: one nobody asked for waits behind a prompt, a typed search or the message box, `offerShown`
+    - keys wait `updateKeyGrace` from when it comes on screen, `orchSince`, since its check takes seconds and a key meant for the list would otherwise answer it
+- `findOrchestrator` decides: the record (`orchestrator.json`, its own file since a running ccs would write over sessions.json) running (`orchLive`), the one live session with its name (`followLive`: a /clear changes the id, keeps the name, and the record follows, also from each live tick in `syncOrchestrator`), its process up (see 1), a transcript to resume (`orchResumable`, `namedTranscript`), else none.
+  - (1) `startingProcess`, by `--session-id` or `--resume` in ps
+    - a live session on that pid is what it became after a /clear, else `orchStarting`, on a question with no session file yet
+- Looking and starting are one step across ccs instances (`orchestratorTurn`, a flock on `orchestrator.json.lock`, held through the launch and not across a question; while another ccs holds it one that's already up can be switched to, anything else is `errOrchestratorBusy`), and an accepted offer looks again (`setupOrchestrator`), so never a second.
+- Setup (`createOrchestrator`, from an `orchestratorPlan` shown first) adds a missing MCP server (`missingMCP`, `applyMCP`: never over an unknown answer; Claude must then report it connected), writes the folder if absent (see 1) and launches with a known id, the tab focused and `orchestratorWait`, as Claude registers no session until trust is answered.
+  - (1) `writeOrchestratorFolder`, `orchestratorDir`: CLAUDE.md and settings, reloaded on every start, which is why no resume path needs anything special
+- The list follows the record each live tick (`syncOrchestrator`), so a CLI setup shows up with ccs open.
+- Renamed from the coordinator: `ccs coordinator` is an alias (`state.LegacyOrchestratorName`)
+- `loadOrchestrator` reads `coordinator.json` when there is no `orchestrator.json` (`state.ReadOrchestrator`, shared with `reportTopID`), copies it once with its id and its name pinned to `coordinator` when unset, and leaves the old file
+- `orchestratorDir` keeps an existing `coordinator` folder where it is (a running session's cwd, and its transcripts are filed under that path), never moves it
+- `followName` re-records the name when the recorded session runs under another (a `/rename`).
+- Claude only.
+- `--adopt` records an existing session.
+- `--release` (`releaseOrchestrator`) clears the record and sets `Released`, so `findOrchestrator` stops looking by name until a set-up or adoption clears it
+- `createOrchestrator` refuses while a session with its name still runs, before changing anything.
+- Tests stub `mcpRun`, `focusPID`, `sessions.FocusTTY`, `sessions.ExecScript`, `namedTranscript` and `orchestratorProbe` in `TestMain`
+
+## Orchestrator trees and closed folds: tree.go
+
+- `tree.go` - orchestrator trees: a session that launched or adopted others is an orchestrator.
+- `sessions.ResolveParents` turns `launch-parents.json` (see 1) into each listed session's parent, child and parent each the newest session with the record's name, else its id
+  - (1) `internal/sessions/parents.go`: `ParentRec` per child name, the calling session's name and id (older sessions with that name, before a /clear or the name used again, follow the newest unless a record of their own says otherwise), `WithParents` under a flock, the latest launch or adoption winning
+    - `recordLaunchParent` from `LaunchSession` when `LaunchOpts.RecordParent`, set by `ccs launch` and `launch_session`, never by a restart (recorded by name once every refusal has passed and before the tab opens, so a session slower to start than `launchWait`, or a caller that gives up first, still nests; dropped only if the tab couldn't open, kept on a timeout since it may have; the child id filled in once its pid is known)
+    - `CallingSession`: `CODEX_THREAD_ID` (or agy's conversation) when the agent set it, which Codex does for the commands it runs but not for its MCP servers, else the first ancestor that is a running Claude Code, Codex or agy session (a Codex TUI by `CodexName`; one Codex's shared app-server daemon hosts serves several threads and can't be named), stubbed in every `TestMain`
+    - `Adopt`/`ccs adopt`/`adopt_session`, `--to none` detaching for good, each taking a name or a session id (`adopteeOf`, `runningCaller`: a name a running session or a record has first, else an id or a unique prefix of 8 characters or more, `adoptIDPrefix`; several refused and listed)
+    - given by id, a running session whose name is a valid `state.SessionName` nobody else running has is recorded by name as ever, any other under its id (`recordByID`: the key is the record's `ChildID`), a record only ever that session's, so two with one title keep a parent each and a /rename changes nothing
+    - code looking up one session's record uses `ParentsFile.RecordFor(name, id)`, never `Parents[name]` alone, and one detached by id isn't reached by a record under a name it shares (`detachedSince`)
+    - the orchestrator (see a) is never anyone's child: `recordLaunchParent` skips it, `Adopt` refuses it as the child, `SetParentsAt` drops any record making it one, and `DropOrchestratorParents` removes an existing one on each scan (`RecordBriefParents`) and each ccs watch session tick, logged (`ParentsFile.Detached`, a tombstone any later record clears in `SetParentsAt`), loops refused
+      - (a) `IsOrchestrator`: orchestrator.json's session or name, else ccs orchestrator's default name
+    - `RecordBriefParents`, from each scan (`recordBriefParents` in `startRefresh`, off the UI goroutine), records `Source` "brief" for a listed session with no record and no detach whose first user message starts exactly "Parent session: `<name>`." (`BriefParent`, session-handoff's brief) naming another listed session, under the lock so an explicit record written meanwhile wins: the fallback for open-tab.sh launches when the SessionStart hook isn't installed or found nothing
+    - `RecordBranchParents` (`internal/sessions/branch.go`), before it on each scan and on each ccs watch session tick, records `Source` `SourceBranch` for a session branched from another (`Conversation.ForkedFrom`, the latest line's `forkedFrom.sessionId`) with no record or detach of its own: the parent of the nearest session up its chain of branches that has one (see a), kept by id (`recordByID`) while its title isn't a `state.SessionName`, moved to its name once it has one no other record has
+      - (a) `parentIndex.inherited`
+        - a detached one ends the walk with none, and its copied brief is ignored too
+        - `isAbove` refuses a loop
+    - any other record for it replaces that one (`dropBranchRecord` in `SetParentsAt`), it never makes its parent an orchestrator (`Launched`), and the reaper never closes such a session (`reapContext.branched`), since its todos, claims and pin are still the original's
+- when two records reach one session (a /rename leaves the old name's record holding its id, and an adoption under the new name adds another) the one matching it by name (or kept by its id) wins, then the newer, never the map's order (`claim`, also in `ParentNamesLoaded`) (`launchParents`, reread on each live tick by `reloadParents` when the file's mtime moves).
+- `nestFamilies` nests on that before the spawn heuristics, marks every family holding a launch link as a tree (`listItem.tree`, which draws its connectors in whatever section it is), and gives each session with a tree its `kids`.
+- With the orchestrator (`m.orchID`) listed, `drawUnder` then makes every session that still has no parent, its own tree with it, the orchestrator's child, closed ones behind its fold, unless a session of that family is pinned (the whole family stays in the pinned section): one tree (`orchFamily`, no heading), with nothing in the rest section and so no fold of the list's own.
+- This is drawing only: nothing is written to launch-parents.json, and `launchRes`/`launchKids` don't have it, so `closedParent`, `descendantIDs`, `childPRs`, `treeTodos`, handovers and ccs watch's reaper never see it (a recorded parent would let ccs watch close a session the user started)
+- code that acts on a session's parent or children reads those, never `depth`, `kids` or `parentRow`.
+- With none listed, trees sit in the rest section.
+- In the sidebar a tree row has the usual two lines
+- `treeLines` gives its connector (see 1) and the grey line's `│` or space, and `rowConn` (the tree's connector, else a spawned session's `nestPrefix`) goes before the agent's glyph, after the one-cell margin where `errMark`'s `!` goes, so the glyph, the state's symbol and the name nest together: a child's connector sits under its parent's glyph, two cells in a level
+  - (1) `├`/`└` after the `│` guides `nestFamilies`' walk records in `listItem.guides` and `lastKid`
+- a row with children showing gets a `│` under its glyph on its grey line, joining it to them.
+- Every two-row session's grey line is indented under its title.
+- ^X C (`toggleClosed`) opens or closes one fold: `foldOwner` picks the selected session when it has closed sessions under it (`closedKids`), else the nearest ancestor that has, which is the `N closed` line the selection sits under
+- `toggleFold` flips that parent's session id in `model.openClosed`, saved as `settings.OpenClosed`, and keeps the selection (on the same session, or the fold's owner when closing hid it)
+- a click on a `N closed` line (`listRow.fold`) toggles that fold, keeping the selection as `toggleFold` does.
+- Every fold line is drawn in `foldColour` (ccs's accent, 62) by `foldLine`.
+- A tree's open fold has no footer, its last closed session a `└` (only the list's own fold ends with `closedLine.footer`, `▴ hide N closed`, with ` · ^X C` when it is the selection's fold)
+- `foldTrees` moves a hidden row's lines to the last row kept only when their owner is kept (`shown`), so a hidden owner's lines go with it.
+- An open fold lists `foldPage` (20) closed sessions at first (`foldShownCount`, `m.foldShown`, not saved, dropped when the fold closes) and the rest are `hideClosed`
+- `revealFolds`, from `Update` whenever the selection or list changes, lists another page of every fold whose last row (the last row whose `listRow.in` chain names it) is in view with sessions still behind it (`closedLine.shown`; the heading, or the top fold's footer, says `S of N listed, more as you scroll`).
+- `listStart` shows the lines after the list's last session (a footer) when it is selected.
+- The sticky heading: `stickyFold` is the innermost open fold the view's first row is inside (see 1), and `listView` (see 2) pins its heading on the top row (`stickyText`, `└ ▾ N closed · ^X C hide`) and returns the rest as `body`: the list below starts a row later (the selection's own top row stays put), `m.listTop` keeps `listStart`'s start so the pin never scrolls the list by itself, the scrollbar spans `body`, and a click on the pinned row closes that fold.
+  - (1) `listRow.in` of that row, walking out through `closedLine.in` to the first open one
+    - `listRow.line` carries each line's `closedLine`
+  - (2) the one way to the list's view, a `listViewport`: the sidebar, `handleMouse`, `revealFolds`
+- Each fold is its own: opening an orchestrator's doesn't open a nested one's.
+- Every fold starts closed: an older ccs's global `tree_view` isn't read and goes on the next save
+- old per-session `folded`/`show_closed` marks are ignored.
+- A nested session, launched or spawned (a codex subagent under the session that ran its exec, say), with nothing running in its tree is closed (see 1): the walk puts its parent's live children first, then a `closedLine` (see 2) ends the parent's branch as its last child (└): shown (`showingClosed(id)`, `closedLine.open`) a `└ ▾ N closed` heading with the closed sessions nested under it as if it were their parent (see 3) and no line after them (the list's own fold, `foldTop`, keeps its `▴ hide N closed` footer)
+  - (1) `nestFamilies`: `closed`, by `isAlive` over the kids, not while searching
+    - a codex subagent has no process, so `codexSubagentBusy` counts it running while its transcript was written within `transcript.SubagentIdle`
+    - and one whose last message is within `closedCooldown` (30 minutes, `justClosed`) isn't closed yet while you haven't read it (`stillCooling`: `unseenIn`, the done rule's `Seen`; with no marks nothing counts as read): it stays in place marked `listItem.cooling`, its title dim and its grey line starting `closed`
+    - one you have read folds at once, except the selection (`keepShown`, carried through `updateFilter`'s rebuild by `keepNext`) and the one being read (`viewing`, which `noteSeen` now sets for a closed session too), and `Update` sorts again as soon as the selection leaves one (`keptFor`, `keptLeft`, or `noteSeen`'s `folds`), so it goes then, with the cursor where it moved
+    - a selected session a fold takes anyway (its cooldown passed) leaves the cursor on the fold's owner, `selectAfterSort` following `foldOf` up
+  - (2) `listItem.linesAfter` on the last row before them, drawn by `listRows` through `closedLineText`, which names ^X C only on the line of the fold ^X C would change now, `foldOwner` of the selection, so a tree shows it once
+    - ? help lists it
+  - (3) guides two columns in, under its ▾
+    - their `depth` stays the parent's plus one, so `parentRow` and Esc reach the real parent, never the line
+    - `listItem.foldDepth` adds the indent outside the sidebar's tree, `nestPrefix`
+- an open fold listing only some says `N of M listed, more as you scroll` on its heading, and `revealFolds` lists more once its last row listed is in view
+- each row knows the innermost open fold it's listed in (`listItem.fold`, `listRow.in`, `closedLine.in` the next one out), which `stickyFold` pins
+- else a `└ ▸ N closed` line ends the branch and they are marked `hideClosed`
+- `foldTrees` moves hidden ones to `m.foldedAway` and carries an ancestor's line onto the last row shown.
+- `foldTrees`'s and `foldTop`'s hidden sessions go to `m.foldedAway`, which `sortList` puts back (`restoreFolded`: fresh from `m.items`, each found through `m.byID`/`itemAt`, never a scan of every item) before each sort and `updateFilter` clears
+- `applyLive` drops any it brings back itself, so none is listed twice.
+- Both folds take sessions out of `m.filtered` in place (`foldTop` by `permute`, never a new slice), so its array keeps room for them and a sort never copies the list (`TestSortListKeepsItsArray`, `BenchmarkSortListFolded`)
+- a search hides nothing and nests nothing (`sortList`'s flat order).
+- Top-level sessions get the same fold (`foldTop`, from `sortList` after the section sort): in the rest section only (`familyState` `restSec`: never the pins or the orchestrator's tree, so only with no orchestrator listed), each family (a top-level session and its tree) none of which is `running` (see 1) moves after the open ones behind the list's own fold, `topFoldID` in `openClosed`, closed by default.
+  - (1) the rule `isAlive` uses: live, `codexSubagentBusy`, `subagentAliveRow`, or `justClosed`, so a session stopped within 30 minutes stays
+    - agy sessions alike
+- Closed, its `▸ N closed · ^X C` line (`closedLine.top`: no connector, the ▸ under the rows' glyphs) is `lineBefore` on the next section's first row, drawn before that section's blank row, or `m.topFoldEnd` after the last row, with a blank row of its own when no rest row is shown
+- open, `lineBefore` heads its first closed row inside the section, a footer ends them and they page by `foldPage` families like a parent's, a closed tree's own folds inside it (`foldWithin`).
+- `foldOwner` falls back to it from any rest-section row with no parent's fold above it, or from anywhere once every rest row is behind it.
+- `m.foldOf` records each folded-away session's fold (both kinds, outermost written last), and `selectSession` opens them through `openFoldsOf` (all pages), so Tab or a link to a closed session shows it.
+- `foldsTop` is off in `TestMain` (most fixtures are old and not running) and on in tree_test.go's top-fold tests.
+- `list_sessions` and `session_triage` carry `parent` (`sessions.ParentNames`) and filter by it
+
+## ccs reorg
+
+- `reorg.go` - `ccs reorg` and ^T M (move into topics): `planReorg` builds `reorgRows` (see 1) into `reorgPrompt` and runs `reorgModel` (see 2), read by `parseReorg`, then `checkPlan` makes it what will apply (`reorgOrch`s plus `dropped`): an orchestrator is new or a live session with others under it, a top one (others under it, no parent) never moves, no orchestrator is a member (see 3), parents are top ones only (two deep, a loop walk too), `reorgMaxTopics` each, topics through `cleanTopic` (no control characters, `reorgTopicRunes`), a new one's folder one of its members'
+  - (1) live sessions and those closed within `reorgRecent` (7 days), never subagent rows (`KindSubagent`), headless runs or reorg runs, plus the recorded parents of any kept
+    - running first, then closed newest first while the rows stay under `reorgPromptCap` (120 KB)
+    - the rest counted in `reorgSkipped` and shown in the popup
+    - oldest first, a short unique key each
+    - its recorded parent from `sessions.ParentNames`, the names it launched from `Conversation.Launches`, which `transcript.trackTools` fills from `launch_session` calls and `ccs launch --name` commands, `transcript.LaunchNames`
+  - (2) claude -p, Sonnet, on the active login: `sessions.DefaultLoginEnv` drops a `CLAUDE_CONFIG_DIR` naming a cswap profile, and `reorgAccount` (`sessions.LoginName`) names the account in the note, popup and log
+    - `--tools ""`, `--strict-mcp-config`, `--setting-sources ""` (no CLAUDE.md), `--settings {"disableAllHooks":true}`, `--disable-slash-commands`, structured output to `reorgSchema`
+    - saved and named `reorgRunName` (`reorg-MMDD-HHMMSS`, run in `reorgRunDir`, recorded under `topOrchestrator` before it starts as source "reorg-run" and dropped again if the plan fails), so it's a visible session and not headless
+    - `isReorgRun` (`transcript.IsReorgRun`) keeps earlier runs out of the rows, and `transcript.HideFromSearch` out of a search (the list's `hideReorgRuns`, MCP `search_sessions`) unless the query names one
+    - not `--bare`, which drops the OAuth login
+    - stderr goes into the error
+    - past `reorgTimeout` (10 minutes) it is stopped and reported as a failure
+    - stubbed in tests
+    - while it plans or applies, `reorg-run.json` beside the marks (`noteReorgRun`, `reorgRunRec`: name, phase, pid and this process's `reorgToken`) records it, and `checkReorgRun` at startup reports one left by a process that's gone (or this pid before an update's exec) as cut off, `reorgInterruptedMsg`
+    - `updateBlocker` names a running reorg (`reorgBusy`) and `heldUpdateNote` warns that Enter on the offer cuts it off
+    - the planning call runs through `runReorgCmd`, registered in `reorgProc`, and `stopReorgRun` kills it when ccs quits or restarts, beside `stopActiveRun`
+  - (3) an orchestrator has others under it, or runs and launched some: a closed one with nobody under it now is an ordinary member
+- then `placeLeftOut` gives each closed session the model placed nowhere (no parent, none under it, not one of the plan's orchestrators; a closed session that launched others but has none under it now is placed too) the orchestrator whose sessions most share its folder, else the top one (added with no topic), marked `reorgRow.Placed` and shown as a count
+- running ones stay put.
+- A new orchestrator's brief names at most `reorgBriefClosed` closed sessions.
+- Nothing changes until the user accepts: `reorgPopup` (see 1) or `ccs reorg`'s y/N (`--yes`, `--dry-run`).
+  - (1) owns the keyboard
+    - every line of `reorgLines`, wrapped, scrolling with `reorgScroll`
+    - a plan that lands waits in `reorgReady` until no key for `reorgTypingPause`, no text box is focused and none holds text (`hasDraft`) (`openReadyReorg`, after every message)
+    - enter is ignored for `updateKeyGrace` after `reorgShownAt` and first scrolls to the end, `reorgAtEnd`
+    - esc drops it
+- `applyProposal` takes `reorg.lock` beside the marks and refuses a plan whose sessions (or an orchestrator's parent) started, stopped or moved since (`stale`)
+- `applyReorg` backs up the records (`sessions.BackupParents`, `launch-parents-reorg-<time>.json.bak` holding `ReorgBackup`, newest 20 kept), saves every change stamped with the backup's time (`sessions.SetParentsAt`, `ParentRec.Source` "reorg", a new orchestrator by name), then launches each new one through `reorgLaunch` (see 1).
+  - (1) `sessions.LaunchSession`, a brief from `orchestratorBriefFor`
+    - a failed launch puts its sessions' saved records back whole, `sessions.RestoreParentRecs`, reporting a failed write
+- `ccs reorg --undo` (`reorgUndo`: the newest backup's time and `sessions.UndoCount`, then y/N or `--yes`) is `sessions.UndoReorg`: only records with source "reorg" and that run's `At` go back to their backed-up values (or are dropped), anything since stays, nothing is backed up, and the backup is renamed `.undone`
+- and only then sends live sessions that moved, and existing orchestrators that gained or lost any, a notice through `reorgNotify` (`sessions.SendEnvelope` with `reorgSender`/`reorgNote`, no typing fallback)
+- a failed backup or save launches and tells nothing.
+- Closed sessions are regrouped, never told.
+- Each run is logged with its plan and what was left out (activity log)

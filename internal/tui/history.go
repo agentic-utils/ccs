@@ -217,10 +217,12 @@ func (m model) undoNext() int {
 // undoHint is what ^Z would do now, for the header; "" when nothing.
 func (m model) undoHint() string {
 	if i := m.undoNext(); i >= 0 {
-		return "undo: " + transcript.Truncate(m.undos[i].what, 32)
+		return undoText(m.undos[i].what)
 	}
 	return ""
 }
+
+func undoText(what string) string { return "undo: " + transcript.Truncate(what, 32) }
 
 // pinsChanged finishes a pin change made without asking: if the pins aren't
 // as they were, the note says what happened and ^Z puts them back.

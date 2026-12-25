@@ -221,10 +221,40 @@ func landingOf(p PRInfo, ok bool) Landing {
 	return LandingUnseen
 }
 
+// wentThrough asks GitHub whether a happened on the PR at url though gh failed
+// with err: it can time out after GitHub did it. A refusal is asked about
+// once, an unsure failure for up to mergeErrFor.
+func wentThrough(a PRAction, url string, err error) bool {
+	if MergeCommitsRefused(err) {
+		return false
+	}
+	end := time.Now()
+	if unsure(err) {
+		end = end.Add(mergeErrFor)
+	}
+	for ; ; time.Sleep(mergeCheckEvery) {
+		infos, lookErr := PRActLookup(url)
+		if p, ok := infos[url]; ok && lookErr == nil {
+			switch {
+			case a.IsMerge() && (p.State == "MERGED" || p.Queued),
+				a == ActClose && p.State == "CLOSED",
+				a == ActReopen && p.State == "OPEN",
+				a == ActDraft && p.State == "OPEN" && p.Draft,
+				a == ActReady && p.State == "OPEN" && !p.Draft:
+				return true
+			}
+		}
+		if !time.Now().Before(end) {
+			return false
+		}
+	}
+}
+
 // ActOnPR runs a on the PR at url with gh (a merge landing by method, "" a
 // merge commit), asks GitHub for the PR's state
 // again (not the watcher, whose record is now behind), and tells each live
-// session that claims it (PRActionNotice). Nothing is told when gh failed.
+// session that claims it (PRActionNotice). Nothing is told when it failed,
+// by GitHub's word when gh's isn't enough (wentThrough).
 // It blocks: call it off the UI goroutine.
 func ActOnPR(a PRAction, url string, method MergeMethod) PRActResult {
 	var r PRActResult
@@ -237,7 +267,7 @@ func ActOnPR(a PRAction, url string, method MergeMethod) PRActResult {
 		r.Err = fmt.Errorf("unknown PR action %q", a)
 		return r
 	}
-	if _, err := PRActGH(args...); err != nil {
+	if _, err := PRActGH(args...); err != nil && !wentThrough(a, url, err) {
 		r.Err = err
 		return r
 	}

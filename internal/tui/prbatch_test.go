@@ -347,6 +347,34 @@ func TestMergeQuestionIsReadWhole(t *testing.T) {
 	}
 }
 
+// y held down shows the rest of the list and stops there: only a y pressed
+// again merges.
+func TestHoldingYNeverMerges(t *testing.T) {
+	old := answerPause
+	t.Cleanup(func() { answerPause = old })
+	answerPause = time.Minute
+	m := batchModel(t)
+	m.width, m.height = 80, 20
+	b := &prBatch{phase: batchAsking, shown: time.Now().Add(-time.Hour)}
+	for i := range 30 {
+		b.plan.PRs = append(b.plan.PRs, github.MergeItem{URL: fmt.Sprintf("https://github.com/o/r/pull/%d", 100+i), Title: batchLong, Base: "main"})
+	}
+	m.prBatch = b
+	for range 200 {
+		m, _ = key(m, runes("y"))
+	}
+	if m.prBatch.phase != batchAsking || m.prBatch.run != nil {
+		t.Fatal("held down, y merged them")
+	}
+	top := m.batchView().top
+	for range 200 { // the arrows may be held
+		m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+	}
+	if !m.batchView().atEnd() || m.batchView().top == top {
+		t.Error("↓ held down scrolls to the end")
+	}
+}
+
 func TestQuittingWaitsForTheMergeUnderWay(t *testing.T) {
 	stubPlan(t)
 	ran := stubMergeGH(t, "")

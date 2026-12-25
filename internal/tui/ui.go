@@ -442,6 +442,7 @@ type model struct {
 	boardErr      string
 	// PR actions on its PR rows (practions.go).
 	popChord     bool                   // ^X pressed in the popup: the next key picks a PR action
+	prUnsent     map[string]string      // review text GitHub refused, by unsentKey: the same key opens it again
 	prAsk        *prAsk                 // an action waiting for y/n
 	prMarks      map[string]bool        // PRs marked to merge together (prbatch.go), while ^O or the PR screen is open
 	prBatch      *prBatch               // their merge popup, nil when closed
@@ -2554,8 +2555,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case prActDoneMsg:
-		m.applyPRAct(msg)
-		return m, nil
+		return m, m.applyPRAct(msg)
 
 	case prMergesMsg:
 		return m.applyPRMerges(msg)
@@ -2986,6 +2986,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		prevKey, heldDown := m.lastKeyAt, m.heldDown(msg.String())
 		m.lastKeyAt, m.prevKeyName = time.Now(), msg.String()
+		if heldDown && m.answers(msg.String()) { // a question takes a key pressed for it
+			return m, nil
+		}
 		m.sel = previewSel{} // any key clears a selection
 		if m.resizing {      // ^T W owns the keyboard until Enter or Esc
 			mm, done := m.resizeKey(msg)
@@ -3678,10 +3681,6 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 
-		// A question's answer is one key, never one held down since before.
-		if m.questionOpen() && heldDown {
-			return m, nil
-		}
 		if m.confirmStop != "" || m.confirmHandover != "" {
 			return m, m.closeAnswer(msg.String())
 		}
@@ -4135,10 +4134,7 @@ func (m *model) keyboardBox() *textinput.Model {
 	case m.linksOpen:
 		return &m.linksInput
 	case m.prScr != nil && m.prScr.review != nil && !m.popupOpen():
-		if m.prScr.review.typing {
-			return &m.prScr.review.box // a pasted review lands in its box
-		}
-		return nil
+		return &m.prScr.review.box // a pasted review lands in its box
 	case m.prScr != nil && m.prScr.filtering && !m.popupOpen():
 		return &m.prScr.filter
 	case m.paletteOpen:

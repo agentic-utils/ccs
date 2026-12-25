@@ -43,8 +43,8 @@ func newFakeHub(t *testing.T) *fakeHub {
 	h := &fakeHub{fail: map[string]error{}, mergesFail: map[string]bool{}, looks: map[string]int{}, repo: map[string]int{},
 		prs: map[string]PRInfo{mergeA: ready("aaa"), mergeB: ready("bbb"), mergeC: ready("ccc"), mergeD: ready("ddd")}}
 	oldLook, oldGH, oldSettings, oldEnd, oldSend := MergeLookup, PRActGH, mergeSettings, PREnd, SendPRNotice
-	oldEvery, oldFor := mergeCheckEvery, mergeCheckFor
-	mergeCheckEvery, mergeCheckFor = time.Millisecond, 50*time.Millisecond
+	oldEvery, oldFor, oldErr := mergeCheckEvery, mergeCheckFor, mergeErrFor
+	mergeCheckEvery, mergeCheckFor, mergeErrFor = time.Millisecond, 50*time.Millisecond, 50*time.Millisecond
 	MergeLookup = func(urls []string) (map[string]PRInfo, error) {
 		h.Lock()
 		defer h.Unlock()
@@ -98,7 +98,7 @@ func newFakeHub(t *testing.T) *fakeHub {
 	SendPRNotice = func(PRClaim, string) error { return nil }
 	t.Cleanup(func() {
 		MergeLookup, PRActGH, mergeSettings, PREnd, SendPRNotice = oldLook, oldGH, oldSettings, oldEnd, oldSend
-		mergeCheckEvery, mergeCheckFor = oldEvery, oldFor
+		mergeCheckEvery, mergeCheckFor, mergeErrFor = oldEvery, oldFor, oldErr
 	})
 	return h
 }
@@ -331,6 +331,43 @@ func TestMergeBelievesGitHubNotGh(t *testing.T) {
 	res = finish(t, StartMerges(plan, 4))
 	if res[mergeA].State != MergeFailed || !strings.Contains(res[mergeA].Why, "still shows it open") {
 		t.Errorf("not called merged while it's open: %+v", res[mergeA])
+	}
+}
+
+// gh giving up says nothing about GitHub: ccs keeps asking for a while, and
+// says so when it never got an answer. A refusal is asked about once.
+func TestMergeThatLandsAfterGhGaveUp(t *testing.T) {
+	h := newFakeHub(t)
+	h.fail[mergeA] = errors.New("exit status 1: HTTP 502")
+	plan := PlanMerges([]string{mergeA})
+	h.Lock()
+	h.onLook = func(u string, n int, p *PRInfo) {
+		if len(h.ran) > 0 && n > 5 {
+			p.State = "MERGED"
+		}
+	}
+	h.Unlock()
+	if res := finish(t, StartMerges(plan, 4)); res[mergeA].State != MergeMerged {
+		t.Errorf("it merged a moment later: %+v", res[mergeA])
+	}
+
+	h = newFakeHub(t)
+	h.fail[mergeA] = errors.New("timed out")
+	plan = PlanMerges([]string{mergeA})
+	h.onMerge = func(u string) { // GitHub can't be reached from here on
+		h.Lock()
+		delete(h.prs, u)
+		h.Unlock()
+	}
+	if res := finish(t, StartMerges(plan, 4)); res[mergeA].State != MergeFailed || !strings.Contains(res[mergeA].Why, "timed out; GitHub couldn't be asked whether it merged") {
+		t.Errorf("not known: %+v", res[mergeA])
+	}
+
+	h = newFakeHub(t)
+	h.fail[mergeA] = errors.New("exit status 1: not mergeable")
+	finish(t, StartMerges(PlanMerges([]string{mergeA}), 4))
+	if h.looks[mergeA] != 3 { // the plan, the recheck, and once after gh
+		t.Errorf("a refusal is asked about once: %d looks", h.looks[mergeA])
 	}
 }
 

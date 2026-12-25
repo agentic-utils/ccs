@@ -4,11 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
@@ -73,6 +75,18 @@ var (
 	mergeCheckEvery = 2 * time.Second
 	mergeCheckFor   = 20 * time.Second
 )
+
+// mergeErrFor is how long GitHub is asked whether an action went through after
+// gh failed in a way that doesn't say (unsure).
+var mergeErrFor = 6 * time.Second
+
+var unsureErr = regexp.MustCompile(`(?i)timed? ?out|deadline|http 5\d\d|\beof\b|connection|network|i/o|tls`)
+
+// unsure says err leaves open whether GitHub did what gh asked: gh gave up or
+// lost it, where a refusal says why.
+func unsure(err error) bool {
+	return errors.Is(err, proc.ErrTimedOut) || unsureErr.MatchString(err.Error())
+}
 
 // MergeLookup asks GitHub about urls, never the watcher; stubbed in tests.
 var MergeLookup = func(urls []string) (map[string]PRInfo, error) {
@@ -386,9 +400,16 @@ func (r *MergeRun) mergeOne(i int, p MergeItem) MergeProgress {
 // joined a merge queue (MergeInQueue).
 func confirm(p MergeItem, ghErr error) MergeProgress {
 	out := MergeProgress{State: MergeFailed}
-	for end := time.Now().Add(mergeCheckFor); ; time.Sleep(mergeCheckEvery) {
+	long := mergeCheckFor
+	if ghErr != nil {
+		if long = 0; unsure(ghErr) {
+			long = mergeErrFor
+		}
+	}
+	for end := time.Now().Add(long); ; time.Sleep(mergeCheckEvery) {
 		infos, err := MergeLookup([]string{p.URL})
-		if info, ok := infos[p.URL]; ok {
+		info, ok := infos[p.URL]
+		if ok {
 			out.Info, out.InfoOK = info, true
 			if info.State == "MERGED" {
 				out.State = MergeMerged
@@ -401,14 +422,14 @@ func confirm(p MergeItem, ghErr error) MergeProgress {
 				return out
 			}
 		}
-		if ghErr != nil {
-			out.Why = cleanErr(ghErr)
-			return out
-		}
 		if time.Now().Before(end) {
 			continue
 		}
 		switch {
+		case ghErr != nil:
+			if out.Why = cleanErr(ghErr); !ok {
+				out.Why += "; GitHub couldn't be asked whether it merged all the same, so look before trying again"
+			}
 		case out.InfoOK:
 			out.Why = "gh accepted it, but GitHub still shows it open"
 		case err != nil:

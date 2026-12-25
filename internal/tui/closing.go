@@ -273,7 +273,11 @@ func (m *model) todosAnswer(k string, prevKey time.Time) tea.Cmd {
 	return graceCloseCmd(a.conv, a.name, sessions.CloseOpts{Todos: answer, Force: a.force, SkipTurn: !a.force}, m.beginUndoable("closing "+a.name))
 }
 
-// questionOpen reports a question that takes one key for its answer.
-func (m model) questionOpen() bool {
-	return slices.Contains([]bool{m.confirmStop != "", m.confirmHandover != "", m.confirmSwitch != nil, m.askTodos != nil}, true)
+// answers reports that k would answer a question on screen. Other keys of the
+// several-PRs question scroll it, and may be held down.
+func (m model) answers(k string) bool {
+	if m.prBatch != nil {
+		return m.prBatch.phase == batchAsking && strings.EqualFold(k, "y")
+	}
+	return slices.Contains([]bool{m.prAsk != nil, m.confirmStop != "", m.confirmHandover != "", m.confirmSwitch != nil, m.askTodos != nil}, true)
 }

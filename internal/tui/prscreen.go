@@ -425,6 +425,9 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 	m.keySeen() // shown until the next key
+	if k == "ctrl+z" {
+		return m, m.prUndo()
+	}
 	if letter, ok := strings.CutPrefix(k, "^x "); ok {
 		if strings.Contains("mdcos", letter) && len(letter) == 1 {
 			m.popChord = true
@@ -1506,9 +1509,9 @@ func (m model) prScreenShortcuts() [][2]string {
 		add("t", "show or fold resolved review threads")
 	}
 	if !sc.filtering {
-		out = append(out, [2]string{"", "reviewing it, as you on GitHub (each asks y/n first)"})
-		add("a", "approve it")
-		add("x", "request changes: type why, enter, then y")
+		out = append(out, [2]string{"", "reviewing it, as you on GitHub (a box opens; enter sends it, esc drops it)"})
+		add("a", "approve it, with a note if you type one")
+		add("x", "request changes: type why")
 		add("c", "comment: on the line under the cursor while the diff has the keys (↑↓ move it), else on the PR")
 	}
 	out = append(out, [2]string{"", "the selected PR"})
@@ -1521,12 +1524,12 @@ func (m model) prScreenShortcuts() [][2]string {
 		add("M", "mark every ready PR shown, or unmark them")
 	}
 	if n := len(m.prMarks); n > 0 {
-		add("^X M", "merge the "+strconv.Itoa(n)+" marked: lists them and asks y/n first")
+		add("^X M", "merge the "+strconv.Itoa(n)+" marked: lists them and asks first")
 	} else {
 		add("^X M", "merge it (auto-merge while it waits; asks before an admin merge)")
 	}
 	add("^X D", "turn it to a draft, or mark it ready")
-	add("^X C", "close it, or reopen it (asks first)")
+	add("^X C", "close it, or reopen it; ^Z takes it back")
 	add("^X O ^O", "open it in the browser")
 	add("^X S", "go to the session that owns it")
 	add("^G", "close the PR screen")

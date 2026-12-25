@@ -12,26 +12,31 @@ import (
 	"github.com/agentic-utils/ccs/internal/github"
 	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/stats"
-	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
 // Reviewing from the PR screen (^G): a approves the selected PR, x requests
 // changes, c comments, on the diff line under the cursor when the diff has
 // the keys, else on the PR's conversation. Each goes out as the user on
-// GitHub, so each asks y/n first: an approval at once, the others once
-// their text is typed (Enter ends the box, Esc drops it). The question, the
-// box and the outcome sit above the hint row (prReviewLines) and own the
-// keyboard while they're up. Posting is github.PostReview through ghCall,
-// one at a time, off the UI goroutine; the outcome is shown as a PR
-// action's is (prActNote) and logged to the activity log without its text,
-// and the page is read again so the post shows.
+// GitHub and can't be taken back, so each opens a box: Enter sends what is in
+// it, Esc drops it. An approval needs no text, and still two different keys.
+// The box and the outcome sit above the hint row (prReviewLines), the box with
+// the keyboard. Posting is github.PostReview through ghCall, one at a time,
+// off the UI goroutine; the outcome is shown as a PR action's is (prActNote)
+// and logged to the activity log without its text, and the page is read again
+// so the post shows. A post that failed keeps its text for the same key
+// (prUnsent).
 
-// prReview is a review action being written or asked about.
+// prReview is a review action being written.
 type prReview struct {
-	post   github.ReviewPost
-	what   string // what it is, for the question: "comment on widget.go:12"
-	box    textinput.Model
-	typing bool // the box has the keys; else the y/n question does
+	post github.ReviewPost
+	what string // what it is: "comment on widget.go:12"
+	box  textinput.Model
+}
+
+// unsentKey is where a post that failed keeps its text: the same action on
+// the same PR, and line.
+func unsentKey(p github.ReviewPost) string {
+	return fmt.Sprintf("%s %s %s:%d %s", p.Kind, p.URL, p.Path, p.Line, p.Side)
 }
 
 // prReviewDoneMsg is a review post's outcome.
@@ -63,7 +68,7 @@ func (m *model) prReviewStart(k string) (tea.Cmd, bool) {
 	case k == "a":
 		r.post.Kind, r.what = github.ReviewApprove, "approve "+addr
 	case k == "x":
-		r.post.Kind, r.what, r.typing = github.ReviewChanges, "request changes on "+addr, true
+		r.post.Kind, r.what = github.ReviewChanges, "request changes on "+addr
 	case m.prDiffView && sc.pane:
 		t, ok := m.diffTargetAt(sc.diffCur)
 		if !ok {
@@ -80,65 +85,50 @@ func (m *model) prReviewStart(k string) (tea.Cmd, bool) {
 		if t.side == "LEFT" {
 			r.what += " (the removed line)"
 		}
-		r.typing = true
 	default:
-		r.post.Kind, r.what, r.typing = github.ReviewComment, "comment on "+addr, true
+		r.post.Kind, r.what = github.ReviewComment, "comment on "+addr
 	}
-	if r.typing {
-		r.box = textinput.New()
-		r.box.Prompt = "› "
-		r.box.Placeholder = "type it, then enter"
-		r.box.CharLimit = 0
-		r.box.Cursor.SetMode(cursor.CursorStatic)
-		r.box.Focus()
+	r.box = textinput.New()
+	r.box.Prompt = "› "
+	r.box.Placeholder = "type it, then enter"
+	if r.post.Kind == github.ReviewApprove {
+		r.box.Placeholder = "a note, if you want one"
 	}
+	r.box.CharLimit = 0
+	r.box.Cursor.SetMode(cursor.CursorStatic)
+	r.box.Focus()
+	r.box.SetValue(m.prUnsent[unsentKey(r.post)])
+	r.box.CursorEnd()
 	sc.review = r
 	return nil, true
 }
 
-// prReviewKey is a key while a review action is up: its box takes every
-// key but Enter (to the question) and Esc (drops it); the question takes
-// y (post), n (back to the box, or drops an approval) and Esc (drops it),
-// ignoring the rest so a stray key can't post or lose it.
+// prReviewKey is a key while a review action's box is open: it takes every key
+// but Enter, which sends it (only an approval may be empty), and Esc, which
+// drops it.
 func (m model) prReviewKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	sc := m.prScr
 	r := sc.review
 	m.prActNote, m.prActBad = "", false
-	if r.typing {
-		switch k {
-		case "esc":
-			sc.review = nil
-			m.prActNote = "not posted"
-			return m, nil
-		case "enter":
-			if strings.TrimSpace(r.box.Value()) == "" {
-				m.prActNote, m.prActBad = "type it first, or esc to drop it", true
-				return m, nil
-			}
-			r.post.Body = strings.TrimSpace(r.box.Value())
-			r.typing = false
-			return m, nil
-		}
-		var cmd tea.Cmd
-		r.box, cmd = editKey(r.box, msg)
-		return m, cmd
-	}
 	switch k {
-	case "y":
-		sc.review = nil
-		return m, m.postReviewCmd(r.post)
-	case "n":
-		if r.post.Kind == github.ReviewApprove {
-			sc.review = nil
-			m.prActNote = "not approved"
-			return m, nil
-		}
-		r.typing = true
 	case "esc":
 		sc.review = nil
+		delete(m.prUnsent, unsentKey(r.post))
 		m.prActNote = "not posted"
+		return m, nil
+	case "enter":
+		r.post.Body = strings.TrimSpace(r.box.Value())
+		if r.post.Body == "" && r.post.Kind != github.ReviewApprove {
+			m.prActNote, m.prActBad = "type it first, or esc to drop it", true
+			return m, nil
+		}
+		sc.review = nil
+		delete(m.prUnsent, unsentKey(r.post))
+		return m, m.postReviewCmd(r.post)
 	}
-	return m, nil
+	var cmd tea.Cmd
+	r.box, cmd = editKey(r.box, msg)
+	return m, cmd
 }
 
 // postReviewCmd posts p off the UI goroutine.
@@ -190,6 +180,13 @@ func (m *model) applyPRReview(msg prReviewDoneMsg) tea.Cmd {
 	if msg.err != nil {
 		state.LogActivity("pr review: %s on %s failed: %v", p.Kind, p.URL, msg.err)
 		m.prActNote, m.prActBad = reviewFailed(p, msg.err), true
+		if p.Body != "" {
+			if m.prUnsent == nil {
+				m.prUnsent = map[string]string{}
+			}
+			m.prUnsent[unsentKey(p)] = p.Body
+			m.prActNote += " (your text is kept: the same key opens it again)"
+		}
 		return nil
 	}
 	state.LogActivity("pr review: %s on %s posted", p.Kind, p.URL)
@@ -201,8 +198,7 @@ func (m *model) applyPRReview(msg prReviewDoneMsg) tea.Cmd {
 }
 
 // prReviewLines is the review action above the hint row: its box with
-// what it is, or the y/n question quoting its text, or that one is
-// posting; nothing otherwise.
+// what it is, or that one is posting; nothing otherwise.
 func (m model) prReviewLines(width int) []string {
 	sc := m.prScr
 	if sc == nil || sc.review == nil {
@@ -212,26 +208,12 @@ func (m model) prReviewLines(width int) []string {
 		return nil
 	}
 	r := sc.review
-	if r.typing {
-		head := "\033[1m" + r.what + "\033[0m \033[90m(as you, on GitHub)\033[0m"
-		box := r.box
-		box.Width = max(width-4, 10)
-		return []string{ansi.Truncate(head, width, "…"), box.View(), "\033[90m" + hints(keyEnter, "review it", keyEsc, "drop it") + "\033[0m"}
-	}
-	q := strings.ToUpper(r.what[:1]) + r.what[1:] + " on GitHub, as you?"
-	lines := wrapIndent("", "\033[1m", q, width)
-	if r.post.Body != "" {
-		for i, l := range wrapPlain(transcript.CleanText(r.post.Body), max(width-4, 10)) {
-			if i == 4 {
-				lines = append(lines, "  \033[90m…\033[0m")
-				break
-			}
-			lines = append(lines, "  \033[90m│\033[0m "+l)
-		}
-	}
-	keys := []string{"y", "post it", "n", "edit", keyEsc, "drop it"}
+	box := r.box
+	box.Width = max(width-4, 10)
+	send := "post it"
 	if r.post.Kind == github.ReviewApprove {
-		keys = []string{"y", "approve", "n", "no"}
+		send = "approve"
 	}
-	return append(lines, "\033[90m"+hints(keys...)+"\033[0m")
+	head := "\033[1m" + r.what + "\033[0m \033[90m(as you, on GitHub)\033[0m"
+	return []string{ansi.Truncate(head, width, "…"), box.View(), "\033[90m" + hints(keyEnter, send, keyEsc, "drop it") + "\033[0m"}
 }

@@ -20,7 +20,7 @@ read_before: changing statuses, waiting questions, auto-focus, notifications, th
 - `waiting` is Claude Code's status for a permission prompt or a question menu (`waitPrompt`, a magenta `●`)
 - an `idle` session whose last message ends in `?` is `waitAsked` (light magenta, a guess).
 - A session whose file is missing or unreadable keeps its last state while its pid is still the same process (`lastScan`).
-- Nothing pops up and nothing moves: Tab goes to waiting sessions (`nextWaiting`), the header counts menus and prompts (`N waiting`, no key), the selected one's question shows in the bottom pane in place of its message box (`chatAsk`, `askLines`, `boxHidden`), a held one is answered there (held.go, menu.go) and ccs selects it when you're idle (`autoSelect`)
+- Nothing pops up and nothing moves: Tab goes to waiting sessions (`nextWaiting`), the header counts menus and prompts, then sessions that asked something (`^T Y N waiting, N asked`), the selected one's question shows in the bottom pane in place of its message box (`chatAsk`, `askLines`, `boxHidden`), a held one is answered there (held.go, menu.go) and ccs selects it when you're idle (`autoSelect`)
 - one ccs doesn't hold is answered in its tab (Enter opens it).
 - While something holds prompts, the pane never draws a question from the transcript (`askLines`, and the status line's "answer it in its tab") within `heldGrace` (1s) of its wait beginning, or `heldClaimGrace` (3s) of this ccs taking the hold (see 1) (see 2) or of its held prompt leaving the list (see 3)
   - nor, for a prompt ccs answered itself, for as long as the status still reports that same wait (see 4)

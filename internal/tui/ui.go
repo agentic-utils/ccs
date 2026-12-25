@@ -4694,8 +4694,15 @@ func (m model) topRows(width int) []string {
 	}
 	// Each state with its key in front, in bold, as the hints read.
 	key := func(k string) string { return "\033[1m" + k + "\033[22m " }
-	if n := m.headerWaiting(); n > 0 && m.needs == nil { // they sort first in the list, held ones selected for you
-		status += " · " + key("^T Y") + fmt.Sprintf("%d waiting", n)
+	var onYou []string // what ^T Y lists of the sessions
+	if n := m.headerWaiting(); n > 0 {
+		onYou = append(onYou, fmt.Sprintf("%d waiting", n))
+	}
+	if n := m.headerAsked(); n > 0 {
+		onYou = append(onYou, fmt.Sprintf("%d asked", n))
+	}
+	if len(onYou) > 0 && m.needs == nil { // they sort first in the list, held ones selected for you
+		status += " · " + key("^T Y") + strings.Join(onYou, ", ")
 	}
 	if m.reorgBusy != "" {
 		status += " · reorg " + m.reorgBusy + "…"
@@ -4746,7 +4753,7 @@ func (m model) topRows(width int) []string {
 	pairs = slices.Insert(pairs, 0, paletteKey, "commands") // and the command palette
 	if h := m.headerHint(); h != "" {                       // Tab is only for the sessions that need you, then PRs
 		pairs = append([]string{keyTab, h}, pairs...)
-		if m.headerWaiting() == 0 { // else the count names it
+		if len(onYou) == 0 { // else the count names it
 			pairs = slices.Insert(pairs, 2, "^T Y", "list them")
 		}
 	}
@@ -4763,6 +4770,11 @@ func (m model) topRows(width int) []string {
 			send = "its tab"
 		}
 		pairs, keep = []string{keyEnter, send, keyEsc, "search", "pgup/dn", "scroll", "?", "help"}, 1 // ? opens help on an empty box, as on the search
+	}
+	if kept := pairs[max(len(pairs)-2*keep, 0):]; m.needs == nil && 2+ansi.StringWidth(title)+1+ansi.StringWidth(hints(kept...)) > width {
+		// No room for it all: what is cut is the end, so what waits on you
+		// goes first, then the notes, without the tagline and version.
+		title = "\033[1;36mccs\033[0m\033[33m" + status + "\033[0m\033[90m" + note + "\033[0m"
 	}
 	var chordRows []string
 	var titleRow string

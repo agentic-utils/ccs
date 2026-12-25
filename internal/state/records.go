@@ -26,6 +26,10 @@ import (
 // ErrDamaged: the file was read but isn't the JSON it should be.
 var ErrDamaged = errors.New("damaged")
 
+// ErrNotReplaced: the file there now was left as it is, since it couldn't be
+// read, or is damaged and couldn't be kept aside. It may hold the only copy.
+var ErrNotReplaced = errors.New("not replaced")
+
 // damagedKeep is how many damaged copies of one file are kept, the newest.
 const damagedKeep = 5
 
@@ -93,19 +97,19 @@ func ReplaceRecord(path string, data []byte, as any) error {
 
 func replaceRecord(path string, data []byte, as any) error {
 	if err, ok := unread.Load(path); ok {
-		return fmt.Errorf("not replaced, as it couldn't be read: %w", err.(error))
+		return fmt.Errorf("%w, as it couldn't be read: %w", ErrNotReplaced, err.(error))
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
 	old, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("not replaced, as it can't be read: %w", err)
+		return fmt.Errorf("%w, as it can't be read: %w", ErrNotReplaced, err)
 	}
 	if err := parseRecord(path, old, as); err != nil {
 		kept, kerr := keepAside(path, old)
 		if kerr != nil {
-			return fmt.Errorf("not replaced: %v, and couldn't be kept aside: %w", err, kerr)
+			return fmt.Errorf("%w: %v, and couldn't be kept aside: %w", ErrNotReplaced, err, kerr)
 		}
 		LogActivity("%v: kept as %s, and a new one started", err, kept)
 		tellDamaged(path, kept)

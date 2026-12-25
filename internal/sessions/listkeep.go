@@ -75,8 +75,10 @@ func saveNotes(lf ListsFile) {
 }
 
 // saveKept writes what pick gives of each item (false: nothing to keep) to
-// path. If that fails the file is removed, so a stale copy can never put
-// back what has since been cleared.
+// path. If the write fails the file is removed, so a stale copy can never put
+// back what has since been cleared; but one that was left alone because it
+// couldn't be read stays (state.ErrNotReplaced): it may be the only copy of
+// what an older ccs dropped.
 func saveKept[V any](lf ListsFile, path, what string, pick func(Item) (V, bool)) {
 	out := keptFile[V]{Owners: map[string]*keptOwner[V]{}}
 	for owner, s := range lf.Sessions {
@@ -100,6 +102,9 @@ func saveKept[V any](lf ListsFile, path, what string, pick func(Item) (V, bool))
 	}
 	if err := state.SaveRecord(path, out); err != nil {
 		state.LogActivity("list %s: not kept beside lists.json: %v", what, err)
+		if errors.Is(err, state.ErrNotReplaced) {
+			return
+		}
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			state.LogActivity("list %s: stale copy not removed: %v", what, err)
 		}

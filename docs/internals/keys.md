@@ -135,6 +135,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
 - Key hints everywhere use the compact labels (`keyEnter` enter, `keyTab` tab, `keyEsc` esc, `^F` for Ctrl+F; keys bold) via `hints()`.
 - The header shows only the common keys
 - ? opens a popup of the keys that work right now, from `shortcuts()` (screen, selection, live or not, message box focus, a search typed, cswap installed; add new keys there with their condition).
+- It opens with the key to the list's symbols (`legendLines`), then `keyRule`, then the groups.
 - The popup owns the keyboard (?/Esc close, Ctrl+C quits) and is overlaid last.
 - It is never taller or wider than the screen: `helpLines` is every row, each entry wrapped under its key column to `helpWidth`, and `helpPopup` shows `helpRows` of them from `helpScroll` (↑↓ ^P/N ^J/K, PgUp/PgDn, space, the wheel; reset when it opens), with a scrollbar and `N–M of T, more below` in its footer when they don't all fit
 

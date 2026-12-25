@@ -2088,7 +2088,7 @@ func TestHelpPopupScrollsToEveryShortcut(t *testing.T) {
 			}
 		}
 		if !strings.Contains(flat, "Stop is missing") || !strings.Contains(flat, "merged") {
-			t.Errorf("%v: the legend and the hooks note come last and are reachable", size)
+			t.Errorf("%v: the legend and the hooks note are reachable", size)
 		}
 		// The wheel and PgUp go back to the top, and PgDn to the end (60 pages
 		// is more than the longest help needs on a 12-row screen).

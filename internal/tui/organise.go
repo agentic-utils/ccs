@@ -124,16 +124,32 @@ func (m *model) togglePin() {
 	c := m.filtered[m.cursor].conv
 	id := c.SessionID
 	before := slices.Clone(m.marks.Pinned)
-	what := "pinned it"
+	what, where := "pinned it", ", "+m.pinnedPlace()
 	if i := m.pinIndex(id); i >= 0 {
 		m.marks.Pinned = slices.Delete(m.marks.Pinned, i, i+1)
-		what = "unpinned it"
+		what, where = "unpinned it", ""
+	} else if id == m.orchID {
+		m.note("the orchestrator always comes first: nothing to pin")
+		return
 	} else {
 		m.marks.Pinned = append(m.marks.Pinned, id)
 	}
 	m.marks.save()
 	m.sortList()
-	m.pinsChanged(before, what)
+	m.pinsChanged(before, what, where)
+}
+
+// pinnedPlace is where the pinned section is in this list.
+func (m model) pinnedPlace() string {
+	if _, ok := m.itemAt(m.orchID); ok && m.orchID != "" {
+		return "in the pinned section below the orchestrator's tree"
+	}
+	return "at the top of the list"
+}
+
+// pinHelp is ? help's line for pinning the selected session.
+func (m model) pinHelp() string {
+	return "pin it: it stays " + m.pinnedPlace() + ", out from under the session it's nested under"
 }
 
 // movePin (Alt+↑/↓) moves the selected pinned session up or down among the
@@ -152,5 +168,5 @@ func (m *model) movePin(by int) {
 	p[i], p[i+by] = p[i+by], p[i]
 	m.marks.save()
 	m.sortList()
-	m.pinsChanged(before, map[int]string{-1: "moved it up", 1: "moved it down"}[by])
+	m.pinsChanged(before, map[int]string{-1: "moved it up", 1: "moved it down"}[by], "")
 }

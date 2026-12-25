@@ -1228,7 +1228,7 @@ func TestLinksPopupFiltersPRsByStatus(t *testing.T) {
 	if !strings.Contains(v, "› ✓ r#25  go  ") || !strings.Contains(v, "ready to merge") || !strings.Contains(v, "+ r#1   a very long") {
 		t.Errorf("each PR's title beside its name, in columns, ready first:\n%s", v)
 	}
-	if strings.Contains(v, "r#24 ") || !strings.Contains(v, "1/26") || !strings.Contains(v, "┃") {
+	if strings.Contains(v, "r#24 ") || !strings.Contains(v, "1/1 ") || !strings.Contains(v, "┃") {
 		t.Errorf("a list taller than the screen scrolls, with a scrollbar:\n%s", v)
 	}
 	for _, r := range "ready" {

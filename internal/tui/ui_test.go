@@ -678,7 +678,7 @@ func TestHeaderNeverWraps(t *testing.T) {
 func TestSearchWordsInAnyOrder(t *testing.T) {
 	c := transcript.Conversation{SessionID: "a", Title: "self-revoke", Messages: []transcript.Message{{Text: "revoke then self"}}}
 	m := initialModel(buildItems([]transcript.Conversation{c}), "self revoke", nil)
-	if len(m.filtered) != 1 || m.filtered[0].rank != 0 || countHits(c, "self revoke") != 1 || strings.Count(highlight("revoke then self", "self revoke"), "\033[43;30m") != 2 {
+	if len(m.filtered) != 1 || m.filtered[0].rank != transcript.RankExact || countHits(c, "self revoke") != 1 || strings.Count(highlight("revoke then self", "self revoke"), "\033[43;30m") != 2 {
 		t.Fatal("both words, in any order")
 	}
 	if len(search(&m, `"self revoke"`)) != 1 || countHits(c, `"self revoke"`) != 0 { // the name's dash reads as a space

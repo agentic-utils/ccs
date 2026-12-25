@@ -17,7 +17,8 @@ read_before: changing the search rule, filters, ranking or HITS (transcript.go, 
   - the list marks the query with `apartMark` (`m.apart`, `freeQuery`), so hits and previews kept by query stay right, and the search row says so (`filterHint`)
 - `transcript.QueryMatches` is the plain-word half, for the command palette, the PR screen and the links list.
 - `highlight` marks each word at word starts.
-- Results rank by `Search.MatchSession` (named after the query, `Search.MatchName` on the title, user-set or Claude's own, never the first message; then the words together as a phrase via `transcript.hasPhrase`, then the rest), newest first within each
+- A session whose whole name is the search (`Search.ExactName`, dashes as spaces, its title or running name) ranks `RankExact`: above every other, running or not, in the list and `search_sessions`.
+- The rest rank by `Search.MatchSession` (named after the query, `Search.MatchName` on the title, user-set or Claude's own, never the first message; then the words together as a phrase via `transcript.hasPhrase`, then the rest), newest first within each
 - a running session's Claude Code name (`SessionStat.Name`, a `--name` or ccs launch name) also matches and ranks as a name hit (`matchItem`, shared by `updateFilter` and `applyLive`, which re-ranks a changed session; `sortList` upgrades a rank when that name arrives later), and `search_sessions` does the same from `liveSessions`, running sessions first
 
 ## Search filters

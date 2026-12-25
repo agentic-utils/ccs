@@ -310,8 +310,8 @@ const tabSep = "  "
 // underlined, the rest grey, then on a link tab where its cursor is (3/25).
 func (m model) tabRow(width int, l linksLayout) string {
 	pos := ""
-	if len(l.shown) > 0 {
-		pos = fmt.Sprintf("  \033[90m%d/%d\033[0m", l.cur+1, len(l.shown))
+	if at := rowPlace(l.shown, l.cur); at != "" {
+		pos = "  \033[90m" + at + "\033[0m"
 		width = max(width-ansi.StringWidth(pos), 10)
 	}
 	var parts []string
@@ -324,6 +324,25 @@ func (m model) tabRow(width int, l linksLayout) string {
 		}
 	}
 	return ansi.Truncate(strings.Join(parts, tabSep), width, "…") + "\033[0m" + pos
+}
+
+// rowPlace is where row cur is among rows. The finished rows are counted
+// apart, as the tab's own count leaves them out: 3/12, then 1/4 finished; the
+// "N finished" line itself is neither.
+func rowPlace(rows []linkItem, cur int) string {
+	if cur < 0 || cur >= len(rows) {
+		return ""
+	}
+	fold := slices.IndexFunc(rows, func(r linkItem) bool { return r.disclosure })
+	switch {
+	case fold < 0:
+		return fmt.Sprintf("%d/%d", cur+1, len(rows))
+	case cur < fold:
+		return fmt.Sprintf("%d/%d", cur+1, fold)
+	case cur == fold:
+		return ""
+	}
+	return fmt.Sprintf("%d/%d finished", cur-fold, len(rows)-fold-1)
 }
 
 // tabAt is the tab drawn at column col of the tab row, "" for none.

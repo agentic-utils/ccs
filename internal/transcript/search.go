@@ -18,6 +18,7 @@ type Search struct {
 	terms []searchTerm   // nil for a pattern
 	re    *regexp.Regexp // nil for words
 	apart bool           // Apart: the words may be in different messages
+	whole string         // the words as a name reads (nameWords), "" for a pattern
 }
 
 // searchTerm is one word, or one quoted phrase.
@@ -136,6 +137,11 @@ func ParseSearch(free string) (*Search, error) {
 	if len(s.terms) == 0 {
 		return nil, nil
 	}
+	var whole []string
+	for _, t := range s.terms {
+		whole = append(whole, t.lower)
+	}
+	s.whole = nameWords(strings.Join(whole, " "))
 	return s, nil
 }
 
@@ -149,7 +155,7 @@ func (s *Search) Apart() *Search {
 	if s.Pattern() || len(s.terms) < 2 {
 		return nil
 	}
-	return &Search{terms: s.terms, apart: true}
+	return &Search{terms: s.terms, apart: true, whole: s.whole}
 }
 
 // in reports whether t is in lower, which is lower-cased.
@@ -188,10 +194,24 @@ func (s *Search) MatchName(name string) bool {
 	return !slices.ContainsFunc(s.terms, func(t searchTerm) bool { return !t.in(lower) && !t.in(words) })
 }
 
-// MatchSession reports whether c matches, and its rank: 0 its title or name
+// RankExact is the rank of a session whose whole name is the search: it goes
+// above every other, running or not.
+const RankExact = -1
+
+// ExactName reports whether name is the whole search, whatever its case, its
+// dashes also reading as spaces.
+func (s *Search) ExactName(name string) bool {
+	return s.whole != "" && nameWords(strings.TrimSpace(name)) == s.whole
+}
+
+// MatchSession reports whether c matches, and its rank: RankExact its title or
+// name is the search, 0 its title or name
 // (the running session's own) does, 1 the words are together as a phrase, 2
 // the rest. lower is c's SearchLower.
 func (s *Search) MatchSession(c Conversation, lower, name string) (rank int, ok bool) {
+	if s.ExactName(c.Title) || s.ExactName(name) {
+		return RankExact, true
+	}
 	if s.MatchName(c.Title) || s.MatchName(name) {
 		return 0, true
 	}

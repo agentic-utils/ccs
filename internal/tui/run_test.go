@@ -84,7 +84,7 @@ func work(t *testing.T, cmd tea.Cmd) tea.Msg {
 				return
 			}
 			switch msg.(type) {
-			case runDoneMsg, sendDoneMsg, bangFallbackMsg, bangRequeueMsg:
+			case runDoneMsg, sendDoneMsg, bangFallbackMsg, bangRequeueMsg, renameTypedMsg:
 				got <- msg
 			}
 		}()

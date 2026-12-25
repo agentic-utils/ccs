@@ -1194,12 +1194,19 @@ func (m *model) sortList() {
 			it.runningNow = m.runningNow(it.conv)
 			// Its Claude Code name (--name, a ccs launch name) counts as
 			// its name too, when it differs from the title.
-			if it.rank > 0 && pattern != nil && pattern.named(m.chatStatus[it.conv.SessionID].Name) {
+			switch name := m.chatStatus[it.conv.SessionID].Name; {
+			case pattern == nil:
+			case pattern.exact(name):
+				it.rank = transcript.RankExact
+			case it.rank > 0 && pattern.named(name):
 				it.rank = 0
 			}
 		}
 	}
 	sortItems(m.filtered, func(a, b *listItem) bool {
+		if ax, bx := a.rank == transcript.RankExact, b.rank == transcript.RankExact; searching && ax != bx {
+			return ax // the session named exactly that
+		}
 		if searching && a.runningNow != b.runningNow { // one flat order: running, then name hits, then the rest
 			return a.runningNow
 		}
@@ -1336,7 +1343,7 @@ func (m *model) nestFamilies() {
 	}
 	for i, it := range m.filtered {
 		parent[i] = -1
-		if flat || i == top {
+		if flat || i == top || m.pinIndex(it.conv.SessionID) >= 0 { // a pinned session heads its own family, in the pinned section
 			continue
 		}
 		if p, ok := at[launched[it.conv.SessionID]]; ok && p != i {
@@ -2971,6 +2978,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.applyBangRequeue(msg)
 		return m, nil
 
+	case renameTypedMsg:
+		m.sending = false
+		m.note(ansi.Strip(msg.note))
+		return m, nil
+
 	case sendDoneMsg:
 		m.sending = false
 		if !errors.Is(msg.err, sessions.ErrUnsent) {
@@ -3695,9 +3707,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			switch msg.String() {
 			case "enter":
 				if m.isLive(m.promptID) {
-					m.renaming = false
-					m.errorMsg = renameRunning
-					return m, nil
+					return m, m.renameLive(strings.TrimSpace(m.renameInput.Value()))
 				}
 				m.renameConversation(strings.TrimSpace(m.renameInput.Value()))
 				return m, nil
@@ -3966,10 +3976,15 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.note("An agy session: rename it in agy")
 					return m, nil
 				}
-				// A running claude re-appends its own title and would undo ours.
+				// A running claude re-appends its own title and would undo ours:
+				// it renames itself, by the /rename ccs types into its tab.
+				title := conv.Title
 				if m.isLive(conv.SessionID) {
-					m.errorMsg = renameRunning
-					return m, nil
+					if why := m.renameRefusal(conv, "/rename"); why != "" {
+						m.note(why)
+						return m, nil
+					}
+					title = cmpOr(m.rcName(conv), title)
 				}
 				stats.Record("tui.rename", stats.Key)
 				m.renaming = true
@@ -3977,7 +3992,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.renameInput = textinput.New()
 				m.renameInput.Prompt = "Rename: "
 				m.renameInput.Width = 50
-				m.renameInput.SetValue(conv.Title)
+				m.renameInput.SetValue(title)
 				m.renameInput.Focus()
 				m.renameInput.Cursor.SetMode(cursor.CursorStatic)
 				return m, nil
@@ -4339,11 +4354,12 @@ func (m model) shortcuts() [][2]string {
 		add(!m.showingClosed(id), "^X C", "show the closed sessions"+foldWhere(name))
 		add(m.showingClosed(id), "^X C", "hide the closed sessions"+foldWhere(name))
 	}
-	add(sel && m.marks != nil && !pinned, "^X P", "pin it to the top of the list")
+	add(sel && m.marks != nil && !pinned, "^X P", m.pinHelp())
 	add(pinned, "^X P", "unpin it")
 	add(pinned && len(m.marks.Pinned) > 1, "Alt+↑↓", "move it among the pinned sessions")
 	add(sel, "^X O", "go to its tab, even while its question has the keys")
 	add(sel && !live, "^X E", "edit its name, as /rename does")
+	add(live && m.renameTyped(m.filtered[m.cursor].conv), "^X E", "edit its name: ccs types /rename into its tab (only while it's idle)")
 	add(sel && m.headerCollapsed, "^X F", "show its details under the summary line (or click the line)")
 	add(sel && !m.headerCollapsed, "^X F", "hide its details, leaving the summary line (or click the line)")
 	add(sel, "^X X", "shrink its file, keeping the dialogue, not /rewind; ^Z undoes it")
@@ -4523,9 +4539,52 @@ func hints(pairs ...string) string {
 // hitGlyph marks the count of messages matching the search (HITS).
 const hitGlyph = "⌕"
 
-// renameRunning is why ^X E leaves a running Claude session's name alone (it
-// re-appends its own title), and what does rename it.
-const renameRunning = "It's running: once it's idle, type /rename <new name> in its message box"
+// renameTypedMsg is how typing /rename into a running session went.
+type renameTypedMsg struct{ note string }
+
+// renameTyped: conv is one ccs can type /rename into, once it's idle.
+func (m model) renameTyped(conv transcript.Conversation) bool {
+	_, bg := m.bg[conv.SessionID]
+	return conv.Kind != transcript.KindCodex && conv.Kind != transcript.KindAgy && conv.Kind != transcript.KindSubagent &&
+		!bg && m.hostedApp(conv.SessionID) == ""
+}
+
+// renameRefusal says why ccs can't type text, a /rename, into conv now, or "".
+func (m model) renameRefusal(conv transcript.Conversation, text string) string {
+	if why := m.slashRefusal(conv, text); why != "" {
+		return why
+	}
+	if st := m.chatStatus[conv.SessionID].Status; st != "idle" {
+		return "/rename needs " + m.sessionName(conv) + " idle; it's " + cmpOr(st, "not reporting a status")
+	}
+	return ""
+}
+
+// renameLive renames the running session being renamed: ccs types /rename
+// into its tab, as the message box types any slash command. When it can't be
+// typed now the prompt stays open, name and all, and the note says why.
+func (m *model) renameLive(name string) tea.Cmd {
+	conv, ok := m.promptConv()
+	if !ok || name == "" || name == cmpOr(m.rcName(conv), conv.Title) {
+		m.renaming = false
+		return nil
+	}
+	text := "/rename " + name
+	if why := m.renameRefusal(conv, text); why != "" {
+		m.note(why)
+		return nil
+	}
+	m.renaming, m.sending = false, true
+	id, label := conv.SessionID, m.sessionName(conv)
+	pid, unverified := m.livePIDs[id], m.unverified[id]
+	m.note("Typing " + text + " into " + label + "'s tab…")
+	return func() tea.Msg {
+		if note, err := typeSlashNow(pid, id, label, text, unverified, nil); err != nil {
+			return renameTypedMsg{note}
+		}
+		return renameTypedMsg{"✓ typed " + text + " into " + label + "'s tab: its new name shows here once it has run"}
+	}
+}
 
 // legendLines is the ? help's key to every count's glyph, two lines so the
 // popup stays short: the title row's hits, then the PR counts (prCell), in
@@ -5079,7 +5138,7 @@ type listRow struct {
 func (m model) listRows() []listRow {
 	pinned := 0
 	for i := range m.filtered {
-		if s := sectionOf(m.filtered[i].familyState); s != orchestratorSec && s < restSec {
+		if s := sectionOf(m.filtered[i].familyState); s != orchestratorSec && s < restSec && m.filtered[i].depth == 0 { // the pins, not the sessions under them
 			pinned++
 		}
 	}

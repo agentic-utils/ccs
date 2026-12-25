@@ -303,9 +303,9 @@ Key bindings:
  Ctrl+X then a key: this session
   Ctrl+X C        Show the closed sessions under the selected session (its parent's
                   when it has none), or hide them again; a click on the line too
-  Ctrl+X P        Pin it to the top of the list (again to unpin)
+  Ctrl+X P        Pin it to the top of the list, below the orchestrator's tree (again to unpin)
   Alt+Up/Down     Move it among the pinned sessions
-  Ctrl+X E        Edit its name, as /rename does (while it runs: /rename in its message box)
+  Ctrl+X E        Edit its name, as /rename does (while it runs: typed into its tab, once idle)
   Ctrl+X F        Show or hide its details under the summary line (clicking the line does too)
   Ctrl+X X        Shrink its file, at once, keeping the dialogue but not the
                   rewind history; Ctrl+Z puts the original back, and ccs bin

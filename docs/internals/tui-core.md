@@ -110,7 +110,7 @@ read_before: changing the bubbletea model, a tick, refresh, redraw, popup overla
 ## Renaming
 
 - `renameConversation()` / `appendLine()` - Ctrl+X E (edit its name) rename: appends a `custom-title` line like `/rename`
-- refused on live sessions since a running claude re-appends its own title
+- A running Claude session re-appends its own title, so `renameLive` types `/rename <name>` into its tab (`typeSlashNow`); `renameRefusal` says why not, before the prompt opens and again on Enter, which then keeps the prompt.
 
 ## Scrollbars
 

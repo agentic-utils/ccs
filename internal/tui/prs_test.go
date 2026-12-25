@@ -541,7 +541,7 @@ func TestPRTabCountsOpen(t *testing.T) {
 	}
 	m = openPop(m)
 	v := strip2(m.View())
-	if !strings.Contains(v, "PRs 2 ") || !strings.Contains(v, "1/3") {
+	if !strings.Contains(v, "PRs 2 ") || !strings.Contains(v, "1/2") {
 		t.Errorf("the tab counts the open PRs:\n%s", v)
 	}
 	if !strings.Contains(v, "▸ 1 finished") || strings.Contains(v, "+ r#1") {

@@ -19,6 +19,7 @@ import (
 // of opening another copy, the row says it's starting, and once its session
 // file appears it is an ordinary live session.
 func TestEnterOnAResumeStillStartingFocusesItsTab(t *testing.T) {
+	writtenHere(t, "sess-made-up")
 	dir := t.TempDir()
 	oldDir, oldPs, oldOpen, oldLive, oldFocus, oldAsks := sessions.GetSessionsDir, proc.PsAll, openResumeTab, liveSessionPIDs, focusPID, resumeAsks
 	t.Cleanup(func() {

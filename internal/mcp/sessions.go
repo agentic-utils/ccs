@@ -227,8 +227,16 @@ func sessionRow(conv transcript.Conversation, l sessions.LiveSession, ok bool, n
 	return r
 }
 
-// freshSessions fills gaps in the transcript load from the live scan alone.
-func freshSessions(convs []transcript.Conversation, live map[string]sessions.LiveSession) []transcript.Conversation {
+// scriptRun: running session id, whose transcript isn't loaded, is a claude -p
+// run that keeps none (--no-session-persistence): a script's, whatever its
+// name, and left out wherever headless runs are.
+func scriptRun(id string, l sessions.LiveSession) bool {
+	return l.Entrypoint == "sdk-cli" && transcript.TranscriptPath(id) == ""
+}
+
+// freshSessions fills gaps in the transcript load from the live scan alone,
+// a scriptRun only with headless.
+func freshSessions(convs []transcript.Conversation, live map[string]sessions.LiveSession, headless bool) []transcript.Conversation {
 	seen := map[string]bool{}
 	for _, c := range convs {
 		seen[c.SessionID] = true
@@ -237,7 +245,7 @@ func freshSessions(convs []transcript.Conversation, live map[string]sessions.Liv
 	// file's name, which is enough to find its parent record by.
 	var fresh []transcript.Conversation
 	for id, l := range live {
-		if !seen[id] {
+		if !seen[id] && (headless || !scriptRun(id, l)) {
 			c := transcript.Conversation{SessionID: id, Title: l.Stat.Name, Cwd: l.Stat.Cwd}
 			if l.Codex {
 				c.Kind = transcript.KindCodex
@@ -253,12 +261,13 @@ func freshSessions(convs []transcript.Conversation, live map[string]sessions.Liv
 // SessionRows is the running sessions, those needing the user first (waiting,
 // then asked, then with an error), then the most recently active; with all,
 // the sessions that aren't running follow, newest first. A running session
-// with no transcript yet (just started) has only what its session file says.
+// with no transcript yet (just started) has only what its session file says;
+// a scriptRun shows only with all.
 // Each row's Parent is its recorded parent's name, resolved as list_sessions
 // resolves it (sessions.ParentNamesLoaded).
 func SessionRows(convs []transcript.Conversation, live map[string]sessions.LiveSession, all bool, now time.Time) []SessionRow {
 	var rows []SessionRow
-	fresh := freshSessions(convs, live)
+	fresh := freshSessions(convs, live, all)
 	parents := sessions.ParentNamesLoaded(append(slices.Clip(convs), fresh...), sessions.LiveNames(live))
 	for _, c := range convs {
 		l, ok := live[c.SessionID]

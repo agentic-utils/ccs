@@ -547,3 +547,50 @@ func TestListSessionsFreshCodexChild(t *testing.T) {
 	convs = append(convs, transcript.Conversation{SessionID: "s-new", Title: "sprout", Kind: transcript.KindCodex})
 	check(query, "0 sessions")
 }
+
+// A claude -p run that keeps no transcript is a script's, however it is
+// named: ccs sessions, list_sessions and triage leave it out as the list
+// does, unless headless runs are asked for. A session of yours with nothing
+// written yet still shows.
+func TestScriptRunWithNoTranscriptIsLeftOut(t *testing.T) {
+	oldLive, oldTabs := liveSessions, startingTabs
+	t.Cleanup(func() { liveSessions, startingTabs = oldLive, oldTabs })
+	startingTabs = func() []sessions.StartingTab { return nil }
+	liveSessions = func() map[string]sessions.LiveSession {
+		return map[string]sessions.LiveSession{
+			"s-script": {PID: 1, Entrypoint: "sdk-cli", Stat: sessions.SessionStat{Status: "busy", Name: "made-up-script"}},
+			"s-mine":   {PID: 2, Entrypoint: "cli", Stat: sessions.SessionStat{Status: "busy", Name: "made-up-session"}},
+		}
+	}
+	load := func() ([]transcript.Conversation, error) { return nil, nil }
+	run := func(args ...string) string {
+		var out, errs strings.Builder
+		if code := RunSessions(args, &out, &errs, load); code != 0 {
+			t.Fatalf("ccs sessions %v: %d %s", args, code, errs.String())
+		}
+		return out.String()
+	}
+	tool := func(name, args string) string {
+		out, err := Call(name, []byte(args), load)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return out
+	}
+	for what, c := range map[string]struct {
+		text   string
+		script bool
+	}{
+		"ccs sessions":                   {run(), false},
+		"ccs sessions --all":             {run("--all"), true},
+		"ccs sessions --triage":          {run("--triage"), false},
+		"list_sessions":                  {tool("list_sessions", `{}`), false},
+		"list_sessions live_only":        {tool("list_sessions", `{"live_only":true}`), false},
+		"list_sessions include_headless": {tool("list_sessions", `{"include_headless":true}`), true},
+		"session_triage":                 {tool("session_triage", `{}`), false},
+	} {
+		if strings.Contains(c.text, "made-up-script") != c.script || !strings.Contains(c.text, "made-up-session") {
+			t.Errorf("%s: the script shown %v, want %v:\n%s", what, !c.script, c.script, c.text)
+		}
+	}
+}

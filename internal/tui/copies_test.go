@@ -22,6 +22,7 @@ import (
 // live session.
 func TestEnterOnACswapResumeNeverOpensASecondCopy(t *testing.T) {
 	home, profile := t.TempDir(), t.TempDir()
+	writtenHere(t, "sess-cswap-made-up")
 	oldDir, oldHomes, oldPs, oldOpen, oldLive, oldFocus, oldStarts :=
 		sessions.GetSessionsDir, sessions.ProfileHomes, proc.PsAll, openResumeTab, liveSessionPIDs, focusPID, proc.ProcessStartTimes
 	t.Cleanup(func() {

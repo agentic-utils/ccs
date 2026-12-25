@@ -1,12 +1,16 @@
 package sessions
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/agentic-utils/ccs/internal/proc"
+	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
 func TestResumedID(t *testing.T) {
@@ -42,7 +46,7 @@ func TestResumesStartingIn(t *testing.T) {
 		"401 ttys004 /opt/bin/claude --resume sess-d\n" + // a cswap run in front, registered by the claude
 		"402 ttys004 /opt/bin/claude-child\n" +
 		"500 ttys005 /opt/bin/claude --resume sess-e --fork-session\n"
-	got := resumesStartingIn(listing, map[string]bool{"200": true, "402": true})
+	got := resumesStartingIn(listing, map[string]bool{"200": true, "402": true}, func(int, string) bool { return true })
 	want := map[string]ResumeStart{"sess-a": {PID: 100, TTY: "ttys001"}}
 	if len(got) != len(want) || got["sess-a"] != want["sess-a"] {
 		t.Errorf("resumesStartingIn = %+v, want %+v", got, want)
@@ -57,6 +61,7 @@ func TestResumesStartingChecksEveryProfile(t *testing.T) {
 	t.Cleanup(func() { GetSessionsDir, ProfileHomes, proc.PsAll = oldDir, oldHomes, oldPs })
 	GetSessionsDir = func() string { return filepath.Join(home, "sessions") }
 	ProfileHomes = func() []string { return []string{profile} }
+	writtenHere(t, "sess-x")
 	proc.PsAll = func() (string, error) {
 		return "700 ttys007 /opt/bin/claude --resume sess-x\n", nil
 	}
@@ -114,5 +119,57 @@ func TestWithResumes(t *testing.T) {
 	}
 	if len(WithResumes(tabs, nil)) != 2 || len(WithoutResumed(tabs, nil)) != 2 {
 		t.Error("no resumes, nothing changes")
+	}
+}
+
+// writtenHere gives each of ids a transcript in the projects folder ccs reads.
+func writtenHere(t *testing.T, ids ...string) {
+	t.Helper()
+	root, old := t.TempDir(), transcript.GetProjectsDir
+	t.Cleanup(func() { transcript.GetProjectsDir = old })
+	transcript.GetProjectsDir = func() string { return root }
+	if err := os.MkdirAll(filepath.Join(root, "-made-up"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		if err := os.WriteFile(filepath.Join(root, "-made-up", id+".jsonl"), []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A claude running under a home or config folder ccs doesn't read (a test's
+// throwaway home, say) is no resume of yours, nor is one of a session with no
+// transcript here. One stopped at a question under your own home or a cswap
+// profile still is, as is one whose environment can't be read.
+func TestResumesStartingOnlyYours(t *testing.T) {
+	home, profile := filepath.Join(t.TempDir(), "a home"), t.TempDir()
+	oldDir, oldHomes, oldPs, oldEnv := GetSessionsDir, ProfileHomes, proc.PsAll, ClaudeEnv
+	t.Cleanup(func() { GetSessionsDir, ProfileHomes, proc.PsAll, ClaudeEnv = oldDir, oldHomes, oldPs, oldEnv })
+	GetSessionsDir = func() string { return filepath.Join(home, ".claude", "sessions") }
+	ProfileHomes = func() []string { return []string{profile} }
+	writtenHere(t, "own", "cut-short", "profile", "unreadable", "other-home", "other-config")
+	cut, _, _ := strings.Cut(home, " ")
+	envs := map[int]map[string]string{
+		1: {"HOME": home},
+		2: {"HOME": cut}, // ps can't show where a value with a space ends
+		3: {"HOME": home, "CLAUDE_CONFIG_DIR": profile},
+		5: {"HOME": "/made-up/throwaway"},
+		6: {"HOME": home, "CLAUDE_CONFIG_DIR": "/made-up/config"},
+		7: {"HOME": home},
+	}
+	ClaudeEnv = func(pid int) (map[string]string, bool) { e, ok := envs[pid]; return e, ok }
+	proc.PsAll = func() (string, error) {
+		return "1 ttys001 /opt/bin/claude --resume own\n" +
+			"2 ttys002 /opt/bin/claude --resume cut-short\n" +
+			"3 ttys003 /opt/bin/claude --resume profile\n" +
+			"4 ttys004 /opt/bin/claude --resume unreadable\n" +
+			"50 ttys005 /bin/zsh -lc claude --resume other-home\n" + // the shell in front of it goes with it
+			"5 ttys005 /opt/bin/claude --resume other-home\n" +
+			"6 ttys006 /opt/bin/claude --resume other-config\n" +
+			"7 ttys007 /opt/bin/claude --resume no-transcript\n", nil
+	}
+	if got, want := slices.Sorted(maps.Keys(ResumesStarting())), []string{"cut-short", "own", "profile", "unreadable"}; !slices.Equal(got, want) {
+		t.Errorf("resumes starting: %q, want %q", got, want)
 	}
 }

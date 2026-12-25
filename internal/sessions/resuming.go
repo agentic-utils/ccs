@@ -9,6 +9,7 @@ import (
 
 	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/state"
+	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
 // ResumeStart is a resume of a Claude Code session still starting in a
@@ -36,13 +37,18 @@ func (r ResumeStart) Stuck(now time.Time) bool {
 // with nothing saved; every profile's session files are checked
 // (SessionsDirs), since the resume may run under a cswap profile's
 // CLAUDE_CONFIG_DIR. Once a session file appears on that tab, or the process
-// goes, normal liveness takes over.
+// goes, normal liveness takes over. Only yours: one of a session with no
+// transcript here, or on a tab whose claude runs under a home or config
+// folder ccs doesn't read (otherHome), as a test's throwaway home does, is
+// left out.
 func ResumesStarting() map[string]ResumeStart {
 	out, err := proc.PsAll()
 	if err != nil {
 		return nil
 	}
-	starting := resumesStartingIn(out, registeredPIDs())
+	starting := resumesStartingIn(out, registeredPIDs(), func(pid int, id string) bool {
+		return transcript.TranscriptPath(id) != "" && !otherHome(pid)
+	})
 	if len(starting) == 0 {
 		return starting
 	}
@@ -56,6 +62,38 @@ func ResumesStarting() map[string]ResumeStart {
 		starting[id] = r
 	}
 	return starting
+}
+
+// otherHome: pid is a claude whose config folder, CLAUDE_CONFIG_DIR or
+// .claude in its HOME, is none of those ccs reads (SessionsDirs). False when
+// its environment can't be read, or isn't a claude's.
+func otherHome(pid int) bool {
+	env, ok := ClaudeEnv(pid)
+	if !ok {
+		return false
+	}
+	dir, under := env["CLAUDE_CONFIG_DIR"], ""
+	if dir == "" {
+		dir, under = env["HOME"], ".claude"
+	}
+	if dir == "" {
+		return false
+	}
+	for _, s := range SessionsDirs() {
+		ours := filepath.Dir(s)
+		if followed(filepath.Join(dir, under)) == followed(ours) || strings.HasPrefix(ours, dir+" ") { // ps cuts a value at its first space
+			return false
+		}
+	}
+	return true
+}
+
+// followed is p with its links resolved, p itself when it can't be.
+func followed(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return filepath.Clean(p)
 }
 
 // devTTY is a tty as ps names it ("ttys003") as a launch records it
@@ -133,8 +171,9 @@ func registeredPIDs() map[string]bool {
 }
 
 // resumesStartingIn reads ResumesStarting from a PsAll listing ("pid tty
-// command" lines) and the pids that have a session file.
-func resumesStartingIn(listing string, registered map[string]bool) map[string]ResumeStart {
+// command" lines), the pids that have a session file and which processes
+// resume a session of yours: one that doesn't takes its whole tab with it.
+func resumesStartingIn(listing string, registered map[string]bool, yours func(pid int, id string) bool) map[string]ResumeStart {
 	type row struct {
 		pid int
 		tty string
@@ -164,6 +203,11 @@ func resumesStartingIn(listing string, registered map[string]bool) map[string]Re
 		}
 	}
 	starting := map[string]ResumeStart{}
+	for _, r := range rows {
+		if !done[r.tty] && !yours(r.pid, r.id) {
+			done[r.tty] = true
+		}
+	}
 	for _, r := range rows {
 		if done[r.tty] {
 			continue

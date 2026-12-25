@@ -50,6 +50,7 @@ read_before: changing internal/sessions/: which sessions run, opening, focusing,
 - a session opened in a tab stays live via `m.opened` for `sessions.OpenedGrace` until claude's own session file appears or the live tick finds its resume still starting (`m.starting`), which then takes over.
 - Past that, a resume stopped at a question in its tab (folder trust, or whether to continue a session that belongs to another account) still has no session file: `sessions.ResumesStarting` (see 1) finds it
   - (1) from `proc.PsAll` alone, nothing saved, so it holds across a restart or a second ccs: a claude or cswap process on a tty with `--resume <id>` (`resumedID`; not a fork, `-p` or ccs), on a tab where no process has a session file in any profile, `SessionsDirs`
+    - only yours: the id has a transcript here, and the claude's config folder (`otherHome`, from `ClaudeEnv`: `CLAUDE_CONFIG_DIR`, else `.claude` in its `HOME`) is one of `SessionsDirs`'; an environment that can't be read counts as yours
 - the live tick keeps it in `m.starting` (the var `resumesStarting`, stubbable), the row's grey line and the preview header say `starting: answer its tab` (`startingText`), and Enter (`resumeCmd`, `focusCmd`, asking afresh) focuses that tab (`focusDoneMsg.starting`, `startingNote`, logged) instead of opening another copy.
 - tmux `-c` gets `#` escaped (tmux expands `#(cmd)` there).
 - An open from the list goes through `openFromList`, which notes the search typed then (`openQuery`)

@@ -545,6 +545,9 @@ func triageRows(convs []transcript.Conversation, live map[string]sessions.LiveSe
 	for id, l := range live {
 		c, ok := byID[id]
 		if !ok {
+			if scriptRun(id, l) {
+				continue
+			}
 			c = transcript.Conversation{SessionID: id, Title: l.Stat.Name}
 			if l.Codex {
 				c.Kind = transcript.KindCodex

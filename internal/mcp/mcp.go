@@ -911,7 +911,7 @@ func Call(name string, raw json.RawMessage, load mcpSource) (string, error) {
 		// Fill gaps before filtering so excluded transcripts cannot reappear
 		// as fresh sessions. Use the same scan for live_only and live lines.
 		live = liveSessions()
-		convs = append(slices.Clip(convs), freshSessions(convs, live)...)
+		convs = append(slices.Clip(convs), freshSessions(convs, live, a.Headless)...)
 	}
 	if a.Project != "" {
 		p := strings.ToLower(a.Project)

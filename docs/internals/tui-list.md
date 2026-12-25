@@ -106,6 +106,7 @@ read_before: changing the list: order, rows, marks, sections, pins, nesting, sid
 - nesting under a shown session doesn't keep one (a script's `claude -p` loop would hang dozens under it), and running doesn't count, since a backtest runs dozens at once.
 - Nothing on screen says they are hidden.
 - `ccs mcp`'s list and search skip them unless `include_headless`
+- A running `claude -p` with no transcript (`--no-session-persistence`, `scriptRun` in internal/mcp/sessions.go) is headless too, named or not: `ccs sessions` shows it only with `--all`, `list_sessions` with `include_headless`, triage never
 - `read_session` reads any
 
 ## Nesting spawned sessions

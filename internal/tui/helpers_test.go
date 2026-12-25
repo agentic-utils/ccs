@@ -17,6 +17,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/agentic-utils/ccs/internal/decisions"
 	"github.com/agentic-utils/ccs/internal/github"
 	"github.com/agentic-utils/ccs/internal/mcp"
 	"github.com/agentic-utils/ccs/internal/proc"
@@ -133,6 +134,7 @@ func TestMain(m *testing.M) {
 	sessions.SpawnRestartHelper = func(string, int, string, time.Duration, string) error { return errors.New("tests spawn no helper") }
 	sessions.SpawnListNotifier = func() error { return errors.New("tests spawn no helper") }
 	flushListNotices = func() {}
+	readDecisions = func(func() bool) (decisions.ReadResult, error) { return decisions.ReadResult{}, nil } // never the machine's transcripts
 	mcpRun = func(string, ...string) ([]byte, error) { return nil, errors.New("tests run no claude or codex") }
 	namedTranscript = func(string) string { return "" }
 	orchestratorProbe = func() tea.Msg { return nil }

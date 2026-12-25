@@ -2518,7 +2518,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Batch(cmds...) // the one-minute chain is still ticking on its own
 		}
 		// Claude Code's settings are read once a minute, with the scheduled scan.
-		return m, tea.Batch(append(cmds, checkHooksCmd, transcript.RefreshTick())...)
+		return m, tea.Batch(append(cmds, checkHooksCmd, readDecisionsCmd, transcript.RefreshTick())...)
 
 	case loadRestMsg:
 		if m.restPending == 0 || !m.refreshStarted.IsZero() { // loaded, or a scan running will bring them

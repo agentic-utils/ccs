@@ -504,7 +504,12 @@ func Main(v string) {
 		os.Exit(mcp.RunWatchService(args[1:], os.Stdout, os.Stderr))
 	}
 	if len(args) > 0 && args[0] == "watch" {
-		github.SessionTick, github.SessionTickDrain = mcp.WatchSessions, mcp.DrainReaps
+		github.SessionTick = func(o github.SessionTickOpts) error {
+			err := mcp.WatchSessions(o)
+			keepDecisions(o.Stopping) // last: the first run reads the whole history, about 10 seconds
+			return err
+		}
+		github.SessionTickDrain = mcp.DrainReaps
 		serveProfiles(profiling.RoleWatch) // os.Exit skips a stop; the next ccs sweeps its socket
 		os.Exit(github.RunWatch(args[1:]))
 	}

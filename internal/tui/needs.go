@@ -697,7 +697,7 @@ func (m model) needsShortcuts() [][2]string {
 			add("^X D", "turn it to a draft, or back to ready")
 		}
 		if closing != "" {
-			add("^X C", closing+" it; asks first")
+			add("^X C", closing+" it; ^Z takes it back")
 		}
 		add("^X O", "open it in the browser")
 		add("^X S", "go to the session that owns it")

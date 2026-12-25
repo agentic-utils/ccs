@@ -294,7 +294,7 @@ Key bindings:
                   commit when it's ready, auto-merge while checks run, and
                   when branch protection holds it, asks y/n in red to merge
                   as admin), D turns it to a draft or back to ready, C
-                  closes or reopens it (asks y/n), O opens it, S goes to
+                  closes or reopens it (Ctrl+Z takes C and D back), O opens it, S goes to
                   the session that owns it; a session that claims it is told.
                   Space (with the filter empty; Ctrl+X Space any time) marks a
                   ready PR and Ctrl+X A every ready one shown; Ctrl+X M then
@@ -439,7 +439,8 @@ Key bindings:
                   from GitHub again), Esc gives them back, then closes.
                   a approves it, x requests changes, c comments (on the
                   line under the diff's cursor while the diff has the keys,
-                  else on the PR), as you on GitHub, each asking y/n first.
+                  else on the PR), as you on GitHub: a box opens, Enter sends
+                  it (an approval needs no text), Esc drops it.
                   GitHub is asked once the selection rests, and not at all
                   when the PR is unchanged. Ctrl+O opens the PR, Ctrl+X then M,
                   D, C, O or S acts on it as in Ctrl+O (S goes to the
@@ -464,7 +465,7 @@ Key bindings:
   Shift+Tab       Back to the one before
   Alt+Left/Right  Back and forward through the sessions you selected (on an
                   empty search or message box; after text they move by word)
-  Ctrl+Z          Undo the last delete, shrink, close, pin or pin move, for 10 minutes (the title
+  Ctrl+Z          Undo the last delete, shrink, close, PR close, pin or pin move, for 10 minutes (the title
                   row names it); again for the change before that
   Ctrl+L          What changed in each ccs release
   ?               Show the shortcuts that apply right now (on an empty search or

@@ -209,27 +209,77 @@ func TestPRMergeHeldBackAsksInRedForAnAdminMerge(t *testing.T) {
 	}
 }
 
-func TestPRCloseAndReopen(t *testing.T) {
+func TestPRCloseAtOnceAndUndoReopensIt(t *testing.T) {
 	ran := stubPRAct(t, "CLOSED", nil)
 	m := openPop(hubModel(t))
-	m, _ = chord(m, "c")
-	if m.prAsk == nil || m.prAsk.act != github.ActClose {
-		t.Fatalf("^X C asks to close it: %+v", m.prAsk)
+	m, cmd := chord(m, "c")
+	if m.prAsk != nil || cmd == nil || len(m.prActing) != 1 {
+		t.Fatalf("^X C closes it without asking: %+v", m.prAsk)
 	}
-	m, cmd := yes(m)
 	m = runCmd(t, m, cmd)
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
-	if v := strip2(m.View()); !strings.Contains(v, "^X C reopen") || strings.Contains(v, "^X M") {
-		t.Errorf("a closed PR offers only reopen:\n%s", v)
+	if v := strip2(m.View()); !strings.Contains(v, "r#7 closed; told worker · ^Z undo ") {
+		t.Errorf("it says what it did, and what ^Z would undo:\n%s", v)
 	}
-	m, _ = chord(m, "c")
-	if m.prAsk == nil || m.prAsk.act != github.ActReopen {
-		t.Fatalf("^X C on a closed PR asks to reopen it: %+v", m.prAsk)
+	other := m
+	other.didUndoable("closed r#99", nil)
+	if v := strip2(other.View()); !strings.Contains(v, "r#7 closed; told worker · ^Z undo: closed r#99") {
+		t.Errorf("with a later change, it names that one:\n%s", v)
 	}
-	m, cmd = yes(m)
-	runCmd(t, m, cmd)
-	if len(*ran) != 2 || (*ran)[1] != github.ActReopen {
-		t.Errorf("closed then reopened: %v", *ran)
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown}) // the undo is about r#7, whatever is highlighted
+	stub := stubPRAct(t, "OPEN", nil)
+	m, cmd = ctrlZ(m)
+	if len(m.prActing) != 1 || m.prActing[hubPR].act != github.ActReopen || !strings.Contains(m.prActNote, "reopening r#7") {
+		t.Fatalf("^Z reopens it: %+v %q", m.prActing, m.prActNote)
+	}
+	m = runCmd(t, m, cmd)
+	if len(*ran) != 1 || len(*stub) != 1 || m.prs[hubPR].State != "OPEN" || len(m.undos) != 0 {
+		t.Errorf("reopened once, with nothing left to undo: %v %v %+v", *ran, *stub, m.undos)
+	}
+}
+
+// With the popup closed meanwhile, the outcome and ^Z are the list's.
+func TestPRCloseUndoneFromTheList(t *testing.T) {
+	stubPRAct(t, "CLOSED", nil)
+	m := openPop(hubModel(t))
+	m, cmd := chord(m, "c")
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	m = runCmd(t, m, cmd)
+	if m.linksOpen || !strings.Contains(m.noteMsg, "r#7 closed") || !strings.Contains(m.noteMsg, "^Z undo") {
+		t.Fatalf("the list says it: %q", m.noteMsg)
+	}
+	stubPRAct(t, "", errorString("exit status 1: the branch is gone"))
+	m, cmd = ctrlZ(m)
+	m = runCmd(t, m, cmd)
+	if m.errorMsg == m.noteMsg || !strings.Contains(m.errorMsg, "couldn't reopen r#7: exit status 1: the branch is gone") {
+		t.Errorf("an undo that fails says so, as an error: %q", m.errorMsg)
+	}
+}
+
+func TestAFailedPRCloseLeavesNothingToUndo(t *testing.T) {
+	stubPRAct(t, "", errorString("exit status 1: no"))
+	m, cmd := chord(openPop(hubModel(t)), "c")
+	if m = runCmd(t, m, cmd); len(m.undos) != 0 || !m.prDone[hubPR].bad {
+		t.Errorf("%+v %+v", m.undos, m.prDone)
+	}
+}
+
+// y held down since before a question came up doesn't answer it.
+func TestPRQuestionIgnoresAHeldKey(t *testing.T) {
+	old := answerPause
+	t.Cleanup(func() { answerPause = old })
+	ran := stubPRAct(t, "MERGED", nil)
+	m := openPop(hubModel(t))
+	m, _ = yes(m) // typed into the filter
+	answerPause = time.Minute
+	m.prAsk = &prAsk{url: hubPR, act: github.ActAdmin, text: "as admin?", red: true}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
+	m, _ = yes(m)
+	if m.prAsk != nil {
+		t.Error("a fresh y answers")
+	}
+	m.prAsk, m.prActing = &prAsk{url: hubPR, act: github.ActAdmin, text: "as admin?", red: true}, nil
+	if m, cmd := yes(m); m.prAsk == nil || cmd != nil || len(*ran) != 0 {
+		t.Error("a repeated one doesn't")
 	}
 }
 

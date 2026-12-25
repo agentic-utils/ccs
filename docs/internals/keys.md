@@ -86,8 +86,8 @@ read_before: changing any key, chord, hint, --help or ? popup entry
     - with none it says "nothing needs you" and does nothing else
 - The rule, stated at the top of the ? popup and --help (`keyRule`): single keys act now and leave nothing behind
 - a chord changes something that stays (a mark, a setting, a file, whether a session runs), ^X for the selected session and ^T for views and tools.
-- A question takes one key for its answer, never one held down (`heldDown`); one that comes up by itself also waits for a pause in the typing (`answerPause`).
-- Ask only when the result can't be taken back and matters: ^X K and ^X W ask only in the middle of something, ^X A always, as it also picks the agent. Deleting, pruning, closing an idle session and pins happen at once, and ^Z takes them back.
+- A question takes one key for its answer, never one held down (`heldDown`, `answers`); one that comes up by itself also waits for a pause in the typing (`answerPause`).
+- Ask only when the result can't be taken back and matters: ^X K and ^X W ask only in the middle of something, ^X A always, as it also picks the agent. Deleting, pruning, closing an idle session, closing or drafting a PR and pins happen at once, and ^Z takes them back.
 - ^X R restarts at once without asking, by the user's choice, since it resumes the same conversation.
 - The exception is ^X ^C, Ctrl+B and ^X S on a busy session: they mirror Claude Code's own keys for a running turn, which don't ask, so they act at once (every guard in `turnRefusal` and `turnKeyNow` still applies).
 - A new action is a chord: ^X when it acts on the selected session, ^T when it is a view, a setting or a tool, with a letter that starts its word
@@ -112,7 +112,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
 
 - A focused pane is like a popup: it owns the keyboard and takes single keys of its own.
 - The PR screen (^G, prscreen.go) is one: letters are its keys (`/` opens its filter box), Tab is its own (conversation and diff) rather than next-session-that-needs-you, and the ^X chords act on its selected PR
-- keys that read the right pane without moving the list (b, ^D, ^U, n, p, ], [, t, Tab) work whether the list or the pane has the keys (Space pages only in the pane: on the list it marks, as in ^O), as do m and M, which mark PRs to merge together, and a, x and c, which review the PR as the user on GitHub and always ask y/n first.
+- keys that read the right pane without moving the list (b, ^D, ^U, n, p, ], [, t, Tab) work whether the list or the pane has the keys (Space pages only in the pane: on the list it marks, as in ^O), as do m and M, which mark PRs to merge together, and a, x and c, which review the PR as the user on GitHub from a box Enter sends.
 - The held-prompt menu takes its keys as soon as its session is selected with the search empty and nothing else has the keyboard (`heldKeysActive`; never behind help, a popup or a chord): ↑/↓, j/k, digits (highlight only), Space, ←, Enter, n (a note, choosing a single-select's highlighted option), Esc (with ❯ on Other… every key but ↑/↓, Enter and Esc types in its field) (see 1) and T as Claude Code's own menu does (see 2)
   - (1) back to the list from any step, `menuLeft`, until → or selecting it again
     - ← goes back a question

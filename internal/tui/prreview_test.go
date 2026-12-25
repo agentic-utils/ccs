@@ -24,32 +24,33 @@ func stubReview(t *testing.T, err error) *[]github.ReviewPost {
 	return &posts
 }
 
-// a asks before approving; only y posts, any other key is ignored, n
-// drops it. Once posted the outcome shows and the page is read again.
-func TestPRScreenApprovesAfterYes(t *testing.T) {
+// a opens a box and only Enter sends the approval, so no one key, held down
+// or not, can approve. Esc drops it. The page is then read again.
+func TestPRScreenApprovesOnEnter(t *testing.T) {
 	stubBoard(t, false)
 	calls := stubPage(t)
 	posts := stubReview(t, nil)
 	m := openBoardKey(t, listModel(t))
 	m, cmd := key(m, runes("a"))
 	if cmd != nil || m.prScr.review == nil {
-		t.Fatal("a asks first, posting nothing")
+		t.Fatal("a opens the box, posting nothing")
 	}
-	if v := strip2(m.View()); !strings.Contains(v, "Approve acme/widgets#11 on GitHub, as you?") || !strings.Contains(v, "y approve") {
-		t.Errorf("the question:\n%s", v)
+	if v := strip2(m.View()); !strings.Contains(v, "approve acme/widgets#11 (as you, on GitHub)") || !strings.Contains(v, "enter approve") {
+		t.Errorf("the box:\n%s", v)
 	}
-	m, _ = key(m, runes("j"))
-	if m.prScr.review == nil || m.prScr.sel != boardReady || len(*posts) != 0 {
-		t.Fatal("other keys are ignored while it asks")
+	for range 5 {
+		if m, _ = key(m, runes("a")); m.prScr.review == nil || len(*posts) != 0 {
+			t.Fatal("a held down only types")
+		}
 	}
-	m, _ = key(m, runes("n"))
-	if m.prScr.review != nil || len(*posts) != 0 || !strings.Contains(m.prActNote, "not approved") {
-		t.Fatalf("n drops it: %q", m.prActNote)
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.prScr.review != nil || len(*posts) != 0 || !strings.Contains(m.prActNote, "not posted") {
+		t.Fatalf("esc drops it: %q", m.prActNote)
 	}
 	m, _ = key(m, runes("a"))
-	m, cmd = key(m, runes("y"))
+	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyEnter})
 	if cmd == nil || m.prPosting != boardReady {
-		t.Fatal("y posts it")
+		t.Fatal("enter on the empty box approves")
 	}
 	m = runAll(t, m, cmd)
 	if len(*posts) != 1 || (*posts)[0] != (github.ReviewPost{Kind: github.ReviewApprove, URL: boardReady}) {
@@ -64,41 +65,55 @@ func TestPRScreenApprovesAfterYes(t *testing.T) {
 }
 
 // x opens a box: Enter on nothing says so, letters type (y included), Enter
-// asks, n goes back to the box with the text kept, y posts it.
+// posts it.
 func TestPRScreenRequestsChanges(t *testing.T) {
 	stubBoard(t, false)
 	stubPage(t)
 	posts := stubReview(t, nil)
 	m := openBoardKey(t, listModel(t))
 	m, _ = key(m, runes("x"))
-	if m.prScr.review == nil || !m.prScr.review.typing || m.keyboardBox() != &m.prScr.review.box {
+	if m.prScr.review == nil || m.keyboardBox() != &m.prScr.review.box {
 		t.Fatal("x opens a box with the keys")
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
-	if !m.prScr.review.typing || !m.prActBad {
+	if m.prScr.review == nil || !m.prActBad {
 		t.Error("enter on an empty box says to type first")
 	}
 	m = listType(m, "yes, rename it")
 	if len(*posts) != 0 || m.prScr.review.box.Value() != "yes, rename it" {
 		t.Fatalf("letters type, y included: %q", m.prScr.review.box.Value())
 	}
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
-	v := strip2(m.View())
-	if m.prScr.review.typing || !strings.Contains(v, "Request changes on acme/widgets#11 on GitHub, as you?") || !strings.Contains(v, "│ yes, rename it") {
-		t.Fatalf("enter asks, quoting the text:\n%s", v)
-	}
-	m, _ = key(m, runes("n"))
-	if !m.prScr.review.typing || m.prScr.review.box.Value() != "yes, rename it" {
-		t.Fatal("n goes back to the box, the text kept")
-	}
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
-	m, cmd := key(m, runes("y"))
+	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyEnter})
 	m = runAll(t, m, cmd)
 	if len(*posts) != 1 || (*posts)[0].Kind != github.ReviewChanges || (*posts)[0].Body != "yes, rename it" {
 		t.Errorf("posted: %+v", *posts)
 	}
 	if m.prActNote != "requested changes on acme/widgets#11" {
 		t.Errorf("outcome: %q", m.prActNote)
+	}
+}
+
+// Text GitHub refused is there again under the same key, and only for that PR.
+func TestPRScreenKeepsTextThatFailedToPost(t *testing.T) {
+	stubBoard(t, false)
+	stubPage(t)
+	stubReview(t, errors.New("GitHub refused it: made-up"))
+	m := openBoardKey(t, listModel(t))
+	m, _ = key(m, runes("c"))
+	m = listType(m, "a long comment")
+	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	m = runAll(t, m, cmd)
+	if !m.prActBad || !strings.Contains(m.prActNote, "your text is kept") {
+		t.Errorf("it says so: %q", m.prActNote)
+	}
+	m, _ = key(m, runes("x"))
+	if v := m.prScr.review.box.Value(); v != "" {
+		t.Errorf("another action starts empty: %q", v)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	m, _ = key(m, runes("c"))
+	if v := m.prScr.review.box.Value(); v != "a long comment" {
+		t.Errorf("c has it again: %q", v)
 	}
 }
 
@@ -115,8 +130,7 @@ func TestPRScreenCommentsOnThePR(t *testing.T) {
 	}
 	m, _ = key(m, runes("c"))
 	m = listType(m, "looks good")
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
-	m, cmd := key(m, runes("y"))
+	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyEnter})
 	m = runAll(t, m, cmd)
 	if len(*posts) != 1 || (*posts)[0] != (github.ReviewPost{Kind: github.ReviewComment, URL: boardReady, Body: "looks good"}) {
 		t.Errorf("a comment on the PR: %+v", *posts)
@@ -167,8 +181,7 @@ func TestPRScreenCommentsOnADiffLine(t *testing.T) {
 		t.Errorf("the box names the line:\n%s", v)
 	}
 	m = listType(m, "name this better")
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
-	m, cmd = key(m, runes("y"))
+	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyEnter})
 	m = runAll(t, m, cmd)
 	want := github.ReviewPost{Kind: github.ReviewLine, URL: boardReady, Body: "name this better", Path: "widget.go", Line: 2, Side: "RIGHT", Commit: "abc123"}
 	if len(*posts) != 1 || (*posts)[0] != want {
@@ -186,7 +199,7 @@ func TestPRScreenReviewFailureAndOneAtATime(t *testing.T) {
 	stubReview(t, errors.New("GitHub refused it: can not approve your own pull request"))
 	m := openBoardKey(t, listModel(t))
 	m, _ = key(m, runes("a"))
-	m, cmd := key(m, runes("y"))
+	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyEnter})
 	m, _ = key(m, runes("a"))
 	if m.prScr.review != nil || !strings.Contains(m.prActNote, "still posting") {
 		t.Fatalf("a second review waits for the first: %q", m.prActNote)

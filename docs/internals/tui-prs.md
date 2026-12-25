@@ -30,8 +30,11 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
     - `gh pr close|reopen`, through `PRActGH`, then `PRActLookup` asks GitHub, never the watcher, for its state straight after (again for up to `mergeCheckFor` until a merge shows): gh also says yes when a PR only joined its base's merge queue, so `PRActResult.Landing` says merged only on GitHub's word, else `LandingQueued` (`PRInfo.Queued`/`HasQueue`; Status then says `queued to merge`) or `LandingUnseen`, and the owner is told to keep its branch until it has merged
     - then each live claim (`claimLive`, once per session) gets `PRActionText` through `SendPRNotice`, an automatic notice with `prActSender` "ccs pr action" and `PRActionNote`, never `ccsSender`/`CcsNote`, no typing
     - a send failure is named in the note, not an error
-- Only the admin merge (in red, saying why it's held), close/reopen, and a merge or auto-merge of a PR ccs depends says waits on another, ask y/n first (`prAsk`, drawn by `prActLine` above the hint row; any key but y/n/Esc is ignored meanwhile)
-- a merge or auto-merge GitHub allows, and D, run at once (`prAsk` with no text, started by `runUnasked`, also after `applyPRMerges`).
+- Only the admin merge (in red, saying why it's held) and a merge or auto-merge of a PR ccs depends says waits on another, ask y/n first (`prAsk`, drawn by `prActLine` above the hint row; any key but y/n/Esc is ignored meanwhile)
+- Close, reopen, draft and ready run at once and are undoable (`prOpposite`): ^Z runs the opposite one on that PR (`undoPRAct`, `prUndo` in the popup and on the PR screen), which adds no undo of its own.
+- `prActLines` names what ^Z would undo beside the keys and the outcome; with no PR view open the outcome is the list's note.
+- gh failing doesn't decide it: `wentThrough` asks GitHub about the PR, for up to `mergeErrFor` when the error leaves it open (`unsure`: a timeout, a lost connection, a 5xx).
+- a merge or auto-merge GitHub allows, and those, run at once (`prAsk` with no text, started by `runUnasked`, also after `applyPRMerges`).
 - O opens the PR in the browser and S selects its owning session (`prOwnerKey`, `prOwnerSession`: ^G's row, else the claims read for its details, else the watcher's `OpenedBy`, else on ^O the child row's session by `childPRName`, else the session ^O is on; a grey note when none is listed).
 - Enter on a PR row (`togglePR`, also a click) shows its details in place, and again hides them (see 1): `prNotes`, in `detailNote`'s label and value styling (#618), from the PR's record and nothing asked of GitHub: title, owner/repo#N, status (`prWhy`, in its group's colour), failing and optional failing checks, threads, review with who (`prReviewText`, the watcher's `ReviewBy`/`StaleBy`), blocked by and waits on closed, auto-merge and its method, head → base, opened by (`openedText`), owned by (see 2), how it merged (`mergedText`), created and updated (`rfcWhen`), then the link.
   - (1) `prOpen`, `prDetailRow`
@@ -137,9 +140,9 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
   - (1) `prScreen.diffCur`, moved by ↑↓ j k PgUp/PgDn g/G in `prPaneKey` through `moveDiffCursor`, kept in view by `scrollDiff`, drawn as a yellow ▌
     - `diffTargetAt` reads `prDiffCache.targets`, which `fileDiffLines` fills for each added (RIGHT, new line), removed (LEFT, old line) and unchanged (RIGHT) row
     - a row that isn't code, or a head `pageHead` doesn't know, is refused with a note
-- A `prReview` in `prScreen.review` owns the keyboard (`prReviewKey`, first in `prScreenKey`): its box (`keyboardBox` returns it, so a paste lands there) takes every key but Enter (to the question; empty refused) and Esc (dropped, "not posted")
-- the question takes y (post), n (back to the box, or drops an approval) and Esc, ignoring every other key.
-- `prReviewLines`, above `prActLines` in `prFootLines`, draws the box with what it is, the question quoting the text (`transcript.CleanText`, at most four lines), or "posting".
+- A `prReview` in `prScreen.review` is a box that owns the keyboard (`prReviewKey`, first in `prScreenKey`; `keyboardBox` returns it, so a paste lands there): Enter sends it (empty only for an approval, so that takes two different keys), Esc drops it.
+- `prReviewLines`, above `prActLines` in `prFootLines`, draws the box with what it is, or "posting".
+- A post that failed keeps its text in `m.prUnsent` (`unsentKey`: action, PR and line), and the same key opens it again.
 - `postReviewCmd` (stats `tui.pr_approve`/`pr_request_changes`/`pr_comment`/`pr_line_comment`) runs `postReview` (`github.PostReview`, stubbed in tests) off the UI goroutine
 - `applyPRReview` shows the outcome in `prActNote` (red on failure), logs kind and PR to the activity log (never the text) and reads the page again (`pageCmd` forced) so the post shows
 
@@ -170,7 +173,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
   - (1) not ready, no merge commits in its repo by `mergeSettings` (settings that can't be read don't leave it out), or `waitsOn` something not in the plan, so also whatever waits on that
 - `StartMerges(plan, max)` returns a `MergeRun` (`Progress`, `Changed`, `Done`, `Stop`): one PR at a time per repo, repos at once up to max, a PR after its `After` have merged and skipped if one didn't.
 - `mergeOne` rechecks each just before (`recheck`: open, the head and base listed, ready, `stillWaits`), then runs `ActMerge.ArgsWith(url, MethodMerge)` with `--match-head-commit` through `PRActGH`, never another method, --auto or --admin (once more when GitHub says the base branch was modified).
-- `confirm` takes GitHub's word over gh's: merged only when the PR says MERGED, also after an error or timeout
+- `confirm` takes GitHub's word over gh's: merged only when the PR says MERGED, also after an error or timeout (asked for up to `mergeErrFor` when `unsure`; never answered, `Why` says it may have merged)
 - one that joined its base's merge queue is `MergeInQueue` (a PR that must merge after it is skipped)
 - then `tellOwners`, as for one merge.
 - Each start and outcome goes to the activity log from the run itself

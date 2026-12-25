@@ -28,8 +28,10 @@ import (
 // GitHub turns on auto-merge at once, and one branch protection holds back
 // (review required, failing checks, changes requested, unanswered threads,
 // behind) asks y/n in red, saying why, before merging as admin past it.
-// Conflicts refuse. Only that admin merge, close and a merge before what
-// ccs depends says it waits on ask y/n first (prAsk). Actions on different
+// Conflicts refuse. Only that admin merge and a merge before what ccs depends
+// says it waits on ask y/n first (prAsk): a merge can't be taken back. Closing,
+// reopening and draft or ready happen at once, and ^Z does the opposite
+// (prOpposite, history.go). Actions on different
 // PRs run at once, at most prActMax of them (prActing, by PR; past that, and
 // for a second action on a PR one is running on, a note says to wait, and
 // nothing is queued), each off the UI goroutine through prActRun
@@ -59,12 +61,30 @@ const prActMax = 4
 type prRun struct {
 	act    github.PRAction
 	method github.MergeMethod
+	undo   int  // beginUndoable's id, 0 when ^Z can't take it back
+	undoes bool // it is ^Z taking an earlier one back
 }
+
+// prOpposite is the action that takes each one back. A merge has none.
+var prOpposite = map[github.PRAction]github.PRAction{
+	github.ActClose:  github.ActReopen,
+	github.ActReopen: github.ActClose,
+	github.ActDraft:  github.ActReady,
+	github.ActReady:  github.ActDraft,
+}
+
+// prActDid and prActIng are each of those as "^Z undo: ..." names it, done and
+// still running.
+var (
+	prActDid = map[github.PRAction]string{github.ActClose: "closed ", github.ActReopen: "reopened ", github.ActDraft: "drafted ", github.ActReady: "readied "}
+	prActIng = map[github.PRAction]string{github.ActClose: "closing ", github.ActReopen: "reopening ", github.ActDraft: "drafting ", github.ActReady: "readying "}
+)
 
 // prOutcome is an action's outcome, kept for its PR until seen.
 type prOutcome struct {
 	note string
 	bad  bool
+	undo string // the change ^Z takes back, as undoStep.what; "" for none
 }
 
 // prMergesCached and prMergesLookup are a repo's merge settings, from what
@@ -232,6 +252,9 @@ func (m model) prActHints(u string) string {
 		pre = ""
 	}
 	var pairs []string
+	if u := m.undoHint(); u != "" && pre != "" && !(m.needs != nil && !m.linksOpen) { // the needs-you screen's title says it
+		pairs = append(pairs, "^Z", u)
+	}
 	for _, k := range []struct{ key, what string }{{"M", merge}, {"D", draft}, {"C", closing}, {"O", "open"}, {"S", "its session"}} {
 		if k.what != "" {
 			pairs = append(pairs, pre+k.key, k.what)
@@ -290,7 +313,14 @@ func (m model) prActLines(width int) []string {
 		return nil
 	}
 	if o, ok := m.prDone[u]; ok {
-		return noteLines(o.note, o.bad, width)
+		note := o.note
+		if u := m.undoHint(); u != "" { // what ^Z is about now, which may be another change
+			if o.undo != "" && u == undoText(o.undo) {
+				u = "undo"
+			}
+			note += " · ^Z " + u
+		}
+		return noteLines(note, o.bad, width)
 	}
 	if r, ok := m.prActing[u]; ok {
 		return []string{"\033[90m" + ansi.Truncate(github.PRName(u)+": "+prActDoing[r.act], width, "…") + "\033[0m"}
@@ -415,7 +445,10 @@ func (m model) prPopKey(k string) (model, tea.Cmd, bool) {
 		m.keySeen()
 		return m, nil, true
 	}
-	m.keySeen()                                                                        // shown until the next key
+	m.keySeen() // shown until the next key
+	if k == "ctrl+z" && m.linksOpen && m.linksTab == tabPRs {
+		return m, m.prUndo(), true
+	}
 	if k == " " && m.linksOpen && m.linksTab == tabPRs && m.linksInput.Value() == "" { // no filter starts with a space
 		m.markPR()
 		return m, nil, true
@@ -561,9 +594,9 @@ func (m model) prActKeyWith(key string, merges *github.RepoMerges, unknown bool)
 	case "close":
 		switch closing {
 		case "close":
-			return ask(github.ActClose, "Close "+name+" without merging?", false)
+			return ask(github.ActClose, "", false)
 		case "reopen":
-			return ask(github.ActReopen, "Reopen "+name+"?", false)
+			return ask(github.ActReopen, "", false)
 		}
 		return why("already merged")
 	}
@@ -585,6 +618,35 @@ func (m model) prActBusy(u string) string {
 // startPRAct runs act on u off the UI goroutine, a merge landing by method
 // ("" a merge commit). It refuses, saying why, while prActBusy says so.
 func (m *model) startPRAct(u string, act github.PRAction, method github.MergeMethod) tea.Cmd {
+	return m.runPRAct(u, prRun{act: act, method: method})
+}
+
+// undoPRAct is ^Z on an action done on u: the opposite one.
+func (m *model) undoPRAct(u string, act github.PRAction) tea.Cmd {
+	name := github.PRName(u)
+	if busy := m.prActBusy(u); busy != "" {
+		m.didUndoable(prActDid[act]+name, func(m *model) tea.Cmd { return m.undoPRAct(u, act) }) // still to be undone
+		m.note(busy)
+		return nil
+	}
+	cmd := m.runPRAct(u, prRun{act: prOpposite[act], undoes: true})
+	m.note("undoing: " + prActIng[prOpposite[act]] + name)
+	return cmd
+}
+
+// prUndo is ^Z in the popup or on the PR screen, whose own line shows what it
+// says.
+func (m *model) prUndo() tea.Cmd {
+	cmd := m.undoKey()
+	if m.errorMsg != "" {
+		m.prActNote, m.prActBad = m.errorMsg, m.errorMsg != m.noteMsg
+		m.errorMsg, m.noteMsg = "", ""
+	}
+	return cmd
+}
+
+func (m *model) runPRAct(u string, run prRun) tea.Cmd {
+	act, method := run.act, run.method
 	if busy := m.prActBusy(u); busy != "" {
 		m.prActNote, m.prActBad = busy, false
 		return nil
@@ -592,7 +654,10 @@ func (m *model) startPRAct(u string, act github.PRAction, method github.MergeMet
 	if m.prActing == nil {
 		m.prActing = map[string]prRun{}
 	}
-	m.prActing[u] = prRun{act: act, method: method}
+	if prOpposite[act] != "" && !run.undoes {
+		run.undo = m.beginUndoable(prActIng[act] + github.PRName(u))
+	}
+	m.prActing[u] = run
 	delete(m.prDone, u)
 	m.prActNote, m.prActBad = "", false
 	stats.Record(prActStat[act], stats.Key)
@@ -688,18 +753,34 @@ func finishPRActions(w io.Writer) {
 // status as GitHub gave it straight after (kept over the watcher's record
 // until that is newer, prActedAt), and the activity log. Other PRs' actions
 // and notes are left as they are.
-func (m *model) applyPRAct(msg prActDoneMsg) {
+func (m *model) applyPRAct(msg prActDoneMsg) tea.Cmd {
+	run := m.prActing[msg.url]
 	delete(m.prActing, msg.url)
 	name := github.PRName(msg.url)
+	if run.undoes { // its "undoing" note gives way to the outcome
+		m.prActNote, m.prActBad = "", false
+	}
 	done := func(note string, bad bool) {
+		if (run.undo != 0 || run.undoes) && !m.linksOpen && m.prScr == nil && m.needs == nil { // nothing else shows it
+			if m.note(note); bad {
+				m.noteMsg = ""
+			} else if run.undo != 0 {
+				m.note(note + " · ^Z undo")
+			}
+		}
 		if m.prDone == nil {
 			m.prDone = map[string]prOutcome{}
 		}
-		m.prDone[msg.url] = prOutcome{note: note, bad: bad}
+		o := prOutcome{note: note, bad: bad}
+		if run.undo != 0 && !bad {
+			o.undo = prActDid[msg.act] + name
+		}
+		m.prDone[msg.url] = o
 	}
 	r := msg.res
 	if r.Err != nil {
 		state.LogActivity("pr action: %s %s: failed: %v", msg.act, msg.url, r.Err)
+		m.failUndoable(run.undo)
 		if msg.act.IsMerge() && (msg.method == "" || msg.method == github.MethodMerge) && github.MergeCommitsRefused(r.Err) && m.prAsk == nil {
 			// Its settings couldn't be read (or have changed): ask now, offering
 			// what the repo is known to allow, else both.
@@ -715,18 +796,23 @@ func (m *model) applyPRAct(msg prActDoneMsg) {
 				text = "GitHub refused a merge commit: they're off in " + github.RepoOf(msg.url) + ". Merge " + name + " as admin, bypassing its required checks and reviews, by which method?"
 			}
 			m.prAsk = &prAsk{url: msg.url, act: msg.act, text: text, red: msg.act == github.ActAdmin, methods: methods}
-			return
+			return nil
 		}
 		// Another question has the keys (or it's no merge commit refusal):
 		// the failure is its PR's note; ^X M again asks then.
 		done("couldn't "+prActVerb[msg.act]+" "+name+": "+transcript.CleanText(strings.TrimSpace(r.Err.Error())), true)
-		return
+		return nil
 	}
 	done(prActNoteFor(msg), false)
 	state.LogActivity("pr action: %s %s: done (%s); told %v; couldn't tell %v", msg.act, msg.url, landingLog[r.Landing], r.Told, r.TellErr)
 	if r.InfoOK {
 		m.takeActInfo(msg.url, r.Info)
 	}
+	if run.undo == 0 {
+		return nil
+	}
+	cmd, _ := m.finishUndoable(run.undo, prActDid[msg.act]+name, func(m *model) tea.Cmd { return m.undoPRAct(msg.url, msg.act) })
+	return cmd
 }
 
 // prActNoteFor is how an action that worked reads.

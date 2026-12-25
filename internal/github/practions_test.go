@@ -86,6 +86,7 @@ func TestActOnPRRunsGHThenTellsLiveOwners(t *testing.T) {
 
 func TestActOnPRFailureTellsNobody(t *testing.T) {
 	live, _, told := prActEnv(t, errors.New("exit status 1: Pull request is not mergeable"))
+	PRActLookup = func(u string) (map[string]PRInfo, error) { return map[string]PRInfo{u: {State: "OPEN"}}, nil }
 	for pid := range live {
 		claimAs(t, live, pid, claimA)
 	}
@@ -94,7 +95,7 @@ func TestActOnPRFailureTellsNobody(t *testing.T) {
 		t.Errorf("gh's failure comes back: %v", r.Err)
 	}
 	if len(*told) != 0 || r.InfoOK {
-		t.Errorf("nothing told or looked up after a failure: %q", *told)
+		t.Errorf("nobody told after a failure: %q", *told)
 	}
 }
 
@@ -291,5 +292,30 @@ func TestActOnPRIsOnlyMergedWhenGitHubSaysSo(t *testing.T) {
 	}
 	if g, why := inQueue.Status(); g != PRWaiting || why != QueuedToMerge {
 		t.Errorf("a queued PR isn't ready any more: %d %q", g, why)
+	}
+}
+
+// gh can fail after GitHub did what it was asked: the PR's own state decides.
+func TestActOnPRBelievesGitHubNotGh(t *testing.T) {
+	oldErr, oldEvery := mergeErrFor, mergeCheckEvery
+	mergeErrFor, mergeCheckEvery = 20*time.Millisecond, time.Millisecond
+	t.Cleanup(func() { mergeErrFor, mergeCheckEvery = oldErr, oldEvery })
+	for _, c := range []struct {
+		act  PRAction
+		err  string
+		now  PRInfo
+		fine bool
+	}{
+		{ActMerge, "timed out", PRInfo{State: "MERGED"}, true},
+		{ActMerge, "timed out", PRInfo{State: "OPEN"}, false},
+		{ActClose, "HTTP 502", PRInfo{State: "CLOSED"}, true},
+		{ActReopen, "exit status 1: the branch is gone", PRInfo{State: "CLOSED"}, false},
+		{ActReady, "unexpected EOF", PRInfo{State: "OPEN"}, true},
+	} {
+		prActEnv(t, errors.New(c.err))
+		PRActLookup = func(u string) (map[string]PRInfo, error) { return map[string]PRInfo{u: c.now}, nil }
+		if r := ActOnPR(c.act, claimA, ""); (r.Err == nil) != c.fine {
+			t.Errorf("%s, gh saying %q, now %s: %+v", c.act, c.err, c.now.State, r)
+		}
 	}
 }

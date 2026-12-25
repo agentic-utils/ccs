@@ -106,7 +106,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
 
 - A focused pane is like a popup: it owns the keyboard and takes single keys of its own.
 - The PR screen (^G, prscreen.go) is one: letters are its keys (`/` opens its filter box), Tab is its own (conversation and diff) rather than next-session-that-needs-you, and the ^X chords act on its selected PR
-- keys that read the right pane without moving the list (Space, b, ^D, ^U, n, p, ], [, t, Tab) work whether the list or the pane has the keys, as do m and M, which mark PRs to merge together, and a, x and c, which review the PR as the user on GitHub and always ask y/n first.
+- keys that read the right pane without moving the list (b, ^D, ^U, n, p, ], [, t, Tab) work whether the list or the pane has the keys (Space pages only in the pane: on the list it marks, as in ^O), as do m and M, which mark PRs to merge together, and a, x and c, which review the PR as the user on GitHub and always ask y/n first.
 - The held-prompt menu takes its keys as soon as its session is selected with the search empty and nothing else has the keyboard (`heldKeysActive`; never behind help, a popup or a chord): ↑/↓, j/k, digits (highlight only), Space, ←, Enter, n (a note, choosing a single-select's highlighted option), Esc (with ❯ on Other… every key but ↑/↓, Enter and Esc types in its field) (see 1) and T as Claude Code's own menu does (see 2)
   - (1) back to the list from any step, `menuLeft`, until → or selecting it again
     - ← goes back a question

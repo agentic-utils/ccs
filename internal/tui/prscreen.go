@@ -490,6 +490,10 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if cmd, ok := m.prReviewStart(k); ok {
 		return m, cmd
 	}
+	if k == " " && !sc.pane { // as in ^O; in the right pane it reads a page on
+		m.markPR()
+		return m, nil
+	}
 	if cmd, ok := m.prEitherKey(k); ok {
 		return m, cmd
 	}
@@ -502,7 +506,8 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // prEitherKey is a key that does the same with the keys on the list or on
 // the right pane: flipping the view, reading the right pane (a page, half a
 // page, file to file, hunk to hunk) and folding resolved threads, so a PR
-// can be read without leaving the list. ok is false for any other key.
+// can be read without leaving the list. Space is only the pane's: on the list
+// it marks. ok is false for any other key.
 func (m *model) prEitherKey(k string) (tea.Cmd, bool) {
 	sc := m.prScr
 	half := max(m.prBodyRows()/2, 1)
@@ -761,7 +766,7 @@ func (m model) prScreenHints() string {
 		if sc.pane {
 			pairs = []string{"↑↓", map[bool]string{true: "line", false: "scroll"}[m.prDiffView], keyTab, other}
 		} else {
-			pairs = []string{"↑↓", "move", keyTab, other, keyEnter, "into the " + here, "space/b", "page"}
+			pairs = []string{"↑↓", "move", keyTab, other, keyEnter, "into the " + here, "^D/^U", "scroll it"}
 		}
 		if m.prDiffView {
 			pairs = append(pairs, "n/p", "file", "]/[", "hunk")
@@ -1492,7 +1497,9 @@ func (m model) prScreenShortcuts() [][2]string {
 	if !sc.filtering {
 		out = append(out, [2]string{"", "reading the selected PR, from the list or the pane"})
 		add(keyTab, "flip between its conversation and its diff")
-		add("space b", "a page down / up")
+		if sc.pane {
+			add("space b", "a page down / up")
+		}
 		add("^D ^U", "half a page down / up")
 		add("n p", "the next / previous file in the diff (from the conversation, opens the diff)")
 		add("] [", "the next / previous hunk")
@@ -1506,7 +1513,11 @@ func (m model) prScreenShortcuts() [][2]string {
 	}
 	out = append(out, [2]string{"", "the selected PR"})
 	if !sc.filtering {
-		add("m", "mark it to merge with others, or unmark it (only a ready PR)")
+		mark := "space"
+		if sc.pane { // there space reads a page on
+			mark = "m"
+		}
+		add(mark, "mark it to merge with others, or unmark it (only a ready PR)")
 		add("M", "mark every ready PR shown, or unmark them")
 	}
 	if n := len(m.prMarks); n > 0 {

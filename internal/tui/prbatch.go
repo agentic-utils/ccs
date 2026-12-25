@@ -171,7 +171,10 @@ func (m model) markHints() string {
 	mark, all, merge := "space", "^X A", "^X M"
 	switch {
 	case m.prScr != nil:
-		mark, all = "m", "M"
+		all = "M"
+		if m.prScr.pane { // there space reads a page on
+			mark = "m"
+		}
 	case m.popChord:
 		all, merge = "A", "M"
 	}

@@ -89,7 +89,7 @@ func TestPRDetailsShowEachField(t *testing.T) {
 	if !strings.Contains(strip2(m.View()), "enter hide details") {
 		t.Errorf("the hint row says Enter hides them:\n%s", strip2(m.View()))
 	}
-	lines, _ := m.expandPR(m.linksShown()[m.linksCursor], m.linksView().width-1)
+	lines, _ := m.expandPR(m.linksShown()[m.linksCursor], m.linksView().prCols, m.linksView().width-1)
 	v := strings.Join(strings.Fields(strip2(strings.Join(lines, "\n"))), " ")
 	for _, s := range []string{
 		"title a made-up change with a title long enough to be cut on its one-line row, so only the details show all of it",
@@ -143,7 +143,7 @@ func TestPRDetailsMergedAndUnwatched(t *testing.T) {
 	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyEnter})
 	res, _ := m.Update(cmd())
 	m = res.(model)
-	lines, _ := m.expandPR(m.linksShown()[m.linksCursor], 80)
+	lines, _ := m.expandPR(m.linksShown()[m.linksCursor], m.linksView().prCols, 80)
 	v := strip2(strings.Join(lines, "\n"))
 	if !strings.Contains(v, "merged by builder (gh pr merge)") || strings.Contains(v, "owned by") || strings.Contains(v, "auto-merge") {
 		t.Errorf("how it merged, and nothing only an open PR has:\n%s", v)
@@ -155,7 +155,7 @@ func TestPRDetailsMergedAndUnwatched(t *testing.T) {
 	}
 
 	m.prs[hubPR] = github.PRInfo{State: "OPEN", MergeState: "BLOCKED", Review: "REVIEW_REQUIRED", Title: "made-up change"}
-	lines, _ = m.expandPR(m.linksShown()[m.linksCursor], 80)
+	lines, _ = m.expandPR(m.linksShown()[m.linksCursor], m.linksView().prCols, 80)
 	v = strip2(strings.Join(lines, "\n"))
 	if !strings.Contains(v, "review required") || !strings.Contains(v, "auto-merge off") || !strings.Contains(v, "owned by nobody") {
 		t.Errorf("GitHub's answer, with no watcher:\n%s", v)

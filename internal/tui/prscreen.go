@@ -251,7 +251,7 @@ func (m model) prScreenRows() []linkItem {
 	var out []linkItem
 	for _, it := range items {
 		r, _ := m.boardRow(it.url)
-		if transcript.QueryMatches(strings.ToLower(ansi.Strip(m.boardText(r, now))+" "+it.url), "", terms) {
+		if transcript.QueryMatches(strings.ToLower(ansi.Strip(m.boardText(r, now)+" "+shortTitle(m.prs[it.url])+" "+m.prShort(it.url, m.prs[it.url]))+" "+it.url), "", terms) {
 			out = append(out, it)
 		}
 	}
@@ -712,7 +712,7 @@ func (m model) prScreenView() string {
 	lw, pw := m.prListWidth(), m.prPaneWidth()
 	foot := m.prFootLines()
 	rows := max(m.height-2-len(foot), 4)
-	title := "\033[1mccs · your open PRs\033[0m \033[90m" + strconv.Itoa(len(m.board)) + " · " + ansi.Strip(m.boardStatus(m.width, time.Now())) + "\033[0m"
+	title := "\033[1mccs · your open PRs\033[0m \033[90m" + strconv.Itoa(len(m.boardItems())) + " · " + ansi.Strip(m.boardStatus(m.width, time.Now())) + "\033[0m"
 	if b := ghBackoff(time.Now()); len(b) > 0 {
 		title += " \033[33m· GitHub refusing: " + strings.Join(b, ", ") + "\033[0m"
 	}
@@ -815,7 +815,7 @@ func (m model) prListPane(width, rows int) (out []string, thumb, size int) {
 			disp = append(disp, row{" \033[90m─ " + it.section + " ─\033[0m", -1})
 		}
 		r, _ := m.boardRow(it.url)
-		first, second := m.boardLines(r, now)
+		first, second := m.boardLines(r, now, width-3) // the margin and the cursor's two columns
 		if i == cur {
 			mark := "\033[1m› "
 			if !sc.pane {
@@ -825,7 +825,7 @@ func (m model) prListPane(width, rows int) (out []string, thumb, size int) {
 		} else {
 			first = "  " + first
 		}
-		disp = append(disp, row{" " + first, i}, row{"    " + second, i})
+		disp = append(disp, row{" " + first, i}, row{"   " + second, i})
 	}
 	avail := max(rows-len(out), 1)
 	at := slices.IndexFunc(disp, func(r row) bool { return r.item == cur })

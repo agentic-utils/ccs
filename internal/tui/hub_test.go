@@ -41,7 +41,7 @@ func TestPopupTabs(t *testing.T) {
 		t.Fatalf("tabs %v: PRs, todos always, ideas, links; no artifacts tab with none", got)
 	}
 	v := strip2(m.View())
-	if m.linksTab != tabPRs || !strings.Contains(v, "PRs 1  todos 0  ideas 1  links 1") || !strings.Contains(v, "› ✓ r#7 ready to merge") {
+	if m.linksTab != tabPRs || !strings.Contains(v, "PRs 1  todos 0  ideas 1  links 1") || !strings.Contains(v, "› ✓ r#7  made-up change  ready to merge") {
 		t.Fatalf("the first ^O opens on PRs, the tab row naming each tab and its count:\n%s", v)
 	}
 	if len(m.links) != 1 || m.links[0].url != "https://github.com/o/r/pull/7" {

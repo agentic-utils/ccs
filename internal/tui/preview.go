@@ -1370,13 +1370,13 @@ func openLinkCmd(u string) tea.Cmd {
 // (no text) the child session it's listed under, from (childPRs). Rows with
 // a section come after those without, under a dim heading naming it,
 // drawn once before the first row of each section shown; within one, rows of
-// a group (a list's items from one child) come under a heading of their own
-// naming it and counting its groupN items.
+// a group (a list's items or the PRs from one child) come under a heading of
+// their own naming it and counting its groupN items.
 type linkItem struct {
 	disclosure               bool
 	url, text, from, section string
-	group                    string // the child's name, "(closed)" after it when it isn't running
-	groupN                   int
+	group                    string      // the child's name, "(closed)" after it when it isn't running
+	groupN                   int         // how many the child has
 	item                     *listDetail // a list tab's item, drawn in full while open or highlighted; nil on a link tab
 }
 
@@ -1437,14 +1437,13 @@ func (m model) visibleLinks() []linkItem {
 	return out
 }
 
-// linkText is how l reads in the ^O popup; a PR's is drawn from its status
-// now, so a lookup that lands while the popup is open shows.
+// linkText is what the ^O popup's filter matches of l besides its address:
+// its text as shown, or for a PR everything its row stands for
+// (prSearchText), from its status now, so a lookup that lands while the
+// popup is open counts.
 func (m model) linkText(l linkItem) string {
-	if l.text == "" && l.from != "" {
-		return "\033[90m" + transcript.CleanText(l.from) + " ·\033[39m " + m.prLinkText(l.url)
-	}
 	if l.text == "" {
-		return m.prLinkText(l.url)
+		return m.prSearchText(l)
 	}
 	return l.text
 }
@@ -1505,7 +1504,7 @@ func (m model) tabItems() []linkItem {
 // view (start, end). disp is the list's screen rows: i >= 0 is shown[i],
 // -(k+1) the heading heads[k]. A list tab's open items, and its
 // highlighted one, are drawn in full (expandItem), as is a PR whose details
-// are shown: full[i] is shown[i]'s lines (nil for a one-line row), one disp
+// are shown, and each PR takes two lines on a narrow screen (prCols.stacked): full[i] is shown[i]'s lines (nil for a one-line row), one disp
 // row each from first[i] on, and linkLine[i] the one its link is on (-1 for
 // none). at is first[cur].
 // linksPopup draws from it and the mouse hit-tests against it, so they never
@@ -1518,7 +1517,8 @@ type linksLayout struct {
 	full                         [][]string
 	first, linkLine              []int
 	at                           int
-	pad                          int // blank rows under the list, on a list tab whose items have notes
+	prCols                       prColumns // the PRs tab's columns
+	pad                          int       // blank rows under the list, on a list tab whose items have notes
 }
 
 // dispRows is shown's screen rows, and the first of each: each row, taking
@@ -1605,6 +1605,9 @@ func (m model) linksView() linksLayout {
 	l.shown = m.linksShown()
 	l.cur = min(max(m.linksCursor, 0), max(len(l.shown)-1, 0))
 	l.full, l.linkLine = make([][]string, len(l.shown)), make([]int, len(l.shown))
+	if isPRTab(m.linksTab) {
+		l.prCols = m.prColumnsFor(l.shown, l.width-3) // the scrollbar's column and the cursor's two kept free
+	}
 	more, moreCur := 0, 0 // lines notes add: the most any item's would, and the highlighted one's
 	for i, it := range l.shown {
 		if it.item != nil && it.item.item.Open() && it.item.item.Notes != "" && m.listPop != nil {
@@ -1627,7 +1630,9 @@ func (m model) linksView() linksLayout {
 			}
 			l.full[i], l.linkLine[i] = e.lines, e.link
 		case i == l.cur && m.prDetailRow(it): // Enter showed its details (prdetails.go)
-			l.full[i], l.linkLine[i] = m.expandPR(it, l.width-1)
+			l.full[i], l.linkLine[i] = m.expandPR(it, l.prCols, l.width-1)
+		case l.prCols.stacked && !it.disclosure:
+			l.full[i] = m.prRowDrawn(it, l.prCols, i == l.cur)
 		}
 	}
 	l.disp, l.first, l.heads = dispRows(l.shown, l.full)
@@ -1676,10 +1681,11 @@ func (m *model) moveLinks(n int) {
 // tab's items differ in height, so there it counts the lines drawn: the
 // cursor goes to the last item starting within a screenful of it, stopping
 // short of one taller than the list, which then pages within itself, so
-// nothing is passed over unseen. The other tabs move as many rows.
+// nothing is passed over unseen; so do stacked PRs. The other tabs move as
+// many rows.
 func (m *model) pageLinks(dir int) {
 	l := m.linksView()
-	if !isListTab(m.linksTab) || len(l.shown) == 0 {
+	if !isListTab(m.linksTab) && !l.prCols.stacked || len(l.shown) == 0 {
 		m.moveLinks(dir * l.rows)
 		return
 	}
@@ -1910,9 +1916,11 @@ func (m model) linkTabBody(l linksLayout) string {
 			row = ansi.Truncate(l.heads[-d-1], rowW, "…") + "\033[0m"
 		} else if l.full[d] != nil {
 			row = l.full[d][r-l.first[d]]
+		} else if isPRTab(m.linksTab) && !shown[d].disclosure {
+			row = m.prRowDrawn(shown[d], l.prCols, d == cur)[0]
 		} else {
 			it := shown[d]
-			text := m.linkText(it)
+			text := it.text
 			addr := strings.TrimPrefix(strings.TrimPrefix(it.url, "https://"), "http://")
 			if p, err := fileLinkPath(it.url); err == nil {
 				addr = transcript.CleanText(p) // where enter reveals it, %20 decoded

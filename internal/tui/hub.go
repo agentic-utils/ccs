@@ -16,8 +16,8 @@ import (
 
 // The ^O popup: everything the selected session has to open or keep, a tab
 // each, in popTabs' order: its PRs (its own and its children's open ones,
-// each child's row starting with its name, then its own merged and closed
-// under a "done" heading: prLinks), its lists to read (todos always, so the
+// each child's under a heading naming it, then its own merged and closed
+// folded away: prLinks), its lists to read (todos always, so the
 // popup always has a tab, then ideas and any other it has: its own items,
 // then its children's open ones: listTabRows), the links drawn in the
 // preview that no other tab lists, and its artifacts. A tab with nothing in
@@ -48,6 +48,7 @@ const (
 type linkTab struct {
 	finishedOpen bool
 	items        []linkItem
+	nameW        int // the PRs tab's widest repo#N
 	filter       string
 	cursor, top  int
 }
@@ -66,7 +67,7 @@ func (m *model) openPopup() {
 			links = append(links, l)
 		}
 	}
-	m.linkTabs = map[string]*linkTab{tabPRs: {items: prs}, tabLinks: {items: links}, tabArtifacts: {items: arts}}
+	m.linkTabs = map[string]*linkTab{tabPRs: {items: prs, nameW: prNameWidth(prs)}, tabLinks: {items: links}, tabArtifacts: {items: arts}}
 	m.listPop, m.listsWhy = nil, ""
 	switch o := listOwner(conv); {
 	case conv.Kind == transcript.KindSubagent:

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -477,6 +478,14 @@ func twoPRModel(t *testing.T) (model, string) {
 	return openPop(m), other
 }
 
+// rowSays: the line of v that has row also has status, in its column.
+func rowSays(v, row, status string) bool {
+	return slices.ContainsFunc(strings.Split(v, "\n"), func(l string) bool {
+		_, after, ok := strings.Cut(l, row)
+		return ok && strings.Contains(after, status)
+	})
+}
+
 // rowTo moves ^O's highlight onto u.
 func rowTo(t *testing.T, m model, u string) model {
 	t.Helper()
@@ -507,7 +516,7 @@ func TestPRActionsOnTwoPRsRunAtOnceAndFinishInEitherOrder(t *testing.T) {
 		t.Fatalf("a merge on another PR starts while the first runs: %v %v %q", first != nil, second != nil, m.prActNote)
 	}
 	v := strip2(m.View())
-	if !strings.Contains(v, "r#7 merging…") || !strings.Contains(v, "r#8 merging…") {
+	if !rowSays(v, "✓ r#7", "merging…") || !rowSays(v, "✓ r#8", "merging…") {
 		t.Errorf("each PR's row says it's merging:\n%s", v)
 	}
 	if !strings.Contains(v, "r#8: merging…") {
@@ -519,7 +528,7 @@ func TestPRActionsOnTwoPRsRunAtOnceAndFinishInEitherOrder(t *testing.T) {
 	if !acting(m, hubPR) || acting(m, other) || m.prs[other].State != "MERGED" || m.prs[hubPR].State != "OPEN" {
 		t.Fatalf("only the second is done: %+v", m.prActing)
 	}
-	if v := strip2(m.View()); !strings.Contains(v, "r#8 merged; told worker") || !strings.Contains(v, "r#7 merging…") {
+	if v := strip2(m.View()); !strings.Contains(v, "r#8 merged; told worker") || !rowSays(v, "✓ r#7", "merging…") {
 		t.Errorf("the second's outcome shows on its row's line, the first still merging:\n%s", v)
 	}
 	res, _ = m.Update(first())

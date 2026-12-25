@@ -16,7 +16,10 @@ import (
 // same list as ? help (shortcuts), filtered by the search's word rule.
 // Enter closes it and replays the action's keys through Update, so the
 // action runs exactly as its key would, y/n questions included; the palette
-// has no action code of its own.
+// has no action code of its own. The exception is a row that acts on one of
+// ^O's PRs (palettePRs): it stops at the PRs tab, since replaying the rest
+// would act on whichever PR came first, a merge included, without the user
+// having seen which.
 
 // paletteKey is the palette's own key, as shortcuts lists it.
 const paletteKey = "^T F"
@@ -29,10 +32,24 @@ const historyKeys = "Alt+←→"
 // (in memory only) to list first while its filter is empty.
 const paletteRecentMax = 8
 
+// popPRs starts the keys that act in ^O's PRs tab, as shortcuts lists them.
+const popPRs = "^O ^X "
+
+// palettePRs is each of those that acts on one PR: what its row says, and
+// what its chord does as the PRs tab says it once there.
+var palettePRs = map[string][2]string{
+	popPRs + "M": {"merge a PR: choose it in ^O, then ^X M", "merges it"},
+	popPRs + "D": {"draft a PR or mark it ready: choose it in ^O, then ^X D", "turns it to a draft, or back to ready"},
+	popPRs + "C": {"close or reopen a PR: choose it in ^O, then ^X C", "closes or reopens it"},
+	popPRs + "O": {"open a PR in the browser: choose it in ^O, then ^X O", "opens it in the browser"},
+	popPRs + "S": {"go to a PR's session: choose it in ^O, then ^X S", "goes to the session that owns it"},
+}
+
 // paletteRow is one action: its key as ? help shows it, what it does, and
 // the keys that run it.
 type paletteRow struct {
 	key, what string
+	help      string // ? help's words for it, when what isn't them: the filter finds it by either
 	seq       []tea.KeyMsg
 }
 
@@ -81,8 +98,13 @@ func paletteSeq(label string) []tea.KeyMsg {
 // replay can run, the palette's own key left out), the recently run first.
 func (m model) paletteRows() []paletteRow {
 	var rows []paletteRow
+	prs := m.needs == nil && len(m.filtered) > 0 && len(m.prLinks(m.filtered[m.cursor].conv)) > 0
 	for _, s := range m.shortcuts() {
-		if s[0] == "" || s[0] == paletteKey {
+		if s[0] == "" || s[0] == paletteKey || strings.HasPrefix(s[0], popPRs) && !prs {
+			continue
+		}
+		if pr, ok := palettePRs[s[0]]; ok {
+			rows = append(rows, paletteRow{key: s[0], what: pr[0], help: s[1], seq: paletteSeq("^O")})
 			continue
 		}
 		if s[0] == historyKeys { // two actions on one help line: a row each
@@ -114,7 +136,7 @@ func (m model) paletteShown() []paletteRow {
 		return rows
 	}
 	return slices.DeleteFunc(rows, func(r paletteRow) bool {
-		return !transcript.QueryMatches(strings.ToLower(r.what+" "+r.key), "", terms)
+		return !transcript.QueryMatches(strings.ToLower(r.what+" "+r.help+" "+r.key), "", terms)
 	})
 }
 
@@ -193,6 +215,9 @@ func (m model) runPaletteRow(r paletteRow) (tea.Model, tea.Cmd) {
 	if len(m.paletteRecent) > paletteRecentMax {
 		m.paletteRecent = m.paletteRecent[:paletteRecentMax]
 	}
+	if strings.HasPrefix(r.key, popPRs) {
+		m.popLast = tabPRs // not the tab ^O was last on
+	}
 	var cur tea.Model = m
 	var cmds []tea.Cmd
 	for _, km := range r.seq {
@@ -200,7 +225,24 @@ func (m model) runPaletteRow(r paletteRow) (tea.Model, tea.Cmd) {
 		cur, cmd = cur.(model).Update(km)
 		cmds = append(cmds, cmd)
 	}
+	if pr, ok := palettePRs[r.key]; ok {
+		if m = cur.(model); m.linksOpen && m.linksTab == tabPRs {
+			m.linksNavigating = true // a row is chosen: ↓ goes to the next
+			m.prActNote = "nothing done yet: ↑↓ to the PR, then " + strings.TrimPrefix(r.key, "^O ") + " " + pr[1]
+			cur = m
+		}
+	}
 	return cur, tea.Batch(cmds...)
+}
+
+// paletteOn is what the session actions act on, for the title: the popup
+// covers most of a small screen, the selected row with it. On the needs-you
+// screen a PR's rows name it themselves.
+func (m model) paletteOn() string {
+	if len(m.filtered) == 0 || m.needs != nil && m.needsNoSession() {
+		return ""
+	}
+	return " · on " + transcript.GetTopic(m.filtered[m.cursor].conv)
 }
 
 // palettePopup draws the palette: the filter box, then a row per action,
@@ -214,7 +256,7 @@ func (m model) palettePopup() string {
 	start := min(m.paletteTop, max(len(shown)-rows, 0))
 	end := min(start+rows, len(shown))
 	var b strings.Builder
-	b.WriteString("\033[1mcommands\033[0m\n")
+	b.WriteString("\033[1mcommands\033[22m" + ansi.Truncate(m.paletteOn(), width-len("commands"), "…") + "\033[0m\n")
 	in := m.paletteInput
 	in.Width = width - 4
 	b.WriteString(in.View() + "\n\n")

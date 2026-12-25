@@ -46,7 +46,7 @@ read_before: changing ^T B, web.go, webansi.go, webmenu.go or webui/
 - Clicks the TUI answers go as the key that does the same: the summary line (head's first) presses ^X F, and the account email (`webSnap.acct`, from `accountSpan` at the page's width, only with cswap) ^T U
 - links are `<a>`s and the wheel scrolls each pane natively.
 - The page's theme is the system's or the footer button's pick (`data-theme`, localStorage).
-- `webPresses` turns a help entry's key into presses for the page's keys panel.
+- `webPresses` turns a help entry's key into presses for the page's keys panel; a ^O ^X entry presses ^O alone, as the rest would act on a PR not chosen yet.
 - Every request is under `/p/<token>/` (`strip`), Host-checked (`webLocalHost`), and every POST needs Origin, Sec-Fetch-Site, `X-CCS-CSRF` (`csrfFor`) and JSON (`postRefusal`, `webBody`), rate-limited (`webLimit`).
 - Tests stub `webOpen`
 - `webDefault` is a var for them

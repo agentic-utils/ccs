@@ -155,4 +155,6 @@ read_before: changing any key, chord, hint, --help or ? popup entry
 - `paletteRecent` (memory only, `paletteRecentMax`) puts recently run ones first.
 - Enter (`runPaletteRow`) closes it and replays the keys through `Update`, so an action runs exactly as its key does, y/n included
 - the palette has no action code of its own.
+- A row must never act on something the user hasn't seen: one for a PR of the session's (`palettePRs`, ^O ^X M/D/C/O/S) stops at ^O's PRs tab with a row chosen and a note naming the chord to press, since replaying it all acted on whichever PR came first. ^O ^X A (marking) still runs, always in the PRs tab.
+  - Those rows are left out for a session with no PRs, the needs-you screen's name their PR, and the title names the selected session (`paletteOn`), since the popup covers a small screen.
 - ^T F while it's open starts a ^T chord that closes it

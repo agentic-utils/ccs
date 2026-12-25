@@ -256,19 +256,25 @@ func (m *model) applyPRBatch(msg prBatchMsg) tea.Cmd {
 		ended = true
 	default:
 	}
-	was := b.prs
-	b.prs = b.run.Progress()
-	for i, p := range b.prs {
-		if p.State.Ended() && p.InfoOK && !was[i].State.Ended() {
-			m.takeActInfo(p.URL, p.Info)
-		}
-	}
+	m.readBatch(b)
 	if !ended {
 		return batchWait(b)
 	}
 	activeMerges.CompareAndSwap(b.run, nil)
 	b.phase, b.shown, b.top = batchDone, time.Now(), 0
 	return nil
+}
+
+// readBatch reads how the run stands and keeps GitHub's answer for each PR
+// that has ended since the last read, or before the first.
+func (m *model) readBatch(b *prBatch) {
+	was := b.prs
+	b.prs = b.run.Progress()
+	for i, p := range b.prs {
+		if p.State.Ended() && p.InfoOK && (was == nil || !was[i].State.Ended()) {
+			m.takeActInfo(p.URL, p.Info)
+		}
+	}
 }
 
 // batchKey takes every key while the merge popup is open.
@@ -311,7 +317,8 @@ func (m model) batchKey(k string) (tea.Model, tea.Cmd) {
 			clear(m.prMarks)
 			b.run = github.StartMerges(b.plan, prActMax)
 			activeMerges.Store(b.run)
-			b.prs, b.phase, b.shown, b.top = b.run.Progress(), batchRunning, time.Now(), 0
+			m.readBatch(b)
+			b.phase, b.shown, b.top = batchRunning, time.Now(), 0
 			return m, batchWait(b)
 		}
 	case batchRunning:

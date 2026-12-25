@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentic-utils/ccs/internal/state"
 )
@@ -239,5 +240,56 @@ func TestMergeCommitsRefused(t *testing.T) {
 	}
 	if MergeCommitsRefused(errors.New("exit status 1: Pull request is not mergeable")) || MergeCommitsRefused(nil) {
 		t.Error("anything else isn't")
+	}
+}
+
+// On a repo with a merge queue gh pr merge says yes and only queues the PR:
+// ccs says so, and never tells the owner to clean up before it has merged.
+func TestActOnPRIsOnlyMergedWhenGitHubSaysSo(t *testing.T) {
+	live, _, told := prActEnv(t, nil)
+	for pid := range live {
+		claimAs(t, live, pid, claimA)
+	}
+	oldEvery, oldFor := mergeCheckEvery, mergeCheckFor
+	mergeCheckEvery, mergeCheckFor = time.Millisecond, 20*time.Millisecond
+	t.Cleanup(func() { mergeCheckEvery, mergeCheckFor = oldEvery, oldFor })
+	open := PRInfo{State: "OPEN", MergeState: "CLEAN"}
+	inQueue, joining := open, open
+	inQueue.Queued, inQueue.HasQueue = true, true
+	joining.HasQueue = true
+	for _, c := range []struct {
+		name string
+		act  PRAction
+		info PRInfo
+		err  error
+		want Landing
+		says string
+	}{
+		{"queued", ActMerge, inQueue, nil, LandingQueued, "hasn't merged yet"},
+		{"joining the queue", ActMerge, joining, nil, LandingQueued, "hasn't merged yet"},
+		{"auto-merge that queued it", ActAutoMerge, inQueue, nil, LandingQueued, "hasn't merged yet"},
+		{"auto-merge waiting on checks", ActAutoMerge, joining, nil, Landed, "turned on auto-merge"},
+		{"still open, no queue", ActMerge, open, nil, LandingUnseen, "Check that it has"},
+		{"admin, still open", ActAdmin, joining, nil, LandingUnseen, "Check that it has"},
+		{"GitHub couldn't be asked", ActMerge, PRInfo{}, errors.New("timed out"), LandingUnseen, "Check that it has"},
+		{"merged", ActMerge, PRInfo{State: "MERGED"}, nil, Landed, "Clean up"},
+	} {
+		*told = nil
+		PRActLookup = func(u string) (map[string]PRInfo, error) {
+			if c.err != nil {
+				return nil, c.err
+			}
+			return map[string]PRInfo{u: c.info}, nil
+		}
+		r := ActOnPR(c.act, claimA, "")
+		if r.Err != nil || r.Landing != c.want {
+			t.Errorf("%s: %+v, want landing %d", c.name, r, c.want)
+		}
+		if len(*told) != 1 || !strings.Contains((*told)[0], c.says) {
+			t.Errorf("%s: the owner is told %q, want %q", c.name, *told, c.says)
+		}
+	}
+	if g, why := inQueue.Status(); g != PRWaiting || why != QueuedToMerge {
+		t.Errorf("a queued PR isn't ready any more: %d %q", g, why)
 	}
 }

@@ -352,3 +352,17 @@ func TestQuittingWaitsForTheMergeUnderWay(t *testing.T) {
 		t.Errorf("the one under way is seen through, the other left alone: %v %+v", ran(), p)
 	}
 }
+
+func TestMergeResultsNameTheQueued(t *testing.T) {
+	m := batchModel(t)
+	m.prBatch = &prBatch{phase: batchDone, prs: []github.MergeProgress{
+		{MergeItem: github.MergeItem{URL: hubPR}, State: github.MergeInQueue},
+		{MergeItem: github.MergeItem{URL: batchTwo}, State: github.MergeMerged},
+	}}
+	v := strip2(m.batchPopup())
+	for _, s := range []string{"1 PR merged, 1 queued to merge", "r#7 queued to merge: GitHub merges it"} {
+		if !strings.Contains(v, s) {
+			t.Errorf("the results say %q:\n%s", s, v)
+		}
+	}
+}

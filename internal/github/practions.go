@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/transcript"
@@ -188,13 +189,36 @@ func (a PRAction) Done() string {
 // PRActResult is what ActOnPR did: Err is gh's failure (the PR unchanged as
 // far as ccs knows); Info is the PR as GitHub tells it straight after, ok
 // false when that lookup failed; Told the owning sessions told of it and
-// TellErr the notices that couldn't be sent.
+// TellErr the notices that couldn't be sent. Landing is how far a merge got.
 type PRActResult struct {
 	Err     error
+	Landing Landing
 	Info    PRInfo
 	InfoOK  bool
 	Told    []string
 	TellErr []string
+}
+
+// Landing is how far a merge gh accepted has got, by GitHub's word: gh also
+// says yes when the PR only joined a merge queue.
+type Landing int
+
+const (
+	Landed        Landing = iota // merged (or the action is no merge)
+	LandingQueued                // in its base's merge queue, or joining it once its checks pass
+	LandingUnseen                // GitHub still shows it open, or couldn't be asked
+)
+
+// landingOf is how far a merge gh accepted got, from GitHub's answer since
+// (ok: it gave one).
+func landingOf(p PRInfo, ok bool) Landing {
+	switch {
+	case ok && p.State == "MERGED":
+		return Landed
+	case ok && p.State == "OPEN" && (p.Queued || p.HasQueue):
+		return LandingQueued
+	}
+	return LandingUnseen
 }
 
 // ActOnPR runs a on the PR at url with gh (a merge landing by method, "" a
@@ -217,10 +241,27 @@ func ActOnPR(a PRAction, url string, method MergeMethod) PRActResult {
 		r.Err = err
 		return r
 	}
-	if infos, err := PRActLookup(url); err == nil {
-		r.Info, r.InfoOK = infos[url]
+	for end := time.Now().Add(mergeCheckFor); ; time.Sleep(mergeCheckEvery) {
+		if infos, err := PRActLookup(url); err == nil {
+			r.Info, r.InfoOK = infos[url]
+		}
+		switch a {
+		case ActMerge:
+			r.Landing = landingOf(r.Info, r.InfoOK)
+		case ActAdmin: // goes past the queue, so open is only not seen yet
+			if r.Landing = LandingUnseen; r.InfoOK && r.Info.State == "MERGED" {
+				r.Landing = Landed
+			}
+		case ActAutoMerge: // a PR that could merge at once joins the queue
+			if r.InfoOK && r.Info.Queued {
+				r.Landing = LandingQueued
+			}
+		}
+		if r.Landing != LandingUnseen || !time.Now().Before(end) {
+			break
+		}
 	}
-	r.Told, r.TellErr = tellOwners(a, url, method)
+	r.Told, r.TellErr = tellOwners(a, url, method, r.Landing)
 	return r
 }
 
@@ -244,8 +285,15 @@ const (
 )
 
 // PRActionText is what an owning session is told; method is how a merge
-// landed ("" a merge commit).
-func PRActionText(a PRAction, url string, method MergeMethod) string {
+// landed ("" a merge commit), and landing how far it got: only one GitHub
+// says has merged is called merged, since the session then cleans up.
+func PRActionText(a PRAction, url string, method MergeMethod, landing Landing) string {
+	switch landing {
+	case LandingQueued:
+		return fmt.Sprintf("The user queued %s to merge from ccs. It hasn't merged yet: GitHub merges it by itself once the merge queue's checks pass, or drops it from the queue if they fail. Keep its branch and worktree until it has merged.", url)
+	case LandingUnseen:
+		return fmt.Sprintf("The user asked GitHub to merge %s from ccs, but GitHub hasn't shown it merged yet. Check that it has before you clean up its branch or worktree.", url)
+	}
 	how := ""
 	if a.IsMerge() && method != "" && method != MethodMerge {
 		how = " (" + string(method) + ", since the repo allows no merge commits)"
@@ -294,14 +342,14 @@ var SendPRNotice = func(c PRClaim, text string) error {
 
 // tellOwners sends PRActionText to each live session claiming url, once per
 // session; told names those reached, failed says who wasn't and why.
-func tellOwners(a PRAction, url string, method MergeMethod) (told, failed []string) {
+func tellOwners(a PRAction, url string, method MergeMethod, landing Landing) (told, failed []string) {
 	claims := LoadClaims().Claims[url]
 	if len(claims) == 0 {
 		return nil, nil
 	}
 	live := LiveByPID()
 	seen := map[string]bool{}
-	text := PRActionText(a, url, method)
+	text := PRActionText(a, url, method, landing)
 	for _, c := range claims {
 		if !claimLive(c, live) {
 			continue

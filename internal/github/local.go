@@ -31,7 +31,7 @@ import (
 type ghAct struct {
 	Session string    // the session's id; a subagent's is its parent's
 	Merge   bool      // gh pr merge, else gh pr create
-	Auto    bool      // gh pr merge --auto: GitHub merges it later
+	Auto    bool      // gh pr merge --auto, or one that only queued it (queuedByGH): GitHub merges it later
 	At      time.Time // when it was called
 	Done    time.Time // when its result came back; zero while it runs
 	Failed  bool      // the result was an error (refused, denied, failed)
@@ -47,6 +47,11 @@ type ghAct struct {
 	// at maxActText. A PR it names is an inferred merge (means).
 	Text string
 }
+
+// queuedByGH is in what gh pr merge prints, a terminal or not, when the base
+// has a merge queue and it was given a merge method: it then queues the PR
+// and merges nothing itself.
+const queuedByGH = "is set by the merge queue"
 
 // maxActText caps ghAct.Text and a script's text kept in localFile.merges.
 const maxActText = 32 << 10
@@ -310,6 +315,9 @@ func (f *localFile) tools(line []byte) {
 			for _, i := range f.pending[b.ToolUseID] {
 				a := &f.acts[i]
 				a.Done, a.Failed = at, b.IsError
+				if a.Merge && strings.Contains(out, queuedByGH) {
+					a.Auto = true // it only joined the merge queue: GitHub merges it later
+				}
 				// A create's PR is the one it printed, or the one Claude Code
 				// recorded it creating (opener weighs each); a merge that names
 				// none (a shell variable) may still have printed the one it meant.
@@ -711,7 +719,7 @@ func (l *localActs) means(a *ghAct, p *WatchedPR) (sure, inferred bool) {
 // Merge attributions, as the merged event's merge field says them.
 const (
 	MergeLocal    = "local"      // a local session ran gh pr merge when it merged
-	MergeAuto     = "auto_merge" // a local session ran gh pr merge --auto, and GitHub merged it later
+	MergeAuto     = "auto_merge" // a local session ran gh pr merge --auto or queued it, and GitHub merged it later
 	MergeNotLocal = "not_local"  // no local session's gh pr merge accounts for it: the browser, a cloud routine, the API
 )
 

@@ -500,6 +500,19 @@ func TestLocalActsFindHowAPRMerged(t *testing.T) {
 	}
 }
 
+// gh pr merge on a base with a merge queue only queues the PR; GitHub merges
+// it minutes later, and it's still that session's merge.
+func TestLocalActsCreditAQueuedMerge(t *testing.T) {
+	localWorld(t)
+	now := time.Now().Truncate(time.Second)
+	p := &WatchedPR{URL: "https://github.com/o/r/pull/4", Repo: "o/r", Number: 4}
+	say(t, "p/s-alpha.jsonl", named("alpha"), prLink(p.URL),
+		ran("t1", "gh pr merge 4 --merge", now), answered("t1", "! The merge strategy for main is set by the merge queue", false, now.Add(time.Second)))
+	if by, how := LocalActs(now).merger(p, now.Add(10*time.Minute)); by == nil || by.Name != "alpha" || how != MergeAuto {
+		t.Errorf("alpha queued it: %+v %q", by, how)
+	}
+}
+
 // A session that links a PR and, seconds after it merged in the browser,
 // searched a file for the words "gh pr merge" didn't merge it.
 func TestLocalActsIgnoreAMergeOnlyMentioned(t *testing.T) {

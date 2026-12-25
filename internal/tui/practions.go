@@ -208,7 +208,7 @@ func mergeKind(p github.PRInfo) (kind, why string) {
 	switch {
 	case g == github.PRReady, strings.HasPrefix(why, "optional checks failing"):
 		return "merge", why
-	case why == "conflicts":
+	case why == "conflicts", why == github.QueuedToMerge:
 		return "", why
 	case g == github.PRFix, why == "review required", why == github.StaleApproval, why == "blocked":
 		return "admin merge", why
@@ -537,6 +537,8 @@ func (m model) prActKeyWith(key string, merges *github.RepoMerges, unknown bool)
 			return why("a draft: ^X D marks it ready first")
 		case held == "conflicts":
 			return why("conflicts with its base: resolve them first")
+		case held == github.QueuedToMerge:
+			return why("already queued to merge: GitHub merges it once the queue's checks pass")
 		}
 		return why("already " + strings.ToLower(p.State))
 	case "draft":
@@ -634,7 +636,13 @@ func (m *model) applyPRAct(msg prActDoneMsg) {
 		return
 	}
 	note := name + " " + msg.act.Done()
-	if msg.act.IsMerge() && msg.method != "" && msg.method != github.MethodMerge {
+	switch r.Landing {
+	case github.LandingQueued:
+		note = name + " " + github.QueuedToMerge + ": GitHub merges it once the queue's checks pass"
+	case github.LandingUnseen:
+		note = name + ": gh accepted the merge, but GitHub hasn't shown it merged yet"
+	}
+	if msg.act.IsMerge() && r.Landing == github.Landed && msg.method != "" && msg.method != github.MethodMerge {
 		note += " (" + string(msg.method) + ")"
 	}
 	if len(r.Told) > 0 {
@@ -644,11 +652,14 @@ func (m *model) applyPRAct(msg prActDoneMsg) {
 		note += "; couldn't tell " + strings.Join(r.TellErr, "; ")
 	}
 	done(note, false)
-	state.LogActivity("pr action: %s %s: done; told %v; couldn't tell %v", msg.act, msg.url, r.Told, r.TellErr)
+	state.LogActivity("pr action: %s %s: done (%s); told %v; couldn't tell %v", msg.act, msg.url, landingLog[r.Landing], r.Told, r.TellErr)
 	if r.InfoOK {
 		m.takeActInfo(msg.url, r.Info)
 	}
 }
+
+// landingLog is how far a merge got, for the activity log.
+var landingLog = map[github.Landing]string{github.Landed: "as asked", github.LandingQueued: github.QueuedToMerge, github.LandingUnseen: "not seen merged yet"}
 
 // takeActInfo stores u's state as GitHub gave it straight after an action
 // here, kept over older answers (staleAfterAct); a PR that has ended loses

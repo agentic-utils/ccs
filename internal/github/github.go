@@ -4044,8 +4044,13 @@ type PRInfo struct {
 	BaseRef         string `json:",omitempty"`
 	AutoMerge       bool   `json:",omitempty"`
 	AutoMergeMethod string `json:",omitempty"`
-	CreatedAt       string `json:",omitempty"`
-	UpdatedAt       string `json:",omitempty"`
+	// Queued: it's in its base's merge queue, so GitHub tests it with those
+	// ahead of it and then merges it, or drops it. HasQueue: its base has a
+	// merge queue, so gh pr merge only ever queues it.
+	Queued    bool   `json:",omitempty"`
+	HasQueue  bool   `json:",omitempty"`
+	CreatedAt string `json:",omitempty"`
+	UpdatedAt string `json:",omitempty"`
 
 	// Watched: ccs watch's record of it, when the answer came from the
 	// watcher's state (fromWatch): Status is then the watcher's verdict.
@@ -4158,6 +4163,10 @@ func (p PRInfo) reviewStands() bool {
 	return p.Review != "REVIEW_REQUIRED" && p.Review != "CHANGES_REQUESTED" && !p.StaleApproval
 }
 
+// QueuedToMerge is Status's word for a PR in a merge queue: GitHub merges it
+// by itself, or drops it from the queue.
+const QueuedToMerge = "queued to merge"
+
 // Status is p's group and what to say about it. GitHub's mergeStateStatus is
 // the verdict on "ready to merge" (branch protection, required checks and
 // reviews); the rest only explains why not.
@@ -4177,6 +4186,8 @@ func (p PRInfo) Status() (int, string) {
 		return w.status()
 	case p.Draft:
 		return PRWaiting, "draft"
+	case p.Queued:
+		return PRWaiting, QueuedToMerge
 	case p.MergeState == "DIRTY":
 		return PRFix, "conflicts"
 	case p.MergeState == "UNSTABLE" && len(p.Failing) > 0:
@@ -4398,7 +4409,7 @@ func queryPRs(gh string, urls []string, comments bool) (map[string]PRInfo, error
 	q.WriteString("query{viewer{login} ")
 	for i, u := range urls {
 		p := transcript.PRURL.FindStringSubmatch(u) // validated when parsed; owner and repo are [A-Za-z0-9_.-]
-		fmt.Fprintf(&q, `p%d:repository(owner:%q,name:%q){pullRequest(number:%s){number title state isDraft mergeStateStatus reviewDecision headRefOid headRefName baseRefName createdAt updatedAt autoMergeRequest{mergeMethod} latestOpinionatedReviews(first:30){nodes{state author{login} commit{oid}}} reviewThreads(first:100){totalCount nodes{%s}} commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:50){nodes{...on CheckRun{name conclusion startedAt} ...on StatusContext{context state}}}}}}}}}`, i, p[1], p[2], p[3], threadNode)
+		fmt.Fprintf(&q, `p%d:repository(owner:%q,name:%q){pullRequest(number:%s){number title state isDraft mergeStateStatus reviewDecision headRefOid headRefName baseRefName createdAt updatedAt autoMergeRequest{mergeMethod} isInMergeQueue isMergeQueueEnabled latestOpinionatedReviews(first:30){nodes{state author{login} commit{oid}}} reviewThreads(first:100){totalCount nodes{%s}} commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:50){nodes{...on CheckRun{name conclusion startedAt} ...on StatusContext{context state}}}}}}}}}`, i, p[1], p[2], p[3], threadNode)
 	}
 	q.WriteString("}")
 	if until, ok := limitedUntil("graphql", time.Now()); ok { // the shared backoff (ghCall)
@@ -4434,6 +4445,8 @@ func queryPRs(gh string, urls []string, comments bool) (map[string]PRInfo, error
 				CreatedAt        string
 				UpdatedAt        string
 				AutoMergeRequest *struct{ MergeMethod string }
+
+				IsInMergeQueue, IsMergeQueueEnabled bool
 				// Each reviewer's latest approval, request for changes or
 				// dismissal, with the commit it reviewed.
 				LatestOpinionatedReviews struct {
@@ -4500,6 +4513,7 @@ func queryPRs(gh string, urls []string, comments bool) (map[string]PRInfo, error
 		pr := r.PullRequest
 		info := PRInfo{Number: pr.Number, Title: transcript.CleanText(pr.Title), State: pr.State, Draft: pr.IsDraft, MergeState: pr.MergeStateStatus, Review: pr.ReviewDecision,
 			HeadRef: transcript.CleanText(pr.HeadRefName), Head: transcript.CleanText(pr.HeadRefOid), BaseRef: transcript.CleanText(pr.BaseRefName), CreatedAt: transcript.CleanText(pr.CreatedAt), UpdatedAt: transcript.CleanText(pr.UpdatedAt)}
+		info.Queued, info.HasQueue = pr.IsInMergeQueue, pr.IsMergeQueueEnabled
 		if a := pr.AutoMergeRequest; a != nil {
 			info.AutoMerge, info.AutoMergeMethod = true, strings.ToLower(transcript.CleanText(a.MergeMethod))
 		}

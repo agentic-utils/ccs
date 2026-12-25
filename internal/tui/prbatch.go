@@ -427,6 +427,9 @@ func (m model) batchText(b *prBatch, width int) (title string, lines, keys []str
 		counts[p.State]++
 	}
 	title = prs(counts[github.MergeMerged]) + " merged"
+	if n := counts[github.MergeInQueue]; n > 0 {
+		title += fmt.Sprintf(", %d queued to merge", n)
+	}
 	if n := counts[github.MergeFailed]; n > 0 {
 		title += fmt.Sprintf(", %d failed", n)
 	}
@@ -443,9 +446,11 @@ func (m model) batchText(b *prBatch, width int) (title string, lines, keys []str
 	for _, l := range b.plan.Left {
 		entry("- ", "", github.PRName(l.URL)+" left out: "+l.Why)
 	}
-	for _, p := range b.prs {
-		if p.State == github.MergeMerged {
-			entry(batchLine(p))
+	for _, s := range []github.MergeState{github.MergeInQueue, github.MergeMerged} {
+		for _, p := range b.prs {
+			if p.State == s {
+				entry(batchLine(p))
+			}
 		}
 	}
 	return title, lines, []string{keyEnter + "/" + keyEsc, "close"}
@@ -460,15 +465,18 @@ func batchLine(p github.MergeProgress) (lead, style, text string) {
 		return "› ", "", name + ": asking GitHub again…"
 	case github.MergeMerging:
 		return "› ", "\033[1m", name + ": merging…"
-	case github.MergeMerged:
-		text = name + " merged"
+	case github.MergeMerged, github.MergeInQueue:
+		lead, style, text = "✓ ", "\033[32m", name+" merged"
+		if p.State == github.MergeInQueue {
+			lead, style, text = "◷ ", "\033[33m", name+" queued to merge: GitHub merges it once the queue's checks pass"
+		}
 		if len(p.Told) > 0 {
 			text += "; told " + strings.Join(p.Told, ", ")
 		}
 		if len(p.TellErr) > 0 {
 			text += "; couldn't tell " + strings.Join(p.TellErr, "; ")
 		}
-		return "✓ ", "\033[32m", text
+		return lead, style, text
 	case github.MergeSkipped:
 		return "- ", "\033[33m", name + " skipped: " + p.Why
 	case github.MergeFailed:

@@ -50,6 +50,24 @@ func yes(m model) (model, tea.Cmd) {
 // required.
 var heldPR = github.PRInfo{State: "OPEN", MergeState: "BLOCKED", Review: "REVIEW_REQUIRED", Title: "made-up change"}
 
+func TestPRMergeSaysQueuedNotMerged(t *testing.T) {
+	old := prActRun
+	t.Cleanup(func() { prActRun = old })
+	info := github.PRInfo{State: "OPEN", MergeState: "CLEAN", Queued: true, HasQueue: true, Title: "made-up change"}
+	prActRun = func(github.PRAction, string, github.MergeMethod) github.PRActResult {
+		return github.PRActResult{Info: info, InfoOK: true, Landing: github.LandingQueued}
+	}
+	m, cmd := chord(openPop(hubModel(t)), "m")
+	m = runCmd(t, m, cmd)
+	if o := m.prDone[hubPR]; o.bad || !strings.Contains(o.note, "r#7 queued to merge") || strings.Contains(o.note, "merged") {
+		t.Errorf("queued, not merged: %+v", o)
+	}
+	m, cmd = chord(m, "m")
+	if cmd != nil || m.prAsk != nil || !strings.Contains(m.prActNote, "already queued to merge") {
+		t.Errorf("a queued PR isn't merged again: %q %+v", m.prActNote, m.prAsk)
+	}
+}
+
 func TestPRMergeReadyRunsAtOnceAndRefreshes(t *testing.T) {
 	ran := stubPRAct(t, "MERGED", nil)
 	m := openPop(hubModel(t))

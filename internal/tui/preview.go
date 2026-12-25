@@ -300,7 +300,43 @@ func (m model) previewInput() (conv transcript.Conversation, query string, width
 	conv.PeerNotes = m.cachedPeerLabels(conv)                                 // the other ends, which other sessions' transcripts show
 	conv.Queue = m.queuedShown(conv)                                          // what its queue holds now, drawn at the end
 	conv.FoldSteps, conv.OpenSteps = m.foldSteps, m.openSteps[conv.SessionID] // steps.go
-	return conv, m.freeQuery(), m.paneWidth() - 1, true                       // the last column is the scrollbar
+	return conv, m.previewQuery(), m.paneWidth() - 1, true                    // the last column is the scrollbar
+}
+
+// previewQuery is what the selected conversation's preview is searched for:
+// freeQuery, or "" when none of its messages match, so a session found by its
+// name or folder shows its whole conversation, not two excerpts of it.
+func (m model) previewQuery() string {
+	if len(m.filtered) == 0 || !m.hasFreeWords() || m.hitCount(m.filtered[m.cursor]) == 0 {
+		return ""
+	}
+	return m.freeQuery()
+}
+
+// seekHit scrolls a conversation a search has just landed on to its newest
+// hit, unless that is in view already or you have scrolled. Once per search
+// and session, when its preview is drawn, which a big one's isn't at first.
+func (m *model) seekHit() {
+	query := m.previewQuery()
+	if query == "" {
+		m.hitSought = ""
+		return
+	}
+	key := m.selectedSession() + "\x00" + query
+	if key == m.hitSought || m.width == 0 {
+		return
+	}
+	lines := m.previewLines()
+	if len(lines) == 0 {
+		return
+	}
+	m.hitSought = key
+	hits := hitLinesIn(lines)
+	if len(hits) == 0 || m.previewScroll != 0 {
+		return
+	}
+	rows := m.previewMessageRows(m.filtered[m.cursor].conv)
+	m.previewScroll = min(max(len(lines)-rows-hits[len(hits)-1], 0), m.maxPreviewScroll())
 }
 
 // previewPending: the selected preview is being built in the background, so
@@ -663,7 +699,7 @@ func scrollWindow(n, rows, back int) (start, end int) {
 // that view is excerpts, and a hit jumped to (jumpHit) belongs at the top.
 func (m model) previewWindow(lines []string, rows int) (start, end, sticky int) {
 	start, end = scrollWindow(len(lines), rows, m.previewScroll)
-	if m.hasFreeWords() || rows < 4 {
+	if m.previewQuery() != "" || rows < 4 {
 		return start, end, -1
 	}
 	// A question on the top row (or the row the pin would leave on top) is
@@ -2510,8 +2546,11 @@ func (m model) renderPreview(item listItem, height int) string {
 		hits = hitLinesIn(msgLines)
 	}
 	if len(hits) > 0 {
-		i := sort.SearchInts(hits, start) + 1 // first hit at or below the top
-		header[len(header)-1] += fmt.Sprintf("  \033[90mhit %d/%d · ^] next ^\\ prev\033[0m", min(i, len(hits)), len(hits))
+		at := plural(len(hits), "hit") + ", none in view"
+		if i := sort.SearchInts(hits, start); i < len(hits) && hits[i] < end { // the first in view
+			at = fmt.Sprintf("hit %d/%d", i+1, len(hits))
+		}
+		header[len(header)-1] += "  \033[90m" + at + " · ^] next ^\\ prev\033[0m"
 	}
 
 	visibleMsgLines = slices.Clone(visibleMsgLines) // the cache's lines stay bare

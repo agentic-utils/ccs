@@ -45,4 +45,6 @@ read_before: changing the search rule, filters, ranking or HITS (transcript.go, 
 
 - `hitLinesIn()` / `jumpHit()` - with a search typed, Ctrl+] / Ctrl+\ put the next / previous hit at the top of the preview (wrapping; skips hits that share the final screen).
 - Hits are the lines `buildPreviewLines` marks `▶` (never body text, which is indented), so nothing extra is cached
-- `renderPreview` adds `hit i/N` to the header's pinned-date line while searching
+- `seekHit` (Update's tail) scrolls to the newest hit once per search and session (`hitSought`), when none of it is scrolled yet
+- `renderPreview` adds `hit i/N` to the header's pinned-date line while searching, or `N hits, none in view`
+- `previewQuery` is what the preview is searched for: "" for a session with no hits (found by its name or folder), which is drawn whole

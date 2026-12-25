@@ -246,8 +246,9 @@ Key bindings:
   Ctrl+] / Ctrl+\  Jump to the next / previous search hit
   Esc             On a nested session, select the one it's nested under
                   (each press one level up; with an orchestrator set up, every
-                  session is under it); at the top, clear the search
-                  and go back to the top
+                  session is under it); at the top, clear the search,
+                  staying on the session it found; with none typed, go
+                  back to the top
 
  This session
   Enter           Resume it in claude, in a new tab in tmux or iTerm; on one

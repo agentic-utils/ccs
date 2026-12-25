@@ -644,7 +644,7 @@ func escFamily(t *testing.T) model {
 
 // Esc walks up the family a level a press, then does what it always did at
 // the top: go back to the top of the list. A search lists the family flat,
-// so there Esc clears the search at once.
+// so there Esc clears the search at once, staying on the session found.
 func TestEscWalksUpToTheParentThenTheSearch(t *testing.T) {
 	m := moveTo(t, escFamily(t), "c-id")
 	m.chatFocus = false // as after a first Esc out of its message box
@@ -670,8 +670,8 @@ func TestEscWalksUpToTheParentThenTheSearch(t *testing.T) {
 		t.Fatalf("a search lists the child flat: depth %d", d)
 	}
 	m, _ = key(m, esc)
-	if m.textInput.Value() != "" || m.cursor != 0 || m.chatFocus {
-		t.Errorf("Esc on a flat match clears the search and goes back to the top: %q, cursor %d", m.textInput.Value(), m.cursor)
+	if m.textInput.Value() != "" || selected(m) != "c-id" || m.chatFocus {
+		t.Errorf("Esc on a flat match clears the search and stays on it: %q, on %s", m.textInput.Value(), selected(m))
 	}
 }
 

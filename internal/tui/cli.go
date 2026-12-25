@@ -442,6 +442,7 @@ Key bindings:
                   its box scrolls with PgUp/PgDn (the wheel over it too)
   Tab             Select the next session that needs you, most urgent first: a held
                   question, menu or prompt; then one that asked you something;
+                  then one that is stuck (an error, or one endless command);
                   then one done that you haven't read; then one with a PR
                   ready to merge; with none of those, one with any other open
                   PR. It goes past one you leave unanswered, starts again

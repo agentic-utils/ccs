@@ -132,6 +132,7 @@ const (
 	attentionNone   = iota
 	attentionWaits  // a question ccs holds, or a menu or prompt in its tab (needsYou)
 	attentionAsked  // idle, its last message asks something (the light magenta ●)
+	attentionStuck  // stopped by an error, or far too long on one command (the red !, stuck.go)
 	attentionUnread // done since you last looked (the cyan ●)
 	attentionReady  // a PR ready to merge (the PRS column's ✓)
 	attentionOpenPR // any other open PR: needs you, waiting or draft
@@ -151,7 +152,7 @@ func (m model) attention(c transcript.Conversation) int {
 	return m.prAttention(c)
 }
 
-// liveAttention is c's tier among the first three, attentionNone for none:
+// liveAttention is c's tier among the first four, attentionNone for none:
 // only a running session, or one starting in its tab, can have one
 // (liveNeeds relies on it).
 func (m *model) liveAttention(c transcript.Conversation) int {
@@ -159,6 +160,8 @@ func (m *model) liveAttention(c transcript.Conversation) int {
 	case m.needsYou(c), m.launchStuck(c): // a launch stuck at a question in its tab
 		return attentionWaits
 	case !m.live[c.SessionID]: // no circle, so only its PRs can make it a stop
+	case m.isStuck(c): // an error since it asked something is what matters now
+		return attentionStuck
 	case m.waitSignal(c) == waitAsked:
 		return attentionAsked
 	case m.liveGroup(c) == 2 && m.unseen(c) && c.SessionID != m.viewing:
@@ -198,6 +201,8 @@ func (m model) stopSig(c transcript.Conversation) string {
 		return "waits " + m.chatStatus[c.SessionID].Since.String()
 	case attentionAsked:
 		return "asked " + c.LastTimestamp
+	case attentionStuck:
+		return "stuck " + c.LastErrorTs
 	default:
 		return strconv.Itoa(tier)
 	}
@@ -304,11 +309,11 @@ func (m model) stepWaiting(dir int, passed []tabPast) (id string, tier int, ok b
 }
 
 // tabHint is the header's word for where Tab goes next: "needs you" for
-// the first three tiers, "PRs" once only the PR tiers are left, "" for none.
+// the first four tiers, "PRs" once only the PR tiers are left, "" for none.
 // It is nextWaiting's tier without its walk of every session: which session
 // Tab would pick doesn't matter here, only whether any has a tier.
 func (m *model) tabHint() string {
-	needs, _, _ := m.liveNeeds()
+	needs, _, _, _ := m.liveNeeds()
 	return m.tabHintFor(needs)
 }
 
@@ -322,23 +327,26 @@ func (m *model) tabHintFor(needs bool) string {
 	return ""
 }
 
-// liveNeeds is whether any listed session is in Tab's first three tiers
+// liveNeeds is whether any listed session is in Tab's first four tiers
 // (liveAttention), how many wait on a menu or prompt, and how many asked
-// something in their last message. Only running
+// something in their last message, and how many are stuck. Only running
 // sessions and those starting in their tab can be either, so it looks at
 // those alone, a few dozen at most, never the whole list.
-func (m *model) liveNeeds() (needs bool, waiting, asked int) {
+func (m *model) liveNeeds() (needs bool, waiting, asked, stuck int) {
 	m.eachRunning(func(c transcript.Conversation) {
 		if m.waitSignal(c) == waitPrompt || m.launchStuck(c) {
 			waiting++
 		}
 		a := m.liveAttention(c)
-		if a == attentionAsked {
+		switch a {
+		case attentionAsked:
 			asked++
+		case attentionStuck:
+			stuck++
 		}
 		needs = needs || a != attentionNone
 	})
-	return needs, waiting, asked
+	return needs, waiting, asked, stuck
 }
 
 // openPRCache is what anyOpenPR found last: a session with an open PR, or
@@ -395,13 +403,14 @@ type headerCounts struct {
 	hint    string // tabHint
 	waiting int    // waitingCount
 	asked   int    // sessions whose last message asks something
+	stuck   int    // sessions stopped by an error or stuck (stuck.go)
 	login   string // loginNote
 }
 
 // noteHeader works out the header's counts for the model as it is now.
 func (m *model) noteHeader() {
-	needs, waiting, asked := m.liveNeeds()
-	m.hdr = headerCounts{valid: true, hint: m.tabHintFor(needs), waiting: waiting, asked: asked, login: m.loginNote()}
+	needs, waiting, asked, stuck := m.liveNeeds()
+	m.hdr = headerCounts{valid: true, hint: m.tabHintFor(needs), waiting: waiting, asked: asked, stuck: stuck, login: m.loginNote()}
 }
 
 // headerHint is tabHint as of the last Update, or now before any.
@@ -426,11 +435,21 @@ func (m model) headerAsked() int {
 	if m.hdr.valid {
 		return m.hdr.asked
 	}
-	_, _, n := m.liveNeeds()
+	_, _, n, _ := m.liveNeeds()
 	return n
 }
 
-// anyWaiting: something needs the user (the first three tiers, not the PR
+// headerStuck is how many sessions are stuck, as of the last Update, or now
+// before any.
+func (m model) headerStuck() int {
+	if m.hdr.valid {
+		return m.hdr.stuck
+	}
+	_, _, _, n := m.liveNeeds()
+	return n
+}
+
+// anyWaiting: something needs the user (the first four tiers, not the PR
 // ones), as the header's "needs you" says.
 func (m model) anyWaiting() bool {
 	_, tier, ok := m.nextWaiting()
@@ -440,7 +459,7 @@ func (m model) anyWaiting() bool {
 // waitingCount is how many live sessions wait on a menu or prompt, for the
 // header (a dim ? guess isn't counted).
 func (m *model) waitingCount() int {
-	_, n, _ := m.liveNeeds()
+	_, n, _, _ := m.liveNeeds()
 	return n
 }
 

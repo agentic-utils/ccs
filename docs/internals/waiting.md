@@ -36,6 +36,12 @@ read_before: changing statuses, waiting questions, auto-focus, notifications, th
 - with no holder it shows at once.
 - There is no ^X W overlay any more: it was removed once every answer moved into the main view (docs/design/input-prompt-overlay.md)
 
+## Stuck sessions
+
+- `stuckTurn` / `isStuck` (`stuck.go`): a running session that can't go on by itself though it asks nothing, by triage's rule (`mcp.StuckOf`; see [triage.md](triage.md)): a red `!` state (`stuckGlyph`, `stuckColour`), Tab's `attentionStuck` after `attentionAsked`, `needsHalted` rows in ^T Y, `N stuck` in the header and the away popup's count
+- `stuckShort` goes on its grey row (how long the command has run, or the error in words) and `stuckText` in ^T Y
+- a wait it is in (menu, prompt, held question) comes first, and it comes before `waitAsked`: an error since the question is what matters now
+
 ## Auto-focus (^T A)
 
 - `autoFocusCmd()` / `applyAutoFocus()` / `userIdle` - auto-focus (^T A, off by default, saved in `settings` as `auto_focus` with `auto_focus_target`).

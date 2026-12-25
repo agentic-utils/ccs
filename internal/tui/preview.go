@@ -2376,6 +2376,8 @@ func (m *model) headerSummary(conv transcript.Conversation, query, when string) 
 	}
 	if d := m.unanswered(conv); d > 0 {
 		parts = append(parts, "\033[1;31m! "+unansweredText(d)+"\033[0m")
+	} else if conv.LastError == "" && m.isStuck(conv) { // hung
+		parts = append(parts, "\033[1;31m! "+m.stuckShort(conv)+"\033[0m")
 	}
 	if _, ok := m.starting[conv.SessionID]; ok {
 		parts = append(parts, "\033["+amber+"m"+startingText+"\033[0m")

@@ -72,7 +72,7 @@ func TestNamedColoursAreInThePalette(t *testing.T) {
 	}
 	for name, sgr := range map[string]string{
 		"amber": amber, "prPurple": prPurple, "todoColour": todoColour, "blockedColour": blockedColour, "foldColour": foldColour,
-		"codeSpanColour": codeSpanColour, "waitColour": waitColour, "askedColour": askedColour,
+		"codeSpanColour": codeSpanColour, "waitColour": waitColour, "askedColour": askedColour, "stuckColour": stuckColour,
 		"doneColour": doneColour, "TaskColour": transcript.TaskColour, "SubagentColour": transcript.SubagentColour,
 		"userBg": strings.TrimSuffix(strings.TrimPrefix(userBg, "\033["), "m"),
 	} {

@@ -304,7 +304,7 @@ func triageOf(conv transcript.Conversation, l sessions.LiveSession, prs []github
 		t.WaitUntil, t.WaitWhy, t.waitReason = wait.Until.UTC().Format(time.RFC3339), wait.Why, waitText(*wait, now)
 	}
 	t.lastLine, _ = time.Parse(time.RFC3339Nano, conv.LastTimestamp)
-	t.lastTurnLine = conv.LastTurnLine()
+	t.lastTurnLine = lastStir(conv, sessions.StatNow(l.Stat, &conv))
 	t.APIError = endedOnError(conv, t.lastLine)
 	t.LoginLapsed = conv.LoginLapsed && conv.LastError != "" && r.Status != "busy"
 	if t.Subagents == 0 && r.Status == "busy" {
@@ -343,14 +343,11 @@ func quietTurn(t TriageRow, now time.Time) time.Duration {
 	if t.lastLine.IsZero() || t.Subagents > 0 {
 		return 0
 	}
-	last := maxTime(t.lastLine, t.lastTurnLine) // tool calls and results too: one at work may say nothing for hours
-	if d := state.Awake(last, now); d >= HungAfter {
-		return d
-	}
-	return 0
+	return quietFor(maxTime(t.lastLine, t.lastTurnLine), now) // tool calls and results too: one at work may say nothing for hours
 }
 
-// classify picks t's bucket and says why in one line.
+// classify picks t's bucket and says why in one line. Its rules for a turn
+// that can't go on by itself are StuckOf's too: change them together.
 func classify(r SessionRow, t TriageRow, said string, scheds []transcript.Schedule, now time.Time, stallAfter time.Duration) (string, string) {
 	name := func(p TriagePR) string { return github.PRName(p.PR) }
 	switch r.Status {

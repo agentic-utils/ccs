@@ -48,7 +48,7 @@ read_before: changing the list: order, rows, marks, sections, pins, nesting, sid
     - every row has one, each shape its own so NO_COLOR tells all six apart
     - static, never a spinner, so idle frames stay identical
     - listed in `legendLines`
-- Each row is the margin cell (`errMark`: a red `!` when its last action errored, else a space), its connector (`rowConn`), then `colMarks` (4) cells (`listMarks`): the agent's glyph (`transcript.AgentGlyph`: an orange ✻ for Claude, ⬡ for Codex), a space, the state's cell (see 1) and a space, then the title, so titles stay aligned
+- Each row is the margin cell (`errMark`: a red `!` when its last action errored, else a space, and a space when it is stuck, whose state symbol is that `!`), its connector (`rowConn`), then `colMarks` (4) cells (`listMarks`): the agent's glyph (`transcript.AgentGlyph`: an orange ✻ for Claude, ⬡ for Codex), a space, the state's cell (see 1) and a space, then the title, so titles stay aligned
   - (1) `stateCell`: the state symbol, never a blank, so names at one depth line up
     - a session in an app ccs can't open says so only on its grey row's `in <app>`
 - a user-set name has no mark

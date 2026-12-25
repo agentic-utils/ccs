@@ -23,6 +23,7 @@ func TestStateSymbols(t *testing.T) {
 		conv("waits", "go on."), conv("asks", "Want me to add that?"), conv("works", "on it."),
 		conv("done", "finished."), conv("idle", "finished."), conv("gone", "finished."),
 	}
+	convs[2].LastTimestamp = time.Now().UTC().Format(time.RFC3339) // busy and silent for long is stuck
 	m := initialModel(buildItems(convs), "", nil)
 	m.width, m.height = 160, 40
 	m.live = map[string]bool{"waits": true, "asks": true, "works": true, "done": true, "idle": true}
@@ -101,12 +102,12 @@ func TestSubagentStateSymbol(t *testing.T) {
 }
 
 // The symbols are drawn in palette colours, so a light theme repaints them
-// with the titles, and with NO_COLOR all six states keep shapes that differ.
+// with the titles, and with NO_COLOR all seven states keep shapes that differ.
 func TestStateSymbolsUnderThemes(t *testing.T) {
 	toLight := lightMap(termenv.TrueColor)
-	glyphs := map[string]string{waitGlyph: waitColour, askedGlyph: askedColour, busyGlyph: amber, doneGlyph: "36", idleGlyph: idleColour, closedGlyph: closedColour}
-	if len(glyphs) != 6 {
-		t.Fatalf("six states, six shapes: %v", glyphs)
+	glyphs := map[string]string{waitGlyph: waitColour, askedGlyph: askedColour, stuckGlyph: "31", busyGlyph: amber, doneGlyph: "36", idleGlyph: idleColour, closedGlyph: closedColour}
+	if len(glyphs) != 7 {
+		t.Fatalf("seven states, seven shapes: %v", glyphs)
 	}
 	seen := map[string]bool{}
 	for g, c := range glyphs {
@@ -159,7 +160,7 @@ func TestStateSymbolBesideTheTitle(t *testing.T) {
 
 	// Outside a tree: a spawned session's └ comes before the glyph too, and
 	// the ! stays in the margin before it.
-	conv := transcript.Conversation{SessionID: "kid", Title: "kid row", LastError: "429", LastTimestamp: "2026-10-02T10:00:00Z", Messages: []transcript.Message{{Role: "user", Text: "x"}}}
+	conv := transcript.Conversation{SessionID: "kid", Title: "kid row", LastError: "429", LastTimestamp: time.Now().UTC().Format(time.RFC3339), Messages: []transcript.Message{{Role: "user", Text: "x"}}}
 	k := initialModel(buildItems([]transcript.Conversation{conv}), "", nil)
 	k.width, k.height = 160, 40
 	k.live = map[string]bool{"kid": true}

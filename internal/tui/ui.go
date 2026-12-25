@@ -1533,11 +1533,12 @@ func sectionOf(state int) int {
 
 // doneColour marks a session that finished since you last looked;
 // waitColour one waiting on a menu or prompt, askedColour one whose last
-// message asks something.
+// message asks something, stuckColour one that can't go on by itself.
 const (
 	doneColour  = "1;36"
 	waitColour  = "38;5;201"
 	askedColour = "38;5;219"
+	stuckColour = "1;31"
 )
 
 // pinnedSection heads the pinned sessions, above the rest.
@@ -4425,7 +4426,7 @@ func (m model) shortcuts() [][2]string {
 	group("ccs")
 	add(true, "^R", "refresh sessions, PRs and allowance now; check for an update")
 	add(true, "^G", "the PR screen: your open PRs, their conversations and changed code")
-	add(true, keyTab, "needs you (question, asked, unread), then ready PRs, open PRs")
+	add(true, keyTab, "needs you (question, asked, stuck, unread), then ready PRs, open PRs")
 	add(true, keyBackTab, "the same, backwards")
 	add(len(m.hist.entries) > 1, historyKeys, "back / forward through the sessions you selected (on an empty box)")
 	if n := len(m.undos); n > 0 {
@@ -4560,6 +4561,7 @@ func legendLines() string {
 	return "\033[90mstate:\033[0m   " + strings.Join([]string{
 		item(waitGlyph, waitColour, "waiting on you"),
 		item(askedGlyph, askedColour, "asked something"),
+		item(stuckGlyph, stuckColour, "stuck"),
 		item(busyGlyph, amber, "working"),
 		item(doneGlyph, doneColour, "done, unread"),
 		item(idleGlyph, idleColour, "idle"),
@@ -4756,6 +4758,9 @@ func (m model) topRows(width int) []string {
 	}
 	if n := m.headerAsked(); n > 0 {
 		onYou = append(onYou, fmt.Sprintf("%d asked", n))
+	}
+	if n := m.headerStuck(); n > 0 {
+		onYou = append(onYou, fmt.Sprintf("%d stuck", n))
 	}
 	if len(onYou) > 0 && m.needs == nil { // they sort first in the list, held ones selected for you
 		status += " · " + key("^T Y") + strings.Join(onYou, ", ")
@@ -4999,9 +5004,10 @@ func greyText(s string) string {
 
 // errMark is the one cell in a row's left margin, before any tree lines: a
 // red ! when the session's last action errored, else a space; plain and
-// coloured. It sits apart from the state's symbol, which goes by the title.
+// coloured. It sits apart from the state's symbol, which goes by the title
+// and, for a session that is stuck, is that red ! itself.
 func (m model) errMark(conv transcript.Conversation) (string, string) {
-	if conv.LastError == "" && m.unanswered(conv) == 0 {
+	if conv.LastError == "" || m.isStuck(conv) {
 		return " ", " "
 	}
 	return "!", "\033[1;31m!\033[0m"
@@ -5323,6 +5329,9 @@ func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 	}
 	if isCloudRow(conv) {
 		mid += " · cloud"
+	}
+	if s := m.stuckShort(conv); s != "" {
+		mid += " · " + s
 	}
 	if n := len(m.copies(conv.SessionID)); n > 0 {
 		mid += " · " + copiesShort(n)

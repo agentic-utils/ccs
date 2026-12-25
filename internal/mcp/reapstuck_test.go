@@ -155,7 +155,7 @@ func TestWatchFirstSeenReadsTheRecord(t *testing.T) {
 // The child-turn notice names an API error once, not again as stalled.
 func TestWorthTellingAPIErrorOnce(t *testing.T) {
 	row := TriageRow{Bucket: BucketStalled, APIError: "529 overloaded", Reason: "its last turn ended on an API error (529 overloaded) just now ago: stuck, not finished; message it to carry on"}
-	why := worthTelling(row, turnTail{Conv: transcript.Conversation{LastError: "529 overloaded"}})
+	why := worthTelling(row, turnTail{Conv: transcript.Conversation{LastError: "529 overloaded"}}, nil)
 	if len(why) != 1 || why[0] != "hit an API error: 529 overloaded" {
 		t.Errorf("told once: %q", why)
 	}

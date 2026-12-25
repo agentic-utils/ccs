@@ -47,7 +47,7 @@ read_before: changing ccs hook and its subcommands, or the notices a parent gets
 - `ccs hook stop` (`internal/mcp/childturn.go`, `stopHook`, `childTurn`): the Stop hook `ccs hook install` adds beside the PermissionRequest one (`ourHooks`, `hookCommandFor`, `isOurHookFor`, `withoutOursFor`; install and uninstall handle each, and add only what's missing).
 - It finds the session's parent record (`sessions.LoadParents`: by child id, else by its name from `hookCallerName`, the session file of the hook's claude process or the one naming the id, so a session with no parent reads files only and never runs ps) and only then reads the session files (`hookSessions`: no ps, a signal-0 check per pid) for the parent: its recorded id, else the one running session with its name.
 - `stopHook` gives up after `stopHookDeadline` (5s), its real limit.
-- It reads the last `childTurnTail` (1 MB) of the transcript (see 1) and skips a turn that is an automatic notice's (see 2), one that sent the parent a SendMessage or a ccs `send_message` call at any point (`transcript.MessagesSession`; `toParent`: name, name [ref] or its socket), a routine turn (see 3), a repeat of the same news within `childTurnDebounce` (30s; `noticeKey`: bucket, PR acts and whether there was an error), and parents turned off (see 4).
+- It reads the last `childTurnTail` (1 MB) of the transcript (see 1) and skips a turn that is an automatic notice's (see 2), one that sent the parent a SendMessage or a ccs `send_message` call at any point (`transcript.MessagesSession`; `toParent`: name, name [ref] or its socket), a routine turn (see 3), a repeat of the same news within `childTurnDebounce` (30s; `noticeKey`: bucket, needs, PR acts and whether there was an error), needs and PR acts its parent has been told of (see 5), and parents turned off (see 4).
   - (1) `readTurnTail`: the turn's prompt, the `to` of every SendMessage since it (`SentTo`; a message queued mid-turn keeps them) and a `Conversation` for `triageOf`, the session's status forced idle
   - (2) `turnTail.byNotice`: the prompt that started it is one (`autoNotice`: from-name `ccs hook`, `ccs watch`, `ccs reorg` or `ccs close`, any of its text blocks) and nothing but notices and the harness's own (`harnessPrompt`: a task notification) was queued into it since, since a queued_command never replaces the prompt that started the turn
     - and any turn a `ccs close` notice started or was queued into (`closeNotice`), whose session is about to be closed anyway
@@ -58,9 +58,12 @@ read_before: changing ccs hook and its subcommands, or the notices a parent gets
   - (4) `SetChildNotices`
     - `child-notices.json` beside the settings under a flock, `withChildNotices`
     - `ccs hook child-notices on|off [--orchestrator]`, MCP `child_notices`
+  - (5) `internal/mcp/needs.go`: `needsOf` splits the message into needs (each list item under "waiting on you:" its own), `toldRec` in `child-notices.json`'s `told` keeps what a delivered notice said (`toldKeep`, 7 days; by parent id), `sameNeed` compares
+    - a question with any new word (`needWords`, fill words and endings dropped) is another; a statement naming the same PR or number may have a quarter new
+    - `settleTold`, on every turn, skipped ones too, forgets needs once the user has spoken (`turnTail.User`) and a PR's once it isn't ready
 - It sends `childTurnText` (the child's name and `Why` first, then `now <bucket>` when the bucket isn't one of the reasons, its last message and open PRs) through `sendChildTurn` (see 1) and writes a `child_turn` line (`ChildTurnEvent`, through `github.AppendEventLines`, which prints nothing) for every decision once the parent record is found: told (`why`, `delivered`, `error`) or skipped (see 2).
   - (1) the parent's session file and socket, `SendEnvelope` with `childTurnSender` "ccs hook" and `ChildTurnNote`, no reply address, no typing
-  - (2) `skipped` says why: an automatic notice's turn, it messaged the parent, `routine turn: <bucket>`, notices off, same as the last notice
+  - (2) `skipped` says why: an automatic notice's turn, it messaged the parent, `routine turn: <bucket>`, notices off, same as the last notice, already told
 - It prints nothing and always exits 0.
 - Tests stub `hookSessions`, `stopHookDeadline`, `sessions.ParentsPath`, `childNoticesPath`, `hookCallerName`, `sendChildTurn` and `parentSocket`
 

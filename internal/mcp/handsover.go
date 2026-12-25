@@ -67,13 +67,16 @@ var (
 func addressed(s string) []int { return firstLoc(addressedAll(s)) }
 
 // askedToRun is asksToRun's first match outside quoted text; nil when none.
-func askedToRun(s string) []int {
+func askedToRun(s string) []int { return firstLoc(askedToRunAll(s)) }
+
+func askedToRunAll(s string) [][]int {
+	var out [][]int
 	for _, loc := range asksToRun.FindAllStringIndex(s, -1) {
 		if s[loc[0]] == '`' || !quoted(s, loc) {
-			return loc
+			out = append(out, loc)
 		}
 	}
-	return nil
+	return out
 }
 
 func firstLoc(locs [][]int) []int {

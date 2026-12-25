@@ -1063,10 +1063,13 @@ func (m *model) sortList() {
 	m.sorts++
 	keep := m.keepNext
 	m.keepNext = ""
-	if len(m.filtered) == 0 {
+	if len(m.filtered)+len(m.foldedAway) == 0 {
 		return
 	}
-	id := m.filtered[min(m.cursor, len(m.filtered)-1)].conv.SessionID
+	id := "" // every session is behind the list's own fold: none is selected
+	if len(m.filtered) > 0 {
+		id = m.filtered[min(m.cursor, len(m.filtered)-1)].conv.SessionID
+	}
 	if keep == "" {
 		keep = id
 	}

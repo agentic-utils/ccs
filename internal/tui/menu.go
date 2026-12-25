@@ -373,6 +373,7 @@ func (m *model) menuNext(h mcp.HeldPrompt, name string, mn *heldMenu) tea.Cmd {
 		return m.menuSubmit(h, name, mn)
 	}
 	mn.revTop, mn.revSeen = 0, false
+	m.setHeldNote("") // what it said was about the question just answered
 	mn.goStep(mn.step+1, h.Questions)
 	return nil
 }

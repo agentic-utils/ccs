@@ -2226,7 +2226,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.errorMsg = msg.err.Error()
 		} else {
-			m.note(msg.text)
+			m.note(plainResult(msg.text))
 		}
 		return m, nil
 
@@ -4486,7 +4486,7 @@ const hitGlyph = "⌕"
 
 // renameRunning is why ^X E leaves a running Claude session's name alone (it
 // re-appends its own title), and what does rename it.
-const renameRunning = "It's running: type /rename <new name> in its message box"
+const renameRunning = "It's running: once it's idle, type /rename <new name> in its message box"
 
 // legendLines is the ? help's key to every count's glyph, two lines so the
 // popup stays short: the title row's hits, then the PR counts (prCell), in

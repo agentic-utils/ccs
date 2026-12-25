@@ -29,7 +29,7 @@ func TestHandoverFromTheList(t *testing.T) {
 	var got []call
 	closeHandover = func(name, id string, _ time.Duration, _ func(int)) (string, error) {
 		got = append(got, call{name, id})
-		return "closed " + name + "\nhanded over to lead", nil
+		return "closed " + name + " (pid 41, /dev/ttys009; its tab closed itself)\nhanded over to lead", nil
 	}
 	m := initialModel(buildItems([]transcript.Conversation{{SessionID: "s1", Title: "one", LastTimestamp: "2026-11-03T10:00:00Z"}}), "", nil)
 	m.width, m.height = 120, 30
@@ -65,7 +65,7 @@ func TestHandoverFromTheList(t *testing.T) {
 	}
 	res, _ := m.Update(cmd())
 	m = res.(model)
-	if len(got) != 1 || got[0] != (call{"one", "s1"}) || !strings.Contains(m.errorMsg, "handed over to lead") {
+	if len(got) != 1 || got[0] != (call{"one", "s1"}) || !strings.Contains(m.errorMsg, "handed over to lead") || strings.Contains(m.errorMsg, "pid") {
 		t.Errorf("handed over by name and id: %+v, %q", got, m.errorMsg)
 	}
 	m.chatStatus = nil

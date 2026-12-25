@@ -208,7 +208,7 @@ func (m *model) closed(undo int, what, text string, conv transcript.Conversation
 	if cmd, undone := m.finishUndoable(undo, what, func(m *model) tea.Cmd { return m.resumeClosed(conv) }); undone {
 		return cmd
 	}
-	first, rest, more := strings.Cut(strings.TrimSpace(text), "\n")
+	first, rest, more := strings.Cut(strings.TrimSpace(plainResult(text)), "\n")
 	first += " · ^Z undo"
 	if more {
 		first += " · " + rest

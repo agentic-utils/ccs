@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"regexp"
 	"strings"
 	"time"
 
@@ -61,6 +62,13 @@ func (m *model) selectNew() {
 		}
 	}
 }
+
+// procDetail is the pid and terminal in a close's or restart's result, kept
+// for the CLI and agents.
+var procDetail = regexp.MustCompile(` \(pid \d+[^)]*\)`)
+
+// plainResult is such a result for the user, without procDetail.
+func plainResult(s string) string { return procDetail.ReplaceAllString(s, "") }
 
 type closeDoneMsg struct {
 	text string

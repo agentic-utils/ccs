@@ -353,8 +353,8 @@ func TestHeavyMonthStaysSmall(t *testing.T) {
 				Record(i.ID, v)
 			}
 		}
-		Flush()
 	}
+	Flush() // once: a month already at the cap takes no new buckets, which would hide going over it
 	if fi, _ := os.Stat(path); fi.Size() >= MaxFile {
 		t.Errorf("every feature every day took %d bytes, over the %d cap", fi.Size(), MaxFile)
 	}

@@ -53,13 +53,24 @@ func (m model) liveFor(stats map[string]string, updated []transcript.Conversatio
 // Whatever the live tick, held poll and ccs serve's status bring, the frame
 // View hands out is the one a fresh draw would make: a change is never left
 // off the screen.
-func TestStillMessagesDrawAsAFreshView(t *testing.T) {
+func TestStillMessagesDrawAsAFreshView(t *testing.T) { stillMessagesDrawAsAFreshView(t, false) }
+
+// The same on the needs-you screen: a test of its own, so test-shards.sh can run
+// the two at once.
+func TestStillMessagesDrawAsAFreshViewOnNeedsYou(t *testing.T) {
+	stillMessagesDrawAsAFreshView(t, true)
+}
+
+func stillMessagesDrawAsAFreshView(t *testing.T, needsYou bool) {
 	statuses := []string{"idle", "busy", "waiting", ""}
 	for seed := range uint64(50) {
+		if (seed%2 == 1) != needsYou { // half of them on each screen
+			continue
+		}
 		r := rand.New(rand.NewPCG(seed, 2))
 		at := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
 		m := frameModel(t, &at)
-		if seed%2 == 1 { // half of them on the needs-you screen
+		if needsYou {
 			m, _ = chordT(m, "y")
 		}
 		grown := 0

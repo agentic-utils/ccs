@@ -142,15 +142,13 @@ type model struct {
 	quitting         bool
 	claudeFlags      []string
 	confirmDelete    bool                 // Are we in delete confirmation mode?
-	deleteIndex      int                  // Index of item to delete
 	confirmPrune     bool                 // Are we in prune confirmation mode?
-	pruneIndex       int                  // Index of item to prune
 	pruneSaved       int64                // Bytes the pending prune would reclaim (measured on Ctrl+X X)
 	renaming         bool                 // Are we typing a new name?
 	resuming         bool                 // an Enter/Ctrl+F open is in flight
 	openQuery        string               // the search typed when that open started: cleared once it opens (searchAfterOpen)
 	opened           map[string]time.Time // sessions ccs opened in a tab, until their session file appears
-	renameIndex      int                  // Index of item being renamed
+	promptID         string               // the session a delete, prune or rename is asked about: never its row, which can move before the answer
 	renameInput      textinput.Model
 	launchStep       int // ^X N: 1 choosing the agent, 2 typing the new session's name, 3 its brief
 	launchInput      textinput.Model
@@ -721,6 +719,15 @@ func (m model) stoppable(id string) bool {
 // prompting reports an open rename, delete, prune or stop prompt.
 // chording is whether a chord's first key (^X or ^T) waits for its second.
 func (m model) chording() bool { return m.chordX || m.chordT }
+
+// promptConv is the session a delete, prune or rename is asked about, false
+// when it has gone from the list since.
+func (m *model) promptConv() (transcript.Conversation, bool) {
+	if i, ok := m.itemAt(m.promptID); ok {
+		return m.items[i].conv, true
+	}
+	return transcript.Conversation{}, false
+}
 
 func (m model) prompting() bool {
 	return m.renaming || m.confirmDelete || m.confirmPrune || m.confirmStop != "" || m.confirmServeStop || m.confirmHandover != "" || m.askTodos != nil || m.confirmSwitch != nil || m.launchStep > 0
@@ -3539,7 +3546,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.renaming {
 			switch msg.String() {
 			case "enter":
-				if m.renameIndex < len(m.filtered) && m.isLive(m.filtered[m.renameIndex].conv.SessionID) {
+				if m.isLive(m.promptID) {
 					m.renaming = false
 					m.errorMsg = "Session is open in claude - use /rename there"
 					return m, nil
@@ -3666,7 +3673,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.confirmPrune {
 			switch msg.String() {
 			case "y", "Y":
-				if m.pruneIndex < len(m.filtered) && m.isLive(m.filtered[m.pruneIndex].conv.SessionID) {
+				if m.isLive(m.promptID) {
 					m.confirmPrune = false
 					m.errorMsg = "Session is open in claude - quit it before pruning"
 					return m, nil
@@ -3885,7 +3892,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if len(m.filtered) > 0 {
 				stats.Record("tui.delete", stats.Key)
 				m.confirmDelete = true
-				m.deleteIndex = m.cursor
+				m.promptID = m.filtered[m.cursor].conv.SessionID
 			}
 			return m, nil
 
@@ -3914,7 +3921,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				stats.Record("tui.rename", stats.Key)
 				m.renaming = true
-				m.renameIndex = m.cursor
+				m.promptID = conv.SessionID
 				m.renameInput = textinput.New()
 				m.renameInput.Prompt = "Rename: "
 				m.renameInput.Width = 50
@@ -3954,7 +3961,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				stats.Record("tui.prune", stats.Key)
 				m.confirmPrune = true
-				m.pruneIndex = m.cursor
+				m.promptID = m.filtered[m.cursor].conv.SessionID
 				m.pruneSaved = st.BytesIn - st.BytesOut
 			}
 			return m, nil
@@ -4774,7 +4781,7 @@ func (m model) topRows(width int) []string {
 	} else if m.renaming {
 		sections = append(sections, "  "+m.renameInput.View()+"  \033[90m"+hints(keyEnter, "save", keyEsc, "cancel")+"\033[0m")
 	} else if m.confirmPrune {
-		conv := m.filtered[m.pruneIndex].conv
+		conv, _ := m.promptConv()
 		inputSection = lipgloss.NewStyle().
 			Foreground(palAmber). // Amber
 			Render(fmt.Sprintf("Prune \"%s\"? %s -> %s, saves %s (keeps dialogue).",
@@ -4820,7 +4827,7 @@ func (m model) topRows(width int) []string {
 	} else if m.confirmSwitch != nil {
 		sections = append(sections, "  "+m.switchLine())
 	} else if m.confirmDelete {
-		conv := m.filtered[m.deleteIndex].conv
+		conv, _ := m.promptConv()
 		topic := transcript.GetTopic(conv)
 		liveWarning := ""
 		if m.live[conv.SessionID] {
@@ -5317,10 +5324,10 @@ func projectName(cwd string) string {
 // appending a custom-title line to the transcript.
 func (m *model) renameConversation(name string) {
 	m.renaming = false
-	if name == "" || m.renameIndex >= len(m.filtered) {
+	conv, ok := m.promptConv()
+	if name == "" || !ok {
 		return
 	}
-	conv := m.filtered[m.renameIndex].conv
 	line, _ := json.Marshal(map[string]string{"type": "custom-title", "customTitle": name, "sessionId": conv.SessionID})
 	if err := appendLine(conv.FilePath, line); err != nil {
 		m.errorMsg = fmt.Sprintf("Rename failed: %v", err)
@@ -5366,16 +5373,15 @@ func appendLine(path string, line []byte) error {
 
 // deleteConversation removes the selected conversation from disk and UI
 func (m *model) deleteConversation() {
-	if m.deleteIndex >= len(m.filtered) {
+	m.confirmDelete = false
+	conv, ok := m.promptConv()
+	if !ok {
 		return
 	}
-
-	conv := m.filtered[m.deleteIndex].conv
 
 	// Delete the file (ignore if already deleted)
 	if err := os.Remove(conv.FilePath); err != nil && !os.IsNotExist(err) {
 		m.errorMsg = fmt.Sprintf("Delete failed: %v", err)
-		m.confirmDelete = false
 		return
 	}
 	m.gen++
@@ -5383,8 +5389,13 @@ func (m *model) deleteConversation() {
 	delete(transcript.ParseCache, conv.FilePath)
 	transcript.ParseCacheMu.Unlock()
 
-	// Remove from filtered slice
-	m.filtered = append(m.filtered[:m.deleteIndex], m.filtered[m.deleteIndex+1:]...)
+	// Remove from filtered slice, unless a fold has taken it out already
+	if i := slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == conv.SessionID }); i >= 0 {
+		m.filtered = append(m.filtered[:i], m.filtered[i+1:]...)
+		if i < m.cursor {
+			m.cursor--
+		}
+	}
 
 	// Remove from items slice (find by SessionID)
 	for i, item := range m.items {
@@ -5402,8 +5413,6 @@ func (m *model) deleteConversation() {
 	}
 	// Otherwise cursor stays at same position (shows next item)
 
-	// Exit confirmation mode
-	m.confirmDelete = false
 	m.errorMsg = ""
 }
 
@@ -5412,10 +5421,10 @@ func (m *model) deleteConversation() {
 // ponytail: synchronous - a multi-GB file briefly blocks the UI, same as delete.
 func (m *model) pruneConversation() {
 	m.confirmPrune = false
-	if m.pruneIndex >= len(m.filtered) {
+	conv, ok := m.promptConv()
+	if !ok {
 		return
 	}
-	conv := m.filtered[m.pruneIndex].conv
 
 	_, err := transcript.PruneFile(conv.FilePath, true, transcript.PruneOpts{DropSnapshots: true, StripToolResults: true})
 	if err != nil {

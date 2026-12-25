@@ -59,7 +59,6 @@ func TestDeleteConversation(t *testing.T) {
 		items:         items,
 		filtered:      items,
 		cursor:        0,
-		deleteIndex:   0,
 		confirmDelete: true,
 	}
 
@@ -89,7 +88,7 @@ func TestDeleteConversation(t *testing.T) {
 	}
 
 	// Simulate deletion from filtered slice
-	m.filtered = append(m.filtered[:m.deleteIndex], m.filtered[m.deleteIndex+1:]...)
+	m.filtered = m.filtered[1:]
 
 	if len(m.filtered) != 1 {
 		t.Errorf("filtered should have 1 item after deletion, got %d", len(m.filtered))
@@ -100,18 +99,18 @@ func TestDeleteConversation(t *testing.T) {
 	}
 }
 
-func TestDeleteConversationInvalidIndex(t *testing.T) {
+func TestDeleteConversationGone(t *testing.T) {
 	m := model{
-		items:       []listItem{},
-		filtered:    []listItem{},
-		deleteIndex: 10, // Invalid index
+		items:    []listItem{},
+		filtered: []listItem{},
+		promptID: "gone",
 	}
 
-	// Should not panic when index is out of bounds
+	// Should not panic when the session has left the list
 	m.deleteConversation()
 
 	// Verify error is set or state is unchanged
-	// (deleteConversation returns early for invalid index)
+	// (deleteConversation returns early)
 }
 
 func TestUpdateFilterEdits(t *testing.T) {
@@ -360,8 +359,8 @@ func TestUpdateDeleteConfirmation(t *testing.T) {
 	if !m.confirmDelete {
 		t.Error("^X D should enter delete confirmation mode")
 	}
-	if m.deleteIndex != 0 {
-		t.Errorf("deleteIndex should be 0, got %d", m.deleteIndex)
+	if m.promptID != m.filtered[0].conv.SessionID {
+		t.Errorf("the question should be about the selected session, got %q", m.promptID)
 	}
 
 	// Test cancellation with 'n'
@@ -445,7 +444,7 @@ func TestViewRendering(t *testing.T) {
 
 	// Test delete confirmation view
 	m.confirmDelete = true
-	m.deleteIndex = 0
+	m.promptID = m.filtered[0].conv.SessionID
 	output = m.View()
 	if !strings.Contains(output, "Delete conversation") {
 		t.Error("delete confirmation should be shown")
@@ -542,7 +541,7 @@ func TestDeleteConversationFullFlow(t *testing.T) {
 	}
 
 	// file2 was created after file1, so it started later and sorts first.
-	m.deleteIndex = slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == session1 })
+	m.promptID = session1
 	m.confirmDelete = true
 
 	// Execute deletion (needs pointer receiver)
@@ -593,7 +592,7 @@ func TestPruneConversationShrinksAndUpdatesSize(t *testing.T) {
 		Messages: []transcript.Message{{Role: "user", Text: "keep"}}}}
 	m := initialModel([]listItem{item}, "", nil)
 	m.confirmPrune = true
-	m.pruneIndex = 0
+	m.promptID = m.items[0].conv.SessionID
 	m.pruneConversation()
 
 	if m.errorMsg != "" {
@@ -781,7 +780,7 @@ func TestDeleteBumpsGenAndEvictsCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := initialModel([]listItem{{conv: transcript.Conversation{SessionID: "s", FilePath: path}}}, "", nil)
-	m.deleteIndex = 0
+	m.promptID = "s"
 	m.deleteConversation()
 	transcript.ParseCacheMu.Lock()
 	_, cached := transcript.ParseCache[path]
@@ -812,7 +811,7 @@ func TestLiveCheckedAtConfirmAndAlwaysApplied(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := initialModel([]listItem{{conv: transcript.Conversation{SessionID: "s", FilePath: path}}}, "", nil)
-	m.confirmPrune = true
+	m.confirmPrune, m.promptID = true, "s"
 
 	// Session becomes live between Ctrl+X and y: the confirm must re-check.
 	if err := os.WriteFile(filepath.Join(dir, "1.json"), []byte(fmt.Sprintf(`{"pid":%d,"sessionId":"s"}`, os.Getpid())), 0o644); err != nil {
@@ -1043,7 +1042,7 @@ func TestHeaderNeverWraps(t *testing.T) {
 func TestPrunePromptHints(t *testing.T) {
 	m := initialModel([]listItem{{conv: transcript.Conversation{SessionID: "s", Size: 4096}}}, "", nil)
 	m.width, m.height = 140, 30
-	m.confirmPrune, m.pruneIndex, m.pruneSaved = true, 0, 1024
+	m.confirmPrune, m.promptID, m.pruneSaved = true, "s", 1024
 	if v := strip2(m.View()); !strings.Contains(v, "y prune  n/esc cancel") || strings.Contains(v, "[y/N]") {
 		t.Errorf("prune prompt should use the compact key hints:\n%s", v)
 	}

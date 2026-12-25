@@ -71,7 +71,7 @@ func TestServePagesRefreshOnlyWhileSomethingWaits(t *testing.T) {
 	tok := signJWT(t, testKey, "RS256", goodClaims())
 	liveAs(t, "waiting")
 	refresh := `<meta http-equiv="refresh" content="10">`
-	if home := request(s, "GET", "/", tok, nil, nil).Body.String(); !strings.Contains(home, refresh) || !strings.Contains(home, "1 waiting on you") {
+	if home := request(s, "GET", "/", tok, nil, nil).Body.String(); !strings.Contains(home, refresh) || !strings.Contains(home, "1 needs you") {
 		t.Errorf("the sessions page refreshes and counts what waits")
 	}
 	page := request(s, "GET", "/session?id=s-1", tok, nil, nil).Body.String()

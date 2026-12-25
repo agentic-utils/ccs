@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -50,29 +49,24 @@ type needsScreen struct {
 	note    string    // what became of the last row, until the next key
 }
 
-// The groups, most pressing first.
+// The groups, in order, and what is in each are mcp's (needsyou.go), shared
+// with ccs serve's page.
 const (
-	needsQuestion = iota // attentionWaits
-	needsAsked           // attentionAsked
-	needsLogin           // attentionStuck, by a login that lapsed: only the user can fix it
-	needsHalted          // attentionStuck, by anything else
-	needsMerge           // a PR ready to merge
-	needsStuck           // a PR that needs work, with no running session on it
-	needsGroups
+	needsQuestion = mcp.NeedQuestion
+	needsAsked    = mcp.NeedAsked
+	needsLogin    = mcp.NeedLogin
+	needsHalted   = mcp.NeedHalted
+	needsMerge    = mcp.NeedMerge
+	needsStuck    = mcp.NeedNoOwner
+	needsGroups   = mcp.NeedGroups
 )
 
-// needsRow is one thing waiting on you: a session's (id) or a PR's (url).
+// needsRow is one thing waiting on you, as the screen draws it.
 type needsRow struct {
-	id, url    string
-	group      int
-	since      time.Time
-	name, text string
-	mark       string // its glyph
-	colour     string
-	done       bool // dealt with, kept while you're in the middle of something on it
+	mcp.Need
+	mark, colour string // its glyph
+	done         bool   // dealt with, kept while you're in the middle of something on it
 }
-
-func (r needsRow) key() string { return cmp.Or(r.url, r.id) }
 
 // eachRunning calls look for each listed session that is running or still
 // starting in its tab, a few dozen at most: the only ones that can be in
@@ -100,40 +94,41 @@ func (m *model) eachRunning(look func(transcript.Conversation)) {
 	}
 }
 
-// needsRows is everything waiting on you, in order: by group, the longest
-// waiting first in each.
+// needSession is what the list knows of c, for the shared rule.
+func (m *model) needSession(c transcript.Conversation) mcp.NeedSession {
+	id := c.SessionID
+	s := mcp.NeedSession{Conv: c, Live: m.live[id], Stat: m.chatStatus[id], Start: m.procStart(c), Answered: m.heldAnswered[id].since}
+	s.Held, s.IsHeld = m.heldPrompt[id]
+	if t, ok := m.launching[id]; ok {
+		s.Starting = t.Since
+	} else if r, ok := m.starting[id]; ok {
+		s.Starting = r.Since
+	}
+	return s
+}
+
+// needGroup is c's group, mcp.NeedNone for nothing.
+func (m *model) needGroup(c transcript.Conversation) int {
+	s := m.needSession(c)
+	return s.Group(time.Now(), func() (int, int) { return len(m.runningTasks(c)), m.runningSubagents(c) })
+}
+
+// needsRows is everything waiting on you, in order (mcp.CompareNeeds).
 func (m *model) needsRows() []needsRow {
 	var out []needsRow
 	m.eachRunning(func(c transcript.Conversation) {
-		id := c.SessionID
-		r := needsRow{id: id, name: m.sessionName(c), since: m.chatStatus[id].Since}
-		switch m.liveAttention(c) {
-		case attentionWaits:
-			if a, ok := m.heldAnswered[id]; ok && a.since.Equal(r.since) {
-				return // answered from here: its status is yet to say so
-			}
-			r.group, r.mark, r.colour = needsQuestion, waitGlyph, waitColour
-			switch h, held := m.heldPrompt[id]; {
-			case held:
-				r.since = h.At
-			case m.launching[id].Name != "":
-				r.since = m.launching[id].Since
-			case !m.live[id]:
-				r.since = m.starting[id].Since
-			}
-		case attentionAsked:
-			r.group, r.mark, r.colour = needsAsked, askedGlyph, askedColour
-		case attentionStuck:
-			t := m.stuckTurn(c)
-			r.group, r.mark, r.colour = needsHalted, stuckGlyph, stuckColour
-			if t.Kind == mcp.StuckLogin {
-				r.group = needsLogin
-			}
-			r.since = time.Now().Add(-t.For).Truncate(time.Minute)
-		default: // done but unread is Tab's alone: it asks nothing of you
+		s := m.needSession(c)
+		n, ok := s.Need(time.Now(), func() (int, int) { return len(m.runningTasks(c)), m.runningSubagents(c) }, m.loginLapses)
+		if !ok {
 			return
 		}
-		r.text = notifyLine(m.needsText(c), 500)
+		r := needsRow{Need: n, mark: stuckGlyph, colour: stuckColour}
+		switch n.Group {
+		case needsQuestion:
+			r.mark, r.colour = waitGlyph, waitColour
+		case needsAsked:
+			r.mark, r.colour = askedGlyph, askedColour
+		}
 		out = append(out, r)
 	})
 	repeats := m.boardRepeats()
@@ -141,77 +136,15 @@ func (m *model) needsRows() []needsRow {
 		if repeats[i] {
 			continue
 		}
-		if r, ok := m.needsPR(pr); ok {
+		p := m.prs[pr.PR]
+		if n, ok := mcp.NeedPR(pr, p, func(id string) bool { return m.live[id] }); ok {
+			r := needsRow{Need: n}
+			r.mark, r.colour = prLook(p)
 			out = append(out, r)
 		}
 	}
-	slices.SortFunc(out, func(a, b needsRow) int {
-		return cmp.Or(cmp.Compare(a.group, b.group), a.since.Compare(b.since), strings.Compare(a.key(), b.key()))
-	})
+	slices.SortFunc(out, func(a, b needsRow) int { return mcp.CompareNeeds(a.Need, b.Need) })
 	return out
-}
-
-// needsText is what c wants, in its own words: its question, what it wants
-// to run, or the sentence its last message asks with.
-func (m *model) needsText(c transcript.Conversation) string {
-	id := c.SessionID
-	if h, ok := m.heldPrompt[id]; ok {
-		switch n := len(h.Questions); {
-		case n == 1:
-			return h.Questions[0].Question
-		case n > 1:
-			return fmt.Sprintf("%s (and %d more)", h.Questions[0].Question, n-1)
-		}
-		return h.Tool + ": " + h.Summary
-	}
-	switch {
-	case m.launchStuck(c):
-		return github.Capitalised(m.launchText(c))
-	case m.waitSignal(c) == waitPrompt:
-		return cmp.Or(firstLine(c.PendingAsk()), m.chatStatus[id].WaitingFor, "a menu or prompt in its tab")
-	}
-	if s := m.stuckText(c); s != "" {
-		return s
-	}
-	if n := lastSaid(c.Messages); n >= 0 {
-		return lastQuestion(c.Messages[n].Text)
-	}
-	return ""
-}
-
-// lastQuestion is the sentence text ends by asking, without its markdown. A
-// very short one ("OK?") keeps the rest of its line.
-func lastQuestion(text string) string {
-	l := strings.NewReplacer("**", "", "`", "").Replace(lastLine(text))
-	l = strings.TrimLeft(l, "#>-* ")
-	from := 0
-	for i := 0; i+2 < len(l); i++ {
-		if strings.IndexByte(".!?", l[i]) >= 0 && l[i+1] == ' ' && len(l)-i-2 >= 12 {
-			from = i + 2
-		}
-	}
-	return l[from:]
-}
-
-// needsPR is pr's row, when it waits on you: ready to merge and not about to
-// merge by itself, or in need of work with no running session on it.
-func (m *model) needsPR(pr github.PRRow) (needsRow, bool) {
-	p := m.prs[pr.PR]
-	if p.State != "OPEN" || p.Draft {
-		return needsRow{}, false
-	}
-	r := needsRow{url: pr.PR, name: github.PRName(pr.PR)}
-	r.mark, r.colour = prLook(p)
-	r.since, _ = time.Parse(time.RFC3339, cmp.Or(p.UpdatedAt, p.CreatedAt, pr.CreatedAt))
-	switch g, _ := p.Status(); {
-	case g == github.PRReady: // never one GitHub will merge by itself
-		r.group, r.text = needsMerge, "Ready to merge: "+github.ShortTitle(p)
-	case g == github.PRFix && len(pr.Owners) == 0 && (pr.OpenedBy == nil || !m.live[pr.OpenedBy.Session]):
-		r.group, r.text = needsStuck, github.Capitalised(p.ShortStatus())+", no session on it: "+github.ShortTitle(p)
-	default:
-		return needsRow{}, false
-	}
-	return r, true
 }
 
 // needsPRs is the rows that are PRs, for marking.
@@ -219,8 +152,8 @@ func (m model) needsPRs() []linkItem {
 	var out []linkItem
 	if m.needs != nil {
 		for _, r := range m.needs.rows {
-			if r.url != "" && !r.done {
-				out = append(out, linkItem{url: r.url})
+			if r.URL != "" && !r.done {
+				out = append(out, linkItem{url: r.URL})
 			}
 		}
 	}
@@ -229,7 +162,7 @@ func (m model) needsPRs() []linkItem {
 
 // needsAt is the index of the row under the cursor, -1 for none.
 func (m model) needsAt() int {
-	return slices.IndexFunc(m.needs.rows, func(r needsRow) bool { return r.key() == m.needs.sel })
+	return slices.IndexFunc(m.needs.rows, func(r needsRow) bool { return r.Key() == m.needs.sel })
 }
 
 // needsSel is the row under the cursor.
@@ -248,7 +181,7 @@ func (m model) needsNoSession() bool {
 		return false
 	}
 	r, ok := m.needsSel()
-	return !ok || r.id == ""
+	return !ok || r.ID == ""
 }
 
 // openNeeds opens the screen on its first row, with the search cleared:
@@ -288,9 +221,9 @@ func (m *model) needsSelect(i int) {
 		return
 	}
 	r := s.rows[i]
-	s.sel = r.key()
-	if r.id != "" {
-		m.selectSession(r.id)
+	s.sel = r.Key()
+	if r.ID != "" {
+		m.selectSession(r.ID)
 	} else {
 		m.chatFocus, m.heldFocus = false, false
 	}
@@ -328,11 +261,11 @@ func (m model) needsHold(r needsRow) bool {
 	if m.chording() || m.popChord || m.prompting() || m.popupOpen() || m.prScr != nil {
 		return true
 	}
-	if r.url != "" {
-		_, acting := m.prActing[r.url]
+	if r.URL != "" {
+		_, acting := m.prActing[r.URL]
 		return acting || m.prAsk != nil || m.prMergesWait != nil
 	}
-	return m.selectedSession() == r.id && strings.TrimSpace(m.chatInput.Value()) != ""
+	return m.selectedSession() == r.ID && strings.TrimSpace(m.chatInput.Value()) != ""
 }
 
 // syncNeeds brings the rows up to date, from Update. The row under the
@@ -342,7 +275,7 @@ func (m *model) syncNeeds() {
 	s := m.needs
 	was, rows := m.needsAt(), m.needsRows()
 	find := func(key string) int {
-		return slices.IndexFunc(rows, func(r needsRow) bool { return r.key() == key })
+		return slices.IndexFunc(rows, func(r needsRow) bool { return r.Key() == key })
 	}
 	at, moved := find(s.sel), false
 	switch {
@@ -356,7 +289,7 @@ func (m *model) syncNeeds() {
 		r.done = true
 		at = 0
 		for i := was - 1; i >= 0; i-- { // after the nearest row above it still there
-			if j := find(s.rows[i].key()); j >= 0 {
+			if j := find(s.rows[i].Key()); j >= 0 {
 				at = j + 1
 				break
 			}
@@ -366,7 +299,7 @@ func (m *model) syncNeeds() {
 		s.note = m.needsOutcome(s.rows[was])
 		at, moved = len(rows)-1, true
 		for _, r := range s.rows[was+1:] {
-			if j := find(r.key()); j >= 0 {
+			if j := find(r.Key()); j >= 0 {
 				at = j
 				break
 			}
@@ -378,7 +311,7 @@ func (m *model) syncNeeds() {
 		m.needsSelect(at)
 		s.movedAt = heldNow()
 		m.heldAutoAt = s.movedAt // selecting it cleared this: a held menu keeps its own guard
-	} else if at >= 0 && rows[at].id != "" && rows[at].id != m.selectedSession() {
+	} else if at >= 0 && rows[at].ID != "" && rows[at].ID != m.selectedSession() {
 		m.needsSelect(at) // something else moved the list's selection
 	}
 	if at >= 0 && len(rows) > 0 {
@@ -389,10 +322,10 @@ func (m *model) syncNeeds() {
 // needsOutcome is what to say of a row that has just gone: the answer or PR
 // action that dealt with it, "" when it went by itself.
 func (m model) needsOutcome(r needsRow) string {
-	if o, ok := m.prDone[r.url]; ok && r.url != "" {
+	if o, ok := m.prDone[r.URL]; ok && r.URL != "" {
 		return o.note
 	}
-	if r.id != "" && m.heldNoteFor == r.id {
+	if r.ID != "" && m.heldNoteFor == r.ID {
 		return m.heldNote
 	}
 	return ""
@@ -529,7 +462,7 @@ func (m model) needsMouse(msg tea.MouseMsg, listTop, listHeight int) model {
 		m.needsMove(1)
 	case tea.MouseButtonLeft:
 		i := msg.Y - listTop + m.needs.top
-		if msg.Y >= listTop && msg.Y < listTop+listHeight && i < len(m.needs.rows) && m.needs.rows[i].key() != m.needs.sel {
+		if msg.Y >= listTop && msg.Y < listTop+listHeight && i < len(m.needs.rows) && m.needs.rows[i].Key() != m.needs.sel {
 			m.needsMove(i - m.needsAt())
 		}
 	}
@@ -561,14 +494,14 @@ func (m model) needsHeading(width int) string {
 	var n [needsGroups]int
 	for _, r := range s.rows {
 		if !r.done {
-			n[r.group]++
+			n[r.Group]++
 		}
 	}
 	var parts []string
 	marked := m.markedText()
 	for g, words := range [needsGroups][2]string{
-		{"question", "questions"}, {"asked", "asked"}, {"login lapsed", "logins lapsed"}, {"stuck", "stuck"},
-		{"PR to merge", "PRs to merge"}, {"PR with no session", "PRs with no session"},
+		needsQuestion: {"question", "questions"}, needsAsked: {"asked", "asked"}, needsLogin: {"login lapsed", "logins lapsed"}, needsHalted: {"stuck", "stuck"},
+		needsMerge: {"PR to merge", "PRs to merge"}, needsStuck: {"PR with no session", "PRs with no session"},
 	} {
 		if n[g] > 0 {
 			parts = append(parts, countOf(n[g], words[0], words[1]))
@@ -604,7 +537,7 @@ func (m model) needsView() string {
 	s := m.needs
 	nameW := 0
 	for _, r := range s.rows {
-		nameW = max(nameW, ansi.StringWidth(r.name))
+		nameW = max(nameW, ansi.StringWidth(r.Name))
 	}
 	nameW = min(nameW, max(m.width/4, 12))
 	now := frameNow()
@@ -635,25 +568,25 @@ func (m model) needsView() string {
 // what is wanted, which gets the room left.
 func (m model) needsLine(r needsRow, nameW int, now time.Time) string {
 	age := ""
-	if !r.since.IsZero() {
-		age = strings.TrimSuffix(transcript.FormatAgo(r.since.UTC().Format(time.RFC3339), now), " ago")
+	if !r.Since.IsZero() {
+		age = strings.TrimSuffix(transcript.FormatAgo(r.Since.UTC().Format(time.RFC3339), now), " ago")
 	}
-	name := r.name
-	if r.url != "" {
+	name := r.Name
+	if r.URL != "" {
 		name = github.ShortName(name, nameW)
 	} else if ansi.StringWidth(name) > nameW {
 		name = ansi.Truncate(name, nameW, "…")
 	}
-	mark, text := r.mark, r.text
+	mark, text := r.mark, r.Text
 	if r.done {
 		mark, text = "·", "dealt with · "+text
 	}
 	room := max(m.width-nameW-13, 1)
 	age, name, text = fmt.Sprintf("%4s", age), github.PadTo(name, nameW), ansi.Truncate(text, room, "…")
-	if r.key() == m.needs.sel {
-		return "\033[1;7m " + padRight("›"+m.markCell(r.url)+mark+" "+age+"  "+name+"  "+text, m.width-1) + "\033[0m"
+	if r.Key() == m.needs.sel {
+		return "\033[1;7m " + padRight("›"+m.markCell(r.URL)+mark+" "+age+"  "+name+"  "+text, m.width-1) + "\033[0m"
 	}
-	return "  " + m.markCell(r.url) + "\033[" + r.colour + "m" + mark + "\033[0m \033[90m" + age + "\033[0m  " + name + "  " + text
+	return "  " + m.markCell(r.URL) + "\033[" + r.colour + "m" + mark + "\033[0m \033[90m" + age + "\033[0m  " + name + "  " + text
 }
 
 // needsPane is the pane under the list, h rows: the session's own, or the

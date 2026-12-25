@@ -7,6 +7,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/agentic-utils/ccs/internal/mcp"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/transcript"
@@ -22,14 +23,14 @@ import (
 
 // launchRowPrefix starts a launch row's SessionID, which no real session's
 // id can, so it never matches a transcript, a mark or a PR.
-const launchRowPrefix = "launch:"
+const launchRowPrefix = mcp.LaunchRowPrefix
 
 // startingLaunches is sessions.StartingTabsIn, stubbed in tests.
 var startingLaunches = sessions.StartingTabsIn
 
 // launchNeedsYouAfter is how long a launch may start before its row counts
 // as waiting on the user: Tab stops on it and the header counts it.
-const launchNeedsYouAfter = time.Minute
+const launchNeedsYouAfter = mcp.StartingNeedsYou
 
 // isLaunchRow: c is a launch still starting, not a session.
 func isLaunchRow(c transcript.Conversation) bool {
@@ -106,7 +107,7 @@ func (m model) launchStuck(c transcript.Conversation) bool {
 // launchText is what the list and the preview say of a launch row.
 func (m model) launchText(c transcript.Conversation) string {
 	if m.launchStuck(c) {
-		return "waiting on folder trust? answer its tab"
+		return mcp.StartingText
 	}
 	return "starting"
 }

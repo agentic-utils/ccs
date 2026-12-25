@@ -85,7 +85,7 @@ func openedNeeds(t *testing.T, at *time.Time) (model, *[]heldCall) {
 func needsKeys(m model) []string {
 	var out []string
 	for _, r := range m.needs.rows {
-		out = append(out, strings.TrimPrefix(r.key(), needsGH))
+		out = append(out, strings.TrimPrefix(r.Key(), needsGH))
 	}
 	return out
 }
@@ -258,7 +258,7 @@ func TestNeedsKeepsRowWithUnsentText(t *testing.T) {
 	}
 	res, _ := m.Update(msg)
 	m = res.(model)
-	if r, ok := m.needsSel(); !ok || r.id != "asked1" || !r.done || m.chatInput.Value() != "x" {
+	if r, ok := m.needsSel(); !ok || r.ID != "asked1" || !r.done || m.chatInput.Value() != "x" {
 		t.Fatalf("row %+v %v, box %q", r, ok, m.chatInput.Value())
 	}
 	m = keyType(m, tea.KeyCtrlN)
@@ -391,20 +391,6 @@ func TestNeedsFits(t *testing.T) {
 					}
 				}
 			}
-		}
-	}
-}
-
-func TestLastQuestion(t *testing.T) {
-	for in, want := range map[string]string{
-		"Shall I open the PR?": "Shall I open the PR?",
-		"All built.\n\nLinks work. Shall I **merge** `it` now?": "Shall I merge it now?",
-		"I would drop v1.2 of it. OK?":                          "I would drop v1.2 of it. OK?",
-		"Two ways:\n- Keep both. Do you want the old one too?":  "Do you want the old one too?",
-		"": "",
-	} {
-		if got := lastQuestion(in); got != want {
-			t.Errorf("lastQuestion(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

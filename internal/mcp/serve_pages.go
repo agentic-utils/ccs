@@ -1,7 +1,7 @@
 package mcp
 
-// The pages ccs serve draws, mobile first: a sticky bar with the "waiting
-// on you" count, session cards grouped by what they need, a session as
+// The pages ccs serve draws, mobile first: a sticky bar with how many
+// things need you, that list and then session cards by state, a session as
 // message bubbles with its held prompt on top and a composer pinned to the
 // bottom. No scripts (the CSP allows none): the sessions page and a
 // waiting session's page refresh themselves with a meta refresh. Every
@@ -39,10 +39,10 @@ a{color:var(--accent);text-decoration:none}
 .badge{display:inline-flex;align-items:center;min-height:32px;padding:4px 12px;border-radius:999px;background:var(--bad);color:#fff;font-size:14px;font-weight:600}
 .badge.zero{background:var(--surface);color:var(--dim);border:1px solid var(--line)}
 .updated{margin-left:auto;color:var(--dim);font-size:13px}
-nav{display:flex;gap:4px;width:100%;overflow-x:auto}
-nav a{display:inline-flex;align-items:center;min-height:40px;padding:0 14px;border-radius:10px;color:var(--fg);font-weight:500}
+nav{display:flex;flex-wrap:wrap;gap:4px;width:100%}
+nav a{flex:none;white-space:nowrap;display:inline-flex;align-items:center;min-height:44px;padding:0 12px;border-radius:10px;color:var(--fg);font-weight:500}
 nav a:active{background:var(--surface)}
-.mode{display:inline-flex;align-items:center;color:var(--dim);font-size:13px;padding:0 6px}
+.mode{flex:none;display:inline-flex;align-items:center;color:var(--dim);font-size:13px;padding:0 6px}
 h1{font-size:22px;line-height:1.25;margin:18px 0 4px}
 h2{font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--dim);margin:22px 0 8px}
 .dim{color:var(--dim);font-size:14px}
@@ -53,6 +53,12 @@ a.card:active{border-color:var(--accent)}
 .card .age{color:var(--dim);font-size:14px;white-space:nowrap}
 .card .reason{color:var(--dim);font-size:14px;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .card .said{margin-top:6px;font-size:15px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.tag{flex:1;font-size:13px;font-weight:600;color:var(--dim)}
+.need .name{margin-top:2px}
+.want{margin-top:4px;font-size:15px;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+.do{margin-top:8px;color:var(--accent);font-size:15px;font-weight:600}
+.rows>div{padding:8px 0;border-top:1px solid var(--line)}.rows>div:first-child{border-top:0;padding-top:0}.rows>div:last-child{padding-bottom:0}
+.rows span{display:block;color:var(--dim);font-size:14px}
 .dot{width:10px;height:10px;border-radius:50%;flex:none;background:var(--done)}
 .dot.waiting_on_user{background:var(--bad)}.dot.working{background:var(--warn)}.dot.waiting_on_external{background:var(--ext)}.dot.stalled{background:var(--warn)}.dot.idle{background:var(--ok)}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
@@ -60,6 +66,7 @@ a.card:active{border-color:var(--accent)}
 .chip.ready{border-color:var(--ok);color:var(--ok)}.chip.waiting{border-color:var(--warn);color:var(--warn)}.chip.needs_you{border-color:var(--bad);color:var(--bad)}
 .hold{background:var(--hold);border-color:var(--hold-line)}
 .hold .title{font-weight:700;display:flex;justify-content:space-between;gap:8px}
+.hold .title span:last-child{white-space:nowrap}
 .btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:48px;margin:8px 0 0;padding:10px 16px;border-radius:12px;border:1px solid var(--accent);background:var(--accent);color:var(--accent-fg);font:inherit;font-weight:600;cursor:pointer}
 .btn.quiet{background:transparent;color:var(--accent)}
 .btn.danger{background:var(--bad);border-color:var(--bad);color:#fff}
@@ -69,6 +76,8 @@ fieldset{border:0;padding:0;margin:12px 0 0}
 legend{font-weight:600;margin-bottom:8px;padding:0}
 .opt{display:flex;gap:12px;align-items:flex-start;min-height:48px;padding:12px 14px;margin:8px 0;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
 .opt input{width:22px;height:22px;margin:1px 0 0;flex:none;accent-color:var(--accent)}
+.opt>span{flex:1;min-width:0}
+.opt input[type=text]{display:block;width:100%;height:44px;margin:6px 0 0;padding:8px 12px}
 .opt:has(input:checked){border-color:var(--accent)}
 .opt .desc{display:block;color:var(--dim);font-size:14px}
 .opt pre.preview{font-size:13px;white-space:pre-wrap}
@@ -122,9 +131,9 @@ label.field{display:block;margin:14px 0 6px;font-weight:600}
 </style></head><body>
 <header class="bar"><div class="wrap">
 <a class="brand" href="{{$.Base}}/">ccs</a>
-{{if ge .Waiting 0}}<a class="badge{{if eq .Waiting 0}} zero{{end}}" href="{{$.Base}}/">{{.Waiting}} waiting on you</a>{{end}}
+{{if ge .Waiting 0}}<a class="badge{{if eq .Waiting 0}} zero{{end}}" href="{{$.Base}}/">{{.Waiting}} {{if eq .Waiting 1}}needs{{else}}need{{end}} you</a>{{end}}
 <span class="updated">updated {{.Updated}}</span>
-<nav><a href="{{$.Base}}/">Sessions</a><a href="{{$.Base}}/prs">PRs</a>{{if .Write}}<a href="{{$.Base}}/launch">Launch</a>{{end}}<span class="mode">{{if .Preview}}local preview, {{if .Write}}read and write{{else}}read-only{{end}}{{else if .Write}}read and write{{else}}read-only{{end}}</span></nav>
+<nav><a href="{{$.Base}}/">Sessions</a><a href="{{$.Base}}/away">Away</a><a href="{{$.Base}}/prs">PRs</a>{{if .Write}}<a href="{{$.Base}}/launch">Launch</a>{{end}}<span class="mode">{{if .Preview}}local preview, {{if .Write}}read and write{{else}}read-only{{end}}{{else if .Write}}read and write{{else}}read-only{{end}}</span></nav>
 </div></header>
 <main class="wrap">
 {{end}}
@@ -153,16 +162,35 @@ label.field{display:block;margin:14px 0 6px;font-weight:600}
 </section>{{end}}
 
 {{define "triage"}}{{template "head" .}}
-{{if .Body.Prompts}}<h2>Waiting for you here</h2>
-{{range .Body.Prompts}}<a class="card hold" href="{{$.Base}}/session?id={{.Session}}"><div class="top"><span class="dot waiting_on_user"></span><span class="name">{{.Name}}</span><span class="age">{{.Age}}</span></div>
-<div class="reason">{{.Tool}}{{if .Summary}} · {{.Summary}}{{end}}{{range .Questions}} · {{.Question}}{{end}}</div></a>{{end}}{{end}}
+{{with .Body.Away}}<a class="card" href="{{$.Base}}/away"><div class="top"><span class="name">{{if .Now}}While you've been away{{else}}While you were away{{end}}</span><span class="age">{{.Took}}</span></div><div class="reason">{{.Line}}</div></a>{{end}}
+<h2>Needs you{{if .Body.Needs}} · {{len .Body.Needs}}{{end}}</h2>
+{{range .Body.Needs}}{{if .URL}}<a class="card need" href="{{.URL}}" rel="noopener noreferrer" target="_blank">{{template "need" .}}</a>
+{{else if .Session}}<a class="card need{{if eq .Tag "Question"}} hold{{end}}" href="{{$.Base}}/session?id={{.ID}}">{{template "need" .}}</a>
+{{else}}<div class="card need hold">{{template "need" .}}</div>{{end}}
+{{else}}<p class="empty">Nothing needs you.</p>{{end}}
+{{with .Body.PRNote}}<p class="dim">{{.}}</p>{{end}}
 {{range .Body.Buckets}}<h2>{{.Title}} · {{len .Rows}}</h2>
 {{range .Rows}}<a class="card" href="{{$.Base}}/session?id={{.Session}}">
 <div class="top"><span class="dot {{.Bucket}}"></span><span class="name">{{.Name}}</span>{{if .Idle}}<span class="age">{{.Idle}}</span>{{end}}</div>
 <div class="reason">{{if .Status}}{{.Status}} · {{end}}{{.Reason}}</div>
 {{if .LastSaid}}<div class="said">{{.LastSaid}}</div>{{end}}
 {{if .OpenPRs}}<div class="chips">{{range .OpenPRs}}<span class="chip {{.Group}}">{{prName .PR}} · {{.Status}}</span>{{end}}</div>{{end}}
-</a>{{end}}{{else}}<p class="empty">No sessions.</p>{{end}}
+</a>{{end}}{{else}}{{if not .Body.Needs}}<p class="empty">No sessions.</p>{{end}}{{end}}
+{{template "foot"}}{{end}}
+
+{{define "need"}}<div class="top"><span class="tag">{{.Tag}}</span>{{if .Age}}<span class="age">{{.Age}}</span>{{end}}</div>
+<div class="name">{{.Name}}</div><div class="want">{{.Text}}</div>{{if .Do}}<div class="do">{{.Do}} →</div>{{else if .Where}}<div class="dim">{{.Where}}</div>{{end}}{{end}}
+
+{{define "away"}}{{template "head" .}}{{with .Body.Away}}
+<h1>{{if .Now}}While you've been away{{else}}While you were away{{end}}</h1>
+<p class="dim">{{.Took}}, since {{.Since}}{{if .Now}}, when ccs on the Mac was last used{{end}}</p>
+{{if .Stuck}}<h2>Stuck</h2>{{range .Stuck}}<section class="card"><div class="name">{{.Why}}</div><div class="want dim">{{range $i, $n := .Names}}{{if $i}}, {{end}}{{$n}}{{end}}</div></section>{{end}}{{end}}
+{{if .Merged}}<h2>Merged · {{len .Merged}}</h2><section class="card rows">{{range .Merged}}<div><b>{{.Name}}</b>{{if .Text}}<span>{{.Text}}</span>{{end}}</div>{{end}}</section>{{end}}
+{{if .Finished}}<h2>Finished · {{len .Finished}}</h2><section class="card rows">{{range .Finished}}<div><b>{{.Name}}</b>{{if .Text}}<span>{{.Text}}</span>{{end}}</div>{{end}}</section>{{end}}
+{{if not .Line}}<p class="empty">Nothing merged, finished or got stuck.</p>{{end}}
+{{if .Gap}}<p class="dim">ccs watch wasn't running for {{.Gap}} of this, so some of what happened may be missing.</p>{{end}}
+{{if .Cut}}<p class="dim">Too much happened to read it all: the oldest is left out.</p>{{end}}
+{{else}}<h1>While you were away</h1><p class="empty">Nothing to show yet: ccs keeps what happened once it hasn't been used on the Mac for an hour.</p>{{end}}
 {{template "foot"}}{{end}}
 
 {{define "session"}}{{template "head" .}}{{$csrf := .CSRF}}{{$write := .Write}}{{$base := .Base}}{{with .Body}}
@@ -242,5 +270,5 @@ label.field{display:block;margin:14px 0 6px;font-weight:600}
 {{end}}{{template "foot"}}{{end}}
 
 {{define "message"}}{{template "head" .}}{{with .Body}}<h1>{{.Heading}}</h1><section class="card"><pre class="wrap-text">{{.Text}}</pre>
-<p class="pager">{{if .Back}}<a class="btn quiet" href="{{$.Base}}/session?id={{.Back}}">Back to the session</a>{{else}}<a class="btn quiet" href="{{$.Base}}/">Back to sessions</a>{{end}}</p></section>{{end}}{{template "foot"}}{{end}}
+<p class="pager">{{if and .Next (gt $.Waiting 0)}}<a class="btn" href="{{$.Base}}/">{{$.Waiting}} more {{if eq $.Waiting 1}}needs{{else}}need{{end}} you</a>{{end}}{{if .Back}}<a class="btn quiet" href="{{$.Base}}/session?id={{.Back}}">Back to the session</a>{{else}}<a class="btn quiet" href="{{$.Base}}/">Back to sessions</a>{{end}}</p></section>{{end}}{{template "foot"}}{{end}}
 `

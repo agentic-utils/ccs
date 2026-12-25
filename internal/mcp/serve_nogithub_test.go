@@ -55,7 +55,7 @@ func TestServePagesNeverAskGitHub(t *testing.T) {
 		s, _ := testServer(t, write, []transcript.Conversation{conv})
 		stubSend(t, "idle")
 		tok := signJWT(t, testKey, "RS256", goodClaims())
-		for _, path := range []string{"/", "/session?id=s-1", "/prs", "/launch", "/api/triage", "/api/session?id=s-1", "/api/prs", "/manifest.webmanifest", "/icon.svg", "/icon/192"} {
+		for _, path := range []string{"/", "/away", "/session?id=s-1", "/prs", "/launch", "/api/triage", "/api/session?id=s-1", "/api/prs", "/manifest.webmanifest", "/icon.svg", "/icon/192"} {
 			if w := request(s, "GET", path, tok, nil, nil); w.Code >= 500 {
 				t.Errorf("%s (write %v): %d %s", path, write, w.Code, w.Body)
 			}

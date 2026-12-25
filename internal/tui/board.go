@@ -102,34 +102,11 @@ func (m model) boardItems() []linkItem {
 	return out
 }
 
-// boardRepeats is the rows, by index, of PRs listed under another address
-// too (github.SamePR): of each such pair, the one without an owner, else the later.
-// They stay in m.board, so either address still finds its row (boardRow).
+// boardRepeats is the rows of PRs listed under another address too
+// (github.RepeatedPRs). They stay in m.board, so either address still finds
+// its row (boardRow).
 func (m model) boardRepeats() map[int]bool {
-	var out map[int]bool
-	created := func(u string) string {
-		if r, ok := m.boardRow(u); ok && r.CreatedAt != "" {
-			return r.CreatedAt
-		}
-		return m.prCreated(u)
-	}
-	for j := range m.board {
-		for i := range j {
-			if out[i] || !github.SameNumber(m.board[i].PR, m.board[j].PR) || !github.SamePR(m.board[i].PR, m.board[j].PR, created) {
-				continue
-			}
-			if out == nil {
-				out = map[int]bool{}
-			}
-			if len(m.board[i].Owners) == 0 && len(m.board[j].Owners) > 0 {
-				out[i] = true
-				continue
-			}
-			out[j] = true
-			break
-		}
-	}
-	return out
+	return github.RepeatedPRs(m.board, m.prCreated)
 }
 
 // boardRow is ccs prs's row for u.

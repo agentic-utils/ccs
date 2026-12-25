@@ -77,9 +77,9 @@ func TestLapsedLoginsOnNeedsScreen(t *testing.T) {
 	lapse("works")
 	texts := func() (ids, text []string) {
 		for _, r := range m.needsRows() {
-			ids = append(ids, r.id)
-			if r.group == needsLogin {
-				text = append(text, r.text)
+			ids = append(ids, r.ID)
+			if r.Group == needsLogin {
+				text = append(text, r.Text)
 			}
 		}
 		return ids, text

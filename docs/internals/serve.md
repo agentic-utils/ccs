@@ -21,6 +21,7 @@ read_before: changing ccs serve, its access checks, pages, agent or setup form
   - (3) `internal/mcp/serve_setup.go`: `Args` in --flag=value form, checked by `parseServeFlags` through `CheckServeSetup`/`InstallServeSetup`, one code path with `ccs serve install`
     - `parseServeFlags` refuses a hostname with a scheme, path or port, a team or AUD with a space or slash, and an email list entry that isn't an address, `accessFlagsOK`
   - (4) cloudflared on PATH via `lookPath`, an ingress rule for the hostname to the agent's address in `cloudflaredDir`'s config.yml or .yaml
+    - and a tunnel running (`tunnelRunning`): a cloudflared with no arguments, as `brew services` starts it, runs none
     - what's missing is shown with docs/remote.md's commands, Enter installs anyway
 - E in the QR popup reopens the form from the plist (`ReadServeSetup`, keeping --addr and --hook-wait in `Extra`), reinstalls and restarts the agent if it was running.
 - Tests stub `runPreview`, `installServeSetup`, `serveTunnelCheck`, `readServeSetup` (or `mcp.LaunchAgentsDir`) and `accountEmail`
@@ -43,7 +44,12 @@ read_before: changing ccs serve, its access checks, pages, agent or setup form
     - a preview's redirects keep its path, `statusWriter.base`
 - It listens on loopback only (`loopbackOnly`) and, on every request, checks the Host (`--host`), then Access's signed `Cf-Access-Jwt-Assertion` itself (see 1), then a POST's `Origin`/`Sec-Fetch-Site`, then the rate limit (`rateLimits`: only a confirmed write spends the write allowance).
   - (1) `accessVerifier`: RS256 against the team's certs, used for `accessKeysFresh` then fetched again (at most every `accessRefetch`, outside the cache lock; a failed fetch keeps keys under `accessKeysStale`, then refuses), aud, iss, exp/nbf within `accessSkew`, an allowed email
-- Pages (none asks GitHub: `s.triage` is `SavedTriageRows`, and `/prs` and `/api/prs` pass `savedPRsArgs`, `list_prs` offline; `TestServePagesNeverAskGitHub`): `/` the triage, `/session` `read_session` with the pending question and, with `--allow-write`, the forms
+- `serve_needs.go`: `look` is one read of the sessions and the saved board (`github.SavedBoard`), and `needs` the page's needs-you list, from the rule ^T Y uses (`needsyou.go`; see [waiting.md](waiting.md)): a new kind of need goes there, never in a page
+  - Held prompts come from `s.hold`, else over the control socket (`heldElsewhere`), for their text; only one this server holds says "Answer it here"
+  - `noteAnswered` leaves a wait just answered here off the list until the status moves
+  - `home` puts the other sessions under it by triage bucket, never one listed above
+  - `away` is a time away still running (`awayFresh`, since the page reloads every 10s), else the last kept. It never claims one (`ClaimAway`): only a use on the Mac ends it
+- Pages (none asks GitHub: `s.triage` is `SavedTriageRows`, and `/prs` and `/api/prs` pass `savedPRsArgs`, `list_prs` offline; `TestServePagesNeverAskGitHub`): `/` what needs you, then the triage, `/away`, `/session` `read_session` with the pending question and, with `--allow-write`, the forms
 - `/prs` `list_prs`
 - JSON under `/api/`.
 - Writes are POSTs to `/act` with the CSRF token (`csrf`, HMAC of the email, a key per process), shown as a confirm page (`describe`) until `confirm=yes`.

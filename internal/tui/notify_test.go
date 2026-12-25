@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentic-utils/ccs/internal/mcp"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/transcript"
@@ -148,7 +149,7 @@ func TestOSC9(t *testing.T) {
 	if got, want := osc9("x needs you", "Go?"), "\033Ptmux;\033\033]9;ccs: x needs you: Go?\a\033\\\a"; got != want {
 		t.Errorf("in tmux, wrapped for passthrough, the bell outside:\n%q\nwant\n%q", got, want)
 	}
-	if got := notifyLine("a\n\tb\033]9;evil\a "+strings.Repeat("z", 200), 20); strings.ContainsAny(got, "\033\a\n\t") || len([]rune(got)) != 20 {
+	if got := mcp.OneLine("a\n\tb\033]9;evil\a "+strings.Repeat("z", 200), 20); strings.ContainsAny(got, "\033\a\n\t") || len([]rune(got)) != 20 {
 		t.Errorf("one clean line, cut: %q", got)
 	}
 }

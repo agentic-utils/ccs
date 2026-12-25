@@ -81,6 +81,12 @@ type server struct {
 	loadMu   sync.Mutex
 	inflight *loadCall     // the scan running now, which concurrent requests share
 	slots    chan struct{} // requests being served at once
+
+	answeredMu sync.Mutex
+	answered   map[string]time.Time // each session's wait last answered from the page (noteAnswered)
+
+	awayMu   sync.Mutex
+	awayKept *awayView // the time away that hasn't ended, as last read
 }
 
 // serveSlots is how many requests are served at once; serveWait how long
@@ -154,7 +160,7 @@ type serveFlags struct {
 	addr, host, team, aud, emails string
 	write, preview                bool
 	hookWait                      time.Duration
-	parentPID                     int // --parent-pid: exit once this isn't our parent (ccs's ^X B preview)
+	parentPID                     int // --parent-pid: exit once this isn't our parent (ccs's ^T V W preview)
 }
 
 // parseServeFlags parses and checks `ccs serve`'s flags, refusing what
@@ -170,7 +176,7 @@ func parseServeFlags(args []string, stderr io.Writer) (f serveFlags, code int) {
 	fs.StringVar(&f.emails, "email", "", "comma-separated emails allowed in (required)")
 	fs.BoolVar(&f.write, "allow-write", false, "allow sending, launching, closing and restarting (read-only without it)")
 	fs.DurationVar(&f.hookWait, "hook-wait", 0, "with --allow-write: how long a prompt from `ccs hook permission` is held before ccs lets it go (default 0: until it's answered, here or in its tab; Claude Code shows it in its tab all the while)")
-	fs.IntVar(&f.parentPID, "parent-pid", 0, "exit once this process is no longer the parent (used by ccs's ^X B preview)")
+	fs.IntVar(&f.parentPID, "parent-pid", 0, "exit once this process is no longer the parent (used by ccs's ^T V W preview)")
 	fs.BoolVar(&f.preview, "preview", false, "a preview for this Mac's browser at http://127.0.0.1:<port>, with no Cloudflare Access (read-only unless --allow-write)")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: ccs serve --host <hostname> --team <team> --aud <tag> --email <you@example.com> [--addr 127.0.0.1:7467] [--allow-write]")
@@ -442,6 +448,7 @@ func (s *server) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.triagePage)
 	mux.HandleFunc("GET /session", s.sessionPage)
+	mux.HandleFunc("GET /away", s.awayPage)
 	mux.HandleFunc("GET /prs", s.textPage("PRs", "list_prs", savedPRsArgs))
 	mux.HandleFunc("GET /launch", s.launchPage)
 	mux.HandleFunc("GET /api/triage", s.triageJSON)
@@ -661,7 +668,7 @@ type pageData struct {
 	Write       bool
 	Preview     bool
 	Base        string // what every link and form starts with (base)
-	Waiting     int    // sessions waiting on the user, for the bar's badge (-1 unknown)
+	Waiting     int    // how many things need the user, for the bar's badge (-1 unknown)
 	Updated     string // when the page was drawn, hh:mm
 	Refresh     bool   // the page reloads itself (refreshes)
 	Body        any
@@ -674,12 +681,8 @@ func (s *server) render(w http.ResponseWriter, r *http.Request, name string, bod
 func (s *server) renderCode(w http.ResponseWriter, r *http.Request, code int, name string, body any) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(code)
-	waiting := -1
-	if rows, err := s.triage(r.Context()); err == nil {
-		waiting = waitingOnYou(rows)
-	}
 	d := pageData{Title: pageTitle(name), CSRF: s.csrf(emailOf(r)), Write: s.cfg.allowWrite, Preview: s.cfg.preview, Base: s.base(),
-		Waiting: waiting, Updated: s.now().Local().Format("15:04"), Refresh: refreshes(name, body), Body: body}
+		Waiting: s.needsCount(r.Context(), body), Updated: s.now().Local().Format("15:04"), Refresh: refreshes(name, body), Body: body}
 	if err := pages.ExecuteTemplate(w, name, d); err != nil {
 		state.LogActivity("serve: rendering %s: %v", name, err)
 	}
@@ -689,6 +692,8 @@ func pageTitle(name string) string {
 	switch name {
 	case "triage":
 		return "Sessions"
+	case "away":
+		return "While you were away"
 	case "session":
 		return "Session"
 	case "text":
@@ -716,16 +721,12 @@ func (s *server) triage(ctx context.Context) ([]TriageRow, error) {
 }
 
 func (s *server) triagePage(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.triage(r.Context())
+	v, err := s.home(r.Context())
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "couldn't read sessions: "+err.Error())
 		return
 	}
-	names := map[string]string{}
-	for _, row := range rows {
-		names[row.Session] = row.Name
-	}
-	s.render(w, r, "triage", map[string]any{"Rows": rows, "Buckets": buckets(rows), "Prompts": s.promptViews("", names)})
+	s.render(w, r, "triage", v)
 }
 
 func (s *server) triageJSON(w http.ResponseWriter, r *http.Request) {
@@ -1072,9 +1073,10 @@ func (s *server) actPrompt(w http.ResponseWriter, r *http.Request, a action, ema
 		s.fail(w, r, http.StatusConflict, gone)
 		return
 	}
+	s.noteAnswered(p.req.SessionID)
 	p.reply <- reply
 	state.LogActivity("serve: %s settled %s's %s prompt %s: %s", email, orDash(a.Name), p.req.ToolName, p.id, a.Choice)
-	s.render(w, r, "message", map[string]string{"Heading": "Done", "Text": what, "Back": p.req.SessionID})
+	s.render(w, r, "message", map[string]string{"Heading": "Done", "Text": what, "Back": p.req.SessionID, "Next": "yes"})
 }
 
 func logResult(text string, err error) string {

@@ -452,13 +452,7 @@ func (m model) chatTickCmd() tea.Cmd {
 // sessionName is how the status line names a session: its Claude Code name,
 // else its title, else its topic.
 func (m model) sessionName(conv transcript.Conversation) string {
-	if st, ok := m.chatStatus[conv.SessionID]; ok && st.Name != "" {
-		return st.Name
-	}
-	if conv.Title != "" {
-		return transcript.Truncate(conv.Title, 30)
-	}
-	return transcript.Truncate(transcript.GetTopic(conv), 30)
+	return mcp.SessionLabel(conv, m.chatStatus[conv.SessionID].Name)
 }
 
 // waitingLine says what a waiting session asks, why ccs can't answer it

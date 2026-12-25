@@ -13,9 +13,9 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/github"
+	"github.com/agentic-utils/ccs/internal/mcp"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
-	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
 // awayWorld is a folder of its own for away.json and the events file, a ccs
@@ -37,7 +37,7 @@ func awayWorld(t *testing.T) model {
 func lastUsed(t *testing.T, ago time.Duration, version string) time.Time {
 	t.Helper()
 	at := time.Now().Add(-ago).Round(0)
-	if err := withAway(func(a *awayFile) bool { a.Used, a.Version = at, version; return true }); err != nil {
+	if err := mcp.WithAway(func(a *mcp.AwayFile) bool { a.Used, a.Version = at, version; return true }); err != nil {
 		t.Fatal(err)
 	}
 	return at
@@ -94,7 +94,7 @@ func TestAwaySaysWhatHappened(t *testing.T) {
 		t.Fatal("it didn't open")
 	}
 	got := strip2(strings.Join(m.awayLines(100), "\n"))
-	for _, want := range []string{"stuck 2", stuckTodos, "login expired", "merged 2", "app#9   A crash", "app#12  Show the total", "finished 1", "finisher  The export works and is released."} {
+	for _, want := range []string{"stuck 2", "stopped with open todos", "login expired", "merged 2", "app#9   A crash", "app#12  Show the total", "finished 1", "finisher  The export works and is released."} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in\n%s", want, got)
 		}
@@ -112,7 +112,7 @@ func TestAwayNothingToSay(t *testing.T) {
 	writeEvents(t, from.Add(time.Hour), sessionEvent("session_started", "a", ""), `"event":"claimed","pr":"https://github.com/acme/app/pull/3"`)
 	m.updatedOpen, m.updatedFrom = true, "0.0.1"
 	m = comeBack(t, m, tea.FocusMsg{})
-	if m.away.open || m.away.ready != nil || !m.updatedOpen || loadAway().Last != nil {
+	if m.away.open || m.away.ready != nil || !m.updatedOpen || mcp.LoadAway().Last != nil {
 		t.Errorf("nothing of note: no popup, and the update's own note stays: %+v", m.away)
 	}
 }
@@ -132,17 +132,17 @@ func TestAwayOneSpellOnce(t *testing.T) {
 		t.Error("shown twice")
 	}
 	// ccs closed and started again within the hour: nothing. After it: a spell.
-	if s, _ := claimAway(time.Now().Add(59 * time.Minute)); s != nil {
+	if s, _ := mcp.ClaimAway(time.Now().Add(59 * time.Minute)); s != nil {
 		t.Error("59 minutes is no spell")
 	}
-	if s, _ := claimAway(time.Now().Add(3 * time.Hour)); s == nil {
+	if s, _ := mcp.ClaimAway(time.Now().Add(3 * time.Hour)); s == nil {
 		t.Error("two hours later is one, whichever ccs it is")
 	}
 }
 
 func TestAwayFirstRunEver(t *testing.T) {
 	awayWorld(t)
-	if s, err := claimAway(time.Now()); s != nil || err != nil {
+	if s, err := mcp.ClaimAway(time.Now()); s != nil || err != nil {
 		t.Errorf("a first use ends no spell: %+v %v", s, err)
 	}
 }
@@ -158,14 +158,14 @@ func TestAwayWaitsForAMoment(t *testing.T) {
 		"the PR screen": func(m *model) { m.prScr = &prScreen{} },
 	} {
 		m := awayWorld(t)
-		m.away.ready, m.away.readyAt = &awaySummary{Merged: []awayRow{{"app#1", "x"}}}, time.Now()
+		m.away.ready, m.away.readyAt = &awaySummary{Merged: []awayRow{{Name: "app#1", Text: "x"}}}, time.Now()
 		busy(&m)
 		if m.awayStep(); m.away.open || m.away.ready == nil {
 			t.Errorf("%s: opened over it", name)
 		}
 	}
 	m := awayWorld(t)
-	m.away.ready, m.away.readyAt = &awaySummary{Merged: []awayRow{{"app#1", "x"}}}, time.Now()
+	m.away.ready, m.away.readyAt = &awaySummary{Merged: []awayRow{{Name: "app#1", Text: "x"}}}, time.Now()
 	m.updatedOpen = true
 	if m.awayStep(); !m.away.open {
 		t.Error("nothing in the way but the update's note, which it replaces")
@@ -178,7 +178,7 @@ func TestAwayWaitsForAMoment(t *testing.T) {
 
 func TestAwayHalfAnsweredQuestion(t *testing.T) {
 	m, _, _ := menuPane(t, colour())
-	m.away.ready, m.away.readyAt = &awaySummary{Merged: []awayRow{{"app#1", "x"}}}, time.Now()
+	m.away.ready, m.away.readyAt = &awaySummary{Merged: []awayRow{{Name: "app#1", Text: "x"}}}, time.Now()
 	h, _, ok := m.selectedHeld()
 	if !ok {
 		t.Fatal("no held question")
@@ -194,7 +194,7 @@ func TestAwayKeys(t *testing.T) {
 	m := awayWorld(t)
 	var rows []awayRow
 	for i := range 20 {
-		rows = append(rows, awayRow{fmt.Sprintf("app#%d", i), "text"})
+		rows = append(rows, awayRow{Name: fmt.Sprintf("app#%d", i), Text: "text"})
 	}
 	m.height = 20
 	m.showAway(&awaySummary{Merged: rows})
@@ -218,7 +218,7 @@ func TestAwayKeys(t *testing.T) {
 	if m, _ = chordT(m, "h"); m.away.open {
 		t.Error("^T H closes it")
 	}
-	withAway(func(a *awayFile) bool { a.Last = &awaySummary{Merged: rows}; return true })
+	mcp.WithAway(func(a *mcp.AwayFile) bool { a.Last = &awaySummary{Merged: rows}; return true })
 	if m, _ = chordT(m, "h"); !m.away.open {
 		t.Error("^T H opens the last one, off or not")
 	}
@@ -248,7 +248,7 @@ func TestAwayAcrossAnUpdate(t *testing.T) {
 	if m.noteAwayUse(tea.KeyMsg{Type: tea.KeyDown}) == nil {
 		t.Error("a key is")
 	}
-	s := awaySummary{awaySpell: awaySpell{From: time.Now().Add(-2 * time.Hour), To: time.Now(), Version: "0.0.1"}, Merged: []awayRow{{"app#1", "x"}}}
+	s := awaySummary{AwaySpell: awaySpell{From: time.Now().Add(-2 * time.Hour), To: time.Now(), Version: "0.0.1"}, Merged: []awayRow{{Name: "app#1", Text: "x"}}}
 	saveAwayCmd(s)()
 	m.showAway(&s)
 	if m.waitReason() == "a popup open" {
@@ -276,7 +276,7 @@ func awayWorldAgain(t *testing.T, m model) model {
 func TestAwayUnreadCarriesOver(t *testing.T) {
 	m := awayWorld(t)
 	first := time.Now().Add(-9 * time.Hour).Round(0)
-	m.showAway(&awaySummary{awaySpell: awaySpell{From: first, To: first.Add(2 * time.Hour)}, Merged: []awayRow{{"app#1", "x"}}})
+	m.showAway(&awaySummary{AwaySpell: awaySpell{From: first, To: first.Add(2 * time.Hour)}, Merged: []awayRow{{Name: "app#1", Text: "x"}}})
 	writeEvents(t, first.Add(time.Hour), mergedEvent(1, "feat: x"))
 	lastUsed(t, 7*time.Hour, state.Version)
 	writeEvents(t, time.Now().Add(-time.Hour), mergedEvent(2, "feat: y"))
@@ -290,8 +290,8 @@ func TestAwayWatchGap(t *testing.T) {
 	m := awayWorld(t)
 	now := time.Now()
 	s := awaySpell{From: now.Add(-4 * time.Hour), To: now}
-	got := m.summariseAway(s, awayRaw{gap: 2 * time.Hour, stopped: true, watched: true})
-	if !m.worthTelling(got, awayRaw{watched: true}) {
+	got := m.summariseAway(s, awayRaw{Gap: 2 * time.Hour, Stopped: true, Watched: true})
+	if !m.worthTelling(got, awayRaw{Watched: true}) {
 		t.Error("someone who runs ccs watch hears that it stopped")
 	}
 	if m.worthTelling(got, awayRaw{}) {
@@ -335,50 +335,14 @@ func TestAwayUses(t *testing.T) {
 	}
 }
 
-func TestStuckWords(t *testing.T) {
-	for in, want := range map[string]string{
-		"mid-turn for 3h with nothing written for 2h: hung, or stuck in a foreground command": stuckSilent,
-		"idle 20m, nothing pending": stuckQuiet,
-		"idle 20m, app#3 checks failing; won't be closed automatically: open PR":                        "stopped with app#3 checks failing",
-		"its last turn ended on an API error (500 server_error computer_slept) 5m ago: stuck":           "cut off when the Mac slept",
-		"its last turn ended on an API error (529 overloaded (try later)) just now ago: stuck":          "Claude was overloaded",
-		"idle 20m, nothing pending; idle with 1 open todo, so it won't be closed automatically for now": stuckTodos,
-	} {
-		if got := stuckWords(in); got != want {
-			t.Errorf("%q: %q, want %q", in, got, want)
-		}
-	}
-}
-
-func TestOutcomeOf(t *testing.T) {
-	said := func(texts ...string) transcript.Conversation {
-		c := transcript.Conversation{Title: "worker"}
-		for _, s := range texts {
-			c.Messages = append(c.Messages, transcript.Message{Role: "assistant", Text: s})
-		}
-		return c
-	}
-	for want, c := range map[string]transcript.Conversation{
-		"The new export is merged and released.": said("**The new export is merged and released.** Nothing is left.", "I've handed over to the parent and can be closed now.", "Done."),
-		"Fix the login":                          {Title: "Fix the login"},
-	} {
-		if got := outcomeOf(c, "worker"); got != want {
-			t.Errorf("%q, want %q", got, want)
-		}
-	}
-	if got := outcomeOf(said("Done."), "worker"); got != "" {
-		t.Errorf("only its name is no outcome: %q", got)
-	}
-}
-
 func TestAwayFitsEveryWidth(t *testing.T) {
 	m := awayWorld(t)
 	long := strings.Repeat("a long sentence about what it did ", 8)
-	s := awaySummary{awaySpell: awaySpell{From: time.Now().Add(-50 * time.Hour), To: time.Now(), Version: "0.0.1"}, Unwatched: time.Hour, Stopped: true, Cut: true}
+	s := awaySummary{AwaySpell: awaySpell{From: time.Now().Add(-50 * time.Hour), To: time.Now(), Version: "0.0.1"}, Unwatched: time.Hour, Stopped: true, Cut: true}
 	for i := range 12 {
-		s.Merged = append(s.Merged, awayRow{fmt.Sprintf("a-rather-long-repo-name#%d", i), long})
-		s.Finished = append(s.Finished, awayRow{fmt.Sprintf("session-with-a-long-name-%d", i), long})
-		s.Stuck = append(s.Stuck, awayStuck{"stopped by an error nobody has seen", []string{"one", "two", "three", "four"}})
+		s.Merged = append(s.Merged, awayRow{Name: fmt.Sprintf("a-rather-long-repo-name#%d", i), Text: long})
+		s.Finished = append(s.Finished, awayRow{Name: fmt.Sprintf("session-with-a-long-name-%d", i), Text: long})
+		s.Stuck = append(s.Stuck, mcp.AwayStuck{Why: "stopped by an error nobody has seen", Names: []string{"one", "two", "three", "four"}})
 	}
 	for _, w := range []int{50, 80, 120, 200} {
 		for _, h := range []int{16, 30, 60} {
@@ -412,16 +376,16 @@ func TestAwayOffersAllOnlyWhenThereIsMore(t *testing.T) {
 	m.width, m.height = 170, 45
 	var many []awayRow
 	for i := range 20 {
-		many = append(many, awayRow{fmt.Sprintf("app#%d", i), "text"})
+		many = append(many, awayRow{Name: fmt.Sprintf("app#%d", i), Text: "text"})
 	}
 	for name, tc := range map[string]struct {
 		s    awaySummary
 		more bool
 	}{
-		"all shown":   {awaySummary{Merged: []awayRow{{"app#1", "Tidy the menu"}}}, false},
+		"all shown":   {awaySummary{Merged: []awayRow{{Name: "app#1", Text: "Tidy the menu"}}}, false},
 		"hidden rows": {awaySummary{Merged: many}, true},
-		"a cut text":  {awaySummary{Finished: []awayRow{{"worker", strings.Repeat("a long sentence ", 30)}}}, true},
-		"more names":  {awaySummary{Stuck: []awayStuck{{"hit the usage limit", []string{"one", "two", "three", "four"}}}}, true},
+		"a cut text":  {awaySummary{Finished: []awayRow{{Name: "worker", Text: strings.Repeat("a long sentence ", 30)}}}, true},
+		"more names":  {awaySummary{Stuck: []mcp.AwayStuck{{Why: "hit the usage limit", Names: []string{"one", "two", "three", "four"}}}}, true},
 	} {
 		m.showAway(&tc.s)
 		m.away.shownAt = time.Time{}

@@ -1,6 +1,6 @@
 package mcp
 
-// The TUI's ^X B setup form, as flags for `ccs serve install`: one code
+// The TUI's ^T V W setup form, as flags for `ccs serve install`: one code
 // path, since ServeSetup's flags go through parseServeFlags and
 // InstallServeService as the command line's do. ServeTunnelCheck looks for
 // the cloudflared tunnel docs/remote.md sets up, so the form can say what's
@@ -14,7 +14,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+
+	"github.com/agentic-utils/ccs/internal/proc"
 )
 
 // ServeSetup is what the setup form asks for: the Access application's
@@ -112,7 +115,7 @@ var (
 // ServeTunnelCheck looks for what docs/remote.md's steps set up for the
 // setup's hostname: cloudflared on PATH, and an ingress rule in
 // ~/.cloudflared/config.yml (or .yaml) sending the hostname to the agent's
-// address. It returns what's missing, with the commands that fix it, or
+// address, and a tunnel running. It returns what's missing, with the commands that fix it, or
 // nothing. It only reads; a setup that fails its own check returns nothing
 // here (CheckServeSetup says why).
 func ServeTunnelCheck(s ServeSetup) []string {
@@ -153,7 +156,28 @@ func ServeTunnelCheck(s ServeSetup) []string {
 		out = append(out, fmt.Sprintf("%s sends %s to %s, not to ccs serve at %s. Change its service to:", path, host, svc, want),
 			"    service: "+want)
 	}
+	if !tunnelRunning() {
+		out = append(out, "No tunnel is running. Run it in a terminal tab (docs/remote.md has how to keep it running):",
+			"  cloudflared tunnel run ccs")
+	}
 	return out
+}
+
+// tunnelRunning says whether a cloudflared runs a tunnel; stubbed in tests.
+// `brew services start cloudflared` doesn't: it runs cloudflared with no
+// arguments, which starts no tunnel. True when it can't tell.
+var tunnelRunning = func() bool {
+	out, err := proc.PsAll()
+	return err != nil || tunnelIn(string(out))
+}
+
+func tunnelIn(ps string) bool {
+	for l := range strings.Lines(ps) {
+		if _, args, ok := strings.Cut(l, "cloudflared "); ok && slices.Contains(strings.Fields(args), "tunnel") {
+			return true
+		}
+	}
+	return false
 }
 
 // ingressFor finds the service an ingress rule sends host to, reading the

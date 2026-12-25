@@ -190,8 +190,12 @@ type askInput struct {
 func (s *server) promptViews(session string, names map[string]string) []promptView {
 	var out []promptView
 	for _, p := range s.prompts.list(session) {
+		at := p.at // the session's own wait, when that's older: one taken over from another ccs isn't new
+		if w := time.UnixMilli(p.waitAt.Load()); w.UnixMilli() > 0 && w.Before(at) {
+			at = w
+		}
 		v := promptView{ID: p.id, Session: p.req.SessionID, Name: names[p.req.SessionID], Tool: p.req.ToolName,
-			Age: s.now().Sub(p.at).Round(time.Second).String()}
+			Age: shortAgo(max(s.now().Sub(at), 0))}
 		if v.Name == "" {
 			v.Name = shortID(p.req.SessionID)
 		}

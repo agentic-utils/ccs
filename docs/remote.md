@@ -5,7 +5,7 @@ read_before: changing ccs serve, its checks, or anything it can do to a session
 
 # Using ccs remotely: `ccs serve`
 
-`ccs serve` lets you use ccs from a browser, such as your phone's. It shows the sessions grouped by what they need from you, lets you read any session and lists your PRs. With `--allow-write` it can also send a message to a session, and launch, close or restart sessions. It shows a waiting session's question but doesn't answer it: see [Answering from afar](#answering-from-afar).
+`ccs serve` lets you use ccs from a browser, such as your phone's. It lists everything that needs you, says what happened while you were away, lets you read any session and lists your PRs. With `--allow-write` it can also answer questions and permission prompts ([Answering from afar](#answering-from-afar)), send a message to a session, and launch, close or restart sessions. It never merges a PR.
 
 It controls a machine that runs agents with your credentials, so it never trusts the network in front of it:
 
@@ -34,13 +34,18 @@ Every launch path (`ccs serve`, the `launch_session` tool, `ccs launch`) passes 
 
 It's built for a phone and has no scripts at all.
 
-- **Sessions page:** a bar shows how many sessions wait on you. Prompts held for you come first, then the sessions grouped by what they need, each as a card with its status, how long it's been, why, the last thing said, and its PRs.
+- **Needs you:** the sessions page starts with the list `Ctrl+T Y` shows in ccs, the same entries in the same order: questions and permission prompts, sessions that asked you something, sessions a lapsed login stopped, other stuck sessions, PRs ready to merge, and PRs in trouble that no running session has. The longest waiting is first in each.
+  - A card says what is wanted and for how long. Tap a session to read it, and with `--allow-write` to answer its question or send it a message. A question ccs doesn't hold says to answer it at the Mac.
+  - A PR opens on GitHub: nothing is merged from here. The page says so when `ccs watch` isn't running or its PR status is over 15 minutes old.
+  - The bar on every page counts the same list, and once you've answered something the page links to what else needs you.
+- **Other sessions:** the rest follow, grouped by state, each as a card with its status, how long it's been, why, the last thing said, and its PRs.
+- **While you were away:** when ccs on the Mac hasn't been used for an hour or more, the Away page says what got stuck, merged and finished since, as `Ctrl+T H` does; otherwise it shows the last such summary. The sessions page has a line with the counts, for a day. Reading it on the phone doesn't count as using ccs, so the Mac still shows you its own.
 - **Session page:** any held prompt sits on top, with its options as big rows (or Allow and Deny); the same menu is in its tab too, and the first answer wins. Below it the conversation shows as message bubbles, newest at the bottom: long ones folded, code in its own scrolling block. Each turn's steps (tool calls, the agent's messages between them, harness and channel notes) fold into one "▸ N steps" line between the prompt and the reply, as in the TUI preview and by the same code (`transcript.PlanFolds`); a tap opens one (a plain `<details>`), a running turn shows its latest step, and "Show all steps" (`?steps=all`) shows every one. A page never splits a fold: its bounds move to just after a prompt or another anchor. A message box is pinned to the bottom, and Restart and Close sit under "More actions".
   - Under its title, the facts the TUI preview's header gives: the model, the context used of its window, its PRs counted by where they stand (with each open one's status), the latest claude.ai artifact it published or opened (linked only when its address is a claude.ai artifact's), and its running background tasks and subagents. PR status comes only from `ccs watch`'s saved state, so a page never asks GitHub; without that state the PRs are only named.
   - Messages queued mid-turn show after the latest message, marked "Queued", while the session runs a turn, as in the TUI. A message it sent says "✓ arrived", naming the recipient, once the recipient's transcript holds it.
 - **Refreshing:** with no scripts, the sessions page and a waiting session's page reload every 10 seconds. A session that isn't waiting never reloads, so a message being typed isn't lost; while it waits, its message box is hidden. A reload closes any fold you opened; "Show all steps" keeps them all open across reloads.
 - **Home screen:** it can be added to a phone's home screen, with its own name, icon and full-screen display.
-- **No GitHub calls:** no page or `/api/` request asks GitHub, so reloading spends none of its quota and never waits on it. The sessions page, the waiting badge and the PRs page read `ccs watch`'s saved state however old (`ccs prs --offline`); a PR it calls ready that has merged since shows as ready until `ccs watch`'s next pass.
+- **No GitHub calls:** no page or `/api/` request asks GitHub, so reloading spends none of its quota and never waits on it. The sessions page, the count in the bar and the PRs page read `ccs watch`'s saved state however old (`ccs prs --offline`); a PR it calls ready that has merged since shows as ready until `ccs watch`'s next pass.
 
 ## Answering from afar
 
@@ -53,8 +58,8 @@ Turn it on once with `ccs hook install`. It adds `ccs hook permission` under `ho
 What happens to each prompt:
 
 - **No `ccs serve --allow-write` running:** the hook finds nobody listening on ccs's socket (`serve-hook.sock` beside the settings, mode 0600) and prints nothing, so Claude Code shows the prompt in its tab as usual, at once.
-- **`ccs serve --allow-write` running:** the prompt is held for the page as well. Claude Code still shows the same menu in the session's own tab while the hook holds it, so either can answer, and the first answer wins. The page lists it under "Waiting for you here", on the sessions page and the session's own page. A question offers its options (checkboxes for "pick any"). A permission prompt shows the command and its full input, with Allow and Deny. Each choice shows a confirm page first.
-- **agy's questions** (`ccs hook install --agy`): agy has no PermissionRequest hook and no way for another program to answer its question box (its own answer call needs a token it never hands out), but it runs PreToolUse hooks for `ask_question` before showing the question. `ccs hook agy-question` (a named hook, `ccs-ask-question`, in `~/.gemini/config/hooks.json`, the old file kept as `hooks.json.before-ccs-hook`) hands the question to the holder as an AskUserQuestion, so the TUI and the page answer it with the same menu. The answer goes back as agy's "deny" with the answers as its reason, numbered as agy's own result numbers them (`A1: …`), which agy's model reads and carries on with; its tab shows the call as "denied by pre-tool hook" with the answers. Unlike Claude Code, agy shows the question in its tab only once the hook lets the call through, so while ccs holds it the tab shows nothing to answer: `Ctrl+X O` in the TUI sends it back to its tab, as does no ccs holding prompts, ccs serve's `--hook-wait` or a key pressed on the Mac (ccs serve without `--preview`), or the session ending. Its status can't settle it, since the tab can't have answered it. Measured on agy 1.5.29; agy reads hooks.json again each turn, so running sessions pick it up at their next turn.
+- **`ccs serve --allow-write` running:** the prompt is held for the page as well. Claude Code still shows the same menu in the session's own tab while the hook holds it, so either can answer, and the first answer wins. The sessions page lists it first, saying "Answer it here", and it's answered on the session's own page. A question offers its options (checkboxes for "pick any"). A permission prompt shows the command and its full input, with Allow and Deny. Each choice shows a confirm page first.
+- **agy's questions** (`ccs hook install --agy`): agy has no PermissionRequest hook and no way for another program to answer its question box (its own answer call needs a token it never hands out), but it runs PreToolUse hooks for `ask_question` before showing the question. `ccs hook agy-question` (a named hook, `ccs-ask-question`, in `~/.gemini/config/hooks.json`, the old file kept as `hooks.json.before-ccs-hook`) hands the question to the holder as an AskUserQuestion, so the TUI and the page answer it with the same menu. The answer goes back as agy's "deny" with the answers as its reason, numbered as agy's own result numbers them (`A1: …`), which agy's model reads and carries on with; its tab shows the call as "denied by pre-tool hook" with the answers. Unlike Claude Code, agy shows the question in its tab only once the hook lets the call through, so while ccs holds it the tab shows nothing to answer: `Ctrl+X O` in the TUI sends it back to its tab, as does no ccs holding prompts, ccs serve's `--hook-wait` passing, or the session ending. Its status can't settle it, since the tab can't have answered it. Measured on agy 1.5.29; agy reads hooks.json again each turn, so running sessions pick it up at their next turn.
 - **Codex's questions** (`ccs hook install --codex`): the same, through Codex's PreToolUse hook on its question tools, `request_user_input_async` (the one its models use, which returns at once and leaves the question in Codex's panel, its reply arriving later as a user message) and `request_user_input` (Plan mode only). `ccs hook codex-question` goes last in `~/.codex/hooks.json` (`$CODEX_HOME`), the old file kept as `hooks.json.before-ccs-hook`, with every other entry left in its place and as written, since Codex trusts each hook by its place in the file. Codex runs a new hook only once you approve it: it says the hook needs review, and `/hooks` approves it. The answer goes back as the hook's deny, its reason the answers (`A1: …`); Codex's tab shows "Blocked by hook" with them and the model carries on. While ccs holds the question Codex's tab shows only "Running hook", so `Ctrl+X O` sends it back there, as for agy. Measured on Codex 0.166.0.
 - **Answered in its tab:** Claude Code doesn't stop the hook then, so ccs watches the session's status (every 2 seconds) and drops its copy, with no decision (the hook prints nothing), once the session isn't waiting on that prompt any more.
   - A session asks one prompt at a time, even for tool calls made together. Each prompt gets its own wait: a `waiting` status with a newer `statusUpdatedAt`, written within about a second of its hook starting. This was measured on Claude Code 2.1.328.
@@ -98,10 +103,10 @@ Running sessions pick up `ccs hook install` within seconds, with no restart: Cla
 
 - a question works like Claude Code's own menu, one question at a time: ↑/↓ (j/k) move over its options, each with its description, and a last "Other…" row; a digit highlights an option, and Enter sends; a pick-any question ticks with Space (or a digit) and Enter confirms, refusing an empty set; "Other…" opens a box whose text is your answer; `n` opens a note on the question's answer (both wrap inside the frame, up to four lines that follow the cursor; Enter saves, and the text never gets a newline) (prefilled when you edit it; an empty note removes it), shown dimmed under the question; ← goes back a question, keeping your answers. One question shows what Enter will send, note included, and is sent then; several end on a review, "Review · N answers", that lists each question numbered and dim with its answer bold after → (your own text marked "(Other)", pick-any answers joined with ", ") and its note dim under it, all in full, where Enter submits and Esc goes back; a review taller than the pane scrolls (↑/↓, j/k, PgUp/PgDn, "↓ more" while there's more) and won't send until its end has been on screen;
 - a question that has just appeared, or is shown again after being covered or switched away from, ignores Enter (an open box's included), digits and Space for half a second (the arrows work at once), so a key meant for something else can't answer it unread; after ccs brings a prompt up by itself, keys still being typed are dropped too;
-- A allows and D denies a permission prompt, each asking y/n first;
-- there's no "send it back to its tab" key any more (it was T): the menu is in its tab all along. For a permission prompt, Enter opens its tab. Esc goes back to the list from any step and keeps your answers (← goes back a question): ↑/↓ then move the list, and → (or selecting it again) returns to the menu. ^P/^N always move the list, and a letter the menu doesn't use types in the search.
+- a permission prompt has Claude Code's own menu: Enter or a digit sends a row, and A allows and D denies, at once;
+- there's no "send it back to its tab" key any more (it was T): the menu is in its tab all along. `Ctrl+X O` goes to its tab. Esc goes back to the list from any step and keeps your answers (← goes back a question): ↑/↓ then move the list, and → (or selecting it again) returns to the menu. ^P/^N always move the list, and a letter the menu doesn't use types in the search.
 
-ccs never types an answer into a terminal: a menu or prompt it doesn't hold is answered in its own tab. The TUI talks to ccs serve over a second socket, `serve-control.sock`, beside the hook's. It's guarded the same way on both ends: this user's private 0600 socket, and the kernel's word that the other end runs as this user. An answer carries only a choice and a question's labels, never tool input. The first answer wins, from the TUI, the page or the session's own tab, and the activity log names the TUI as `tui (this Mac)`. Outside `--preview`, a key press on the Mac sends held prompts back to their tabs within seconds, so this matters most in a preview and in those first seconds.
+ccs never types an answer into a terminal: a menu or prompt it doesn't hold is answered in its own tab. The TUI talks to ccs serve over a second socket, `serve-control.sock`, beside the hook's. It's guarded the same way on both ends: this user's private 0600 socket, and the kernel's word that the other end runs as this user. An answer carries only a choice and a question's labels, never tool input. The first answer wins, from the TUI, the page or the session's own tab, and the activity log names the TUI as `tui (this Mac)`.
 
 Checked on Claude Code 2.1.327 in a throwaway session: an allow approved a Bash prompt, and an allow with `updatedInput.answers` answered an AskUserQuestion menu without it being shown. The session got the chosen answer. Answers to a multi-select are the chosen labels joined with ", ". An "Other" answer, from the TUI's box or the page's Other field, is sent flagged as such; the hook takes free text for a question only when it's flagged, strips control characters, trims it, refuses it empty and caps it at 2000 characters, and still builds the input from its own copy, adding only the answers and annotations. A note, from the TUI's `n` or the page's Note field, goes in `updatedInput.annotations` as `{"<question text>": {"notes": "<text>"}}`, the shape Claude Code 2.1.328's AskUserQuestion schema gives it ("Free-text notes the user added to their selection"); the hook takes notes only for its own questions and cleans and caps them as it does Other text, dropping empty ones.
 
@@ -119,7 +124,7 @@ Checked on Claude Code 2.1.327 in a throwaway session: an allow approved a Bash 
 
 `ccs serve` prints a QR code of `https://<--host>/` when it starts, `ccs serve qr` prints it again from the installed agent's plist, and ^T V then w shows it in the TUI while the agent runs. Point the phone's camera at it, and it opens the page through Cloudflare Access. The code is drawn in black on white whatever the terminal's colours, so it scans on a dark or a light theme; a window too small for it shows the address alone. A `--preview` never gets one: its link is `http://127.0.0.1:...`, which on a phone means the phone itself.
 
-The tunnel is its own service: `brew services start cloudflared`.
+The tunnel runs on its own, apart from ccs: see [Keeping it running](#keeping-it-running).
 
 ## Previewing it on this Mac
 
@@ -153,7 +158,7 @@ Programs running as you can read the link from the browser or ccs's environment 
 The quickest way is ^T V then w in ccs. With no agent installed it opens a setup popup:
 
 - **Try it on this Mac now** runs a read-only `ccs serve --preview` as a child of ccs, for as long as ccs runs (it stops when ccs quits, even during its startup; it's started with `--parent-pid`, so if ccs is killed outright it notices within 2 seconds and stops too; and it's never a launchd agent), and opens its secret link. It's for this Mac only: your phone can't reach 127.0.0.1. Pressing it again while it runs shows the link again.
-- **Set up for my phone** is a form: the hostname, the Access team, the Access AUD tag and the email (prefilled from your Claude account), each with a hint on where to find it, and "Allow answering and sending from the phone" (`--allow-write`), unticked unless you tick it. Tab or ↑/↓ move, Space ticks, Enter on the last field submits. It's checked exactly as `ccs serve install` checks its flags, with errors shown in the form: the hostname is normalised to what the browser sends (lowercase, an internationalised name in its punycode form, a trailing dot dropped), and each email must be a plain address as Go's net/mail reads it. Pasting (Ctrl+V) goes into the field you're in, never a box hidden beneath the form. Before installing, it looks for `cloudflared` on PATH and an ingress rule for the hostname in `~/.cloudflared/config.yml` (or `config.yaml`) pointing at `http://127.0.0.1:7467`; if either is missing it shows the commands below, and Enter installs anyway or Esc goes back. Then it installs and starts the agent and shows its address, QR code and status.
+- **Set up for my phone** is a form: the hostname, the Access team, the Access AUD tag and the email (prefilled from your Claude account), each with a hint on where to find it, and "Allow answering and sending from the phone" (`--allow-write`), unticked unless you tick it. Tab or ↑/↓ move, Space ticks, Enter on the last field submits. It's checked exactly as `ccs serve install` checks its flags, with errors shown in the form: the hostname is normalised to what the browser sends (lowercase, an internationalised name in its punycode form, a trailing dot dropped), and each email must be a plain address as Go's net/mail reads it. Pasting (Ctrl+V) goes into the field you're in, never a box hidden beneath the form. Before installing, it looks for `cloudflared` on PATH and an ingress rule for the hostname in `~/.cloudflared/config.yml` (or `config.yaml`) pointing at `http://127.0.0.1:7467`; and for a tunnel running; it shows the commands below for whatever is missing, and Enter installs anyway or Esc goes back. Then it installs and starts the agent and shows its address, QR code and status.
 
 By hand, the steps are:
 
@@ -178,7 +183,36 @@ By hand, the steps are:
    ccs serve --host ccs.example.com --team <team> --aud <AUD tag> --email you@example.com
    ```
    then `cloudflared tunnel run ccs`. Open `https://ccs.example.com` on your phone. Add `--allow-write` once you're happy with it.
-5. To keep both running, run each as a launchd agent (`brew services start cloudflared` covers the tunnel) or in a tmux window.
+5. To answer questions and permission prompts from the phone, run `ccs hook install` once, if you haven't, and use `--allow-write`.
+6. Once it works, keep both running, as below.
+
+### Keeping it running
+
+ccs serve: stop the one in your terminal (^C), then `ccs serve install` with the same flags, and `ccs serve start`.
+
+The tunnel: don't use `brew services start cloudflared`. It runs cloudflared with no arguments, which starts no tunnel, and the phone gets Cloudflare's error page. Save this as `~/Library/LaunchAgents/ccs-tunnel.plist` instead (on an Intel Mac, cloudflared is `/usr/local/bin/cloudflared`):
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>ccs-tunnel</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/homebrew/bin/cloudflared</string>
+    <string>tunnel</string>
+    <string>run</string>
+    <string>ccs</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardErrorPath</key><string>/tmp/ccs-tunnel.log</string>
+</dict>
+</plist>
+```
+
+Then `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ccs-tunnel.plist` starts it, now and at each login. `launchctl bootout gui/$(id -u)/ccs-tunnel` stops it. ccs serve itself never starts at login: after a restart of the Mac, `ccs serve start` or ^T V then w.
 
 ## When the Mac sleeps
 

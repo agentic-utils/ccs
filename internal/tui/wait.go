@@ -156,15 +156,15 @@ func (m model) attention(c transcript.Conversation) int {
 // only a running session, or one starting in its tab, can have one
 // (liveNeeds relies on it).
 func (m *model) liveAttention(c transcript.Conversation) int {
-	switch {
-	case m.needsYou(c), m.launchStuck(c): // a launch stuck at a question in its tab
+	switch m.needGroup(c) { // ^T Y's rule, and ccs serve's page's
+	case needsQuestion:
 		return attentionWaits
-	case !m.live[c.SessionID]: // no circle, so only its PRs can make it a stop
-	case m.isStuck(c): // an error since it asked something is what matters now
-		return attentionStuck
-	case m.waitSignal(c) == waitAsked:
+	case needsAsked:
 		return attentionAsked
-	case m.liveGroup(c) == 2 && m.unseen(c) && c.SessionID != m.viewing:
+	case needsLogin, needsHalted:
+		return attentionStuck
+	}
+	if m.live[c.SessionID] && m.liveGroup(c) == 2 && m.unseen(c) && c.SessionID != m.viewing {
 		return attentionUnread
 	}
 	return attentionNone

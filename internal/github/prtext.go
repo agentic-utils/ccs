@@ -165,3 +165,35 @@ func SamePR(a, b string, created func(string) string) bool {
 	at := created(a)
 	return at != "" && at == created(b)
 }
+
+// RepeatedPRs is the rows, by index, of PRs listed under another address too
+// (SamePR): of each such pair, the one without an owner, else the later.
+// created says when a PR a row has no time for was opened.
+func RepeatedPRs(rows []PRRow, created func(string) string) map[int]bool {
+	var out map[int]bool
+	at := func(u string) string {
+		for _, r := range rows {
+			if r.PR == u && r.CreatedAt != "" {
+				return r.CreatedAt
+			}
+		}
+		return created(u)
+	}
+	for j := range rows {
+		for i := range j {
+			if out[i] || !SameNumber(rows[i].PR, rows[j].PR) || !SamePR(rows[i].PR, rows[j].PR, at) {
+				continue
+			}
+			if out == nil {
+				out = map[int]bool{}
+			}
+			if len(rows[i].Owners) == 0 && len(rows[j].Owners) > 0 {
+				out[i] = true
+				continue
+			}
+			out[j] = true
+			break
+		}
+	}
+	return out
+}

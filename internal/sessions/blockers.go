@@ -202,7 +202,11 @@ func checkRefs(bs []Blocker, l *List, self int, others ListsFile) error {
 				return fmt.Errorf("%s isn't an open item on this list", b)
 			}
 		default:
-			_, s := others.Find(b.Session, "")
+			id := ""
+			if others.Sessions[b.Session] == nil {
+				id = IDNamed(RunningNames(), b.Session) // its lists may still be under an older name
+			}
+			_, s := others.Find(b.Session, id)
 			if it := s.List(DefaultList).item(b.ID); it == nil || !it.Open() {
 				return fmt.Errorf("%s isn't an open item on %s's todos", b, b.Session)
 			}

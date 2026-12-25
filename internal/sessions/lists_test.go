@@ -279,14 +279,14 @@ func TestDescendantsAndTreeOpen(t *testing.T) {
 		"boss":     {Child: "boss", Parent: "loop-a"}, // a loop back to the root ends
 	}}
 	var got []string
-	for _, d := range f.Descendants("boss", "id-boss") {
+	for _, d := range f.Descendants("boss", "id-boss", nil) {
 		got = append(got, fmt.Sprintf("%s<%s@%d", d.Name, d.Parent, d.Depth))
 	}
 	want := "renamed<boss@1 sub-orch<boss@1 worker-b<boss@1 worker-c<sub-orch@2 loop-a<worker-c@3"
 	if strings.Join(got, " ") != want {
 		t.Errorf("descendants:\n got %v\nwant %v", strings.Join(got, " "), want)
 	}
-	if d := f.Descendants("nobody", ""); len(d) != 0 {
+	if d := f.Descendants("nobody", "", nil); len(d) != 0 {
 		t.Errorf("a session with no children has none: %v", d)
 	}
 
@@ -306,7 +306,7 @@ func TestDescendantsAndTreeOpen(t *testing.T) {
 	TickItem(wc, ListOwner{Name: "worker-c"}, done.ID, false, listNow)
 	lf := LoadLists()
 	got = nil
-	for _, g := range lf.TreeOpen(f, "boss", "id-boss", DefaultList) {
+	for _, g := range lf.TreeOpen(f, "boss", "id-boss", DefaultList, nil) {
 		for _, it := range g.Items {
 			got = append(got, g.Name+":"+it.Text)
 		}
@@ -315,7 +315,7 @@ func TestDescendantsAndTreeOpen(t *testing.T) {
 		t.Errorf("todos in the tree: %v", got)
 	}
 	got = nil
-	for _, g := range lf.TreeOpen(f, "boss", "id-boss", "") {
+	for _, g := range lf.TreeOpen(f, "boss", "id-boss", "", nil) {
 		got = append(got, g.Name+"/"+g.List)
 	}
 	if want := "worker-b/todos worker-b/ideas worker-c/todos"; strings.Join(got, " ") != want {

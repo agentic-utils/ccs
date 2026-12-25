@@ -1,7 +1,9 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -423,7 +425,7 @@ func (m model) listTabData(name string) *listTabData {
 	}
 	_, s := m.lists.Find(key.Name, key.ID)
 	l := s.List(name)
-	d := &listTabData{own: l.Sorted(), count: l.OpenCount(), groups: m.lists.TreeOpen(m.launchRecs, key.Name, key.ID, name)}
+	d := &listTabData{own: l.Sorted(), count: l.OpenCount(), groups: m.lists.TreeOpen(m.launchRecs, key.Name, key.ID, name, m.treeNames)}
 	for _, g := range d.groups {
 		d.count += len(g.Items)
 	}
@@ -527,10 +529,9 @@ func (m model) popupListRows(name string, fold bool) []linkItem {
 	groups := data.groups
 	if len(groups) > 0 {
 		sec := childrenSection(groups)
-		running := m.runningNames()
 		for _, g := range groups {
 			who := g.Name
-			if !running[g.Name] {
+			if !g.Running {
 				who += " (closed)"
 			}
 			for _, t := range g.Items {
@@ -569,19 +570,25 @@ func (m model) listTabCount(name string) int {
 // kept, not walked per frame.
 func (m *model) recountTree() {
 	counts := map[string]int{}
+	done := map[[2]string]bool{}
 	for _, r := range m.launchRecs.Parents {
-		p := r.Parent
-		if p == "" {
+		if r.Parent == "" {
 			continue
 		}
-		if _, done := counts[p]; done {
+		id := cmp.Or(r.ParentID, m.launchRecs.Parents[r.Parent].ChildID)
+		p := cmp.Or(m.treeNames[id], r.Parent) // its name now
+		if done[[2]string{p, id}] {
 			continue
 		}
+		done[[2]string{p, id}] = true
 		n := 0
-		for _, g := range m.lists.TreeOpen(m.launchRecs, p, m.launchRecs.Parents[p].ChildID, sessions.DefaultList) {
+		for _, g := range m.lists.TreeOpen(m.launchRecs, p, id, sessions.DefaultList, m.treeNames) {
 			n += len(g.Items)
 		}
-		counts[p] = n
+		counts[p] = max(counts[p], n) // a /clear leaves two ids for one name
+		if id != "" {
+			counts[id] = max(counts[id], n)
+		}
 	}
 	m.treeTodos = counts
 }
@@ -593,6 +600,9 @@ func (m model) treeTodoCount(conv transcript.Conversation) int {
 		return 0
 	}
 	if o := listOwner(conv); o.Name != "" {
+		if n, ok := m.treeTodos[o.ID]; ok {
+			return n // by id: renamed since its children's records were written
+		}
 		return m.treeTodos[o.Name]
 	}
 	return 0
@@ -656,13 +666,20 @@ func (m model) statusCell(conv transcript.Conversation, coloured bool) string {
 	return todo + " " + prs
 }
 
-// runningNames is the names of the sessions the last live tick saw running.
-func (m model) runningNames() map[string]bool {
-	out := map[string]bool{}
-	for _, s := range m.lastScan {
+// noteRunningNames keeps the running sessions' names by id as the last live
+// tick saw them (Descendants needs them), working the trees out again only
+// when one started, stopped or was renamed.
+func (m *model) noteRunningNames() {
+	names := make(map[string]string, len(m.lastScan))
+	for id, s := range m.lastScan {
 		if s.Stat.Name != "" {
-			out[s.Stat.Name] = true
+			names[id] = s.Stat.Name
 		}
 	}
-	return out
+	if maps.Equal(names, m.treeNames) {
+		return
+	}
+	m.treeNames = names
+	m.resetListTabs()
+	m.recountTree()
 }

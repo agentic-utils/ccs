@@ -287,25 +287,65 @@ func LoadLists() ListsFile {
 	}
 	restoreBlockers(&f)
 	restoreNotes(&f)
+	f.fillOwners()
 	return f
+}
+
+// fillOwners gives lists with no owner id (only ever changed by a session
+// above, say) the one launch-parents.json has for their name, so a session
+// renamed since still finds them.
+func (f ListsFile) fillOwners() {
+	var parents ParentsFile
+	for name, s := range f.Sessions {
+		if s.OwnerID != "" {
+			continue
+		}
+		if parents.Parents == nil {
+			parents = LoadParents()
+		}
+		s.OwnerID = parents.Parents[name].ChildID
+	}
 }
 
 // Find is the lists of the session named name with id: by its name, else
 // those last changed by that session id under another name (a /rename
-// since). key is where they're kept, "" when there are none.
+// since), which also win over lists another session left under the name.
+// key is where they're kept, "" when there are none.
 func (f ListsFile) Find(name, id string) (key string, s *SessionLists) {
-	if s, ok := f.Sessions[name]; ok && name != "" {
+	if name != "" {
+		s = f.Sessions[name]
+	}
+	if s != nil && (id == "" || s.OwnerID == "" || s.OwnerID == id) {
 		return name, s
 	}
-	if id == "" {
-		return "", nil
-	}
-	for k, s := range f.Sessions {
-		if s.OwnerID == id {
-			return k, s
+	if id != "" {
+		for k, l := range f.Sessions {
+			if l.OwnerID == id && (key == "" || k < key) { // never the map's order
+				key = k
+			}
+		}
+		if key != "" {
+			return key, f.Sessions[key]
 		}
 	}
+	if s != nil {
+		return name, s
+	}
 	return "", nil
+}
+
+// keepAt is where lists found under key are kept once changed: under the
+// name their session has now (a /rename since), taken off key; but at key
+// while another session's lists are under that name.
+func (f ListsFile) keepAt(key, name string) string {
+	if key == "" || key == name {
+		return name
+	}
+	if f.Sessions[name] != nil {
+		return key
+	}
+	delete(f.Sessions, key)
+	return name
 }
 
 // OpenFor is the open count of the session's list kind.
@@ -413,27 +453,6 @@ type ListOwner struct {
 // kind is the list's name as kept.
 func (o ListOwner) kind() string {
 	return cmp.Or(strings.ToLower(strings.TrimSpace(o.List)), DefaultList)
-}
-
-// mayChange: a may change the lists of the session named owner (s nil when
-// it has none yet). The owner may, and so may every session above it in
-// launch-parents.json (its parent, that one's parent, ...), by name or id.
-func mayChange(a ListActor, owner string, s *SessionLists, parents ParentsFile) bool {
-	if a.Name != "" && a.Name == owner || s != nil && a.ID != "" && a.ID == s.OwnerID {
-		return true
-	}
-	who := owner
-	for range len(parents.Parents) + 1 {
-		r, ok := parents.Parents[who]
-		if !ok {
-			return false
-		}
-		if a.Name != "" && r.Parent == a.Name || a.ID != "" && r.ParentID == a.ID {
-			return true
-		}
-		who = r.Parent
-	}
-	return false
 }
 
 // ItemChange is one change to an item: the fields given replace its own.
@@ -582,19 +601,31 @@ func changeList(a ListActor, o ListOwner, create bool, id int, rule assigneeRule
 	if !ListName.MatchString(kind) {
 		return fmt.Errorf("list %q: name a list in lower-case letters, digits and '-' (at most 32), such as todos or ideas", transcript.CleanText(kind))
 	}
-	parents := LoadParents()
+	x := newIdentities(LoadParents())
 	var ferr error
 	recorded := false
 	err := WithLists(func(lf *ListsFile) bool {
+		x.freeName(lf, o.Name, o.ID)
 		key, s := lf.Find(o.Name, o.ID)
+		if id := x.parents.Parents[o.Name].ChildID; s == nil && o.ID == "" && id != "" {
+			// A name nobody has now: the session it was, under its new one.
+			if n, ok := x.runningName(id); ok && state.SessionName.MatchString(n) {
+				o.Name, o.ID = n, id
+				key, s = lf.Find(n, id)
+			}
+		}
+		owner := ListActor{Name: o.Name, ID: o.ID}
+		if s != nil && s.OwnerID != "" {
+			owner.ID = s.OwnerID
+		}
 		l := s.List(kind)
 		if l == nil && !create {
 			ferr = fmt.Errorf("%s has no %s list", o.Name, kind)
 			return false
 		}
-		allowed := mayChange(a, o.Name, s, parents)
+		allowed := x.mayChange(a, owner)
 		if !allowed && rule != nil && l != nil && a.Name != "" {
-			if it := l.item(id); it != nil && it.Assignee == a.Name {
+			if it := l.item(id); it != nil && x.isAssignee(a, it.Assignee) {
 				why := rule(a, it)
 				if why != "" {
 					ferr = errors.New(why)
@@ -605,7 +636,7 @@ func changeList(a ListActor, o ListOwner, create bool, id int, rule assigneeRule
 		}
 		if !allowed {
 			who := cmp.Or(a.Name, "this session")
-			ferr = fmt.Errorf("%s may not change %s's lists: only %s and the sessions above it may (an item's assignee may tick that item done or cancel it, and reopen it when someone else closed it)", who, o.Name, o.Name)
+			ferr = fmt.Errorf("%s may not change %s's lists: only %s and the sessions above it may (an item's assignee may tick that item done or cancel it, and reopen it when someone else closed it). If %s should be under %s, adopt it first (adopt_session)", who, o.Name, o.Name, o.Name, who)
 			return false
 		}
 		if s == nil {
@@ -619,15 +650,13 @@ func changeList(a ListActor, o ListOwner, create bool, id int, rule assigneeRule
 			l = &List{Next: 1}
 			s.Lists[kind] = l
 		}
-		byOwner := a.Name != "" && a.Name == o.Name || a.ID != "" && a.ID == s.OwnerID
-		if key != "" && key != o.Name {
-			delete(lf.Sessions, key) // a /rename since: keep them under the name it has now
-		}
-		lf.Sessions[o.Name] = s
-		if o.ID != "" && a.Name == o.Name {
+		byOwner := x.owns(a, owner)
+		at := lf.keepAt(key, o.Name)
+		lf.Sessions[at] = s
+		if o.ID != "" && (a.Name == o.Name || s.OwnerID == "") {
 			s.OwnerID = o.ID // follows a /clear's new id
 		}
-		c := ListChange{At: time.Now().UTC(), Owner: o.Name, OwnerID: s.OwnerID, List: kind, By: a.Name, ByID: a.ID, ByOwner: byOwner}
+		c := ListChange{At: time.Now().UTC(), Owner: at, OwnerID: s.OwnerID, List: kind, By: a.Name, ByID: a.ID, ByOwner: byOwner}
 		if ferr = f(l, &c); ferr != nil {
 			return false
 		}
@@ -661,7 +690,7 @@ func mayReopen(a ListActor, it *Item) string {
 	switch {
 	case it.Open():
 		return ""
-	case it.DoneBy == a.Name:
+	case it.DoneBy == a.Name || it.DoneBy != "" && it.DoneBy == it.Assignee: // its name before a rename
 		return fmt.Sprintf("you %s #%d yourself, so only the list's session and those above it may reopen it", verb, it.ID)
 	case it.DoneBy == "":
 		return fmt.Sprintf("#%d was %s before ccs kept who closed items, so only the list's session and those above it may reopen it", it.ID, verb)
@@ -869,55 +898,113 @@ func DropItem(a ListActor, o ListOwner, id int) (Item, error) {
 	return got, err
 }
 
-// Descendant is a session below another in launch-parents.json: its name,
-// its session id when the record has one, the parent it's under and how
-// deep (1 a child, 2 a grandchild...).
+// Descendant is a session below another in launch-parents.json: its name
+// now, its session id when the record has one, the parent it's under, how
+// deep (1 a child, 2 a grandchild...) and whether it's running.
 type Descendant struct {
 	Name, ID, Parent string
 	Depth            int
+	Running          bool
 }
 
 // treeDepthMax is how deep Descendants walks: far below any tree ccs makes
 // (two deep), so only a broken file stops it.
 const treeDepthMax = 8
 
-// Descendants is every session below root (by name, and by id when given)
-// in f: its children, their children..., breadth first, each level in name
-// order. A record is under a session when its parent is that session's
-// name, or its id when one is known (a parent renamed since the launch). A
-// session is listed once, at the first place it's reached, so a loop in
-// the records ends.
-func (f ParentsFile) Descendants(root, rootID string) []Descendant {
-	byName, byID := map[string][]ParentRec{}, map[string][]ParentRec{}
-	for _, r := range f.Parents {
-		if r.Child == "" {
+// treeRec is a record as the tree reads it: Child the session's name now.
+type treeRec struct {
+	ParentRec
+	was string // the name the record was written under
+	claim
+}
+
+// treeRecs is the records with each running child under its name now, one
+// a session: a rename followed by an adoption leaves two for one id, and
+// the one ResolveParents would follow stands. Two sessions the records give
+// one name are one too, the running one, since lists are kept by name.
+func (f ParentsFile) treeRecs(running map[string]string) map[string]treeRec {
+	byID, out := map[string]treeRec{}, map[string]treeRec{}
+	keep := func(m map[string]treeRec, k string, r treeRec) {
+		if w, ok := m[k]; !ok || r.beats(w.claim) {
+			m[k] = r
+		}
+	}
+	for key, r := range f.Parents {
+		t := treeRec{ParentRec: r, was: r.Child}
+		if n := running[r.ChildID]; n != "" {
+			t.Child = n
+		}
+		if t.Child == "" {
 			continue
 		}
+		t.claim = claim{byName: t.was == t.Child || recordByID(key, r), at: r.At, key: key}
+		keep(byID, cmp.Or(r.ChildID, "\x00"+key), t)
+	}
+	for _, t := range byID {
+		t.byName = running[t.ChildID] != ""
+		keep(out, t.Child, t)
+	}
+	return out
+}
+
+// Descendants is every session below root (by name, and by id when given)
+// in f: its children, their children..., breadth first, each level in name
+// order. running is the running sessions' names by id (RunningNames), so a
+// renamed one is listed under the name it has now. A record is under a
+// session when its parent is that session's id, or its name (a /clear gives
+// it a new id) unless the parent it means runs on under another name. A
+// session is listed once, at the first place it's reached, so a loop in
+// the records ends.
+func (f ParentsFile) Descendants(root, rootID string, running map[string]string) []Descendant {
+	byName, byID := map[string][]treeRec{}, map[string][]treeRec{}
+	for _, r := range f.treeRecs(running) {
 		byName[r.Parent] = append(byName[r.Parent], r)
 		if r.ParentID != "" {
 			byID[r.ParentID] = append(byID[r.ParentID], r)
 		}
 	}
+	names := map[string]bool{}
+	for _, n := range running {
+		names[n] = true
+	}
+	type node struct {
+		Descendant
+		was string
+	}
 	seen := map[string]bool{root: true}
 	var out []Descendant
-	level := []Descendant{{Name: root, ID: rootID}}
+	level := []node{{Descendant: Descendant{Name: root, ID: rootID}}}
 	for depth := 1; depth <= treeDepthMax && len(level) > 0; depth++ {
-		var next []Descendant
+		var next []node
 		for _, p := range level {
-			kids := slices.Clone(byName[p.Name])
+			var kids []treeRec
+			for _, r := range byName[p.Name] {
+				if n := running[r.ParentID]; p.ID == "" || r.ParentID == p.ID || n == "" || n == p.Name {
+					kids = append(kids, r)
+				}
+			}
 			if p.ID != "" {
 				kids = append(kids, byID[p.ID]...)
 			}
-			slices.SortFunc(kids, func(a, b ParentRec) int { return strings.Compare(a.Child, b.Child) })
+			if p.was != p.Name {
+				for _, r := range byName[p.was] {
+					if r.ParentID == "" { // written before p's rename, with only its name
+						kids = append(kids, r)
+					}
+				}
+			}
+			slices.SortFunc(kids, func(a, b treeRec) int { return strings.Compare(a.Child, b.Child) })
 			for _, r := range kids {
 				if seen[r.Child] || r.ChildID != "" && r.ChildID == rootID {
 					continue
 				}
 				seen[r.Child] = true
-				next = append(next, Descendant{Name: r.Child, ID: r.ChildID, Parent: p.Name, Depth: depth})
+				next = append(next, node{Descendant{Name: r.Child, ID: r.ChildID, Parent: p.Name, Depth: depth, Running: names[r.Child]}, r.was})
 			}
 		}
-		out = append(out, next...)
+		for _, n := range next {
+			out = append(out, n.Descendant)
+		}
 		level = next
 	}
 	return out
@@ -932,9 +1019,9 @@ type TreeList struct {
 
 // TreeOpen is the open items on list kind ("" every list) of each of
 // root's descendants that has any, in Descendants' order.
-func (f ListsFile) TreeOpen(parents ParentsFile, root, rootID, kind string) []TreeList {
+func (f ListsFile) TreeOpen(parents ParentsFile, root, rootID, kind string, running map[string]string) []TreeList {
 	var out []TreeList
-	for _, d := range parents.Descendants(root, rootID) {
+	for _, d := range parents.Descendants(root, rootID, running) {
 		_, s := f.Find(d.Name, d.ID)
 		kinds := []string{kind}
 		if kind == "" {

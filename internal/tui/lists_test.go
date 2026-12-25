@@ -328,6 +328,7 @@ func TestListsFromChildren(t *testing.T) {
 	addAs(t, "grandkid", "", "deep task", "", "")
 	addAs(t, "grandkid", "", "deep two", "", "")
 	m.lastScan = map[string]sessions.LiveSession{"ka": {PID: 5, Stat: sessions.SessionStat{Name: "kid-a"}}}
+	m.noteRunningNames()
 	m.launchLoaded = false
 	m.reloadParents()
 	m.reloadLists()
@@ -506,6 +507,7 @@ func TestListChildrenCountMatchesRows(t *testing.T) {
 		"wa": {PID: 5, Stat: sessions.SessionStat{Name: "worker-a"}},
 		"wb": {PID: 6, Stat: sessions.SessionStat{Name: "worker-b"}},
 	}
+	m.noteRunningNames()
 	m.launchLoaded = false
 	m.reloadParents()
 	m.reloadLists()
@@ -848,6 +850,7 @@ func TestListFullItemsKept(t *testing.T) {
 		t.Errorf("narrower, it takes more lines: %d then %d", len(a.full[1]), len(c.full[1]))
 	}
 	m.lastScan = map[string]sessions.LiveSession{"k": {Stat: sessions.SessionStat{Name: "kid"}}}
+	m.noteRunningNames()
 	if v := strip2(m.View()); strings.Contains(v, "kid (closed)") {
 		t.Errorf("a child that started again still reads closed:\n%s", v)
 	}
@@ -1189,12 +1192,14 @@ func TestListTabSnapshot(t *testing.T) {
 	if m.listTabCount("todos") != 2 {
 		t.Fatal("renamed child missing")
 	}
-	cached := m.listTabData("todos")
 	rows := m.listTabRows("todos")
 	if len(rows) != 2 || rows[0].from != "" || rows[1].from != "leaf" || rows[1].group != "leaf (closed)" {
 		t.Fatalf("rows %+v", rows)
 	}
 	m.lastScan = map[string]sessions.LiveSession{"l": {Stat: sessions.SessionStat{Name: "leaf"}}}
+	m.noteRunningNames()
+	cached := m.listTabData("todos")
+	m.noteRunningNames() // the next live tick, with no name changed
 	if m.listTabRows("todos")[1].group != "leaf" || m.listTabCount("ideas") != 0 || m.listTabData("todos") != cached {
 		t.Fatal("live label or tab reuse")
 	}
@@ -1291,5 +1296,42 @@ func TestListClickHoldsTheRow(t *testing.T) {
 	m.openLinkAt(11)
 	if l := m.linksView(); m.linksCursor != 11 || l.at-l.start != at {
 		t.Errorf("row %d moved to %d", at, l.at-l.start)
+	}
+}
+
+// A renamed child is listed under its new name, running, and a renamed
+// parent still counts what's below it; the trees are worked out again when
+// a name changes, not on every live tick.
+func TestListTreeFollowsRename(t *testing.T) {
+	m := listModel(t)
+	oldP := sessions.ParentsPath
+	dir := t.TempDir()
+	sessions.ParentsPath = func() string { return filepath.Join(dir, "launch-parents.json") }
+	t.Cleanup(func() { sessions.ParentsPath = oldP })
+	conv := m.filtered[m.cursor].conv
+	if err := sessions.SetParents([]sessions.ParentRec{{Child: "kid", ChildID: "k", Parent: "boss-before", ParentID: conv.SessionID}}); err != nil {
+		t.Fatal(err)
+	}
+	addAs(t, "kid", "", "kid task", "", "")
+	scan := func(name string) {
+		m.lastScan = map[string]sessions.LiveSession{"k": {PID: 5, Stat: sessions.SessionStat{Name: name}}}
+		m.noteRunningNames()
+	}
+	scan("kid")
+	m.launchLoaded = false
+	m.reloadParents()
+	m.reloadLists()
+	if cell := m.todoCell(conv, false); cell != "☐ +1" {
+		t.Errorf("a renamed parent's count: %q", cell)
+	}
+	scan("kid-new")
+	m = openPop(m)
+	if v := strip2(m.View()); !strings.Contains(v, "kid-new · 1 ") || strings.Contains(v, "(closed)") {
+		t.Errorf("the child under its new name, running:\n%s", v)
+	}
+	m.treeTodos = map[string]int{"kept": 1}
+	scan("kid-new")
+	if m.treeTodos["kept"] != 1 {
+		t.Error("the trees were worked out again with no name changed")
 	}
 }

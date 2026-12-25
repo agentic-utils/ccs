@@ -8,6 +8,7 @@ package mcp
 // isn't sees the changes when it next reads the list.
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -111,6 +112,23 @@ func listNotices(cs []sessions.ListChange) []listNotice {
 		}
 		t.WriteString("Read the list with list_items.")
 		out = append(out, listNotice{To: to, Text: t.String(), N: b.n})
+	}
+	return out
+}
+
+// currentNames puts each change's sessions under the names they run under
+// now, by the ids the change and the launch records have, so one renamed
+// since is still told.
+func currentNames(cs []sessions.ListChange, parents sessions.ParentsFile, running map[string]string) []sessions.ListChange {
+	out := slices.Clone(cs)
+	for i := range out {
+		c := &out[i]
+		c.Owner = cmp.Or(running[c.OwnerID], c.Owner)
+		c.By = cmp.Or(running[c.ByID], c.By)
+		c.Assignees = slices.Clone(c.Assignees)
+		for j, a := range c.Assignees {
+			c.Assignees[j] = cmp.Or(running[parents.Parents[a].ChildID], a)
+		}
 	}
 	return out
 }
@@ -229,7 +247,7 @@ func FlushListNotices(now time.Time) int {
 	if len(cs) == 0 {
 		return 0
 	}
-	notices := listNotices(cs)
+	notices := listNotices(currentNames(cs, sessions.LoadParents(), sessions.RunningNames()))
 	state.LogActivity("list notices: took %d change(s), %d notice(s) to send", len(cs), len(notices))
 	for _, n := range notices {
 		how, err := deliverListNotice(n.To, n.Text)

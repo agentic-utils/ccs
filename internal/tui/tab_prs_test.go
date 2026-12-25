@@ -104,6 +104,7 @@ func TestTabEarlierTiersBeatPRs(t *testing.T) {
 	if head := topRow(m); !strings.Contains(head, "tab needs you") {
 		t.Errorf("a menu waits: the header says tab needs you: %q", head)
 	}
+	m.selectSession("idle") // needs nothing
 	for i, want := range []string{"asks", "menu", "asks"} {
 		if m = tab(m); selected(m) != want {
 			t.Fatalf("Tab %d: on %s, want %s", i+1, selected(m), want)

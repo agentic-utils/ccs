@@ -47,6 +47,7 @@ func (m model) indexOf(id string) int {
 // back at the first.
 func TestTabGoesOnPastAnUnansweredOne(t *testing.T) {
 	m := attentionModel(t)
+	m.selectSession("idle") // needs nothing
 	for i, want := range []string{"menu", "asks", "live"} {
 		if m = tab(m); selected(m) != want || m.noteMsg != "" {
 			t.Fatalf("Tab %d: on %s (note %q), want %s", i+1, selected(m), m.noteMsg, want)
@@ -70,6 +71,7 @@ func TestTabGoesOnPastAnUnansweredOne(t *testing.T) {
 // gone past included.
 func TestTabNewQuestionFirst(t *testing.T) {
 	m := attentionModel(t)
+	m.selectSession("idle")
 	m = tab(tab(m))
 	if selected(m) != "asks" {
 		t.Fatalf("on %s, want asks", selected(m))
@@ -101,11 +103,15 @@ func TestTabCyclesWithinATier(t *testing.T) {
 	if len(order) != 2 {
 		t.Fatalf("two in tier 1: %v", order)
 	}
-	m.cursor = len(m.filtered) - 1
-	for i, want := range []string{order[0], order[1], "live"} { // then the unread one
-		if m = tab(m); selected(m) != want {
-			t.Fatalf("Tab %d: on %s, want %s", i+1, selected(m), want)
-		}
+	m.selectSession("idle")
+	m = tab(m)
+	first := selected(m)
+	m = tab(m)
+	if second := selected(m); first == second || !slices.Contains(order, first) || !slices.Contains(order, second) {
+		t.Fatalf("both in tier 1 first: %s then %s, want %v", first, second, order)
+	}
+	if m = tab(m); selected(m) != "live" { // then the unread one
+		t.Fatalf("on %s, want live", selected(m))
 	}
 	if m = tab(m); !slices.Contains(order, selected(m)) {
 		t.Fatalf("round again: on %s", selected(m))

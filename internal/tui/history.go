@@ -7,11 +7,11 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/agentic-utils/ccs/internal/stats"
+	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
 // Back and forward through the sessions you've selected (Alt+←/→ on an
-// empty box), and one level of undo for the marks changed without asking
-// (^Z: pin, unpin, a pin move).
+// empty box), and undo (^Z) for what a key did without asking.
 
 // histMax is how many selections the history keeps.
 const histMax = 50
@@ -117,53 +117,73 @@ func (m *model) historyKey(k string) bool {
 	return true
 }
 
-// undoWindow is how long ^Z can undo the last quick change.
-var undoWindow = 10 * time.Second
+// undoWindow is how long ^Z can undo a change: long enough to notice a
+// mistake after looking elsewhere.
+var undoWindow = 10 * time.Minute
 
-// undoMarks is the marks as they were before the last quick change.
-type undoMarks struct {
-	what   string // what it undoes, for the note
-	pinned []string
-	at     time.Time
+// undoMax is how many changes ^Z can go back through.
+const undoMax = 20
+
+// undoStep is one change ^Z can take back. What it says is what it does: the
+// step holds the session or PR it was about, never "the selected one".
+type undoStep struct {
+	what string // what was done: `deleted "x"`
+	at   time.Time
+	undo func(m *model) tea.Cmd // takes it back and notes what happened
 }
 
-// rememberMarks keeps the marks as they are now, before a quick change, so
-// ^Z can put them back. One level: a later change replaces it.
-func (m *model) rememberMarks() {
-	if m.marks == nil {
-		return
+// didUndoable notes a change that ^Z can take back.
+func (m *model) didUndoable(what string, undo func(m *model) tea.Cmd) {
+	m.undos = append(slices.Clone(m.undos), undoStep{what, time.Now(), undo})
+	if n := len(m.undos); n > undoMax {
+		m.undos = m.undos[n-undoMax:]
 	}
-	m.undo = &undoMarks{pinned: slices.Clone(m.marks.Pinned), at: time.Now()}
 }
 
-// changedMarks finishes a quick change remembered by rememberMarks: if the
-// marks did change, the note says what happened and that ^Z undoes it; if
-// not, there is nothing to undo.
-func (m *model) changedMarks(what string) {
-	u := m.undo
-	if u == nil || m.marks == nil {
+// expireUndos drops the changes older than undoWindow. Only the live tick
+// does, so ^Z never means something else than what the screen says.
+func (m *model) expireUndos(now time.Time) {
+	i := 0
+	for i < len(m.undos) && now.Sub(m.undos[i].at) > undoWindow {
+		i++
+	}
+	m.undos = m.undos[i:]
+}
+
+// undoHint is what ^Z would do now, for the header; "" when nothing.
+func (m model) undoHint() string {
+	if len(m.undos) == 0 {
+		return ""
+	}
+	return "undo: " + transcript.Truncate(m.undos[len(m.undos)-1].what, 32)
+}
+
+// pinsChanged finishes a pin change made without asking: if the pins aren't
+// as they were, the note says what happened and ^Z puts them back.
+func (m *model) pinsChanged(before []string, what string) {
+	if m.marks == nil || slices.Equal(before, m.marks.Pinned) {
 		return
 	}
-	if slices.Equal(u.pinned, m.marks.Pinned) {
-		m.undo = nil
-		return
-	}
-	u.what = what
+	m.didUndoable(what, func(m *model) tea.Cmd {
+		m.marks.Pinned = before
+		m.marks.save()
+		m.sortList()
+		m.note("undid: " + what)
+		return nil
+	})
 	m.note(what + " · ^Z undo") // plain: the note row is drawn in one colour
 }
 
-// undoKey (^Z) puts the marks back as they were before the last quick
-// change, within undoWindow; after it, or with nothing to undo, it says so.
-func (m *model) undoKey() {
+// undoKey (^Z) takes back the last change that can be, the one undoHint
+// names; pressed again, the one before it.
+func (m *model) undoKey() tea.Cmd {
 	stats.Record("tui.undo", stats.Key)
-	u := m.undo
-	m.undo = nil
-	if u == nil || m.marks == nil || u.what == "" || time.Since(u.at) > undoWindow {
+	n := len(m.undos)
+	if n == 0 {
 		m.note("nothing to undo")
-		return
+		return nil
 	}
-	m.marks.Pinned = u.pinned
-	m.marks.save()
-	m.sortList()
-	m.note("undid: " + u.what)
+	u := m.undos[n-1]
+	m.undos = m.undos[: n-1 : n-1]
+	return u.undo(m)
 }

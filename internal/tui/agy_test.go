@@ -263,7 +263,7 @@ func TestAgyRowsPreviewAndRefusals(t *testing.T) {
 		m := initialModel(buildItems([]transcript.Conversation{conv}), "", nil)
 		m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlX})
 		m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{letter}})
-		if m.confirmDelete || m.renaming || m.confirmPrune || !strings.Contains(m.errorMsg, "agy") {
+		if len(m.undos) != 0 || m.renaming || m.confirmPrune || !strings.Contains(m.errorMsg, "agy") {
 			t.Errorf("^X %c: %q", letter, m.errorMsg)
 		}
 	}

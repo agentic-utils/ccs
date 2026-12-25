@@ -133,7 +133,7 @@ func TestSubagentRowIsReadOnly(t *testing.T) {
 	for _, k := range []string{"e", "d", "x", "p"} {
 		m2, _ := key(m, tea.KeyMsg{Type: tea.KeyCtrlX})
 		m2, _ = key(m2, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{rune(k[0])}})
-		if m2.renaming || m2.confirmDelete || m2.confirmPrune || m2.pinIndex("agent-worker") >= 0 || m2.errorMsg != subagentNote {
+		if m2.renaming || len(m2.undos) != 0 || m2.confirmPrune || m2.pinIndex("agent-worker") >= 0 || m2.errorMsg != subagentNote {
 			t.Errorf("^X %s on a subagent is refused with a note, got %q", strings.ToUpper(k), m2.errorMsg)
 		}
 	}

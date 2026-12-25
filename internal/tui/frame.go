@@ -125,6 +125,7 @@ func (m model) driftSig() uint64 {
 	// What the handlers change.
 	num(int64(m.listGen))
 	num(int64(len(m.items)))
+	num(int64(len(m.undos)))
 	for _, id := range slices.Sorted(maps.Keys(m.live)) {
 		str(id)
 		flag(m.live[id])

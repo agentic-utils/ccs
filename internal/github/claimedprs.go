@@ -21,7 +21,7 @@ import (
 // the list, so a stat per call would be too many.
 const claimedTTL = 5 * time.Second
 
-// claimedCache is claims.json as last read, each owner's PRs by OwnerKey.
+// claimedCache is claims.json as last read, each owner's PRs.
 // The slices are handed out again while the file is unchanged, so PRsOf's
 // merged list stays cached (sameArray); callers never write into them.
 var claimedCache = struct {
@@ -30,7 +30,7 @@ var claimedCache = struct {
 	mtime   time.Time
 	size    int64
 	read    bool
-	by      map[string][]string
+	by      map[claimOwner][]string
 }{}
 
 // ResetClaimedPRs forgets what claimedPRs read, so the next call reads
@@ -42,29 +42,40 @@ func ResetClaimedPRs() {
 	claimedCache.read, claimedCache.by = false, nil
 }
 
-// convOwnerKey is the OwnerKey claims for conv are filed under; "" for a
+// claimOwner is OwnerKey's two parts, kept apart: PRsOf asks for one per
+// session, and building a string for each was a tenth of an open list's CPU.
+type claimOwner struct{ kind, id string }
+
+// convOwner is the owner claims for conv are filed under; zero for a
 // subagent, which never claims.
-func convOwnerKey(conv transcript.Conversation) string {
+func convOwner(conv transcript.Conversation) claimOwner {
 	if conv.SessionID == "" {
-		return ""
+		return claimOwner{}
 	}
 	switch conv.Kind {
 	case "", "claude":
-		return OwnerKey("claude", conv.SessionID)
+		return claimOwner{"claude", conv.SessionID}
 	case transcript.KindCodex, transcript.KindAgy:
-		return OwnerKey(conv.Kind, conv.SessionID)
+		return claimOwner{conv.Kind, conv.SessionID}
 	}
-	return ""
+	return claimOwner{}
 }
 
 // claimedPRs is the PRs claimed for conv's session, sorted by address.
 func claimedPRs(conv transcript.Conversation) []string {
-	key := convOwnerKey(conv)
-	if key == "" {
+	key := convOwner(conv)
+	if key == (claimOwner{}) {
 		return nil
 	}
 	claimedCache.Lock()
 	defer claimedCache.Unlock()
+	readClaimed()
+	return claimedCache.by[key]
+}
+
+// readClaimed brings claimedCache up to date, looking at the file at most
+// every claimedTTL. Its lock is held.
+func readClaimed() {
 	now := time.Now()
 	if !claimedCache.read || now.Sub(claimedCache.checked) >= claimedTTL {
 		claimedCache.checked = now
@@ -82,19 +93,18 @@ func claimedPRs(conv transcript.Conversation) []string {
 			prsGen.Add(1)
 		}
 	}
-	return claimedCache.by[key]
 }
 
-// claimedByOwner is each owner's claimed PRs by OwnerKey, sorted.
-func claimedByOwner(c ClaimsFile) map[string][]string {
-	by := map[string][]string{}
+// claimedByOwner is each owner's claimed PRs, sorted.
+func claimedByOwner(c ClaimsFile) map[claimOwner][]string {
+	by := map[claimOwner][]string{}
 	for u, cs := range c.Claims {
 		if !transcript.PRURL.MatchString(u) { // it goes into a GraphQL query
 			continue
 		}
 		for _, cl := range cs {
 			o := OwnerOf(cl, nil)
-			k := OwnerKey(o.Kind, o.Session)
+			k := claimOwner{o.Kind, o.Session}
 			if !slices.Contains(by[k], u) {
 				by[k] = append(by[k], u)
 			}

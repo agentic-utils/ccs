@@ -242,6 +242,9 @@ func sameNumber(a, b string) bool {
 	return false
 }
 
+// bareRepo is a repo's name without dots, dashes and underscores (samePR).
+var bareRepo = strings.NewReplacer(".", "", "-", "", "_", "")
+
 // samePR: a and b are two addresses of one PR. GitHub ignores case in a
 // repo's name, so those that differ only by case are. A renamed repo's old
 // address keeps working too, and both end up in transcripts: names alike but
@@ -259,8 +262,7 @@ func samePR(a, b string, created func(string) string) bool {
 	if strings.EqualFold(pa[2], pb[2]) {
 		return true
 	}
-	bare := strings.NewReplacer(".", "", "-", "", "_", "")
-	if !strings.EqualFold(bare.Replace(pa[2]), bare.Replace(pb[2])) {
+	if !strings.EqualFold(bareRepo.Replace(pa[2]), bareRepo.Replace(pb[2])) {
 		return false
 	}
 	at := created(a)

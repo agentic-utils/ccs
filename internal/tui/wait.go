@@ -144,6 +144,16 @@ const (
 // not looked up yet or not found doesn't count; merged and closed aren't
 // open), live or not.
 func (m model) attention(c transcript.Conversation) int {
+	if a := m.liveAttention(c); a != attentionNone {
+		return a
+	}
+	return m.prAttention(c)
+}
+
+// liveAttention is c's tier among the first three, attentionNone for none:
+// only a running session, or one starting in its tab, can have one
+// (liveNeeds relies on it).
+func (m *model) liveAttention(c transcript.Conversation) int {
 	switch {
 	case m.needsYou(c), m.launchStuck(c): // a launch stuck at a question in its tab
 		return attentionWaits
@@ -153,6 +163,11 @@ func (m model) attention(c transcript.Conversation) int {
 	case m.liveGroup(c) == 2 && m.unseen(c) && c.SessionID != m.viewing:
 		return attentionUnread
 	}
+	return attentionNone
+}
+
+// prAttention is c's tier among the PR ones, attentionNone for none.
+func (m *model) prAttention(c transcript.Conversation) int {
 	switch n := m.prCounts(c); {
 	case n[github.PRReady] > 0:
 		return attentionReady
@@ -170,9 +185,8 @@ func (m model) attention(c transcript.Conversation) int {
 // failing that, one the search hides (selectSession clears the search for
 // it). tier is the one it came from; ok is false when no tier has any.
 //
-// The header asks on every frame, so it is one pass that works out each
-// session's attention once (it reads the session's PRs), not a pass per
-// tier over the list and again over every session.
+// It reads every session's PRs, so it runs on the key press only: the header
+// says whether there is a stop without looking for it (tabHint).
 func (m model) nextWaiting() (id string, tier int, ok bool) {
 	return m.stepWaiting(1)
 }
@@ -219,20 +233,106 @@ func (m model) stepWaiting(dir int) (id string, tier int, ok bool) {
 
 // tabHint is the header's word for where Tab goes next: "needs you" for
 // the first three tiers, "PRs" once only the PR tiers are left, "" for none.
-func (m model) tabHint() string {
-	switch _, tier, ok := m.nextWaiting(); {
-	case !ok:
-		return ""
-	case tier >= attentionReady:
+// It is nextWaiting's tier without its walk of every session: which session
+// Tab would pick doesn't matter here, only whether any has a tier.
+func (m *model) tabHint() string {
+	needs, _ := m.liveNeeds()
+	return m.tabHintFor(needs)
+}
+
+func (m *model) tabHintFor(needs bool) string {
+	switch {
+	case needs:
+		return "needs you"
+	case m.anyOpenPR():
 		return "PRs"
 	}
-	return "needs you"
+	return ""
+}
+
+// liveNeeds is whether any listed session is in Tab's first three tiers
+// (liveAttention), and how many wait on a menu or prompt. Only running
+// sessions and those starting in their tab can be either, so it looks at
+// those alone, a few dozen at most, never the whole list.
+func (m *model) liveNeeds() (needs bool, waiting int) {
+	look := func(id string) {
+		i, ok := m.itemAt(id)
+		if !ok {
+			return // running, but not listed
+		}
+		c := m.items[i].conv
+		if m.waitSignal(c) == waitPrompt || m.launchStuck(c) {
+			waiting++
+		}
+		needs = needs || m.liveAttention(c) != attentionNone
+	}
+	for id, live := range m.live {
+		if live {
+			look(id)
+		}
+	}
+	for id := range m.launching {
+		if !m.live[id] {
+			look(id)
+		}
+	}
+	for id := range m.starting {
+		if _, launch := m.launching[id]; !launch && !m.live[id] {
+			look(id)
+		}
+	}
+	return needs, waiting
+}
+
+// openPRCache is what anyOpenPR found last: a session with an open PR, or
+// that there was none and what that was worked out from.
+type openPRCache struct {
+	id   string // a session that had one, looked at again each time
+	none bool   // no session had one, while key stands
+	key  openPRKey
+}
+
+// openPRKey is everything whether a session has an open PR depends on: the
+// rows (their own PRs), what github.PRsOf adds to them, and GitHub's answers.
+type openPRKey struct {
+	items itemsKey
+	prs   int    // m.prsGen
+	added uint64 // github.PRsGen
+}
+
+// anyOpenPR: some listed session is in one of Tab's PR tiers. The one found
+// last nearly always still is, and is looked at afresh each time, so a
+// merge or a dropped claim is never missed; only when it no longer has an
+// open PR are the rest looked through, and finding none stands until a row,
+// a claim or an answer changes.
+func (m *model) anyOpenPR() bool {
+	c := m.openPR
+	if c == nil { // a model not built by initialModel
+		c = &openPRCache{}
+	}
+	if c.id != "" {
+		if i, ok := m.itemAt(c.id); ok && m.prAttention(m.items[i].conv) != attentionNone {
+			return true
+		}
+	}
+	key := openPRKey{m.itemsKey(), m.prsGen, github.PRsGen()}
+	if c.none && c.key == key {
+		return false
+	}
+	*c = openPRCache{}
+	for i := range m.items {
+		if m.prAttention(m.items[i].conv) != attentionNone {
+			c.id = m.items[i].conv.SessionID
+			return true
+		}
+	}
+	c.none, c.key = true, key
+	return false
 }
 
 // headerCounts is what the header says about sessions needing you, worked
 // out once per Update that can change it (noteHeader) rather than on every
-// frame: each is a pass over every listed session, and tabHint reads each
-// one's PRs.
+// frame.
 type headerCounts struct {
 	valid   bool
 	hint    string // tabHint
@@ -241,7 +341,8 @@ type headerCounts struct {
 
 // noteHeader works out the header's counts for the model as it is now.
 func (m *model) noteHeader() {
-	m.hdr = headerCounts{valid: true, hint: m.tabHint(), waiting: m.waitingCount()}
+	needs, waiting := m.liveNeeds()
+	m.hdr = headerCounts{valid: true, hint: m.tabHintFor(needs), waiting: waiting}
 }
 
 // headerHint is tabHint as of the last Update, or now before any.
@@ -270,12 +371,7 @@ func (m model) anyWaiting() bool {
 // waitingCount is how many live sessions wait on a menu or prompt, for the
 // header (a dim ? guess isn't counted).
 func (m *model) waitingCount() int {
-	n := 0
-	for _, it := range m.items {
-		if m.waitSignal(it.conv) == waitPrompt || m.launchStuck(it.conv) {
-			n++
-		}
-	}
+	_, n := m.liveNeeds()
 	return n
 }
 

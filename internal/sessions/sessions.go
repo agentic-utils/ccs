@@ -110,6 +110,7 @@ type LiveSession struct {
 	Codex      bool   // a Codex session (codexLiveSessions), never kept from an earlier scan
 	Agy        bool   // an agy session (AgyLiveSessions), never kept from an earlier scan
 	Kind       string // its session file's kind: "interactive", "background", or "" (none written)
+	Entrypoint string // its session file's: "cli" for one you type in, "sdk-cli" for claude -p; "" when none written
 	// Copies is every other live process with this session open, oldest
 	// first: extras that two resumes of one conversation left running
 	// (pickCopy says which one PID is). ccs flags them and closes none.
@@ -128,8 +129,8 @@ const KeepTicks = 3
 // names another session (/clear).
 func ScanSessions(prev map[string]LiveSession) map[string]LiveSession {
 	type candidate struct {
-		id, start, kind, file string
-		stat                  SessionStat
+		id, start, kind, entry, file string
+		stat                         SessionStat
 	}
 	byPid := make(map[int][]candidate)
 	accounts := map[string]processOwner{} // each live session: the account its process runs on
@@ -146,7 +147,7 @@ func ScanSessions(prev map[string]LiveSession) map[string]LiveSession {
 			continue
 		}
 		if proc.PIDAlive(s.Pid) {
-			byPid[s.Pid] = append(byPid[s.Pid], candidate{s.SessionID, s.ProcStart, s.Kind, f, s.Stat()})
+			byPid[s.Pid] = append(byPid[s.Pid], candidate{s.SessionID, s.ProcStart, s.Kind, s.Entrypoint, f, s.Stat()})
 		}
 	}
 	// claude --cloud writes a session file of its own for the seconds it
@@ -173,7 +174,7 @@ func ScanSessions(prev map[string]LiveSession) map[string]LiveSession {
 	for pid, cs := range byPid {
 		for _, c := range cs {
 			if match, checked := sameStart(c.start, actual[pid]); match {
-				ls := LiveSession{PID: pid, Stat: c.stat, Start: c.start, Unverified: !checked, Kind: c.kind}
+				ls := LiveSession{PID: pid, Stat: c.stat, Start: c.start, Unverified: !checked, Kind: c.kind, Entrypoint: c.entry}
 				copies[c.id] = append(copies[c.id], liveCopy{ls, startedAt(c.start, actual[pid]), c.file})
 			}
 		}
@@ -186,7 +187,7 @@ func ScanSessions(prev map[string]LiveSession) map[string]LiveSession {
 			continue
 		}
 		if match, checked := sameStart(p.Start, actual[p.PID]); match && (checked || p.misses < KeepTicks) {
-			ls := LiveSession{PID: p.PID, Start: p.Start, Unverified: p.Unverified, misses: p.misses + 1, Kind: p.Kind}
+			ls := LiveSession{PID: p.PID, Start: p.Start, Unverified: p.Unverified, misses: p.misses + 1, Kind: p.Kind, Entrypoint: p.Entrypoint}
 			copies[id] = append(copies[id], liveCopy{ls: ls, started: startedAt(p.Start, actual[p.PID])})
 		}
 	}
@@ -2547,6 +2548,8 @@ type SessionFile struct {
 	// Kind is "interactive" or "background" (claude --bg); older Claude
 	// Code writes none.
 	Kind string `json:"kind"`
+	// Entrypoint is how it was started: "cli", "sdk-cli" (claude -p).
+	Entrypoint string `json:"entrypoint"`
 	// Version is the Claude Code the process runs, such as 2.1.357.
 	Version string `json:"version"`
 }

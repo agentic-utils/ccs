@@ -17,7 +17,7 @@ func TestNoMatchSaysWhy(t *testing.T) {
 		{"zebra crossing", []string{"Nothing matches zebra crossing", "from its start", "esc clears"}, "isn't a filter"},
 		{`"zebra crossing"`, []string{"exactly as written"}, "from its start"},
 		{"zebra.*crossing", []string{"make it a pattern", "in quotes"}, "from its start"},
-		{"is:stuck", []string{"is:stuck isn't a filter", "is: takes waiting, asked, busy"}, "from its start"},
+		{"is:lost", []string{"is:lost isn't a filter", "is: takes waiting, asked, stuck, busy"}, "from its start"},
 		{"age:soon", []string{"age:soon isn't a filter", "such as <1d"}, "from its start"},
 		{"in:nowhere", []string{"Nothing matches in:nowhere"}, "isn't a filter"},
 	} {

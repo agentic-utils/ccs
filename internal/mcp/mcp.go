@@ -128,7 +128,7 @@ var mcpTools = []map[string]any{
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"query":            map[string]any{"type": "string", "description": "words to look for, all must appear; \"in double quotes\" exactly as written; with a pattern symbol such as .* or | it is one Go regexp. Mixed with any filters: in:<folder> (by word start, worktrees as their repo), age:<1d or age:>7d (since its last message; h, d, w), kind:claude|codex|agy|subagent, is:live|closed|busy|idle|waiting|headless; -is:live and the like negate. Filters alone list every match"},
+				"query":            map[string]any{"type": "string", "description": "words to look for, all must appear; \"in double quotes\" exactly as written; with a pattern symbol such as .* or | it is one Go regexp. Mixed with any filters: in:<folder> (by word start, worktrees as their repo), age:<1d or age:>7d (since its last message; h, d, w), kind:claude|codex|agy|subagent, is:live|closed|busy|idle|waiting|stuck|headless (stuck: its turn failed or has hung); -is:live and the like negate. Filters alone list every match"},
 				"project":          map[string]any{"type": "string", "description": "only sessions whose working directory contains this"},
 				"max_results":      map[string]any{"type": "integer", "description": "default 10, at most 50"},
 				"include_headless": map[string]any{"type": "boolean", "description": "also one-shot runs nobody talked to (claude -p with a single prompt, codex exec); default false"},
@@ -1000,7 +1000,7 @@ func mcpFilterKnown(f transcript.Filter) bool {
 	if f.Key != transcript.FilterIs {
 		return f.Key != transcript.FilterPR
 	}
-	return slices.Contains([]string{"live", "closed", "busy", "idle", "waiting", "headless"}, f.Value)
+	return slices.Contains([]string{"live", "closed", "busy", "idle", "waiting", "stuck", "headless"}, f.Value)
 }
 
 // mcpFiltersMatch applies search_sessions' filters (mcpFilterKnown) to c,
@@ -1021,6 +1021,8 @@ func mcpFiltersMatch(filters []transcript.Filter, c transcript.Conversation, l s
 			match = !running
 		case "busy", "idle", "waiting":
 			match = running && l.Stat.Status == f.Value
+		case "stuck":
+			match = running && stuckLive(c, l, now)
 		}
 		if match == f.Neg {
 			return false
@@ -1071,7 +1073,7 @@ func mcpSearch(convs []transcript.Conversation, live map[string]sessions.LiveSes
 	}
 	for _, f := range q.Filters {
 		if !mcpFilterKnown(f) {
-			return "", fmt.Errorf("search_sessions can't filter by %s:%s (it needs ccs's list: pins, unread marks, PRs); it takes in:, age:, kind: and is:live, closed, busy, idle, waiting, headless", f.Key, f.Value)
+			return "", fmt.Errorf("search_sessions can't filter by %s:%s (it needs ccs's list: pins, unread marks, PRs); it takes in:, age:, kind: and is:live, closed, busy, idle, waiting, stuck, headless", f.Key, f.Value)
 		}
 	}
 	now := time.Now()

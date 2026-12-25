@@ -156,13 +156,15 @@ func TestMCPSearchRunningThenNameHits(t *testing.T) {
 func TestMCPSearchFilters(t *testing.T) {
 	recent := time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
 	convs := []transcript.Conversation{
-		{SessionID: "busy-repo", Cwd: "/w/repo/.claude/worktrees/x", LastTimestamp: recent, Messages: []transcript.Message{{Role: "user", Text: "deploy it"}}},
+		{SessionID: "busy-repo", Cwd: "/w/repo/.claude/worktrees/x", LastTimestamp: time.Now().UTC().Format(time.RFC3339), Messages: []transcript.Message{{Role: "user", Text: "deploy it"}}},
 		{SessionID: "idle-repo", Cwd: "/w/repo", LastTimestamp: recent, Messages: []transcript.Message{{Role: "user", Text: "hello"}}},
+		{SessionID: "failed-repo", Cwd: "/w/third", LastTimestamp: recent, LastError: "529 overloaded", LastErrorTs: time.Now().Add(-50 * time.Minute).UTC().Format(time.RFC3339), Messages: []transcript.Message{{Role: "user", Text: "hello"}}},
 		{SessionID: "old-codex", Kind: transcript.KindCodex, Cwd: "/w/other", LastTimestamp: "2020-01-01T00:00:00Z", Messages: []transcript.Message{{Role: "user", Text: "deploy"}}},
 	}
 	live := map[string]sessions.LiveSession{
-		"busy-repo": {PID: 1, Stat: sessions.SessionStat{Status: "busy"}},
-		"idle-repo": {PID: 2, Stat: sessions.SessionStat{Status: "idle"}},
+		"busy-repo":   {PID: 1, Stat: sessions.SessionStat{Status: "busy"}},
+		"idle-repo":   {PID: 2, Stat: sessions.SessionStat{Status: "idle"}},
+		"failed-repo": {PID: 3, Stat: sessions.SessionStat{Status: "idle"}},
 	}
 	for _, tc := range []struct {
 		q         string
@@ -170,6 +172,7 @@ func TestMCPSearchFilters(t *testing.T) {
 	}{
 		{"in:repo", []string{"busy-repo", "idle-repo"}, []string{"old-codex"}},
 		{"is:busy", []string{"busy-repo"}, []string{"idle-repo", "old-codex"}},
+		{"is:stuck", []string{"failed-repo"}, []string{"idle-repo", "busy-repo", "old-codex"}},
 		{"-is:live deploy", []string{"old-codex"}, []string{"busy-repo"}},
 		{"kind:codex", []string{"old-codex"}, []string{"busy-repo"}},
 		{"age:<1d deploy", []string{"busy-repo"}, []string{"old-codex"}},

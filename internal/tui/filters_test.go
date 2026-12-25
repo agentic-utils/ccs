@@ -172,7 +172,7 @@ func TestSearchFilterNarrowsOnlyWhenItCan(t *testing.T) {
 func TestSearchStateFilterFollowsTheSessions(t *testing.T) {
 	m := filterModel(t)
 	search(&m, "is:busy")
-	m.chatStatus["quiet"] = sessions.SessionStat{Status: "busy"}
+	m.chatStatus["quiet"] = sessions.SessionStat{Status: "busy", Since: time.Now()}
 	m.refilterState()
 	if !slices.ContainsFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == "quiet" }) {
 		t.Error("a session that turned busy joins is:busy")
@@ -196,5 +196,18 @@ func TestSearchFilterHint(t *testing.T) {
 	m.textInput.SetValue("is:busy")
 	if h := m.filterHint(200); h != "" {
 		t.Errorf("a finished filter offers nothing: %q", h)
+	}
+}
+
+// is:stuck lists the sessions marked with a red !, and the other states
+// leave them out, as the title's colour does.
+func TestSearchFiltersStuck(t *testing.T) {
+	m := stuckModel(t)
+	for q, want := range map[string][]string{
+		"is:stuck": {"failed", "hung"}, "-is:stuck": {"asks", "works"}, "is:asked": {"asks"}, "is:busy": {"works"}, "is:idle": nil,
+	} {
+		if got := search(&m, q); !slices.Equal(got, want) {
+			t.Errorf("%s: got %q, want %q", q, got, want)
+		}
 	}
 }

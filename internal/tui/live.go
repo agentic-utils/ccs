@@ -119,6 +119,9 @@ type liveMsg struct {
 	// (launching.go), when launchKnown.
 	launching   []sessions.StartingTab
 	launchKnown bool
+	// Rows for the running sessions not in the list (newrows.go), when newKnown.
+	newRows  []transcript.Conversation
+	newKnown bool
 }
 
 // agentsDue: whether this live tick asks claude agents, since ago was the last
@@ -158,7 +161,9 @@ func (m model) nextLiveTick() tea.Cmd {
 func (m model) liveCmd(askAgents bool) tea.Cmd {
 	byID := make(map[string]transcript.Conversation, len(m.live))
 	for _, item := range m.items {
-		byID[item.conv.SessionID] = item.conv
+		if !isNewRow(item.conv) { // looked for again each tick, until it has a message
+			byID[item.conv.SessionID] = item.conv
+		}
 	}
 	wasLive, prev, gen, record, tickGen := maps.Clone(m.live), m.lastScan, m.gen, m.reopenChecked, m.liveGen
 	warm := slices.Collect(maps.Values(byID)) // every listed session, whose PRs the Tab hint asks on every frame
@@ -239,11 +244,12 @@ func (m model) liveCmd(askAgents bool) tea.Cmd {
 				github.WarmPRs(warm)
 			}()
 		}
+		var unlisted []string
 		for id := range check {
 			conv, ok := byID[id]
 			if !ok {
 				if live[id] {
-					msg.unknown = append(msg.unknown, id)
+					unlisted = append(unlisted, id)
 				}
 				continue
 			}
@@ -268,6 +274,7 @@ func (m model) liveCmd(askAgents bool) tea.Cmd {
 				}
 			}()
 		}
+		newRows := newRowsFor(unlisted, scanned)
 		done := make(chan struct{})
 		go func() { wg.Wait(); close(done) }()
 		select {
@@ -277,6 +284,8 @@ func (m model) liveCmd(askAgents bool) tea.Cmd {
 		mu.Lock()
 		defer mu.Unlock()
 		msg.updated = slices.Clone(msg.updated)
+		msg.unknown = append(msg.unknown, unlisted...)
+		msg.newRows, msg.newKnown = newRows, true
 		return msg
 	}
 }
@@ -459,6 +468,10 @@ func (m *model) resumeCmd(conv transcript.Conversation, fork bool) tea.Cmd {
 			return nil
 		}
 		return m.cloudOpenCmd(conv)
+	}
+	if fork && isNewRow(conv) {
+		m.note(newRowNote)
+		return nil
 	}
 	if isLaunchRow(conv) {
 		if fork {

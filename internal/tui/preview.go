@@ -2463,7 +2463,9 @@ func (m model) renderPreview(item listItem, height int) string {
 	header := m.previewHeader(conv, query) // fixed, always visible
 
 	msgLines := m.previewLines() // memoised; item is always the selected conversation
-	if len(msgLines) == 0 && m.previewPending(conv) {
+	if isNewRow(conv) {
+		header = append(header, "  \033[90mno message yet\033[0m")
+	} else if len(msgLines) == 0 && m.previewPending(conv) {
 		header = append(header, fmt.Sprintf("  \033[90mdrawing %d messages…\033[0m", len(conv.Messages)))
 	}
 

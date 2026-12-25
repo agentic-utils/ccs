@@ -215,7 +215,7 @@ Examples:
   the start, $ at the end), so main.go and foo() are looked for as they are.
 
 Search filters (mixed with the words; -is:closed and the like negate):
-  is:waiting|asked|busy|done|idle|live|closed|pinned|unread
+  is:waiting|asked|stuck|busy|done|idle|live|closed|pinned|unread
                    The session's state, as its title's colour shows it
   is:headless      Headless runs, hidden otherwise
   pr:any|ready|failing|open|merged

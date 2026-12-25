@@ -27,18 +27,18 @@ func TestServePagesNeverAskGitHub(t *testing.T) {
 		defer mu.Unlock()
 		asked = append(asked, what)
 	}
-	oldGH, oldEnded := github.RunGH, prEnded
+	oldGH, oldNow := github.RunGH, prsNow
 	github.RunGH = func(args ...string) ([]byte, error) {
 		note("gh " + strings.Join(args, " "))
 		return nil, errors.New("no network in tests")
 	}
-	// TestMain's prEnded stub answers without gh; put back one that says
+	// TestMain's prsNow stub answers without gh; put back one that says
 	// so, as the real one would reach GitHub.
-	prEnded = func(pr string) (string, error) {
-		note("recheck " + pr)
-		return "", errors.New("no network in tests")
+	prsNow = func(prs []string) map[string]string {
+		note("recheck " + strings.Join(prs, " "))
+		return nil
 	}
-	t.Cleanup(func() { github.RunGH, prEnded = oldGH, oldEnded })
+	t.Cleanup(func() { github.RunGH, prsNow = oldGH, oldNow })
 
 	ready := "https://github.com/o/r/pull/7"
 	t.Cleanup(func() { os.Remove(github.PRWatchStatePath()) })

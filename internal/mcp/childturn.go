@@ -281,13 +281,14 @@ func (n childNotices) off(name, id, was string, running map[string]string) bool 
 // prompt that started the last turn, who the turn sent messages to, and the
 // conversation as far as the tail goes.
 type turnTail struct {
-	Prompt string   // the text of the prompt that started the last turn (typed or a cross-session message)
-	Auto   bool     // that prompt was an automatic ccs notice
-	Close  bool     // a ccs close notice started the turn or was queued into it
-	User   bool     // the user spoke in it: typed a prompt, or answered a question menu
-	Mixed  bool     // something else was queued into it: the user, a session, or anything not the harness's
-	SentTo []string // the "to" of each SendMessage or ccs send_message call since it
-	PRActs []string // what the turn did to PRs, as the notice says it: "opened r#12", "merged r#3"
+	Prompt string    // the text of the prompt that started the last turn (typed or a cross-session message)
+	Auto   bool      // that prompt was an automatic ccs notice
+	Close  bool      // a ccs close notice started the turn or was queued into it
+	User   bool      // the user spoke in it: typed a prompt, or answered a question menu
+	Mixed  bool      // something else was queued into it: the user, a session, or anything not the harness's
+	SentTo []string  // the "to" of each SendMessage or ccs send_message call since it
+	merges []prMerge // the gh pr merge calls it ran, the latest last
+	PRActs []string  // what the turn did to PRs, as the notice says it: "opened r#12", "merged r#3"
 	Conv   transcript.Conversation
 
 	prCalls map[string][]github.PRCmd // Bash calls of the turn that run gh pr create or merge, by tool-use id, until their result
@@ -390,7 +391,7 @@ func (t *turnTail) note(line []byte) {
 			parts[i] = strings.TrimSpace(parts[i])
 		}
 		t.Prompt, t.SentTo, t.Auto, t.Close, t.Mixed = strings.Join(parts, "\n"), nil, false, false, false
-		t.PRActs, t.prCalls, t.asks, t.User = nil, nil, nil, false
+		t.PRActs, t.merges, t.prCalls, t.asks, t.User = nil, nil, nil, nil, false
 		for _, p := range parts {
 			t.User = t.User || byUser(p) && (!l.Meta || strings.Contains(p, "<cross-session-message"))
 			t.Auto = t.Auto || autoNotice.MatchString(p)
@@ -512,6 +513,9 @@ func (t *turnTail) notePRActs(cmds []github.PRCmd, out string) {
 	}
 	printed := transcript.GHOutputPRs(out)
 	for _, c := range cmds {
+		if c.Merge {
+			t.merges = append(t.merges, prMerge{c, printed})
+		}
 		if c.Disable {
 			continue
 		}
@@ -548,6 +552,38 @@ func (t *turnTail) notePRActs(cmds []github.PRCmd, out string) {
 			add(verb + " " + n)
 		}
 	}
+}
+
+// prMerge is one gh pr merge of the turn's, with the PRs its output named.
+type prMerge struct {
+	github.PRCmd
+	printed []string
+}
+
+// mergeSet is where the turn's own gh pr merge calls left the PR u, for when
+// GitHub can't say: queued or set to auto-merge, "" when they never named it
+// or turned its auto-merge off again last. (A merge that named no PR is
+// GitHub's to tell of.)
+func (t *turnTail) mergeSet(u string) string {
+	m := transcript.PRURL.FindStringSubmatch(u)
+	if m == nil {
+		return ""
+	}
+	n, _ := strconv.Atoi(m[3])
+	for _, c := range slices.Backward(t.merges) {
+		urls := append(slices.Clone(c.URLs), c.printed...)
+		if !slices.Contains(urls, u) && (len(urls) > 0 || !slices.Contains(c.Nums, n)) {
+			continue
+		}
+		switch {
+		case c.Disable:
+			return ""
+		case c.Auto:
+			return github.SetToAutoMerge
+		}
+		return github.QueuedToMerge // it asked for the merge at once: merged, or in the queue
+	}
+	return ""
 }
 
 // toParent: a SendMessage "to" that names the parent, by name (with or
@@ -874,7 +910,7 @@ func childTurn(req stopRequest, now time.Time) (ChildTurnEvent, bool) {
 	me.Stat.Status, me.Stat.Since = "idle", now // the turn has just ended, whatever the file says yet
 	k := ownerKey("claude", req.SessionID)
 	mine := map[string][]github.PRRow{k: ownedPRs(now)[k]}
-	recheckReady(mine)
+	recheckReady(mine, tail.mergeSet)
 	prs := mine[k]
 	var wait *waitMark
 	if m, ok := activeWaits(now)[req.SessionID]; ok {

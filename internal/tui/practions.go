@@ -226,9 +226,7 @@ func prKeys(p github.PRInfo) (merge, draft, closing string) {
 // when branch protection holds it back, "" with conflicts or in a merge
 // queue, which no merge gets past. One the queue dropped can be tried again.
 func mergeKind(p github.PRInfo) (kind, why string) {
-	q := p
-	q.BlockedBy, q.ClosedAfter = nil, nil
-	g, why := q.Status()
+	g, why := p.ByHand().Status()
 	switch {
 	case g == github.PRReady, strings.HasPrefix(why, "optional checks failing"), strings.HasPrefix(why, github.LeftQueue):
 		return "merge", why

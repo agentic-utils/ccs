@@ -187,7 +187,7 @@ func (p *WatchedPR) threadsAnswered() bool { return p.Threads != nil && len(p.Un
 // to merge first, and neither in a merge queue nor dropped from one.
 func (p *WatchedPR) ready() bool {
 	return p.State == "open" && !p.Draft && p.Checks == "success" && p.threadsClear() && len(p.BlockedBy) == 0 &&
-		!p.Queued && p.Dequeued == "" && (p.Review == "approved" || p.Review == ReviewNotRequired && p.mergeable())
+		!p.Queued && !p.AutoMerge && p.Dequeued == "" && (p.Review == "approved" || p.Review == ReviewNotRequired && p.mergeable())
 }
 
 // NeedsReview: green, or only optional checks failing (reviewChecks), no
@@ -3053,6 +3053,8 @@ func (p *WatchedPR) status() (int, string) {
 		return PRWaiting, threadsText(*p.Threads, 0)
 	case p.Dequeued != "":
 		return PRFix, LeftQueue + ": " + p.Dequeued
+	case p.AutoMerge && (p.Review == "approved" || p.Review == ReviewNotRequired && p.mergeable()):
+		return PRWaiting, SetToAutoMerge
 	case p.Review == "approved", p.Review == ReviewNotRequired && p.mergeable():
 		return PRReady, "ready to merge"
 	case len(p.StaleBy) > 0:
@@ -4263,6 +4265,8 @@ func (p PRInfo) Status() (int, string) {
 		return PRWaiting, threadsText(p.Unresolved, 0)
 	case p.Dequeued != "" && p.Checks != "PENDING" && p.Checks != "EXPECTED":
 		return PRFix, LeftQueue + ": " + p.Dequeued
+	case p.AutoMerge && p.reviewStands() && slices.Contains([]string{"CLEAN", "HAS_HOOKS", "UNSTABLE"}, p.MergeState):
+		return PRWaiting, SetToAutoMerge
 	case p.reviewStands() && (p.MergeState == "CLEAN" || p.MergeState == "HAS_HOOKS"):
 		return PRReady, "ready to merge"
 	case p.reviewStands() && p.MergeState == "UNSTABLE" && (p.Checks == "PENDING" || p.Checks == "EXPECTED"):
@@ -4284,6 +4288,19 @@ func (p PRInfo) Status() (int, string) {
 		return PRWaiting, "github is checking it"
 	}
 	return PRWaiting, "blocked"
+}
+
+// ByHand is p as its merge keys judge it: with no merge order (ccs depends)
+// and auto-merge off, since you can still merge one yourself that waits on
+// either.
+func (p PRInfo) ByHand() PRInfo {
+	p.BlockedBy, p.ClosedAfter, p.AutoMerge = nil, nil, false
+	if p.Watched != nil {
+		w := *p.Watched
+		w.AutoMerge = false
+		p.Watched = &w
+	}
+	return p
 }
 
 // ShortStatus is Status in a few words, for a row whose title needs the

@@ -3,7 +3,6 @@ package mcp
 import (
 	"bufio"
 	"encoding/json"
-	"errors"
 	"os"
 	"slices"
 	"strings"
@@ -159,24 +158,28 @@ func TestTriageBuckets(t *testing.T) {
 	}
 }
 
-// stubEnded makes prEnded answer from ended (a PR missing from it is open),
-// counting each PR asked about in asked, and undoes it.
-func stubEnded(ended map[string]string, asked map[string]int) func() {
-	old := prEnded
+// stubNow makes prsNow answer from now (a PR missing from it is open, and
+// one that is "error" has no answer), counting each PR asked about in asked,
+// and undoes it.
+func stubNow(now map[string]string, asked map[string]int) func() {
+	old := prsNow
 	var mu sync.Mutex
-	prEnded = func(pr string) (string, error) {
+	prsNow = func(prs []string) map[string]string {
 		mu.Lock()
 		defer mu.Unlock()
-		asked[pr]++
-		if s, ok := ended[pr]; ok {
-			if s == "error" {
-				return "", errors.New("gh failed")
+		out := map[string]string{}
+		for _, pr := range prs {
+			asked[pr]++
+			switch s, ok := now[pr]; {
+			case !ok:
+				out[pr] = "open"
+			case s != "error":
+				out[pr] = s
 			}
-			return s, nil
 		}
-		return "open", nil
+		return out
 	}
-	return func() { prEnded = old }
+	return func() { prsNow = old }
 }
 
 // A session that merged its own PRs ends its turn before ccs watch's next
@@ -189,15 +192,16 @@ func TestTriageRechecksReadyPRs(t *testing.T) {
 		return github.PRRow{PR: u(n), Group: group, Status: group}
 	}
 	asked := map[string]int{}
-	defer stubEnded(map[string]string{u("1"): "merged", u("2"): "closed", u("4"): "error"}, asked)()
+	defer stubNow(map[string]string{u("1"): "merged", u("2"): "closed", u("4"): "error", u("6"): github.QueuedToMerge, u("7"): github.SetToAutoMerge}, asked)()
 	defer stubOwned(map[string][]github.PRRow{
 		ownerKey("claude", "merged-all"): {row("1", "ready"), row("2", "ready")},
 		ownerKey("claude", "one-left"):   {row("1", "ready"), row("3", "ready"), row("5", "waiting")},
 		ownerKey("claude", "gh-fails"):   {row("4", "ready")},
+		ownerKey("claude", "queued"):     {row("6", "ready"), row("7", "ready")},
 	})()
 	start := now.Add(-time.Hour).Format(time.ANSIC)
 	live, convs := map[string]sessions.LiveSession{}, []transcript.Conversation{}
-	for _, id := range []string{"merged-all", "one-left", "gh-fails"} {
+	for _, id := range []string{"merged-all", "one-left", "gh-fails", "queued"} {
 		live[id] = sessions.LiveSession{PID: 100, Start: start, Stat: sessions.SessionStat{Status: "idle", Since: now.Add(-time.Minute), Name: id}}
 		convs = append(convs, transcript.Conversation{SessionID: id, Title: id, Messages: []transcript.Message{{Role: "assistant", Text: "Merged them.", Ts: now.Add(-time.Minute).Format(time.RFC3339)}}})
 	}
@@ -215,7 +219,10 @@ func TestTriageRechecksReadyPRs(t *testing.T) {
 	if r := by["gh-fails"]; r.Bucket != BucketWaitingOnUser {
 		t.Errorf("no answer from GitHub keeps the state's word: %s %q", r.Bucket, r.Reason)
 	}
-	if asked[u("1")] != 1 || asked[u("5")] != 0 || len(asked) != 4 {
+	if r := by["queued"]; r.Bucket != BucketWaitingOnExternal || !strings.Contains(r.Reason, "r#6 "+github.QueuedToMerge) || !strings.Contains(r.Reason, "r#7 "+github.SetToAutoMerge) {
+		t.Errorf("PRs GitHub merges by itself wait on it, not on the user: %s %q", r.Bucket, r.Reason)
+	}
+	if asked[u("1")] != 1 || asked[u("5")] != 0 || len(asked) != 6 {
 		t.Errorf("each ready PR asked about once, nothing else: %v", asked)
 	}
 
@@ -227,24 +234,20 @@ func TestTriageRechecksReadyPRs(t *testing.T) {
 	}
 }
 
-// GitHub slower than readyRecheckWait: the state's word stands, and what
-// did answer in time still counts.
+// GitHub slower than readyRecheckWait: the state's word stands.
 func TestRecheckReadyTimeout(t *testing.T) {
-	old, oldWait := prEnded, readyRecheckWait
+	old, oldWait := prsNow, readyRecheckWait
 	release := make(chan struct{})
-	t.Cleanup(func() { close(release); prEnded, readyRecheckWait = old, oldWait })
+	t.Cleanup(func() { close(release); prsNow, readyRecheckWait = old, oldWait })
 	readyRecheckWait = 50 * time.Millisecond
-	prEnded = func(pr string) (string, error) {
-		if strings.HasSuffix(pr, "/2") {
-			<-release // the stub's own channel, never a package var, so it's safe past the test
-			return "merged", nil
-		}
-		return "merged", nil
+	prsNow = func([]string) map[string]string {
+		<-release // the stub's own channel, never a package var, so it's safe past the test
+		return nil
 	}
-	prs := map[string][]github.PRRow{"k": {{PR: "https://github.com/o/r/pull/1", Group: "ready"}, {PR: "https://github.com/o/r/pull/2", Group: "ready"}}}
-	recheckReady(prs)
-	if len(prs["k"]) != 1 || prs["k"][0].PR != "https://github.com/o/r/pull/2" {
-		t.Errorf("the one that answered is dropped, the slow one kept: %+v", prs["k"])
+	prs := map[string][]github.PRRow{"k": {{PR: "https://github.com/o/r/pull/1", Group: "ready"}}}
+	recheckReady(prs, nil)
+	if len(prs["k"]) != 1 || prs["k"][0].Group != "ready" {
+		t.Errorf("no answer in time keeps it ready: %+v", prs["k"])
 	}
 }
 

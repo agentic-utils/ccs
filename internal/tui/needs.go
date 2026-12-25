@@ -204,7 +204,7 @@ func (m *model) needsPR(pr github.PRRow) (needsRow, bool) {
 	r.mark, r.colour = prLook(p)
 	r.since, _ = time.Parse(time.RFC3339, cmp.Or(p.UpdatedAt, p.CreatedAt, pr.CreatedAt))
 	switch g, _ := p.Status(); {
-	case g == github.PRReady && !p.AutoMerge:
+	case g == github.PRReady: // never one GitHub will merge by itself
 		r.group, r.text = needsMerge, "Ready to merge: "+github.ShortTitle(p)
 	case g == github.PRFix && len(pr.Owners) == 0 && (pr.OpenedBy == nil || !m.live[pr.OpenedBy.Session]):
 		r.group, r.text = needsStuck, github.Capitalised(p.ShortStatus())+", no session on it: "+github.ShortTitle(p)

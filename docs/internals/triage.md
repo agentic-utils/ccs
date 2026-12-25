@@ -33,8 +33,10 @@ read_before: changing how a session is judged busy, idle, stalled or done, reapi
 - `standingOrchestrators` (from `triageRows` and the Stop hook) moves an orchestrator (`reapContext.orchestrates`: `isOrchestrator` or the `ccs orchestrator` one) out of done and stalled, to waiting_on_external with sessions running under it, else idle, open PRs from `ownedPRs` (see 1), the ones it calls ready asked of GitHub again (see 2), since ccs watch passes every few minutes and a session that merges its own PRs ends its turn before the next pass
   - (1) `github.OpenPRsByOwner`: saved state and claims read only, never pruned, by `github.OwnerKey`
     - stubbed in tests
-  - (2) `recheckReady`: `prEnded`, `github.PREnd`'s ETag-conditional GET, each ready PR once, in parallel, within `readyRecheckWait`, 2s
-    - merged or closed ones dropped, an error or no answer keeping the state's word
+  - (2) `recheckReady`: `prsNow`, `github.PRsNow`'s one GraphQL query for every ready PR, within `readyRecheckWait`, 2s
+    - merged or closed ones dropped; one in a merge queue or set to auto-merge becomes waiting, so it never needs the user's go
+    - GraphQL and not the REST pull: joining a queue turns `auto_merge` off, and REST doesn't say a PR is queued
+    - no answer: in the Stop hook, what the turn's own `gh pr merge` calls did (`turnTail.mergeSet`), else the state's word. An answer of only open beats the turn's calls, since the queue may have dropped it
 - the Stop hook does the same for its session, and neither `WatchSessions` (`triageRows`, recheck off) nor ccs serve's pages (`SavedTriageRows`) do.
 - `WatchSessions` is `github.SessionTick` (set in `cli.go` before `ccs watch`), which `sessionTicks` runs at once and then every `--interval` on a clock of its own, never after a PR pass (a pass stalled on GitHub, or a Mac sleeping through one, would leave the sessions unwatched for hours; `--once` runs it after its pass), stopped and waited for before `RunWatch` returns.
 - It triages, reading only the live transcripts, each pass only their new lines (`liveConversations`, `watchConvs`, `ParseAppended`), and writes `session_stalled` / `session_done` once per stretch of idleness (see 1), and `session_active` when one leaves a stall or finish (`sessionEventRec.State`, `StateAt`, `Since`), `session_started` for a session not seen before (none on the first scan ever, an empty record) and `session_ended` once it is missing from `endAfterMisses` (2) scans in a row (a record from before names were kept ends silently).

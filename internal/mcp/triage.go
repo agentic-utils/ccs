@@ -116,26 +116,25 @@ var ownedPRs = func(time.Time) map[string][]github.PRRow {
 
 func ownerKey(kind, id string) string { return github.OwnerKey(kind, id) }
 
-// prEnded is a PR's state as GitHub has it now ("merged", "closed" or
-// "open"): github.PREnd, an ETag-conditional REST GET, so an unchanged PR
-// costs a 304. Stubbed in tests.
-var prEnded = func(pr string) (string, error) {
-	s, _, err := github.PREnd(pr)
-	return s, err
-}
+// prsNow is where PRs stand on GitHub now (github.PRsNow: one small query
+// for them all). Stubbed in tests.
+var prsNow = github.PRsNow
 
 // readyRecheckWait is the most recheckReady waits for GitHub; the Stop hook
 // has stopHookDeadline in all.
 var readyRecheckWait = 2 * time.Second
 
-// recheckReady drops from prs every PR the saved state calls ready that
-// GitHub says has merged or closed since. ccs watch passes every few
-// minutes, and a session that merges its own PRs ends its turn before the
-// next pass: read as saved, triage would call it waiting on the user's go
-// for PRs already merged. Only ready PRs are asked about (they alone make
-// a session waiting_on_user), each once, in parallel; an error or no
-// answer within readyRecheckWait keeps the state's word.
-func recheckReady(prs map[string][]github.PRRow) {
+// recheckReady asks GitHub about every PR the saved state calls ready: one
+// that has merged or closed since is dropped from prs, and one in a merge
+// queue or set to auto-merge waits on GitHub, not on the user's go. ccs
+// watch passes every few minutes, and a session that merges or queues its
+// own PRs ends its turn before the next pass. Only ready PRs are asked about
+// (they alone make a session waiting_on_user), each once, in one query. One
+// GitHub doesn't answer for within readyRecheckWait stands as byTurn says,
+// what the turn's own commands did to it ("" for nothing; nil outside the
+// Stop hook), else keeps the state's word. GitHub's answer comes first, so a
+// PR the queue has dropped again needs someone.
+func recheckReady(prs map[string][]github.PRRow, byTurn func(pr string) string) {
 	var ask []string
 	for _, rows := range prs {
 		for _, p := range rows {
@@ -147,40 +146,34 @@ func recheckReady(prs map[string][]github.PRRow) {
 	if len(ask) == 0 {
 		return
 	}
-	type answer struct{ pr, state string }
-	f := prEnded // read here, never in the goroutines, so a test's stub can be put back
-	ch := make(chan answer, len(ask))
-	for _, u := range ask {
-		go func() {
-			s, err := f(u)
-			if err != nil {
-				s = ""
-			}
-			ch <- answer{u, s}
-		}()
+	f := prsNow // read here, never in the goroutine, so a test's stub can be put back
+	ch := make(chan map[string]string, 1)
+	go func() { ch <- f(ask) }()
+	var now map[string]string
+	select {
+	case now = <-ch:
+	case <-time.After(readyRecheckWait):
+		state.LogActivity("triage: GitHub didn't say within %s how the ready PRs stand; using ccs watch's state", readyRecheckWait)
 	}
-	ended := map[string]string{}
-	timeout := time.After(readyRecheckWait)
-wait:
-	for range ask {
-		select {
-		case a := <-ch:
-			if a.state == "merged" || a.state == "closed" {
-				ended[a.pr] = a.state
-			}
-		case <-timeout:
-			state.LogActivity("triage: GitHub didn't say within %s whether ready PRs had merged; using ccs watch's state", readyRecheckWait)
-			break wait
+	stands := map[string]string{}
+	for _, u := range ask {
+		s := now[u]
+		if s == "" && byTurn != nil {
+			s = byTurn(u)
+		}
+		if s != "" && s != "open" {
+			stands[u] = s
+			state.LogActivity("triage: %s is %s, ready in ccs watch's state; it needs nobody's go", u, s)
 		}
 	}
-	if len(ended) == 0 {
-		return
-	}
 	for k, rows := range prs {
-		prs[k] = slices.DeleteFunc(rows, func(p github.PRRow) bool { return ended[p.PR] != "" })
-	}
-	for u, s := range ended {
-		state.LogActivity("triage: %s is %s on GitHub, ready in ccs watch's state; not counted", u, s)
+		rows = slices.DeleteFunc(rows, func(p github.PRRow) bool { return stands[p.PR] == "merged" || stands[p.PR] == "closed" })
+		for i, p := range rows {
+			if s := stands[p.PR]; s != "" && p.Group == "ready" {
+				rows[i].Group, rows[i].Status = "waiting", s
+			}
+		}
+		prs[k] = rows
 	}
 }
 
@@ -532,7 +525,7 @@ func triageRows(convs []transcript.Conversation, live map[string]sessions.LiveSe
 	state.NoteSleep(time.Now())
 	prs := ownedPRs(now)
 	if recheck {
-		recheckReady(prs)
+		recheckReady(prs, nil)
 	}
 	parents := sessions.ParentNamesLoaded(convs, sessions.LiveNames(live))
 	lists := sessions.LoadLists()

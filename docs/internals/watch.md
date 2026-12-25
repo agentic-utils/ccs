@@ -63,7 +63,8 @@ read_before: changing the PR watcher, its events, streams, nudges or launchd age
 - `internal/github/queue.go`: the merge state and queue (`queueFields`, `ghQueue`: `MergeState`, `HasQueue`, `Queued`, `QueueStuck` for an UNMERGEABLE entry, `Dequeued` the reason when the timeline's last push or queue event is a removal that wasn't a merge or by hand) come with `unresolvedThreads`' query and the list's (`queryPRs`), so `WatchedPR.status` and `PRInfo.Status` agree
   - neither queue moves updatedAt, so `refreshQueues` asks about the settled PRs `queueChanges` names, in one GraphQL query per `PRBatch` a full pass (none when there are none)
   - `keepQueue` drops the last answer once the head moves or its checks aren't green
-  - `ready()` is false in a queue or dropped from one
+  - `ready()` is false in a queue or dropped from one, and with auto-merge on (`SetToAutoMerge`, "set to auto-merge", waiting: GitHub merges it by itself), so neither gets a `ready` event
+  - `PRInfo.ByHand` is the PR without auto-merge or its merge order, which the merge keys and marking judge by, since you can still merge it yourself
 - `status()` and the list are unchanged
 - `OpenPRsByOwner` (triage) uses `triageStatus`: with only optional failures the PR stands where its required checks put it, `PRRow.OptionalFailing` naming them, so a session waiting on review isn't stalled
 - the checks nudge says they're optional.

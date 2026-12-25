@@ -1,6 +1,8 @@
 package github
 
 import (
+	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -144,19 +146,23 @@ func TestQueueStatusAgrees(t *testing.T) {
 		state            string
 		queued, stuck    bool
 		dequeued, status string
+		auto             bool
 		group            int
 	}{
-		{"CLEAN", false, false, "", "ready to merge", PRReady},
-		{"BLOCKED", false, false, "", "blocked", PRWaiting},
-		{"BEHIND", false, false, "", "behind its base", PRFix},
-		{"DIRTY", false, false, "", "conflicts", PRFix},
-		{"UNKNOWN", false, false, "", "github is checking it", PRWaiting},
-		{"CLEAN", true, false, "", QueuedToMerge, PRWaiting},
-		{"CLEAN", true, true, "", QueueStuck, PRFix},
-		{"CLEAN", false, false, "failed checks", "removed from the merge queue: failed checks", PRFix},
+		{"CLEAN", false, false, "", "ready to merge", false, PRReady},
+		{"BLOCKED", false, false, "", "blocked", false, PRWaiting},
+		{"BEHIND", false, false, "", "behind its base", false, PRFix},
+		{"DIRTY", false, false, "", "conflicts", false, PRFix},
+		{"UNKNOWN", false, false, "", "github is checking it", false, PRWaiting},
+		{"CLEAN", true, false, "", QueuedToMerge, false, PRWaiting},
+		{"CLEAN", true, true, "", QueueStuck, false, PRFix},
+		{"CLEAN", false, false, "failed checks", "removed from the merge queue: failed checks", false, PRFix},
+		{"CLEAN", false, false, "", SetToAutoMerge, true, PRWaiting}, // GitHub merges it: nobody's go is needed
+		{"DIRTY", false, false, "", "conflicts", true, PRFix},
+		{"CLEAN", false, false, "failed checks", "removed from the merge queue: failed checks", true, PRFix},
 	} {
-		w := WatchedPR{State: "open", Checks: "success", Threads: &zero, Review: ReviewNotRequired, MergeState: c.state, Queued: c.queued, QueueStuck: c.stuck, Dequeued: c.dequeued}
-		i := PRInfo{State: "OPEN", Checks: "SUCCESS", MergeState: c.state, Queued: c.queued, QueueStuck: c.stuck, Dequeued: c.dequeued}
+		w := WatchedPR{State: "open", Checks: "success", Threads: &zero, Review: ReviewNotRequired, MergeState: c.state, AutoMerge: c.auto, Queued: c.queued, QueueStuck: c.stuck, Dequeued: c.dequeued}
+		i := PRInfo{State: "OPEN", Checks: "SUCCESS", MergeState: c.state, AutoMerge: c.auto, Queued: c.queued, QueueStuck: c.stuck, Dequeued: c.dequeued}
 		if g, why := w.status(); g != c.group || why != c.status {
 			t.Errorf("watcher, %+v: %d %q", c, g, why)
 		}
@@ -169,5 +175,34 @@ func TestQueueStatusAgrees(t *testing.T) {
 		if short := i.ShortStatus(); len([]rune(short)) > shortStatusMax {
 			t.Errorf("%q is over %d", short, shortStatusMax)
 		}
+	}
+}
+
+// PRsNow is one query for them all: where each stands, those GitHub doesn't
+// answer for left out, and what it did answer read even when gh failed over
+// another.
+func TestPRsNow(t *testing.T) {
+	old := RunGH
+	t.Cleanup(func() { RunGH = old })
+	calls := 0
+	RunGH = func(args ...string) ([]byte, error) {
+		calls++
+		return []byte(`{"data":{
+			"p0":{"pullRequest":{"state":"MERGED"}},
+			"p1":{"pullRequest":{"state":"CLOSED"}},
+			"p2":{"pullRequest":{"state":"OPEN","isInMergeQueue":true}},
+			"p3":{"pullRequest":{"state":"OPEN","autoMergeRequest":{"enabledAt":"2026-01-02T03:04:05Z"}}},
+			"p4":{"pullRequest":{"state":"OPEN","isInMergeQueue":true,"mergeQueueEntry":{"state":"UNMERGEABLE"}}},
+			"p5":{"pullRequest":{"state":"OPEN"}},
+			"p6":null}}`), errors.New("gh: Could not resolve to a PullRequest")
+	}
+	var urls []string
+	for _, n := range []string{"1", "2", "3", "4", "5", "6", "7"} {
+		urls = append(urls, "https://github.com/o/r/pull/"+n)
+	}
+	got := PRsNow(append(urls, "not a PR"))
+	want := map[string]string{urls[0]: "merged", urls[1]: "closed", urls[2]: QueuedToMerge, urls[3]: SetToAutoMerge, urls[4]: "open", urls[5]: "open"}
+	if !maps.Equal(got, want) || calls != 1 {
+		t.Errorf("got %v in %d calls, want %v", got, calls, want)
 	}
 }

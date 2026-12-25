@@ -47,30 +47,7 @@ var AgyLiveCache struct {
 
 // AgyPresenceLocks maps each agy pid to the conversation UUID whose presence
 // lock file it holds open under <AgyHome>/presence/<id>.lock. Stubbed in tests.
-var AgyPresenceLocks = func() map[int]string {
-	locks, _ := filepath.Glob(filepath.Join(transcript.AgyHome(), "presence", "*.lock"))
-	if len(locks) == 0 {
-		return nil
-	}
-	args := append([]string{"-Fpn"}, locks...)
-	out, err := proc.RunBounded(2*time.Second, nil, "lsof", args...)
-	if err != nil && len(out) == 0 {
-		return nil
-	}
-	res := map[int]string{}
-	pid := 0
-	for _, line := range strings.Split(string(out), "\n") {
-		if p, ok := strings.CutPrefix(line, "p"); ok {
-			pid, _ = strconv.Atoi(p)
-		} else if n, ok := strings.CutPrefix(line, "n"); ok && pid > 0 {
-			id := strings.TrimSuffix(filepath.Base(n), ".lock")
-			if transcript.AgyConvID.MatchString(id) {
-				res[pid] = id
-			}
-		}
-	}
-	return res
-}
+var AgyPresenceLocks = func() map[int]string { return transcript.AgyOpenLocks() }
 
 // agySubcommands are non-interactive subcommands of `agy` that aren't TUI sessions.
 var agySubcommands = map[string]bool{
@@ -86,7 +63,9 @@ var LiveAgySessions = AgyLiveSessions
 // AgyLiveSessions is the agy sessions open in a terminal: an agy TUI (an agy
 // process with a tty, not a subcommand or print mode) and the conversation it
 // has open (from its presence lock, --conversation arg, ccs launch folder, or
-// latest transcript in its cwd written since it started).
+// latest transcript in its cwd written since it started). A running agy -p,
+// with or without a terminal, is there too, as Print, once the conversation it
+// holds open is known: never guessed, since several can start in one second.
 func AgyLiveSessions() map[string]LiveSession {
 	AgyLiveCache.Lock()
 	defer AgyLiveCache.Unlock()
@@ -103,6 +82,11 @@ func AgyLiveSessions() map[string]LiveSession {
 		AgyLiveCache.at, AgyLiveCache.Out = time.Now(), out
 		return out
 	}
+	for _, p := range transcript.AgyPrintProcs() { // from the same listing
+		if p.Conv != "" {
+			out[p.Conv] = LiveSession{PID: p.PID, Agy: true, Print: true, Start: p.Start.UTC().Format(time.ANSIC), Stat: agyPrintStat(p)}
+		}
+	}
 	type tui struct {
 		pid  int
 		args []string
@@ -114,12 +98,12 @@ func AgyLiveSessions() map[string]LiveSession {
 		if len(f) < 3 || f[1] == "??" || filepath.Base(f[2]) != "agy" {
 			continue
 		}
-		args := f[3:]
-		if isAgyNonTUI(args) {
-			continue
-		}
 		pid, err := strconv.Atoi(f[0])
 		if err != nil {
+			continue
+		}
+		args := transcript.AgyArgs(pid, f[3:])
+		if isAgyNonTUI(args) {
 			continue
 		}
 		tuis = append(tuis, tui{pid, args})
@@ -153,12 +137,13 @@ func isAgyNonTUI(args []string) bool {
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") && agySubcommands[args[0]] {
 		return true
 	}
-	for _, a := range args {
-		if a == "-p" || a == "--print" || a == "--prompt" || strings.HasPrefix(a, "--print=") || strings.HasPrefix(a, "--prompt=") {
-			return true
-		}
-	}
-	return false
+	return transcript.IsAgyPrint(args)
+}
+
+// agyPrintStat is a running agy -p's status: busy until it exits. It has
+// nobody to ask, so it never waits, whatever its files look like.
+func agyPrintStat(p transcript.AgyPrintProc) SessionStat {
+	return SessionStat{Status: "busy", Since: p.Start}
 }
 
 func agyConvOf(pid int, args []string, locks map[int]string, transcripts []string, start time.Time) string {
@@ -216,6 +201,9 @@ func agyConvOf(pid int, args []string, locks map[int]string, transcripts []strin
 // AgyStat determines an agy session's current status (idle, busy, waiting)
 // from conversation_summaries.db and the tail of its transcript.jsonl.
 func AgyStat(id, path string) SessionStat {
+	if p, ok := transcript.AgyPrintRunning(id); ok {
+		return agyPrintStat(p)
+	}
 	st := SessionStat{Status: "idle"}
 	sum, ok := transcript.AgySummaries()[id]
 	if ok {
@@ -349,6 +337,9 @@ var AgyLive = func(id string) bool {
 func DeliverAgy(pid int, id, name, text string, verified bool) (string, error) {
 	if !verified {
 		return "✗ Not typed into " + name + ": its process couldn't be verified", fmt.Errorf("%w: unverified pid", ErrUnsent)
+	}
+	if _, ok := transcript.AgyPrintRunning(id); ok {
+		return "✗ Not sent to " + name + ": it's a one-shot run (agy -p), which takes no messages", fmt.Errorf("%w: one-shot run", ErrUnsent)
 	}
 	if GuessApproval(AgyStat(id, transcript.AgyTranscript(id)), pid, time.Now()).Status == "waiting" { // typed keys could answer it
 		return "✗ Not typed into " + name + ": it's waiting on a prompt, answer it in its tab", fmt.Errorf("%w: waiting", ErrUnsent)

@@ -225,6 +225,8 @@ var recordHolds = map[string]string{
 	"child-notices.json":      "which orchestrators' notices are off",
 	"pr-watch.json":           "what ccs watch knows of your PRs",
 	"codex-exec-parents.json": "which session ran each codex exec",
+	"oneshot-parents.json":    "which session started each one-shot run",
+	"agy-print-runs.json":     "which agy conversations were one-shot runs",
 	"sleep.json":              "when this machine slept",
 	"usage.json":              "what each session used of Claude, which ccs adds up again by itself",
 	"allowance.json":          "the allowance percentages ccs saw",

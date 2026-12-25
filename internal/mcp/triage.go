@@ -304,6 +304,10 @@ func triageOf(conv transcript.Conversation, l sessions.LiveSession, prs []github
 		t.unanswered = sessions.Unanswered(conv, sessions.StatNow(l.Stat, &conv), now)
 	}
 	t.Bucket, t.Reason = classify(r, t, lastFrom(conv), scheds, now, stallAfter)
+	if t.Bucket == BucketWaitingOnUser && conv.Headless() {
+		// Nobody talks to a one-shot run: its answer goes to what started it.
+		t.Bucket, t.Reason = BucketIdle, "a one-shot run, which nobody answers: "+t.Reason
+	}
 	return t
 }
 

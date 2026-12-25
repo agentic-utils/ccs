@@ -109,6 +109,7 @@ type LiveSession struct {
 	misses     int    // ticks in a row it was kept without a readable file
 	Codex      bool   // a Codex session (codexLiveSessions), never kept from an earlier scan
 	Agy        bool   // an agy session (AgyLiveSessions), never kept from an earlier scan
+	Print      bool   // an agy -p run: one-shot, busy for as long as it runs, with nobody to ask
 	Kind       string // its session file's kind: "interactive", "background", or "" (none written)
 	Entrypoint string // its session file's: "cli" for one you type in, "sdk-cli" for claude -p; "" when none written
 	// Copies is every other live process with this session open, oldest
@@ -2778,37 +2779,65 @@ func newUUID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
+// ExecParentsPath is the record of which session started each one-shot run
+// (codex exec, agy -p, claude -p) seen running.
 func ExecParentsPath() string {
+	return filepath.Join(filepath.Dir(state.MarksPath), "oneshot-parents.json")
+}
+
+// codexExecParentsPath is where an older ccs kept them, codex exec's only and
+// with no times: read, never written.
+func codexExecParentsPath() string {
 	return filepath.Join(filepath.Dir(state.MarksPath), "codex-exec-parents.json")
 }
 
-// ExecParents maps a codex exec thread to the Claude session that ran it.
-// seen remembers each exec process already linked (by pid and start), so a
-// long run isn't looked up again every tick.
+// execParent is a one-shot run's starter, and when the run was seen.
+type execParent struct {
+	Parent string    `json:"parent"`
+	At     time.Time `json:"at"`
+}
+
+// execParentKeep is how long a run's starter is kept: past the list's default
+// window, and short enough that a script looping claude -p can't grow the
+// record for good.
+const execParentKeep = 90 * 24 * time.Hour
+
+// ExecParents maps a one-shot run's session to the session that started it.
+// seen remembers each process already linked (by pid and start), so a long
+// run isn't looked up again every tick; starter is who started one whose
+// session isn't known yet, since the script between them may exit first.
 var ExecParents = struct {
 	sync.Mutex
-	Loaded bool
-	m      map[string]string
-	seen   map[string]bool
+	Loaded  bool
+	m       map[string]execParent
+	seen    map[string]bool
+	starter map[string]string
 }{}
 
 func loadExecParents() {
 	if ExecParents.Loaded {
 		return
 	}
-	ExecParents.Loaded, ExecParents.m, ExecParents.seen = true, map[string]string{}, map[string]bool{}
-	state.ReadRecord(ExecParentsPath(), &ExecParents.m)
-	if ExecParents.m == nil {
-		ExecParents.m = map[string]string{}
+	ExecParents.Loaded, ExecParents.m, ExecParents.seen, ExecParents.starter = true, map[string]execParent{}, map[string]bool{}, map[string]string{}
+	old := map[string]string{}
+	state.ReadRecord(codexExecParentsPath(), &old)
+	saved := map[string]execParent{}
+	state.ReadRecord(ExecParentsPath(), &saved)
+	for id, parent := range old {
+		ExecParents.m[id] = execParent{Parent: parent}
+	}
+	for id, p := range saved {
+		ExecParents.m[id] = p
 	}
 }
 
-// ExecParentOf is the Claude session that ran codex thread, "" if none was seen.
-func ExecParentOf(thread string) string {
+// ExecParentOf is the session that started one-shot run id, "" if it was
+// never seen running under one.
+func ExecParentOf(id string) string {
 	ExecParents.Lock()
 	defer ExecParents.Unlock()
 	loadExecParents()
-	return ExecParents.m[thread]
+	return ExecParents.m[id].Parent
 }
 
 // codexValueFlags take a value, so the word after one isn't the subcommand.
@@ -2846,35 +2875,71 @@ func codexExecArgs(fields []string) (bool, string) {
 	return false, ""
 }
 
-// A headless `codex exec` run records nothing about who started it, so its
-// parent is caught while it runs: on each live tick, a running `codex exec`
-// whose process descends from a live claude process belongs to that
-// claude's session. The link is kept on disk (ExecParentsPath), so the run
-// stays nested after it exits and after ccs restarts. Runs ccs never saw
-// alive keep the prompt match (findSpawnParent).
+// A one-shot run (codex exec, agy -p, claude -p) records nothing about who
+// started it, so its parent is caught while it runs: on each live tick, one
+// whose process descends from a live session's, however many scripts sit
+// between, belongs to that session. The link is kept on disk
+// (ExecParentsPath), so the run stays nested after it exits and after ccs
+// restarts. Runs ccs never saw alive keep the prompt match (findSpawnParent).
 
-// NoteCodexExecs links the running codex exec runs to the live Claude
-// session whose process they descend from. sessions is the live tick's scan.
-func NoteCodexExecs(sessions map[string]LiveSession) {
-	claude := map[int]string{}
+// oneShot is a running one-shot run; session gives its session id, "" while
+// that isn't known yet.
+type oneShot struct {
+	pid     int
+	start   time.Time
+	session func() string
+}
+
+func (r oneShot) key() string {
+	return strconv.Itoa(r.pid) + " " + r.start.UTC().Format(time.RFC3339)
+}
+
+// NoteExecs links the running one-shot runs to the live session whose process
+// they descend from, the nearest one. sessions is the live tick's scan.
+func NoteExecs(sessions map[string]LiveSession) {
+	live := map[int]string{}
+	var runs []oneShot
+	claudes := map[string]int{}
 	for id, s := range sessions {
-		if !s.Codex {
-			claude[s.PID] = id
+		if s.Unverified && (s.Codex || s.Agy) { // which session that process has open is a guess
+			continue
+		}
+		live[s.PID] = id
+		if s.Entrypoint == "sdk-cli" {
+			claudes[id] = s.PID
 		}
 	}
-	if len(claude) == 0 || noneRunning("codex") {
+	if len(live) == 0 {
 		return
+	}
+	if len(claudes) > 0 {
+		starts := proc.ProcessStartTimes(claudes)
+		for id, pid := range claudes {
+			runs = append(runs, oneShot{pid, starts[pid], func() string { return id }})
+		}
+	}
+	for _, p := range transcript.AgyPrintProcs() {
+		runs = append(runs, oneShot{p.PID, p.Start, func() string { return p.Conv }})
+	}
+	codex := !noneRunning("codex")
+
+	ExecParents.Lock()
+	loadExecParents()
+	runs = slices.DeleteFunc(runs, func(r oneShot) bool {
+		// No start time: a recycled pid can't be ruled out.
+		return r.start.IsZero() || ExecParents.seen[r.key()]
+	})
+	ExecParents.Unlock()
+	if len(runs) == 0 && !codex {
+		return // nothing new: no listing needed
 	}
 	out, err := proc.PsTree()
 	if err != nil {
 		return
 	}
 	parent := map[int]int{}
-	type run struct {
-		pid int
-		cd  string
-	}
-	var runs []run
+	folders := map[int]string{} // each codex exec's -C
+	pids := map[string]int{}
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Fields(line)
 		if len(f) < 3 {
@@ -2886,71 +2951,71 @@ func NoteCodexExecs(sessions map[string]LiveSession) {
 			continue
 		}
 		parent[pid] = ppid
-		if ok, cd := codexExecArgs(f[2:]); ok {
-			runs = append(runs, run{pid, cd})
+		if ok, cd := codexExecArgs(f[2:]); codex && ok {
+			folders[pid], pids[f[0]] = cd, pid
 		}
 	}
-	if len(runs) == 0 {
-		return
+	if len(pids) > 0 {
+		starts := proc.ProcessStartTimes(pids)
+		var rollouts []string
+		for pid, cd := range folders {
+			start := starts[pid]
+			if start.IsZero() {
+				continue
+			}
+			runs = append(runs, oneShot{pid, start, func() string {
+				if rollouts == nil {
+					rollouts = transcript.CodexRollouts()
+				}
+				return codexExecThread(pid, cd, start, rollouts)
+			}})
+		}
 	}
-	pids := map[string]int{}
-	for _, r := range runs {
-		pids[strconv.Itoa(r.pid)] = r.pid
-	}
-	starts := proc.ProcessStartTimes(pids)
 
 	ExecParents.Lock()
 	defer ExecParents.Unlock()
-	loadExecParents()
-	changed := false
-	var rollouts []string
+	added := map[string]execParent{}
 	for _, r := range runs {
-		start := starts[r.pid]
-		if start.IsZero() {
-			continue // a recycled pid can't be ruled out
-		}
-		key := strconv.Itoa(r.pid) + " " + start.UTC().Format(time.RFC3339)
+		key := r.key()
 		if ExecParents.seen[key] {
 			continue
 		}
-		session := ""
-		for p, n := parent[r.pid], 0; p > 1 && n < 30; p, n = parent[p], n+1 {
-			if id, ok := claude[p]; ok {
-				session = id
-				break
-			}
+		starter := ExecParents.starter[key]
+		for p, n := parent[r.pid], 0; starter == "" && p > 1 && n < 30; p, n = parent[p], n+1 {
+			starter = live[p]
 		}
-		if session == "" {
-			ExecParents.seen[key] = true // not started by a Claude session
+		if starter == "" {
+			ExecParents.seen[key] = true // not started by a session
 			continue
 		}
-		cwd := r.cd
-		if cwd == "" {
-			cwd = transcript.CodexProcCwd(r.pid)
-		} else if !filepath.IsAbs(cwd) {
-			if base := transcript.CodexProcCwd(r.pid); base != "" {
-				cwd = filepath.Join(base, cwd)
-			}
-		}
-		if cwd == "" {
+		id := r.session()
+		if id == "" {
+			ExecParents.starter[key] = starter // tried again next tick
 			continue
-		}
-		if rollouts == nil {
-			rollouts = transcript.CodexRollouts()
-		}
-		thread := execThread(rollouts, cwd, start)
-		if thread == "" {
-			continue // no rollout yet: tried again next tick
 		}
 		ExecParents.seen[key] = true
-		if ExecParents.m[thread] != session {
-			ExecParents.m[thread] = session
-			changed = true
+		delete(ExecParents.starter, key)
+		if id != starter && ExecParents.m[id].Parent != starter {
+			added[id] = execParent{starter, time.Now()}
 		}
 	}
-	if changed {
-		saveExecParents()
+	if len(added) > 0 {
+		saveExecParents(added)
 	}
+}
+
+// codexExecThread is the thread of codex exec process pid, begun at start with
+// -C cd ("" for none), "" when it has no rollout yet.
+func codexExecThread(pid int, cd string, start time.Time, rollouts []string) string {
+	cwd := cd
+	if !filepath.IsAbs(cwd) {
+		base := transcript.CodexProcCwd(pid)
+		if base == "" {
+			return ""
+		}
+		cwd = filepath.Join(base, cwd)
+	}
+	return execThread(rollouts, cwd, start)
 }
 
 // execThread is the exec run's thread: the newest exec rollout in cwd that
@@ -2983,7 +3048,31 @@ func codexSourceName(raw json.RawMessage) string {
 	return s
 }
 
-func saveExecParents() { state.SaveRecord(ExecParentsPath(), ExecParents.m) }
+// saveExecParents adds runs to the record, keeping what another ccs added.
+// Called with ExecParents held.
+func saveExecParents(added map[string]execParent) {
+	for id, p := range added {
+		ExecParents.m[id] = p
+	}
+	saved := map[string]execParent{}
+	err := state.UpdateRecord(ExecParentsPath(), &saved, func() bool {
+		if saved == nil {
+			saved = map[string]execParent{}
+		}
+		for id, p := range added {
+			saved[id] = p
+		}
+		for id, p := range saved {
+			if time.Since(p.At) > execParentKeep {
+				delete(saved, id)
+			}
+		}
+		return true
+	})
+	if err != nil {
+		state.LogActivity("one-shot runs: couldn't record who started them: %v", err)
+	}
+}
 
 // CodexIdle is how long a Codex thread nobody launched through ccs still
 // counts as live after its transcript was last written: without a process

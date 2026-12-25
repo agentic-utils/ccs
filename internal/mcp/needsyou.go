@@ -67,7 +67,7 @@ const (
 )
 
 func (s *NeedSession) waits() bool {
-	return s.Live && (s.IsHeld || s.Stat.Status == "waiting")
+	return s.Live && (s.IsHeld || s.Stat.Status == "waiting" && !s.Conv.Headless())
 }
 
 func (s *NeedSession) stuckStarting(now time.Time) bool {
@@ -98,7 +98,7 @@ func (s *NeedSession) Group(now time.Time, running func() (tasks, subagents int)
 	default:
 		return NeedHalted
 	}
-	if s.Stat.Status == "idle" && s.Conv.AskedLast() {
+	if s.Stat.Status == "idle" && s.Conv.AskedLast() && !s.Conv.Headless() {
 		return NeedAsked
 	}
 	return NeedNone

@@ -39,8 +39,8 @@ read_before: changing anything specific to Codex or agy (Gemini)
 - rename, delete and prune are refused with a grey note.
 - A Codex row's grey line starts `codex`, the preview header has `Agent: ⬡ codex`, and `transcript.SearchTextOf` adds the kind so `codex` matches.
 - Nesting: a `codex exec` seen running is linked to the live Claude session its process descends from (see 1), and `spawnParent` uses that link first
-  - (1) `sessions.NoteCodexExecs`, from each live tick: one `proc.PsTree` listing (pid, ppid, command; `sessions.codexExecArgs` finds the subcommand past option values), the parent chain walked to a live claude pid, the thread being the newest exec rollout in the run's folder begun since it started
-    - kept in `codex-exec-parents.json` beside the marks via `sessions.ExecParentOf`, so it holds after the run exits and across restarts
+  - (1) `sessions.NoteExecs`, from each live tick, as for every one-shot run (below): one `proc.PsTree` listing (pid, ppid, command; `sessions.codexExecArgs` finds the subcommand past option values), the parent chain walked to the nearest live session's pid, the thread being the newest exec rollout in the run's folder begun since it started
+    - kept in `oneshot-parents.json` beside the marks via `sessions.ExecParentOf`, so it holds after the run exits and across restarts (an older ccs's `codex-exec-parents.json` is read, never written)
 - a run ccs never saw alive falls back to `transcript.IsSpawn` counting `codex exec`, so one whose prompt is on the command line nests under the Claude session that ran it
 - one whose prompt is in a file (codex-delegate's `codex-run.sh -f`, which `transcript.StartsCodex` counts too) goes to the session whose Bash, its own or a subagent's (`transcript.SubagentSpawns`, read incrementally), started codex closest before the run began, within `codexStartWindow` (`runStarter`, only sessions active then).
 - Codex liveness for a claim (`sessions.CodexLive`) is a codex TUI on the thread (`LiveCodexSessions`, so one resumed by hand keeps its claims), else a running process for a session ccs launched (see 1), else its transcript written within `sessions.CodexIdle` (12 hours): Codex sessions in VS Code or the desktop app have no TUI process to tie the thread to, so a process-based check would drop their claims
@@ -99,7 +99,18 @@ read_before: changing anything specific to Codex or agy (Gemini)
 - `findSpawnParent` matches the prompt (less the `/plan ` that `--mode` puts before it, `agyPrompt`) against `IsSpawn` commands, else `runStarter` with `transcript.StartsAgyPrint` (`agy … -p|--print|--prompt`, never `--prompt-interactive`) within `agyStartWindow` (2 minutes: agy signs in before it records the prompt), the session's own Bash and its subagents' (`SubagentSpawns`).
 - A long prompt record is cut to `<truncated N bytes>`, which can take `</USER_REQUEST>` with it
 - `agyUserText` then keeps what's before the cut, so the topic is the prompt and not the id.
-- No process link as `NoteCodexExecs` makes for codex exec: agy -p's conversation id is only in its log
+- A running one is found by its process (`transcript.AgyPrintProcs` in `agyprint.go`, from the shared listing): print mode by its own arguments (`IsAgyPrint`, `-p=…` too), its conversation by the presence lock it holds open (`AgyOpenLocks`, lsof on those pids only).
+- agy names its logs by the second, so runs started together share one log that names only one of them, and none has a summary row until it ends: the log alone misses the rest.
+- A run whose conversation can't be read is left alone, never guessed. A conversation found is kept for the process's life, so lsof runs again only for a new run.
+- Conversations seen running as `agy -p` are kept in `agy-print-runs.json` (90 days), and `ParseAgyFile` corrects a cached copy parsed before the run was seen.
+- `AgyLiveSessions` lists a running one as `LiveSession.Print`: always busy until it exits, never waiting (`agyPrintStat`, from `AgyStat` too), and `DeliverAgy` types nothing into it.
+
+## One-shot runs and what started them
+
+- `sessions.NoteExecs` links each running codex exec, `agy -p` and `claude -p` (a session file's entrypoint `sdk-cli`) to the nearest live session its process descends from, however many scripts sit between.
+- The starter is noted when a run is first seen (`ExecParents.starter`), so a script that exits before the run has a session loses nothing.
+- It asks for a listing only when a run it hasn't linked yet is there (or a codex process may be), and shares the tick's own.
+- `spawnParent` takes that link before the prompt match, which stays for runs ccs never saw running.
 
 ## agy's questions
 

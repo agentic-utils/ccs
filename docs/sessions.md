@@ -144,3 +144,23 @@ Stalls and finishes are written at most once per stretch of idleness: the same s
 ```json
 {"at":"2026-11-17T12:00:00Z","event":"session_stalled","session":"fix-login","session_id":"5f0c...","kind":"claude","cwd":"/code/app","reason":"idle 40m, app#12 checks failing: test","idle":"40m","idle_seconds":2400}
 ```
+
+## Where your Claude allowance goes
+
+```bash
+ccs usage                                  # the limits, and the sessions that used the most this week
+ccs usage --trees                          # each orchestrator with everything under it
+ccs usage --period window                  # this 5-hour window (or today)
+ccs usage --session fix-login              # one session, and why it was expensive
+ccs usage --json                           # the same, for scripts
+```
+
+`Ctrl+T E` shows the same in the list, and the `session_usage` MCP tool gives it to a session, for itself and the sessions below it.
+
+The two limits, weekly and 5-hour, are Claude's own percentages for the whole account. ccs keeps the ones it has fetched, and says from how fast they moved whether each limit lasts until it resets.
+
+Claude doesn't say which session used what, so a session's figure is an estimate: ccs adds up the replies in this computer's transcripts by their size and model, and shows each session's share of that total. It is a share of what ccs can see, not of your allowance. claude.ai chats, cloud sessions, other computers and anyone else on the account aren't in it. Transcripts don't say which account paid either: if you switched account, use from before ccs was looking counts here, and the report says how much.
+
+What makes a session expensive is mostly how much Claude re-reads: every step sends the whole conversation again. ccs points out long conversations, turns started by notices rather than by you, conversations sent again in full after an hour idle, and heavy use of subagents, each with what would make it cheaper.
+
+The sums (no text from your conversations) stay on this computer, in `usage/` beside ccs's settings, for 15 days.

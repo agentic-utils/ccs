@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
@@ -413,6 +414,38 @@ func ownerAt(path string) transcript.Owner {
 	}
 	l, _ := readLogin(config)
 	return l.Owner
+}
+
+// AccountKey names the account a Claude Code config (.claude.json) is logged
+// in to, for keeping beside a figure: "" when that can't be read.
+func AccountKey(claudeJSON string) string {
+	l, _ := readLogin(claudeJSON)
+	return ownerKey(l.Owner)
+}
+
+func ownerKey(o transcript.Owner) string {
+	if !o.Known() {
+		return ""
+	}
+	return o.Account + "/" + o.Org
+}
+
+// RunningAccounts is the account each running Claude Code session is on now,
+// by session id, as AccountKey names it.
+func RunningAccounts() map[string]string {
+	out := map[string]string{}
+	for _, path := range SessionFiles() {
+		pid, err := strconv.Atoi(strings.TrimSuffix(filepath.Base(path), ".json"))
+		if err != nil || !proc.PIDAlive(pid) {
+			continue
+		}
+		if f, err := ReadSessionFile(pid); err == nil && f.SessionID != "" {
+			if k := ownerKey(ownerAt(path)); k != "" {
+				out[f.SessionID] = k
+			}
+		}
+	}
+	return out
 }
 
 // transcriptPaths keeps each session's transcript path, so asking again

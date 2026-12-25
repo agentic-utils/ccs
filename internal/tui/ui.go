@@ -425,6 +425,7 @@ type model struct {
 	// Ctrl+G (board.go, prscreen.go): the PR screen, every open PR of yours
 	// from ccs prs's list, with the selected one's page.
 	prScr         *prScreen
+	usage         usageState               // ^T E (usage.go): where the Claude allowance goes
 	needs         *needsScreen             // ^T Y (needs.go): everything waiting on you, in the sidebar's place
 	prDiffView    bool                     // the screen's right pane shows the diff, not the conversation (Tab), kept while ccs runs
 	prPosting     string                   // the PR a review post is running on (prreview.go)
@@ -598,6 +599,9 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 			m.scrollAway(3)
 		}
 		return m
+	}
+	if m.usage.open && !m.updateOpen {
+		return m.usageMouse(msg)
 	}
 	if m.notesOpen { // the wheel scrolls the changelog, nothing else reacts
 		if msg.Button == tea.MouseButtonWheelUp {
@@ -2565,7 +2569,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Batch(cmds...) // the one-minute chain is still ticking on its own
 		}
 		// Claude Code's settings are read once a minute, with the scheduled scan.
-		return m, tea.Batch(append(cmds, checkHooksCmd, readDecisionsCmd, transcript.RefreshTick())...)
+		return m, tea.Batch(append(cmds, checkHooksCmd, readRecordsCmd, transcript.RefreshTick())...)
 
 	case loadRestMsg:
 		if m.restPending == 0 || !m.refreshStarted.IsZero() { // loaded, or a scan running will bring them
@@ -2602,6 +2606,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Batch(cmds...)
 
+	case usageMsg:
+		m.applyUsage(msg)
+		return m, nil
+
 	case allowanceMsg:
 		m.allowanceLoading = false
 		m.allowanceAt = time.Now()
@@ -2616,6 +2624,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if msg.account != "" {
 			m.account = msg.account
+		}
+		if m.usage.open && msg.err == nil {
+			return m, m.usageCmd()
 		}
 		return m, nil
 
@@ -2973,7 +2984,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case m.chordT:
 			m.chordT = false
 			k = "^t " + strings.TrimPrefix(k, "ctrl+")
-		case k == "ctrl+t" && m.back == nil && (m.paletteOpen || m.away.open || m.decs != nil): // ^T F again closes the palette, ^T D the decisions, ^T H the away summary, which ^T Y leaves too
+		case k == "ctrl+t" && m.back == nil && (m.paletteOpen || m.away.open || m.usage.open || m.decs != nil): // ^T F again closes the palette, ^T D the decisions, ^T E the usage, ^T H the away summary, which ^T Y leaves too
 			m.chordT = true
 			return m, nil
 		case (k == "ctrl+x" || k == "ctrl+t") && !m.prompting() && !slices.ContainsFunc(m.overPopups(), func(p popup) bool { return p.open }):
@@ -2995,6 +3006,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.away.open && m.awayKey(k) { // owns the keyboard too; false: it closed and the key does its own job
 			return m, nil
+		}
+		if m.usage.open {
+			return m.usageKey(k)
 		}
 		if m.prScr != nil && m.helpOpen { // the ? popup over the PR screen
 			switch k {
@@ -3028,6 +3042,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			stats.Record("tui.needs_you", stats.Key)
 			m.openNeeds()
 			return m, nil
+		}
+		if k == "^t e" && !m.prompting() && !m.acctOpen && !m.popupOpen() {
+			stats.Record("tui.usage", stats.Key)
+			return m, m.openUsage()
 		}
 		if k == "^t h" && !m.prompting() && !m.acctOpen && !m.popupOpen() {
 			m.openAway()
@@ -4220,6 +4238,7 @@ func (m model) overPopups() []popup {
 		{m.updateOpen && !m.prompting(), model.updatePopup}, // first three (reportPopups): waitReason skips them
 		{m.updatedOpen, model.updatedPopup},
 		{m.away.open, model.awayPopup}, // a restart brings it back (uiState.Away)
+		{m.usage.open, model.usagePopup},
 		{m.acctOpen, model.acctPopup},
 		{m.helpOpen, model.helpPopup},
 		{m.notesOpen, model.notesPopup},
@@ -4388,6 +4407,7 @@ func (m model) shortcuts() [][2]string {
 	add(sessions.CanOpenTabs(), "^X N", "start a new session in an iTerm tab or tmux window, in this one's folder: pick Claude, Codex or Gemini (agy) with ←/→ or tab, then its name and brief")
 
 	group("^T then a letter: view and tools")
+	add(true, "^T E", "where your Claude allowance goes, and if it lasts")
 	add(true, "^T Y", "all that needs you in one list, to answer, reply to or merge")
 	add(sessions.CanOpenTabs(), "^T O", "open the orchestrator, setting one up if there is none")
 	add(sessions.CanOpenTabs(), "^T J", "put the tabs of live sessions in list order (iTerm needs its Python API on)")
@@ -4487,7 +4507,7 @@ func togglesFit(width int, title, toggles string, pairs []string, keep int) bool
 // handles is in its list, in order; TestEveryChordHasAHint checks it.
 var (
 	chordXPairs = []string{switchLetter, "another agent", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "close", "N", "new", "O", "its tab", "P", "pin", "R", "restart", "S", "send now", "W", "hand over", "X", "prune", "^C", "interrupt"}
-	chordTPairs = []string{"A", "auto-focus", "B", "web UI", "C", "copy reply", "D", "decisions", "F", "commands", "H", "while away", "I", "auto-update", "J", "tab order", "K", "auto-restart", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "R", "notify", "S", "steps", "U", "account", "V", "remote, web", "W", "list width", "Y", "needs you"}
+	chordTPairs = []string{"A", "auto-focus", "B", "web UI", "C", "copy reply", "D", "decisions", "E", "use of Claude", "F", "commands", "H", "while away", "I", "auto-update", "J", "tab order", "K", "auto-restart", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "R", "notify", "S", "steps", "U", "account", "V", "remote, web", "W", "list width", "Y", "needs you"}
 )
 
 // chordHint is the hint for a pending chord: its prefix, then what each

@@ -30,6 +30,7 @@
 - Record which session owns each PR or Slack thread, list your open PRs with their owners, and ask who owns one (`ccs claim`, `ccs prs`, `ccs claims`)
 - Tell the session that claimed a PR when its checks fail, it conflicts or it gains unresolved threads (`ccs watch`)
 - Pass flags through to `claude` (e.g., `--plan`)
+- See where your Claude allowance goes (`Ctrl+T E`, `ccs usage`, or the `session_usage` MCP tool): whether it lasts until it resets, which orchestrators and sessions used the most, why, and what would make them cheaper
 - Count which ccs features you use, on your machine only (`ccs stats`)
 - Let an agent profile your running ccs without you (`ccs profile`, or the `profile_ccs` MCP tool): a CPU profile, heap profile or trace that stops by itself
 - The search row shows your Claude account (`email [organisation]`) and your live 5-hour and weekly allowance. The allowance reads Claude Code's stored login read-only (macOS Keychain, else `~/.claude/.credentials.json`); ccs never refreshes or writes it, so if it has expired, open `claude` to refresh it

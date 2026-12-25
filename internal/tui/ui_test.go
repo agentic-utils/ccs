@@ -1351,6 +1351,7 @@ func TestEveryChordHasAHint(t *testing.T) {
 		func(m *model) { m.updateOpen, m.updateTo = true, "v9.9.9" },
 		func(m *model) { m.updatedOpen, m.updatedFrom = true, "v0.0.1" },
 		func(m *model) { m.away.open, m.away.shown = true, &awaySummary{} },
+		func(m *model) { m.usage.open = true },
 		func(m *model) { m.acctOpen = true },
 		func(m *model) { m.helpOpen = true },
 		func(m *model) { m.notesOpen = true },

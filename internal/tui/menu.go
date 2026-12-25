@@ -76,7 +76,7 @@ func (mn *heldMenu) previewTop() int {
 }
 
 func newHeldMenu(id string) *heldMenu {
-	b := textinput.New()
+	b := newTextBox()
 	b.Prompt = "› "
 	b.CharLimit = 2000
 	return &heldMenu{id: id, picks: map[int][]int{}, other: map[int]string{}, drafts: map[int]string{}, notes: map[int]string{}, box: b}

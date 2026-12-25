@@ -834,7 +834,7 @@ func (m model) restartName(conv transcript.Conversation) string {
 }
 
 func initialModel(items []listItem, filterQuery string, claudeFlags []string) model {
-	ti := textinput.New()
+	ti := newTextBox()
 	ti.Placeholder = "type to search..."
 	ti.Prompt = "> "
 	ti.Focus()
@@ -844,18 +844,18 @@ func initialModel(items []listItem, filterQuery string, claudeFlags []string) mo
 	ti.SetValue(filterQuery)
 	ti.Width = 40
 
-	chat := textinput.New()
+	chat := newTextBox()
 	chat.Prompt = "› "
 	chat.CharLimit = 4000
 	chat.Cursor.SetMode(cursor.CursorStatic)
 	chat.Focus() // only fed keys while chatFocus; drawn without a cursor otherwise
 
-	links := textinput.New()
+	links := newTextBox()
 	links.Prompt = "> "
 	links.Placeholder = "type to filter..."
 	links.Cursor.SetMode(cursor.CursorStatic)
 	links.Focus()
-	palette := textinput.New()
+	palette := newTextBox()
 	palette.Prompt = "> "
 	palette.Placeholder = "type to filter actions..."
 	palette.Cursor.SetMode(cursor.CursorStatic)
@@ -4058,7 +4058,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				stats.Record("tui.rename", stats.Key)
 				m.renaming = true
 				m.promptID = conv.SessionID
-				m.renameInput = textinput.New()
+				m.renameInput = newTextBox()
 				m.renameInput.Prompt = "Rename: "
 				m.renameInput.Width = 50
 				m.renameInput.SetValue(title)
@@ -4718,7 +4718,7 @@ func (m model) helpLines(width int) []string {
 	}
 	out = append(out, "")
 	for _, l := range keyRule {
-		out = append(out, wrapIndent("", "\033[90m", l, width)...)
+		out = append(out, wrapIndent("", "", l, width)...) // a paragraph to read, so not dim
 	}
 	out = append(out, "")
 	for i, s := range m.shortcuts() {

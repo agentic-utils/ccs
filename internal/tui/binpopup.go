@@ -39,7 +39,7 @@ type binReadMsg struct {
 func (m *model) openBin() tea.Cmd {
 	stats.Record("tui.bin", stats.Key)
 	m.helpOpen = false
-	in := textinput.New()
+	in := newTextBox()
 	in.Prompt = "› "
 	in.Placeholder = "type to filter"
 	in.Cursor.SetMode(cursor.CursorStatic)

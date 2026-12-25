@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"math"
 	"regexp"
 	"strings"
 	"testing"
@@ -105,12 +106,51 @@ func splitColourUnits(params string) []string {
 	return units
 }
 
+// Text on a light terminal reads: 4.5:1 or more on an off-white background,
+// the least WCAG asks of small text. Left out are the message box's border,
+// what is drawn as a background or on one of ccs's own, and bash mode's
+// pink, which is Claude Code's.
+func TestLightTextHasEnoughContrast(t *testing.T) {
+	exempt := map[string]bool{"border": true, "selText": true, "userBg": true, "userText": true, "bash": true}
+	luminance := func(c string) float64 {
+		r, g, b := termenv.ConvertToRGB(termenv.TrueColor.Color(c)).RGB255()
+		lin := func(v uint8) float64 {
+			f := float64(v) / 255
+			if f <= 0.03928 {
+				return f / 12.92
+			}
+			return math.Pow((f+0.055)/1.055, 2.4)
+		}
+		return 0.2126*lin(r) + 0.7152*lin(g) + 0.0722*lin(b)
+	}
+	paper := luminance("#eceff4")
+	for _, e := range colourPalette {
+		if ratio := (paper + 0.05) / (luminance(e.colour.Light) + 0.05); !exempt[e.name] && ratio < 4.5 {
+			t.Errorf("%s (%s) is %.2f:1 on a light background", e.name, e.colour.Light, ratio)
+		}
+	}
+	if got := newTextBox().PlaceholderStyle.GetForeground(); got != palGrey {
+		t.Errorf("a text box's placeholder is %v, want ccs's grey", got)
+	}
+}
+
+// A light value written as a hex comes down to one of the 256 colours on a
+// terminal without truecolour.
+func TestLightHexFollowsTheTerminal(t *testing.T) {
+	if got := lightMap(termenv.TrueColor)["38;5;208"]; got != "38;2;176;72;0" {
+		t.Errorf("truecolour: %q", got)
+	}
+	if got := lightMap(termenv.ANSI256)["38;5;208"]; !strings.HasPrefix(got, "38;5;") {
+		t.Errorf("256 colours: %q", got)
+	}
+}
+
 func TestRepaint(t *testing.T) {
 	toLight := lightMap(termenv.TrueColor)
 	for _, c := range []struct{ in, noColour, light string }{
 		{"plain", "plain", "plain"},
 		{"\033[90mhint\033[0m", "hint\033[0m", "\033[38;5;242mhint\033[0m"},
-		{"\033[1;33mwarn\033[0m", "\033[1mwarn\033[0m", "\033[1;38;5;136mwarn\033[0m"},
+		{"\033[1;33mwarn\033[0m", "\033[1mwarn\033[0m", "\033[1;38;5;94mwarn\033[0m"},
 		{"\033[48;5;237;38;5;252m❯ hi\033[0m", "❯ hi\033[0m", "\033[48;5;254;38;5;235m❯ hi\033[0m"},
 		{"\033[22;90mx\033[49;39m", "\033[22mx", "\033[22;38;5;242mx\033[49;39m"},
 		{"\033[38;2;253;93;177m█\033[0m", "█\033[0m", "\033[38;2;255;0;135m█\033[0m"},

@@ -72,6 +72,8 @@ func (m model) resizeRefusal() string {
 	switch {
 	case m.listOnly():
 		return "The list fills its own pane beside the session: tmux sizes it (^T P goes back to the preview)"
+	case m.needs != nil:
+		return "This list keeps its own width: ^Y goes back to the session list, which ^T W resizes"
 	case m.sidebarWidth() == 0:
 		return "The list is hidden: ^T L shows it, then ^T W resizes it"
 	}
@@ -138,7 +140,7 @@ func (m model) resizeHint(width int) []string {
 // divider, beside the list's rows.
 func (m model) onDivider(x, y int) bool {
 	sw := m.sidebarWidth()
-	if sw == 0 || m.listOnly() || m.paneCols > 0 {
+	if sw == 0 || m.listOnly() || m.paneCols > 0 || m.needs != nil {
 		return false
 	}
 	listTop, listHeight, _ := m.listLayout()

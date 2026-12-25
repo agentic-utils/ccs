@@ -87,7 +87,7 @@ func (m *model) applyBoard(msg boardMsg) tea.Cmd {
 		}
 		m.prActNote = github.PRName(u) + " isn't in this list of your open PRs"
 	}
-	if sc := m.prScr; sc != nil && sc.sel == "" {
+	if sc := m.prScr; sc != nil && sc.sel == "" && m.needs == nil {
 		if rows := m.prScreenRows(); len(rows) > 0 {
 			return m.selectPR(rows[0].url)
 		}
@@ -282,7 +282,7 @@ func (m *model) applySavedBoard(msg savedBoardMsg) {
 		}
 	}
 	m.installBoard(msg.b, msg.ended)
-	if sc := m.prScr; sc != nil {
+	if sc := m.prScr; sc != nil && m.needs == nil { // the needs-you screen keeps its own (syncNeeds)
 		rows := m.prScreenRows()
 		if !slices.ContainsFunc(rows, func(r linkItem) bool { return r.url == sc.sel }) {
 			sc.sel = ""

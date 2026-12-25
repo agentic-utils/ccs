@@ -32,7 +32,7 @@ func TestNeedsKeyOpensAndCloses(t *testing.T) {
 			m, calls := needsModel(t, &at)
 			at = at.Add(2 * time.Second)
 			m = pressY(from(m))
-			if m.needs == nil || m.prScr != nil || m.linksOpen || m.helpOpen || m.away.open {
+			if m.needs == nil || len(m.screenRows()) != len(m.needs.rows) || m.linksOpen || m.helpOpen || m.away.open {
 				t.Fatalf("^Y opens it alone: needs %v, PRs %v, ^O %v, help %v, away %v", m.needs != nil, m.prScr != nil, m.linksOpen, m.helpOpen, m.away.open)
 			}
 			if m = pressY(m); m.needs != nil {

@@ -549,6 +549,9 @@ func (m *model) focusHeldPane(h mcp.HeldPrompt) {
 	if len(h.Questions) > 0 && m.textInput.Value() != "" {
 		m.searchQuestion = h.ID
 	}
+	if m.needs != nil {
+		m.prScr.pane, m.needs.inFor = true, h.ID
+	}
 }
 
 // heldKeysActive: the menu (or a permission prompt's keys) takes keys now,
@@ -560,7 +563,7 @@ func (m *model) focusHeldPane(h mcp.HeldPrompt) {
 func (m model) heldKeysActive() bool {
 	// Only while it's drawn (heldDrawn: the same rule chatAsk draws by), and
 	// never with a pending chord or a prompt open, focused or not.
-	if m.chording() || m.prompting() || m.listOnly() || m.prScr != nil { // listOnly: the menu is in the session's own pane
+	if m.chording() || m.prompting() || m.listOnly() || m.screenCovers() || m.needs != nil && !m.prScr.pane { // listOnly: the menu is in the session's own pane
 		return false
 	}
 	h, _, ok := m.heldDrawn()
@@ -641,6 +644,9 @@ func (m *model) heldPaneKey(msg tea.KeyMsg, prevKey time.Time) (tea.Cmd, bool) {
 			return nil, true
 		}
 		m.heldAutoAt = time.Time{}
+	}
+	if k == "left" && m.needs != nil && !boxOpen && (!menu || m.menuFor(h).step == 0) { // as from a PR's pane
+		return leave()
 	}
 	cmd, done := m.heldKey(k, msg, conv)
 	if !done && k == "esc" { // Esc with no box open: back to the list, progress kept

@@ -336,7 +336,8 @@ func TestStrayKeyOnTheNeedsYouScreen(t *testing.T) {
 		m, calls, tick := menuPane(t, colour())
 		m = typeKey(stroke(m, tea.KeyCtrlT), "y")
 		tick(3 * time.Second)
-		m = settle(m)
+		m = stroke(settle(m), tea.KeyEnter)
+		tick(3 * time.Second)
 		if m.needs == nil || !m.heldKeysActive() {
 			t.Fatal("the needs-you screen shows the menu, with the keys")
 		}

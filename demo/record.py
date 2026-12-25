@@ -128,7 +128,7 @@ def fixtures(home):
         with open(p, "w") as f:
             json.dump({"oauthAccount": {"emailAddress": "you@example.com", "organizationName": "Example Org"}}, f)
     with open(os.path.join(cfg, "settings.json"), "w") as f:
-        json.dump({"auto_update": False, "key_layout": 4}, f)  # the current keys: no "Keys moved" note
+        json.dump({"auto_update": False, "key_layout": 5}, f)  # the current keys: no "Keys moved" note
     gh = "https://github.com/example/"
     live = {}
     orch_dir, web_orch_dir = os.path.join(cfg, "orchestrator"), os.path.join(cfg, "web-orchestrator")
@@ -318,13 +318,13 @@ def main():
         (1.8, ESC),            # close
         (0.1, DOWN),           # the sub-orchestrator, with a worker's HANDOVER
         (2.8, ask),            # a question arrives through the hook
-        (1.2, "\x14"),         # ^T: its keys
-        (1.0, "y"),            # Y: everything that needs you in one list, the question's menu under it
-        (3.0, "3"),            # a digit highlights an option
+        (1.2, "\x19"),         # ^Y: everything that needs you listed on the left, the question on the right
+        (3.0, ENTER),          # Enter goes into its menu
+        (1.4, "3"),            # a digit highlights an option
         (1.0, "1"),
         (1.2, ENTER),          # Enter sends it
         (0.6, answered),       # its row goes and the next, a PR ready to merge, is selected
-        (2.8, ESC),            # back to the list
+        (3.4, ESC),            # back to the list
         (1.0, DOWN),           # past the worker just answered
         (0.6, DOWN),           # to one with a PR ready to merge
         (2.0, "\x0f"),         # ^O its links and PRs
@@ -335,8 +335,8 @@ def main():
         (2.0, "n"),            # n: the next file
         (1.4, "]"),            # ]: the next change
         (1.6, "\t"),           # Tab: back to the conversation
-        (1.6, "a"),            # a: approve it? asks y/n first
-        (1.8, "n"),            # n: not approved
+        (1.6, "a"),            # a: approve it, with a note if you want one
+        (1.8, ESC),            # Esc: dropped, nothing posted
         (1.4, "\x07"),         # ^G: back to the sessions
         (1.0, "\x14s"),        # ^T S: every step of each turn
         (2.4, "\x14s"),        # ^T S again: folded to the prompt and the reply

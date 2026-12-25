@@ -71,21 +71,21 @@ const diffMaxLines = 4000
 
 // prScreen is the PR screen's state while it is open.
 type prScreen struct {
-	sel           string // the selected PR's address
-	want          string // the PR to select once an answer lists it (seekPR), until another is selected
-	top           int    // the first list row in view
-	filter        textinput.Model
-	navigating    bool // moving through rows with the filter still open
-	filtering     bool // the filter box has the keys
-	pane          bool // the right pane has the keys
-	pageScroll    int
-	showResolved  bool
-	diffScroll    int
-	diffCur       int          // the diff row the cursor is on while the pane has the keys: what c comments on
-	settlePending bool         // a click moved the selection: Update starts its rest (prRest)
-	review        *prReview    // a review action being written or asked about (prreview.go)
-	cache         *prPageCache // the page's drawn lines, kept between frames
-	diffCache     *prDiffCache // the diff's drawn lines
+	sel          string // the selected PR's address
+	want         string // the PR to select once an answer lists it (seekPR), until another is selected
+	top          int    // the first list row in view
+	filter       textinput.Model
+	navigating   bool // moving through rows with the filter still open
+	filtering    bool // the filter box has the keys
+	pane         bool // the right pane has the keys
+	pageScroll   int
+	showResolved bool
+	diffScroll   int
+	diffCur      int          // the diff row the cursor is on while the pane has the keys: what c comments on
+	settle       tea.Cmd      // a selection the mouse or ccs itself moved: its rest, which Update starts
+	review       *prReview    // a review action being written or asked about (prreview.go)
+	cache        *prPageCache // the page's drawn lines, kept between frames
+	diffCache    *prDiffCache // the diff's drawn lines
 }
 
 // prPageCache is the right pane's lines for one key, so a frame redrawn
@@ -145,21 +145,23 @@ var (
 	ghBackoff    = github.Backoff
 )
 
-// openPRScreen opens the PR screen on what it last had and asks for the
-// rows afresh.
-func (m *model) openPRScreen() tea.Cmd {
+// newPRScreen is a screen with its list focused and nothing selected.
+func newPRScreen() *prScreen {
 	f := newTextBox()
 	f.Prompt = "/ "
 	f.Placeholder = "filter"
 	f.Cursor.SetMode(cursor.CursorStatic)
 	f.Focus()
-	m.prScr = &prScreen{filter: f, cache: &prPageCache{}, diffCache: &prDiffCache{}}
+	return &prScreen{filter: f, cache: &prPageCache{}, diffCache: &prDiffCache{}}
+}
+
+// openPRScreen opens the PR screen on what it last had and asks for the
+// rows afresh.
+func (m *model) openPRScreen() tea.Cmd {
+	m.closeNeeds(false)
+	m.prScr = newPRScreen()
 	m.chatFocus = false
-	var sel tea.Cmd
-	if rows := m.prScreenRows(); len(rows) > 0 {
-		sel = m.selectPR(rows[0].url)
-	}
-	return tea.Batch(m.boardCmd(), sel)
+	return tea.Batch(m.boardCmd(), m.moveScreen(0))
 }
 
 // seekPR selects u, the PR the screen was opened on, now if it's listed, else
@@ -255,43 +257,93 @@ func (m *model) closePRScreen() {
 	m.popChord, m.prAsk, m.prActNote, m.prActBad, m.prMergesWait = false, nil, "", false, nil
 }
 
-// prScreenRows is the list's rows: the board's, filtered by the box with
-// the search's word rule over the row as drawn and its address.
-func (m model) prScreenRows() []linkItem {
-	items := m.boardItems()
+// screenRow is one item of the screen's list: a PR's (url), or on the
+// needs-you screen perhaps a session's (needs).
+type screenRow struct {
+	key, url, section string
+	needs             *needsRow
+}
+
+// screenRows is the list's rows: the board's, or everything that needs you
+// on that screen, less those the filter hides. The filter matches by the
+// search's word rule, a PR over its row as drawn and its address.
+func (m model) screenRows() []screenRow {
+	rows := m.allScreenRows()
 	if m.prScr == nil {
-		return items
+		return rows
 	}
 	terms := strings.Fields(strings.ToLower(m.prScr.filter.Value()))
 	if len(terms) == 0 {
-		return items
+		return rows
 	}
 	now := time.Now()
+	return slices.DeleteFunc(rows, func(r screenRow) bool {
+		text := ""
+		if r.url != "" {
+			pr, _ := m.boardRow(r.url)
+			text = m.boardText(pr, now) + " " + github.ShortTitle(m.prs[r.url]) + " " + m.prShort(r.url, m.prs[r.url])
+		} else {
+			text = r.needs.Name + " " + r.needs.Text + " " + r.section
+		}
+		return !transcript.QueryMatches(strings.ToLower(ansi.Strip(text)+" "+r.url), "", terms)
+	})
+}
+
+// allScreenRows is screenRows whatever the filter says.
+func (m model) allScreenRows() []screenRow {
+	if m.needs != nil {
+		return m.needsScreenRows()
+	}
+	var out []screenRow
+	for _, it := range m.boardItems() {
+		out = append(out, screenRow{key: it.url, url: it.url, section: it.section})
+	}
+	return out
+}
+
+// prScreenRows is the PRs among screenRows.
+func (m model) prScreenRows() []linkItem { return prItems(m.screenRows()) }
+
+func prItems(rows []screenRow) []linkItem {
 	var out []linkItem
-	for _, it := range items {
-		r, _ := m.boardRow(it.url)
-		if transcript.QueryMatches(strings.ToLower(ansi.Strip(m.boardText(r, now)+" "+github.ShortTitle(m.prs[it.url])+" "+m.prShort(it.url, m.prs[it.url]))+" "+it.url), "", terms) {
-			out = append(out, it)
+	for _, r := range rows {
+		if r.url != "" && (r.needs == nil || !r.needs.done) {
+			out = append(out, linkItem{url: r.url, section: r.section})
 		}
 	}
 	return out
 }
 
-// prScreenCursor is the selected row's index in rows, 0 when it isn't
-// there.
-func (m model) prScreenCursor(rows []linkItem) int {
-	return max(slices.IndexFunc(rows, func(l linkItem) bool { return l.url == m.prScr.sel }), 0)
+// screenSel is the selected row's key.
+func (m model) screenSel() string {
+	if m.needs != nil {
+		return m.needs.sel
+	}
+	return m.prScr.sel
+}
+
+// screenCursor is the selected row's index in rows, 0 when it isn't there.
+func (m model) screenCursor(rows []screenRow) int {
+	sel := m.screenSel()
+	return max(slices.IndexFunc(rows, func(r screenRow) bool { return r.key == sel }), 0)
+}
+
+// selectRow selects r: its PR, or on the needs-you screen its session.
+func (m *model) selectRow(r screenRow) tea.Cmd {
+	if m.needs != nil {
+		return m.selectNeed(r)
+	}
+	return m.selectPR(r.url)
 }
 
 // moveScreen moves the selection n rows, clamped, and starts the new
 // selection's rest.
 func (m *model) moveScreen(n int) tea.Cmd {
-	rows := m.prScreenRows()
+	rows := m.screenRows()
 	if len(rows) == 0 {
-		return m.selectPR("")
+		return m.selectRow(screenRow{})
 	}
-	i := min(max(m.prScreenCursor(rows)+n, 0), len(rows)-1)
-	return m.selectPR(rows[i].url)
+	return m.selectRow(rows[min(max(m.screenCursor(rows)+n, 0), len(rows)-1)])
 }
 
 // pageCmd reads the selected PR's page off the UI goroutine: the saved one
@@ -459,12 +511,11 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil // an unknown chord does nothing
 	}
-	if k == needsChord { // straight to the needs-you screen, or back to it under this one
-		m.closePRScreen()
+	if k == needsChord { // straight to the needs-you screen, or closing it
 		if m.needs == nil {
-			m.toggleNeeds()
+			m.closePRScreen()
 		}
-		return m, nil
+		return m, m.toggleNeeds()
 	}
 	if strings.HasPrefix(k, "^t ") {
 		return m, nil
@@ -475,15 +526,15 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			sc.filtering = false
 			return m, nil
 		case "up", "down", "ctrl+p", "ctrl+n":
-			rows := m.prScreenRows()
+			rows := m.screenRows()
 			down := k == "down" || k == "ctrl+n"
-			if len(rows) == 0 || (!down && (!sc.navigating || m.prScreenCursor(rows) == 0)) {
+			if len(rows) == 0 || (!down && (!sc.navigating || m.screenCursor(rows) == 0)) {
 				sc.navigating = false
 				return m, nil
 			}
 			if !sc.navigating {
 				sc.navigating = true
-				return m, m.selectPR(rows[0].url)
+				return m, m.selectRow(rows[0])
 			}
 			if down {
 				return m, m.moveScreen(1)
@@ -502,11 +553,20 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	switch k {
 	case "ctrl+g":
+		if m.needs != nil { // to every open PR
+			stats.Record("tui.all_prs", stats.Key)
+			return m, m.openPRScreen()
+		}
 		m.closePRScreen()
 		return m, nil
 	case "?":
 		m.helpOpen, m.helpScroll = true, 0
 		return m, nil
+	}
+	if m.needsSession() { // the right side is a session's
+		return m.needsSessionKey(k, msg)
+	}
+	switch k {
 	case "m": // mark or unmark the selected PR (prbatch.go)
 		m.markPR()
 		return m, nil
@@ -620,6 +680,9 @@ func (m model) prListKey(k string) (tea.Model, tea.Cmd) {
 			sc.filter.SetValue("")
 			return m, m.moveScreen(0)
 		}
+		if m.needs != nil {
+			m.closeNeeds(false)
+		}
 		m.closePRScreen()
 	case "up", "k", "ctrl+p":
 		return m, m.moveScreen(-1)
@@ -637,6 +700,9 @@ func (m model) prListKey(k string) (tea.Model, tea.Cmd) {
 		sc.navigating = false
 		sc.filtering = true
 	case "s": // the selection stays on its PR
+		if m.needs != nil {
+			return m, nil // most pressing first, always
+		}
 		stats.Record("tui.pr_screen_sort", stats.Key)
 		m.prOldest = !m.prOldest
 		return m, m.moveScreen(0)
@@ -736,8 +802,9 @@ func (m *model) moveDiffCursor(n int) {
 // The screen's layout: the title row, a rule, the panes, then the PR
 // action line(s) and the hint row.
 
-// prListWidth is the list pane's width: a third of the screen, 30 to 60.
-func (m model) prListWidth() int { return min(max(m.width/3, 30), 60) }
+// prListWidth is the list pane's width: a third of the screen, 30 to 60, less
+// where that leaves a pane under 20.
+func (m model) prListWidth() int { return min(max(m.width/3, 30), 60, max(m.width-21, 10)) }
 
 // prPaneWidth is the right pane's width, its scrollbar's column included.
 func (m model) prPaneWidth() int { return max(m.width-m.prListWidth()-1, 20) }
@@ -754,53 +821,54 @@ func (m model) prFootLines() []string {
 		return lines
 	}
 	lines := append(m.prReviewLines(width), m.prActLines(width)...)
+	lines = append(lines, m.needsNoteLines(width)...)
 	return append(lines, m.prScreenHints())
 }
 
-// prBodyRows is how many rows the panes have; the right pane's first row
-// is its own heading.
-func (m model) prBodyRows() int {
-	return max(m.height-2-len(m.prFootLines())-1, 3)
-}
+// sideRows is how many rows the panes have.
+func (m model) sideRows() int { return max(m.height-sideHead-len(m.prFootLines()), 4) }
+
+// prBodyRows is the rows of a PR's pane under its heading.
+func (m model) prBodyRows() int { return m.sideRows() - 1 }
 
 // prScreenCount is the title's count: every PR, or how many of them the
 // filter shows.
 func (m model) prScreenCount() string {
-	all := len(m.boardItems())
+	all := len(m.allScreenRows())
 	if strings.TrimSpace(m.prScr.filter.Value()) == "" {
 		return strconv.Itoa(all)
 	}
-	return fmt.Sprintf("%d of %d", len(m.prScreenRows()), all)
+	return fmt.Sprintf("%d of %d", len(m.screenRows()), all)
 }
 
-// prScreenView draws the PR screen.
-func (m model) prScreenView() string {
-	lw, pw := m.prListWidth(), m.prPaneWidth()
-	foot := m.prFootLines()
-	rows := max(m.height-2-len(foot), 4)
+// prScreenTitle is the title row.
+func (m model) prScreenTitle() string {
 	title := "\033[1mccs · your open PRs\033[0m \033[90m" + m.prScreenCount() + m.markedText() + map[bool]string{true: " · oldest first"}[m.prOldest] + " · " + ansi.Strip(m.boardStatus(m.width, time.Now())) + "\033[0m"
+	if m.needs != nil {
+		title = m.needsTitle()
+	}
 	if b := ghBackoff(time.Now()); len(b) > 0 {
 		title += " \033[33m· GitHub refusing: " + strings.Join(b, ", ") + "\033[0m"
 	}
-	var out []string
-	out = append(out, ansi.Truncate(title, m.width, "…")+"\033[0m")
-	out = append(out, "\033[90m"+strings.Repeat("─", lw)+"┬"+strings.Repeat("─", max(m.width-lw-1, 0))+"\033[0m")
-	left, thumb, size := m.prListPane(lw, rows)
-	right := m.prRightPane(pw, rows)
-	for i := 0; i < rows; i++ {
-		l, r := "", ""
-		if i < len(left) {
-			l = left[i]
-		}
-		if i < len(right) {
-			r = right[i]
-		}
-		l = ansi.Truncate(l, lw, "")
-		l += "\033[0m" + strings.Repeat(" ", max(lw-ansi.StringWidth(l), 0))
-		// the divider doubles as the list's scrollbar, as the main list's does
-		out = append(out, l+barCell(i, thumb, size)+ansi.Truncate(r, pw, "")+"\033[0m")
+	return title
+}
+
+// prScreenView draws the PR screen, or the needs-you screen in its place.
+func (m model) prScreenView() string {
+	lw, pw, rows := m.prListWidth(), m.prPaneWidth(), m.sideRows()
+	head := []string{ansi.Truncate(m.prScreenTitle(), m.width, "…") + "\033[0m", sideRule(lw, m.width)}
+	if m.needs != nil && (m.prompting() || m.chording() && m.chordOver()) { // a session's prompt, or a chord's keys, as over the list
+		copy(head, m.topRows(m.width))
 	}
-	for _, f := range foot {
+	left, thumb, size := m.prListPane(lw, rows)
+	var right []string
+	if m.needsSession() {
+		right = m.sessionPane(rows)
+	} else {
+		right = m.prRightPane(pw, rows)
+	}
+	out := append(head, joinSides(left, right, lw, pw, rows, thumb, size)...)
+	for _, f := range m.prFootLines() {
 		out = append(out, " "+ansi.Truncate(f, m.width-1, "…")+"\033[0m")
 	}
 	return strings.Join(out, "\n")
@@ -813,6 +881,10 @@ func (m model) prScreenHints() string {
 	switch {
 	case sc.filtering:
 		pairs = []string{"type", "filter", keyEnter + "/" + keyEsc, "done"}
+	case m.needs != nil && m.needsNoSession() && sc.sel == "": // nothing listed
+		pairs = []string{"r", "refresh", keyEsc, "back"}
+	case m.needsSession():
+		pairs = m.needsSessionHints()
 	default:
 		other, here := "diff", "conversation"
 		if m.prDiffView {
@@ -831,10 +903,18 @@ func (m model) prScreenHints() string {
 		if sc.pane {
 			pairs = append(pairs, "a/x", "approve/changes", "c", map[bool]string{true: "comment on line", false: "comment"}[m.prDiffView], "^P/^N", "PR", "t", map[bool]string{true: "fold resolved", false: "resolved"}[sc.showResolved], "r", "refresh", keyEsc, "list")
 		} else {
-			pairs = append(pairs, "a/x/c", "review", "/", "filter", "s", map[bool]string{true: "usual order", false: "oldest first"}[m.prOldest], "r", "refresh", keyEsc, "back")
+			pairs = append(pairs, "a/x/c", "review", "/", "filter")
+			if m.needs == nil { // what needs you is most pressing first, always
+				pairs = append(pairs, "s", map[bool]string{true: "usual order", false: "oldest first"}[m.prOldest])
+			}
+			pairs = append(pairs, "r", "refresh", keyEsc, "back")
 		}
 	}
-	pairs = append(pairs, "^G", "close", "?", "help")
+	own := "^G"
+	if m.needs != nil {
+		own = "^Y"
+	}
+	pairs = append(pairs, own, "close", "?", "help")
 	for i := len(pairs) - 8; i >= 0 && ansi.StringWidth(hints(pairs...)) > m.width-1; i -= 2 { // the ways out and help stay; ? lists the rest
 		pairs = slices.Delete(pairs, i, i+2)
 	}
@@ -856,9 +936,13 @@ func (m model) prListPane(width, rows int) (out []string, thumb, size int) {
 		}
 		out = append(out, " "+in.View(), "")
 	}
-	items := m.prScreenRows()
-	if len(items) == 0 {
+	rowsIn := m.screenRows()
+	if len(rowsIn) == 0 {
 		switch {
+		case m.needs != nil && sc.filter.Value() == "":
+			out = append(out, " Nothing needs you.")
+		case m.needs != nil:
+			out = append(out, " \033[90mnothing matches\033[0m")
 		case len(m.board) == 0 && m.boardBusy:
 			out = append(out, " \033[90masking for your PRs…\033[0m")
 		case len(m.board) == 0:
@@ -868,51 +952,31 @@ func (m model) prListPane(width, rows int) (out []string, thumb, size int) {
 		}
 		return out, 0, 0
 	}
-	cur := m.prScreenCursor(items)
-	now := time.Now()
-	type row struct {
-		text string
-		item int
-	}
-	var disp []row
-	for i, it := range items {
-		if i == 0 || items[i-1].section != it.section {
-			if i > 0 {
-				disp = append(disp, row{"", -1})
+	now := frameNow()
+	l := sideList{sections: sectionsOf(rowsIn), cur: m.screenCursor(rowsIn), focused: !sc.pane,
+		mark: func(i int) string { return m.markCell(rowsIn[i].url) },
+		lines: func(i, w int) (string, string) {
+			if r := rowsIn[i]; r.needs != nil && (r.url == "" || r.needs.done) {
+				return needsLines(*r.needs, now, w)
 			}
-			disp = append(disp, row{" \033[90m─ " + it.section + " ─\033[0m", -1})
-		}
-		r, _ := m.boardRow(it.url)
-		first, second := m.boardLines(r, now, width-3) // the margin and the cursor's two columns
-		if i == cur {
-			mark := "\033[1m›" + m.markCell(it.url)
-			if !sc.pane {
-				mark = "\033[1;7m›" + m.markCell(it.url)
-			}
-			first = mark + ansi.Strip(first) + "\033[0m"
-		} else {
-			first = " " + m.markCell(it.url) + first
-		}
-		disp = append(disp, row{" " + first, i}, row{"   " + second, i})
-	}
+			pr, _ := m.boardRow(rowsIn[i].url)
+			return m.boardLines(pr, now, w)
+		}}
+	items := sideItems(l.sections)
 	avail := max(rows-len(out), 1)
-	at := slices.IndexFunc(disp, func(r row) bool { return r.item == cur })
-	top := min(max(sc.top, 0), max(len(disp)-avail, 0))
-	first := at // the first row to show: the PR's own, or its section's heading right above it
-	if at > 0 && disp[at-1].item < 0 {
-		first--
-	}
-	top = min(top, max(first, 0))
-	if at+1 >= top+avail { // both of the PR's rows
-		top = min(at+2-avail, at)
-	}
-	sc.top = top
-	thumb, size, _ = scrollThumb(len(disp), top, avail)
+	sc.top = sideTop(items, l.cur, sc.top, avail)
+	thumb, size, _ = scrollThumb(len(items), sc.top, avail)
 	thumb += len(out) // under the filter box
-	for i := top; i < min(top+avail, len(disp)); i++ {
-		out = append(out, ansi.Truncate(disp[i].text, width, "…"))
+	return append(out, l.draw(sc.top, width, avail)...), thumb, size
+}
+
+// sectionsOf is each row's section, for sideItems.
+func sectionsOf(rows []screenRow) []string {
+	out := make([]string, len(rows))
+	for i, r := range rows {
+		out[i] = r.section
 	}
-	return out, thumb, size
+	return out
 }
 
 // prRightPane is the right pane's lines: a heading naming the two views
@@ -1488,7 +1552,7 @@ func hunkStart(h string) (int, int) {
 // click on the right pane gives it the keys as Enter would. The divider is the
 // list's scrollbar: the wheel over it moves the list, as on the main list, and
 // a click on it does nothing. A selection
-// moved here starts its rest from Update (settlePending).
+// moved here starts its rest from Update (settle).
 func (m model) prScreenMouse(msg tea.MouseMsg) model {
 	if msg.Action != tea.MouseActionPress {
 		return m
@@ -1499,21 +1563,12 @@ func (m model) prScreenMouse(msg tea.MouseMsg) model {
 	if (sc.review != nil || m.prAsk != nil) && (msg.X <= lw || msg.Button == tea.MouseButtonLeft) {
 		return m // what is being written or asked is about the PR on show: it stays, and only scrolls
 	}
-	before := sc.sel
-	defer func() {
-		if sc.sel != before {
-			sc.settlePending = true
-		}
-	}()
 	switch msg.Button {
 	case tea.MouseButtonWheelUp, tea.MouseButtonWheelDown:
 		n := map[bool]int{true: -3, false: 3}[up]
 		if msg.X <= lw {
 			sc.navigating = sc.filtering
-			if rows := m.prScreenRows(); len(rows) > 0 {
-				i := min(max(m.prScreenCursor(rows)+n/3, 0), len(rows)-1)
-				sc.sel, sc.pageScroll, sc.diffScroll = rows[i].url, 0, 0
-			}
+			sc.settle = m.moveScreen(n / 3)
 			return m
 		}
 		m.scrollPane(n)
@@ -1527,28 +1582,15 @@ func (m model) prScreenMouse(msg tea.MouseMsg) model {
 			}
 			return m
 		}
-		row := msg.Y - 2 // under the title and the rule
+		row := msg.Y - sideHead
 		if sc.filtering || sc.filter.Value() != "" {
 			row -= 2
 		}
-		items := m.prScreenRows()
-		r := sc.top
-		d := 0 // display rows walked, as prListPane lays them out: two a PR
-		for i, it := range items {
-			if i == 0 || items[i-1].section != it.section {
-				if i > 0 {
-					d++
-				}
-				d++
-			}
-			if row == d-r || row == d+1-r {
-				if it.url != sc.sel {
-					sc.sel, sc.pageScroll, sc.diffScroll = it.url, 0, 0
-				}
-				sc.pane = false
-				return m
-			}
-			d += 2
+		rows := m.screenRows()
+		items := sideItems(sectionsOf(rows))
+		if at := row + sc.top; row >= 0 && msg.Y < sideHead+m.sideRows() && at < len(items) && items[at] >= 0 {
+			sc.settle = m.selectRow(rows[items[at]])
+			sc.pane = false
 		}
 	}
 	return m
@@ -1558,19 +1600,25 @@ func (m model) prScreenMouse(msg tea.MouseMsg) model {
 // keys are.
 func (m model) prScreenShortcuts() [][2]string {
 	sc := m.prScr
-	out := [][2]string{{"", "the PR screen"}}
+	name, prs := "the PR screen", "your PRs"
+	if m.needs != nil {
+		name, prs = "needs you", "what needs you, sessions and PRs"
+	}
+	out := [][2]string{{"", name}}
 	add := func(k, what string) { out = append(out, [2]string{k, what}) }
 	switch {
 	case sc.filtering:
 		add("type", "filter the PRs by status, repo#N, owner or title")
 		add(keyEnter+" "+keyEsc, "leave the filter box, keeping what's typed")
 	case !sc.pane:
-		add("↑↓ j k", "move through your PRs; the right pane follows, no Enter needed")
+		add("↑↓ j k", "move through "+prs+"; the right pane follows, no Enter needed")
 		add("g G", "the first / last PR")
 		add("pgup pgdn", "half a page of PRs")
 		add(keyEnter+" →", "give the right pane the keys")
 		add("/", "filter the PRs (esc clears the filter, then closes the screen)")
-		add("s", "the longest open first in each group, or back to the usual order")
+		if m.needs == nil {
+			add("s", "the longest open first in each group, or back to the usual order")
+		}
 		add("r", "ask for your PRs again")
 		add(keyEsc, "back to the session list")
 	default:
@@ -1606,16 +1654,32 @@ func (m model) prScreenShortcuts() [][2]string {
 		add(mark, "mark it to merge with others, or unmark it (only a ready PR)")
 	}
 	add("^X A", "mark every ready PR shown, or unmark them all")
+	u := m.prRow()
+	merge, draft, closing := prKeys(m.prs[u])
+	pr := github.PRName(u) // the palette lists these over the row they act on
 	if n := len(m.prMarks) - len(m.hiddenMarks()); n > 0 {
 		add("^X M", "merge the "+strconv.Itoa(n)+" marked: lists them and asks first")
-	} else {
-		add("^X M", "merge it (auto-merge while it waits; asks before an admin merge)")
+	} else if u != "" && merge != "" {
+		add("^X M", merge+" "+pr+" (asks first when something holds it back)")
 	}
-	add("^X D", "turn it to a draft, or mark it ready")
-	add("^X C", "close it, or reopen it; ^Z takes it back")
-	add("^X O ^O", "open it in the browser")
-	add("^X S", "go to the session that owns it")
-	add("^G", "close the PR screen")
+	if u != "" && draft != "" {
+		add("^X D", "turn "+pr+" to a draft, or back to ready")
+	}
+	if u != "" && closing != "" {
+		add("^X C", closing+" "+pr+"; ^Z takes it back")
+	}
+	if u != "" {
+		add("^X O", "open "+pr+" in the browser (^O too)")
+	}
+	if u != "" && m.prOwnerSession(u) != "" {
+		add("^X S", "go to the session that owns "+pr)
+	}
+	if m.needs != nil {
+		add("^Y", "close it")
+		add("^G", "every open PR of yours")
+	} else {
+		add("^G", "close the PR screen")
+	}
 	add("^C", "quit")
 	return out
 }

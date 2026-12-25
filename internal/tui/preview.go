@@ -1410,7 +1410,7 @@ func (m *model) jumpHit(next bool) {
 // previewRenderHeight is the height View gives renderPreview.
 func (m model) previewRenderHeight() int {
 	_, _, previewTop := m.listLayout()
-	return m.height - previewTop - m.chatRows()
+	return m.paneEnd() - previewTop - m.chatRows()
 }
 
 type linkErrMsg struct{ err error }
@@ -2375,7 +2375,7 @@ func (m model) maxPreviewScroll() int {
 // header, matching what View gives renderPreview.
 func (m model) previewMessageRows(conv transcript.Conversation) int {
 	_, _, previewTop := m.listLayout()
-	return max(m.height-previewTop-m.chatRows()-len(m.previewHeader(conv, m.freeQuery())), 1)
+	return max(m.paneEnd()-previewTop-m.chatRows()-len(m.previewHeader(conv, m.freeQuery())), 1)
 }
 
 // previewHeader is the preview's fixed header (always visible above the
@@ -2426,7 +2426,7 @@ func (m model) previewHeader(conv transcript.Conversation, query string) []strin
 // preview has), so the PRs never push the transcript off it.
 func (m model) collapsedPRLines() int {
 	_, _, previewTop := m.listLayout()
-	return max(1, min(collapsedPRMax, (m.height-previewTop)/collapsedPRRows))
+	return max(1, min(collapsedPRMax, (m.paneEnd()-previewTop)/collapsedPRRows))
 }
 
 const collapsedPRMax, collapsedPRRows = 3, 8

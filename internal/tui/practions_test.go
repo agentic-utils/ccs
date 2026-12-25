@@ -696,7 +696,7 @@ func TestMergeWaitSaysSoOnEveryScreen(t *testing.T) {
 				if m.prRow() != "" {
 					return m
 				}
-				m.needsMove(1)
+				m.moveScreen(1)
 			}
 			t.Fatal("no PR's row")
 			return m

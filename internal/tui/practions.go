@@ -180,12 +180,8 @@ var prActVerb = map[github.PRAction]string{
 
 // prRow is the highlighted row's PR address, "" when it isn't a PR.
 func (m model) prRow() string {
-	if m.prScr != nil {
+	if m.onScreen() {
 		return m.prScr.sel
-	}
-	if m.needs != nil && !m.linksOpen {
-		r, _ := m.needsSel()
-		return r.URL
 	}
 	if readOnlyTab(m.linksTab) {
 		return ""
@@ -246,11 +242,11 @@ func (m model) prActHints(u string) string {
 		merge = ""
 	}
 	pre := "^X "
-	if m.popChord || ((m.prScr != nil || m.needs != nil) && m.chordX) {
+	if m.popChord || m.onScreen() && m.chordX {
 		pre = ""
 	}
 	var pairs []string
-	if u := m.undoHint(); u != "" && pre != "" && !(m.needs != nil && !m.linksOpen) { // the needs-you screen's title says it
+	if u := m.undoHint(); u != "" && pre != "" {
 		pairs = append(pairs, "^Z", u)
 	}
 	for _, k := range []struct{ key, what string }{{"M", merge}, {"D", draft}, {"C", closing}, {"O", "open"}, {"S", "its session"}} {
@@ -410,7 +406,7 @@ func (m model) prPopKey(k string) (model, tea.Cmd, bool) {
 		}
 		switch letter {
 		case " ", "a": // mark it, also while the filter has text, or every ready one
-			if m.prScr == nil && m.canMark() {
+			if !m.onScreen() && m.canMark() {
 				if letter == "a" {
 					m.keySeen()
 					m.markAllReady()
@@ -477,7 +473,7 @@ func (m *model) dropMergeWait() {
 	}
 	m.prMergesWait = nil
 	note := github.PRName(w.url) + " wasn't merged: you moved off it while ccs was checking"
-	if m.needs != nil && m.prScr == nil && !m.linksOpen { // its heading, as the next row may be a session's
+	if m.needs != nil && !m.linksOpen { // its own line, as the next row may be a session's
 		m.needs.note = note
 		return
 	}
@@ -493,7 +489,7 @@ func (m model) applyPRMerges(msg prMergesMsg) (model, tea.Cmd) {
 		return m, nil
 	}
 	m.prMergesWait = nil
-	if (!m.linksOpen && m.prScr == nil && m.needs == nil) || m.prRow() != msg.url {
+	if (!m.linksOpen && m.prScr == nil) || m.prRow() != msg.url {
 		return m, nil
 	}
 	if msg.err != nil {
@@ -777,7 +773,7 @@ func (m *model) applyPRAct(msg prActDoneMsg) tea.Cmd {
 		m.prActNote, m.prActBad = "", false
 	}
 	done := func(note string, bad bool) {
-		if (run.undo != 0 || run.undoes) && !m.linksOpen && m.prScr == nil && m.needs == nil { // nothing else shows it
+		if (run.undo != 0 || run.undoes) && !m.linksOpen && m.prScr == nil { // nothing else shows it
 			if m.note(note); bad {
 				m.noteMsg = ""
 			} else if run.undo != 0 {

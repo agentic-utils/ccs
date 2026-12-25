@@ -124,6 +124,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 - Never polled: `prScreenFollow`, after a board answer or a PR round, reads the selected page again only when `m.prs`' `UpdatedAt` moved.
 - The title row names `github.Backoff` while GitHub is refusing.
 - `prScreenShortcuts` is its ? help
+- While a review is written or a PR question is open, the mouse leaves the list and focus alone, so the PR on show stays the one it is about; the pane still scrolls.
 - `prScreenMouse` the wheel (the list under the pointer moves the selection, the pane scrolls), a click on a row (the list gets the keys) and a click on the pane (it gets them)
 - on the divider the wheel moves the list and a click does nothing.
 - An update restart doesn't restore it (`screenName` stays "list")

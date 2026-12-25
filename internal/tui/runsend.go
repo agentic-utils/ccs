@@ -134,7 +134,7 @@ func (m *model) sendRunResult(withOutput bool) tea.Cmd {
 	conv := m.convByID()[id]
 	text := r.runMessage(withOutput)
 	stats.Record("tui.run_send", stats.Key)
-	state.LogActivity("run: sent `%s` (%s) to %s %s", r.line, r.runOutcome(), name, map[bool]string{true: "with its output", false: "without its output"}[withOutput])
+	what := fmt.Sprintf("`%s` (%s) to %s %s", r.line, r.runOutcome(), name, map[bool]string{true: "with its output", false: "without its output"}[withOutput])
 	if m.pending == nil {
 		m.pending = make(map[string]string)
 	}
@@ -144,6 +144,11 @@ func (m *model) sendRunResult(withOutput bool) tea.Cmd {
 	pid, kind := r.pid, conv.Kind
 	return func() tea.Msg {
 		note, err := deliverRunResult(pid, id, name, kind, text)
+		if err != nil {
+			state.LogActivity("run: couldn't send %s: %v", what, err)
+		} else {
+			state.LogActivity("run: sent %s", what)
+		}
 		return sendDoneMsg{id: id, note: note, err: err, keepDraft: true}
 	}
 }

@@ -84,7 +84,7 @@ read_before: changing sending to a session, labels on messages between sessions,
 - Once it has ended, ^S on an empty message box (`runSendable`) opens a choice in the box (`shellRun.asking`, which owns the keys: o, e, esc; any other key is ignored) to send the result to the session it ran for (`runsend.go`: `runMessage`, the first line "I ran `cmd` in <folder>: exit N" always, with o the cleaned output in a fence longer than any backtick run in it, cut to `runSendCap` (16KB) at a line, saying from what size).
 - The run records the session's pid and process start time when it starts (`sessions.LiveStart`), and `sendRunResult` refuses unless the same process is still that session, never the current selection
 - `deliverRunResult` sends over its message socket (Codex: its queue) and never types, and a failure puts nothing in the box (`sendDoneMsg.keepDraft`).
-- The activity log gets the command and outcome, never the output.
+- The activity log gets the command and whether its result was sent, once that is known, never the output.
 - `/cmd` is typed into the session's tab with Enter (`typeSlash`: `slashRefusal` on the key, `typeSlashNow` in the worker, both shared with ^T V's Remote Control), only when it's idle and has no prompt ccs holds: checked on the key, then again in the worker after `FindTerminal`, and after clearing its input box (`sessions.ClearInput`) immediately before `SendKeys` (`sessions.StillTheSession`: same session, same process start; `heldFor`).
 - Only an atomic operation on Claude Code's side could close the last gap.
 - Also refused: isn't Codex or app-hosted, and has no control characters
@@ -97,6 +97,7 @@ read_before: changing sending to a session, labels on messages between sessions,
 
 - In the message box, `!` types a shell command into the session for its own shell mode, busy or idle, never refused (queued while it's on a menu; run in ccs, in the session's folder, when it can't be typed at all), `/` types a slash command into the session, and `!!` / `//` send a line starting `!` or `/` as a message
 - only a key pressed in the TUI may run or type one.
+- The row over the box is `statusLines`: one row, but a `✗` note that doesn't fit wraps to at most `failNoteMax`, since its end says why; `chatRows` counts them.
 - While the box's text starts with a single `!` it is drawn as Claude Code's bash mode (`bashMode`, `asBashMode` in chat.go): the border and a `!` in place of `›` in Claude Code's bashBorder pink (`bashColour`, adaptive: #ff0087 light, #fd5db1 dark), the text's own `!` shown once, and the status line saying where it runs unless a note or the working line holds it
 
 ## Pasted images: paste.go

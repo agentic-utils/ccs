@@ -439,7 +439,7 @@ func TestWebCSRFSurvivesARestart(t *testing.T) {
 
 func TestWebKeyNeverQuitsCCS(t *testing.T) {
 	m := chatModel(t)
-	m.filtered = nil // nothing listed: Enter in the search quits ccs
+	m.items, m.filtered = nil, nil // no sessions at all: Enter quits ccs
 	m.chatFocus = false
 	n, cmd := m.Update(webKeyMsg{key: tea.KeyMsg{Type: tea.KeyEnter}})
 	m = n.(model)

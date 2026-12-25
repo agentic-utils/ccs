@@ -593,9 +593,8 @@ func (m model) webBottom() []string {
 	if m.boxHidden() {
 		return strings.Split(m.chatView(), "\n")
 	}
-	box := m.chatBox(m.filtered[m.cursor].conv, m.chatInput, m.chatFocus, m.paneWidth())
-	status, _, _ := strings.Cut(box, "\n")
-	return append(m.runLines(), status)
+	box := strings.Split(m.chatBox(m.filtered[m.cursor].conv, m.chatInput, m.chatFocus, m.paneWidth()), "\n")
+	return append(m.runLines(), box[:len(box)-3]...) // less its box's border and line
 }
 
 // updateWeb applies a message from the page; handled reports whether msg

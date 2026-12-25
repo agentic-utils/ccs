@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/transcript"
@@ -23,6 +24,7 @@ func TestMain(m *testing.M) {
 	state.ActivityLogPath = filepath.Join(dir, "activity.log")
 	state.TreeWidthLogPath = filepath.Join(dir, "tree-width.jsonl")
 	state.SettingsPath = filepath.Join(dir, "settings.json")
+	state.SleepClock = func() (time.Duration, time.Duration, bool) { return 0, time.Hour, true } // never this machine's sleeps
 	state.MarksPath = filepath.Join(dir, "sessions.json")
 	// ccs prs checks only the claims' pids (github.LiveAmong): through each test's LiveByPID stub.
 	LiveAmong = func([]int) map[int]PRClaim { return LiveByPID() }

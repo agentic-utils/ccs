@@ -221,6 +221,7 @@ var recordHolds = map[string]string{
 	"child-notices.json":      "which orchestrators' notices are off",
 	"pr-watch.json":           "what ccs watch knows of your PRs",
 	"codex-exec-parents.json": "which session ran each codex exec",
+	"sleep.json":              "when this machine slept",
 }
 
 func (d Damaged) name() string {

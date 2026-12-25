@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/agentic-utils/ccs/internal/state"
 )
@@ -18,6 +19,7 @@ func TestMain(m *testing.M) {
 	state.UpdateLogPath = filepath.Join(dir, "update.log")
 	state.ActivityLogPath = filepath.Join(dir, "activity.log")
 	state.SettingsPath = filepath.Join(dir, "settings.json")
+	state.SleepClock = func() (time.Duration, time.Duration, bool) { return 0, time.Hour, true } // never this machine's sleeps
 	state.MarksPath = filepath.Join(dir, "sessions.json")
 	state.LaunchDir = func() string { return filepath.Join(dir, "launch") }
 	CodexHome = func() string { return filepath.Join(dir, "codex") }

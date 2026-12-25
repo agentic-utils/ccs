@@ -58,6 +58,7 @@ func TestMain(m *testing.M) {
 	sessions.OpenRecordPath = filepath.Join(dir, "open-sessions.json") // close marks go beside it
 	sessions.HostProcOf = func(int) *sessions.HostProc { return nil }  // never this machine's terminals
 	state.SettingsPath = filepath.Join(dir, "settings.json")
+	state.SleepClock = func() (time.Duration, time.Duration, bool) { return 0, time.Hour, true } // never this machine's sleeps
 	state.MarksPath = filepath.Join(dir, "sessions.json")
 	sessions.SlackStateDir = func() string { return filepath.Join(dir, "slack-inbox") } // never the machine's Slack subscriptions
 	state.LaunchDir = func() string { return filepath.Join(dir, "launch") }

@@ -496,7 +496,7 @@ func itemLead(t sessions.Item) string {
 }
 
 // listTabRows is list name's rows for the popup's tab: the session's own items,
-// open first, then the open items on that list of every session below it
+// open first, then its finished ones, then the open items on that list of every session below it
 // (sessions.TreeOpen: running or closed, since an item left open on a closed
 // session is still open), under a childrenSection heading and then one a
 // session naming it (linkItem.group). An item's link is its row's address; the lists
@@ -526,6 +526,14 @@ func (m model) popupListRows(name string, fold bool) []linkItem {
 		add(own[0])
 		own = own[1:]
 	}
+	if fold && len(own) > 0 { // before the children's, whose heading they'd read as part of
+		var expanded bool
+		if out, expanded = m.finishedRow(out, len(own)); expanded {
+			for _, t := range own {
+				add(t)
+			}
+		}
+	}
 	groups := data.groups
 	if len(groups) > 0 {
 		sec := childrenSection(groups)
@@ -543,16 +551,6 @@ func (m model) popupListRows(name string, fold bool) []linkItem {
 					section: sec, group: who, groupN: len(g.Items), item: newListDetail(lead, t)})
 			}
 		}
-	}
-	if fold && len(own) > 0 {
-		var expanded bool
-		out, expanded = m.finishedRow(out, len(own))
-		if !expanded {
-			return out
-		}
-	}
-	for _, t := range own {
-		add(t)
 	}
 	return out
 }

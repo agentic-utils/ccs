@@ -144,6 +144,10 @@ func TestSendBackGoesUp(t *testing.T) {
 	if len(*sent) != 1 || !strings.HasPrefix((*sent)[0], "u ") {
 		t.Errorf("sent %q", *sent)
 	}
+	i, _ := m.itemAt("u")
+	if d, _ := saved(t, "retry"); d.SessionID != "u" || d.Session != m.sessionName(m.items[i].conv) {
+		t.Errorf("kept under the session that got it: %+v", d)
+	}
 
 	m = decUp(t)
 	if m, _ = chord(m, "b"); m.back != nil || !strings.Contains(strip2(m.View()), "nobody to send it to") {

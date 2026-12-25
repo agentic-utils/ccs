@@ -175,6 +175,10 @@ func (m *model) sendItBack() tea.Cmd {
 	conv, d := m.items[i].conv, b.d
 	name, own := m.backName(b.to, d)
 	id, wire := b.to, backText(d, words, own)
+	to := decisions.Recipient{Session: d.Session, SessionID: id, Agent: cmp.Or(conv.Kind, "claude"), Cwd: conv.Cwd}
+	if !own {
+		to.Session = name
+	}
 	pid, verified := m.livePIDs[id], !m.unverified[id]
 	if m.pending == nil {
 		m.pending = make(map[string]string)
@@ -193,7 +197,7 @@ func (m *model) sendItBack() tea.Cmd {
 			}
 		}()
 		if done.note, done.err = deliverBack(conv.Kind, pid, id, name, wire, verified); done.err == nil {
-			done.saveErr = decisions.SendBack(d, words, time.Now())
+			done.saveErr = decisions.SendBack(d, to, words, time.Now())
 		}
 		return done
 	}

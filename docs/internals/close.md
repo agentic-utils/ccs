@@ -7,6 +7,7 @@ read_before: changing ccs close, close_session, ^X K, ^X W or a handover
 
 ## Every close
 
+- How the process is stopped and its tab closed is in [sessions.md](sessions.md).
 - Every close (see 1) gives a Claude Code session a turn: `graceNoticeText` (see 2) through `closeGracefulHold`, whose `hold` runs once the wait ends and just before the stop: todos still open (`openTodos`, its todos list) with no `CloseOpts.Todos` answer leave it running and return an `*OpenTodosError` (see 3), at the timeout too, since todos never move without the user.
   - (1) `internal/sessions/closegrace.go`, `sessions.Close(name, CloseOpts)`: `ccs close`, `close_session`, ^X K, the reaper
   - (2) the handover notice below when `parentOf` finds a running parent, else `closeNoticeText`

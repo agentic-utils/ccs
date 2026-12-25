@@ -14,7 +14,7 @@ const (
 	maxAgentsBytes = 21_000
 	// maxDocLine keeps one fact a line, so parallel changes don't conflict.
 	// It's a hard stop: aim for 300.
-	maxDocLine = 1000
+	maxDocLine = 660
 	internals  = "docs/internals"
 )
 

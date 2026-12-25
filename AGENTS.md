@@ -39,10 +39,9 @@ Run it with `./ccs`; its flags are in `./ccs --help`, and the ones useful in dev
 - Merging to `main` releases automatically: `.github/workflows/ci.yaml` checks that the merge queue passed this exact commit (else it runs `test.yaml` itself: a run by hand, a push the queue didn't make), bumps and pushes the tag from the conventional-commit prefixes (`feat:` minor, `fix:`/other patch, breaking-change major), then GoReleaser publishes and updates the Homebrew tap.
 - A merge whose commits since the last tag are all `docs:` or `test:` (merge commits ignored) makes no tag and no release, since its changelog would be empty.
 - To release one anyway, run `gh workflow run CI --ref main -f force=true`.
-- Runs on `main` go one at a time, tests included, so releases keep the order of the merges
-- merges that land meanwhile share the newest one's run (the ones between show as cancelled), and a commit already in a release makes no other.
-- Never tag by hand
-- `version` in `main.go` is injected at build time.
+- Runs on `main` go one at a time, tests included, so releases keep the order of the merges.
+- Merges that land meanwhile share the newest one's run (the ones between show as cancelled), and a commit already in a release makes no other.
+- Never tag by hand: `version` in `main.go` is injected at build time.
 - If a merge's push event is lost and no release runs, start it by hand: `gh workflow run CI --ref main`.
 - Releases are signed; the key and how to rotate it are in [selfupdate](docs/internals/selfupdate.md).
 - Install the release locally: `brew update && brew upgrade ccs`.
@@ -77,7 +76,7 @@ Run it with `./ccs`; its flags are in `./ccs --help`, and the ones useful in dev
 
 ## Index
 
-`Files:` names the package under `internal/`, then its files. A file not named here follows its package's first line. The big files (`ui.go`, `preview.go`, `github.go`, `sessions.go`, `transcript.go`) span several areas, so grep for the function too.
+`Files:` names the package under `internal/`, then its files. For a file not named here, read the index line whose hook names its whole package, such as `internal/mcp/`. Some files are under several areas, and the big ones (`ui.go`, `preview.go`, `github.go`, `sessions.go`, `transcript.go`) under more than are listed, so grep for the function too.
 
 - [Files, logs, crash records and shared state](docs/internals/state.md): read before changing `internal/state/`, where ccs keeps a file, or records two processes write. Files: state `state.go` `records.go` `awake.go` `crash.go` `watchstreams.go` `sleepclock_*.go` `zombie_*.go`; tui `crash.go`
 - [Processes, commands and sockets](docs/internals/proc.md): read before changing `internal/proc/`, or anything that runs a command, lists processes or opens a socket. Files: proc `proc.go` `socket.go` `argv*.go` `listing_*.go` `peer_*.go`
@@ -88,7 +87,7 @@ Run it with `./ccs`; its flags are in `./ccs --help`, and the ones useful in dev
 - [Searching and filtering](docs/internals/search.md): read before changing the search rule, filters, ranking or HITS (`transcript.go`, `filters.go`, `ui.go`). Files: transcript `filters.go` `transcript.go`; tui `ui.go`
 - [Codex and agy sessions](docs/internals/codex-agy.md): read before changing anything specific to Codex or agy (Gemini). Files: transcript `agy.go` `agyasks.go` `codexasks.go` `codexsubagents.go`; sessions `sessions.go` `agy.go` `approval.go`; mcp `agyhook.go` `agyinbox.go` `codexhook.go`
 - [Background tasks and subagents](docs/internals/tasks-subagents.md): read before changing how running tasks and subagents are read, counted or listed. Files: tui `tasks.go` `subagents.go`; transcript `subagentrows.go` `codexsubagents.go`
-- [Live sessions and their terminals](docs/internals/sessions.md): read before changing `internal/sessions/`: which sessions run, opening, focusing, resuming, reopening. Files: sessions `sessions.go` `tab.go` `taborder.go` `itermapi.go` `reopen.go` `resuming.go` `resumeheld.go` `identity.go` `turnstat.go` `typekeys.go` `branch.go` `events.go` `slack.go`; state `remote.go`; tui `live.go` `remote.go`
+- [Live sessions and their terminals](docs/internals/sessions.md): read before changing `internal/sessions/`: which sessions run, opening, focusing, resuming, reopening, stopping, closing a tab, or any AppleScript or tmux call. Files: sessions `sessions.go` `tab.go` `taborder.go` `itermapi.go` `reopen.go` `resuming.go` `resumeheld.go` `identity.go` `turnstat.go` `typekeys.go` `branch.go` `events.go` `slack.go`; state `remote.go`; tui `live.go` `remote.go`
 - [Launching sessions](docs/internals/launch.md): read before changing `ccs launch`, `launch_session`, ^X N, folder trust, or a launch still starting. Files: sessions `sessions.go` `startasks.go` `trust.go` `parents.go`; state `agytrust.go`; tui `launch.go` `launching.go` `started.go`
 - [Restarting and switching agents](docs/internals/restart-switch.md): read before changing `ccs restart`, auto-restart or `ccs switch`. Files: sessions `restart.go` `outdated.go` `switch.go`; mcp `outdated.go`; github `switch.go`; tui `outdated.go` `switch.go`
 - [Closing and handing over](docs/internals/close.md): read before changing `ccs close`, `close_session`, ^X K, ^X W or a handover. Files: sessions `close.go` `closed.go` `closegrace.go` `handover.go` `handover_receipt.go`; github `handover.go`
@@ -100,7 +99,7 @@ Run it with `./ccs`; its flags are in `./ccs --help`, and the ones useful in dev
 - [The MCP server and messages between sessions](docs/internals/mcp.md): read before changing `internal/mcp/`, an MCP tool, `ccs sessions` or `send_message`. Files: mcp `mcp.go` `sessions.go` `messages.go` `install.go` `readtail.go`
 - [ccs serve](docs/internals/serve.md): read before changing `ccs serve`, its access checks, pages, agent or setup form. Files: mcp `serve.go` `serve_*.go` `access.go` `service.go` `qr.go`; tui `serve.go` `serve_setup.go`
 - [Held prompts and their menus](docs/internals/held-prompts.md): read before changing how a permission prompt or question is held, drawn or answered. Files: mcp `hold.go` `hook.go` `permission.go` `hookcalls.go` `serve_prompts.go` `serve_control.go`; tui `held.go` `menu.go` `permmenu.go`
-- [Claude Code hooks](docs/internals/hooks.md): read before changing `ccs hook` and its subcommands, or the notices a parent gets about a child. Files: mcp `hook.go` `hook_owner.go` `hookout.go` `reload.go` `sessionstart.go` `ownerwarn.go` `childturn.go` `loginnotice.go`; sessions `login.go`; transcript `login.go`; tui `hooks.go` `login.go`
+- [Claude Code hooks](docs/internals/hooks.md): read before changing `ccs hook` and its subcommands, the notices a parent gets about a child, or how a lapsed login shows. Files: mcp `hook.go` `hook_owner.go` `hookout.go` `reload.go` `sessionstart.go` `ownerwarn.go` `childturn.go` `loginnotice.go`; sessions `login.go`; transcript `login.go`; tui `hooks.go` `login.go`
 - [Triage, reaping and the orchestrator report](docs/internals/triage.md): read before changing how a session is judged busy, idle, stalled or done, reaping, the scorecard or tree caps. Files: mcp `triage.go` `waituntil.go` `reap.go` `reapcodex.go` `todonudge.go` `report.go` `scorecard.go` `treewidth.go`; sessions `orgtree.go`
 - [Session lists](docs/internals/lists.md): read before changing todos and other lists, their MCP tools, notices, how they show in the TUI, or a field in a file an older ccs also writes. Files: sessions `lists.go` `blockers.go` `listkeep.go` `listnotices.go`; mcp `lists.go` `listnotices.go`; tui `lists.go` `hub.go`
 - [The orchestrator, session trees and reorg](docs/internals/orchestrator.md): read before changing `ccs orchestrator`, parents and children in the list, closed folds or `ccs reorg`. Files: tui `orchestrator.go` `orchestrator.md` `tree.go` `reorg.go`; state `orchestrator.go`; sessions `parents.go`
@@ -115,7 +114,7 @@ Run it with `./ccs`; its flags are in `./ccs --help`, and the ones useful in dev
 - [Keys, chords and help](docs/internals/keys.md): read before changing any key, chord, hint, `--help` or ? popup entry. Files: tui `palette.go` `ui.go`
 - [The demo recording](docs/internals/demo.md): read before changing the list's look, or `demo/`.
 
-Design docs, for why something is the way it is:
+Design docs and guides:
 
 - [Relay and handoff between sessions](docs/design/relay.md): read before adding anything that starts, messages or hands context to sessions on their behalf, or a background process
 - [Using ccs remotely](docs/remote.md): read before changing `ccs serve`, its checks, or anything it can do to a session

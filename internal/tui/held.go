@@ -486,7 +486,7 @@ func (m *model) setHeldNote(s string) { m.heldNote, m.heldErr = s, "" }
 
 // selectedHeld is the selected session's held prompt, if ccs serve holds one.
 func (m model) selectedHeld() (mcp.HeldPrompt, transcript.Conversation, bool) {
-	if len(m.filtered) == 0 || m.cursor >= len(m.filtered) {
+	if len(m.filtered) == 0 || m.cursor >= len(m.filtered) || m.needsNoSession() {
 		return mcp.HeldPrompt{}, transcript.Conversation{}, false
 	}
 	conv := m.filtered[m.cursor].conv
@@ -636,7 +636,7 @@ func (m *model) heldPaneKey(msg tea.KeyMsg, prevKey time.Time) (tea.Cmd, bool) {
 // any box holds unsent text. Once per wait. A deliberate exception to "the
 // selection never changes without the user".
 func (m *model) autoSelect() {
-	if !m.focusInCCS() || m.prompting() || m.heldFocus || m.textInput.Value() != "" || m.hasDraft() ||
+	if m.needs != nil || !m.focusInCCS() || m.prompting() || m.heldFocus || m.textInput.Value() != "" || m.hasDraft() ||
 		heldNow().Sub(m.lastActive()) < autoFocusIdle ||
 		slices.ContainsFunc(m.overPopups(), func(p popup) bool { return p.open }) {
 		return

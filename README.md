@@ -56,6 +56,7 @@ Type to search; the preview shows the selected conversation. The keys you need f
 - `↑/↓` - move through the list
 - `Enter` - resume the session, or go to its tab when it's already open
 - `Tab` - the next session that needs you (a question, a permission prompt, a finished reply)
+- `Ctrl+T Y` - everything that needs you, in one list to answer, reply to or merge from
 - `Ctrl+X` then a letter acts on the selected session; `Ctrl+T` then a letter opens a view, setting or tool
 - `?` - every key that works right now
 - `Ctrl+C` - quit

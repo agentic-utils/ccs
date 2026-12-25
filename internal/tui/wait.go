@@ -255,32 +255,12 @@ func (m *model) tabHintFor(needs bool) string {
 // sessions and those starting in their tab can be either, so it looks at
 // those alone, a few dozen at most, never the whole list.
 func (m *model) liveNeeds() (needs bool, waiting int) {
-	look := func(id string) {
-		i, ok := m.itemAt(id)
-		if !ok {
-			return // running, but not listed
-		}
-		c := m.items[i].conv
+	m.eachRunning(func(c transcript.Conversation) {
 		if m.waitSignal(c) == waitPrompt || m.launchStuck(c) {
 			waiting++
 		}
 		needs = needs || m.liveAttention(c) != attentionNone
-	}
-	for id, live := range m.live {
-		if live {
-			look(id)
-		}
-	}
-	for id := range m.launching {
-		if !m.live[id] {
-			look(id)
-		}
-	}
-	for id := range m.starting {
-		if _, launch := m.launching[id]; !launch && !m.live[id] {
-			look(id)
-		}
-	}
+	})
 	return needs, waiting
 }
 

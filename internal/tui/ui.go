@@ -419,6 +419,7 @@ type model struct {
 	// Ctrl+G (board.go, prscreen.go): the PR screen, every open PR of yours
 	// from ccs prs's list, with the selected one's page.
 	prScr         *prScreen
+	needs         *needsScreen             // ^T Y (needs.go): everything waiting on you, in the sidebar's place
 	prDiffView    bool                     // the screen's right pane shows the diff, not the conversation (Tab), kept while ccs runs
 	prPosting     string                   // the PR a review post is running on (prreview.go)
 	prPages       map[string]*prPageState  // each PR's page as read this run (prscreen.go)
@@ -499,6 +500,10 @@ func (m model) listLayout() (listTop, listHeight, previewTop int) {
 		sections++
 	}
 	listTop = sections + 2 // the sidebar and the preview beside it, under title, sections, rule
+	if m.needs != nil {    // the needs-you list across the top, a rule, then the pane
+		listHeight = m.needsHeight()
+		return listTop, listHeight, listTop + listHeight + 1
+	}
 	return listTop, max(m.height-listTop, 1), listTop
 }
 
@@ -509,7 +514,7 @@ func (m model) sidebarWidth() int {
 	if m.listOnly() { // the session's own pane is beside ccs's: the list fills it, tmux's border its divider, its last column the scrollbar when it has one
 		return max(m.width-1, 1)
 	}
-	if m.hideSidebar && !m.searching() {
+	if m.needs != nil || m.hideSidebar && !m.searching() {
 		return 0
 	}
 	return sidebarSized(m.width, m.sidebarOffset)
@@ -591,7 +596,7 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 	}
 	m.sel = previewSel{}      // any click or scroll clears a selection
 	bandAbove := m.listOnly() // the title and search rows are in the band pane, not here
-	if msg.Button == tea.MouseButtonLeft && msg.Y == 1 && !bandAbove && cswapPath() != "" {
+	if msg.Button == tea.MouseButtonLeft && msg.Y == 1 && !bandAbove && m.needs == nil && cswapPath() != "" {
 		if start, end, ok := m.accountSpan(); ok && msg.X >= start && msg.X < end {
 			stats.Record("tui.account", stats.Mouse)
 			m.acctOpen, m.acctMsg, m.acctCursor = true, "", 0
@@ -601,6 +606,9 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 		}
 	}
 	listTop, listHeight, previewTop := m.listLayout()
+	if m.needs != nil && (msg.Y >= listTop && msg.Y < previewTop || m.needsNoSession()) {
+		return m.needsMouse(msg, listTop, listHeight)
+	}
 	paneX := 0 // where the preview's columns start
 	if sw := m.sidebarWidth(); sw > 0 {
 		paneX = sw + 1
@@ -1808,6 +1816,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		w.reply <- m.webSnapshot(w)
 		return m, nil
 	case webKeyMsg: // a key pressed on the web UI is that key, pressed here
+		if m.needs != nil { // the page doesn't draw it: Esc closes it, nothing else reaches it
+			if w.key.String() == "esc" {
+				m.closeNeeds(false)
+				m.syncChatDraft()
+				m.viewGen++
+			}
+			return m, nil
+		}
 		res, cmd := m.Update(w.key)
 		after := res.(model)
 		if after.quitting && after.restart == "" { // Enter with nothing listed, say: it would take the page with it
@@ -1866,6 +1882,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		len(m.filtered) == 0 && len(n.filtered) > 0) {
 		n.firstSearchResult()
 	}
+	if n.needs != nil && (!still || minute != n.needs.minute) {
+		n.needs.minute = minute
+		n.syncNeeds()
+	}
 	if settle := n.noteSelection(); settle != nil {
 		cmd = tea.Batch(cmd, settle)
 	}
@@ -1897,8 +1917,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	n.keepChatAfterAnswer()
 	n.autoSelect()
-	n.noteHistory(msg, n.textInput.Value() != queryBefore)
-	if !still || n.cursor != m.cursor {
+	if n.needs == nil { // its rows select sessions, but going through them isn't going through the list
+		n.noteHistory(msg, n.textInput.Value() != queryBefore)
+	}
+	if n.needs == nil && (!still || n.cursor != m.cursor) {
 		n.noteListTop()
 		n.revealFolds()
 	}
@@ -2816,6 +2838,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.Type == tea.KeyRunes && (mouseLeak.MatchString(string(msg.Runes)) || m.mouseFragment(msg)) {
 			return m, nil // a fragmented mouse report, not typing
 		}
+		if m.needsGuard(msg.String(), prevKey) {
+			m.chordX, m.chordT = false, false
+			return m, nil
+		}
 		if m.takesImages() {
 			if msg.Type == tea.KeyRunes && (msg.Paste || len(msg.Runes) > 1) && m.pasteImages(string(msg.Runes)) {
 				return m, nil
@@ -2877,6 +2903,16 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.prScr != nil && !m.popupOpen() { // the PR screen owns the keyboard (prscreen.go)
 			return m.prScreenKey(k, msg)
+		}
+		if m.needs != nil && !m.popupOpen() && !m.prompting() { // the needs-you screen's own keys (needs.go)
+			if mm, cmd, done := m.needsKey(k); done {
+				return mm, cmd
+			}
+		}
+		if k == "^t y" && !m.prompting() && !m.acctOpen && !m.popupOpen() {
+			stats.Record("tui.needs_you", stats.Key)
+			m.openNeeds()
+			return m, nil
 		}
 		if k == "^t f" && !m.prompting() && !m.acctOpen && !m.popupOpen() {
 			m.openPalette()
@@ -3935,6 +3971,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 	}
+	if m.needs != nil {
+		return m, nil // no search to type into
+	}
 	prevValue := m.textInput.Value()
 	m.textInput, cmd = editKey(m.textInput, msg)
 	if m.textInput.Value() != prevValue {
@@ -4044,7 +4083,7 @@ func (m *model) keyboardBox() *textinput.Model {
 // keyboardOwned: a popup or form with no text box of its own has the
 // keyboard, so nothing typed or pasted may reach a box beneath it.
 func (m model) keyboardOwned() bool {
-	return m.prScr != nil || slices.ContainsFunc(m.overPopups(), func(p popup) bool { return p.open })
+	return m.prScr != nil || m.needs != nil && !m.chatFocus && !m.prompting() || slices.ContainsFunc(m.overPopups(), func(p popup) bool { return p.open })
 }
 
 func (m model) overPopups() []popup {
@@ -4105,6 +4144,9 @@ func (m model) shortcuts() [][2]string {
 	}
 	if m.prScr != nil {
 		return m.prScreenShortcuts()
+	}
+	if m.needs != nil {
+		return m.needsShortcuts()
 	}
 	hasCswap := cswapPath() != ""
 	sel := len(m.filtered) > 0
@@ -4211,6 +4253,7 @@ func (m model) shortcuts() [][2]string {
 	add(sessions.CanOpenTabs(), "^X N", "start a new session in an iTerm tab or tmux window, in this one's folder: pick Claude, Codex or Gemini (agy) with ←/→ or tab, then its name and brief")
 
 	group("^T then a letter: view and tools")
+	add(true, "^T Y", "all that needs you in one list, to answer, reply to or merge")
 	add(sessions.CanOpenTabs(), "^T O", "open the orchestrator, setting one up if there is none")
 	add(sessions.CanOpenTabs(), "^T J", "put the tabs of live sessions in list order (iTerm needs its Python API on)")
 	add(m.reorgBusy == "", "^T M", "move sessions into topics: Sonnet plans, you accept or drop it")
@@ -4307,7 +4350,7 @@ func togglesFit(width int, title, toggles string, pairs []string, keep int) bool
 // handles is in its list, in order; TestEveryChordHasAHint checks it.
 var (
 	chordXPairs = []string{switchLetter, "another agent", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "close", "N", "new", "O", "its tab", "P", "pin", "R", "restart", "S", "send now", "W", "hand over", "X", "prune", "^C", "interrupt"}
-	chordTPairs = []string{"A", "auto-focus", "B", "web UI", "C", "copy reply", "F", "commands", "I", "auto-update", "J", "tab order", "K", "auto-restart", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "R", "notify", "S", "steps", "U", "account", "V", "remote, web", "W", "list width"}
+	chordTPairs = []string{"A", "auto-focus", "B", "web UI", "C", "copy reply", "F", "commands", "I", "auto-update", "J", "tab order", "K", "auto-restart", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "R", "notify", "S", "steps", "U", "account", "V", "remote, web", "W", "list width", "Y", "needs you"}
 )
 
 // chordHint is the hint for a pending chord: its prefix, then what each
@@ -4565,8 +4608,8 @@ func (m model) topRows(width int) []string {
 	}
 	// Each state with its key in front, in bold, as the hints read.
 	key := func(k string) string { return "\033[1m" + k + "\033[22m " }
-	if n := m.headerWaiting(); n > 0 { // they sort first in the list, held ones selected for you
-		status += fmt.Sprintf(" · %d waiting", n)
+	if n := m.headerWaiting(); n > 0 && m.needs == nil { // they sort first in the list, held ones selected for you
+		status += " · " + key("^T Y") + fmt.Sprintf("%d waiting", n)
 	}
 	if m.reorgBusy != "" {
 		status += " · reorg " + m.reorgBusy + "…"
@@ -4617,8 +4660,16 @@ func (m model) topRows(width int) []string {
 	pairs = slices.Insert(pairs, 0, paletteKey, "commands") // and the command palette
 	if h := m.headerHint(); h != "" {                       // Tab is only for the sessions that need you, then PRs
 		pairs = append([]string{keyTab, h}, pairs...)
+		if m.headerWaiting() == 0 { // else the count names it
+			pairs = slices.Insert(pairs, 2, "^T Y", "list them")
+		}
 	}
-	if m.heldKeysActive() {
+	if m.needs != nil { // its own keys, with room for them
+		title, toggles = "\033[1;36mccs\033[0m\033[33m"+status+"\033[0m", nil
+		restartOff = -1
+		pairs = m.needsHints()
+		keep = 2 // back and help
+	} else if m.heldKeysActive() {
 		pairs, keep = []string{keyEsc, "back to the list", "keys:", "menu", "?", "help"}, 2 // Esc's hint goes first when it's narrow
 	} else if m.chatFocus {
 		send := "send"
@@ -4714,6 +4765,8 @@ func (m model) topRows(width int) []string {
 			Render(fmt.Sprintf("Delete conversation \"%s\"?%s", transcript.Truncate(topic, 50), liveWarning)) +
 			"  \033[90m" + hints("y", "delete", "n/"+keyEsc, "cancel") + "\033[0m"
 		sections = append(sections, "  "+inputSection)
+	} else if m.needs != nil {
+		sections = append(sections, m.needsHeading(width))
 	} else {
 		prefix, usage, count := m.searchRowParts()
 		inputSection = prefix + usage + "\033[90m" + count + "\033[0m"
@@ -4757,6 +4810,10 @@ func (m model) viewScreen() string {
 		b.WriteString("\n")
 	}
 
+	if m.needs != nil {
+		b.WriteString(m.needsView())
+		return b.String()
+	}
 	b.WriteString(m.sidebarView())
 	return b.String()
 }
@@ -4827,6 +4884,24 @@ func (m model) listMarks(item listItem) (string, string) {
 	return glyph + " " + state + " ", "\033[" + colour + "m" + glyph + "\033[0m " + colouredState + " "
 }
 
+// sessionPane is the selected session's pane, at most h rows: its preview
+// over its message box or question.
+func (m model) sessionPane(h int) []string {
+	if len(m.filtered) == 0 {
+		return nil
+	}
+	rows := min(m.chatRows(), h) // never taller than the pane: a short terminal panicked here
+	above := h - rows
+	pane := strings.Split(m.renderPreview(m.filtered[m.cursor], above), "\n")
+	if rows > 0 { // pin the message box to the bottom whatever the preview's length
+		for len(pane) < above {
+			pane = append(pane, "")
+		}
+		pane = append(pane[:above], fitPane(strings.Split(m.chatView(), "\n"), rows)...)
+	}
+	return pane
+}
+
 // sidebarView is the session list as a sidebar with the preview (and message
 // box) beside it, filling the rows under the search. listLayout must match.
 func (m model) sidebarView() string {
@@ -4835,16 +4910,8 @@ func (m model) sidebarView() string {
 	rows := m.listRows()
 	v := m.listView(rows, h)
 	var pane []string
-	if len(m.filtered) > 0 && !m.listOnly() { // listOnly: the session's own pane is the preview
-		rows := min(m.chatRows(), h) // never taller than the pane: a short terminal panicked here
-		above := h - rows
-		pane = strings.Split(m.renderPreview(m.filtered[m.cursor], above), "\n")
-		if rows > 0 { // pin the message box to the bottom whatever the preview's length
-			for len(pane) < above {
-				pane = append(pane, "")
-			}
-			pane = append(pane[:above], fitPane(strings.Split(m.chatView(), "\n"), rows)...)
-		}
+	if !m.listOnly() { // listOnly: the session's own pane is the preview
+		pane = m.sessionPane(h)
 	}
 	if sw == 0 { // ^T L hid the list: the preview alone
 		for len(pane) < h { // the full height, as with the list

@@ -9,6 +9,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -38,10 +39,12 @@ import (
 // nothing) can be missing: a PR whose stream dropped is polled exactly as
 // without --streams until its next read. Only a streamed PR with no commit
 // statuses (no event covers them) gets the slower StreamFullEvery read
-// and has running checks count as settled. A stream that keeps failing
-// goes back to polling for streamBench (the breaker), and stream opens
-// honour the shared core rate-limit backoff, so a failing stream never
-// costs more than polling.
+// and has running checks count as settled. A stream GitHub keeps answering
+// with an error goes back to polling for streamBench (the breaker); one
+// whose connection is lost (the network down, the Mac asleep) is opened
+// again, more slowly when that keeps happening (streamLostWait), never
+// benched; and stream opens honour the shared core rate-limit backoff, so a
+// failing stream never costs more than polling.
 //
 // Subscriptions are created, renewed and deleted through gh api (ghCall);
 // the streams are read with Go's HTTP client and gh's token, sent only to
@@ -85,12 +88,19 @@ const (
 	streamReconnectSpread = 30 * time.Second
 	// streamStable: a stream up this long resets its backoff.
 	streamStable = time.Minute
-	// The breaker: more than streamMaxDrops drops (or one refusal) in
-	// streamDropWindow ends the PR's subscription and polls it for
-	// streamBench.
+	// The breaker: more than streamMaxDrops errors GitHub answered with (or
+	// one refusal) in streamDropWindow ends the PR's subscription and polls
+	// it for streamBench. A lost connection isn't the PR's doing (every
+	// stream shares one host), so it never benches: past streamMaxDrops
+	// streams opened and lost in the window (each open costs a core point),
+	// the next is opened streamLostWait later, the PR polled meanwhile.
 	streamMaxDrops   = 6
 	streamDropWindow = time.Hour
 	streamBench      = 6 * time.Hour
+	streamLostWait   = 10 * time.Minute
+	// streamLostGather: connections are lost together, so the log gets one
+	// line for those lost within this long of the first.
+	streamLostGather = 10 * time.Second
 	// streamMaxData caps one event's data; GitHub's events are a few KB.
 	streamMaxData = 1 << 20
 	// streamSharedSlack: a subscription GitHub says was made more than this
@@ -203,6 +213,8 @@ type Streamer struct {
 	token   string
 
 	events atomic.Int64 // events received, for the log
+
+	lost lostStreams // the streams whose connection is lost, for the log
 }
 
 // NewStreamer starts with no subscriptions, first deleting any a previous
@@ -668,13 +680,15 @@ var errReconnect = errors.New("reconnect")
 // the PR (the breaker) when it keeps dropping or is refused.
 func (s *Streamer) run(sub *streamSub) {
 	defer close(sub.done)
+	defer s.lost.forget(sub.pr)
 	ctx := sub.ctx
 	fails := 0
-	var drops []time.Time
+	var drops streamDrops
 	for ctx.Err() == nil {
 		opened := time.Now()
 		err := s.listen(ctx, sub)
-		up := sub.openSince.Load() != 0 && time.Since(opened) >= streamStable
+		wasOpen := sub.openSince.Load() != 0
+		up := wasOpen && time.Since(opened) >= streamStable
 		sub.openSince.Store(0)
 		if ctx.Err() != nil {
 			return
@@ -685,10 +699,8 @@ func (s *Streamer) run(sub *streamSub) {
 			return
 		}
 		now := time.Now()
-		if !errors.Is(err, errReconnect) {
-			drops = append(slices.DeleteFunc(drops, func(t time.Time) bool { return now.Sub(t) > streamDropWindow }), now)
-		}
-		if errors.Is(err, errRefused) || len(drops) > streamMaxDrops {
+		bench, slow := drops.add(err, wasOpen, now)
+		if bench {
 			s.mu.Lock()
 			s.bench[sub.pr] = now.Add(streamBench)
 			s.mu.Unlock()
@@ -710,14 +722,137 @@ func (s *Streamer) run(sub *streamSub) {
 			if errors.As(err, &ra) && time.Duration(ra) > wait {
 				wait = time.Duration(ra)
 			}
+			if slow {
+				wait = streamLostWait
+			}
 			wait += time.Duration(rand.Int64N(int64(wait/2) + 1))
-			state.LogActivity("pr streams: %s: stream dropped (%v), again in %s", sub.pr, err, wait.Round(time.Second))
+			if connectionLost(err) {
+				s.lost.note(sub.pr, err, now)
+			} else {
+				state.LogActivity("pr streams: %s: stream dropped (%v), again in %s", sub.pr, err, wait.Round(time.Second))
+			}
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(wait):
 		}
+	}
+}
+
+// streamDrops is one stream's drops within streamDropWindow: the errors
+// GitHub answered with, and the times it was open and lost its connection.
+type streamDrops struct{ errs, losses []time.Time }
+
+// add records a drop at now: bench says the breaker trips, slow that the
+// next open waits streamLostWait. A connection that never opened reached
+// nobody and cost nothing, so it counts for neither.
+func (d *streamDrops) add(err error, wasOpen bool, now time.Time) (bench, slow bool) {
+	switch {
+	case errors.Is(err, errRefused):
+		return true, false
+	case errors.Is(err, errReconnect):
+	case !connectionLost(err):
+		d.errs = within(d.errs, now)
+		return len(d.errs) > streamMaxDrops, false
+	case wasOpen:
+		d.losses = within(d.losses, now)
+		return false, len(d.losses) > streamMaxDrops
+	}
+	return false, false
+}
+
+// within is times' last streamDropWindow, with now added.
+func within(times []time.Time, now time.Time) []time.Time {
+	return append(slices.DeleteFunc(times, func(t time.Time) bool { return now.Sub(t) > streamDropWindow }), now)
+}
+
+// streamStatus is an HTTP status GitHub answered a stream's open with.
+type streamStatus int
+
+func (c streamStatus) Error() string { return "HTTP " + strconv.Itoa(int(c)) }
+
+// errNoToken: gh gave no token to open the stream with.
+var errNoToken = errors.New("no token from gh")
+
+// errSilent: nothing came for streamIdle, not even GitHub's heartbeat.
+var errSilent = errors.New("no heartbeat for " + streamIdle.String())
+
+// connectionLost says a stream ended because the connection to GitHub
+// failed or was lost (DNS, the dial, TLS, a reset, silence), rather than on
+// an answer GitHub gave.
+func connectionLost(err error) bool {
+	var status streamStatus
+	var wait retryAfter
+	switch {
+	case err == nil, errors.As(err, &status), errors.As(err, &wait):
+		return false
+	}
+	for _, e := range []error{errSubEnded, errRefused, errReconnect, errEventTooBig, errNoToken, bufio.ErrTooLong} {
+		if errors.Is(err, e) {
+			return false
+		}
+	}
+	return true
+}
+
+// lostStreams keeps the log to a line when streams lose their connection
+// and one when the last is open again, however many streams there are and
+// however often each tries meanwhile.
+type lostStreams struct {
+	mu    sync.Mutex
+	down  map[string]bool // PRs whose stream is down
+	since time.Time       // when the first of them went
+	most  int             // the most down at once since then
+	said  bool            // the line for them is written
+}
+
+// note records that pr's connection was lost; the first starts the line,
+// written streamLostGather later with all that went by then.
+func (l *lostStreams) note(pr string, err error, now time.Time) {
+	var u *url.Error // its text has the subscription's address in it
+	if errors.As(err, &u) {
+		err = u.Err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	first := len(l.down) == 0
+	if first {
+		l.down, l.since, l.most, l.said = map[string]bool{}, now, 0, false
+	}
+	l.down[pr] = true
+	l.most = max(l.most, len(l.down))
+	if first {
+		time.AfterFunc(streamLostGather, func() { l.say(now, err) })
+	}
+}
+
+// say writes the line for the loss that began at since, unless every
+// stream was open again before it was due.
+func (l *lostStreams) say(since time.Time, err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.down) == 0 || !l.since.Equal(since) {
+		return
+	}
+	l.said = true
+	state.LogActivity("pr streams: %d stream(s) lost their connection (%v): those PRs are polled until they open again", len(l.down), err)
+}
+
+// opened records that pr's stream is open, forget that it is no longer
+// ccs's to open.
+func (l *lostStreams) opened(pr string) { l.up(pr, true) }
+func (l *lostStreams) forget(pr string) { l.up(pr, false) }
+
+func (l *lostStreams) up(pr string, open bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.down[pr] {
+		return
+	}
+	delete(l.down, pr)
+	if len(l.down) == 0 && l.said && open {
+		state.LogActivity("pr streams: open again after %s (%d were down)", time.Since(l.since.Round(0)).Round(time.Second), l.most)
 	}
 }
 
@@ -743,7 +878,7 @@ func (s *Streamer) tokenFor(refused string) (string, error) {
 }
 
 // listen opens sub's stream once and reads it until it ends.
-func (s *Streamer) listen(ctx context.Context, sub *streamSub) error {
+func (s *Streamer) listen(ctx context.Context, sub *streamSub) (err error) {
 	if !strings.HasPrefix(sub.eventsURL, streamHost) {
 		return errSubEnded // never send the token elsewhere
 	}
@@ -752,12 +887,17 @@ func (s *Streamer) listen(ctx context.Context, sub *streamSub) error {
 	}
 	token, err := s.tokenFor("")
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errNoToken, err)
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	idle := time.AfterFunc(streamIdle, cancel) // no heartbeat: a dead connection
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	idle := time.AfterFunc(streamIdle, func() { cancel(errSilent) }) // no heartbeat: a dead connection
 	defer idle.Stop()
+	defer func() {
+		if err != nil && context.Cause(ctx) == errSilent {
+			err = errSilent // not the "context canceled" it shows as
+		}
+	}()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, sub.eventsURL, nil)
 	if err != nil {
 		return err
@@ -775,7 +915,7 @@ func (s *Streamer) listen(ctx context.Context, sub *streamSub) error {
 	case resp.StatusCode == http.StatusOK:
 	case resp.StatusCode == http.StatusUnauthorized:
 		s.tokenFor(token) // a new token for the next attempt
-		return errors.New("HTTP 401")
+		return streamStatus(resp.StatusCode)
 	case resp.StatusCode == http.StatusNotFound:
 		return errSubEnded
 	case resp.StatusCode == http.StatusForbidden:
@@ -786,9 +926,10 @@ func (s *Streamer) listen(ctx context.Context, sub *streamSub) error {
 	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
 		return retryAfterOf(resp, 0)
 	default:
-		return fmt.Errorf("HTTP %d", resp.StatusCode)
+		return streamStatus(resp.StatusCode)
 	}
 	sub.openSince.Store(time.Now().UnixNano())
+	s.lost.opened(sub.pr)
 	return readSSE(resp.Body, func() { idle.Reset(streamIdle) }, func(e sseEvent) error {
 		return s.handle(ctx, sub, e)
 	})
@@ -804,7 +945,7 @@ func retryAfterOf(resp *http.Response, least time.Duration) error {
 		wait = max(wait, time.Until(time.Unix(reset, 0)))
 	}
 	if wait <= 0 {
-		return fmt.Errorf("HTTP %d", resp.StatusCode)
+		return streamStatus(resp.StatusCode)
 	}
 	return retryAfter(min(wait, time.Hour))
 }

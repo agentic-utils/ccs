@@ -134,7 +134,7 @@ func TestFoldKeepsTriggerAndSkipsSingleSteps(t *testing.T) {
 }
 
 func TestFoldedPreviewResumesAsItWouldBuild(t *testing.T) {
-	for seed := range uint64(60) {
+	parallelSeeds(t, 60, func(t *testing.T, seed uint64) {
 		r := rand.New(rand.NewPCG(seed, 3))
 		c := transcript.Conversation{SessionID: "s", FoldSteps: true}
 		at := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
@@ -149,7 +149,7 @@ func TestFoldedPreviewResumesAsItWouldBuild(t *testing.T) {
 				t.Fatalf("seed %d step %d: resumed folded preview differs from a full build:\n%q\n%q", seed, step, got, want)
 			}
 		}
-	}
+	})
 }
 
 func TestFoldedLazyPreviewMatchesWholeBuild(t *testing.T) {

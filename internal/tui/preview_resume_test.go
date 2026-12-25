@@ -68,7 +68,7 @@ func growing(r *rand.Rand, c *transcript.Conversation, t *time.Time, steps int) 
 }
 
 func TestPreviewResumesAsItWouldBuild(t *testing.T) {
-	for seed := range uint64(60) {
+	parallelSeeds(t, 60, func(t *testing.T, seed uint64) {
 		r := rand.New(rand.NewPCG(seed, 1))
 		c := transcript.Conversation{SessionID: "s"}
 		at := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
@@ -83,6 +83,18 @@ func TestPreviewResumesAsItWouldBuild(t *testing.T) {
 				t.Fatalf("seed %d step %d: resumed preview differs from a full build:\n%q\n%q", seed, step, got, want)
 			}
 		}
+	})
+}
+
+// parallelSeeds runs check for each seed below n, in parallel with each other
+// only: the test calling it is not parallel itself, so no other runs (and swaps
+// a stub) until they end. check must swap none.
+func parallelSeeds(t *testing.T, n uint64, check func(t *testing.T, seed uint64)) {
+	for seed := range n {
+		t.Run(fmt.Sprint("seed ", seed), func(t *testing.T) {
+			t.Parallel()
+			check(t, seed)
+		})
 	}
 }
 

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -24,6 +25,40 @@ func launchCmd(o sessions.LaunchOpts) tea.Cmd {
 	return func() tea.Msg {
 		l, err := sessions.LaunchSession(o)
 		return launchDoneMsg{o.Name, l, err}
+	}
+}
+
+// newSession is the session ^X N started last, to select once it is listed:
+// the next thing typed is most likely for it. Pressing any key first drops it,
+// so the selection never moves from under one being typed.
+type newSession struct {
+	name string
+	at   time.Time // the Enter that started it
+}
+
+// newSessionMax is how long a launch may take to be listed and still be
+// selected.
+const newSessionMax = 2 * time.Minute
+
+// selectNew selects the session of m.newest once it is listed, from Update.
+func (m *model) selectNew() {
+	n := m.newest
+	if n.name == "" {
+		return
+	}
+	if m.lastKeyAt.After(n.at) || time.Since(n.at) > newSessionMax || m.needs != nil || m.prScr != nil || m.popupOpen() {
+		m.newest = newSession{}
+		return
+	}
+	for id, live := range m.live {
+		if !live || m.chatStatus[id].Name != n.name {
+			continue
+		}
+		if _, listed := m.itemAt(id); listed {
+			m.newest = newSession{}
+			m.selectSession(id)
+			return
+		}
 	}
 }
 

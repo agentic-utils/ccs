@@ -291,6 +291,7 @@ type model struct {
 	autoTickArmed     bool         // an autoUpdateTick is on its way (armAutoTick keeps it to one)
 	autoInstalling    bool         // this install started on its own: the new ccs says so
 	lastKeyAt         time.Time    // the last key press, for "away"
+	newest            newSession   // what ^X N started, to select once listed (selectNew)
 	usedAt            time.Time    // the last key, mouse report or focus, and startup: idle (idle.go) counts from it
 	liveGen, chatGen  int          // the live and fast tick chains running now (idle.go)
 	updatedFrom       string       // started after updating itself from this version: the popup says so
@@ -1921,6 +1922,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		len(m.filtered) == 0 && len(n.filtered) > 0) {
 		n.firstSearchResult()
 	}
+	n.selectNew()
 	if n.needs != nil && (!still || minute != n.needs.minute) {
 		n.needs.minute = minute
 		n.syncNeeds()
@@ -3534,6 +3536,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					saveSettings(m.settings())
 				}
 				m.note("Starting " + m.launchName + " (" + a.label + ")…")
+				m.newest = newSession{name: m.launchName, at: m.lastKeyAt}
 				return m, launchCmd(launchOptsFor(a, m.launchName, v, m.launchCwd))
 			case "esc", "ctrl+c":
 				m.launchStep = 0

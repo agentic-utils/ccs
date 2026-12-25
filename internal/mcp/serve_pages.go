@@ -164,9 +164,7 @@ label.field{display:block;margin:14px 0 6px;font-weight:600}
 {{define "triage"}}{{template "head" .}}
 {{with .Body.Away}}<a class="card" href="{{$.Base}}/away"><div class="top"><span class="name">{{if .Now}}While you've been away{{else}}While you were away{{end}}</span><span class="age">{{.Took}}</span></div><div class="reason">{{.Line}}</div></a>{{end}}
 <h2>Needs you{{if .Body.Needs}} · {{len .Body.Needs}}{{end}}</h2>
-{{range .Body.Needs}}{{if .URL}}<a class="card need" href="{{.URL}}" rel="noopener noreferrer" target="_blank">{{template "need" .}}</a>
-{{else if .Session}}<a class="card need{{if eq .Tag "Question"}} hold{{end}}" href="{{$.Base}}/session?id={{.ID}}">{{template "need" .}}</a>
-{{else}}<div class="card need hold">{{template "need" .}}</div>{{end}}
+{{range .Body.Needs}}{{template "needCard" (needArgs . $.Base)}}
 {{else}}<p class="empty">Nothing needs you.</p>{{end}}
 {{with .Body.PRNote}}<p class="dim">{{.}}</p>{{end}}
 {{range .Body.Buckets}}<h2>{{.Title}} · {{len .Rows}}</h2>
@@ -181,12 +179,24 @@ label.field{display:block;margin:14px 0 6px;font-weight:600}
 {{define "need"}}<div class="top"><span class="tag">{{.Tag}}</span>{{if .Age}}<span class="age">{{.Age}}</span>{{end}}</div>
 <div class="name">{{.Name}}</div><div class="want">{{.Text}}</div>{{if .Do}}<div class="do">{{.Do}} →</div>{{else if .Where}}<div class="dim">{{.Where}}</div>{{end}}{{end}}
 
+{{define "needCard"}}{{/* one need: . is {N, Base} */}}{{if .N.URL}}<a class="card need" href="{{.N.URL}}" rel="noopener noreferrer" target="_blank">{{template "need" .N}}</a>
+{{else if .N.Session}}<a class="card need{{if eq .N.Tag "Question"}} hold{{end}}" href="{{.Base}}/session?id={{.N.ID}}">{{template "need" .N}}</a>
+{{else}}<div class="card need hold">{{template "need" .N}}</div>{{end}}{{end}}
+
+{{define "work"}}{{/* one piece of work: . is {W, Base} */}}<section class="card need"><div class="name">{{if .W.ID}}<a href="{{.Base}}/session?id={{.W.ID}}">{{.W.Subject}}</a>{{else}}{{.W.Subject}}{{end}}</div>
+{{if or (ne (len .W.PRs) 1) (not .W.Done)}}{{with .W.Facts}}<div class="dim">{{.}}</div>{{end}}{{end}}{{if not .W.Titled}}<div class="want">{{.W.Text}}</div>{{end}}
+{{if .W.PRs}}<ul class="facts-list">{{range .W.PRs}}<li>{{if .URL}}<a href="{{.URL}}" rel="noopener noreferrer" target="_blank">{{.Name}}</a>{{else}}{{.Name}}{{end}} {{.Text}}</li>{{end}}</ul>{{end}}</section>
+{{end}}
+
 {{define "away"}}{{template "head" .}}{{with .Body.Away}}
 <h1>{{if .Now}}While you've been away{{else}}While you were away{{end}}</h1>
 <p class="dim">{{.Took}}, since {{.Since}}{{if .Now}}, when ccs on the Mac was last used{{end}}</p>
-{{if .Stuck}}<h2>Stuck</h2>{{range .Stuck}}<section class="card"><div class="name">{{.Why}}</div><div class="want dim">{{range $i, $n := .Names}}{{if $i}}, {{end}}{{$n}}{{end}}</div></section>{{end}}{{end}}
-{{if .Merged}}<h2>Merged · {{len .Merged}}</h2><section class="card rows">{{range .Merged}}<div><b>{{.Name}}</b>{{if .Text}}<span>{{.Text}}</span>{{end}}</div>{{end}}</section>{{end}}
-{{if .Finished}}<h2>Finished · {{len .Finished}}</h2><section class="card rows">{{range .Finished}}<div><b>{{.Name}}</b>{{if .Text}}<span>{{.Text}}</span>{{end}}</div>{{end}}</section>{{end}}
+{{with $.Body.Page}}{{if .Needs}}<h2>Needs you · {{len .Needs}}{{if .More}} of {{add (len .Needs) .More}}{{end}}</h2>{{range .Needs}}{{template "needCard" (needArgs . $.Base)}}{{end}}
+{{if .More}}<p><a href="{{$.Base}}/">{{.More}} more on the sessions page</a></p>{{end}}{{end}}
+{{if .Stuck}}<h2>Stuck</h2><section class="card rows">{{range .Stuck}}<div><b>{{.Why}}</b><span>{{range $i, $n := .Names}}{{if $i}}, {{end}}{{$n}}{{end}}</span></div>{{end}}</section>{{end}}
+{{if .Works}}<h2>Done · {{.Works}}</h2>{{range .Shown}}{{template "work" (workArgs . $.Base)}}{{end}}
+{{if .Rest}}<details class="actions"><summary>{{len .Rest}} more</summary>{{range .Rest}}{{template "work" (workArgs . $.Base)}}{{end}}</details>{{end}}{{end}}{{end}}
+{{if .Quiet}}<p class="dim">{{.Quiet}} other {{if eq .Quiet 1}}session{{else}}sessions{{end}} finished without saying what came of it.</p>{{end}}
 {{if not .Line}}<p class="empty">Nothing merged, finished or got stuck.</p>{{end}}
 {{if .Gap}}<p class="dim">ccs watch wasn't running for {{.Gap}} of this, so some of what happened may be missing.</p>{{end}}
 {{if .Cut}}<p class="dim">Too much happened to read it all: the oldest is left out.</p>{{end}}

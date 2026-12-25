@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentic-utils/ccs/internal/mcp"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
@@ -95,9 +96,11 @@ func TestLapsedLoginsOnNeedsScreen(t *testing.T) {
 	if _, text = texts(); len(text) != 2 || text[0] != text[1] || !strings.Contains(text[0], "in one of the 2 it stopped, then send each a message") {
 		t.Errorf("two on one login: %q", text)
 	}
-	if n := m.awayNeeds(); !strings.Contains(n, "2 sessions with a lapsed login · 1 session stuck") {
-		t.Errorf("the away popup counts them apart: %q", n)
+	m.showAway(&awaySummary{Stuck: []mcp.AwayStuck{{Why: "login expired", Names: []string{"failed", "gone-by-now"}}}})
+	if l := strip2(strings.Join(m.awayLines(100), "\n")); strings.Count(l, "Login lapsed") != 2 || !strings.Contains(l, "needs you  4") {
+		t.Errorf("the away popup lists them:\n%s", l)
 	}
+	m.away.open = false
 	m.openNeeds()
 	if h := strip2(m.needsHeading(200)); !strings.Contains(h, "2 logins lapsed") {
 		t.Errorf("heading %q", h)

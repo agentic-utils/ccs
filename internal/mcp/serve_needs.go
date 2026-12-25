@@ -269,8 +269,11 @@ func awayViewOf(a AwaySummary, now bool) *awayView {
 	for _, p := range []struct {
 		n    int
 		what string
-	}{{len(a.Merged), "merged"}, {len(a.Finished), "finished"}, {stuck, "stuck"}} {
+	}{{len(a.Works()), "done"}, {len(a.Merged), "merged"}, {stuck, "stuck"}} {
 		if p.n > 0 {
+			if p.what == "merged" {
+				p.what = map[bool]string{true: "PR merged", false: "PRs merged"}[p.n == 1]
+			}
 			parts = append(parts, fmt.Sprintf("%d %s", p.n, p.what))
 		}
 	}
@@ -312,13 +315,58 @@ func (k *serveLook) awayLook() AwayLook {
 	return out
 }
 
+// awayPageView is what the away page draws besides the summary: what needs
+// the user now, then what got done, the rest of each a tap away.
+type awayPageView struct {
+	Needs       []needCard
+	More        int // needs not shown, on the sessions page
+	Stuck       []AwayStuck
+	Works       int
+	Shown, Rest []AwayWork
+}
+
+const (
+	awayPageNeeds = 4
+	awayPageWorks = 8
+)
+
 func (s *server) awayPage(w http.ResponseWriter, r *http.Request) {
 	k, err := s.look(r.Context())
 	if err != nil {
 		s.fail(w, r, http.StatusInternalServerError, "couldn't read sessions: "+err.Error())
 		return
 	}
-	s.render(w, r, "away", map[string]any{"Away": s.away(k), "look": k})
+	a := s.away(k)
+	body := map[string]any{"Away": a, "look": k}
+	if a != nil {
+		p := awayPageView{Needs: s.needCards(k)}
+		p.More = max(len(p.Needs)-awayPageNeeds, 0)
+		p.Needs = p.Needs[:len(p.Needs)-p.More]
+		waiting := map[string]bool{}
+		for _, n := range k.needs {
+			waiting[n.Name] = true
+		}
+		for _, g := range a.Stuck { // but what needs you says already
+			g.Names = slices.DeleteFunc(slices.Clone(g.Names), func(n string) bool { return waiting[n] })
+			if len(g.Names) > 0 {
+				p.Stuck = append(p.Stuck, g)
+			}
+		}
+		listed := map[string]bool{}
+		for _, c := range k.convs {
+			listed[c.SessionID] = true
+		}
+		works := slices.Clone(a.Works())
+		for i := range works {
+			if !listed[works[i].ID] {
+				works[i].ID = "" // no page to open
+			}
+		}
+		p.Works = len(works)
+		p.Shown, p.Rest = AwayPick(works, awayPageWorks)
+		body["Page"] = p
+	}
+	s.render(w, r, "away", body)
 }
 
 // needsCount is how many things need the user, for the bar's badge: the

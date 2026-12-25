@@ -149,6 +149,7 @@ func TestMain(m *testing.M) {
 	agyHooksOutOfDate = func() []string { return nil }
 	codexHookOn = func() bool { return false } // never the real Codex hooks.json
 	proc.PsAll = func() (string, error) { return "", nil }
+	sessions.ClaudeEnv = func(int) (map[string]string, bool) { return nil, false } // a made-up pid may be a real process
 	proc.Argv = func(int) ([]string, error) { return nil, errors.New("no process arguments in tests") }
 	serveStatus = func() mcp.ServiceStatus { return mcp.ServiceStatus{} } // never launchd
 	mcp.Launchctl = func(...string) (string, error) { return "", errors.New("tests run no launchctl") }
@@ -366,4 +367,18 @@ func runAcct(t *testing.T, m model, msg tea.Msg) model {
 func rowText(m model, it listItem, selected bool) string {
 	r := m.sidebarRow(it, selected, 80)
 	return r[0] + "\n" + r[1]
+}
+
+// writtenHere gives session id a transcript in the projects folder ccs reads.
+func writtenHere(t *testing.T, id string) {
+	t.Helper()
+	root, old := t.TempDir(), transcript.GetProjectsDir
+	t.Cleanup(func() { transcript.GetProjectsDir = old })
+	transcript.GetProjectsDir = func() string { return root }
+	if err := os.MkdirAll(filepath.Join(root, "-made-up"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "-made-up", id+".jsonl"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 }

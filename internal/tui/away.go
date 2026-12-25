@@ -793,6 +793,14 @@ func awayCell(name string, col int) string {
 	return github.PadTo(ansi.Truncate(name, col, "…"), col)
 }
 
+// awayHasMore: a would change what is shown: rows or names are left out, or
+// a text is cut short.
+func (m model) awayHasMore(width int) bool {
+	other := m
+	other.away.all = !m.away.all
+	return !slices.Equal(m.awayLines(width), other.awayLines(width))
+}
+
 // awayHints is the popup's keys, on as many rows as width needs.
 func (m model) awayHints(width int) []string {
 	all, auto := "show all", "don't open by itself"
@@ -802,7 +810,11 @@ func (m model) awayHints(width int) []string {
 	if m.away.off {
 		auto = "open by itself again"
 	}
-	pairs := []string{keyEnter + "/" + keyEsc, "close", "a", all, "s", auto}
+	pairs := []string{keyEnter + "/" + keyEsc, "close"}
+	if m.awayHasMore(width) {
+		pairs = append(pairs, "a", all)
+	}
+	pairs = append(pairs, "s", auto)
 	if len(m.awayLines(width)) > m.height-8 {
 		pairs = append(pairs, "↑↓", "scroll")
 	}

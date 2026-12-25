@@ -123,7 +123,7 @@ func (m *model) togglePin() {
 	}
 	c := m.filtered[m.cursor].conv
 	id := c.SessionID
-	m.rememberMarks()
+	before := slices.Clone(m.marks.Pinned)
 	what := "pinned it"
 	if i := m.pinIndex(id); i >= 0 {
 		m.marks.Pinned = slices.Delete(m.marks.Pinned, i, i+1)
@@ -133,7 +133,7 @@ func (m *model) togglePin() {
 	}
 	m.marks.save()
 	m.sortList()
-	m.changedMarks(what)
+	m.pinsChanged(before, what)
 }
 
 // movePin (Alt+↑/↓) moves the selected pinned session up or down among the
@@ -147,10 +147,10 @@ func (m *model) movePin(by int) {
 	if j := i + by; i < 0 || j < 0 || j >= len(m.marks.Pinned) {
 		return
 	}
-	m.rememberMarks()
+	before := slices.Clone(m.marks.Pinned)
 	p := m.marks.Pinned
 	p[i], p[i+by] = p[i+by], p[i]
 	m.marks.save()
 	m.sortList()
-	m.changedMarks(map[int]string{-1: "moved it up", 1: "moved it down"}[by])
+	m.pinsChanged(before, map[int]string{-1: "moved it up", 1: "moved it down"}[by])
 }

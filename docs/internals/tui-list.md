@@ -79,13 +79,15 @@ read_before: changing the list: order, rows, marks, sections, pins, nesting, sid
 
 ## Back, forward and undo: history.go
 
-- `history.go` - back and forward through selections, and undo for quick mark changes.
+- `history.go` - back and forward through selections, and undo.
 - `noteHistory` (from `Update`, after `autoSelect`) records the selected session in `m.hist` (`selHistory`, by session id, at most `histMax` 50): a step (`histStep`: the arrow and page keys, the wheel, typing that changes the search) within `histRest` (1s) of the last step replaces it, so a run of steps is one entry where it rests, while a jump (Tab, a click, ^O's links, auto-select, anything else) is always its own
 - a run back to where it began collapses, and a new selection after going back drops what was forward.
 - `historyMove` (Alt+← / Alt+→, only while the box being typed into is empty, as ? is; after text they are word moves) skips sessions no longer in `m.items` and goes through `selectSession`, which clears a search hiding it.
-- Undo: pin, unpin and a pin move call `rememberMarks` before and `changedMarks` after (a copy of `Pinned` in `m.undo`; a change that changed nothing drops it), which notes what happened and `^Z undo`
-- `undoKey` (^Z, free since bubbletea's raw mode delivers it as a key and ccs never suspends) puts them back exactly within `undoWindow` (10s), one level only, else says there is nothing to undo.
-- Delete, prune, kill and restart ask first and aren't undoable
+- Undo: whatever acts without asking calls `didUndoable` with what it did and how to take it back. The step holds the session or PR it was about, never "the selected one". Pins go through `pinsChanged`.
+- `undoKey` (^Z, free since bubbletea's raw mode delivers it as a key and ccs never suspends) takes back the latest step, then the one before (at most `undoMax`, for `undoWindow`, 10 minutes).
+- The title row names the step ^Z would take back (`undoHint`, in the title rather than the hints, which go first on a narrow terminal). Steps expire only in the live tick (`expireUndos`), so ^Z never does something other than what is on screen.
+- Steps are in memory: after a restart, an update's included, `ccs bin` still has what was deleted.
+- Prune and kill ask first and aren't undoable
 
 ## Spawned sessions
 

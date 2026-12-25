@@ -111,7 +111,7 @@ func TestUndoPin(t *testing.T) {
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlZ})
 	if !strings.Contains(m.noteMsg, "nothing to undo") {
-		t.Errorf("one level only: %q", m.noteMsg)
+		t.Errorf("nothing before it: %q", m.noteMsg)
 	}
 }
 
@@ -163,7 +163,11 @@ func TestUndoAfterTheWindowDoesNothing(t *testing.T) {
 	if len(m.marks.Pinned) != 1 {
 		t.Fatal("not pinned")
 	}
-	m.undo.at = time.Now().Add(-undoWindow - time.Second)
+	m.expireUndos(time.Now())
+	if len(m.undos) != 1 {
+		t.Fatal("within the window it can be undone")
+	}
+	m.expireUndos(time.Now().Add(undoWindow + time.Second))
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlZ})
 	if len(m.marks.Pinned) != 1 {
 		t.Error("past the window, ^Z changes nothing")

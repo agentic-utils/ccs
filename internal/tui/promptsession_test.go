@@ -48,22 +48,30 @@ func resumedElsewhere(t *testing.T, m model, title string) model {
 	return m
 }
 
-// A delete, prune or rename asked about one session acts on that one, though
-// the list is sorted again before the answer.
+// A delete, prune or rename acts on the session it was pressed on, as does
+// undoing it, though the list is sorted again meanwhile.
 func TestPromptKeepsItsSessionWhenTheListMoves(t *testing.T) {
 	t.Run("delete", func(t *testing.T) {
 		m, path := promptModel(t)
 		files, _ := filepath.Glob(filepath.Join(filepath.Dir(path("x")), "*.jsonl"))
-		m, _ = chord(m, "d")
-		m = resumedElsewhere(t, m, "extra-06")
-		if v := strip2(m.View()); !strings.Contains(v, `Delete conversation "extra-03"?`) {
-			t.Errorf("the question is still about extra-03:\n%s", v)
-		}
-		m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
-		for _, f := range files {
-			if _, err := os.Stat(f); (err != nil) != (f == path("extra-03")) {
-				t.Errorf("%s: %v, and only extra-03 should be deleted", filepath.Base(f), err)
+		only := func(gone bool) {
+			t.Helper()
+			for _, f := range files {
+				if _, err := os.Stat(f); (err != nil) != (gone && f == path("extra-03")) {
+					t.Errorf("%s: %v, and only extra-03 should be deleted (%v)", filepath.Base(f), err, gone)
+				}
 			}
+		}
+		m, _ = chord(m, "d")
+		only(true)
+		live, stats := maps.Clone(m.live), maps.Clone(m.chatStatus) // the rows move before the undo
+		live["extra-06-id"], stats["extra-06-id"] = true, sessions.SessionStat{Status: "idle"}
+		res, _ := m.Update(liveMsg{live: live, stats: stats, gen: m.gen})
+		m, cmd := ctrlZ(res.(model))
+		m = runCmd(t, m, cmd)
+		only(false)
+		if m.selectedSession() != "extra-03-id" {
+			t.Errorf("back and selected: on %s", m.selectedSession())
 		}
 	})
 	t.Run("rename", func(t *testing.T) {

@@ -11,7 +11,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
 - ccs's own actions are chords, Claude Code's own pattern for app actions, under two prefixes (`chordX`, `chordT`, `chording()`; `k = "^x <key>"` or `"^t <letter>"`; the second key may be held with Ctrl, so ^X ^S is ^X S and ^T ^A is ^T A, except ^X ^C, which interrupts (^X C is the closed fold); an unknown chord does nothing, never edits text, and ^T never edits a box).
 - ^X then a key acts on the selected session:
   - ^X C closed (the closed sessions under the selected session's fold)
-  - ^X D delete
+  - ^X D delete (into the bin)
   - ^X E edit its name
   - ^X F full details
   - ^X K kill (see 1)
@@ -62,7 +62,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
   - PgUp/PgDn scroll
   - Shift+↑/↓ the oldest / newest message
   - Alt+←/→ back / forward through the sessions selected (only on an empty box, as ?; with text they move by word)
-  - ^Z undo the last quick mark change (history.go) (no End or Home: Mac keyboards lack them, and in a box they move the cursor)
+  - ^Z undo the last change made without asking (history.go) (no End or Home: Mac keyboards lack them, and in a box they move the cursor)
   - Alt+↑/↓ move a pinned session
   - (1) board.go, prscreen.go
     - a single key by the maintainer's choice, not a ^T chord: it is the view reached for most across sessions, so it takes one press.
@@ -80,7 +80,8 @@ read_before: changing any key, chord, hint, --help or ? popup entry
     - clears a search hiding it
     - with none it says "nothing needs you" and does nothing else
 - The rule, stated at the top of the ? popup and --help (`keyRule`): single keys act now and leave nothing behind
-- a chord changes something that stays (a mark, a setting, a file, whether a session runs), ^X for the selected session and ^T for views and tools, and the ones that can't be undone (^X D delete, ^X K stop, ^X X prune) ask y/n first.
+- a chord changes something that stays (a mark, a setting, a file, whether a session runs), ^X for the selected session and ^T for views and tools.
+- Ask only when the result can't be taken back and matters: ^X K stop and ^X X prune ask y/n first; ^X D delete and the pins happen at once, and ^Z takes them back.
 - ^X R restarts at once without asking, by the user's choice, since it resumes the same conversation.
 - The exception is ^X ^C, Ctrl+B and ^X S on a busy session: they mirror Claude Code's own keys for a running turn, which don't ask, so they act at once (every guard in `turnRefusal` and `turnKeyNow` still applies).
 - A new action is a chord: ^X when it acts on the selected session, ^T when it is a view, a setting or a tool, with a letter that starts its word

@@ -122,6 +122,7 @@ func (m *model) startRefresh(early bool) tea.Cmd {
 	m.refreshStarted = time.Now()
 	reload, gen := m.reload, m.gen
 	return func() tea.Msg {
+		sweepBin(time.Now())
 		items, err := reload()
 		if err == nil {
 			recordBranchParents(items) // first: a branch's copied brief may name an older parent

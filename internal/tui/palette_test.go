@@ -89,16 +89,15 @@ func TestPaletteListsOnlyWhatApplies(t *testing.T) {
 	}
 }
 
-func TestPaletteActionsThatAskStillAsk(t *testing.T) {
-	m := paletteModel(t)
+// An action run from the palette does what its key does: deleting moves the
+// conversation to the bin, and ^Z brings it back.
+func TestPaletteDeletesAsTheKeyDoes(t *testing.T) {
+	m, paths := binModel(t, "alpha")
 	m, _ = chordT(m, "f")
-	m = typeIn(m, "delete transcript")
+	m = typeIn(m, "delete it")
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
-	if !m.confirmDelete {
-		t.Error("^X D from the palette asks y/n first, as the key does")
-	}
-	if len(m.items) != 1 {
-		t.Error("nothing is deleted before y")
+	if len(m.items) != 0 || exists(paths["alpha"]) || !strings.Contains(m.noteMsg, "^Z undo") {
+		t.Errorf("not deleted from the palette: %d listed, note %q, error %q", len(m.items), m.noteMsg, m.errorMsg)
 	}
 }
 

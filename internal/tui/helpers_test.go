@@ -100,6 +100,7 @@ func TestMain(m *testing.M) {
 	sessions.HostProcOf = func(int) *sessions.HostProc { return nil } // never this machine's terminals
 	previewDebounce = 0                                               // tests check the preview right after moving
 	state.SettingsPath = filepath.Join(dir, "settings.json")
+	transcript.BinDir = func() string { return filepath.Join(dir, "bin") }                       // never the machine's bin
 	state.SleepClock = func() (time.Duration, time.Duration, bool) { return 0, time.Hour, true } // never this machine's sleeps
 	state.MarksPath = filepath.Join(dir, "sessions.json")
 	sessions.HostOf = func(int, string) string { return "" }                                // every session in a terminal, wherever the tests run

@@ -73,6 +73,7 @@ The full list of flags and keys is in [Usage](docs/usage.md).
 - Let Claude, Codex or agy search and read your earlier sessions, and message each other, over MCP ([MCP](docs/mcp.md))
 - Record which session owns each Slack thread ([Slack](docs/slack.md))
 - Use ccs from a browser on this Mac or your phone ([Browser](docs/browser.md), [Using ccs remotely](docs/remote.md))
+- See which sessions use up your Claude allowance, and whether it lasts until it resets ([Sessions](docs/sessions.md#where-your-claude-allowance-goes))
 - Shrink bloated conversation files losslessly ([Pruning](docs/pruning.md))
 - One screen (`Ctrl+T Y`) listing everything that waits on you, to answer, reply to or merge from ([Keybindings](docs/usage.md#keybindings))
 - A searchable record of what you and your agents decided, with the options and the reasons (`Ctrl+T D`, [Keybindings](docs/usage.md#keybindings))

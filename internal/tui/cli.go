@@ -101,6 +101,9 @@ Usage: ccs [filter] [-- claude-flags...]
                             and since when, its question, last API error, PRs, background tasks and subagents
                             --triage: each in one bucket (waiting_on_user, working, waiting_on_external,
                             done, stalled, idle) with why, its open PRs and next wake-up
+       ccs usage [--period week|window|today] [--trees] [--session NAME] [--json]
+                            Where your Claude allowance goes: how full the weekly and 5-hour limits are,
+                            whether they last, and which sessions used the most (an estimate)
        ccs wait-until <time> [why]
                             Mark the session running it as waiting on purpose until a time (90m, 2h, 3d,
                             2026-12-10, "2026-12-10 14:00", 14:00): triage calls it waiting_on_external and
@@ -391,6 +394,11 @@ Key bindings:
                   e edits its setup)
   Ctrl+T Q        Record a CPU profile, for when ccs feels slow; again to stop
                   (or set CCS_CPUPROFILE=path; ccs profile records one without you)
+  Ctrl+T E        Where your Claude allowance goes: whether the weekly and
+                  5-hour limits last until they reset, and what used the
+                  most, by orchestrator or (s) each session by itself, this
+                  week, this 5-hour window or today (Tab), with why and what
+                  would make it cheaper; Enter goes to the session
   Ctrl+T F        Commands: every action that works now, filtered as you
                   type (the search's word rule); enter runs it on the
                   selection as its key would, y/n included; esc or Ctrl+T F
@@ -535,6 +543,7 @@ func Main(v string) {
 	if len(args) > 0 && args[0] == "watch" {
 		github.SessionTick = func(o github.SessionTickOpts) error {
 			err := mcp.WatchSessions(o)
+			keepUsage(o.Stopping)
 			keepDecisions(o.Stopping) // last: the first run reads the whole history, about 10 seconds
 			return err
 		}
@@ -557,6 +566,9 @@ func Main(v string) {
 	}
 	if len(args) > 0 && args[0] == "orchestrator-report" {
 		os.Exit(mcp.RunReport(args[1:], os.Stdout, os.Stderr))
+	}
+	if len(args) > 0 && args[0] == "usage" {
+		os.Exit(mcp.RunUsage(args[1:], refreshAllowance, os.Stdout, os.Stderr))
 	}
 	if len(args) > 0 && args[0] == "tree-stats" {
 		os.Exit(mcp.RunTreeStats(args[1:], os.Stdout, os.Stderr))
@@ -990,7 +1002,7 @@ var cliCommands = map[string]stats.Feature{
 	"close": "cli.close", "restart": "cli.restart", "switch": "cli.switch", "link": "cli.link", "watch": "cli.watch",
 	"claim": "cli.claim", "claims": "cli.claims", "review": "cli.review", "prs": "cli.prs",
 	"orchestrator-report": "cli.orchestrator_report", "decisions": "cli.decisions", "depends": "cli.depends", "profile": "cli.profile",
-	"sessions": "cli.sessions", "stats": "cli.stats", "list-notices": "bg.list_notices",
+	"sessions": "cli.sessions", "usage": "cli.usage", "stats": "cli.stats", "list-notices": "bg.list_notices",
 	"wait-until": "cli.wait_until", "tree-stats": "cli.tree_stats", "pane-keeper": "bg.pane_keeper",
 }
 

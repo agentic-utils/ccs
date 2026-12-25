@@ -11,9 +11,12 @@ import (
 // readDecisions brings the decisions record up to date. Stubbed in tests.
 var readDecisions = decisions.Read
 
-// readDecisionsCmd does so off the UI goroutine, with each scheduled scan.
-func readDecisionsCmd() tea.Msg {
+// readRecordsCmd brings the records made from transcripts up to date, the
+// decisions and what each session used, off the UI goroutine with each
+// scheduled scan. One after the other: each has readers of its own.
+func readRecordsCmd() tea.Msg {
 	defer transcript.RecoverWorker()
+	keepUsage(nil)
 	keepDecisions(nil)
 	return nil
 }

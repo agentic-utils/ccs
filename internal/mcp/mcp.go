@@ -320,6 +320,18 @@ var mcpTools = []map[string]any{
 		},
 	},
 	{
+		"name":        "session_usage",
+		"description": "Where the Claude allowance goes (as ccs usage): how full the account's weekly and 5-hour limits are, by Claude's own figures, whether they last at the present pace, and what each session used. By default your own session and every session below it, so an orchestrator can watch its tree; all lists every session. Each session's figure is an estimate: its share of the use ccs can see in this computer's transcripts, never a share of the allowance, and nothing from claude.ai chats, cloud sessions or other computers is in it. Your own session's part says what made it expensive (a long conversation re-read at every step, turns started by notices, the conversation sent again after an hour idle, subagents) and what would make it cheaper.",
+		"inputSchema": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"session": map[string]any{"type": "string", "description": "this session (its name or id) and those below it; default your own"},
+				"all":     map[string]any{"type": "boolean", "description": "every session instead; default false"},
+				"period":  map[string]any{"type": "string", "enum": []string{"week", "window", "today"}, "description": "week: since the weekly limit reset (the default); window: this 5-hour limit; today"},
+			},
+		},
+	},
+	{
 		"name":        "child_notices",
 		"description": "Turn child-turn notices on or off for an orchestrator (as ccs hook child-notices on|off). With ccs's Stop hook installed (ccs hook install), you get an automatic notice from \"ccs hook\" when a session you launched or adopted finishes a turn worth telling: it waits on the user, is stalled or done, hit an API error, or opened or merged a PR in that turn. The notice leads with why, then its bucket, its last message cut to 300 characters and its open PRs. A routine turn (idle after ordinary work, or waiting on CI, reviews, tasks or wake-ups), a turn started only by an automatic ccs notice, a turn that sent you a SendMessage, and the same news again within 30 seconds aren't told. Every decision, told or skipped and why, is a child_turn line in pr-events.jsonl. On by default.",
 		"inputSchema": map[string]any{
@@ -829,6 +841,9 @@ func Call(name string, raw json.RawMessage, load mcpSource) (string, error) {
 	}
 	if name == "orchestrator_report" {
 		return reportCall(raw)
+	}
+	if name == "session_usage" {
+		return usageCall(raw)
 	}
 	if name == "child_notices" {
 		return childNoticesCall(raw)

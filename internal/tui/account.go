@@ -23,8 +23,11 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/proc"
+	"github.com/agentic-utils/ccs/internal/sessions"
+	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/stats"
 	"github.com/agentic-utils/ccs/internal/transcript"
+	"github.com/agentic-utils/ccs/internal/usage"
 )
 
 // The search row's account and allowance, and the account switcher (^T U).
@@ -61,12 +64,7 @@ type allowanceMsg struct {
 // its organisation as cswap shows it ("me@x.com [Org]"): one email can be in
 // several organisations, and the allowance is the organisation's.
 var accountEmail = func() string {
-	path := filepath.Join(claudeConfigHome(), ".claude.json")
-	if os.Getenv("CLAUDE_CONFIG_DIR") == "" {
-		home, _ := os.UserHomeDir()
-		path = filepath.Join(home, ".claude.json")
-	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(sessions.DefaultClaudeJSON())
 	if err != nil {
 		return ""
 	}
@@ -200,6 +198,32 @@ func fetchAllowance(now time.Time) ([]allowanceLimit, error) {
 	return body.Limits, nil
 }
 
+// readAllowance is fetchAllowance, kept for ccs usage and ^T E: how the
+// percentages moved says whether they last.
+func readAllowance() ([]allowanceLimit, error) {
+	account := sessions.AccountKey(sessions.DefaultClaudeJSON())
+	limits, err := fetchAllowance(time.Now())
+	if err != nil || account == "" || sessions.AccountKey(sessions.DefaultClaudeJSON()) != account { // switched meanwhile: whose is it?
+		return limits, err
+	}
+	r := usage.Reading{At: time.Now(), Account: account}
+	for _, l := range limits {
+		at, _ := time.Parse(time.RFC3339, l.ResetsAt)
+		switch l.Kind {
+		case "session":
+			r.Session = usage.Limit{Percent: l.Percent, Resets: at}
+		case "weekly_all":
+			r.Week = usage.Limit{Percent: l.Percent, Resets: at}
+		}
+	}
+	if len(limits) > 0 {
+		if err := usage.NoteReading(r); err != nil {
+			state.LogActivity("usage: the allowance wasn't kept: %v", err)
+		}
+	}
+	return limits, nil
+}
+
 // allowanceCmd fetches the allowance at most once a minute.
 func (m *model) allowanceCmd() tea.Cmd {
 	if m.allowanceLoading || time.Since(m.allowanceAt) < allowanceRefresh {
@@ -213,7 +237,7 @@ func (m *model) allowanceCmd() tea.Cmd {
 				msg = allowanceMsg{err: fmt.Errorf("internal error, logged to %s", transcript.WorkerPanicLog())}
 			}
 		}()
-		limits, err := fetchAllowance(time.Now())
+		limits, err := readAllowance()
 		return allowanceMsg{limits, err, accountEmail()}
 	}
 }

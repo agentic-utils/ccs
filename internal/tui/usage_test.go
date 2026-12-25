@@ -1,0 +1,141 @@
+package tui
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/agentic-utils/ccs/internal/mcp"
+	"github.com/agentic-utils/ccs/internal/sessions"
+	"github.com/agentic-utils/ccs/internal/usage"
+)
+
+// usageFixture is an orchestrator with two workers and two sessions of
+// their own; "live" and "idle" are chatModel's.
+func usageFixture() mcp.UsageReport {
+	now := time.Date(2026, 11, 18, 12, 0, 0, 0, time.Local)
+	row := func(id string, cost float64, context int64, notice bool) usage.Row {
+		var r usage.Row
+		r.Session, r.At, r.Model, r.Notice = id, now.Add(-time.Hour).Unix(), "claude-opus-5-6", notice
+		r.Cost, r.Read, r.Replies, r.Turns, r.Context = cost, cost*0.7, 20, 8, 20*context
+		return r
+	}
+	return mcp.BuildUsage(mcp.UsageOpts{
+		Now: now,
+		Record: usage.Record{Names: map[string]usage.Name{
+			"o": {Name: "shop-orchestrator", Cwd: "/work/shop"}, "live": {Name: "till-fixes", Cwd: "/work/till"},
+			"w": {Name: "stock-count", Custom: true}, "x": {Name: "a-session-with-a-rather-long-name-that-goes-on"},
+		}, Rows: []usage.Row{row("o", 20, 300_000, true), row("live", 40, 350_000, false), row("w", 10, 40_000, false), row("x", 30, 50_000, false)}},
+		Reading: usage.Reading{At: now, Week: usage.Limit{Percent: 72, Resets: now.Add(72 * time.Hour)}, Session: usage.Limit{Percent: 12, Resets: now.Add(2 * time.Hour)}},
+		Parents: sessions.ParentsFile{Parents: map[string]sessions.ParentRec{
+			"till-fixes": {Child: "till-fixes", Parent: "shop-orchestrator", ParentID: "o"}, "stock-count": {Child: "stock-count", Parent: "shop-orchestrator", ParentID: "o"}}},
+		Live: map[string]sessions.LiveSession{"live": {PID: 1, Stat: sessions.SessionStat{Name: "till-fixes", Status: "busy"}}},
+	})
+}
+
+func openUsageModel(t *testing.T) model {
+	t.Helper()
+	old := usageReport
+	usageReport = func(map[string]sessions.LiveSession) (mcp.UsageReport, error) { return usageFixture(), nil }
+	t.Cleanup(func() { usageReport = old })
+	m, cmd := chordT(chatModel(t), "e")
+	if !m.usage.open || cmd == nil {
+		t.Fatal("^T E didn't open the usage popup")
+	}
+	res, _ := m.Update(cmd())
+	return res.(model)
+}
+
+func pressUsage(m model, keys ...string) model {
+	for _, k := range keys {
+		msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
+		for typ, name := range map[tea.KeyType]string{tea.KeyDown: "down", tea.KeyUp: "up", tea.KeyLeft: "left", tea.KeyRight: "right", tea.KeyTab: "tab", tea.KeyEnter: "enter", tea.KeyEsc: "esc"} {
+			if name == k {
+				msg = tea.KeyMsg{Type: typ}
+			}
+		}
+		m, _ = key(m, msg)
+	}
+	return m
+}
+
+func usageNames(m model) string {
+	var out []string
+	for _, r := range m.usage.rows() {
+		out = append(out, strings.Repeat(">", r.depth)+r.s.Name)
+	}
+	return strings.Join(out, " ")
+}
+
+func TestUsagePopup(t *testing.T) {
+	m := openUsageModel(t)
+	const long = "a-session-with-a-rather-long-name-that-goes-on"
+	if got := usageNames(m); got != "shop-orchestrator >till-fixes >stock-count "+long {
+		t.Fatalf("rows: %s", got)
+	}
+	screen := strip2(m.View())
+	for _, want := range []string{"Week: 72% used", "not of the allowance", "70%", "20% its own", "ccs can't see claude.ai chats", "turns started by notices"} {
+		if !strings.Contains(screen, want) {
+			t.Errorf("the popup lacks %q:\n%s", want, screen)
+		}
+	}
+	if got := usageNames(pressUsage(m, "left")); got != "shop-orchestrator "+long {
+		t.Errorf("closed: %s", got)
+	}
+	if m := pressUsage(m, "down", "left"); m.usage.sel != m.usage.rows()[0].s.Key {
+		t.Error("← on a session under an orchestrator goes up to it")
+	}
+	if got := usageNames(pressUsage(m, "s")); got != "till-fixes "+long+" shop-orchestrator stock-count" {
+		t.Errorf("each by itself: %s", got)
+	}
+	if m := pressUsage(m, "tab"); m.usage.period != mcp.UsageWindow || !strings.Contains(strip2(m.View()), "in this 5-hour window") {
+		t.Error("tab goes to the 5-hour window")
+	}
+	if m := pressUsage(m, "down", "enter"); m.usage.open || m.selectedID != "live" {
+		t.Errorf("enter goes to the session: open %v, on %s", m.usage.open, m.selectedID)
+	}
+	if m := pressUsage(m, "enter"); !m.usage.open || !strings.Contains(strip2(m.View()), "isn't in the list") {
+		t.Error("a session the list lacks says so")
+	}
+	if pressUsage(m, "esc").usage.open {
+		t.Error("esc closes it")
+	}
+}
+
+// Moving about never changes the popup's size, and it fits every screen.
+func TestUsagePopupFits(t *testing.T) {
+	m := openUsageModel(t)
+	for _, w := range []int{50, 80, 120, 200} {
+		for _, h := range []int{24, 50} {
+			m.width, m.height = w, h
+			m.usageMove(-10)
+			size := ""
+			for range 4 {
+				lines := strings.Split(m.usagePopup(), "\n")
+				wide := 0
+				for _, l := range lines {
+					wide = max(wide, ansi.StringWidth(l))
+				}
+				if wide > w || len(lines) > h {
+					t.Errorf("%dx%d: the popup is %dx%d", w, h, wide, len(lines))
+				}
+				if s := fmt.Sprint(wide, len(lines)); size != "" && s != size {
+					t.Errorf("%dx%d: the popup went from %s to %s", w, h, size, s)
+				} else {
+					size = s
+				}
+				if w >= 80 && !strings.Contains(strip2(strings.Join(lines, "\n")), m.usage.rows()[m.usage.at(m.usage.rows())].s.Name+" closed") && m.usage.sel != "name:till-fixes" && m.usage.sel != "live" {
+					t.Errorf("%dx%d: nothing says why %s", w, h, m.usage.sel)
+				}
+				if !strings.Contains(strip2(strings.Join(lines, "\n")), "› ") {
+					t.Errorf("%dx%d: the row under the cursor isn't on screen", w, h)
+				}
+				m.usageMove(1)
+			}
+		}
+	}
+}

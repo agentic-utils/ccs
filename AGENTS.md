@@ -50,7 +50,7 @@ Run it with `./ccs`; its flags are in `./ccs --help`, and the ones useful in dev
 
 - `main.go` at the root holds only `version` (set at build time by `-X main.version`) and `main()`, which calls `tui.Main(version)`, so `go install github.com/agentic-utils/ccs@latest` stays a one-liner.
 - The rest is under `internal/`, one package per area, following the Go team's [module layout](https://go.dev/doc/modules/layout) (no `pkg/`).
-- Each package imports only those listed before it: `state`, `proc`, `stats`, `profiling`, `transcript`, `decisions`, `sessions`, `github`, `selfupdate`, `mcp`, `tui`.
+- Each package imports only those listed before it: `state`, `proc`, `stats`, `profiling`, `transcript`, `decisions`, `usage`, `sessions`, `github`, `selfupdate`, `mcp`, `tui`.
 - Keep it simple: put new code in the package and file for its area.
 
 ## Conventions
@@ -93,6 +93,7 @@ Run it with `./ccs`; its flags are in `./ccs --help`, and the ones useful in dev
 - [Closing and handing over](docs/internals/close.md): read before changing `ccs close`, `close_session`, ^X K, ^X W or a handover. Files: sessions `close.go` `closed.go` `closegrace.go` `handover.go` `handover_receipt.go`; github `handover.go`
 - [Cloud sessions](docs/internals/cloud.md): read before changing `ccs launch --cloud` or cloud rows. Files: sessions `cloud.go`; transcript `cloudlaunch.go`; mcp `cloud.go`; tui `cloud.go`
 - [Accounts, cswap and the allowance](docs/internals/accounts.md): read before changing which account a session runs on, `--account`, or the search row's account. Files: sessions `account.go`; transcript `account.go`; tui `account.go`
+- [Where the Claude allowance goes](docs/internals/usage.md): read before changing how sessions' use is measured, `ccs usage`, `session_usage` or ^T E. Files: usage `usage.go` `read.go` `readings.go`; mcp `usage.go`; tui `usage.go`
 - [PRs: lookups, status and GitHub's limits](docs/internals/github.md): read before changing `internal/github/`, any call to GitHub, or how a PR's status is decided. Files: github `github.go` `ratelimit.go` `offline.go` `etag.go` `callcount.go` `claimedprs.go` `watchinfo.go` `required.go` `owners.go` `prtable.go` `prtext.go`; mcp `prtree.go`; tui `prs.go`
 - [ccs watch](docs/internals/watch.md): read before changing the PR watcher, its events, streams, nudges or launchd agent. Files: github `github.go` `streams.go` `catchup.go` `watchruns.go` `watch_cli.go` `watch_upgrade.go` `stop.go` `statusline.go` `subscriptions.go`; mcp `watch_service.go` `events.go`; state `watchstreams.go`
 - [PR and thread owners, merge order](docs/internals/claims.md): read before changing `ccs claim`, `ccs depends`, or who opened and merged a PR. Files: github `claimowner.go` `threads.go` `carry.go` `depends.go` `dependref.go` `local.go` `loops.go` `blockers.go`

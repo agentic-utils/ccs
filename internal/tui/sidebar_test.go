@@ -25,11 +25,12 @@ func TestSidebarWidthGrowsOnAWideTerminal(t *testing.T) {
 	}
 }
 
-// Short of room the grey row drops the context first, then the counts once
-// the project is down to projectMin, and the age always stays.
+// Short of room the grey row drops the context first, then once the project
+// is down to projectMin the todos and last the PRs, and the age always stays.
 func TestGreyRowDropsContextThenCounts(t *testing.T) {
 	w := ansi.StringWidth
-	age, ctx, project, cell := "5m", " · 92k ctx", " · demo-application-repo", "✓1 ◷2"
+	age, ctx, project, todos, prCount := "5m", " · 92k ctx", " · demo-application-repo", "☐ 7", "✓1 ◷2"
+	cell := todos + " " + prCount
 	full := age + ctx + project
 	stub := w(age) + w(" · ") + projectMin + w(cell) // the project at projectMin, with the counts
 	for _, c := range []struct {
@@ -41,10 +42,12 @@ func TestGreyRowDropsContextThenCounts(t *testing.T) {
 		{w(full) + w(cell), full, cell, "exactly fits"},
 		{w(full) + w(cell) - 1, age + project, cell, "the context goes first"},
 		{stub, age + project, cell, "the project may be cut to projectMin with the counts kept"},
-		{stub - 1, age + project, "", "then the counts go"},
+		{stub - 1, age + project, prCount, "then the todos go, the PRs staying"},
+		{stub - 4, age + project, prCount, "the PRs alone just fit"},
+		{stub - 5, age + project, "", "then the PRs go"},
 		{4, age + project, "", "the age is always there for the caller's cut"},
 	} {
-		stats, prs := greyRow(age, ctx, "", project, cell, c.room)
+		stats, prs := greyRow(age, ctx, "", project, todos, prCount, c.room)
 		if stats != c.stats || prs != c.prs {
 			t.Errorf("%s (room %d): got %q %q, want %q %q", c.description, c.room, stats, prs, c.stats, c.prs)
 		}

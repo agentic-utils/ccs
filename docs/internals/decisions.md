@@ -27,6 +27,14 @@ read_before: changing what ccs records as a decision, how it is read from transc
 - Not decisions: declined, unanswered, and a typed reply that only asks something back (`askedBack`).
 - Raise `readVersion` when a rule change is worth reading every transcript again. It adds what's missing and never rewrites what is kept.
 
+## Choices agents log
+
+- `log_decision` (`internal/mcp/decisions.go`, `Log`): the caller gives the choice; the session, agent, model, folder and time are ccs's own (`sessions.CallingSession`, `transcript.LastModel`), and it is always `ByAgent`.
+- Its wording is reporting-only on purpose: it must never push an agent to decide more or ask less. Keep that in the description and in the server's instructions.
+- Too long, a bare topic, a question, or a title with a commit or an id is refused with an example, never cut, so the agent rewrites it.
+- An agent may replace an agent's decision, never the user's.
+- The same title from the same session on the same day is one decision, so a retried call adds nothing.
+
 ## Titles
 
 - No model writes them (`title`). "Header: answer" unless one of them says nothing alone: then the question's own words (`asked`, `about`) name the subject. "Merge now" becomes "Merge now: shop#12 is approved and green".

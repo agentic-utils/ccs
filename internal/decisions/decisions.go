@@ -47,7 +47,10 @@ const (
 type Decision struct {
 	ID string `json:"id"` // from what it was read from (NewID), so the same one is never kept twice
 	// Title names the choice, in one line a person can skim.
-	Title    string   `json:"title"`
+	Title string `json:"title"`
+	// Subject is what it was about, in a line, when the title says only what
+	// was chosen. About works one out for those without.
+	Subject  string   `json:"subject,omitempty"`
 	Context  string   `json:"context,omitempty"`  // why it came up
 	Question string   `json:"question,omitempty"` // the question's own words, for an answer
 	Options  []Option `json:"options,omitempty"`
@@ -140,7 +143,7 @@ const (
 // clean is d as it's kept: no escapes or control characters, no secrets, no
 // text past its limit. Everything stored goes through it.
 func (d Decision) clean() Decision {
-	d.Title = line(d.Title, TitleMax)
+	d.Title, d.Subject = line(d.Title, TitleMax), line(d.Subject, TitleMax)
 	d.Context, d.Question = text(d.Context, textMax), text(d.Question, textMax)
 	d.Other, d.Why = text(d.Other, textMax), text(d.Why, textMax)
 	d.Session, d.Agent, d.Model = line(d.Session, 200), line(d.Agent, 40), line(d.Model, 100)
@@ -240,8 +243,9 @@ func readMonth(path string) ([]Decision, error) {
 	return m.Decisions, nil
 }
 
-// Load is every decision, newest first, and the first month that couldn't
-// be read, if any: the rest are still there.
+// Load is every decision, newest first, those asked together in the order
+// they were asked, and the first month that couldn't be read, if any: the
+// rest are still there.
 func Load() ([]Decision, error) {
 	var out []Decision
 	var first error
@@ -251,7 +255,7 @@ func Load() ([]Decision, error) {
 		first = cmp.Or(first, err)
 	}
 	slices.SortStableFunc(out, func(a, b Decision) int {
-		return cmp.Or(b.At.Compare(a.At), strings.Compare(a.ID, b.ID))
+		return cmp.Or(b.At.Compare(a.At), strings.Compare(a.SessionID, b.SessionID)) // else as the file has them
 	})
 	return out, first
 }

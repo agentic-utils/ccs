@@ -21,9 +21,9 @@ import (
 )
 
 // The decisions screen (^T D): every decision in the record, newest first,
-// a line each and the highlighted one in full. Typing searches everything
-// they say; Tab goes round everyone's, yours and agents'. The ^O popup's
-// decisions tab (dectab.go) draws the same rows for one session.
+// drawn as decrows.go says, the highlighted one opened. Typing searches
+// everything they say; Tab goes round everyone's, yours and agents'. The ^O
+// popup's decisions tab (dectab.go) draws the same rows for one session.
 //
 // The record is read off the UI goroutine (decisionsCmd) when either opens,
 // and again when its files change while one is open.
@@ -35,6 +35,15 @@ type decRecord struct {
 	byID  map[string]int    // into all
 	stamp string            // decisions.Stamp when it was read
 	err   error             // a month that couldn't be read
+	drawn *decCache
+}
+
+// rows is d as a list draws it, width columns wide.
+func (r *decRecord) rows(d decisions.Decision, width int) decDrawn {
+	if r == nil {
+		return drawDecision(d, width)
+	}
+	return r.drawn.of(d, width)
 }
 
 // find is the decision with id.
@@ -54,7 +63,7 @@ type decisionsMsg struct{ rec *decRecord }
 
 // decisionsCmd reads the record if it has changed since it was last read.
 func (m model) decisionsCmd() tea.Cmd {
-	was := m.decRec
+	was, width := m.decRec, m.width
 	return func() tea.Msg {
 		stamp := decisions.Stamp() // before reading, so a write meanwhile is read next time
 		if was != nil && was.stamp == stamp {
@@ -65,6 +74,7 @@ func (m model) decisionsCmd() tea.Cmd {
 		for i, d := range ds {
 			r.byID[d.ID] = i
 		}
+		r.drawn = warmDecisions(r.all, width)
 		return decisionsMsg{r}
 	}
 }
@@ -132,53 +142,66 @@ func (m *model) findDecisions() {
 	}
 }
 
-// decLayout is the screen's list as drawn. Every decision takes each rows
-// but the highlighted one, drawn in full (lines, its link on row link).
+// decLayout is the screen's list as drawn: each decision's rows, under the
+// gap and the day over them (decLead), the highlighted one's opened (lines,
+// its link on row link).
 type decLayout struct {
-	width, rows, each int
-	lines             []string
-	link              int
-	at, start, total  int
+	width, rows      int
+	first            []int // the row each one's own rows start on
+	lead             []int // how many are over it
+	lines            []string
+	link             int
+	at, start, total int
 }
-
-// decNarrow: a decision's date and who go under its title, and its details'
-// labels over their text.
-const decNarrow = 60
 
 func (m model) decLayout() decLayout {
 	s := m.decs
-	l := decLayout{width: min(max(m.width-4, 20), linksMaxWidth), rows: max(m.height-10, 3), each: 1, link: -1}
-	if l.width < decNarrow {
-		l.each = 2
-	}
+	l := decLayout{width: decWidth(m.width), rows: max(m.height-10, 3), link: -1}
 	if len(s.shown) == 0 {
 		return l
 	}
-	l.lines, l.link = m.decisionFull(s.shown[s.cur], l.width, decisions.ParseQuery(s.input.Value()).Words())
-	l.at, l.total = s.cur*l.each, (len(s.shown)-1)*l.each+len(l.lines)
+	l.first, l.lead = make([]int, len(s.shown)), make([]int, len(s.shown))
+	prev := ""
+	for i := range s.shown {
+		d := s.shown[i].Decision
+		r := m.decRec.rows(d, l.width)
+		if i > 0 {
+			l.lead[i] = 1
+		}
+		if r.day != prev {
+			l.lead[i] += 2
+		}
+		prev = r.day
+		l.first[i] = l.total + l.lead[i]
+		l.total = l.first[i] + len(r.subject) + len(r.answer)
+		if i == s.cur {
+			l.lines, l.link = m.decisionFull(d, r, l.width, decisions.ParseQuery(s.input.Value()).Words())
+			l.at, l.total = l.first[i], l.first[i]+len(l.lines)
+		}
+	}
 	l.start = max(min(s.top, l.total-l.rows), 0)
 	switch end := l.at + len(l.lines); {
 	case len(l.lines) > l.rows:
 		l.start = l.at + min(max(s.sub, 0), len(l.lines)-l.rows)
-	case l.at < l.start:
+	case l.at < l.start || s.cur == 0:
 		l.start = l.at
+		if lead := l.lead[s.cur]; lead > 1 && end-l.at+2 <= l.rows { // its day with it
+			l.start -= 2
+		}
 	case end > l.start+l.rows:
 		l.start = end - l.rows
 	}
 	return l
 }
 
-// item is the decision drawn on the list's row r, and which of its rows
-// that is.
-func (l decLayout) item(r, cur int) (i, line int) {
-	switch {
-	case r < l.at:
-		return r / l.each, r % l.each
-	case r < l.at+len(l.lines):
-		return cur, r - l.at
+// item is the decision drawn on the list's row r, and which of its rows that
+// is, below 0 for one over it.
+func (l decLayout) item(r int) (i, line int) {
+	i, on := slices.BinarySearch(l.first, r+1)
+	if on || i < len(l.first) && r >= l.first[i]-l.lead[i] { // over i
+		return i, r - l.first[i]
 	}
-	r -= l.at + len(l.lines)
-	return cur + 1 + r/l.each, r % l.each
+	return i - 1, r - l.first[i-1]
 }
 
 // decMove moves the cursor n decisions, one taller than the list scrolling
@@ -205,7 +228,14 @@ func (m *model) decPage(dir int) {
 			return
 		}
 	}
-	m.decMove(dir * max(l.rows/l.each-1, 2))
+	i := s.cur + dir
+	for next := i + dir; next >= 0 && next < len(l.first); next += dir {
+		if d := l.first[next] - l.at; max(d, -d) > l.rows {
+			break
+		}
+		i = next
+	}
+	m.decMove(i - s.cur)
 }
 
 // decKey is a key while the screen is open: it owns the keyboard.
@@ -338,18 +368,26 @@ func (m model) decPopup() string {
 	in.Width = l.width - 4
 	b.WriteString(in.View() + "\n\n")
 	words := decisions.ParseQuery(s.input.Value()).Words()
-	head, headOf := []string(nil), -1
+	var drawn []string
+	of := -1
 	for r := range l.rows {
 		if at := l.start + r; at < l.total {
-			i, line := l.item(at, s.cur)
-			if i == s.cur {
-				b.WriteString(l.lines[line])
-			} else {
-				if i != headOf {
-					head, headOf = decisionHead(s.shown[i].Decision, l.width, false, words), i
+			i, line := l.item(at)
+			if i != of {
+				of = i
+				d, prev := s.shown[i].Decision, ""
+				if i > 0 {
+					prev = m.decRec.rows(s.shown[i-1].Decision, l.width).day
 				}
-				b.WriteString(head[line])
+				rows := m.decRec.rows(d, l.width)
+				drawn = decLead(rows.day, prev, "", i == 0)
+				if i == s.cur {
+					drawn = append(drawn, l.lines...)
+				} else {
+					drawn = append(drawn, decisionRows(d, rows, words)...)
+				}
 			}
+			b.WriteString(drawn[l.lead[i]+line] + "\033[0m")
 		} else if r == 0 && len(s.shown) == 0 {
 			b.WriteString("\033[90m" + ansi.Truncate(m.decNone(), l.width, "…") + "\033[0m")
 		}
@@ -457,7 +495,10 @@ func (m model) decMouse(msg tea.MouseMsg) model {
 			}
 		}
 	case row >= linksListRow && row < linksListRow+l.rows && l.start+row-linksListRow < l.total:
-		i, line := l.item(l.start+row-linksListRow, s.cur)
+		i, line := l.item(l.start + row - linksListRow)
+		if line < 0 {
+			return m // the gap over it, or its day
+		}
 		if i != s.cur {
 			s.cur, s.sub = i, 0
 			s.top = m.decLayout().start
@@ -467,149 +508,6 @@ func (m model) decMouse(msg tea.MouseMsg) model {
 		}
 	}
 	return m
-}
-
-// decisionHead is a decision's own row: its title, and at the right when and
-// whose it is, or under it on a narrow screen. The highlighted one's title
-// is wrapped, any other's cut.
-func decisionHead(d decisions.Decision, width int, sel bool, words []string) []string {
-	when := humanWhen(d.At.Local().Format("2006-01-02"), "2 Jan")
-	narrow := width < decNarrow
-	who := d.Who()
-	if !narrow {
-		who = ansi.Truncate(who, max(width/4, 12), "…")
-	}
-	meta := when + " · " + who
-	if d.ChangedBy != "" {
-		meta = "changed · " + meta
-	}
-	room := width - 2
-	if !narrow {
-		room = max(room-ansi.StringWidth(meta)-2, 10)
-	}
-	mark, on := "  ", ""
-	if sel {
-		mark, on = "\033[1m› ", "\033[1m"
-	} else if d.ChangedBy != "" {
-		on = "\033[90m"
-	}
-	titles := []string{ansi.Truncate(d.Title, room, "…")}
-	if sel {
-		titles = wrapPlain(d.Title, room)
-	}
-	var out []string
-	for i, t := range titles {
-		line := "  "
-		if i == 0 {
-			line = mark
-		}
-		line += on + markWords(t, words)
-		if i == 0 && !narrow {
-			line += "\033[0m" + strings.Repeat(" ", max(width-2-ansi.StringWidth(t)-ansi.StringWidth(meta), 1)) + "\033[90m" + meta
-		}
-		out = append(out, line+"\033[0m")
-	}
-	if narrow {
-		out = append(out, "  \033[90m"+ansi.Truncate(meta, room, "…")+"\033[0m")
-	}
-	return out
-}
-
-// How a decision came to ccs, for the line naming its session.
-var decVia = map[string]string{
-	decisions.ViaTab:       "answered in its tab",
-	decisions.ViaCCS:       "answered in ccs",
-	decisions.ViaLogged:    "logged as it was made",
-	decisions.ViaSentBack:  "sent back from ccs",
-	decisions.ViaRecovered: "found in what it wrote",
-}
-
-// decisionFull is a highlighted decision in full: its row, then why it came
-// up, the options with the chosen ones marked, the reason, its session, and
-// its link on line link (-1 for none).
-func (m model) decisionFull(e decisions.Entry, width int, words []string) (lines []string, link int) {
-	d := e.Decision
-	lines, link = decisionHead(d, width, true, words), -1
-	const pad, labelW = "    ", 17
-	narrow := width < decNarrow
-	textW := width - len(pad) - labelW
-	if narrow {
-		textW = width - len(pad) - 2
-	}
-	// wrap is text in at most textW columns less in, each line in style.
-	wrap := func(text, style string, in int) []string {
-		var out []string
-		for _, l := range wrapPlain(text, textW-in) {
-			out = append(out, strings.Repeat(" ", in)+style+markWords(l, words)+"\033[0m")
-		}
-		return out
-	}
-	add := func(label string, body []string) {
-		if narrow {
-			lines = append(lines, pad+detailDim+label+"\033[0m")
-		}
-		for i, l := range body {
-			lead := strings.Repeat(" ", labelW)
-			switch {
-			case narrow:
-				lead = "  "
-			case i == 0:
-				lead = detailDim + padRight(label, labelW) + "\033[0m"
-			}
-			lines = append(lines, pad+lead+l)
-		}
-	}
-	if d.Context != "" {
-		add("Why it came up", wrap(d.Context, "", 0))
-	}
-	if d.Question != "" {
-		add("The question", wrap(d.Question, "", 0))
-	}
-	var opts []string
-	option := func(o decisions.Option) {
-		mark, style := "\033[90m○\033[0m ", ""
-		if o.Chosen {
-			mark, style = "\033[32m●\033[0m ", "\033[1m"
-		}
-		label := wrap(o.Label, style, 2)
-		label[0] = mark + strings.TrimPrefix(label[0], "  ")
-		if last := label[len(label)-1]; o.Recommended && ansi.StringWidth(last)+len(" · recommended") <= textW {
-			label[len(label)-1] = last + " \033[90m· recommended\033[0m"
-		}
-		opts = append(opts, label...)
-		if o.Description != "" {
-			opts = append(opts, wrap(o.Description, detailDim, 2)...)
-		}
-	}
-	for _, o := range d.Options {
-		option(o)
-	}
-	if d.Other != "" {
-		option(decisions.Option{Label: d.Other, Chosen: true})
-	}
-	if len(opts) > 0 {
-		add("Options", opts)
-	}
-	if d.Why != "" {
-		add("Why this one", wrap(d.Why, "", 0))
-	}
-	if r, ok := m.decRec.find(d.Replaces); ok {
-		add("Instead of", wrap(r.Title, "", 0))
-	}
-	if r, ok := m.decRec.find(d.ChangedBy); ok {
-		add("Changed to", wrap(r.Title, "", 0))
-	}
-	who := d.Session
-	if d.By != decisions.ByUser { // the row may have cut it
-		who = d.Who()
-	}
-	parts := slices.DeleteFunc([]string{who, d.Repo(), decVia[d.Via], rfcWhen(d.At.UTC().Format(time.RFC3339))}, func(s string) bool { return s == "" })
-	add("Session", wrap(strings.Join(parts, " · "), "", 0))
-	if d.Link != "" {
-		add("Link", []string{linkOn + hyperlink(d.Link, ansi.Truncate(d.Link, textW, "…")) + linkOff + "\033[0m"})
-		link = len(lines) - 1
-	}
-	return lines, link
 }
 
 // markWords marks where any of words (lower case) starts a word of s, as the

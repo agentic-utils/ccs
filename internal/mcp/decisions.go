@@ -90,6 +90,9 @@ func decisionText(d decisions.Decision, user string) string {
 		who = user + ", asked by " + cmp.Or(d.Session, "a session")
 	}
 	fmt.Fprintf(&b, "%s\n  id %s · %s · %s\n", d.Title, d.ID, d.At.Local().Format("2 Jan 2006 15:04"), who)
+	if d.Subject != "" {
+		fmt.Fprintf(&b, "  about: %s\n", indented(d.Subject))
+	}
 	if d.Context != "" {
 		fmt.Fprintf(&b, "  why it came up: %s\n", indented(d.Context))
 	}

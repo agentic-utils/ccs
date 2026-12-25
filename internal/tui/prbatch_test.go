@@ -171,9 +171,19 @@ func TestMarkingOnThePRScreen(t *testing.T) {
 	stubPage(t)
 	asked := stubPlan(t)
 	m := openBoardKey(t, listModel(t))
-	m, _ = key(m, runes("m"))
-	if v := strip2(m.View()); !m.prMarks[boardReady] || !strings.Contains(v, "4 (1 marked)") || !strings.Contains(v, "›*✓") {
-		t.Fatalf("m marks the selected PR:\n%s", v)
+	m, _ = key(m, spaceKey)
+	if v := strip2(m.View()); !m.prMarks[boardReady] || !strings.Contains(v, "4 (1 marked)") || !strings.Contains(v, "›*✓") || !strings.Contains(v, "space unmark") {
+		t.Fatalf("space marks the selected PR, as in ^O:\n%s", v)
+	}
+	if m, _ = key(m, spaceKey); len(m.prMarks) != 0 {
+		t.Error("space again unmarks it")
+	}
+	if m, _ = key(m, runes("m")); !m.prMarks[boardReady] {
+		t.Error("m still marks too")
+	}
+	in, _ := key(m, tea.KeyMsg{Type: tea.KeyEnter}) // into the right pane
+	if in, _ = key(in, spaceKey); !in.prScr.pane || !in.prMarks[boardReady] {
+		t.Error("in the right pane space reads on, marking nothing")
 	}
 	m, _ = key(m, runes("M"))
 	if len(m.prMarks) != 0 {

@@ -11,7 +11,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
 - ccs's own actions are chords, Claude Code's own pattern for app actions, under two prefixes (`chordX`, `chordT`, `chording()`; `k = "^x <key>"` or `"^t <letter>"`; the second key may be held with Ctrl, so ^X ^S is ^X S and ^T ^A is ^T A, except ^X ^C, which interrupts (^X C is the closed fold); an unknown chord does nothing, never edits text, and ^T never edits a box).
 - ^X then a key acts on the selected session:
   - ^X C closed (the closed sessions under the selected session's fold)
-  - ^X D delete
+  - ^X D delete (into the bin)
   - ^X E edit its name
   - ^X F full details
   - ^X K kill (see 1)
@@ -62,7 +62,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
   - PgUp/PgDn scroll
   - Shift+↑/↓ the oldest / newest message
   - Alt+←/→ back / forward through the sessions selected (only on an empty box, as ?; with text they move by word)
-  - ^Z undo the last quick mark change (history.go) (no End or Home: Mac keyboards lack them, and in a box they move the cursor)
+  - ^Z undo the last change made without asking (history.go) (no End or Home: Mac keyboards lack them, and in a box they move the cursor)
   - Alt+↑/↓ move a pinned session
   - (1) board.go, prscreen.go
     - a single key by the maintainer's choice, not a ^T chord: it is the view reached for most across sessions, so it takes one press.
@@ -80,7 +80,8 @@ read_before: changing any key, chord, hint, --help or ? popup entry
     - clears a search hiding it
     - with none it says "nothing needs you" and does nothing else
 - The rule, stated at the top of the ? popup and --help (`keyRule`): single keys act now and leave nothing behind
-- a chord changes something that stays (a mark, a setting, a file, whether a session runs), ^X for the selected session and ^T for views and tools, and the ones that can't be undone (^X D delete, ^X K stop, ^X X prune) ask y/n first.
+- a chord changes something that stays (a mark, a setting, a file, whether a session runs), ^X for the selected session and ^T for views and tools.
+- Ask only when the result can't be taken back and matters: ^X K stop and ^X X prune ask y/n first; ^X D delete and the pins happen at once, and ^Z takes them back.
 - ^X R restarts at once without asking, by the user's choice, since it resumes the same conversation.
 - The exception is ^X ^C, Ctrl+B and ^X S on a busy session: they mirror Claude Code's own keys for a running turn, which don't ask, so they act at once (every guard in `turnRefusal` and `turnKeyNow` still applies).
 - A new action is a chord: ^X when it acts on the selected session, ^T when it is a view, a setting or a tool, with a letter that starts its word
@@ -105,7 +106,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
 
 - A focused pane is like a popup: it owns the keyboard and takes single keys of its own.
 - The PR screen (^G, prscreen.go) is one: letters are its keys (`/` opens its filter box), Tab is its own (conversation and diff) rather than next-session-that-needs-you, and the ^X chords act on its selected PR
-- keys that read the right pane without moving the list (Space, b, ^D, ^U, n, p, ], [, t, Tab) work whether the list or the pane has the keys, as do m and M, which mark PRs to merge together, and a, x and c, which review the PR as the user on GitHub and always ask y/n first.
+- keys that read the right pane without moving the list (b, ^D, ^U, n, p, ], [, t, Tab) work whether the list or the pane has the keys (Space pages only in the pane: on the list it marks, as in ^O), as do m and M, which mark PRs to merge together, and a, x and c, which review the PR as the user on GitHub and always ask y/n first.
 - The held-prompt menu takes its keys as soon as its session is selected with the search empty and nothing else has the keyboard (`heldKeysActive`; never behind help, a popup or a chord): ↑/↓, j/k, digits (highlight only), Space, ←, Enter, n (a note, choosing a single-select's highlighted option), Esc (with ❯ on Other… every key but ↑/↓, Enter and Esc types in its field) (see 1) and T as Claude Code's own menu does (see 2)
   - (1) back to the list from any step, `menuLeft`, until → or selecting it again
     - ← goes back a question

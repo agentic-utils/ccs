@@ -99,7 +99,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 - The right pane shows the conversation or the diff (`model.prDiffView`, kept while ccs runs, so ^G reopens on the view last used), named as tabs in its heading (`prViewTabs`: the shown one underlined, reversed while the pane has the keys).
 - A focused pane: `prScreenKey` (from `Update` after the palette, while no popup is open; the ? popup over it is handled there too) owns the keyboard, so its keys are single letters, going to the list or the right pane (`prScreen.pane`): `prEitherKey` first, the keys that do the same from both (see 1), then `prListKey` (see 2) or `prPaneKey` (see 3).
   - (1) Tab/Shift+Tab `flipPRView`, each view keeping its scroll
-    - Space/b a page, ^D/^U half, t resolved threads, n/p file and ]/[ hunk through `nextStop`, which from the conversation flip to the diff
+    - Space (the pane only: on the list it marks) and b a page, ^D/^U half, t resolved threads, n/p file and ]/[ hunk through `nextStop`, which from the conversation flip to the diff
   - (2) ↑↓ j k ^P ^N, PgUp/PgDn, g/G, Enter/→/l the pane, / filter, r the rows again, Esc clears the filter then closes
   - (3) ↑↓ j k a line, PgUp/PgDn, g/G, ^P/^N the previous/next PR in the same view, r, Esc/←/h back to the list
     - the diff may scroll to its last line so the last file can sit at the top
@@ -152,7 +152,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 
 - `prbatch.go` - marking ready PRs and merging them after one question, in ^O's PRs tab and the PR screen.
 - Marks are `m.prMarks` (by address; dropped by `closePopup`, `closePRScreen`, `y`, and `takeActInfo` once a PR has ended), set only by a key: ^O Space on an empty filter or ^X Space (`markPR`: `github.MergeReady`, ready whatever ccs depends says; a note says why not), ^X A (`markAllReady` over `markRows`, the rows shown whose Status is ready; all marked already unmarks them)
-- the PR screen `m` and `M`.
+- the PR screen Space on the list (`m` too, and in the pane, where Space scrolls) and `M`.
 - `markCell` draws `*` in the column after the cursor's, `markedText` the count in the tab label and the screen's title, `markHints` the line over `prActHints` (which leaves M out while there are marks).
 - ^X M with marks (`prPopKey`, `startBatch`; refused while a PR action runs) opens `m.prBatch`, a popup over either (last in `overPopups`; `batchKey` owns the keyboard, ahead of the palette), in four phases: planning (`prPlanMerges`, off the UI goroutine, stubbed in tests; Esc drops it, and a plan for a closed popup is ignored), asking (see 1), running (see 2) and done (the results until Enter/Esc, behind the same grace).
   - (1) `batchText` lists each PR's name, base and title, wrapped, never cut

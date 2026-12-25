@@ -82,8 +82,8 @@ var selectedStyle = lipgloss.NewStyle().
 type model struct {
 	subagents map[string]transcript.Subagent // the subagent rows' meta, by row id, as of the last live tick (subagents.go)
 
-	hist selHistory // the sessions selected, for Alt+←/→ (history.go)
-	undo *undoMarks // the marks before the last quick change, for ^Z (history.go)
+	hist  selHistory // the sessions selected, for Alt+←/→ (history.go)
+	undos []undoStep // what ^Z can take back, oldest first (history.go)
 
 	items            []listItem
 	filtered         []listItem
@@ -141,7 +141,6 @@ type model struct {
 	fork             bool // exec the selected conversation with --fork-session
 	quitting         bool
 	claudeFlags      []string
-	confirmDelete    bool                 // Are we in delete confirmation mode?
 	confirmPrune     bool                 // Are we in prune confirmation mode?
 	pruneSaved       int64                // Bytes the pending prune would reclaim (measured on Ctrl+X X)
 	renaming         bool                 // Are we typing a new name?
@@ -718,11 +717,10 @@ func (m model) stoppable(id string) bool {
 	return live && m.hostedApp(id) == ""
 }
 
-// prompting reports an open rename, delete, prune or stop prompt.
 // chording is whether a chord's first key (^X or ^T) waits for its second.
 func (m model) chording() bool { return m.chordX || m.chordT }
 
-// promptConv is the session a delete, prune or rename is asked about, false
+// promptConv is the session a prune or rename is asked about, false
 // when it has gone from the list since.
 func (m *model) promptConv() (transcript.Conversation, bool) {
 	if i, ok := m.itemAt(m.promptID); ok {
@@ -732,7 +730,7 @@ func (m *model) promptConv() (transcript.Conversation, bool) {
 }
 
 func (m model) prompting() bool {
-	return m.renaming || m.confirmDelete || m.confirmPrune || m.confirmStop != "" || m.confirmServeStop || m.confirmHandover != "" || m.askTodos != nil || m.confirmSwitch != nil || m.launchStep > 0
+	return m.renaming || m.confirmPrune || m.confirmStop != "" || m.confirmServeStop || m.confirmHandover != "" || m.askTodos != nil || m.confirmSwitch != nil || m.launchStep > 0
 }
 
 // restartable reports whether ^X R can restart the session: a live Claude
@@ -2364,7 +2362,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.heldCmd()
 
+	case restoredMsg:
+		return m, m.applyRestored(msg)
+
 	case liveMsg:
+		m.expireUndos(time.Now())
 		if m.newUnknownLive(msg.live) {
 			m.agentsSoon = true // perhaps a claude --bg: say so without waiting a minute
 		}
@@ -3388,8 +3390,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if k == "ctrl+z" && !m.prompting() && !m.acctOpen {
 			m.helpOpen = false
-			m.undoKey()
-			return m, nil
+			return m, m.undoKey()
 		}
 		if k == "^t m" && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.reorg", stats.Key)
@@ -3588,19 +3589,6 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			var cmd tea.Cmd
 			m.renameInput, cmd = editKey(m.renameInput, msg)
 			return m, cmd
-		}
-
-		// Handle delete confirmation mode
-		if m.confirmDelete {
-			switch msg.String() {
-			case "y", "Y":
-				m.deleteConversation()
-				return m, nil
-			case "n", "N", "esc":
-				m.confirmDelete = false
-				return m, nil
-			}
-			return m, nil // Ignore all other keys
 		}
 
 		if m.confirmServeStop {
@@ -3923,8 +3911,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if len(m.filtered) > 0 {
 				stats.Record("tui.delete", stats.Key)
-				m.confirmDelete = true
-				m.promptID = m.filtered[m.cursor].conv.SessionID
+				m.deleteConversation(m.filtered[m.cursor].conv)
 			}
 			return m, nil
 
@@ -4211,9 +4198,9 @@ func (m model) overPopups() []popup {
 var keyRule = []string{
 	"single keys act now and leave nothing behind; a chord changes something",
 	"that stays: ^X then a key for the selected session, ^T then a letter for",
-	"views and tools. The ones that can't be undone ask first (not ^X ^C,",
-	"ctrl+b and ^X S, Claude Code's own keys for a running turn, which don't ask,",
-	"nor ^X R: a restart resumes the same conversation)",
+	"views and tools. One ^Z can take back happens at once; one it can't asks",
+	"first (not ^X ^C, ctrl+b and ^X S, Claude Code's own keys for a running",
+	"turn, which don't ask, nor ^X R: a restart resumes the same conversation)",
 }
 
 // Compact key labels, shared by every hint so they stay consistent.
@@ -4350,7 +4337,7 @@ func (m model) shortcuts() [][2]string {
 		add(m.handoverable(id), "^X W", "hand its leftovers to its parent, then close it; its PRs and children move to the parent; asks first")
 		add(m.switchRefusal(conv) == "", switchHint, "carry it on in another agent (Claude, Codex or Gemini): closes it, then starts that agent with the same name and folder, briefed with a handover; the new one gets the brief, not its memory, and takes its place, children and PRs; asks first")
 	}
-	add(sel, "^X D", "delete its transcript file; asks first, can't be undone")
+	add(sel, "^X D", "delete it: into the bin for 30 days (ccs bin), ^Z brings it back")
 	add(sessions.CanOpenTabs(), "^X N", "start a new session in an iTerm tab or tmux window, in this one's folder: pick Claude, Codex or Gemini (agy) with ←/→ or tab, then its name and brief")
 
 	group("^T then a letter: view and tools")
@@ -4393,8 +4380,8 @@ func (m model) shortcuts() [][2]string {
 	add(true, keyTab, "needs you (question, asked, unread), then ready PRs, open PRs")
 	add(true, keyBackTab, "the same, backwards")
 	add(len(m.hist.entries) > 1, historyKeys, "back / forward through the sessions you selected (on an empty box)")
-	if u := m.undo; u != nil && u.what != "" && time.Since(u.at) <= undoWindow {
-		add(true, "^Z", "undo: "+u.what)
+	if n := len(m.undos); n > 0 {
+		add(true, "^Z", "undo: "+m.undos[n-1].what+" (within 10 minutes; again for the change before)")
 	}
 	add(true, "^L", "what changed in each ccs release")
 	add(true, "?", "this help, from an empty search or message box (after text it's a ?)")
@@ -4725,6 +4712,9 @@ func (m model) topRows(width int) []string {
 	if len(onYou) > 0 && m.needs == nil { // they sort first in the list, held ones selected for you
 		status += " · " + key("^T Y") + strings.Join(onYou, ", ")
 	}
+	if u := m.undoHint(); u != "" && m.needs == nil { // in the title: it outlasts the hints and toggles on a narrow terminal
+		status += " · " + key("^Z") + u
+	}
 	if m.reorgBusy != "" {
 		status += " · reorg " + m.reorgBusy + "…"
 	}
@@ -4872,18 +4862,6 @@ func (m model) topRows(width int) []string {
 		sections = append(sections, "  "+inputSection)
 	} else if m.confirmSwitch != nil {
 		sections = append(sections, "  "+m.switchLine())
-	} else if m.confirmDelete {
-		conv, _ := m.promptConv()
-		topic := transcript.GetTopic(conv)
-		liveWarning := ""
-		if m.live[conv.SessionID] {
-			liveWarning = " It is open in claude."
-		}
-		inputSection = lipgloss.NewStyle().
-			Foreground(palBrightRed). // Red
-			Render(fmt.Sprintf("Delete conversation \"%s\"?%s", transcript.Truncate(topic, 50), liveWarning)) +
-			"  \033[90m" + hints("y", "delete", "n/"+keyEsc, "cancel") + "\033[0m"
-		sections = append(sections, "  "+inputSection)
 	} else if m.needs != nil {
 		sections = append(sections, m.needsHeading(width))
 	} else {
@@ -5417,51 +5395,6 @@ func appendLine(path string, line []byte) error {
 	return err
 }
 
-// deleteConversation removes the selected conversation from disk and UI
-func (m *model) deleteConversation() {
-	m.confirmDelete = false
-	conv, ok := m.promptConv()
-	if !ok {
-		return
-	}
-
-	// Delete the file (ignore if already deleted)
-	if err := os.Remove(conv.FilePath); err != nil && !os.IsNotExist(err) {
-		m.errorMsg = fmt.Sprintf("Delete failed: %v", err)
-		return
-	}
-	m.gen++
-	transcript.ParseCacheMu.Lock()
-	delete(transcript.ParseCache, conv.FilePath)
-	transcript.ParseCacheMu.Unlock()
-
-	// Remove from filtered slice, unless a fold has taken it out already
-	if i := slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == conv.SessionID }); i >= 0 {
-		m.filtered = append(m.filtered[:i], m.filtered[i+1:]...)
-		if i < m.cursor {
-			m.cursor--
-		}
-	}
-
-	// Remove from items slice (find by SessionID)
-	for i, item := range m.items {
-		if item.conv.SessionID == conv.SessionID {
-			m.items = append(m.items[:i], m.items[i+1:]...)
-			break
-		}
-	}
-
-	// Adjust cursor
-	if len(m.filtered) == 0 {
-		m.cursor = 0
-	} else if m.cursor >= len(m.filtered) {
-		m.cursor = len(m.filtered) - 1
-	}
-	// Otherwise cursor stays at same position (shows next item)
-
-	m.errorMsg = ""
-}
-
 // pruneConversation prunes the selected conversation file in place and refreshes
 // its displayed size. The conversation stays in the list (only shrunk).
 // ponytail: synchronous - a multi-GB file briefly blocks the UI, same as delete.
@@ -5610,11 +5543,11 @@ func loadSettings() (s settings) {
 
 // foreignSettings are the keys of settings.json something other than the
 // list writes (feature_stats, from ccs stats --off; remote_control, from
-// state.SetRemoteControl; agy_trusted_roots and watch_streams, which only the
-// user writes): a
+// state.SetRemoteControl; agy_trusted_roots, watch_streams and bin_days, which
+// only the user writes): a
 // save carries them
 // over. Every other key is the list's, so one it no longer has (hide_*) goes.
-var foreignSettings = []string{"feature_stats", state.RemoteControlKey, state.AgyTrustedRootsKey, state.WatchStreamsKey}
+var foreignSettings = []string{"feature_stats", state.RemoteControlKey, state.AgyTrustedRootsKey, state.WatchStreamsKey, state.BinDaysKey}
 
 // mergeSettings is s as JSON, with the file's foreign keys kept.
 func mergeSettings(s settings) []byte {

@@ -22,97 +22,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-func TestDeleteConversation(t *testing.T) {
-	// Create a temp directory to simulate projects dir
-	tmpDir := t.TempDir()
-
-	// Override getProjectsDir for this test
-	origGetProjectsDir := transcript.GetProjectsDir
-	defer func() {
-		// Can't actually override without refactoring, so just test the logic
-	}()
-	_ = origGetProjectsDir
-
-	// Create test conversations
-	conv1 := transcript.Conversation{
-		SessionID: "test-session-1",
-		Cwd:       "/test/project1",
-		Messages: []transcript.Message{
-			{Role: "user", Text: "First message"},
-		},
-	}
-	conv2 := transcript.Conversation{
-		SessionID: "test-session-2",
-		Cwd:       "/test/project2",
-		Messages: []transcript.Message{
-			{Role: "user", Text: "Second message"},
-		},
-	}
-
-	items := []listItem{
-		{conv: conv1},
-		{conv: conv2},
-	}
-
-	// Create model with test data
-	m := model{
-		items:         items,
-		filtered:      items,
-		cursor:        0,
-		confirmDelete: true,
-	}
-
-	// Create a temporary file for the conversation
-	testFile := filepath.Join(tmpDir, conv1.SessionID+".jsonl")
-	content := `{"type":"user","cwd":"/test/project1","message":{"content":"First message"},"timestamp":"2024-01-15T10:00:00Z"}`
-	if err := os.WriteFile(testFile, []byte(content), 0644); err != nil {
-		t.Fatalf("failed to write test file: %v", err)
-	}
-
-	// Note: We can't fully test deleteConversation without dependency injection
-	// but we can verify the file operations and state management logic separately
-
-	// Test file deletion
-	if err := os.Remove(testFile); err != nil {
-		t.Errorf("failed to remove file: %v", err)
-	}
-
-	// Verify file was deleted
-	if _, err := os.Stat(testFile); !os.IsNotExist(err) {
-		t.Error("file should be deleted but still exists")
-	}
-
-	// Test cursor adjustment logic
-	if m.cursor >= len(m.filtered) {
-		m.cursor = len(m.filtered) - 1
-	}
-
-	// Simulate deletion from filtered slice
-	m.filtered = m.filtered[1:]
-
-	if len(m.filtered) != 1 {
-		t.Errorf("filtered should have 1 item after deletion, got %d", len(m.filtered))
-	}
-
-	if m.filtered[0].conv.SessionID != "test-session-2" {
-		t.Errorf("remaining conversation should be test-session-2, got %s", m.filtered[0].conv.SessionID)
-	}
-}
-
-func TestDeleteConversationGone(t *testing.T) {
-	m := model{
-		items:    []listItem{},
-		filtered: []listItem{},
-		promptID: "gone",
-	}
-
-	// Should not panic when the session has left the list
-	m.deleteConversation()
-
-	// Verify error is set or state is unchanged
-	// (deleteConversation returns early)
-}
-
 func TestUpdateFilterEdits(t *testing.T) {
 	items := []listItem{
 		{conv: transcript.Conversation{SessionID: "1", Title: "auth gateway"}},
@@ -309,88 +218,6 @@ func TestUpdateKeyboardNavigation(t *testing.T) {
 	}
 }
 
-func TestUpdateDeleteConfirmation(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	// Create a real conversation file for testing
-	sessionID := "delete-test-session"
-	testFile := filepath.Join(tmpDir, sessionID+".jsonl")
-	content := `{"type":"user","cwd":"/test","message":{"content":"test message"},"timestamp":"2024-01-15T10:00:00Z"}`
-	if err := os.WriteFile(testFile, []byte(content), 0644); err != nil {
-		t.Fatalf("failed to write test file: %v", err)
-	}
-
-	// Override getProjectsDir temporarily
-	originalGetProjectsDir := transcript.GetProjectsDir
-	defer func() {
-		// Can't easily override without refactoring, so we'll test the flow differently
-		_ = originalGetProjectsDir
-	}()
-
-	items := []listItem{
-		{
-			conv: transcript.Conversation{
-				SessionID: sessionID,
-				Cwd:       "/test",
-				Messages:  []transcript.Message{{Role: "user", Text: "test message"}},
-			},
-		},
-		{
-			conv: transcript.Conversation{
-				SessionID: "keep-this",
-				Cwd:       "/test2",
-				Messages:  []transcript.Message{{Role: "user", Text: "keep message"}},
-			},
-		},
-	}
-
-	m := initialModel(items, "", nil)
-	m.width = 100
-	m.height = 30
-
-	// Ctrl+D alone deletes nothing: it edits the search box, as in Claude Code's prompt.
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlD})
-	if m.confirmDelete {
-		t.Error("Ctrl+D no longer deletes; ^X D does")
-	}
-
-	// Trigger delete mode with ^X D
-	m, _ = chord(m, "d")
-	if !m.confirmDelete {
-		t.Error("^X D should enter delete confirmation mode")
-	}
-	if m.promptID != m.filtered[0].conv.SessionID {
-		t.Errorf("the question should be about the selected session, got %q", m.promptID)
-	}
-
-	// Test cancellation with 'n'
-	result, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
-	m = result.(model)
-	if m.confirmDelete {
-		t.Error("'n' should exit delete confirmation mode")
-	}
-
-	// Test cancellation with Esc
-	m, _ = chord(m, "d")
-	if !m.confirmDelete {
-		t.Error("should be in delete confirmation mode")
-	}
-	result, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	m = result.(model)
-	if m.confirmDelete {
-		t.Error("Esc should exit delete confirmation mode")
-	}
-
-	// Test that other keys are ignored in delete mode
-	m, _ = chord(m, "d")
-	originalCursor := m.cursor
-	result, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
-	m = result.(model)
-	if m.cursor != originalCursor {
-		t.Error("arrow keys should be ignored in delete confirmation mode")
-	}
-}
-
 func TestUpdateCtrlU(t *testing.T) {
 	items := []listItem{
 		{conv: transcript.Conversation{SessionID: "test-1"}},
@@ -442,19 +269,7 @@ func TestViewRendering(t *testing.T) {
 		t.Error("output should contain project path in preview")
 	}
 
-	// Test delete confirmation view
-	m.confirmDelete = true
-	m.promptID = m.filtered[0].conv.SessionID
-	output = m.View()
-	if !strings.Contains(output, "Delete conversation") {
-		t.Error("delete confirmation should be shown")
-	}
-	if !strings.Contains(strip2(output), "y delete  n/esc cancel") {
-		t.Error("delete confirmation should show its keys")
-	}
-
 	// Test error message display
-	m.confirmDelete = false
 	m.errorMsg = "Test error message"
 	output = m.View()
 	if !strings.Contains(output, "Test error message") {
@@ -485,96 +300,6 @@ func TestIdleScreenDoesNotChange(t *testing.T) {
 	time.Sleep(1100 * time.Millisecond)
 	if m.View() != first {
 		t.Error("an idle screen changed within a second; it would redraw constantly")
-	}
-}
-
-func TestDeleteConversationFullFlow(t *testing.T) {
-	// Create temp directory that will act as projects dir
-	tmpDir := t.TempDir()
-
-	// Create test conversation files
-	session1 := "delete-me"
-	session2 := "keep-me"
-
-	file1 := filepath.Join(tmpDir, session1+".jsonl")
-	file2 := filepath.Join(tmpDir, session2+".jsonl")
-
-	content := `{"type":"user","cwd":"/test","message":{"content":"test"},"timestamp":"2024-01-15T10:00:00Z"}`
-	if err := os.WriteFile(file1, []byte(content), 0644); err != nil {
-		t.Fatalf("failed to write test file: %v", err)
-	}
-	if err := os.WriteFile(file2, []byte(content), 0644); err != nil {
-		t.Fatalf("failed to write test file: %v", err)
-	}
-
-	// Save and override getProjectsDir
-	oldGetProjectsDir := transcript.GetProjectsDir
-	transcript.GetProjectsDir = func() string { return tmpDir }
-	defer func() { transcript.GetProjectsDir = oldGetProjectsDir }()
-
-	// Create items
-	items := []listItem{
-		{
-			conv: transcript.Conversation{
-				SessionID: session1,
-				FilePath:  file1,
-				Messages:  []transcript.Message{{Role: "user", Text: "delete this"}},
-			},
-		},
-		{
-			conv: transcript.Conversation{
-				SessionID: session2,
-				FilePath:  file2,
-				Messages:  []transcript.Message{{Role: "user", Text: "keep this"}},
-			},
-		},
-	}
-
-	m := initialModel(items, "", nil)
-
-	// Verify initial state
-	if len(m.items) != 2 {
-		t.Fatalf("initial items should be 2, got %d", len(m.items))
-	}
-	if len(m.filtered) != 2 {
-		t.Fatalf("initial filtered should be 2, got %d", len(m.filtered))
-	}
-
-	// file2 was created after file1, so it started later and sorts first.
-	m.promptID = session1
-	m.confirmDelete = true
-
-	// Execute deletion (needs pointer receiver)
-	(&m).deleteConversation()
-
-	// Verify file was deleted
-	if _, err := os.Stat(file1); !os.IsNotExist(err) {
-		t.Error("file1 should be deleted")
-	}
-
-	// Verify second file still exists
-	if _, err := os.Stat(file2); err != nil {
-		t.Error("file2 should still exist")
-	}
-
-	// Verify filtered list was updated
-	if len(m.filtered) != 1 {
-		t.Errorf("filtered should have 1 item, got %d", len(m.filtered))
-	}
-
-	// Verify items list was updated
-	if len(m.items) != 1 {
-		t.Errorf("items should have 1 item, got %d", len(m.items))
-	}
-
-	// Verify remaining item is session2
-	if m.items[0].conv.SessionID != session2 {
-		t.Errorf("remaining item should be %s, got %s", session2, m.items[0].conv.SessionID)
-	}
-
-	// Verify confirmation mode exited
-	if m.confirmDelete {
-		t.Error("confirmDelete should be false after deletion")
 	}
 }
 
@@ -768,25 +493,6 @@ func TestRefreshDroppedWhenStaleOrFailed(t *testing.T) {
 	res, _ = m.Update(refreshMsg{gen: 1, items: []listItem{}})
 	if m = res.(model); len(m.items) != 0 {
 		t.Error("empty successful refresh should apply")
-	}
-}
-
-func TestDeleteBumpsGenAndEvictsCache(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "s.jsonl")
-	if err := os.WriteFile(path, []byte(`{"type":"user","message":{"content":"hi"},"timestamp":"t"}`+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := transcript.ParseConversationFile(path, time.Time{}, 0); err != nil {
-		t.Fatal(err)
-	}
-	m := initialModel([]listItem{{conv: transcript.Conversation{SessionID: "s", FilePath: path}}}, "", nil)
-	m.promptID = "s"
-	m.deleteConversation()
-	transcript.ParseCacheMu.Lock()
-	_, cached := transcript.ParseCache[path]
-	transcript.ParseCacheMu.Unlock()
-	if m.gen != 1 || cached {
-		t.Errorf("delete should bump gen and evict cache: gen=%d cached=%v", m.gen, cached)
 	}
 }
 
@@ -1819,8 +1525,8 @@ func TestCtrlDEditsTheBoxes(t *testing.T) {
 	m.textInput.SetValue("abc")
 	m.textInput.SetCursor(1)
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlD})
-	if m.confirmDelete || m.textInput.Value() != "ac" {
-		t.Errorf("^D deletes forward in the search box, never the transcript: %q, confirm=%v", m.textInput.Value(), m.confirmDelete)
+	if len(m.undos) != 0 || m.textInput.Value() != "ac" {
+		t.Errorf("^D deletes forward in the search box, never the transcript: %q, %d changes", m.textInput.Value(), len(m.undos))
 	}
 
 	m.textInput.SetValue("")
@@ -1830,8 +1536,8 @@ func TestCtrlDEditsTheBoxes(t *testing.T) {
 	m.chatInput.SetValue("xyz")
 	m.chatInput.SetCursor(0)
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlD})
-	if m.confirmDelete || m.chatInput.Value() != "yz" {
-		t.Errorf("^D deletes forward in the message box: %q, confirm=%v", m.chatInput.Value(), m.confirmDelete)
+	if len(m.undos) != 0 || m.chatInput.Value() != "yz" {
+		t.Errorf("^D deletes forward in the message box: %q, %d changes", m.chatInput.Value(), len(m.undos))
 	}
 }
 
@@ -1888,8 +1594,11 @@ func TestHelpStatesTheRule(t *testing.T) {
 		t.Error("^D is no longer a key of its own")
 	}
 	for _, s := range m.shortcuts() {
-		if (s[0] == "^X D" || s[0] == "^X K" || s[0] == "^X X") && !strings.Contains(s[1], "asks first") {
+		if (s[0] == "^X K" || s[0] == "^X X") && !strings.Contains(s[1], "asks first") {
 			t.Errorf("%s can't be undone, so its help says it asks first: %q", s[0], s[1])
+		}
+		if s[0] == "^X D" && !strings.Contains(s[1], "^Z") {
+			t.Errorf("^X D asks nothing, so its help says ^Z takes it back: %q", s[1])
 		}
 	}
 }

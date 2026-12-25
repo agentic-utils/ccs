@@ -143,6 +143,14 @@ read_before: changing internal/transcript/, or anything read from a transcript
 
 - `transcript.PruneFile()` / `transcript.pruneStream()` - Shrink a conversation by dropping duplicate/redundant data (never touches user/assistant lines)
 
+## The bin
+
+- `bin.go`: ^X D's bin, `ccs-bin` beside the projects folder (`BinDir`): Claude Code cleans up inside the projects folder, and beside it is the same disk, so a move is a rename.
+- An entry is a folder (0700) named by time and session id with `meta.json` (0600), the transcripts and the session's own folders (subagents, saved tool output). Every copy of the transcript under other project folders goes too, or the copy would take its place in the list.
+- `BinConversation` moves all of it or none; `Restore` never writes over anything; both hold the bin's flock.
+- `SweepBin` and `Erase` only touch folders named as `binEntryName`. `BinKeep` is `bin_days` in settings.json (`state.BinDays`), 30 when missing or not a whole number above 0.
+- `bin_cli.go`: `ccs bin`.
+
 ## ccs prune
 
 - `transcript.RunPrune()` - `ccs prune` subcommand driver

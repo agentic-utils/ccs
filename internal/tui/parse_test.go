@@ -144,11 +144,11 @@ func TestRefreshKeepsSelectionAndFilter(t *testing.T) {
 		t.Error("live set not applied")
 	}
 
-	// A pending delete confirmation must not have its index shifted.
-	m.confirmDelete = true
+	// A pending question must not have its index shifted.
+	m.confirmPrune = true
 	next, _ = m.Update(refreshMsg{items: []listItem{mk("z", "zzz")}})
 	if len(next.(model).items) != 3 {
-		t.Error("refresh should be skipped while confirming a delete")
+		t.Error("refresh should be skipped while asking about a prune")
 	}
 }
 

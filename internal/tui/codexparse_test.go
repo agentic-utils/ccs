@@ -260,7 +260,7 @@ func TestCodexSessionsRefuseRenameDeletePrune(t *testing.T) {
 	{
 		m := initialModel(buildItems([]transcript.Conversation{conv}), "", nil)
 		m, _ = chord(m, "d")
-		if m.confirmDelete || !strings.Contains(m.errorMsg, "Codex") {
+		if len(m.undos) != 0 || !strings.Contains(m.errorMsg, "Codex") {
 			t.Errorf("delete: %q", m.errorMsg)
 		}
 	}

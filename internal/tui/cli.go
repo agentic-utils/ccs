@@ -51,6 +51,9 @@ Search and resume Claude Code conversations, with Codex and agy sessions beside 
 
 Usage: ccs [filter] [-- claude-flags...]
        ccs prune [flags]    Shrink large conversations (see ccs prune --help)
+       ccs bin [restore <id> | empty]
+                            Conversations deleted with Ctrl+X D in the last 30 days: list
+                            them, bring one back, or delete them for good
        ccs orchestrator [--yes] [--no-mcp] [--account <slot>] [--adopt <session> | --release]
                             Open the session that runs your other sessions: its tab, resumed
                             if it isn't running, set up (with the ccs MCP server) if there is none;
@@ -222,8 +225,8 @@ Key bindings:
   Single keys act now and leave nothing behind; a chord changes something
   that stays (a mark, a setting, a file, whether it runs): Ctrl+X then a key
   for the selected session, Ctrl+T then a letter for views and tools. The
-  ones that can't be undone ask first. Ctrl+X Ctrl+C, Ctrl+B and Ctrl+X S
-  on a busy session don't: they are Claude Code's own keys for a running
+  ones Ctrl+Z can take back happen at once, the others ask first. Ctrl+X Ctrl+C,
+  Ctrl+B and Ctrl+X S on a busy session don't: they are Claude Code's own keys for a running
   turn, which don't ask there either. Ctrl+X R doesn't either: a restart
   resumes the same conversation. The second key may be held with Ctrl
   (Ctrl+X Ctrl+S), except C: Ctrl+X Ctrl+C interrupts, Ctrl+X C is the
@@ -315,7 +318,9 @@ Key bindings:
   Ctrl+X A        Carry it on in another agent: pick Claude, Codex or Gemini
                   (agy) with ←/→, then y; the new session gets its name, folder,
                   children and PRs, briefed with a handover (see ccs switch)
-  Ctrl+X D        Delete its transcript file; asks first, can't be undone
+  Ctrl+X D        Delete it, at once: its transcript and subagents go to a bin
+                  for 30 days (ccs bin), and Ctrl+Z brings it back; not while
+                  it's open in claude
   Ctrl+X N        Start a new session in an iTerm tab or tmux window, in this one's folder:
                   pick Claude, Codex or Gemini (agy) with ←/→ or Tab (the ones on PATH; the last choice
                   is remembered), Enter, then its name and brief
@@ -404,9 +409,10 @@ Key bindings:
                   are its own: ↑↓ (j/k) move, g/G first/last, / filters, r
                   asks for the list again, Tab flips
                   conversation and diff, n/p next/previous file and ]/[
-                  next/previous hunk, Space/b a page, ^D/^U half a page,
-                  all from the list; Enter or → gives the right pane the
-                  keys (↑↓ scroll, ^P/^N the previous/next PR, r reads it
+                  next/previous hunk, ^D/^U half a page, all from the
+                  list, where Space marks a PR to merge with others (M every
+                  ready one); Enter or → gives the right pane the keys (↑↓
+                  scroll, Space/b a page, ^P/^N the previous/next PR, r reads it
                   from GitHub again), Esc gives them back, then closes.
                   a approves it, x requests changes, c comments (on the
                   line under the diff's cursor while the diff has the keys,
@@ -433,7 +439,8 @@ Key bindings:
   Shift+Tab       The same, backwards: the one before the selection
   Alt+Left/Right  Back and forward through the sessions you selected (on an
                   empty search or message box; after text they move by word)
-  Ctrl+Z          Undo the last pin, unpin or pin move, within 10 seconds
+  Ctrl+Z          Undo the last delete, pin or pin move, for 10 minutes (the title
+                  row names it); again for the change before that
   Ctrl+L          What changed in each ccs release
   ?               Show the shortcuts that apply right now (on an empty search or
                   message box; after text it types a ?)
@@ -468,6 +475,9 @@ func Main(v string) {
 	if len(args) > 0 && args[0] == "prune" {
 		transcript.RunPrune(args[1:])
 		return
+	}
+	if len(args) > 0 && args[0] == "bin" {
+		os.Exit(transcript.RunBin(args[1:], os.Stdin, os.Stdout, os.Stderr, time.Now()))
 	}
 	if len(args) > 0 && args[0] == "launch" {
 		os.Exit(sessions.RunLaunch(args[1:], os.Stdout, os.Stderr))
@@ -957,7 +967,7 @@ func (e eraseSavedLines) WriteString(s string) (int, error) { return e.Write([]b
 // cliCommands are the subcommands counted by name; any other first word is a
 // search, so it counts as the list.
 var cliCommands = map[string]stats.Feature{
-	"prune": "cli.prune", "launch": "cli.launch", orchestratorName: "cli.orchestrator",
+	"prune": "cli.prune", "bin": "cli.bin", "launch": "cli.launch", orchestratorName: "cli.orchestrator",
 	state.LegacyOrchestratorName: "cli.orchestrator", "reorg": "cli.reorg", "adopt": "cli.adopt",
 	"close": "cli.close", "restart": "cli.restart", "switch": "cli.switch", "link": "cli.link", "watch": "cli.watch",
 	"claim": "cli.claim", "claims": "cli.claims", "review": "cli.review", "prs": "cli.prs",

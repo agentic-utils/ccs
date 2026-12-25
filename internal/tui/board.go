@@ -96,15 +96,27 @@ func (m *model) applyBoard(msg boardMsg) tea.Cmd {
 }
 
 // boardItems is the screen's rows: ccs prs's, under boardSections' headings,
-// in its order within each.
+// in its order within each, or the longest open first (s, m.prOldest).
 func (m model) boardItems() []linkItem {
 	var out []linkItem
 	repeats := m.boardRepeats()
 	for _, sec := range boardSections {
+		from := len(out)
+		opened := map[string]time.Time{}
 		for i, r := range m.board {
 			if boardSection(r) == sec && !repeats[i] {
 				out = append(out, linkItem{url: r.PR, section: sec})
+				opened[r.PR], _ = time.Parse(time.RFC3339, r.CreatedAt)
 			}
+		}
+		if m.prOldest {
+			slices.SortStableFunc(out[from:], func(a, b linkItem) int {
+				x, y := opened[a.url], opened[b.url]
+				if x.IsZero() != y.IsZero() { // not known: last
+					return map[bool]int{true: 1, false: -1}[x.IsZero()]
+				}
+				return x.Compare(y)
+			})
 		}
 	}
 	return out
@@ -152,7 +164,8 @@ func (m model) boardText(r github.PRRow, now time.Time) string {
 
 // boardLines is r as the PR screen's list draws it in width columns, in two
 // rows as the session list does (github.StackedPR): its mark and short title, then
-// its repo#N, short status, the session that owns or opened it, and age.
+// its repo#N, short status and the session that owns or opened it, with how
+// long it has been open at the right edge, never cut.
 func (m model) boardLines(r github.PRRow, now time.Time, width int) (string, string) {
 	p := m.prs[r.PR]
 	glyph, colour := prLook(p)
@@ -162,11 +175,15 @@ func (m model) boardLines(r github.PRRow, now time.Time, width int) (string, str
 	}
 	owner := r.Owner(m.sessionRuns)
 	rest := "\033[" + colour + "m" + why + "\033[90m · " + owner
-	if age := transcript.FormatAgo(r.CreatedAt, now); age != "" {
-		rest += " · " + age
+	mark, name, title := "\033["+colour+"m"+glyph+"\033[39m ", github.PRName(r.PR), github.ShortTitle(p)
+	first := github.StackedPR(mark, name, title, rest, width)[0]
+	age := strings.TrimSuffix(transcript.FormatAgo(r.CreatedAt, now), " ago")
+	if age == "" {
+		return first, github.StackedPR(mark, name, title, rest, width)[1] + "\033[0m"
 	}
-	lines := github.StackedPR("\033["+colour+"m"+glyph+"\033[39m ", github.PRName(r.PR), github.ShortTitle(p), rest, width)
-	return lines[0], lines[1] + "\033[0m"
+	room := width - ansi.StringWidth(age) - 1
+	second := github.StackedPR(mark, name, title, rest, room)[1]
+	return first, github.PadTo(second, room) + " \033[90m" + age + "\033[0m"
 }
 
 // boardSession is the listed session that owns u: a claiming session's,

@@ -433,6 +433,7 @@ type model struct {
 	prScr         *prScreen
 	usage         usageState               // ^T E (usage.go): where the Claude allowance goes
 	needs         *needsScreen             // ^Y (needs.go): everything waiting on you, in the sidebar's place
+	prOldest      bool                     // the screen lists the longest open PR first in each group (s), kept while ccs runs
 	prDiffView    bool                     // the screen's right pane shows the diff, not the conversation (Tab), kept while ccs runs
 	prPosting     string                   // the PR a review post is running on (prreview.go)
 	prPages       map[string]*prPageState  // each PR's page as read this run (prscreen.go)

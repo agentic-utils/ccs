@@ -434,8 +434,8 @@ Key bindings:
                   its details, description and conversation (comments,
                   reviews, review threads, resolved ones folded until t),
                   or with Tab its diff, every file in one stream. Its keys
-                  are its own: ↑↓ (j/k) move, g/G first/last, / filters, r
-                  asks for the list again, Tab flips
+                  are its own: ↑↓ (j/k) move, g/G first/last, / filters, s
+                  puts the longest open first, r asks for the list again, Tab flips
                   conversation and diff, n/p next/previous file and ]/[
                   next/previous hunk, ^D/^U half a page, all from the
                   list, where Space marks a PR to merge with others (Ctrl+X A

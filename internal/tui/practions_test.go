@@ -662,3 +662,71 @@ func acting(m model, u string) bool {
 	_, ok := m.prActing[u]
 	return ok
 }
+
+// While GitHub is asked for the repo's merge settings, each screen with PRs
+// says so from the key press on; moving to another row drops the merge, and
+// says that too.
+func TestMergeWaitSaysSoOnEveryScreen(t *testing.T) {
+	at := time.Now()
+	for name, open := range map[string]func(t *testing.T) model{
+		"^O": func(t *testing.T) model {
+			m := hubModel(t)
+			m.width, m.height = 120, 40
+			m.prs["https://github.com/o/r/pull/8"] = github.PRInfo{State: "OPEN", MergeState: "CLEAN"}
+			for _, list := range [][]listItem{m.items, m.filtered} {
+				for i := range list {
+					if list[i].conv.SessionID == "o" {
+						list[i].conv.PRs = append(list[i].conv.PRs, "https://github.com/o/r/pull/8")
+					}
+				}
+			}
+			return openPop(m)
+		},
+		"^G": func(t *testing.T) model {
+			stubBoard(t, false)
+			stubPage(t)
+			m := openBoardKey(t, listModel(t))
+			m.width, m.height = 120, 40
+			return m
+		},
+		"^T Y": func(t *testing.T) model {
+			m, _ := needsModel(t, &at)
+			m, _ = chordT(m, "y")
+			for range 20 {
+				if m.prRow() != "" {
+					return m
+				}
+				m.needsMove(1)
+			}
+			t.Fatal("no PR's row")
+			return m
+		},
+	} {
+		t.Run(strings.ReplaceAll(name, " ", ""), func(t *testing.T) {
+			stubMerges(t, github.RepoMerges{Merge: true}, false, nil)
+			ran := stubPRActMethods(t, nil)
+			m := open(t)
+			u := m.prRow()
+			m.prs[u] = github.PRInfo{State: "OPEN", MergeState: "CLEAN"}
+			m, cmd := chord(m, "m")
+			if v := strip2(m.View()); m.prMergesWait == nil || !strings.Contains(v, github.PRName(u)+": checking which merge methods") {
+				t.Fatalf("says it is checking at once:\n%s", v)
+			}
+			for _, k := range []tea.KeyType{tea.KeyDown, tea.KeyDown, tea.KeyUp} { // ^O's first Down only leaves its filter box
+				if m.prRow() == u {
+					m, _ = key(m, tea.KeyMsg{Type: k})
+				}
+			}
+			if m.prRow() == u {
+				t.Fatal("it moved")
+			}
+			if v := strip2(m.View()); m.prMergesWait != nil || !strings.Contains(v, github.PRName(u)+" wasn't merged: you moved off it") {
+				t.Errorf("says the merge was dropped:\n%s", v)
+			}
+			res, _ := m.Update(cmd())
+			if m = res.(model); len(m.prActing) > 0 || len(*ran) > 0 {
+				t.Error("nothing merges for a PR you moved off")
+			}
+		})
+	}
+}

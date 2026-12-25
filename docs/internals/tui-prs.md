@@ -43,6 +43,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
     - stubbed in tests
 - Branches, auto-merge's method and the times come with the reads ccs already makes: `PRInfo.HeadRef`/`BaseRef`/`AutoMerge`/`AutoMergeMethod`/`CreatedAt`/`UpdatedAt` from the batch GraphQL query's scalar fields, and the watcher's pull read (`WatchedPR.HeadRef`, `AutoMergeMethod`) through `watchedInfo`.
 - Before a merge question, the repo's merge settings (`github.LookupRepoMerges`: `repos/<owner>/<repo>` through `ghJSON`, so the rate limit and ETags apply, cached per repo for the process, a failure not kept; `CachedRepoMerges` never asks) are read off the UI goroutine when not known (`prMergesWait`, `prMergesMsg`, `applyPRMerges`; Esc stops waiting): merge commits allowed asks as before
+    - moving to another row meanwhile drops the merge and says so (`dropMergeWait`, from Update)
 - off, the question says so and offers only the methods the repo allows as keys (`prAsk.methods`, `prMethodKey`: s squash, r rebase, n/Esc cancel; y isn't an answer), the admin one still red
 - never a silent fallback.
 - Settings that can't be read try a merge commit, and GitHub's refusal (`github.MergeCommitsRefused`) then offers the choice in `applyPRAct`.

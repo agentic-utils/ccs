@@ -794,3 +794,37 @@ func TestPRScreenSaysWhenARowIsOutsideTheWatcher(t *testing.T) {
 		}
 	}
 }
+
+// A diff line longer than the pane wraps, so all of it can be read, and any
+// of its rows takes a comment on that line.
+func TestDiffWrapsLongLines(t *testing.T) {
+	long := "\tconst sorted = [...items].sort((a, b) => a.sku.localeCompare(b.sku, \"en\", { numeric: true })) // 日本語"
+	f := github.PRFile{Path: "app.ts", Patch: "@@ -4,1 +4,2 @@\n same\n+" + long + "\n" + `\ No newline at end of file`}
+	const w = 50
+	lines, _, targets := model{}.fileDiffLines(f, nil, w)
+	var text string
+	rows := 0
+	for i, l := range lines {
+		if ansi.StringWidth(l) > w {
+			t.Errorf("row %d is over %d columns: %q", i, w, strip2(l))
+		}
+		if targets[i].line != 5 {
+			continue
+		}
+		s := strip2(l)
+		if rows > 0 && !strings.HasPrefix(s, strings.Repeat(" ", 13)) {
+			t.Errorf("a wrapped row has no line number: %q", s)
+		}
+		text += s[13:]
+		rows++
+	}
+	if want := expandTabs("+" + long)[1:]; rows < 3 || text != want {
+		t.Errorf("%d rows hold the whole line:\n%q\n%q", rows, text, want)
+	}
+	if n := len(wrapCode("+"+strings.Repeat("x", 9000), 40)); n != diffWrapMax {
+		t.Errorf("a minified line takes %d rows", n)
+	}
+	for _, narrow := range []int{1, 2, 4} { // never stuck
+		wrapCode("+日本語 abc", narrow)
+	}
+}

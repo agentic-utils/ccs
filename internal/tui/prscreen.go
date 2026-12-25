@@ -1329,7 +1329,8 @@ func fileHeader(f github.PRFile, width int) string {
 
 // fileDiffLines is one file's patch drawn width wide and the lines its
 // hunks start on: each line with its old and new line numbers, removed
-// lines red, added green, hunk headers cyan, and its review threads under
+// lines red, added green, hunk headers cyan, one too long for w wrapped onto
+// rows with no numbers (wrapCode), and its review threads under
 // the line each is on (one outdated or off the diff at the top, one on a
 // line the patch doesn't show at the end). A file with no patch, or one
 // over diffMaxLines, is a summary.
@@ -1374,6 +1375,15 @@ func (m model) fileDiffLines(f github.PRFile, threads []github.PRThread, w int) 
 		}
 		return fmt.Sprintf("%5d", n)
 	}
+	code := func(gutter, colour, l string, t diffTarget) {
+		for i, r := range wrapCode(l, max(w-12, 4)) {
+			if i > 0 {
+				gutter = strings.Repeat(" ", 11)
+			}
+			targets[len(out)] = t // each of its rows is that line, to comment on
+			out = append(out, "\033[90m"+gutter+"\033[0m "+colour+r+"\033[0m")
+		}
+	}
 	for _, l := range raw {
 		l = expandTabs(l)
 		switch {
@@ -1382,20 +1392,17 @@ func (m model) fileDiffLines(f github.PRFile, threads []github.PRThread, w int) 
 			hunks = append(hunks, len(out))
 			out = append(out, "\033[36m"+ansi.Truncate(l, w, "…")+"\033[0m")
 		case strings.HasPrefix(l, "+"):
-			targets[len(out)] = diffTarget{f.Path, newN, "RIGHT"}
-			out = append(out, "\033[90m"+num(0)+" "+num(newN)+"\033[0m \033[32m"+ansi.Truncate(l, max(w-12, 4), "…")+"\033[0m")
+			code(num(0)+" "+num(newN), "\033[32m", l, diffTarget{f.Path, newN, "RIGHT"})
 			under("RIGHT", newN)
 			newN++
 		case strings.HasPrefix(l, "-"):
-			targets[len(out)] = diffTarget{f.Path, oldN, "LEFT"}
-			out = append(out, "\033[90m"+num(oldN)+" "+num(0)+"\033[0m \033[31m"+ansi.Truncate(l, max(w-12, 4), "…")+"\033[0m")
+			code(num(oldN)+" "+num(0), "\033[31m", l, diffTarget{f.Path, oldN, "LEFT"})
 			under("LEFT", oldN)
 			oldN++
 		case strings.HasPrefix(l, `\`):
 			out = append(out, "\033[90m"+strings.Repeat(" ", 12)+ansi.Truncate(l, max(w-12, 4), "…")+"\033[0m")
 		default:
-			targets[len(out)] = diffTarget{f.Path, newN, "RIGHT"} // an unchanged line, commented on as it is now
-			out = append(out, "\033[90m"+num(oldN)+" "+num(newN)+"\033[0m "+ansi.Truncate(l, max(w-12, 4), "…"))
+			code(num(oldN)+" "+num(newN), "", l, diffTarget{f.Path, newN, "RIGHT"}) // an unchanged line, commented on as it is now
 			under("RIGHT", newN)
 			under("LEFT", oldN)
 			oldN++
@@ -1408,6 +1415,27 @@ func (m model) fileDiffLines(f github.PRFile, threads []github.PRThread, w int) 
 		}
 	}
 	return out, hunks, targets
+}
+
+// diffWrapMax is the most rows one diff line takes: a minified file's line
+// could otherwise fill the pane for pages.
+const diffWrapMax = 20
+
+// wrapCode is a diff line in rows of width columns, cut anywhere since it is
+// code, each after the first starting under the text and not its +, - or
+// space.
+func wrapCode(l string, width int) []string {
+	var out []string
+	for pre := ""; ; pre = " " {
+		if len(out) == diffWrapMax-1 {
+			return append(out, ansi.Truncate(pre+l, width, "…"))
+		}
+		row := ansi.Truncate(pre+l, width, "")
+		if len(row) <= len(pre) || len(row) == len(pre+l) { // all of it, or no room for one character
+			return append(out, pre+l)
+		}
+		out, l = append(out, row), l[len(row)-len(pre):]
+	}
 }
 
 // hunkStart is where a hunk header "@@ -a,b +c,d @@" starts: a and c.

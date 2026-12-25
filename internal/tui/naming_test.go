@@ -58,8 +58,9 @@ func TestRenameSaysWhyItCannot(t *testing.T) {
 	}
 }
 
-// A pinned session leaves the tree it's nested in for the pinned section,
-// its own children with it; the note and help say where that is.
+// With no orchestrator set up, a pinned session leaves the tree it's nested
+// in for the pinned section, its own children with it; the note and help say
+// where that is. With one, it stays in the tree (pintree_test.go).
 func TestPinningANestedSession(t *testing.T) {
 	m := treeModel(t)
 	m.live = map[string]bool{"hub-id": true, "worker-id": true, "sub-id": true, "fresh-id": true}
@@ -78,7 +79,7 @@ func TestPinningANestedSession(t *testing.T) {
 	if i := slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == "hub-id" }); i < 2 || sectionOf(m.filtered[i].familyState) != restSec {
 		t.Errorf("its parent stays where it was: %v", order(m))
 	}
-	if v := strip2(m.View()); !strings.Contains(v, "pinned 1") || !strings.Contains(m.noteMsg, "pinned it, at the top of the list") {
+	if v := strip2(m.View()); !strings.Contains(v, "pinned 1") || !strings.Contains(m.noteMsg, "pinned it, in the pinned section at the top of the list, out from under hub") {
 		t.Errorf("note %q:\n%s", m.noteMsg, v)
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlZ})
@@ -86,14 +87,9 @@ func TestPinningANestedSession(t *testing.T) {
 		t.Errorf("^Z nests it again: %v", order(m))
 	}
 
-	// Under the orchestrator, the section is below its tree, and it can't be pinned.
+	// The orchestrator itself can't be pinned.
 	m.orchID = "hub-id"
 	m.sortList()
-	m, _ = chord(m, "p")
-	at := slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == "worker-id" })
-	if m.filtered[0].conv.SessionID != "hub-id" || m.filtered[at].depth != 0 || !strings.Contains(m.noteMsg, "below the orchestrator's tree") {
-		t.Errorf("pinned below the tree: %v, note %q", order(m), m.noteMsg)
-	}
 	m.selectSession("hub-id")
 	if m, _ = chord(m, "p"); slices.Contains(m.marks.Pinned, "hub-id") || !strings.Contains(m.noteMsg, "always comes first") {
 		t.Errorf("pins %v, note %q", m.marks.Pinned, m.noteMsg)

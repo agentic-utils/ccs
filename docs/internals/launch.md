@@ -69,3 +69,4 @@ read_before: changing ccs launch, launch_session, ^X N, folder trust, or a launc
 - Launch parents: a launch with `RecordParent` from outside any session (`CallingSession` finds none: a shell, ^X N, which now sets it) goes under the orchestrator in orchestrator.json (`DefaultLaunchParent`, `ParentRec.Source` `SourceDefault`), so `ccs watch` can close it once finished
 - never over a record of another source, a detach, a released orchestrator or the orchestrator itself.
 - tui's and mcp's `TestMain` stub it
+- `selectNew` (from `Update`) selects the session ^X N started once it is listed, so the next thing typed goes to it, unless a key was pressed since or `newSessionMax` (2m) has passed

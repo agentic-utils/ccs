@@ -96,6 +96,7 @@ func mcpHandle(method string, params json.RawMessage, load mcpSource) (any, map[
 				"send_message messages another running session by name, whatever its agent (Claude Code, Codex or agy), as this session; read_messages returns messages sent to this session that didn't arrive in its conversation (always so for agy): call it when your brief or a message says to. " +
 				"list_items, list_add, list_done, list_cancel, list_edit and list_drop keep your own lists (todos by default, or any name such as ideas), kept under your session name (an orchestrator keeps its plan on its todos); an item's text is a short plain title the user reads, and your working detail goes in its notes; pass session to read another's, or to tick an item it assigned you. " +
 				"log_decision records a choice you made yourself that the user might reasonably want to know about, after you've made it: it only reports, and never asks you to decide more or ask less. " +
+				"search_decisions finds what the user or an agent already decided, worth a look before asking the user the same thing again. " +
 				"profile_ccs records a CPU, heap or trace profile of a running ccs (the TUI by default) that stops by itself.",
 		}, nil
 	case "ping":
@@ -843,6 +844,9 @@ func Call(name string, raw json.RawMessage, load mcpSource) (string, error) {
 	}
 	if name == "profile_ccs" {
 		return profileCall(raw)
+	}
+	if name == "search_decisions" {
+		return searchDecisionsCall(raw)
 	}
 	if name == "log_decision" {
 		return logDecisionCall(raw, time.Now())

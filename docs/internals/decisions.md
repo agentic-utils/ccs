@@ -49,6 +49,13 @@ read_before: changing what ccs records as a decision, how it is read from transc
 - That rule is worked out when shown and never stored, so it can change.
 - 7,172 decisions load in 71 ms, index in 19 ms and search in under 4 ms, so each key searches all of them.
 
+## The command and the search tool
+
+- `ccs decisions` (`decisions_cli.go`, `RunDecisions`) brings the record up to date first, then searches it. Its flags are read by hand, since a filter to leave out (`-by:you`) starts with a dash. What it left out goes to stderr, so a pipe gets only decisions.
+- `--markdown` (`Decision.Markdown`) is for documents others read, so it leaves out session names and folders.
+- `search_decisions` only reads the record, never the transcripts: a first read could outlast a tool call. The list and ccs watch keep it current.
+- Its description says an old answer was for its own situation, so it doesn't become a reason to ask less where things differ.
+
 ## The screen and the tab
 
 - ^T D (`decscreen.go`) is a popup that fills the screen, so it gets every popup's handling: the keyboard, the web page, auto-update and auto-focus holding off.

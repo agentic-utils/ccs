@@ -78,15 +78,16 @@ func logDecisionCall(raw json.RawMessage, now time.Time) (string, error) {
 	if !added {
 		return fmt.Sprintf("already recorded today, id %s: %s", d.ID, d.Title), nil
 	}
-	return "recorded as your decision, not the user's:\n" + decisionText(d), nil
+	return "recorded as your decision, not the user's:\n" + decisionText(d, "the user"), nil
 }
 
-// decisionText is a decision as a tool shows it.
-func decisionText(d decisions.Decision) string {
+// decisionText is a decision in full; user is what to call the user: "you"
+// would be the agent when a tool shows it.
+func decisionText(d decisions.Decision, user string) string {
 	var b strings.Builder
 	who := d.Who()
 	if d.By == decisions.ByUser {
-		who = "the user, asked by " + cmp.Or(d.Session, "a session") // "you" would be the agent reading this
+		who = user + ", asked by " + cmp.Or(d.Session, "a session")
 	}
 	fmt.Fprintf(&b, "%s\n  id %s · %s · %s\n", d.Title, d.ID, d.At.Local().Format("2 Jan 2006 15:04"), who)
 	if d.Context != "" {

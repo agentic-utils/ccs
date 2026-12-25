@@ -57,6 +57,20 @@ With [`NO_COLOR`](https://no-color.org) set to anything, ccs draws no colour at 
 | `--all` | - | Include everything: `--max-age=0 --max-size=0`, plus headless runs (`claude -p` given a single prompt and never named, `codex exec`), which are hidden otherwise |
 | `--exclude=a,b` | observer-sessions | Exclude project dirs whose path contains any of these substrings |
 
+## Decisions from the shell
+
+`ccs decisions` prints what `Ctrl+T D` shows, with the same words and filters:
+
+```bash
+ccs decisions                          # the newest 20, a title and a line each
+ccs decisions postgres                 # any word in one, options nobody took included
+ccs decisions by:you in:shop age:<30d --full
+ccs decisions postgres --markdown      # a section each, to paste into an ADR
+ccs decisions --all --json             # everything kept, for scripts
+```
+
+Markdown leaves out session names and folders; read it through before you share it, since the rest is in the words you and your agents used.
+
 ## Keybindings
 
 - Text boxes (the search, the message box) edit like Claude Code's prompt: `Ctrl+A`/`Ctrl+E` start/end, `Ctrl+K`/`Ctrl+U` delete to the end/start, `Ctrl+W` the word before, `Ctrl+Y` puts back what they deleted, `Alt+B`/`Alt+F` move by word. So ccs's own actions are chords under two prefixes: `Ctrl+X` then a key for the selected session, `Ctrl+T` then a letter for views and tools (the second key may be held with Ctrl: `Ctrl+X Ctrl+S`, `Ctrl+T Ctrl+Y`; the one exception is `Ctrl+X Ctrl+C`, which interrupts a busy session, while `Ctrl+X C` is the closed fold). After either prefix the top rows list every key and what it does, wrapped to the terminal's width; the on/off modes show there again once the chord is done. Where Claude Code has a chord for the same thing, ccs uses its key: `Ctrl+X S` sends now, `Ctrl+X K` stops

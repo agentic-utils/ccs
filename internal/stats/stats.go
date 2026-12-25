@@ -108,6 +108,8 @@ var Registry = []Info{
 	{"tui.palette", "^T F: open the command palette"},
 	{"tui.palette_run", "run an action from the command palette (Enter)"},
 	{"tui.refresh", "^R refresh now"},
+	{"tui.decisions", "^T D: open the decisions screen"},
+	{"tui.decision_session", "go to a decision's session (Enter on it)"},
 	{"tui.needs_you", "^T Y: open the needs-you screen, everything waiting on you in one list"},
 	{"tui.next_waiting", "Tab while something waits: select the next session waiting on you"},
 	{"tui.next_pr", "Tab with nothing waiting: select the next session with a PR ready to merge, else an open PR"},

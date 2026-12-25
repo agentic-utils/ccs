@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"strconv"
 	"strings"
 	"time"
@@ -163,7 +164,7 @@ func (m model) prRow() string {
 		r, _ := m.needsSel()
 		return r.url
 	}
-	if isListTab(m.linksTab) {
+	if readOnlyTab(m.linksTab) {
 		return ""
 	}
 	shown := m.linksShown()
@@ -387,7 +388,7 @@ func (m model) prPopKey(k string) (model, tea.Cmd, bool) {
 			}
 			return m, nil, true
 		case "o": // open it in the browser
-			if u := m.prRow(); u != "" {
+			if u := cmp.Or(m.prRow(), m.decisionTabLink()); u != "" {
 				stats.Record("tui.link_open", stats.Key)
 				return m, openLinkCmd(u), true
 			}

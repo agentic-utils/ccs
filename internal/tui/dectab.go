@@ -1,0 +1,159 @@
+package tui
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/agentic-utils/ccs/internal/decisions"
+	"github.com/agentic-utils/ccs/internal/stats"
+	"github.com/agentic-utils/ccs/internal/transcript"
+)
+
+// tabDecisions is the ^O popup's decisions tab, after the lists: the
+// session's own, then those of the sessions below it under a heading each,
+// every row as the decisions screen draws it (decscreen.go). Left out when
+// there are none.
+const tabDecisions = "decisions"
+
+// readOnlyTab: tab t's rows are read, not opened: a list's or the decisions.
+// They differ in height, and a click only takes the cursor.
+func readOnlyTab(t string) bool { return isListTab(t) || t == tabDecisions }
+
+// fillDecisionTab brings the popup's decisions up to date with the record,
+// showing the tab if the popup was waiting for it (decWant).
+func (m *model) fillDecisionTab() {
+	if !m.linksOpen || m.linkTabs == nil || len(m.filtered) == 0 {
+		return
+	}
+	lt := m.linkTabs[tabDecisions]
+	if lt == nil {
+		lt = &linkTab{}
+		m.linkTabs[tabDecisions] = lt
+	}
+	at := ""
+	if m.linksTab == tabDecisions {
+		if shown := m.linksShown(); m.linksCursor < len(shown) {
+			at = shown[m.linksCursor].dec.ID
+		}
+	}
+	lt.items = m.decisionItems(m.filtered[m.cursor].conv)
+	switch {
+	case m.linksTab == tabDecisions:
+		m.links = lt.items
+		for i, l := range m.linksShown() {
+			if l.dec.ID == at {
+				m.linksCursor = i
+			}
+		}
+	case m.decWant && len(lt.items) > 0:
+		m.decWant = false
+		m.switchTab(tabDecisions)
+	}
+}
+
+// decisionItems is conv's decisions, then its workers', grouped by worker
+// with the one that decided last first. A session is known by its id, and by
+// its name too, which it keeps through a /clear.
+func (m model) decisionItems(conv transcript.Conversation) []linkItem {
+	if m.decRec == nil || conv.Kind == transcript.KindSubagent {
+		return nil
+	}
+	name := listOwner(conv).Name
+	below := map[string]string{}
+	for _, id := range m.descendantIDs(conv.SessionID) {
+		if i, ok := m.itemAt(id); ok {
+			below[id] = m.sessionName(m.items[i].conv)
+		}
+	}
+	var own []linkItem
+	var order []string
+	groups := map[string][]linkItem{}
+	for i := range m.decRec.all {
+		e := &m.decRec.all[i]
+		it := linkItem{url: e.Link, text: e.Title, dec: e}
+		worker, isBelow := below[e.SessionID]
+		switch {
+		case e.SessionID == conv.SessionID || !isBelow && name != "" && e.Session == name:
+			own = append(own, it)
+		case isBelow:
+			if groups[worker] == nil {
+				order = append(order, worker)
+			}
+			it.section, it.from, it.group = "from its workers", worker, worker
+			groups[worker] = append(groups[worker], it)
+		}
+	}
+	for _, w := range order {
+		own = append(own, groups[w]...)
+	}
+	return own
+}
+
+// decisionsShown is items matching the filter by the screen's own search,
+// each group counting the ones shown, and how many go-aheads are left out.
+func decisionsShown(items []linkItem, filter string) (out []linkItem, goAheads int) {
+	q := decisions.ParseQuery(filter)
+	n := map[string]int{}
+	for _, it := range items {
+		found, hidden := decisions.Search([]decisions.Entry{*it.dec}, q, time.Now())
+		goAheads += hidden
+		if len(found) > 0 {
+			out = append(out, it)
+			n[it.group]++
+		}
+	}
+	for i := range out {
+		out[i].groupN = n[out[i].group]
+	}
+	return out, goAheads
+}
+
+// decisionTabLabel is the tab's name and how many it lists.
+func (m model) decisionTabLabel() string {
+	shown, _ := decisionsShown(m.linkTabs[tabDecisions].items, "")
+	return fmt.Sprintf("%s %d", tabDecisions, len(shown))
+}
+
+// decisionTabFoot is the tab's last two rows: what it leaves out, its keys.
+func (m model) decisionTabFoot(l linksLayout) string {
+	note := ""
+	if _, n := decisionsShown(m.links, m.linksInput.Value()); n > 0 {
+		note = goAheadNote(n)
+	}
+	pairs := []string{"↑↓", "move"}
+	if l.cur < len(l.shown) {
+		if l.shown[l.cur].from != "" {
+			pairs = append(pairs, keyEnter, "its session")
+		}
+		if l.shown[l.cur].url != "" {
+			pairs = append(pairs, "^X O", "its link")
+		}
+	}
+	return "\n\033[90m" + ansi.Truncate(note, l.width, "…") + "\033[0m\n" + m.popHints(pairs...)
+}
+
+// decisionTabLink is the highlighted decision's link, "" for none or on
+// another tab.
+func (m model) decisionTabLink() string {
+	if m.linksTab != tabDecisions {
+		return ""
+	}
+	if shown := m.linksShown(); m.linksCursor < len(shown) {
+		return shown[m.linksCursor].url
+	}
+	return ""
+}
+
+// openTabDecision is Enter on the tab: the worker's session that made it.
+func (m *model) openTabDecision() {
+	shown := m.linksShown()
+	if m.linksCursor >= len(shown) || shown[m.linksCursor].from == "" {
+		return // its own session is the one the popup is open on
+	}
+	d := shown[m.linksCursor].dec.Decision
+	if why := m.goToDecision(d); why == "" {
+		stats.Record("tui.decision_session", stats.Key)
+	}
+}

@@ -414,6 +414,9 @@ type model struct {
 	linksCursor     int             // into linksShown
 	linksTop        int             // the first of linksShown in view (linksView keeps the cursor in it)
 	linksSub        int             // how far a highlighted list item taller than the popup's list is scrolled within itself
+	decs            *decScreen      // ^T D (decscreen.go): the decisions screen
+	decRec          *decRecord      // the decisions record as last read, nil until something shows it
+	decWant         bool            // ^O was last on its decisions tab, whose rows are still being read
 	// Ctrl+G (board.go, prscreen.go): the PR screen, every open PR of yours
 	// from ccs prs's list, with the selected one's page.
 	prScr         *prScreen
@@ -565,6 +568,9 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 	}
 	if m.linksOpen {
 		return m.linksMouse(msg)
+	}
+	if m.decs != nil {
+		return m.decMouse(msg)
 	}
 	if m.prScr != nil && !m.popupOpen() {
 		return m.prScreenMouse(msg)
@@ -2412,7 +2418,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		for id := range m.pending {
 			m.checkDelivered(id)
 		}
-		cmds := []tea.Cmd{m.autoFocusCmd(), m.notifyCmd(), m.heldCmd(), listNoticeCmd}
+		cmds := []tea.Cmd{m.autoFocusCmd(), m.notifyCmd(), m.heldCmd(), listNoticeCmd, m.decisionsTick()}
 		if msg.tickGen == m.liveGen { // else a wake has started the chain afresh
 			cmds = append(cmds, m.nextLiveTick())
 		}
@@ -2473,6 +2479,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case prBatchMsg:
 		return m, m.applyPRBatch(msg)
+
+	case decisionsMsg:
+		m.applyDecisions(msg)
+		return m, nil
 
 	case prOwnersMsg:
 		m.applyPROwners(msg)
@@ -2934,7 +2944,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case m.chordT:
 			m.chordT = false
 			k = "^t " + strings.TrimPrefix(k, "ctrl+")
-		case k == "ctrl+t" && (m.paletteOpen || m.away.open): // ^T F again closes the palette, ^T H the away summary, which ^T Y leaves too
+		case k == "ctrl+t" && (m.paletteOpen || m.away.open || m.decs != nil): // ^T F again closes the palette, ^T D the decisions, ^T H the away summary, which ^T Y leaves too
 			m.chordT = true
 			return m, nil
 		case (k == "ctrl+x" || k == "ctrl+t") && !m.prompting() && !slices.ContainsFunc(m.overPopups(), func(p popup) bool { return p.open }):
@@ -2946,6 +2956,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.paletteOpen { // owns the keyboard until closed
 			return m.paletteKeyMsg(k, msg)
+		}
+		if m.decs != nil { // owns the keyboard until closed
+			return m.decKey(k, msg)
 		}
 		if m.away.open && m.awayKey(k) { // owns the keyboard too; false: it closed and the key does its own job
 			return m, nil
@@ -2986,6 +2999,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if k == "^t h" && !m.prompting() && !m.acctOpen && !m.popupOpen() {
 			m.openAway()
 			return m, nil
+		}
+		if k == "^t d" && !m.prompting() && !m.acctOpen && !m.popupOpen() {
+			return m, m.openDecisions()
 		}
 		if k == "^t f" && !m.prompting() && !m.acctOpen && !m.popupOpen() {
 			m.openPalette()
@@ -3402,7 +3418,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			m.openPopup()
-			return m, nil
+			return m, m.decisionsCmd()
 		}
 		if msg.String() == "ctrl+g" && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.all_prs", stats.Key)
@@ -4136,6 +4152,8 @@ func (m *model) keyboardBox() *textinput.Model {
 		return &m.prScr.filter
 	case m.paletteOpen:
 		return &m.paletteInput
+	case m.decs != nil:
+		return &m.decs.input
 	}
 	if h, _, ok := m.selectedHeld(); ok && m.heldKeysActive() {
 		if mn := m.menus[h.ID]; mn != nil && mn.editing != boxNone {
@@ -4169,6 +4187,7 @@ func (m model) overPopups() []popup {
 		{m.reorgPlan != nil, model.reorgPopup},
 		{m.offerShown(), model.orchestratorPopup},
 		{m.paletteOpen, model.palettePopup},
+		{m.decs != nil, model.decPopup},
 		{m.prBatch != nil, model.batchPopup},
 	}
 }
@@ -4341,6 +4360,7 @@ func (m model) shortcuts() [][2]string {
 	add(m.serve.Installed && !m.serve.Running, "^T V W", "start ccs serve, the sessions in a browser (its launchd agent)")
 	add(m.serve.Running, "^T V W", "ccs serve's address and QR code; s stops it (asks first), e edits its setup")
 	add(m.checkLatest != nil, "^T N", "the newest ccs now: look for a newer release and install it, or restart into one installed already")
+	add(true, "^T D", "decisions: what you and agents chose in any session, and why")
 	add(true, "^T H", "what merged, finished or got stuck while you were away")
 	add(m.notify == notifyOff, "^T R", "notify you when a session waits on you while you're away")
 	add(m.notify == notifyTerminal, "^T R", "notify with a macOS notification too")
@@ -4420,7 +4440,7 @@ func togglesFit(width int, title, toggles string, pairs []string, keep int) bool
 // handles is in its list, in order; TestEveryChordHasAHint checks it.
 var (
 	chordXPairs = []string{switchLetter, "another agent", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "close", "N", "new", "O", "its tab", "P", "pin", "R", "restart", "S", "send now", "W", "hand over", "X", "prune", "^C", "interrupt"}
-	chordTPairs = []string{"A", "auto-focus", "B", "web UI", "C", "copy reply", "F", "commands", "H", "while away", "I", "auto-update", "J", "tab order", "K", "auto-restart", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "R", "notify", "S", "steps", "U", "account", "V", "remote, web", "W", "list width", "Y", "needs you"}
+	chordTPairs = []string{"A", "auto-focus", "B", "web UI", "C", "copy reply", "D", "decisions", "F", "commands", "H", "while away", "I", "auto-update", "J", "tab order", "K", "auto-restart", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "R", "notify", "S", "steps", "U", "account", "V", "remote, web", "W", "list width", "Y", "needs you"}
 )
 
 // chordHint is the hint for a pending chord: its prefix, then what each

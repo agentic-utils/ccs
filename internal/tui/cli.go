@@ -273,7 +273,7 @@ Key bindings:
                   in iTerm or tmux
   Ctrl+F          Fork it: a new session with the same history, in a new tab
   Ctrl+O          Its PRs (then its children's), todos, ideas and other lists,
-                  links in view and artifacts, a tab each (only those with
+                  decisions made in it (then its children's), links in view and artifacts, a tab each (only those with
                   something, but todos): Tab/Shift+Tab or left/right switch
                   (left/right on a link tab only while its filter is empty).
                   A link tab filters as you type, Enter opens (on a PR,
@@ -349,6 +349,14 @@ Key bindings:
                   focused, or no key for 2s): once per wait, the terminal's
                   own notification (OSC 9) and a bell. Steps off, terminal,
                   terminal plus a macOS notification (off by default)
+  Ctrl+T D        Decisions: what was chosen in every session, by you or by
+                  an agent, with why it came up, the options and the reason.
+                  Your answers to sessions' questions are saved by themselves.
+                  Type to search every word they say; in:, age:, kind:,
+                  by:you, by:agents and session: narrow it. Tab goes round
+                  everyone's, yours and agents'; Enter goes to the session,
+                  Ctrl+X O opens its link. Go-aheads ("Merge now") are listed
+                  only for a search with a word in it, or is:goahead
   Ctrl+T H        What happened while you were away: what needs you now, what
                   got stuck, merged and finished, and a newer ccs. It opens by
                   itself at the first key, click or look at ccs after an hour

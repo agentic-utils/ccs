@@ -1352,6 +1352,7 @@ func TestEveryChordHasAHint(t *testing.T) {
 		func(m *model) { m.reorgPlan = &reorgProposal{} },
 		func(m *model) { m.orchOffer, m.orchSince = &orchestratorPlan{}, time.Now() },
 		func(m *model) { m.paletteOpen = true },
+		func(m *model) { m.openDecisions() },
 		func(m *model) { m.prBatch = &prBatch{urls: []string{hubPR}} },
 	}
 	if n := len(m.overPopups()); n != len(opened) {

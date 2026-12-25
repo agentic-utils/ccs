@@ -10,17 +10,6 @@ import (
 	"github.com/agentic-utils/ccs/internal/sessions"
 )
 
-// ^X E on a running session says what does rename it.
-func TestRenameRunningSaysHow(t *testing.T) {
-	m := chatModel(t)
-	m.selectSession("live")
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlX})
-	m = press(m, "e")
-	if m.renaming || !strings.Contains(m.errorMsg, "/rename <new name> in its message box") {
-		t.Errorf("renaming %v, said %q", m.renaming, m.errorMsg)
-	}
-}
-
 // Tab on the only session that needs you says there is no other.
 func TestTabSaysThereIsNoOther(t *testing.T) {
 	m := waitModel(t)

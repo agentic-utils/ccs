@@ -1122,6 +1122,9 @@ func mcpSearch(convs []transcript.Conversation, live map[string]sessions.LiveSes
 		}
 	}
 	sort.SliceStable(found, func(i, j int) bool {
+		if a, b := found[i].rank == transcript.RankExact, found[j].rank == transcript.RankExact; a != b {
+			return a
+		}
 		if found[i].running != found[j].running {
 			return found[i].running
 		}

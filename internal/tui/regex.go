@@ -55,6 +55,7 @@ func patternFor(raw string) *searchPattern {
 func (p *searchPattern) matches(s string) bool { return p.s != nil && s != "" && p.s.Match(s) }
 
 // named reports whether a session's name matches.
+func (p *searchPattern) exact(name string) bool { return p.s != nil && p.s.ExactName(name) }
 func (p *searchPattern) named(name string) bool { return p.s != nil && p.s.MatchName(name) }
 
 // matchItem applies the words to it, whose running session is called name,

@@ -18,7 +18,8 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 - Tab / Shift+Tab (`stepTab`, wrapping), ←/→ while the filter is empty, and a click on the tab row (`tabRow`, `tabAt`, `linksTabRow`) switch.
 - Its size is every tab's: the screen's width less a column either side, up to `linksMaxWidth` (120) of text, and as many rows as the screen has less one above and below, with no blank rows inside the border but one either side of the rows (`linksPadTop`, `linksPadLeft`, `linksFilterRow`, `linksListRow`, which the mouse reads too).
 - ^O, Esc or a click outside close it.
-- The tab row shows each tab's count (`tabLabel`: the PRs tab's open PRs GitHub has answered for, `prOpenCount`, a list's `listTabCount`) and the cursor's place (3/25) on every tab.
+- The tab row shows each tab's count (`tabLabel`: the PRs tab's open PRs GitHub has answered for, `prOpenCount`, a list's `listTabCount`) and the cursor's place (`rowPlace`, 3/25) on every tab.
+- `rowPlace` counts what the tab's count does: the finished rows are apart (`1/4 finished`), and the `N finished` line has no place.
 - PR actions (`practions.go`): on a PR row (`prRow`), the popup's own ^X chord (`popChord`; ccs's chords don't start while a popup is open) then M, D or C (see 1) acts as the user through `prActRun` (see 2).
   - (1) `prPopKey`, `prActKey`, `prKeys` by the PR's state: M is `mergeKind`, judged from `Status` with the ccs depends waits taken out: merge when ready (or only optional checks failing), auto-merge while it waits on checks or GitHub, admin merge when branch protection holds it (needs you, review required, a stale approval, blocked), merge again once a merge queue dropped it, nothing with conflicts or while in the queue
     - D draft or ready

@@ -9,7 +9,7 @@ read_before: changing the list: order, rows, marks, sections, pins, nesting, sid
 
 - `sortList()` / `startedAt()` / `liveGroup()` / `sortItems()` - list order: newest started first, so rows move only when a new session appears.
 - Each sort works out once per item its `startedAt` (`listItem.started`: its `FirstTimestamp`, else its transcript's file birth, `fileBirth`, cached in `births`, else its `LastTimestamp`), and `sortItems` sorts through an index so comparisons never copy a `listItem`: started, newest first, then session id.
-- While a search is typed the list is one flat order instead: running sessions (`runningNow`, `listItem.runningNow`: live, `codexSubagentBusy` or `subagentAliveRow`, not `justClosed`) first, then search rank (`listItem.rank`), then started, then session id
+- While a search is typed the list is one flat order instead: an exact name (`RankExact`), then running sessions (`runningNow`, `listItem.runningNow`: live, `codexSubagentBusy` or `subagentAliveRow`, not `justClosed`) first, then search rank (`listItem.rank`), then started, then session id
 - `nestFamilies` nests nothing (`flat`: every match at depth 0) and gives every family `restSec`, so no orchestrator or pinned section moves a match and no heading is drawn.
 - A session's state, unread replies and PRs never reorder anything: the title's colour shows the state, and Tab (`nextWaiting`, by attention tier, whatever the list order) finds what needs you.
 - `liveGroup` is only a session's state (waiting on a menu or prompt, asked something, idle with done included, busy, closed), never a sort key.
@@ -73,6 +73,8 @@ read_before: changing the list: order, rows, marks, sections, pins, nesting, sid
 - a session read in its own tab without ccs stays done until selected.
 - Seen times over a year old are dropped on load.
 - Pinned sessions (`Pinned`, in order; ^X P `togglePin`, Alt+↑/↓ `movePin`) sit in a `pinnedSection` above every state: a pinned family's `familyState` is negative, its place among the pins (`familyPin`, `sectionOf` folds them into one section, never grouped by folder).
+- A pinned session nested under another leaves it (`nestFamilies` gives it no parent) and heads its own family there; the section's count is of pins, not their children.
+- The orchestrator is always first, so `togglePin` refuses to pin it; `pinnedPlace` says where the section is, for the note and ? help.
 - An ordinary session's `familyState` is the constant `restSec` (0).
 - An old sessions.json holding `Settled` or `Snoozed` marks loads fine and ignores them
 - the next save drops them
@@ -145,4 +147,4 @@ The sidebar, the only layout:
 - Sessions are newest started first, with no state headings: each title's colour gives its state, and a symbol in that colour before the agent's glyph says it too (» waiting, ? asked, ◐ busy, ● done, ○ idle, · not running).
 - The orchestrator comes first with every unpinned session drawn under it, and no heading
 - pinned sessions sit in a `pinned` section after it, and with no orchestrator set up the rest is an ordinary list below them.
-- While a search is typed the list is flat, with no sections or trees: running matches first, then name hits, phrase, the rest.
+- While a search is typed the list is flat, with no sections or trees: an exact name first, then running matches, then name hits, phrase, the rest.

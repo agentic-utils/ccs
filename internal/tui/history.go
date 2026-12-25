@@ -227,7 +227,7 @@ func undoText(what string) string { return "undo: " + transcript.Truncate(what, 
 
 // pinsChanged finishes a pin change made without asking: if the pins aren't
 // as they were, the note says what happened and ^Z puts them back.
-func (m *model) pinsChanged(before []string, what string) {
+func (m *model) pinsChanged(before []string, what, where string) {
 	if m.marks == nil || slices.Equal(before, m.marks.Pinned) {
 		return
 	}
@@ -238,7 +238,7 @@ func (m *model) pinsChanged(before []string, what string) {
 		m.note("undid: " + what)
 		return nil
 	})
-	m.note(what + " · ^Z undo") // plain: the note row is drawn in one colour
+	m.note(what + where + " · ^Z undo") // plain: the note row is drawn in one colour
 }
 
 // undoKey (^Z) takes back the last change that can be, the one undoHint

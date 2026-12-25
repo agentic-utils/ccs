@@ -262,7 +262,7 @@ func TestRenameRebuildsSearchTextAndDropsCache(t *testing.T) {
 	}
 	conv, _ := transcript.ParseConversationFile(path, time.Time{}, 0)
 	m := initialModel(buildItems([]transcript.Conversation{*conv}), "", nil)
-	m.renameIndex = 0
+	m.promptID = m.items[0].conv.SessionID
 	m.renameConversation("Shiny Name")
 	if !strings.Contains(m.items[0].conv.SearchLower, "shiny name") || !strings.Contains(m.items[0].searchLower, "shiny name") {
 		t.Error("rename should rebuild the conversation's own search text")
@@ -301,7 +301,7 @@ func TestOwnPruneResetsParseState(t *testing.T) {
 	}
 	conv, _ := transcript.ParseConversationFile(path, time.Time{}, 0)
 	m := initialModel(buildItems([]transcript.Conversation{*conv}), "", nil)
-	m.pruneIndex = 0
+	m.promptID = m.items[0].conv.SessionID
 	m.pruneConversation()
 	if m.errorMsg != "" {
 		t.Fatal(m.errorMsg)

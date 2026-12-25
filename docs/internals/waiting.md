@@ -76,7 +76,7 @@ read_before: changing statuses, waiting questions, auto-focus, notifications, th
 
 ## The needs-you screen (^T Y): needs.go
 
-- One rule for ^T Y and ccs serve's page: mcp `needsyou.go`. `NeedSession.Group` / `Need` judge a session, `NeedPR` a PR (ready without auto-merge; or needing a fix with no owner and no running opener), `CompareNeeds` orders them
+- One rule for ^T Y and ccs serve's page: mcp `needsyou.go`. `NeedSession.Group` / `Need` judge a session, `NeedPR` a PR (ready without auto-merge; or needing a fix with no owner and no running opener), `CompareNeeds` orders them. A question that leans on what was said before it ("OK to do that?", `leans`) brings that sentence along (`withContext`)
 - The groups in order: `NeedQuestion`, `NeedAsked`, `NeedLogin`, `NeedHalted`, `NeedMerge`, `NeedNoOwner`. A held question's wait is the session's own, so a holder taking it over doesn't make it new
 - PRs listed under two addresses show once in both (`github.RepeatedPRs`)
 - `needs.go` - the needs-you screen (^T Y, `openNeeds`, `closeNeeds`, `m.needs`, a `needsScreen`): everything waiting on the user in one list (`needsRows`), in that order.

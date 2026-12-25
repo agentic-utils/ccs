@@ -509,26 +509,30 @@ func pidAlive(t *testing.T, file string) bool {
 
 func TestBangTimeoutKillsIt(t *testing.T) {
 	old := runTimeout
-	runTimeout = 300 * time.Millisecond
 	t.Cleanup(func() { runTimeout = old })
-	dir := t.TempDir()
-	m := ccsModel(t, dir)
-	m, cmd := enter(m, "!sleep 30 & echo $! > child; wait")
-	start := time.Now()
-	m = update(m, work(t, cmd))
-	if time.Since(start) > 5*time.Second || !errors.Is(m.run.err, proc.ErrTimedOut) {
-		t.Fatalf("took %s err %v", time.Since(start), m.run.err)
+	// A slow shell can hit a short deadline before it starts its child, which
+	// leaves nothing to outlive it: then try again with a longer one.
+	for _, runTimeout = range []time.Duration{300 * time.Millisecond, 2 * time.Second, 15 * time.Second} {
+		dir := t.TempDir()
+		m := ccsModel(t, dir)
+		m, cmd := enter(m, "!sleep 60 & echo $! > child; wait")
+		start := time.Now()
+		m = update(m, work(t, cmd))
+		if time.Since(start) > runTimeout+5*time.Second || !errors.Is(m.run.err, proc.ErrTimedOut) {
+			t.Fatalf("took %s err %v", time.Since(start), m.run.err)
+		}
+		if !strings.Contains(strip2(m.chatView()), "timed out after") {
+			t.Errorf("view:\n%s", strip2(m.chatView()))
+		}
+		if readPID(filepath.Join(dir, "child")) == 0 {
+			continue
+		}
+		if pidAlive(t, filepath.Join(dir, "child")) {
+			t.Error("what it started is killed with it")
+		}
+		return
 	}
-	if !strings.Contains(strip2(m.chatView()), "timed out after") {
-		t.Errorf("view:\n%s", strip2(m.chatView()))
-	}
-	// A slow shell can hit the 300ms deadline before it starts anything: then
-	// nothing was left to outlive it.
-	if readPID(filepath.Join(dir, "child")) == 0 {
-		t.Log("timed out before the shell started its child")
-	} else if pidAlive(t, filepath.Join(dir, "child")) {
-		t.Error("what it started is killed with it")
-	}
+	t.Fatal("the shell never started its child")
 }
 
 func TestBangEscStopsIt(t *testing.T) {

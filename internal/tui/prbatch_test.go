@@ -249,6 +249,18 @@ func TestMergeMarkedAsksOnceThenMerges(t *testing.T) {
 	}
 }
 
+// A merge can end before the run is first read: the list still hears of it.
+func TestMergeEndedBeforeTheFirstReadIsKept(t *testing.T) {
+	stubMergeGH(t, "")
+	m := batchModel(t)
+	b := &prBatch{run: github.StartMerges(github.MergePlan{PRs: []github.MergeItem{{URL: hubPR, Base: "production", Head: "abc"}}}, 1)}
+	<-b.run.Done()
+	m.readBatch(b)
+	if got := m.prs[hubPR].State; got != "MERGED" {
+		t.Errorf("the list has it %s", got)
+	}
+}
+
 func TestMergeMarkedCancelled(t *testing.T) {
 	stubPlan(t)
 	ran := stubMergeGH(t, "")

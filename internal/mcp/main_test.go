@@ -60,6 +60,7 @@ func TestMain(m *testing.M) {
 	state.MarksPath = filepath.Join(dir, "sessions.json")
 	sessions.SlackStateDir = func() string { return filepath.Join(dir, "slack-inbox") } // never the machine's Slack subscriptions
 	state.LaunchDir = func() string { return filepath.Join(dir, "launch") }
+	sessions.RunningNames = func() map[string]string { return nil }                    // never this machine's sessions
 	agyHooksPath = func() string { return filepath.Join(dir, "gemini", "hooks.json") } // never the machine's agy hooks
 	startingTabs = func() []sessions.StartingTab { return nil }                        // no launch is starting unless a test says so
 	startingConvs = func([]string) []transcript.Conversation { return nil }

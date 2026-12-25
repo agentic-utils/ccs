@@ -507,10 +507,8 @@ func MoveOpenTodos(from, fromID string, p HandoverParent) ([]Item, error) {
 		if dst == nil {
 			dst = &SessionLists{OwnerID: p.ID, Lists: map[string]*List{}}
 		}
-		if key != "" && key != p.Name {
-			delete(lf.Sessions, key)
-		}
-		lf.Sessions[p.Name] = dst
+		at := lf.keepAt(key, p.Name)
+		lf.Sessions[at] = dst
 		dl := dst.List(DefaultList)
 		if dl == nil {
 			if len(dst.Lists) >= listsMax {
@@ -541,7 +539,7 @@ func MoveOpenTodos(from, fromID string, p HandoverParent) ([]Item, error) {
 		if len(moved) == 0 {
 			return false
 		}
-		m := todoMove{src: src, srcKeys: []string{srcKey, from}, dst: p.Name, dstID: dst.OwnerID, newID: newID}
+		m := todoMove{src: src, srcKeys: []string{srcKey, from}, dst: at, dstID: dst.OwnerID, newID: newID}
 		for i := range sl.Items {
 			if n, ok := newID[sl.Items[i].ID]; ok && len(sl.Items[i].BlockedBy) > 0 {
 				t := dl.item(n)

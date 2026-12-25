@@ -186,6 +186,9 @@ func listCall(name string, raw json.RawMessage, now time.Time) (string, error) {
 	case owner.Name == "" || owner.Name == c.Name:
 		owner = sessions.ListOwner{Name: c.Name, ID: c.ID}
 	}
+	if owner.ID == "" { // another session: its lists may still be under an older name
+		owner.ID = sessions.IDNamed(sessions.RunningNames(), owner.Name)
+	}
 	owner.List = a.List
 	kind := cmp.Or(strings.ToLower(strings.TrimSpace(a.List)), sessions.DefaultList)
 	if name != "list_items" && name != "list_add" && a.ID <= 0 {
@@ -361,24 +364,13 @@ const (
 	treeItemsMax    = 120
 )
 
-// runningNames is the names of the running Claude sessions, from their
-// session files alone (hookSessions). Stubbed in tests.
-var runningNames = func() map[string]bool {
-	out := map[string]bool{}
-	for _, s := range hookSessions() {
-		if s.Stat.Name != "" {
-			out[s.Stat.Name] = true
-		}
-	}
-	return out
-}
-
 // treeText is list_items' tree part: the open items on list kind ("" every
 // list) of each session below owner, grouped by session with whether it
 // runs and where it sits, capped, saying what was cut.
 func treeText(owner, ownerID, kind string, now time.Time) string {
 	parents := sessions.LoadParents()
-	below := parents.Descendants(owner, ownerID)
+	running := sessions.RunningNames()
+	below := parents.Descendants(owner, ownerID, running)
 	what := kind
 	if kind == "" {
 		what = "lists"
@@ -386,11 +378,10 @@ func treeText(owner, ownerID, kind string, now time.Time) string {
 	if len(below) == 0 {
 		return fmt.Sprintf("below %s: no sessions (none launched or adopted under it)\n", owner)
 	}
-	groups := sessions.LoadLists().TreeOpen(parents, owner, ownerID, kind)
-	running := runningNames()
+	groups := sessions.LoadLists().TreeOpen(parents, owner, ownerID, kind, running)
 	live := 0
 	for _, d := range below {
-		if running[d.Name] {
+		if d.Running {
 			live++
 		}
 	}
@@ -412,7 +403,7 @@ func treeText(owner, ownerID, kind string, now time.Time) string {
 		}
 		shownSessions[g.Name] = true
 		state := "closed"
-		if running[g.Name] {
+		if g.Running {
 			state = "running"
 		}
 		where := "child"

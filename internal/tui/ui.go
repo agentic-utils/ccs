@@ -346,9 +346,10 @@ type model struct {
 	lists       sessions.ListsFile
 	listsMod    time.Time
 	listsLoaded bool
-	listPop     *listPopup     // the ^O popup's lists; nil while it's closed or the session can't have any
-	listsWhy    string         // why it can't, shown on its todos tab
-	treeTodos   map[string]int // open todos below each session, by name (recountTree)
+	listPop     *listPopup        // the ^O popup's lists; nil while it's closed or the session can't have any
+	listsWhy    string            // why it can't, shown on its todos tab
+	treeTodos   map[string]int    // open todos below each session, by name and by id (recountTree)
+	treeNames   map[string]string // the running sessions' names by id (noteRunningNames)
 	foldedAway  []string
 	foldOf      map[string]string // each folded-away session's fold (its parent's id, or topFoldID), outermost first: selectSession opens it
 	topFoldEnd  *closedLine       // the list's own closed "N closed" line when no row follows it: drawn after the last row
@@ -2276,6 +2277,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.starting = msg.starting
 		m.syncOrchestrator()
+		m.noteRunningNames()
 		m.reloadParents() // a launch or adoption from any session
 		m.reloadLists()   // a list tool call from any session
 		// Keep sessions ccs just opened live until claude's own file shows

@@ -989,10 +989,10 @@ func (f ParentsFile) RecordFor(name, id string) (ParentRec, bool) {
 
 // recordOf is RecordFor over the saved records, looking up the running
 // session's id when the caller has only its name and some record is kept
-// by id.
+// by id, or none under that name (a rename since).
 func recordOf(name, id string) (ParentRec, bool) {
 	f := LoadParents()
-	if id == "" && f.anyByID() {
+	if _, named := f.Parents[name]; id == "" && (!named || f.anyByID()) {
 		id = idOfNamed(name)
 	}
 	return f.RecordFor(name, id)

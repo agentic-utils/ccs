@@ -27,6 +27,14 @@ func listSetup(t *testing.T, c sessions.Caller, ok bool) {
 	})
 }
 
+// runningAs makes the running sessions these, name by id.
+func runningAs(t *testing.T, names map[string]string) {
+	t.Helper()
+	old := sessions.RunningNames
+	sessions.RunningNames = func() map[string]string { return names }
+	t.Cleanup(func() { sessions.RunningNames = old })
+}
+
 func listTool(t *testing.T, name string, args map[string]any) (string, error) {
 	t.Helper()
 	raw, _ := json.Marshal(args)
@@ -170,9 +178,7 @@ func TestReportCountsOpenTodos(t *testing.T) {
 
 func TestListItemsTree(t *testing.T) {
 	listSetup(t, sessions.Caller{Name: "boss", ID: "id-boss"}, true)
-	old := runningNames
-	runningNames = func() map[string]bool { return map[string]bool{"worker-b": true} }
-	t.Cleanup(func() { runningNames = old })
+	runningAs(t, map[string]string{"id-b": "worker-b"})
 
 	out, err := listTool(t, "list_items", map[string]any{"tree": true})
 	if err != nil || !strings.Contains(out, "below boss: no sessions") {
@@ -220,9 +226,6 @@ func TestListItemsTree(t *testing.T) {
 
 func TestListItemsTreeIsCapped(t *testing.T) {
 	listSetup(t, sessions.Caller{Name: "boss", ID: "id-boss"}, true)
-	old := runningNames
-	runningNames = func() map[string]bool { return nil }
-	t.Cleanup(func() { runningNames = old })
 	var recs []sessions.ParentRec
 	for i := range treeSessionsMax + 5 {
 		name := fmt.Sprintf("w%03d", i)
@@ -300,5 +303,43 @@ func TestListToolsNotes(t *testing.T) {
 	}
 	if _, err := listTool(t, "list_add", map[string]any{"text": strings.Repeat("x", 121)}); err == nil || !strings.Contains(err.Error(), "in notes") {
 		t.Errorf("a long text is refused, pointing at notes: %v", err)
+	}
+}
+
+// A renamed session is read and changed by its new name while its lists are
+// still under the old one, and the tree shows it once, running.
+func TestListToolsAfterRename(t *testing.T) {
+	listSetup(t, sessions.Caller{Name: "boss", ID: "id-boss"}, true)
+	if err := sessions.SetParents([]sessions.ParentRec{{Child: "worker", ChildID: "id-w", Parent: "boss", ParentID: "id-boss"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := listTool(t, "list_add", map[string]any{"session": "worker", "text": "check the build"}); err != nil {
+		t.Fatal(err)
+	}
+	runningAs(t, map[string]string{"id-boss": "boss", "id-w": "builder"})
+	out, err := listTool(t, "list_items", map[string]any{"tree": true})
+	if err != nil || !strings.Contains(out, "below boss: 1 session (1 running)") || !strings.Contains(out, "builder (running, child) · todos: 1 open") {
+		t.Errorf("tree after the rename: %v\n%s", err, out)
+	}
+	if out, _ := listTool(t, "list_items", map[string]any{"session": "builder"}); !strings.Contains(out, "check the build") {
+		t.Errorf("read by its new name:\n%s", out)
+	}
+	if _, err := listTool(t, "list_edit", map[string]any{"session": "builder", "id": 1, "text": "check the release"}); err != nil {
+		t.Errorf("the parent changes it by its new name: %v", err)
+	}
+	if f := sessions.LoadLists(); f.OpenFor("builder", "", "todos") != 1 || f.Sessions["worker"] != nil {
+		t.Errorf("its lists move to the new name: %+v", f.Sessions)
+	}
+}
+
+func TestListNoticesFollowRename(t *testing.T) {
+	parents := sessions.ParentsFile{Parents: map[string]sessions.ParentRec{"helper": {Child: "helper", ChildID: "id-h"}}}
+	cs := []sessions.ListChange{{Owner: "worker", OwnerID: "id-w", By: "boss", ByID: "id-b", Assignees: []string{"helper", "other"}}}
+	got := currentNames(cs, parents, map[string]string{"id-w": "builder", "id-h": "aide"})[0]
+	if got.Owner != "builder" || got.By != "boss" || strings.Join(got.Assignees, " ") != "aide other" {
+		t.Errorf("%+v", got)
+	}
+	if cs[0].Assignees[0] != "helper" {
+		t.Error("the change as kept was altered")
 	}
 }

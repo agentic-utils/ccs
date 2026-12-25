@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -291,4 +292,37 @@ func AnswersOf(a Ask) []AskAnswer {
 		out = append(out, AskAnswer{a.Questions[m.q].Question, strings.TrimSpace(strings.TrimSuffix(text, `"`)), strings.TrimSpace(notes)})
 	}
 	return out
+}
+
+// modelTail is how much of a transcript's end LastModel reads.
+const modelTail = 1 << 20
+
+var modelField = regexp.MustCompile(`"model":"([^"<>\\]{1,100})"`)
+
+// LastModel is the model session id of agent kind last replied with, from
+// the end of its transcript, "" when that doesn't say.
+func LastModel(kind, id string) string {
+	path := ""
+	switch kind {
+	case KindCodex:
+		path = CodexRollout(id)
+	case KindAgy:
+		path = AgyTranscript(id)
+	default:
+		path = TranscriptPath(id)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err == nil && info.Size() > modelTail {
+		f.Seek(-modelTail, io.SeekEnd)
+	}
+	data, _ := io.ReadAll(io.LimitReader(f, 2*modelTail))
+	// Text that quotes one has its quotes escaped, so only a field matches.
+	if all := modelField.FindAllSubmatch(data, -1); len(all) > 0 {
+		return CleanText(string(all[len(all)-1][1]))
+	}
+	return ""
 }

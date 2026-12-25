@@ -93,6 +93,25 @@ func (d Decision) Chosen() []string {
 	return out
 }
 
+// Who is who decided, for a person: "you", or the agent by its session's
+// name with its kind and model.
+func (d Decision) Who() string {
+	if d.By == ByUser {
+		return "you"
+	}
+	agent := d.Agent
+	if m := transcript.ShortModel(transcript.Conversation{ActiveModel: d.Model}); m != "" {
+		agent = strings.TrimPrefix(agent+", "+m, ", ")
+	}
+	switch {
+	case d.Session == "":
+		return cmp.Or(agent, "an agent")
+	case agent == "":
+		return d.Session
+	}
+	return d.Session + " (" + agent + ")"
+}
+
 // Repo is the name of the folder it was decided in, a worktree's as its
 // repo's.
 func (d Decision) Repo() string {

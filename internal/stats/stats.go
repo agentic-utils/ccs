@@ -245,6 +245,7 @@ var Registry = []Info{
 	{"mcp.list_cancel", "list_cancel"},
 	{"mcp.list_edit", "list_edit"},
 	{"mcp.list_drop", "list_drop"},
+	{"mcp.log_decision", "log_decision"},
 	{"mcp.list_notice", "a session told its list (or its item on another's) changed"},
 	{"mcp.todo_list", "todo_list (now list_items)"},
 	{"mcp.todo_add", "todo_add (now list_add)"},

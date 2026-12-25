@@ -158,7 +158,16 @@ func (m *model) postReviewCmd(p github.ReviewPost) tea.Cmd {
 
 // reviewFailed is how a review that wasn't posted reads.
 func reviewFailed(p github.ReviewPost, err error) string {
-	return "couldn't " + strings.ReplaceAll(string(p.Kind), "_", " ") + " " + prAddress(p.URL) + ": " + err.Error()
+	what := "comment on "
+	switch p.Kind {
+	case github.ReviewApprove:
+		what = "approve "
+	case github.ReviewChanges:
+		what = "request changes on "
+	case github.ReviewLine:
+		what = fmt.Sprintf("comment on %s:%d in ", p.Path, p.Line)
+	}
+	return "couldn't " + what + prAddress(p.URL) + ": " + err.Error()
 }
 
 // reviewDone is how a posted review reads.

@@ -1425,6 +1425,9 @@ func (m model) prScreenMouse(msg tea.MouseMsg) model {
 	sc := m.prScr
 	lw := m.prListWidth()
 	up := msg.Button == tea.MouseButtonWheelUp
+	if (sc.review != nil || m.prAsk != nil) && (msg.X <= lw || msg.Button == tea.MouseButtonLeft) {
+		return m // what is being written or asked is about the PR on show: it stays, and only scrolls
+	}
 	before := sc.sel
 	defer func() {
 		if sc.sel != before {

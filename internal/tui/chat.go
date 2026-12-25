@@ -106,9 +106,10 @@ func (m model) chatRows() int {
 	if !m.selectedLive() || m.listOnly() {
 		return 0
 	}
-	n := 4 + len(m.runLines())
+	status := len(m.statusLines(m.filtered[m.cursor].conv, m.paneWidth()))
+	n := status + 3 + len(m.runLines())
 	if m.boxHidden() {
-		n = 1 + len(m.chatAsk())
+		n = status + len(m.chatAsk())
 	}
 	return min(n, m.paneRoom())
 }
@@ -566,14 +567,13 @@ func hookLimitText(d time.Duration) string {
 
 // chatView draws the status line and message box for the selected session.
 func (m model) chatView() string {
-	box := m.chatBox(m.filtered[m.cursor].conv, m.chatInput, m.chatFocus, m.paneWidth())
+	conv, width := m.filtered[m.cursor].conv, m.paneWidth()
 	if m.boxHidden() {
-		status, _, _ := strings.Cut(box, "\n")
 		// The question in the message box's place, under its status line:
 		// held or not, it's the same box.
-		return strings.Join(fitPane(append([]string{status}, m.chatAsk()...), m.paneRoom()), "\n")
+		return strings.Join(fitPane(append(m.statusLines(conv, width), m.chatAsk()...), m.paneRoom()), "\n")
 	}
-	lines := append(m.runLines(), strings.Split(box, "\n")...) // a ! command's output, above the box
+	lines := append(m.runLines(), strings.Split(m.chatBox(conv, m.chatInput, m.chatFocus, width), "\n")...) // a ! command's output, above the box
 	return strings.Join(fitPane(lines, m.paneRoom()), "\n")
 }
 
@@ -609,8 +609,13 @@ func workingLine(conv transcript.Conversation, st sessions.SessionStat, now time
 	return line
 }
 
-// chatBox draws conv's status line and the message box in, width wide.
-func (m model) chatBox(conv transcript.Conversation, in textinput.Model, focus bool, width int) string {
+// failNoteMax is the most rows a note saying something wasn't sent takes.
+const failNoteMax = 4
+
+// statusLines is what sits over conv's message box or question, width wide:
+// one row, or, when a note says something wasn't sent and doesn't fit, as many
+// as it needs up to failNoteMax, since its end is the reason why.
+func (m model) statusLines(conv transcript.Conversation, width int) []string {
 	id, name := conv.SessionID, m.sessionName(conv)
 	working, st := "", m.chatStatus[id]
 	keys := m.turnHints(conv)
@@ -619,7 +624,7 @@ func (m model) chatBox(conv transcript.Conversation, in textinput.Model, focus b
 	}
 	full := width
 	width = max(width-lipgloss.Width(working), 0) // what's left for a note beside it
-	left := ""
+	left, failed := "", false
 	switch {
 	case m.pending[id] != "" && m.sending:
 		left = "\033[90m  sending: " + chatSnippet(m.pending[id], width-40) + "\033[0m"
@@ -648,7 +653,7 @@ func (m model) chatBox(conv transcript.Conversation, in textinput.Model, focus b
 		// that is drawn says it in its box's footer (askLines).
 		left = "\033[1;" + amber + "m  ? " + waitingLine(conv, m.notHeldWhy(conv)) + "\033[0m"
 	case m.sendNote[id] != "":
-		left = "  " + m.sendNote[id]
+		left, failed = "  "+m.sendNote[id], strings.Contains(m.sendNote[id], "✗")
 	case m.starting[id] != (sessions.ResumeStart{}):
 		left = "\033[" + amber + "m  " + startingText + ": " + keyEnter + " opens it\033[0m"
 	}
@@ -657,8 +662,29 @@ func (m model) chatBox(conv transcript.Conversation, in textinput.Model, focus b
 	if len(keys) > 0 && working != "" && lipgloss.Width(working+left) > width {
 		working = workingLine(conv, st, frameNow())
 	}
-	left = ansi.Truncate(working+left, max(width, 1), "…") + "\033[0m"
-	status := left + strings.Repeat(" ", max(width-lipgloss.Width(left), 0))
+	pad := func(s string) string { return s + strings.Repeat(" ", max(width-lipgloss.Width(s), 0)) }
+	if failed && lipgloss.Width(working+left) > width {
+		var rows []string
+		for _, l := range carryStyles(strings.Split(ansi.Wrap(strings.TrimSpace(m.sendNote[id]), max(width-2, 1), ""), "\n")) {
+			rows = append(rows, pad("  "+l+"\033[0m"))
+		}
+		if len(rows) > failNoteMax {
+			rows = rows[:failNoteMax]
+			rows[failNoteMax-1] = ansi.Truncate(strings.TrimRight(ansi.Strip(rows[failNoteMax-1]), " "), max(width-1, 1), "") + "…"
+		}
+		if working != "" { // its own row, over the note
+			rows = append([]string{pad(ansi.Truncate(working, max(width, 1), "…") + "\033[0m")}, rows...)
+		}
+		return rows
+	}
+	return []string{pad(ansi.Truncate(working+left, max(width, 1), "…") + "\033[0m")}
+}
+
+// chatBox draws conv's status lines and the message box in, width wide.
+func (m model) chatBox(conv transcript.Conversation, in textinput.Model, focus bool, width int) string {
+	name, full := m.sessionName(conv), width
+	rows := m.statusLines(conv, width)
+	status := strings.Join(rows, "\n")
 
 	in.Placeholder = "message " + name + "…  · !cmd or /cmd runs in it"
 	in.Width = chatInputWidth(width)
@@ -672,7 +698,7 @@ func (m model) chatBox(conv transcript.Conversation, in textinput.Model, focus b
 	if bashMode(in.Value()) {
 		in = asBashMode(in)
 		border = bashColour
-		if strings.TrimSpace(ansi.Strip(left)) == "" { // a note, a warning or the working line keeps its place
+		if strings.TrimSpace(ansi.Strip(status)) == "" { // a note, a warning or the working line keeps its place
 			hint := "  ! runs a command in " + name + "'s tab, as its own shell mode"
 			if why := m.bangInCCS(conv, in.Value()); why != "" {
 				hint = "  ! runs a command here in ccs, in " + tildePath(conv.Cwd) + ": " + why

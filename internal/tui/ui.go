@@ -3881,7 +3881,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				stats.Record("tui.send", stats.Key)
 				return m, m.sendCmd()
-			case "up", "ctrl+p", "down", "ctrl+n", "ctrl+f", "ctrl+r", "ctrl+]", "ctrl+\\":
+			case "up", "ctrl+p", "down", "ctrl+n", "shift+up", "shift+down", "ctrl+f", "ctrl+r", "ctrl+]", "ctrl+\\":
 				// fall through to the list's handling below
 			default:
 				var cmd tea.Cmd
@@ -3928,6 +3928,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "enter":
 			if len(m.filtered) == 0 {
 				if m.orchBusy { // quitting would kill the set-up halfway
+					return m, nil
+				}
+				if len(m.items) > 0 || m.textInput.Value() != "" { // a search that matches nothing: never a way out
+					m.note("nothing to open: no session matches")
 					return m, nil
 				}
 				m.quitting = true

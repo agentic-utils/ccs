@@ -532,12 +532,12 @@ func TestPRScreenSelectionShowsWhole(t *testing.T) {
 		m.prScr.filter.SetValue(filter)
 		m.prScr.sel, m.prScr.top = boardReady, 0
 		want := []struct{ url, name, second, heading string }{
-			{boardReady, "#11", "ready to merge", "─ ready ─"},
-			{boardFix, "#12", "conflicts", "─ needs you ─"},
-			{boardWait, "#13", "review required", "─ waiting ─"},
+			{boardReady, "add the widget", "#11 · ready to merge", "─ ready ─"},
+			{boardFix, "fix the flaky widget", "#12 · conflicts", "─ needs you ─"},
+			{boardWait, "tidy the gadget", "#13 · review required", "─ waiting ─"},
 		}
 		if filter == "" {
-			want = append(want, struct{ url, name, second, heading string }{boardDraft, "#14", "draft ·", "─ draft ─"})
+			want = append(want, struct{ url, name, second, heading string }{boardDraft, "sketch a gadget", "#14 · draft", "─ draft ─"})
 		}
 		check := func(i int) {
 			t.Helper()

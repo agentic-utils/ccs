@@ -3,6 +3,7 @@ package mcp
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -138,9 +139,37 @@ func TestReportDepthCountsRunningSessions(t *testing.T) {
 			t.Fatalf("%+v, %v", cards, err)
 		}
 		c := cards[0]
-		if flagged := strings.Contains(strings.Join(c.Breaches, "; "), "deep, over"); c.Sessions != 4 || c.Depth != tc.depth || flagged != (tc.depth > sessions.MaxDepth) {
+		if flagged := strings.Contains(strings.Join(c.Breaches, "; "), "levels, over the limit of 3"); c.Sessions != 4 || c.Depth != tc.depth || flagged != (tc.depth > sessions.MaxDepth) {
 			t.Errorf("%v running: %d sessions, %d deep, breaches %q; want 4 and %d", tc.running, c.Sessions, c.Depth, c.Breaches, tc.depth)
 		}
+	}
+}
+
+// Six direct sessions is a suggestion: past it the scorecard says so beside
+// the count, and flags nothing.
+func TestReportSpanIsNoBreach(t *testing.T) {
+	t0 := reportFixture(t)
+	old := liveSessions
+	t.Cleanup(func() { liveSessions = old })
+	live := map[string]sessions.LiveSession{"boss-id": {PID: 1, Stat: sessions.SessionStat{Name: "boss", Status: "idle"}}}
+	var recs []sessions.ParentRec
+	for i := range sessions.SuggestedSpan + 2 {
+		n := fmt.Sprintf("job-%d", i)
+		live[n+"-id"] = sessions.LiveSession{PID: 20 + i, Stat: sessions.SessionStat{Name: n, Status: "idle"}}
+		recs = append(recs, sessions.ParentRec{Child: n, ChildID: n + "-id", Parent: "boss", ParentID: "boss-id"})
+	}
+	if err := sessions.SetParents(recs); err != nil {
+		t.Fatal(err)
+	}
+	liveSessions = func() map[string]sessions.LiveSession { return live }
+	now := t0.Add(5 * time.Hour)
+	cards, err := BuildReport(ReportOpts{Orchestrator: "boss", From: t0, To: now, Now: now})
+	if err != nil || len(cards) != 1 || cards[0].Direct != sessions.SuggestedSpan+2 || len(cards[0].Breaches) > 0 {
+		t.Fatalf("%+v, %v", cards, err)
+	}
+	text := formatScorecard(cards[0])
+	if !strings.Contains(text, "8 direct, more than the suggested 6") || strings.Contains(text, "✗ 8") {
+		t.Errorf("%s", text)
 	}
 }
 

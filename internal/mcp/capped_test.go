@@ -135,11 +135,11 @@ func TestLaterCallsArentBlockedBehindASlowLaunch(t *testing.T) {
 	}
 }
 
-// launch_session's answer carries the warning about the tree's caps, once,
+// launch_session's answer carries the line about the tree's size, once,
 // whether the launch ends in time or is still starting.
 func TestLaunchSessionCarriesTheCapWarning(t *testing.T) {
 	old, oldCap := launchFn, sessionCallCap
-	const w = "warning: hub now has 7 direct sessions, over the cap of 6. start one"
+	const w = "hint: hub now has 7 direct sessions, more than the suggested 6. fine"
 	release, ended := make(chan struct{}), make(chan struct{}, 2)
 	slow := false
 	launchFn = func(o sessions.LaunchOpts) (sessions.Launched, error) {

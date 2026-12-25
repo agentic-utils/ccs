@@ -71,7 +71,8 @@ read_before: changing how a session is judged busy, idle, stalled or done, reapi
     - the user's own messages via `typedByUser`, including ones typed in ccs (`viaCCS`, meta once handed over) and queued mid-turn
     - its text and tool calls
 - `score` counts response (`needsResponse` events to the first mention of an `eventKeys` key, missed past `responseCap`), stalled minutes, done to close, `idleNudge` and `correction` matches (quoted in `Quotes`), `handsOn` calls (`handsOnBash`) and `ccsBash`, merges and ready to merged
-- live counts and span breaches (`sessions.MaxSpan` 6 direct, `sessions.MaxDepth` 2) only when the period ends now.
+- live counts and the depth breach (`sessions.MaxDepth`) only when the period ends now
+  - `sessions.SuggestedSpan` (6 direct) is advice: past it the `sessions now` row says so, with no breach
 - `withPrevious` attaches the newest earlier day's file, under its name or any with its session id (`previousScorecard`: a renamed one's old folder), and saves this one (`reportDir`, `reports/<name>/<date>.json`)
 - event names are read as the session's name now (`nameNow`)
 - `formatScorecard` prints ▲/▼ by `trend`.
@@ -92,15 +93,15 @@ read_before: changing how a session is judged busy, idle, stalled or done, reapi
 - `SessionTickOpts.NoEvents` (`--no-session-events`) skips everything else in the tick, so the scorecard has its own switch.
 - Tests stub `scorecardsPath`, `sendScorecard` and `liveSessions`
 
-## Tree caps
+## Tree size
 
-- Tree caps (`internal/sessions/orgtree.go`): `MaxSpan` (6 running direct sessions) and `MaxDepth` (2) and how the tree is counted (`OrgTree`, `Subtree`, `IsDirect`) have this one definition (see 1), used by the scorecard (`BuildReport`, through mcp's `orgTree`, which adds the claude -p check that needs transcripts), `ccs tree-stats` and the launch warning.
+- Tree size (`internal/sessions/orgtree.go`): `SuggestedSpan` (6 running direct sessions, only a suggestion: each separate job gets its own session), `MaxDepth` (2 levels below the orchestrator, a limit; people are told `MaxLevels`, 3, counting it) and how the tree is counted (`OrgTree`, `Subtree`, `IsDirect`) have this one definition (see 1), used by the scorecard (`BuildReport`, through mcp's `orgTree`, which adds the claude -p check that needs transcripts), `ccs tree-stats` and the launch warning.
   - (1) `Subtree`'s depth is of running sessions only, given by its `running`
     - a closed session counts as a level only with something running under it, as the list draws it
-- `capWarning` runs after a launch (`launchCapWarning`, in `launchSession` once the parent is recorded, before the tab opens) or an `Adopt` has recorded a parent: `checkCaps` counts direct sessions among the live ones (a launch's own as running already) and how far the deepest running session is below the highest orchestrator above, and picks who could take it (see 1).
-  - (1) too deep: the nearest above the parent that fits
-    - else a running sub-orchestrator of the same tree with room under both caps, same `transcript.GroupFolder` first, then fewest direct
-- It only warns, never refuses, asks or delays: `Launched.Warning` (a second line of `Launched.Text`, ^X N's note), `LaunchOpts.OnWarning` for `launch_session`'s answer past `sessionCallCap`, a second line of `Adopt`'s message, and a line in the activity log.
+- `capWarning` runs after a launch (`launchCapWarning`, in `launchSession` once the parent is recorded, before the tab opens) or an `Adopt` has recorded a parent: `checkCaps` counts direct sessions among the live ones (a launch's own as running already) and how far the deepest running session is below the highest orchestrator above (see 1).
+  - (1) too deep is a `warning:` naming the nearest running session above the parent that it fits under
+    - past the suggested span is a `hint:` that names nobody: a suggested orchestrator once got an unrelated job
+- It only speaks, never refuses, asks or delays: `Launched.Warning` (a second line of `Launched.Text`, ^X N's note), `LaunchOpts.OnWarning` for `launch_session`'s answer past `sessionCallCap`, a second line of `Adopt`'s message, and a line in the activity log.
 - Nothing for a restart (no `RecordParent`), a resume or adoption of a session already under that parent, or a cloud launch (its record isn't in launch-parents.json, so the scorecard doesn't count it).
 - An unreadable launch-parents.json (`readParents`) is logged and says nothing.
 - No transcripts of Claude Code sessions, no GitHub
@@ -110,5 +111,5 @@ read_before: changing how a session is judged busy, idle, stalled or done, reapi
 - Tree width (`internal/mcp/treewidth.go`): `WatchSessions` with `SessionTickOpts.TreeWidth` (off with `ccs watch --no-tree-width`) calls `writeTreeWidth` with the triage rows (their `Parent`, from `sessions.ParentNamesLoaded`), when `treeWidthDue` (the file written `treeWidthEvery`, 10m, less `treeWidthSlack` ago)
 - `treeWidthLines` gives one `TreeWidthLine` per running session with running children: children, descendants and `max_depth_below` of running sessions (past a closed one with something running under it, as `sessions.Subtree` measures the scorecard's depth), and its depth and `top` up the running parents, then `orgTree`'s `parentOf` past one not running.
 - Appended to `state.TreeWidthLogPath` (`tree-width.jsonl` beside the activity log) by `state.AppendLines`, rotated to `.1` past `state.TreeWidthCap` (32MB).
-- `ccs tree-stats` (`RunTreeStats`, `readTreeWidth` reads `.1` then the file, `treeStats`) prints the median, p90 and most children per parent against `sessions.MaxSpan` and `sessions.MaxDepth`.
+- `ccs tree-stats` (`RunTreeStats`, `readTreeWidth` reads `.1` then the file, `treeStats`) prints the median, p90 and most children per parent against `sessions.SuggestedSpan` and `sessions.MaxDepth`.
 - Tests point `state.TreeWidthLogPath` and `sessions.ParentsPath` at a temp folder

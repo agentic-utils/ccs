@@ -124,6 +124,8 @@ Usage: ccs [filter] [-- claude-flags...]
                             --claude-session-id / --codex-session-id / --agy-session-id <id>);
                             --merged lists what merged and which session merged it
                             (short rows in a terminal; piped, the full titles and addresses)
+       ccs decisions [words and filters]   What was decided in your sessions, by you or an
+                            agent, and why (--full, --json, --markdown for an ADR, --all)
        ccs depends <PR> --after <PR>   Record that a PR must not merge before another has; ccs watch
                             and ccs prs then show it blocked and say if it merges early
                             (ccs depends lists them, --drop forgets one); --after also takes
@@ -557,6 +559,9 @@ func Main(v string) {
 	if len(args) > 0 && args[0] == "tree-stats" {
 		os.Exit(mcp.RunTreeStats(args[1:], os.Stdout, os.Stderr))
 	}
+	if len(args) > 0 && args[0] == "decisions" {
+		os.Exit(mcp.RunDecisions(args[1:], os.Stdout, os.Stderr))
+	}
 	if len(args) > 0 && args[0] == "depends" {
 		os.Exit(github.RunDepends(args[1:], os.Stdout, os.Stderr))
 	}
@@ -982,7 +987,7 @@ var cliCommands = map[string]stats.Feature{
 	state.LegacyOrchestratorName: "cli.orchestrator", "reorg": "cli.reorg", "adopt": "cli.adopt",
 	"close": "cli.close", "restart": "cli.restart", "switch": "cli.switch", "link": "cli.link", "watch": "cli.watch",
 	"claim": "cli.claim", "claims": "cli.claims", "review": "cli.review", "prs": "cli.prs",
-	"orchestrator-report": "cli.orchestrator_report", "depends": "cli.depends", "profile": "cli.profile",
+	"orchestrator-report": "cli.orchestrator_report", "decisions": "cli.decisions", "depends": "cli.depends", "profile": "cli.profile",
 	"sessions": "cli.sessions", "stats": "cli.stats", "list-notices": "bg.list_notices",
 	"wait-until": "cli.wait_until", "tree-stats": "cli.tree_stats", "pane-keeper": "bg.pane_keeper",
 }

@@ -90,8 +90,11 @@ func TestDecisionsScreen(t *testing.T) {
 		t.Fatalf("newest first, without the go-ahead: %s", got)
 	}
 	v := strip2(m.View())
-	for _, want := range []string{"› Merging: a merge queue", "Why it came up   Two changes", "● A merge queue · recommended", "Tests them together", "○ Leave it as it is",
-		"Why this one     Nothing to look after", "boss · shop · answered in ccs", decPR, "worker (codex)", "1 go-ahead not listed"} {
+	if !strings.Contains(v, "Today\n") && !strings.Contains(v, "Today ") {
+		t.Errorf("no heading for the day:\n%s", v)
+	}
+	for _, want := range []string{"› Two changes broke main together. How should changes merge?", "● A merge queue · recommended", "Tests them together", "○ Leave it as it is",
+		"Nothing to look after", "boss · Today ", decPR, "passed over: The caller · worker", "    → Redis", "1 go-ahead not listed"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("no %q in\n%s", want, v)
 		}
@@ -161,7 +164,7 @@ func TestDecisionArrivesWhileOpen(t *testing.T) {
 		t.Errorf("the old one is marked changed:\n%s", v)
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyUp})
-	if v := strip2(m.View()); !strings.Contains(v, "Changed to       Newest") {
+	if v := strip2(m.View()); !strings.Contains(v, "Changed to: Newest") {
 		t.Errorf("and names the new one:\n%s", v)
 	}
 	if m.decisionsTick()() != nil {
@@ -196,7 +199,7 @@ func TestDecisionsScreenFits(t *testing.T) {
 				}
 				text := strip2(p)
 				read = read || strings.Contains(text, "finale")
-				if cur := m.decs.shown[m.decs.cur]; m.decs.sub == 0 && !strings.Contains(text, "› "+cur.Title[:10]) {
+				if cur := m.decs.shown[m.decs.cur]; m.decs.sub == 0 && !strings.Contains(text, "› "+cur.About(40)[:10]) {
 					t.Fatalf("%dx%d: the cursor's %q is out of view:\n%s", w, h, cur.Title, text)
 				}
 				if m.decs.cur == len(m.decs.shown)-1 {
@@ -267,7 +270,7 @@ func TestDecisionsTab(t *testing.T) {
 		t.Fatalf("it was last here, so it opens here: %q", m.linksTab)
 	}
 	v := strip2(m.View())
-	for _, want := range []string{"decisions 3", "› Merging: a merge queue", "Before a clear", "from its workers", "worker · 1", "Kept retries in the job queue", "1 go-ahead not listed"} {
+	for _, want := range []string{"decisions 3", "› Two changes broke main together.", "Before a clear", "worker · 1", "Kept retries in the job queue", "1 go-ahead not listed"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("no %q in\n%s", want, v)
 		}

@@ -19,7 +19,7 @@ type Entry struct {
 func Index(ds []Decision) []Entry {
 	out := make([]Entry, len(ds))
 	for i, d := range ds {
-		parts := []string{d.Title, d.Context, d.Question, d.Other, d.Why, d.Session, d.Repo(), d.Agent, d.Link, d.ID}
+		parts := []string{d.Title, d.Subject, d.Context, d.Question, d.Other, d.Why, d.Session, d.Repo(), d.Agent, d.Link, d.ID}
 		for _, o := range d.Options {
 			parts = append(parts, o.Label, o.Description)
 		}

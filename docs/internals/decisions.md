@@ -39,6 +39,7 @@ read_before: changing what ccs records as a decision, how it is read from transc
 
 - No model writes them (`title`). "Header: answer" unless one of them says nothing alone: then the question's own words (`asked`, `about`) name the subject. "Merge now" becomes "Merge now: shop#12 is approved and green".
 - On random samples of 100 real answers, about 60 read well as plain "Header: answer" and about 88 with these rules.
+- `Subject` is what a choice was about, for a title that says only what was chosen. It is optional, and nothing works one out to store it.
 - "(Recommended)" is dropped from labels and kept as `Option.Recommended`.
 
 ## Searching
@@ -62,7 +63,12 @@ read_before: changing what ccs records as a decision, how it is read from transc
 - The record is read off the UI goroutine (`decisionsCmd`) when the screen or ^O opens, and while one is open the live tick reads it again if its files changed (`Stamp`). `decRecord` is shared between model copies: never change it.
 - Only the highlighted decision is drawn in full, so a screen draws a few rows however many match (`decLayout.item`).
 - ^O's tab (`dectab.go`) is the session's own by id, or by name since a /clear changes the id, then each worker's under its name. It is left out when empty, and `decWant` waits for the first read when ^O was last on it.
-- Under `decNarrow` (60) columns the date and who go under the title, and labels over their text.
+- Both draw a decision through `decrows.go`, so they look the same: what it was about in bold, the answer under it in green, a gap between two and a heading a day. Each colour and weight means one thing. A name shows only when someone other than the user decided.
+- The user's shows what was asked, not the title: `Decision.About` (`subject.go`), the sentence that asks, with the one that sets it up when it says only "it" or "them". It is worked out when shown, never stored. On a random 100 real answers, 84 could be understood without opening them.
+- An agent's shows its title, then its reason or the options passed over. With a `Subject`, that is shown and its title is the answer.
+- Rows differ in height, so `decLayout` needs every decision's: `decCache` keeps them for one width, filled when the record is read (`warmDecisions`).
+- Opened, `Decision.Background` adds what the session said before it asked only when the question means nothing without it: it was often about something else.
+- `Load` keeps questions asked together in the order they were asked.
 
 ## Sending one back
 

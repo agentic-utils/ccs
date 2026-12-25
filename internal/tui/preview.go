@@ -1530,7 +1530,8 @@ type linksLayout struct {
 // dispRows is shown's screen rows, and the first of each: each row, taking
 // as many as it has lines in full, with its section's heading before the
 // first row of each section, then its group's before the first of each
-// group, and a blank one before the finished row. heads is those headings as
+// group, and a blank one before the finished row; a decision's are decLead's.
+// heads is those headings as
 // drawn. They start at the left edge, the rows under them two columns in.
 func dispRows(shown []linkItem, full [][]string) (disp, first []int, heads []string) {
 	disp, first = make([]int, 0, len(shown)), make([]int, len(shown))
@@ -1542,6 +1543,22 @@ func dispRows(shown []linkItem, full [][]string) (disp, first []int, heads []str
 		var prev linkItem
 		if i > 0 {
 			prev = shown[i-1]
+		}
+		if l.dec != nil {
+			group, day := "", ""
+			if i > 0 && l.group == prev.group {
+				day = decDay(prev.dec.Decision)
+			} else if l.group != "" {
+				group = groupHeading(l)
+			}
+			for _, h := range decLead(decDay(l.dec.Decision), day, group, i == 0) {
+				head(h)
+			}
+			first[i] = len(disp)
+			for range full[i] {
+				disp = append(disp, i)
+			}
+			continue
 		}
 		if l.disclosure && i > 0 {
 			head("")
@@ -1626,9 +1643,9 @@ func (m model) linksView() linksLayout {
 		l.linkLine[i] = -1
 		switch {
 		case it.dec != nil && i == l.cur:
-			l.full[i], l.linkLine[i] = m.decisionFull(*it.dec, l.width, decisions.ParseQuery(m.linksInput.Value()).Words())
+			l.full[i], l.linkLine[i] = m.decisionFull(it.dec.Decision, m.decRec.rows(it.dec.Decision, l.width), l.width, decisions.ParseQuery(m.linksInput.Value()).Words())
 		case it.dec != nil:
-			l.full[i] = decisionHead(it.dec.Decision, l.width, false, decisions.ParseQuery(m.linksInput.Value()).Words())
+			l.full[i] = decisionRows(it.dec.Decision, m.decRec.rows(it.dec.Decision, l.width), decisions.ParseQuery(m.linksInput.Value()).Words())
 		case it.item != nil && i == l.cur:
 			l.full[i], l.linkLine[i] = expandItem(it.item, l.width, true)
 		case it.item != nil && it.item.item.Open():
@@ -1658,6 +1675,9 @@ func (m model) linksView() linksLayout {
 		l.start = l.at
 		for l.start > 0 && l.disp[l.start-1] < 0 && l.at-l.start+l.curLines() < l.rows {
 			l.start-- // its headings with it, as many as there's room for
+		}
+		if m.linksTab == tabDecisions && l.start > 0 && l.start < l.at && l.heads[-l.disp[l.start]-1] == "" {
+			l.start++ // not the gap over them
 		}
 	case last >= l.start+l.rows: // every line of it in view
 		l.start = last - l.rows + 1

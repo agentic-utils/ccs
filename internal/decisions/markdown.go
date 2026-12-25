@@ -33,6 +33,7 @@ func (d Decision) Markdown() string {
 	if d.ChangedBy != "" {
 		b.WriteString("Changed since.\n\n")
 	}
+	para("About", d.Subject)
 	para("Context", d.Context)
 	para("Question", d.Question)
 	if len(d.Options) > 0 {

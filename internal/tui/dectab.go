@@ -14,7 +14,7 @@ import (
 
 // tabDecisions is the ^O popup's decisions tab, after the lists: the
 // session's own, then those of the sessions below it under a heading each,
-// every row as the decisions screen draws it (decscreen.go). Left out when
+// drawn as the decisions screen draws them (decrows.go). Left out when
 // there are none.
 const tabDecisions = "decisions"
 
@@ -82,7 +82,7 @@ func (m model) decisionItems(conv transcript.Conversation) []linkItem {
 			if groups[worker] == nil {
 				order = append(order, worker)
 			}
-			it.section, it.from, it.group = "from its workers", worker, worker
+			it.from, it.group = worker, worker
 			groups[worker] = append(groups[worker], it)
 		}
 	}

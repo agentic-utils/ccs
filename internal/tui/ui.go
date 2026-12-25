@@ -1049,9 +1049,10 @@ func (m *model) filterMatch(c transcript.Conversation, f transcript.Filter, now 
 		_, held := m.heldPrompt[c.SessionID]
 		sig := m.waitSignal(c)
 		waiting := live && (held || sig == waitPrompt)
-		asked := live && !waiting && sig == waitAsked
-		busy := live && !waiting && !asked && m.chatStatus[c.SessionID].Status == "busy"
-		idle := live && !waiting && !asked && !busy
+		stuck := live && !waiting && m.isStuck(c)
+		asked := live && !waiting && !stuck && sig == waitAsked
+		busy := live && !waiting && !stuck && !asked && m.chatStatus[c.SessionID].Status == "busy"
+		idle := live && !waiting && !stuck && !asked && !busy
 		switch f.Value {
 		case "live":
 			match = live
@@ -1059,6 +1060,8 @@ func (m *model) filterMatch(c transcript.Conversation, f transcript.Filter, now 
 			match = !live
 		case "waiting":
 			match = waiting
+		case "stuck":
+			match = stuck
 		case "asked":
 			match = asked
 		case "busy":
@@ -2495,6 +2498,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.launchKnown && msg.gen == m.gen && !m.prompting() {
 			m.applyLaunching(msg.launching)
 		}
+		if msg.newKnown && msg.gen == m.gen && !m.prompting() {
+			m.applyNewRows(msg.newRows)
+		}
 		if m.cloudDirty && !m.prompting() {
 			m.applyCloud()
 		}
@@ -3897,7 +3903,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.openFromList(m.resumeCmd(m.filtered[m.cursor].conv, true))
 
 		case "^x d":
-			if m.refuseSubagent() {
+			if m.refuseSubagent() || m.refuseNewRow() {
 				return m, nil
 			}
 			if len(m.filtered) > 0 && m.filtered[m.cursor].conv.Kind == transcript.KindCodex {
@@ -3919,7 +3925,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.refreshNow()
 
 		case "^x e":
-			if m.refuseSubagent() {
+			if m.refuseSubagent() || m.refuseNewRow() {
 				return m, nil
 			}
 			if len(m.filtered) > 0 {
@@ -3951,7 +3957,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 
 		case "^x x":
-			if m.refuseSubagent() {
+			if m.refuseSubagent() || m.refuseNewRow() {
 				return m, nil
 			}
 			if len(m.filtered) > 0 && m.filtered[m.cursor].conv.Kind == transcript.KindCodex {
@@ -5207,6 +5213,9 @@ func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 	stats := strings.TrimSuffix(transcript.FormatAgo(conv.LastTimestamp, time.Now()), " ago")
 	if item.cooling { // it goes behind the closed line once closedCooldown has passed, or once read
 		stats = "closed " + stats
+	}
+	if isNewRow(conv) {
+		stats = "no message yet"
 	}
 	if conv.Kind != "" {
 		stats = conv.Kind + " · " + stats

@@ -27,7 +27,7 @@ var FilterKeys = []string{FilterIs, FilterPR, FilterIn, FilterAge, FilterKind}
 
 // filterValues are the values each key with a fixed set takes.
 var filterValues = map[string][]string{
-	FilterIs:   {"waiting", "asked", "busy", "done", "idle", "live", "closed", "pinned", "headless", "unread"},
+	FilterIs:   {"waiting", "asked", "stuck", "busy", "done", "idle", "live", "closed", "pinned", "headless", "unread"},
 	FilterPR:   {"any", "ready", "failing", "open", "merged"},
 	FilterKind: {"claude", "codex", "agy", "subagent"},
 }

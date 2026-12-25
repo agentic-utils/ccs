@@ -55,10 +55,11 @@ const CompactNote = "▸ compacted · summary of the conversation before"
 // Conversation represents a parsed conversation
 type Conversation struct {
 	SessionID      string     `json:"session_id"`
-	Title          string     `json:"title"`           // custom-title (user-set) or ai-title
-	IsCustomTitle  bool       `json:"is_custom_title"` // true only when Title came from a user-set custom-title
-	Spawned        bool       `json:"spawned"`         // started by a script/another session (sdk-cli) or a team lead, not typed by you
-	Team           string     `json:"team,omitempty"`  // a teammate's team (teamName), whose lead started it: TeamLead
+	Title          string     `json:"title"`               // custom-title (user-set) or ai-title
+	IsCustomTitle  bool       `json:"is_custom_title"`     // true only when Title came from a user-set custom-title
+	Unwritten      bool       `json:"unwritten,omitempty"` // a running session with no message yet: a list row, never parsed from a transcript
+	Spawned        bool       `json:"spawned"`             // started by a script/another session (sdk-cli) or a team lead, not typed by you
+	Team           string     `json:"team,omitempty"`      // a teammate's team (teamName), whose lead started it: TeamLead
 	Cwd            string     `json:"cwd"`
 	FirstTimestamp string     `json:"first_timestamp"`
 	LastTimestamp  string     `json:"last_timestamp"`

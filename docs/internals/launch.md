@@ -42,6 +42,13 @@ read_before: changing ccs launch, launch_session, ^X N, folder trust, or a launc
 - Each one is logged to the activity log with the root that matched.
 - ccs never writes agy's own files.
 
+## Running sessions with no message yet
+
+- A scan lists conversations, so a running Claude Code session nobody has written to has no row from it. `newrows.go` gives it one from the live tick (`newRowsFor` over the sessions `liveCmd` finds running but not listed, `applyNewRows`): `Conversation.Unwritten`, its own session id, the name and folder of its session file, no last message (so never unread), `no message yet` on its grey row and in the preview.
+- It works as any running session's row does (Enter, the message box, pin, its place in a tree, the search); fork, rename, shrink and delete are refused (`refuseNewRow`, `newRowNote`).
+- Each tick looks again: once its transcript has a message the tick hands over the conversation itself (`newRowMax`, 8 MB; a bigger one waits for the scan). `applyRefresh` keeps the row unless the scan has the session; it goes when the session ends.
+- Left out: Codex and agy sessions, and `claude -p` runs (`LiveSession.Entrypoint` `sdk-cli`).
+
 ## Launches still starting
 
 - `launching.go` - launches still starting (`sessions.StartingTabsIn` from the live tick, `startingLaunches` stubbed in tests): a row each (see 1), dim with an amber ◐ (`stateMark`) and `starting` on its grey row and preview header, or past `launchNeedsYouAfter` (1 minute, `launchStuck`) a » and "waiting on folder trust?", when `attention` makes it a Tab stop and `waitingCount` counts it.

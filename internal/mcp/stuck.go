@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"strings"
 	"sync"
 	"time"
 
@@ -112,4 +113,17 @@ func waitMarked(id string, now time.Time) bool {
 		}
 	}
 	return w.ids[id].After(now)
+}
+
+// stuckLive: c, running as l, is stuck (StuckOf), for search_sessions.
+func stuckLive(c transcript.Conversation, l sessions.LiveSession, now time.Time) bool {
+	start, _ := time.Parse(time.ANSIC, strings.Join(strings.Fields(l.Start), " "))
+	return StuckOf(c, l.Stat, start, now, func() (tasks, subagents int) {
+		for _, s := range transcript.SubagentsOf(c) {
+			if transcript.SubagentRunning(s, start, now) {
+				subagents++
+			}
+		}
+		return len(transcript.RunningTasks(c, start, now)), subagents + transcript.CodexSubagentsRunning(c, now)
+	}).Kind != NotStuck
 }

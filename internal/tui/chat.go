@@ -1113,6 +1113,20 @@ type peerLabelCache struct {
 	// given it (transcript.MessageTopic), which no later message changes:
 	// finding it can walk every message of a long session.
 	topics map[string]uint64
+	// rowsHash is peerLabelKey's part for the listed sessions, worked out
+	// for rowsFor: it reads every one, and the preview asks a few times an
+	// Update.
+	rowsFor  peerRowsKey
+	rowsHash uint64
+	rowsRead int // how often it was worked out, for tests
+}
+
+// peerRowsKey is what rowsHash depends on: the rows, and the names the live
+// sessions' statuses give them. Never zero once worked out (made).
+type peerRowsKey struct {
+	items itemsKey
+	names uint64
+	made  bool
 }
 
 var topicSeed = maphash.MakeSeed()
@@ -1175,38 +1189,70 @@ const peerLabelSessions = 8
 // messages: a message anywhere that isn't between sessions leaves the labels
 // as they were. It reads the items in place, never copying a conversation.
 func (m model) peerLabelKey(conv transcript.Conversation) uint64 {
-	h := uint64(14695981039346656037)
-	str := func(s string) {
-		for i := 0; i < len(s); i++ {
-			h = (h ^ uint64(s[i])) * 1099511628211
-		}
-		h = (h ^ 0xff) * 1099511628211 // separator
-	}
-	num := func(n int) { h = (h ^ uint64(n)) * 1099511628211 }
-	str(conv.SessionID)
-	num(len(conv.Peers))
-	for i := range m.items {
-		c := &m.items[i].conv
-		str(c.SessionID)
-		str(c.Title)
-		num(len(c.Peers))
-		name := m.chatStatus[c.SessionID].Name
-		str(name)
-		if name == "" && c.Title == "" {
-			num(int(m.peerNotes.topicKey(c)))
-		}
-	}
+	h := fnvStart
+	h.str(conv.SessionID)
+	h.num(len(conv.Peers))
+	h.num(int(m.peerRowsHash()))
 	var live uint64 // the map's order is random: sum each entry's own hash
 	for id, pid := range m.livePIDs {
-		e := uint64(14695981039346656037)
-		for i := 0; i < len(id); i++ {
-			e = (e ^ uint64(id[i])) * 1099511628211
-		}
-		live += (e ^ uint64(pid)) * 1099511628211
+		e := fnvStart
+		e.str(id)
+		e.num(pid)
+		live += uint64(e)
 	}
-	num(int(live))
-	return h
+	h.num(int(live))
+	return uint64(h)
 }
+
+// peerRowsHash hashes the listed sessions for peerLabelKey, kept in
+// m.peerNotes until the rows or a status's name change.
+func (m *model) peerRowsHash() uint64 {
+	key := peerRowsKey{items: m.itemsKey(), made: true}
+	for id, st := range m.chatStatus { // summed, as the live pids are
+		if st.Name != "" {
+			e := fnvStart
+			e.str(id)
+			e.str(st.Name)
+			key.names += uint64(e)
+		}
+	}
+	c := m.peerNotes
+	if c != nil && c.rowsFor == key {
+		return c.rowsHash
+	}
+	h := fnvStart
+	for i := range m.items {
+		it := &m.items[i].conv
+		h.str(it.SessionID)
+		h.str(it.Title)
+		h.num(len(it.Peers))
+		name := m.chatStatus[it.SessionID].Name
+		h.str(name)
+		if name == "" && it.Title == "" {
+			h.num(int(c.topicKey(it)))
+		}
+	}
+	if c != nil {
+		c.rowsFor, c.rowsHash = key, uint64(h)
+		c.rowsRead++
+	}
+	return uint64(h)
+}
+
+// fnv is an FNV-1a hash as peerLabelKey builds it.
+type fnv uint64
+
+const fnvStart fnv = 14695981039346656037
+
+func (h *fnv) str(s string) {
+	x := *h
+	for i := 0; i < len(s); i++ {
+		x = (x ^ fnv(s[i])) * 1099511628211
+	}
+	*h = (x ^ 0xff) * 1099511628211 // separator
+}
+
+func (h *fnv) num(n int) { *h = (*h ^ fnv(n)) * 1099511628211 }
 
 // convByID indexes the listed sessions.
 func (m model) convByID() map[string]transcript.Conversation {

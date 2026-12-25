@@ -862,12 +862,16 @@ func TestPeerLabelsNotRebuiltPerFrameOrScroll(t *testing.T) {
 	if n := m.peerNotes.builds; n != 1 {
 		t.Errorf("peer labels built %d times over 40 scroll steps and frames, want 1", n)
 	}
+	if n := m.peerNotes.rowsRead; n != 1 {
+		t.Errorf("every session was read for the labels %d times over 40 scroll steps and frames, want 1", n)
+	}
 	// A change in another session is seen: renamed, the label follows.
 	for i := range m.items {
 		if m.items[i].conv.SessionID == "b" {
 			m.items[i].conv.Title = "renamed"
 		}
 	}
+	m.gen++ // as renameConversation does
 	m.previewScroll = 0
 	if v := strip2(m.View()); !strings.Contains(v, "To renamed · note 59") {
 		t.Errorf("a renamed recipient is relabelled:\n%s", v)
@@ -881,6 +885,7 @@ func TestPeerLabelsNotRebuiltPerFrameOrScroll(t *testing.T) {
 			m.items[i].conv.Messages = append(m.items[i].conv.Messages, transcript.Message{Role: "assistant", Text: "busy"})
 		}
 	}
+	m.listGen++
 	m.View()
 	if n := m.peerNotes.builds; n != 2 {
 		t.Errorf("built %d times after a plain message elsewhere, want 2", n)
@@ -892,9 +897,16 @@ func TestPeerLabelsNotRebuiltPerFrameOrScroll(t *testing.T) {
 			m.items[i].conv.Messages[0].Text = "fix the flaky test"
 		}
 	}
+	m.listGen++ // as a live tick bringing it does
 	if v := strip2(m.View()); !strings.Contains(v, "To fix the flaky test · note 59") {
 		t.Errorf("an untitled recipient is named by its topic:\n%s", v)
 	}
+	// The name its status gives it counts too, with no row changed.
+	m.chatStatus = map[string]sessions.SessionStat{"b": {Status: "busy", Name: "flaky-fix"}}
+	if v := strip2(m.View()); !strings.Contains(v, "To flaky-fix · note 59") {
+		t.Errorf("a recipient given a name is relabelled:\n%s", v)
+	}
+	m.chatStatus = nil
 	m.livePIDs = nil
 	if v := strip2(m.View()); strings.Contains(v, "To renamed") {
 		t.Errorf("a recipient no longer live isn't named by its socket:\n%s", v)

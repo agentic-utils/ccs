@@ -257,3 +257,18 @@ func TestItemAtRemembersWhatIsNotListed(t *testing.T) {
 		t.Errorf("listed now: %d, %v", i, ok)
 	}
 }
+
+// BenchmarkManySessionsPeerLabels is asking for the selected session's peer
+// labels again with nothing changed, as each Update and frame does.
+func BenchmarkManySessionsPeerLabels(b *testing.B) {
+	m := manySessionsModel(b, 2000, 20)
+	i, _ := m.itemAt("boss")
+	c := m.items[i].conv
+	c.Peers = []transcript.PeerRef{{Key: "k", Sent: true, Addr: "uds:/x/1.sock"}}
+	m.cachedPeerLabels(c)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		m.cachedPeerLabels(c)
+	}
+}

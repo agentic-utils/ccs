@@ -520,6 +520,59 @@ func TestPRScreenScrollbarIsTheDivider(t *testing.T) {
 	}
 }
 
+// Moving the selection brings both of its rows into view, and its section's
+// heading when it's the first under it, with the filter box open too; at the
+// last PR the thumb reaches the bottom.
+func TestPRScreenSelectionShowsWhole(t *testing.T) {
+	stubBoard(t, false)
+	stubPage(t)
+	m := openBoardKey(t, listModel(t))
+	m.height = 14
+	for _, filter := range []string{"", "the"} { // "the" leaves out the draft
+		m.prScr.filter.SetValue(filter)
+		m.prScr.sel, m.prScr.top = boardReady, 0
+		want := []struct{ url, name, second, heading string }{
+			{boardReady, "#11", "ready to merge", "─ ready ─"},
+			{boardFix, "#12", "conflicts", "─ needs you ─"},
+			{boardWait, "#13", "review required", "─ waiting ─"},
+		}
+		if filter == "" {
+			want = append(want, struct{ url, name, second, heading string }{boardDraft, "#14", "draft ·", "─ draft ─"})
+		}
+		check := func(i int) {
+			t.Helper()
+			w := want[i]
+			if m.prScr.sel != w.url {
+				t.Fatalf("filter %q: selected %q, want %q", filter, m.prScr.sel, w.url)
+			}
+			lines := strings.Split(ansi.Strip(m.prScreenView()), "\n")
+			lines = lines[2 : len(lines)-len(m.prFootLines())]
+			at := -1
+			for j, l := range lines {
+				lines[j] = ansi.Cut(l, 0, m.prListWidth())
+				if strings.Contains(lines[j], w.name) {
+					at = j
+				}
+			}
+			if at < 1 || at+1 >= len(lines) || !strings.Contains(lines[at+1], w.second) || !strings.Contains(lines[at-1], w.heading) {
+				t.Errorf("filter %q: %s isn't shown whole under its heading:\n%s", filter, w.name, strings.Join(lines, "\n"))
+			}
+		}
+		check(0)
+		for i := 1; i < len(want); i++ {
+			m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+			check(i)
+		}
+		if col := dividerColumn(t, m); ansi.Strip(col[len(col)-1]) != "┃" {
+			t.Errorf("filter %q: at the last PR the thumb reaches the bottom", filter)
+		}
+		for i := len(want) - 2; i >= 0; i-- {
+			m, _ = key(m, tea.KeyMsg{Type: tea.KeyUp})
+			check(i)
+		}
+	}
+}
+
 // A row's title has the column the scrollbar had.
 func TestPRScreenListTextReachesTheDivider(t *testing.T) {
 	stubBoard(t, false)

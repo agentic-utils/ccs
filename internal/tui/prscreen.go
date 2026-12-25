@@ -830,11 +830,13 @@ func (m model) prListPane(width, rows int) (out []string, thumb, size int) {
 	avail := max(rows-len(out), 1)
 	at := slices.IndexFunc(disp, func(r row) bool { return r.item == cur })
 	top := min(max(sc.top, 0), max(len(disp)-avail, 0))
-	if at < top {
-		top = max(at-1, 0) // its heading with it
+	first := at // the first row to show: the PR's own, or its section's heading right above it
+	if at > 0 && disp[at-1].item < 0 {
+		first--
 	}
-	if at >= top+avail {
-		top = at - avail + 1
+	top = min(top, max(first, 0))
+	if at+1 >= top+avail { // both of the PR's rows
+		top = min(at+2-avail, at)
 	}
 	sc.top = top
 	thumb, size, _ = scrollThumb(len(disp), top, avail)

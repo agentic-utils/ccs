@@ -344,6 +344,12 @@ Key bindings:
                   focused, or no key for 2s): once per wait, the terminal's
                   own notification (OSC 9) and a bell. Steps off, terminal,
                   terminal plus a macOS notification (off by default)
+  Ctrl+T H        What happened while you were away: what needs you now, what
+                  got stuck, merged and finished, and a newer ccs. It opens by
+                  itself at the first key, click or look at ccs after an hour
+                  or more without any, if there is something to tell; Enter or
+                  Esc closes it, a shows every row, s stops (or allows) it
+                  opening by itself
   Ctrl+T I        Install ccs updates on their own once you're away (off by
                   default)
   Ctrl+T K        Auto-restart: when a newer Claude Code is installed,
@@ -715,6 +721,7 @@ func Main(v string) {
 		saveSettings(m.settings()) // pin what an older install had
 	}
 	m.noteMovedKeys(s)
+	m.startAway(s.NoAwaySummary, os.Getenv(updatedEnv) != "" || os.Getenv(restoreEnv) != "")
 	if from := os.Getenv(updatedEnv); from != "" {
 		os.Unsetenv(updatedEnv) // once only
 		m.updatedFrom, m.updatedOpen = from, true

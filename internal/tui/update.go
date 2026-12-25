@@ -211,6 +211,11 @@ const restoreEnv = "CCS_RESTORE_STATE"
 // position within it, the selected conversation and the preview scroll.
 // Screen is a name, so a screen added later only needs a case in
 // screenName and restore.
+// reportPopups is how many of overPopups' first don't hold up an automatic
+// update: the offer, the updated note and the while-you-were-away summary,
+// which the restart carries over.
+const reportPopups = 3
+
 type uiState struct {
 	Screen        string `json:"screen"`
 	Query         string `json:"query"`
@@ -226,6 +231,8 @@ type uiState struct {
 	// page reconnects to the new ccs (^T B).
 	WebAddr  string `json:"web_addr,omitempty"`
 	WebToken string `json:"web_token,omitempty"`
+	// Away: a while-you-were-away summary still unread (awayUnread).
+	Away string `json:"away,omitempty"`
 }
 
 // screenName is the screen to restore after an update. The list is the only
@@ -238,6 +245,7 @@ func (m model) uiState() uiState {
 		Query:         m.textInput.Value(),
 		QueryCursor:   m.textInput.Position(),
 		PreviewScroll: m.previewScroll,
+		Away:          m.awayUnread(),
 	}
 	if d := m.draftsText(); len(d) > 0 {
 		s.Drafts = d
@@ -252,6 +260,7 @@ func (m model) uiState() uiState {
 // applies (a conversation that's gone) is skipped.
 func (m *model) restore(s uiState) {
 	webResume.addr, webResume.token = s.WebAddr, s.WebToken
+	m.restoreAway(s.Away)
 	m.textInput.SetValue(s.Query)
 	m.textInput.SetCursor(s.QueryCursor)
 	m.updateFilter()
@@ -507,7 +516,7 @@ func (m model) waitReason() string {
 	case m.resuming || m.orchBusy || len(m.reopen) > 0:
 		return "a session opening"
 	case m.linksOpen || m.autoFocusOpen ||
-		slices.ContainsFunc(m.overPopups()[2:], func(p popup) bool { return p.open }): // [0] the offer, [1] the updated note
+		slices.ContainsFunc(m.overPopups()[reportPopups:], func(p popup) bool { return p.open }): // the offer and what only reports
 		return "a popup open"
 	}
 	n := 0

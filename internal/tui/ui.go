@@ -445,6 +445,7 @@ type model struct {
 	prOwners     map[string]prOwnerInfo // claims read for PR details while the popup is open
 	prOwnersAsk  string                 // a PR whose claims togglePR wants read (ownersCmd)
 
+	away          awayState       // while you were away (^T H, away.go)
 	paletteOpen   bool            // the command palette (^T F, palette.go) owns the keyboard
 	paletteInput  textinput.Model // filters its rows (paletteShown)
 	paletteCursor int             // into paletteShown
@@ -575,6 +576,14 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 			m.scrollHelp(-3)
 		} else if msg.Button == tea.MouseButtonWheelDown {
 			m.scrollHelp(3)
+		}
+		return m
+	}
+	if m.away.open && !m.updateOpen { // the wheel scrolls the summary, nothing else reacts
+		if msg.Button == tea.MouseButtonWheelUp {
+			m.scrollAway(-3)
+		} else if msg.Button == tea.MouseButtonWheelDown {
+			m.scrollAway(3)
 		}
 		return m
 	}
@@ -1786,6 +1795,9 @@ func runStarter(start time.Time, self string, items []listItem, starts func(stri
 func (m model) Init() tea.Cmd {
 	var cmds []tea.Cmd
 	if m.reload != nil {
+		if !m.away.startAt.IsZero() && !m.away.restart { // started by hand: that's you, back (startAway)
+			cmds = append(cmds, m.awayClaimCmd())
+		}
 		cmds = append(cmds, m.savedBoardCmd(), transcript.RefreshTick(), liveTick(), waitReceipt, reopenCheckCmd, orchestratorProbe, checkReorgRun)
 		if m.restPending > 0 {
 			cmds = append(cmds, loadRestCmd(0))
@@ -1869,7 +1881,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if wake := n.wakeIfUsed(msg, wasIdle); wake != nil {
 		cmd = tea.Batch(cmd, wake)
 	}
+	if use := n.noteAwayUse(msg); use != nil {
+		cmd = tea.Batch(cmd, use)
+	}
 	n.openReadyReorg()
+	if away := n.awayStep(); away != nil { // the while-you-were-away summary, once there's a moment for it
+		cmd = tea.Batch(cmd, away)
+	}
 	if bang := n.drainBangs(); bang != nil { // a queued !cmd whose menu has cleared
 		cmd = tea.Batch(cmd, bang)
 	}
@@ -2181,6 +2199,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.orchBusy = false
 		m.orchOffer, m.orchAsked, m.orchSince = &msg.plan, msg.opened, time.Now()
+		return m, nil
+
+	case awayClaimedMsg:
+		m.applyAwayClaimed(msg)
 		return m, nil
 
 	case tabsOrderedMsg:
@@ -2896,7 +2918,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case m.chordT:
 			m.chordT = false
 			k = "^t " + strings.TrimPrefix(k, "ctrl+")
-		case k == "ctrl+t" && m.paletteOpen: // ^T F again closes the palette
+		case k == "ctrl+t" && (m.paletteOpen || m.away.open): // ^T F again closes the palette, ^T H the away summary, which ^T Y leaves too
 			m.chordT = true
 			return m, nil
 		case (k == "ctrl+x" || k == "ctrl+t") && !m.prompting() && !slices.ContainsFunc(m.overPopups(), func(p popup) bool { return p.open }):
@@ -2908,6 +2930,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.paletteOpen { // owns the keyboard until closed
 			return m.paletteKeyMsg(k, msg)
+		}
+		if m.away.open && m.awayKey(k) { // owns the keyboard too; false: it closed and the key does its own job
+			return m, nil
 		}
 		if m.prScr != nil && m.helpOpen { // the ? popup over the PR screen
 			switch k {
@@ -2938,6 +2963,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if k == "^t y" && !m.prompting() && !m.acctOpen && !m.popupOpen() {
 			stats.Record("tui.needs_you", stats.Key)
 			m.openNeeds()
+			return m, nil
+		}
+		if k == "^t h" && !m.prompting() && !m.acctOpen && !m.popupOpen() {
+			m.openAway()
 			return m, nil
 		}
 		if k == "^t f" && !m.prompting() && !m.acctOpen && !m.popupOpen() {
@@ -4116,8 +4145,9 @@ func (m model) keyboardOwned() bool {
 
 func (m model) overPopups() []popup {
 	return []popup{
-		{m.updateOpen && !m.prompting(), model.updatePopup}, // first two: waitReason skips them
+		{m.updateOpen && !m.prompting(), model.updatePopup}, // first three (reportPopups): waitReason skips them
 		{m.updatedOpen, model.updatedPopup},
+		{m.away.open, model.awayPopup}, // a restart brings it back (uiState.Away)
 		{m.acctOpen, model.acctPopup},
 		{m.helpOpen, model.helpPopup},
 		{m.notesOpen, model.notesPopup},
@@ -4303,6 +4333,7 @@ func (m model) shortcuts() [][2]string {
 	add(m.serve.Installed && !m.serve.Running, "^T V W", "start ccs serve, the sessions in a browser (its launchd agent)")
 	add(m.serve.Running, "^T V W", "ccs serve's address and QR code; s stops it (asks first), e edits its setup")
 	add(m.checkLatest != nil, "^T N", "the newest ccs now: look for a newer release and install it, or restart into one installed already")
+	add(true, "^T H", "what merged, finished or got stuck while you were away")
 	add(m.notify == notifyOff, "^T R", "notify you when a session waits on you while you're away")
 	add(m.notify == notifyTerminal, "^T R", "notify with a macOS notification too")
 	add(m.notify == notifyMac, "^T R", "stop notifying when a session waits on you")
@@ -4381,7 +4412,7 @@ func togglesFit(width int, title, toggles string, pairs []string, keep int) bool
 // handles is in its list, in order; TestEveryChordHasAHint checks it.
 var (
 	chordXPairs = []string{switchLetter, "another agent", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "close", "N", "new", "O", "its tab", "P", "pin", "R", "restart", "S", "send now", "W", "hand over", "X", "prune", "^C", "interrupt"}
-	chordTPairs = []string{"A", "auto-focus", "B", "web UI", "C", "copy reply", "F", "commands", "I", "auto-update", "J", "tab order", "K", "auto-restart", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "R", "notify", "S", "steps", "U", "account", "V", "remote, web", "W", "list width", "Y", "needs you"}
+	chordTPairs = []string{"A", "auto-focus", "B", "web UI", "C", "copy reply", "F", "commands", "H", "while away", "I", "auto-update", "J", "tab order", "K", "auto-restart", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "R", "notify", "S", "steps", "U", "account", "V", "remote, web", "W", "list width", "Y", "needs you"}
 )
 
 // chordHint is the hint for a pending chord: its prefix, then what each
@@ -5422,6 +5453,9 @@ type settings struct {
 	// Notify (^T R) notifies you when a session waits on you while you're
 	// away: "terminal" (OSC 9 and a bell) or "mac" (macOS's too). Off unless chosen.
 	Notify string `json:"notify,omitempty"`
+	// NoAwaySummary (s in ^T H's popup): what happened while you were away
+	// doesn't open by itself.
+	NoAwaySummary bool `json:"no_away_summary,omitempty"`
 	// HideSidebar (^T L): the sidebar layout shows the preview alone.
 	HideSidebar bool `json:"hide_sidebar,omitempty"`
 	// SidebarOffset (^T W, or a drag of the divider): the sidebar's width
@@ -5502,7 +5536,7 @@ func (s settings) autoUpdateOn() bool {
 
 func (m model) settings() settings {
 	auto := m.autoUpdate
-	return settings{AutoFocus: m.autoFocus, AutoFocusTarget: m.autoFocusTarget, Notify: m.notify, HideSidebar: m.hideSidebar, SidebarOffset: m.sidebarOffset, RealPane: m.realPane, RestartOutdated: m.restartOutdated, OpenClosed: m.openFolds(), HeaderOpen: !m.headerCollapsed, ShowSteps: !m.foldSteps, AutoUpdate: &auto, LaunchAgent: m.launchAgent, KeyLayout: keyLayout, Web: m.webOn}
+	return settings{AutoFocus: m.autoFocus, AutoFocusTarget: m.autoFocusTarget, Notify: m.notify, NoAwaySummary: m.away.off, HideSidebar: m.hideSidebar, SidebarOffset: m.sidebarOffset, RealPane: m.realPane, RestartOutdated: m.restartOutdated, OpenClosed: m.openFolds(), HeaderOpen: !m.headerCollapsed, ShowSteps: !m.foldSteps, AutoUpdate: &auto, LaunchAgent: m.launchAgent, KeyLayout: keyLayout, Web: m.webOn}
 }
 
 // loadSettings reads them; a missing or unreadable file means the defaults.

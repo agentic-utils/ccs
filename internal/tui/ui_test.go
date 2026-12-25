@@ -1261,7 +1261,7 @@ func TestSearchShowsAHiddenSidebar(t *testing.T) {
 	}
 }
 
-// ^T G, ^T T and ^T H are gone: each does nothing, and their letters are
+// ^T G and ^T T are gone: each does nothing, and their letters are
 // free. The list keeps its order, the sidebar its place, headless runs stay
 // hidden and nothing is saved.
 func TestRemovedViewChordsDoNothing(t *testing.T) {
@@ -1292,7 +1292,7 @@ func TestRemovedViewChordsDoNothing(t *testing.T) {
 	if strings.Contains(before, "run") {
 		t.Fatalf("setup: the headless run is hidden: %s", before)
 	}
-	for _, letter := range []string{"g", "t", "h"} {
+	for _, letter := range []string{"g", "t"} {
 		m, _ = chordT(m, letter)
 		if got := order(m); got != before || m.filtered[m.cursor].conv.SessionID != "api-old" {
 			t.Errorf("^T %s: the list is %s, selection %s; want %s, api-old", strings.ToUpper(letter), got, m.filtered[m.cursor].conv.SessionID, before)
@@ -1305,7 +1305,7 @@ func TestRemovedViewChordsDoNothing(t *testing.T) {
 		}
 	}
 	for _, s := range m.shortcuts() {
-		if s[0] == "^T G" || s[0] == "^T T" || s[0] == "^T H" {
+		if s[0] == "^T G" || s[0] == "^T T" {
 			t.Errorf("? help still lists %s: %s", s[0], s[1])
 		}
 	}
@@ -1633,6 +1633,7 @@ func TestEveryChordHasAHint(t *testing.T) {
 	opened := []func(*model){
 		func(m *model) { m.updateOpen, m.updateTo = true, "v9.9.9" },
 		func(m *model) { m.updatedOpen, m.updatedFrom = true, "v0.0.1" },
+		func(m *model) { m.away.open, m.away.shown = true, &awaySummary{} },
 		func(m *model) { m.acctOpen = true },
 		func(m *model) { m.helpOpen = true },
 		func(m *model) { m.notesOpen = true },

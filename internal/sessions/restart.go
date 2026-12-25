@@ -531,7 +531,7 @@ func RunRestart(args []string, stdout, stderr io.Writer) int {
 		name, args = args[0], args[1:]
 	}
 	if err := fs.Parse(args); err != nil {
-		return 2
+		return state.ParseExit(err)
 	}
 	if name == "" && fs.NArg() == 1 {
 		name = fs.Arg(0)

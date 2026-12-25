@@ -12,6 +12,7 @@ read_before: changing the bubbletea model, a tick, refresh, redraw, popup overla
 ## cli.go
 
 - `cli.go` - `Main` (which sets `state.Version`), flags, `--help`
+- A subcommand asked for `--help` exits 0 and does nothing else, and 2 for arguments it can't read: `state.ParseExit` for a flag set, `state.UsageExit` for one that reads its own arguments (`TestSubcommandHelpExitsZero`; add a new subcommand there)
 
 ## ui.go
 

@@ -597,7 +597,7 @@ func RunSessions(args []string, stdout, stderr io.Writer, load func() ([]transcr
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
-		return 2
+		return state.ParseExit(err)
 	}
 	if fs.NArg() > 0 {
 		fs.Usage()

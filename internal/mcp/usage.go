@@ -689,7 +689,7 @@ func RunUsage(args []string, refresh func(), stdout, stderr io.Writer) int {
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
-		return 2
+		return state.ParseExit(err)
 	}
 	p, err := usagePeriodOf(*period)
 	if err != nil || fs.NArg() > 0 {

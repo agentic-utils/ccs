@@ -1110,6 +1110,10 @@ func RunLink(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, usage)
 		return 2
 	}
+	if state.UsageExit(args[0]) == 0 {
+		fmt.Fprintln(stderr, usage)
+		return 0
+	}
 	if args[0] == "open" {
 		if len(args) != 2 {
 			fmt.Fprintln(stderr, usage)
@@ -2460,7 +2464,7 @@ func RunLaunch(args []string, stdout, stderr io.Writer) int {
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
-		return 2
+		return state.ParseExit(err)
 	}
 	if o.Name == "" || (briefFile == "" && o.Resume == "") || fs.NArg() > 0 {
 		fs.Usage()

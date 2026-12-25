@@ -8,13 +8,21 @@ import (
 	"time"
 )
 
-// tuiMemoryLimit is the floor of the soft memory limit the TUI runs under
-// (GOGC is left as it is): below it the collector runs as usual, near it the
+// tuiGCPercent is how far the heap may grow past what the last collection
+// found live before the next one, in percent, in place of Go's 100. The list
+// holds hundreds of megabytes for as long as it's open (every message and its
+// search text) and makes little garbage beside it, so letting the heap double
+// kept as much again in dead memory; at 50 collections come about twice as
+// often, which costs next to nothing at that rate. GOGC, when set, wins.
+const tuiGCPercent = 50
+
+// tuiMemoryLimit is the floor of the soft memory limit the TUI runs under:
+// below it the collector runs at tuiGCPercent, near it the
 // collector runs more often rather than let the heap double after a big scan,
 // so the resident size stays near what the list really holds. GOMEMLIMIT,
 // when set, wins.
 //
-// The limit is never left below what GOGC would let the heap grow to
+// The limit is never left below what even GOGC=100 would let the heap grow to
 // (memoryLimitFor). A fixed limit under that, once the list's live heap
 // outgrew it (about 680MB with two dozen live sessions and big transcripts),
 // made the collector run almost without pause, held back only by Go's 50% GC
@@ -32,7 +40,8 @@ const memoryLimitSlack = 128 << 20
 const memoryLimitEvery = 10 * time.Second
 
 // memoryLimitFor is the soft limit for a live heap of live bytes: the floor,
-// or room for GOGC's doubling of the live heap plus the runtime's own, so the
+// or room for the live heap to double (GOGC=100; tuiGCPercent collects
+// sooner) plus the runtime's own, so the
 // limit only ever trims a heap's growth past that, never forces collections
 // while it's within it.
 func memoryLimitFor(live uint64) int64 {
@@ -58,9 +67,13 @@ func tuneMemoryLimit(live uint64) int64 {
 	return limit
 }
 
-// setTUIMemoryLimit sets the limit and keeps it following the live heap for
+// setTUIMemoryLimit sets how eagerly the collector runs (tuiGCPercent, unless
+// GOGC is set), then the limit, and keeps it following the live heap for
 // the life of the process, unless GOMEMLIMIT is set.
 func setTUIMemoryLimit() {
+	if os.Getenv("GOGC") == "" {
+		debug.SetGCPercent(tuiGCPercent)
+	}
 	if os.Getenv("GOMEMLIMIT") != "" {
 		return
 	}

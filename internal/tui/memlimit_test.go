@@ -28,6 +28,29 @@ func TestMemoryLimitLeavesRoomForGOGC(t *testing.T) {
 	}
 }
 
+// The TUI collects at tuiGCPercent, unless GOGC says otherwise. GOMEMLIMIT is
+// set so no goroutine is left following the heap.
+func TestTUICollectsSoonerThanGoDoes(t *testing.T) {
+	old := debug.SetGCPercent(100)
+	t.Cleanup(func() { debug.SetGCPercent(old) })
+	t.Setenv("GOMEMLIMIT", "off")
+	percent := func() int {
+		p := debug.SetGCPercent(100)
+		debug.SetGCPercent(p)
+		return p
+	}
+	t.Setenv("GOGC", "100")
+	setTUIMemoryLimit()
+	if got := percent(); got != 100 {
+		t.Errorf("GOGC=100 set: collecting at %d, want it left alone", got)
+	}
+	t.Setenv("GOGC", "")
+	setTUIMemoryLimit()
+	if got := percent(); got != tuiGCPercent {
+		t.Errorf("collecting at %d, want %d", got, tuiGCPercent)
+	}
+}
+
 func TestTuneMemoryLimitSetsTheRuntimeLimit(t *testing.T) {
 	old := debug.SetMemoryLimit(-1)
 	t.Cleanup(func() { debug.SetMemoryLimit(old) })

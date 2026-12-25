@@ -318,12 +318,15 @@ def main():
         (1.8, ESC),            # close
         (0.1, DOWN),           # the sub-orchestrator, with a worker's HANDOVER
         (2.8, ask),            # a question arrives through the hook
-        (1.2, "\t"),           # Tab: the session that needs you, its menu in the box
-        (2.5, "3"),            # a digit highlights an option
+        (1.2, "\x14"),         # ^T: its keys
+        (1.0, "y"),            # Y: everything that needs you in one list, the question's menu under it
+        (3.0, "3"),            # a digit highlights an option
         (1.0, "1"),
         (1.2, ENTER),          # Enter sends it
-        (0.6, answered),       # it moves to the end of its family as the newest
-        (2.4, DOWN),           # a worker with a PR ready to merge
+        (0.6, answered),       # its row goes and the next, a PR ready to merge, is selected
+        (2.8, ESC),            # back to the list
+        (1.0, DOWN),           # past the worker just answered
+        (0.6, DOWN),           # to one with a PR ready to merge
         (2.0, "\x0f"),         # ^O its links and PRs
         (2.2, ESC),
         (1.0, "\x07"),         # ^G: the PR screen, every open PR grouped on the left, the selected one on the right

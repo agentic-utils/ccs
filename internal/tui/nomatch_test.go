@@ -24,10 +24,13 @@ func TestNoMatchSaysWhy(t *testing.T) {
 		if got := search(&m, tc.q); len(got) != 0 {
 			t.Fatalf("%q lists %q", tc.q, got)
 		}
-		v := strings.Join(strings.Fields(strip2(m.View())), " ")
+		if !strings.Contains(strip2(m.View()), "Nothing matches") {
+			t.Errorf("%q: the screen says nothing", tc.q)
+		}
+		v := strings.Join(strings.Fields(strip2(strings.Join(m.noMatchLines(100, 40), "\n"))), " ") // unwrapped
 		for _, want := range tc.want {
 			if !strings.Contains(v, want) {
-				t.Errorf("%q: no %q in\n%s", tc.q, want, strip2(m.View()))
+				t.Errorf("%q: no %q in %q", tc.q, want, v)
 			}
 		}
 		if strings.Contains(v, tc.not) {

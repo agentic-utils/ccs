@@ -28,6 +28,7 @@ func TestMain(m *testing.M) {
 	state.UpdateLogPath = filepath.Join(dir, "update.log")
 	state.ActivityLogPath = filepath.Join(dir, "activity.log")
 	state.SettingsPath = filepath.Join(dir, "settings.json")
+	state.SleepClock = func() (time.Duration, time.Duration, bool) { return 0, time.Hour, true } // never this machine's sleeps
 	state.MarksPath = filepath.Join(dir, "sessions.json")
 	SlackStateDir = func() string { return filepath.Join(dir, "slack-inbox") } // never the machine's Slack subscriptions
 	state.LaunchDir = func() string { return filepath.Join(dir, "launch") }

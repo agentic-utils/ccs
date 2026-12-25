@@ -540,6 +540,7 @@ func withStarting(rows []TriageRow, convs []transcript.Conversation, now time.Ti
 // state calls ready (recheckReady), which ccs watch's own tick, straight
 // after the pass that saved it, has no need to.
 func triageRows(convs []transcript.Conversation, live map[string]sessions.LiveSession, now time.Time, stallAfter time.Duration, recheck bool) []TriageRow {
+	state.NoteSleep(time.Now())
 	prs := ownedPRs(now)
 	if recheck {
 		recheckReady(prs)

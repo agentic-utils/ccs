@@ -99,6 +99,7 @@ func TestMain(m *testing.M) {
 	sessions.HostProcOf = func(int) *sessions.HostProc { return nil } // never this machine's terminals
 	previewDebounce = 0                                               // tests check the preview right after moving
 	state.SettingsPath = filepath.Join(dir, "settings.json")
+	state.SleepClock = func() (time.Duration, time.Duration, bool) { return 0, time.Hour, true } // never this machine's sleeps
 	state.MarksPath = filepath.Join(dir, "sessions.json")
 	sessions.HostOf = func(int, string) string { return "" }                                // every session in a terminal, wherever the tests run
 	sessions.ListAgents = func() (map[string]sessions.BgSession, error) { return nil, nil } // never the real claude agents

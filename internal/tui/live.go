@@ -163,6 +163,7 @@ func (m model) liveCmd(askAgents bool) tea.Cmd {
 	wasLive, prev, gen, record, tickGen := maps.Clone(m.live), m.lastScan, m.gen, m.reopenChecked, m.liveGen
 	warm := slices.Collect(maps.Values(byID)) // every listed session, whose PRs the Tab hint asks on every frame
 	return func() tea.Msg {
+		state.NoteSleep(time.Now())
 		scanned := sessions.ScanSessions(prev)
 		live := make(map[string]bool, len(scanned))
 		msg := liveMsg{tickGen: tickGen, live: live, pids: make(map[string]int, len(scanned)), gen: gen, stats: make(map[string]sessions.SessionStat, len(scanned)), unverified: make(map[string]bool), scan: scanned}

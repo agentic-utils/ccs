@@ -2,6 +2,8 @@ package sessions
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -184,5 +186,145 @@ func TestDescendantsAfterRenames(t *testing.T) {
 	}
 	if got := f.Descendants("elsewhere", "id-e", running); len(got) != 0 {
 		t.Errorf("the older record of one adopted since: %+v", got)
+	}
+}
+
+// A record's parent goes by the name its session has now, followed through
+// a /clear before the rename; one only using the old name is another.
+func TestParentNow(t *testing.T) {
+	rec := func(child, parent, pid string, h int) ParentRec {
+		return ParentRec{Child: child, ChildID: "id-" + child, Parent: parent, ParentID: pid, At: listNow.Add(time.Duration(h) * time.Hour)}
+	}
+	f := ParentsFile{Parents: map[string]ParentRec{}}
+	for _, r := range []ParentRec{
+		rec("a", "hub", "id-h0", 0), // before the hub's /clear
+		rec("b", "hub", "id-h1", 1),
+		rec("c", "hub-new", "id-h1", 2),
+		rec("d", "hub", "id-other", 3), // another session, using the old name
+		rec("e", "gone", "id-g", 0),
+	} {
+		f.Parents[r.Child] = r
+	}
+	running := map[string]string{"id-h1": "hub-new", "id-other": "hub", "id-x": "gone-too"}
+	parent := f.ParentNow(running)
+	for child, want := range map[string]string{"a": "hub-new id-h1", "b": "hub-new id-h1", "c": "hub-new id-h1", "d": "hub id-other", "e": "gone id-g"} {
+		name, id := parent(f.Parents[child])
+		if got := name + " " + id; got != want {
+			t.Errorf("%s is under %s, want %s", child, got, want)
+		}
+	}
+	nodes, parentOf, top := OrgTree(f.Current(running), "id-h1", "hub", ParentRec.Launched)
+	if top != "hub-new" || len(nodes["hub-new"].Kids) != 3 || nodes["hub-new"].ID != "id-h1" || parentOf["d"] != "hub" {
+		t.Errorf("one node for the renamed one: top %q, %+v, %v", top, nodes["hub-new"], parentOf)
+	}
+}
+
+// session_triage and the session events name a renamed parent as it is now,
+// whether or not another session uses its old name.
+func TestParentNamesAfterARename(t *testing.T) {
+	identityFixture(t, nil, nil, topRec, midRec)
+	convs := []transcript.Conversation{{SessionID: "id-kid", Title: "kid"}, {SessionID: "id-x", Title: "mid"}}
+	running := map[string]string{"id-kid": "kid", "id-mid": "mid-new", "id-x": "mid"}
+	if got := ParentNamesLoaded(convs, running); got["id-kid"] != "mid-new" || got["id-x"] != "" {
+		t.Errorf("kid is under mid-new, and the one using mid's old name under nobody: %v", got)
+	}
+}
+
+// A session that takes a renamed one's old name gets none of its standing:
+// not its parent, nor its children, todos or place above others.
+func TestOldNameReusedGainsNothing(t *testing.T) {
+	running := map[string]string{"id-top": "top", "id-mid": "mid-new", "id-kid": "kid", "id-x": "mid"}
+	identityFixture(t, running, nil, topRec, midRec)
+	old := childRunning
+	t.Cleanup(func() { childRunning = old })
+	childRunning = func() func(name, id string) string {
+		return func(name, id string) string {
+			if running[id] != "" {
+				return "idle"
+			}
+			return ""
+		}
+	}
+	mustAdd(t, ListActor{"mid", "id-mid"}, ListOwner{Name: "mid", ID: "id-mid"}, "the renamed one's", "")
+
+	if r, ok := recordOf("mid", "id-x"); ok {
+		t.Errorf("its record: %+v", r)
+	}
+	if r, _ := recordOf("mid-new", "id-mid"); r.Parent != "top" {
+		t.Errorf("the renamed one keeps its record: %+v", r)
+	}
+	if IsAncestor("mid", "id-x", "kid", "id-kid") {
+		t.Error("it is above the renamed one's child")
+	}
+	if !IsAncestor("mid-new", "id-mid", "kid", "id-kid") || !IsAncestor("top", "id-top", "kid", "id-kid") {
+		t.Error("the renamed one and its parent are above kid")
+	}
+	if open := openTodos("mid", "id-x"); len(open) != 0 {
+		t.Errorf("its close is held by another's todos: %+v", open)
+	}
+	if moved, err := MoveOpenTodos("mid", "id-x", HandoverParent{Name: "top", ID: "id-top"}); err != nil || len(moved) != 0 {
+		t.Errorf("moved another's todos: %+v %v", moved, err)
+	}
+	lead := HandoverParent{Name: "elsewhere", ID: "id-e"}
+	if moved, _ := moveChildren("mid", "id-x", lead, "", "handover", true); len(moved) != 0 {
+		t.Errorf("moved another's children: %+v", moved)
+	}
+	if open := openTodos("mid-new", "id-mid"); len(open) != 1 {
+		t.Errorf("the renamed one's own todos hold its close: %+v", open)
+	}
+	if moved, _ := moveChildren("mid-new", "id-mid", lead, "", "handover", true); len(moved) != 1 || LoadParents().Parents["kid"].Parent != "elsewhere" {
+		t.Errorf("the renamed one's children move: %+v", moved)
+	}
+}
+
+// A new record under a name its old session has left leaves that one its own.
+func TestNewRecordKeepsTheRenamedOnes(t *testing.T) {
+	identityFixture(t, nil, nil, midRec)
+	dir := t.TempDir()
+	old := GetSessionsDir
+	t.Cleanup(func() { GetSessionsDir = old })
+	GetSessionsDir = func() string { return dir }
+	pid := os.Getpid()
+	os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d.json", pid)), []byte(fmt.Sprintf(`{"pid":%d,"sessionId":"id-kid","name":"kid-new"}`, pid)), 0o600)
+	if err := SetParents([]ParentRec{{Child: "kid", ChildID: "id-second", Parent: "other", ParentID: "id-o"}}); err != nil {
+		t.Fatal(err)
+	}
+	f := LoadParents()
+	if r := f.Parents["kid"]; r.ChildID != "id-second" || r.Parent != "other" {
+		t.Errorf("the new one's: %+v", r)
+	}
+	if r := f.Parents["kid-new"]; r.ChildID != "id-kid" || r.Parent != "mid" {
+		t.Errorf("the renamed one's, under its name now: %+v", r)
+	}
+}
+
+// Lists under both a session's old and new names show under it in the tree,
+// each with its own ids, and a blocker goes by the name it was written with.
+func TestTreeShowsListsUnderBothNames(t *testing.T) {
+	running := map[string]string{"id-mid": "mid", "id-kid": "kid-new"}
+	identityFixture(t, running, nil, topRec, midRec)
+	todo := func(id int, text string, by ...Blocker) *List {
+		return &List{Next: id + 1, Items: []Item{{ID: id, Text: text, Created: listNow, BlockedBy: by}}}
+	}
+	if err := WithLists(func(lf *ListsFile) bool {
+		lf.Sessions["kid"] = &SessionLists{OwnerID: "id-kid", Lists: map[string]*List{DefaultList: todo(1, "written before")}}
+		lf.Sessions["kid-new"] = &SessionLists{OwnerID: "id-kid", Lists: map[string]*List{DefaultList: todo(1, "written since")}}
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	groups := LoadLists().TreeOpen(LoadParents(), "mid", "id-mid", DefaultList, running)
+	if len(groups) != 2 || groups[0].Name != "kid-new" || groups[0].KeptAs != "" || groups[0].Items[0].Text != "written since" ||
+		groups[1].Name != "kid-new" || groups[1].KeptAs != "kid" || groups[1].Items[0].Text != "written before" || groups[1].Items[0].ID != 1 {
+		t.Fatalf("both, ids unchanged: %+v", groups)
+	}
+	if open := openTodos("kid-new", "id-kid"); len(open) != 2 {
+		t.Errorf("both hold its close: %+v", open)
+	}
+	lf := LoadLists()
+	for name, want := range map[string]string{"kid": "written before", "kid-new": "written since"} {
+		if it := lf.blockerList("mid", DefaultList, Blocker{ID: 1, Session: name, SessionID: "id-kid"}).item(1); it.Text != want {
+			t.Errorf("%s#1 is %q, want %q", name, it.Text, want)
+		}
 	}
 }

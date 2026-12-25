@@ -67,7 +67,7 @@ func TestOrgTreeOnlyRealOrchestrators(t *testing.T) {
 		"reorg-run":   rec("reorg-run", "boss", "reorg-run", ""),
 	}, map[string]bool{"run-1-id": true, "run-2-id": true, "teammate-id": true})
 
-	nodes, parentOf, top := orgTree()
+	nodes, parentOf, top := orgTree(nil)
 	if top != "boss" || !nodes["boss"].Orchestrator {
 		t.Fatalf("the one in orchestrator.json is the top orchestrator: %q %+v", top, nodes["boss"])
 	}

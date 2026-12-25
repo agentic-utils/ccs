@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/transcript"
@@ -55,12 +56,15 @@ func OrchestratorID() (id, name string) {
 }
 
 // OrgTree is every session with others recorded under it in f and, for each
-// name, its parent's. topID and topName are the orchestrator's
+// name, its parent's. It goes by the names in f, so f is ParentsFile.Current
+// wherever a session may have been renamed. topID and topName are the orchestrator's
 // (OrchestratorID). launched says whether a record makes its parent an
 // orchestrator (Orchestrator), as the top one always is.
 func OrgTree(f ParentsFile, topID, topName string, launched func(ParentRec) bool) (nodes map[string]*OrgNode, parentOf map[string]string, top string) {
 	nodes, parentOf = map[string]*OrgNode{}, map[string]string{}
-	for name, p := range f.Parents {
+	at := map[string]time.Time{} // when each node's ID was recorded: the newest stands
+	for _, name := range slices.Sorted(maps.Keys(f.Parents)) {
+		p := f.Parents[name]
 		child := cmp.Or(p.Child, name)
 		if p.Parent == "" || child == p.Parent {
 			continue
@@ -71,24 +75,23 @@ func OrgTree(f ParentsFile, topID, topName string, launched func(ParentRec) bool
 			n = &OrgNode{Name: p.Parent}
 			nodes[p.Parent] = n
 		}
-		n.ID = cmp.Or(n.ID, p.ParentID)
+		if p.ParentID != "" && (n.ID == "" || p.At.After(at[p.Parent])) {
+			n.ID, at[p.Parent] = p.ParentID, p.At
+		}
+		if topID != "" && p.ParentID == topID {
+			top = p.Parent
+		}
 		n.Kids = append(n.Kids, child)
 		n.Orchestrator = n.Orchestrator || launched(p)
 	}
 	if topID != "" {
-		for _, n := range nodes {
-			if n.ID == topID {
-				top = n.Name
-			}
-		}
 		if top == "" {
 			top = cmp.Or(strings.TrimSpace(topName), orchTopName)
 			if nodes[top] == nil {
 				nodes[top] = &OrgNode{Name: top}
 			}
-			nodes[top].ID = topID
 		}
-		nodes[top].Orchestrator = true
+		nodes[top].ID, nodes[top].Orchestrator = topID, true
 	}
 	for _, n := range nodes {
 		slices.Sort(n.Kids)
@@ -174,13 +177,15 @@ func (c capCheck) over() bool { return c.direct > 0 || c.levels > 0 }
 // and who could take the session instead. It counts as the scorecard does:
 // direct sessions and depth are of the running ones, in live.
 func checkCaps(f ParentsFile, topID, topName string, live map[string]LiveSession, mv capMove) capCheck {
-	c := capCheck{capMove: mv}
-	nodes, parentOf, top := OrgTree(f, topID, topName, ParentRec.Launched)
 	names, running := map[string]string{}, map[string]int{}
 	for id, s := range live {
 		names[id] = liveName(id, s)
 		running[names[id]]++
 	}
+	mv.child = cmp.Or(names[mv.id], mv.child)
+	c := capCheck{capMove: mv}
+	f = f.Current(names)
+	nodes, parentOf, top := OrgTree(f, topID, cmp.Or(names[topID], topName), ParentRec.Launched)
 	isChild := func(id string) bool { return mv.id != "" && id == mv.id || mv.id == "" && names[id] == mv.child }
 	// direct is parent's running direct sessions but the one that moved.
 	direct := func(parent string) int {
@@ -320,7 +325,7 @@ func capWarning(what string, beforeErr error, was ParentRec, had bool, parentID 
 		state.LogActivity("%s %s: can't check the tree's caps: %v", what, mv.child, beforeErr)
 		return ""
 	}
-	if had && (was.Parent == mv.parent || parentID != "" && was.ParentID == parentID) {
+	if had && StillIs(LiveNames(live), ListActor{Name: mv.parent, ID: parentID}, ListActor{Name: was.Parent, ID: was.ParentID}) {
 		return ""
 	}
 	f, err := readParents()

@@ -703,3 +703,55 @@ func TestStopFailureHookInstalled(t *testing.T) {
 		t.Errorf("uninstall removes it: %s", b)
 	}
 }
+
+// A renamed parent is told, and named in the event, as it is now; notices
+// it turned off before the rename stay off; a session using its old name is
+// neither told nor taken for it.
+func TestChildTurnAfterTheParentIsRenamed(t *testing.T) {
+	path, sent := childTurnFixture(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := SetChildNotices("boss", false, now); err != nil {
+		t.Fatal(err)
+	}
+	hookSessions = func() map[string]sessions.LiveSession {
+		return map[string]sessions.LiveSession{
+			"k1": {PID: 11, Stat: sessions.SessionStat{Name: "kid"}},
+			"b1": {PID: 10, Stat: sessions.SessionStat{Name: "boss-new"}},
+			"x1": {PID: 20, Stat: sessions.SessionStat{Name: "boss"}},
+		}
+	}
+	turn(t, path, now.Add(-2*time.Minute), "go", say("Should I go on?"), map[string]any{"type": "tool_use", "name": "SendMessage", "input": map[string]any{"to": "boss", "message": "hello"}})
+	if e, _ := childTurn(stop(path), now); e.Skipped != "notices off for boss-new" || e.Parent != "boss-new" || len(*sent) != 0 {
+		t.Errorf("still off after the rename: %+v", e)
+	}
+	if err := SetChildNotices("boss-new", true, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetChildNotices("boss", false, now); err != nil { // the other session's own
+		t.Fatal(err)
+	}
+	e, _ := childTurn(stop(path), now.Add(time.Hour))
+	if !e.Delivered || e.Parent != "boss-new" || e.ParentID != "b1" || len(*sent) != 1 || (*sent)[0].pid != 10 {
+		t.Errorf("told under its name now: %+v %+v", e, *sent)
+	}
+}
+
+// A session using a renamed child's old name isn't its parent's child.
+func TestChildTurnOldNameReused(t *testing.T) {
+	path, sent := childTurnFixture(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	turn(t, path, now.Add(-2*time.Minute), "go", say("Should I go on?"))
+	hookCallerName = func(string) string { return "kid" }
+	hookSessions = func() map[string]sessions.LiveSession {
+		return map[string]sessions.LiveSession{
+			"k1": {PID: 11, Stat: sessions.SessionStat{Name: "kid-new"}},
+			"k2": {PID: 12, Stat: sessions.SessionStat{Name: "kid"}},
+			"b1": {PID: 10, Stat: sessions.SessionStat{Name: "boss"}},
+		}
+	}
+	req := stop(path)
+	req.SessionID = "k2"
+	if e, ok := childTurn(req, now); ok || len(*sent) != 0 {
+		t.Errorf("not boss's child: %+v %+v", e, *sent)
+	}
+}

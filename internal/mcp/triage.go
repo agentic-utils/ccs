@@ -545,7 +545,7 @@ func triageRows(convs []transcript.Conversation, live map[string]sessions.LiveSe
 	if recheck {
 		recheckReady(prs)
 	}
-	parents := sessions.ParentNamesLoaded(convs)
+	parents := sessions.ParentNamesLoaded(convs, sessions.LiveNames(live))
 	lists := sessions.LoadLists()
 	waits := activeWaits(now)
 	byID := map[string]transcript.Conversation{}

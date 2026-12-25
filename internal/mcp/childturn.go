@@ -152,8 +152,9 @@ type ChildTurnEvent struct {
 // childNotices is child-notices.json beside the settings: the orchestrators
 // (by name) that turned the notices off, and the last notice per child.
 type childNotices struct {
-	Off  map[string]time.Time      `json:"off,omitempty"`
-	Last map[string]childNoticeRec `json:"last,omitempty"`
+	Off   map[string]time.Time      `json:"off,omitempty"`
+	OffID map[string]string         `json:"off_id,omitempty"` // the session each name in Off was, when it ran
+	Last  map[string]childNoticeRec `json:"last,omitempty"`
 }
 
 type childNoticeRec struct {
@@ -204,14 +205,43 @@ func SetChildNotices(parent string, on bool, now time.Time) error {
 	if strings.TrimSpace(parent) == "" {
 		return errors.New("no orchestrator named")
 	}
+	id := sessions.IDNamed(sessions.LiveNames(hookSessions()), parent)
 	return withChildNotices(func(n *childNotices) bool {
-		if on {
-			delete(n.Off, parent)
-		} else {
+		for name := range n.Off { // one of its older names too
+			if name == parent || id != "" && n.OffID[name] == id {
+				delete(n.Off, name)
+				delete(n.OffID, name)
+			}
+		}
+		if !on {
 			n.Off[parent] = now
+			if id != "" {
+				if n.OffID == nil {
+					n.OffID = map[string]string{}
+				}
+				n.OffID[parent] = id
+			}
 		}
 		return true
 	})
+}
+
+// off: the parent called name now, with session id, recorded as was, turned
+// its notices off, under either name: never another session that has or had
+// one of them. running is the running sessions' names by id.
+func (n childNotices) off(name, id, was string, running map[string]string) bool {
+	for k := range n.Off {
+		switch by := n.OffID[k]; {
+		case by != "" && by == id:
+			return true
+		case by != "" && running[by] != "": // another session's
+		case k == name:
+			return true
+		case by == "" && k == was && sessions.IDNamed(running, was) == "":
+			return true // from before ids were kept, and nobody else has the name
+		}
+	}
+	return false
 }
 
 // turnTail is what the hook reads from the end of the transcript: the
@@ -660,7 +690,9 @@ var hookSessions = func() map[string]sessions.LiveSession {
 func childTurn(req stopRequest, now time.Time) (ChildTurnEvent, bool) {
 	// Most sessions have no parent: decide that from the records and the
 	// hook's own claude process (its parent) before scanning every session.
-	parents := sessions.LoadParents().Parents
+	file := sessions.LoadParents()
+	parents := file.Parents
+	var running map[string]string // the running sessions' names by id, once scanned
 	if len(parents) == 0 {
 		return ChildTurnEvent{}, false
 	}
@@ -675,6 +707,7 @@ func childTurn(req stopRequest, now time.Time) (ChildTurnEvent, bool) {
 					rec, found, mine = r, r.Parent != "", true
 				}
 			case mine || r.ChildID != "" && key == r.ChildID: // kept by id: another session's, whatever its title
+			case r.ChildID != "" && running[r.ChildID] != "": // one renamed since, whose old name this session uses
 			case name != "" && (r.Child == name || key == name):
 				rec, found = r, r.Parent != ""
 			}
@@ -695,19 +728,18 @@ func childTurn(req stopRequest, now time.Time) (ChildTurnEvent, bool) {
 	if !ok || me.Codex {
 		return ChildTurnEvent{}, false
 	}
-	if r, ok := findRec(me.Stat.Name); ok {
-		rec, found = r, true
-	}
-	if !found {
+	running = sessions.LiveNames(live)
+	if rec, found = findRec(cmpOr(me.Stat.Name, name)); !found {
 		return ChildTurnEvent{}, false
 	}
+	parent, parentID := file.ParentNow(running)(rec) // by the name it has now
 	// The parent: running under its recorded id, else the one session by its name.
 	ppid, pid := 0, ""
-	if p, ok := live[rec.ParentID]; ok && rec.ParentID != "" && !p.Codex {
-		ppid, pid = p.PID, rec.ParentID
+	if p, ok := live[parentID]; ok && parentID != "" && !p.Codex {
+		ppid, pid = p.PID, parentID
 	} else {
 		for id, p := range live {
-			if !p.Codex && p.Stat.Name == rec.Parent {
+			if !p.Codex && p.Stat.Name == parent {
 				if ppid != 0 {
 					ppid, pid = 0, "" // two by that name: never guess
 					break
@@ -725,7 +757,7 @@ func childTurn(req stopRequest, now time.Time) (ChildTurnEvent, bool) {
 		state.LogActivity("%s: %s: %v", hookLabel(req), me.Stat.Name, err)
 		return ChildTurnEvent{}, false
 	}
-	e := ChildTurnEvent{At: now.UTC().Format(time.RFC3339), Event: "child_turn", Session: cmpOr(me.Stat.Name, rec.Child), SessionID: req.SessionID, Parent: rec.Parent, ParentID: cmpOr(pid, rec.ParentID)}
+	e := ChildTurnEvent{At: now.UTC().Format(time.RFC3339), Event: "child_turn", Session: cmpOr(me.Stat.Name, rec.Child), SessionID: req.SessionID, Parent: parent, ParentID: cmpOr(pid, parentID)}
 	if req.failed() {
 		e.Failed, e.APIError = true, failureText(req, tail)
 	}
@@ -742,7 +774,7 @@ func childTurn(req stopRequest, now time.Time) (ChildTurnEvent, bool) {
 	if ppid != 0 && !e.Failed {
 		socket := parentSocket(ppid)
 		for _, to := range tail.SentTo {
-			if toParent(to, rec.Parent, socket) {
+			if toParent(to, parent, socket) {
 				return skip("it messaged the parent itself")
 			}
 		}
@@ -759,7 +791,7 @@ func childTurn(req stopRequest, now time.Time) (ChildTurnEvent, bool) {
 	}
 	row := triageOf(tail.Conv, me, prs, wait, now, DefaultStallAfter)
 	rows := []TriageRow{row}
-	standingOrchestrators(rows, reapContext{runningKids: map[string]int{}, hadKids: hadKids()}) // a sub-orchestrator between events isn't done
+	standingOrchestrators(rows, reapContext{runningKids: map[string]int{}, hadKids: hadKids(running)}) // a sub-orchestrator between events isn't done
 	row = rows[0]
 	e.Bucket, e.Reason, e.Last, e.PRs = row.Bucket, row.Reason, row.LastSaid, row.OpenPRs
 	if e.Failed {
@@ -774,8 +806,8 @@ func childTurn(req stopRequest, now time.Time) (ChildTurnEvent, bool) {
 	key := noticeKey(e, tail)
 	var skipped string
 	withChildNotices(func(n *childNotices) bool {
-		if _, off := n.Off[rec.Parent]; off {
-			skipped = "notices off for " + rec.Parent
+		if n.off(parent, cmpOr(pid, parentID), rec.Parent, running) {
+			skipped = "notices off for " + parent
 			return false
 		}
 		if last, ok := n.Last[req.SessionID]; ok && now.Sub(last.At) < childTurnDebounce && last.Bucket == key {
@@ -794,7 +826,7 @@ func childTurn(req stopRequest, now time.Time) (ChildTurnEvent, bool) {
 	}
 	if err := sendChildTurn(ppid, pid, childTurnText(e)); err != nil {
 		e.Error = err.Error()
-		state.LogActivity("%s: couldn't tell %s about %s: %v", hookLabel(req), rec.Parent, e.Session, err)
+		state.LogActivity("%s: couldn't tell %s about %s: %v", hookLabel(req), parent, e.Session, err)
 		return e, true
 	}
 	e.Delivered = true

@@ -3,6 +3,7 @@ package sessions
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -193,7 +194,7 @@ func capFixture(t *testing.T, n int) (write func(string, int, string)) {
 	var recs []ParentRec
 	for i := range n {
 		name := fmt.Sprintf("w%d", i)
-		write(name+".json", os.Getpid(), name)
+		write(name+".json", ownPID(t), name)
 		recs = append(recs, ParentRec{Child: name, Parent: "hub", ParentID: hub})
 	}
 	if err := SetParents(recs); err != nil {
@@ -208,22 +209,35 @@ func activity(t *testing.T) string {
 	return string(b)
 }
 
+// ownPID is a process of a session's own: a launch finds its child's id by
+// its pid, so no two may share one.
+func ownPID(t *testing.T) int {
+	t.Helper()
+	c := exec.Command("sleep", "60")
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Process.Kill(); c.Wait() })
+	return c.Process.Pid
+}
+
 // startsAs makes the next launch's tab register a session called name.
-func startsAs(write func(string, int, string), name string) {
+func startsAs(t *testing.T, write func(string, int, string), name string) {
+	pid := ownPID(t)
 	OpenLaunchTab = func(string) (string, error) {
-		write(name+".json", os.Getpid(), name)
+		write(name+".json", pid, name)
 		return "/dev/ttys061", nil
 	}
 }
 
 func TestLaunchWarnsOverTheCap(t *testing.T) {
 	write := capFixture(t, MaxSpan-1)
-	startsAs(write, "sixth")
+	startsAs(t, write, "sixth")
 	l, err := LaunchSession(LaunchOpts{Name: "sixth", Brief: "x", Cwd: t.TempDir(), RecordParent: true})
 	if err != nil || l.Warning != "" || strings.Contains(l.Text("sixth"), "warning") {
 		t.Fatalf("at the cap: %+v %v", l, err)
 	}
-	startsAs(write, "seventh")
+	startsAs(t, write, "seventh")
 	told := ""
 	l, err = LaunchSession(LaunchOpts{Name: "seventh", Brief: "x", Cwd: t.TempDir(), RecordParent: true, OnWarning: func(w string) { told = w }})
 	if err != nil || l.PID == 0 {
@@ -248,7 +262,7 @@ func TestResumeUnderTheSameParentDoesNotWarn(t *testing.T) {
 	hub, _ := CallingSession()
 	setParent("back", kidID, hub)
 
-	startsAs(write, "back")
+	startsAs(t, write, "back")
 	o := LaunchOpts{Name: "back", Resume: kidID, Cwd: t.TempDir(), RecordParent: true}
 	if l, err := LaunchSession(o); err != nil || l.Warning != "" {
 		t.Fatalf("already under hub: adds nobody: %+v %v", l, err)
@@ -299,7 +313,7 @@ func TestAdoptWarnsOverTheCap(t *testing.T) {
 func TestUnreadableParentsDoNotFailTheLaunch(t *testing.T) {
 	write := capFixture(t, MaxSpan)
 	os.WriteFile(ParentsPath(), []byte("{not json"), 0o600)
-	startsAs(write, "seventh")
+	startsAs(t, write, "seventh")
 	l, err := LaunchSession(LaunchOpts{Name: "seventh", Brief: "x", Cwd: t.TempDir(), RecordParent: true})
 	if err != nil || l.PID == 0 || l.Warning != "" {
 		t.Fatalf("it starts and says nothing: %+v %v", l, err)

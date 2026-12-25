@@ -218,7 +218,8 @@ type MovedChild struct {
 	Name, Status string
 }
 
-// moveChildren re-parents child's children (by name, or by its session id)
+// moveChildren re-parents child's children (by its session id, or by name
+// when the parent recorded isn't another session that had it: stillIs)
 // to p (of kind, a Caller.Kind), recorded as source, so closing it orphans
 // nobody. Returns them, by name, and how many it left. With liveOnly (a
 // close) only its running children move: closed ones stay under it, where
@@ -231,8 +232,9 @@ func moveChildren(child, childID string, p HandoverParent, kind, source string, 
 	status := childRunning()
 	err := WithParents(func(f *ParentsFile) bool {
 		moved, kept = nil, 0
+		x := newIdentities(*f)
 		for k, r := range f.Parents {
-			isChild := r.Parent == child || childID != "" && r.ParentID == childID
+			isChild := x.stillIs(ListActor{Name: child, ID: childID}, ListActor{Name: r.Parent, ID: r.ParentID})
 			if k == child || !isChild {
 				continue
 			}
@@ -241,6 +243,9 @@ func moveChildren(child, childID string, p HandoverParent, kind, source string, 
 				name = "" // another session may run under its title
 			}
 			st := status(name, r.ChildID)
+			if st != "" && name != "" && r.ChildID != "" && status("", r.ChildID) == "" && x.renamedFrom(r.ChildID, name) {
+				st = "" // closed after a rename: what runs is another using its old name
+			}
 			if liveOnly && st == "" {
 				kept++
 				continue // a closed child stays where it is

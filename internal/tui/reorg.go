@@ -109,7 +109,7 @@ type reorgSkipped struct{ Older, OverCap int }
 // fit; closed ones go in newest first while the rows stay under
 // reorgPromptCap.
 func reorgRows(convs []transcript.Conversation, live map[string]sessions.LiveSession) ([]reorgRow, reorgSkipped) {
-	parents := sessions.ParentNames(convs)
+	parents := sessions.ParentNames(convs, sessions.RunningNames())
 	cutoff := time.Now().Add(-reorgRecent)
 	var cands []reorgRow
 	byTitle := map[string]int{}
@@ -1047,7 +1047,7 @@ func stale(p reorgProposal, live map[string]sessions.LiveSession) string {
 	for i, r := range p.rows {
 		convs[i] = r.Conv
 	}
-	parents := sessions.ParentNames(convs)
+	parents := sessions.ParentNames(convs, sessions.RunningNames())
 	check := func(r reorgRow) string {
 		if _, ok := live[r.Conv.SessionID]; ok != r.Live {
 			return r.name() + map[bool]string{true: " stopped", false: " started"}[r.Live]

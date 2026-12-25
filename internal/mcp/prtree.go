@@ -66,12 +66,22 @@ func prTreeCall(session string, merged bool, load mcpSource) (string, error) {
 	return string(b) + "\n", nil
 }
 
+// runningIDs is the running sessions' ids, so a record's own session is
+// followed through a rename, never whoever has its old name.
+func runningIDs() map[string]bool {
+	out := map[string]bool{}
+	for id := range sessions.RunningNames() {
+		out[id] = true
+	}
+	return out
+}
+
 // treePRs is each PR the sessions named name (or with id) and every session
 // below them touched, with the names of those that did, root first, then
 // breadth first. nil when no session is name or id.
 func treePRs(convs []transcript.Conversation, recs sessions.ParentsFile, name, id string) map[string][]string {
 	kids := map[string][]string{}
-	for child, parent := range sessions.ResolveParents(convs, recs) {
+	for child, parent := range sessions.ResolveLiveParents(convs, recs, runningIDs()) {
 		kids[parent] = append(kids[parent], child)
 	}
 	byID := make(map[string]transcript.Conversation, len(convs))

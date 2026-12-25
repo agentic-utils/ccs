@@ -131,6 +131,9 @@ func findSwitchSource(name, id string) (switchSource, error) {
 		if id == "" {
 			return s, fmt.Errorf("no running session named %s, and no launch recorded one: give its session id", name)
 		}
+		if n := RunningNames()[id]; n != "" && n != name {
+			return s, fmt.Errorf("%s runs as %s now: use that name", name, n)
+		}
 	case 1:
 		s.running, s.pid = true, pids[0]
 		got := ""

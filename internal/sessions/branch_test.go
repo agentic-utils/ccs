@@ -46,7 +46,7 @@ func TestBranchGoesUnderTheOriginalsParent(t *testing.T) {
 	if got["b-id"] != "l-id" || got["w-id"] != "l-id" {
 		t.Errorf("both under lead: %v", got)
 	}
-	if n := ParentNamesLoaded([]transcript.Conversation{branch})["b-id"]; n != "lead" {
+	if n := ParentNamesLoaded([]transcript.Conversation{branch}, nil)["b-id"]; n != "lead" {
 		t.Errorf("named with only the branch loaded: %q", n)
 	}
 	if again := recordBranches(t, convs...); len(again) != 0 {

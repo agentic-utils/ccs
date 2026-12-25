@@ -196,8 +196,14 @@ func listCall(name string, raw json.RawMessage, now time.Time) (string, error) {
 	}
 	switch name {
 	case "list_items":
-		_, s := sessions.LoadLists().Find(owner.Name, owner.ID)
+		lf := sessions.LoadLists()
+		_, s := lf.Find(owner.Name, owner.ID)
 		out := listsText(owner.Name, s, kind, a.All, a.IncludeDone, now)
+		if all := lf.FindAll(owner.Name, owner.ID); len(all) > 1 {
+			for _, o := range all[1:] {
+				out += fmt.Sprintf("\n%s also has lists kept under its older name (pass session %q for these):\n", owner.Name, o.Key) + listsText(o.Key, o.SessionLists, kind, a.All, a.IncludeDone, now)
+			}
+		}
 		if a.Tree {
 			treeKind := kind
 			if a.All {
@@ -410,7 +416,11 @@ func treeText(owner, ownerID, kind string, now time.Time) string {
 		if g.Depth > 1 {
 			where = "under " + g.Parent
 		}
-		fmt.Fprintf(&b, "\n%s (%s, %s) · %s: %d open\n", g.Name, state, where, g.List, len(g.Items))
+		list := g.List
+		if g.KeptAs != "" {
+			list += fmt.Sprintf(" kept under its older name (session %q)", g.KeptAs)
+		}
+		fmt.Fprintf(&b, "\n%s (%s, %s) · %s: %d open\n", g.Name, state, where, list, len(g.Items))
 		for _, t := range g.Items {
 			if shownItems >= treeItemsMax {
 				cutItems++

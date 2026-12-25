@@ -534,6 +534,9 @@ func (m model) popupListRows(name string, fold bool) []linkItem {
 			if !g.Running {
 				who += " (closed)"
 			}
+			if g.KeptAs != "" {
+				who += " (kept as " + g.KeptAs + ")"
+			}
 			for _, t := range g.Items {
 				lead := itemLead(t)
 				out = append(out, linkItem{url: t.Link, text: lead + blockedTag(t) + t.Text + itemExtras(t), from: g.Name,

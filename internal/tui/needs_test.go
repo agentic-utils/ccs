@@ -266,7 +266,7 @@ func TestNeedsPRRow(t *testing.T) {
 		t.Fatalf("on %q, live %v, pane rows %d", m.needs.sel, m.selectedLive(), m.chatRows())
 	}
 	for _, letter := range []string{"k", "r", "p", "x"} {
-		if m, _ = chord(m, letter); m.confirmStop != "" || m.confirmPrune || m.needs == nil {
+		if m, _ = chord(m, letter); m.confirmStop != "" || len(m.shrinking) != 0 || m.needs == nil {
 			t.Errorf("^X %s acted on the session underneath", letter)
 		}
 	}

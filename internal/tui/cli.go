@@ -52,8 +52,8 @@ Search and resume Claude Code conversations, with Codex and agy sessions beside 
 Usage: ccs [filter] [-- claude-flags...]
        ccs prune [flags]    Shrink large conversations (see ccs prune --help)
        ccs bin [restore <id> | empty]
-                            Conversations deleted with Ctrl+X D in the last 30 days: list
-                            them, bring one back, or delete them for good
+                            Conversations deleted with Ctrl+X D (kept 30 days) and originals
+                            of shrunk ones (3 days): list, bring one back, or empty it
        ccs orchestrator [--yes] [--no-mcp] [--account <slot>] [--adopt <session> | --release]
                             Open the session that runs your other sessions: its tab, resumed
                             if it isn't running, set up (with the ccs MCP server) if there is none;
@@ -302,8 +302,9 @@ Key bindings:
   Alt+Up/Down     Move it among the pinned sessions
   Ctrl+X E        Edit its name, as /rename does (while it runs: /rename in its message box)
   Ctrl+X F        Show or hide its details under the summary line (clicking the line does too)
-  Ctrl+X X        Shrink its file, keeping the dialogue; asks first, loses
-                  rewind history
+  Ctrl+X X        Shrink its file, at once, keeping the dialogue but not the
+                  rewind history; Ctrl+Z puts the original back, and ccs bin
+                  does for 3 days
   Ctrl+X O        Go to its tab (iTerm tab or tmux pane), or resume it in one;
                   works while its question has the keys (Enter answers there)
   Ctrl+X K        Stop it and close its tab, or stop a background session;
@@ -450,7 +451,7 @@ Key bindings:
   Shift+Tab       Back to the one before
   Alt+Left/Right  Back and forward through the sessions you selected (on an
                   empty search or message box; after text they move by word)
-  Ctrl+Z          Undo the last delete, pin or pin move, for 10 minutes (the title
+  Ctrl+Z          Undo the last delete, shrink, pin or pin move, for 10 minutes (the title
                   row names it); again for the change before that
   Ctrl+L          What changed in each ccs release
   ?               Show the shortcuts that apply right now (on an empty search or

@@ -87,7 +87,9 @@ read_before: changing the list: order, rows, marks, sections, pins, nesting, sid
 - `undoKey` (^Z, free since bubbletea's raw mode delivers it as a key and ccs never suspends) takes back the latest step, then the one before (at most `undoMax`, for `undoWindow`, 10 minutes).
 - The title row names the step ^Z would take back (`undoHint`, in the title rather than the hints, which go first on a narrow terminal). Steps expire only in the live tick (`expireUndos`), so ^Z never does something other than what is on screen.
 - Steps are in memory: after a restart, an update's included, `ccs bin` still has what was deleted.
-- Prune and kill ask first and aren't undoable
+- Work that goes on after its key calls `beginUndoable`, then `finishUndoable` or `failUndoable`: ^Z meanwhile is about that work, and takes it back as soon as it's done.
+- After a failure takes a step off the list, ^Z only says what it would undo for `undoSettle` (1s), since its meaning just changed.
+- Kill asks first and isn't undoable
 
 ## Spawned sessions
 

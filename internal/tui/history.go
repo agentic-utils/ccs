@@ -130,11 +130,61 @@ type undoStep struct {
 	what string // what was done: `deleted "x"`
 	at   time.Time
 	undo func(m *model) tea.Cmd // takes it back and notes what happened
+	// Work that goes on after its key has an id and is busy until it ends, so
+	// ^Z pressed meanwhile is about it and not the change before. That sets
+	// wanted: it is taken back as soon as it is done.
+	id           int
+	busy, wanted bool
+}
+
+// undoSettle: a change that failed leaves the undo list by itself, so for this
+// long after it ^Z only says what it would undo now.
+var undoSettle = time.Second
+
+// beginUndoable notes work a key started and that ^Z can take back; doing is
+// what it is doing ("shrinking ..."). Its id is for finishUndoable or
+// failUndoable, one of which must follow.
+func (m *model) beginUndoable(doing string) int {
+	m.didUndoable(doing, nil)
+	m.undoID++
+	u := &m.undos[len(m.undos)-1]
+	u.id, u.busy = m.undoID, true
+	return u.id
+}
+
+// finishUndoable: the work is done and undo takes it back, now if ^Z was
+// pressed meanwhile. undone says so; else the caller says what was done.
+func (m *model) finishUndoable(id int, what string, undo func(m *model) tea.Cmd) (cmd tea.Cmd, undone bool) {
+	i := slices.IndexFunc(m.undos, func(u undoStep) bool { return u.id == id })
+	if i < 0 {
+		return nil, false
+	}
+	wanted := m.undos[i].wanted
+	m.undos = slices.Clone(m.undos)
+	if wanted {
+		m.undos = slices.Delete(m.undos, i, i+1)
+		return undo(m), true
+	}
+	m.undos[i] = undoStep{what: what, at: time.Now(), undo: undo}
+	return nil, false
+}
+
+// failUndoable: the work came to nothing, so there is nothing to take back.
+// It reports whether ^Z was pressed meanwhile.
+func (m *model) failUndoable(id int) (wanted bool) {
+	m.undos = slices.DeleteFunc(slices.Clone(m.undos), func(u undoStep) bool {
+		if u.id == id {
+			wanted = u.wanted
+		}
+		return u.id == id
+	})
+	m.undoMoved = time.Now()
+	return wanted
 }
 
 // didUndoable notes a change that ^Z can take back.
 func (m *model) didUndoable(what string, undo func(m *model) tea.Cmd) {
-	m.undos = append(slices.Clone(m.undos), undoStep{what, time.Now(), undo})
+	m.undos = append(slices.Clone(m.undos), undoStep{what: what, at: time.Now(), undo: undo})
 	if n := len(m.undos); n > undoMax {
 		m.undos = m.undos[n-undoMax:]
 	}
@@ -144,18 +194,29 @@ func (m *model) didUndoable(what string, undo func(m *model) tea.Cmd) {
 // does, so ^Z never means something else than what the screen says.
 func (m *model) expireUndos(now time.Time) {
 	i := 0
-	for i < len(m.undos) && now.Sub(m.undos[i].at) > undoWindow {
+	for i < len(m.undos) && !m.undos[i].busy && now.Sub(m.undos[i].at) > undoWindow {
 		i++
 	}
 	m.undos = m.undos[i:]
 }
 
+// undoNext is the step ^Z is about now, -1 for none: the latest, less those it
+// has already been pressed for.
+func (m model) undoNext() int {
+	for i := len(m.undos) - 1; i >= 0; i-- {
+		if !m.undos[i].wanted {
+			return i
+		}
+	}
+	return -1
+}
+
 // undoHint is what ^Z would do now, for the header; "" when nothing.
 func (m model) undoHint() string {
-	if len(m.undos) == 0 {
-		return ""
+	if i := m.undoNext(); i >= 0 {
+		return "undo: " + transcript.Truncate(m.undos[i].what, 32)
 	}
-	return "undo: " + transcript.Truncate(m.undos[len(m.undos)-1].what, 32)
+	return ""
 }
 
 // pinsChanged finishes a pin change made without asking: if the pins aren't
@@ -178,12 +239,22 @@ func (m *model) pinsChanged(before []string, what string) {
 // names; pressed again, the one before it.
 func (m *model) undoKey() tea.Cmd {
 	stats.Record("tui.undo", stats.Key)
-	n := len(m.undos)
-	if n == 0 {
+	i := m.undoNext()
+	if i < 0 {
 		m.note("nothing to undo")
 		return nil
 	}
-	u := m.undos[n-1]
-	m.undos = m.undos[: n-1 : n-1]
+	u := m.undos[i]
+	if time.Since(m.undoMoved) < undoSettle {
+		m.note("^Z now undoes: " + u.what)
+		return nil
+	}
+	m.undos = slices.Clone(m.undos)
+	if u.busy {
+		m.undos[i].wanted = true
+		m.note("still " + u.what + "; undoing it as soon as that's done")
+		return nil
+	}
+	m.undos = slices.Delete(m.undos, i, i+1)
 	return u.undo(m)
 }

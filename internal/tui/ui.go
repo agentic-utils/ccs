@@ -82,8 +82,10 @@ var selectedStyle = lipgloss.NewStyle().
 type model struct {
 	subagents map[string]transcript.Subagent // the subagent rows' meta, by row id, as of the last live tick (subagents.go)
 
-	hist  selHistory // the sessions selected, for Alt+←/→ (history.go)
-	undos []undoStep // what ^Z can take back, oldest first (history.go)
+	hist      selHistory // the sessions selected, for Alt+←/→ (history.go)
+	undos     []undoStep // what ^Z can take back, oldest first (history.go)
+	undoID    int        // the last id beginUndoable gave
+	undoMoved time.Time  // when a failure last changed what ^Z means
 
 	items            []listItem
 	filtered         []listItem
@@ -141,8 +143,7 @@ type model struct {
 	fork             bool // exec the selected conversation with --fork-session
 	quitting         bool
 	claudeFlags      []string
-	confirmPrune     bool                 // Are we in prune confirmation mode?
-	pruneSaved       int64                // Bytes the pending prune would reclaim (measured on Ctrl+X X)
+	shrinking        map[string]bool      // conversations ^X X is shrinking now (bin.go)
 	renaming         bool                 // Are we typing a new name?
 	resuming         bool                 // an Enter/Ctrl+F open is in flight
 	openQuery        string               // the search typed when that open started: cleared once it opens (searchAfterOpen)
@@ -733,7 +734,7 @@ func (m model) stoppable(id string) bool {
 // chording is whether a chord's first key (^X or ^T) waits for its second.
 func (m model) chording() bool { return m.chordX || m.chordT }
 
-// promptConv is the session a prune or rename is asked about, false
+// promptConv is the session a rename is asked about, false
 // when it has gone from the list since.
 func (m *model) promptConv() (transcript.Conversation, bool) {
 	if i, ok := m.itemAt(m.promptID); ok {
@@ -743,7 +744,7 @@ func (m *model) promptConv() (transcript.Conversation, bool) {
 }
 
 func (m model) prompting() bool {
-	return m.renaming || m.confirmPrune || m.confirmStop != "" || m.confirmServeStop || m.confirmHandover != "" || m.askTodos != nil || m.confirmSwitch != nil || m.launchStep > 0
+	return m.renaming || m.confirmStop != "" || m.confirmServeStop || m.confirmHandover != "" || m.askTodos != nil || m.confirmSwitch != nil || m.launchStep > 0
 }
 
 // restartable reports whether ^X R can restart the session: a live Claude
@@ -2375,6 +2376,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.heldCmd()
 
+	case shrunkMsg:
+		return m, m.applyShrunk(msg)
+
 	case restoredMsg:
 		return m, m.applyRestored(msg)
 
@@ -3715,24 +3719,6 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.switchConfirmKey(msg.String())
 		}
 
-		// Handle prune confirmation mode
-		if m.confirmPrune {
-			switch msg.String() {
-			case "y", "Y":
-				if m.isLive(m.promptID) {
-					m.confirmPrune = false
-					m.errorMsg = "Session is open in claude - quit it before pruning"
-					return m, nil
-				}
-				m.pruneConversation()
-				return m, nil
-			case "n", "N", "esc":
-				m.confirmPrune = false
-				return m, nil
-			}
-			return m, nil // Ignore all other keys
-		}
-
 		// Clear error message on any keypress in normal mode
 		if m.errorMsg != "" {
 			m.errorMsg = ""
@@ -4002,24 +3988,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			if len(m.filtered) > 0 {
-				// Prune rewrites the file; a running claude's appends during
-				// the rewrite would be lost.
-				if m.isLive(m.filtered[m.cursor].conv.SessionID) {
-					m.errorMsg = "Session is open in claude - quit it before pruning"
-					return m, nil
-				}
-				// Measure the projected saving so the prompt can show it.
-				// ponytail: reads the file once now (and again on confirm) - a
-				// multi-GB file briefly blocks, acceptable for a manual action.
-				st, err := transcript.PruneFile(m.filtered[m.cursor].conv.FilePath, false, transcript.PruneOpts{DropSnapshots: true, StripToolResults: true})
-				if err != nil {
-					m.errorMsg = fmt.Sprintf("Prune preview failed: %v", err)
-					return m, nil
-				}
 				stats.Record("tui.prune", stats.Key)
-				m.confirmPrune = true
-				m.promptID = m.filtered[m.cursor].conv.SessionID
-				m.pruneSaved = st.BytesIn - st.BytesOut
+				return m, m.shrinkCmd(m.filtered[m.cursor].conv)
 			}
 			return m, nil
 
@@ -4366,7 +4336,7 @@ func (m model) shortcuts() [][2]string {
 	add(sel && !live, "^X E", "edit its name, as /rename does")
 	add(sel && m.headerCollapsed, "^X F", "show its details under the summary line (or click the line)")
 	add(sel && !m.headerCollapsed, "^X F", "hide its details, leaving the summary line (or click the line)")
-	add(sel, "^X X", "shrink its file, keeping the dialogue; asks first, loses /rewind")
+	add(sel, "^X X", "shrink its file, keeping the dialogue, not /rewind; ^Z undoes it")
 	if sel {
 		id := m.filtered[m.cursor].conv.SessionID
 		if isCloudRow(m.filtered[m.cursor].conv) {
@@ -4428,8 +4398,8 @@ func (m model) shortcuts() [][2]string {
 	add(true, keyTab, "needs you (question, asked, unread), then ready PRs, open PRs")
 	add(true, keyBackTab, "the same, backwards")
 	add(len(m.hist.entries) > 1, historyKeys, "back / forward through the sessions you selected (on an empty box)")
-	if n := len(m.undos); n > 0 {
-		add(true, "^Z", "undo: "+m.undos[n-1].what+" (within 10 minutes; again for the change before)")
+	if i := m.undoNext(); i >= 0 {
+		add(true, "^Z", "undo: "+m.undos[i].what+" (within 10 minutes; again for the change before)")
 	}
 	add(true, "^L", "what changed in each ccs release")
 	add(true, "?", "this help, from an empty search or message box (after text it's a ?)")
@@ -4864,14 +4834,6 @@ func (m model) topRows(width int) []string {
 		sections = append(sections, m.launchLine())
 	} else if m.renaming {
 		sections = append(sections, "  "+m.renameInput.View()+"  \033[90m"+hints(keyEnter, "save", keyEsc, "cancel")+"\033[0m")
-	} else if m.confirmPrune {
-		conv, _ := m.promptConv()
-		inputSection = lipgloss.NewStyle().
-			Foreground(palAmber). // Amber
-			Render(fmt.Sprintf("Prune \"%s\"? %s -> %s, saves %s (keeps dialogue).",
-				transcript.Truncate(transcript.GetTopic(conv), 32), transcript.FormatBytes(conv.Size), transcript.FormatBytes(conv.Size-m.pruneSaved), transcript.FormatBytes(m.pruneSaved))) +
-			"  \033[90m" + hints("y", "prune", "n/"+keyEsc, "cancel") + "\033[0m"
-		sections = append(sections, "  "+inputSection)
 	} else if m.confirmServeStop {
 		inputSection = lipgloss.NewStyle().
 			Foreground(palBrightRed). // Red
@@ -5441,45 +5403,6 @@ func appendLine(path string, line []byte) error {
 	}
 	_, err = f.Write(append(line, '\n'))
 	return err
-}
-
-// pruneConversation prunes the selected conversation file in place and refreshes
-// its displayed size. The conversation stays in the list (only shrunk).
-// ponytail: synchronous - a multi-GB file briefly blocks the UI, same as delete.
-func (m *model) pruneConversation() {
-	m.confirmPrune = false
-	conv, ok := m.promptConv()
-	if !ok {
-		return
-	}
-
-	_, err := transcript.PruneFile(conv.FilePath, true, transcript.PruneOpts{DropSnapshots: true, StripToolResults: true})
-	if err != nil {
-		m.errorMsg = fmt.Sprintf("Prune failed: %v", err)
-		return
-	}
-	m.gen++
-
-	// Its parse state (read position) no longer matches the file. Rather than
-	// re-read it here on the UI goroutine, mark it so the next read is a full
-	// one (off the UI goroutine), and so the next scan's copy wins.
-	transcript.ParseCacheMu.Lock()
-	delete(transcript.ParseCache, conv.FilePath)
-	transcript.ParseCacheMu.Unlock()
-	newSize := conv.Size
-	if info, e := os.Stat(conv.FilePath); e == nil {
-		newSize = info.Size()
-	}
-	for _, items := range [][]listItem{m.items, m.filtered} {
-		for i := range items {
-			if items[i].conv.SessionID == conv.SessionID {
-				items[i].conv.Size = newSize
-				items[i].conv.TailApplied = true
-				items[i].conv.ReadAt = time.Time{}
-			}
-		}
-	}
-	m.errorMsg = ""
 }
 
 type settings struct {

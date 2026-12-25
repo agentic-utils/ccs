@@ -9,7 +9,8 @@ import (
 	"time"
 )
 
-const binHelp = `ccs bin - conversations deleted with Ctrl+X D
+const binHelp = `ccs bin - conversations deleted with Ctrl+X D, and the originals of those
+shrunk with Ctrl+X X
 
   ccs bin                    list them, the latest deletion first
   ccs bin restore <id>       bring one back (its id, the start of it, or its name)
@@ -17,7 +18,8 @@ const binHelp = `ccs bin - conversations deleted with Ctrl+X D
                              (--yes doesn't ask)
 
 Each is deleted for good 30 days after it went in ("bin_days" in ccs's
-settings.json changes that).
+settings.json changes that); an original after 3 days, or sooner past 2GB of
+them. An original goes back only while the conversation hasn't been used since.
 `
 
 // RunBin is `ccs bin`.
@@ -134,8 +136,12 @@ func binText(entries []BinEntry, now time.Time) string {
 	for _, e := range entries {
 		days := max(int(e.Expires().Sub(now).Hours()/24), 0)
 		topic := strings.Join(strings.Fields(e.Topic), " ")
-		fmt.Fprintf(&b, "%s  deleted %s, %d days left, %s, %s\n    %s\n",
-			Truncate(e.SessionID, 8), e.Deleted.Local().Format("2 Jan 15:04"), days, FormatBytes(e.Size), filepath.Base(e.Cwd), Truncate(topic, 100))
+		did := "deleted"
+		if e.Shrunk != nil {
+			did = "original from before it was shrunk"
+		}
+		fmt.Fprintf(&b, "%s  %s %s, %d days left, %s, %s\n    %s\n",
+			Truncate(e.SessionID, 8), did, e.Deleted.Local().Format("2 Jan 15:04"), days, FormatBytes(e.Size), filepath.Base(e.Cwd), Truncate(topic, 100))
 	}
 	b.WriteString("\nccs bin restore <id> brings one back\n")
 	return b.String()

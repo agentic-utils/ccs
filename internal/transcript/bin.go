@@ -54,11 +54,25 @@ type BinEntry struct {
 	Size      int64     `json:"size"` // the transcripts'
 	Deleted   time.Time `json:"deleted"`
 	Parts     []BinPart `json:"parts"`
-	Dir       string    `json:"-"`
+	// Shrunk is set on a conversation's original, kept when it was shrunk
+	// (^X X): the file that took its place. Nothing was deleted.
+	Shrunk *FileStamp `json:"shrunk,omitempty"`
+	Dir    string     `json:"-"`
+}
+
+// FileStamp tells whether a file is still as it was.
+type FileStamp struct {
+	Size    int64     `json:"size"`
+	ModTime time.Time `json:"mod_time"`
 }
 
 // Expires is when the bin empties itself of e.
-func (e BinEntry) Expires() time.Time { return e.Deleted.Add(BinKeep()) }
+func (e BinEntry) Expires() time.Time {
+	if e.Shrunk != nil {
+		return e.Deleted.Add(OriginalKeep)
+	}
+	return e.Deleted.Add(BinKeep())
+}
 
 // ErrNotInBin: the entry isn't there any more.
 var ErrNotInBin = errors.New("it isn't in the bin any more")
@@ -210,6 +224,9 @@ func (e BinEntry) has(p BinPart) bool {
 // Restore puts e back where it was. It never writes over anything: a
 // conversation with that id there already stays, and e stays in the bin.
 func (e BinEntry) Restore() error {
+	if e.Shrunk != nil {
+		return e.unshrink()
+	}
 	return withBin(func(string) error {
 		var parts []BinPart
 		for _, p := range e.Parts {
@@ -259,15 +276,22 @@ func (e BinEntry) Erase() error {
 	})
 }
 
-// SweepBin deletes for good what the bin has kept for BinKeep.
+// SweepBin deletes for good what the bin has kept long enough, and the oldest
+// originals past OriginalsMax; the latest original stays, however big.
 func SweepBin(now time.Time) {
 	entries, err := Bin()
 	if err != nil {
 		state.LogActivity("bin: can't be read: %v", err)
 		return
 	}
-	for _, e := range entries {
-		if now.Before(e.Expires()) {
+	var originals int64
+	for i, e := range entries { // the latest first
+		full := false
+		if e.Shrunk != nil {
+			originals += e.Size
+			full = originals > OriginalsMax && slices.ContainsFunc(entries[:i], func(o BinEntry) bool { return o.Shrunk != nil })
+		}
+		if now.Before(e.Expires()) && !full {
 			continue
 		}
 		err := e.Erase()

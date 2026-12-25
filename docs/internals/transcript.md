@@ -149,6 +149,9 @@ read_before: changing internal/transcript/, or anything read from a transcript
 - An entry is a folder (0700) named by time and session id with `meta.json` (0600), the transcripts and the session's own folders (subagents, saved tool output). Every copy of the transcript under other project folders goes too, or the copy would take its place in the list.
 - `BinConversation` moves all of it or none; `Restore` never writes over anything; both hold the bin's flock.
 - `SweepBin` and `Erase` only touch folders named as `binEntryName`. `BinKeep` is `bin_days` in settings.json (`state.BinDays`), 30 when missing or not a whole number above 0.
+- `shrink.go`: `ShrinkConversation` keeps a pruned transcript's original in the bin as a second link to the same file, so nothing is copied. Kept `OriginalKeep` (3 days), at most `OriginalsMax` (2GB) in all but always the latest.
+- Such an entry has `Shrunk`, the size and time of the file that took its place; it goes back only while that file is unchanged, or what was said since would be lost.
+- `pruneFile` refuses to swap the shrunk file in when the original was written to while it was read.
 - `bin_cli.go`: `ccs bin`.
 
 ## ccs prune

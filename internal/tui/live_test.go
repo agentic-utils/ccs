@@ -88,7 +88,7 @@ func TestLiveMsgUpdatesAndResortsKeepingCursor(t *testing.T) {
 	}
 
 	// Content updates wait while a prompt is open; liveness still applies.
-	m.confirmPrune = true
+	m.renaming = true
 	res, _ = m.Update(liveMsg{live: map[string]bool{}, updated: []transcript.Conversation{mk("a", "2026-09-25T12:00:00Z")}})
 	if m = res.(model); m.items[0].conv.SessionID != "b" || m.live["b"] {
 		t.Error("prompt open: no reshuffle, but liveness should update")

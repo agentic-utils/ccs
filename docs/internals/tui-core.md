@@ -56,7 +56,7 @@ read_before: changing the bubbletea model, a tick, refresh, redraw, popup overla
 ## The background refresh
 
 - `transcript.RefreshTick()` / `applyRefresh()` - Background re-scan every `transcript.RefreshInterval` (1 min), keeping the cursor on the same conversation
-- skipped while a prune/rename prompt is open, and dropped if `m.gen` moved (a delete/prune/rename happened while the scan ran)
+- skipped while a rename prompt is open, and dropped if `m.gen` moved (a delete/prune/rename happened while the scan ran)
 - search text is built once at parse and shared through `transcript.ParseCache`, so unchanged conversations cost nothing on refresh.
 - Once a scan is applied, `releaseAfterScan` (`memlimit.go`) returns the memory the replaced copies held: when the runtime keeps over `releaseSlack` (256MB) beyond the live heap (`footprint`, `worthReleasing`), `debug.FreeOSMemory` runs off the UI goroutine `releaseDelay` (2s) later, at most one waiting or running at a time (`releasing`), then the soft limit is retuned to the fresh live heap
 - tests stub `footprint` to zeros in `TestMain`, so no test forces a collection unless it asks
@@ -105,7 +105,7 @@ read_before: changing the bubbletea model, a tick, refresh, redraw, popup overla
 
 ## Pruning
 
-- `pruneConversation()` - Prunes the selected conversation in place (Ctrl+X X) and refreshes its size
+- `bin.go`: `shrinkCmd` (^X X) prunes off the UI goroutine, one at a time per conversation (`m.shrinking`), refused while it is open; `applyShrunk` shows the new size and gives ^Z the original.
 
 ## Renaming
 

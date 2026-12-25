@@ -13,6 +13,8 @@ Two ways ccs misreads what a session is doing:
 
 This note lists where each comes from on `main` (6572880), the options, and a recommendation.
 
+> Every limit below (10 minutes, 2 hours, 15 minutes, an hour) counts time the machine was awake (`state.AwakeFor`), not wall clock: a night asleep makes nothing idle or stalled.
+
 ## How it works today
 
 - `transcript.SubagentsOf` (`internal/transcript/transcript.go:2411`) globs `<session>/subagents/agent-*.meta.json`, reads `finished` from each meta.json and the transcript's modification time as `LastWrite`.

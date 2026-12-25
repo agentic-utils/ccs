@@ -371,9 +371,9 @@ func outdatedBlock(conv transcript.Conversation, l sessions.LiveSession, f sessi
 		why = "it has running teammates"
 	case c.starting[f.Name] != "":
 		why = c.starting[f.Name] + " is starting under it"
-	case now.Sub(start) < outdatedGrace:
+	case !state.AwakeFor(start, now, outdatedGrace):
 		why = "it started under 30 minutes ago"
-	case known && !first.IsZero() && now.Sub(first) < outdatedGrace:
+	case known && !first.IsZero() && !state.AwakeFor(first, now, outdatedGrace):
 		why = "ccs watch first saw it under 30 minutes ago"
 	case notIdleLongEnough(r, OutdatedIdle):
 		why = "it hasn't been idle for an hour"

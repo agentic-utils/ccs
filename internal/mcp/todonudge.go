@@ -138,12 +138,12 @@ func nudgeTodos(rows []TriageRow, now time.Time) []any {
 		if r.Bucket != BucketStalled || r.TodosOpen <= r.TodosBlocked {
 			continue
 		}
-		if now.Sub(rec.Failed) < todoNudgeRetry {
+		if !state.AwakeFor(rec.Failed, now, todoNudgeRetry) {
 			continue
 		}
-		if wait := todoNudgeWait(r, rec); now.Sub(rec.At) < wait {
+		if wait := todoNudgeWait(r, rec); !state.AwakeFor(rec.At, now, wait) {
 			if r.APIError != "" && rec.ErrNudges > 0 && !rec.SkipLogged.Equal(rec.At) {
-				state.LogActivity("todo nudge %s: skipped until %s: its last turn ended on an API error (%s) after %s in a row", r.Name, rec.At.Add(wait).Local().Format("15:04"), r.APIError, plural(rec.ErrNudges, "nudge"))
+				state.LogActivity("todo nudge %s: skipped until %s, or later by any time asleep: its last turn ended on an API error (%s) after %s in a row", r.Name, rec.At.Add(wait).Local().Format("15:04"), r.APIError, plural(rec.ErrNudges, "nudge"))
 				rec.SkipLogged = rec.At
 				recs[r.Session] = rec
 				changed = true

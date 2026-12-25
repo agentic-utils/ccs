@@ -2805,8 +2805,7 @@ const SubagentCallMax = 2 * time.Hour
 
 // SubagentWorking: s is writing, or quiet inside a tool call, at now.
 func SubagentWorking(s Subagent, now time.Time) bool {
-	quiet := now.Sub(s.LastWrite)
-	return quiet < SubagentIdle || s.OpenCall && quiet < SubagentCallMax
+	return !state.AwakeFor(s.LastWrite, now, SubagentIdle) || s.OpenCall && !state.AwakeFor(s.LastWrite, now, SubagentCallMax)
 }
 
 // openCallTail is how much of a quiet subagent's transcript openCall reads.
@@ -2996,7 +2995,7 @@ func SubagentsOf(conv Conversation) []Subagent {
 			if s.Finished && s.LastWrite.Sub(mi.ModTime()) > subagentResumed {
 				s.Finished = false
 			}
-			if quiet := time.Since(s.LastWrite); !s.Finished && quiet >= SubagentIdle && quiet < SubagentCallMax {
+			if now := time.Now(); !s.Finished && state.AwakeFor(s.LastWrite, now, SubagentIdle) && !state.AwakeFor(s.LastWrite, now, SubagentCallMax) {
 				s.OpenCall = openCall(transcript, info.Size(), s.LastWrite)
 			}
 		}
@@ -3015,7 +3014,7 @@ func SubagentsOf(conv Conversation) []Subagent {
 	for _, sub := range subs {
 		// One inside a tool call wakes by itself when the call returns, not
 		// through its parent, so it is looked at again every TTL.
-		if time.Since(sub.LastWrite) < SubagentIdle || sub.OpenCall {
+		if !state.AwakeFor(sub.LastWrite, time.Now(), SubagentIdle) || sub.OpenCall {
 			quiet = false
 		}
 	}

@@ -97,10 +97,10 @@ func (m *model) applyLaunching(tabs []sessions.StartingTab) {
 // launchNeedsYouAfter, so it waits on a question in its tab.
 func (m model) launchStuck(c transcript.Conversation) bool {
 	if t, ok := m.launching[c.SessionID]; ok {
-		return time.Since(t.Since) >= launchNeedsYouAfter
+		return state.AwakeFor(t.Since, time.Now(), launchNeedsYouAfter)
 	}
 	r, ok := m.starting[c.SessionID]
-	return ok && !r.Since.IsZero() && time.Since(r.Since) >= launchNeedsYouAfter
+	return ok && !r.Since.IsZero() && state.AwakeFor(r.Since, time.Now(), launchNeedsYouAfter)
 }
 
 // launchText is what the list and the preview say of a launch row.

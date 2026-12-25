@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/agentic-utils/ccs/internal/state"
 )
 
 // Schedule is a wake-up a session set for itself: a ScheduleWakeup (the
@@ -205,7 +207,7 @@ func PendingSchedules(conv Conversation, since, now time.Time) []Schedule {
 		}
 		if !s.Next.IsZero() && !now.Before(s.Next) {
 			if !s.Recurring {
-				if last.Before(s.Next) && now.Sub(s.Next) < OverdueWake {
+				if last.Before(s.Next) && !state.AwakeFor(s.Next, now, OverdueWake) {
 					s.Overdue = true // due, but no turn since: it fires once claude gets to it
 					out = append(out, s)
 				}

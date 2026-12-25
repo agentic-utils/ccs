@@ -39,7 +39,7 @@ func TestRegexPreview(t *testing.T) {
 	if countHits(c, q) != 1 || len(hitLinesIn(lines)) != 1 || !strings.Contains(strings.Join(lines, "\n"), "\033[43;30mfixing the login") {
 		t.Fatal(lines)
 	}
-	for _, zero := range []string{"^", "$", "(", "x*|"} {
+	for _, zero := range []string{"^", "$", "(", "€*|"} {
 		if countHits(c, zero) != 0 || highlight("abc", zero) != "abc" {
 			t.Fatal(zero)
 		}

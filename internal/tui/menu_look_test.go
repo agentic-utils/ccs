@@ -132,11 +132,11 @@ func TestMenuHintRowPerStep(t *testing.T) {
 	}
 	m = keyType(m, tea.KeyEnter)
 	tick(time.Second)
-	if h := hint(m); h != "↑↓ move · space tick · enter confirm · n note · ← back · esc list" {
+	if h := hint(m); h != "↑↓ move · space tick · enter review · n note · ← back · esc list" {
 		t.Errorf("a pick-any second question: %q", h)
 	}
 	m = keyType(m, tea.KeyUp) // Other…: its field has the keys
-	if h := hint(m); h != "↑↓ move · type your own (ticks it) · enter confirm · esc list" {
+	if h := hint(m); h != "↑↓ move · type your own (ticks it) · enter review · esc list" {
 		t.Errorf("the Other field: %q", h)
 	}
 	m = keyType(m, tea.KeyDown) // from Other… round to lint

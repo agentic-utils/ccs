@@ -4257,7 +4257,7 @@ func (m model) shortcuts() [][2]string {
 	add(sel, "pgup/dn", "scroll the conversation (the mouse wheel too)")
 	add(sel, "shift+↑↓", "oldest / newest message (or click Jump to bottom)")
 	add(sel && m.hasFreeWords() && len(m.hitLines()) > 0, "^] ^\\", "jump to the next / previous search hit")
-	add(!m.chatFocus, "type", "search: every word, in any order; \"in quotes\" exactly; build|test or ^api.* is a pattern (Go regexp)")
+	add(!m.chatFocus, "type", "search: words in any order, \"a phrase\", or a pattern (api.*|web)")
 	add(!m.chatFocus, "is: pr: in:", "narrow the search with filters: is:busy pr:ready age:<1d, -is:x not")
 	switch nested := sel && m.parentRow(m.cursor) >= 0; {
 	case !m.chatFocus && nested:

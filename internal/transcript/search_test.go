@@ -72,7 +72,7 @@ func TestSearchMatchSession(t *testing.T) {
 		ok   bool
 	}{
 		{"gate checkout", 0, true}, {"checkout-pdf", 0, true}, {"bot", 0, true},
-		{"fix parser", 2, true}, {"fix the parser", 1, true}, {"parser receipt", 0, false}, {"shop", 2, true}, {"shop|zoo", 1, true},
+		{"fix parser", 2, true}, {"fix the parser", 1, true}, {"parser receipt", 0, false}, {"shop", 2, true}, {"shop|zoo", 0, true}, {"receipt|zoo", 1, true},
 	} {
 		s, _ := ParseSearch(tc.q)
 		if rank, ok := s.MatchSession(c, lower, "shop-bot"); ok != tc.ok || ok && rank != tc.rank && tc.q != "shop" {

@@ -6,15 +6,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/agentic-utils/ccs/internal/state"
 )
 
 func TestReadSSE(t *testing.T) {
@@ -593,5 +598,103 @@ func TestQuickPassAsksAboutAPrerequisiteItDidntRead(t *testing.T) {
 	got := quickPass(t, now.Add(2*time.Minute), second.url())
 	if !strings.Contains(got, `"merged"`) || strings.Contains(got, "merged_early") {
 		t.Errorf("a prerequisite open only in the saved state is asked about, not trusted: %s", got)
+	}
+}
+
+// Every stream shares one host, so a lost connection says nothing about its
+// PR: only what GitHub answers with counts towards the breaker.
+func TestLostConnectionsNeverBench(t *testing.T) {
+	open := &url.Error{Op: "Get", URL: "https://api.github.com/event-subscriptions/sub_1/events", Err: &net.DNSError{Err: "no such host", Name: "api.github.com"}}
+	for _, err := range []error{open, io.ErrUnexpectedEOF, errSilent, errors.New("http2: client connection lost")} {
+		if !connectionLost(err) {
+			t.Errorf("%v is a lost connection", err)
+		}
+	}
+	for _, err := range []error{nil, streamStatus(401), retryAfter(time.Minute), errRefused, errReconnect, errSubEnded, errEventTooBig, fmt.Errorf("%w: gh said no", errNoToken)} {
+		if connectionLost(err) {
+			t.Errorf("%v isn't a lost connection", err)
+		}
+	}
+	now := time.Now()
+	var d streamDrops
+	for i := range 50 { // the network down: no open ever reaches GitHub
+		if bench, slow := d.add(open, false, now.Add(time.Duration(i)*time.Second)); bench || slow {
+			t.Fatalf("open %d that never connected: bench %v slow %v", i, bench, slow)
+		}
+	}
+	for i := range streamMaxDrops + 1 { // open, then lost, over and over
+		bench, slow := d.add(io.ErrUnexpectedEOF, true, now)
+		if bench || slow != (i == streamMaxDrops) {
+			t.Errorf("loss %d: bench %v slow %v", i+1, bench, slow)
+		}
+	}
+	if _, slow := d.add(io.ErrUnexpectedEOF, true, now.Add(streamDropWindow+time.Second)); slow {
+		t.Error("losses past the window are forgotten")
+	}
+	for i := range streamMaxDrops + 1 {
+		if bench, _ := d.add(streamStatus(500), false, now); bench != (i == streamMaxDrops) {
+			t.Errorf("GitHub's error %d: bench %v", i+1, bench)
+		}
+	}
+	if bench, _ := new(streamDrops).add(errRefused, false, now); !bench {
+		t.Error("one refusal benches")
+	}
+}
+
+// However many streams go down together, the log gets one line, and one more
+// when the last is open again.
+func TestLostStreamsAreOneLogLine(t *testing.T) {
+	old := state.ActivityLogPath
+	state.ActivityLogPath = filepath.Join(t.TempDir(), "activity.log")
+	defer func() { state.ActivityLogPath = old }()
+	logged := func() string { b, _ := os.ReadFile(state.ActivityLogPath); return string(b) }
+
+	var l lostStreams
+	at := time.Now().Add(-time.Hour)
+	err := &url.Error{Op: "Get", URL: "https://api.github.com/event-subscriptions/sub_secret/events", Err: errors.New("no such host")}
+	for range 3 { // each tries again and again
+		l.note("a", err, at)
+		l.note("b", err, at)
+		l.note("c", err, at)
+	}
+	l.say(at, errors.New("no such host"))
+	if got := logged(); strings.Count(got, "\n") != 1 || !strings.Contains(got, "3 stream(s) lost their connection (no such host)") {
+		t.Errorf("one line for all three: %q", got)
+	}
+	l.opened("a")
+	l.forget("b")
+	l.opened("a") // already up
+	l.opened("c")
+	if got := logged(); strings.Count(got, "\n") != 2 || !strings.Contains(got, "open again after 1h0m0s (3 were down)") {
+		t.Errorf("one line once the last is open: %q", got)
+	}
+
+	blip := time.Now()
+	l.note("a", err, blip)
+	l.opened("a")
+	l.say(blip, err)
+	if got := logged(); strings.Count(got, "\n") != 2 {
+		t.Errorf("a stream open again at once says nothing: %q", got)
+	}
+}
+
+// A stream that drops and comes back is still followed: the PR isn't benched.
+func TestStreamerOpensALostStreamAgain(t *testing.T) {
+	g, f := streamWorld(t)
+	a, _, st := twoPRs(t, g)
+	s := NewStreamer(1)
+	defer s.Close()
+	s.Sync(t.Context(), st, time.Now())
+	waitFor(t, "the stream to open", func() bool { return s.streamed(a.url(), time.Now()) })
+	f.srv.CloseClientConnections()
+	waitFor(t, "the stream to open again", func() bool {
+		var opens int
+		f.get(func() { opens = f.opens })
+		return opens >= 2 && s.streamed(a.url(), time.Now())
+	})
+	var created []string
+	f.get(func() { created = slices.Clone(f.created) })
+	if len(created) != 1 {
+		t.Errorf("the same subscription is opened again: %v", created)
 	}
 }

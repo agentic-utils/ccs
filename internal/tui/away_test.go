@@ -404,3 +404,33 @@ func TestAwayFitsEveryWidth(t *testing.T) {
 		}
 	}
 }
+
+// a is offered only while it would show something more: a hidden row, a name
+// left out or a text cut short.
+func TestAwayOffersAllOnlyWhenThereIsMore(t *testing.T) {
+	m := awayWorld(t)
+	m.width, m.height = 170, 45
+	var many []awayRow
+	for i := range 20 {
+		many = append(many, awayRow{fmt.Sprintf("app#%d", i), "text"})
+	}
+	for name, tc := range map[string]struct {
+		s    awaySummary
+		more bool
+	}{
+		"all shown":   {awaySummary{Merged: []awayRow{{"app#1", "Tidy the menu"}}}, false},
+		"hidden rows": {awaySummary{Merged: many}, true},
+		"a cut text":  {awaySummary{Finished: []awayRow{{"worker", strings.Repeat("a long sentence ", 30)}}}, true},
+		"more names":  {awaySummary{Stuck: []awayStuck{{"hit the usage limit", []string{"one", "two", "three", "four"}}}}, true},
+	} {
+		m.showAway(&tc.s)
+		m.away.shownAt = time.Time{}
+		if got := strings.Contains(strip2(m.awayPopup()), "a show all"); got != tc.more {
+			t.Errorf("%s: offered %v:\n%s", name, got, strip2(m.awayPopup()))
+		}
+		m2, _ := key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")})
+		if got := strings.Contains(strip2(m2.awayPopup()), "a show less"); got != tc.more {
+			t.Errorf("%s: after a, show less offered %v", name, got)
+		}
+	}
+}

@@ -189,7 +189,7 @@ func (m model) liveCmd(askAgents bool) tea.Cmd {
 				msg.unverified[id] = true
 			}
 		}
-		sessions.NoteCodexExecs(scanned)
+		sessions.NoteExecs(scanned)
 		msg.starting = resumesStarting()
 		for id := range msg.starting {
 			if live[id] {
@@ -263,7 +263,7 @@ func (m model) liveCmd(askAgents bool) tea.Cmd {
 				defer wg.Done()
 				defer sessions.LiveReads.Delete(conv.FilePath)
 				defer transcript.RecoverWorker()
-				if c, err := transcript.ParseAppended(&conv); err == nil && c != nil && c.Size != conv.Size {
+				if c, err := transcript.ParseAppended(&conv); err == nil && c != nil && (c.Size != conv.Size || c.AgyPrint != conv.AgyPrint) {
 					mu.Lock()
 					msg.updated = append(msg.updated, *c)
 					mu.Unlock()
@@ -362,6 +362,8 @@ func (m *model) applyLive(updated []transcript.Conversation) {
 		m.foldedAway = slices.DeleteFunc(slices.Clone(m.foldedAway), func(id string) bool { return back[id] })
 	}
 	m.items, m.filtered = items, filtered
+	m.hideHeadless(q) // a hidden run that wrote a line is still hidden
+	filtered = m.filtered
 	m.cursor = min(m.cursor, max(0, len(filtered)-1))
 	found := false
 	for i, item := range filtered {
@@ -729,6 +731,9 @@ func (m *model) offerReopen(ids []string) {
 		}
 		for _, item := range m.items {
 			if item.conv.SessionID == id {
+				if item.conv.Headless() {
+					break // a one-shot run: there's no session to go back to
+				}
 				if why := m.reopenClosed(item.conv); why != "" {
 					state.LogActivity("reopen: not offering %s: %s", id, why)
 					break

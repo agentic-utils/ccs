@@ -42,7 +42,7 @@ read_before: changing the bubbletea model, a tick, refresh, redraw, popup overla
 ## idle.go: backing off when idle
 
 - `idle.go` - the idle back-off: `idle()` is `blurred` or no key, mouse report or focus for `idleAfter` (1 min; `usedAt`, set at startup too).
-- While idle the live tick runs every `liveIdleInterval` (10s, `nextLiveTick`) and the fast tick every `chatIdleRefresh` (2s, `ensureChatTick`), and `sessions.Frugal` is set, so Codex and agy discovery and `NoteCodexExecs` skip the full process listing unless `proc.MayRun` finds a process of that name.
+- While idle the live tick runs every `liveIdleInterval` (10s, `nextLiveTick`) and the fast tick every `chatIdleRefresh` (2s, `ensureChatTick`), and `sessions.Frugal` is set, so Codex and agy discovery and `NoteExecs` skip the full process listing unless `proc.MayRun` finds a process of that name.
 - The first key, click or focus after idle (`wakeIfUsed`, from `Update`) starts both chains afresh at full speed: `liveGen`/`chatGen` number them, and a tick, read or `liveMsg.tickGen` from an older chain is applied but never reschedules, so two chains never run
 
 ## The live tick

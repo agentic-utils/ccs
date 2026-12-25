@@ -115,6 +115,8 @@ read_before: changing the list: order, rows, marks, sections, pins, nesting, sid
 - `ccs mcp`'s list and search skip them unless `include_headless`
 - A running `claude -p` with no transcript (`--no-session-persistence`, `scriptRun` in internal/mcp/sessions.go) is headless too, named or not: `ccs sessions` shows it only with `--all`, `list_sessions` with `include_headless`, triage never
 - `read_session` reads any
+- `applyLive` hides them too, so a hidden run that writes a line isn't put back in the list by the live tick.
+- One never counts as needing you: `NeedSession` and triage ignore its status and its last words, and it's never offered for reopening (`offerReopen`).
 
 ## Nesting spawned sessions
 

@@ -1682,10 +1682,8 @@ func (m *model) spawnParent(c transcript.Conversation) string {
 			return p
 		}
 	}
-	if c.Kind == transcript.KindCodex {
-		if p := sessions.ExecParentOf(c.SessionID); p != "" { // a codex exec seen running under that session
-			return p
-		}
+	if p := sessions.ExecParentOf(c.SessionID); p != "" { // a one-shot run seen running under that session
+		return p
 	}
 	if p := m.parents[c.SessionID]; p != "" {
 		return p

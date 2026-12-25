@@ -50,7 +50,7 @@ With [`NO_COLOR`](https://no-color.org) set to anything, ccs draws no colour at 
 |------|---------|-------------|
 | `--max-age=N` | 60 | Only search files modified in the last N days (0 = no limit) |
 | `--max-size=N` | 1024 | Max file size in MB to include (0 = no limit) |
-| `--all` | - | Include everything: `--max-age=0 --max-size=0`, plus headless runs (`claude -p` given a single prompt and never named, `codex exec`), which are hidden otherwise |
+| `--all` | - | Include everything: `--max-age=0 --max-size=0`, plus headless runs (`claude -p` given a single prompt and never named, `codex exec`, `agy -p`), which are hidden otherwise |
 | `--exclude=a,b` | observer-sessions | Exclude project dirs whose path contains any of these substrings |
 
 ## Decisions from the shell

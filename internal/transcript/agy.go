@@ -575,6 +575,21 @@ func agyUntitledRun(id string, sum AgySummary, first string) bool {
 	return strings.HasPrefix(strings.TrimSpace(first), strings.TrimSpace(sum.Preview))
 }
 
+// agyPrintLate is how long after its last line a run's log or summary row is
+// still looked for.
+const agyPrintLate = 10 * time.Minute
+
+// isAgyPrintRun: conv is an agy -p run: seen running as one (exact), named by
+// agy's log, or untitled as only those are.
+func isAgyPrintRun(conv *Conversation) bool {
+	id := conv.SessionID
+	if agyPrintSeen(id) || AgyPrintRuns()[id] {
+		return true
+	}
+	sum, ok := AgySummaries()[id]
+	return ok && agyUntitledRun(id, sum, firstUserText(conv))
+}
+
 func agyUnquoteArg(s string) string {
 	if u, err := strconv.Unquote(s); err == nil {
 		return u
@@ -602,6 +617,15 @@ func ParseAgyFile(path string, cutoff time.Time, maxSize int64) (*Conversation, 
 		}
 		c := *cached.conv
 		c.ReadAt = readAt
+		// What says it's agy -p can come after its last line was read: its
+		// process seen since, or, once it ends, its summary row.
+		if !c.AgyPrint && (agyPrintSeen(c.SessionID) || time.Since(info.ModTime()) < agyPrintLate && isAgyPrintRun(&c)) {
+			c.AgyPrint, c.Spawned = true, true
+			kept := c
+			ParseCacheMu.Lock()
+			ParseCache[path] = parsedFile{info.Size(), info.ModTime(), &kept}
+			ParseCacheMu.Unlock()
+		}
 		return &c, nil
 	}
 	conv, err := parseAgyUncached(path, info)
@@ -774,7 +798,7 @@ func parseAgyUncached(path string, info os.FileInfo) (*Conversation, error) {
 	if hasRec && !conv.AgyBusy {
 		conv.AgyBusy = AgyRecordBusy(lastRec)
 	}
-	if AgyPrintRuns()[id] || hasSum && agyUntitledRun(id, sum, firstUserText(conv)) {
+	if isAgyPrintRun(conv) {
 		conv.AgyPrint, conv.Spawned = true, true // nested under the session that ran it (findSpawnParent)
 	}
 	conv.ParsedBytes = conv.Size

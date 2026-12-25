@@ -3344,10 +3344,12 @@ func appendBoardRows(rep *PRsReport, open map[string]*WatchedPR, claims ClaimsFi
 		row.Unowned = len(row.Owners) == 0
 		rep.PRs = append(rep.PRs, row)
 	}
-	slices.SortFunc(rep.PRs, func(a, b PRRow) int {
-		return cmp.Or(rowRank(a)-rowRank(b), strings.Compare(a.PR, b.PR))
-	})
+	slices.SortFunc(rep.PRs, byRank)
+}
 
+// byRank is ccs prs's order.
+func byRank(a, b PRRow) int {
+	return cmp.Or(rowRank(a)-rowRank(b), strings.Compare(a.PR, b.PR))
 }
 
 // OwnerKey is how OpenPRsByOwner keys an owner: its kind ("claude" or
@@ -3472,7 +3474,8 @@ func (r PRsReport) StatusLine() string {
 	return s
 }
 
-// Text is ccs prs for people: one line per PR, needing you first.
+// Text is ccs prs anywhere but in a terminal (Table): one line per PR with
+// everything about it, then its address, needing you first.
 func (r PRsReport) Text() string {
 	if len(r.PRs) == 0 {
 		return "no open PRs\n"
@@ -3495,7 +3498,7 @@ func (r PRsReport) Text() string {
 		fmt.Fprintf(&b, "%s %s#%d  %s  [%s]  %s\n   %s\n", marks[p.Group], repo, p.Number, p.Status, owner, p.Title, p.PR)
 	}
 	if r.Stale {
-		fmt.Fprintf(&b, "(as of %s: ccs watch isn't keeping it fresh)\n", r.Updated.Local().Format("15:04"))
+		b.WriteString(r.staleNote())
 	}
 	return b.String()
 }
@@ -3555,7 +3558,7 @@ func RunPRs(args []string, stdout, stderr io.Writer) int {
 	agyID := fs.String("agy-session-id", "", "only the PRs this agy session (conversation id) claims")
 	merged := fs.Bool("merged", false, "list the PRs ccs watch saw merge in the last week instead, with the local session that merged each or turned on auto-merge")
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "Usage: ccs prs [flags]\n\nList the author's open PRs with the session that owns each (ccs claim, or\nccs watch for the session that opened it), flagging unowned PRs. Uses ccs watch's state when it is under %s\nold or ccs watch is running, else asks GitHub, once per that time across\nevery ccs process.\n\n", prsFresh)
+		fmt.Fprintf(stderr, "Usage: ccs prs [flags]\n\nList the author's open PRs with the session that owns each (ccs claim, or\nccs watch for the session that opened it), flagging unowned PRs. Uses ccs watch's state when it is under %s\nold or ccs watch is running, else asks GitHub, once per that time across\nevery ccs process.\n\nA terminal gets a short row per PR, fitted to its width; piped output has the\nfull titles, statuses and addresses.\n\n", prsFresh)
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -3597,6 +3600,9 @@ func RunPRs(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "ccs prs:", err)
 		return 1
 	}
+	if !*line {
+		rep = rep.oncePerPR()
+	}
 	one := *claudeID != "" || *codexID != "" || *agyID != ""
 	if *claudeID != "" {
 		rep = rep.OwnedBy("claude", *claudeID)
@@ -3623,7 +3629,7 @@ func RunPRs(args []string, stdout, stderr io.Writer) int {
 		b, _ := json.MarshalIndent(rep, "", "  ")
 		fmt.Fprintln(stdout, string(b))
 	default:
-		fmt.Fprint(stdout, rep.Text())
+		fmt.Fprint(stdout, rep.textFor(stdout))
 	}
 	return 0
 }

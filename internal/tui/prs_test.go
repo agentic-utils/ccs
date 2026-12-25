@@ -79,14 +79,14 @@ func TestPRsOrderedReadyFirstMergedLast(t *testing.T) {
 		prA: {State: "MERGED", Title: "old"},
 		prB: {State: "OPEN", MergeState: "BLOCKED", Review: "REVIEW_REQUIRED", Title: "waits"},
 		prC: {State: "OPEN", MergeState: "CLEAN", Title: "go"},
-		prD: {State: "OPEN", MergeState: "BLOCKED", Checks: "FAILURE", Title: "broken"},
+		prD: {State: "OPEN", MergeState: "BLOCKED", Checks: "FAILURE", Failing: []string{"lint", "unit tests"}, Title: "broken"},
 	}, width: 100}
 	conv := transcript.Conversation{PRs: []string{prA, prB, prC, prD}}
 	if got := m.sessionPRs(conv); !slices.Equal(got, []string{prC, prD, prB, prA}) {
 		t.Errorf("ready, needs you, waiting, merged: %v", got)
 	}
 	lines := m.prLines(conv, 100, github.MaxPRLines, true)
-	for i, want := range []string{"r#3 go · ready to merge", "r#4 broken · checks failing", "r#2 waits · review required", "1 merged · ^O all"} {
+	for i, want := range []string{"r#3 go · ready to merge", "r#4 broken · 2 checks failing", "r#2 waits · review required", "1 merged · ^O all"} {
 		if !strings.Contains(strip2(lines[i]), want) {
 			t.Errorf("line %d = %q, want %q", i, strip2(lines[i]), want)
 		}
@@ -494,7 +494,7 @@ func TestPRsRateLimitedSayUntilWhen(t *testing.T) {
 	if !strings.Contains(text, "r#1 known · ready to merge") {
 		t.Errorf("a PR looked up before keeps its last status:\n%s", text)
 	}
-	if want := "r#2  · GitHub rate-limited until " + until.Local().Format("15:04"); !strings.Contains(text, want) {
+	if want := "r#2  · limited until " + until.Local().Format("15:04"); !strings.Contains(text, want) {
 		t.Errorf("one never looked up says until when, want %q:\n%s", want, text)
 	}
 	if strings.Contains(text, "checking…") || strings.Contains(text, "couldn't ask GitHub") {
@@ -511,7 +511,7 @@ func TestPRsRateLimitedSayUntilWhen(t *testing.T) {
 		t.Fatalf("asked again after the backoff: %v", asked)
 	}
 	text = strip2(strings.Join(m.prLines(conv, 120, github.MaxPRLines, true), "\n"))
-	if strings.Contains(text, "rate-limited") || !m.prLimit.IsZero() {
+	if strings.Contains(text, "limited until") || !m.prLimit.IsZero() {
 		t.Errorf("an answer clears the backoff note:\n%s", text)
 	}
 }

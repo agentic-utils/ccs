@@ -120,6 +120,7 @@ Usage: ccs [filter] [-- claude-flags...]
        ccs prs [flags]      Your open PRs with their owning sessions (--json, --statusline, --offline, --owner, --author,
                             --claude-session-id / --codex-session-id / --agy-session-id <id>);
                             --merged lists what merged and which session merged it
+                            (short rows in a terminal; piped, the full titles and addresses)
        ccs depends <PR> --after <PR>   Record that a PR must not merge before another has; ccs watch
                             and ccs prs then show it blocked and say if it merges early
                             (ccs depends lists them, --drop forgets one); --after also takes

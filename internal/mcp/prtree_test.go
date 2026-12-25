@@ -4,11 +4,15 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/agentic-utils/ccs/internal/github"
 	"github.com/agentic-utils/ccs/internal/sessions"
+	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
@@ -25,7 +29,11 @@ func TestListPRsTree(t *testing.T) {
 		for _, n := range []string{"1", "2", "3", "4", "5"} {
 			rows = append(rows, map[string]any{"pr": pr(n), "title": "t" + n})
 		}
-		b, _ := json.Marshal(rows)
+		var v any = rows // as ccs prs prints them: a list with --merged, else a report
+		if !slices.Contains(args, "--merged") {
+			v = map[string]any{"updated": "2026-11-17T10:00:00Z", "prs": rows}
+		}
+		b, _ := json.Marshal(v)
 		out.Write(b)
 		return 0
 	}
@@ -78,5 +86,29 @@ func TestListPRsTree(t *testing.T) {
 	sessions.CallingSession = func() (sessions.Caller, bool) { return sessions.Caller{}, false }
 	if _, err := Call("list_prs", json.RawMessage(`{"tree":true}`), load); err == nil {
 		t.Error("no caller and no session is an error")
+	}
+}
+
+// ccs prs lists a renamed repo's PR once: a session that touched it under
+// the other address still counts.
+func TestListPRsTreeFollowsARenamedRepo(t *testing.T) {
+	settings, run := state.SettingsPath, runPRs
+	t.Cleanup(func() { state.SettingsPath, runPRs = settings, run })
+	state.SettingsPath = filepath.Join(t.TempDir(), "settings.json")
+	oldURL, newURL := "https://github.com/example/Garden.Shed/pull/5", "https://github.com/example/garden-shed/pull/5"
+	pr := func(u string, read time.Time) *github.WatchedPR {
+		return &github.WatchedPR{URL: u, Number: 5, State: "open", CreatedAt: "2026-03-01T10:00:00Z", FullAt: read}
+	}
+	now := time.Now()
+	if err := github.SavePRWatchState(github.PRWatchState{Author: "me", Updated: now, PRs: map[string]*github.WatchedPR{oldURL: pr(oldURL, now.Add(-time.Hour)), newURL: pr(newURL, now)}}); err != nil {
+		t.Fatal(err)
+	}
+	runPRs = func(args []string, out, errs io.Writer) int {
+		return github.RunPRs(append(args, "--offline"), out, errs)
+	}
+	convs := []transcript.Conversation{{SessionID: "s", Title: "shed", LastTimestamp: "2026-11-17T10:00:00Z", PRs: []string{oldURL}}}
+	text, err := prTreeCall("shed", false, func() ([]transcript.Conversation, error) { return convs, nil })
+	if err != nil || strings.Contains(text, oldURL) || !strings.Contains(text, newURL) || !strings.Contains(text, `"shed"`) {
+		t.Errorf("one row, at the new address, touched by shed: %v\n%s", err, text)
 	}
 }

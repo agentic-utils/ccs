@@ -106,7 +106,7 @@ Each PR has one owner. A claim on a PR another running session owns is refused, 
 
 ```bash
 ccs claim https://github.com/o/r/pull/12
-ccs prs                  # one line per PR
+ccs prs                  # a row per PR; ccs prs | cat for the full titles, statuses and addresses
 ccs prs --json           # the same, for scripts
 ccs prs --statusline     # e.g. "PRs 3 ready · 1 need you · 2 unowned", from saved state only
 ccs prs --offline --json # the list from ccs watch's saved state only, however old, never asking GitHub
@@ -115,6 +115,10 @@ ccs prs --codex-session-id <thread id> --json   # a Codex session's
 ccs prs --agy-session-id <conv id> --json       # an agy session's
 ccs prs --merged         # what merged in the last week, and which session merged it (--json too)
 ```
+
+In a terminal each PR is a short row fitted to its width, as `Ctrl+O`'s PRs tab draws them: its mark, `repo#N` (a link), title without the ticket and commit prefix, status in a few words (`2 checks failing`) and owner (`unowned, from <session>` when a session that has stopped opened it). On a narrow terminal a PR takes two lines. `NO_COLOR` leaves the colours out. Piped or redirected, `ccs prs` prints the full titles, statuses and addresses, the same at any width. The marks: `✗` needs you, `✓` ready, `◷` waiting, `○` draft (piped, waiting and draft are both `·`).
+
+A PR ccs holds under a renamed repo's old and new addresses is listed once, with the owners of both, at the address `ccs watch` still reads, which is the repo's current name. `--statusline` counts what it always has.
 
 `--claude-session-id` keeps only the PRs a Claude Code session claims (its id is the `session_id` in Claude Code's status line input), `--codex-session-id` a Codex session's (its thread id), and `--agy-session-id` an agy session's (its conversation id); each matches only claims of its own kind, by id, not name, so a `/rename` or two sessions with one name can't confuse it. `--json` gives each PR's `owners` (names) and `owners_detail` (`name`, `kind` claude, codex or agy, `session` id), and `opened_by` and `origin` as the `new` event has them.
 

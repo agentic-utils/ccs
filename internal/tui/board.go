@@ -103,7 +103,7 @@ func (m model) boardItems() []linkItem {
 }
 
 // boardRepeats is the rows, by index, of PRs listed under another address
-// too (samePR): of each such pair, the one without an owner, else the later.
+// too (github.SamePR): of each such pair, the one without an owner, else the later.
 // They stay in m.board, so either address still finds its row (boardRow).
 func (m model) boardRepeats() map[int]bool {
 	var out map[int]bool
@@ -115,7 +115,7 @@ func (m model) boardRepeats() map[int]bool {
 	}
 	for j := range m.board {
 		for i := range j {
-			if out[i] || !sameNumber(m.board[i].PR, m.board[j].PR) || !samePR(m.board[i].PR, m.board[j].PR, created) {
+			if out[i] || !github.SameNumber(m.board[i].PR, m.board[j].PR) || !github.SamePR(m.board[i].PR, m.board[j].PR, created) {
 				continue
 			}
 			if out == nil {
@@ -173,7 +173,7 @@ func (m model) boardText(r github.PRRow, now time.Time) string {
 }
 
 // boardLines is r as the PR screen's list draws it in width columns, in two
-// rows as the session list does (stackedPR): its mark and short title, then
+// rows as the session list does (github.StackedPR): its mark and short title, then
 // its repo#N, short status, the session that owns or opened it, and age.
 func (m model) boardLines(r github.PRRow, now time.Time, width int) (string, string) {
 	p := m.prs[r.PR]
@@ -187,7 +187,7 @@ func (m model) boardLines(r github.PRRow, now time.Time, width int) (string, str
 	if age := transcript.FormatAgo(r.CreatedAt, now); age != "" {
 		rest += " · " + age
 	}
-	lines := stackedPR("\033["+colour+"m"+glyph+"\033[39m ", github.PRName(r.PR), shortTitle(p), rest, width)
+	lines := github.StackedPR("\033["+colour+"m"+glyph+"\033[39m ", github.PRName(r.PR), github.ShortTitle(p), rest, width)
 	return lines[0], lines[1] + "\033[0m"
 }
 

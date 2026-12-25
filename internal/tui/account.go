@@ -451,7 +451,7 @@ func (m model) searchRowParts() (prefix, usage, count string) {
 	if hint := m.filterHint(m.width - 2 - 2 - 40 - len(count) - 1 - 3); hint != "" {
 		usage = hint // in the account's place while a filter's value is typed
 	}
-	if room := m.width - 2 - 2 - 40 - len(count) - 1 - 3; lipgloss.Width(usage) > room { // the count stays whole
+	if room := m.width - 2 - 2 - 40 - len(count) - 2 - 3; lipgloss.Width(usage) > room { // the count stays whole
 		usage = ansi.Truncate(usage, max(room, 0), "…")
 	}
 	if usage != "" {

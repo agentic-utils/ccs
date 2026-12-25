@@ -372,15 +372,19 @@ func (m model) needsOutcome(r needsRow) string {
 // needsGuard drops a key pressed just after ccs moved the cursor, as
 // heldPaneKey does on a held menu: it was meant for the row before (Esc too:
 // it would have left that row's menu, not the screen). Moving and quitting
-// still work.
-func (m *model) needsGuard(k string, prevKey time.Time) bool {
-	s := m.needs
+// still work, and text goes into the row's message box, where it is seen and
+// can be taken back: only the Enter that would send it is dropped.
+func (m *model) needsGuard(msg tea.KeyMsg, prevKey time.Time) bool {
+	s, k := m.needs, msg.String()
 	if s == nil || s.movedAt.IsZero() || m.popupOpen() || m.prompting() || m.prScr != nil {
 		return false
 	}
 	switch k {
 	case "ctrl+p", "ctrl+n", "tab", "shift+tab", "ctrl+c":
 		s.movedAt = time.Time{}
+		return false
+	}
+	if m.needsTypes(msg) {
 		return false
 	}
 	now := heldNow()
@@ -392,11 +396,24 @@ func (m *model) needsGuard(k string, prevKey time.Time) bool {
 	return false
 }
 
+// needsTypes says msg is text for the row's message box: the row is a
+// session's whose box is on screen, focused or not. ? on an empty box is help.
+func (m model) needsTypes(msg tea.KeyMsg) bool {
+	if msg.Type != tea.KeyRunes && msg.Type != tea.KeySpace || msg.Alt || m.chording() {
+		return false
+	}
+	if m.run != nil && m.run.asking || !m.selectedLive() || m.boxHidden() {
+		return false
+	}
+	return msg.String() != "?" || m.chatFocus && m.chatInput.Value() != ""
+}
+
 // needsKey takes the keys the screen has for itself: moving, leaving and a
 // PR's. done is false for a key that goes on to the list's own handling, which
-// acts on the row's session. A key with nothing to do here is dropped: there
-// is no search to type into.
-func (m model) needsKey(k string) (model, tea.Cmd, bool) {
+// acts on the row's session. Text goes to the row's message box, focusing it
+// (it isn't after a visit to the session's tab); a key with nothing to do here
+// is dropped: there is no search to type into.
+func (m model) needsKey(k string, msg tea.KeyMsg) (model, tea.Cmd, bool) {
 	s := m.needs
 	s.note = ""
 	if m.prAsk != nil || (m.prMergesWait != nil && k == "esc") {
@@ -426,6 +443,9 @@ func (m model) needsKey(k string) (model, tea.Cmd, bool) {
 	case k == "esc":
 		m.closeNeeds(false)
 		return m, nil, true
+	case m.needsTypes(msg):
+		m.chatFocus = true
+		return m, nil, false
 	}
 	switch k {
 	case "enter", "pgup", "pgdown", "shift+up", "shift+down", "ctrl+o", "ctrl+f", "ctrl+s", "?":
@@ -484,15 +504,20 @@ func (m model) needsMouse(msg tea.MouseMsg, listTop, listHeight int) model {
 	return m
 }
 
+// needsPaneMin is the rows the pane under the list keeps while the list still
+// has more than its least 3: enough for a permission prompt's command and all
+// its answers on a terminal of 24 rows.
+const needsPaneMin = 17
+
 // needsHeight is the rows the list takes: as many as it has, from 3 to two
-// fifths of the screen under the header, at most 14.
+// fifths of the screen under the header, at most 14, leaving needsPaneMin.
 func (m model) needsHeight() int {
 	head := 3 // the title, the counts, a rule
 	if m.errorMsg != "" {
 		head++
 	}
 	under := max(m.height-head-1, 1) // less the rule under the list
-	return min(max(min(len(m.needs.rows), under*2/5, 14), 3), under)
+	return min(max(min(len(m.needs.rows), under*2/5, 14, under-needsPaneMin), 3), under)
 }
 
 // needsHeading is the counts row, in the search row's place.
@@ -640,6 +665,10 @@ func (m model) needsHints() []string {
 		pairs[3], own = "leave the box", []string{keyEnter, "its tab"}
 	case m.prRow() != "":
 		own = []string{keyEnter, "read it"}
+	case m.selectedLive() && !m.boxHidden():
+		own = []string{keyEnter, "write to it"}
+	case !m.needsNoSession():
+		own = []string{keyEnter, "its tab"}
 	}
 	return slices.Insert(pairs, 2, own...)
 }

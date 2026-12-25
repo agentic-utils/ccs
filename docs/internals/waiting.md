@@ -76,11 +76,11 @@ read_before: changing statuses, waiting questions, auto-focus, notifications, th
 - Longest waiting first within a group.
 - `eachRunning` visits only `m.live`, `m.launching` and `m.starting` (shared with `liveNeeds`), so neither a frame nor an Update walks every session.
 - A new group (a lapsed login, say) is one more constant, its words in `needsGroups` and its rows in `needsRows`.
-- The list is on top (`needsHeight`, at most 14 rows) and the row's detail under it, at every width: selecting a row selects its session, so the detail is the main view's own pane (`sessionPane`: held menu, preview, message box), and a PR row draws `needsPane` (`prNotes`, `prActLines`).
+- The list is on top (`needsHeight`, at most 14 rows, fewer on a short screen: a prompt's answers come before more of the list, `needsPaneMin`) and the row's detail under it, at every width: selecting a row selects its session, so the detail is the main view's own pane (`sessionPane`: held menu, preview, message box), and a PR row draws `needsPane` (`prNotes`, `prActLines`).
 - `needsNoSession` (a PR row, or nothing listed) hides that session from everything that acts on the selection (`selectedLive`, `selectedHeld`, `takesImages`), and `needsKey` drops keys that would reach it
 - `prRow` gives the row's PR to the ^X PR actions.
 - `syncNeeds` (from `Update`, whenever something changed or the minute turned) rebuilds the rows keeping the selected one on its line
-- when that one is dealt with it selects the next and sets `movedAt`, and `needsGuard` drops keys for `heldGuard`
+- when that one is dealt with it selects the next and sets `movedAt`, and `needsGuard` drops keys for `heldGuard`, but not text for the row's message box (`needsTypes`), which can still be taken back: only the Enter after it is dropped
 - a row with unsent text stays, `done`, until you move.
 - `autoSelect` never selects while it's open.
 - What it draws is in `driftSig`.

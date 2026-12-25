@@ -355,7 +355,9 @@ Key bindings:
                   Type to search every word they say; in:, age:, kind:,
                   by:you, by:agents and session: narrow it. Tab goes round
                   everyone's, yours and agents'; Enter goes to the session,
-                  Ctrl+X O opens its link. Go-aheads ("Merge now") are listed
+                  Ctrl+X O opens its link; Ctrl+X B sends it back: type what
+                  you'd rather have, and Enter tells the session that decided
+                  (or the nearest running one above it). Go-aheads ("Merge now") are listed
                   only for a search with a word in it, or is:goahead
   Ctrl+T H        What happened while you were away: what needs you now, what
                   got stuck, merged and finished, and a newer ccs. It opens by

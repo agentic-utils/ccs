@@ -30,7 +30,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
 - ^T then a letter is a view, a setting or a tool:
   - ^T A auto-focus
   - ^T C copy the selected session's last reply
-  - ^T D decisions (`decscreen.go`)
+  - ^T D decisions (`decscreen.go`); on one there or in ^O's tab, ^X B sends it back (`decback.go`) and ^X O opens its link
   - ^T F find an action (the command palette, `palette.go`)
   - ^T H what happened while you were away (`away.go`)
   - ^T I install updates automatically

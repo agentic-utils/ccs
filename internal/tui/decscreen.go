@@ -221,6 +221,9 @@ func (m model) decKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			s.note = "this one has no link"
 		}
+		if (k == "b" || k == "ctrl+b") && s.cur < len(s.shown) {
+			s.note = m.startBack(s.shown[s.cur].Decision)
+		}
 		return m, nil
 	}
 	switch k {
@@ -382,6 +385,8 @@ func (m model) decNote() string {
 	switch s := m.decs; {
 	case s.note != "":
 		return s.note
+	case m.backNote != "":
+		return m.backNote
 	case m.decRec != nil && m.decRec.err != nil:
 		return "some of the record can't be read: " + transcript.CleanText(m.decRec.err.Error())
 	case s.hidden > 0:
@@ -400,11 +405,11 @@ func goAheadNote(n int) string {
 func (m model) decHints(width int) string {
 	s := m.decs
 	if s.chord {
-		return "\033[90m" + hints("O", "its link", keyEsc, "never mind") + "\033[0m"
+		return "\033[90m" + hints("B", "send it back", "O", "its link", keyEsc, "never mind") + "\033[0m"
 	}
 	pairs := []string{keyEsc, "close"}
 	if s.cur < len(s.shown) {
-		pairs = append(pairs, keyEnter, "its session")
+		pairs = append(pairs, keyEnter, "its session", "^X B", "send it back")
 		if s.shown[s.cur].Link != "" {
 			pairs = append(pairs, "^X O", "its link")
 		}

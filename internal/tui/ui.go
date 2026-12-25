@@ -1586,7 +1586,8 @@ func codexSubagentBusy(c transcript.Conversation) bool {
 		return false
 	}
 	t, err := time.Parse(time.RFC3339, c.LastTimestamp)
-	return err == nil && time.Since(t) < transcript.SubagentIdle
+	// Past a day it isn't worth asking how much of it was asleep.
+	return err == nil && time.Since(t) < 24*time.Hour && !state.AwakeFor(t, time.Now(), transcript.SubagentIdle)
 }
 
 // codexLauncher is, for a named Codex session with no recorded parent, the

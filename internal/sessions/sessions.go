@@ -1388,7 +1388,7 @@ func launchKind(dir string) string {
 var StartingGrace = 30 * time.Second
 
 // Stuck: it has been starting past StartingGrace.
-func (s StartingTab) Stuck(now time.Time) bool { return now.Sub(s.Since) >= StartingGrace }
+func (s StartingTab) Stuck(now time.Time) bool { return state.AwakeFor(s.Since, now, StartingGrace) }
 
 // StartingTabs is every launch still starting (startingOn), by name, and
 // every resume still starting in a tab (ResumesStarting: Enter in the list,

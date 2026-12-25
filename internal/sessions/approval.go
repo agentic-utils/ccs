@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/agentic-utils/ccs/internal/proc"
+	"github.com/agentic-utils/ccs/internal/state"
 )
 
 // Codex and agy record nothing while a tool call waits for the user to
@@ -37,7 +38,7 @@ var longByDesign = map[string]bool{"wait": true, "sleep": true}
 // doubt (no pid, no listing, a start time unknown) leaves it busy.
 func GuessApproval(st SessionStat, pid int, now time.Time) SessionStat {
 	if st.ambiguousCodexCall || st.Status != "busy" || st.Pending == "" || pid <= 0 || longByDesign[st.Pending] ||
-		st.PendingAt.IsZero() || now.Sub(st.PendingAt) < ApprovalGuessAfter {
+		st.PendingAt.IsZero() || !state.AwakeFor(st.PendingAt, now, ApprovalGuessAfter) {
 		return st
 	}
 	if StartedUnder(pid, st.PendingAt.Add(-approvalSlack)) {

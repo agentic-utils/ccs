@@ -306,7 +306,7 @@ func triageOf(conv transcript.Conversation, l sessions.LiveSession, prs []github
 		since, holdStart = c.IdleSince, c.Start
 	}
 	if !since.IsZero() {
-		d := max(now.Sub(since), 0)
+		d := state.Awake(since, now)
 		t.IdleSince, t.IdleSeconds, t.Idle = since.UTC().Format(time.RFC3339), int64(d.Seconds()), shortAgo(d)
 	}
 	for _, p := range prs {
@@ -349,7 +349,8 @@ func endedOnError(conv transcript.Conversation, last time.Time) string {
 // long in the foreground (Bash stops at 10 minutes), and an API call answers
 // within minutes. A running subagent writes its own transcript, so a turn
 // waiting on one isn't judged by this. Process CPU says nothing here: a turn
-// waiting on the API, or on a command that sleeps, sits at 0% too.
+// waiting on the API, or on a command that sleeps, sits at 0% too. Awake time
+// (state.Awake), like every idle time here.
 const HungAfter = time.Hour
 
 // quietTurn is how long t's busy turn has written nothing to its
@@ -358,7 +359,7 @@ func quietTurn(t TriageRow, now time.Time) time.Duration {
 	if t.lastLine.IsZero() || t.Subagents > 0 {
 		return 0
 	}
-	if d := now.Sub(t.lastLine); d >= HungAfter {
+	if d := state.Awake(t.lastLine, now); d >= HungAfter {
 		return d
 	}
 	return 0
@@ -518,7 +519,7 @@ func withStarting(rows []TriageRow, convs []transcript.Conversation, now time.Ti
 		if named[t.Name] || t.SessionID != "" && ids[t.SessionID] {
 			continue
 		}
-		d := max(now.Sub(t.Since), 0)
+		d := state.Awake(t.Since, now)
 		r := TriageRow{Name: t.Name, Session: t.SessionID, Cwd: t.Cwd, Kind: t.Kind, Parent: startingParent(parents, t.Name, t.SessionID), Idle: shortAgo(d), IdleSeconds: int64(d.Seconds()), IdleSince: t.Since.UTC().Format(time.RFC3339), Status: "starting"}
 		if t.Stuck(now) {
 			r.Bucket, r.Reason = BucketWaitingOnUser, "stuck before registering: answer it in its tab ("+t.TTY+"), most likely "+t.asks.String()
@@ -819,7 +820,7 @@ func sessionEvents(rows []TriageRow, prev map[string]sessionEventRec, now time.T
 		if rec.State != "" {
 			moved := r.IdleSince != rec.Since || (r.Bucket != BucketIdle && r.Bucket != BucketStalled && r.Bucket != BucketDone)
 			if moved {
-				events = append(events, SessionEvent{At: at, Event: "session_active", Session: r.Name, SessionID: r.Session, Kind: r.Kind, Cwd: r.Cwd, Reason: r.Reason, From: rec.State, Seconds: int64(now.Sub(rec.StateAt).Seconds())})
+				events = append(events, SessionEvent{At: at, Event: "session_active", Session: r.Name, SessionID: r.Session, Kind: r.Kind, Cwd: r.Cwd, Reason: r.Reason, From: rec.State, Seconds: int64(state.Awake(rec.StateAt, now).Seconds())})
 				rec.State, rec.StateAt, rec.Since = "", time.Time{}, ""
 			}
 		}

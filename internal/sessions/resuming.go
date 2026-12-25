@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/agentic-utils/ccs/internal/proc"
+	"github.com/agentic-utils/ccs/internal/state"
 )
 
 // ResumeStart is a resume of a Claude Code session still starting in a
@@ -26,7 +27,7 @@ type ResumeStart struct {
 // Stuck: it has been starting past StartingGrace, as a launch's tab is
 // (StartingTab.Stuck); never with no start time.
 func (r ResumeStart) Stuck(now time.Time) bool {
-	return !r.Since.IsZero() && now.Sub(r.Since) >= StartingGrace
+	return !r.Since.IsZero() && state.AwakeFor(r.Since, now, StartingGrace)
 }
 
 // ResumesStarting is every Claude Code session being resumed in a terminal

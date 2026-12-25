@@ -31,7 +31,8 @@ import (
 // it is counted, so the orchestrator can check it against the evidence.
 
 // responseCap is how long after an event the orchestrator's first mention of
-// it still counts as its response; later, or never, it was missed.
+// it still counts as its response; later, or never, it was missed. Awake
+// time, as every span of a scorecard but ready to merged.
 const responseCap = 4 * time.Hour
 
 // Dist is a set of durations, in minutes.
@@ -433,10 +434,10 @@ func needsResponse(e reportEvent, owned bool) bool {
 // key, or -1 within responseCap.
 func firstMention(ms []mention, at time.Time, keys []string) float64 {
 	i := sort.Search(len(ms), func(i int) bool { return !ms[i].At.Before(at) })
-	for ; i < len(ms) && ms[i].At.Sub(at) <= responseCap; i++ {
+	for ; i < len(ms) && state.Awake(at, ms[i].At) <= responseCap; i++ {
 		for _, k := range keys {
 			if strings.Contains(ms[i].Text, k) {
-				return ms[i].At.Sub(at).Minutes()
+				return state.Awake(at, ms[i].At).Minutes()
 			}
 		}
 	}
@@ -617,7 +618,7 @@ func (sc *Scorecard) score(events []reportEvent, tr orchTranscript, in func(sess
 		if !b.After(a) {
 			return 0
 		}
-		return b.Sub(a).Minutes()
+		return state.Awake(a, b).Minutes()
 	}
 	var closeMins []float64
 	for _, e := range events {
@@ -645,7 +646,7 @@ func (sc *Scorecard) score(events []reportEvent, tr orchTranscript, in func(sess
 			endStall()
 			if d, ok := dones[id]; ok {
 				if within(e.At) {
-					closeMins = append(closeMins, e.At.Sub(d.at).Minutes())
+					closeMins = append(closeMins, state.Awake(d.at, e.At).Minutes())
 				}
 				delete(dones, id)
 			}

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/agentic-utils/ccs/internal/state"
 )
 
 // Codex subagents (spawn_agent) are threads of their own: a rollout whose
@@ -88,9 +90,10 @@ func refreshCodexSubagents(now time.Time) {
 	idx.at, idx.home = now, home
 	kids := map[string][]string{}
 	seen := map[string]bool{}
+	oldest := state.AwakeAgo(now, SubagentCallMax)
 	for _, path := range CodexRollouts() {
 		info, err := os.Stat(path)
-		if err != nil || now.Sub(info.ModTime()) >= SubagentCallMax {
+		if err != nil || !info.ModTime().After(oldest) {
 			continue
 		}
 		seen[path] = true
@@ -155,8 +158,7 @@ func CodexSubagentRunning(s CodexSubagent, parentBusy bool, now time.Time) bool 
 	if !s.Conv.CodexBusy {
 		return false
 	}
-	quiet := now.Sub(s.LastWrite)
-	return quiet < SubagentIdle || parentBusy && quiet < SubagentCallMax
+	return !state.AwakeFor(s.LastWrite, now, SubagentIdle) || parentBusy && !state.AwakeFor(s.LastWrite, now, SubagentCallMax)
 }
 
 // CodexSubagentsRunning counts parent's subagents CodexSubagentRunning says

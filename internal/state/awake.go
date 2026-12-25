@@ -229,3 +229,23 @@ func Awake(from, to time.Time) time.Duration {
 	}
 	return max(d-AsleepBetween(from, to), 0)
 }
+
+// AwakeFor: at least d of awake time lies between from and to. Asks about
+// sleep only once the wall clock says so much time has passed.
+func AwakeFor(from, to time.Time, d time.Duration) bool {
+	return to.Sub(from) >= d && Awake(from, to) >= d
+}
+
+// AwakeAgo is the time d of awake time before now, or up to 5 minutes more,
+// for judging many times against one limit.
+func AwakeAgo(now time.Time, d time.Duration) time.Time {
+	at := now.Add(-d)
+	for range 2000 { // each step goes back over some sleep: a week at most
+		short := d - Awake(at, now)
+		if short <= 0 {
+			break
+		}
+		at = at.Add(-max(short, 5*time.Minute))
+	}
+	return at
+}

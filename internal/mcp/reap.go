@@ -169,8 +169,8 @@ func firstSightHold(r TriageRow, c reapContext) string {
 	switch {
 	case !known:
 		return "ccs watch has only just seen it"
-	case !first.IsZero() && c.now.Sub(first) < ReapResumeGrace:
-		return fmt.Sprintf("ccs watch first saw it %s ago, under %s", shortAgo(max(c.now.Sub(first), 0)), shortAgo(ReapResumeGrace))
+	case !first.IsZero() && !state.AwakeFor(first, c.now, ReapResumeGrace):
+		return fmt.Sprintf("ccs watch first saw it %s ago, under %s", shortAgo(state.Awake(first, c.now)), shortAgo(ReapResumeGrace))
 	}
 	return ""
 }
@@ -390,7 +390,7 @@ func resumeHold(conv transcript.Conversation, start, now time.Time) string {
 	if !resumed {
 		return "" // a new session: its brief starts its first turn
 	}
-	ago := max(now.Sub(start), 0)
+	ago := state.Awake(start, now)
 	switch {
 	case ago < ReapResumeGrace:
 		return fmt.Sprintf("it was restarted or resumed %s ago, under %s", shortAgo(ago), shortAgo(ReapResumeGrace))

@@ -183,3 +183,28 @@ func TestAwakeOfNoTime(t *testing.T) {
 		t.Errorf("more asleep than there was: %s", d)
 	}
 }
+
+func TestAwakeForAndAgo(t *testing.T) {
+	now := time.Date(2026, 3, 2, 7, 0, 0, 0, time.UTC)
+	slept, woke := now.Add(-9*time.Hour), now.Add(-10*time.Minute)
+	old := AsleepBetween
+	t.Cleanup(func() { AsleepBetween = old })
+	AsleepBetween = func(from, to time.Time) time.Duration {
+		if from.Before(slept) {
+			from = slept
+		}
+		if to.After(woke) {
+			to = woke
+		}
+		return max(to.Sub(from), 0)
+	}
+	if AwakeFor(slept.Add(-time.Minute), now, 15*time.Minute) || !AwakeFor(slept.Add(-5*time.Minute), now, 15*time.Minute) {
+		t.Error("15m awake is 10m since the wake and 5m before the sleep")
+	}
+	if at := AwakeAgo(now, 15*time.Minute); at.Sub(slept.Add(-5*time.Minute)).Abs() > time.Minute {
+		t.Errorf("15m of awake time ago = %s", at)
+	}
+	if at := AwakeAgo(now, 5*time.Minute); !at.Equal(now.Add(-5 * time.Minute)) {
+		t.Errorf("5m of awake time ago = %s", at)
+	}
+}

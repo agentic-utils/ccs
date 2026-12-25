@@ -87,9 +87,9 @@ An orchestrator is the session `ccs orchestrator` set up, and any session that l
 
 | Line | How it is counted |
 |---|---|
-| response p50 | Minutes from an event that needs the orchestrator (`session_stalled`, `session_done`, `ready`, `merged_early`, `blocked_automerge`, and `checks_failing` or `conflicts` on a PR nobody owns) to its first message or tool call naming the session or PR. Missed: none within 4 hours. |
-| stalled minutes | `session_stalled` to `session_active` or `session_ended`, summed over its sessions and clipped to the period; the worst session named. |
-| done→close p50 | `session_done` to `session_ended`; also how many are still done at the end. |
+| response p50 | Minutes from an event that needs the orchestrator (`session_stalled`, `session_done`, `ready`, `merged_early`, `blocked_automerge`, and `checks_failing` or `conflicts` on a PR nobody owns) to its first message or tool call naming the session or PR. Missed: none within 4 hours the machine was awake. |
+| stalled minutes | `session_stalled` to `session_active` or `session_ended`, summed over its sessions and clipped to the period, less any time the machine was asleep; the worst session named. |
+| done→close p50 | `session_done` to `session_ended`; awake time too; also how many are still done at the end. |
 | your idle nudges | Your messages to it (typed in its tab or in ccs) pointing at idle sessions or PRs: "8 idle", "idle prs are piling up". Each is a failure: it should have seen them first. |
 | corrections/100 | Your messages correcting it ("no, ...", "why did you", "ask me questions", "far too many"), per 100 of your messages. The matching lines are quoted below the scorecard so a wrong match is easy to spot. |
 | hands-on calls | Its tool calls that are work it should hand off: Read, Grep, Edit or Write outside its folder, web fetches, and Bash running git, builds, code reading (grep, sed, cat), cluster or cloud commands, `gh pr diff` or job logs. `gh pr view` and `gh pr checks` are checking a claim, not work. The commonest are named. |

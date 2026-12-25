@@ -310,7 +310,7 @@ func sortSessionRows(rows []SessionRow, now time.Time) {
 // it waits on a question in its tab.
 func (r SessionRow) stuck(now time.Time) bool {
 	t, err := time.Parse(time.RFC3339, r.Since)
-	return err == nil && now.Sub(t) >= sessions.StartingGrace
+	return err == nil && state.AwakeFor(t, now, sessions.StartingGrace)
 }
 
 // startingConvs parses the conversations startingNamed names resumes from

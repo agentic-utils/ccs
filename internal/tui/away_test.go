@@ -153,7 +153,7 @@ func TestAwayWaitsForAMoment(t *testing.T) {
 		"a draft":       func(m *model) { m.chatInput.SetValue("half a thought") },
 		"a search":      func(m *model) { m.textInput.SetValue("logs") },
 		"another popup": func(m *model) { m.helpOpen = true },
-		"a prompt":      func(m *model) { m.confirmPrune = true },
+		"a prompt":      func(m *model) { m.renaming = true },
 		"a chord":       func(m *model) { m.chordX = true },
 		"the PR screen": func(m *model) { m.prScr = &prScreen{} },
 	} {

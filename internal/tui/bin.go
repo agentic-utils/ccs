@@ -1,7 +1,9 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -13,7 +15,8 @@ import (
 )
 
 // Deleting a conversation (^X D) moves it to the bin (transcript/bin.go) at
-// once; ^Z, or ccs bin later, brings it back.
+// once, and shrinking one (^X X) leaves its original there; ^Z, or ccs bin
+// later, brings either back.
 
 // deleteConversation moves conv to the bin and takes it off the list. The
 // cursor stays where it was, on the next session.
@@ -21,6 +24,10 @@ func (m *model) deleteConversation(conv transcript.Conversation) {
 	id, name := conv.SessionID, transcript.Truncate(transcript.GetTopic(conv), 40)
 	if _, starting := m.starting[id]; starting || m.isLive(id) {
 		m.errorMsg = "Not deleted: it's open in claude. Close it first (^X K)"
+		return
+	}
+	if m.shrinking[id] {
+		m.errorMsg = "Not deleted: it's still being shrunk"
 		return
 	}
 	e, err := transcript.BinConversation(conv, time.Now())
@@ -56,6 +63,86 @@ func (m *model) dropParsed(path string) {
 	transcript.ParseCacheMu.Unlock()
 }
 
+// shrunkMsg is what came of shrinking a conversation.
+type shrunkMsg struct {
+	conv  transcript.Conversation // as it was
+	entry transcript.BinEntry
+	err   error
+	undo  int // beginUndoable's id
+}
+
+var errOpenInClaude = errors.New("it's open in claude. Close it first (^X K)")
+
+// shrinkCmd shrinks conv's transcript off the UI goroutine, since a big one
+// takes seconds to read. Refused while it is open: what claude wrote meanwhile
+// would be lost.
+func (m *model) shrinkCmd(conv transcript.Conversation) tea.Cmd {
+	id := conv.SessionID
+	if m.shrinking[id] {
+		m.note("still shrinking it")
+		return nil
+	}
+	if _, starting := m.starting[id]; starting || m.isLive(id) {
+		m.errorMsg = fmt.Sprintf("Not shrunk: %v", errOpenInClaude)
+		return nil
+	}
+	m.shrinking = maps.Clone(m.shrinking)
+	if m.shrinking == nil {
+		m.shrinking = map[string]bool{}
+	}
+	m.shrinking[id] = true
+	doing := fmt.Sprintf("shrinking %q", transcript.Truncate(transcript.GetTopic(conv), 40))
+	m.note(doing + "…")
+	undo := m.beginUndoable(doing)
+	return func() tea.Msg {
+		e, err := transcript.ShrinkConversation(conv, time.Now())
+		if err == nil {
+			transcript.SweepBin(time.Now()) // the originals' size limit
+		}
+		return shrunkMsg{conv, e, err, undo}
+	}
+}
+
+// applyShrunk shows a conversation's new size and lets ^Z put the original
+// back.
+func (m *model) applyShrunk(msg shrunkMsg) tea.Cmd {
+	id, name := msg.conv.SessionID, transcript.Truncate(transcript.GetTopic(msg.conv), 40)
+	m.shrinking = maps.Clone(m.shrinking)
+	delete(m.shrinking, id)
+	state.LogActivity("shrink %s: %v", id, state.ErrOrOK(msg.err))
+	if msg.err != nil {
+		m.failUndoable(msg.undo)
+		if errors.Is(msg.err, transcript.ErrNothingToShrink) {
+			m.note(fmt.Sprintf("%q is as small as it gets", name))
+		} else {
+			m.errorMsg = fmt.Sprintf("Not shrunk: %q: %v", name, msg.err)
+		}
+		return nil
+	}
+	m.rewritten(id, msg.conv.FilePath, msg.entry.Shrunk.Size)
+	what := fmt.Sprintf("shrunk %q", name)
+	if cmd, undone := m.finishUndoable(msg.undo, what, func(*model) tea.Cmd { return restoreCmd(msg.entry) }); undone {
+		return cmd
+	}
+	m.note(fmt.Sprintf("%s: %s → %s · ^Z undo · the original is kept for %d days (ccs bin)", what,
+		transcript.FormatBytes(msg.entry.Size), transcript.FormatBytes(msg.entry.Shrunk.Size), int(transcript.OriginalKeep.Hours()/24)))
+	return nil
+}
+
+// rewritten marks a conversation whose file was replaced: its parse state (read
+// position) no longer fits, so the next read is a whole one, off the UI
+// goroutine.
+func (m *model) rewritten(id, path string, size int64) {
+	m.dropParsed(path)
+	for _, items := range [][]listItem{m.items, m.filtered} {
+		for i := range items {
+			if c := &items[i].conv; c.SessionID == id {
+				c.Size, c.TailApplied, c.ReadAt = size, true, time.Time{}
+			}
+		}
+	}
+}
+
 // restoredMsg is a conversation back from the bin, read again.
 type restoredMsg struct {
 	entry transcript.BinEntry
@@ -70,6 +157,9 @@ func restoreCmd(e transcript.BinEntry) tea.Cmd {
 		if err := e.Restore(); err != nil {
 			return restoredMsg{entry: e, err: err}
 		}
+		if e.Shrunk != nil { // still in the list
+			return restoredMsg{entry: e}
+		}
 		conv, _ := transcript.ParseConversationFile(e.Parts[0].From, time.Time{}, 0)
 		return restoredMsg{entry: e, conv: conv}
 	}
@@ -82,6 +172,11 @@ func (m *model) applyRestored(msg restoredMsg) tea.Cmd {
 	state.LogActivity("restore %s from the bin: %v", e.SessionID, state.ErrOrOK(msg.err))
 	if msg.err != nil {
 		m.errorMsg = fmt.Sprintf("Couldn't bring back %q: %v", transcript.Truncate(e.Topic, 40), msg.err)
+		return nil
+	}
+	if e.Shrunk != nil {
+		m.rewritten(e.SessionID, e.Parts[0].From, e.Size)
+		m.note(fmt.Sprintf("undid: %q has its original back, %s", transcript.Truncate(e.Topic, 40), transcript.FormatBytes(e.Size)))
 		return nil
 	}
 	m.note(fmt.Sprintf("undid: %q is back from the bin", transcript.Truncate(e.Topic, 40)))

@@ -145,7 +145,7 @@ func TestRefreshKeepsSelectionAndFilter(t *testing.T) {
 	}
 
 	// A pending question must not have its index shifted.
-	m.confirmPrune = true
+	m.renaming = true
 	next, _ = m.Update(refreshMsg{items: []listItem{mk("z", "zzz")}})
 	if len(next.(model).items) != 3 {
 		t.Error("refresh should be skipped while asking about a prune")
@@ -301,9 +301,8 @@ func TestOwnPruneResetsParseState(t *testing.T) {
 	}
 	conv, _ := transcript.ParseConversationFile(path, time.Time{}, 0)
 	m := initialModel(buildItems([]transcript.Conversation{*conv}), "", nil)
-	m.promptID = m.items[0].conv.SessionID
-	m.pruneConversation()
-	if m.errorMsg != "" {
+	m = runCmd(t, m, m.shrinkCmd(m.items[0].conv))
+	if m.errorMsg != m.noteMsg {
 		t.Fatal(m.errorMsg)
 	}
 	// Claude resumes and appends: the next live read must see it.

@@ -268,7 +268,7 @@ func TestCodexSessionsRefuseRenameDeletePrune(t *testing.T) {
 		m := initialModel(buildItems([]transcript.Conversation{conv}), "", nil)
 		m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlX})
 		m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{letter}})
-		if m.renaming || m.confirmPrune || !strings.Contains(m.errorMsg, "Codex") {
+		if m.renaming || len(m.shrinking) != 0 || !strings.Contains(m.errorMsg, "Codex") {
 			t.Errorf("^X %c: %q", letter, m.errorMsg)
 		}
 	}

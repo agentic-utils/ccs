@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -3326,6 +3327,13 @@ func pruneStream(r io.Reader, w io.Writer, opts PruneOpts) (pruneStats, error) {
 // <path>.pruned and atomically replaces path, aborting (no replace) if the
 // conversation line count would change. With write=false it only measures.
 func PruneFile(path string, write bool, opts PruneOpts) (pruneStats, error) {
+	return pruneFile(path, write, opts, nil)
+}
+
+// pruneFile is PruneFile with a step just before the shrunk file takes the
+// original's place: it gets what was saved and the new file, and an error
+// from it leaves the original as it was.
+func pruneFile(path string, write bool, opts PruneOpts, before func(pruneStats, os.FileInfo) error) (pruneStats, error) {
 	in, err := os.Open(path)
 	if err != nil {
 		return pruneStats{}, err
@@ -3352,11 +3360,40 @@ func PruneFile(path string, write bool, opts PruneOpts) (pruneStats, error) {
 	if err == nil && st.convLinesIn != st.convLinesOut {
 		err = fmt.Errorf("integrity check failed: %d conversation lines in, %d out", st.convLinesIn, st.convLinesOut)
 	}
+	if err == nil {
+		err = swapIn(in, st, tmpPath, path, before)
+	}
 	if err != nil {
 		os.Remove(tmpPath)
-		return st, err
 	}
-	return st, os.Rename(tmpPath, path)
+	return st, err
+}
+
+// swapIn puts the shrunk file in the original's place, as private as it was,
+// unless the original was written to meanwhile: those lines would be lost.
+func swapIn(in *os.File, st pruneStats, tmpPath, path string, before func(pruneStats, os.FileInfo) error) error {
+	was, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpPath, was.Mode().Perm()); err != nil {
+		return err
+	}
+	if before != nil {
+		tmp, err := os.Stat(tmpPath)
+		if err != nil {
+			return err
+		}
+		if err := before(st, tmp); err != nil {
+			return err
+		}
+	}
+	if now, err := os.Stat(path); err != nil {
+		return err
+	} else if !os.SameFile(now, was) || now.Size() != st.BytesIn {
+		return errors.New("it changed meanwhile")
+	}
+	return os.Rename(tmpPath, path)
 }
 
 // findPrunableFiles returns .jsonl files at or above minSize, largest first.

@@ -303,75 +303,6 @@ func TestIdleScreenDoesNotChange(t *testing.T) {
 	}
 }
 
-func TestPruneConversationShrinksAndUpdatesSize(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "s1.jsonl")
-	content := `{"type":"user","message":{"content":"keep"},"uuid":"u1"}` + "\n" +
-		`{"type":"file-history-snapshot","snapshot":{"data":"` + strings.Repeat("x", 4000) + `"}}` + "\n"
-	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
-		t.Fatal(err)
-	}
-	info, _ := os.Stat(path)
-
-	item := listItem{conv: transcript.Conversation{SessionID: "s1", FilePath: path, Size: info.Size(),
-		Messages: []transcript.Message{{Role: "user", Text: "keep"}}}}
-	m := initialModel([]listItem{item}, "", nil)
-	m.confirmPrune = true
-	m.promptID = m.items[0].conv.SessionID
-	m.pruneConversation()
-
-	if m.errorMsg != "" {
-		t.Fatalf("prune errored: %s", m.errorMsg)
-	}
-	if m.confirmPrune {
-		t.Error("should exit confirm mode after pruning")
-	}
-	after, _ := os.Stat(path)
-	if after.Size() >= info.Size() {
-		t.Errorf("file should shrink: %d -> %d", info.Size(), after.Size())
-	}
-	if m.items[0].conv.Size != after.Size() || m.filtered[0].conv.Size != after.Size() {
-		t.Errorf("displayed size not updated to %d (items=%d filtered=%d)", after.Size(), m.items[0].conv.Size, m.filtered[0].conv.Size)
-	}
-	data, _ := os.ReadFile(path)
-	if strings.Contains(string(data), "file-history-snapshot") {
-		t.Error("snapshot should be removed")
-	}
-	if !strings.Contains(string(data), "keep") {
-		t.Error("conversation message should be kept")
-	}
-}
-
-func TestCtrlXEntersAndCancelsPruneConfirm(t *testing.T) {
-	// Ctrl+X measures the file to preview savings, so it needs a real file.
-	dir := t.TempDir()
-	path := filepath.Join(dir, "s1.jsonl")
-	content := `{"type":"user","message":{"content":"hi"}}` + "\n" +
-		`{"type":"file-history-snapshot","snapshot":{"data":"` + strings.Repeat("x", 3000) + `"}}` + "\n"
-	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
-		t.Fatal(err)
-	}
-	info, _ := os.Stat(path)
-	item := listItem{conv: transcript.Conversation{SessionID: "s1", FilePath: path, Size: info.Size(),
-		Messages: []transcript.Message{{Role: "user", Text: "hi"}}}}
-	m := initialModel([]listItem{item}, "", nil)
-
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlX})
-	res, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
-	m = res.(model)
-	if !m.confirmPrune {
-		t.Fatalf("ctrl+x should enter prune confirm mode (err=%q)", m.errorMsg)
-	}
-	if m.pruneSaved <= 0 {
-		t.Errorf("ctrl+x should measure a positive saving, got %d", m.pruneSaved)
-	}
-	res, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	m = res.(model)
-	if m.confirmPrune {
-		t.Error("esc should cancel prune confirm")
-	}
-}
-
 func TestFormatListItemLiveMarker(t *testing.T) {
 	item := listItem{conv: transcript.Conversation{SessionID: "s1", Title: "Topic", Messages: []transcript.Message{{Role: "user", Text: "x"}}}}
 	m := initialModel([]listItem{item}, "", nil)
@@ -501,7 +432,7 @@ func TestPruneRefusedOnLiveSession(t *testing.T) {
 	m.live = map[string]bool{"s": true}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlX})
 	res, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
-	if m = res.(model); m.confirmPrune || m.errorMsg == "" {
+	if m = res.(model); len(m.shrinking) != 0 || m.errorMsg == "" {
 		t.Error("prune should be refused on a live session")
 	}
 }
@@ -517,20 +448,19 @@ func TestLiveCheckedAtConfirmAndAlwaysApplied(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := initialModel([]listItem{{conv: transcript.Conversation{SessionID: "s", FilePath: path}}}, "", nil)
-	m.confirmPrune, m.promptID = true, "s"
 
-	// Session becomes live between Ctrl+X and y: the confirm must re-check.
+	// Live since the last tick: the key itself must check again.
 	if err := os.WriteFile(filepath.Join(dir, "1.json"), []byte(fmt.Sprintf(`{"pid":%d,"sessionId":"s"}`, os.Getpid())), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	res, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
-	if m = res.(model); m.confirmPrune || m.errorMsg == "" || m.gen != 0 {
-		t.Errorf("prune confirm should be refused once the session is live (gen=%d err=%q)", m.gen, m.errorMsg)
+	m, _ = chord(m, "x")
+	if len(m.shrinking) != 0 || m.errorMsg == "" || m.gen != 0 {
+		t.Errorf("shrinking should be refused once the session is live (gen=%d err=%q)", m.gen, m.errorMsg)
 	}
 
 	// A dropped (stale) refresh still updates liveness.
 	m.gen = 5
-	res, _ = m.Update(refreshMsg{gen: 0, live: map[string]bool{"other": true}})
+	res, _ := m.Update(refreshMsg{gen: 0, live: map[string]bool{"other": true}})
 	if m = res.(model); !m.live["other"] {
 		t.Error("live should be applied even when the refresh is stale")
 	}
@@ -742,15 +672,6 @@ func TestHeaderNeverWraps(t *testing.T) {
 		if w >= 70 && (!strings.Contains(plain, "? help") || !strings.Contains(plain, "^C quit")) {
 			t.Errorf("width %d: help and quit should stay: %q", w, plain)
 		}
-	}
-}
-
-func TestPrunePromptHints(t *testing.T) {
-	m := initialModel([]listItem{{conv: transcript.Conversation{SessionID: "s", Size: 4096}}}, "", nil)
-	m.width, m.height = 140, 30
-	m.confirmPrune, m.promptID, m.pruneSaved = true, "s", 1024
-	if v := strip2(m.View()); !strings.Contains(v, "y prune  n/esc cancel") || strings.Contains(v, "[y/N]") {
-		t.Errorf("prune prompt should use the compact key hints:\n%s", v)
 	}
 }
 
@@ -1596,11 +1517,11 @@ func TestHelpStatesTheRule(t *testing.T) {
 		t.Error("^D is no longer a key of its own")
 	}
 	for _, s := range m.shortcuts() {
-		if (s[0] == "^X K" || s[0] == "^X X") && !strings.Contains(s[1], "asks first") {
+		if s[0] == "^X K" && !strings.Contains(s[1], "asks first") {
 			t.Errorf("%s can't be undone, so its help says it asks first: %q", s[0], s[1])
 		}
-		if s[0] == "^X D" && !strings.Contains(s[1], "^Z") {
-			t.Errorf("^X D asks nothing, so its help says ^Z takes it back: %q", s[1])
+		if (s[0] == "^X D" || s[0] == "^X X") && !strings.Contains(s[1], "^Z") {
+			t.Errorf("%s asks nothing, so its help says ^Z takes it back: %q", s[0], s[1])
 		}
 	}
 }

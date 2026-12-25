@@ -97,9 +97,9 @@ func TestPromptKeepsItsSessionWhenTheListMoves(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		m, _ = chord(m, "x")
-		m = resumedElsewhere(t, m, "extra-06")
-		m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
+		m, cmd := chord(m, "x")
+		m = resumedElsewhere(t, m, "extra-06") // while it is being shrunk
+		runCmd(t, m, cmd)
 		for _, f := range files {
 			b, _ := os.ReadFile(f)
 			if got, want := !strings.Contains(string(b), "file-history-snapshot"), f == path("extra-03"); got != want {

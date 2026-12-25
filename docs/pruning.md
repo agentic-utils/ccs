@@ -19,3 +19,5 @@ ccs prune --apply --no-tool-results  # keep tool results, only drop snapshot bac
 Run `ccs prune --help` for all flags.
 
 You can also prune a single conversation from the search interface: select it and press `Ctrl+X X` (with confirmation).
+
+`Ctrl+X X` in the list does the same to the selected conversation, at once, and keeps the original in the bin for 3 days, so `Ctrl+Z` or `ccs bin restore <id>` puts it back. The space is only free once the original has gone (`ccs bin empty` does it now). `ccs prune --apply` keeps no originals, which is why it asks.

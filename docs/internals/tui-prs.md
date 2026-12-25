@@ -1,0 +1,180 @@
+---
+title: The ^O popup and the PR screen
+read_before: changing ^O, ^G, or acting on a PR from the TUI
+---
+
+# The ^O popup and the PR screen
+
+## The ^O popup and PR actions: hub.go, practions.go, prdetails.go
+
+- `hub.go` - the ^O popup (`linksOpen`, `openPopup`, `closePopup`, `popKey`, `linksPopup`): one popup for everything the selected session has to open or keep, a tab each (`popTabs`: PRs, then each list, todos always, then links, then artifacts; a link tab with no rows is left out).
+- `openPopup` takes the link tabs' rows once (`linkTabs`: `prLinks`, `artifactLinks`, and `visibleLinks` less any address those two list) and opens on `popLast`, the tab last shown, else PRs, else the first tab with something in it (`tabHolds`), else todos.
+- `switchTab` keeps the tab it leaves (its filter, cursor and view in its `linkTab`, a list tab's made on first use) and loads the next into `links`, `linksInput`, `linksCursor`, `linksTop`, pointing `listPop` at a list.
+- Every tab is drawn from `linksLayout` (`linksView`: `disp`, the screen rows, a negative entry one of `heads`, the headings over a row whose `linkItem.section` or `group` starts a new one, `dispRows`, `rowOf`; `linkTabBody`; the mouse hit-tests the same layout).
+- `prLinks` puts the open PRs first, the session's own under no heading, then its children's, each child's under one naming it in full with its open count (`linkItem.group`, `childPRName`), the children with a PR ready or needing something first and those with only drafts last (`childRank`), the most recently active first among equals
+- the order is the one the popup opened with, so a status changing never moves a row from under the cursor
+- then its own merged, closed and not found (`prDone`) under `prDoneSection`
+- the children's done PRs aren't listed.
+- Tab / Shift+Tab (`stepTab`, wrapping), ←/→ while the filter is empty, and a click on the tab row (`tabRow`, `tabAt`, `linksTabRow`) switch.
+- Its size is every tab's: the screen's width less a column either side, up to `linksMaxWidth` (120) of text, and as many rows as the screen has less one above and below, with no blank rows inside the border but one either side of the rows (`linksPadTop`, `linksPadLeft`, `linksFilterRow`, `linksListRow`, which the mouse reads too).
+- ^O, Esc or a click outside close it.
+- The tab row shows each tab's count (`tabLabel`: the PRs tab's open PRs GitHub has answered for, `prOpenCount`, a list's `listTabCount`) and the cursor's place (3/25) on every tab.
+- PR actions (`practions.go`): on a PR row (`prRow`), the popup's own ^X chord (`popChord`; ccs's chords don't start while a popup is open) then M, D or C (see 1) acts as the user through `prActRun` (see 2).
+  - (1) `prPopKey`, `prActKey`, `prKeys` by the PR's state: M is `mergeKind`, judged from `Status` with the ccs depends waits taken out: merge when ready (or only optional checks failing), auto-merge while it waits on checks or GitHub, admin merge when branch protection holds it (needs you, review required, a stale approval, blocked), nothing with conflicts
+    - D draft or ready
+    - C close or reopen
+    - a draft refuses merging, a merged PR everything
+  - (2) `github.ActOnPR`, `internal/github/practions.go`: `PRAction.ArgsWith`, `gh pr merge --merge` / `--auto --merge` / `--admin --merge`, a merge commit whenever the repo allows one
+    - `--squash` or `--rebase` only when the repo turned merge commits off and the user picked one
+    - `gh pr ready [--undo]`
+    - `gh pr close|reopen`, through `PRActGH`, then `PRActLookup` asks GitHub, never the watcher, for its state straight after (again for up to `mergeCheckFor` until a merge shows): gh also says yes when a PR only joined its base's merge queue, so `PRActResult.Landing` says merged only on GitHub's word, else `LandingQueued` (`PRInfo.Queued`/`HasQueue`; Status then says `queued to merge`) or `LandingUnseen`, and the owner is told to keep its branch until it has merged
+    - then each live claim (`claimLive`, once per session) gets `PRActionText` through `SendPRNotice`, an automatic notice with `prActSender` "ccs pr action" and `PRActionNote`, never `ccsSender`/`CcsNote`, no typing
+    - a send failure is named in the note, not an error
+- Only the admin merge (in red, saying why it's held), close/reopen, and a merge or auto-merge of a PR ccs depends says waits on another, ask y/n first (`prAsk`, drawn by `prActLine` above the hint row; any key but y/n/Esc is ignored meanwhile)
+- a merge or auto-merge GitHub allows, and D, run at once (`prAsk` with no text, started by `runUnasked`, also after `applyPRMerges`).
+- O opens the PR in the browser and S selects its owning session (`prOwnerKey`, `prOwnerSession`: ^G's row, else the claims read for its details, else the watcher's `OpenedBy`, else on ^O the child row's session by `childPRName`, else the session ^O is on; a grey note when none is listed).
+- Enter on a PR row (`togglePR`, also a click) shows its details in place, and again hides them (see 1): `prNotes`, in `detailNote`'s label and value styling (#618), from the PR's record and nothing asked of GitHub: title, owner/repo#N, status (`prWhy`, in its group's colour), failing and optional failing checks, threads, review with who (`prReviewText`, the watcher's `ReviewBy`/`StaleBy`), blocked by and waits on closed, auto-merge and its method, head → base, opened by (`openedText`), owned by (see 2), how it merged (`mergedText`), created and updated (`rfcWhen`), then the link.
+  - (1) `prOpen`, `prDetailRow`
+    - `linksView` takes them as `full` via `expandPR`, so scrolling, the scrollbar and a click on its `link` line work as for a list item
+  - (2) `ownerText`: ^G's row, else `prOwnersOf`, `github.OwnersOfTarget`, claims.json and session liveness, read once a PR per popup off the UI goroutine through `prOwnersAsk`/`ownersCmd`, `prOwners`
+    - stubbed in tests
+- Branches, auto-merge's method and the times come with the reads ccs already makes: `PRInfo.HeadRef`/`BaseRef`/`AutoMerge`/`AutoMergeMethod`/`CreatedAt`/`UpdatedAt` from the batch GraphQL query's scalar fields, and the watcher's pull read (`WatchedPR.HeadRef`, `AutoMergeMethod`) through `watchedInfo`.
+- Before a merge question, the repo's merge settings (`github.LookupRepoMerges`: `repos/<owner>/<repo>` through `ghJSON`, so the rate limit and ETags apply, cached per repo for the process, a failure not kept; `CachedRepoMerges` never asks) are read off the UI goroutine when not known (`prMergesWait`, `prMergesMsg`, `applyPRMerges`; Esc stops waiting): merge commits allowed asks as before
+- off, the question says so and offers only the methods the repo allows as keys (`prAsk.methods`, `prMethodKey`: s squash, r rebase, n/Esc cancel; y isn't an answer), the admin one still red
+- never a silent fallback.
+- Settings that can't be read try a merge commit, and GitHub's refusal (`github.MergeCommitsRefused`) then offers the choice in `applyPRAct`.
+- Actions on different PRs run at once, at most `prActMax` (4) of them (`prActing`, a `prRun` by PR), each off the UI goroutine
+- `prActBusy` refuses with a note (`prActNote`), queueing nothing, a second action on a PR one is running on and any past the cap, both when the key is pressed and when a question's answer starts it (`startPRAct`).
+- While one runs its PR's row and details say what it's doing (`prWhyFor`, `prActDoing`) and so does the action line when it's highlighted
+- `applyPRAct` keeps the outcome as its PR's (`prDone`, a `prOutcome`, red on failure, a failure also marking its row `action failed`), shown while that PR's row is highlighted and cleared by the next key pressed then (`keySeen`, `shownOutcome`), so one finishing never wipes another's note or state
+- a merge-commit refusal asks then only when no other question has the keys, else it's the PR's note.
+- `applyPRAct` logs it to the activity log, and stores the fresh answer in `m.prs`, which `staleAfterAct` keeps over a watcher record or last known status older than the action (`prActedAt`).
+- The PR tab's `prActLine` (the keys for the highlighted row, letters alone mid-chord) takes two of `linksView`'s rows
+- a question or outcome is wrapped to the popup's width, never cut (`prActLines`; an outcome at most `prNoteMaxLines`, the last line pointing at the activity log, which has the whole of it), and `linksView` gives the list that many fewer rows so the hint row stays on screen.
+- Stats `tui.pr_*` (`prActStat`).
+- Tests stub `prMergesCached`/`prMergesLookup` (TestMain: merge commits allowed, GitHub never asked), `prActRun`, or `github.PRActGH`, `PRActLookup`, `SendPRNotice` and `LiveByPID`
+
+## The ^O popup's link tabs
+
+- `visibleLinks()` / `linkTabBody()` - a link tab of the ^O popup: collects the OSC 8 targets in the preview as drawn (top to bottom, each once; a link split word by word or across lines is joined back into its text), listed in the popup, which owns the keyboard (see 1).
+  - (1) ↑↓ ^P/N, enter opens and leaves it open, ^O/esc close
+    - the mouse is a shortcut for those keys (see a): the wheel moves the cursor one row a notch as ↑/↓ do (`moveLinks`), the view (`linksTop`) following only once it reaches an edge, as the session list's keys move the selection, a click on a link opens it as Enter does (`openLinkAt`), one on the scrollbar scrolls there (`scrollLinksTo`, the cursor kept in view), one in the filter box puts its cursor there, and one outside the popup closes it
+      - (a) `linksMouse`, hit-tested against `linksView`, the layout `linksPopup` draws from, at `overlayOrigin`, where `overlayCentre` puts it
+    - typing goes to its filter box, `linksInput`, an `editKey` box like the others, and `linksShown` keeps the links whose text as shown or address matches by the search's word rule, so a PR's status is searchable
+    - the list scrolls with the cursor when taller than the screen, with its scrollbar on the popup's right border
+- PR rows are `prRowLines` (prrows.go), drawn from the status at each frame
+- `linkText` is what the filter matches
+
+## How a PR reads in a list: prrows.go
+
+- `prrows.go` - how a PR reads in a list, shared by ^O's PRs tab, the PR screen (^G) and the preview's PR lines (the short title and status, `prShort`)
+- the parts `ccs prs` uses too are in `internal/github/prtext.go` (`ShortTitle`, `ShortName`, `PadTo`, `StackedPR`, `SameNumber`, `SamePR`, `PRMark`, `PRGroup`, `PRDraft`).
+- `ShortTitle` drops what a person doesn't read: `titlePrefix` (`ABC-123/feat: `, `fix(scope): `: a known conventional type, with tickets only before it; never a bare `ABC-123: `, `feat!: ` or anything else unsure) and `[DRAFT]` on a PR that is one, then capitals the first word unless it's a name in its own spelling.
+- `prShort` is `prWhyFor` in at most about 20 columns, from `github.PRInfo.ShortStatus` (worked out from `Status`'s words, so they never disagree: `2 checks failing`, or the one check's name when it fits).
+- The full title and status are in Enter's details and the filter (`prSearchText`).
+- A row on the PRs tab (`prRowLines`, `prRowDrawn` with the cursor) is mark, repo#N, title, status in columns (`prColumnsFor`, from the rows shown; the title has what the others leave and is all that's cut, a repo's name before its number by `ShortName`), or, where that would leave the title under `prTitleMin` (24), two lines (`StackedPR`, as ^G's rows always are): the title over repo#N and status.
+- Which of the two depends on the width and `linkTab.nameW` alone, so a lookup landing never changes a row's height.
+- One PR under two addresses is listed and counted once (`repeatsPR`, `SamePR`): the repo differs by case only, or by case, dots, dashes and underscores with the same number and the same creation second (a renamed repo, whose old address GitHub still answers)
+- nothing is asked of GitHub, and any other pair stays two
+
+## The PR screen's rows: board.go
+
+- `board.go` - the PR screen's rows (^G; the screen is `prscreen.go`): every open PR of yours from `github.BoardPRs` (see 1), fetched off the UI goroutine each time it opens (`boardCmd`, one at a time, `boardBusy`).
+  - (1) ccs prs's `PRsList` with its defaults: the saved watcher state's author and owner, else the gh login, asked once a process, `boardLogin`
+    - a running ccs watch's state, else `sharedFetch`, one GitHub pass per `prsFresh` across every ccs process, so opening it adds no lookups of its own
+    - when the watcher's state covers `--owner`'s owners only, the author's open PRs elsewhere are added from one author-wide `gh search prs` with no details (`outsideRows`, `sharedSearch`: at most one per `prsFresh` across every ccs process, `prs-search.json` and its lock beside the settings), as `PRRow.Outside` rows whose status says `OutsideStatus` until something looks them up
+    - `boardFetch`, stubbed in tests
+- `PRRow.Info` (json `-`, `watchedInfo` plus the merge order, `Read` the report's time when the record has none) goes into `m.prs` in `applyBoard` unless a newer answer or one from straight after an action is there (`Older`, `staleAfterAct`), so drawing (see 1) and the PR actions (`isPRTab`: ^X M/D/C/O/S as on ^O's PRs tab) read one place
+  - (1) `boardText`: status, repo#N, `boardOwner` (claims, else `opened by` the session that opened it, else `unowned`), age from `PRRow.CreatedAt`, title
+- the rows (`boardItems`) go under `boardSections` (ready, needs you, waiting, draft: `boardSection`, draft being ccs prs's `draft` status within waiting), rebuilt with the cursor kept on its PR when an answer lands.
+- drawn two rows a PR in the screen's list (`boardLines` through `github.StackedPR`: mark and short title; then repo#N, short status, owner, without `opened by`, and age; a PR also listed under another address once, `boardRepeats`), `boardText` the one-line form its filter matches.
+- `boardSession` and `prOwnerSession` find the listed session that owns a PR for ^X S.
+- `boardStatus` says where the rows came from and how old (`from ccs watch · as of`, or `no ccs watch running: ccs watch keeps this current`), or the fetch's error.
+- Session PRs keep their own 1-minute rounds (`prCmd`)
+
+## The PR screen: prscreen.go
+
+- `prscreen.go` - the PR screen (^G, `openPRScreen`, `closePRScreen`, `m.prScr`, a `prScreen`): a screen of its own (`viewScreen` draws `prScreenView` while it's open; popups still overlay it), the list (see 1) left at `prListWidth`, its scrollbar's thumb drawn on the divider, the selected PR right (`prRightPane`), following the selection with no Enter.
+  - (1) `prListPane`, `prScreenRows` filtered by `/`'s box with the search's word rule, the selection kept by address in `prScreen.sel`
+- The right pane shows the conversation or the diff (`model.prDiffView`, kept while ccs runs, so ^G reopens on the view last used), named as tabs in its heading (`prViewTabs`: the shown one underlined, reversed while the pane has the keys).
+- A focused pane: `prScreenKey` (from `Update` after the palette, while no popup is open; the ? popup over it is handled there too) owns the keyboard, so its keys are single letters, going to the list or the right pane (`prScreen.pane`): `prEitherKey` first, the keys that do the same from both (see 1), then `prListKey` (see 2) or `prPaneKey` (see 3).
+  - (1) Tab/Shift+Tab `flipPRView`, each view keeping its scroll
+    - Space/b a page, ^D/^U half, t resolved threads, n/p file and ]/[ hunk through `nextStop`, which from the conversation flip to the diff
+  - (2) ↑↓ j k ^P ^N, PgUp/PgDn, g/G, Enter/→/l the pane, / filter, r the rows again, Esc clears the filter then closes
+  - (3) ↑↓ j k a line, PgUp/PgDn, g/G, ^P/^N the previous/next PR in the same view, r, Esc/←/h back to the list
+    - the diff may scroll to its last line so the last file can sit at the top
+- ^X then M/D/C/O/S go through `prPopKey` as on ^O's PRs tab (`prRow` is `prScreen.sel` while it's open), ^O opens the PR, ^G closes from anywhere, ^T chords do nothing.
+- Selecting (see 1) puts both views at their top, shows the page saved on disk at once when none was read this run (`cachedPRPage`, `github.CachedPRPage`, no network), and `prRest` waits `previewDebounce` (`prSettledMsg`; `applyPRSettled` drops a wait for a PR the selection has left) before `prPaneFetch` (the page, and the files while the diff is shown; Enter and Tab fetch at once).
+  - (1) `selectPR`, from `moveScreen`, `openPRScreen`, `applyBoard`'s first row, and the mouse through `settlePending`, which `Update`'s MouseMsg case turns into `prRest`
+- The page (`pageLines`, memoised in `prScreen.cache` by everything it's drawn from; `buildPageLines`): `prNotes`, the description through `renderBody`, then `conversationLines` (issue comments, reviews (a COMMENTED one with no body left out), review threads (`threadLines`, resolved folded to one line until t), sorted by time, `More*` counted as "on GitHub").
+- The diff (`diffLines`, memoised in `prScreen.diffCache`, returning the lines and where each hunk and each file starts): every file in one stream, a `fileHeader` row each (`prFileStatus` letter, path, counts, a rule), its patch through `fileDiffLines` (see 1)
+  - (1) old/new line numbers from each hunk header, `hunkStart`
+    - removed red, added green, headers cyan
+    - a thread under the line its `Side`/`Line` names, one with no line at the top, one off the patch at the end
+    - no patch or over `diffMaxLines` summarised
+- `diffHeading` names the file and hunk the view's top is in (`stopIndex`).
+- GitHub (`fetchPRPage`, `fetchPRFiles`, `cachedPRPage`, `ghBackoff`, stubbed in `TestMain`): only for the selected PR once rested, on Enter, Tab or r (`pageCmd`, `filesCmd`, one at a time per PR, `prPageState`/`prFilesState` in `m.prPages`/`m.prFiles` for the run)
+- `pageCmd` skips a page held at the shared state's `UpdatedAt`, `filesCmd` files held at the page's head (`pageHead`).
+- Never polled: `prScreenFollow`, after a board answer or a PR round, reads the selected page again only when `m.prs`' `UpdatedAt` moved.
+- The title row names `github.Backoff` while GitHub is refusing.
+- `prScreenShortcuts` is its ? help
+- `prScreenMouse` the wheel (the list under the pointer moves the selection, the pane scrolls), a click on a row (the list gets the keys) and a click on the pane (it gets them)
+- on the divider the wheel moves the list and a click does nothing.
+- An update restart doesn't restore it (`screenName` stays "list")
+
+## What the PR screen reads from GitHub
+
+- `internal/github/prpage.go` - the PR screen's GitHub reads: `FetchPRPage` (see 1), `FetchPRFiles` (`ghPaged` over `pulls/N/files`, so through `ghGet`'s ETag cache, with patches) and `Backoff` (each resource `gh-limit.json` says ccs isn't asking, read only, never asking GitHub).
+  - (1) one GraphQL query, `prPageQuery`, for the body, 100 issue comments, reviews (pending ones dropped) and review threads with 50 comments each, the rest counted in `More*`
+    - saved in `pr-pages/` beside the settings (`prPageFile`, kept `prPageKeep`, `prunePRPages`) and given back unasked when the caller's `updatedAt` matches and it isn't forced
+    - a failed query returns the saved page with the error
+- Every string is cleaned with `transcript.CleanText` as it's read
+
+## Reviewing from the PR screen: prreview.go
+
+- `prreview.go` - reviewing from the PR screen: a approve, x request changes, c comment (`prReviewStart`, from `prScreenKey` before `prEitherKey`, refused with a note while `m.prPosting` holds another): on the line under the diff's cursor while the diff has the keys (see 1), else on the PR's conversation.
+  - (1) `prScreen.diffCur`, moved by ↑↓ j k PgUp/PgDn g/G in `prPaneKey` through `moveDiffCursor`, kept in view by `scrollDiff`, drawn as a yellow ▌
+    - `diffTargetAt` reads `prDiffCache.targets`, which `fileDiffLines` fills for each added (RIGHT, new line), removed (LEFT, old line) and unchanged (RIGHT) row
+    - a row that isn't code, or a head `pageHead` doesn't know, is refused with a note
+- A `prReview` in `prScreen.review` owns the keyboard (`prReviewKey`, first in `prScreenKey`): its box (`keyboardBox` returns it, so a paste lands there) takes every key but Enter (to the question; empty refused) and Esc (dropped, "not posted")
+- the question takes y (post), n (back to the box, or drops an approval) and Esc, ignoring every other key.
+- `prReviewLines`, above `prActLines` in `prFootLines`, draws the box with what it is, the question quoting the text (`transcript.CleanText`, at most four lines), or "posting".
+- `postReviewCmd` (stats `tui.pr_approve`/`pr_request_changes`/`pr_comment`/`pr_line_comment`) runs `postReview` (`github.PostReview`, stubbed in tests) off the UI goroutine
+- `applyPRReview` shows the outcome in `prActNote` (red on failure), logs kind and PR to the activity log (never the text) and reads the page again (`pageCmd` forced) so the post shows
+
+## Posting a review
+
+- `internal/github/review.go` - the PR screen's review posts as the user: `ReviewPost` (`ReviewApprove`, `ReviewChanges`, `ReviewComment`, `ReviewLine`) and its `Args`, one `gh api <path> -X POST` with the path at args[1] for `ghResource` and every value its own raw `-f` field (`line` a typed `-F`), so the text is never read as a file or by a shell: approve and request changes `pulls/N/reviews` with `event`, a comment `issues/N/comments`, a line comment `pulls/N/comments` with `commit_id`, `path`, `line`, `side`
+- an empty body (but an approval's), a line comment missing its file, line, side or commit, or an address that isn't a PR's is refused before gh runs.
+- `PostReview` runs it through `ghCall`, so the back-off holds it, and its error carries GitHub's refusal, cleaned and cut, never the body
+
+## Marking and merging several PRs: prbatch.go
+
+- `prbatch.go` - marking ready PRs and merging them after one question, in ^O's PRs tab and the PR screen.
+- Marks are `m.prMarks` (by address; dropped by `closePopup`, `closePRScreen`, `y`, and `takeActInfo` once a PR has ended), set only by a key: ^O Space on an empty filter or ^X Space (`markPR`: `github.MergeReady`, ready whatever ccs depends says; a note says why not), ^X A (`markAllReady` over `markRows`, the rows shown whose Status is ready; all marked already unmarks them)
+- the PR screen `m` and `M`.
+- `markCell` draws `*` in the column after the cursor's, `markedText` the count in the tab label and the screen's title, `markHints` the line over `prActHints` (which leaves M out while there are marks).
+- ^X M with marks (`prPopKey`, `startBatch`; refused while a PR action runs) opens `m.prBatch`, a popup over either (last in `overPopups`; `batchKey` owns the keyboard, ahead of the palette), in four phases: planning (`prPlanMerges`, off the UI goroutine, stubbed in tests; Esc drops it, and a plan for a closed popup is ignored), asking (see 1), running (see 2) and done (the results until Enter/Esc, behind the same grace).
+  - (1) `batchText` lists each PR's name, base and title, wrapped, never cut
+    - y counts only `updateKeyGrace` after `shown` and once `batchLayout.atEnd`, else it scrolls on
+    - n/Esc keeps the marks
+  - (2) `github.StartMerges`, `batchWait` → `prBatchMsg` per change, each merged PR's status through `takeActInfo`
+    - Esc is `Stop`
+- `batchBlocker` holds updates while the popup is open (`updateBlocker`; an install asked for by hand restarts once it's closed), and `finishMerges` (cli.go, at every exit, from `activeMerges`) stops what hasn't started, waits for what gh is merging and prints each outcome.
+- Another screen can offer it by giving `prRow` and `markRows` its rows and calling `markPR`, `markAllReady` and `startBatch`
+
+## The batch merge itself
+
+- `internal/github/mergebatch.go` - the merging behind it, with no drawing: `PlanMerges(urls)` asks GitHub about them all (`MergeLookup`, never the watcher; again while mergeability is `settling`, every `mergeCheckEvery` for at most `mergeCheckFor`) and gives a `MergePlan`: `PRs` in merge order (`MergeItem`: title, base, head, `After`) and `Left` with why (see 1).
+  - (1) not ready, no merge commits in its repo by `mergeSettings` (settings that can't be read don't leave it out), or `waitsOn` something not in the plan, so also whatever waits on that
+- `StartMerges(plan, max)` returns a `MergeRun` (`Progress`, `Changed`, `Done`, `Stop`): one PR at a time per repo, repos at once up to max, a PR after its `After` have merged and skipped if one didn't.
+- `mergeOne` rechecks each just before (`recheck`: open, the head and base listed, ready, `stillWaits`), then runs `ActMerge.ArgsWith(url, MethodMerge)` with `--match-head-commit` through `PRActGH`, never another method, --auto or --admin (once more when GitHub says the base branch was modified).
+- `confirm` takes GitHub's word over gh's: merged only when the PR says MERGED, also after an error or timeout
+- one that joined its base's merge queue is `MergeInQueue` (a PR that must merge after it is skipped)
+- then `tellOwners`, as for one merge.
+- Each start and outcome goes to the activity log from the run itself
+
+## Rules from elsewhere
+
+- Scrollbars, popups drawn over a screen, and the mouse follow [tui-core.md](tui-core.md).
+- The ^O popup's list tabs are in [lists.md](lists.md), and how a PR's status is decided in [github.md](github.md).

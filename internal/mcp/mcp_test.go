@@ -194,6 +194,35 @@ func TestMCPSearchFilters(t *testing.T) {
 	}
 }
 
+// search_sessions reads its words by the list's rule: any order, quotes
+// exactly, a pattern only with a pattern symbol, and words in different
+// messages only when no message has them all.
+func TestMCPSearchRule(t *testing.T) {
+	msg := func(id string, texts ...string) transcript.Conversation {
+		c := transcript.Conversation{SessionID: id, LastTimestamp: "2026-10-09T00:00:00Z"}
+		for _, s := range texts {
+			c.Messages = append(c.Messages, transcript.Message{Role: "user", Text: s})
+		}
+		return c
+	}
+	convs := []transcript.Conversation{msg("both", "the table is too big, shrink it"), msg("split", "resize main.go", "then backfill"), msg("other", "mainXgo")}
+	for _, tc := range []struct{ q, want, say string }{
+		{"shrink table", "both", "1 matching messages"},
+		{`"shrink table"`, "", "No sessions match"},
+		{"backfill resize", "split", "No one message has all of these words"},
+		{"main.go", "split", "1 sessions match"},
+		{"shrink|nothing", "both", "1 sessions match"},
+	} {
+		got, err := mcpSearch(convs, nil, tc.q, 5)
+		if err != nil || !strings.Contains(got, tc.say) || tc.want != "" && !strings.Contains(got, "session "+tc.want+" ") {
+			t.Errorf("%q: %v\n%s", tc.q, err, got)
+		}
+	}
+	if _, err := mcpSearch(convs, nil, "(a|", 5); err == nil || !strings.Contains(err.Error(), "invalid pattern") {
+		t.Errorf("a broken pattern: %v", err)
+	}
+}
+
 // search_sessions reads a query as the list does: only spaces is as empty
 // as no query, and spaces around the words change nothing.
 func TestMCPSearchTrimsSpaces(t *testing.T) {

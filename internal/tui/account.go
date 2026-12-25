@@ -474,10 +474,13 @@ func (m model) filterHint(w int) string {
 	}
 	if p := patternFor(sessionQuery(m.searchQuery()).Free()); p != nil {
 		if p.err != nil {
-			return "\033[31m" + transcript.Truncate("Invalid regex: "+strings.TrimPrefix(p.err.Error(), "error parsing regexp: "), w) + "\033[0m"
+			return "\033[31m" + transcript.Truncate("Invalid pattern: "+strings.TrimPrefix(p.err.Error(), "error parsing regexp: "), w) + "\033[0m"
 		}
 	}
 	key, values := transcript.PendingFilter(m.textInput.Value())
+	if key == "" && m.apart {
+		return "\033[90m" + transcript.Truncate("no one message has all of these words", w) + "\033[0m"
+	}
 	if key == "" {
 		return ""
 	}

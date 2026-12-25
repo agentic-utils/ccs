@@ -754,14 +754,17 @@ func TestPrunePromptHints(t *testing.T) {
 	}
 }
 
-func TestSearchSpaceIsLiteral(t *testing.T) {
+func TestSearchWordsInAnyOrder(t *testing.T) {
 	c := transcript.Conversation{SessionID: "a", Title: "self-revoke", Messages: []transcript.Message{{Text: "revoke then self"}}}
 	m := initialModel(buildItems([]transcript.Conversation{c}), "self revoke", nil)
-	if len(m.filtered) != 0 || countHits(c, "self revoke") != 0 || highlight("revoke then self", "self revoke") != "revoke then self" {
-		t.Fatal("space became a word separator")
+	if len(m.filtered) != 1 || m.filtered[0].rank != 0 || countHits(c, "self revoke") != 1 || strings.Count(highlight("revoke then self", "self revoke"), "\033[43;30m") != 2 {
+		t.Fatal("both words, in any order")
 	}
-	if len(search(&m, "self.revoke")) != 1 {
-		t.Fatal("dot must match dash")
+	if len(search(&m, `"self revoke"`)) != 1 || countHits(c, `"self revoke"`) != 0 { // the name's dash reads as a space
+		t.Fatal("in quotes, only as written")
+	}
+	if len(search(&m, "self.revoke")) != 0 {
+		t.Fatal("a dot is a dot")
 	}
 }
 
@@ -770,9 +773,18 @@ func TestWordsMustShareAMessage(t *testing.T) {
 		{SessionID: "split", Title: "x", Messages: []transcript.Message{{Role: "user", Text: "revoke check"}, {Role: "user", Text: "self it"}}},
 		{SessionID: "together", Title: "y", Messages: []transcript.Message{{Role: "user", Text: "revoke your own access, self service"}}},
 	}
-	m := initialModel(buildItems(convs), "revoke.*self", nil)
-	if len(m.filtered) != 1 || m.filtered[0].conv.SessionID != "together" {
-		t.Errorf("words in different messages shouldn't match (HITS would be 0): %v", m.filtered)
+	m := initialModel(buildItems(convs), "self revoke", nil)
+	if len(m.filtered) != 1 || m.filtered[0].conv.SessionID != "together" || m.filterHint(60) != "" {
+		t.Errorf("a message with both words leaves out words in different messages: %v", m.filtered)
+	}
+	// None has them all: a conversation with them in different messages is
+	// better than nothing, and the search row says so.
+	m = initialModel(buildItems(convs), "check self", nil)
+	if len(m.filtered) != 1 || m.filtered[0].conv.SessionID != "split" || m.hitCount(m.filtered[0]) != 2 || !strings.Contains(m.filterHint(60), "no one message has all") {
+		t.Errorf("apart: %v, hint %q", m.filtered, m.filterHint(60))
+	}
+	if search(&m, "check"); m.apart || m.filterHint(60) != "" {
+		t.Error("one word is never apart")
 	}
 	m = initialModel(buildItems(convs), "revoke", nil)
 	if len(m.filtered) != 2 {
@@ -795,7 +807,7 @@ func TestSearchSubstringAndRanking(t *testing.T) {
 	if strings.Join(got, ",") != "inside,apart" {
 		t.Fatal(got)
 	}
-	if h := highlight("itself self", "self"); strings.Count(h, "\033[43;30m") != 2 {
+	if h := highlight("itself self", "self"); strings.Count(h, "\033[43;30m") != 1 { // from the start of a word
 		t.Fatal(h)
 	}
 	search(&m, "self.*revoke")

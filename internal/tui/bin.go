@@ -15,8 +15,8 @@ import (
 )
 
 // Deleting a conversation (^X D) moves it to the bin (transcript/bin.go) at
-// once, and shrinking one (^X X) leaves its original there; ^Z, or ccs bin
-// later, brings either back.
+// once, and shrinking one (^X X) leaves its original there; ^Z, or the bin
+// popup (^T Z, binpopup.go) or ccs bin later, brings either back.
 
 // deleteConversation moves conv to the bin and takes it off the list. The
 // cursor stays where it was, on the next session.
@@ -49,8 +49,9 @@ func (m *model) deleteConversation(conv transcript.Conversation) {
 	m.cursor = max(min(m.cursor, len(m.filtered)-1), 0)
 
 	what := fmt.Sprintf("deleted %q", name)
-	m.didUndoable(what, func(m *model) tea.Cmd { return restoreCmd(e) })
-	m.note(fmt.Sprintf("%s · ^Z undo · in the bin for %d days (ccs bin)", what, state.BinDays()))
+	m.didUndoable(what, func(m *model) tea.Cmd { return m.bringBack(e) })
+	m.undos[len(m.undos)-1].bin = e.Dir
+	m.note(fmt.Sprintf("%s · ^Z undo · in the bin (^T Z) for %d days", what, state.BinDays()))
 }
 
 // dropParsed forgets a transcript ccs has just moved or rewritten, and any
@@ -121,10 +122,15 @@ func (m *model) applyShrunk(msg shrunkMsg) tea.Cmd {
 	}
 	m.rewritten(id, msg.conv.FilePath, msg.entry.Shrunk.Size)
 	what := fmt.Sprintf("shrunk %q", name)
-	if cmd, undone := m.finishUndoable(msg.undo, what, func(*model) tea.Cmd { return restoreCmd(msg.entry) }); undone {
+	if cmd, undone := m.finishUndoable(msg.undo, what, func(m *model) tea.Cmd { return m.bringBack(msg.entry) }); undone {
 		return cmd
 	}
-	m.note(fmt.Sprintf("%s: %s → %s · ^Z undo · the original is kept for %d days (ccs bin)", what,
+	for i := range m.undos {
+		if m.undos[i].id == msg.undo {
+			m.undos[i].bin = msg.entry.Dir
+		}
+	}
+	m.note(fmt.Sprintf("%s: %s → %s · ^Z undo · the original is in the bin (^T Z) for %d days", what,
 		transcript.FormatBytes(msg.entry.Size), transcript.FormatBytes(msg.entry.Shrunk.Size), int(transcript.OriginalKeep.Hours()/24)))
 	return nil
 }
@@ -148,6 +154,17 @@ type restoredMsg struct {
 	entry transcript.BinEntry
 	conv  *transcript.Conversation
 	err   error
+}
+
+// bringBack brings e back from the bin: ^Z, or Enter in the bin popup. An
+// original is refused while its conversation is open: claude would go on
+// writing to the file it replaces.
+func (m *model) bringBack(e transcript.BinEntry) tea.Cmd {
+	if _, starting := m.starting[e.SessionID]; e.Shrunk != nil && (starting || m.isLive(e.SessionID)) {
+		m.errorMsg = fmt.Sprintf("Original not put back: %v", errOpenInClaude)
+		return nil
+	}
+	return restoreCmd(e)
 }
 
 // restoreCmd brings e back from the bin, off the UI goroutine: a big
@@ -174,12 +191,13 @@ func (m *model) applyRestored(msg restoredMsg) tea.Cmd {
 		m.errorMsg = fmt.Sprintf("Couldn't bring back %q: %v", transcript.Truncate(e.Topic, 40), msg.err)
 		return nil
 	}
+	m.broughtBack(e.Dir)
 	if e.Shrunk != nil {
 		m.rewritten(e.SessionID, e.Parts[0].From, e.Size)
-		m.note(fmt.Sprintf("undid: %q has its original back, %s", transcript.Truncate(e.Topic, 40), transcript.FormatBytes(e.Size)))
+		m.note(fmt.Sprintf("%q has its original back, %s", transcript.Truncate(e.Topic, 40), transcript.FormatBytes(e.Size)))
 		return nil
 	}
-	m.note(fmt.Sprintf("undid: %q is back from the bin", transcript.Truncate(e.Topic, 40)))
+	m.note(fmt.Sprintf("%q is back from the bin", transcript.Truncate(e.Topic, 40)))
 	m.gen++ // a scan under way may have looked before it was back
 	if msg.conv == nil {
 		return m.startRefresh(true)

@@ -1287,6 +1287,7 @@ func TestEveryChordHasAHint(t *testing.T) {
 		func(m *model) { m.orchOffer, m.orchSince = &orchestratorPlan{}, time.Now() },
 		func(m *model) { m.paletteOpen = true },
 		func(m *model) { m.openDecisions() },
+		func(m *model) { m.openBin() },
 		func(m *model) { m.prBatch = &prBatch{urls: []string{hubPR}} },
 		func(m *model) { m.back = &sendBack{to: "s"} },
 	}

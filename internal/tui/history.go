@@ -135,6 +135,7 @@ type undoStep struct {
 	// wanted: it is taken back as soon as it is done.
 	id           int
 	busy, wanted bool
+	bin          string // the bin entry it would bring back (its Dir), "" for none
 }
 
 // undoSettle: a change that failed leaves the undo list by itself, so for this
@@ -165,7 +166,7 @@ func (m *model) finishUndoable(id int, what string, undo func(m *model) tea.Cmd)
 		m.undos = slices.Delete(m.undos, i, i+1)
 		return undo(m), true
 	}
-	m.undos[i] = undoStep{what: what, at: time.Now(), undo: undo}
+	m.undos[i] = undoStep{what: what, at: time.Now(), undo: undo, id: id}
 	return nil, false
 }
 
@@ -262,4 +263,14 @@ func (m *model) undoKey() tea.Cmd {
 	}
 	m.undos = slices.Delete(m.undos, i, i+1)
 	return u.undo(m)
+}
+
+// broughtBack forgets the change whose bin entry (dir) is back already, by the
+// bin popup: ^Z has nothing left to undo there.
+func (m *model) broughtBack(dir string) {
+	n := len(m.undos)
+	m.undos = slices.DeleteFunc(slices.Clone(m.undos), func(u undoStep) bool { return u.bin == dir })
+	if len(m.undos) != n {
+		m.undoMoved = time.Now()
+	}
 }

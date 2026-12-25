@@ -417,6 +417,9 @@ Key bindings:
                   Enter opens it in the PR screen. What you deal with leaves
                   the list and the next is selected. Esc goes back to where
                   you were; Ctrl+T Y closes it staying on that session
+  Ctrl+T Z        The bin: the conversations you deleted and the originals of
+                  shrunk ones, while they are kept. Type to filter, Enter
+                  brings one back
 
  ccs
   Ctrl+R          Refresh sessions, PRs and allowance now; check for an update

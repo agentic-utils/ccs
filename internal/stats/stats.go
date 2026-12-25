@@ -123,6 +123,7 @@ var Registry = []Info{
 	{"tui.pin", "^X P pin or unpin"},
 	{"tui.pin_move", "Alt+Up/Down move a pinned session"},
 	{"tui.lists", "^O: show one of the session's lists (its tab)"},
+	{"tui.bin", "^T Z: open the bin"},
 	{"tui.undo", "^Z undo the last change made without asking"},
 	{"tui.history_back", "Alt+Left on an empty box: back to the session selected before"},
 	{"tui.history_forward", "Alt+Right on an empty box: forward again after going back"},

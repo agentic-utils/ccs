@@ -351,15 +351,11 @@ func TestPRScreenPaneKeys(t *testing.T) {
 	if m.prScr.pane || m.prScr.pageScroll != 0 || !m.prMarks[boardReady] {
 		t.Fatalf("space on the list marks, never scrolls: pane %v scroll %d marks %v", m.prScr.pane, m.prScr.pageScroll, m.prMarks)
 	}
-	in, _ := key(m, tea.KeyMsg{Type: tea.KeyEnter})
-	if in, _ = key(in, runes(" ")); !in.prScr.pane || in.prScr.pageScroll == 0 {
-		t.Fatalf("space in the pane reads a page on: pane %v scroll %d", in.prScr.pane, in.prScr.pageScroll)
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m, _ = key(m, runes(" ")); !m.prScr.pane || m.prScr.pageScroll == 0 {
+		t.Fatalf("space in the pane reads a page on: pane %v scroll %d", m.prScr.pane, m.prScr.pageScroll)
 	}
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc}) // back from the pane, if it shares the screen
-	if m.prScr == nil {
-		m = openBoardKey(t, m)
-	}
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlD})
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc}) // the list has the keys again
 	m, _ = key(m, runes("b"))
 	if m.prScr.pageScroll != 0 {
 		t.Errorf("b back up: %d", m.prScr.pageScroll)

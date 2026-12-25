@@ -18,7 +18,7 @@ read_before: changing how a session is judged busy, idle, stalled or done, reapi
 - each live session in one bucket, plus, in `TriageRows` only (not ccs watch's events, reaping or `orchestrator-report`), a row per launch still starting (see 1): past `sessions.StartingGrace` (30s) waiting_on_user, "stuck before registering: answer it in its tab", else working, status `starting`, no session id, its parent from the launch record
   - (1) `withStarting`, `startingTabs`: `sessions.StartingTabs`, every launch folder whose `starting` marker `startingOnWith` still holds, one `registeredTTYs` scan for all
     - `StartingTab.Kind` from its launcher's last exec line, `launchKind`
-- tested in order by `classify` (see 1), the reason quoting the deciding sentence of its last message (`matched`; `asksToRun`, `waitsOnYou` through `addressed`, which skips a `tell me when` after `will`/`'ll`/`to` (`notAddressed`), `notForYou` and `waitsExternal` (waiting_on_external, "says: ..."), `saysFinished`/`saysNotFinished`/`pendingDone`)
+- tested in order by `classify` (see 1), the reason quoting the deciding sentence of its last message (`matched`; `asksToRun` and `waitsOnYou` in `handsover.go`, each match read in its clause by `handsOver`, which skips negated, quoted, past and described ones, so a new phrase goes in with made-up sentences for both sides in `TestHandsOver`; `notForYou` and `waitsExternal` (waiting_on_external, "says: ..."), `saysFinished`/`saysNotFinished`/`pendingDone`)
   - (1) waiting_on_user, working, waiting_on_external, done, stalled, idle
     - `bucketOrder` lists them
     - a `shell` status is Claude Code's idle with a background shell, never working

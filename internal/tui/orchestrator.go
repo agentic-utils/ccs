@@ -566,7 +566,7 @@ func runOrchestrator(args []string, stdin io.Reader, stdout, stderr io.Writer, i
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
-		return 2
+		return state.ParseExit(err)
 	}
 	if fs.NArg() > 0 {
 		fs.Usage()

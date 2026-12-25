@@ -1036,7 +1036,7 @@ func RunAdopt(args []string, stdout, stderr io.Writer) int {
 			to = strings.TrimPrefix(a, "--to=")
 		case strings.HasPrefix(a, "-") || name != "":
 			fmt.Fprintln(stderr, usage)
-			return 2
+			return state.UsageExit(a)
 		default:
 			name = a
 		}

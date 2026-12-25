@@ -958,7 +958,7 @@ func RunReport(args []string, stdout, stderr io.Writer) int {
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
-		return 2
+		return state.ParseExit(err)
 	}
 	now := time.Now()
 	cards, err := BuildReport(ReportOpts{From: now.Add(-*since), To: now, Orchestrator: *name, Now: now})

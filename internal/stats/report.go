@@ -12,6 +12,8 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+
+	"github.com/agentic-utils/ccs/internal/state"
 )
 
 // Row is one feature's use in the files kept.
@@ -169,7 +171,7 @@ Nothing is ever sent anywhere. Off: ccs stats --off, or CCS_NO_STATS=1.
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
-		return 2
+		return state.ParseExit(err)
 	}
 	if *off && *on {
 		fmt.Fprintln(stderr, "ccs stats: --off or --on, not both")

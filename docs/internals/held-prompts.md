@@ -59,10 +59,10 @@ read_before: changing how a permission prompt or question is held, drawn or answ
     - no T: the menu is in its tab too
 - The bottom pane takes the keys once focused (see 1).
   - (1) `heldFocus`: Enter or a click on the selected session, or `autoSelect`
-    - `heldPaneKey`: a question's menu takes the arrows, Enter and Esc (Esc at its first question leaves for the search, progress kept)
+    - `heldPaneKey`: a question's menu takes the arrows, Enter and Esc (Esc leaves for the list at any step, progress kept)
     - a permission prompt's menu takes the arrows, Enter and Esc the same way
     - ^P/^N always move the list, and PgUp/PgDn do unless they scroll the review or a preview taller than its box
-    - every other key is the pane's
+    - any other key does nothing, unless it has a job of its own (`elsewhere`, see [keys.md](keys.md))
 - `autoSelect` (see 1) selects the session and focuses a held prompt behind `heldGuard`/`heldGuardGap`, which drop keys still being typed (`heldAutoAt`, the key before from `prevKey`).
   - (1) only with ^T A on and its target ccs or both, `focusInCCS`: off, nothing is ever selected for you
     - held prompts oldest first by `HeldPrompt.At`

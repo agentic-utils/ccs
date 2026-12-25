@@ -458,7 +458,8 @@ Key bindings:
                   question's Other… row is a text field: with ❯ on it, type
                   your own answer; n notes the highlighted option (and, in a
                   single-select question, chooses it). A preview taller than
-                  its box scrolls with PgUp/PgDn (the wheel over it too)
+                  its box scrolls with PgUp/PgDn (the wheel over it too).
+                  Any other key does nothing: to search, Esc, then type
   Tab             Select the next session that needs you, most urgent first: a held
                   question, menu or prompt; then one that asked you something;
                   then one that is stuck (an error, or one endless command);

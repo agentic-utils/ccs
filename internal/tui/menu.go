@@ -14,8 +14,8 @@ package tui
 // back a question keeping the answers. One question is sent as soon as
 // it's answered; several end on a review (Enter submits, Esc goes back).
 // The menu takes these keys as soon as its session is selected with the
-// search empty (held.go, heldKeysActive); any other key goes to the
-// search, except on the Other… row. A stray key never answers an unread
+// search empty (held.go, heldKeysActive); any other key does nothing
+// (stray.go). A stray key never answers an unread
 // question: Enter, a digit, Space and letters for the field do nothing
 // for menuFresh after a question first shows.
 
@@ -126,7 +126,7 @@ func (m model) heldShown() (mcp.HeldPrompt, bool) {
 }
 
 // menuKey handles a key on a held question menu. done is false for a key
-// the menu doesn't use, which goes to the search instead, and for Esc with
+// the menu doesn't use (heldPaneKey says what becomes of it) and for Esc with
 // no note box open, which leaves the menu.
 func (m *model) menuKey(h mcp.HeldPrompt, name, k string, msg tea.KeyMsg) (tea.Cmd, bool) {
 	mn := m.menuFor(h)
@@ -235,7 +235,7 @@ func (m *model) menuKey(h mcp.HeldPrompt, name, k string, msg tea.KeyMsg) (tea.C
 		mn.picks[mn.step], mn.other[mn.step] = []int{mn.cursor}, ""
 		return m.menuNext(h, name, mn), true
 	default:
-		return nil, false // not the menu's: the search takes it
+		return nil, false // not the menu's
 	}
 	mn.syncOther(q)
 	return nil, true

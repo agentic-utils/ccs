@@ -433,7 +433,7 @@ func (m model) needsKey(k string, msg tea.KeyMsg) (model, tea.Cmd, bool) {
 	case "^t y":
 		m.closeNeeds(true)
 		return m, nil, true
-	case "ctrl+c", "ctrl+g", "ctrl+l", "ctrl+r":
+	case "ctrl+c", "ctrl+g", "ctrl+l", "ctrl+r", "ctrl+z":
 		return m, nil, false
 	case "ctrl+p", "ctrl+n", "up", "down", "tab", "shift+tab":
 		m.errorMsg = ""

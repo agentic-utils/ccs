@@ -34,6 +34,7 @@ type serveStatusMsg struct{ st mcp.ServiceStatus }
 type serveDoneMsg struct {
 	text string
 	err  error
+	undo int // beginUndoable's id, 0 when it can't be taken back
 }
 
 // serveCheckCmd reads the agent's state off the UI goroutine, at most every
@@ -50,7 +51,7 @@ func (m *model) serveCheckCmd() tea.Cmd {
 var serveURL = mcp.ServeURL
 
 // serveKey is ^T V W: the setup popup when there's no agent (serve_setup.go),
-// the QR popup while it runs (S there asks y/n and stops it, E edits its
+// the QR popup while it runs (S there stops it, E edits its
 // setup), else it starts it.
 func (m *model) serveKey() tea.Cmd {
 	if !m.serve.Installed { // read it now: the last check may be old
@@ -64,17 +65,19 @@ func (m *model) serveKey() tea.Cmd {
 		m.openServeQR()
 		return nil
 	}
+	return startServeCmd
+}
+
+func stopServeCmd(undo int) tea.Cmd {
 	return func() tea.Msg {
-		text, err := startServe()
-		return serveDoneMsg{text, err}
+		text, err := stopServe()
+		return serveDoneMsg{text: text, err: err, undo: undo}
 	}
 }
 
-func stopServeCmd() tea.Cmd {
-	return func() tea.Msg {
-		text, err := stopServe()
-		return serveDoneMsg{text, err}
-	}
+func startServeCmd() tea.Msg {
+	text, err := startServe()
+	return serveDoneMsg{text: text, err: err}
 }
 
 // applyServe handles the agent's messages.
@@ -83,13 +86,24 @@ func (m *model) applyServe(msg tea.Msg) tea.Cmd {
 	case serveStatusMsg:
 		m.serve, m.serveChecking, m.serveCheckedAt = msg.st, false, time.Now()
 	case serveDoneMsg:
-		if msg.err != nil {
+		var again tea.Cmd
+		switch {
+		case msg.err != nil:
+			m.failUndoable(msg.undo)
 			m.errorMsg = msg.err.Error()
-		} else {
+		case msg.undo != 0:
+			var undone bool
+			if again, undone = m.finishUndoable(msg.undo, "stopped ccs serve", func(m *model) tea.Cmd {
+				m.note("undid: starting ccs serve again")
+				return startServeCmd
+			}); !undone {
+				m.note(msg.text + " · ^Z undo")
+			}
+		default:
 			m.note(msg.text)
 		}
 		m.serveCheckedAt = time.Time{} // read it again at once
-		return m.serveCheckCmd()
+		return tea.Batch(m.serveCheckCmd(), again)
 	}
 	return nil
 }
@@ -109,11 +123,12 @@ func (m *model) openServeQR() {
 }
 
 // serveQRKey handles a key while the ^T V W popup is open: S stops ccs serve
-// (after the usual y/n), esc or ^T V closes it.
+// (^Z starts it again), esc or ^T V closes it.
 func (m model) serveQRKey(k string) (tea.Model, tea.Cmd) {
 	switch k {
 	case "s", "S":
-		m.serveQROpen, m.confirmServeStop = false, true
+		m.serveQROpen = false
+		return m, stopServeCmd(m.beginUndoable("stopping ccs serve"))
 	case "e", "E":
 		m.serveQROpen = false
 		m.editServeSetup()

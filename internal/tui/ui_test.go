@@ -1465,7 +1465,7 @@ func TestCtrlDEditsTheBoxes(t *testing.T) {
 	}
 }
 
-func TestStopAsksFirstAndRefusesWhatItCantStop(t *testing.T) {
+func TestStopAsksMidTurnAndRefusesWhatItCantStop(t *testing.T) {
 	m := chatModel(t)
 	m.cursor = slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == "idle" })
 	m, cmd := chord(m, "k")
@@ -1473,9 +1473,10 @@ func TestStopAsksFirstAndRefusesWhatItCantStop(t *testing.T) {
 		t.Errorf("^X K on a session not running asks nothing: %q", m.errorMsg)
 	}
 	m.cursor = slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == "live" })
+	m.chatStatus = map[string]sessions.SessionStat{"live": {Status: "busy"}}
 	m, _ = chord(m, "k")
 	if m.confirmStop != "live" || !m.prompting() {
-		t.Fatal("^X K on a live session in a tab asks first")
+		t.Fatal("^X K on a session in the middle of a turn asks first")
 	}
 	for _, k := range []tea.KeyMsg{{Type: tea.KeyDown}, {Type: tea.KeyRunes, Runes: []rune("x")}} {
 		if m, cmd = key(m, k); cmd != nil || m.confirmStop != "live" {
@@ -1518,10 +1519,7 @@ func TestHelpStatesTheRule(t *testing.T) {
 		t.Error("^D is no longer a key of its own")
 	}
 	for _, s := range m.shortcuts() {
-		if s[0] == "^X K" && !strings.Contains(s[1], "asks first") {
-			t.Errorf("%s can't be undone, so its help says it asks first: %q", s[0], s[1])
-		}
-		if (s[0] == "^X D" || s[0] == "^X X") && !strings.Contains(s[1], "^Z") {
+		if (s[0] == "^X D" || s[0] == "^X K" || s[0] == "^X X") && !strings.Contains(s[1], "^Z") {
 			t.Errorf("%s asks nothing, so its help says ^Z takes it back: %q", s[0], s[1])
 		}
 	}

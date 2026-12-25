@@ -94,22 +94,20 @@ func TestServeChord(t *testing.T) {
 		t.Error("^T V closes the popup")
 	}
 	m.width, m.height = 160, 30
-	// s in the popup asks first; n keeps it, y stops it.
+	// s in the popup stops it at once, and ^Z starts it again.
 	m, _ = serveW(m)
 	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
-	if cmd != nil || m.serveQROpen || !m.confirmServeStop || !strings.Contains(strip2(m.View()), "Stop ccs serve?") {
-		t.Fatalf("stopping asks first")
+	if cmd == nil || m.serveQROpen || m.prompting() {
+		t.Fatalf("stopping asks nothing")
 	}
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("n")})
-	if m.confirmServeStop || stopped != 0 {
-		t.Errorf("n keeps it running")
-	}
-	m, _ = serveW(m)
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
-	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
 	m = run(m, cmd)
-	if stopped != 1 || m.confirmServeStop || !strings.Contains(m.errorMsg, "stopped ccs serve") {
-		t.Errorf("y stops it: stopped %d, %q", stopped, m.errorMsg)
+	if stopped != 1 || !strings.Contains(m.noteMsg, "stopped ccs serve · ^Z undo") {
+		t.Errorf("s stops it: stopped %d, %q", stopped, m.errorMsg)
+	}
+	m, cmd = ctrlZ(m)
+	m = run(m, cmd)
+	if started != 2 || !strings.Contains(m.noteMsg, "started ccs serve") {
+		t.Errorf("^Z starts it: %d, %q", started, m.errorMsg)
 	}
 
 	// A failure is shown as an error, not a note.

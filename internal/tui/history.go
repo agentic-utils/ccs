@@ -172,6 +172,9 @@ func (m *model) finishUndoable(id int, what string, undo func(m *model) tea.Cmd)
 // failUndoable: the work came to nothing, so there is nothing to take back.
 // It reports whether ^Z was pressed meanwhile.
 func (m *model) failUndoable(id int) (wanted bool) {
+	if id == 0 { // nothing was begun
+		return false
+	}
 	m.undos = slices.DeleteFunc(slices.Clone(m.undos), func(u undoStep) bool {
 		if u.id == id {
 			wanted = u.wanted

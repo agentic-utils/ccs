@@ -8,6 +8,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
@@ -44,9 +45,10 @@ func TestHandoverFromTheList(t *testing.T) {
 		t.Fatalf("no running parent: refused before asking: %q", m.errorMsg)
 	}
 	m.errorMsg, parent = "", "lead"
+	m.chatStatus = map[string]sessions.SessionStat{"s1": {Status: "busy"}}
 	m, cmd = chord(m, "w")
-	if cmd != nil || m.confirmHandover != "s1" || !strings.Contains(m.View(), `Hand "one" over to lead and close it?`) {
-		t.Fatalf("^X W asks first, naming the parent: %q", m.confirmHandover)
+	if cmd != nil || m.confirmHandover != "s1" || !strings.Contains(strip2(m.View()), "one is in the middle of a turn.  y hand over to lead and close") {
+		t.Fatalf("^X W asks first mid-turn, naming the parent: %q", m.confirmHandover)
 	}
 	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyEsc})
 	if cmd != nil || m.confirmHandover != "" || len(got) != 0 {
@@ -58,12 +60,16 @@ func TestHandoverFromTheList(t *testing.T) {
 		t.Fatal("other keys do nothing while it asks")
 	}
 	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
-	if cmd == nil || m.confirmHandover != "" || !strings.Contains(m.errorMsg, "Asking one to hand over to lead") {
+	if cmd == nil || m.confirmHandover != "" || !strings.Contains(m.errorMsg, "asking one to hand over to lead") {
 		t.Fatalf("y hands it over: %q", m.errorMsg)
 	}
 	res, _ := m.Update(cmd())
 	m = res.(model)
 	if len(got) != 1 || got[0] != (call{"one", "s1"}) || !strings.Contains(m.errorMsg, "handed over to lead") {
 		t.Errorf("handed over by name and id: %+v, %q", got, m.errorMsg)
+	}
+	m.chatStatus = nil
+	if m, cmd = chord(m, "w"); cmd == nil || m.confirmHandover != "" {
+		t.Error("an idle one is handed over without asking")
 	}
 }

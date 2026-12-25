@@ -29,7 +29,7 @@ read_before: changing ccs serve, its access checks, pages, agent or setup form
 
 - `internal/mcp/qr.go` - QR codes of ccs serve's address (`QRCode`, through rsc.io/qr; `renderQR` draws two module rows a line with ▀ in explicit colours, black on white, with a `qrQuiet` border, so it scans on any terminal theme), printed at a remote start (never `--preview`, whose 127.0.0.1 is the phone itself), by `ccs serve qr` (`ServeURL`, `plistHost`: `--host` from the agent's ProgramArguments) and in ^T V W's popup (see 1)
   - (1) `serveQRPopup` in tui/serve.go: while the agent runs, address and code, the code only when it fits
-    - s asks y/n and stops it, esc or ^T V closes
+    - s stops it (^Z starts it again), esc or ^T V closes
     - it starts its own ^T chord, since chords don't start while a popup is open
 
 ## ccs serve

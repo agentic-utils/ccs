@@ -22,8 +22,8 @@ read_before: changing any key, chord, hint, --help or ? popup entry
   - ^X S send now and ^X ^C interrupt (the turn keys, in [message-box.md](message-box.md))
   - ^X W wrap up and hand over to the parent
   - ^X X prune
-  - (1) stop a background session, or close a session in a terminal tab after its turn to hand over: y, or f at once
-    - asks first
+  - (1) stop a background session, or close a session in a terminal tab after its turn to hand over
+    - asks first only in the middle of something (`midTask`): y, or f at once
   - (2) from anywhere, a held question's menu included, which has Enter
     - a chord, since ccs can't tell Ctrl+Enter from Enter
 - ^X A another agent (`ccs switch`, `switchLetter` in switch.go: carry the session on in Claude, Codex or Gemini).
@@ -50,7 +50,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
   - ^T Y needs you (one list of everything waiting on you, `needs.go`)
   - (1) idle sessions onto a newer Claude Code
     - K starts no word of its name: it was released in v0.307.0 as "keep current", A and R were taken, and moving a released key costs more than the mismatch
-  - (2) a popup: t this session now, a every running one, v the setting for sessions ccs starts, w ccs serve, the web page: start or stop its launchd agent, stopping asks y/n
+  - (2) a popup: t this session now, a every running one, v the setting for sessions ccs starts, w ccs serve, the web page: start or stop its launchd agent
 - Where Claude Code has a chord for the same thing, ccs uses its letter, so a hand that knows Claude Code does the same here: ^X S (Claude Code's ^X ^S, chat:sendNow), ^X K (^X ^K kills its agents; here it stops the session).
 - ^X Enter, Claude Code's queue-submit, is no ccs chord: the message box's Enter already queues a message for a busy session.
 - Single keys that edit nothing stay single:
@@ -86,7 +86,8 @@ read_before: changing any key, chord, hint, --help or ? popup entry
     - with none it says "nothing needs you" and does nothing else
 - The rule, stated at the top of the ? popup and --help (`keyRule`): single keys act now and leave nothing behind
 - a chord changes something that stays (a mark, a setting, a file, whether a session runs), ^X for the selected session and ^T for views and tools.
-- Ask only when the result can't be taken back and matters: ^X K stop asks y/n first; ^X D delete, ^X X prune and the pins happen at once, and ^Z takes them back.
+- A question takes one key for its answer, never one held down (`heldDown`); one that comes up by itself also waits for a pause in the typing (`answerPause`).
+- Ask only when the result can't be taken back and matters: ^X K and ^X W ask only in the middle of something, ^X A always, as it also picks the agent. Deleting, pruning, closing an idle session and pins happen at once, and ^Z takes them back.
 - ^X R restarts at once without asking, by the user's choice, since it resumes the same conversation.
 - The exception is ^X ^C, Ctrl+B and ^X S on a busy session: they mirror Claude Code's own keys for a running turn, which don't ask, so they act at once (every guard in `turnRefusal` and `turnKeyNow` still applies).
 - A new action is a chord: ^X when it acts on the selected session, ^T when it is a view, a setting or a tool, with a letter that starts its word

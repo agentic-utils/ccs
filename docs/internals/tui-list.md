@@ -89,7 +89,7 @@ read_before: changing the list: order, rows, marks, sections, pins, nesting, sid
 - Steps are in memory: after a restart, an update's included, `ccs bin` still has what was deleted.
 - Work that goes on after its key calls `beginUndoable`, then `finishUndoable` or `failUndoable`: ^Z meanwhile is about that work, and takes it back as soon as it's done.
 - After a failure takes a step off the list, ^Z only says what it would undo for `undoSettle` (1s), since its meaning just changed.
-- Kill asks first and isn't undoable
+- `closing.go`: ^X K and ^X W on an idle session, whose undo is `resumeClosed`: it resumes the session; what it gave its parent stays there.
 
 ## Spawned sessions
 

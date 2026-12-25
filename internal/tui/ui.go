@@ -87,141 +87,140 @@ type model struct {
 	undoID    int        // the last id beginUndoable gave
 	undoMoved time.Time  // when a failure last changed what ^Z means
 
-	items            []listItem
-	filtered         []listItem
-	textInput        textinput.Model
-	cursor           int
-	listTop          int  // the list's first row in view as last drawn; listStart moves it only as far as the selection needs
-	listFree         bool // the wheel scrolled the list: listStart keeps listTop even with the selection out of view, until a key moves the selection or the search
-	previewScroll    int  // lines scrolled back from the newest message; 0 shows the latest at the bottom
-	width            int
-	parents          map[string]string    // spawned SessionID -> the session whose claude -p started it
-	noParent         map[string]int       // spawned SessionID -> len(items) when no parent was found
-	chordX           bool                 // ^X pressed: the next key picks an action on the selected session
-	chordT           bool                 // ^T pressed: the next key picks a view or tool
-	byID             map[string]int       // m.items by session id (itemAt); rebuilt when an entry is stale
-	byIDFor          itemsKey             // the m.items byID was built from, so an id it lacks is known not to be listed
-	openClosed       map[string]bool      // ^X C: parents (by session id) whose closed sessions are shown (saved)
-	foldShown        map[string]int       // open folds (by session id) listed past their first foldPage, by how many (revealFolds; not saved)
-	headerCollapsed  bool                 // ^X F or a click on the summary line: the details under it are hidden
-	foldSteps        bool                 // each turn's steps folded into one line; ^T S shows them (steps.go)
-	openSteps        openFolds            // folds opened by a click, per session id, by fold id (steps.go)
-	selectedID       string               // the selected session, to see when it changes
-	selectedAt       time.Time            // when it was selected: its preview waits previewDebounce
-	marks            *sessionMarks        // when each session was last looked at (done)
-	blurred          bool                 // the terminal says ccs isn't focused: nothing is being seen
-	crashNote        string               // a crash an earlier ccs had, named once in the header (crash.go)
-	damaged          []state.Damaged      // ccs's records found damaged and kept aside, said while this ccs runs (hooks.go)
-	hooksMissing     []string             // ccs's hooks missing from Claude Code's settings, when some are there (hooks.go)
-	permHookOff      bool                 // the permission hook isn't installed: no question reaches ccs (hooks.go)
-	agyHookOff       bool                 // agy's hooks.json doesn't run ccs's question hook: no agy question reaches ccs (hooks.go)
-	agyHooksMissing  []string             // ccs's agy hooks missing while some are installed: the header says so (hooks.go)
-	codexHookOff     bool                 // Codex's hooks.json doesn't run ccs's question hook (hooks.go)
-	permHookLimit    time.Duration        // the permission hook's timeout in Claude Code's settings, 0 unknown: Claude Code stops it then (hooks.go)
-	menus            map[string]*heldMenu // each held question menu's progress, by prompt id (menu.go)
-	menuShown        string               // the held prompt whose menu is on screen: menuFresh starts when it changes
-	menuLeft         string               // the held prompt left with Esc: its keys go to the list until it's selected again (or →, Enter)
-	viewing          string               // the done session selected and seen: marked seen when the selection leaves it
-	keepShown        string               // the selection as the last sort began: a read closed session stays in view while selected (stillCooling)
-	keepNext         string               // the selection before filterItems rebuilt the list, for the next sort's keepShown (updateFilter)
-	keptFor          []string             // the closed sessions the last sort kept in view only because they were selected or being read: sort again once one isn't (keptLeft)
-	rcOpen           bool                 // ^T V's Remote Control popup (remote.go)
-	rcRunning        bool                 // ^T V is typing /remote-control somewhere
-	autoFocus        bool                 // ^T A: bring up a session that starts waiting on you, where autoFocusTarget says; off, nothing does
-	autoFocusTarget  string               // ^T A's target: focusCCS, focusTab or focusBoth ("" is focusBoth, from before the choice)
-	autoFocusOpen    bool                 // ^T A's target picker (focusPopup)
-	autoFocusCursor  int
-	focusBusy        bool                 // an auto-focus attempt is in flight
-	focusHeld        string               // the session auto-focus switched to; none other until it's answered
-	focusHandled     map[string]time.Time // SessionID -> the wait (statusUpdatedAt) auto-focus has dealt with
-	focusNoted       map[string]bool      // auto-focus steps logged, by session, step and wait
-	notify           string               // ^T R: notifyOff, notifyTerminal or notifyMac (notify.go)
-	notifyHandled    map[string]time.Time // SessionID -> the wait (statusUpdatedAt) notified of
-	height           int
-	listHeight       int // Calculated visible list height
-	selected         *transcript.Conversation
-	fork             bool // exec the selected conversation with --fork-session
-	quitting         bool
-	claudeFlags      []string
-	shrinking        map[string]bool      // conversations ^X X is shrinking now (bin.go)
-	renaming         bool                 // Are we typing a new name?
-	resuming         bool                 // an Enter/Ctrl+F open is in flight
-	openQuery        string               // the search typed when that open started: cleared once it opens (searchAfterOpen)
-	opened           map[string]time.Time // sessions ccs opened in a tab, until their session file appears
-	promptID         string               // the session a delete, prune or rename is asked about: never its row, which can move before the answer
-	renameInput      textinput.Model
-	launchStep       int // ^X N: 1 choosing the agent, 2 typing the new session's name, 3 its brief
-	launchInput      textinput.Model
-	launchName       string                        // the name typed at step 2
-	launchAgents     []launchAgent                 // ^X N's agents: those on PATH when it opened
-	launchAgentIdx   int                           // the one chosen, in launchAgents
-	launchAgent      string                        // the agent ^X N last started (launch_agent), "" for Claude
-	launchCwd        string                        // where it starts: the selected session's folder
-	errorMsg         string                        // Show deletion/prune errors
-	noteMsg          string                        // errorMsg set by note(): information, not an error, so not red
-	preview          *previewCache                 // memoised preview lines for the selected conversation
-	peerNotes        *peerLabelCache               // memoised peerLabels for the selected conversation
-	kidPRs           *childPRCache                 // memoised childPRs for the selected conversation
-	openPR           *openPRCache                  // whether any session has an open PR, for the header (anyOpenPR)
-	hits             *hitCounter                   // memoised per-query hit counts, keyed by SessionID
-	searchPending    bool                          // an edit is waiting for the scan to finish or the first matches to arrive
-	lastFilterQuery  string                        // query the current m.filtered was built from
-	filteredBy       string                        // the query filterItems last ran, a half-typed regex's last valid one
-	keptMatch        string                        // the selected session, listed though it stopped matching the search, until you move off it (dropKept)
-	live             map[string]bool               // SessionIDs attached to a running claude process
-	livePIDs         map[string]int                // live SessionID -> claude pid (for its session file and socket)
-	hosts            map[string]string             // live sessions run by an app with no terminal (hostOf): ccs can't switch to them
-	bg               map[string]sessions.BgSession // background sessions (claude --bg), opened with claude attach
-	agentsAt         time.Time                     // when claude agents was last asked
-	agentsSoon       bool                          // ask claude agents once AgentsSoon has passed (focus, a new live session)
-	confirmStop      string                        // ^X K asked whether to close this session: y after its turn, f at once
-	orderingTabs     bool                          // ^T J is putting the terminal tabs in list order
-	confirmServeStop bool                          // ^T V W asked whether to stop ccs serve's agent: y stops it
-	heldPrompt       map[string]mcp.HeldPrompt     // prompts held by ccs serve or this ccs, by session (held.go)
-	hookCalls        map[string]mcp.HookCall       // waiting sessions' last permission hook call, from heldCmd (notHeldWhy)
-	heldAt           time.Time
-	heldBusy         bool
-	holdTaken        time.Time               // when this ccs took the hold (heldClaimGrace)
-	sorts            int                     // sortList runs, for tests
-	waitSeen         map[string]time.Time    // when ccs saw each session's current wait begin (setStat): its held copy may still be on its way (heldPending)
-	paneAt           time.Time               // when Update last finished: the bottom pane's clock (paneNow)
-	heldAnswered     map[string]answeredWait // the wait each held prompt ccs answered was part of: hidden while the status still reports it
-	tabPassed        []tabPast               // the sessions Tab has gone past, oldest first (tabNext)
-	tabPressed       time.Time               // Tab's last press
-	heldGone         map[string]time.Time    // when each session's held prompt left the list (answered, sent back): its status may still say waiting
-	searchQuestion   string                  // prompt explicitly focused over a non-empty query
-	heldFocus        bool                    // the bottom pane's held prompt has the keys
-	heldAutoAt       time.Time               // when an auto-select focused it (zero: by hand, or the guard has passed)
-	heldNote         string                  // the pane's last held-prompt outcome
-	heldNoteFor      string                  // the session heldNote is about: shown only while it's selected
-	heldNoteShown    bool                    // heldNote is in the main view's note line too
-	heldErr          string                  // the pane's last held-prompt error
-	selectHandled    map[string]string       // SessionID -> the wait (or held prompt) auto-select has dealt with
-	autoSelectAt     time.Time               // the last auto-select: the next waits autoFocusIdle after it, as after a key
-	userPick         string                  // the session you last selected yourself (a key or a click): auto-select and auto-focus leave it for userSelectHold
-	userPickAt       time.Time               // when you selected it
-	pickNoted        string                  // the wait auto-select last logged as held for userPick, so it's logged once
-	chatAfter        string                  // answered from ccs: this session's message box takes the keys once its menu has gone
-	chatAfterID      string                  // the held prompt that answer was for
-	serveQROpen      bool                    // ^T V W's popup while the agent runs: its address and QR code
-	serveQR          string                  // the QR code, drawn
-	serveQRWidth     int                     // its width in cells
-	serveQRURL       string                  // the address it encodes
-	serveQRErr       string                  // why there's no address, if not
-	serve            mcp.ServiceStatus       // ccs serve's launchd agent, as last read (serveCheckCmd)
-	setup            *serveSetup             // ^T V W's setup popup (serve_setup.go), nil when closed
-	servePreview     previewState            // the preview child started from it, as shown
-	serveCheckedAt   time.Time
-	serveChecking    bool
-	askTodos         *todosAsk      // a close held by open todos: m moves them, l leaves them, esc keeps it running
-	confirmHandover  string         // ^X W asked whether to hand this session over to its parent and close it: y does
-	confirmSwitch    *switchPrompt  // ^X A asked which agent to switch this session to: y does
-	handoverTo       string         // with confirmHandover: the parent it goes to
-	reorgPlan        *reorgProposal // ^T M's plan, shown in its popup until enter applies it or esc drops it
-	reorgShownAt     time.Time      // when it came on screen: enter waits updateKeyGrace
-	reorgReady       *reorgProposal // a plan that came back while the user was typing: it opens once they pause
-	reorgScroll      int            // the popup's first line in view
-	reorgBusy        string         // what ^T M is doing: "planning", "reorganising", or ""
+	items           []listItem
+	filtered        []listItem
+	textInput       textinput.Model
+	cursor          int
+	listTop         int  // the list's first row in view as last drawn; listStart moves it only as far as the selection needs
+	listFree        bool // the wheel scrolled the list: listStart keeps listTop even with the selection out of view, until a key moves the selection or the search
+	previewScroll   int  // lines scrolled back from the newest message; 0 shows the latest at the bottom
+	width           int
+	parents         map[string]string    // spawned SessionID -> the session whose claude -p started it
+	noParent        map[string]int       // spawned SessionID -> len(items) when no parent was found
+	chordX          bool                 // ^X pressed: the next key picks an action on the selected session
+	chordT          bool                 // ^T pressed: the next key picks a view or tool
+	byID            map[string]int       // m.items by session id (itemAt); rebuilt when an entry is stale
+	byIDFor         itemsKey             // the m.items byID was built from, so an id it lacks is known not to be listed
+	openClosed      map[string]bool      // ^X C: parents (by session id) whose closed sessions are shown (saved)
+	foldShown       map[string]int       // open folds (by session id) listed past their first foldPage, by how many (revealFolds; not saved)
+	headerCollapsed bool                 // ^X F or a click on the summary line: the details under it are hidden
+	foldSteps       bool                 // each turn's steps folded into one line; ^T S shows them (steps.go)
+	openSteps       openFolds            // folds opened by a click, per session id, by fold id (steps.go)
+	selectedID      string               // the selected session, to see when it changes
+	selectedAt      time.Time            // when it was selected: its preview waits previewDebounce
+	marks           *sessionMarks        // when each session was last looked at (done)
+	blurred         bool                 // the terminal says ccs isn't focused: nothing is being seen
+	crashNote       string               // a crash an earlier ccs had, named once in the header (crash.go)
+	damaged         []state.Damaged      // ccs's records found damaged and kept aside, said while this ccs runs (hooks.go)
+	hooksMissing    []string             // ccs's hooks missing from Claude Code's settings, when some are there (hooks.go)
+	permHookOff     bool                 // the permission hook isn't installed: no question reaches ccs (hooks.go)
+	agyHookOff      bool                 // agy's hooks.json doesn't run ccs's question hook: no agy question reaches ccs (hooks.go)
+	agyHooksMissing []string             // ccs's agy hooks missing while some are installed: the header says so (hooks.go)
+	codexHookOff    bool                 // Codex's hooks.json doesn't run ccs's question hook (hooks.go)
+	permHookLimit   time.Duration        // the permission hook's timeout in Claude Code's settings, 0 unknown: Claude Code stops it then (hooks.go)
+	menus           map[string]*heldMenu // each held question menu's progress, by prompt id (menu.go)
+	menuShown       string               // the held prompt whose menu is on screen: menuFresh starts when it changes
+	menuLeft        string               // the held prompt left with Esc: its keys go to the list until it's selected again (or →, Enter)
+	viewing         string               // the done session selected and seen: marked seen when the selection leaves it
+	keepShown       string               // the selection as the last sort began: a read closed session stays in view while selected (stillCooling)
+	keepNext        string               // the selection before filterItems rebuilt the list, for the next sort's keepShown (updateFilter)
+	keptFor         []string             // the closed sessions the last sort kept in view only because they were selected or being read: sort again once one isn't (keptLeft)
+	rcOpen          bool                 // ^T V's Remote Control popup (remote.go)
+	rcRunning       bool                 // ^T V is typing /remote-control somewhere
+	autoFocus       bool                 // ^T A: bring up a session that starts waiting on you, where autoFocusTarget says; off, nothing does
+	autoFocusTarget string               // ^T A's target: focusCCS, focusTab or focusBoth ("" is focusBoth, from before the choice)
+	autoFocusOpen   bool                 // ^T A's target picker (focusPopup)
+	autoFocusCursor int
+	focusBusy       bool                 // an auto-focus attempt is in flight
+	focusHeld       string               // the session auto-focus switched to; none other until it's answered
+	focusHandled    map[string]time.Time // SessionID -> the wait (statusUpdatedAt) auto-focus has dealt with
+	focusNoted      map[string]bool      // auto-focus steps logged, by session, step and wait
+	notify          string               // ^T R: notifyOff, notifyTerminal or notifyMac (notify.go)
+	notifyHandled   map[string]time.Time // SessionID -> the wait (statusUpdatedAt) notified of
+	height          int
+	listHeight      int // Calculated visible list height
+	selected        *transcript.Conversation
+	fork            bool // exec the selected conversation with --fork-session
+	quitting        bool
+	claudeFlags     []string
+	shrinking       map[string]bool      // conversations ^X X is shrinking now (bin.go)
+	renaming        bool                 // Are we typing a new name?
+	resuming        bool                 // an Enter/Ctrl+F open is in flight
+	openQuery       string               // the search typed when that open started: cleared once it opens (searchAfterOpen)
+	opened          map[string]time.Time // sessions ccs opened in a tab, until their session file appears
+	promptID        string               // the session a delete, prune or rename is asked about: never its row, which can move before the answer
+	renameInput     textinput.Model
+	launchStep      int // ^X N: 1 choosing the agent, 2 typing the new session's name, 3 its brief
+	launchInput     textinput.Model
+	launchName      string                        // the name typed at step 2
+	launchAgents    []launchAgent                 // ^X N's agents: those on PATH when it opened
+	launchAgentIdx  int                           // the one chosen, in launchAgents
+	launchAgent     string                        // the agent ^X N last started (launch_agent), "" for Claude
+	launchCwd       string                        // where it starts: the selected session's folder
+	errorMsg        string                        // Show deletion/prune errors
+	noteMsg         string                        // errorMsg set by note(): information, not an error, so not red
+	preview         *previewCache                 // memoised preview lines for the selected conversation
+	peerNotes       *peerLabelCache               // memoised peerLabels for the selected conversation
+	kidPRs          *childPRCache                 // memoised childPRs for the selected conversation
+	openPR          *openPRCache                  // whether any session has an open PR, for the header (anyOpenPR)
+	hits            *hitCounter                   // memoised per-query hit counts, keyed by SessionID
+	searchPending   bool                          // an edit is waiting for the scan to finish or the first matches to arrive
+	lastFilterQuery string                        // query the current m.filtered was built from
+	filteredBy      string                        // the query filterItems last ran, a half-typed regex's last valid one
+	keptMatch       string                        // the selected session, listed though it stopped matching the search, until you move off it (dropKept)
+	live            map[string]bool               // SessionIDs attached to a running claude process
+	livePIDs        map[string]int                // live SessionID -> claude pid (for its session file and socket)
+	hosts           map[string]string             // live sessions run by an app with no terminal (hostOf): ccs can't switch to them
+	bg              map[string]sessions.BgSession // background sessions (claude --bg), opened with claude attach
+	agentsAt        time.Time                     // when claude agents was last asked
+	agentsSoon      bool                          // ask claude agents once AgentsSoon has passed (focus, a new live session)
+	confirmStop     string                        // ^X K asked whether to close this session: y after its turn, f at once
+	orderingTabs    bool                          // ^T J is putting the terminal tabs in list order
+	heldPrompt      map[string]mcp.HeldPrompt     // prompts held by ccs serve or this ccs, by session (held.go)
+	hookCalls       map[string]mcp.HookCall       // waiting sessions' last permission hook call, from heldCmd (notHeldWhy)
+	heldAt          time.Time
+	heldBusy        bool
+	holdTaken       time.Time               // when this ccs took the hold (heldClaimGrace)
+	sorts           int                     // sortList runs, for tests
+	waitSeen        map[string]time.Time    // when ccs saw each session's current wait begin (setStat): its held copy may still be on its way (heldPending)
+	paneAt          time.Time               // when Update last finished: the bottom pane's clock (paneNow)
+	heldAnswered    map[string]answeredWait // the wait each held prompt ccs answered was part of: hidden while the status still reports it
+	tabPassed       []tabPast               // the sessions Tab has gone past, oldest first (tabNext)
+	tabPressed      time.Time               // Tab's last press
+	heldGone        map[string]time.Time    // when each session's held prompt left the list (answered, sent back): its status may still say waiting
+	searchQuestion  string                  // prompt explicitly focused over a non-empty query
+	heldFocus       bool                    // the bottom pane's held prompt has the keys
+	heldAutoAt      time.Time               // when an auto-select focused it (zero: by hand, or the guard has passed)
+	heldNote        string                  // the pane's last held-prompt outcome
+	heldNoteFor     string                  // the session heldNote is about: shown only while it's selected
+	heldNoteShown   bool                    // heldNote is in the main view's note line too
+	heldErr         string                  // the pane's last held-prompt error
+	selectHandled   map[string]string       // SessionID -> the wait (or held prompt) auto-select has dealt with
+	autoSelectAt    time.Time               // the last auto-select: the next waits autoFocusIdle after it, as after a key
+	userPick        string                  // the session you last selected yourself (a key or a click): auto-select and auto-focus leave it for userSelectHold
+	userPickAt      time.Time               // when you selected it
+	pickNoted       string                  // the wait auto-select last logged as held for userPick, so it's logged once
+	chatAfter       string                  // answered from ccs: this session's message box takes the keys once its menu has gone
+	chatAfterID     string                  // the held prompt that answer was for
+	serveQROpen     bool                    // ^T V W's popup while the agent runs: its address and QR code
+	serveQR         string                  // the QR code, drawn
+	serveQRWidth    int                     // its width in cells
+	serveQRURL      string                  // the address it encodes
+	serveQRErr      string                  // why there's no address, if not
+	serve           mcp.ServiceStatus       // ccs serve's launchd agent, as last read (serveCheckCmd)
+	setup           *serveSetup             // ^T V W's setup popup (serve_setup.go), nil when closed
+	servePreview    previewState            // the preview child started from it, as shown
+	serveCheckedAt  time.Time
+	serveChecking   bool
+	askTodos        *todosAsk      // a close held by open todos: m moves them, l leaves them, esc keeps it running
+	confirmHandover string         // ^X W asked whether to hand this session over to its parent and close it: y does
+	confirmSwitch   *switchPrompt  // ^X A asked which agent to switch this session to: y does
+	handoverTo      string         // with confirmHandover: the parent it goes to
+	reorgPlan       *reorgProposal // ^T M's plan, shown in its popup until enter applies it or esc drops it
+	reorgShownAt    time.Time      // when it came on screen: enter waits updateKeyGrace
+	reorgReady      *reorgProposal // a plan that came back while the user was typing: it opens once they pause
+	reorgScroll     int            // the popup's first line in view
+	reorgBusy       string         // what ^T M is doing: "planning", "reorganising", or ""
 
 	// transcript.Message box for the selected live session (see chat*).
 	chatFocus  bool // typing goes to the message box, not the search
@@ -296,6 +295,7 @@ type model struct {
 	autoInstalling    bool         // this install started on its own: the new ccs says so
 	apart             bool         // the search's words are in different messages of what is listed (filterItems)
 	lastKeyAt         time.Time    // the last key press, for "away"
+	prevKeyName       string       // which key that was (heldDown)
 	newest            newSession   // what ^X N started, to select once listed (selectNew)
 	usedAt            time.Time    // the last key, mouse report or focus, and startup: idle (idle.go) counts from it
 	liveGen, chatGen  int          // the live and fast tick chains running now (idle.go)
@@ -750,7 +750,7 @@ func (m *model) promptConv() (transcript.Conversation, bool) {
 }
 
 func (m model) prompting() bool {
-	return m.renaming || m.confirmStop != "" || m.confirmServeStop || m.confirmHandover != "" || m.askTodos != nil || m.confirmSwitch != nil || m.launchStep > 0
+	return m.renaming || m.confirmStop != "" || m.confirmHandover != "" || m.askTodos != nil || m.confirmSwitch != nil || m.launchStep > 0
 }
 
 // restartable reports whether ^X R can restart the session: a live Claude
@@ -2219,16 +2219,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.applyServe(msg)
 
 	case graceDoneMsg:
-		var held *sessions.OpenTodosError
-		switch {
-		case errors.As(msg.err, &held):
-			m.askTodos = &todosAsk{name: msg.name, id: msg.id, parent: held.Parent, force: msg.force, open: len(held.Items)}
-		case msg.err != nil:
-			m.errorMsg = msg.err.Error()
-		default:
-			m.note(msg.text)
-		}
-		return m, nil
+		return m, m.applyClosed(msg)
 
 	case closeDoneMsg:
 		if msg.err != nil {
@@ -2240,12 +2231,12 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case stopDoneMsg:
 		if msg.err != nil {
+			m.failUndoable(msg.undo)
 			m.errorMsg = "Couldn't stop " + msg.name + ": " + msg.err.Error()
-		} else {
-			m.note("Stopped " + msg.name + " (Enter resumes it)")
-			m.agentsSoon = true // its state, without waiting a minute
+			return m, nil
 		}
-		return m, nil
+		m.agentsSoon = true // its state, without waiting a minute
+		return m, m.closed(msg.undo, "stopped "+msg.name, "stopped "+msg.name, msg.conv)
 
 	case resumeDoneMsg:
 		m.resuming = false
@@ -2993,8 +2984,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyMsg:
-		prevKey := m.lastKeyAt
-		m.lastKeyAt = time.Now()
+		prevKey, heldDown := m.lastKeyAt, m.heldDown(msg.String())
+		m.lastKeyAt, m.prevKeyName = time.Now(), msg.String()
 		m.sel = previewSel{} // any key clears a selection
 		if m.resizing {      // ^T W owns the keyboard until Enter or Esc
 			mm, done := m.resizeKey(msg)
@@ -3313,30 +3304,12 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if k == "^x k" && len(m.filtered) > 0 && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.kill", stats.Key)
 			m.helpOpen = false
-			if conv := m.filtered[m.cursor].conv; isCloudRow(conv) {
-				return m, dismissCloudCmd(conv)
-			} else if m.stoppable(conv.SessionID) {
-				m.confirmStop = conv.SessionID
-			} else {
-				m.errorMsg = "^X K stops a live session in a terminal tab, or a background one; this one isn't"
-			}
-			return m, nil
+			return m, m.closeKey(m.filtered[m.cursor].conv)
 		}
 		if k == "^x w" && len(m.filtered) > 0 && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.handover", stats.Key)
 			m.helpOpen = false
-			conv := m.filtered[m.cursor].conv
-			if !m.handoverable(conv.SessionID) {
-				m.errorMsg = "^X W hands a live Claude Code session or Codex session in a terminal tab over to its parent; this one isn't"
-				return m, nil
-			}
-			parent, err := handoverParent(m.restartName(conv))
-			if err != nil {
-				m.errorMsg = err.Error()
-				return m, nil
-			}
-			m.confirmHandover, m.handoverTo = conv.SessionID, parent
-			return m, nil
+			return m, m.handoverKey(m.filtered[m.cursor].conv)
 		}
 		if k == switchKey && len(m.filtered) > 0 && !m.prompting() && !m.acctOpen {
 			return m.switchKeyPressed()
@@ -3705,93 +3678,15 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 
-		if m.confirmServeStop {
-			switch msg.String() {
-			case "y", "Y":
-				m.confirmServeStop = false
-				return m, stopServeCmd()
-			case "n", "N", "esc":
-				m.confirmServeStop = false
-			}
-			return m, nil // Ignore all other keys
+		// A question's answer is one key, never one held down since before.
+		if m.questionOpen() && heldDown {
+			return m, nil
 		}
-
-		// Handle stop confirmation mode
-		if id := m.confirmStop; id != "" {
-			switch msg.String() {
-			case "y", "Y":
-				m.confirmStop = ""
-				i := slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == id })
-				if i < 0 || !m.stoppable(id) { // it ended, or went, while asking
-					m.errorMsg = "It isn't running any more"
-					return m, nil
-				}
-				conv := m.filtered[i].conv
-				if b, bg := m.bg[id]; bg {
-					return m, stopCmd(m.sessionName(conv), b)
-				}
-				name := m.sessionName(conv)
-				m.note(fmt.Sprintf("Asking %s to evaluate its todos and hand over; it closes once it's done (2m at most), unless todos stay open", name))
-				return m, graceCloseCmd(name, id, sessions.CloseOpts{})
-			case "f", "F":
-				m.confirmStop = ""
-				i := slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == id })
-				if i < 0 || !m.stoppable(id) {
-					m.errorMsg = "It isn't running any more"
-					return m, nil
-				}
-				conv := m.filtered[i].conv
-				if b, bg := m.bg[id]; bg {
-					return m, stopCmd(m.sessionName(conv), b)
-				}
-				return m, graceCloseCmd(m.sessionName(conv), id, sessions.CloseOpts{Force: true})
-			case "n", "N", "esc":
-				m.confirmStop = ""
-				return m, nil
-			}
-			return m, nil // Ignore all other keys
+		if m.confirmStop != "" || m.confirmHandover != "" {
+			return m, m.closeAnswer(msg.String())
 		}
-
-		// A close held by open todos: the user says what to do with them.
-		if a := m.askTodos; a != nil {
-			answer := ""
-			switch msg.String() {
-			case "m", "M":
-				if a.parent == "" {
-					return m, nil // nowhere to move them
-				}
-				answer = sessions.TodosMove
-			case "l", "L":
-				answer = sessions.TodosLeave
-			case "esc", "n", "N":
-				m.askTodos = nil
-				m.note(a.name + " keeps running, with its todos")
-				return m, nil
-			default:
-				return m, nil // Ignore all other keys
-			}
-			m.askTodos = nil
-			return m, graceCloseCmd(a.name, a.id, sessions.CloseOpts{Todos: answer, Force: a.force, SkipTurn: !a.force})
-		}
-
-		// Handle hand-over confirmation mode
-		if id := m.confirmHandover; id != "" {
-			switch msg.String() {
-			case "y", "Y":
-				m.confirmHandover = ""
-				i := slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == id })
-				if i < 0 || !m.handoverable(id) { // it ended, or went, while asking
-					m.errorMsg = "It isn't running any more"
-					return m, nil
-				}
-				name := m.restartName(m.filtered[i].conv)
-				m.note(fmt.Sprintf("Asking %s to hand over to %s; it closes once it's done", name, m.handoverTo))
-				return m, handoverCmd(name, id)
-			case "n", "N", "esc":
-				m.confirmHandover = ""
-				return m, nil
-			}
-			return m, nil // Ignore all other keys
+		if m.askTodos != nil { // a close held by open todos: the user says what to do with them
+			return m, m.todosAnswer(msg.String(), prevKey)
 		}
 
 		// Handle switch confirmation mode
@@ -4423,16 +4318,16 @@ func (m model) shortcuts() [][2]string {
 		if isCloudRow(m.filtered[m.cursor].conv) {
 			add(true, "^X K", "take this cloud session off the list, at once (it carries on on claude.ai)")
 		} else if _, bg := m.bg[id]; bg && m.stoppable(id) {
-			add(true, "^X K", "stop this background session; asks first")
+			add(true, "^X K", "stop this background session; ^Z starts it again (asks mid-task)")
 		} else if m.stoppable(id) {
-			add(true, "^X K", "close this session and its tab after a turn (2m at most) to hand its todos over; asks first, f stops it at once")
+			add(true, "^X K", "close it after a turn to hand over; ^Z resumes it (asks mid-task)")
 		}
 		// The turn keys, each only while it works now (turnRefusal).
 		conv := m.filtered[m.cursor].conv
 		add(m.turnRefusal(conv, turnInterrupt) == "", "^X ^C", "interrupt its turn now, Ctrl held for both keys: Esc in its tab, as Claude Code's own Ctrl+C (no y/n; your draft stays). Esc never interrupts, ^X Esc included, so a quick Esc Esc only leaves the box and walks up; ^X C without Ctrl is the closed fold")
 		add(m.turnRefusal(conv, turnSendNow) == "", "^X S", "send its queued message now: Claude Code's ^X ^S (or ctrl+enter), pressed in its tab")
 		add(m.restartable(id), "^X R", "restart it (Claude Code, Codex or agy) at once: stop it, mid-turn too, then resume this conversation in a new tab with the same flags")
-		add(m.handoverable(id), "^X W", "hand its leftovers to its parent, then close it; its PRs and children move to the parent; asks first")
+		add(m.handoverable(id), "^X W", "hand it all to its parent, then close it; ^Z resumes it (asks mid-task)")
 		add(m.switchRefusal(conv) == "", switchHint, "carry it on in another agent (Claude, Codex or Gemini): closes it, then starts that agent with the same name and folder, briefed with a handover; the new one gets the brief, not its memory, and takes its place, children and PRs; asks first")
 	}
 	add(sel, "^X D", "delete it: into the bin for 30 days (ccs bin), ^Z brings it back")
@@ -4457,7 +4352,7 @@ func (m model) shortcuts() [][2]string {
 	add(m.webOn, "^T B", "the web UI, ccs in a browser on this Mac: open it, or turn it off")
 	add(!m.serve.Installed, "^T V W", "set up ccs serve: try it on this Mac now, or set it up for your phone")
 	add(m.serve.Installed && !m.serve.Running, "^T V W", "start ccs serve, the sessions in a browser (its launchd agent)")
-	add(m.serve.Running, "^T V W", "ccs serve's address and QR code; s stops it (asks first), e edits its setup")
+	add(m.serve.Running, "^T V W", "ccs serve's address and QR code; s stops it, e edits its setup")
 	add(m.checkLatest != nil, "^T N", "the newest ccs now: look for a newer release and install it, or restart into one installed already")
 	add(true, "^T D", "decisions: what you and agents chose in any session, and why")
 	add(true, "^T H", "what merged, finished or got stuck while you were away")
@@ -4816,7 +4711,7 @@ func (m model) topRows(width int) []string {
 	if len(onYou) > 0 && m.needs == nil { // they sort first in the list, held ones selected for you
 		status += " · " + key("^T Y") + strings.Join(onYou, ", ")
 	}
-	if u := m.undoHint(); u != "" && m.needs == nil { // in the title: it outlasts the hints and toggles on a narrow terminal
+	if u := m.undoHint(); u != "" { // in the title: it outlasts the hints and toggles on a narrow terminal
 		status += " · " + key("^Z") + u
 	}
 	if m.reorgBusy != "" {
@@ -4920,44 +4815,12 @@ func (m model) topRows(width int) []string {
 		sections = append(sections, m.launchLine())
 	} else if m.renaming {
 		sections = append(sections, "  "+m.renameInput.View()+"  \033[90m"+hints(keyEnter, "save", keyEsc, "cancel")+"\033[0m")
-	} else if m.confirmServeStop {
-		inputSection = lipgloss.NewStyle().
-			Foreground(palBrightRed). // Red
-			Render("Stop ccs serve? Remote access ends until ^T V W starts it again.") +
-			"  \033[90m" + hints("y", "stop", "n/"+keyEsc, "cancel") + "\033[0m"
-		sections = append(sections, "  "+inputSection)
-	} else if i := slices.IndexFunc(m.filtered, func(it listItem) bool { return m.confirmStop != "" && it.conv.SessionID == m.confirmStop }); i >= 0 {
-		conv := m.filtered[i].conv
-		what := "Close %q? It first gets a turn (2m at most) to evaluate its todos and hand over."
-		keys := hints("y", "close", "f", "force stop now", "n/"+keyEsc, "cancel")
-		if _, bg := m.bg[conv.SessionID]; bg {
-			what = "Stop background session %q?"
-			keys = hints("y", "stop", "n/"+keyEsc, "cancel")
-		}
-		inputSection = lipgloss.NewStyle().
-			Foreground(palBrightRed). // Red
-			Render(fmt.Sprintf(what, transcript.Truncate(m.sessionName(conv), 50))) +
-			"  \033[90m" + keys + "\033[0m"
-		sections = append(sections, "  "+inputSection)
-	} else if a := m.askTodos; a != nil {
-		q := fmt.Sprintf("%s still has %d open todo(s), so it wasn't closed.", transcript.Truncate(a.name, 40), a.open)
-		keys := hints("l", "close, leave them on its list", keyEsc, "keep it running")
-		if a.parent != "" {
-			keys = hints("m", "move them to "+transcript.Truncate(a.parent, 30)+" and close", "l", "close, leave them", keyEsc, "keep it running")
-		}
-		inputSection = lipgloss.NewStyle().
-			Foreground(palAmber). // Amber
-			Render(q) + "  \033[90m" + keys + "\033[0m"
-		sections = append(sections, "  "+inputSection)
-	} else if i := slices.IndexFunc(m.filtered, func(it listItem) bool { return m.confirmHandover != "" && it.conv.SessionID == m.confirmHandover }); i >= 0 {
-		name := transcript.Truncate(m.sessionName(m.filtered[i].conv), 40)
-		inputSection = lipgloss.NewStyle().
-			Foreground(palAmber). // Amber
-			Render(fmt.Sprintf("Hand %q over to %s and close it? It sends %s its leftovers first.", name, transcript.Truncate(m.handoverTo, 40), transcript.Truncate(m.handoverTo, 40))) +
-			"  \033[90m" + hints("y", "hand over", "n/"+keyEsc, "cancel") + "\033[0m"
-		sections = append(sections, "  "+inputSection)
+	} else if q := m.closeQuestion(); q != "" {
+		sections = append(sections, q)
+	} else if m.askTodos != nil {
+		sections = append(sections, m.todosQuestion())
 	} else if m.confirmSwitch != nil {
-		sections = append(sections, "  "+m.switchLine())
+		sections = append(sections, m.switchLine())
 	} else if m.needs != nil {
 		sections = append(sections, m.needsHeading(width))
 	} else {

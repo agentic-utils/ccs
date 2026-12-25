@@ -385,8 +385,8 @@ func TestBackgroundSessionsOpenWithAttach(t *testing.T) {
 
 	m.resuming = false
 	m, _ = chord(m, "k")
-	if !strings.Contains(m.View(), "Stop background session \"night job\"?") {
-		t.Fatalf("^X K asks first:\n%s", m.View())
+	if !strings.Contains(strip2(m.View()), "night job is in the middle of a turn.  y stop it") {
+		t.Fatalf("^X K asks first in the middle of a turn:\n%s", m.View())
 	}
 	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
 	if cmd == nil {
@@ -394,7 +394,7 @@ func TestBackgroundSessionsOpenWithAttach(t *testing.T) {
 	}
 	res, _ := m.Update(cmd())
 	m = res.(model)
-	if got, _ := os.ReadFile(calls); strings.TrimSpace(string(got)) != "stop k3x9" || !strings.Contains(m.errorMsg, "Stopped night job") {
+	if got, _ := os.ReadFile(calls); strings.TrimSpace(string(got)) != "stop k3x9" || !strings.Contains(m.errorMsg, "stopped night job · ^Z undo") {
 		t.Errorf("claude stop <id>: %q, %q", got, m.errorMsg)
 	}
 	m.bg = nil

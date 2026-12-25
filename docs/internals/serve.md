@@ -49,6 +49,7 @@ read_before: changing ccs serve, its access checks, pages, agent or setup form
   - `noteAnswered` leaves a wait just answered here off the list until the status moves
   - `home` puts the other sessions under it by triage bucket, never one listed above
   - `away` is a time away still running (`awayFresh`, since the page reloads every 10s), else the last kept. It never claims one (`ClaimAway`): only a use on the Mac ends it
+  - `awayPageView`: the first needs-you cards, then `AwayPick` of the works, the rest folded
 - Pages (none asks GitHub: `s.triage` is `SavedTriageRows`, and `/prs` and `/api/prs` pass `savedPRsArgs`, `list_prs` offline; `TestServePagesNeverAskGitHub`): `/` what needs you, then the triage, `/away`, `/session` `read_session` with the pending question and, with `--allow-write`, the forms
 - `/prs` `list_prs`
 - JSON under `/api/`.

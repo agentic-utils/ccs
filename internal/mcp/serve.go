@@ -1186,6 +1186,10 @@ func ServeMain(args []string, load func() ([]transcript.Conversation, error)) {
 var pages = template.Must(template.New("").Funcs(template.FuncMap{
 	"inc":    func(i int) int { return i + 1 },
 	"prName": github.PRName,
+	"add":    func(a, b int) int { return a + b },
+	// needArgs and workArgs are what the templates of those names need.
+	"needArgs": func(n needCard, base string) map[string]any { return map[string]any{"N": n, "Base": base} },
+	"workArgs": func(w AwayWork, base string) map[string]any { return map[string]any{"W": w, "Base": base} },
 	// promptArgs is what the "prompt" template needs for one held prompt.
 	"promptArgs": func(p promptView, base, csrf, sid, sname string) map[string]any {
 		return map[string]any{"P": p, "Base": base, "CSRF": csrf, "SID": sid, "SName": sname}

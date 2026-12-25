@@ -33,7 +33,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
   - ^T D decisions (`decscreen.go`); on one there or in ^O's tab, ^X B sends it back (`decback.go`) and ^X O opens its link
   - ^T E where your Claude allowance goes, the "expensive" sessions (`usage.go`)
   - ^T F find an action (the command palette, `palette.go`)
-  - ^T H what happened while you were away (`away.go`)
+  - ^T H what happened while you were away (`away.go`): ↑↓ choose, Enter goes to the row
   - ^T I install updates automatically
   - ^T J tabs in list order
   - ^T K auto-restart (see 1)

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -17,8 +18,9 @@ import (
 )
 
 // While you were away: at the first use of ccs after awayAfter or more
-// without any, one popup says what merged, what finished, what got stuck and
-// how much needs you now. It only reports, from what ccs already has: the
+// without any, one popup says what needs you now, what got stuck and what got
+// done, an entry a piece of work (mcp.AwayWork: a session and its PRs). Each
+// row can be gone to. It only reports, from what ccs already has: the
 // end of pr-events.jsonl (ccs watch's record), when ccs watch ran
 // (github.WatchRuns) and the sessions loaded here. No GitHub, no model call.
 //
@@ -67,6 +69,7 @@ type awayState struct {
 	shownAt time.Time
 	all     bool // every row, in full
 	scroll  int
+	sel     string // the row the cursor is on (awayTarget.key), "" for the first
 }
 
 type awayClaimedMsg struct {
@@ -147,12 +150,12 @@ func (m *model) awayStep() tea.Cmd {
 		if m.worthTelling(s, c.raw) {
 			cmd = saveAwayCmd(s)
 			if a.open { // left open last time: it now covers both
-				a.shown, a.scroll = &s, 0
+				a.shown, a.scroll, a.sel = &s, 0, ""
 			} else if !a.off {
 				a.ready, a.readyAt = &s, time.Now()
 			}
 		}
-		state.LogActivity("away: %s, %d merged, %d finished, %d reasons stuck", mcp.AwayFor(s.To.Sub(s.From)), len(s.Merged), len(s.Finished), len(s.Stuck))
+		state.LogActivity("away: %s, %d pieces of work, %d merged, %d reasons stuck", mcp.AwayFor(s.To.Sub(s.From)), len(s.Works()), len(s.Merged), len(s.Stuck))
 	}
 	if a.ready == nil {
 		return cmd
@@ -182,7 +185,7 @@ func saveAwayCmd(s awaySummary) tea.Cmd {
 
 func (m *model) showAway(s *awaySummary) {
 	a := &m.away
-	a.open, a.shown, a.shownAt, a.ready, a.all, a.scroll = true, s, time.Now(), nil, false, 0
+	a.open, a.shown, a.shownAt, a.ready, a.all, a.scroll, a.sel = true, s, time.Now(), nil, false, 0, ""
 	if s.Updated() {
 		m.updatedOpen = false // it says so itself: one popup, not two
 	}
@@ -205,34 +208,92 @@ func (m model) withoutUpdated() model { m.updatedOpen = false; return m }
 
 // awayKey is a key while the popup is open; it has them all. done false: the
 // key goes on to what it always does, the popup closed.
-func (m *model) awayKey(k string) (done bool) {
+func (m *model) awayKey(k string) (cmd tea.Cmd, done bool) {
 	a := &m.away
 	if time.Since(a.shownAt) < updateKeyGrace && k != "ctrl+c" {
-		return true
+		return nil, true
 	}
 	page := max(m.awayRoom()-1, 1)
 	switch k {
-	case "enter", "esc", "^t h":
+	case "enter":
+		return m.awayGo(), true
+	case "esc", "^t h":
 		a.open = false
 	case "ctrl+l", "^t y", "ctrl+c":
 		a.open = false
-		return k == "^t y" && m.needs != nil // over that screen already: just leave
+		return nil, k == "^t y" && m.needs != nil // over that screen already: just leave
 	case "up", "ctrl+p", "k":
-		m.scrollAway(-1)
+		m.moveAway(-1)
 	case "down", "ctrl+n", "j":
-		m.scrollAway(1)
+		m.moveAway(1)
 	case "pgup":
 		m.scrollAway(-page)
 	case "pgdown", " ":
 		m.scrollAway(page)
 	case "a":
-		a.all, a.scroll = !a.all, 0
+		a.all, a.scroll, a.sel = !a.all, 0, ""
 	case "s":
 		a.off = !a.off
 		stats.Record("tui.away_auto", stats.Key)
 		saveSettings(m.settings())
 	}
-	return true
+	return nil, true
+}
+
+// awayGo goes to the row under the cursor: what needs you on the ^T Y
+// screen, a piece of work's session in the list, its one PR in the browser.
+// With several PRs and no session it shows them.
+func (m *model) awayGo() tea.Cmd {
+	t, ok := m.awayAt()
+	if !ok {
+		m.away.open = false
+		return nil
+	}
+	does := m.awayDoes(t)
+	if does != awayExpands {
+		m.away.open = false
+	}
+	switch does {
+	case awayNeed:
+		if m.needs == nil {
+			m.openNeeds()
+		}
+		m.needsSelect(slices.IndexFunc(m.needs.rows, func(r needsRow) bool { return r.Key() == t.need }))
+	case awaySelects:
+		m.closeNeeds(true)
+		m.selectSession(t.work.ID)
+	case awayOpens:
+		return openLinkCmd(t.work.PRs[0].URL)
+	case awayExpands:
+		m.away.all = !m.away.all
+		m.showAwaySel()
+	}
+	return nil
+}
+
+// What Enter does on a row, in the hint row's words.
+const (
+	awayNeed    = "go to it"
+	awaySelects = "go to the session"
+	awayOpens   = "open the PR"
+	awayExpands = "show its PRs"
+	awayNoGo    = "close" // its session isn't listed any more
+)
+
+func (m model) awayDoes(t awayTarget) string {
+	if t.need != "" {
+		return awayNeed
+	}
+	if _, listed := m.itemAt(t.work.ID); listed && t.work.ID != "" {
+		return awaySelects
+	}
+	switch prs := t.work.PRs; {
+	case len(prs) == 1 && prs[0].URL != "":
+		return awayOpens
+	case len(prs) > 1 && !m.away.all:
+		return awayExpands
+	}
+	return awayNoGo
 }
 
 // openAway is ^T H: the last summary there was, this run's or an earlier's.
@@ -281,7 +342,7 @@ func (m model) awayUnread() string {
 // worthTelling: something happened. A new ccs alone has its own popup, and a
 // gap in ccs watch alone only counts for someone who runs it.
 func (m *model) worthTelling(s awaySummary, raw awayRaw) bool {
-	if len(s.Merged)+len(s.Finished)+len(s.Stuck) > 0 || s.Unwatched > 0 && raw.Watched {
+	if len(s.Works())+len(s.Stuck) > 0 || s.Unwatched > 0 && raw.Watched {
 		return true
 	}
 	return slices.ContainsFunc(m.needsRows(), func(r needsRow) bool { // asked while you were away
@@ -311,150 +372,260 @@ func (m *model) summariseAway(s awaySpell, raw awayRaw) awaySummary {
 	return mcp.SummariseAway(s, raw, look)
 }
 
-// Rows of each kind shown before "+ N more" (a shows them all).
 const (
-	awayStuckRows    = 5
-	awayMergedRows   = 6
-	awayFinishedRows = 5
+	awayNeedRows  = 5 // rows of what needs you before a shows them all
+	awayStuckRows = 3
+	awayMinWorks  = 3 // entries shown however short the screen is
 )
-
-// awayStacked: narrower than this, a row's text goes under its name.
-const awayStacked = 56
 
 func (m model) awayWidth() int { return min(max(m.width-8, 20), 100) }
 
 // awayRoom is how many of awayLines show at once: the screen less the title
-// row, the border, the popup's title and its hints.
+// row, the border, the popup's title and its hints, which count as if each
+// were offered so that a row more or less never moves the rest.
 func (m model) awayRoom() int {
-	return max(m.height-6-len(m.awayHints(m.awayWidth())), 3)
+	return max(m.height-6-len(awayHintRows(m.awayWidth(), awaySelects, "show less", "open by itself again")), 3)
+}
+
+// awayTarget is a row the cursor can be on: something that needs you, or a
+// piece of work.
+type awayTarget struct {
+	need       string // needsRow.Key
+	work       mcp.AwayWork
+	first, end int // its lines
+}
+
+func (t awayTarget) key() string { return t.need + "\n" + t.work.Name + "\n" + t.work.Project }
+
+// awayAt is the row the cursor is on, the first when the one it was on has
+// gone; false with no rows.
+func (m model) awayAt() (awayTarget, bool) {
+	_, rows := m.awayDrawn(m.awayWidth())
+	if len(rows) == 0 {
+		return awayTarget{}, false
+	}
+	return rows[max(slices.IndexFunc(rows, func(t awayTarget) bool { return t.key() == m.away.sel }), 0)], true
 }
 
 func (m *model) scrollAway(by int) {
 	m.away.scroll = min(max(m.away.scroll+by, 0), max(len(m.awayLines(m.awayWidth()))-m.awayRoom(), 0))
 }
 
-// awayNeeds counts what needs you now by kind, as ^T Y lists it.
-func (m *model) awayNeeds() string {
-	var n [needsGroups]int
-	for _, r := range m.needsRows() {
-		n[r.Group]++
+// moveAway moves the cursor a row; past either end it scrolls, so what is
+// above the first row and below the last can be read.
+func (m *model) moveAway(dir int) {
+	_, rows := m.awayDrawn(m.awayWidth())
+	i := max(slices.IndexFunc(rows, func(t awayTarget) bool { return t.key() == m.away.sel }), 0) + dir
+	if i < 0 || i >= len(rows) {
+		m.scrollAway(dir)
+		return
 	}
-	var parts []string
-	add := func(n int, one, many string) {
-		if n == 1 {
-			parts = append(parts, "1 "+one)
-		} else if n > 1 {
-			parts = append(parts, fmt.Sprintf("%d %s", n, many))
-		}
-	}
-	add(n[needsQuestion], "question", "questions")
-	add(n[needsAsked], "session asked you something", "sessions asked you something")
-	add(n[needsLogin], "session with a lapsed login", "sessions with a lapsed login")
-	add(n[needsHalted], "session stuck", "sessions stuck")
-	add(n[needsMerge], "PR to merge", "PRs to merge")
-	add(n[needsStuck], "PR in trouble", "PRs in trouble")
-	return strings.Join(parts, " · ")
+	m.away.sel = rows[i].key()
+	m.showAwaySel()
 }
 
-// awayLines is the popup's text, no line wider than width.
-func (m model) awayLines(width int) []string {
-	s := m.away.shown
-	var out []string
-	para := func(style, text string) { out = append(out, wrapIndent("", style, text, width)...) }
-	head := func(title string, n int) {
-		out = append(out, "", fmt.Sprintf("\033[1m%s\033[0m \033[90m%d\033[0m", title, n))
+// showAwaySel scrolls only as far as the cursor's row needs.
+func (m *model) showAwaySel() {
+	if t, ok := m.awayAt(); ok {
+		m.away.scroll = max(min(m.away.scroll, t.first), t.end-m.awayRoom())
 	}
-	if n := m.awayNeeds(); n != "" {
-		out = append(out, "", "\033[1mneeds you now\033[0m  \033[90m^T Y lists them\033[0m")
-		out = append(out, wrapIndent("  ", "\033["+waitColour+"m", n, width)...)
+	m.scrollAway(0)
+}
+
+// clickAway puts the cursor on the row at screen line y.
+func (m *model) clickAway(x, y int) {
+	box := m.awayPopup()
+	top, left := overlayOrigin(lipgloss.Height(box), lipgloss.Width(box), m.width, m.height)
+	line := y - top - 3 + m.away.scroll // under the border, the title and a blank row
+	if x < left || x >= left+lipgloss.Width(box) || y-top-3 < 0 || y-top-3 >= m.awayRoom() {
+		return
 	}
-	if len(s.Stuck) > 0 {
-		var rows []awayRow
-		total := 0
-		for _, g := range s.Stuck {
-			total += len(g.Names)
-			names := g.Names
-			more := ""
-			if !m.away.all && len(names) > 3 {
-				more = fmt.Sprintf(" and %d more", len(names)-3)
-				names = names[:3]
-			}
-			rows = append(rows, awayRow{Name: g.Why, Text: strings.Join(names, ", ") + more})
+	_, rows := m.awayDrawn(m.awayWidth())
+	for _, t := range rows {
+		if line >= t.first && line < t.end {
+			m.away.sel = t.key()
 		}
-		head("stuck", total)
-		out = append(out, m.awayRows(rows, awayStuckRows, width)...)
 	}
-	if len(s.Merged) > 0 {
-		head("merged", len(s.Merged))
-		out = append(out, m.awayRows(s.Merged, awayMergedRows, width)...)
+}
+
+func (m model) awayLines(width int) []string {
+	lines, _ := m.awayDrawn(width)
+	return lines
+}
+
+// awayDrawn is the popup's text, no line wider than width, and its rows.
+// Unless all is asked for it fits the screen: what needs you, then as many
+// pieces of work as there's room for, the rest named on one line.
+func (m model) awayDrawn(width int) (lines []string, rows []awayTarget) {
+	works := m.away.shown.Works()
+	if m.away.all {
+		return m.awayDraw(width, len(works), 0)
 	}
-	if len(s.Finished) > 0 {
-		head("finished", len(s.Finished))
-		out = append(out, m.awayRows(s.Finished, awayFinishedRows, width)...)
+	for _, text := range []int{2, 1} { // whole outcomes when there's room for them
+		if lines, rows = m.awayDraw(width, len(works), text); len(lines) <= m.awayRoom() {
+			return lines, rows
+		}
+	}
+	for n := len(works) - 1; n >= min(awayMinWorks, len(works)); n-- {
+		if lines, rows = m.awayDraw(width, n, 1); len(lines) <= m.awayRoom() {
+			break
+		}
+	}
+	return lines, rows
+}
+
+// awayDraw draws n pieces of work, each outcome on at most text rows (0: in
+// full, with every PR).
+func (m model) awayDraw(width, n, text int) (out []string, rows []awayTarget) {
+	s, all := m.away.shown, m.away.all
+	head := func(title, more string) {
+		if len(out) > 0 {
+			out = append(out, "")
+		}
+		out = append(out, ansi.Truncate("\033[1;90m"+title+"\033[0m  \033[90m"+more, width, "…")+"\033[0m")
+	}
+	add := func(t awayTarget, lines ...string) {
+		t.first, t.end = len(out), len(out)+len(lines)
+		rows, out = append(rows, t), append(out, lines...)
+	}
+
+	needs := m.needsRows()
+	waiting := map[string]bool{}
+	for _, r := range needs {
+		waiting[r.Name] = true
+	}
+	if len(needs) > 0 {
+		show := needs
+		if !all && len(needs) > awayNeedRows+1 { // never one fewer than there are
+			show = needs[:awayNeedRows]
+		}
+		if len(show) < len(needs) {
+			head("needs you", fmt.Sprintf("%d of %d · ^T Y lists them all", len(show), len(needs)))
+		} else {
+			head("needs you", fmt.Sprint(len(needs)))
+		}
+		col := 0
+		for _, r := range show {
+			col = max(col, ansi.StringWidth(r.Name))
+		}
+		col = min(col, max(width/3, 10))
+		for _, r := range show {
+			name := ansi.Truncate(r.Name, col, "…")
+			if r.URL != "" {
+				name = github.ShortName(r.Name, col)
+			}
+			l := "  \033[" + r.colour + "m" + r.mark + "\033[0m " + github.PadTo(name, col) + "  \033[90m" + r.Text
+			add(awayTarget{need: r.Key()}, ansi.Truncate(l, width, "…")+"\033[0m")
+		}
+	}
+
+	var stuck []mcp.AwayStuck // but what is above already
+	total := 0
+	for _, g := range s.Stuck {
+		names := slices.DeleteFunc(slices.Clone(g.Names), func(n string) bool { return waiting[n] })
+		if len(names) > 0 {
+			stuck, total = append(stuck, mcp.AwayStuck{Why: g.Why, Names: names}), total+len(names)
+		}
+	}
+	if len(stuck) > 0 {
+		head("stuck", fmt.Sprint(total))
+		for i, g := range stuck {
+			if !all && i == awayStuckRows && len(stuck) > awayStuckRows+1 {
+				out = append(out, fmt.Sprintf("  \033[90m+ %d more\033[0m", len(stuck)-i))
+				break
+			}
+			names := strings.Join(g.Names, ", ")
+			if !all && len(g.Names) > 3 {
+				names = fmt.Sprintf("%s and %d more", strings.Join(g.Names[:3], ", "), len(g.Names)-3)
+			}
+			if l := "  " + g.Why + "  \033[90m" + names + "\033[0m"; all {
+				out = append(out, wrapIndent("  ", "", g.Why+": "+names, width)...)
+			} else {
+				out = append(out, ansi.Truncate(l, width, "…")+"\033[0m")
+			}
+		}
+	}
+
+	if works := s.Works(); len(works) > 0 {
+		more := fmt.Sprint(len(works))
+		if n := len(s.Merged); n > 0 {
+			more += " · " + plural(n, "PR") + " merged"
+		}
+		head("done", more)
+		shown, rest := mcp.AwayPick(works, n)
+		for i, w := range shown {
+			if i > 0 {
+				out = append(out, "")
+			}
+			add(awayTarget{work: w}, awayEntry(w, width, text)...)
+		}
+		if len(rest) > 0 {
+			var names []string
+			for _, w := range rest {
+				names = append(names, w.Subject())
+			}
+			out = append(out, "", ansi.Truncate(fmt.Sprintf("  \033[90m+ %d more: %s", len(rest), strings.Join(names, ", ")), width, "…")+"\033[0m")
+		}
+	}
+
+	note := func(style, text string) {
+		if len(out) > 0 {
+			out = append(out, "")
+		}
+		out = append(out, wrapIndent("", style, text, width)...)
+	}
+	if s.Quiet > 0 {
+		note("\033[90m", plural(s.Quiet, "other session")+" finished without saying what came of it")
 	}
 	if s.Updated() {
-		out = append(out, "")
-		para("", fmt.Sprintf("ccs updated from v%s to v%s  \033[90m^L says what changed\033[0m", s.Version, state.Version))
+		note("", fmt.Sprintf("ccs updated from v%s to v%s  \033[90m^L says what changed\033[0m", s.Version, state.Version))
 	}
 	if s.Unwatched > 0 {
 		t := "ccs watch wasn't running for " + mcp.AwayFor(s.Unwatched) + " of this, so some of what happened may be missing"
 		if s.Stopped {
 			t += ". It had stopped when you came back"
 		}
-		out = append(out, "")
-		para("\033[33m", t)
+		note("\033[33m", t)
 	}
 	if s.Cut {
-		out = append(out, "")
-		para("\033[33m", "too much happened to read it all: the oldest is left out")
-	}
-	if len(out) > 0 {
-		out = out[1:] // the blank row before the first part
+		note("\033[33m", "too much happened to read it all: the oldest is left out")
 	}
 	if len(out) == 0 {
-		para("", "Nothing is left to tell.")
+		note("", "Nothing is left to tell.")
 	}
-	return out
-}
-
-// awayRows is rows in two lined-up columns, at most limit of them unless all
-// are asked for; then each text is whole too.
-func (m model) awayRows(rows []awayRow, limit, width int) []string {
-	hidden := 0
-	if !m.away.all && len(rows) > limit+1 { // never "+ 1 more" in place of the one
-		rows, hidden = rows[:limit], len(rows)-limit
-	}
-	col := 0
-	for _, r := range rows {
-		col = max(col, ansi.StringWidth(r.Name))
-	}
-	col = min(col, max(width*2/5, 12))
-	var out []string
-	for _, r := range rows {
-		switch {
-		case r.Text == "":
-			out = append(out, ansi.Truncate("  "+r.Name, width, "…"))
-		case width < awayStacked:
-			out = append(out, ansi.Truncate("  "+r.Name, width, "…"))
-			if m.away.all {
-				out = append(out, wrapIndent("    ", "\033[90m", r.Text, width)...)
-			} else {
-				out = append(out, "    \033[90m"+ansi.Truncate(r.Text, width-4, "…")+"\033[0m")
-			}
-		case m.away.all:
-			out = append(out, wrapIndent("  "+awayCell(r.Name, col)+"  ", "\033[90m", r.Text, width)...)
-		default:
-			out = append(out, "  "+awayCell(r.Name, col)+"  \033[90m"+ansi.Truncate(r.Text, width-col-4, "…")+"\033[0m")
+	for _, t := range rows {
+		if sel := m.away.sel; t.key() == sel || t.key() == rows[0].key() && !slices.ContainsFunc(rows, func(t awayTarget) bool { return t.key() == sel }) {
+			out[t.first] = "\033[1m› \033[0m" + strings.TrimPrefix(out[t.first], "  ")
+			break
 		}
 	}
-	if hidden > 0 {
-		out = append(out, fmt.Sprintf("  \033[90m+ %d more\033[0m", hidden))
-	}
-	return out
+	return out, rows
 }
 
-func awayCell(name string, col int) string {
-	return github.PadTo(ansi.Truncate(name, col, "…"), col)
+// awayEntry is a piece of work as a decision is drawn (decrows.go): what it
+// was in bold, how it ended under it on at most text rows, or, with 0, in
+// full with each PR.
+func awayEntry(w mcp.AwayWork, width, text int) []string {
+	out := []string{ansi.Truncate("  "+decSubject+w.Subject()+"\033[0m  "+detailDim+w.Facts(), width, "…") + "\033[0m"}
+	room := max(width-len(decPad)-ansi.StringWidth(decArrow), 4)
+	put := func(lead, s string, rows int) {
+		for i, l := range clampLines(s, room, rows) {
+			if i > 0 {
+				lead = "  "
+			}
+			out = append(out, decPad+detailDim+lead+"\033[0m"+l)
+		}
+	}
+	list := text == 0 && len(w.PRs) > 1
+	if !list || !w.Titled() {
+		put(decArrow, w.Text, cmp.Or(text, 100))
+	}
+	if list {
+		for _, p := range w.PRs {
+			put("· ", strings.TrimSpace(p.Name+"  "+p.Text), 100)
+		}
+	}
+	return out
 }
 
 // awayHasMore: a would change what is shown: rows or names are left out, or
@@ -467,21 +638,32 @@ func (m model) awayHasMore(width int) bool {
 
 // awayHints is the popup's keys, on as many rows as width needs.
 func (m model) awayHints(width int) []string {
-	all, auto := "show all", "don't open by itself"
-	if m.away.all {
-		all = "show less"
+	all, auto, does := "", "don't open by itself", ""
+	if m.awayHasMore(width) {
+		all = "show all"
+		if m.away.all {
+			all = "show less"
+		}
 	}
 	if m.away.off {
 		auto = "open by itself again"
 	}
-	pairs := []string{keyEnter + "/" + keyEsc, "close"}
-	if m.awayHasMore(width) {
+	if t, ok := m.awayAt(); ok {
+		does = m.awayDoes(t)
+	}
+	return awayHintRows(width, does, all, auto)
+}
+
+// awayHintRows is the hints with what Enter, a and s do; "" leaves a key out.
+func awayHintRows(width int, does, all, auto string) []string {
+	var pairs []string
+	if does != "" {
+		pairs = append(pairs, "↑↓", "choose", keyEnter, does)
+	}
+	if all != "" {
 		pairs = append(pairs, "a", all)
 	}
-	pairs = append(pairs, "s", auto)
-	if len(m.awayLines(width)) > m.height-8 {
-		pairs = append(pairs, "↑↓", "scroll")
-	}
+	pairs = append(pairs, "s", auto, keyEsc, "close")
 	var out []string
 	row := ""
 	for i := 0; i < len(pairs); i += 2 {

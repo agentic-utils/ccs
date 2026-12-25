@@ -94,12 +94,12 @@ func TestAwaySaysWhatHappened(t *testing.T) {
 		t.Fatal("it didn't open")
 	}
 	got := strip2(strings.Join(m.awayLines(100), "\n"))
-	for _, want := range []string{"stuck 2", "stopped with open todos", "login expired", "merged 2", "app#9   A crash", "app#12  Show the total", "finished 1", "finisher  The export works and is released."} {
+	for _, want := range []string{"stuck  2", "stopped with open todos", "login expired", "done  2 · 2 PRs merged", "Merged in app  2 PRs", "→ A crash; Show the total", "finisher", "→ The export works and is released."} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in\n%s", want, got)
 		}
 	}
-	for _, not := range []string{"before you left", "outine", "back", "ccs watch", "updated"} {
+	for _, not := range []string{"before you left", "outine", " back", "ccs watch", "updated"} {
 		if strings.Contains(got, not) {
 			t.Errorf("%q has no place in\n%s", not, got)
 		}
@@ -198,7 +198,7 @@ func TestAwayKeys(t *testing.T) {
 	}
 	m.height = 20
 	m.showAway(&awaySummary{Merged: rows})
-	if m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter}); !m.away.open {
+	if m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc}); !m.away.open {
 		t.Error("a key meant for something else closed it as it came up")
 	}
 	m.away.shownAt = time.Time{}
@@ -207,9 +207,9 @@ func TestAwayKeys(t *testing.T) {
 	if len(m.awayLines(m.awayWidth())) <= n || m.textInput.Value() != "" {
 		t.Error("a shows every row, and types nothing")
 	}
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
-	if m.away.scroll != 1 {
-		t.Errorf("scroll %d", m.away.scroll)
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyPgDown})
+	if m.away.scroll == 0 {
+		t.Error("pgdn scrolls")
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("s")})
 	if !m.away.off || !loadSettings().NoAwaySummary {
@@ -396,5 +396,86 @@ func TestAwayOffersAllOnlyWhenThereIsMore(t *testing.T) {
 		if got := strings.Contains(strip2(m2.awayPopup()), "a show less"); got != tc.more {
 			t.Errorf("%s: after a, show less offered %v", name, got)
 		}
+	}
+}
+
+// awayBusy is 12 pieces of work, nine of them one project's.
+func awayBusy() awaySummary {
+	s := awaySummary{AwaySpell: awaySpell{From: time.Now().Add(-3 * time.Hour), To: time.Now(), Version: state.Version}}
+	for i := range 9 {
+		s.Work = append(s.Work, mcp.AwayWork{Name: fmt.Sprintf("shop-part-%d", i), Project: "shop", Done: true, Text: "The basket keeps its items after a reload, and is released.",
+			PRs: []awayRow{{Name: fmt.Sprintf("shop#%d", i), Text: "Keep the basket"}, {Name: fmt.Sprintf("shop#%d", 20+i), Text: "Empty basket"}}})
+	}
+	return awaySummary{AwaySpell: s.AwaySpell, Work: append(s.Work,
+		mcp.AwayWork{Name: "Busy one", ID: "live", Project: "bank", Text: "Statements now load in a second instead of ten."},
+		mcp.AwayWork{Name: "gone", ID: "gone", Project: "api", Text: "A slow query", PRs: []awayRow{{Name: "api#4", Text: "A slow query", URL: "https://github.com/acme/api/pull/4"}}},
+		mcp.AwayWork{Project: "site, docs", Text: "One; Two", PRs: []awayRow{{Name: "site#1", Text: "One"}, {Name: "docs#2", Text: "Two"}}})}
+}
+
+func TestAwayFitsOneScreen(t *testing.T) {
+	m := awayWorld(t)
+	m.width, m.height = 120, 40
+	s := awayBusy()
+	m.showAway(&s)
+	got := strip2(m.awayPopup())
+	if n := len(m.awayLines(m.awayWidth())); n > m.awayRoom() {
+		t.Errorf("%d lines in room for %d", n, m.awayRoom())
+	}
+	for _, want := range []string{"Busy one  bank", "gone  api#4", "Merged in site, docs  2 PRs", "shop-part-0  shop · 2 PRs", "more: shop-part-", "a show all"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in\n%s", want, got)
+		}
+	}
+	if m.away.all = true; !strings.Contains(strip2(strings.Join(m.awayLines(m.awayWidth()), "\n")), "· shop#28  Empty basket") {
+		t.Error("a lists every entry with its PRs")
+	}
+}
+
+// Enter goes to the row under the cursor.
+func TestAwayGoes(t *testing.T) {
+	var opened []string
+	old := openURL
+	openURL = func(u string) error { opened = append(opened, u); return nil }
+	t.Cleanup(func() { openURL = old })
+	on := func(m model, name string) model {
+		t.Helper()
+		m.width, m.height = 120, 60
+		s := awayBusy()
+		m.showAway(&s)
+		m.away.shownAt = time.Time{}
+		for range 30 {
+			if at, ok := m.awayAt(); ok && (at.work.Name == name || at.need != "" && strings.Contains(at.need, name)) {
+				return m
+			}
+			m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+		}
+		t.Fatalf("↓ never got to %q", name)
+		return m
+	}
+	m, _ := key(on(awayWorld(t), "Busy one"), tea.KeyMsg{Type: tea.KeyEnter})
+	if m.away.open || m.selectedSession() != "live" {
+		t.Errorf("a session: open %v, on %q", m.away.open, m.selectedSession())
+	}
+	m, cmd := key(on(awayWorld(t), "gone"), tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd == nil || m.away.open {
+		t.Fatal("one PR and no session: its page")
+	}
+	cmd()
+	if !slices.Equal(opened, []string{"https://github.com/acme/api/pull/4"}) {
+		t.Errorf("opened %q", opened)
+	}
+	m = on(awayWorld(t), "Busy one")
+	m.away.sel = awayTarget{work: mcp.AwayWork{Project: "site, docs"}}.key()
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if at, _ := m.awayAt(); !m.away.open || !m.away.all || at.work.Project != "site, docs" {
+		t.Errorf("several PRs and no session: shown in place, the cursor staying: %+v", at)
+	}
+
+	n := stuckModel(t)
+	n.lastKeyAt = time.Time{}
+	need := n.needsRows()[1].Key()
+	n = on(n, need)
+	if n, _ = key(n, tea.KeyMsg{Type: tea.KeyEnter}); n.away.open || n.needs == nil || n.needs.sel != need {
+		t.Error("what needs you: its row on the ^T Y screen")
 	}
 }

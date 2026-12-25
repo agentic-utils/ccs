@@ -99,9 +99,15 @@ read_before: changing statuses, waiting questions, auto-focus, notifications, th
 
 ## While you were away (^T H): away.go
 
-- `away.go` - what happened while you were away (^T H, `openAway`; `m.away`, an `awayState`; `awayPopup`): at the first use after `awayAfter` (1h) without any, one popup with how much needs you now (counts of `needsRows` by group, worked out as it's drawn), what is stuck (see 1), merged, finished (`outcomeOf`), a newer ccs (`awaySpell.Version` is the version last used; it takes `updatedPopup`'s place, `showAway`) and gaps in ccs watch.
+- `away.go` - what happened while you were away (^T H, `openAway`; `m.away`, an `awayState`; `awayPopup`): at the first use after `awayAfter` (1h) without any, one popup with what needs you now (`needsRows`, worked out as it's drawn), what else is stuck (see 1), what got done (see 2), a newer ccs (`awaySpell.Version` is the version last used; it takes `updatedPopup`'s place, `showAway`) and gaps in ccs watch.
   - (1) `awayStuck`: sessions sharing a reason share a line
     - `stuckWords` for a session_stalled event's reason, `errorWords` for `Conversation.LastError`
+  - (2) `AwayWork`, by `AwaySummary.Works`: a session (by name) with the PRs it opened, whose text is its outcome (`outcomeOf`; `tells` refuses a sentence that can't stand alone), else its PRs' titles
+    - Whose a PR is: `AwayRaw.Openers` (the watcher's record), else the events' `opened_by`, `merged_by`, then first claim. A cloud session's, or nobody's, share the entry with no name
+    - A session with nothing to say has no entry: listed, it counts in `Quiet`; unlisted (a script's `claude -p`), it is left out
+    - `Merged` and `Finished` are still saved for an older ccs, and `Works` builds entries from them when that is all an older ccs kept
+- `awayDrawn` fits the screen unless `a` asked for all: outcomes on two rows, then one, then fewer entries (`AwayPick`: each project's first before any project's second)
+- The cursor is a row's `awayTarget.key`, since what needs you changes while it's open; `awayGo` is Enter, `awayDoes` its words in the hints
 - Only what ccs already has: `github.EventsSince` (the events file read back from its end to the spell's start by `logged_at`, at most `awayReadMax`, only the kinds in `awayEvents`), `github.LoadWatchRuns` and the loaded sessions
 - never GitHub.
 - Reading and summing it up are mcp `away.go`'s (`ReadAway`, `SummariseAway`), shared with ccs serve's Away page

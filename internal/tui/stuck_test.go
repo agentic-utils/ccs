@@ -91,8 +91,9 @@ func TestStuckOnNeedsScreen(t *testing.T) {
 	if text["hung"] != "One command has run for 1h 12m: npm test" || text["failed"] != "Hit the usage limit: send it a message to carry on" {
 		t.Errorf("%q", text)
 	}
-	if n := m.awayNeeds(); !strings.Contains(n, "2 sessions stuck") {
-		t.Errorf("the away popup counts them: %q", n)
+	m.showAway(&awaySummary{})
+	if l := strip2(strings.Join(m.awayLines(100), "\n")); !strings.Contains(l, "One command has run for 1h 12m: npm test") || !strings.Contains(l, "needs you  3") {
+		t.Errorf("the away popup lists them:\n%s", l)
 	}
 }
 

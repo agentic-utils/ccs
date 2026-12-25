@@ -372,11 +372,12 @@ Key bindings:
                   (or the nearest running one above it). Go-aheads ("Merge now") are listed
                   only for a search with a word in it, or is:goahead
   Ctrl+T H        What happened while you were away: what needs you now, what
-                  got stuck, merged and finished, and a newer ccs. It opens by
+                  got stuck and what got done, an entry a piece of work, and a
+                  newer ccs. ↑↓ choose a row, Enter goes to it. It opens by
                   itself at the first key, click or look at ccs after an hour
-                  or more without any, if there is something to tell; Enter or
-                  Esc closes it, a shows every row, s stops (or allows) it
-                  opening by itself
+                  or more without any, if there is something to tell; Esc
+                  closes it, a shows everything in full, s stops (or allows)
+                  it opening by itself
   Ctrl+T I        Install ccs updates on their own once you're away (off by
                   default)
   Ctrl+T K        Auto-restart: when a newer Claude Code is installed,

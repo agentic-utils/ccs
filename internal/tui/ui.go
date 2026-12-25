@@ -601,7 +601,11 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 		}
 		return m
 	}
-	if m.away.open && !m.updateOpen { // the wheel scrolls the summary, nothing else reacts
+	if m.away.open && !m.updateOpen { // the wheel scrolls the summary, a click puts the cursor on a row
+		if msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress {
+			m.clickAway(msg.X, msg.Y)
+			return m
+		}
 		if msg.Button == tea.MouseButtonWheelUp {
 			m.scrollAway(-3)
 		} else if msg.Button == tea.MouseButtonWheelDown {
@@ -3084,8 +3088,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.binPop != nil { // owns the keyboard until closed
 			return m.binKey(k, msg)
 		}
-		if m.away.open && m.awayKey(k) { // owns the keyboard too; false: it closed and the key does its own job
-			return m, nil
+		if m.away.open { // owns the keyboard too; not done: it closed and the key does its own job
+			if cmd, done := m.awayKey(k); done {
+				return m, cmd
+			}
 		}
 		if m.usage.open {
 			return m.usageKey(k)
@@ -4384,7 +4390,7 @@ func (m model) shortcuts() [][2]string {
 	add(m.serve.Running, "^T V W", "ccs serve's address and QR code; s stops it, e edits its setup")
 	add(m.checkLatest != nil, "^T N", "the newest ccs now: look for a newer release and install it, or restart into one installed already")
 	add(true, "^T D", "decisions: what you and agents chose in any session, and why")
-	add(true, "^T H", "what merged, finished or got stuck while you were away")
+	add(true, "^T H", "what needs you, got stuck and got done while you were away")
 	add(m.notify == notifyOff, "^T R", "notify you when a session waits on you while you're away")
 	add(m.notify == notifyTerminal, "^T R", "notify with a macOS notification too")
 	add(m.notify == notifyMac, "^T R", "stop notifying when a session waits on you")

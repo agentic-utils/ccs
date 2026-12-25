@@ -187,12 +187,15 @@ func TestServeAway(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := get("/away")
-	for _, want := range []string{"While you've been away", "3h", "shop#7", "Round&lt;/b&gt; totals", "Claude was overloaded", "halted"} {
+	for _, want := range []string{"While you've been away", "3h", "shop#7", "Round&lt;/b&gt; totals", "Needs you", "Done · 1", "more on the sessions page", needsGH + "7"} {
 		if !strings.Contains(strings.ReplaceAll(page, "&lt;b&gt;round", "Round"), want) {
 			t.Errorf("the away page lacks %q", want)
 		}
 	}
-	if home := get("/"); !strings.Contains(home, "1 merged") || !strings.Contains(home, `href="/away"`) {
+	if strings.Index(page, "Needs you") > strings.Index(page, "Done · 1") {
+		t.Error("what needs the user comes first")
+	}
+	if home := get("/"); !strings.Contains(home, "1 done · 1 PR merged") || !strings.Contains(home, `href="/away"`) {
 		t.Error("the sessions page counts what happened and links to it")
 	}
 	if a := LoadAway(); !a.Used.Equal(used) || a.Last.Merged[0].Name != "shop#9" {

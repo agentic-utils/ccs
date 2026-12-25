@@ -161,6 +161,7 @@ type childNotices struct {
 	OffID map[string]string         `json:"off_id,omitempty"` // the session each name in Off was, when it ran
 	Last  map[string]childNoticeRec `json:"last,omitempty"`
 	Login map[string]loginNotice    `json:"login,omitempty"` // by loginNoticeKey: the one notice each lapsed login gets
+	Told  map[string]toldRec        `json:"told,omitempty"`  // by child: the needs and PR steps its parent knows of
 }
 
 type childNoticeRec struct {
@@ -203,12 +204,33 @@ func withChildNotices(f func(n *childNotices) bool) error {
 			delete(n.Last, id)
 		}
 	}
+	for id, r := range n.Told {
+		if r = r.fresh(time.Now()); len(r.Needs)+len(r.Acts) == 0 {
+			delete(n.Told, id)
+		} else {
+			n.Told[id] = r
+		}
+	}
 	for k, r := range n.Login {
 		if time.Since(r.At) > loginNoticeKeep {
 			delete(n.Login, k)
 		}
 	}
 	return state.SaveRecord(path, n)
+}
+
+// settleTold forgets the needs of child id that have been dealt with
+// (toldRec.settled).
+func settleTold(id string, userSpoke bool, prs []TriagePR) {
+	withChildNotices(func(n *childNotices) bool {
+		rec, ok := n.Told[id]
+		if !ok {
+			return false
+		}
+		left := rec.settled(userSpoke, prs)
+		n.Told[id] = left
+		return len(left.Needs) != len(rec.Needs)
+	})
 }
 
 // SetChildNotices turns an orchestrator's child-turn notices on or off.
@@ -262,12 +284,23 @@ type turnTail struct {
 	Prompt string   // the text of the prompt that started the last turn (typed or a cross-session message)
 	Auto   bool     // that prompt was an automatic ccs notice
 	Close  bool     // a ccs close notice started the turn or was queued into it
+	User   bool     // the user spoke in it: typed a prompt, or answered a question menu
 	Mixed  bool     // something else was queued into it: the user, a session, or anything not the harness's
 	SentTo []string // the "to" of each SendMessage or ccs send_message call since it
 	PRActs []string // what the turn did to PRs, as the notice says it: "opened r#12", "merged r#3"
 	Conv   transcript.Conversation
 
 	prCalls map[string][]github.PRCmd // Bash calls of the turn that run gh pr create or merge, by tool-use id, until their result
+	asks    map[string]bool           // AskUserQuestion calls of the turn, by tool-use id
+}
+
+// byUser: the user typed this prompt, in the session's tab or in ccs, not
+// the harness, a channel, another session or an automatic notice.
+func byUser(p string) bool {
+	if viaCCS.MatchString(strings.TrimSpace(strings.TrimPrefix(p, "Another Claude session sent a message:"))) {
+		return true
+	}
+	return p != "" && !strings.HasPrefix(p, "<") && !transcript.UntypedOpener(p)
 }
 
 // byNotice: the turn is an automatic notice's alone, so telling the parent
@@ -316,6 +349,7 @@ func (t *turnTail) note(line []byte) {
 	var l struct {
 		Type    string `json:"type"`
 		IsSide  bool   `json:"isSidechain"`
+		Meta    bool   `json:"isMeta"`
 		Message struct {
 			Content json.RawMessage `json:"content"`
 		} `json:"message"`
@@ -334,8 +368,9 @@ func (t *turnTail) note(line []byte) {
 			parts[i] = strings.TrimSpace(parts[i])
 		}
 		t.Prompt, t.SentTo, t.Auto, t.Close, t.Mixed = strings.Join(parts, "\n"), nil, false, false, false
-		t.PRActs, t.prCalls = nil, nil
+		t.PRActs, t.prCalls, t.asks, t.User = nil, nil, nil, false
 		for _, p := range parts {
+			t.User = t.User || byUser(p) && (!l.Meta || strings.Contains(p, "<cross-session-message"))
 			t.Auto = t.Auto || autoNotice.MatchString(p)
 			t.Close = t.Close || closeNotice.MatchString(p)
 		}
@@ -352,6 +387,7 @@ func (t *turnTail) note(line []byte) {
 			case autoNotice.MatchString(q), harnessPrompt.MatchString(q):
 			default:
 				t.Mixed = true
+				t.User = t.User || byUser(q)
 			}
 		}
 	case "user":
@@ -374,6 +410,7 @@ func (t *turnTail) note(line []byte) {
 			switch b.Type {
 			case "tool_result":
 				results = true
+				t.User = t.User || t.asks[b.ToolUseID] && !b.IsError
 				if cmds, ok := t.prCalls[b.ToolUseID]; ok {
 					delete(t.prCalls, b.ToolUseID)
 					if !b.IsError {
@@ -403,6 +440,11 @@ func (t *turnTail) note(line []byte) {
 			case b.Type != "tool_use":
 			case transcript.MessagesSession(b.Name):
 				t.SentTo = append(t.SentTo, b.Input.To)
+			case b.Name == "AskUserQuestion":
+				if t.asks == nil {
+					t.asks = map[string]bool{}
+				}
+				t.asks[b.ID] = true
 			case b.Name == "Bash" && transcript.GHPRCall(b.Input.Command):
 				if cmds := github.PRCmds(b.Input.Command); len(cmds) > 0 && b.ID != "" {
 					if t.prCalls == nil {
@@ -511,13 +553,17 @@ var toldBuckets = map[string]string{
 // worthTelling is why a finished turn is worth telling the parent, each the
 // way the notice says it; nil for a routine turn (idle after ordinary work,
 // or waiting on CI, a reviewer, its tasks or a wake-up), which is told
-// nothing. The bucket is triage's, the PRs those the turn opened or merged.
-func worthTelling(row TriageRow, tail turnTail) []string {
+// nothing. The bucket is triage's, the PRs those the turn opened or merged,
+// needs what it needs of the user.
+func worthTelling(row TriageRow, tail turnTail, needs []need) []string {
 	why := slices.Clone(tail.PRActs)
 	if err := tail.Conv.LastError; err != "" {
 		why = append(why, "hit an API error: "+cut(strings.Join(strings.Fields(err), " "), 160))
 	}
 	if label, ok := toldBuckets[row.Bucket]; ok && row.APIError == "" { // stalled on an API error: said above
+		if len(needs) > 0 {
+			return append(why, needsLabel(needs))
+		}
 		if row.Reason != "" {
 			label += " (" + row.Reason + ")"
 		}
@@ -528,8 +574,11 @@ func worthTelling(row TriageRow, tail turnTail) []string {
 
 // noticeKey is what the debounce compares: the same bucket, PRs and error
 // within childTurnDebounce is the same news.
-func noticeKey(e ChildTurnEvent, tail turnTail) string {
+func noticeKey(e ChildTurnEvent, tail turnTail, needs []need) string {
 	key := e.Bucket
+	for _, n := range needs {
+		key += "|" + n.Key
+	}
 	if len(tail.PRActs) > 0 {
 		key += "|" + strings.Join(tail.PRActs, ",")
 	}
@@ -779,6 +828,9 @@ func childTurn(req stopRequest, now time.Time) (ChildTurnEvent, bool) {
 		e.Skipped = why
 		return e, true
 	}
+	if tail.User { // before any skip: whatever the parent was told, the user has dealt with it
+		settleTold(req.SessionID, true, nil)
+	}
 	// A failed turn is told even when a notice started it or it messaged the
 	// parent before failing: the parent can't otherwise learn the child is
 	// stuck. A close notice's turn never is: its session is going anyway.
@@ -808,9 +860,14 @@ func childTurn(req stopRequest, now time.Time) (ChildTurnEvent, bool) {
 	standingOrchestrators(rows, reapContext{runningKids: map[string]int{}, hadKids: hadKids(running)}) // a sub-orchestrator between events isn't done
 	row = rows[0]
 	e.Bucket, e.Reason, e.Last, e.PRs = row.Bucket, row.Reason, row.LastSaid, row.OpenPRs
+	settleTold(req.SessionID, false, row.OpenPRs) // on a routine turn too
+	var needs []need
+	if row.Bucket == BucketWaitingOnUser && !row.LoginLapsed && !e.Failed {
+		needs = needsOf(lastFrom(tail.Conv), readyPRs(row))
+	}
 	if e.Failed {
 		e.Why = failureWhy(e.APIError, tail)
-	} else if e.Why = worthTelling(row, tail); len(e.Why) == 0 {
+	} else if e.Why = worthTelling(row, tail, needs); len(e.Why) == 0 {
 		// Idle after routine work, or waiting on CI, a reviewer, its tasks
 		// or a wake-up: nothing the parent can act on, and ccs watch nudges
 		// the child when a check fails.
@@ -822,7 +879,8 @@ func childTurn(req stopRequest, now time.Time) (ChildTurnEvent, bool) {
 		e.LoginLapsed, siblings = true, loginSiblings(file, running, live, parent, req.SessionID)
 		e.Why[0] = "stopped, as its login has lapsed: " + e.APIError
 	}
-	key := noticeKey(e, tail)
+	key := noticeKey(e, tail, needs)
+	to := cmpOr(pid, parentID)
 	var skipped string
 	withChildNotices(func(n *childNotices) bool {
 		if n.off(parent, cmpOr(pid, parentID), rec.Parent, running) {
@@ -836,6 +894,18 @@ func childTurn(req stopRequest, now time.Time) (ChildTurnEvent, bool) {
 		if e.LoginLapsed && n.loginTold(loginNoticeKey(parent, req.SessionID), req.SessionID, tail.Conv.LoginWorked(), now, siblings) {
 			skipped = "one notice for this lapsed login already named it"
 			return false
+		}
+		if rec, ok := n.Told[req.SessionID]; ok && rec.ParentID == to && !e.Failed && !e.LoginLapsed {
+			rec = rec.fresh(now)
+			all := len(needs)
+			needs, tail.PRActs = rec.newNeeds(needs), rec.newActs(tail.PRActs)
+			if all > 0 && len(needs) == 0 { // it still needs the user, for nothing new
+				row.Bucket = ""
+			}
+			if e.Why = worthTelling(row, tail, needs); len(e.Why) == 0 {
+				skipped = "already told"
+				return false
+			}
 		}
 		n.Last[req.SessionID] = childNoticeRec{At: now, Bucket: key}
 		return true
@@ -854,5 +924,18 @@ func childTurn(req stopRequest, now time.Time) (ChildTurnEvent, bool) {
 		return e, true
 	}
 	e.Delivered = true
+	// Only now: what never arrived has to be told again.
+	withChildNotices(func(n *childNotices) bool {
+		rec := n.Told[req.SessionID]
+		if rec.ParentID != to {
+			rec = toldRec{ParentID: to}
+		}
+		rec.told(needs, tail.PRActs, now)
+		if n.Told == nil {
+			n.Told = map[string]toldRec{}
+		}
+		n.Told[req.SessionID] = rec
+		return true
+	})
 	return e, true
 }

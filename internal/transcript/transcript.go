@@ -122,6 +122,10 @@ type Conversation struct {
 	queueTaken    []string        // keys of queued messages a remove took out, until the copy taken in is seen (queue.go)
 	lastUsageID   string          // one reply spans several lines with the same id and usage; count it once
 	TailApplied   bool            // an unterminated last line parsed as a record, so resuming at ParsedBytes would repeat it
+	lastTurnTs    string          // its last user or assistant line's timestamp (LastTurnLine)
+	openTools     []string        // the turn's tool calls without a result yet, by id (ToolRunning)
+	LoginLapsed   bool            // LastError is a login that no longer works (login.go); until a reply
+	LoginWorkedTs string          // the last reply or /login: its login worked then
 	Pending       *toolCall       // the last tool call still without a result: what a waiting session asks about
 	PRs           []string        // its PRs, first touched first: Claude Code's pr-link records, and those gh pr create/merge printed (ghPRCall)
 	GHCalls       []string        // gh pr create/merge calls awaiting their output
@@ -666,6 +670,7 @@ func parseLine(conv *Conversation, line []byte) bool {
 			conv.Title = raw.AiTitle
 		}
 	case "user":
+		conv.lastTurnTs = raw.Timestamp
 		if !conv.sawUser {
 			// The first user line says how the session was started.
 			conv.sawUser = true
@@ -694,6 +699,7 @@ func parseLine(conv *Conversation, line []byte) bool {
 			conv.turnStirred = true
 		}
 		noteUnqueued(conv, text) // a queued message taken in at a turn's start (queue.go)
+		noteLoggedIn(conv, text, raw.Timestamp)
 		// "/model" logs its result as command output; a switch after the last
 		// reply is the model the session will use next.
 		if m := modelSwitch.FindStringSubmatch(AnsiCodes.ReplaceAllString(text, "")); m != nil {
@@ -763,10 +769,11 @@ func parseLine(conv *Conversation, line []byte) bool {
 			noteRemoved(conv, text, raw.Operation == "remove" && raw.Reason == "absorbed_mid_turn")
 		}
 	case "assistant":
-		conv.turnStirred = true
+		conv.turnStirred, conv.lastTurnTs = true, raw.Timestamp
 		if raw.IsAPIError {
 			conv.LastError = apiErrorText(raw.APIErrorStatus, raw.Error, raw.APIErrorKind)
 			conv.LastErrorTs = raw.Timestamp
+			conv.LoginLapsed = LoginLapsed(raw.Error, raw.APIErrorKind, extractText(raw.Message.Content))
 		}
 		// Each reply's usage counts the whole conversation it was sent, so
 		// the last one is the current context. Zero-usage lines are
@@ -776,6 +783,7 @@ func parseLine(conv *Conversation, line []byte) bool {
 			conv.ContextTokens = ctx
 			conv.PeakContext = max(conv.PeakContext, ctx)
 			conv.LastError, conv.LastErrorTs = "", "" // a later successful reply clears it
+			noteReplied(conv, raw.Timestamp)
 			if raw.Message.Model != "" && raw.Message.Model != "<synthetic>" {
 				conv.Model = raw.Message.Model
 				conv.ActiveModel = raw.Message.Model
@@ -841,6 +849,7 @@ func trackTools(conv *Conversation, content json.RawMessage, ts string, line []b
 	}
 	for _, b := range blocks {
 		if b.Type == "tool_result" {
+			noteToolClosed(conv, b.ToolUseID)
 			noteResult(conv, b.ToolUseID, b.Content)
 			noteScheduleResult(conv, b.ToolUseID, b.Content, b.IsError, line, ts)
 			noteArtifactResult(conv, b.ToolUseID, b.Content, b.IsError, line, ts)
@@ -859,6 +868,7 @@ func trackTools(conv *Conversation, content json.RawMessage, ts string, line []b
 		case b.Type == "tool_use":
 			call := b.toolCall
 			conv.Pending = &call
+			noteToolOpen(conv, call.ID)
 			noteCall(conv, call, ts)
 			noteScheduleCall(conv, call)
 			noteArtifactCall(conv, call)
@@ -943,6 +953,7 @@ func noteTurnEnd(conv *Conversation, ms int64, ts string) {
 	}
 	if t, err := time.Parse(time.RFC3339Nano, ts); err == nil && t.After(conv.turnEnd) {
 		conv.turnEnd, conv.turnBegan, conv.turnStirred = t, time.Time{}, false
+		conv.openTools = nil // none outlives its turn; one in the background has its result already
 	}
 }
 

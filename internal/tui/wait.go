@@ -317,12 +317,13 @@ type headerCounts struct {
 	valid   bool
 	hint    string // tabHint
 	waiting int    // waitingCount
+	login   string // loginNote
 }
 
 // noteHeader works out the header's counts for the model as it is now.
 func (m *model) noteHeader() {
 	needs, waiting := m.liveNeeds()
-	m.hdr = headerCounts{valid: true, hint: m.tabHintFor(needs), waiting: waiting}
+	m.hdr = headerCounts{valid: true, hint: m.tabHintFor(needs), waiting: waiting, login: m.loginNote()}
 }
 
 // headerHint is tabHint as of the last Update, or now before any.

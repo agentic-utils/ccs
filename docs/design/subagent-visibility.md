@@ -13,7 +13,7 @@ Two ways ccs misreads what a session is doing:
 
 This note lists where each comes from on `main` (6572880), the options, and a recommendation.
 
-> Every limit below (10 minutes, 2 hours, 15 minutes, an hour) counts time the machine was awake (`state.AwakeFor`), not wall clock: a night asleep makes nothing idle or stalled.
+> Every limit below (10 minutes, 2 hours, 15 minutes, an hour) counts time the machine was awake (`state.AwakeFor`), not wall clock: a night asleep makes nothing idle or stalled. A busy turn with no tool call open and no subagent running is judged by `sessions.UnansweredAfter` (20 minutes) instead of the hour: it waits on Claude, not on work.
 
 ## How it works today
 

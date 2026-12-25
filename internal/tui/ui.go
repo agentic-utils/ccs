@@ -4650,6 +4650,9 @@ func (m model) topRows(width int) []string {
 	if n := m.damagedNote(); n != "" {
 		note += " · " + n
 	}
+	if m.hdr.login != "" { // the user's one notice for a login that lapsed, however many sessions it stopped
+		note += " · " + m.hdr.login
+	}
 	if m.crashNote != "" {
 		note += " · " + m.crashNote
 	}
@@ -4919,7 +4922,7 @@ func greyText(s string) string {
 // red ! when the session's last action errored, else a space; plain and
 // coloured. It sits apart from the state's symbol, which goes by the title.
 func (m model) errMark(conv transcript.Conversation) (string, string) {
-	if conv.LastError == "" {
+	if conv.LastError == "" && m.unanswered(conv) == 0 {
 		return " ", " "
 	}
 	return "!", "\033[1;31m!\033[0m"

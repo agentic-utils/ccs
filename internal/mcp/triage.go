@@ -80,14 +80,21 @@ type TriageRow struct {
 	// it (a stream the Mac's sleep cut short, an overload): the turn broke
 	// off, so it is stalled, never done, and never reaped.
 	APIError string `json:"api_error,omitempty"`
+	// LoginLapsed: a login that no longer works ended its last turn (or
+	// leaves this one unanswered), so it waits on the user's /login.
+	LoginLapsed bool `json:"login_lapsed,omitempty"`
 	// Slack is what it is subscribed to through the slack-inbox plugin, as
 	// SessionRow.Slack: ids and counts, absent when nothing.
 	Slack      *sessions.SlackSubs `json:"slack,omitempty"`
 	waitReason string
 	lastLine   time.Time // its transcript's last message, for a turn gone quiet
-	resumeHold string    // why a just-restarted or just-resumed session isn't reaped yet (resumeHold), "" when nothing holds it
-	LastSaid   string    `json:"last_said,omitempty"`  // the last thing it or the user said, cut
-	TodosOpen  int       `json:"todos_open,omitempty"` // open items on its todos list (list_items)
+	// lastTurnLine is its last user or assistant line, tool calls and
+	// results included, for the same.
+	lastTurnLine time.Time
+	unanswered   time.Duration // how long its turn has waited for Claude's reply (sessions.Unanswered)
+	resumeHold   string        // why a just-restarted or just-resumed session isn't reaped yet (resumeHold), "" when nothing holds it
+	LastSaid     string        `json:"last_said,omitempty"`  // the last thing it or the user said, cut
+	TodosOpen    int           `json:"todos_open,omitempty"` // open items on its todos list (list_items)
 	// TodosBlocked is how many of those wait on something (blocked_by):
 	// a session whose open todos are all blocked is waiting_on_external.
 	TodosBlocked int `json:"todos_blocked,omitempty"`
@@ -325,7 +332,12 @@ func triageOf(conv transcript.Conversation, l sessions.LiveSession, prs []github
 		t.WaitUntil, t.WaitWhy, t.waitReason = wait.Until.UTC().Format(time.RFC3339), wait.Why, waitText(*wait, now)
 	}
 	t.lastLine, _ = time.Parse(time.RFC3339Nano, conv.LastTimestamp)
+	t.lastTurnLine = conv.LastTurnLine()
 	t.APIError = endedOnError(conv, t.lastLine)
+	t.LoginLapsed = conv.LoginLapsed && conv.LastError != "" && r.Status != "busy"
+	if t.Subagents == 0 && r.Status == "busy" {
+		t.unanswered = sessions.Unanswered(conv, sessions.StatNow(l.Stat, &conv), now)
+	}
 	t.Bucket, t.Reason = classify(r, t, lastFrom(conv), scheds, now, stallAfter)
 	return t
 }
@@ -359,7 +371,8 @@ func quietTurn(t TriageRow, now time.Time) time.Duration {
 	if t.lastLine.IsZero() || t.Subagents > 0 {
 		return 0
 	}
-	if d := state.Awake(t.lastLine, now); d >= HungAfter {
+	last := maxTime(t.lastLine, t.lastTurnLine) // tool calls and results too: one at work may say nothing for hours
+	if d := state.Awake(last, now); d >= HungAfter {
 		return d
 	}
 	return 0
@@ -379,10 +392,16 @@ func classify(r SessionRow, t TriageRow, said string, scheds []transcript.Schedu
 		}
 		return BucketWaitingOnUser, "waiting on you: " + cmpOr(r.WaitingFor, "a menu or prompt")
 	case "busy":
+		if t.unanswered > 0 {
+			return BucketStalled, "no answer from Claude for " + shortAgo(t.unanswered) + " and no tool running: it probably can't reach Claude, or its login has lapsed (Claude Code writes nothing while it retries); its turn ends with the error if it gives up"
+		}
 		if q := quietTurn(t, now); q > 0 {
 			return BucketStalled, "mid-turn for " + cmpOr(t.Idle, shortAgo(q)) + " with nothing written for " + shortAgo(q) + ": hung, or stuck in a foreground command"
 		}
 		return BucketWorking, "mid-turn for " + cmpOr(t.Idle, "a moment")
+	}
+	if t.LoginLapsed {
+		return BucketWaitingOnUser, "its login has lapsed (" + cmpOr(t.APIError, "authentication_failed") + "): run /login in any session on its account, then message this one, as its turn is over"
 	}
 	if t.APIError != "" && t.Tasks == 0 && t.Subagents == 0 && len(scheds) == 0 && t.WaitUntil == "" {
 		// Nothing will start its next turn: a turn cut short is no finish,
@@ -586,6 +605,7 @@ func triageRows(convs []transcript.Conversation, live map[string]sessions.LiveSe
 		allBlocked(&r, sl.List(sessions.DefaultList), now)
 		rows = append(rows, r)
 	}
+	loginRows(rows, convs, live)
 	rc := newReapContext(rows)
 	rc.now = now
 	standingOrchestrators(rows, rc)
@@ -622,6 +642,41 @@ func allBlocked(r *TriageRow, todos *sessions.List, now time.Time) {
 	r.Bucket, r.Reason = BucketWaitingOnExternal, why
 }
 
+// loginRows sets the rows one lapsed login touches by what every running
+// session on its account shows: once it works again (a reply or a /login
+// anywhere on it), a session it stopped needs only a message, so it is
+// stalled; until then, one still waiting on an answer is waiting on the
+// login too.
+func loginRows(rows []TriageRow, convs []transcript.Conversation, live map[string]sessions.LiveSession) {
+	var running []transcript.Conversation
+	owner := map[string]transcript.Owner{}
+	for _, c := range convs {
+		if _, ok := live[c.SessionID]; ok && c.Kind == "" {
+			running = append(running, c)
+		}
+	}
+	lapses := sessions.LoginLapses(running)
+	if len(lapses) == 0 {
+		return
+	}
+	for _, c := range running {
+		owner[c.SessionID] = sessions.ClaudeOwner(c)
+	}
+	for i := range rows {
+		r := &rows[i]
+		for _, l := range lapses {
+			switch o, ok := owner[r.Session]; {
+			case !ok || o != l.Owner:
+			case l.Works && r.LoginLapsed && r.Bucket == BucketWaitingOnUser:
+				r.Bucket, r.Reason = BucketStalled, "its turn ended when its login lapsed, which works again now: message it to carry on"
+			case !l.Works && r.unanswered > 0:
+				r.Bucket, r.LoginLapsed = BucketWaitingOnUser, true
+				r.Reason = "no answer from Claude for " + shortAgo(r.unanswered) + ", and its account's login has lapsed: run /login in any session on it"
+			}
+		}
+	}
+}
+
 // standingOrchestrators moves orchestrators out of done and stalled: one
 // sits idle between its sessions' events, and its last message saying
 // there's nothing more for now is no finish. With sessions running under it,
@@ -629,7 +684,8 @@ func allBlocked(r *TriageRow, todos *sessions.List, now time.Time) {
 func standingOrchestrators(rows []TriageRow, c reapContext) {
 	for i := range rows {
 		r := &rows[i]
-		if r.Bucket != BucketDone && r.Bucket != BucketStalled || r.Status == "busy" || !c.orchestrates(*r) {
+		// One whose turn an API error cut short isn't between events: it's stuck.
+		if r.Bucket != BucketDone && r.Bucket != BucketStalled || r.Status == "busy" || r.APIError != "" || !c.orchestrates(*r) {
 			continue
 		}
 		if n := c.runningKids[r.Name]; n > 0 {

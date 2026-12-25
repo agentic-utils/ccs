@@ -138,6 +138,9 @@ func nudgeTodos(rows []TriageRow, now time.Time) []any {
 		if r.Bucket != BucketStalled || r.TodosOpen <= r.TodosBlocked {
 			continue
 		}
+		if r.Status == "busy" {
+			continue // hung or unanswered mid-turn: it couldn't take a message in
+		}
 		if !state.AwakeFor(rec.Failed, now, todoNudgeRetry) {
 			continue
 		}

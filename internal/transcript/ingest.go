@@ -29,7 +29,7 @@ func markOf(c *Conversation) ingestMark {
 // fields, which any line may set. CleanText returns clean text as it is,
 // without allocating, so text already clean costs one scan.
 func cleanSince(c *Conversation, m ingestMark) {
-	for _, p := range []*string{&c.Title, &c.Team, &c.Cwd, &c.firstCwd, &c.lastCwd, &c.Model, &c.ActiveModel, &c.LastError, &c.LastErrorTs, &c.FirstTimestamp, &c.LastTimestamp} {
+	for _, p := range []*string{&c.Title, &c.Team, &c.Cwd, &c.firstCwd, &c.lastCwd, &c.Model, &c.ActiveModel, &c.LastError, &c.LastErrorTs, &c.FirstTimestamp, &c.LastTimestamp, &c.lastTurnTs, &c.LoginWorkedTs} {
 		*p = CleanText(*p)
 	}
 	for i := m.messages; i < len(c.Messages); i++ {

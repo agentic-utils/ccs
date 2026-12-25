@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -147,6 +148,10 @@ type ChildTurnEvent struct {
 	// hook, which runs instead of Stop), named in APIError.
 	Failed   bool   `json:"failed,omitempty"`
 	APIError string `json:"api_error,omitempty"`
+	// LoginLapsed: that error is a login that no longer works, told once for
+	// every session on it; Also names the others the notice covers.
+	LoginLapsed bool     `json:"login_lapsed,omitempty"`
+	Also        []string `json:"also,omitempty"`
 }
 
 // childNotices is child-notices.json beside the settings: the orchestrators
@@ -155,6 +160,7 @@ type childNotices struct {
 	Off   map[string]time.Time      `json:"off,omitempty"`
 	OffID map[string]string         `json:"off_id,omitempty"` // the session each name in Off was, when it ran
 	Last  map[string]childNoticeRec `json:"last,omitempty"`
+	Login map[string]loginNotice    `json:"login,omitempty"` // by loginNoticeKey: the one notice each lapsed login gets
 }
 
 type childNoticeRec struct {
@@ -195,6 +201,11 @@ func withChildNotices(f func(n *childNotices) bool) error {
 	for id, r := range n.Last { // a day-old record can't debounce anything
 		if time.Since(r.At) > 24*time.Hour {
 			delete(n.Last, id)
+		}
+	}
+	for k, r := range n.Login {
+		if time.Since(r.At) > loginNoticeKeep {
+			delete(n.Login, k)
 		}
 	}
 	return state.SaveRecord(path, n)
@@ -542,6 +553,9 @@ func failureWhy(apiErr string, tail turnTail) []string {
 func childTurnText(e ChildTurnEvent) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s %s\n", e.Session, strings.Join(e.Why, " · "))
+	if e.LoginLapsed {
+		b.WriteString(loginText(e.Also))
+	}
 	// A failed turn's bucket is triage's reading of a transcript that may not
 	// show the error yet, so the error alone says where it stands.
 	if _, told := toldBuckets[e.Bucket]; !told && e.Bucket != "" && !e.Failed {
@@ -803,6 +817,11 @@ func childTurn(req stopRequest, now time.Time) (ChildTurnEvent, bool) {
 		return skip("routine turn: " + row.Bucket)
 	}
 
+	var siblings map[string]string
+	if loginFailed(req, tail) {
+		e.LoginLapsed, siblings = true, loginSiblings(file, running, live, parent, req.SessionID)
+		e.Why[0] = "stopped, as its login has lapsed: " + e.APIError
+	}
 	key := noticeKey(e, tail)
 	var skipped string
 	withChildNotices(func(n *childNotices) bool {
@@ -814,12 +833,17 @@ func childTurn(req stopRequest, now time.Time) (ChildTurnEvent, bool) {
 			skipped = "same as the notice " + shortAgo(now.Sub(last.At)) + " ago"
 			return false
 		}
+		if e.LoginLapsed && n.loginTold(loginNoticeKey(parent, req.SessionID), req.SessionID, tail.Conv.LoginWorked(), now, siblings) {
+			skipped = "one notice for this lapsed login already named it"
+			return false
+		}
 		n.Last[req.SessionID] = childNoticeRec{At: now, Bucket: key}
 		return true
 	})
 	if skipped != "" {
 		return skip(skipped)
 	}
+	e.Also = slices.Sorted(maps.Values(siblings))
 	if ppid == 0 {
 		e.Error = "parent not running"
 		return e, true

@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
@@ -545,7 +544,7 @@ func caughtUp(n *WatchedPR, prev WatchedPR, known bool, from, until time.Time, h
 	}
 	r, err := got.r, got.err
 	if err != nil {
-		state.LogActivity("pr watch: couldn't catch up on %s: %v", n.URL, err)
+		logUnlessOut(err, "pr watch: couldn't catch up on %s: %v", n.URL, err)
 		return nil, prev, false
 	}
 	events, seen := catchUp(n, prev, known, from, until, decision, r)
@@ -562,7 +561,7 @@ func endedCatchUp(events *[]PREvent, n, o *WatchedPR, on bool, updated, now time
 	from := cmp.Or(o.FullAt, updated)
 	r, err := readReplay(n, o.Head, "", from)
 	if err != nil {
-		state.LogActivity("pr watch: couldn't catch up on %s: %v", n.URL, err)
+		logUnlessOut(err, "pr watch: couldn't catch up on %s: %v", n.URL, err)
 		return time.Time{}
 	}
 	ev, _ := catchUp(n, *o, true, from, now, "", r)

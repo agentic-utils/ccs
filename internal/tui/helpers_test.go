@@ -57,6 +57,7 @@ func TestMain(m *testing.M) {
 	os.Setenv("CCS_NO_STATS", "1")                                    // feature stats are tested in internal/stats; nothing else writes them
 	// ccs prs checks only the claims' pids (github.LiveAmong): through each test's LiveByPID stub.
 	github.LiveAmong = func([]int) map[int]github.PRClaim { return github.LiveByPID() }
+	github.Reachable = func() bool { return true }                                    // never the network
 	github.SendClaimNotice = func(github.PRClaim, string) error { return nil }        // a taken claim's notice never reaches a real session
 	boardFetch = func(time.Time) (github.Board, error) { return github.Board{}, nil } // ^G never asks gh; board_test.go sets its rows
 	fetchPRPage = func(string, string, bool) (github.PRPage, error) {

@@ -431,7 +431,7 @@ func (s *Streamer) Sync(ctx context.Context, st PRWatchState, now time.Time) {
 func (s *Streamer) refusal(pr string, err error, now time.Time) bool {
 	msg := transcript.Truncate(transcript.CleanText(err.Error()), 200)
 	switch {
-	case IsRateLimited(err): // before 403: a secondary limit says HTTP 403 too
+	case IsRateLimited(err), errors.Is(err, ErrUnreachable): // before 403: a secondary limit says HTTP 403 too
 		return true
 	case strings.Contains(msg, "not enabled"):
 		s.mu.Lock()
@@ -514,7 +514,7 @@ func deleteSub(id string) error {
 // forget deletes a subscription, or keeps it to try again.
 func (s *Streamer) forget(id string) {
 	if err := deleteSub(id); err != nil {
-		state.LogActivity("pr streams: couldn't delete subscription %s, trying again later: %s", id, transcript.Truncate(transcript.CleanText(err.Error()), 200))
+		logUnlessOut(err, "pr streams: couldn't delete subscription %s, trying again later: %s", id, transcript.Truncate(transcript.CleanText(err.Error()), 200))
 		s.mu.Lock()
 		s.undead = append(s.undead, id)
 		s.mu.Unlock()

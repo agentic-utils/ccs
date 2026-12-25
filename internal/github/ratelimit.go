@@ -619,7 +619,8 @@ func prune(l *ghLimits, now time.Time) {
 // limited it fails at once without running gh, and a rate-limit refusal
 // starts a backoff (refusedAfter, with gh api -i's Retry-After when the
 // output carries it). An answered call ends a run of secondary-limit
-// refusals (noteAnswered); a 304 from ghGet counts as answered.
+// refusals (noteAnswered); a 304 from ghGet counts as answered. While this
+// machine can't reach GitHub it fails at once too (reaching, offline.go).
 func ghCall(args ...string) ([]byte, error) {
 	if ghStopped() {
 		return nil, ErrStopped
@@ -629,8 +630,10 @@ func ghCall(args ...string) ([]byte, error) {
 	if until, ok := limitedUntil(resource, start); ok {
 		return nil, &RateLimitedError{Resource: resource, Until: until}
 	}
-	countCall(resource)
-	out, err := RunGH(args...)
+	out, err := reaching(isRead(args), func() ([]byte, error) {
+		countCall(resource)
+		return RunGH(args...)
+	})
 	if rerr, ok := refusalOf(out, err); ok {
 		return out, refusedAfter(resource, "gh "+strings.Join(args[:min(len(args), 2)], " "), rerr, retryAfterHeader(out, time.Now()))
 	}

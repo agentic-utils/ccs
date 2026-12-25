@@ -333,7 +333,7 @@ func (q *mergeOrder) mergedAt(u string) (bool, time.Time) {
 	}
 	ended, at, err := q.ask(u)
 	if err != nil {
-		state.LogActivity("pr watch: couldn't tell whether %s, which another PR waits for, has merged: %v", u, err)
+		logUnlessOut(err, "pr watch: couldn't tell whether %s, which another PR waits for, has merged: %v", u, err)
 		return false, time.Time{}
 	}
 	if ended != "merged" {
@@ -448,7 +448,7 @@ func (q *mergeOrder) closedNow(u string) bool {
 	}
 	ended, at, err := q.ask(u)
 	if err != nil {
-		state.LogActivity("pr watch: couldn't tell whether %s, which another PR waits for, is still closed: %v", u, err)
+		logUnlessOut(err, "pr watch: couldn't tell whether %s, which another PR waits for, is still closed: %v", u, err)
 		return false
 	}
 	switch ended {
@@ -707,7 +707,7 @@ func settle(st PRWatchState, learned map[string]*PREndRec, now time.Time, prune 
 		asked++
 		ended, at, err := prereqEnd(u)
 		if err != nil {
-			state.LogActivity("ccs depends: couldn't tell whether %s has merged: %v", u, err)
+			logUnlessOut(err, "ccs depends: couldn't tell whether %s has merged: %v", u, err)
 			continue
 		}
 		e := &PREndRec{State: ended, MergedAt: at, Checked: now}

@@ -3,6 +3,7 @@ package github
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -121,7 +122,7 @@ func watchedInfo(w *WatchedPR) PRInfo {
 // another ccs process (or this one) wrote to pr-known.json within
 // knownShare, or a merged or closed one whatever its age (fromKnownWithin).
 // Every answer is kept as the PR's last known status (keepKnownPRs). While GitHub
-// rate-limits the lookups, a PR it didn't answer gets its last known status
+// rate-limits the lookups or can't be reached, a PR it didn't answer gets its last known status
 // instead (lastKnown), marked AsOf, so a rate limit never hides what was
 // known; the error is still returned, so the list knows to wait.
 func lookupPRs(gh string, urls []string, now time.Time) (map[string]PRInfo, error) {
@@ -151,7 +152,7 @@ func lookupPRsWithin(gh string, urls []string, now time.Time, maxAge time.Durati
 		}
 	}
 	keepKnownPRs(have, now)
-	if IsRateLimited(err) {
+	if IsRateLimited(err) || errors.Is(err, ErrUnreachable) {
 		var missing []string
 		for _, u := range rest {
 			if _, ok := have[u]; !ok {

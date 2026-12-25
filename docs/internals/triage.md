@@ -7,6 +7,7 @@ read_before: changing how a session is judged busy, idle, stalled or done, reapi
 
 ## Triage, session events, todo nudges and reaping
 
+- Lapsed logins and unanswered turns, which triage also sorts, are in [hooks.md](hooks.md).
 - `ccs sessions --triage` and MCP `session_triage` (`internal/mcp/triage.go`): an idle or stalled row whose open todos are all blocked (`TodosOpen`, `TodosBlocked` from `List.OpenSplit`) is moved to waiting_on_external by `allBlocked`, naming the first blocked item.
 - Todo nudges (see 1): a stalled row with open todos nothing blocks (`ListsFile.UnblockedOpen`) is sent `todoNudgeText` through `sendTodoNudge` (see 2) at most every `todoNudgeEvery` (see 3), a failure retried after `todoNudgeRetry`, recorded in `todo-nudges.json` (`todoNudgesPath`), each a `session_nudged` or `session_nudge_failed` event.
   - (1) `internal/mcp/todonudge.go`, `nudgeTodos` from `WatchSessions` when `SessionTickOpts.NudgeTodos`, set unless `--no-nudge`
@@ -40,7 +41,12 @@ read_before: changing how a session is judged busy, idle, stalled or done, reapi
   - (1) `sessionEvents`, keyed by `IdleSince`, kept in `session-events.json`, a session missed by a scan remembered for `sessionEventKeep`
     - `--no-session-events`, `--stall-after`
 - `github.SessionTick` takes `github.SessionTickOpts` (StallAfter, ReapAfter, Now)
-- with a ReapAfter (`--reap-after`, 10m; 0 with `--no-reap`) `reapIdle` (`internal/mcp/reap.go`) starts, in the background (`reapWG`; `DrainReaps` is `github.SessionTickDrain`, run before `ccs watch --once` exits), `reapClose` (`sessions.Close` with its `Why`) for each row `reapBlock` allows: Claude or Codex (reapCodex requires a fresh completed handover and rechecks before signalling), a recorded parent (a session the user started is never reaped), not the orchestrator (`reportTopID`), not an orchestrator of its own (see 1), not pinned (`pinnedSessions`, the marks file's `pinned`), bucket idle, stalled or done, no open todos, no open PR, no tasks, subagents or schedules, no teammate process (see 2), no running children (rows naming it as `Parent`), idle at least ReapAfter, and no Slack thread claim (`threadClaims`, `github.ThreadsOf`)
+- with a ReapAfter (`--reap-after`, 10m; 0 with `--no-reap`) `reapIdle` (`internal/mcp/reap.go`) starts, in the background (`reapWG`; `DrainReaps` is `github.SessionTickDrain`, run before `ccs watch --once` exits), `reapClose` (`sessions.Close` with its `Why`)
+  - for each row `reapBlock` allows, which must be all of: Claude or Codex (reapCodex requires a fresh completed handover and rechecks before signalling)
+  - with a recorded parent (a session the user started is never reaped)
+  - not the orchestrator (`reportTopID`), not an orchestrator of its own (see 1), not pinned (`pinnedSessions`, the marks file's `pinned`)
+  - in bucket idle, stalled or done, with no open todos, no open PR, no tasks, subagents or schedules, no teammate process (see 2)
+  - no running children (rows naming it as `Parent`), idle at least ReapAfter, and no Slack thread claim (`threadClaims`, `github.ThreadsOf`)
   - (1) `isOrchestrator`: a launch-parents record names it as parent, by name or id, even with every child closed (`hadKids`), or its name is `orchestrator` or ends `-orchestrator`
   - (2) `teammateProcs`: a process in `proc.PsTree` with `--parent-session-id <its id>`, `parentSessionArg`, since a tmux teammate writes no meta.json
 - never one in `reapBusy`, nor one whose close failed within `reapRetry` (1h).
@@ -68,7 +74,9 @@ read_before: changing how a session is judged busy, idle, stalled or done, reapi
 - event names are read as the session's name now (`nameNow`)
 - `formatScorecard` prints ▲/▼ by `trend`.
 - Tests stub `sessions.ParentsPath`, `reportTopID`, `reportDir` and `transcript.GetProjectsDir`.
-- The daily scorecard (see 1): on the first session tick at or after `ScorecardAt` past local midnight (see 2), under a non-blocking flock on `scorecards.json.lock`, it reads `scorecards.json` (see 3), takes the `orgTree` nodes not sent today, by name or session id, and not failed within `scorecardRetry` (15m), and only if there are any scans the sessions (see 4), then builds `BuildReport` for just those (`ReportOpts.Names`) over `scorecardPeriod` (24h) with `withPrevious(…, true)` and sends each `scorecardText` (one line, then `formatScorecard` in a fence) through `sendScorecard` (see 5), writing `scorecard_sent` / `scorecard_failed` (`ScorecardEvent`).
+- The daily scorecard (see 1): on the first session tick at or after `ScorecardAt` past local midnight (see 2), under a non-blocking flock on `scorecards.json.lock`, it reads `scorecards.json` (see 3)
+  - it takes the `orgTree` nodes not sent today, by name or session id, and not failed within `scorecardRetry` (15m), and only if there are any scans the sessions (see 4)
+  - it then builds `BuildReport` for just those (`ReportOpts.Names`) over `scorecardPeriod` (24h) with `withPrevious(…, true)` and sends each `scorecardText` (one line, then `formatScorecard` in a fence) through `sendScorecard` (see 5), writing `scorecard_sent` / `scorecard_failed` (`ScorecardEvent`).
   - (1) `internal/mcp/scorecard.go`, `dailyScorecards`, from `WatchSessions` when `SessionTickOpts.Scorecard`
   - (2) `scorecardDue`
     - `--scorecard-at` HH:MM, `github.ParseScorecardAt`, default `github.DefaultScorecardAt` 09:00

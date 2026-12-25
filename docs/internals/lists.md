@@ -91,7 +91,10 @@ read_before: changing todos and other lists, their MCP tools, notices, how they 
 - the filter matches the group too.
 - The tab is drawn and moved as the link tabs are (`linkTabBody`, `linksView`: filter box, cursor, n/N), `listHint` is its last line but the keys: `listChangeHint`, naming the child on a child's item, so whose it is shows with its heading scrolled off.
 - Closed items sit behind the `▸ N finished` row on every list (`popupListRows` with `fold`, `finishedRow`; a filter searches them too).
-- Every open item, own or a child's, is always drawn in full, highlighted or not, and a closed one only while highlighted, else one line cut with … (see 1): its text wrapped under itself after its lead (`itemLead`: box and id only, so the text starts within a few cells of the left edge), then dim, only those it has, `link <address>` (an OSC 8 link; a click on that line or Enter opens it, the hints offering Enter only then), what blocks it (`BlockedText`), `assigned to @name` and, closed, `ticked <when> by <who>` or `cancelled <when> by <who>` and `reason: <why>`, and last, only while highlighted, its `Notes`, all dim, so its other lines stay put
+- Every open item, own or a child's, is always drawn in full, highlighted or not, and a closed one only while highlighted, else one line cut with … (see 1)
+  - drawn in full is its text wrapped under itself after its lead (`itemLead`: box and id only, so the text starts within a few cells of the left edge)
+  - then dim, only those it has, `link <address>` (an OSC 8 link; a click on that line or Enter opens it, the hints offering Enter only then), what blocks it (`BlockedText`), `assigned to @name` and, closed, `ticked <when> by <who>` or `cancelled <when> by <who>` and `reason: <why>`
+  - and last, only while highlighted, its `Notes`, all dim, so its other lines stay put
   - (1) `linkItem.item`, a `listDetail`
     - `expandItem`, whose `cur` puts `›` on the first line, a `│` down the rest and the text in bold, and adds its notes
 - an open item not highlighted has a dim `· notes` (`notesMark`) after its text instead.

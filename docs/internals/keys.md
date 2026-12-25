@@ -9,19 +9,61 @@ read_before: changing any key, chord, hint, --help or ? popup entry
 
 - Keys follow Claude Code's prompt: in a text box (the search, the message box) every Ctrl letter edits text as it does there (^A/^E start/end, ^K/^U kill to end/start, ^W kill word, ^Y paste back, Alt+B/F words; `editKey` adds the ^Y the text box lacks).
 - ccs's own actions are chords, Claude Code's own pattern for app actions, under two prefixes (`chordX`, `chordT`, `chording()`; `k = "^x <key>"` or `"^t <letter>"`; the second key may be held with Ctrl, so ^X ^S is ^X S and ^T ^A is ^T A, except ^X ^C, which interrupts (^X C is the closed fold); an unknown chord does nothing, never edits text, and ^T never edits a box).
-- ^X then a key acts on the selected session: ^X C closed (the closed sessions under the selected session's fold), ^X D delete, ^X E edit its name, ^X F full details, ^X K kill (see 1), ^X N new session (in its folder), ^X O open its tab (see 2), ^X P pin, ^X R restart, ^X S send now and ^X ^C interrupt (the turn keys, in [message-box.md](message-box.md)), ^X W wrap up and hand over to the parent, ^X X prune
+- ^X then a key acts on the selected session:
+  - ^X C closed (the closed sessions under the selected session's fold)
+  - ^X D delete
+  - ^X E edit its name
+  - ^X F full details
+  - ^X K kill (see 1)
+  - ^X N new session (in its folder)
+  - ^X O open its tab (see 2)
+  - ^X P pin
+  - ^X R restart
+  - ^X S send now and ^X ^C interrupt (the turn keys, in [message-box.md](message-box.md))
+  - ^X W wrap up and hand over to the parent
+  - ^X X prune
   - (1) stop a background session, or close a session in a terminal tab after its turn to hand over: y, or f at once
     - asks first
   - (2) from anywhere, a held question's menu included, which has Enter
     - a chord, since ccs can't tell Ctrl+Enter from Enter
 - ^X A another agent (`ccs switch`, `switchLetter` in switch.go: carry the session on in Claude, Codex or Gemini).
-- ^T then a letter is a view, a setting or a tool: ^T A auto-focus, ^T C copy the selected session's last reply, ^T F find an action (the command palette, `palette.go`), ^T H what happened while you were away (`away.go`), ^T I install updates automatically, ^T J tabs in list order, ^T K auto-restart (see 1), ^T L list (hide the sidebar), ^T W width (resize the sidebar), ^T M move into topics (ccs reorg), ^T N the newest ccs now (look and install at once; U and I were taken), ^T O open the orchestrator, ^T P real pane (the selected session's own tmux pane beside the list), ^T Q a CPU profile, ^T S steps (show every turn's steps in the preview, `steps.go`), ^T U user account, ^T V Remote Control (see 2), ^T Y needs you (one list of everything waiting on you, `needs.go`).
+- ^T then a letter is a view, a setting or a tool:
+  - ^T A auto-focus
+  - ^T C copy the selected session's last reply
+  - ^T F find an action (the command palette, `palette.go`)
+  - ^T H what happened while you were away (`away.go`)
+  - ^T I install updates automatically
+  - ^T J tabs in list order
+  - ^T K auto-restart (see 1)
+  - ^T L list (hide the sidebar)
+  - ^T W width (resize the sidebar)
+  - ^T M move into topics (ccs reorg)
+  - ^T N the newest ccs now (look and install at once; U and I were taken)
+  - ^T O open the orchestrator
+  - ^T P real pane (the selected session's own tmux pane beside the list)
+  - ^T Q a CPU profile
+  - ^T S steps (show every turn's steps in the preview, `steps.go`)
+  - ^T U user account
+  - ^T V Remote Control (see 2)
+  - ^T Y needs you (one list of everything waiting on you, `needs.go`)
   - (1) idle sessions onto a newer Claude Code
     - K starts no word of its name: it was released in v0.307.0 as "keep current", A and R were taken, and moving a released key costs more than the mismatch
   - (2) a popup: t this session now, a every running one, v the setting for sessions ccs starts, w ccs serve, the web page: start or stop its launchd agent, stopping asks y/n
 - Where Claude Code has a chord for the same thing, ccs uses its letter, so a hand that knows Claude Code does the same here: ^X S (Claude Code's ^X ^S, chat:sendNow), ^X K (^X ^K kills its agents; here it stops the session).
 - ^X Enter, Claude Code's queue-submit, is no ccs chord: the message box's Enter already queues a message for a busy session.
-- Single keys that edit nothing stay single: ^R refresh, ^L changelog log, ^O open (the session's popup: PRs, lists to read, links, artifacts), ^G the PR screen, every open PR of yours (see 1), ^F fork, ? help on an empty search or message box, Tab next session that needs you (see 2), PgUp/PgDn scroll, Shift+↑/↓ the oldest / newest message, Alt+←/→ back / forward through the sessions selected (only on an empty box, as ?; with text they move by word), ^Z undo the last quick mark change (history.go) (no End or Home: Mac keyboards lack them, and in a box they move the cursor), Alt+↑/↓ move a pinned session.
+- Single keys that edit nothing stay single:
+  - ^R refresh
+  - ^L changelog log
+  - ^O open (the session's popup: PRs, lists to read, links, artifacts)
+  - ^G the PR screen, every open PR of yours (see 1)
+  - ^F fork
+  - ? help on an empty search or message box
+  - Tab next session that needs you (see 2)
+  - PgUp/PgDn scroll
+  - Shift+↑/↓ the oldest / newest message
+  - Alt+←/→ back / forward through the sessions selected (only on an empty box, as ?; with text they move by word)
+  - ^Z undo the last quick mark change (history.go) (no End or Home: Mac keyboards lack them, and in a box they move the cursor)
+  - Alt+↑/↓ move a pinned session
   - (1) board.go, prscreen.go
     - a single key by the maintainer's choice, not a ^T chord: it is the view reached for most across sessions, so it takes one press.
     - ^G edits nothing in ccs's boxes, which have no external editor, the action Claude Code's prompt binds it to

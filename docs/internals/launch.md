@@ -29,17 +29,7 @@ read_before: changing ccs launch, launch_session, ^X N, folder trust, or a launc
     - a marker whose tab runs anything else is stale, removed and logged.
     - `restart.lock` only blocks while a live process holds its flock
 - A new session's brief starts with `launch-preamble.md` beside the settings when it exists (`PreamblePath`, `withPreamble`; never a resumed session's, the orchestrator's own launch, or with `--no-preamble` / the tool's `preamble: false`).
-- `sessions.CloseSession` SIGTERMs the pid and waits `sessions.CloseWait` (30s) for it to exit (`waitGone`: the pid gone, or running a process started at another time than the one checked, `startOf`)
-- one still there gets SIGKILL only after `killCheck` (`IdentityOf` still the session, or, its session file gone in the shutdown, the same start time; another session, a changed start or neither readable refuses) and `sessions.KillWait` (5s) to go, then the tab is closed
-- once signalled the session is marked closed (`markClosed`, `closed-sessions.json` beside the open-sessions record, by id and pid) and dropped from that record, so one that couldn't be stopped is never offered for reopening as if open
-- each step goes to the activity log.
-- A restart's stop refuses to resume while the old pid still runs on its tty (`sessions.CloseTab`, one osascript call per tab; tmux kill-pane in tmux).
-- Which terminal a tty is in (`internal/sessions/tab.go`): `FindTab(tty)`, always before the signal since a pane goes with its session, asks tmux itself whether or not `$TMUX` is set (ccs watch runs under launchd without it): the server plain tmux reaches, then the one the tty's processes run under (`ttyHost`: `HostProcOf` the first process on the tty; `serverArgs`, `-L` or `-S`).
-- A pane is closed by its id, only while it still has that id, tty and server pid (`closePane`).
-- AppleScript naming iTerm makes macOS ask the user for permission (and, as releases are ad hoc signed, again after an update), so it runs only for a tty that may be iTerm's: never one whose device has gone (`ttyGone`: `TabGone`, the tab closed itself; `tabWentToo` waits for its login), nor one tmux or another app holds (`mayBeITerm`; a host that can't be told is still asked about), nor, for a close, with iTerm not running.
-- Focus, retype, typing keys and ^T J go by the same `mayBeITerm`, and any new AppleScript about a tty must too.
-- No tab found is still a close when nothing runs on the tty any more (`sessions.TTYEmptied`, waiting `TabGoneWait` for the login to go): claude exec'd in place of the tab's shell, and the terminal closed the tab itself
-- a shell still there or a failed ps stays an error.
+- Stopping a session and closing its tab, and any AppleScript about a tty: [sessions.md](sessions.md).
 - Names are `state.SessionName`
 - a name already running is refused, two sessions with one name are never closed.
 - Tests stub `sessions.OpenLaunchTab`, `sessions.CloseTab`, `proc.PsAll`, `proc.TTYOf`, `proc.SignalPID` in `TestMain` If nothing on the new tab runs the launcher (or the claude/codex it execs) `sessions.LaunchRetype` (4s) after it was typed, it is typed once more (`sessions.LauncherRunning`, `sessions.RetypeLauncher`): a shell can draw its first line before it reads input, and what was typed then is lost.

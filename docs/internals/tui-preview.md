@@ -19,7 +19,11 @@ read_before: changing how a conversation is drawn, folded, scrolled, selected or
 ## Rendering a message
 
 - `renderBody()` / `transcript.HarnessNote()` - preview readability: each message is wrapped to the preview width with a hanging indent (`ansi.Wrap`, ANSI-aware), markdown rendered as Claude Code's terminal draws it (see 1), messages shown in full up to `transcript.MaxMessageRunes`.
-  - (1) bold, italics (`*x*`/`_x_`, `emphasis`, never inside code spans or addresses), ~~strikethrough~~, inline code in light blue (`codeSpanColour`), a top heading bold, italic and underlined and the rest bold, bullets all `-` with an ordered item one level down lettered (`listMarker`), blockquotes as a dim `▎` a level down every line, wrapped ones too, with italic text (`quoteBar`, `quoteDepth`), `[text](url)` as blue underlined text plus a short grey address (see a), bare http(s) addresses in full with their scheme, all clickable OSC 8 terminal links (`hyperlink`, one per word so a wrapped link never stays open), tables as aligned columns via `renderTable` (edge pipes optional, `tableStart`), widest columns cut with … to fit
+  - (1) bold, italics (`*x*`/`_x_`, `emphasis`, never inside code spans or addresses), ~~strikethrough~~, inline code in light blue (`codeSpanColour`)
+    - a top heading is bold, italic and underlined and the rest bold, bullets all `-` with an ordered item one level down lettered (`listMarker`)
+    - blockquotes are drawn as a dim `▎` a level down every line, wrapped ones too, with italic text (`quoteBar`, `quoteDepth`)
+    - `[text](url)` is drawn as blue underlined text plus a short grey address (see a), bare http(s) addresses in full with their scheme, all clickable OSC 8 terminal links (`hyperlink`, one per word so a wrapped link never stays open)
+    - tables are drawn as aligned columns via `renderTable` (edge pipes optional, `tableStart`), widest columns cut with … to fit
     - (a) a `file://` link, `%20` and all, as its text alone, as Claude Code shows it
       - `anyLink` takes http(s) and file targets
 - Fenced code blocks over `maxCodeLines` collapse to `▸ lang · N lines` unless the search matches inside or it is a drawing (`looksLikeDrawing`: mermaid, or a block with no language or `text` with at least a third of its lines drawn (`drawnLine`: box-drawing, block or arrow characters, ASCII +-- boxes and --> arrows, or nothing but ASCII drawing characters)

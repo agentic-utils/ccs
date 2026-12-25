@@ -19,7 +19,11 @@ read_before: changing ccs hook and its subcommands, or the notices a parent gets
 ## ccs hook session-start
 
 - `ccs hook session-start` (`internal/mcp/sessionstart.go`, `sessionStartHook`, `recordStartParent`, `startParent`, `launchedIn`): the SessionStart hook `ccs hook install` adds (`ourHooks`).
-- On source "startup" only, it finds the new session in `hookSessions` (waiting `startFileWait` for its file), records nothing for a claude -p run (see 1), leaves a record whose `ChildID` is already this session (ccs launch, launch_session) and fills in the id of a launch's record written by name within `startEvidenceWindow` (`pendingLaunch`), and otherwise records (see 2) the first running session among its process's ancestors (`proc.PsTree`, `startPPID`), else the running session whose transcript tail (`startTranscript`, `startTailBytes`) has, within `startEvidenceWindow`, a Bash command `transcript.LaunchNames` finds its name in (open-tab.sh, claude --name/-n, ccs launch --name) or a launch_session call with it.
+- On source "startup" only, it finds the new session in `hookSessions` (waiting `startFileWait` for its file)
+  - it records nothing for a claude -p run (see 1)
+  - it leaves a record whose `ChildID` is already this session (ccs launch, launch_session) and fills in the id of a launch's record written by name within `startEvidenceWindow` (`pendingLaunch`)
+  - it otherwise records (see 2) the first running session among its process's ancestors (`proc.PsTree`, `startPPID`)
+  - else the running session whose transcript tail (`startTranscript`, `startTailBytes`) has, within `startEvidenceWindow`, a Bash command `transcript.LaunchNames` finds its name in (open-tab.sh, claude --name/-n, ccs launch --name) or a launch_session call with it.
   - (1) `startEntrypoint`, `CLAUDE_CODE_ENTRYPOINT` sdk-cli, unnamed: the list nests it by its prompt
   - (2) `ParentRec.Source` "start", with `Via` `process`, `launch_session` or `command` saying how
 - An env var can't do this: a tab opened through osascript or tmux starts a fresh login shell.

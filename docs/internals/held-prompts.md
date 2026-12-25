@@ -18,7 +18,10 @@ read_before: changing how a permission prompt or question is held, drawn or answ
 - `held.go` - prompts held by `ccs hook permission`: by ccs serve, or by this ccs itself (see 1).
   - (1) `tuiHold`, an `mcp.Holder` from `newTUIHolder`, taken by `claimHold` at heldCmd's pace when the hold's flock is free
     - it holds every prompt whatever the focus (`tuiHoldConfig`: no MayHold, no key release, since questions arrive while you're elsewhere and a prompt let go can't be answered from ccs), until answered (see a), no time limit, quit (`releaseHold`) or a yield to ccs serve
-      - (a) in ccs, or in its own tab: Claude Code shows the menu there too and doesn't stop the hook, so `Holder.Reconcile`, from the live tick here and `reconcileLoop` in ccs serve every `reconcilePeriod`, drops a prompt whose session isn't waiting on it any more: `settled`: prompts come one at a time per session (measured), so `heldPrompt.waitAt` binds to the first wait stamped no earlier than its arrival less `waitSlack` and newer than any wait an earlier copy of the same session bound to (`Holder.bound`, `bindWait`; an older wait on show binds nothing), then the status leaving waiting (see 1) or a newer wait drops it
+      - (a) in ccs, or in its own tab: Claude Code shows the menu there too and doesn't stop the hook
+        - so `Holder.Reconcile`, from the live tick here and `reconcileLoop` in ccs serve every `reconcilePeriod`, drops a prompt whose session isn't waiting on it any more
+        - `settled` decides: prompts come one at a time per session (measured), so `heldPrompt.waitAt` binds to the first wait stamped no earlier than its arrival less `waitSlack` and newer than any wait an earlier copy of the same session bound to (`Holder.bound`, `bindWait`; an older wait on show binds nothing)
+        - then the status leaving waiting (see 1) or a newer wait drops it
         - (1) stamped no earlier than that wait: an older stamp is a scan read before the wait began, which keeps it
         - `tabGrace` before it's first seen
         - a session missing from a scan is unknown and kept, dropped only when its last-seen claude pid has exited or now runs another process (a different start time, `heldPrompt.start`, `sameProcess`, `procStart`) (`heldPrompt.pid`, `pidAlive`)

@@ -8,7 +8,9 @@ read_before: changing internal/github/, any call to GitHub, or how a PR's status
 ## The package, rate limits and ETags
 
 - `internal/github` - the user's PRs: lookups and status groups (`FetchPRs`, `QueryPRs`, `PRInfo`), the PRs each session touched (`PRsOf`), `ccs watch` (`RunWatch`, `WatchPass`, `PRWatchState`, events in `PREventsPath`), the owner registry (`ccs claim`, `ccs prs`: `RunClaim`, `RunPRs`) and nudges (`NudgeTick`).
-- Every gh call it makes goes through `ghCall` (`ratelimit.go`), never `RunGH` directly: once GitHub refuses one for the rate limit (see 1), the resource (`ghResource`: core, search, graphql) is backed off (`refusedAfter`) until the reset `gh api rate_limit` gives only when that resource's allowance is spent (`allowance.spent`: `limitSpent`, a hundredth or less, left) (see 2), else it is a secondary limit (see 3): `limitFallback` (a minute) doubled for each refusal in a row (`secondaryWait`: 1, 2, 4, 8, 16, then `secondaryMax`, 30 minutes), or the answer's Retry-After when `ghGet`'s `-i` headers carry one (`retryAfterHeader`, capped at `secondaryMax`).
+- Every gh call it makes goes through `ghCall` (`ratelimit.go`), never `RunGH` directly
+  - once GitHub refuses one for the rate limit (see 1), the resource (`ghResource`: core, search, graphql) is backed off (`refusedAfter`) until the reset `gh api rate_limit` gives only when that resource's allowance is spent (`allowance.spent`: `limitSpent`, a hundredth or less, left) (see 2)
+  - else it is a secondary limit (see 3): `limitFallback` (a minute) doubled for each refusal in a row (`secondaryWait`: 1, 2, 4, 8, 16, then `secondaryMax`, 30 minutes), or the answer's Retry-After when `ghGet`'s `-i` headers carry one (`retryAfterHeader`, capped at `secondaryMax`).
   - (1) `refusalOf`: gh's error, or a `gh api -i` answer's 429, or 403 whose message names a limit
   - (2) for graphql read from the X-RateLimit headers of a dry-run GraphQL answer, `graphqlAllowance`, since `/rate_limit`'s graphql line lags the counter GitHub enforces
     - GraphQL has two counters with their own resets and GitHub answers from either, so a refusal is probed up to `limitProbes` (3) times for a spent one, and `stillSpent` drops a GraphQL backoff only on a reading with its own reset, `sameReset`
@@ -65,7 +67,12 @@ read_before: changing internal/github/, any call to GitHub, or how a PR's status
 - merged/closed PRs are asked once.
 - A PR GitHub returns null for is `GONE` ("not found"), never left "checking…"
 - without gh it says it needs gh.
-- The fetch (`github.FetchPRs`, `lookupPRs` in `watchinfo.go`) takes a PR from ccs watch's state while a watcher runs and its last full pass is under `watchStuck` (`limitMax`) old (see 1), then, for what it doesn't hold, ccs prs's shared fetch (`prs-fetch.json`, `fromFetchWithin`, `cachedFetch`) while under `prsFresh` old (it also replaces a behind watcher's older record), then an answer any ccs process kept in `pr-known.json` under `knownShare` (1m) old, or merged or closed whatever its age (`fromKnownWithin`; every source honours the landing's `LandingFresh`), so several lists share each minute's lookups instead of each asking (`TestSharedLookupsCutGitHubCalls` measures it; `shareLookups` off is the old order), and asks GitHub only about the rest (`queryPRs` counts each request in callcount.go)
+- The fetch (`github.FetchPRs`, `lookupPRs` in `watchinfo.go`) takes each PR from the first of these that has it:
+  - first from ccs watch's state while a watcher runs and its last full pass is under `watchStuck` (`limitMax`) old (see 1)
+  - then, for what that doesn't hold, from ccs prs's shared fetch (`prs-fetch.json`, `fromFetchWithin`, `cachedFetch`) while under `prsFresh` old (it also replaces a behind watcher's older record)
+  - then from an answer any ccs process kept in `pr-known.json` under `knownShare` (1m) old, or merged or closed whatever its age (`fromKnownWithin`; every source honours the landing's `LandingFresh`)
+  - so several lists share each minute's lookups instead of each asking (`TestSharedLookupsCutGitHubCalls` measures it; `shareLookups` off is the old order)
+  - GitHub is asked only about the rest (`queryPRs` counts each request in callcount.go)
   - (1) `fromWatch`, `watchedInfo`: `PRInfo.watched`, so `Status` is the watcher's verdict
     - older than `watchServeFresh` (15m), a watcher held back by a rate limit, each marked `AsOf` its last read, so recovering from a refusal never asks GitHub about the PRs it holds
 - the same order is every PR reader's: `ccs prs` drops a claim already known merged or closed without `EndState`, and triage's `OpenPRsByOwner` reads the shared fetch when it is newer than the watcher's state

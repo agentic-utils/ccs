@@ -2,6 +2,7 @@ package tui
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -129,4 +130,42 @@ func sessionQuery(raw string) transcript.Query {
 		q.Words = append(q.Words, raw[start:end])
 	}
 	return q
+}
+
+// noMatchLines is what the preview's place says, h rows at most, when the
+// search leaves the list empty: that nothing matches, and why a search that
+// looks right may not. Nothing while the pattern is invalid (the search row
+// says so) or no session is loaded.
+func (m model) noMatchLines(width, h int) []string {
+	raw := strings.TrimSpace(m.searchQuery())
+	q := sessionQuery(raw)
+	if p := patternFor(q.Free()); raw == "" || len(m.items) == 0 || p != nil && p.err != nil {
+		return nil
+	}
+	var out []string
+	add := func(style, text string) {
+		if len(out) > 0 {
+			out = append(out, "")
+		}
+		out = append(out, wrapIndent("  ", style, text, max(width-2, 1))...)
+	}
+	add("\033[1m", "Nothing matches "+raw)
+	unknown := false
+	for _, w := range strings.Fields(strings.ToLower(raw)) {
+		key, value, ok := strings.Cut(strings.TrimPrefix(w, "-"), ":")
+		if !ok || value == "" || !slices.Contains(transcript.FilterKeys, key) || len(transcript.ParseQuery(w).Words) == 0 {
+			continue
+		}
+		unknown = true
+		takes := strings.Join(transcript.FilterValues(key), ", ")
+		if key == transcript.FilterAge {
+			takes = "a time, such as <1d or >2w"
+		}
+		add("\033[90m", w+" isn't a filter, so it was looked for as text. "+key+": takes "+takes+".")
+	}
+	if words := strings.Fields(q.Free()); !unknown && len(words) > 1 && regexp.QuoteMeta(q.Free()) == q.Free() {
+		add("\033[90m", "Words are looked for side by side, as typed. To allow anything between them on a line, search for "+strings.Join(words, ".*"))
+	}
+	add("\033[90m", keyEsc+" clears the search.")
+	return out[:min(len(out), max(h, 0))]
 }

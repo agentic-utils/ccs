@@ -4961,7 +4961,7 @@ func (m model) listMarks(item listItem) (string, string) {
 // over its message box or question.
 func (m model) sessionPane(h int) []string {
 	if len(m.filtered) == 0 {
-		return nil
+		return m.noMatchLines(m.paneWidth(), h)
 	}
 	rows := min(m.chatRows(), h) // never taller than the pane: a short terminal panicked here
 	above := h - rows

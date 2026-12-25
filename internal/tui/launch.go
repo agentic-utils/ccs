@@ -224,9 +224,11 @@ func (m model) launchLine() string {
 	}
 	a := m.launchAgentNow()
 	next := map[bool]string{true: "next", false: "start it"}[m.launchStep == 2]
+	short := hints(keyEnter, next, keyEsc, "cancel")
 	keys := []string{keyEnter, next, keyEsc, "cancel"}
 	if len(m.launchAgents) > 1 {
 		keys = append([]string{keyTab, "agent"}, keys...)
 	}
-	return "  " + m.launchInput.View() + "  " + agentGlyph(a.id) + " \033[90m" + a.label + "  " + where + hints(keys...) + "\033[0m"
+	agent := agentGlyph(a.id) + " \033[90m" + a.label + "  "
+	return boxRow(m.launchInput, m.width, agent+where+hints(keys...), agent+hints(keys...), agent+short, short)
 }

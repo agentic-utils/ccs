@@ -186,7 +186,7 @@ func (m model) paletteKeyMsg(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m.runPaletteRow(shown[min(m.paletteCursor, len(shown)-1)])
 	default:
-		if strings.HasPrefix(k, "^") { // another chord: nothing in the palette
+		if isChord(k) { // another chord: nothing in the palette
 			return m, nil
 		}
 		before := m.paletteInput.Value()
@@ -257,8 +257,7 @@ func (m model) palettePopup() string {
 	end := min(start+rows, len(shown))
 	var b strings.Builder
 	b.WriteString("\033[1mcommands\033[22m" + ansi.Truncate(m.paletteOn(), width-len("commands"), "…") + "\033[0m\n")
-	in := m.paletteInput
-	in.Width = width - 4
+	in := fitBox(m.paletteInput, width-4)
 	b.WriteString(in.View() + "\n\n")
 	for i := start; i < end; i++ {
 		r := shown[i]

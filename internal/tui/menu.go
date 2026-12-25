@@ -145,7 +145,7 @@ func (m *model) menuKey(h mcp.HeldPrompt, name, k string, msg tea.KeyMsg) (tea.C
 	typing := msg.Type == tea.KeyRunes || msg.Type == tea.KeySpace
 	if fresh && (k == "enter" || (mn.editing == boxNone && pickKey) || (mn.editing == boxOther && typing)) {
 		if mn.editing != boxNone && k == "enter" { // say so: a silent Enter in a box reads as stuck
-			m.setHeldNote("just shown: press " + keyEnter + " again")
+			m.setMenuNote(h, "just shown: press "+keyEnter+" again")
 		}
 		return nil, true // unread: a stray key never answers it
 	}
@@ -157,7 +157,7 @@ func (m *model) menuKey(h mcp.HeldPrompt, name, k string, msg tea.KeyMsg) (tea.C
 		switch k {
 		case "enter":
 			if !mn.revSeen { // never send answers and notes not yet seen
-				m.setHeldNote("scroll to the end first: ↓ shows the rest of your answers")
+				m.setMenuNote(h, "scroll to the end first: ↓ shows the rest of your answers")
 				return nil, true
 			}
 			return m.menuSubmit(h, name, mn), true
@@ -217,7 +217,7 @@ func (m *model) menuKey(h mcp.HeldPrompt, name, k string, msg tea.KeyMsg) (tea.C
 	case len(k) == 1 && k >= "1" && k <= "9":
 		n := int(k[0] - '1')
 		if n > len(q.Options) {
-			m.setHeldNote(fmt.Sprintf("options here are 1-%d", min(rows, 9)))
+			m.setMenuNote(h, fmt.Sprintf("options here are 1-%d", min(rows, 9)))
 			return nil, true
 		}
 		mn.cursor = n // highlights it (Other… too, numbered last, whose field then takes the keys)
@@ -262,9 +262,9 @@ func (m *model) menuFieldKey(h mcp.HeldPrompt, name string, mn *heldMenu, q mcp.
 		text := strings.TrimSpace(mn.box.Value())
 		if text == "" {
 			if mn.notes[mn.step] != "" { // the note isn't the answer: say so, or this reads as a loop
-				m.setHeldNote("Other… is empty (your note isn't the answer): type your answer, or ↑ to pick an option")
+				m.setMenuNote(h, "Other… is empty (your note isn't the answer): type your answer, or ↑ to pick an option")
 			} else {
-				m.setHeldNote("Other… is empty: type your answer, or ↑ to pick an option")
+				m.setMenuNote(h, "Other… is empty: type your answer, or ↑ to pick an option")
 			}
 			return nil, true
 		}
@@ -285,7 +285,7 @@ func (m *model) menuFieldKey(h mcp.HeldPrompt, name string, mn *heldMenu, q mcp.
 func (m *model) menuConfirm(h mcp.HeldPrompt, name string, mn *heldMenu, q mcp.HeldQuestion) tea.Cmd {
 	text := strings.TrimSpace(mn.drafts[mn.step])
 	if len(mn.picks[mn.step]) == 0 && text == "" {
-		m.setHeldNote("tick at least one (space), or type your own on the Other… row")
+		m.setMenuNote(h, "tick at least one (space), or type your own on the Other… row")
 		return nil
 	}
 	if text == "" {
@@ -405,7 +405,7 @@ func (m *model) menuSubmit(h mcp.HeldPrompt, name string, mn *heldMenu) tea.Cmd 
 		t := mn.other[i]
 		if t == "" && len(mn.picks[i]) == 0 {
 			mn.goStep(i, h.Questions)
-			m.setHeldNote("question " + fmt.Sprint(i+1) + " has no answer yet")
+			m.setMenuNote(h, "question "+fmt.Sprint(i+1)+" has no answer yet")
 			return nil
 		}
 		if t != "" && !q.Multi {

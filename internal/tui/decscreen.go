@@ -285,7 +285,7 @@ func (m model) decKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 	default:
-		if strings.HasPrefix(k, "^") {
+		if isChord(k) {
 			return m, nil // another chord: nothing here
 		}
 		before := s.input.Value()
@@ -364,8 +364,7 @@ func (m model) decPopup() string {
 		}
 	}
 	b.WriteString(ansi.Truncate(tabs, l.width, "…") + "\033[0m\n")
-	in := s.input
-	in.Width = l.width - 4
+	in := fitBox(s.input, l.width-4)
 	b.WriteString(in.View() + "\n\n")
 	words := decisions.ParseQuery(s.input.Value()).Words()
 	var drawn []string

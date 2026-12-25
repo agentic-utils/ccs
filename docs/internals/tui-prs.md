@@ -144,6 +144,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
     - a row that isn't code, or a head `pageHead` doesn't know, is refused with a note
 - A `prReview` in `prScreen.review` is a box that owns the keyboard (`prReviewKey`, first in `prScreenKey`; `keyboardBox` returns it, so a paste lands there): Enter sends it (empty only for an approval, so that takes two different keys), Esc drops it.
 - `prReviewLines`, above `prActLines` in `prFootLines`, draws the box with what it is, or "posting".
+- While the box is open the foot is its lines and `prActNote` alone: no other key works, so none is named.
 - A post that failed keeps its text in `m.prUnsent` (`unsentKey`: action, PR and line), and the same key opens it again.
 - `postReviewCmd` (stats `tui.pr_approve`/`pr_request_changes`/`pr_comment`/`pr_line_comment`) runs `postReview` (`github.PostReview`, stubbed in tests) off the UI goroutine
 - `applyPRReview` shows the outcome in `prActNote` (red on failure), logs kind and PR to the activity log (never the text) and reads the page again (`pageCmd` forced) so the post shows

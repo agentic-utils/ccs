@@ -315,7 +315,7 @@ func (m model) serveSetupPopup() string {
 				}
 				b.WriteString(mark + box + " " + setupLabels[i] + "\n")
 			} else {
-				b.WriteString(mark + setupLabels[i] + ": " + st.fields[i].View() + "\n")
+				b.WriteString(mark + setupLabels[i] + ": " + fitBox(st.fields[i], width-2-len(setupLabels[i])-2-1).View() + "\n")
 			}
 			b.WriteString(wrap("    "+dim(setupHints[i])) + "\n")
 		}

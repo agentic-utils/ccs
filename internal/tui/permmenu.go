@@ -75,7 +75,7 @@ func (m *model) permKey(h mcp.HeldPrompt, name, k string, msg tea.KeyMsg) (tea.C
 	case digit:
 		n := int(k[0] - '1')
 		if n >= len(rows) {
-			m.setHeldNote(fmt.Sprintf("options here are 1-%d", min(len(rows), 9)))
+			m.setMenuNote(h, fmt.Sprintf("options here are 1-%d", min(len(rows), 9)))
 			return nil, true
 		}
 		return pick(n), true
@@ -87,7 +87,7 @@ func (m *model) permKey(h mcp.HeldPrompt, name, k string, msg tea.KeyMsg) (tea.C
 		return m.permSend(h, name, "deny", ""), true
 	case len(k) == 1 && k >= "0" && k <= "9":
 		// 0: while a prompt is held every digit is the held prompt's.
-		m.setHeldNote(fmt.Sprintf("options here are 1-%d", min(len(rows), 9)))
+		m.setMenuNote(h, fmt.Sprintf("options here are 1-%d", min(len(rows), 9)))
 	default:
 		return nil, false
 	}

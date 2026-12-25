@@ -99,7 +99,7 @@ func (m model) binKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.binPop = nil
 		return m, m.bringBack(shown[min(b.cursor, len(shown)-1)])
 	default:
-		if strings.HasPrefix(k, "^") { // another chord: nothing here
+		if isChord(k) { // another chord: nothing here
 			return m, nil
 		}
 		before := b.input.Value()
@@ -141,8 +141,7 @@ func (m model) binPopupView() string {
 	end := min(start+rows, len(shown))
 	var s strings.Builder
 	s.WriteString(ansi.Truncate("\033[1mbin\033[0m \033[90m· deleted conversations, and the originals of shrunk ones", width, "…") + "\033[0m\n")
-	in := b.input
-	in.Width = width - 4
+	in := fitBox(b.input, width-4)
 	s.WriteString(in.View() + "\n\n")
 	for i := start; i < end; i++ {
 		e := shown[i]

@@ -109,6 +109,9 @@ func (m *model) prReviewStart(k string) (tea.Cmd, bool) {
 func (m model) prReviewKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	sc := m.prScr
 	r := sc.review
+	if isChord(k) { // the box has the keyboard: no chord does anything, nor types its letter
+		return m, nil
+	}
 	m.prActNote, m.prActBad = "", false
 	switch k {
 	case "esc":
@@ -208,8 +211,7 @@ func (m model) prReviewLines(width int) []string {
 		return nil
 	}
 	r := sc.review
-	box := r.box
-	box.Width = max(width-4, 10)
+	box := fitBox(r.box, max(width-4, 10))
 	send := "post it"
 	if r.post.Kind == github.ReviewApprove {
 		send = "approve"

@@ -2291,7 +2291,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case m.heldNote != "":
 			// Only where it belongs: the session the answer was for, while
 			// it's selected; moving the selection clears it (selectionMoved).
-			if len(m.filtered) > 0 && m.filtered[m.cursor].conv.SessionID == msg.session {
+			// The needs-you screen says it in its heading (needsOutcome).
+			if m.needs == nil && len(m.filtered) > 0 && m.filtered[m.cursor].conv.SessionID == msg.session {
 				m.note(m.heldNote)
 				m.heldNoteShown = true
 			}

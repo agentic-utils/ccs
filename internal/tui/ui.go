@@ -4849,8 +4849,10 @@ func (m model) sidebarView() string {
 	}
 	top, size, bar := scrollThumb(len(rows), v.start, v.body)
 	lines := make([]string, h)
+	blank := strings.Repeat(" ", sw)
+	drawn, both := -1, [2]string{} // the session last drawn and its two rows, which follow each other
 	for r := range lines {
-		left := strings.Repeat(" ", sw)
+		left := blank
 		slot, i, br := v.at(r)
 		switch {
 		case slot == slotFold:
@@ -4862,22 +4864,26 @@ func (m model) sidebarView() string {
 		case i < len(rows) && rows[i].item < 0:
 			left = padRight(rows[i].header, sw)
 		case i < len(rows):
-			left = m.sidebarRow(m.filtered[rows[i].item], rows[i].item == m.cursor, sw)[rows[i].part]
+			if n := rows[i].item; n != drawn {
+				drawn, both = n, m.sidebarRow(m.filtered[n], n == m.cursor, sw)
+			}
+			left = both[rows[i].part]
+		}
+		right := ""
+		if r < len(pane) {
+			right = ansi.Truncate(pane[r], pw, "…")
 		}
 		switch {
 		case m.listOnly(): // tmux's border is the divider beside a borrowed pane: the thumb alone, no track
 			if bar && br >= top && br < top+size {
-				lines[r] = left + barCell(br, top, size)
+				lines[r] = left + barCell(br, top, size) + right
 			} else {
-				lines[r] = left
+				lines[r] = left + right
 			}
 		case bar:
-			lines[r] = left + barCell(br, top, size)
+			lines[r] = left + barCell(br, top, size) + right
 		default:
-			lines[r] = left + "\033[90m│\033[0m" // the divider doubles as the list's scrollbar
-		}
-		if r < len(pane) {
-			lines[r] += ansi.Truncate(pane[r], pw, "…")
+			lines[r] = left + "\033[90m│\033[0m" + right // the divider doubles as the list's scrollbar
 		}
 	}
 	return strings.Join(lines, "\n")

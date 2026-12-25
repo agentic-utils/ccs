@@ -9,18 +9,14 @@ read_before: changing which account a session runs on, --account, or the search 
 
 - Accounts (`internal/sessions/account.go`): `cswap run <account> --` runs claude with CLAUDE_CONFIG_DIR set to that account's profile (`ProfileHomes`: `~/.claude-swap-backup/sessions/*`), whose `projects/` links to ~/.claude's but whose `sessions/` is its own.
 - Every session-file read goes through `SessionsDirs`/`SessionFiles` (a glob) or `sessionFilePath(pid)` (a pid's file, and its peer key beside it), never `GetSessionsDir` alone.
-- A session's account is never an email (one login can be in several organisations, each its own cswap slot, and cswap refuses a shared email): it is a `transcript.Owner` (account and organisation UUIDs) of where its claude process runs (see 1), recorded for every live session by `ScanSessions` (after the start-time check) in `session-accounts.json` beside the settings with the process's `procStart` (see 2).
-  - (1) `ownerAt`: the folder its session file is in is its CLAUDE_CONFIG_DIR, so a cswap profile's `.claude.json` login, `profileOwner`, else the default login (`DefaultClaudeJSON`) as it was when ccs first saw that process, since cswap switch changes the default login under a running session
-  - (2) `accountRec.ProcStart`, `processRun`: the pid when Claude Code wrote none
-    - `noteLiveOwners`, `AccountsPath`, `withAccounts`: flock, temp file
-    - `noted` writes each once a process
-    - kept `accountKeep`
-- Such a record (`fromProcess`) wins over the transcript's `session-owner` lines (`noteOwner`, the latest wins), which a resume on another account doesn't always add to, unless the latest was written since the record's process started: session-owner lines carry no timestamp, so its time is the latest timestamped line before it (see 1), compared with the procStart to the second (`runStart`, `ownerSince`; the record's `At` for a "pid N" run).
-  - (1) `Conversation.OwnerAfter`
-    - `transcript.LatestOwner(path)`, an incremental read of at most `ownerScan` new bytes a call, for the scan
-- Then it is Claude Code's own word on that process's account: `ownerAt` (default folder only; a cswap profile's login is fixed) returns it, so the scan writes it over the record (`laterOwner`), and `ClaudeOwner` takes it too
-- the transcript counts when ccs never saw the session run, then an older ccs's record without `proc_start`.
-- `ClaudeOwner(conv)` is that owner, for showing only
+- A session's account is never an email (one login can be in several organisations, each its own cswap slot, and cswap refuses a shared email): it is a `transcript.Owner` (account and organisation UUIDs), the login its claude process's config folder has now (`ownerAt`, through `readLogin`: the cswap profile its session file is in, else `DefaultClaudeJSON`), since Claude Code picks up a cswap switch or a /login under a running session.
+- `ScanSessions` records it for every live session (after the start-time check) in `session-accounts.json` beside the settings with the process's `procStart` (`accountRec.ProcStart`, `processRun`: the pid when Claude Code wrote none).
+  - `noteLiveOwners`, `AccountsPath`, `withAccounts`: flock, temp file
+  - `noted` writes each only when it changes
+  - kept `accountKeep`
+- The transcript's `session-owner` lines (`Conversation.Owner`; `transcript.LatestOwner(path)` by id, an incremental read of at most `ownerScan` new bytes a call) name the account the conversation belongs to, which Claude Code never changes, so they never say what a session runs on.
+- `conversationOwner` is theirs, for predicting Claude Code's "belongs to another account" question (`ResumeAsks`, `ResumeWouldAsk`).
+- `ClaudeOwner(conv)` is the recorded login (`fromProcess`), else the conversation's owner for a session ccs never saw running, else an older ccs's record without `proc_start`; for showing only
 - `CswapSlots` reads cswap's `sequence.json` (`CswapSequencePath`: each slot's number, email, ids, organisation name, cleaned) and `slotFor` matches an owner to its slot.
 - Every launch, resume, fork and restart is on the login plain `claude` uses, never on the account the session ran on before: a cswap slot only when the caller names one.
 - `resolveAccountName` turns an email one slot has into its number and refuses one several share, naming them.

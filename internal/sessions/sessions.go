@@ -197,7 +197,7 @@ func ScanSessions(prev map[string]LiveSession) map[string]LiveSession {
 			continue
 		}
 		run := processRun(c.ls.PID, c.ls.Start)
-		if o := ownerAt(c.file, id, run); o.Known() {
+		if o := ownerAt(c.file); o.Known() {
 			accounts[id] = processOwner{owner: o, procStart: run}
 		}
 	}

@@ -84,15 +84,10 @@ type Conversation struct {
 	Window     int    `json:"-"` // the context window the transcript states (Codex does); 0: inferred from the model
 	CodexBusy  bool   // a Codex session's last turn hasn't finished
 	AgyBusy    bool   // an agy session's last turn hasn't finished
-	// Owner is the claude.ai account and organisation a Claude Code session
-	// runs on, from its latest session-owner line (account.go); zero when
-	// the transcript has none.
+	// Owner is the claude.ai account and organisation a Claude Code
+	// conversation belongs to, from its session-owner lines (account.go),
+	// not always the one it runs on; zero when the transcript has none.
 	Owner Owner `json:"owner,omitzero"`
-	// OwnerAfter is the timestamp of the latest timestamped line before
-	// the latest session-owner line: session-owner lines carry none, and
-	// lines are appended in order, so Owner was written no earlier than
-	// this. "" when no timestamped line came before it.
-	OwnerAfter string `json:"-"`
 	// Plan is the plan a Codex session's rate limits name (plan_type), the
 	// latest seen; "" when none was.
 	Plan string `json:"plan,omitempty"`
@@ -109,7 +104,6 @@ type Conversation struct {
 	// and whether a user line was seen (it decides Spawned).
 	ParsedBytes   int64
 	sawUser       bool
-	lastLineTs    string          // the latest line's timestamp, for OwnerAfter
 	firstCwd      string          // the folder its first user line was in
 	lastCwd       string          // the folder its latest user line was in; Cwd falls back to it when firstCwd is gone (resolveCwd)
 	sdkCLI        bool            // its first user line's entrypoint is sdk-cli (claude -p)
@@ -639,9 +633,6 @@ func parseLine(conv *Conversation, line []byte) bool {
 		return false
 	}
 	noteEnds(conv, line)
-	if raw.Timestamp != "" {
-		conv.lastLineTs = raw.Timestamp
-	}
 	if len(raw.ForkedFrom) > 0 {
 		var from struct {
 			SessionID string `json:"sessionId"`
@@ -664,7 +655,7 @@ func parseLine(conv *Conversation, line []byte) bool {
 			noteTurnEnd(conv, 0, raw.Timestamp)
 		}
 	case "session-owner":
-		noteOwner(conv, raw.AccountUUID, raw.OrganizationUUID, conv.lastLineTs)
+		noteOwner(conv, raw.AccountUUID, raw.OrganizationUUID)
 	case "ai-title":
 		if conv.Title == "" {
 			conv.Title = raw.AiTitle

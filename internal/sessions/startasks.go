@@ -39,7 +39,7 @@ func (q StartQuestion) String() string {
 
 // ResumeAsks is what the resume of conv in cwd, running as claude process
 // pid with no session registered yet, most likely asks. It compares the
-// account conv last ran on with the login in the config that process was
+// account conv belongs to with the login in the config that process was
 // started on, and looks up whether that config trusts cwd.
 func ResumeAsks(pid int, conv transcript.Conversation, cwd string) StartQuestion {
 	config, accountOff, ok := startedOn(pid)
@@ -56,12 +56,7 @@ func ResumeAsks(pid int, conv transcript.Conversation, cwd string) StartQuestion
 		}
 		return AsksTrust
 	}
-	owner := ClaudeOwner(conv)
-	if !owner.Known() { // conv may be no more than its id
-		if p := ownerTranscript(conv.SessionID); p != "" {
-			owner, _ = transcript.LatestOwner(p)
-		}
-	}
+	owner := conversationOwner(conv)
 	l, _ := readLogin(config)
 	if !owner.Known() || !l.Owner.Known() {
 		return AsksEither

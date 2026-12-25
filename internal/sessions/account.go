@@ -27,14 +27,19 @@ import (
 // profile's own sessions/ folder. ccs reads those folders too, so such a
 // session is live in the list like any other.
 //
-// Which account a session runs on is what Claude Code itself records: the
-// session-owner lines in its transcript (transcript.Owner: account and
-// organisation ids). An email can't say it: one login can be in several
-// organisations, and cswap keeps each as a slot of its own, so cswap refuses
-// a shared email as ambiguous. ccs shows the owner as the cswap slot that has
-// it now (CswapSlots). It never decides where a session starts: every launch,
-// resume, fork and restart is on the login plain claude uses, unless the
-// caller names an account (--account).
+// Which account a session runs on is the login in the config folder its
+// claude process uses, as it is now: Claude Code picks up a login changed
+// under it (cswap switch, or /login in another session of the same folder).
+// The session-owner lines in its transcript (transcript.Owner) say something
+// else: whose conversation it is. Claude Code never changes them, so a
+// conversation resumed on another account keeps its first owner while
+// spending the other's allowance. Both are account and organisation ids, not
+// an email: one login can be in several organisations, and cswap keeps each
+// as a slot of its own, so cswap refuses a shared email as ambiguous. ccs
+// shows the account as the cswap slot that has it now (CswapSlots). It never
+// decides where a session starts: every launch, resume, fork and restart is
+// on the login plain claude uses, unless the caller names an account
+// (--account).
 
 // ProfileHomes is every cswap account profile: the folder that is
 // CLAUDE_CONFIG_DIR for a `cswap run` session. Stubbed in tests.
@@ -262,31 +267,10 @@ func loginOf(o transcript.Owner) (login, bool) {
 	return login{}, false
 }
 
-// profileOwner is the account a cswap profile folder is logged in as. Kept
-// once known, by folder: a profile's login doesn't change under it, and its
-// .claude.json is large and rewritten often, while the scan asks every tick.
-func profileOwner(home string) transcript.Owner {
-	if o, ok := profileOwners.Load(home); ok {
-		return o.(transcript.Owner)
-	}
-	l, _ := readLogin(filepath.Join(home, ".claude.json"))
-	if l.Owner.Known() {
-		profileOwners.Store(home, l.Owner)
-	}
-	return l.Owner
-}
-
-var profileOwners sync.Map
-
-// accountRec is the account one session was seen running on. ProcStart is
-// the claude process the scan saw it in (its session file's procStart): the
-// account comes from where that process runs (its cswap profile's login, or
-// the default login as it was when ccs first saw the process), and wins over
-// the transcript's session-owner lines, which a resume on another account
-// doesn't always add to, unless one was written since that process started
-// (laterOwner, ownerSince): that is Claude Code's own word on where the
-// process runs, newer than ccs's. A record without it is an older ccs's, kept only
-// for a session whose transcript doesn't say.
+// accountRec is the account one session was last seen running on. ProcStart
+// is the claude process the scan saw it in (its session file's procStart),
+// whose login it is (ownerAt). A record without it is an older ccs's, kept
+// only for a session whose transcript doesn't name an owner.
 type accountRec struct {
 	AccountUUID string    `json:"account_uuid,omitempty"`
 	OrgUUID     string    `json:"organization_uuid,omitempty"`
@@ -420,50 +404,19 @@ func processRun(pid int, procStart string) string {
 }
 
 // ownerAt is the account the claude process whose session file is at path
-// (session id, procStart) runs on: a cswap profile's login; else the
-// transcript's latest session-owner when that process wrote it (laterOwner);
-// else the default login, as it was when ccs first saw that process (a
-// record of the same procStart), since cswap switch changes the default
-// login under a running session. Zero when nothing says.
-func ownerAt(path, id, procStart string) transcript.Owner {
-	dir := filepath.Dir(path)
-	if dir != GetSessionsDir() {
-		return profileOwner(filepath.Dir(dir))
+// runs on: the login its config folder (a cswap profile, else the default)
+// has now. Zero when that can't be read.
+func ownerAt(path string) transcript.Owner {
+	config := DefaultClaudeJSON()
+	if dir := filepath.Dir(path); dir != GetSessionsDir() {
+		config = filepath.Join(filepath.Dir(dir), ".claude.json")
 	}
-	r := cachedAccounts()[id]
-	if o := laterOwner(id, procStart, r); o.Known() {
-		return o
-	}
-	if procStart != "" && r.ProcStart == procStart && r.owner().Known() {
-		return r.owner()
-	}
-	l, _ := readLogin(DefaultClaudeJSON())
+	l, _ := readLogin(config)
 	return l.Owner
 }
 
-// runStart is when the claude process run (a procStart, ANSIC in UTC)
-// started; for an older Claude Code's "pid N", when ccs first recorded it
-// (r, when it is that run's record). ok false when nothing says.
-func runStart(run string, r accountRec) (time.Time, bool) {
-	if t, err := time.ParseInLocation(time.ANSIC, strings.Join(strings.Fields(run), " "), time.UTC); err == nil {
-		return t, true
-	}
-	if run != "" && r.ProcStart == run && !r.At.IsZero() {
-		return r.At, true
-	}
-	return time.Time{}, false
-}
-
-// ownerSince: a session-owner line whose latest earlier timestamp is after
-// is later than the start of run. procStart is to the second, so a line
-// within that second isn't counted: it could be the process before's.
-func ownerSince(after time.Time, run string, r accountRec) bool {
-	since, ok := runStart(run, r)
-	return ok && !after.IsZero() && !after.Before(since.Add(time.Second))
-}
-
-// transcriptPaths keeps each live session's transcript path, so the scan
-// doesn't list the projects folder for each one every tick.
+// transcriptPaths keeps each session's transcript path, so asking again
+// doesn't list the projects folder.
 var transcriptPaths sync.Map
 
 func ownerTranscript(id string) string {
@@ -479,41 +432,29 @@ func ownerTranscript(id string) string {
 	return p
 }
 
-// laterOwner is session id's latest session-owner when its transcript shows
-// it was written after the claude process run started, so by that process:
-// Claude Code's own record of the account it runs on, which beats the
-// default login as ccs read it when it first saw the process. r is the
-// session's record. Zero otherwise.
-func laterOwner(id, run string, r accountRec) transcript.Owner {
-	if _, ok := runStart(run, r); !ok {
-		return transcript.Owner{}
+// conversationOwner is the account conv belongs to, which Claude Code
+// compares with its login on a resume to ask "This session belongs to
+// another account": its session-owner line's, read from its transcript when
+// conv is no more than its id; else the account ccs last saw it run on.
+func conversationOwner(conv transcript.Conversation) transcript.Owner {
+	if conv.Owner.Known() {
+		return conv.Owner
 	}
-	p := ownerTranscript(id)
-	if p == "" {
-		return transcript.Owner{}
+	if p := ownerTranscript(conv.SessionID); p != "" {
+		if o := transcript.LatestOwner(p); o.Known() {
+			return o
+		}
 	}
-	if o, after := transcript.LatestOwner(p); o.Known() && ownerSince(after, run, r) {
-		return o
-	}
-	return transcript.Owner{}
+	return cachedAccounts()[conv.SessionID].owner()
 }
 
 // ClaudeOwner is the account Claude Code session conv runs on, or last ran
-// on: the account of the claude process ccs last saw it in, unless its
-// transcript's latest session-owner was written since that process started;
-// else its transcript's latest session-owner; else an older ccs's record.
-// For showing only: a resume doesn't follow it.
+// on: the login of the claude process ccs last saw it in; for a session ccs
+// never saw running, the account its transcript says it belongs to; else an
+// older ccs's record. For showing only: a resume doesn't follow it.
 func ClaudeOwner(conv transcript.Conversation) transcript.Owner {
 	r := cachedAccounts()[conv.SessionID]
-	if r.fromProcess() {
-		if conv.Owner.Known() && conv.Owner != r.owner() {
-			if after, err := time.Parse(time.RFC3339Nano, conv.OwnerAfter); err == nil && ownerSince(after, r.ProcStart, r) {
-				return conv.Owner
-			}
-		}
-		return r.owner()
-	}
-	if conv.Owner.Known() {
+	if !r.fromProcess() && conv.Owner.Known() {
 		return conv.Owner
 	}
 	return r.owner()
@@ -628,7 +569,7 @@ func (a Account) String() string {
 }
 
 // AccountOf is the account conv runs (or last ran) on, from what the agent
-// itself records: Claude Code's session-owner lines against cswap's slots,
+// itself records: the login Claude Code runs on against cswap's slots,
 // Codex's login and the plan its rate limits name, agy's settings.
 func AccountOf(conv transcript.Conversation) Account {
 	switch conv.Kind {

@@ -227,7 +227,8 @@ func dimAfter(params string, dim bool) bool {
 
 // ResumeWouldAsk says why resuming conv in cwd on the default login might stop
 // at a question in its new tab, "" when nothing says so: the folder is gone
-// or not trusted, or the session runs on another account than that login.
+// or not trusted, or the session runs on, or its conversation belongs to,
+// another account than that login.
 func ResumeWouldAsk(conv transcript.Conversation, cwd string) string {
 	if info, err := os.Stat(cwd); err != nil || !info.IsDir() {
 		return "its folder is gone"
@@ -240,6 +241,8 @@ func ResumeWouldAsk(conv transcript.Conversation, cwd string) string {
 	switch {
 	case o.Known() && ok && l.Owner != o:
 		return "it runs on another account than claude's login now"
+	case ok && l.Owner.Known() && conversationOwner(conv).Known() && conversationOwner(conv) != l.Owner:
+		return "it belongs to another account than claude's login now, so the resume might stop at that question"
 	case !o.Known():
 		if _, err := LookCswap(); err == nil {
 			return "which account it runs on isn't known"

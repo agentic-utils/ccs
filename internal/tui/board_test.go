@@ -150,7 +150,7 @@ func TestPRScreenListsEveryPRByReadiness(t *testing.T) {
 	}
 	for _, s := range []string{"your open PRs 4", "widgets#11 · ready to merge · a topic", "conflicts · unowned", "review required · boss", "as of 3m ago", "no ccs watch running",
 		"add the widget", "status ready to merge", "owned by a topic", "conversation diff", "description · by alice",
-		"tab diff", "enter into the conversation", "space/b page", "/ filter", "esc back"} {
+		"tab diff", "enter into the conversation", "^D/^U scroll it", "/ filter", "esc back"} {
 		if !strings.Contains(v, s) {
 			t.Errorf("%q missing:\n%s", s, v)
 		}
@@ -338,8 +338,8 @@ func TestPRScreenNOpensTheDiff(t *testing.T) {
 }
 
 // Enter gives the right pane the keys: ↑↓ scroll it, ^P/^N move to the next
-// PR in the same view, Esc gives the list the keys back. Space and ^D
-// scroll the pane from the list too.
+// PR in the same view, Esc gives the list the keys back. ^D scrolls the
+// pane from the list too; Space only once the pane has the keys.
 func TestPRScreenPaneKeys(t *testing.T) {
 	stubBoard(t, false)
 	stubPage(t)
@@ -348,9 +348,18 @@ func TestPRScreenPaneKeys(t *testing.T) {
 	m.height = 12 // the page longer than the pane
 	m = openBoardKey(t, m)
 	m, _ = key(m, runes(" "))
-	if m.prScr.pane || m.prScr.pageScroll == 0 || m.prScr.sel != boardReady {
-		t.Fatalf("space pages the conversation down from the list: pane %v scroll %d sel %q", m.prScr.pane, m.prScr.pageScroll, m.prScr.sel)
+	if m.prScr.pane || m.prScr.pageScroll != 0 || !m.prMarks[boardReady] {
+		t.Fatalf("space on the list marks, never scrolls: pane %v scroll %d marks %v", m.prScr.pane, m.prScr.pageScroll, m.prMarks)
 	}
+	in, _ := key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if in, _ = key(in, runes(" ")); !in.prScr.pane || in.prScr.pageScroll == 0 {
+		t.Fatalf("space in the pane reads a page on: pane %v scroll %d", in.prScr.pane, in.prScr.pageScroll)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc}) // back from the pane, if it shares the screen
+	if m.prScr == nil {
+		m = openBoardKey(t, m)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlD})
 	m, _ = key(m, runes("b"))
 	if m.prScr.pageScroll != 0 {
 		t.Errorf("b back up: %d", m.prScr.pageScroll)

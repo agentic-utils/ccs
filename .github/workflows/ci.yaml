@@ -14,17 +14,21 @@ on:
         type: boolean
         default: false
 
+# One run at a time, tests included, so releases go out in the order of the
+# merges: a newer merge whose tests finish first would otherwise release the
+# older one's commits and leave its run nothing to tag. Never cancel a run
+# under way (half-tagged / half-pushed Homebrew tap). GitHub keeps only the
+# newest waiting run, whose release holds the commits of any it replaced.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   test:
     uses: ./.github/workflows/test.yaml
 
   release:
     needs: test
-    # Serialise releases: never cancel a publish mid-flight (half-tagged /
-    # half-pushed Homebrew tap), queue the next one behind it instead.
-    concurrency:
-      group: release
-      cancel-in-progress: false
     runs-on: ubuntu-latest
     # Holds RELEASE_SIGNING_KEY; only main may use it.
     environment: release
@@ -37,7 +41,8 @@ jobs:
 
       # A merge whose commits since the last v* tag are all docs: or test:
       # (merge commits ignored) makes no tag and no release: its changelog
-      # would be empty, since .goreleaser.yaml leaves those prefixes out.
+      # would be empty, since .goreleaser.yaml leaves those prefixes out. Nor
+      # does one already in a release: an old run started again, say.
       - name: Decide whether to release
         id: gate
         env:
@@ -46,6 +51,12 @@ jobs:
           if [ "$FORCE" = "true" ]; then
             echo "Forced by workflow_dispatch."
             echo "release=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          released=$(git tag --contains HEAD --list 'v*' --sort=v:refname | head -n 1)
+          if [ -n "$released" ]; then
+            echo "Already released in $released."
+            echo "release=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           last=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)

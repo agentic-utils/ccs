@@ -463,6 +463,9 @@ func runWatch(args []string, checkOnly bool) int {
 	defer cancel()
 	go func() { <-stopped.Done(); cancel() }()
 	defer setGHContext(stopped)()
+	if !*once {
+		defer recordWatchRun(stopped)() // so a gap in the watch can be told from a quiet spell
+	}
 	// exitBy is when the waits at exit give up, counted from the first to
 	// ask, so together they take stopGrace, not each of them.
 	exitBy := sync.OnceValue(func() time.Time { return time.Now().Add(stopGrace) })

@@ -94,7 +94,7 @@ read_before: changing how a permission prompt or question is held, drawn or answ
     - `descLines` then allows more lines in proportion, so a description shows as many words as the full width would
     - option labels stay one line, cut at the box's width
 - `read_session` shows each option's preview (`AskOption.Preview`, `AskQuestion.Text`) and ccs serve's page under its option, and one hint row (`paneHintsFit`: only the keys that work at that step, ↑↓ dropped first when narrow)
-- `heldSplit` keeps the footer (what Enter sends, a permission prompt's open No box, the hint row, the outcome note) on screen while the body scrolls (`cursorWindow` follows ❯, `reviewWindow` the review).
+- `heldSplit` keeps the footer (what Enter sends, a permission prompt's open No box, the hint row, the outcome note) on screen while the body scrolls (`cursorWindow` follows ❯, the header line and the question (`questionRows`) staying above, as much of it as leaves the options `cursorRoom` rows; `reviewWindow` the review).
 - An answer's outcome note (`heldNoteFor`) shows only while its session is selected.
 - What a key on the menu got wrong (`setMenuNote`, "Other… is empty") goes with the next key, and shows only on the prompt, question and row it was said of (`heldNoteAt`, `menuPlace`).
 - The needs-you screen's title row names Enter as the pane does (`needsHints`, `heldHere`).

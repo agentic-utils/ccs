@@ -686,6 +686,7 @@ func (m *model) awayNeeds() string {
 	}
 	add(n[needsQuestion], "question", "questions")
 	add(n[needsAsked], "session asked you something", "sessions asked you something")
+	add(n[needsLogin], "session with a lapsed login", "sessions with a lapsed login")
 	add(n[needsHalted], "session stuck", "sessions stuck")
 	add(n[needsMerge], "PR to merge", "PRs to merge")
 	add(n[needsStuck], "PR in trouble", "PRs in trouble")

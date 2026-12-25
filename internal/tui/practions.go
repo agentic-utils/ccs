@@ -406,13 +406,13 @@ func (m model) prPopKey(k string) (model, tea.Cmd, bool) {
 	if m.popChord {
 		m.popChord = false
 		letter := strings.ToLower(strings.TrimPrefix(k, "ctrl+"))
-		if letter == "m" && len(m.prMarks) > 0 && (m.prScr != nil || m.linksTab == tabPRs) { // the marked ones (prbatch.go)
+		if letter == "m" && len(m.prMarks) > 0 && m.canMark() { // the marked ones (prbatch.go)
 			cmd := m.startBatch()
 			return m, cmd, true
 		}
 		switch letter {
 		case " ", "a": // mark it, also while the filter has text, or every ready one
-			if m.linksOpen && m.linksTab == tabPRs {
+			if m.prScr == nil && m.canMark() {
 				if letter == "a" {
 					m.markAllReady()
 				} else {

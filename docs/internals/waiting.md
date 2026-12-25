@@ -81,7 +81,9 @@ read_before: changing statuses, waiting questions, auto-focus, notifications, th
 - a finished session not read stays Tab's alone.
 - Longest waiting first within a group.
 - `eachRunning` visits only `m.live`, `m.launching` and `m.starting` (shared with `liveNeeds`), so neither a frame nor an Update walks every session.
-- A new group (a lapsed login, say) is one more constant, its words in `needsGroups` and its rows in `needsRows`.
+- `needsLogin` rows are the stuck sessions a lapsed login stopped, ahead of the others: `loginText` says what to do by `loginLapses` (one /login for all on an account, then a message to each; only the message once it works), and ccs never logs in
+- PRs are marked and merged together as in ^O and ^G, by the same code (`canMark`, `markRows`, `startBatch`; see [tui-prs.md](tui-prs.md)): Space, ^X A and ^X M on a PR's row. The marks last until the screen closes (`dropMarks`), through ^O or ^G opened over it
+- A new group is one more constant, its words in `needsGroups` and its rows in `needsRows`.
 - The list is on top (`needsHeight`, at most 14 rows, fewer on a short screen: a prompt's answers come before more of the list, `needsPaneMin`) and the row's detail under it, at every width: selecting a row selects its session, so the detail is the main view's own pane (`sessionPane`: held menu, preview, message box), and a PR row draws `needsPane` (`prNotes`, `prActLines`).
 - `needsNoSession` (a PR row, or nothing listed) hides that session from everything that acts on the selection (`selectedLive`, `selectedHeld`, `takesImages`), and `needsKey` drops keys that would reach it
 - `prRow` gives the row's PR to the ^X PR actions.

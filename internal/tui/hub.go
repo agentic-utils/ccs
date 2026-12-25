@@ -118,7 +118,7 @@ func (m *model) closePopup() {
 	m.linksOpen, m.listPop, m.linkTabs = false, nil, nil
 	m.popChord, m.prAsk, m.prActNote, m.prActBad, m.prMergesWait = false, nil, "", false, nil
 	m.prOpen, m.prOwners, m.prOwnersAsk = "", nil, ""
-	m.prMarks = nil
+	m.dropMarks()
 }
 
 // popTabs is the ^O popup's tabs, in order.

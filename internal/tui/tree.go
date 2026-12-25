@@ -180,6 +180,9 @@ func foldName(c transcript.Conversation) string {
 // toggleClosed is ^X C: the fold the selection sits in, opened or closed.
 func (m *model) toggleClosed() {
 	if len(m.filtered) == 0 {
+		if m.topFoldEnd != nil { // every session is behind the list's own fold
+			m.toggleFold(topFoldID, "")
+		}
 		return
 	}
 	id, name, ok := m.foldOwner(min(m.cursor, len(m.filtered)-1))

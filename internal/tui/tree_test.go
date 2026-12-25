@@ -955,6 +955,30 @@ func topFoldModel(t *testing.T, extra int) model {
 	return m
 }
 
+// With every session closed the fold is all there is: ^X C still opens it,
+// and so does going to one of them.
+func TestFoldOpensWhenEverySessionIsClosed(t *testing.T) {
+	closed := func() model {
+		m := topFoldModel(t, 0)
+		m.items = slices.DeleteFunc(m.items, func(it listItem) bool { return !strings.HasPrefix(it.conv.Title, "old") })
+		m.live = nil
+		m.refilter()
+		if len(m.filtered) != 0 || !strings.Contains(strip2(m.View()), "▸ 3 closed") {
+			t.Fatalf("all three are folded away: %v\n%s", order(m), strip2(m.View()))
+		}
+		return m
+	}
+	m, _ := chord(closed(), "c")
+	if got := strings.Join(order(m), ","); got != "old-claude,old-agy,older-agy" {
+		t.Errorf("^X C lists them: %q", got)
+	}
+	m = closed()
+	m.selectSession("old-agy-id")
+	if m.selectedSession() != "old-agy-id" {
+		t.Errorf("going to one selects it: %q, %s", m.selectedSession(), m.errorMsg)
+	}
+}
+
 // Closed top-level sessions with no parent, agy ones too, wait behind one
 // "▸ N closed" line at the end of the list, closed by default; running,
 // just-stopped and pinned sessions stay, and an orchestrator's closed child

@@ -280,3 +280,32 @@ func TestPreviewBoxWrapsAndExpandsTabs(t *testing.T) {
 		t.Errorf("the long line wraps: %q", box)
 	}
 }
+
+// The question stays above the options however far down ❯ is, so it can be
+// read while you type your own answer; a long one gives the options room.
+func TestQuestionStaysAboveTheOptions(t *testing.T) {
+	q := mcp.HeldQuestion{Header: "Breakpoint", Question: "Where should the settings page switch to one column?",
+		Options:      []string{"640px", "768px", "1024px"},
+		Descriptions: []string{"Phones only; tablets keep two columns", "Phones and small tablets", "Every tablet, landscape included"}}
+	m := previewPane(t, mcp.HeldPrompt{ID: "bp", Session: "live", Tool: "AskUserQuestion", Questions: []mcp.HeldQuestion{q}}, 80, 24)
+	for range 3 {
+		m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+	}
+	m, _ = key(m, runes("900px, as the mock-ups have it"))
+	v := strip2(strings.Join(m.chatAsk(), "\n"))
+	for _, want := range []string{"Where should the settings page switch to one", "column?", "↑ more", "❯ 4.", "900px"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("%q should be on screen:\n%s", want, v)
+		}
+	}
+
+	body := []string{"header"}
+	for range 9 {
+		body = append(body, "question")
+	}
+	body = append(body, "", "  1. a", "\033[1;"+amber+"m❯\033[0m 2. b", "  3. c")
+	got := strings.Join(cursorWindow(body, 10, 9, -1), "\n")
+	if !strings.HasPrefix(got, "header\nquestion\nquestion\n") || !strings.Contains(got, "❯") {
+		t.Errorf("a long question gives way to the options:\n%s", got)
+	}
+}

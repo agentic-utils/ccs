@@ -134,7 +134,7 @@ func TestFitPane(t *testing.T) {
 func TestHeldWindowsWithNoRoom(t *testing.T) {
 	body := []string{"head", "a", "❯ b", "c", "d", "e"}
 	for _, room := range []int{-3, 0, 1, 2, 3} {
-		if got := cursorWindow(body, room, -1); len(got) > max(room, 0) {
+		if got := cursorWindow(body, 1, room, -1); len(got) > max(room, 0) {
 			t.Errorf("cursorWindow(room %d) gave %d lines", room, len(got))
 		}
 		got, _ := reviewWindow(body, 2, room)

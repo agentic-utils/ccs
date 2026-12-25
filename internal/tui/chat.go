@@ -170,7 +170,7 @@ func (m model) chatAsk() []string {
 			out, _ := reviewWindow(body, mn(m, h).revTop, room)
 			inner = append(out, tail...)
 		} else {
-			inner = append(cursorWindow(body, room, m.editorEnd(h)), tail...)
+			inner = append(cursorWindow(body, 1+m.questionRows(h), room, m.editorEnd(h)), tail...)
 		}
 		return heldBox(inner, m.paneWidth(), m.heldKeysActive())
 	}
@@ -332,22 +332,38 @@ func (m model) editorEnd(h mcp.HeldPrompt) int {
 	if end < 0 {
 		return -1
 	}
-	return 2 + len(questionLines(q, width)) + end // the header, the question, a blank
+	return 2 + m.questionRows(h) + end // the header, the question, a blank
 }
 
-// cursorWindow fits a question's body into room lines, keeping its header
-// line and the highlighted "❯" row on screen (a row starting with it: a
+// questionRows is how many body rows the question on show takes under its
+// header line; 0 at the review and for a permission prompt.
+func (m model) questionRows(h mcp.HeldPrompt) int {
+	mnu := mn(m, h)
+	if mnu.step >= len(h.Questions) {
+		return 0
+	}
+	return len(questionLines(h.Questions[mnu.step], max(m.heldInner(), 20)))
+}
+
+// cursorRoom is the rows cursorWindow leaves the options before it keeps the
+// question on screen: an editor at its tallest and the more lines.
+const cursorRoom = menuBoxMaxLines + 2
+
+// cursorWindow fits a question's body into room lines, keeping its first
+// head rows (its header line, then the question, as much of it as leaves the
+// options cursorRoom) and the highlighted "❯" row on screen (a row starting with it: a
 // preview beside the options can hold a ❯ of its own),
 // and, when boxEnd is a row (not -1), the rows down to it: the note box
 // or wrapped Other field. "↑ more" or "↓ more" where options are out of view.
-func cursorWindow(body []string, room, boxEnd int) []string {
+func cursorWindow(body []string, headRows, room, boxEnd int) []string {
 	if room <= 0 {
 		return nil
 	}
 	if len(body) <= room || room < 4 {
 		return body[:min(room, len(body))]
 	}
-	head, rest := body[:1], body[1:]
+	headRows = min(max(min(headRows, room-cursorRoom), 1), len(body))
+	head, rest := body[:headRows], body[headRows:]
 	at := 0
 	for i, l := range rest {
 		if strings.HasPrefix(l, "\033[1;"+amber+"m❯") {

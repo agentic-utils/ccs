@@ -430,6 +430,10 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, m.prUndo()
 	}
 	if letter, ok := strings.CutPrefix(k, "^x "); ok {
+		if letter == "a" { // as in ^O and on the needs-you screen
+			m.markAllReady()
+			return m, nil
+		}
 		if strings.Contains("mdcos", letter) && len(letter) == 1 {
 			m.popChord = true
 			m, cmd, _ := m.prPopKey(letter)
@@ -481,7 +485,7 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "m": // mark or unmark the selected PR (prbatch.go)
 		m.markPR()
 		return m, nil
-	case "M":
+	case "M": // ^X A, which works on every screen, as one key
 		m.markAllReady()
 		return m, nil
 	case "ctrl+o":
@@ -730,12 +734,22 @@ func (m model) prBodyRows() int {
 	return max(m.height-2-len(m.prFootLines())-1, 3)
 }
 
+// prScreenCount is the title's count: every PR, or how many of them the
+// filter shows.
+func (m model) prScreenCount() string {
+	all := len(m.boardItems())
+	if strings.TrimSpace(m.prScr.filter.Value()) == "" {
+		return strconv.Itoa(all)
+	}
+	return fmt.Sprintf("%d of %d", len(m.prScreenRows()), all)
+}
+
 // prScreenView draws the PR screen.
 func (m model) prScreenView() string {
 	lw, pw := m.prListWidth(), m.prPaneWidth()
 	foot := m.prFootLines()
 	rows := max(m.height-2-len(foot), 4)
-	title := "\033[1mccs · your open PRs\033[0m \033[90m" + strconv.Itoa(len(m.boardItems())) + m.markedText() + " · " + ansi.Strip(m.boardStatus(m.width, time.Now())) + "\033[0m"
+	title := "\033[1mccs · your open PRs\033[0m \033[90m" + m.prScreenCount() + m.markedText() + " · " + ansi.Strip(m.boardStatus(m.width, time.Now())) + "\033[0m"
 	if b := ghBackoff(time.Now()); len(b) > 0 {
 		title += " \033[33m· GitHub refusing: " + strings.Join(b, ", ") + "\033[0m"
 	}
@@ -1532,9 +1546,9 @@ func (m model) prScreenShortcuts() [][2]string {
 			mark = "m"
 		}
 		add(mark, "mark it to merge with others, or unmark it (only a ready PR)")
-		add("M", "mark every ready PR shown, or unmark them")
 	}
-	if n := len(m.prMarks); n > 0 {
+	add("^X A", "mark every ready PR shown, or unmark them all")
+	if n := len(m.prMarks) - len(m.hiddenMarks()); n > 0 {
 		add("^X M", "merge the "+strconv.Itoa(n)+" marked: lists them and asks first")
 	} else {
 		add("^X M", "merge it (auto-merge while it waits; asks before an admin merge)")

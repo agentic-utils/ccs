@@ -412,6 +412,7 @@ func (m model) prPopKey(k string) (model, tea.Cmd, bool) {
 		case " ", "a": // mark it, also while the filter has text, or every ready one
 			if m.prScr == nil && m.canMark() {
 				if letter == "a" {
+					m.keySeen()
 					m.markAllReady()
 				} else {
 					m.markPR()

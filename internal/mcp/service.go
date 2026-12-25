@@ -1,7 +1,7 @@
 package mcp
 
 // ccs serve as a per-user launchd agent, which the user starts and stops
-// (`ccs serve start|stop`, or ^X B in the TUI). It isn't hosted inside the
+// (`ccs serve start|stop`, or ^T V then w in the TUI). It isn't hosted inside the
 // TUI, which restarts on every auto-update and stops when it quits; see
 // docs/design/relay.md. RunAtLoad is false, so it never starts at login, and
 // KeepAlive restarts it only after a crash (SuccessfulExit false), at most
@@ -240,7 +240,7 @@ func InstallServeService(f serveFlags, flags []string) (string, error) {
 		os.Remove(tmp)
 		return "", err
 	}
-	msg := "wrote " + path + ": ccs serve start (or ^X B in ccs) runs it"
+	msg := "wrote " + path + ": ccs serve start (or ^T V then w in ccs) runs it"
 	if ServeServiceStatus().Running {
 		msg = "wrote " + path + ": the running ccs serve keeps its old flags until ccs serve stop, then start"
 	}

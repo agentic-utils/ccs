@@ -185,7 +185,7 @@ func (m model) prRow() string {
 	}
 	if m.needs != nil && !m.linksOpen {
 		r, _ := m.needsSel()
-		return r.url
+		return r.URL
 	}
 	if readOnlyTab(m.linksTab) {
 		return ""

@@ -122,7 +122,9 @@ func stubTunnel(t *testing.T, onPath bool) string {
 		return "", errors.New("not found")
 	}
 	cloudflaredDir = func() string { return dir }
-	t.Cleanup(func() { lookPath, cloudflaredDir = oldLook, oldDir })
+	oldRun := tunnelRunning
+	tunnelRunning = func() bool { return onPath }
+	t.Cleanup(func() { lookPath, cloudflaredDir, tunnelRunning = oldLook, oldDir, oldRun })
 	return dir
 }
 
@@ -148,6 +150,20 @@ func TestServeTunnelCheck(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "config.yaml"), []byte("ingress:\n  - hostname: ccs.example.com\n    service: http://localhost:7467/\n  - service: http_status:404\n"), 0o600)
 	if got := ServeTunnelCheck(goodSetup()); len(got) != 0 {
 		t.Errorf("all set (config.yaml, localhost): %q", got)
+	}
+	tunnelRunning = func() bool { return false }
+	if got := ServeTunnelCheck(goodSetup()); len(got) != 2 || !strings.Contains(got[1], "cloudflared tunnel run ccs") {
+		t.Errorf("all set but no tunnel running: %q", got)
+	}
+	for ps, want := range map[string]bool{
+		"  12 ??  /opt/homebrew/bin/cloudflared tunnel run ccs\n":                        true,
+		"  12 ??  /opt/homebrew/bin/cloudflared --config /x/config.yml tunnel run ccs\n": true,
+		"  12 ??  /opt/homebrew/opt/cloudflared/bin/cloudflared\n":                       false, // brew services: no tunnel
+		"  12 ??  /bin/zsh\n": false,
+	} {
+		if tunnelIn(ps) != want {
+			t.Errorf("tunnelIn(%q) = %v", ps, !want)
+		}
 	}
 }
 

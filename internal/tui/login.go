@@ -24,18 +24,6 @@ func (m *model) loginLapses() []sessions.LoginLapse {
 	return sessions.LoginLapses(running)
 }
 
-// loginText is what to do about a session l stopped: one /login
-// brings back every session on that account, and each then needs a message.
-func loginText(l sessions.LoginLapse) string {
-	switch n := len(l.IDs); {
-	case l.Works:
-		return "Its login works again: send it a message to carry on"
-	case n > 1:
-		return fmt.Sprintf("Login lapsed: run /login in one of the %d it stopped, then send each a message to carry on", n)
-	}
-	return "Login lapsed: run /login in its tab, then send it a message to carry on"
-}
-
 // loginNote is the header's one note for lapsed logins: how many running
 // sessions one stopped and what to do, which only the user can. Once the
 // login works again, what is left is a message to each. "" when none lapsed.
@@ -80,8 +68,4 @@ func (m model) unanswered(c transcript.Conversation) time.Duration {
 		return 0
 	}
 	return d
-}
-
-func unansweredText(d time.Duration) string {
-	return "no answer from Claude for " + formatTook(d.Truncate(time.Minute)) + ": it may not be reachable, or the login lapsed"
 }

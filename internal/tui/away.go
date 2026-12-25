@@ -1,15 +1,9 @@
 package tui
 
 import (
-	"cmp"
-	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -17,9 +11,9 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/github"
+	"github.com/agentic-utils/ccs/internal/mcp"
 	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/stats"
-	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
 // While you were away: at the first use of ccs after awayAfter or more
@@ -40,52 +34,19 @@ import (
 // nothing else has the keyboard (awayBlocked).
 
 const (
-	awayAfter     = time.Hour
 	awaySaveEvery = time.Minute      // how often a use is written down, while in use
 	awayGiveUp    = 10 * time.Minute // a summary that couldn't open for this long waits for ^T H
-	awayReadMax   = 32 << 20         // most of the events file read, from its end
-	awayGapMin    = 10 * time.Minute // shorter gaps in ccs watch aren't worth a line
 	awayRestart   = 3 * time.Second  // after an update's restart, a focus report is the terminal's, not you
-	awayTextMax   = 400              // runes of a row's text kept
 )
 
-// awaySpell is one time away.
-type awaySpell struct {
-	From    time.Time `json:"from"`
-	To      time.Time `json:"to"`
-	Version string    `json:"version,omitempty"` // the ccs last used before it
-}
-
-// awaySummary is what happened in a spell; how much needs you now is worked
-// out as it's drawn.
-type awaySummary struct {
-	awaySpell
-	Merged    []awayRow     `json:"merged,omitempty"`   // repo#N and its short title
-	Finished  []awayRow     `json:"finished,omitempty"` // a session and how it ended
-	Stuck     []awayStuck   `json:"stuck,omitempty"`
-	Unwatched time.Duration `json:"unwatched,omitempty"` // how long ccs watch wasn't running
-	Stopped   bool          `json:"stopped,omitempty"`   // it wasn't running at the end either
-	Cut       bool          `json:"cut,omitempty"`       // the events file was too long to read back to From
-}
-
-type awayRow struct {
-	Name string `json:"name"`
-	Text string `json:"text,omitempty"`
-}
-
-// awayStuck is the sessions stuck for one reason.
-type awayStuck struct {
-	Why   string   `json:"why"`
-	Names []string `json:"names"`
-}
-
-// awayFile is away.json: the last use of any ccs, with its version, and the
-// last summary that had something to say, for ^T H.
-type awayFile struct {
-	Used    time.Time    `json:"used"`
-	Version string       `json:"version,omitempty"`
-	Last    *awaySummary `json:"last,omitempty"`
-}
+// What a summary is and how it's put together is mcp's (internal/mcp/away.go),
+// which ccs serve's page shows too.
+type (
+	awaySpell   = mcp.AwaySpell
+	awaySummary = mcp.AwaySummary
+	awayRow     = mcp.AwayRow
+	awayRaw     = mcp.AwayRaw
+)
 
 // awayState is the model's part.
 type awayState struct {
@@ -108,87 +69,9 @@ type awayState struct {
 	scroll  int
 }
 
-// awayRaw is what a spell's summary is made from besides the loaded sessions.
-type awayRaw struct {
-	events  [][]byte
-	cut     bool
-	gap     time.Duration
-	stopped bool
-	watched bool // ccs watch is something this user runs: it ran in the day before the spell, or during it
-}
-
 type awayClaimedMsg struct {
 	spell *awaySpell // nil: no spell, or another ccs took it
 	raw   awayRaw
-}
-
-func awayPath() string { return filepath.Join(filepath.Dir(state.SettingsPath), "away.json") }
-
-// withAway runs f on away.json under its lock, saving it when f says so.
-func withAway(f func(*awayFile) bool) error {
-	path := awayPath()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	lock, err := os.OpenFile(path+".lock", os.O_RDWR|os.O_CREATE, 0o600)
-	if err != nil {
-		return err
-	}
-	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		return err
-	}
-	var a awayFile
-	if err := state.ReadRecord(path, &a); state.Unreadable(err) {
-		return err
-	}
-	if !f(&a) {
-		return nil
-	}
-	return state.SaveRecord(path, a)
-}
-
-func loadAway() (a awayFile) {
-	state.ReadRecord(awayPath(), &a)
-	return a
-}
-
-// claimAway writes down a use at now and returns the spell it ended, if any:
-// only the first ccs to ask gets it. The first use ever ends none.
-func claimAway(now time.Time) (*awaySpell, error) {
-	var s *awaySpell
-	err := withAway(func(a *awayFile) bool {
-		if !a.Used.IsZero() && now.Sub(a.Used) >= awayAfter {
-			s = &awaySpell{From: a.Used, To: now, Version: a.Version}
-		}
-		if now.After(a.Used) {
-			a.Used = now
-		}
-		a.Version = state.Version
-		return true
-	})
-	if err != nil {
-		return nil, err // it couldn't be written down, so the next use would end it again
-	}
-	return s, nil
-}
-
-// awayEvents are the kinds of event a summary is made from.
-var awayEvents = []string{"merged", "session_stalled", "session_done", "session_active", "session_ended", "session_reaped"}
-
-func readAway(s awaySpell) awayRaw {
-	path := github.PREventsPath()
-	lines, cut, err := github.EventsSince(path, s.From, awayReadMax, awayEvents...)
-	if err != nil {
-		state.LogActivity("away: couldn't read %s: %v", path, err)
-	}
-	r := awayRaw{events: lines, cut: cut, stopped: !github.PRWatchRunning()}
-	runs := github.LoadWatchRuns()
-	r.gap = runs.Unwatched(s.From, s.To, awayGapMin)
-	for _, x := range runs.Runs {
-		r.watched = r.watched || x.Last.After(s.From.Add(-24*time.Hour))
-	}
-	return r
 }
 
 // awayUse: msg is you using ccs.
@@ -219,12 +102,12 @@ func (m *model) awayClaimCmd() tea.Cmd {
 	// One still unread carries over: the new spell starts where it did.
 	var unread *awaySpell
 	if m.away.open {
-		unread = &m.away.shown.awaySpell
+		unread = &m.away.shown.AwaySpell
 	} else if m.away.ready != nil {
-		unread = &m.away.ready.awaySpell
+		unread = &m.away.ready.AwaySpell
 	}
 	return func() tea.Msg {
-		s, err := claimAway(now)
+		s, err := mcp.ClaimAway(now)
 		if err != nil {
 			state.LogActivity("away: %v", err)
 		}
@@ -234,7 +117,7 @@ func (m *model) awayClaimCmd() tea.Cmd {
 		if unread != nil && unread.From.Before(s.From) {
 			s.From, s.Version = unread.From, unread.Version
 		}
-		return awayClaimedMsg{s, readAway(*s)}
+		return awayClaimedMsg{s, mcp.ReadAway(*s)}
 	}
 }
 
@@ -269,7 +152,7 @@ func (m *model) awayStep() tea.Cmd {
 				a.ready, a.readyAt = &s, time.Now()
 			}
 		}
-		state.LogActivity("away: %s, %d merged, %d finished, %d reasons stuck", awayFor(s.To.Sub(s.From)), len(s.Merged), len(s.Finished), len(s.Stuck))
+		state.LogActivity("away: %s, %d merged, %d finished, %d reasons stuck", mcp.AwayFor(s.To.Sub(s.From)), len(s.Merged), len(s.Finished), len(s.Stuck))
 	}
 	if a.ready == nil {
 		return cmd
@@ -290,7 +173,7 @@ func (m *model) awayStep() tea.Cmd {
 
 func saveAwayCmd(s awaySummary) tea.Cmd {
 	return func() tea.Msg {
-		if err := withAway(func(a *awayFile) bool { a.Last = &s; return true }); err != nil {
+		if err := mcp.WithAway(func(a *mcp.AwayFile) bool { a.Last = &s; return true }); err != nil {
 			state.LogActivity("away: the summary isn't kept: %v", err)
 		}
 		return nil
@@ -300,13 +183,10 @@ func saveAwayCmd(s awaySummary) tea.Cmd {
 func (m *model) showAway(s *awaySummary) {
 	a := &m.away
 	a.open, a.shown, a.shownAt, a.ready, a.all, a.scroll = true, s, time.Now(), nil, false, 0
-	if s.updated() {
+	if s.Updated() {
 		m.updatedOpen = false // it says so itself: one popup, not two
 	}
 }
-
-// updated: ccs is a newer one than was last used before the spell.
-func (s awaySummary) updated() bool { return s.Version != "" && s.Version != state.Version }
 
 // awayBlocked: something else has the keyboard or may be about to: typing
 // just now, text in the search or the box on screen, a question part
@@ -360,7 +240,7 @@ func (m *model) openAway() {
 	stats.Record("tui.away_open", stats.Key)
 	s := m.away.ready
 	if s == nil {
-		s = loadAway().Last
+		s = mcp.LoadAway().Last
 	}
 	if s == nil {
 		m.note("Nothing to show yet: ccs keeps what happened when you've been away an hour or more")
@@ -375,7 +255,7 @@ func (m *model) restoreAway(was string) {
 	if was == "" {
 		return
 	}
-	if s := loadAway().Last; s != nil && was == awayWasOpen {
+	if s := mcp.LoadAway().Last; s != nil && was == awayWasOpen {
 		m.showAway(s)
 	} else if s != nil {
 		m.away.ready, m.away.readyAt = s, time.Now()
@@ -401,251 +281,34 @@ func (m model) awayUnread() string {
 // worthTelling: something happened. A new ccs alone has its own popup, and a
 // gap in ccs watch alone only counts for someone who runs it.
 func (m *model) worthTelling(s awaySummary, raw awayRaw) bool {
-	if len(s.Merged)+len(s.Finished)+len(s.Stuck) > 0 || s.Unwatched > 0 && raw.watched {
+	if len(s.Merged)+len(s.Finished)+len(s.Stuck) > 0 || s.Unwatched > 0 && raw.Watched {
 		return true
 	}
 	return slices.ContainsFunc(m.needsRows(), func(r needsRow) bool { // asked while you were away
-		return (r.group == needsQuestion || r.group == needsAsked) && r.since.After(s.From)
+		return (r.Group == needsQuestion || r.Group == needsAsked) && r.Since.After(s.From)
 	})
-}
-
-// awayEvent is a line of the events file, a PR's or a session's.
-type awayEvent struct {
-	At        time.Time `json:"at"`
-	Event     string    `json:"event"`
-	PR        string    `json:"pr"`
-	Title     string    `json:"title"`
-	Session   string    `json:"session"`
-	SessionID string    `json:"session_id"`
-	Reason    string    `json:"reason"`
-}
-
-// awaySession is where the events leave one session.
-type awaySession struct {
-	id, name    string
-	at          time.Time
-	stuck, said string // why it stalled; what it said on finishing
-	ended, done bool
 }
 
 // summariseAway is what the events and the loaded sessions say of s.
 func (m *model) summariseAway(s awaySpell, raw awayRaw) awaySummary {
-	out := awaySummary{awaySpell: s, Unwatched: raw.gap, Cut: raw.cut}
-	out.Stopped = raw.stopped && raw.gap > 0
-	var merged []awayEvent
-	byID := map[string]*awaySession{}
-	for _, line := range raw.events { // in the order they were written
-		var e awayEvent
-		if json.Unmarshal(line, &e) != nil {
-			continue
-		}
-		if e.Event == "merged" {
-			if e.PR != "" && !slices.ContainsFunc(merged, func(o awayEvent) bool { return github.SamePR(o.PR, e.PR, m.prCreated) }) {
-				merged = append(merged, e)
+	look := mcp.AwayLook{
+		Session: func(id string) (mcp.AwaySession, bool) {
+			x := mcp.AwaySession{Name: id, Live: m.live[id], Status: m.chatStatus[id].Status}
+			i, ok := m.itemAt(id)
+			if ok {
+				x.Conv = m.items[i].conv
+				x.Name = m.sessionName(x.Conv)
 			}
-			continue
-		}
-		if e.SessionID == "" {
-			continue
-		}
-		x := byID[e.SessionID]
-		if x == nil {
-			x = &awaySession{id: e.SessionID}
-			byID[e.SessionID] = x
-		}
-		x.name, x.at = cmp.Or(e.Session, x.name), e.At
-		switch e.Event {
-		case "session_active":
-			x.stuck, x.said, x.done, x.ended = "", "", false, false
-		case "session_stalled":
-			x.stuck, x.done = stuckWords(e.Reason), false
-		case "session_done":
-			x.stuck, x.done, x.said = "", true, strings.TrimPrefix(e.Reason, "says it's finished: ")
-		case "session_ended", "session_reaped":
-			x.ended = true
-		}
+			return x, ok
+		},
+		PR: func(url string) github.PRInfo { return m.prs[url] },
 	}
-
-	running := map[string]bool{} // names: a session restarted or cleared isn't finished
 	for id, live := range m.live {
 		if live {
-			running[m.sessionNameByID(id)] = true
+			look.Live = append(look.Live, id)
 		}
 	}
-	var finished []*awaySession
-	stuck := map[string][]string{}
-	for id, x := range byID {
-		var conv transcript.Conversation
-		i, listed := m.itemAt(id)
-		if listed {
-			conv = m.items[i].conv
-		}
-		if listed && (conv.Headless() || conv.Kind == transcript.KindSubagent) || transcript.IsReorgRun(x.name) {
-			continue
-		}
-		x.name = notifyLine(cmp.Or(x.name, m.sessionNameByID(id)), 60)
-		status := m.chatStatus[id].Status
-		switch {
-		case m.live[id] && x.stuck != "":
-			if status == "waiting" || status == "busy" && x.stuck != stuckSilent || m.waitSignal(conv) != waitNone {
-				continue // working again, or in "needs you now"
-			}
-			if conv.LastError == "" { // else counted below, by its error
-				stuck[x.stuck] = append(stuck[x.stuck], x.name)
-			}
-		case x.ended && !m.live[id] && !running[x.name], x.done && m.live[id] && status != "busy" && status != "waiting":
-			if x.said == "" && listed {
-				x.said = outcomeOf(conv, x.name)
-			}
-			finished = append(finished, x)
-		}
-	}
-	for id, live := range m.live { // stopped by an error, whether or not ccs watch ran
-		i, ok := m.itemAt(id)
-		if !live || !ok {
-			continue
-		}
-		c := m.items[i].conv
-		at, err := time.Parse(time.RFC3339, c.LastErrorTs)
-		if st := m.chatStatus[id].Status; err != nil || c.LastError == "" || at.Before(s.From) || at.After(s.To) || st == "busy" || st == "waiting" || c.Headless() || c.Kind == transcript.KindSubagent {
-			continue
-		}
-		why := errorWords(c.LastError)
-		stuck[why] = append(stuck[why], notifyLine(m.sessionName(c), 60))
-	}
-	for why, names := range stuck {
-		slices.Sort(names)
-		out.Stuck = append(out.Stuck, awayStuck{why, names})
-	}
-	slices.SortFunc(out.Stuck, func(a, b awayStuck) int { // the vaguest reason last, then the most sessions first
-		vague := func(x awayStuck) int {
-			if x.Why == stuckQuiet {
-				return 1
-			}
-			return 0
-		}
-		return cmp.Or(cmp.Compare(vague(a), vague(b)), cmp.Compare(len(b.Names), len(a.Names)), strings.Compare(a.Why, b.Why))
-	})
-
-	slices.SortFunc(finished, func(a, b *awaySession) int { // the latest first
-		return cmp.Or(b.at.Compare(a.at), strings.Compare(a.name, b.name))
-	})
-	for _, x := range finished {
-		out.Finished = append(out.Finished, awayRow{x.name, notifyLine(plainText(x.said), awayTextMax)})
-	}
-	slices.SortStableFunc(merged, func(a, b awayEvent) int { // a repo's together, in number order
-		return cmp.Or(strings.Compare(repoOf(a.PR), repoOf(b.PR)), cmp.Compare(len(a.PR), len(b.PR)), strings.Compare(a.PR, b.PR))
-	})
-	for _, e := range merged {
-		title := cmp.Or(e.Title, m.prs[e.PR].Title)
-		out.Merged = append(out.Merged, awayRow{github.PRName(e.PR), notifyLine(github.ShortTitle(github.PRInfo{Title: title}), awayTextMax)})
-	}
-	return out
-}
-
-func repoOf(url string) string {
-	repo, _, _ := strings.Cut(github.PRName(url), "#")
-	return strings.ToLower(repo)
-}
-
-// Why a session is stuck, in words, so sessions stuck alike share a line.
-const (
-	stuckSilent = "silent part way through a turn"
-	stuckTodos  = "stopped with open todos"
-	stuckQuiet  = "went quiet without saying it's finished"
-)
-
-var stallError = regexp.MustCompile(`ended on an API error \((.*)\) `)
-
-// stuckWords is a session_stalled event's reason in a few words.
-func stuckWords(reason string) string {
-	if e := stallError.FindStringSubmatch(reason); e != nil {
-		return errorWords(e[1])
-	}
-	switch {
-	case strings.HasPrefix(reason, "mid-turn for "):
-		return stuckSilent
-	case strings.Contains(reason, "open todo"):
-		return stuckTodos
-	}
-	// "idle 20m, app#3 checks failing; won't be closed automatically: ..."
-	_, why, _ := strings.Cut(reason, ", ")
-	why, _, _ = strings.Cut(why, ";")
-	if why = strings.TrimSpace(why); why == "" || why == "nothing pending" {
-		return stuckQuiet
-	}
-	return notifyLine("stopped with "+why, 80)
-}
-
-// errorWords is an API error (Conversation.LastError) in words.
-func errorWords(e string) string {
-	has := func(words ...string) bool {
-		return slices.ContainsFunc(words, func(w string) bool { return strings.Contains(strings.ToLower(e), w) })
-	}
-	switch {
-	case has("authentication", "oauth", "401", "login"):
-		return "login expired"
-	case has("rate_limit", "429", "usage limit"):
-		return "hit the usage limit"
-	case has("computer_slept"):
-		return "cut off when the Mac slept"
-	case has("overloaded", "529"):
-		return "Claude was overloaded"
-	case has("prompt_too_long", "too long"):
-		return "ran out of context"
-	case has("server_error", "500", "502", "503", "504"):
-		return "Claude's API failed"
-	}
-	return notifyLine("stopped by an error: "+e, 80)
-}
-
-var (
-	sentenceEnd = regexp.MustCompile(`[.!?](\s|$)`)
-	markdown    = strings.NewReplacer("**", "", "`", "", "__", "")
-	listLead    = regexp.MustCompile(`^(#+|[-*>]|\d+\.)\s+`)
-	handedOver  = regexp.MustCompile(`(?i)\bhand(ed|ing)?[ -]?(it |this |everything )?(over|back)\b|\bhandover\b`)
-)
-
-// plainText is one line of a reply without its markdown marks.
-func plainText(s string) string {
-	return markdown.Replace(listLead.ReplaceAllString(strings.TrimSpace(s), ""))
-}
-
-// outcomeOf is how c ended in its own words: the first full sentence of its
-// latest reply that has one and isn't only about handing over, else its
-// topic when that isn't just its name.
-func outcomeOf(c transcript.Conversation, name string) string {
-	seen := 0
-	for i := len(c.Messages) - 1; i >= 0 && seen < 4; i-- {
-		if c.Messages[i].Role != "assistant" {
-			continue
-		}
-		seen++
-		s := plainText(firstLine(c.Messages[i].Text))
-		if at := sentenceEnd.FindStringIndex(s); at != nil {
-			s = s[:at[0]+1]
-		}
-		if len([]rune(s)) >= 25 && !strings.HasSuffix(s, ":") && !handedOver.MatchString(s) {
-			return s
-		}
-	}
-	if t := transcript.GetTopic(c); t != name {
-		return t
-	}
-	return ""
-}
-
-// awayFor is a spell's length: "3h 10m", "2d 4h".
-func awayFor(d time.Duration) string {
-	d = d.Round(time.Minute)
-	h, mins := int(d.Hours()), int(d.Minutes())%60
-	switch {
-	case h >= 48:
-		return strings.TrimSuffix(fmt.Sprintf("%dd %dh", h/24, h%24), " 0h")
-	case h > 0:
-		return strings.TrimSuffix(fmt.Sprintf("%dh %dm", h, mins), " 0m")
-	}
-	return fmt.Sprintf("%dm", mins)
+	return mcp.SummariseAway(s, raw, look)
 }
 
 // Rows of each kind shown before "+ N more" (a shows them all).
@@ -674,7 +337,7 @@ func (m *model) scrollAway(by int) {
 func (m *model) awayNeeds() string {
 	var n [needsGroups]int
 	for _, r := range m.needsRows() {
-		n[r.group]++
+		n[r.Group]++
 	}
 	var parts []string
 	add := func(n int, one, many string) {
@@ -716,7 +379,7 @@ func (m model) awayLines(width int) []string {
 				more = fmt.Sprintf(" and %d more", len(names)-3)
 				names = names[:3]
 			}
-			rows = append(rows, awayRow{g.Why, strings.Join(names, ", ") + more})
+			rows = append(rows, awayRow{Name: g.Why, Text: strings.Join(names, ", ") + more})
 		}
 		head("stuck", total)
 		out = append(out, m.awayRows(rows, awayStuckRows, width)...)
@@ -729,12 +392,12 @@ func (m model) awayLines(width int) []string {
 		head("finished", len(s.Finished))
 		out = append(out, m.awayRows(s.Finished, awayFinishedRows, width)...)
 	}
-	if s.updated() {
+	if s.Updated() {
 		out = append(out, "")
 		para("", fmt.Sprintf("ccs updated from v%s to v%s  \033[90m^L says what changed\033[0m", s.Version, state.Version))
 	}
 	if s.Unwatched > 0 {
-		t := "ccs watch wasn't running for " + awayFor(s.Unwatched) + " of this, so some of what happened may be missing"
+		t := "ccs watch wasn't running for " + mcp.AwayFor(s.Unwatched) + " of this, so some of what happened may be missing"
 		if s.Stopped {
 			t += ". It had stopped when you came back"
 		}
@@ -844,7 +507,7 @@ func (m model) awayPopup() string {
 	if s.To.Sub(s.From) > 6*24*time.Hour {
 		since = s.From.Local().Format("Mon 2 Jan 15:04")
 	}
-	title := "\033[1mwhile you were away\033[0m \033[90m" + awayFor(s.To.Sub(s.From))
+	title := "\033[1mwhile you were away\033[0m \033[90m" + mcp.AwayFor(s.To.Sub(s.From))
 	if full := title + ", since " + since; ansi.StringWidth(full) <= width {
 		title = full
 	}

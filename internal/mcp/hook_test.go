@@ -154,7 +154,7 @@ func TestHookAnswersAQuestionFromThePage(t *testing.T) {
 	if strings.Contains(page, "Show it in its tab instead") || strings.Contains(page, `value="mac"`) {
 		t.Error("the page has no send-back button: the menu is in its tab too")
 	}
-	if home := request(s, "GET", "/", tok, nil, nil).Body.String(); !strings.Contains(home, "Waiting for you here") || !strings.Contains(home, "worker") {
+	if home := request(s, "GET", "/", tok, nil, nil).Body.String(); !strings.Contains(home, "Which colour?") || !strings.Contains(home, "Answer it here") {
 		t.Error("the sessions page lists the held prompt")
 	}
 	form := func(extra url.Values) url.Values {

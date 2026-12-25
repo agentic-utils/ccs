@@ -35,7 +35,7 @@ type bucketView struct {
 }
 
 var bucketTitles = map[string]string{
-	BucketWaitingOnUser:     "Waiting on you",
+	BucketWaitingOnUser:     "May be waiting on you",
 	BucketWorking:           "Working",
 	BucketWaitingOnExternal: "Waiting on others",
 	BucketStalled:           "Stalled",
@@ -62,16 +62,6 @@ func buckets(rows []TriageRow) []bucketView {
 		out[i].Rows = append(out[i].Rows, r)
 	}
 	return out
-}
-
-func waitingOnYou(rows []TriageRow) int {
-	n := 0
-	for _, r := range rows {
-		if r.Bucket == BucketWaitingOnUser {
-			n++
-		}
-	}
-	return n
 }
 
 // msgView is one item of a session's page: a message as a bubble, a tool

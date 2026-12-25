@@ -207,11 +207,11 @@ func (m model) driftSig() uint64 {
 		num(int64(s.top))
 		str(s.note)
 		for _, r := range s.rows {
-			str(r.key())
-			num(int64(r.group))
-			str(r.name)
-			str(r.text)
-			when(r.since)
+			str(r.Key())
+			num(int64(r.Group))
+			str(r.Name)
+			str(r.Text)
+			when(r.Since)
 			flag(r.done)
 		}
 	}

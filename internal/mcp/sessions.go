@@ -212,19 +212,25 @@ func sessionRow(conv transcript.Conversation, l sessions.LiveSession, ok bool, n
 		}
 	}
 	since, _ := time.Parse(time.ANSIC, strings.Join(strings.Fields(l.Start), " "))
-	r.Tasks = len(transcript.RunningTasks(conv, since, now))
-	for _, s := range transcript.SubagentsOf(conv) {
-		if transcript.SubagentRunning(s, since, now) {
-			r.Subagents++
-		}
-	}
-	r.Subagents += transcript.CodexSubagentsRunning(conv, now) // a Codex thread's, from their own rollouts (none for Claude)
+	r.Tasks, r.Subagents = runningCounts(conv, since, now)
 	if r.Kind == "claude" {
 		if s := sessions.SlackSubsOf(conv.SessionID); !s.Empty() {
 			r.Slack = s
 		}
 	}
 	return r
+}
+
+// runningCounts is how many of conv's background tasks and subagents run,
+// its process started at start.
+func runningCounts(conv transcript.Conversation, start, now time.Time) (tasks, subagents int) {
+	for _, s := range transcript.SubagentsOf(conv) {
+		if transcript.SubagentRunning(s, start, now) {
+			subagents++
+		}
+	}
+	// A Codex thread's, from their own rollouts (none for Claude).
+	return len(transcript.RunningTasks(conv, start, now)), subagents + transcript.CodexSubagentsRunning(conv, now)
 }
 
 // scriptRun: running session id, whose transcript isn't loaded, is a claude -p

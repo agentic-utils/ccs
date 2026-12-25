@@ -76,14 +76,17 @@ read_before: changing statuses, waiting questions, auto-focus, notifications, th
 
 ## The needs-you screen (^T Y): needs.go
 
-- `needs.go` - the needs-you screen (^T Y, `openNeeds`, `closeNeeds`, `m.needs`, a `needsScreen`): everything waiting on the user in one list (`needsRows`), in `needsGroups`' order: `needsQuestion` (`attentionWaits`), `needsAsked` (`attentionAsked`), `needsMerge` and `needsStuck` (`needsPR`, over the board's PRs in `m.prs`: ready without auto-merge; or needing a fix with no owner and no running opener).
-- The session tiers are Tab's own `liveAttention`, never a second rule
+- One rule for ^T Y and ccs serve's page: mcp `needsyou.go`. `NeedSession.Group` / `Need` judge a session, `NeedPR` a PR (ready without auto-merge; or needing a fix with no owner and no running opener), `CompareNeeds` orders them
+- The groups in order: `NeedQuestion`, `NeedAsked`, `NeedLogin`, `NeedHalted`, `NeedMerge`, `NeedNoOwner`. A held question's wait is the session's own, so a holder taking it over doesn't make it new
+- PRs listed under two addresses show once in both (`github.RepeatedPRs`)
+- `needs.go` - the needs-you screen (^T Y, `openNeeds`, `closeNeeds`, `m.needs`, a `needsScreen`): everything waiting on the user in one list (`needsRows`), in that order.
+- Tab's `liveAttention` reads the same groups (`needGroup`), never a second rule
 - a finished session not read stays Tab's alone.
 - Longest waiting first within a group.
 - `eachRunning` visits only `m.live`, `m.launching` and `m.starting` (shared with `liveNeeds`), so neither a frame nor an Update walks every session.
-- `needsLogin` rows are the stuck sessions a lapsed login stopped, ahead of the others: `loginText` says what to do by `loginLapses` (one /login for all on an account, then a message to each; only the message once it works), and ccs never logs in
+- `needsLogin` rows are the stuck sessions a lapsed login stopped, ahead of the others: `loginTodo` says what to do by `loginLapses` (one /login for all on an account, then a message to each; only the message once it works), and ccs never logs in
 - PRs are marked and merged together as in ^O and ^G, by the same code (`canMark`, `markRows`, `startBatch`; see [tui-prs.md](tui-prs.md)): Space, ^X A and ^X M on a PR's row. The marks last until the screen closes (`dropMarks`), through ^O or ^G opened over it
-- A new group is one more constant, its words in `needsGroups` and its rows in `needsRows`.
+- A new group is one more constant in `needsyou.go`, its heading's words in `needsGroups` and its tag in `needTags` (serve_needs.go).
 - The list is on top (`needsHeight`, at most 14 rows, fewer on a short screen: a prompt's answers come before more of the list, `needsPaneMin`) and the row's detail under it, at every width: selecting a row selects its session, so the detail is the main view's own pane (`sessionPane`: held menu, preview, message box), and a PR row draws `needsPane` (`prNotes`, `prActLines`).
 - `needsNoSession` (a PR row, or nothing listed) hides that session from everything that acts on the selection (`selectedLive`, `selectedHeld`, `takesImages`), and `needsKey` drops keys that would reach it
 - `prRow` gives the row's PR to the ^X PR actions.
@@ -101,12 +104,13 @@ read_before: changing statuses, waiting questions, auto-focus, notifications, th
     - `stuckWords` for a session_stalled event's reason, `errorWords` for `Conversation.LastError`
 - Only what ccs already has: `github.EventsSince` (the events file read back from its end to the spell's start by `logged_at`, at most `awayReadMax`, only the kinds in `awayEvents`), `github.LoadWatchRuns` and the loaded sessions
 - never GitHub.
-- `away.json` beside the settings (`withAway`, a flock) holds the last use of any ccs and the last summary: `noteAwayUse` (from `Update`, at most every `awaySaveEvery`) runs `claimAway` off the UI goroutine, and the first ccs to claim a spell is the one that shows it.
+- Reading and summing it up are mcp `away.go`'s (`ReadAway`, `SummariseAway`), shared with ccs serve's Away page
+- `away.json` beside the settings (`WithAway`, a flock) holds the last use of any ccs and the last summary: `noteAwayUse` (from `Update`, at most every `awaySaveEvery`) runs `ClaimAway` off the UI goroutine, and the first ccs to claim a spell is the one that shows it.
 - A use is `awayUse`: a key, the mouse, focus, a key, click or message from the web page
 - not blur, nor a page left open.
 - `startAway` (Main only; without it, as in tests, nothing is written) says whether this is an update's restart, which is no use
 - `uiState.Away` carries an unread one across it.
-- `awayStep`, after every message, puts it together once `lastScan` is known (`summariseAway`; nothing shown unless `worthTelling`) and opens it when `awayBlocked` says nothing has the keyboard or a draft, giving up after `awayGiveUp`.
+- `awayStep`, after every message, puts it together once `lastScan` is known (`mcp.SummariseAway`; nothing shown unless `worthTelling`) and opens it when `awayBlocked` says nothing has the keyboard or a draft, giving up after `awayGiveUp`.
 - Its keys are `awayKey` (none for `updateKeyGrace` after it opens by itself)
 - ^T Y and ^L close it and do their own job.
 - It is among `overPopups`' first `reportPopups`, which don't hold up an automatic update

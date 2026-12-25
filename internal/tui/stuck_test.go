@@ -82,8 +82,8 @@ func TestStuckOnNeedsScreen(t *testing.T) {
 	var ids []string
 	text := map[string]string{}
 	for _, r := range rows {
-		ids = append(ids, r.id)
-		text[r.id] = r.text
+		ids = append(ids, r.ID)
+		text[r.ID] = r.Text
 	}
 	if strings.Join(ids, ",") != "asks,hung,failed" {
 		t.Fatalf("order: %v", ids)

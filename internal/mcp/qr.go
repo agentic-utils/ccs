@@ -2,7 +2,7 @@ package mcp
 
 // A QR code of ccs serve's address, for a phone's camera: printed when ccs
 // serve starts (not --preview, whose 127.0.0.1 link means the phone itself),
-// by `ccs serve qr`, and in the TUI's ^X B popup.
+// by `ccs serve qr`, and in the TUI's ^T V W popup.
 
 import (
 	"encoding/xml"

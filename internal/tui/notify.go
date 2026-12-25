@@ -11,6 +11,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/agentic-utils/ccs/internal/mcp"
 	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
@@ -80,36 +81,6 @@ func osc9(title, text string) string {
 	return seq + "\a"
 }
 
-// notifyLine is s cleaned, on one line, and cut to max runes.
-func notifyLine(s string, max int) string {
-	s = strings.Join(strings.Fields(transcript.CleanText(s)), " ")
-	if r := []rune(s); len(r) > max {
-		s = strings.TrimSpace(string(r[:max-1])) + "…"
-	}
-	return s
-}
-
-// firstLine is s's first line that isn't blank.
-func firstLine(s string) string {
-	for l := range strings.SplitSeq(s, "\n") {
-		if l = strings.TrimSpace(l); l != "" {
-			return l
-		}
-	}
-	return ""
-}
-
-// lastLine is s's last line that isn't blank: where an asked question is.
-func lastLine(s string) string {
-	ls := strings.Split(s, "\n")
-	for i := len(ls) - 1; i >= 0; i-- {
-		if l := strings.TrimSpace(ls[i]); l != "" {
-			return l
-		}
-	}
-	return ""
-}
-
 // notifyText is what a notification of id's wait says: the session's name
 // and the question's first line.
 func (m model) notifyText(id string, conv transcript.Conversation, signal int) (title, text string) {
@@ -117,10 +88,10 @@ func (m model) notifyText(id string, conv transcript.Conversation, signal int) (
 	if title == "" {
 		title = transcript.GetTopic(conv)
 	}
-	title = notifyLine(title, notifyMaxRunes/2) + " needs you"
+	title = mcp.OneLine(title, notifyMaxRunes/2) + " needs you"
 	switch signal {
 	case waitPrompt:
-		text = firstLine(conv.PendingAsk())
+		text = mcp.FirstLine(conv.PendingAsk())
 		if text == "" {
 			text = m.chatStatus[id].WaitingFor
 			if text == sessions.ApprovalProbably {
@@ -129,10 +100,10 @@ func (m model) notifyText(id string, conv transcript.Conversation, signal int) (
 		}
 	case waitAsked:
 		if n := lastSaid(conv.Messages); n >= 0 {
-			text = lastLine(conv.Messages[n].Text)
+			text = mcp.LastLine(conv.Messages[n].Text)
 		}
 	}
-	return title, notifyLine(text, notifyMaxRunes)
+	return title, mcp.OneLine(text, notifyMaxRunes)
 }
 
 // notifyAway: you're away from ccs, so a wait is news. ccs isn't the

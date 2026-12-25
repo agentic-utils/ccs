@@ -59,6 +59,9 @@ func TestStillMessagesDrawAsAFreshView(t *testing.T) {
 		r := rand.New(rand.NewPCG(seed, 2))
 		at := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
 		m := frameModel(t, &at)
+		if seed%2 == 1 { // half of them on the needs-you screen
+			m, _ = chordT(m, "y")
+		}
 		grown := 0
 		for step := range 60 {
 			var msg tea.Msg

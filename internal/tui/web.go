@@ -508,6 +508,8 @@ type webRowSnap struct {
 // gen, so a quiet page costs one comparison per tick.
 func (m model) webSnapshot(req webSnapReq) *webSnap {
 	clock := m.frameClock(frameNow())
+	needs := m.needs != nil
+	m.needs = nil // the page draws the list (m is this call's copy) and says so
 	if !req.force && req.gen == m.viewGen && req.clock == clock {
 		return nil
 	}
@@ -560,6 +562,9 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 			s.modal = strings.Split(p.draw(m), "\n")
 		}
 	}
+	if needs {
+		s.modal = needsWebNote
+	}
 	if len(m.filtered) > 0 && m.cursor < len(m.filtered) {
 		it := m.filtered[m.cursor]
 		conv := it.conv
@@ -599,7 +604,7 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case webSelectMsg:
 		m.usedAt = time.Now()
-		if !m.takesImages() {
+		if m.needs != nil || !m.takesImages() {
 			m.errorMsg = webBusyNote
 			return m, nil, true
 		}
@@ -608,7 +613,7 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 		return m, nil, true
 	case webFoldMsg:
 		m.usedAt = time.Now()
-		if !m.takesImages() {
+		if m.needs != nil || !m.takesImages() {
 			m.errorMsg = webBusyNote
 			return m, nil, true
 		}
@@ -621,7 +626,7 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 		m.toggleFold(msg.id, name)
 		return m, nil, true
 	case webDraftMsg:
-		if m.selectedSession() == msg.id && m.selectedLive() && !m.boxHidden() {
+		if m.needs == nil && m.selectedSession() == msg.id && m.selectedLive() && !m.boxHidden() {
 			m.chatInput.SetValue(msg.text)
 			m.chatInput.CursorEnd()
 			m.chatFor = msg.id
@@ -688,7 +693,7 @@ func webGaveUp(ctx context.Context) bool { return ctx != nil && ctx.Err() != nil
 // listed or running, its question is showing, or a popup, prompt or chord
 // has the keyboard (an Enter would answer that instead).
 func (m *model) webBoxRefusal(id string) string {
-	if !m.takesImages() {
+	if m.needs != nil || !m.takesImages() {
 		return webBusyNote
 	}
 	if m.selectedSession() != id {

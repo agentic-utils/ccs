@@ -1,0 +1,391 @@
+package tui
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/agentic-utils/ccs/internal/github"
+	"github.com/agentic-utils/ccs/internal/mcp"
+	"github.com/agentic-utils/ccs/internal/sessions"
+	"github.com/agentic-utils/ccs/internal/transcript"
+)
+
+const needsGH = "https://github.com/example/shop/pull/"
+
+// needsModel is a list with one of everything, its clock at *at: a question
+// ccs holds (held, 40m), one only in its tab (tab, 20m), two sessions that
+// asked something (asked1 30m, asked2 10m), one busy and one finished, and a
+// board of PRs.
+func needsModel(t *testing.T, at *time.Time) (model, *[]heldCall) {
+	t.Helper()
+	oldFrame, oldHeld := frameNow, heldNow
+	frameNow = func() time.Time { return *at }
+	heldNow = frameNow
+	t.Cleanup(func() { frameNow, heldNow = oldFrame, oldHeld })
+	q := mcp.HeldPrompt{ID: "p1", Session: "held", Tool: "AskUserQuestion", At: at.Add(-40 * time.Minute),
+		Questions: []mcp.HeldQuestion{{Question: "Which region?", Options: []string{"North", "South"}}}}
+	calls := stubHeld(t, q)
+	conv := func(id, last string) transcript.Conversation {
+		return transcript.Conversation{SessionID: id, Title: id, IsCustomTitle: true, LastTimestamp: at.Add(-time.Hour).UTC().Format(time.RFC3339),
+			Messages: []transcript.Message{{Role: "user", Text: "go"}, {Role: "assistant", Text: last}}}
+	}
+	m := initialModel(buildItems([]transcript.Conversation{
+		conv("done", "All finished."), conv("busy", "Working on it."), conv("asked2", "Built it. Ship the parser now?"),
+		conv("asked1", "Shall I open the PR?"), conv("tab", "Checking."), conv("held", "One thing first."),
+	}), "", nil)
+	m.width, m.height = 120, 40
+	m.lastKeyAt, m.usedAt = *at, *at
+	m.live, m.livePIDs = map[string]bool{}, map[string]int{}
+	stats := map[string]sessions.SessionStat{}
+	for id, st := range map[string]struct {
+		status string
+		ago    time.Duration
+	}{"done": {"idle", 50}, "busy": {"busy", 5}, "asked2": {"idle", 10}, "asked1": {"idle", 30}, "tab": {"waiting", 20}, "held": {"waiting", 40}} {
+		m.live[id], m.livePIDs[id] = true, 1
+		stats[id] = sessions.SessionStat{Status: st.status, Since: at.Add(-st.ago * time.Minute)}
+	}
+	stats["tab"] = sessions.SessionStat{Status: "waiting", WaitingFor: "permission prompt", Since: stats["tab"].Since}
+	m.applyStats(stats)
+	m.heldPrompt = map[string]mcp.HeldPrompt{"held": q}
+
+	open := github.PRInfo{State: "OPEN", MergeState: "CLEAN", Checks: "SUCCESS", UpdatedAt: at.Add(-time.Hour).UTC().Format(time.RFC3339)}
+	m.prs = map[string]github.PRInfo{}
+	add := func(n, title string, owners []string, change func(*github.PRInfo)) {
+		p := open
+		p.Title = title
+		change(&p)
+		m.prs[needsGH+n] = p
+		m.board = append(m.board, github.PRRow{PR: needsGH + n, Owners: owners})
+	}
+	add("1", "feat: retry failed deliveries", nil, func(*github.PRInfo) {})
+	add("2", "merges by itself", nil, func(p *github.PRInfo) { p.AutoMerge = true })
+	add("3", "a draft", nil, func(p *github.PRInfo) { p.Draft = true })
+	add("4", "chore: drop the old exporter", nil, func(p *github.PRInfo) { p.MergeState = "DIRTY" })
+	add("5", "someone is on it", []string{"busy"}, func(p *github.PRInfo) { p.MergeState = "DIRTY" })
+	m.boardWatching = true
+	return m, calls
+}
+
+func openedNeeds(t *testing.T, at *time.Time) (model, *[]heldCall) {
+	t.Helper()
+	m, calls := needsModel(t, at)
+	m, _ = chordT(m, "y")
+	if m.needs == nil {
+		t.Fatal("^T Y didn't open the needs-you screen")
+	}
+	*at = at.Add(2 * time.Second) // past menuFresh
+	return m, calls
+}
+
+func needsKeys(m model) []string {
+	var out []string
+	for _, r := range m.needs.rows {
+		out = append(out, strings.TrimPrefix(r.key(), needsGH))
+	}
+	return out
+}
+
+func TestNeedsOrder(t *testing.T) {
+	at := time.Now()
+	m, _ := openedNeeds(t, &at)
+	if got, want := needsKeys(m), []string{"held", "tab", "asked1", "asked2", "1", "4"}; !slices.Equal(got, want) {
+		t.Fatalf("rows %v, want %v", got, want)
+	}
+	if m.needs.sel != "held" || m.selectedSession() != "held" {
+		t.Errorf("opened on %q, session %q", m.needs.sel, m.selectedSession())
+	}
+	v := strip2(m.View())
+	for _, want := range []string{"2 questions", "2 asked you something", "1 PR to merge", "1 PR with no session on it",
+		"Which region?", "Ship the parser now?", "Ready to merge: Retry failed deliveries", "no session on it: Drop the old exporter", "1. North"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("no %q in\n%s", want, v)
+		}
+	}
+	if strings.Contains(v, "Built it. Ship") {
+		t.Error("an asked row shows the sentence that asks, not its whole line")
+	}
+}
+
+// Every row but the PRs' is one of Tab's stops, by Tab's own rule.
+func TestNeedsAgreesWithTab(t *testing.T) {
+	at := time.Now()
+	m, _ := openedNeeds(t, &at)
+	for _, it := range m.items {
+		id := it.conv.SessionID
+		a := m.liveAttention(it.conv)
+		if want := a == attentionWaits || a == attentionAsked; slices.Contains(needsKeys(m), id) != want {
+			t.Errorf("%s: tier %d, on the screen %v", id, a, !want)
+		}
+	}
+}
+
+func TestNeedsAnswerMovesOn(t *testing.T) {
+	at := time.Now()
+	m, calls := openedNeeds(t, &at)
+	res, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = res.(model)
+	if cmd == nil {
+		t.Fatal("Enter on the held menu did nothing")
+	}
+	m = run(m, m.answerHeldCmd(m.heldPrompt["held"], "held", "answer", map[int][]string{0: {"North"}}, nil, nil))
+	if len(*calls) == 0 || (*calls)[0].id != "p1" {
+		t.Fatalf("answers %v", *calls)
+	}
+	if m.needs.sel != "tab" || m.selectedSession() != "tab" || slices.Contains(needsKeys(m), "held") {
+		t.Fatalf("after the answer: on %q (session %q), rows %v", m.needs.sel, m.selectedSession(), needsKeys(m))
+	}
+	if !strings.Contains(m.needs.note, "✓") {
+		t.Errorf("the outcome isn't said: %q", m.needs.note)
+	}
+	// A second Enter, already on its way, was meant for the question before.
+	res, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if m = res.(model); m.resuming || !strings.Contains(m.needs.note, "paused") {
+		t.Errorf("a key straight after the move wasn't dropped: note %q", m.needs.note)
+	}
+	_ = cmd
+}
+
+// A question arriving while a message is being written moves neither the
+// row, its line on screen, nor the keys.
+func TestNeedsArrivalWhileTyping(t *testing.T) {
+	at := time.Now()
+	m, _ := openedNeeds(t, &at)
+	m = keyType(keyType(m, tea.KeyCtrlN), tea.KeyCtrlN)
+	if m.needs.sel != "asked1" || !m.chatFocus {
+		t.Fatalf("on %q, box focused %v", m.needs.sel, m.chatFocus)
+	}
+	for _, r := range "wai" {
+		m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+	}
+	line := m.needsAt() - m.needs.top
+	m.applyStats(map[string]sessions.SessionStat{"busy": {Status: "waiting", Since: at}})
+	prompts := []mcp.HeldPrompt{m.heldPrompt["held"], {ID: "p2", Session: "busy", Tool: "Bash", Summary: "make deploy", At: at}}
+	res, _ := m.Update(heldMsg{prompts: prompts})
+	m = res.(model)
+	if got, want := needsKeys(m)[:4], []string{"held", "tab", "busy", "asked1"}; !slices.Equal(got, want) {
+		t.Fatalf("rows %v, want %v first", got, want)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("t")})
+	if m.needs.sel != "asked1" || m.selectedSession() != "asked1" || !m.chatFocus || m.chatInput.Value() != "wait" {
+		t.Errorf("on %q (session %q), box %v %q", m.needs.sel, m.selectedSession(), m.chatFocus, m.chatInput.Value())
+	}
+	if got := m.needsAt() - m.needs.top; got != line {
+		t.Errorf("the row moved from line %d to %d", line, got)
+	}
+	if !strings.Contains(strip2(m.View()), "↑ 1 more") {
+		t.Error("nothing says a row is above the view")
+	}
+}
+
+// With a question's menu half chosen, an arrival leaves the menu alone.
+func TestNeedsArrivalWhileChoosing(t *testing.T) {
+	at := time.Now()
+	m, calls := openedNeeds(t, &at)
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+	m.applyStats(map[string]sessions.SessionStat{"busy": {Status: "waiting", Since: at}})
+	older := mcp.HeldPrompt{ID: "p0", Session: "busy", Tool: "Bash", Summary: "make deploy", At: at.Add(-2 * time.Hour)}
+	res, _ := m.Update(heldMsg{prompts: []mcp.HeldPrompt{older, m.heldPrompt["held"]}})
+	m = res.(model)
+	if h, ok := m.heldShown(); !ok || h.ID != "p1" || m.menus["p1"].cursor != 1 || m.needs.sel != "held" || len(*calls) != 0 {
+		t.Errorf("shown %v %v, on %q, answers %v", h.ID, ok, m.needs.sel, *calls)
+	}
+	if needsKeys(m)[0] != "busy" {
+		t.Errorf("rows %v: the longest waiting is first", needsKeys(m))
+	}
+}
+
+// A row that is dealt with elsewhere stays while its message is unsent,
+// then goes when you move.
+func TestNeedsKeepsRowWithUnsentText(t *testing.T) {
+	at := time.Now()
+	m, _ := openedNeeds(t, &at)
+	m = keyType(keyType(m, tea.KeyCtrlN), tea.KeyCtrlN)
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
+	stats := map[string]string{}
+	for id := range m.live {
+		stats[id] = "idle"
+	}
+	msg := m.liveFor(stats, nil)
+	for id := range stats { // as they were, but one: answered in its tab
+		msg.stats[id] = m.chatStatus[id]
+	}
+	msg.stats["asked1"] = sessions.SessionStat{Status: "busy", Since: at}
+	for id, st := range msg.stats {
+		msg.scan[id] = sessions.LiveSession{PID: msg.pids[id], Stat: st}
+	}
+	res, _ := m.Update(msg)
+	m = res.(model)
+	if r, ok := m.needsSel(); !ok || r.id != "asked1" || !r.done || m.chatInput.Value() != "x" {
+		t.Fatalf("row %+v %v, box %q", r, ok, m.chatInput.Value())
+	}
+	m = keyType(m, tea.KeyCtrlN)
+	if m.needs.sel != "asked2" || slices.Contains(needsKeys(m), "asked1") {
+		t.Errorf("after moving: on %q, rows %v", m.needs.sel, needsKeys(m))
+	}
+}
+
+// On a PR's row the PR keys act on that PR, and no key reaches the session
+// selected underneath.
+func TestNeedsPRRow(t *testing.T) {
+	at := time.Now()
+	m, _ := openedNeeds(t, &at)
+	var acted []string
+	old := prActRun
+	prActRun = func(a github.PRAction, u string, _ github.MergeMethod) github.PRActResult {
+		acted = append(acted, string(a)+" "+strings.TrimPrefix(u, needsGH))
+		return github.PRActResult{Info: github.PRInfo{State: "MERGED"}, InfoOK: true}
+	}
+	t.Cleanup(func() { prActRun = old })
+	for range 4 {
+		m = keyType(m, tea.KeyCtrlN)
+	}
+	if m.prRow() != needsGH+"1" || !m.needsNoSession() || m.selectedLive() || m.chatRows() != 0 {
+		t.Fatalf("on %q, live %v, pane rows %d", m.needs.sel, m.selectedLive(), m.chatRows())
+	}
+	for _, letter := range []string{"k", "r", "p", "x"} {
+		if m, _ = chord(m, letter); m.confirmStop != "" || m.confirmPrune || m.needs == nil {
+			t.Errorf("^X %s acted on the session underneath", letter)
+		}
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")})
+	if m.textInput.Value() != "" || m.chatInput.Value() != "" {
+		t.Error("typing on a PR's row went to a box")
+	}
+	m, cmd := chord(m, "m")
+	if cmd == nil || len(m.prActing) != 1 {
+		t.Fatalf("^X M started nothing: note %q", m.prActNote)
+	}
+	res, _ := m.Update(prActDoneMsg{url: needsGH + "1", act: github.ActMerge, res: prActRun(github.ActMerge, needsGH+"1", "")})
+	m = res.(model)
+	if len(acted) == 0 || m.needs.sel != needsGH+"4" || !strings.Contains(m.needs.note, "shop#1") {
+		t.Errorf("after the merge: acted %v, on %q, note %q", acted, m.needs.sel, m.needs.note)
+	}
+}
+
+func TestNeedsLeaving(t *testing.T) {
+	at := time.Now()
+	m, _ := needsModel(t, &at)
+	m.selectSession("busy")
+	m.textInput.SetValue("busy")
+	m.updateFilter()
+	m, _ = chordT(m, "y")
+	if m.textInput.Value() != "" || len(m.needs.rows) != 6 {
+		t.Fatalf("search %q, rows %v", m.textInput.Value(), needsKeys(m))
+	}
+	at = at.Add(2 * time.Second)
+	esc, _ := key(m, tea.KeyMsg{Type: tea.KeyEsc}) // leaves the menu
+	if esc.needs == nil {
+		t.Fatal("the first Esc leaves the menu, not the screen")
+	}
+	esc, _ = key(esc, tea.KeyMsg{Type: tea.KeyEsc})
+	if esc.needs != nil || esc.selectedSession() != "busy" {
+		t.Errorf("Esc: open %v, on %q", esc.needs != nil, esc.selectedSession())
+	}
+	m, _ = needsModel(t, &at)
+	m.selectSession("busy")
+	m, _ = chordT(m, "y")
+	m, _ = chordT(m, "y")
+	if m.needs != nil || m.selectedSession() != "held" {
+		t.Errorf("^T Y again: open %v, on %q", m.needs != nil, m.selectedSession())
+	}
+}
+
+func TestNeedsEmpty(t *testing.T) {
+	at := time.Now()
+	m, calls := needsModel(t, &at)
+	m.board, m.heldPrompt = nil, nil
+	m.applyStats(map[string]sessions.SessionStat{"held": {Status: "busy", Since: at}, "tab": {Status: "busy", Since: at},
+		"asked1": {Status: "busy", Since: at}, "asked2": {Status: "busy", Since: at}})
+	m, _ = chordT(m, "y")
+	if v := strip2(m.View()); len(m.needs.rows) != 0 || !strings.Contains(v, "Nothing needs you.") {
+		t.Fatalf("rows %v\n%s", needsKeys(m), v)
+	}
+	for _, k := range []tea.KeyMsg{{Type: tea.KeyEnter}, {Type: tea.KeyCtrlN}, {Type: tea.KeyUp}, {Type: tea.KeyRunes, Runes: []rune("d")}} {
+		if m, _ = key(m, k); m.quitting || m.needs == nil || m.textInput.Value() != "" {
+			t.Fatalf("%s on an empty screen: quitting %v, search %q", k, m.quitting, m.textInput.Value())
+		}
+	}
+	// Still empty after a change that brings nothing.
+	m.applyStats(map[string]sessions.SessionStat{"busy": {Status: "busy", Since: at.Add(time.Second)}})
+	res, _ := m.Update(heldMsg{})
+	m = res.(model)
+	// The first to arrive is selected, behind the guard.
+	m.applyStats(map[string]sessions.SessionStat{"busy": {Status: "waiting", Since: at}})
+	res, _ = m.Update(heldMsg{prompts: []mcp.HeldPrompt{{ID: "p2", Session: "busy", Tool: "Bash", Summary: "make deploy", At: at}}})
+	if m = res.(model); m.needs.sel != "busy" || m.needs.movedAt.IsZero() {
+		t.Errorf("on %q, guarded %v", m.needs.sel, !m.needs.movedAt.IsZero())
+	}
+	at = at.Add(700 * time.Millisecond) // past menuFresh, within heldGuard: the held menu's own guard drops it
+	m = press(m, "a")
+	if len(*calls) != 0 || !strings.Contains(m.heldNote, "paused") {
+		t.Errorf("a key typed as it arrived answered it: %v, note %q", *calls, m.heldNote)
+	}
+}
+
+// The screen fits every size: no row wider or frame taller than the
+// terminal, and the row under the cursor always on it.
+func TestNeedsFits(t *testing.T) {
+	at := time.Now()
+	m, _ := openedNeeds(t, &at)
+	for _, w := range []int{50, 80, 120, 200} {
+		for _, h := range []int{12, 24, 40, 60} {
+			for i := range m.needs.rows {
+				c := m
+				s := *m.needs
+				c.needs, c.width, c.height = &s, w, h
+				c.needsSelect(i)
+				lines := strings.Split(c.viewScreen(), "\n")
+				if len(lines) > h {
+					t.Errorf("%dx%d row %d: %d lines", w, h, i, len(lines))
+				}
+				_, lh, _ := c.listLayout()
+				if at := c.needsAt() - c.needs.top; at < 0 || at >= lh {
+					t.Errorf("%dx%d row %d: on line %d of %d", w, h, i, at, lh)
+				}
+				for _, l := range lines[:min(3+lh+1, len(lines))] {
+					if n := ansi.StringWidth(l); n > w {
+						t.Errorf("%dx%d row %d: %d wide: %q", w, h, i, n, strip2(l))
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestLastQuestion(t *testing.T) {
+	for in, want := range map[string]string{
+		"Shall I open the PR?": "Shall I open the PR?",
+		"All built.\n\nLinks work. Shall I **merge** `it` now?": "Shall I merge it now?",
+		"I would drop v1.2 of it. OK?":                          "I would drop v1.2 of it. OK?",
+		"Two ways:\n- Keep both. Do you want the old one too?":  "Do you want the old one too?",
+		"": "",
+	} {
+		if got := lastQuestion(in); got != want {
+			t.Errorf("lastQuestion(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// The web page says it doesn't have the screen, and its keys act on nothing
+// behind it.
+func TestNeedsOnTheWebPage(t *testing.T) {
+	at := time.Now()
+	m, calls := openedNeeds(t, &at)
+	snap := m.webSnapshot(webSnapReq{force: true})
+	if snap == nil || !strings.Contains(strip2(strings.Join(snap.modal, "\n")), "this page doesn't have it") || len(snap.rows) == 0 {
+		t.Fatalf("the page doesn't say so: %+v", snap)
+	}
+	res, _ := m.Update(webKeyMsg{key: tea.KeyMsg{Type: tea.KeyEnter}})
+	if m = res.(model); m.needs == nil || len(*calls) != 0 {
+		t.Error("a key from the page reached the screen it can't see")
+	}
+	res, _ = m.Update(webKeyMsg{key: tea.KeyMsg{Type: tea.KeyEsc}})
+	if m = res.(model); m.needs != nil {
+		t.Error("Esc on the page didn't close it")
+	}
+}

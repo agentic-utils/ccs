@@ -201,6 +201,20 @@ func (m model) driftSig() uint64 {
 	str(m.errorMsg)
 	str(m.noteMsg)
 
+	if s := m.needs; s != nil {
+		str(s.sel)
+		num(int64(s.top))
+		str(s.note)
+		for _, r := range s.rows {
+			str(r.key())
+			num(int64(r.group))
+			str(r.name)
+			str(r.text)
+			when(r.since)
+			flag(r.done)
+		}
+	}
+
 	// What Update's own steps after the handler change.
 	num(int64(m.cursor))
 	num(int64(len(m.filtered)))

@@ -363,6 +363,17 @@ Key bindings:
                   selection as its key would, y/n included; esc or Ctrl+T F
                   closes it. Recently run ones come first
   Ctrl+T U        Switch Claude account (needs cswap)
+  Ctrl+T Y        Needs you: one list of everything waiting on you, across
+                  sessions: questions and permission prompts (longest waiting
+                  first), then sessions that asked you something, then PRs
+                  ready to merge, then PRs in trouble that no session has.
+                  Under it, the selected one: its menu to answer, its
+                  conversation and message box, or the PR's details.
+                  Ctrl+P/Ctrl+N or Tab move (↑↓ too, unless a menu has
+                  them); a PR takes Ctrl+X M, D, C, O and S as in Ctrl+O, and
+                  Enter opens it in the PR screen. What you deal with leaves
+                  the list and the next is selected. Esc goes back to where
+                  you were; Ctrl+T Y closes it staying on that session
 
  ccs
   Ctrl+R          Refresh sessions, PRs and allowance now; check for an update

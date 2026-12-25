@@ -101,14 +101,3 @@ func TestTabHint(t *testing.T) {
 		t.Errorf("something waits: %q", head)
 	}
 }
-
-// ^T Y did nothing once the usage screen went: an unknown chord.
-func TestUsageChordDoesNothing(t *testing.T) {
-	m := tabModel(t)
-	m.width, m.height = 160, 40
-	before, view := selected(m), strip2(m.View())
-	m = press(keyType(m, tea.KeyCtrlT), "y")
-	if selected(m) != before || m.chordT || m.textInput.Value() != "" {
-		t.Errorf("^T Y changes nothing: on %s, search %q\n%s\nwas\n%s", selected(m), m.textInput.Value(), strip2(m.View()), view)
-	}
-}

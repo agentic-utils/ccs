@@ -59,7 +59,7 @@ type borrowHeaderMsg struct{ err error }
 type borrowFocusMsg struct{ err error }
 
 // listOnly: a borrowed pane is beside ccs's, so ccs draws the list alone.
-func (m model) listOnly() bool { return m.realPane && m.borrowShown != "" }
+func (m model) listOnly() bool { return m.needs == nil && m.realPane && m.borrowShown != "" }
 
 // paneShown: the selected session is the one beside the list.
 func (m model) paneShown() bool {
@@ -69,7 +69,7 @@ func (m model) paneShown() bool {
 // borrowTarget is the session whose pane should be beside the list now, ""
 // for none.
 func (m model) borrowTarget() string {
-	if !m.realPane || m.borrower == nil || m.searching() || m.orderingTabs || len(m.filtered) == 0 {
+	if m.needs != nil || !m.realPane || m.borrower == nil || m.searching() || m.orderingTabs || len(m.filtered) == 0 {
 		return ""
 	}
 	conv := m.filtered[m.cursor].conv

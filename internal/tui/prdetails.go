@@ -343,7 +343,7 @@ func (m model) prOwnerSession(u string) string {
 	if w := m.prs[u].Watched; w != nil && w.OpenedBy != nil && listed(w.OpenedBy.Session) {
 		return w.OpenedBy.Session
 	}
-	if m.prScr != nil {
+	if m.prScr != nil || m.needs != nil && !m.linksOpen {
 		return ""
 	}
 	if i := slices.IndexFunc(m.links, func(l linkItem) bool { return l.url == u }); i >= 0 && m.links[i].from != "" {
@@ -378,6 +378,7 @@ func (m model) prOwnerKey() model {
 	stats.Record("tui.all_prs_owner", stats.Key)
 	m.closePopup()
 	m.closePRScreen()
+	m.closeNeeds(true)
 	m.selectSession(id)
 	return m
 }

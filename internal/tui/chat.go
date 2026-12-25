@@ -52,7 +52,7 @@ type sendDoneMsg struct {
 }
 
 func (m model) selectedLive() bool {
-	return len(m.filtered) > 0 && m.live[m.filtered[m.cursor].conv.SessionID]
+	return len(m.filtered) > 0 && !m.needsNoSession() && m.live[m.filtered[m.cursor].conv.SessionID]
 }
 
 // selectionMoved runs when the user moves the selection (keys, wheel,
@@ -197,7 +197,11 @@ func (m model) askLimit() int { return min(max(m.height/2, 3), max(m.paneRoom()-
 // borders (negative when not even they fit).
 func (m model) heldLimit() int {
 	room := m.paneRoom()
-	return min(max(room*2/3-1, 7), max(room-1, 0))
+	most := max(room*2/3-1, 7)
+	if m.needs != nil { // the list has taken its rows above: the question comes before the conversation
+		most = max(room-3, 7)
+	}
+	return min(most, max(room-1, 0))
 }
 
 func (m model) heldRoom() int { return m.heldLimit() - 2 }

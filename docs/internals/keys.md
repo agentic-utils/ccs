@@ -69,13 +69,13 @@ read_before: changing any key, chord, hint, --help or ? popup entry
     - a single key by the maintainer's choice, not a ^T chord: it is the view reached for most across sessions, so it takes one press.
     - ^G edits nothing in ccs's boxes, which have no external editor, the action Claude Code's prompt binds it to
     - the action it held went to a chord in d751010, and it is the one exception to "every action added since has been a chord"
-  - (2) `tabNext`, by urgency over `attention`'s tiers: a question ccs holds or a menu or prompt in its tab (`needsYou`), then an idle session whose last message asks something (`waitAsked`), then a done one not read (see a), then a session with a PR ready to merge (`attentionReady`: `prCounts`' `PRReady`, the PRS column's ✓), then one with any other open PR (see b), live or exited
+  - (2) `tabNext`, by urgency over `attention`'s tiers: a question ccs holds or a menu or prompt in its tab (`needsYou`), then an idle session whose last message asks something (`waitAsked`), then a stuck one (`isStuck`), then a done one not read (see a), then a session with a PR ready to merge (`attentionReady`: `prCounts`' `PRReady`, the PRS column's ✓), then one with any other open PR (see b), live or exited
     - (a) the cyan ●: live, `liveGroup` 2, `unseen`, not `viewing`
       - an exited session has no circle so isn't a stop
       - looking at it and moving on marks it read as usual
     - (b) `attentionOpenPR`: fix, waiting or draft
       - not looked up, not found, merged and closed don't count
-    - the header's hint is `tabHint` (`needs you`, or `PRs` once only the PR tiers have any), and `anyWaiting` is the first three tiers only
+    - the header's hint is `tabHint` (`needs you`, or `PRs` once only the PR tiers have any), and `anyWaiting` is the first four tiers only
     - each press goes past the selected one (`tabPassed`, kept `tabRoundMax`) to the highest tier that has any not gone past, so one left unanswered never hides the rest; past them all it starts again and says so
     - re-checked every press, and one whose `stopSig` changed counts as not gone past, so a new held question is always next
     - other open PRs are stops only while no higher tier has any, gone past or not

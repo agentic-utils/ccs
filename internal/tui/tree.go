@@ -503,7 +503,7 @@ func rowConn(it listItem) (title, grey string) {
 
 // titleColour is the colour a row's title says its state in, in place of a
 // status dot: magenta waiting on a menu or prompt, light magenta its last
-// message asks something, amber busy, cyan done since you last looked;
+// message asks something, red stuck (stuck.go), amber busy, cyan done since you last looked;
 // plain when idle, so the list isn't all one colour; dim when it isn't
 // running.
 func (m model) titleColour(it listItem) string {
@@ -514,10 +514,12 @@ func (m model) titleColour(it listItem) string {
 	if !m.live[conv.SessionID] { // a launch still starting too: dim, its mark and grey row say why
 		return "90"
 	}
-	switch m.waitSignal(conv) {
-	case waitPrompt:
+	switch sig := m.waitSignal(conv); {
+	case sig == waitPrompt:
 		return waitColour
-	case waitAsked:
+	case m.isStuck(conv):
+		return stuckColour
+	case sig == waitAsked:
 		return askedColour
 	}
 	if m.chatStatus[conv.SessionID].Status == "busy" {
@@ -539,6 +541,7 @@ func (m model) titleColour(it listItem) string {
 const (
 	waitGlyph   = "»" // a menu or prompt waits on you
 	askedGlyph  = "?" // idle, its last message asks something
+	stuckGlyph  = "!" // stopped by an error, or far too long on one command
 	busyGlyph   = "◐" // working
 	doneGlyph   = "●" // done since you last looked
 	idleGlyph   = "○" // running and idle
@@ -588,6 +591,8 @@ func (m model) stateMark(it listItem) (glyph, colour string) {
 		return waitGlyph, waitColour
 	case askedColour:
 		return askedGlyph, askedColour
+	case stuckColour:
+		return stuckGlyph, stuckColour
 	case amber:
 		return busyGlyph, amber
 	case doneColour:

@@ -118,7 +118,7 @@ func TestNeedsAgreesWithTab(t *testing.T) {
 	for _, it := range m.items {
 		id := it.conv.SessionID
 		a := m.liveAttention(it.conv)
-		if want := a == attentionWaits || a == attentionAsked; slices.Contains(needsKeys(m), id) != want {
+		if want := a >= attentionWaits && a <= attentionStuck; slices.Contains(needsKeys(m), id) != want {
 			t.Errorf("%s: tier %d, on the screen %v", id, a, !want)
 		}
 	}

@@ -49,14 +49,14 @@ func TestUnansweredTurnIsMarked(t *testing.T) {
 	m.live = map[string]bool{"w1": true}
 	m.width, m.height = 200, 40
 	m.chatStatus = map[string]sessions.SessionStat{"w1": {Status: "busy", Since: at}}
-	if g, _ := m.errMark(c); g != "!" {
+	if g, _ := m.stateMark(listItem{conv: c}); g != stuckGlyph {
 		t.Errorf("30m without an answer is marked, got %q", g)
 	}
 	if h := strip2(m.headerSummary(c, "", "")); !strings.Contains(h, "no answer from Claude for 30m") {
 		t.Errorf("and said in the summary: %q", h)
 	}
 	m.chatStatus["w1"] = sessions.SessionStat{Status: "idle", Since: at}
-	if g, _ := m.errMark(c); g != " " {
+	if g, _ := m.stateMark(listItem{conv: c}); g == stuckGlyph {
 		t.Error("an idle one waits for no answer")
 	}
 }

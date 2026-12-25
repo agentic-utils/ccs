@@ -17,8 +17,8 @@ import (
 
 // The needs-you screen (^T Y, "you"): everything waiting on you in one list,
 // most pressing first (needsRows): questions and permission prompts, then
-// sessions whose last message asks something, both by Tab's own rule
-// (liveAttention), then PRs ready to merge and PRs that need work with no
+// sessions whose last message asks something, then stuck ones (stuck.go), all
+// by Tab's own rule (liveAttention), then PRs ready to merge and PRs that need work with no
 // running session on them. The list takes the sidebar's place, across the top
 // (listLayout, sidebarWidth), and what is under it is the list's own pane for
 // the row's session: its conversation and its held menu, read-only question
@@ -51,6 +51,7 @@ type needsScreen struct {
 const (
 	needsQuestion = iota // attentionWaits
 	needsAsked           // attentionAsked
+	needsHalted          // attentionStuck
 	needsMerge           // a PR ready to merge
 	needsStuck           // a PR that needs work, with no running session on it
 	needsGroups
@@ -71,7 +72,7 @@ func (r needsRow) key() string { return cmp.Or(r.url, r.id) }
 
 // eachRunning calls look for each listed session that is running or still
 // starting in its tab, a few dozen at most: the only ones that can be in
-// Tab's first three tiers (liveAttention).
+// Tab's first four tiers (liveAttention).
 func (m *model) eachRunning(look func(transcript.Conversation)) {
 	visit := func(id string) {
 		if i, ok := m.itemAt(id); ok { // else running, but not listed
@@ -118,6 +119,9 @@ func (m *model) needsRows() []needsRow {
 			}
 		case attentionAsked:
 			r.group, r.mark, r.colour = needsAsked, askedGlyph, askedColour
+		case attentionStuck:
+			r.group, r.mark, r.colour = needsHalted, stuckGlyph, stuckColour
+			r.since = time.Now().Add(-m.stuckTurn(c).For).Truncate(time.Minute)
 		default: // done but unread is Tab's alone: it asks nothing of you
 			return
 		}
@@ -157,6 +161,9 @@ func (m *model) needsText(c transcript.Conversation) string {
 		return github.Capitalised(m.launchText(c))
 	case m.waitSignal(c) == waitPrompt:
 		return cmp.Or(firstLine(c.PendingAsk()), m.chatStatus[id].WaitingFor, "a menu or prompt in its tab")
+	}
+	if s := m.stuckText(c); s != "" {
+		return s
 	}
 	if n := lastSaid(c.Messages); n >= 0 {
 		return lastQuestion(c.Messages[n].Text)
@@ -535,7 +542,7 @@ func (m model) needsHeading(width int) string {
 	var parts []string
 	for g, words := range [needsGroups][2]string{
 		{"question", "questions"}, {"asked you something", "asked you something"},
-		{"PR to merge", "PRs to merge"}, {"PR with no session on it", "PRs with no session on them"},
+		{"stuck", "stuck"}, {"PR to merge", "PRs to merge"}, {"PR with no session on it", "PRs with no session on them"},
 	} {
 		if n[g] > 0 {
 			parts = append(parts, countOf(n[g], words[0], words[1]))

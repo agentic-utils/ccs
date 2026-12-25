@@ -359,7 +359,7 @@ func TestBackgroundSessionsOpenWithAttach(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "claude"), []byte("#!/bin/sh\necho \"$@\" >> "+calls+"\n"), 0o755)
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 
-	conv := transcript.Conversation{SessionID: "bg1", Title: "night job", Cwd: "/p", LastTimestamp: "2026-09-29T11:00:00Z", Messages: []transcript.Message{{Role: "user", Text: "go"}}}
+	conv := transcript.Conversation{SessionID: "bg1", Title: "night job", Cwd: "/p", LastTimestamp: time.Now().UTC().Format(time.RFC3339), Messages: []transcript.Message{{Role: "user", Text: "go"}}}
 	m := initialModel(buildItems([]transcript.Conversation{conv}), "", nil)
 	m.width, m.height = 140, 30
 	m.live = map[string]bool{"bg1": true}

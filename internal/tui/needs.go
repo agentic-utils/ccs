@@ -154,7 +154,7 @@ func (m *model) needsText(c transcript.Conversation) string {
 	}
 	switch {
 	case m.launchStuck(c):
-		return capitalised(m.launchText(c))
+		return github.Capitalised(m.launchText(c))
 	case m.waitSignal(c) == waitPrompt:
 		return cmp.Or(firstLine(c.PendingAsk()), m.chatStatus[id].WaitingFor, "a menu or prompt in its tab")
 	}
@@ -190,9 +190,9 @@ func (m *model) needsPR(pr github.PRRow) (needsRow, bool) {
 	r.since, _ = time.Parse(time.RFC3339, cmp.Or(p.UpdatedAt, p.CreatedAt, pr.CreatedAt))
 	switch g, _ := p.Status(); {
 	case g == github.PRReady && !p.AutoMerge:
-		r.group, r.text = needsMerge, "Ready to merge: "+shortTitle(p)
+		r.group, r.text = needsMerge, "Ready to merge: "+github.ShortTitle(p)
 	case g == github.PRFix && len(pr.Owners) == 0 && (pr.OpenedBy == nil || !m.live[pr.OpenedBy.Session]):
-		r.group, r.text = needsStuck, capitalised(p.ShortStatus())+", no session on it: "+shortTitle(p)
+		r.group, r.text = needsStuck, github.Capitalised(p.ShortStatus())+", no session on it: "+github.ShortTitle(p)
 	default:
 		return needsRow{}, false
 	}
@@ -577,7 +577,7 @@ func (m model) needsLine(r needsRow, nameW int, now time.Time) string {
 	}
 	name := r.name
 	if r.url != "" {
-		name = shortName(name, nameW)
+		name = github.ShortName(name, nameW)
 	} else if ansi.StringWidth(name) > nameW {
 		name = ansi.Truncate(name, nameW, "…")
 	}
@@ -586,7 +586,7 @@ func (m model) needsLine(r needsRow, nameW int, now time.Time) string {
 		mark, text = "·", "dealt with · "+text
 	}
 	room := max(m.width-nameW-13, 1)
-	age, name, text = fmt.Sprintf("%4s", age), padTo(name, nameW), ansi.Truncate(text, room, "…")
+	age, name, text = fmt.Sprintf("%4s", age), github.PadTo(name, nameW), ansi.Truncate(text, room, "…")
 	if r.key() == m.needs.sel {
 		return "\033[1;7m " + padRight("› "+mark+" "+age+"  "+name+"  "+text, m.width-1) + "\033[0m"
 	}

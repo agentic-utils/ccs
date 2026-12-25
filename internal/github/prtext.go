@@ -82,12 +82,12 @@ func ShortTitle(p PRInfo) string {
 	if s == "" || s == full {
 		return full
 	}
-	return capitalised(s)
+	return Capitalised(s)
 }
 
-// capitalised is s with a capital first letter, unless its first word is a
+// Capitalised is s with a capital first letter, unless its first word is a
 // name in its own spelling (iTerm, go.mod, read_file()).
-func capitalised(s string) string {
+func Capitalised(s string) string {
 	word, _, _ := strings.Cut(s, " ")
 	for _, r := range strings.TrimRight(word, ",:;") {
 		if !unicode.IsLower(r) && r != '-' && r != '\'' {

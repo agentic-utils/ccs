@@ -1606,31 +1606,31 @@ func (m model) linksView() linksLayout {
 	l.cur = min(max(m.linksCursor, 0), max(len(l.shown)-1, 0))
 	l.full, l.linkLine = make([][]string, len(l.shown)), make([]int, len(l.shown))
 	if isPRTab(m.linksTab) {
-		l.prCols = m.prColumnsFor(l.shown, l.width-3) // the scrollbar's column and the cursor's two kept free
+		l.prCols = m.prColumnsFor(l.shown, l.width-2) // the cursor's two columns kept free
 	}
 	more, moreCur := 0, 0 // lines notes add: the most any item's would, and the highlighted one's
 	for i, it := range l.shown {
 		if it.item != nil && it.item.item.Open() && it.item.item.Notes != "" && m.listPop != nil {
-			n := m.listPop.openItemLines(it.item, l.width-1).more
+			n := m.listPop.openItemLines(it.item, l.width).more
 			more = max(more, n)
 			if i == l.cur {
 				moreCur = n
 			}
 		}
 		l.linkLine[i] = -1
-		switch { // the scrollbar's column kept free
+		switch {
 		case it.item != nil && i == l.cur:
-			l.full[i], l.linkLine[i] = expandItem(it.item, l.width-1, true)
+			l.full[i], l.linkLine[i] = expandItem(it.item, l.width, true)
 		case it.item != nil && it.item.item.Open():
 			e := itemLines{}
 			if m.listPop == nil {
-				e.lines, e.link = expandItem(it.item, l.width-1, false)
+				e.lines, e.link = expandItem(it.item, l.width, false)
 			} else {
-				e = m.listPop.openItemLines(it.item, l.width-1)
+				e = m.listPop.openItemLines(it.item, l.width)
 			}
 			l.full[i], l.linkLine[i] = e.lines, e.link
 		case i == l.cur && m.prDetailRow(it): // Enter showed its details (prdetails.go)
-			l.full[i], l.linkLine[i] = m.expandPR(it, l.prCols, l.width-1)
+			l.full[i], l.linkLine[i] = m.expandPR(it, l.prCols, l.width)
 		case l.prCols.stacked && !it.disclosure:
 			l.full[i] = m.prRowDrawn(it, l.prCols, i == l.cur)
 		}
@@ -1826,6 +1826,13 @@ func (m model) linksMouse(msg tea.MouseMsg) model {
 		return m
 	}
 	row, col := msg.Y-top-linksPadTop, msg.X-left-linksPadLeft
+	if r := row - linksListRow; col >= l.width && r >= 0 && r < l.end-l.start && len(l.disp) > l.end-l.start {
+		// The scrollbar is the right border; the blank columns before it
+		// count too, as it's one column wide.
+		span := max(l.end-l.start-1, 1)
+		m.scrollLinksTo((r*(len(l.disp)-l.rows) + span/2) / span)
+		return m
+	}
 	if col < 0 || col >= l.width {
 		return m // the border or padding
 	}
@@ -1847,11 +1854,6 @@ func (m model) linksMouse(msg tea.MouseMsg) model {
 		}
 	case row >= linksListRow && row < linksListRow+l.end-l.start:
 		r := row - linksListRow
-		if _, _, bar := scrollThumb(len(l.disp), l.start, l.end-l.start); bar && col == l.width-1 {
-			span := max(l.end-l.start-1, 1)
-			m.scrollLinksTo((r*(len(l.disp)-l.rows) + span/2) / span)
-			return m
-		}
 		d := l.disp[l.start+r]
 		if d < 0 {
 			return m // a section's heading
@@ -1889,8 +1891,8 @@ func (m model) linksMouse(msg tea.MouseMsg) model {
 
 // linkTabBody is a tab of the ^O popup under its tab row: a filter box over
 // linksShown, the cursor on one row, each section's heading over its first
-// row; a list taller than the screen scrolls with the cursor, with a
-// scrollbar. A list's tab draws its open items in full (l.full), ends
+// row; a list taller than the screen scrolls with the cursor, linksPopup
+// drawing its scrollbar on the border. A list's tab draws its open items in full (l.full), ends
 // with listHint and offers Enter only for an item with a link.
 func (m model) linkTabBody(l linksLayout) string {
 	width, shown, cur, start, end := l.width, l.shown, l.cur, l.start, l.end
@@ -1905,15 +1907,10 @@ func (m model) linkTabBody(l linksLayout) string {
 	}
 	in.Width = width - 4
 	b.WriteString(in.View() + "\n\n")
-	top, size, bar := scrollThumb(len(l.disp), start, end-start)
-	rowW := width
-	if bar {
-		rowW-- // the scrollbar's column
-	}
 	for r := start; r < end; r++ {
 		var row string
 		if d := l.disp[r]; d < 0 {
-			row = ansi.Truncate(l.heads[-d-1], rowW, "…") + "\033[0m"
+			row = ansi.Truncate(l.heads[-d-1], width, "…") + "\033[0m"
 		} else if l.full[d] != nil {
 			row = l.full[d][r-l.first[d]]
 		} else if isPRTab(m.linksTab) && !shown[d].disclosure {
@@ -1929,15 +1926,12 @@ func (m model) linkTabBody(l linksLayout) string {
 			if plain := ansi.Strip(text); !it.disclosure && !list && plain != addr && plain != it.url && !transcript.PRURL.MatchString(it.url) {
 				row += " \033[90m" + addr + "\033[39m"
 			}
-			row = ansi.Truncate(row, rowW-2, "…")
+			row = ansi.Truncate(row, width-2, "…")
 			if d == cur {
 				row = "\033[1m› " + row + "\033[0m"
 			} else {
 				row = "  " + row
 			}
-		}
-		if bar {
-			row = withBar(row, width, barCell(r-start, top, size))
 		}
 		b.WriteString(row + "\033[0m\n")
 	}
@@ -3058,6 +3052,22 @@ func barCell(r, top, size int) string {
 		return "\033[37m┃\033[0m"
 	}
 	return "\033[90m│\033[0m"
+}
+
+// borderBar draws a scrollbar on the right border of box, a popup as
+// rendered, beside its h rows from row from that show total lines from
+// start: the thumb over the border, which is the track in its own colour.
+// A box whose lines all fit is unchanged.
+func borderBar(box string, from, total, start, h int) string {
+	top, size, bar := scrollThumb(total, start, h)
+	if !bar {
+		return box
+	}
+	lines := strings.Split(box, "\n")
+	for r := from + top; r < min(from+top+size, len(lines)); r++ {
+		lines[r] = ansi.Truncate(lines[r], ansi.StringWidth(lines[r])-1, "") + "\033[0m" + barCell(0, 0, 1)
+	}
+	return strings.Join(lines, "\n")
 }
 
 // withBar puts cell in the last of w columns of line.

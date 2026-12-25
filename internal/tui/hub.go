@@ -335,12 +335,13 @@ func (m model) linksPopup() string {
 	if isListTab(m.linksTab) && m.listPop == nil {
 		body = "\n\n\033[90m" + ansi.Truncate(m.listsWhy, l.width, "…") + "\033[0m\n\n" + m.popHints()
 	}
-	return lipgloss.NewStyle().
+	box := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(palAccent).
 		Padding(0, linksPadLeft-1).
 		Width(l.width + 2*(linksPadLeft-1)).
 		Render(m.tabRow(l.width, l) + body)
+	return borderBar(box, linksPadTop+linksListRow, len(l.disp), l.start, l.end-l.start)
 }
 
 // popHints is the hint row's keys for switching tabs and closing, after

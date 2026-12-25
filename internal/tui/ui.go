@@ -4367,8 +4367,8 @@ func legendLines() string {
 }
 
 // helpWidth is the ? popup's text width: the screen less its border,
-// padding and scrollbar, so no entry is ever cut at the side.
-func (m model) helpWidth() int { return min(max(m.width-10, 30), 110) }
+// padding and a column clear either side, so no entry is ever cut at the side.
+func (m model) helpWidth() int { return min(max(m.width-8, 30), 112) }
 
 // helpRows is how many of helpLines the popup shows at once: the screen
 // less the title row overlayCentre keeps clear, the border, the popup's
@@ -4423,18 +4423,18 @@ func (m *model) scrollHelp(by int) {
 }
 
 // helpPopup lists the shortcuts that apply now, helpRows of them at a
-// time with a scrollbar when they don't fit; ? or Esc closes it.
+// time with a scrollbar on the right border when they don't fit; ? or Esc closes it.
 func (m model) helpPopup() string {
 	width, rows := m.helpWidth(), m.helpRows()
 	lines := m.helpLines(width)
 	from := min(m.helpScroll, max(len(lines)-rows, 0))
 	end := min(from+rows, len(lines))
-	top, size, bar := scrollThumb(len(lines), from, rows)
+	bar := len(lines) > rows
 	var b strings.Builder
 	b.WriteString("\033[1mshortcuts\033[0m\n")
-	for i, l := range lines[from:end] {
-		if bar {
-			l = withBar(l, width+2, barCell(i, top, size))
+	for _, l := range lines[from:end] {
+		if bar { // a steady width while scrolling
+			l = padRight(l, width)
 		}
 		b.WriteString(l + "\n")
 	}
@@ -4446,17 +4446,18 @@ func (m model) helpPopup() string {
 		}
 		pos := fmt.Sprintf("  %d–%d of %d", from+1, end, len(lines))
 		keys = hints("↑↓ pgup/dn", "scroll", "?/"+keyEsc, "close") + pos + more
-		if ansi.StringWidth(keys) > width+2 { // a narrow screen: the keys that say it scrolls, and whether there's more
+		if ansi.StringWidth(keys) > width { // a narrow screen: the keys that say it scrolls, and whether there's more
 			keys = hints("↑↓", "scroll", "?/"+keyEsc, "close") + more
 		}
-		keys = ansi.Truncate(keys, width+2, "…")
+		keys = ansi.Truncate(keys, width, "…")
 	}
 	b.WriteString("\033[90m" + keys + "\033[0m")
-	return lipgloss.NewStyle().
+	box := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(palAccent).
 		Padding(0, 1, 0, 3).
 		Render(b.String())
+	return borderBar(box, 2, len(lines), from, rows) // under the border and the title
 }
 
 // overlayOrigin is where overlayCentre puts the top left corner of a box

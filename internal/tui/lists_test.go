@@ -595,8 +595,8 @@ func TestListOpenItemsShownInFull(t *testing.T) {
 				if !ok || strings.HasPrefix(rest, " ") {
 					t.Errorf("%d cols: line %q isn't %q and the text's indent", width, plain, mark)
 				}
-				if w := ansi.StringWidth(plain); w > l.width-1 {
-					t.Errorf("%d cols: line %q is %d wide, over %d", width, plain, w, l.width-1)
+				if w := ansi.StringWidth(plain); w > l.width {
+					t.Errorf("%d cols: line %q is %d wide, over %d", width, plain, w, l.width)
 				}
 			}
 		}
@@ -1257,7 +1257,7 @@ func TestListNotesUnderTheHighlighted(t *testing.T) {
 			t.Errorf("%d cols: highlighted:\n%s", width, on)
 		}
 		for _, line := range l.full[0] {
-			if w := ansi.StringWidth(line); w > l.width-1 {
+			if w := ansi.StringWidth(line); w > l.width {
 				t.Errorf("%d cols: %q is %d wide", width, ansi.Strip(line), w)
 			}
 			if strings.Contains(line, "w01") && !strings.Contains(line, detailDim) {

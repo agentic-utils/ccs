@@ -89,7 +89,7 @@ func TestPRDetailsShowEachField(t *testing.T) {
 	if !strings.Contains(strip2(m.View()), "enter hide details") {
 		t.Errorf("the hint row says Enter hides them:\n%s", strip2(m.View()))
 	}
-	lines, _ := m.expandPR(m.linksShown()[m.linksCursor], m.linksView().prCols, m.linksView().width-1)
+	lines, _ := m.expandPR(m.linksShown()[m.linksCursor], m.linksView().prCols, m.linksView().width)
 	v := strings.Join(strings.Fields(strip2(strings.Join(lines, "\n"))), " ")
 	for _, s := range []string{
 		"title a made-up change with a title long enough to be cut on its one-line row, so only the details show all of it",

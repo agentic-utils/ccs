@@ -1693,11 +1693,16 @@ func TestLinksPopupMouse(t *testing.T) {
 		t.Errorf("opened %q, want %q, the cursor on it", opened, want)
 	}
 
-	// The scrollbar is the content's last column: three in from the right
-	// corner (border and padding). Its last row scrolls to the end.
+	// The scrollbar is the popup's right border. Its last row scrolls to the
+	// end, and a click just inside it does the same.
 	rx, _ := find(m, "╮")
 	_, hy := find(m, "move")
-	m, cmd = mouse(m, tea.MouseButtonLeft, rx-linksPadLeft, hy-2)
+	near, cmd := mouse(m, tea.MouseButtonLeft, rx-1, hy-2)
+	m, cmd2 := mouse(m, tea.MouseButtonLeft, rx, hy-2)
+	if cmd != nil || strip2(near.View()) != strip2(m.View()) {
+		t.Errorf("a click beside the scrollbar counts as one on it:\n%s", strip2(near.View()))
+	}
+	cmd = cmd2
 	if v := strip2(m.View()); cmd != nil || !strings.Contains(v, "lnk49") || strings.Contains(v, "lnk05") {
 		t.Errorf("a click on the scrollbar's end scrolls there and opens nothing:\n%s", v)
 	}

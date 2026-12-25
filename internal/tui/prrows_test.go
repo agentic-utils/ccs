@@ -150,8 +150,8 @@ func TestPRTabTitleKeepsItsRoom(t *testing.T) {
 		for i, it := range l.shown {
 			rows := m.prRowDrawn(it, l.prCols, i == l.cur)
 			for _, r := range rows {
-				if w := ansi.StringWidth(r); w > l.width-1 {
-					t.Errorf("%d: %d columns in %d: %q", width, w, l.width-1, strip2(r))
+				if w := ansi.StringWidth(r); w > l.width {
+					t.Errorf("%d: %d columns in %d: %q", width, w, l.width, strip2(r))
 				}
 			}
 			if it.url != u {

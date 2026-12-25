@@ -29,7 +29,7 @@ import (
 // ============================================================================
 
 // amber marks a live session that's busy, or (as a ?) waiting on you.
-const amber = "38;5;214"
+const amber = github.Amber
 
 // How a live session waits on the user.
 const (

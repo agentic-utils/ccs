@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -51,19 +52,53 @@ func prTreeCall(session string, merged bool, load mcpSource) (string, error) {
 		return "", errors.New(cmp.Or(strings.TrimSpace(errs.String()), "list_prs failed"))
 	}
 	var rows []map[string]any
-	if err := json.Unmarshal([]byte(out.String()), &rows); err != nil {
+	var into any = &rows // --merged is a list; the open PRs are under prs
+	if !merged {
+		into = &struct {
+			PRs *[]map[string]any `json:"prs"`
+		}{&rows}
+	}
+	if err := json.Unmarshal([]byte(out.String()), into); err != nil {
 		return "", fmt.Errorf("couldn't read ccs prs: %v", err)
 	}
 	kept := []map[string]any{}
 	for _, r := range rows {
 		u, _ := r["pr"].(string)
-		if by := touched[u]; len(by) > 0 {
+		if by := touchedBy(touched, u); len(by) > 0 {
 			r["touched_by"] = by
 			kept = append(kept, r)
 		}
 	}
 	b, _ := json.MarshalIndent(kept, "", "  ")
 	return string(b) + "\n", nil
+}
+
+// touchedBy is who touched the PR at u, or at another address of it: a
+// renamed repo's PR is listed once, under one of the two.
+func touchedBy(touched map[string][]string, u string) []string {
+	by := slices.Clone(touched[u])
+	for _, other := range slices.Sorted(maps.Keys(touched)) {
+		if other == u || !github.SameNumber(other, u) || !github.SamePR(other, u, savedCreated()) {
+			continue
+		}
+		for _, who := range touched[other] {
+			if !slices.Contains(by, who) {
+				by = append(by, who)
+			}
+		}
+	}
+	return by
+}
+
+// savedCreated is when each PR ccs watch's saved state holds was opened.
+func savedCreated() func(string) string {
+	st, _ := github.LoadPRWatchState()
+	return func(u string) string {
+		if p := st.PRs[u]; p != nil {
+			return p.CreatedAt
+		}
+		return ""
+	}
 }
 
 // runningIDs is the running sessions' ids, so a record's own session is

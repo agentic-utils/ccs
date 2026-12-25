@@ -251,7 +251,7 @@ func (m model) prScreenRows() []linkItem {
 	var out []linkItem
 	for _, it := range items {
 		r, _ := m.boardRow(it.url)
-		if transcript.QueryMatches(strings.ToLower(ansi.Strip(m.boardText(r, now)+" "+shortTitle(m.prs[it.url])+" "+m.prShort(it.url, m.prs[it.url]))+" "+it.url), "", terms) {
+		if transcript.QueryMatches(strings.ToLower(ansi.Strip(m.boardText(r, now)+" "+github.ShortTitle(m.prs[it.url])+" "+m.prShort(it.url, m.prs[it.url]))+" "+it.url), "", terms) {
 			out = append(out, it)
 		}
 	}

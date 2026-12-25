@@ -28,31 +28,12 @@ var prsOf = github.PRsOf
 
 // GitHub's colours: green ready, amber waiting, grey draft, red to fix or
 // closed, purple merged.
-const prPurple = "38;5;141"
+const prPurple = github.Purple
 
-// prDraft is the draft PRs' slot in prCounts, after GitHub's groups: a draft
-// is in github.PRWaiting, but nothing is happening to it, so it's counted
-// apart from the PRs waiting on checks or a review.
-const prDraft = github.PRClosed + 1
+// The marks and their colours are github's, which ccs prs draws with too.
+const prDraft = github.PRDraft
 
-// prMark is a group's glyph and colour (prDraft's too).
-func prMark(group int) (string, string) {
-	switch group {
-	case github.PRReady:
-		return "✓", "32"
-	case github.PRFix:
-		return "✗", "31"
-	case github.PRWaiting:
-		return "◷", amber
-	case prDraft:
-		return "○", "90"
-	case github.PRMerged:
-		return "+", prPurple // never a circle: it would read as a session's state
-	case github.PRClosed:
-		return "●", "31"
-	}
-	return " ", "90"
-}
+func prMark(group int) (glyph, colour string) { return github.PRMark(group) }
 
 // sessionPRs is conv's PRs in github.OrderRank's order (ready, needs you,
 // review required, the rest waiting, drafts, then merged and closed),
@@ -79,13 +60,7 @@ func (m model) sortPRs(urls []string) {
 
 // prGroup is p's group for its mark and count: GitHub's, or prDraft for an
 // open draft.
-func prGroup(p github.PRInfo) int {
-	g, _ := p.Status()
-	if g == github.PRWaiting && p.Draft && p.State != "" {
-		return prDraft
-	}
-	return g
-}
+func prGroup(p github.PRInfo) int { return github.PRGroup(p) }
 
 // prCounts is how many of conv's PRs are in each group (prReady…prClosed,
 // then prDraft); one GitHub can't find isn't counted.
@@ -215,12 +190,13 @@ func (m model) prWhy(p github.PRInfo) string {
 	return why
 }
 
-// prLine is one PR: "✓ ccs#113 title · ready to merge", the number a link.
+// prLine is one PR: "✓ ccs#113 title · ready to merge", the number a link and
+// the status short (prShort), as ^O's rows have it.
 func (m model) prLine(u string) string {
 	p := m.prs[u]
-	why := m.prWhyFor(u, p)
+	why := m.prShort(u, p)
 	glyph, colour := prLook(p)
-	return "\033[" + colour + "m" + glyph + "\033[0m " + hyperlink(u, github.PRName(u)) + " " + shortTitle(p) + " \033[" + colour + "m· " + why + "\033[0m"
+	return "\033[" + colour + "m" + glyph + "\033[0m " + hyperlink(u, github.PRName(u)) + " " + github.ShortTitle(p) + " \033[" + colour + "m· " + why + "\033[0m"
 }
 
 // prLinks is conv's PRs for the ^O popup, in the order the header lists them.

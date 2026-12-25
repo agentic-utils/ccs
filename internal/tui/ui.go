@@ -2204,8 +2204,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m.note("Started " + msg.name)
 		}
-		if msg.err == nil && msg.l.Warning != "" { // over the tree's caps: said, never refused
-			over, _, _ := strings.Cut(strings.TrimPrefix(msg.l.Warning, "warning: "), ". ") // one row: what is over, not the commands that would mend it
+		if msg.err == nil && msg.l.Warning != "" { // the tree is too deep or wide: said, never refused
+			_, over, _ := strings.Cut(msg.l.Warning, ": ")
+			over, _, _ = strings.Cut(over, ". ") // one row: what is over, not what to do about it
 			m.note(m.noteMsg + "; " + over)
 		}
 		return m, nil

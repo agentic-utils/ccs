@@ -1220,8 +1220,8 @@ type LaunchOpts struct {
 	NoHandback               bool             // a cloud launch that doesn't hand back to its parent (LaunchCloud's handbackText)
 	OnTab                    func(tty string) // called once the tab is open, before the wait for the session
 	RecordParent             bool             // note the calling session as its parent (launch_session, ccs launch; never a restart)
-	// OnWarning is called, before the tab opens, with the warning that this
-	// launch takes its parent's tree over its caps (capWarning), if it does:
+	// OnWarning is called, before the tab opens, with what is to be
+	// said of the size of its parent's tree (capWarning), if anything:
 	// for a caller that answers before LaunchSession returns.
 	OnWarning func(string)
 	// Force resumes Resume even while a live process already holds it
@@ -1599,8 +1599,8 @@ type Launched struct {
 	Untrusted string
 	// Asks is what a resume's tab most likely asks (ResumeAsks).
 	Asks StartQuestion
-	// Warning is that it took its parent's tree over its caps, "" when it
-	// didn't (capWarning).
+	// Warning is that it took its parent's tree over the depth limit, or its
+	// parent past the suggested span; "" when neither (capWarning).
 	Warning string
 }
 

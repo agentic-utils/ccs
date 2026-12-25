@@ -670,8 +670,9 @@ func DropParent(key string, rec ParentRec) {
 // child names, as if it had launched it; to "none" drops its record, so it
 // goes back to the list's ordinary sections. The parent must be running
 // (it's the one that will look after it); the child needn't be. Either may
-// be given by name or by session id (adopteeOf, runningCaller). Taking the
-// tree over its caps is never refused: the reply warns (capWarning).
+// be given by name or by session id (adopteeOf, runningCaller). A tree
+// too deep, or a parent past the suggested span, is never refused: the reply
+// says so (capWarning).
 func Adopt(child, parent string) (string, error) {
 	live := ScanSessions(nil)
 	c, err := adopteeOf(child, live)

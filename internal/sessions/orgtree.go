@@ -10,18 +10,23 @@ import (
 	"time"
 
 	"github.com/agentic-utils/ccs/internal/state"
-	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
-// The session tree as the orchestrators' scorecard counts it, and its caps.
-// The scorecard, ccs tree-stats and the warning a launch or an adoption gives
-// (capWarning) all read them here, so they can't disagree.
+// The session tree as the orchestrators' scorecard counts it, its depth limit
+// and its suggested span. The scorecard, ccs tree-stats and the line a launch
+// or an adoption adds to its reply (capWarning) all read them here, so they
+// can't disagree.
 
-// Span limits: more running direct sessions than MaxSpan, or a tree deeper
-// than MaxDepth, is over the caps.
 const (
-	MaxSpan  = 6
-	MaxDepth = 2
+	// SuggestedSpan is how many running direct sessions a parent is suggested
+	// to have. Advice only: each separate job gets its own session, however
+	// many that makes, so going past it is a hint and never a failure.
+	SuggestedSpan = 6
+	// MaxDepth is how many levels of running sessions a tree may have below
+	// its orchestrator: sub-orchestrators and workers. People are told it
+	// counting the orchestrator (MaxLevels), so it can't be read two ways.
+	MaxDepth  = 2
+	MaxLevels = MaxDepth + 1
 )
 
 // orchTopName is what the orchestrator recorded in orchestrator.json is
@@ -153,28 +158,27 @@ type capMove struct {
 	child, id string // its name in the records, and its session id when known
 	arg       string // what ccs adopt takes for it
 	parent    string
-	cwd       string // the folder it works in, "" when not known
-	running   bool   // it runs now, or is about to
+	running   bool // it runs now, or is about to
 }
 
-// capCheck is where a capMove left the tree. Zero numbers are within the caps.
+// capCheck is where a capMove left the tree. Zero numbers are within the
+// suggested span and the depth limit.
 type capCheck struct {
 	capMove
-	direct int    // the parent's running direct sessions, when over MaxSpan
+	direct int    // the parent's running direct sessions, when over SuggestedSpan
 	levels int    // how deep the session, or what runs under it, sits below top, when over MaxDepth
 	below  int    // how many levels below it its own deepest running session is
 	top    string // the highest orchestrator above it
-	// to is the running session that could take it within both caps, with its
-	// running direct sessions now; "" when none can.
-	to         string
-	toDirect   int
-	sameFolder bool // to, or a session under it, works in the same folder
+	// to is, for a tree too deep, the nearest running session above it that
+	// would bring it within the limit; "" when none can.
+	to string
 }
 
 func (c capCheck) over() bool { return c.direct > 0 || c.levels > 0 }
 
-// checkCaps says whether mv, already recorded in f, took the tree over a cap
-// and who could take the session instead. It counts as the scorecard does:
+// checkCaps says whether mv, already recorded in f, took its parent past the
+// suggested span or the tree over the depth limit, and which session above it
+// would mend the depth. It counts as the scorecard does:
 // direct sessions and depth are of the running ones, in live.
 func checkCaps(f ParentsFile, topID, topName string, live map[string]LiveSession, mv capMove) capCheck {
 	names, running := map[string]string{}, map[string]int{}
@@ -219,110 +223,60 @@ func checkCaps(f ParentsFile, topID, topName string, live map[string]LiveSession
 	c.below = below
 	at, highest := level(mv.parent)
 	c.top = highest
-	if d := direct(mv.parent) + 1; mv.running && d > MaxSpan {
+	if d := direct(mv.parent) + 1; mv.running && d > SuggestedSpan {
 		c.direct = d
 	}
 	if d := at + 1 + below; (mv.running || below > 0) && d > MaxDepth {
 		c.levels = d
 	}
-	if !c.over() {
+	if c.levels == 0 { // nothing to move: past the span, nobody else is named
 		return c
 	}
-
-	fits := func(name string) bool {
-		l, _ := level(name)
-		return name != mv.child && !under[name] && running[name] == 1 && state.SessionName.MatchString(name) &&
-			l+1+below <= MaxDepth && direct(name) < MaxSpan
-	}
-	chain := above(mv.parent)
-	if c.levels > 0 { // the nearest one above keeps it closest to its work
-		for _, name := range chain[1:] {
-			if fits(name) {
-				c.to, c.toDirect = name, direct(name)
-				return c
-			}
-		}
-	}
-	// A sub-orchestrator: a session that launched or adopted others and still
-	// has some running, or is named as one (new, with none yet), so a worker
-	// that once launched a helper isn't suggested. A SessionStart record may
-	// be a claude -p run, which only its transcript would say, so it doesn't
-	// count here.
-	subs := map[string]bool{}
-	for _, r := range f.Parents {
-		if r.Launched() && r.Source != "start" {
-			subs[r.Parent] = true
-		}
-	}
-	for name := range running {
-		if strings.HasSuffix(name, "-orchestrator") {
-			subs[name] = true
-		}
-	}
-	root := chain[len(chain)-1]
-	folder := transcript.GroupFolder(mv.cwd)
-	for _, name := range slices.Sorted(maps.Keys(subs)) {
-		up := above(name)
-		if slices.Contains(chain, name) || up[len(up)-1] != root || !fits(name) {
-			continue
-		}
-		n, same := direct(name), false
-		if n == 0 && !strings.HasSuffix(name, "-orchestrator") {
-			continue
-		}
-		for id, s := range live {
-			if folder != "" && !isChild(id) && transcript.GroupFolder(s.Stat.Cwd) == folder &&
-				(names[id] == name || IsDirect(nodes, top, name, names[id], id)) {
-				same = true
-			}
-		}
-		// The same folder first, then the fewest sessions, then by name.
-		if c.to == "" || same && !c.sameFolder || same == c.sameFolder && n < c.toDirect {
-			c.to, c.toDirect, c.sameFolder = name, n, same
+	for _, name := range above(mv.parent)[1:] { // the nearest one keeps it closest to its work
+		if l, _ := level(name); name != mv.child && !under[name] && running[name] == 1 &&
+			state.SessionName.MatchString(name) && l+1+below <= MaxDepth {
+			c.to = name
+			break
 		}
 	}
 	return c
 }
 
-// text is the warning: what is over, then what to do about it.
+// text is what the reply says, a line each: a warning when the tree is too
+// deep, with what to do about it, and a hint when the parent has more than the
+// suggested span.
 func (c capCheck) text() string {
-	var over []string
-	if c.direct > 0 {
-		over = append(over, fmt.Sprintf("%s now has %d direct sessions, over the cap of %d", c.parent, c.direct, MaxSpan))
-	}
+	var lines []string
 	if c.levels > 0 {
-		what := c.child + " is"
+		what := c.child + " makes"
 		if c.below > 0 {
-			what = "the sessions under " + c.child + " go"
+			what = "the sessions under " + c.child + " make"
 		}
-		over = append(over, fmt.Sprintf("%s %d levels below %s, over the cap of %d", what, c.levels, c.top, MaxDepth))
-	}
-	var do string
-	switch {
-	case c.to != "":
-		has := fmt.Sprintf("%d direct", c.toDirect)
-		if c.sameFolder {
-			has += ", same folder"
+		var do string
+		switch {
+		case c.to != "":
+			do = fmt.Sprintf("To put it right: ccs adopt %s --to %s", c.arg, c.to)
+		case 1+c.below > MaxDepth:
+			do = fmt.Sprintf("No parent brings it within the limit while its own sessions go %d deep: move those up first", c.below)
+		default:
+			do = "None of the sessions above it that it would fit under can take it now: they aren't running, or share a name"
 		}
-		do = fmt.Sprintf("%s (%s) could take it: ccs adopt %s --to %s", c.to, has, c.arg, c.to)
-	case c.levels > 0 && 1+c.below > MaxDepth:
-		do = fmt.Sprintf("No parent brings it within the cap while its own sessions go %d deep: move those up first", c.below)
-	case c.levels > 0 && 2+c.below > MaxDepth:
-		do = fmt.Sprintf("Only directly under %s would it fit, and that has no room or isn't running", c.top)
-	default:
-		do = fmt.Sprintf("No running sub-orchestrator in its tree has room: start one under %s and move sessions to it with ccs adopt <name> --to <it>", c.top)
+		lines = append(lines, fmt.Sprintf("warning: %s the tree %d levels, over the limit of %d (counting %s). %s", what, c.levels+1, MaxLevels, c.top, do))
 	}
-	return "warning: " + strings.Join(over, ", and ") + ". " + do
+	if c.direct > 0 {
+		lines = append(lines, fmt.Sprintf("hint: %s now has %d direct sessions, more than the suggested %d. That's fine when each is a separate job", c.parent, c.direct, SuggestedSpan))
+	}
+	return strings.Join(lines, "\n")
 }
 
-// capWarning is the warning for mv, "" when the tree is within its caps or
+// capWarning is what text says of mv, "" when there's nothing to say or
 // the session was under that parent already (a resume, or adopting it again,
 // adds nobody). was is the record it had before, beforeErr the error reading
 // the records then; what (launch, adopt) is for the activity log. It reads the records
 // and live only, and never fails: with no answer it logs why.
 func capWarning(what string, beforeErr error, was ParentRec, had bool, parentID string, live map[string]LiveSession, mv capMove) string {
 	if beforeErr != nil {
-		state.LogActivity("%s %s: can't check the tree's caps: %v", what, mv.child, beforeErr)
+		state.LogActivity("%s %s: can't check the tree's size: %v", what, mv.child, beforeErr)
 		return ""
 	}
 	if had && StillIs(LiveNames(live), ListActor{Name: mv.parent, ID: parentID}, ListActor{Name: was.Parent, ID: was.ParentID}) {
@@ -330,7 +284,7 @@ func capWarning(what string, beforeErr error, was ParentRec, had bool, parentID 
 	}
 	f, err := readParents()
 	if err != nil {
-		state.LogActivity("%s %s: can't check the tree's caps: %v", what, mv.child, err)
+		state.LogActivity("%s %s: can't check the tree's size: %v", what, mv.child, err)
 		return ""
 	}
 	topID, topName := OrchestratorID()
@@ -353,17 +307,17 @@ func launchCapWarning(o LaunchOpts, rec ParentRec, before ParentsFile, beforeErr
 		was, had = before.RecordFor(o.Name, o.Resume)
 	}
 	return capWarning("launch", beforeErr, was, had, rec.ParentID, ScanSessions(nil),
-		capMove{child: o.Name, arg: o.Name, parent: rec.Parent, cwd: o.Cwd, running: true})
+		capMove{child: o.Name, arg: o.Name, parent: rec.Parent, running: true})
 }
 
 // capWarning is capWarning for the adoption of c by p.
 func (c adoptee) capWarning(p Caller, before ParentsFile, beforeErr error, live map[string]LiveSession) string {
 	was, had := before.RecordFor(c.name, c.id)
-	s, running := live[c.id]
+	_, running := live[c.id]
 	key := c.name
 	if c.byID {
 		key = c.id
 	}
 	return capWarning("adopt", beforeErr, was, had, p.ID, live,
-		capMove{child: cmp.Or(c.name, key), id: c.id, arg: key, parent: p.Name, cwd: s.Stat.Cwd, running: running})
+		capMove{child: cmp.Or(c.name, key), id: c.id, arg: key, parent: p.Name, running: running})
 }

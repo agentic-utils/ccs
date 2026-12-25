@@ -41,26 +41,26 @@ func (c *capTree) kids(parent, cwd string, n int) {
 	}
 }
 
-// launch records a launch of name by parent, in cwd, and checks it.
-func (c *capTree) launch(name, parent, cwd string) capCheck {
+// launch records a launch of name by parent and checks it.
+func (c *capTree) launch(name, parent string) capCheck {
 	c.under(parent, name)
-	return checkCaps(c.f, "id-hub", "hub", c.live, capMove{child: name, arg: name, parent: parent, cwd: cwd, running: true})
+	return checkCaps(c.f, "id-hub", "hub", c.live, capMove{child: name, arg: name, parent: parent, running: true})
 }
 
 func TestCapsAtAndOverTheSpan(t *testing.T) {
 	c := newCapTree()
 	c.run("hub", "/hub")
-	c.kids("hub", "/w", MaxSpan-1)
+	c.kids("hub", "/w", SuggestedSpan-1)
 	c.under("hub", "closed-1", "closed-2") // not running: not counted
-	if got := c.launch("new", "hub", "/w"); got.over() {
-		t.Fatalf("the sixth is at the cap, not over it: %+v", got)
+	if got := c.launch("new", "hub"); got.over() {
+		t.Fatalf("the sixth is what's suggested, not past it: %+v", got)
 	}
 	c.run("new", "/w")
-	got := c.launch("newer", "hub", "/w")
-	if got.direct != MaxSpan+1 || got.levels != 0 || got.to != "" {
-		t.Fatalf("the seventh is over, and nobody can take it: %+v", got)
+	got := c.launch("newer", "hub")
+	if got.direct != SuggestedSpan+1 || got.levels != 0 || got.to != "" {
+		t.Fatalf("the seventh is past the suggestion: %+v", got)
 	}
-	want := "warning: hub now has 7 direct sessions, over the cap of 6. No running sub-orchestrator in its tree has room: start one under hub and move sessions to it with ccs adopt <name> --to <it>"
+	want := "hint: hub now has 7 direct sessions, more than the suggested 6. That's fine when each is a separate job"
 	if got.text() != want {
 		t.Errorf("got  %s\nwant %s", got.text(), want)
 	}
@@ -71,44 +71,28 @@ func TestCapsAtAndOverTheSpan(t *testing.T) {
 func TestCapsCountParentlessSessionsForTheTop(t *testing.T) {
 	c := newCapTree()
 	c.run("hub", "/hub")
-	c.kids("hub", "/w", MaxSpan-1)
+	c.kids("hub", "/w", SuggestedSpan-1)
 	c.run("loner", "/x")
-	if got := c.launch("new", "hub", "/w"); got.direct != MaxSpan+1 {
+	if got := c.launch("new", "hub"); got.direct != SuggestedSpan+1 {
 		t.Errorf("five under it, one with no parent, and the new one: %+v", got)
 	}
 }
 
-func TestCapsSuggestASubOrchestrator(t *testing.T) {
+// Past the suggested span nobody else is named, however much room another
+// orchestrator has: that once sent a job into an unrelated session.
+func TestSpanHintNamesNobodyElse(t *testing.T) {
 	c := newCapTree()
 	c.run("hub", "/hub")
-	c.kids("hub", "/w", 2)
-	for _, s := range []string{"few", "same-repo", "full", "closed", "idle-orchestrator", "helped-once"} {
-		c.under("hub", s)
-		if s != "closed" {
-			c.run(s, "/subs/"+s)
-		}
+	c.kids("hub", "/w", SuggestedSpan)
+	c.under("hub", "sub-orchestrator")
+	c.run("sub-orchestrator", "/b")
+	c.kids("sub-orchestrator", "/b", 1)
+	got := c.launch("new", "hub")
+	if got.direct != SuggestedSpan+2 || got.to != "" {
+		t.Errorf("%+v", got)
 	}
-	c.kids("few", "/a", 1)
-	c.kids("same-repo", "/b/.claude/worktrees/one", 3)
-	c.kids("full", "/b", MaxSpan)
-	c.kids("closed", "/b", 1)
-	c.under("helped-once", "helper") // closed: a worker, not an orchestrator
-	c.run("other-top", "/b")
-	c.kids("other-top", "/b", 1) // another tree
-
-	got := c.launch("new", "hub", "/b/.claude/worktrees/two")
-	if got.to != "same-repo" || got.toDirect != 3 || !got.sameFolder {
-		t.Fatalf("one in the same repo beats one with fewer sessions: %+v", got)
-	}
-	if want := "same-repo (3 direct, same folder) could take it: ccs adopt new --to same-repo"; !strings.HasSuffix(got.text(), want) {
-		t.Errorf("%s", got.text())
-	}
-	if got := c.launch("new", "hub", "/elsewhere"); got.to != "idle-orchestrator" || got.toDirect != 0 {
-		t.Errorf("no folder in common: the fewest sessions: %+v", got)
-	}
-	delete(c.live, "id-idle-orchestrator")
-	if got := c.launch("new", "hub", ""); got.to != "few" {
-		t.Errorf("a worker that helped once is never named: %+v", got)
+	if s := got.text(); strings.Contains(s, "sub-orchestrator") || strings.Contains(s, "adopt") || strings.Contains(s, "warning") {
+		t.Errorf("a hint, with nobody to hand it to: %s", s)
 	}
 }
 
@@ -118,38 +102,43 @@ func TestCapsTooDeep(t *testing.T) {
 	c.run("sub", "/s")
 	c.run("worker", "/s")
 	c.under("hub", "sub")
-	if got := c.launch("worker", "sub", "/s"); got.over() {
+	if got := c.launch("worker", "sub"); got.over() {
 		t.Fatalf("two levels is within the cap: %+v", got)
 	}
-	got := c.launch("deep", "worker", "/s")
-	want := "warning: deep is 3 levels below hub, over the cap of 2. sub (1 direct) could take it: ccs adopt deep --to sub"
+	got := c.launch("deep", "worker")
+	want := "warning: deep makes the tree 4 levels, over the limit of 3 (counting hub). To put it right: ccs adopt deep --to sub"
 	if got.text() != want {
 		t.Errorf("the nearest above that fits\ngot  %s\nwant %s", got.text(), want)
 	}
-	// sub is full: another sub-orchestrator, else the top one.
-	c.kids("sub", "/s", MaxSpan-1)
-	if got := c.launch("deep", "worker", "/s"); got.to != "hub" {
+	// The span is only a suggestion: it moves nobody further from its work.
+	c.kids("sub", "/s", SuggestedSpan)
+	if got := c.launch("deep", "worker"); got.to != "sub" {
+		t.Errorf("still the nearest: %+v", got)
+	}
+	// It isn't running: the next one up, and then nobody.
+	delete(c.live, "id-sub")
+	if got := c.launch("deep", "worker"); got.to != "hub" {
 		t.Errorf("the next one up: %+v", got)
 	}
-	// Not running: nobody to adopt it.
 	delete(c.live, "id-hub")
-	if got := c.launch("deep", "worker", "/s"); got.to != "" || !strings.Contains(got.text(), "start one under hub") {
+	if got := c.launch("deep", "worker"); got.to != "" || !strings.Contains(got.text(), "None of the sessions above it") {
 		t.Errorf("nobody fits: %+v %s", got, got.text())
 	}
 	// A session with a tree of its own fits only under the top one, and one
 	// with two levels nowhere.
 	c.run("hub", "/hub")
+	c.run("sub", "/s")
 	c.under("mover", "m1")
-	if got := c.launch("mover", "sub", "/s"); got.levels != 0 {
+	if got := c.launch("mover", "sub"); got.levels != 0 {
 		t.Errorf("a closed session of its own adds no depth: %+v", got)
 	}
 	c.run("m1", "/s")
-	if got := c.launch("mover", "sub", "/s"); got.levels != 3 || got.to != "hub" || !strings.Contains(got.text(), "the sessions under mover go 3 levels below hub") {
+	if got := c.launch("mover", "sub"); got.levels != 3 || got.to != "hub" || !strings.Contains(got.text(), "the sessions under mover make the tree 4 levels") {
 		t.Errorf("its own session counts: %+v %s", got, got.text())
 	}
 	c.under("m1", "m2")
 	c.run("m2", "/s")
-	if got := c.launch("mover", "sub", "/s"); got.to != "" || !strings.Contains(got.text(), "No parent brings it within the cap") {
+	if got := c.launch("mover", "sub"); got.to != "" || !strings.Contains(got.text(), "No parent brings it within the limit") {
 		t.Errorf("%+v %s", got, got.text())
 	}
 }
@@ -230,21 +219,21 @@ func startsAs(t *testing.T, write func(string, int, string), name string) {
 	}
 }
 
-func TestLaunchWarnsOverTheCap(t *testing.T) {
-	write := capFixture(t, MaxSpan-1)
+func TestLaunchHintsPastTheSuggestedSpan(t *testing.T) {
+	write := capFixture(t, SuggestedSpan-1)
 	startsAs(t, write, "sixth")
 	l, err := LaunchSession(LaunchOpts{Name: "sixth", Brief: "x", Cwd: t.TempDir(), RecordParent: true})
-	if err != nil || l.Warning != "" || strings.Contains(l.Text("sixth"), "warning") {
-		t.Fatalf("at the cap: %+v %v", l, err)
+	if err != nil || l.Warning != "" || strings.Contains(l.Text("sixth"), "hint") {
+		t.Fatalf("at six: %+v %v", l, err)
 	}
 	startsAs(t, write, "seventh")
 	told := ""
 	l, err = LaunchSession(LaunchOpts{Name: "seventh", Brief: "x", Cwd: t.TempDir(), RecordParent: true, OnWarning: func(w string) { told = w }})
 	if err != nil || l.PID == 0 {
-		t.Fatalf("over the cap it still starts: %+v %v", l, err)
+		t.Fatalf("past it, it still starts: %+v %v", l, err)
 	}
-	if !strings.HasPrefix(l.Warning, "warning: hub now has 7 direct sessions, over the cap of 6. ") || told != l.Warning || !strings.HasSuffix(l.Text("seventh"), "\n"+l.Warning) {
-		t.Errorf("warned: %q, told %q, text %q", l.Warning, told, l.Text("seventh"))
+	if !strings.HasPrefix(l.Warning, "hint: hub now has 7 direct sessions, more than the suggested 6. ") || told != l.Warning || !strings.HasSuffix(l.Text("seventh"), "\n"+l.Warning) {
+		t.Errorf("hinted: %q, told %q, text %q", l.Warning, told, l.Text("seventh"))
 	}
 	if !strings.Contains(activity(t), "launch seventh: "+l.Warning) {
 		t.Errorf("in the activity log: %s", activity(t))
@@ -252,7 +241,7 @@ func TestLaunchWarnsOverTheCap(t *testing.T) {
 }
 
 func TestResumeUnderTheSameParentDoesNotWarn(t *testing.T) {
-	write := capFixture(t, MaxSpan)
+	write := capFixture(t, SuggestedSpan)
 	projects := t.TempDir()
 	os.MkdirAll(filepath.Join(projects, "-w"), 0o700)
 	old := transcript.GetProjectsDir
@@ -282,8 +271,8 @@ func TestResumeUnderTheSameParentDoesNotWarn(t *testing.T) {
 	}
 }
 
-func TestAdoptWarnsOverTheCap(t *testing.T) {
-	write := capFixture(t, MaxSpan)
+func TestAdoptHintsPastTheSuggestedSpan(t *testing.T) {
+	write := capFixture(t, SuggestedSpan)
 	write("sub.json", os.Getpid(), "sub")
 	write("sub-1.json", os.Getpid(), "sub-1")
 	write("stray.json", os.Getpid(), "stray")
@@ -292,33 +281,33 @@ func TestAdoptWarnsOverTheCap(t *testing.T) {
 	setParent("sub", "", Caller{ID: fmt.Sprintf("id-hub-%d", os.Getpid()), Name: "hub"})
 
 	msg, err := Adopt("stray", "")
-	want := "stray is under hub now\nwarning: hub now has 8 direct sessions, over the cap of 6. sub (1 direct) could take it: ccs adopt stray --to sub"
+	want := "stray is under hub now\nhint: hub now has 8 direct sessions, more than the suggested 6. That's fine when each is a separate job"
 	if err != nil || msg != want {
 		t.Fatalf("%v\ngot  %s\nwant %s", err, msg, want)
 	}
-	if !strings.Contains(activity(t), "adopt stray: warning: hub now has 8") {
+	if !strings.Contains(activity(t), "adopt stray: hint: hub now has 8") {
 		t.Errorf("logged: %s", activity(t))
 	}
 	if msg, err := Adopt("stray", ""); err != nil || msg != "stray is under hub now" {
 		t.Errorf("adopted again, it adds nobody: %q %v", msg, err)
 	}
 	if msg, err := Adopt("stray", "sub"); err != nil || msg != "stray is under sub now" {
-		t.Errorf("following the advice ends within the caps: %q %v", msg, err)
+		t.Errorf("under sub it says nothing: %q %v", msg, err)
 	}
-	if msg, err := Adopt("not-running", ""); err != nil || strings.Contains(msg, "warning") {
+	if msg, err := Adopt("not-running", ""); err != nil || strings.Contains(msg, "hint") {
 		t.Errorf("a closed session isn't a running direct one: %q %v", msg, err)
 	}
 }
 
 func TestUnreadableParentsDoNotFailTheLaunch(t *testing.T) {
-	write := capFixture(t, MaxSpan)
+	write := capFixture(t, SuggestedSpan)
 	os.WriteFile(ParentsPath(), []byte("{not json"), 0o600)
 	startsAs(t, write, "seventh")
 	l, err := LaunchSession(LaunchOpts{Name: "seventh", Brief: "x", Cwd: t.TempDir(), RecordParent: true})
 	if err != nil || l.PID == 0 || l.Warning != "" {
 		t.Fatalf("it starts and says nothing: %+v %v", l, err)
 	}
-	if !strings.Contains(activity(t), "can't check the tree's caps") {
+	if !strings.Contains(activity(t), "can't check the tree's size") {
 		t.Errorf("the log says why: %s", activity(t))
 	}
 }

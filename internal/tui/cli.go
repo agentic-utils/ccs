@@ -66,8 +66,8 @@ Usage: ccs [filter] [-- claude-flags...]
                             --no-handback launches without);
                             a new session's brief starts with launch-preamble.md beside ccs's settings, if you keep one;
                             the session that ran it becomes its parent, and the list draws it under that one;
-                            over 6 running direct sessions, or more than 2 levels deep, it still starts, with a
-                            warning naming a sub-orchestrator that could take it (ccs adopt warns the same)
+                            a tree of more than 3 levels, counting its orchestrator, gets a warning, and more than
+                            6 running direct sessions a hint; it starts either way (ccs adopt says the same)
        ccs adopt <name or id> [--to <parent> | --to none]
                             Move that session under the calling session (or --to's) in the list;
                             a session id (or its first 8 characters or more) works for either,
@@ -139,7 +139,7 @@ Usage: ccs [filter] [-- claude-flags...]
                             time, stalled and done minutes, your nudges and corrections, hands-on
                             work, merges, span
        ccs tree-stats [--days 30] [--json]   Running children per running parent from ccs
-                            watch's snapshots: median, p90 and most, against the span and depth caps
+                            watch's snapshots: median, p90 and most, the suggested span and depth limit
        ccs serve --host <h> --team <t> --aud <tag> --email <e> [--allow-write]
                             the sessions as a web page, behind Cloudflare Access (docs/remote.md);
                             ccs serve --preview [--allow-write] for the same pages on this Mac only;

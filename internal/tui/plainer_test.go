@@ -37,11 +37,12 @@ func TestTabSaysThereIsNoOther(t *testing.T) {
 	}
 }
 
-// A launch's note is its name, and what is over a cap without the commands.
+// A launch's note is its name, and what is past the suggested span or the depth
+// limit without the advice.
 func TestLaunchNoteIsShort(t *testing.T) {
 	m := chatModel(t)
-	res, _ := m.Update(launchDoneMsg{name: "favicon", l: sessions.Launched{PID: 7, TTY: "/dev/ttys001", Warning: "warning: lead now has 7 direct sessions, over the cap of 6. web (4 direct) could take it: ccs adopt favicon --to web"}})
-	if got, want := res.(model).noteMsg, "Started favicon; lead now has 7 direct sessions, over the cap of 6"; got != want {
+	res, _ := m.Update(launchDoneMsg{name: "favicon", l: sessions.Launched{PID: 7, TTY: "/dev/ttys001", Warning: "hint: lead now has 7 direct sessions, more than the suggested 6. That's fine when each is a separate job"}})
+	if got, want := res.(model).noteMsg, "Started favicon; lead now has 7 direct sessions, more than the suggested 6"; got != want {
 		t.Errorf("%q, want %q", got, want)
 	}
 }

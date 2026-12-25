@@ -69,7 +69,7 @@ type Scorecard struct {
 	// The tree: sessions recorded under it (all depths), and, only when the
 	// period ends now, its direct ones running, how far below it the deepest
 	// running one is (sessions.Subtree), and breaches of
-	// sessions.MaxSpan/sessions.MaxDepth.
+	// sessions.MaxDepth. Direct past sessions.SuggestedSpan is no breach.
 	Sessions int      `json:"sessions"`
 	Direct   int      `json:"direct_live"`
 	Depth    int      `json:"depth"`
@@ -561,11 +561,8 @@ func BuildReport(o ReportOpts) ([]Scorecard, error) {
 				sc.Direct++
 			}
 		}
-		if sc.Direct > sessions.MaxSpan {
-			sc.Breaches = append(sc.Breaches, fmt.Sprintf("%d direct sessions, over %d: put a workstream under a sub-orchestrator", sc.Direct, sessions.MaxSpan))
-		}
 		if depth > sessions.MaxDepth {
-			sc.Breaches = append(sc.Breaches, fmt.Sprintf("tree %d deep, over %d", depth, sessions.MaxDepth))
+			sc.Breaches = append(sc.Breaches, fmt.Sprintf("tree of %d levels, over the limit of %d (counting %s)", depth+1, sessions.MaxLevels, name))
 		}
 		out = append(out, sc)
 	}
@@ -910,7 +907,11 @@ func formatScorecard(sc Scorecard) string {
 	row("merged", fmt.Sprint(sc.Merged), float64(sc.Merged), pv(func(s *Scorecard) float64 { return float64(s.Merged) }), false, "")
 	row("ready→merge p50", mins(sc.ReadyToMerge.P50), sc.ReadyToMerge.P50, pv(func(s *Scorecard) float64 { return s.ReadyToMerge.P50 }), true, fmt.Sprintf("%d with a ready event", sc.ReadyToMerge.N))
 	if sc.Live > 0 {
-		fmt.Fprintf(&b, "  %-18s %-8s %s\n", "sessions now", fmt.Sprintf("%d/%d", sc.Inactive, sc.Live), fmt.Sprintf("stalled, done or idle of running; %d direct", sc.Direct))
+		direct := fmt.Sprintf("stalled, done or idle of running; %d direct", sc.Direct)
+		if sc.Direct > sessions.SuggestedSpan { // advice, so never a ✗
+			direct += fmt.Sprintf(", more than the suggested %d", sessions.SuggestedSpan)
+		}
+		fmt.Fprintf(&b, "  %-18s %-8s %s\n", "sessions now", fmt.Sprintf("%d/%d", sc.Inactive, sc.Live), direct)
 	}
 	if sc.TodosOpen > 0 {
 		fmt.Fprintf(&b, "  %-18s %-8d %s\n", "todos open", sc.TodosOpen, "on its todos list now")

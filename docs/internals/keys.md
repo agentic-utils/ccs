@@ -79,6 +79,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
       - not looked up, not found, merged and closed don't count
     - the header's hint is `tabHint` (`needs you`, or `PRs` once only the PR tiers have any), and `anyWaiting` is the first four tiers only
     - each press goes past the selected one (`tabPassed`, kept `tabRoundMax`) to the highest tier that has any not gone past, so one left unanswered never hides the rest; past them all it starts again and says so
+    - a selected session you haven't been on yourself (`beenOn`, set by `noteUserPick`: moved to, or a key other than Tab pressed there; not the one selected as ccs opens, nor `autoSelect`'s) isn't gone past: when it needs you as much as any other, Tab stops there first (`tabArrives`), saying so, and the next press goes on
     - re-checked every press, and one whose `stopSig` changed counts as not gone past, so a new held question is always next
     - other open PRs are stops only while no higher tier has any, gone past or not
     - within a tier, the next after the selection in list order, wrapping

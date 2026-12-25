@@ -222,6 +222,28 @@ func (m *model) startTab() {
 	})
 }
 
+// tabArrives: Tab stops at the session already selected, for one ccs put you
+// on (it was selected as ccs opened, or ccs selected it itself) that needs
+// you as much as any other. You haven't been there, so going past it would
+// leave it until after all the others. It counts as been to from then on.
+func (m *model) tabArrives() bool {
+	m.startTab()
+	here := m.selectedSession()
+	i, found := m.itemAt(here)
+	if !found || here == m.beenOn {
+		return false
+	}
+	at := m.attention(m.items[i].conv)
+	if at == attentionNone || at >= attentionReady {
+		return false
+	}
+	if _, tier, ok := m.stepWaiting(1, m.tabPassed); ok && tier < at {
+		return false // something more urgent first
+	}
+	m.beenOn = here
+	return true
+}
+
 // tabNext is the session Tab selects: the most urgent tier's that Tab hasn't
 // gone past already, the first after the selection in list order, wrapping
 // round; failing that, one the search hides (selectSession clears the search
@@ -237,7 +259,8 @@ func (m *model) tabNext() (id string, tier int, again, ok bool) {
 	m.startTab()
 	here := m.selectedSession()
 	if i, found := m.itemAt(here); found {
-		if sig := m.stopSig(m.items[i].conv); sig != "" {
+		c := m.items[i].conv
+		if sig := m.stopSig(c); sig != "" && (here == m.beenOn || m.attention(c) >= attentionReady) {
 			m.tabPassed = append(slices.DeleteFunc(m.tabPassed, func(s tabPast) bool { return s.id == here }), tabPast{here, sig})
 		}
 	}

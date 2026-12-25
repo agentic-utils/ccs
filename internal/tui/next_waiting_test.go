@@ -8,6 +8,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/agentic-utils/ccs/internal/mcp"
+	"github.com/agentic-utils/ccs/internal/sessions"
 )
 
 // tabModel is waitModel with "live" and "menu" waiting on a menu, sorted,
@@ -99,5 +100,54 @@ func TestTabHint(t *testing.T) {
 	m.width = 160
 	if head := strip2(strings.Split(m.View(), "\n")[0]); !strings.Contains(head, "tab needs you") {
 		t.Errorf("something waits: %q", head)
+	}
+}
+
+// The session selected as ccs opens, or by ccs itself, is no place you have
+// been: the first Tab counts it when it needs you as much as any, and only
+// the next goes past it.
+func TestFirstTabCountsTheSelectedSession(t *testing.T) {
+	setup := func(sel string) model {
+		m := waitModel(t)
+		m.setStat("menu", waiting(time.Now(), "permission prompt"))
+		m.setStat("live", waiting(time.Now(), "permission prompt"))
+		m.sortList()
+		m.cursor = m.cursorOf(sel)
+		return m
+	}
+
+	m := tab(setup("live"))
+	if selected(m) != "live" || !strings.Contains(m.errorMsg, "Tab again") {
+		t.Errorf("the first Tab stays, saying so: on %q, %q", selected(m), m.errorMsg)
+	}
+	if m = tab(m); selected(m) != "menu" {
+		t.Errorf("the second goes on: %q", selected(m))
+	}
+
+	// Moved to on purpose, or a key pressed there: been there.
+	m = setup("live")
+	at, step, back := m.cursor, tea.KeyDown, tea.KeyUp
+	if at > 0 {
+		step, back = tea.KeyUp, tea.KeyDown
+	}
+	m, _ = key(m, tea.KeyMsg{Type: step})
+	m, _ = key(m, tea.KeyMsg{Type: back})
+	if selected(m) != "live" {
+		t.Fatalf("back on it: %q", selected(m))
+	}
+	if m = tab(m); selected(m) != "menu" {
+		t.Errorf("moved to with the arrows, Tab goes on: %q", selected(m))
+	}
+
+	// Something more urgent elsewhere: Tab goes there, and comes back to
+	// this one before anything less urgent.
+	m = setup("asks")
+	m.setStat("live", sessions.SessionStat{Status: "busy", Since: time.Now()})
+	m.setStat("asks", sessions.SessionStat{Status: "idle", Since: time.Now()})
+	if m = tab(m); selected(m) != "menu" {
+		t.Fatalf("the menu first: %q", selected(m))
+	}
+	if m = tab(m); selected(m) != "asks" {
+		t.Errorf("then the question never visited: %q", selected(m))
 	}
 }

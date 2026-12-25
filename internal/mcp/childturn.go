@@ -81,7 +81,7 @@ type stopRequest struct {
 
 	ErrorType    json.RawMessage `json:"error"`                  // StopFailure: rate_limit, server_error, ...
 	ErrorDetails json.RawMessage `json:"error_details"`          // StopFailure: more about it, when known
-	LastMessage  json.RawMessage `json:"last_assistant_message"` // StopFailure: the error text the conversation shows
+	LastMessage  json.RawMessage `json:"last_assistant_message"` // Stop: the turn's reply (see addReply); StopFailure: the error text the conversation shows
 }
 
 // failed: the turn ended on an API error (StopFailure).
@@ -342,6 +342,28 @@ func readTurnTail(path, id string) (turnTail, error) {
 	}
 	transcript.FinishParse(&t.Conv)
 	return t, nil
+}
+
+// addReply adds the turn's reply, as the hook's input gives it, when the
+// transcript doesn't end with it: Claude Code writes the transcript behind
+// the conversation, so at Stop the reply is often not in it yet, and the
+// turn would be judged by its prompt alone.
+func (t *turnTail) addReply(raw json.RawMessage, now time.Time) {
+	var reply string
+	if json.Unmarshal(raw, &reply) != nil || strings.TrimSpace(reply) == "" {
+		return
+	}
+	flat := func(s string) string { return strings.Join(strings.Fields(transcript.CleanText(s)), " ") }
+	if strings.HasSuffix(flat(lastFrom(t.Conv)), flat(reply)) {
+		return
+	}
+	line, err := json.Marshal(map[string]any{"type": "assistant", "timestamp": now.UTC().Format(time.RFC3339Nano),
+		"message": map[string]any{"role": "assistant", "content": []map[string]any{{"type": "text", "text": reply}}}})
+	if err != nil {
+		return
+	}
+	transcript.ParseLine(&t.Conv, line)
+	transcript.FinishParse(&t.Conv)
 }
 
 // note follows the prompts and tool calls in one line.
@@ -819,6 +841,9 @@ func childTurn(req stopRequest, now time.Time) (ChildTurnEvent, bool) {
 	if err != nil {
 		state.LogActivity("%s: %s: %v", hookLabel(req), me.Stat.Name, err)
 		return ChildTurnEvent{}, false
+	}
+	if !req.failed() {
+		tail.addReply(req.LastMessage, now)
 	}
 	e := ChildTurnEvent{At: now.UTC().Format(time.RFC3339), Event: "child_turn", Session: cmpOr(me.Stat.Name, rec.Child), SessionID: req.SessionID, Parent: parent, ParentID: cmpOr(pid, parentID)}
 	if req.failed() {

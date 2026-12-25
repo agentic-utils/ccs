@@ -407,3 +407,61 @@ func TestNeedsOnTheWebPage(t *testing.T) {
 		t.Error("Esc on the page didn't close it")
 	}
 }
+
+// Text typed just after ccs moved the cursor goes into the new row's box; the
+// Enter that would send it is still dropped.
+func TestNeedsGuardKeepsText(t *testing.T) {
+	at := time.Now()
+	m, _ := openedNeeds(t, &at)
+	m = keyType(keyType(m, tea.KeyCtrlN), tea.KeyCtrlN) // asked1
+	m.applyStats(map[string]sessions.SessionStat{"asked1": {Status: "busy", Since: at}})
+	res, _ := m.Update(heldMsg{prompts: []mcp.HeldPrompt{m.heldPrompt["held"], {ID: "p2", Session: "busy", Tool: "Bash", Summary: "make deploy", At: at}}})
+	m = res.(model)
+	if m.needs.sel != "asked2" || m.needs.movedAt.IsZero() || !m.chatFocus {
+		t.Fatalf("on %q, guarded %v, box %v", m.needs.sel, !m.needs.movedAt.IsZero(), m.chatFocus)
+	}
+	m = press(m, "y")
+	m = press(m, "e")
+	if m.chatInput.Value() != "ye" {
+		t.Fatalf("typed straight after the move: box %q, note %q", m.chatInput.Value(), m.needs.note)
+	}
+	m = keyType(m, tea.KeyEnter)
+	if m.chatInput.Value() != "ye" || !strings.Contains(m.needs.note, "paused") {
+		t.Errorf("Enter wasn't dropped: box %q, note %q", m.chatInput.Value(), m.needs.note)
+	}
+}
+
+// With the box out of focus, as after a visit to the tab, the header says how
+// to write and typing goes straight in.
+func TestNeedsTypingFocusesTheBox(t *testing.T) {
+	at := time.Now()
+	m, _ := openedNeeds(t, &at)
+	m = keyType(keyType(m, tea.KeyCtrlN), tea.KeyCtrlN)
+	m.chatFocus = false
+	if v := strip2(m.View()); !strings.Contains(v, "enter write to it") {
+		t.Errorf("no hint:\n%s", v)
+	}
+	m = press(m, "h")
+	if !m.chatFocus || m.chatInput.Value() != "h" {
+		t.Errorf("focused %v, box %q", m.chatFocus, m.chatInput.Value())
+	}
+}
+
+// At 80x24 a permission prompt shows its command and every answer.
+func TestNeedsShortScreenShowsThePrompt(t *testing.T) {
+	at := time.Now()
+	m, _ := openedNeeds(t, &at)
+	m.width, m.height = 80, 24
+	h := mcp.HeldPrompt{ID: "p1", Session: "held", Tool: "Bash", Summary: "terraform plan -out plan.bin", At: at.Add(-40 * time.Minute)}
+	res, _ := m.Update(heldMsg{prompts: []mcp.HeldPrompt{h}})
+	m = res.(model)
+	v := strip2(m.View())
+	for _, want := range []string{"terraform plan -out plan.bin", "1. Yes", "No"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("no %q in\n%s", want, v)
+		}
+	}
+	if strings.Contains(v, "↑ more") {
+		t.Errorf("part of the prompt is out of view:\n%s", v)
+	}
+}

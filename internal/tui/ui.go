@@ -290,6 +290,7 @@ type model struct {
 	autoRetryAt       time.Time    // when autoFailTag is tried again; a newer release goes at once
 	autoTickArmed     bool         // an autoUpdateTick is on its way (armAutoTick keeps it to one)
 	autoInstalling    bool         // this install started on its own: the new ccs says so
+	apart             bool         // the search's words are in different messages of what is listed (filterItems)
 	lastKeyAt         time.Time    // the last key press, for "away"
 	newest            newSession   // what ^X N started, to select once listed (selectNew)
 	usedAt            time.Time    // the last key, mouse report or focus, and startup: idle (idle.go) counts from it
@@ -855,20 +856,29 @@ func (m *model) updateFilter() {
 
 // A regex edit can widen the result set even when appending characters.
 func (m *model) filterItems(q transcript.Query) {
-	m.foldedAway = nil
+	m.foldedAway, m.apart = nil, false
 	if q.Empty() {
 		// Make a copy to avoid sharing backing array with m.items
 		m.filtered = make([]listItem, len(m.items))
 		copy(m.filtered, m.items)
 	} else {
-		source := m.items
-		next := make([]listItem, 0, len(source))
-		for _, item := range source {
-			if m.matchItem(&item, q) {
-				next = append(next, item)
+		pass := func() {
+			next := make([]listItem, 0, len(m.items))
+			for _, item := range m.items {
+				if m.matchItem(&item, q) {
+					next = append(next, item)
+				}
 			}
+			m.filtered = next
 		}
-		m.filtered = next
+		pass()
+		if p := patternFor(q.Free()); len(m.filtered) == 0 && p != nil && p.s != nil && p.s.Apart() != nil {
+			// No message has every word: list the conversations that have
+			// them in different ones, which the search row says.
+			m.apart = true
+			pass()
+			m.apart = len(m.filtered) > 0
+		}
 	}
 	m.hideHeadless(q)
 	m.hideReorgRuns()
@@ -905,7 +915,16 @@ func (m model) query() transcript.Query {
 // freeQuery is the search's free words, without its filters: what HITS,
 // highlighting and the preview's matches look for.
 func (m model) freeQuery() string {
-	return m.query().Free()
+	return m.markApart(m.query().Free())
+}
+
+// markApart is a query's free words, marked when the list holds conversations
+// with them in different messages.
+func (m model) markApart(free string) string {
+	if m.apart && free != "" {
+		return apartMark + free
+	}
+	return free
 }
 
 // hasFreeWords: the search has words to look for, not only filters, so
@@ -931,7 +950,7 @@ func (m *model) matchItem(it *listItem, q transcript.Query) bool {
 			return false
 		}
 	}
-	if p := patternFor(q.Free()); p != nil {
+	if p := patternFor(m.markApart(q.Free())); p != nil {
 		return p.matchItem(it, m.chatStatus[it.conv.SessionID].Name)
 	}
 	it.rank = 2
@@ -1025,7 +1044,7 @@ func (m *model) hideReorgRuns() {
 	if !m.searching() {
 		return
 	}
-	q := m.freeQuery()
+	q := m.query().Free()
 	m.filtered = slices.DeleteFunc(m.filtered, func(it listItem) bool {
 		return transcript.HideFromSearch(it.conv, q) && !m.revealed[it.conv.SessionID]
 	})
@@ -1086,7 +1105,7 @@ func (m *model) sortList() {
 			it.runningNow = m.runningNow(it.conv)
 			// Its Claude Code name (--name, a ccs launch name) counts as
 			// its name too, when it differs from the title.
-			if it.rank > 0 && pattern != nil && pattern.matches(m.chatStatus[it.conv.SessionID].Name) {
+			if it.rank > 0 && pattern != nil && pattern.named(m.chatStatus[it.conv.SessionID].Name) {
 				it.rank = 0
 			}
 		}
@@ -4238,7 +4257,7 @@ func (m model) shortcuts() [][2]string {
 	add(sel, "pgup/dn", "scroll the conversation (the mouse wheel too)")
 	add(sel, "shift+↑↓", "oldest / newest message (or click Jump to bottom)")
 	add(sel && m.hasFreeWords() && len(m.hitLines()) > 0, "^] ^\\", "jump to the next / previous search hit")
-	add(!m.chatFocus, "^build-|test$", "search with a Go regexp, (?-i) for exact case")
+	add(!m.chatFocus, "type", "search: every word, in any order; \"in quotes\" exactly; build|test or ^api.* is a pattern (Go regexp)")
 	add(!m.chatFocus, "is: pr: in:", "narrow the search with filters: is:busy pr:ready age:<1d, -is:x not")
 	switch nested := sel && m.parentRow(m.cursor) >= 0; {
 	case !m.chatFocus && nested:

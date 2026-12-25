@@ -1,20 +1,16 @@
 # Usage
 
-Type a Go regular expression directly into the search box or initial CLI query.
-For example, `ccs '^build-(api|web)$'` matches either name or a whole message
-with that text. Try `^build-` for a prefix or `build|test` for alternatives.
-Matching ignores case by default. Use `(?-i)Build` for exact case or
-`(?m)^ERROR` for line starts within messages.
+Type what you remember of a conversation into the search box, or start with it: `ccs shrink table`.
 
-All free text forms one pattern. Spaces match spaces and a dot matches
-one character even in paths. Use `src/main\.go` to match a literal dot.
-Plain `cat` also finds `catalogue` and `scatter`. Use `\bcat\b` for a whole word.
-Recognised filters stay separate. For example, `is:busy ^build-` searches
-busy sessions. Use `(is:busy)` to find the filter text itself.
+- Every word has to be there, in any order, in one message or in the session's name. Case doesn't matter, and a word is found from its start: `repo` finds `report`, `port` doesn't.
+- If no one message has them all, ccs lists the conversations that have them in different messages, and says so on the search row.
+- `"in quotes"` is looked for exactly as written.
+- Dots, brackets and the like are ordinary characters: `main.go`, `foo()`, `arr[0]`.
+- With a pattern symbol, such as `.*`, `|`, `[a-z]`, `\b`, a `^` at the start or a `$` at the end, the whole search is one Go regular expression: `ccs '^build-(api|web)$'`, `(?-i)Build` for exact case, `(?m)^ERROR` for line starts within messages. Put it in quotes to look for the symbols themselves.
 
-Names, IDs, folders, agent kinds, timestamps and messages match separately.
-HITS counts matching messages once each. Empty matches are ignored. Invalid
-patterns show a hint and keep the last valid results while you edit.
+Filters stay separate: `is:busy shrink table` searches the busy sessions, and `"is:busy"` finds that text.
+
+Names, IDs, folders, agent kinds, timestamps and messages are searched. HITS counts matching messages once each. An invalid pattern shows a hint and keeps the last results while you edit. `ccs mcp`'s `search_sessions` follows the same rule.
 
 ```bash
 # Search recent conversations (last 60 days, files <1GB)

@@ -14,11 +14,11 @@ func TestNoMatchSaysWhy(t *testing.T) {
 		want []string
 		not  string
 	}{
-		{"zebra crossing", []string{"Nothing matches zebra crossing", "search for zebra.*crossing", "esc clears"}, "isn't a filter"},
-		{"zebra", []string{"Nothing matches zebra", "esc clears"}, "side by side"},
-		{"zebra.*crossing now", []string{"Nothing matches"}, "side by side"}, // already a pattern
-		{"is:stuck", []string{"is:stuck isn't a filter", "is: takes waiting, asked, busy"}, "side by side"},
-		{"age:soon", []string{"age:soon isn't a filter", "such as <1d"}, "side by side"},
+		{"zebra crossing", []string{"Nothing matches zebra crossing", "from its start", "esc clears"}, "isn't a filter"},
+		{`"zebra crossing"`, []string{"exactly as written"}, "from its start"},
+		{"zebra.*crossing", []string{"make it a pattern", "in quotes"}, "from its start"},
+		{"is:stuck", []string{"is:stuck isn't a filter", "is: takes waiting, asked, busy"}, "from its start"},
+		{"age:soon", []string{"age:soon isn't a filter", "such as <1d"}, "from its start"},
 		{"in:nowhere", []string{"Nothing matches in:nowhere"}, "isn't a filter"},
 	} {
 		if got := search(&m, tc.q); len(got) != 0 {

@@ -1256,7 +1256,7 @@ func HideFromSearch(c Conversation, query string) bool {
 	if !IsReorgRun(c.Title) {
 		return false
 	}
-	for _, w := range strings.Fields(strings.ToLower(query)) {
+	for _, w := range strings.Fields(strings.ToLower(strings.ReplaceAll(query, `"`, ""))) {
 		if !strings.Contains(c.Title, w) {
 			return true
 		}
@@ -2022,7 +2022,7 @@ func wordStartIndex(s, t string, from int) int {
 			return -1
 		}
 		i += from
-		if i == 0 || !isWordByte(s, i) {
+		if startsWord(s, i) {
 			return i
 		}
 		from = i + 1
@@ -2030,11 +2030,16 @@ func wordStartIndex(s, t string, from int) int {
 	return -1
 }
 
-// isWordByte reports whether the character just before index i is a letter
-// or digit.
-func isWordByte(s string, i int) bool {
-	r, _ := utf8.DecodeLastRuneInString(s[:i])
-	return unicode.IsLetter(r) || unicode.IsDigit(r)
+// startsWord reports whether what is at index i of s can start a word: it
+// isn't a letter or digit right after another. Scripts written without spaces
+// between words start one at every character.
+func startsWord(s string, i int) bool {
+	inWord := func(r rune) bool {
+		return (unicode.IsLetter(r) || unicode.IsDigit(r)) && !unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar)
+	}
+	before, _ := utf8.DecodeLastRuneInString(s[:i])
+	at, _ := utf8.DecodeRuneInString(s[i:])
+	return i == 0 || !inWord(before) || !inWord(at)
 }
 
 // hasPhrase reports whether the terms appear in s next to each other, in
@@ -2070,22 +2075,8 @@ func NameMatches(name string, terms []string) bool {
 	return name != "" && len(terms) > 0 && ContainsAll(nameWords(name), terms)
 }
 
-// MatchRank orders search results: 0 the session's name has every word,
-// 1 the words appear together as a phrase, 2 anything else that matches.
-// The name is the session's title (user-set, else Claude's own), never its
-// first message.
-func MatchRank(lower, name string, terms []string) int {
-	switch {
-	case NameMatches(name, terms):
-		return 0
-	case hasPhrase(lower, terms):
-		return 1
-	}
-	return 2
-}
-
-// QueryMatches is the one search rule, shared by the list, HITS, the preview
-// and ccs mcp: every word of the query appears in one part of the search text
+// QueryMatches is the plain-word half of the search rule (Search has all of
+// it), for the lists that aren't of sessions: every word of the query appears in one part of the search text
 // (the same message, or the id/title/project), or every word appears in the
 // session's name with its dashes read as spaces.
 func QueryMatches(lower, name string, terms []string) bool {

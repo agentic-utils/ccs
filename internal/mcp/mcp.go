@@ -122,11 +122,11 @@ func mcpHandle(method string, params json.RawMessage, load mcpSource) (any, map[
 var mcpTools = []map[string]any{
 	{
 		"name":        "search_sessions",
-		"description": "Find earlier Claude Code sessions whose messages, title, project path or session id contain every word of the query (case-insensitive). Sessions whose name contains the query words come first, then those with the most messages containing all the words, then the most recent, each with a matching snippet and how to resume it.",
+		"description": "Find earlier Claude Code sessions whose messages, title, project path or session id contain every word of the query, in any order (case-insensitive, each from the start of a word); if no one message has them all, sessions with them in different messages. Sessions whose name contains the query words come first, then those with the most messages containing all the words, then the most recent, each with a matching snippet and how to resume it.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"query":            map[string]any{"type": "string", "description": "words to look for, all must appear, mixed with any filters: in:<folder> (by word start, worktrees as their repo), age:<1d or age:>7d (since its last message; h, d, w), kind:claude|codex|agy|subagent, is:live|closed|busy|idle|waiting|headless; -is:live and the like negate. Filters alone list every match"},
+				"query":            map[string]any{"type": "string", "description": "words to look for, all must appear; \"in double quotes\" exactly as written; with a pattern symbol such as .* or | it is one Go regexp. Mixed with any filters: in:<folder> (by word start, worktrees as their repo), age:<1d or age:>7d (since its last message; h, d, w), kind:claude|codex|agy|subagent, is:live|closed|busy|idle|waiting|headless; -is:live and the like negate. Filters alone list every match"},
 				"project":          map[string]any{"type": "string", "description": "only sessions whose working directory contains this"},
 				"max_results":      map[string]any{"type": "integer", "description": "default 10, at most 50"},
 				"include_headless": map[string]any{"type": "boolean", "description": "also one-shot runs nobody talked to (claude -p with a single prompt, codex exec); default false"},
@@ -167,7 +167,7 @@ var mcpTools = []map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"session_id": map[string]any{"type": "string", "description": "full id, or a unique prefix"},
-				"query":      map[string]any{"type": "string", "description": "optional: only messages containing this, with one message of context either side"},
+				"query":      map[string]any{"type": "string", "description": "optional: only messages containing this (read as search_sessions reads its query, without filters), with one message of context either side"},
 				"offset":     map[string]any{"type": "integer", "description": "index of the first message to return (default 0; negative counts from the end, and is the fast way to read a session's newest messages)"},
 				"limit":      map[string]any{"type": "integer", "description": "default 40, at most 200"},
 			},
@@ -1038,10 +1038,13 @@ func headerWith(c transcript.Conversation, size string) string {
 // most matching messages, then last active.
 func mcpSearch(convs []transcript.Conversation, live map[string]sessions.LiveSession, query string, n int) (string, error) {
 	query = strings.TrimSpace(query) // as the list reads it: "  foo " is "foo"
-	q := transcript.ParseQuery(query)
-	terms := q.Words
+	q := transcript.SplitQuery(query)
 	if q.Empty() {
 		return "", fmt.Errorf("query is empty")
+	}
+	words, err := transcript.ParseSearch(q.Free())
+	if err != nil {
+		return "", fmt.Errorf("query is an invalid pattern (put it in double quotes to look for it as typed): %w", err)
 	}
 	for _, f := range q.Filters {
 		if !mcpFilterKnown(f) {
@@ -1057,31 +1060,41 @@ func mcpSearch(convs []transcript.Conversation, live map[string]sessions.LiveSes
 		snippet string
 	}
 	var found []hit
-	for _, c := range convs {
-		lower := c.SearchLower
-		if lower == "" {
-			lower = transcript.SearchLowerOf(c)
-		}
-		l, running := live[c.SessionID]
-		if !mcpFiltersMatch(q.Filters, c, l, running, now) {
-			continue
-		}
-		if len(terms) > 0 && !transcript.QueryMatches(lower, c.Title, terms) && !transcript.NameMatches(l.Stat.Name, terms) {
-			continue
-		}
-		h := hit{c: c, running: running, rank: transcript.MatchRank(lower, c.Title, terms)}
-		if transcript.NameMatches(l.Stat.Name, terms) {
-			h.rank = 0
-		}
-		for _, m := range c.Messages {
-			if len(terms) > 0 && transcript.ContainsAll(strings.ToLower(transcript.StripArtifactNotice(m.Text)), terms) {
-				h.hits++
-				if h.snippet == "" {
-					h.snippet = snippetAround(transcript.CleanText(m.Text), terms[0], 240)
+	look := func(words *transcript.Search) {
+		for _, c := range convs {
+			lower := c.SearchLower
+			if lower == "" {
+				lower = transcript.SearchLowerOf(c)
+			}
+			l, running := live[c.SessionID]
+			if !mcpFiltersMatch(q.Filters, c, l, running, now) {
+				continue
+			}
+			h := hit{c: c, running: running, rank: 2}
+			if words != nil {
+				var ok bool
+				if h.rank, ok = words.MatchSession(c, lower, l.Stat.Name); !ok {
+					continue
+				}
+				for _, m := range c.Messages {
+					if words.Match(transcript.StripArtifactNotice(m.Text)) {
+						h.hits++
+						if h.snippet == "" {
+							h.snippet = snippetOf(words, transcript.CleanText(m.Text), 240)
+						}
+					}
 				}
 			}
+			found = append(found, h)
 		}
-		found = append(found, h)
+	}
+	look(words)
+	apart := false
+	if len(found) == 0 && words != nil {
+		if a := words.Apart(); a != nil {
+			look(a)
+			apart = len(found) > 0
+		}
 	}
 	sort.SliceStable(found, func(i, j int) bool {
 		if found[i].running != found[j].running {
@@ -1096,9 +1109,12 @@ func mcpSearch(convs []transcript.Conversation, live map[string]sessions.LiveSes
 		return found[i].c.LastTimestamp > found[j].c.LastTimestamp
 	})
 	if len(found) == 0 {
-		return fmt.Sprintf("No sessions contain all of: %s", query), nil
+		return fmt.Sprintf("No sessions match: %s", query), nil
 	}
 	var b strings.Builder
+	if apart {
+		b.WriteString("No one message has all of these words; these sessions have them in different messages.\n")
+	}
 	fmt.Fprintf(&b, "%d sessions match %q", len(found), query)
 	if len(found) > n {
 		fmt.Fprintf(&b, " (showing %d)", n)
@@ -1194,10 +1210,14 @@ func mcpRead(convs []transcript.Conversation, id, query string, offset, limit in
 	c := match[0]
 	entries := readEntries(c)
 	idx := make([]int, 0, len(entries))
-	if q := strings.ToLower(strings.TrimSpace(query)); q != "" {
+	words, err := transcript.ParseSearch(query)
+	if err != nil {
+		return "", fmt.Errorf("query is an invalid pattern (put it in double quotes to look for it as typed): %w", err)
+	}
+	if words != nil {
 		keep := map[int]bool{}
 		for i, e := range entries {
-			if strings.Contains(strings.ToLower(e.text), q) {
+			if words.Match(e.text) {
 				keep[i-1], keep[i], keep[i+1] = true, true, true
 			}
 		}
@@ -1329,6 +1349,15 @@ func readEntries(c transcript.Conversation) []readEntry {
 		}
 	}
 	return out
+}
+
+// snippetOf is snippetAround s's first match of words.
+func snippetOf(words *transcript.Search, s string, width int) string {
+	term := ""
+	if at := words.Spans(s); len(at) > 0 {
+		term = strings.ToLower(strings.Join(strings.Fields(s[at[0][0]:at[0][1]]), " "))
+	}
+	return snippetAround(s, term, width)
 }
 
 // snippetAround returns about width characters of s centred on the first

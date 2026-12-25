@@ -16,11 +16,11 @@ func TestRegexInitialSearchAndEdits(t *testing.T) {
 	if got := search(&m, "(?-i)^build-api$"); len(got) != 0 {
 		t.Fatal(got)
 	}
-	search(&m, "(")
-	if !strings.Contains(m.filterHint(60), "Invalid regex") {
+	search(&m, "(api|")
+	if !strings.Contains(m.filterHint(60), "Invalid pattern") {
 		t.Fatal(m.filterHint(60))
 	}
-	if got := search(&m, "(api)"); !slices.Equal(got, []string{"one"}) || m.filterHint(60) != "" {
+	if got := search(&m, "(?:api)"); !slices.Equal(got, []string{"one"}) || m.filterHint(60) != "" {
 		t.Fatal(got)
 	}
 	if got := search(&m, "(api)|web"); len(got) != 2 {
@@ -39,12 +39,12 @@ func TestRegexPreview(t *testing.T) {
 	if countHits(c, q) != 1 || len(hitLinesIn(lines)) != 1 || !strings.Contains(strings.Join(lines, "\n"), "\033[43;30mfixing the login") {
 		t.Fatal(lines)
 	}
-	for _, zero := range []string{"^", "$", "("} {
+	for _, zero := range []string{"^", "$", "(", "a*|"} {
 		if countHits(c, zero) != 0 || highlight("abc", zero) != "abc" {
 			t.Fatal(zero)
 		}
 	}
-	if got := highlight("λ猫猫", "猫+"); got != "λ\033[43;30m猫猫\033[49;39m" {
+	if got := highlight("λ猫猫", "(猫)+"); got != "λ\033[43;30m猫猫\033[49;39m" {
 		t.Fatal(got)
 	}
 	if got := search(&m, "^/w/delta$"); !slices.Contains(got, "cx") {
@@ -58,10 +58,12 @@ func TestRegexPreview(t *testing.T) {
 func TestDirectRegexAndOrdinarySearch(t *testing.T) {
 	m := filterModel(t)
 	for q, want := range map[string][]string{
-		"^work":        {"waiter", "worker"},
-		"waiter|quiet": {"quiet", "waiter"},
-		"login fixing": nil,
-		"is:busy ^fix": {"worker"},
+		"^work":          {"waiter", "worker"},
+		"waiter|quiet":   {"quiet", "waiter"},
+		"login fixing":   {"worker"}, // any order
+		`"login fixing"`: nil,
+		`"fixing the"`:   {"worker"},
+		"is:busy ^fix":   {"worker"},
 	} {
 		if got := search(&m, q); !slices.Equal(got, want) {
 			t.Errorf("%q: got %v, want %v", q, got, want)
@@ -70,14 +72,16 @@ func TestDirectRegexAndOrdinarySearch(t *testing.T) {
 	if q := sessionQuery("is:busy (?-i)Foo  BAR kind:claude"); q.Free() != "(?-i)Foo  BAR" || len(q.Filters) != 2 {
 		t.Fatal(q)
 	}
-	m = initialModel([]listItem{{conv: transcript.Conversation{SessionID: "file", Cwd: "src/mainXgo"}}}, "src/main.go", nil)
+	m = initialModel([]listItem{{conv: transcript.Conversation{SessionID: "file", Cwd: "src/mainXgo"}}}, "src/main.*go", nil)
 	if len(m.filtered) != 1 {
-		t.Fatal("dot in path must match any character")
+		t.Fatal("a pattern matches the folder")
 	}
-	if len(search(&m, "src/[")) != 1 || !strings.Contains(m.filterHint(60), "Invalid regex") {
+	if len(search(&m, "src/.*[")) != 1 || !strings.Contains(m.filterHint(60), "Invalid pattern") {
 		t.Fatal("invalid edit lost results")
 	}
-	if len(search(&m, `src/main\.go`)) != 0 {
-		t.Fatal("escaped dot matched X")
+	for _, q := range []string{`src/main\.go`, "src/main.go"} {
+		if len(search(&m, q)) != 0 {
+			t.Fatalf("%s: the dot matched X", q)
+		}
 	}
 }

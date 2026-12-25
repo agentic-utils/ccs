@@ -197,12 +197,16 @@ Examples:
   ccs -- --plan                      Resume with plan mode
   ccs buyer -- --plan                Search "buyer", resume with plan mode
 
-  ccs '^build-(api|web)$'            Go regexp, (?-i) for exact case
+  ccs shrink table                   Both words, in any order
+  ccs '"shrink table"'               Exactly that
+  ccs '^build-(api|web)$'            A pattern (Go regexp), (?-i) for exact case
+  ccs 'is:busy ^build-'              Busy sessions matching the pattern
 
-  All free text is one Go regexp. Escape literal dots (main\.go), even in paths.
-  ccs 'is:busy ^build-'             Busy sessions matching the pattern
+  Every word has to be in one message or in the session's name; a word is found
+  from its start. It is a pattern only with a pattern symbol (.* | [a-z] \b, ^ at
+  the start, $ at the end), so main.go and foo() are looked for as they are.
 
-Search filters (mixed with the pattern; -is:closed and the like negate):
+Search filters (mixed with the words; -is:closed and the like negate):
   is:waiting|asked|busy|done|idle|live|closed|pinned|unread
                    The session's state, as its title's colour shows it
   is:headless      Headless runs, hidden otherwise
@@ -211,7 +215,7 @@ Search filters (mixed with the pattern; -is:closed and the like negate):
   in:<folder>      Its folder (worktrees as their repo), by word start
   age:<1d, age:>7d Since its last message (h, d, w)
   kind:claude|codex|agy|subagent
-  Filters alone list every match with no hits; an unknown x:y stays in the pattern.
+  Filters alone list every match with no hits; an unknown x:y is looked for as text.
   Typing is: (or pr:, kind:) lists its values at the right of the search
 
 Key bindings:

@@ -2100,10 +2100,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else if msg.l.Starting {
 			m.note(fmt.Sprintf("%s is still starting on %s: its tab may be asking something", msg.name, msg.l.TTY))
 		} else {
-			m.note(fmt.Sprintf("Started %s (pid %d, %s)", msg.name, msg.l.PID, msg.l.TTY))
+			m.note("Started " + msg.name)
 		}
 		if msg.err == nil && msg.l.Warning != "" { // over the tree's caps: said, never refused
-			m.note(m.noteMsg + "; " + msg.l.Warning)
+			over, _, _ := strings.Cut(strings.TrimPrefix(msg.l.Warning, "warning: "), ". ") // one row: what is over, not the commands that would mend it
+			m.note(m.noteMsg + "; " + over)
 		}
 		return m, nil
 
@@ -3548,7 +3549,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case "enter":
 				if m.isLive(m.promptID) {
 					m.renaming = false
-					m.errorMsg = "Session is open in claude - use /rename there"
+					m.errorMsg = renameRunning
 					return m, nil
 				}
 				m.renameConversation(strings.TrimSpace(m.renameInput.Value()))
@@ -3707,7 +3708,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				} else {
 					stats.Record(toWaiting, stats.Key)
 				}
+				same := id == m.selectedSession()
 				m.selectSession(id)
+				if same && tier < attentionReady { // by strict priority, so say how to reach the rest
+					m.note("Tab stays here until this one is dealt with; ^T Y lists everything that needs you")
+				}
 				return m, nil
 			}
 			m.note("nothing needs you")
@@ -3916,7 +3921,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				// A running claude re-appends its own title and would undo ours.
 				if m.isLive(conv.SessionID) {
-					m.errorMsg = "Session is open in claude - use /rename there"
+					m.errorMsg = renameRunning
 					return m, nil
 				}
 				stats.Record("tui.rename", stats.Key)
@@ -4474,6 +4479,10 @@ func hints(pairs ...string) string {
 // hitGlyph marks the count of messages matching the search (HITS).
 const hitGlyph = "⌕"
 
+// renameRunning is why ^X E leaves a running Claude session's name alone (it
+// re-appends its own title), and what does rename it.
+const renameRunning = "It's running: type /rename <new name> in its message box"
+
 // legendLines is the ? help's key to every count's glyph, two lines so the
 // popup stays short: the title row's hits, then the PR counts (prCell), in
 // the order a row shows them. Every count the list draws
@@ -4522,6 +4531,10 @@ func (m model) helpLines(width int) []string {
 		out = append(out, wrapIndent("", "\033[33m", d.Text(), width)...)
 		out = append(out, "")
 	}
+	for _, l := range strings.Split(legendLines(), "\n") { // before the keys: the list is unreadable without it
+		out = append(out, wrapIndent("", "", l, width)...)
+	}
+	out = append(out, "")
 	for _, l := range keyRule {
 		out = append(out, wrapIndent("", "\033[90m", l, width)...)
 	}
@@ -4540,12 +4553,6 @@ func (m model) helpLines(width int) []string {
 			prefix = strings.Repeat(" ", 9)
 		}
 		out = append(out, wrapIndent(prefix, "", s[1], width)...)
-	}
-	{
-		out = append(out, "")
-		for _, l := range strings.Split(legendLines(), "\n") {
-			out = append(out, wrapIndent("", "", l, width)...)
-		}
 	}
 	if len(m.hooksMissing) > 0 {
 		note := fmt.Sprintf("hooks out of date: %s missing from Claude Code's settings; run \033[1mccs hook install\033[22m (ccs hook status lists them)", missingText(m.hooksMissing))

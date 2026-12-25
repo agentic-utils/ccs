@@ -1,0 +1,66 @@
+package tui
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/agentic-utils/ccs/internal/sessions"
+)
+
+// ^X E on a running session says what does rename it.
+func TestRenameRunningSaysHow(t *testing.T) {
+	m := chatModel(t)
+	m.selectSession("live")
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlX})
+	m = press(m, "e")
+	if m.renaming || !strings.Contains(m.errorMsg, "/rename <new name> in its message box") {
+		t.Errorf("renaming %v, said %q", m.renaming, m.errorMsg)
+	}
+}
+
+// Tab on the only session of the first tier says why it stays there.
+func TestTabSaysWhyItStays(t *testing.T) {
+	at := time.Now()
+	m, _ := needsModel(t, &at)
+	m.applyStats(map[string]sessions.SessionStat{"tab": {Status: "busy", Since: at}})
+	m.sortList()
+	m.selectSession("busy")
+	if m = tab(m); selected(m) != "held" || strings.Contains(m.noteMsg, "stays here") {
+		t.Fatalf("on %s, note %q", selected(m), m.noteMsg)
+	}
+	if m = tab(m); selected(m) != "held" || !strings.Contains(m.noteMsg, "^T Y lists everything") {
+		t.Errorf("on %s, note %q", selected(m), m.noteMsg)
+	}
+}
+
+// A launch's note is its name, and what is over a cap without the commands.
+func TestLaunchNoteIsShort(t *testing.T) {
+	m := chatModel(t)
+	res, _ := m.Update(launchDoneMsg{name: "favicon", l: sessions.Launched{PID: 7, TTY: "/dev/ttys001", Warning: "warning: lead now has 7 direct sessions, over the cap of 6. web (4 direct) could take it: ccs adopt favicon --to web"}})
+	if got, want := res.(model).noteMsg, "Started favicon; lead now has 7 direct sessions, over the cap of 6"; got != want {
+		t.Errorf("%q, want %q", got, want)
+	}
+}
+
+// The last question of several says a review comes next.
+func TestLastQuestionSaysReview(t *testing.T) {
+	m, _, _ := menuPane(t, twoQuestions())
+	if v := strings.Join(paneText(m), "\n"); !strings.Contains(v, "enter pick") {
+		t.Errorf("the first question picks:\n%s", v)
+	}
+	m = keyType(m, tea.KeyEnter)
+	if v := strings.Join(paneText(m), "\n"); !strings.Contains(v, "enter review") {
+		t.Errorf("the last one goes to the review:\n%s", v)
+	}
+}
+
+// The ? help opens with what the list's symbols mean.
+func TestHelpOpensWithTheSymbols(t *testing.T) {
+	m := chatModel(t)
+	if l := strip2(m.helpLines(100)[0]); !strings.HasPrefix(l, "state:") {
+		t.Errorf("first line %q", l)
+	}
+}

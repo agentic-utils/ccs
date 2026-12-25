@@ -293,7 +293,7 @@ Key bindings:
                   when it has none), or hide them again; a click on the line too
   Ctrl+X P        Pin it to the top of the list (again to unpin)
   Alt+Up/Down     Move it among the pinned sessions
-  Ctrl+X E        Edit its name, as /rename does (not while it's open in claude)
+  Ctrl+X E        Edit its name, as /rename does (while it runs: /rename in its message box)
   Ctrl+X F        Show or hide its details under the summary line (clicking the line does too)
   Ctrl+X X        Shrink its file, keeping the dialogue; asks first, loses
                   rewind history

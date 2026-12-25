@@ -542,7 +542,7 @@ func (m model) hookCallWhy(id string) string {
 	case mcp.CallStarted:
 		return "its hook hasn't reached ccs yet"
 	case mcp.CallNoHolder:
-		return "its hook found nothing in ccs holding questions"
+		return "nothing in ccs was holding questions when it came up"
 	case mcp.CallUntrusted:
 		return "its hook refused ccs's socket, which isn't this user's own"
 	case mcp.CallNoAck:

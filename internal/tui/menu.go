@@ -526,9 +526,13 @@ func (m model) menuLines(h mcp.HeldPrompt, width int, active bool) []string {
 	} else {
 		lines = append(lines, "")
 	}
-	keys := []string{"↑↓", "move", keyEnter, "pick"}
+	pick, confirm := "pick", "confirm"
+	if len(qs) > 1 && mn.step == len(qs)-1 { // nothing is sent yet: the review comes next
+		pick, confirm = "review", "review"
+	}
+	keys := []string{"↑↓", "move", keyEnter, pick}
 	if q.Multi {
-		keys = []string{"↑↓", "move", "space", "tick", keyEnter, "confirm"}
+		keys = []string{"↑↓", "move", "space", "tick", keyEnter, confirm}
 	}
 	if mn.editing == boxOther { // the field has the keys: n, ← and Space are its own
 		keys = []string{"↑↓", "move", "type", "your answer", keyEnter, "send"}

@@ -79,13 +79,13 @@ func restartCmd(name string, force bool) tea.Cmd {
 // restartSession is sessions.RestartSession, stubbed in tests.
 var restartSession = sessions.RestartSession
 
-// handoverCmd asks the session called name (still id) to hand its
-// leftovers to its parent, then closes it (^X W, after y), off the UI
-// goroutine: it waits until the session goes idle after the notice.
-func handoverCmd(name, id string) tea.Cmd {
+// handoverCmd asks the session called name (still conv) to hand its leftovers
+// to its parent, then closes it (^X W), off the UI goroutine: it waits until
+// the session goes idle after the notice.
+func handoverCmd(conv transcript.Conversation, name string, undo int) tea.Cmd {
 	return func() tea.Msg {
-		text, err := closeHandover(name, id, 0, nil)
-		return closeDoneMsg{text, err}
+		text, err := closeHandover(name, conv.SessionID, 0, nil)
+		return graceDoneMsg{conv: conv, name: name, text: text, err: err, undo: undo}
 	}
 }
 
@@ -96,32 +96,36 @@ var (
 	closeHandover  = sessions.CloseHandover
 )
 
-// graceCloseCmd closes the session called name (still id) as o says (^X K:
-// y gives it its turn to evaluate its todos and hand over, f forces), off
+// graceCloseCmd closes the session called name (still conv) as o says, off
 // the UI goroutine: a turn waits until it goes idle, 2 minutes at most.
-func graceCloseCmd(name, id string, o sessions.CloseOpts) tea.Cmd {
-	o.ID = id
+func graceCloseCmd(conv transcript.Conversation, name string, o sessions.CloseOpts, undo int) tea.Cmd {
+	o.ID = conv.SessionID
 	return func() tea.Msg {
 		text, err := closeGrace(name, o)
-		return graceDoneMsg{name: name, id: id, force: o.Force, text: text, err: err}
+		return graceDoneMsg{conv: conv, name: name, force: o.Force, text: text, err: err, undo: undo}
 	}
 }
 
-// graceDoneMsg is graceCloseCmd's outcome: an *sessions.OpenTodosError
-// asks the user what to do with the todos it still has open.
+// graceDoneMsg is graceCloseCmd's or handoverCmd's outcome: an
+// *sessions.OpenTodosError asks the user what to do with the todos it still
+// has open.
 type graceDoneMsg struct {
-	name, id string
-	force    bool
-	text     string
-	err      error
+	conv  transcript.Conversation
+	name  string
+	force bool
+	text  string
+	err   error
+	undo  int // beginUndoable's id
 }
 
-// todosAsk is ^X K's question after a close held by open todos: m moves
-// them to the parent and closes, l closes leaving them, esc keeps it.
+// todosAsk is the question after a close held by open todos: m moves them to
+// the parent and closes, l closes leaving them, esc keeps it.
 type todosAsk struct {
-	name, id, parent string
-	force            bool
-	open             int
+	conv         transcript.Conversation
+	name, parent string
+	force        bool
+	open         int
+	shown        time.Time
 }
 
 // closeGrace is sessions.Close, stubbed in tests.

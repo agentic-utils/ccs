@@ -312,15 +312,17 @@ Key bindings:
                   does for 3 days
   Ctrl+X O        Go to its tab (iTerm tab or tmux pane), or resume it in one;
                   works while its question has the keys (Enter answers there)
-  Ctrl+X K        Stop it and close its tab, or stop a background session;
-                  asks first
+  Ctrl+X K        Close it and its tab after a turn to hand over (2m at most), or
+                  stop a background session; Ctrl+Z resumes it. In the middle of
+                  something it asks first: y, or f to stop it at once
   Ctrl+X S        Send its queued message now, as Claude Code's Ctrl+X Ctrl+S
                   in its tab (while it writes a reply, not during a tool call;
                   only in a busy Claude Code session in iTerm or tmux)
   Ctrl+X R        Restart it: stop it, then resume the same conversation in a
                   new tab with the same name, folder and flags; at once, mid-turn too
   Ctrl+X W        Hand it over: it sends its parent its leftovers, then it's
-                  closed and its PRs and child sessions move to the parent
+                  closed and its PRs and child sessions move to the parent; Ctrl+Z
+                  resumes it (what it handed over stays with the parent)
   Ctrl+X A        Carry it on in another agent: pick Claude, Codex or Gemini
                   (agy) with ←/→, then y; the new session gets its name, folder,
                   children and PRs, briefed with a handover (see ccs switch)
@@ -390,7 +392,7 @@ Key bindings:
                   default; a restart keeps it on for a session that had it);
                   w is ccs serve, the web page: set it up (try it on this
                   Mac, or a form for your phone), start its launchd agent,
-                  or show its address and QR code (s stops it, asking y/n;
+                  or show its address and QR code (s stops it;
                   e edits its setup)
   Ctrl+T Q        Record a CPU profile, for when ccs feels slow; again to stop
                   (or set CCS_CPUPROFILE=path; ccs profile records one without you)
@@ -462,7 +464,7 @@ Key bindings:
   Shift+Tab       Back to the one before
   Alt+Left/Right  Back and forward through the sessions you selected (on an
                   empty search or message box; after text they move by word)
-  Ctrl+Z          Undo the last delete, shrink, pin or pin move, for 10 minutes (the title
+  Ctrl+Z          Undo the last delete, shrink, close, pin or pin move, for 10 minutes (the title
                   row names it); again for the change before that
   Ctrl+L          What changed in each ccs release
   ?               Show the shortcuts that apply right now (on an empty search or

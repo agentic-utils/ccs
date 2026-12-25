@@ -99,6 +99,7 @@ func TestMain(m *testing.M) {
 	notifyMacRun = func(string, string) error { return nil } // never osascript
 	sessions.OpenRecordPath = filepath.Join(dir, "open-sessions.json")
 	sessions.HostProcOf = func(int) *sessions.HostProc { return nil } // never this machine's terminals
+	answerPause = 0                                                   // keys pressed one after another are separate presses
 	previewDebounce = 0                                               // tests check the preview right after moving
 	state.SettingsPath = filepath.Join(dir, "settings.json")
 	transcript.BinDir = func() string { return filepath.Join(dir, "bin") }                       // never the machine's bin

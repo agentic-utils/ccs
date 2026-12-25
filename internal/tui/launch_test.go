@@ -83,12 +83,13 @@ func TestLaunchAndCloseFromTheList(t *testing.T) {
 		t.Errorf("the launch ran and its failure shows: %q, %q", m.errorMsg, script)
 	}
 
-	// ^X K on a live session in a terminal tab asks, then y closes it after
+	// ^X K on a session in the middle of a turn asks, then y closes it after
 	// its turn; open todos left after the turn ask again: m, l or esc.
 	m.live = map[string]bool{"s1": true}
 	m.livePIDs = map[string]int{"s1": 999999}
+	m.chatStatus = map[string]sessions.SessionStat{"s1": {Status: "busy"}}
 	m, cmd = chord(m, "k")
-	if cmd != nil || m.confirmStop != "s1" || !strings.Contains(m.View(), "Close \"one\"? It first gets a turn") {
+	if cmd != nil || m.confirmStop != "s1" || !strings.Contains(strip2(m.View()), "one is in the middle of a turn.  y close, after a turn to wrap up  f stop it now") {
 		t.Fatalf("^X K asks first: %q", m.confirmStop)
 	}
 	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyEsc})
@@ -112,8 +113,8 @@ func TestLaunchAndCloseFromTheList(t *testing.T) {
 	}
 	res, _ = m.Update(cmd())
 	m = res.(model)
-	if len(calls) != 1 || calls[0].Force || calls[0].ID != "s1" || m.askTodos == nil || !strings.Contains(strip2(m.View()), "still has 1 open todo(s)") || !strings.Contains(strip2(m.View()), "move them to lead") {
-		t.Fatalf("y gives it a turn; open todos ask: %+v %+v", calls, m.askTodos)
+	if len(calls) != 1 || calls[0].Force || calls[0].ID != "s1" || m.askTodos == nil || !strings.Contains(strip2(m.todosQuestion()), "still has an open todo") || !strings.Contains(strip2(m.View()), "m move") {
+		t.Fatalf("y gives it a turn; open todos ask: %+v %q", calls, strip2(m.View()))
 	}
 	for _, k := range []string{"x", "y"} {
 		if m, cmd = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}); cmd != nil || m.askTodos == nil {
@@ -358,10 +359,9 @@ func TestRestartCodexAndAgyFromTheList(t *testing.T) {
 		m.errorMsg = ""
 		m, _ = chord(m, "w")
 		if id == "cx" {
-			if m.confirmHandover != id {
+			if !strings.Contains(m.noteMsg, "hand over to lead") {
 				t.Fatal(m.errorMsg)
 			}
-			m.confirmHandover = ""
 		} else if m.confirmHandover != "" || !strings.Contains(m.errorMsg, "^X W hands a live Claude Code session") {
 			t.Fatalf("%s: ^X W refuses: %q", id, m.errorMsg)
 		}

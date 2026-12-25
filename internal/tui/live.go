@@ -908,14 +908,16 @@ func (m *model) attachCmd(conv transcript.Conversation, b sessions.BgSession) te
 type stopDoneMsg struct {
 	name string
 	err  error
+	conv transcript.Conversation
+	undo int // beginUndoable's id
 }
 
-// stopCmd stops a background session (^X K, after y): claude stop.
+// stopCmd stops a background session (^X K): claude stop.
 // claude attach with its id restarts it.
-func stopCmd(name string, b sessions.BgSession) tea.Cmd {
+func stopCmd(name string, b sessions.BgSession, conv transcript.Conversation, undo int) tea.Cmd {
 	return func() tea.Msg {
 		_, err := proc.RunBounded(10*time.Second, nil, "claude", "stop", b.ID)
-		return stopDoneMsg{name, err}
+		return stopDoneMsg{name, err, conv, undo}
 	}
 }
 

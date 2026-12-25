@@ -161,5 +161,6 @@ func (m model) switchLine() string {
 	if len(p.agents) > 1 {
 		keys = append([]string{"←/→", "agent"}, keys...)
 	}
-	return lipgloss.NewStyle().Foreground(lipgloss.Color(colour)).Render(what) + "  " + strings.Join(parts, "   ") + "  \033[90m" + hints(keys...) + "\033[0m"
+	keysText := strings.Join(parts, "   ") + "  \033[90m" + hints(keys...)
+	return m.questionRow(lipgloss.Color(colour), what, keysText, keysText)
 }

@@ -236,7 +236,7 @@ func (m model) stepWaiting(dir int) (id string, tier int, ok bool) {
 // It is nextWaiting's tier without its walk of every session: which session
 // Tab would pick doesn't matter here, only whether any has a tier.
 func (m *model) tabHint() string {
-	needs, _ := m.liveNeeds()
+	needs, _, _ := m.liveNeeds()
 	return m.tabHintFor(needs)
 }
 
@@ -251,17 +251,22 @@ func (m *model) tabHintFor(needs bool) string {
 }
 
 // liveNeeds is whether any listed session is in Tab's first three tiers
-// (liveAttention), and how many wait on a menu or prompt. Only running
+// (liveAttention), how many wait on a menu or prompt, and how many asked
+// something in their last message. Only running
 // sessions and those starting in their tab can be either, so it looks at
 // those alone, a few dozen at most, never the whole list.
-func (m *model) liveNeeds() (needs bool, waiting int) {
+func (m *model) liveNeeds() (needs bool, waiting, asked int) {
 	m.eachRunning(func(c transcript.Conversation) {
 		if m.waitSignal(c) == waitPrompt || m.launchStuck(c) {
 			waiting++
 		}
-		needs = needs || m.liveAttention(c) != attentionNone
+		a := m.liveAttention(c)
+		if a == attentionAsked {
+			asked++
+		}
+		needs = needs || a != attentionNone
 	})
-	return needs, waiting
+	return needs, waiting, asked
 }
 
 // openPRCache is what anyOpenPR found last: a session with an open PR, or
@@ -317,13 +322,14 @@ type headerCounts struct {
 	valid   bool
 	hint    string // tabHint
 	waiting int    // waitingCount
+	asked   int    // sessions whose last message asks something
 	login   string // loginNote
 }
 
 // noteHeader works out the header's counts for the model as it is now.
 func (m *model) noteHeader() {
-	needs, waiting := m.liveNeeds()
-	m.hdr = headerCounts{valid: true, hint: m.tabHintFor(needs), waiting: waiting, login: m.loginNote()}
+	needs, waiting, asked := m.liveNeeds()
+	m.hdr = headerCounts{valid: true, hint: m.tabHintFor(needs), waiting: waiting, asked: asked, login: m.loginNote()}
 }
 
 // headerHint is tabHint as of the last Update, or now before any.
@@ -342,6 +348,16 @@ func (m model) headerWaiting() int {
 	return m.waitingCount()
 }
 
+// headerAsked is how many sessions asked something, as of the last Update, or
+// now before any.
+func (m model) headerAsked() int {
+	if m.hdr.valid {
+		return m.hdr.asked
+	}
+	_, _, n := m.liveNeeds()
+	return n
+}
+
 // anyWaiting: something needs the user (the first three tiers, not the PR
 // ones), as the header's "needs you" says.
 func (m model) anyWaiting() bool {
@@ -352,7 +368,7 @@ func (m model) anyWaiting() bool {
 // waitingCount is how many live sessions wait on a menu or prompt, for the
 // header (a dim ? guess isn't counted).
 func (m *model) waitingCount() int {
-	_, n := m.liveNeeds()
+	_, n, _ := m.liveNeeds()
 	return n
 }
 

@@ -775,6 +775,9 @@ func (m model) prScreenHints() string {
 		}
 	}
 	pairs = append(pairs, "^G", "close", "?", "help")
+	for i := len(pairs) - 8; i >= 0 && ansi.StringWidth(hints(pairs...)) > m.width-1; i -= 2 { // the ways out and help stay; ? lists the rest
+		pairs = slices.Delete(pairs, i, i+2)
+	}
 	return "\033[90m" + hints(pairs...) + "\033[0m"
 }
 

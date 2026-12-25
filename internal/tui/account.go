@@ -20,6 +20,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/stats"
@@ -450,6 +451,9 @@ func (m model) searchRowParts() (prefix, usage, count string) {
 	if hint := m.filterHint(m.width - 2 - 2 - 40 - len(count) - 1 - 3); hint != "" {
 		usage = hint // in the account's place while a filter's value is typed
 	}
+	if room := m.width - 2 - 2 - 40 - len(count) - 1 - 3; lipgloss.Width(usage) > room { // the count stays whole
+		usage = ansi.Truncate(usage, max(room, 0), "…")
+	}
 	if usage != "" {
 		usage += "   "
 	}
@@ -490,9 +494,9 @@ func (m model) accountSpan() (start, end int, ok bool) {
 	if m.account == "" || m.prompting() || m.filterHint(m.width) != "" {
 		return 0, 0, false
 	}
-	prefix, _, _ := m.searchRowParts()
+	prefix, usage, _ := m.searchRowParts()
 	start = lipgloss.Width(prefix)
-	return start, start + lipgloss.Width(m.account), true
+	return start, start + min(lipgloss.Width(m.account), lipgloss.Width(usage)), true
 }
 
 // allowanceSummary is the one-line account and allowance shown in the search

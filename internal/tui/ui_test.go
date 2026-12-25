@@ -1185,9 +1185,9 @@ func TestTextBoxesEditLikeClaudeCode(t *testing.T) {
 	if got := m.textInput.Value(); got != "" {
 		t.Errorf("^A then ^K deletes the whole line: %q", got)
 	}
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlY})
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y"), Alt: true})
 	if got := m.textInput.Value(); got != "fix the login " {
-		t.Errorf("^Y puts back what ^K deleted: %q", got)
+		t.Errorf("Alt+Y puts back what ^K deleted: %q", got)
 	}
 	if m.autoFocus {
 		t.Error("^W and ^A only edit text now")

@@ -11,7 +11,7 @@ import (
 )
 
 // A PR nobody claims whose opener still runs reads the same in every view:
-// unclaimed in ^G and in its details, and not one ^T Y calls sessionless.
+// unclaimed in ^G and in its details, and not one ^Y calls sessionless.
 // Once the opener stops, all of them say nobody has it.
 func TestPRViewsAgreeOnTheOwner(t *testing.T) {
 	m := listModel(t)
@@ -33,7 +33,7 @@ func TestPRViewsAgreeOnTheOwner(t *testing.T) {
 			t.Errorf("details: %q, want %q", s, c.detail)
 		}
 		if _, ok := mcp.NeedPR(r, p, m.sessionRuns); ok != c.needsNoSession {
-			t.Errorf("^T Y lists it: %v", ok)
+			t.Errorf("^Y lists it: %v", ok)
 		}
 	}
 }

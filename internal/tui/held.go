@@ -647,7 +647,7 @@ func (m *model) heldPaneKey(msg tea.KeyMsg, prevKey time.Time) (tea.Cmd, bool) {
 		return leave()
 	}
 	if !done && !m.elsewhere(k) {
-		// Only where nothing worth keeping is shown, and not on ^T Y, which has no search.
+		// Only where nothing worth keeping is shown, and not on ^Y, which has no search.
 		if types(msg) && m.needs == nil && m.heldErr == "" && (m.heldNote == "" || m.heldNoteAt != "") {
 			m.setMenuNote(h, searchHint)
 		}

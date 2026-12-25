@@ -8,7 +8,7 @@ import (
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
-// Who has a PR, said the same way by ccs prs, ^G, ^O and ^T Y: the running
+// Who has a PR, said the same way by ccs prs, ^G, ^O and ^Y: the running
 // session that claims it, else the running one that opened it ("unclaimed"),
 // else nobody ("unowned").
 

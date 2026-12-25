@@ -19,7 +19,7 @@ import (
 )
 
 // Marking ready PRs in ^O's PRs tab, on the PR screen (^G) and on the
-// needs-you screen (^T Y), and merging the marked ones with one answer. Marks
+// needs-you screen (^Y), and merging the marked ones with one answer. Marks
 // (m.prMarks, by address) last while the popup or the screen is open;
 // nothing is ever marked but by a key.
 // ^X M with marks opens a popup of its own (prBatch): it asks GitHub about

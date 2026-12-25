@@ -59,7 +59,7 @@ read_before: changing how a session is judged busy, idle, stalled or done, reapi
 - Wake-ups come from `internal/transcript/schedules.go`: each `ScheduleWakeup` and `CronCreate` (`Schedule`, from the result line's `toolUseResult`: `scheduledFor`, `nextFireAt`, `recurring`, `durable`; else the input and the result text), ended by a stop, a later wakeup or `CronDelete`
 - `PendingSchedules` keeps those set by the current process (unless durable) still ahead, and a one-shot due under `OverdueWake` (1h) ago with no message since (`Schedule.Overdue`, "due Nm ago, not fired yet"): Claude Code's timers stop while the Mac sleeps, so it fires only on waking
 
-- `mcp.StuckOf` (`stuck.go`) reads the same rules (login lapsed, no answer, `HungAfter` with no subagent, ended on an API error with nothing to start the next turn) for the list, Tab, ^T Y and the header (tui `stuck.go`, `isStuck`), so all agree: change them with `classify`, and `TestStuckAgreesWithTriage` checks it
+- `mcp.StuckOf` (`stuck.go`) reads the same rules (login lapsed, no answer, `HungAfter` with no subagent, ended on an API error with nothing to start the next turn) for the list, Tab, ^Y and the header (tui `stuck.go`, `isStuck`), so all agree: change them with `classify`, and `TestStuckAgreesWithTriage` checks it
 
 ## The orchestrator report and scorecard
 

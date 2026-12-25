@@ -44,7 +44,7 @@ read_before: changing ccs serve, its access checks, pages, agent or setup form
     - a preview's redirects keep its path, `statusWriter.base`
 - It listens on loopback only (`loopbackOnly`) and, on every request, checks the Host (`--host`), then Access's signed `Cf-Access-Jwt-Assertion` itself (see 1), then a POST's `Origin`/`Sec-Fetch-Site`, then the rate limit (`rateLimits`: only a confirmed write spends the write allowance).
   - (1) `accessVerifier`: RS256 against the team's certs, used for `accessKeysFresh` then fetched again (at most every `accessRefetch`, outside the cache lock; a failed fetch keeps keys under `accessKeysStale`, then refuses), aud, iss, exp/nbf within `accessSkew`, an allowed email
-- `serve_needs.go`: `look` is one read of the sessions and the saved board (`github.SavedBoard`), and `needs` the page's needs-you list, from the rule ^T Y uses (`needsyou.go`; see [waiting.md](waiting.md)): a new kind of need goes there, never in a page
+- `serve_needs.go`: `look` is one read of the sessions and the saved board (`github.SavedBoard`), and `needs` the page's needs-you list, from the rule ^Y uses (`needsyou.go`; see [waiting.md](waiting.md)): a new kind of need goes there, never in a page
   - Held prompts come from `s.hold`, else over the control socket (`heldElsewhere`), for their text; only one this server holds says "Answer it here"
   - `noteAnswered` leaves a wait just answered here off the list until the status moves
   - `home` puts the other sessions under it by triage bucket, never one listed above

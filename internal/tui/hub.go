@@ -190,6 +190,12 @@ func (m model) popKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		stats.Record("tui.all_prs", stats.Key)
 		m.closePopup()
 		return m, m.openPRScreen()
+	case needsChord: // or to the needs-you screen, back to it when ^O was opened over it
+		m.closePopup()
+		if m.needs == nil {
+			m.toggleNeeds()
+		}
+		return m, nil
 	}
 	m, cmd, done := m.prPopKey(k)
 	if done {

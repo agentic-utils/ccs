@@ -16,7 +16,7 @@ func (m model) elsewhere(k string) bool {
 	switch k {
 	case "ctrl+c", "ctrl+p", "ctrl+n", "tab", "shift+tab", "ctrl+x", "ctrl+t",
 		"pgup", "pgdown", "shift+up", "shift+down", "ctrl+]", "ctrl+\\",
-		"ctrl+f", "ctrl+g", "ctrl+l", "ctrl+o", "ctrl+r", "ctrl+s", "ctrl+z", "alt+up", "alt+down":
+		"ctrl+f", "ctrl+g", "ctrl+l", "ctrl+o", "ctrl+r", "ctrl+s", "ctrl+y", "ctrl+z", "alt+up", "alt+down":
 		return true
 	case "?", "alt+left", "alt+right": // text and moves in a search that isn't empty
 		return m.searchQuery() == ""

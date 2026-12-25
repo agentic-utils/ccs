@@ -219,9 +219,9 @@ func (m *model) awayKey(k string) (cmd tea.Cmd, done bool) {
 		return m.awayGo(), true
 	case "esc", "^t h":
 		a.open = false
-	case "ctrl+l", "^t y", "ctrl+c":
+	case "ctrl+l", needsChord, "ctrl+c":
 		a.open = false
-		return nil, k == "^t y" && m.needs != nil // over that screen already: just leave
+		return nil, k == needsChord && m.needs != nil // over that screen already: just leave
 	case "up", "ctrl+p", "k":
 		m.moveAway(-1)
 	case "down", "ctrl+n", "j":
@@ -240,7 +240,7 @@ func (m *model) awayKey(k string) (cmd tea.Cmd, done bool) {
 	return nil, true
 }
 
-// awayGo goes to the row under the cursor: what needs you on the ^T Y
+// awayGo goes to the row under the cursor: what needs you on the ^Y
 // screen, a piece of work's session in the list, its one PR in the browser.
 // With several PRs and no session it shows them.
 func (m *model) awayGo() tea.Cmd {
@@ -500,7 +500,7 @@ func (m model) awayDraw(width, n, text int) (out []string, rows []awayTarget) {
 			show = needs[:awayNeedRows]
 		}
 		if len(show) < len(needs) {
-			head("needs you", fmt.Sprintf("%d of %d · ^T Y lists them all", len(show), len(needs)))
+			head("needs you", fmt.Sprintf("%d of %d · ^Y lists them all", len(show), len(needs)))
 		} else {
 			head("needs you", fmt.Sprint(len(needs)))
 		}

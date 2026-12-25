@@ -58,9 +58,9 @@ func strayKeys() []tea.KeyMsg {
 	for _, s := range []string{"y", "1", "some text", "a\nb"} {
 		out = append(out, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s), Paste: true})
 	}
-	out = append(out, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("b"), Alt: true})
+	out = append(out, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("b"), Alt: true}, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y"), Alt: true})
 	for _, k := range []tea.KeyType{tea.KeyBackspace, tea.KeyDelete, tea.KeyHome, tea.KeyEnd, tea.KeyRight, tea.KeyF1,
-		tea.KeyCtrlA, tea.KeyCtrlB, tea.KeyCtrlD, tea.KeyCtrlE, tea.KeyCtrlH, tea.KeyCtrlJ, tea.KeyCtrlK, tea.KeyCtrlU, tea.KeyCtrlV, tea.KeyCtrlW, tea.KeyCtrlY} {
+		tea.KeyCtrlA, tea.KeyCtrlB, tea.KeyCtrlD, tea.KeyCtrlE, tea.KeyCtrlH, tea.KeyCtrlJ, tea.KeyCtrlK, tea.KeyCtrlU, tea.KeyCtrlV, tea.KeyCtrlW} {
 		out = append(out, tea.KeyMsg{Type: k})
 	}
 	return out

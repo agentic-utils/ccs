@@ -17,7 +17,7 @@ func TestHeaderCountsWhatWaitsAtEveryWidth(t *testing.T) {
 	for _, w := range []int{60, 80, 200} {
 		m.width = w
 		rows := strings.Split(strip2(m.View()), "\n")
-		if !strings.Contains(rows[0], "^T Y 2 waiting, 2 asked") || !strings.Contains(rows[0], "? help") {
+		if !strings.Contains(rows[0], "^Y 2 waiting, 2 asked") || !strings.Contains(rows[0], "? help") {
 			t.Errorf("%d wide: %q", w, rows[0])
 		}
 		if got := strings.Contains(rows[0], "coding cli sessions"); w != 80 && got != (w == 200) { // at 80 it depends on the version and notes
@@ -30,7 +30,7 @@ func TestHeaderCountsWhatWaitsAtEveryWidth(t *testing.T) {
 	m.chatStatus["held"], m.chatStatus["tab"] = m.chatStatus["busy"], m.chatStatus["busy"]
 	m.heldPrompt = nil
 	m.noteHeader()
-	if row := strings.Split(strip2(m.View()), "\n")[0]; !strings.Contains(row, "^T Y 2 asked") {
+	if row := strings.Split(strip2(m.View()), "\n")[0]; !strings.Contains(row, "^Y 2 asked") {
 		t.Errorf("only questions left: %q", row)
 	}
 }

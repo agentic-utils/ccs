@@ -14,7 +14,7 @@ import (
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
-// The sessions page's needs-you list, which is ^T Y's (needsyou.go: the same
+// The sessions page's needs-you list, which is ^Y's (needsyou.go: the same
 // rule, order and words), and the "while you were away" page, which is ^T
 // H's summary (away.go). Both come from this machine's sessions and ccs
 // watch's saved state: a page never asks GitHub. Reading them changes

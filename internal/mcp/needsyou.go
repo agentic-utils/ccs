@@ -15,7 +15,7 @@ import (
 )
 
 // What needs the user now: one rule, one order and one set of words for the
-// list's Tab and ^T Y (internal/tui/needs.go) and ccs serve's page
+// list's Tab and ^Y (internal/tui/needs.go) and ccs serve's page
 // (serve_needs.go), so they can't disagree. Each caller gives what it knows
 // of a session (NeedSession) or a PR; neither reads anything here.
 

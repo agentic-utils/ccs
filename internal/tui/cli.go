@@ -408,7 +408,13 @@ Key bindings:
                   selection as its key would, y/n included; esc or Ctrl+T F
                   closes it. Recently run ones come first
   Ctrl+T U        Switch Claude account (needs cswap)
-  Ctrl+T Y        Needs you: one list of everything waiting on you, across
+  Ctrl+T Z        The bin: the conversations you deleted and the originals of
+                  shrunk ones, while they are kept. Type to filter, Enter
+                  brings one back
+
+ ccs
+  Ctrl+R          Refresh sessions, PRs and allowance now; check for an update
+  Ctrl+Y          Needs you: one list of everything waiting on you, across
                   sessions: questions and permission prompts (longest waiting
                   first), then sessions that asked you something, then PRs
                   ready to merge, then PRs in trouble that no session has.
@@ -418,13 +424,7 @@ Key bindings:
                   them); a PR takes Ctrl+X M, D, C, O and S as in Ctrl+O, and
                   Enter opens it in the PR screen. What you deal with leaves
                   the list and the next is selected. Esc goes back to where
-                  you were; Ctrl+T Y closes it staying on that session
-  Ctrl+T Z        The bin: the conversations you deleted and the originals of
-                  shrunk ones, while they are kept. Type to filter, Enter
-                  brings one back
-
- ccs
-  Ctrl+R          Refresh sessions, PRs and allowance now; check for an update
+                  you were; Ctrl+Y again closes it, staying on that session
   Ctrl+G          The PR screen: every open PR of yours on the left, grouped
                   ready, needs you, waiting and draft (from ccs watch, else
                   ccs prs's shared lookup, at most 10 minutes old; with ccs watch
@@ -479,9 +479,10 @@ Key bindings:
   Ctrl+C          Quit
 
   ccs's own actions are Ctrl+X or Ctrl+T chords (Ctrl+T Ctrl+A works too),
-  so the search and message boxes edit like Claude Code's prompt: Ctrl+A/E start
-  and end, Ctrl+K/U delete to the end or start, Ctrl+W the word before,
-  Ctrl+Y puts back what they deleted, Alt+B/F move by word.
+  but for a few single keys, so the search and message boxes edit like Claude
+  Code's prompt: Ctrl+A/E start and end, Ctrl+K/U delete to the end or start,
+  Ctrl+W the word before, Alt+B/F move by word. Alt+Y puts back what they
+  deleted (Ctrl+Y there, but Needs you here).
 
   Click a row to select it, click a link in the preview to open it. Drag
   over the preview to select its text: letting go copies it.

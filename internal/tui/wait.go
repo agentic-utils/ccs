@@ -156,7 +156,7 @@ func (m model) attention(c transcript.Conversation) int {
 // only a running session, or one starting in its tab, can have one
 // (liveNeeds relies on it).
 func (m *model) liveAttention(c transcript.Conversation) int {
-	switch m.needGroup(c) { // ^T Y's rule, and ccs serve's page's
+	switch m.needGroup(c) { // ^Y's rule, and ccs serve's page's
 	case needsQuestion:
 		return attentionWaits
 	case needsAsked:

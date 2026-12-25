@@ -668,15 +668,17 @@ func TestListFullItemsAndClosedOnes(t *testing.T) {
 		if strings.Contains(v, "rake") || strings.Contains(v, "prune") {
 			t.Errorf("%d cols: closed items are folded away:\n%s", width, v)
 		}
-		m.linksCursor = len(m.linksShown()) - 1
+		if strings.Index(v, "▸ 2 finished") > strings.Index(v, "from children") {
+			t.Errorf("%d cols: its own finished ones go before its children's:\n%s", width, v)
+		}
+		m.linksCursor = 3 // after its three open ones
 		m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
 		l := m.linksView()
-		n := len(l.shown)
-		if n != 7 || l.lines(n-1) != 1 || l.lines(n-2) != 1 {
+		if n := len(l.shown); n != 7 || l.lines(4) != 1 || l.lines(5) != 1 {
 			t.Fatalf("%d cols: %d rows, closed ones one line each: %v", width, n, l.disp)
 		}
 		m.moveLinks(1)
-		if l := m.linksView(); l.lines(n-2) < 3 || l.lines(n-1) != 1 {
+		if l := m.linksView(); l.lines(4) < 3 || l.lines(5) != 1 {
 			t.Errorf("%d cols: a highlighted closed item is whole, the other one line: %v", width, l.disp)
 		}
 		m.switchTab("list:ideas")
@@ -771,7 +773,7 @@ func TestListClickOnFullItem(t *testing.T) {
 	if got := click(m, "https://example.com/sweep"); got.linksCursor != 1 || got.linkPending != "https://example.com/sweep" {
 		t.Errorf("a click on its link opens it: %d %q", got.linksCursor, got.linkPending)
 	}
-	if got := click(m, "https://example.com/water"); got.linksCursor != 3 || got.linkPending != "https://example.com/water" {
+	if got := click(m, "https://example.com/water"); got.linksCursor != 4 || got.linkPending != "https://example.com/water" {
 		t.Errorf("a child's too: %d %q", got.linksCursor, got.linkPending)
 	}
 	for _, heading := range []string{"from children", "kid (closed)"} {

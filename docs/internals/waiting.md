@@ -20,7 +20,7 @@ read_before: changing statuses, waiting questions, auto-focus, notifications, th
 - `waiting` is Claude Code's status for a permission prompt or a question menu (`waitPrompt`, a magenta `●`)
 - an `idle` session whose last message ends in `?` is `waitAsked` (light magenta, a guess).
 - A session whose file is missing or unreadable keeps its last state while its pid is still the same process (`lastScan`).
-- Nothing pops up and nothing moves: Tab goes to waiting sessions (`nextWaiting`), the header counts menus and prompts, then sessions that asked something (`^T Y N waiting, N asked`), the selected one's question shows in the bottom pane in place of its message box (`chatAsk`, `askLines`, `boxHidden`), a held one is answered there (held.go, menu.go) and ccs selects it when you're idle (`autoSelect`)
+- Nothing pops up and nothing moves: Tab goes to waiting sessions (`nextWaiting`), the header counts menus and prompts, then sessions that asked something (`^Y N waiting, N asked`), the selected one's question shows in the bottom pane in place of its message box (`chatAsk`, `askLines`, `boxHidden`), a held one is answered there (held.go, menu.go) and ccs selects it when you're idle (`autoSelect`)
 - one ccs doesn't hold is answered in its tab (Enter opens it).
 - While something holds prompts, the pane never draws a question from the transcript (`askLines`, and the status line's "answer it in its tab") within `heldGrace` (1s) of its wait beginning, or `heldClaimGrace` (3s) of this ccs taking the hold (see 1) (see 2) or of its held prompt leaving the list (see 3)
   - nor, for a prompt ccs answered itself, for as long as the status still reports that same wait (see 4)
@@ -38,8 +38,8 @@ read_before: changing statuses, waiting questions, auto-focus, notifications, th
 
 ## Stuck sessions
 
-- `stuckTurn` / `isStuck` (`stuck.go`): a running session that can't go on by itself though it asks nothing, by triage's rule (`mcp.StuckOf`; see [triage.md](triage.md)): a red `!` state (`stuckGlyph`, `stuckColour`), Tab's `attentionStuck` after `attentionAsked`, `needsHalted` rows in ^T Y, `N stuck` in the header and the away popup's count
-- `stuckShort` goes on its grey row (how long the command has run, or the error in words) and `stuckText` in ^T Y
+- `stuckTurn` / `isStuck` (`stuck.go`): a running session that can't go on by itself though it asks nothing, by triage's rule (`mcp.StuckOf`; see [triage.md](triage.md)): a red `!` state (`stuckGlyph`, `stuckColour`), Tab's `attentionStuck` after `attentionAsked`, `needsHalted` rows in ^Y, `N stuck` in the header and the away popup's count
+- `stuckShort` goes on its grey row (how long the command has run, or the error in words) and `stuckText` in ^Y
 - a wait it is in (menu, prompt, held question) comes first, and it comes before `waitAsked`: an error since the question is what matters now
 
 ## Auto-focus (^T A)
@@ -74,12 +74,12 @@ read_before: changing statuses, waiting questions, auto-focus, notifications, th
 - Each goes to the activity log.
 - Tests stub `notifyWrite`, `notifyMacRun` and `notifyRecordPath`
 
-## The needs-you screen (^T Y): needs.go
+## The needs-you screen (^Y): needs.go
 
-- One rule for ^T Y and ccs serve's page: mcp `needsyou.go`. `NeedSession.Group` / `Need` judge a session, `NeedPR` a PR (ready without auto-merge; or needing a fix with no owner and no running opener), `CompareNeeds` orders them. A question that leans on what was said before it ("OK to do that?", `leans`) brings that sentence along (`withContext`)
+- One rule for ^Y and ccs serve's page: mcp `needsyou.go`. `NeedSession.Group` / `Need` judge a session, `NeedPR` a PR (ready without auto-merge; or needing a fix with no owner and no running opener), `CompareNeeds` orders them. A question that leans on what was said before it ("OK to do that?", `leans`) brings that sentence along (`withContext`)
 - The groups in order: `NeedQuestion`, `NeedAsked`, `NeedLogin`, `NeedHalted`, `NeedMerge`, `NeedNoOwner`. A held question's wait is the session's own, so a holder taking it over doesn't make it new
 - PRs listed under two addresses show once in both (`github.RepeatedPRs`)
-- `needs.go` - the needs-you screen (^T Y, `openNeeds`, `closeNeeds`, `m.needs`, a `needsScreen`): everything waiting on the user in one list (`needsRows`), in that order.
+- `needs.go` - the needs-you screen (^Y, `openNeeds`, `closeNeeds`, `m.needs`, a `needsScreen`): everything waiting on the user in one list (`needsRows`), in that order.
 - Tab's `liveAttention` reads the same groups (`needGroup`), never a second rule
 - a finished session not read stays Tab's alone.
 - Longest waiting first within a group.
@@ -118,5 +118,5 @@ read_before: changing statuses, waiting questions, auto-focus, notifications, th
 - `uiState.Away` carries an unread one across it.
 - `awayStep`, after every message, puts it together once `lastScan` is known (`mcp.SummariseAway`; nothing shown unless `worthTelling`) and opens it when `awayBlocked` says nothing has the keyboard or a draft, giving up after `awayGiveUp`.
 - Its keys are `awayKey` (none for `updateKeyGrace` after it opens by itself)
-- ^T Y and ^L close it and do their own job.
+- ^Y and ^L close it and do their own job.
 - It is among `overPopups`' first `reportPopups`, which don't hold up an automatic update

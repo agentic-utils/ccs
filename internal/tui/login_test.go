@@ -62,7 +62,7 @@ func TestUnansweredTurnIsMarked(t *testing.T) {
 	}
 }
 
-// ^T Y lists the sessions a lapsed login stopped together, before the other
+// ^Y lists the sessions a lapsed login stopped together, before the other
 // stuck ones, each saying what to do, and what is left once it works again.
 func TestLapsedLoginsOnNeedsScreen(t *testing.T) {
 	m := stuckModel(t)

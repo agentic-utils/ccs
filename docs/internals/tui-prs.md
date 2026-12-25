@@ -158,8 +158,8 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 
 ## Marking and merging several PRs: prbatch.go
 
-- `prbatch.go` - marking ready PRs and merging them after one question, in ^O's PRs tab, the PR screen and the needs-you screen (^T Y).
-- Marks are `m.prMarks` (by address; dropped by `closePopup` and `closePRScreen`, unless ^T Y is open under them, `closeNeeds`, `y`, and `takeActInfo` once a PR has ended), set only by a key: ^O Space on an empty filter or ^X Space (`markPR`: `github.MergeReady`, ready whatever ccs depends says; a note says why not), ^X A (`markAllReady` over `markRows`, the rows shown whose Status is ready; none left to mark unmarks every PR, hidden ones too, and says so in a note)
+- `prbatch.go` - marking ready PRs and merging them after one question, in ^O's PRs tab, the PR screen and the needs-you screen (^Y).
+- Marks are `m.prMarks` (by address; dropped by `closePopup` and `closePRScreen`, unless ^Y is open under them, `closeNeeds`, `y`, and `takeActInfo` once a PR has ended), set only by a key: ^O Space on an empty filter or ^X Space (`markPR`: `github.MergeReady`, ready whatever ccs depends says; a note says why not), ^X A (`markAllReady` over `markRows`, the rows shown whose Status is ready; none left to mark unmarks every PR, hidden ones too, and says so in a note)
 - the PR screen Space on the list (`m` too, and in the pane, where Space scrolls) and ^X A (`M` still works, unlisted).
 - `hiddenMarks` is the marks a filter hides. They are never merged: `startBatch` leaves them out and the question lists them so, or, with nothing else marked, only a note says so. `y` leaves them marked
 - `markCell` draws `*` in the column after the cursor's, `markedText` the count in the tab label and the screen's title, `markHints` the line over `prActHints` (which leaves M out while there are marks).

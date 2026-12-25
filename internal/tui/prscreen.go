@@ -441,6 +441,13 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil // an unknown chord does nothing
 	}
+	if k == needsChord { // straight to the needs-you screen, or back to it under this one
+		m.closePRScreen()
+		if m.needs == nil {
+			m.toggleNeeds()
+		}
+		return m, nil
+	}
 	if strings.HasPrefix(k, "^t ") {
 		return m, nil
 	}

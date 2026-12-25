@@ -11,7 +11,7 @@ import (
 // turn ended on an API error, or it has been on one command, or without an
 // answer from Claude, far too long. The rule is triage's (mcp.StuckOf), so
 // the list and the orchestrators' notices agree. They have a red ! for their
-// state, count as needing you, and are stops of Tab's and rows of ^T Y after
+// state, count as needing you, and are stops of Tab's and rows of ^Y after
 // the sessions that asked something.
 
 func (m *model) stuckTurn(c transcript.Conversation) mcp.StuckTurn {

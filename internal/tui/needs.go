@@ -16,7 +16,7 @@ import (
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
-// The needs-you screen (^T Y, "you"): everything waiting on you in one list,
+// The needs-you screen (^Y, "you"): everything waiting on you in one list,
 // most pressing first (needsRows): questions and permission prompts, then
 // sessions whose last message asks something, then those a lapsed login
 // stopped (login.go) and the other stuck ones (stuck.go), all by Tab's own
@@ -343,7 +343,7 @@ func (m *model) needsGuard(msg tea.KeyMsg, prevKey time.Time) bool {
 		return false
 	}
 	switch k {
-	case "ctrl+p", "ctrl+n", "tab", "shift+tab", "ctrl+c":
+	case "ctrl+p", "ctrl+n", "tab", "shift+tab", "ctrl+c", "ctrl+y":
 		s.movedAt = time.Time{}
 		return false
 	}
@@ -386,8 +386,8 @@ func (m model) needsKey(k string, msg tea.KeyMsg) (model, tea.Cmd, bool) {
 		return m.prPopKey(k)
 	}
 	switch k {
-	case "^t y":
-		m.closeNeeds(true)
+	case needsChord:
+		m.toggleNeeds()
 		return m, nil, true
 	case "ctrl+c", "ctrl+g", "ctrl+l", "ctrl+r", "ctrl+z":
 		return m, nil, false
@@ -647,6 +647,20 @@ func (m model) needsHints() []string {
 	return slices.Insert(pairs, 2, own...)
 }
 
+// needsChord is ^Y as the key handling sees it: ^T Y, its key before, which
+// still works and is shown nowhere.
+const needsChord = "^t y"
+
+// toggleNeeds is ^Y: open the screen, or close it on its row's session.
+func (m *model) toggleNeeds() {
+	if m.needs != nil {
+		m.closeNeeds(true)
+		return
+	}
+	stats.Record("tui.needs_you", stats.Key)
+	m.openNeeds()
+}
+
 // needsShortcuts is the ? help while the screen is open.
 func (m model) needsShortcuts() [][2]string {
 	out := [][2]string{{"", "needs you"},
@@ -686,7 +700,7 @@ func (m model) needsShortcuts() [][2]string {
 		add("pgup/dn", "scroll its conversation")
 	}
 	add(keyEsc, "leave the box or menu, then the screen, back to the session you were on")
-	add("^T Y", "close it, staying on this one's session")
+	add("^Y", "close it, staying on this one's session")
 	add("^G", "every open PR of yours")
 	add("?", "this help")
 	add("^C", "quit")

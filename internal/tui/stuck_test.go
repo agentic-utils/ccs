@@ -74,7 +74,7 @@ func TestStuckSessionsNeedYou(t *testing.T) {
 	}
 }
 
-// ^T Y lists them after the questions, the longest stuck first, with what
+// ^Y lists them after the questions, the longest stuck first, with what
 // happened.
 func TestStuckOnNeedsScreen(t *testing.T) {
 	m := stuckModel(t)

@@ -7,7 +7,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
 
 ## Which key does what, and the rule
 
-- Keys follow Claude Code's prompt: in a text box (the search, the message box) every Ctrl letter edits text as it does there (^A/^E start/end, ^K/^U kill to end/start, ^W kill word, ^Y paste back, Alt+B/F words; `editKey` adds the ^Y the text box lacks).
+- Keys follow Claude Code's prompt: in a text box (the search, the message box) every Ctrl letter edits text as it does there (^A/^E start/end, ^K/^U kill to end/start, ^W kill word, Alt+B/F words), but for putting back what was cut, which is Alt+Y (`editKey`) since ^Y opens the needs-you screen; ^Y never pastes, whatever was cut.
 - ccs's own actions are chords, Claude Code's own pattern for app actions, under two prefixes (`chordX`, `chordT`, `chording()`; `k = "^x <key>"` or `"^t <letter>"`; the second key may be held with Ctrl, so ^X ^S is ^X S and ^T ^A is ^T A, except ^X ^C, which interrupts (^X C is the closed fold); an unknown chord does nothing, never edits text, and ^T never edits a box).
 - ^X then a key acts on the selected session:
   - ^X C closed (the closed sessions under the selected session's fold)
@@ -47,7 +47,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
   - ^T S steps (show every turn's steps in the preview, `steps.go`)
   - ^T U user account
   - ^T V Remote Control (see 2)
-  - ^T Y needs you (one list of everything waiting on you, `needs.go`)
+  - ^T Y, the needs-you screen's key before ^Y, still works and is shown nowhere
   - ^T Z the bin (`binpopup.go`: `openBin`, `binKey`; Enter is `bringBack`, as ^Z)
   - (1) idle sessions onto a newer Claude Code
     - K starts no word of its name: it was released in v0.307.0 as "keep current", A and R were taken, and moving a released key costs more than the mismatch
@@ -58,6 +58,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
   - ^R refresh
   - ^L changelog log
   - ^O open (the session's popup: PRs, lists to read, links, artifacts)
+  - ^Y needs you, one list of everything waiting on you (`needs.go`; `needsChord`: key handling sees it as ^T Y, so no box or menu takes it as text), from wherever ^G opens and over ^G and ^O; again closes it (see 1)
   - ^G the PR screen, every open PR of yours (see 1)
   - ^F fork
   - ? help on an empty search or message box
@@ -67,10 +68,10 @@ read_before: changing any key, chord, hint, --help or ? popup entry
   - Alt+←/→ back / forward through the sessions selected (only on an empty box, as ?; with text they move by word)
   - ^Z undo the last change made without asking (history.go) (no End or Home: Mac keyboards lack them, and in a box they move the cursor)
   - Alt+↑/↓ move a pinned session
-  - (1) board.go, prscreen.go
-    - a single key by the maintainer's choice, not a ^T chord: it is the view reached for most across sessions, so it takes one press.
+  - (1) board.go, prscreen.go; needs.go
+    - single keys by the maintainer's choice, not ^T chords: they are the two views reached for most across sessions, so each takes one press.
     - ^G edits nothing in ccs's boxes, which have no external editor, the action Claude Code's prompt binds it to
-    - the action it held went to a chord in d751010, and it is the one exception to "every action added since has been a chord"
+    - the action it held went to a chord in d751010, and these two are the only exceptions to "every action added since has been a chord"
   - (2) `tabNext`, by urgency over `attention`'s tiers: a question ccs holds or a menu or prompt in its tab (`needsYou`), then an idle session whose last message asks something (`waitAsked`), then a stuck one (`isStuck`), then a done one not read (see a), then a session with a PR ready to merge (`attentionReady`: `prCounts`' `PRReady`, the PRS column's ✓), then one with any other open PR (see b), live or exited
     - (a) the cyan ●: live, `liveGroup` 2, `unseen`, not `viewing`
       - an exited session has no circle so isn't a stop
@@ -99,12 +100,13 @@ read_before: changing any key, chord, hint, --help or ? popup entry
 
 ## Why some actions are single keys
 
-- Why some actions are single keys and others chords: the text boxes edit like Claude Code's prompt, so ^A ^B ^E ^H ^K ^U ^W ^Y edit text, and ^M ^I ^[ are Enter, Tab and Esc.
+- Why some actions are single keys and others chords: the text boxes edit like Claude Code's prompt, so ^A ^B ^E ^H ^K ^U ^W edit text, and ^M ^I ^[ are Enter, Tab and Esc.
 - That leaves only a few Ctrl letters that edit nothing (^C ^L ^O ^R ^S ^V), so most actions have to be chords.
 - ^T is a prefix rather than a key of its own: Claude Code binds it to its todo list, not to editing, and one prefix makes room for every view and setting
 - ^X alone ran out of letters.
-- The current single keys are what was left over: when the boxes moved to Claude Code's editing keys (d751010), the actions on keys that clashed (^A ^E ^G ^T ^U ^W) became chords and the rest kept their key, and every action added since has been a chord, but one: ^G, the PR screen (board.go, prscreen.go), is a single key because the maintainer asked for it at one press, as the view reached for most across sessions.
+- The current single keys are what was left over: when the boxes moved to Claude Code's editing keys (d751010), the actions on keys that clashed (^A ^E ^G ^T ^U ^W) became chords and the rest kept their key, and every action added since has been a chord, but two: ^G, the PR screen (board.go, prscreen.go), and ^Y, the needs-you screen (needs.go), are single keys because the maintainer asked for them at one press, as the views reached for most across sessions.
 - ^G edits nothing in ccs's boxes (Claude Code's prompt uses it for an external editor, which ccs has none of), so it costs no editing key.
+- ^Y does cost one: Claude Code's prompt pastes back what was cut on it. That moved to Alt+Y (key layout 5), rather than have ^Y mean one thing or the other by what was cut.
 - That history left ^D (delete) a single key while ^X P (pin) was a chord, so delete moved to ^X D, which frees ^D to delete forward in the boxes again.
 - ^F (fork) still takes over the text box's forward-a-character.
 - Don't add a single key just because a Ctrl letter looks free

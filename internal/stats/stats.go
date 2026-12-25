@@ -111,7 +111,7 @@ var Registry = []Info{
 	{"tui.decisions", "^T D: open the decisions screen"},
 	{"tui.decision_back", "^X B: send a decision back"},
 	{"tui.decision_session", "go to a decision's session (Enter on it)"},
-	{"tui.needs_you", "^T Y: open the needs-you screen, everything waiting on you in one list"},
+	{"tui.needs_you", "^Y: open the needs-you screen, everything waiting on you in one list"},
 	{"tui.usage", "^T E: open the usage popup, where the Claude allowance goes"},
 	{"tui.next_waiting", "Tab while something waits: select the next session waiting on you"},
 	{"tui.next_pr", "Tab with nothing waiting: select the next session with a PR ready to merge, else an open PR"},

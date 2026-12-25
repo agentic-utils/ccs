@@ -93,7 +93,7 @@ func TestTabHint(t *testing.T) {
 	m := waitModel(t)
 	m.width, m.height = 160, 40
 	m.sortList()
-	if head := strip2(strings.Split(m.View(), "\n")[0]); strings.Contains(head, "tab ") || strings.Contains(head, "^T Y") {
+	if head := strip2(strings.Split(m.View(), "\n")[0]); strings.Contains(head, "tab ") || strings.Contains(head, "^Y") {
 		t.Errorf("nothing waits: no Tab hint, no usage key: %q", head)
 	}
 	m = tabModel(t)

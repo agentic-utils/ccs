@@ -689,7 +689,7 @@ func TestMergeWaitSaysSoOnEveryScreen(t *testing.T) {
 			m.width, m.height = 120, 40
 			return m
 		},
-		"^T Y": func(t *testing.T) model {
+		"^Y": func(t *testing.T) model {
 			m, _ := needsModel(t, &at)
 			m, _ = chordT(m, "y")
 			for range 20 {

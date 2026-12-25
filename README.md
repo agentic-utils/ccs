@@ -6,7 +6,7 @@
 
 Launch, watch, search and resume your coding CLI sessions across [Claude Code](https://claude.ai/claude-code), [Codex](https://github.com/openai/codex), and [Antigravity CLI (`agy`)](https://antigravity.google).
 
-![Demo: an orchestrator at the top of the list with every other session under it as a tree, a sub-orchestrator and its workers among them and the closed ones folded into its last line, each running session's state shown by a symbol and colour (» waiting, ◐ busy, ○ idle), its children's PRs, each child's under its name with marks, titles and statuses in columns, todos and ideas as tabs of the ^O popup, open ones drawn ☐ and finished ones folded into one line, a worker's handover, the ^T Y screen listing everything that needs you, a question answered there from its menu and the next row, a PR ready to merge, selected after it, the Working… line, a worker's PRs tab, the ^G PR screen with every open PR grouped ready, needs you, waiting and draft on the left and the selected PR on the right, following the selection: its details, description and conversation, then with Tab its diff as one coloured stream, n to the next file and ] to the next change, and a asking y/n before approving, a turn's tool calls folded into a dim 3 steps › line and shown with ^T S, and a search highlighting its hits in a preview with coloured code](demo.gif)
+![Demo: an orchestrator at the top of the list with every other session under it as a tree, a sub-orchestrator and its workers among them and the closed ones folded into its last line, each running session's state shown by a symbol and colour (» waiting, ◐ busy, ○ idle), its children's PRs, each child's under its name with marks, titles and statuses in columns, todos and ideas as tabs of the ^O popup, open ones drawn ☐ and finished ones folded into one line, a worker's handover, the ^Y screen listing everything that needs you, a question answered there from its menu and the next row, a PR ready to merge, selected after it, the Working… line, a worker's PRs tab, the ^G PR screen with every open PR grouped ready, needs you, waiting and draft on the left and the selected PR on the right, following the selection: its details, description and conversation, then with Tab its diff as one coloured stream, n to the next file and ] to the next change, and a asking y/n before approving, a turn's tool calls folded into a dim 3 steps › line and shown with ^T S, and a search highlighting its hits in a preview with coloured code](demo.gif)
 
 ## Supported CLIs
 
@@ -56,7 +56,7 @@ Type to search; the preview shows the selected conversation. The keys you need f
 - `↑/↓` - move through the list
 - `Enter` - resume the session, or go to its tab when it's already open
 - `Tab` - the next session that needs you (a question, a permission prompt, a finished reply)
-- `Ctrl+T Y` - everything that needs you, in one list to answer, reply to or merge from
+- `Ctrl+Y` - everything that needs you, in one list to answer, reply to or merge from
 - `Ctrl+X` then a letter acts on the selected session; `Ctrl+T` then a letter opens a view, setting or tool
 - `?` - every key that works right now
 - `Ctrl+C` - quit
@@ -75,7 +75,7 @@ The full list of flags and keys is in [Usage](docs/usage.md).
 - Use ccs from a browser on this Mac or your phone ([Browser](docs/browser.md), [Using ccs remotely](docs/remote.md))
 - See which sessions use up your Claude allowance, and whether it lasts until it resets ([Sessions](docs/sessions.md#where-your-claude-allowance-goes))
 - Shrink bloated conversation files losslessly ([Pruning](docs/pruning.md))
-- One screen (`Ctrl+T Y`) listing everything that waits on you, to answer, reply to or merge from ([Keybindings](docs/usage.md#keybindings))
+- One screen (`Ctrl+Y`) listing everything that waits on you, to answer, reply to or merge from ([Keybindings](docs/usage.md#keybindings))
 - A searchable record of what you and your agents decided, with the options and the reasons (`Ctrl+T D`, [Keybindings](docs/usage.md#keybindings))
 - A PR screen (`Ctrl+G`) to read, diff and review every open PR of yours ([Keybindings](docs/usage.md#keybindings))
 - Updates itself from signed releases ([Features](docs/features.md))

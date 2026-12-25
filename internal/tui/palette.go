@@ -67,6 +67,7 @@ func paletteSeq(label string) []tea.KeyMsg {
 		"^L":       {Type: tea.KeyCtrlL},
 		"^O":       {Type: tea.KeyCtrlO},
 		"^G":       {Type: tea.KeyCtrlG},
+		"^Y":       {Type: tea.KeyCtrlY},
 		"^F":       {Type: tea.KeyCtrlF},
 		"^S":       {Type: tea.KeyCtrlS},
 		"ctrl+b":   {Type: tea.KeyCtrlB},

@@ -34,7 +34,7 @@ Every launch path (`ccs serve`, the `launch_session` tool, `ccs launch`) passes 
 
 It's built for a phone and has no scripts at all.
 
-- **Needs you:** the sessions page starts with the list `Ctrl+T Y` shows in ccs, the same entries in the same order: questions and permission prompts, sessions that asked you something, sessions a lapsed login stopped, other stuck sessions, PRs ready to merge, and PRs in trouble that no running session has. The longest waiting is first in each.
+- **Needs you:** the sessions page starts with the list `Ctrl+Y` shows in ccs, the same entries in the same order: questions and permission prompts, sessions that asked you something, sessions a lapsed login stopped, other stuck sessions, PRs ready to merge, and PRs in trouble that no running session has. The longest waiting is first in each.
   - A card says what is wanted and for how long. Tap a session to read it, and with `--allow-write` to answer its question or send it a message. A question ccs doesn't hold says to answer it at the Mac.
   - A PR opens on GitHub: nothing is merged from here. The page says so when `ccs watch` isn't running or its PR status is over 15 minutes old.
   - The bar on every page counts the same list, and once you've answered something the page links to what else needs you.

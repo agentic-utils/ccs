@@ -432,7 +432,7 @@ type model struct {
 	// from ccs prs's list, with the selected one's page.
 	prScr         *prScreen
 	usage         usageState               // ^T E (usage.go): where the Claude allowance goes
-	needs         *needsScreen             // ^T Y (needs.go): everything waiting on you, in the sidebar's place
+	needs         *needsScreen             // ^Y (needs.go): everything waiting on you, in the sidebar's place
 	prDiffView    bool                     // the screen's right pane shows the diff, not the conversation (Tab), kept while ccs runs
 	prPosting     string                   // the PR a review post is running on (prreview.go)
 	prPages       map[string]*prPageState  // each PR's page as read this run (prscreen.go)
@@ -3128,6 +3128,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case (k == "ctrl+x" || k == "ctrl+t") && !m.prompting() && !slices.ContainsFunc(m.overPopups(), func(p popup) bool { return p.open }):
 			m.chordX, m.chordT = k == "ctrl+x", k == "ctrl+t"
 			return m, nil
+		case k == "ctrl+y": // the needs-you screen in one press: ^T Y, which still works, by its own key
+			k = needsChord
 		case m.noChord(k): // the key after it is still the chord's: never typed, never an answer
 			m.chordOff = true
 			return m, nil
@@ -3184,9 +3186,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m = mm // text for a box out of focus has focused it
 		}
-		if k == "^t y" && !m.prompting() && !m.acctOpen && !m.popupOpen() {
-			stats.Record("tui.needs_you", stats.Key)
-			m.openNeeds()
+		if k == needsChord && !m.prompting() && !m.acctOpen && (m.helpOpen || !m.popupOpen()) {
+			m.helpOpen = false
+			m.toggleNeeds()
 			return m, nil
 		}
 		if k == "^t e" && !m.prompting() && !m.acctOpen && !m.popupOpen() {
@@ -4300,9 +4302,10 @@ func (m model) overPopups() []popup {
 var keyRule = []string{
 	"single keys act now and leave nothing behind; a chord changes something",
 	"that stays: ^X then a key for the selected session, ^T then a letter for",
-	"views and tools. One ^Z can take back happens at once; one it can't asks",
-	"first (not ^X ^C, ctrl+b and ^X S, Claude Code's own keys for a running",
-	"turn, which don't ask, nor ^X R: a restart resumes the same conversation)",
+	"views and tools (the two used most have one key: ^Y what needs you, ^G your",
+	"PRs). One ^Z can take back happens at once; one it can't asks first (not",
+	"^X ^C, ctrl+b and ^X S, Claude Code's own keys for a running turn, which",
+	"don't ask, nor ^X R: a restart resumes the same conversation)",
 }
 
 // Compact key labels, shared by every hint so they stay consistent.
@@ -4445,7 +4448,6 @@ func (m model) shortcuts() [][2]string {
 
 	group("^T then a letter: view and tools")
 	add(true, "^T E", "where your Claude allowance goes, and if it lasts")
-	add(true, "^T Y", "all that needs you in one list, to answer, reply to or merge")
 	add(true, "^T Z", "the bin: bring back a deleted conversation, or an original")
 	add(sessions.CanOpenTabs(), "^T O", "open the orchestrator, setting one up if there is none")
 	add(sessions.CanOpenTabs(), "^T J", "put the tabs of live sessions in list order (iTerm needs its Python API on)")
@@ -4482,6 +4484,7 @@ func (m model) shortcuts() [][2]string {
 
 	group("ccs")
 	add(true, "^R", "refresh sessions, PRs and allowance now; check for an update")
+	add(true, "^Y", "all that needs you in one list, to answer, reply to or merge")
 	add(true, "^G", "the PR screen: your open PRs, their conversations and changed code")
 	add(true, keyTab, "needs you (question, asked, stuck, unread), then ready PRs, open PRs")
 	add(true, keyBackTab, "the same, backwards")
@@ -4542,10 +4545,11 @@ func togglesFit(width int, title, toggles string, pairs []string, keep int) bool
 // chordXPairs and chordTPairs are the hints while ^X or ^T waits for its
 // second key: each key and what it does, never a mode's on/off (that shows
 // when no chord is pending). Every "^x <key>" and "^t <letter>" Update
-// handles is in its list, in order; TestEveryChordHasAHint checks it.
+// handles is in its list, in order, but ^T Y, which is ^Y now;
+// TestEveryChordHasAHint checks it.
 var (
 	chordXPairs = []string{switchLetter, "another agent", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "close", "N", "new", "O", "its tab", "P", "pin", "R", "restart", "S", "send now", "W", "hand over", "X", "prune", "^C", "interrupt"}
-	chordTPairs = []string{"A", "auto-focus", "B", "web UI", "C", "copy reply", "D", "decisions", "E", "use of Claude", "F", "commands", "H", "while away", "I", "auto-update", "J", "tab order", "K", "auto-restart", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "R", "notify", "S", "steps", "U", "account", "V", "remote, web", "W", "list width", "Y", "needs you", "Z", "bin"}
+	chordTPairs = []string{"A", "auto-focus", "B", "web UI", "C", "copy reply", "D", "decisions", "E", "use of Claude", "F", "commands", "H", "while away", "I", "auto-update", "J", "tab order", "K", "auto-restart", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "R", "notify", "S", "steps", "U", "account", "V", "remote, web", "W", "list width", "Z", "bin"}
 )
 
 // chordHint is the hint for a pending chord: its prefix, then what each
@@ -4856,7 +4860,7 @@ func (m model) topRows(width int) []string {
 	}
 	// Each state with its key in front, in bold, as the hints read.
 	key := func(k string) string { return "\033[1m" + k + "\033[22m " }
-	var onYou []string // what ^T Y lists of the sessions
+	var onYou []string // what ^Y lists of the sessions
 	if n := m.headerWaiting(); n > 0 {
 		onYou = append(onYou, fmt.Sprintf("%d waiting", n))
 	}
@@ -4867,7 +4871,7 @@ func (m model) topRows(width int) []string {
 		onYou = append(onYou, fmt.Sprintf("%d stuck", n))
 	}
 	if len(onYou) > 0 && m.needs == nil { // they sort first in the list, held ones selected for you
-		status += " · " + key("^T Y") + strings.Join(onYou, ", ")
+		status += " · " + key("^Y") + strings.Join(onYou, ", ")
 	}
 	if u := m.undoHint(); u != "" { // in the title: it outlasts the hints and toggles on a narrow terminal
 		status += " · " + key("^Z") + u
@@ -4922,7 +4926,7 @@ func (m model) topRows(width int) []string {
 	if h := m.headerHint(); h != "" {                       // Tab is only for the sessions that need you, then PRs
 		pairs = append([]string{keyTab, h}, pairs...)
 		if len(onYou) == 0 { // else the count names it
-			pairs = slices.Insert(pairs, 2, "^T Y", "list them")
+			pairs = slices.Insert(pairs, 2, "^Y", "list them")
 		}
 	}
 	if m.prompting() { // a prompt has the keys, and names them beside it
@@ -5587,7 +5591,8 @@ type settings struct {
 // switching agent (^X Z for a day) to ^X A.
 // 3: interrupting a busy session moved from Esc in its message box to ^X Esc.
 // 4: interrupting moved again, from ^X Esc to ^X ^C (Ctrl held for both).
-const keyLayout = 4
+// 5: needs you moved from ^T Y to ^Y, and putting back cut text from ^Y to Alt+Y.
+const keyLayout = 5
 
 // keysMoved says, for each layout after the first (keysMoved[n-2] for
 // layout n), where the keys it moved went.
@@ -5595,6 +5600,7 @@ var keysMoved = []string{
 	"views and tools are ^T now (^T L list, ^T V remote, ^T A auto-focus…); ^X A another agent, ^X S send now",
 	"Esc only leaves the message box, never interrupting a busy session",
 	"^X ^C (Ctrl held for both) interrupts a busy session; ^X Esc only cancels the chord, and ^X C is the closed fold",
+	"^Y lists what needs you (was ^T Y); in a text box, Alt+Y puts back what you cut (was ^Y)",
 }
 
 // keysMovedNote is the grey note an install told about layout `from` sees
@@ -5690,8 +5696,8 @@ func (m *model) refreshNow() tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-// killed is what ^K, ^U or ^W last deleted in any text box, for ^Y to put
-// back, as in Claude Code's prompt (the text box has the rest of its keys).
+// killed is what ^K, ^U or ^W last deleted in any text box, for Alt+Y to
+// put back. Claude Code's prompt has that on ^Y, which is needsChord's here.
 var killed string
 
 // fitBox is in drawn w cells wide: text longer than that scrolls so the
@@ -5735,7 +5741,8 @@ const (
 	boxRowMin = 12
 )
 
-// editKey passes a message to a text box, adding Claude Code's ^Y.
+// editKey passes a message to a text box, adding Alt+Y, which puts
+// back what was last cut.
 func editKey(in textinput.Model, msg tea.Msg) (textinput.Model, tea.Cmd) {
 	k, ok := msg.(tea.KeyMsg)
 	if !ok {
@@ -5743,7 +5750,7 @@ func editKey(in textinput.Model, msg tea.Msg) (textinput.Model, tea.Cmd) {
 	}
 	before, pos := []rune(in.Value()), in.Position()
 	switch k.String() {
-	case "ctrl+y":
+	case "alt+y":
 		if killed != "" {
 			in.SetValue(string(before[:pos]) + killed + string(before[pos:]))
 			in.SetCursor(pos + len([]rune(killed)))

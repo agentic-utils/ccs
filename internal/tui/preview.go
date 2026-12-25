@@ -1068,7 +1068,7 @@ func buildPreviewRange(conv transcript.Conversation, query string, width int, st
 			for _, b := range blocks {
 				if b.Body == "" {
 					line := transcript.Truncate("▸ "+b.From+" · "+b.Note, max(width-2, 20))
-					msgLines = append(msgLines, "\033[90m"+marker+" "+highlight(line, query)+"\033[0m", "")
+					msgLines = append(append(msgLines, dimNote(marker, highlight(line, query), width)...), "")
 					continue
 				}
 				head := fmt.Sprintf("\033[36m%s From %s\033[0m", marker, b.From)
@@ -1104,7 +1104,7 @@ func buildPreviewRange(conv transcript.Conversation, query string, width int, st
 			lastShown, lastRole = i, ""
 			continue
 		}
-		// note draws one dim line; consecutive notes stack without blank lines.
+		// note draws one dim note; consecutive notes stack without blank lines.
 		note := func(line string) {
 			if lastRole == "harness" && lastShown == i-1 {
 				msgLines = msgLines[:len(msgLines)-1]
@@ -1112,7 +1112,7 @@ func buildPreviewRange(conv transcript.Conversation, query string, width int, st
 					stamps[len(stamps)-1].line--
 				}
 			}
-			msgLines = append(msgLines, "\033[90m"+marker+" "+line+"\033[0m", "")
+			msgLines = append(append(msgLines, dimNote(marker, line, width)...), "")
 			lastShown, lastRole = i, "harness"
 		}
 		if ev, ok := transcript.ChannelParts(msg.Text); ok && msg.Role == "channel" {
@@ -1227,6 +1227,27 @@ func buildPreviewRange(conv transcript.Conversation, query string, width int, st
 	}
 
 	return msgLines, stamps, next
+}
+
+// dimNote draws a one-line note dim, after marker. It is already cut to
+// the pane; in a pane wider than prosePane it wraps there, so a narrower
+// measure never costs it words.
+func dimNote(marker, line string, width int) []string {
+	pieces := []string{line}
+	if p := prosePane(width); p < width {
+		pieces = strings.Split(ansi.Wrap(line, p-2, ""), "\n")
+	}
+	if len(pieces) == 1 {
+		return []string{"\033[90m" + marker + " " + line + "\033[0m"}
+	}
+	spaced := softBreaks(line, pieces)
+	for i, l := range carryStyles(pieces) {
+		pieces[i] = softMark(spaced[i]) + "\033[90m  " + l + "\033[0m"
+		if i == 0 {
+			pieces[i] = "\033[90m" + marker + " " + l + "\033[0m"
+		}
+	}
+	return pieces
 }
 
 // queuedLines draws the messages a busy session has queued and not taken in
@@ -2285,6 +2306,7 @@ func renderAskAnswer(a transcript.Ask, width int) []string {
 // ask_question ccs keeps as an Ask too. One answered from ccs through its
 // hook says so, as a Claude one allowed by the hook does.
 func renderAskAnswerBy(a transcript.Ask, who string, width int) []string {
+	width = prosePane(width)
 	title, lines := transcript.AskAnswerText(a, who)
 	hook := a.HookAllowed || a.InCCS // AskAnswerText's last line says so
 	out := []string{askDim + "●\033[0m " + title}
@@ -2593,6 +2615,17 @@ func sessionStats(conv transcript.Conversation) []string {
 	return lines
 }
 
+// proseWidth is the most columns ordinary text (replies, what the user typed,
+// lists, quotes, headings, notes, the words of a question) takes before it
+// wraps, however wide the pane: longer lines are tiring to read. Code,
+// drawings, tables and tool calls keep the pane's width.
+const proseWidth = 100
+
+// prosePane is the width to lay a message's ordinary text out for in a pane
+// width wide: past the two-column indent and the last column, kept free, it
+// leaves proseWidth. A narrower pane is unchanged.
+func prosePane(width int) int { return min(width, proseWidth+3) }
+
 // maxCodeLines is the longest fenced code block (a diff, a log) shown inline;
 // longer ones collapse to a one-line summary unless the search matches inside
 // or the block is a drawing (looksLikeDrawing).
@@ -2688,14 +2721,18 @@ func bodyLines(text, query string, width int) []string {
 		}
 		// Reset fully so carryStyles retains only the active match.
 		styled := expandTabs(strings.ReplaceAll(p.highlight(text), "\033[49;39m", "\033[0m"))
+		lines, marks := strings.Split(styled, "\n"), []string(nil)
 		if width > 12 {
-			styled = ansi.Wrap(styled, width-2, "")
+			lines, marks = wrapSource(lines, strings.Split(text, "\n"), width)
 		}
-		lines := carryStyles(strings.Split(styled, "\n"))
+		lines = carryStyles(lines)
 		for i := range lines {
 			// Restore the highlight terminator that userRows uses to
 			// reapply its background after each match and wrapped line.
 			lines[i] = "  " + strings.ReplaceAll(lines[i], "\033[0m", "\033[49;39m")
+			if marks != nil {
+				lines[i] = marks[i] + lines[i]
+			}
 		}
 		return lines
 	} else if p != nil {
@@ -2800,7 +2837,11 @@ func bodyLines(text, query string, width int) []string {
 			out = append(out, indent+styled)
 			continue
 		}
-		wrapped := strings.Split(ansi.Wrap(styled, width-len(indent)-hangW-1, ""), "\n")
+		wrapAt := prosePane(width)
+		if inCode {
+			wrapAt = width
+		}
+		wrapped := strings.Split(ansi.Wrap(styled, wrapAt-len(indent)-hangW-1, ""), "\n")
 		spaced := softBreaks(styled, wrapped)
 		for j, w := range carryStyles(wrapped) {
 			if j == 0 {
@@ -2811,6 +2852,35 @@ func bodyLines(text, query string, width int) []string {
 		}
 	}
 	return out
+}
+
+// wrapSource wraps a message drawn as written (a search match): styled is
+// its lines highlighted, text the same lines without codes. Code and tables
+// keep the pane's width, the rest prosePane's. marks holds each line's
+// soft-wrap mark, "" for a line of its own.
+func wrapSource(styled, text []string, width int) (lines, marks []string) {
+	inCode, inTable := false, false
+	for i, l := range styled {
+		t := strings.TrimSpace(text[i])
+		fence := strings.HasPrefix(t, "```")
+		if fence {
+			inCode = !inCode
+		}
+		inTable = !inCode && (inTable && tableRowLike(t) || i+1 < len(text) && tableStart(t, strings.TrimSpace(text[i+1])))
+		w := prosePane(width) - 2
+		if inCode || inTable {
+			w = width - 2
+		}
+		pieces := strings.Split(ansi.Wrap(l, w, ""), "\n")
+		lines = append(lines, pieces...)
+		marks = append(marks, "")
+		if len(pieces) > 1 {
+			for _, spaced := range softBreaks(l, pieces)[1:] {
+				marks = append(marks, softMark(spaced))
+			}
+		}
+	}
+	return lines, marks
 }
 
 var mdTableSep = regexp.MustCompile(`^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$`)

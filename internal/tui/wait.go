@@ -540,6 +540,7 @@ func joinDraft(draft, text string) string {
 // notHeldWhy). Neither is in the transcript as text until answered.
 func askLines(conv transcript.Conversation, width int, why string) []string {
 	width = max(width, 20)
+	prose := min(width, proseWidth)
 	header := func(left string) string {
 		right := "\033[90monly in its tab\033[0m"
 		if gap := width - ansi.StringWidth(left) - ansi.StringWidth(right); gap >= 2 {
@@ -562,11 +563,11 @@ func askLines(conv transcript.Conversation, width int, why string) []string {
 		if q.MultiSelect {
 			question += "  (pick any)"
 		}
-		out = append(append(out, wrapIndent("", "\033[1m", question, width)...), "")
+		out = append(append(out, wrapIndent("", "\033[1m", question, prose)...), "")
 		for j, o := range q.Options {
-			out = append(out, wrapIndent(fmt.Sprintf("  %d. ", j+1), "", transcript.CleanText(o.Label), width)...)
+			out = append(out, wrapIndent(fmt.Sprintf("  %d. ", j+1), "", transcript.CleanText(o.Label), prose)...)
 			if o.Description != "" {
-				out = append(out, wrapIndent("     ", "\033[90m", transcript.CleanText(o.Description), width)...)
+				out = append(out, wrapIndent("     ", "\033[90m", transcript.CleanText(o.Description), prose)...)
 			}
 		}
 	}
@@ -577,7 +578,7 @@ func askLines(conv transcript.Conversation, width int, why string) []string {
 		out = append(out, header("\033[1;"+amber+"mPermission\033[0m"))
 		out = append(out, wrapIndent("", "", "wants to use \033[1m"+conv.Pending.Name+"\033[0m "+toolSummary(conv.Pending.Input), width)...)
 	}
-	return append(append(out, paneRule(width)), wrapIndent("", "\033[90m", waitingLine(conv, why), width)...)
+	return append(append(out, paneRule(width)), wrapIndent("", "\033[90m", waitingLine(conv, why), prose)...)
 }
 
 // toolSummary is the part of a tool call's input a person would check first.

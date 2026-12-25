@@ -455,6 +455,7 @@ func (m model) menuLines(h mcp.HeldPrompt, width int, active bool) []string {
 		mn = newHeldMenu(h.ID)
 	}
 	width = max(width, 20)
+	prose := min(width, proseWidth)
 	qs := h.Questions
 	var lines []string
 	if mn.step >= len(qs) {
@@ -465,10 +466,10 @@ func (m model) menuLines(h mcp.HeldPrompt, width int, active bool) []string {
 		lines = append(lines, paneHeaderFor(h, fmt.Sprintf("\033[1mReview\033[0m \033[90m· %d %s\033[0m", len(qs), answers), width), paneRule(width))
 		for i, q := range qs {
 			num := fmt.Sprintf("%-3d", i+1)
-			lines = append(lines, wrapIndent(num, "\033[90m", q.Question, width)...)
-			lines = append(lines, wrapIndent("   → ", "\033[1m", mn.menuAnswer(i, q), width)...)
+			lines = append(lines, wrapIndent(num, "\033[90m", q.Question, prose)...)
+			lines = append(lines, wrapIndent("   → ", "\033[1m", mn.menuAnswer(i, q), prose)...)
 			if n := mn.notes[i]; n != "" {
-				lines = append(lines, wrapIndent("     note: ", "\033[90m", n, width)...)
+				lines = append(lines, wrapIndent("     note: ", "\033[90m", n, prose)...)
 			}
 		}
 		if active {
@@ -482,7 +483,7 @@ func (m model) menuLines(h mcp.HeldPrompt, width int, active bool) []string {
 		head = q.Header + " · " + head
 	}
 	lines = append(lines, paneHeaderFor(h, "\033[1;"+amber+"m"+head+"\033[0m", width))
-	lines = append(lines, wrapIndent("", "\033[1m", q.Question, width)...)
+	lines = append(lines, questionLines(q, width)...)
 	lines = append(lines, "")
 	above := len(lines)
 	// With previews, the options take a column of their own (side by side)
@@ -519,10 +520,10 @@ func (m model) menuLines(h mcp.HeldPrompt, width int, active bool) []string {
 	if len(qs) == 1 { // no review: say what Enter sends, with its note, as the review would
 		lines = append(lines, paneRule(width))
 		if mn.cursor < len(q.Options) || q.Multi {
-			lines = append(lines, wrapIndent("\033[90menter sends\033[0m → ", "\033[1m", mn.pending(q), width)...)
+			lines = append(lines, wrapIndent("\033[90menter sends\033[0m → ", "\033[1m", mn.pending(q), prose)...)
 		}
 		if nt := mn.notes[mn.step]; nt != "" {
-			lines = append(lines, wrapIndent("     note: ", "\033[90m", nt, width)...)
+			lines = append(lines, wrapIndent("     note: ", "\033[90m", nt, prose)...)
 		}
 	} else {
 		lines = append(lines, "")
@@ -551,6 +552,11 @@ func (m model) menuLines(h mcp.HeldPrompt, width int, active bool) []string {
 	}
 	keys = append(keys, keyEsc, "list")
 	return append(lines, paneHintsFit(width, keys...))
+}
+
+// questionLines is a question's own words, bold, in a box width wide.
+func questionLines(q mcp.HeldQuestion, width int) []string {
+	return wrapIndent("", "\033[1m", q.Question, min(width, proseWidth))
 }
 
 // optionLines is a question's options as menuLines draws them, ow wide:
@@ -614,7 +620,7 @@ func (mn *heldMenu) optionRows(q mcp.HeldQuestion, ow int, active bool) (lines [
 			lines = append(lines, descLines(q.Descriptions[i], indent, ow, 2)...)
 		}
 		if noteAt == i {
-			lines = append(lines, wrapIndent(indent+"note: ", "\033[90m", mn.notes[mn.step], ow)...)
+			lines = append(lines, wrapIndent(indent+"note: ", "\033[90m", mn.notes[mn.step], min(ow, proseWidth))...)
 		}
 		noteBox(i, indent)
 	}
@@ -631,7 +637,7 @@ func (mn *heldMenu) optionRows(q mcp.HeldQuestion, ow int, active bool) (lines [
 		boxEnd = len(lines) - 1
 	}
 	if noteAt == n {
-		lines = append(lines, wrapIndent(strings.Repeat(" ", 2+len(number(n)))+"note: ", "\033[90m", mn.notes[mn.step], ow)...)
+		lines = append(lines, wrapIndent(strings.Repeat(" ", 2+len(number(n)))+"note: ", "\033[90m", mn.notes[mn.step], min(ow, proseWidth))...)
 	}
 	noteBox(n, strings.Repeat(" ", 2+len(number(n))))
 	return lines, boxEnd
@@ -687,7 +693,7 @@ func (m model) previewView(h mcp.HeldPrompt, mn *heldMenu) (body []string, view 
 		return nil, 0, false
 	}
 	width := max(m.heldInner(), 20)
-	above := 2 + len(wrapIndent("", "\033[1m", q.Question, width))
+	above := 2 + len(questionLines(q, width))
 	ow, _ := previewColumns(width)
 	text, bw, rows, fits := m.previewFit(q, mn, width, above, len(mn.optionLines(q, ow, false)))
 	if !fits {
@@ -783,9 +789,16 @@ func besideColumn(left []string, width int, right []string) []string {
 }
 
 // descLines is an option's description: dim, wrapped to width after
-// indent, at most max lines, the last cut with "…" if there was more.
+// indent, at most most lines, the last cut with "…" if there was more. Past
+// proseWidth it wraps there and gets the lines to show as much as it would
+// at width.
 func descLines(text, indent string, width, most int) []string {
 	room := max(width-ansi.StringWidth(indent), 10)
+	if width > proseWidth {
+		cells := most * room
+		room = max(proseWidth-ansi.StringWidth(indent), 10)
+		most = (cells + room - 1) / room
+	}
 	wrapped := strings.Split(ansi.Wordwrap(text, room, " "), "\n")
 	cutMore := len(wrapped) > most
 	if cutMore {
@@ -844,6 +857,7 @@ func (mn *heldMenu) otherText() string {
 // menu's state only, never on active, so heldSplit's count agrees.
 func (mn *heldMenu) otherLines(prefix string, q mcp.HeldQuestion, width int, active bool) []string {
 	text := mn.otherText()
+	width = min(width, proseWidth)
 	focused := mn.editing == boxOther
 	if !focused {
 		if text == "" {
@@ -894,7 +908,7 @@ func menuBoxLines(mn *heldMenu, width int) []string {
 	}
 	val := []rune(mn.box.Value())
 	pos := min(max(mn.box.Position(), 0), len(val))
-	return fieldRows(prefix, val, pos, mn.box.Placeholder, width, true)
+	return fieldRows(prefix, val, pos, mn.box.Placeholder, min(width, proseWidth), true)
 }
 
 // noteBoxLines is the open note box as optionRows draws it, under the
@@ -904,7 +918,7 @@ func noteBoxLines(mn *heldMenu, indent string, width int) []string {
 	prefix := indent + "\033[90mnote\033[0m \033[1;" + amber + "m›\033[0m "
 	val := []rune(mn.box.Value())
 	pos := min(max(mn.box.Position(), 0), len(val))
-	return fieldRows(prefix, val, pos, mn.box.Placeholder, width, true)
+	return fieldRows(prefix, val, pos, mn.box.Placeholder, min(width, proseWidth), true)
 }
 
 // fieldRows draws text val after prefix soft-wrapped to width, at most

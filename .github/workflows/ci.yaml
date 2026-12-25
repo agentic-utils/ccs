@@ -14,7 +14,7 @@ on:
         type: boolean
         default: false
 
-# One run at a time, tests included, so releases go out in the order of the
+# One run at a time, any tests included, so releases go out in the order of the
 # merges: a newer merge whose tests finish first would otherwise release the
 # older one's commits and leave its run nothing to tag. Never cancel a run
 # under way (half-tagged / half-pushed Homebrew tap). GitHub keeps only the
@@ -24,11 +24,84 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Whether the merge queue has already passed this very commit. The queue
+  # tests the merge commit it then moves main to, so it's the same commit id,
+  # and so the same code, tests and workflow files. Only a merge_group run
+  # counts, which nothing but the queue starts. Anything else (a push that
+  # bypassed the queue, a run by hand, an answer GitHub didn't give) leaves
+  # this false, and the tests run here before the release.
+  queue:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      passed: ${{ steps.check.outputs.passed }}
+    steps:
+      - name: Look for the queue's passed run of this commit
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          passed=false
+          for pause in 0 5 10 15; do
+            sleep "$pause"
+            runs=$(gh api "repos/$REPO/actions/workflows/test.yaml/runs?event=merge_group&head_sha=$SHA" --jq '
+              .workflow_runs[]
+              | select(.event == "merge_group" and .head_sha == env.SHA)
+              | select(.path == ".github/workflows/test.yaml")
+              | select(.head_branch | startswith("gh-readonly-queue/main/"))
+              | "\(.id) \(.status) \(.conclusion)"') || runs=""
+            echo "Queue runs of $SHA: ${runs:-none}"
+            id=$(awk '$2 == "completed" && $3 == "success" { print $1; exit }' <<<"$runs")
+            if [ -n "$id" ]; then
+              result=$(gh api "repos/$REPO/actions/runs/$id/jobs" --jq '.jobs[] | select(.name == "test") | .conclusion') || result=""
+              echo "Its test check: ${result:-unknown}"
+              if [ "$result" = "success" ]; then passed=true; fi
+              break
+            fi
+            # The queue merges on the check, a moment before its run ends; and
+            # GitHub may not have answered. Ask again for either.
+            if ! awk '$2 != "completed" { going = 1 } END { exit !going }' <<<"$runs"; then break; fi
+          done
+          echo "passed=$passed" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: queue
+    if: ${{ !cancelled() && needs.queue.outputs.passed != 'true' }}
     uses: ./.github/workflows/test.yaml
 
+  # Only main's runs can save a cache that pull requests and the queue read,
+  # so this keeps one for test.yaml's jobs. It builds only when there is none
+  # for this Go version and go.sum.
+  cache:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/go
+        id: go
+      - name: Build what the tests build
+        if: steps.go.outputs.cache-hit != 'true'
+        run: |
+          go build -o ccs .
+          go test -run '^$' ./internal/tui
+          go test -race -cover -run '^$' ./...
+      - uses: actions/cache/save@v6
+        if: steps.go.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ steps.go.outputs.cache-key }}
+
   release:
-    needs: test
+    needs: [queue, test]
+    # The tests passed: here, or in the queue with this run's skipped for it.
+    if: >-
+      ${{ !cancelled() && (needs.test.result == 'success' ||
+      (needs.test.result == 'skipped' && needs.queue.outputs.passed == 'true')) }}
     runs-on: ubuntu-latest
     # Holds RELEASE_SIGNING_KEY; only main may use it.
     environment: release
@@ -91,6 +164,11 @@ jobs:
         if: steps.gate.outputs.release == 'true'
         with:
           go-version: "1.25"
+          # A cache of its own, which only this job saves: it builds for every
+          # target in .goreleaser.yaml.
+          cache-dependency-path: |
+            go.sum
+            .goreleaser.yaml
 
       - name: Run GoReleaser
         if: steps.gate.outputs.release == 'true'

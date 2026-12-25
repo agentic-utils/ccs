@@ -1,0 +1,29 @@
+name: Go for tests
+description: Go, with the module and build caches that main's cache job saves
+
+outputs:
+  cache-hit:
+    description: Whether main has saved a cache for this Go version and go.sum
+    value: ${{ steps.cache.outputs.cache-hit }}
+  cache-key:
+    description: The key it's saved under
+    value: ${{ steps.cache.outputs.cache-primary-key }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v7
+      id: go
+      with:
+        go-version: "1.25"
+        cache: false
+
+    # Restored only: with several jobs a run, whichever ended first would save
+    # what it alone had built. ci.yaml's cache job saves one for all of them.
+    - uses: actions/cache/restore@v6
+      id: cache
+      with:
+        path: |
+          ~/.cache/go-build
+          ~/go/pkg/mod
+        key: go-test-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}

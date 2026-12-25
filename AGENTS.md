@@ -36,7 +36,7 @@ Run it with `./ccs`; its flags are in `./ccs --help`, and the ones useful in dev
 - There's no need to update a branch to `main` first.
 - A PR the queue drops (its `test` failed there, or it conflicts) stays open with auto-merge off: fix it and turn auto-merge on again.
 - Direct pushes to `main` are refused.
-- Merging to `main` releases automatically: `.github/workflows/ci.yaml` runs tests, bumps and pushes the tag from the conventional-commit prefixes (`feat:` minor, `fix:`/other patch, breaking-change major), then GoReleaser publishes and updates the Homebrew tap.
+- Merging to `main` releases automatically: `.github/workflows/ci.yaml` checks that the merge queue passed this exact commit (else it runs `test.yaml` itself: a run by hand, a push the queue didn't make), bumps and pushes the tag from the conventional-commit prefixes (`feat:` minor, `fix:`/other patch, breaking-change major), then GoReleaser publishes and updates the Homebrew tap.
 - A merge whose commits since the last tag are all `docs:` or `test:` (merge commits ignored) makes no tag and no release, since its changelog would be empty.
 - To release one anyway, run `gh workflow run CI --ref main -f force=true`.
 - Runs on `main` go one at a time, tests included, so releases keep the order of the merges

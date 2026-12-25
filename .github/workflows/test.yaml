@@ -6,24 +6,50 @@ on:
   merge_group:
   workflow_call:
 
+# The race detector over the whole suite: prompts are held and answered across
+# goroutines and sockets. The tui and others jobs together cover every package.
 jobs:
-  test:
+  tui:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/go
+      - name: Run internal/tui's tests
+        run: .github/test-shards.sh ./internal/tui 4
 
-      - uses: actions/setup-go@v7
-        with:
-          go-version: "1.25"
+  others:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/go
+      - name: Run every other package's tests
+        shell: bash # with pipefail
+        run: |
+          packages=$(go list ./... | grep -vx 'github.com/agentic-utils/ccs/internal/tui')
+          # shellcheck disable=SC2086 # one argument each
+          go test -race -v -cover -count=1 $packages
 
-      # The race detector over the whole suite: prompts are held and answered
-      # across goroutines and sockets, and it costs about 10% more time.
-      - name: Run tests
-        run: go test -race -v -cover ./...
-
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/go
+      - name: Build
+        run: go build -o ccs .
       - name: Benchmark list scrolling on pull requests
         if: github.event_name == 'pull_request'
         run: go test -run '^$' -bench '^BenchmarkListTabScroll$' -benchtime=300ms ./internal/tui
 
-      - name: Build
-        run: go build -o ccs .
+  # The one check main's ruleset requires. It always runs, since GitHub counts
+  # a skipped required check as passed, and fails unless every job above passed.
+  test:
+    if: always()
+    needs: [tui, others, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check that every part passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "tui, others, build: $RESULTS"
+          [ "$RESULTS" = "success success success" ]

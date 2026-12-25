@@ -1994,6 +1994,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 	n.noteUserPick(msg, selBefore)
+	n.dropMergeWait()
 	if wake := n.wakeIfUsed(msg, wasIdle); wake != nil {
 		cmd = tea.Batch(cmd, wake)
 	}

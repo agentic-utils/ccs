@@ -468,6 +468,23 @@ func (m model) runUnasked() (model, tea.Cmd) {
 	return m, cmd
 }
 
+// dropMergeWait ends the wait for a repo's merge settings once its PR isn't
+// the highlighted one, saying so: the merge isn't started for a row you have
+// left, and would otherwise be forgotten without a word. From Update.
+func (m *model) dropMergeWait() {
+	w := m.prMergesWait
+	if w == nil || m.prRow() == w.url {
+		return
+	}
+	m.prMergesWait = nil
+	note := github.PRName(w.url) + " wasn't merged: you moved off it while ccs was checking"
+	if m.needs != nil && m.prScr == nil && !m.linksOpen { // its heading, as the next row may be a session's
+		m.needs.note = note
+		return
+	}
+	m.prActNote, m.prActBad = note, false
+}
+
 // applyPRMerges takes in a repo's merge settings for the key waiting on them:
 // acts or asks now, unless the wait was dropped or the highlighted row has
 // moved. A failed read goes on as before, with a merge commit.

@@ -79,6 +79,14 @@ func (m *model) applyBoard(msg boardMsg) tea.Cmd {
 	if !msg.b.Updated.Before(m.boardAt) {
 		m.installBoard(msg.b, nil)
 	}
+	if sc := m.prScr; sc != nil && sc.want != "" {
+		u := sc.want
+		sc.want = ""
+		if m.prListed(u) {
+			return m.selectPR(u)
+		}
+		m.prActNote = github.PRName(u) + " isn't in this list of your open PRs"
+	}
 	if sc := m.prScr; sc != nil && sc.sel == "" {
 		if rows := m.prScreenRows(); len(rows) > 0 {
 			return m.selectPR(rows[0].url)

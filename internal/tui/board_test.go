@@ -828,3 +828,53 @@ func TestDiffWrapsLongLines(t *testing.T) {
 		wrapCode("+日本語 abc", narrow)
 	}
 }
+
+// ^G in ^O opens the screen on the highlighted PR: at once when the list
+// holds it, else once GitHub's answer does, unless you've moved on.
+func TestPRScreenOpensOnTheHighlightedPR(t *testing.T) {
+	stubBoard(t, true)
+	stubPage(t)
+	popup := func(pr string) model {
+		m := listModel(t)
+		for _, list := range [][]listItem{m.items, m.filtered} {
+			for i := range list {
+				list[i].conv.PRs = []string{pr}
+			}
+		}
+		m = openPop(m)
+		m.switchTab(tabPRs)
+		if m.prRow() != pr {
+			t.Fatalf("the popup is on %q", m.prRow())
+		}
+		return m
+	}
+	ctrlG := tea.KeyMsg{Type: tea.KeyCtrlG}
+
+	m, cmd := key(popup(boardFix), ctrlG)
+	if m = runAll(t, m, cmd); m.prScr.sel != boardFix {
+		t.Errorf("from an empty list: on %s", m.prScr.sel)
+	}
+	board, prs := m.board, m.prs
+	m = popup(boardWait)
+	m.board, m.prs = board, prs
+	if m, _ = key(m, ctrlG); m.prScr.sel != boardWait {
+		t.Errorf("listed already: on %s", m.prScr.sel)
+	}
+
+	const other = "https://github.com/acme/widgets/pull/99"
+	m = popup(other)
+	m.board, m.prs = board, prs
+	moved, cmd := key(m, ctrlG)
+	if m = runAll(t, moved, cmd); m.prScr.sel != boardReady || !strings.Contains(m.prActNote, "widgets#99 isn't in this list") {
+		t.Errorf("not one of yours: on %s, %q", m.prScr.sel, m.prActNote)
+	}
+	m = popup(boardFix)
+	m.board, m.prs = board[:1:1], prs // the ready one alone, for now
+	m.board[0], _ = moved.boardRow(boardReady)
+	m, _ = key(m, ctrlG)
+	m.prScr.want = boardFix
+	m.selectPR(boardWait)
+	if m.prScr.want != "" {
+		t.Error("selecting another PR drops the wait for the first")
+	}
+}

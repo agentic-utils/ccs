@@ -177,7 +177,7 @@ func TestPRScreenCommentsOnADiffLine(t *testing.T) {
 	m, _ = key(m, runes("j")) // +new line, new line 1
 	m, _ = key(m, runes("j")) // +another, new line 2
 	m, _ = key(m, runes("c"))
-	if v := strip2(m.View()); !strings.Contains(v, "comment on widget.go:2") {
+	if v := strip2(m.View()); !strings.Contains(v, "comment on acme/widgets#11 · widget.go:2") {
 		t.Errorf("the box names the line:\n%s", v)
 	}
 	m = listType(m, "name this better")

@@ -712,7 +712,15 @@ func (m model) prPaneWidth() int { return max(m.width-m.prListWidth()-1, 20) }
 // prFootLines is the lines under the panes: the PR action line(s) and the
 // hint row.
 func (m model) prFootLines() []string {
-	lines := append(m.prReviewLines(max(m.width-2, 10)), m.prActLines(max(m.width-2, 10))...)
+	width := max(m.width-2, 10)
+	if sc := m.prScr; sc != nil && sc.review != nil { // its box has the keyboard: only its own keys, and what it said
+		lines := m.prReviewLines(width)
+		if m.prActNote != "" {
+			lines = append(lines, noteLines(m.prActNote, m.prActBad, width)...)
+		}
+		return lines
+	}
+	lines := append(m.prReviewLines(width), m.prActLines(width)...)
 	return append(lines, m.prScreenHints())
 }
 
@@ -797,8 +805,7 @@ func (m model) prScreenHints() string {
 func (m model) prListPane(width, rows int) (out []string, thumb, size int) {
 	sc := m.prScr
 	if sc.filtering || sc.filter.Value() != "" {
-		in := sc.filter
-		in.Width = max(width-4, 4)
+		in := fitBox(sc.filter, max(width-4, 4))
 		if !sc.filtering || sc.navigating {
 			in.Blur()
 		} else {

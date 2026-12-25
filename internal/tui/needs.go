@@ -326,7 +326,7 @@ func (m model) needsOutcome(r needsRow) string {
 	if o, ok := m.prDone[r.URL]; ok && r.URL != "" {
 		return o.note
 	}
-	if r.ID != "" && m.heldNoteFor == r.ID {
+	if r.ID != "" && m.heldNoteFor == r.ID && m.heldNoteAt == "" {
 		return m.heldNote
 	}
 	return ""
@@ -401,7 +401,7 @@ func (m model) needsKey(k string, msg tea.KeyMsg) (model, tea.Cmd, bool) {
 		return m.needsPRKey(k)
 	}
 	switch {
-	case m.chatFocus, m.run != nil && m.run.asking, strings.HasPrefix(k, "^"):
+	case m.chatFocus, m.run != nil && m.run.asking, isChord(k):
 		return m, nil, false // the message box's, a command's result's, or a chord
 	case k == "esc":
 		m.closeNeeds(false)
@@ -639,6 +639,8 @@ func (m model) needsHints() []string {
 		own = []string{keyEnter, "read it"}
 	case m.selectedLive() && !m.boxHidden():
 		own = []string{keyEnter, "write to it"}
+	case m.heldHere():
+		own = []string{keyEnter, "answer it here"} // as the pane's own hint row says
 	case !m.needsNoSession():
 		own = []string{keyEnter, "its tab"}
 	}

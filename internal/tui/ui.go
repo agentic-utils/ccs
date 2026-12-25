@@ -97,6 +97,7 @@ type model struct {
 	width           int
 	parents         map[string]string    // spawned SessionID -> the session whose claude -p started it
 	noParent        map[string]int       // spawned SessionID -> len(items) when no parent was found
+	chordOff        bool                 // ^X or ^T was pressed where neither starts a chord: the next key is dropped (noChord)
 	chordX          bool                 // ^X pressed: the next key picks an action on the selected session
 	chordT          bool                 // ^T pressed: the next key picks a view or tool
 	byID            map[string]int       // m.items by session id (itemAt); rebuilt when an entry is stale
@@ -194,6 +195,7 @@ type model struct {
 	heldAutoAt      time.Time               // when an auto-select focused it (zero: by hand, or the guard has passed)
 	heldNote        string                  // the pane's last held-prompt outcome
 	heldNoteFor     string                  // the session heldNote is about: shown only while it's selected
+	heldNoteAt      string                  // the prompt, question and row heldNote is about (menuPlace), "" for any
 	heldNoteShown   bool                    // heldNote is in the main view's note line too
 	heldErr         string                  // the pane's last held-prompt error
 	selectHandled   map[string]string       // SessionID -> the wait (or held prompt) auto-select has dealt with
@@ -749,6 +751,31 @@ func (m model) stoppable(id string) bool {
 
 // chording is whether a chord's first key (^X or ^T) waits for its second.
 func (m model) chording() bool { return m.chordX || m.chordT }
+
+// noChord: k starts a chord where there is none to finish, since a prompt or
+// a popup has the keyboard. ^O's popup, the decisions screen and the QR popup
+// have chords of their own.
+func (m model) noChord(k string) bool {
+	switch k {
+	case "ctrl+x":
+		if m.prBatch == nil && m.back == nil && (m.linksOpen || m.decs != nil) {
+			return false
+		}
+	case "ctrl+t":
+		if m.serveQROpen {
+			return false
+		}
+	default:
+		return false
+	}
+	if m.updatedOpen { // any key closes it
+		return false
+	}
+	return m.prompting() || slices.ContainsFunc(m.overPopups(), func(p popup) bool { return p.open })
+}
+
+// isChord: k is a whole chord ("^x d"), not a ^ typed as text.
+func isChord(k string) bool { return strings.HasPrefix(k, "^x ") || strings.HasPrefix(k, "^t ") }
 
 // promptConv is the session a rename is asked about, false
 // when it has gone from the list since.
@@ -3010,8 +3037,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if heldDown && m.answers(msg.String()) { // a question takes a key pressed for it
 			return m, nil
 		}
-		m.sel = previewSel{} // any key clears a selection
-		if m.resizing {      // ^T W owns the keyboard until Enter or Esc
+		m.sel = previewSel{}    // any key clears a selection
+		if m.heldNoteAt != "" { // what the last key on a held menu got wrong
+			m.setHeldNote("")
+		}
+		if m.resizing { // ^T W owns the keyboard until Enter or Esc
 			mm, done := m.resizeKey(msg)
 			if done {
 				return mm, nil
@@ -3052,6 +3082,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// the key, or "^x <key>" / "^t <key>" for a chord.
 		k := msg.String()
 		chord := m.chording()
+		if m.chordOff {
+			if m.chordOff = false; k != "ctrl+c" {
+				return m, nil
+			}
+		}
 		switch {
 		case m.chordX && k == "ctrl+c":
 			m.chordX = false
@@ -3070,6 +3105,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case (k == "ctrl+x" || k == "ctrl+t") && !m.prompting() && !slices.ContainsFunc(m.overPopups(), func(p popup) bool { return p.open }):
 			m.chordX, m.chordT = k == "ctrl+x", k == "ctrl+t"
+			return m, nil
+		case m.noChord(k): // the key after it is still the chord's: never typed, never an answer
+			m.chordOff = true
 			return m, nil
 		}
 		if m.prBatch != nil { // over ^O or the PR screen: owns the keyboard until closed
@@ -4802,7 +4840,9 @@ func (m model) topRows(width int) []string {
 			pairs = slices.Insert(pairs, 2, "^T Y", "list them")
 		}
 	}
-	if m.needs != nil { // its own keys, with room for them
+	if m.prompting() { // a prompt has the keys, and names them beside it
+		pairs, keep, toggles, restartOff = nil, 0, nil, -1
+	} else if m.needs != nil { // its own keys, with room for them
 		title, toggles = "\033[1;36mccs\033[0m\033[33m"+status+"\033[0m", nil
 		restartOff = -1
 		pairs = m.needsHints()
@@ -4849,7 +4889,7 @@ func (m model) topRows(width int) []string {
 	} else if m.launchStep > 0 {
 		sections = append(sections, m.launchLine())
 	} else if m.renaming {
-		sections = append(sections, "  "+m.renameInput.View()+"  \033[90m"+hints(keyEnter, "save", keyEsc, "cancel")+"\033[0m")
+		sections = append(sections, boxRow(m.renameInput, width, hints(keyEnter, "save", keyEsc, "cancel")))
 	} else if q := m.closeQuestion(); q != "" {
 		sections = append(sections, q)
 	} else if m.askTodos != nil {
@@ -5558,6 +5598,47 @@ func (m *model) refreshNow() tea.Cmd {
 // killed is what ^K, ^U or ^W last deleted in any text box, for ^Y to put
 // back, as in Claude Code's prompt (the text box has the rest of its keys).
 var killed string
+
+// fitBox is in drawn w cells wide: text longer than that scrolls so the
+// cursor stays in view. Setting Width on a copy isn't enough, since a text
+// box works out which part to show only as its text or cursor changes.
+func fitBox(in textinput.Model, w int) textinput.Model {
+	v, pos := in.Value(), in.Position()
+	in.Width = max(w, 1)
+	in.SetValue("")
+	in.SetValue(v)
+	in.SetCursor(pos)
+	return in
+}
+
+// boxRow is a one-line prompt's row: its box, then what fits beside it, the
+// first of tails (longest first) that leaves the text whole, else the last.
+// Text too long even then scrolls, its cursor always in view.
+func boxRow(in textinput.Model, width int, tails ...string) string {
+	need := ansi.StringWidth(in.Value()) + 1
+	room, tail := 0, ""
+	for _, tail = range tails {
+		if room = width - 2 - ansi.StringWidth(in.Prompt) - 1 - 2 - ansi.StringWidth(tail); room >= need {
+			break
+		}
+	}
+	if room < min(need, boxRowMin) { // a very narrow terminal: the text alone
+		tail, room = "", width-2-ansi.StringWidth(in.Prompt)-1
+	}
+	row := "  " + fitBox(in, min(room, max(need, boxRowPad))).View()
+	if tail == "" {
+		return row
+	}
+	return row + "  \033[90m" + tail + "\033[0m"
+}
+
+// boxRowPad is a prompt's box while its text is short, so what follows
+// doesn't move with each letter; boxRowMin the least text it shows beside
+// anything.
+const (
+	boxRowPad = 60
+	boxRowMin = 12
+)
 
 // editKey passes a message to a text box, adding Claude Code's ^Y.
 func editKey(in textinput.Model, msg tea.Msg) (textinput.Model, tea.Cmd) {

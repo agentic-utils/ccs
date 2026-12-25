@@ -125,7 +125,7 @@ func (m model) backKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.quitting = true
 		return m, tea.Quit
 	}
-	if b.sending || strings.HasPrefix(k, "^") {
+	if b.sending || isChord(k) {
 		return m, nil // an outcome is on its way; or another chord
 	}
 	b.note = ""

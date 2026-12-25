@@ -13,6 +13,7 @@ package tui
 
 import (
 	"errors"
+	"fmt"
 	"github.com/charmbracelet/x/ansi"
 	"os"
 	"slices"
@@ -482,7 +483,21 @@ func (m *model) applyHeldDone(msg heldDoneMsg) {
 }
 
 // setHeldNote says how a held-prompt key went, in the pane.
-func (m *model) setHeldNote(s string) { m.heldNote, m.heldErr = s, "" }
+func (m *model) setHeldNote(s string) { m.heldNote, m.heldErr, m.heldNoteAt = s, "", "" }
+
+// setMenuNote is setHeldNote for what is wrong with a key on h's menu: it
+// shows only where it was said, on that prompt's question and row
+// (menuPlace), so it never reads as being about another.
+func (m *model) setMenuNote(h mcp.HeldPrompt, s string) {
+	m.setHeldNote(s)
+	m.heldNoteAt = m.menuPlace(h)
+}
+
+// menuPlace is where h's menu is: the prompt, its question and row.
+func (m model) menuPlace(h mcp.HeldPrompt) string {
+	mn := mn(m, h)
+	return fmt.Sprintf("%s %d %d", h.ID, mn.step, mn.cursor)
+}
 
 // selectedHeld is the selected session's held prompt, if ccs serve holds one.
 func (m model) selectedHeld() (mcp.HeldPrompt, transcript.Conversation, bool) {
@@ -501,9 +516,10 @@ func (m model) heldPaneLines(h mcp.HeldPrompt) []string {
 	active := m.heldKeysActive()
 	lines := m.heldLines(h, m.heldInner(), active)
 	switch {
-	case m.heldErr != "":
+	case m.heldErr != "" && (m.heldNoteFor == "" || m.heldNoteFor == h.Session):
 		lines = append(lines, "\033[31m"+m.heldErr+"\033[0m")
-	case m.heldNote != "" && (m.heldNoteFor == "" || m.heldNoteFor == h.Session):
+	case m.heldNoteAt != "" && m.heldNoteAt != m.menuPlace(h): // said of another prompt, question or option
+	case m.heldNote != "" && (m.heldNoteAt != "" || m.heldNoteFor == "" || m.heldNoteFor == h.Session):
 		lines = append(lines, "\033[90m"+m.heldNote+"\033[0m")
 	}
 	if !active && len(h.Questions) > 0 && m.textInput.Value() != "" {
@@ -512,6 +528,13 @@ func (m model) heldPaneLines(h mcp.HeldPrompt) []string {
 		lines = append(lines, paneHints("→", "answer it here", keyEnter, "the same", openTabKey, "its tab"))
 	}
 	return lines
+}
+
+// heldHere: the bottom pane has the selected session's held prompt, so Enter
+// gives it the keys rather than going to its tab.
+func (m model) heldHere() bool {
+	_, _, ok := m.heldOnPane()
+	return ok
 }
 
 // heldPermissionShown: the held prompt on screen is a permission prompt.
@@ -602,7 +625,7 @@ func (m *model) heldPaneKey(msg tea.KeyMsg, prevKey time.Time) (tea.Cmd, bool) {
 		// the review scrolls with them (menuKey)
 	case (k == "pgup" || k == "pgdown") && menu && m.previewScrolls(h):
 		// so does a preview taller than its box (menuKey)
-	case k == "ctrl+p", k == "ctrl+n", k == "pgup", k == "pgdown", k == "shift+up", k == "shift+down", k == "ctrl+c", k == "tab", k == "shift+tab", k == "ctrl+x":
+	case k == "ctrl+p", k == "ctrl+n", k == "pgup", k == "pgdown", k == "shift+up", k == "shift+down", k == "ctrl+c", k == "tab", k == "shift+tab", k == "ctrl+x", k == "ctrl+t":
 		return nil, false
 	case (strings.HasPrefix(k, "ctrl+") || strings.HasPrefix(k, "alt+")) && !boxOpen:
 		return nil, false // the search's editing keys; an open box edits with them
@@ -614,7 +637,7 @@ func (m *model) heldPaneKey(msg tea.KeyMsg, prevKey time.Time) (tea.Cmd, bool) {
 	if !m.heldAutoAt.IsZero() {
 		now := heldNow()
 		if now.Sub(m.heldAutoAt) < heldGuard || now.Sub(prevKey) < heldGuardGap {
-			m.setHeldNote("paused: ccs just brought this up, so that key was dropped; press it again")
+			m.setMenuNote(h, "paused: ccs just brought this up, so that key was dropped; press it again")
 			return nil, true
 		}
 		m.heldAutoAt = time.Time{}

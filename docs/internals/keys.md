@@ -129,6 +129,11 @@ read_before: changing any key, chord, hint, --help or ? popup entry
 - Every prefix and every popup shows its keys and what they do as soon as it opens, all of them, wrapped to the terminal's width rather than cut: a pending ^X or ^T draws `chordHint` (`chordXPairs`, `chordTPairs`) over the title and search rows, and over the top of the list when it needs more rows
 - a popup ends with its `hints(...)` row.
 - `TestEveryChordHasAHint` checks every prefix at 80, 120 and 200 columns, that every chord ? help offers is in its prefix's row, and that every popup in `overPopups` draws its keys, so a new prefix, chord or popup can't ship without its hint
+- Where a prompt or popup has the keyboard and no chord starts, ^X or ^T still takes the key after it (`noChord`, `chordOff`): the letter is dropped, never typed and never an answer.
+- A box tells a whole chord from a typed ^ with `isChord`.
+- A one-line prompt over the title rows is drawn by `boxRow`: what follows the box gives way to its text, longest first, then the text scrolls with its cursor in view.
+- Any box drawn narrower than it was typed in goes through `fitBox`; setting `Width` on a copy cuts nothing.
+- While such a prompt is open (`prompting`) the title row names no keys, since none but the prompt's works.
 
 ## The title row and chord hints
 

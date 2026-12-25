@@ -1928,14 +1928,13 @@ func (m model) linkTabBody(l linksLayout) string {
 	width, shown, cur, start, end := l.width, l.shown, l.cur, l.start, l.end
 	list := isListTab(m.linksTab)
 	var b strings.Builder
-	in := m.linksInput
+	in := fitBox(m.linksInput, width-4)
 	// Blur only the copy so the next edit reaches the focused input.
 	if m.linksNavigating {
 		in.Blur()
 	} else {
 		in.Prompt = "\033[1;36m" + in.Prompt + "\033[0m"
 	}
-	in.Width = width - 4
 	b.WriteString(in.View() + "\n\n")
 	for r := start; r < end; r++ {
 		var row string

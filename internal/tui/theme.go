@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/charmbracelet/bubbles/textinput"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/muesli/termenv"
 )
@@ -20,36 +21,37 @@ import (
 // background, so a new colour goes in the palette first.
 //
 // Values are lipgloss colours: "0" to "15" the terminal's own 16, "16" to
-// "255" the xterm 256, "#rrggbb" truecolour. The light values are xterm
-// colours with enough contrast against white to read as text. The web
+// "255" the xterm 256, "#rrggbb" truecolour. The light values have
+// at least 4.5:1 contrast on an off-white background
+// (TestLightTextHasEnoughContrast). The web
 // view's (webansi.go) are its own.
 var (
 	palRed       = lipgloss.AdaptiveColor{Dark: "1", Light: "160"}           // \033[31m: errors, failing checks
-	palGreen     = lipgloss.AdaptiveColor{Dark: "2", Light: "28"}            // \033[32m: live, passing, ready
-	palYellow    = lipgloss.AdaptiveColor{Dark: "3", Light: "136"}           // \033[33m: warnings, gauges
+	palGreen     = lipgloss.AdaptiveColor{Dark: "2", Light: "22"}            // \033[32m: live, passing, ready
+	palYellow    = lipgloss.AdaptiveColor{Dark: "3", Light: "94"}            // \033[33m: warnings, gauges
 	palBlue      = lipgloss.AdaptiveColor{Dark: "4", Light: "25"}            // \033[34m: code
 	palMagenta   = lipgloss.AdaptiveColor{Dark: "5", Light: "127"}           // \033[35m: code
-	palCyan      = lipgloss.AdaptiveColor{Dark: "6", Light: "30"}            // \033[36m: done, hits, headings
+	palCyan      = lipgloss.AdaptiveColor{Dark: "6", Light: "24"}            // \033[36m: done, hits, headings
 	palWhite     = lipgloss.AdaptiveColor{Dark: "7", Light: "238"}           // \033[37m: section headings, Codex's glyph
 	palGrey      = lipgloss.AdaptiveColor{Dark: "8", Light: "242"}           // \033[90m: dim text, hints
 	palLink      = lipgloss.AdaptiveColor{Dark: "12", Light: "26"}           // \033[94m: links
 	palAccent    = lipgloss.AdaptiveColor{Dark: "39", Light: "25"}           // popup borders
-	palIndigo    = lipgloss.AdaptiveColor{Dark: "62", Light: "62"}           // the selection, focused borders, folds
+	palIndigo    = lipgloss.AdaptiveColor{Dark: "62", Light: "61"}           // the selection, focused borders, folds
 	palSelText   = lipgloss.AdaptiveColor{Dark: "230", Light: "230"}         // the selection's text, on palIndigo
 	palBorder    = lipgloss.AdaptiveColor{Dark: "240", Light: "248"}         // the message box's border
 	palSoft      = lipgloss.AdaptiveColor{Dark: "250", Light: "240"}         // a soft error
-	palAmber     = lipgloss.AdaptiveColor{Dark: "214", Light: "130"}         // busy (amber)
-	palOrange    = lipgloss.AdaptiveColor{Dark: "208", Light: "166"}         // gauges and context past 80%
+	palAmber     = lipgloss.AdaptiveColor{Dark: "214", Light: "94"}          // busy (amber)
+	palOrange    = lipgloss.AdaptiveColor{Dark: "208", Light: "#b04800"}     // gauges and context past 80%
 	palBrightRed = lipgloss.AdaptiveColor{Dark: "196", Light: "160"}         // update errors
-	palWait      = lipgloss.AdaptiveColor{Dark: "201", Light: "163"}         // waiting on you (waitColour)
-	palAsked     = lipgloss.AdaptiveColor{Dark: "219", Light: "169"}         // asked something (askedColour)
+	palWait      = lipgloss.AdaptiveColor{Dark: "201", Light: "126"}         // waiting on you (waitColour)
+	palAsked     = lipgloss.AdaptiveColor{Dark: "219", Light: "128"}         // asked something (askedColour)
 	palTodo      = lipgloss.AdaptiveColor{Dark: "180", Light: "94"}          // todos (todoColour)
-	palBlocked   = lipgloss.AdaptiveColor{Dark: "136", Light: "130"}         // blocked list items (blockedColour)
+	palBlocked   = lipgloss.AdaptiveColor{Dark: "136", Light: "94"}          // blocked list items (blockedColour)
 	palCode      = lipgloss.AdaptiveColor{Dark: "153", Light: "24"}          // inline code (codeSpanColour)
 	palPurple    = lipgloss.AdaptiveColor{Dark: "141", Light: "92"}          // merged PRs (prPurple)
-	palClaude    = lipgloss.AdaptiveColor{Dark: "173", Light: "166"}         // Claude's ✻
-	palTask      = lipgloss.AdaptiveColor{Dark: "75", Light: "31"}           // tasks, agy's ✦ (transcript.TaskColour)
-	palSubagent  = lipgloss.AdaptiveColor{Dark: "211", Light: "162"}         // subagents (transcript.SubagentColour)
+	palClaude    = lipgloss.AdaptiveColor{Dark: "173", Light: "#b04800"}     // Claude's ✻
+	palTask      = lipgloss.AdaptiveColor{Dark: "75", Light: "25"}           // tasks, agy's ✦ (transcript.TaskColour)
+	palSubagent  = lipgloss.AdaptiveColor{Dark: "211", Light: "125"}         // subagents (transcript.SubagentColour)
 	palUserBg    = lipgloss.AdaptiveColor{Dark: "237", Light: "254"}         // behind what the user typed (userBg)
 	palUserText  = lipgloss.AdaptiveColor{Dark: "252", Light: "235"}         // what the user typed, on palUserBg
 	bashColour   = lipgloss.AdaptiveColor{Dark: "#fd5db1", Light: "#ff0087"} // the message box in bash mode, Claude Code's bashBorder
@@ -67,6 +69,14 @@ var colourPalette = []struct {
 	{"brightRed", palBrightRed}, {"wait", palWait}, {"asked", palAsked}, {"todo", palTodo}, {"blocked", palBlocked},
 	{"code", palCode}, {"purple", palPurple}, {"claude", palClaude}, {"task", palTask},
 	{"subagent", palSubagent}, {"userBg", palUserBg}, {"userText", palUserText}, {"bash", bashColour},
+}
+
+// newTextBox is a text box whose placeholder is ccs's own dim grey: the
+// library's is fainter, and nearly invisible on a light background.
+func newTextBox() textinput.Model {
+	t := textinput.New()
+	t.PlaceholderStyle = lipgloss.NewStyle().Foreground(palGrey)
+	return t
 }
 
 // theme is how paint changes a frame: set once by setupTheme, before the
@@ -119,6 +129,9 @@ func lightMap(p termenv.Profile) map[string]string {
 		for _, e := range colourPalette {
 			if d := sgrOf(e.colour.Dark, bg); d != "" {
 				m[d] = sgrOf(e.colour.Light, bg)
+				if l := p.Color(e.colour.Light); strings.HasPrefix(e.colour.Light, "#") && l != nil && l.Sequence(bg) != "" {
+					m[d] = l.Sequence(bg) // a terminal without truecolour can't draw the hex
+				}
 			}
 		}
 		for _, e := range colourPalette {

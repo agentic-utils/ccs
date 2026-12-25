@@ -70,7 +70,7 @@ type serveSetup struct {
 func newServeSetup(s mcp.ServeSetup, editing, wasRunning bool) *serveSetup {
 	st := &serveSetup{editing: editing, wasRunning: wasRunning, write: s.Write, extra: s.Extra}
 	for i, v := range []string{s.Host, s.Team, s.AUD, s.Email} {
-		b := textinput.New()
+		b := newTextBox()
 		b.Prompt = ""
 		b.CharLimit = 500
 		b.SetValue(v)

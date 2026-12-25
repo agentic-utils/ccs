@@ -121,7 +121,7 @@ type decScreen struct {
 
 func (m *model) openDecisions() tea.Cmd {
 	stats.Record("tui.decisions", stats.Key)
-	in := textinput.New()
+	in := newTextBox()
 	in.Prompt, in.Placeholder = "> ", "search every word they say..."
 	in.Cursor.SetMode(cursor.CursorStatic)
 	in.Focus()

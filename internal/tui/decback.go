@@ -58,7 +58,7 @@ func (m *model) startBack(d decisions.Decision) string {
 	if to == "" {
 		return "nobody to send it to: " + cmp.Or(d.Session, "its session") + " isn't running, nor any above it"
 	}
-	in := textinput.New()
+	in := newTextBox()
 	in.Placeholder = "what you'd rather have"
 	in.CharLimit = 1000
 	in.Focus()

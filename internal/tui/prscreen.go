@@ -148,7 +148,7 @@ var (
 // openPRScreen opens the PR screen on what it last had and asks for the
 // rows afresh.
 func (m *model) openPRScreen() tea.Cmd {
-	f := textinput.New()
+	f := newTextBox()
 	f.Prompt = "/ "
 	f.Placeholder = "filter"
 	f.Cursor.SetMode(cursor.CursorStatic)

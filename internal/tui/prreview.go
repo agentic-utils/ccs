@@ -88,7 +88,7 @@ func (m *model) prReviewStart(k string) (tea.Cmd, bool) {
 	default:
 		r.post.Kind, r.what = github.ReviewComment, "comment on "+addr
 	}
-	r.box = textinput.New()
+	r.box = newTextBox()
 	r.box.Prompt = "› "
 	r.box.Placeholder = "type it, then enter"
 	if r.post.Kind == github.ReviewApprove {

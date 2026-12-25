@@ -42,6 +42,7 @@ read_before: changing internal/selfupdate/, update.go, the changelog popup, or w
     - no prompt, popup or open session start, where the offer and `updatedPopup` don't count (`overPopups` lists them first, which `waitReason` skips: the updated note waited for a key after every update, so the next release never installed while you were away)
     - unsent text in boxes and drafts goes across the restart in `uiState.Drafts` (`draftsText`) and holds it only past `draftCarryMax`
     - nothing `updateBlocker` names: a `!` command running, or a held question half answered (`menuInProgress`: an answer picked, your own text, a note or an Other draft, a box open, or past its first question, in a menu whose prompt is still held)
+    - nor while a PR action or review is on its way to GitHub (`prActionBlocker`), whose outcome and notices to the PR's owners a restart would lose; a restart asked for by hand waits for it too
     - each reason, `reasonActive` included, logged to the activity log as "update waits: <why>" when it changes (`updateWaitWhy`).
     - Held questions alone never stop it: `releaseHold` hands each back with retry (`handBack`, `Holder.Handoff`), and its hook dials the new ccs, which holds it again bound to the same wait (#343)
     - waiting for none to be held starved updates for hours with many sessions

@@ -30,6 +30,7 @@ read_before: changing the search rule, filters, ranking or HITS (transcript.go, 
 - `is:headless` skips `hideHeadless`.
 - `updateFilter` narrows from the last results only when `Query.Narrows` (free text extends the old and every old filter is still there: `age:<1d` to `age:<10d` widens) and the last query wasn't empty or headless-hiding
 - `refilterState` filters again on every changing message while a state, PR or age filter is in the query, keeping the selection.
+- The selected session stays listed when it stops matching a search you didn't change (`keepSelected`, `keptMatch`; `applyLive` does the same), until you move off it (`dropKept`): the cursor would otherwise land on its neighbour, which the next key or message would go to.
 - `PendingFilter` / `filterHint` put a key's values, dim, in the account's place on the search row while one is typed.
 - `noMatchLines` (regex.go) fills the preview's place when a search leaves the list empty: that nothing matches, a `key:value` that isn't a filter with the values its key takes, or how the words, quotes or pattern were read
 - MCP `search_sessions` takes the filters it can answer without the list (`mcpFilterKnown`: in, age, kind, is:live/closed/busy/idle/waiting/headless) and refuses the rest

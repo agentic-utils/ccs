@@ -882,6 +882,7 @@ func Main(v string) {
 	releaseBorrow(m.borrower)       // a session shown beside the list goes back to its own window
 	finishOutdated(final)           // a session stopped for a restart is resumed first
 	finishMerges()                  // PRs gh is merging now are waited for, the rest left alone
+	finishPRActions(os.Stderr)      // and a single PR's action or review
 	releaseHold("ccs quit")         // prompts it held are handed back: their hooks dial the next ccs
 	stopActiveRun(3 * time.Second)  // a ! command never outlives this ccs (quit, error or an update's restart)
 	stopReorgRun()                  // nor a reorg's planning call

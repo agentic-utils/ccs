@@ -1863,6 +1863,15 @@ func GetTopic(conv Conversation) string {
 	return CleanText(rawTopic(conv))
 }
 
+// shortTopicMax is how long a name ShortTopic gives.
+const shortTopicMax = 80
+
+// ShortTopic is GetTopic on one line and cut short, for a name in a line of
+// text: a run nobody titled goes by its first prompt, which can be pages.
+func ShortTopic(conv Conversation) string {
+	return Truncate(strings.Join(strings.Fields(GetTopic(conv)), " "), shortTopicMax)
+}
+
 func rawTopic(conv Conversation) string {
 	if conv.Title != "" {
 		return conv.Title

@@ -61,7 +61,7 @@ func treeWidthLines(rows []TriageRow, parentOf map[string]string, at time.Time) 
 	ids, up := map[string]string{}, map[string]string{}
 	kids := map[string][]string{}
 	for _, r := range rows {
-		if r.Name == "" {
+		if r.Name == "" || r.oneShot {
 			continue
 		}
 		if _, ok := ids[r.Name]; !ok {

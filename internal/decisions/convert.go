@@ -49,7 +49,7 @@ func fromAsk(conv *transcript.Conversation, a transcript.Ask, around transcript.
 		d := Decision{
 			ID: NewID(agent, key, strconv.Itoa(i)), By: ByUser, Via: ViaTab, At: at.UTC(),
 			Question: q.Question, Context: lead(around.Before), Why: strings.TrimSpace(x.Notes),
-			Session: transcript.GetTopic(*conv), SessionID: conv.SessionID,
+			Session: transcript.ShortTopic(*conv), SessionID: conv.SessionID,
 			Agent: agent, Model: around.Model, Cwd: conv.Cwd,
 		}
 		if a.InCCS || a.HookAllowed {

@@ -201,6 +201,8 @@ func reapBlock(r TriageRow, c reapContext, after time.Duration) string {
 		return "Codex needs a known idle process with no blocked todos"
 	case r.Kind != "claude" && r.Kind != transcript.KindCodex:
 		return r.Kind + " sessions are never closed automatically"
+	case r.oneShot:
+		return "it is a one-shot run, which ends by itself"
 	case r.Parent == "":
 		return "it has no parent (a session you started yourself is never closed automatically)"
 	case r.Session == c.orchID || c.orchName != "" && r.Name == c.orchName:

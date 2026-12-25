@@ -49,6 +49,7 @@ type TriagePR struct {
 // TriageRow is one running session as triage sees it.
 type TriageRow struct {
 	Name    string `json:"name"`
+	oneShot bool   // a one-shot run, Parent the session that started it: it ends by itself, so it is never closed, nor counted in its parent's tree
 	Session string `json:"session"`
 	Kind    string `json:"kind"`
 	Parent  string `json:"parent,omitempty"` // the session that launched or adopted it, by name
@@ -531,7 +532,9 @@ func triageRows(convs []transcript.Conversation, live map[string]sessions.LiveSe
 	if recheck {
 		recheckReady(prs, nil)
 	}
-	parents := sessions.ParentNamesLoaded(convs, sessions.LiveNames(live))
+	names := sessions.LiveNames(live)
+	parents := sessions.ParentNamesLoaded(convs, names)
+	oneShots := sessions.ExecParentNames(parents, convs, names)
 	lists := sessions.LoadLists()
 	waits := activeWaits(now)
 	byID := map[string]transcript.Conversation{}
@@ -563,7 +566,7 @@ func triageRows(convs []transcript.Conversation, live map[string]sessions.LiveSe
 			wait = &m
 		}
 		r := triageOf(c, l, prs[ownerKey(kind, id)], wait, now, stallAfter)
-		r.Parent = parents[id]
+		r.Parent, r.oneShot = parents[id], oneShots[id]
 		if kind == "claude" {
 			if s := sessions.SlackSubsOf(id); !s.Empty() {
 				r.Slack = s

@@ -977,7 +977,9 @@ func Call(name string, raw json.RawMessage, load mcpSource) (string, error) {
 			}
 			convs = kept
 		}
-		parents := sessions.ParentNamesLoaded(convs, sessions.LiveNames(live))
+		names := sessions.LiveNames(live)
+		parents := sessions.ParentNamesLoaded(convs, names)
+		sessions.ExecParentNames(parents, convs, names)
 		if a.Parent != "" {
 			kept := convs[:0:0]
 			for _, c := range convs {
@@ -1053,7 +1055,7 @@ func headerWith(c transcript.Conversation, size string) string {
 		kind, resume = transcript.KindAgy, "agy --conversation "
 	}
 	return fmt.Sprintf("%s · %s\n  kind %s · session %s · project %s · last active %s (%s) · %s\n  resume: cd %s && %s%s",
-		transcript.GetTopic(c), transcript.ShortModel(c), kind, c.SessionID, c.Cwd, transcript.FormatTimestamp(c.LastTimestamp), transcript.FormatAgo(c.LastTimestamp, time.Now()),
+		transcript.ShortTopic(c), transcript.ShortModel(c), kind, c.SessionID, c.Cwd, transcript.FormatTimestamp(c.LastTimestamp), transcript.FormatAgo(c.LastTimestamp, time.Now()),
 		size, c.Cwd, resume, c.SessionID)
 }
 

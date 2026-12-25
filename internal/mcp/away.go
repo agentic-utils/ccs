@@ -655,7 +655,7 @@ func outcomeOf(c transcript.Conversation, name string) string {
 			return s
 		}
 	}
-	if t := transcript.GetTopic(c); t != name {
+	if t := transcript.ShortTopic(c); t != name {
 		return t
 	}
 	return ""

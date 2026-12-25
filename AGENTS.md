@@ -50,7 +50,7 @@ Run it with `./ccs`; its flags are in `./ccs --help`, and the ones useful in dev
 
 - `main.go` at the root holds only `version` (set at build time by `-X main.version`) and `main()`, which calls `tui.Main(version)`, so `go install github.com/agentic-utils/ccs@latest` stays a one-liner.
 - The rest is under `internal/`, one package per area, following the Go team's [module layout](https://go.dev/doc/modules/layout) (no `pkg/`).
-- Each package imports only those listed before it: `state`, `proc`, `stats`, `profiling`, `transcript`, `sessions`, `github`, `selfupdate`, `mcp`, `tui`.
+- Each package imports only those listed before it: `state`, `proc`, `stats`, `profiling`, `transcript`, `decisions`, `sessions`, `github`, `selfupdate`, `mcp`, `tui`.
 - Keep it simple: put new code in the package and file for its area.
 
 ## Conventions
@@ -102,6 +102,7 @@ Run it with `./ccs`; its flags are in `./ccs --help`, and the ones useful in dev
 - [Claude Code hooks](docs/internals/hooks.md): read before changing `ccs hook` and its subcommands, the notices a parent gets about a child, or how a lapsed login shows. Files: mcp `hook.go` `hook_owner.go` `hookout.go` `reload.go` `sessionstart.go` `ownerwarn.go` `childturn.go` `loginnotice.go`; sessions `login.go`; transcript `login.go`; tui `hooks.go` `login.go`
 - [Triage, reaping and the orchestrator report](docs/internals/triage.md): read before changing how a session is judged busy, idle, stalled or done, reaping, the scorecard or tree caps. Files: mcp `triage.go` `waituntil.go` `reap.go` `reapcodex.go` `todonudge.go` `report.go` `scorecard.go` `treewidth.go`; sessions `orgtree.go`
 - [Session lists](docs/internals/lists.md): read before changing todos and other lists, their MCP tools, notices, how they show in the TUI, or a field in a file an older ccs also writes. Files: sessions `lists.go` `blockers.go` `listkeep.go` `listnotices.go`; mcp `lists.go` `listnotices.go`; tui `lists.go` `hub.go`
+- [Decisions](docs/internals/decisions.md): read before changing what ccs records as a decision, how it is read from transcripts, or its files. Files: decisions `decisions.go` `convert.go` `read.go` `redact.go`; transcript `askscan.go`; tui `decisions.go`
 - [The orchestrator, session trees and reorg](docs/internals/orchestrator.md): read before changing `ccs orchestrator`, parents and children in the list, closed folds or `ccs reorg`. Files: tui `orchestrator.go` `orchestrator.md` `tree.go` `reorg.go`; state `orchestrator.go`; sessions `parents.go`
 - [The TUI's model, ticks and drawing](docs/internals/tui-core.md): read before changing the bubbletea model, a tick, refresh, redraw, popup overlay, scrollbar or the mouse. Files: tui `ui.go` `cli.go` `frame.go` `idle.go` `parse.go` `live.go` `memlimit.go` `theme.go` `regex.go`
 - [The session list](docs/internals/tui-list.md): read before changing the list: order, rows, marks, sections, pins, nesting, sidebar. Files: tui `ui.go` `resize.go` `organise.go` `history.go` `birth_*.go`; transcript `teams.go`

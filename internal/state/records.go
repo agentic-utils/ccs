@@ -230,7 +230,14 @@ var recordHolds = map[string]string{
 
 func (d Damaged) name() string {
 	base := filepath.Base(d.Path)
-	if holds := recordHolds[base]; holds != "" {
+	holds := recordHolds[base]
+	if filepath.Base(filepath.Dir(d.Path)) == "decisions" {
+		holds = "the decisions of one month"
+		if base == "read.json" {
+			holds = "how far the transcripts were read for decisions"
+		}
+	}
+	if holds != "" {
 		return base + " (" + holds + ")"
 	}
 	return base

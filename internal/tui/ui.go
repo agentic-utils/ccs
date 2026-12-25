@@ -97,7 +97,8 @@ type model struct {
 	noParent         map[string]int       // spawned SessionID -> len(items) when no parent was found
 	chordX           bool                 // ^X pressed: the next key picks an action on the selected session
 	chordT           bool                 // ^T pressed: the next key picks a view or tool
-	byID             map[string]int       // m.items by session id, for shownAncestor; rebuilt when an entry is stale
+	byID             map[string]int       // m.items by session id (itemAt); rebuilt when an entry is stale
+	byIDFor          itemsKey             // the m.items byID was built from, so an id it lacks is known not to be listed
 	openClosed       map[string]bool      // ^X C: parents (by session id) whose closed sessions are shown (saved)
 	foldShown        map[string]int       // open folds (by session id) listed past their first foldPage, by how many (revealFolds; not saved)
 	headerCollapsed  bool                 // ^X F or a click on the summary line: the details under it are hidden
@@ -162,6 +163,7 @@ type model struct {
 	preview          *previewCache                 // memoised preview lines for the selected conversation
 	peerNotes        *peerLabelCache               // memoised peerLabels for the selected conversation
 	kidPRs           *childPRCache                 // memoised childPRs for the selected conversation
+	openPR           *openPRCache                  // whether any session has an open PR, for the header (anyOpenPR)
 	hits             *hitCounter                   // memoised per-query hit counts, keyed by SessionID
 	searchPending    bool                          // an edit is waiting for the scan to finish or the first matches to arrive
 	lastFilterQuery  string                        // query the current m.filtered was built from
@@ -773,6 +775,7 @@ func initialModel(items []listItem, filterQuery string, claudeFlags []string) mo
 		preview:     &previewCache{background: true},
 		peerNotes:   &peerLabelCache{},
 		kidPRs:      &childPRCache{},
+		openPR:      &openPRCache{},
 		opened:      make(map[string]time.Time),
 		kicked:      make(map[string]bool),
 		hits:        &hitCounter{byID: make(map[string]int)},
@@ -1581,15 +1584,36 @@ func codexLauncher(items []listItem, i int) int {
 	return best
 }
 
+// itemsKey says which m.items something was worked out from: equal keys mean
+// the same rows. Everything that changes the rows makes a new slice or
+// moves listGen or gen.
+type itemsKey struct {
+	first        *listItem
+	n, list, gen int
+}
+
+func (m *model) itemsKey() itemsKey {
+	k := itemsKey{n: len(m.items), list: m.listGen, gen: m.gen}
+	if k.n > 0 {
+		k.first = &m.items[0]
+	}
+	return k
+}
+
 // itemAt is id's index in m.items, through m.byID, rebuilt when an entry
-// is stale or missing (the list changed).
+// is stale, or missing and the list has changed since: a live session that
+// isn't listed would otherwise rebuild it on every look.
 func (m *model) itemAt(id string) (int, bool) {
 	if i, ok := m.byID[id]; ok && i < len(m.items) && m.items[i].conv.SessionID == id {
 		return i, true
+	} else if key := m.itemsKey(); !ok && m.byID != nil && m.byIDFor == key {
+		return 0, false
+	} else {
+		m.byIDFor = key
 	}
 	m.byID = make(map[string]int, len(m.items))
-	for i, it := range m.items {
-		m.byID[it.conv.SessionID] = i
+	for i := range m.items {
+		m.byID[m.items[i].conv.SessionID] = i
 	}
 	i, ok := m.byID[id]
 	return i, ok

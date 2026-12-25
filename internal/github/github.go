@@ -3842,8 +3842,15 @@ func readSubagentPRs(conv transcript.Conversation, warm bool) []string {
 var prsGen atomic.Uint64
 
 // PRsGen is prsGen's value: equal answers mean no session's subagent or
-// claimed PRs have changed since, as far as PRsOf has looked.
-func PRsGen() uint64 { return prsGen.Load() }
+// claimed PRs have changed since, as far as PRsOf has looked. It looks at
+// the claims itself (at most every claimedTTL), so a caller that asks PRsOf
+// nothing while the answer stands still hears of a new claim.
+func PRsGen() uint64 {
+	claimedCache.Lock()
+	readClaimed()
+	claimedCache.Unlock()
+	return prsGen.Load()
+}
 
 // backgroundSubPRs: subagents are read only by WarmPRs, past the TTL, and
 // PRsOf answers from the last read (BackgroundSubagentPRs).

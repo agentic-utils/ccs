@@ -205,18 +205,14 @@ func (m model) runPaletteRow(r paletteRow) (tea.Model, tea.Cmd) {
 
 // palettePopup draws the palette: the filter box, then a row per action,
 // what it does on the left and its key bold at the right, the cursor's row
-// marked; it scrolls with the cursor, with a scrollbar when it doesn't fit.
+// marked; it scrolls with the cursor, with a scrollbar on its
+// right border when it doesn't fit.
 func (m model) palettePopup() string {
 	width, rows := m.paletteWidth(), m.paletteRowsShown()
 	shown := m.paletteShown()
 	cur := min(m.paletteCursor, max(len(shown)-1, 0))
 	start := min(m.paletteTop, max(len(shown)-rows, 0))
 	end := min(start+rows, len(shown))
-	top, size, bar := scrollThumb(len(shown), start, end-start)
-	rowW := width
-	if bar {
-		rowW--
-	}
 	var b strings.Builder
 	b.WriteString("\033[1mcommands\033[0m\n")
 	in := m.paletteInput
@@ -225,16 +221,13 @@ func (m model) palettePopup() string {
 	for i := start; i < end; i++ {
 		r := shown[i]
 		keyW := ansi.StringWidth(r.key)
-		what := ansi.Truncate(r.what, max(rowW-2-keyW-2, 4), "…")
-		pad := max(rowW-2-ansi.StringWidth(what)-keyW, 1)
+		what := ansi.Truncate(r.what, max(width-2-keyW-2, 4), "…")
+		pad := max(width-2-ansi.StringWidth(what)-keyW, 1)
 		row := what + strings.Repeat(" ", pad) + "\033[1;33m" + r.key + "\033[22;39m"
 		if i == cur {
 			row = "\033[1m› \033[22m\033[7m" + what + "\033[27m" + strings.Repeat(" ", pad) + "\033[1;33m" + r.key + "\033[0m"
 		} else {
 			row = "  " + row
-		}
-		if bar {
-			row = withBar(row, width, barCell(i-start, top, size))
 		}
 		b.WriteString(row + "\033[0m\n")
 	}
@@ -242,9 +235,10 @@ func (m model) palettePopup() string {
 		b.WriteString("\033[90mno action matches\033[0m\n")
 	}
 	b.WriteString("\n\033[90m" + ansi.Truncate(hints("↑↓", "move", keyEnter, "run", paletteKey+"/"+keyEsc, "close"), width, "…") + "\033[0m")
-	return lipgloss.NewStyle().
+	box := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(palAccent).
 		Padding(0, 1).
 		Render(b.String())
+	return borderBar(box, 4, len(shown), start, end-start) // under the border, the title, the filter box and a blank
 }

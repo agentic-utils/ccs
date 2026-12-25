@@ -6,7 +6,7 @@
 
 Launch, watch, search and resume your coding CLI sessions across [Claude Code](https://claude.ai/claude-code), [Codex](https://github.com/openai/codex), and [Antigravity CLI (`agy`)](https://antigravity.google).
 
-![Demo: an orchestrator at the top of the list with every other session under it as a tree, a sub-orchestrator and its workers among them and the closed ones folded into its last line, each running session's state shown by a symbol and colour (» waiting, ◐ busy, ○ idle), its children's PRs, each child's under its name with marks, titles and statuses in columns, todos and ideas as tabs of the ^O popup, open ones drawn ☐ and finished ones folded into one line, a worker's handover, Tab to a session waiting on a question answered from its menu in the bottom pane, the Working… line, a worker's PRs tab, the ^G PR screen with every open PR grouped ready, needs you, waiting and draft on the left and the selected PR on the right, following the selection: its details, description and conversation, then with Tab its diff as one coloured stream, n to the next file and ] to the next change, and a asking y/n before approving, a turn's tool calls folded into a dim 3 steps › line and shown with ^T S, and a search highlighting its hits in a preview with coloured code](demo.gif)
+![Demo: an orchestrator at the top of the list with every other session under it as a tree, a sub-orchestrator and its workers among them and the closed ones folded into its last line, each running session's state shown by a symbol and colour (» waiting, ◐ busy, ○ idle), its children's PRs, each child's under its name with marks, titles and statuses in columns, todos and ideas as tabs of the ^O popup, open ones drawn ☐ and finished ones folded into one line, a worker's handover, the ^T Y screen listing everything that needs you, a question answered there from its menu and the next row, a PR ready to merge, selected after it, the Working… line, a worker's PRs tab, the ^G PR screen with every open PR grouped ready, needs you, waiting and draft on the left and the selected PR on the right, following the selection: its details, description and conversation, then with Tab its diff as one coloured stream, n to the next file and ] to the next change, and a asking y/n before approving, a turn's tool calls folded into a dim 3 steps › line and shown with ^T S, and a search highlighting its hits in a preview with coloured code](demo.gif)
 
 ## Supported CLIs
 
@@ -74,6 +74,7 @@ The full list of flags and keys is in [Usage](docs/usage.md).
 - Record which session owns each Slack thread ([Slack](docs/slack.md))
 - Use ccs from a browser on this Mac or your phone ([Browser](docs/browser.md), [Using ccs remotely](docs/remote.md))
 - Shrink bloated conversation files losslessly ([Pruning](docs/pruning.md))
+- One screen (`Ctrl+T Y`) listing everything that waits on you, to answer, reply to or merge from ([Keybindings](docs/usage.md#keybindings))
 - A PR screen (`Ctrl+G`) to read, diff and review every open PR of yours ([Keybindings](docs/usage.md#keybindings))
 - Updates itself from signed releases ([Features](docs/features.md))
 

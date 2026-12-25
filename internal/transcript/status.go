@@ -3,6 +3,7 @@ package transcript
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -53,10 +54,27 @@ func ToolSummary(input json.RawMessage) string {
 }
 
 // Asks: the text ends in a question. Markdown closing it ("(yes?)", "push?**")
-// still asks; a bare "?" doesn't.
-func Asks(text string) bool {
-	t := strings.TrimRight(strings.TrimSpace(text), ")*_` ")
-	return strings.HasSuffix(t, "?") && strings.TrimRight(t, "?") != ""
+// still asks, and so does one with only links listed after it; a bare "?"
+// doesn't.
+func Asks(text string) bool { return ClosingQuestion(text) != "" }
+
+// linkLine is a line that only lists a link, with or without a bullet and a
+// word or two naming it ("Open PRs:", "- https://…", "[app#12](https://…)").
+var linkLine = regexp.MustCompile(`^\s*(?:[-*]\s+)?(?:(?:\w+ ){0,2}(?:PRs?|links?):?\s*)?(?:\[[^\]\n]*\]\()?(?:<?https?://\S+)?\s*$`)
+
+// ClosingQuestion is the line text ends on when that is a question, the
+// links listed under it left out; "" when it doesn't end in one.
+func ClosingQuestion(text string) string {
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	for len(lines) > 1 && linkLine.MatchString(lines[len(lines)-1]) {
+		lines = lines[:len(lines)-1]
+	}
+	last := strings.TrimSpace(lines[len(lines)-1])
+	t := strings.TrimRight(last, ")*_` ")
+	if !strings.HasSuffix(t, "?") || strings.TrimRight(t, "?") == "" {
+		return ""
+	}
+	return last
 }
 
 // LastSaid is the index of the last message the session or the user said

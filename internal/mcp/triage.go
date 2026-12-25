@@ -184,37 +184,9 @@ wait:
 	}
 }
 
-// asksToRun: its message asks the user to run a command themselves. "You
-// can run this in your terminal" is an offer, not one.
-var asksToRun = regexp.MustCompile("(?i)\\b(please run|(can|could|would) you (please )?run|need you to run|you('ll| will)? need to run|you need to run|run (this|it|that) yourself)\\b|`! ")
-
-// waitsOnYou: its message hands the next step to the user ("send me the
-// link once it's open"). An offer isn't one: "let me know if you'd like…",
-// "send me a message if anything breaks".
-var waitsOnYou = regexp.MustCompile(`(?i)\b(send me (the|a|your) (link|url|address|id|name|token|key|output|logs?|screenshot|details|answer|number)|tell me (when|once)|ping me (when|once)|once you('ve| have)|when you('ve| have)|waiting (on|for) (you|your)|over to you|needs? your (go|approval|decision|input|answer))\b`)
-
-// notForYou: its message says outright the user has nothing to do, which
-// outweighs any "tell me when" in it.
-var notForYou = regexp.MustCompile(`(?i)\b(nothing (for you|you need|needed from you|for you to do)( to do)?|no action (is )?(needed|required) (from|by) you|you (don't|do not) need to do anything|no need for you to do anything)\b`)
-
 // waitsExternal: its message says what it waits on is not the user: CI,
 // a review, the PR watch or another event source that will tell it.
 var waitsExternal = regexp.MustCompile(`(?i)\b((the |ccs |a |an )?(pr[- ]events?|pr watch|watch(er)?|ci|checks?|build|monitor|github|subscription|events?|notification|wake-?up|cron) (will|'ll|should) (tell|ping|notify|wake|alert|let) me|i('ll| will) (be told|be notified|be woken|get (a|an|the) (event|notice|notification|ping))|waiting (on|for) (ci|checks|the checks|the build|the watch|pr-events|the pr watch|a review|the review|reviews?|the reviewers?|reviewers?|the merge|the deploy|the release|github|the event|an event|events))\b`)
-
-// notAddressed is what before a "tell me when" makes it a statement about
-// something else ("the watch will tell me when"), not a request to the user.
-var notAddressed = regexp.MustCompile(`(?i)\b(will|'ll|would|should|can|could|to|which|that)\s+$`)
-
-// addressed is waitsOnYou's first match that hands a step to the user,
-// skipping "the watch will tell me when ..." and the like; nil when none.
-func addressed(s string) []int {
-	for _, loc := range waitsOnYou.FindAllStringIndex(s, -1) {
-		if !notAddressed.MatchString(s[max(0, loc[0]-12):loc[0]]) {
-			return loc
-		}
-	}
-	return nil
-}
 
 // saysFinished: its message says the work is over, not that some step of
 // it is ("the backtest has finished", "the prerequisite has been merged").
@@ -408,10 +380,10 @@ func classify(r SessionRow, t TriageRow, said string, scheds []transcript.Schedu
 		// and whatever it said before the error isn't where it stands.
 		return BucketStalled, "its last turn ended on an API error (" + t.APIError + ") " + cmpOr(t.Idle, "just now") + " ago: stuck, not finished; message it to carry on"
 	}
-	if said != "" && transcript.Asks(said) {
-		return BucketWaitingOnUser, "its last message asks: " + lastLine(said, 160)
+	if q := transcript.ClosingQuestion(said); q != "" {
+		return BucketWaitingOnUser, "its last message asks: " + lastLine(q, 160)
 	}
-	if m := matched(asksToRun, said, 160); m != "" {
+	if m := matchedAt(said, askedToRun(said), 160); m != "" {
 		return BucketWaitingOnUser, "asks you to run a command: " + m
 	}
 	saysExt := matched(notForYou, said, 160)

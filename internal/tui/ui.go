@@ -4330,7 +4330,7 @@ func (m model) shortcuts() [][2]string {
 	add(sel, "^O space", "on a ready PR there: mark it to merge with others (or ^X space)")
 	add(sel, "^O ^X A", "in its PRs tab: mark every ready PR; ^X M merges the marked ones")
 	add(sel, "^O ^X D", "on a PR row there: turn it to a draft, or back to ready")
-	add(sel, "^O ^X C", "on a PR row there: close it, or reopen a closed one; asks first")
+	add(sel, "^O ^X C", "on a PR row there: close it, or reopen a closed one; ^Z takes it back")
 	add(sel, "^O ^X O", "on a PR row there: open it in the browser")
 	add(sel, "^O ^X S", "on a PR row there: go to the session that owns it")
 

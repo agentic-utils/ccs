@@ -956,6 +956,9 @@ func webPresses(k string) []string {
 	case "?":
 		return []string{"?"}
 	}
+	if strings.HasPrefix(k, popPRs) { // ^O only: the rest would act on a PR not chosen yet (palettePRs)
+		return []string{"ctrl+o"}
+	}
 	f := strings.Fields(k)
 	if len(f) == 0 || strings.ContainsAny(k, "/↑↓←→") {
 		return nil

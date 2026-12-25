@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -653,22 +654,24 @@ func (m model) needsShortcuts() [][2]string {
 	switch {
 	case m.needsNoSession() && m.prRow() != "":
 		merge, draft, closing := prKeys(m.prs[m.prRow()])
+		name := github.PRName(m.prRow()) // the palette lists these over the row they act on
 		add(keyEnter, "read it on the PR screen: its conversation and diff")
-		if merge != "" {
-			add("^X M", merge+" (asks first when something holds it back)")
+		if n := len(m.prMarks); n > 0 {
+			add("^X M", "merge the "+strconv.Itoa(n)+" marked: lists them and asks first")
+		} else if merge != "" {
+			add("^X M", merge+" "+name+" (asks first when something holds it back)")
 		}
 		if m.markHints() != "" {
-			add("space", "mark or unmark a PR to merge with others; ^X A every ready one")
-			add("^X M", "with PRs marked: merge them, after one question listing them all")
+			add("space", "mark or unmark a PR to merge with others; ^X A every ready one; ^X M merges the marked")
 		}
 		if draft != "" {
-			add("^X D", "turn it to a draft, or back to ready")
+			add("^X D", "turn "+name+" to a draft, or back to ready")
 		}
 		if closing != "" {
-			add("^X C", closing+" it; ^Z takes it back")
+			add("^X C", closing+" "+name+"; ^Z takes it back")
 		}
-		add("^X O", "open it in the browser")
-		add("^X S", "go to the session that owns it")
+		add("^X O", "open "+name+" in the browser")
+		add("^X S", "go to the session that owns "+name)
 	case m.needsNoSession():
 	case held:
 		add("→ "+keyEnter, "answer its prompt here, in the same menu as in the list")

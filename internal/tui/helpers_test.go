@@ -69,8 +69,11 @@ func TestMain(m *testing.M) {
 	statusDir, _ := os.MkdirTemp("", "ccs-test-statusline")
 	github.StatusLineDir = func() string { return statusDir } // never the real TMPDIR the status line reads
 	claimHold = func() {}                                     // a test never takes the real hold lock or sockets
-	footprint = func() (uint64, uint64) { return 0, 0 }       // applyRefresh never forces a collection in a test; memlimit_test.go turns it on
-	newBorrower = func() paneBorrower { return nil }          // a test never moves a tmux pane
+	github.MergeLookup = func([]string) (map[string]github.PRInfo, error) {
+		return nil, errors.New("no GitHub in tests")
+	} // nor does merging marked PRs
+	footprint = func() (uint64, uint64) { return 0, 0 } // applyRefresh never forces a collection in a test; memlimit_test.go turns it on
+	newBorrower = func() paneBorrower { return nil }    // a test never moves a tmux pane
 	revealFile = func(string) error { return errors.New("tests never open the file manager") }
 	foldsTop = false // most tests' sessions are old and not running: tree_test.go turns the list's own fold on
 	pbcopy = func(string) error { return errors.New("tests never write the clipboard") }

@@ -115,6 +115,7 @@ func (m *model) closePopup() {
 	m.linksOpen, m.listPop, m.linkTabs = false, nil, nil
 	m.popChord, m.prAsk, m.prActNote, m.prActBad, m.prMergesWait = false, nil, "", false, nil
 	m.prOpen, m.prOwners, m.prOwnersAsk = "", nil, ""
+	m.prMarks = nil
 }
 
 // popTabs is the ^O popup's tabs, in order.
@@ -279,7 +280,7 @@ func (m model) popKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m model) tabLabel(t string) string {
 	switch {
 	case t == tabPRs:
-		return fmt.Sprintf("PRs %d", m.prOpenCount(m.linkTabs[t].items))
+		return fmt.Sprintf("PRs %d", m.prOpenCount(m.linkTabs[t].items)) + m.markedText()
 	case isListTab(t):
 		name := strings.TrimPrefix(t, tabListPrefix)
 		return fmt.Sprintf("%s %d", name, m.listTabCount(name))

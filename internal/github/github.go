@@ -4037,6 +4037,7 @@ type PRInfo struct {
 	// how (merge, squash, rebase), and CreatedAt and UpdatedAt GitHub's
 	// times (RFC 3339): read with the rest, never asked for on their own.
 	HeadRef         string `json:",omitempty"`
+	Head            string `json:",omitempty"` // the commit it's at
 	BaseRef         string `json:",omitempty"`
 	AutoMerge       bool   `json:",omitempty"`
 	AutoMergeMethod string `json:",omitempty"`
@@ -4495,7 +4496,7 @@ func queryPRs(gh string, urls []string, comments bool) (map[string]PRInfo, error
 		}
 		pr := r.PullRequest
 		info := PRInfo{Number: pr.Number, Title: transcript.CleanText(pr.Title), State: pr.State, Draft: pr.IsDraft, MergeState: pr.MergeStateStatus, Review: pr.ReviewDecision,
-			HeadRef: transcript.CleanText(pr.HeadRefName), BaseRef: transcript.CleanText(pr.BaseRefName), CreatedAt: transcript.CleanText(pr.CreatedAt), UpdatedAt: transcript.CleanText(pr.UpdatedAt)}
+			HeadRef: transcript.CleanText(pr.HeadRefName), Head: transcript.CleanText(pr.HeadRefOid), BaseRef: transcript.CleanText(pr.BaseRefName), CreatedAt: transcript.CleanText(pr.CreatedAt), UpdatedAt: transcript.CleanText(pr.UpdatedAt)}
 		if a := pr.AutoMergeRequest; a != nil {
 			info.AutoMerge, info.AutoMergeMethod = true, strings.ToLower(transcript.CleanText(a.MergeMethod))
 		}

@@ -433,6 +433,8 @@ type model struct {
 	// PR actions on its PR rows (practions.go).
 	popChord     bool                   // ^X pressed in the popup: the next key picks a PR action
 	prAsk        *prAsk                 // an action waiting for y/n
+	prMarks      map[string]bool        // PRs marked to merge together (prbatch.go), while ^O or the PR screen is open
+	prBatch      *prBatch               // their merge popup, nil when closed
 	prActing     map[string]prRun       // the actions running, by PR (at most prActMax)
 	prDone       map[string]prOutcome   // each PR's last action's outcome, until a key is pressed while it shows
 	prActNote    string                 // a note on the last key (why it did nothing), until the next key
@@ -553,6 +555,14 @@ func (m model) paneWidth() int {
 func (m model) handleMouse(msg tea.MouseMsg) model {
 	if m.autoFocusOpen || m.webMenuOpen || m.rcOpen || len(m.reopen) > 0 || m.reorgPlan != nil || m.offerShown() {
 		return m // keyboard only while it's open
+	}
+	if m.prBatch != nil { // the wheel scrolls it, nothing else reacts
+		if msg.Button == tea.MouseButtonWheelUp {
+			m.scrollBatch(-3)
+		} else if msg.Button == tea.MouseButtonWheelDown {
+			m.scrollBatch(3)
+		}
+		return m
 	}
 	if m.linksOpen {
 		return m.linksMouse(msg)
@@ -2419,6 +2429,13 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case prMergesMsg:
 		return m.applyPRMerges(msg)
 
+	case prPlanMsg:
+		m.applyPRPlan(msg)
+		return m, nil
+
+	case prBatchMsg:
+		return m, m.applyPRBatch(msg)
+
 	case prOwnersMsg:
 		m.applyPROwners(msg)
 		return m, nil
@@ -2552,6 +2569,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.updateTo, m.autoInstalling, m.updateOpen = msg.tag, false, false
 				stats.Record("tui.update_install", stats.Key)
 				return m, tea.Batch(next, m.startInstall())
+			case m.readyNow() && m.prBatch != nil:
+				return m, next // ^T N again once the merge popup is closed
 			case m.readyNow():
 				m.updateOpen = false
 				return m.restartIntoReady()
@@ -2695,6 +2714,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.restartReady, m.readyTag = msg.path, m.updateTo
 			state.LogActivity("update ready: waiting for %s", why)
 			return m, m.armAutoTick()
+		}
+		if m.prBatch != nil { // asked for by hand: it restarts once the merge popup is closed
+			return m, tea.Tick(time.Second, func(time.Time) tea.Msg { return msg })
 		}
 		m.restart = msg.path
 		m.quitting = true
@@ -2880,6 +2902,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case (k == "ctrl+x" || k == "ctrl+t") && !m.prompting() && !slices.ContainsFunc(m.overPopups(), func(p popup) bool { return p.open }):
 			m.chordX, m.chordT = k == "ctrl+x", k == "ctrl+t"
 			return m, nil
+		}
+		if m.prBatch != nil { // over ^O or the PR screen: owns the keyboard until closed
+			return m.batchKey(k)
 		}
 		if m.paletteOpen { // owns the keyboard until closed
 			return m.paletteKeyMsg(k, msg)
@@ -4054,6 +4079,8 @@ func (m model) popupOpen() bool {
 // note box. Nil when none of those has it.
 func (m *model) keyboardBox() *textinput.Model {
 	switch {
+	case m.prBatch != nil: // over the popup or screen whose box that would be
+		return nil
 	case m.setup != nil:
 		if m.setup.step == setupForm && m.setup.focus >= 0 && m.setup.focus < len(m.setup.fields) {
 			return &m.setup.fields[m.setup.focus]
@@ -4104,6 +4131,7 @@ func (m model) overPopups() []popup {
 		{m.reorgPlan != nil, model.reorgPopup},
 		{m.offerShown(), model.orchestratorPopup},
 		{m.paletteOpen, model.palettePopup},
+		{m.prBatch != nil, model.batchPopup},
 	}
 }
 
@@ -4215,6 +4243,8 @@ func (m model) shortcuts() [][2]string {
 	add(sel, "^O", "its PRs, its lists to read, links and artifacts")
 	add(sel, "^O "+keyEnter, "on a PR row there: show its details; again hides them")
 	add(sel, "^O ^X M", "on a PR row there: merge, auto-merge, or asks in red to merge as admin")
+	add(sel, "^O space", "on a ready PR there: mark it to merge with others (or ^X space)")
+	add(sel, "^O ^X A", "in its PRs tab: mark every ready PR; ^X M merges the marked ones")
 	add(sel, "^O ^X D", "on a PR row there: turn it to a draft, or back to ready")
 	add(sel, "^O ^X C", "on a PR row there: close it, or reopen a closed one; asks first")
 	add(sel, "^O ^X O", "on a PR row there: open it in the browser")

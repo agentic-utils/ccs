@@ -220,6 +220,9 @@ func mergeKind(p github.PRInfo) (kind, why string) {
 // ^X waits for its letter, the letters alone.
 func (m model) prActHints(u string) string {
 	merge, draft, closing := prKeys(m.prs[u])
+	if len(m.prMarks) > 0 { // M merges the marked ones: markHints says so
+		merge = ""
+	}
 	pre := "^X "
 	if m.popChord || ((m.prScr != nil || m.needs != nil) && m.chordX) {
 		pre = ""
@@ -275,7 +278,11 @@ func (m model) prActLines(width int) []string {
 		return []string{"\033[90m" + ansi.Truncate(github.PRName(m.prMergesWait.url)+": checking which merge methods "+github.RepoOf(m.prMergesWait.url)+" allows…", width, "…") + "\033[0m"}
 	}
 	u := m.prRow()
+	marks := m.markHints()
 	if u == "" {
+		if marks != "" { // as tall as on a PR's row
+			return []string{ansi.Truncate(marks, width, "…"), ""}
+		}
 		return nil
 	}
 	if o, ok := m.prDone[u]; ok {
@@ -284,7 +291,11 @@ func (m model) prActLines(width int) []string {
 	if r, ok := m.prActing[u]; ok {
 		return []string{"\033[90m" + ansi.Truncate(github.PRName(u)+": "+prActDoing[r.act], width, "…") + "\033[0m"}
 	}
-	return []string{"\033[90m" + ansi.Truncate(m.prActHints(u), width, "…") + "\033[0m"}
+	keys := []string{"\033[90m" + ansi.Truncate(m.prActHints(u), width, "…") + "\033[0m"}
+	if marks != "" {
+		keys = append([]string{ansi.Truncate(marks, width, "…")}, keys...)
+	}
+	return keys
 }
 
 // noteLines is an outcome's lines, each paragraph wrapped to width, red when
@@ -361,7 +372,20 @@ func (m model) prPopKey(k string) (model, tea.Cmd, bool) {
 	if m.popChord {
 		m.popChord = false
 		letter := strings.ToLower(strings.TrimPrefix(k, "ctrl+"))
+		if letter == "m" && len(m.prMarks) > 0 && (m.prScr != nil || m.linksTab == tabPRs) { // the marked ones (prbatch.go)
+			cmd := m.startBatch()
+			return m, cmd, true
+		}
 		switch letter {
+		case " ", "a": // mark it, also while the filter has text, or every ready one
+			if m.linksOpen && m.linksTab == tabPRs {
+				if letter == "a" {
+					m.markAllReady()
+				} else {
+					m.markPR()
+				}
+			}
+			return m, nil, true
 		case "o": // open it in the browser
 			if u := m.prRow(); u != "" {
 				stats.Record("tui.link_open", stats.Key)
@@ -384,7 +408,11 @@ func (m model) prPopKey(k string) (model, tea.Cmd, bool) {
 		m.keySeen()
 		return m, nil, true
 	}
-	m.keySeen() // shown until the next key
+	m.keySeen()                                                                        // shown until the next key
+	if k == " " && m.linksOpen && m.linksTab == tabPRs && m.linksInput.Value() == "" { // no filter starts with a space
+		m.markPR()
+		return m, nil, true
+	}
 	return m, nil, false
 }
 
@@ -618,16 +646,26 @@ func (m *model) applyPRAct(msg prActDoneMsg) {
 	done(note, false)
 	state.LogActivity("pr action: %s %s: done; told %v; couldn't tell %v", msg.act, msg.url, r.Told, r.TellErr)
 	if r.InfoOK {
-		if m.prs == nil {
-			m.prs = map[string]github.PRInfo{}
-		}
-		if m.prActedAt == nil {
-			m.prActedAt = map[string]time.Time{}
-		}
-		r.Info.BlockedBy, r.Info.ClosedAfter = github.BlockedNow(msg.url)
-		m.prs[msg.url] = r.Info
-		m.prActedAt[msg.url] = time.Now()
-		m.prsGen++
+		m.takeActInfo(msg.url, r.Info)
+	}
+}
+
+// takeActInfo stores u's state as GitHub gave it straight after an action
+// here, kept over older answers (staleAfterAct); a PR that has ended loses
+// its mark.
+func (m *model) takeActInfo(u string, info github.PRInfo) {
+	if m.prs == nil {
+		m.prs = map[string]github.PRInfo{}
+	}
+	if m.prActedAt == nil {
+		m.prActedAt = map[string]time.Time{}
+	}
+	info.BlockedBy, info.ClosedAfter = github.BlockedNow(u)
+	m.prs[u] = info
+	m.prActedAt[u] = time.Now()
+	m.prsGen++
+	if info.Final() {
+		delete(m.prMarks, u)
 	}
 }
 

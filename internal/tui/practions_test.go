@@ -59,7 +59,7 @@ func TestPRMergeReadyRunsAtOnceAndRefreshes(t *testing.T) {
 			t.Errorf("a ready PR's row offers %q:\n%s", s, v)
 		}
 	}
-	if strings.Contains(v, "^X A") || strings.Contains(v, "admin merge") {
+	if strings.Contains(v, "admin merge") {
 		t.Errorf("no separate admin merge key:\n%s", v)
 	}
 	m, cmd := chord(m, "m")
@@ -186,8 +186,8 @@ func TestPRMergeHeldBackAsksInRedForAnAdminMerge(t *testing.T) {
 		t.Errorf("y merges as admin: %v", *ran)
 	}
 	m.prActNote = ""
-	if m, cmd = chord(m, "a"); cmd != nil || m.prAsk != nil || m.prActNote != "" {
-		t.Error("^X A does nothing any more")
+	if m, cmd = chord(m, "a"); cmd != nil || m.prAsk != nil || len(*ran) != 1 {
+		t.Error("^X A, once the admin merge, only marks PRs now")
 	}
 }
 

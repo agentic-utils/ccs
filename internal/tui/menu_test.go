@@ -278,6 +278,9 @@ func TestMenuSeveralQuestions(t *testing.T) {
 	}
 	m = keyType(m, tea.KeyEnter)
 	v := strip2(m.View())
+	if strings.Contains(v, "tick at least one") {
+		t.Errorf("the refusal goes once the question is answered:\n%s", v)
+	}
 	if !strings.Contains(v, "Review · 2 answers") || !strings.Contains(v, "→ Yes") || !strings.Contains(v, "→ lint, vet") || len(*calls) != 0 {
 		t.Fatalf("the review:\n%s", v)
 	}

@@ -1213,7 +1213,7 @@ func TestLinksPopupFiltersPRsByStatus(t *testing.T) {
 	m.width, m.height = 100, 20
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlO})
 	v := strip2(m.View())
-	if !strings.Contains(v, "▸ 24 finished") || strings.Contains(v, "r#1 merged") {
+	if !strings.Contains(v, "▸ 24 finished") || strings.Contains(v, "r#1 ") {
 		t.Fatalf("collapsed: %s", v)
 	}
 	m.linksInput.SetValue("merged")
@@ -1225,8 +1225,8 @@ func TestLinksPopupFiltersPRsByStatus(t *testing.T) {
 	m = pressKey(m, tea.KeyEnter)
 	m.moveLinks(-1)
 	v = strip2(m.View())
-	if !strings.Contains(v, "› ✓ r#25 ready to merge · go") || !strings.Contains(v, "+ r#1 merged · a very long") {
-		t.Errorf("each PR's status before its title, ready first:\n%s", v)
+	if !strings.Contains(v, "› ✓ r#25  go  ") || !strings.Contains(v, "ready to merge") || !strings.Contains(v, "+ r#1   a very long") {
+		t.Errorf("each PR's title beside its name, in columns, ready first:\n%s", v)
 	}
 	if strings.Contains(v, "r#24 ") || !strings.Contains(v, "1/26") || !strings.Contains(v, "┃") {
 		t.Errorf("a list taller than the screen scrolls, with a scrollbar:\n%s", v)
@@ -1234,7 +1234,7 @@ func TestLinksPopupFiltersPRsByStatus(t *testing.T) {
 	for _, r := range "ready" {
 		m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
 	}
-	if v := strip2(m.View()); !strings.Contains(v, "1/1") || strings.Contains(v, "r#1 merged") {
+	if v := strip2(m.View()); !strings.Contains(v, "1/1") || strings.Contains(v, "r#1 ") {
 		t.Errorf("the status is searchable too:\n%s", v)
 	}
 	m.prs[prs[24]] = github.PRInfo{State: "MERGED", Title: "go"}

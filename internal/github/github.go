@@ -27,6 +27,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/sessions"
@@ -4182,6 +4183,67 @@ func (p PRInfo) Status() (int, string) {
 	}
 	return PRWaiting, "blocked"
 }
+
+// ShortStatus is Status in a few words, for a row whose title needs the
+// room: how many checks fail, not all their names. It is worked out from
+// Status's own words, so the two never disagree.
+func (p PRInfo) ShortStatus() string {
+	_, why := p.Status()
+	failing, unresolved, unanswered := p.Failing, p.Unresolved, p.Unanswered
+	if w := p.Watched; w != nil && !p.Final() {
+		failing, unanswered = w.Failing, len(w.Unanswered)
+		if w.Threads != nil {
+			unresolved = *w.Threads
+		}
+	}
+	is := func(s string) bool { return strings.HasPrefix(why, s) }
+	switch {
+	case is("checks failing"):
+		switch n := len(failing); {
+		case n == 0:
+			return "checks failing"
+		case n > 1:
+			return fmt.Sprintf("%d checks failing", n)
+		case utf8.RuneCountInString(failing[0]) <= shortStatusMax-len(" failing"):
+			return failing[0] + " failing"
+		}
+		return "1 check failing"
+	case is("optional checks failing"):
+		return fmt.Sprintf("%d optional failing", len(failing))
+	case strings.HasSuffix(why, " unanswered"):
+		return threadsText(unanswered, unanswered)
+	case strings.HasSuffix(why, " answered"), strings.HasSuffix(why, ", answered"):
+		if unresolved == 1 {
+			return "1 thread answered"
+		}
+		return fmt.Sprintf("%d threads answered", unresolved)
+	case is("over 100 review threads"):
+		return "over 100 threads"
+	case is("auto-merge is on"):
+		return "auto-merge too soon"
+	case is("blocked: after "):
+		if open := openBlockers(p.BlockedBy, p.ClosedAfter); len(open) == 1 {
+			if s := "after " + PRName(open[0]); utf8.RuneCountInString(s) <= shortStatusMax {
+				return s
+			}
+		}
+		return "blocked"
+	case is("waits on "):
+		return "waits on a closed PR"
+	case is("ready to merge"):
+		return "ready to merge"
+	case is("not found"):
+		return "not found"
+	case why == StaleApproval:
+		return "approval outdated"
+	case why == "github is checking it":
+		return "GitHub is checking"
+	}
+	return why
+}
+
+// shortStatusMax is the longest ShortStatus.
+const shortStatusMax = 20
 
 // MaxPRLines is how many PRs the preview header lists; ^O lists them all.
 const MaxPRLines = 5

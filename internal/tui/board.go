@@ -15,7 +15,7 @@ import (
 
 // The PR screen's rows (^G, prscreen.go): every open PR of yours, whatever
 // session it came from, grouped ready, needs you, waiting, draft, each row
-// its status, repo#N, owner, age and title.
+// its title over its repo#N, status, owner and age.
 //
 // The rows are ccs prs's (github.BoardPRs, off the UI goroutine, each time
 // the screen opens): a running ccs watch's state, else the shared fetch every ccs
@@ -91,11 +91,42 @@ func (m *model) applyBoard(msg boardMsg) tea.Cmd {
 // in its order within each.
 func (m model) boardItems() []linkItem {
 	var out []linkItem
+	repeats := m.boardRepeats()
 	for _, sec := range boardSections {
-		for _, r := range m.board {
-			if boardSection(r) == sec {
+		for i, r := range m.board {
+			if boardSection(r) == sec && !repeats[i] {
 				out = append(out, linkItem{url: r.PR, section: sec})
 			}
+		}
+	}
+	return out
+}
+
+// boardRepeats is the rows, by index, of PRs listed under another address
+// too (samePR): of each such pair, the one without an owner, else the later.
+// They stay in m.board, so either address still finds its row (boardRow).
+func (m model) boardRepeats() map[int]bool {
+	var out map[int]bool
+	created := func(u string) string {
+		if r, ok := m.boardRow(u); ok && r.CreatedAt != "" {
+			return r.CreatedAt
+		}
+		return m.prCreated(u)
+	}
+	for j := range m.board {
+		for i := range j {
+			if out[i] || !sameNumber(m.board[i].PR, m.board[j].PR) || !samePR(m.board[i].PR, m.board[j].PR, created) {
+				continue
+			}
+			if out == nil {
+				out = map[int]bool{}
+			}
+			if len(m.board[i].Owners) == 0 && len(m.board[j].Owners) > 0 {
+				out[i] = true
+				continue
+			}
+			out[j] = true
+			break
 		}
 	}
 	return out
@@ -122,8 +153,8 @@ func boardOwner(r github.PRRow) string {
 	return "unowned"
 }
 
-// boardText is how r reads in the popup: its status from m.prs as it is
-// now, then repo#N, owner, age and title.
+// boardText is everything about r in one line, its status and title in
+// full: what the screen's filter matches. Its rows are boardLines.
 func (m model) boardText(r github.PRRow, now time.Time) string {
 	p := m.prs[r.PR]
 	why := m.prWhyFor(r.PR, p)
@@ -141,25 +172,23 @@ func (m model) boardText(r github.PRRow, now time.Time) string {
 	return "\033[" + colour + "m" + glyph + "\033[39m " + github.PRName(r.PR) + " \033[" + colour + "m" + why + "\033[39m · \033[90m" + meta + "\033[39m · " + transcript.CleanText(p.Title)
 }
 
-// boardLines is r as the PR screen's list draws it, in two rows as the
-// session list does: its mark, repo#N and title, then its status, owner
-// and age in grey.
-func (m model) boardLines(r github.PRRow, now time.Time) (string, string) {
+// boardLines is r as the PR screen's list draws it in width columns, in two
+// rows as the session list does (stackedPR): its mark and short title, then
+// its repo#N, short status, the session that owns or opened it, and age.
+func (m model) boardLines(r github.PRRow, now time.Time, width int) (string, string) {
 	p := m.prs[r.PR]
-	glyph, colour := prMark(prGroup(p))
-	if p.State == "" {
-		colour = "90"
-	}
-	why := m.prWhyFor(r.PR, p)
+	glyph, colour := prLook(p)
+	why := m.prShort(r.PR, p)
 	if p.State == "" && r.Outside { // only the search's word on it: say why there's no status
 		why, p.Title = r.Status, cmpOr(p.Title, r.Title)
 	}
-	first := "\033[" + colour + "m" + glyph + "\033[39m " + github.PRName(r.PR) + " " + transcript.CleanText(p.Title)
-	second := "\033[" + colour + "m" + why + "\033[90m · " + transcript.CleanText(boardOwner(r))
+	owner := strings.TrimPrefix(transcript.CleanText(boardOwner(r)), "opened by ") // the right pane says which
+	rest := "\033[" + colour + "m" + why + "\033[90m · " + owner
 	if age := transcript.FormatAgo(r.CreatedAt, now); age != "" {
-		second += " · " + age
+		rest += " · " + age
 	}
-	return first, second + "\033[0m"
+	lines := stackedPR("\033["+colour+"m"+glyph+"\033[39m ", github.PRName(r.PR), shortTitle(p), rest, width)
+	return lines[0], lines[1] + "\033[0m"
 }
 
 // boardSession is the listed session that owns u: a claiming session's,

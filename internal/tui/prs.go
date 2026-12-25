@@ -56,9 +56,16 @@ func prMark(group int) (string, string) {
 
 // sessionPRs is conv's PRs in github.OrderRank's order (ready, needs you,
 // review required, the rest waiting, drafts, then merged and closed),
-// otherwise in the order the session first touched them.
+// otherwise in the order the session first touched them; one it holds under
+// two addresses once (repeatsPR).
 func (m model) sessionPRs(conv transcript.Conversation) []string {
-	urls := slices.Clone(prsOf(conv))
+	var urls []string
+	all := prsOf(conv)
+	for i, u := range all {
+		if !m.repeatsPR(all, i) {
+			urls = append(urls, u)
+		}
+	}
 	m.sortPRs(urls)
 	return urls
 }
@@ -83,8 +90,12 @@ func prGroup(p github.PRInfo) int {
 // prCounts is how many of conv's PRs are in each group (prReady…prClosed,
 // then prDraft); one GitHub can't find isn't counted.
 func (m model) prCounts(conv transcript.Conversation) (n [prDraft + 1]int) {
-	for _, u := range prsOf(conv) {
+	urls := prsOf(conv)
+	for i, u := range urls {
 		if s := m.prs[u].State; s == "" || s == "GONE" { // not looked up yet, or not found
+			continue
+		}
+		if m.repeatsPR(urls, i) {
 			continue
 		}
 		n[prGroup(m.prs[u])]++
@@ -208,21 +219,20 @@ func (m model) prWhy(p github.PRInfo) string {
 func (m model) prLine(u string) string {
 	p := m.prs[u]
 	why := m.prWhyFor(u, p)
-	glyph, colour := prMark(prGroup(p))
-	if p.State == "" { // not looked up yet
-		colour = "90"
-	}
-	name := github.PRName(u)
-	title := transcript.CleanText(p.Title) // from GitHub, drawn as is
-	return "\033[" + colour + "m" + glyph + "\033[0m " + hyperlink(u, name) + " " + title + " \033[" + colour + "m· " + why + "\033[0m"
+	glyph, colour := prLook(p)
+	return "\033[" + colour + "m" + glyph + "\033[0m " + hyperlink(u, github.PRName(u)) + " " + shortTitle(p) + " \033[" + colour + "m· " + why + "\033[0m"
 }
 
 // prLinks is conv's PRs for the ^O popup, in the order the header lists them.
-// Their text is filled in as the popup draws (prLinkText), so a lookup that
-// lands while it's open shows.
+// Their text is filled in as the popup draws (prRowLines), so a lookup that
+// lands while it's open shows. The order is as things stood when the popup
+// opened: a status that changes meanwhile changes its row where it is, never
+// moving one from under the cursor.
 //
-// The open ones come first, conv's own then its children's (each led by the
-// child's name); then, under a "done" heading, conv's own merged, closed and
+// The open ones come first, conv's own then its children's, each child's
+// under a heading naming it (linkItem.group): the children with a PR that is
+// ready or needs something first, those with only drafts last, the most
+// recently active first among equals; then, under a "done" heading, conv's own merged, closed and
 // not-found PRs. The children's done PRs aren't listed: a tree's history
 // runs to hundreds, and each child's own ^O lists its own.
 func (m model) prLinks(conv transcript.Conversation) []linkItem {
@@ -234,14 +244,42 @@ func (m model) prLinks(conv transcript.Conversation) []linkItem {
 			open = append(open, linkItem{url: u})
 		}
 	}
+	var kids []childPRGroup
 	for _, g := range m.childPRs(conv) {
+		g.urls = slices.DeleteFunc(slices.Clone(g.urls), func(u string) bool { return prDone(m.prs[u]) })
+		if len(g.urls) > 0 {
+			kids = append(kids, g)
+		}
+	}
+	slices.SortStableFunc(kids, func(a, b childPRGroup) int { return m.childRank(a) - m.childRank(b) })
+	for _, g := range kids {
 		for _, u := range g.urls {
-			if !prDone(m.prs[u]) {
-				open = append(open, linkItem{url: u, from: g.name})
-			}
+			open = append(open, linkItem{url: u, from: g.name, group: g.name, groupN: len(g.urls)})
 		}
 	}
 	return append(open, done...)
+}
+
+// childRank is where a child's open PRs go in ^O: 0 with one to act on
+// (ready, or needing something), 2 with only drafts, else 1.
+func (m model) childRank(g childPRGroup) int {
+	rank := 2
+	for _, u := range g.urls {
+		switch prGroup(m.prs[u]) {
+		case github.PRReady, github.PRFix:
+			return 0
+		case prDraft:
+		default:
+			rank = 1
+		}
+	}
+	return rank
+}
+
+// childPRName is what a child's PRs are grouped under and headed by: its
+// name in full, on one line (an unnamed session's is its first message).
+func childPRName(c transcript.Conversation) string {
+	return transcript.Truncate(transcript.GetTopic(c), linksMaxWidth)
 }
 
 // prDoneSection is the heading over the ^O PRs tab's merged and closed rows.
@@ -281,7 +319,7 @@ type childPRGroup struct {
 // Update never walks the tree.
 func (m model) childPRs(conv transcript.Conversation) []childPRGroup {
 	if m.kidPRs == nil {
-		return m.sortChildPRs(m.buildChildPRs(conv))
+		return m.sortChildPRs(m.buildChildPRs(conv), prsOf(conv))
 	}
 	return m.childPRsFor(conv).sorted
 }
@@ -323,7 +361,7 @@ func (m model) childPRsFor(conv transcript.Conversation) *childPRCache {
 		c.walks++ // a walk that read a session's subagents afresh moves PRsGen, so the next ask walks once more
 	}
 	if !c.ready || c.prsGen != m.prsGen {
-		c.sorted = m.sortChildPRs(c.groups)
+		c.sorted = m.sortChildPRs(c.groups, prsOf(conv))
 		c.urls = nil
 		for _, g := range c.sorted {
 			c.urls = append(c.urls, g.urls...)
@@ -364,7 +402,7 @@ func (m model) buildChildPRs(conv transcript.Conversation) []childPRGroup {
 	var out []childPRGroup
 	at := map[string]int{}
 	for _, c := range kids {
-		name := foldName(c)
+		name := childPRName(c)
 		for _, u := range prsOf(c) {
 			if seen[u] {
 				continue
@@ -383,13 +421,24 @@ func (m model) buildChildPRs(conv transcript.Conversation) []childPRGroup {
 }
 
 // sortChildPRs is groups with each one's PRs in sessionPRs' order (by
-// status), copied so the walk's answer stays as it was.
-func (m model) sortChildPRs(groups []childPRGroup) []childPRGroup {
-	out := make([]childPRGroup, len(groups))
-	for i, g := range groups {
-		urls := slices.Clone(g.urls)
-		m.sortPRs(urls)
-		out[i] = childPRGroup{name: g.name, urls: urls}
+// status), copied so the walk's answer stays as it was, without those that
+// own or a group before it holds under another address (repeatsPR). That
+// takes knowing when each was opened, so it is done here, not in the walk.
+func (m model) sortChildPRs(groups []childPRGroup, own []string) []childPRGroup {
+	var out []childPRGroup
+	all := slices.Clone(own)
+	for _, g := range groups {
+		var urls []string
+		for _, u := range g.urls {
+			all = append(all, u)
+			if !m.repeatsPR(all, len(all)-1) {
+				urls = append(urls, u)
+			}
+		}
+		if len(urls) > 0 {
+			m.sortPRs(urls)
+			out = append(out, childPRGroup{name: g.name, urls: urls})
+		}
 	}
 	return out
 }
@@ -453,15 +502,13 @@ func (m model) childPRLineOf(urls []string) string {
 	return "\033[90m" + strings.Join(parts, " ") + hint + "\033[0m"
 }
 
-// prLinkText is a PR's row in the ^O popup: its mark and status before the
-// title, so a long title is what gets cut.
+// prLinkText is everything about a PR in one line, its status and title in
+// full: what the ^O popup's filter matches (prSearchText). Its row is
+// prRowLines.
 func (m model) prLinkText(u string) string {
 	p := m.prs[u]
 	why := m.prWhyFor(u, p)
-	glyph, colour := prMark(prGroup(p))
-	if p.State == "" {
-		colour = "90"
-	}
+	glyph, colour := prLook(p)
 	return "\033[" + colour + "m" + glyph + "\033[39m " + github.PRName(u) + " \033[" + colour + "m" + why + "\033[39m · " + transcript.CleanText(p.Title)
 }
 

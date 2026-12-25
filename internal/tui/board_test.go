@@ -148,7 +148,7 @@ func TestPRScreenListsEveryPRByReadiness(t *testing.T) {
 		}
 		at += i
 	}
-	for _, s := range []string{"your open PRs 4", "a topic · 2d ago", "unowned", "opened by boss", "as of 3m ago", "no ccs watch running",
+	for _, s := range []string{"your open PRs 4", "widgets#11 · ready to merge · a topic", "conflicts · unowned", "review required · boss", "as of 3m ago", "no ccs watch running",
 		"add the widget", "status ready to merge", "owned by a topic", "conversation diff", "description · by alice",
 		"tab diff", "enter into the conversation", "space/b page", "/ filter", "esc back"} {
 		if !strings.Contains(v, s) {
@@ -583,7 +583,7 @@ func TestPRScreenListTextReachesTheDivider(t *testing.T) {
 	m.prs[boardReady] = p
 	lw := m.prListWidth()
 	for _, l := range strings.Split(ansi.Strip(m.prScreenView()), "\n") {
-		if strings.Contains(l, "#11 www") {
+		if strings.Contains(l, "✓ www") && strings.Contains(l, "│") {
 			if got := ansi.Cut(l, lw-1, lw+1); got != "…│" {
 				t.Errorf("the title runs up to the divider, got %q", got)
 			}
@@ -783,7 +783,7 @@ func TestPRScreenSaysWhenARowIsOutsideTheWatcher(t *testing.T) {
 	t.Cleanup(func() { boardFetch = old })
 	m := openBoardKey(t, listModel(t))
 	v := strip2(m.View())
-	for _, s := range []string{"tool#7 outside change", "outside ccs watch's", "status outside ccs watch's --owner: checks not looked up"} {
+	for _, s := range []string{"◷ outside change", "tool#7 · outside", "outside ccs watch's", "status outside ccs watch's --owner: checks not looked up"} {
 		if !strings.Contains(v, s) {
 			t.Errorf("%q missing:\n%s", s, v)
 		}

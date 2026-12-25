@@ -97,12 +97,12 @@ func (m model) prDetailRow(it linkItem) bool {
 }
 
 // expandPR is the PR row it drawn with its details in width columns: the
-// row as drawn, then a line for each thing ccs knows of it, indented under
+// row as drawn in columns c, then a line for each thing ccs knows of it, indented under
 // it. linkLine is the line its address is on.
-func (m model) expandPR(it linkItem, width int) (lines []string, linkLine int) {
+func (m model) expandPR(it linkItem, c prColumns, width int) (lines []string, linkLine int) {
 	width = max(width, 12)
 	textW := width - 2
-	lines = append(lines, "\033[1m› "+ansi.Truncate(m.linkText(it), textW, "…")+"\033[0m")
+	lines = m.prRowDrawn(it, c, true)
 	p := m.prs[it.url]
 	open := !p.Final() && p.State != "GONE"
 	pad := "    "
@@ -351,7 +351,7 @@ func (m model) prOwnerSession(u string) string {
 		best := ""
 		bestAt := ""
 		for _, it := range m.items {
-			if foldName(it.conv) == name && it.conv.LastTimestamp > bestAt {
+			if childPRName(it.conv) == name && it.conv.LastTimestamp > bestAt {
 				best, bestAt = it.conv.SessionID, it.conv.LastTimestamp
 			}
 		}

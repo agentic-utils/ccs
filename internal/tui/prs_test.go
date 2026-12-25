@@ -371,8 +371,8 @@ func TestChildPRsRollUp(t *testing.T) {
 	if slices.ContainsFunc(links, func(l linkItem) bool { return l.url == prD }) {
 		t.Errorf("a child's merged PR isn't in the parent's ^O: %+v", links)
 	}
-	if txt := strip2(m.linkText(links[1])); !strings.HasPrefix(txt, "kid-a · ✓ r#2") {
-		t.Errorf("a child's PR row starts with its name: %q", txt)
+	if links[1].group != "kid-a" || links[1].groupN != 2 || links[0].group != "" {
+		t.Errorf("a child's PRs are under its name, the session's own under none: %+v", links)
 	}
 
 	kid := m.items[slices.IndexFunc(m.items, func(it listItem) bool { return it.conv.SessionID == "gk" })].conv
@@ -544,13 +544,13 @@ func TestPRTabCountsOpen(t *testing.T) {
 	if !strings.Contains(v, "PRs 2 ") || !strings.Contains(v, "1/3") {
 		t.Errorf("the tab counts the open PRs:\n%s", v)
 	}
-	if !strings.Contains(v, "▸ 1 finished") || strings.Contains(v, "+ r#1 merged") {
+	if !strings.Contains(v, "▸ 1 finished") || strings.Contains(v, "+ r#1") {
 		t.Fatalf("collapsed PRs: %s", v)
 	}
 	m.linksCursor = 2
 	m = pressKey(m, tea.KeyEnter)
 	v = strip2(m.View())
-	open, head, done := strings.Index(v, "kid-b · ✗ r#3"), strings.Index(v, "▾ 1 finished"), strings.Index(v, "+ r#1 merged")
+	open, head, done := strings.Index(v, "✗ r#3"), strings.Index(v, "▾ 1 finished"), strings.Index(v, "+ r#1")
 	if open < 0 || head < open || done < head {
 		t.Errorf("the done heading sits between the open and the merged:\n%s", v)
 	}
@@ -588,7 +588,7 @@ func TestPRsOrderedReviewRequiredBeforeDraft(t *testing.T) {
 	if !slices.Equal(got, []string{prC, prB, prA, prD}) {
 		t.Errorf("^O lists them in the same order: %v", got)
 	}
-	kids := m.sortChildPRs([]childPRGroup{{name: "kid", urls: []string{prA, prB, prC, prD}}})
+	kids := m.sortChildPRs([]childPRGroup{{name: "kid", urls: []string{prA, prB, prC, prD}}}, nil)
 	if !slices.Equal(kids[0].urls, []string{prC, prB, prA, prD}) {
 		t.Errorf("a child's PRs sort the same way: %v", kids[0].urls)
 	}

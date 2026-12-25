@@ -501,7 +501,7 @@ func (m model) needsHeading(width int) string {
 	var parts []string
 	marked := m.markedText()
 	for g, words := range [needsGroups][2]string{
-		needsQuestion: {"question", "questions"}, needsAsked: {"asked", "asked"}, needsLogin: {"login lapsed", "logins lapsed"}, needsHalted: {"stuck", "stuck"},
+		needsQuestion: {"waiting", "waiting"}, needsAsked: {"asked", "asked"}, needsLogin: {"login lapsed", "logins lapsed"}, needsHalted: {"stuck", "stuck"},
 		needsMerge: {"PR to merge", "PRs to merge"}, needsStuck: {"PR with no session", "PRs with no session"},
 	} {
 		if n[g] > 0 {

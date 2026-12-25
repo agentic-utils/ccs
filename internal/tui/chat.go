@@ -553,7 +553,7 @@ func (m model) hookCallWhy(id string) string {
 	case mcp.CallStarted:
 		return "its hook hasn't reached ccs yet"
 	case mcp.CallNoHolder:
-		return "nothing in ccs was holding questions when it came up"
+		return "ccs wasn't open to take it when it came up"
 	case mcp.CallUntrusted:
 		return "its hook refused ccs's socket, which isn't this user's own"
 	case mcp.CallNoAck:
@@ -589,7 +589,7 @@ func (m model) chatView() string {
 		// held or not, it's the same box.
 		return strings.Join(fitPane(append(m.statusLines(conv, width), m.chatAsk()...), m.paneRoom()), "\n")
 	}
-	lines := append(m.runLines(), strings.Split(m.chatBox(conv, m.chatInput, m.chatFocus, width), "\n")...) // a ! command's output, above the box
+	lines := append(m.runLines(), strings.Split(m.chatBox(conv, m.chatInput, m.chatFocus && !m.popupOver(), width), "\n")...) // a ! command's output, above the box
 	return strings.Join(fitPane(lines, m.paneRoom()), "\n")
 }
 

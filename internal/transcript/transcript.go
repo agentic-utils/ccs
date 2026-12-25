@@ -764,7 +764,11 @@ func parseLine(conv *Conversation, line []byte) bool {
 	case "assistant":
 		conv.turnStirred, conv.lastTurnTs = true, raw.Timestamp
 		if raw.IsAPIError {
-			conv.LastError = apiErrorText(raw.APIErrorStatus, raw.Error, raw.APIErrorKind)
+			status := raw.APIErrorStatus
+			if m := errorStatus.FindStringSubmatch(extractText(raw.Message.Content)); status == 0 && m != nil {
+				status, _ = strconv.Atoi(m[1])
+			}
+			conv.LastError = apiErrorText(status, raw.Error, raw.APIErrorKind)
 			conv.LastErrorTs = raw.Timestamp
 			conv.LoginLapsed = LoginLapsed(raw.Error, raw.APIErrorKind, extractText(raw.Message.Content))
 		}
@@ -3835,14 +3839,21 @@ func ShortAddr(a string) string {
 // subagentMetaGlob is filepath.Glob, counted in tests.
 var subagentMetaGlob = filepath.Glob
 
-// apiErrorText is an API error as LastError keeps it: the status, the
-// error, and Claude Code's own name for it when that says more (a status of
-// 0 and "server_error" for a stream cut by the Mac sleeping, whose apiError
-// is computer_slept).
+// errorStatus is the status in an API error's own text, for one recorded
+// without it.
+var errorStatus = regexp.MustCompile(`^\s*API Error: (\d{3})\b`)
+
+// apiErrorText is an API error as LastError keeps it: the status when there
+// is one, the error, and Claude Code's own name for it when that says more
+// (no status and "server_error" for a stream cut by the Mac sleeping, whose
+// apiError is computer_slept).
 func apiErrorText(status int, err, kind string) string {
 	parts := []string{strconv.Itoa(status), err}
-	if status == 0 && kind != "" {
+	if status == 0 {
 		parts[0] = ""
+		if err == "" && kind == "" {
+			return "unknown error"
+		}
 	}
 	if kind != "" && kind != err {
 		parts = append(parts, kind)

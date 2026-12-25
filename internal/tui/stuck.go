@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"strings"
 	"time"
 
 	"github.com/agentic-utils/ccs/internal/mcp"
@@ -37,5 +38,5 @@ func (m model) stuckShort(c transcript.Conversation) string {
 		}
 		return took + " silent"
 	}
-	return mcp.ErrorWords(c.LastError)
+	return strings.TrimPrefix(mcp.ErrorWords(c.LastError), "Claude's ") // "API failed": the row is narrow
 }

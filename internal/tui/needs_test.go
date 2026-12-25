@@ -100,7 +100,7 @@ func TestNeedsOrder(t *testing.T) {
 		t.Errorf("opened on %q, session %q", m.needs.sel, m.selectedSession())
 	}
 	v := strip2(m.View())
-	for _, want := range []string{"2 questions", "2 asked", "1 PR to merge", "1 PR with no session",
+	for _, want := range []string{"2 waiting", "2 asked", "1 PR to merge", "1 PR with no session",
 		"Which region?", "Ship the parser now?", "Ready to merge: Retry failed deliveries", "no session on it: Drop the old exporter", "1. North"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("no %q in\n%s", want, v)

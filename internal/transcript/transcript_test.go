@@ -1305,9 +1305,24 @@ func TestAPIErrorKindKept(t *testing.T) {
 		status    int
 		err, kind string
 		want      string
-	}{{429, "rate_limit", "", "429 rate_limit"}, {0, "server_error", "", "0 server_error"}, {529, "overloaded", "overloaded", "529 overloaded"}, {500, "server_error", "computer_slept", "500 server_error computer_slept"}} {
+	}{{429, "rate_limit", "", "429 rate_limit"}, {0, "server_error", "", "server_error"}, {0, "", "", "unknown error"}, {529, "overloaded", "overloaded", "529 overloaded"}, {500, "server_error", "computer_slept", "500 server_error computer_slept"}} {
 		if got := apiErrorText(tc.status, tc.err, tc.kind); got != tc.want {
 			t.Errorf("apiErrorText(%d, %q, %q) = %q, want %q", tc.status, tc.err, tc.kind, got, tc.want)
+		}
+	}
+}
+
+// An API error recorded without its status takes the one its text gives.
+func TestAPIErrorStatusFromItsText(t *testing.T) {
+	for text, want := range map[string]string{
+		"API Error: 529 Overloaded. Try again in a moment.": "529 server_error",
+		"API Error: Connection closed":                      "server_error",
+		"It printed API Error: 404 earlier":                 "server_error",
+	} {
+		var c Conversation
+		ParseLine(&c, []byte(`{"type":"assistant","isApiErrorMessage":true,"error":"server_error","message":{"model":"<synthetic>","content":[{"type":"text","text":"`+text+`"}],"usage":{"input_tokens":0,"output_tokens":0}},"timestamp":"2026-09-29T10:05:00Z"}`))
+		if c.LastError != want {
+			t.Errorf("%q: LastError = %q, want %q", text, c.LastError, want)
 		}
 	}
 }

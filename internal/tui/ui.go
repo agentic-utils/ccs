@@ -3144,7 +3144,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.back != nil { // over ^O or the decisions screen: owns the keyboard until closed
 			return m.backKey(k, msg)
 		}
-		m.backNote = ""    // shown until the next key
+		m.backNote = "" // shown until the next key
+		if m.errorMsg == m.noteMsg && (isChord(k) || k == "ctrl+g" || k == "ctrl+o") {
+			m.errorMsg, m.noteMsg = "", "" // a note is about the key before: another view or action is past it
+		}
 		if m.paletteOpen { // owns the keyboard until closed
 			return m.paletteKeyMsg(k, msg)
 		}
@@ -3379,7 +3382,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.helpOpen = false
 			// Always the picker (focusPopup), on or off: off is one of its
 			// rows, never applied by the key itself.
-			m.autoFocusOpen, m.autoFocusCursor = true, max(slices.Index(focusTargets, m.focusTarget()), 0)
+			m.autoFocusOpen, m.autoFocusCursor = true, slices.Index(focusRows, m.focusNow())
 			return m, nil
 		}
 		// ^X O: its tab, from anywhere. Enter belongs to a held question's
@@ -4278,6 +4281,11 @@ func (m *model) keyboardBox() *textinput.Model {
 // keyboard, so nothing typed or pasted may reach a box beneath it.
 func (m model) keyboardOwned() bool {
 	return m.prScr != nil || m.needs != nil && !m.chatFocus && !m.prompting() || slices.ContainsFunc(m.overPopups(), func(p popup) bool { return p.open })
+}
+
+// popupOver: a popup is drawn over the screen, so the keys are its own.
+func (m model) popupOver() bool {
+	return slices.ContainsFunc(m.overPopups(), func(p popup) bool { return p.open })
 }
 
 func (m model) overPopups() []popup {
@@ -5452,12 +5460,11 @@ func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 
 // greyRow fits a sidebar row's grey line into room columns (less the space
 // before the counts): age (with what goes before it), then its context, what
-// it runs in, and its project, with the counts cell on the right: open
-// todos, then PRs. Short of room it drops the context first; then the
-// project is cut, but the counts go before it's cut below projectMin (so a
-// long folder name can't push them off, nor leave a bare "..."), the todos
-// before the PRs, and only then is the rest of it cut (by the caller's
-// Truncate). The age always stays.
+// it runs in or is stuck on, and its project, with the counts cell on the
+// right: open todos, then PRs. Short of room it drops the context first;
+// then what follows the age is cut (by the caller's Truncate), but the
+// counts go before it's cut below projectMin (so a long folder name or error
+// can't push them off, nor leave a bare "..."), the todos before the PRs. The age always stays.
 func greyRow(age, ctx, mid, project, todos, prs string, room int) (stats, cell string) {
 	w := ansi.StringWidth
 	cell = todos + prs
@@ -5469,7 +5476,7 @@ func greyRow(age, ctx, mid, project, todos, prs string, room int) (stats, cell s
 	}
 	stats = age + mid + project
 	for _, c := range []string{cell, prs} {
-		if w(age+mid)+min(w(project), w(" · ")+projectMin)+w(c) <= room {
+		if w(age)+min(w(mid+project), w(" · ")+projectMin)+w(c) <= room {
 			return stats, c
 		}
 	}

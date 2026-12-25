@@ -536,13 +536,13 @@ func TestAutoFocusPicker(t *testing.T) {
 	if v := strip2(m.View()); !strings.Contains(v, "off   nothing selects or switches to a session for you (now)") {
 		t.Errorf("off is marked as the current setting: %q", v)
 	}
-	if m.autoFocusCursor != 1 {
-		t.Errorf("the picker opens on the saved target: cursor %d", m.autoFocusCursor)
+	if m.autoFocusCursor != 3 {
+		t.Errorf("the picker opens on the setting now, off: cursor %d", m.autoFocusCursor)
 	}
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyUp})
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
 	if !m.autoFocus || m.focusTarget() != focusBoth || !m.focusTabs() || !m.focusInCCS() {
-		t.Errorf("↓ Enter picks both: target %q", m.autoFocusTarget)
+		t.Errorf("↑ Enter picks both: target %q", m.autoFocusTarget)
 	}
 	chord()
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})

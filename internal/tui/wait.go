@@ -631,7 +631,7 @@ var focusFeatures = []stats.Feature{"tui.auto_focus_ccs", "tui.auto_focus_tab", 
 var focusTargetText = map[string]string{
 	focusCCS:  "select it in ccs's list",
 	focusTab:  "switch to its tab or pane",
-	focusBoth: "both",
+	focusBoth: "select it in ccs and switch to its tab",
 	focusOff:  "nothing selects or switches to a session for you",
 }
 
@@ -662,13 +662,18 @@ func (m model) focusToggle() string {
 	return "\033[1m^T A\033[22m auto-focus: \033[32m" + m.focusTarget() + "\033[90m"
 }
 
+// focusNow is the picker's row for the setting as it is.
+func (m model) focusNow() string {
+	if !m.autoFocus {
+		return focusOff
+	}
+	return m.focusTarget()
+}
+
 // focusPopup is ^T A's picker, every time ^T A is pressed, on or off: the
 // targets, then off. The current setting is marked "(now)".
 func (m model) focusPopup() string {
-	now := focusOff
-	if m.autoFocus {
-		now = m.focusTarget()
-	}
+	now := m.focusNow()
 	var b strings.Builder
 	b.WriteString("\033[1mAuto-focus a session that waits on you\033[0m\n\n")
 	for i, t := range focusRows {

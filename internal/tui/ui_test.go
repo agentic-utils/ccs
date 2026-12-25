@@ -1205,6 +1205,7 @@ func TestTextBoxesEditLikeClaudeCode(t *testing.T) {
 	if m.autoFocus || !m.autoFocusOpen || m.textInput.Value() != "fix the login " {
 		t.Errorf("^T ^A asks where to auto-focus, without editing: on=%v picker=%v %q", m.autoFocus, m.autoFocusOpen, m.textInput.Value())
 	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyUp}) // from off, the setting now
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
 	if !m.autoFocus || m.autoFocusOpen || m.textInput.Value() != "fix the login " {
 		t.Errorf("Enter in the picker turns it on: on=%v %q", m.autoFocus, m.textInput.Value())

@@ -60,7 +60,7 @@ func TestNotHeldSaysWhy(t *testing.T) {
 		{"only an earlier prompt's call", model{chatStatus: since(time.Minute), heldPrompt: held, hookCalls: calls(mcp.HookCall{At: now.Add(-time.Hour).UnixMilli(), Outcome: mcp.CallHeld})}, ask, "Claude Code didn't run ccs's hook for this prompt"},
 		{"a wait just begun", model{chatStatus: since(time.Second), heldPrompt: held, hookCalls: calls()}, ask, "its hook hasn't reached ccs yet"},
 		{"the hook still starting", model{chatStatus: since(time.Minute), heldPrompt: held, hookCalls: calls(call(mcp.CallStarted))}, ask, "its hook hasn't reached ccs yet"},
-		{"no holder when it ran", model{chatStatus: since(time.Minute), heldPrompt: held, hookCalls: calls(call(mcp.CallNoHolder))}, ask, "nothing in ccs was holding questions when it came up"},
+		{"no holder when it ran", model{chatStatus: since(time.Minute), heldPrompt: held, hookCalls: calls(call(mcp.CallNoHolder))}, ask, "ccs wasn't open to take it when it came up"},
 		{"a socket it didn't trust", model{chatStatus: since(time.Minute), heldPrompt: held, hookCalls: calls(call(mcp.CallUntrusted))}, ask, "its hook refused ccs's socket"},
 		{"no acknowledgement", model{chatStatus: since(time.Minute), heldPrompt: held, hookCalls: calls(call(mcp.CallNoAck))}, ask, "ccs didn't answer its hook in time"},
 		{"let go", model{chatStatus: since(time.Minute), heldPrompt: held, hookCalls: calls(call(mcp.CallLetGo))}, ask, "ccs let it go to its tab"},

@@ -116,7 +116,12 @@ func backText(d decisions.Decision, words string, own bool) string {
 	default:
 		s += "It decided: "
 	}
-	return s + `"` + d.Title + `". I'd rather have this instead: ` + strings.Join(strings.Fields(words), " ")
+	line := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	what := `"` + line(d.Title) + `"`
+	if d.Question != "" { // the title can be a few words of a long answer
+		what = `"` + line(cmp.Or(strings.Join(d.Chosen(), "; "), d.Title)) + `", to the question "` + line(d.Question) + `"`
+	}
+	return s + what + ". I'd rather have this instead: " + line(words)
 }
 
 func (m model) backKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {

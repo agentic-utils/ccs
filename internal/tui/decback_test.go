@@ -112,6 +112,17 @@ func TestSendDecisionBack(t *testing.T) {
 
 // Its session has gone: the nearest one above it that runs, else the
 // orchestrator, else nobody.
+// An answer goes back with the question and every word of it, not the short
+// title the list shows.
+func TestSendBackQuotesTheQuestionAndAnswer(t *testing.T) {
+	d := decisions.Decision{By: decisions.ByUser, Title: "Weekly", Question: "How often should\nthe report go out?", Other: "daily while the launch is on",
+		Options: []decisions.Option{{Label: "Weekly, on Mondays", Chosen: true}, {Label: "Monthly"}}}
+	want := `I've changed my mind. I had decided: "Weekly, on Mondays; daily while the launch is on", to the question "How often should the report go out?". I'd rather have this instead: monthly`
+	if got := backText(d, "monthly", true); got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
 func TestSendBackGoesUp(t *testing.T) {
 	sent := backSends(t, nil)
 	m := decUp(t, "o")
@@ -179,7 +190,7 @@ func TestSendBackFromTheTab(t *testing.T) {
 	m, cmd := enterKey(m)
 	res, _ := m.Update(cmd())
 	m = res.(model)
-	if len(*sent) != 1 || !strings.Contains((*sent)[0], `I've changed my mind. I had decided: "Merging: a merge queue".`) {
+	if len(*sent) != 1 || !strings.Contains((*sent)[0], `I've changed my mind. I had decided: "A merge queue", to the question "How should changes merge?".`) {
 		t.Errorf("their own answer changed: %q", *sent)
 	}
 	if !m.linksOpen || !strings.Contains(strip2(m.View()), "sent to boss") {

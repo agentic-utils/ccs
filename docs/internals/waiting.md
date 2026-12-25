@@ -45,7 +45,7 @@ read_before: changing statuses, waiting questions, auto-focus, notifications, th
 ## Auto-focus (^T A)
 
 - `autoFocusCmd()` / `applyAutoFocus()` / `userIdle` - auto-focus (^T A, off by default, saved in `settings` as `auto_focus` with `auto_focus_target`).
-- ^T A always opens a picker, on or off, never toggling by itself (`focusPopup`, `focusPickKey`, `autoFocusOpen`, in `overPopups`; ↑↓ Enter or 1-4, Esc leaves the setting as it is; it opens on the saved target and marks the current setting `(now)`) of `focusRows`: `focusTargets`, then `off` (`focusOff`, which turns it off keeping the target).
+- ^T A always opens a picker, on or off, never toggling by itself (`focusPopup`, `focusPickKey`, `autoFocusOpen`, in `overPopups`; ↑↓ Enter or 1-4, Esc leaves the setting as it is; it opens on the current setting, marked `(now)`) of `focusRows`: `focusTargets`, then `off` (`focusOff`, which turns it off keeping the target).
 - The targets are `ccs` (select the session in ccs's own list, `autoSelect` in held.go, `focusInCCS`), `tab` (switch its tab or pane, `focusTabs`; a prompt ccs holds switches its tab too, since its menu is there as well) or `both` (a held prompt is selected in ccs only)
 - no saved target (from before the choice) is `both`, what auto-focus did then.
 - Off, nothing selects or switches to a session for you.

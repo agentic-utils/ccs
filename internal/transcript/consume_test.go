@@ -75,6 +75,7 @@ func TestConsumeLinesMatchesReadBytes(t *testing.T) {
 	}
 	for name, in := range cases {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel() // with each other only: they swap no stubs, and no other test runs till they end
 			// A whole file uses the pooled 1MB reader; an append (a small read
 			// from an offset) a reader of its own size: try both.
 			path := filepath.Join(t.TempDir(), "s.jsonl")

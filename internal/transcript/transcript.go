@@ -2144,6 +2144,9 @@ func GHPRCall(cmd string) bool {
 // address, merge "Merged pull request owner/repo#N".
 func GHOutputPRs(out string) []string {
 	urls := prInOutput.FindAllString(out, -1)
+	if !strings.Contains(out, "ull request ") { // in every match: the pattern alone is slow over megabytes
+		return urls
+	}
 	for _, m := range prMergedOut.FindAllStringSubmatch(out, -1) {
 		urls = append(urls, "https://github.com/"+m[1]+"/pull/"+m[2])
 	}

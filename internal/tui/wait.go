@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -177,33 +178,104 @@ func (m *model) prAttention(c transcript.Conversation) int {
 	return attentionNone
 }
 
-// nextWaiting is the session Tab selects, by strict priority: the highest
-// tier that has any session, re-checked on every press, so a new held
-// question is always the very next stop and a lower tier is reached only
-// once every higher one is empty. Within the tier, the first after the
-// selection in list order, wrapping round (so the selection itself last);
-// failing that, one the search hides (selectSession clears the search for
-// it). tier is the one it came from; ok is false when no tier has any.
+// tabPast is a session Tab has gone past, and what it needed then (stopSig):
+// once that changes, a new question say, it's a stop again.
+type tabPast struct{ id, sig string }
+
+// tabRoundMax is how long Tab remembers what it went past: a press after a
+// longer break starts again at the most urgent.
+const tabRoundMax = 10 * time.Minute
+
+// stopSig is what c needs the user for, "" when it's no stop of Tab's.
+func (m model) stopSig(c transcript.Conversation) string {
+	switch tier := m.attention(c); tier {
+	case attentionNone:
+		return ""
+	case attentionWaits:
+		if p, held := m.heldPrompt[c.SessionID]; held {
+			return "held " + p.ID
+		}
+		return "waits " + m.chatStatus[c.SessionID].Since.String()
+	case attentionAsked:
+		return "asked " + c.LastTimestamp
+	default:
+		return strconv.Itoa(tier)
+	}
+}
+
+// startTab drops what Tab went past that needs nothing now, or something
+// else, or all of it after a long break.
+func (m *model) startTab() {
+	now := time.Now()
+	if now.Sub(m.tabPressed) > tabRoundMax {
+		m.tabPassed = nil
+	}
+	m.tabPressed = now
+	m.tabPassed = slices.DeleteFunc(m.tabPassed, func(s tabPast) bool {
+		i, ok := m.itemAt(s.id)
+		return !ok || m.stopSig(m.items[i].conv) != s.sig
+	})
+}
+
+// tabNext is the session Tab selects: the most urgent tier's that Tab hasn't
+// gone past already, the first after the selection in list order, wrapping
+// round; failing that, one the search hides (selectSession clears the search
+// for it). Pressing Tab on a session goes past it, so one unanswered question
+// never keeps the rest out of reach, and a new one is always the very next
+// stop. Once it has been past them all it starts again (again). Other open
+// PRs are stops only while nothing more urgent is one, past or not. tier is
+// the one it came from; ok is false when no tier has any.
 //
 // It reads every session's PRs, so it runs on the key press only: the header
 // says whether there is a stop without looking for it (tabHint).
-func (m model) nextWaiting() (id string, tier int, ok bool) {
-	return m.stepWaiting(1)
+func (m *model) tabNext() (id string, tier int, again, ok bool) {
+	m.startTab()
+	here := m.selectedSession()
+	if i, found := m.itemAt(here); found {
+		if sig := m.stopSig(m.items[i].conv); sig != "" {
+			m.tabPassed = append(slices.DeleteFunc(m.tabPassed, func(s tabPast) bool { return s.id == here }), tabPast{here, sig})
+		}
+	}
+	id, tier, ok = m.stepWaiting(1, m.tabPassed)
+	if len(m.tabPassed) > 0 && (!ok || tier == attentionOpenPR) {
+		m.tabPassed = nil
+		id, tier, ok = m.nextWaiting()
+		again = ok && id != here && tier < attentionOpenPR
+	}
+	return id, tier, again, ok
 }
 
-// prevWaiting is the session Shift+Tab selects: nextWaiting's tier, the
-// first before the selection in list order, wrapping round.
-func (m model) prevWaiting() (id string, tier int, ok bool) {
-	return m.stepWaiting(-1)
+// tabPrev is the session Shift+Tab selects: the one Tab last went past, else
+// the most urgent tier's first before the selection, wrapping round.
+func (m *model) tabPrev() (id string, tier int, ok bool) {
+	m.startTab()
+	here := m.selectedSession()
+	for n := len(m.tabPassed) - 1; n >= 0; n-- {
+		id := m.tabPassed[n].id
+		m.tabPassed = m.tabPassed[:n]
+		if i, found := m.itemAt(id); found && id != here {
+			return id, m.attention(m.items[i].conv), true
+		}
+	}
+	return m.stepWaiting(-1, nil)
+}
+
+// nextWaiting is the most urgent stop there is, gone past or not.
+func (m model) nextWaiting() (id string, tier int, ok bool) {
+	return m.stepWaiting(1, nil)
 }
 
 // stepWaiting walks the list from the selection, one way (dir 1) or the
-// other (dir -1), for nextWaiting and prevWaiting.
-func (m model) stepWaiting(dir int) (id string, tier int, ok bool) {
+// other (dir -1), for the first session of the most urgent tier that has one
+// not in passed.
+func (m model) stepWaiting(dir int, passed []tabPast) (id string, tier int, ok bool) {
 	tier = attentionTiers + 1
 	// note keeps the first session met in the most urgent tier so far, and
 	// says when nothing can beat it.
 	note := func(c transcript.Conversation) bool {
+		if slices.ContainsFunc(passed, func(s tabPast) bool { return s.id == c.SessionID }) {
+			return false
+		}
 		if a := m.attention(c); a != attentionNone && a < tier {
 			id, tier = c.SessionID, a
 		}

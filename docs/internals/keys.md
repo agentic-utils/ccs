@@ -68,15 +68,18 @@ read_before: changing any key, chord, hint, --help or ? popup entry
     - a single key by the maintainer's choice, not a ^T chord: it is the view reached for most across sessions, so it takes one press.
     - ^G edits nothing in ccs's boxes, which have no external editor, the action Claude Code's prompt binds it to
     - the action it held went to a chord in d751010, and it is the one exception to "every action added since has been a chord"
-  - (2) `nextWaiting`, by strict priority over `attention`'s tiers: a question ccs holds or a menu or prompt in its tab (`needsYou`), then an idle session whose last message asks something (`waitAsked`), then a done one not read (see a), then a session with a PR ready to merge (`attentionReady`: `prCounts`' `PRReady`, the PRS column's ✓), then one with any other open PR (see b), live or exited
+  - (2) `tabNext`, by urgency over `attention`'s tiers: a question ccs holds or a menu or prompt in its tab (`needsYou`), then an idle session whose last message asks something (`waitAsked`), then a done one not read (see a), then a session with a PR ready to merge (`attentionReady`: `prCounts`' `PRReady`, the PRS column's ✓), then one with any other open PR (see b), live or exited
     - (a) the cyan ●: live, `liveGroup` 2, `unseen`, not `viewing`
       - an exited session has no circle so isn't a stop
       - looking at it and moving on marks it read as usual
     - (b) `attentionOpenPR`: fix, waiting or draft
       - not looked up, not found, merged and closed don't count
     - the header's hint is `tabHint` (`needs you`, or `PRs` once only the PR tiers have any), and `anyWaiting` is the first three tiers only
-    - each press goes to the highest tier that has any, re-checked every press, so a new held question is always next
-    - within it, the next after the selection in list order, wrapping (Shift+Tab, `prevWaiting`: the same tier, the one before, wrapping; the held pane passes it on as it does Tab)
+    - each press goes past the selected one (`tabPassed`, kept `tabRoundMax`) to the highest tier that has any not gone past, so one left unanswered never hides the rest; past them all it starts again and says so
+    - re-checked every press, and one whose `stopSig` changed counts as not gone past, so a new held question is always next
+    - other open PRs are stops only while no higher tier has any, gone past or not
+    - within a tier, the next after the selection in list order, wrapping
+    - Shift+Tab (`tabPrev`) goes back to the one Tab last went past, else the highest tier's before the selection, wrapping; the held pane passes it on as it does Tab
     - clears a search hiding it
     - with none it says "nothing needs you" and does nothing else
 - The rule, stated at the top of the ? popup and --help (`keyRule`): single keys act now and leave nothing behind

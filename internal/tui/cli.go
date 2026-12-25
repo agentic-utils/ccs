@@ -426,13 +426,14 @@ Key bindings:
                   your own answer; n notes the highlighted option (and, in a
                   single-select question, chooses it). A preview taller than
                   its box scrolls with PgUp/PgDn (the wheel over it too)
-  Tab             Select the next session that needs you, by priority: a held
+  Tab             Select the next session that needs you, most urgent first: a held
                   question, menu or prompt; then one that asked you something;
                   then one done that you haven't read; then one with a PR
-                  ready to merge; then one with any other open PR. Within
-                  each, the next after the selection, wrapping; with none,
-                  "nothing needs you"
-  Shift+Tab       The same, backwards: the one before the selection
+                  ready to merge; with none of those, one with any other open
+                  PR. It goes past one you leave unanswered, starts again
+                  after the last, and a new question is always next; with
+                  none, "nothing needs you"
+  Shift+Tab       Back to the one before
   Alt+Left/Right  Back and forward through the sessions you selected (on an
                   empty search or message box; after text they move by word)
   Ctrl+Z          Undo the last delete, pin or pin move, for 10 minutes (the title

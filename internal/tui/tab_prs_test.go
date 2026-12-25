@@ -96,16 +96,18 @@ func TestTabCyclesReadyThenOpenPRs(t *testing.T) {
 	}
 }
 
-// The earlier tiers always win over the PR ones, re-checked every press.
+// The earlier tiers come before the PR ones, and one left unanswered is gone
+// past to a ready PR.
 func TestTabEarlierTiersBeatPRs(t *testing.T) {
 	m := prTabModel(t)
 	m.setStat("asks", waiting(time.Now(), "input needed"))
 	if head := topRow(m); !strings.Contains(head, "tab needs you") {
 		t.Errorf("a menu waits: the header says tab needs you: %q", head)
 	}
-	for i := range 2 {
-		if m = tab(m); selected(m) != "asks" {
-			t.Fatalf("Tab %d: on %s, want asks, waiting on a menu", i+1, selected(m))
+	m.selectSession("idle") // needs nothing
+	for i, want := range []string{"asks", "menu", "asks"} {
+		if m = tab(m); selected(m) != want {
+			t.Fatalf("Tab %d: on %s, want %s", i+1, selected(m), want)
 		}
 	}
 	m.setStat("asks", sessions.SessionStat{Status: "busy", Since: time.Now()})

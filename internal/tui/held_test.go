@@ -134,8 +134,7 @@ func permPane(t *testing.T, h mcp.HeldPrompt) (model, *[]heldCall, *bool) {
 
 // The bottom pane draws Claude Code's permission menu and answers it with
 // no Enter first and no y/n: ↑/↓ (j/k) move, Enter sends the row, a digit
-// sends its row, A yes, D no; a letter it doesn't use goes to the search,
-// Esc leaves it for the list; nothing is typed into a terminal.
+// sends its row, A yes, D no; Esc leaves it for the list; nothing is typed into a terminal.
 func TestHeldPaneAnswersAPermission(t *testing.T) {
 	m, calls, typed := permPane(t, bashPrompt())
 	if !m.heldKeysActive() || m.chatFocus {
@@ -182,8 +181,8 @@ func TestHeldPaneAnswersAPermission(t *testing.T) {
 		t.Fatal("Enter gives it the keys again")
 	}
 	m = press(m, "x")
-	if m.textInput.Value() != "x" || len(*calls) != 0 {
-		t.Errorf("a letter it doesn't use goes to the search: %q %+v", m.textInput.Value(), *calls)
+	if m.textInput.Value() != "" || len(*calls) != 0 || !m.heldKeysActive() {
+		t.Errorf("a letter it doesn't use does nothing: %q %+v", m.textInput.Value(), *calls)
 	}
 	if *typed {
 		t.Error("nothing is ever typed into a terminal")

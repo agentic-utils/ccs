@@ -491,10 +491,17 @@ func (m model) searchRowParts() (prefix, usage, count string) {
 
 // filterHint is the values a search filter takes while its value is being
 // typed ("is:", "pr:re"), dim, at most w wide: "is: waiting asked busy …".
-// "" otherwise.
+// While a message box or a question has the keyboard, how to get back to the
+// search typed. "" otherwise.
 func (m model) filterHint(w int) string {
-	if !m.searchHasKeys() || w < 10 {
+	if w < 10 {
 		return ""
+	}
+	if !m.searchHasKeys() { // a message box or a question has them
+		if m.textInput.Value() == "" || m.popupOpen() {
+			return ""
+		}
+		return "\033[90m" + transcript.Truncate(keyEsc+": back to this search", w) + "\033[0m"
 	}
 	if p := patternFor(sessionQuery(m.searchQuery()).Free()); p != nil {
 		if p.err != nil {
@@ -512,8 +519,11 @@ func (m model) filterHint(w int) string {
 }
 
 // searchHasKeys: typing goes to the search, so it draws its cursor; not
-// while the message box or a held question's menu has the keys.
-func (m model) searchHasKeys() bool { return !m.chatFocus && !m.heldKeysActive() }
+// while the message box or a question has the keys.
+func (m model) searchHasKeys() bool {
+	_, question := m.tabQuestion()
+	return !question && !m.chatFocus && !m.heldKeysActive()
+}
 
 // accountSpan is the screen columns [start, end) of the account email in the
 // search row, or ok=false when it isn't shown.

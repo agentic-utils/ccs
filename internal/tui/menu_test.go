@@ -98,23 +98,7 @@ func TestMenuDigitHighlights(t *testing.T) {
 	}
 }
 
-// Letters the menu doesn't use go to the search, and once the search has
-// text the menu lets go of every key.
-func TestMenuLettersGoToTheSearch(t *testing.T) {
-	m, calls, _ := menuPane(t, colour())
-	m = press(m, "x")
-	if m.textInput.Value() != "x" || m.heldKeysActive() {
-		t.Fatalf("x goes to the search: %q, menu active %v", m.textInput.Value(), m.heldKeysActive())
-	}
-	m = press(m, "j")
-	m = press(m, "1")
-	if m.textInput.Value() != "xj1" || len(*calls) != 0 {
-		t.Errorf("with the search typed, keys are the search's: %q %+v", m.textInput.Value(), *calls)
-	}
-}
-
-// A question that comes up while the search holds text (or after a stray
-// letter went there) gets the keys once the search is cleared, behind the
+// A question that comes up while the search holds text gets the keys once the search is cleared, behind the
 // guard: a key still being typed into the search is dropped, and the next
 // one, once you've paused, is the menu's. The search draws no cursor while
 // the menu has the keys, so focus never looks like it's in the search.

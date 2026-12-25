@@ -2123,15 +2123,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		n.noteListTop()
 		n.revealFolds()
 	}
-	if n.helpOpen || n.popupOpen() { // another screen took over: the pane loses the keys
-		n.heldFocus = false
-	}
 	// A search being typed has the keys (heldKeysActive). Clearing it gives
 	// them back to the selected session's menu, unless it was left with
 	// Esc, behind the guard (heldGuard), so keys still being typed into the
 	// search (a backspace, then Enter) are dropped rather than answer it.
 	if n.textInput.Value() != "" {
-		h, _, drawn := n.heldDrawn()
+		h, _, drawn := n.heldOnPane() // covered by a popup or not: closing it gives the keys back
 		if !drawn || n.textInput.Value() != queryBefore || n.selectedSession() != selBefore || n.searchQuestion != h.ID {
 			n.heldFocus = false
 		}
@@ -3665,7 +3662,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// their keys; once they close, it gets a fresh grace period.
 		if m.updatedOpen { // "ccs updated itself": any key closes it; Enter and Esc do only that
 			m.updatedOpen = false
-			if k := msg.String(); k == "enter" || k == "esc" {
+			_, question := m.tabQuestion()
+			if k := msg.String(); k == "enter" || k == "esc" || question || m.heldKeysActive() { // over a question, no key goes on to the search
 				return m, nil
 			}
 		}
@@ -3842,6 +3840,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if k == "ctrl+s" && m.runSendable() {
 			stats.Record("tui.run_send_ask", stats.Key)
 			m.run.asking = true
+			return m, nil
+		}
+
+		if m.tabQuestionKey(k, msg) {
 			return m, nil
 		}
 
@@ -4139,6 +4141,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.chatInput, cmd = editKey(m.chatInput, msg)
 			return m, cmd
 		}
+		if _, question := m.tabQuestion(); question || m.prompting() || m.heldKeysActive() {
+			return m, nil // a question with no box open: a paste isn't an answer, nor a search
+		}
 	}
 	if m.needs != nil {
 		return m, nil // no search to type into
@@ -4369,7 +4374,7 @@ func (m model) shortcuts() [][2]string {
 		add(true, "A D", "yes or no at once")
 		add(true, "no", "its box says what Claude should do instead; enter sends it (empty: just no), esc closes it")
 		add(true, keyEsc, "back to the list (→ or selecting it again returns to the menu)")
-		add(true, "^P ^N", "move the list, menu or not; any other letter types in the search")
+		add(true, "^P ^N", "move the list, menu or not; a key the menu doesn't use does nothing (to search: esc, then type)")
 	case m.heldKeysActive():
 		add(true, "↑↓ j k", "a question: move over its options and Other… (no Enter first: the menu has the keys while the search is empty; on Other… only ↑↓ move)")
 		add(true, "1-9", "a question: highlight that option (a pick-any one: tick it)")
@@ -4379,8 +4384,8 @@ func (m model) shortcuts() [][2]string {
 		add(true, "n", "a note on this question's answer, sent with it (empty removes it); a single-select question's note also chooses the highlighted option")
 		add(true, "←", "back a question, keeping your answers (several end on a review: enter submits)")
 		add(m.heldPreviewScrolls(), "pgup/dn", "a preview taller than its box: scroll it (the mouse wheel over it too); it starts at the top for each option")
-		add(true, keyEsc, "back to the list, keeping your answers (→ or tab returns to the menu)")
-		add(true, "^P ^N", "move the list, menu or not; any other letter types in the search")
+		add(true, keyEsc, "back to the list, keeping your answers (→ or selecting it again returns to the menu)")
+		add(true, "^P ^N", "move the list, menu or not; a key the menu doesn't use does nothing (to search: esc, then type)")
 	case live && m.boxHidden() && m.textInput.Value() != "" && len(m.heldPrompt[m.filtered[m.cursor].conv.SessionID].Questions) > 0:
 		add(true, keyEnter, "focus the question without clearing the search (esc returns to search)")
 	case live && m.boxHidden() && m.heldPrompt[m.filtered[m.cursor].conv.SessionID].ID != "":

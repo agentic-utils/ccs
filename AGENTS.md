@@ -113,7 +113,7 @@ Run it with `./ccs`; its flags are in `./ccs --help`, and the ones useful in dev
 - [What needs the user](docs/internals/waiting.md): read before changing statuses, waiting questions, auto-focus, notifications, the needs-you and away screens. Files: mcp `needsyou.go` `away.go`; tui `wait.go` `stuck.go` `needs.go` `away.go` `notify.go`
 - [The web UI inside the TUI](docs/internals/web.md): read before changing ^T B, `web.go`, `webansi.go`, `webmenu.go` or `webui/`. Files: tui `web.go` `webansi.go` `webmenu.go` `webui/app.js` `webui/app.css` `webui/index.html`
 - [The real session pane](docs/internals/real-pane.md): read before changing ^T P, `realpane.go` or `borrow.go`. Files: tui `realpane.go`; sessions `borrow.go`
-- [Keys, chords and help](docs/internals/keys.md): read before changing any key, chord, hint, `--help` or ? popup entry. Files: tui `palette.go` `ui.go`
+- [Keys, chords and help](docs/internals/keys.md): read before changing any key, chord, hint, `--help` or ? popup entry. Files: tui `palette.go` `stray.go` `ui.go`
 - [The demo recording](docs/internals/demo.md): read before changing the list's look, or `demo/`.
 
 Design docs and guides:

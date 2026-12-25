@@ -30,7 +30,7 @@ func permRows(h mcp.HeldPrompt) []mcp.HeldOption {
 }
 
 // permKey handles a key on a held permission prompt's menu. done is false
-// for a key the menu doesn't use (it goes to the search) and for Esc with
+// for a key the menu doesn't use (heldPaneKey says what becomes of it) and for Esc with
 // no box open, which leaves the menu.
 func (m *model) permKey(h mcp.HeldPrompt, name, k string, msg tea.KeyMsg) (tea.Cmd, bool) {
 	mn := m.menuFor(h)

@@ -545,7 +545,7 @@ func (m model) heldPermissionShown() bool {
 
 // Only an explicit click or Enter can transfer a search to this question.
 func (m *model) focusHeldPane(h mcp.HeldPrompt) {
-	m.heldFocus, m.heldAutoAt = true, time.Time{}
+	m.heldFocus, m.heldAutoAt, m.menuLeft = true, time.Time{}, ""
 	if len(h.Questions) > 0 && m.textInput.Value() != "" {
 		m.searchQuestion = h.ID
 	}
@@ -560,7 +560,7 @@ func (m *model) focusHeldPane(h mcp.HeldPrompt) {
 func (m model) heldKeysActive() bool {
 	// Only while it's drawn (heldDrawn: the same rule chatAsk draws by), and
 	// never with a pending chord or a prompt open, focused or not.
-	if m.chording() || m.prompting() || m.listOnly() { // listOnly: the menu is in the session's own pane
+	if m.chording() || m.prompting() || m.listOnly() || m.prScr != nil { // listOnly: the menu is in the session's own pane
 		return false
 	}
 	h, _, ok := m.heldDrawn()
@@ -607,8 +607,8 @@ func (m model) heldOnPane() (mcp.HeldPrompt, transcript.Conversation, bool) {
 // Esc leaves it for the list (menuLeft): then ↑/↓ move the list, and →
 // or Enter give it the keys again (Tab is never the menu's: it goes to the next session that needs you). ^P/^N and ^X chords
 // always fall through, PgUp/PgDn too unless they scroll the review or a
-// preview taller than its box; so does any key the prompt doesn't use, which goes
-// to the search. Right after an auto-select the guard drops keys still
+// preview taller than its box, and so do keys with a job of their own
+// (elsewhere). Any other key the prompt doesn't use does nothing. Right after an auto-select the guard drops keys still
 // being typed.
 func (m *model) heldPaneKey(msg tea.KeyMsg, prevKey time.Time) (tea.Cmd, bool) {
 	h, conv, ok := m.selectedHeld()
@@ -628,7 +628,7 @@ func (m *model) heldPaneKey(msg tea.KeyMsg, prevKey time.Time) (tea.Cmd, bool) {
 	case k == "ctrl+p", k == "ctrl+n", k == "pgup", k == "pgdown", k == "shift+up", k == "shift+down", k == "ctrl+c", k == "tab", k == "shift+tab", k == "ctrl+x", k == "ctrl+t":
 		return nil, false
 	case (strings.HasPrefix(k, "ctrl+") || strings.HasPrefix(k, "alt+")) && !boxOpen:
-		return nil, false // the search's editing keys; an open box edits with them
+		return nil, !m.elsewhere(k) // the search's editing keys do nothing; an open box edits with them
 	}
 	leave := func() (tea.Cmd, bool) {
 		m.heldFocus, m.menuLeft = false, h.ID
@@ -645,6 +645,13 @@ func (m *model) heldPaneKey(msg tea.KeyMsg, prevKey time.Time) (tea.Cmd, bool) {
 	cmd, done := m.heldKey(k, msg, conv)
 	if !done && k == "esc" { // Esc with no box open: back to the list, progress kept
 		return leave()
+	}
+	if !done && !m.elsewhere(k) {
+		// Only where nothing worth keeping is shown, and not on ^T Y, which has no search.
+		if types(msg) && m.needs == nil && m.heldErr == "" && (m.heldNote == "" || m.heldNoteAt != "") {
+			m.setMenuNote(h, searchHint)
+		}
+		return nil, true
 	}
 	return cmd, done
 }

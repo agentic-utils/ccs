@@ -54,12 +54,13 @@ func TestMenuKeysOnlyWhileDrawn(t *testing.T) {
 	}
 }
 
-// Typing into the search takes the keys from a held menu, even one focused
-// by hand or by an auto-select: digits, j/k and Enter go to the search and
+// After Esc, a search being typed has the keys, even from a menu focused by
+// hand or by an auto-select: digits, j/k and Enter go to the search and
 // nothing is sent. Clearing the search doesn't give them back; → does.
 func TestMenuSearchTakesTheKeys(t *testing.T) {
 	m, calls, _ := menuPane(t, colour())
 	m.heldFocus = true
+	m = keyType(m, tea.KeyEsc)
 	m = press(m, "x")
 	m = press(m, "y")
 	if m.textInput.Value() != "xy" || m.heldKeysActive() || m.heldFocus {

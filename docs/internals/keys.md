@@ -121,7 +121,12 @@ read_before: changing any key, chord, hint, --help or ? popup entry
     - Tab is never the menu's: it goes to the next session that needs you
   - (2) a permission prompt: ↑/↓, j/k, Enter or a digit sends its row at once, A yes and D no at once, Esc
     - no y/n
-- ^P/^N always move the list and any letter it doesn't use goes to the search, which then has the keys until it's cleared again (the menu gets them back behind `heldGuard`, unless it was left with Esc)
+- Whatever has the keyboard keeps it, and Esc is the way back to the search: typing never moves the keyboard there by itself (stray.go).
+  - On a held prompt a key it doesn't use does nothing, a paste included; text gets the dim `searchHint`. `elsewhere` lists the keys that keep their own job there: ^P/^N, Tab, the chords, ^O and the like. A new global key goes in it.
+  - A question only its tab can answer (`tabQuestion`) drops the same keys: Enter goes to its tab, ↑/↓ move the list, the first Esc leaves it (`menuLeft`), the next walks up.
+  - A popup or screen over a question only covers it: `heldFocus` is kept, so closing it gives the keys back, a question focused from a search included.
+  - With a search typed and the keyboard in a message box or a question, the search row says `esc: back to this search` (`filterHint`).
+- A search has the keys until it's cleared; the menu then gets them back behind `heldGuard`, unless it was left with Esc
 - none of them is a global key
 
 ## Every key shows its hint

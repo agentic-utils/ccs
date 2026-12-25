@@ -75,6 +75,7 @@ The full list of flags and keys is in [Usage](docs/usage.md).
 - Use ccs from a browser on this Mac or your phone ([Browser](docs/browser.md), [Using ccs remotely](docs/remote.md))
 - Shrink bloated conversation files losslessly ([Pruning](docs/pruning.md))
 - One screen (`Ctrl+T Y`) listing everything that waits on you, to answer, reply to or merge from ([Keybindings](docs/usage.md#keybindings))
+- A searchable record of what you and your agents decided, with the options and the reasons (`Ctrl+T D`, [Keybindings](docs/usage.md#keybindings))
 - A PR screen (`Ctrl+G`) to read, diff and review every open PR of yours ([Keybindings](docs/usage.md#keybindings))
 - Updates itself from signed releases ([Features](docs/features.md))
 

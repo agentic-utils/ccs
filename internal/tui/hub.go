@@ -19,7 +19,8 @@ import (
 // each child's under a heading naming it, then its own merged and closed
 // folded away: prLinks), its lists to read (todos always, so the
 // popup always has a tab, then ideas and any other it has: its own items,
-// then its children's open ones: listTabRows), the links drawn in the
+// then its children's open ones: listTabRows), the decisions made in it and
+// its children (dectab.go), the links drawn in the
 // preview that no other tab lists, and its artifacts. A tab with nothing in
 // it is left out, but todos. Every tab is drawn and moved alike (linkTabBody,
 // linksView): a filter box, a cursor, its place n/N beside the tabs; Enter
@@ -67,7 +68,8 @@ func (m *model) openPopup() {
 			links = append(links, l)
 		}
 	}
-	m.linkTabs = map[string]*linkTab{tabPRs: {items: prs, nameW: prNameWidth(prs)}, tabLinks: {items: links}, tabArtifacts: {items: arts}}
+	m.linkTabs = map[string]*linkTab{tabPRs: {items: prs, nameW: prNameWidth(prs)}, tabLinks: {items: links}, tabArtifacts: {items: arts},
+		tabDecisions: {items: m.decisionItems(conv)}}
 	m.listPop, m.listsWhy = nil, ""
 	switch o := listOwner(conv); {
 	case conv.Kind == transcript.KindSubagent:
@@ -88,6 +90,7 @@ func (m *model) openPopup() {
 	if want == "" {
 		want = tabPRs
 	}
+	m.decWant = want == tabDecisions && m.decRec == nil // its rows are still being read
 	if !slices.Contains(tabs, want) {
 		want = tabs[0] // todos, unless something has more to show
 		if i := slices.IndexFunc(tabs, m.tabHolds); i >= 0 {
@@ -131,7 +134,7 @@ func (m model) popTabs() []string {
 	for _, n := range names {
 		out = append(out, tabListPrefix+n)
 	}
-	for _, k := range []string{tabLinks, tabArtifacts} {
+	for _, k := range []string{tabDecisions, tabLinks, tabArtifacts} {
 		if t := m.linkTabs[k]; t != nil && len(t.items) > 0 {
 			out = append(out, k)
 		}
@@ -173,6 +176,7 @@ func (m *model) stepTab(n int) {
 
 // popKey handles a key while ^O's popup is open: it owns the keyboard.
 func (m model) popKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	m.decWant = false // on another tab by choice now
 	switch k {
 	case "ctrl+c":
 		m.quitting = true
@@ -250,6 +254,10 @@ func (m model) popKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			break
 		}
+		if m.linksTab == tabDecisions {
+			m.openTabDecision()
+			return m, nil
+		}
 		if m.prRow() != "" { // a PR's details, shown or hidden (prdetails.go)
 			m = m.togglePR(stats.Key)
 			return m, m.ownersCmd()
@@ -284,6 +292,8 @@ func (m model) tabLabel(t string) string {
 	case isListTab(t):
 		name := strings.TrimPrefix(t, tabListPrefix)
 		return fmt.Sprintf("%s %d", name, m.listTabCount(name))
+	case t == tabDecisions:
+		return m.decisionTabLabel()
 	default:
 		n := 0
 		if lt := m.linkTabs[t]; lt != nil {

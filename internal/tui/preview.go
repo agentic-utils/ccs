@@ -20,6 +20,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/agentic-utils/ccs/internal/decisions"
 	"github.com/agentic-utils/ccs/internal/github"
 	"github.com/agentic-utils/ccs/internal/mcp"
 	"github.com/agentic-utils/ccs/internal/proc"
@@ -1375,9 +1376,10 @@ func openLinkCmd(u string) tea.Cmd {
 type linkItem struct {
 	disclosure               bool
 	url, text, from, section string
-	group                    string      // the child's name, "(closed)" after it when it isn't running
-	groupN                   int         // how many the child has
-	item                     *listDetail // a list tab's item, drawn in full while open or highlighted; nil on a link tab
+	group                    string           // the child's name, "(closed)" after it when it isn't running
+	groupN                   int              // how many the child has
+	item                     *listDetail      // a list tab's item, drawn in full while open or highlighted; nil on a link tab
+	dec                      *decisions.Entry // a decision (dectab.go)
 }
 
 // visibleLinks lists the links in the preview as drawn now, top to bottom,
@@ -1452,6 +1454,10 @@ func (m model) linkText(l linkItem) string {
 // search's word rule over the text as shown, the group it's under, the
 // address and a list item's notes, drawn or not.
 func (m model) linksShown() []linkItem {
+	if m.linksTab == tabDecisions {
+		out, _ := decisionsShown(m.links, m.linksInput.Value())
+		return out
+	}
 	terms := strings.Fields(strings.ToLower(m.linksInput.Value()))
 	if len(terms) == 0 {
 		if isListTab(m.linksTab) && m.listPop != nil {
@@ -1595,8 +1601,8 @@ const linksMaxWidth = 120
 // as far as it takes to keep the cursor in it.
 func (m model) linksView() linksLayout {
 	rows := max(m.height-9, 3) // a row clear above and below, the border, the tabs, filter and hints, a blank row either side of the list
-	if isListTab(m.linksTab) || isPRTab(m.linksTab) {
-		rows = max(rows-1, 3) // listChangeHint, or the PR actions' line (prActLine)
+	if readOnlyTab(m.linksTab) || isPRTab(m.linksTab) {
+		rows = max(rows-1, 3) // listChangeHint, decisionTabFoot's note, or the PR actions' line (prActLine)
 	}
 	l := linksLayout{width: min(max(m.width-8, 30), linksMaxWidth), rows: rows} // border and padding, a column clear either side
 	if isPRTab(m.linksTab) {                                                    // a wrapped question or outcome takes more rows, the hint row kept
@@ -1619,6 +1625,10 @@ func (m model) linksView() linksLayout {
 		}
 		l.linkLine[i] = -1
 		switch {
+		case it.dec != nil && i == l.cur:
+			l.full[i], l.linkLine[i] = m.decisionFull(*it.dec, l.width, decisions.ParseQuery(m.linksInput.Value()).Words())
+		case it.dec != nil:
+			l.full[i] = decisionHead(it.dec.Decision, l.width, false, decisions.ParseQuery(m.linksInput.Value()).Words())
 		case it.item != nil && i == l.cur:
 			l.full[i], l.linkLine[i] = expandItem(it.item, l.width, true)
 		case it.item != nil && it.item.item.Open():
@@ -1685,7 +1695,7 @@ func (m *model) moveLinks(n int) {
 // many rows.
 func (m *model) pageLinks(dir int) {
 	l := m.linksView()
-	if !isListTab(m.linksTab) && !l.prCols.stacked || len(l.shown) == 0 {
+	if !readOnlyTab(m.linksTab) && !l.prCols.stacked || len(l.shown) == 0 {
 		m.moveLinks(dir * l.rows)
 		return
 	}
@@ -1724,7 +1734,7 @@ func (m *model) scrollLinksTo(start int) {
 	m.linksTop = l.start
 	curEnd := l.at + l.curLines()
 	fills := l.at <= l.start && curEnd >= l.end
-	if l.overflows() && l.end > l.at && l.start < curEnd && (fills || !isListTab(m.linksTab)) { // still on the long item: read it from there
+	if l.overflows() && l.end > l.at && l.start < curEnd && (fills || !readOnlyTab(m.linksTab)) { // still on the long item: read it from there
 		m.linksSub = min(max(l.start-l.at, 0), l.curLines()-l.rows)
 		return
 	}
@@ -1761,7 +1771,7 @@ func (m *model) scrollLinksTo(start int) {
 // from above it would otherwise pull the row from under the pointer.
 func (m *model) holdRow(was int, before linksLayout) {
 	i := m.linksCursor
-	if !isListTab(m.linksTab) || i == was || i >= len(before.first) {
+	if !readOnlyTab(m.linksTab) || i == was || i >= len(before.first) {
 		return
 	}
 	at := before.first[i] - before.start
@@ -1786,7 +1796,7 @@ func (m *model) openLinkAt(i int) string {
 	defer m.holdRow(m.linksCursor, m.linksView())
 	m.linksCursor = i
 	m.linksTop = m.linksView().start
-	if isListTab(m.linksTab) {
+	if readOnlyTab(m.linksTab) {
 		return ""
 	}
 	return shown[i].url
@@ -1879,7 +1889,7 @@ func (m model) linksMouse(msg tea.MouseMsg) model {
 			m.openLinkAt(d)
 			return m.togglePR(stats.Mouse)
 		}
-		if !isListTab(m.linksTab) {
+		if !readOnlyTab(m.linksTab) {
 			stats.Record("tui.link_open", stats.Mouse)
 		}
 		if u := m.openLinkAt(d); u != "" {
@@ -1939,7 +1949,7 @@ func (m model) linkTabBody(l linksLayout) string {
 	case len(shown) > 0:
 	case list && len(m.tabItems()) == 0:
 		b.WriteString("\033[90mnothing on it yet\033[0m\n")
-	case list:
+	case list, m.linksTab == tabDecisions:
 		b.WriteString("\033[90mnothing matches\033[0m\n")
 	default:
 		b.WriteString("\033[90mno links match\033[0m\n")
@@ -1959,6 +1969,9 @@ func (m model) linkTabBody(l linksLayout) string {
 			b.WriteString(m.popHints("↑↓", "move"))
 		}
 		return b.String()
+	}
+	if m.linksTab == tabDecisions {
+		return b.String() + m.decisionTabFoot(l)
 	}
 	enterDoes := "details"
 	if cur < len(shown) && shown[cur].disclosure {

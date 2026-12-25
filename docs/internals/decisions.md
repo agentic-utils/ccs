@@ -1,6 +1,6 @@
 ---
 title: Decisions
-read_before: changing what ccs records as a decision, how it is read from transcripts, or its files
+read_before: changing what ccs records as a decision, how it is read from transcripts, its files, or how decisions are searched and shown
 ---
 
 # Decisions
@@ -40,6 +40,22 @@ read_before: changing what ccs records as a decision, how it is read from transc
 - No model writes them (`title`). "Header: answer" unless one of them says nothing alone: then the question's own words (`asked`, `about`) name the subject. "Merge now" becomes "Merge now: shop#12 is approved and green".
 - On random samples of 100 real answers, about 60 read well as plain "Header: answer" and about 88 with these rules.
 - "(Recommended)" is dropped from labels and kept as `Option.Recommended`.
+
+## Searching
+
+- `Search` over `Index` (`search.go`) is the one search, for the screen, the ^O tab, the command and the MCP tool. Every word must start a word somewhere in the decision, in any order: title, context, question, options taken or not, reason, session, folder.
+- Filters: the session search's `in:`, `age:` and `kind:` by its own rules (`Filter.MatchConv`), and `by:you`, `by:agents`, `session:`, `is:goahead`.
+- A go-ahead (`Decision.GoAhead`: "Merge now", one short option taken as offered, nothing written) is about a quarter of the user's answers. It is listed only for a search with a word in it or `is:goahead`; whoever hides them says how many.
+- That rule is worked out when shown and never stored, so it can change.
+- 7,172 decisions load in 71 ms, index in 19 ms and search in under 4 ms, so each key searches all of them.
+
+## The screen and the tab
+
+- ^T D (`decscreen.go`) is a popup that fills the screen, so it gets every popup's handling: the keyboard, the web page, auto-update and auto-focus holding off.
+- The record is read off the UI goroutine (`decisionsCmd`) when the screen or ^O opens, and while one is open the live tick reads it again if its files changed (`Stamp`). `decRecord` is shared between model copies: never change it.
+- Only the highlighted decision is drawn in full, so a screen draws a few rows however many match (`decLayout.item`).
+- ^O's tab (`dectab.go`) is the session's own by id, or by name since a /clear changes the id, then each worker's under its name. It is left out when empty, and `decWant` waits for the first read when ^O was last on it.
+- Under `decNarrow` (60) columns the date and who go under the title, and labels over their text.
 
 ## Secrets
 

@@ -458,6 +458,7 @@ type model struct {
 
 	away          awayState       // while you were away (^T H, away.go)
 	paletteOpen   bool            // the command palette (^T F, palette.go) owns the keyboard
+	binPop        *binPopup       // the bin (^T Z, binpopup.go) owns the keyboard
 	paletteInput  textinput.Model // filters its rows (paletteShown)
 	paletteCursor int             // into paletteShown
 	paletteTop    int             // the first of paletteShown in view
@@ -584,6 +585,9 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 	}
 	if m.decs != nil {
 		return m.decMouse(msg)
+	}
+	if m.binPop != nil {
+		return m.binMouse(msg)
 	}
 	if m.prScr != nil && !m.popupOpen() {
 		return m.prScreenMouse(msg)
@@ -2548,6 +2552,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case prPageMsg:
 		return m, m.applyPRPage(msg)
 
+	case binReadMsg:
+		m.applyBinRead(msg)
+		return m, nil
+
 	case prReviewDoneMsg:
 		return m, m.applyPRReview(msg)
 
@@ -3045,7 +3053,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case m.chordT:
 			m.chordT = false
 			k = "^t " + strings.TrimPrefix(k, "ctrl+")
-		case k == "ctrl+t" && m.back == nil && (m.paletteOpen || m.away.open || m.usage.open || m.decs != nil): // ^T F again closes the palette, ^T D the decisions, ^T E the usage, ^T H the away summary, which ^T Y leaves too
+		case k == "ctrl+t" && m.back == nil && (m.paletteOpen || m.away.open || m.usage.open || m.decs != nil || m.binPop != nil): // ^T F again closes the palette, ^T D the decisions, ^T E the usage, ^T H the away summary, which ^T Y leaves too
 			m.chordT = true
 			return m, nil
 		case (k == "ctrl+x" || k == "ctrl+t") && !m.prompting() && !slices.ContainsFunc(m.overPopups(), func(p popup) bool { return p.open }):
@@ -3064,6 +3072,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.decs != nil { // owns the keyboard until closed
 			return m.decKey(k, msg)
+		}
+		if m.binPop != nil { // owns the keyboard until closed
+			return m.binKey(k, msg)
 		}
 		if m.away.open && m.awayKey(k) { // owns the keyboard too; false: it closed and the key does its own job
 			return m, nil
@@ -3114,6 +3125,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if k == "^t d" && !m.prompting() && !m.acctOpen && !m.popupOpen() {
 			return m, m.openDecisions()
+		}
+		if k == "^t z" && !m.prompting() && !m.acctOpen && !m.popupOpen() {
+			return m, m.openBin()
 		}
 		if k == "^t f" && !m.prompting() && !m.acctOpen && !m.popupOpen() {
 			m.openPalette()
@@ -4142,6 +4156,8 @@ func (m *model) keyboardBox() *textinput.Model {
 		return &m.paletteInput
 	case m.decs != nil:
 		return &m.decs.input
+	case m.binPop != nil:
+		return &m.binPop.input
 	}
 	if h, _, ok := m.selectedHeld(); ok && m.heldKeysActive() {
 		if mn := m.menus[h.ID]; mn != nil && mn.editing != boxNone {
@@ -4177,6 +4193,7 @@ func (m model) overPopups() []popup {
 		{m.offerShown(), model.orchestratorPopup},
 		{m.paletteOpen, model.palettePopup},
 		{m.decs != nil, model.decPopup},
+		{m.binPop != nil, model.binPopupView},
 		{m.prBatch != nil, model.batchPopup},
 		{m.back != nil, model.backPopup},
 	}
@@ -4333,6 +4350,7 @@ func (m model) shortcuts() [][2]string {
 	group("^T then a letter: view and tools")
 	add(true, "^T E", "where your Claude allowance goes, and if it lasts")
 	add(true, "^T Y", "all that needs you in one list, to answer, reply to or merge")
+	add(true, "^T Z", "the bin: bring back a deleted conversation, or an original")
 	add(sessions.CanOpenTabs(), "^T O", "open the orchestrator, setting one up if there is none")
 	add(sessions.CanOpenTabs(), "^T J", "put the tabs of live sessions in list order (iTerm needs its Python API on)")
 	add(m.reorgBusy == "", "^T M", "move sessions into topics: Sonnet plans, you accept or drop it")
@@ -4431,7 +4449,7 @@ func togglesFit(width int, title, toggles string, pairs []string, keep int) bool
 // handles is in its list, in order; TestEveryChordHasAHint checks it.
 var (
 	chordXPairs = []string{switchLetter, "another agent", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "close", "N", "new", "O", "its tab", "P", "pin", "R", "restart", "S", "send now", "W", "hand over", "X", "prune", "^C", "interrupt"}
-	chordTPairs = []string{"A", "auto-focus", "B", "web UI", "C", "copy reply", "D", "decisions", "E", "use of Claude", "F", "commands", "H", "while away", "I", "auto-update", "J", "tab order", "K", "auto-restart", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "R", "notify", "S", "steps", "U", "account", "V", "remote, web", "W", "list width", "Y", "needs you"}
+	chordTPairs = []string{"A", "auto-focus", "B", "web UI", "C", "copy reply", "D", "decisions", "E", "use of Claude", "F", "commands", "H", "while away", "I", "auto-update", "J", "tab order", "K", "auto-restart", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "R", "notify", "S", "steps", "U", "account", "V", "remote, web", "W", "list width", "Y", "needs you", "Z", "bin"}
 )
 
 // chordHint is the hint for a pending chord: its prefix, then what each

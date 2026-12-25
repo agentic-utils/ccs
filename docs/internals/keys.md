@@ -48,6 +48,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
   - ^T U user account
   - ^T V Remote Control (see 2)
   - ^T Y needs you (one list of everything waiting on you, `needs.go`)
+  - ^T Z the bin (`binpopup.go`: `openBin`, `binKey`; Enter is `bringBack`, as ^Z)
   - (1) idle sessions onto a newer Claude Code
     - K starts no word of its name: it was released in v0.307.0 as "keep current", A and R were taken, and moving a released key costs more than the mismatch
   - (2) a popup: t this session now, a every running one, v the setting for sessions ccs starts, w ccs serve, the web page: start or stop its launchd agent

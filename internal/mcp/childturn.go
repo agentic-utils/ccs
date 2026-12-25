@@ -180,8 +180,8 @@ func withChildNotices(f func(n *childNotices) bool) error {
 		return err
 	}
 	var n childNotices
-	if data, err := os.ReadFile(path); err == nil {
-		json.Unmarshal(data, &n)
+	if err := state.ReadRecord(path, &n); state.Unreadable(err) {
+		return err
 	}
 	if n.Off == nil {
 		n.Off = map[string]time.Time{}
@@ -197,7 +197,7 @@ func withChildNotices(f func(n *childNotices) bool) error {
 			delete(n.Last, id)
 		}
 	}
-	return github.WriteJSON(path, n)
+	return state.SaveRecord(path, n)
 }
 
 // SetChildNotices turns an orchestrator's child-turn notices on or off.

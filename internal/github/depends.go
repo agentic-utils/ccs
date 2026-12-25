@@ -73,14 +73,18 @@ func dependsLockPath() string {
 // LoadDepends reads the dependencies without the lock (a reader sees the old
 // or the new file, never half of one).
 func LoadDepends() DependsFile {
+	d, _ := readDepends()
+	return d
+}
+
+// readDepends is LoadDepends saying why they couldn't be read.
+func readDepends() (DependsFile, error) {
 	var d DependsFile
-	if b, err := os.ReadFile(DependsPath()); err == nil {
-		json.Unmarshal(b, &d)
-	}
+	err := state.ReadRecord(DependsPath(), &d)
 	if d.Depends == nil {
 		d.Depends = map[string]*PRDepend{}
 	}
-	return d
+	return d, err
 }
 
 // WithDepends runs f on the dependencies under an exclusive lock and saves
@@ -98,29 +102,14 @@ func WithDepends(f func(d *DependsFile) bool) error {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		return err
 	}
-	d := LoadDepends()
+	d, err := readDepends()
+	if state.Unreadable(err) {
+		return err
+	}
 	if !f(&d) {
 		return nil
 	}
-	data, err := json.MarshalIndent(d, "", " ")
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "depends-*.tmp")
-	if err != nil {
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
-		return err
-	}
-	tmp.Close()
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		os.Remove(tmp.Name())
-		return err
-	}
-	return nil
+	return state.SaveRecord(path, d)
 }
 
 var prShort = regexp.MustCompile(`^(?:([A-Za-z0-9_.-]+)/)?([A-Za-z0-9_.-]+)#([0-9]+)$`)

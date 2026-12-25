@@ -109,6 +109,7 @@ type model struct {
 	marks            *sessionMarks        // when each session was last looked at (done)
 	blurred          bool                 // the terminal says ccs isn't focused: nothing is being seen
 	crashNote        string               // a crash an earlier ccs had, named once in the header (crash.go)
+	damaged          []state.Damaged      // ccs's records found damaged and kept aside, said while this ccs runs (hooks.go)
 	hooksMissing     []string             // ccs's hooks missing from Claude Code's settings, when some are there (hooks.go)
 	permHookOff      bool                 // the permission hook isn't installed: no question reaches ccs (hooks.go)
 	agyHookOff       bool                 // agy's hooks.json doesn't run ccs's question hook: no agy question reaches ccs (hooks.go)
@@ -2406,6 +2407,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case hooksMsg:
 		m.hooksMissing = msg.missing
+		m.damaged = append(m.damaged, msg.damaged...)
 		m.permHookOff = msg.permOff
 		m.agyHookOff = msg.agyOff
 		m.agyHooksMissing = msg.agyMissing
@@ -4403,6 +4405,10 @@ func (m model) helpRows() int { return max(m.height-7, 3) }
 // (a key's description under its own column), so scrolling reaches all of it.
 func (m model) helpLines(width int) []string {
 	var out []string
+	for _, d := range m.damaged { // first: the header sends them here for it
+		out = append(out, wrapIndent("", "\033[33m", d.Text(), width)...)
+		out = append(out, "")
+	}
 	for _, l := range keyRule {
 		out = append(out, wrapIndent("", "\033[90m", l, width)...)
 	}
@@ -4534,6 +4540,9 @@ func (m model) topRows(width int) []string {
 	note := m.refreshNote()
 	if transcript.WorkerPanicked.Load() {
 		note += " · internal error, logged to " + transcript.WorkerPanicLog()
+	}
+	if n := m.damagedNote(); n != "" {
+		note += " · " + n
 	}
 	if m.crashNote != "" {
 		note += " · " + m.crashNote
@@ -5400,10 +5409,11 @@ func (m model) settings() settings {
 
 // loadSettings reads them; a missing or unreadable file means the defaults.
 func loadSettings() (s settings) {
-	if b, err := os.ReadFile(state.SettingsPath); err == nil {
-		json.Unmarshal(b, &s)
-		s.found = true // hide_orchestrator, from before ^X C went, is ignored
-	}
+	err := state.ReadRecord(state.SettingsPath, &s)
+	// A damaged file isn't an install from before a setting existed, whose
+	// defaults (automatic updates on) differ.
+	_, serr := os.Stat(state.SettingsPath)
+	s.found = err == nil && serr == nil // hide_orchestrator, from before ^X C went, is ignored
 	return s
 }
 
@@ -5434,16 +5444,10 @@ func mergeSettings(s settings) []byte {
 }
 
 // saveSettings writes them atomically. A failure only means the next start
-// opens in the default view, so it isn't reported.
+// opens in the default view, so it's only logged.
 func saveSettings(s settings) {
 	data := mergeSettings(s)
-	if os.MkdirAll(filepath.Dir(state.SettingsPath), 0o700) != nil {
-		return
-	}
-	tmp := state.SettingsPath + ".tmp"
-	if os.WriteFile(tmp, data, 0o600) == nil {
-		os.Rename(tmp, state.SettingsPath)
-	}
+	state.ReplaceRecord(state.SettingsPath, data, &map[string]json.RawMessage{})
 }
 
 // refreshNow (^R) does now what the minute's ticks do: rescans the sessions,

@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"cmp"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -13,7 +12,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/agentic-utils/ccs/internal/github"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
 )
@@ -172,8 +170,11 @@ func dailyScorecards(now time.Time, at time.Duration, live func() map[string]ses
 		return nil, nil // another watcher is sending them now
 	}
 	recs := map[string]scorecardRec{}
-	if data, err := os.ReadFile(scorecardsPath()); err == nil {
-		json.Unmarshal(data, &recs)
+	if err := state.ReadRecord(scorecardsPath(), &recs); state.Unreadable(err) {
+		return nil, err // not knowing who has today's, send none twice
+	}
+	if recs == nil {
+		recs = map[string]scorecardRec{}
 	}
 	changed := false
 	for name, r := range recs {
@@ -226,7 +227,7 @@ func dailyScorecards(now time.Time, at time.Duration, live func() map[string]ses
 	}
 	if len(names) == 0 {
 		if changed {
-			return nil, github.WriteJSON(scorecardsPath(), recs)
+			return nil, state.SaveRecord(scorecardsPath(), recs)
 		}
 		return nil, nil
 	}
@@ -256,7 +257,7 @@ func dailyScorecards(now time.Time, at time.Duration, live func() map[string]ses
 		recs[sc.Orchestrator] = r
 		events = append(events, e)
 	}
-	if err := github.WriteJSON(scorecardsPath(), recs); err != nil {
+	if err := state.SaveRecord(scorecardsPath(), recs); err != nil {
 		return events, err
 	}
 	return events, nil

@@ -2,7 +2,6 @@ package sessions
 
 import (
 	"cmp"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -99,10 +98,14 @@ var CloudPath = func() string { return filepath.Join(filepath.Dir(state.MarksPat
 // new file, never half of one). The text claude printed is cleaned as it
 // enters (transcript.CleanText).
 func LoadCloud() CloudFile {
+	f, _ := readCloud()
+	return f
+}
+
+// readCloud is LoadCloud saying why the records couldn't be read.
+func readCloud() (CloudFile, error) {
 	var f CloudFile
-	if data, err := os.ReadFile(CloudPath()); err == nil {
-		json.Unmarshal(data, &f)
-	}
+	err := state.ReadRecord(CloudPath(), &f)
 	for i, s := range f.Sessions {
 		s.Name, s.Parent, s.Cwd, s.Repo = transcript.CleanText(s.Name), transcript.CleanText(s.Parent), transcript.CleanText(s.Cwd), transcript.CleanText(s.Repo)
 		if s.Source == SourceTranscript && s.Name == oldShortName(s.ID) {
@@ -111,7 +114,7 @@ func LoadCloud() CloudFile {
 		f.Sessions[i] = s
 	}
 	f.Sessions = slices.DeleteFunc(f.Sessions, func(s CloudSession) bool { return !cloudID.MatchString(s.ID) })
-	return f
+	return f, err
 }
 
 // CloudByID is the recorded cloud session with id (session_…).
@@ -139,31 +142,16 @@ func WithCloud(f func(c *CloudFile) bool) error {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		return err
 	}
-	c := LoadCloud()
+	c, err := readCloud()
+	if state.Unreadable(err) {
+		return err
+	}
 	if !f(&c) {
 		return nil
 	}
 	cut := time.Now().Add(-CloudKeep)
 	c.Sessions = slices.DeleteFunc(c.Sessions, func(s CloudSession) bool { return s.Started.Before(cut) })
-	data, err := json.MarshalIndent(c, "", " ")
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "cloud-sessions-*.tmp")
-	if err != nil {
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
-		return err
-	}
-	tmp.Close()
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		os.Remove(tmp.Name())
-		return err
-	}
-	return nil
+	return state.SaveRecord(path, c)
 }
 
 // cloudID is a cloud session's id, and cloudURL its address in what claude

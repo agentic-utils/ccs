@@ -98,7 +98,7 @@ func saveKept[V any](lf ListsFile, path, what string, pick func(Item) (V, bool))
 			}
 		}
 	}
-	if err := writeListsFile(path, out); err != nil {
+	if err := state.SaveRecord(path, out); err != nil {
 		state.LogActivity("list %s: not kept beside lists.json: %v", what, err)
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			state.LogActivity("list %s: stale copy not removed: %v", what, err)
@@ -129,12 +129,8 @@ func restoreNotes(lf *ListsFile) {
 // restoreKept calls put on each item path keeps something for, under the
 // same owner (by name, else owner id), list and id.
 func restoreKept[V any](lf *ListsFile, path string, put func(*Item, V)) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return
-	}
 	var kept keptFile[V]
-	if json.Unmarshal(data, &kept) != nil {
+	if state.ReadRecord(path, &kept) != nil {
 		return
 	}
 	for owner, s := range lf.Sessions {

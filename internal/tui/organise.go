@@ -2,8 +2,6 @@ package tui
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"slices"
 	"time"
 
@@ -25,9 +23,7 @@ type sessionMarks struct {
 // loadMarks reads them; with no file, everything so far counts as seen.
 func loadMarks() *sessionMarks {
 	s := &sessionMarks{}
-	if b, err := os.ReadFile(state.MarksPath); err == nil {
-		json.Unmarshal(b, s)
-	}
+	state.ReadRecord(state.MarksPath, s) // unreadable: save then leaves the file alone
 	if s.Since.IsZero() {
 		s.Since = time.Now()
 		s.save()
@@ -44,16 +40,10 @@ func loadMarks() *sessionMarks {
 }
 
 // save writes them atomically. A failure only means a session may show as
-// done again after a restart, so it isn't reported.
+// done again after a restart, so it's only logged.
 func (s *sessionMarks) save() {
 	data, _ := json.Marshal(s)
-	if os.MkdirAll(filepath.Dir(state.MarksPath), 0o700) != nil {
-		return
-	}
-	tmp := state.MarksPath + ".tmp"
-	if os.WriteFile(tmp, data, 0o600) == nil {
-		os.Rename(tmp, state.MarksPath)
-	}
+	state.ReplaceRecord(state.MarksPath, data, &sessionMarks{})
 }
 
 // unseen: c's last message came after you last looked at it in ccs (or

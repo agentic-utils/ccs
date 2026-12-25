@@ -315,11 +315,17 @@ func AccountsPath() string {
 const accountKeep = 180 * 24 * time.Hour
 
 func loadAccounts() map[string]accountRec {
-	m := map[string]accountRec{}
-	if data, err := os.ReadFile(AccountsPath()); err == nil {
-		json.Unmarshal(data, &m)
-	}
+	m, _ := readAccounts()
 	return m
+}
+
+func readAccounts() (map[string]accountRec, error) {
+	m := map[string]accountRec{}
+	err := state.ReadRecord(AccountsPath(), &m)
+	if m == nil {
+		m = map[string]accountRec{}
+	}
+	return m, err
 }
 
 // cachedAccounts is the records for reading only, kept while the file is
@@ -386,29 +392,14 @@ func withAccounts(f func(m map[string]accountRec) bool) error {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		return err
 	}
-	m := loadAccounts()
+	m, err := readAccounts()
+	if state.Unreadable(err) {
+		return err
+	}
 	if !f(m) {
 		return nil
 	}
-	data, err := json.MarshalIndent(m, "", " ")
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "session-accounts-*.tmp")
-	if err != nil {
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
-		return err
-	}
-	tmp.Close()
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		os.Remove(tmp.Name())
-		return err
-	}
-	return nil
+	return state.SaveRecord(path, m)
 }
 
 // noteLiveOwners remembers the account each live session's process runs

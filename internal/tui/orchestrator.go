@@ -131,23 +131,7 @@ func loadOrchestrator() (r orchestratorRecord) {
 func (r orchestratorRecord) name() string { return cmp.Or(r.Name, orchestratorName) }
 
 func (r orchestratorRecord) save() error {
-	data, _ := json.Marshal(r)
-	if err := os.MkdirAll(filepath.Dir(orchestratorPath()), 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(orchestratorPath()), "orchestrator-*.tmp")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	_, err = tmp.Write(data)
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), orchestratorPath())
+	return state.SaveRecord(orchestratorPath(), r)
 }
 
 // errOrchestratorBusy: another ccs is setting it up or resuming it right now.

@@ -4,6 +4,14 @@
 
 ccs keeps its logs in `~/Library/Logs/ccs/` on macOS (`~/.cache/ccs/` on Linux): `update.log` has every self-update step, `activity.log` what ccs did on its own, and `crash.log` every panic. A panic in any ccs process (the list, an update's restart, `ccs watch`, `ccs serve`, `ccs mcp`, the hooks, any command), in any goroutine, lands in `crash.log` with a line saying when, which version, the pid and the command, then the stack; it still prints on screen as before, and the list leaves the alternate screen first when it can. A crash the process couldn't catch is copied there by the next ccs that starts, so it may show up a moment late. The next time the list starts after a crash, its header names the file once. `crash.log` is private to you (0600) and becomes `crash.log.1` at 1 MB.
 
+## A damaged file
+
+ccs keeps what it knows in small JSON files beside its settings: who launched which session (`launch-parents.json`), the lists, who owns each PR (`claims.json`), your pins and settings, and so on. If one of them can't be parsed (a disk that filled up, an edit by hand that went wrong), ccs carries on with a new one and keeps the damaged file beside it, as `claims.json.damaged-20261225T101112.123456Z`. It never writes over an earlier copy and keeps the newest 5 of each file. When `lists.json` is the damaged one, copies of `list-notes.json` and `list-blockers.json` are kept too, since the items they belong to are gone from it.
+
+You're told once: a note in the list's header, with the whole of it (what the file holds and where the copy is) in `?` help, or a line from the next `ccs` command you run in a terminal. It's in `activity.log` as well. To get the records back, quit ccs, mend the kept copy (`jq . <file>` says where it breaks) and copy it over the file it came from.
+
+A file ccs can't read at all (its permissions, a disk error) isn't treated as damaged: ccs leaves it alone, doesn't save over it, and says so in `activity.log`. What ccs can fetch again, such as its saved answers from GitHub, isn't kept.
+
 ## How it works
 
 ccs reads conversation history from `~/.claude/projects/` (Claude Code), `$CODEX_HOME/sessions/` (Codex), and `$ANTIGRAVITY_APP_DATA_DIR/brain/` (Antigravity CLI `agy`), presenting them together in an interactive TUI. Live sessions come from `~/.claude/sessions/<pid>.json` for Claude Code, running `codex` TUI processes for Codex, and `presence/*.lock` / running `agy` TUI processes for agy. When you select a conversation, it focuses the running tab or changes to the project directory and resumes it with the matching CLI.

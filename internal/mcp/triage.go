@@ -3,7 +3,6 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -899,8 +898,11 @@ func WatchSessions(o github.SessionTickOpts) error {
 			reapIdle(rows, o.ReapAfter, now)
 		}
 		prev := map[string]sessionEventRec{}
-		if data, err := os.ReadFile(sessionEventsPath()); err == nil {
-			json.Unmarshal(data, &prev)
+		if err := state.ReadRecord(sessionEventsPath(), &prev); state.Unreadable(err) {
+			return err
+		}
+		if prev == nil {
+			prev = map[string]sessionEventRec{}
 		}
 		if o.TreeWidth {
 			if err := writeTreeWidth(rows, now); err != nil {
@@ -919,7 +921,7 @@ func WatchSessions(o github.SessionTickOpts) error {
 				sessions.DropEvents(e.SessionID)
 			}
 		}
-		if err := github.WriteJSON(sessionEventsPath(), prev); err != nil {
+		if err := state.SaveRecord(sessionEventsPath(), prev); err != nil {
 			return err
 		}
 	}

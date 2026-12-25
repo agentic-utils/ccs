@@ -2794,8 +2794,9 @@ func loadExecParents() {
 		return
 	}
 	ExecParents.Loaded, ExecParents.m, ExecParents.seen = true, map[string]string{}, map[string]bool{}
-	if data, err := os.ReadFile(ExecParentsPath()); err == nil {
-		json.Unmarshal(data, &ExecParents.m)
+	state.ReadRecord(ExecParentsPath(), &ExecParents.m)
+	if ExecParents.m == nil {
+		ExecParents.m = map[string]string{}
 	}
 }
 
@@ -2979,27 +2980,7 @@ func codexSourceName(raw json.RawMessage) string {
 	return s
 }
 
-func saveExecParents() {
-	data, err := json.Marshal(ExecParents.m)
-	if err != nil {
-		return
-	}
-	path := ExecParentsPath()
-	os.MkdirAll(filepath.Dir(path), 0o755)
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".codex-exec-parents-*")
-	if err != nil {
-		return
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
-		return
-	}
-	tmp.Close()
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		os.Remove(tmp.Name())
-	}
-}
+func saveExecParents() { state.SaveRecord(ExecParentsPath(), ExecParents.m) }
 
 // CodexIdle is how long a Codex thread nobody launched through ccs still
 // counts as live after its transcript was last written: without a process

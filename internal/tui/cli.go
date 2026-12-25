@@ -26,6 +26,7 @@ import (
 	"github.com/agentic-utils/ccs/internal/transcript"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/term"
 )
 
 // startProfile records a CPU profile to path (CCS_CPUPROFILE, or ^T Q),
@@ -430,6 +431,7 @@ func Main(v string) {
 	args := os.Args[1:]
 	state.InstallCrashLog(args) // first: a panic anywhere after this, in any goroutine, lands in crash.log
 	recordCLI(args)
+	tellDamagedOn(args, os.Stderr)
 	if os.Getenv(updatedEnv) != "" { // an update's restart: this pid's children are the old ccs's
 		reapInherited()
 	}
@@ -703,6 +705,7 @@ func Main(v string) {
 		m.updatedFrom, m.updatedOpen = from, true
 	}
 	m.marks = loadMarks()                     // when each session was last looked at
+	m.damaged = state.TakeDamaged()           // records found damaged since, and any loadMarks just did
 	m.orchID = loadOrchestrator().SessionID   // listed above everything
 	if handled, ok := loadFocusRecord(); ok { // waits it switched to before a restart aren't switched to again
 		m.focusHandled, m.focusNoted = handled, map[string]bool{}
@@ -976,6 +979,24 @@ func commandFeature(args []string) (stats.Feature, bool) {
 	}
 	f, ok := cliCommands[args[0]]
 	return f, ok
+}
+
+// tellDamagedOn has a command someone runs in a terminal say there that one of
+// ccs's records was damaged, those from before it included. Hooks, ccs mcp,
+// helpers and anything with its stderr elsewhere stay quiet: the list says it
+// in its header instead (damagedNote).
+func tellDamagedOn(args []string, w *os.File) {
+	if len(args) == 0 {
+		return // the list
+	}
+	f, ok := commandFeature(args)
+	if !ok || strings.HasPrefix(string(f), "bg.") || !term.IsTerminal(w.Fd()) {
+		return
+	}
+	state.OnDamaged = func(d state.Damaged) { fmt.Fprintln(w, d.Text()) }
+	for _, d := range state.TakeDamaged() {
+		state.OnDamaged(d)
+	}
 }
 
 // recordCLI counts the command (and, for the list, its flags, never their

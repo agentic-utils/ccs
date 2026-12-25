@@ -1,9 +1,7 @@
 package mcp
 
 import (
-	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -111,8 +109,12 @@ func todoNudgeText(r TriageRow, open []sessions.Item) string {
 // nudged within todoNudgeEvery, records it, and returns the events.
 func nudgeTodos(rows []TriageRow, now time.Time) []any {
 	recs := map[string]todoNudgeRec{}
-	if data, err := os.ReadFile(todoNudgesPath()); err == nil {
-		json.Unmarshal(data, &recs)
+	if err := state.ReadRecord(todoNudgesPath(), &recs); state.Unreadable(err) {
+		state.LogActivity("todo nudges: %v", err)
+		return nil // not knowing who was nudged, nudge no one twice
+	}
+	if recs == nil {
+		recs = map[string]todoNudgeRec{}
 	}
 	changed := false
 	for id, r := range recs {
@@ -173,7 +175,7 @@ func nudgeTodos(rows []TriageRow, now time.Time) []any {
 		events = append(events, e)
 	}
 	if changed {
-		if err := github.WriteJSON(todoNudgesPath(), recs); err != nil {
+		if err := state.SaveRecord(todoNudgesPath(), recs); err != nil {
 			state.LogActivity("todo nudges: %v", err)
 		}
 	}

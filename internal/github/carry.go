@@ -1,7 +1,6 @@
 package github
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -50,8 +49,9 @@ func heldClaimsPath() string {
 // conversation's); every change is made under the claims lock.
 func loadHeldClaims() map[string]heldClaims {
 	held := map[string]heldClaims{}
-	if data, err := os.ReadFile(heldClaimsPath()); err == nil {
-		json.Unmarshal(data, &held)
+	state.ReadRecord(heldClaimsPath(), &held)
+	if held == nil {
+		held = map[string]heldClaims{}
 	}
 	return held
 }
@@ -63,7 +63,7 @@ func saveHeldClaims(held map[string]heldClaims) error {
 		}
 		return nil
 	}
-	return WriteJSON(heldClaimsPath(), held)
+	return state.SaveRecord(heldClaimsPath(), held)
 }
 
 // ownedBy: x is session id's claim, made by its process pid (Codex's and

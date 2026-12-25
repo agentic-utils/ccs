@@ -43,6 +43,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 - off, the question says so and offers only the methods the repo allows as keys (`prAsk.methods`, `prMethodKey`: s squash, r rebase, n/Esc cancel; y isn't an answer), the admin one still red
 - never a silent fallback.
 - Settings that can't be read try a merge commit, and GitHub's refusal (`github.MergeCommitsRefused`) then offers the choice in `applyPRAct`.
+- Actions and reviews run through `prSeenThrough`: ccs's exit waits for those already sent (`finishPRActions`), printing and logging how each went
 - Actions on different PRs run at once, at most `prActMax` (4) of them (`prActing`, a `prRun` by PR), each off the UI goroutine
 - `prActBusy` refuses with a note (`prActNote`), queueing nothing, a second action on a PR one is running on and any past the cap, both when the key is pressed and when a question's answer starts it (`startPRAct`).
 - While one runs its PR's row and details say what it's doing (`prWhyFor`, `prActDoing`) and so does the action line when it's highlighted

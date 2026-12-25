@@ -165,6 +165,8 @@ type model struct {
 	hits             *hitCounter                   // memoised per-query hit counts, keyed by SessionID
 	searchPending    bool                          // an edit is waiting for the scan to finish or the first matches to arrive
 	lastFilterQuery  string                        // query the current m.filtered was built from
+	filteredBy       string                        // the query filterItems last ran, a half-typed regex's last valid one
+	keptMatch        string                        // the selected session, listed though it stopped matching the search, until you move off it (dropKept)
 	live             map[string]bool               // SessionIDs attached to a running claude process
 	livePIDs         map[string]int                // live SessionID -> claude pid (for its session file and socket)
 	hosts            map[string]string             // live sessions run by an app with no terminal (hostOf): ccs can't switch to them
@@ -867,6 +869,7 @@ func (m *model) updateFilter() {
 
 // A regex edit can widen the result set even when appending characters.
 func (m *model) filterItems(q transcript.Query) {
+	defer m.keepSelected(q, m.selectedItem())
 	m.foldedAway, m.apart = nil, false
 	if q.Empty() {
 		// Make a copy to avoid sharing backing array with m.items
@@ -893,6 +896,63 @@ func (m *model) filterItems(q transcript.Query) {
 	}
 	m.hideHeadless(q)
 	m.hideReorgRuns()
+}
+
+// selectedItem is the selected row, nil with nothing listed.
+func (m *model) selectedItem() *listItem {
+	if m.selectedSession() == "" {
+		return nil
+	}
+	it := m.filtered[m.cursor]
+	return &it
+}
+
+// keepSelected keeps the session that was selected (was) listed when it has
+// stopped matching a search you didn't change: its turn ended under is:busy,
+// say. Without it the cursor would stay at its place, now another session's,
+// and a key or a message meant for the first would go to that one. It is no
+// longer listed once you move off it (dropKept).
+func (m *model) keepSelected(q transcript.Query, was *listItem) {
+	by := m.searchQuery()
+	if p := patternFor(sessionQuery(by).Free()); p != nil && p.err != nil {
+		by = m.lastFilterQuery // as query() does
+	}
+	same := by == m.filteredBy
+	m.filteredBy, m.keptMatch = by, ""
+	if !same || q.Empty() || was == nil || m.searchPending {
+		return
+	}
+	id := was.conv.SessionID
+	if slices.ContainsFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == id }) {
+		return
+	}
+	if i, ok := m.itemAt(id); ok { // gone from the list itself: nothing to keep
+		kept := m.items[i]
+		kept.rank = was.rank
+		m.filtered = append(m.filtered, kept)
+		m.keptMatch = id
+	}
+}
+
+// dropKept takes the session keepSelected kept out of the list once another
+// is selected, unless it matches again.
+func (m *model) dropKept() {
+	id, sel := m.keptMatch, m.selectedSession()
+	if id == "" || id == sel {
+		return
+	}
+	m.keptMatch = ""
+	i := slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == id })
+	if i < 0 {
+		return
+	}
+	if it := m.filtered[i]; m.matchItem(&it, m.query()) {
+		return
+	}
+	m.filtered = slices.Delete(m.filtered, i, i+1)
+	if i < m.cursor {
+		m.cursor--
+	}
 }
 
 // refilterState filters the list again when the search has a filter on a
@@ -1953,6 +2013,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		n.firstSearchResult()
 	}
 	n.selectNew()
+	n.dropKept()
 	if n.needs != nil && (!still || minute != n.needs.minute) {
 		n.needs.minute = minute
 		n.syncNeeds()
@@ -2792,7 +2853,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			state.LogActivity("update ready: waiting for %s", why)
 			return m, m.armAutoTick()
 		}
-		if m.prBatch != nil { // asked for by hand: it restarts once the merge popup is closed
+		if m.prBatch != nil || m.prActionBlocker() != "" { // asked for by hand: it restarts once the merge popup is closed, or GitHub has answered
 			return m, tea.Tick(time.Second, func(time.Time) tea.Msg { return msg })
 		}
 		m.restart = msg.path

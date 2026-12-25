@@ -2,8 +2,11 @@ package tui
 
 import (
 	"cmp"
+	"fmt"
+	"io"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -598,8 +601,86 @@ func (m *model) startPRAct(u string, act github.PRAction, method github.MergeMet
 		how = " (" + string(method) + ")"
 	}
 	state.LogActivity("pr action: %s%s %s: started", act, how, u)
+	return prSeenThrough(func() (tea.Msg, string) {
+		msg := prActDoneMsg{url: u, act: act, method: method, res: prActRun(act, u, method)}
+		if err := msg.res.Err; err != nil {
+			return msg, "couldn't " + prActVerb[act] + " " + github.PRName(u) + ": " + transcript.CleanText(strings.TrimSpace(err.Error()))
+		}
+		return msg, prActNoteFor(msg)
+	})
+}
+
+// prActionBlocker is why a restart into an update must wait for an action or
+// a review GitHub hasn't answered, "" when none is out: the restart would
+// lose its outcome.
+func (m model) prActionBlocker() string {
+	switch {
+	case len(m.prActing) > 0:
+		return "a PR action running"
+	case m.prPosting != "":
+		return "a PR review being posted"
+	}
+	return ""
+}
+
+// prOut is the PR actions and reviews on their way to GitHub, for ccs's
+// exit (finishPRActions).
+var prOut struct {
+	sync.Mutex
+	n       int
+	exiting bool
+	idle    chan struct{} // closed once n is 0, made by the exit that waits
+	said    []string      // the outcomes of those that ended while it waited
+}
+
+// prSeenThrough is do as a command ccs's exit waits for; do also gives its
+// outcome in words, said and logged only when ccs is already exiting and
+// Update will never hear of it.
+func prSeenThrough(do func() (tea.Msg, string)) tea.Cmd {
 	return func() tea.Msg {
-		return prActDoneMsg{url: u, act: act, method: method, res: prActRun(act, u, method)}
+		prOut.Lock()
+		prOut.n++
+		prOut.Unlock()
+		said := "it ended without an answer"
+		defer func() { // a panic must not hang the exit
+			prOut.Lock()
+			defer prOut.Unlock()
+			prOut.n--
+			if !prOut.exiting {
+				return
+			}
+			prOut.said = append(prOut.said, said)
+			if prOut.n == 0 {
+				close(prOut.idle)
+				prOut.exiting = false
+			}
+		}()
+		msg, words := do()
+		said = words
+		return msg
+	}
+}
+
+// finishPRActions, as ccs exits for whatever reason, waits for the PR
+// actions and reviews already on their way to GitHub (each has gh's own
+// deadline), so none is cut off before the PR's owners are told, and says
+// how each went.
+func finishPRActions(w io.Writer) {
+	prOut.Lock()
+	if prOut.n == 0 {
+		prOut.Unlock()
+		return
+	}
+	prOut.exiting, prOut.idle, prOut.said = true, make(chan struct{}), nil
+	idle := prOut.idle
+	prOut.Unlock()
+	fmt.Fprintln(w, "Finishing what GitHub was asked to do...")
+	<-idle
+	prOut.Lock()
+	defer prOut.Unlock()
+	for _, s := range prOut.said {
+		state.LogActivity("pr action: finished as ccs exited: %s", s)
+		fmt.Fprintln(w, s)
 	}
 }
 
@@ -641,6 +722,16 @@ func (m *model) applyPRAct(msg prActDoneMsg) {
 		done("couldn't "+prActVerb[msg.act]+" "+name+": "+transcript.CleanText(strings.TrimSpace(r.Err.Error())), true)
 		return
 	}
+	done(prActNoteFor(msg), false)
+	state.LogActivity("pr action: %s %s: done (%s); told %v; couldn't tell %v", msg.act, msg.url, landingLog[r.Landing], r.Told, r.TellErr)
+	if r.InfoOK {
+		m.takeActInfo(msg.url, r.Info)
+	}
+}
+
+// prActNoteFor is how an action that worked reads.
+func prActNoteFor(msg prActDoneMsg) string {
+	r, name := msg.res, github.PRName(msg.url)
 	note := name + " " + msg.act.Done()
 	switch r.Landing {
 	case github.LandingQueued:
@@ -657,11 +748,7 @@ func (m *model) applyPRAct(msg prActDoneMsg) {
 	if len(r.TellErr) > 0 {
 		note += "; couldn't tell " + strings.Join(r.TellErr, "; ")
 	}
-	done(note, false)
-	state.LogActivity("pr action: %s %s: done (%s); told %v; couldn't tell %v", msg.act, msg.url, landingLog[r.Landing], r.Told, r.TellErr)
-	if r.InfoOK {
-		m.takeActInfo(msg.url, r.Info)
-	}
+	return note
 }
 
 // landingLog is how far a merge got, for the activity log.

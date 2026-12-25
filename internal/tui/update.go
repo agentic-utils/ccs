@@ -379,7 +379,8 @@ func (m model) updatePopup() string {
 // updateBlocker is why an automatic update can't restart ccs now, "" when
 // nothing stops it: a ! command running (bounded by its deadline), or a
 // held question half answered, whose progress the restart would lose (the
-// question itself comes back; what was picked or typed doesn't).
+// question itself comes back; what was picked or typed doesn't), or a PR
+// action GitHub hasn't answered (prActionBlocker).
 func (m model) updateBlocker() string {
 	if runActive() {
 		return "a ! command running"
@@ -392,6 +393,9 @@ func (m model) updateBlocker() string {
 	}
 	if m.reorgBusy != "" { // planning's claude -p dies with ccs, and applying stops half done
 		return "a reorg is running"
+	}
+	if why := m.prActionBlocker(); why != "" {
+		return why
 	}
 	return m.batchBlocker()
 }

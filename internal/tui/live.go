@@ -314,9 +314,9 @@ func (m *model) applyLive(updated []transcript.Conversation) {
 	})
 
 	var selectedID string
-	oldLines := 0
+	oldLines, oldRank := 0, 0
 	if len(m.filtered) > 0 {
-		selectedID = m.filtered[m.cursor].conv.SessionID
+		selectedID, oldRank = m.filtered[m.cursor].conv.SessionID, m.filtered[m.cursor].rank
 		oldLines = len(m.previewLines())
 	}
 	shown := make(map[string]bool, len(m.filtered))
@@ -330,7 +330,10 @@ func (m *model) applyLive(updated []transcript.Conversation) {
 	for _, item := range items {
 		match := shown[item.conv.SessionID]
 		if _, changed := byID[item.conv.SessionID]; changed {
-			match = q.Empty() || m.matchItem(&item, q) // updateFilter's rule, its rank afresh
+			match = q.Empty() || m.matchItem(&item, q)                           // updateFilter's rule, its rank afresh
+			if !match && item.conv.SessionID == selectedID && !m.searchPending { // as keepSelected
+				match, item.rank, m.keptMatch = true, oldRank, selectedID
+			}
 			// Most appends are tool calls: HITS only moves with new messages.
 			if m.hits != nil && newMessages[item.conv.SessionID] {
 				delete(m.hits.byID, item.conv.SessionID)

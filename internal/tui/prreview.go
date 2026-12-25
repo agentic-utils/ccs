@@ -154,9 +154,18 @@ func (m *model) postReviewCmd(p github.ReviewPost) tea.Cmd {
 	default:
 		stats.Record("tui.pr_comment", stats.Key)
 	}
-	return func() tea.Msg {
-		return prReviewDoneMsg{post: p, err: postReview(p)}
-	}
+	return prSeenThrough(func() (tea.Msg, string) {
+		err := postReview(p)
+		if err != nil {
+			return prReviewDoneMsg{post: p, err: err}, reviewFailed(p, err)
+		}
+		return prReviewDoneMsg{post: p}, reviewDone(p)
+	})
+}
+
+// reviewFailed is how a review that wasn't posted reads.
+func reviewFailed(p github.ReviewPost, err error) string {
+	return "couldn't " + strings.ReplaceAll(string(p.Kind), "_", " ") + " " + prAddress(p.URL) + ": " + err.Error()
 }
 
 // reviewDone is how a posted review reads.
@@ -180,7 +189,7 @@ func (m *model) applyPRReview(msg prReviewDoneMsg) tea.Cmd {
 	p := msg.post
 	if msg.err != nil {
 		state.LogActivity("pr review: %s on %s failed: %v", p.Kind, p.URL, msg.err)
-		m.prActNote, m.prActBad = "couldn't "+strings.ReplaceAll(string(p.Kind), "_", " ")+" "+prAddress(p.URL)+": "+msg.err.Error(), true
+		m.prActNote, m.prActBad = reviewFailed(p, msg.err), true
 		return nil
 	}
 	state.LogActivity("pr review: %s on %s posted", p.Kind, p.URL)

@@ -327,10 +327,31 @@ func TestMergeBelievesGitHubNotGh(t *testing.T) {
 
 	h = newFakeHub(t)
 	plan := PlanMerges([]string{mergeA})
-	h.onLook = func(u string, n int, p *PRInfo) { p.State = "OPEN" } // a merge queue took it
+	h.onLook = func(u string, n int, p *PRInfo) { p.State = "OPEN" }
 	res = finish(t, StartMerges(plan, 4))
 	if res[mergeA].State != MergeFailed || !strings.Contains(res[mergeA].Why, "still shows it open") {
 		t.Errorf("not called merged while it's open: %+v", res[mergeA])
+	}
+}
+
+func TestMergeIntoAQueueIsQueuedNotMergedOrFailed(t *testing.T) {
+	h := newFakeHub(t)
+	after(t, mergeB, mergeA)
+	plan := PlanMerges([]string{mergeA, mergeB})
+	h.onLook = func(u string, n int, p *PRInfo) {
+		if p.State == "MERGED" { // the queue took it
+			p.State, p.Queued, p.HasQueue = "OPEN", true, true
+		}
+	}
+	res := finish(t, StartMerges(plan, 4))
+	if res[mergeA].State != MergeInQueue || !res[mergeA].State.Ended() {
+		t.Errorf("it's queued to merge: %+v", res[mergeA])
+	}
+	if res[mergeB].State != MergeSkipped || !strings.Contains(res[mergeB].Why, "only queued to merge") {
+		t.Errorf("one that must merge after it isn't merged before it: %+v", res[mergeB])
+	}
+	if again := PlanMerges([]string{mergeA}); len(again.PRs) != 0 || len(again.Left) != 1 || !strings.Contains(again.Left[0].Why, QueuedToMerge) {
+		t.Errorf("one already queued isn't merged again: %+v", again)
 	}
 }
 

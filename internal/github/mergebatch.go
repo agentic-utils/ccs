@@ -47,6 +47,7 @@ const (
 	MergeChecking                   // GitHub is being asked about it again
 	MergeMerging                    // gh pr merge is running
 	MergeMerged
+	MergeInQueue // in its base's merge queue: GitHub merges it by itself, or drops it
 	MergeSkipped // not tried: Why says what changed
 	MergeFailed  // tried, and not merged as far as ccs knows
 )
@@ -307,6 +308,8 @@ func (r *MergeRun) run(max int) {
 			for _, a := range p.After {
 				switch s := stateOf[a]; {
 				case s == MergeMerged:
+				case s == MergeInQueue:
+					bad = PRName(a) + " is only queued to merge, and this must merge after it"
 				case s.Ended():
 					bad = PRName(a) + " didn't merge, and this must merge after it"
 				default:
@@ -350,7 +353,7 @@ func (r *MergeRun) end(i int, out MergeProgress) {
 		out.MergeItem = p.MergeItem
 		*p = out
 	})
-	what := map[MergeState]string{MergeMerged: "merged", MergeSkipped: "skipped", MergeFailed: "failed"}[out.State]
+	what := map[MergeState]string{MergeMerged: "merged", MergeInQueue: QueuedToMerge, MergeSkipped: "skipped", MergeFailed: "failed"}[out.State]
 	if out.Why != "" {
 		what += ": " + out.Why
 	}
@@ -380,7 +383,7 @@ func (r *MergeRun) mergeOne(i int, p MergeItem) MergeProgress {
 
 // confirm asks GitHub whether p has really merged, whatever gh said: gh may
 // fail or time out after the merge went through, and says yes when it only
-// joined a merge queue.
+// joined a merge queue (MergeInQueue).
 func confirm(p MergeItem, ghErr error) MergeProgress {
 	out := MergeProgress{State: MergeFailed}
 	for end := time.Now().Add(mergeCheckFor); ; time.Sleep(mergeCheckEvery) {
@@ -389,7 +392,12 @@ func confirm(p MergeItem, ghErr error) MergeProgress {
 			out.Info, out.InfoOK = info, true
 			if info.State == "MERGED" {
 				out.State = MergeMerged
-				out.Told, out.TellErr = tellOwners(ActMerge, p.URL, MethodMerge)
+				out.Told, out.TellErr = tellOwners(ActMerge, p.URL, MethodMerge, Landed)
+				return out
+			}
+			if info.Queued || ghErr == nil && landingOf(info, true) == LandingQueued {
+				out.State = MergeInQueue
+				out.Told, out.TellErr = tellOwners(ActMerge, p.URL, MethodMerge, LandingQueued)
 				return out
 			}
 		}
@@ -402,7 +410,7 @@ func confirm(p MergeItem, ghErr error) MergeProgress {
 		}
 		switch {
 		case out.InfoOK:
-			out.Why = "gh accepted it, but GitHub still shows it open (a merge queue, perhaps)"
+			out.Why = "gh accepted it, but GitHub still shows it open"
 		case err != nil:
 			out.Why = "gh accepted it, but GitHub couldn't be asked whether it merged: " + cleanErr(err)
 		default:

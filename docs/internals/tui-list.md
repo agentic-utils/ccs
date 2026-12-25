@@ -23,10 +23,10 @@ read_before: changing the list: order, rows, marks, sections, pins, nesting, sid
 
 ## The sidebar, hiding and resizing it
 
-- `sidebarView()` / `sidebarRow()` - the list is a sidebar (see 1), two rows a session (`rowsPerItem`, which the mouse and scroll offset use): marks, title and HITS while searching, then a grey row of age · context · project with the status cell on the right (`statusCell(…, false)`: open todos and open PR counts, no merged `+N`, which the preview and ^O keep)
+- `sidebarView()` / `sidebarRow()` - the list is a sidebar (see 1), two rows a session (`rowsPerItem`, which the mouse and scroll offset use): marks, title and HITS while searching, then a grey row of age · context · project with the status cell on the right (`statusCells`: open todos and open PR counts, no merged `+N`, which the preview and ^O keep)
   - (1) `sidebarWidth`, `sidebarCols`: the default, a quarter of the width, `sidebarMin` 30 to `sidebarMax` 48 (42 on 170 columns), giving way so the preview keeps `previewMin` 80 columns while the sidebar can spare them
     - `sidebarSized` moves it by `sidebarOffset`
-- short of room `greyRow` drops the context first, then the cell once the project is down to `projectMin` (12), then cuts the project
+- short of room `greyRow` drops the context first, then, once the project is down to `projectMin` (12), the todos and last the PR counts, then cuts the project
 - the age always stays
 - beside it the preview (`paneWidth`), which fills the rows under the search and gains a `Size:` line in its header for the columns it lost.
 - Anything sized to the preview uses `paneWidth`, never `m.width`, and the mouse tells list from preview by X as well as Y (`paneX`).

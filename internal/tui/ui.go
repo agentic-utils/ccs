@@ -5366,7 +5366,7 @@ func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 	topic := padRight(title, tw)
 	colouredTopic := padRight(paintTitle(title, m.titleColour(item)), tw)
 	marks, colouredMarks = conn+marks, greyText(conn)+colouredMarks
-	prs := m.statusCell(conv, !selected) // its todos keeping it running, then its open PRs
+	todos, prs := m.statusCells(conv, !selected) // the todos keeping it running, and its open PRs
 	stats := strings.TrimSuffix(transcript.FormatAgo(conv.LastTimestamp, time.Now()), " ago")
 	if item.cooling { // it goes behind the closed line once closedCooldown has passed, or once read
 		stats = "closed " + stats
@@ -5421,7 +5421,7 @@ func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 		gap, colouredGap = " "+pinGlyph+after, " \033["+pinnedSection.colour+"m"+pinGlyph+"\033[0m"+after
 	}
 	indent, colouredIndent := blank+greyConn+under+gap, blank+greyText(greyConn+under)+colouredGap
-	stats, prs = greyRow(stats, ctx, mid, project, prs, w-ansi.StringWidth(indent)-1)
+	stats, prs = greyRow(stats, ctx, mid, project, todos, prs, w-ansi.StringWidth(indent)-1)
 	sw := w - ansi.StringWidth(indent) - ansi.StringWidth(prs) - 1
 	stats = padRight(transcript.Truncate(stats, sw), sw)
 	if selected { // the highlight marks it, no >
@@ -5438,25 +5438,32 @@ func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 
 // greyRow fits a sidebar row's grey line into room columns (less the space
 // before the counts): age (with what goes before it), then its context, what
-// it runs in, and its project, with the counts cell on the right. Short of
-// room it drops the context first; then the project is cut, but the counts
-// go before it's cut below projectMin (so a long folder name can't push
-// them off, nor leave a bare "..."), and only then is the rest of it cut (by
-// the caller's Truncate). The age always stays.
-func greyRow(age, ctx, mid, project, cell string, room int) (stats, prs string) {
+// it runs in, and its project, with the counts cell on the right: open
+// todos, then PRs. Short of room it drops the context first; then the
+// project is cut, but the counts go before it's cut below projectMin (so a
+// long folder name can't push them off, nor leave a bare "..."), the todos
+// before the PRs, and only then is the rest of it cut (by the caller's
+// Truncate). The age always stays.
+func greyRow(age, ctx, mid, project, todos, prs string, room int) (stats, cell string) {
 	w := ansi.StringWidth
+	cell = todos + prs
+	if todos != "" && prs != "" {
+		cell = todos + " " + prs
+	}
 	if w(age+ctx+mid+project)+w(cell) <= room {
 		return age + ctx + mid + project, cell
 	}
 	stats = age + mid + project
-	if w(age+mid)+min(w(project), ansi.StringWidth(" · ")+projectMin)+w(cell) <= room {
-		return stats, cell
+	for _, c := range []string{cell, prs} {
+		if w(age+mid)+min(w(project), w(" · ")+projectMin)+w(c) <= room {
+			return stats, c
+		}
 	}
 	return stats, ""
 }
 
 // projectMin is how much of the project's name the grey row keeps before it
-// drops the PR counts for room (greyRow).
+// drops the counts for room (greyRow).
 const projectMin = 12
 
 // namesFolder: c is the orchestrator and its title already names its folder

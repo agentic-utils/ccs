@@ -654,19 +654,14 @@ func (m model) keptOpenCell(conv transcript.Conversation, coloured bool) string 
 	return s
 }
 
-// statusCell is the list row's right-hand cell: keptOpenCell, then the PR
-// counts, a space between, unpadded; "" when neither has anything. Merged
+// statusCells is what the list row's right-hand cell counts, for greyRow to
+// fit: keptOpenCell and the PR counts, unpadded, each "" with none. Merged
 // PRs aren't counted: nothing to act on, so the grey row leaves them to the
 // preview and ^O.
-func (m model) statusCell(conv transcript.Conversation, coloured bool) string {
-	todo := m.keptOpenCell(conv, coloured)
+func (m model) statusCells(conv transcript.Conversation, coloured bool) (todos, prs string) {
 	n := m.prCounts(conv)
 	n[github.PRMerged] = 0
-	prs := prCountText(n, coloured)
-	if todo == "" || prs == "" {
-		return todo + prs
-	}
-	return todo + " " + prs
+	return m.keptOpenCell(conv, coloured), prCountText(n, coloured)
 }
 
 // noteRunningNames keeps the running sessions' names by id as the last live

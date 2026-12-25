@@ -118,16 +118,9 @@ func (m model) boardRow(u string) (github.PRRow, bool) {
 	return m.board[i], true
 }
 
-// boardOwner is who owns r as its row says it: the sessions claiming it,
-// else the one that opened it, else "unowned".
-func boardOwner(r github.PRRow) string {
-	switch {
-	case len(r.Owners) > 0:
-		return strings.Join(r.Owners, ", ")
-	case r.OpenedBy != nil && r.OpenedBy.Name != "":
-		return "opened by " + r.OpenedBy.Name
-	}
-	return "unowned"
+// sessionRuns: that session is live, as the list has it (github.Running).
+func (m model) sessionRuns(id, name string) bool {
+	return m.live[id] || github.RunningIn(m.treeNames)(id, name)
 }
 
 // boardText is everything about r in one line, its status and title in
@@ -142,7 +135,7 @@ func (m model) boardText(r github.PRRow, now time.Time) string {
 			why, p.Title = r.Status, cmpOr(p.Title, r.Title)
 		}
 	}
-	meta := transcript.CleanText(boardOwner(r))
+	meta := r.Owner(m.sessionRuns)
 	if age := transcript.FormatAgo(r.CreatedAt, now); age != "" {
 		meta += " · " + age
 	}
@@ -159,7 +152,7 @@ func (m model) boardLines(r github.PRRow, now time.Time, width int) (string, str
 	if p.State == "" && r.Outside { // only the search's word on it: say why there's no status
 		why, p.Title = r.Status, cmpOr(p.Title, r.Title)
 	}
-	owner := strings.TrimPrefix(transcript.CleanText(boardOwner(r)), "opened by ") // the right pane says which
+	owner := r.Owner(m.sessionRuns)
 	rest := "\033[" + colour + "m" + why + "\033[90m · " + owner
 	if age := transcript.FormatAgo(r.CreatedAt, now); age != "" {
 		rest += " · " + age

@@ -77,15 +77,26 @@ func ReadLiveSessions() map[string]bool {
 // early.
 func ClaudeRunning() map[string]bool {
 	live := make(map[string]bool)
+	for id := range ClaudeRunningNames() {
+		live[id] = true
+	}
+	return live
+}
+
+// ClaudeRunningNames is ClaudeRunning with each session's name, "" for one
+// without.
+func ClaudeRunningNames() map[string]string {
+	live := make(map[string]string)
 	files := SessionFiles()
 	for _, f := range files {
 		var s struct {
 			SessionID string `json:"sessionId"`
 			Pid       int    `json:"pid"`
+			Name      string `json:"name"`
 		}
 		data, err := os.ReadFile(f)
 		if err == nil && json.Unmarshal(data, &s) == nil && s.SessionID != "" && s.Pid > 0 && proc.PIDAlive(s.Pid) {
-			live[s.SessionID] = true
+			live[s.SessionID] = s.Name
 		}
 	}
 	return live

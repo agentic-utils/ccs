@@ -11,8 +11,6 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/term"
-
-	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
 // oncePerPR is r with a PR held under a renamed repo's old and new addresses
@@ -123,17 +121,7 @@ func (r PRsReport) Table(width int) string {
 	return b.String()
 }
 
-// ownerCell is who owns r in a few words: the sessions claiming it, else
-// "unowned" and the session that opened it, when one here did.
-func (r PRRow) ownerCell() string {
-	if !r.Unowned {
-		return transcript.CleanText(strings.Join(r.Owners, ", "))
-	}
-	if r.OpenedBy != nil {
-		return transcript.CleanText("unowned, from " + cmp.Or(r.OpenedBy.Name, r.OpenedBy.Session))
-	}
-	return "unowned"
-}
+func (r PRRow) ownerCell() string { return r.Owner(nil) }
 
 func (r PRsReport) staleNote() string {
 	return fmt.Sprintf("(as of %s: ccs watch isn't keeping it fresh)\n", r.Updated.Local().Format("15:04"))

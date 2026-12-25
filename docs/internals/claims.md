@@ -116,5 +116,7 @@ read_before: changing ccs claim, ccs depends, or who opened and merged a PR
 - `claimOpeners` (`AutoClaim`, off with `--no-auto-claim`) then claims each open PR no live session owns for the running session that opened it (`PRClaim.Auto`), emitting `claimed`
 - `ccs claim --release` records the session in `ClaimsFile.Released` so it isn't claimed back (forgotten once the watcher's state says the PR ended), and a hand-made `ccs claim` emits `claimed` too (`appendEventLines`, which doesn't print).
 - `ccs prs` rows carry `opened_by` and `origin`, so `UNOWNED` says whether a session here opened it
+- Who has a PR is worded in one place, `prowner.go` (`Owner`, `OwnerWhy`, `SessionOn`): its claim, else its opener while that runs (`unclaimed`), else nobody (`unowned`). ccs prs, ^G, ^O and ^T Y all use it, and never say a session stopped without looking (`Running`, by id or name)
+- `markOpeners` sets `opener_running` for the lists, never for the status line. `unowned` in the JSON still means nobody claims it
 - `ccs prs --merged` (`MergedList`, `mergedText`) lists the merges the state keeps with how each happened.
 - Codex sessions' creates and merges aren't read.

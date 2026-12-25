@@ -27,6 +27,7 @@ func TestMain(m *testing.M) {
 	state.SleepClock = func() (time.Duration, time.Duration, bool) { return 0, time.Hour, true } // never this machine's sleeps
 	state.MarksPath = filepath.Join(dir, "sessions.json")
 	// ccs prs checks only the claims' pids (github.LiveAmong): through each test's LiveByPID stub.
+	runningNow = func() map[string]string { return nil } // never the machine's sessions
 	LiveAmong = func([]int) map[int]PRClaim { return LiveByPID() }
 	SendClaimNotice = func(PRClaim, string) error { return nil } // a taken claim's notice never reaches a real session
 	Reachable = func() bool { return true }                      // never the network

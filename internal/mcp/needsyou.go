@@ -146,7 +146,7 @@ func (s *NeedSession) Need(now time.Time, running func() (tasks, subagents int),
 // NeedPR is pr's row, when it waits on the user: ready to merge and not
 // about to merge by itself, or in need of work with no running session on
 // it. p is the PR's record; live says whether a session runs.
-func NeedPR(pr github.PRRow, p github.PRInfo, live func(id string) bool) (Need, bool) {
+func NeedPR(pr github.PRRow, p github.PRInfo, live github.Running) (Need, bool) {
 	if p.State != "OPEN" || p.Draft {
 		return Need{}, false
 	}
@@ -155,7 +155,7 @@ func NeedPR(pr github.PRRow, p github.PRInfo, live func(id string) bool) (Need, 
 	switch g, _ := p.Status(); {
 	case g == github.PRReady: // never one GitHub will merge by itself
 		n.Group, n.Text = NeedMerge, "Ready to merge: "+github.ShortTitle(p)
-	case g == github.PRFix && len(pr.Owners) == 0 && (pr.OpenedBy == nil || !live(pr.OpenedBy.Session)):
+	case g == github.PRFix && !pr.SessionOn(live):
 		n.Group, n.Text = NeedNoOwner, github.Capitalised(p.ShortStatus())+", no session on it: "+github.ShortTitle(p)
 	default:
 		return Need{}, false

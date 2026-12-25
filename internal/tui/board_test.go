@@ -148,7 +148,7 @@ func TestPRScreenListsEveryPRByReadiness(t *testing.T) {
 		}
 		at += i
 	}
-	for _, s := range []string{"your open PRs 4", "widgets#11 · ready to merge · a topic", "conflicts · unowned", "review required · boss", "as of 3m ago", "no ccs watch running",
+	for _, s := range []string{"your open PRs 4", "widgets#11 · ready to merge · a topic", "conflicts · unowned", "review required · unowned", "as of 3m ago", "no ccs watch running",
 		"add the widget", "status ready to merge", "owned by a topic", "conversation diff", "description · by alice",
 		"tab diff", "enter into the conversation", "^D/^U scroll it", "/ filter", "esc back"} {
 		if !strings.Contains(v, s) {

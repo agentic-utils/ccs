@@ -138,7 +138,7 @@ func (m *model) needsRows() []needsRow {
 			continue
 		}
 		p := m.prs[pr.PR]
-		if n, ok := mcp.NeedPR(pr, p, func(id string) bool { return m.live[id] }); ok {
+		if n, ok := mcp.NeedPR(pr, p, m.sessionRuns); ok {
 			r := needsRow{Need: n}
 			r.mark, r.colour = prLook(p)
 			out = append(out, r)

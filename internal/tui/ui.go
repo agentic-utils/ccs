@@ -185,6 +185,7 @@ type model struct {
 	waitSeen        map[string]time.Time    // when ccs saw each session's current wait begin (setStat): its held copy may still be on its way (heldPending)
 	paneAt          time.Time               // when Update last finished: the bottom pane's clock (paneNow)
 	heldAnswered    map[string]answeredWait // the wait each held prompt ccs answered was part of: hidden while the status still reports it
+	beenOn          string                  // the session you were last on yourself: moved to, or a key pressed there (tabArrives)
 	tabPassed       []tabPast               // the sessions Tab has gone past, oldest first (tabNext)
 	tabPressed      time.Time               // Tab's last press
 	heldGone        map[string]time.Time    // when each session's held prompt left the list (answered, sent back): its status may still say waiting
@@ -3727,6 +3728,12 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			var tier int
 			var again, ok bool
 			toWaiting, toPR := stats.Feature("tui.next_waiting"), stats.Feature("tui.next_pr")
+			if k == "tab" && m.tabArrives() {
+				stats.Record(toWaiting, stats.Key)
+				m.selectSession(m.selectedSession()) // its question or message box has the keys, as for any stop
+				m.note("this one needs you: Tab again for the next")
+				return m, nil
+			}
 			if k == "tab" {
 				id, tier, again, ok = m.tabNext()
 			} else {

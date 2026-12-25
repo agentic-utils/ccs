@@ -724,13 +724,15 @@ func (m *model) noteUserPick(msg tea.Msg, before string) {
 	}
 	if input && (m.selectedSession() != before || enter) {
 		m.markUserPick()
+	} else if k, ok := msg.(tea.KeyMsg); ok && k.Type != tea.KeyTab && k.Type != tea.KeyShiftTab {
+		m.beenOn = m.selectedSession() // Tab itself says nothing of the session it is pressed on
 	}
 }
 
 // markUserPick starts (or restarts) the hold on the selected session.
 func (m *model) markUserPick() {
 	if id := m.selectedSession(); id != "" {
-		m.userPick, m.userPickAt = id, heldNow()
+		m.userPick, m.userPickAt, m.beenOn = id, heldNow(), id
 	}
 }
 

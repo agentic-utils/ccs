@@ -259,7 +259,7 @@ func freshSessions(convs []transcript.Conversation, live map[string]sessions.Liv
 func SessionRows(convs []transcript.Conversation, live map[string]sessions.LiveSession, all bool, now time.Time) []SessionRow {
 	var rows []SessionRow
 	fresh := freshSessions(convs, live)
-	parents := sessions.ParentNamesLoaded(append(slices.Clip(convs), fresh...))
+	parents := sessions.ParentNamesLoaded(append(slices.Clip(convs), fresh...), sessions.LiveNames(live))
 	for _, c := range convs {
 		l, ok := live[c.SessionID]
 		if ok || all {
@@ -376,10 +376,12 @@ func startingNamed(convs []transcript.Conversation) []startingTab {
 	return tabs
 }
 
-// startingParent is the recorded parent's name of a session still starting.
+// startingParent is the recorded parent's name, as it is now, of a session
+// still starting.
 func startingParent(f sessions.ParentsFile, name, id string) string {
 	r, _ := f.RecordFor(name, id)
-	return r.Parent
+	parent, _ := f.ParentNow(sessions.RunningNames())(r)
+	return parent
 }
 
 // startingRows is a row for each launch or resume still starting in its tab

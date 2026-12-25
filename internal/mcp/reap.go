@@ -45,24 +45,31 @@ type reapContext struct {
 // newReapContext reads the context for rows.
 func newReapContext(rows []TriageRow) reapContext {
 	c := reapContext{runningKids: map[string]int{}, hadKids: map[string]bool{}, pinned: pinnedSessions(), threads: threadClaims, seen: watchFirstSeen(), now: time.Now()}
+	names := map[string]string{}
 	for _, r := range rows {
 		if r.Parent != "" {
 			c.runningKids[r.Parent]++
 		}
+		if r.Session != "" && r.Name != "" {
+			names[r.Session] = r.Name
+		}
 	}
-	c.hadKids = hadKids()
+	c.hadKids = hadKids(names)
 	c.branched = branchedIDs()
 	c.teammates = teammateProcs()
 	c.orchID, c.orchName = reportTopID()
 	return c
 }
 
-// hadKids is every parent name and id with a launch-parents record.
-func hadKids() map[string]bool {
+// hadKids is every parent name and id with a launch-parents record, by the
+// name each has now (running: the running sessions' names by id).
+func hadKids(running map[string]string) map[string]bool {
 	out := map[string]bool{}
-	for _, p := range sessions.LoadParents().Parents {
-		if p.Parent != "" {
-			out[p.Parent] = true
+	f := sessions.LoadParents()
+	parentNow := f.ParentNow(running)
+	for _, p := range f.Parents {
+		if name, _ := parentNow(p); name != "" {
+			out[name] = true
 		}
 		if p.ParentID != "" {
 			out[p.ParentID] = true

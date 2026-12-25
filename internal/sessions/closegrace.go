@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -331,7 +332,7 @@ func graceNoticeText(timeout time.Duration, ref, why string, p *HandoverParent, 
 		b.WriteString(" This session has no running parent to hand todo items to.")
 		return b.String()
 	}
-	sibs := siblingsOf(name, p.Name)
+	sibs := siblingsOf(name, *p)
 	to := p.Name
 	if len(sibs) > 0 {
 		to += " or a sibling better placed for it (" + strings.Join(sibs, ", ") + ")"
@@ -345,24 +346,30 @@ func graceNoticeText(timeout time.Duration, ref, why string, p *HandoverParent, 
 	return b.String()
 }
 
-// siblingsOf is the running sessions recorded under parent, child aside,
-// by name, at most a handful.
-func siblingsOf(child, parent string) []string {
-	running := map[string]bool{}
-	for _, s := range ScanSessions(nil) {
+// siblingsOf is the running sessions recorded under p, child aside, by the
+// name each has now, at most a handful.
+func siblingsOf(child string, p HandoverParent) []string {
+	running := map[string]string{}
+	for id, s := range ScanSessions(nil) {
 		if !s.Codex && !s.Agy && s.Stat.Name != "" {
-			running[s.Stat.Name] = true
+			running[id] = s.Stat.Name
 		}
 	}
+	f := LoadParents().Current(running)
+	x := newIdentities(f)
 	var out []string
-	for k, r := range LoadParents().Parents {
-		name := r.Child
-		if name == "" {
-			name = k
+	for k, r := range f.Parents {
+		name := cmp.Or(r.Child, k)
+		id := r.ChildID
+		if running[id] == "" {
+			id = IDNamed(running, name) // a /clear since, or no id recorded
 		}
-		if r.Parent == parent && name != child && running[name] && !slices.Contains(out, name) {
-			out = append(out, name)
+		if id == "" || name == child || slices.Contains(out, name) ||
+			!x.stillIs(ListActor{Name: name, ID: id}, ListActor{Name: name, ID: r.ChildID}) ||
+			!x.stillIs(ListActor{Name: p.Name, ID: p.ID}, ListActor{Name: r.Parent, ID: r.ParentID}) {
+			continue
 		}
+		out = append(out, name)
 	}
 	slices.Sort(out)
 	if len(out) > 6 {
@@ -475,15 +482,31 @@ func todoTexts(items []Item) string {
 
 // openTodos is the open items on the todos list of the session called name
 // (or last changed by id), in the order added.
+// Those on lists it still has under an older name count too.
 func openTodos(name, id string) []Item {
-	_, s := LoadLists().Find(name, id)
+	lf := LoadLists()
+	if _, s := ownLists(newIdentities(LoadParents()), &lf, name, id); s == nil {
+		return nil
+	}
 	var out []Item
-	for _, t := range s.List(DefaultList).Sorted() {
-		if t.Open() {
-			out = append(out, t)
+	for _, s := range lf.FindAll(name, id) {
+		for _, t := range s.List(DefaultList).Sorted() {
+			if t.Open() {
+				out = append(out, t)
+			}
 		}
 	}
 	return out
+}
+
+// ownLists is lf.Find, but nil when what it finds under name is kept for
+// another session, which had that name before (stillIs).
+func ownLists(x *identities, lf *ListsFile, name, id string) (string, *SessionLists) {
+	key, s := lf.Find(name, id)
+	if s != nil && id != "" && !x.stillIs(ListActor{Name: name, ID: id}, ListActor{Name: name, ID: s.OwnerID}) {
+		return "", nil
+	}
+	return key, s
 }
 
 // movedBy is DoneBy on an item ccs moved to the parent's list.
@@ -492,17 +515,20 @@ const movedBy = "ccs close"
 // MoveOpenTodos copies the open items on from's todos list to p's todos
 // (its text with "(from <from>)" added, everything else it has kept) and
 // ticks the originals done by ccs close, under one lock, returning the
-// items as added. It stops, with an error, where p's list is full.
+// items as added. It stops, with an error, where p's list is full. Items on
+// lists from still has under an older name stay there (openTodos has them).
 func MoveOpenTodos(from, fromID string, p HandoverParent) ([]Item, error) {
 	var moved []Item
 	var ferr error
 	now := time.Now().UTC()
+	x := newIdentities(LoadParents())
 	err := WithLists(func(lf *ListsFile) bool {
-		srcKey, src := lf.Find(from, fromID)
+		srcKey, src := ownLists(x, lf, from, fromID)
 		sl := src.List(DefaultList)
 		if sl.OpenCount() == 0 {
 			return false
 		}
+		x.freeName(lf, p.Name, p.ID)
 		key, dst := lf.Find(p.Name, p.ID)
 		if dst == nil {
 			dst = &SessionLists{OwnerID: p.ID, Lists: map[string]*List{}}
@@ -540,6 +566,11 @@ func MoveOpenTodos(from, fromID string, p HandoverParent) ([]Item, error) {
 			return false
 		}
 		m := todoMove{src: src, srcKeys: []string{srcKey, from}, dst: at, dstID: dst.OwnerID, newID: newID}
+		for _, o := range lf.FindAll(from, fromID) {
+			if o.Key != srcKey {
+				m.apart = append(m.apart, o.Key)
+			}
+		}
 		for i := range sl.Items {
 			if n, ok := newID[sl.Items[i].ID]; ok && len(sl.Items[i].BlockedBy) > 0 {
 				t := dl.item(n)
@@ -561,6 +592,7 @@ func MoveOpenTodos(from, fromID string, p HandoverParent) ([]Item, error) {
 type todoMove struct {
 	src     *SessionLists
 	srcKeys []string
+	apart   []string // where the same session has other lists, with ids of their own
 	dst     string
 	dstID   string
 	newID   map[int]int
@@ -568,7 +600,7 @@ type todoMove struct {
 
 // names: b names an item on from's todos.
 func (m todoMove) names(b Blocker) bool {
-	if b.ID == 0 {
+	if b.ID == 0 || slices.Contains(m.apart, b.Session) {
 		return false
 	}
 	return b.SessionID != "" && b.SessionID == m.src.OwnerID || b.Session != "" && slices.Contains(m.srcKeys, b.Session)

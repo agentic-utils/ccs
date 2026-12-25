@@ -73,7 +73,7 @@ func TestAdoptByIDKeepsSessionsWithOneTitleApart(t *testing.T) {
 		}
 	}
 	want("each its own parent", hubID, kidID)
-	if got := ParentNamesLoaded(convs[:2]); got[copyA] != "hub" || got[copyB] != "kid" {
+	if got := ParentNamesLoaded(convs[:2], nil); got[copyA] != "hub" || got[copyB] != "kid" {
 		t.Errorf("with only the children loaded: %v", got)
 	}
 	convs[0].Title = "tidier"

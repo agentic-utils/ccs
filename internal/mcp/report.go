@@ -177,7 +177,9 @@ var reportChildSpawned = func(id string) bool {
 // run or a teammate. A parent only of those, or only by a handoff brief or
 // a command that named its child, is a worker: it stays in the tree, so
 // what is under it counts for the orchestrator above, but is sent nothing.
-func orgTree() (nodes map[string]*sessions.OrgNode, parentOf map[string]string, top string) {
+// running is the running sessions' names by id, so that one renamed is one
+// session, under the name it has now (sessions.ParentsFile.Current).
+func orgTree(running map[string]string) (nodes map[string]*sessions.OrgNode, parentOf map[string]string, top string) {
 	spawned := map[string]bool{}
 	launched := func(p sessions.ParentRec) bool {
 		if !p.Launched() {
@@ -194,7 +196,7 @@ func orgTree() (nodes map[string]*sessions.OrgNode, parentOf map[string]string, 
 		return !s
 	}
 	id, name := reportTopID()
-	return sessions.OrgTree(sessions.LoadParents(), id, name, launched)
+	return sessions.OrgTree(sessions.LoadParents().Current(running), id, cmp.Or(running[id], name), launched)
 }
 
 // User message patterns, matched on the lowercased text. idleNudge: the user
@@ -457,7 +459,9 @@ var errNoOrchestrator = errors.New("no orchestrator found: none in orchestrator.
 // BuildReport is every orchestrator's scorecard for the period, the top one
 // first.
 func BuildReport(o ReportOpts) ([]Scorecard, error) {
-	nodes, _, top := orgTree()
+	scan := liveSessions()
+	current := sessions.LiveNames(scan)
+	nodes, _, top := orgTree(current)
 	found := false
 	for _, n := range nodes {
 		found = found || n.Orchestrator
@@ -490,21 +494,30 @@ func BuildReport(o ReportOpts) ([]Scorecard, error) {
 	// The session that owns each PR, by name: who opened it, else who claimed it.
 	ownerOf := map[string]string{}
 	idName := map[string]string{}
+	recorded := map[string]string{} // each session's name in the tree, by id
+	for _, r := range sessions.LoadParents().Current(current).Parents {
+		if r.ChildID != "" && r.Child != "" {
+			recorded[r.ChildID] = r.Child
+		}
+	}
+	// Events keep the name a session had then; the tree has the one it has now.
+	nameNow := func(session, id string) string {
+		return cmp.Or(current[id], recorded[id], session, idName[id])
+	}
 	for _, e := range events {
 		if e.SessionID != "" && e.Session != "" {
 			idName[e.SessionID] = e.Session
 		}
 		switch {
 		case e.Event == "new" && e.OpenedBy.Name != "":
-			ownerOf[e.PR] = e.OpenedBy.Name
+			ownerOf[e.PR] = nameNow(e.OpenedBy.Name, e.OpenedBy.Session)
 		case e.Event == "claimed" && e.Session != "" && ownerOf[e.PR] == "":
-			ownerOf[e.PR] = e.Session
+			ownerOf[e.PR] = nameNow(e.Session, e.SessionID)
 		}
 	}
 	var live []TriageRow
 	if o.Now.Sub(o.To).Abs() < 5*time.Minute {
-		l := liveSessions()
-		live = triageRows(liveConversations(l), l, o.Now, DefaultStallAfter, true) // running sessions only, not tabs still starting
+		live = triageRows(liveConversations(scan), scan, o.Now, DefaultStallAfter, true) // running sessions only, not tabs still starting
 	}
 	running := map[string]bool{}
 	for _, r := range live {
@@ -517,13 +530,14 @@ func BuildReport(o ReportOpts) ([]Scorecard, error) {
 		members, depth := sessions.Subtree(nodes, name, func(n string) bool { return running[n] })
 		all := name == top // the top one answers for every session and every PR
 		in := func(session, id string) bool {
+			session = nameNow(session, id)
 			if session == name || (id != "" && id == node.ID) {
 				return false
 			}
 			if all {
 				return true
 			}
-			return members[cmp.Or(session, idName[id])]
+			return members[session]
 		}
 		sc := Scorecard{Orchestrator: name, SessionID: node.ID, From: o.From, To: o.To, Sessions: len(members), Depth: depth}
 		if o.Now.Sub(o.To).Abs() < 5*time.Minute { // only when the period ends now, as Live
@@ -765,27 +779,53 @@ var unsafeName = regexp.MustCompile(`[^A-Za-z0-9._-]`)
 
 func safeName(s string) string { return cmp.Or(unsafeName.ReplaceAllString(s, "_"), "_") }
 
-// previousScorecard is the newest saved scorecard for name from a day before day.
-func previousScorecard(name string, day time.Time) *Scorecard {
-	dir := filepath.Join(reportDir(), safeName(name))
-	entries, _ := os.ReadDir(dir)
-	cut := day.Local().Format("2006-01-02") + ".json"
-	best := ""
-	for _, e := range entries {
-		if n := e.Name(); strings.HasSuffix(n, ".json") && n < cut && n > best {
-			best = n
+// previousKeep is how far back previousScorecard looks under other names.
+const previousKeep = 30 * 24 * time.Hour
+
+// previousScorecard is the newest saved scorecard of the orchestrator called
+// name, with session id, from a day before day: one saved under its name,
+// unless that was another session's (sessions.StillIs), or, for one renamed
+// since, under any name with its id. The same day under both, its name wins.
+func previousScorecard(name, id string, day time.Time) *Scorecard {
+	type saved struct {
+		path, day string
+		own       bool
+	}
+	cut, oldest := day.Local().Format("2006-01-02"), day.Add(-previousKeep).Local().Format("2006-01-02")
+	files, _ := filepath.Glob(filepath.Join(reportDir(), "*", "*.json"))
+	var found []saved
+	for _, p := range files {
+		f := saved{p, strings.TrimSuffix(filepath.Base(p), ".json"), filepath.Base(filepath.Dir(p)) == safeName(name)}
+		if f.day < cut && (f.own || id != "" && f.day >= oldest) {
+			found = append(found, f)
 		}
 	}
-	if best == "" {
-		return nil
+	sort.Slice(found, func(i, j int) bool {
+		a, b := found[i], found[j]
+		if a.day != b.day {
+			return a.day > b.day
+		}
+		if a.own != b.own {
+			return a.own
+		}
+		return a.path < b.path
+	})
+	for _, f := range found {
+		var sc Scorecard
+		data, err := os.ReadFile(f.path)
+		if err != nil || json.Unmarshal(data, &sc) != nil {
+			continue
+		}
+		mine := id != "" && sc.SessionID == id
+		if !mine && f.own {
+			mine = sessions.StillIs(nil, sessions.ListActor{Name: name, ID: id}, sessions.ListActor{Name: name, ID: sc.SessionID})
+		}
+		if mine {
+			sc.Prev = nil
+			return &sc
+		}
 	}
-	var sc Scorecard
-	data, err := os.ReadFile(filepath.Join(dir, best))
-	if err != nil || json.Unmarshal(data, &sc) != nil {
-		return nil
-	}
-	sc.Prev = nil
-	return &sc
+	return nil
 }
 
 // saveScorecard writes sc as its day's file (the day its period ends).
@@ -801,7 +841,7 @@ func saveScorecard(sc Scorecard) error {
 // withPrevious attaches each scorecard's previous day and, with save, saves it.
 func withPrevious(cards []Scorecard, save bool) []Scorecard {
 	for i := range cards {
-		cards[i].Prev = previousScorecard(cards[i].Orchestrator, cards[i].To)
+		cards[i].Prev = previousScorecard(cards[i].Orchestrator, cards[i].SessionID, cards[i].To)
 		if save {
 			if err := saveScorecard(cards[i]); err != nil {
 				state.LogActivity("orchestrator report: couldn't save %s: %v", cards[i].Orchestrator, err)

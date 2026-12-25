@@ -137,7 +137,13 @@ func writeTreeWidth(rows []TriageRow, now time.Time) error {
 	if !treeWidthDue(now) {
 		return nil
 	}
-	_, parentOf, _ := orgTree()
+	names := map[string]string{}
+	for _, r := range rows {
+		if r.Session != "" && r.Name != "" {
+			names[r.Session] = r.Name
+		}
+	}
+	_, parentOf, _ := orgTree(names)
 	lines := treeWidthLines(rows, parentOf, now)
 	if len(lines) == 0 {
 		return nil
@@ -195,14 +201,22 @@ type TreeStat struct {
 }
 
 // treeStats is the distribution over lines, every parent first, then each
-// parent, most samples first.
+// parent, most samples first. A parent renamed meanwhile is one, under the
+// last name its session had.
 func treeStats(lines []TreeWidthLine) []TreeStat {
 	if len(lines) == 0 {
 		return nil
 	}
+	last := map[string]string{} // lines are oldest first
+	for _, l := range lines {
+		if l.ParentID != "" {
+			last[l.ParentID] = l.Parent
+		}
+	}
 	by := map[string][]TreeWidthLine{}
 	for _, l := range lines {
-		by[l.Parent] = append(by[l.Parent], l)
+		name := cmp.Or(last[l.ParentID], l.Parent)
+		by[name] = append(by[name], l)
 	}
 	out := []TreeStat{treeStat("", lines)}
 	var per []TreeStat

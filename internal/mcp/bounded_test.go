@@ -86,7 +86,7 @@ func TestParentOfALiveSessionUnderAClosedOne(t *testing.T) {
 	os.Remove(sessions.ParentsPath())
 	t.Cleanup(func() { os.Remove(sessions.ParentsPath()) })
 	sessions.SetParents([]sessions.ParentRec{{Child: "runner", Parent: "closed-orchestrator", ParentID: "gone-id"}})
-	got := sessions.ParentNamesLoaded([]transcript.Conversation{{SessionID: "run-id", Title: "runner"}})
+	got := sessions.ParentNamesLoaded([]transcript.Conversation{{SessionID: "run-id", Title: "runner"}}, nil)
 	if got["run-id"] != "closed-orchestrator" {
 		t.Errorf("the record's parent name: %v", got)
 	}

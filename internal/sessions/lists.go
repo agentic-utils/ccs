@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -923,7 +924,20 @@ type treeRec struct {
 // the one ResolveParents would follow stands. Two sessions the records give
 // one name are one too, the running one, since lists are kept by name.
 func (f ParentsFile) treeRecs(running map[string]string) map[string]treeRec {
-	byID, out := map[string]treeRec{}, map[string]treeRec{}
+	out := map[string]treeRec{}
+	for _, t := range f.currentRecs(running) {
+		t.byName = running[t.ChildID] != ""
+		if w, ok := out[t.Child]; !ok || t.beats(w.claim) {
+			out[t.Child] = t
+		}
+	}
+	return out
+}
+
+// currentRecs is treeRecs by session id (by its key for a record with none),
+// two sessions of one name both kept.
+func (f ParentsFile) currentRecs(running map[string]string) map[string]treeRec {
+	byID := map[string]treeRec{}
 	keep := func(m map[string]treeRec, k string, r treeRec) {
 		if w, ok := m[k]; !ok || r.beats(w.claim) {
 			m[k] = r
@@ -940,11 +954,7 @@ func (f ParentsFile) treeRecs(running map[string]string) map[string]treeRec {
 		t.claim = claim{byName: t.was == t.Child || recordByID(key, r), at: r.At, key: key}
 		keep(byID, cmp.Or(r.ChildID, "\x00"+key), t)
 	}
-	for _, t := range byID {
-		t.byName = running[t.ChildID] != ""
-		keep(out, t.Child, t)
-	}
-	return out
+	return byID
 }
 
 // Descendants is every session below root (by name, and by id when given)
@@ -1015,6 +1025,36 @@ type TreeList struct {
 	Descendant
 	List  string
 	Items []Item // open only, in the order added
+	// KeptAs is the older name these are kept under, when the session has
+	// lists under the name it has now too; "" otherwise. Their ids are that
+	// list's own, so they're read and changed under it.
+	KeptAs string
+}
+
+// OwnedLists is one set of lists a session has and the name it's kept under.
+type OwnedLists struct {
+	Key string
+	*SessionLists
+}
+
+// FindAll is Find, then every other set of lists the session with id has: a
+// session renamed while lists were under its new name has some under both.
+// They are never merged, since an item goes by its list and number.
+func (f ListsFile) FindAll(name, id string) []OwnedLists {
+	var out []OwnedLists
+	key, s := f.Find(name, id)
+	if s != nil {
+		out = append(out, OwnedLists{key, s})
+	}
+	if id == "" {
+		return out
+	}
+	for _, k := range slices.Sorted(maps.Keys(f.Sessions)) {
+		if k != key && f.Sessions[k].OwnerID == id {
+			out = append(out, OwnedLists{k, f.Sessions[k]})
+		}
+	}
+	return out
 }
 
 // TreeOpen is the open items on list kind ("" every list) of each of
@@ -1022,20 +1062,28 @@ type TreeList struct {
 func (f ListsFile) TreeOpen(parents ParentsFile, root, rootID, kind string, running map[string]string) []TreeList {
 	var out []TreeList
 	for _, d := range parents.Descendants(root, rootID, running) {
-		_, s := f.Find(d.Name, d.ID)
-		kinds := []string{kind}
-		if kind == "" {
-			kinds = s.Names()
-		}
-		for _, k := range kinds {
-			var open []Item
-			for _, t := range s.List(k).Sorted() {
-				if t.Open() {
-					open = append(open, t)
-				}
+		for i, s := range f.FindAll(d.Name, d.ID) {
+			if n := running[s.OwnerID]; d.ID != "" && s.OwnerID != d.ID && n != "" && n != d.Name {
+				continue // the lists of the session that had d's name before it
 			}
-			if len(open) > 0 {
-				out = append(out, TreeList{Descendant: d, List: k, Items: open})
+			as := ""
+			if i > 0 {
+				as = s.Key
+			}
+			kinds := []string{kind}
+			if kind == "" {
+				kinds = s.Names()
+			}
+			for _, k := range kinds {
+				var open []Item
+				for _, t := range s.List(k).Sorted() {
+					if t.Open() {
+						open = append(open, t)
+					}
+				}
+				if len(open) > 0 {
+					out = append(out, TreeList{Descendant: d, List: k, Items: open, KeptAs: as})
+				}
 			}
 		}
 	}

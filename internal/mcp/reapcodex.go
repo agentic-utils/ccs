@@ -202,8 +202,10 @@ var closeReapedCodex = sessions.CloseChecked
 func reapCodex(r TriageRow, after time.Duration, why string) (string, error) {
 	defer sessions.HoldClosing(r.Name, r.Parent)()
 	path := transcript.CodexRollout(r.Session)
-	parent, _ := sessions.LoadParents().RecordFor(r.Name, r.Session)
-	if parent.Parent != r.Parent || parent.ParentID == "" || parent.ParentID == r.Session || parent.ChildID != "" && parent.ChildID != r.Session {
+	parents := sessions.LoadParents()
+	parent, _ := parents.RecordFor(r.Name, r.Session)
+	parentName, _ := parents.ParentNow(sessions.RunningNames())(parent) // as triage names it
+	if parentName != r.Parent || parent.ParentID == "" || parent.ParentID == r.Session || parent.ChildID != "" && parent.ChildID != r.Session {
 		return "", cancelled("missing or inconsistent parent record")
 	}
 	var child, lead sessions.LiveSession

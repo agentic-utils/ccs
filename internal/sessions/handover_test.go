@@ -279,3 +279,30 @@ func TestHandoverParentNoteWithoutChildren(t *testing.T) {
 		t.Errorf("no children: %s", got)
 	}
 }
+
+// A renamed sibling is named as it is now; one only using a sibling's old
+// name isn't offered.
+func TestSiblingsAfterARename(t *testing.T) {
+	h := newHandoverFixture(t)
+	run := func(id, name string) {
+		c := exec.Command("sleep", "30")
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Process.Kill(); c.Wait() })
+		body := fmt.Sprintf(`{"pid":%d,"sessionId":%q,"name":%q,"status":"idle"}`, c.Process.Pid, id, name)
+		os.WriteFile(filepath.Join(GetSessionsDir(), fmt.Sprintf("%d.json", c.Process.Pid)), []byte(body), 0o600)
+	}
+	run("id-mate", "mate-new")
+	run("id-stranger", "mate")
+	if err := SetParents([]ParentRec{{Child: "mate", ChildID: "id-mate", Parent: "lead", ParentID: "id-lead"}}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := parentOf("worker", h.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := siblingsOf("worker", p); !slices.Equal(got, []string{"mate-new"}) {
+		t.Errorf("siblings: %v", got)
+	}
+}

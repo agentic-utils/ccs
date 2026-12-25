@@ -1,9 +1,11 @@
 package mcp
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -104,15 +106,17 @@ func scorecardDue(now time.Time, at time.Duration) (day string, due bool) {
 
 // liveOrchestrator is the running Claude Code session for an orchestrator:
 // the one with its recorded id, else the only one with its name (a /clear
-// keeps the name and changes the id). ok is false when none runs, or when
+// keeps the name and changes the id), unless that only took over the name
+// of one renamed since (sessions.StillIs). ok is false when none runs, or when
 // it is Codex or agy, which can't take a socket notice.
 func liveOrchestrator(node *sessions.OrgNode, live map[string]sessions.LiveSession) (id string, ls sessions.LiveSession, ok bool) {
 	if l, found := live[node.ID]; node.ID != "" && found {
 		id, ls = node.ID, l
 	} else {
+		names := sessions.LiveNames(live)
 		n := 0
 		for sid, l := range live {
-			if l.Stat.Name == node.Name {
+			if l.Stat.Name == node.Name && sessions.StillIs(names, sessions.ListActor{Name: node.Name, ID: sid}, sessions.ListActor{Name: node.Name, ID: node.ID}) {
 				id, ls = sid, l
 				n++
 			}
@@ -127,12 +131,33 @@ func liveOrchestrator(node *sessions.OrgNode, live map[string]sessions.LiveSessi
 	return id, ls, true
 }
 
+// renameScorecards moves each record to the name its session runs under now,
+// so one sent a scorecard and then renamed isn't sent another that day.
+// Where two meet, the running session's own stands, then the later.
+func renameScorecards(recs map[string]scorecardRec, names map[string]string) (out map[string]scorecardRec, changed bool) {
+	out = map[string]scorecardRec{}
+	for _, name := range slices.Sorted(maps.Keys(recs)) {
+		r := recs[name]
+		now := names[r.SessionID]
+		to := cmp.Or(now, name)
+		changed = changed || to != name
+		if was, ok := out[to]; ok {
+			wasLive := names[was.SessionID] != ""
+			if wasLive && now == "" || wasLive == (now != "") && !r.At.After(was.At) {
+				continue
+			}
+		}
+		out[to] = r
+	}
+	return out, changed
+}
+
 // dailyScorecards sends each running orchestrator not yet sent one today its
 // scorecard, once now is past at, and returns the events. live is called
 // only when some orchestrator is due, since it scans the sessions.
 func dailyScorecards(now time.Time, at time.Duration, live func() map[string]sessions.LiveSession) ([]any, error) {
-	day, due := scorecardDue(now, at)
-	if !due {
+	day, isDue := scorecardDue(now, at)
+	if !isDue {
 		return nil, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(scorecardsPath()), 0o700); err != nil {
@@ -157,17 +182,26 @@ func dailyScorecards(now time.Time, at time.Duration, live func() map[string]ses
 			changed = true
 		}
 	}
-	nodes, _, _ := orgTree()
-	var pending []string
-	for name, node := range nodes {
-		if !node.Orchestrator {
-			continue // a worker with sessions under it gets no scorecard (orgTree)
+	// due is the orchestrators sent none today nor failed just now, by name
+	// or by session id (one renamed since).
+	due := func(names map[string]string) (nodes map[string]*sessions.OrgNode, pending []string) {
+		held := func(r scorecardRec) bool { return r.Day == day || now.Sub(r.Failed) < scorecardRetry }
+		nodes, _, _ = orgTree(names)
+		for name, node := range nodes {
+			if !node.Orchestrator || held(recs[name]) {
+				continue // a worker with sessions under it gets no scorecard (orgTree)
+			}
+			sent := false
+			for _, r := range recs {
+				sent = sent || node.ID != "" && r.SessionID == node.ID && held(r)
+			}
+			if !sent {
+				pending = append(pending, name)
+			}
 		}
-		r := recs[name]
-		if r.Day != day && now.Sub(r.Failed) >= scorecardRetry {
-			pending = append(pending, name)
-		}
+		return nodes, pending
 	}
+	_, pending := due(nil)
 	type target struct {
 		id  string
 		pid int
@@ -175,7 +209,14 @@ func dailyScorecards(now time.Time, at time.Duration, live func() map[string]ses
 	targets := map[string]target{}
 	var names []string
 	if len(pending) > 0 {
+		// Again by the names they have now, which only a scan can say.
 		l := live()
+		current := sessions.LiveNames(l)
+		renamed := false
+		recs, renamed = renameScorecards(recs, current)
+		changed = changed || renamed
+		var nodes map[string]*sessions.OrgNode
+		nodes, pending = due(current)
 		for _, name := range pending {
 			if id, ls, ok := liveOrchestrator(nodes[name], l); ok {
 				targets[name] = target{id, ls.PID}
@@ -206,7 +247,7 @@ func dailyScorecards(now time.Time, at time.Duration, live func() map[string]ses
 		e := ScorecardEvent{At: stamp, Event: "scorecard_sent", Session: sc.Orchestrator, SessionID: t.id, Day: day}
 		if err := sendScorecard(t.pid, t.id, scorecardText(sc)); err != nil {
 			e.Event, e.Error = "scorecard_failed", err.Error()
-			r.Failed = now
+			r.Failed, r.SessionID = now, t.id
 			state.LogActivity("daily scorecard %s: %v", sc.Orchestrator, err)
 		} else {
 			r = scorecardRec{Day: day, At: now, SessionID: t.id}

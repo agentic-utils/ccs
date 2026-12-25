@@ -313,6 +313,12 @@ func (lf *ListsFile) blockerList(owner, kind string, b Blocker) *List {
 		return lf.Sessions[owner].List(kind)
 	}
 	if b.SessionID != "" {
+		// The set of lists it named first: a session can have two (FindAll).
+		if s := lf.Sessions[b.Session]; s != nil && s.OwnerID == b.SessionID {
+			if l := s.List(DefaultList); l.itemOrNil(b.ID) != nil {
+				return l
+			}
+		}
 		for _, s := range lf.Sessions {
 			if s.OwnerID == b.SessionID {
 				if l := s.List(DefaultList); l.itemOrNil(b.ID) != nil {

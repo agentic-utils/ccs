@@ -2446,8 +2446,14 @@ func claimOpeners(st *PRWatchState, now time.Time) []PREvent {
 			}
 			owner, parentName = c.ParentID, c.Parent
 		}
+		found := false
 		for _, s := range live {
-			if s.Session == owner || parentName != "" && s.Name == parentName { // by name too: a /clear gives the parent a new id
+			if s.Session == owner {
+				want[u], found = s, true
+			}
+		}
+		for _, s := range live { // by name too: a /clear gives the parent a new id
+			if !found && parentName != "" && s.Name == parentName {
 				want[u] = s
 			}
 		}

@@ -564,6 +564,7 @@ func SetParentsAt(recs []ParentRec, at time.Time) error {
 			}
 			r.At = at
 			key := cmp.Or(r.Child, r.ChildID)
+			f.keepRenamed(key, r.ChildID)
 			f.Parents[key] = r
 			delete(f.Detached, key) // an explicit record ends a detach
 			delete(f.Detached, r.ChildID)
@@ -895,6 +896,7 @@ func (c adoptee) setParent(p Caller) error {
 				delete(f.Parents, k)
 			}
 		}
+		f.keepRenamed(key, c.id)
 		f.Parents[key] = ParentRec{Child: c.name, ChildID: c.id, Parent: p.Name, ParentID: p.ID, ParentKind: p.Kind, At: time.Now().UTC()}
 		delete(f.Detached, key)
 		delete(f.Detached, c.id)
@@ -964,11 +966,15 @@ func (f ParentsFile) detachedSince(id string, r ParentRec) bool {
 // RecordFor is the record of the session called name with session id (""
 // when not known), as ResolveParents picks it: the later of the one under
 // its name and the one kept by its id, else the latest under a name it had
-// before a rename.
+// before a rename. The one under its name isn't its own when that is about a
+// session that has moved on to another name (stillIs).
 func (f ParentsFile) RecordFor(name, id string) (ParentRec, bool) {
 	best, found := f.Parents[name]
 	if id == "" {
 		return best, found
+	}
+	if found && best.ChildID != "" && !newIdentities(f).stillIs(ListActor{Name: name, ID: id}, ListActor{Name: name, ID: best.ChildID}) {
+		best, found = ParentRec{}, false
 	}
 	if r, ok := f.Parents[id]; ok && (!found || r.At.After(best.At)) {
 		best, found = r, true
@@ -989,10 +995,11 @@ func (f ParentsFile) RecordFor(name, id string) (ParentRec, bool) {
 
 // recordOf is RecordFor over the saved records, looking up the running
 // session's id when the caller has only its name and some record is kept
-// by id, or none under that name (a rename since).
+// by id, or none under that name (a rename since), or that one may be
+// another session's.
 func recordOf(name, id string) (ParentRec, bool) {
 	f := LoadParents()
-	if _, named := f.Parents[name]; id == "" && (!named || f.anyByID()) {
+	if r, named := f.Parents[name]; id == "" && (!named || r.ChildID != "" || f.anyByID()) {
 		id = idOfNamed(name)
 	}
 	return f.RecordFor(name, id)
@@ -1010,14 +1017,16 @@ func childIDOf(child string, live map[string]LiveSession) string {
 }
 
 // isAbove: the session called name, or with session id (either may be ""),
-// is among the parents above the session called who with id whoID.
+// is among the parents above the session called who with id whoID. One that
+// only uses the name a parent had is not (stillIs).
 func (f ParentsFile) isAbove(name, id, who, whoID string) bool {
+	x := newIdentities(f)
 	for range len(f.Parents) + 1 {
 		r, ok := f.RecordFor(who, whoID)
 		if !ok {
 			return false
 		}
-		if name != "" && r.Parent == name || id != "" && r.ParentID == id {
+		if x.stillIs(ListActor{Name: name, ID: id}, ListActor{Name: r.Parent, ID: r.ParentID}) {
 			return true
 		}
 		who, whoID = r.Parent, r.ParentID
@@ -1095,7 +1104,10 @@ func ResolveLiveParents(convs []transcript.Conversation, f ParentsFile, live map
 		}
 	}
 	find := func(name, id string) (string, bool) {
-		if id != "" && ids[id] && live[id] {
+		if id != "" && live[id] {
+			if !ids[id] {
+				return "", false // running, just not listed: never whoever has its old name
+			}
 			return id, newest[name].SessionID == id
 		}
 		if c, ok := newest[name]; ok {
@@ -1141,6 +1153,9 @@ func ResolveLiveParents(convs []transcript.Conversation, f ParentsFile, live map
 			continue
 		}
 		n := newest[c.Title]
+		if w := won[n.SessionID]; w.key == n.SessionID {
+			continue // kept by its id: only ever its own, whoever shares its title
+		}
 		if p := out[n.SessionID]; p != "" && p != c.SessionID && n.SessionID != c.SessionID {
 			out[c.SessionID] = p
 		}
@@ -1181,9 +1196,11 @@ func (c claim) beats(w claim) bool {
 // ParentNamesLoaded is ParentNames for a load of only some sessions (the
 // running ones): a child whose parent isn't among convs still gets the name
 // its record gives, so a running session under a closed orchestrator keeps
-// its parent in session_triage and list_sessions.
-func ParentNamesLoaded(convs []transcript.Conversation) map[string]string {
-	out := ParentNames(convs)
+// its parent in session_triage and list_sessions. running is the running
+// sessions' names by id: a renamed parent goes by the name it has now.
+func ParentNamesLoaded(convs []transcript.Conversation, running map[string]string) map[string]string {
+	f := LoadParents()
+	out := f.parentNames(convs, running)
 	byName, ids := map[string]string{}, map[string]bool{}
 	for _, c := range convs {
 		ids[c.SessionID] = true
@@ -1195,13 +1212,18 @@ func ParentNamesLoaded(convs []transcript.Conversation) map[string]string {
 	}
 	resolved := maps.Clone(out)
 	won := map[string]claim{}
-	f := LoadParents()
+	parentNow := f.ParentNow(running)
 	for key, r := range f.Parents {
 		child, named := byName[r.Child], true
 		if recordByID(key, r) {
 			child = ""
 			if ids[key] {
 				child = key
+			}
+		} else if n := running[r.ChildID]; n != "" { // it, not whoever has its old name
+			child, named = "", n == r.Child
+			if ids[r.ChildID] {
+				child = r.ChildID
 			}
 		} else if child == "" && ids[r.ChildID] {
 			child, named = r.ChildID, false
@@ -1213,23 +1235,32 @@ func ParentNamesLoaded(convs []transcript.Conversation) map[string]string {
 		if w, ok := won[child]; ok && !c.beats(w) {
 			continue
 		}
-		won[child], out[child] = c, r.Parent
+		name, _ := parentNow(r)
+		won[child], out[child] = c, name
 	}
 	return out
 }
 
 // ParentNames is each session's recorded parent's name, by the child's
-// session id, for list_sessions and session_triage.
-func ParentNames(convs []transcript.Conversation) map[string]string {
-	f := LoadParents()
-	ids := ResolveParents(convs, f)
+// session id, for list_sessions and session_triage. running is the running
+// sessions' names by id.
+func ParentNames(convs []transcript.Conversation, running map[string]string) map[string]string {
+	return LoadParents().parentNames(convs, running)
+}
+
+func (f ParentsFile) parentNames(convs []transcript.Conversation, running map[string]string) map[string]string {
+	live := map[string]bool{}
+	for id := range running {
+		live[id] = true
+	}
+	ids := ResolveLiveParents(convs, f, live)
 	title := map[string]string{}
 	for _, c := range convs {
 		title[c.SessionID] = cmp.Or(c.Title, c.SessionID)
 	}
 	out := map[string]string{}
 	for child, parent := range ids {
-		out[child] = title[parent]
+		out[child] = cmp.Or(running[parent], title[parent])
 	}
 	return out
 }

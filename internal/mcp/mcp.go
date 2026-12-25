@@ -954,7 +954,7 @@ func Call(name string, raw json.RawMessage, load mcpSource) (string, error) {
 			}
 			convs = kept
 		}
-		parents := sessions.ParentNamesLoaded(convs)
+		parents := sessions.ParentNamesLoaded(convs, sessions.LiveNames(live))
 		if a.Parent != "" {
 			kept := convs[:0:0]
 			for _, c := range convs {

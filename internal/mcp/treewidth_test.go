@@ -228,3 +228,15 @@ func TestAppendLinesRotates(t *testing.T) {
 		t.Errorf("file = %q", b)
 	}
 }
+
+// A parent renamed between snapshots is one parent, under its last name.
+func TestTreeStatsAfterARename(t *testing.T) {
+	stats := treeStats([]TreeWidthLine{
+		{Parent: "boss", ParentID: "boss-id", Children: 2},
+		{Parent: "boss-new", ParentID: "boss-id", Children: 4},
+		{Parent: "boss", ParentID: "other-id", Children: 1},
+	})
+	if len(stats) != 3 || stats[1].Parent != "boss-new" || stats[1].Samples != 2 || stats[2].Parent != "boss" || stats[2].Samples != 1 {
+		t.Errorf("stats: %+v", stats)
+	}
+}

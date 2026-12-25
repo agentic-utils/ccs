@@ -260,7 +260,7 @@ func TestRenamedSessionKeepsItsAdoption(t *testing.T) {
 	// A load of only the running sessions (session_triage): the worker
 	// alone, its parents not loaded, still gets the adoption's name.
 	for range 50 {
-		if got := ParentNamesLoaded(convs[2:]); got["w-id"] != "sub-orch" {
+		if got := ParentNamesLoaded(convs[2:], nil); got["w-id"] != "sub-orch" {
 			t.Fatalf("only the worker loaded: its parent is sub-orch, got %v", got)
 		}
 	}

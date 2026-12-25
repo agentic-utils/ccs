@@ -335,7 +335,7 @@ type outdatedContext struct {
 
 func newOutdatedContext(live map[string]sessions.LiveSession) outdatedContext {
 	c := outdatedContext{teammates: teammateProcs(), starting: map[string]string{}, seen: watchFirstSeen()}
-	parents := sessions.LoadParents().Parents
+	parents := sessions.LoadParents().Current(sessions.LiveNames(live)).Parents
 	for _, t := range startingTabs() {
 		if p := parents[t.Name].Parent; p != "" {
 			c.starting[p] = t.Name

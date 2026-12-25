@@ -415,7 +415,7 @@ func TestNeedsGuardKeepsText(t *testing.T) {
 	m, _ := openedNeeds(t, &at)
 	m = keyType(keyType(m, tea.KeyCtrlN), tea.KeyCtrlN) // asked1
 	m.applyStats(map[string]sessions.SessionStat{"asked1": {Status: "busy", Since: at}})
-	res, _ := m.Update(heldMsg{prompts: []mcp.HeldPrompt{m.heldPrompt["held"]}})
+	res, _ := m.Update(heldMsg{prompts: []mcp.HeldPrompt{m.heldPrompt["held"], {ID: "p2", Session: "busy", Tool: "Bash", Summary: "make deploy", At: at}}})
 	m = res.(model)
 	if m.needs.sel != "asked2" || m.needs.movedAt.IsZero() || !m.chatFocus {
 		t.Fatalf("on %q, guarded %v, box %v", m.needs.sel, !m.needs.movedAt.IsZero(), m.chatFocus)

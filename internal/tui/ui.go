@@ -2964,9 +2964,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.prScreenKey(k, msg)
 		}
 		if m.needs != nil && !m.popupOpen() && !m.prompting() { // the needs-you screen's own keys (needs.go)
-			if mm, cmd, done := m.needsKey(k, msg); done {
+			mm, cmd, done := m.needsKey(k, msg)
+			if done {
 				return mm, cmd
 			}
+			m = mm // text for a box out of focus has focused it
 		}
 		if k == "^t y" && !m.prompting() && !m.acctOpen && !m.popupOpen() {
 			stats.Record("tui.needs_you", stats.Key)

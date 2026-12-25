@@ -631,17 +631,15 @@ func TestHeaderFirstLineStaysPut(t *testing.T) {
 		}
 		m.headerCollapsed = false
 		// The details go beneath it, indented under its text, and repeat
-		// neither the name nor the size the summary already gives.
+		// neither the name nor the size when the summary has them.
 		details := strip2(strings.Join(opened[1:len(m.previewHeader(conv, ""))], "\n"))
 		for _, want := range []string{"  Project: /code/api", "  Session: abc", "  Account: claude · unknown", "  Model:"} {
 			if !strings.Contains(details, want) {
 				t.Errorf("width %d: details should have %q:\n%s", width, want, details)
 			}
 		}
-		for _, gone := range []string{"Name:", "Size:"} {
-			if strings.Contains(details, gone) {
-				t.Errorf("width %d: %q repeats the summary:\n%s", width, gone, details)
-			}
+		if strings.Contains(details, "Name:") || strings.Contains(details, "Size:") == strings.Contains(o, "30 msgs") {
+			t.Errorf("width %d: the name is whole above, and the size is there or here, not both: %q\n%s", width, o, details)
 		}
 	}
 }
@@ -1978,5 +1976,28 @@ func TestSearchShowsWhatItFound(t *testing.T) {
 	n, _ = key(n, tea.KeyMsg{Type: tea.KeyCtrlBackslash})
 	if v := strip2(n.View()); !strings.Contains(v, "▶ needle 30") {
 		t.Errorf("^\\ goes to the one before:\n%s", v)
+	}
+}
+
+// The name is the last thing the summary line cuts: the hint, the size and
+// the model go first, and the details have what it had no room for.
+func TestSummaryKeepsTheName(t *testing.T) {
+	const name = "retry-policy-for-emails-that-bounce"
+	conv := transcript.Conversation{SessionID: "s", Title: name, Cwd: "/code/payments-api", ActiveModel: "claude-opus-5-5", ContextTokens: 90000, Size: 2048,
+		Messages: []transcript.Message{{Role: "assistant", Text: "x", Ts: "2026-09-11T10:00:00Z"}}}
+	item := listItem{conv: conv}
+	m := initialModel([]listItem{item}, "", nil)
+	m.width, m.height, m.headerCollapsed = 120, 30, false
+	first, rest, _ := strings.Cut(strip2(m.renderPreview(item, 20)), "\n")
+	if !strings.Contains(first, name) || !strings.Contains(first, "9% ctx") || strings.Contains(first, "msgs") {
+		t.Errorf("the whole name, the size giving way: %q", first)
+	}
+	if strings.Contains(rest, "Name:") || !strings.Contains(rest, "Size:    2KB · 1 msgs") {
+		t.Errorf("the details have the size:\n%s", rest)
+	}
+	m.width = 80
+	first, rest, _ = strings.Cut(strip2(m.renderPreview(item, 20)), "\n")
+	if strings.Contains(first, name) || !strings.Contains(rest, "Name:    "+name) {
+		t.Errorf("too narrow for the name, the details have it: %q\n%s", first, rest)
 	}
 }

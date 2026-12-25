@@ -2362,7 +2362,8 @@ func (m model) previewMessageRows(conv transcript.Conversation) int {
 // open PRs follow it (at most collapsedPRLines); showing them (^X F, or a
 // click on that line) adds the detail rows beneath it, indented under its
 // glyph, the PRs last. The summary already says the session's name, size and
-// message count, so no detail row repeats them.
+// message count, so a detail row has them only when the summary had no room
+// (beside the time, which renderPreview puts in).
 func (m model) previewHeader(conv transcript.Conversation, query string) []string {
 	header := []string{m.headerSummary(conv, query, "")}
 	width := m.paneWidth() - len(detailIndent)
@@ -2370,6 +2371,10 @@ func (m model) previewHeader(conv transcript.Conversation, query string) []strin
 	if m.headerCollapsed {
 		rows = m.prLines(conv, width, m.collapsedPRLines(), false)
 	} else {
+		_, nameCut, noSize := m.headerSummaryCut(conv, query, strings.Repeat("0", whenWidth))
+		if nameCut {
+			rows = append(rows, "\033[1;33mName:\033[0m    "+highlight(ansi.Truncate(transcript.GetTopic(conv), max(width-9, 12), "…"), query))
+		}
 		rows = append(rows, "\033[1;33mProject:\033[0m "+highlight(conv.Cwd, query))
 		rows = append(rows, "\033[1;33mSession:\033[0m "+highlight(conv.SessionID, query))
 		if others := m.copies(conv.SessionID); len(others) > 0 {
@@ -2379,6 +2384,9 @@ func (m model) previewHeader(conv transcript.Conversation, query string) []strin
 			rows = append(rows, "\033[1;33mAccount:\033[0m "+accountOf(conv).String())
 		}
 		rows = append(rows, sessionStats(conv)...)
+		if noSize {
+			rows = append(rows, fmt.Sprintf("\033[1;33mSize:\033[0m    %s · %d msgs", transcript.FormatBytes(conv.Size), len(conv.Messages)))
+		}
 		rows = append(rows, artifactLines(conv, width)...)
 		rows = append(rows, m.taskLines(conv, width)...)
 		rows = append(rows, m.subagentLines(conv, width)...)
@@ -2418,9 +2426,17 @@ const (
 // the ^X F hint and, given one, when at the right edge. It's the same in both
 // states but for its glyph and hint, which are sized for the longer hint, so
 // nothing else on the line moves when the details open or close. It fits
-// paneWidth()-1; a narrow pane drops the hint first, then cuts the facts
-// (under 40 columns the time goes too), never the glyph.
+// paneWidth()-1; a narrow pane drops the hint first, then the size and the
+// model, so the name is the last thing cut before the other facts (under 40
+// columns the time goes too), never the glyph.
 func (m *model) headerSummary(conv transcript.Conversation, query, when string) string {
+	line, _, _ := m.headerSummaryCut(conv, query, when)
+	return line
+}
+
+// headerSummaryCut is headerSummary, and whether the name was cut or the
+// size left out: the details then have them.
+func (m *model) headerSummaryCut(conv transcript.Conversation, query, when string) (line string, nameCut, noSize bool) {
 	parts := []string{highlight(transcript.Truncate(filepath.Base(conv.Cwd), 24), query)}
 	if conv.Kind != "" { // codex, or a Claude subagent
 		glyph, colour := transcript.AgentGlyph(conv)
@@ -2443,8 +2459,9 @@ func (m *model) headerSummary(conv transcript.Conversation, query, when string) 
 	if n := len(m.copies(conv.SessionID)); n > 0 {
 		parts = append(parts, "\033[1;31m"+copiesShort(n)+"\033[0m")
 	}
-	if s := transcript.ShortModel(conv); s != "" {
-		parts = append(parts, s)
+	shortModel := transcript.ShortModel(conv)
+	if shortModel != "" {
+		parts = append(parts, shortModel)
 	}
 	if conv.ContextTokens > 0 {
 		window := conv.WindowSize()
@@ -2463,7 +2480,8 @@ func (m *model) headerSummary(conv transcript.Conversation, query, when string) 
 	if cell := m.todoCell(conv, true); cell != "" {
 		parts = append(parts, cell)
 	}
-	parts = append(parts, fmt.Sprintf("%s · %d msgs", transcript.FormatBytes(conv.Size), len(conv.Messages)))
+	size := fmt.Sprintf("%s · %d msgs", transcript.FormatBytes(conv.Size), len(conv.Messages))
+	parts = append(parts, size)
 	const sep = " \033[90m·\033[0m "
 	glyph, hint := foldedGlyph, foldedHint
 	if !m.headerCollapsed {
@@ -2476,15 +2494,18 @@ func (m *model) headerSummary(conv transcript.Conversation, query, when string) 
 	} else {
 		when = "" // too narrow for it beside the facts
 	}
-	rest := strings.Join(parts, sep)
+	name := transcript.GetTopic(conv)
+	longest := transcript.Truncate(name, 40)
 	// fit lays out the topic and facts in what's left beside the glyph ("▸ "),
 	// the time and extra columns: the topic gets what the facts leave, so a
 	// long one can't push the counts off the line. ok says nothing was cut.
 	fit := func(extra int) (body string, ok bool) {
+		rest := strings.Join(parts, sep)
 		room := width - 2 - whenRoom - extra
-		topic := transcript.Truncate(transcript.GetTopic(conv), min(max(room-ansi.StringWidth(sep+rest), 12), 40))
+		topic := transcript.Truncate(name, min(max(room-ansi.StringWidth(sep+rest), 12), 40))
+		nameCut = topic != name
 		body = highlight(topic, query) + sep + rest
-		return ansi.Truncate(body, max(room, 1), "…") + "\033[0m", ansi.StringWidth(body) <= room
+		return ansi.Truncate(body, max(room, 1), "…") + "\033[0m", topic == longest && ansi.StringWidth(body) <= room
 	}
 	// The hint takes the room of the longer one ("  ^X F hide details") in
 	// both states, and only where the facts fit beside it: on a narrow pane it
@@ -2492,16 +2513,24 @@ func (m *model) headerSummary(conv transcript.Conversation, query, when string) 
 	// doesn't depend on the state, so the line never shifts when it changes.
 	body, showHint := fit(2 + len(openHint))
 	if !showHint {
-		body, _ = fit(0)
+		var ok bool
+		body, ok = fit(0)
+		for _, spare := range []string{size, shortModel} { // in the details
+			if i := slices.Index(parts, spare); !ok && i >= 0 {
+				parts = slices.Delete(parts, i, i+1)
+				noSize = noSize || spare == size
+				body, ok = fit(0)
+			}
+		}
 	}
-	line := "\033[90m" + glyph + "\033[0m " + body
+	line = "\033[90m" + glyph + "\033[0m " + body
 	if showHint {
 		line += "  \033[90m" + hint + "\033[0m"
 	}
 	if when == "" {
-		return line
+		return line, nameCut, noSize
 	}
-	return line + strings.Repeat(" ", max(width-ansi.StringWidth(line)-len(when), 1)) + "\033[90m" + when + "\033[0m"
+	return line + strings.Repeat(" ", max(width-ansi.StringWidth(line)-len(when), 1)) + "\033[90m" + when + "\033[0m", nameCut, noSize
 }
 
 // toggleHeader shows or hides the detail rows under the summary line.

@@ -77,11 +77,11 @@ read_before: changing how a conversation is drawn, folded, scrolled, selected or
 
 - `headerSummary()` / `toggleHeader()` / `previewHeader()` - the preview header's first line is always the summary (`headerSummary`): a disclosure glyph at its start (`foldedGlyph` ▸ while the details are hidden, `openGlyph` ▾ while shown), topic, folder, agent if Codex, an API error, model, context %, PR counts, running tasks and subagents, size and messages, then a grey hint saying what ^X F or a click does (`foldedHint` "^X F details", `openHint` "^X F hide details") and the top message's time at the right edge.
 - It reads the same in both states, in the same columns: the facts are cut to leave room for the longer hint, and only where the facts fit beside it
-- on a narrow pane the hint gives way first (in both states alike), then the facts are cut, and under 40 columns the time goes too
+- on a narrow pane the hint gives way first (in both states alike), then the size, then the model, so the name (at most 40 columns) is whole for as long as it can be; then the name and facts are cut, and under 40 columns the time goes too
 - the glyph always stays.
 - ^X F or a click anywhere on that line (not on a link) toggles `headerCollapsed`
 - with them hidden the open PRs still follow it (`prLines` with `collapsedPRLines`: at most `collapsedPRMax`, 3, one per `collapsedPRRows` (8) rows under the header so a short screen shows one, then `+N more open · ^O all`; no merged/closed count or lookup error, which the summary's counts cover)
-- showing the details adds rows under it, indented by `detailIndent` (Project, Session, Model, Tokens, Error, Artifacts, Tasks, Subagents, then PRs last with `github.MaxPRLines` and the merged/closed count; no Name or Size rows, which the summary already gives), and a click on a detail row does nothing.
+- showing the details adds rows under it, indented by `detailIndent` (Project, Session, Model, Tokens, Error, Artifacts, Tasks, Subagents, then PRs last with `github.MaxPRLines` and the merged/closed count; a Name or Size row only when the summary cut the one or left out the other, `headerSummaryCut`), and a click on a detail row does nothing.
 - Hidden by default (`settings.HeaderOpen` remembers otherwise)
 - `initialModel` leaves them shown and `main` applies the setting, so tests see the details unless they hide them
 

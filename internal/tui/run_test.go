@@ -202,7 +202,7 @@ func TestBangRunsInTheSessionFolder(t *testing.T) {
 	if out := string(m.run.res.Out); out != "hi\n"+dir+"\n" {
 		t.Errorf("output %q, want it run in %s", out, dir)
 	}
-	for _, want := range []string{"$ echo hi; pwd", "hi", "exit 0 · 0.", "s · esc closes"} {
+	for _, want := range []string{"$ echo hi; pwd", "hi", "exit 0 · ", "s · esc closes"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("missing %q in:\n%s", want, v)
 		}

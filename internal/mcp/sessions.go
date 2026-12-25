@@ -167,7 +167,7 @@ type SessionRow struct {
 // sessionRow is conv as a row; l is its live session, ok false when it isn't
 // running.
 func sessionRow(conv transcript.Conversation, l sessions.LiveSession, ok bool, now time.Time) SessionRow {
-	r := SessionRow{Name: transcript.GetTopic(conv), Session: conv.SessionID, Kind: "claude", Cwd: conv.Cwd,
+	r := SessionRow{Name: transcript.ShortTopic(conv), Session: conv.SessionID, Kind: "claude", Cwd: conv.Cwd,
 		LastError: conv.LastError, LastErrorAt: conv.LastErrorTs, PRs: github.PRsOf(conv),
 		LastMessage: conv.LastTimestamp, Messages: len(conv.Messages), Account: sessions.AccountOf(conv)}
 	switch conv.Kind {
@@ -270,11 +270,14 @@ func freshSessions(convs []transcript.Conversation, live map[string]sessions.Liv
 // with no transcript yet (just started) has only what its session file says;
 // a scriptRun shows only with all.
 // Each row's Parent is its recorded parent's name, resolved as list_sessions
-// resolves it (sessions.ParentNamesLoaded).
+// resolves it (sessions.ParentNamesLoaded), else the session that started it
+// (sessions.ExecParentNames).
 func SessionRows(convs []transcript.Conversation, live map[string]sessions.LiveSession, all bool, now time.Time) []SessionRow {
 	var rows []SessionRow
 	fresh := freshSessions(convs, live, all)
-	parents := sessions.ParentNamesLoaded(append(slices.Clip(convs), fresh...), sessions.LiveNames(live))
+	known, names := append(slices.Clip(convs), fresh...), sessions.LiveNames(live)
+	parents := sessions.ParentNamesLoaded(known, names)
+	sessions.ExecParentNames(parents, known, names)
 	for _, c := range convs {
 		l, ok := live[c.SessionID]
 		if ok || all {
@@ -376,7 +379,7 @@ func startingNamed(convs []transcript.Conversation) []startingTab {
 		if t.Name == "" {
 			t.Name = t.SessionID
 			if ok {
-				t.Name = transcript.GetTopic(c)
+				t.Name = transcript.ShortTopic(c)
 			}
 		}
 		if t.Cwd == "" && ok && c.Cwd != "unknown" {

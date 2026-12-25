@@ -33,7 +33,7 @@ func ShrinkConversation(conv Conversation, now time.Time) (e BinEntry, err error
 			return ErrNothingToShrink
 		}
 		return withBin(func(dir string) error {
-			made := BinEntry{SessionID: conv.SessionID, Topic: GetTopic(conv), Cwd: conv.Cwd, Size: st.BytesIn, Deleted: now,
+			made := BinEntry{SessionID: conv.SessionID, Topic: ShortTopic(conv), Cwd: conv.Cwd, Size: st.BytesIn, Deleted: now,
 				Parts:  []BinPart{{"transcript-0", conv.FilePath}},
 				Shrunk: &FileStamp{shrunk.Size(), shrunk.ModTime()},
 				Dir:    filepath.Join(dir, now.UTC().Format("20060102T150405.000000000")+"-"+safeID(conv.SessionID))}

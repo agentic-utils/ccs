@@ -140,7 +140,7 @@ func CodexSubagentsOf(parent Conversation) []CodexSubagent {
 		}
 		name := idx.metas[path].name
 		if name == "" {
-			name = GetTopic(*c)
+			name = ShortTopic(*c)
 		}
 		out = append(out, CodexSubagent{Conv: *c, Name: name, LastWrite: info.ModTime()})
 	}

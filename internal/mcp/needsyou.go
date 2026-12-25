@@ -177,7 +177,7 @@ func SessionLabel(c transcript.Conversation, name string) string {
 	case c.Title != "":
 		return transcript.Truncate(c.Title, 30)
 	}
-	return transcript.Truncate(transcript.GetTopic(c), 30)
+	return transcript.Truncate(transcript.ShortTopic(c), 30)
 }
 
 func heldText(h HeldPrompt) string {

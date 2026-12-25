@@ -436,7 +436,7 @@ func readFile(path string, info fs.FileInfo, was fileRead, oldest time.Time) (u 
 		return u, err
 	}
 	if !u.sub && (conv.Title != "" || len(conv.Messages) > 0) {
-		u.name = Name{Name: transcript.GetTopic(*conv), Custom: conv.IsCustomTitle, Cwd: conv.Cwd}
+		u.name = Name{Name: transcript.ShortTopic(*conv), Custom: conv.IsCustomTitle, Cwd: conv.Cwd}
 	}
 	at.Last = last
 	u.now = at

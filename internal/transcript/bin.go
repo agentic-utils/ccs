@@ -130,7 +130,7 @@ func BinConversation(conv Conversation, now time.Time) (e BinEntry, err error) {
 	}
 	err = withBin(func(dir string) error {
 		files, dirs := sessionParts(conv)
-		e = BinEntry{SessionID: conv.SessionID, Topic: GetTopic(conv), Cwd: conv.Cwd, Deleted: now}
+		e = BinEntry{SessionID: conv.SessionID, Topic: ShortTopic(conv), Cwd: conv.Cwd, Deleted: now}
 		for i, f := range files {
 			info, err := os.Stat(f)
 			if err != nil {

@@ -222,7 +222,7 @@ func sentLabels(conv transcript.Conversation, convs []transcript.Conversation, l
 	recipients := map[string]string{} // peer key -> the session holding it
 	topics := map[string]string{}
 	for _, c := range convs {
-		topics[c.SessionID] = transcript.GetTopic(c)
+		topics[c.SessionID] = transcript.ShortTopic(c)
 		for _, p := range c.Peers {
 			if !p.Sent {
 				recipients[p.Key] = c.SessionID

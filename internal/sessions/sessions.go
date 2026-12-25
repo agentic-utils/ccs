@@ -2833,17 +2833,23 @@ func loadExecParents() {
 	if ExecParents.Loaded {
 		return
 	}
-	ExecParents.Loaded, ExecParents.m, ExecParents.seen, ExecParents.starter = true, map[string]execParent{}, map[string]bool{}, map[string]string{}
+	ExecParents.Loaded, ExecParents.m, ExecParents.seen, ExecParents.starter = true, readExecParents(), map[string]bool{}, map[string]string{}
+}
+
+// readExecParents is the record as it is on disk.
+func readExecParents() map[string]execParent {
+	m := map[string]execParent{}
 	old := map[string]string{}
 	state.ReadRecord(codexExecParentsPath(), &old)
 	saved := map[string]execParent{}
 	state.ReadRecord(ExecParentsPath(), &saved)
 	for id, parent := range old {
-		ExecParents.m[id] = execParent{Parent: parent}
+		m[id] = execParent{Parent: parent}
 	}
 	for id, p := range saved {
-		ExecParents.m[id] = p
+		m[id] = p
 	}
+	return m
 }
 
 // ExecParentOf is the session that started one-shot run id, "" if it was
@@ -2853,6 +2859,28 @@ func ExecParentOf(id string) string {
 	defer ExecParents.Unlock()
 	loadExecParents()
 	return ExecParents.m[id].Parent
+}
+
+// ExecParentNames adds to names (each session's parent, by the child's id:
+// ParentNames) the session that started each one-shot run in convs that has
+// no launch record, and returns those runs. The list records them (NoteExecs)
+// in another process, so the record is read afresh.
+func ExecParentNames(names map[string]string, convs []transcript.Conversation, running map[string]string) map[string]bool {
+	runs := map[string]bool{}
+	starters := readExecParents()
+	if len(starters) == 0 {
+		return runs
+	}
+	titles := map[string]string{}
+	for _, c := range convs {
+		titles[c.SessionID] = c.Title
+	}
+	for _, c := range convs {
+		if p := starters[c.SessionID].Parent; p != "" && names[c.SessionID] == "" {
+			names[c.SessionID], runs[c.SessionID] = cmp.Or(running[p], titles[p], p), true
+		}
+	}
+	return runs
 }
 
 // codexValueFlags take a value, so the word after one isn't the subcommand.

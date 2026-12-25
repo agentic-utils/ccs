@@ -239,7 +239,7 @@ func readFile(path string, info fs.FileInfo, was fileRead) (ds []Decision, now f
 		return nil, now, nil
 	}
 	if c.IsCustomTitle || was.Name == "" && (c.Title != "" || len(c.Messages) > 0) {
-		now.Name = transcript.GetTopic(*c)
+		now.Name = transcript.ShortTopic(*c)
 	}
 	now.Cwd = cmp.Or(c.Cwd, was.Cwd)
 	for i, a := range c.Asks {

@@ -111,6 +111,8 @@ read_before: changing anything specific to Codex or agy (Gemini)
 - The starter is noted when a run is first seen (`ExecParents.starter`), so a script that exits before the run has a session loses nothing.
 - It asks for a listing only when a run it hasn't linked yet is there (or a codex process may be), and shares the tick's own.
 - `spawnParent` takes that link before the prompt match, which stays for runs ccs never saw running.
+- `ccs sessions`, `list_sessions` and triage show it as the run's parent (`sessions.ExecParentNames`, the record read afresh, since the list writes it) unless a launch record names one.
+- A triage row of one has `oneShot`: never closed by the reaper, nor counted in its parent's tree width.
 
 ## agy's questions
 

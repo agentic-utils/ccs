@@ -6,6 +6,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/github"
 )
@@ -444,6 +445,137 @@ func TestPRScreenMouse(t *testing.T) {
 	m = runAll(t, m, cmd)
 	if m.prScr.sel != boardFix || len(*calls) != 2 || (*calls)[1].url != boardFix {
 		t.Errorf("the wheel over the list moves and reads the next PR: %q %v", m.prScr.sel, *calls)
+	}
+}
+
+// dividerColumn is each pane row's cell at the divider, with its colours,
+// checking that no other bar is drawn beside it.
+func dividerColumn(t *testing.T, m model) []string {
+	t.Helper()
+	lines := strings.Split(m.prScreenView(), "\n")
+	lw := m.prListWidth()
+	if got := ansi.Strip(ansi.Cut(lines[1], lw, lw+1)); got != "┬" {
+		t.Fatalf("the divider joins the rule above it, got %q", got)
+	}
+	var out []string
+	for i, l := range lines[2 : len(lines)-len(m.prFootLines())] {
+		if beside := ansi.Strip(ansi.Cut(l, lw-1, lw)); strings.ContainsAny(beside, "│┃") {
+			t.Errorf("row %d: a second bar beside the divider: %q", i, ansi.Strip(l))
+		}
+		out = append(out, ansi.Cut(l, lw, lw+1))
+	}
+	return out
+}
+
+// The list's scrollbar is the divider: one line the panes' full height, with
+// the thumb on it only when the list doesn't fit, below the filter box.
+func TestPRScreenScrollbarIsTheDivider(t *testing.T) {
+	stubBoard(t, false)
+	stubPage(t)
+	m := openBoardKey(t, listModel(t))
+	thumbs := func(m model) (first, n int) {
+		t.Helper()
+		first = -1
+		for i, c := range dividerColumn(t, m) {
+			switch ansi.Strip(c) {
+			case "┃":
+				if first < 0 {
+					first = i
+				}
+				n++
+				if !strings.Contains(c, "\033[37m┃") {
+					t.Errorf("row %d: the thumb is the main list's colour: %q", i, c)
+				}
+			case "│":
+				if !strings.Contains(c, "\033[90m│") {
+					t.Errorf("row %d: the divider is the main list's colour: %q", i, c)
+				}
+			default:
+				t.Errorf("row %d: no divider: %q", i, c)
+			}
+		}
+		return first, n
+	}
+	for _, w := range []int{80, 120, 200} {
+		m.width, m.height = w, 40
+		if _, n := thumbs(m); n != 0 {
+			t.Errorf("%d columns: a list that fits has no thumb, got %d rows of it", w, n)
+		}
+		m.height = 14
+		m.prScr.sel, m.prScr.top = boardReady, 0
+		if first, n := thumbs(m); first != 0 || n == 0 {
+			t.Errorf("%d columns: at the top the thumb starts the divider: row %d, %d rows", w, first, n)
+		}
+		m.prScr.sel, m.prScr.top = boardDraft, 99 // as far down as it goes
+		rows := len(dividerColumn(t, m))
+		if first, n := thumbs(m); n == 0 || first+n != rows {
+			t.Errorf("%d columns: at the end the thumb ends the divider: row %d, %d of %d rows", w, first, n, rows)
+		}
+	}
+	m.height = 14
+	m.prScr.sel, m.prScr.top = boardReady, 0
+	m.prScr.filter.SetValue("the") // three of the four
+	if first, n := thumbs(m); first != 2 || n == 0 {
+		t.Errorf("the thumb starts under the filter box: row %d, %d rows", first, n)
+	}
+}
+
+// A row's title has the column the scrollbar had.
+func TestPRScreenListTextReachesTheDivider(t *testing.T) {
+	stubBoard(t, false)
+	stubPage(t)
+	m := openBoardKey(t, listModel(t))
+	p := m.prs[boardReady]
+	p.Title = strings.Repeat("w", 100)
+	m.prs[boardReady] = p
+	lw := m.prListWidth()
+	for _, l := range strings.Split(ansi.Strip(m.prScreenView()), "\n") {
+		if strings.Contains(l, "#11 www") {
+			if got := ansi.Cut(l, lw-1, lw+1); got != "…│" {
+				t.Errorf("the title runs up to the divider, got %q", got)
+			}
+			return
+		}
+	}
+	t.Error("no row for the PR")
+}
+
+// Either side of the divider belongs to its pane; the divider itself is the
+// list's to the wheel and nobody's to a click.
+func TestPRScreenMouseBesideTheDivider(t *testing.T) {
+	stubBoard(t, false)
+	stubPage(t)
+	m := openBoardKey(t, listModel(t))
+	lw := m.prListWidth()
+	at := func(x, y int, b tea.MouseButton) {
+		res, _ := m.Update(tea.MouseMsg{X: x, Y: y, Button: b, Action: tea.MouseActionPress})
+		m = res.(model)
+	}
+	y := 0 // the second PR's row
+	for i, l := range strings.Split(ansi.Strip(m.prScreenView()), "\n") {
+		if strings.Contains(ansi.Cut(l, 0, lw), "#12") {
+			y = i
+		}
+	}
+	at(lw, y, tea.MouseButtonLeft)
+	if m.prScr.sel != boardReady || m.prScr.pane {
+		t.Errorf("a click on the divider does nothing: %q, pane %v", m.prScr.sel, m.prScr.pane)
+	}
+	at(lw+1, y, tea.MouseButtonLeft)
+	if m.prScr.sel != boardReady || !m.prScr.pane {
+		t.Errorf("a click right of it gives the pane the keys: %q, pane %v", m.prScr.sel, m.prScr.pane)
+	}
+	at(lw, y, tea.MouseButtonLeft)
+	if !m.prScr.pane {
+		t.Error("a click on the divider leaves the keys with the pane")
+	}
+	at(lw-1, y, tea.MouseButtonLeft)
+	if m.prScr.sel != boardFix || m.prScr.pane {
+		t.Errorf("a click left of it selects the row: %q, pane %v", m.prScr.sel, m.prScr.pane)
+	}
+	at(lw, y, tea.MouseButtonWheelUp)
+	if m.prScr.sel != boardReady {
+		t.Errorf("the wheel over the divider moves the list: %q", m.prScr.sel)
 	}
 }
 

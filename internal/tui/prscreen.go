@@ -719,7 +719,7 @@ func (m model) prScreenView() string {
 	var out []string
 	out = append(out, ansi.Truncate(title, m.width, "…")+"\033[0m")
 	out = append(out, "\033[90m"+strings.Repeat("─", lw)+"┬"+strings.Repeat("─", max(m.width-lw-1, 0))+"\033[0m")
-	left := m.prListPane(lw, rows)
+	left, thumb, size := m.prListPane(lw, rows)
 	right := m.prRightPane(pw, rows)
 	for i := 0; i < rows; i++ {
 		l, r := "", ""
@@ -731,7 +731,8 @@ func (m model) prScreenView() string {
 		}
 		l = ansi.Truncate(l, lw, "")
 		l += "\033[0m" + strings.Repeat(" ", max(lw-ansi.StringWidth(l), 0))
-		out = append(out, l+"\033[90m│\033[0m"+ansi.Truncate(r, pw, "")+"\033[0m")
+		// the divider doubles as the list's scrollbar, as the main list's does
+		out = append(out, l+barCell(i, thumb, size)+ansi.Truncate(r, pw, "")+"\033[0m")
 	}
 	for _, f := range foot {
 		out = append(out, " "+ansi.Truncate(f, m.width-1, "…")+"\033[0m")
@@ -772,10 +773,11 @@ func (m model) prScreenHints() string {
 }
 
 // prListPane is the left pane's lines: the filter box when it's in use,
-// then the rows under their headings, the selected one marked.
-func (m model) prListPane(width, rows int) []string {
+// then the rows under their headings, the selected one marked. thumb and size
+// place the scrollbar's thumb on the divider beside them, in the pane's rows;
+// size is 0 when everything fits.
+func (m model) prListPane(width, rows int) (out []string, thumb, size int) {
 	sc := m.prScr
-	var out []string
 	if sc.filtering || sc.filter.Value() != "" {
 		in := sc.filter
 		in.Width = max(width-4, 4)
@@ -796,7 +798,7 @@ func (m model) prListPane(width, rows int) []string {
 		default:
 			out = append(out, " \033[90mnothing matches\033[0m")
 		}
-		return out
+		return out, 0, 0
 	}
 	cur := m.prScreenCursor(items)
 	now := time.Now()
@@ -835,15 +837,12 @@ func (m model) prListPane(width, rows int) []string {
 		top = at - avail + 1
 	}
 	sc.top = top
-	thumb, size, bar := scrollThumb(len(disp), top, avail)
+	thumb, size, _ = scrollThumb(len(disp), top, avail)
+	thumb += len(out) // under the filter box
 	for i := top; i < min(top+avail, len(disp)); i++ {
-		line := ansi.Truncate(disp[i].text, width-1, "…")
-		if bar {
-			line = withBar(line, width, barCell(i-top, thumb, size))
-		}
-		out = append(out, line)
+		out = append(out, ansi.Truncate(disp[i].text, width, "…"))
 	}
-	return out
+	return out, thumb, size
 }
 
 // prRightPane is the right pane's lines: a heading naming the two views
@@ -1388,7 +1387,9 @@ func hunkStart(h string) (int, int) {
 // prScreenMouse is the mouse on the PR screen, a shortcut for its keys: the
 // wheel moves the list or scrolls the right pane under the pointer, a click
 // on a list row selects it as ↑↓ would (giving the list the keys), and a
-// click on the right pane gives it the keys as Enter would. A selection
+// click on the right pane gives it the keys as Enter would. The divider is the
+// list's scrollbar: the wheel over it moves the list, as on the main list, and
+// a click on it does nothing. A selection
 // moved here starts its rest from Update (settlePending).
 func (m model) prScreenMouse(msg tea.MouseMsg) model {
 	if msg.Action != tea.MouseActionPress {
@@ -1406,7 +1407,7 @@ func (m model) prScreenMouse(msg tea.MouseMsg) model {
 	switch msg.Button {
 	case tea.MouseButtonWheelUp, tea.MouseButtonWheelDown:
 		n := map[bool]int{true: -3, false: 3}[up]
-		if msg.X < lw {
+		if msg.X <= lw {
 			sc.navigating = sc.filtering
 			if rows := m.prScreenRows(); len(rows) > 0 {
 				i := min(max(m.prScreenCursor(rows)+n/3, 0), len(rows)-1)
@@ -1416,7 +1417,7 @@ func (m model) prScreenMouse(msg tea.MouseMsg) model {
 		}
 		m.scrollPane(n)
 	case tea.MouseButtonLeft:
-		if msg.Y < 2 {
+		if msg.Y < 2 || msg.X == lw {
 			return m
 		}
 		if msg.X > lw {

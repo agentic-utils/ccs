@@ -2,6 +2,8 @@ name: Test
 
 on:
   pull_request:
+  # The merge queue on main waits for the same `test` check on each group.
+  merge_group:
   workflow_call:
 
 jobs:

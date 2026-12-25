@@ -7,7 +7,7 @@ read_before: changing ccs orchestrator, parents and children in the list, closed
 
 ## ccs orchestrator
 
-- `orchestrator.go` (with `orchestrator.md`, the role, embedded) - `ccs orchestrator` (see 1), ^T O (`orchestratorKeyCmd`) and the once-only popup (see 2): one Claude session that coordinates the rest, listed first, above pinned, with every session that has no parent drawn under it (`orchFamily`, `orchestratorSec`, `orchID`; `nestFamilies`, `drawUnder`).
+- `orchestrator.go` (with `orchestrator.md`, the role, embedded) - `ccs orchestrator` (see 1), ^T O (`orchestratorKeyCmd`) and the once-only popup (see 2): one Claude session that coordinates the rest, listed first, with every session that has no parent drawn under it (`orchFamily`, `orchestratorSec`, `orchID`; `nestFamilies`, `drawUnder`).
   - (1) `runOrchestrator`
     - `--account` goes to the resume (`openOrchestrator`'s account) or the new launch (`orchestratorPlan.account`) as `LaunchOpts.Account`, and is refused for a running one, naming `ccs restart --account`
     - without it, and always from ^T O, a resume is on the login plain `claude` uses
@@ -50,7 +50,7 @@ read_before: changing ccs orchestrator, parents and children in the list, closed
     - any other record for it replaces that one (`dropBranchRecord` in `SetParentsAt`), it never makes its parent an orchestrator (`Launched`), and the reaper never closes such a session (`reapContext.branched`), since its todos, claims and pin are still the original's
 - when two records reach one session (a /rename leaves the old name's record holding its id, and an adoption under the new name adds another) the one matching it by name (or kept by its id) wins, then the newer, never the map's order (`claim`, also in `ParentNamesLoaded`) (`launchParents`, reread on each live tick by `reloadParents` when the file's mtime moves).
 - `nestFamilies` nests on that before the spawn heuristics, marks every family holding a launch link as a tree (`listItem.tree`, which draws its connectors in whatever section it is), and gives each session with a tree its `kids`.
-- With the orchestrator (`m.orchID`) listed, `drawUnder` then makes every session that still has no parent, its own tree with it, the orchestrator's child, closed ones behind its fold, unless a session of that family is pinned (the whole family stays in the pinned section): one tree (`orchFamily`, no heading), with nothing in the rest section and so no fold of the list's own.
+- With the orchestrator (`m.orchID`) listed, `drawUnder` then makes every session that still has no parent, its own tree with it, the orchestrator's child, closed ones behind its fold, pinned or not: one tree (`orchFamily`, no heading), with nothing in the rest section and so no fold of the list's own.
 - This is drawing only: nothing is written to launch-parents.json, and `launchRes`/`launchKids` don't have it, so `closedParent`, `descendantIDs`, `childPRs`, `treeTodos`, handovers and ccs watch's reaper never see it (a recorded parent would let ccs watch close a session the user started)
 - code that acts on a session's parent or children reads those, never `depth`, `kids` or `parentRow`.
 - With none listed, trees sit in the rest section.

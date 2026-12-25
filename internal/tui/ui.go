@@ -1187,7 +1187,8 @@ func (m model) liveGroup(c transcript.Conversation) int {
 // sortList orders the list by when each session started, newest first, so
 // rows move only when a new session appears: a session's state, unread
 // messages and PRs never reorder it (the title's colour shows the state, and
-// Tab finds what needs you). Pinned ones go to the top. While searching the list is one flat
+// Tab finds what needs you). Pinned ones go to the top, or, with an
+// orchestrator, ahead of their siblings. While searching the list is one flat
 // order with no trees or sections: running sessions first, then those named
 // after the query, then the words as a phrase, then the rest, newest started
 // within each, so a match is never held up or down by its family or a pin.
@@ -1246,8 +1247,8 @@ func (m *model) sortList() {
 		return a.conv.SessionID < b.conv.SessionID
 	})
 	m.nestFamilies()
-	// Sections (orchestrator, pinned, the rest), stable, so each keeps the
-	// order above.
+	// Sections (the orchestrator's tree, or pinned then the rest), stable, so
+	// each keeps the order above.
 	sortItems(m.filtered, func(a, b *listItem) bool { return a.familyState < b.familyState })
 	m.foldTop()
 	if i := m.selectAfterSort(id); i >= 0 {
@@ -1346,8 +1347,9 @@ func (m *model) step(dir int) bool {
 // its first member was in the sorted list: its newest-started session's place.
 //
 // With the orchestrator (m.orchID) listed, every other session with no parent
-// of its own is drawn under it too, its own tree with it, unless its family
-// is pinned: one tree, and no list or closed fold of its own below it. That
+// of its own is drawn under it too, its own tree with it: one tree, with no
+// section, list or closed fold below it, whatever is pinned. A pinned session
+// stays under its parent there, first among its siblings (pinsFirst). That
 // is only how the list is drawn. No parent is recorded, and nothing that acts
 // on a session's parent or children (launchParents, launchKids: resuming a
 // closed parent, handovers, children's PRs and todos, ccs watch's closing of
@@ -1370,7 +1372,7 @@ func (m *model) nestFamilies() {
 	}
 	for i, it := range m.filtered {
 		parent[i] = -1
-		if flat || i == top || m.pinIndex(it.conv.SessionID) >= 0 { // a pinned session heads its own family, in the pinned section
+		if flat || i == top || top < 0 && m.pinIndex(it.conv.SessionID) >= 0 { // with no orchestrator, a pinned session heads its own family, in the pinned section
 			continue
 		}
 		if p, ok := at[launched[it.conv.SessionID]]; ok && p != i {
@@ -1393,7 +1395,8 @@ func (m *model) nestFamilies() {
 		}
 	}
 	if top >= 0 {
-		m.drawUnder(top, parent, kids, at)
+		drawUnder(top, parent, kids)
+		m.pinsFirst(parent, kids, at)
 	}
 	// A nested session, launched or spawned, is closed when nothing in its
 	// tree runs; it waits behind its parent's "N closed" line. A
@@ -1554,32 +1557,42 @@ func (m *model) nestFamilies() {
 
 // drawUnder makes every session with no parent, and so its whole tree, a
 // child of the one at top in nestFamilies' parent and kids, in the list's
-// order among top's own children. A family with a pinned session keeps its
-// place in the pinned section.
-func (m *model) drawUnder(top int, parent []int, kids map[int][]int, at map[string]int) {
+// order among top's own children.
+func drawUnder(top int, parent []int, kids map[int][]int) {
 	root := func(i int) int {
 		for d := 0; parent[i] >= 0 && d < len(parent); d++ { // d guards a cycle
 			i = parent[i]
 		}
 		return i
 	}
-	pinned := map[int]bool{}
-	if m.marks != nil {
-		for _, id := range m.marks.Pinned {
-			if i, ok := at[id]; ok {
-				pinned[root(i)] = true
-			}
-		}
-	}
 	for i := range parent {
 		// A cycle has no parentless session: the one its walk stops at goes
 		// under top, which ends it.
-		if r := root(i); r != top && !pinned[r] {
+		if r := root(i); r != top {
 			parent[r] = top
 			kids[top] = append(kids[top], r)
 		}
 	}
 	slices.Sort(kids[top]) // indexes into m.filtered, so the list's order
+}
+
+// pinsFirst puts each pinned session before its siblings that aren't, in pin
+// order, in nestFamilies' kids.
+func (m *model) pinsFirst(parent []int, kids map[int][]int, at map[string]int) {
+	if m.marks == nil {
+		return
+	}
+	for _, id := range slices.Backward(m.marks.Pinned) { // each to the front, the first pin last
+		i, ok := at[id]
+		if !ok || parent[i] < 0 {
+			continue
+		}
+		k := kids[parent[i]]
+		if j := slices.Index(k, i); j > 0 {
+			copy(k[1:j+1], k[:j])
+			k[0] = i
+		}
+	}
 }
 
 // foldTrees takes the sessions under each folded orchestrator out of
@@ -1626,8 +1639,9 @@ func (m *model) familyPin(family []listItem) int {
 }
 
 // orchFamily is the orchestrator's familyState and orchestratorSec its
-// section, one tree above the pinned ones with no heading; restSec is every
-// other session's, the list itself, below the pinned ones.
+// section, one tree with no heading that holds every session; with no
+// orchestrator listed, restSec is every session's but the pinned ones', the
+// list itself, below them.
 const (
 	restSec         = 0
 	orchFamily      = -1 << 30
@@ -1653,7 +1667,8 @@ const (
 	stuckColour = "1;31"
 )
 
-// pinnedSection heads the pinned sessions, above the rest.
+// pinnedSection heads the pinned sessions, above the rest, when no
+// orchestrator is listed.
 var pinnedSection = struct{ name, colour string }{"pinned", "1;37"}
 
 // spawnParent is the session whose claude -p started c, "" if none is known.
@@ -4398,7 +4413,7 @@ func (m model) shortcuts() [][2]string {
 	}
 	add(sel && m.marks != nil && !pinned, "^X P", m.pinHelp())
 	add(pinned, "^X P", "unpin it")
-	add(pinned && len(m.marks.Pinned) > 1, "Alt+↑↓", "move it among the pinned sessions")
+	add(pinned && (m.pinBeside(-1) >= 0 || m.pinBeside(1) >= 0), "Alt+↑↓", "move it among the pinned sessions"+m.pinsWhere())
 	add(sel, "^X O", "go to its tab, even while its question has the keys")
 	add(sel && !live, "^X E", "edit its name, as /rename does")
 	add(live && m.renameTyped(m.filtered[m.cursor].conv), "^X E", "edit its name: ccs types /rename into its tab (only while it's idle)")
@@ -4581,6 +4596,9 @@ func hints(pairs ...string) string {
 // hitGlyph marks the count of messages matching the search (HITS).
 const hitGlyph = "⌕"
 
+// pinGlyph marks a pinned session, on its grey row under its state's symbol.
+const pinGlyph = "⚑"
+
 // renameTypedMsg is how typing /rename into a running session went.
 type renameTypedMsg struct{ note string }
 
@@ -4651,6 +4669,7 @@ func legendLines() string {
 	}, "  ") + "\n\033[90mcounts:\033[0m  " + strings.Join([]string{
 		item(hitGlyph, "36", "search hits"),
 		item(todoGlyph, todoColour, "open todos keeping it running"),
+		item(pinGlyph, pinnedSection.colour, "pinned"),
 	}, "  ") + "\n\033[90mPRs:\033[0m     " + strings.Join([]string{
 		pr(github.PRReady, "ready"),
 		pr(github.PRFix, "needs you"),
@@ -5389,13 +5408,16 @@ func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 	}
 	// The grey row starts under the title: after the margin, the tree's
 	// lines and the marks' width.
-	gap := strings.Repeat(" ", mw)
-	indent, colouredIndent := blank+greyConn+gap, blank+greyText(greyConn)+gap
+	under := " "
 	if item.tree && item.kids > 0 { // a │ under its glyph joins it to its children's connectors
-		after := strings.Repeat(" ", mw-1)
-		indent = blank + greyConn + "│" + after
-		colouredIndent = blank + greyText(greyConn+"│") + after
+		under = "│"
 	}
+	gap, colouredGap := strings.Repeat(" ", mw-1), strings.Repeat(" ", mw-1)
+	if m.pinIndex(conv.SessionID) >= 0 { // under its state's symbol, so no row gives up width for it
+		after := strings.Repeat(" ", mw-3)
+		gap, colouredGap = " "+pinGlyph+after, " \033["+pinnedSection.colour+"m"+pinGlyph+"\033[0m"+after
+	}
+	indent, colouredIndent := blank+greyConn+under+gap, blank+greyText(greyConn+under)+colouredGap
 	stats, prs = greyRow(stats, ctx, mid, project, prs, w-ansi.StringWidth(indent)-1)
 	sw := w - ansi.StringWidth(indent) - ansi.StringWidth(prs) - 1
 	stats = padRight(transcript.Truncate(stats, sw), sw)

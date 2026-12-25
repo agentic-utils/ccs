@@ -303,7 +303,8 @@ Key bindings:
  Ctrl+X then a key: this session
   Ctrl+X C        Show the closed sessions under the selected session (its parent's
                   when it has none), or hide them again; a click on the line too
-  Ctrl+X P        Pin it to the top of the list, below the orchestrator's tree (again to unpin)
+  Ctrl+X P        Pin it (again to unpin): ahead of the others under its parent, or, with no
+                  orchestrator set up, in a pinned section at the top of the list
   Alt+Up/Down     Move it among the pinned sessions
   Ctrl+X E        Edit its name, as /rename does (while it runs: typed into its tab, once idle)
   Ctrl+X F        Show or hide its details under the summary line (clicking the line does too)

@@ -234,7 +234,9 @@ func (m *model) pinsChanged(before []string, what, where string) {
 	m.didUndoable(what, func(m *model) tea.Cmd {
 		m.marks.Pinned = before
 		m.marks.save()
+		sel := m.selectedSession()
 		m.sortList()
+		m.stayOn(sel)
 		m.note("undid: " + what)
 		return nil
 	})

@@ -1383,7 +1383,7 @@ func underOrchestrator(t *testing.T) model {
 
 // With an orchestrator set up, every session with no parent is drawn under
 // it, another parent's tree whole: one tree, no heading, no list and no
-// closed fold of its own below it. Pinned ones keep their section.
+// closed fold of its own below it, and no pinned section.
 func TestEverythingSitsUnderTheOrchestrator(t *testing.T) {
 	m := underOrchestrator(t)
 	if m.filtered[0].conv.Title != "main" {
@@ -1392,16 +1392,16 @@ func TestEverythingSitsUnderTheOrchestrator(t *testing.T) {
 	depth := map[string]int{}
 	for _, it := range m.filtered {
 		depth[it.conv.Title] = it.depth
-		if want := map[bool]int{true: -1, false: orchestratorSec}[it.conv.Title == "pin"]; sectionOf(it.familyState) != want {
-			t.Errorf("%s in section %d, want %d", it.conv.Title, sectionOf(it.familyState), want)
+		if sectionOf(it.familyState) != orchestratorSec {
+			t.Errorf("%s in section %d", it.conv.Title, sectionOf(it.familyState))
 		}
 	}
-	for title, want := range map[string]int{"main": 0, "task": 1, "boss": 1, "now": 1, "cool": 1, "pin": 0} {
+	for title, want := range map[string]int{"main": 0, "task": 1, "boss": 1, "now": 1, "cool": 1} {
 		if d, ok := depth[title]; !ok || d != want {
 			t.Errorf("%s at depth %d (listed %v), want %d", title, d, ok, want)
 		}
 	}
-	for _, title := range []string{"old-claude", "old-agy", "older-agy", "kid"} {
+	for _, title := range []string{"old-claude", "old-agy", "older-agy", "kid", "pin"} {
 		if _, ok := depth[title]; ok {
 			t.Errorf("%s waits behind a fold: %v", title, order(m))
 		}
@@ -1410,7 +1410,7 @@ func TestEverythingSitsUnderTheOrchestrator(t *testing.T) {
 		t.Error("the list has no closed fold of its own")
 	}
 	v := strip2(m.View())
-	if strings.Contains(v, "orchestrator") || !strings.Contains(v, "└ ▸ 3 closed") || !strings.Contains(v, "└ ▸ 1 closed") || !strings.Contains(v, "pinned 1") {
+	if strings.Contains(v, "orchestrator") || !strings.Contains(v, "└ ▸ 4 closed") || !strings.Contains(v, "└ ▸ 1 closed") || strings.Contains(v, "pinned") {
 		t.Errorf("no heading, the closed ones in the orchestrator's own fold, boss's kid in boss's:\n%s", v)
 	}
 
@@ -1434,25 +1434,10 @@ func TestEverythingSitsUnderTheOrchestrator(t *testing.T) {
 	}
 }
 
-// A pinned session with no parent keeps its whole tree with it in the
-// pinned section, and an orchestrator that isn't listed draws nothing under
-// it: the ordinary list and its own fold, as with none set up.
-func TestOrchestratorNestingLeavesPinsAndAMissingOneAlone(t *testing.T) {
+// An orchestrator that isn't listed draws nothing under it: the ordinary
+// list, its pinned section and its own fold, as with none set up.
+func TestOrchestratorNotListedChangesNothing(t *testing.T) {
 	m := underOrchestrator(t)
-	m.marks.Pinned = []string{"boss-id"}
-	m.live["kid-id"] = true
-	m.chatStatus["kid-id"] = sessions.SessionStat{Status: "idle"}
-	m.refilter()
-	for _, it := range m.filtered {
-		if title := it.conv.Title; (title == "boss" || title == "kid") && (sectionOf(it.familyState) != -1 || !it.tree) {
-			t.Errorf("%s stays pinned, drawn as a tree: section %d, tree %v", title, sectionOf(it.familyState), it.tree)
-		}
-	}
-	if v := strip2(m.View()); !strings.Contains(v, "└ ✻ ○ kid") {
-		t.Errorf("a pinned tree keeps its connectors:\n%s", v)
-	}
-
-	m = underOrchestrator(t)
 	m.orchID = "gone-id"
 	m.refilter()
 	if !m.hasTopFold() || slices.ContainsFunc(m.filtered, func(it listItem) bool { return sectionOf(it.familyState) == orchestratorSec }) {

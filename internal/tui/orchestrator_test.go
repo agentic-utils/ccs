@@ -758,6 +758,7 @@ func TestOrchestratorInPlaceOutsideTabs(t *testing.T) {
 	}
 }
 
+// The orchestrator comes first, the pinned session next, under it.
 func TestOrchestratorSitsAbovePinned(t *testing.T) {
 	orchestratorFixture(t)
 	now := time.Now().UTC()
@@ -777,13 +778,12 @@ func TestOrchestratorSitsAbovePinned(t *testing.T) {
 	}
 	orchestratorRecord{SessionID: "c"}.save()
 	m.syncOrchestrator()
-	if m.filtered[0].conv.SessionID != "c" || m.filtered[1].conv.SessionID != "b" || m.filtered[1].depth != 1 || m.filtered[2].conv.SessionID != "a" || m.filtered[2].depth != 0 {
-		t.Fatalf("the orchestrator with the parentless session under it, then the pinned one: %v", order(m))
+	if m.filtered[0].conv.SessionID != "c" || m.filtered[1].conv.SessionID != "a" || m.filtered[1].depth != 1 || m.filtered[2].conv.SessionID != "b" || m.filtered[2].depth != 1 {
+		t.Fatalf("the orchestrator with both under it, the pinned one first: %v", order(m))
 	}
 	v := strip2(m.View())
-	co, pin := strings.Index(v, orchestratorName), strings.Index(v, "pinned 1")
-	if co < 0 || pin < 0 || co > pin {
-		t.Errorf("section order:\n%s", v)
+	if strings.Contains(v, "pinned 1") {
+		t.Errorf("no pinned section:\n%s", v)
 	}
 	if strings.Contains(v, "orchestrator 1") {
 		t.Errorf("the orchestrator has no heading:\n%s", v)

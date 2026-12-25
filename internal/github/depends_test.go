@@ -271,8 +271,8 @@ func TestWatchMergeOrderHoldsThroughTheQuietPaths(t *testing.T) {
 	// Dropped and declared again while nothing on GitHub changes (the PR's
 	// details aren't read again: its updatedAt is the same).
 	Undepend(second.url())
-	if got := names(eventsSince(t, now.Add(6*time.Minute))); !slices.Equal(got, []string{"unblocked infra#2", "ready infra#2"}) {
-		t.Errorf("free, through the unchanged-PR path: %v", got)
+	if got := names(eventsSince(t, now.Add(6*time.Minute))); !slices.Equal(got, []string{"unblocked infra#2"}) {
+		t.Errorf("free, through the unchanged-PR path, and not ready, since auto-merge is on: %v", got)
 	}
 	Depend(second.url(), []string{first.url()}, now.Add(7*time.Minute))
 	if got := names(eventsSince(t, now.Add(9*time.Minute))); !slices.Equal(got, []string{"blocked infra#2", "blocked_automerge infra#2"}) {

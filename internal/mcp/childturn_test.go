@@ -399,13 +399,13 @@ func TestChildTurnMergedSincePass(t *testing.T) {
 	u := "https://github.com/o/app/pull/7"
 	stubOwned(map[string][]github.PRRow{ownerKey("claude", "k1"): {{PR: u, Group: "ready", Status: "ready to merge"}}})
 	asked := map[string]int{}
-	t.Cleanup(stubEnded(nil, asked))
+	t.Cleanup(stubNow(nil, asked))
 	turn(t, path, now.Add(-2*time.Minute), "merge it", say("Approved and green."))
 	if e, ok := childTurn(stop(path), now); !ok || e.Bucket != BucketWaitingOnUser || !strings.Contains(e.Reason, "app#7 ready to merge") {
 		t.Errorf("still open on GitHub: waits on the user's go: %v %+v", ok, e)
 	}
 
-	t.Cleanup(stubEnded(map[string]string{u: "merged"}, asked))
+	t.Cleanup(stubNow(map[string]string{u: "merged"}, asked))
 	turn(t, path, now.Add(-time.Minute), "merge it", say("Merged app#7."))
 	e, ok := childTurn(stop(path), now.Add(time.Hour))
 	if ok && (e.Bucket == BucketWaitingOnUser || strings.Contains(e.Reason, "ready to merge")) {

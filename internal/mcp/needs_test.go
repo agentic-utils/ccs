@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -180,5 +181,45 @@ func TestChildTurnReadyAgain(t *testing.T) {
 	turnWith(10, "waiting", "checks running")
 	if e := turnWith(15, "ready", "ready to merge"); !e.Delivered {
 		t.Errorf("ready again: %+v", e)
+	}
+}
+
+// A PR the turn queued or set to auto-merge needs nobody's go, though the
+// saved state still calls it ready: GitHub's answer says so, and without one
+// the turn's own commands do. Once GitHub says it is back to only being
+// open, it needs a go again.
+func TestChildTurnQueuedNeedsNoGo(t *testing.T) {
+	const pr = "https://github.com/o/app/pull/12"
+	const auto = "gh pr merge " + pr + " --auto --merge"
+	for name, c := range map[string]struct {
+		cmds  []string
+		now   string // GitHub's answer
+		needs bool
+	}{
+		"auto-merge, no answer":              {[]string{auto}, "error", false},
+		"by number, no answer":               {[]string{"gh pr merge 12 --auto --merge"}, "error", false},
+		"merged at once, no answer":          {[]string{"gh pr merge " + pr + " --merge"}, "error", false},
+		"queued":                             {[]string{auto}, github.QueuedToMerge, false},
+		"auto-merge on, by someone else":     {[]string{"gh pr view 12"}, github.SetToAutoMerge, false},
+		"the queue dropped it":               {[]string{auto}, "open", true},
+		"turned off again, no answer":        {[]string{auto, "gh pr merge 12 --disable-auto"}, "error", true},
+		"another PR's auto-merge, no answer": {[]string{"gh pr merge 13 --auto --merge"}, "error", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path, _ := childTurnFixture(t)
+			defer stubNow(map[string]string{pr: c.now}, map[string]int{})()
+			defer stubOwned(map[string][]github.PRRow{ownerKey("claude", "k1"): {{PR: pr, Group: "ready", Status: "ready to merge"}}})()
+			now := time.Now().UTC().Truncate(time.Second)
+			lines := []any{userLine(now, event, false)}
+			for i, cmd := range c.cmds {
+				id := "c" + strconv.Itoa(i)
+				lines = append(lines, assistantLine(now, bashCall(id, cmd)), toolResultLine(now, id, "", false))
+			}
+			writeLines(t, path, append(lines, assistantLine(now, say("Pushed a fix.")))...)
+			e, _ := childTurn(stop(path), now)
+			if got := strings.Contains(strings.Join(e.Why, "; "), "needs your go"); got != c.needs || (e.Bucket == BucketWaitingOnUser) != c.needs {
+				t.Errorf("needs a go: %v, bucket %s, want %v: %q", got, e.Bucket, c.needs, e.Why)
+			}
+		})
 	}
 }

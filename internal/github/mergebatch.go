@@ -111,8 +111,7 @@ var MergeLookup = func(urls []string) (map[string]PRInfo, error) {
 // MergeReady says GitHub calls p ready to merge, whatever ccs depends says
 // it waits on, and if not, why.
 func MergeReady(p PRInfo) (bool, string) {
-	p.BlockedBy, p.ClosedAfter = nil, nil
-	g, why := p.Status()
+	g, why := p.ByHand().Status()
 	return p.State == "OPEN" && g == PRReady, why
 }
 
@@ -123,8 +122,7 @@ func settling(p PRInfo) bool {
 	if g || p.State != "OPEN" || p.MergeState != "UNKNOWN" {
 		return false
 	}
-	p.BlockedBy, p.ClosedAfter = nil, nil
-	group, why := p.Status()
+	group, why := p.ByHand().Status()
 	return group == PRWaiting && why != "draft"
 }
 

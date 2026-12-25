@@ -1,8 +1,10 @@
 package github
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/agentic-utils/ccs/internal/transcript"
@@ -21,6 +23,9 @@ const (
 	// QueuedToMerge is the status of a PR in a merge queue: GitHub merges it
 	// by itself, or drops it from the queue.
 	QueuedToMerge = "queued to merge"
+	// SetToAutoMerge is the status of a PR that is ready with auto-merge on:
+	// GitHub merges it by itself, so nobody's go is needed.
+	SetToAutoMerge = "set to auto-merge"
 	// QueueStuck is the status of one the queue holds but can't merge, as
 	// when it conflicts with a PR ahead of it.
 	QueueStuck = "the merge queue can't merge it"
@@ -91,6 +96,58 @@ func (p *WatchedPR) keepQueue(o *WatchedPR) {
 // mergeable: GitHub would merge it now.
 func (p *WatchedPR) mergeable() bool {
 	return p.MergeState == "CLEAN" || p.MergeState == "HAS_HOOKS" || p.MergeState == "UNSTABLE"
+}
+
+// PRsNow is where each of urls stands on GitHub now: "merged", "closed",
+// QueuedToMerge, SetToAutoMerge, or "open" for one GitHub won't merge by
+// itself, in one query for every PRBatch of them. Only GraphQL says a PR is
+// queued: joining a queue turns its auto-merge off. One GitHub doesn't
+// answer for is left out.
+func PRsNow(urls []string) map[string]string {
+	urls = slices.DeleteFunc(slices.Clone(urls), func(u string) bool { return !transcript.PRURL.MatchString(u) })
+	now := map[string]string{}
+	for batch := range slices.Chunk(urls, PRBatch) {
+		var q strings.Builder
+		q.WriteString("query{")
+		for i, u := range batch {
+			m := transcript.PRURL.FindStringSubmatch(u)
+			fmt.Fprintf(&q, "p%d:repository(owner:%q,name:%q){pullRequest(number:%s){state isInMergeQueue mergeQueueEntry{state} autoMergeRequest{enabledAt}}} ", i, m[1], m[2], m[3])
+		}
+		q.WriteString("}")
+		out, err := ghCall("api", "graphql", "-f", "query="+q.String()) // gh fails over one PR it can't find, with the rest answered
+		var resp struct {
+			Data map[string]*struct {
+				PullRequest *struct {
+					ghQueue
+					State            string
+					AutoMergeRequest *struct{ EnabledAt string }
+				}
+			}
+		}
+		if jsonErr := json.Unmarshal(out, &resp); jsonErr != nil {
+			logUnlessOut(cmp.Or(err, jsonErr), "where %d PRs stand now: %v", len(batch), cmp.Or(err, jsonErr))
+			continue
+		}
+		for i, u := range batch {
+			r := resp.Data[fmt.Sprintf("p%d", i)]
+			if r == nil || r.PullRequest == nil {
+				continue
+			}
+			switch p := r.PullRequest; {
+			case p.State == "MERGED":
+				now[u] = "merged"
+			case p.State == "CLOSED":
+				now[u] = "closed"
+			case p.IsInMergeQueue && !p.stuck():
+				now[u] = QueuedToMerge
+			case p.AutoMergeRequest != nil:
+				now[u] = SetToAutoMerge
+			case p.State == "OPEN":
+				now[u] = "open"
+			}
+		}
+	}
+	return now
 }
 
 // queueChanges: how it stands with GitHub can change without its updatedAt

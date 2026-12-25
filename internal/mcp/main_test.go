@@ -96,7 +96,7 @@ func TestMain(m *testing.M) {
 	sessions.ClearDelay = 0
 	sessions.CodexQueue = func(string, string) error { return errors.New("tests queue nothing") }
 	sessions.LiveCodexSessions = func() map[string]sessions.LiveSession { return nil }
-	prEnded = func(string) (string, error) { return "", errors.New("tests ask GitHub nothing") } // triage keeps the saved state's word
+	prsNow = func([]string) map[string]string { return nil } // tests ask GitHub nothing: triage keeps the saved state's word
 	transcript.AgyHome = func() string { return filepath.Join(dir, "agy") }
 	sessions.LiveAgySessions = func() map[string]sessions.LiveSession { return nil }
 	sessions.AgyPresenceLocks = func() map[int]string { return nil }

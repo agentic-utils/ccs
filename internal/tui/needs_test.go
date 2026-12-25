@@ -124,6 +124,26 @@ func TestNeedsAgreesWithTab(t *testing.T) {
 	}
 }
 
+// A PR GitHub will merge by itself is no more a stop for Tab than it is a row
+// on the needs-you screen, and can still be merged by hand.
+func TestTabSkipsPRsMergingThemselves(t *testing.T) {
+	m := hubModel(t)
+	const u = "https://github.com/o/r/pull/7"
+	i := slices.IndexFunc(m.items, func(it listItem) bool { return it.conv.SessionID == "o" })
+	if a := m.prAttention(m.items[i].conv); a != attentionReady {
+		t.Fatalf("a ready PR: tier %d", a)
+	}
+	p := m.prs[u]
+	p.AutoMerge = true
+	m.prs[u] = p
+	if a := m.prAttention(m.items[i].conv); a != attentionOpenPR {
+		t.Errorf("one set to auto-merge: tier %d", a)
+	}
+	if kind, _ := mergeKind(p); kind != "merge" {
+		t.Errorf("^X M on it: %q", kind)
+	}
+}
+
 func TestNeedsAnswerMovesOn(t *testing.T) {
 	at := time.Now()
 	m, calls := openedNeeds(t, &at)

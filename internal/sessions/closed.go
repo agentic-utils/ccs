@@ -49,41 +49,17 @@ func withClosed(f func(map[string]closedMark) bool) error {
 	if !f(marks) {
 		return nil
 	}
-	data, _ := json.Marshal(marks)
-	return writeAtomic(path, data)
+	return state.SaveRecord(path, marks)
 }
 
 // readClosed is the marks as saved; none when there's no file.
 func readClosed() map[string]closedMark {
 	marks := map[string]closedMark{}
-	if data, err := os.ReadFile(ClosedPath()); err == nil {
-		json.Unmarshal(data, &marks)
-	}
+	state.ReadRecord(ClosedPath(), &marks)
 	if marks == nil {
 		marks = map[string]closedMark{}
 	}
 	return marks
-}
-
-// writeAtomic writes data to path through a temp file of its own, so two
-// writers never share one.
-func writeAtomic(path string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
-	if err != nil {
-		return err
-	}
-	_, werr := tmp.Write(data)
-	cerr := tmp.Close()
-	if werr == nil {
-		werr = cerr
-	}
-	if werr == nil {
-		werr = os.Rename(tmp.Name(), path)
-	}
-	if werr != nil {
-		os.Remove(tmp.Name())
-	}
-	return werr
 }
 
 // markClosed notes that ccs close is stopping id in pid, then drops id from
@@ -105,7 +81,7 @@ func markClosed(name, id string, pid int) {
 	rec.Sessions = slices.DeleteFunc(rec.Sessions, func(s string) bool { return s == id })
 	delete(rec.Procs, id)
 	data, _ = json.Marshal(rec)
-	if err := writeAtomic(OpenRecordPath, data); err != nil {
+	if err := state.ReplaceRecord(OpenRecordPath, data, &OpenRecord{}); err != nil {
 		state.LogActivity("close %s: couldn't drop it from the open-sessions record: %v", name, err)
 		return
 	}
@@ -177,8 +153,7 @@ func markClosedName(name string) {
 		}
 	}
 	names[name] = time.Now()
-	data, _ := json.Marshal(names)
-	if err := writeAtomic(path, data); err != nil {
+	if err := state.SaveRecord(path, names); err != nil {
 		state.LogActivity("close %s: couldn't note it closed: %v", name, err)
 		return
 	}
@@ -187,9 +162,7 @@ func markClosedName(name string) {
 
 func readClosedNames() map[string]time.Time {
 	names := map[string]time.Time{}
-	if data, err := os.ReadFile(closedNamesPath()); err == nil {
-		json.Unmarshal(data, &names)
-	}
+	state.ReadRecord(closedNamesPath(), &names)
 	if names == nil {
 		names = map[string]time.Time{}
 	}

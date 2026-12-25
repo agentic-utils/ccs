@@ -1,12 +1,14 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/agentic-utils/ccs/internal/mcp"
+	"github.com/agentic-utils/ccs/internal/state"
 )
 
 // Out-of-date hooks: Claude Code's settings run some of ccs's hooks but not
@@ -22,18 +24,19 @@ var hooksOutOfDate = mcp.HooksOutOfDate
 // none of ccs's are there and that was the user's choice).
 type hooksMsg struct {
 	missing    []string
-	permOff    bool          // the permission hook isn't installed, so no question reaches ccs to answer
-	permLimit  time.Duration // its timeout in the settings, 0 unknown: Claude Code stops it then
-	agyOff     bool          // agy's hooks.json doesn't run ccs hook agy-question
-	agyMissing []string      // ccs's agy hooks missing while some are installed (mcp.AgyHooksOutOfDate)
-	codexOff   bool          // Codex's hooks.json doesn't run ccs hook codex-question
+	permOff    bool            // the permission hook isn't installed, so no question reaches ccs to answer
+	permLimit  time.Duration   // its timeout in the settings, 0 unknown: Claude Code stops it then
+	agyOff     bool            // agy's hooks.json doesn't run ccs hook agy-question
+	agyMissing []string        // ccs's agy hooks missing while some are installed (mcp.AgyHooksOutOfDate)
+	codexOff   bool            // Codex's hooks.json doesn't run ccs hook codex-question
+	damaged    []state.Damaged // records found damaged since the last look (state.TakeDamaged)
 }
 
 // checkHooksCmd reads the settings off the UI goroutine: from each refresh
 // (once a minute) and when ccs gets the terminal's focus.
 func checkHooksCmd() tea.Msg {
 	off, limit := permissionHook()
-	return hooksMsg{missing: hooksOutOfDate(), permOff: off, permLimit: limit, agyOff: !agyHookOn(), agyMissing: agyHooksOutOfDate(), codexOff: !codexHookOn()}
+	return hooksMsg{missing: hooksOutOfDate(), permOff: off, permLimit: limit, agyOff: !agyHookOn(), agyMissing: agyHooksOutOfDate(), codexOff: !codexHookOn(), damaged: state.TakeDamaged()}
 }
 
 // permissionHook says whether Claude Code's settings run `ccs hook
@@ -64,6 +67,18 @@ var agyHooksOutOfDate = mcp.AgyHooksOutOfDate
 
 // codexHookOn is mcp.CodexHookInstalled. Stubbed in tests.
 var codexHookOn = mcp.CodexHookInstalled
+
+// damagedNote is the header's note once a record of ccs's was damaged and
+// kept aside; ? help has the whole of it, with where the file is.
+func (m model) damagedNote() string {
+	switch len(m.damaged) {
+	case 0:
+		return ""
+	case 1:
+		return m.damaged[0].Short() + " (? says where)"
+	}
+	return fmt.Sprintf("%d of ccs's files were damaged and kept aside (? says where)", len(m.damaged))
+}
 
 // hooksNote is the header's note while hooks are missing: Claude Code's,
 // agy's, or both.

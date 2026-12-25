@@ -106,18 +106,17 @@ func TestRemoteControlSettings(t *testing.T) {
 		}
 	})
 
-	t.Run("failed rename removes temporary file", func(t *testing.T) {
+	t.Run("a file that can't be replaced leaves no temporary file", func(t *testing.T) {
 		isolate(t)
 		if err := os.MkdirAll(SettingsPath, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		err := writeRemoteSettings([]byte("{}"))
-		if e, ok := err.(*os.LinkError); !ok || e.Op != "rename" {
-			t.Fatalf("expected rename error, got %v", err)
+		if err := ReplaceRecord(SettingsPath, []byte("{}"), &map[string]any{}); err == nil {
+			t.Fatal("expected an error")
 		}
 		entries, err := os.ReadDir(filepath.Dir(SettingsPath))
 		if err != nil || len(entries) != 1 || !entries[0].IsDir() {
-			t.Fatalf("unexpected files after failed rename: %v, err %v", entries, err)
+			t.Fatalf("unexpected files after a failed write: %v, err %v", entries, err)
 		}
 	})
 }

@@ -102,12 +102,7 @@ func LoadParents() ParentsFile {
 // file yet is no records, not an error.
 func readParents() (ParentsFile, error) {
 	var f ParentsFile
-	data, err := os.ReadFile(ParentsPath())
-	if err == nil {
-		err = json.Unmarshal(data, &f)
-	} else if os.IsNotExist(err) {
-		err = nil
-	}
+	err := state.ReadRecord(ParentsPath(), &f)
 	if f.Parents == nil {
 		f.Parents = map[string]ParentRec{}
 	}
@@ -132,29 +127,14 @@ func WithParents(f func(p *ParentsFile) bool) error {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		return err
 	}
-	p := LoadParents()
+	p, err := readParents()
+	if state.Unreadable(err) {
+		return err
+	}
 	if !f(&p) {
 		return nil
 	}
-	data, err := json.MarshalIndent(p, "", " ")
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "launch-parents-*.tmp")
-	if err != nil {
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
-		return err
-	}
-	tmp.Close()
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		os.Remove(tmp.Name())
-		return err
-	}
-	return nil
+	return state.SaveRecord(path, p)
 }
 
 // parentBackupKeep is how many reorg backups of launch-parents.json are kept.

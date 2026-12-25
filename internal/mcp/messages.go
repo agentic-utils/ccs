@@ -93,8 +93,8 @@ func withMessages(f func(s *msgStore) bool) error {
 		return err
 	}
 	var s msgStore
-	if data, err := os.ReadFile(path); err == nil {
-		json.Unmarshal(data, &s)
+	if err := state.ReadRecord(path, &s); state.Unreadable(err) {
+		return err
 	}
 	if !f(&s) {
 		return nil
@@ -109,7 +109,7 @@ func withMessages(f func(s *msgStore) bool) error {
 		kept = kept[len(kept)-msgKeepMax:]
 	}
 	s.Messages = kept
-	return github.WriteJSON(path, s)
+	return state.SaveRecord(path, s)
 }
 
 // newMsgID is a short random id, m- and 10 hex digits.

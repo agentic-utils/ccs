@@ -124,10 +124,7 @@ func RecordOpen(live map[string]int) Crashed {
 		lastOpen.procs = procs
 		return crashed
 	}
-	if os.MkdirAll(filepath.Dir(OpenRecordPath), 0o700) != nil {
-		return crashed
-	}
-	if writeAtomic(OpenRecordPath, data) == nil {
+	if state.ReplaceRecord(OpenRecordPath, data, &OpenRecord{}) == nil {
 		LastOpenRecord = string(data)
 		lastOpen.procs = procs
 	}

@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -12,7 +11,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/agentic-utils/ccs/internal/github"
 	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
@@ -164,9 +162,7 @@ func outdatedPath() string {
 
 func loadOutdated() outdatedState {
 	var st outdatedState
-	if data, err := os.ReadFile(outdatedPath()); err == nil {
-		json.Unmarshal(data, &st)
-	}
+	state.ReadRecord(outdatedPath(), &st)
 	if st.Restarts == nil {
 		st.Restarts = map[string]carriedRestart{}
 	}
@@ -179,7 +175,7 @@ func (st outdatedState) save() error {
 			delete(st.Restarts, id)
 		}
 	}
-	return github.WriteJSON(outdatedPath(), st)
+	return state.SaveRecord(outdatedPath(), st)
 }
 
 // lockOutdated is the machine-wide turn, nil while another ccs has it.

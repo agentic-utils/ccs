@@ -11,7 +11,6 @@ package sessions
 // as a backstop, by the TUI's live tick.
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -117,9 +116,7 @@ type listChangesFile struct {
 
 func readListChanges() listChangesFile {
 	var f listChangesFile
-	if data, err := os.ReadFile(ListChangesPath()); err == nil {
-		json.Unmarshal(data, &f)
-	}
+	state.ReadRecord(ListChangesPath(), &f)
 	return f
 }
 
@@ -131,7 +128,7 @@ func appendListChanges(cs []ListChange) error {
 		state.LogActivity("list changes: %d oldest dropped untold, over %d waiting", n, listChangesMax)
 		f.Changes = f.Changes[n:]
 	}
-	return writeListsFile(ListChangesPath(), f)
+	return state.SaveRecord(ListChangesPath(), f)
 }
 
 // quietAt is when each owner's changes have been quiet for quiet: its
@@ -178,7 +175,7 @@ func TakeQuietListChanges(quiet time.Duration, now time.Time) ([]ListChange, err
 	if len(kept) == 0 {
 		err = os.Remove(ListChangesPath())
 	} else {
-		err = writeListsFile(ListChangesPath(), listChangesFile{Changes: kept})
+		err = state.SaveRecord(ListChangesPath(), listChangesFile{Changes: kept})
 	}
 	if err != nil {
 		return nil, err

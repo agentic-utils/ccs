@@ -361,27 +361,14 @@ const (
 // LoadPRWatchState is the watcher's last record; ok is false when there's
 // none (it hasn't run, or the file is unreadable).
 func LoadPRWatchState() (s PRWatchState, ok bool) {
-	b, err := os.ReadFile(PRWatchStatePath())
-	if err != nil || json.Unmarshal(b, &s) != nil || s.PRs == nil {
+	if state.ReadRecord(PRWatchStatePath(), &s) != nil || s.PRs == nil {
 		return PRWatchState{}, false
 	}
 	return s, true
 }
 
 func SavePRWatchState(s PRWatchState) error {
-	data, err := json.MarshalIndent(s, "", " ")
-	if err != nil {
-		return err
-	}
-	path := PRWatchStatePath()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	tmp := fmt.Sprintf("%s.%d.tmp", path, os.Getpid())
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return state.SaveRecord(PRWatchStatePath(), s)
 }
 
 // LockPRWatch takes the single-instance lock, held until the process exits.
@@ -2577,42 +2564,31 @@ func WithClaims(f func(c *ClaimsFile) bool) error {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		return err
 	}
-	c := LoadClaims()
+	c, err := readClaims()
+	if state.Unreadable(err) {
+		return err
+	}
 	if !f(&c) {
 		return nil
 	}
-	data, err := json.MarshalIndent(c, "", " ")
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "claims-*.tmp")
-	if err != nil {
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
-		return err
-	}
-	tmp.Close()
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		os.Remove(tmp.Name())
-		return err
-	}
-	return nil
+	return state.SaveRecord(path, c)
 }
 
 // LoadClaims reads the claims without the lock (a reader sees the old or the
 // new file, never half of one).
 func LoadClaims() ClaimsFile {
+	c, _ := readClaims()
+	return c
+}
+
+// readClaims is LoadClaims saying why the claims couldn't be read.
+func readClaims() (ClaimsFile, error) {
 	var c ClaimsFile
-	if b, err := os.ReadFile(ClaimsPath()); err == nil {
-		json.Unmarshal(b, &c)
-	}
+	err := state.ReadRecord(ClaimsPath(), &c)
 	if c.Claims == nil {
 		c.Claims = map[string][]PRClaim{}
 	}
-	return c
+	return c, err
 }
 
 // ParentPID is pid's parent, 0 when unknown. Stubbed in tests.
@@ -4822,8 +4798,8 @@ func withNudgeState(f func(s *nudgeState) bool) error {
 		return err
 	}
 	var s nudgeState
-	if b, err := os.ReadFile(NudgesPath()); err == nil {
-		json.Unmarshal(b, &s)
+	if err := state.ReadRecord(NudgesPath(), &s); state.Unreadable(err) {
+		return err
 	}
 	if s.Sent == nil {
 		s.Sent = map[string]*nudgeSent{}
@@ -4831,25 +4807,7 @@ func withNudgeState(f func(s *nudgeState) bool) error {
 	if !f(&s) {
 		return nil
 	}
-	data, err := json.MarshalIndent(s, "", " ")
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, "nudges-*.tmp")
-	if err != nil {
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
-		return err
-	}
-	tmp.Close()
-	if err := os.Rename(tmp.Name(), NudgesPath()); err != nil {
-		os.Remove(tmp.Name())
-		return err
-	}
-	return nil
+	return state.SaveRecord(NudgesPath(), s)
 }
 
 // DeliverySnapshot returns false while the watcher is publishing. Older

@@ -13,7 +13,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/agentic-utils/ccs/internal/github"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
 )
@@ -65,14 +64,12 @@ func withWaits(now time.Time, f func(w map[string]waitMark) bool) error {
 			delete(w, id)
 		}
 	}
-	return github.WriteJSON(path, w)
+	return state.SaveRecord(path, w)
 }
 
 func readWaits() map[string]waitMark {
 	w := map[string]waitMark{}
-	if data, err := os.ReadFile(waitsPath()); err == nil {
-		json.Unmarshal(data, &w)
-	}
+	state.ReadRecord(waitsPath(), &w)
 	if w == nil {
 		w = map[string]waitMark{}
 	}

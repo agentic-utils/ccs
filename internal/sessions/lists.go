@@ -262,11 +262,16 @@ func legacyTodos() (ListsFile, bool) {
 // old or the new file, never half of one). With no lists.json yet, the
 // todos.json of the first release stands in.
 func LoadLists() ListsFile {
+	f, _ := readLists()
+	return f
+}
+
+// readLists is LoadLists saying why lists.json couldn't be read
+// (state.ReadRecord).
+func readLists() (ListsFile, error) {
 	var f ListsFile
-	data, err := os.ReadFile(ListsPath())
-	if err == nil {
-		json.Unmarshal(data, &f)
-	} else if errors.Is(err, os.ErrNotExist) {
+	err := state.ReadRecord(ListsPath(), &f)
+	if _, serr := os.Stat(ListsPath()); errors.Is(serr, os.ErrNotExist) {
 		f, _ = legacyTodos()
 	}
 	if f.Sessions == nil {
@@ -289,7 +294,7 @@ func LoadLists() ListsFile {
 	restoreBlockers(&f)
 	restoreNotes(&f)
 	f.fillOwners()
-	return f
+	return f, err
 }
 
 // fillOwners gives lists with no owner id (only ever changed by a session
@@ -366,7 +371,10 @@ func WithLists(f func(l *ListsFile) bool) error {
 		return err
 	}
 	defer unlock()
-	lf := LoadLists()
+	lf, rerr := readLists()
+	if state.Unreadable(rerr) {
+		return rerr
+	}
 	changed := f(&lf)
 	if swept := lf.sweepBlockers(time.Now(), nil); !changed && !swept {
 		return nil
@@ -383,8 +391,15 @@ func WithLists(f func(l *ListsFile) bool) error {
 			delete(lf.Sessions, k)
 		}
 	}
-	if err := writeListsFile(path, lf); err != nil {
+	if err := state.SaveRecord(path, lf); err != nil {
 		return err
+	}
+	if rerr != nil { // damaged: what follows drops the lost items' blockers and notes
+		for _, p := range []string{BlockersPath(), NotesPath()} {
+			if err := state.KeepCopy(p); err != nil {
+				state.LogActivity("%s: no copy kept: %v", filepath.Base(p), err)
+			}
+		}
 	}
 	saveBlockers(lf)
 	saveNotes(lf)
@@ -392,29 +407,6 @@ func WithLists(f func(l *ListsFile) bool) error {
 		if err := appendListChanges(lf.changes); err != nil {
 			state.LogActivity("list changes: %d not kept for their notice: %v", len(lf.changes), err)
 		}
-	}
-	return nil
-}
-
-// writeListsFile writes v as JSON to path through a unique temp file.
-func writeListsFile(path string, v any) error {
-	data, err := json.MarshalIndent(v, "", " ")
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "lists-*.tmp")
-	if err != nil {
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
-		return err
-	}
-	tmp.Close()
-	if err := os.Rename(tmp.Name(), path); err != nil {
-		os.Remove(tmp.Name())
-		return err
 	}
 	return nil
 }

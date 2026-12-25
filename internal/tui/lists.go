@@ -204,8 +204,10 @@ func newListDetail(lead string, t sessions.Item) *listDetail {
 // as one of the done items below; a done item's lines stay all grey. Every line starts with the cursor's two columns: while highlighted,
 // "› " on the first and a "│" down the rest, so the whole item reads as the
 // highlighted one, without colour too, among others drawn in full; else
-// blank. The text is bold while highlighted. An item takes the same lines
-// highlighted or not. linkLine is the line its link is on, -1 for none.
+// blank. The text is bold while highlighted. Its notes, the session's
+// working detail, are drawn only while highlighted, dim and last, so the
+// lines above them stay where they were; otherwise a dim notesMark after its
+// text says there are some. linkLine is the line its link is on, -1 for none.
 func expandItem(d *listDetail, width int, cur bool) (lines []string, linkLine int) {
 	t := d.item
 	width = max(width, 12)
@@ -222,6 +224,13 @@ func expandItem(d *listDetail, width int, cur bool) (lines []string, linkLine in
 			lead = d.lead
 		}
 		body = append(body, lead+style+l+"\033[39m")
+	}
+	if !cur && t.Notes != "" {
+		if last := len(body) - 1; ansi.StringWidth(body[last]+notesMark) <= textW {
+			body[last] += "\033[90m" + notesMark + "\033[39m"
+		} else {
+			body = append(body, strings.Repeat(" ", indent)+"\033[90m"+strings.TrimPrefix(notesMark, " · ")+"\033[39m")
+		}
 	}
 	for _, l := range body {
 		if cur {
@@ -262,6 +271,9 @@ func expandItem(d *listDetail, width int, cur bool) (lines []string, linkLine in
 			notes = append(notes, detailNote{"reason:", t.CancelReason, ""})
 		}
 	}
+	if cur && t.Notes != "" {
+		notes = append(notes, detailNote{"notes", t.Notes, detailDim})
+	}
 	for _, n := range notes {
 		lines = append(lines, n.lines(pad, noteW, open)...)
 	}
@@ -278,36 +290,45 @@ func expandItem(d *listDetail, width int, cur bool) (lines []string, linkLine in
 	return lines, linkLine
 }
 
-// itemKey is everything expandItem draws an open item from, so an item that
+// notesMark follows the text of an item whose notes aren't drawn.
+const notesMark = " · notes"
+
+// itemKey is everything expandItem draws an open item that isn't
+// highlighted from, and its notes, which set how much taller it gets, so an item that
 // reads differently (a session that stopped, a blocker that ran out) is
 // drawn again.
-type itemKey struct{ lead, text, link, assignee, blocked string }
+type itemKey struct {
+	lead, text, link, assignee, blocked, notes string
+}
 
-// itemLines is an open item drawn in full, not highlighted.
+// itemLines is an open item drawn in full, not highlighted; more is how many
+// more lines it takes highlighted, its notes showing.
 type itemLines struct {
 	lines []string
 	link  int
+	more  int
 }
 
 // openItemLines is expandItem for an open item that isn't highlighted, kept
 // while the popup shows it at this width: a list tab draws all its open
 // items in full, so a long list would otherwise be wrapped again on every
 // frame and key.
-func (p *listPopup) openItemLines(d *listDetail, width int) ([]string, int) {
-	if p == nil {
-		return expandItem(d, width, false)
-	}
+func (p *listPopup) openItemLines(d *listDetail, width int) itemLines {
 	if p.drawn == nil || p.drawnWidth != width {
 		p.drawn, p.drawnWidth = map[itemKey]itemLines{}, width
 	}
 	t := d.item
-	k := itemKey{d.lead, t.Text, t.Link, t.Assignee, t.BlockedText(time.Now())}
+	k := itemKey{d.lead, t.Text, t.Link, t.Assignee, t.BlockedText(time.Now()), t.Notes}
 	e, ok := p.drawn[k]
 	if !ok {
 		e.lines, e.link = expandItem(d, width, false)
+		if t.Notes != "" {
+			cur, _ := expandItem(d, width, true)
+			e.more = max(len(cur)-len(e.lines), 0)
+		}
 		p.drawn[k] = e
 	}
-	return e.lines, e.link
+	return e
 }
 
 // detailDim is an expanded item's field labels, and the whole of a done

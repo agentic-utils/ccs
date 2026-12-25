@@ -19,7 +19,7 @@ import (
 var listTools = []map[string]any{
 	{
 		"name":        "list_items",
-		"description": "Read one of your lists (todos unless you name another, such as ideas): each item with its id, open items first, then counts of the done and the cancelled ones, and the names of your other lists. As an orchestrator, keep your plan and loose ends on your todos list, not in your head. Pass session to read another session's lists by name; anyone may read any list. As an orchestrator, pass tree to see your whole tree's work too: after your own list, the open items on that list of every session below you (your children, their children..., running or closed), grouped by session, each with its id, link and assignee; act on one with list_done, list_cancel or list_edit, passing its session. Lists are kept by session name, so they survive /clear, a restart and a /rename.",
+		"description": "Read one of your lists (todos unless you name another, such as ideas): each item with its id and, in full, its notes, open items first, then counts of the done and the cancelled ones, and the names of your other lists. As an orchestrator, keep your plan and loose ends on your todos list, not in your head. Pass session to read another session's lists by name; anyone may read any list. As an orchestrator, pass tree to see your whole tree's work too: after your own list, the open items on that list of every session below you (your children, their children..., running or closed), grouped by session, each with its id, link and assignee, and whether it has notes (read them with session); act on one with list_done, list_cancel or list_edit, passing its session. Lists are kept by session name, so they survive /clear, a restart and a /rename.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -33,11 +33,12 @@ var listTools = []map[string]any{
 	},
 	{
 		"name":        "list_add",
-		"description": "Add an item to one of your lists (todos unless you name another; a new name makes the list, at most 10 a session), or, with session, to a list of a session you're above (your child's, its child's...). Returns its id. Only a session and the sessions above it may change its lists. Lists are kept by sessions only: ccs shows them to the user but doesn't change them, so the user asks the session. When another session changes a list (you, or an assignee ticking its item), the owner is sent one automatic notice once nobody has changed its lists for 5 seconds, and an item's assignee hears of changes to its item; a session that isn't running sees them when it next reads the list.",
+		"description": "Add an item to one of your lists: text is a short title a person can read, notes your own working detail (todos unless you name another; a new name makes the list, at most 10 a session), or, with session, to a list of a session you're above (your child's, its child's...). Returns its id. Only a session and the sessions above it may change its lists. Lists are kept by sessions only: ccs shows them to the user but doesn't change them, so the user asks the session. When another session changes a list (you, or an assignee ticking its item), the owner is sent one automatic notice once nobody has changed its lists for 5 seconds, and an item's assignee hears of changes to its item; a session that isn't running sees them when it next reads the list.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"text":       map[string]any{"type": "string", "description": "the item, one line (at most 500 characters)"},
+				"text":       map[string]any{"type": "string", "description": "the item's title: one plain sentence saying what will be done or checked, and for what, at most 120 characters (longer is refused). A person reads it at a glance in ccs without having followed the work, so no commit ids, Slack ids or timestamps, and no bare PR number in place of what the PR does; the detail goes in notes. Bad: \"infra#12, #15 and app-values#40: approved, clean at 15:35, Sam merges #12 then #40\". Good: \"Confirm the three registry changes go live after Sam merges them\""},
+				"notes":      map[string]any{"type": "string", "description": notesText},
 				"link":       map[string]any{"type": "string", "description": "a PR or ticket address it's about"},
 				"assignee":   map[string]any{"type": "string", "description": "the session doing it, by name (usually a child of yours); it may tick this item done itself"},
 				"blocked_by": blockedByProp,
@@ -77,12 +78,13 @@ var listTools = []map[string]any{
 	},
 	{
 		"name":        "list_edit",
-		"description": "Change an item: its text, link, assignee or what blocks it (those you give; an empty link or assignee clears it, and blocked_by [] unblocks it). Mark a todo blocked when it can't move until something else happens (another item, a PR, a reviewer), so it isn't counted as work you're sitting on. Only the list's session and the sessions above it may.",
+		"description": "Change an item: its text (the title), notes, link, assignee or what blocks it (those you give; empty notes, link or assignee clears it, and blocked_by [] unblocks it). Mark a todo blocked when it can't move until something else happens (another item, a PR, a reviewer), so it isn't counted as work you're sitting on. Only the list's session and the sessions above it may.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"id":         map[string]any{"type": "integer", "description": "the item's id"},
-				"text":       map[string]any{"type": "string", "description": "its new text"},
+				"text":       map[string]any{"type": "string", "description": "its new title, written as list_add's text is: one plain sentence for a person, at most 120 characters, the detail in notes"},
+				"notes":      map[string]any{"type": "string", "description": "its new notes, replacing the old ones whole; empty clears them. " + notesText},
 				"link":       map[string]any{"type": "string", "description": "its new link; empty clears it"},
 				"assignee":   map[string]any{"type": "string", "description": "its new assignee; empty clears it"},
 				"blocked_by": blockedByProp,
@@ -108,7 +110,10 @@ var listTools = []map[string]any{
 }
 
 // blockedByProp is list_add's and list_edit's blocked_by.
-var blockedByProp = map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "what the item waits on, so it doesn't count as work to do now: \"#3\" (an open item on the same list), \"name#3\" (an open item on session name's todos, e.g. a reviewer's or your parent's), a PR address (https://github.com/owner/repo/pull/N), or a few words for a wait outside ccs (\"reviewer approval\"). Each clears itself: an item when it's ticked, cancelled or dropped, a PR when it merges or closes, words after 7 days (set them again if still true); you're told when one clears. On list_edit it replaces the item's blockers; [] clears them. While every open todo of yours is blocked, triage calls you waiting_on_external and ccs watch neither reports you stalled nor nudges you"}
+var blockedByProp = map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "what the item waits on, so it doesn't count as work to do now: \"#3\" (an open item on the same list), \"name#3\" (an open item on session name's todos, e.g. a reviewer's or your parent's), a PR address (https://github.com/owner/repo/pull/N), or a few plain words, at most 80 characters, on who or what is awaited outside ccs, with the detail in notes (bad: \"C0123 thread 1700000000.0001, S. to ack 4f2a9c1 after 15:35\"; good: \"Sam's approval of the registry change\"). Each clears itself: an item when it's ticked, cancelled or dropped, a PR when it merges or closes, words after 7 days (set them again if still true); you're told when one clears. On list_edit it replaces the item's blockers; [] clears them. While every open todo of yours is blocked, triage calls you waiting_on_external and ccs watch neither reports you stalled nor nudges you"}
+
+// notesText is what notes are for, in list_add's and list_edit's schema.
+const notesText = "your working detail behind the title, for you after a compaction or restart: ids, commits, steps, thread links, times; line breaks are kept, at most 4000 characters. list_items gives it back in full; the user sees it only under the item they highlight"
 
 var (
 	listProp    = map[string]any{"type": "string", "description": "which list: todos (the default), ideas, or any short lower-case name"}
@@ -150,6 +155,7 @@ type listArgs struct {
 	IncludeDone  bool      `json:"include_done"`
 	Tree         bool      `json:"tree"`
 	Text         *string   `json:"text"`
+	Notes        *string   `json:"notes"`
 	Link         *string   `json:"link"`
 	Assignee     *string   `json:"assignee"`
 	ID           int       `json:"id"`
@@ -201,7 +207,7 @@ func listCall(name string, raw json.RawMessage, now time.Time) (string, error) {
 		if a.Text == nil {
 			return "", errors.New("text is required")
 		}
-		t, err := sessions.AddItem(actor, owner, *a.Text, deref(a.Link), deref(a.Assignee), now, derefList(a.BlockedBy)...)
+		t, err := sessions.AddItemWith(actor, owner, sessions.ItemChange{Text: a.Text, Notes: a.Notes, Link: a.Link, Assignee: a.Assignee, BlockedBy: a.BlockedBy}, now)
 		if err != nil {
 			return "", err
 		}
@@ -223,7 +229,7 @@ func listCall(name string, raw json.RawMessage, now time.Time) (string, error) {
 		}
 		return fmt.Sprintf("cancelled #%d on %s's %s: %s", t.ID, owner.Name, kind, itemLine(t, now)), nil
 	case "list_edit":
-		t, err := sessions.EditItem(actor, owner, a.ID, sessions.ItemChange{Text: a.Text, Link: a.Link, Assignee: a.Assignee, BlockedBy: a.BlockedBy})
+		t, err := sessions.EditItem(actor, owner, a.ID, sessions.ItemChange{Text: a.Text, Notes: a.Notes, Link: a.Link, Assignee: a.Assignee, BlockedBy: a.BlockedBy})
 		if err != nil {
 			return "", err
 		}
@@ -238,24 +244,28 @@ func listCall(name string, raw json.RawMessage, now time.Time) (string, error) {
 	return "", fmt.Errorf("unknown tool %q", name)
 }
 
-func derefList(s *[]string) []string {
-	if s == nil {
-		return nil
+// itemLine is itemTitle, saying "has notes" when it has some: for a tool's
+// answer and the tree, where the notes themselves would be too much.
+func itemLine(t sessions.Item, now time.Time) string {
+	if t.Notes == "" {
+		return itemTitle(t, now)
 	}
-	return *s
+	return itemTitle(t, now) + " · has notes"
 }
 
-func deref(s *string) string {
-	if s == nil {
-		return ""
+// itemFull is itemTitle with its notes in full under it, each line indented
+// past the items' ids, so none reads as an item.
+func itemFull(t sessions.Item, now time.Time) string {
+	if t.Notes == "" {
+		return itemTitle(t, now)
 	}
-	return *s
+	return itemTitle(t, now) + "\n      notes: " + strings.ReplaceAll(t.Notes, "\n", "\n        ")
 }
 
-// itemLine is one item as the tools print it: ☐, ☒ or ⊘ (Item.Box), its
+// itemTitle is one item as the tools print it: ☐, ☒ or ⊘ (Item.Box), its
 // text, then its assignee, link and, once closed, when, by whom when known
 // and a cancel's reason.
-func itemLine(t sessions.Item, now time.Time) string {
+func itemTitle(t sessions.Item, now time.Time) string {
 	parts := []string{t.Box() + " " + t.Text}
 	if t.Assignee != "" {
 		parts = append(parts, "→ "+t.Assignee)
@@ -314,7 +324,7 @@ func listsText(owner string, s *sessions.SessionLists, kind string, all, withDon
 			if !t.Open() && !withDone {
 				continue
 			}
-			fmt.Fprintf(&b, "  #%d %s\n", t.ID, itemLine(t, now))
+			fmt.Fprintf(&b, "  #%d %s\n", t.ID, itemFull(t, now))
 		}
 		if open == 0 && (done+cancelled == 0 || !withDone) {
 			b.WriteString("  (nothing open)\n")

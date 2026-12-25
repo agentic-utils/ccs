@@ -25,8 +25,15 @@ import (
 
 // Item is one entry on a list.
 type Item struct {
-	ID       int       `json:"id"` // unique within its list, never reused while the list exists
-	Text     string    `json:"text"`
+	ID int `json:"id"` // unique within its list, never reused while the list exists
+	// Text is its title: one plain sentence a person can read without having
+	// followed the work, at most itemTitleMax runes when set (one written
+	// before that limit, or marked "(from <name>)" by a move, may be longer).
+	Text string `json:"text"`
+	// Notes is the session's working detail behind the title (ids, commits,
+	// steps, thread links), several lines if need be. list_items gives it
+	// back in full; ccs draws it only under the highlighted item in ^O.
+	Notes    string    `json:"notes,omitempty"`
 	Link     string    `json:"link,omitempty"`     // a PR or ticket address
 	Assignee string    `json:"assignee,omitempty"` // a child session's name
 	Created  time.Time `json:"created"`
@@ -203,7 +210,8 @@ type ListsFile struct {
 const (
 	// DefaultList is the list a call naming none is about.
 	DefaultList  = "todos"
-	itemTextMax  = 500                // runes in an item's text
+	itemTitleMax = 120                // runes in an item's text, when it's set
+	itemNotesMax = 4000               // runes in its notes
 	itemLinkMax  = 2048               // bytes in its link
 	listItemsMax = 500                // items in one list, done ones included
 	listsMax     = 10                 // lists one session may have
@@ -278,6 +286,7 @@ func LoadLists() ListsFile {
 		}
 	}
 	restoreBlockers(&f)
+	restoreNotes(&f)
 	return f
 }
 
@@ -337,6 +346,7 @@ func WithLists(f func(l *ListsFile) bool) error {
 		return err
 	}
 	saveBlockers(lf)
+	saveNotes(lf)
 	if len(lf.changes) > 0 {
 		if err := appendListChanges(lf.changes); err != nil {
 			state.LogActivity("list changes: %d not kept for their notice: %v", len(lf.changes), err)
@@ -428,20 +438,46 @@ func mayChange(a ListActor, owner string, s *SessionLists, parents ParentsFile) 
 
 // ItemChange is one change to an item: the fields given replace its own.
 type ItemChange struct {
-	Text, Link, Assignee *string
+	Text, Notes, Link, Assignee *string
 	// BlockedBy replaces its blockers (ParseBlocker's forms); empty clears them.
 	BlockedBy *[]string
 }
 
 // cleanItemText is an item's text as kept: cleaned of escapes and control
-// characters, on one line, trimmed; refused when empty or too long.
+// characters, on one line, trimmed; refused when empty. Its length is
+// checkTitle's, only when it's new.
 func cleanItemText(s string) (string, error) {
 	s = strings.Join(strings.Fields(transcript.CleanText(s)), " ")
 	if s == "" {
 		return "", errors.New("text is empty")
 	}
-	if n := utf8.RuneCountInString(s); n > itemTextMax {
-		return "", fmt.Errorf("text is %d characters, over %d: keep an item to a line and put the detail behind its link", n, itemTextMax)
+	return s, nil
+}
+
+// checkTitle refuses a new text over itemTitleMax: never cut, so nothing is
+// lost without the session knowing.
+func checkTitle(s string) error {
+	if n := utf8.RuneCountInString(s); n > itemTitleMax {
+		return fmt.Errorf("text is %d characters, over %d: make it one plain sentence saying what will be done and for what, and put the detail (ids, commits, steps, times) in notes", n, itemTitleMax)
+	}
+	return nil
+}
+
+// cleanItemNotes is an item's notes as kept: cleaned as its text is, but
+// with their line breaks (at most one blank line in a row), tabs as spaces;
+// "" stays "", and too long is refused, never cut.
+func cleanItemNotes(s string) (string, error) {
+	var out []string
+	for _, l := range strings.Split(strings.ReplaceAll(transcript.CleanText(s), "\t", "    "), "\n") {
+		l = strings.TrimRight(l, " ")
+		if l == "" && (len(out) == 0 || out[len(out)-1] == "") {
+			continue
+		}
+		out = append(out, l)
+	}
+	s = strings.TrimSpace(strings.Join(out, "\n"))
+	if n := utf8.RuneCountInString(s); n > itemNotesMax {
+		return "", fmt.Errorf("notes are %d characters, over %d: keep what you need to carry on, and link the rest", n, itemNotesMax)
 	}
 	return s, nil
 }
@@ -480,6 +516,13 @@ func (c ItemChange) clean() (ItemChange, error) {
 		}
 		out.Text = &s
 	}
+	if c.Notes != nil {
+		s, err := cleanItemNotes(*c.Notes)
+		if err != nil {
+			return out, err
+		}
+		out.Notes = &s
+	}
 	if c.Link != nil {
 		s, err := cleanItemLink(*c.Link)
 		if err != nil {
@@ -499,13 +542,20 @@ func (c ItemChange) clean() (ItemChange, error) {
 
 // blockers is c's BlockedBy parsed, checked against the item's own list l
 // (self its id, 0 when new) and the other sessions' lists; nil when unset.
-func (c ItemChange) blockers(l *List, self int, now time.Time) (*[]Blocker, error) {
+// was is what blocks the item now: words among them are taken again however
+// long they are, since an edit has to repeat the blockers it keeps.
+func (c ItemChange) blockers(l *List, self int, was []Blocker, now time.Time) (*[]Blocker, error) {
 	if c.BlockedBy == nil {
 		return nil, nil
 	}
 	bs, err := ParseBlockers(*c.BlockedBy, now)
 	if err != nil {
 		return nil, err
+	}
+	for _, b := range bs {
+		if err := b.checkText(); err != nil && !slices.ContainsFunc(was, b.same) {
+			return nil, err
+		}
 	}
 	var others ListsFile
 	if slices.ContainsFunc(bs, func(b Blocker) bool { return b.Session != "" }) {
@@ -624,11 +674,24 @@ func doneBy(a ListActor) string {
 	return cmp.Or(a.Name, a.ID)
 }
 
-// AddItem puts an item on o's list, making the list if it has none.
-// blockedBy, when given, is what it waits on (ParseBlocker's forms).
+// AddItem is AddItemWith for an item with no notes. blockedBy, when given,
+// is what it waits on (ParseBlocker's forms).
 func AddItem(a ListActor, o ListOwner, text, link, assignee string, now time.Time, blockedBy ...string) (Item, error) {
-	c, err := ItemChange{Text: &text, Link: &link, Assignee: &assignee}.clean()
+	return AddItemWith(a, o, ItemChange{Text: &text, Link: &link, Assignee: &assignee, BlockedBy: &blockedBy}, now)
+}
+
+// AddItemWith puts an item with c's fields on o's list, making the list if
+// it has none.
+func AddItemWith(a ListActor, o ListOwner, c ItemChange, now time.Time) (Item, error) {
+	blockedBy := c.BlockedBy
+	if c.Text == nil {
+		return Item{}, errors.New("text is empty")
+	}
+	c, err := c.clean()
 	if err != nil {
+		return Item{}, err
+	}
+	if err := checkTitle(*c.Text); err != nil {
 		return Item{}, err
 	}
 	var added Item
@@ -637,12 +700,17 @@ func AddItem(a ListActor, o ListOwner, text, link, assignee string, now time.Tim
 			return fmt.Errorf("%s's %s list has %d items, the most it can: drop or tick some first", o.Name, o.kind(), len(l.Items))
 		}
 		l.Next = max(l.Next, 1)
-		added = Item{ID: l.Next, Text: *c.Text, Link: *c.Link, Assignee: *c.Assignee, Created: now.UTC()}
-		if len(blockedBy) > 0 {
-			bs, err := ItemChange{BlockedBy: &blockedBy}.blockers(l, added.ID, now)
-			if err != nil {
-				return err
+		added = Item{ID: l.Next, Text: *c.Text, Created: now.UTC()}
+		for to, from := range map[*string]*string{&added.Notes: c.Notes, &added.Link: c.Link, &added.Assignee: c.Assignee} {
+			if from != nil {
+				*to = *from
 			}
+		}
+		bs, err := ItemChange{BlockedBy: blockedBy}.blockers(l, added.ID, nil, now)
+		if err != nil {
+			return err
+		}
+		if bs != nil {
 			added.BlockedBy = *bs
 		}
 		l.Next++
@@ -726,7 +794,9 @@ func CancelItem(a ListActor, o ListOwner, id int, reason string, now time.Time) 
 	return got, err
 }
 
-// EditItem changes item id's text, link, assignee or blockers (those given).
+// EditItem changes item id's text, notes, link, assignee or blockers (those
+// given). Only a text or words it changes are held to their length, so an
+// item from before the limits can still be edited.
 func EditItem(a ListActor, o ListOwner, id int, c ItemChange) (Item, error) {
 	blockedBy := c.BlockedBy
 	c, err := c.clean()
@@ -734,8 +804,8 @@ func EditItem(a ListActor, o ListOwner, id int, c ItemChange) (Item, error) {
 		return Item{}, err
 	}
 	c.BlockedBy = blockedBy
-	if c.Text == nil && c.Link == nil && c.Assignee == nil && c.BlockedBy == nil {
-		return Item{}, errors.New("nothing to change: give text, link, assignee or blocked_by")
+	if c.Text == nil && c.Notes == nil && c.Link == nil && c.Assignee == nil && c.BlockedBy == nil {
+		return Item{}, errors.New("nothing to change: give text, notes, link, assignee or blocked_by")
 	}
 	now := time.Now()
 	var got Item
@@ -746,7 +816,12 @@ func EditItem(a ListActor, o ListOwner, id int, c ItemChange) (Item, error) {
 		}
 		was := *it
 		was.BlockedBy = slices.Clone(it.BlockedBy)
-		bs, err := c.blockers(l, id, now)
+		if c.Text != nil && *c.Text != it.Text {
+			if err := checkTitle(*c.Text); err != nil {
+				return err
+			}
+		}
+		bs, err := c.blockers(l, id, it.BlockedBy, now)
 		if err != nil {
 			return err
 		}
@@ -758,6 +833,9 @@ func EditItem(a ListActor, o ListOwner, id int, c ItemChange) (Item, error) {
 		}
 		if c.Text != nil {
 			it.Text = *c.Text
+		}
+		if c.Notes != nil {
+			it.Notes = *c.Notes
 		}
 		if c.Link != nil {
 			it.Link = *c.Link

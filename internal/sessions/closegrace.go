@@ -3,11 +3,11 @@ package sessions
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/transcript"
@@ -490,7 +490,7 @@ func openTodos(name, id string) []Item {
 const movedBy = "ccs close"
 
 // MoveOpenTodos copies the open items on from's todos list to p's todos
-// (its text with "(from <from>)" added, its link and assignee kept) and
+// (its text with "(from <from>)" added, everything else it has kept) and
 // ticks the originals done by ccs close, under one lock, returning the
 // items as added. It stops, with an error, where p's list is full.
 func MoveOpenTodos(from, fromID string, p HandoverParent) ([]Item, error) {
@@ -531,7 +531,7 @@ func MoveOpenTodos(from, fromID string, p HandoverParent) ([]Item, error) {
 				break
 			}
 			dl.Next = max(dl.Next, 1)
-			t := Item{ID: dl.Next, Text: withFrom(it.Text, from), Link: it.Link, Assignee: it.Assignee, Created: now}
+			t := Item{ID: dl.Next, Text: withFrom(it.Text, from), Notes: it.Notes, Link: it.Link, Assignee: it.Assignee, Created: now, extra: maps.Clone(it.extra)}
 			dl.Next++
 			dl.Items = append(dl.Items, t)
 			it.Done, it.DoneBy = now, movedBy
@@ -622,16 +622,10 @@ func (m todoMove) repoint(lf *ListsFile, dl *List) {
 	}
 }
 
-// withFrom is text with " (from <name>)" added, cut so the whole stays
-// within itemTextMax.
-func withFrom(text, name string) string {
-	suffix := " (from " + name + ")"
-	room := itemTextMax - utf8.RuneCountInString(suffix)
-	if r := []rune(text); len(r) > room {
-		text = string(r[:max(room-1, 0)]) + "…"
-	}
-	return text + suffix
-}
+// withFrom is text with " (from <name>)" added, whole however long that
+// makes it: itemTitleMax holds only what a session writes, and a move must
+// neither fail nor lose text.
+func withFrom(text, name string) string { return text + " (from " + name + ")" }
 
 // TellSession sends the running Claude Code session with id an automatic
 // notice in ccs close's envelope.

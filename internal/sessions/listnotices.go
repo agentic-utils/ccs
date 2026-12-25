@@ -71,6 +71,16 @@ func editDetail(was, now Item) string {
 	if was.Text != now.Text {
 		parts = append(parts, fmt.Sprintf("%q -> %q", was.Text, now.Text))
 	}
+	if was.Notes != now.Notes {
+		what := "notes changed"
+		switch {
+		case was.Notes == "":
+			what = "notes added"
+		case now.Notes == "":
+			what = "notes cleared"
+		}
+		parts = append(parts, what) // not what they say: they're long, and list_items has them
+	}
 	if was.Link != now.Link {
 		parts = append(parts, "link "+orNone(was.Link)+" -> "+orNone(now.Link))
 	}

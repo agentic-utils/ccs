@@ -1450,8 +1450,8 @@ func (m model) linkText(l linkItem) string {
 }
 
 // linksShown is the ^O popup's links matching what's typed in it, by the
-// search's word rule over the text as shown, the group it's under and the
-// address.
+// search's word rule over the text as shown, the group it's under, the
+// address and a list item's notes, drawn or not.
 func (m model) linksShown() []linkItem {
 	terms := strings.Fields(strings.ToLower(m.linksInput.Value()))
 	if len(terms) == 0 {
@@ -1476,7 +1476,11 @@ func (m model) linksShown() []linkItem {
 	}
 	var out []linkItem
 	for _, l := range m.tabItems() {
-		if transcript.QueryMatches(strings.ToLower(l.group+" "+ansi.Strip(m.linkText(l))+" "+l.url), "", terms) {
+		notes := ""
+		if l.item != nil {
+			notes = l.item.item.Notes
+		}
+		if transcript.QueryMatches(strings.ToLower(l.group+" "+ansi.Strip(m.linkText(l))+" "+l.url+" "+notes), "", terms) {
 			out = append(out, l)
 		}
 	}
@@ -1514,6 +1518,7 @@ type linksLayout struct {
 	full                         [][]string
 	first, linkLine              []int
 	at                           int
+	pad                          int // blank rows under the list, on a list tab whose items have notes
 }
 
 // dispRows is shown's screen rows, and the first of each: each row, taking
@@ -1600,13 +1605,27 @@ func (m model) linksView() linksLayout {
 	l.shown = m.linksShown()
 	l.cur = min(max(m.linksCursor, 0), max(len(l.shown)-1, 0))
 	l.full, l.linkLine = make([][]string, len(l.shown)), make([]int, len(l.shown))
+	more, moreCur := 0, 0 // lines notes add: the most any item's would, and the highlighted one's
 	for i, it := range l.shown {
+		if it.item != nil && it.item.item.Open() && it.item.item.Notes != "" && m.listPop != nil {
+			n := m.listPop.openItemLines(it.item, l.width-1).more
+			more = max(more, n)
+			if i == l.cur {
+				moreCur = n
+			}
+		}
 		l.linkLine[i] = -1
 		switch { // the scrollbar's column kept free
 		case it.item != nil && i == l.cur:
 			l.full[i], l.linkLine[i] = expandItem(it.item, l.width-1, true)
 		case it.item != nil && it.item.item.Open():
-			l.full[i], l.linkLine[i] = m.listPop.openItemLines(it.item, l.width-1)
+			e := itemLines{}
+			if m.listPop == nil {
+				e.lines, e.link = expandItem(it.item, l.width-1, false)
+			} else {
+				e = m.listPop.openItemLines(it.item, l.width-1)
+			}
+			l.full[i], l.linkLine[i] = e.lines, e.link
 		case i == l.cur && m.prDetailRow(it): // Enter showed its details (prdetails.go)
 			l.full[i], l.linkLine[i] = m.expandPR(it, l.width-1)
 		}
@@ -1629,6 +1648,9 @@ func (m model) linksView() linksLayout {
 		l.start = last - l.rows + 1
 	}
 	l.end = min(l.start+l.rows, len(l.disp))
+	// As tall whichever item is highlighted, so the popup, centred on the
+	// screen, doesn't move as notes come and go under the cursor.
+	l.pad = max(min(len(l.disp)-moreCur+more, l.rows)-(l.end-l.start), 0)
 	return l
 }
 
@@ -1685,6 +1707,11 @@ func (m *model) pageLinks(dir int) {
 // cursor with it only as far as it takes to keep it in view: to the nearest
 // row wholly in view, else the one with most of its lines there.
 func (m *model) scrollLinksTo(start int) {
+	defer m.holdRow(m.linksCursor, func() linksLayout {
+		l := m.linksView()
+		l.start = min(max(start, 0), max(len(l.disp)-l.rows, 0))
+		return l
+	}())
 	l := m.linksView()
 	l.start = min(max(start, 0), max(len(l.disp)-l.rows, 0))
 	l.end = min(l.start+l.rows, len(l.disp))
@@ -1722,6 +1749,23 @@ func (m *model) scrollLinksTo(start int) {
 	m.linksTop = m.linksView().start
 }
 
+// holdRow, after the cursor moved from was by the mouse, keeps the row it is
+// on now where before drew it, as far as the list's ends allow: a list
+// item's notes are drawn only while it's highlighted, so the ones that went
+// from above it would otherwise pull the row from under the pointer.
+func (m *model) holdRow(was int, before linksLayout) {
+	i := m.linksCursor
+	if !isListTab(m.linksTab) || i == was || i >= len(before.first) {
+		return
+	}
+	at := before.first[i] - before.start
+	if at < 0 {
+		return
+	}
+	m.linksTop = max(m.linksView().at-at, 0)
+	m.linksTop = m.linksView().start
+}
+
 // openLinkAt moves the ^O popup's cursor to row i as Enter does and returns
 // its address to be opened, the popup staying open for the next. A list's
 // rows are read only: the cursor moves and nothing opens.
@@ -1733,6 +1777,7 @@ func (m *model) openLinkAt(i int) string {
 	if i != m.linksCursor {
 		m.linksSub = 0
 	}
+	defer m.holdRow(m.linksCursor, m.linksView())
 	m.linksCursor = i
 	m.linksTop = m.linksView().start
 	if isListTab(m.linksTab) {
@@ -1898,6 +1943,7 @@ func (m model) linkTabBody(l linksLayout) string {
 		b.WriteString("\033[90mno links match\033[0m\n")
 	}
 	if list {
+		b.WriteString(strings.Repeat("\n", l.pad))
 		hint := listChangeHint
 		if cur < len(shown) {
 			hint = listHint(shown[cur])

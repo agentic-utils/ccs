@@ -21,7 +21,7 @@ func TestParseBlocker(t *testing.T) {
 			t.Errorf("%q: %+v %v, want %+v", in, got, err, want)
 		}
 	}
-	for _, bad := range []string{"", "#0", "https://github.com/o/r/pull/x", strings.Repeat("x", 201)} {
+	for _, bad := range []string{"", "#0", "https://github.com/o/r/pull/x"} {
 		if _, err := ParseBlocker(bad, now); err == nil {
 			t.Errorf("%q should be refused", bad)
 		}

@@ -479,3 +479,46 @@ func TestAwayGoes(t *testing.T) {
 		t.Error("what needs you: its row on the ^T Y screen")
 	}
 }
+
+// A click puts the cursor on the row under the pointer, as it is drawn, and
+// one outside the rows leaves it.
+func TestAwayClick(t *testing.T) {
+	m := awayWorld(t)
+	for _, size := range [][2]int{{120, 60}, {120, 24}, {80, 24}} {
+		m.width, m.height = size[0], size[1]
+		s := awayBusy()
+		m.showAway(&s)
+		m.scrollAway(4)
+		screen := strings.Split(strip2(m.View()), "\n")
+		clicked := 0
+		for _, w := range s.Work {
+			y := slices.IndexFunc(screen, func(l string) bool { return strings.Contains(l, " "+w.Subject()+"  "+w.Facts()) })
+			if y < 0 {
+				continue // scrolled out, or left for a
+			}
+			clicked++
+			for _, at := range []int{y, y + 1} { // the subject, and the outcome under it
+				m.away.sel = "nothing"
+				if at == y+1 && !strings.Contains(screen[at], "→") {
+					continue // the outcome is below the edge
+				}
+				res, _ := m.Update(tea.MouseMsg{X: 30, Y: at, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+				n := res.(model)
+				if got, _ := n.awayAt(); !n.away.open || got.work.Subject() != w.Subject() || n.away.sel == "nothing" {
+					t.Errorf("%v: clicked %q, the cursor is on %q", size, w.Subject(), got.work.Subject())
+				}
+				m.away.sel = ""
+			}
+		}
+		if clicked == 0 {
+			t.Errorf("%v: no row on screen", size)
+		}
+		m.away.sel = "kept"
+		for _, p := range [][2]int{{0, size[1] / 2}, {30, 0}, {30, size[1] - 1}} {
+			res, _ := m.Update(tea.MouseMsg{X: p[0], Y: p[1], Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+			if n := res.(model); n.away.sel != "kept" {
+				t.Errorf("%v: a click at %v moved the cursor", size, p)
+			}
+		}
+	}
+}

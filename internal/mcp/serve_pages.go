@@ -54,7 +54,7 @@ a.card:active{border-color:var(--accent)}
 .card .reason{color:var(--dim);font-size:14px;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .card .said{margin-top:6px;font-size:15px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .tag{flex:1;font-size:13px;font-weight:600;color:var(--dim)}
-.need .name{margin-top:2px}
+.need .name{margin-top:2px;white-space:normal}
 .want{margin-top:4px;font-size:15px;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
 .do{margin-top:8px;color:var(--accent);font-size:15px;font-weight:600}
 .rows>div{padding:8px 0;border-top:1px solid var(--line)}.rows>div:first-child{border-top:0;padding-top:0}.rows>div:last-child{padding-bottom:0}

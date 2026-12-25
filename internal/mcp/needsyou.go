@@ -3,6 +3,7 @@ package mcp
 import (
 	"cmp"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -119,6 +120,9 @@ func (s *NeedSession) Need(now time.Time, running func() (tasks, subagents int),
 		switch {
 		case s.Live && s.IsHeld:
 			text = heldText(s.Held)
+			if n := transcript.LastSaid(s.Conv.Messages); n >= 0 && len(s.Held.Questions) == 1 && s.Conv.Messages[n].Role == "assistant" && leans(text) {
+				text = withContext(s.Conv.Messages[n].Text, text)
+			}
 			// Since the session began to wait: another ccs taking the
 			// prompt over holds it anew, which isn't a new question.
 			if s.Stat.Status != "waiting" || n.Since.IsZero() || s.Held.At.Before(n.Since) {
@@ -186,10 +190,24 @@ func heldText(h HeldPrompt) string {
 	return h.Tool + ": " + h.Summary
 }
 
-// lastQuestion is the sentence text ends by asking, without its markdown. A
-// very short one ("OK?") keeps the rest of its line.
+// lastQuestion is the sentence text ends by asking, without its markdown,
+// with the one before it when it leans on that (leans). A very short one
+// ("OK?") keeps the rest of its line.
 func lastQuestion(text string) string {
-	l := strings.NewReplacer("**", "", "`", "").Replace(LastLine(text))
+	line := cmp.Or(transcript.ClosingQuestion(text), LastLine(text))
+	before, q := splitLast(line)
+	if !leans(q) {
+		return q
+	}
+	if strings.TrimSpace(before) == "" {
+		before = text[:max(strings.LastIndex(text, line), 0)]
+	}
+	return withContext(before, q)
+}
+
+// splitLast splits line, less its markdown, before its last sentence.
+func splitLast(line string) (before, last string) {
+	l := strings.NewReplacer("**", "", "`", "").Replace(line)
 	l = strings.TrimLeft(l, "#>-* ")
 	from := 0
 	for i := 0; i+2 < len(l); i++ {
@@ -197,7 +215,36 @@ func lastQuestion(text string) string {
 			from = i + 2
 		}
 	}
-	return l[from:]
+	return l[:from], l[from:]
+}
+
+var leaning = regexp.MustCompile(`(?i)\b(it|this|that|these|those|them|both|either|go ahead|go on|carry on|proceed|continue|start|okay|ok|ready|happy|agree)\b`)
+
+// leans: the question q means nothing without what was said before it ("OK
+// to do that?"). A longer one says enough itself.
+func leans(q string) bool {
+	return strings.HasSuffix(strings.TrimRight(q, ")*_` "), "?") && len([]rune(q)) <= 60 && leaning.MatchString(q)
+}
+
+// withContext is q after the last sentence of said, the prose before it:
+// not code, a table or a bare link.
+func withContext(said, q string) string {
+	prose, code := "", false
+	for _, l := range strings.Split(said, "\n") {
+		l = strings.TrimSpace(l)
+		switch {
+		case strings.HasPrefix(l, "```"):
+			code = !code
+		case code, l == "", strings.HasPrefix(l, "|"), strings.HasPrefix(l, "http"), strings.Trim(l, "-*_=") == "":
+		default:
+			prose = l
+		}
+	}
+	if prose == "" {
+		return q
+	}
+	_, last := splitLast(prose)
+	return OneLine(last, 200) + " " + q
 }
 
 // StuckOn is what a hung turn is on: a command, another tool call, or nothing.

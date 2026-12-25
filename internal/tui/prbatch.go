@@ -74,12 +74,45 @@ func (m model) markCell(u string) string {
 	return " "
 }
 
-// markedText is " (3 marked)", "" with none.
+// markedText is " (3 marked)", "" with none, saying how many of them the
+// filter hides.
 func (m model) markedText() string {
 	if len(m.prMarks) == 0 {
 		return ""
 	}
-	return fmt.Sprintf(" (%d marked)", len(m.prMarks))
+	hidden := ""
+	if n := len(m.hiddenMarks()); n > 0 {
+		hidden = fmt.Sprintf(", %d hidden", n)
+	}
+	return fmt.Sprintf(" (%d marked%s)", len(m.prMarks), hidden)
+}
+
+// hiddenMarks is the marked PRs a filter hides, which are never merged: what
+// ^X M merges is what the user can see marked.
+func (m model) hiddenMarks() []string {
+	filter := ""
+	switch {
+	case len(m.prMarks) == 0:
+	case m.prScr != nil:
+		filter = m.prScr.filter.Value()
+	case m.linksOpen && m.linksTab == tabPRs:
+		filter = m.linksInput.Value()
+	}
+	if strings.TrimSpace(filter) == "" {
+		return nil
+	}
+	shown := map[string]bool{}
+	for _, it := range m.markRows() {
+		shown[it.url] = true
+	}
+	var out []string
+	for u := range m.prMarks {
+		if !shown[u] {
+			out = append(out, u)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // canMark: PRs can be marked where the user is.
@@ -145,7 +178,9 @@ func (m *model) setMark(u string) {
 	m.prMarks[u] = true
 }
 
-// markAllReady marks every ready PR shown, or unmarks them when they all are.
+// markAllReady marks every ready PR shown, or, with none left to mark,
+// unmarks every PR, those a filter hides too. What it did is always on
+// screen: the key line's count, else a note.
 func (m *model) markAllReady() {
 	var ready []string
 	for _, it := range m.markRows() {
@@ -153,27 +188,34 @@ func (m *model) markAllReady() {
 			ready = append(ready, it.url)
 		}
 	}
-	if len(ready) == 0 {
+	hidden := ""
+	if n := len(m.hiddenMarks()); n > 0 {
+		hidden = fmt.Sprintf(", %d of them hidden by the filter", n)
+	}
+	ready = slices.DeleteFunc(ready, func(u string) bool { return m.prMarks[u] })
+	switch {
+	case len(ready) == 0 && len(m.prMarks) == 0:
 		m.prActNote = "none of the PRs shown is ready to merge"
 		return
-	}
-	if !slices.ContainsFunc(ready, func(u string) bool { return !m.prMarks[u] }) {
-		for _, u := range ready {
-			delete(m.prMarks, u)
-		}
+	case len(ready) == 0:
+		m.prActNote = countOf(len(m.prMarks), "PR", "PRs") + " unmarked" + hidden
+		m.prMarks = nil
 		return
 	}
 	stats.Record("tui.pr_mark_all", stats.Key)
 	for _, u := range ready {
 		m.setMark(u)
 	}
+	if hidden != "" { // else the key line says it: ^X M merge 3 marked
+		m.prActNote = fmt.Sprintf("%s marked, %d in all%s: ^X M merges those shown, after asking", countOf(len(ready), "PR", "PRs"), len(m.prMarks), hidden)
+	}
 }
 
 // markHints is the marking keys, for the line over the PR action keys: ""
 // while nothing shown can be marked and nothing is.
 func (m model) markHints() string {
-	n := len(m.prMarks)
-	can := n > 0
+	n := len(m.prMarks) - len(m.hiddenMarks()) // what ^X M would merge
+	can := len(m.prMarks) > 0
 	unmarked := false // a ready one isn't marked, as markAllReady counts them
 	for _, it := range m.markRows() {
 		if ready, _ := github.MergeReady(m.prs[it.url]); !ready || it.disclosure {
@@ -189,13 +231,11 @@ func (m model) markHints() string {
 	}
 	mark, all, merge := "space", "^X A", "^X M"
 	switch {
-	case m.prScr != nil:
-		all = "M"
-		if m.prScr.pane { // there space reads a page on
-			mark = "m"
-		}
-	case m.popChord, m.needs != nil && !m.linksOpen && m.chordX:
+	case m.popChord, (m.prScr != nil || m.needs != nil && !m.linksOpen) && m.chordX:
 		all, merge = "A", "M"
+	}
+	if m.prScr != nil && m.prScr.pane { // there space reads a page on
+		mark = "m"
 	}
 	what := "mark"
 	if m.prMarks[m.prRow()] {
@@ -219,10 +259,15 @@ func (m *model) startBatch() tea.Cmd {
 		m.prActNote = "a PR action is still running: wait for it to finish"
 		return nil
 	}
+	hidden := m.hiddenMarks()
+	if len(hidden) == len(m.prMarks) {
+		m.prActNote = "nothing merged: the filter hides " + countOf(len(hidden), "marked PR", "marked PRs") + " (" + prNames(hidden) + "). Clear it to merge, or ^X A unmarks"
+		return nil
+	}
 	urls := make([]string, 0, len(m.prMarks))
 	add := func(items []linkItem) { // in the order listed
 		for _, it := range items {
-			if m.prMarks[it.url] && !slices.Contains(urls, it.url) {
+			if m.prMarks[it.url] && !slices.Contains(urls, it.url) && !slices.Contains(hidden, it.url) {
 				urls = append(urls, it.url)
 			}
 		}
@@ -237,7 +282,7 @@ func (m *model) startBatch() tea.Cmd {
 	}
 	var rest []string // marked, and gone from the list since: the plan says why
 	for u := range m.prMarks {
-		if !slices.Contains(urls, u) {
+		if !slices.Contains(urls, u) && !slices.Contains(hidden, u) {
 			rest = append(rest, u)
 		}
 	}
@@ -245,7 +290,13 @@ func (m *model) startBatch() tea.Cmd {
 	urls = append(urls, rest...)
 	b := &prBatch{urls: urls, shown: time.Now()}
 	m.prBatch, m.prMergesWait = b, nil
-	return func() tea.Msg { return prPlanMsg{b, prPlanMerges(urls)} }
+	return func() tea.Msg {
+		plan := prPlanMerges(urls)
+		for _, u := range hidden {
+			plan.Left = append(plan.Left, github.MergeLeft{URL: u, Why: "marked, but the filter hides it"})
+		}
+		return prPlanMsg{b, plan}
+	}
 }
 
 // applyPRPlan shows the question once GitHub has answered, unless the popup
@@ -339,7 +390,9 @@ func (m model) batchKey(k string) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			stats.Record("tui.pr_merge_marked", stats.Key)
-			clear(m.prMarks)
+			for _, u := range b.urls { // one the filter hid stays marked
+				delete(m.prMarks, u)
+			}
 			b.run = github.StartMerges(b.plan, prActMax)
 			activeMerges.Store(b.run)
 			m.readBatch(b)

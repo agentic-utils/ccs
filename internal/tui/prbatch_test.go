@@ -416,3 +416,48 @@ func TestMergeResultsNameTheQueued(t *testing.T) {
 		}
 	}
 }
+
+// A filter over marked PRs: a mark it hides is counted, never merged, and
+// the mark-all key clears it too, always saying what it did.
+func TestMarksTheFilterHides(t *testing.T) {
+	stubBoard(t, true)
+	stubPage(t)
+	asked := stubPlan(t)
+	m := openBoardKey(t, listModel(t))
+	wait := m.prs[boardWait] // a second ready one
+	wait.MergeState, wait.Review = "CLEAN", ""
+	m.prs[boardWait] = wait
+	filter := func(m model, s string) model {
+		m.prScr.filter.SetValue(s)
+		return m
+	}
+
+	m, _ = chord(m, "a")
+	if len(m.prMarks) != 2 || !strings.Contains(strip2(m.View()), "^X M merge 2 marked") {
+		t.Fatalf("^X A marks as in ^O, and says so: %v\n%s", m.prMarks, strip2(m.View()))
+	}
+	m = filter(m, "gadget")
+	if v := strip2(m.View()); !strings.Contains(v, "2 of 4 (2 marked, 1 hidden)") {
+		t.Errorf("the title counts what the filter shows and hides:\n%s", v)
+	}
+	m, cmd := chord(m, "m")
+	m = runCmd(t, m, cmd)
+	if !slices.Equal(*asked, []string{boardWait}) {
+		t.Errorf("only the mark on screen is asked about: %v", *asked)
+	}
+	if v := strip2(m.View()); !strings.Contains(v, "Left out:") || !strings.Contains(v, "the filter hides it") {
+		t.Errorf("the question names the hidden one as left out:\n%s", v)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+
+	m = filter(m, "sketch")
+	*asked = nil
+	m, cmd = chord(m, "m")
+	if cmd != nil || m.prBatch != nil || !strings.Contains(m.prActNote, "nothing merged: the filter hides 2 marked PRs") {
+		t.Errorf("with every mark hidden it says so: %q", m.prActNote)
+	}
+	m, _ = chord(m, "a")
+	if len(m.prMarks) != 0 || m.prActNote != "2 PRs unmarked, 2 of them hidden by the filter" {
+		t.Errorf("unmark all unmarks all: %v %q", m.prMarks, m.prActNote)
+	}
+}

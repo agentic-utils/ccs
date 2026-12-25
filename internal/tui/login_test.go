@@ -60,3 +60,50 @@ func TestUnansweredTurnIsMarked(t *testing.T) {
 		t.Error("an idle one waits for no answer")
 	}
 }
+
+// ^T Y lists the sessions a lapsed login stopped together, before the other
+// stuck ones, each saying what to do, and what is left once it works again.
+func TestLapsedLoginsOnNeedsScreen(t *testing.T) {
+	m := stuckModel(t)
+	at := time.Now().Add(-10 * time.Minute)
+	ts := at.UTC().Format(time.RFC3339Nano)
+	lapse := func(id string) {
+		i := m.indexOf(id)
+		c := m.items[i].conv
+		c.LoginLapsed, c.LastError, c.LastErrorTs, c.LastTimestamp, c.Pending = true, "authentication_failed", ts, ts, nil
+		m.items[i].conv = c
+		m.setStat(id, sessions.SessionStat{Status: "idle", Since: at})
+	}
+	lapse("works")
+	texts := func() (ids, text []string) {
+		for _, r := range m.needsRows() {
+			ids = append(ids, r.id)
+			if r.group == needsLogin {
+				text = append(text, r.text)
+			}
+		}
+		return ids, text
+	}
+	ids, text := texts()
+	if strings.Join(ids, ",") != "asks,works,hung,failed" {
+		t.Fatalf("order: %v", ids)
+	}
+	if len(text) != 1 || text[0] != "Login lapsed: run /login in its tab, then send it a message to carry on" {
+		t.Errorf("one: %q", text)
+	}
+	lapse("failed")
+	if _, text = texts(); len(text) != 2 || text[0] != text[1] || !strings.Contains(text[0], "in one of the 2 it stopped, then send each a message") {
+		t.Errorf("two on one login: %q", text)
+	}
+	if n := m.awayNeeds(); !strings.Contains(n, "2 sessions with a lapsed login · 1 session stuck") {
+		t.Errorf("the away popup counts them apart: %q", n)
+	}
+	m.openNeeds()
+	if h := strip2(m.needsHeading(200)); !strings.Contains(h, "2 logins lapsed") {
+		t.Errorf("heading %q", h)
+	}
+	m.items[m.indexOf("asks")].conv.LoginWorkedTs = time.Now().UTC().Format(time.RFC3339Nano)
+	if _, text = texts(); len(text) != 2 || !strings.HasPrefix(text[0], "Its login works again: send it a message") {
+		t.Errorf("once it works: %q", text)
+	}
+}

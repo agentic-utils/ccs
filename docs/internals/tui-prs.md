@@ -154,8 +154,8 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 
 ## Marking and merging several PRs: prbatch.go
 
-- `prbatch.go` - marking ready PRs and merging them after one question, in ^O's PRs tab and the PR screen.
-- Marks are `m.prMarks` (by address; dropped by `closePopup`, `closePRScreen`, `y`, and `takeActInfo` once a PR has ended), set only by a key: ^O Space on an empty filter or ^X Space (`markPR`: `github.MergeReady`, ready whatever ccs depends says; a note says why not), ^X A (`markAllReady` over `markRows`, the rows shown whose Status is ready; all marked already unmarks them)
+- `prbatch.go` - marking ready PRs and merging them after one question, in ^O's PRs tab, the PR screen and the needs-you screen (^T Y).
+- Marks are `m.prMarks` (by address; dropped by `closePopup` and `closePRScreen`, unless ^T Y is open under them, `closeNeeds`, `y`, and `takeActInfo` once a PR has ended), set only by a key: ^O Space on an empty filter or ^X Space (`markPR`: `github.MergeReady`, ready whatever ccs depends says; a note says why not), ^X A (`markAllReady` over `markRows`, the rows shown whose Status is ready; all marked already unmarks them)
 - the PR screen Space on the list (`m` too, and in the pane, where Space scrolls) and `M`.
 - `markCell` draws `*` in the column after the cursor's, `markedText` the count in the tab label and the screen's title, `markHints` the line over `prActHints` (which leaves M out while there are marks).
 - ^X M with marks (`prPopKey`, `startBatch`; refused while a PR action runs) opens `m.prBatch`, a popup over either (last in `overPopups`; `batchKey` owns the keyboard, ahead of the palette), in four phases: planning (`prPlanMerges`, off the UI goroutine, stubbed in tests; Esc drops it, and a plan for a closed popup is ignored), asking (see 1), running (see 2) and done (the results until Enter/Esc, behind the same grace).

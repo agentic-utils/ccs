@@ -1,10 +1,12 @@
 package tui
 
 import (
+	"slices"
 	"time"
 
 	"github.com/agentic-utils/ccs/internal/github"
 	"github.com/agentic-utils/ccs/internal/mcp"
+	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
@@ -64,7 +66,12 @@ func (m model) stuckText(c transcript.Conversation) string {
 	case mcp.NotStuck:
 		return ""
 	case mcp.StuckLogin:
-		return "Login expired: run /login in its tab, then send it a message to carry on"
+		for _, l := range m.loginLapses() {
+			if slices.Contains(l.IDs, c.SessionID) {
+				return loginText(l)
+			}
+		}
+		return loginText(sessions.LoginLapse{})
 	case mcp.StuckUnanswered:
 		return github.Capitalised(unansweredText(t.For))
 	case mcp.StuckHung:

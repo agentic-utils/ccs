@@ -8,10 +8,8 @@ import (
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
-// loginNote is the header's one note for lapsed logins: how many running
-// sessions one stopped and what to do, which only the user can. Once the
-// login works again, what is left is a message to each. "" when none lapsed.
-func (m model) loginNote() string {
+// loginLapses is the logins that stopped running sessions, nil for none.
+func (m *model) loginLapses() []sessions.LoginLapse {
 	var running []transcript.Conversation
 	lapsed := false
 	m.eachRunning(func(c transcript.Conversation) {
@@ -21,10 +19,29 @@ func (m model) loginNote() string {
 		}
 	})
 	if !lapsed { // the usual case: no account to look up
-		return ""
+		return nil
 	}
+	return sessions.LoginLapses(running)
+}
+
+// loginText is what to do about a session l stopped: one /login
+// brings back every session on that account, and each then needs a message.
+func loginText(l sessions.LoginLapse) string {
+	switch n := len(l.IDs); {
+	case l.Works:
+		return "Its login works again: send it a message to carry on"
+	case n > 1:
+		return fmt.Sprintf("Login lapsed: run /login in one of the %d it stopped, then send each a message to carry on", n)
+	}
+	return "Login lapsed: run /login in its tab, then send it a message to carry on"
+}
+
+// loginNote is the header's one note for lapsed logins: how many running
+// sessions one stopped and what to do, which only the user can. Once the
+// login works again, what is left is a message to each. "" when none lapsed.
+func (m model) loginNote() string {
 	out, back := 0, 0
-	for _, l := range sessions.LoginLapses(running) {
+	for _, l := range m.loginLapses() {
 		if l.Works {
 			back += len(l.IDs)
 		} else {

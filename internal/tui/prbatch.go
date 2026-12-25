@@ -18,9 +18,10 @@ import (
 	"github.com/agentic-utils/ccs/internal/stats"
 )
 
-// Marking ready PRs in ^O's PRs tab and on the PR screen (^G), and merging
-// the marked ones with one answer. Marks (m.prMarks, by address) last while
-// the popup or the screen is open; nothing is ever marked but by a key.
+// Marking ready PRs in ^O's PRs tab, on the PR screen (^G) and on the
+// needs-you screen (^T Y), and merging the marked ones with one answer. Marks
+// (m.prMarks, by address) last while the popup or the screen is open;
+// nothing is ever marked but by a key.
 // ^X M with marks opens a popup of its own (prBatch): it asks GitHub about
 // each (github.PlanMerges), lists what would merge, in order, and what is
 // left out, asks y/n, shows the run (github.StartMerges) and then its
@@ -81,16 +82,34 @@ func (m model) markedText() string {
 	return fmt.Sprintf(" (%d marked)", len(m.prMarks))
 }
 
+// canMark: PRs can be marked where the user is.
+func (m model) canMark() bool {
+	if m.linksOpen && m.prScr == nil {
+		return m.linksTab == tabPRs
+	}
+	return m.prScr != nil || m.needs != nil
+}
+
 // markRows is the rows the mark-all key looks at: those shown. None where
 // PRs can't be marked.
 func (m model) markRows() []linkItem {
-	if m.prScr != nil {
-		return m.prScreenRows()
-	}
-	if !m.linksOpen || m.linksTab != tabPRs {
+	switch {
+	case !m.canMark():
 		return nil
+	case m.prScr != nil:
+		return m.prScreenRows()
+	case m.linksOpen:
+		return m.linksShown()
 	}
-	return m.linksShown()
+	return m.needsPRs()
+}
+
+// dropMarks forgets the marks as ^O or the PR screen closes, unless the
+// needs-you screen is still open under it: they are its marks too.
+func (m *model) dropMarks() {
+	if m.needs == nil {
+		m.prMarks = nil
+	}
 }
 
 // markPR marks or unmarks the highlighted PR, or says why it can't be.
@@ -175,7 +194,7 @@ func (m model) markHints() string {
 		if m.prScr.pane { // there space reads a page on
 			mark = "m"
 		}
-	case m.popChord:
+	case m.popChord, m.needs != nil && !m.linksOpen && m.chordX:
 		all, merge = "A", "M"
 	}
 	what := "mark"
@@ -208,10 +227,13 @@ func (m *model) startBatch() tea.Cmd {
 			}
 		}
 	}
-	if m.prScr != nil {
+	switch {
+	case m.prScr != nil:
 		add(m.boardItems())
-	} else {
+	case m.linksOpen:
 		add(m.links)
+	default:
+		add(m.needsPRs())
 	}
 	var rest []string // marked, and gone from the list since: the plan says why
 	for u := range m.prMarks {

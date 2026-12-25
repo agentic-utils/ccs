@@ -11,14 +11,16 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/github"
+	"github.com/agentic-utils/ccs/internal/mcp"
 	"github.com/agentic-utils/ccs/internal/stats"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
 // The needs-you screen (^T Y, "you"): everything waiting on you in one list,
 // most pressing first (needsRows): questions and permission prompts, then
-// sessions whose last message asks something, then stuck ones (stuck.go), all
-// by Tab's own rule (liveAttention), then PRs ready to merge and PRs that need work with no
+// sessions whose last message asks something, then those a lapsed login
+// stopped (login.go) and the other stuck ones (stuck.go), all by Tab's own
+// rule (liveAttention), then PRs ready to merge and PRs that need work with no
 // running session on them. The list takes the sidebar's place, across the top
 // (listLayout, sidebarWidth), and what is under it is the list's own pane for
 // the row's session: its conversation and its held menu, read-only question
@@ -26,8 +28,9 @@ import (
 // (held.go, menu.go, chat.go), because moving to a session's row selects that
 // session. A PR's row shows its details and takes ^X M/D/C/O/S as ^G does
 // (practions.go); no session is selected as far as the pane and the keys go
-// (needsNoSession). PRs are the ones ccs watch's file already gave the PR
-// screen (m.board), so the screen asks GitHub nothing.
+// (needsNoSession), and PRs are marked and merged together as there
+// (prbatch.go). They are the ones ccs watch's file already gave the PR screen
+// (m.board), so the screen asks GitHub nothing.
 //
 // The rows are worked out in Update (syncNeeds), only while the screen is
 // open, and never while drawing. A new one takes its place in the order, but
@@ -51,7 +54,8 @@ type needsScreen struct {
 const (
 	needsQuestion = iota // attentionWaits
 	needsAsked           // attentionAsked
-	needsHalted          // attentionStuck
+	needsLogin           // attentionStuck, by a login that lapsed: only the user can fix it
+	needsHalted          // attentionStuck, by anything else
 	needsMerge           // a PR ready to merge
 	needsStuck           // a PR that needs work, with no running session on it
 	needsGroups
@@ -120,8 +124,12 @@ func (m *model) needsRows() []needsRow {
 		case attentionAsked:
 			r.group, r.mark, r.colour = needsAsked, askedGlyph, askedColour
 		case attentionStuck:
+			t := m.stuckTurn(c)
 			r.group, r.mark, r.colour = needsHalted, stuckGlyph, stuckColour
-			r.since = time.Now().Add(-m.stuckTurn(c).For).Truncate(time.Minute)
+			if t.Kind == mcp.StuckLogin {
+				r.group = needsLogin
+			}
+			r.since = time.Now().Add(-t.For).Truncate(time.Minute)
 		default: // done but unread is Tab's alone: it asks nothing of you
 			return
 		}
@@ -206,6 +214,19 @@ func (m *model) needsPR(pr github.PRRow) (needsRow, bool) {
 	return r, true
 }
 
+// needsPRs is the rows that are PRs, for marking.
+func (m model) needsPRs() []linkItem {
+	var out []linkItem
+	if m.needs != nil {
+		for _, r := range m.needs.rows {
+			if r.url != "" && !r.done {
+				out = append(out, linkItem{url: r.url})
+			}
+		}
+	}
+	return out
+}
+
 // needsAt is the index of the row under the cursor, -1 for none.
 func (m model) needsAt() int {
 	return slices.IndexFunc(m.needs.rows, func(r needsRow) bool { return r.key() == m.needs.sel })
@@ -250,6 +271,7 @@ func (m *model) closeNeeds(stay bool) {
 		return
 	}
 	m.needs = nil
+	m.dropMarks()
 	m.popChord, m.prAsk, m.prActNote, m.prActBad, m.prMergesWait = false, nil, "", false, nil
 	if _, listed := m.itemAt(s.back); !stay && listed && s.back != m.selectedSession() {
 		m.selectSession(s.back)
@@ -466,7 +488,7 @@ func (m model) needsPRKey(k string) (model, tea.Cmd, bool) {
 	m.keySeen()
 	u := m.prRow()
 	if letter, ok := strings.CutPrefix(k, "^x "); ok {
-		if u != "" && len(letter) == 1 && strings.Contains("mdcos", letter) {
+		if u != "" && len(letter) == 1 && strings.Contains("mdcosa", letter) {
 			m.popChord = true
 			return m.prPopKey(letter)
 		}
@@ -483,6 +505,9 @@ func (m model) needsPRKey(k string) (model, tea.Cmd, bool) {
 		stats.Record("tui.all_prs", stats.Key)
 		open := m.openPRScreen()
 		return m, tea.Batch(open, m.selectPR(u)), true
+	case " ":
+		m.markPR()
+		return m, nil, true
 	case "?":
 		return m, nil, false
 	case "^t c": // copies the selected session's reply, and none is shown
@@ -540,18 +565,24 @@ func (m model) needsHeading(width int) string {
 		}
 	}
 	var parts []string
+	marked := m.markedText()
 	for g, words := range [needsGroups][2]string{
-		{"question", "questions"}, {"asked you something", "asked you something"},
-		{"stuck", "stuck"}, {"PR to merge", "PRs to merge"}, {"PR with no session on it", "PRs with no session on them"},
+		{"question", "questions"}, {"asked", "asked"}, {"login lapsed", "logins lapsed"}, {"stuck", "stuck"},
+		{"PR to merge", "PRs to merge"}, {"PR with no session", "PRs with no session"},
 	} {
 		if n[g] > 0 {
 			parts = append(parts, countOf(n[g], words[0], words[1]))
+			if g == needsMerge {
+				parts[len(parts)-1] += marked
+				marked = ""
+			}
 		}
 	}
 	what := "nothing"
 	if len(parts) > 0 {
 		what = strings.Join(parts, " · ")
 	}
+	what += marked // on others, or gone from the list since
 	if len(m.board) == 0 && !m.boardWatching {
 		what += " \033[90m· no PRs here without ccs watch"
 	}
@@ -620,9 +651,9 @@ func (m model) needsLine(r needsRow, nameW int, now time.Time) string {
 	room := max(m.width-nameW-13, 1)
 	age, name, text = fmt.Sprintf("%4s", age), github.PadTo(name, nameW), ansi.Truncate(text, room, "…")
 	if r.key() == m.needs.sel {
-		return "\033[1;7m " + padRight("› "+mark+" "+age+"  "+name+"  "+text, m.width-1) + "\033[0m"
+		return "\033[1;7m " + padRight("›"+m.markCell(r.url)+mark+" "+age+"  "+name+"  "+text, m.width-1) + "\033[0m"
 	}
-	return "   \033[" + r.colour + "m" + mark + "\033[0m \033[90m" + age + "\033[0m  " + name + "  " + text
+	return "  " + m.markCell(r.url) + "\033[" + r.colour + "m" + mark + "\033[0m \033[90m" + age + "\033[0m  " + name + "  " + text
 }
 
 // needsPane is the pane under the list, h rows: the session's own, or the
@@ -692,6 +723,10 @@ func (m model) needsShortcuts() [][2]string {
 		add(keyEnter, "read it on the PR screen: its conversation and diff")
 		if merge != "" {
 			add("^X M", merge+" (asks first when something holds it back)")
+		}
+		if m.markHints() != "" {
+			add("space", "mark or unmark a PR to merge with others; ^X A every ready one")
+			add("^X M", "with PRs marked: merge them, after one question listing them all")
 		}
 		if draft != "" {
 			add("^X D", "turn it to a draft, or back to ready")

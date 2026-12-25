@@ -232,7 +232,8 @@ func (m *model) closePRScreen() {
 	if m.prScr == nil {
 		return
 	}
-	m.prScr, m.prMarks = nil, nil
+	m.prScr = nil
+	m.dropMarks()
 	m.popChord, m.prAsk, m.prActNote, m.prActBad, m.prMergesWait = false, nil, "", false, nil
 }
 

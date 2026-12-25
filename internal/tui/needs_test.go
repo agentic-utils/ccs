@@ -150,6 +150,24 @@ func TestNeedsAnswerMovesOn(t *testing.T) {
 	_ = cmd
 }
 
+// The outcome is said once, also when the next row is a PR's, whose pane
+// isn't the answered session's.
+func TestNeedsSaysTheOutcomeOnce(t *testing.T) {
+	at := time.Now()
+	m, _ := needsModel(t, &at)
+	busy := sessions.SessionStat{Status: "busy", Since: at}
+	m.applyStats(map[string]sessions.SessionStat{"tab": busy, "asked1": busy, "asked2": busy})
+	m, _ = chordT(m, "y")
+	at = at.Add(2 * time.Second)
+	m = run(m, m.answerHeldCmd(m.heldPrompt["held"], "held", "answer", map[int][]string{0: {"North"}}, nil, nil))
+	if m.needs.sel != needsGH+"1" {
+		t.Fatalf("on %q, want the PR", m.needs.sel)
+	}
+	if v := strip2(m.View()); strings.Count(v, "✓ held") != 1 {
+		t.Errorf("the outcome is said %d times:\n%s", strings.Count(v, "✓ held"), v)
+	}
+}
+
 // A question arriving while a message is being written moves neither the
 // row, its line on screen, nor the keys.
 func TestNeedsArrivalWhileTyping(t *testing.T) {

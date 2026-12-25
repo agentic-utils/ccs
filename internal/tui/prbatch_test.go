@@ -1,0 +1,354 @@
+package tui
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/agentic-utils/ccs/internal/github"
+)
+
+const (
+	batchTwo  = "https://github.com/o/r/pull/8"
+	batchFix  = "https://github.com/o/r/pull/9"
+	batchLong = "a made-up change whose title goes on for longer than a narrow popup is wide, to its very last word"
+)
+
+// batchModel is hubModel with a second ready PR and one with conflicts.
+func batchModel(t *testing.T) model {
+	t.Helper()
+	m := hubModel(t)
+	m.width, m.height = 120, 40
+	m.prs[batchTwo] = github.PRInfo{State: "OPEN", MergeState: "CLEAN", Title: "another change"}
+	m.prs[batchFix] = github.PRInfo{State: "OPEN", MergeState: "DIRTY", Title: "a clash"}
+	for _, list := range [][]listItem{m.items, m.filtered} {
+		for i := range list {
+			if list[i].conv.SessionID == "o" {
+				list[i].conv.PRs = []string{hubPR, batchTwo, batchFix}
+			}
+		}
+	}
+	return m
+}
+
+// stubPlan answers the plan with every PR asked about but those in left,
+// and records what was asked.
+func stubPlan(t *testing.T, left ...github.MergeLeft) *[]string {
+	t.Helper()
+	old := prPlanMerges
+	asked := &[]string{}
+	prPlanMerges = func(urls []string) github.MergePlan {
+		*asked = urls
+		p := github.MergePlan{Left: left}
+		for _, u := range urls {
+			if !slices.ContainsFunc(left, func(l github.MergeLeft) bool { return l.URL == u }) {
+				p.PRs = append(p.PRs, github.MergeItem{URL: u, Title: batchLong, Base: "production", Head: "abc"})
+			}
+		}
+		return p
+	}
+	t.Cleanup(func() { prPlanMerges = old })
+	return asked
+}
+
+// stubMergeGH has GitHub merge whatever gh is asked to, but fail; it
+// returns the commands run.
+func stubMergeGH(t *testing.T, fail string) func() [][]string {
+	t.Helper()
+	oldGH, oldLook := github.PRActGH, github.MergeLookup
+	var mu sync.Mutex
+	var ran [][]string
+	merged := map[string]bool{}
+	github.PRActGH = func(args ...string) ([]byte, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		ran = append(ran, args)
+		if args[2] == fail {
+			return nil, errorString("made-up refusal")
+		}
+		merged[args[2]] = true
+		return nil, nil
+	}
+	github.MergeLookup = func(urls []string) (map[string]github.PRInfo, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		out := map[string]github.PRInfo{}
+		for _, u := range urls {
+			p := github.PRInfo{State: "OPEN", MergeState: "CLEAN", Head: "abc", BaseRef: "production"}
+			if merged[u] {
+				p.State = "MERGED"
+			}
+			out[u] = p
+		}
+		return out, nil
+	}
+	t.Cleanup(func() {
+		if r := activeMerges.Swap(nil); r != nil {
+			r.Stop()
+			<-r.Done()
+		}
+		github.PRActGH, github.MergeLookup = oldGH, oldLook
+	})
+	return func() [][]string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(ran)
+	}
+}
+
+var spaceKey = tea.KeyMsg{Type: tea.KeySpace, Runes: []rune(" ")}
+
+// onRow highlights u in the PRs tab.
+func onRow(t *testing.T, m model, u string) model {
+	t.Helper()
+	m.linksCursor = slices.IndexFunc(m.linksShown(), func(l linkItem) bool { return l.url == u })
+	if m.prRow() != u {
+		t.Fatalf("no row for %s", u)
+	}
+	return m
+}
+
+// settled is m with the popup's key grace over.
+func settled(m model) model {
+	m.prBatch.shown = time.Now().Add(-2 * updateKeyGrace)
+	return m
+}
+
+func TestMarkingReadyPRs(t *testing.T) {
+	m := openPop(batchModel(t))
+	if len(m.prMarks) != 0 || strings.Contains(strip2(m.View()), "marked") {
+		t.Fatal("nothing is marked to begin with")
+	}
+	m, _ = key(onRow(t, m, hubPR), spaceKey)
+	v := strip2(m.View())
+	if !m.prMarks[hubPR] || !strings.Contains(v, "›*✓ r#7") || !strings.Contains(v, "PRs 3 (1 marked)") || !strings.Contains(v, "^X M merge 1 marked") {
+		t.Fatalf("space marks it, shown without colour and counted:\n%s", v)
+	}
+	if m.linksInput.Value() != "" {
+		t.Error("the space isn't typed in the filter")
+	}
+	m, _ = key(m, spaceKey)
+	if len(m.prMarks) != 0 {
+		t.Error("space again unmarks it")
+	}
+	m, _ = key(onRow(t, m, batchFix), spaceKey)
+	if len(m.prMarks) != 0 || !strings.Contains(m.prActNote, "r#9 can't be marked: conflicts") {
+		t.Errorf("one that isn't ready is refused, saying why: %v %q", m.prMarks, m.prActNote)
+	}
+	m, _ = chord(m, "a")
+	if len(m.prMarks) != 2 || m.prMarks[batchFix] {
+		t.Errorf("^X A marks every ready one: %v", m.prMarks)
+	}
+	m, _ = chord(m, "a")
+	if len(m.prMarks) != 0 {
+		t.Errorf("and again unmarks them: %v", m.prMarks)
+	}
+
+	// With text in the filter a space is text, and ^X space marks.
+	m = listType(m, "change")
+	m, _ = key(m, spaceKey)
+	if m.linksInput.Value() != "change " || len(m.prMarks) != 0 {
+		t.Errorf("space types in a filter with text: %q %v", m.linksInput.Value(), m.prMarks)
+	}
+	m, _ = chord(m, " ")
+	if len(m.prMarks) != 1 || m.linksInput.Value() != "change " {
+		t.Errorf("^X space marks: %v %q", m.prMarks, m.linksInput.Value())
+	}
+	m.closePopup()
+	if len(m.prMarks) != 0 {
+		t.Error("marks go with the popup")
+	}
+}
+
+func TestMarkingOnThePRScreen(t *testing.T) {
+	stubBoard(t, true)
+	stubPage(t)
+	asked := stubPlan(t)
+	m := openBoardKey(t, listModel(t))
+	m, _ = key(m, runes("m"))
+	if v := strip2(m.View()); !m.prMarks[boardReady] || !strings.Contains(v, "4 (1 marked)") || !strings.Contains(v, "›*✓") {
+		t.Fatalf("m marks the selected PR:\n%s", v)
+	}
+	m, _ = key(m, runes("M"))
+	if len(m.prMarks) != 0 {
+		t.Error("M with every ready one marked unmarks them")
+	}
+	m, _ = key(m, runes("M"))
+	m, cmd := chord(m, "m")
+	m = runCmd(t, m, cmd)
+	if !slices.Equal(*asked, []string{boardReady}) || m.prBatch == nil || m.prBatch.phase != batchAsking {
+		t.Errorf("^X M asks about the ready section's: %v", *asked)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlG})
+	if m.prScr != nil || len(m.prMarks) != 0 {
+		t.Error("closing the screen drops the marks")
+	}
+}
+
+func TestMergeKeyWithoutMarksIsAsBefore(t *testing.T) {
+	ran := stubPRAct(t, "MERGED", nil)
+	m := onRow(t, openPop(batchModel(t)), hubPR)
+	m, cmd := chord(m, "m")
+	m = runCmd(t, m, cmd)
+	if m.prBatch != nil || !slices.Equal(*ran, []github.PRAction{github.ActMerge}) {
+		t.Errorf("one PR, merged as ever: %v", *ran)
+	}
+}
+
+func TestMergeMarkedAsksOnceThenMerges(t *testing.T) {
+	stubPlan(t, github.MergeLeft{URL: batchTwo, Why: "a made-up reason"})
+	ran := stubMergeGH(t, "")
+	m, _ := chord(openPop(batchModel(t)), "a")
+	m, cmd := chord(m, "m")
+	if m.prBatch == nil || !strings.Contains(strip2(m.View()), "asking GitHub about them") {
+		t.Fatal("the popup says it's asking")
+	}
+	m = runCmd(t, m, cmd)
+	v := strip2(m.View())
+	for _, want := range []string{"Merge 1 PR, each with a merge commit?", "r#7 into production", "to its very last ", "│    word ", "Left out:", "r#8: a made-up reason", "y merge them"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("the question lacks %q:\n%s", want, v)
+		}
+	}
+	m, cmd = key(m, runes("y"))
+	if cmd != nil || m.prBatch.phase != batchAsking {
+		t.Fatal("a y already on its way when the question appeared doesn't answer it")
+	}
+	m, cmd = key(settled(m), tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd != nil || m.prBatch.phase != batchAsking || len(ran()) != 0 {
+		t.Fatal("only y answers it")
+	}
+	if m.updateBlocker() == "" {
+		t.Error("an update waits for the popup")
+	}
+	m, cmd = key(settled(m), runes("y"))
+	m = runAll(t, m, cmd)
+	if v := strip2(m.View()); m.prBatch.phase != batchDone || !strings.Contains(v, "1 PR merged, 1 skipped") || !strings.Contains(v, "r#8 left out: a made-up reason") {
+		t.Fatalf("the results, naming what was left out:\n%s", v)
+	}
+	if got := ran(); len(got) != 1 || !slices.Equal(got[0], []string{"pr", "merge", hubPR, "--merge", "--match-head-commit", "abc"}) {
+		t.Errorf("ran %v", got)
+	}
+	if m.prs[hubPR].State != "MERGED" || len(m.prMarks) != 0 || activeMerges.Load() != nil {
+		t.Errorf("the list has it merged, unmarked: %+v %v", m.prs[hubPR], m.prMarks)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.prBatch == nil {
+		t.Fatal("an esc meant to stop the run doesn't close its results")
+	}
+	m, _ = key(settled(m), tea.KeyMsg{Type: tea.KeyEsc})
+	if m.prBatch != nil || !m.linksOpen || m.updateBlocker() != "" {
+		t.Error("esc closes the results, back to the popup")
+	}
+}
+
+func TestMergeMarkedCancelled(t *testing.T) {
+	stubPlan(t)
+	ran := stubMergeGH(t, "")
+	m, _ := chord(openPop(batchModel(t)), "a")
+	m, cmd := chord(m, "m")
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc}) // while GitHub is being asked
+	m = runCmd(t, m, cmd)
+	if m.prBatch != nil {
+		t.Fatal("a plan that lands after esc asks nothing")
+	}
+	m, cmd = chord(m, "m")
+	m = runCmd(t, m, cmd)
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.prBatch != nil || len(ran()) != 0 || len(m.prMarks) != 2 {
+		t.Errorf("esc merges nothing and keeps the marks: %v %v", ran(), m.prMarks)
+	}
+}
+
+func TestMergeMarkedFailureIsListed(t *testing.T) {
+	stubPlan(t)
+	stubMergeGH(t, hubPR)
+	m, _ := chord(openPop(batchModel(t)), "a")
+	m, cmd := chord(m, "m")
+	m = runCmd(t, m, cmd)
+	m, cmd = key(settled(m), runes("y"))
+	m = runAll(t, m, cmd)
+	if v := strip2(m.View()); !strings.Contains(v, "1 PR merged, 1 failed") || !strings.Contains(v, "r#7 failed: made-up refusal") || !strings.Contains(v, "r#8 merged") {
+		t.Errorf("each outcome with its reason:\n%s", v)
+	}
+}
+
+// A list taller or wider than the screen is scrolled, never cut, and y
+// shows the rest before it answers.
+func TestMergeQuestionIsReadWhole(t *testing.T) {
+	for _, w := range []int{50, 80, 120, 200} {
+		m := batchModel(t)
+		m.width, m.height = w, 20
+		b := &prBatch{phase: batchAsking, shown: time.Now().Add(-time.Hour)}
+		for i := range 30 {
+			b.plan.PRs = append(b.plan.PRs, github.MergeItem{URL: fmt.Sprintf("https://github.com/o/r/pull/%d", 100+i), Title: batchLong, Base: "main"})
+		}
+		m.prBatch = b
+		seen := ""
+		for range 200 {
+			v := m.View()
+			for _, l := range strings.Split(v, "\n") {
+				if ansi.StringWidth(l) > w {
+					t.Fatalf("%d columns: a row is %d wide", w, ansi.StringWidth(l))
+				}
+			}
+			if !strings.Contains(strip2(v), "n/esc cancel") {
+				t.Fatalf("%d columns: the keys are off screen:\n%s", w, strip2(v))
+			}
+			seen += strip2(v)
+			if m.batchView().atEnd() {
+				break
+			}
+			if !strings.Contains(strip2(v), "y show the rest") {
+				t.Fatalf("%d columns: y says it shows the rest:\n%s", w, strip2(v))
+			}
+			m, _ = key(m, runes("y"))
+			if m.prBatch.phase != batchAsking {
+				t.Fatalf("%d columns: y answered before the end was shown", w)
+			}
+		}
+		if strings.Contains(seen, "…") {
+			t.Errorf("%d columns: something is cut", w)
+		}
+		for i := range 30 {
+			if !strings.Contains(seen, fmt.Sprintf("r#%d into main", 100+i)) {
+				t.Errorf("%d columns: r#%d never shown", w, 100+i)
+			}
+		}
+	}
+}
+
+func TestQuittingWaitsForTheMergeUnderWay(t *testing.T) {
+	stubPlan(t)
+	ran := stubMergeGH(t, "")
+	gh, hold, started := github.PRActGH, make(chan struct{}), make(chan struct{}, 2)
+	github.PRActGH = func(args ...string) ([]byte, error) {
+		started <- struct{}{}
+		<-hold
+		return gh(args...)
+	}
+	m, _ := chord(openPop(batchModel(t)), "a")
+	m, cmd := chord(m, "m")
+	m = runCmd(t, m, cmd)
+	m, _ = key(settled(m), runes("y"))
+	<-started
+	run := m.prBatch.run
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlC})
+	if !m.quitting {
+		t.Fatal("^C quits")
+	}
+	run.Stop() // as finishMerges does first; here, before the merge is let go
+	close(hold)
+	finishMerges()
+	p := run.Progress()
+	if len(ran()) != 1 || p[0].State != github.MergeMerged || p[1].State != github.MergeSkipped {
+		t.Errorf("the one under way is seen through, the other left alone: %v %+v", ran(), p)
+	}
+}

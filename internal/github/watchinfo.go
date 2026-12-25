@@ -108,7 +108,7 @@ func fromWatchWithin(urls []string, now time.Time, maxAge time.Duration) (map[st
 func watchedInfo(w *WatchedPR) PRInfo {
 	c := *w
 	info := PRInfo{Number: w.Number, Title: w.Title, State: strings.ToUpper(w.State), Draft: w.Draft, Watched: &c, Read: w.readAt(),
-		HeadRef: w.HeadRef, BaseRef: w.Base, AutoMerge: w.AutoMerge, AutoMergeMethod: w.AutoMergeMethod, CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt}
+		HeadRef: w.HeadRef, Head: w.Head, BaseRef: w.Base, AutoMerge: w.AutoMerge, AutoMergeMethod: w.AutoMergeMethod, CreatedAt: w.CreatedAt, UpdatedAt: w.UpdatedAt}
 	if w.Threads != nil {
 		info.Unresolved, info.Unanswered = *w.Threads, len(w.Unanswered)
 	}

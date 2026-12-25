@@ -232,7 +232,7 @@ func (m *model) closePRScreen() {
 	if m.prScr == nil {
 		return
 	}
-	m.prScr = nil
+	m.prScr, m.prMarks = nil, nil
 	m.popChord, m.prAsk, m.prActNote, m.prActBad, m.prMergesWait = false, nil, "", false, nil
 }
 
@@ -474,6 +474,12 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "?":
 		m.helpOpen, m.helpScroll = true, 0
 		return m, nil
+	case "m": // mark or unmark the selected PR (prbatch.go)
+		m.markPR()
+		return m, nil
+	case "M":
+		m.markAllReady()
+		return m, nil
 	case "ctrl+o":
 		if sc.sel != "" {
 			stats.Record("tui.link_open", stats.Key)
@@ -712,7 +718,7 @@ func (m model) prScreenView() string {
 	lw, pw := m.prListWidth(), m.prPaneWidth()
 	foot := m.prFootLines()
 	rows := max(m.height-2-len(foot), 4)
-	title := "\033[1mccs · your open PRs\033[0m \033[90m" + strconv.Itoa(len(m.boardItems())) + " · " + ansi.Strip(m.boardStatus(m.width, time.Now())) + "\033[0m"
+	title := "\033[1mccs · your open PRs\033[0m \033[90m" + strconv.Itoa(len(m.boardItems())) + m.markedText() + " · " + ansi.Strip(m.boardStatus(m.width, time.Now())) + "\033[0m"
 	if b := ghBackoff(time.Now()); len(b) > 0 {
 		title += " \033[33m· GitHub refusing: " + strings.Join(b, ", ") + "\033[0m"
 	}
@@ -817,13 +823,13 @@ func (m model) prListPane(width, rows int) (out []string, thumb, size int) {
 		r, _ := m.boardRow(it.url)
 		first, second := m.boardLines(r, now, width-3) // the margin and the cursor's two columns
 		if i == cur {
-			mark := "\033[1m› "
+			mark := "\033[1m›" + m.markCell(it.url)
 			if !sc.pane {
-				mark = "\033[1;7m› "
+				mark = "\033[1;7m›" + m.markCell(it.url)
 			}
 			first = mark + ansi.Strip(first) + "\033[0m"
 		} else {
-			first = "  " + first
+			first = " " + m.markCell(it.url) + first
 		}
 		disp = append(disp, row{" " + first, i}, row{"   " + second, i})
 	}
@@ -1496,7 +1502,15 @@ func (m model) prScreenShortcuts() [][2]string {
 		add("c", "comment: on the line under the cursor while the diff has the keys (↑↓ move it), else on the PR")
 	}
 	out = append(out, [2]string{"", "the selected PR"})
-	add("^X M", "merge it (auto-merge while it waits; asks before an admin merge)")
+	if !sc.filtering {
+		add("m", "mark it to merge with others, or unmark it (only a ready PR)")
+		add("M", "mark every ready PR shown, or unmark them")
+	}
+	if n := len(m.prMarks); n > 0 {
+		add("^X M", "merge the "+strconv.Itoa(n)+" marked: lists them and asks y/n first")
+	} else {
+		add("^X M", "merge it (auto-merge while it waits; asks before an admin merge)")
+	}
 	add("^X D", "turn it to a draft, or mark it ready")
 	add("^X C", "close it, or reopen it (asks first)")
 	add("^X O ^O", "open it in the browser")

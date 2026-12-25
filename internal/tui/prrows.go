@@ -117,16 +117,18 @@ func (m model) prRowLines(it linkItem, c prColumns) []string {
 		github.PadTo(ansi.Truncate(title, c.title, "…"), c.title) + "  \033[" + colour + "m" + ansi.Truncate(status, c.status, "…") + "\033[39m"}
 }
 
-// prRowDrawn is prRowLines after the cursor's two columns: "› " and bold while
-// it is highlighted.
+// prRowDrawn is prRowLines after the cursor's two columns: "›" and bold while
+// it is highlighted, then "*" when it's marked (markCell).
 func (m model) prRowDrawn(it linkItem, c prColumns, cur bool) []string {
 	lines := m.prRowLines(it, c)
 	for i, l := range lines {
 		switch {
 		case cur && i == 0:
-			lines[i] = "\033[1m› " + l + "\033[0m"
+			lines[i] = "\033[1m›" + m.markCell(it.url) + l + "\033[0m"
 		case cur:
 			lines[i] = "\033[1m  " + l + "\033[0m"
+		case i == 0:
+			lines[i] = " " + m.markCell(it.url) + l
 		default:
 			lines[i] = "  " + l
 		}

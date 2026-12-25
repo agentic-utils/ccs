@@ -283,7 +283,10 @@ Key bindings:
                   when branch protection holds it, asks y/n in red to merge
                   as admin), D turns it to a draft or back to ready, C
                   closes or reopens it (asks y/n), O opens it, S goes to
-                  the session that owns it; a session that claims it is told
+                  the session that owns it; a session that claims it is told.
+                  Space (with the filter empty; Ctrl+X Space any time) marks a
+                  ready PR and Ctrl+X A every ready one shown; Ctrl+X M then
+                  lists the marked ones and merges them after one y
 
  Ctrl+X then a key: this session
   Ctrl+X C        Show the closed sessions under the selected session (its parent's
@@ -822,6 +825,7 @@ func Main(v string) {
 	webStop()                       // first: the page stops sending keys to a ccs that has quit
 	releaseBorrow(m.borrower)       // a session shown beside the list goes back to its own window
 	finishOutdated(final)           // a session stopped for a restart is resumed first
+	finishMerges()                  // PRs gh is merging now are waited for, the rest left alone
 	releaseHold("ccs quit")         // prompts it held are handed back: their hooks dial the next ccs
 	stopActiveRun(3 * time.Second)  // a ! command never outlives this ccs (quit, error or an update's restart)
 	stopReorgRun()                  // nor a reorg's planning call

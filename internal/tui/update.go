@@ -384,7 +384,7 @@ func (m model) updateBlocker() string {
 	if m.reorgBusy != "" { // planning's claude -p dies with ccs, and applying stops half done
 		return "a reorg is running"
 	}
-	return ""
+	return m.batchBlocker()
 }
 
 // menuInProgress: a menu of a question still held has work the restart

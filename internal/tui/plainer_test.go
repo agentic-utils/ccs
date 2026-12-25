@@ -21,17 +21,18 @@ func TestRenameRunningSaysHow(t *testing.T) {
 	}
 }
 
-// Tab on the only session of the first tier says why it stays there.
-func TestTabSaysWhyItStays(t *testing.T) {
-	at := time.Now()
-	m, _ := needsModel(t, &at)
-	m.applyStats(map[string]sessions.SessionStat{"tab": {Status: "busy", Since: at}})
+// Tab on the only session that needs you says there is no other.
+func TestTabSaysThereIsNoOther(t *testing.T) {
+	m := waitModel(t)
+	m.width, m.height = 140, 40
+	m.marks = &sessionMarks{Since: time.Now()} // nothing done and unread
+	m.setStat("menu", waiting(time.Now(), "permission prompt"))
 	m.sortList()
-	m.selectSession("busy")
-	if m = tab(m); selected(m) != "held" || strings.Contains(m.noteMsg, "stays here") {
+	m.cursor = len(m.filtered) - 1
+	if m = tab(m); selected(m) != "menu" || m.noteMsg != "" {
 		t.Fatalf("on %s, note %q", selected(m), m.noteMsg)
 	}
-	if m = tab(m); selected(m) != "held" || !strings.Contains(m.noteMsg, "^T Y lists everything") {
+	if m = tab(m); selected(m) != "menu" || m.noteMsg != "nothing else needs you" {
 		t.Errorf("on %s, note %q", selected(m), m.noteMsg)
 	}
 }

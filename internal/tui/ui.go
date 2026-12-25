@@ -184,6 +184,8 @@ type model struct {
 	waitSeen         map[string]time.Time    // when ccs saw each session's current wait begin (setStat): its held copy may still be on its way (heldPending)
 	paneAt           time.Time               // when Update last finished: the bottom pane's clock (paneNow)
 	heldAnswered     map[string]answeredWait // the wait each held prompt ccs answered was part of: hidden while the status still reports it
+	tabPassed        []tabPast               // the sessions Tab has gone past, oldest first (tabNext)
+	tabPressed       time.Time               // Tab's last press
 	heldGone         map[string]time.Time    // when each session's held prompt left the list (answered, sent back): its status may still say waiting
 	searchQuestion   string                  // prompt explicitly focused over a non-empty query
 	heldFocus        bool                    // the bottom pane's held prompt has the keys
@@ -3703,14 +3705,19 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		if k := msg.String(); k == "tab" || k == "shift+tab" {
 			// Tab is only ever for the sessions that need you, then those
-			// with a PR ready to merge, then any other open PR: the next one
-			// after the selection, wrapping; Shift+Tab the one before. With
-			// none it says so and does nothing else.
-			step, toWaiting, toPR := m.nextWaiting, stats.Feature("tui.next_waiting"), stats.Feature("tui.next_pr")
-			if k == "shift+tab" {
-				step, toWaiting, toPR = m.prevWaiting, "tui.prev_waiting", "tui.prev_pr"
+			// with a PR ready to merge, then any other open PR (tabNext);
+			// Shift+Tab goes back. With none it says so and does nothing else.
+			var id string
+			var tier int
+			var again, ok bool
+			toWaiting, toPR := stats.Feature("tui.next_waiting"), stats.Feature("tui.next_pr")
+			if k == "tab" {
+				id, tier, again, ok = m.tabNext()
+			} else {
+				toWaiting, toPR = "tui.prev_waiting", "tui.prev_pr"
+				id, tier, ok = m.tabPrev()
 			}
-			if id, tier, ok := step(); ok {
+			if ok {
 				if tier >= attentionReady {
 					stats.Record(toPR, stats.Key)
 				} else {
@@ -3718,8 +3725,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				same := id == m.selectedSession()
 				m.selectSession(id)
-				if same && tier < attentionReady { // by strict priority, so say how to reach the rest
-					m.note("Tab stays here until this one is dealt with; ^T Y lists everything that needs you")
+				switch {
+				case same && tier < attentionReady:
+					m.note("nothing else needs you")
+				case again:
+					m.note("that was the last one: Tab is back at the first")
 				}
 				return m, nil
 			}

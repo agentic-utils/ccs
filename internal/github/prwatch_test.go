@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -38,7 +39,11 @@ type fakePR struct {
 	threads     []fakeThread // when set, the unresolved threads instead of unresolved
 	updatedAt   string       // what the search says; empty leaves it out
 	base        string       // its base branch; empty leaves it out
-	decision    string       // GitHub's reviewDecision, answered with the threads
+	decision    string       // GitHub's reviewDecision, answered with the threads; empty works it out (reviewDecision)
+	noReview    bool         // its base requires no review: GitHub's reviewDecision is null
+	queue       string       // its merge queue entry's state; empty is not in a queue
+	hasQueue    bool         // its base has a merge queue
+	dequeued    string       // why the queue removed it, with nothing pushed since
 	statuses    [][2]string  // commit statuses on its head: context, state
 	listedDraft *bool        // what the search says of draft, when it lags the pull; nil is draft
 	body        string       // the pull's body
@@ -53,6 +58,42 @@ type fakeThread struct {
 
 func (p *fakePR) url() string { return fmt.Sprintf("https://github.com/%s/pull/%d", p.repo, p.number) }
 
+// reviewDecision is GitHub's: null when its base requires no review.
+func (p *fakePR) reviewDecision() any {
+	if p.noReview {
+		return nil
+	}
+	if p.decision != "" {
+		return p.decision
+	}
+	latest := map[string]string{}
+	for _, r := range p.reviews {
+		latest[r[0]] = r[1]
+	}
+	d := "REVIEW_REQUIRED"
+	for _, s := range latest {
+		switch s {
+		case "CHANGES_REQUESTED":
+			return s
+		case "APPROVED":
+			d = s
+		}
+	}
+	return d
+}
+
+// queueFields is what GitHub's GraphQL says of its merge state and queue.
+func (p *fakePR) queueFields() map[string]any {
+	m := map[string]any{"mergeStateStatus": strings.ToUpper(p.mergeable), "isInMergeQueue": p.queue != "", "isMergeQueueEnabled": p.hasQueue}
+	if p.queue != "" {
+		m["mergeQueueEntry"] = map[string]any{"state": p.queue}
+	}
+	if p.dequeued != "" {
+		m["timelineItems"] = map[string]any{"nodes": []map[string]any{{"__typename": "RemovedFromMergeQueueEvent", "reason": p.dequeued}}}
+	}
+	return m
+}
+
 // fakeGitHub answers the gh calls the watcher makes; mergedSince records the
 // merged-at filters it was asked for.
 type fakeGitHub struct {
@@ -66,7 +107,10 @@ type fakeGitHub struct {
 	// (any, with none); searchOwners records each search's, comma-joined.
 	byOwner      bool
 	searchOwners []string
+	queueAsks    int // refreshQueues' queries
 }
+
+var queueQuery = regexp.MustCompile(`(p\d+):repository\(owner:"([^"]+)",name:"([^"]+)"\)\{pullRequest\(number:(\d+)\)`)
 
 func (g *fakeGitHub) run(args ...string) ([]byte, error) {
 	g.Lock()
@@ -119,6 +163,18 @@ func (g *fakeGitHub) run(args ...string) ([]byte, error) {
 		return json.Marshal(rows)
 	}
 	if args[1] == "graphql" {
+		if asked := queueQuery.FindAllStringSubmatch(args[len(args)-1], -1); asked != nil { // refreshQueues
+			g.queueAsks++
+			data := map[string]any{}
+			for _, a := range asked {
+				for _, p := range g.prs {
+					if p.repo == a[2]+"/"+a[3] && fmt.Sprint(p.number) == a[4] {
+						data[a[1]] = map[string]any{"pullRequest": p.queueFields()}
+					}
+				}
+			}
+			return json.Marshal(map[string]any{"data": data})
+		}
 		var owner, name, number string
 		for i, a := range args {
 			if a == "-F" {
@@ -159,8 +215,10 @@ func (g *fakeGitHub) run(args ...string) ([]byte, error) {
 				}
 				end := min(start+100, len(nodes))
 				more := end < len(nodes)
-				return json.Marshal(map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": map[string]any{"reviewDecision": p.decision, "reviewThreads": map[string]any{
-					"pageInfo": map[string]any{"hasNextPage": more, "endCursor": fmt.Sprint(end)}, "nodes": nodes[start:end]}}}}})
+				pull := p.queueFields()
+				pull["reviewDecision"] = p.reviewDecision()
+				pull["reviewThreads"] = map[string]any{"pageInfo": map[string]any{"hasNextPage": more, "endCursor": fmt.Sprint(end)}, "nodes": nodes[start:end]}
+				return json.Marshal(map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": pull}}})
 			}
 		}
 		return nil, fmt.Errorf("unexpected graphql %v", args)

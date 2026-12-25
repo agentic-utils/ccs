@@ -199,16 +199,16 @@ func prKeys(p github.PRInfo) (merge, draft, closing string) {
 // nothing it waits on (ccs depends) held it, and why: "merge" when GitHub
 // calls it ready (or mergeable with only optional checks failing),
 // "auto-merge" while it waits on its checks or on GitHub, "admin merge"
-// when branch protection holds it back, "" with conflicts, which no merge
-// gets past.
+// when branch protection holds it back, "" with conflicts or in a merge
+// queue, which no merge gets past. One the queue dropped can be tried again.
 func mergeKind(p github.PRInfo) (kind, why string) {
 	q := p
 	q.BlockedBy, q.ClosedAfter = nil, nil
 	g, why := q.Status()
 	switch {
-	case g == github.PRReady, strings.HasPrefix(why, "optional checks failing"):
+	case g == github.PRReady, strings.HasPrefix(why, "optional checks failing"), strings.HasPrefix(why, github.LeftQueue):
 		return "merge", why
-	case why == "conflicts", why == github.QueuedToMerge:
+	case why == "conflicts", why == github.QueuedToMerge, why == github.QueueStuck:
 		return "", why
 	case g == github.PRFix, why == "review required", why == github.StaleApproval, why == "blocked":
 		return "admin merge", why
@@ -537,6 +537,8 @@ func (m model) prActKeyWith(key string, merges *github.RepoMerges, unknown bool)
 			return why("a draft: ^X D marks it ready first")
 		case held == "conflicts":
 			return why("conflicts with its base: resolve them first")
+		case held == github.QueueStuck:
+			return why("in the merge queue, which can't merge it: rebase it on its base, then queue it again")
 		case held == github.QueuedToMerge:
 			return why("already queued to merge: GitHub merges it once the queue's checks pass")
 		}

@@ -59,7 +59,7 @@ type WatchedPR struct {
 	Base           string   `json:"base,omitempty"`
 	RequiredChecks string   `json:"required_checks,omitempty"`
 	Optional       []string `json:"optional_failing,omitempty"`
-	Review         string   `json:"review,omitempty"` // approved, changes_requested, required
+	Review         string   `json:"review,omitempty"` // approved, changes_requested, required, not_required (ReviewNotRequired)
 	// ReviewBy is whose reviews decide Review: those asking for changes, else
 	// those approving, sorted.
 	ReviewBy []string `json:"review_by,omitempty"`
@@ -119,8 +119,19 @@ type WatchedPR struct {
 	// polled as without --streams.
 	HasStatuses bool `json:"has_statuses,omitempty"`
 
+	// MergeState is GitHub's mergeStateStatus, read with the review threads,
+	// so "" until those count. HasQueue: its base has a merge queue. Queued:
+	// it's in it; QueueStuck: and the queue can't merge it. Dequeued is why
+	// the queue dropped it, with nothing pushed since (queue.go).
+	MergeState string `json:"merge_state,omitempty"`
+	HasQueue   bool   `json:"has_queue,omitempty"`
+	Queued     bool   `json:"queued,omitempty"`
+	QueueStuck bool   `json:"queue_stuck,omitempty"`
+	Dequeued   string `json:"dequeued,omitempty"`
+
 	conflictsUnknown bool // GitHub hadn't worked out mergeability yet: keep the last answer
 	threadsUnknown   bool // not counted this pass (checks not green, or the query failed): keep the last count
+	queueUnknown     bool // the merge state and queue weren't read this pass: keepQueue
 	// pullState and pullUpdatedAt are the pull's own state (open, closed)
 	// and updated_at as PRDetails read them, for dropEnded, which reads them
 	// and clears them. Meaningless elsewhere.
@@ -171,10 +182,12 @@ func (p *WatchedPR) threadsClear() bool { return p.Threads != nil && *p.Threads 
 // has your reply last, so resolving them is the reviewer's call.
 func (p *WatchedPR) threadsAnswered() bool { return p.Threads != nil && len(p.Unanswered) == 0 }
 
-// ready: approved, checks green, no unresolved thread, not a draft, and
-// waiting for no other PR to merge first.
+// ready: approved, or its base requires no review and GitHub would merge it;
+// checks green, no unresolved thread, not a draft, waiting for no other PR
+// to merge first, and neither in a merge queue nor dropped from one.
 func (p *WatchedPR) ready() bool {
-	return p.State == "open" && !p.Draft && p.Checks == "success" && p.threadsClear() && p.Review == "approved" && len(p.BlockedBy) == 0
+	return p.State == "open" && !p.Draft && p.Checks == "success" && p.threadsClear() && len(p.BlockedBy) == 0 &&
+		!p.Queued && p.Dequeued == "" && (p.Review == "approved" || p.Review == ReviewNotRequired && p.mergeable())
 }
 
 // NeedsReview: green, or only optional checks failing (reviewChecks), no
@@ -290,6 +303,8 @@ func notNeededReason(p *WatchedPR, asked string) string {
 		return "approved"
 	case p.Review == "changes_requested":
 		return "changes_requested"
+	case p.Review == ReviewNotRequired:
+		return ReviewNotRequired
 	case p.Draft:
 		return "draft"
 	case !p.reviewChecks():
@@ -309,7 +324,7 @@ func stillNeedsReview(p *WatchedPR) bool {
 		logUnlessOut(err, "pr watch: couldn't recheck %s before needs_review: %v", p.URL, err)
 		return false
 	}
-	return f.Review != "approved" && f.Review != "changes_requested" && f.Head == p.Head && !f.Draft && f.reviewChecks()
+	return f.Review != "approved" && f.Review != "changes_requested" && f.Review != ReviewNotRequired && f.Head == p.Head && !f.Draft && f.reviewChecks()
 }
 
 func PRWatchStatePath() string {
@@ -1111,6 +1126,9 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 				n.Threads, n.Unanswered, n.ReviewDecision = o.Threads, o.Unanswered, o.ReviewDecision
 				n.restrictReview()
 			}
+			if n.queueUnknown {
+				n.keepQueue(o)
+			}
 		}
 		next.PRs[p.URL] = n
 		n.BlockedBy = order.unmet(p.URL)
@@ -1804,7 +1822,7 @@ func prRead(p WatchedPR, parts readParts) (*WatchedPR, error) {
 	}
 	n := p
 	n.pullState, n.pullUpdatedAt = "", ""
-	n.conflictsUnknown, n.threadsUnknown = true, true
+	n.conflictsUnknown, n.threadsUnknown, n.queueUnknown = true, true, true
 	if parts&partPull != 0 {
 		headWas := n.Head
 		if err := readPull(&n); err != nil {
@@ -1977,10 +1995,11 @@ func readReviews(n *WatchedPR) error {
 	}
 	n.threadsUnknown = true
 	if n.threadsCountable() {
-		if c, unanswered, decision, err := unresolvedThreads(*n); err != nil {
+		if c, unanswered, decision, queue, err := unresolvedThreads(*n); err != nil {
 			logUnlessOut(err, "pr watch: %s: counting review threads: %v", n.URL, err)
 		} else {
 			n.Threads, n.Unanswered, n.ReviewDecision, n.threadsUnknown = &c, unanswered, decision, false
+			n.takeQueue(queue)
 		}
 	}
 	latest := map[string]reviewOf{} // each reviewer's last approve, request-changes or dismissal
@@ -2041,13 +2060,19 @@ const StaleApproval = "approved on an older commit"
 // reviews, never the other way: an approval that doesn't satisfy the base's
 // rules (too few, no code owner, not after the last push, dismissed as
 // stale) leaves it REVIEW_REQUIRED, so it is never approved, and so never
-// ready. With no decision ("": the base requires no review, or it wasn't
-// read) the reviewers' latest reviews stand.
+// ready. With no decision ("") the reviewers' latest reviews stand; when it
+// was read (Threads, which come with it, are set), the base requires no
+// review, so one nobody has reviewed doesn't wait for any (ReviewNotRequired).
+// An approval on an older commit still does: it was reviewed, but not as it is.
 func (p *WatchedPR) restrictReview() {
 	switch p.ReviewDecision {
 	case "REVIEW_REQUIRED":
-		if p.Review == "approved" {
+		if p.Review == "approved" || p.Review == ReviewNotRequired {
 			p.Review, p.ReviewBy = "required", nil
+		}
+	case "":
+		if p.Threads != nil && p.Review == "required" && len(p.StaleBy) == 0 {
+			p.Review = ReviewNotRequired
 		}
 	case "CHANGES_REQUESTED":
 		if p.Review != "changes_requested" {
@@ -2102,28 +2127,31 @@ func operatorLogins(viewer string) map[string]bool {
 
 // unresolvedThreads is how many of a PR's review threads are unresolved,
 // and of those the unanswered: thread id to its last comment's id, where
-// that comment isn't the operator's (threadSelves). A small GraphQL query a
-// page (REST doesn't say), every page read.
-func unresolvedThreads(p WatchedPR) (int, map[string]int64, string, error) {
+// that comment isn't the operator's (threadSelves), with GitHub's
+// reviewDecision and where it stands in its merge queue. A small GraphQL
+// query a page (REST doesn't say), every page read.
+func unresolvedThreads(p WatchedPR) (int, map[string]int64, string, ghQueue, error) {
 	owner, name, _ := strings.Cut(p.Repo, "/")
 	n := 0
 	unanswered := map[string]int64{}
 	after, decision := "", ""
+	var queue ghQueue
 	for range ghMaxPages {
 		args := []string{"api", "graphql",
-			"-f", "query=query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewDecision reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id isResolved comments(last:1){nodes{databaseId author{login}}}}}}}}",
+			"-f", "query=query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewDecision " + queueFields + " reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id isResolved comments(last:1){nodes{databaseId author{login}}}}}}}}",
 			"-F", "owner=" + owner, "-F", "name=" + name, "-F", fmt.Sprintf("number=%d", p.Number)}
 		if after != "" {
 			args = append(args, "-f", "after="+after)
 		}
 		out, err := ghCall(args...)
 		if err != nil {
-			return 0, nil, "", err
+			return 0, nil, "", ghQueue{}, err
 		}
 		var resp struct {
 			Data struct {
 				Repository *struct {
 					PullRequest *struct {
+						ghQueue
 						ReviewDecision string `json:"reviewDecision"`
 						ReviewThreads  struct {
 							PageInfo struct {
@@ -2146,13 +2174,13 @@ func unresolvedThreads(p WatchedPR) (int, map[string]int64, string, error) {
 			} `json:"data"`
 		}
 		if err := json.Unmarshal(out, &resp); err != nil {
-			return 0, nil, "", err
+			return 0, nil, "", ghQueue{}, err
 		}
 		if resp.Data.Repository == nil || resp.Data.Repository.PullRequest == nil {
-			return 0, nil, "", errors.New("pull request not found")
+			return 0, nil, "", ghQueue{}, errors.New("pull request not found")
 		}
 		pr := resp.Data.Repository.PullRequest
-		decision = pr.ReviewDecision
+		decision, queue = pr.ReviewDecision, pr.ghQueue
 		rt := pr.ReviewThreads
 		for _, t := range rt.Nodes {
 			if t.IsResolved {
@@ -2167,11 +2195,11 @@ func unresolvedThreads(p WatchedPR) (int, map[string]int64, string, error) {
 			}
 		}
 		if !rt.PageInfo.HasNextPage {
-			return n, unanswered, decision, nil
+			return n, unanswered, decision, queue, nil
 		}
 		after = rt.PageInfo.EndCursor
 	}
-	return 0, nil, "", fmt.Errorf("more than %d pages of review threads", ghMaxPages)
+	return 0, nil, "", ghQueue{}, fmt.Errorf("more than %d pages of review threads", ghMaxPages)
 }
 
 // newReplies: now has a thread, or a later reviewer comment on one, that
@@ -2275,6 +2303,9 @@ func prSettled(old *WatchedPR, p WatchedPR, now time.Time, streamed bool) bool {
 	if p.Draft != old.ListedDraft { // converted to draft or back since the read
 		return false
 	}
+	if old.Review == "required" && old.Threads != nil && old.ReviewDecision == "" && len(old.StaleBy) == 0 {
+		return false // an older ccs's record: it didn't tell no review from one required
+	}
 	streamed = streamed && !old.HasStatuses
 	every := PRFullEvery
 	if streamed {
@@ -2304,6 +2335,7 @@ func prDetailsPass(open []WatchedPR, old map[string]*WatchedPR, now time.Time, o
 	details := make([]*WatchedPR, len(open))
 	var read []WatchedPR
 	var at []int
+	var skipped []*WatchedPR
 	for i, p := range open {
 		was := old[p.URL]
 		var skip bool
@@ -2318,11 +2350,15 @@ func prDetailsPass(open []WatchedPR, old map[string]*WatchedPR, now time.Time, o
 			n := *was
 			// Draft stays the pull's: the search's can lag it.
 			n.Title = p.Title
-			n.conflictsUnknown, n.threadsUnknown = true, true // the last answers stand
+			n.conflictsUnknown, n.threadsUnknown, n.queueUnknown = true, true, true // the last answers stand
 			details[i] = &n
+			skipped = append(skipped, &n)
 			continue
 		}
 		read, at = append(read, p), append(at, i)
+	}
+	if o.quick == nil {
+		refreshQueues(skipped)
 	}
 	// A quick pass reads of a PR only what its events named (partial),
 	// from its last record; only a full read moves FullAt, so the full read
@@ -2991,6 +3027,10 @@ func (p *WatchedPR) status() (int, string) {
 	switch {
 	case p.Draft:
 		return PRWaiting, "draft"
+	case p.QueueStuck:
+		return PRFix, QueueStuck
+	case p.Queued:
+		return PRWaiting, QueuedToMerge
 	case p.Conflicts:
 		return PRFix, "conflicts"
 	case p.Checks == "failing":
@@ -3011,10 +3051,22 @@ func (p *WatchedPR) status() (int, string) {
 		return PRWaiting, "checks running"
 	case p.Threads != nil && *p.Threads > 0: // all answered: the reviewer's to resolve, never ready meanwhile
 		return PRWaiting, threadsText(*p.Threads, 0)
-	case p.Review == "approved":
+	case p.Dequeued != "":
+		return PRFix, LeftQueue + ": " + p.Dequeued
+	case p.Review == "approved", p.Review == ReviewNotRequired && p.mergeable():
 		return PRReady, "ready to merge"
 	case len(p.StaleBy) > 0:
 		return PRWaiting, StaleApproval
+	case p.Review == ReviewNotRequired: // nobody has to review it, but GitHub won't merge it: say why, as PRInfo.Status does
+		switch p.MergeState {
+		case "DIRTY":
+			return PRFix, "conflicts"
+		case "BEHIND":
+			return PRFix, "behind its base"
+		case "BLOCKED":
+			return PRWaiting, "blocked"
+		}
+		return PRWaiting, "github is checking it"
 	}
 	return PRWaiting, "review required"
 }
@@ -4047,10 +4099,14 @@ type PRInfo struct {
 	// Queued: it's in its base's merge queue, so GitHub tests it with those
 	// ahead of it and then merges it, or drops it. HasQueue: its base has a
 	// merge queue, so gh pr merge only ever queues it.
-	Queued    bool   `json:",omitempty"`
-	HasQueue  bool   `json:",omitempty"`
-	CreatedAt string `json:",omitempty"`
-	UpdatedAt string `json:",omitempty"`
+	Queued   bool `json:",omitempty"`
+	HasQueue bool `json:",omitempty"`
+	// QueueStuck: the queue it's in can't merge it. Dequeued: why the queue
+	// dropped it, with nothing pushed since (queue.go).
+	QueueStuck bool   `json:",omitempty"`
+	Dequeued   string `json:",omitempty"`
+	CreatedAt  string `json:",omitempty"`
+	UpdatedAt  string `json:",omitempty"`
 
 	// Watched: ccs watch's record of it, when the answer came from the
 	// watcher's state (fromWatch): Status is then the watcher's verdict.
@@ -4163,10 +4219,6 @@ func (p PRInfo) reviewStands() bool {
 	return p.Review != "REVIEW_REQUIRED" && p.Review != "CHANGES_REQUESTED" && !p.StaleApproval
 }
 
-// QueuedToMerge is Status's word for a PR in a merge queue: GitHub merges it
-// by itself, or drops it from the queue.
-const QueuedToMerge = "queued to merge"
-
 // Status is p's group and what to say about it. GitHub's mergeStateStatus is
 // the verdict on "ready to merge" (branch protection, required checks and
 // reviews); the rest only explains why not.
@@ -4186,6 +4238,8 @@ func (p PRInfo) Status() (int, string) {
 		return w.status()
 	case p.Draft:
 		return PRWaiting, "draft"
+	case p.QueueStuck:
+		return PRFix, QueueStuck
 	case p.Queued:
 		return PRWaiting, QueuedToMerge
 	case p.MergeState == "DIRTY":
@@ -4207,6 +4261,8 @@ func (p PRInfo) Status() (int, string) {
 		return PRFix, "behind its base"
 	case p.Unresolved > 0: // all answered: the reviewer's to resolve; never ready while one is open, even if GitHub would merge it
 		return PRWaiting, threadsText(p.Unresolved, 0)
+	case p.Dequeued != "" && p.Checks != "PENDING" && p.Checks != "EXPECTED":
+		return PRFix, LeftQueue + ": " + p.Dequeued
 	case p.reviewStands() && (p.MergeState == "CLEAN" || p.MergeState == "HAS_HOOKS"):
 		return PRReady, "ready to merge"
 	case p.reviewStands() && p.MergeState == "UNSTABLE" && (p.Checks == "PENDING" || p.Checks == "EXPECTED"):
@@ -4278,6 +4334,10 @@ func (p PRInfo) ShortStatus() string {
 		return "waits on a closed PR"
 	case is("ready to merge"):
 		return "ready to merge"
+	case why == QueueStuck:
+		return "can't merge in queue"
+	case is(LeftQueue):
+		return "left the merge queue"
 	case is("not found"):
 		return "not found"
 	case why == StaleApproval:
@@ -4409,7 +4469,7 @@ func queryPRs(gh string, urls []string, comments bool) (map[string]PRInfo, error
 	q.WriteString("query{viewer{login} ")
 	for i, u := range urls {
 		p := transcript.PRURL.FindStringSubmatch(u) // validated when parsed; owner and repo are [A-Za-z0-9_.-]
-		fmt.Fprintf(&q, `p%d:repository(owner:%q,name:%q){pullRequest(number:%s){number title state isDraft mergeStateStatus reviewDecision headRefOid headRefName baseRefName createdAt updatedAt autoMergeRequest{mergeMethod} isInMergeQueue isMergeQueueEnabled latestOpinionatedReviews(first:30){nodes{state author{login} commit{oid}}} reviewThreads(first:100){totalCount nodes{%s}} commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:50){nodes{...on CheckRun{name conclusion startedAt} ...on StatusContext{context state}}}}}}}}}`, i, p[1], p[2], p[3], threadNode)
+		fmt.Fprintf(&q, `p%d:repository(owner:%q,name:%q){pullRequest(number:%s){number title state isDraft %s reviewDecision headRefOid headRefName baseRefName createdAt updatedAt autoMergeRequest{mergeMethod} latestOpinionatedReviews(first:30){nodes{state author{login} commit{oid}}} reviewThreads(first:100){totalCount nodes{%s}} commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:50){nodes{...on CheckRun{name conclusion startedAt} ...on StatusContext{context state}}}}}}}}}`, i, p[1], p[2], p[3], queueFields, threadNode)
 	}
 	q.WriteString("}")
 	if until, ok := limitedUntil("graphql", time.Now()); ok { // the shared backoff (ghCall)
@@ -4437,7 +4497,6 @@ func queryPRs(gh string, urls []string, comments bool) (map[string]PRInfo, error
 				Title            string
 				State            string
 				IsDraft          bool
-				MergeStateStatus string
 				ReviewDecision   string
 				HeadRefOid       string
 				HeadRefName      string
@@ -4446,7 +4505,7 @@ func queryPRs(gh string, urls []string, comments bool) (map[string]PRInfo, error
 				UpdatedAt        string
 				AutoMergeRequest *struct{ MergeMethod string }
 
-				IsInMergeQueue, IsMergeQueueEnabled bool
+				ghQueue
 				// Each reviewer's latest approval, request for changes or
 				// dismissal, with the commit it reviewed.
 				LatestOpinionatedReviews struct {
@@ -4513,7 +4572,7 @@ func queryPRs(gh string, urls []string, comments bool) (map[string]PRInfo, error
 		pr := r.PullRequest
 		info := PRInfo{Number: pr.Number, Title: transcript.CleanText(pr.Title), State: pr.State, Draft: pr.IsDraft, MergeState: pr.MergeStateStatus, Review: pr.ReviewDecision,
 			HeadRef: transcript.CleanText(pr.HeadRefName), Head: transcript.CleanText(pr.HeadRefOid), BaseRef: transcript.CleanText(pr.BaseRefName), CreatedAt: transcript.CleanText(pr.CreatedAt), UpdatedAt: transcript.CleanText(pr.UpdatedAt)}
-		info.Queued, info.HasQueue = pr.IsInMergeQueue, pr.IsMergeQueueEnabled
+		info.Queued, info.HasQueue, info.QueueStuck, info.Dequeued = pr.IsInMergeQueue, pr.IsMergeQueueEnabled, pr.stuck(), pr.dequeued()
 		if a := pr.AutoMergeRequest; a != nil {
 			info.AutoMerge, info.AutoMergeMethod = true, strings.ToLower(transcript.CleanText(a.MergeMethod))
 		}

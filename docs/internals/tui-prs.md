@@ -20,7 +20,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 - ^O, Esc or a click outside close it.
 - The tab row shows each tab's count (`tabLabel`: the PRs tab's open PRs GitHub has answered for, `prOpenCount`, a list's `listTabCount`) and the cursor's place (3/25) on every tab.
 - PR actions (`practions.go`): on a PR row (`prRow`), the popup's own ^X chord (`popChord`; ccs's chords don't start while a popup is open) then M, D or C (see 1) acts as the user through `prActRun` (see 2).
-  - (1) `prPopKey`, `prActKey`, `prKeys` by the PR's state: M is `mergeKind`, judged from `Status` with the ccs depends waits taken out: merge when ready (or only optional checks failing), auto-merge while it waits on checks or GitHub, admin merge when branch protection holds it (needs you, review required, a stale approval, blocked), nothing with conflicts
+  - (1) `prPopKey`, `prActKey`, `prKeys` by the PR's state: M is `mergeKind`, judged from `Status` with the ccs depends waits taken out: merge when ready (or only optional checks failing), auto-merge while it waits on checks or GitHub, admin merge when branch protection holds it (needs you, review required, a stale approval, blocked), merge again once a merge queue dropped it, nothing with conflicts or while in the queue
     - D draft or ready
     - C close or reopen
     - a draft refuses merging, a merged PR everything

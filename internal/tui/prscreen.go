@@ -238,6 +238,11 @@ func (m *model) selectPR(u string) tea.Cmd {
 			st.page = p
 		}
 	}
+	if m.sessionScreen() {
+		if _, ok := m.prOwners[u]; !ok {
+			return tea.Batch(ownersCmd(u), m.prRest())
+		}
+	}
 	return m.prRest()
 }
 
@@ -296,8 +301,8 @@ func (m *model) closePRScreen() {
 // screenRow is one item of the screen's list: a PR's (url), or on the
 // needs-you screen perhaps a session's (needs).
 type screenRow struct {
-	key, url, section string
-	needs             *needsRow
+	key, url, section, worker string
+	needs                     *needsRow
 }
 
 // screenRows is the list's rows: the board's, or everything that needs you
@@ -316,8 +321,8 @@ func (m model) screenRows() []screenRow {
 	return slices.DeleteFunc(rows, func(r screenRow) bool {
 		text := ""
 		if r.url != "" {
-			pr, _ := m.boardRow(r.url)
-			text = m.boardText(pr, now) + " " + github.ShortTitle(m.prs[r.url]) + " " + m.prShort(r.url, m.prs[r.url])
+			pr := m.screenPR(r)
+			text = m.prSearchText(linkItem{url: r.url, from: r.worker}) + " " + m.boardText(pr, now) + " " + github.ShortTitle(m.prs[r.url]) + " " + m.prShort(r.url, m.prs[r.url])
 		} else {
 			text = r.needs.Name + " " + r.needs.Text + " " + r.section
 		}
@@ -327,6 +332,9 @@ func (m model) screenRows() []screenRow {
 
 // allScreenRows is screenRows whatever the filter says.
 func (m model) allScreenRows() []screenRow {
+	if m.sessionScreen() {
+		return m.sessionRows()
+	}
 	if m.needs != nil {
 		return m.needsScreenRows()
 	}
@@ -568,6 +576,19 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil // an unknown chord does nothing
 	}
+	if m.sessionScreen() {
+		switch k {
+		case "ctrl+o", "ctrl+g", needsChord:
+			return m.popKey(k, msg)
+		case "tab", "shift+tab":
+			if k == "tab" {
+				m.stepTab(1)
+			} else {
+				m.stepTab(-1)
+			}
+			return m, nil
+		}
+	}
 	if k == needsChord { // straight to the needs-you screen, or closing it
 		if m.needs == nil {
 			m.closePRScreen()
@@ -631,6 +652,8 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.markAllReady()
 		return m, nil
 	case "ctrl+o":
+		return m, m.sessionFromPR()
+	case "o":
 		if sc.sel != "" {
 			stats.Record("tui.link_open", stats.Key)
 			return m, openLinkCmd(sc.sel)
@@ -661,7 +684,7 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m *model) prEitherKey(k string) (tea.Cmd, bool) {
 	sc := m.prScr
 	switch k {
-	case "tab", "shift+tab":
+	case "tab", "shift+tab", "f":
 		return m.flipPRView(), true
 	case " ", "b", "ctrl+d", "ctrl+u", "t", "d", "n", "p", "]", "[", "}", "{":
 		if sc.sel == "" {
@@ -739,6 +762,10 @@ func (m model) prListKey(k string) (tea.Model, tea.Cmd) {
 		if sc.filter.Value() != "" {
 			sc.filter.SetValue("")
 			return m, m.moveScreen(0)
+		}
+		if m.sessionScreen() {
+			m.closePopup()
+			return m, nil
 		}
 		if m.needs != nil {
 			m.closeNeeds(false)
@@ -931,7 +958,10 @@ func (m model) prScreenCount() string {
 
 // prScreenTitle is the title row.
 func (m model) prScreenTitle() string {
-	title := "\033[1mccs · your open PRs\033[0m \033[90m" + m.prScreenCount() + m.markedText() + map[bool]string{true: " · oldest first"}[m.prOldest] + " · " + ansi.Strip(m.boardStatus(m.width, time.Now())) + "\033[0m"
+	if m.sessionScreen() {
+		return m.tabsTitle()
+	}
+	title := "\033[1mccs · all your open PRs\033[0m \033[90m" + m.prScreenCount() + m.markedText() + map[bool]string{true: " · oldest first"}[m.prOldest] + " · " + ansi.Strip(m.boardStatus(m.width, time.Now())) + "\033[0m"
 	if m.needs != nil {
 		title = m.needsTitle()
 	}
@@ -981,9 +1011,9 @@ func (m model) prScreenHints() string {
 			other, here = "conversation", "diff"
 		}
 		if sc.pane {
-			pairs = []string{"↑↓", map[bool]string{true: "line", false: "scroll"}[m.prDiffView], keyTab, other}
+			pairs = []string{"↑↓", map[bool]string{true: "line", false: "scroll"}[m.prDiffView], "f", other}
 		} else {
-			pairs = []string{"↑↓", "move", keyTab, other, keyEnter, "into the " + here, "^D/^U", "scroll it"}
+			pairs = []string{"↑↓", "move", "f", other, keyEnter, "into the " + here, "^D/^U", "scroll it"}
 		}
 		if m.prDiffView {
 			pairs = append(pairs, "n/p", "file", "]/[", "hunk")
@@ -1016,12 +1046,15 @@ func (m model) prScreenHints() string {
 		}
 	}
 	if m.width < 110 && !sc.pane && !sc.filtering && !m.needsSession() && sc.sel != "" {
-		pairs = []string{keyTab, map[bool]string{true: "conversation", false: "diff"}[m.prDiffView], "a", "approve", "x", "request changes", "c", "comment", keyEsc, map[bool]string{true: "list", false: "back"}[sc.pane]}
+		pairs = []string{"f", map[bool]string{true: "conversation", false: "diff"}[m.prDiffView], "a", "approve", "x", "request changes", "c", "comment", keyEsc, map[bool]string{true: "list", false: "back"}[sc.pane]}
 	}
 	if !sc.filtering {
 		pairs = slices.Insert(pairs, len(pairs)-2, "^T W", "width")
 	}
 	own := "^G"
+	if m.sessionScreen() {
+		own = "^O"
+	}
 	if m.needs != nil {
 		own = "^Y"
 	}
@@ -1101,7 +1134,7 @@ func (m model) prList() sideList {
 			if r := rowsIn[i]; r.needs != nil && (r.url == "" || r.needs.done) {
 				return needsLines(*r.needs, now, w)
 			}
-			pr, _ := m.boardRow(rowsIn[i].url)
+			pr := m.screenPR(rowsIn[i])
 			return m.boardLines(pr, rowsIn[i].section, now, w)
 		}}
 }
@@ -1458,7 +1491,14 @@ func (m model) prScreenShortcuts() [][2]string {
 	if !sc.filtering {
 		out = append(out, [2]string{"", "reading the selected PR, from the list or the pane"})
 		add("drag", "copy text from the PR conversation or diff on release")
-		add(keyTab, "switch views or click the conversation and diff tabs")
+		add("f", "switch conversation and diff")
+		if m.sessionScreen() {
+			add(keyTab, "next session tab")
+		} else {
+			add(keyTab, "switch conversation and diff")
+			add("^O", "show session PRs")
+		}
+		add("o", "open in the browser")
 		if sc.pane {
 			add("space b", "a page down / up")
 		}
@@ -1502,7 +1542,7 @@ func (m model) prScreenShortcuts() [][2]string {
 		add("^X C", closing+" "+pr+"; ^Z takes it back")
 	}
 	if u != "" {
-		add("^X O", "open "+pr+" in the browser (^O too)")
+		add("^X O", "open "+pr+" in the browser (o too)")
 	}
 	if u != "" && m.prOwnerSession(u) != "" {
 		add("^X S", "go to the session that owns "+pr)

@@ -111,7 +111,7 @@ func TestNeedsKeyIsTheOneShown(t *testing.T) {
 	if h := strip2(strings.Join(m.chordHint(200), " ")); strings.Contains(h, "needs you") {
 		t.Errorf("^T's hints: %q", h)
 	}
-	if n := keysMovedNote(keyLayout - 1); !strings.Contains(n, "^Y") || !strings.Contains(n, "Alt+Y") {
+	if n := keysMovedNote(4); !strings.Contains(n, "^Y") || !strings.Contains(n, "Alt+Y") {
 		t.Errorf("the note once after updating: %q", n)
 	}
 }

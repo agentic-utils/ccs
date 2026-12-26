@@ -132,6 +132,7 @@
     const y = e.clientY - r.top - parseFloat(cs.paddingTop) + el.scrollTop;
     return { line: Math.floor(y / lh), col: Math.floor(x / cellW()) };
   }
+  let tabs = [];
   let acct = null; // the account email's columns on the search row
 
   function lines(el, ls) {
@@ -277,6 +278,8 @@
     drawSections(s.screen);
     if (focus !== (s.screen?.focus || "")) prefix = "";
     focus = s.screen?.focus || "";
+    tabs = s.tabs || [];
+    modal.classList.toggle("sessionTabs", tabs.length > 0 && !s.screen);
     lines(top, s.top);
     acct = s.acct || null;
     // The list: a row per session, its two lines from ccs's own sidebar.
@@ -578,7 +581,15 @@
     if (cellAt(head, e).line === 0) press(["ctrl+x", "f"]);
   });
   // The account email in the search row opens the account switcher (^T U).
+  function pickTab(e) {
+    if (!tabs.length || e.target.closest("a") || getSelection().toString()) return;
+    const {line, col} = cellAt(e.currentTarget, e);
+    const tab = tabs.find(t => line === 0 && col >= t.Start && col < t.End);
+    if (tab) post("/select", {id: tab.From, tab: tab.To}).catch(showErr);
+  }
+  modal.addEventListener("click", pickTab);
   top.addEventListener("click", (e) => {
+    if (modal.hidden && tabs.length) return pickTab(e);
     if (!acct || e.target.closest("a") || !modal.hidden) return;
     const c = cellAt(top, e);
     if (c.line === 1 && c.col >= acct[0] && c.col < acct[1]) press(["ctrl+t", "u"]);

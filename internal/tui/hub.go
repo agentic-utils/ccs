@@ -49,7 +49,6 @@ const (
 type linkTab struct {
 	finishedOpen bool
 	items        []linkItem
-	nameW        int // the PRs tab's widest repo#N
 	filter       string
 	cursor, top  int
 }
@@ -60,6 +59,7 @@ func isListTab(t string) bool { return strings.HasPrefix(t, tabListPrefix) }
 func (m *model) openPopup() {
 	conv := m.filtered[m.cursor].conv
 	prs := m.prLinks(conv)
+	m.beginTabs(conv, prs)
 	arts := artifactLinks(conv)
 	var links []linkItem
 	for _, l := range m.visibleLinks() {
@@ -68,7 +68,7 @@ func (m *model) openPopup() {
 			links = append(links, l)
 		}
 	}
-	m.linkTabs = map[string]*linkTab{tabPRs: {items: prs, nameW: prNameWidth(prs)}, tabLinks: {items: links}, tabArtifacts: {items: arts},
+	m.linkTabs = map[string]*linkTab{tabPRs: {items: prs}, tabLinks: {items: links}, tabArtifacts: {items: arts},
 		tabDecisions: {items: m.decisionItems(conv)}}
 	m.listPop, m.listsWhy = nil, ""
 	switch o := listOwner(conv); {
@@ -115,10 +115,16 @@ func (m model) tabHolds(t string) bool {
 // closePopup closes ^O. The tab it was on is kept for the next time. A PR
 // action still running carries on; its outcome is in the activity log.
 func (m *model) closePopup() {
+	m.dropMarks()
+	if t := m.tabs; t != nil {
+		m.prScr, m.needs, m.prDiffView = t.parent, t.needs, t.diff
+		m.prMarks = t.marks
+		m.prOldest = t.oldest
+		m.tabs = nil
+	}
 	m.linksOpen, m.listPop, m.linkTabs = false, nil, nil
 	m.popChord, m.prAsk, m.prActNote, m.prActBad, m.prMergesWait = false, nil, "", false, nil
-	m.prOpen, m.prOwners, m.prOwnersAsk = "", nil, ""
-	m.dropMarks()
+	m.prOwners = nil
 }
 
 // popTabs is the ^O popup's tabs, in order.
@@ -148,6 +154,15 @@ func (m *model) switchTab(t string) {
 		cur.filter, cur.cursor, cur.top = m.linksInput.Value(), m.linksCursor, m.linksTop
 	}
 	m.linksTab, m.popLast, m.linksSub = t, t, 0
+	if m.tabs != nil {
+		m.prScr = nil
+		if t == tabPRs {
+			if m.tabs.screen == nil {
+				m.tabs.screen = newPRScreen()
+			}
+			m.prScr = m.tabs.screen
+		}
+	}
 	if isListTab(t) && m.linkTabs != nil && m.linkTabs[t] == nil {
 		m.linkTabs[t] = &linkTab{} // its rows are read afresh (tabItems); this keeps its filter and cursor
 	}
@@ -204,20 +219,23 @@ func (m model) popKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 	list := isListTab(m.linksTab)
+	if k == "/" && m.linksInput.Value() == "" {
+		return m, nil
+	}
 	switch {
 	case k == "tab":
 		m.stepTab(1)
-		return m, nil
+		return m, m.startPRTab()
 	case k == "shift+tab":
 		m.stepTab(-1)
-		return m, nil
+		return m, m.startPRTab()
 	case (k == "left" || k == "right") && (list || m.linksInput.Value() == ""):
 		if k == "left" {
 			m.stepTab(-1)
 		} else {
 			m.stepTab(1)
 		}
-		return m, nil
+		return m, m.startPRTab()
 	}
 	if list && m.listPop == nil { // only why it has no lists
 		if k == "esc" {
@@ -269,10 +287,6 @@ func (m model) popKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.linksTab == tabDecisions {
 			m.openTabDecision()
 			return m, nil
-		}
-		if m.prRow() != "" { // a PR's details, shown or hidden (prdetails.go)
-			m = m.togglePR(stats.Key)
-			return m, m.ownersCmd()
 		}
 		if shown := m.linksShown(); len(shown) > 0 { // stays open for the next
 			stats.Record("tui.link_open", stats.Key)
@@ -394,6 +408,12 @@ func (m model) linksPopup() string {
 	body := "\n" + m.linkTabBody(l)
 	if isListTab(m.linksTab) && m.listPop == nil {
 		body = "\n\n\033[90m" + ansi.Truncate(m.listsWhy, l.width, "…") + "\033[0m\n\n" + m.popHints()
+	}
+	if m.tabs != nil {
+		if at := rowPlace(l.shown, l.cur); at != "" {
+			body += "\n" + at
+		}
+		return ansi.Truncate(m.tabsTitle(), m.width, "…") + "\033[0m\n" + lipgloss.NewStyle().Width(m.width).Height(max(1, m.height-1)).Render(strings.TrimPrefix(body, "\n"))
 	}
 	box := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).

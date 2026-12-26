@@ -311,3 +311,38 @@ func TestSessionPRKeysMovedNote(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionPRBrowserTabs(t *testing.T) {
+	m := sessionPRsModel(t)
+	snap := func() *webSnap {
+		return m.webSnapshot(webSnapReq{force: true, topCols: 170, listCols: 50, paneCols: 118, rows: 42})
+	}
+	s := snap()
+	if s.screen == nil || len(s.tabs) < 2 || len(s.modal) != 0 || s.sel != boardReady {
+		t.Fatal("session PR screen hidden")
+	}
+	for _, i := range []int{1, 0} {
+		tab := s.tabs[i]
+		if m.tabAt(tab.Start) != tab.To {
+			t.Fatal("web and terminal tabs disagree")
+		}
+		m, _, _ = m.updateWeb(webSelectMsg{id: tab.From, tab: tab.To})
+		s = snap()
+		if m.linksTab != tab.To || (s.screen != nil) != (i == 0) {
+			t.Fatalf("click to %s", tab.To)
+		}
+	}
+}
+
+func TestSessionMarksStayInScope(t *testing.T) {
+	m := tap(t, sessionPRsModel(t), keyG)
+	m.prMarks = map[string]bool{boardReady: true}
+	m = tap(t, m, keyO)
+	if len(m.prMarks) != 0 {
+		t.Fatal("parent marks leaked into the session")
+	}
+	m = tap(t, m, keyEscape)
+	if !m.prMarks[boardReady] {
+		t.Fatal("lost the parent selection")
+	}
+}

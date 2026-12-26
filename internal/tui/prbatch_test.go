@@ -107,7 +107,9 @@ var spaceKey = tea.KeyMsg{Type: tea.KeySpace, Runes: []rune(" ")}
 // onRow highlights u in the PRs tab.
 func onRow(t *testing.T, m model, u string) model {
 	t.Helper()
-	m.linksCursor = slices.IndexFunc(m.linksShown(), func(l linkItem) bool { return l.url == u })
+	if m.prListed(u) {
+		m.selectPR(u)
+	}
 	if m.prRow() != u {
 		t.Fatalf("no row for %s", u)
 	}
@@ -127,10 +129,10 @@ func TestMarkingReadyPRs(t *testing.T) {
 	}
 	m, _ = key(onRow(t, m, hubPR), spaceKey)
 	v := strip2(m.View())
-	if !m.prMarks[hubPR] || !strings.Contains(v, "›*✓ r#7") || !strings.Contains(v, "PRs 3 (1 marked)") || !strings.Contains(v, "^X M merge 1 marked") {
+	if !m.prMarks[hubPR] || !strings.Contains(v, "* ✓") || !strings.Contains(v, "PRs 3 (1 marked)") || !strings.Contains(v, "^X M merge 1 marked") {
 		t.Fatalf("space marks it, shown without colour and counted:\n%s", v)
 	}
-	if m.linksInput.Value() != "" {
+	if m.prScr.filter.Value() != "" {
 		t.Error("the space isn't typed in the filter")
 	}
 	m, _ = key(m, spaceKey)
@@ -151,14 +153,14 @@ func TestMarkingReadyPRs(t *testing.T) {
 	}
 
 	// With text in the filter a space is text, and ^X space marks.
-	m = listType(m, "change")
+	m = listType(listType(m, "/"), "change")
 	m, _ = key(m, spaceKey)
-	if m.linksInput.Value() != "change " || len(m.prMarks) != 0 {
-		t.Errorf("space types in a filter with text: %q %v", m.linksInput.Value(), m.prMarks)
+	if m.prScr.filter.Value() != "change " || len(m.prMarks) != 0 {
+		t.Errorf("space types in a filter with text: %q %v", m.prScr.filter.Value(), m.prMarks)
 	}
 	m, _ = chord(m, " ")
-	if len(m.prMarks) != 1 || m.linksInput.Value() != "change " {
-		t.Errorf("^X space marks: %v %q", m.prMarks, m.linksInput.Value())
+	if len(m.prMarks) != 1 || m.prScr.filter.Value() != "change " {
+		t.Errorf("^X space marks: %v %q", m.prMarks, m.prScr.filter.Value())
 	}
 	m.closePopup()
 	if len(m.prMarks) != 0 {
@@ -168,12 +170,12 @@ func TestMarkingReadyPRs(t *testing.T) {
 
 func TestOverviewHintsWithAFilterTyped(t *testing.T) {
 	m := openPop(batchModel(t))
-	if v := strip2(m.View()); !strings.Contains(v, "space mark") || strings.Contains(v, "^X space mark") || !strings.Contains(v, "^O/esc close") {
+	if v := strip2(m.View()); !strings.Contains(v, "space mark") || strings.Contains(v, "^X space mark") || !strings.Contains(v, "^O close") {
 		t.Fatalf("with no filter, space marks and esc closes:\n%s", v)
 	}
-	m = listType(m, "another")
+	m = listType(listType(m, "/"), "another")
 	v := strip2(m.View())
-	if !strings.Contains(v, "^X space mark") || !strings.Contains(v, "esc clear filter  ^O close") {
+	if !strings.Contains(v, "^X space mark") || !strings.Contains(v, "esc done") {
 		t.Fatalf("with a filter, the hints name the keys that work:\n%s", v)
 	}
 	m, _ = chord(m, " ")
@@ -185,8 +187,9 @@ func TestOverviewHintsWithAFilterTyped(t *testing.T) {
 		t.Errorf("after ^X, the rest of the chord alone:\n%s", v)
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
-	if !m.linksOpen || m.linksInput.Value() != "" || m.prRow() != batchTwo || !m.prMarks[batchTwo] {
-		t.Fatalf("esc clears the filter, keeping the row and its mark: open %v, %q on %q", m.linksOpen, m.linksInput.Value(), m.prRow())
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if !m.linksOpen || m.prScr.filter.Value() != "" || m.prRow() != batchTwo || !m.prMarks[batchTwo] {
+		t.Fatalf("esc clears the filter, keeping the row and its mark: open %v, %q on %q", m.linksOpen, m.prScr.filter.Value(), m.prRow())
 	}
 	if m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc}); m.linksOpen {
 		t.Error("esc again closes the popup")
@@ -249,7 +252,7 @@ func TestMarkingOnThePRScreen(t *testing.T) {
 func TestHiddenMarksNoteIsTrue(t *testing.T) {
 	stubPlan(t)
 	m, _ := key(onRow(t, openPop(batchModel(t)), hubPR), spaceKey)
-	m = listType(m, "another") // hides it, showing one that is ready and unmarked
+	m = listType(listType(m, "/"), "another") // hides it, showing one that is ready and unmarked
 	m, _ = chord(m, "m")
 	if m.prBatch != nil || !strings.Contains(m.prActNote, "the filter hides 1 marked PR (r#7)") {
 		t.Fatalf("nothing shown is marked, so nothing merges: %q", m.prActNote)
@@ -257,7 +260,7 @@ func TestHiddenMarksNoteIsTrue(t *testing.T) {
 	if strings.Contains(m.prActNote, "^X A") || !strings.Contains(m.prActNote, "Clear the filter to merge or unmark it") {
 		t.Errorf("the way out it names has to work: %q", m.prActNote)
 	}
-	m.linksInput.SetValue("")
+	m.prScr.filter.SetValue("")
 	m, _ = chord(m, "m")
 	if m.prBatch == nil {
 		t.Error("and with the filter cleared, ^X M asks about it")

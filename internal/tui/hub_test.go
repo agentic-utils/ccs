@@ -41,7 +41,7 @@ func TestPopupTabs(t *testing.T) {
 		t.Fatalf("tabs %v: PRs, todos always, ideas, links; no artifacts tab with none", got)
 	}
 	v := strip2(m.View())
-	if m.linksTab != tabPRs || !strings.Contains(v, "PRs 1  todos 0  ideas 1  links 1") || !strings.Contains(v, "› ✓ r#7  made-up change  ready to merge") {
+	if m.linksTab != tabPRs || !strings.Contains(v, "PRs 1  todos 0  ideas 1  links 1") || !strings.Contains(v, "made-up change") {
 		t.Fatalf("the first ^O opens on PRs, the tab row naming each tab and its count:\n%s", v)
 	}
 	if len(m.links) != 1 || m.links[0].url != "https://github.com/o/r/pull/7" {
@@ -49,10 +49,10 @@ func TestPopupTabs(t *testing.T) {
 	}
 
 	// Typing filters the PRs tab; ←/→ edit the filter while it has text.
-	m = listType(m, "zz")
+	m = listType(listType(m, "/"), "zz")
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyLeft})
-	if m.linksTab != tabPRs || m.linksInput.Position() != 1 {
-		t.Fatalf("← moves in a filter with text, not between tabs: %q at %d", m.linksTab, m.linksInput.Position())
+	if m.linksTab != tabPRs || m.prScr.filter.Position() != 1 {
+		t.Fatalf("← moves in a filter with text, not between tabs: %q at %d", m.linksTab, m.prScr.filter.Position())
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyTab})
 	if m.linksTab != "list:todos" || m.listPop.owner.List != "todos" {
@@ -67,7 +67,7 @@ func TestPopupTabs(t *testing.T) {
 		t.Fatalf("then links, the preview's:\n%s", v)
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRight})
-	if m.linksTab != tabPRs || m.linksInput.Value() != "zz" {
+	if m.linksTab != tabPRs || m.prScr.filter.Value() != "zz" {
 		t.Errorf("→ on an empty filter wraps to PRs, its own filter kept: %q %q", m.linksTab, m.linksInput.Value())
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyShiftTab})
@@ -119,9 +119,12 @@ func TestFilterCaretDuringNavigation(t *testing.T) {
 				addAs(t, "boss", "", "acorn", "", "")
 				m = openPop(m)
 				m.switchTab(tab)
+				if tab == tabPRs {
+					m = listType(m, "/")
+				}
 			}
 			navigating := func() bool {
-				if board {
+				if board || tab == tabPRs {
 					return m.prScr.filtering && m.prScr.navigating
 				}
 				return m.linksNavigating
@@ -163,6 +166,9 @@ func TestFilterReturn(t *testing.T) {
 				addAs(t, "boss", "", "another item", "", "")
 				m = openPop(m)
 				m.switchTab(tab)
+				if tab == tabPRs {
+					m = listType(m, "/")
+				}
 			}
 			check := func(k tea.KeyType, want int, value string) {
 				t.Helper()
@@ -170,7 +176,7 @@ func TestFilterReturn(t *testing.T) {
 				next, _ := m.Update(cursor.BlinkMsg{})
 				m = next.(model)
 				active, row := m.linksNavigating, m.linksCursor
-				if tab == "board" {
+				if tab == "board" || tab == tabPRs {
 					active, row = m.prScr.navigating, m.screenCursor(m.screenRows())
 				}
 				if active != (want >= 0) || active && row != want || m.keyboardBox().Value() != value || m.keyboardBox().Position() != len(value) {

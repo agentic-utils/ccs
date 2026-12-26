@@ -1140,7 +1140,7 @@ func TestWebHiddenScreen(t *testing.T) {
 				t.Errorf("needs=%v: %s passes web guard", needs, k)
 			}
 		}
-		for _, msg := range []tea.Msg{webSelectMsg{"live"}, webFoldMsg{"live"}, webDraftMsg{"live", "draft"}} {
+		for _, msg := range []tea.Msg{webSelectMsg{id: "live"}, webFoldMsg{"live"}, webDraftMsg{"live", "draft"}} {
 			n, cmd, ok := m.updateWeb(msg)
 			if !ok || cmd != nil || n.chatInput.Value() != "" || n.usedAt != m.usedAt {
 				t.Errorf("needs=%v: %T acted", needs, msg)

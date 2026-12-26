@@ -57,7 +57,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
 - Single keys that edit nothing stay single:
   - ^R refresh
   - ^L changelog log
-  - ^O open (the session's popup: PRs, lists to read, links, artifacts)
+  - ^O open (the session’s tabs: PRs, lists to read, links, artifacts)
   - ^Y needs you, one list of everything waiting on you (`needs.go`; `needsChord`: key handling sees it as ^T Y, so no box or menu takes it as text), from wherever ^G opens and over ^G and ^O; again closes it (see 1)
   - ^G the PR screen, every open PR of yours (see 1)
   - ^F fork
@@ -115,7 +115,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
 ## Focused panes
 
 - A focused pane is like a popup: it owns the keyboard and takes single keys of its own.
-- The PR screen (^G, prscreen.go) is one: letters are its keys (`/` opens its filter box), Tab is its own (conversation and diff) rather than next-session-that-needs-you, and the ^X chords act on its selected PR
+- ^G, ^Y on a PR and ^O’s PRs tab share `prScreenKey`. / filters, o opens GitHub, f flips conversation and diff. Tab flips too except in ^O, where it moves between tabs. ^O narrows ^G to the selected session and ^Y to the PR owner. Enter focuses the pane.
 - The needs-you screen (^Y) is the same screen: on a PR's row every key is the PR screen's; on a session's, ↑↓ j k ^P ^N / g G move, b ^D ^U read its conversation, and Enter or → gives its question or message box the keys.
 - keys that read the right pane without moving the list (b, ^D, ^U, n, p, ], [, t, d, Tab) work whether the list or the pane has the keys (Space pages only in the pane: on the list it marks, as in ^O), as do m and M, which mark PRs to merge together, and a, x and c, which review the PR as the user on GitHub from a box Enter sends.
 - ↑/↓, ^P/^N, the wheel, a link or a click on its row only show a held prompt (`enter answer`), and the list keeps the keyboard, as on ^Y. Its menu takes keys once you go in: Enter, → or a click on it, or Tab, Shift+Tab and auto-select landing there (`landOn`).

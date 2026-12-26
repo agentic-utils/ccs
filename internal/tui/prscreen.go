@@ -75,9 +75,10 @@ type prScreen struct {
 	want         string // the PR to select once an answer lists it (seekPR), until another is selected
 	top          int    // the first list row in view
 	filter       textinput.Model
-	navigating   bool            // moving through rows with the filter still open
-	filtering    bool            // the filter box has the keys
-	pane         bool            // the right pane has the keys
+	navigating   bool // moving through rows with the filter still open
+	filtering    bool // the filter box has the keys
+	pane         bool // the right pane has the keys
+	actCur       int
 	pageScroll   int             // the activity's first line in view
 	descScroll   int             // the description's
 	descOpen     bool            // d: the description has most of the pane, and the keys that scroll
@@ -115,9 +116,10 @@ type prSettledMsg struct{ url string }
 
 // prPageState is a PR's page as read this run.
 type prPageState struct {
-	page github.PRPage
-	err  string
-	busy bool
+	reread bool // a post finished during this read
+	page   github.PRPage
+	err    string
+	busy   bool
 }
 
 // prFilesState is a PR's files as read this run.
@@ -439,6 +441,10 @@ func (m *model) applyPRPage(msg prPageMsg) tea.Cmd {
 		m.prPages[msg.url] = st
 	}
 	st.busy = false
+	if st.reread {
+		st.reread = false
+		return m.pageCmd(msg.url, true)
+	}
 	st.err = ""
 	if msg.err != nil {
 		st.err = transcript.Truncate(strings.TrimSpace(transcript.CleanText(msg.err.Error())), 160)
@@ -757,6 +763,11 @@ func (m model) prPaneKey(k string) (tea.Model, tea.Cmd) {
 	move := func(n int) {
 		if m.prDiffView {
 			m.moveDiffCursor(n)
+		} else if !sc.descOpen {
+			v := m.pageView(m.prPaneWidth(), m.prBodyRows())
+			sc.actCur = max(0, min(sc.actCur+n, len(v.act)-1))
+			sc.pageScroll = max(0, min(sc.actCur, max(sc.pageScroll, sc.actCur-v.actRows+1)))
+			sc.follow = false
 		} else {
 			m.scrollPage(n)
 		}
@@ -781,7 +792,11 @@ func (m model) prPaneKey(k string) (tea.Model, tea.Cmd) {
 	case "end", "G":
 		move(1 << 30)
 	case "enter":
-		m.toggleThreadAt(sc.diffCur)
+		if t, ok := m.selectedThread(); ok && t.Resolved && !m.prDiffView {
+			sc.flipThread(t.Key())
+		} else {
+			m.toggleThreadAt(sc.diffCur)
+		}
 	case "ctrl+p", "ctrl+n": // the next PR in the same view, as the list would show it
 		return m, m.moveScreen(map[string]int{"ctrl+p": -1, "ctrl+n": 1}[k])
 	case "r":
@@ -947,7 +962,12 @@ func (m model) prScreenHints() string {
 			pairs = append(pairs, "n", "files")
 		}
 		if sc.pane {
-			pairs = append(pairs, "a/x", "approve/changes", "c", map[bool]string{true: "comment on line", false: "comment"}[m.prDiffView], "^P/^N", "PR", "t", map[bool]string{true: "fold resolved", false: "resolved"}[sc.showResolved], "r", "refresh", keyEsc, "list")
+			if t, ok := m.selectedThread(); ok {
+				pairs = append([]string{"c", "reply", "R", map[bool]string{true: "reopen", false: "resolve"}[t.Resolved]}, pairs...)
+			} else {
+				pairs = append(pairs, "c", map[bool]string{true: "comment on line", false: "comment"}[m.prDiffView])
+			}
+			pairs = append(pairs, "a/x", "approve/changes", "^P/^N", "PR", "t", map[bool]string{true: "fold resolved", false: "resolved"}[sc.showResolved], "r", "refresh", keyEsc, "list")
 		} else {
 			pairs = append(pairs, "a/x/c", "review", "/", "filter")
 			if m.needs == nil { // what needs you is most pressing first, always
@@ -1363,6 +1383,9 @@ func (m *model) clickPRPane(x, y int) {
 	} else {
 		v := m.pageView(m.prPaneWidth(), m.prBodyRows())
 		line, anchor = v.at(row-1), row-1-v.top()-1
+		if anchor >= 0 && anchor < v.actRows {
+			sc.actCur = sc.pageScroll + anchor
+		}
 	}
 	if u := linkAt(line, x); u != "" {
 		stats.Record("tui.link_open", stats.Mouse)
@@ -1429,7 +1452,8 @@ func (m model) prScreenShortcuts() [][2]string {
 		out = append(out, [2]string{"", "reviewing it, as you on GitHub (a box opens; enter sends it, esc drops it)"})
 		add("a", "approve it, with a note if you type one; enter asks y/n first")
 		add("x", "request changes: type why")
-		add("c", "comment: on the line under the cursor while the diff has the keys (↑↓ move it), else on the PR")
+		add("c", "reply on a thread, comment on a code line or comment on the PR from the list")
+		add("R", "resolve or reopen the selected thread (^Z undoes it)")
 	}
 	out = append(out, [2]string{"", "the selected PR"})
 	if !sc.filtering {

@@ -64,6 +64,9 @@ type PRReview struct {
 // resolved or outdated, and its comments in order. Hunk is the end of the
 // diff it was written on (tailHunk), for when the diff no longer shows it.
 type PRThread struct {
+	CanReply      bool        `json:"canReply,omitempty"`
+	CanResolve    bool        `json:"canResolve,omitempty"`
+	CanReopen     bool        `json:"canReopen,omitempty"`
 	ID            string      `json:"id,omitempty"`
 	Path          string      `json:"path"`
 	Line          int         `json:"line,omitempty"`
@@ -173,7 +176,7 @@ const prPageQuery = `query($owner:String!,$name:String!,$number:Int!){repository
 	`body updatedAt headRefOid author{login ... on User{name}} latestOpinionatedReviews(first:100){totalCount nodes{author{login} state commit{oid}}} commits(last:50){nodes{commit{oid parents(first:2){totalCount nodes{oid}}}}} ` +
 	`comments(last:100){totalCount nodes{author{login} body createdAt}} ` +
 	`reviews(last:100){totalCount nodes{author{login} state body submittedAt}} ` +
-	`reviewThreads(last:100){totalCount nodes{id isResolved isOutdated path line startLine originalLine originalStartLine diffSide subjectType first:comments(first:1){nodes{diffHunk}} comments(last:50){totalCount nodes{author{login} body createdAt}}}}` +
+	`reviewThreads(last:100){totalCount nodes{id viewerCanReply viewerCanResolve viewerCanUnresolve isResolved isOutdated path line startLine originalLine originalStartLine diffSide subjectType first:comments(first:1){nodes{diffHunk}} comments(last:50){totalCount nodes{author{login} body createdAt}}}}` +
 	`}}}`
 
 type pageAuthor struct {
@@ -257,17 +260,18 @@ func parsePRPage(u string, out []byte, now time.Time) (PRPage, error) {
 					ReviewThreads struct {
 						TotalCount int `json:"totalCount"`
 						Nodes      []struct {
-							ID                string `json:"id"`
-							IsResolved        bool   `json:"isResolved"`
-							IsOutdated        bool   `json:"isOutdated"`
-							Path              string `json:"path"`
-							Line              int    `json:"line"`
-							StartLine         int    `json:"startLine"`
-							OriginalLine      int    `json:"originalLine"`
-							OriginalStartLine int    `json:"originalStartLine"`
-							DiffSide          string `json:"diffSide"`
-							SubjectType       string `json:"subjectType"`
-							First             struct {
+							ID                                                   string `json:"id"`
+							ViewerCanReply, ViewerCanResolve, ViewerCanUnresolve bool
+							IsResolved                                           bool   `json:"isResolved"`
+							IsOutdated                                           bool   `json:"isOutdated"`
+							Path                                                 string `json:"path"`
+							Line                                                 int    `json:"line"`
+							StartLine                                            int    `json:"startLine"`
+							OriginalLine                                         int    `json:"originalLine"`
+							OriginalStartLine                                    int    `json:"originalStartLine"`
+							DiffSide                                             string `json:"diffSide"`
+							SubjectType                                          string `json:"subjectType"`
+							First                                                struct {
 								Nodes []struct {
 									DiffHunk string `json:"diffHunk"`
 								} `json:"nodes"`
@@ -355,7 +359,7 @@ func parsePRPage(u string, out []byte, now time.Time) (PRPage, error) {
 	}
 	p.MoreReviews = max(pr.Reviews.TotalCount-len(pr.Reviews.Nodes), 0)
 	for _, t := range pr.ReviewThreads.Nodes {
-		th := PRThread{ID: transcript.CleanText(t.ID), Path: transcript.CleanText(t.Path), Line: t.Line, StartLine: t.StartLine,
+		th := PRThread{CanReply: t.ViewerCanReply, CanResolve: t.ViewerCanResolve, CanReopen: t.ViewerCanUnresolve, ID: transcript.CleanText(t.ID), Path: transcript.CleanText(t.Path), Line: t.Line, StartLine: t.StartLine,
 			OriginalLine: t.OriginalLine, OriginalStart: t.OriginalStartLine, Side: transcript.CleanText(t.DiffSide), WholeFile: t.SubjectType == "FILE",
 			Resolved: t.IsResolved, Outdated: t.IsOutdated, More: max(t.Comments.TotalCount-len(t.Comments.Nodes), 0)}
 		if len(t.First.Nodes) > 0 && !th.WholeFile {

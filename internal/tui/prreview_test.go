@@ -249,3 +249,41 @@ func TestPRScreenReviewFailureAndOneAtATime(t *testing.T) {
 		t.Errorf("the refusal, in red: %q", m.prActNote)
 	}
 }
+
+func TestReviewThreadKeys(t *testing.T) {
+	stubBoard(t, false)
+	stubPage(t)
+	posts := stubReview(t, nil)
+	m := openBoardKey(t, listModel(t))
+	sc := m.prScr
+	th := &m.prPages[sc.sel].page.Threads[0]
+	th.ID, th.CanReply, th.CanResolve = "T1", true, true
+	sc.pane = true
+	sc.cache = &prPageCache{}
+	c := m.pageParts(m.prPaneWidth())
+	sc.actCur = c.starts[1]
+	m, _ = key(m, runes("c"))
+	if sc.review == nil || !strings.Contains(sc.review.what, "@dave on widget.go:2") {
+		t.Fatalf("reply: %+v", sc.review)
+	}
+	m = listType(m, "fixed")
+	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	m = runAll(t, m, cmd)
+	if len(*posts) != 1 || (*posts)[0].Thread != "T1" || (*posts)[0].Body != "fixed" {
+		t.Fatal(*posts)
+	}
+	th = &m.prPages[sc.sel].page.Threads[0]
+	th.ID, th.CanResolve = "T1", true
+	m.prDiffView = true
+	sc.diffCache.threads = map[int]string{0: "T1"}
+	m, cmd = key(m, runes("R"))
+	m = runAll(t, m, cmd)
+	if len(*posts) != 2 || (*posts)[1].Kind != github.ReviewResolve || !strings.Contains(m.prActNote, "^Z") {
+		t.Fatalf("%v %s", *posts, m.prActNote)
+	}
+	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyCtrlZ})
+	m = runAll(t, m, cmd)
+	if len(*posts) != 3 || (*posts)[2].Kind != github.ReviewReopen || (*posts)[2].Thread != "T1" {
+		t.Fatal(*posts)
+	}
+}

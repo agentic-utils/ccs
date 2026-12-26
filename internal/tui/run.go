@@ -360,6 +360,10 @@ func (m *model) typeSlash(conv transcript.Conversation, text string) tea.Cmd {
 	id, name, pid := conv.SessionID, m.sessionName(conv), m.livePIDs[conv.SessionID]
 	if why := m.slashRefusal(conv, text); why != "" {
 		m.boxNote(id, grey(why))
+		if m.slashRefused == nil {
+			m.slashRefused = make(map[string]slashRefused)
+		}
+		m.slashRefused[id] = slashRefused{conv, text, m.sendNote[id]}
 		return nil
 	}
 	m.sending = true
@@ -372,6 +376,27 @@ func (m *model) typeSlash(conv transcript.Conversation, text string) tea.Cmd {
 			return sendDoneMsg{id: id, note: note, err: err, text: text}
 		}
 		return sendDoneMsg{id: id, note: note, err: err}
+	}
+}
+
+// slashRefused is a "/cmd" left in its box, and the note saying why.
+type slashRefused struct {
+	conv       transcript.Conversation
+	text, note string
+}
+
+// dropSlashRefusals takes back each such note, after every Update, once it
+// no longer holds: its line was edited or cleared, or could be typed now.
+func (m *model) dropSlashRefusals() {
+	for id, r := range m.slashRefused {
+		edited := m.selectedSession() == id && strings.TrimSpace(m.chatInput.Value()) != r.text
+		if m.sendNote[id] == r.note {
+			if !edited && m.slashRefusal(r.conv, r.text) != "" {
+				continue
+			}
+			delete(m.sendNote, id)
+		}
+		delete(m.slashRefused, id)
 	}
 }
 

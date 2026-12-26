@@ -86,6 +86,7 @@ read_before: changing sending to a session, labels on messages between sessions,
 - `deliverRunResult` sends over its message socket (Codex: its queue) and never types, and a failure puts nothing in the box (`sendDoneMsg.keepDraft`).
 - The activity log gets the command and whether its result was sent, once that is known, never the output.
 - `/cmd` is typed into the session's tab with Enter (`typeSlash`: `slashRefusal` on the key, `typeSlashNow` in the worker, both shared with ^T V's Remote Control), only when it's idle and has no prompt ccs holds: checked on the key, then again in the worker after `FindTerminal`, and after clearing its input box (`sessions.ClearInput`) immediately before `SendKeys` (`sessions.StillTheSession`: same session, same process start; `heldFor`).
+- A refusal's note goes once it no longer holds (`dropSlashRefusals`, after every Update): the line was edited or cleared, or the session could take it now.
 - Only an atomic operation on Claude Code's side could close the last gap.
 - Also refused: isn't Codex or app-hosted, and has no control characters
 - a refusal is a grey note and the text stays in the box.

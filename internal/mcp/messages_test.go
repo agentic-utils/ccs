@@ -106,7 +106,7 @@ func TestSendMessageToCodexQueuesItWithTheNote(t *testing.T) {
 	if thread != "th-1" || !strings.HasPrefix(text, "[Message m-") || !strings.Contains(text, `to "gem"`) || !strings.HasSuffix(text, "/clear everything") {
 		t.Fatalf("codex queue should get the note then the text, never a leading command: %q %q", thread, text)
 	}
-	if !strings.Contains(out, "codex queue") {
+	if !strings.Contains(out, "codex queue") || !strings.Contains(out, "current turn ends") {
 		t.Errorf("result should say how it went: %q", out)
 	}
 	// Pushed, so not new to the recipient.
@@ -114,6 +114,14 @@ func TestSendMessageToCodexQueuesItWithTheNote(t *testing.T) {
 	if got, _ := call(t, "read_messages", map[string]any{}); got != "No new messages." {
 		t.Errorf("a pushed message isn't new in the inbox, got %q", got)
 	}
+	if got, err := call(t, "read_messages", map[string]any{"all": true}); err != nil || !strings.Contains(got, "delivery unconfirmed") || strings.Contains(got, "already in your conversation") {
+		t.Errorf("queue acceptance is not a receipt: %q, %v", got, err)
+	}
+	note, err := sessions.DeliverCodex("th-1", "cx", "hello")
+	if err != nil || !strings.Contains(note, "current turn ends") {
+		t.Errorf("queue timing missing: %q, %v", note, err)
+	}
+
 }
 
 func TestSendMessageToClaudeUsesItsSocketEnvelope(t *testing.T) {

@@ -1256,7 +1256,7 @@ func (m model) liveGroup(c transcript.Conversation) int {
 // message but those that only move the selection (movesOnly) and those that
 // changed nothing (driftSig), which sort once a minute.
 func (m *model) sortList() {
-	m.sortMinute = time.Now().Unix() / 60 // a still message sorts again only in another minute (Update)
+	m.sortMinute = frameNow().Unix() / 60 // a still message sorts again only in another minute (Update)
 	m.sorts++
 	keep := m.keepNext
 	m.keepNext = ""
@@ -2124,7 +2124,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	still := check && n.driftSig() == before
 	// The order also moves with the time (a closed session's
 	// cooldown passes), so a still message sorts once a minute.
-	minute := time.Now().Unix() / 60
+	minute := frameNow().Unix() / 60
 	sorted := false
 	if !movesOnly(msg) && (!still || minute != n.sortMinute) {
 		if n.textInput.Value() == queryBefore { // a new query was just filtered in full

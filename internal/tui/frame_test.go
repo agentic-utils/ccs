@@ -183,7 +183,7 @@ func TestHeldPollRoundTripIsStill(t *testing.T) {
 	m := frameModel(t, &at)
 	res, _ := m.Update(heldMsg{}) // the first answer: nothing held
 	m = res.(model)
-	m.sortMinute = time.Now().Unix() / 60
+	m.sortMinute = at.Unix() / 60
 	m.View()
 	draws, gen, sorts := m.frame.draws, m.viewGen, m.sorts
 	for range 5 {
@@ -225,14 +225,14 @@ func TestBusySelectionRedrawsEachTick(t *testing.T) {
 func TestStillMessagesSortOnceAMinute(t *testing.T) {
 	at := time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
 	m := frameModel(t, &at)
-	m.sortMinute = time.Now().Unix() / 60
+	m.sortMinute = at.Unix() / 60
 	m.marks = &sessionMarks{Pinned: []string{m.filtered[len(m.filtered)-1].conv.SessionID}}
 	first := m.filtered[0].conv.SessionID
 	res, _ := m.Update(heldRetryMsg{})
 	if m = res.(model); m.filtered[0].conv.SessionID != first {
 		t.Fatal("a still message sorted the list")
 	}
-	m.sortMinute--
+	at = at.Add(time.Minute)
 	res, _ = m.Update(heldRetryMsg{})
 	if m = res.(model); m.filtered[0].conv.SessionID == first {
 		t.Fatal("a still message in a new minute didn't sort")

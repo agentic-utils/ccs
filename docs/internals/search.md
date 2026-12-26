@@ -46,6 +46,6 @@ read_before: changing the search rule, filters, ranking or HITS (transcript.go, 
 - `hitLinesIn()` / `jumpHit()` - with a search typed, Ctrl+] / Ctrl+\ step to the next / previous hit, wrapping, every one in turn; one not on screen is scrolled to the top.
 - `currentHit` is the one they step from: `m.hitCur` (last stepped to, or the newest `seekHit` found) while it's in view, else the first in view, so scrolling away and stepping goes on from what you see
 - Hits are the lines `buildPreviewLines` marks `▶` (never body text, which is indented), so nothing extra is cached
-- `seekHit` (Update's tail) scrolls to the newest hit once per search and session (`hitSought`), when none of it is scrolled yet
+- `seekHit` (Update's tail) returns to an explicitly chosen hit (otherwise the newest) once per search and session (`hitSought`), when none of it is scrolled yet
 - `renderPreview` draws the current hit's ▶ reversed, and adds `hit i/N` to the header's pinned-date line while searching, or `N hits, none in view`
 - `previewQuery` is what the preview is searched for: "" for a session with no hits (found by its name or folder), which is drawn whole

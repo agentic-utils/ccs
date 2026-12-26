@@ -442,11 +442,13 @@ type model struct {
 	// from ccs prs's list, with the selected one's page.
 	tabs          *sessionTabs
 	prScr         *prScreen
-	usage         usageState               // ^T E (usage.go): where the Claude allowance goes
-	needs         *needsScreen             // ^Y (needs.go): everything waiting on you, in the sidebar's place
-	prOldest      bool                     // the screen lists the longest open PR first in each group (s), kept while ccs runs
-	hitCur        int                      // the search hit ^] and ^\ are on (currentHit)
-	slashRefused  map[string]slashRefused  // "/cmd" lines refused, by session (run.go)
+	usage         usageState              // ^T E (usage.go): where the Claude allowance goes
+	needs         *needsScreen            // ^Y (needs.go): everything waiting on you, in the sidebar's place
+	prOldest      bool                    // the screen lists the longest open PR first in each group (s), kept while ccs runs
+	hitCur        int                     // the search hit ^] and ^\ are on (currentHit)
+	slashRefused  map[string]slashRefused // "/cmd" lines refused, by session (run.go)
+	chosenQuery   string
+	chosenHits    map[string]int           // explicit jumps in this search, by session
 	hitSought     string                   // the session and search seekHit last scrolled for
 	prDiffView    bool                     // the screen's right pane shows the diff, not the conversation (Tab), kept while ccs runs
 	prPosting     string                   // the PR a review post is running on (prreview.go)

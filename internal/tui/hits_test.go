@@ -88,3 +88,17 @@ func TestHelpListsHitKeysWithoutASearch(t *testing.T) {
 	}
 	t.Error("no line for ^] ^\\")
 }
+
+func TestReturnToChosenHit(t *testing.T) {
+	a := hitsModel(30, 18).filtered[0].conv
+	b := a
+	b.SessionID = "other"
+	m := initialModel(buildItems([]transcript.Conversation{a, b}), "needle", nil)
+	m.width, m.height = 120, 18
+	for _, k := range []tea.KeyType{tea.KeyLeft, tea.KeyUp, tea.KeyCtrlCloseBracket, tea.KeyDown, tea.KeyUp} {
+		m, _ = key(m, tea.KeyMsg{Type: k})
+	}
+	if got := currentHitLine(m); got != "1" {
+		t.Fatalf("returned to hit %q, want 1", got)
+	}
+}

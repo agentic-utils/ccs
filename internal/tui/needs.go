@@ -473,7 +473,7 @@ func (m *model) needsPasses(k string) bool {
 	}
 	session := m.needsSession()
 	if strings.HasPrefix(k, "^t ") {
-		return session || k != "^t c" // that copies the session's reply
+		return true
 	}
 	if !session {
 		return false

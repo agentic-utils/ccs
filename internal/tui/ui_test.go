@@ -1093,10 +1093,10 @@ func TestHeaderTogglesGreyWithOnGreen(t *testing.T) {
 	m.autoFocus, m.autoFocusTarget, m.autoUpdate = true, focusCCS, false
 	head := strings.Split(m.View(), "\n")[0]
 	plain := strip2(head)
-	if !strings.HasSuffix(plain, "^T A auto-focus: ccs   ^T F commands  ? help  ^C quit") {
+	if !strings.HasSuffix(plain, "^T F commands  ? help  ^C quit") {
 		t.Errorf("the toggles sit on the right, before the key hints: %q", plain)
 	}
-	if !strings.Contains(head, "auto-focus: \033[32mccs\033[90m") || strings.Contains(head, "\033[33m^") {
+	if strings.Contains(head, "auto-focus: \033[32mccs\033[90m") || strings.Contains(head, "\033[33m^") {
 		t.Errorf("only an on state is green, the rest grey: %q", head)
 	}
 	m.width = 70 // the toggles go before the title is cut
@@ -1113,8 +1113,8 @@ func TestHeaderShowsAutoFocusKey(t *testing.T) {
 	}
 	for _, target := range focusTargets {
 		m.autoFocus, m.autoFocusTarget = true, target
-		if head := strip2(strings.Split(m.View(), "\n")[0]); !strings.Contains(head, "^T A auto-focus: "+target) {
-			t.Errorf("the header should say auto-focus is on, and where: %q", head)
+		if head := strip2(strings.Split(m.View(), "\n")[0]); strings.Contains(head, "^T A auto-focus: "+target) {
+			t.Errorf("the header should omit auto-focus: %q", head)
 		}
 	}
 }
@@ -1198,6 +1198,7 @@ func TestTextBoxesEditLikeClaudeCode(t *testing.T) {
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc}) // a chord cancelled
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlT})
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlA})
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
 	if m.autoFocus || !m.autoFocusOpen || m.textInput.Value() != "fix the login " {
 		t.Errorf("^T ^A asks where to auto-focus, without editing: on=%v picker=%v %q", m.autoFocus, m.autoFocusOpen, m.textInput.Value())
 	}
@@ -1283,6 +1284,7 @@ func TestEveryChordHasAHint(t *testing.T) {
 		func(m *model) { m.reopen = []transcript.Conversation{{SessionID: "s"}} },
 		func(m *model) { m.reorgPlan = &reorgProposal{} },
 		func(m *model) { m.orchOffer, m.orchSince = &orchestratorPlan{}, time.Now() },
+		func(m *model) { m.openPreferences("") },
 		func(m *model) { m.paletteOpen = true },
 		func(m *model) { m.openDecisions() },
 		func(m *model) { m.openBin() },

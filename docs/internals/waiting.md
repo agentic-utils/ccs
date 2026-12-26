@@ -45,7 +45,7 @@ read_before: changing statuses, waiting questions, auto-focus, notifications, th
 ## Auto-focus (^T A)
 
 - `autoFocusCmd()` / `applyAutoFocus()` / `userIdle` - auto-focus (^T A, off by default, saved in `settings` as `auto_focus` with `auto_focus_target`).
-- ^T A always opens a picker, on or off, never toggling by itself (`focusPopup`, `focusPickKey`, `autoFocusOpen`, in `overPopups`; ↑↓ Enter or 1-4, Esc leaves the setting as it is; it opens on the current setting, marked `(now)`) of `focusRows`: `focusTargets`, then `off` (`focusOff`, which turns it off keeping the target).
+- ^T A selects Auto-focus in settings. Enter opens a picker, on or off, never toggling by itself (`focusPopup`, `focusPickKey`, `autoFocusOpen`, in `overPopups`; ↑↓ Enter or 1-4, Esc leaves the setting as it is; it opens on the current setting, marked `(now)`) of `focusRows`: `focusTargets`, then `off` (`focusOff`, which turns it off keeping the target).
 - The targets are `ccs` (select the session in ccs's own list, `autoSelect` in held.go, `focusInCCS`), `tab` (switch its tab or pane, `focusTabs`; a prompt ccs holds switches its tab too, since its menu is there as well) or `both` (a held prompt is selected in ccs only)
 - no saved target (from before the choice) is `both`, what auto-focus did then.
 - Off, nothing selects or switches to a session for you.
@@ -63,7 +63,7 @@ read_before: changing statuses, waiting questions, auto-focus, notifications, th
 
 ## Notifications (^T R)
 
-- `notifyCmd()` / `notifyPopup()` / `osc9()` (`notify.go`) - notifications (^T R, a menu as ^T A's is, `settings.Notify` as `notify`: off, `terminal`, `mac`; the header's `notifyToggle`, only while on): from each live tick, a listed live session that starts waiting (`waitSignal`: a menu or prompt, or asked; never `Headless()` or a subagent) is notified of once per wait, keyed as auto-focus is (see 1), only while you're away (see 2).
+- `notifyCmd()` / `notifyPopup()` / `osc9()` (`notify.go`) - notifications (^T R selects the row, Enter opens its menu, `settings.Notify` as `notify`: off, `terminal`, `mac`; the header's `notifyToggle`, only while on): from each live tick, a listed live session that starts waiting (`waitSignal`: a menu or prompt, or asked; never `Headless()` or a subagent) is notified of once per wait, keyed as auto-focus is (see 1), only while you're away (see 2).
   - (1) `notifyHandled`, by statusUpdatedAt, kept across restarts in `notifyRecordPath`
     - turning it on marks every wait on screen as handled, `markNotified`
   - (2) `notifyAway`: `blurred`, or no key in ccs for `autoFocusIdle`

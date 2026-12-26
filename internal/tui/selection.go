@@ -458,7 +458,7 @@ func (m *model) applyCopied(msg copiedMsg) {
 	m.note(fmt.Sprintf("copied %d chars", msg.n))
 }
 
-// copyReply is ^T C: the selected session's last reply to the clipboard, the
+// copyReply is ^X Y: the selected session's last reply to the clipboard, the
 // keyboard's way to copy without the mouse.
 func (m *model) copyReply() tea.Cmd {
 	if len(m.filtered) == 0 {

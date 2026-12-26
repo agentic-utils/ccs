@@ -728,10 +728,11 @@ func TestAutoUpdateToggle(t *testing.T) {
 	m := initialModel([]listItem{{conv: transcript.Conversation{SessionID: "s"}}}, "", nil)
 	m.autoUpdate = true
 	m, _ = chordT(m, "i")
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRight})
 	if m.autoUpdate || loadSettings().autoUpdateOn() {
 		t.Error("^T I turns it off, and that's saved")
 	}
-	m, _ = chordT(m, "i")
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRight})
 	if !m.autoUpdate || !loadSettings().autoUpdateOn() {
 		t.Error("again turns it back on")
 	}
@@ -749,8 +750,8 @@ func TestRemoteControlToggle(t *testing.T) {
 	if m.rcOpen || !m.remoteControl || !state.RemoteControl() {
 		t.Error("v in it turns the setting on, and that's saved")
 	}
-	if v := strip2(m.View()); !strings.Contains(v, "^T V remote control on") {
-		t.Errorf("the header says it's on:\n%s", v)
+	if v := strip2(m.View()); strings.Contains(v, "^T V remote control on") {
+		t.Errorf("the header should omit Remote Control:\n%s", v)
 	}
 	saveSettings(m.settings()) // another toggle's save keeps it
 	if !state.RemoteControl() {
@@ -768,7 +769,7 @@ func TestHeaderShowsAutoUpdate(t *testing.T) {
 	m.width, m.height = 200, 30
 	m.checkLatest = func() (string, error) { return "", nil }
 	m.autoUpdate = true
-	if v := strip2(m.View()); !strings.Contains(v, "^T I auto-update on") {
+	if v := strip2(m.View()); strings.Contains(v, "^T I auto-update on") {
 		t.Errorf("the header says auto-update is on:\n%s", v)
 	}
 	m.autoUpdate = false

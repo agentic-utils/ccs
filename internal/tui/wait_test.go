@@ -493,6 +493,7 @@ func TestAutoFocusPicker(t *testing.T) {
 		t.Helper()
 		m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlT})
 		m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")})
+		m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
 	}
 	chord()
 	if m.autoFocus || !m.autoFocusOpen {

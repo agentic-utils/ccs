@@ -21,6 +21,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
   - ^X R restart
   - ^X S send now and ^X ^C interrupt (the turn keys, in [message-box.md](message-box.md))
   - ^X W wrap up and hand over to the parent
+  - ^X Y copy the last reply
   - ^X X prune
   - (1) stop a background session, or close a session in a terminal tab after its turn to hand over
     - asks first only in the middle of something (`midTask`): y, or f at once
@@ -28,15 +29,12 @@ read_before: changing any key, chord, hint, --help or ? popup entry
     - a chord, since ccs can't tell Ctrl+Enter from Enter
 - ^X A another agent (`ccs switch`, `switchLetter` in switch.go: carry the session on in Claude, Codex or Gemini).
 - ^T then a letter is a view, a setting or a tool:
-  - ^T A auto-focus
-  - ^T C copy the selected session's last reply
+  - ^T C settings (preferences.go). A, I, K and R under ^T still select their rows.
   - ^T D decisions (`decscreen.go`); on one there or in ^O's tab, ^X B sends it back (`decback.go`) and ^X O opens its link
   - ^T E where your Claude allowance goes, the "expensive" sessions (`usage.go`)
   - ^T F find an action (the command palette, `palette.go`)
   - ^T H what happened while you were away (`away.go`): ↑↓ choose, Enter goes to the row
-  - ^T I install updates automatically
   - ^T J tabs in list order
-  - ^T K auto-restart (see 1)
   - ^T L list (hide the sidebar)
   - ^T W width (resize the list, on ^G and ^Y too)
   - ^T M move into topics (ccs reorg)
@@ -148,7 +146,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
 ## The title row and chord hints
 
 - `headerLine()` - the title row never wraps (`listLayout` counts it as one row): on a narrow terminal hint pairs drop from the end, keeping help and quit, then the toggles go, one at a time from the last, then the title is cut with …. Before that, `topRows` leaves out the tagline and version and puts what waits on you first.
-- Only settings that are on are there; ^T's hints and ? help name the rest. A hidden list (`^T L list off`) shows too, as the way back.
+- Keep settings out of the header except the way back from real pane and hidden list, and the running phone service. A hidden list (`^T L list off`) shows too, as the way back.
 - What waits on you is counted after `^Y`: the sessions, or, with none, the PRs it lists (`needsPRs`).
 - An error or note over the list is wrapped to at most `errorRowsMax` rows (`errorLines`, which `listLayout` counts), since a failure's end is often the command that puts it right.
 - While ^X or ^T waits for its second key (`chording()`), `chordHint` replaces the title and search rows (and the top of the list, when it needs more rows) with the prefix and every key of `chordXPairs` or `chordTPairs` and what it does, no on/off toggles (beside a borrowed pane, ^T P, the whole hint goes in the band at its width, `borrowBandLines`)

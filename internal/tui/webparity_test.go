@@ -52,7 +52,7 @@ func TestWebParity(t *testing.T) {
 
 	// Every overlay is drawn through the same method expression. Keep the
 	// reviewed set explicit so a new interactive popup prompts a browser check.
-	reviewed := strings.Fields("updatePopup updatedPopup awayPopup usagePopup acctPopup helpPopup notesPopup linksPopup focusPopup notifyPopup webMenuPopup rcPopup serveQRPopup serveSetupPopup reopenPopup reorgPopup orchestratorPopup palettePopup decPopup binPopupView batchPopup backPopup")
+	reviewed := strings.Fields("updatePopup updatedPopup awayPopup usagePopup acctPopup helpPopup notesPopup linksPopup focusPopup notifyPopup webMenuPopup rcPopup serveQRPopup serveSetupPopup reopenPopup reorgPopup orchestratorPopup palettePopup preferencesPopup decPopup binPopupView batchPopup backPopup")
 	for _, p := range m.overPopups() {
 		name := runtime.FuncForPC(reflect.ValueOf(p.draw).Pointer()).Name()
 		name = name[strings.LastIndex(name, ".")+1:]

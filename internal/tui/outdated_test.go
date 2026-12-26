@@ -36,7 +36,10 @@ func outdatedModel() model {
 
 func pressAutoRestart(m model) (model, tea.Cmd) {
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlT})
-	return key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("k")})
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("k")})
+	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyRight})
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	return m, cmd
 }
 
 func TestAutoRestartIsOffUntilTurnedOn(t *testing.T) {
@@ -52,7 +55,7 @@ func TestAutoRestartIsOffUntilTurnedOn(t *testing.T) {
 	if !m.restartOutdated || !m.outArmed || !loadSettings().RestartOutdated || *resets != 1 {
 		t.Fatalf("on %v, ticking %v, saved %v, %d resets", m.restartOutdated, m.outArmed, loadSettings().RestartOutdated, *resets)
 	}
-	if v := strip2(m.View()); !strings.Contains(v, "^T K auto-restart on") {
+	if v := strip2(m.View()); strings.Contains(v, "^T K auto-restart on") {
 		t.Errorf("the header doesn't say it's on:\n%s", v)
 	}
 	m, _ = pressAutoRestart(m)

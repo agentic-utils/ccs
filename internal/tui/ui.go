@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
@@ -471,7 +472,9 @@ type model struct {
 	prActedAt    map[string]time.Time   // when an action here last saw each PR's state
 	prOwners     map[string]prOwnerInfo // claims read for PR details while the popup is open
 
-	away          awayState       // while you were away (^T H, away.go)
+	away          awayState // while you were away (^T H, away.go)
+	fromPage      bool
+	prefs         *preferences
 	paletteOpen   bool            // the command palette (^T F, palette.go) owns the keyboard
 	binPop        *binPopup       // the bin (^T Z, binpopup.go) owns the keyboard
 	paletteInput  textinput.Model // filters its rows (paletteShown)
@@ -2102,7 +2105,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return n, cmd
 		}
 		opening := m.prScr != nil && m.prScr.review == nil && !m.prScr.filtering
-		after, cmd := m.asPage(w.size, func(m model) (tea.Model, tea.Cmd) { return m.Update(w.key) })
+		after, cmd := m.asPage(w.size, func(m model) (tea.Model, tea.Cmd) { m.fromPage = true; return m.Update(w.key) })
+		after.fromPage = false
 		if after.quitting && after.restart == "" { // Enter with nothing listed, say: it would take the page with it
 			if w.done != nil {
 				w.done <- false
@@ -3168,6 +3172,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyMsg:
+		if m.prefs != nil {
+			return m.preferenceKey(msg)
+		}
 		prevKey, heldDown := m.lastKeyAt, m.heldDown(msg.String())
 		m.lastKeyAt, m.prevKeyName = time.Now(), msg.String()
 		if heldDown && m.answers(msg.String()) { // a question takes a key pressed for it
@@ -3441,7 +3448,13 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		if k == "^t c" && !m.prompting() && !m.acctOpen {
+		if !m.prompting() && !m.acctOpen {
+			if id, ok := map[string]string{"^t c": "", "^t a": "auto_focus", "^t r": "notify", "^t i": "auto_update", "^t k": "restart_outdated"}[k]; ok {
+				m.openPreferences(id)
+				return m, nil
+			}
+		}
+		if k == "^x y" && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.copy_reply", stats.Key)
 			return m, m.copyReply()
 		}
@@ -3453,9 +3466,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if k == "^t l" && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.hide_list", stats.Key)
-			m.helpOpen, m.hideSidebar = false, !m.hideSidebar
-			saveSettings(m.settings())
-			m.chatInput.Width = chatInputWidth(m.paneWidth())
+			m.toggleList()
 			return m, nil
 		}
 		if k == "^t w" && !m.prompting() && !m.acctOpen {
@@ -3484,14 +3495,6 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			act := map[string]turnAct{"^x s": turnSendNow, "^x ^c": turnInterrupt}[k]
 			stats.Record(act.stat, stats.Key)
 			return m, m.turnKey(act)
-		}
-		if k == "^t a" && !m.prompting() && !m.acctOpen {
-			stats.Record("tui.auto_focus", stats.Key)
-			m.helpOpen = false
-			// Always the picker (focusPopup), on or off: off is one of its
-			// rows, never applied by the key itself.
-			m.autoFocusOpen, m.autoFocusCursor = true, slices.Index(focusRows, m.focusNow())
-			return m, nil
 		}
 		// ^X O: its tab, from anywhere. Enter belongs to a held question's
 		// menu, and the message box's Enter sends, so this is the one key that
@@ -3626,33 +3629,6 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			stats.Record("tui.web", stats.Key)
 			m.helpOpen = false
 			m.openWebMenu() // always the menu, on or off: nothing is applied by the key itself
-			return m, nil
-		}
-		if k == "^t k" && !m.prompting() && !m.acctOpen {
-			stats.Record("tui.keep_current", stats.Key)
-			m.helpOpen = false
-			return m, m.toggleOutdated()
-		}
-		if k == "^t i" && !m.prompting() && !m.acctOpen {
-			stats.Record("tui.auto_update", stats.Key)
-			m.helpOpen, m.autoUpdate = false, !m.autoUpdate
-			saveSettings(m.settings())
-			if !m.autoUpdate {
-				m.note("Automatic updates off: new versions are offered instead (^T I turns them back on)")
-				return m, nil
-			}
-			m.note("Automatic updates on: a new version installs once you're away")
-			if m.updateOpen && m.updateErr == "" { // the offer on screen becomes an automatic install
-				m.updateOpen = false
-			}
-			if m.updateTo != "" || m.restartReady != "" {
-				return m, m.armAutoTick()
-			}
-			return m, nil
-		}
-		if k == "^t r" && !m.prompting() && !m.acctOpen {
-			m.helpOpen = false
-			m.notifyOpen, m.notifyCursor = true, max(slices.Index(notifyModes, m.notify), 0)
 			return m, nil
 		}
 		if k == "^t n" && !m.prompting() && !m.acctOpen {
@@ -4423,7 +4399,7 @@ func (m model) overPopups() []popup {
 		{len(m.reopen) > 0, model.reopenPopup},
 		{m.reorgPlan != nil, model.reorgPopup},
 		{m.offerShown(), model.orchestratorPopup},
-		{m.paletteOpen, model.palettePopup},
+		{m.prefs != nil, model.preferencesPopup}, {m.paletteOpen, model.palettePopup},
 		{m.decs != nil, model.decPopup},
 		{m.binPop != nil, model.binPopupView},
 		{m.prBatch != nil, model.batchPopup},
@@ -4560,6 +4536,7 @@ func (m model) shortcuts() [][2]string {
 	add(live && m.renameTyped(m.filtered[m.cursor].conv), "^X E", "edit its name: ccs types /rename into its tab (only while it's idle)")
 	add(sel && m.headerCollapsed, "^X F", "show its details under the summary line (or click the line)")
 	add(sel && !m.headerCollapsed, "^X F", "hide its details, leaving the summary line (or click the line)")
+	add(len(m.filtered) > 0, "^X Y", "copy its last reply; drag over the conversation to copy any text")
 	add(sel, "^X X", "shrink its file, keeping the dialogue, not /rewind; ^Z undoes it")
 	if sel {
 		id := m.filtered[m.cursor].conv.SessionID
@@ -4587,7 +4564,6 @@ func (m model) shortcuts() [][2]string {
 	add(sessions.CanOpenTabs(), "^T O", "open the orchestrator, setting one up if there is none")
 	add(sessions.CanOpenTabs(), "^T J", "put the tabs of live sessions in list order (iTerm needs its Python API on)")
 	add(m.reorgBusy == "", "^T M", "move sessions into topics: Sonnet plans, you accept or drop it")
-	add(len(m.filtered) > 0, "^T C", "copy its last reply; drag over the conversation to copy any text")
 	add(m.foldSteps, "^T S", "show each turn's steps in the preview; click a ▸ line for one turn")
 	add(!m.foldSteps, "^T S", "fold each turn's steps into one ▸ N steps line again")
 	add(!m.hideSidebar, "^T L", "hide the list, the preview taking the whole width (↑↓ still move)")
@@ -4595,7 +4571,6 @@ func (m model) shortcuts() [][2]string {
 	add(m.resizeRefusal() == "", "^T W", widthHelp)
 	add(!m.realPane && m.borrower != nil, "^T P", "show the selected session's real Claude Code pane beside the list, in place of the preview (tmux; Enter gives it the keys)")
 	add(m.realPane, "^T P", "back to ccs's own preview: the session's pane goes back to its window")
-	add(true, "^T A", "auto-focus a session that waits on you: ccs, its tab, both or off")
 	add(!m.webOn, "^T B", "the web UI, ccs in a browser on this Mac: open it, or turn it on")
 	add(m.webOn, "^T B", "the web UI, ccs in a browser on this Mac: open it, or turn it off")
 	add(!m.serve.Installed, "^T V W", "set up ccs serve: try it on this Mac now, or set it up for your phone")
@@ -4604,12 +4579,8 @@ func (m model) shortcuts() [][2]string {
 	add(m.checkLatest != nil, "^T N", "the newest ccs now: look for a newer release and install it, or restart into one installed already")
 	add(true, "^T D", "decisions: what you and agents chose in any session, and why")
 	add(true, "^T H", "what needs you, got stuck and got done while you were away")
-	add(true, "^T R", "notify you when a session waits on you while you're away, or not")
-	add(!m.autoUpdate, "^T I", "install ccs updates on their own once you're away")
-	add(m.autoUpdate, "^T I", "stop installing ccs updates on their own")
-	add(!m.restartOutdated, "^T K", "auto-restart idle sessions for a newer Claude Code")
-	add(m.restartOutdated, "^T K", "turn auto-restart off: no restarts for a newer Claude Code")
 	add(true, "^T V", "Remote Control: on now in this or every running session, or at launch")
+	add(true, "^T C", "settings: find and change preferences")
 	add(true, paletteKey, "commands: find any action by typing, and run it")
 	add(m.profileStop == nil, "^T Q", "record a CPU profile, for when ccs feels slow")
 	add(m.profileStop != nil, "^T Q", "stop recording and save the CPU profile")
@@ -4675,8 +4646,8 @@ func headerLine(width int, title string, toggles, pairs []string, keep int) stri
 // handles is in its list, in order, but ^T Y, which is ^Y now;
 // TestEveryChordHasAHint checks it.
 var (
-	chordXPairs = []string{switchLetter, "another agent", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "close", "N", "new", "O", "its tab", "P", "pin", "R", "restart", "S", "send now", "W", "hand over", "X", "prune", "^C", "interrupt"}
-	chordTPairs = []string{"A", "auto-focus", "B", "web UI", "C", "copy reply", "D", "decisions", "E", "use of Claude", "F", "commands", "H", "while away", "I", "auto-update", "J", "tab order", "K", "auto-restart", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "R", "notify", "S", "steps", "U", "account", "V", "remote, web", "W", "list width", "Z", "bin"}
+	chordXPairs = []string{switchLetter, "another agent", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "close", "N", "new", "O", "its tab", "P", "pin", "R", "restart", "S", "send now", "W", "hand over", "X", "prune", "Y", "copy reply", "^C", "interrupt"}
+	chordTPairs = []string{"B", "web UI", "C", "settings", "D", "decisions", "E", "use of Claude", "F", "commands", "H", "while away", "J", "tab order", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "S", "steps", "U", "account", "V", "remote, web", "W", "list width", "Z", "bin"}
 )
 
 // chordHint is the hint for a pending chord: its prefix, then what each
@@ -5147,8 +5118,8 @@ func (m model) topRows(width int) []string {
 		if n := m.hooksNote(); n != "" {
 			toggles = append(toggles, n)
 		}
-		if m.autoFocus {
-			toggles = append(toggles, m.focusToggle())
+		if m.outStopped != "" && m.restartOutdated {
+			toggles = append(toggles, m.outdatedToggle())
 		}
 		if m.serve.Running { // reachable from elsewhere
 			toggles = append(toggles, toggleHint("^T V W", "web", true))
@@ -5156,23 +5127,8 @@ func (m model) topRows(width int) []string {
 		if m.hideSidebar { // the way back; a shown list speaks for itself
 			toggles = append(toggles, toggleHint("^T L", "list", !m.hideSidebar))
 		}
-		if m.webOn { // on: say so, since the page can do anything this ccs can
-			toggles = append(toggles, "\033[1m^T B\033[22m web: \033[32mon\033[90m") // a menu, like ^T A's: open or turn off
-		}
 		if m.realPane { // on: say so, and how to go back to ccs's own view
 			toggles = append(toggles, toggleHint("^T P", "real pane", true))
-		}
-		if m.remoteControl { // on: say so, since it changes what every launch does
-			toggles = append(toggles, toggleHint("^T V", "remote control", true))
-		}
-		if m.notify != notifyOff { // on: say so, and which kind
-			toggles = append(toggles, m.notifyToggle())
-		}
-		if m.restartOutdated {
-			toggles = append(toggles, m.outdatedToggle())
-		}
-		if m.checkLatest != nil && m.autoUpdate { // a release build: one that updates
-			toggles = append(toggles, toggleHint("^T I", "auto-update", true))
 		}
 	}
 	title := fmt.Sprintf("\033[1;36mccs\033[0m \033[90m· coding cli sessions · %s%s\033[0m\033[33m%s\033[0m", state.Version, note, status)
@@ -5812,7 +5768,7 @@ type settings struct {
 // 3: interrupting a busy session moved from Esc in its message box to ^X Esc.
 // 4: interrupting moved again, from ^X Esc to ^X ^C (Ctrl held for both).
 // 5: needs you moved from ^T Y to ^Y, and putting back cut text from ^Y to Alt+Y.
-const keyLayout = 6
+const keyLayout = 7
 
 // keysMoved says, for each layout after the first (keysMoved[n-2] for
 // layout n), where the keys it moved went.
@@ -5822,6 +5778,7 @@ var keysMoved = []string{
 	"^X ^C (Ctrl held for both) interrupts a busy session; ^X Esc only cancels the chord, and ^X C is the closed fold",
 	"^Y lists what needs you (was ^T Y); in a text box, Alt+Y puts back what you cut (was ^Y)",
 	"^O shows session PRs, / filters, o opens the browser and f flips conversation and diff",
+	"^T C opens settings; ^X Y copies the last reply",
 }
 
 // keysMovedNote is the grey note an install told about layout `from` sees
@@ -5868,9 +5825,7 @@ func loadSettings() (s settings) {
 // foreignSettings are the keys of settings.json something other than the
 // list writes (feature_stats, from ccs stats --off; remote_control, from
 // state.SetRemoteControl; agy_trusted_roots, watch_streams and bin_days, which
-// only the user writes): a
-// save carries them
-// over. Every other key is the list's, so one it no longer has (hide_*) goes.
+// are managed separately). Keep these and unknown keys on every save.
 var foreignSettings = []string{"feature_stats", state.RemoteControlKey, state.AgyTrustedRootsKey, state.WatchStreamsKey, state.BinDaysKey}
 
 // mergeSettings is s as JSON, with the file's foreign keys kept.
@@ -5882,10 +5837,19 @@ func mergeSettings(s settings) []byte {
 	}
 	out := map[string]json.RawMessage{}
 	json.Unmarshal(own, &out)
-	for _, k := range foreignSettings {
-		if v, ok := old[k]; ok {
-			out[k] = v
+	// Discard only retired keys and fields owned by this version.
+	typ := reflect.TypeOf(s)
+	for i := 0; i < typ.NumField(); i++ {
+		key, _, _ := strings.Cut(typ.Field(i).Tag.Get("json"), ",")
+		if key != "" {
+			delete(old, key)
 		}
+	}
+	for _, key := range []string{"table", "grouped", "tree_view", "hide_orchestrator", "hide_coordinator"} {
+		delete(old, key)
+	}
+	for key, v := range old {
+		out[key] = v
 	}
 	data, _ := json.Marshal(out)
 	return data
@@ -5998,4 +5962,28 @@ func editKey(in textinput.Model, msg tea.Msg) (textinput.Model, tea.Cmd) {
 // note shows msg in the error row, plainly: something to know, not a failure.
 func (m *model) note(msg string) {
 	m.errorMsg, m.noteMsg = msg, msg
+}
+
+func (m *model) changeAutoUpdate() tea.Cmd {
+	stats.Record("tui.auto_update", stats.Key)
+	m.helpOpen, m.autoUpdate = false, !m.autoUpdate
+	saveSettings(m.settings())
+	if !m.autoUpdate {
+		m.note("Automatic updates off: new versions are offered instead (change this in ^T C settings)")
+		return nil
+	}
+	m.note("Automatic updates on: a new version installs once you're away")
+	if m.updateOpen && m.updateErr == "" { // the offer on screen becomes an automatic install
+		m.updateOpen = false
+	}
+	if m.updateTo != "" || m.restartReady != "" {
+		return m.armAutoTick()
+	}
+	return nil
+}
+
+func (m *model) toggleList() {
+	m.helpOpen, m.hideSidebar = false, !m.hideSidebar
+	saveSettings(m.settings())
+	m.chatInput.Width = chatInputWidth(m.paneWidth())
 }

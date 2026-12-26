@@ -87,28 +87,29 @@ var paletteNames = map[string]struct{ name, words string }{
 	"^X W":       {"hand over and close", "wrap up parent"},
 	"^X X":       {"shrink its file", "prune compact file size disk"},
 	"^X ^C":      {"interrupt turn", "stop cancel escape"},
-	"^T A":       {"auto-focus", "switch tab waiting setting"},
-	"^T B":       {"web UI", "browser page"},
-	"^T C":       {"copy last reply", "clipboard answer"},
-	"^T D":       {"decisions", "choices answers log why"},
-	"^T E":       {"usage", "quota tokens limit allowance cost spend"},
-	"^T H":       {"while you were away", "summary missed"},
-	"^T I":       {"auto-update", "upgrade install setting"},
-	"^T J":       {"sort tabs", "order arrange iterm tmux"},
-	"^T K":       {"auto-restart", "claude code version upgrade setting"},
-	"^T L":       {"hide or show the list", "sidebar full width"},
-	"^T M":       {"sort into topics", "reorg organise group orchestrators"},
-	"^T N":       {"update ccs", "upgrade newest version install"},
-	"^T O":       {"orchestrator", "coordinator"},
-	"^T P":       {"real pane", "live tmux terminal"},
-	"^T Q":       {"CPU profile", "slow performance debug"},
-	"^T R":       {"notifications", "notify alerts bell macos setting"},
-	"^T S":       {"steps", "tool calls fold unfold show hide"},
-	"^T U":       {"switch account", "login user cswap organisation"},
-	"^T V":       {"remote control", "phone mobile claude.ai"},
-	"^T V W":     {"ccs serve", "phone mobile web remote qr"},
-	"^T W":       {"list width", "resize sidebar divider"},
-	"^T Z":       {"bin", "trash deleted undelete restore recover"},
+
+	"^T B": {"web UI", "browser page"},
+	"^T C": {"settings", "preferences"},
+	"^X Y": {"copy last reply", "clipboard answer"},
+	"^T D": {"decisions", "choices answers log why"},
+	"^T E": {"usage", "quota tokens limit allowance cost spend"},
+	"^T H": {"while you were away", "summary missed"},
+
+	"^T J": {"sort tabs", "order arrange iterm tmux"},
+
+	"^T L": {"hide or show the list", "sidebar full width"},
+	"^T M": {"sort into topics", "reorg organise group orchestrators"},
+	"^T N": {"update ccs", "upgrade newest version install"},
+	"^T O": {"orchestrator", "coordinator"},
+	"^T P": {"real pane", "live tmux terminal"},
+	"^T Q": {"CPU profile", "slow performance debug"},
+
+	"^T S":   {"steps", "tool calls fold unfold show hide"},
+	"^T U":   {"switch account", "login user cswap organisation"},
+	"^T V":   {"remote control", "phone mobile claude.ai"},
+	"^T V W": {"ccs serve", "phone mobile web remote qr"},
+	"^T W":   {"list width", "resize sidebar divider"},
+	"^T Z":   {"bin", "trash deleted undelete restore recover"},
 }
 
 // paletteRow is one action: its key as ? help shows it, what it does, and
@@ -188,6 +189,9 @@ func (m model) paletteRows() []paletteRow {
 	for i, r := range rows {
 		n := paletteNames[r.key]
 		rows[i].name, rows[i].words = n.name, n.words
+	}
+	for _, p := range preferenceRows() {
+		rows = append(rows, paletteRow{key: "^T C", name: p.name, what: p.tip, words: p.id})
 	}
 	rank := func(r paletteRow) int {
 		if i := slices.Index(m.paletteRecent, r.key); i >= 0 {
@@ -292,6 +296,10 @@ func (m model) paletteKeyMsg(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m model) runPaletteRow(r paletteRow) (tea.Model, tea.Cmd) {
 	stats.Record("tui.palette_run", stats.Key)
 	m.paletteOpen = false
+	if r.key == "^T C" {
+		m.openPreferences(r.words)
+		return m, nil
+	}
 	m.paletteRecent = append([]string{r.key}, slices.DeleteFunc(slices.Clone(m.paletteRecent), func(k string) bool { return k == r.key })...)
 	if len(m.paletteRecent) > paletteRecentMax {
 		m.paletteRecent = m.paletteRecent[:paletteRecentMax]

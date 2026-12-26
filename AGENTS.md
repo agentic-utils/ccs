@@ -58,6 +58,7 @@ Run it with `./ccs`; its flags are in `./ccs --help`, and the ones useful in dev
 
 - Conventional commits (`feat:`, `fix:`, `docs:`, etc.): the prefixes decide the release.
 - **Keyboard first.** Every interaction must be possible from the keyboard; the mouse (click, wheel) is only ever a shortcut for something a key already does. Dragging to select text in the preview is the one mouse-first action, and ^T C copies the last reply without it.
+- **Browser too.** Whatever is added to or changed in the TUI works in the web UI (^T B) in the same PR: the page draws it, its keys and clicks work, and someone has looked at it in a real browser. Only what needs a terminal (^T P's real pane, say) is left out, and then the page says so. Read [web](docs/internals/web.md) first.
 - **Keys.** In a text box, Ctrl letters edit text as in Claude Code's prompt. Single keys act now and leave nothing behind. A new action is a chord: ^X when it acts on the selected session, ^T when it is a view, a setting or a tool. One that ^Z can take back happens at once and says what it did (`didUndoable`); only one that can't be taken back, and matters, asks first. Read [keys](docs/internals/keys.md) before adding or moving one.
 - **Hints.** Every prefix and popup shows all its keys as soon as it opens (`TestEveryChordHasAHint`). Update the header hints, `shortcuts()`, `--help`, docs/usage.md and the tests together.
 - **Untrusted text** is cleaned where it enters ccs, never left to whoever draws it:

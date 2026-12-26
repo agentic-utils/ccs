@@ -134,12 +134,9 @@ func (m *model) applyOutdated(res mcp.OutdatedResult) tea.Cmd {
 	return m.armOutdated()
 }
 
-// outdatedToggle is the header's word on it: on, off, or why it's on but
+// outdatedToggle is the header's word on it while it's on, or why it's
 // restarting nothing.
 func (m model) outdatedToggle() string {
-	if !m.restartOutdated {
-		return toggleHint("^T K", "auto-restart", false)
-	}
 	if !inTmux() {
 		return "\033[1m^T K\033[22m auto-restart: needs tmux"
 	}

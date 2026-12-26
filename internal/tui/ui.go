@@ -4542,13 +4542,14 @@ func (m model) shortcuts() [][2]string {
 
 // headerLine fits the title row into width so it never wraps (listLayout
 // counts it as one row): hint pairs go from the end, keeping the last keep
-// (help, quit), then the title is cut, then the kept hints go too.
-func headerLine(width int, title, toggles string, pairs []string, keep int) string {
+// (help, quit), then the toggles, the last first, then the title is cut,
+// then the kept hints go too.
+func headerLine(width int, title string, toggles, pairs []string, keep int) string {
 	right := func(h string) string {
-		if toggles == "" {
+		if len(toggles) == 0 {
 			return h
 		}
-		return toggles + "   " + h
+		return strings.Join(toggles, "  ") + "   " + h
 	}
 	fits := func(t, h string) bool { return 2+ansi.StringWidth(t)+1+ansi.StringWidth(h) <= width }
 	drop := len(pairs)/2 - keep // pairs that may go
@@ -4557,10 +4558,10 @@ func headerLine(width int, title, toggles string, pairs []string, keep int) stri
 		pairs = append(pairs[:i:i], pairs[i+2:]...)
 		drop--
 	}
-	help := hints(pairs...)
-	if fits(title, right(help)) { // the toggles go before the title is cut
-		help = right(help)
+	for len(toggles) > 0 && !fits(title, right(hints(pairs...))) { // before the title is cut, the last first
+		toggles = toggles[:len(toggles)-1]
 	}
+	help := right(hints(pairs...))
 	if !fits(title, help) {
 		title = ansi.Truncate(title, max(width-2-1-ansi.StringWidth(help), 3), "…") + "\033[0m"
 	}
@@ -4573,13 +4574,6 @@ func headerLine(width int, title, toggles string, pairs []string, keep int) stri
 		pad = 0
 	}
 	return "  " + title + strings.Repeat(" ", pad) + "\033[90m" + help + "\033[0m"
-}
-
-// togglesFit reports whether headerLine shows toggles at this width, with
-// only the hint pairs it always keeps beside them.
-func togglesFit(width int, title, toggles string, pairs []string, keep int) bool {
-	kept := pairs[max(len(pairs)-2*keep, 0):]
-	return 2+ansi.StringWidth(title)+1+ansi.StringWidth(toggles+"   "+hints(kept...)) <= width
 }
 
 // toggleHint is a mode's key, name and state for the header: grey, with
@@ -4902,7 +4896,7 @@ func (m model) topRows(width int) []string {
 	}
 	// Each state with its key in front, in bold, as the hints read.
 	key := func(k string) string { return "\033[1m" + k + "\033[22m " }
-	var onYou []string // what ^Y lists of the sessions
+	var onYou []string // what ^Y lists: the sessions, else the PRs
 	if n := m.headerWaiting(); n > 0 {
 		onYou = append(onYou, fmt.Sprintf("%d waiting", n))
 	}
@@ -4911,6 +4905,9 @@ func (m model) topRows(width int) []string {
 	}
 	if n := m.headerStuck(); n > 0 {
 		onYou = append(onYou, fmt.Sprintf("%d stuck", n))
+	}
+	if n := m.headerPRs(); n > 0 && len(onYou) == 0 {
+		onYou = append(onYou, plural(n, "PR"))
 	}
 	if len(onYou) > 0 && m.needs == nil { // they sort first in the list, held ones selected for you
 		status += " · " + key("^Y") + strings.Join(onYou, ", ")
@@ -4926,14 +4923,19 @@ func (m model) topRows(width int) []string {
 	} else if r, ok := profiling.Current(); ok && r.By != profiling.ManualBy { // ccs profile, for an agent: it stops by itself
 		status += " · \033[31mrecording " + r.Kind + " profile until " + r.Until.Format("15:04:05") + "\033[33m"
 	}
-	// The modes ^X toggles, on the right beside the key hints. Not while a
-	// chord is pending: then the row lists only what the next key does.
+	// The settings that are on, on the right beside the key hints (^T and ?
+	// name the rest). Not while a chord is pending: then the row lists only
+	// what the next key does. Where they don't all fit the last go first.
 	var toggles []string
-	restartOff := -1
 	if !m.chording() {
-		toggles = append(toggles, m.focusToggle())
-		if m.serve.Installed { // set up for remote use: say whether it's reachable
-			toggles = append(toggles, toggleHint("^T V W", "web", m.serve.Running))
+		if n := m.hooksNote(); n != "" {
+			toggles = append(toggles, n)
+		}
+		if m.autoFocus {
+			toggles = append(toggles, m.focusToggle())
+		}
+		if m.serve.Running { // reachable from elsewhere
+			toggles = append(toggles, toggleHint("^T V W", "web", true))
 		}
 		if m.hideSidebar { // the way back; a shown list speaks for itself
 			toggles = append(toggles, toggleHint("^T L", "list", !m.hideSidebar))
@@ -4952,14 +4954,9 @@ func (m model) topRows(width int) []string {
 		}
 		if m.restartOutdated {
 			toggles = append(toggles, m.outdatedToggle())
-		} else {
-			restartOff = len(toggles) // where it goes, if there's room
 		}
-		if m.checkLatest != nil { // a release build: one that updates
-			toggles = append(toggles, toggleHint("^T I", "auto-update", m.autoUpdate))
-		}
-		if n := m.hooksNote(); n != "" {
-			toggles = append(toggles, n)
+		if m.checkLatest != nil && m.autoUpdate { // a release build: one that updates
+			toggles = append(toggles, toggleHint("^T I", "auto-update", true))
 		}
 	}
 	title := fmt.Sprintf("\033[1;36mccs\033[0m \033[90m· coding cli sessions · %s%s\033[0m\033[33m%s\033[0m", state.Version, note, status)
@@ -4972,7 +4969,7 @@ func (m model) topRows(width int) []string {
 		}
 	}
 	if m.prompting() { // a prompt has the keys, and names them beside it
-		pairs, keep, toggles, restartOff = nil, 0, nil, -1
+		pairs, keep, toggles = nil, 0, nil
 	} else if m.heldKeysActive() {
 		pairs, keep = []string{keyEsc, "back to the list", "keys:", "menu", "?", "help"}, 2 // Esc's hint goes first when it's narrow
 	} else if m.chatFocus {
@@ -4996,15 +4993,7 @@ func (m model) topRows(width int) []string {
 		chordRows = m.chordHint(width)
 		titleRow = chordRows[0]
 	} else {
-		// The toggles go all together when they don't fit, so auto-restart's
-		// "off", there all the time, gives way first: it never costs the rest.
-		if restartOff >= 0 {
-			all := slices.Insert(slices.Clone(toggles), restartOff, m.outdatedToggle())
-			if togglesFit(width, title, strings.Join(all, "  "), pairs, keep) {
-				toggles = all
-			}
-		}
-		titleRow = headerLine(width, title, strings.Join(toggles, "  "), pairs, keep)
+		titleRow = headerLine(width, title, toggles, pairs, keep)
 	}
 
 	// Search line or delete confirmation

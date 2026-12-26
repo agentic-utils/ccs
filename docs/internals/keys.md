@@ -145,8 +145,9 @@ read_before: changing any key, chord, hint, --help or ? popup entry
 
 ## The title row and chord hints
 
-- `headerLine()` - the title row never wraps (`listLayout` counts it as one row): on a narrow terminal hint pairs drop from the end, keeping help and quit, then the toggles go, all together, then the title is cut with …. Before that, `topRows` leaves out the tagline and version and puts what waits on you first.
-- Auto-restart's `off`, there all the time, is left out first when the toggles wouldn't fit with it (`togglesFit`), so it never costs the others.
+- `headerLine()` - the title row never wraps (`listLayout` counts it as one row): on a narrow terminal hint pairs drop from the end, keeping help and quit, then the toggles go, one at a time from the last, then the title is cut with …. Before that, `topRows` leaves out the tagline and version and puts what waits on you first.
+- Only settings that are on are there; ^T's hints and ? help name the rest. A hidden list (`^T L list off`) shows too, as the way back.
+- What waits on you is counted after `^Y`: the sessions, or, with none, the PRs it lists (`needsPRs`).
 - While ^X or ^T waits for its second key (`chording()`), `chordHint` replaces the title and search rows (and the top of the list, when it needs more rows) with the prefix and every key of `chordXPairs` or `chordTPairs` and what it does, no on/off toggles (beside a borrowed pane, ^T P, the whole hint goes in the band at its width, `borrowBandLines`)
 - add a new chord there as well as to `shortcuts()`
 

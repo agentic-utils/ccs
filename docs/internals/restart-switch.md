@@ -35,7 +35,7 @@ read_before: changing ccs restart, auto-restart or ccs switch
   - (1) ^T K, `restart_outdated`, off by default
     - tmux only
     - called "keep current" in v0.307.0 and v0.308.0, a name the `tui.keep_current` stats ids keep so their counts carry on
-    - the header says on or off (`outdatedToggle`), `stopped` or `needs tmux`
+    - the header says on while it is (`outdatedToggle`), `stopped` or `needs tmux`
 - `PromptBlock` reads the tmux pane: empty only when the box between the last two rules is one row, `❯` with nothing undimmed after it and the cursor at column 2, no "stash" note beside it
 - anything else, unreadable included, holds.
 - The restart is `RestartSession` with `RestartOpts.Check`: every check again with the transcript parsed afresh, inside `CloseChecked` just before the SIGTERM, the resume with no brief (no turn), and `lockAgainstCloses` (an exclusive flock on the launch folder's `close.lock`; `sessions.Close` and `reapCodex` hold it shared, on the parent too, through `HoldClosing`).

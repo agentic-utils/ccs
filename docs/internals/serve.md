@@ -11,7 +11,7 @@ read_before: changing ccs serve, its access checks, pages, agent or setup form
 - `Launchctl` runs bootstrap / bootout / print with a deadline
 - `ServeServiceStatus` reads launchd's `state` and `pid` from `launchctl print`.
 - Tests stub `Launchctl` and `LaunchAgentsDir`.
-- The TUI's ^T V W (w in ^T V's popup, `rcKey`; `internal/tui/serve.go`: `serveKey`, `confirmServeStop`, `serveCheckCmd` from the live tick at most every `serveCheckEvery`, 10s, off the UI goroutine; the header's `^T V W web` toggle once installed) starts or stops it, never hosting ccs serve itself (docs/design/relay.md; the ^T B web UI in `web.go` is the one thing the TUI serves, for this Mac only)
+- The TUI's ^T V W (w in ^T V's popup, `rcKey`; `internal/tui/serve.go`: `serveKey`, `confirmServeStop`, `serveCheckCmd` from the live tick at most every `serveCheckEvery`, 10s, off the UI goroutine; the header's `^T V W web` toggle while it runs) starts or stops it, never hosting ccs serve itself (docs/design/relay.md; the ^T B web UI in `web.go` is the one thing the TUI serves, for this Mac only)
 - tui's tests stub `serveStatus`, `startServe`, `stopServe`.
 - With no agent, ^T V W opens the setup popup (`internal/tui/serve_setup.go`, `m.setup`, in `overPopups`): "Try it on this Mac now" runs `previewArgs` (`serve --preview`, never --allow-write) through `runPreview` (see 1), and "Set up for my phone" is a form (see 2) submitted as an `mcp.ServeSetup` (see 3), after `ServeTunnelCheck` (see 4), then `installServeSetup` and `startServe`, and the QR popup with the agent's status.
   - (1) `startPreviewChild`: a child of this ccs, its link read from its output

@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 
 	"github.com/agentic-utils/ccs/internal/mcp"
 	"github.com/agentic-utils/ccs/internal/state"
@@ -46,8 +45,8 @@ func TestAutoRestartIsOffUntilTurnedOn(t *testing.T) {
 	if m.restartOutdated {
 		t.Fatal("on without being asked for")
 	}
-	if v := strip2(m.View()); !strings.Contains(v, "^T K auto-restart off") {
-		t.Errorf("the header doesn't say it's off:\n%s", v)
+	if v := strip2(m.View()); strings.Contains(v, "auto-restart") {
+		t.Errorf("the header has only what's on:\n%s", v)
 	}
 	m, _ = pressAutoRestart(m)
 	if !m.restartOutdated || !m.outArmed || !loadSettings().RestartOutdated || *resets != 1 {
@@ -62,30 +61,6 @@ func TestAutoRestartIsOffUntilTurnedOn(t *testing.T) {
 	}
 	if !strings.HasPrefix(m.noteMsg, "Auto-restart off: ") {
 		t.Errorf("the note says it's off: %q", m.noteMsg)
-	}
-}
-
-// "off" is in the header all the time, so where there's no room for it the
-// other toggles stay, and it is the one that goes.
-func TestAutoRestartOffNeverCostsTheOtherToggles(t *testing.T) {
-	stubOutdated(t, true)
-	m := outdatedModel()
-	m.checkLatest = func() (string, error) { return "", nil }
-	gone := false
-	for m.width = 220; m.width >= 60; m.width-- {
-		head := strip2(strings.Split(m.View(), "\n")[0])
-		has := strings.Contains(head, "^T K auto-restart off")
-		others := strings.Contains(head, "^T A auto-focus off") && strings.Contains(head, "^T I auto-update off")
-		if has && !others {
-			t.Fatalf("at %d columns it is there and the others aren't: %q", m.width, head)
-		}
-		if w := lipgloss.Width(head); w > m.width {
-			t.Fatalf("at %d columns the title row is %d wide: %q", m.width, w, head)
-		}
-		gone = gone || !has && others
-	}
-	if !gone {
-		t.Error("no width keeps the others without it")
 	}
 }
 

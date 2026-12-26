@@ -95,7 +95,10 @@ func setupTheme(getenv func(string) string, out *termenv.Output) {
 	theme.light, theme.noColor, theme.toLight = false, false, nil
 	// lipgloss always draws the dark value; paint makes it light.
 	lipgloss.SetHasDarkBackground(true)
-	if getenv("NO_COLOR") != "" {
+	// Raw colours such as userBg bypass lipgloss. On limited terminals
+	// use reverse video throughout instead of leaking extended SGR codes.
+	limited := out != nil && (out.Profile == termenv.ANSI || out.Profile == termenv.Ascii)
+	if getenv("NO_COLOR") != "" || limited {
 		theme.noColor = true
 		// termenv reads NO_COLOR as no styling at all, bold and reverse
 		// included, which would leave the selection invisible: draw

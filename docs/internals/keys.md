@@ -65,7 +65,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
   - Tab next session that needs you (see 2)
   - PgUp/PgDn scroll
   - Shift+↑/↓ the oldest / newest message
-  - Alt+←/→ back / forward through the sessions selected (only on an empty box, as ?; with text they move by word)
+  - Alt+←/→ back / forward through the sessions selected (only on an empty box, as ?; with text they move by word, unless the key before was one of them too, `histKey`, so a half-written message on the way is passed)
   - ^Z undo the last change made without asking (history.go) (no End or Home: Mac keyboards lack them, and in a box they move the cursor)
   - Alt+↑/↓ move a pinned session
   - (1) board.go, prscreen.go; needs.go
@@ -118,18 +118,20 @@ read_before: changing any key, chord, hint, --help or ? popup entry
 - The PR screen (^G, prscreen.go) is one: letters are its keys (`/` opens its filter box), Tab is its own (conversation and diff) rather than next-session-that-needs-you, and the ^X chords act on its selected PR
 - The needs-you screen (^Y) is the same screen: on a PR's row every key is the PR screen's; on a session's, ↑↓ j k ^P ^N / g G move, b ^D ^U read its conversation, and Enter or → gives its question or message box the keys.
 - keys that read the right pane without moving the list (b, ^D, ^U, n, p, ], [, t, d, Tab) work whether the list or the pane has the keys (Space pages only in the pane: on the list it marks, as in ^O), as do m and M, which mark PRs to merge together, and a, x and c, which review the PR as the user on GitHub from a box Enter sends.
-- The held-prompt menu takes its keys as soon as its session is selected with the search empty and nothing else has the keyboard (`heldKeysActive`; never behind help, a popup or a chord): ↑/↓, j/k, digits (highlight only), Space, ←, Enter, n (a note, choosing a single-select's highlighted option), Esc (with ❯ on Other… every key but ↑/↓, Enter and Esc types in its field) (see 1) and T as Claude Code's own menu does (see 2)
-  - (1) back to the list from any step, `menuLeft`, until → or selecting it again
-    - ← goes back a question
+- ↑/↓, ^P/^N, the wheel, a link or a click on its row only show a held prompt (`enter answer`), and the list keeps the keyboard, as on ^Y. Its menu takes keys once you go in: Enter, → or a click on it, or Tab, Shift+Tab and auto-select landing there (`landOn`).
+- Inside, its keys are (`heldKeysActive`; never behind help, a popup or a chord): ↑/↓, j/k, digits (highlight only), Space, ←, Enter, n (a note, choosing a single-select's highlighted option), Esc (with ❯ on Other… every key but ↑/↓, Enter and Esc types in its field) (see 1) and T as Claude Code's own menu does (see 2)
+  - (1) back to the list from any step, until Enter or →
+    - ← goes back a question, and from the first back to the list
     - Tab is never the menu's: it goes to the next session that needs you
   - (2) a permission prompt: ↑/↓, j/k, Enter or a digit sends its row at once, A yes and D no at once, Esc
     - no y/n
 - Whatever has the keyboard keeps it, and Esc is the way back to the search: typing never moves the keyboard there by itself (stray.go).
   - On a held prompt a key it doesn't use does nothing, a paste included; text gets the dim `searchHint`. `elsewhere` lists the keys that keep their own job there: ^P/^N, Tab, the chords, ^O and the like. A new global key goes in it.
-  - A question only its tab can answer (`tabQuestion`) drops the same keys: Enter goes to its tab, ↑/↓ move the list, the first Esc leaves it (`menuLeft`), the next walks up.
+  - A question only its tab can answer drops the same keys when Tab or auto-select landed on it (`landed`, `tabQuestion`): Enter goes to its tab, ↑/↓ move the list, the first Esc leaves it, the next walks up. Reached any other way, typing there searches.
+  - A question that takes the place of the message box being typed in drops what was still being typed (`boxGuard`), so it neither searches nor answers.
   - A popup or screen over a question only covers it: `heldFocus` is kept, so closing it gives the keys back, a question focused from a search included.
   - With a search typed and the keyboard in a message box or a question, the search row says `esc: back to this search` (`filterHint`).
-- A search has the keys until it's cleared; the menu then gets them back behind `heldGuard`, unless it was left with Esc
+- A search has the keys until it's cleared, and the list then keeps them. An Enter that clears it to go into a permission prompt goes in behind `heldGuard`
 - none of them is a global key
 
 ## Every key shows its hint

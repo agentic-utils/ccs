@@ -20,16 +20,18 @@ func menuClock(t *testing.T) func(time.Duration) {
 	return func(d time.Duration) { now = now.Add(d) }
 }
 
-// menuPane is a held question prompt's session selected with the search
-// empty, so its menu has the keys with no Enter first, past the
-// first-appearance pause.
+// menuPane is a held question prompt's session selected and gone into with →,
+// so its menu has the keys, past the first-appearance pause.
 func menuPane(t *testing.T, h mcp.HeldPrompt) (model, *[]heldCall, func(time.Duration)) {
 	t.Helper()
 	tick := menuClock(t)
 	m, calls, _ := paneModel(t, h)
 	m.showMenu(m.heldShown())
-	if !m.heldKeysActive() || m.heldFocus {
-		t.Fatal("the menu has the keys at once, with no Enter")
+	if m.heldKeysActive() {
+		t.Fatal("selected, it only shows: the list has the keys")
+	}
+	if m = keyType(m, tea.KeyRight); !m.heldKeysActive() {
+		t.Fatal("→ goes into it")
 	}
 	tick(time.Second)
 	return m, calls, tick
@@ -51,7 +53,7 @@ func twoQuestions() mcp.HeldPrompt {
 func ctrl(m model, k tea.KeyType) model { return keyType(m, k) }
 
 // One question: ↑/↓ and j/k move the cursor over the options and Other…
-// with no Enter to focus first, the footer says what Enter sends, and
+// once it has the keys, the footer says what Enter sends, and
 // Enter sends it, with no y/n. The pane says the menu has the keys.
 func TestMenuSingleQuestion(t *testing.T) {
 	m, calls, _ := menuPane(t, colour())
@@ -98,17 +100,17 @@ func TestMenuDigitHighlights(t *testing.T) {
 	}
 }
 
-// A question that comes up while the search holds text gets the keys once the search is cleared, behind the
-// guard: a key still being typed into the search is dropped, and the next
-// one, once you've paused, is the menu's. The search draws no cursor while
-// the menu has the keys, so focus never looks like it's in the search.
-func TestMenuGetsKeysBackWhenSearchClears(t *testing.T) {
+// Clearing a search leaves the keys with the list: typing searches again, and
+// Enter is the way into the question. The search draws no cursor while the
+// menu has the keys, so focus never looks like it's in the search.
+func TestClearedSearchLeavesTheKeysWithTheList(t *testing.T) {
 	m, calls, tick := menuPane(t, colour())
 	if m.searchHasKeys() {
 		t.Error("the menu has the keys, yet the search row draws its cursor")
 	}
+	m = keyType(m, tea.KeyEsc)
 	m.items = []listItem{m.filtered[m.cursor]} // clearing search selects the first row, here the menu owner
-	m.textInput.SetValue("q")                  // typed before the question came up (the list left unfiltered, so the selection stays)
+	m.textInput.SetValue("q")                  // the list left unfiltered, so the selection stays
 	if m.heldKeysActive() {
 		t.Fatal("a search being typed has the keys")
 	}
@@ -119,50 +121,34 @@ func TestMenuGetsKeysBackWhenSearchClears(t *testing.T) {
 	if m.selectedSession() != "live" {
 		t.Fatalf("clearing the search moved the selection to %q", m.selectedSession())
 	}
-	if !m.heldKeysActive() || m.menuLeft != "" {
-		t.Fatalf("a cleared search gives the menu the keys back: active %v, left %q", m.heldKeysActive(), m.menuLeft)
+	if m.heldKeysActive() || !m.searchHasKeys() {
+		t.Fatal("a cleared search leaves the keys with the list")
 	}
-	if m.searchHasKeys() {
-		t.Error("the menu has the keys again, yet the search row draws its cursor")
-	}
-	m = keyType(m, tea.KeyEnter) // still typing: dropped, never sent
-	if len(*calls) != 0 || !strings.Contains(m.heldNote, "paused") || m.textInput.Value() != "" {
-		t.Fatalf("a key right after clearing is dropped: calls %+v note %q search %q", *calls, m.heldNote, m.textInput.Value())
+	m = keyType(m, tea.KeyEnter)
+	if len(*calls) != 0 || !m.heldKeysActive() {
+		t.Fatalf("Enter goes in, answering nothing: calls %+v active %v", *calls, m.heldKeysActive())
 	}
 	tick(2 * time.Second)
 	m = press(m, "j")
 	if m.textInput.Value() != "" || !strings.Contains(strip2(m.View()), "enter sends → Green") {
-		t.Fatalf("after a pause, j is the menu's: search %q\n%s", m.textInput.Value(), strip2(m.View()))
-	}
-
-	// Left with Esc, it stays left when a search is typed and cleared.
-	m, _, _ = menuPane(t, colour())
-	m = keyType(m, tea.KeyEsc)
-	if m.menuLeft != "q1" {
-		t.Fatalf("Esc leaves the menu: left %q", m.menuLeft)
-	}
-	m.items = []listItem{m.filtered[m.cursor]} // clearing search selects the first row, here the menu owner
-	m.textInput.SetValue("q")
-	m = keyType(m, tea.KeyBackspace)
-	if m.selectedSession() != "live" || m.heldKeysActive() {
-		t.Error("a menu left with Esc took the keys back when the search cleared")
+		t.Fatalf("then j is the menu's: search %q\n%s", m.textInput.Value(), strip2(m.View()))
 	}
 }
 
-// Esc leaves the menu for the list: ↑/↓ then move the list, coming back to
-// it by selecting it again gives the menu the keys, as do → and Tab; ^P/^N
-// always move the list, menu or not.
+// Esc, or ← at its first question, leaves the menu for the list, where ↑/↓
+// and ^P/^N move past the question however often they reach it; → and Enter go
+// back in. From inside, ^P/^N still move the list.
 func TestMenuEscAndTheList(t *testing.T) {
 	m, _, _ := menuPane(t, colour())
 	on := func(m model) string { return m.filtered[m.cursor].conv.SessionID }
 	if m = ctrl(m, tea.KeyCtrlN); on(m) == "live" {
 		t.Fatal("^N moves the list while the menu has the keys")
 	}
-	if m = ctrl(m, tea.KeyCtrlP); on(m) != "live" || !m.heldKeysActive() {
-		t.Fatalf("^P back: on %s, menu active %v", on(m), m.heldKeysActive())
+	if m = ctrl(m, tea.KeyCtrlP); on(m) != "live" || m.heldKeysActive() {
+		t.Fatalf("^P back, only showing it: on %s, menu active %v", on(m), m.heldKeysActive())
 	}
-	m = keyType(m, tea.KeyEsc)
-	if m.heldKeysActive() || !strings.Contains(strip2(m.View()), "answer it here") {
+	m = keyType(keyType(m, tea.KeyRight), tea.KeyEsc)
+	if v := strip2(m.View()); m.heldKeysActive() || !strings.Contains(v, "enter answer · ^X O its tab") || strings.Contains(v, "keys: menu") {
 		t.Fatalf("Esc leaves the menu:\n%s", strip2(m.View()))
 	}
 	m = keyType(m, tea.KeyDown)
@@ -170,12 +156,14 @@ func TestMenuEscAndTheList(t *testing.T) {
 		t.Fatal("after Esc, ↓ moves the list")
 	}
 	m = keyType(m, tea.KeyUp)
-	if on(m) != "live" || !m.heldKeysActive() {
-		t.Fatalf("selected again, the menu has the keys: on %s active %v", on(m), m.heldKeysActive())
+	if on(m) != "live" || m.heldKeysActive() {
+		t.Fatalf("selected again, the list keeps the keys: on %s active %v", on(m), m.heldKeysActive())
 	}
-	m = keyType(m, tea.KeyEsc)
 	if m = keyType(m, tea.KeyRight); !m.heldKeysActive() {
 		t.Error("→ gives the menu the keys again")
+	}
+	if m = keyType(m, tea.KeyLeft); m.heldKeysActive() || on(m) != "live" {
+		t.Error("← at the first question is back to the list")
 	}
 }
 
@@ -185,6 +173,7 @@ func TestMenuFirstAppearanceGuard(t *testing.T) {
 	tick := menuClock(t)
 	m, calls, _ := paneModel(t, colour())
 	m.showMenu(m.heldShown())
+	m = keyType(m, tea.KeyRight)
 	m = keyType(m, tea.KeyEnter)
 	m = press(m, "1")
 	if len(*calls) != 0 {

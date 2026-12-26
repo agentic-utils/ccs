@@ -60,7 +60,7 @@ func TestNeedsHintsAgreeWithTheHeldPane(t *testing.T) {
 	now = now.Add(time.Minute)
 	m, _ = key(goIn(t, m, &now), tea.KeyMsg{Type: tea.KeyEsc})
 	v := strip2(m.View())
-	if m.needs == nil || !strings.Contains(v, "→ answer it here · enter the same") {
+	if m.needs == nil || !strings.Contains(v, "enter answer · ^X O its tab") {
 		t.Fatalf("the pane's hints:\n%s", v)
 	}
 	if l := strings.Split(v, "\n"); !strings.Contains(l[len(l)-1], "enter answer") || strings.Contains(l[len(l)-1], "its tab") {
@@ -99,7 +99,7 @@ func TestChordLettersAreNeverTyped(t *testing.T) {
 		"held Other…": func(t *testing.T) (model, func(model) string) {
 			now := time.Now()
 			m, _ := needsModel(t, &now)
-			m.selectSession("held")
+			m.landOn("held")
 			now = now.Add(time.Minute)
 			_ = m.View()
 			m = typeIn(m, "3")

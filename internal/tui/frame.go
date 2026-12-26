@@ -232,6 +232,7 @@ func (m model) driftSig() uint64 {
 	when(m.autoSelectAt)
 	str(m.menuShown)
 	str(m.menuLeft)
+	str(m.landed)
 	str(m.chatAfter)
 	str(m.chatAfterID)
 	flag(m.helpOpen)

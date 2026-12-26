@@ -48,7 +48,7 @@ func TestHeldShownInBottomPane(t *testing.T) {
 	m = run(m, m.heldCmd())
 	m.cursor = slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == "live" })
 	m.applyStats(map[string]sessions.SessionStat{"live": waiting(time.Now(), "permission prompt")})
-	if v := strip2(m.View()); !strings.Contains(v, "also in its tab") || !strings.Contains(v, "Bash · permission") || !strings.Contains(v, "esc list") {
+	if v := strip2(m.View()); !strings.Contains(v, "also in its tab") || !strings.Contains(v, "Bash · permission") || !strings.Contains(v, "enter answer") {
 		t.Errorf("bottom pane:\n%s", v)
 	}
 }
@@ -127,18 +127,18 @@ func permPane(t *testing.T, h mcp.HeldPrompt) (model, *[]heldCall, *bool) {
 	tick := menuClock(t)
 	m, calls, typed := paneModel(t, h)
 	m.showMenu(m.heldShown())
+	m = keyType(m, tea.KeyEnter)
 	tick(time.Second)
-	m = keyType(keyType(m, tea.KeyDown), tea.KeyUp)
 	return m, calls, typed
 }
 
 // The bottom pane draws Claude Code's permission menu and answers it with
-// no Enter first and no y/n: ↑/↓ (j/k) move, Enter sends the row, a digit
+// no y/n: ↑/↓ (j/k) move, Enter sends the row, a digit
 // sends its row, A yes, D no; Esc leaves it for the list; nothing is typed into a terminal.
 func TestHeldPaneAnswersAPermission(t *testing.T) {
 	m, calls, typed := permPane(t, bashPrompt())
 	if !m.heldKeysActive() || m.chatFocus {
-		t.Fatalf("the held prompt has the keys at once: active %v chat %v", m.heldKeysActive(), m.chatFocus)
+		t.Fatalf("gone into, the held prompt has the keys: active %v chat %v", m.heldKeysActive(), m.chatFocus)
 	}
 	v := strip2(m.View())
 	for _, want := range []string{"Bash · permission", "make deploy", "❯ 1. Yes", "2. Yes, and don't ask again for Bash(make deploy)", "3. No, and tell Claude what to do differently", "enter send", "a yes", "keys: menu"} {
@@ -227,7 +227,7 @@ func TestHeldPermissionFreshGuard(t *testing.T) {
 	tick := menuClock(t)
 	m, calls, _ := paneModel(t, bashPrompt())
 	m.showMenu(m.heldShown())
-	m = keyType(m, tea.KeyDown)
+	m = keyType(keyType(m, tea.KeyEnter), tea.KeyDown)
 	for _, k := range []string{"1", "a", "A", "d", "D"} {
 		m = press(m, k)
 	}

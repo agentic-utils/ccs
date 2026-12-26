@@ -152,6 +152,7 @@ func TestMenuHintRowPerStep(t *testing.T) {
 // A permission prompt gets the same header and hint row.
 func TestPermissionPaneLook(t *testing.T) {
 	m, _, _ := paneModel(t, mcp.HeldPrompt{ID: "p", Session: "live", Tool: "Bash", Summary: "make deploy"})
+	m = keyType(m, tea.KeyRight)
 	joined := strings.Join(paneText(m), "\n")
 	for _, want := range []string{"Bash · permission", "also in its tab", "make deploy", "❯ 1. Yes", "2. No, and tell Claude what to do differently", "enter send · a yes · d no · esc list"} {
 		if !strings.Contains(joined, want) {

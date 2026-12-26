@@ -58,12 +58,13 @@ func (m model) selectedLive() bool {
 // selectionMoved runs when the user moves the selection (keys, wheel,
 // click): landing on a live session puts typing in its message box, and
 // anywhere else (no box, or one hidden behind its question) in the search.
+// A question there only shows; landOn is what goes into it.
 // Never called for list changes caused by typing a search, so a search can't
 // end up in the message box; the search gets typing back only when asked
 // (Esc in the box, or a click on the search row).
 func (m *model) selectionMoved() {
 	m.chatFocus = m.selectedLive() && !m.boxHidden()
-	m.heldFocus, m.heldAutoAt, m.menuLeft = false, time.Time{}, ""
+	m.heldFocus, m.heldAutoAt, m.menuLeft, m.landed, m.boxTakenAt = false, time.Time{}, "", "", time.Time{}
 	// A held prompt's outcome belongs to its session: it goes with the selection.
 	if m.heldNoteFor != "" && (len(m.filtered) == 0 || m.filtered[m.cursor].conv.SessionID != m.heldNoteFor) {
 		if m.heldNoteShown && m.errorMsg == m.heldNote {
@@ -148,6 +149,13 @@ func (m model) boxHidden() bool {
 	// A guessed approval with nothing to show still allows drafting.
 	// Keep waitSignal intact for notifications and delivery safeguards.
 	return m.waitSignal(conv) == waitPrompt && !m.possibleApproval(conv)
+}
+
+// mayBeWaiting: the selected session may be waiting for an approval in its
+// tab, which ccs only guesses at (possibleApproval).
+func (m model) mayBeWaiting() bool {
+	conv := m.filtered[m.cursor].conv
+	return m.waitSignal(conv) == waitPrompt && m.possibleApproval(conv)
 }
 
 func (m model) possibleApproval(conv transcript.Conversation) bool {
@@ -657,7 +665,11 @@ func (m model) statusLines(conv transcript.Conversation, width int) []string {
 	case m.pending[id] != "":
 		left = "\033[90m  sent: " + chatSnippet(m.pending[id], width-40) + "\033[0m"
 	case st.Status == "waiting" && m.possibleApproval(conv):
-		left = "\033[1;" + amber + "m  ? possible approval · draft only · Esc then " + keyEnter + " opens its tab to check\033[0m"
+		open := keyEnter
+		if m.chatFocus && strings.TrimSpace(m.chatInput.Value()) != "" {
+			open = "Esc then " + keyEnter
+		}
+		left = "\033[1;" + amber + "m  ? possible approval · draft only · " + open + " opens its tab to check\033[0m"
 	case m.chatStatus[id].Status == "waiting" && m.heldPrompt[id].ID == "" && m.heldPending(id): // its held copy is due, or was just answered (heldGrace)
 		left = heldPendingLine
 	case m.chatStatus[id].Status == "waiting" && m.heldPrompt[id].ID == "" && len(conv.Questions()) == 0 && conv.Pending == nil:
@@ -724,7 +736,27 @@ func (m model) chatBox(conv transcript.Conversation, in textinput.Model, focus b
 	}
 	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(border).
 		Width(max(width-2, 1)).Render(in.View())
-	return status + "\n" + box
+	hint := paneHints(keyEsc, "list")
+	if !focus {
+		hint = paneHints(keyEnter, "to type")
+		if m.waitSignal(conv) == waitPrompt && m.possibleApproval(conv) {
+			hint = paneHints(keyEnter, "its tab")
+		}
+	}
+	return status + "\n" + borderHint(box, hint, border)
+}
+
+// borderHint puts hint in the bottom border of box, near its right end, where
+// it takes no room from the text; a box too narrow for it stays as it is.
+func borderHint(box, hint string, border lipgloss.TerminalColor) string {
+	i := strings.LastIndex(box, "\n") + 1
+	edge := []rune(ansi.Strip(box[i:]))
+	left := len(edge) - ansi.StringWidth(hint) - 5 // a space each side of it, two of the border and the corner
+	if left < 3 {
+		return box
+	}
+	line := lipgloss.NewStyle().Foreground(border)
+	return box[:i] + line.Render(string(edge[:left])) + " " + hint + " " + line.Render(string(edge[len(edge)-3:]))
 }
 
 // bashMode says whether the message box's text would run as a command, in

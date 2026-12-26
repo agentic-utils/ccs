@@ -521,8 +521,7 @@ func (m model) filterHint(w int) string {
 // searchHasKeys: typing goes to the search, so it draws its cursor; not
 // while the message box or a question has the keys.
 func (m model) searchHasKeys() bool {
-	_, question := m.tabQuestion()
-	return !question && !m.chatFocus && !m.heldKeysActive()
+	return !m.tabQuestion() && !m.chatFocus && !m.heldKeysActive()
 }
 
 // accountSpan is the screen columns [start, end) of the account email in the

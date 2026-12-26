@@ -39,9 +39,9 @@ func TestMenuKeysOnlyWhileDrawn(t *testing.T) {
 		t.Fatalf("an undrawn menu answered: %+v", *calls)
 	}
 	m.applyStats(map[string]sessions.SessionStat{"live": waiting(time.Now(), "input needed")})
-	m = redraw(m)
+	m = keyType(redraw(m), tea.KeyRight)
 	if !strings.Contains(strip2(m.View()), "Which colour?") || !m.heldKeysActive() {
-		t.Fatalf("waiting again, the menu is drawn and has the keys:\n%s", strip2(m.View()))
+		t.Fatalf("waiting again, the menu is drawn and → goes in:\n%s", strip2(m.View()))
 	}
 	m = keyType(m, tea.KeyEnter) // the guard counts from this first draw, not from the hold
 	if len(*calls) != 0 {
@@ -81,16 +81,19 @@ func TestMenuSearchTakesTheKeys(t *testing.T) {
 	if on(m) == "live" && m.heldKeysActive() {
 		t.Fatal("clearing the search doesn't give the menu the keys back by itself")
 	}
-	// Selecting the session again gives them back (the search may have moved
-	// the selection while it filtered the list).
+	// Nor does selecting the session again (the search may have moved the
+	// selection while it filtered the list); → does.
 	for i := 0; i < 8 && on(m) != "live"; i++ {
 		m = keyType(m, tea.KeyDown)
 	}
 	for i := 0; i < 8 && on(m) != "live"; i++ {
 		m = keyType(m, tea.KeyUp)
 	}
-	if on(m) != "live" || !m.heldKeysActive() {
-		t.Fatalf("selected again, the menu has the keys: on %s active %v", on(m), m.heldKeysActive())
+	if on(m) != "live" || m.heldKeysActive() {
+		t.Fatalf("selected again, the list has the keys: on %s active %v", on(m), m.heldKeysActive())
+	}
+	if m = keyType(m, tea.KeyRight); !m.heldKeysActive() {
+		t.Fatal("→ goes in")
 	}
 	if len(*calls) != 0 {
 		t.Fatalf("nothing was answered: %+v", *calls)
@@ -191,7 +194,7 @@ func TestFilteredQuestionFocus(t *testing.T) {
 				m = press(m, k)
 			}
 			tick(time.Second)
-			if m.selectedSession() != "live" || !m.searchHasKeys() || !strings.Contains(strip2(m.View()), "focus question") {
+			if m.selectedSession() != "live" || !m.searchHasKeys() || !strings.Contains(strip2(m.View()), "enter answer") {
 				t.Fatalf("expected a filtered question with a focus hint:\n%s", strip2(m.View()))
 			}
 			m = keyType(keyType(m, tea.KeyLeft), tea.KeyRight)

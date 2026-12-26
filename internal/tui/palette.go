@@ -38,19 +38,86 @@ const popPRs = "^O ^X "
 // palettePRs is each of those that acts on one PR: what its row says, and
 // what its chord does as the PRs tab says it once there.
 var palettePRs = map[string][2]string{
-	popPRs + "M": {"merge a PR: choose it in ^O, then ^X M", "merges it"},
-	popPRs + "D": {"draft a PR or mark it ready: choose it in ^O, then ^X D", "turns it to a draft, or back to ready"},
-	popPRs + "C": {"close or reopen a PR: choose it in ^O, then ^X C", "closes or reopens it"},
-	popPRs + "O": {"open a PR in the browser: choose it in ^O, then ^X O", "opens it in the browser"},
-	popPRs + "S": {"go to a PR's session: choose it in ^O, then ^X S", "goes to the session that owns it"},
+	popPRs + "M": {"choose it in ^O, then ^X M", "merges it"},
+	popPRs + "D": {"choose it in ^O, then ^X D", "turns it to a draft, or back to ready"},
+	popPRs + "C": {"choose it in ^O, then ^X C", "closes or reopens it"},
+	popPRs + "O": {"choose it in ^O, then ^X O", "opens it in the browser"},
+	popPRs + "S": {"choose it in ^O, then ^X S", "goes to the session that owns it"},
+}
+
+// paletteNameCols is the width of the palette's column of names, which every
+// name fits.
+const paletteNameCols = 21
+
+// paletteNames is each action's short name and the other words people would
+// type for it, by its key. TestPaletteNamesEveryAction wants one for every
+// row the palette can list.
+var paletteNames = map[string]struct{ name, words string }{
+	keyTab:       {"next that needs you", "waiting attention question"},
+	keyBackTab:   {"last that needs you", "previous waiting attention question"},
+	"Alt+←":      {"back", "previous history"},
+	"Alt+→":      {"forward", "next history"},
+	"^C":         {"quit", "exit close ccs"},
+	"^F":         {"fork session", "branch copy duplicate clone"},
+	"^G":         {"PR screen", "pull requests review diff"},
+	"^L":         {"changelog", "release notes whats new versions news"},
+	"^O":         {"session's overview", "prs todos lists links artifacts decisions"},
+	"^R":         {"refresh", "reload rescan"},
+	"^S":         {"send command result", "output"},
+	"^Y":         {"needs you", "inbox waiting questions attention"},
+	"^Z":         {"undo", "revert take back"},
+	"ctrl+b":     {"run in background", "task"},
+	popPRs + "A": {"mark ready PRs", "select all batch merge"},
+	popPRs + "C": {"close or reopen a PR", "pull request"},
+	popPRs + "D": {"draft or ready a PR", "pull request mark"},
+	popPRs + "M": {"merge a PR", "pull request auto-merge admin"},
+	popPRs + "O": {"open a PR", "pull request github browser"},
+	popPRs + "S": {"go to a PR's session", "pull request owner"},
+	switchHint:   {"switch agent", "claude codex gemini agy model"},
+	"^X C":       {"closed sessions", "show hide finished old"},
+	"^X D":       {"delete session", "remove bin trash"},
+	"^X E":       {"rename session", "edit name title"},
+	"^X F":       {"session details", "info header model context"},
+	"^X K":       {"close session", "kill stop end"},
+	"^X N":       {"new session", "start launch create"},
+	"^X O":       {"go to its tab", "open focus terminal window pane"},
+	"^X P":       {"pin or unpin", "favourite top"},
+	"^X R":       {"restart session", "resume reload"},
+	"^X S":       {"send queued message", "now"},
+	"^X W":       {"hand over and close", "wrap up parent"},
+	"^X X":       {"shrink its file", "prune compact file size disk"},
+	"^X ^C":      {"interrupt turn", "stop cancel escape"},
+	"^T A":       {"auto-focus", "switch tab waiting setting"},
+	"^T B":       {"web UI", "browser page"},
+	"^T C":       {"copy last reply", "clipboard answer"},
+	"^T D":       {"decisions", "choices answers log why"},
+	"^T E":       {"usage", "quota tokens limit allowance cost spend"},
+	"^T H":       {"while you were away", "summary missed"},
+	"^T I":       {"auto-update", "upgrade install setting"},
+	"^T J":       {"sort tabs", "order arrange iterm tmux"},
+	"^T K":       {"auto-restart", "claude code version upgrade setting"},
+	"^T L":       {"hide or show the list", "sidebar full width"},
+	"^T M":       {"sort into topics", "reorg organise group orchestrators"},
+	"^T N":       {"update ccs", "upgrade newest version install"},
+	"^T O":       {"orchestrator", "coordinator"},
+	"^T P":       {"real pane", "live tmux terminal"},
+	"^T Q":       {"CPU profile", "slow performance debug"},
+	"^T R":       {"notifications", "notify alerts bell macos setting"},
+	"^T S":       {"steps", "tool calls fold unfold show hide"},
+	"^T U":       {"switch account", "login user cswap organisation"},
+	"^T V":       {"remote control", "phone mobile claude.ai"},
+	"^T V W":     {"ccs serve", "phone mobile web remote qr"},
+	"^T W":       {"list width", "resize sidebar divider"},
+	"^T Z":       {"bin", "trash deleted undelete restore recover"},
 }
 
 // paletteRow is one action: its key as ? help shows it, what it does, and
 // the keys that run it.
 type paletteRow struct {
-	key, what string
-	help      string // ? help's words for it, when what isn't them: the filter finds it by either
-	seq       []tea.KeyMsg
+	key, what   string
+	name, words string // its short name, and other words the filter finds it by (paletteNames)
+	help        string // ? help's words for it, when what isn't them: the filter finds it by either
+	seq         []tea.KeyMsg
 }
 
 // paletteSeq turns a key label from shortcuts into the key presses that run
@@ -118,6 +185,10 @@ func (m model) paletteRows() []paletteRow {
 			rows = append(rows, paletteRow{key: s[0], what: s[1], seq: seq})
 		}
 	}
+	for i, r := range rows {
+		n := paletteNames[r.key]
+		rows[i].name, rows[i].words = n.name, n.words
+	}
 	rank := func(r paletteRow) int {
 		if i := slices.Index(m.paletteRecent, r.key); i >= 0 {
 			return i
@@ -129,16 +200,25 @@ func (m model) paletteRows() []paletteRow {
 }
 
 // paletteShown is paletteRows filtered by the search's word rule over what
-// each does and its key.
+// each is called, its other words, what it does and its key: found by its
+// name first, then by those words, then by the rest.
 func (m model) paletteShown() []paletteRow {
 	rows := m.paletteRows()
 	terms := strings.Fields(strings.ToLower(m.paletteInput.Value()))
 	if len(terms) == 0 {
 		return rows
 	}
-	return slices.DeleteFunc(rows, func(r paletteRow) bool {
-		return !transcript.QueryMatches(strings.ToLower(r.what+" "+r.help+" "+r.key), "", terms)
-	})
+	rank := func(r paletteRow) int {
+		for i, text := range []string{r.name, r.name + " " + r.words, r.name + " " + r.words + " " + r.what + " " + r.help + " " + r.key} {
+			if transcript.QueryMatches(strings.ToLower(text), "", terms) {
+				return i
+			}
+		}
+		return -1
+	}
+	rows = slices.DeleteFunc(rows, func(r paletteRow) bool { return rank(r) < 0 })
+	slices.SortStableFunc(rows, func(a, b paletteRow) int { return rank(a) - rank(b) })
+	return rows
 }
 
 // openPalette opens the palette with an empty filter at its first row.
@@ -154,7 +234,7 @@ func (m *model) openPalette() {
 func (m model) paletteRowsShown() int { return max(m.height-9, 3) }
 
 // paletteWidth is the palette's text width.
-func (m model) paletteWidth() int { return min(max(m.width-10, 30), 100) }
+func (m model) paletteWidth() int { return min(max(m.width-10, 30), linksMaxWidth) }
 
 // paletteKeyMsg handles a key while the palette is open: it owns the
 // keyboard. k is the key, "^t f" for the chord that opened it.
@@ -247,7 +327,7 @@ func (m model) paletteOn() string {
 }
 
 // palettePopup draws the palette: the filter box, then a row per action,
-// what it does on the left and its key bold at the right, the cursor's row
+// its name, what it does and its key bold at the right, the cursor's row
 // marked; it scrolls with the cursor, with a scrollbar on its
 // right border when it doesn't fit.
 func (m model) palettePopup() string {
@@ -263,9 +343,14 @@ func (m model) palettePopup() string {
 	for i := start; i < end; i++ {
 		r := shown[i]
 		keyW := ansi.StringWidth(r.key)
-		what := ansi.Truncate(r.what, max(width-2-keyW-2, 4), "…")
+		name := r.name + strings.Repeat(" ", max(paletteNameCols-ansi.StringWidth(r.name), 0)) + "  "
+		what := ansi.Truncate(name+r.what, max(width-2-keyW-2, 4), "…")
 		pad := max(width-2-ansi.StringWidth(what)-keyW, 1)
-		row := what + strings.Repeat(" ", pad) + "\033[1;33m" + r.key + "\033[22;39m"
+		row := what
+		if len(what) > len(name) {
+			row = name + "\033[90m" + what[len(name):] + "\033[39m"
+		}
+		row += strings.Repeat(" ", pad) + "\033[1;33m" + r.key + "\033[22;39m"
 		if i == cur {
 			row = "\033[1m› \033[22m\033[7m" + what + "\033[27m" + strings.Repeat(" ", pad) + "\033[1;33m" + r.key + "\033[0m"
 		} else {

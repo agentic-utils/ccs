@@ -367,6 +367,13 @@ def boxed(*cmd, **kw):
     return subprocess.run(["sandbox-exec", "-f", os.path.join(HOME, "play.sb"), *cmd], env=env(), cwd=HOME, **kw)
 
 
+def start_server(*args):
+    library = os.path.join(HOME, "tty.dylib")
+    if not os.path.exists(library):
+        subprocess.run(["cc", "-dynamiclib", os.path.join(HERE, "tty.c"), "-o", library], check=True)
+    boxed("/usr/bin/env", "DYLD_INSERT_LIBRARIES=" + library, os.path.join(BIN, "tmux"), *args, check=True)
+
+
 def tmux(sock, *a, **kw):
     return subprocess.run([tool("tmux"), "-S", sock, *a], env=env(), check=kw.pop("check", True), text=True, capture_output=True, **kw).stdout
 
@@ -398,7 +405,7 @@ def up(a):
     write(os.path.join(HOME, "out.conf"), "set -g prefix None\nset -g status off\nset -g default-terminal tmux-256color\nset -ga terminal-overrides ',*:Tc'\nset -g escape-time 10\nset -g set-clipboard on\nset -g focus-events on\n"
           + ("set -g window-style 'bg=#ffffff,fg=#1f2328'\n" if a.light else ""))
     size = ("-x", str(a.cols), "-y", str(a.rows))
-    boxed(os.path.join(BIN, "tmux"), "-S", INNER, "-f", os.path.join(HOME, "in.conf"), "new-session", "-d", "-s", "work", "-n", "ccs", *size, check=True)
+    start_server("-S", INNER, "-f", os.path.join(HOME, "in.conf"), "new-session", "-d", "-s", "work", "-n", "ccs", *size)
     write(os.path.join(HOME, "server.pid"), tmux(INNER, "display-message", "-p", "#{pid}").strip())
     if not a.empty:
         boxed(os.path.join(BIN, "ccs"), "hook", "install", capture_output=True)
@@ -432,7 +439,7 @@ def up(a):
     if not a.empty:
         pr_watch()
         tmux(INNER, "new-session", "-d", "-s", "world", "-c", HOME, f"exec {py} {HOME}/world/play.py world{' --calm' if a.calm else ''} > {LOGS}/world.log 2>&1")
-    boxed(os.path.join(BIN, "tmux"), "-S", OUTER, "-f", os.path.join(HOME, "out.conf"), "new-session", "-d", "-s", "eyes", *size, f"exec tmux -S {INNER} attach -t work", check=True)
+    start_server("-S", OUTER, "-f", os.path.join(HOME, "out.conf"), "new-session", "-d", "-s", "eyes", *size, f"exec tmux -S {INNER} attach -t work")
     time.sleep(0.5)
     tmux(INNER, "send-keys", "-t", "work:ccs", f"{extra}ccs", "Enter")
     end = time.time() + 15

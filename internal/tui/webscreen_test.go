@@ -136,7 +136,7 @@ func TestWebQuickResizeChord(t *testing.T) {
 		after = name
 		m = res.(model)
 	}
-	if !m.resizing {
+	if m.prefs == nil || m.prefs.rows()[m.prefs.cursor].id != "list_offset" {
 		t.Fatal("quick Ctrl+T W lost its second key")
 	}
 }

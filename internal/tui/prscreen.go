@@ -546,8 +546,8 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.quitting = true
 		return m, tea.Quit
 	}
-	if k == "^t w" { // the one ^T key this screen has; it leaves an open box or question as it is
-		m.startResize()
+	if k == "^t w" || k == "^t c" {
+		m.openPreferences("list_offset")
 		return m, nil
 	}
 	if sc.review != nil { // a review being written or asked about has the keys (prreview.go)
@@ -1059,7 +1059,7 @@ func (m model) prScreenHints() string {
 		pairs = append(pairs, "c", "comment", keyEsc, "back")
 	}
 	if !sc.filtering {
-		pairs = slices.Insert(pairs, len(pairs)-2, "^T W", "width")
+		pairs = slices.Insert(pairs, len(pairs)-2, "^T C", "settings")
 	}
 	own := "^G"
 	if m.sessionScreen() {
@@ -1527,7 +1527,7 @@ func (m model) prScreenShortcuts() [][2]string {
 		add("R", "resolve or reopen the selected thread (^Z undoes it)")
 	}
 	out = append(out, [2]string{"", "the list"})
-	add("^T W", widthHelp)
+	add("^T C", "settings including list width")
 	out = append(out, [2]string{"", "the selected PR"})
 	if !sc.filtering {
 		mark := "space"

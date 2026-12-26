@@ -12,7 +12,7 @@ import (
 
 // serveW opens ccs serve from ^T V's popup: ^T V, then w.
 func serveW(m model) (model, tea.Cmd) {
-	m, _ = chordT(m, "v")
+	m, _ = useSetting(m, "v")
 	return key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("w")})
 }
 
@@ -69,7 +69,7 @@ func TestServeChord(t *testing.T) {
 	if started != 1 || !m.serve.Running {
 		t.Fatalf("started %d, running %v", started, m.serve.Running)
 	}
-	if head := strip2(strings.Split(m.View(), "\n")[0]); !strings.Contains(head, "^T V W web on") {
+	if head := strip2(strings.Split(m.View(), "\n")[0]); !strings.Contains(head, "^T C web on") {
 		t.Errorf("running: %q", head)
 	}
 

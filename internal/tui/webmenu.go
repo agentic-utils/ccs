@@ -132,10 +132,10 @@ func (m *model) webTurnOn(open bool) {
 		if was {
 			m.note("Opened the web UI in your browser: " + s.link())
 		} else {
-			m.note("Web UI on, this Mac only, opened in your browser: " + s.link() + " (it starts with ccs while on; ^T B turns it off)")
+			m.note("Web UI on, this Mac only, opened in your browser: " + s.link() + " (it starts with ccs while on; Settings opens the browser menu)")
 		}
 	case !was:
-		m.note("Web UI on, this Mac only, not opened: " + s.link() + " (it starts with ccs while on; ^T B opens it)")
+		m.note("Web UI on, this Mac only, not opened: " + s.link() + " (it starts with ccs while on; Settings opens the browser menu)")
 	}
 }
 
@@ -150,7 +150,7 @@ var webByeWait = 4 * webTick
 func (m *model) webTurnOff() tea.Cmd {
 	m.webOn = false
 	saveSettings(m.settings())
-	m.note("Web UI off (^T B turns it on again)")
+	m.note("Web UI off (use Settings to turn it on again)")
 	webMu.Lock()
 	s := webSrv
 	webMu.Unlock()

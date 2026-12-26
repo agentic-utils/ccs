@@ -1,11 +1,11 @@
 # Features
 
 - For live PRs, ccs uses the GitHub CLI (`gh`). Run `gh auth status` to check which account it uses.
-- Open settings with `Ctrl+T C` in the terminal or browser. Search by name with `/` and change a value with the arrow keys.
+- Open settings with `Ctrl+T C` in the terminal or browser. Search by name with `/`, change a value with ←/→ or press Space to compare the choices.
 - Search through all your Claude Code, Codex, and agy conversations side by side (each row starts with its agent: an orange `✻` for Claude, `⬡` for Codex, a blue `✦` for agy; Codex and agy rows start their grey line with `codex` or `agy`, so searching `codex` or `agy` finds them all)
 - Narrow the search with filters, separate from the words: `is:` waiting, asked, stuck (its turn failed or has hung), busy, done, idle, live, closed, pinned, unread or headless (headless also shows the one-shot runs the list hides); `pr:` any, ready, failing (needs you), open or merged; `in:<folder>` (its folder, worktrees counted as their repo, by word start); `age:<1d` or `age:>7d` (since its last message, in h, d or w); `kind:` claude, codex, agy or subagent. `-is:closed` and the like negate. Only the words count as hits and get highlighted, so `is:busy` alone lists every busy session with no hit counts; an unknown `x:y` is looked for as text. Typing `is:`, `pr:` or `kind:` lists its values, dim, at the right of the search row
 - See session names (your custom titles or Claude's auto-generated ones) in the list
-- Preview conversation context with search term highlighting, drawn as Claude Code draws markdown (tables, lists, links, coloured fenced code); runs of tool calls between replies fold into dim `N steps ›` lines, leaving your prompts and the replies (`Ctrl+T S` shows them all, a click opens one)
+- Preview conversation context with search term highlighting, drawn as Claude Code draws markdown (tables, lists, links, coloured fenced code); runs of tool calls between replies fold into dim `N steps ›` lines, leaving your prompts and the replies (**Settings → Show tool calls** shows them all, a click opens one)
 - Answer a session's questions and permission prompts from ccs: Tab goes to the session waiting on you, its menu in the bottom pane (see [Keybindings](usage.md#keybindings))
 - See context size (tokens as of the last reply), message counts, hit counts, and file size per conversation
 - Resume conversations directly from the search interface

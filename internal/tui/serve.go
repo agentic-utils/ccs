@@ -160,7 +160,7 @@ func (m model) serveQRPopup() string {
 	default:
 		b.WriteString("Open " + m.serveQRURL + "\n\n\033[90mthe window is too small for its QR code: make it bigger, or run ccs serve qr\033[0m\n")
 	}
-	b.WriteString("\n\033[90m" + hints("s", "stop it", "e", "edit setup", "^T V/"+keyEsc, "close") + "\033[0m")
+	b.WriteString("\n\033[90m" + hints("s", "stop it", "e", "edit setup", keyEsc, "close") + "\033[0m")
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(palAccent).

@@ -825,11 +825,11 @@ func TestHideSidebar(t *testing.T) {
 	if v := strip2(m.View()); strings.Contains(v, "^T L") || !strings.Contains(v, "session 1") {
 		t.Fatalf("the sidebar shows by default, the header leaving ^T L to ? help:\n%s", v)
 	}
-	if !slices.ContainsFunc(m.shortcuts(), func(s [2]string) bool { return s[0] == "^T L" && strings.Contains(s[1], "hide the list") }) {
+	if !slices.ContainsFunc(m.shortcuts(), func(s [2]string) bool { return s[0] == "^T C" }) {
 		t.Error("? help offers ^T L to hide the list")
 	}
 
-	m, _ = chordT(m, "l")
+	m, _ = useSetting(m, "l")
 	if !m.hideSidebar || !loadSettings().HideSidebar {
 		t.Fatal("^T L hides the sidebar and saves it, so the next ccs starts that way")
 	}
@@ -842,7 +842,7 @@ func TestHideSidebar(t *testing.T) {
 	if len(lines) != m.height || strings.Contains(v, "session 1") || strings.ContainsAny(v, "│┬") {
 		t.Errorf("no list, no divider, still the full height (%d rows):\n%s", len(lines), v)
 	}
-	if !strings.Contains(v, "^T L list off") || !strings.HasPrefix(lines[listTop], "session 0") && !strings.HasPrefix(lines[listTop], "▾ ") {
+	if !strings.Contains(v, "^T C list off") || !strings.HasPrefix(lines[listTop], "session 0") && !strings.HasPrefix(lines[listTop], "▾ ") {
 		t.Errorf("the preview starts at the left edge, the header saying the list is off:\n%s", v)
 	}
 	if !strings.Contains(v, "said-0") {
@@ -857,11 +857,11 @@ func TestHideSidebar(t *testing.T) {
 	if m.cursor != 1 || !strings.Contains(strip2(m.View()), "said-1") {
 		t.Errorf("↓ still moves to the next session, cursor=%d", m.cursor)
 	}
-	if !slices.ContainsFunc(m.shortcuts(), func(s [2]string) bool { return s[0] == "^T L" && strings.Contains(s[1], "show the list") }) {
+	if !slices.ContainsFunc(m.shortcuts(), func(s [2]string) bool { return s[0] == "^T C" }) {
 		t.Error("? help offers ^T L to show the list again")
 	}
 
-	m, _ = chordT(m, "l")
+	m, _ = useSetting(m, "l")
 	if v := strip2(m.View()); m.hideSidebar || loadSettings().HideSidebar || !strings.Contains(v, "session 0") {
 		t.Errorf("^T L again shows the list, and saves that:\n%s", v)
 	}
@@ -877,7 +877,7 @@ func TestSearchShowsAHiddenSidebar(t *testing.T) {
 	}
 	m := initialModel(buildItems(convs), "", nil)
 	m.width, m.height = 120, 30
-	m, _ = chordT(m, "l")
+	m, _ = useSetting(m, "l")
 	if m.sidebarWidth() != 0 {
 		t.Fatal("setup: ^T L hides the list")
 	}
@@ -1058,7 +1058,7 @@ func TestViewIsRememberedAcrossRestarts(t *testing.T) {
 		t.Fatal("no file: the defaults")
 	}
 	m := initialModel(buildItems([]transcript.Conversation{{SessionID: "s", Messages: []transcript.Message{{Role: "user", Text: "hi"}}}}), "", nil)
-	m, _ = chordT(m, "l")
+	m, _ = useSetting(m, "l")
 	if got := loadSettings(); !got.HideSidebar {
 		t.Errorf("^T L should be saved, got %+v", got)
 	}
@@ -1513,7 +1513,7 @@ func TestHelpStatesTheRule(t *testing.T) {
 	for k, g := range map[string]string{
 		"^F": "this session", "^O": "",
 		"^X D": "^X then a key: this session", "^X K": "^X then a key: this session", "^X X": "^X then a key: this session", "^X F": "^X then a key: this session",
-		"^T L": "^T then a letter: view and tools",
+		"^T C": "^T then a letter: view and tools",
 	} {
 		if g != "" && in[k] != g {
 			t.Errorf("%s is under %q, want %q", k, in[k], g)

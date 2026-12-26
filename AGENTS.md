@@ -57,9 +57,9 @@ Run it with `./ccs`; its flags are in `./ccs --help`, and the ones useful in dev
 ## Conventions
 
 - Conventional commits (`feat:`, `fix:`, `docs:`, etc.): the prefixes decide the release.
-- **Settings.** ^T C opens preferences, ^X Y copies the selected reply. Add a row in internal/tui/preferences.go for every saved choice and keep the title for active modes and warnings. ^T A/I/K/R are compatibility shortcuts into settings.
+- **Settings.** Every new setting is a row under ^T C, never a chord of its own. Keep old shortcuts unlisted.
 - **Keyboard first.** Every interaction must be possible from the keyboard; the mouse (click, wheel) is only ever a shortcut for something a key already does. Dragging to select text in the preview is the one mouse-first action, and ^T C copies the last reply without it.
-- **Browser too.** Whatever is added to or changed in the TUI works in the web UI (^T B) in the same PR: the page draws it, its keys and clicks work, and someone has looked at it in a real browser. Only what needs a terminal (^T P's real pane, say) is left out, and then the page says so. Read [web](docs/internals/web.md) first.
+- **Browser too.** Whatever is added to or changed in the TUI works in the web UI (Settings → Browser on this Mac) in the same PR: the page draws it, its keys and clicks work, and someone has looked at it in a real browser. Only what needs a terminal (^T P's real pane, say) is left out, and then the page says so. Read [web](docs/internals/web.md) first.
 - **Keys.** In a text box, Ctrl letters edit text as in Claude Code's prompt. Single keys act now and leave nothing behind. A new action is a chord: ^X when it acts on the selected session, ^T when it is a view, a setting or a tool. One that ^Z can take back happens at once and says what it did (`didUndoable`); only one that can't be taken back, and matters, asks first. Read [keys](docs/internals/keys.md) before adding or moving one.
 - **Hints.** Every prefix and popup shows all its keys as soon as it opens (`TestEveryChordHasAHint`). Update the header hints, `shortcuts()`, `--help`, docs/usage.md and the tests together.
 - **Untrusted text** is cleaned where it enters ccs, never left to whoever draws it:
@@ -116,7 +116,7 @@ Run it with `./ccs`; its flags are in `./ccs --help`, and the ones useful in dev
 - [What needs the user](docs/internals/waiting.md): read before changing statuses, waiting questions, auto-focus, notifications, the needs-you and away screens. Files: mcp `needsyou.go` `away.go`; tui `wait.go` `stuck.go` `needs.go` `away.go` `notify.go`
 - [The web UI inside the TUI](docs/internals/web.md): read before changing ^T B, `web.go`, `webansi.go`, `webmenu.go` or `webui/`. Files: tui `web.go` `webansi.go` `webmenu.go` `webui/app.js` `webui/app.css` `webui/index.html`
 - [The real session pane](docs/internals/real-pane.md): read before changing ^T P, `realpane.go` or `borrow.go`. Files: tui `realpane.go`; sessions `borrow.go`
-- [Keys, chords and help](docs/internals/keys.md): read before changing any key, chord, hint, `--help` or ? popup entry. Files: tui `palette.go` `stray.go` `ui.go`
+- [Keys, chords and help](docs/internals/keys.md): read before changing any key, chord, hint, `--help` or ? popup entry. Files: tui `preferences.go` `choices.go` `palette.go` `stray.go` `ui.go`
 - [The demo recording](docs/internals/demo.md): read before changing the list's look, or `demo/`.
 - [Reviews of how ccs is to use](docs/internals/ux-reviews.md): read before having Codex, agy or Claude try ccs as a person would, or changing `playground/`.
 

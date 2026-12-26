@@ -29,27 +29,20 @@ read_before: changing any key, chord, hint, --help or ? popup entry
     - a chord, since ccs can't tell Ctrl+Enter from Enter
 - ^X A another agent (`ccs switch`, `switchLetter` in switch.go: carry the session on in Claude, Codex or Gemini).
 - ^T then a letter is a view, a setting or a tool:
-  - ^T C settings (preferences.go). A, I, K and R under ^T still select their rows.
+  - ^T C settings (preferences.go). New settings always get a row here, never a chord. A/B/I/K/L/P/R/S/V/W under ^T still select their rows but stay out of hints, help and the palette. Space previews choices, Enter applies one and Esc cancels.
   - ^T D decisions (`decscreen.go`); on one there or in ^O's tab, ^X B sends it back (`decback.go`) and ^X O opens its link
   - ^T E where your Claude allowance goes, the "expensive" sessions (`usage.go`)
   - ^T F find an action (the command palette, `palette.go`)
   - ^T H what happened while you were away (`away.go`): ↑↓ choose, Enter goes to the row
   - ^T J tabs in list order
-  - ^T L list (hide the sidebar)
-  - ^T W width (resize the list, on ^G and ^Y too)
   - ^T M move into topics (ccs reorg)
   - ^T N the newest ccs now (look and install at once; U and I were taken)
   - ^T O open the orchestrator
-  - ^T P real pane (the selected session's own tmux pane beside the list)
   - ^T Q a CPU profile
-  - ^T S steps (show every turn's steps in the preview, `steps.go`)
   - ^T U user account
-  - ^T V Remote Control (see 2)
   - ^T Y, the needs-you screen's key before ^Y, still works and is shown nowhere
   - ^T Z the bin (`binpopup.go`: `openBin`, `binKey`; Enter is `bringBack`, as ^Z)
-  - (1) idle sessions onto a newer Claude Code
-    - K starts no word of its name: it was released in v0.307.0 as "keep current", A and R were taken, and moving a released key costs more than the mismatch
-  - (2) a popup: t this session now, a every running one, v the setting for sessions ccs starts, w ccs serve, the web page: start or stop its launchd agent
+  - Remote Control in settings opens a popup with t this session now, a every running one, v the setting for sessions ccs starts, w ccs serve, the web page: start or stop its launchd agent
 - Where Claude Code has a chord for the same thing, ccs uses its letter, so a hand that knows Claude Code does the same here: ^X S (Claude Code's ^X ^S, chat:sendNow), ^X K (^X ^K kills its agents; here it stops the session).
 - ^X Enter, Claude Code's queue-submit, is no ccs chord: the message box's Enter already queues a message for a busy session.
 - Single keys that edit nothing stay single:
@@ -146,7 +139,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
 ## The title row and chord hints
 
 - `headerLine()` - the title row never wraps (`listLayout` counts it as one row): on a narrow terminal hint pairs drop from the end, keeping help and quit, then the toggles go, one at a time from the last, then the title is cut with …. Before that, `topRows` leaves out the tagline and version and puts what waits on you first.
-- Keep settings out of the header except the way back from real pane and hidden list, and the running phone service. A hidden list (`^T L list off`) shows too, as the way back.
+- Keep settings out of the header except the way back from real pane and hidden list, and the running phone service. A hidden list (`^T C list off`) shows too, as the way back.
 - What waits on you is counted after `^Y`: the sessions, or, with none, the PRs it lists (`needsPRs`).
 - An error or note over the list is wrapped to at most `errorRowsMax` rows (`errorLines`, which `listLayout` counts), since a failure's end is often the command that puts it right.
 - While ^X or ^T waits for its second key (`chording()`), `chordHint` replaces the title and search rows (and the top of the list, when it needs more rows) with the prefix and every key of `chordXPairs` or `chordTPairs` and what it does, no on/off toggles (beside a borrowed pane, ^T P, the whole hint goes in the band at its width, `borrowBandLines`)

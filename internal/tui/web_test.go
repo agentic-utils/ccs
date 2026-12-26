@@ -240,7 +240,7 @@ func TestWebStartIsLoopbackOnly(t *testing.T) {
 // unless it opened.
 func webMenuWith(t *testing.T, m model) (model, string) {
 	t.Helper()
-	m, _ = chordT(m, "b")
+	m, _ = useSetting(m, "b")
 	if !m.webMenuOpen {
 		t.Fatal("^T B opens the web UI's menu")
 	}
@@ -336,20 +336,14 @@ func TestWebStreamSaysTurnedOff(t *testing.T) {
 
 func TestWebMenuHelp(t *testing.T) {
 	m := chatModel(t)
-	find := func() string {
-		for _, k := range m.shortcuts() {
-			if k[0] == "^T B" {
-				return k[1]
-			}
+	for _, k := range m.shortcuts() {
+		if k[0] == "^T B" {
+			t.Fatal("retired browser shortcut")
 		}
-		return ""
 	}
-	if h := find(); !strings.Contains(h, "open it") || !strings.Contains(h, "turn it on") {
-		t.Fatalf("off, help says it opens or turns it on: %q", h)
-	}
-	m.webOn = true
-	if h := find(); !strings.Contains(h, "open it") || !strings.Contains(h, "turn it off") {
-		t.Fatalf("on, help says it's a menu to open or turn off: %q", h)
+	m, _ = useSetting(m, "b")
+	if !m.webMenuOpen {
+		t.Fatal("browser menu unavailable")
 	}
 }
 

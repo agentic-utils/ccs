@@ -14,7 +14,7 @@ import (
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
-// ^T K, auto-restart (restart_outdated in the settings, off by default):
+// ^T C, auto-restart (restart_outdated in the settings, off by default):
 // idle sessions on an older Claude Code are restarted onto the installed one
 // by themselves. internal/mcp/outdated.go decides which and when; here are
 // the key, the tick, and what only the list knows: the session selected or
@@ -48,7 +48,7 @@ func (m *model) armOutdated() tea.Cmd {
 	return outdatedTick()
 }
 
-// toggleOutdated is ^T K.
+// toggleOutdated is ^T C.
 func (m *model) toggleOutdated() tea.Cmd {
 	if !m.restartOutdated && !inTmux() {
 		m.note("Auto-restart works only when ccs runs in tmux with the sessions: elsewhere it can't see whether a prompt holds unsent text")
@@ -138,12 +138,12 @@ func (m *model) applyOutdated(res mcp.OutdatedResult) tea.Cmd {
 // restarting nothing.
 func (m model) outdatedToggle() string {
 	if !inTmux() {
-		return "\033[1m^T K\033[22m auto-restart: needs tmux"
+		return "\033[1m^T C\033[22m auto-restart: needs tmux"
 	}
 	if m.outStopped != "" {
-		return "\033[1m^T K\033[22m auto-restart \033[31mstopped\033[90m"
+		return "\033[1m^T C\033[22m auto-restart \033[31mstopped\033[90m"
 	}
-	return toggleHint("^T K", "auto-restart", true)
+	return toggleHint("^T C", "auto-restart", true)
 }
 
 // finishOutdated waits, as ccs exits, for a restart under way: ending

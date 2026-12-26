@@ -2087,13 +2087,31 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case webKeyMsg: // a key pressed on the web UI is that key, pressed here
 		if n, cmd, handled := m.updateWeb(w); handled {
+			if w.done != nil {
+				k := w.key.String()
+				w.done <- w.focus == "" && (k == "esc" || k == "ctrl+g" || k == "ctrl+y")
+			}
 			return n, cmd
 		}
+		opening := m.prScr != nil && m.prScr.review == nil && !m.prScr.filtering
 		after, cmd := m.asPage(w.size, func(m model) (tea.Model, tea.Cmd) { return m.Update(w.key) })
 		if after.quitting && after.restart == "" { // Enter with nothing listed, say: it would take the page with it
+			if w.done != nil {
+				w.done <- false
+			}
 			m.errorMsg = webQuitNote
 			m.viewGen++
 			return m, nil
+		}
+		if w.done != nil {
+			w.done <- true
+		}
+		if sc := after.prScr; sc != nil {
+			if !sc.filtering && sc.review == nil {
+				sc.typing = webTyping{}
+			} else if opening {
+				sc.typing = webTyping{reader: w.reader, focus: w.focus, review: sc.review, url: sc.sel}
+			}
 		}
 		after.webKeyAt = after.lastKeyAt // the last key was the page's (resumeDoneMsg asks)
 		return after, cmd

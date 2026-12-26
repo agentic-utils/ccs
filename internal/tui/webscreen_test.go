@@ -3,6 +3,8 @@ package tui
 import (
 	"strings"
 	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
 )
 
 func TestWebScreenParts(t *testing.T) {
@@ -155,5 +157,93 @@ func TestWebChordCannotCrossQuestion(t *testing.T) {
 	m.prAsk = &prAsk{text: "close example?"}
 	if m.webKeyMatches(msg) {
 		t.Fatal("queued key reached new question")
+	}
+}
+
+func TestWebFastTyping(t *testing.T) {
+	for _, opener := range []string{"a", "c", "/"} {
+		t.Run(opener, func(t *testing.T) {
+			stubBoard(t, false)
+			stubPage(t)
+			posts := stubReview(t, nil)
+			m := openBoardKey(t, listModel(t))
+			seen := m.webFocus()
+			press := func(k string) {
+				key, err := parseWebKey(k)
+				if err != nil {
+					t.Fatal(err)
+				}
+				res, _ := m.Update(webKeyMsg{key: key, size: webSize{170, 50, 118, 42}, focus: seen, reader: "page"})
+				m = res.(model)
+			}
+			press(opener)
+			foreign := webKeyMsg{reader: "other", focus: seen, key: runes("x")}
+			if m.webKeyMatches(foreign) {
+				t.Fatal("another page continued typing")
+			}
+			if opener != "/" {
+				prev := m.prScr.sel
+				m.prScr.sel = boardFix
+				foreign.reader = "page"
+				if m.webKeyMatches(foreign) {
+					t.Fatal("typing crossed to another PR")
+				}
+				m.prScr.sel = prev
+			}
+			for _, r := range "looks good" {
+				press(string(r))
+			}
+			if opener == "/" {
+				if got := m.prScr.filter.Value(); got != "looks good" {
+					t.Fatalf("filter: %q", got)
+				}
+				return
+			}
+			if r := m.prScr.review; r == nil || r.box.Value() != "looks good" {
+				t.Fatal("lost review text")
+			}
+			press("enter")
+			if opener == "a" {
+				press("y")
+			}
+			if r := m.prScr.review; r == nil || r.asking != (opener == "a") || m.prPosting != "" || len(*posts) != 0 {
+				t.Fatal("unseen question answered or unseen comment sent")
+			}
+		})
+	}
+}
+
+func TestWebQuickMergeChord(t *testing.T) {
+	stubBoard(t, false)
+	stubPage(t)
+	m := openBoardKey(t, listModel(t))
+	seen := m.webFocus()
+	for _, name := range []string{"ctrl+x", "m"} {
+		key, err := parseWebKey(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := webKeyMsg{key: key, size: webSize{170, 50, 118, 42}, focus: seen}
+		if name == "m" {
+			w.after = "ctrl+x"
+		}
+		res, cmd := m.Update(w)
+		m = res.(model)
+		// Inspect the command without running it.
+		if name == "m" && (cmd == nil || m.chordX || m.prMergesWait == nil && !acting(m, boardReady)) {
+			t.Fatal("quick merge chord was lost")
+		}
+	}
+}
+
+func TestWebStaleKeyReported(t *testing.T) {
+	s := testWeb(t)
+	old := webSend
+	webSend = func(v tea.Msg) { v.(webKeyMsg).done <- false }
+	t.Cleanup(func() { webSend = old })
+	headers := map[string]string{"Origin": "http://127.0.0.1:7468", "X-CCS-CSRF": s.csrfFor(), "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"}
+	w := webReq(s, "POST", "/p/"+s.token+"/key", `{"keys":["y"],"focus":"old","reader":"page"}`, headers)
+	if w.Code != 422 || !strings.Contains(w.Body.String(), "retype") {
+		t.Fatal(w.Code, w.Body.String())
 	}
 }

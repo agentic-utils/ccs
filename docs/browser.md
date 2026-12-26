@@ -14,7 +14,7 @@ Paste a screenshot into the message box or drop an image on the page. Short conv
 
 **Ctrl+G** opens the PR list. Use the arrows to move, Enter to focus the pane and Tab to switch between conversation and diff. Click a tab to switch views. In the diff, use `{` and `}` for unresolved threads. Select text and use the browser’s copy command.
 
-Actions use your GitHub account. Press `c` to comment or reply, `x` to request changes or `a` to approve. Enter on an approval opens a question. Press `y` to approve or `n` to return to the note. Esc drops the note. **Shift+R** resolves or reopens the selected thread immediately. **Ctrl+X** shows PR actions. Some actions, including closing a PR or changing draft status, take effect immediately. Wait for each menu or question to appear before typing the next key. The server drops keys sent for an earlier input state.
+Actions use your GitHub account. Press `c` to comment or reply, `x` to request changes or `a` to approve. Enter on an approval opens a question. Press `y` to approve or `n` to return to the note. Esc drops the note. **Shift+R** resolves or reopens the selected thread immediately. **Ctrl+X** shows PR actions. Some actions, including closing a PR or changing draft status, take effect immediately. You can type a note or filter immediately. Wait for the box before posting a comment and for the confirmation before approving. If the selection or question changes before a key arrives, check the warning and retype the remaining keys.
 
 ### Layout and keys
 

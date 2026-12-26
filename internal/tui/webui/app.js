@@ -72,7 +72,7 @@
       if (!pending.length) { sending = false; return; }
       const {focus: seen, after} = pending[0], batch = [];
       while (batch.length < 8 && pending[0]?.focus === seen && pending[0].after === after) batch.push(pending.shift().key);
-      paneQueue.then(() => post("/key?" + sizes(), { keys: batch, focus: seen, after })).then(() => showErr(""), showErr).finally(next);
+      paneQueue.then(() => post("/key?" + sizes(), { keys: batch, focus: seen, after, reader })).then(() => showErr(""), showErr).finally(next);
     })();
   }
 

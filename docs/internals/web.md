@@ -57,3 +57,4 @@ read_before: changing ^T B, web.go, webansi.go, webmenu.go or webui/
 - Needs-you reuses the PR list and webSessionSnap for a session row. webFocus includes the row key and held prompt ID. Sends and images require the focused session pane and matching session.
 - A quick second key carries its preceding Ctrl+X or Ctrl+T. webKeyMatches ignores only that active prefix when comparing the rendered input with the current one. Never replay a queued key against a new question.
 - TestWebParity checks the terminal screen dispatch, popup inventory and chord hints. Add a browser check for each new surface. Give terminal-only exceptions a reason there and document them in docs/browser.md.
+- webTyping lets the same page continue typing into the review or filter it just opened. Enter with an approval note can open its confirmation. Sending a comment or answering a question still requires the new focus. A rejected batch reports an error above the footer.

@@ -11,6 +11,7 @@ import (
 
 	"github.com/agentic-utils/ccs/internal/mcp"
 	"github.com/agentic-utils/ccs/internal/sessions"
+	"github.com/agentic-utils/ccs/internal/transcript"
 	"github.com/agentic-utils/ccs/internal/usage"
 )
 
@@ -137,5 +138,23 @@ func TestUsagePopupFits(t *testing.T) {
 				m.usageMove(1)
 			}
 		}
+	}
+}
+
+func TestUsageCodexLimits(t *testing.T) {
+	now := time.Now().UTC().Add(-time.Minute)
+	record := func(id string, pct int, at time.Time) string {
+		return fmt.Sprintf(`{"timestamp":"%s","type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"%s","primary":{"used_percent":%d,"window_minutes":300,"resets_at":%d},"secondary":{"used_percent":98,"window_minutes":10080,"resets_at":%d}}}}`, at.Format(time.RFC3339), id, pct, now.Unix()+3600, now.Unix()+1)
+	}
+	path := codexFixture(t, cxA, "/work", "cli", record("codex", 42, now), record("other", 88, now.Add(time.Second)))
+	c, err := transcript.ParseCodexFile(path, time.Time{}, 0)
+	if err != nil || c == nil {
+		t.Fatalf("parse: %v", err)
+	}
+	m := model{height: 53, width: 190, items: []listItem{{conv: *c}}}
+	m.openUsage()
+	got := strings.Join(m.usageHead(116), "\n")
+	if !strings.Contains(got, "Codex") || !strings.Contains(got, "42% used") || strings.Contains(got, "88%") || strings.Contains(got, "98%") {
+		t.Fatal(got)
 	}
 }

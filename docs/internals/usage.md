@@ -50,3 +50,7 @@ read_before: changing how ccs measures sessions' use, its forecast, `ccs usage`,
 - ^T E (`tui/usage.go`) is a popup, so the web UI has it too. It is worked out off the UI goroutine when opened and after each allowance fetch while open.
 - Its layout (`usageLayout`) depends only on the screen's size and the report's head, so moving the cursor never changes the popup's size.
 - It changes nothing: Enter selects the session in the list, where its own keys stop it.
+
+## Codex limits
+
+- On opening ^T E the newest Codex account reading among loaded sessions supplies both windows. Each disappears at its recorded reset. The reading comes from the rollout alone, separate from Claude forecasts and per-session shares.

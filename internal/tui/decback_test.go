@@ -183,7 +183,7 @@ func TestSendBackFromTheTab(t *testing.T) {
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlO})
 	m = ran(t, m, m.decisionsCmd())
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlX})
-	if !strings.Contains(strip2(m.View()), "B send it back") {
+	if !strings.Contains(strip2(m.View()), "B message session") {
 		t.Errorf("^X names it:\n%s", strip2(m.View()))
 	}
 	m = listType(m, "b")

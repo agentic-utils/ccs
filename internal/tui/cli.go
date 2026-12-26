@@ -425,7 +425,7 @@ Key bindings:
                   Laid out as the PR screen: the list on the left, the selected
                   one on the right as you move: a session's conversation with
                   its question or message box under it, or a PR's whole pane
-                  (Tab its diff, a/x/c review, Ctrl+X M, D, C, O and S).
+                  (Tab its diff, a approve, x request changes, c comment, Ctrl+X M, D, C, O and S).
                   ↑↓ (j/k, Ctrl+P/Ctrl+N) go through them all; Enter or →
                   goes into the right side to answer or write, Esc or ←
                   back to the list. / filters. What you deal with leaves

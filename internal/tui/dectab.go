@@ -134,14 +134,14 @@ func (m model) decisionTabFoot(l linksLayout) string {
 	}
 	note = cmp.Or(m.backNote, note)
 	if m.popChord {
-		return "\n\033[90m" + ansi.Truncate(note, l.width, "…") + "\033[0m\n\033[90m" + hints("B", "send it back", "O", "its link", keyEsc, "never mind") + "\033[0m"
+		return "\n\033[90m" + ansi.Truncate(note, l.width, "…") + "\033[0m\n\033[90m" + hints("B", "message session", "O", "its link", keyEsc, "never mind") + "\033[0m"
 	}
 	pairs := []string{"↑↓", "move"}
 	if l.cur < len(l.shown) {
 		if l.shown[l.cur].from != "" {
 			pairs = append(pairs, keyEnter, "its session")
 		}
-		pairs = append(pairs, "^X B", "send it back")
+		pairs = append(pairs, "^X B", "message session")
 		if l.shown[l.cur].url != "" {
 			pairs = append(pairs, "^X O", "its link")
 		}

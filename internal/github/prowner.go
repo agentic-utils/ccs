@@ -41,7 +41,7 @@ func (r PRRow) Owner(live Running) string {
 	case len(r.Owners) > 0:
 		s = strings.Join(r.Owners, ", ")
 	case r.openerRuns(live):
-		s = r.opener() + ", unclaimed"
+		s = r.opener() + " (no owner)"
 	case r.OpenedBy != nil:
 		s += ", from " + r.opener()
 	}

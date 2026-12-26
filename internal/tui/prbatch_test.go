@@ -214,7 +214,7 @@ func TestMarkingOnThePRScreen(t *testing.T) {
 	asked := stubPlan(t)
 	m := openBoardKey(t, listModel(t))
 	m, _ = key(m, spaceKey)
-	if v := strip2(m.View()); !m.prMarks[boardReady] || !strings.Contains(v, "4 (1 marked)") || !strings.Contains(v, "›*✓") || !strings.Contains(v, "space unmark") {
+	if v := strip2(m.View()); !m.prMarks[boardReady] || !strings.Contains(v, "4 (1 marked)") || !strings.Contains(v, "› * ✓") || !strings.Contains(v, "space unmark") {
 		t.Fatalf("space marks the selected PR, as in ^O:\n%s", v)
 	}
 	if m, _ = key(m, spaceKey); len(m.prMarks) != 0 {

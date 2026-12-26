@@ -23,7 +23,7 @@ func TestPRsSayWhetherTheOpenerRuns(t *testing.T) {
 	if !strings.Contains(out, "[UNCLAIMED: docs-writer opened it and is running]") || strings.Contains(out, "isn't running") {
 		t.Errorf("running:\n%s", out)
 	}
-	if out = ansi.Strip(prsOut(t, 130)); !strings.Contains(out, "docs-writer, unclaimed") {
+	if out = ansi.Strip(prsOut(t, 130)); !strings.Contains(out, "docs-writer (no owner)") {
 		t.Errorf("the table:\n%s", out)
 	}
 	if out = prsOut(t, 0, "--json"); !strings.Contains(out, `"opener_running": true`) || !strings.Contains(out, `"unowned": true`) {
@@ -52,10 +52,10 @@ func TestOwnerWords(t *testing.T) {
 		session    bool
 	}{
 		{PRRow{Owners: []string{"alpha"}, OpenedBy: by}, off, "alpha", "alpha", true},
-		{PRRow{OpenedBy: by}, on, "boss, unclaimed", "nobody yet: boss opened it and is running, but hasn't claimed it", true},
+		{PRRow{OpenedBy: by}, on, "boss (no owner)", "nobody yet: boss opened it and is running, but hasn't claimed it", true},
 		{PRRow{OpenedBy: by}, off, "unowned, from boss", "nobody: boss opened it and isn't running", false},
 		{PRRow{}, on, "unowned", "nobody: no running session claims it", false},
-		{PRRow{OpenedBy: &PRActor{Name: "sky", Session: "session_1"}, Origin: OriginCloud, OpenerRunning: true}, off, "sky, unclaimed", "nobody yet: the session that started sky in the cloud is running, but hasn't claimed it", true},
+		{PRRow{OpenedBy: &PRActor{Name: "sky", Session: "session_1"}, Origin: OriginCloud, OpenerRunning: true}, off, "sky (no owner)", "nobody yet: the session that started sky in the cloud is running, but hasn't claimed it", true},
 	} {
 		if s, w, on := c.r.Owner(c.live), c.r.OwnerWhy(c.live), c.r.SessionOn(c.live); s != c.short || w != c.why || on != c.session {
 			t.Errorf("%+v: %q, %q, %v", c.r, s, w, on)

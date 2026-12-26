@@ -118,7 +118,7 @@ ccs prs --agy-session-id <conv id> --json       # an agy session's
 ccs prs --merged         # what merged in the last week, and which session merged it (--json too)
 ```
 
-In a terminal each PR is a short row fitted to its width, as `Ctrl+O`'s PRs tab draws them: its mark, `repo#N` (a link), title without the ticket and commit prefix, status in a few words (`2 checks failing`) and owner (`unowned, from <session>` when a session that has stopped opened it, `<session>, unclaimed` when it is still running). On a narrow terminal a PR takes two lines. `NO_COLOR` leaves the colours out. Piped or redirected, `ccs prs` prints the full titles, statuses and addresses, the same at any width. The marks: `✗` needs you, `✓` ready, `◷` waiting, `○` draft (piped, waiting and draft are both `·`).
+In a terminal each PR is a short row fitted to its width, as `Ctrl+O`'s PRs tab draws them: its mark, `repo#N` (a link), title without the ticket and commit prefix, status in a few words (`2 checks failing`) and owner (`unowned, from <session>` when a session that has stopped opened it, `<session> (no owner)` when it is still running). On a narrow terminal a PR takes two lines. `NO_COLOR` leaves the colours out. Piped or redirected, `ccs prs` prints the full titles, statuses and addresses, the same at any width. The marks: `✗` needs you, `✓` ready, `◷` waiting, `○` draft (piped, waiting and draft are both `·`).
 
 A PR ccs holds under a renamed repo's old and new addresses is listed once, with the owners of both, at the address `ccs watch` still reads, which is the repo's current name. `--statusline` counts what it always has.
 

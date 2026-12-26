@@ -24,6 +24,7 @@ const (
 // for.
 type decDrawn struct {
 	subject, answer []string
+	session         string
 	day             string // its local date, for the headings
 }
 
@@ -74,7 +75,13 @@ func drawDecision(d decisions.Decision, width int) decDrawn {
 		changed = "changed · " // said in words too, for a terminal with no colour
 	}
 	if d.By != decisions.ByAgent {
+		if d.By == decisions.ByUser && d.Session != "" {
+			r.session = " · " + ansi.Truncate(d.Session, max(room/3, 10), "…")
+		}
 		r.answer = clampLines(changed+d.Answer(), room, 2)
+		if last := len(r.answer) - 1; last >= 0 && ansi.StringWidth(r.answer[last]+r.session) > room {
+			r.answer = clampLines(changed+d.Answer(), room-ansi.StringWidth(r.session), 2)
+		}
 		return r
 	}
 	name := ansi.Truncate(decBy(d), max(room/3, 10), "…")
@@ -157,6 +164,9 @@ func answerRows(d decisions.Decision, r decDrawn, chosen string, words []string)
 			l = decPad + detailDim + decArrow + "\033[0m" + chosen + markWords(l, words)
 		default:
 			l = decPad + "  " + chosen + markWords(l, words)
+		}
+		if i == len(r.answer)-1 && r.session != "" {
+			l += detailDim + r.session
 		}
 		out = append(out, l+"\033[0m")
 	}

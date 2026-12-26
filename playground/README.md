@@ -4,6 +4,7 @@ Runs ccs against made-up sessions and pull requests, so you can press any key wi
 
 ```
 python3 play.py up --ccs /path/to/ccs   # start; --cols 190 --rows 54, --light, --no-color, --calm
+python3 play.py up --empty              # alternative start without sessions, settings, hooks or PRs
 python3 play.py prove                   # check that nothing real is reachable: run this before the first key
 python3 play.py keys C-t y              # press keys; -l types text, -q doesn't print the screen
 python3 play.py look                    # print the screen; look out.png draws it

@@ -128,3 +128,10 @@ func TestShortDuration(t *testing.T) {
 		}
 	}
 }
+
+func TestUnknownHookSuggestsHelp(t *testing.T) {
+	var out, errb bytes.Buffer
+	if code := RunHook([]string{"statsu"}, nil, &out, &errb); code != 2 || out.Len() != 0 || !strings.Contains(errb.String(), "statsu") || !strings.Contains(errb.String(), "ccs hook --help") {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, out.String(), errb.String())
+	}
+}

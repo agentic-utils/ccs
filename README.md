@@ -8,6 +8,8 @@ Launch, watch, search and resume your coding CLI sessions across [Claude Code](h
 
 ![Demo: settings, the session list with an orchestrator and its workers as a tree, a question answered from ccs, the screen of everything that needs you, the screen of open pull requests with a diff and an approval, and a search with its hits highlighted](demo.gif)
 
+On first start, you can press Esc to skip orchestrator setup. Press `?` for help or `Ctrl+T F` to find a command such as **new session**.
+
 ## Supported CLIs
 
 | CLI | Glyph | Data location | Resume | Launch | Messaging / Nudges | PR claims |

@@ -133,10 +133,14 @@ def mouse(a):
         look(a)
 
 
-def fixtures():
+def fixtures(empty=False):
     for d in (BIN, LOGS, CFG, os.path.join(HOME, "t"), os.path.join(HOME, "tmp"), os.path.join(HOME, "inbox"), os.path.join(HOME, ".claude", "sessions")):
         os.makedirs(d, exist_ok=True)
     os.chmod(os.path.join(HOME, "t"), 0o700)
+    if empty:
+        write(os.path.join(HOME, "empty"), "1")
+        write(os.path.join(HOME, "prs.json"), "{}")
+        return {}, {}
     for p in (".claude.json", ".claude/.claude.json"):
         write(os.path.join(HOME, p), json.dumps({"oauthAccount": {"emailAddress": "you@example.com", "organizationName": "Example Org"}}))
     write(os.path.join(CFG, "settings.json"), json.dumps({"auto_update": False, "key_layout": 4}))
@@ -386,7 +390,7 @@ def up(a):
         sys.exit(f"{HOME} is there already: play.py down first")
     os.makedirs(HOME, 0o700)
     sandbox(a.web_port)
-    live, _ = fixtures()
+    live, _ = fixtures(a.empty)
     binaries(a.ccs or tool("ccs"))
     write(os.path.join(HOME, ".profile"), f"PATH={BIN}:/usr/bin:/bin; export PATH; PS1='$ '\n")
     write(os.path.join(HOME, "in.conf"), "set -g prefix None\nset -g default-terminal tmux-256color\nset -ga terminal-overrides ',*:Tc'\nset -g focus-events on\nset -g allow-passthrough on\n"
@@ -396,7 +400,8 @@ def up(a):
     size = ("-x", str(a.cols), "-y", str(a.rows))
     boxed(os.path.join(BIN, "tmux"), "-S", INNER, "-f", os.path.join(HOME, "in.conf"), "new-session", "-d", "-s", "work", "-n", "ccs", *size, check=True)
     write(os.path.join(HOME, "server.pid"), tmux(INNER, "display-message", "-p", "#{pid}").strip())
-    boxed(os.path.join(BIN, "ccs"), "hook", "install", capture_output=True)
+    if not a.empty:
+        boxed(os.path.join(BIN, "ccs"), "hook", "install", capture_output=True)
     extra = "NO_COLOR=1 " if a.no_color else ""
     if a.web_port:
         extra += f"CCS_PLAYGROUND_WEB_PORT={a.web_port} "
@@ -424,13 +429,14 @@ def up(a):
     os.makedirs(os.path.join(HOME, "world"))
     for f in ("play.py", "content.py"):
         shutil.copy(os.path.join(HERE, f), os.path.join(HOME, "world", f))
-    pr_watch()
-    tmux(INNER, "new-session", "-d", "-s", "world", "-c", HOME, f"exec {py} {HOME}/world/play.py world{' --calm' if a.calm else ''} > {LOGS}/world.log 2>&1")
+    if not a.empty:
+        pr_watch()
+        tmux(INNER, "new-session", "-d", "-s", "world", "-c", HOME, f"exec {py} {HOME}/world/play.py world{' --calm' if a.calm else ''} > {LOGS}/world.log 2>&1")
     boxed(os.path.join(BIN, "tmux"), "-S", OUTER, "-f", os.path.join(HOME, "out.conf"), "new-session", "-d", "-s", "eyes", *size, f"exec tmux -S {INNER} attach -t work", check=True)
     time.sleep(0.5)
     tmux(INNER, "send-keys", "-t", "work:ccs", f"{extra}ccs", "Enter")
     end = time.time() + 15
-    while time.time() < end and "message " not in tmux(OUTER, "capture-pane", "-p", "-t", "eyes"):
+    while time.time() < end and ("? help" if a.empty else "message ") not in tmux(OUTER, "capture-pane", "-p", "-t", "eyes"):
         time.sleep(0.2)
     for sid, plan in later:
         tell(sid, plan)
@@ -471,7 +477,7 @@ def prove(_):
     check("ps lists only the playground's processes", "ccsplay" in seen and len(seen.splitlines()) < 90, f"{len(seen.splitlines())} of {len(out)}")
     own = {json.load(open(f))["name"] for f in (os.path.join(HOME, ".claude", "sessions", n) for n in os.listdir(os.path.join(HOME, ".claude", "sessions"))) if f.endswith(".json")}
     got = {l.split(" · ")[0] for l in sh("ccs sessions").stdout.splitlines() if " · " in l and not l.startswith(" ")}
-    check("ccs itself lists only the playground's sessions", got and got <= own, f"{len(got)} rows, {len(got - own)} not ours")
+    check("ccs itself lists only the playground's sessions", (not got and not own) if os.path.exists(os.path.join(HOME, "empty")) else got and got <= own, f"{len(got)} rows, {len(got - own)} not ours")
     other = subprocess.Popen(["sleep", "60"])
     check("ps -E -p of a process outside says nothing", not sh(f"ps -E -ww -o command= -p {other.pid}").stdout.strip())
     other.kill()
@@ -548,6 +554,7 @@ def web_port(value):
 
 u.add_argument("--web-port", type=web_port, help="allow the practice ccs to listen on this loopback TCP port only")
 u.add_argument("--ccs"), u.add_argument("--cols", type=int, default=150), u.add_argument("--rows", type=int, default=45)
+u.add_argument("--empty", action="store_true", help="start without sample sessions, settings, hooks or PRs")
 for f in ("--no-color", "--light", "--calm"):
     u.add_argument(f, action="store_true")
 s.add_parser("prove"), s.add_parser("down")

@@ -779,9 +779,10 @@ func (m model) orchestratorPopup() string {
 	var b strings.Builder
 	b.WriteString("\033[1mSet up an orchestrator?\033[0m\n")
 	if !compact {
-		b.WriteString("\nA session at the top of the list that starts one\nnamed session per task, tracks their PRs and merge order,\nand closes them when they finish.\n\n")
+		b.WriteString("\nA session at the top of the list that starts one\nnamed session per task, tracks their PRs and merge order,\nand closes them when they finish.\n\nThis will:\n")
+	} else {
+		b.WriteString(wrap("It starts and tracks sessions.") + "\n")
 	}
-	b.WriteString("This will:\n")
 	for _, l := range m.orchOffer.lines() {
 		b.WriteString(wrap("  "+l) + "\n")
 	}

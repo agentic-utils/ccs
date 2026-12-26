@@ -858,7 +858,7 @@ func (m model) prListWidth() int {
 }
 
 // prPaneWidth is the right pane's width, its scrollbar's column included.
-func (m model) prPaneWidth() int { return max(m.width-m.prListWidth()-1, 20) }
+func (m model) prPaneWidth() int { return paneBeside(m.width, m.prListWidth()) }
 
 // prFootLines is the lines under the panes: a rule, the PR action line(s) and
 // the hint row.
@@ -1357,13 +1357,18 @@ func (m model) prScreenMouse(msg tea.MouseMsg) model {
 			}
 			return m
 		}
-		row := msg.Y - sideHead
+		header := sideHead
 		if sc.filtering || sc.filter.Value() != "" {
-			row -= 2
+			header += 2
+		}
+		v := listViewport{start: sc.top, body: m.sideRows() - (header - sideHead)}
+		_, at, ok := v.hit(msg.Y-header, v.body)
+		if !ok {
+			return m
 		}
 		rows := m.screenRows()
 		items := sideItems(sectionsOf(rows))
-		if at := row + sc.top; row >= 0 && msg.Y < sideHead+m.sideRows() && at < len(items) && items[at] >= 0 {
+		if at >= 0 && at < len(items) && items[at] >= 0 {
 			sc.settle = m.selectRow(rows[items[at]])
 			sc.pane = false
 		}

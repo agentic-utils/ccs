@@ -617,10 +617,7 @@ func (m model) paneWidth() int {
 	if m.paneCols > 0 { // drawing the header pane beside a borrowed session
 		return m.paneCols
 	}
-	if sw := m.sidebarWidth(); sw > 0 {
-		return max(m.width-sw-1, 20)
-	}
-	return m.width
+	return paneBeside(m.width, m.sidebarWidth())
 }
 
 // handleMouse sends the wheel to whatever is under the pointer: the
@@ -779,12 +776,12 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 			}
 			return m
 		}
-		if msg.Y < listTop || msg.Y >= listTop+listHeight {
-			return m
-		}
 		rows := m.listRows()
 		v := m.listView(rows, listHeight)
-		slot, r, _ := v.at(msg.Y - listTop)
+		slot, r, ok := v.hit(msg.Y-listTop, listHeight)
+		if !ok {
+			return m
+		}
 		switch slot {
 		case slotFold: // the pinned heading: a click on it closes its fold
 			stats.Record("tui.tree_view", stats.Mouse)
@@ -5350,11 +5347,11 @@ func (m model) sidebarView() string {
 		}
 		return strings.Join(pane, "\n")
 	}
-	top, size, bar := scrollThumb(len(rows), v.start, v.body)
-	lines := make([]string, h)
+	top, size, _ := scrollThumb(len(rows), v.start, v.body)
+
 	blank := strings.Repeat(" ", sw)
 	drawn, both := -1, [2]string{} // the session last drawn and its two rows, which follow each other
-	for r := range lines {
+	lines := drawSides(h, top, size, m.listOnly(), func(r int) (string, string, int) {
 		left := blank
 		slot, i, br := v.at(r)
 		switch {
@@ -5376,19 +5373,8 @@ func (m model) sidebarView() string {
 		if r < len(pane) {
 			right = ansi.Truncate(pane[r], pw, "…")
 		}
-		switch {
-		case m.listOnly(): // tmux's border is the divider beside a borrowed pane: the thumb alone, no track
-			if bar && br >= top && br < top+size {
-				lines[r] = left + barCell(br, top, size) + right
-			} else {
-				lines[r] = left + right
-			}
-		case bar:
-			lines[r] = left + barCell(br, top, size) + right
-		default:
-			lines[r] = left + "\033[90m│\033[0m" + right // the divider doubles as the list's scrollbar
-		}
-	}
+		return left, right, br
+	})
 	return strings.Join(lines, "\n")
 }
 
@@ -5468,23 +5454,16 @@ func (m model) listStart(rows []listRow, h int) int {
 		}
 		return start
 	}
-	first, last := -1, 0
-	for r, row := range rows {
-		if row.item == m.cursor {
-			if first < 0 {
-				first = r
-			}
-			last = r
-		}
-	}
+	first, last := sessionSpan(rows, m.cursor)
 	start := min(m.listTop, max(0, len(rows)-h)) // no empty rows below a list that shrank
+	heading := start
 	if first >= 0 && first < start {
-		start = first
-		for start > 0 && rows[start-1].item < 0 && last-start+1 < h { // with its section's header and blank row
-			start--
+		heading = first
+		for heading > 0 && rows[heading-1].item < 0 && last-heading+1 < h {
+			heading--
 		}
 	}
-	start = max(0, start, last-h+1)
+	start = revealRows(start, heading, last, h)
 	if first >= 0 && !slices.ContainsFunc(rows[last+1:], func(r listRow) bool { return r.item >= 0 }) {
 		start = max(start, min(first, len(rows)-h)) // the last session: the lines after it (a fold's footer) too
 	}
@@ -5641,8 +5620,8 @@ func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 	stats = padRight(transcript.Truncate(stats, sw), sw)
 	if selected { // the highlight marks it, no >
 		return [2]string{
-			selectedStyle.Render(padRight(lead+marks+topic+" "+hits, w)),
-			selectedStyle.Render(padRight(indent+stats+" "+prs, w)),
+			selectedLine(lead+marks+topic+" "+hits, w),
+			selectedLine(indent+stats+" "+prs, w),
 		}
 	}
 	return [2]string{

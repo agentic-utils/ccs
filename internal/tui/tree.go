@@ -368,15 +368,7 @@ func (v listViewport) at(y int) (slot viewSlot, i, bar int) {
 func (m model) listView(rows []listRow, h int) listViewport {
 	v := m.foldView(rows, h)
 	k := m.rowsPerItem() + 1 // the selection's rows and the rule
-	first, last := -1, -1
-	for r, row := range rows {
-		if row.item == m.cursor && row.item >= 0 {
-			if first < 0 {
-				first = r
-			}
-			last = r
-		}
-	}
+	first, last := sessionSpan(rows, m.cursor)
 	if first < 0 || v.body <= k || first >= v.start && last < v.start+v.body {
 		return v
 	}

@@ -78,3 +78,20 @@ func TestSessionKeyOfferedOnlyWithOne(t *testing.T) {
 		t.Errorf("a listed session opened it: %q", h)
 	}
 }
+
+func TestClickPRTabs(t *testing.T) {
+	stubBoard(t, false)
+	stubPage(t)
+	stubFiles(t)
+	m := openBoardKey(t, listModel(t))
+	for _, name := range []string{"diff", "diff", "conversation", "diff", "conversation"} {
+		x, y := paneCell(t, m, name)
+		for _, action := range []tea.MouseAction{tea.MouseActionPress, tea.MouseActionRelease} {
+			res, cmd := m.Update(tea.MouseMsg{X: x + len(name) - 1, Y: y, Button: tea.MouseButtonLeft, Action: action})
+			m = runAll(t, res.(model), cmd)
+		}
+		if m.prDiffView != (name == "diff") || !m.prScr.pane {
+			t.Fatalf("clicking %s left diff=%v", name, m.prDiffView)
+		}
+	}
+}

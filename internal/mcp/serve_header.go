@@ -52,7 +52,7 @@ type prCount struct {
 // prGroups is the order and glyph of each group, as the TUI's PRS column
 // counts them: ready, needs you, waiting, draft, merged.
 var prGroups = []struct{ group, glyph string }{
-	{"ready", "✓"}, {"needs_you", "✗"}, {"waiting", "◷"}, {"draft", "○"}, {"merged", "+"},
+	{"ready", "✓"}, {"needs_you", "✗"}, {"waiting", "◷"}, {"draft", "◇"}, {"merged", "+"},
 }
 
 // artifactView is the latest claude.ai page the session published or opened.

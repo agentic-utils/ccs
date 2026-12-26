@@ -232,7 +232,7 @@ func TestPRColoursMatchGitHub(t *testing.T) {
 		u(5): {State: "CLOSED"},
 	}
 	lines := m.prLines(conv, 200, github.MaxPRLines, true)
-	for i, want := range []string{"\033[32m✓", "\033[" + amber + "m◷", "\033[90m○"} {
+	for i, want := range []string{"\033[32m✓", "\033[" + amber + "m◷", "\033[90m◇"} {
 		if !strings.Contains(lines[i], want) {
 			t.Errorf("line %d should start %q: %q", i, want, lines[i])
 		}
@@ -256,11 +256,11 @@ func TestPRCellDraftApartFromWaiting(t *testing.T) {
 		u(5): {State: "OPEN", Draft: true, Checks: "PENDING"},
 		u(6): {State: "MERGED", Draft: true}, // a merged PR is merged, whatever it once was
 	}
-	if got := strings.TrimSpace(m.prCell(conv, false)); got != "✓1 ✗1 ◷1 ○2 +1" {
+	if got := strings.TrimSpace(m.prCell(conv, false)); got != "✓1 ✗1 ◷1 ◇2 +1" {
 		t.Errorf("ready, needs you, waiting, draft, merged: %q", got)
 	}
 	coloured := m.prCell(conv, true)
-	for _, want := range []string{"\033[" + amber + "m◷1", "\033[90m○2", "\033[" + prPurple + "m+1"} {
+	for _, want := range []string{"\033[" + amber + "m◷1", "\033[90m◇2", "\033[" + prPurple + "m+1"} {
 		if !strings.Contains(coloured, want) {
 			t.Errorf("want %q in %q", want, coloured)
 		}
@@ -274,8 +274,8 @@ func TestPRCellDraftApartFromWaiting(t *testing.T) {
 		}
 	}
 	// The preview's line and the ^O popup use the same mark as the column.
-	if l := m.prLine(u(4)); !strings.Contains(l, "\033[90m○") || !strings.Contains(strip2(l), "draft") {
-		t.Errorf("a draft's line is a grey ○: %q", l)
+	if l := m.prLine(u(4)); !strings.Contains(l, "\033[90m◇") || !strings.Contains(strip2(l), "draft") {
+		t.Errorf("a draft's line is a grey ◇: %q", l)
 	}
 	if l := m.prLinkText(u(3)); !strings.Contains(l, "\033["+amber+"m◷") {
 		t.Errorf("a waiting PR's link is an amber ◷: %q", l)
@@ -294,7 +294,7 @@ func TestHelpLegendNamesEveryCountGlyph(t *testing.T) {
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("?")})
 	v := strip2(m.View())
 	for _, want := range []string{"⌕ search hits",
-		"✓ ready", "✗ needs you", "◷ waiting", "○ draft", "+ merged"} {
+		"✓ ready", "✗ needs you", "◷ waiting", "◇ draft", "+ merged"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("legend missing %q:\n%s", want, v)
 		}

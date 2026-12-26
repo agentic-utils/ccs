@@ -40,8 +40,13 @@ func decModel(t *testing.T, more ...decisions.Decision) model {
 	m.launchLoaded = false
 	m.refilter()
 	m.selectSession("o")
+	// The newest is always today's, in the hour after midnight too.
+	newest := now.Add(-time.Hour)
+	if y, mo, d := now.Local().Date(); newest.Before(time.Date(y, mo, d, 0, 0, 0, 0, time.Local)) {
+		newest = time.Date(y, mo, d, 0, 0, 0, 0, time.Local)
+	}
 	ds := append([]decisions.Decision{
-		{ID: "queue", Title: "Merging: a merge queue", By: decisions.ByUser, Via: decisions.ViaCCS, At: now.Add(-time.Hour), Session: "boss", SessionID: "o",
+		{ID: "queue", Title: "Merging: a merge queue", By: decisions.ByUser, Via: decisions.ViaCCS, At: newest, Session: "boss", SessionID: "o",
 			Agent: "claude", Cwd: "/x/shop", Context: "Two changes broke main together.", Question: "How should changes merge?", Why: "Nothing to look after", Link: decPR,
 			Options: []decisions.Option{{Label: "A merge queue", Description: "Tests them together", Chosen: true, Recommended: true}, {Label: "Leave it as it is"}}},
 		{ID: "retry", Title: "Kept retries in the job queue", By: decisions.ByAgent, Via: decisions.ViaLogged, At: now.Add(-2 * time.Hour), Session: "worker", SessionID: "w",

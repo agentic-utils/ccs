@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -112,8 +114,27 @@ func (m *model) swapPlace(size webSize) {
 	}
 }
 
-// webScreen is the PR screen as the page is sent it.
+// webFocus identifies the PR and input currently shown. A batch typed before
+// a box, chord or question appeared must not answer it. Ordinary typing
+// stays in one focus until the box becomes a confirmation.
+func (m model) webFocus() string {
+	sc := m.prScr
+	if sc == nil {
+		return ""
+	}
+	h := sha256.New()
+	fmt.Fprintf(h, "%q %t %t %t %t %t %t %t %t", sc.sel, sc.pane, sc.filtering, m.prDiffView, m.chordX, m.chordT, m.resizing, m.popupOpen(), m.needs != nil)
+	if r := sc.review; r != nil {
+		fmt.Fprintf(h, " review %q %t %q", unsentKey(r.post), r.asking, r.post.Body)
+	}
+	if q := m.prAsk; q != nil {
+		fmt.Fprintf(h, " ask %q %q", q.url, q.text)
+	}
+	return fmt.Sprintf("%x", h.Sum(nil)[:16])
+}
+
 type webScreen struct {
+	focus    string
 	parts    []prPart
 	foot     []string
 	scrolled webScrolled
@@ -124,6 +145,9 @@ type webScreen struct {
 func (m model) webScreenSnap(s *webSnap) {
 	s.top = []string{ansi.Truncate(m.prScreenTitle(), m.width, "…") + "\033[0m"}
 	s.sel = m.screenSel()
+	if m.resizing || m.chording() && m.chordOver() {
+		s.top = m.topRows(m.width)
+	}
 	lw := m.prListWidth()
 	for _, l := range m.prListHead(lw) {
 		s.rows = append(s.rows, webRowSnap{header: l, stick: true})
@@ -144,7 +168,7 @@ func (m model) webScreenSnap(s *webSnap) {
 	for i, f := range foot {
 		foot[i] = ansi.Truncate(f, m.width-1, "…") + "\033[0m"
 	}
-	s.screen = &webScreen{parts: m.prPaneParts(m.prPaneWidth(), m.sideRows()), foot: foot, scrolled: m.webScrolled}
+	s.screen = &webScreen{focus: m.webFocus(), parts: m.prPaneParts(m.prPaneWidth(), m.sideRows()), foot: foot, scrolled: m.webScrolled}
 }
 
 func (m model) webPRReader() bool {
@@ -228,6 +252,7 @@ type webPart struct {
 
 // webScreenJ is the PR screen as the page reads it.
 type webScreenJ struct {
+	Focus string    `json:"focus"`
 	Parts []webPart `json:"parts"`
 	Foot  []string  `json:"foot"`
 	By    string    `json:"by,omitempty"` // the last scroll that reached ccs: which page's, and which of its
@@ -239,7 +264,7 @@ type webScreenJ struct {
 type webPartsSent map[string][]string
 
 func (sc *webScreen) page(sent webPartsSent) *webScreenJ {
-	out := &webScreenJ{Foot: ansiLines(sc.foot), By: sc.scrolled.by, N: sc.scrolled.n}
+	out := &webScreenJ{Focus: sc.focus, Foot: ansiLines(sc.foot), By: sc.scrolled.by, N: sc.scrolled.n}
 	for _, p := range sc.parts {
 		w := webPart{Name: p.name, At: p.at, Rows: p.rows, Cur: p.cur, Under: p.under, Box: ansiLines(p.box)}
 		if was, ok := sent[p.name]; ok && p.name != "" && slices.Equal(was, p.lines) {

@@ -60,15 +60,16 @@
   // Keys go one request at a time, in order (fetches can land out of order),
   // those pressed meanwhile batched into the next, at most 8 a request.
   const pending = [];
-  let sending = false;
+  let sending = false, focus = "";
   function press(ks) {
-    pending.push(...ks);
+    pending.push(...ks.map(key => ({key, focus})));
     if (sending) return;
     sending = true;
     (function next() {
       if (!pending.length) { sending = false; return; }
-      const batch = pending.splice(0, 8);
-      paneQueue.then(() => post("/key?" + sizes(), { keys: batch })).then(() => showErr(""), showErr).finally(next);
+      const seen = pending[0].focus, batch = [];
+      while (batch.length < 8 && pending[0]?.focus === seen) batch.push(pending.shift().key);
+      paneQueue.then(() => post("/key?" + sizes(), { keys: batch, focus: seen })).then(() => showErr(""), showErr).finally(next);
     })();
   }
 
@@ -244,6 +245,7 @@
 
   function render(s) {
     drawSections(s.screen);
+    focus = s.screen?.focus || "";
     lines(top, s.top);
     acct = s.acct || null;
     // The list: a row per session, its two lines from ccs's own sidebar.

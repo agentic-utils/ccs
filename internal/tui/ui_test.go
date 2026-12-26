@@ -95,10 +95,6 @@ func TestUpdateFilter(t *testing.T) {
 }
 
 func TestSidebarRowFormat(t *testing.T) {
-	// Timestamps render in local time, so pin the zone or this fails outside UTC.
-	defer func(l *time.Location) { time.Local = l }(time.Local)
-	time.Local = time.UTC
-
 	conv := transcript.Conversation{
 		SessionID:     "test-123",
 		Cwd:           "/home/user/very-long-project-name-that-exceeds-column-width",

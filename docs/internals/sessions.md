@@ -45,6 +45,7 @@ read_before: changing internal/sessions/: which sessions run, opening, focusing,
     - (a) `resumeParent`: rechecked live by `liveSessionPIDs`, never a second copy, `resumable`
       - `openResumeTab`, `liveSessionPIDs` and `resumable` are package vars for tests
 - `sessions.tabResult`: only a timeout counts as "may have opened" (reported, no second launch)
+- a tmux that is running and refuses the window is an error to show (`errTmuxRefused`, `TabError`), never a session in ccs's place: `ResumeInTmuxWindow` asks it a `display-message` to tell it from a stale `$TMUX`
 - any other failure (Automation denied, stale `$TMUX`) resumes in place, as does a cwd/arg that isn't `proc.ShellSafe` (backslash, control chars).
 - One open at a time
 - a session opened in a tab stays live via `m.opened` for `sessions.OpenedGrace` until claude's own session file appears or the live tick finds its resume still starting (`m.starting`), which then takes over.

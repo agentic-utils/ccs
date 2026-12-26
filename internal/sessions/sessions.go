@@ -421,8 +421,9 @@ func ResumeRemoteControlArgs(conv transcript.Conversation, claudeFlags []string)
 
 // ResumeInTmuxWindow opens args in a new background tmux window named after
 // the session (name: its title, else its topic; TmuxWindowName). handled is
-// false outside tmux. An error after trying means the window may or may not
-// have opened, so the caller must not launch another copy.
+// false outside tmux, and when no tmux answers (a stale $TMUX). An error
+// means the window may have opened, or that a running tmux refused it, so
+// the caller must neither launch another copy nor put it in ccs's place.
 func ResumeInTmuxWindow(cwd, name string, args []string) (handled bool, err error) {
 	if os.Getenv("TMUX") == "" {
 		return false, nil
@@ -434,8 +435,24 @@ func ResumeInTmuxWindow(cwd, name string, args []string) (handled bool, err erro
 	out, err := TmuxRun(tmuxArgs...)
 	if err == nil {
 		keepWindowName(strings.TrimSpace(out), name)
+	} else if !errors.Is(err, proc.ErrTimedOut) {
+		state.LogActivity("tmux opened no window for %s: %v", name, err)
+		if _, gone := TmuxRun("display-message", "-p", "#{pid}"); gone == nil {
+			return true, fmt.Errorf("%w: %v", errTmuxRefused, err)
+		}
 	}
 	return tabResult(nil, err)
+}
+
+// errTmuxRefused is a new window a running tmux wouldn't open.
+var errTmuxRefused = errors.New("tmux opened no window")
+
+// TabError is what to tell the user of a tab that didn't open for err.
+func TabError(err error) string {
+	if errors.Is(err, errTmuxRefused) {
+		return fmt.Sprintf("Not opened: %v", err)
+	}
+	return fmt.Sprintf("Opening a new tab timed out, it may still have opened - check before retrying (%v)", err)
 }
 
 // windowNameMax is the most a window name ccs gives keeps of a session's

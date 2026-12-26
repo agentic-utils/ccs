@@ -364,6 +364,36 @@ func TestTmuxCwdHashIsEscaped(t *testing.T) {
 	}
 }
 
+// A tmux that is running and refuses the window is an error to show, never
+// a reason to put the session in ccs's own place; one that doesn't answer
+// at all (a stale $TMUX) still leaves the caller to do that.
+func TestARefusedTmuxWindowNeverReplacesCcs(t *testing.T) {
+	t.Setenv("TMUX", "fake")
+	old := TmuxRun
+	t.Cleanup(func() { TmuxRun = old })
+	running := true
+	TmuxRun = func(args ...string) (string, error) {
+		if args[0] == "new-window" || !running {
+			return "", errors.New("exit status 1: create window failed")
+		}
+		return "", nil
+	}
+	handled, err := ResumeInTmuxWindow("/work/demo", "deploy-fix", []string{"claude"})
+	if !handled || err == nil || !strings.Contains(err.Error(), "create window failed") {
+		t.Errorf("tmux refused: handled %v, err %v", handled, err)
+	}
+	if msg := TabError(err); strings.Contains(msg, "timed out") || !strings.Contains(msg, "create window failed") {
+		t.Errorf("says what tmux said: %q", msg)
+	}
+	running = false
+	if handled, err := ResumeInTmuxWindow("/work/demo", "deploy-fix", []string{"claude"}); handled || err != nil {
+		t.Errorf("no tmux answering: handled %v, err %v", handled, err)
+	}
+	if msg := TabError(proc.ErrTimedOut); !strings.Contains(msg, "may still have opened") {
+		t.Errorf("a timeout: %q", msg)
+	}
+}
+
 func TestTabResultOnlyTimeoutMeansMaybeOpened(t *testing.T) {
 	if h, err := tabResult(nil, nil); !h || err != nil {
 		t.Error("success is handled")

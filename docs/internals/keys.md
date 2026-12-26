@@ -38,7 +38,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
   - ^T J tabs in list order
   - ^T K auto-restart (see 1)
   - ^T L list (hide the sidebar)
-  - ^T W width (resize the sidebar)
+  - ^T W width (resize the list, on ^G and ^Y too)
   - ^T M move into topics (ccs reorg)
   - ^T N the newest ccs now (look and install at once; U and I were taken)
   - ^T O open the orchestrator

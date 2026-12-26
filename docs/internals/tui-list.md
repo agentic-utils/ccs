@@ -24,7 +24,8 @@ read_before: changing the list: order, rows, marks, sections, pins, nesting, sid
 ## The sidebar, hiding and resizing it
 
 - `sidebarView()` / `sidebarRow()` - the list is a sidebar (see 1), two rows a session (`rowsPerItem`, which the mouse and scroll offset use): marks, title and HITS while searching, then a grey row of age · context · project with the status cell on the right (`statusCells`: open todos and open PR counts, no merged `+N`, which the preview and ^O keep)
-  - (1) `sidebarWidth`, `sidebarCols`: the default, a quarter of the width, `sidebarMin` 30 to `sidebarMax` 48 (42 on 170 columns), giving way so the preview keeps `previewMin` 80 columns while the sidebar can spare them
+  - (1) `sidebarWidth`, `sidebarCols`: the default, a third of the width up to `sidebarMax` 60 while the pane beside it keeps room for full-width replies (`prosePane`)
+    - narrower, `narrowCols`: a quarter of the width, `sidebarMin` 30 to 48, giving way so the preview keeps `previewMin` 80 columns while the sidebar can spare them
     - `sidebarSized` moves it by `sidebarOffset`
 - short of room `greyRow` drops the context first, then, once the project is down to `projectMin` (12), the todos and last the PR counts, then cuts the project
 - the age always stays
@@ -34,7 +35,10 @@ read_before: changing the list: order, rows, marks, sections, pins, nesting, sid
 - ↑↓ still move the selection.
 - The header shows the toggle only while the list is hidden
 - ? help and the ^X hint row always offer it.
-- Resizing (`internal/tui/resize.go`): `sidebarOffset` is the width less the default (`settings.SidebarOffset` as `sidebar_offset`, absent at the default, so the default follows the terminal's width; not in `uiState`, since settings carry it over a restart), within `sidebarBounds` (the list never under `listMinCols` 20, the preview never under `previewMin` unless the default already leaves it less).
+- The session list, ^G and ^Y have one width (`prListWidth` is `sidebarSized` too), so a resize on any of them moves it on all three. The list beside a borrowed pane (`listColsFor`) takes the default only, since tmux sizes it.
+- Resizing (`internal/tui/resize.go`): `sidebarOffset` is the width less the default (`settings.SidebarOffset` as `list_offset`, absent at the default, so the default follows the terminal's width; not in `uiState`, since settings carry it over a restart), within `sidebarBounds` (the list never under `listMinCols` 20, the preview never under `previewMin` unless the default already leaves it less).
+- An older ccs's `sidebar_offset` was from `narrowCols`: `keepOldWidth` turns it into the same columns from this default, once the terminal's width is known.
+- In the PR screen's diff, `keepDiffLine` keeps the cursor on its code line when a resize wraps long lines anew.
 - A press on the divider (`onDivider`: column `sidebarWidth`, beside the list's rows) starts a drag (`dragSidebar`, `dividerMouse`, before the preview's own press handling): motion puts the divider at the pointer (`setSidebarWidth`, snapping to the default within `sidebarSnap` 2), the release saves
 - a second press within `dividerDoubleClick` puts the default back.
 - ^T W (`startResize`, refused with a note while the list is hidden or in its own pane, `resizeRefusal`) is the keyboard's way: `resizing` owns the keyboard (see 1), its `resizeHint` rows in place of the title and search rows as a chord's are

@@ -138,6 +138,7 @@ func TestPRScreenListsEveryPRByReadiness(t *testing.T) {
 	stubBoard(t, false)
 	calls := stubPage(t)
 	m := openBoardKey(t, listModel(t))
+	m.width = 189
 	v := strip2(m.View())
 	order := []string{"─ ready ─", "widgets#11", "─ needs you ─", "widgets#12", "─ waiting ─", "gadgets#13", "─ draft ─", "gadgets#14"}
 	at := 0
@@ -534,7 +535,7 @@ func TestPRScreenSelectionShowsWhole(t *testing.T) {
 	stubBoard(t, false)
 	stubPage(t)
 	m := openBoardKey(t, listModel(t))
-	m.height = 14
+	m.width, m.height = 189, 14
 	for _, filter := range []string{"", "the"} { // "the" leaves out the draft
 		m.prScr.filter.SetValue(filter)
 		m.prScr.sel, m.prScr.top = boardReady, 0
@@ -601,7 +602,7 @@ func TestPRScreenListTextReachesTheDivider(t *testing.T) {
 }
 
 // Either side of the divider belongs to its pane; the divider itself is the
-// list's to the wheel and nobody's to a click.
+// list's to the wheel and starts a drag on a press.
 func TestPRScreenMouseBesideTheDivider(t *testing.T) {
 	stubBoard(t, false)
 	stubPage(t)
@@ -610,8 +611,10 @@ func TestPRScreenMouseBesideTheDivider(t *testing.T) {
 	at := func(x, y int, b tea.MouseButton) {
 		res, _ := m.Update(tea.MouseMsg{X: x, Y: y, Button: b, Action: tea.MouseActionPress})
 		m = res.(model)
-		res, _ = m.Update(tea.MouseMsg{X: x, Y: y, Button: b, Action: tea.MouseActionRelease})
-		m = res.(model)
+		if b == tea.MouseButtonLeft {
+			res, _ = m.Update(tea.MouseMsg{X: x, Y: y, Button: b, Action: tea.MouseActionRelease})
+			m = res.(model)
+		}
 	}
 	y := 0 // the second PR's row
 	for i, l := range strings.Split(ansi.Strip(m.prScreenView()), "\n") {

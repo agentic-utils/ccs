@@ -38,6 +38,7 @@ func TestPRRowsLeaveOutTheirHeading(t *testing.T) {
 	stubBoard(t, true)
 	stubPage(t)
 	m := openBoardKey(t, listModel(t))
+	m.width = 189
 	v := strip2(m.View())
 	if !strings.Contains(v, "widgets#11 · a topic") {
 		t.Errorf("a ready row's second line is its repo and session:\n%s", v)

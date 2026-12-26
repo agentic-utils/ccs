@@ -515,6 +515,10 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.quitting = true
 		return m, tea.Quit
 	}
+	if k == "^t w" { // the one ^T key this screen has; it leaves an open box or question as it is
+		m.startResize()
+		return m, nil
+	}
 	if sc.review != nil { // a review being written or asked about has the keys (prreview.go)
 		return m.prReviewKey(k, msg)
 	}
@@ -846,9 +850,12 @@ func (m *model) moveDiffCursor(n int) {
 // The screen's layout: the title row, a rule, the panes, then the PR
 // action line(s) and the hint row.
 
-// prListWidth is the list pane's width: a third of the screen, 30 to 60, less
-// where that leaves a pane under 20.
-func (m model) prListWidth() int { return min(max(m.width/3, 30), 60, max(m.width-21, 10)) }
+// prListWidth is the list pane's width: the session list's, wherever a drag
+// or ^T W has put it, less where that leaves a pane under 20. ^T L hides the
+// list on the main screen only.
+func (m model) prListWidth() int {
+	return min(sidebarSized(m.width, m.sidebarOffset), max(m.width-21, 10))
+}
 
 // prPaneWidth is the right pane's width, its scrollbar's column included.
 func (m model) prPaneWidth() int { return max(m.width-m.prListWidth()-1, 20) }
@@ -908,7 +915,7 @@ func (m model) prScreenTitle() string {
 func (m model) prScreenView() string {
 	lw, pw, rows := m.prListWidth(), m.prPaneWidth(), m.sideRows()
 	head := []string{ansi.Truncate(m.prScreenTitle(), m.width, "…") + "\033[0m", sideRule(lw, m.width, "┬")}
-	if m.needs != nil && (m.prompting() || m.chording() && m.chordOver()) { // a session's prompt, or a chord's keys, as over the list
+	if m.resizing || m.needs != nil && m.prompting() || m.chording() && m.chordOver() { // ^T W's keys, a session's prompt, or a chord's keys, as over the list
 		copy(head, m.topRows(m.width))
 	}
 	left, thumb, size := m.prListPane(lw, rows)
@@ -980,6 +987,9 @@ func (m model) prScreenHints() string {
 	}
 	if m.width < 110 && !sc.pane && !sc.filtering && !m.needsSession() && sc.sel != "" {
 		pairs = []string{keyTab, map[bool]string{true: "conversation", false: "diff"}[m.prDiffView], "a", "approve", "x", "request changes", "c", "comment", keyEsc, map[bool]string{true: "list", false: "back"}[sc.pane]}
+	}
+	if !sc.filtering {
+		pairs = slices.Insert(pairs, len(pairs)-2, "^T W", "width")
 	}
 	own := "^G"
 	if m.needs != nil {
@@ -1302,7 +1312,7 @@ func hunkStart(h string) (int, int) {
 // on a list row selects it as ↑↓ would (giving the list the keys), and a
 // click on the right pane gives it the keys as Enter would. The divider is the
 // list's scrollbar: the wheel over it moves the list, as on the main list, and
-// a click on it does nothing. A drag over the right pane selects its text and
+// dividerMouse handles a drag on it. A drag over the right pane selects its text and
 // copies it, as over a conversation. A selection
 // moved here starts its rest from Update (settle).
 func (m model) prScreenMouse(msg tea.MouseMsg) model {
@@ -1473,6 +1483,8 @@ func (m model) prScreenShortcuts() [][2]string {
 		add("c", "reply on a thread, quote a comment or review, comment on code or comment from the list")
 		add("R", "resolve or reopen the selected thread (^Z undoes it)")
 	}
+	out = append(out, [2]string{"", "the list"})
+	add("^T W", widthHelp)
 	out = append(out, [2]string{"", "the selected PR"})
 	if !sc.filtering {
 		mark := "space"

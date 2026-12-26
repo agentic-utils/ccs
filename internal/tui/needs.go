@@ -223,7 +223,7 @@ func (m model) screenCovers() bool { return m.prScr != nil && !m.needsSession() 
 // chordOver: a pending chord's keys are drawn over the title and what is under
 // it, as over the list; a PR's ^X keys are in the hints at the bottom instead.
 func (m model) chordOver() bool {
-	return m.prScr == nil || m.needs != nil && (m.chordT || m.needsSession())
+	return m.prScr == nil || m.chordT || m.needsSession()
 }
 
 // sessionMouse: the mouse is on a session's pane on the needs-you screen, or
@@ -657,6 +657,7 @@ func (m model) needsShortcuts() [][2]string {
 	add("^X O", "go to its tab")
 	add("^X K", "close it after a turn to hand over; every ^X key of the list works here")
 	add("^O", "its PRs, lists, links and artifacts")
+	add("^T W", widthHelp)
 	if !m.prScr.pane {
 		add(keyEsc, "back to the session you were on")
 	}

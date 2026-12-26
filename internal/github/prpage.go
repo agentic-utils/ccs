@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -59,16 +60,31 @@ type PRReview struct {
 
 // PRThread is one review thread: the file and line it is on (Line on the
 // diff's new side, or OriginalLine once outdated; Side LEFT for the old
-// side), whether it is resolved or outdated, and its comments in order.
+// side), the line it starts on when it is about several, whether it is
+// resolved or outdated, and its comments in order. Hunk is the end of the
+// diff it was written on (tailHunk), for when the diff no longer shows it.
 type PRThread struct {
-	Path         string      `json:"path"`
-	Line         int         `json:"line,omitempty"`
-	OriginalLine int         `json:"original_line,omitempty"`
-	Side         string      `json:"side,omitempty"`
-	Resolved     bool        `json:"resolved,omitempty"`
-	Outdated     bool        `json:"outdated,omitempty"`
-	Comments     []PRComment `json:"comments"`
-	More         int         `json:"more,omitempty"` // older comments not read
+	ID            string      `json:"id,omitempty"`
+	Path          string      `json:"path"`
+	Line          int         `json:"line,omitempty"`
+	StartLine     int         `json:"start_line,omitempty"`
+	OriginalLine  int         `json:"original_line,omitempty"`
+	OriginalStart int         `json:"original_start,omitempty"`
+	WholeFile     bool        `json:"whole_file,omitempty"` // about the file, not a line
+	Hunk          string      `json:"hunk,omitempty"`
+	Side          string      `json:"side,omitempty"`
+	Resolved      bool        `json:"resolved,omitempty"`
+	Outdated      bool        `json:"outdated,omitempty"`
+	Comments      []PRComment `json:"comments"`
+	More          int         `json:"more,omitempty"` // older comments not read
+}
+
+// Key tells the thread from the PR's others, from one read to the next.
+func (t PRThread) Key() string {
+	if t.ID != "" {
+		return t.ID
+	}
+	return t.Path + " " + t.At()
 }
 
 // LatestAt is when the thread was last added to: its last comment's time.
@@ -97,6 +113,7 @@ type PRPage struct {
 	OpinionsRead bool
 	Incomplete   bool
 	Newest       bool
+	HunksRead    bool        // its threads have Hunk and the rest an older ccs didn't read
 	URL          string      `json:"url"`
 	Author       string      `json:"author,omitempty"`
 	Body         string      `json:"body"`
@@ -116,6 +133,9 @@ func CachedPRPage(u string) (PRPage, bool) {
 	var p PRPage
 	b, err := os.ReadFile(prPageFile(u))
 	if err != nil || json.Unmarshal(b, &p) != nil || p.URL != u || !p.OpinionsRead {
+		return PRPage{}, false
+	}
+	if len(p.Threads) > 0 && !p.HunksRead {
 		return PRPage{}, false
 	}
 	if !p.Newest && (p.MoreComments+p.MoreReviews+p.MoreThreads > 0 || slices.ContainsFunc(p.Threads, func(t PRThread) bool { return t.More > 0 })) {
@@ -153,7 +173,7 @@ const prPageQuery = `query($owner:String!,$name:String!,$number:Int!){repository
 	`body updatedAt headRefOid author{login ... on User{name}} latestOpinionatedReviews(first:100){totalCount nodes{author{login} state commit{oid}}} commits(last:50){nodes{commit{oid parents(first:2){totalCount nodes{oid}}}}} ` +
 	`comments(last:100){totalCount nodes{author{login} body createdAt}} ` +
 	`reviews(last:100){totalCount nodes{author{login} state body submittedAt}} ` +
-	`reviewThreads(last:100){totalCount nodes{isResolved isOutdated path line originalLine diffSide comments(last:50){totalCount nodes{author{login} body createdAt}}}}` +
+	`reviewThreads(last:100){totalCount nodes{id isResolved isOutdated path line startLine originalLine originalStartLine diffSide subjectType first:comments(first:1){nodes{diffHunk}} comments(last:50){totalCount nodes{author{login} body createdAt}}}}` +
 	`}}}`
 
 type pageAuthor struct {
@@ -237,13 +257,22 @@ func parsePRPage(u string, out []byte, now time.Time) (PRPage, error) {
 					ReviewThreads struct {
 						TotalCount int `json:"totalCount"`
 						Nodes      []struct {
-							IsResolved   bool   `json:"isResolved"`
-							IsOutdated   bool   `json:"isOutdated"`
-							Path         string `json:"path"`
-							Line         int    `json:"line"`
-							OriginalLine int    `json:"originalLine"`
-							DiffSide     string `json:"diffSide"`
-							Comments     struct {
+							ID                string `json:"id"`
+							IsResolved        bool   `json:"isResolved"`
+							IsOutdated        bool   `json:"isOutdated"`
+							Path              string `json:"path"`
+							Line              int    `json:"line"`
+							StartLine         int    `json:"startLine"`
+							OriginalLine      int    `json:"originalLine"`
+							OriginalStartLine int    `json:"originalStartLine"`
+							DiffSide          string `json:"diffSide"`
+							SubjectType       string `json:"subjectType"`
+							First             struct {
+								Nodes []struct {
+									DiffHunk string `json:"diffHunk"`
+								} `json:"nodes"`
+							} `json:"first"`
+							Comments struct {
 								TotalCount int           `json:"totalCount"`
 								Nodes      []pageComment `json:"nodes"`
 							} `json:"comments"`
@@ -274,6 +303,7 @@ func parsePRPage(u string, out []byte, now time.Time) (PRPage, error) {
 		Head:      transcript.CleanText(pr.HeadRefOid),
 		Fetched:   now,
 		Newest:    true,
+		HunksRead: true,
 	}
 	if pr.Author != nil {
 		p.AuthorName = transcript.CleanText(pr.Author.Name)
@@ -325,8 +355,16 @@ func parsePRPage(u string, out []byte, now time.Time) (PRPage, error) {
 	}
 	p.MoreReviews = max(pr.Reviews.TotalCount-len(pr.Reviews.Nodes), 0)
 	for _, t := range pr.ReviewThreads.Nodes {
-		th := PRThread{Path: transcript.CleanText(t.Path), Line: t.Line, OriginalLine: t.OriginalLine, Side: transcript.CleanText(t.DiffSide),
+		th := PRThread{ID: transcript.CleanText(t.ID), Path: transcript.CleanText(t.Path), Line: t.Line, StartLine: t.StartLine,
+			OriginalLine: t.OriginalLine, OriginalStart: t.OriginalStartLine, Side: transcript.CleanText(t.DiffSide), WholeFile: t.SubjectType == "FILE",
 			Resolved: t.IsResolved, Outdated: t.IsOutdated, More: max(t.Comments.TotalCount-len(t.Comments.Nodes), 0)}
+		if len(t.First.Nodes) > 0 && !th.WholeFile {
+			keep := hunkTailMin
+			if t.OriginalStartLine > 0 {
+				keep = min(max(keep, t.OriginalLine-t.OriginalStartLine+1), hunkTailMax)
+			}
+			th.Hunk = tailHunk(transcript.CleanText(t.First.Nodes[0].DiffHunk), keep)
+		}
 		for _, c := range t.Comments.Nodes {
 			th.Comments = append(th.Comments, c.clean())
 		}
@@ -334,6 +372,37 @@ func parsePRPage(u string, out []byte, now time.Time) (PRPage, error) {
 	}
 	p.MoreThreads = max(pr.ReviewThreads.TotalCount-len(pr.ReviewThreads.Nodes), 0)
 	return p, nil
+}
+
+// A thread's hunk is kept to its last lines, those it is about: at least
+// hunkTailMin, as GitHub shows, and at most hunkTailMax for one on a range.
+const hunkTailMin, hunkTailMax = 4, 12
+
+// tailHunk is the last keep lines of a diff hunk, its header rewritten to
+// start where they do.
+func tailHunk(h string, keep int) string {
+	lines := strings.Split(strings.TrimRight(h, "\n"), "\n")
+	var oldN, newN int
+	if _, err := fmt.Sscanf(lines[0], "@@ -%d", &oldN); err != nil {
+		return ""
+	}
+	if _, after, ok := strings.Cut(lines[0], "+"); ok {
+		fmt.Sscanf(after, "%d", &newN)
+	}
+	body := lines[1:]
+	for ; len(body) > keep; body = body[1:] {
+		switch {
+		case strings.HasPrefix(body[0], "+"):
+			newN++
+		case strings.HasPrefix(body[0], "-"):
+			oldN++
+		case strings.HasPrefix(body[0], `\`):
+		default:
+			oldN++
+			newN++
+		}
+	}
+	return fmt.Sprintf("@@ -%d +%d @@\n%s", oldN, newN, strings.Join(body, "\n"))
 }
 
 // prunePRPages drops saved pages unread for prPageKeep, at most once per

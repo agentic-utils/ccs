@@ -43,6 +43,8 @@ type prPageCache struct {
 	act    []string
 	starts []int // the activity line each entry starts on
 	ids    []string
+	// the resolved thread whose own line is on each activity line that has one
+	resolved map[int]string
 }
 
 // prSplit is how the pane was divided: the rows over the activity's heading,
@@ -72,7 +74,7 @@ func (m model) pageParts(width int) *prPageCache {
 	if st := m.prPages[sc.sel]; st != nil {
 		page, busy = st.page, st.busy
 	}
-	key := fmt.Sprint(sc.sel, width, page.Fetched.UnixNano(), page.URL, sc.showResolved, m.prsGen, len(m.board), busy, m.boardAt.UnixNano())
+	key := fmt.Sprint(sc.sel, width, page.Fetched.UnixNano(), page.URL, sc.showResolved, sc.flipped(), m.prsGen, len(m.board), busy, m.boardAt.UnixNano())
 	if sc.cache != nil && sc.cache.key == key {
 		return sc.cache
 	}
@@ -458,8 +460,9 @@ func (m *model) scrollSection(n int, desc bool) {
 // actEntry is one thing said in a PR's activity, placed by time. id tells it
 // from the rest from one read to the next.
 type actEntry struct {
-	at, id string
-	lines  []string
+	at, id   string
+	lines    []string
+	resolved string // a resolved thread's key
 }
 
 // drawActivity gives c the PR's issue comments, reviews and review threads,
@@ -486,7 +489,7 @@ func (m model) drawActivity(c *prPageCache, p github.PRPage, width int) {
 		return s
 	}
 	for _, c := range p.Comments {
-		es = append(es, actEntry{c.At, "comment " + c.At + c.Author, append([]string{head("●", "\033[37m", c.Author, "commented", c.At)}, body(c.Body, "   ")...)})
+		es = append(es, actEntry{at: c.At, id: "comment " + c.At + c.Author, lines: append([]string{head("●", "\033[37m", c.Author, "commented", c.At)}, body(c.Body, "   ")...)})
 	}
 	for _, r := range p.Reviews {
 		if r.State == "COMMENTED" && strings.TrimSpace(r.Body) == "" {
@@ -497,10 +500,14 @@ func (m model) drawActivity(c *prPageCache, p github.PRPage, width int) {
 		if strings.TrimSpace(r.Body) != "" {
 			lines = append(lines, body(r.Body, "   ")...)
 		}
-		es = append(es, actEntry{r.At, "review " + r.At + r.Author, lines})
+		es = append(es, actEntry{at: r.At, id: "review " + r.At + r.Author, lines: lines})
 	}
 	for _, t := range p.Threads {
-		es = append(es, actEntry{t.LatestAt(), "thread " + t.At() + t.Path, m.threadLines(t, width, false)})
+		e := actEntry{at: t.LatestAt(), id: "thread " + t.At() + t.Path, lines: m.threadLines(t, width)}
+		if t.Resolved {
+			e.resolved = t.Key()
+		}
+		es = append(es, e)
 	}
 	sort.SliceStable(es, func(i, j int) bool { return es[i].at > es[j].at })
 	seen := map[string]int{}
@@ -508,6 +515,12 @@ func (m model) drawActivity(c *prPageCache, p github.PRPage, width int) {
 		seen[e.id]++ // one review's comments all have its time
 		c.ids = append(c.ids, fmt.Sprint(e.id, " ", seen[e.id]))
 		c.starts = append(c.starts, len(c.act))
+		if e.resolved != "" {
+			if c.resolved == nil {
+				c.resolved = map[int]string{}
+			}
+			c.resolved[len(c.act)] = e.resolved
+		}
 		c.act = append(append(c.act, e.lines...), "")
 	}
 	for _, more := range []struct {

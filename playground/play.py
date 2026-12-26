@@ -153,7 +153,7 @@ def fixtures():
             "body": body, "files": files,
             # said at a fixed time, as on GitHub: a read never moves it
             "comments": [dated(c) for c in comments], "reviews": [dated(r) for r in reviews],
-            "threads": [[f, l, r, [dated(c) for c in cs]] for f, l, r, cs in threads]}
+            "threads": [[f, l, r, [dated(c) for c in cs], *more] for f, l, r, cs, *more in threads]}
     write(os.path.join(HOME, "prs.json"), json.dumps(prs, indent=1))
     closed = history()
     live = {}

@@ -445,7 +445,8 @@ Key bindings:
                   are its own: ↑↓ (j/k) move, g/G first/last, / filters, s
                   puts the longest open first, r asks for the list again, Tab flips
                   conversation and diff, n/p next/previous file and ]/[
-                  next/previous hunk, ^D/^U half a page, all from the
+                  next/previous hunk, }/{ next/previous unresolved review
+                  thread, ^D/^U half a page, all from the
                   list, where Space marks a PR to merge with others (Ctrl+X A
                   every ready one); Enter or → gives the right pane the keys (↑↓
                   scroll, Space/b a page, ^P/^N the previous/next PR, r reads it

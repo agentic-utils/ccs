@@ -266,8 +266,8 @@ func TestPRScreenTabFlipsToTheDiff(t *testing.T) {
 	}
 	raw := m.View()
 	v := strip2(raw)
-	for _, s := range []string{"2 files +2 −1 · file 1/2 widget.go · hunk", "M widget.go +2 −1", "A logo.png +0 −0", "@@ -1,3 +1,4 @@",
-		"-old line", "+new line", "dave", "Name this better.", "resolved thread", "no lines changed", "n/p file", "]/[ hunk", "tab conversation"} {
+	for _, s := range []string{"2 files +2 −1 · 1 unresolved · file 1/2 widget.go · hunk", "M widget.go +2 −1 · 1 unresolved", "A logo.png +0 −0", "@@ -1,3 +1,4 @@",
+		"-old line", "+new line", "dave", "Name this better.", "▸ resolved · erin: Old nit, fixed. · 1 comment", "no lines changed", "n/p file", "]/[ hunk", "tab conversation"} {
 		if !strings.Contains(v, s) {
 			t.Errorf("%q missing:\n%s", s, v)
 		}
@@ -801,7 +801,9 @@ func TestDiffWrapsLongLines(t *testing.T) {
 	long := "\tconst sorted = [...items].sort((a, b) => a.sku.localeCompare(b.sku, \"en\", { numeric: true })) // 日本語"
 	f := github.PRFile{Path: "app.ts", Patch: "@@ -4,1 +4,2 @@\n same\n+" + long + "\n" + `\ No newline at end of file`}
 	const w = 50
-	lines, _, targets := model{}.fileDiffLines(f, nil, w)
+	b := &diffBuild{prDiffCache: &prDiffCache{targets: map[int]diffTarget{}, threads: map[int]string{}}, w: w}
+	b.file(f, nil)
+	lines, targets := b.lines, b.targets
 	var text string
 	rows := 0
 	for i, l := range lines {

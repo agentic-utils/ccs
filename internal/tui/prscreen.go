@@ -75,18 +75,20 @@ type prScreen struct {
 	want         string // the PR to select once an answer lists it (seekPR), until another is selected
 	top          int    // the first list row in view
 	filter       textinput.Model
-	navigating   bool    // moving through rows with the filter still open
-	filtering    bool    // the filter box has the keys
-	pane         bool    // the right pane has the keys
-	pageScroll   int     // the activity's first line in view
-	descScroll   int     // the description's
-	descOpen     bool    // d: the description has most of the pane, and the keys that scroll
-	descCut      bool    // some of the description is out of view, as last laid out: the hint row can't ask, the layout needs its height
-	follow       bool    // the page being read shows from its newest: a PR just selected, r at the top, your own comment
-	newerThan    string  // the entry that was the newest when others came in above the view
-	anchor       int     // the activity row that stays put when its lines are drawn again: a clicked one, else the top
-	split        prSplit // how the pane is divided, kept so nothing read moves (prpage.go)
-	showResolved bool
+	navigating   bool            // moving through rows with the filter still open
+	filtering    bool            // the filter box has the keys
+	pane         bool            // the right pane has the keys
+	pageScroll   int             // the activity's first line in view
+	descScroll   int             // the description's
+	descOpen     bool            // d: the description has most of the pane, and the keys that scroll
+	descCut      bool            // some of the description is out of view, as last laid out: the hint row can't ask, the layout needs its height
+	follow       bool            // the page being read shows from its newest: a PR just selected, r at the top, your own comment
+	newerThan    string          // the entry that was the newest when others came in above the view
+	anchor       int             // the activity row that stays put when its lines are drawn again: a clicked one, else the top
+	split        prSplit         // how the pane is divided, kept so nothing read moves (prpage.go)
+	showResolved bool            // t: resolved threads are open
+	threadFlips  map[string]bool // the resolved threads that aren't as showResolved says: opened or folded by themselves
+	wantThread   bool            // } or { from the conversation: go to the first unresolved thread once the diff is read
 	diffScroll   int
 	diffCur      int          // the diff row the cursor is on while the pane has the keys: what c comments on
 	settle       tea.Cmd      // what the mouse or ccs itself began, which Update starts: a moved selection's rest, a clicked link
@@ -102,6 +104,10 @@ type prDiffCache struct {
 	lines        []string
 	hunks, files []int
 	targets      map[int]diffTarget // the code line on each row that shows one, for a line comment
+	place        string             // what the lines are of but for their threads: the PR, its files, the width (keepDiffPlace)
+	names        []string           // each file's path
+	threads      map[int]string     // the thread on each row that shows one (PRThread.Key)
+	open         []int              // the row each unresolved thread starts on
 }
 
 // prSettledMsg comes back previewDebounce after the selection moved to url.
@@ -190,7 +196,7 @@ func (m *model) selectPR(u string) tea.Cmd {
 		return nil
 	}
 	sc.sel, sc.want = u, ""
-	sc.diffScroll, sc.diffCur = 0, 0
+	sc.diffScroll, sc.diffCur, sc.threadFlips, sc.wantThread = 0, 0, nil, false
 	sc.pageTop()
 	if u == "" {
 		return nil
@@ -453,6 +459,7 @@ func (m *model) applyPRPage(msg prPageMsg) tea.Cmd {
 	if fs := m.prFiles[msg.url]; fs != nil && !fs.at.IsZero() && fs.head != st.page.Head {
 		return m.filesCmd(msg.url, false)
 	}
+	m.goToWantedThread()
 	return nil
 }
 
@@ -472,6 +479,7 @@ func (m *model) applyPRFiles(msg prFilesMsg) {
 		return
 	}
 	st.err, st.files, st.head, st.at = "", msg.files, m.pageHead(msg.url), time.Now()
+	m.goToWantedThread()
 }
 
 // prScreenFollow reads the selected PR's page again when the shared state
@@ -622,7 +630,7 @@ func (m *model) prEitherKey(k string) (tea.Cmd, bool) {
 	switch k {
 	case "tab", "shift+tab":
 		return m.flipPRView(), true
-	case " ", "b", "ctrl+d", "ctrl+u", "t", "d", "n", "p", "]", "[":
+	case " ", "b", "ctrl+d", "ctrl+u", "t", "d", "n", "p", "]", "[", "}", "{":
 		if sc.sel == "" {
 			return nil, true // nothing to read
 		}
@@ -637,7 +645,9 @@ func (m *model) prEitherKey(k string) (tea.Cmd, bool) {
 	case "ctrl+u":
 		m.scrollPane(-max(m.paneRows()/2, 1))
 	case "t":
-		sc.showResolved = !sc.showResolved
+		m.toggleResolved()
+	case "}", "{":
+		return m.nextThread(k == "}"), true
 	case "d":
 		return m.toggleDescription(), true
 	case "n", "p", "]", "[":
@@ -769,6 +779,8 @@ func (m model) prPaneKey(k string) (tea.Model, tea.Cmd) {
 		move(-1 << 30)
 	case "end", "G":
 		move(1 << 30)
+	case "enter":
+		m.toggleThreadAt(sc.diffCur)
 	case "ctrl+p", "ctrl+n": // the next PR in the same view, as the list would show it
 		return m, m.moveScreen(map[string]int{"ctrl+p": -1, "ctrl+n": 1}[k])
 	case "r":
@@ -922,6 +934,9 @@ func (m model) prScreenHints() string {
 		}
 		if m.prDiffView {
 			pairs = append(pairs, "n/p", "file", "]/[", "hunk")
+			if open, _ := m.openThreads(); open > 0 {
+				pairs = append(pairs, "}/{", "unresolved")
+			}
 		} else {
 			if sc.descOpen {
 				pairs = append(pairs, "d", "close description")
@@ -1122,60 +1137,6 @@ func reviewWords(state string) (string, string) {
 	return "reviewed", "\033[37m"
 }
 
-// threadPlace is where a thread sits: path:line.
-func threadPlace(t github.PRThread) string {
-	line := t.Line
-	if line == 0 {
-		line = t.OriginalLine
-	}
-	if line == 0 {
-		return t.Path
-	}
-	return t.Path + ":" + strconv.Itoa(line)
-}
-
-// threadLines is a review thread drawn width wide: its place, then each
-// comment under its author and time; resolved and not shown, one folded
-// line. inDiff draws it boxed under a diff line, without its place.
-func (m model) threadLines(t github.PRThread, width int, inDiff bool) []string {
-	place := threadPlace(t)
-	if t.Outdated {
-		place += " · outdated"
-	}
-	if t.Resolved && !m.prScr.showResolved {
-		s := fmt.Sprintf("▸ resolved thread on %s · %s · t shows", place, plural(len(t.Comments)+t.More, "comment"))
-		if inDiff {
-			s = fmt.Sprintf("▸ resolved thread · %s · t shows", plural(len(t.Comments)+t.More, "comment"))
-		}
-		return []string{" \033[90m" + ansi.Truncate(s, width-2, "…") + "\033[0m"}
-	}
-	bar := "\033[33m┃\033[0m "
-	var out []string
-	if !inDiff {
-		s := "thread on " + place
-		if t.Resolved {
-			s = "resolved " + s
-		}
-		out = append(out, " \033[33m▾\033[0m \033[33m"+ansi.Truncate(s, width-4, "…")+"\033[0m")
-	} else if t.Resolved {
-		out = append(out, " "+bar+"\033[90mresolved\033[0m")
-	}
-	if t.More > 0 {
-		out = append(out, " "+bar+fmt.Sprintf("\033[90m%d earlier on GitHub\033[0m", t.More))
-	}
-	for _, c := range t.Comments {
-		h := " " + bar + "\033[1m" + c.Author + "\033[0m"
-		if w := rfcWhen(c.At); w != "" {
-			h += " \033[90m· " + w + "\033[0m"
-		}
-		out = append(out, h)
-		for _, l := range renderBody(c.Body, "", max(width-6, 10)) {
-			out = append(out, " "+bar+"  "+l)
-		}
-	}
-	return out
-}
-
 // prFileStatus is a PR file's status letter and colour.
 func prFileStatus(s string) (string, string) {
 	switch s {
@@ -1191,35 +1152,47 @@ func prFileStatus(s string) (string, string) {
 	return "M", "\033[33m"
 }
 
-// diffHeading is the diff's heading: which PR, how many files and lines,
-// then the file and hunk the top of the view is in (a sticky header, as
-// GitHub keeps the file's name in view), and how current the files are.
+// diffHeading is the diff's heading: which PR (where there's room), how many
+// files, lines and unresolved threads, then the file and hunk the top of the
+// view is in (a sticky header, as GitHub keeps the file's name in view), and
+// how current the files are.
 func (m model) diffHeading() string {
 	sc := m.prScr
-	s := "\033[1m" + prAddress(sc.sel) + "\033[0m"
+	s := ""
+	if m.prPaneWidth() >= prHeadingWide { // the list beside it names it too
+		s = "\033[1m" + prAddress(sc.sel) + "\033[0m "
+	}
 	st := m.prFiles[sc.sel]
 	switch {
 	case st == nil || (st.busy && st.at.IsZero()):
-		return s + " \033[90m· reading its files…\033[0m"
+		return s + "\033[90m· reading its files…\033[0m"
 	case st.err != "":
-		s += " \033[31m· " + st.err + "\033[0m"
+		s += "\033[31m· " + st.err + "\033[0m "
 	}
 	if st.at.IsZero() {
 		return s
 	}
-	files := st.files
 	add, del := 0, 0
-	for _, f := range files {
+	for _, f := range st.files {
 		add += f.Additions
 		del += f.Deletions
 	}
-	s += fmt.Sprintf(" \033[90m%d files\033[0m \033[32m+%d\033[0m \033[31m−%d\033[0m", len(files), add, del)
-	_, hunks, starts := m.diffLines(m.prPaneWidth())
-	if f := stopIndex(starts, sc.diffScroll); f >= 0 && f < len(files) {
-		s += fmt.Sprintf(" \033[90m· file %d/%d\033[0m \033[1m%s\033[0m", f+1, len(files), files[f].Path)
+	totals := fmt.Sprintf("\033[90m%d files\033[0m \033[32m+%d\033[0m \033[31m−%d\033[0m", len(st.files), add, del)
+	if threads := m.threadsHeading(); threads == "" || m.prPaneWidth() >= 60 {
+		s += totals + threads
+	} else { // no room for both
+		s += strings.Replace(threads, "· ", "", 1)
 	}
-	if h := stopIndex(hunks, sc.diffScroll); len(hunks) > 0 {
-		s += fmt.Sprintf(" \033[90m· hunk %d/%d\033[0m", max(h+1, 1), len(hunks))
+	m.diffLines(m.prPaneWidth())
+	c := sc.diffCache
+	if f := stopIndex(c.files, sc.diffScroll); f >= 0 {
+		if f < len(st.files) {
+			s += fmt.Sprintf(" \033[90m· file %d/%d\033[0m", f+1, len(st.files))
+		}
+		s += " \033[1m" + c.names[f] + "\033[0m"
+	}
+	if h := stopIndex(c.hunks, sc.diffScroll); len(c.hunks) > 0 {
+		s += fmt.Sprintf(" \033[90m· hunk %d/%d\033[0m", max(h+1, 1), len(c.hunks))
 	}
 	if st.busy {
 		s += " \033[90m· reading…\033[0m"
@@ -1241,64 +1214,6 @@ func stopIndex(stops []int, at int) int {
 	return i
 }
 
-// diffLines is the selected PR's diff as one stream, every file in turn as
-// GitHub's Files tab draws them, width wide (its last column the
-// scrollbar's), with the lines its hunks and its files start on. Kept in
-// prScreen.diffCache until anything it's drawn from changes.
-func (m model) diffLines(width int) ([]string, []int, []int) {
-	sc := m.prScr
-	if sc == nil {
-		return nil, nil, nil
-	}
-	st := m.prFiles[sc.sel]
-	if st == nil || st.at.IsZero() {
-		msg := "reading its files from GitHub…"
-		if st != nil && st.err != "" && !st.busy {
-			msg = "couldn't read its files: r tries again"
-		}
-		return []string{" \033[90m" + msg + "\033[0m"}, nil, nil
-	}
-	var page github.PRPage
-	if ps := m.prPages[sc.sel]; ps != nil {
-		page = ps.page
-	}
-	key := fmt.Sprint(sc.sel, width, st.at.UnixNano(), len(st.files), page.Fetched.UnixNano(), page.URL, sc.showResolved)
-	if c := sc.diffCache; c != nil && c.key == key {
-		return c.lines, c.hunks, c.files
-	}
-	var lines []string
-	var hunks, starts []int
-	targets := map[int]diffTarget{}
-	if len(st.files) == 0 {
-		lines = []string{" \033[90mno files changed\033[0m"}
-	}
-	for i, f := range st.files {
-		if i > 0 {
-			lines = append(lines, "")
-		}
-		starts = append(starts, len(lines))
-		lines = append(lines, fileHeader(f, width-1))
-		var threads []github.PRThread
-		for _, t := range page.Threads {
-			if t.Path == f.Path {
-				threads = append(threads, t)
-			}
-		}
-		body, hs, tg := m.fileDiffLines(f, threads, width-1)
-		for _, h := range hs {
-			hunks = append(hunks, len(lines)+h)
-		}
-		for at, t := range tg {
-			targets[len(lines)+at] = t
-		}
-		lines = append(lines, body...)
-	}
-	if c := sc.diffCache; c != nil {
-		c.key, c.lines, c.hunks, c.files, c.targets = key, lines, hunks, starts, targets
-	}
-	return lines, hunks, starts
-}
-
 // diffTarget is the code line a diff row shows, as a line comment names it:
 // its file, its line number on the side it's on, and the side (RIGHT, the
 // PR's version, for an added or unchanged line; LEFT for a removed one).
@@ -1317,111 +1232,6 @@ func (m model) diffTargetAt(i int) (diffTarget, bool) {
 	}
 	t, ok := m.prScr.diffCache.targets[i]
 	return t, ok
-}
-
-// fileHeader is a file's row in the diff stream: its status letter, its
-// path (and the one it was renamed from), its counts, then a rule.
-func fileHeader(f github.PRFile, width int) string {
-	letter, colour := prFileStatus(f.Status)
-	name := f.Path
-	if f.Previous != "" && f.Previous != f.Path {
-		name = f.Previous + " → " + f.Path
-	}
-	counts := fmt.Sprintf("\033[32m+%d\033[0m \033[31m−%d\033[0m", f.Additions, f.Deletions)
-	room := max(width-6-ansi.StringWidth(ansi.Strip(counts))-2, 8)
-	name = ansi.Truncate(name, room, "…")
-	s := " " + colour + "\033[1m" + letter + "\033[0m \033[1m" + name + "\033[0m " + counts + " "
-	return s + "\033[90m" + strings.Repeat("─", max(width-ansi.StringWidth(ansi.Strip(s)), 0)) + "\033[0m"
-}
-
-// fileDiffLines is one file's patch drawn width wide and the lines its
-// hunks start on: each line with its old and new line numbers, removed
-// lines red, added green, hunk headers cyan, one too long for w wrapped onto
-// rows with no numbers (wrapCode), and its review threads under
-// the line each is on (one outdated or off the diff at the top, one on a
-// line the patch doesn't show at the end). A file with no patch, or one
-// over diffMaxLines, is a summary.
-func (m model) fileDiffLines(f github.PRFile, threads []github.PRThread, w int) ([]string, []int, map[int]diffTarget) {
-	if f.Patch == "" {
-		why := "binary, or too large for GitHub to show"
-		if f.Additions+f.Deletions == 0 {
-			why = "no lines changed (a rename, or its mode)"
-		}
-		return []string{" \033[90m" + why + fmt.Sprintf(": +%d −%d · ^X O opens it on GitHub", f.Additions, f.Deletions) + "\033[0m"}, nil, nil
-	}
-	raw := strings.Split(strings.TrimRight(f.Patch, "\n"), "\n")
-	if len(raw) > diffMaxLines {
-		return []string{" \033[90m" + fmt.Sprintf("%d diff lines (+%d −%d): too large to draw here · ^X O opens it on GitHub", len(raw), f.Additions, f.Deletions) + "\033[0m"}, nil, nil
-	}
-	placed := map[int]bool{}
-	var out []string
-	var hunks []int
-	targets := map[int]diffTarget{}
-	for i, t := range threads {
-		if t.Line == 0 { // outdated or off the diff: its comments at the top
-			placed[i] = true
-			out = append(out, m.threadLines(t, w, false)...)
-		}
-	}
-	under := func(side string, line int) {
-		for i, t := range threads {
-			s := t.Side
-			if s == "" {
-				s = "RIGHT"
-			}
-			if !placed[i] && s == side && t.Line == line {
-				placed[i] = true
-				out = append(out, m.threadLines(t, w, true)...)
-			}
-		}
-	}
-	oldN, newN := 0, 0
-	num := func(n int) string {
-		if n <= 0 {
-			return "     "
-		}
-		return fmt.Sprintf("%5d", n)
-	}
-	code := func(gutter, colour, l string, t diffTarget) {
-		for i, r := range wrapCode(l, max(w-12, 4)) {
-			if i > 0 {
-				gutter = strings.Repeat(" ", 11)
-			}
-			targets[len(out)] = t // each of its rows is that line, to comment on
-			out = append(out, "\033[90m"+gutter+"\033[0m "+colour+r+"\033[0m")
-		}
-	}
-	for _, l := range raw {
-		l = expandTabs(l)
-		switch {
-		case strings.HasPrefix(l, "@@"):
-			oldN, newN = hunkStart(l)
-			hunks = append(hunks, len(out))
-			out = append(out, " \033[36m"+ansi.Truncate(l, w-1, "…")+"\033[0m") // its first column the cursor's
-		case strings.HasPrefix(l, "+"):
-			code(num(0)+" "+num(newN), "\033[32m", l, diffTarget{f.Path, newN, "RIGHT"})
-			under("RIGHT", newN)
-			newN++
-		case strings.HasPrefix(l, "-"):
-			code(num(oldN)+" "+num(0), "\033[31m", l, diffTarget{f.Path, oldN, "LEFT"})
-			under("LEFT", oldN)
-			oldN++
-		case strings.HasPrefix(l, `\`):
-			out = append(out, "\033[90m"+strings.Repeat(" ", 12)+ansi.Truncate(l, max(w-12, 4), "…")+"\033[0m")
-		default:
-			code(num(oldN)+" "+num(newN), "", l, diffTarget{f.Path, newN, "RIGHT"}) // an unchanged line, commented on as it is now
-			under("RIGHT", newN)
-			under("LEFT", oldN)
-			oldN++
-			newN++
-		}
-	}
-	for i, t := range threads { // on a line the patch doesn't show
-		if !placed[i] {
-			out = append(out, m.threadLines(t, w, false)...)
-		}
-	}
-	return out, hunks, targets
 }
 
 // diffWrapMax is the most rows one diff line takes: a minified file's line
@@ -1543,17 +1353,15 @@ func (m *model) clickPRPane(x, row int) {
 		sc.settle = openLinkCmd(u)
 		return
 	}
-	if strings.HasPrefix(line, resolvedFolded) || strings.HasPrefix(line, resolvedShown) {
-		sc.showResolved = !sc.showResolved
-		sc.anchor = max(anchor, 0)
+	if m.prDiffView {
+		if first := sc.diffCur == 0 || sc.diffCache.threads[sc.diffCur-1] != sc.diffCache.threads[sc.diffCur]; first {
+			m.toggleThreadAt(sc.diffCur) // its own line: inside an open one a click only puts the cursor there
+		}
+	} else if key := sc.cache.resolved[sc.pageScroll+anchor]; key != "" && anchor >= 0 {
+		sc.flipThread(key)
+		sc.anchor = anchor
 	}
 }
-
-// How threadLines starts a resolved thread's own line, folded and shown.
-const (
-	resolvedFolded = " \033[90m▸ resolved thread"
-	resolvedShown  = " \033[33m▾\033[0m \033[33mresolved thread"
-)
 
 // prScreenShortcuts is the ? popup's keys on the PR screen, for where the
 // keys are.
@@ -1596,7 +1404,8 @@ func (m model) prScreenShortcuts() [][2]string {
 		add("^D ^U", "half a page down / up")
 		add("n p", "the next / previous file in the diff (from the conversation, opens the diff)")
 		add("] [", "the next / previous hunk")
-		add("t", "show or fold resolved review threads")
+		add("} {", "the next / previous unresolved review thread in the diff")
+		add("t", "open or fold the resolved review threads (in the diff, with the cursor on one, only that one; "+keyEnter+" too)")
 		add("d", "open a description too long for its section, and the scrolling keys with it; again (or esc in the pane) closes it")
 	}
 	if !sc.filtering {

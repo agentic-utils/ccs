@@ -213,6 +213,24 @@ def long_history():
     return out + [["sam-example", "Read it again from the top: this is the last question I had. See https://example.com/notes/rounding too.", 1]]
 
 
+def every_kind_of_thread():
+    """Review threads of each kind GitHub has: a fifth part says what differs from one on a new line."""
+    long = ("I would rather this lived with the other money helpers. Two reasons:\n\n- the invoice page needs the same rule next month\n- `total` is easier to read when it only adds up\n\n"
+            "Something like:\n\n```ts\nexport function halfToEven(n: number) {\n  const f = Math.floor(n);\n  return n - f === 0.5 ? f + (f % 2) : Math.round(n);\n}\n```\n\nNot blocking, but it is cheaper now than after three more callers.")
+    return [
+        ["src/app.ts", 4, False, [["sam-example", "Did anything rely on the old order here?", 700]], {"side": "LEFT"}],
+        ["src/app.ts", 6, False, [["kim-example", long, 600], ["demo-dev", "Fair. I will move it in this PR.", 590]], {"start": 4}],
+        ["src/app.ts", 31, False, [["sam-example", "This still adds the fee twice when there is a coupon.", 650]],
+         {"outdated": True, "hunk": "@@ -28,4 +28,5 @@ export function fees(order) {\n   const base = order.fee;\n   if (order.coupon) {\n-    return base;\n+    return base + order.fee;\n   }"}],
+        ["src/app.ts", 12, True, [["kim-example", "Typo: recieve.", 900], ["demo-dev", "Fixed.", 880]], {"outdated": True, "hunk": "@@ -12 +12 @@\n+  // recieve the lines in any order"}],
+        ["test/app.test.ts", 1, False, [["sam-example", "Could this file sit beside the code it tests, like the others?", 500]], {"whole_file": True}],
+        ["src/round.ts", 11, False, [["kim-example", "Half up here and half to even in the ledger: which one is right?", 400]],
+         {"outdated": True, "hunk": "@@ -10,2 +10,2 @@\n   const c = n * 100;\n+  return Math.round(c);"}],
+        ["fixtures/orders.json", 1, False, [["sam-example", "Are these made up? They must not be real orders.", 300]], {"whole_file": True}],
+        ["src/coupons.ts", 7, False, [["kim-example", "You said this file goes in another PR. Which one?", 200]],
+         {"outdated": True, "hunk": "@@ -0,0 +6,2 @@\n+export const COUPONS = load();\n+export const EXPIRED = COUPONS.filter(old);"}]]
+
+
 def pr_page(repo, title, kind):
     body = (f"{title}.\n\n## Why\n\nIt came up twice last week, and the workaround is easy to forget.\n\n## What changes\n\n"
             "- the behaviour is the same for everything else\n- a test covers the case that failed\n\n## Checked\n\nRan it by hand on staging, and the suite passes.")
@@ -230,6 +248,9 @@ def pr_page(repo, title, kind):
                     ["test/app.test.ts", 4, False, [["kim-example", "A hundred rounds is a lot for CI.", 2900], ["demo-dev", "It takes 3 ms.", 2800], ["kim-example", "Then keep it, but say so in a comment.", 30]]]]
         if title.startswith("Round"):
             body = LONG_BODY
+            threads += every_kind_of_thread()
+            files += [["src/legacy/rounding.ts", "renamed", "@@ -10,3 +10,3 @@ export function cents(n) {\n   const c = n * 100;\n-  return Math.round(c);\n+  return halfToEven(c);\n }", "src/round.ts"],
+                      ["fixtures/orders.json", "added", ""]]
     return body, comments, reviews, threads, files
 
 

@@ -250,7 +250,7 @@ func TestUntrustedTextIsCleanedWhereItEnters(t *testing.T) {
 		page := `{"data":{"repository":{"pullRequest":{"body":"desc` + P + `","updatedAt":"2026-01-02T10:00:00Z","headRefOid":"abc` + P + `","author":{"login":"al` + P + `"},` +
 			`"comments":{"totalCount":1,"nodes":[{"author":{"login":"bo` + P + `"},"body":"hi` + P + `","createdAt":"2026-01-02T09:00:00Z"}]},` +
 			`"reviews":{"totalCount":1,"nodes":[{"author":{"login":"cy` + P + `"},"state":"APPROVED","body":"ok` + P + `","submittedAt":"2026-01-02T09:30:00Z"}]},` +
-			`"reviewThreads":{"totalCount":1,"nodes":[{"isResolved":false,"isOutdated":false,"path":"a.go` + P + `","line":1,"originalLine":1,"diffSide":"RIGHT","comments":{"totalCount":1,"nodes":[{"author":{"login":"di` + P + `"},"body":"nit` + P + `","createdAt":"2026-01-02T09:10:00Z"}]}}]}}}}}`
+			`"reviewThreads":{"totalCount":1,"nodes":[{"id":"T1` + P + `","first":{"nodes":[{"diffHunk":"@@ -1 +1 @@\n+x` + P + `"}]},"isResolved":false,"isOutdated":false,"path":"a.go` + P + `","line":1,"originalLine":1,"diffSide":"RIGHT","comments":{"totalCount":1,"nodes":[{"author":{"login":"di` + P + `"},"body":"nit` + P + `","createdAt":"2026-01-02T09:10:00Z"}]}}]}}}}}`
 		files := `[{"filename":"a.go` + P + `","status":"modified","additions":1,"deletions":0,"patch":"@@ -1 +1 @@\n+x` + P + `"}]`
 		prev := github.RunGH
 		github.RunGH = func(args ...string) ([]byte, error) {

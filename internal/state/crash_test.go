@@ -40,7 +40,8 @@ func TestCrashHelperProcess(t *testing.T) {
 func TestGoroutinePanicLandsInCrashLog(t *testing.T) {
 	dir := useCrashDir(t)
 	cmd := exec.Command(os.Args[0], "-test.run=^TestCrashHelperProcess$")
-	cmd.Env = append(os.Environ(), "CCS_CRASH_HELPER_DIR="+dir)
+	// The crashing child cannot remove its test home. Keep it under this test.
+	cmd.Env = append(os.Environ(), "TMPDIR="+dir, "CCS_CRASH_HELPER_DIR="+dir)
 	out, err := cmd.CombinedOutput()
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) {

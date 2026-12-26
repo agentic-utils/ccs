@@ -24,6 +24,7 @@ import (
 	"github.com/agentic-utils/ccs/internal/selfupdate"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
+	"github.com/agentic-utils/ccs/internal/testenv"
 	"github.com/agentic-utils/ccs/internal/transcript"
 	"github.com/agentic-utils/ccs/internal/usage"
 )
@@ -53,6 +54,7 @@ func appendTo(t *testing.T, path, s string) {
 }
 
 func TestMain(m *testing.M) {
+	cleanHome := testenv.Start()
 	sessions.ProfileHomes = func() []string { return nil }            // never the machine's cswap profiles
 	proc.MayRun = func(string) bool { return true }                   // never the machine's own processes
 	sessions.StartedUnder = func(int, time.Time) bool { return true } // an open Codex or agy call stays busy
@@ -81,11 +83,6 @@ func TestMain(m *testing.M) {
 	pbcopy = func(string) error { return errors.New("tests never write the clipboard") }
 	webOpen = func(string) {} // ^T B never opens a browser in a test
 	osc52 = func(string) {}
-	// Not in iTerm unless a test says so: inITerm also reads these, and a
-	// test must never drive the real iTerm (open tabs, type into sessions).
-	for _, k := range []string{"TERM_PROGRAM", "LC_TERMINAL", "ITERM_SESSION_ID", "TMUX", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_APP_DATA_DIR"} {
-		os.Unsetenv(k)
-	}
 	// Keep tests from writing into the real update log.
 	dir, _ := os.MkdirTemp("", "ccs-test-log")
 	sessions.CswapSequencePath = func() string { return filepath.Join(dir, "cswap-sequence.json") } // never the machine's cswap slots
@@ -175,6 +172,7 @@ func TestMain(m *testing.M) {
 	}
 	code := m.Run()
 	os.RemoveAll(dir)
+	cleanHome()
 	os.Exit(code)
 }
 

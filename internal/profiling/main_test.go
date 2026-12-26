@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/agentic-utils/ccs/internal/state"
+	"github.com/agentic-utils/ccs/internal/testenv"
 )
 
 var sockDir string
@@ -14,6 +15,7 @@ var sockDir string
 // sockets get a short folder of their own: a temp folder is too long for a
 // socket path on macOS.
 func TestMain(m *testing.M) {
+	cleanHome := testenv.Start()
 	os.Setenv("CCS_NO_STATS", "1")
 	dir, _ := os.MkdirTemp("", "ccs-test-profiling")
 	state.SettingsPath = filepath.Join(dir, "settings.json")
@@ -24,5 +26,6 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.RemoveAll(sockDir)
+	cleanHome()
 	os.Exit(code)
 }

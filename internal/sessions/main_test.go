@@ -10,6 +10,7 @@ import (
 
 	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/state"
+	"github.com/agentic-utils/ccs/internal/testenv"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
@@ -17,11 +18,9 @@ import (
 // processes, Codex or link handler, as in tui's TestMain. A test that needs
 // one of these stubs it itself.
 func TestMain(m *testing.M) {
+	cleanHome := testenv.Start()
 	proc.MayRun = func(string) bool { return true }          // never the machine's own processes
 	StartedUnder = func(int, time.Time) bool { return true } // an open call stays busy; approval tests stub their own
-	for _, k := range []string{"TERM_PROGRAM", "LC_TERMINAL", "ITERM_SESSION_ID", "TMUX", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_APP_DATA_DIR"} {
-		os.Unsetenv(k)
-	}
 	dir, _ := os.MkdirTemp("", "ccs-test-sessions")
 	CswapSequencePath = func() string { return filepath.Join(dir, "cswap-sequence.json") } // never the machine's cswap slots
 	DefaultClaudeJSON = func() string { return filepath.Join(dir, "claude.json") }         // never the machine's login
@@ -80,5 +79,6 @@ func TestMain(m *testing.M) {
 	proc.SignalPID = func(int, syscall.Signal) error { return errors.New("tests signal nothing") }
 	code := m.Run()
 	os.RemoveAll(dir)
+	cleanHome()
 	os.Exit(code)
 }

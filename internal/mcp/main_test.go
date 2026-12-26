@@ -14,6 +14,7 @@ import (
 	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
+	"github.com/agentic-utils/ccs/internal/testenv"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
@@ -36,6 +37,7 @@ var (
 var realSendTodoNudge func(TriageRow, string) error
 
 func TestMain(m *testing.M) {
+	cleanHome := testenv.Start()
 	sessions.ProfileHomes = func() []string { return nil }            // never the machine's cswap profiles
 	proc.MayRun = func(string) bool { return true }                   // never the machine's own processes
 	sessions.StartedUnder = func(int, time.Time) bool { return true } // an open Codex or agy call stays busy
@@ -46,9 +48,6 @@ func TestMain(m *testing.M) {
 	github.SendClaimNotice = func(github.PRClaim, string) error { return nil } // a taken claim's notice never reaches a real session
 	statusDir, _ := os.MkdirTemp("", "ccs-test-statusline")
 	github.StatusLineDir = func() string { return statusDir } // never the real TMPDIR the status line reads
-	for _, k := range []string{"TERM_PROGRAM", "LC_TERMINAL", "ITERM_SESSION_ID", "TMUX", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_APP_DATA_DIR"} {
-		os.Unsetenv(k)
-	}
 	dir, _ := os.MkdirTemp("", "ccs-test-mcp")
 	sessions.CswapSequencePath = func() string { return filepath.Join(dir, "cswap-sequence.json") } // never the machine's cswap slots
 	sessions.DefaultClaudeJSON = func() string { return filepath.Join(dir, "claude.json") }         // never the machine's login
@@ -156,5 +155,6 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.RemoveAll(sock)
+	cleanHome()
 	os.Exit(code)
 }

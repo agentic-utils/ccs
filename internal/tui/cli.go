@@ -387,7 +387,8 @@ Key bindings:
                   it, or restart into one installed already
   Ctrl+T Q        Record a CPU profile, for when ccs feels slow; again to stop
                   (or set CCS_CPUPROFILE=path; ccs profile records one without you)
-  Ctrl+T E        Where your Claude allowance goes: whether the weekly and
+  Ctrl+T E        Usage: last recorded Codex limits until reset, plus Claude
+                  forecasts showing whether the weekly and
                   5-hour limits last until they reset, and what used the
                   most, by orchestrator or (s) each session by itself, this
                   week, this 5-hour window or today (Tab), with why and what
@@ -474,7 +475,7 @@ Key bindings:
                   message box; after text it types a ?)
   Ctrl+C          Quit
 
-  ccs's own actions are Ctrl+X or Ctrl+T chords (Ctrl+T Ctrl+A works too),
+  ccs's own actions are Ctrl+X or Ctrl+T chords,
   but for a few single keys, so the search and message boxes edit like Claude
   Code's prompt: Ctrl+A/E start and end, Ctrl+K/U delete to the end or start,
   Ctrl+W the word before, Alt+B/F move by word. Alt+Y puts back what they

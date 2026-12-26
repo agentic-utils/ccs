@@ -42,6 +42,7 @@ Run it with `./ccs`; its flags are in `./ccs --help`, and the ones useful in dev
 - To release one anyway, run `gh workflow run CI --ref main -f force=true`.
 - Runs on `main` go one at a time, tests included, so releases keep the order of the merges.
 - Merges that land meanwhile share the newest one's run (the ones between show as cancelled), and a commit already in a release makes no other.
+- Ctrl+L shows commit subjects. Name the action and what changes for the user. Keep implementation details in the body.
 - Never tag by hand: `version` in `main.go` is injected at build time.
 - If a merge's push event is lost and no release runs, start it by hand: `gh workflow run CI --ref main`.
 - Releases are signed; the key and how to rotate it are in [selfupdate](docs/internals/selfupdate.md).

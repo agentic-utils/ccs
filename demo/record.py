@@ -342,8 +342,6 @@ def main():
         (1.6, "a"),            # a: approve it, with a note if you want one
         (1.8, ESC),            # Esc: dropped, nothing posted
         (1.4, "\x07"),         # ^G: back to the sessions
-        (1.0, "\x14s"),        # ^T S: every step of each turn
-        (2.4, "\x14s"),        # ^T S again: folded to the prompt and the reply
         (1.8, ESC),            # back to the search
         *[(0.12, c) for c in "flaky"],
         (2.0, ESC),            # clear the search

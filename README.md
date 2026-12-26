@@ -4,87 +4,32 @@
 [![Release](https://img.shields.io/github/v/release/agentic-utils/ccs)](https://github.com/agentic-utils/ccs/releases/latest)
 [![License](https://img.shields.io/github/license/agentic-utils/ccs)](LICENSE)
 
-Launch, watch, search and resume your coding CLI sessions across [Claude Code](https://claude.ai/claude-code), [Codex](https://github.com/openai/codex), and [Antigravity CLI (`agy`)](https://antigravity.google).
+Find a conversation across Claude Code, Codex and Antigravity CLI (agy), even if you’ve forgotten which project it was in. When several agents are working, ccs shows who needs an answer and which pull requests are ready to review in one terminal.
 
-![Demo: settings, the session list with an orchestrator and its workers as a tree, a question answered from ccs, the screen of everything that needs you, the screen of open pull requests with a diff and an approval, and a search with its hits highlighted](demo.gif)
+## Install
 
-On first start, you can press Esc to skip orchestrator setup. Press `?` for help or `Ctrl+T F` to find a command such as **new session**.
-
-## Supported CLIs
-
-| CLI | Glyph | Data location | Resume | Launch | Messaging / Nudges | PR claims |
-|-----|-------|---------------|--------|--------|--------------------|-----------|
-| **Claude Code** (`claude`) | `✻` (orange) | `~/.claude/projects` & `~/.claude/sessions` | `claude --resume <id>` (and `Ctrl+F` fork) | `ccs launch` | Terminal typing (fallback: message socket) | Process ancestry |
-| **Codex** (`codex`) | `⬡` (grey) | `$CODEX_HOME/sessions` (default `~/.codex`) | `codex resume <id>` (and `Ctrl+F` fork) | `ccs launch --codex` | Terminal typing (fallback: `codex queue`) | `CODEX_THREAD_ID` |
-| **Antigravity CLI** (`agy`) | `✦` (blue) | `$ANTIGRAVITY_APP_DATA_DIR` (default `~/.gemini/antigravity-cli`) | `agy --conversation <id>` | `ccs launch --agy` | Terminal typing (iTerm / tmux) | `ANTIGRAVITY_CONVERSATION_ID` |
-
-## Installation
-
-### Homebrew (macOS and Linux)
-
-```bash
+```sh
 brew install agentic-utils/tap/ccs
-ccs link install   # optional, macOS: make ccs://session/<name> links work
+ccs
 ```
 
-### From source
+Or [download a release](https://github.com/agentic-utils/ccs/releases) or run `go install github.com/agentic-utils/ccs@latest` with Go 1.25+. Start a conversation in any supported CLI to give ccs something to find. Only live PR features need a signed-in [GitHub CLI](https://cli.github.com/).
 
-Requires [Go](https://go.dev/doc/install) 1.25+.
+## Five things to try
 
-```bash
-go install github.com/agentic-utils/ccs@latest
-```
+Press Esc to skip optional orchestrator setup. Press `?` for available keys or Ctrl+C to quit.
 
-### Manual
+1. **Find a conversation.** Type a few words you remember. Use ↑ and ↓ to preview matches.
+2. **Resume work.** Select a closed session and press Enter.
+3. **Catch up.** Press Ctrl+Y to see what needs you, then Enter to handle a question.
+4. **Review a pull request.** Press Ctrl+G, choose a PR and press Tab to read the diff.
+5. **Adjust the view.** Press Ctrl+T then C and type `/` to search settings.
 
-Download the binary from [releases](https://github.com/agentic-utils/ccs/releases) and add to your PATH.
-
-## Requirements
-
-- [Claude Code](https://claude.ai/claude-code) - must be installed and used at least once
-- For live pull requests, install the [GitHub CLI](https://cli.github.com/) and sign in with `gh auth login`. You can search local conversations without it.
-
-
-## Quick start
-
-```bash
-ccs                # search your recent sessions (last 60 days)
-ccs login          # start with a search typed
-ccs --all          # everything, headless runs included
-ccs -- --plan      # pass flags to claude when you resume
-```
-
-Type to search; the preview shows the selected conversation. The keys you need first:
-
-- `↑/↓` - move through the list
-- `Enter` - resume a closed session. For an open Claude session, press Enter to type, then Enter on an empty message to visit its tab
-- `Tab` - the next session that needs you (a question, a permission prompt, a stuck session, an unread reply)
-- `Ctrl+Y` - everything that needs you, in one list to answer, reply to or merge from
-- `Ctrl+X` then a letter acts on the selected session; `Ctrl+T` then a letter opens a view, setting or tool
-- `?` - every key that works right now
-- `Ctrl+C` - quit
-
-The full list of flags and keys is in [Usage](docs/usage.md).
-
-## Features
-
-- Open settings with `Ctrl+T C` in the terminal or browser. Search by name with `/`, change a value with ←/→ or press Space to compare the choices.
-- Search Claude Code, Codex and agy conversations side by side, with filters such as `is:waiting` and `pr:failing` ([Features](docs/features.md), [Usage](docs/usage.md))
-- Answer a session's questions and permission prompts from ccs, and message running sessions from its message box ([Keybindings](docs/usage.md#keybindings))
-- Start, close, restart and hand over named sessions in iTerm tabs or tmux windows, and triage the running ones ([Sessions](docs/sessions.md))
-- An orchestrator session that starts one session per task and tracks them as a tree, with per-session todo lists ([The orchestrator](docs/orchestrator.md))
-- Watch your open PRs, tell each session about its own, record who owns each PR and the order they must merge in ([PRs](docs/prs.md), including the [review events consumer interface](docs/prs.md#review-events-a-stable-interface))
-- Let Claude, Codex or agy search and read your earlier sessions, and message each other, over MCP ([MCP](docs/mcp.md))
-- Record which session owns each Slack thread ([Slack](docs/slack.md))
-- Use ccs from a browser on this Mac or your phone ([Browser](docs/browser.md), [Using ccs remotely](docs/remote.md))
-- See which sessions use up your Claude allowance, and whether it lasts until it resets ([Sessions](docs/sessions.md#where-your-claude-allowance-goes))
-- Shrink bloated conversation files losslessly ([Pruning](docs/pruning.md))
-- One screen (`Ctrl+Y`) listing everything that waits on you, to answer, reply to or merge from ([Keybindings](docs/usage.md#keybindings))
-- A searchable record of what you and your agents decided, with the options and the reasons (`Ctrl+T D`, [Keybindings](docs/usage.md#keybindings))
-- A PR screen (`Ctrl+G`) to read, diff and review every open PR of yours ([Keybindings](docs/usage.md#keybindings))
-- Updates itself from signed releases ([Features](docs/features.md))
+![Compare settings, answer a question in Needs you and review a pull request in ccs.](demo.gif)
 
 ## Docs
+
+- [Codex event notices](docs/codex-events.md)
 
 - [Features](docs/features.md) - everything ccs does, in one list
 - [Usage](docs/usage.md) - running ccs, flags, light terminals and `NO_COLOR`, every key
@@ -101,44 +46,3 @@ The full list of flags and keys is in [Usage](docs/usage.md).
 ## License
 
 MIT
-
-### Codex event notices
-
-In a live Codex thread with CCS MCP installed, call `subscribe_events` with
-`{"target":"https://github.com/example/sample/pull/42"}` or
-`{"target":"CABC12345:1700000000.000001"}` (Slack channel ID and root
-thread timestamp). Use `list_events` with `{}` to see your subscriptions
-and queue failures. Call `unsubscribe_events` with the same target when
-finished. A busy response means retry after the current delivery.
-Cancellation cannot recall queued notices.
-
-Run an updated `ccs watch` for PR notices. Each full pass (default every
-three minutes) groups targets by URL, reuses discovered results and tracks
-other PRs separately from claims and nudges. The first read establishes a
-baseline for check, conflict, review and closure transitions. New general
-comments are identified by their issue comment ID, including on the first
-poll from the subscription second. Edits and deletions have no notices.
-The watcher persists the newest creation second and IDs at that second.
-It retries failed page sets from the previous cursor.
-
-For Slack, run slack-inbox with an existing events.jsonl (set
-`SLACK_INBOX_LOG` for a custom log). CCS atomically replaces its own
-`subscriptions/ccs-codex-<thread id>.json` in the listener state directory.
-The listener combines those files and refreshes on traffic after two seconds.
-Only exact C-channel threads qualify. Own and external replies, reactions,
-whole channels and D/G conversations are excluded from delivery. Registration
-cannot confirm listener health, permissions or watch coverage. Both sources
-age out after 72 hours without renewal. The live MCP renews every minute.
-Existing saved targets enrol on restart.
-
-Each verified Codex thread keeps up to 16 targets beside settings in a
-private file. New subscriptions start at EOF. The same thread resumes its
-cursors on MCP startup (call list_events if identity was unavailable at
-startup). Unsubscribe explicitly, including after merge. The reader checks
-the current files every three seconds, attempting one bounded queue call per
-tick in rotation. Failed deliveries retry. Replacement or truncation resets
-reading to the current file's beginning. Only the last 128 delivered hashes
-per target suppress repeats. Rotation can lose unread lines or replay old
-ones, as can a crash between queue and cursor commit. Malformed or oversized
-lines (128 KiB) are skipped. Notices quote untrusted identifiers and event
-types only. Verify the original before acting.

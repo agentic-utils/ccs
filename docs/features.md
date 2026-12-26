@@ -1,5 +1,7 @@
 # Features
 
+[Search and resume sessions](usage.md) · [Use the browser](browser.md) · [Set up phone access](remote.md)
+
 - For live PRs, ccs uses the GitHub CLI (`gh`). Run `gh auth status` to check which account it uses.
 - Open settings with `Ctrl+T C` in the terminal or browser. Search by name with `/`, change a value with ←/→ or press Space to compare the choices.
 - Search through all your Claude Code, Codex, and agy conversations side by side (each row starts with its agent: an orange `✻` for Claude, `⬡` for Codex, a blue `✦` for agy; Codex and agy rows start their grey line with `codex` or `agy`, so searching `codex` or `agy` finds them all)

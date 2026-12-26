@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/github"
@@ -58,136 +57,36 @@ func gardenModel(t *testing.T, width int) model {
 	return openPop(m)
 }
 
-func popLines(m model) []string { return strings.Split(strip2(m.linkTabBody(m.linksView())), "\n") }
-
-// ^O's PRs tab: the session's own PRs first, then each child named once, in
-// full, over its PRs; children with something to act on first, drafts-only
-// ones last; mark, name, title and status in columns.
-func TestPRTabGroupsAndColumns(t *testing.T) {
-	m := gardenModel(t, 120)
-	var got []string
-	for _, l := range popLines(m)[2:] {
-		if strings.TrimSpace(l) == "" {
-			break
-		}
-		got = append(got, strings.TrimRight(l, " "))
-	}
-	want := []string{
-		"  ◷ garden-docs#3   Say when to prune                        review required",
-		"garden-api-fixes-and-a-name-over-28-columns · 3",
-		"  ✓ garden-api#12   Replace the sample plant names           ready to merge",
-		"  ✗ garden-api#15   Refuse a second watering on the same day 2 checks failing",
-		"  ◇ garden-infra#7  Let the shed read the tap schedule       draft",
-		"autumn-planting-plan · 1",
-		"  ◷ garden-web#30   Plan the autumn beds                     review required",
-		"trellis-ideas · 2",
-		"  ◇ garden-web#20   A taller trellis                         draft",
-		"  ◇ garden-web#21   A wider trellis                          draft",
-	}
-	for i := range want { // two columns between title and status
-		for _, s := range []string{"review required", "ready to merge", "2 checks failing", "draft"} {
-			if strings.HasPrefix(want[i], "  ") && strings.HasSuffix(want[i], s) {
-				want[i] = strings.TrimSuffix(want[i], s) + " " + s
-			}
-		}
-	}
-	if len(got) > 0 {
-		got[0] = strings.Replace(got[0], "› ", "  ", 1)
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
-	}
-}
-
-// A long status is cut to its column, so it never squeezes a title out, and
-// at every width a row fits and keeps most of its room for the title.
-func TestPRTabTitleKeepsItsRoom(t *testing.T) {
-	for _, width := range []int{50, 80, 120, 200} {
+func TestSessionWorkersByReadiness(t *testing.T) {
+	for _, width := range []int{80, 120, 190} {
 		m := gardenModel(t, width)
-		u := gardenURL + "garden-api/pull/15"
-		p := m.prs[u]
-		p.Title = "fix: refuse a second watering on the same day, unless the soil sensor in that bed has read dry for more than three hours in a row"
-		p.Failing = []string{"a check whose name is far longer than any title ought to be"}
-		m.prs[u] = p
-		l := m.linksView()
-		for i, it := range l.shown {
-			rows := m.prRowDrawn(it, l.prCols, i == l.cur)
-			for _, r := range rows {
-				if w := ansi.StringWidth(r); w > l.width {
-					t.Errorf("%d: %d columns in %d: %q", width, w, l.width, strip2(r))
-				}
-			}
-			if it.url != u {
-				continue
-			}
-			all := strip2(strings.Join(rows, "\n"))
-			if !strings.Contains(all, "✗ ") || !strings.Contains(all, "1 check failing") || !strings.Contains(all, "garden-api#15") {
-				t.Errorf("%d: the mark, name and status: %q", width, all)
-			}
-			at := strings.Index(all, "Refuse")
-			title, _, _ := strings.Cut(all[max(at, 0):], "…")
-			if at < 0 || ansi.StringWidth(title) < min(prTitleMin, l.width/2)-1 {
-				t.Errorf("%d: the title keeps its room: %q", width, all)
+		rows := m.screenRows()
+		if len(rows) != 7 || rows[0].section != "ready" || rows[1].section != "needs you" || rows[6].section != "draft" {
+			t.Fatalf("readiness order: %+v", rows)
+		}
+		for _, r := range rows {
+			if r.worker != "" && !slices.Contains(m.screenPR(r).Owners, r.worker) {
+				t.Fatalf("missing worker %s", r.worker)
 			}
 		}
-		if v := strings.Join(popLines(m), "\n"); strings.Count(v, "garden-api-fixes") != 1 {
-			t.Errorf("%d: the child named once:\n%s", width, v)
+		for _, line := range strings.Split(m.View(), "\n") {
+			if ansi.StringWidth(line) > width {
+				t.Fatal(line)
+			}
 		}
 	}
 }
 
-// A narrow popup gives a PR two lines; the keys and a click take it as one
-// row, and a status landing changes no row's height.
-func TestPRTabStacked(t *testing.T) {
-	m := gardenModel(t, 50)
-	l := m.linksView()
-	if !l.prCols.stacked || len(l.shown) != 7 {
-		t.Fatalf("stacked at 50 columns: %+v", l.prCols)
-	}
-	for i := range l.shown {
-		if l.lines(i) != 2 {
-			t.Errorf("row %d takes %d lines", i, l.lines(i))
-		}
-	}
-	m.prs[gardenURL+"garden-api/pull/12"] = github.PRInfo{}
-	if after := m.linksView(); !slices.Equal(after.disp, l.disp) {
-		t.Error("a status or title not known changes no row's height")
-	}
-	m.moveLinks(1)
-	if m.prRow() != gardenURL+"garden-api/pull/12" {
-		t.Errorf("down goes to the next PR, over the heading: %s", m.prRow())
-	}
-	m.height = 14
-	seen := map[int]bool{}
-	for range 10 {
-		v := m.linksView()
-		if v.at < v.start || v.at+v.curLines() > v.end {
-			t.Fatalf("the highlighted PR isn't all in view: %+v", v)
-		}
-		for r := v.start; r < v.end; r++ {
-			if v.disp[r] >= 0 {
-				seen[v.disp[r]] = true
-			}
-		}
-		m.pageLinks(1)
-	}
-	if len(seen) != 7 {
-		t.Errorf("paging down passes over none: %v", seen)
-	}
-}
-
-// The order is the one the popup opened with: a PR that turns ready, or
-// merges, changes where it is.
 func TestPRTabOrderHoldsWhileOpen(t *testing.T) {
 	m := gardenModel(t, 120)
 	urls := func(m model) (out []string) {
-		for _, l := range m.linksShown() {
+		for _, l := range m.screenRows() {
 			out = append(out, l.url)
 		}
 		return
 	}
 	before := urls(m)
-	m.linksCursor = 6
+	m.selectPR(gardenURL + "garden-web/pull/21")
 	at := m.prRow()
 	m.applyPRs(prDoneMsg{infos: map[string]github.PRInfo{
 		at:                               {State: "OPEN", MergeState: "CLEAN", Title: "feat: a wider trellis"},
@@ -196,7 +95,7 @@ func TestPRTabOrderHoldsWhileOpen(t *testing.T) {
 	if after := urls(m); !slices.Equal(before, after) || m.prRow() != at {
 		t.Errorf("rows moved: %v then %v, on %s", before, after, m.prRow())
 	}
-	if v := strip2(m.View()); !strings.Contains(v, "› ✓ garden-web#21") || !strings.Contains(v, "+ garden-api#12") {
+	if v := strip2(m.View()); !strings.Contains(v, "garden-web#21") || !strings.Contains(v, "garden-api#12") {
 		t.Errorf("each row shows its status now:\n%s", v)
 	}
 }
@@ -214,15 +113,17 @@ func TestPRTabFilterFindsWhatRowsLeaveOut(t *testing.T) {
 		"fix(api): refuse a": "garden-api/pull/15", // the full title
 	} {
 		m := gardenModel(t, 120)
-		m.linksInput.SetValue(query)
-		if rows := m.linksShown(); len(rows) != 1 || rows[0].url != gardenURL+want {
+		m.prScr.filter.SetValue(query)
+		if rows := m.screenRows(); len(rows) != 1 || rows[0].url != gardenURL+want {
 			t.Errorf("%q finds %+v, want %s", query, rows, want)
 		}
 	}
 	m := gardenModel(t, 120)
-	m.linksInput.SetValue("taller")
-	if v := strip2(m.View()); !strings.Contains(v, "trellis-ideas · 2") {
-		t.Errorf("a match keeps its session's heading:\n%s", v)
+	m.width = 190
+	m.prScr.filter.SetValue("taller")
+	m.moveScreen(0)
+	if v := strip2(m.View()); !strings.Contains(v, "trellis-ideas") {
+		t.Errorf("a match names its session:\n%s", v)
 	}
 }
 
@@ -233,13 +134,9 @@ func TestPRTabFinishedReadTheSame(t *testing.T) {
 	m.prs[u] = github.PRInfo{State: "MERGED", Title: "ABC-1/docs: say when to prune"}
 	m.prsGen++
 	m = openPop(m)
-	if v := strip2(m.View()); !strings.Contains(v, "▸ 1 finished") || strings.Contains(v, "Say when to prune") {
-		t.Fatalf("folded away:\n%s", v)
-	}
-	m.linksCursor = len(m.linksShown()) - 1
-	m = pressKey(m, tea.KeyEnter)
-	if v := strip2(m.View()); !strings.Contains(v, "+ garden-docs#3   Say when to prune ") {
-		t.Errorf("a finished PR is a row like the others:\n%s", v)
+	rows := m.screenRows()
+	if last := rows[len(rows)-1]; last.url != u || last.section != "done" {
+		t.Fatalf("finished PR last: %+v", last)
 	}
 }
 
@@ -315,8 +212,10 @@ func BenchmarkPRTab(b *testing.B) {
 		m.links = append(m.links, linkItem{url: u, from: "kid", group: "kid", groupN: 300})
 		m.prs[u] = github.PRInfo{State: "OPEN", MergeState: "CLEAN", Title: "ABC-123/feat: replace the sample plant names"}
 	}
-	m.linkTabs = map[string]*linkTab{tabPRs: {items: m.links, nameW: prNameWidth(m.links)}}
+	m.linkTabs = map[string]*linkTab{tabPRs: {items: m.links}}
+	m.beginTabs(transcript.Conversation{}, m.links)
+	m.switchTab(tabPRs)
 	for b.Loop() {
-		m.linkTabBody(m.linksView())
+		m.prListPane(50, 32)
 	}
 }

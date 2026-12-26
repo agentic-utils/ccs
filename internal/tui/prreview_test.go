@@ -355,13 +355,12 @@ func TestReviewThreadCountsAfterResolveAndUndo(t *testing.T) {
 		m.applyPRs(prDoneMsg{infos: map[string]github.PRInfo{u: stale}})
 		want := []string{"7", "8"}[i]
 		_, row := m.boardLines(github.PRRow{PR: u}, "", time.Now(), 140)
-		lines, _ := m.expandPR(linkItem{url: u}, prColumns{}, 140)
 		facts := strip2(strings.Join(m.pageParts(140).facts, " "))
 		if !strings.Contains(facts, "threads "+want+" unresolved") {
 			t.Errorf("wrong facts: %s", facts)
 		}
-		if !strings.Contains(strip2(row), want+" threads answered") || !strings.Contains(strip2(strings.Join(lines, " ")), want+" unresolved") {
-			t.Errorf("want %s, got %s %v", want, strip2(row), strip2(strings.Join(lines, " ")))
+		if !strings.Contains(strip2(row), want+" threads answered") {
+			t.Errorf("want %s, got %s", want, strip2(row))
 		}
 	}
 }

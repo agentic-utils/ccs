@@ -111,3 +111,4 @@ footer button { font: inherit; color: inherit; background: var(--panel); border:
 #divider { flex: none; width: 8px; margin: 0 -4px; position: relative; z-index: 2; cursor: col-resize; touch-action: none; }
 #divider:hover, #divider:active { background: var(--accent); opacity: .55; }
 #body { align-content: safe end; }
+#modal.sessionTabs { inset: 0; transform: none; max-width: none; max-height: none; border: 0; border-radius: 0; padding: 4px 8px; }

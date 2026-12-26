@@ -59,8 +59,7 @@ func detailedPR() github.PRInfo {
 	}
 }
 
-// Enter on a PR row in ^O expands it with every field ccs knows, read from
-// its record and the claims, never GitHub; Enter again collapses it.
+// The session PR pane reads the local claims before Enter.
 func TestPRDetailsShowEachField(t *testing.T) {
 	reads := stubPROwners(t, github.ClaimRow{Owners: []string{"a topic"}, Detail: []github.PROwner{{Name: "a topic", Session: "u"}}})
 	m := hubModel(t)
@@ -70,30 +69,15 @@ func TestPRDetailsShowEachField(t *testing.T) {
 	if m.linksTab != tabPRs || m.prRow() != hubPR {
 		t.Fatalf("opens on the PR: %q %q", m.linksTab, m.prRow())
 	}
-	if v := strip2(m.View()); !strings.Contains(v, "enter details") {
-		t.Errorf("the hint row says what Enter does:\n%s", v)
-	}
-	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyEnter})
-	if m.prOpen != hubPR || cmd == nil {
-		t.Fatalf("Enter expands it and reads its claims: %q", m.prOpen)
-	}
-	if v := strip2(m.View()); !strings.Contains(v, "owned by checking…") {
-		t.Errorf("the owners say they're being read:\n%s", v)
-	}
-	msg := cmd()
-	if _, ok := msg.(prOwnersMsg); !ok {
-		t.Fatalf("Enter's only command is the claims read: %T", msg)
-	}
-	res, _ := m.Update(msg)
-	m = res.(model)
-	if !strings.Contains(strip2(m.View()), "enter hide details") {
-		t.Errorf("the hint row says Enter hides them:\n%s", strip2(m.View()))
-	}
-	lines, _ := m.expandPR(m.linksShown()[m.linksCursor], m.linksView().prCols, m.linksView().width)
+	row, _ := prOwnersOf(hubPR)
+	m.applyPROwners(prOwnersMsg{url: hubPR, row: row})
+	page := m.pageParts(140)
+	lines := append([]string{m.pageHeading()}, page.title...)
+	lines = append(lines, page.facts...)
 	v := strings.Join(strings.Fields(strip2(strings.Join(lines, "\n"))), " ")
 	for _, s := range []string{
-		"title a made-up change with a title long enough to be cut on its one-line row, so only the details show all of it",
-		"pr o/r#7",
+		"a made-up change with a title long enough to be cut on its one-line row, so only the details show all of it",
+		"o/r#7",
 		"status checks failing: lint, unit tests",
 		"optional failing preview deploy",
 		"threads 2 unresolved, 1 unanswered",
@@ -115,14 +99,6 @@ func TestPRDetailsShowEachField(t *testing.T) {
 	if *reads != 1 {
 		t.Errorf("the claims read once: %d", *reads)
 	}
-	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyEnter})
-	if m.prOpen != "" || cmd != nil || strings.Contains(strip2(m.View()), "owned by") {
-		t.Error("Enter again collapses it, reading nothing")
-	}
-	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyEnter})
-	if cmd != nil || *reads != 1 {
-		t.Error("the claims aren't read again while the popup is open")
-	}
 }
 
 // A PR that merged: how it merged, its lines all grey, no owner or
@@ -134,27 +110,18 @@ func TestPRDetailsMergedAndUnwatched(t *testing.T) {
 	noGitHub(t, &m)
 	m.prs[hubPR] = github.PRInfo{State: "MERGED", Title: "made-up change", Watched: &github.WatchedPR{State: "merged", Merge: github.MergeLocal, MergedBy: &github.PRActor{Name: "builder"}}}
 	m = openPop(m)
-	if rows := m.linksShown(); len(rows) != 1 || !rows[0].disclosure {
-		t.Fatalf("finished only: %v", rows)
+	if rows := m.screenRows(); len(rows) != 1 || rows[0].section != "done" {
+		t.Fatal(rows)
 	}
-	m = pressKey(m, tea.KeyEnter)
-	m = pressKey(m, tea.KeyDown)
-	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyEnter})
-	res, _ := m.Update(cmd())
-	m = res.(model)
-	lines, _ := m.expandPR(m.linksShown()[m.linksCursor], m.linksView().prCols, 80)
+	m.applyPROwners(prOwnersMsg{url: hubPR})
+	lines := m.pageParts(140).facts
 	v := strip2(strings.Join(lines, "\n"))
 	if !strings.Contains(v, "merged by builder (gh pr merge)") || strings.Contains(v, "owned by") || strings.Contains(v, "auto-merge") {
 		t.Errorf("how it merged, and nothing only an open PR has:\n%s", v)
 	}
-	for _, l := range lines[1:] {
-		if !strings.HasPrefix(strings.TrimLeft(l, " "), detailDim) {
-			t.Errorf("a merged PR's details are grey: %q", l)
-		}
-	}
-
 	m.prs[hubPR] = github.PRInfo{State: "OPEN", MergeState: "BLOCKED", Review: "REVIEW_REQUIRED", Title: "made-up change"}
-	lines, _ = m.expandPR(m.linksShown()[m.linksCursor], m.linksView().prCols, 80)
+	m.prsGen++
+	lines = m.pageParts(140).facts
 	v = strip2(strings.Join(lines, "\n"))
 	if !strings.Contains(v, "review required") || !strings.Contains(v, "auto-merge off") || !strings.Contains(v, "owned by nobody") {
 		t.Errorf("GitHub's answer, with no watcher:\n%s", v)
@@ -171,12 +138,12 @@ func TestPRDetailsKeepTheActions(t *testing.T) {
 	openURL = func(u string) error { opened = append(opened, u); return nil }
 	t.Cleanup(func() { openURL = oldOpen })
 	m := openPop(hubModel(t))
-	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyEnter})
-	res, _ := m.Update(cmd())
-	m = res.(model)
-
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	row, _ := prOwnersOf(hubPR)
+	m.applyPROwners(prOwnersMsg{url: hubPR, row: row})
+	var cmd tea.Cmd
 	m, cmd = chord(m, "o")
-	if cmd == nil || !m.linksOpen || m.prOpen != hubPR {
+	if cmd == nil || !m.linksOpen || !m.prScr.pane {
 		t.Fatal("^X O opens it, the popup and its details kept")
 	}
 	cmd()
@@ -200,7 +167,5 @@ func TestPRDetailsKeepTheActions(t *testing.T) {
 	if id := m.filtered[m.cursor].conv.SessionID; id != "u" {
 		t.Errorf("the claiming session selected: %q", id)
 	}
-	if m.prOpen != "" {
-		t.Error("closing the popup forgets the expanded row")
-	}
+
 }

@@ -89,7 +89,8 @@ func TestChordLettersAreNeverTyped(t *testing.T) {
 		},
 		"^O filter": func(t *testing.T) (model, func(model) string) {
 			m, _ := key(hubModel(t), tea.KeyMsg{Type: tea.KeyCtrlO})
-			return m, func(m model) string { return m.linksInput.Value() }
+			m = listType(m, "/")
+			return m, func(m model) string { return m.prScr.filter.Value() }
 		},
 		"PR comment": func(t *testing.T) (model, func(model) string) {
 			m := reviewModel(t)

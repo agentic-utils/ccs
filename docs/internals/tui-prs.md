@@ -1,23 +1,15 @@
 ---
-title: The ^O popup and the PR screen
+title: The ^O screen and the PR screen
 read_before: changing ^O, ^G, or acting on a PR from the TUI
 ---
 
-# The ^O popup and the PR screen
+# The ^O screen and the PR screen
 
-## The ^O popup and PR actions: hub.go, practions.go, prdetails.go
+## The ^O screen and PR actions: hub.go, practions.go, prdetails.go
 
-- `hub.go` - the ^O popup (`linksOpen`, `openPopup`, `closePopup`, `popKey`, `linksPopup`): one popup for everything the selected session has to open or keep, a tab each (`popTabs`: PRs, then each list, todos always, then links, then artifacts; a link tab with no rows is left out).
-- `openPopup` takes the link tabs' rows once (`linkTabs`: `prLinks`, `artifactLinks`, and `visibleLinks` less any address those two list) and opens on `popLast`, the tab last shown, else PRs, else the first tab with something in it (`tabHolds`), else todos.
-- `switchTab` keeps the tab it leaves (its filter, cursor and view in its `linkTab`, a list tab's made on first use) and loads the next into `links`, `linksInput`, `linksCursor`, `linksTop`, pointing `listPop` at a list.
-- Every tab is drawn from `linksLayout` (`linksView`: `disp`, the screen rows, a negative entry one of `heads`, the headings over a row whose `linkItem.section` or `group` starts a new one, `dispRows`, `rowOf`; `linkTabBody`; the mouse hit-tests the same layout).
-- `prLinks` puts the open PRs first, the session's own under no heading, then its children's, each child's under one naming it in full with its open count (`linkItem.group`, `childPRName`), the children with a PR ready or needing something first and those with only drafts last (`childRank`), the most recently active first among equals
-- the order is the one the popup opened with, so a status changing never moves a row from under the cursor
-- then its own merged, closed and not found (`prDone`) under `prDoneSection`
-- the children's done PRs aren't listed.
-- Tab / Shift+Tab (`stepTab`, wrapping), ←/→ while the filter is empty, and a click on the tab row (`tabRow`, `tabAt`, `linksTabRow`) switch.
-- Its size is every tab's: the screen's width less a column either side, up to `linksMaxWidth` (120) of text, and as many rows as the screen has less one above and below, with no blank rows inside the border but one either side of the rows (`linksPadTop`, `linksPadLeft`, `linksFilterRow`, `linksListRow`, which the mouse reads too).
-- ^O or a click outside closes it, as Esc does once the tab's filter is empty: with one typed, Esc clears it first (`clearLinksFilter`, the cursor staying on its row), and `popHints` says which.
+- `hub.go` opens full-screen session tabs. Tab and Shift+Tab wrap. Each tab keeps its own filter and position. Clicks use the same labels on the terminal and on the browser page.
+- `sessionprs.go` keeps the previous PR screen and needs-you selection while the tabs are open. The PR tab supplies a snapshot of rows to `allScreenRows`. A worker’s name appears on the row. Updates change status without moving the selection. The session’s merged and closed PRs come last under done.
+- `prScreenKey` handles PR keys, including / to filter, f to switch views and o to open GitHub. Other tabs use `popKey` and filter as you type. Esc from the list with an empty filter restores the previous screen.
 - The tab row shows each tab's count (`tabLabel`: the PRs tab's open PRs GitHub has answered for, `prOpenCount`, a list's `listTabCount`) and the cursor's place (`rowPlace`, 3/25) on every tab.
 - `rowPlace` counts what the tab's count does: the finished rows are apart (`1/4 finished`), and the `N finished` line has no place.
 - PR actions (`practions.go`): on a PR row (`prRow`), the popup's own ^X chord (`popChord`; ccs's chords don't start while a popup is open) then M, D or C (see 1) acts as the user through `prActRun` (see 2).
@@ -37,11 +29,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 - gh failing doesn't decide it: `wentThrough` asks GitHub about the PR, for up to `mergeErrFor` when the error leaves it open (`unsure`: a timeout, a lost connection, a 5xx).
 - a merge or auto-merge GitHub allows, and those, run at once (`prAsk` with no text, started by `runUnasked`, also after `applyPRMerges`).
 - O opens the PR in the browser and S selects its owning session (`prOwnerKey`, `prOwnerSession`: ^G's row, else the claims read for its details, else the watcher's `OpenedBy`, else on ^O the child row's session by `childPRName`, else the session ^O is on; a grey note when none is listed).
-- Enter on a PR row (`togglePR`, also a click) shows its details in place, and again hides them (see 1): `prNotes`, in `detailNote`'s label and value styling (#618), from the PR's record and nothing asked of GitHub: title, owner/repo#N, status (`prWhy`, in its group's colour), failing and optional failing checks, threads, review with who (`prReviewText`, the watcher's `ReviewBy`/`StaleBy`), blocked by and waits on closed, auto-merge and its method, head → base, opened by (`openedText`), owned by (see 2), how it merged (`mergedText`), created and updated (`rfcWhen`), then the link.
-  - (1) `prOpen`, `prDetailRow`
-    - `linksView` takes them as `full` via `expandPR`, so scrolling, the scrollbar and a click on its `link` line work as for a list item
-  - (2) `ownerText`: ^G's row, else `prOwnersOf`, `github.OwnersOfTarget`, claims.json and session liveness, read once a PR per popup off the UI goroutine through `prOwnersAsk`/`ownersCmd`, `prOwners`
-    - stubbed in tests
+- Selecting a PR shows its details and conversation immediately. The session view reads local claims with `ownersCmd`. Enter moves focus into the pane.
 - Branches, auto-merge's method and the times come with the reads ccs already makes: `PRInfo.HeadRef`/`BaseRef`/`AutoMerge`/`AutoMergeMethod`/`CreatedAt`/`UpdatedAt` from the batch GraphQL query's scalar fields, and the watcher's pull read (`WatchedPR.HeadRef`, `AutoMergeMethod`) through `watchedInfo`.
 - Before a merge question, the repo's merge settings (`github.LookupRepoMerges`: `repos/<owner>/<repo>` through `ghJSON`, so the rate limit and ETags apply, cached per repo for the process, a failure not kept; `CachedRepoMerges` never asks) are read off the UI goroutine when not known (`prMergesWait`, `prMergesMsg`, `applyPRMerges`; Esc stops waiting): merge commits allowed asks as before
     - moving to another row meanwhile drops the merge and says so (`dropMergeWait`, from Update)
@@ -60,9 +48,9 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 - Stats `tui.pr_*` (`prActStat`).
 - Tests stub `prMergesCached`/`prMergesLookup` (TestMain: merge commits allowed, GitHub never asked), `prActRun`, or `github.PRActGH`, `PRActLookup`, `SendPRNotice` and `LiveByPID`
 
-## The ^O popup's link tabs
+## The ^O screen's link tabs
 
-- `visibleLinks()` / `linkTabBody()` - a link tab of the ^O popup: collects the OSC 8 targets in the preview as drawn (top to bottom, each once; a link split word by word or across lines is joined back into its text), listed in the popup, which owns the keyboard (see 1).
+- `visibleLinks()` / `linkTabBody()` - a link tab of the ^O screen: collects the OSC 8 targets in the preview as drawn (top to bottom, each once; a link split word by word or across lines is joined back into its text), listed in the popup, which owns the keyboard (see 1).
   - (1) ↑↓ ^P/N, enter opens and leaves it open, ^O closes, esc too once the filter is empty
     - the mouse is a shortcut for those keys (see a): the wheel moves the cursor one row a notch as ↑/↓ do (`moveLinks`), the view (`linksTop`) following only once it reaches an edge, as the session list's keys move the selection, a click on a link opens it as Enter does (`openLinkAt`), one on the scrollbar scrolls there (`scrollLinksTo`, the cursor kept in view), one in the filter box puts its cursor there, and one outside the popup closes it
       - (a) `linksMouse`, hit-tested against `linksView`, the layout `linksPopup` draws from, at `overlayOrigin`, where `overlayCentre` puts it
@@ -77,9 +65,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 - the parts `ccs prs` uses too are in `internal/github/prtext.go` (`ShortTitle`, `ShortName`, `PadTo`, `StackedPR`, `SameNumber`, `SamePR`, `PRMark`, `PRGroup`, `PRDraft`).
 - `ShortTitle` drops what a person doesn't read: `titlePrefix` (`ABC-123/feat: `, `fix(scope): `: a known conventional type, with tickets only before it; never a bare `ABC-123: `, `feat!: ` or anything else unsure) and `[DRAFT]` on a PR that is one, then capitals the first word unless it's a name in its own spelling.
 - `prShort` is `prWhyFor` in at most about 20 columns, from `github.PRInfo.ShortStatus` (worked out from `Status`'s words, so they never disagree: `2 checks failing`, or the one check's name when it fits).
-- The full title and status are in Enter's details and the filter (`prSearchText`).
-- A row on the PRs tab (`prRowLines`, `prRowDrawn` with the cursor) is mark, repo#N, title, status in columns (`prColumnsFor`, from the rows shown; the title has what the others leave and is all that's cut, a repo's name before its number by `ShortName`), or, where that would leave the title under `prTitleMin` (24), two lines (`StackedPR`, as ^G's rows always are): the title over repo#N and status.
-- Which of the two depends on the width and `linkTab.nameW` alone, so a lookup landing never changes a row's height.
+- The full title and status are in the conversation pane and the filter. All three screens use `boardLines` for PRs.
 - One PR under two addresses is listed and counted once (`repeatsPR`, `SamePR`): the repo differs by case only, or by case, dots, dashes and underscores with the same number and the same creation second (a renamed repo, whose old address GitHub still answers)
 - nothing is asked of GitHub, and any other pair stays two
 
@@ -112,7 +98,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
     - in the filter box ^G still closes the screen, and ? is help while it's empty, typed after text and then left out of the hints
   - (3) ↑↓ j k a line, PgUp/PgDn, g/G, ^P/^N the previous/next PR in the same view, r, Esc/←/h back to the list
     - the diff may scroll to its last line so the last file can sit at the top
-- ^X then M/D/C/O/S go through `prPopKey` as on ^O's PRs tab (`prRow` is `prScreen.sel` while it's open), ^O opens the PR, ^G closes from anywhere; of the ^T chords only ^T W does anything, resizing the list (see [tui-list.md](tui-list.md)).
+- ^X then M/D/C/O/S go through `prPopKey` as on ^O's PRs tab (`prRow` is `prScreen.sel` while it's open), o opens the PR in the browser, ^O narrows to one session, ^G closes from anywhere; of the ^T chords only ^T W does anything, resizing the list (see [tui-list.md](tui-list.md)).
 - Selecting (see 1) puts both views at their top, shows the page saved on disk at once when none was read this run (`cachedPRPage`, `github.CachedPRPage`, no network), and `prRest` waits `previewDebounce` (`prSettledMsg`; `applyPRSettled` drops a wait for a PR the selection has left) before `prPaneFetch` (the page, and the files while the diff is shown; Enter and Tab fetch at once).
   - (1) `selectPR`, from `moveScreen`, `openPRScreen`, `seekPR` (^G in ^O opens on its highlighted PR, at once or when the answer lists it), `applyBoard`'s first row, and the mouse or ccs itself through `settle`, whose command `Update` starts
 - The conversation side is two sections (`prpage.go`, `pageView`): the title, facts and description on top, which stay, and the activity below. The keys scroll the activity (`prScreen.pageScroll`), or the description (`descScroll`) while d has it open (`descOpen`); the wheel scrolls the one under it.
@@ -210,4 +196,4 @@ For a main comment or review with text, `selectedActivity` supplies the author, 
 ## Rules from elsewhere
 
 - Scrollbars, popups drawn over a screen, and the mouse follow [tui-core.md](tui-core.md).
-- The ^O popup's list tabs are in [lists.md](lists.md), and how a PR's status is decided in [github.md](github.md).
+- The ^O screen's list tabs are in [lists.md](lists.md), and how a PR's status is decided in [github.md](github.md).

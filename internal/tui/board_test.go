@@ -151,7 +151,7 @@ func TestPRScreenListsEveryPRByReadiness(t *testing.T) {
 	}
 	for _, s := range []string{"your open PRs 4", "widgets#11 · a topic", "conflicts · unowned", "gadgets#13 · review required", "as of 3m ago", "no ccs watch running",
 		"add the widget", "status ready to merge", "owned by a topic", "conversation diff", "description · by alice",
-		"tab diff", "enter into the conversation", "^D/^U scroll it", "/ filter", "esc back"} {
+		"f diff", "enter into the conversation", "^D/^U scroll it", "/ filter", "esc back"} {
 		if !strings.Contains(v, s) {
 			t.Errorf("%q missing:\n%s", s, v)
 		}
@@ -268,7 +268,7 @@ func TestPRScreenTabFlipsToTheDiff(t *testing.T) {
 	raw := m.View()
 	v := strip2(raw)
 	for _, s := range []string{"2 files +2 −1 · 1 unresolved · file 1/2 widget.go · hunk", "M widget.go +2 −1 · 1 unresolved", "A logo.png +0 −0", "@@ -1,3 +1,4 @@",
-		"-old line", "+new line", "dave", "Name this better.", "▸ resolved · erin: Old nit, fixed. · 1 comment", "no lines changed", "n/p file", "]/[ hunk", "tab conversation"} {
+		"-old line", "+new line", "dave", "Name this better.", "▸ resolved · erin: Old nit, fixed. · 1 comment", "no lines changed", "n/p file", "]/[ hunk", "f conversation"} {
 		if !strings.Contains(v, s) {
 			t.Errorf("%q missing:\n%s", s, v)
 		}
@@ -714,9 +714,9 @@ func TestPRScreenChordsGoToTheOwnerAndOpen(t *testing.T) {
 		t.Fatal("^X O opens the selected PR, the screen staying open")
 	}
 	cmd()
-	_, cmd = key(m, tea.KeyMsg{Type: tea.KeyCtrlO})
+	_, cmd = key(m, runes("o"))
 	if cmd == nil {
-		t.Fatal("^O opens the selected PR")
+		t.Fatal("o opens the selected PR")
 	}
 	cmd()
 	if len(opened) != 2 || opened[0] != boardReady || opened[1] != boardReady {
@@ -761,7 +761,7 @@ func TestPRScreenHelp(t *testing.T) {
 	m := openBoardKey(t, listModel(t))
 	m, _ = key(m, runes("?"))
 	v := strip2(m.View())
-	if !m.helpOpen || !strings.Contains(v, "the PR screen") || !strings.Contains(v, "switch views or click the conversation and diff tabs") {
+	if !m.helpOpen || !strings.Contains(v, "the PR screen") || !strings.Contains(v, "switch conversation and diff") {
 		t.Errorf("the screen's keys:\n%s", v)
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})

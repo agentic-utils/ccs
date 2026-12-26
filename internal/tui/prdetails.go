@@ -7,23 +7,11 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/github"
 	"github.com/agentic-utils/ccs/internal/stats"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
-
-// A PR row's details in ^O's PRs tab (and the PR screen's notes, prscreen.go): Enter expands the highlighted
-// row in place (m.prOpen, its address) and Enter again collapses it. The
-// details are what ccs already holds, never a GitHub call: the PR's record
-// in m.prs (the watcher's when it has one, so reviewers, how it was opened
-// and merged), ^G's row from ccs prs (owners, who opened it), else the
-// claims file read once off the UI goroutine (prOwnersCmd, prOwners). They
-// are drawn as a list's item is (expandItem): the label dim, the value in a
-// colour of its own while the PR is open, all grey once it has merged or
-// closed. In both popups ^X O opens the highlighted PR in the browser and
-// ^X S selects the session that owns it.
 
 // prOwnersOf is github.OwnersOfTarget: claims.json and a look at which of
 // its sessions still run, never GitHub; stubbed in tests.
@@ -36,40 +24,8 @@ type prOwnersMsg struct {
 	err error
 }
 
-// togglePR is Enter on the highlighted PR row: its details shown, or
-// hidden when they were. With no owners known for it yet (not in ^G's rows,
-// not read this time the popup is open), the claims are to be read:
-// prOwnersAsk, which ownersCmd turns into the read.
-func (m model) togglePR(via stats.Via) model {
-	u := m.prRow()
-	if u == "" {
-		return m
-	}
-	m.linksSub = 0
-	if m.prOpen == u {
-		m.prOpen = ""
-		m.linksTop = m.linksView().start
-		return m
-	}
-	stats.Record("tui.pr_details", via)
-	m.prOpen = u
-	m.linksTop = m.linksView().start
-	_, inBoard := m.boardRow(u)
-	_, read := m.prOwners[u]
-	if !inBoard && !read {
-		m.prOwnersAsk = u
-	}
-	return m
-}
-
-// ownersCmd reads the claims togglePR asked for, off the UI goroutine;
-// nil when it asked for none.
-func (m *model) ownersCmd() tea.Cmd {
-	u := m.prOwnersAsk
-	if u == "" {
-		return nil
-	}
-	m.prOwnersAsk = ""
+// ownersCmd reads local claims for the selected session PR.
+func ownersCmd(u string) tea.Cmd {
 	return func() tea.Msg {
 		row, err := prOwnersOf(u)
 		return prOwnersMsg{url: u, row: row, err: err}
@@ -83,40 +39,15 @@ func (m *model) applyPROwners(msg prOwnersMsg) {
 		m.prOwners = map[string]prOwnerInfo{}
 	}
 	m.prOwners[msg.url] = prOwnerInfo{row: msg.row, err: msg.err}
+	if m.sessionScreen() && m.prScr.sel == msg.url {
+		m.prsGen++ // rebuild both the browser and terminal facts
+	}
 }
 
 // prOwnerInfo is the claims read for a PR's details.
 type prOwnerInfo struct {
 	row github.ClaimRow
 	err error
-}
-
-// prDetailRow is the highlighted row when its details are shown.
-func (m model) prDetailRow(it linkItem) bool {
-	return m.prOpen != "" && it.item == nil && it.url == m.prOpen && isPRTab(m.linksTab)
-}
-
-// expandPR is the PR row it drawn with its details in width columns: the
-// row as drawn in columns c, then a line for each thing ccs knows of it, indented under
-// it. linkLine is the line its address is on.
-func (m model) expandPR(it linkItem, c prColumns, width int) (lines []string, linkLine int) {
-	width = max(width, 12)
-	textW := width - 2
-	lines = m.prRowDrawn(it, c, true)
-	p := m.prs[it.url]
-	open := !p.Final() && p.State != "GONE"
-	pad := "    "
-	noteW := textW - 2
-	for _, n := range m.prNotes(it, p) {
-		lines = append(lines, n.lines(pad, noteW, open)...)
-	}
-	linkLine = len(lines)
-	on, off := linkOn, linkOff
-	if !open {
-		on, off = "", ""
-	}
-	lines = append(lines, pad+detailDim+"link"+detailOff(open)+" "+on+hyperlink(it.url, ansi.Truncate(it.url, max(noteW-5, 8), "…"))+off+"\033[0m")
-	return lines, linkLine
 }
 
 // prNotes is the detail lines of the PR at it, p its record: what it is,
@@ -344,7 +275,7 @@ func (m model) prOwnerSession(u string) string {
 	if w := m.prs[u].Watched; w != nil && w.OpenedBy != nil && listed(w.OpenedBy.Session) {
 		return w.OpenedBy.Session
 	}
-	if m.onScreen() {
+	if m.onScreen() && !m.sessionScreen() {
 		return ""
 	}
 	if i := slices.IndexFunc(m.links, func(l linkItem) bool { return l.url == u }); i >= 0 && m.links[i].from != "" {
@@ -357,6 +288,9 @@ func (m model) prOwnerSession(u string) string {
 			}
 		}
 		return best
+	}
+	if m.tabs != nil {
+		return m.tabs.id
 	}
 	if m.cursor < len(m.filtered) {
 		return m.filtered[m.cursor].conv.SessionID

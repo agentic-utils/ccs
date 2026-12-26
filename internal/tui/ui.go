@@ -439,6 +439,7 @@ type model struct {
 	decWant         bool            // ^O was last on its decisions tab, whose rows are still being read
 	// Ctrl+G (board.go, prscreen.go): the PR screen, every open PR of yours
 	// from ccs prs's list, with the selected one's page.
+	tabs          *sessionTabs
 	prScr         *prScreen
 	usage         usageState               // ^T E (usage.go): where the Claude allowance goes
 	needs         *needsScreen             // ^Y (needs.go): everything waiting on you, in the sidebar's place
@@ -468,9 +469,7 @@ type model struct {
 	prActBad     bool                   // prActNote is a failure
 	prMergesWait *prMergesWait          // a merge key waiting for its repo's merge settings
 	prActedAt    map[string]time.Time   // when an action here last saw each PR's state
-	prOpen       string                 // the PR row whose details Enter showed in ^O (prdetails.go), "" for none
 	prOwners     map[string]prOwnerInfo // claims read for PR details while the popup is open
-	prOwnersAsk  string                 // a PR whose claims togglePR wants read (ownersCmd)
 
 	away          awayState       // while you were away (^T H, away.go)
 	paletteOpen   bool            // the command palette (^T F, palette.go) owns the keyboard
@@ -636,7 +635,16 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 		}
 		return m
 	}
-	if m.linksOpen && m.back == nil {
+	if m.tabs != nil && msg.Y == 0 && msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress && m.back == nil && (m.prScr == nil || m.prScr.review == nil && m.prAsk == nil) {
+		if t := m.tabAt(msg.X); t != "" {
+			m.switchTab(t)
+			if m.sessionScreen() {
+				m.prScr.settle = m.startPRTab()
+			}
+		}
+		return m
+	}
+	if m.linksOpen && !m.sessionScreen() && m.back == nil {
 		return m.linksMouse(msg)
 	}
 	if m.back != nil {
@@ -3053,9 +3061,6 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.linkPending = ""
 			return m, openLinkCmd(u)
 		}
-		if cmd := m.ownersCmd(); cmd != nil {
-			return m, cmd
-		}
 		if t := m.copyPending; t != "" {
 			m.copyPending = ""
 			return m, copyCmd(t)
@@ -3712,7 +3717,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			m.openPopup()
-			return m, m.decisionsCmd()
+			return m, tea.Batch(m.decisionsCmd(), m.startPRTab())
 		}
 		if msg.String() == "ctrl+g" && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.all_prs", stats.Key)
@@ -4296,6 +4301,10 @@ func (m model) drawView() string {
 		}
 		screen = strings.Join(lines, "\n")
 	}
+	if m.tabs != nil && !m.sessionScreen() {
+		screen = m.linksPopup()
+		m.linksOpen = false // already drawn full screen, leave other overlays above it
+	}
 	for _, p := range m.overPopups() {
 		if p.open {
 			screen = overlayCentre(screen, p.draw(m), m.width, m.height)
@@ -4360,7 +4369,7 @@ func (m *model) keyboardBox() *textinput.Model {
 		return nil
 	case m.linksOpen && isListTab(m.linksTab) && m.listPop == nil:
 		return nil // only why it has no lists
-	case m.linksOpen:
+	case m.linksOpen && !m.sessionScreen():
 		return &m.linksInput
 	case m.prScr != nil && m.prScr.review != nil && !m.popupOpen():
 		if m.prScr.review.asking {
@@ -4404,7 +4413,7 @@ func (m model) overPopups() []popup {
 		{m.acctOpen, model.acctPopup},
 		{m.helpOpen, model.helpPopup},
 		{m.notesOpen, model.notesPopup},
-		{m.linksOpen, model.linksPopup},
+		{m.linksOpen && !m.sessionScreen(), model.linksPopup},
 		{m.autoFocusOpen, model.focusPopup},
 		{m.notifyOpen, model.notifyPopup},
 		{m.webMenuOpen, model.webMenuPopup},
@@ -4529,7 +4538,7 @@ func (m model) shortcuts() [][2]string {
 	}
 	add(sel, "^F", "fork it: a new session with the same history, in a new tab")
 	add(sel, "^O", "its PRs, its lists to read, links and artifacts")
-	add(sel, "^O "+keyEnter, "on a PR row there: show its details; again hides them")
+	add(sel, "^O "+keyEnter, "focus the selected PR conversation or diff")
 	add(sel, "^O ^X M", "on a PR row there: merge, auto-merge, or asks in red to merge as admin")
 	add(sel, "^O space", "on a ready PR there: mark it to merge with others (or ^X space)")
 	add(sel, "^O ^X A", "in its PRs tab: mark every ready PR; ^X M merges the marked ones")
@@ -5803,7 +5812,7 @@ type settings struct {
 // 3: interrupting a busy session moved from Esc in its message box to ^X Esc.
 // 4: interrupting moved again, from ^X Esc to ^X ^C (Ctrl held for both).
 // 5: needs you moved from ^T Y to ^Y, and putting back cut text from ^Y to Alt+Y.
-const keyLayout = 5
+const keyLayout = 6
 
 // keysMoved says, for each layout after the first (keysMoved[n-2] for
 // layout n), where the keys it moved went.
@@ -5812,6 +5821,7 @@ var keysMoved = []string{
 	"Esc only leaves the message box, never interrupting a busy session",
 	"^X ^C (Ctrl held for both) interrupts a busy session; ^X Esc only cancels the chord, and ^X C is the closed fold",
 	"^Y lists what needs you (was ^T Y); in a text box, Alt+Y puts back what you cut (was ^Y)",
+	"^O shows session PRs, / filters, o opens the browser and f flips conversation and diff",
 }
 
 // keysMovedNote is the grey note an install told about layout `from` sees

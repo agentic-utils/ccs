@@ -235,7 +235,7 @@ func (m model) sessionMouse(msg tea.MouseMsg) bool {
 
 // onScreen: the PR screen or the needs-you screen is what the keys act on,
 // not ^O's popup, which a session's row can open over the latter.
-func (m model) onScreen() bool { return m.prScr != nil && !m.linksOpen }
+func (m model) onScreen() bool { return m.prScr != nil && (!m.linksOpen || m.sessionScreen()) }
 
 // openNeeds opens the screen on its first row, with the search cleared:
 // it filters the list, and what it hides may need you too.

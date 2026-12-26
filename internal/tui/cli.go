@@ -284,12 +284,12 @@ Key bindings:
                   either key while it works; only in a Claude Code session
                   in iTerm or tmux
   Ctrl+F          Fork it: a new session with the same history, in a new tab
-  Ctrl+O          Its PRs (then its children's), todos, ideas and other lists,
+  Ctrl+O          Session and worker PRs, todos, ideas and other lists,
                   decisions made in it (then its children's), links in view and artifacts, a tab each (only those with
                   something, but todos): Tab/Shift+Tab or left/right switch
                   (left/right on a link tab only while its filter is empty).
-                  A link tab filters as you type, Enter opens (on a PR,
-                  shows its details; again hides them); a list's tab
+                  On PRs, / filters, f switches conversation and diff,
+                  o opens GitHub and Enter focuses the pane. A list tab
                   is read only, open items in full and finished ones
                   folded (up/down scroll a long one), the highlighted
                   one's notes under it: a session keeps its own lists, so message it to change one. Opens on the
@@ -457,7 +457,7 @@ Key bindings:
                   it (an approval needs no text, and asks y/n first), Esc
                   drops it.
                   GitHub is asked once the selection rests, and not at all
-                  when the PR is unchanged. Ctrl+O opens the PR, Ctrl+X then M,
+                  when the PR is unchanged. Ctrl+O shows session PRs, o opens the PR. Ctrl+X then M,
                   D, C, O or S acts on it as in Ctrl+O (S goes to the
                   session that owns it); Ctrl+G closes the screen, ? lists
                   its keys

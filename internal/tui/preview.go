@@ -1564,20 +1564,6 @@ func (m model) linksShown() []linkItem {
 		if isListTab(m.linksTab) && m.listPop != nil {
 			return m.popupListRows(m.listPop.owner.List, true)
 		}
-		if m.linksTab == tabPRs {
-			for i, it := range m.links {
-				if it.section == prDoneSection {
-					out, expanded := m.finishedRow(slices.Clone(m.links[:i]), len(m.links)-i)
-					if expanded {
-						for _, r := range m.links[i:] {
-							r.section = ""
-							out = append(out, r)
-						}
-					}
-					return out
-				}
-			}
-		}
 		return m.tabItems()
 	}
 	var out []linkItem
@@ -1611,7 +1597,7 @@ func (m model) tabItems() []linkItem {
 // view (start, end). disp is the list's screen rows: i >= 0 is shown[i],
 // -(k+1) the heading heads[k]. A list tab's open items, and its
 // highlighted one, are drawn in full (expandItem), as is a PR whose details
-// are shown, and each PR takes two lines on a narrow screen (prCols.stacked): full[i] is shown[i]'s lines (nil for a one-line row), one disp
+// are shown, and full[i] is shown[i]'s lines (nil for a one-line row), one disp
 // row each from first[i] on, and linkLine[i] the one its link is on (-1 for
 // none). at is first[cur].
 // linksPopup draws from it and the mouse hit-tests against it, so they never
@@ -1624,8 +1610,7 @@ type linksLayout struct {
 	full                         [][]string
 	first, linkLine              []int
 	at                           int
-	prCols                       prColumns // the PRs tab's columns
-	pad                          int       // blank rows under the list, on a list tab whose items have notes
+	pad                          int // blank rows under the list, on a list tab whose items have notes
 }
 
 // dispRows is shown's screen rows, and the first of each: each row, taking
@@ -1721,19 +1706,13 @@ const linksMaxWidth = 120
 // as far as it takes to keep the cursor in it.
 func (m model) linksView() linksLayout {
 	rows := max(m.height-9, 3) // a row clear above and below, the border, the tabs, filter and hints, a blank row either side of the list
-	if readOnlyTab(m.linksTab) || isPRTab(m.linksTab) {
+	if readOnlyTab(m.linksTab) {
 		rows = max(rows-1, 3) // listChangeHint, decisionTabFoot's note, or the PR actions' line (prActLine)
 	}
 	l := linksLayout{width: min(max(m.width-8, 30), linksMaxWidth), rows: rows} // border and padding, a column clear either side
-	if isPRTab(m.linksTab) {                                                    // a wrapped question or outcome takes more rows, the hint row kept
-		l.rows = max(l.rows-max(len(m.prActLines(l.width))-1, 0), 1)
-	}
 	l.shown = m.linksShown()
 	l.cur = min(max(m.linksCursor, 0), max(len(l.shown)-1, 0))
 	l.full, l.linkLine = make([][]string, len(l.shown)), make([]int, len(l.shown))
-	if isPRTab(m.linksTab) {
-		l.prCols = m.prColumnsFor(l.shown, l.width-2) // the cursor's two columns kept free
-	}
 	more, moreCur := 0, 0 // lines notes add: the most any item's would, and the highlighted one's
 	for i, it := range l.shown {
 		if it.item != nil && it.item.item.Open() && it.item.item.Notes != "" && m.listPop != nil {
@@ -1759,10 +1738,7 @@ func (m model) linksView() linksLayout {
 				e = m.listPop.openItemLines(it.item, l.width)
 			}
 			l.full[i], l.linkLine[i] = e.lines, e.link
-		case i == l.cur && m.prDetailRow(it): // Enter showed its details (prdetails.go)
-			l.full[i], l.linkLine[i] = m.expandPR(it, l.prCols, l.width)
-		case l.prCols.stacked && !it.disclosure:
-			l.full[i] = m.prRowDrawn(it, l.prCols, i == l.cur)
+
 		}
 	}
 	l.disp, l.first, l.heads = dispRows(l.shown, l.full)
@@ -1818,7 +1794,7 @@ func (m *model) moveLinks(n int) {
 // many rows.
 func (m *model) pageLinks(dir int) {
 	l := m.linksView()
-	if !readOnlyTab(m.linksTab) && !l.prCols.stacked || len(l.shown) == 0 {
+	if !readOnlyTab(m.linksTab) || len(l.shown) == 0 {
 		m.moveLinks(dir * l.rows)
 		return
 	}
@@ -1959,6 +1935,9 @@ func (m model) linksMouse(msg tea.MouseMsg) model {
 		return m
 	}
 	row, col := msg.Y-top-linksPadTop, msg.X-left-linksPadLeft
+	if m.tabs != nil {
+		row, col = msg.Y, msg.X
+	}
 	if r := row - linksListRow; col >= l.width && r >= 0 && r < l.end-l.start && len(l.disp) > l.end-l.start {
 		// The scrollbar is the right border; the blank columns before it
 		// count too, as it's one column wide.
@@ -2003,14 +1982,7 @@ func (m model) linksMouse(msg tea.MouseMsg) model {
 			return m
 		}
 		if d == l.cur && l.full[d] != nil {
-			if isPRTab(m.linksTab) { // as Enter: its details hidden
-				m = m.togglePR(stats.Mouse)
-			}
 			return m
-		}
-		if isPRTab(m.linksTab) && transcript.PRURL.MatchString(l.shown[d].url) { // as Enter: its details shown
-			m.openLinkAt(d)
-			return m.togglePR(stats.Mouse)
 		}
 		if !readOnlyTab(m.linksTab) {
 			stats.Record("tui.link_open", stats.Mouse)
@@ -2045,8 +2017,6 @@ func (m model) linkTabBody(l linksLayout) string {
 			row = ansi.Truncate(l.heads[-d-1], width, "…") + "\033[0m"
 		} else if l.full[d] != nil {
 			row = l.full[d][r-l.first[d]]
-		} else if isPRTab(m.linksTab) && !shown[d].disclosure {
-			row = m.prRowDrawn(shown[d], l.prCols, d == cur)[0]
 		} else {
 			it := shown[d]
 			text := it.text
@@ -2094,18 +2064,6 @@ func (m model) linkTabBody(l linksLayout) string {
 	}
 	if m.linksTab == tabDecisions {
 		return b.String() + m.decisionTabFoot(l)
-	}
-	enterDoes := "details"
-	if cur < len(shown) && shown[cur].disclosure {
-		enterDoes = "toggle finished"
-	}
-	if cur < len(shown) && m.prDetailRow(shown[cur]) {
-		enterDoes = "hide details"
-	}
-	if m.linksTab == tabPRs {
-		b.WriteString("\n" + m.prActLine(width) + "\n")
-		b.WriteString(m.popHints("↑↓", "move", keyEnter, enterDoes))
-		return b.String()
 	}
 	b.WriteString("\n" + m.popHints("↑↓", "move", keyEnter, "open"))
 	return b.String()

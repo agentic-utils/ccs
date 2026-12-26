@@ -217,7 +217,7 @@ func TestPRCloseAtOnceAndUndoReopensIt(t *testing.T) {
 		t.Fatalf("^X C closes it without asking: %+v", m.prAsk)
 	}
 	m = runCmd(t, m, cmd)
-	if v := strip2(m.View()); !strings.Contains(v, "r#7 closed; told worker · ^Z undo ") {
+	if v := strip2(m.View()); !strings.Contains(v, "r#7 closed; told worker · ^Z undo") {
 		t.Errorf("it says what it did, and what ^Z would undo:\n%s", v)
 	}
 	other := m
@@ -584,7 +584,7 @@ func TestPRActionsOnTwoPRsRunAtOnceAndFinishInEitherOrder(t *testing.T) {
 		t.Fatalf("a merge on another PR starts while the first runs: %v %v %q", first != nil, second != nil, m.prActNote)
 	}
 	v := strip2(m.View())
-	if !rowSays(v, "✓ r#7", "merging…") || !rowSays(v, "✓ r#8", "merging…") {
+	if !rowSays(v, "r#7", "merging…") || !rowSays(v, "r#8", "merging…") {
 		t.Errorf("each PR's row says it's merging:\n%s", v)
 	}
 	if !strings.Contains(v, "r#8: merging…") {
@@ -596,7 +596,7 @@ func TestPRActionsOnTwoPRsRunAtOnceAndFinishInEitherOrder(t *testing.T) {
 	if !acting(m, hubPR) || acting(m, other) || m.prs[other].State != "MERGED" || m.prs[hubPR].State != "OPEN" {
 		t.Fatalf("only the second is done: %+v", m.prActing)
 	}
-	if v := strip2(m.View()); !strings.Contains(v, "r#8 merged; told worker") || !rowSays(v, "✓ r#7", "merging…") {
+	if v := strip2(m.View()); !strings.Contains(v, "r#8 merged; told worker") || !rowSays(v, "r#7", "merging…") {
 		t.Errorf("the second's outcome shows on its row's line, the first still merging:\n%s", v)
 	}
 	res, _ = m.Update(first())

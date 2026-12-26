@@ -348,14 +348,14 @@ func TestListsFromChildren(t *testing.T) {
 	}
 	m = openPop(m)
 	v := strip2(m.View())
-	for _, want := range []string{"todos 4", "1/4", "› ☐ #1 own", "─ from children · 3 open on 2 sessions ─", "│  kid-a · 1 ", "│    ☐ #1 kid task", "│  grandkid (closed) · 2 ", "│    ☐ #1 deep task", "│    ☐ #2 deep two"} {
+	for _, want := range []string{"todos 4", "1/4", "› ☐ #1 own", "─ from children · 3 open on 2 sessions ─", "kid-a · 1 ", "  ☐ #1 kid task", "grandkid (closed) · 2 ", "  ☐ #1 deep task", "  ☐ #2 deep two"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("^O's todos tab shows the children's items, a closed one's too, counted in its tab (missing %q):\n%s", want, v)
 		}
 	}
 	// The filter matches the child's name as well as the item's text.
 	m = listType(m, "grandkid")
-	if v := strip2(m.View()); !strings.Contains(v, "1/2") || !strings.Contains(v, "│  grandkid (closed) · 2 ") || !strings.Contains(v, "› ☐ #1 deep task") || strings.Contains(v, "kid task") || strings.Contains(v, "#1 own") {
+	if v := strip2(m.View()); !strings.Contains(v, "1/2") || !strings.Contains(v, "grandkid (closed) · 2 ") || !strings.Contains(v, "› ☐ #1 deep task") || strings.Contains(v, "kid task") || strings.Contains(v, "#1 own") {
 		t.Errorf("filtered to grandkid's rows:\n%s", v)
 	}
 
@@ -528,7 +528,7 @@ func TestListChildrenCountMatchesRows(t *testing.T) {
 	if strings.Contains(v, "more on") {
 		t.Errorf("nothing folded away:\n%s", v)
 	}
-	if !strings.Contains(v, "│  worker-c (closed) · 8 ") || !strings.Contains(v, "☐ #8 gamma task 8") || !strings.Contains(v, "│  worker-a · 1 ") {
+	if !strings.Contains(v, "worker-c (closed) · 8 ") || !strings.Contains(v, "☐ #8 gamma task 8") || !strings.Contains(v, "worker-a · 1 ") {
 		t.Errorf("running and closed children both listed, the closed one marked:\n%s", v)
 	}
 	// A short screen scrolls the same rows, the heading counting them all.
@@ -719,11 +719,11 @@ func TestListTabUsesItsWidth(t *testing.T) {
 			t.Errorf("%d cols: %d wide inside, want %d", width, l.width, want)
 		}
 		v := strip2(m.linksPopup())
-		if n := strings.Count(v, kid); n != 1 || !strings.Contains(v, "│  "+kid+" (closed) · 3 ") {
+		if n := strings.Count(v, kid); n != 1 || !strings.Contains(v, kid+" (closed) · 3 ") {
 			t.Errorf("%d cols: the child named %d times, want once over its items:\n%s", width, n, v)
 		}
 		for _, row := range strings.Split(v, "\n") {
-			if w := ansi.StringWidth(row); w > width-2 {
+			if w := ansi.StringWidth(row); w > width {
 				t.Errorf("%d cols: a popup row is %d wide: %q", width, w, row)
 			}
 		}

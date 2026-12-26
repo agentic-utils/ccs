@@ -37,6 +37,7 @@ import (
 	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/mcp"
 	"github.com/agentic-utils/ccs/internal/state"
@@ -480,7 +481,7 @@ type (
 		key    tea.KeyMsg
 		size   webSize // the page it was pressed on
 	}
-	webSelectMsg struct{ id string }
+	webSelectMsg struct{ id, tab string }
 	webFoldMsg   struct{ id string }
 	webDraftMsg  struct{ id, text string }
 	webSendMsg   struct {
@@ -495,9 +496,15 @@ type (
 	}
 )
 
-// webSnap is what the program hands the page: its own drawing, still in
-// terminal colours, turned into HTML off the program's goroutine.
+// webTab is the clickable range in terminal cells, relative to the tab row.
+type webTab struct {
+	From, To   string
+	Start, End int
+}
+
+// webSnap holds the terminal drawing for conversion to HTML off the UI goroutine.
 type webSnap struct {
+	tabs     []webTab
 	listCols int
 	gen      uint64
 	clock    int64
@@ -540,6 +547,17 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 		return nil
 	}
 	s := &webSnap{listCols: min(webMaxListCols, sidebarSized(req.topCols, m.sidebarOffset)), gen: m.viewGen, clock: clock, query: m.previewQuery(), keys: m.shortcuts()}
+	if m.tabs != nil && !m.chording() && !m.resizing && m.back == nil && m.prAsk == nil && (m.prScr == nil || m.webPRReader()) {
+		x := 0
+		for _, id := range m.popTabs() {
+			end := x + ansi.StringWidth(m.tabLabel(id))
+			s.tabs = append(s.tabs, webTab{From: m.linksTab, To: id, Start: x, End: end})
+			x = end + len(tabSep)
+		}
+		if !m.sessionScreen() {
+			m.width, m.height = max(req.topCols, 40), max(req.rows, 12)
+		}
+	}
 	if m.prScr == nil && m.sidebarWidth() == 0 {
 		s.listCols = 0
 	}
@@ -701,6 +719,13 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 		}
 		return m, nil, true
 	case webSelectMsg:
+		if msg.tab != "" {
+			if m.tabs != nil && m.linksTab == msg.id && m.back == nil && m.prAsk == nil && !m.resizing && !m.chording() && (m.prScr == nil || m.webPRReader()) && slices.Contains(m.popTabs(), msg.tab) {
+				m.switchTab(msg.tab)
+				return m, m.startPRTab(), true
+			}
+			return m, nil, true
+		}
 		if hidden != "" && !m.webPRReader() {
 			return m, nil, true
 		}
@@ -901,6 +926,7 @@ func (s *webServer) stream(w http.ResponseWriter, r *http.Request) {
 
 // webPage is a snapshot as the page reads it: HTML for every drawn line.
 type webPage struct {
+	Tabs     []webTab  `json:"tabs,omitempty"`
 	ListCols int       `json:"listCols"`
 	Top      []string  `json:"top"`
 	Acct     []int     `json:"acct,omitempty"` // the account email's columns on Top's second row
@@ -965,6 +991,7 @@ type webKeyH struct {
 // bodyLines lines, left out (BodySame) when sent says the page has them.
 func (s *webServer) page(snap *webSnap, cols, bodyLines int, sent *webBodySent) webPage {
 	p := webPage{ListCols: snap.listCols, Sel: snap.sel, Box: snap.box, BoxFocus: snap.boxFocus, BoxText: snap.boxText, Live: snap.live}
+	p.Tabs = snap.tabs
 	p.Top = ansiLines(snap.top)
 	if snap.acct[1] > snap.acct[0] {
 		p.Acct = snap.acct[:]
@@ -1198,7 +1225,8 @@ func (s *webServer) postKey(w http.ResponseWriter, r *http.Request) {
 
 func (s *webServer) postSelect(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		ID string `json:"id"`
+		ID  string `json:"id"`
+		Tab string `json:"tab"`
 	}
 	if err := webBody(r, &b); err != nil || b.ID == "" {
 		http.Error(w, "bad request", http.StatusBadRequest)
@@ -1209,7 +1237,7 @@ func (s *webServer) postSelect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "ccs isn't running", http.StatusServiceUnavailable)
 		return
 	}
-	send(webSelectMsg{id: b.ID})
+	send(webSelectMsg{id: b.ID, tab: b.Tab})
 	w.WriteHeader(http.StatusNoContent)
 }
 

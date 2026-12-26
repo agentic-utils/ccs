@@ -587,6 +587,7 @@ func consumeLines(conv *Conversation, r io.Reader) (complete, total int64, tail 
 	} else {
 		br = bufio.NewReaderSize(r, size)
 	}
+	var raw RawMessage
 	var long []byte // a line longer than the reader's buffer, gathered
 	for {
 		chunk, err := br.ReadSlice('\n')
@@ -601,7 +602,7 @@ func consumeLines(conv *Conversation, r io.Reader) (complete, total int64, tail 
 		}
 		if len(line) > 0 {
 			total += int64(len(line))
-			applied := ParseLine(conv, line)
+			applied := applyRecord(conv, line, &raw)
 			if line[len(line)-1] == '\n' {
 				complete = total
 			} else {
@@ -623,15 +624,24 @@ var bigReaders = sync.Pool{New: func() any { return bufio.NewReaderSize(nil, 1<<
 
 // ParseLine applies one JSONL record to conv; false if it isn't valid JSON.
 func ParseLine(conv *Conversation, line []byte) bool {
+	return applyRecord(conv, line, new(RawMessage))
+}
+
+func applyRecord(conv *Conversation, line []byte, raw *RawMessage) bool {
+	// Only reuse the content storage. Absent fields must start empty on every line.
+	content := raw.Message.Content
+	*raw = RawMessage{}
+	if cap(content) <= 1<<20 {
+		raw.Message.Content = content[:0]
+	}
 	m := markOf(conv)
-	applied := parseLine(conv, line)
+	applied := parseLine(conv, line, raw)
 	cleanSince(conv, m) // ingest.go: what the line added is cleaned before anything reads it
 	return applied
 }
 
-func parseLine(conv *Conversation, line []byte) bool {
-	var raw RawMessage
-	if err := json.Unmarshal(line, &raw); err != nil {
+func parseLine(conv *Conversation, line []byte, raw *RawMessage) bool {
+	if err := json.Unmarshal(line, raw); err != nil {
 		return false
 	}
 	noteEnds(conv, line)

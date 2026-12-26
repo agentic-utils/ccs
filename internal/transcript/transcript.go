@@ -93,7 +93,8 @@ type Conversation struct {
 	Owner Owner `json:"owner,omitzero"`
 	// Plan is the plan a Codex session's rate limits name (plan_type), the
 	// latest seen; "" when none was.
-	Plan string `json:"plan,omitempty"`
+	Plan        string       `json:"plan,omitempty"`
+	CodexLimits *CodexLimits `json:"-"`
 
 	// SearchLower is the search text (SearchTextOf) lower-cased, built once
 	// at parse and shared through ParseCache, so a refresh doesn't rebuild
@@ -2248,7 +2249,10 @@ type codexPayload struct {
 		Window int `json:"model_context_window"`
 	} `json:"info"`
 	RateLimits *struct {
-		PlanType string `json:"plan_type"`
+		PlanType  string          `json:"plan_type"`
+		ID        string          `json:"limit_id"`
+		Primary   json.RawMessage `json:"primary"`
+		Secondary json.RawMessage `json:"secondary"`
 	} `json:"rate_limits"`
 	Item *struct {
 		Type       string          `json:"type"`
@@ -2364,6 +2368,9 @@ func parseCodexUncached(path string, info os.FileInfo) (*Conversation, error) {
 		ts := rec.Timestamp
 		if rec.Type == "event_msg" && p.Type == "token_count" && p.RateLimits != nil {
 			notePlan(conv, p.RateLimits.PlanType) // with or without info
+			if r := p.RateLimits; r.ID == "codex" {
+				conv.noteCodexLimits(ts, r.Primary, r.Secondary)
+			}
 		}
 		switch {
 		case rec.Type == "session_meta":
@@ -3886,4 +3893,33 @@ func apiErrorText(status int, err, kind string) string {
 		parts = append(parts, kind)
 	}
 	return strings.Join(strings.Fields(strings.Join(parts, " ")), " ")
+}
+
+// CodexLimits is a snapshot shared across sessions, never a per-session charge.
+type CodexLimits struct {
+	At      time.Time
+	Windows []CodexWindow
+}
+
+type CodexWindow struct {
+	Used    *float64 `json:"used_percent"`
+	Minutes int      `json:"window_minutes"`
+	Reset   int64    `json:"resets_at"`
+}
+
+func (c *Conversation) noteCodexLimits(ts string, records ...json.RawMessage) {
+	at, err := time.Parse(time.RFC3339Nano, ts)
+	if err != nil || c.CodexLimits != nil && at.Before(c.CodexLimits.At) {
+		return
+	}
+	snapshot := &CodexLimits{At: at}
+	for _, raw := range records {
+		var w CodexWindow
+		if len(raw) > 0 && json.Unmarshal(raw, &w) == nil && w.Used != nil && *w.Used >= 0 && *w.Used <= 100 && w.Minutes > 0 && w.Reset > at.Unix() {
+			snapshot.Windows = append(snapshot.Windows, w)
+		}
+	}
+	if len(snapshot.Windows) > 0 {
+		c.CodexLimits = snapshot
+	}
 }

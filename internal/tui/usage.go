@@ -26,6 +26,7 @@ import (
 
 // usageState is the popup's part of the model.
 type usageState struct {
+	codex    *transcript.CodexLimits
 	open     bool
 	loading  bool
 	loaded   bool
@@ -74,6 +75,12 @@ func refreshAllowance() {
 
 func (m *model) openUsage() tea.Cmd {
 	m.usage.open = true
+	m.usage.codex = nil
+	for i := range m.items {
+		if r := m.items[i].conv.CodexLimits; r != nil && (m.usage.codex == nil || r.At.After(m.usage.codex.At)) {
+			m.usage.codex = r
+		}
+	}
 	return m.usageCmd()
 }
 
@@ -324,9 +331,28 @@ func (m model) usageHead(width int) []string {
 	if u.loaded && len(u.report.Limits) == 0 {
 		out = append(out, wrapIndent("", "\033[90m", "No figures for the limits yet: ccs asks Claude for them each minute.", width)...)
 	}
+	if r := u.codex; r != nil {
+		now := time.Now()
+		for _, w := range r.Windows {
+			if w.Reset <= now.Unix() {
+				continue
+			}
+			span := fmt.Sprintf("%d min", w.Minutes)
+			if w.Minutes%1440 == 0 {
+				span = fmt.Sprintf("%dd", w.Minutes/1440)
+			} else if w.Minutes%60 == 0 {
+				span = fmt.Sprintf("%dh", w.Minutes/60)
+			}
+			line := fmt.Sprintf("Codex %s · %g%% used · resets %s · recorded %s", span, *w.Used, time.Unix(w.Reset, 0).Format("2 Jan 15:04"), r.At.Local().Format("2 Jan 15:04"))
+			out = append(out, ansi.Truncate(line, width, "…"))
+		}
+	}
 	what := "What used the most " + u.period.String() + ", as a rough share of the use ccs can see (not of the allowance):"
+	if u.codex != nil {
+		what = "Claude · " + what
+	}
 	if m.usageShort() {
-		what = "Most used " + u.period.String() + ", a rough share of what ccs can see:"
+		what = "Most Claude use " + u.period.String() + ", a rough share of what ccs can see:"
 		return append(slices.DeleteFunc(out, func(l string) bool { return l == "" }), wrapIndent("", "\033[1m", what, width)...)
 	}
 	return append(append(append(out, ""), wrapIndent("", "", what, width)...), "")

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -1235,5 +1236,30 @@ func TestWebPaneChecks(t *testing.T) {
 			t.Fatalf("%s: %d %v", action, w.Code, sent)
 		}
 		sent = nil
+	}
+}
+
+func TestWebPracticePort(t *testing.T) {
+	t.Setenv("CCS_PLAYGROUND_WEB_PORT", "bad")
+	if _, err := webStart("", ""); err == nil {
+		webStop()
+		t.Fatal("accepted invalid practice port")
+	}
+}
+
+func TestWebPracticePortBusy(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	_, port, err := net.SplitHostPort(ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CCS_PLAYGROUND_WEB_PORT", port)
+	if _, err := webStart("", ""); err == nil {
+		webStop()
+		t.Fatal("practice listener fell back to another port")
 	}
 }

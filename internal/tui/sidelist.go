@@ -129,9 +129,10 @@ func pickRows(rows []string, cur int) string {
 	return b.String()
 }
 
-// sideRule is the rule over the panes, joining the divider after lw columns.
-func sideRule(lw, width int) string {
-	return "\033[90m" + strings.Repeat("─", lw) + "┬" + strings.Repeat("─", max(width-lw-1, 0)) + "\033[0m"
+// sideRule is the rule over the panes or under them, joining the divider after
+// lw columns with join.
+func sideRule(lw, width int, join string) string {
+	return "\033[90m" + strings.Repeat("─", lw) + join + strings.Repeat("─", max(width-lw-1, 0)) + "\033[0m"
 }
 
 // joinSides puts a list's lines and a pane's side by side, rows of them, the

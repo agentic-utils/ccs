@@ -7,6 +7,7 @@ import (
 	"github.com/charmbracelet/bubbles/cursor"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/github"
@@ -19,8 +20,8 @@ import (
 // the keys, else on the PR's conversation. Each goes out as the user on
 // GitHub and can't be taken back, so each opens a box: Enter sends what is in
 // it, Esc drops it. An approval needs no text, and still two different keys.
-// The box and the outcome sit above the hint row (prReviewLines), the box with
-// the keyboard. Posting is github.PostReview through ghCall, one at a time,
+// The box is in the right pane, with the keyboard (prReviewBox): under the diff
+// line it's about, else at the pane's foot. The outcome is above the hint row. Posting is github.PostReview through ghCall, one at a time,
 // off the UI goroutine; the outcome is shown as a PR action's is (prActNote)
 // and logged to the activity log without its text, and the page is read again
 // so the post shows. A post that failed keeps its text for the same key
@@ -212,22 +213,37 @@ func (m *model) applyPRReview(msg prReviewDoneMsg) tea.Cmd {
 	return m.pageCmd(p.URL, true)
 }
 
-// prReviewLines is the review action above the hint row: its box with
-// what it is, or that one is posting; nothing otherwise.
-func (m model) prReviewLines(width int) []string {
-	sc := m.prScr
-	if sc == nil || sc.review == nil {
-		if m.prPosting != "" && sc != nil {
-			return []string{"\033[90mposting to GitHub…\033[0m"}
-		}
+// reviewOnLine: the review being written is on a line of the diff, so its box
+// goes under that line, not at the pane's foot.
+func (m model) reviewOnLine() bool {
+	return m.prScr != nil && m.prScr.review != nil && m.prScr.review.post.Kind == github.ReviewLine && m.prDiffView
+}
+
+// prReviewBox is the review being written, for a pane width wide: what it is,
+// its text wrapped to a few rows that follow the cursor (fieldRows), its keys
+// and what it said; nothing when none is.
+func (m model) prReviewBox(width int) []string {
+	if m.prScr == nil || m.prScr.review == nil {
 		return nil
 	}
-	r := sc.review
-	box := fitBox(r.box, max(width-4, 10))
+	r := m.prScr.review
+	inner := max(width-6, 10) // a column clear either side, the border and its padding
 	send := "post it"
 	if r.post.Kind == github.ReviewApprove {
 		send = "approve"
 	}
-	head := "\033[1m" + r.what + "\033[0m \033[90m(as you, on GitHub)\033[0m"
-	return []string{ansi.Truncate(head, width, "…"), box.View(), "\033[90m" + hints(keyEnter, send, keyEsc, "drop it") + "\033[0m"}
+	rows := []string{ansi.Truncate("\033[1m"+r.what+"\033[0m \033[90m(as you, on GitHub)", inner, "…") + "\033[0m"}
+	val := []rune(r.box.Value())
+	rows = append(rows, fieldRows(r.box.Prompt, val, min(max(r.box.Position(), 0), len(val)), r.box.Placeholder, inner, true)...)
+	if m.prActNote != "" {
+		rows = append(rows, noteLines(m.prActNote, m.prActBad, inner)...)
+	}
+	rows = append(rows, "\033[90m"+ansi.Truncate(hints(keyEnter, send, keyEsc, "drop it"), inner, "…")+"\033[0m")
+	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(palAccent).
+		Padding(0, 1).Width(inner + 2).Render(strings.Join(rows, "\n"))
+	out := strings.Split(box, "\n")
+	for i := range out {
+		out[i] = " " + out[i]
+	}
+	return out
 }

@@ -138,7 +138,7 @@ func TestChordLetterIsNoAnswer(t *testing.T) {
 // While a PR comment is written, the only keys shown are the box's own.
 func TestPRCommentShowsOnlyItsKeys(t *testing.T) {
 	m := typeIn(reviewModel(t), "c")
-	foot := strip2(strings.Join(m.prFootLines(), "\n"))
+	foot := strip2(strings.Join(append(m.prReviewBox(m.prPaneWidth()), m.prFootLines()...), "\n"))
 	if !strings.Contains(foot, "enter post it") || !strings.Contains(foot, "esc drop it") {
 		t.Fatalf("its own keys:\n%s", foot)
 	}
@@ -147,7 +147,7 @@ func TestPRCommentShowsOnlyItsKeys(t *testing.T) {
 			t.Errorf("%q does nothing now:\n%s", other, foot)
 		}
 	}
-	if m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter}); !strings.Contains(strip2(strings.Join(m.prFootLines(), "\n")), "type it first") {
+	if m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter}); !strings.Contains(strip2(m.View()), "type it first") {
 		t.Error("what it says is still shown")
 	}
 }

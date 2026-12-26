@@ -90,6 +90,7 @@ read_before: changing the bubbletea model, a tick, refresh, redraw, popup overla
 - a click on it (or its rule) clears `listFree`, scrolling back to it.
 - A click selects the list row under it at that offset (through `listView`'s `at`, which says what each screen row shows, as `View` draws)
 - a press on the preview is acted on when the button comes up (`m.sel.pressed`, `selectRelease`: a click opens a link or toggles the details, `clickPreview`), so a drag can select instead (selection.go, in [tui-preview.md](tui-preview.md))
+- `clicks.go` - `clickTitle`: on the title row, `? help` and the `^Y` counts do what their keys do. `clickedOutside`: a click off ? help, the changelog, ^T H or ^T E closes it, as in ^O; ^T E's periods are clickable (`usageMouse`)
 - a mouse report that arrives split and reads as typed text is dropped before the search box (`mouseLeak`, plus `mouseFragment`: alt+[ and `[<;0-9Mm` bits within 150ms of a mouse event).
 - Transcript text goes through `transcript.CleanText` before rendering, so stored colour codes or carriage returns can't reach the terminal
 
@@ -117,6 +118,7 @@ read_before: changing the bubbletea model, a tick, refresh, redraw, popup overla
 
 - `scrollThumb()` / `barCell()` / `withBar()` - scrollbars: the thumb's size is the share in view, its position where the view starts.
 - The preview's messages keep their last column for it (wrapped to `paneWidth()-1`)
+- pressing it takes hold of the thumb, or on the track brings the thumb there (`pressBar`), and a drag scrolls (`dragBar`, `m.sel.bar`), never selecting text. `previewBar` is its place as drawn
 - the list's is the sidebar's divider, the PR screen's list's is the divider beside it, and a popup's (^O, ^T F, ? help) is its right border (`borderBar`: the thumb drawn over the rendered box's border beside its scrolling rows, so the text has the popup's whole width; ^O's takes a click on the border or the blank columns before it).
 - No bar when everything fits.
 - The list's view scrolls as far as `listEnd`: `len(rows)-h`, plus the pinned selection's rows and rule while it sits above the view, since `listView` takes those from the body

@@ -1417,6 +1417,9 @@ type linkErrMsg struct{ err error }
 
 func openLinkCmd(u string) tea.Cmd {
 	return func() tea.Msg {
+		if name, ok := strings.CutPrefix(u, sessionLink); ok { // here in the list, not through the system's link app
+			return sessionLinkMsg{name}
+		}
 		if err := openURL(u); err != nil {
 			return linkErrMsg{err}
 		}
@@ -2607,8 +2610,13 @@ func (m model) renderPreview(item listItem, height int) string {
 	visibleMsgLines = slices.Clone(visibleMsgLines) // the cache's lines stay bare
 	for i := range visibleMsgLines {
 		visibleMsgLines[i], _ = splitMark(visibleMsgLines[i])
-		if a, b, ok := m.sel.selCols(start + i); ok {
+		if a, b, ok := m.sel.selCols(start + i); ok && !m.sel.header {
 			visibleMsgLines[i] = highlightLine(visibleMsgLines[i], a, b)
+		}
+	}
+	for i := range header {
+		if a, b, ok := m.sel.selCols(i); ok && m.sel.header {
+			header[i] = highlightLine(header[i], a, b)
 		}
 	}
 	if sticky >= 0 { // the reserved top row: what was asked for the part in view
@@ -2767,8 +2775,9 @@ var (
 	mdUnder  = regexp.MustCompile(`(^|[^_\w\\])_([^\s_](?:[^_\n]*[^\s_])?)_($|[^_\w])`)
 	mdStrike = regexp.MustCompile(`~~([^~\n]+?)~~`)
 	ansiSeq  = regexp.MustCompile(`\x1b\[[0-9;]*m|\x1b\]8;[^\x1b]*\x1b\\`)
-	// a markdown link, or a bare address (trailing punctuation left out)
-	anyLink = regexp.MustCompile(`\[([^\]\n]+)\]\(((?:https?|file)://[^)\s]+)\)|https?://[^\s<>()\[\]"'\x60\x1b]*[^\s<>()\[\]"'\x60\x1b.,;:!?*]`)
+	// a markdown link, or a bare address (trailing punctuation left out),
+	// a session's ccs://session/<name> too
+	anyLink = regexp.MustCompile(`\[([^\]\n]+)\]\(((?:https?|file)://[^)\s]+|ccs://session/[A-Za-z0-9._-]+)\)|ccs://session/[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?|https?://[^\s<>()\[\]"'\x60\x1b]*[^\s<>()\[\]"'\x60\x1b.,;:!?*]`)
 )
 
 // renderBody lays out one message for the preview: common markdown rendered
@@ -3117,7 +3126,7 @@ func inlineMarkdown(s string) string {
 		switch {
 		case text == target:
 			return on + hyperlink(target, target) + off
-		case text == url || strings.HasPrefix(target, "file://"):
+		case text == url || strings.HasPrefix(target, "file://") || strings.HasPrefix(target, sessionLink):
 			return on + hyperlink(target, text) + off
 		}
 		return on + hyperlink(target, text) + off + " \033[90m(" + hyperlink(target, url) + ")\033[39m"

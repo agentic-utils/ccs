@@ -27,6 +27,9 @@ type previewSel struct {
 	dragging bool     // it moved a cell or more: a drag, not a click
 	shown    bool     // a selection to draw: being dragged, or let go and not cleared yet
 	a, h     selPoint // where the drag started and where it is now
+	header   bool     // it's in the details over the messages: a and h's lines are the header's rows
+	bar      bool     // the press was on the scrollbar: a drag moves its thumb
+	grab     int      // how far down the thumb it was taken hold of
 }
 
 // selPoint is a place in the preview's message lines: the line (an index
@@ -98,22 +101,116 @@ func (m model) pointAt(x, y int) (selPoint, bool) {
 	return selPoint{line, col}, true
 }
 
+// headerPoint is the row of the details and the column under screen cell
+// (x, y), kept on them; ok is whether the cell is on one. The summary line
+// over them isn't: a click there shows and hides them.
+func (m model) headerPoint(x, y int) (p selPoint, ok bool) {
+	_, _, previewTop := m.listLayout()
+	top, _, left := m.msgArea()
+	last := top - previewTop - 1
+	row := y - previewTop
+	if last < 1 {
+		return selPoint{}, false
+	}
+	return selPoint{min(max(row, 1), last), min(max(x-left, 0), max(m.paneWidth()-1, 0))}, row >= 1 && row <= last
+}
+
+// headerText is what a drag over the details selected, a line a row, as shown.
+func (m model) headerText(from, to selPoint) string {
+	if len(m.filtered) == 0 {
+		return ""
+	}
+	header := m.previewHeader(m.filtered[m.cursor].conv, m.freeQuery())
+	var out []string
+	for l := from.line; l <= to.line && l < len(header); l++ {
+		plain := ansi.Strip(header[l])
+		start, end := 0, ansi.StringWidth(plain)
+		if l == from.line {
+			start = from.col
+		}
+		if l == to.line {
+			end = min(end, to.col+1)
+		}
+		if end > start {
+			out = append(out, strings.TrimSpace(ansi.Cut(plain, start, end)))
+		}
+	}
+	return strings.Trim(strings.Join(out, "\n"), "\n")
+}
+
+// previewBar is the preview's scrollbar: the lines it stands for, how many
+// rows it has, and its thumb. ok is false when everything fits.
+func (m model) previewBar() (total, rows, top, size int, ok bool) {
+	if len(m.filtered) == 0 {
+		return
+	}
+	lines := m.previewLines()
+	_, rows, _ = m.msgArea()
+	above := m.preview.above(m.filtered[m.cursor].conv)
+	start, _, _ := m.previewWindow(lines, rows)
+	total = above + len(lines)
+	top, size, ok = scrollThumb(total, above+start, rows)
+	return
+}
+
+// pressBar takes hold of the preview's scrollbar when (x, y) is on it: the
+// thumb where it was pressed, or, on the track, the thumb brought there.
+func (m *model) pressBar(x, y int) bool {
+	msgTop, _, left := m.msgArea()
+	_, rows, top, size, ok := m.previewBar()
+	r := y - msgTop
+	if !ok || x < left+m.paneWidth()-1 || r < 0 || r >= rows {
+		return false
+	}
+	m.sel = previewSel{pressed: true, bar: true, grab: size / 2}
+	if r >= top && r < top+size {
+		m.sel.grab = r - top
+	} else {
+		m.dragBar(y)
+	}
+	return true
+}
+
+// dragBar scrolls the preview so the thumb is under the pointer.
+func (m *model) dragBar(y int) {
+	msgTop, _, _ := m.msgArea()
+	total, rows, _, size, ok := m.previewBar()
+	if !ok || rows <= size {
+		return
+	}
+	top := min(max(y-msgTop-m.sel.grab, 0), rows-size)
+	start := (top*(total-rows) + (rows-size)/2) / (rows - size)
+	m.previewScroll = total - rows - start
+	m.previewScroll = min(m.previewScroll, m.maxPreviewScroll()) // builds the earlier messages it needs
+}
+
 // selectDrag follows the pointer while the button is held. The first move of
 // a cell or more starts a selection where the button went down; dragging past
 // the top or bottom of the messages scrolls the preview a line a move.
 func (m model) selectDrag(msg tea.MouseMsg) model {
+	if m.sel.bar {
+		m.dragBar(msg.Y)
+		return m
+	}
 	if !m.sel.dragging {
 		if msg.X == m.sel.px && msg.Y == m.sel.py {
 			return m
 		}
 		m.sel.dragging = true // no longer a click, wherever it started
 		a, ok := m.pointAt(m.sel.px, m.sel.py)
-		if !ok { // went down on the header: nothing to select
-			return m
+		if !ok { // over the messages: the details, or the summary line, which has nothing to select
+			if a, ok = m.headerPoint(m.sel.px, m.sel.py); !ok {
+				return m
+			}
+			m.sel.header = true
 		}
 		m.sel.a, m.sel.h, m.sel.shown = a, a, true
 	}
 	if !m.sel.shown {
+		return m
+	}
+	if m.sel.header {
+		m.sel.h, _ = m.headerPoint(msg.X, msg.Y)
 		return m
 	}
 	top, rows, _ := m.msgArea()
@@ -136,6 +233,10 @@ func (m model) selectDrag(msg tea.MouseMsg) model {
 // drawn until the next click, key or scroll; a click does what a click on
 // the preview always did.
 func (m model) selectRelease() model {
+	if m.sel.bar {
+		m.sel = previewSel{}
+		return m
+	}
 	if !m.sel.dragging {
 		x, y := m.sel.px, m.sel.py
 		m.sel = previewSel{}
@@ -147,7 +248,13 @@ func (m model) selectRelease() model {
 		return m
 	}
 	from, to := m.sel.selSpan()
-	if text := selectionText(m.previewLines(), from, to); text != "" {
+	text := ""
+	if m.sel.header {
+		text = m.headerText(from, to)
+	} else {
+		text = selectionText(m.previewLines(), from, to)
+	}
+	if text != "" {
 		stats.Record("tui.copy_selection", stats.Mouse)
 		m.copyPending = text
 	}

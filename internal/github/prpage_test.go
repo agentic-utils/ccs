@@ -100,3 +100,49 @@ func TestPageLatestOpinions(t *testing.T) {
 		t.Fatalf("%+v %v", p, err)
 	}
 }
+
+// A thread keeps what says where it is: a range's start, the side, whether
+// it is on the whole file, and the last lines of the code it was written on.
+func TestThreadsKeepTheirPlaceAndCode(t *testing.T) {
+	hunk := `@@ -10,6 +10,7 @@ func a()\n one\n-two\n+2\n+extra\n three\n four\n+five`
+	nodes := `{"id":"T1","isOutdated":true,"path":"a.go","line":null,"originalLine":15,"originalStartLine":null,"diffSide":"RIGHT","subjectType":"LINE","first":{"nodes":[{"diffHunk":"` + hunk + `"}]},"comments":{"totalCount":0,"nodes":[]}},
+{"id":"T2","path":"a.go","line":15,"startLine":11,"originalLine":15,"originalStartLine":11,"diffSide":"RIGHT","subjectType":"LINE","first":{"nodes":[{"diffHunk":"` + hunk + `"}]},"comments":{"totalCount":0,"nodes":[]}},
+{"id":"T3","path":"a.go","diffSide":"RIGHT","subjectType":"FILE","first":{"nodes":[{"diffHunk":""}]},"comments":{"totalCount":0,"nodes":[]}}`
+	raw := pageAnswer[:strings.Index(pageAnswer, `"nodes":[{"isResolved"`)] + `"nodes":[` + nodes + `]}}}}}`
+	p, err := parsePRPage(pageURL, []byte(raw), time.Time{})
+	if err != nil || len(p.Threads) != 3 || !p.HunksRead {
+		t.Fatalf("%+v %v", p, err)
+	}
+	one, two, three := p.Threads[0], p.Threads[1], p.Threads[2]
+	if one.ID != "T1" || one.Line != 0 || one.OriginalLine != 15 || one.Hunk != "@@ -12 +12 @@\n+extra\n three\n four\n+five" {
+		t.Errorf("an outdated thread keeps its last lines, numbered: %+v", one)
+	}
+	if two.StartLine != 11 || two.Hunk != "@@ -12 +11 @@\n+2\n+extra\n three\n four\n+five" {
+		t.Errorf("one on a range keeps all of it: %+v", two)
+	}
+	if !three.WholeFile || three.Hunk != "" {
+		t.Errorf("one on the whole file: %+v", three)
+	}
+}
+
+// A page an older ccs saved has no hunks, so it is read again when it has
+// threads.
+func TestSavedPageWithoutHunksIsReadAgain(t *testing.T) {
+	old := state.SettingsPath
+	state.SettingsPath = t.TempDir() + "/settings.json"
+	t.Cleanup(func() { state.SettingsPath = old })
+	p := PRPage{URL: pageURL, OpinionsRead: true, Newest: true, Threads: []PRThread{{Path: "a.go"}}}
+	if err := WriteJSON(prPageFile(pageURL), p); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := CachedPRPage(pageURL); ok {
+		t.Error("threads without their code are read again")
+	}
+	p.HunksRead = true
+	if err := WriteJSON(prPageFile(pageURL), p); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := CachedPRPage(pageURL); !ok {
+		t.Error("with it, the saved page serves")
+	}
+}

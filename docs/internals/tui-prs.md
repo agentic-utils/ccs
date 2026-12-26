@@ -107,7 +107,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 - The right pane shows the conversation or the diff (`model.prDiffView`, kept while ccs runs, so ^G reopens on the view last used), named as tabs in its heading (`prViewTabs`: the shown one underlined, reversed while the pane has the keys).
 - A focused pane: `prScreenKey` (from `Update` after the palette, while no popup is open; the ? popup over it is handled there too) owns the keyboard, so its keys are single letters, going to the list or the right pane (`prScreen.pane`): `prEitherKey` first, the keys that do the same from both (see 1), then `prListKey` (see 2) or `prPaneKey` (see 3).
   - (1) Tab/Shift+Tab `flipPRView`, each view keeping its scroll
-    - Space (the pane only: on the list it marks) and b a page, ^D/^U half, t resolved threads, n/p file and ]/[ hunk through `nextStop`, which from the conversation flip to the diff
+    - Space (the pane only: on the list it marks) and b a page, ^D/^U half, t resolved threads, n/p file and ]/[ hunk through `nextStop`, which from the conversation flip to the diff, }/{ the unresolved threads (`nextThread`)
   - (2) ↑↓ j k ^P ^N, PgUp/PgDn, g/G, Enter/→/l the pane, / filter, r the rows again, Esc clears the filter then closes (the hint says which)
     - in the filter box ^G still closes the screen, and ? is help while it's empty, typed after text and then left out of the hints
   - (3) ↑↓ j k a line, PgUp/PgDn, g/G, ^P/^N the previous/next PR in the same view, r, Esc/←/h back to the list
@@ -122,19 +122,25 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
   - `prSplit` keeps the line between the sections where it was first put for a PR and size, so facts that come and go never move it. A comment being written takes its rows from the activity.
   - `keepPlace`: activity drawn again keeps the entry and line at its top (or on the clicked row, `prScreen.anchor`), and `newerThan` counts what came in above. Only a page asked for shows from its newest (`prScreen.follow`): a PR just selected, r at the top, your own post.
   - The hint row reads `prScreen.descCut`, what the last layout found, since the layout needs the hint row's height.
-- The diff (`diffLines`, memoised in `prScreen.diffCache`, returning the lines and where each hunk and each file starts): every file in one stream, a `fileHeader` row each (`prFileStatus` letter, path, counts, a rule), its patch through `fileDiffLines` (see 1), a line too long for the pane wrapped (`wrapCode`, at most `diffWrapMax` rows)
+- The diff (`diffLines`, memoised in `prScreen.diffCache`, returning the lines and where each hunk and each file starts): every file in one stream, a `fileHeader` row each (`prFileStatus` letter, path, counts, a rule), its patch through `diffBuild.file` (see 1), a line too long for the pane wrapped (`wrapCode`, at most `diffWrapMax` rows)
   - (1) old/new line numbers from each hunk header, `hunkStart`
     - removed red, added green, headers cyan
-    - a thread under the line its `Side`/`Line` names, one with no line at the top, one off the patch at the end
+    - its review threads (Review threads, below) under the lines they're on
     - no patch or over `diffMaxLines` summarised
-- `diffHeading` names the file and hunk the view's top is in (`stopIndex`).
+- `diffHeading` counts the unresolved threads (`threadsHeading`) and names the file and hunk the view's top is in (`stopIndex`).
 - GitHub (`fetchPRPage`, `fetchPRFiles`, `cachedPRPage`, `ghBackoff`, stubbed in `TestMain`): only for the selected PR once rested, on Enter, Tab or r (`pageCmd`, `filesCmd`, one at a time per PR, `prPageState`/`prFilesState` in `m.prPages`/`m.prFiles` for the run)
 - `pageCmd` skips a page held at the shared state's `UpdatedAt`, `filesCmd` files held at the page's head (`pageHead`).
 - Never polled: `prScreenFollow`, after a board answer or a PR round, reads the selected page again only when `m.prs`' `UpdatedAt` moved.
 - The title row names `github.Backoff` while GitHub is refusing.
 - `prScreenShortcuts` is its ? help
 - While a review is written or a PR question is open, the mouse leaves the list and focus alone, so the PR on show stays the one it is about; the pane still scrolls.
-- `prScreenMouse` the wheel (the list under the pointer moves the selection, the pane scrolls), a click on a row (the list gets the keys) and a click on the pane (it gets them; `clickPRPane`: a link opens, on a resolved thread's own line it does what t does, in the diff the cursor goes to the line)
+- Review threads (`prthreads.go`): `diffThread` draws one in the diff, a frame indented clear of the line numbers (`threadIndent`), its head saying unresolved or resolved and where (`threadWhere`: a range, the old version, the whole file, outdated).
+  - No thread is ever left out: one with no line in the patch as it is now is at the top of its file, unresolved first (`diffBuild.top`), with the code it was written on (`hunkLines`); so are those of a file with no patch or one too large to draw.
+  - A renamed file takes the threads of its old path, and a file no longer in the diff gets a header after the others (`goneHeader`).
+  - An unresolved one is always whole. A resolved one is one line unless `threadOpen`: `showResolved` (t, all of them) or, for one by itself, `threadFlips` by `PRThread.Key` (Enter, t or a click with the cursor on it).
+  - `keepDiffPlace` keeps the cursor on the same line, at the same row, when threads open, fold or arrive.
+  - `prDiffCache.threads` is the thread on each row and `open` where each unresolved one starts, which } and { go through (`goToRow` leaves the code above it in view). From the conversation they open the diff and `wantThread` waits for both reads.
+- `prScreenMouse` the wheel (the list under the pointer moves the selection, the pane scrolls), a click on a row (the list gets the keys) and a click on the pane (it gets them; `clickPRPane`: a link opens, on a resolved thread's own line it opens or folds that one, in the diff the cursor goes to the line)
 - on the divider the wheel moves the list and a click does nothing.
 - An update restart doesn't restore it (`screenName` stays "list")
 
@@ -142,6 +148,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 
 - `internal/github/prpage.go` - the PR screen's GitHub reads: `FetchPRPage` (see 1), `FetchPRFiles` (`ghPaged` over `pulls/N/files`, so through `ghGet`'s ETag cache, with patches) and `Backoff` (each resource `gh-limit.json` says ccs isn't asking, read only, never asking GitHub).
   - (1) one GraphQL query, `prPageQuery`, for the body, the newest 100 issue comments, reviews (pending ones dropped) and review threads with 50 comments each, the older ones counted in `More*`
+  - a thread also has its id, its range's start, `WholeFile` and `Hunk`, the last lines of the diff it was written on (`tailHunk`); a saved page with threads but no `HunksRead` is from an older ccs and is read again
     - `PRPage.Newest` says so: a page an older ccs saved held the oldest, so `CachedPRPage` gives one with `More*` back only with it
     - saved in `pr-pages/` beside the settings (`prPageFile`, kept `prPageKeep`, `prunePRPages`) and given back unasked when the caller's `updatedAt` matches and it isn't forced
     - a failed query returns the saved page with the error
@@ -151,7 +158,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 
 - `prreview.go` - reviewing from the PR screen: a approve, x request changes, c comment (`prReviewStart`, from `prScreenKey` before `prEitherKey`, refused with a note while `m.prPosting` holds another): on the line under the diff's cursor while the diff has the keys (see 1), else on the PR's conversation.
   - (1) `prScreen.diffCur`, moved by ↑↓ j k PgUp/PgDn g/G in `prPaneKey` through `moveDiffCursor`, kept in view by `scrollDiff`, drawn as a yellow ▌
-    - `diffTargetAt` reads `prDiffCache.targets`, which `fileDiffLines` fills for each added (RIGHT, new line), removed (LEFT, old line) and unchanged (RIGHT) row
+    - `diffTargetAt` reads `prDiffCache.targets`, which `diffBuild.file` fills for each added (RIGHT, new line), removed (LEFT, old line) and unchanged (RIGHT) row
     - a row that isn't code, or a head `pageHead` doesn't know, is refused with a note
 - A `prReview` in `prScreen.review` is a box that owns the keyboard (`prReviewKey`, first in `prScreenKey`; `keyboardBox` returns it, so a paste lands there): Enter sends it (empty only for an approval, so that takes two different keys), Esc drops it.
 - `prReviewBox` draws it in the right pane: what it is, the text wrapped to at most `menuBoxMaxLines` rows, `prActNote` and its keys.

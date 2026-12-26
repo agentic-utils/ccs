@@ -52,6 +52,21 @@ def reviews(p):
         {"author": {"login": a}, "state": s, "commit": {"oid": p["head"]}} for a, s, _, _ in p["reviews"]]}
 
 
+def thread_more(t):
+    """What a thread's fifth part changes: outdated, side, start (a range), whole_file, hunk."""
+    return t[4] if len(t) > 4 else {}
+
+
+def thread_node(i, t, comment):
+    f, line, resolved, cs = t[:4]
+    x = thread_more(t)
+    gone = x.get("outdated") or x.get("whole_file")
+    return {"id": f"T{i}", "isResolved": resolved, "isOutdated": x.get("outdated", False), "path": f, "line": None if gone else line, "originalLine": line,
+            "startLine": None if gone else x.get("start"), "originalStartLine": x.get("start"), "diffSide": x.get("side", "RIGHT"),
+            "subjectType": "FILE" if x.get("whole_file") else "LINE", "first": {"nodes": [{"diffHunk": x.get("hunk", "")}]},
+            "comments": {"totalCount": len(cs), "nodes": [comment(*c) for c in cs]}}
+
+
 def node(key):
     p = db.get(key)
     if not p:
@@ -64,7 +79,7 @@ def node(key):
         "mergeable": "CONFLICTING" if p["merge"] == "DIRTY" else "MERGEABLE",
         "headRefOid": p["head"], "headRefName": p["branch"], "baseRefName": "main", "createdAt": p["created"], "updatedAt": p["updated"],
         "autoMergeRequest": {"mergeMethod": "MERGE"} if p.get("auto") else None,
-        "latestOpinionatedReviews": reviews(p), "reviewThreads": {"totalCount": len(p["threads"]), "nodes": [{"isResolved": t[2], "isOutdated": False, "comments": {"totalCount": len(t[3]), "nodes": []}} for t in p["threads"]]},
+        "latestOpinionatedReviews": reviews(p), "reviewThreads": {"totalCount": len(p["threads"]), "nodes": [{"isResolved": t[2], "isOutdated": thread_more(t).get("outdated", False), "comments": {"totalCount": len(t[3]), "nodes": []}} for t in p["threads"]]},
         "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": p["rollup"], "contexts": {"nodes": checks}}}}]}}
 
 
@@ -73,8 +88,7 @@ def page(key):
     if not p:
         return {"data": {"repository": None}}
     c = lambda a, b, m: {"author": {"login": a}, "body": b, "createdAt": m}
-    ts = [{"isResolved": r, "isOutdated": False, "path": f, "line": l, "originalLine": l, "diffSide": "RIGHT",
-           "comments": {"totalCount": len(cs), "nodes": [c(*x) for x in cs]}} for f, l, r, cs in p["threads"]]
+    ts = [thread_node(i, t, c) for i, t in enumerate(p["threads"])]
     return {"data": {"repository": {"pullRequest": {
         "body": p["body"], "updatedAt": p["updated"], "headRefOid": p["head"], "author": {"login": "demo-dev", "name": "Demo Dev"},
         "latestOpinionatedReviews": reviews(p), "commits": {"nodes": [{"commit": {"oid": p["head"], "parents": {"totalCount": 0, "nodes": []}}}]},
@@ -148,12 +162,12 @@ elif args[:1] == ["api"] and len(args) > 1 and "graphql" not in args:
     elif m and m[3] == "/files":
         p = db.get(f"{m[1]}#{m[2]}")
         first = not re.search(r"[?&]page=([2-9])", path)
-        print(json.dumps([{"filename": f, "status": s, "patch": t, "additions": sum(l[:1] == "+" for l in t.split("\n")),
-                           "deletions": sum(l[:1] == "-" for l in t.split("\n"))} for f, s, t in p["files"]] if p and first else []))
+        print(json.dumps([{"filename": f, "status": s, "patch": t, "previous_filename": (more or [None])[0], "additions": sum(l[:1] == "+" for l in t.split("\n")),
+                           "deletions": sum(l[:1] == "-" for l in t.split("\n"))} for f, s, t, *more in p["files"]] if p and first else []))
     elif m and m[3] == "/comments" and "POST" in args:  # a review comment on a line
         d = dict(a.split("=", 1) for a in args if "=" in a)
         k = f"{m[1]}#{m[2]}"
-        change(k, threads=db[k]["threads"] + [[d["path"], int(d["line"]), False, [["demo-dev", d["body"], now()]]]])
+        change(k, threads=db[k]["threads"] + [[d["path"], int(d["line"]), False, [["demo-dev", d["body"], now()]], {"side": d.get("side", "RIGHT")}]])
         log("ok", "line comment")
         print("{}")
     elif (c := re.match(r"repos/([^/]+/[^/]+)/issues/(\d+)/comments$", path)) and "POST" in args:

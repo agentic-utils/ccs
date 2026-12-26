@@ -243,11 +243,11 @@ func TestPRPageResolvedThreadsKeepTheirPlace(t *testing.T) {
 		t.Fatalf("%s isn't on screen:\n%s", want, strip2(m.View()))
 	}
 	m = clickOn(t, m, want)
-	if !m.prScr.showResolved || pageRow(m, want) != at {
+	if pageRow(m, "three") < at || pageRow(m, want) != at {
 		t.Errorf("clicked on row %d, now %d:\n%s", at, pageRow(m, want), strip2(m.View()))
 	}
 	m = clickOn(t, m, want)
-	if m.prScr.showResolved || pageRow(m, want) != at {
+	if pageRow(m, "three") >= 0 || pageRow(m, want) != at {
 		t.Errorf("and folded again on row %d, now %d", at, pageRow(m, want))
 	}
 }

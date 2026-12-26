@@ -113,3 +113,5 @@ footer button { font: inherit; color: inherit; background: var(--panel); border:
 #divider:hover, #divider:active { background: var(--accent); opacity: .55; }
 #body { align-content: safe end; }
 #modal.sessionTabs { inset: 0; transform: none; max-width: none; max-height: none; border: 0; border-radius: 0; padding: 4px 8px; }
+
+#body [data-hit][aria-current="true"] { background: var(--accent); color: var(--bg); outline: 1px solid var(--fg); }

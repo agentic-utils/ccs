@@ -60,6 +60,8 @@ read_before: changing ^T B, web.go, webansi.go, webmenu.go or webui/
 - TestWebParity checks the terminal screen dispatch, popup inventory and chord hints. Add a browser check for each new surface. Give terminal-only exceptions a reason there and document them in docs/browser.md.
 - webTyping lets the same page continue typing into the review or filter it just opened. Enter with an approval note can open its confirmation. Sending a comment or answering a question still requires the new focus. A rejected batch reports an error above the footer.
 
+- Search uses the shared hit index at the browser’s own width. The page moves the marker even on `bodySame` and asks for more lines when the chosen hit is above the window. Ticks leave manual scrolling alone.
+
 ## Message box
 - An untouched empty textarea can receive a draft from another tab while focused. After a local edit, even deleting everything, focus protects the edit.
 - Count queued and active uploads per session from the paste or drop. Enter waits for another keypress so it cannot submit partial text. The image reply carries only the new marker because the draft may have changed and a command starts with the internal error prefix.

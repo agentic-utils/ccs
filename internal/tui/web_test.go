@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/agentic-utils/ccs/internal/sessions"
+	"github.com/agentic-utils/ccs/internal/transcript"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -1324,5 +1325,28 @@ func TestWebBoxUpload(t *testing.T) {
 	}
 	if !strings.Contains(string(webAppCSS), "footer .dim { opacity: .65; }") {
 		t.Error("footer hint needs at least 4.5:1 on light backgrounds")
+	}
+}
+
+func TestWebSearchHitMovesWithoutResendingBody(t *testing.T) {
+	conv := transcript.Conversation{SessionID: "example", Messages: []transcript.Message{
+		{Role: "user", Text: "find this"}, {Role: "assistant", Text: "find that"},
+	}}
+	m := initialModel(buildItems([]transcript.Conversation{conv}), "find", nil)
+	m.width, m.height = 120, 40
+	m.seekHit()
+	s := testWeb(t)
+	var sent webBodySent
+	page := func() webPage {
+		return s.page(m.webSnapshot(webSnapReq{force: true, paneCols: 60}), 60, webBodyLines, &sent)
+	}
+	first := page()
+	if !strings.Contains(strings.Join(first.Head, " "), "hit 2/2") || strings.Count(strings.Join(first.Body, " "), `data-hit=`) != 2 {
+		t.Fatalf("missing current hit or markers: %v", first.Head)
+	}
+	m.jumpHit(true)
+	next := page()
+	if !next.BodySame || next.Hit != 1 || first.Hit <= next.Hit || !strings.Contains(strings.Join(next.Head, " "), "hit 1/2") {
+		t.Fatalf("step should change the counter alone: %v", next.Head)
 	}
 }

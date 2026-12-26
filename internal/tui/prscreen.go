@@ -1365,8 +1365,21 @@ func (m *model) clickPRPane(x, y int) {
 	if sc == nil || sc.sel == "" {
 		return
 	}
+	x, row := x-m.prListWidth()-1, y-sideHead
+	if row == 0 {
+		// Focusing the pane pads the active tab. Hit-test the old layout.
+		tabs := ansi.Strip(ansi.Truncate(m.prViewTabs(), m.prPaneWidth()-2, "…"))
+		other := "diff"
+		if m.prDiffView {
+			other = "conversation"
+		}
+		sc.pane = true
+		if start := strings.Index(tabs, other); start >= 0 && x >= 1+start && x < 1+start+len(other) {
+			sc.settle = m.flipPRView()
+		}
+		return
+	}
 	sc.pane = true
-	x, row := x-m.prListWidth()-1, y-sideHead // row 0 is the pane's heading
 	if row < 1 || row > m.prBodyRows() {
 		return
 	}
@@ -1437,7 +1450,7 @@ func (m model) prScreenShortcuts() [][2]string {
 	if !sc.filtering {
 		out = append(out, [2]string{"", "reading the selected PR, from the list or the pane"})
 		add("drag", "copy text from the PR conversation or diff on release")
-		add(keyTab, "flip between its conversation and its diff")
+		add(keyTab, "switch views or click the conversation and diff tabs")
 		if sc.pane {
 			add("space b", "a page down / up")
 		}

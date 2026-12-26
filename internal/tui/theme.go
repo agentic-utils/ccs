@@ -44,7 +44,7 @@ var (
 	palOrange    = lipgloss.AdaptiveColor{Dark: "208", Light: "#b04800"}     // gauges and context past 80%
 	palBrightRed = lipgloss.AdaptiveColor{Dark: "196", Light: "160"}         // update errors
 	palWait      = lipgloss.AdaptiveColor{Dark: "201", Light: "126"}         // waiting on you (waitColour)
-	palAsked     = lipgloss.AdaptiveColor{Dark: "219", Light: "128"}         // asked something (askedColour)
+	palAsked     = lipgloss.AdaptiveColor{Dark: "213", Light: "128"}         // asked something (askedColour)
 	palTodo      = lipgloss.AdaptiveColor{Dark: "180", Light: "94"}          // todos (todoColour)
 	palBlocked   = lipgloss.AdaptiveColor{Dark: "136", Light: "94"}          // blocked list items (blockedColour)
 	palCode      = lipgloss.AdaptiveColor{Dark: "153", Light: "24"}          // inline code (codeSpanColour)

@@ -1723,7 +1723,7 @@ func sectionOf(state int) int {
 const (
 	doneColour  = "1;36"
 	waitColour  = "38;5;201"
-	askedColour = "38;5;219"
+	askedColour = "38;5;213"
 	stuckColour = "1;31"
 )
 

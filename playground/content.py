@@ -150,6 +150,69 @@ KINDS = {  # merge, review, rollup, failed, draft
     "auto": ("BLOCKED", "APPROVED", "PENDING", [], False), "merged": ("UNKNOWN", "APPROVED", "SUCCESS", [], False)}
 
 
+LONG_BODY = """Refunds were rounded per line, so a refund of many small lines could be a cent or two away from what was paid.
+
+## Why
+
+An order with 30 lines at 0.333 each was charged 9.99 and refunded 9.90. Support has been correcting these by hand, about four a week.
+
+## What changes
+
+- amounts stay as fractions until the refund is written
+- the total is rounded once, half to even
+- the lines carry the difference, on the largest line
+- the receipt shows the same figures as the refund
+
+## What stays the same
+
+1. refunds of a single line
+2. the format of the webhook
+3. anything refunded before today
+
+## How the difference is shared
+
+| lines | before | after |
+|---|---|---|
+| 1 | 9.99 | 9.99 |
+| 3 | 9.98 | 9.99 |
+| 30 | 9.90 | 9.99 |
+
+```python
+def refund_total(lines):
+    exact = sum(Fraction(line.amount) for line in lines)
+    return round_half_even(exact, places=2)
+```
+
+## Rolling it out
+
+- behind the `refund-rounding` flag, off at first
+- on for the demo shop for a day
+- then for everyone, with the old path kept for a week
+
+## Checked
+
+- a test for each row of the table above
+- a run over last month's made-up orders: 1,204 refunds, 31 differ, each by the cent that was missing
+- the receipt page by eye, in both themes
+
+The design is in [the notes on rounding](https://example.com/notes/rounding).
+"""
+
+
+def long_history():
+    """A few days of remarks, the newest a minute old."""
+    ask = ["Which way does a tie go?", "Is the flag read once per request?", "What happens to a refund that is half done when the flag changes?",
+           "Could the largest line be a discount?", "Does the receipt need a new template?", "Is 31 of 1,204 about what you expected?"]
+    say = ["Half to even, as the ledger does.", "Once, at the start, so one request never mixes the two.", "It keeps the way it started with; the choice is stored on the refund.",
+           "No, discounts are left out before the lines are ranked.\n\n- they are negative\n- so they would never be the largest anyway", "No, the figures come from the same place.",
+           "Yes. Most orders have fewer than three lines, and those were right already."]
+    out = []
+    for i in range(24):
+        out.append([["kim-example", "sam-example"][i % 2], ask[i % 6], 5000 - i * 200])
+        out.append(["demo-dev", say[i % 6], 4920 - i * 200])
+    return out + [["sam-example", "Read it again from the top: this is the last question I had. See https://example.com/notes/rounding too.", 1]]
+
+
 def pr_page(repo, title, kind):
     body = (f"{title}.\n\n## Why\n\nIt came up twice last week, and the workaround is easy to forget.\n\n## What changes\n\n"
             "- the behaviour is the same for everything else\n- a test covers the case that failed\n\n## Checked\n\nRan it by hand on staging, and the suite passes.")
@@ -160,6 +223,13 @@ def pr_page(repo, title, kind):
     threads = [["src/app.ts", 5, kind != "changes", [["kim-example", "Worth a comment on why this is sorted?", 60], ["demo-dev", "Added.", 45]]]]
     files = [["src/app.ts", "modified", "@@ -1,7 +1,9 @@\n import { load } from \"./load\";\n \n export function total(items) {\n-  return items.reduce((a, i) => a + i.price, 0);\n+  // sorted: float sums depend on the order\n+  const sorted = [...items].sort((a, b) => a.sku.localeCompare(b.sku));\n+  return sorted.reduce((a, i) => a + i.price, 0);\n }\n \n"],
              ["test/app.test.ts", "added", "@@ -0,0 +1,8 @@\n+import { total } from \"../src/app\";\n+\n+test(\"any order gives the same total\", () => {\n+  for (let i = 0; i < 100; i++) {\n+    expect(total(shuffle(ITEMS))).toBe(4200);\n+  }\n+});\n"]]
+    if title in ("Round refunds once, at the end", "Validate the sign-up form on blur"):  # a long history, the first with a long description too
+        comments = long_history()
+        reviews = [["kim-example", "COMMENTED", "Reads well. Two small things below.", 3000], ["sam-example", "COMMENTED", "Looked at the tests only.", 1500]]
+        threads += [["src/app.ts", 6, True, [["sam-example", "Is this a copy?", 2500], ["demo-dev", "Yes, so the caller's list keeps its order.", 2400]]],
+                    ["test/app.test.ts", 4, False, [["kim-example", "A hundred rounds is a lot for CI.", 2900], ["demo-dev", "It takes 3 ms.", 2800], ["kim-example", "Then keep it, but say so in a comment.", 30]]]]
+        if title.startswith("Round"):
+            body = LONG_BODY
     return body, comments, reviews, threads, files
 
 

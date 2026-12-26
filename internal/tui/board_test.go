@@ -179,7 +179,7 @@ func TestPRScreenSaysWhenTheWatcherKeepsIt(t *testing.T) {
 }
 
 // The selected PR's conversation shows with no Enter: its description
-// rendered, then the conversation in time order, resolved threads folded
+// rendered, then its activity, newest first, resolved threads folded
 // until t. Enter into the pane asks nothing for a page held current; r
 // there reads it again.
 func TestPRScreenShowsTheConversation(t *testing.T) {
@@ -201,8 +201,8 @@ func TestPRScreenShowsTheConversation(t *testing.T) {
 	if strings.Contains(v, "**widget**") || strings.Contains(v, "Old nit") || strings.Contains(v, "dave reviewed") {
 		t.Errorf("markdown rendered, the resolved thread folded, an empty review left out:\n%s", v)
 	}
-	if strings.Index(v, "erin") >= 0 || strings.Index(v, "Looks handy") > strings.Index(v, "Name this better") || strings.Index(v, "Name this better") > strings.Index(v, "Ship it") {
-		t.Errorf("in time order, the folded thread naming no one:\n%s", v)
+	if strings.Index(v, "erin") >= 0 || strings.Index(v, "Looks handy") < strings.Index(v, "Name this better") || strings.Index(v, "Name this better") < strings.Index(v, "Ship it") {
+		t.Errorf("newest first, the folded thread naming no one:\n%s", v)
 	}
 	m, _ = key(m, runes("t"))
 	if v := strip2(m.View()); !strings.Contains(v, "Old nit, fixed.") {

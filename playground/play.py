@@ -150,7 +150,10 @@ def fixtures():
             "merge_fails": "Head branch was modified. Review and try the merge again." if kind == "ready_fails" else "",
             "head": uuid.uuid4().hex + "00000000", "branch": re.sub(r"[^a-z0-9]+", "-", title.lower()),
             "created": iso(now() - timedelta(hours=rnd.uniform(1, 90))), "updated": iso(now() - timedelta(minutes=rnd.uniform(5, 300))),
-            "body": body, "comments": comments, "reviews": reviews, "threads": threads, "files": files}
+            "body": body, "files": files,
+            # said at a fixed time, as on GitHub: a read never moves it
+            "comments": [dated(c) for c in comments], "reviews": [dated(r) for r in reviews],
+            "threads": [[f, l, r, [dated(c) for c in cs]] for f, l, r, cs in threads]}
     write(os.path.join(HOME, "prs.json"), json.dumps(prs, indent=1))
     closed = history()
     live = {}
@@ -196,6 +199,11 @@ def fixtures():
         write(os.path.join(cwd_of(repo), "README.md"), f"# {repo}\n")
         git("init", "-q", "-b", "main"), git("add", "."), git("commit", "-q", "-m", "feat: first version")
     return live, prs
+
+
+def dated(said):
+    """said with its last field, minutes ago, as a time."""
+    return said[:-1] + [iso(now() - timedelta(minutes=said[-1]))]
 
 
 def pr_watch():

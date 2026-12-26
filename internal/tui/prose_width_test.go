@@ -149,7 +149,9 @@ func TestQuestionProseWidth(t *testing.T) {
 // TestPRPageProseWidth: ^G's description and comments use the same measure.
 func TestPRPageProseWidth(t *testing.T) {
 	var m model
-	lines := m.conversationLines(github.PRPage{Comments: []github.PRComment{{Author: "ana", Body: numbered("said", 60)}}}, 160)
+	var c prPageCache
+	m.drawActivity(&c, github.PRPage{Comments: []github.PRComment{{Author: "ana", Body: numbered("said", 60)}}}, 160)
+	lines := c.act
 	if w, n := widest(lines, "said"); n < 2 || w > proseEdge+3 {
 		t.Errorf("a comment: %d lines, the widest %d", n, w)
 	}

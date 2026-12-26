@@ -434,8 +434,10 @@ Key bindings:
                   --owner, your PRs elsewhere too, their checks not looked
                   up), the
                   selected one on the right as you move, no Enter needed:
-                  its details, description and conversation (comments,
-                  reviews, review threads, resolved ones folded until t),
+                  its details and description, which stay in view, over
+                  its comments, reviews and review threads, newest first
+                  (resolved ones folded until t; d opens a long
+                  description),
                   or with Tab its diff, every file in one stream. Its keys
                   are its own: ↑↓ (j/k) move, g/G first/last, / filters, s
                   puts the longest open first, r asks for the list again, Tab flips

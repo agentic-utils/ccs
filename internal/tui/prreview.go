@@ -206,6 +206,9 @@ func (m *model) applyPRReview(msg prReviewDoneMsg) tea.Cmd {
 	if m.prScr == nil {
 		return nil
 	}
+	if m.prScr.sel == p.URL {
+		m.prScr.follow = true // to the top, where it will be
+	}
 	return m.pageCmd(p.URL, true)
 }
 

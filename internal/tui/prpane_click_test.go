@@ -54,9 +54,9 @@ func TestClickInThePRPane(t *testing.T) {
 	}
 }
 
-func TestConvSummaryCountsOne(t *testing.T) {
+func TestActivitySummaryCountsOne(t *testing.T) {
 	p := github.PRPage{Reviews: make([]github.PRReview, 1), Threads: make([]github.PRThread, 1)}
-	if got := convSummary(p); got != "conversation · 0 comments · 1 review · 1 thread" {
+	if got := activitySummary(p); got != " · newest first · 0 comments · 1 review · 1 thread" {
 		t.Error(got)
 	}
 }

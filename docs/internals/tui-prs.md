@@ -115,7 +115,13 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 - ^X then M/D/C/O/S go through `prPopKey` as on ^O's PRs tab (`prRow` is `prScreen.sel` while it's open), ^O opens the PR, ^G closes from anywhere, ^T chords do nothing.
 - Selecting (see 1) puts both views at their top, shows the page saved on disk at once when none was read this run (`cachedPRPage`, `github.CachedPRPage`, no network), and `prRest` waits `previewDebounce` (`prSettledMsg`; `applyPRSettled` drops a wait for a PR the selection has left) before `prPaneFetch` (the page, and the files while the diff is shown; Enter and Tab fetch at once).
   - (1) `selectPR`, from `moveScreen`, `openPRScreen`, `seekPR` (^G in ^O opens on its highlighted PR, at once or when the answer lists it), `applyBoard`'s first row, and the mouse or ccs itself through `settle`, whose command `Update` starts
-- The page (`pageLines`, memoised in `prScreen.cache` by everything it's drawn from; `buildPageLines`): `prNotes`, the description through `renderBody`, then `conversationLines` (issue comments, reviews (a COMMENTED one with no body left out), review threads (`threadLines`, resolved folded to one line until t), sorted by time, `More*` counted as "on GitHub").
+- The conversation side is two sections (`prpage.go`, `pageView`): the title, facts and description on top, which stay, and the activity below. The keys scroll the activity (`prScreen.pageScroll`), or the description (`descScroll`) while d has it open (`descOpen`); the wheel scrolls the one under it.
+  - `pageParts` draws the page once into `prScreen.cache` (`buildPage`): facts in two columns where both fit whole (`factLines`), the description through `renderBody`, and `drawActivity`.
+  - The activity is issue comments, reviews (a COMMENTED one with no body left out) and review threads (`threadLines`, resolved folded to one line until t), newest first, a thread by its latest comment (`PRThread.LatestAt`). `More*`, all older, is counted at the end.
+  - The activity keeps two fifths of the rows and the description a third, more when the activity leaves some over. Where the facts and a few lines of description don't both fit, only the title and status are pinned and the other facts follow the description.
+  - `prSplit` keeps the line between the sections where it was first put for a PR and size, so facts that come and go never move it. A comment being written takes its rows from the activity.
+  - `keepPlace`: activity drawn again keeps the entry and line at its top (or on the clicked row, `prScreen.anchor`), and `newerThan` counts what came in above. Only a page asked for shows from its newest (`prScreen.follow`): a PR just selected, r at the top, your own post.
+  - The hint row reads `prScreen.descCut`, what the last layout found, since the layout needs the hint row's height.
 - The diff (`diffLines`, memoised in `prScreen.diffCache`, returning the lines and where each hunk and each file starts): every file in one stream, a `fileHeader` row each (`prFileStatus` letter, path, counts, a rule), its patch through `fileDiffLines` (see 1), a line too long for the pane wrapped (`wrapCode`, at most `diffWrapMax` rows)
   - (1) old/new line numbers from each hunk header, `hunkStart`
     - removed red, added green, headers cyan
@@ -128,14 +134,15 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 - The title row names `github.Backoff` while GitHub is refusing.
 - `prScreenShortcuts` is its ? help
 - While a review is written or a PR question is open, the mouse leaves the list and focus alone, so the PR on show stays the one it is about; the pane still scrolls.
-- `prScreenMouse` the wheel (the list under the pointer moves the selection, the pane scrolls), a click on a row (the list gets the keys) and a click on the pane (it gets them; `clickPRPane`: on a resolved thread's own line it does what t does, in the diff the cursor goes to the line)
+- `prScreenMouse` the wheel (the list under the pointer moves the selection, the pane scrolls), a click on a row (the list gets the keys) and a click on the pane (it gets them; `clickPRPane`: a link opens, on a resolved thread's own line it does what t does, in the diff the cursor goes to the line)
 - on the divider the wheel moves the list and a click does nothing.
 - An update restart doesn't restore it (`screenName` stays "list")
 
 ## What the PR screen reads from GitHub
 
 - `internal/github/prpage.go` - the PR screen's GitHub reads: `FetchPRPage` (see 1), `FetchPRFiles` (`ghPaged` over `pulls/N/files`, so through `ghGet`'s ETag cache, with patches) and `Backoff` (each resource `gh-limit.json` says ccs isn't asking, read only, never asking GitHub).
-  - (1) one GraphQL query, `prPageQuery`, for the body, 100 issue comments, reviews (pending ones dropped) and review threads with 50 comments each, the rest counted in `More*`
+  - (1) one GraphQL query, `prPageQuery`, for the body, the newest 100 issue comments, reviews (pending ones dropped) and review threads with 50 comments each, the older ones counted in `More*`
+    - `PRPage.Newest` says so: a page an older ccs saved held the oldest, so `CachedPRPage` gives one with `More*` back only with it
     - saved in `pr-pages/` beside the settings (`prPageFile`, kept `prPageKeep`, `prunePRPages`) and given back unasked when the caller's `updatedAt` matches and it isn't forced
     - a failed query returns the saved page with the error
 - Every string is cleaned with `transcript.CleanText` as it's read

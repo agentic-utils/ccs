@@ -4,7 +4,7 @@ ccs's PR queries and carries out merge, draft, close, review and comment on the
 made-up PRs, so what you do shows. Every call is logged in $HOME/logs/gh.log,
 and one it doesn't know fails loudly there."""
 import fcntl, json, os, re, sys
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 HOME = os.environ["HOME"]
 DB = os.path.join(HOME, "prs.json")
@@ -40,8 +40,8 @@ def die(msg, code=1):
     sys.exit(code)
 
 
-def ago(m):
-    return (datetime.now(timezone.utc) - timedelta(minutes=m)).strftime("%Y-%m-%dT%H:%M:%SZ")
+def now():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 db = load()
@@ -72,7 +72,7 @@ def page(key):
     p = db.get(key)
     if not p:
         return {"data": {"repository": None}}
-    c = lambda a, b, m: {"author": {"login": a}, "body": b, "createdAt": ago(m)}
+    c = lambda a, b, m: {"author": {"login": a}, "body": b, "createdAt": m}
     ts = [{"isResolved": r, "isOutdated": False, "path": f, "line": l, "originalLine": l, "diffSide": "RIGHT",
            "comments": {"totalCount": len(cs), "nodes": [c(*x) for x in cs]}} for f, l, r, cs in p["threads"]]
     return {"data": {"repository": {"pullRequest": {
@@ -80,7 +80,7 @@ def page(key):
         "latestOpinionatedReviews": reviews(p), "commits": {"nodes": [{"commit": {"oid": p["head"], "parents": {"totalCount": 0, "nodes": []}}}]},
         "comments": {"totalCount": len(p["comments"]), "nodes": [c(*x) for x in p["comments"]]},
         "reviews": {"totalCount": len(p["reviews"]), "nodes": [
-            {"author": {"login": a}, "state": s, "body": b, "submittedAt": ago(m)} for a, s, b, m in p["reviews"]]},
+            {"author": {"login": a}, "state": s, "body": b, "submittedAt": m} for a, s, b, m in p["reviews"]]},
         "reviewThreads": {"totalCount": len(ts), "nodes": ts}}}}}
 
 
@@ -125,10 +125,10 @@ elif args[:1] == ["pr"] and len(args) > 1:
     elif verb == "review":
         body = next((args[i + 1] for i, a in enumerate(args) if a in ("-b", "--body")), stdin)
         st = "APPROVED" if "--approve" in args or "-a" in args else "CHANGES_REQUESTED" if "--request-changes" in args or "-r" in args else "COMMENTED"
-        change(key, reviews=db[key]["reviews"] + [["demo-dev", st, body, 0]])
+        change(key, reviews=db[key]["reviews"] + [["demo-dev", st, body, now()]])
     elif verb == "comment":
         body = next((args[i + 1] for i, a in enumerate(args) if a in ("-b", "--body")), stdin)
-        change(key, comments=db[key]["comments"] + [["demo-dev", body, 0]])
+        change(key, comments=db[key]["comments"] + [["demo-dev", body, now()]])
     elif verb == "view":
         n = node(key)
         print(json.dumps(n))
@@ -150,6 +150,18 @@ elif args[:1] == ["api"] and len(args) > 1 and "graphql" not in args:
         first = not re.search(r"[?&]page=([2-9])", path)
         print(json.dumps([{"filename": f, "status": s, "patch": t, "additions": sum(l[:1] == "+" for l in t.split("\n")),
                            "deletions": sum(l[:1] == "-" for l in t.split("\n"))} for f, s, t in p["files"]] if p and first else []))
+    elif m and m[3] == "/comments" and "POST" in args:  # a review comment on a line
+        d = dict(a.split("=", 1) for a in args if "=" in a)
+        k = f"{m[1]}#{m[2]}"
+        change(k, threads=db[k]["threads"] + [[d["path"], int(d["line"]), False, [["demo-dev", d["body"], now()]]]])
+        log("ok", "line comment")
+        print("{}")
+    elif (c := re.match(r"repos/([^/]+/[^/]+)/issues/(\d+)/comments$", path)) and "POST" in args:
+        d = dict(a.split("=", 1) for a in args if "=" in a)
+        k = f"{c[1]}#{c[2]}"
+        change(k, comments=db[k]["comments"] + [["demo-dev", d["body"], now()]])
+        log("ok", "comment")
+        print("{}")
     elif m and m[3] == "/merge":
         merge(f"{m[1]}#{m[2]}", False)
         print(json.dumps({"merged": True}))
@@ -157,7 +169,7 @@ elif args[:1] == ["api"] and len(args) > 1 and "graphql" not in args:
         d = json.loads(stdin or "{}")
         d.update(a.split("=", 1) for a in args if "=" in a)
         k = f"{m[1]}#{m[2]}"
-        change(k, reviews=db[k]["reviews"] + [["demo-dev", {"APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED"}.get(d.get("event"), "COMMENTED"), d.get("body", ""), 0]])
+        change(k, reviews=db[k]["reviews"] + [["demo-dev", {"APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED"}.get(d.get("event"), "COMMENTED"), d.get("body", ""), now()]])
         log("ok", "review")
         print("{}")
     else:

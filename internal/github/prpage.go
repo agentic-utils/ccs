@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -67,7 +68,15 @@ type PRThread struct {
 	Resolved     bool        `json:"resolved,omitempty"`
 	Outdated     bool        `json:"outdated,omitempty"`
 	Comments     []PRComment `json:"comments"`
-	More         int         `json:"more,omitempty"` // comments not read
+	More         int         `json:"more,omitempty"` // older comments not read
+}
+
+// LatestAt is when the thread was last added to: its last comment's time.
+func (t PRThread) LatestAt() string {
+	if len(t.Comments) == 0 {
+		return ""
+	}
+	return t.Comments[len(t.Comments)-1].At
 }
 
 // At is when the thread began: its first comment's time.
@@ -80,12 +89,14 @@ func (t PRThread) At() string {
 
 // PRPage is what the PR screen shows of a PR beyond its record: its
 // description and conversation, as of Fetched, for the PR at UpdatedAt and
-// head Head. More* count what wasn't read (past prPageMax).
+// head Head. More* count what wasn't read (past prPageMax), all of it older;
+// Newest says so, since an older ccs saved the oldest instead.
 type PRPage struct {
 	AuthorName   string
 	Approvals    []PageApproval
 	OpinionsRead bool
 	Incomplete   bool
+	Newest       bool
 	URL          string      `json:"url"`
 	Author       string      `json:"author,omitempty"`
 	Body         string      `json:"body"`
@@ -105,6 +116,9 @@ func CachedPRPage(u string) (PRPage, bool) {
 	var p PRPage
 	b, err := os.ReadFile(prPageFile(u))
 	if err != nil || json.Unmarshal(b, &p) != nil || p.URL != u || !p.OpinionsRead {
+		return PRPage{}, false
+	}
+	if !p.Newest && (p.MoreComments+p.MoreReviews+p.MoreThreads > 0 || slices.ContainsFunc(p.Threads, func(t PRThread) bool { return t.More > 0 })) {
 		return PRPage{}, false
 	}
 	return p, true
@@ -133,12 +147,13 @@ func FetchPRPage(u, updatedAt string, force bool) (PRPage, error) {
 	return p, nil
 }
 
-// prPageQuery reads a PR's description and conversation in one query.
+// prPageQuery reads a PR's description and conversation in one query, the
+// newest of each list: the screen shows those first.
 const prPageQuery = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){` +
 	`body updatedAt headRefOid author{login ... on User{name}} latestOpinionatedReviews(first:100){totalCount nodes{author{login} state commit{oid}}} commits(last:50){nodes{commit{oid parents(first:2){totalCount nodes{oid}}}}} ` +
-	`comments(first:100){totalCount nodes{author{login} body createdAt}} ` +
-	`reviews(first:100){totalCount nodes{author{login} state body submittedAt}} ` +
-	`reviewThreads(first:100){totalCount nodes{isResolved isOutdated path line originalLine diffSide comments(first:50){totalCount nodes{author{login} body createdAt}}}}` +
+	`comments(last:100){totalCount nodes{author{login} body createdAt}} ` +
+	`reviews(last:100){totalCount nodes{author{login} state body submittedAt}} ` +
+	`reviewThreads(last:100){totalCount nodes{isResolved isOutdated path line originalLine diffSide comments(last:50){totalCount nodes{author{login} body createdAt}}}}` +
 	`}}}`
 
 type pageAuthor struct {
@@ -258,6 +273,7 @@ func parsePRPage(u string, out []byte, now time.Time) (PRPage, error) {
 		UpdatedAt: transcript.CleanText(pr.UpdatedAt),
 		Head:      transcript.CleanText(pr.HeadRefOid),
 		Fetched:   now,
+		Newest:    true,
 	}
 	if pr.Author != nil {
 		p.AuthorName = transcript.CleanText(pr.Author.Name)

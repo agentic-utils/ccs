@@ -83,6 +83,7 @@ var Registry = []Info{
 	{"tui.popup_tab", "^O then Tab, ←/→ or a click: switch tab"},
 	{"tui.all_prs", "^G: open the PR screen, every open PR of yours by readiness"},
 	{"tui.pr_page", "the PR screen: Tab to a PR's conversation (description and comments)"},
+	{"tui.pr_description", "the PR screen: d, open a long description"},
 	{"tui.pr_diff", "the PR screen: Tab (or n, ]) to a PR's diff, every file in one stream"},
 	{"tui.pr_screen_refresh", "the PR screen: r, read from GitHub again"},
 	{"tui.pr_approve", "the PR screen: a then y, approve the PR on GitHub"},

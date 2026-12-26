@@ -122,7 +122,7 @@ def merge(key, auto):
             change(key, auto=True)
             return log("ok", "auto-merge on")
         die(f"X Pull request {key} is not mergeable: the base branch policy prohibits the merge.")
-    change(key, state="MERGED", merged=ago(0))
+    change(key, state="MERGED", merged=now())
     log("ok", "merged")
 
 

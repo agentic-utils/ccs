@@ -66,7 +66,7 @@ read_before: changing ccs orchestrator, parents and children in the list, closed
 - A tree's open fold has no footer, its last closed session a `└` (only the list's own fold ends with `closedLine.footer`, `▴ hide N closed`, with ` · ^X C` when it is the selection's fold)
 - `foldTrees` moves a hidden row's lines to the last row kept only when their owner is kept (`shown`), so a hidden owner's lines go with it.
 - An open fold lists `foldPage` (20) closed sessions at first (`foldShownCount`, `m.foldShown`, not saved, dropped when the fold closes) and the rest are `hideClosed`
-- `revealFolds`, from `Update` whenever the selection or list changes, lists another page of every fold whose last row (the last row whose `listRow.in` chain names it) is in view with sessions still behind it (`closedLine.shown`; the heading, or the top fold's footer, says `S of N listed, more as you scroll`).
+- `revealFolds`, from `Update` whenever the selection or list changes, lists another page of every fold whose last row (the last row whose `listRow.in` chain names it) is in view with sessions still behind it (`closedLine.shown`; the heading, or the top fold's footer, says `N listed so far`).
 - `listStart` shows the lines after the list's last session (a footer) when it is selected.
 - The sticky heading: `stickyFold` is the innermost open fold the view's first row is inside (see 1), and `listView` (see 2) pins its heading on the top row (`stickyText`, `└ ▾ N closed · ^X C hide`) and returns the rest as `body`: the list below starts a row later (the selection's own top row stays put), `m.listTop` keeps `listStart`'s start so the pin never scrolls the list by itself, the scrollbar spans `body`, and a click on the pinned row closes that fold.
   - (1) `listRow.in` of that row, walking out through `closedLine.in` to the first open one
@@ -86,7 +86,7 @@ read_before: changing ccs orchestrator, parents and children in the list, closed
   - (3) guides two columns in, under its ▾
     - their `depth` stays the parent's plus one, so `parentRow` and Esc reach the real parent, never the line
     - `listItem.foldDepth` adds the indent outside the sidebar's tree, `nestPrefix`
-- an open fold listing only some says `N of M listed, more as you scroll` on its heading, and `revealFolds` lists more once its last row listed is in view
+- an open fold listing only some says `N listed so far` on its heading, and `revealFolds` lists more once its last row listed is in view
 - each row knows the innermost open fold it's listed in (`listItem.fold`, `listRow.in`, `closedLine.in` the next one out), which `stickyFold` pins
 - else a `└ ▸ N closed` line ends the branch and they are marked `hideClosed`
 - `foldTrees` moves hidden ones to `m.foldedAway` and carries an ancestor's line onto the last row shown.

@@ -438,7 +438,7 @@ func (m model) closedLineText(l closedLine) string {
 		if hint != "" {
 			hint += " · "
 		}
-		hint += fmt.Sprintf("%d of %d listed, more as you scroll", l.shown, l.n)
+		hint += fmt.Sprintf("%d listed so far", l.shown) // short enough for the default list
 	}
 	if l.top { // the list's own: no tree, so its ▸ sits where the rows' glyphs do
 		return m.foldLine("", label, hint)

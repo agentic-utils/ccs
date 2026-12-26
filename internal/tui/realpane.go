@@ -161,7 +161,7 @@ func (m *model) applyBorrow(msg borrowDoneMsg) {
 	}
 	if msg.err != nil {
 		state.LogActivity("real pane: %v", msg.err)
-		m.note("^T P: " + msg.err.Error())
+		m.note("Live session: " + msg.err.Error())
 	}
 	if m.listOnly() {
 		m.chatFocus, m.heldFocus = false, false
@@ -240,7 +240,7 @@ func (m model) focusBorrowedCmd() tea.Cmd {
 // toggleRealPane is ^T P.
 func (m *model) toggleRealPane() tea.Cmd {
 	if m.borrower == nil && !m.realPane {
-		m.note("^T P shows the real session beside the list when ccs runs in tmux, and this isn't tmux")
+		m.note("Showing a live session beside the list requires tmux")
 		return nil
 	}
 	m.realPane = !m.realPane

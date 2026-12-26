@@ -1,9 +1,11 @@
 package state
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 )
 
 // UpdateRecord changes the record at path under a flock on path.lock: v (a
@@ -18,8 +20,21 @@ func UpdateRecord(path string, v any, change func() bool) error {
 		return err
 	}
 	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		return err
+	// A suspended process can keep the lock indefinitely. Never run the
+	// callback on an unlocked or stale copy, even when the wait expires.
+	deadline := time.Now().Add(time.Second)
+	for {
+		err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			return err
+		}
+		if time.Until(deadline) <= 0 {
+			return &os.PathError{Op: "lock", Path: lock.Name(), Err: os.ErrDeadlineExceeded}
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	if err := ReadRecord(path, v); Unreadable(err) {
 		return err

@@ -945,7 +945,7 @@ type ToolUse struct {
 	Ts        string
 	Took      time.Duration
 	Runtime   time.Duration // recorded execution time ending at Ts, separate from turn ends
-	Failed    bool          // its result said it failed (agy's, which records it)
+	Failed    bool          // its result said it failed
 	// Ask, when set, is an AskUserQuestion call: conv.Asks[Ask-1]. Answer
 	// marks the entry its result added where it arrived, so the question and
 	// its answer are each drawn once and the preview only ever grows.
@@ -2254,6 +2254,7 @@ type codexPayload struct {
 		Type       string          `json:"type"`
 		Command    json.RawMessage `json:"command"`
 		Output     string          `json:"aggregated_output"`
+		Status     json.RawMessage `json:"status"`
 		DurationMs json.RawMessage `json:"duration_ms"`
 		Duration   json.RawMessage `json:"duration"`
 		// McpToolCall
@@ -2487,6 +2488,7 @@ func noteCodexTool(conv *Conversation, p codexPayload, ts string) {
 		}
 	}
 	if len(conv.Tools) > before {
+		conv.Tools[before].Failed = string(it.Status) == `"failed"`
 		conv.Tools[before].Runtime = executionTime(it.DurationMs, it.Duration)
 	}
 }

@@ -179,7 +179,7 @@ func TestStepsKeyAndClick(t *testing.T) {
 	if strings.Contains(strip2(strings.Join(m.previewLines(), "\n")), "steps") {
 		t.Fatal("initialModel shows every step")
 	}
-	m, _ = chordT(m, "s")
+	m, _ = useSetting(m, "s")
 	if !m.foldSteps || loadSettings().ShowSteps {
 		t.Fatal("^T S should fold the steps and save it")
 	}
@@ -228,7 +228,7 @@ func TestStepsKeyAndClick(t *testing.T) {
 		t.Error("a second click folds it again")
 	}
 
-	m, _ = chordT(m, "s")
+	m, _ = useSetting(m, "s")
 	if m.foldSteps || !loadSettings().ShowSteps {
 		t.Error("^T S again shows every step, saved")
 	}

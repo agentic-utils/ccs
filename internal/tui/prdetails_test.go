@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -51,7 +52,7 @@ func detailedPR() github.PRInfo {
 		BlockedBy: []string{"https://github.com/o/r/pull/5", "https://github.com/o/r/pull/6"}, ClosedAfter: []string{"https://github.com/o/r/pull/6"},
 		HeadRef: "feat/made-up", BaseRef: "main", AutoMerge: true, AutoMergeMethod: "squash", CreatedAt: created, UpdatedAt: created,
 		Watched: &github.WatchedPR{
-			URL: hubPR, Repo: "o/r", Number: 7, State: "open", Checks: "failing", Failing: []string{"lint", "unit tests"},
+			URL: hubPR, Repo: "o/r", Number: 7, State: "open", Checks: "failing", Failing: []string{"lint", "unit tests", "preview deploy"},
 			Optional: []string{"preview deploy"}, Review: "changes_requested", ReviewBy: []string{"rev-one"}, Threads: &threads,
 			Unanswered: map[string]int64{"t1": 1}, OpenedBy: &github.PRActor{Name: "builder", Session: "u"}, Origin: github.OriginLocal,
 			HeadRef: "feat/made-up", Base: "main", AutoMerge: true, AutoMergeMethod: "squash", CreatedAt: created, UpdatedAt: created,
@@ -78,7 +79,7 @@ func TestPRDetailsShowEachField(t *testing.T) {
 	for _, s := range []string{
 		"a made-up change with a title long enough to be cut on its one-line row, so only the details show all of it",
 		"o/r#7",
-		"status checks failing: lint, unit tests",
+		"status checks failing", "failing lint", "failing unit tests",
 		"optional failing preview deploy",
 		"threads 2 unresolved, 1 unanswered",
 		"review changes requested by rev-one",
@@ -168,4 +169,45 @@ func TestPRDetailsKeepTheActions(t *testing.T) {
 		t.Errorf("the claiming session selected: %q", id)
 	}
 
+}
+
+func TestFailedJobPane(t *testing.T) {
+	m := hubModel(t)
+	noGitHub(t, &m)
+	p := detailedPR()
+	p.Watched.Optional = []string{"lint"}
+	p.Watched.JobURLs = map[string]string{"unit tests": "https://example.org/job"}
+	m.prs[hubPR] = p
+	m = openPop(m)
+	lines := strings.Join(m.pageParts(80).facts, "\n")
+	if !strings.Contains(lines, "https://example.org/job") || !strings.Contains(lines, "optional failing") {
+		t.Fatal(lines)
+	}
+}
+
+func TestManyFailedJobsKeepActivity(t *testing.T) {
+	m := openPage(t, longPage(boardReady, 90, 60), 80, 24)
+	p := github.PRInfo{State: "OPEN", Checks: "FAILURE", JobURLs: map[string]string{}}
+	for i := range 50 {
+		name := fmt.Sprintf("build %d", i)
+		p.Failing = append(p.Failing, name)
+		p.JobURLs[name] = fmt.Sprintf("https://example.org/jobs/%d", i)
+	}
+	m.prs[boardReady] = p
+	m.prsGen++
+	if pageRow(m, "remark 60") < 0 || pageRow(m, "failing build 0") < 0 {
+		t.Fatal(strip2(m.View()))
+	}
+	m.prScreenKey("o", tea.KeyMsg{})
+	if m.prScr.jobs == nil {
+		t.Fatal("no job menu")
+	}
+	m.jobKey("down")
+	if m.prScr.jobs.at != 1 {
+		t.Fatal("expected first job")
+	}
+	p.JobURLs["build 0"] = "https://example.org/retry"
+	if _, cmd := m.jobKey("enter"); cmd != nil || m.prScr.jobs != nil {
+		t.Fatal("opened a changed link")
+	}
 }

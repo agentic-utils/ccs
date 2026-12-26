@@ -226,13 +226,17 @@ func TestUntrustedTextIsCleanedWhereItEnters(t *testing.T) {
 
 	t.Run("GitHub", func(t *testing.T) {
 		gh := filepath.Join(t.TempDir(), "gh")
-		answer := `{"data":{"p0":{"pullRequest":{"number":1,"title":"fix` + jsonPoison + `","state":"OPEN","isDraft":false,"mergeStateStatus":"BLOCKED","commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE","contexts":{"nodes":[{"name":"ci` + jsonPoison + `","conclusion":"FAILURE"},{"context":"deploy` + jsonPoison + `","state":"ERROR"}]}}}}]}}}}}`
+		answer := `{"data":{"p0":{"pullRequest":{"number":1,"title":"fix` + jsonPoison + `","state":"OPEN","isDraft":false,"mergeStateStatus":"BLOCKED","commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE","contexts":{"nodes":[{"name":"ci` + jsonPoison + `","detailsUrl":"https://example.org/ci` + jsonPoison + `","conclusion":"FAILURE"},{"context":"deploy` + jsonPoison + `","targetUrl":"https://example.org/job","state":"ERROR"}]}}}}]}}}}}`
 		os.WriteFile(gh, []byte("#!/bin/sh\ncat <<'EOF'\n"+answer+"\nEOF\n"), 0o755)
 		got, err := github.QueryPRs(gh, []string{prA})
 		if err != nil {
 			t.Fatal(err)
 		}
 		m := model{prs: got, width: 100}
+		jobs := got[prA].FailedJobs()
+		if len(jobs) != 2 || jobs[0].URL != "" || jobs[1].URL != "https://example.org/job" {
+			t.Fatal(jobs)
+		}
 		_, why := got[prA].Status()
 		for name, s := range map[string]string{"status": why, "PR line": m.prLine(prA), "^O row": m.prLinkText(prA)} {
 			if poisoned(s) {

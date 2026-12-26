@@ -742,7 +742,7 @@ func TestRemoteControlToggle(t *testing.T) {
 	t.Cleanup(func() { os.Remove(state.SettingsPath) })
 	m := initialModel([]listItem{{conv: transcript.Conversation{SessionID: "s"}}}, "", nil)
 	m.width, m.height = 200, 30
-	m, _ = chordT(m, "v")
+	m, _ = useSetting(m, "v")
 	if !m.rcOpen || m.remoteControl {
 		t.Fatal("^T V opens its popup and changes nothing yet")
 	}
@@ -757,7 +757,7 @@ func TestRemoteControlToggle(t *testing.T) {
 	if !state.RemoteControl() {
 		t.Error("a save of the list's own settings keeps remote_control")
 	}
-	m, _ = chordT(m, "v")
+	m, _ = useSetting(m, "v")
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("v")})
 	if m.remoteControl || state.RemoteControl() {
 		t.Error("again turns it off")

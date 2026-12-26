@@ -68,7 +68,7 @@ The full list of flags and keys is in [Usage](docs/usage.md).
 
 ## Features
 
-- Open settings with `Ctrl+T C` in the terminal or browser. Search by name with `/` and change a value with the arrow keys.
+- Open settings with `Ctrl+T C` in the terminal or browser. Search by name with `/`, change a value with ←/→ or press Space to compare the choices.
 - Search Claude Code, Codex and agy conversations side by side, with filters such as `is:waiting` and `pr:failing` ([Features](docs/features.md), [Usage](docs/usage.md))
 - Answer a session's questions and permission prompts from ccs, and message running sessions from its message box ([Keybindings](docs/usage.md#keybindings))
 - Start, close, restart and hand over named sessions in iTerm tabs or tmux windows, and triage the running ones ([Sessions](docs/sessions.md))

@@ -100,7 +100,7 @@ func drive(m model, cmd tea.Cmd) model {
 
 func TestRealPaneNeedsTmux(t *testing.T) {
 	m := chatModel(t) // no borrower: not in tmux
-	m, _ = chordT(m, "p")
+	m, _ = useSetting(m, "p")
 	if m.realPane {
 		t.Fatal("^T P turned on outside tmux")
 	}
@@ -111,7 +111,7 @@ func TestRealPaneNeedsTmux(t *testing.T) {
 
 func TestRealPaneBorrowsTheSelectedSession(t *testing.T) {
 	m, f := realPaneModel(t)
-	m, cmd := chordT(m, "p")
+	m, cmd := useSetting(m, "p")
 	if !m.realPane {
 		t.Fatal("^T P didn't turn the real pane on")
 	}
@@ -158,12 +158,12 @@ func TestRealPaneBorrowsTheSelectedSession(t *testing.T) {
 
 func TestRealPaneOffGivesItBack(t *testing.T) {
 	m, f := realPaneModel(t)
-	m, cmd := chordT(m, "p")
+	m, cmd := useSetting(m, "p")
 	m = drive(m, cmd)
 	if !m.listOnly() {
 		t.Fatal("not borrowed")
 	}
-	m, cmd = chordT(m, "p")
+	m, cmd = useSetting(m, "p")
 	m = drive(m, cmd)
 	if m.realPane || m.listOnly() || f.shown[len(f.shown)-1] != 0 {
 		t.Errorf("^T P off: realPane %v listOnly %v Show calls %v", m.realPane, m.listOnly(), f.shown)
@@ -188,7 +188,7 @@ func TestRealPaneSkipsSessionsItCantBorrow(t *testing.T) {
 // the preview header with no rule of its own (tmux's border is the rule).
 func TestRealPaneSplitsCCSsScreenAcrossThePanes(t *testing.T) {
 	m, f := realPaneModel(t)
-	m, cmd := chordT(m, "p")
+	m, cmd := useSetting(m, "p")
 	m = drive(m, cmd)
 	if !m.listOnly() {
 		t.Fatal("not borrowed")
@@ -233,7 +233,7 @@ func TestRealPaneChordHintFillsTheBand(t *testing.T) {
 	}{{"^T", tea.KeyCtrlT, chordTPairs}, {"^X", tea.KeyCtrlX, chordXPairs}} {
 		t.Run(c.name, func(t *testing.T) {
 			m, f := realPaneModel(t)
-			m, cmd := chordT(m, "p")
+			m, cmd := useSetting(m, "p")
 			m = drive(m, cmd)
 			if !m.paneShown() {
 				t.Fatal("not borrowed")
@@ -280,7 +280,7 @@ func TestRealPaneChordHintFillsTheBand(t *testing.T) {
 func TestRealPaneDetailsToggleResizesTheHeaderPane(t *testing.T) {
 	m, f := realPaneModel(t)
 	m.headerCollapsed = true
-	m, cmd := chordT(m, "p")
+	m, cmd := useSetting(m, "p")
 	m = drive(m, cmd)
 	if !m.paneShown() {
 		t.Fatal("not borrowed")
@@ -317,7 +317,7 @@ func TestRealPaneDetailsToggleResizesTheHeaderPane(t *testing.T) {
 // of its own, and only a scrollbar's thumb when it overflows.
 func TestRealPaneListDrawsNoDivider(t *testing.T) {
 	m, _ := realPaneModel(t)
-	m, cmd := chordT(m, "p")
+	m, cmd := useSetting(m, "p")
 	m = drive(m, cmd)
 	if !m.listOnly() {
 		t.Fatal("not borrowed")
@@ -331,10 +331,10 @@ func TestRealPaneListDrawsNoDivider(t *testing.T) {
 // show it, and one it does show says how to type in it.
 func TestRealPaneSaysWhyThereIsNone(t *testing.T) {
 	m, _ := realPaneModel(t)
-	m, cmd := chordT(m, "p")
+	m, cmd := useSetting(m, "p")
 	m = drive(m, cmd)
 	band := strip2(strings.Join(m.borrowBandLines(190), "\n"))
-	if !strings.Contains(band, "enter into its pane") || !strings.Contains(band, "^T P real pane on") {
+	if !strings.Contains(band, "enter into its pane") || !strings.Contains(band, "^T C real pane on") {
 		t.Errorf("shown: %q", band)
 	}
 	m.borrowShown = ""
@@ -347,7 +347,7 @@ func TestRealPaneSaysWhyThereIsNone(t *testing.T) {
 			m.cursor = i
 		}
 	}
-	if w := why(); !strings.Contains(w, "^T P can't show its pane: it isn't running: enter resumes it") {
+	if w := why(); !strings.Contains(w, "Can't show the live session: it isn't running: enter resumes it") {
 		t.Errorf("not running: %q", w)
 	}
 	m.filtered[m.cursor].conv.Kind = transcript.KindCodex

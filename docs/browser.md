@@ -2,7 +2,7 @@
 
 ## Use it in a browser on this Mac
 
-Press **Ctrl+T B** in ccs and choose **Open in browser**. To start the listener without opening a tab, choose **Turn on without opening**. The page controls the same ccs as the terminal. Selecting a row, answering a question or changing a setting affects both.
+Press **Ctrl+T C**, select **Browser on this Mac**, press Enter and choose **Open in browser**. To start the listener without opening a tab, choose **Turn on without opening**. The page controls the same ccs as the terminal. Selecting a row, answering a question or changing a setting affects both.
 
 ### Sessions and needs-you
 
@@ -18,13 +18,13 @@ Actions use your GitHub account. Press `c` to comment or reply, `x` to request c
 
 ### Layout and keys
 
-Drag the divider or press **Ctrl+T W** and use the arrows, then Enter. Double-click the divider or press `0` in resize mode to reset it. Sessions, PRs and needs-you share one saved adjustment from the default width. **Ctrl+T L** hides the main list. Use **theme** for light, dark or system colours. **keys** shows the current shortcuts. Some combinations are reserved by browsers, so use a clickable shortcut where available.
+Drag the divider or select **Settings → List width**, press Enter and use the arrows, then Enter. Double-click the divider or press `0` in resize mode to reset it. Sessions, PRs and needs-you share one saved adjustment from the default width. **Settings → Session list** hides the main list. Use **theme** for light, dark or system colours. **keys** shows the current shortcuts. Some combinations are reserved by browsers, so use a clickable shortcut where available.
 
-Opening or focusing a terminal tab still happens on the Mac. **Ctrl+T P** controls a real tmux pane, which stays in the terminal. The page cannot quit ccs. It reserves Ctrl+C for copying, so use the terminal for Ctrl+X Ctrl+C to interrupt a running turn.
+Opening or focusing a terminal tab still happens on the Mac. **Settings → Live session beside list** controls a real tmux pane, which stays in the terminal. The page cannot quit ccs. It reserves Ctrl+C for copying, so use the terminal for Ctrl+X Ctrl+C to interrupt a running turn.
 
 ### Access and shutdown
 
-The listener runs inside ccs on 127.0.0.1. Keep its secret link private. Requests must match the host, and writes also require a same-origin request and a CSRF token. The setting and link survive an update restart. Choose **Ctrl+T B** then **Turn off** to stop serving the page. Restart it from the terminal.
+The listener runs inside ccs on 127.0.0.1. Keep its secret link private. Requests must match the host, and writes also require a same-origin request and a CSRF token. The setting and link survive an update restart. Choose **Settings → Browser on this Mac** then **Turn off** to stop serving the page. Restart it from the terminal.
 
 ## Use it from your phone
 

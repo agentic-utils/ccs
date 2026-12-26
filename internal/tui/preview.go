@@ -2423,7 +2423,7 @@ func (m model) previewHeader(conv transcript.Conversation, query string) []strin
 	header := []string{m.headerSummary(conv, query, "")}
 	width := m.paneWidth() - len(detailIndent)
 	if why := m.noPaneWhy(conv); why != "" {
-		header = append(header, detailIndent+"\033[90m"+ansi.Truncate("^T P can't show its pane: "+why, width, "…")+"\033[0m")
+		header = append(header, detailIndent+"\033[90m"+ansi.Truncate("Can't show the live session: "+why, width, "…")+"\033[0m")
 	}
 	var rows []string
 	if m.headerCollapsed {

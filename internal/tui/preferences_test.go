@@ -11,8 +11,8 @@ import (
 )
 
 func TestPreferencesInventory(t *testing.T) {
-	seen := map[string]string{"key_layout": "migration notice", "open_closed": "per-session folds", "manual_update": "obsolete update flag", "sidebar_offset": "old width"}
-	for _, r := range preferenceRows() {
+	seen := map[string]string{"auto_focus_target": "part of auto-focus", "key_layout": "migration notice", "open_closed": "per-session folds", "manual_update": "obsolete update flag", "sidebar_offset": "old width"}
+	for _, r := range settingsRows {
 		if seen[r.id] != "" {
 			t.Fatal(r.id)
 		}
@@ -69,7 +69,7 @@ func TestPreferencesPersist(t *testing.T) {
 	m.width, m.height = 190, 53
 	m.borrower = &fakeBorrower{}
 	m.foldSteps, m.headerCollapsed = true, true
-	for _, row := range preferenceRows() {
+	for _, row := range settingsRows {
 		if row.change == nil {
 			continue
 		}
@@ -88,5 +88,85 @@ func TestPreferencesPersist(t *testing.T) {
 	}
 	if state.BinDays() != 31 || !state.WatchStreams() {
 		t.Fatal("lost raw preferences")
+	}
+}
+
+// useSetting exercises the compatibility shortcut and the action on its row.
+func useSetting(m model, letter string) (model, tea.Cmd) {
+	m, _ = chordT(m, letter)
+	if m.prefs == nil {
+		return m, nil
+	}
+	if strings.Contains("bvw", letter) {
+		return key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	}
+	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyRight})
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	return m, cmd
+}
+
+func TestSettingsChoices(t *testing.T) {
+	m := chatModel(t)
+	m.width, m.height = 80, 24
+	if len(chordTPairs) != 24 {
+		t.Fatal(chordTPairs)
+	}
+	for letter, id := range map[string]string{"a": "auto_focus", "b": "web", "i": "auto_update", "k": "restart_outdated", "l": "hide_sidebar", "p": "real_pane", "r": "notify", "s": "show_steps", "v": "remote_control", "w": "list_offset"} {
+		n, _ := chordT(m, letter)
+		if n.prefs == nil || n.prefs.rows()[n.prefs.cursor].id != id {
+			t.Fatal(letter)
+		}
+	}
+	for _, r := range settingsRows {
+		m.openPreferences(r.id)
+		before := r.value(m)
+		m, _ = key(m, tea.KeyMsg{Type: tea.KeySpace})
+		v := strip2(m.preferencesPopup())
+		if !m.prefs.choosing || !strings.Contains(v, r.name) || !strings.Contains(v, "* "+before) || len(strings.Split(v, "\n")) > 24 {
+			t.Errorf("%s: %s", r.id, v)
+		}
+		for _, k := range []tea.KeyType{tea.KeyDown, tea.KeySpace} {
+			m, _ = key(m, tea.KeyMsg{Type: k})
+		}
+		if m.prefs.choosing || before != r.value(m) {
+			t.Fatal(r.id)
+		}
+	}
+}
+
+func TestSettingsChoiceAppliesOnlyOnEnter(t *testing.T) {
+	m := chatModel(t)
+	old := state.SettingsPath
+	state.SettingsPath = t.TempDir() + "/settings.json"
+	t.Cleanup(func() { state.SettingsPath = old })
+	m.openPreferences("auto_focus")
+	for _, k := range []tea.KeyType{tea.KeySpace, tea.KeyDown, tea.KeyDown, tea.KeyEsc} {
+		m, _ = key(m, tea.KeyMsg{Type: k})
+	}
+	if m.autoFocus || m.prefs == nil || m.prefs.choosing {
+		t.Fatal("cancel changed focus or closed settings")
+	}
+	for _, k := range []tea.KeyType{tea.KeySpace, tea.KeyDown, tea.KeyDown, tea.KeyEnter} {
+		m, _ = key(m, tea.KeyMsg{Type: k})
+	}
+	if !m.autoFocus || m.focusNow() != focusTab || loadSettings().AutoFocusTarget != focusTab {
+		t.Fatal("tab choice not saved")
+	}
+	m.openPreferences("bin_days")
+	for _, k := range []tea.KeyType{tea.KeySpace, tea.KeyEnd, tea.KeyEnter} {
+		m, _ = key(m, tea.KeyMsg{Type: k})
+	}
+	if state.BinDays() != 36500 {
+		t.Fatal(state.BinDays())
+	}
+	for _, id := range []string{"web", "serve", "remote_control"} {
+		m.openPreferences(id)
+		for _, k := range []tea.KeyType{tea.KeySpace, tea.KeyDown, tea.KeyEnter} {
+			m, _ = key(m, tea.KeyMsg{Type: k})
+		}
+		if m.webOn || m.serve.Running || m.remoteControl || !(m.webMenuOpen || m.rcOpen) {
+			t.Fatal(id)
+		}
+		m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
 	}
 }

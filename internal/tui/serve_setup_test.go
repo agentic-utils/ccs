@@ -307,26 +307,36 @@ func resetPreview(t *testing.T) {
 // recorded before the wait for its link.
 func TestSetupPreviewQuitDuringStartup(t *testing.T) {
 	m, _ := setupModel(t)
+	ready := make(chan struct{})
+	finished := make(chan struct{})
 	stopped := make(chan struct{})
 	release := make(chan struct{})
 	old := runPreview
 	runPreview = func(args []string, started func(func(), <-chan struct{})) (string, error) {
 		started(func() { close(stopped) }, make(chan struct{}))
+		close(ready)
 		<-release // still waiting for its link
 		return "", errors.New("stopped")
 	}
 	resetPreview(t)
 	t.Cleanup(func() { runPreview = old })
 	_, cmd := key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("1")})
-	go cmd()
-	time.Sleep(20 * time.Millisecond)
+	go func() {
+		defer close(finished)
+		cmd()
+	}()
+	defer func() { close(release); <-finished }()
+	select {
+	case <-ready:
+	case <-finished:
+		t.Fatal("preview returned before registering the child")
+	}
 	stopPreview() // ccs quits
 	select {
 	case <-stopped:
 	case <-time.After(time.Second):
 		t.Fatal("a quit during startup left the child running")
 	}
-	close(release)
 
 	// A child that only starts after the quit is stopped at once.
 	late := false

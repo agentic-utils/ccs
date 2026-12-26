@@ -260,6 +260,7 @@ label.field{display:block;margin:14px 0 6px;font-weight:600}
 {{range .Rows}}<article class="card">
 <a href="{{.PR}}" rel="noopener noreferrer" target="_blank">{{.Repo}}#{{.Number}}{{with .Title}} · {{.}}{{end}}</a>
 <div>{{.Info.ShortStatus}}</div>
+{{range .Info.FailedJobs}}<div>{{if .URL}}<a href="{{.URL}}" rel="noopener noreferrer" target="_blank">{{.Name}}</a>{{else}}{{.Name}}{{end}}{{if .Optional}} (optional){{end}}</div>{{end}}
 {{range .OwnersDetail}}{{if .Session}}<a href="{{$.Base}}/session?id={{.Session}}">{{.Name}}</a>{{else}}{{.Name}}{{end}} {{else}}<span class="dim">No owner</span>{{end}}
 </article>{{end}}{{end}}{{template "foot"}}{{end}}
 

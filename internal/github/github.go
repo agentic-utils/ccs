@@ -38,15 +38,16 @@ import (
 
 // WatchedPR is what the watcher last saw of one PR.
 type WatchedPR struct {
-	URL     string   `json:"url"`
-	Repo    string   `json:"repo"` // owner/name
-	Number  int      `json:"number"`
-	Title   string   `json:"title"`
-	State   string   `json:"state"` // open, merged, closed
-	Head    string   `json:"head,omitempty"`
-	Draft   bool     `json:"draft,omitempty"`
-	Checks  string   `json:"checks,omitempty"` // success, pending, failing, none
-	Failing []string `json:"failing,omitempty"`
+	URL     string            `json:"url"`
+	Repo    string            `json:"repo"` // owner/name
+	Number  int               `json:"number"`
+	Title   string            `json:"title"`
+	State   string            `json:"state"` // open, merged, closed
+	Head    string            `json:"head,omitempty"`
+	Draft   bool              `json:"draft,omitempty"`
+	Checks  string            `json:"checks,omitempty"` // success, pending, failing, none
+	JobURLs map[string]string `json:"job_urls,omitempty"`
+	Failing []string          `json:"failing,omitempty"`
 	// ListedDraft is what the open search said of Draft when the pull was
 	// last read. Draft itself is the pull's answer: the search can go on
 	// listing a PR converted to draft (or back) as it was, with the same
@@ -1746,6 +1747,8 @@ func parseTime(s string) time.Time {
 // prDetails reads an open PR's head, draft, mergeability, checks and
 // reviews over REST.
 type checkRun struct {
+	DetailsURL string `json:"details_url"`
+	HTMLURL    string `json:"html_url"`
 	Name       string `json:"name"`
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion"`
@@ -1753,8 +1756,9 @@ type checkRun struct {
 }
 
 type commitStatus struct {
-	Context string `json:"context"`
-	State   string `json:"state"`
+	TargetURL string `json:"target_url"`
+	Context   string `json:"context"`
+	State     string `json:"state"`
 }
 
 type prReview struct {
@@ -1913,6 +1917,7 @@ func readPull(n *WatchedPR) error {
 // readChecks reads the head's check runs and commit statuses into n.
 func readChecks(n *WatchedPR) error {
 	base := "repos/" + n.Repo
+	n.JobURLs = nil
 	n.Failing, n.RequiredChecks, n.Optional, n.HasStatuses = nil, "", nil, false
 	var runs struct {
 		CheckRuns []checkRun `json:"check_runs"`
@@ -1945,6 +1950,7 @@ func readChecks(n *WatchedPR) error {
 		case c.Status != "completed":
 			pending, cs.pending = true, true
 		case failedCheck[strings.ToUpper(c.Conclusion)]:
+			keepJob(&n.JobURLs, c.Name, c.DetailsURL, c.HTMLURL)
 			n.Failing, cs.failed = append(n.Failing, transcript.CleanText(c.Name)), true
 		}
 		each = append(each, cs)
@@ -1957,6 +1963,7 @@ func readChecks(n *WatchedPR) error {
 		case "pending":
 			pending, cs.pending = true, true
 		case "failure", "error":
+			keepJob(&n.JobURLs, s.Context, s.TargetURL)
 			n.Failing, cs.failed = append(n.Failing, transcript.CleanText(s.Context)), true
 		}
 		each = append(each, cs)
@@ -4095,11 +4102,12 @@ type PRInfo struct {
 	Title      string
 	State      string // OPEN, MERGED, CLOSED
 	Draft      bool
-	MergeState string   // mergeStateStatus: CLEAN, UNSTABLE, BLOCKED, BEHIND, DIRTY, DRAFT, HAS_HOOKS, UNKNOWN
-	Review     string   // reviewDecision: APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED or ""
-	Checks     string   // the head commit's check rollup: SUCCESS, FAILURE, ERROR, PENDING, EXPECTED or ""
-	Failing    []string // the names of its failing checks, first seen first
-	Unresolved int      // its unresolved review threads (of the first 100)
+	MergeState string            // mergeStateStatus: CLEAN, UNSTABLE, BLOCKED, BEHIND, DIRTY, DRAFT, HAS_HOOKS, UNKNOWN
+	Review     string            // reviewDecision: APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED or ""
+	Checks     string            // the head commit's check rollup: SUCCESS, FAILURE, ERROR, PENDING, EXPECTED or ""
+	JobURLs    map[string]string `json:",omitempty"`
+	Failing    []string          // the names of its failing checks, first seen first
+	Unresolved int               // its unresolved review threads (of the first 100)
 	// Unanswered: those of Unresolved whose last comment isn't the
 	// operator's (answeredBy, operatorLogins): they need you; the rest wait
 	// on the reviewer to resolve them.
@@ -4512,7 +4520,7 @@ func queryPRs(gh string, urls []string, comments bool) (map[string]PRInfo, error
 	q.WriteString("query{viewer{login} ")
 	for i, u := range urls {
 		p := transcript.PRURL.FindStringSubmatch(u) // validated when parsed; owner and repo are [A-Za-z0-9_.-]
-		fmt.Fprintf(&q, `p%d:repository(owner:%q,name:%q){pullRequest(number:%s){number title state isDraft %s reviewDecision headRefOid headRefName baseRefName createdAt updatedAt autoMergeRequest{mergeMethod} latestOpinionatedReviews(first:30){nodes{state author{login} commit{oid}}} reviewThreads(first:100){totalCount nodes{%s}} commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:50){nodes{...on CheckRun{name conclusion startedAt} ...on StatusContext{context state}}}}}}}}}`, i, p[1], p[2], p[3], queueFields, threadNode)
+		fmt.Fprintf(&q, `p%d:repository(owner:%q,name:%q){pullRequest(number:%s){number title state isDraft %s reviewDecision headRefOid headRefName baseRefName createdAt updatedAt autoMergeRequest{mergeMethod} latestOpinionatedReviews(first:30){nodes{state author{login} commit{oid}}} reviewThreads(first:100){totalCount nodes{%s}} commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:50){nodes{...on CheckRun{name conclusion startedAt detailsUrl} ...on StatusContext{context state targetUrl}}}}}}}}}`, i, p[1], p[2], p[3], queueFields, threadNode)
 	}
 	q.WriteString("}")
 	if until, ok := limitedUntil("graphql", time.Now()); ok { // the shared backoff (ghCall)
@@ -4574,6 +4582,7 @@ func queryPRs(gh string, urls []string, comments bool) (map[string]PRInfo, error
 								State    string
 								Contexts struct {
 									Nodes []struct {
+										DetailsURL, TargetURL       string
 										Name, Conclusion, StartedAt string // a check run
 										Context, State              string // a commit status
 									}
@@ -4667,6 +4676,7 @@ func queryPRs(gh string, urls []string, comments bool) (map[string]PRInfo, error
 					name, failed = transcript.CleanText(c.Context), c.State == "FAILURE" || c.State == "ERROR"
 				}
 				if failed && name != "" && !slices.Contains(info.Failing, name) {
+					keepJob(&info.JobURLs, name, c.DetailsURL, c.TargetURL)
 					info.Failing = append(info.Failing, name)
 				}
 			}

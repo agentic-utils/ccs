@@ -555,7 +555,7 @@ func (m model) updatedPopup() string {
 	if len(m.changelog) > 0 {
 		body += m.changelogBlock() + "\n\n"
 	}
-	body += "\033[90m" + hints(keyEnter+"/"+keyEsc, "close", "^T I", "stop updating on its own") + "\033[0m"
+	body += "\033[90m" + hints(keyEnter+"/"+keyEsc, "close", "^T C", "update settings") + "\033[0m"
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(palAccent).

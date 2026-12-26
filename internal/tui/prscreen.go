@@ -71,6 +71,7 @@ const diffMaxLines = 4000
 
 // prScreen is the PR screen's state while it is open.
 type prScreen struct {
+	jobs         *jobMenu
 	typing       webTyping
 	sel          string // the selected PR's address
 	want         string // the PR to select once an answer lists it (seekPR), until another is selected
@@ -546,8 +547,8 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.quitting = true
 		return m, tea.Quit
 	}
-	if k == "^t w" { // the one ^T key this screen has; it leaves an open box or question as it is
-		m.startResize()
+	if k == "^t w" || k == "^t c" {
+		m.openPreferences("list_offset")
 		return m, nil
 	}
 	if sc.review != nil { // a review being written or asked about has the keys (prreview.go)
@@ -556,6 +557,9 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.prAsk != nil || (m.prMergesWait != nil && k == "esc") { // a question has the keys until answered
 		m, cmd, _ := m.prPopKey(k)
 		return m, cmd
+	}
+	if sc.jobs != nil {
+		return m.jobKey(k)
 	}
 	m.keySeen() // shown until the next key
 	if k == "ctrl+z" {
@@ -656,6 +660,10 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, m.sessionFromPR()
 	case "o":
 		if sc.sel != "" {
+			if items := m.jobTargets(); len(items) > 1 {
+				sc.jobs = &jobMenu{items: items}
+				return m, nil
+			}
 			stats.Record("tui.link_open", stats.Key)
 			return m, openLinkCmd(sc.sel)
 		}
@@ -1004,6 +1012,8 @@ func (m model) prScreenHints() string {
 		decisions = nil
 	}
 	switch {
+	case sc.jobs != nil:
+		pairs = []string{"↑↓", "choose", keyEnter, "open", keyEsc, "back"}
 	case sc.filtering:
 		pairs = []string{"type", "filter", keyEnter + "/" + keyEsc, "done"}
 	case m.needs != nil && m.needsNoSession() && sc.sel == "": // nothing listed
@@ -1019,6 +1029,9 @@ func (m model) prScreenHints() string {
 			pairs = []string{"↑↓", map[bool]string{true: "line", false: "scroll"}[m.prDiffView], "f", other}
 		} else {
 			pairs = []string{"↑↓", "move", "f", other, keyEnter, "into the " + here, "^D/^U", "scroll it"}
+		}
+		if len(m.jobTargets()) > 1 {
+			pairs = append([]string{"o", "PR or job"}, pairs...)
 		}
 		if m.prDiffView {
 			pairs = append(pairs, "n/p", "file", "]/[", "hunk")
@@ -1059,7 +1072,7 @@ func (m model) prScreenHints() string {
 		pairs = append(pairs, "c", "comment", keyEsc, "back")
 	}
 	if !sc.filtering {
-		pairs = slices.Insert(pairs, len(pairs)-2, "^T W", "width")
+		pairs = slices.Insert(pairs, len(pairs)-2, "^T C", "settings")
 	}
 	own := "^G"
 	if m.sessionScreen() {
@@ -1347,6 +1360,19 @@ func hunkStart(h string) (int, int) {
 // copies it, as over a conversation. A selection
 // moved here starts its rest from Update (settle).
 func (m model) prScreenMouse(msg tea.MouseMsg) model {
+	if menu := m.prScr.jobs; menu != nil {
+		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft && m.prAsk == nil {
+			lines := menu.lines(m.prPaneWidth(), m.sideRows())
+			row := msg.Y - sideHead
+			if row >= 1 && row < len(lines) && slices.Equal(menu.items, m.jobTargets()) {
+				if u := linkAt(lines[row], msg.X-m.prListWidth()-1); u != "" {
+					m.prScr.jobs = nil
+					m.prScr.settle = openLinkCmd(u)
+				}
+			}
+		}
+		return m
+	}
 	if m.sel.pressed {
 		switch msg.Action {
 		case tea.MouseActionMotion:
@@ -1527,7 +1553,7 @@ func (m model) prScreenShortcuts() [][2]string {
 		add("R", "resolve or reopen the selected thread (^Z undoes it)")
 	}
 	out = append(out, [2]string{"", "the list"})
-	add("^T W", widthHelp)
+	add("^T C", "settings including list width")
 	out = append(out, [2]string{"", "the selected PR"})
 	if !sc.filtering {
 		mark := "space"

@@ -24,6 +24,13 @@ func menuClock(t *testing.T) func(time.Duration) {
 // so its menu has the keys, past the first-appearance pause.
 func menuPane(t *testing.T, h mcp.HeldPrompt) (model, *[]heldCall, func(time.Duration)) {
 	t.Helper()
+	// Deliver the refresh from entering the pane without waiting a quarter
+	// of a second for each key in the exhaustive keyboard tests.
+	oldTimer := chatTimer
+	chatTimer = func(_ time.Duration, f func(time.Time) tea.Msg) tea.Cmd {
+		return func() tea.Msg { return f(heldNow()) }
+	}
+	defer func() { chatTimer = oldTimer }()
 	tick := menuClock(t)
 	m, calls, _ := paneModel(t, h)
 	m.showMenu(m.heldShown())
@@ -451,4 +458,14 @@ func TestPasteReachesTheMenusBoxes(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMenuPaneDoesNotWaitForRealRefresh(t *testing.T) {
+	old := chatTimer
+	defer func() { chatTimer = old }()
+	chatTimer = func(time.Duration, func(time.Time) tea.Msg) tea.Cmd {
+		t.Fatal("menu fixture scheduled a real refresh")
+		return nil
+	}
+	menuPane(t, colour())
 }

@@ -3452,7 +3452,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if !m.prompting() && !m.acctOpen {
-			if id, ok := map[string]string{"^t c": "", "^t a": "auto_focus", "^t r": "notify", "^t i": "auto_update", "^t k": "restart_outdated"}[k]; ok {
+			if id, ok := map[string]string{"^t c": "", "^t b": "web", "^t l": "hide_sidebar", "^t p": "real_pane", "^t s": "show_steps", "^t v": "remote_control", "^t w": "list_offset", "^t a": "auto_focus", "^t r": "notify", "^t i": "auto_update", "^t k": "restart_outdated"}[k]; ok {
 				m.openPreferences(id)
 				return m, nil
 			}
@@ -3460,26 +3460,6 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if k == "^x y" && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.copy_reply", stats.Key)
 			return m, m.copyReply()
-		}
-		if k == "^t s" && !m.prompting() && !m.acctOpen {
-			stats.Record("tui.show_steps", stats.Key)
-			m.helpOpen = false
-			m.toggleSteps()
-			return m, nil
-		}
-		if k == "^t l" && !m.prompting() && !m.acctOpen {
-			stats.Record("tui.hide_list", stats.Key)
-			m.toggleList()
-			return m, nil
-		}
-		if k == "^t w" && !m.prompting() && !m.acctOpen {
-			m.startResize()
-			return m, nil
-		}
-		if k == "^t p" && !m.prompting() && !m.acctOpen {
-			stats.Record("tui.real_pane", stats.Key)
-			m.helpOpen = false
-			return m, m.toggleRealPane()
 		}
 		if k == "^x f" && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.details", stats.Key)
@@ -3628,12 +3608,6 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.note("Recording a CPU profile: do what's slow, then ^T Q again")
 			return m, nil
 		}
-		if k == "^t b" && !m.prompting() && !m.acctOpen {
-			stats.Record("tui.web", stats.Key)
-			m.helpOpen = false
-			m.openWebMenu() // always the menu, on or off: nothing is applied by the key itself
-			return m, nil
-		}
 		if k == "^t n" && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.update_now", stats.Key)
 			m.helpOpen = false
@@ -3646,12 +3620,6 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.note("Looking for a newer ccs…")
 				return m, m.checkUpdateCmd(checkNow)
 			}
-			return m, nil
-		}
-		if k == "^t v" && !m.prompting() && !m.acctOpen {
-			stats.Record("tui.remote_control_popup", stats.Key)
-			m.helpOpen = false
-			m.rcOpen = true
 			return m, nil
 		}
 		if k == "^x p" && !m.prompting() && !m.acctOpen {
@@ -4567,22 +4535,9 @@ func (m model) shortcuts() [][2]string {
 	add(sessions.CanOpenTabs(), "^T O", "open the orchestrator, setting one up if there is none")
 	add(sessions.CanOpenTabs(), "^T J", "put the tabs of live sessions in list order (iTerm needs its Python API on)")
 	add(m.reorgBusy == "", "^T M", "move sessions into topics: Sonnet plans, you accept or drop it")
-	add(m.foldSteps, "^T S", "show each turn's steps in the preview; click a ▸ line for one turn")
-	add(!m.foldSteps, "^T S", "fold each turn's steps into one ▸ N steps line again")
-	add(!m.hideSidebar, "^T L", "hide the list, the preview taking the whole width (↑↓ still move)")
-	add(m.hideSidebar, "^T L", "show the list beside the preview again")
-	add(m.resizeRefusal() == "", "^T W", widthHelp)
-	add(!m.realPane && m.borrower != nil, "^T P", "show the selected session's real Claude Code pane beside the list, in place of the preview (tmux; Enter gives it the keys)")
-	add(m.realPane, "^T P", "back to ccs's own preview: the session's pane goes back to its window")
-	add(!m.webOn, "^T B", "the web UI, ccs in a browser on this Mac: open it, or turn it on")
-	add(m.webOn, "^T B", "the web UI, ccs in a browser on this Mac: open it, or turn it off")
-	add(!m.serve.Installed, "^T V W", "set up ccs serve: try it on this Mac now, or set it up for your phone")
-	add(m.serve.Installed && !m.serve.Running, "^T V W", "start ccs serve, the sessions in a browser (its launchd agent)")
-	add(m.serve.Running, "^T V W", "ccs serve's address and QR code; s stops it, e edits its setup")
 	add(m.checkLatest != nil, "^T N", "the newest ccs now: look for a newer release and install it, or restart into one installed already")
 	add(true, "^T D", "decisions: what you and agents chose in any session, and why")
 	add(true, "^T H", "what needs you, got stuck and got done while you were away")
-	add(true, "^T V", "Remote Control: on now in this or every running session, or at launch")
 	add(true, "^T C", "settings: find and change preferences")
 	add(true, paletteKey, "commands: find any action by typing, and run it")
 	add(m.profileStop == nil, "^T Q", "record a CPU profile, for when ccs feels slow")
@@ -4650,7 +4605,7 @@ func headerLine(width int, title string, toggles, pairs []string, keep int) stri
 // TestEveryChordHasAHint checks it.
 var (
 	chordXPairs = []string{switchLetter, "another agent", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "close", "N", "new", "O", "its tab", "P", "pin", "R", "restart", "S", "send now", "W", "hand over", "X", "prune", "Y", "copy reply", "^C", "interrupt"}
-	chordTPairs = []string{"B", "web UI", "C", "settings", "D", "decisions", "E", "use of Claude", "F", "commands", "H", "while away", "J", "tab order", "L", "list", "M", "topics", "N", "newest ccs", "O", "orchestrator", "P", "real pane", "Q", "profile", "S", "steps", "U", "account", "V", "remote, web", "W", "list width", "Z", "bin"}
+	chordTPairs = []string{"C", "settings", "D", "decisions", "E", "use of Claude", "F", "commands", "H", "while away", "J", "tab order", "M", "topics", "N", "newest ccs", "O", "orchestrator", "Q", "profile", "U", "account", "Z", "bin"}
 )
 
 // chordHint is the hint for a pending chord: its prefix, then what each
@@ -4662,7 +4617,7 @@ func (m model) chordHint(width int) []string {
 	if m.chordT {
 		prefix, what, pairs = "^T", "view, tools", chordTPairs
 		if m.prScr != nil && m.needs == nil { // the PR screen has no other
-			pairs = []string{"W", "list width"}
+			pairs = []string{"C", "settings"}
 		}
 	}
 	rows := []string{"  \033[1;36m" + prefix + "\033[0m \033[90m" + what + ":"}
@@ -5125,13 +5080,13 @@ func (m model) topRows(width int) []string {
 			toggles = append(toggles, m.outdatedToggle())
 		}
 		if m.serve.Running { // reachable from elsewhere
-			toggles = append(toggles, toggleHint("^T V W", "web", true))
+			toggles = append(toggles, toggleHint("^T C", "web", true))
 		}
 		if m.hideSidebar { // the way back; a shown list speaks for itself
-			toggles = append(toggles, toggleHint("^T L", "list", !m.hideSidebar))
+			toggles = append(toggles, toggleHint("^T C", "list", !m.hideSidebar))
 		}
 		if m.realPane { // on: say so, and how to go back to ccs's own view
-			toggles = append(toggles, toggleHint("^T P", "real pane", true))
+			toggles = append(toggles, toggleHint("^T C", "real pane", true))
 		}
 	}
 	title := fmt.Sprintf("\033[1;36mccs\033[0m \033[90m· coding cli sessions · %s%s\033[0m\033[33m%s\033[0m", state.Version, note, status)
@@ -5771,7 +5726,7 @@ type settings struct {
 // 3: interrupting a busy session moved from Esc in its message box to ^X Esc.
 // 4: interrupting moved again, from ^X Esc to ^X ^C (Ctrl held for both).
 // 5: needs you moved from ^T Y to ^Y, and putting back cut text from ^Y to Alt+Y.
-const keyLayout = 7
+const keyLayout = 8
 
 // keysMoved says, for each layout after the first (keysMoved[n-2] for
 // layout n), where the keys it moved went.
@@ -5782,6 +5737,7 @@ var keysMoved = []string{
 	"^Y lists what needs you (was ^T Y); in a text box, Alt+Y puts back what you cut (was ^Y)",
 	"^O shows session PRs, / filters, o opens the browser and f flips conversation and diff",
 	"^T C opens settings; ^X Y copies the last reply",
+	"^T C now includes list, steps, pane, browser and phone settings. Space shows choices",
 }
 
 // keysMovedNote is the grey note an install told about layout `from` sees

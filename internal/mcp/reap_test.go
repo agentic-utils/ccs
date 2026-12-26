@@ -296,3 +296,18 @@ func TestReapNeverClosesABranch(t *testing.T) {
 		}
 	}
 }
+
+func TestReapLeavesLongCodexTurn(t *testing.T) {
+	stubReap(t)
+	r := idleRow("worker")
+	r.Kind, r.PID = "codex", 123
+	path := t.TempDir() + "/turn"
+	data := `{"type":"event_msg","payload":{"type":"task_started"}}` + "\n" + strings.Repeat("{}\n", 100000)
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r.Status = sessions.CodexStat(path).Status
+	if reapBlock(r, newReapContext([]TriageRow{r}), 10*time.Minute) == "" {
+		t.Fatal("would close an active turn")
+	}
+}

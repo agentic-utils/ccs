@@ -164,7 +164,9 @@ read_before: changing any key, chord, hint, --help or ? popup entry
 ## The command palette (^T F)
 
 - `palette.go` - the command palette (^T F, `paletteKey`): a popup in `overPopups` that owns the keyboard (`paletteKeyMsg`, `paletteInput` an `editKey` box).
-- Its rows are `shortcuts()` (the ? help list, so one list and the same conditions) whose key `paletteSeq` can turn into key presses (^X/^T chords, ^R, ^L, ^O, ^F, ^S, ^Z, Ctrl+B, Tab, ⇧Tab, and `historyKeys`' Alt+←→ as a back row and a forward row; movement, typing and menu keys are left out), filtered by `transcript.QueryMatches` over what it does and its key
+- Its rows are `shortcuts()` (the ? help list, so one list and the same conditions) whose key `paletteSeq` can turn into key presses (^X/^T chords, ^R, ^L, ^O, ^F, ^S, ^Z, Ctrl+B, Tab, ⇧Tab, and `historyKeys`' Alt+←→ as a back row and a forward row; movement, typing and menu keys are left out)
+- `paletteNames` gives every action a short name (its row's first column, `paletteNameCols`) and the other words people would type for it (usage: quota, tokens). A new action needs an entry: `TestPaletteNamesEveryAction`
+- `paletteShown` filters by `transcript.QueryMatches` over all of it and the key, name matches first, then those words, then the description
 - `paletteRecent` (memory only, `paletteRecentMax`) puts recently run ones first.
 - Enter (`runPaletteRow`) closes it and replays the keys through `Update`, so an action runs exactly as its key does, y/n included
 - the palette has no action code of its own.

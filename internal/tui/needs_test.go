@@ -341,7 +341,7 @@ func TestNeedsEmpty(t *testing.T) {
 	m.applyStats(map[string]sessions.SessionStat{"held": {Status: "busy", Since: at}, "tab": {Status: "busy", Since: at},
 		"asked1": {Status: "busy", Since: at}, "asked2": {Status: "busy", Since: at}})
 	m, _ = chordT(m, "y")
-	if v := strip2(m.View()); len(m.needs.rows) != 0 || !strings.Contains(v, "Nothing needs you.") {
+	if v := strip2(m.View()); len(m.needs.rows) != 0 || !strings.Contains(v, "Nothing needs you.") || strings.Contains(v, "needs you nothing") || strings.Contains(v, "no PR selected") {
 		t.Fatalf("rows %v\n%s", needsKeys(m), v)
 	}
 	for _, k := range []tea.KeyMsg{{Type: tea.KeyEnter}, {Type: tea.KeyCtrlN}, {Type: tea.KeyUp}, {Type: tea.KeyRunes, Runes: []rune("d")}} {
@@ -495,6 +495,23 @@ func TestNeedsNoteHints(t *testing.T) {
 		line := strings.Join(strings.Fields(strip2(hints)), " ")
 		if !strings.Contains(line, "enter save note") || !strings.Contains(line, "esc cancel") {
 			t.Errorf("note editor footer: %q", line)
+		}
+	}
+}
+
+func TestNeedsEmptyFilterPane(t *testing.T) {
+	at := time.Now()
+	m, _ := openedNeeds(t, &at)
+	for _, r := range "/zzzz" {
+		m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+	}
+	if v := strip2(m.View()); !strings.Contains(v, "nothing matches") || strings.Contains(v, "no PR selected") {
+		t.Error("an unmatched session filter should only say nothing matches")
+	}
+	s := m.webSnapshot(webSnapReq{force: true, topCols: 165, listCols: 48, paneCols: 115, rows: 40})
+	for _, part := range s.screen.parts {
+		if strings.Contains(strings.Join(part.lines, ""), "no PR selected") {
+			t.Error("browser asks for a PR on an empty needs-you screen")
 		}
 	}
 }

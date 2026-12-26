@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"bytes"
 	"io"
 	"os"
 	"path/filepath"
@@ -51,21 +50,8 @@ func TestCommandFeature(t *testing.T) {
 	}
 }
 
-func TestPrintHelp(t *testing.T) {
-	// Just call it to ensure no panics - we can't easily test stdout
-	// but this at least ensures the function doesn't crash
-	printHelp()
-}
-
 func TestHelpTextListsEveryKey(t *testing.T) {
-	var buf bytes.Buffer
-	old := os.Stdout
-	r, w, _ := os.Pipe()
-	os.Stdout = w
-	printHelp()
-	w.Close()
-	os.Stdout = old
-	buf.ReadFrom(r)
+	help := helpText("")
 	keys := []string{"Ctrl+L", "?", "Tab", "Ctrl+R", "Ctrl+F", "Ctrl+G", "Single keys act now and leave nothing behind"}
 	// Every chord of both prefixes, as ccs's hint rows list them.
 	for prefix, pairs := range map[string][]string{"Ctrl+X ": chordXPairs, "Ctrl+T ": chordTPairs} {
@@ -78,7 +64,7 @@ func TestHelpTextListsEveryKey(t *testing.T) {
 		}
 	}
 	for _, k := range keys {
-		if !strings.Contains(buf.String(), k) {
+		if !strings.Contains(help, k) {
 			t.Errorf("--help should list %s", k)
 		}
 	}
@@ -87,14 +73,7 @@ func TestHelpTextListsEveryKey(t *testing.T) {
 // TestHelpNamesSubcommandFlags keeps --help's synopses in step with flags
 // the subcommands parse, which it has lagged before.
 func TestHelpNamesSubcommandFlags(t *testing.T) {
-	var buf bytes.Buffer
-	old := os.Stdout
-	r, w, _ := os.Pipe()
-	os.Stdout = w
-	printHelp()
-	w.Close()
-	os.Stdout = old
-	buf.ReadFrom(r)
+	help := helpText("")
 	for _, want := range []string{
 		"ccs close [--force | --handover] [--todos move|leave] [--timeout 2m] <name>",
 		"ccs restart [--force] [--account <slot>] [--timeout 2m] <name>",
@@ -106,11 +85,11 @@ func TestHelpNamesSubcommandFlags(t *testing.T) {
 		"StopFailure", "ConfigChange",
 		"out of date", // ccs hook status
 	} {
-		if !strings.Contains(buf.String(), want) {
+		if !strings.Contains(help, want) {
 			t.Errorf("--help should say %q", want)
 		}
 	}
-	if strings.Contains(buf.String(), "install|uninstall [--print]") {
+	if strings.Contains(help, "install|uninstall [--print]") {
 		t.Error("--help offers --print with uninstall, which prints the install text")
 	}
 }
@@ -162,5 +141,14 @@ func TestProfileChord(t *testing.T) {
 	}
 	if _, err := startProfile(filepath.Join(t.TempDir(), "missing", "cpu.out")); err == nil {
 		t.Error("an unwritable path is an error")
+	}
+}
+
+func TestFocusedCommandHelp(t *testing.T) {
+	for command, want := range map[string]string{"serve": "--preview", "hook": "ccs hook status", "mcp": "ccs mcp install"} {
+		got := helpText(command)
+		if !strings.HasPrefix(got, "Usage: ccs "+command+" ") || !strings.Contains(got, want) || strings.Contains(got, "ccs prune") {
+			t.Errorf("%s got %d lines of unrelated or incomplete help", command, strings.Count(got, "\n"))
+		}
 	}
 }

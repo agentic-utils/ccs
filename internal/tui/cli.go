@@ -44,8 +44,56 @@ func serveProfiles(role string) func() {
 	return stop
 }
 
-func printHelp() {
-	fmt.Printf(`ccs v%s - Coding CLI Sessions
+const serveHelp = `       ccs serve --host <h> --team <t> --aud <tag> --email <e> [--allow-write]
+                            the sessions as a web page, behind Cloudflare Access (docs/remote.md);
+                            ccs serve --preview [--allow-write] for the same pages on this Mac only;
+                            ccs serve install [its flags] | uninstall | start | stop | status | qr
+                            runs it as a launchd agent
+`
+
+const hookHelp = `       ccs hook install [--print] | uninstall   ccs's Claude Code hooks: PermissionRequest (while
+                            ccs serve --allow-write runs, prompts wait there to be answered),
+                            Stop (an orchestrator is told each time a session under it ends a turn;
+                            ccs hook child-notices on|off turns that off for one), StopFailure (the
+                            same when a turn ends on an API error), SessionStart
+                            (a new session's parent is recorded as it starts, however it was started)
+                            and PreToolUse (a session posting to a Slack thread, or reviewing or
+                            merging a PR, another running session claims is warned; never blocked)
+                            and ConfigChange (lets ccs hook install confirm each running session
+                            reloaded its settings; no restart is needed)
+       ccs hook install --agy [--print] | uninstall --agy   agy's hooks, in ~/.gemini/config/hooks.json:
+                            while ccs runs, agy's questions wait in ccs to be answered there (agy's
+                            tab shows them once ^X O sends them back, or ccs isn't running), and
+                            agy is told when messages wait in its read_messages inbox (before its
+                            next model call, or as its turn ends)
+       ccs hook install --codex [--print] | uninstall --codex   the same for Codex's questions, in
+                            ~/.codex/hooks.json (approve the new hook in codex's /hooks once)
+       ccs hook status     which of those are installed, missing or out of date, agy's
+                            included (exit 1 when any is missing or out of date)
+`
+
+const mcpHelp = `       ccs mcp [flags]      MCP server for Claude Code, Codex and agy (search earlier sessions,
+                            message other sessions); add with ccs mcp install
+       ccs mcp install --claude|--codex|--agy [--print]
+                            add the ccs MCP server through the agent's own mcp add;
+                            one already named ccs is left as it is
+`
+
+func helpText(command string) string {
+	var section string
+	switch command {
+	case "serve":
+		section = serveHelp
+	case "hook":
+		section = hookHelp
+	case "mcp":
+		section = mcpHelp
+	}
+	if section != "" {
+		return "Usage: " + strings.TrimLeft(section, " ")
+	}
+
+	return fmt.Sprintf(`ccs v%s - Coding CLI Sessions
 
 Search and resume Claude Code conversations, with Codex and agy sessions beside them.
 
@@ -140,36 +188,7 @@ Usage: ccs [filter] [-- claude-flags...]
                             work, merges, span
        ccs tree-stats [--days 30] [--json]   Running children per running parent from ccs
                             watch's snapshots: median, p90 and most, the suggested span and depth limit
-       ccs serve --host <h> --team <t> --aud <tag> --email <e> [--allow-write]
-                            the sessions as a web page, behind Cloudflare Access (docs/remote.md);
-                            ccs serve --preview [--allow-write] for the same pages on this Mac only;
-                            ccs serve install [its flags] | uninstall | start | stop | status | qr
-                            runs it as a launchd agent
-       ccs hook install [--print] | uninstall   ccs's Claude Code hooks: PermissionRequest (while
-                            ccs serve --allow-write runs, prompts wait there to be answered),
-                            Stop (an orchestrator is told each time a session under it ends a turn;
-                            ccs hook child-notices on|off turns that off for one), StopFailure (the
-                            same when a turn ends on an API error), SessionStart
-                            (a new session's parent is recorded as it starts, however it was started)
-                            and PreToolUse (a session posting to a Slack thread, or reviewing or
-                            merging a PR, another running session claims is warned; never blocked)
-                            and ConfigChange (lets ccs hook install confirm each running session
-                            reloaded its settings; no restart is needed)
-       ccs hook install --agy [--print] | uninstall --agy   agy's hooks, in ~/.gemini/config/hooks.json:
-                            while ccs runs, agy's questions wait in ccs to be answered there (agy's
-                            tab shows them once ^X O sends them back, or ccs isn't running), and
-                            agy is told when messages wait in its read_messages inbox (before its
-                            next model call, or as its turn ends)
-       ccs hook install --codex [--print] | uninstall --codex   the same for Codex's questions, in
-                            ~/.codex/hooks.json (approve the new hook in codex's /hooks once)
-       ccs hook status     which of those are installed, missing or out of date, agy's
-                            included (exit 1 when any is missing or out of date)
-       ccs mcp [flags]      MCP server for Claude Code, Codex and agy (search earlier sessions,
-                            message other sessions); add with ccs mcp install
-       ccs mcp install --claude|--codex|--agy [--print]
-                            add the ccs MCP server through the agent's own mcp add;
-                            one already named ccs is left as it is
-       ccs stats [--all] [--json]
+`+serveHelp+hookHelp+mcpHelp+`       ccs stats [--all] [--json]
                             How often you use each ccs feature, and how many you never
                             have (--all lists them);
                             recorded on this machine only (--off / --on, or CCS_NO_STATS=1)
@@ -615,7 +634,7 @@ func Main(v string) {
 
 	for _, arg := range args {
 		if arg == "-h" || arg == "--help" {
-			printHelp()
+			fmt.Print(helpText(args[0]))
 			return
 		}
 		if arg == "-v" || arg == "--version" {

@@ -192,7 +192,8 @@ func TestStepsKeyAndClick(t *testing.T) {
 		}
 	}
 
-	// A click anywhere on a fold line opens it, and keeps it on the same row.
+	// A click anywhere on a fold line opens it. The conversation fits the
+	// pane, so its last line stays put and what opened pushes the line up.
 	row := func() int {
 		for i, l := range strings.Split(m.renderPreview(m.filtered[m.cursor], m.previewRenderHeight()), "\n") {
 			if strings.Contains(strip2(l), "3 steps") {
@@ -211,14 +212,17 @@ func TestStepsKeyAndClick(t *testing.T) {
 		m = m.handleMouse(tea.MouseMsg{X: x, Y: top + r, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
 		m = m.handleMouse(tea.MouseMsg{X: x, Y: top + r, Button: tea.MouseButtonLeft, Action: tea.MouseActionRelease})
 	}
+	was := len(m.previewLines())
 	click()
 	got := strip2(strings.Join(m.previewLines(), "\n"))
 	if !strings.Contains(got, "3 steps ⌄") || !strings.Contains(got, "Looking at the code.") {
 		t.Fatalf("a click should open the fold:\n%s", got)
 	}
-	if now := row(); now != r {
-		t.Errorf("the opened fold line moved from row %d to %d", r, now)
+	opened := len(m.previewLines()) - was
+	if now := row(); now != r-opened {
+		t.Errorf("the opened fold line went from row %d to %d, want up by %d", r, now, opened)
 	}
+	r = row()
 	click()
 	if strings.Contains(strip2(strings.Join(m.previewLines(), "\n")), "Bash(ls src)") {
 		t.Error("a second click folds it again")

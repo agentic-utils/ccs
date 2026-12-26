@@ -713,6 +713,17 @@ func (m model) previewWindow(lines []string, rows int) (start, end, sticky int) 
 	return start, end, p
 }
 
+// previewLead is how many empty rows sit over a conversation too short to
+// fill rows rows, so its last line is right above the message box, where a
+// long one's is too and a growing one's stays. A search's results start at
+// the top.
+func (m model) previewLead(lines []string, rows int) int {
+	if len(lines) == 0 || m.previewQuery() != "" || len(m.filtered) == 0 || m.preview.above(m.filtered[m.cursor].conv) > 0 {
+		return 0
+	}
+	return max(rows-len(lines), 0)
+}
+
 // stickyAt is the first line of the last user message that starts above
 // line start, -1 when none does.
 func (m model) stickyAt(lines []string, start int) int {
@@ -2670,8 +2681,9 @@ func (m model) renderPreview(item listItem, height int) string {
 		}
 	}
 
-	// Combine header + scrolled messages
-	allLines := append(header, visibleMsgLines...)
+	// Combine header + the rows a short conversation leaves empty + scrolled messages
+	allLines := append(header, make([]string, m.previewLead(msgLines, msgHeight))...)
+	allLines = append(allLines, visibleMsgLines...)
 	return strings.Join(allLines, "\n")
 }
 

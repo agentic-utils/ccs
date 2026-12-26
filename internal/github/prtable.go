@@ -160,3 +160,6 @@ func (r PRsReport) textFor(w io.Writer) string {
 	}
 	return t
 }
+
+// OutputWidth returns the terminal columns available for a text report, or zero for full output.
+func OutputWidth(w io.Writer) int { return terminalWidth(w) }

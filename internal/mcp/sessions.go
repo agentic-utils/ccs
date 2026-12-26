@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/charmbracelet/x/ansi"
 	"io"
 	"slices"
 	"sort"
@@ -634,7 +635,7 @@ func RunSessions(args []string, stdout, stderr io.Writer, load func() ([]transcr
 		if *asJSON {
 			fmt.Fprintln(stdout, triageJSON(rows, *stallAfter))
 		} else {
-			fmt.Fprint(stdout, triageText(rows))
+			fmt.Fprint(stdout, sessionWidth(triageText(rows), github.OutputWidth(stdout)))
 		}
 		return 0
 	}
@@ -648,7 +649,7 @@ func RunSessions(args []string, stdout, stderr io.Writer, load func() ([]transcr
 		fmt.Fprintln(stdout, string(data))
 		return 0
 	}
-	fmt.Fprint(stdout, sessionsText(rows, now))
+	fmt.Fprint(stdout, sessionWidth(sessionsText(rows, now), github.OutputWidth(stdout)))
 	return 0
 }
 
@@ -660,4 +661,15 @@ func CopiesText(pid int, others []int) string {
 		extra[i] = strconv.Itoa(o)
 	}
 	return fmt.Sprintf("running %d times: ccs uses pid %d (the oldest); close the others (pid %s)", len(others)+1, pid, strings.Join(extra, ", "))
+}
+
+func sessionWidth(text string, width int) string {
+	if width <= 0 {
+		return text
+	}
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		lines[i] = ansi.Truncate(line, width, "…")
+	}
+	return strings.Join(lines, "\n")
 }

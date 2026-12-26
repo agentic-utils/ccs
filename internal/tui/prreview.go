@@ -48,6 +48,7 @@ func unsentKey(p github.ReviewPost) string {
 // prReviewDoneMsg is a review post's outcome.
 type prReviewDoneMsg struct {
 	post github.ReviewPost
+	info github.PRInfo
 	err  error
 }
 
@@ -216,7 +217,16 @@ func (m *model) postReviewCmd(p github.ReviewPost) tea.Cmd {
 		if err != nil {
 			return prReviewDoneMsg{post: p, err: err}, reviewFailed(p, err)
 		}
-		return prReviewDoneMsg{post: p}, reviewDone(p)
+		done := prReviewDoneMsg{post: p}
+		// The page and the PR status are separate reads. A watcher snapshot can
+		// predate this write, so ask GitHub directly for the new thread counts.
+		// A failed read must never turn a successful write into a retry.
+		switch p.Kind {
+		case github.ReviewResolve, github.ReviewReopen, github.ReviewReply, github.ReviewLine:
+			infos, _ := github.PRActLookup(p.URL)
+			done.info = infos[p.URL]
+		}
+		return done, reviewDone(p)
 	})
 }
 
@@ -274,6 +284,9 @@ func (m *model) applyPRReview(msg prReviewDoneMsg) tea.Cmd {
 		return nil
 	}
 	state.LogActivity("pr review: %s on %s posted", p.Kind, p.URL)
+	if msg.info.State != "" && !msg.info.Older(m.prs[p.URL]) {
+		m.takeActInfo(p.URL, msg.info)
+	}
 	m.prActNote, m.prActBad = reviewDone(p), false
 	if p.Kind == github.ReviewResolve || p.Kind == github.ReviewReopen {
 		inverse := p

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -14,6 +15,9 @@ import (
 // with err when it isn't nil.
 func stubReview(t *testing.T, err error) *[]github.ReviewPost {
 	t.Helper()
+	oldLookup := github.PRActLookup
+	github.PRActLookup = func(string) (map[string]github.PRInfo, error) { return nil, nil }
+	t.Cleanup(func() { github.PRActLookup = oldLookup })
 	old := postReview
 	var posts []github.ReviewPost
 	postReview = func(p github.ReviewPost) error {
@@ -316,5 +320,48 @@ func TestReviewQuotedReply(t *testing.T) {
 	m, _ = key(m, runes("c"))
 	if sc.review.box.Value() != "Thank you" {
 		t.Fatal("failed reply lost")
+	}
+}
+
+func TestReviewThreadCountsAfterResolveAndUndo(t *testing.T) {
+	stubBoard(t, false)
+	stubPage(t)
+	posts := stubReview(t, nil)
+	m := openBoardKey(t, listModel(t))
+	u := m.prScr.sel
+	p := m.prs[u]
+	p.Unresolved = 8
+	m.prs[u] = p
+	stale := p
+	stale.AsOf = time.Now().Add(-time.Minute)
+	github.PRActLookup = func(url string) (map[string]github.PRInfo, error) {
+		if (*posts)[len(*posts)-1].Kind == github.ReviewResolve {
+			p.Unresolved = 7
+		} else {
+			p.Unresolved = 8
+		}
+		return map[string]github.PRInfo{url: p}, nil
+	}
+	m.prScr.pane = true
+	m.prDiffView = true
+	th := &m.prPages[u].page.Threads[0]
+	th.ID, th.CanResolve = "T1", true
+	m.prScr.diffCache.threads = map[int]string{0: "T1"}
+	for i, k := range []tea.KeyMsg{runes("R"), {Type: tea.KeyCtrlZ}} {
+		var cmd tea.Cmd
+		m, cmd = key(m, k)
+		m = runAll(t, m, cmd)
+		stale.Unresolved = 8 - i
+		m.applyPRs(prDoneMsg{infos: map[string]github.PRInfo{u: stale}})
+		want := []string{"7", "8"}[i]
+		_, row := m.boardLines(github.PRRow{PR: u}, "", time.Now(), 140)
+		lines, _ := m.expandPR(linkItem{url: u}, prColumns{}, 140)
+		facts := strip2(strings.Join(m.pageParts(140).facts, " "))
+		if !strings.Contains(facts, "threads "+want+" unresolved") {
+			t.Errorf("wrong facts: %s", facts)
+		}
+		if !strings.Contains(strip2(row), want+" threads answered") || !strings.Contains(strip2(strings.Join(lines, " ")), want+" unresolved") {
+			t.Errorf("want %s, got %s %v", want, strip2(row), strip2(strings.Join(lines, " ")))
+		}
 	}
 }

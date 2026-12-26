@@ -28,7 +28,7 @@ func TestWebPRSnapshot(t *testing.T) {
 	}
 }
 
-func TestWebPRReadOnly(t *testing.T) {
+func TestWebPRWithoutFocusIsReadOnly(t *testing.T) {
 	for _, k := range []string{"a", "x", "c", "R", "ctrl+x", "ctrl+t", "ctrl+z", "y"} {
 		m := batchModel(t)
 		m.openPRScreen()
@@ -40,5 +40,81 @@ func TestWebPRReadOnly(t *testing.T) {
 		if _, cmd, handled := m.updateWeb(w); !handled || cmd != nil {
 			t.Errorf("%s reached terminal", k)
 		}
+	}
+}
+
+func TestWebApprovalRequiresDrawnQuestion(t *testing.T) {
+	stubBoard(t, false)
+	stubPage(t)
+	posts := stubReview(t, nil)
+	m := openBoardKey(t, listModel(t))
+	size := webSize{170, 50, 118, 42}
+	draw := func(want string) string {
+		s := m.webSnapshot(webSnapReq{force: true, topCols: 170, listCols: 50, paneCols: 118, rows: 42})
+		var lines []string
+		for _, p := range s.screen.parts {
+			lines = append(lines, p.lines...)
+		}
+		if !strings.Contains(strip2(strings.Join(lines, " ")), want) {
+			t.Fatalf("missing %s", want)
+		}
+		return s.screen.page(webPartsSent{}).Focus
+	}
+	seen := draw("")
+	press := func(k string) {
+		key, err := parseWebKey(k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, _ := m.Update(webKeyMsg{key: key, size: size, focus: seen})
+		m = res.(model)
+	}
+	press("a")
+	if m.prScr.review == nil {
+		t.Fatal("approval box missing")
+	}
+	press("enter")
+	if m.prScr.review.asking {
+		t.Fatal("unseen box accepted enter")
+	}
+	seen = draw("enter approve")
+	press("enter")
+	if !m.prScr.review.asking {
+		t.Fatal("missing confirmation")
+	}
+	press("y")
+	if m.prScr.review == nil {
+		t.Fatal("unseen confirmation accepted y")
+	}
+	seen = draw("y approve")
+	press("n")
+	if m.prScr.review.asking {
+		t.Fatal("could not cancel")
+	}
+	if len(*posts) != 0 {
+		t.Fatal("unexpected post")
+	}
+}
+
+func TestWebPRQuestionAndChord(t *testing.T) {
+	stubBoard(t, false)
+	stubPage(t)
+	m := openBoardKey(t, listModel(t))
+	snap := func() *webScreen {
+		return m.webSnapshot(webSnapReq{force: true, topCols: 170, listCols: 50, paneCols: 118, rows: 42}).screen
+	}
+	before := snap().focus
+	m.prActNote = "not posted"
+	m.chordX = true
+	chord := snap()
+	if chord.focus == before || !strings.Contains(strip2(strings.Join(chord.foot, " ")), "merge") {
+		t.Fatal(chord.foot)
+	}
+	m.chordX = false
+	m.prAsk = &prAsk{text: "Merge this example?"}
+	ask := snap()
+	foot := strip2(strings.Join(ask.foot, " "))
+	if ask.focus == before || !strings.Contains(foot, "Merge this example?") || !strings.Contains(foot, "n no") {
+		t.Fatal(foot)
 	}
 }

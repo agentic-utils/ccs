@@ -462,8 +462,9 @@ type (
 		reply                       chan *webSnap
 	}
 	webKeyMsg struct {
-		key  tea.KeyMsg
-		size webSize // the page it was pressed on
+		focus string
+		key   tea.KeyMsg
+		size  webSize // the page it was pressed on
 	}
 	webSelectMsg struct{ id string }
 	webFoldMsg   struct{ id string }
@@ -637,17 +638,17 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 	hidden := m.webHidden()
 	switch msg := msg.(type) {
 	case webKeyMsg:
+		if msg.focus != "" {
+			if m.needs != nil || msg.size.width == 0 || msg.size.rows == 0 || msg.focus != m.webFocus() {
+				return m, nil, true
+			}
+			return m, nil, false
+		}
 		if hidden == "" {
 			return m, nil, false
 		}
 		// Never route even the exit keys through a pending chord or question.
 		k := msg.key.String()
-		if m.webPRReader() && msg.size.width > 0 && msg.size.rows > 0 {
-			switch k {
-			case "enter", "up", "down", "left", "right", "j", "k", "h", "l", "pgup", "pgdown", "home", "end", "tab", "shift+tab", "ctrl+n", "ctrl+p", "ctrl+u", "ctrl+d", "[", "]", "{", "}", "n", "p", "d", "t", "b", "g", "G":
-				return m, nil, false
-			}
-		}
 		if k != "esc" && k != "ctrl+g" && k != "ctrl+y" {
 			return m, nil, true
 		}
@@ -1114,7 +1115,8 @@ func webBody(r *http.Request, v any) error {
 
 func (s *webServer) postKey(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		Keys []string `json:"keys"`
+		Keys  []string `json:"keys"`
+		Focus string   `json:"focus"`
 	}
 	if err := webBody(r, &b); err != nil || len(b.Keys) == 0 || len(b.Keys) > 8 {
 		http.Error(w, "bad request", http.StatusBadRequest)
@@ -1136,7 +1138,7 @@ func (s *webServer) postKey(w http.ResponseWriter, r *http.Request) {
 	}
 	size := webSizeOf(r.URL.Query())
 	for _, km := range msgs {
-		send(webKeyMsg{key: km, size: size})
+		send(webKeyMsg{key: km, size: size, focus: b.Focus})
 		// The key's name, never typed text: a letter is "a key".
 		name := km.String()
 		if km.Type == tea.KeyRunes {

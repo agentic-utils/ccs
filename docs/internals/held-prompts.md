@@ -79,7 +79,7 @@ read_before: changing how a permission prompt or question is held, drawn or answ
     - logged as auto-select
 - A question answered from ccs leaves that session's message box with the keys once it has gone from the pane (`chatAfter`/`chatAfterID`, `keepChatAfterAnswer`), unless the same session's next question is drawn first, whose menu takes them
 - moving the selection drops it.
-- Outcomes in `heldNote`, errors (ErrOutcomeUnknown as unknown, never failed) in `heldErr`.
+- Outcomes in `heldNote`, errors (ErrOutcomeUnknown as unknown, never failed) in `heldErr`. While one is on its way, `heldNote` says it is being sent (`answerHeldCmd`).
 - The pane is drawn inside the message box's frame (see 1), in Claude Code's menu style: `paneHeader` (see 2), `descLines` (descriptions dim, wrapped, indented, two lines then …; see 4), the highlighted option's preview (see 3) beside the options from `menuPreviewSide` (90) inner columns (`previewColumns`, `besideColumn`) and under them on a narrower pane (one dim line saying where it is when even a 3-row box won't fit), `cursorWindow` finding ❯ only at a row's start since a preview can hold one
   - (1) `heldBox`: the same rounded border, purple while it has the keys
     - `heldLimit` caps it at two thirds of the pane so the transcript keeps a third, `heldRoom` inside the borders, `heldInner` its text width

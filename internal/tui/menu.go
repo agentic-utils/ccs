@@ -529,8 +529,10 @@ func (m model) menuLines(h mcp.HeldPrompt, width int, active bool) []string {
 		lines = append(lines, "")
 	}
 	pick, confirm, send := "pick", "confirm", "send"
-	if len(qs) > 1 && mn.step == len(qs)-1 { // nothing is sent yet: the review comes next
-		pick, confirm, send = "review", "review", "review"
+	if len(qs) > 1 { // nothing is sent yet: the next question, or the review, comes first
+		if send = "next"; mn.step == len(qs)-1 {
+			pick, confirm, send = "review", "review", "review"
+		}
 	}
 	keys := []string{"↑↓", "move", keyEnter, pick}
 	if q.Multi {

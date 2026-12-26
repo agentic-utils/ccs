@@ -434,6 +434,7 @@ type model struct {
 	usage         usageState               // ^T E (usage.go): where the Claude allowance goes
 	needs         *needsScreen             // ^Y (needs.go): everything waiting on you, in the sidebar's place
 	prOldest      bool                     // the screen lists the longest open PR first in each group (s), kept while ccs runs
+	hitCur        int                      // the search hit ^] and ^\ are on (currentHit)
 	hitSought     string                   // the session and search seekHit last scrolled for
 	prDiffView    bool                     // the screen's right pane shows the diff, not the conversation (Tab), kept while ccs runs
 	prPosting     string                   // the PR a review post is running on (prreview.go)
@@ -4389,7 +4390,7 @@ func (m model) shortcuts() [][2]string {
 	add(len(m.filtered) > 1, "↑↓ ^P/N", "move through the list")
 	add(sel, "pgup/dn", "scroll the conversation (the mouse wheel too)")
 	add(sel, "shift+↑↓", "oldest / newest message (or click Jump to bottom)")
-	add(sel && m.hasFreeWords() && len(m.hitLines()) > 0, "^] ^\\", "jump to the next / previous search hit")
+	add(sel, "^] ^\\", "with a search typed: the next / previous hit in the conversation")
 	add(!m.chatFocus, "type", "search: words in any order, \"a phrase\", or a pattern (api.*|web)")
 	add(!m.chatFocus, "is: pr: in:", "narrow the search with filters: is:busy pr:ready age:<1d, -is:x not")
 	switch nested := sel && m.parentRow(m.cursor) >= 0; {

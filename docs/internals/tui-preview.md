@@ -99,7 +99,7 @@ read_before: changing how a conversation is drawn, folded, scrolled, selected or
 - The sticky prompt: the last user message whose `❯` row is above the top (see 1) is pinned as one row on the user's grey, cut with … (`stickyRow`), in a row the window gives up (`previewWindow` takes one line off the top, so the bottom stays where `previewScroll` puts it; `pointAt` maps the rows under it)
   - (1) `stickyAt`, over `promptStarts`, the rows starting `userBg` + `❯ `, worked out once per build in `previewCache.prompts`
     - none while a question is on the top two rows, which the pin would push off
-- never while a search is typed, since `jumpHit` puts a hit at the top.
+- never while a search is typed, since `jumpHit` can put a hit at the top.
 - Jump to bottom: while lines remain below the window, `withJumpBar` draws `Jump to bottom (shift+↓ or click) ↓` dim reverse over the right of the bottom row (shorter, then nothing, on a narrow pane; `jumpBarText`)
 - a click on it (`onJumpBar`, in `clickPreview`) or Shift+↓ goes to the newest message, Shift+↑ to the oldest (`tui.jump_bottom`, `tui.jump_top`).
 - Both are drawn from the cached lines only, so idle frames stay identical

@@ -332,6 +332,7 @@ func (m *model) seekHit() {
 	}
 	m.hitSought = key
 	hits := hitLinesIn(lines)
+	m.hitCur = len(hits) - 1
 	if len(hits) == 0 || m.previewScroll != 0 {
 		return
 	}
@@ -1391,8 +1392,22 @@ func skipLeadingANSI(l string) string {
 
 func (m model) hitLines() []int { return hitLinesIn(m.previewLines()) }
 
-// jumpHit scrolls the preview so the next (or previous) search hit is at the
-// top, wrapping round at either end.
+// currentHit is which of hits (their lines) ^] and ^\ step from, with lines
+// [start, end) on screen: the one last stepped to or sought, or, scrolled
+// out of view, the first in view. -1 when none is in view.
+func (m model) currentHit(hits []int, start, end int) int {
+	inView := func(i int) bool { return i >= 0 && i < len(hits) && hits[i] >= start && hits[i] < end }
+	if inView(m.hitCur) {
+		return m.hitCur
+	}
+	if i := sort.SearchInts(hits, start); inView(i) {
+		return i
+	}
+	return -1
+}
+
+// jumpHit steps to the next (or previous) search hit, wrapping round at
+// either end, and scrolls it to the top unless it's on screen already.
 func (m *model) jumpHit(next bool) {
 	if len(m.filtered) == 0 || !m.hasFreeWords() {
 		return
@@ -1403,29 +1418,21 @@ func (m *model) jumpHit(next bool) {
 		return
 	}
 	rows := m.previewMessageRows(m.filtered[m.cursor].conv)
-	top, _ := scrollWindow(len(lines), rows, m.previewScroll)
-	back := max(0, len(lines)-rows-top) // previewScroll as drawn (clamped)
-	scrollTo := func(line int) int { return min(max(len(lines)-rows-line, 0), m.maxPreviewScroll()) }
-	// Hits in jump order from the top line, wrapping; take the first that
-	// actually moves the view (near the end several hits share one position).
-	var order []int
-	if next {
-		i := sort.SearchInts(hits, top+1)
-		order = append(append(order, hits[i:]...), hits[:i]...)
-	} else {
-		i := sort.SearchInts(hits, top)
-		for j := i - 1; j >= 0; j-- {
-			order = append(order, hits[j])
-		}
-		for j := len(hits) - 1; j >= i; j-- {
-			order = append(order, hits[j])
-		}
+	start, end := scrollWindow(len(lines), rows, m.previewScroll)
+	to := m.currentHit(hits, start, end)
+	switch {
+	case to >= 0 && next:
+		to++
+	case to >= 0:
+		to--
+	case next:
+		to = sort.SearchInts(hits, end)
+	default:
+		to = sort.SearchInts(hits, start) - 1
 	}
-	for _, h := range order {
-		if s := scrollTo(h); s != back {
-			m.previewScroll = s
-			return
-		}
+	m.hitCur = (to + len(hits)) % len(hits)
+	if h := hits[m.hitCur]; h < start || h >= end {
+		m.previewScroll = min(max(len(lines)-rows-h, 0), m.maxPreviewScroll())
 	}
 }
 
@@ -2621,10 +2628,11 @@ func (m model) renderPreview(item listItem, height int) string {
 	if query != "" { // every frame: skip the scan when there can be no hits
 		hits = hitLinesIn(msgLines)
 	}
+	onHit := -1 // the current one's line
 	if len(hits) > 0 {
 		at := plural(len(hits), "hit") + ", none in view"
-		if i := sort.SearchInts(hits, start); i < len(hits) && hits[i] < end { // the first in view
-			at = fmt.Sprintf("hit %d/%d", i+1, len(hits))
+		if i := m.currentHit(hits, start, end); i >= 0 {
+			at, onHit = fmt.Sprintf("hit %d/%d", i+1, len(hits)), hits[i]
 		}
 		header[len(header)-1] += "  \033[90m" + at + " · ^] next ^\\ prev\033[0m"
 	}
@@ -2632,6 +2640,9 @@ func (m model) renderPreview(item listItem, height int) string {
 	visibleMsgLines = slices.Clone(visibleMsgLines) // the cache's lines stay bare
 	for i := range visibleMsgLines {
 		visibleMsgLines[i], _ = splitMark(visibleMsgLines[i])
+		if start+i == onHit { // reversed, so it stands out from the others without colour too
+			visibleMsgLines[i] = strings.Replace(visibleMsgLines[i], "▶", "\033[7m▶\033[27m", 1)
+		}
 		if a, b, ok := m.sel.selCols(start + i); ok && !m.sel.header {
 			visibleMsgLines[i] = highlightLine(visibleMsgLines[i], a, b)
 		}

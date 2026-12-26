@@ -14,6 +14,8 @@ read_before: changing how a conversation is drawn, folded, scrolled, selected or
 - `buildPreviewLines()` - with no search, the whole conversation (the TUI and the web page build a big one in parts, newest first: `previewLines()`)
 - with a search, the first/last two messages plus matches with one message of context, gaps marked.
 - `previewScroll` counts lines back from the newest message, so the preview opens (and any reset lands) at the latest message
+- a conversation too short for the pane has its empty rows on top (`previewLead`), so its last line is always the bottom row and a reply growing past the pane moves nothing
+  - not a search's results; `pointAt` counts them, and the web page lays itself out
 - `applyLive` shifts it by the lines added so a scrolled-back view stays still while new messages arrive
 
 ## Rendering a message

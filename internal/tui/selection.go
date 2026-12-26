@@ -92,7 +92,10 @@ func (m model) pointAt(x, y int) (selPoint, bool) {
 		return selPoint{}, false
 	}
 	start, _, sticky := m.previewWindow(lines, rows)
-	row := y - top
+	row := y - top - m.previewLead(lines, rows)
+	if row < 0 { // the empty rows over a short conversation: its start
+		return selPoint{}, true
+	}
 	if sticky >= 0 { // the pinned prompt takes the top row: it's the first line under it
 		row = max(row-1, 0)
 	}

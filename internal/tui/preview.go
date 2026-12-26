@@ -1666,10 +1666,12 @@ func dispRows(shown []linkItem, full [][]string) (disp, first []int, heads []str
 	return disp, first, heads
 }
 
-// groupHeading is the heading over l's group: the child's name in the lists'
-// colour, then dim whether it's closed and how many open items it has.
+// groupHeading is the heading over l's group: the session's name in the lists'
+// colour, then dim whether it's closed and how many open items it has. The
+// session's own group (from is "") is its name alone.
 func groupHeading(l linkItem) string {
-	return fmt.Sprintf("\033[%sm%s\033[90m%s · %d", todoColour, l.from, strings.TrimPrefix(l.group, l.from), l.groupN)
+	name := cmp.Or(l.from, l.group)
+	return fmt.Sprintf("\033[%sm%s\033[90m%s · %d", todoColour, name, strings.TrimPrefix(l.group, name), l.groupN)
 }
 
 // lines is how many screen rows shown[i] takes.

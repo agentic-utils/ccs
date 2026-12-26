@@ -315,3 +315,24 @@ func TestMarkWords(t *testing.T) {
 		}
 	}
 }
+
+// The tab's groups go by who decided last, the session's own named as its
+// workers' are, so today's are never under older ones.
+func TestDecisionsTabNewestGroupFirst(t *testing.T) {
+	order := func(m model) (froms, groups []string) {
+		m, cmd := key(m, tea.KeyMsg{Type: tea.KeyCtrlO})
+		m = ran(t, m, cmd)
+		for _, it := range m.linkTabs[tabDecisions].items {
+			groups, froms = append(groups, it.group), append(froms, it.from)
+		}
+		return froms, groups
+	}
+	froms, groups := order(decModel(t))
+	if len(groups) < 3 || groups[0] != "boss" || groups[len(groups)-1] != "worker" || froms[0] != "" {
+		t.Errorf("its own is the newest: %q from %q", groups, froms)
+	}
+	_, groups = order(decModel(t, decisions.Decision{ID: "new", Title: "Newest", By: decisions.ByAgent, Via: decisions.ViaLogged, At: time.Now().Add(time.Minute), Session: "worker", SessionID: "w"}))
+	if len(groups) < 4 || groups[0] != "worker" || groups[1] != "worker" || groups[2] != "boss" {
+		t.Errorf("a worker's is the newest: %q", groups)
+	}
+}

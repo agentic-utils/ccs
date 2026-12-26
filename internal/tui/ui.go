@@ -515,15 +515,14 @@ func (m model) listLayout() (listTop, listHeight, previewTop int) {
 	if m.listOnly() { // the title and search rows are in the band pane above
 		return 0, max(m.height, 1), 0
 	}
+	if m.needs != nil { // the needs-you list, and a session's pane, on the PR screen's rows
+		return sideHead, m.sideRows(), sideHead
+	}
 	sections := 1
 	if m.errorMsg != "" {
 		sections++
 	}
 	listTop = sections + 2 // the sidebar and the preview beside it, under title, sections, rule
-	if m.needs != nil {    // the needs-you list across the top, a rule, then the pane
-		listHeight = m.needsHeight()
-		return listTop, listHeight, listTop + listHeight + 1
-	}
 	return listTop, max(m.height-listTop, 1), listTop
 }
 
@@ -534,10 +533,22 @@ func (m model) sidebarWidth() int {
 	if m.listOnly() { // the session's own pane is beside ccs's: the list fills it, tmux's border its divider, its last column the scrollbar when it has one
 		return max(m.width-1, 1)
 	}
-	if m.needs != nil || m.hideSidebar && !m.searching() {
+	if m.needs != nil {
+		return m.prListWidth()
+	}
+	if m.hideSidebar && !m.searching() {
 		return 0
 	}
 	return sidebarSized(m.width, m.sidebarOffset)
+}
+
+// paneEnd is the screen row after the preview and its bottom pane's last: the
+// screen's end, or over the needs-you screen's hints.
+func (m model) paneEnd() int {
+	if m.needs != nil {
+		return sideHead + m.sideRows()
+	}
+	return m.height
 }
 
 // sidebarCols is the sidebar's default width on a terminal width wide: a
@@ -594,7 +605,7 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 	if m.binPop != nil {
 		return m.binMouse(msg)
 	}
-	if m.prScr != nil && !m.popupOpen() {
+	if m.prScr != nil && !m.popupOpen() && !m.sessionMouse(msg) {
 		return m.prScreenMouse(msg)
 	}
 	if m.helpOpen { // the wheel scrolls the shortcuts, nothing else reacts
@@ -658,9 +669,6 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 		}
 	}
 	listTop, listHeight, previewTop := m.listLayout()
-	if m.needs != nil && (msg.Y >= listTop && msg.Y < previewTop || m.needsNoSession()) {
-		return m.needsMouse(msg, listTop, listHeight)
-	}
 	paneX := 0 // where the preview's columns start
 	if sw := m.sidebarWidth(); sw > 0 {
 		paneX = sw + 1
@@ -686,15 +694,15 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 			m.chatFocus, m.heldFocus = false, false
 			return m
 		}
-		if h, _, held := m.selectedHeld(); held && m.chatRows() > 0 && msg.Y >= m.height-m.chatRows() && msg.X >= paneX { // the held prompt's pane
+		if h, _, held := m.selectedHeld(); held && m.chatRows() > 0 && msg.Y >= m.paneEnd()-m.chatRows() && msg.X >= paneX { // the held prompt's pane
 			m.focusHeldPane(h)
 			return m
 		}
-		if m.chatRows() > 0 && !m.boxHidden() && msg.Y >= m.height-3 && msg.X >= paneX { // the message box
+		if m.chatRows() > 0 && !m.boxHidden() && msg.Y >= m.paneEnd()-3 && msg.X >= paneX { // the message box
 			if !m.chatFocus {
 				stats.Record("tui.box", stats.Mouse)
 			}
-			m.chatFocus = true
+			m.focusChat()
 			return m
 		}
 		if onPreview && len(m.filtered) > 0 {
@@ -2118,7 +2126,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		n.heldFocus, n.heldAutoAt = false, time.Time{}
 	}
 	n.keepChatAfterAnswer()
+	n.syncSession()
 	n.autoSelect()
+	if n.prScr != nil && n.prScr.settle != nil { // the mouse, or ccs itself, moved the selection
+		cmd = tea.Batch(cmd, n.prScr.settle)
+		n.prScr.settle = nil
+	}
 	if n.needs == nil { // its rows select sessions, but going through them isn't going through the list
 		n.noteHistory(msg, n.textInput.Value() != queryBefore)
 	}
@@ -2940,10 +2953,6 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.MouseMsg:
 		m.lastMouse = time.Now()
 		m = m.handleMouse(msg)
-		if m.prScr != nil && m.prScr.settlePending { // a click or the wheel moved the PR screen's selection
-			m.prScr.settlePending = false
-			return m, m.prRest()
-		}
 		if m.acctPending {
 			m.acctPending = false
 			return m, m.acctListCmd()
@@ -3183,20 +3192,12 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		if m.prScr != nil && !m.popupOpen() { // the PR screen owns the keyboard (prscreen.go)
+		if m.prScr != nil && !m.popupOpen() && !m.prompting() && !m.needsPasses(k) { // the PR screen, and the needs-you one, own the keyboard (prscreen.go)
 			return m.prScreenKey(k, msg)
-		}
-		if m.needs != nil && !m.popupOpen() && !m.prompting() { // the needs-you screen's own keys (needs.go)
-			mm, cmd, done := m.needsKey(k, msg)
-			if done {
-				return mm, cmd
-			}
-			m = mm // text for a box out of focus has focused it
 		}
 		if k == needsChord && !m.prompting() && !m.acctOpen && (m.helpOpen || !m.popupOpen()) {
 			m.helpOpen = false
-			m.toggleNeeds()
-			return m, nil
+			return m, m.toggleNeeds()
 		}
 		if k == "^t e" && !m.prompting() && !m.acctOpen && !m.popupOpen() {
 			stats.Record("tui.usage", stats.Key)
@@ -4184,8 +4185,8 @@ func (m model) View() string {
 // drawView draws the frame View hands out.
 func (m model) drawView() string {
 	screen := m.viewScreen()
-	bandAbove := m.listOnly()                                                                        // the band pane draws the whole hint (borrowBandLines)
-	if rows := m.chordHint(m.width); m.chording() && len(rows) > 2 && !bandAbove && m.prScr == nil { // the rows the title and search rows had no room for
+	bandAbove := m.listOnly()                                                                       // the band pane draws the whole hint (borrowBandLines)
+	if rows := m.chordHint(m.width); m.chording() && len(rows) > 2 && !bandAbove && m.chordOver() { // the rows the title and search rows had no room for
 		lines := strings.Split(screen, "\n")
 		for i := 2; i < len(rows) && i < len(lines); i++ { // under the first two, in the title and search rows' places
 			lines[i] = rows[i]
@@ -4280,7 +4281,7 @@ func (m *model) keyboardBox() *textinput.Model {
 // keyboardOwned: a popup or form with no text box of its own has the
 // keyboard, so nothing typed or pasted may reach a box beneath it.
 func (m model) keyboardOwned() bool {
-	return m.prScr != nil || m.needs != nil && !m.chatFocus && !m.prompting() || slices.ContainsFunc(m.overPopups(), func(p popup) bool { return p.open })
+	return m.prScr != nil && !m.prompting() && !(m.needsSession() && m.prScr.pane) || slices.ContainsFunc(m.overPopups(), func(p popup) bool { return p.open })
 }
 
 // popupOver: a popup is drawn over the screen, so the keys are its own.
@@ -4351,11 +4352,11 @@ func (m model) shortcuts() [][2]string {
 		}
 		out = append(out, [2]string{"", title})
 	}
+	if m.needsSession() && !m.prScr.filtering {
+		return m.needsShortcuts()
+	}
 	if m.prScr != nil {
 		return m.prScreenShortcuts()
-	}
-	if m.needs != nil {
-		return m.needsShortcuts()
 	}
 	hasCswap := cswapPath() != ""
 	sel := len(m.filtered) > 0
@@ -4949,11 +4950,6 @@ func (m model) topRows(width int) []string {
 	}
 	if m.prompting() { // a prompt has the keys, and names them beside it
 		pairs, keep, toggles, restartOff = nil, 0, nil, -1
-	} else if m.needs != nil { // its own keys, with room for them
-		title, toggles = "\033[1;36mccs\033[0m\033[33m"+status+"\033[0m", nil
-		restartOff = -1
-		pairs = m.needsHints()
-		keep = 2 // back and help
 	} else if m.heldKeysActive() {
 		pairs, keep = []string{keyEsc, "back to the list", "keys:", "menu", "?", "help"}, 2 // Esc's hint goes first when it's narrow
 	} else if m.chatFocus {
@@ -4963,7 +4959,7 @@ func (m model) topRows(width int) []string {
 		}
 		pairs, keep = []string{keyEnter, send, keyEsc, "search", "pgup/dn", "scroll", "?", "help"}, 1 // ? opens help on an empty box, as on the search
 	}
-	if kept := pairs[max(len(pairs)-2*keep, 0):]; m.needs == nil && 2+ansi.StringWidth(title)+1+ansi.StringWidth(hints(kept...)) > width {
+	if kept := pairs[max(len(pairs)-2*keep, 0):]; 2+ansi.StringWidth(title)+1+ansi.StringWidth(hints(kept...)) > width {
 		// No room for it all: what is cut is the end, so what waits on you
 		// goes first, then the notes, without the tagline and version.
 		title = "\033[1;36mccs\033[0m\033[33m" + status + "\033[0m\033[90m" + note + "\033[0m"
@@ -5003,8 +4999,6 @@ func (m model) topRows(width int) []string {
 		sections = append(sections, m.todosQuestion())
 	} else if m.confirmSwitch != nil {
 		sections = append(sections, m.switchLine())
-	} else if m.needs != nil {
-		sections = append(sections, m.needsHeading(width))
 	} else {
 		prefix, usage, count := m.searchRowParts()
 		inputSection = prefix + usage + "\033[90m" + count + "\033[0m"
@@ -5025,7 +5019,7 @@ func (m model) topRows(width int) []string {
 }
 
 // viewScreen draws the current screen: the session list, or the PR
-// screen (^G, prscreen.go) while it's open.
+// screen (^G, prscreen.go) or needs-you screen (^Y, needs.go) while it's open.
 func (m model) viewScreen() string {
 	if m.width == 0 || m.height == 0 {
 		return "Loading..."
@@ -5048,10 +5042,6 @@ func (m model) viewScreen() string {
 		b.WriteString("\n")
 	}
 
-	if m.needs != nil {
-		b.WriteString(m.needsView())
-		return b.String()
-	}
 	b.WriteString(m.sidebarView())
 	return b.String()
 }

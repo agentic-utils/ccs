@@ -171,7 +171,7 @@ func TestFilterReturn(t *testing.T) {
 				m = next.(model)
 				active, row := m.linksNavigating, m.linksCursor
 				if tab == "board" {
-					active, row = m.prScr.navigating, m.prScreenCursor(m.prScreenRows())
+					active, row = m.prScr.navigating, m.screenCursor(m.screenRows())
 				}
 				if active != (want >= 0) || active && row != want || m.keyboardBox().Value() != value || m.keyboardBox().Position() != len(value) {
 					t.Fatalf("%v: browsing %v row %d filter %q, want row %d filter %q", k, active, row, m.keyboardBox().Value(), want, value)

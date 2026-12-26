@@ -3,7 +3,6 @@ package tui
 import (
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -16,36 +15,39 @@ import (
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
-// The needs-you screen (^Y, "you"): everything waiting on you in one list,
-// most pressing first (needsRows): questions and permission prompts, then
+// The needs-you screen (^Y): everything waiting on you in one list, most
+// pressing first (needsRows): questions and permission prompts, then
 // sessions whose last message asks something, then those a lapsed login
 // stopped (login.go) and the other stuck ones (stuck.go), all by Tab's own
 // rule (liveAttention), then PRs ready to merge and PRs that need work with no
-// running session on them. The list takes the sidebar's place, across the top
-// (listLayout, sidebarWidth), and what is under it is the list's own pane for
-// the row's session: its conversation and its held menu, read-only question
-// or message box, drawn and answered by the code that always does
-// (held.go, menu.go, chat.go), because moving to a session's row selects that
-// session. A PR's row shows its details and takes ^X M/D/C/O/S as ^G does
-// (practions.go); no session is selected as far as the pane and the keys go
-// (needsNoSession), and PRs are marked and merged together as there
-// (prbatch.go). They are the ones ccs watch's file already gave the PR screen
-// (m.board), so the screen asks GitHub nothing.
+// running session on them.
+//
+// It is the PR screen (prscreen.go) with other rows: m.prScr is open, and
+// m.needs beside it gives the list its rows (needsScreenRows). So the list,
+// its filter, its scrolling and the mouse, a PR's pane and all of its keys are
+// that screen's own. What is here is the rows, and the session rows' right
+// side, which is the main view's own pane (sessionPane): selecting such a row
+// selects its session, and the geometry the pane is drawn, clicked and
+// scrolled by (listLayout, sidebarWidth, paneEnd) says it is beside this list.
+// A session's pane has the keys once Enter or → gives them to it
+// (enterSession), as a PR's does; its keys are then the main view's
+// (needsPasses, held.go, menu.go, chat.go).
 //
 // The rows are worked out in Update (syncNeeds), only while the screen is
 // open, and never while drawing. A new one takes its place in the order, but
 // the row under the cursor stays on its line: the list scrolls instead. Once
-// the row under the cursor is dealt with, the next one is selected behind
-// heldGuard, so a key still being typed never answers it; while you are in
+// the row under the cursor is dealt with, the next one is selected, the list
+// has the keys, and heldGuard drops a key still being typed; while you are in
 // the middle of something on it (needsHold) it stays, marked done.
 
-// needsScreen is the screen's state; nil while it's closed.
+// needsScreen is what the screen has beyond the PR screen's own state; nil
+// while it's closed.
 type needsScreen struct {
 	rows    []needsRow
 	sel     string    // the row under the cursor, by key
-	top     int       // the first row in view
 	back    string    // the session selected when it opened: Esc goes back to it
-	movedAt time.Time // when ccs, not you, last moved the cursor: keys wait (needsGuard)
+	inFor   string    // the held prompt whose menu was given the keys, "" for the message box
+	movedAt time.Time // when ccs, not you, last moved the cursor or the keys: keys wait (needsGuard)
 	minute  int64     // the minute the rows were last worked out in
 	note    string    // what became of the last row, until the next key
 }
@@ -148,17 +150,42 @@ func (m *model) needsRows() []needsRow {
 	return out
 }
 
-// needsPRs is the rows that are PRs, for marking.
-func (m model) needsPRs() []linkItem {
-	var out []linkItem
-	if m.needs != nil {
-		for _, r := range m.needs.rows {
-			if r.URL != "" && !r.done {
-				out = append(out, linkItem{url: r.URL})
-			}
-		}
+// needsHeads are the groups' headings in the list, and needsSays what a
+// session's row says before how long.
+var (
+	needsHeads = [needsGroups]string{needsQuestion: "waiting", needsAsked: "asked you", needsLogin: "login lapsed", needsHalted: "stuck",
+		needsMerge: "PRs to merge", needsStuck: "PRs with no session"}
+	needsSays = [needsGroups]string{needsQuestion: "waiting", needsAsked: "asked", needsLogin: "stopped", needsHalted: "stuck"}
+)
+
+// needsScreenRows is the screen's rows (allScreenRows).
+func (m model) needsScreenRows() []screenRow {
+	out := make([]screenRow, len(m.needs.rows))
+	for i := range m.needs.rows {
+		r := &m.needs.rows[i]
+		out[i] = screenRow{key: r.Key(), url: r.URL, section: needsHeads[r.Group], needs: r}
 	}
 	return out
+}
+
+// needsLines is a session's row, two lines width wide as a PR's is: what is
+// wanted, then whose it is and for how long.
+func needsLines(r needsRow, now time.Time, width int) (string, string) {
+	mark, colour, text := r.mark, r.colour, r.Text
+	if r.done {
+		mark, colour, text = "·", "90", "dealt with · "+text
+	}
+	says := needsSays[r.Group]
+	if !r.Since.IsZero() {
+		if age := strings.TrimSuffix(transcript.FormatAgo(r.Since.UTC().Format(time.RFC3339), now), " ago"); age == "now" {
+			says = "just now" // the heading says what
+		} else {
+			says = strings.TrimSpace(says + " " + age)
+		}
+	}
+	room := max(width-ansi.StringWidth(says)-1, 8) // at the right edge as a PR's age is, and never what's cut
+	return ansi.Truncate("\033["+colour+"m"+mark+"\033[0m "+text, width, "…"),
+		ansi.Truncate(github.PadTo(ansi.Truncate("  \033[90m"+r.Name, room, "…"), room)+" \033["+strings.TrimPrefix(colour, "1;")+"m"+says, width, "…") + "\033[0m"
 }
 
 // needsAt is the index of the row under the cursor, -1 for none.
@@ -185,16 +212,44 @@ func (m model) needsNoSession() bool {
 	return !ok || r.ID == ""
 }
 
+// needsSession: the row under the needs-you screen's cursor is a session's,
+// so the right side is the main view's pane for it.
+func (m model) needsSession() bool { return m.needs != nil && !m.needsNoSession() }
+
+// screenCovers: the PR screen, or a PR's row on the needs-you screen, is in
+// the place of the selected session's pane.
+func (m model) screenCovers() bool { return m.prScr != nil && !m.needsSession() }
+
+// chordOver: a pending chord's keys are drawn over the title and what is under
+// it, as over the list; a PR's ^X keys are in the hints at the bottom instead.
+func (m model) chordOver() bool {
+	return m.prScr == nil || m.needs != nil && (m.chordT || m.needsSession())
+}
+
+// sessionMouse: the mouse is on a session's pane on the needs-you screen, or
+// dragging a selection from it, so it is the main view's (handleMouse).
+func (m model) sessionMouse(msg tea.MouseMsg) bool {
+	return m.needs != nil && m.prompting() || m.needsSession() &&
+		(m.sel.pressed || msg.X > m.prListWidth() && msg.Y >= sideHead && msg.Y < m.paneEnd())
+}
+
+// onScreen: the PR screen or the needs-you screen is what the keys act on,
+// not ^O's popup, which a session's row can open over the latter.
+func (m model) onScreen() bool { return m.prScr != nil && !m.linksOpen }
+
 // openNeeds opens the screen on its first row, with the search cleared:
 // it filters the list, and what it hides may need you too.
-func (m *model) openNeeds() {
+func (m *model) openNeeds() tea.Cmd {
 	if m.textInput.Value() != "" {
 		m.clearSearchKeepingSelection()
 	}
 	m.searchPending = false
+	m.prScr = newPRScreen()
 	m.needs = &needsScreen{back: m.selectedSession(), minute: time.Now().Unix() / 60}
 	m.needs.rows = m.needsRows()
-	m.needsSelect(0)
+	m.chatInput.Width = chatInputWidth(m.paneWidth())
+	m.releaseSession()
+	return m.moveScreen(0)
 }
 
 // closeNeeds closes the screen: back to the session selected before it
@@ -205,66 +260,101 @@ func (m *model) closeNeeds(stay bool) {
 		return
 	}
 	m.needs = nil
-	m.dropMarks()
-	m.popChord, m.prAsk, m.prActNote, m.prActBad, m.prMergesWait = false, nil, "", false, nil
+	m.closePRScreen()
+	m.chatInput.Width = chatInputWidth(m.paneWidth())
 	if _, listed := m.itemAt(s.back); !stay && listed && s.back != m.selectedSession() {
 		m.selectSession(s.back)
 	}
 }
 
-// needsSelect puts the cursor on row i (none when there is no such row),
-// selecting its session.
-func (m *model) needsSelect(i int) {
+// selectNeed puts the cursor on r (selectRow), none for the zero row: the
+// session of a session's row is selected and the list has the keys; a PR's is
+// the PR screen's selected PR, its pane keeping the keys it had. A row left
+// that is done with goes.
+func (m *model) selectNeed(r screenRow) tea.Cmd {
 	s := m.needs
-	if i < 0 || i >= len(s.rows) {
-		s.sel, s.top = "", 0
-		m.chatFocus, m.heldFocus = false, false
-		return
-	}
-	r := s.rows[i]
-	s.sel = r.Key()
-	if r.ID != "" {
-		m.selectSession(r.ID)
-	} else {
-		m.chatFocus, m.heldFocus = false, false
-	}
-	m.needsScroll(i)
-}
-
-// needsScroll keeps row i in view, with no blank rows under the last one.
-func (m *model) needsScroll(i int) {
-	s, h := m.needs, m.needsHeight()
-	s.top = max(min(s.top, i, len(s.rows)-h), 0)
-	s.top = max(s.top, i-h+1)
-}
-
-// needsMove moves the cursor dir rows, dropping a row that is done with.
-func (m *model) needsMove(dir int) {
-	s := m.needs
-	i := m.needsAt()
-	if i < 0 {
-		m.needsSelect(0)
-		return
-	}
-	if s.rows[i].done {
-		s.rows = slices.Delete(slices.Clone(s.rows), i, i+1)
-		if dir > 0 {
-			dir--
+	if r.key != s.sel {
+		if i := m.needsAt(); i >= 0 && s.rows[i].done {
+			s.rows = slices.Delete(slices.Clone(s.rows), i, i+1)
 		}
 	}
-	m.needsSelect(min(max(i+dir, 0), len(s.rows)-1))
+	s.sel = r.key
+	if r.url == "" {
+		m.prScr.pane = false
+		m.selectPR("")
+	}
+	if r.key != "" && r.url == "" {
+		m.selectSession(r.key)
+	}
+	m.releaseSession()
+	return m.selectPR(r.url)
+}
+
+// releaseSession takes the keys from the selected session's box or menu.
+func (m *model) releaseSession() {
+	m.chatFocus, m.heldFocus, m.heldAutoAt, m.menuLeft = false, false, time.Time{}, ""
+}
+
+// enterSession gives the row's session the keys: its held prompt's menu, or
+// its message box. False when it has neither (its tab has the question).
+func (m *model) enterSession() bool {
+	if h, _, ok := m.heldOnPane(); ok {
+		stats.Record("tui.held_pane", stats.Key)
+		m.focusHeldPane(h)
+		return true
+	}
+	if !m.selectedLive() || m.boxHidden() {
+		return false
+	}
+	stats.Record("tui.box", stats.Key)
+	m.focusChat()
+	return true
+}
+
+// focusChat gives the message box the keys.
+func (m *model) focusChat() {
+	m.chatFocus = true
+	if m.needs != nil {
+		m.prScr.pane, m.needs.inFor = true, ""
+	}
+}
+
+// syncSession keeps the keys in one place, from Update: with a session's
+// pane as long as what was given them is there, else with the list. When ccs
+// took them (the question was answered, or a new one hid the box), keys
+// wait as they do when ccs moves the cursor (needsGuard).
+func (m *model) syncSession() {
+	if !m.needsSession() {
+		return
+	}
+	s := m.needs
+	if m.prScr.pane {
+		h, _, held := m.heldOnPane()
+		left := held && m.menuLeft == h.ID || !held && s.inFor == "" && !m.boxHidden() // Esc, or Enter went to its tab
+		if held && s.inFor == h.ID && !left || !held && s.inFor == "" && m.chatFocus {
+			return
+		}
+		m.prScr.pane = false
+		if !left {
+			s.movedAt = heldNow()
+		}
+	}
+	m.releaseSession()
 }
 
 // needsHold: you're in the middle of something on the row under the cursor,
-// so it stays there though it is dealt with: a message being written, a
-// PR's question or action, a chord, or a popup or prompt over the screen.
+// so it stays there though it is dealt with: a message being written, a PR
+// being read or reviewed, its question or action, a chord, or a popup or
+// prompt over the screen. A PR you acted on here, or that has ended, goes.
 func (m model) needsHold(r needsRow) bool {
-	if m.chording() || m.popChord || m.prompting() || m.popupOpen() || m.prScr != nil {
+	if m.chording() || m.popChord || m.prompting() || m.popupOpen() {
 		return true
 	}
 	if r.URL != "" {
 		_, acting := m.prActing[r.URL]
-		return acting || m.prAsk != nil || m.prMergesWait != nil
+		_, acted := m.prDone[r.URL]
+		return acting || m.prAsk != nil || m.prMergesWait != nil || m.prScr.review != nil ||
+			m.prScr.pane && !acted && m.prs[r.URL].State == "OPEN"
 	}
 	return m.selectedSession() == r.ID && strings.TrimSpace(m.chatInput.Value()) != ""
 }
@@ -306,17 +396,27 @@ func (m *model) syncNeeds() {
 			}
 		}
 	}
-	line := max(was-s.top, 0)
-	s.rows = rows
-	if moved {
-		m.needsSelect(at)
-		s.movedAt = heldNow()
-		m.heldAutoAt = s.movedAt // selecting it cleared this: a held menu keeps its own guard
-	} else if at >= 0 && rows[at].ID != "" && rows[at].ID != m.selectedSession() {
-		m.needsSelect(at) // something else moved the list's selection
+	place := func(key string) int { // its first row in the list, headings and the filter counted
+		shown := m.screenRows()
+		return sideRowOf(sideItems(sectionsOf(shown)), slices.IndexFunc(shown, func(r screenRow) bool { return r.key == key }))
 	}
-	if at >= 0 && len(rows) > 0 {
-		s.top = max(at-line, at-m.needsHeight()+1, 0)
+	sc := m.prScr
+	line := max(place(s.sel)-sc.top, 0)
+	s.rows = rows
+	switch {
+	case moved && at >= 0:
+		sc.settle = tea.Batch(sc.settle, m.selectNeed(m.needsScreenRows()[at]))
+		sc.pane = false
+		s.movedAt = heldNow()
+	case moved:
+		m.selectNeed(screenRow{})
+	case at >= 0 && rows[at].ID != "" && rows[at].ID != m.selectedSession(): // something else moved the list's selection
+		m.selectNeed(m.needsScreenRows()[at])
+	}
+	if now := place(s.sel); now >= 0 {
+		sc.top = max(now-line, 0)
+	} else { // the filter hides it: onto a row it shows
+		sc.settle = tea.Batch(sc.settle, m.moveScreen(0))
 	}
 }
 
@@ -332,22 +432,17 @@ func (m model) needsOutcome(r needsRow) string {
 	return ""
 }
 
-// needsGuard drops a key pressed just after ccs moved the cursor, as
-// heldPaneKey does on a held menu: it was meant for the row before (Esc too:
-// it would have left that row's menu, not the screen). Moving and quitting
-// still work, and text goes into the row's message box, where it is seen and
-// can be taken back: only the Enter that would send it is dropped.
+// needsGuard drops a key pressed just after ccs moved the cursor or took the
+// keys back to the list, as heldPaneKey does on a held menu: it was meant for
+// what was there before. Moving, leaving with ^Y and quitting still work.
 func (m *model) needsGuard(msg tea.KeyMsg, prevKey time.Time) bool {
-	s, k := m.needs, msg.String()
-	if s == nil || s.movedAt.IsZero() || m.popupOpen() || m.prompting() || m.prScr != nil {
+	s := m.needs
+	if s == nil || s.movedAt.IsZero() || m.popupOpen() || m.prompting() || m.prScr.filtering {
 		return false
 	}
-	switch k {
-	case "ctrl+p", "ctrl+n", "tab", "shift+tab", "ctrl+c", "ctrl+y":
+	switch msg.String() {
+	case "up", "down", "ctrl+p", "ctrl+n", "ctrl+c", "ctrl+y":
 		s.movedAt = time.Time{}
-		return false
-	}
-	if m.needsTypes(msg) {
 		return false
 	}
 	now := heldNow()
@@ -359,139 +454,101 @@ func (m *model) needsGuard(msg tea.KeyMsg, prevKey time.Time) bool {
 	return false
 }
 
-// needsTypes says msg is text for the row's message box: the row is a
-// session's whose box is on screen, focused or not. ? on an empty box is help.
-func (m model) needsTypes(msg tea.KeyMsg) bool {
-	if msg.Type != tea.KeyRunes && msg.Type != tea.KeySpace || msg.Alt || m.chording() {
+// needsPasses: k is for the main view's own handling (Update), which acts on
+// the row's session, or on ccs itself. Every other key is prScreenKey's.
+func (m *model) needsPasses(k string) bool {
+	s, sc := m.needs, m.prScr
+	if s != nil && m.needsSession() && m.run != nil && m.run.asking {
+		return true // where its result goes: the choice has the keys
+	}
+	if s == nil || sc.review != nil || sc.filtering && k != "ctrl+c" || m.prAsk != nil || m.prMergesWait != nil && k == "esc" {
 		return false
 	}
-	if m.run != nil && m.run.asking || !m.selectedLive() || m.boxHidden() {
+	s.note, m.errorMsg = "", ""
+	switch k {
+	case "ctrl+c", "ctrl+l", "ctrl+r":
+		return true
+	case needsChord, "ctrl+g":
 		return false
 	}
-	return msg.String() != "?" || m.chatFocus && m.chatInput.Value() != ""
-}
-
-// needsKey takes the keys the screen has for itself: moving, leaving and a
-// PR's. done is false for a key that goes on to the list's own handling, which
-// acts on the row's session. Text goes to the row's message box, focusing it
-// (it isn't after a visit to the session's tab); a key with nothing to do here
-// is dropped: there is no search to type into.
-func (m model) needsKey(k string, msg tea.KeyMsg) (model, tea.Cmd, bool) {
-	s := m.needs
-	s.note = ""
-	if m.prAsk != nil || (m.prMergesWait != nil && k == "esc") {
-		if k == "ctrl+c" {
-			return m, nil, false
-		}
-		return m.prPopKey(k)
+	session := m.needsSession()
+	if strings.HasPrefix(k, "^t ") {
+		return session || k != "^t c" // that copies the session's reply
+	}
+	if !session {
+		return false
+	}
+	if isChord(k) {
+		return k != "^x m" || len(m.prMarks) == 0 // the marked PRs are merged from any row
 	}
 	switch k {
-	case needsChord:
-		m.toggleNeeds()
-		return m, nil, true
-	case "ctrl+c", "ctrl+g", "ctrl+l", "ctrl+r", "ctrl+z":
-		return m, nil, false
-	case "ctrl+p", "ctrl+n", "up", "down", "tab", "shift+tab":
-		m.errorMsg = ""
-		m.keySeen()
-		m.needsMove(map[bool]int{true: -1, false: 1}[k == "ctrl+p" || k == "up" || k == "shift+tab"])
-		return m, nil, true
-	}
-	if m.needsNoSession() {
-		return m.needsPRKey(k)
-	}
-	switch {
-	case m.chatFocus, m.run != nil && m.run.asking, isChord(k):
-		return m, nil, false // the message box's, a command's result's, or a chord
-	case k == "esc":
-		m.closeNeeds(false)
-		return m, nil, true
-	case m.needsTypes(msg):
-		m.chatFocus = true
-		return m, nil, false
-	}
-	switch k {
-	case "enter", "pgup", "pgdown", "shift+up", "shift+down", "ctrl+o", "ctrl+f", "ctrl+s", "?":
-		return m, nil, false
-	}
-	return m, nil, true
-}
-
-// needsPRKey is a key on a PR's row, or on an empty screen.
-func (m model) needsPRKey(k string) (model, tea.Cmd, bool) {
-	m.keySeen()
-	u := m.prRow()
-	if letter, ok := strings.CutPrefix(k, "^x "); ok {
-		if u != "" && len(letter) == 1 && strings.Contains("mdcosa", letter) {
-			m.popChord = true
-			return m.prPopKey(letter)
-		}
-		return m, nil, true // the session chords have no session here
-	}
-	switch k {
-	case "esc":
-		m.closeNeeds(false)
-		return m, nil, true
-	case "enter":
-		if u == "" {
-			return m, nil, true
-		}
-		stats.Record("tui.all_prs", stats.Key)
-		open := m.openPRScreen()
-		return m, tea.Batch(open, m.selectPR(u)), true
-	case " ":
-		m.markPR()
-		return m, nil, true
+	case "ctrl+o", "ctrl+f", "ctrl+s", "ctrl+z", "shift+up", "shift+down":
+		return true
+	case "up", "down", "ctrl+p", "ctrl+n", "tab", "shift+tab":
+		return false
+	case "left":
+		return m.chatFocus && m.chatInput.Value() != ""
 	case "?":
-		return m, nil, false
-	case "^t c": // copies the selected session's reply, and none is shown
-		return m, nil, true
+		return m.chatFocus
+	case "enter": // with nothing here to give the keys to, its tab
+		_, _, held := m.heldOnPane()
+		return sc.pane || !held && (!m.selectedLive() || m.boxHidden())
 	}
-	return m, nil, !strings.HasPrefix(k, "^t ")
+	return sc.pane
 }
 
-// needsMouse is the mouse over the list: the wheel moves the cursor a row, a
-// click puts it on the row under the pointer.
-func (m model) needsMouse(msg tea.MouseMsg, listTop, listHeight int) model {
-	if m.prAsk != nil {
-		return m // the question is about this row
-	}
-	switch msg.Button {
-	case tea.MouseButtonWheelUp:
-		m.needsMove(-1)
-	case tea.MouseButtonWheelDown:
-		m.needsMove(1)
-	case tea.MouseButtonLeft:
-		i := msg.Y - listTop + m.needs.top
-		if msg.Y >= listTop && msg.Y < listTop+listHeight && i < len(m.needs.rows) && m.needs.rows[i].Key() != m.needs.sel {
-			m.needsMove(i - m.needsAt())
+// needsSessionKey is a key on a session's row that isn't the main view's
+// (needsPasses): the list's own, or reading its conversation from there.
+func (m model) needsSessionKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	page := max(m.previewRenderHeight()-4, 1)
+	scroll := func(n int) { m.previewScroll = min(max(m.previewScroll+n, 0), m.maxPreviewScroll()) }
+	switch k {
+	case "up", "ctrl+p", "down", "ctrl+n":
+		m.errorMsg = ""
+		return m, m.moveScreen(map[bool]int{true: -1, false: 1}[k == "up" || k == "ctrl+p"])
+	case "left":
+		m.prScr.pane = false
+		m.releaseSession()
+	case "enter", "right", "l":
+		m.enterSession()
+	case "b":
+		scroll(page)
+	case " ":
+		scroll(-page)
+	case "ctrl+u":
+		scroll(page / 2)
+	case "ctrl+d":
+		scroll(-page / 2)
+	case "M":
+		m.markAllReady()
+	case "tab", "shift+tab":
+	default:
+		if types(msg) && !slices.Contains([]string{"j", "k", "g", "G", "/", "r"}, k) {
+			m.needs.note = "that key does nothing on a session's row: " + keyEnter + " first, to answer it or write to it"
+			return m, nil
 		}
+		return m.prListKey(k)
 	}
-	return m
+	return m, nil
 }
 
-// needsPaneMin is the rows the pane under the list keeps while the list still
-// has more than its least 3: enough for a permission prompt's command and all
-// its answers on a terminal of 24 rows.
-const needsPaneMin = 17
+// needsChord is ^Y as the key handling sees it: ^T Y, its key before, which
+// still works and is shown nowhere.
+const needsChord = "^t y"
 
-// needsHeight is the rows the list takes: as many as it has, from 3 to two
-// fifths of the screen under the header, at most 14, leaving needsPaneMin.
-func (m model) needsHeight() int {
-	head := 3 // the title, the counts, a rule
-	if m.errorMsg != "" {
-		head++
+// toggleNeeds is ^Y: open the screen, or close it on its row's session.
+func (m *model) toggleNeeds() tea.Cmd {
+	if m.needs != nil {
+		m.closeNeeds(true)
+		return nil
 	}
-	under := max(m.height-head-1, 1) // less the rule under the list
-	return min(max(min(len(m.needs.rows), under*2/5, 14, under-needsPaneMin), 3), under)
+	stats.Record("tui.needs_you", stats.Key)
+	return m.openNeeds()
 }
 
-// needsHeading is the counts row, in the search row's place.
-func (m model) needsHeading(width int) string {
+// needsTitle is the title row: how many of each wait on you.
+func (m model) needsTitle() string {
 	s := m.needs
-	if s.note != "" {
-		return "  \033[90m" + ansi.Truncate(s.note, max(width-3, 1), "…") + "\033[0m"
-	}
 	var n [needsGroups]int
 	for _, r := range s.rows {
 		if !r.done {
@@ -499,28 +556,26 @@ func (m model) needsHeading(width int) string {
 		}
 	}
 	var parts []string
-	marked := m.markedText()
 	for g, words := range [needsGroups][2]string{
 		needsQuestion: {"waiting", "waiting"}, needsAsked: {"asked", "asked"}, needsLogin: {"login lapsed", "logins lapsed"}, needsHalted: {"stuck", "stuck"},
 		needsMerge: {"PR to merge", "PRs to merge"}, needsStuck: {"PR with no session", "PRs with no session"},
 	} {
 		if n[g] > 0 {
 			parts = append(parts, countOf(n[g], words[0], words[1]))
-			if g == needsMerge {
-				parts[len(parts)-1] += marked
-				marked = ""
-			}
 		}
 	}
 	what := "nothing"
 	if len(parts) > 0 {
 		what = strings.Join(parts, " · ")
 	}
-	what += marked // on others, or gone from the list since
-	if len(m.board) == 0 && !m.boardWatching {
-		what += " \033[90m· no PRs here without ccs watch"
+	if m.prScr.filter.Value() != "" {
+		what += " · " + m.prScreenCount() + " shown"
 	}
-	return ansi.Truncate("  \033[1mneeds you\033[0m "+what, max(width-1, 1), "…") + "\033[0m"
+	title := "\033[1mccs · needs you\033[0m " + what + "\033[90m" + m.markedText()
+	if len(m.board) == 0 && !m.boardWatching {
+		title += " · no PRs here without ccs watch"
+	}
+	return title + "\033[0m"
 }
 
 // countOf is n and the word for that many.
@@ -531,175 +586,82 @@ func countOf(n int, one, many string) string {
 	return fmt.Sprintf("%d %s", n, many)
 }
 
-// needsView is the screen under the title rows: the list, a rule saying what
-// is out of view, and the row's pane.
-func (m model) needsView() string {
-	_, h, top := m.listLayout()
-	s := m.needs
-	nameW := 0
-	for _, r := range s.rows {
-		nameW = max(nameW, ansi.StringWidth(r.Name))
+// needsNoteLines is what the last key or ccs itself has to say, over the
+// hint row.
+func (m model) needsNoteLines(width int) []string {
+	if m.needs == nil {
+		return nil
 	}
-	nameW = min(nameW, max(m.width/4, 12))
-	now := frameNow()
-	lines := make([]string, h, m.height)
-	for i := range lines {
-		if at := s.top + i; at < len(s.rows) {
-			lines[i] = m.needsLine(s.rows[at], nameW, now)
+	var out []string
+	if m.needs.note != "" {
+		out = append(out, "\033[90m"+ansi.Truncate(m.needs.note, width, "…")+"\033[0m")
+	}
+	if m.errorMsg != "" {
+		colour := "\033[91m"
+		if m.errorMsg == m.noteMsg {
+			colour = "\033[90m"
 		}
+		out = append(out, colour+ansi.Truncate(strings.Join(strings.Fields(m.errorMsg), " "), width, "…")+"\033[0m")
 	}
-	if len(s.rows) == 0 {
-		lines[0] = "  Nothing needs you."
-	}
-	rule := ""
-	if s.top > 0 {
-		rule += fmt.Sprintf(" ↑ %d more ", s.top)
-	}
-	if below := len(s.rows) - s.top - h; below > 0 {
-		rule += fmt.Sprintf(" ↓ %d more ", below)
-	}
-	if rule != "" {
-		rule = "──" + rule
-	}
-	lines = append(lines, "\033[90m"+rule+strings.Repeat("─", max(m.width-ansi.StringWidth(rule), 0))+"\033[0m")
-	return strings.Join(append(lines, m.needsPane(max(m.height-top, 0))...), "\n")
+	return out
 }
 
-// needsLine is one row: its mark, how long it has waited, whose it is and
-// what is wanted, which gets the room left.
-func (m model) needsLine(r needsRow, nameW int, now time.Time) string {
-	age := ""
-	if !r.Since.IsZero() {
-		age = strings.TrimSuffix(transcript.FormatAgo(r.Since.UTC().Format(time.RFC3339), now), " ago")
-	}
-	name := r.Name
-	if r.URL != "" {
-		name = github.ShortName(name, nameW)
-	} else if ansi.StringWidth(name) > nameW {
-		name = ansi.Truncate(name, nameW, "…")
-	}
-	mark, text := r.mark, r.Text
-	if r.done {
-		mark, text = "·", "dealt with · "+text
-	}
-	room := max(m.width-nameW-13, 1)
-	age, name, text = fmt.Sprintf("%4s", age), github.PadTo(name, nameW), ansi.Truncate(text, room, "…")
-	if r.Key() == m.needs.sel {
-		return "\033[1;7m " + padRight("›"+m.markCell(r.URL)+mark+" "+age+"  "+name+"  "+text, m.width-1) + "\033[0m"
-	}
-	return "  " + m.markCell(r.URL) + "\033[" + r.colour + "m" + mark + "\033[0m \033[90m" + age + "\033[0m  " + name + "  " + text
-}
-
-// needsPane is the pane under the list, h rows: the session's own, or the
-// PR's details with its keys at the bottom.
-func (m model) needsPane(h int) []string {
-	if !m.needsNoSession() {
-		return m.sessionPane(h)
-	}
-	u := m.prRow()
-	if u == "" {
-		return make([]string, h)
-	}
-	p := m.prs[u]
-	width := max(m.width-4, 10)
-	var lines []string
-	for _, n := range m.prNotes(linkItem{url: u}, p) {
-		if n.label == "title" {
-			for _, l := range wrapPlain(n.value, width) {
-				lines = append(lines, "  \033[1m"+l+"\033[0m")
-			}
-			continue
+// needsSessionHints is the hint row on a session's row, but for the ends
+// every row has.
+func (m model) needsSessionHints() []string {
+	_, _, held := m.heldOnPane()
+	if m.prScr.pane {
+		do := []string{keyEnter, "answer"}
+		if !held && strings.TrimSpace(m.chatInput.Value()) != "" {
+			do[1] = "send"
+		} else if !held {
+			do[1] = "its tab"
 		}
-		lines = append(lines, n.lines("  ", width, true)...)
+		return append(do, "^P/^N", "move", keyEsc, "list")
 	}
-	foot := m.prActLines(width)
-	room := max(h-len(foot)-1, 0)
-	for len(lines) < room {
-		lines = append(lines, "")
+	do := "its tab"
+	if held {
+		do = "answer"
+	} else if m.selectedLive() && !m.boxHidden() {
+		do = "write to it"
 	}
-	lines = append(lines[:room], "")
-	for _, l := range foot {
-		lines = append(lines, "  "+l)
+	pairs := []string{"↑↓", "move", keyEnter, do, "^U/^D", "scroll it", "/", "filter"}
+	if u := m.undoHint(); u != "" {
+		pairs = append(pairs, "^Z", u)
 	}
-	return lines[max(len(lines)-h, 0):]
+	return append(pairs, keyEsc, "back")
 }
 
-// needsHints is the title row's keys while the screen is open.
-func (m model) needsHints() []string {
-	pairs := []string{"^P/N", "move", keyEsc, "back", "?", "help"}
-	var own []string
-	switch {
-	case m.heldKeysActive():
-		pairs[3], own = "leave the menu", []string{keyEnter, "answer"}
-	case m.chatFocus && strings.TrimSpace(m.chatInput.Value()) != "":
-		pairs[3], own = "leave the box", []string{keyEnter, "send"}
-	case m.chatFocus:
-		pairs[3], own = "leave the box", []string{keyEnter, "its tab"}
-	case m.prRow() != "":
-		own = []string{keyEnter, "read it"}
-	case m.selectedLive() && !m.boxHidden():
-		own = []string{keyEnter, "write to it"}
-	case m.heldHere():
-		own = []string{keyEnter, "answer it here"} // as the pane's own hint row says
-	case !m.needsNoSession():
-		own = []string{keyEnter, "its tab"}
-	}
-	return slices.Insert(pairs, 2, own...)
-}
-
-// needsChord is ^Y as the key handling sees it: ^T Y, its key before, which
-// still works and is shown nowhere.
-const needsChord = "^t y"
-
-// toggleNeeds is ^Y: open the screen, or close it on its row's session.
-func (m *model) toggleNeeds() {
-	if m.needs != nil {
-		m.closeNeeds(true)
-		return
-	}
-	stats.Record("tui.needs_you", stats.Key)
-	m.openNeeds()
-}
-
-// needsShortcuts is the ? help while the screen is open.
+// needsShortcuts is the ? help on a session's row; a PR's is the PR
+// screen's (prScreenShortcuts).
 func (m model) needsShortcuts() [][2]string {
-	out := [][2]string{{"", "needs you"},
-		{"^P/N tab", "the next or previous one (↑↓ too, unless a question's menu has them)"}}
+	out := [][2]string{{"", "needs you"}}
 	add := func(k, what string) { out = append(out, [2]string{k, what}) }
-	_, _, held := m.selectedHeld()
-	switch {
-	case m.needsNoSession() && m.prRow() != "":
-		merge, draft, closing := prKeys(m.prs[m.prRow()])
-		name := github.PRName(m.prRow()) // the palette lists these over the row they act on
-		add(keyEnter, "read it on the PR screen: its conversation and diff")
-		if n := len(m.prMarks); n > 0 {
-			add("^X M", "merge the "+strconv.Itoa(n)+" marked: lists them and asks first")
-		} else if merge != "" {
-			add("^X M", merge+" "+name+" (asks first when something holds it back)")
-		}
-		if m.markHints() != "" {
-			add("space", "mark or unmark a PR to merge with others; ^X A every ready one; ^X M merges the marked")
-		}
-		if draft != "" {
-			add("^X D", "turn "+name+" to a draft, or back to ready")
-		}
-		if closing != "" {
-			add("^X C", closing+" "+name+"; ^Z takes it back")
-		}
-		add("^X O", "open "+name+" in the browser")
-		add("^X S", "go to the session that owns "+name)
-	case m.needsNoSession():
-	case held:
-		add("→ "+keyEnter, "answer its prompt here, in the same menu as in the list")
-		add("^X O", "go to its tab")
-	default:
-		add(keyEnter, "message it from its box; on an empty box, or a question only its tab has, go to its tab")
-		add("^X O", "go to its tab")
+	_, _, held := m.heldOnPane()
+	do := "go to its tab, to answer it there"
+	if held {
+		do = "answer its prompt here, in the same menu as in the list"
+	} else if m.selectedLive() && !m.boxHidden() {
+		do = "write to it in its message box (again on an empty box: go to its tab)"
 	}
-	if !m.needsNoSession() {
-		add("pgup/dn", "scroll its conversation")
+	if m.prScr.pane {
+		add(keyEsc+" ←", "back to the list, keeping your answers or your text")
+		add("^P ^N", "the previous / next one")
+	} else {
+		add("↑↓ j k", "move through what needs you, sessions and PRs; the right side follows")
+		add("g G", "the first / last one")
+		add(keyEnter+" →", do)
+		add("/", "filter the list (esc clears the filter, then closes the screen)")
+		add("space b", "a page of its conversation down / up")
+		add("^D ^U", "half a page down / up")
 	}
-	add(keyEsc, "leave the box or menu, then the screen, back to the session you were on")
+	add("shift+↑↓", "its oldest / newest message")
+	add("^X O", "go to its tab")
+	add("^X K", "close it after a turn to hand over; every ^X key of the list works here")
+	add("^O", "its PRs, lists, links and artifacts")
+	if !m.prScr.pane {
+		add(keyEsc, "back to the session you were on")
+	}
 	add("^Y", "close it, staying on this one's session")
 	add("^G", "every open PR of yours")
 	add("?", "this help")

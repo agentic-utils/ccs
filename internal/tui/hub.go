@@ -195,7 +195,7 @@ func (m model) popKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case needsChord: // or to the needs-you screen, back to it when ^O was opened over it
 		m.closePopup()
 		if m.needs == nil {
-			m.toggleNeeds()
+			return m, m.toggleNeeds()
 		}
 		return m, nil
 	}

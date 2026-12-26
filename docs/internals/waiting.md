@@ -79,20 +79,24 @@ read_before: changing statuses, waiting questions, auto-focus, notifications, th
 - One rule for ^Y and ccs serve's page: mcp `needsyou.go`. `NeedSession.Group` / `Need` judge a session, `NeedPR` a PR (ready without auto-merge; or needing a fix with no owner and no running opener), `CompareNeeds` orders them. A question that leans on what was said before it ("OK to do that?", `leans`) brings that sentence along (`withContext`)
 - The groups in order: `NeedQuestion`, `NeedAsked`, `NeedLogin`, `NeedHalted`, `NeedMerge`, `NeedNoOwner`. A held question's wait is the session's own, so a holder taking it over doesn't make it new
 - PRs listed under two addresses show once in both (`github.RepeatedPRs`)
-- `needs.go` - the needs-you screen (^Y, `openNeeds`, `closeNeeds`, `m.needs`, a `needsScreen`): everything waiting on the user in one list (`needsRows`), in that order.
+- `needs.go` - the needs-you screen (^Y, `openNeeds`, `closeNeeds`): everything waiting on the user in one list (`needsRows`), in that order.
+- It is the PR screen with other rows (see [tui-prs.md](tui-prs.md)): `m.prScr` is open, and `m.needs` (a `needsScreen`) beside it gives `screenRows` its rows (`needsScreenRows`). The list, filter, scrolling, mouse, marks and a PR's whole pane are that screen's code, never a copy
 - Tab's `liveAttention` reads the same groups (`needGroup`), never a second rule
 - a finished session not read stays Tab's alone.
 - Longest waiting first within a group.
 - `eachRunning` visits only `m.live`, `m.launching` and `m.starting` (shared with `liveNeeds`), so neither a frame nor an Update walks every session.
 - `needsLogin` rows are the stuck sessions a lapsed login stopped, ahead of the others: `loginTodo` says what to do by `loginLapses` (one /login for all on an account, then a message to each; only the message once it works), and ccs never logs in
-- PRs are marked and merged together as in ^O and ^G, by the same code (`canMark`, `markRows`, `startBatch`; see [tui-prs.md](tui-prs.md)): Space, ^X A and ^X M on a PR's row. The marks last until the screen closes (`dropMarks`), through ^O or ^G opened over it
-- A new group is one more constant in `needsyou.go`, its heading's words in `needsGroups` and its tag in `needTags` (serve_needs.go).
-- The list is on top (`needsHeight`, at most 14 rows, fewer on a short screen: a prompt's answers come before more of the list, `needsPaneMin`) and the row's detail under it, at every width: selecting a row selects its session, so the detail is the main view's own pane (`sessionPane`: held menu, preview, message box), and a PR row draws `needsPane` (`prNotes`, `prActLines`).
-- `needsNoSession` (a PR row, or nothing listed) hides that session from everything that acts on the selection (`selectedLive`, `selectedHeld`, `takesImages`), and `needsKey` drops keys that would reach it
-- `prRow` gives the row's PR to the ^X PR actions.
+- PRs are marked and merged together as in ^O and ^G, by the same code (`canMark`, `markRows`, `startBatch`; see [tui-prs.md](tui-prs.md)): Space, ^X A and ^X M on a PR's row. The marks last until the screen closes (`dropMarks`), through ^O opened over it; ^G replaces it
+- A new group is one more constant in `needsyou.go`, its heading in `needsHeads`, the title's words in `needsTitle` and its tag in `needTags` (serve_needs.go).
+- A session's row selects its session, so its right side is the main view's own pane (`sessionPane`: preview, held menu, message box). `listLayout`, `sidebarWidth` and `paneEnd` say it is beside this list, over the hints, so drawing, the mouse and scrolling need nothing of their own
+- The list has the keys until Enter, → or a click gives them to the pane (`enterSession`, `focusHeldPane`, `focusChat`; `prScr.pane`, with `needs.inFor` the prompt they went to). `heldKeysActive` needs `prScr.pane` there, so a question never takes the keys as it is passed
+- `syncSession` (from `Update`) gives them back to the list once that prompt or box has gone or was left. Esc or ← goes back by hand
+- `needsPasses` says which keys on a session's row are the main view's (its pane's while it has the keys, ^X and ^T chords, ^O, ^F, ^S, ^Z); the rest are `prScreenKey`'s, through `needsSessionKey`. A letter with no job there says to press Enter first
+- `needsNoSession` (a PR row, or nothing listed) hides the session underneath from everything that acts on the selection (`selectedLive`, `selectedHeld`), and `screenCovers` is that or the PR screen
+- `prRow` gives the row's PR to the ^X PR actions, `onScreen` saying ^O isn't open over it.
 - `syncNeeds` (from `Update`, whenever something changed or the minute turned) rebuilds the rows keeping the selected one on its line
-- when that one is dealt with it selects the next and sets `movedAt`, and `needsGuard` drops keys for `heldGuard`, but not text for the row's message box (`needsTypes`), which can still be taken back: only the Enter after it is dropped
-- a row with unsent text stays, `done`, until you move.
+- when that one is dealt with it selects the next and sets `movedAt`, and the list has the keys, and `needsGuard` drops any but moving, ^Y and ^C for `heldGuard`
+- a row you are in the middle of stays, `done`, until you move (`needsHold`): unsent text, a PR being read in its pane, a review, a question or an action under way.
 - `autoSelect` never selects while it's open.
 - What it draws is in `driftSig`.
 - The web page says it doesn't have it (`needsWebNote`) and takes only Esc

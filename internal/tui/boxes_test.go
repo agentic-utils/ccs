@@ -28,7 +28,7 @@ func TestMenuNoteStaysWithItsPrompt(t *testing.T) {
 	m, _ := needsModel(t, &now)
 	m.heldPrompt["tab"] = mcp.HeldPrompt{ID: "p2", Session: "tab", Tool: "Bash", Summary: "make paint", At: now.Add(-20 * time.Minute)}
 	m, _ = chordT(m, "y")
-	now = now.Add(time.Minute)
+	m = goIn(t, m, &now)
 	m = typeIn(m, "3") // ❯ onto Other…
 	now = now.Add(time.Minute)
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
@@ -51,20 +51,20 @@ func TestMenuNoteStaysWithItsPrompt(t *testing.T) {
 	}
 }
 
-// With a held prompt left by Esc, the title row and the pane say the same of
+// With a held prompt left by Esc, the hint row and the pane say the same of
 // Enter.
 func TestNeedsHintsAgreeWithTheHeldPane(t *testing.T) {
 	now := time.Now()
 	m, _ := needsModel(t, &now)
 	m, _ = chordT(m, "y")
 	now = now.Add(time.Minute)
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	m, _ = key(goIn(t, m, &now), tea.KeyMsg{Type: tea.KeyEsc})
 	v := strip2(m.View())
 	if m.needs == nil || !strings.Contains(v, "→ answer it here · enter the same") {
 		t.Fatalf("the pane's hints:\n%s", v)
 	}
-	if top := strings.Split(v, "\n")[0]; !strings.Contains(top, "enter answer it here") || strings.Contains(top, "its tab") {
-		t.Errorf("title row %q", top)
+	if l := strings.Split(v, "\n"); !strings.Contains(l[len(l)-1], "enter answer") || strings.Contains(l[len(l)-1], "its tab") {
+		t.Errorf("hint row %q", l[len(l)-1])
 	}
 	now = now.Add(time.Minute)
 	if m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter}); !m.heldKeysActive() {

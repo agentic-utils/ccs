@@ -44,7 +44,7 @@ func TestNeedsMergesMarkedPRs(t *testing.T) {
 	m, _ = key(m, spaceKey)
 	m = keyType(m, tea.KeyCtrlN)
 	m, _ = key(m, spaceKey)
-	if v := strip2(m.View()); len(m.prMarks) != 2 || !strings.Contains(v, "3 PRs to merge (2 marked)") || !strings.Contains(v, "›*✓") || !strings.Contains(v, "merge 2 marked") {
+	if v := strip2(m.View()); len(m.prMarks) != 2 || !strings.Contains(v, "(2 marked)") || !strings.Contains(v, "›*✓") || !strings.Contains(v, "merge 2 marked") {
 		t.Fatalf("marks %v\n%s", m.prMarks, v)
 	}
 	m, cmd := chord(m, "m")
@@ -80,19 +80,13 @@ func TestNeedsMergesMarkedPRs(t *testing.T) {
 	}
 }
 
-// ^X A marks every ready PR and none that isn't; the marks last through a
-// look at the PR screen and go with the needs-you screen.
+// ^X A marks every ready PR and none that isn't; the marks go with the screen.
 func TestNeedsMarksAllReady(t *testing.T) {
 	at := time.Now()
 	m := needsOnPR(t, &at)
 	m, _ = chord(m, "a")
 	if len(m.prMarks) != 3 || m.prMarks[needsGH+"4"] {
 		t.Fatalf("marks %v", m.prMarks)
-	}
-	m.openPRScreen()
-	m.closePRScreen()
-	if len(m.prMarks) != 3 {
-		t.Errorf("after the PR screen: %v", m.prMarks)
 	}
 	for range 3 {
 		m = keyType(m, tea.KeyCtrlN)

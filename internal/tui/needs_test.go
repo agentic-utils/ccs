@@ -101,7 +101,7 @@ func TestNeedsOrder(t *testing.T) {
 	}
 	v := strip2(m.View())
 	for _, want := range []string{"2 waiting", "2 asked", "1 PR to merge", "1 PR with no session",
-		"Which region?", "Ship the parser now?", "Ready to merge: Retry failed deliveries", "no session on it: Drop the old exporter", "1. North"} {
+		"Which region?", "Ship the parser now?", "✓ Retry failed deliveries", "✗ Drop the old exporter", "─ waiting ─", "─ PRs with no session ─", "waiting 40m", "1. North"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("no %q in\n%s", want, v)
 		}
@@ -147,6 +147,7 @@ func TestTabSkipsPRsMergingThemselves(t *testing.T) {
 func TestNeedsAnswerMovesOn(t *testing.T) {
 	at := time.Now()
 	m, calls := openedNeeds(t, &at)
+	m = goIn(t, m, &at)
 	res, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = res.(model)
 	if cmd == nil {
@@ -158,6 +159,9 @@ func TestNeedsAnswerMovesOn(t *testing.T) {
 	}
 	if m.needs.sel != "tab" || m.selectedSession() != "tab" || slices.Contains(needsKeys(m), "held") {
 		t.Fatalf("after the answer: on %q (session %q), rows %v", m.needs.sel, m.selectedSession(), needsKeys(m))
+	}
+	if m.prScr.pane || m.heldKeysActive() || m.chatFocus {
+		t.Error("the next one has the keys, not the list")
 	}
 	if !strings.Contains(m.needs.note, "✓") {
 		t.Errorf("the outcome isn't said: %q", m.needs.note)
@@ -193,14 +197,14 @@ func TestNeedsSaysTheOutcomeOnce(t *testing.T) {
 func TestNeedsArrivalWhileTyping(t *testing.T) {
 	at := time.Now()
 	m, _ := openedNeeds(t, &at)
-	m = keyType(keyType(m, tea.KeyCtrlN), tea.KeyCtrlN)
+	m = goIn(t, keyType(keyType(m, tea.KeyCtrlN), tea.KeyCtrlN), &at)
 	if m.needs.sel != "asked1" || !m.chatFocus {
 		t.Fatalf("on %q, box focused %v", m.needs.sel, m.chatFocus)
 	}
 	for _, r := range "wai" {
 		m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
 	}
-	line := m.needsAt() - m.needs.top
+	line := needsLineOf(m)
 	m.applyStats(map[string]sessions.SessionStat{"busy": {Status: "waiting", Since: at}})
 	prompts := []mcp.HeldPrompt{m.heldPrompt["held"], {ID: "p2", Session: "busy", Tool: "Bash", Summary: "make deploy", At: at}}
 	res, _ := m.Update(heldMsg{prompts: prompts})
@@ -212,11 +216,8 @@ func TestNeedsArrivalWhileTyping(t *testing.T) {
 	if m.needs.sel != "asked1" || m.selectedSession() != "asked1" || !m.chatFocus || m.chatInput.Value() != "wait" {
 		t.Errorf("on %q (session %q), box %v %q", m.needs.sel, m.selectedSession(), m.chatFocus, m.chatInput.Value())
 	}
-	if got := m.needsAt() - m.needs.top; got != line {
+	if got := needsLineOf(m); got != line {
 		t.Errorf("the row moved from line %d to %d", line, got)
-	}
-	if !strings.Contains(strip2(m.View()), "↑ 1 more") {
-		t.Error("nothing says a row is above the view")
 	}
 }
 
@@ -224,7 +225,7 @@ func TestNeedsArrivalWhileTyping(t *testing.T) {
 func TestNeedsArrivalWhileChoosing(t *testing.T) {
 	at := time.Now()
 	m, calls := openedNeeds(t, &at)
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+	m, _ = key(goIn(t, m, &at), tea.KeyMsg{Type: tea.KeyDown})
 	m.applyStats(map[string]sessions.SessionStat{"busy": {Status: "waiting", Since: at}})
 	older := mcp.HeldPrompt{ID: "p0", Session: "busy", Tool: "Bash", Summary: "make deploy", At: at.Add(-2 * time.Hour)}
 	res, _ := m.Update(heldMsg{prompts: []mcp.HeldPrompt{older, m.heldPrompt["held"]}})
@@ -242,7 +243,7 @@ func TestNeedsArrivalWhileChoosing(t *testing.T) {
 func TestNeedsKeepsRowWithUnsentText(t *testing.T) {
 	at := time.Now()
 	m, _ := openedNeeds(t, &at)
-	m = keyType(keyType(m, tea.KeyCtrlN), tea.KeyCtrlN)
+	m = goIn(t, keyType(keyType(m, tea.KeyCtrlN), tea.KeyCtrlN), &at)
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
 	stats := map[string]string{}
 	for id := range m.live {
@@ -290,7 +291,7 @@ func TestNeedsPRRow(t *testing.T) {
 			t.Errorf("^X %s acted on the session underneath", letter)
 		}
 	}
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")})
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")})
 	if m.textInput.Value() != "" || m.chatInput.Value() != "" {
 		t.Error("typing on a PR's row went to a box")
 	}
@@ -316,7 +317,7 @@ func TestNeedsLeaving(t *testing.T) {
 		t.Fatalf("search %q, rows %v", m.textInput.Value(), needsKeys(m))
 	}
 	at = at.Add(2 * time.Second)
-	esc, _ := key(m, tea.KeyMsg{Type: tea.KeyEsc}) // leaves the menu
+	esc, _ := key(goIn(t, m, &at), tea.KeyMsg{Type: tea.KeyEsc}) // leaves the menu
 	if esc.needs == nil {
 		t.Fatal("the first Esc leaves the menu, not the screen")
 	}
@@ -360,8 +361,8 @@ func TestNeedsEmpty(t *testing.T) {
 	}
 	at = at.Add(700 * time.Millisecond) // past menuFresh, within heldGuard: the held menu's own guard drops it
 	m = press(m, "a")
-	if len(*calls) != 0 || !strings.Contains(m.heldNote, "paused") {
-		t.Errorf("a key typed as it arrived answered it: %v, note %q", *calls, m.heldNote)
+	if len(*calls) != 0 || !strings.Contains(m.needs.note, "paused") {
+		t.Errorf("a key typed as it arrived answered it: %v, note %q", *calls, m.needs.note)
 	}
 }
 
@@ -374,18 +375,18 @@ func TestNeedsFits(t *testing.T) {
 		for _, h := range []int{12, 24, 40, 60} {
 			for i := range m.needs.rows {
 				c := m
-				s := *m.needs
-				c.needs, c.width, c.height = &s, w, h
-				c.needsSelect(i)
+				s, sc := *m.needs, *m.prScr
+				c.needs, c.prScr, c.width, c.height = &s, &sc, w, h
+				c.selectRow(c.screenRows()[i])
 				lines := strings.Split(c.viewScreen(), "\n")
 				if len(lines) > h {
 					t.Errorf("%dx%d row %d: %d lines", w, h, i, len(lines))
 				}
 				_, lh, _ := c.listLayout()
-				if at := c.needsAt() - c.needs.top; at < 0 || at >= lh {
+				if at := needsLineOf(c); at < 0 || at >= lh {
 					t.Errorf("%dx%d row %d: on line %d of %d", w, h, i, at, lh)
 				}
-				for _, l := range lines[:min(3+lh+1, len(lines))] {
+				for _, l := range lines {
 					if n := ansi.StringWidth(l); n > w {
 						t.Errorf("%dx%d row %d: %d wide: %q", w, h, i, n, strip2(l))
 					}
@@ -414,42 +415,21 @@ func TestNeedsOnTheWebPage(t *testing.T) {
 	}
 }
 
-// Text typed just after ccs moved the cursor goes into the new row's box; the
-// Enter that would send it is still dropped.
-func TestNeedsGuardKeepsText(t *testing.T) {
+// Text typed at a box as ccs moves the cursor off it (its session went back to
+// work, nothing unsent yet) goes nowhere: not into the next one's box.
+func TestNeedsGuardKeepsTextOut(t *testing.T) {
 	at := time.Now()
 	m, _ := openedNeeds(t, &at)
-	m = keyType(keyType(m, tea.KeyCtrlN), tea.KeyCtrlN) // asked1
+	m = goIn(t, keyType(keyType(m, tea.KeyCtrlN), tea.KeyCtrlN), &at) // asked1
 	m.applyStats(map[string]sessions.SessionStat{"asked1": {Status: "busy", Since: at}})
 	res, _ := m.Update(heldMsg{prompts: []mcp.HeldPrompt{m.heldPrompt["held"], {ID: "p2", Session: "busy", Tool: "Bash", Summary: "make deploy", At: at}}})
 	m = res.(model)
-	if m.needs.sel != "asked2" || m.needs.movedAt.IsZero() || !m.chatFocus {
+	if m.needs.sel != "asked2" || m.needs.movedAt.IsZero() || m.chatFocus || m.prScr.pane {
 		t.Fatalf("on %q, guarded %v, box %v", m.needs.sel, !m.needs.movedAt.IsZero(), m.chatFocus)
 	}
-	m = press(m, "y")
-	m = press(m, "e")
-	if m.chatInput.Value() != "ye" {
-		t.Fatalf("typed straight after the move: box %q, note %q", m.chatInput.Value(), m.needs.note)
-	}
-	m = keyType(m, tea.KeyEnter)
-	if m.chatInput.Value() != "ye" || !strings.Contains(m.needs.note, "paused") {
-		t.Errorf("Enter wasn't dropped: box %q, note %q", m.chatInput.Value(), m.needs.note)
-	}
-}
-
-// With the box out of focus, as after a visit to the tab, the header says how
-// to write and typing goes straight in.
-func TestNeedsTypingFocusesTheBox(t *testing.T) {
-	at := time.Now()
-	m, _ := openedNeeds(t, &at)
-	m = keyType(keyType(m, tea.KeyCtrlN), tea.KeyCtrlN)
-	m.chatFocus = false
-	if v := strip2(m.View()); !strings.Contains(v, "enter write to it") {
-		t.Errorf("no hint:\n%s", v)
-	}
-	m = press(m, "h")
-	if !m.chatFocus || m.chatInput.Value() != "h" {
-		t.Errorf("focused %v, box %q", m.chatFocus, m.chatInput.Value())
+	m = keyType(press(m, "y"), tea.KeyEnter)
+	if m.chatInput.Value() != "" || m.chatFocus || !strings.Contains(m.needs.note, "paused") {
+		t.Errorf("box %q focused %v, note %q", m.chatInput.Value(), m.chatFocus, m.needs.note)
 	}
 }
 
@@ -470,4 +450,21 @@ func TestNeedsShortScreenShowsThePrompt(t *testing.T) {
 	if strings.Contains(v, "↑ more") {
 		t.Errorf("part of the prompt is out of view:\n%s", v)
 	}
+}
+
+// needsLineOf is the row of the list the selected item is drawn on.
+func needsLineOf(m model) int {
+	rows := m.screenRows()
+	return sideRowOf(sideItems(sectionsOf(rows)), m.screenCursor(rows)) - m.prScr.top
+}
+
+// goIn gives the selected row's right side the keys, past what guards them.
+func goIn(t *testing.T, m model, at *time.Time) model {
+	t.Helper()
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if !m.prScr.pane {
+		t.Fatalf("Enter on %q didn't give its right side the keys: %q %q", m.needs.sel, m.needs.note, m.errorMsg)
+	}
+	*at = at.Add(2 * time.Second)
+	return m
 }

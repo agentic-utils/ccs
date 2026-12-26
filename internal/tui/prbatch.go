@@ -93,7 +93,7 @@ func (m model) hiddenMarks() []string {
 	filter := ""
 	switch {
 	case len(m.prMarks) == 0:
-	case m.prScr != nil:
+	case m.onScreen():
 		filter = m.prScr.filter.Value()
 	case m.linksOpen && m.linksTab == tabPRs:
 		filter = m.linksInput.Value()
@@ -117,10 +117,10 @@ func (m model) hiddenMarks() []string {
 
 // canMark: PRs can be marked where the user is.
 func (m model) canMark() bool {
-	if m.linksOpen && m.prScr == nil {
+	if m.linksOpen {
 		return m.linksTab == tabPRs
 	}
-	return m.prScr != nil || m.needs != nil
+	return m.prScr != nil
 }
 
 // markRows is the rows the mark-all key looks at: those shown. None where
@@ -129,12 +129,10 @@ func (m model) markRows() []linkItem {
 	switch {
 	case !m.canMark():
 		return nil
-	case m.prScr != nil:
+	case m.onScreen():
 		return m.prScreenRows()
-	case m.linksOpen:
-		return m.linksShown()
 	}
-	return m.needsPRs()
+	return m.linksShown()
 }
 
 // dropMarks forgets the marks as ^O or the PR screen closes, unless the
@@ -231,10 +229,10 @@ func (m model) markHints() string {
 	}
 	mark, all, merge := "space", "^X A", "^X M"
 	switch {
-	case m.popChord, (m.prScr != nil || m.needs != nil && !m.linksOpen) && m.chordX:
+	case m.popChord, m.onScreen() && m.chordX:
 		all, merge = "A", "M"
 	}
-	if m.prScr != nil && m.prScr.pane { // there space reads a page on
+	if m.onScreen() && m.prScr.pane { // there space reads a page on
 		mark = "m"
 	}
 	what := "mark"
@@ -246,6 +244,12 @@ func (m model) markHints() string {
 		every = "unmark all"
 	}
 	pairs := []string{mark, what, all, every}
+	if m.onScreen() && m.needsSession() { // ^X A is the session's there, and it can't be marked
+		if n == 0 {
+			return "" // the rows are worth more to its conversation
+		}
+		pairs = []string{"M", every}
+	}
 	if n > 0 {
 		pairs = append([]string{merge, "merge " + strconv.Itoa(n) + " marked"}, pairs...)
 	}
@@ -273,12 +277,10 @@ func (m *model) startBatch() tea.Cmd {
 		}
 	}
 	switch {
-	case m.prScr != nil:
-		add(m.boardItems())
-	case m.linksOpen:
-		add(m.links)
+	case m.onScreen():
+		add(prItems(m.allScreenRows()))
 	default:
-		add(m.needsPRs())
+		add(m.links)
 	}
 	var rest []string // marked, and gone from the list since: the plan says why
 	for u := range m.prMarks {

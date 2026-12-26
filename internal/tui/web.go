@@ -509,7 +509,9 @@ type webRowSnap struct {
 func (m model) webSnapshot(req webSnapReq) *webSnap {
 	clock := m.frameClock(frameNow())
 	needs := m.needs != nil
-	m.needs = nil // the page draws the list (m is this call's copy) and says so
+	if needs { // the page draws the list (m is this call's copy) and says so
+		m.needs, m.prScr = nil, nil
+	}
 	if !req.force && req.gen == m.viewGen && req.clock == clock {
 		return nil
 	}

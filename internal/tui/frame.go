@@ -204,7 +204,9 @@ func (m model) driftSig() uint64 {
 
 	if s := m.needs; s != nil {
 		str(s.sel)
-		num(int64(s.top))
+		num(int64(m.prScr.top))
+		flag(m.prScr.pane)
+		str(s.inFor)
 		str(s.note)
 		for _, r := range s.rows {
 			str(r.Key())

@@ -118,7 +118,7 @@ func (m model) chatRows() int {
 // the preview and the bottom pane share. A short terminal can leave none.
 func (m model) paneRoom() int {
 	_, _, top := m.listLayout()
-	return max(m.height-top, 0)
+	return max(m.paneEnd()-top, 0)
 }
 
 // fitPane cuts the bottom pane's lines to n rows from the top, so what's
@@ -199,9 +199,6 @@ func (m model) askLimit() int { return min(max(m.height/2, 3), max(m.paneRoom()-
 func (m model) heldLimit() int {
 	room := m.paneRoom()
 	most := max(room*2/3-1, 7)
-	if m.needs != nil { // the list has taken its rows above: the question comes before the conversation
-		most = max(room-3, 7)
-	}
 	return min(most, max(room-1, 0))
 }
 

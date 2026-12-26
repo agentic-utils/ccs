@@ -1026,7 +1026,7 @@ func (m model) overPreviewBox(x, y int) bool {
 		return false
 	}
 	lines := m.chatAsk()
-	row := y - (m.height - m.chatRows() + len(m.statusLines(m.filtered[m.cursor].conv, m.paneWidth()))) // the status is above the held box
+	row := y - (m.paneEnd() - m.chatRows() + len(m.statusLines(m.filtered[m.cursor].conv, m.paneWidth()))) // the status is above the held box
 	if row < 0 || row >= len(lines) {
 		return false
 	}

@@ -255,10 +255,16 @@ func (m *model) awayGo() tea.Cmd {
 	}
 	switch does {
 	case awayNeed:
+		var cmd tea.Cmd
 		if m.needs == nil {
-			m.openNeeds()
+			cmd = m.openNeeds()
 		}
-		m.needsSelect(slices.IndexFunc(m.needs.rows, func(r needsRow) bool { return r.Key() == t.need }))
+		m.prScr.filter.SetValue("")
+		rows := m.screenRows()
+		if i := slices.IndexFunc(rows, func(r screenRow) bool { return r.key == t.need }); i >= 0 {
+			cmd = tea.Batch(cmd, m.selectRow(rows[i]))
+		}
+		return cmd
 	case awaySelects:
 		m.closeNeeds(true)
 		m.selectSession(t.work.ID)

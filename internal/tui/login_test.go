@@ -102,7 +102,7 @@ func TestLapsedLoginsOnNeedsScreen(t *testing.T) {
 	}
 	m.away.open = false
 	m.openNeeds()
-	if h := strip2(m.needsHeading(200)); !strings.Contains(h, "2 logins lapsed") {
+	if h := strip2(m.needsTitle()); !strings.Contains(h, "2 logins lapsed") {
 		t.Errorf("heading %q", h)
 	}
 	m.items[m.indexOf("asks")].conv.LoginWorkedTs = time.Now().UTC().Format(time.RFC3339Nano)

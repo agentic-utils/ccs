@@ -419,11 +419,13 @@ Key bindings:
                   sessions: questions and permission prompts (longest waiting
                   first), then sessions that asked you something, then PRs
                   ready to merge, then PRs in trouble that no session has.
-                  Under it, the selected one: its menu to answer, its
-                  conversation and message box, or the PR's details.
-                  Ctrl+P/Ctrl+N or Tab move (↑↓ too, unless a menu has
-                  them); a PR takes Ctrl+X M, D, C, O and S as in Ctrl+O, and
-                  Enter opens it in the PR screen. What you deal with leaves
+                  Laid out as the PR screen: the list on the left, the selected
+                  one on the right as you move: a session's conversation with
+                  its question or message box under it, or a PR's whole pane
+                  (Tab its diff, a/x/c review, Ctrl+X M, D, C, O and S).
+                  ↑↓ (j/k, Ctrl+P/Ctrl+N) go through them all; Enter or →
+                  goes into the right side to answer or write, Esc or ←
+                  back to the list. / filters. What you deal with leaves
                   the list and the next is selected. Esc goes back to where
                   you were; Ctrl+Y again closes it, staying on that session
   Ctrl+G          The PR screen: every open PR of yours on the left, grouped

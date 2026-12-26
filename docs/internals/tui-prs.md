@@ -100,8 +100,9 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 
 ## The PR screen: prscreen.go
 
+- `sidelist.go` - the list beside a pane that ^G and ^Y share: `sideItems` says which item each display row shows, and drawing (`sideList`, `joinSides`), scrolling (`sideTop`) and clicks all go by it. What differs is the rows (`screenRow`, `screenRows`): the board's, or `needsScreenRows` while `m.needs` is set (see [waiting.md](waiting.md))
 - `prscreen.go` - the PR screen (^G, `openPRScreen`, `closePRScreen`, `m.prScr`, a `prScreen`): a screen of its own (`viewScreen` draws `prScreenView` while it's open; popups still overlay it), the list (see 1) left at `prListWidth`, its scrollbar's thumb drawn on the divider, the selected PR right (`prRightPane`), following the selection with no Enter.
-  - (1) `prListPane`, `prScreenRows` filtered by `/`'s box with the search's word rule, the selection kept by address in `prScreen.sel`
+  - (1) `prListPane`, `screenRows` filtered by `/`'s box with the search's word rule, the selection kept by address in `prScreen.sel`
 - The right pane shows the conversation or the diff (`model.prDiffView`, kept while ccs runs, so ^G reopens on the view last used), named as tabs in its heading (`prViewTabs`: the shown one underlined, reversed while the pane has the keys).
 - A focused pane: `prScreenKey` (from `Update` after the palette, while no popup is open; the ? popup over it is handled there too) owns the keyboard, so its keys are single letters, going to the list or the right pane (`prScreen.pane`): `prEitherKey` first, the keys that do the same from both (see 1), then `prListKey` (see 2) or `prPaneKey` (see 3).
   - (1) Tab/Shift+Tab `flipPRView`, each view keeping its scroll
@@ -111,7 +112,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
     - the diff may scroll to its last line so the last file can sit at the top
 - ^X then M/D/C/O/S go through `prPopKey` as on ^O's PRs tab (`prRow` is `prScreen.sel` while it's open), ^O opens the PR, ^G closes from anywhere, ^T chords do nothing.
 - Selecting (see 1) puts both views at their top, shows the page saved on disk at once when none was read this run (`cachedPRPage`, `github.CachedPRPage`, no network), and `prRest` waits `previewDebounce` (`prSettledMsg`; `applyPRSettled` drops a wait for a PR the selection has left) before `prPaneFetch` (the page, and the files while the diff is shown; Enter and Tab fetch at once).
-  - (1) `selectPR`, from `moveScreen`, `openPRScreen`, `seekPR` (^G in ^O opens on its highlighted PR, at once or when the answer lists it), `applyBoard`'s first row, and the mouse through `settlePending`, which `Update`'s MouseMsg case turns into `prRest`
+  - (1) `selectPR`, from `moveScreen`, `openPRScreen`, `seekPR` (^G in ^O opens on its highlighted PR, at once or when the answer lists it), `applyBoard`'s first row, and the mouse or ccs itself through `settle`, whose command `Update` starts
 - The page (`pageLines`, memoised in `prScreen.cache` by everything it's drawn from; `buildPageLines`): `prNotes`, the description through `renderBody`, then `conversationLines` (issue comments, reviews (a COMMENTED one with no body left out), review threads (`threadLines`, resolved folded to one line until t), sorted by time, `More*` counted as "on GitHub").
 - The diff (`diffLines`, memoised in `prScreen.diffCache`, returning the lines and where each hunk and each file starts): every file in one stream, a `fileHeader` row each (`prFileStatus` letter, path, counts, a rule), its patch through `fileDiffLines` (see 1), a line too long for the pane wrapped (`wrapCode`, at most `diffWrapMax` rows)
   - (1) old/new line numbers from each hunk header, `hunkStart`
@@ -159,7 +160,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 ## Marking and merging several PRs: prbatch.go
 
 - `prbatch.go` - marking ready PRs and merging them after one question, in ^O's PRs tab, the PR screen and the needs-you screen (^Y).
-- Marks are `m.prMarks` (by address; dropped by `closePopup` and `closePRScreen`, unless ^Y is open under them, `closeNeeds`, `y`, and `takeActInfo` once a PR has ended), set only by a key: ^O Space on an empty filter or ^X Space (`markPR`: `github.MergeReady`, ready whatever ccs depends says; a note says why not), ^X A (`markAllReady` over `markRows`, the rows shown whose Status is ready; none left to mark unmarks every PR, hidden ones too, and says so in a note)
+- Marks are `m.prMarks` (by address; dropped by `closePopup`, unless ^Y is open under it, `closePRScreen`, `closeNeeds`, `y`, and `takeActInfo` once a PR has ended), set only by a key: ^O Space on an empty filter or ^X Space (`markPR`: `github.MergeReady`, ready whatever ccs depends says; a note says why not), ^X A (`markAllReady` over `markRows`, the rows shown whose Status is ready; none left to mark unmarks every PR, hidden ones too, and says so in a note)
 - the PR screen Space on the list (`m` too, and in the pane, where Space scrolls) and ^X A (`M` still works, unlisted).
 - `hiddenMarks` is the marks a filter hides. They are never merged: `startBatch` leaves them out and the question lists them so, or, with nothing else marked, only a note says so. `y` leaves them marked
 - `markCell` draws `*` in the column after the cursor's, `markedText` the count in the tab label and the screen's title, `markHints` the line over `prActHints` (which leaves M out while there are marks).

@@ -608,3 +608,28 @@ func TestRunScrollsWithPageKeys(t *testing.T) {
 		t.Errorf("pgdown scrolls the output, not the preview:\n%s", v)
 	}
 }
+
+// "/x needs it idle; it's busy" goes with what it's about: once the line is
+// edited or cleared, or once the session could take it.
+func TestSlashRefusalGoesWhenItNoLongerHolds(t *testing.T) {
+	refused := func() model {
+		m, _ := enter(boxModel(t, "busy", t.TempDir()), "/compact")
+		if !strings.Contains(m.sendNote["live"], "it's busy") {
+			t.Fatalf("not refused: %q", m.sendNote["live"])
+		}
+		return m
+	}
+	m, _ := key(refused(), tea.KeyMsg{Type: tea.KeyCtrlU})
+	if n := m.sendNote["live"]; n != "" {
+		t.Errorf("the box is cleared and it still says %q", n)
+	}
+	m = refused()
+	m.setStat("live", sessions.SessionStat{Status: "idle", Since: time.Now()})
+	if m = update(m, noopMsg{}); m.sendNote["live"] != "" || m.chatInput.Value() != "/compact" {
+		t.Errorf("it's idle now: note %q, box %q", m.sendNote["live"], m.chatInput.Value())
+	}
+	m = refused()
+	if m = update(m, noopMsg{}); m.sendNote["live"] == "" {
+		t.Error("still busy with the line still there: the note stays")
+	}
+}

@@ -435,6 +435,7 @@ type model struct {
 	needs         *needsScreen             // ^Y (needs.go): everything waiting on you, in the sidebar's place
 	prOldest      bool                     // the screen lists the longest open PR first in each group (s), kept while ccs runs
 	hitCur        int                      // the search hit ^] and ^\ are on (currentHit)
+	slashRefused  map[string]slashRefused  // "/cmd" lines refused, by session (run.go)
 	hitSought     string                   // the session and search seekHit last scrolled for
 	prDiffView    bool                     // the screen's right pane shows the diff, not the conversation (Tab), kept while ccs runs
 	prPosting     string                   // the PR a review post is running on (prreview.go)
@@ -2087,6 +2088,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if away := n.awayStep(); away != nil { // the while-you-were-away summary, once there's a moment for it
 		cmd = tea.Batch(cmd, away)
 	}
+	n.dropSlashRefusals()
 	if bang := n.drainBangs(); bang != nil { // a queued !cmd whose menu has cleared
 		cmd = tea.Batch(cmd, bang)
 	}

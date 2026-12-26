@@ -362,29 +362,19 @@ Key bindings:
                   tmux session, iTerm tabs in each window (needs iTerm's Python
                   API on); other tabs stay put
   Ctrl+T M        Move sessions into topics (ccs reorg): see Sonnet's plan, enter applies it
-  Ctrl+T C        Copy the selected session's last reply to the clipboard
+  Ctrl+T C        Settings: arrows or Space change, / filters, Esc closes
+  Ctrl+X Y        Copy the selected session's last reply to the clipboard
   Ctrl+T S        Show every turn's steps in the preview, or fold them again
                   into one ▸ N steps line (the default); a click on that line
                   opens just that turn
   Ctrl+T L        Hide or show the session list, the preview taking its place
   Ctrl+T W        Resize the list, here, on ^G and on ^Y: ←/→ a column, shift+←/→ five, 0 the default, Enter or Esc done (or drag the divider; double-click it for the default)
   Ctrl+T P        In tmux, show the selected session's real pane beside the list (off by default)
-  Ctrl+T A        Auto-focus: when a session starts waiting on you, bring it up where
-                  you pick: ccs (select it in the list, a held question's menu
-                  focused), tab (switch its iTerm tab or tmux pane), both, or
-                  off. It always opens this choice, on or off; off, nothing
-                  selects or switches to a session for you
   Ctrl+T B        The web UI: this ccs in a browser on this Mac, every key and
                   popup as here (not Ctrl+C), under a secret 127.0.0.1 link.
                   Opens a menu: open it in your browser (turning it on first
                   if it's off), turn it on without opening, or, while on, turn
                   it off. While on it starts with ccs
-  Ctrl+T R        Notify you when a session starts waiting on a menu or
-                  prompt, or asks something, while you're away from ccs (not
-                  focused, or no key for 2s): once per wait, the terminal's
-                  own notification (OSC 9) and a bell. Opens a menu: the
-                  terminal's, a macOS notification as well, or off (the
-                  default)
   Ctrl+T D        Decisions: what was chosen in every session, by you or by
                   an agent, with why it came up, the options and the reason.
                   Your answers to sessions' questions are saved by themselves.
@@ -402,11 +392,6 @@ Key bindings:
                   or more without any, if there is something to tell; Esc
                   closes it, a shows everything in full, s stops (or allows)
                   it opening by itself
-  Ctrl+T I        Install ccs updates on their own once you're away (off by
-                  default)
-  Ctrl+T K        Auto-restart: when a newer Claude Code is installed,
-                  sessions idle for an hour with nothing running restart
-                  onto it, one at a time (tmux only, off by default)
   Ctrl+T N        The newest ccs now: look for a newer release and install
                   it, or restart into one installed already
   Ctrl+T V        Remote Control: t turns it on now in the selected session,
@@ -808,11 +793,12 @@ func Main(v string) {
 	m.autoUpdate = s.autoUpdateOn() // off unless turned on with ^T I
 	m.remoteControl = state.RemoteControl()
 	m.webOn = s.Web // ^T B: the web UI starts with ccs while on
+	m.notify = s.Notify
+	m.startAway(s.NoAwaySummary, os.Getenv(updatedEnv) != "" || os.Getenv(restoreEnv) != "")
 	if s.AutoUpdate == nil && s.found {
 		saveSettings(m.settings()) // pin what an older install had
 	}
 	m.noteMovedKeys(s)
-	m.startAway(s.NoAwaySummary, os.Getenv(updatedEnv) != "" || os.Getenv(restoreEnv) != "")
 	if from := os.Getenv(updatedEnv); from != "" {
 		os.Unsetenv(updatedEnv) // once only
 		m.updatedFrom, m.updatedOpen = from, true
@@ -823,7 +809,6 @@ func Main(v string) {
 	if handled, ok := loadFocusRecord(); ok { // waits it switched to before a restart aren't switched to again
 		m.focusHandled, m.focusNoted = handled, map[string]bool{}
 	}
-	m.notify = s.Notify
 	m.notifyHandled = loadNotifyRecord() // waits notified of before a restart aren't notified of again
 	m.sortList()
 	m.restPending = rest // before restore, which waits for them when its session is among them

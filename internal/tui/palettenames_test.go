@@ -46,8 +46,8 @@ func TestPaletteFindsActionsByOtherWords(t *testing.T) {
 		"usage": "^T E", "quota": "^T E", "tokens": "^T E", "limit": "^T E",
 		"changelog": "^L", "release notes": "^L", "whats new": "^L",
 		"fork": "^F", "branch": "^F", "merge": "^O ^X M", "restore": "^T Z", "undelete": "^T Z", "rename": "^X E",
-		"compact file": "^X X", "sidebar": "^T L", "phone": "^T V W",
-		"notifications": "^T R", "refresh": "^R", "quit": "^C", "exit": "^C",
+		"compact file": "^X X", "sidebar": "^T L", "phone": "^T C",
+		"notifications": "^T C", "refresh": "^R", "quit": "^C", "exit": "^C",
 		"pull requests": "^G",
 	} {
 		m.paletteInput.SetValue(word)

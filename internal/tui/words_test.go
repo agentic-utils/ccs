@@ -71,7 +71,7 @@ func TestANoteGoesWithTheNextChord(t *testing.T) {
 func TestAutoFocusPickerOpensOnTheSettingNow(t *testing.T) {
 	m := mouseModel(t)
 	m.autoFocus, m.autoFocusTarget = false, focusTab
-	for _, k := range []string{"ctrl+t", "a"} {
+	for _, k := range []string{"ctrl+t", "a", "enter"} {
 		m, _ = key(m, pressed(k))
 	}
 	if focusRows[m.autoFocusCursor] != focusOff {

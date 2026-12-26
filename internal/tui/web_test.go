@@ -276,8 +276,8 @@ func TestWebMenuTurnsOnOpensAndOff(t *testing.T) {
 	if a, _ := webRunning(); a == "" || len(opened) != 0 {
 		t.Fatalf("on without opening: running %q, opened %v", a, opened)
 	}
-	if head := strip2(strings.Split(m.View(), "\n")[0]); !strings.Contains(head, "^T B web: on") {
-		t.Fatalf("the header says it's on: %s", head)
+	if head := strip2(strings.Split(m.View(), "\n")[0]); strings.Contains(head, "^T B web: on") {
+		t.Fatalf("the header should omit browser status: %s", head)
 	}
 
 	// On: open, or off; never on again.

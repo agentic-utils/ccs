@@ -123,6 +123,7 @@ func TestNotifyOffAndTerminalOnly(t *testing.T) {
 
 	// ^T R turns it on without announcing what's already on screen.
 	m, _ = chordT(m, "r")
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
 	if m.notify != notifyOff || !m.notifyOpen {
 		t.Fatalf("^T R only opens its menu: %q, open %v", m.notify, m.notifyOpen)
 	}
@@ -135,6 +136,7 @@ func TestNotifyOffAndTerminalOnly(t *testing.T) {
 	}
 	pick := func(k string) {
 		m, _ = chordT(m, "r")
+		m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
 		m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)})
 	}
 	pick("1")
@@ -156,6 +158,7 @@ func TestNotifyOffAndTerminalOnly(t *testing.T) {
 		t.Fatalf("2 adds macOS's: %q", m.notify)
 	}
 	m, _ = chordT(m, "r") // opens on macOS's; the next row is off
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
 	if m.notify != notifyOff || loadSettings().Notify != "" {
@@ -178,6 +181,7 @@ func TestAutoFocusChoiceReplacesTheNote(t *testing.T) {
 	m := chatModel(t)
 	m.note("Notifications off")
 	m, _ = chordT(m, "a")
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("2")})
 	if !strings.Contains(m.errorMsg, "Auto-focus on: tab") || strings.Contains(m.errorMsg, "Notifications") {
 		t.Errorf("%q", m.errorMsg)

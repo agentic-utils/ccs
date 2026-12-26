@@ -6,7 +6,7 @@
 
 Launch, watch, search and resume your coding CLI sessions across [Claude Code](https://claude.ai/claude-code), [Codex](https://github.com/openai/codex), and [Antigravity CLI (`agy`)](https://antigravity.google).
 
-![Demo: the session list with an orchestrator and its workers as a tree, a question answered from ccs, the screen of everything that needs you, the screen of open pull requests with a diff and an approval, and a search with its hits highlighted](demo.gif)
+![Demo: settings, the session list with an orchestrator and its workers as a tree, a question answered from ccs, the screen of everything that needs you, the screen of open pull requests with a diff and an approval, and a search with its hits highlighted](demo.gif)
 
 ## Supported CLIs
 
@@ -65,6 +65,7 @@ The full list of flags and keys is in [Usage](docs/usage.md).
 
 ## Features
 
+- Open settings with `Ctrl+T C` in the terminal or browser. Search by name with `/` and change a value with the arrow keys.
 - Search Claude Code, Codex and agy conversations side by side, with filters such as `is:waiting` and `pr:failing` ([Features](docs/features.md), [Usage](docs/usage.md))
 - Answer a session's questions and permission prompts from ccs, and message running sessions from its message box ([Keybindings](docs/usage.md#keybindings))
 - Start, close, restart and hand over named sessions in iTerm tabs or tmux windows, and triage the running ones ([Sessions](docs/sessions.md))

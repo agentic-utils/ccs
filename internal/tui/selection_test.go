@@ -205,10 +205,10 @@ func TestCopyReplyKey(t *testing.T) {
 		{Role: "user", Text: "thanks", Ts: "2026-09-30T10:01:00Z"},
 	}}
 	m := selModel(conv)
-	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlT})
-	nm, cmd := nm.(model).Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("c")})
+	nm, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlX})
+	nm, cmd := nm.(model).Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
 	if cmd == nil {
-		t.Fatal("^T C should copy")
+		t.Fatal("^X Y should copy")
 	}
 	nm, _ = nm.(model).Update(cmd())
 	if copied != "the **reply**" || nm.(model).errorMsg != "copied 13 chars" {

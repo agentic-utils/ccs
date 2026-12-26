@@ -145,3 +145,23 @@ func TestAgyRecordShapes(t *testing.T) {
 		t.Error("agyFailed")
 	}
 }
+
+func TestAgyPRResultOrder(t *testing.T) {
+	const id = "12345678-0000-4000-8000-000000000001"
+	const base = "https://github.com/example/orchard/pull/"
+	for _, action := range []string{"create", "merge"} {
+		t.Run(action, func(t *testing.T) {
+			p := writeAgy(t, id, time.Now(), agyTurn[0],
+				`{"type":"PLANNER_RESPONSE","tool_calls":[{"name":"run_command","args":{"CommandLine":"gh pr list"}},{"name":"run_command","args":{"CommandLine":"gh pr `+action+`"}}]}`,
+				`{"type":"GENERIC","content":"`+base+`11"}`,
+				`{"type":"GENERIC","content":"`+base+`22"}`)
+			c, err := ParseAgyFile(p, time.Time{}, 0)
+			if err != nil || c == nil {
+				t.Fatalf("parse: %v", err)
+			}
+			if len(c.PRs) != 1 || c.PRs[0] != base+"22" {
+				t.Errorf("wanted only the second command's PR, got %v", c.PRs)
+			}
+		})
+	}
+}

@@ -104,6 +104,8 @@ read_before: changing sending to a session, labels on messages between sessions,
 
 ## Pasted images: paste.go
 
+- Only messages carry image files. A command containing an attached image stays in the box: sending its placeholder alone loses the file, and adding its path to shell input could change what runs.
+
 - `paste.go` - pasted images: ^V's clipboard image (`clipboardImage`, macOS) or a pasted or dropped path (see 1) is copied at once to `pastedDir()` (macOS deletes its screenshot temp files within moments; copies over 30 days old are swept) and shows as `[Image #N]` in the box (`attachImage`, `m.pasted` per session).
   - (1) `pastedImagePaths`: shell-escaped, quoted, `file://`
     - only when no prompt or popup has the keyboard, `takesImages`

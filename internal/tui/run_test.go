@@ -633,3 +633,19 @@ func TestSlashRefusalGoesWhenItNoLongerHolds(t *testing.T) {
 		t.Error("still busy with the line still there: the note stays")
 	}
 }
+
+func TestCommandWithAttachedImage(t *testing.T) {
+	for _, line := range []string{"!echo [Image #1]", "/help [Image #1]"} {
+		m := boxModel(t, "idle", t.TempDir())
+		m.pasted = map[string]*sessionImages{"live": {images: []pastedImage{{n: 1, path: "sample.png"}}}}
+		n, _ := enter(m, line)
+		if n.chatInput.Value() != line || !strings.Contains(n.errorMsg, "image") {
+			t.Errorf("terminal lost %q: %q, %q", line, n.chatInput.Value(), n.errorMsg)
+		}
+		ch := make(chan string, 1)
+		res, _ := m.Update(webSendMsg{id: "live", text: line, done: ch})
+		if why := <-ch; !strings.Contains(why, "image") || res.(model).chatInput.Value() != line {
+			t.Errorf("browser accepted %q: %q", line, why)
+		}
+	}
+}

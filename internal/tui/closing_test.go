@@ -216,3 +216,25 @@ func TestUndoACloseFromTheNeedsYouScreen(t *testing.T) {
 		t.Errorf("^Z resumes it: %v", *opened)
 	}
 }
+
+func TestCloseWithoutFinalTurn(t *testing.T) {
+	for _, kind := range []string{transcript.KindCodex, transcript.KindAgy} {
+		t.Run(kind, func(t *testing.T) {
+			m, _, _ := closeModel(t)
+			i, _ := m.itemAt("one")
+			m.items[i].conv.Kind = kind
+			m.confirmStop = "one"
+			for _, width := range []int{80, 190} {
+				m.width = width
+				got := ansi.Strip(m.closeQuestion())
+				if !strings.Contains(got, "no final turn") || ansi.StringWidth(got) > width {
+					t.Errorf("%d: %s", width, got)
+				}
+			}
+			m.startClose(m.items[i].conv, sessions.CloseOpts{})
+			if strings.Contains(m.noteMsg, "first sees") || !strings.Contains(m.noteMsg, "no final turn") {
+				t.Error(m.noteMsg)
+			}
+		})
+	}
+}

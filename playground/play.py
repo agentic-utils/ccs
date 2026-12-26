@@ -483,6 +483,10 @@ def prove(_):
     port_file = os.path.join(HOME, "web-port")
     if os.path.exists(port_file):
         port = web_port(open(port_file).read())
+        for host, number in (("127.0.0.1", 0), ("192.0.2.1", port)):
+            code = f"import socket; s = socket.socket(); s.bind(('{host}', {number})); s.listen()"
+            probe = boxed(os.path.realpath(sys.executable), "-I", "-c", code, capture_output=True)
+            check(f"can't listen on {host}:{number}", b"PermissionError" in probe.stderr)
         allowed = re.compile(rf"^ccs\s+.* IPv4 .* TCP 127\.0\.0\.1:{port}(?: \(LISTEN\)|->127\.0\.0\.1:\d+ \(ESTABLISHED\))$")
         net = [line for line in net if not allowed.fullmatch(line)]
     check("no open file in the real home, no unexpected network socket", not leaks and not net, "; ".join((leaks + net)[:2]))

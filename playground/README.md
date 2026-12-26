@@ -1,6 +1,6 @@
 # ccs playground
 
-Runs ccs against made-up sessions and pull requests, so you can press any key without touching real ones. It has a throwaway home folder (`/private/tmp/ccsplay`), two tmux servers of its own, and stand-ins for `claude` and `gh`, all inside macOS's `sandbox-exec`. It needs `tmux`, and `agg` to draw pictures.
+Runs ccs against made-up sessions and pull requests, so you can press any key without touching real ones. It has a throwaway home folder (`/private/tmp/ccsplay`), two tmux servers of its own, and stand-ins for `claude` and `gh`, all inside macOS's `sandbox-exec`. It needs `cc` for the practice terminal retry, `tmux`, and `agg` to draw pictures.
 
 ```
 python3 play.py up --ccs /path/to/ccs   # start; --cols 190 --rows 54, --light, --no-color, --calm

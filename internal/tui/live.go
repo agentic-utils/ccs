@@ -30,6 +30,7 @@ import (
 type liveTickMsg struct{ gen int }
 
 type focusDoneMsg struct {
+	kind     string // the agent whose tab was requested, even if selection changed
 	pid      int
 	found    bool
 	gone     bool                   // the session wasn't running any more, so nothing was opened
@@ -456,7 +457,7 @@ func (m *model) focusCmd(conv transcript.Conversation) tea.Cmd {
 			}
 			return focusDoneMsg{gone: true, name: name}
 		}
-		return focusDoneMsg{pid: pid, found: focusPID(pid, true)}
+		return focusDoneMsg{kind: conv.Kind, pid: pid, found: focusPID(pid, true)}
 	}
 }
 
@@ -516,7 +517,7 @@ func (m *model) resumeCmd(conv transcript.Conversation, fork bool) tea.Cmd {
 	return func() tea.Msg {
 		if !fork {
 			if pid, ok := liveSessionPIDs()[conv.SessionID]; ok {
-				return focusDoneMsg{pid: pid, found: focusPID(pid, true)}
+				return focusDoneMsg{kind: conv.Kind, pid: pid, found: focusPID(pid, true)}
 			}
 			// A resume of it still starting in a tab (stopped at folder
 			// trust, say) has no session file yet: focus that tab rather

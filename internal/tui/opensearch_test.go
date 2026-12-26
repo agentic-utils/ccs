@@ -245,10 +245,9 @@ func TestEnterWithNoSearchOnlyFocusesTheBox(t *testing.T) {
 func TestMissingTerminalAdvice(t *testing.T) {
 	for _, kind := range []string{transcript.KindAgy, transcript.KindCodex} {
 		m := chatModel(t)
-		m.filtered[m.cursor].conv.Kind = kind
-		res, _ := m.Update(focusDoneMsg{pid: 42})
+		res, _ := m.Update(focusDoneMsg{pid: 42, kind: kind})
 		got := res.(model).errorMsg
-		if !strings.Contains(got, "terminal") || strings.Contains(strings.ToLower(got), "claude") || strings.Contains(got, "fork") {
+		if !strings.Contains(got, "terminal") || strings.Contains(strings.ToLower(got), "claude") || strings.Contains(got, "^F") != (kind == transcript.KindCodex) {
 			t.Errorf("%s: %q", kind, got)
 		}
 	}

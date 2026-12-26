@@ -292,6 +292,8 @@ func TestPRPageLinksOpen(t *testing.T) {
 		line := strings.Split(strip2(m.View()), "\n")[y]
 		x := len([]rune(line[:strings.Index(line, u)])) + 3
 		res, cmd := m.Update(tea.MouseMsg{X: x, Y: y, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+		m = res.(model)
+		res, cmd = m.Update(tea.MouseMsg{X: x, Y: y, Button: tea.MouseButtonLeft, Action: tea.MouseActionRelease})
 		m = runAll(t, res.(model), cmd)
 		if len(opened) == 0 || opened[len(opened)-1] != u {
 			t.Errorf("%s: opened %v", u, opened)

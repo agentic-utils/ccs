@@ -252,13 +252,13 @@ func commentLines(t github.PRThread, bar string, w int, apart bool) []string {
 		if apart && (i > 0 || t.More > 0) {
 			out = append(out, strings.TrimRight(bar, " "))
 		}
-		h := bar + "\033[1m" + c.Author + "\033[0m"
+		h := bar + textMark + "\033[1m" + c.Author + "\033[0m"
 		if w := rfcWhen(c.At); w != "" {
 			h += " \033[90m· " + w + "\033[0m"
 		}
 		out = append(out, h)
-		for _, l := range renderBody(c.Body, "", max(w-2, 10)) {
-			out = append(out, bar+l)
+		for _, l := range bodyLines(c.Body, "", max(w-2, 10)) {
+			out = append(out, underGutter(bar+"  ", l))
 		}
 	}
 	return out
@@ -519,7 +519,7 @@ func ruledHeader(mark, name, said string, open, width int) string {
 		said += fmt.Sprintf(" \033[1;33m· %d unresolved\033[0m", open)
 	}
 	name = ansi.Truncate(name, max(width-6-ansi.StringWidth(said)-2, 8), "…")
-	s := " " + mark + "\033[0m \033[1m" + name + "\033[0m " + said + " "
+	s := " " + mark + "\033[0m " + textMark + "\033[1m" + name + "\033[0m" + textMark + " " + said + " "
 	return ansi.Truncate(s, width, "…") + "\033[90m" + strings.Repeat("─", max(width-ansi.StringWidth(s), 0)) + "\033[0m"
 }
 
@@ -599,13 +599,15 @@ func (b *diffBuild) file(f github.PRFile, threads []github.PRThread) {
 		case newN == 0:
 			colour, on = "\033[31m", diffTarget{f.Path, oldN, "LEFT"}
 		}
-		gutter := num(oldN) + " " + num(newN)
+		nums := num(oldN) + " " + num(newN)
 		for i, r := range wrapCode(l, max(b.w-12, 4)) {
+			mark := ""
 			if i > 0 {
-				gutter = strings.Repeat(" ", 11)
+				nums, mark = strings.Repeat(" ", 11), string(rune(softCut))
 			}
 			b.targets[len(b.lines)] = on // each of its rows is that line, to comment on
-			b.add("\033[90m" + gutter + "\033[0m " + colour + r + "\033[0m")
+			sign := r[:min(len(r), 1)]
+			b.add(mark + gutter("\033[90m"+nums+"\033[0m "+colour+sign, r[len(sign):]+"\033[0m"))
 		}
 		for _, side := range []diffTarget{{f.Path, newN, "RIGHT"}, {f.Path, oldN, "LEFT"}} {
 			for _, t := range at[side] {

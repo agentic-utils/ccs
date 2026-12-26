@@ -15,6 +15,8 @@ func clickOn(t *testing.T, m model, want string) model {
 	for y, l := range strings.Split(strip2(m.View()), "\n") {
 		if strings.Contains(l, want) {
 			res, _ := m.Update(tea.MouseMsg{X: m.prListWidth() + 12, Y: y, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+			m = res.(model)
+			res, _ = m.Update(tea.MouseMsg{X: m.prListWidth() + 12, Y: y, Button: tea.MouseButtonLeft, Action: tea.MouseActionRelease})
 			return res.(model)
 		}
 	}
@@ -45,8 +47,8 @@ func TestClickInThePRPane(t *testing.T) {
 	m = runAll(t, m, cmd)
 	m = clickOn(t, m, "+new line")
 	lines, _, _ := m.diffLines(m.prPaneWidth())
-	if !strings.Contains(strip2(lines[m.prScr.diffCur]), "+new line") {
-		t.Errorf("the cursor is on %q", strip2(lines[m.prScr.diffCur]))
+	if !strings.Contains(strip2(cleanLine(lines[m.prScr.diffCur])), "+new line") {
+		t.Errorf("the cursor is on %q", strip2(cleanLine(lines[m.prScr.diffCur])))
 	}
 	m, _ = key(m, runes("c"))
 	if r := m.prScr.review; r == nil || r.post.Side != "RIGHT" || r.post.Line != 1 {

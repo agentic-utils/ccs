@@ -40,6 +40,10 @@ func threadsDiff(t *testing.T, w, h int, files []github.PRFile, threads ...githu
 // diffText is the whole diff stream as text, whatever is in view.
 func diffText(m model) string {
 	lines, _, _ := m.diffLines(m.prPaneWidth())
+	lines = append([]string(nil), lines...)
+	for i, l := range lines {
+		lines[i] = cleanLine(l)
+	}
 	return strip2(strings.Join(lines, "\n"))
 }
 
@@ -115,7 +119,7 @@ func TestResolvedThreadOpensByItself(t *testing.T) {
 		t.Helper()
 		lines, _, _ := m.diffLines(m.prPaneWidth())
 		for i, l := range lines {
-			if strings.Contains(strip2(l), want) {
+			if strings.Contains(strip2(cleanLine(l)), want) {
 				m.prScr.diffCur = i
 				return m
 			}
@@ -136,8 +140,8 @@ func TestResolvedThreadOpensByItself(t *testing.T) {
 		m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown}) // still inside it
 		m, _ = key(m, k)
 		both(m, false, false, k.String()+" folds it")
-		if l, _, _ := m.diffLines(m.prPaneWidth()); !strings.Contains(strip2(l[m.prScr.diffCur]), "first nit") {
-			t.Errorf("the cursor stays on it: %q", strip2(l[m.prScr.diffCur]))
+		if l, _, _ := m.diffLines(m.prPaneWidth()); !strings.Contains(strip2(cleanLine(l[m.prScr.diffCur])), "first nit") {
+			t.Errorf("the cursor stays on it: %q", strip2(cleanLine(l[m.prScr.diffCur])))
 		}
 	}
 	m = clickOn(t, m, "second nit")
@@ -146,8 +150,8 @@ func TestResolvedThreadOpensByItself(t *testing.T) {
 	m = on(m, " last")
 	m, _ = key(m, runes("t"))
 	both(m, true, true, "t elsewhere opens all")
-	if l, _, _ := m.diffLines(m.prPaneWidth()); !strings.HasSuffix(strip2(l[m.prScr.diffCur]), " last") || pageRow(m, "last") != at {
-		t.Errorf("the cursor and its row stay: %q, row %d was %d", strip2(l[m.prScr.diffCur]), pageRow(m, "last"), at)
+	if l, _, _ := m.diffLines(m.prPaneWidth()); !strings.HasSuffix(strip2(cleanLine(l[m.prScr.diffCur])), " last") || pageRow(m, "last") != at {
+		t.Errorf("the cursor and its row stay: %q, row %d was %d", strip2(cleanLine(l[m.prScr.diffCur])), pageRow(m, "last"), at)
 	}
 	m, _ = key(m, runes("t"))
 	both(m, false, false, "and folds all")

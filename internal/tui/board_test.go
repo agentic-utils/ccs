@@ -442,6 +442,8 @@ func TestPRScreenMouse(t *testing.T) {
 	m := openBoardKey(t, listModel(t))
 	res, cmd := m.Update(tea.MouseMsg{X: m.prListWidth() + 10, Y: 6, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
 	m = res.(model)
+	res, cmd = m.Update(tea.MouseMsg{X: m.prListWidth() + 10, Y: 6, Button: tea.MouseButtonLeft, Action: tea.MouseActionRelease})
+	m = res.(model)
 	if !m.prScr.pane {
 		t.Fatal("a click on the right pane gives it the keys")
 	}
@@ -607,6 +609,8 @@ func TestPRScreenMouseBesideTheDivider(t *testing.T) {
 	lw := m.prListWidth()
 	at := func(x, y int, b tea.MouseButton) {
 		res, _ := m.Update(tea.MouseMsg{X: x, Y: y, Button: b, Action: tea.MouseActionPress})
+		m = res.(model)
+		res, _ = m.Update(tea.MouseMsg{X: x, Y: y, Button: b, Action: tea.MouseActionRelease})
 		m = res.(model)
 	}
 	y := 0 // the second PR's row
@@ -807,6 +811,7 @@ func TestDiffWrapsLongLines(t *testing.T) {
 	var text string
 	rows := 0
 	for i, l := range lines {
+		l = cleanLine(l)
 		if ansi.StringWidth(l) > w {
 			t.Errorf("row %d is over %d columns: %q", i, w, strip2(l))
 		}

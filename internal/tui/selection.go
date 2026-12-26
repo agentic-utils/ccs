@@ -27,10 +27,24 @@ type previewSel struct {
 	dragging bool     // it moved a cell or more: a drag, not a click
 	shown    bool     // a selection to draw: being dragged, or let go and not cleared yet
 	a, h     selPoint // where the drag started and where it is now
-	header   bool     // it's in the details over the messages: a and h's lines are the header's rows
+	part     selPart  // what it began in, which it never leaves: a and h are lines of that
+	pr       bool     // the press was on a PR's pane (^G, ^Y), not a conversation's
+	snap     []string // a PR section's lines as a and h count them: what's read since may move them (on)
 	bar      bool     // the press was on the scrollbar: a drag moves its thumb
 	grab     int      // how far down the thumb it was taken hold of
 }
+
+// selPart is a part of the screen whose text is selected by itself.
+type selPart int
+
+const (
+	selMessages selPart = iota
+	selDetails          // the details over the messages: its lines are the header's rows
+	selPRHead           // a PR's title and facts
+	selPRDesc
+	selPRActivity
+	selPRDiff
+)
 
 // selPoint is a place in the preview's message lines: the line (an index
 // into previewLines, so it holds while the preview scrolls) and the column.
@@ -200,19 +214,29 @@ func (m model) selectDrag(msg tea.MouseMsg) model {
 			return m
 		}
 		m.sel.dragging = true // no longer a click, wherever it started
-		a, ok := m.pointAt(m.sel.px, m.sel.py)
-		if !ok { // over the messages: the details, or the summary line, which has nothing to select
-			if a, ok = m.headerPoint(m.sel.px, m.sel.py); !ok {
+		if m.sel.pr {
+			if !m.startPRSel() {
 				return m
 			}
-			m.sel.header = true
+		} else {
+			a, ok := m.pointAt(m.sel.px, m.sel.py)
+			if !ok { // over the messages: the details, or the summary line, which has nothing to select
+				if a, ok = m.headerPoint(m.sel.px, m.sel.py); !ok {
+					return m
+				}
+				m.sel.part = selDetails
+			}
+			m.sel.a, m.sel.h, m.sel.shown = a, a, true
 		}
-		m.sel.a, m.sel.h, m.sel.shown = a, a, true
 	}
 	if !m.sel.shown {
 		return m
 	}
-	if m.sel.header {
+	if m.sel.pr {
+		m.dragPRSel(msg.X, msg.Y)
+		return m
+	}
+	if m.sel.part == selDetails {
 		m.sel.h, _ = m.headerPoint(msg.X, msg.Y)
 		return m
 	}
@@ -241,9 +265,13 @@ func (m model) selectRelease() model {
 		return m
 	}
 	if !m.sel.dragging {
-		x, y := m.sel.px, m.sel.py
+		x, y, pr := m.sel.px, m.sel.py, m.sel.pr
 		m.sel = previewSel{}
-		m.clickPreview(x, y)
+		if pr {
+			m.clickPRPane(x, y)
+		} else {
+			m.clickPreview(x, y)
+		}
 		return m
 	}
 	m.sel.pressed, m.sel.dragging = false, false
@@ -252,9 +280,12 @@ func (m model) selectRelease() model {
 	}
 	from, to := m.sel.selSpan()
 	text := ""
-	if m.sel.header {
+	switch {
+	case m.sel.pr: // as it was selected, whatever has been read since
+		text = selectionText(m.sel.snap, from, to)
+	case m.sel.part == selDetails:
 		text = m.headerText(from, to)
-	} else {
+	default:
 		text = selectionText(m.previewLines(), from, to)
 	}
 	if text != "" {
@@ -298,16 +329,58 @@ func (m *model) clickPreview(x, y int) {
 	}
 }
 
-// selectionText is the text from one cell to another of the preview's
-// message lines as shown, without colours: a line wrapped to fit is joined
-// back onto the one above, a newline in the text stays one, and the two
-// columns every message line starts with (● or ❯, or the indent) are left
-// out, so a code block keeps its own indentation.
+// textMark is where a line's own text starts, on a line drawn beside
+// something that isn't part of it: a border, a diff's line numbers and its +
+// or -. A second one is where the text ends and decoration follows. Like the
+// soft-wrap marks it is taken off before drawing (cleanLine).
+const textMark = "\x1d"
+
+// gutter is left and text on one line, left never copied.
+func gutter(left, text string) string { return left + textMark + text }
+
+// underGutter is a line of bodyLines after left, neither left nor the
+// line's own indent copied.
+func underGutter(left, line string) string {
+	const indent = "  "
+	line, mark := splitMark(line)
+	if text, ok := strings.CutPrefix(line, indent); ok {
+		left, line = left+indent, text
+	}
+	if mark != 0 {
+		left = string(rune(mark)) + left
+	}
+	return gutter(left, line)
+}
+
+// cleanLine is l without its marks, as drawn.
+func cleanLine(l string) string {
+	l, _ = splitMark(l)
+	return strings.ReplaceAll(l, textMark, "")
+}
+
+// textCols is the columns [start, end) of l's own text, by its marks; ok is
+// false for a line with none.
+func textCols(l string) (start, end int, ok bool) {
+	l, _ = splitMark(l)
+	left, text, ok := strings.Cut(l, textMark)
+	if !ok {
+		return 0, 0, false
+	}
+	text, _, _ = strings.Cut(text, textMark)
+	start = ansi.StringWidth(left)
+	return start, start + ansi.StringWidth(text), true
+}
+
+// selectionText is the text from one cell to another of lines as shown,
+// without colours: a line wrapped to fit is joined back onto the one above, a
+// newline in the text stays one, and what isn't the line's own text (textMark,
+// else the two columns every message line starts with: ● or ❯, or the indent)
+// is left out, so a code block keeps its own indentation.
 func selectionText(lines []string, from, to selPoint) string {
 	var b strings.Builder
 	for l := from.line; l <= to.line && l < len(lines); l++ {
-		raw, mark := splitMark(lines[l])
-		plain := ansi.Strip(raw)
+		_, mark := splitMark(lines[l])
+		plain := ansi.Strip(cleanLine(lines[l]))
 		start, end := 0, ansi.StringWidth(plain)
 		if l == from.line {
 			start = from.col
@@ -315,17 +388,26 @@ func selectionText(lines []string, from, to selPoint) string {
 		if l == to.line {
 			end = min(end, to.col+1)
 		}
-		if mark == 0 {
+		if own, last, ok := textCols(lines[l]); ok {
+			start, end = max(start, own), min(end, last)
+		} else if mark == 0 {
 			start = max(start, 2)
 		}
 		piece := ""
 		if end > start {
 			piece = ansi.Cut(plain, start, end)
 		}
-		if mark != 0 {
+		if mark == softSpace || mark == softJoin {
 			piece = strings.TrimLeft(piece, " ▎") // the indent, and a quote's bars, it was wrapped under
 		}
-		piece = strings.TrimRight(piece, " ") // a user row's padding
+		cut := false // the next line goes on from the very next character
+		if l < to.line && l+1 < len(lines) {
+			_, next := splitMark(lines[l+1])
+			cut = next == softCut
+		}
+		if !cut {
+			piece = strings.TrimRight(piece, " ") // a user row's padding
+		}
 		if l > from.line {
 			switch {
 			case mark == 0:
@@ -362,6 +444,13 @@ func copyCmd(text string) tea.Cmd {
 }
 
 func (m *model) applyCopied(msg copiedMsg) {
+	if m.screenCovers() { // where the PR screen says what a key did
+		m.prActNote, m.prActBad = fmt.Sprintf("copied %d chars", msg.n), false
+		if msg.err != nil {
+			m.prActNote, m.prActBad = "Couldn't copy: "+msg.err.Error(), true
+		}
+		return
+	}
 	if msg.err != nil {
 		m.errorMsg = "Couldn't copy: " + msg.err.Error()
 		return

@@ -140,6 +140,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
   - An unresolved one is always whole. A resolved one is one line unless `threadOpen`: `showResolved` (t, all of them) or, for one by itself, `threadFlips` by `PRThread.Key` (Enter, t or a click with the cursor on it).
   - `keepDiffPlace` keeps the cursor on the same line, at the same row, when threads open, fold or arrive.
   - `prDiffCache.threads` is the thread on each row and `open` where each unresolved one starts, which } and { go through (`goToRow` leaves the code above it in view). From the conversation they open the diff and `wantThread` waits for both reads.
+- `prselect.go` anchors a drag in one PR section. The shared selection code strips gutters and joins wrapped rows. A click acts on release.
 - `prScreenMouse` the wheel (the list under the pointer moves the selection, the pane scrolls), a click on a row (the list gets the keys) and a click on the pane (it gets them; `clickPRPane`: a link opens, on a resolved thread's own line it opens or folds that one, in the diff the cursor goes to the line)
 - on the divider the wheel moves the list and a click does nothing.
 - An update restart doesn't restore it (`screenName` stays "list")

@@ -5,6 +5,9 @@ read_before: changing how a conversation is drawn, folded, scrolled, selected or
 
 # The conversation preview
 
+PR panes share `selection.go`. Use `cleanLine` before drawing lines with gutter and wrap marks.
+
+
 ## preview.go
 
 - `preview.go` - the conversation preview: `buildPreviewLines`, `renderBody`, markdown/tables/links, harness/teammate notes, time gutter, pinned date, search-hit jumps, the links popup

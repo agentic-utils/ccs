@@ -417,6 +417,8 @@ func (m model) chatTarget() (transcript.Conversation, bool) {
 	return m.filtered[m.cursor].conv, true
 }
 
+var chatTimer = tea.Tick
+
 // ensureChatTick starts the fast refresh while there's a chatTarget. Each
 // tick reschedules through Update, so it stops by itself otherwise.
 func (m *model) ensureChatTick() tea.Cmd {
@@ -428,7 +430,7 @@ func (m *model) ensureChatTick() tea.Cmd {
 	if m.idle() {
 		every = chatIdleRefresh
 	}
-	return tea.Tick(every, func(time.Time) tea.Msg { return chatTickMsg{gen} })
+	return chatTimer(every, func(time.Time) tea.Msg { return chatTickMsg{gen} })
 }
 
 // chatTickCmd reads the chatTarget's status and any new transcript lines

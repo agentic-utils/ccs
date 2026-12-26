@@ -232,8 +232,11 @@ func (m model) markHints() string {
 	case m.popChord, m.onScreen() && m.chordX:
 		all, merge = "A", "M"
 	}
-	if m.onScreen() && m.prScr.pane { // there space reads a page on
+	switch {
+	case m.onScreen() && m.prScr.pane: // there space reads a page on
 		mark = "m"
+	case !m.onScreen() && m.linksInput.Value() != "" && !m.popChord: // space is the filter's
+		mark = "^X space"
 	}
 	what := "mark"
 	if m.prMarks[m.prRow()] {

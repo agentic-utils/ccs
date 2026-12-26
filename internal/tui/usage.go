@@ -244,9 +244,29 @@ func (m model) usageMouse(msg tea.MouseMsg) model {
 		m.usageMove(-1)
 	case tea.MouseButtonWheelDown:
 		m.usageMove(1)
+	case tea.MouseButtonLeft:
+		box := m.usagePopup()
+		if m.clickedOutside(msg, box) {
+			m.usage.open = false
+			return m
+		}
+		top, left := overlayOrigin(lipgloss.Height(box), lipgloss.Width(box), m.width, m.height)
+		if msg.Action != tea.MouseActionPress || msg.Y != top+1 { // the periods are on the title's row, under the border
+			return m
+		}
+		title := ansi.Strip(m.usageHead(m.usageLayout().width)[0])
+		for i, name := range usagePeriodNames {
+			if at := strings.Index(title, name); at >= 0 && msg.X >= left+3+at && msg.X < left+3+at+len(name) {
+				m.usage.period = mcp.UsagePeriods[i]
+				m.usageMove(0)
+			}
+		}
 	}
 	return m
 }
+
+// usagePeriodNames are the popup's tabs, in mcp.UsagePeriods' order.
+var usagePeriodNames = []string{"this week", "5 hours", "today"}
 
 // usageParts is the popup's height shared out. It stays the same whatever is
 // selected, so the popup doesn't jump.
@@ -271,7 +291,7 @@ func (m model) usageLayout() usageParts {
 func (m model) usageHead(width int) []string {
 	u := m.usage
 	var tabs []string
-	for i, name := range []string{"this week", "5 hours", "today"} {
+	for i, name := range usagePeriodNames {
 		if mcp.UsagePeriods[i] == u.period {
 			tabs = append(tabs, "\033[1;4m"+name+"\033[0m")
 		} else {

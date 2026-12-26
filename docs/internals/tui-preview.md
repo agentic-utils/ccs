@@ -124,7 +124,7 @@ read_before: changing how a conversation is drawn, folded, scrolled, selected or
 
 - `selection.go` - selecting the preview's text by dragging, since ccs holds the mouse and the terminal's own selection needs ⌥: `previewSel` (`m.sel`) keeps the press, and the first move of a cell or more with the button held (`tea.WithMouseCellMotion` reports motion only then, so no all-motion wakeups) starts a selection at the press (see 1), its ends as `selPoint`s (see 2).
   - (1) `selectDrag`
-    - only in the message rows, `msgArea`/`pointAt`, never the header, list, held pane, message box or a popup
+    - in the message rows, `msgArea`/`pointAt`, or the details over them (`m.sel.header`, `headerPoint`, `headerText`: whole rows as shown), never both in one drag, nor the summary line, list, held pane, message box or a popup
   - (2) a `previewLines` index and a column, so they hold while it scrolls
     - a move past the top or bottom scrolls a line
 - `renderPreview` draws it in reverse video (`selCols`, `highlightLine`)
@@ -143,5 +143,6 @@ read_before: changing how a conversation is drawn, folded, scrolled, selected or
   - (1) `open`/`xdg-open` for http(s)
     - a `file://` link is only revealed, never opened, since a transcript's link could name an app or script: `fileLinkPath` takes a local absolute path, %20 decoded, and `revealFile` runs `open -R` on macOS, else the freedesktop FileManager1 ShowItems call over `dbus-send` (`showItemsArgs`), else `xdg-open` on its folder
     - ^O does the same and lists a file link with its decoded path
+    - `ccs://session/<name>`, bare or as a link's target, selects that session in the list (`sessionLinkMsg`, `goToNamed`), never through the system's link app
     - tests stub `revealFile` in `TestMain`
 - Wrapped lines are self-contained (`carryStyles` closes open styles/links at each line end and reopens them on the next), so an underline never bleeds across the screen

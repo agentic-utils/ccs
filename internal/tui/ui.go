@@ -608,7 +608,11 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 	if m.prScr != nil && !m.popupOpen() && !m.sessionMouse(msg) {
 		return m.prScreenMouse(msg)
 	}
-	if m.helpOpen { // the wheel scrolls the shortcuts, nothing else reacts
+	if m.helpOpen { // the wheel scrolls the shortcuts, a click outside closes them
+		if m.clickedOutside(msg, m.helpPopup()) {
+			m.helpOpen = false
+			return m
+		}
 		if msg.Button == tea.MouseButtonWheelUp {
 			m.scrollHelp(-3)
 		} else if msg.Button == tea.MouseButtonWheelDown {
@@ -618,6 +622,10 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 	}
 	if m.away.open && !m.updateOpen { // the wheel scrolls the summary, a click puts the cursor on a row
 		if msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress {
+			if m.clickedOutside(msg, m.awayPopup()) {
+				m.away.open = false
+				return m
+			}
 			m.clickAway(msg.X, msg.Y)
 			return m
 		}
@@ -631,7 +639,11 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 	if m.usage.open && !m.updateOpen {
 		return m.usageMouse(msg)
 	}
-	if m.notesOpen { // the wheel scrolls the changelog, nothing else reacts
+	if m.notesOpen { // the wheel scrolls the changelog, a click outside closes it
+		if !m.updateOpen && m.clickedOutside(msg, m.notesPopup()) {
+			m.notesOpen = false
+			return m
+		}
 		if msg.Button == tea.MouseButtonWheelUp {
 			m.scrollNotes(-3)
 		} else if msg.Button == tea.MouseButtonWheelDown {
@@ -657,7 +669,11 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 	if msg.Action != tea.MouseActionPress {
 		return m
 	}
-	m.sel = previewSel{}      // any click or scroll clears a selection
+	m.sel = previewSel{} // any click or scroll clears a selection
+	if msg.Button == tea.MouseButtonLeft && msg.Y == 0 && !m.listOnly() {
+		m.clickTitle(msg.X)
+		return m
+	}
 	bandAbove := m.listOnly() // the title and search rows are in the band pane, not here
 	if msg.Button == tea.MouseButtonLeft && msg.Y == 1 && !bandAbove && m.needs == nil && cswapPath() != "" {
 		if start, end, ok := m.accountSpan(); ok && msg.X >= start && msg.X < end {
@@ -708,7 +724,9 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 		if onPreview && len(m.filtered) > 0 {
 			// Acted on when the button comes up (selectRelease): a click opens
 			// a link or toggles the details, a drag selects text instead.
-			m.sel = previewSel{pressed: true, px: msg.X, py: msg.Y}
+			if !m.pressBar(msg.X, msg.Y) {
+				m.sel = previewSel{pressed: true, px: msg.X, py: msg.Y}
+			}
 			return m
 		}
 		if msg.Y < listTop || msg.Y >= listTop+listHeight {
@@ -2972,6 +2990,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case copiedMsg:
 		m.applyCopied(msg)
+		return m, nil
+
+	case sessionLinkMsg:
+		m.goToNamed(msg.name)
 		return m, nil
 
 	case linkErrMsg:

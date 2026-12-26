@@ -2085,13 +2085,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		w.reply <- m.webSnapshot(w)
 		return m, nil
 	case webKeyMsg: // a key pressed on the web UI is that key, pressed here
-		if m.needs != nil { // the page doesn't draw it: Esc closes it, nothing else reaches it
-			if w.key.String() == "esc" {
-				m.closeNeeds(false)
-				m.syncChatDraft()
-				m.viewGen++
-			}
-			return m, nil
+		if n, cmd, handled := m.updateWeb(w); handled {
+			return n, cmd
 		}
 		res, cmd := m.Update(w.key)
 		after := res.(model)

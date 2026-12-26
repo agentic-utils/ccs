@@ -50,3 +50,4 @@ read_before: changing ^T B, web.go, webansi.go, webmenu.go or webui/
 - Every request is under `/p/<token>/` (`strip`), Host-checked (`webLocalHost`), and every POST needs Origin, Sec-Fetch-Site, `X-CCS-CSRF` (`csrfFor`) and JSON (`postRefusal`, `webBody`), rate-limited (`webLimit`).
 - Tests stub `webOpen`
 - `webDefault` is a var for them
+- While webHidden names a screen, updateWeb accepts only Esc, ^G and ^Y from the page. Handle these directly so a pending chord or question cannot consume them.

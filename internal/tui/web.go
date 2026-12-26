@@ -508,8 +508,8 @@ type webRowSnap struct {
 // gen, so a quiet page costs one comparison per tick.
 func (m model) webSnapshot(req webSnapReq) *webSnap {
 	clock := m.frameClock(frameNow())
-	needs := m.needs != nil
-	if needs { // the page draws the list (m is this call's copy) and says so
+	hidden := m.webHidden()
+	if hidden != "" { // the page draws the list (m is this call's copy) and says so
 		m.needs, m.prScr = nil, nil
 	}
 	if !req.force && req.gen == m.viewGen && req.clock == clock {
@@ -564,8 +564,8 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 			s.modal = strings.Split(p.draw(m), "\n")
 		}
 	}
-	if needs {
-		s.modal = needsWebNote
+	if hidden != "" {
+		s.modal = []string{"The " + hidden + " screen is open in the terminal, and this page doesn't have it yet.", "Esc returns to sessions. ^G toggles PRs and ^Y toggles needs-you."}
 	}
 	if len(m.filtered) > 0 && m.cursor < len(m.filtered) {
 		it := m.filtered[m.cursor]
@@ -599,13 +599,49 @@ func (m model) webBottom() []string {
 	return append(m.runLines(), box[:len(box)-3]...) // less its box's border and line
 }
 
+func (m *model) webHidden() string {
+	if m.needs != nil {
+		return "needs-you"
+	}
+	if m.prScr != nil {
+		return "PR"
+	}
+	return ""
+}
+
 // updateWeb applies a message from the page; handled reports whether msg
 // was one.
 func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
+	hidden := m.webHidden()
 	switch msg := msg.(type) {
+	case webKeyMsg:
+		if hidden == "" {
+			return m, nil, false
+		}
+		// Never route even the exit keys through a pending chord or question.
+		k := msg.key.String()
+		if k != "esc" && k != "ctrl+g" && k != "ctrl+y" {
+			return m, nil, true
+		}
+		wasNeeds := m.needs != nil
+		m.closeNeeds(false)
+		m.closePRScreen()
+		var cmd tea.Cmd
+		if k == "ctrl+g" && wasNeeds {
+			cmd = m.openPRScreen()
+		}
+		if k == "ctrl+y" && !wasNeeds {
+			cmd = m.openNeeds()
+		}
+		m.syncChatDraft()
+		m.viewGen++
+		return m, cmd, true
 	case webSelectMsg:
+		if hidden != "" {
+			return m, nil, true
+		}
 		m.usedAt = time.Now()
-		if m.needs != nil || !m.takesImages() {
+		if !m.takesImages() {
 			m.errorMsg = webBusyNote
 			return m, nil, true
 		}
@@ -613,8 +649,11 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 		m.markUserPick() // auto-select doesn't move off what was just clicked
 		return m, nil, true
 	case webFoldMsg:
+		if hidden != "" {
+			return m, nil, true
+		}
 		m.usedAt = time.Now()
-		if m.needs != nil || !m.takesImages() {
+		if !m.takesImages() {
 			m.errorMsg = webBusyNote
 			return m, nil, true
 		}
@@ -627,7 +666,7 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 		m.toggleFold(msg.id, name)
 		return m, nil, true
 	case webDraftMsg:
-		if m.needs == nil && m.selectedSession() == msg.id && m.selectedLive() && !m.boxHidden() {
+		if hidden == "" && m.selectedSession() == msg.id && m.selectedLive() && !m.boxHidden() {
 			m.chatInput.SetValue(msg.text)
 			m.chatInput.CursorEnd()
 			m.chatFor = msg.id
@@ -694,7 +733,7 @@ func webGaveUp(ctx context.Context) bool { return ctx != nil && ctx.Err() != nil
 // listed or running, its question is showing, or a popup, prompt or chord
 // has the keyboard (an Enter would answer that instead).
 func (m *model) webBoxRefusal(id string) string {
-	if m.needs != nil || !m.takesImages() {
+	if m.webHidden() != "" || !m.takesImages() {
 		return webBusyNote
 	}
 	if m.selectedSession() != id {

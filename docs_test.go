@@ -161,3 +161,20 @@ func TestReadmeImages(t *testing.T) {
 		t.Error("README.md shows no image: the demo is missing")
 	}
 }
+
+func TestGuideShortcuts(t *testing.T) {
+	help := readDoc(t, "internal/tui/cli.go")
+	chord := regexp.MustCompile(`Ctrl\+T [A-Z]\b`)
+	for _, path := range []string{"docs/usage.md", "docs/features.md", "docs/browser.md", "docs/remote.md"} {
+		for _, key := range chord.FindAllString(readDoc(t, path), -1) {
+			if !strings.Contains(help, key+" ") {
+				t.Errorf("%s documents %s missing from --help", path, key)
+			}
+		}
+	}
+	// Keep the introduction useful to someone with only a Codex or agy history.
+	intro := readDoc(t, "README.md")
+	if strings.Contains(intro, "must be installed and used at least once") {
+		t.Error("searching local history does not require installing Claude Code")
+	}
+}

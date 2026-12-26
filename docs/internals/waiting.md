@@ -63,7 +63,7 @@ read_before: changing statuses, waiting questions, auto-focus, notifications, th
 
 ## Notifications (^T R)
 
-- `notifyCmd()` / `notifyKey()` / `osc9()` (`notify.go`) - notifications (^T R, `settings.Notify` as `notify`: off, `terminal`, `mac`; the header's `notifyToggle`, only while on): from each live tick, a listed live session that starts waiting (`waitSignal`: a menu or prompt, or asked; never `Headless()` or a subagent) is notified of once per wait, keyed as auto-focus is (see 1), only while you're away (see 2).
+- `notifyCmd()` / `notifyPopup()` / `osc9()` (`notify.go`) - notifications (^T R, a menu as ^T A's is, `settings.Notify` as `notify`: off, `terminal`, `mac`; the header's `notifyToggle`, only while on): from each live tick, a listed live session that starts waiting (`waitSignal`: a menu or prompt, or asked; never `Headless()` or a subagent) is notified of once per wait, keyed as auto-focus is (see 1), only while you're away (see 2).
   - (1) `notifyHandled`, by statusUpdatedAt, kept across restarts in `notifyRecordPath`
     - turning it on marks every wait on screen as handled, `markNotified`
   - (2) `notifyAway`: `blurred`, or no key in ccs for `autoFocusIdle`

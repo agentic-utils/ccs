@@ -361,8 +361,9 @@ Key bindings:
   Ctrl+T R        Notify you when a session starts waiting on a menu or
                   prompt, or asks something, while you're away from ccs (not
                   focused, or no key for 2s): once per wait, the terminal's
-                  own notification (OSC 9) and a bell. Steps off, terminal,
-                  terminal plus a macOS notification (off by default)
+                  own notification (OSC 9) and a bell. Opens a menu: the
+                  terminal's, a macOS notification as well, or off (the
+                  default)
   Ctrl+T D        Decisions: what was chosen in every session, by you or by
                   an agent, with why it came up, the options and the reason.
                   Your answers to sessions' questions are saved by themselves.

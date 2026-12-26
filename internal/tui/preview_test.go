@@ -777,7 +777,7 @@ func TestTurnEndFormats(t *testing.T) {
 func TestMarkdownTable(t *testing.T) {
 	text := "Results:\n| PR | State | Note |\n|---|:---:|---|\n| #70 | **merged** | changelog popup |\n| #71 | open | " + strings.Repeat("long ", 30) + "|\nafter"
 	plain := strip2(strings.Join(renderBody(text, "", 60), "\n"))
-	for _, want := range []string{"PR  │ State  │ Note", "────┼────────┼", "#70 │ merged │ changelog popup", "…", "after"} {
+	for _, want := range []string{"PR  │ State  │ Note", "────┼────────┼", "#70 │ merged │ changelog popup", "│        │ long", "after"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("table should render as aligned columns, missing %q:\n%s", want, plain)
 		}
@@ -2047,5 +2047,21 @@ func TestPlainPreviewMatchesFormatter(t *testing.T) {
 		if got, want := inlineMarkdown(line), formatInlineMarkdown(line); got != want {
 			t.Errorf("%q: got %q, want %q", line, got, want)
 		}
+	}
+}
+
+func TestMarkdownTableWideCells(t *testing.T) {
+	rows := []string{"| Key | Value |", "|---|---|", "| 日本 | " + strings.Repeat("🐈", 40) + "END |"}
+	lines := renderTable(rows, "", 24, "")
+	var value strings.Builder
+	for _, line := range lines[2:] {
+		left, right, ok := strings.Cut(ansi.Strip(line), "│")
+		value.WriteString(strings.TrimSpace(right))
+		if !ok || ansi.StringWidth(left) != 5 || ansi.StringWidth(line) > 24 {
+			t.Errorf("misaligned row %q", line)
+		}
+	}
+	if value.String() != strings.Repeat("🐈", 40)+"END" {
+		t.Fatalf("lost cell text: %s", value.String())
 	}
 }

@@ -3071,7 +3071,7 @@ func tableCells(row string) []string {
 }
 
 // renderTable draws a markdown table (header, separator, rows) as aligned
-// columns. When it's wider than width, the widest columns are cut with "…".
+// columns. When it's wider than width, the widest columns wrap in place.
 func renderTable(rows []string, query string, width int, indent string) []string {
 	var cells [][]string
 	for i, r := range rows {
@@ -3103,19 +3103,30 @@ func renderTable(rows []string, query string, width int, indent string) []string
 	}
 	var out []string
 	for ri, r := range cells {
-		parts := make([]string, cols)
-		for c := range cols {
-			v := ""
-			if c < len(r) {
-				v = ansi.Truncate(r[c], widths[c], "…")
+		wrapped := make([][]string, cols)
+		height := 1
+		for c, v := range r {
+			wrapped[c] = []string{v}
+			if ansi.StringWidth(v) > widths[c] {
+				wrapped[c] = carryStyles(strings.Split(ansi.Wrap(v, widths[c], ""), "\n"))
 			}
-			v = highlightStyled(v, query) + strings.Repeat(" ", widths[c]-ansi.StringWidth(v))
-			if ri == 0 {
-				v = "\033[1m" + v + "\033[22m"
-			}
-			parts[c] = v
+			height = max(height, len(wrapped[c]))
 		}
-		out = append(out, indent+strings.Join(parts, " \033[90m│\033[39m "))
+		parts := make([]string, cols)
+		for line := range height {
+			for c, lines := range wrapped {
+				v := ""
+				if line < len(lines) {
+					v = lines[line]
+				}
+				v = highlightStyled(v, query) + strings.Repeat(" ", max(0, widths[c]-ansi.StringWidth(v)))
+				if ri == 0 {
+					v = "\033[1m" + v + "\033[22m"
+				}
+				parts[c] = v
+			}
+			out = append(out, indent+strings.Join(parts, " \033[90m│\033[39m "))
+		}
 		if ri == 0 {
 			seps := make([]string, cols)
 			for c := range cols {

@@ -7,11 +7,13 @@ import (
 	"time"
 
 	"github.com/agentic-utils/ccs/internal/state"
+	"github.com/agentic-utils/ccs/internal/testenv"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
 // TestMain keeps tests off the machine's own files.
 func TestMain(m *testing.M) {
+	cleanHome := testenv.Start()
 	dir, _ := os.MkdirTemp("", "ccs-test-usage")
 	state.UpdateLogPath = filepath.Join(dir, "update.log")
 	state.ActivityLogPath = filepath.Join(dir, "activity.log")
@@ -21,6 +23,7 @@ func TestMain(m *testing.M) {
 	pointAt(dir)
 	code := m.Run()
 	os.RemoveAll(dir)
+	cleanHome()
 	os.Exit(code)
 }
 

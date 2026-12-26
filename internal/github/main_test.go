@@ -9,12 +9,14 @@ import (
 	"time"
 
 	"github.com/agentic-utils/ccs/internal/state"
+	"github.com/agentic-utils/ccs/internal/testenv"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
 // TestMain keeps tests off the machine's own files and gh, as in tui's
 // TestMain: logs, settings and the watcher's state go to a temp folder.
 func TestMain(m *testing.M) {
+	cleanHome := testenv.Start()
 	sessions.ProfileHomes = func() []string { return nil } // never the machine's cswap profiles
 	os.Setenv("CCS_NO_STATS", "1")                         // feature stats are tested in internal/stats; nothing else writes them
 	dir, _ := os.MkdirTemp("", "ccs-test-github")
@@ -35,11 +37,10 @@ func TestMain(m *testing.M) {
 	StatusLineDir = func() string { return statusDir } // never the real TMPDIR the status line reads
 	Login = func() (string, error) { return "", errors.New("tests ask gh nothing") }
 	// No test reads the machine's own transcripts for who opened or merged a PR.
-	os.Unsetenv("ANTIGRAVITY_CONVERSATION_ID")
-	os.Unsetenv("ANTIGRAVITY_APP_DATA_DIR")
 	transcript.GetProjectsDir = func() string { return filepath.Join(dir, "projects") }
 	transcript.AgyHome = func() string { return filepath.Join(dir, "agy") }
 	code := m.Run()
 	os.RemoveAll(dir)
+	cleanHome()
 	os.Exit(code)
 }

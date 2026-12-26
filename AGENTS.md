@@ -25,7 +25,7 @@ go test -race -v -cover ./...
 - Run tests before releasing. New features include tests; the target is 60% statement coverage or more.
 - Make dependencies stubbable with package variables rather than functions.
 - Tests live next to their code (`preview_test.go` for `preview.go`), in the package of the code they exercise: one that uses only `transcript` code is in `internal/transcript`, even if a UI feature needs it; one that drives the UI goes in `tui`.
-- Each internal package has its own `TestMain` in `main_test.go` with the stubs its tests need, so no test touches real sessions, tabs, GitHub or the clipboard. A helper two packages need is copied, since test files can't be shared. `tui`'s shared helpers (`TestMain`, `key`, `strip2`, `chatModel`, fake binaries and sockets) are in `internal/tui/helpers_test.go`.
+- Each test binary starts with `testenv.Start()` in `main_test.go` (`tui/helpers_test.go` for the TUI), then stubs real sessions, tabs, GitHub and the clipboard. Keep package helpers local.
 
 Run it with `./ccs`; its flags are in `./ccs --help`, and the ones useful in development in [tui-core](docs/internals/tui-core.md).
 
@@ -81,6 +81,7 @@ Run it with `./ccs`; its flags are in `./ccs --help`, and the ones useful in dev
 
 `Files:` names the package under `internal/`, then its files. For a file not named here, read the index line whose hook names its whole package, such as `internal/mcp/`. Some files are under several areas, and the big ones (`ui.go`, `preview.go`, `github.go`, `sessions.go`, `transcript.go`) under more than are listed, so grep for the function too.
 
+- Test homes, locale and caller environment (tests only). Files: testenv `env.go`
 - [Files, logs, crash records and shared state](docs/internals/state.md): read before changing `internal/state/`, where ccs keeps a file, or records two processes write. Files: state `state.go` `records.go` `awake.go` `crash.go` `watchstreams.go` `sleepclock_*.go` `zombie_*.go`; tui `crash.go`
 - [Processes, commands and sockets](docs/internals/proc.md): read before changing `internal/proc/`, or anything that runs a command, lists processes or opens a socket. Files: proc `proc.go` `socket.go` `argv*.go` `listing_*.go` `peer_*.go`
 - [Profiling a running ccs](docs/internals/profiling.md): read before changing `internal/profiling/`, `ccs profile` or the `profile_ccs` tool. Files: profiling `profiling.go` `socket.go` `cli.go`; mcp `profile.go`

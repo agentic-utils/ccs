@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/agentic-utils/ccs/internal/state"
+	"github.com/agentic-utils/ccs/internal/testenv"
 )
 
 // realBinDir is where the bin goes outside tests; bin_test.go points the
@@ -16,9 +17,7 @@ var realBinDir = BinDir
 // TestMain keeps tests off the machine's own files: logs, settings and
 // Codex's data folder go to a temp folder, as in tui's TestMain.
 func TestMain(m *testing.M) {
-	for _, k := range []string{"TERM_PROGRAM", "LC_TERMINAL", "ITERM_SESSION_ID", "TMUX", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_APP_DATA_DIR"} {
-		os.Unsetenv(k)
-	}
+	cleanHome := testenv.Start()
 	dir, _ := os.MkdirTemp("", "ccs-test-transcript")
 	state.UpdateLogPath = filepath.Join(dir, "update.log")
 	state.ActivityLogPath = filepath.Join(dir, "activity.log")
@@ -31,5 +30,6 @@ func TestMain(m *testing.M) {
 	AgyHome = func() string { return filepath.Join(dir, "agy") }
 	code := m.Run()
 	os.RemoveAll(dir)
+	cleanHome()
 	os.Exit(code)
 }

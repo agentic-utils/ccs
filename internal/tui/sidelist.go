@@ -83,20 +83,32 @@ func (l sideList) draw(top, width, rows int) []string {
 		case i < 0: // the blank row before a heading
 		default:
 			first, second := l.lines(i, width-3) // the margin and the cursor's two columns
-			switch {
-			case r > 0 && items[r-1] == i:
+			line = "  " + l.mark(i) + first
+			if i == l.cur {
+				line = " ›" + l.mark(i) + first
+			}
+			if r > 0 && items[r-1] == i {
 				line = "   " + second
-			case i == l.cur && l.focused:
-				line = " \033[1;7m›" + l.mark(i) + ansi.Strip(first) + "\033[0m"
-			case i == l.cur:
-				line = " \033[1m›" + l.mark(i) + ansi.Strip(first) + "\033[0m"
-			default:
-				line = "  " + l.mark(i) + first
+			}
+			if i == l.cur {
+				out = append(out, cursorFill(line, width, l.focused))
+				continue
 			}
 		}
 		out = append(out, ansi.Truncate(line, width, "…"))
 	}
 	return out
+}
+
+// cursorFill is a line of the row under a list's cursor: filled to width as
+// the session list's selection is while the list has the keys, else on grey,
+// so it still shows which row the pane beside it is about.
+func cursorFill(line string, width int, focused bool) string {
+	line = padRight(ansi.Truncate(ansi.Strip(line), width, "…"), width)
+	if focused {
+		return selectedStyle.Render(line)
+	}
+	return userBg + "\033[1m" + line + "\033[0m"
 }
 
 // sideRule is the rule over the panes, joining the divider after lw columns.

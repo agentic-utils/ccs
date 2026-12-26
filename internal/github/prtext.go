@@ -105,9 +105,12 @@ func StackedPR(mark, name, title, rest string, width int) []string {
 	if title == "" {
 		title = name
 	}
+	if rest != "" {
+		rest = " · " + rest
+	}
 	return []string{
 		ansi.Truncate(mark+title, width, "…"),
-		ansi.Truncate("  \033[90m"+ShortName(name, max(width/2, 12))+" · "+rest, width, "…") + "\033[39m",
+		ansi.Truncate("  \033[90m"+ShortName(name, max(width/2, 12))+rest, width, "…") + "\033[39m",
 	}
 }
 

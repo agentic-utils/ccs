@@ -93,7 +93,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 - `PRRow.Info` (json `-`, `watchedInfo` plus the merge order, `Read` the report's time when the record has none) goes into `m.prs` in `applyBoard` unless a newer answer or one from straight after an action is there (`Older`, `staleAfterAct`), so drawing (see 1) and the PR actions (`isPRTab`: ^X M/D/C/O/S as on ^O's PRs tab) read one place
   - (1) `boardText`: status, repo#N, `PRRow.Owner` (claims.md), age from `PRRow.CreatedAt`, title
 - the rows (`boardItems`) go under `boardSections` (ready, needs you, waiting, draft: `boardSection`, draft being ccs prs's `draft` status within waiting), rebuilt with the cursor kept on its PR when an answer lands. `s` (`m.prOldest`, kept while ccs runs) puts the longest open first within each group.
-- drawn two rows a PR in the screen's list (`boardLines` through `github.StackedPR`: mark and short title; then repo#N, short status, owner and, never cut, how long it's been open at the right edge; a PR also listed under another address once, `boardRepeats`), `boardText` the one-line form its filter matches.
+- drawn two rows a PR in the screen's list (`boardLines` through `github.StackedPR`: mark and short title; then repo#N, short status, owner and, never cut, how long it's been open at the right edge; a PR also listed under another address once, `boardRepeats`; `sectionSays`: the status its heading gives is left out), `boardText` the one-line form its filter matches.
 - `boardSession` and `prOwnerSession` find the listed session that owns a PR for ^X S.
 - `boardStatus` says where the rows came from and how old (`from ccs watch · as of`, or `no ccs watch running: ccs watch keeps this current`), or the fetch's error.
 - Session PRs keep their own 1-minute rounds (`prCmd`)
@@ -101,6 +101,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 ## The PR screen: prscreen.go
 
 - `sidelist.go` - the list beside a pane that ^G and ^Y share: `sideItems` says which item each display row shows, and drawing (`sideList`, `joinSides`), scrolling (`sideTop`) and clicks all go by it. What differs is the rows (`screenRow`, `screenRows`): the board's, or `needsScreenRows` while `m.needs` is set (see [waiting.md](waiting.md))
+- `cursorFill` fills both lines of the selected row to the list's width, in the session list's `selectedStyle` while the list has the keys and on grey (`userBg`) while the pane has them
 - `prscreen.go` - the PR screen (^G, `openPRScreen`, `closePRScreen`, `m.prScr`, a `prScreen`): a screen of its own (`viewScreen` draws `prScreenView` while it's open; popups still overlay it), the list (see 1) left at `prListWidth`, its scrollbar's thumb drawn on the divider, the selected PR right (`prRightPane`), following the selection with no Enter.
   - (1) `prListPane`, `screenRows` filtered by `/`'s box with the search's word rule, the selection kept by address in `prScreen.sel`
 - The right pane shows the conversation or the diff (`model.prDiffView`, kept while ccs runs, so ^G reopens on the view last used), named as tabs in its heading (`prViewTabs`: the shown one underlined, reversed while the pane has the keys).

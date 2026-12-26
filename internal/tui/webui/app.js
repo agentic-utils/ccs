@@ -458,6 +458,7 @@
   });
 
   let boxRevision = 0;
+  const pendingSends = new Set();
   // The message box: Enter sends through ccs's own box (a message, !cmd or
   // /cmd as there); Esc leaves it, and ccs's chords and Tab still work.
   box.addEventListener("keydown", (e) => {
@@ -467,6 +468,10 @@
       e.preventDefault();
       const text = box.value;
       if (!text.trim()) { press(["enter"]); return; } // an empty box's Enter: its tab, as in ccs
+      // Enter may repeat before the server acknowledges a message or command.
+      const submission = JSON.stringify([sel, text]);
+      if (pendingSends.has(submission)) return;
+      pendingSends.add(submission);
       clearTimeout(draftT); draftT = 0;
       const at = sel, revision = boxRevision;
       post("/send", { id: at, text }).then(() => {
@@ -476,7 +481,7 @@
           box.value = ""; box.classList.remove("bash");
           showErr("");
         }
-      }, showErr);
+      }, showErr).finally(() => pendingSends.delete(submission));
       return;
     }
     if (e.key === "Escape") { e.preventDefault(); box.blur(); syncDraft().then(() => press(["esc"])); return; }

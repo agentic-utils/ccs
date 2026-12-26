@@ -1265,3 +1265,18 @@ func TestWebPracticePortBusy(t *testing.T) {
 		t.Fatal("practice listener fell back to another port")
 	}
 }
+
+// A second Enter before /send replies must not run the same command twice.
+// Release the guard on failure too, so the user can retry.
+func TestWebRepeatedEnterWhileSending(t *testing.T) {
+	for _, want := range []string{
+		"const submission = JSON.stringify([sel, text]);",
+		"if (pendingSends.has(submission)) return;",
+		"pendingSends.add(submission);",
+		".finally(() => pendingSends.delete(submission))",
+	} {
+		if !strings.Contains(string(webAppJS), want) {
+			t.Errorf("missing send guard %q", want)
+		}
+	}
+}

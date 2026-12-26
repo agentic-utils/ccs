@@ -163,6 +163,9 @@ type SessionRow struct {
 	Slack *sessions.SlackSubs `json:"slack,omitempty"`
 	// asks is what a starting row's tab most likely asks, for startingWhy.
 	asks sessions.StartQuestion
+
+	TodosOpen    int `json:"todos_open,omitempty"`
+	TodosBlocked int `json:"todos_blocked,omitempty"`
 }
 
 // sessionRow is conv as a row; l is its live session, ok false when it isn't
@@ -291,6 +294,14 @@ func SessionRows(convs []transcript.Conversation, live map[string]sessions.LiveS
 		r := sessionRow(c, live[c.SessionID], true, now)
 		r.Name, r.Parent = c.Title, parents[c.SessionID]
 		rows = append(rows, r)
+	}
+	lists := sessions.LoadLists()
+	for i := range rows {
+		r := &rows[i]
+		if r.Live {
+			_, owner := lists.Find(r.Name, r.Session)
+			r.TodosOpen, r.TodosBlocked = owner.List(sessions.DefaultList).OpenSplit(now)
+		}
 	}
 	sortSessionRows(rows, now)
 	return rows
@@ -487,6 +498,13 @@ func (r SessionRow) state(now time.Time) string {
 // a line: its question, its error, its PRs, what it runs in the background.
 func (r SessionRow) details(now time.Time) []string {
 	var out []string
+	if r.TodosOpen > 0 {
+		line := fmt.Sprintf("todos: %d open", r.TodosOpen)
+		if r.TodosBlocked > 0 {
+			line += fmt.Sprintf(" (%d blocked)", r.TodosBlocked)
+		}
+		out = append(out, line)
+	}
 	if len(r.OtherPIDs) > 0 {
 		out = append(out, CopiesText(r.PID, r.OtherPIDs))
 	}

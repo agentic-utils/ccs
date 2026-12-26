@@ -141,6 +141,12 @@ func TestOpenTodosShowInListAndTriage(t *testing.T) {
 		t.Errorf("list_sessions:\n%s", out)
 	}
 	live := map[string]sessions.LiveSession{"id-o": {PID: 1, Stat: sessions.SessionStat{Status: "idle", Name: "orch"}}}
+	now := time.Now()
+	report := SessionRows(convs, live, false, now)
+	raw, err := json.Marshal(report)
+	if err != nil || !strings.Contains(string(raw), `"todos_open":2`) || !strings.Contains(sessionsText(report, now), "todos: 2 open") {
+		t.Errorf("sessions: %s (%v)", raw, err)
+	}
 	rows := TriageRows(convs, live, time.Now(), DefaultStallAfter)
 	if len(rows) != 1 || rows[0].TodosOpen != 2 {
 		t.Errorf("triage: %+v", rows)
@@ -269,6 +275,11 @@ func TestListToolsBlockedBy(t *testing.T) {
 	out, _ = listTool(t, "list_items", nil)
 	if !strings.Contains(out, "worker's todos: 2 open (1 blocked), 0 done") {
 		t.Errorf("counts the blocked:\n%s", out)
+	}
+	now := time.Now()
+	live := map[string]sessions.LiveSession{"id-w": {PID: 1, Stat: sessions.SessionStat{Status: "idle", Name: "worker"}}}
+	if got := sessionsText(SessionRows(nil, live, false, now), now); !strings.Contains(got, "todos: 2 open (1 blocked)") {
+		t.Errorf("sessions without a transcript: %s", got)
 	}
 	if _, err := listTool(t, "list_edit", map[string]any{"id": 2, "blocked_by": []string{"#9"}}); err == nil {
 		t.Error("a blocker naming no item is refused")

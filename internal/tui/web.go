@@ -523,6 +523,8 @@ type webSnap struct {
 	modal    []string // the popup on top
 	keys     [][2]string
 	screen   *webScreen // the PR screen's right pane and foot while it's open (webscreen.go); conv is nil then
+
+	boxReturn uint64
 }
 
 type webRowSnap struct {
@@ -546,7 +548,7 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 	if !req.force && req.gen == m.viewGen && req.clock == clock {
 		return nil
 	}
-	s := &webSnap{listCols: min(webMaxListCols, sidebarSized(req.topCols, m.sidebarOffset)), gen: m.viewGen, clock: clock, query: m.previewQuery(), keys: m.shortcuts()}
+	s := &webSnap{boxReturn: m.webBoxReturn, listCols: min(webMaxListCols, sidebarSized(req.topCols, m.sidebarOffset)), gen: m.viewGen, clock: clock, query: m.previewQuery(), keys: m.shortcuts()}
 	if m.tabs != nil && !m.chording() && !m.resizing && m.back == nil && m.prAsk == nil && (m.prScr == nil || m.webPRReader()) {
 		x := 0
 		for _, id := range m.popTabs() {
@@ -946,6 +948,8 @@ type webPage struct {
 	Keys     []webKeyH `json:"keys"`
 
 	Screen *webScreenJ `json:"screen,omitempty"` // the PR screen, while it's open: the page draws it in the conversation's place
+
+	BoxReturn uint64 `json:"boxReturn"`
 }
 
 // webPin is a user message the page pins at the top of the conversation
@@ -990,7 +994,7 @@ type webKeyH struct {
 // page is the snapshot as the page reads it: the conversation's last
 // bodyLines lines, left out (BodySame) when sent says the page has them.
 func (s *webServer) page(snap *webSnap, cols, bodyLines int, sent *webBodySent) webPage {
-	p := webPage{ListCols: snap.listCols, Sel: snap.sel, Box: snap.box, BoxFocus: snap.boxFocus, BoxText: snap.boxText, Live: snap.live}
+	p := webPage{ListCols: snap.listCols, Sel: snap.sel, Box: snap.box, BoxFocus: snap.boxFocus, BoxText: snap.boxText, BoxReturn: snap.boxReturn, Live: snap.live}
 	p.Tabs = snap.tabs
 	p.Top = ansiLines(snap.top)
 	if snap.acct[1] > snap.acct[0] {

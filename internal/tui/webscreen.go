@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agentic-utils/ccs/internal/github"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -143,6 +144,32 @@ func (m *model) swapPlace(size webSize) {
 	}
 }
 
+// webTyping lets a page keep typing into the box it just opened while
+// the next frame is in flight. Never carry a send or answer across frames.
+type webTyping struct {
+	reader, focus, url string
+	review             *prReview
+}
+
+func (m model) webContinues(msg webKeyMsg) bool {
+	sc := m.prScr
+	if sc == nil || m.chording() || m.popupOpen() || m.resizing || m.prAsk != nil || m.prompting() {
+		return false
+	}
+	b := sc.typing
+	if msg.reader == "" || b.reader != msg.reader || msg.focus == "" {
+		return false
+	}
+	if sc.filtering && sc.review == nil && b.review == nil {
+		return types(msg.key) && msg.key.String() != "?"
+	}
+	r := sc.review
+	if b.focus != msg.focus || r == nil || r != b.review || sc.sel != b.url || r.asking {
+		return false
+	}
+	return types(msg.key) || msg.key.Type == tea.KeyEnter && r.post.Kind == github.ReviewApprove && strings.TrimSpace(r.box.Value()) != ""
+}
+
 // A fast second key can precede the frame showing its prefix. Only the
 // indicated prefix may differ. A new box, question or selection still wins.
 func (m model) webKeyMatches(msg webKeyMsg) bool {
@@ -161,7 +188,7 @@ func (m model) webKeyMatches(msg webKeyMsg) bool {
 	default:
 		return false
 	}
-	return msg.focus == m.webFocus()
+	return msg.focus == m.webFocus() || msg.after == "" && m.webContinues(msg)
 }
 
 // webFocus identifies the PR and input currently shown. A batch typed before

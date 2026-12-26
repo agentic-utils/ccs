@@ -71,6 +71,7 @@ const diffMaxLines = 4000
 
 // prScreen is the PR screen's state while it is open.
 type prScreen struct {
+	typing       webTyping
 	sel          string // the selected PR's address
 	want         string // the PR to select once an answer lists it (seekPR), until another is selected
 	filter       textinput.Model

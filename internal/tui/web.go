@@ -462,10 +462,12 @@ type (
 		reply                       chan *webSnap
 	}
 	webKeyMsg struct {
-		after string
-		focus string
-		key   tea.KeyMsg
-		size  webSize // the page it was pressed on
+		reader string
+		done   chan bool
+		after  string
+		focus  string
+		key    tea.KeyMsg
+		size   webSize // the page it was pressed on
 	}
 	webSelectMsg struct{ id string }
 	webFoldMsg   struct{ id string }
@@ -1133,11 +1135,12 @@ func webBody(r *http.Request, v any) error {
 
 func (s *webServer) postKey(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		Keys  []string `json:"keys"`
-		Focus string   `json:"focus"`
-		After string   `json:"after"`
+		Keys   []string `json:"keys"`
+		Focus  string   `json:"focus"`
+		After  string   `json:"after"`
+		Reader string   `json:"reader"`
 	}
-	if err := webBody(r, &b); err != nil || len(b.Keys) == 0 || len(b.Keys) > 8 {
+	if err := webBody(r, &b); err != nil || len(b.Reader) > 32 || len(b.Keys) == 0 || len(b.Keys) > 8 {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
@@ -1157,7 +1160,21 @@ func (s *webServer) postKey(w http.ResponseWriter, r *http.Request) {
 	}
 	size := webSizeOf(r.URL.Query())
 	for _, km := range msgs {
-		send(webKeyMsg{key: km, size: size, focus: b.Focus, after: b.After})
+		msg := webKeyMsg{key: km, size: size, focus: b.Focus, after: b.After, reader: b.Reader}
+		if b.Reader == "" {
+			send(msg)
+		} else {
+			msg.done = make(chan bool, 1)
+			accepted, err := webAsk(r.Context(), msg, msg.done)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusServiceUnavailable)
+				return
+			}
+			if !accepted {
+				http.Error(w, "The selection or prompt changed. Check the page and retype the remaining keys.", http.StatusUnprocessableEntity)
+				return
+			}
+		}
 		// The key's name, never typed text: a letter is "a key".
 		name := km.String()
 		if km.Type == tea.KeyRunes {

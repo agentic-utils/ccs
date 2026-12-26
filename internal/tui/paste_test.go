@@ -199,7 +199,7 @@ func TestPasteNotImageOrNoSession(t *testing.T) {
 	writePNG(t, src)
 	r, _ = m.Update(paste(src))
 	m = r.(model)
-	if m.textInput.Value() != "" || !strings.Contains(m.errorMsg, "open in claude") {
+	if m.textInput.Value() != "" || !strings.Contains(m.errorMsg, "running session") {
 		t.Errorf("search %q error %q", m.textInput.Value(), m.errorMsg)
 	}
 }

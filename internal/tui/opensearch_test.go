@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -238,5 +239,17 @@ func TestEnterWithNoSearchOnlyFocusesTheBox(t *testing.T) {
 	}
 	if !m.chatFocus {
 		t.Error("its message box should have the keys")
+	}
+}
+
+func TestMissingTerminalAdvice(t *testing.T) {
+	for _, kind := range []string{transcript.KindAgy, transcript.KindCodex} {
+		m := chatModel(t)
+		m.filtered[m.cursor].conv.Kind = kind
+		res, _ := m.Update(focusDoneMsg{pid: 42})
+		got := res.(model).errorMsg
+		if !strings.Contains(got, "terminal") || strings.Contains(strings.ToLower(got), "claude") || strings.Contains(got, "fork") {
+			t.Errorf("%s: %q", kind, got)
+		}
 	}
 }

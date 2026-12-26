@@ -152,3 +152,17 @@ func TestFocusedCommandHelp(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPServerArguments(t *testing.T) {
+	for _, args := range [][]string{nil, {"--all"}, {"--max-age=7", "--max-size=0", "--exclude=one,two"}} {
+		if err := checkMCPServerArgs(args); err != nil {
+			t.Errorf("%q: %v", args, err)
+		}
+	}
+	for _, bad := range []string{"instal", "--oops", "--max-age=two", "--max-size=-1", "--max-age=1x"} {
+		err := checkMCPServerArgs([]string{"--all", bad})
+		if err == nil || !strings.Contains(err.Error(), bad) || !strings.Contains(err.Error(), "ccs mcp --help") {
+			t.Errorf("%q should explain how to recover, got %v", bad, err)
+		}
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -74,6 +75,7 @@ const hookHelp = `       ccs hook install [--print] | uninstall   ccs's Claude C
 
 const mcpHelp = `       ccs mcp [flags]      MCP server for Claude Code, Codex and agy (search earlier sessions,
                             message other sessions); add with ccs mcp install
+                            server flags: --all, --max-age=N (days), --max-size=N (MB), --exclude=a,b
        ccs mcp install --claude|--codex|--agy [--print]
                             add the ccs MCP server through the agent's own mcp add;
                             one already named ccs is left as it is
@@ -677,6 +679,10 @@ func Main(v string) {
 		os.Exit(code)
 	}
 	if len(args) > 0 && args[0] == "mcp" {
+		if err := checkMCPServerArgs(args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
 		stop := serveProfiles(profiling.RoleMCP)
 		mcp.Main(cutoff, maxSize, excludeDirs)
 		stop()
@@ -1143,3 +1149,20 @@ type profileChangedMsg struct{}
 
 // tuiFPS is the TUI's frame rate cap.
 const tuiFPS = 30
+
+// A typo such as "mcp instal" would otherwise wait silently for JSON on stdin.
+func checkMCPServerArgs(args []string) error {
+	for _, arg := range args {
+		if arg == "--all" || strings.HasPrefix(arg, "--exclude=") {
+			continue
+		}
+		name, value, _ := strings.Cut(arg, "=")
+		if name == "--max-age" || name == "--max-size" {
+			if _, err := strconv.ParseUint(value, 10, 32); err == nil {
+				continue
+			}
+		}
+		return fmt.Errorf("ccs mcp: unexpected argument %q (try ccs mcp --help)", arg)
+	}
+	return nil
+}

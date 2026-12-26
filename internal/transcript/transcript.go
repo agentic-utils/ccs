@@ -8,6 +8,7 @@ import (
 	"bufio"
 	"bytes"
 	"cmp"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1507,8 +1508,21 @@ func ClaudeTranscripts(excludeDirs []string) ([]string, error) {
 	projectsDir := GetProjectsDir()
 	// Walk swallows a root error, so a vanished dir would read as "no
 	// conversations" and a refresh would wipe the list.
+	marker := filepath.Join(filepath.Dir(state.SettingsPath), fmt.Sprintf("projects-%x.seen", sha256.Sum256([]byte(projectsDir))))
 	if _, err := os.Stat(projectsDir); err != nil {
+		if os.IsNotExist(err) {
+			_, seenErr := os.Lstat(marker)
+			_, linkErr := os.Lstat(projectsDir)
+			if os.IsNotExist(seenErr) && os.IsNotExist(linkErr) && (len(CodexRollouts()) > 0 || len(AgyTranscripts()) > 0) {
+				return nil, nil
+			}
+		}
 		return nil, err
+	}
+	if _, err := os.Stat(marker); os.IsNotExist(err) {
+		if os.MkdirAll(filepath.Dir(marker), 0700) == nil {
+			_ = os.WriteFile(marker, nil, 0600)
+		}
 	}
 	var files []string
 	err := filepath.Walk(projectsDir, func(path string, info os.FileInfo, err error) error {

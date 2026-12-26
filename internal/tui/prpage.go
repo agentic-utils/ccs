@@ -59,10 +59,13 @@ type prSplit struct {
 // pageTop puts the conversation back at its start: the description closed at
 // its top, the newest activity first, the pane divided afresh.
 func (sc *prScreen) pageTop() {
-	sc.actCur = 0
-	sc.pageScroll, sc.descScroll, sc.descOpen, sc.follow, sc.newerThan, sc.anchor, sc.split = 0, 0, false, true, "", 0, prSplit{}
-	if sc.cache != nil {
-		sc.cache.key, sc.cache.url = "", ""
+	sc.descOpen, sc.follow = false, true
+	for _, p := range sc.places() {
+		p.actCur = 0
+		p.pageScroll, p.descScroll, p.newerThan, p.anchor, p.split = 0, 0, "", 0, prSplit{}
+		if p.cache != nil {
+			p.cache.key, p.cache.url = "", ""
+		}
 	}
 }
 
@@ -259,30 +262,14 @@ func (v prPageView) at(row int) string {
 	}
 }
 
-// lines is the pane's rows, width wide, each section with its own scrollbar
-// when it doesn't all fit.
-func (v prPageView) lines(width int) []string {
-	out := make([]string, 0, v.top()+1+v.actRows)
-	section := func(from, total, at, rows int) {
-		thumb, size, bar := scrollThumb(total, at, rows)
-		for i := 0; i < rows; i++ {
-			l := v.at(from + i)
-			if bar {
-				l = withBar(l, width, barCell(i, thumb, size))
-			}
-			out = append(out, l)
-		}
-	}
-	for i := range v.head {
-		out = append(out, v.at(i))
-	}
-	section(len(v.head), len(v.desc), v.descAt, v.descRows)
-	for i := 0; i < v.gap; i++ {
-		out = append(out, "")
+// parts is the page's sections, top to bottom (prPart).
+func (v prPageView) parts() []prPart {
+	out := []prPart{fixedPart(v.head...), {name: partDesc, lines: v.desc, at: v.descAt, rows: v.descRows, cur: -1}}
+	if v.gap > 0 {
+		out = append(out, fixedPart(make([]string, v.gap)...))
 	}
 	if v.actHead != "" {
-		out = append(out, v.actHead)
-		section(v.top()+1, len(v.act), v.actAt, v.actRows)
+		out = append(out, fixedPart(v.actHead), prPart{name: partAct, lines: v.act, at: v.actAt, rows: v.actRows, cur: v.cursor - 1})
 	}
 	return out
 }

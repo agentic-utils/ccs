@@ -387,19 +387,20 @@ type model struct {
 	// Auto-restart (^T K, outdated.go; restartOutdated saved).
 	restartOutdated  bool
 	outGuard         *mcp.OutdatedGuard
-	outArmed         bool   // its tick, or a look, is on its way
-	outStopped       string // the session whose failed restart stopped them
-	borrowWant       string // the session last asked for ("" none)
-	borrowShown      string // the session whose pane is beside the list
-	borrowColumn     bool   // the header and slot panes exist
-	borrowBusy       bool   // a Show is running
-	borrowCols       int    // the header pane's width
-	borrowHeaderSent string // what the header pane shows
-	borrowTTY        string // the header pane's tty
-	bandCols         int    // the band pane's width
-	bandSent         string // what the band pane shows
-	bandTTY          string // the band pane's tty
-	paneCols         int    // paneWidth's answer when set (the header pane's width)
+	outArmed         bool        // its tick, or a look, is on its way
+	outStopped       string      // the session whose failed restart stopped them
+	borrowWant       string      // the session last asked for ("" none)
+	borrowShown      string      // the session whose pane is beside the list
+	borrowColumn     bool        // the header and slot panes exist
+	borrowBusy       bool        // a Show is running
+	borrowCols       int         // the header pane's width
+	borrowHeaderSent string      // what the header pane shows
+	borrowTTY        string      // the header pane's tty
+	bandCols         int         // the band pane's width
+	bandSent         string      // what the band pane shows
+	bandTTY          string      // the band pane's tty
+	webScrolled      webScrolled // the web page's last scroll of the PR screen
+	paneCols         int         // paneWidth's answer when set (the header pane's width)
 	// Each session's PRs (prs.go): what GitHub said, by address.
 	prs        map[string]github.PRInfo
 	prNext     time.Time       // when the next round is due
@@ -2088,8 +2089,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if n, cmd, handled := m.updateWeb(w); handled {
 			return n, cmd
 		}
-		res, cmd := m.Update(w.key)
-		after := res.(model)
+		after, cmd := m.asPage(w.size, func(m model) (tea.Model, tea.Cmd) { return m.Update(w.key) })
 		if after.quitting && after.restart == "" { // Enter with nothing listed, say: it would take the page with it
 			m.errorMsg = webQuitNote
 			m.viewGen++
@@ -2097,6 +2097,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		after.webKeyAt = after.lastKeyAt // the last key was the page's (resumeDoneMsg asks)
 		return after, cmd
+	case webScrollMsg:
+		if !w.inner {
+			return m.webScreenUpdate(w)
+		}
+	case webClickMsg:
+		return m.webScreenUpdate(w)
 	}
 	quiet := m.quietTick(msg)
 	// A frequent message that may change nothing: if it didn't (driftSig),

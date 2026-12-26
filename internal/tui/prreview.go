@@ -114,6 +114,7 @@ func (m *model) prReviewStart(k string) (tea.Cmd, bool) {
 		}
 		r.what = "reply to " + who + " on " + threadPlace(t) + " · " + addr
 	case m.prDiffView && sc.pane:
+		m.diffLines(m.prPaneWidth()) // as it is now, the cursor kept on its line
 		t, ok := m.diffTargetAt(sc.diffCur)
 		if !ok {
 			m.prActNote, m.prActBad = "put the cursor on a code line to comment on it (from the list, c comments on the PR)", true

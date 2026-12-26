@@ -672,7 +672,9 @@ func TestWebListRowsShareOneGrid(t *testing.T) {
 		}
 	}
 	js := string(webAppJS)
-	if strings.Count(js, `document.createElement("div")`) != 1 || !strings.Contains(js, `d.className = "row"`) ||
+	_, rows, _ := strings.Cut(js, "for (const r of s.rows || [])")
+	rows, _, _ = strings.Cut(rows, "const listHTML")
+	if strings.Count(rows, `document.createElement("div")`) != 1 || !strings.Contains(js, `d.className = "row"`) ||
 		!strings.Contains(js, `d.className = "hdr"`) {
 		t.Fatal("app.js must build every list row kind as the same element")
 	}
@@ -955,7 +957,7 @@ func TestWebJumpToBottom(t *testing.T) {
 		"function jumpBar()",
 		`body.addEventListener("scroll", jumpBar`,
 		`jump.addEventListener("click", toEnd)`,
-		`if ((k === "shift+down" || k === "shift+up") && modal.hidden) {`,
+		`if ((k === "shift+down" || k === "shift+up") && modal.hidden && sections.hidden) {`,
 		`if (k === "shift+down") toEnd(); else toStart();`,
 		"toTop = true; blines = 1 << 20; connect();", // the oldest needs the whole conversation
 		"if (toTop && !from) { toTop = false; body.scrollTop = 0; }",
@@ -1134,7 +1136,7 @@ func TestWebHiddenScreen(t *testing.T) {
 			if err != nil {
 				t.Fatal(k, err)
 			}
-			if _, cmd, ok := m.updateWeb(webKeyMsg{key}); !ok || cmd != nil {
+			if _, cmd, ok := m.updateWeb(webKeyMsg{key: key}); !ok || cmd != nil {
 				t.Errorf("needs=%v: %s passes web guard", needs, k)
 			}
 		}
@@ -1152,7 +1154,7 @@ func TestWebHiddenScreen(t *testing.T) {
 		}
 		for _, k := range []string{"esc", "ctrl+g", "ctrl+y"} {
 			key, _ := parseWebKey(k)
-			res, _ := m.Update(webKeyMsg{key})
+			res, _ := m.Update(webKeyMsg{key: key})
 			n := res.(model)
 			if (n.needs != nil) != (k == "ctrl+y" && !needs) || (n.prScr != nil) != (k == "ctrl+g" && needs || k == "ctrl+y" && !needs) {
 				t.Errorf("needs=%v: %s", needs, k)

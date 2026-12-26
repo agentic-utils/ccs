@@ -68,7 +68,7 @@
     (function next() {
       if (!pending.length) { sending = false; return; }
       const batch = pending.splice(0, 8);
-      post("/key", { keys: batch }).then(() => showErr(""), showErr).finally(next);
+      paneQueue.then(() => post("/key?" + sizes(), { keys: batch })).then(() => showErr(""), showErr).finally(next);
     })();
   }
 
@@ -197,7 +197,53 @@
   }
   list.addEventListener("scroll", selPin, { passive: true });
 
+  const sections = $("sections"), screenFoot = $("screenFoot");
+  const partLines = new Map();
+  const reader = crypto.randomUUID().slice(0, 16);
+  let scrollNo = 0, paneQueue = Promise.resolve();
+  function paneEvent(data) {
+    const path = "/pane?" + sizes();
+    paneQueue = paneQueue.then(() => post(path, data)).catch(showErr);
+  }
+  function drawSections(screen) {
+    sections.hidden = screenFoot.hidden = !screen;
+    list.setAttribute("aria-label", screen ? "pull requests" : "sessions");
+    if (!screen) return;
+    lines(screenFoot, screen.foot);
+    const lh = parseFloat(getComputedStyle(sections).lineHeight);
+    const parts = screen.parts || [];
+    while (sections.childElementCount > parts.length) sections.lastChild.remove();
+    parts.forEach((p, i) => {
+      let el = sections.children[i];
+      if (!el) el = sections.appendChild(document.createElement("div"));
+      if (!p.same && p.name) partLines.set(p.name, p.lines || []);
+      const rows = (p.same ? partLines.get(p.name) : p.lines || []).slice();
+      if (p.cur >= 0 && p.cur < rows.length) rows[p.cur] = '<span class="cursorLine">' + rows[p.cur] + '</span>';
+      if (p.box) rows.splice(p.under + 1, 0, ...p.box);
+      el.style.height = (lh * p.rows) + "px";
+      el.className = p.name ? "scrollPart" : "";
+      lines(el, rows.map(l => l || " "));
+      if (el.part !== p.name || screen.by !== reader || screen.n >= (el.pending || 0)) {
+        el.scrollTop = lh * p.at;
+        el.lastAt = Math.round(el.scrollTop / lh);
+      }
+      el.part = p.name;
+      el.onscroll = () => {
+        const at = Math.round(el.scrollTop / lh);
+        if (!p.name || at === el.lastAt) return;
+        el.lastAt = at;
+        el.pending = ++scrollNo;
+        paneEvent({do:"scroll", part:p.name, at, by:reader, n:scrollNo});
+      };
+      el.onclick = e => {
+        if (!getSelection().isCollapsed || e.target.closest("a")) return;
+        paneEvent({do:"click", i, part:p.name || "", ...cellAt(el, e)});
+      };
+    });
+  }
+
   function render(s) {
+    drawSections(s.screen);
     lines(top, s.top);
     acct = s.acct || null;
     // The list: a row per session, its two lines from ccs's own sidebar.
@@ -212,6 +258,7 @@
       } else {
         d.className = "hdr" + (r.fold ? " fold" : "");
         if (r.fold) d.dataset.fold = r.fold;
+        if (r.stick) d.classList.add("sticky");
         d.innerHTML = r.header || " ";
       }
       frag.appendChild(d);
@@ -286,7 +333,7 @@
 
   // The columns ccs draws at: the list's first, since the conversation's
   // width follows it.
-  function sizes() { const lc = fitList(); return "cols=" + cols() + "&tcols=" + tcols() + "&lcols=" + lc + "&blines=" + blines; }
+  function sizes() { const lc = fitList(); return "rows=" + (Math.floor($("pane").clientHeight / parseFloat(getComputedStyle(body).lineHeight)) + 1) + "&cols=" + cols() + "&tcols=" + tcols() + "&lcols=" + lc + "&blines=" + blines; }
   function connect() {
     if (es) es.close();
     sent = sizes();
@@ -353,7 +400,7 @@
     if (k === "ctrl+c") { showErr("Ctrl+C would quit ccs: it isn't sent from here"); e.preventDefault(); return; }
     if (k === "esc") boxBack = false; // leaving for the list: the box stays left
     e.preventDefault();
-    if ((k === "shift+down" || k === "shift+up") && modal.hidden) { // the page's own scroll, not ccs's
+    if ((k === "shift+down" || k === "shift+up") && modal.hidden && sections.hidden) { // the page's own scroll, not ccs's
       if (k === "shift+down") toEnd(); else toStart();
       return;
     }
@@ -384,7 +431,7 @@
       return;
     }
     if (e.key === "Escape") { e.preventDefault(); box.blur(); syncDraft().then(() => press(["esc"])); return; }
-    if (k && /^ctrl\+[xtofrlsb\]\\]$/.test(k) && !(k === "ctrl+b" && box.value)) {
+    if (k && /^ctrl\+[xtofrlsbgy\]\\]$/.test(k) && !(k === "ctrl+b" && box.value)) {
       e.preventDefault();
       if (k === "ctrl+x" || k === "ctrl+t") chord = true;
       syncDraft().then(() => press([k])); // ccs has the text before a key that may move the selection

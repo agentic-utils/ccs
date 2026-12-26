@@ -1,0 +1,112 @@
+package tui
+
+import "github.com/charmbracelet/x/ansi"
+
+// The PR screen's right pane as sections, top to bottom: the one description
+// of it that the terminal draws (prRightPane) and the web page is sent
+// (webscreen.go). A section holds all of its lines, not only those in view:
+// the terminal cuts it to its rows, the page scrolls it itself.
+
+// prPart is a section of the pane.
+type prPart struct {
+	name  string // what scrolls (partDesc...); "" for one that is always whole
+	lines []string
+	at    int      // its first line in view
+	rows  int      // the rows it has
+	cur   int      // the line under the diff's cursor, -1 for none
+	box   []string // a review being written on a line, drawn under line under
+	under int
+}
+
+// The sections that scroll.
+const (
+	partDesc = "desc"
+	partAct  = "act"
+	partDiff = "diff"
+)
+
+// fixedPart is a section that is always whole.
+func fixedPart(lines ...string) prPart { return prPart{lines: lines, rows: len(lines), cur: -1} }
+
+// line is line i of the section, its box's among them, "" past its end.
+func (p prPart) line(i int) string {
+	if n := len(p.box); n > 0 && i > p.under {
+		if i <= p.under+n {
+			return p.box[i-p.under-1]
+		}
+		i -= n
+	}
+	if i < 0 || i >= len(p.lines) {
+		return ""
+	}
+	if i == p.cur { // the cursor: what c comments on
+		return "\033[1;33m▌\033[0m" + ansi.TruncateLeft(cleanLine(p.lines[i]), 1, "")
+	}
+	return cleanLine(p.lines[i])
+}
+
+// view is the section's rows as the terminal shows them, width wide, with a
+// scrollbar when it doesn't all fit.
+func (p prPart) view(width int) []string {
+	out := make([]string, 0, p.rows)
+	thumb, size, bar := scrollThumb(len(p.lines)+len(p.box), p.at, p.rows)
+	for i := 0; i < p.rows; i++ {
+		l := p.line(p.at + i)
+		if bar && p.name != "" {
+			l = withBar(l, width, barCell(i, thumb, size))
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
+// prPaneParts is the right pane, width wide in rows rows: a heading naming
+// the two views (the one shown marked, reversed while the pane has the keys)
+// and saying what it shows, then the conversation or the diff, then a review
+// being written on neither of its lines.
+func (m model) prPaneParts(width, rows int) []prPart {
+	sc := m.prScr
+	if sc.sel == "" {
+		return []prPart{fixedPart(" \033[90mno PR selected\033[0m")}
+	}
+	box := m.prReviewBox(width)
+	body := rows - 1
+	if !m.reviewOnLine() {
+		body = max(body-len(box), 1)
+	}
+	heading := func(s string) prPart {
+		return fixedPart(" " + ansi.Truncate(m.prViewTabs()+" "+s, width-2, "…") + "\033[0m")
+	}
+	var out []prPart
+	if !m.prDiffView {
+		out = append([]prPart{heading(m.pageHeading())}, m.pageView(width, body).parts()...)
+	} else {
+		lines, _, _ := m.diffLines(width) // first: it keeps the view's place when it draws afresh
+		p := prPart{name: partDiff, lines: lines, rows: body, cur: -1, at: min(max(sc.diffScroll, 0), max(len(lines)-1, 0))}
+		if sc.pane {
+			p.cur = sc.diffCur
+		}
+		if m.reviewOnLine() { // its box goes under the last row of that line
+			p.box, p.under = box, sc.diffCur
+			on, _ := m.diffTargetAt(p.under)
+			for t, ok := m.diffTargetAt(p.under + 1); ok && t == on; t, ok = m.diffTargetAt(p.under + 1) {
+				p.under++
+			}
+			p.at = min(max(p.at, p.under+1+len(box)-body), sc.diffCur) // both on screen
+		}
+		out = []prPart{heading(m.diffHeading()), p}
+	}
+	if len(box) > 0 && !m.reviewOnLine() {
+		out = append(out, fixedPart(box...))
+	}
+	return out
+}
+
+// prRightPane is the right pane's lines.
+func (m model) prRightPane(width, rows int) []string {
+	var out []string
+	for _, p := range m.prPaneParts(width, rows) {
+		out = append(out, p.view(width)...)
+	}
+	return m.drawPRSel(out)
+}

@@ -1,0 +1,289 @@
+package tui
+
+import (
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+)
+
+// The PR screen (^G) on the web page: whenever m.prScr is open, whatever its
+// rows are, the page's list column holds the screen's list (prList) and the
+// place of the conversation its right pane (prPaneParts), drawn by the
+// screen's own code at the page's size. The browser scrolls each section and
+// says where it is, so the keys carry on from there; a click goes in as the
+// terminal's mouse, on the cell it landed on.
+//
+// The page's place is its own (prScreen.web), since rows wrap at its width.
+// asPage puts it, and the page's size, in the terminal's stead for as long
+// as something of the page's is drawn or handled, on the program's own
+// goroutine, so nothing else ever sees it.
+
+// webSize is the page in cells: across all of it, its list column and its
+// pane, and the rows it has over its footer. Zero for what it didn't say.
+type webSize struct{ width, list, pane, rows int }
+
+// Rows a page may ask to be drawn in.
+const (
+	webMinRows = 10
+	webMaxRows = 400
+)
+
+// webSizeOf is the size a request's address gives (app.js's sizes), clamped.
+func webSizeOf(q url.Values) webSize {
+	get := func(name string, unsaid, lo, hi int) int {
+		n, err := strconv.Atoi(q.Get(name))
+		if err != nil {
+			return unsaid
+		}
+		return min(max(n, lo), hi)
+	}
+	return webSize{
+		width: get("tcols", 0, webMinCols, webMaxTopCols),
+		list:  get("lcols", webListCols, webMinListCols, webMaxListCols),
+		pane:  get("cols", 100, webMinCols, webMaxCols),
+		rows:  get("rows", 0, webMinRows, webMaxRows),
+	}
+}
+
+// Messages from the page's PR screen, each with the page's size.
+type (
+	// webScrollMsg: the browser scrolled section part so that line at is
+	// its first. by and n name the page and which of its scrolls this is, so
+	// it can tell a place ccs has moved on to from one it has scrolled past.
+	webScrollMsg struct {
+		size  webSize
+		part  string
+		at    int
+		by    string
+		n     int
+		inner bool // under asPage already
+	}
+	// webClickMsg: a click on a section's line, at a column. i is which
+	// section, part its name.
+	webClickMsg struct {
+		size         webSize
+		i, line, col int
+		part         string
+	}
+)
+
+// webScrolled is the page's last scroll that reached ccs.
+type webScrolled struct {
+	by string
+	n  int
+}
+
+// asPage runs do with the page's size and place in the terminal's stead,
+// when the PR screen is open; else as ever.
+func (m model) asPage(size webSize, do func(model) (tea.Model, tea.Cmd)) (model, tea.Cmd) {
+	sc := m.prScr
+	if sc == nil || size.width == 0 || size.rows == 0 {
+		res, cmd := do(m)
+		return res.(model), cmd
+	}
+	width, height := m.width, m.height
+	m.swapPlace(size)
+	res, cmd := do(m)
+	after := res.(model)
+	sc.prPlace, sc.web = sc.web, sc.prPlace
+	after.width, after.height = width, height
+	if after.prScr == nil { // closed: the list is drawn at the terminal's size again
+		after.chatInput.Width = chatInputWidth(after.paneWidth())
+		after.noteListTop()
+	}
+	return after, cmd
+}
+
+// swapPlace puts the page's place and size in the terminal's stead. m is
+// the caller's own copy; the places are swapped back by swapping again.
+func (m *model) swapPlace(size webSize) {
+	sc := m.prScr
+	sc.prPlace, sc.web = sc.web, sc.prPlace
+	sc.size = size
+	m.width, m.height = size.width, size.rows
+	if m.prDiffView {
+		m.diffLines(m.prPaneWidth()) // drawn at this width before anything reads a row number
+	}
+}
+
+// webScreen is the PR screen as the page is sent it.
+type webScreen struct {
+	parts    []prPart
+	foot     []string
+	scrolled webScrolled
+}
+
+// webScreenSnap fills s with the PR screen, m being the call's own copy at
+// the page's size.
+func (m model) webScreenSnap(s *webSnap) {
+	s.top = []string{ansi.Truncate(m.prScreenTitle(), m.width, "…") + "\033[0m"}
+	s.sel = m.screenSel()
+	lw := m.prListWidth()
+	for _, l := range m.prListHead(lw) {
+		s.rows = append(s.rows, webRowSnap{header: l, stick: true})
+	}
+	rows, l := m.screenRows(), m.prList()
+	items := sideItems(l.sections)
+	lines := l.draw(0, lw, len(items))
+	for r := 0; r < len(items); r++ {
+		i := items[r]
+		if i < 0 {
+			s.rows = append(s.rows, webRowSnap{header: lines[r]})
+			continue
+		}
+		s.rows = append(s.rows, webRowSnap{id: rows[i].key, lines: [2]string{lines[r], lines[r+1]}, sel: i == l.cur})
+		r++
+	}
+	foot := m.prFootLines()[1:] // the rule is the page's own border
+	for i, f := range foot {
+		foot[i] = ansi.Truncate(f, m.width-1, "…") + "\033[0m"
+	}
+	s.screen = &webScreen{parts: m.prPaneParts(m.prPaneWidth(), m.sideRows()), foot: foot, scrolled: m.webScrolled}
+}
+
+func (m model) webPRReader() bool {
+	return m.prScr != nil && m.needs == nil && m.prScr.review == nil && m.prAsk == nil && !m.chording() && !m.popupOpen() && !m.resizing
+}
+
+// webScreenUpdate applies a scroll or a click of the page's PR screen.
+func (m model) webScreenUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if !m.webPRReader() { // closed, or covered, since the page saw it
+		return m, nil
+	}
+	switch msg := msg.(type) {
+	case webScrollMsg:
+		return m.asPage(msg.size, func(m model) (tea.Model, tea.Cmd) {
+			msg.inner = true
+			return m.Update(msg)
+		})
+	case webClickMsg:
+		return m.asPage(msg.size, func(m model) (tea.Model, tea.Cmd) {
+			y := sideHead
+			for i, p := range m.prPaneParts(m.prPaneWidth(), m.sideRows()) {
+				if i < msg.i {
+					y += p.rows
+					continue
+				}
+				if p.name != msg.part || msg.line < p.at || msg.line >= p.at+p.rows {
+					return m, nil // drawn differently since
+				}
+				m.clickPRPane(m.prListWidth()+1+max(msg.col, 0), y+msg.line-p.at)
+				m.viewGen++
+				m.usedAt = time.Now()
+				return m, nil
+			}
+			return m, nil
+		})
+	}
+	return m, nil
+}
+
+// webScroll puts section part where the browser has it.
+func (m *model) webScroll(msg webScrollMsg) {
+	sc := m.prScr
+	m.usedAt = time.Now()
+	m.webScrolled = webScrolled{msg.by, msg.n}
+	switch at := max(msg.at, 0); {
+	case msg.part == partDiff && m.prDiffView:
+		m.scrollDiff(at - sc.diffScroll)
+	case msg.part == partDesc && !m.prDiffView:
+		m.scrollSection(at-sc.descScroll, true)
+	case msg.part == partAct && !m.prDiffView:
+		m.scrollSection(at-sc.pageScroll, false)
+	}
+}
+
+// webSelectRow is a click on a row of the page's list while the PR screen is
+// open: what prScreenMouse does with one.
+func (m *model) webSelectRow(key string) {
+	sc := m.prScr
+	if m.needs != nil || sc.review != nil || m.prAsk != nil || m.popupOpen() {
+		m.errorMsg = webBusyNote
+		return
+	}
+	rows := m.screenRows()
+	if i := slices.IndexFunc(rows, func(r screenRow) bool { return r.key == key }); i >= 0 {
+		sc.settle = m.selectRow(rows[i])
+		sc.pane = false
+	}
+}
+
+// webPart is a section as the page reads it.
+type webPart struct {
+	Name  string   `json:"name,omitempty"`
+	Lines []string `json:"lines,omitempty"`
+	Same  bool     `json:"same,omitempty"` // Lines are what this page has already: kept, not sent again
+	At    int      `json:"at"`
+	Rows  int      `json:"rows"`
+	Cur   int      `json:"cur"`
+	Under int      `json:"under"`
+	Box   []string `json:"box,omitempty"`
+}
+
+// webScreenJ is the PR screen as the page reads it.
+type webScreenJ struct {
+	Parts []webPart `json:"parts"`
+	Foot  []string  `json:"foot"`
+	By    string    `json:"by,omitempty"` // the last scroll that reached ccs: which page's, and which of its
+	N     int       `json:"n,omitempty"`
+}
+
+// webPartsSent is what a stream last sent of each section that scrolls, so
+// an unchanged diff isn't sent again with every key.
+type webPartsSent map[string][]string
+
+func (sc *webScreen) page(sent webPartsSent) *webScreenJ {
+	out := &webScreenJ{Foot: ansiLines(sc.foot), By: sc.scrolled.by, N: sc.scrolled.n}
+	for _, p := range sc.parts {
+		w := webPart{Name: p.name, At: p.at, Rows: p.rows, Cur: p.cur, Under: p.under, Box: ansiLines(p.box)}
+		if was, ok := sent[p.name]; ok && p.name != "" && slices.Equal(was, p.lines) {
+			w.Same = true
+		} else {
+			w.Lines = make([]string, len(p.lines))
+			for i, line := range p.lines {
+				w.Lines[i] = ansiHTML(cleanLine(line))
+			}
+			if p.name != "" {
+				sent[p.name] = p.lines
+			}
+		}
+		out.Parts = append(out.Parts, w)
+	}
+	return out
+}
+
+// postPane takes a scroll or a click of the page's PR screen.
+func (s *webServer) postPane(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Do   string `json:"do"`
+		Part string `json:"part"`
+		At   int    `json:"at"`
+		By   string `json:"by"`
+		N    int    `json:"n"`
+		I    int    `json:"i"`
+		Line int    `json:"line"`
+		Col  int    `json:"col"`
+	}
+	if err := webBody(r, &b); err != nil || len(b.By) > 32 || b.Do != "scroll" && b.Do != "click" {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	send := webSender()
+	if send == nil {
+		http.Error(w, "ccs isn't running", http.StatusServiceUnavailable)
+		return
+	}
+	size := webSizeOf(r.URL.Query())
+	if b.Do == "scroll" {
+		send(webScrollMsg{size: size, part: b.Part, at: b.At, by: strings.Clone(b.By), n: b.N})
+	} else {
+		send(webClickMsg{size: size, i: b.I, part: b.Part, line: b.Line, col: b.Col})
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

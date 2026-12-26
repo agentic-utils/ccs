@@ -62,7 +62,7 @@ var webIndex = template.Must(template.New("index").Parse(webIndexHTML))
 // webProto is the event stream's protocol: raise it whenever what /events
 // sends, or what the page posts, changes meaning, so a page from before is
 // told to reload rather than misread it.
-const webProto = 2
+const webProto = 3
 
 // webBuild names this ccs's page: its version, protocol and the page's own
 // files. A page sends the build it was loaded with (b on /events, the
@@ -182,6 +182,7 @@ type webBodySent struct {
 	gen   uint64
 	lines int // the window asked for
 	ok    bool
+	parts webPartsSent // and of the PR screen's sections
 }
 
 // link is the page's secret address.
@@ -320,6 +321,7 @@ func (s *webServer) handler() http.Handler {
 	mux.HandleFunc("POST /key", s.postKey)
 	mux.HandleFunc("POST /select", s.postSelect)
 	mux.HandleFunc("POST /fold", s.postFold)
+	mux.HandleFunc("POST /pane", s.postPane)
 	mux.HandleFunc("POST /send", s.postSend)
 	mux.HandleFunc("POST /image", s.postImage)
 	mux.HandleFunc("POST /draft", s.postDraft)
@@ -456,9 +458,13 @@ type (
 		// cells so every row and the selection bar reach its divider. The
 		// terminal keeps its own; these only shape what the page is sent.
 		topCols, paneCols, listCols int
+		rows                        int // the page's height, for the PR screen
 		reply                       chan *webSnap
 	}
-	webKeyMsg    struct{ key tea.KeyMsg }
+	webKeyMsg struct {
+		key  tea.KeyMsg
+		size webSize // the page it was pressed on
+	}
 	webSelectMsg struct{ id string }
 	webFoldMsg   struct{ id string }
 	webDraftMsg  struct{ id, text string }
@@ -493,12 +499,14 @@ type webSnap struct {
 	live     bool
 	modal    []string // the popup on top
 	keys     [][2]string
+	screen   *webScreen // the PR screen's right pane and foot while it's open (webscreen.go); conv is nil then
 }
 
 type webRowSnap struct {
 	id     string
 	header string // a section's or folder's header, or a fold line
 	fold   string // a fold line: the session whose closed sessions it opens
+	stick  bool   // a header that stays at the list's top: the PR screen's filter box
 	lines  [2]string
 	sel    bool
 	pin    *[2]string // the selected row as pinned at the list's edge (pinnedItem), when it differs
@@ -509,13 +517,21 @@ type webRowSnap struct {
 func (m model) webSnapshot(req webSnapReq) *webSnap {
 	clock := m.frameClock(frameNow())
 	hidden := m.webHidden()
-	if hidden != "" { // the page draws the list (m is this call's copy) and says so
+	if hidden != "" && (m.needs != nil || req.topCols <= 0 || req.rows <= 0) { // the page draws the list (m is this call's copy) and says so
 		m.needs, m.prScr = nil, nil
 	}
 	if !req.force && req.gen == m.viewGen && req.clock == clock {
 		return nil
 	}
 	s := &webSnap{gen: m.viewGen, clock: clock, query: m.previewQuery(), keys: m.shortcuts()}
+	if m.prScr != nil && req.topCols > 0 && req.rows > 0 {
+		sc := m.prScr
+		m.swapPlace(webSize{width: req.topCols, list: req.listCols, pane: req.paneCols, rows: req.rows})
+		m.webScreenSnap(s)
+		s.modal = m.webModal()
+		sc.prPlace, sc.web = sc.web, sc.prPlace
+		return s
+	}
 	// Drawn at the page's size, not the terminal's: m is this call's copy,
 	// so the terminal's own frame is untouched.
 	topCols := m.width
@@ -559,11 +575,7 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 		}
 		s.rows = append(s.rows, row)
 	}
-	for _, p := range m.overPopups() {
-		if p.open {
-			s.modal = strings.Split(p.draw(m), "\n")
-		}
-	}
+	s.modal = m.webModal()
 	if hidden != "" {
 		s.modal = []string{"The " + hidden + " screen is open in the terminal, and this page doesn't have it yet.", "Esc returns to sessions. ^G toggles PRs and ^Y toggles needs-you."}
 	}
@@ -583,6 +595,16 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 		}
 	}
 	return s
+}
+
+// webModal is the popup on top, nil for none.
+func (m model) webModal() (out []string) {
+	for _, p := range m.overPopups() {
+		if p.open {
+			out = strings.Split(p.draw(m), "\n")
+		}
+	}
+	return out
 }
 
 // webBottom is chatView for the page: the page draws its own message box (a
@@ -620,6 +642,12 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 		}
 		// Never route even the exit keys through a pending chord or question.
 		k := msg.key.String()
+		if m.webPRReader() && msg.size.width > 0 && msg.size.rows > 0 {
+			switch k {
+			case "enter", "up", "down", "left", "right", "j", "k", "h", "l", "pgup", "pgdown", "home", "end", "tab", "shift+tab", "ctrl+n", "ctrl+p", "ctrl+u", "ctrl+d", "[", "]", "{", "}", "n", "p", "d", "t", "b", "g", "G":
+				return m, nil, false
+			}
+		}
 		if k != "esc" && k != "ctrl+g" && k != "ctrl+y" {
 			return m, nil, true
 		}
@@ -636,8 +664,17 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 		m.syncChatDraft()
 		m.viewGen++
 		return m, cmd, true
+	case webScrollMsg:
+		if m.prScr != nil {
+			m.webScroll(msg)
+		}
+		return m, nil, true
 	case webSelectMsg:
-		if hidden != "" {
+		if hidden != "" && !m.webPRReader() {
+			return m, nil, true
+		}
+		if m.prScr != nil {
+			m.webSelectRow(msg.id)
 			return m, nil, true
 		}
 		m.usedAt = time.Now()
@@ -778,23 +815,9 @@ func (s *webServer) stream(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, "data: %s\n\n", webReloadMsg())
 		return
 	}
-	cols := webMaxCols
-	if n, err := fmt.Sscan(r.URL.Query().Get("cols"), &cols); n != 1 || err != nil {
-		cols = 100
-	}
-	cols = min(max(cols, webMinCols), webMaxCols)
-	topCols := 0 // the terminal's, from a page that doesn't say
-	if n, err := fmt.Sscan(r.URL.Query().Get("tcols"), &topCols); n != 1 || err != nil {
-		topCols = 0
-	} else {
-		topCols = min(max(topCols, webMinCols), webMaxTopCols)
-	}
-	listCols := webListCols // the list column's, from a page that doesn't say
-	if n, err := fmt.Sscan(r.URL.Query().Get("lcols"), &listCols); n != 1 || err != nil {
-		listCols = webListCols
-	}
-	listCols = min(max(listCols, webMinListCols), webMaxListCols)
-	bodyLines := webBodyLines // the conversation's last lines, as many as the page asks for (blines)
+	size := webSizeOf(r.URL.Query())
+	cols, topCols, listCols := size.pane, size.width, size.list // topCols 0: the terminal's, from a page that doesn't say
+	bodyLines := webBodyLines                                   // the conversation's last lines, as many as the page asks for (blines)
 	if n, err := fmt.Sscan(r.URL.Query().Get("blines"), &bodyLines); n != 1 || err != nil {
 		bodyLines = webBodyLines
 	}
@@ -817,7 +840,7 @@ func (s *webServer) stream(w http.ResponseWriter, r *http.Request) {
 		}
 		force := time.Since(last) > webFullEvery
 		ch := make(chan *webSnap, 1)
-		got, err := webAsk(r.Context(), webSnapReq{gen: gen, clock: clock, force: force, topCols: topCols, paneCols: cols, listCols: listCols, reply: ch}, ch)
+		got, err := webAsk(r.Context(), webSnapReq{gen: gen, clock: clock, force: force, topCols: topCols, paneCols: cols, listCols: listCols, rows: size.rows, reply: ch}, ch)
 		if r.Context().Err() != nil {
 			return
 		}
@@ -863,6 +886,8 @@ type webPage struct {
 	Pins     []webPin  `json:"pins,omitempty"` // the user messages' first lines, to pin as the terminal does
 	Modal    []string  `json:"modal"`
 	Keys     []webKeyH `json:"keys"`
+
+	Screen *webScreenJ `json:"screen,omitempty"` // the PR screen, while it's open: the page draws it in the conversation's place
 }
 
 // webPin is a user message the page pins at the top of the conversation
@@ -890,6 +915,7 @@ type webRow struct {
 	ID     string     `json:"id,omitempty"`
 	Header string     `json:"header,omitempty"`
 	Fold   string     `json:"fold,omitempty"`
+	Stick  bool       `json:"stick,omitempty"`
 	Lines  [2]string  `json:"lines"`
 	Sel    bool       `json:"sel,omitempty"`
 	Pin    *[2]string `json:"pin,omitempty"` // the selected row as the page pins it at the list's edge, when it differs from Lines
@@ -912,11 +938,21 @@ func (s *webServer) page(snap *webSnap, cols, bodyLines int, sent *webBodySent) 
 		p.Acct = snap.acct[:]
 	}
 	for _, r := range snap.rows {
-		row := webRow{ID: r.id, Header: ansiHTML(r.header), Fold: r.fold, Lines: [2]string{ansiHTML(r.lines[0]), ansiHTML(r.lines[1])}, Sel: r.sel}
+		row := webRow{ID: r.id, Header: ansiHTML(r.header), Fold: r.fold, Stick: r.stick, Lines: [2]string{ansiHTML(r.lines[0]), ansiHTML(r.lines[1])}, Sel: r.sel}
 		if r.pin != nil {
 			row.Pin = &[2]string{ansiHTML(r.pin[0]), ansiHTML(r.pin[1])}
 		}
 		p.Rows = append(p.Rows, row)
+	}
+	if snap.screen != nil {
+		if sent == nil {
+			sent = &webBodySent{}
+		}
+		if sent.parts == nil {
+			sent.parts = webPartsSent{}
+		}
+		p.Screen = snap.screen.page(sent.parts)
+		p.BodySame = true // the conversation under it stays as the page has it
 	}
 	p.Head = ansiLines(snap.head)
 	if snap.conv != nil {
@@ -939,7 +975,7 @@ func (s *webServer) page(snap *webSnap, cols, bodyLines int, sent *webBodySent) 
 			p.Body, p.BodyFrom, p.Pins = s.window(bodyLines)
 			p.BodyFrom += s.above
 			if sent != nil {
-				*sent = webBodySent{gen: s.bodyGen, lines: bodyLines, ok: true}
+				sent.gen, sent.lines, sent.ok = s.bodyGen, bodyLines, true
 			}
 		}
 		s.prevMu.Unlock()
@@ -1098,8 +1134,9 @@ func (s *webServer) postKey(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "ccs isn't running", http.StatusServiceUnavailable)
 		return
 	}
+	size := webSizeOf(r.URL.Query())
 	for _, km := range msgs {
-		send(webKeyMsg{key: km})
+		send(webKeyMsg{key: km, size: size})
 		// The key's name, never typed text: a letter is "a key".
 		name := km.String()
 		if km.Type == tea.KeyRunes {

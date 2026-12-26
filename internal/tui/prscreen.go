@@ -73,35 +73,55 @@ const diffMaxLines = 4000
 type prScreen struct {
 	sel          string // the selected PR's address
 	want         string // the PR to select once an answer lists it (seekPR), until another is selected
-	top          int    // the first list row in view
 	filter       textinput.Model
 	navigating   bool // moving through rows with the filter still open
 	filtering    bool // the filter box has the keys
 	pane         bool // the right pane has the keys
-	actCur       int
-	pageScroll   int             // the activity's first line in view
-	descScroll   int             // the description's
-	descOpen     bool            // d: the description has most of the pane, and the keys that scroll
-	descCut      bool            // some of the description is out of view, as last laid out: the hint row can't ask, the layout needs its height
-	follow       bool            // the page being read shows from its newest: a PR just selected, r at the top, your own comment
-	newerThan    string          // the entry that was the newest when others came in above the view
-	anchor       int             // the activity row that stays put when its lines are drawn again: a clicked one, else the top
-	split        prSplit         // how the pane is divided, kept so nothing read moves (prpage.go)
-	showResolved bool            // t: resolved threads are open
-	threadFlips  map[string]bool // the resolved threads that aren't as showResolved says: opened or folded by themselves
-	wantThread   bool            // } or { from the conversation: go to the first unresolved thread once the diff is read
-	diffScroll   int
-	diffCur      int          // the diff row the cursor is on while the pane has the keys: what c comments on
-	settle       tea.Cmd      // what the mouse or ccs itself began, which Update starts: a moved selection's rest, a clicked link
-	review       *prReview    // a review action being written or asked about (prreview.go)
-	cache        *prPageCache // the page's drawn lines, kept between frames
-	diffCache    *prDiffCache // the diff's drawn lines
+	descOpen     bool // d: the description has most of the pane, and the keys that scroll
+	follow       bool // the page being read shows from its newest: a PR just selected, r at the top, your own comment
+	showResolved bool
+	threadFlips  map[string]bool
+	wantThread   bool
+	settle       tea.Cmd   // what the mouse or ccs itself began, which Update starts: a moved selection's rest, a clicked link
+	review       *prReview // a review action being written or asked about (prreview.go)
+
+	prPlace         // where whoever is being drawn or heard is: the terminal, but for the length of asPage
+	web     prPlace // the web page's, which wraps rows at its own width
+}
+
+// prPlace is one reader's place on the screen, the terminal's or the web
+// page's: a row number means nothing at another width.
+type prPlace struct {
+	actCur     int
+	top        int     // the first list row in view
+	pageScroll int     // the activity's first line in view
+	descScroll int     // the description's
+	descCut    bool    // some of the description is out of view, as last laid out: the hint row can't ask, the layout needs its height
+	newerThan  string  // the entry that was the newest when others came in above the view
+	anchor     int     // the activity row that stays put when its lines are drawn again: a clicked one, else the top
+	split      prSplit // how the pane is divided, kept so nothing read moves (prpage.go)
+	diffScroll int
+	diffCur    int          // the diff row the cursor is on while the pane has the keys: what c comments on
+	cache      *prPageCache // the page's drawn lines, kept between frames
+	diffCache  *prDiffCache // the diff's drawn lines
+	size       webSize      // the web page's size, zero for the terminal, whose own is the model's
+}
+
+// places is both readers' places, for what moves each: another PR, say.
+func (sc *prScreen) places() [2]*prPlace { return [2]*prPlace{&sc.prPlace, &sc.web} }
+
+// diffTop puts the diff back at its first line, for both readers.
+func (sc *prScreen) diffTop() {
+	for _, p := range sc.places() {
+		p.diffScroll, p.diffCur = 0, 0
+	}
 }
 
 // prDiffCache is the diff stream drawn for one key: its lines and where
 // each hunk and each file starts.
 type prDiffCache struct {
 	key          string
+	url          string // the PR, "" until its files have been read
 	lines        []string
 	hunks, files []int
 	targets      map[int]diffTarget // the code line on each row that shows one, for a line comment
@@ -160,7 +180,8 @@ func newPRScreen() *prScreen {
 	f.Placeholder = "filter"
 	f.Cursor.SetMode(cursor.CursorStatic)
 	f.Focus()
-	return &prScreen{filter: f, cache: &prPageCache{}, diffCache: &prDiffCache{}}
+	place := func() prPlace { return prPlace{cache: &prPageCache{}, diffCache: &prDiffCache{}} }
+	return &prScreen{filter: f, prPlace: place(), web: place()}
 }
 
 // openPRScreen opens the PR screen on what it last had and asks for the
@@ -199,7 +220,8 @@ func (m *model) selectPR(u string) tea.Cmd {
 	}
 	sc.sel, sc.want = u, ""
 	m.sel = previewSel{}
-	sc.diffScroll, sc.diffCur, sc.threadFlips, sc.wantThread = 0, 0, nil, false
+	sc.threadFlips, sc.wantThread = nil, false
+	sc.diffTop()
 	sc.pageTop()
 	if u == "" {
 		return nil
@@ -854,11 +876,19 @@ func (m *model) moveDiffCursor(n int) {
 // or ^T W has put it, less where that leaves a pane under 20. ^T L hides the
 // list on the main screen only.
 func (m model) prListWidth() int {
+	if m.prScr != nil && m.prScr.size.list > 0 { // the web page's own columns
+		return m.prScr.size.list
+	}
 	return min(sidebarSized(m.width, m.sidebarOffset), max(m.width-21, 10))
 }
 
 // prPaneWidth is the right pane's width, its scrollbar's column included.
-func (m model) prPaneWidth() int { return paneBeside(m.width, m.prListWidth()) }
+func (m model) prPaneWidth() int {
+	if m.prScr != nil && m.prScr.size.pane > 0 {
+		return m.prScr.size.pane
+	}
+	return paneBeside(m.width, m.prListWidth())
+}
 
 // prFootLines is the lines under the panes: a rule, the PR action line(s) and
 // the hint row.
@@ -1018,6 +1048,23 @@ func (m model) prScreenHints() string {
 // size is 0 when everything fits.
 func (m model) prListPane(width, rows int) (out []string, thumb, size int) {
 	sc := m.prScr
+	out = m.prListHead(width)
+	l := m.prList()
+	if len(l.sections) == 0 {
+		return out, 0, 0
+	}
+	items := sideItems(l.sections)
+	avail := max(rows-len(out), 1)
+	sc.top = sideTop(items, l.cur, sc.top, avail)
+	thumb, size, _ = scrollThumb(len(items), sc.top, avail)
+	thumb += len(out) // under the filter box
+	return append(out, l.draw(sc.top, width, avail)...), thumb, size
+}
+
+// prListHead is what is over the list's rows: the filter box when it's in
+// use, and why there are no rows when there are none.
+func (m model) prListHead(width int) (out []string) {
+	sc := m.prScr
 	if sc.filtering || sc.filter.Value() != "" {
 		in := fitBox(sc.filter, max(width-4, 4))
 		if !sc.filtering || sc.navigating {
@@ -1027,8 +1074,7 @@ func (m model) prListPane(width, rows int) (out []string, thumb, size int) {
 		}
 		out = append(out, " "+in.View(), "")
 	}
-	rowsIn := m.screenRows()
-	if len(rowsIn) == 0 {
+	if len(m.screenRows()) == 0 {
 		switch {
 		case m.needs != nil && sc.filter.Value() == "":
 			out = append(out, " Nothing needs you.")
@@ -1041,10 +1087,15 @@ func (m model) prListPane(width, rows int) (out []string, thumb, size int) {
 		default:
 			out = append(out, " \033[90mnothing matches\033[0m")
 		}
-		return out, 0, 0
 	}
+	return out
+}
+
+// prList is the list itself: every row the filter shows.
+func (m model) prList() sideList {
+	rowsIn := m.screenRows()
 	now := frameNow()
-	l := sideList{sections: sectionsOf(rowsIn), cur: m.screenCursor(rowsIn), focused: !sc.pane,
+	return sideList{sections: sectionsOf(rowsIn), cur: m.screenCursor(rowsIn), focused: !m.prScr.pane,
 		mark: func(i int) string { return m.markCell(rowsIn[i].url) },
 		lines: func(i, w int) (string, string) {
 			if r := rowsIn[i]; r.needs != nil && (r.url == "" || r.needs.done) {
@@ -1053,12 +1104,6 @@ func (m model) prListPane(width, rows int) (out []string, thumb, size int) {
 			pr, _ := m.boardRow(rowsIn[i].url)
 			return m.boardLines(pr, rowsIn[i].section, now, w)
 		}}
-	items := sideItems(l.sections)
-	avail := max(rows-len(out), 1)
-	sc.top = sideTop(items, l.cur, sc.top, avail)
-	thumb, size, _ = scrollThumb(len(items), sc.top, avail)
-	thumb += len(out) // under the filter box
-	return append(out, l.draw(sc.top, width, avail)...), thumb, size
 }
 
 // sectionsOf is each row's section, for sideItems.
@@ -1066,63 +1111,6 @@ func sectionsOf(rows []screenRow) []string {
 	out := make([]string, len(rows))
 	for i, r := range rows {
 		out[i] = r.section
-	}
-	return out
-}
-
-// prRightPane is the right pane's lines: a heading naming the two views
-// (the one shown marked, reversed while the pane has the keys) and saying
-// what it shows, then the conversation or the diff, scrolled.
-func (m model) prRightPane(width, rows int) []string {
-	sc := m.prScr
-	if sc.sel == "" {
-		return []string{" \033[90mno PR selected\033[0m"}
-	}
-	box := m.prReviewBox(width)
-	body := rows - 1
-	if !m.reviewOnLine() {
-		body = max(body-len(box), 1)
-	}
-	heading := func(s string) []string {
-		return []string{" " + ansi.Truncate(m.prViewTabs()+" "+s, width-2, "…") + "\033[0m"}
-	}
-	if !m.prDiffView {
-		out := append(heading(m.pageHeading()), m.pageView(width, body).lines(width)...)
-		return append(m.drawPRSel(out), box...)
-	}
-	out := heading(m.diffHeading())
-	lines, _, _ := m.diffLines(width)
-	scroll := min(max(sc.diffScroll, 0), max(len(lines)-1, 0))
-	under := -1 // the row a line's box goes under: the last of that line's
-	if m.reviewOnLine() {
-		under = sc.diffCur
-		on, _ := m.diffTargetAt(under)
-		for t, ok := m.diffTargetAt(under + 1); ok && t == on; t, ok = m.diffTargetAt(under + 1) {
-			under++
-		}
-		scroll = min(max(scroll, under+1+len(box)-body), sc.diffCur) // both on screen
-	}
-	thumb, size, bar := scrollThumb(len(lines), scroll, body)
-	add := func(line string) {
-		if bar {
-			line = withBar(line, width, barCell(len(out)-1, thumb, size))
-		}
-		out = append(out, line)
-	}
-	for i := scroll; i < len(lines) && len(out) <= body; i++ {
-		line := cleanLine(lines[i])
-		if sc.pane && i == sc.diffCur { // the cursor: what c comments on
-			line = "\033[1;33m▌\033[0m" + ansi.TruncateLeft(line, 1, "")
-		}
-		add(line)
-		if i == under {
-			for _, l := range box {
-				add(l)
-			}
-		}
-	}
-	if under < 0 {
-		out = append(m.drawPRSel(out), box...)
 	}
 	return out
 }

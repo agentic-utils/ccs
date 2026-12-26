@@ -118,3 +118,42 @@ func TestWebPRQuestionAndChord(t *testing.T) {
 		t.Fatal(foot)
 	}
 }
+
+func TestWebQuickResizeChord(t *testing.T) {
+	m := batchModel(t)
+	m.openPRScreen()
+	size := webSize{170, 50, 118, 42}
+	seen := m.webFocus()
+	after := ""
+	for _, name := range []string{"ctrl+t", "w"} {
+		key, err := parseWebKey(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, _ := m.Update(webKeyMsg{key: key, size: size, focus: seen, after: after})
+		after = name
+		m = res.(model)
+	}
+	if !m.resizing {
+		t.Fatal("quick Ctrl+T W lost its second key")
+	}
+}
+
+func TestWebChordCannotCrossQuestion(t *testing.T) {
+	m := batchModel(t)
+	m.openPRScreen()
+	msg := webKeyMsg{after: "ctrl+x", focus: m.webFocus()}
+	if m.webKeyMatches(msg) {
+		t.Fatal("second key without prefix")
+	}
+	m.chordT = true
+	if m.webKeyMatches(msg) {
+		t.Fatal("wrong prefix")
+	}
+	m.chordT = false
+	m.chordX = true
+	m.prAsk = &prAsk{text: "close example?"}
+	if m.webKeyMatches(msg) {
+		t.Fatal("queued key reached new question")
+	}
+}

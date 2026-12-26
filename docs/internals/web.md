@@ -55,3 +55,5 @@ read_before: changing ^T B, web.go, webansi.go, webmenu.go or webui/
 - When the page gives no dimensions for a PR or needs-you screen, updateWeb accepts only Esc, ^G and ^Y from the page. Handle these directly so a pending chord or question cannot consume them.
 - The PR reader shares prPaneParts with the terminal. asPage swaps in the browser dimensions and scroll positions during dispatch. The page echoes webFocus from the rendered screen with each key. A change of selected PR, chord, review box or confirmation rejects queued keys for the old view.
 - Needs-you reuses the PR list and webSessionSnap for a session row. webFocus includes the row key and held prompt ID. Sends and images require the focused session pane and matching session.
+- A quick second key carries its preceding Ctrl+X or Ctrl+T. webKeyMatches ignores only that active prefix when comparing the rendered input with the current one. Never replay a queued key against a new question.
+- TestWebParity checks the terminal screen dispatch, popup inventory and chord hints. Add a browser check for each new surface. Give terminal-only exceptions a reason there and document them in docs/browser.md.

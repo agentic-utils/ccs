@@ -3,7 +3,7 @@
 file as Claude Code does, takes typed messages, works for a while, answers,
 asks questions and permission through the real `ccs hook permission`. No model,
 no network."""
-import json, os, random, re, select, signal, subprocess, sys, termios, threading, time, tty, uuid
+import json, os, random, re, select, signal, socket, subprocess, sys, termios, threading, time, tty, uuid
 from datetime import datetime, timezone
 
 HOME = os.environ["HOME"]
@@ -77,6 +77,9 @@ class Claude:
             self.write({"type": "custom-title", "customTitle": self.name})
         self.started = subprocess.check_output(["ps", "-o", "lstart=", "-p", str(os.getpid())], text=True,
                                                env={**os.environ, "TZ": "UTC", "LC_ALL": "C"}).strip()
+        self.listener = socket.socket(socket.AF_UNIX)
+        self.listener.bind(os.path.join(HOME, "t", f"{os.getpid()}.sock"))
+        self.listener.listen()
         self.sfile = os.path.join(HOME, ".claude", "sessions", f"{os.getpid()}.json")
         self.inbox = os.path.join(HOME, "inbox", self.sid)
         os.makedirs(self.inbox, exist_ok=True)
@@ -96,6 +99,7 @@ class Claude:
         d = {"pid": os.getpid(), "sessionId": self.sid, "cwd": self.cwd, "startedAt": int(self.since * 1000), "procStart": self.started,
              "version": "2.1.358", "kind": "interactive", "entrypoint": "cli", "name": self.name, "status": self.status,
              "updatedAt": int(time.time() * 1000), "statusUpdatedAt": int(self.since * 1000)}
+        d["messagingSocketPath"] = self.listener.getsockname()
         if self.waiting_for:
             d["waitingFor"] = self.waiting_for
         with open(self.sfile + ".tmp", "w") as f:
@@ -159,6 +163,8 @@ class Claude:
         self.due = time.time() + self.plan[0][0]
 
     def plan_for(self, text):
+        if text.startswith("<cross-session-message") and "(notice " in text:
+            return [(1, "say", "The example change is ready. Check the tests before merging."), (0, "end")]
         first = re.sub(r"\s+", " ", text)[:140]
         cmd = random.choice(["git log --oneline -20", "npm test -- --watch=false", "pytest -q", "rg -n retry src", "make lint"])
         return [(3, "tool", "Bash", {"command": cmd, "description": "Look before changing anything"}), (6, "result", "ok"),
@@ -345,6 +351,7 @@ class Claude:
     def quit(self, *_):
         try:
             os.remove(self.sfile)
+            os.unlink(self.listener.getsockname())
         except OSError:
             pass
         log("exit", self.name)
@@ -396,6 +403,23 @@ class Claude:
                 log("key", self.name, repr(data[0]))
                 data = data[1:]
 
+    def receive(self, peer):
+        # Only accept wrapped messages. Bare input can be a shell command.
+        peer.settimeout(1)
+        try:
+            with peer.makefile("rb") as stream:
+                for _ in range(2):
+                    packet = json.loads(stream.readline(1 << 20))
+                    if packet.get("type") == "auth":
+                        continue
+                    text = packet["message"]["content"]
+                    if packet.get("type") == "user" and text.startswith("<cross-session-message"):
+                        self.message(text)
+                        stream.read(1)  # wait for the sender to close its write side
+                    return
+        except (OSError, ValueError, AttributeError, KeyError, TypeError):
+            return
+
     def run(self):
         self.tio = termios.tcgetattr(0)
         tty.setraw(0)
@@ -406,11 +430,15 @@ class Claude:
         last = 0
         while True:
             try:
-                r, _, _ = select.select([0], [], [], 0.25)
+                r, _, _ = select.select([0, self.listener], [], [], 0.25)
             except InterruptedError:
                 continue
             changed = False
-            if r:
+            if self.listener in r:
+                with self.listener.accept()[0] as peer:
+                    self.receive(peer)
+                changed = True
+            if 0 in r:
                 b = os.read(0, 65536)
                 if not b:
                     self.quit()
@@ -428,4 +456,5 @@ class Claude:
                 last = time.time()
 
 
-Claude(sys.argv[1:]).run()
+if __name__ == "__main__":
+    Claude(sys.argv[1:]).run()

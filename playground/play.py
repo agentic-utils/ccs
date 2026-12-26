@@ -329,7 +329,7 @@ pids=$(for p in $(printf %s "${want:-$mine}" | tr , ' '); do case " $mine" in (*
 [ -n "$pids" ] || exit 1
 # inside, a stand-in is claude; outside its command line must not look like one (see binaries)
 out=$(/bin/ps "$@" -p "${pids#,}") || exit 1
-printf '%s\n' "$out" | sed "s#$HOME/bin/stand-in#$HOME/bin/claude#g"
+printf '%s\n' "$out" | sed -E "s#[^ ]+ -I $HOME/bin/practice-agent atlas #$HOME/bin/codex #;s#[^ ]+ -I $HOME/bin/practice-agent orbit #$HOME/bin/agy #;s#$HOME/bin/stand-in#$HOME/bin/claude#g"
 """
 STUB = """#!/bin/sh
 # stands in for the real {0}: nothing outside the playground hears of it
@@ -342,7 +342,7 @@ printf '%s %s %s\\n' "$(date +%T)" {0} "$*" >> "$HOME/logs/stubs.log"
 def binaries(ccs):
     shutil.copy(os.path.realpath(ccs), os.path.join(BIN, "ccs"))
     py = os.path.realpath(sys.executable)
-    for src, dst in (("fake_claude.py", "stand-in"), ("fake_gh.py", "gh")):
+    for src, dst in (("fake_claude.py", "stand-in"), ("fake_gh.py", "gh"), ("fake_agent.py", "practice-agent")):
         with open(os.path.join(HERE, src)) as f:
             write(os.path.join(BIN, dst), f"#!{py} -I\n" + f.read().split("\n", 1)[1], 0o755)
     # The process table is everyone's: a process named claude with --resume and
@@ -425,6 +425,12 @@ def up(a):
             tell(s["sid"], [(1, "error", "API Error: 529 Overloaded. The service is busy; try again in a moment.")])
         flag = "--session-id" if k == "new" else "--resume"
         tmux(INNER, "new-window", "-d", "-t", "work:", "-n", name, "-c", s["cwd"], f"exec {BIN}/stand-in {flag} {s['sid']} --name {name}")
+    if a.agents:
+        for agent, alias, flag in (("codex", "atlas", "resume"), ("agy", "orbit", "--conversation")):
+            for kind in ("idle", "busy", "long", "question", "finished"):
+                name = f"{agent}-{kind}"
+                tmux(INNER, "new-window", "-d", "-t", "work:", "-n", name, "-c", cwd_of("web"),
+                     f"exec {BIN}/practice-agent {alias} {flag} {uuid.uuid4()} {kind}")
     py = os.path.realpath(sys.executable)
     os.makedirs(os.path.join(HOME, "world"))
     for f in ("play.py", "content.py"):
@@ -476,6 +482,8 @@ def prove(_):
     check("from outside, no stand-in looks like a claude to the real ccs", not shown, shown[0][:150] if shown else "")
     check("ps lists only the playground's processes", "ccsplay" in seen and len(seen.splitlines()) < 90, f"{len(seen.splitlines())} of {len(out)}")
     own = {json.load(open(f))["name"] for f in (os.path.join(HOME, ".claude", "sessions", n) for n in os.listdir(os.path.join(HOME, ".claude", "sessions"))) if f.endswith(".json")}
+    if os.path.isdir(os.path.join(HOME, ".codex")):
+        own.update(f"{agent}-{kind}" for agent in ("codex", "agy") for kind in ("idle", "busy", "long", "question", "finished"))
     got = {l.split(" · ")[0] for l in sh("ccs sessions").stdout.splitlines() if " · " in l and not l.startswith(" ")}
     check("ccs itself lists only the playground's sessions", (not got and not own) if os.path.exists(os.path.join(HOME, "empty")) else got and got <= own, f"{len(got)} rows, {len(got - own)} not ours")
     other = subprocess.Popen(["sleep", "60"])
@@ -554,6 +562,7 @@ def web_port(value):
 
 u.add_argument("--web-port", type=web_port, help="allow the practice ccs to listen on this loopback TCP port only")
 u.add_argument("--ccs"), u.add_argument("--cols", type=int, default=150), u.add_argument("--rows", type=int, default=45)
+u.add_argument("--agents", action="store_true")
 u.add_argument("--empty", action="store_true", help="start without sample sessions, settings, hooks or PRs")
 for f in ("--no-color", "--light", "--calm"):
     u.add_argument(f, action="store_true")

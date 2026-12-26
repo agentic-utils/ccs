@@ -12,6 +12,9 @@ import (
 type ReviewKind string
 
 const (
+	ReviewReply   ReviewKind = "reply"
+	ReviewResolve ReviewKind = "resolve"
+	ReviewReopen  ReviewKind = "reopen"
 	ReviewApprove ReviewKind = "approve"         // approve the PR
 	ReviewChanges ReviewKind = "request_changes" // request changes, with a body
 	ReviewComment ReviewKind = "comment"         // a comment in the PR's conversation
@@ -23,6 +26,7 @@ const (
 // line, the diff side it's on (RIGHT for an added or unchanged line, LEFT
 // for a removed one) and the head commit the diff was read at.
 type ReviewPost struct {
+	Thread string // GraphQL node ID
 	Kind   ReviewKind
 	URL    string
 	Body   string
@@ -43,6 +47,23 @@ func (p ReviewPost) Args() ([]string, error) {
 	}
 	repo, n := m[1]+"/"+m[2], m[3]
 	body := strings.TrimSpace(p.Body)
+	if p.Kind == ReviewReply || p.Kind == ReviewResolve || p.Kind == ReviewReopen {
+		if p.Thread == "" {
+			return nil, fmt.Errorf("missing review thread: refresh the PR")
+		}
+		args := []string{"api", "graphql", "-f", "id=" + p.Thread}
+		if p.Kind == ReviewReply {
+			if body == "" {
+				return nil, fmt.Errorf("empty reply")
+			}
+			return append(args, "-f", "query=mutation($id:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$id,body:$body}){comment{id}}}", "-f", "body="+body), nil
+		}
+		op := "resolveReviewThread"
+		if p.Kind == ReviewReopen {
+			op = "unresolveReviewThread"
+		}
+		return append(args, "-f", "query=mutation($id:ID!){"+op+"(input:{threadId:$id}){thread{id isResolved}}}"), nil
+	}
 	if body == "" && p.Kind != ReviewApprove {
 		return nil, fmt.Errorf("nothing to post: the text is empty")
 	}

@@ -33,16 +33,17 @@ import (
 // prPageCache is the page drawn for one key, so a frame redrawn for anything
 // else renders no markdown.
 type prPageCache struct {
-	key    string
-	url    string // the PR, "" until its page has been read
-	title  []string
-	status []string // the status alone, for a pane with no room for every fact
-	facts  []string // every fact, the status among them
-	desc   []string
-	rest   []string // the facts but the status, to follow the description
-	act    []string
-	starts []int // the activity line each entry starts on
-	ids    []string
+	key     string
+	url     string // the PR, "" until its page has been read
+	title   []string
+	status  []string // the status alone, for a pane with no room for every fact
+	facts   []string // every fact, the status among them
+	desc    []string
+	rest    []string // the facts but the status, to follow the description
+	act     []string
+	targets map[int]activityTarget
+	starts  []int // the activity line each entry starts on
+	ids     []string
 	// the resolved thread whose own line is on each activity line that has one
 	resolved map[int]string
 }
@@ -58,6 +59,7 @@ type prSplit struct {
 // pageTop puts the conversation back at its start: the description closed at
 // its top, the newest activity first, the pane divided afresh.
 func (sc *prScreen) pageTop() {
+	sc.actCur = 0
 	sc.pageScroll, sc.descScroll, sc.descOpen, sc.follow, sc.newerThan, sc.anchor, sc.split = 0, 0, false, true, "", 0, prSplit{}
 	if sc.cache != nil {
 		sc.cache.key, sc.cache.url = "", ""
@@ -81,7 +83,9 @@ func (m model) pageParts(width int) *prPageCache {
 	c := m.buildPage(width-1, page, busy)
 	c.key = key
 	if old := sc.cache; old != nil && old.url != "" && old.url == c.url {
+		before := sc.pageScroll
 		sc.keepPlace(old, c)
+		sc.actCur += sc.pageScroll - before
 	}
 	sc.anchor = 0
 	sc.cache = c
@@ -207,6 +211,7 @@ type prPageView struct {
 	gap      int // blank rows under it
 	actHead  string
 	act      []string
+	cursor   int // one-based, zero when unfocused
 	actAt    int
 	actRows  int
 }
@@ -235,7 +240,12 @@ func (v prPageView) at(row int) string {
 	case row == top:
 		return v.actHead
 	default:
-		return pick(v.act, v.actAt+row-top-1)
+		i := v.actAt + row - top - 1
+		line := pick(v.act, i)
+		if i+1 == v.cursor {
+			return "\033[1;33m▌\033[0m" + ansi.TruncateLeft(line, 1, "")
+		}
+		return line
 	}
 }
 
@@ -334,6 +344,10 @@ func (m model) pageView(width, rows int) prPageView {
 	v.actRows = max(rows-top-1, 0)
 	sc.pageScroll = min(max(sc.pageScroll, 0), max(len(c.act)-v.actRows, 0))
 	v.actAt = sc.pageScroll
+	sc.actCur = max(sc.pageScroll, min(sc.actCur, sc.pageScroll+v.actRows-1, len(c.act)-1))
+	if sc.pane && !sc.descOpen && v.actRows > 0 {
+		v.cursor = sc.actCur + 1
+	}
 	v.actHead = m.activityHeading(c, width-1)
 	return v
 }
@@ -459,7 +473,9 @@ func (m *model) scrollSection(n int, desc bool) {
 
 // actEntry is one thing said in a PR's activity, placed by time. id tells it
 // from the rest from one read to the next.
+type activityTarget struct{ thread, author, body string }
 type actEntry struct {
+	target   activityTarget
 	at, id   string
 	lines    []string
 	resolved string // a resolved thread's key
@@ -503,7 +519,7 @@ func (m model) drawActivity(c *prPageCache, p github.PRPage, width int) {
 		es = append(es, actEntry{at: r.At, id: "review " + r.At + r.Author, lines: lines})
 	}
 	for _, t := range p.Threads {
-		e := actEntry{at: t.LatestAt(), id: "thread " + t.At() + t.Path, lines: m.threadLines(t, width)}
+		e := actEntry{target: activityTarget{thread: t.Key()}, at: t.LatestAt(), id: "thread " + t.At() + t.Path, lines: m.threadLines(t, width)}
 		if t.Resolved {
 			e.resolved = t.Key()
 		}
@@ -520,6 +536,12 @@ func (m model) drawActivity(c *prPageCache, p github.PRPage, width int) {
 				c.resolved = map[int]string{}
 			}
 			c.resolved[len(c.act)] = e.resolved
+		}
+		if c.targets == nil {
+			c.targets = map[int]activityTarget{}
+		}
+		for i := range e.lines {
+			c.targets[len(c.act)+i] = e.target
 		}
 		c.act = append(append(c.act, e.lines...), "")
 	}

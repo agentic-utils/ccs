@@ -70,3 +70,20 @@ func TestPostReviewRunsGHAndHidesTheBody(t *testing.T) {
 		t.Errorf("GitHub's refusal, without the body: %v", err)
 	}
 }
+
+func TestThreadActions(t *testing.T) {
+	for kind, op := range map[ReviewKind]string{ReviewReply: "addPullRequestReviewThreadReply", ReviewResolve: "resolveReviewThread", ReviewReopen: "unresolveReviewThread"} {
+		p := ReviewPost{URL: "https://github.com/example/demo/pull/42", Kind: kind, Thread: "T1"}
+		if kind == ReviewReply {
+			p.Body = "@text"
+		}
+		a, err := p.Args()
+		if err != nil || a[1] != "graphql" || !strings.Contains(strings.Join(a, " "), op+"(") || !strings.Contains(strings.Join(a, " "), "id=T1") {
+			t.Fatalf("%v %v", a, err)
+		}
+		p.Thread = ""
+		if _, err = p.Args(); err == nil {
+			t.Fatal("missing thread accepted")
+		}
+	}
+}

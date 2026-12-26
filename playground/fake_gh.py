@@ -57,11 +57,11 @@ def thread_more(t):
     return t[4] if len(t) > 4 else {}
 
 
-def thread_node(i, t, comment):
+def thread_node(key, i, t, comment):
     f, line, resolved, cs = t[:4]
     x = thread_more(t)
     gone = x.get("outdated") or x.get("whole_file")
-    return {"id": f"T{i}", "isResolved": resolved, "isOutdated": x.get("outdated", False), "path": f, "line": None if gone else line, "originalLine": line,
+    return {"id": f"{key}:{i}", "viewerCanReply": True, "viewerCanResolve": not resolved, "viewerCanUnresolve": resolved, "isResolved": resolved, "isOutdated": x.get("outdated", False), "path": f, "line": None if gone else line, "originalLine": line,
             "startLine": None if gone else x.get("start"), "originalStartLine": x.get("start"), "diffSide": x.get("side", "RIGHT"),
             "subjectType": "FILE" if x.get("whole_file") else "LINE", "first": {"nodes": [{"diffHunk": x.get("hunk", "")}]},
             "comments": {"totalCount": len(cs), "nodes": [comment(*c) for c in cs]}}
@@ -88,7 +88,7 @@ def page(key):
     if not p:
         return {"data": {"repository": None}}
     c = lambda a, b, m: {"author": {"login": a}, "body": b, "createdAt": m}
-    ts = [thread_node(i, t, c) for i, t in enumerate(p["threads"])]
+    ts = [thread_node(key, i, t, c) for i, t in enumerate(p["threads"])]
     return {"data": {"repository": {"pullRequest": {
         "body": p["body"], "updatedAt": p["updated"], "headRefOid": p["head"], "author": {"login": "demo-dev", "name": "Demo Dev"},
         "latestOpinionatedReviews": reviews(p), "commits": {"nodes": [{"commit": {"oid": p["head"], "parents": {"totalCount": 0, "nodes": []}}}]},
@@ -191,6 +191,19 @@ elif args[:1] == ["api"] and len(args) > 1 and "graphql" not in args:
 elif args[:1] == ["api"]:
     q = next((a[6:] for a in args if a.startswith("query=")), stdin)
     fields = dict(a.split("=", 1) for a in args if "=" in a and not a.startswith("query="))
+    if "mutation" in q and "id" in fields:
+        key, index = fields["id"].rsplit(":", 1)
+        threads = db[key]["threads"]
+        thread = threads[int(index)]
+        if "addPullRequestReviewThreadReply(" in q:
+            thread[3].append(["demo-dev", fields["body"], now()])
+        elif "resolveReviewThread(" in q:
+            thread[2] = "unresolveReviewThread(" not in q
+        else:
+            die("unknown thread action")
+        change(key, threads=threads)
+        print('{"data":{}}')
+        sys.exit(0)
     if "mutation" in q:
         die(f"playground gh doesn't know this mutation: {q[:400]}")
     if "headRefOid author{" in q and "number" in fields:

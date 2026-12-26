@@ -168,6 +168,8 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 - `postReviewCmd` (stats `tui.pr_approve`/`pr_request_changes`/`pr_comment`/`pr_line_comment`) runs `postReview` (`github.PostReview`, stubbed in tests) off the UI goroutine
 - `applyPRReview` shows the outcome in `prActNote` (red on failure), logs kind and PR to the activity log (never the text) and reads the page again (`pageCmd` forced) so the post shows
 
+The activity cursor uses the same movement keys as the diff cursor. Each rendered thread row points to its thread key. With the pane focused, `c` replies to the thread and `R` resolves or reopens it. The box keeps the GraphQL node ID across refreshes and resizes. GitHub's viewer permissions gate each operation. A successful state change puts the opposite operation on the undo stack. If a page read was already in flight, another read follows it.
+
 ## Posting a review
 
 - `internal/github/review.go` - the PR screen's review posts as the user: `ReviewPost` (`ReviewApprove`, `ReviewChanges`, `ReviewComment`, `ReviewLine`) and its `Args`, one `gh api <path> -X POST` with the path at args[1] for `ghResource` and every value its own raw `-f` field (`line` a typed `-F`), so the text is never read as a file or by a shell: approve and request changes `pulls/N/reviews` with `event`, a comment `issues/N/comments`, a line comment `pulls/N/comments` with `commit_id`, `path`, `line`, `side`

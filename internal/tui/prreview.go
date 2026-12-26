@@ -37,7 +37,7 @@ type prReview struct {
 // unsentKey is where a post that failed keeps its text: the same action on
 // the same PR, and line.
 func unsentKey(p github.ReviewPost) string {
-	return fmt.Sprintf("%s %s %s:%d %s", p.Kind, p.URL, p.Path, p.Line, p.Side)
+	return fmt.Sprintf("%s %s %s:%d %s", p.Kind, p.URL, p.Path, p.Line, p.Side) + " " + p.Thread
 }
 
 // prReviewDoneMsg is a review post's outcome.
@@ -53,7 +53,7 @@ var postReview = github.PostReview
 // ok false for a key that isn't one.
 func (m *model) prReviewStart(k string) (tea.Cmd, bool) {
 	sc := m.prScr
-	if k != "a" && k != "x" && k != "c" {
+	if k != "a" && k != "x" && k != "c" && k != "R" {
 		return nil, false
 	}
 	if sc.sel == "" {
@@ -63,6 +63,22 @@ func (m *model) prReviewStart(k string) (tea.Cmd, bool) {
 		m.prActNote, m.prActBad = "still posting the last review: wait for it", true
 		return nil, true
 	}
+	t, onThread := m.selectedThread()
+	if k == "R" {
+		if !onThread {
+			m.prActNote = "select a review thread in the pane first"
+			return nil, true
+		}
+		if t.ID == "" || (!t.Resolved && !t.CanResolve) || (t.Resolved && !t.CanReopen) {
+			m.prActNote = "cannot change this thread on GitHub (r refreshes permissions)"
+			return nil, true
+		}
+		kind := github.ReviewResolve
+		if t.Resolved {
+			kind = github.ReviewReopen
+		}
+		return m.postReviewCmd(github.ReviewPost{URL: sc.sel, Thread: t.ID, Path: threadPlace(t), Kind: kind}), true
+	}
 	addr := prAddress(sc.sel)
 	r := &prReview{post: github.ReviewPost{URL: sc.sel}}
 	switch {
@@ -70,6 +86,17 @@ func (m *model) prReviewStart(k string) (tea.Cmd, bool) {
 		r.post.Kind, r.what = github.ReviewApprove, "approve "+addr
 	case k == "x":
 		r.post.Kind, r.what = github.ReviewChanges, "request changes on "+addr
+	case onThread:
+		if !t.CanReply || t.ID == "" {
+			m.prActNote = "cannot reply to this thread (r refreshes permissions)"
+			return nil, true
+		}
+		r.post.Kind, r.post.Thread = github.ReviewReply, t.ID
+		who := "thread"
+		if n := len(t.Comments); n > 0 {
+			who = "@" + t.Comments[0].Author
+		}
+		r.what = "reply to " + who + " on " + threadPlace(t) + " · " + addr
 	case m.prDiffView && sc.pane:
 		t, ok := m.diffTargetAt(sc.diffCur)
 		if !ok {
@@ -139,6 +166,8 @@ func (m model) prReviewKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m *model) postReviewCmd(p github.ReviewPost) tea.Cmd {
 	m.prPosting = p.URL
 	switch p.Kind {
+	case github.ReviewResolve, github.ReviewReopen:
+	// Changing a thread's state isn't posting a comment.
 	case github.ReviewApprove:
 		stats.Record("tui.pr_approve", stats.Key)
 	case github.ReviewChanges:
@@ -161,6 +190,8 @@ func (m *model) postReviewCmd(p github.ReviewPost) tea.Cmd {
 func reviewFailed(p github.ReviewPost, err error) string {
 	what := "comment on "
 	switch p.Kind {
+	case github.ReviewResolve, github.ReviewReopen, github.ReviewReply:
+		what = string(p.Kind) + " thread on "
 	case github.ReviewApprove:
 		what = "approve "
 	case github.ReviewChanges:
@@ -177,6 +208,12 @@ func reviewDone(p github.ReviewPost) string {
 	switch p.Kind {
 	case github.ReviewApprove:
 		return "approved " + addr
+	case github.ReviewResolve:
+		return "resolved " + p.Path + " in " + addr
+	case github.ReviewReopen:
+		return "reopened " + p.Path + " in " + addr
+	case github.ReviewReply:
+		return "replied on " + addr
 	case github.ReviewChanges:
 		return "requested changes on " + addr
 	case github.ReviewLine:
@@ -204,11 +241,29 @@ func (m *model) applyPRReview(msg prReviewDoneMsg) tea.Cmd {
 	}
 	state.LogActivity("pr review: %s on %s posted", p.Kind, p.URL)
 	m.prActNote, m.prActBad = reviewDone(p), false
+	if p.Kind == github.ReviewResolve || p.Kind == github.ReviewReopen {
+		inverse := p
+		inverse.Kind = github.ReviewResolve
+		if p.Kind == github.ReviewResolve {
+			inverse.Kind = github.ReviewReopen
+		}
+		m.keepThreadUndo(inverse)
+		m.prActNote += " · ^Z undo"
+	}
 	if m.prScr == nil {
 		return nil
 	}
 	if m.prScr.sel == p.URL {
-		m.prScr.follow = true // to the top, where it will be
+		if p.Kind == github.ReviewReply && p.Thread != "" {
+			if t, ok := m.threadByKey(p.Thread); ok && !m.prScr.threadOpen(t) {
+				m.prScr.flipThread(p.Thread)
+			}
+		}
+		m.prScr.follow = p.Kind != github.ReviewResolve && p.Kind != github.ReviewReopen
+	}
+	if st := m.prPages[p.URL]; st != nil && st.busy {
+		st.reread = true
+		return nil
 	}
 	return m.pageCmd(p.URL, true)
 }
@@ -246,4 +301,29 @@ func (m model) prReviewBox(width int) []string {
 		out[i] = " " + out[i]
 	}
 	return out
+}
+
+func (m model) selectedThread() (github.PRThread, bool) {
+	sc := m.prScr
+	if !sc.pane {
+		return github.PRThread{}, false
+	}
+	if m.prDiffView {
+		return m.threadByKey(sc.diffCache.threads[sc.diffCur])
+	}
+	if sc.descOpen {
+		return github.PRThread{}, false
+	}
+	return m.threadByKey(sc.cache.targets[sc.actCur].thread)
+}
+
+func (m *model) keepThreadUndo(p github.ReviewPost) {
+	m.didUndoable(string(p.Kind)+" "+p.Path+" in "+prAddress(p.URL), func(m *model) tea.Cmd {
+		if m.prPosting != "" {
+			m.keepThreadUndo(p)
+			m.note("still posting, try undo again shortly")
+			return nil
+		}
+		return m.postReviewCmd(p)
+	})
 }

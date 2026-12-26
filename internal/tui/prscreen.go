@@ -3,7 +3,6 @@ package tui
 import (
 	"fmt"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -47,9 +46,10 @@ import (
 //     hunk (from the conversation they flip to the diff), Space/b a page down
 //     / up, ^D/^U half a page, t shows or folds resolved threads, so a PR can
 //     be read without leaving the list.
-//   - the conversation: its details, its description rendered as the
-//     preview renders a message, and its conversation (issue comments,
-//     reviews, review threads) in time order, resolved threads folded.
+//   - the conversation: its details and its description, which stay in
+//     view, over its activity (issue comments, reviews, review threads),
+//     newest first and scrolling by itself (prpage.go); d opens a long
+//     description.
 //   - the diff: every file in one stream as GitHub's Files tab draws it, a
 //     header row before each, patches coloured (red, green, hunk headers),
 //     review threads at their lines; the heading names the file and hunk the
@@ -75,24 +75,24 @@ type prScreen struct {
 	want         string // the PR to select once an answer lists it (seekPR), until another is selected
 	top          int    // the first list row in view
 	filter       textinput.Model
-	navigating   bool // moving through rows with the filter still open
-	filtering    bool // the filter box has the keys
-	pane         bool // the right pane has the keys
-	pageScroll   int
+	navigating   bool    // moving through rows with the filter still open
+	filtering    bool    // the filter box has the keys
+	pane         bool    // the right pane has the keys
+	pageScroll   int     // the activity's first line in view
+	descScroll   int     // the description's
+	descOpen     bool    // d: the description has most of the pane, and the keys that scroll
+	descCut      bool    // some of the description is out of view, as last laid out: the hint row can't ask, the layout needs its height
+	follow       bool    // the page being read shows from its newest: a PR just selected, r at the top, your own comment
+	newerThan    string  // the entry that was the newest when others came in above the view
+	anchor       int     // the activity row that stays put when its lines are drawn again: a clicked one, else the top
+	split        prSplit // how the pane is divided, kept so nothing read moves (prpage.go)
 	showResolved bool
 	diffScroll   int
 	diffCur      int          // the diff row the cursor is on while the pane has the keys: what c comments on
-	settle       tea.Cmd      // a selection the mouse or ccs itself moved: its rest, which Update starts
+	settle       tea.Cmd      // what the mouse or ccs itself began, which Update starts: a moved selection's rest, a clicked link
 	review       *prReview    // a review action being written or asked about (prreview.go)
 	cache        *prPageCache // the page's drawn lines, kept between frames
 	diffCache    *prDiffCache // the diff's drawn lines
-}
-
-// prPageCache is the right pane's lines for one key, so a frame redrawn
-// for anything else renders no markdown.
-type prPageCache struct {
-	key   string
-	lines []string
 }
 
 // prDiffCache is the diff stream drawn for one key: its lines and where
@@ -190,7 +190,8 @@ func (m *model) selectPR(u string) tea.Cmd {
 		return nil
 	}
 	sc.sel, sc.want = u, ""
-	sc.pageScroll, sc.diffScroll, sc.diffCur = 0, 0, 0
+	sc.diffScroll, sc.diffCur = 0, 0
+	sc.pageTop()
 	if u == "" {
 		return nil
 	}
@@ -240,10 +241,14 @@ func (m *model) prPaneFetch() tea.Cmd {
 	if sc == nil || sc.sel == "" {
 		return nil
 	}
-	if m.prDiffView {
-		return tea.Batch(m.pageCmd(sc.sel, false), m.filesCmd(sc.sel, false))
+	page := m.pageCmd(sc.sel, false)
+	if page == nil && !m.prPages[sc.sel].busy { // what's held is current: anything read later is news
+		sc.follow = false
 	}
-	return m.pageCmd(sc.sel, false)
+	if m.prDiffView {
+		return tea.Batch(page, m.filesCmd(sc.sel, false))
+	}
+	return page
 }
 
 // closePRScreen goes back to the session list. A PR action still running
@@ -435,7 +440,14 @@ func (m *model) applyPRPage(msg prPageMsg) tea.Cmd {
 		st.page = msg.page
 	}
 	sc := m.prScr
-	if sc == nil || sc.sel != msg.url || !m.prDiffView {
+	if sc == nil || sc.sel != msg.url {
+		return nil
+	}
+	if sc.follow {
+		sc.pageTop()
+		sc.follow = false
+	}
+	if !m.prDiffView {
 		return nil
 	}
 	if fs := m.prFiles[msg.url]; fs != nil && !fs.at.IsZero() && fs.head != st.page.Head {
@@ -607,26 +619,27 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // it marks. ok is false for any other key.
 func (m *model) prEitherKey(k string) (tea.Cmd, bool) {
 	sc := m.prScr
-	half := max(m.prBodyRows()/2, 1)
 	switch k {
 	case "tab", "shift+tab":
 		return m.flipPRView(), true
-	case " ", "b", "ctrl+d", "ctrl+u", "t", "n", "p", "]", "[":
+	case " ", "b", "ctrl+d", "ctrl+u", "t", "d", "n", "p", "]", "[":
 		if sc.sel == "" {
 			return nil, true // nothing to read
 		}
 	}
 	switch k {
 	case " ":
-		m.scrollPane(m.prBodyRows() - 1)
+		m.scrollPane(m.paneRows() - 1)
 	case "b":
-		m.scrollPane(-(m.prBodyRows() - 1))
+		m.scrollPane(-(m.paneRows() - 1))
 	case "ctrl+d":
-		m.scrollPane(half)
+		m.scrollPane(max(m.paneRows()/2, 1))
 	case "ctrl+u":
-		m.scrollPane(-half)
+		m.scrollPane(-max(m.paneRows()/2, 1))
 	case "t":
 		sc.showResolved = !sc.showResolved
+	case "d":
+		return m.toggleDescription(), true
 	case "n", "p", "]", "[":
 		if !m.prDiffView { // the diff first, where it was left
 			return m.flipPRView(), true
@@ -727,7 +740,7 @@ func (m model) prListKey(k string) (tea.Model, tea.Cmd) {
 // diff.
 func (m model) prPaneKey(k string) (tea.Model, tea.Cmd) {
 	sc := m.prScr
-	page := m.prBodyRows() - 1
+	page := m.paneRows() - 1
 	// move is a key's movement: of the cursor in the diff (the view
 	// following it), of the view in the conversation
 	move := func(n int) {
@@ -739,6 +752,10 @@ func (m model) prPaneKey(k string) (tea.Model, tea.Cmd) {
 	}
 	switch k {
 	case "esc", "left", "h":
+		if sc.descOpen && !m.prDiffView { // a level at a time
+			sc.descOpen = false
+			return m, nil
+		}
 		sc.pane = false
 	case "up", "k":
 		move(-1)
@@ -756,6 +773,7 @@ func (m model) prPaneKey(k string) (tea.Model, tea.Cmd) {
 		return m, m.moveScreen(map[string]int{"ctrl+p": -1, "ctrl+n": 1}[k])
 	case "r":
 		stats.Record("tui.pr_screen_refresh", stats.Key)
+		sc.follow = sc.pageScroll == 0
 		if m.prDiffView {
 			return m, tea.Batch(m.pageCmd(sc.sel, true), m.filesCmd(sc.sel, true))
 		}
@@ -771,12 +789,6 @@ func (m *model) scrollPane(n int) {
 	} else {
 		m.scrollPage(n)
 	}
-}
-
-// scrollPage scrolls the page n rows, clamped.
-func (m *model) scrollPage(n int) {
-	lines := m.pageLines(m.prPaneWidth())
-	m.prScr.pageScroll = min(max(m.prScr.pageScroll+n, 0), max(len(lines)-(m.prBodyRows()-1), 0))
 }
 
 // scrollDiff scrolls the diff n rows, clamped, the cursor kept in view.
@@ -902,6 +914,11 @@ func (m model) prScreenHints() string {
 		if m.prDiffView {
 			pairs = append(pairs, "n/p", "file", "]/[", "hunk")
 		} else {
+			if sc.descOpen {
+				pairs = append(pairs, "d", "close description")
+			} else if sc.descCut {
+				pairs = append(pairs, "d", "description")
+			}
 			pairs = append(pairs, "n", "files")
 		}
 		if sc.pane {
@@ -1002,22 +1019,19 @@ func (m model) prRightPane(width, rows int) []string {
 		return []string{" \033[90mno PR selected\033[0m"}
 	}
 	body := rows - 1
-	var head string
-	var lines []string
-	var scroll int
-	if m.prDiffView {
-		head = m.diffHeading()
-		lines, _, _ = m.diffLines(width)
-		scroll = min(max(sc.diffScroll, 0), max(len(lines)-1, 0))
-	} else {
-		head, lines = m.pageHeading(), m.pageLines(width)
-		scroll = min(max(sc.pageScroll, 0), max(len(lines)-body, 0))
+	heading := func(s string) []string {
+		return []string{" " + ansi.Truncate(m.prViewTabs()+" "+s, width-2, "…") + "\033[0m"}
 	}
-	out := []string{" " + ansi.Truncate(m.prViewTabs()+" "+head, width-2, "…") + "\033[0m"}
+	if !m.prDiffView {
+		return append(heading(m.pageHeading()), m.pageView(width, body).lines(width)...)
+	}
+	out := heading(m.diffHeading())
+	lines, _, _ := m.diffLines(width)
+	scroll := min(max(sc.diffScroll, 0), max(len(lines)-1, 0))
 	thumb, size, bar := scrollThumb(len(lines), scroll, body)
 	for i := scroll; i < min(scroll+body, len(lines)); i++ {
 		line := lines[i]
-		if m.prDiffView && sc.pane && i == sc.diffCur { // the cursor: what c comments on
+		if sc.pane && i == sc.diffCur { // the cursor: what c comments on
 			line = "\033[1;33m▌\033[0m" + ansi.TruncateLeft(line, 1, "")
 		}
 		if bar {
@@ -1060,153 +1074,6 @@ func (m model) pageHeading() string {
 		s += " \033[90m· as of " + agoText(st.page.Fetched, time.Now()) + "\033[0m"
 	}
 	return s
-}
-
-// pageLines is the page as drawn width wide (its last column the
-// scrollbar's): the PR's details, its description and its conversation.
-// Kept in prScreen.cache until anything it's drawn from changes.
-func (m model) pageLines(width int) []string {
-	sc := m.prScr
-	st := m.prPages[sc.sel]
-	var page github.PRPage
-	busy := false
-	if st != nil {
-		page, busy = st.page, st.busy
-	}
-	key := fmt.Sprint(sc.sel, width, page.Fetched.UnixNano(), page.URL, sc.showResolved, m.prsGen, len(m.board), busy, m.boardAt.UnixNano())
-	if sc.cache != nil && sc.cache.key == key {
-		return sc.cache.lines
-	}
-	lines := m.buildPageLines(width-1, page, busy)
-	if sc.cache != nil {
-		sc.cache.key, sc.cache.lines = key, lines
-	}
-	return lines
-}
-
-// buildPageLines draws the page width wide.
-func (m model) buildPageLines(width int, page github.PRPage, busy bool) []string {
-	sc := m.prScr
-	it := linkItem{url: sc.sel}
-	p := m.prs[sc.sel]
-	open := !p.Final() && p.State != "GONE"
-	var out []string
-	title := p.Title
-	if r, ok := m.boardRow(sc.sel); ok && title == "" {
-		title = r.Title
-	}
-	if title := transcript.CleanText(title); title != "" {
-		for _, l := range wrapPlain(title, width-2) {
-			out = append(out, " \033[1m"+l+"\033[0m")
-		}
-		out = append(out, "")
-	}
-	for _, n := range m.pageNotes(it, p, page, busy) {
-		if n.label == "title" {
-			continue
-		}
-		out = append(out, n.lines(" ", width-2, open)...)
-	}
-	on, off := linkOn, linkOff
-	out = append(out, " "+detailDim+"link"+detailOff(open)+" "+on+hyperlink(sc.sel, ansi.Truncate(sc.sel, max(width-8, 8), "…"))+off+"\033[0m")
-	if page.URL != sc.sel {
-		out = append(out, "", " \033[90mreading its description and conversation…\033[0m")
-		return out
-	}
-	rule := func(s string) string {
-		return " \033[90m── " + s + " " + strings.Repeat("─", max(width-6-ansi.StringWidth(s), 2)) + "\033[0m"
-	}
-	out = append(out, "", rule("description"+map[bool]string{true: " · by " + page.Author, false: ""}[page.Author != ""]))
-	if strings.TrimSpace(page.Body) == "" {
-		out = append(out, " \033[90mno description\033[0m")
-	} else {
-		for _, l := range renderBody(page.Body, "", width-2) {
-			out = append(out, " "+l)
-		}
-	}
-	out = append(out, "", rule(convSummary(page)))
-	out = append(out, m.conversationLines(page, width)...)
-	return out
-}
-
-// convSummary is the conversation's rule: how many of each it holds.
-func convSummary(p github.PRPage) string {
-	resolved := 0
-	for _, t := range p.Threads {
-		if t.Resolved {
-			resolved++
-		}
-	}
-	s := fmt.Sprintf("conversation · %s · %s · %s", plural(len(p.Comments)+p.MoreComments, "comment"), plural(len(p.Reviews)+p.MoreReviews, "review"), plural(len(p.Threads)+p.MoreThreads, "thread"))
-	if resolved > 0 {
-		s += fmt.Sprintf(" (%d resolved)", resolved)
-	}
-	return s
-}
-
-// convEntry is one thing said in a PR's conversation, placed by time.
-type convEntry struct {
-	at    string
-	lines []string
-}
-
-// conversationLines is the PR's issue comments, reviews and review threads
-// in time order, each under its author and time; a resolved thread is one
-// folded line until t shows them.
-func (m model) conversationLines(p github.PRPage, width int) []string {
-	var es []convEntry
-	body := func(text, pad string) []string {
-		var out []string
-		for _, l := range renderBody(text, "", max(width-len(pad)-1, 10)) {
-			out = append(out, pad+l)
-		}
-		return out
-	}
-	head := func(glyph, colour, who, what, at string) string {
-		s := " " + colour + glyph + "\033[0m \033[1m" + who + "\033[0m"
-		if what != "" {
-			s += " " + colour + what + "\033[0m"
-		}
-		if w := rfcWhen(at); w != "" {
-			s += " \033[90m· " + w + "\033[0m"
-		}
-		return s
-	}
-	for _, c := range p.Comments {
-		es = append(es, convEntry{c.At, append([]string{head("●", "\033[37m", c.Author, "commented", c.At)}, body(c.Body, "   ")...)})
-	}
-	for _, r := range p.Reviews {
-		if r.State == "COMMENTED" && strings.TrimSpace(r.Body) == "" {
-			continue // the shell of a review whose comments are its threads
-		}
-		what, colour := reviewWords(r.State)
-		lines := []string{head("◆", colour, r.Author, what, r.At)}
-		if strings.TrimSpace(r.Body) != "" {
-			lines = append(lines, body(r.Body, "   ")...)
-		}
-		es = append(es, convEntry{r.At, lines})
-	}
-	for _, t := range p.Threads {
-		es = append(es, convEntry{t.At(), m.threadLines(t, width, false)})
-	}
-	sort.SliceStable(es, func(i, j int) bool { return es[i].at < es[j].at })
-	var out []string
-	for _, e := range es {
-		out = append(out, e.lines...)
-		out = append(out, "")
-	}
-	for _, more := range []struct {
-		n    int
-		what string
-	}{{p.MoreComments, "comments"}, {p.MoreReviews, "reviews"}, {p.MoreThreads, "threads"}} {
-		if more.n > 0 {
-			out = append(out, fmt.Sprintf(" \033[90m%d more %s on GitHub: ^X O opens it\033[0m", more.n, more.what))
-		}
-	}
-	if len(es) == 0 {
-		out = append(out, " \033[90mnothing said yet\033[0m")
-	}
-	return out
 }
 
 // reviewWords is how a review's verdict reads, and its colour.
@@ -1260,6 +1127,9 @@ func (m model) threadLines(t github.PRThread, width int, inDiff bool) []string {
 	} else if t.Resolved {
 		out = append(out, " "+bar+"\033[90mresolved\033[0m")
 	}
+	if t.More > 0 {
+		out = append(out, " "+bar+fmt.Sprintf("\033[90m%d earlier on GitHub\033[0m", t.More))
+	}
 	for _, c := range t.Comments {
 		h := " " + bar + "\033[1m" + c.Author + "\033[0m"
 		if w := rfcWhen(c.At); w != "" {
@@ -1269,9 +1139,6 @@ func (m model) threadLines(t github.PRThread, width int, inDiff bool) []string {
 		for _, l := range renderBody(c.Body, "", max(width-6, 10)) {
 			out = append(out, " "+bar+"  "+l)
 		}
-	}
-	if t.More > 0 {
-		out = append(out, " "+bar+fmt.Sprintf("\033[90m%d more on GitHub\033[0m", t.More))
 	}
 	return out
 }
@@ -1585,7 +1452,11 @@ func (m model) prScreenMouse(msg tea.MouseMsg) model {
 			sc.settle = m.moveScreen(n / 3)
 			return m
 		}
-		m.scrollPane(n)
+		if m.prDiffView {
+			m.scrollDiff(n)
+		} else {
+			m.scrollSection(n, m.pageView(m.prPaneWidth(), m.prBodyRows()).inTop(msg.Y-sideHead-1))
+		}
 	case tea.MouseButtonLeft:
 		if msg.Y < 2 || msg.X == lw {
 			return m
@@ -1593,7 +1464,7 @@ func (m model) prScreenMouse(msg tea.MouseMsg) model {
 		if msg.X > lw {
 			if sc.sel != "" {
 				sc.pane = true
-				m.clickPRPane(msg.Y - sideHead)
+				m.clickPRPane(msg.X-lw-1, msg.Y-sideHead)
 			}
 			return m
 		}
@@ -1611,31 +1482,37 @@ func (m model) prScreenMouse(msg tea.MouseMsg) model {
 	return m
 }
 
-// clickPRPane is a click on row of the right pane, its heading 0: the diff's
-// cursor goes to the line there, and a resolved thread's own line shows or
-// folds them, as t does.
-func (m *model) clickPRPane(row int) {
+// clickPRPane is a click on column x of row of the right pane, its heading
+// 0: on a link it opens it, the diff's cursor goes to the line there, and a
+// resolved thread's own line shows or folds them, as t does, staying under
+// the pointer.
+func (m *model) clickPRPane(x, row int) {
 	sc := m.prScr
 	if row < 1 || row > m.prBodyRows() {
 		return
 	}
-	var lines []string
-	at := row - 1
+	var line string
+	anchor := 0
 	if m.prDiffView {
-		lines, _, _ = m.diffLines(m.prPaneWidth())
-		at += min(max(sc.diffScroll, 0), max(len(lines)-1, 0))
+		lines, _, _ := m.diffLines(m.prPaneWidth())
+		at := row - 1 + min(max(sc.diffScroll, 0), max(len(lines)-1, 0))
+		if at >= len(lines) {
+			return
+		}
+		sc.diffCur = at
+		line = lines[at]
 	} else {
-		lines = m.pageLines(m.prPaneWidth())
-		at += min(max(sc.pageScroll, 0), max(len(lines)-m.prBodyRows(), 0))
+		v := m.pageView(m.prPaneWidth(), m.prBodyRows())
+		line, anchor = v.at(row-1), row-1-v.top()-1
 	}
-	if at >= len(lines) {
+	if u := linkAt(line, x); u != "" {
+		stats.Record("tui.link_open", stats.Mouse)
+		sc.settle = openLinkCmd(u)
 		return
 	}
-	if m.prDiffView {
-		sc.diffCur = at
-	}
-	if strings.HasPrefix(lines[at], resolvedFolded) || strings.HasPrefix(lines[at], resolvedShown) {
+	if strings.HasPrefix(line, resolvedFolded) || strings.HasPrefix(line, resolvedShown) {
 		sc.showResolved = !sc.showResolved
+		sc.anchor = max(anchor, 0)
 	}
 }
 
@@ -1687,6 +1564,7 @@ func (m model) prScreenShortcuts() [][2]string {
 		add("n p", "the next / previous file in the diff (from the conversation, opens the diff)")
 		add("] [", "the next / previous hunk")
 		add("t", "show or fold resolved review threads")
+		add("d", "open a description too long for its section, and the scrolling keys with it; again (or esc in the pane) closes it")
 	}
 	if !sc.filtering {
 		out = append(out, [2]string{"", "reviewing it, as you on GitHub (a box opens; enter sends it, esc drops it)"})

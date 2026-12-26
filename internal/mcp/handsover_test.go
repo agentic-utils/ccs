@@ -30,6 +30,8 @@ func TestHandsOver(t *testing.T) {
 		"A post there needs your OK first.",
 		"The scanner needs you to sign in again.",
 		"**Needs you:** pick a colour for the banner.",
+		"- **Needs you:** the deploy never starts until you approve it.",
+		"**Needs you:** the tests don't pass without the new secret.",
 		"I won't merge it until you give the go.",
 		"I won't merge until you give the go.",
 		"One step is still yours to do: rotate the old key.",
@@ -78,6 +80,7 @@ func TestHandsOver(t *testing.T) {
 		"I've asked the worker to:\n- rebase the branch\n- tell me when each check passes",
 		"I'll say when it's ready for your go.",
 		"**Needs you:** nothing right now.",
+		"What changed:\n- **Triage:** script runs have a parent.\n- **Needs you:** script runs never count as needing anyone.",
 	}
 	for _, s := range quiet {
 		if b, why := textBucket(s); b == BucketWaitingOnUser {

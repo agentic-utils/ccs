@@ -54,6 +54,11 @@ var (
 	presents = regexp.MustCompile(`(?i)\b(here('s| is| are)|there('s| is| are)|below|these|this is|still|left|now|couple|few|several|same)\b`)
 	// needsNobody follows a "Needs you:" heading with nothing under it.
 	needsNobody = regexp.MustCompile(`(?i)^[\s*_]*(nothing|none|no one|nobody|no\b|-\s*$|–|—)`)
+	// behaves follows a "Needs you:" that names a part of a program, in a
+	// summary of what changed: a rule about it ("never", "no longer"), not
+	// something to do. aboutYou in that sentence makes it a need after all.
+	behaves  = regexp.MustCompile(`(?i)^[^.?!\n]*\b(never|no longer|always)\b`)
+	aboutYou = regexp.MustCompile(`(?i)^[^.?!\n]*(\b(you|your|please)\b|\?)`)
 	// passedOn: the "tell me when" is what the session told someone else.
 	passedOn = regexp.MustCompile(`(?i)\b(I've |I have |I )(asked|told|messaged|briefed|instructed)\b`)
 	needs    = regexp.MustCompile(`(?i)^needs? `) // "each PR needs your go" says so of each
@@ -105,7 +110,7 @@ func handsOver(s string, loc []int) bool {
 	}
 	match := s[loc[0]:loc[1]]
 	if strings.EqualFold(match, "needs you:") {
-		return !needsNobody.MatchString(after)
+		return !needsNobody.MatchString(after) && (!behaves.MatchString(after) || aboutYou.MatchString(after))
 	}
 	sentence := before
 	if ends := sentenceEnd.FindAllStringIndex(before, -1); len(ends) > 0 {

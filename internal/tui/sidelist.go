@@ -111,6 +111,24 @@ func cursorFill(line string, width int, focused bool) string {
 	return userBg + "\033[1m" + line + "\033[0m"
 }
 
+// pickRows is a small menu's rows, a line each, the one under the cursor
+// filled as wide as the widest.
+func pickRows(rows []string, cur int) string {
+	width := 0
+	for _, r := range rows {
+		width = max(width, ansi.StringWidth(r)+3)
+	}
+	var b strings.Builder
+	for i, r := range rows {
+		if i == cur {
+			b.WriteString(cursorFill("› "+r, width, true) + "\n")
+		} else {
+			b.WriteString("  " + r + "\n")
+		}
+	}
+	return b.String()
+}
+
 // sideRule is the rule over the panes, joining the divider after lw columns.
 func sideRule(lw, width int) string {
 	return "\033[90m" + strings.Repeat("─", lw) + "┬" + strings.Repeat("─", max(width-lw-1, 0)) + "\033[0m"

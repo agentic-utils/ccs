@@ -57,15 +57,11 @@ func (m model) webMenuPopup() string {
 		b.WriteString("\033[90moff\033[0m\n\n")
 	}
 	rows := m.webMenuRows()
+	var texts []string
 	for i, r := range rows {
-		row := fmt.Sprintf("%d %s", i+1, m.webRowText(r))
-		if i == m.webMenuCursor {
-			row = "\033[1m› " + row + "\033[0m"
-		} else {
-			row = "  " + row
-		}
-		b.WriteString(row + "\n")
+		texts = append(texts, fmt.Sprintf("%d %s", i+1, m.webRowText(r)))
 	}
+	b.WriteString(pickRows(texts, m.webMenuCursor))
 	b.WriteString("\n\033[90m" + hints("↑↓", "move", keyEnter, "choose", fmt.Sprintf("1-%d", len(rows)), "pick", keyEsc, "leave it as it is") + "\033[0m")
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).

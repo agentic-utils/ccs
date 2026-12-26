@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -48,4 +49,27 @@ func TestPRRowsLeaveOutTheirHeading(t *testing.T) {
 	if m = typeIn(m, "ready to merge"); len(m.prScreenRows()) != 1 {
 		t.Errorf("the filter still finds it by its status: %d rows", len(m.prScreenRows()))
 	}
+}
+
+// Every popup's selected row is filled as the session list's is.
+func TestPopupSelectionIsFilled(t *testing.T) {
+	stubBoard(t, true)
+	stubPage(t)
+	on, _, _ := strings.Cut(selectedStyle.Render("x"), "x")
+	filled := func(name, v string) {
+		t.Helper()
+		if !strings.Contains(v, on+"› ") {
+			t.Errorf("%s: no filled row:\n%s", name, strip2(v))
+		}
+	}
+	m := listModel(t)
+	m.width, m.height = 120, 40
+	addAs(t, "boss", "", "Ship the release", "", "")
+	todos := openPop(m)
+	filled("^O todos", todos.linksPopup())
+	palette, _ := key(m, tea.KeyMsg{Type: tea.KeyCtrlT})
+	palette, _ = key(palette, runes("f"))
+	filled("^T F", palette.palettePopup())
+	filled("^T A", m.focusPopup())
+	filled("^T B", m.webMenuPopup())
 }

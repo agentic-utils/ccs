@@ -208,9 +208,9 @@ func (m model) decisionFull(d decisions.Decision, r decDrawn, width int, words [
 	for i, l := range r.subject {
 		mark := "  "
 		if i == 0 {
-			mark = "\033[1m› "
+			mark = "› "
 		}
-		lines = append(lines, mark+decSubject+markWords(l, words)+"\033[0m")
+		lines = append(lines, cursorFill(mark+l, width, true))
 	}
 	textW := max(width-len(decPad), 10)
 	wrap := func(text, style string, in int) (out []string) {

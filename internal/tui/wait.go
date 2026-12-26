@@ -676,18 +676,15 @@ func (m model) focusPopup() string {
 	now := m.focusNow()
 	var b strings.Builder
 	b.WriteString("\033[1mAuto-focus a session that waits on you\033[0m\n\n")
+	var rows []string
 	for i, t := range focusRows {
 		row := fmt.Sprintf("%d %-4s  %s", i+1, t, focusTargetText[t])
 		if t == now {
 			row += " (now)"
 		}
-		if i == m.autoFocusCursor {
-			row = "\033[1m› " + row + "\033[0m"
-		} else {
-			row = "  " + row
-		}
-		b.WriteString(row + "\n")
+		rows = append(rows, row)
 	}
+	b.WriteString(pickRows(rows, m.autoFocusCursor))
 	b.WriteString("\n\033[90monce you've stopped typing for 2s\033[0m\n")
 	b.WriteString("\n\033[90m" + hints("↑↓", "move", keyEnter, "choose", fmt.Sprintf("1-%d", len(focusRows)), "pick", keyEsc, "leave it as it is") + "\033[0m")
 	return lipgloss.NewStyle().

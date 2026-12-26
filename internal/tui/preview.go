@@ -2046,7 +2046,7 @@ func (m model) linkTabBody(l linksLayout) string {
 			}
 			row = ansi.Truncate(row, width-2, "…")
 			if d == cur {
-				row = "\033[1m› " + row + "\033[0m"
+				row = cursorFill("› "+row, width, true)
 			} else {
 				row = "  " + row
 			}

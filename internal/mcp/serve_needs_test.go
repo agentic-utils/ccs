@@ -132,6 +132,9 @@ func TestServeListsWhatNeedsYou(t *testing.T) {
 // Read-only, no card offers anything the page would refuse.
 func TestServeReadOnlyNeedsOfferNothing(t *testing.T) {
 	home := request(needsServer(t, false), "GET", "/", signJWT(t, testKey, "RS256", goodClaims()), nil, nil).Body.String()
+	if !strings.Contains(home, "Codex not known") || !strings.Contains(home, "Gemini not known") {
+		t.Error("missing agent readings")
+	}
 	if strings.Contains(home, "Send it a message") || strings.Contains(home, "Answer it here") || !strings.Contains(home, "Answer it at the Mac") {
 		t.Error("a read-only page says where to answer, and offers no write")
 	}

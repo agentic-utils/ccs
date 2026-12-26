@@ -30,3 +30,24 @@ func TestCompletedToolRuntime(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexCommandFailed(t *testing.T) {
+	for _, tc := range []struct {
+		fields string
+		failed bool
+	}{
+		{`"status":"failed","exit_code":1`, true},
+		{`"status":"completed","exit_code":0`, false},
+		{`"status":"future"`, false},
+	} {
+		var p codexPayload
+		if err := json.Unmarshal([]byte(`{"item":{"type":"CommandExecution","command":["false"],`+tc.fields+`}}`), &p); err != nil {
+			t.Fatal(err)
+		}
+		var c Conversation
+		noteCodexTool(&c, p, "")
+		if len(c.Tools) != 1 || c.Tools[0].Failed != tc.failed {
+			t.Errorf("%s: got %+v", tc.fields, c.Tools)
+		}
+	}
+}

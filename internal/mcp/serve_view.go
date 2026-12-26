@@ -247,6 +247,24 @@ func messageView(conv transcript.Conversation, m transcript.Message) (msgView, b
 				}
 			}
 			text = strings.Join(parts, "\n\n")
+		} else if run, ok := transcript.ShellParts(text); ok {
+			// A ! command run in its tab, and what it printed.
+			v.Kind, v.Who, text = "you", "You, in its tab", ""
+			if run.Cmd != "" {
+				text = "```\n! " + run.Cmd + "\n```\n"
+			} else {
+				v.Who = "Its output"
+			}
+			if run.Ran {
+				out := strings.Trim(run.Out+"\n"+run.Err, "\n")
+				if out == "" {
+					out = "(no output)"
+				}
+				text += "```\n" + strings.ReplaceAll(out, "```", "` ` `") + "\n```"
+			}
+			if run.Exit != 0 {
+				text += "\nexit " + strconv.Itoa(run.Exit)
+			}
 		} else if tag, summary, ok := transcript.HarnessNote(text); ok {
 			v.Kind, v.Who = "note", tag
 			text = summary

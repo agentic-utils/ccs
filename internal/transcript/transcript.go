@@ -1938,8 +1938,8 @@ func MessageTopic(conv *Conversation) (string, bool) {
 		if cmd := tagText(msg.Text, "command-name"); cmd != "" {
 			return cmd, true
 		}
-		if cmd := tagText(msg.Text, "bash-input"); cmd != "" {
-			return "! " + cmd, true
+		if run, _ := ShellParts(msg.Text); run.Cmd != "" {
+			return "! " + run.Cmd, true
 		}
 	}
 	return "", false
@@ -2379,7 +2379,8 @@ func parseCodexUncached(path string, info os.FileInfo) (*Conversation, error) {
 				if p.Role == "user" && asks.noteReply(conv, c.Text, ts) {
 					continue
 				}
-				if c.Text != "" && !(p.Role == "user" && codexHarness(c.Text)) {
+				_, shell := ShellParts(c.Text) // a ! command is the user's own, though it starts with a tag
+				if c.Text != "" && (p.Role != "user" || shell || !codexHarness(c.Text)) {
 					parts = append(parts, c.Text)
 				}
 			}

@@ -66,6 +66,9 @@ read_before: changing how a conversation is drawn, folded, scrolled, selected or
 - A finished turn ends with a dim `✻ 6m 53s · 21:51` (`turnEnd`; the agent's glyph), from the duration the agent recorded (`transcript.noteTurnEnd`: Claude Code's `turn_duration` lines, Codex's `task_complete`; never first to last message, which would count idle hours before a late notification), kept in `conv.tools` to stay in order
 - a session without those records has no such lines
 - harness notes stack without blank lines
+- `shell.go` - a ! command run in the session's tab (`transcript.ShellParts`): `! cmd` on the user's grey row (`shellCommand`), then its output, errors red, as it was printed under a dim `⎿` (`shellOutput`)
+  - Claude Code records the two as two messages, drawn joined, so `cutBefore` never starts a part at the output (`transcript.ShellOutput`)
+  - Output longer than `shellShown` (3) lines and one more ends `N more lines ›`, a fold like a turn's steps: its id is the message's place, a click opens it (`toggleStepFold`), and ^T S or a search shows it all
 
 ## Folded steps: steps.go
 

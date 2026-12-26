@@ -69,7 +69,8 @@ read_before: changing internal/transcript/, or anything read from a transcript
 
 ## A session's topic
 
-- `transcript.GetTopic()` - Title, else first real user message (skips tag-wrapped harness text and `transcript.UntypedOpener`s: an interrupt marker, a compaction's summary, a caveat, another session's message, a launch preamble, the list `report.go` shares; shows `/cmd` or `! cmd` for command-only sessions), else `FallbackTopic`: the folder's base name and start day (`api · 3 Nov`), else the session id (always searchable)
+- `shell.go` - `ShellParts` reads a ! command and its output from a user message: Claude Code's `<bash-input>` line, then its `<bash-stdout>`/`<bash-stderr>` line (HTML-escaped, so unescaped and cleaned), or Codex's one `<user_shell_command>`, with its exit code. `MsgStep` makes both anchors, so they never fold as steps
+- `transcript.GetTopic()` - Title, else first real user message (skips tag-wrapped harness text and `transcript.UntypedOpener`s: an interrupt marker, a compaction's summary, a caveat, another session's message, a launch preamble, the list `report.go` shares; shows `/cmd` or `! cmd` for command-only sessions, the latter by `ShellParts`), else `FallbackTopic`: the folder's base name and start day (`api · 3 Nov`), else the session id (always searchable)
 
 ## Compaction summaries
 

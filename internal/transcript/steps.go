@@ -101,6 +101,9 @@ func MsgStep(msg Message) StepKind {
 	if _, _, ok := PeerParts(text); ok {
 		return StepAnchor
 	}
+	if _, ok := ShellParts(text); ok {
+		return StepAnchor // a ! command and its output: the user's own
+	}
 	if _, _, ok := HarnessNote(text); ok {
 		return StepNote
 	}

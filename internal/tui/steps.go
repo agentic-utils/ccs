@@ -37,8 +37,12 @@ func foldLine(mark transcript.FoldMark, width int) string {
 			label = timed
 		}
 	}
-	marker := "\033]8;;" + foldScheme + strconv.Itoa(mark.ID) + "\033\\\033]8;;\033\\"
-	return marker + "\033[90m  " + label + glyph + "\033[0m"
+	return foldMarker(mark.ID) + "\033[90m  " + label + glyph + "\033[0m"
+}
+
+// foldMarker is what makes a line fold id's, for a click.
+func foldMarker(id int) string {
+	return "\033]8;;" + foldScheme + strconv.Itoa(id) + "\033\\\033]8;;\033\\"
 }
 
 // foldIn is the id of the fold line line is, if it is one.

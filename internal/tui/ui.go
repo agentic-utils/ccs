@@ -4429,7 +4429,7 @@ func (m model) shortcuts() [][2]string {
 		add(true, keyEsc, "clear the search, staying on its session; with none typed, back to the top")
 	}
 
-	group("this session")
+	group(helpSession)
 	switch {
 	case m.chatFocus:
 		add(true, keyEnter, "send the message; on an empty box, go to its tab")
@@ -4483,7 +4483,7 @@ func (m model) shortcuts() [][2]string {
 	add(sel, "^O ^X O", "on a PR row there: open it in the browser")
 	add(sel, "^O ^X S", "on a PR row there: go to the session that owns it")
 
-	group("^X then a key: this session")
+	group(helpSessionX)
 	if id, name, ok := m.foldOwner(m.cursor); sel && ok {
 		add(!m.showingClosed(id), "^X C", "show the closed sessions"+foldWhere(name))
 		add(m.showingClosed(id), "^X C", "hide the closed sessions"+foldWhere(name))
@@ -4753,16 +4753,75 @@ func legendLines() string {
 
 // helpWidth is the ? popup's text width: the screen less its border,
 // padding and a column clear either side, so no entry is ever cut at the side.
-func (m model) helpWidth() int { return min(max(m.width-8, 30), 112) }
+func (m model) helpWidth() int {
+	if one := min(max(m.width-8, 30), 112); m.width < helpTwoFrom || len(m.helpColumn(one)) <= m.helpRows() {
+		return one
+	}
+	return min(m.width-8, 190)
+}
+
+// helpTwoFrom is the screen width from which ? takes two columns, when it
+// wouldn't fit in one.
+const helpTwoFrom = 158
 
 // helpRows is how many of helpLines the popup shows at once: the screen
 // less the title row overlayCentre keeps clear, the border, the popup's
 // title and its footer, so the box always fits and its footer shows.
 func (m model) helpRows() int { return max(m.height-7, 3) }
 
-// helpLines is everything the ? popup lists, each line wrapped to width
-// (a key's description under its own column), so scrolling reaches all of it.
+// helpLines is everything the ? popup lists, no line wider than width: in
+// two columns once width is more than one takes (helpWidth).
 func (m model) helpLines(width int) []string {
+	if width <= helpTwoFrom-9 {
+		return m.helpColumn(width)
+	}
+	const gap = " \033[90m│\033[0m "
+	col := (width - ansi.StringWidth(gap)) / 2
+	out, groups, foot := m.helpTop(width), m.helpGroups(col), m.helpFoot(width)
+	// The groups stay whole and in order, the rule over the right-hand ones:
+	// the split that comes out shortest.
+	joined := func(gs [][]string) []string {
+		var out []string
+		for i, g := range gs {
+			if i > 0 {
+				out = append(out, "")
+			}
+			out = append(out, g...)
+		}
+		return out
+	}
+	var left, right []string
+	for i := 1; i <= len(groups); i++ {
+		l, r := joined(groups[:i]), joined(append([][]string{helpRule(col)}, groups[i:]...))
+		if left == nil || max(len(l), len(r)) < max(len(left), len(right)) {
+			left, right = l, r
+		}
+	}
+	for i := range max(len(left), len(right)) {
+		l, r := "", ""
+		if i < len(left) {
+			l = left[i]
+		}
+		if i < len(right) {
+			r = right[i]
+		}
+		out = append(out, padRight(l, col)+gap+r)
+	}
+	return append(out, foot...)
+}
+
+// helpColumn is helpLines in one column.
+func (m model) helpColumn(width int) []string {
+	out := append(m.helpTop(width), helpRule(width)...)
+	for _, g := range m.helpGroups(width) {
+		out = append(append(out, ""), g...)
+	}
+	return append(out, m.helpFoot(width)...)
+}
+
+// helpTop is what goes over the keys: anything damaged, and what the list's
+// symbols mean.
+func (m model) helpTop(width int) []string {
 	var out []string
 	for _, d := range m.damaged { // first: the header sends them here for it
 		out = append(out, wrapIndent("", "\033[33m", d.Text(), width)...)
@@ -4771,26 +4830,89 @@ func (m model) helpLines(width int) []string {
 	for _, l := range strings.Split(legendLines(), "\n") { // before the keys: the list is unreadable without it
 		out = append(out, wrapIndent("", "", l, width)...)
 	}
-	out = append(out, "")
+	return append(out, "")
+}
+
+// helpRule is keyRule wrapped to width: a paragraph to read, so not dim.
+func helpRule(width int) []string {
+	var out []string
 	for _, l := range keyRule {
-		out = append(out, wrapIndent("", "", l, width)...) // a paragraph to read, so not dim
+		out = append(out, wrapIndent("", "", l, width)...)
 	}
-	out = append(out, "")
-	for i, s := range m.shortcuts() {
-		if s[0] == "" { // a group's heading
-			if i > 0 {
-				out = append(out, "")
-			}
-			out = append(out, "\033[90m"+s[1]+"\033[0m")
-			continue
-		}
-		prefix := fmt.Sprintf("\033[33m%-8s\033[0m ", s[0])
+	return out
+}
+
+// runningKeys are the keys that need a running session, by their group in
+// shortcuts, with a few words each: ? lists those that don't work now too,
+// dimmed, so they never look as if they had gone.
+var runningKeys = map[string][][2]string{
+	helpSession: {
+		{"!cmd", "in its message box: run a shell command in the session"},
+		{"/cmd", "in its message box: type a slash command into it, while it's idle"},
+		{"!! //", "in its message box: send a line starting ! or / as a message"},
+	},
+	helpSessionX: {
+		{"^X K", "close it, after a turn to hand over"},
+		{"^X R", "restart it in a new tab, the same conversation"},
+		{"^X W", "hand it all to its parent, then close it"},
+		{switchHint, "carry it on in another agent"},
+		{"^X ^C", "while it's working: interrupt it"},
+		{"^X S", "while it's writing: send its queued message now"},
+	},
+}
+
+const (
+	helpSession  = "this session"
+	helpSessionX = "^X then a key: this session"
+)
+
+// helpGroups is each group of shortcuts, its heading first, no wider than
+// width.
+func (m model) helpGroups(width int) [][]string {
+	var out [][]string
+	has := map[string]bool{}
+	keys := m.shortcuts()
+	for _, s := range keys {
+		has[s[0]] = true
+	}
+	add := func(k, what, on, style string) {
+		g := &out[len(out)-1]
+		prefix := on + fmt.Sprintf("%-8s", k) + "\033[0m "
 		if ansi.StringWidth(prefix) > 9 { // a key wider than its column gets a line of its own
-			out = append(out, "\033[33m"+s[0]+"\033[0m")
+			*g = append(*g, on+k+"\033[0m")
 			prefix = strings.Repeat(" ", 9)
 		}
-		out = append(out, wrapIndent(prefix, "", s[1], width)...)
+		*g = append(*g, wrapIndent(prefix, style, what, width)...)
 	}
+	for i, s := range keys {
+		if s[0] == "" || len(out) == 0 { // a group's heading
+			out = append(out, []string{"\033[90m" + s[1] + "\033[0m"})
+		}
+		if s[0] != "" {
+			add(s[0], s[1], "\033[33m", "")
+		}
+		if i+1 < len(keys) && keys[i+1][0] != "" || m.prScr != nil {
+			continue
+		}
+		title := ansi.Strip(out[len(out)-1][0]) // the group ends here
+		first := true
+		for _, r := range runningKeys[title] {
+			if has[r[0]] {
+				continue
+			}
+			if first {
+				out[len(out)-1] = append(out[len(out)-1], "\033[90mon a running session:\033[0m")
+				first = false
+			}
+			add(r[0], r[1], "\033[90m", "\033[90m")
+		}
+	}
+	return out
+}
+
+// helpFoot is what goes under the keys: hooks that are out of date.
+func (m model) helpFoot(width int) []string {
+	var out []string
 	if len(m.hooksMissing) > 0 {
 		note := fmt.Sprintf("hooks out of date: %s missing from Claude Code's settings; run \033[1mccs hook install\033[22m (ccs hook status lists them)", missingText(m.hooksMissing))
 		out = append(out, "")

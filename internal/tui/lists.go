@@ -206,7 +206,7 @@ func newListDetail(lead string, t sessions.Item) *listDetail {
 // as one of the done items below; a done item's lines stay all grey. Every line starts with the cursor's two columns: while highlighted,
 // "› " on the first and a "│" down the rest, so the whole item reads as the
 // highlighted one, without colour too, among others drawn in full; else
-// blank. The text is bold while highlighted. Its notes, the session's
+// blank. The text is filled (cursorFill) while highlighted. Its notes, the session's
 // working detail, are drawn only while highlighted, dim and last, so the
 // lines above them stay where they were; otherwise a dim notesMark after its
 // text says there are some. linkLine is the line its link is on, -1 for none.
@@ -235,9 +235,6 @@ func expandItem(d *listDetail, width int, cur bool) (lines []string, linkLine in
 		}
 	}
 	for _, l := range body {
-		if cur {
-			l = "\033[1m" + l
-		}
 		lines = append(lines, l+"\033[0m")
 	}
 	pad := strings.Repeat(" ", indent)
@@ -284,7 +281,9 @@ func expandItem(d *listDetail, width int, cur bool) (lines []string, linkLine in
 		case !cur:
 			lines[i] = "  " + lines[i]
 		case i == 0:
-			lines[i] = "\033[1m› " + lines[i]
+			lines[i] = cursorFill("› "+lines[i], width, true)
+		case i < len(body):
+			lines[i] = cursorFill("│ "+lines[i], width, true)
 		default:
 			lines[i] = "\033[1m│\033[0m " + lines[i]
 		}

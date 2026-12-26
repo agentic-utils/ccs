@@ -101,7 +101,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 ## The PR screen: prscreen.go
 
 - `sidelist.go` - the list beside a pane that ^G and ^Y share: `sideItems` says which item each display row shows, and drawing (`sideList`, `joinSides`), scrolling (`sideTop`) and clicks all go by it. What differs is the rows (`screenRow`, `screenRows`): the board's, or `needsScreenRows` while `m.needs` is set (see [waiting.md](waiting.md))
-- `cursorFill` fills both lines of the selected row to the list's width, in the session list's `selectedStyle` while the list has the keys and on grey (`userBg`) while the pane has them
+- `cursorFill` fills both lines of the selected row to the list's width, in the session list's `selectedStyle` while the list has the keys and on grey (`userBg`) while the pane has them. Every popup fills its highlighted row with it too (`pickRows` for a small menu), an opened item only its own text
 - `prscreen.go` - the PR screen (^G, `openPRScreen`, `closePRScreen`, `m.prScr`, a `prScreen`): a screen of its own (`viewScreen` draws `prScreenView` while it's open; popups still overlay it), the list (see 1) left at `prListWidth`, its scrollbar's thumb drawn on the divider, the selected PR right (`prRightPane`), following the selection with no Enter.
   - (1) `prListPane`, `screenRows` filtered by `/`'s box with the search's word rule, the selection kept by address in `prScreen.sel`
 - The right pane shows the conversation or the diff (`model.prDiffView`, kept while ccs runs, so ^G reopens on the view last used), named as tabs in its heading (`prViewTabs`: the shown one underlined, reversed while the pane has the keys).

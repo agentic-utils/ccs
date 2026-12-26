@@ -420,7 +420,7 @@ func (m model) usageLine(r usageRow, width int) string {
 		tail = ansi.Truncate(strings.Join(facts, " · "), room, "…")
 	}
 	if r.s.Key == u.sel {
-		return "\033[1;7m" + padRight("› "+share+"  "+fold+glyph+" "+name+"  "+tail, width) + "\033[0m"
+		return cursorFill("› "+share+"  "+fold+glyph+" "+name+"  "+tail, width, true)
 	}
 	return "  " + share + "  \033[90m" + fold + "\033[0m\033[" + colour + "m" + glyph + "\033[0m " + name + "  \033[90m" + tail + "\033[0m"
 }

@@ -152,7 +152,7 @@ func (m model) binPopupView() string {
 		topic := ansi.Truncate(strings.Join(strings.Fields(e.Topic), " "), max(width-4-ansi.StringWidth(right), 4), "…")
 		pad := strings.Repeat(" ", max(width-2-ansi.StringWidth(topic)-ansi.StringWidth(right), 1))
 		if i == cur {
-			s.WriteString("\033[1m› \033[22m\033[7m" + topic + "\033[27m" + pad + "\033[90m" + right + "\033[0m\n")
+			s.WriteString(cursorFill("› "+topic+pad+right, width, true) + "\n")
 		} else {
 			s.WriteString("  " + topic + pad + "\033[90m" + right + "\033[0m\n")
 		}

@@ -601,7 +601,7 @@ func (m model) awayDraw(width, n, text int) (out []string, rows []awayTarget) {
 	}
 	for _, t := range rows {
 		if sel := m.away.sel; t.key() == sel || t.key() == rows[0].key() && !slices.ContainsFunc(rows, func(t awayTarget) bool { return t.key() == sel }) {
-			out[t.first] = "\033[1m› \033[0m" + strings.TrimPrefix(out[t.first], "  ")
+			out[t.first] = cursorFill("› "+strings.TrimPrefix(ansi.Strip(out[t.first]), "  "), width, true)
 			break
 		}
 	}

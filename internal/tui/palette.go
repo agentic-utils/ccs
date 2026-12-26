@@ -352,7 +352,7 @@ func (m model) palettePopup() string {
 		}
 		row += strings.Repeat(" ", pad) + "\033[1;33m" + r.key + "\033[22;39m"
 		if i == cur {
-			row = "\033[1m› \033[22m\033[7m" + what + "\033[27m" + strings.Repeat(" ", pad) + "\033[1;33m" + r.key + "\033[0m"
+			row = cursorFill("› "+what+strings.Repeat(" ", pad)+r.key, width, true)
 		} else {
 			row = "  " + row
 		}

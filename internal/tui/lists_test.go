@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -883,7 +884,7 @@ func TestExpandItemShowsOnlyItsFields(t *testing.T) {
 	plain := func(lines []string) string { return ansi.Strip(strings.Join(lines, "\n")) }
 	bare := sessions.Item{ID: 1, Text: "just text"}
 	lines, link := expandItem(&listDetail{lead: "☐ #1 ", item: bare}, 60, true)
-	if len(lines) != 1 || link != -1 || plain(lines) != "› ☐ #1 just text" {
+	if len(lines) != 1 || link != -1 || strings.TrimRight(plain(lines), " ") != "› ☐ #1 just text" {
 		t.Errorf("an item with nothing else is its text: %q, link line %d", plain(lines), link)
 	}
 	now := time.Now()
@@ -1240,6 +1241,8 @@ func BenchmarkListTabScroll(b *testing.B) {
 	}
 }
 
+var trailing = regexp.MustCompile(`(?m) +$`) // the fill of the highlighted row
+
 // An item's notes are drawn dim under it while it's highlighted, last, so
 // its other lines stay put; otherwise a mark says there are some. The filter
 // finds them either way, and the preview's Todos block never shows them.
@@ -1255,7 +1258,7 @@ func TestListNotesUnderTheHighlighted(t *testing.T) {
 		l := m.linksView()
 		lines := func(m model) int { l := m.linksView(); return l.end - l.start + l.pad } // the key hints may wrap when narrow
 		tall := lines(m)
-		on := ansi.Strip(strings.Join(l.full[0], "\n"))
+		on := trailing.ReplaceAllString(ansi.Strip(strings.Join(l.full[0], "\n")), "")
 		if !strings.Contains(on, "› ☐ #1 Ship the release\n│      link https://example.com/r\n│      notes commit abc\n") || !strings.Contains(on, "notes_end") || strings.Contains(on, "·") {
 			t.Errorf("%d cols: highlighted:\n%s", width, on)
 		}

@@ -330,7 +330,7 @@
     form.hidden = !s.box;
     if (changedSel) toTop = false;
     if (changedSel && blines !== bodyWant) { blines = bodyWant; setTimeout(connect); } // a new session starts from its end
-    if (changedSel) { boxBack = false; clearTimeout(draftT); draftT = 0; box.value = s.boxText || ""; box.classList.toggle("bash", isBash()); showErr(""); }
+    if (changedSel) { boxBack = false; boxRevision++; clearTimeout(draftT); draftT = 0; box.value = s.boxText || ""; box.classList.toggle("bash", isBash()); showErr(""); }
     else if (document.activeElement !== box && !draftT && !drafting && typeof s.boxText === "string" && box.value !== s.boxText) {
       // Not being edited here: the textarea shows ccs's draft, whatever changed it.
       box.value = s.boxText; box.classList.toggle("bash", isBash());
@@ -457,6 +457,8 @@
     press([k]);
   });
 
+  let boxRevision = 0;
+  const pendingSends = new Set();
   // The message box: Enter sends through ccs's own box (a message, !cmd or
   // /cmd as there); Esc leaves it, and ccs's chords and Tab still work.
   box.addEventListener("keydown", (e) => {
@@ -466,9 +468,20 @@
       e.preventDefault();
       const text = box.value;
       if (!text.trim()) { press(["enter"]); return; } // an empty box's Enter: its tab, as in ccs
+      // Enter may repeat before the server acknowledges a message or command.
+      const submission = JSON.stringify([sel, text]);
+      if (pendingSends.has(submission)) return;
+      pendingSends.add(submission);
       clearTimeout(draftT); draftT = 0;
-      const at = sel;
-      post("/send", { id: at, text }).then(() => { if (sel === at) { box.value = ""; box.classList.remove("bash"); } showErr(""); }, showErr);
+      const at = sel, revision = boxRevision;
+      post("/send", { id: at, text }).then(() => {
+        // A slow reply belongs to the submitted draft, even if the next
+        // draft has exactly the same words.
+        if (sel === at && revision === boxRevision && box.value === text) {
+          box.value = ""; box.classList.remove("bash");
+          showErr("");
+        }
+      }, showErr).finally(() => pendingSends.delete(submission));
       return;
     }
     if (e.key === "Escape") { e.preventDefault(); box.blur(); syncDraft().then(() => press(["esc"])); return; }
@@ -493,6 +506,7 @@
   }
   box.addEventListener("blur", () => { syncDraft(); });
   box.addEventListener("input", () => {
+    boxRevision++;
     box.classList.toggle("bash", isBash());
     clearTimeout(draftT);
     draftT = setTimeout(() => { draftT = 0; syncDraft(true); }, 300);

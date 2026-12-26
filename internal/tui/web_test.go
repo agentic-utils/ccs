@@ -602,6 +602,8 @@ func TestWebTypingLandsInThePageBox(t *testing.T) {
 	js := string(webAppJS)
 	for _, want := range []string{
 		`boxKeys = !!s.boxFocus;`,
+		"box.addEventListener(\"input\", () => {\n    boxRevision++;",
+		`if (sel === at && revision === boxRevision && box.value === text) {`,
 		`if (boxKeys && !form.hidden && modal.hidden && !chord && [...k].length === 1 && !(k === "?" && !box.value)) {`,
 		`box.setRangeText(k, box.value.length, box.value.length, "end");`,
 		`else if (document.activeElement !== box && !draftT && !drafting && typeof s.boxText === "string" && box.value !== s.boxText) {`,
@@ -1261,5 +1263,20 @@ func TestWebPracticePortBusy(t *testing.T) {
 	if _, err := webStart("", ""); err == nil {
 		webStop()
 		t.Fatal("practice listener fell back to another port")
+	}
+}
+
+// A second Enter before /send replies must not run the same command twice.
+// Release the guard on failure too, so the user can retry.
+func TestWebRepeatedEnterWhileSending(t *testing.T) {
+	for _, want := range []string{
+		"const submission = JSON.stringify([sel, text]);",
+		"if (pendingSends.has(submission)) return;",
+		"pendingSends.add(submission);",
+		".finally(() => pendingSends.delete(submission))",
+	} {
+		if !strings.Contains(string(webAppJS), want) {
+			t.Errorf("missing send guard %q", want)
+		}
 	}
 }

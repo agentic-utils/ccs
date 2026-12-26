@@ -597,11 +597,9 @@ func (m model) needsNoteLines(width int) []string {
 		out = append(out, "\033[90m"+ansi.Truncate(m.needs.note, width, "…")+"\033[0m")
 	}
 	if m.errorMsg != "" {
-		colour := "\033[91m"
-		if m.errorMsg == m.noteMsg {
-			colour = "\033[90m"
+		for _, l := range m.errorLines(width + 3) {
+			out = append(out, strings.TrimPrefix(l, "  "))
 		}
-		out = append(out, colour+ansi.Truncate(strings.Join(strings.Fields(m.errorMsg), " "), width, "…")+"\033[0m")
 	}
 	return out
 }

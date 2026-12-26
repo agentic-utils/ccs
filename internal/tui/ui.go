@@ -509,6 +509,36 @@ func (m model) mouseFragment(k tea.KeyMsg) bool {
 // text (e.g. "[<65;40;12M" or "<64;10;5"), so it never reaches the search.
 var mouseLeak = regexp.MustCompile(`^\x1b?\[?<\d+(;\d+){1,2}[Mm]?$|\[<\d+;\d+;\d+[Mm]`)
 
+// errorRowsMax is the most rows an error or note over the list takes.
+const errorRowsMax = 5
+
+// errorLines is the error or note over the list, wrapped to width: a
+// failure's end is often the command that puts it right. listLayout counts
+// them.
+func (m model) errorLines(width int) []string {
+	var lines []string
+	width = max(width-3, 4)
+	for _, w := range strings.Fields(m.errorMsg) { // only at spaces: wrapPlain would break a command's --flag
+		if n := len(lines); n > 0 && ansi.StringWidth(lines[n-1]+" "+w) <= width {
+			lines[n-1] += " " + w
+		} else {
+			lines = append(lines, strings.Split(ansi.Hardwrap(w, width, false), "\n")...)
+		}
+	}
+	style := lipgloss.NewStyle().Foreground(palBrightRed)
+	if m.errorMsg == m.noteMsg {
+		style = lipgloss.NewStyle().Foreground(palSoft)
+	}
+	if len(lines) > errorRowsMax {
+		lines = lines[:errorRowsMax]
+		lines[errorRowsMax-1] = ansi.Truncate(lines[errorRowsMax-1]+" …", width, "…")
+	}
+	for i, l := range lines {
+		lines[i] = "  " + style.Render(l)
+	}
+	return lines
+}
+
 // listLayout returns the screen rows View puts the session list and the
 // preview on: list rows start at listTop, listHeight of them, and the
 // preview starts at previewTop. Must match View.
@@ -519,10 +549,7 @@ func (m model) listLayout() (listTop, listHeight, previewTop int) {
 	if m.needs != nil { // the needs-you list, and a session's pane, on the PR screen's rows
 		return sideHead, m.sideRows(), sideHead
 	}
-	sections := 1
-	if m.errorMsg != "" {
-		sections++
-	}
+	sections := 1 + len(m.errorLines(m.width))
 	listTop = sections + 2 // the sidebar and the preview beside it, under title, sections, rule
 	return listTop, max(m.height-listTop, 1), listTop
 }
@@ -5018,14 +5045,7 @@ func (m model) topRows(width int) []string {
 	}
 
 	// Show error message if set
-	if m.errorMsg != "" {
-		errorStyle := lipgloss.NewStyle().Foreground(palBrightRed)
-		if m.errorMsg == m.noteMsg {
-			errorStyle = lipgloss.NewStyle().Foreground(palSoft)
-		}
-		msg := strings.Join(strings.Fields(m.errorMsg), " ") // one row: listLayout counts it as one
-		sections = append(sections, "  "+errorStyle.Render(ansi.Truncate(msg, max(m.width-3, 1), "…")))
-	}
+	sections = append(sections, m.errorLines(width)...)
 
 	return append([]string{titleRow}, sections...)
 }

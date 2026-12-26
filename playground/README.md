@@ -24,3 +24,12 @@ Several can run at once: put `--copy 2` (any short suffix) straight after `play.
 - `review.py`: starts a copy per reviewer, writes their briefs and runs them, for a review of how ccs is to use ([how and why](../docs/internals/ux-reviews.md))
 
 The process table can't be hidden from the outside, so nothing here may look like a session to your real ccs. The stand-ins run as `bin/stand-in`, and only the playground's own `ps` calls them `claude`. `prove` checks it from outside. If you change how sessions start, also run your real `ccs sessions` and check that none of the made-up ones are in it.
+
+### Browser practice
+
+For a dedicated practice port, build from the repository root with
+`go build -ldflags '-X github.com/agentic-utils/ccs/internal/tui.webDefault=127.0.0.1:37468' -o /private/tmp/ccs-practice .`.
+Run `python3 playground/play.py --copy e1 up --web-port 37468 --ccs /private/tmp/ccs-practice`.
+Run `prove` with the same copy before the first key, then use Ctrl+T B and choose Turn on without opening.
+Run `prove` again. Open only the link printed by the practice copy.
+Without the flag the network stays disabled.

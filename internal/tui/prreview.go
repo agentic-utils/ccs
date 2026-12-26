@@ -36,7 +36,8 @@ type prReview struct {
 	what string // what it is: "comment on acme/widgets#11 · widget.go:12"
 	box  textinput.Model
 	// Enter on an approval: y or n is awaited, the box waiting under it.
-	asking bool
+	asking    bool
+	asComment bool // asking to post a draft after the PR ended
 }
 
 // unsentKey is where a post that failed keeps its text: the same action on
@@ -55,6 +56,23 @@ type prReviewDoneMsg struct {
 // postReview posts a review action; stubbed in tests.
 var postReview = github.PostReview
 
+func (m model) reviewEnded(url string) string {
+	switch m.prs[url].State {
+	case "MERGED":
+		return "merged"
+	case "CLOSED":
+		return "closed"
+	}
+	return ""
+}
+
+func (m model) endedDraft(r *prReview) string {
+	if r.post.Kind == github.ReviewApprove || r.post.Kind == github.ReviewChanges {
+		return m.reviewEnded(r.post.URL)
+	}
+	return ""
+}
+
 // prReviewStart starts the review action key k names on the selected PR,
 // ok false for a key that isn't one.
 func (m *model) prReviewStart(k string) (tea.Cmd, bool) {
@@ -67,6 +85,10 @@ func (m *model) prReviewStart(k string) (tea.Cmd, bool) {
 	}
 	if m.prPosting != "" {
 		m.prActNote, m.prActBad = "still posting the last review: wait for it", true
+		return nil, true
+	}
+	if state := m.reviewEnded(sc.sel); state != "" && (k == "a" || k == "x") {
+		m.prActNote, m.prActBad = prAddress(sc.sel)+" is "+state+" · c to comment", false
 		return nil, true
 	}
 	target := m.selectedActivity()
@@ -160,14 +182,23 @@ func (m model) prReviewKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if isChord(k) { // the box has the keyboard: no chord does anything, nor types its letter
 		return m, nil
 	}
+	ended := m.endedDraft(r) != ""
+	if r.asking && ended && !r.asComment {
+		// A yes meant for an approval must never publish a comment.
+		r.asking = false
+		return m, nil
+	}
 	if r.asking {
 		switch k {
 		case "y", "Y":
 			sc.review = nil
 			delete(m.prUnsent, unsentKey(r.post))
+			if r.asComment {
+				r.post.Kind = github.ReviewComment
+			}
 			return m, m.postReviewCmd(r.post)
 		case "n", "N", "esc":
-			r.asking = false // the note as it was
+			r.asking, r.asComment = false, false // the note as it was
 		}
 		return m, nil
 	}
@@ -180,11 +211,12 @@ func (m model) prReviewKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "enter":
 		r.post.Body = strings.TrimSpace(r.box.Value())
-		if r.post.Body == "" && r.post.Kind != github.ReviewApprove {
+		if r.post.Body == "" && (ended || r.post.Kind != github.ReviewApprove) {
 			m.prActNote, m.prActBad = "type it first, or esc to drop it", true
 			return m, nil
 		}
-		if r.post.Kind == github.ReviewApprove {
+		if ended || r.post.Kind == github.ReviewApprove {
+			r.asComment = ended
 			r.asking = true
 			return m, nil
 		}
@@ -336,9 +368,21 @@ func (m model) prReviewBox(width int) []string {
 		send = "approve"
 	}
 	if r.asking {
-		return reviewFrame(approveQuestion(r.post, inner), inner)
+		if state := m.endedDraft(r); state != "" && !r.asComment {
+			rows := strings.Split(ansi.Wrap(prAddress(r.post.URL)+" is "+state+". Your note is still here.", inner, ""), "\n")
+			return reviewFrame(append(rows, "enter back to the note"), inner)
+		}
+		p := r.post
+		if r.asComment {
+			p.Kind = github.ReviewComment
+		}
+		return reviewFrame(reviewQuestion(p, inner), inner)
 	}
 	rows := []string{ansi.Truncate("\033[1m"+r.what+"\033[0m \033[90m(as you, on GitHub)", inner, "…") + "\033[0m"}
+	if state := m.endedDraft(r); state != "" {
+		rows = strings.Split(ansi.Wrap(prAddress(r.post.URL)+" is "+state, inner, ""), "\n")
+		send = "preview comment"
+	}
 	if r.post.QuotePrefix != "" {
 		quote, _, _ := strings.Cut(r.post.QuotePrefix, "\n")
 		rows = append(rows, strings.Split(ansi.Hardwrap(quote, inner, false), "\n")...)
@@ -350,7 +394,11 @@ func (m model) prReviewBox(width int) []string {
 		rows = append(rows, strings.Split(ansi.Hardwrap(strings.TrimSpace(prompt), inner, false), "\n")...)
 		prompt = ""
 	}
-	rows = append(rows, fieldRows(prompt, val, min(max(r.box.Position(), 0), len(val)), r.box.Placeholder, inner, true)...)
+	placeholder := r.box.Placeholder
+	if m.endedDraft(r) != "" {
+		placeholder = "type a comment"
+	}
+	rows = append(rows, fieldRows(prompt, val, min(max(r.box.Position(), 0), len(val)), placeholder, inner, true)...)
 	if m.prActNote != "" {
 		rows = append(rows, noteLines(m.prActNote, m.prActBad, inner)...)
 	}
@@ -358,10 +406,14 @@ func (m model) prReviewBox(width int) []string {
 	return reviewFrame(rows, inner)
 }
 
-// approveQuestion is what y answers before an approval goes out: the PR, and
+// reviewQuestion is what y answers before an approval or converted comment goes out: the PR, and
 // the note as it will be posted.
-func approveQuestion(p github.ReviewPost, inner int) []string {
-	rows := strings.Split(ansi.Wrap("\033[1mapprove "+prAddress(p.URL)+"?\033[0m \033[90mas you, on GitHub\033[0m", inner, ""), "\n")
+func reviewQuestion(p github.ReviewPost, inner int) []string {
+	action, question := "approve", "approve "+prAddress(p.URL)
+	if p.Kind == github.ReviewComment {
+		action, question = "post", "post on "+prAddress(p.URL)+" as a comment"
+	}
+	rows := strings.Split(ansi.Wrap("\033[1m"+question+"?\033[0m \033[90mas you, on GitHub\033[0m", inner, ""), "\n")
 	if p.Body == "" {
 		rows = append(rows, "with no note")
 	} else {
@@ -371,7 +423,7 @@ func approveQuestion(p github.ReviewPost, inner int) []string {
 		}
 		rows = append(rows, note...)
 	}
-	return append(carryStyles(rows), "\033[90m"+ansi.Truncate(hints("y", "approve", "n", "back to the note"), inner, "…")+"\033[0m")
+	return append(carryStyles(rows), "\033[90m"+ansi.Truncate(hints("y", action, "n", "back to the note"), inner, "…")+"\033[0m")
 }
 
 // reviewFrame is the box round rows, inner wide.

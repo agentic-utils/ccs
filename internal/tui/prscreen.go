@@ -999,6 +999,10 @@ func (m model) prScreenView() string {
 func (m model) prScreenHints() string {
 	sc := m.prScr
 	var pairs []string
+	decisions := []string{"a", "approve", "x", "request changes"}
+	if m.reviewEnded(sc.sel) != "" {
+		decisions = nil
+	}
 	switch {
 	case sc.filtering:
 		pairs = []string{"type", "filter", keyEnter + "/" + keyEsc, "done"}
@@ -1037,9 +1041,12 @@ func (m model) prScreenHints() string {
 			} else {
 				pairs = append(pairs, "c", map[bool]string{true: "comment on line", false: "comment"}[m.prDiffView])
 			}
-			pairs = append(pairs, "a", "approve", "x", "request changes", "^P/^N", "PR", "t", map[bool]string{true: "fold resolved", false: "resolved"}[sc.showResolved], "r", "refresh", keyEsc, "list")
+			pairs = append(pairs, decisions...)
+			pairs = append(pairs, "^P/^N", "PR", "t", map[bool]string{true: "fold resolved", false: "resolved"}[sc.showResolved], "r", "refresh", keyEsc, "list")
 		} else {
-			pairs = append(pairs, "/", "filter", "a", "approve", "x", "request changes", "c", "comment")
+			pairs = append(pairs, "/", "filter")
+			pairs = append(pairs, decisions...)
+			pairs = append(pairs, "c", "comment")
 			if m.needs == nil { // what needs you is most pressing first, always
 				pairs = append(pairs, "s", map[bool]string{true: "usual order", false: "oldest first"}[m.prOldest])
 			}
@@ -1047,7 +1054,9 @@ func (m model) prScreenHints() string {
 		}
 	}
 	if m.width < 110 && !sc.pane && !sc.filtering && !m.needsSession() && sc.sel != "" {
-		pairs = []string{"f", map[bool]string{true: "conversation", false: "diff"}[m.prDiffView], "a", "approve", "x", "request changes", "c", "comment", keyEsc, map[bool]string{true: "list", false: "back"}[sc.pane]}
+		pairs = []string{"f", map[bool]string{true: "conversation", false: "diff"}[m.prDiffView]}
+		pairs = append(pairs, decisions...)
+		pairs = append(pairs, "c", "comment", keyEsc, "back")
 	}
 	if !sc.filtering {
 		pairs = slices.Insert(pairs, len(pairs)-2, "^T W", "width")

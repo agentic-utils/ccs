@@ -42,8 +42,8 @@ var newBorrower = func() paneBorrower {
 }
 
 // listColsFor is the list's width beside a borrowed pane, out of ccs's pane
-// that wide: what sidebarWidth gives it beside the preview.
-func listColsFor(paneWidth int) int { return min(max(paneWidth/4, 30), 48) }
+// that wide. Allow one column for the terminal margin and one for the thumb.
+func listColsFor(paneWidth int) int { return sidebarSized(paneWidth-1, 0) + 2 }
 
 // borrowDoneMsg is a Show's outcome: want is the session it was asked for
 // ("" for none).

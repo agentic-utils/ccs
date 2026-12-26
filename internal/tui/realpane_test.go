@@ -359,3 +359,26 @@ func TestRealPaneSaysWhyThereIsNone(t *testing.T) {
 		t.Errorf("off: %q", w)
 	}
 }
+
+func TestBorrowedListKeepsBadgeColumn(t *testing.T) {
+	for _, width := range []int{80, 120, 190, 200} {
+		m := model{width: width - 1}
+		want := m.sidebarWidth()
+		m.realPane, m.borrowShown = true, "synthetic"
+		m.width = listColsFor(width) - 1
+		if got := m.sidebarWidth(); got != want {
+			t.Errorf("%d: counts end at %d, want %d", width, got, want)
+		}
+	}
+}
+
+func TestErrorFollowsTreeConnector(t *testing.T) {
+	item := listItem{tree: true, depth: 1, conv: transcript.Conversation{SessionID: "example", Title: "Task", LastError: "429", Messages: []transcript.Message{{Role: "user", Text: "x"}}}}
+	m := initialModel([]listItem{item}, "", nil)
+	for _, selected := range []bool{false, true} {
+		got := ansi.Strip(m.sidebarRow(item, selected, 48)[0])
+		if !strings.HasPrefix(got, " ├!✻") || ansi.StringWidth(got) != 48 {
+			t.Errorf("error row %q", got)
+		}
+	}
+}

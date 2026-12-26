@@ -22,7 +22,7 @@ read_before: changing ^T P, realpane.go or borrow.go
 - Enter on it (`paneShown`) selects its pane, so keys go to Claude Code
 - a click on the list, band or header, or tmux's own keys, come back.
 - The band and header keepers (`--header`; the header's also `--summary`) read their tty raw with SGR mouse reports on (`keeperInput`) and hand whatever arrives to ccs's pane (`keeperAct`: `select-pane`, keys by `send-keys -H`, a left click on the summary row as ^X F; `splitMouse`, `sgrMouse`).
-- Beside a borrowed pane the list draws no divider, only a scrollbar's thumb.
+- Beside a borrowed pane the list draws no divider, only a scrollbar's thumb. `listColsFor` reserves a column each for the thumb and terminal margin to keep counts aligned with the default sidebar.
 - Not borrowed (`borrowTarget`), the pane going back first: a typed search, ^T J running (`orderTabsCmd` releases first), Codex, agy, subagent rows, sessions in an app or in the background, and panes not on ccs's tmux server or already in its window.
 - Putting it back: the next `Show`, `releaseBorrow` at exit, and the keeper (`RunPaneKeeper`, `keeperStep`), which swaps it home and exits once ccs's pane or pid has gone, and exits when the borrowed pane ended
 - `forgetGone` breaks a borrowed pane out to a window of its own when its keeper was killed.

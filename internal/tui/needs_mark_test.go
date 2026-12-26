@@ -44,7 +44,7 @@ func TestNeedsMergesMarkedPRs(t *testing.T) {
 	m, _ = key(m, spaceKey)
 	m = keyType(m, tea.KeyCtrlN)
 	m, _ = key(m, spaceKey)
-	if v := strip2(m.View()); len(m.prMarks) != 2 || !strings.Contains(v, "(2 marked)") || !strings.Contains(v, "›*✓") || !strings.Contains(v, "merge 2 marked") {
+	if v := strip2(m.View()); len(m.prMarks) != 2 || !strings.Contains(v, "(2 marked)") || !strings.Contains(v, "› * ✓") || !strings.Contains(v, "merge 2 marked") {
 		t.Fatalf("marks %v\n%s", m.prMarks, v)
 	}
 	m, cmd := chord(m, "m")

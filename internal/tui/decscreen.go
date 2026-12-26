@@ -442,11 +442,11 @@ func goAheadNote(n int) string {
 func (m model) decHints(width int) string {
 	s := m.decs
 	if s.chord {
-		return "\033[90m" + hints("B", "send it back", "O", "its link", keyEsc, "never mind") + "\033[0m"
+		return "\033[90m" + hints("B", "message session", "O", "its link", keyEsc, "never mind") + "\033[0m"
 	}
 	pairs := []string{keyEsc, "close"}
 	if s.cur < len(s.shown) {
-		pairs = append(pairs, keyEnter, "its session", "^X B", "send it back")
+		pairs = append(pairs, keyEnter, "its session", "^X B", "message session")
 		if s.shown[s.cur].Link != "" {
 			pairs = append(pairs, "^X O", "its link")
 		}

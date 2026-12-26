@@ -233,7 +233,7 @@ func (m model) backPopup() string {
 	b := m.back
 	w := max(min(m.width-4, 96), 20)
 	dim := func(s string) string { return "\033[90m" + s + "\033[0m" }
-	lines := []string{"\033[1msend it back\033[0m", ""}
+	lines := []string{"\033[1mmessage session\033[0m", ""}
 	for _, l := range wrapPlain(b.d.Title, w) {
 		lines = append(lines, l)
 	}

@@ -929,3 +929,16 @@ func TestPRScreenAgesAndOldestFirst(t *testing.T) {
 		t.Errorf("s again: %s", order())
 	}
 }
+
+func TestPRReviewHintsExplainChanges(t *testing.T) {
+	stubBoard(t, false)
+	stubPage(t)
+	m := openBoardKey(t, listModel(t))
+	for _, w := range []int{190, 80} {
+		m.width = w
+		h := strip2(m.prScreenHints())
+		if !strings.Contains(h, "x request changes") || ansi.StringWidth(h) >= w || w == 190 && !strings.Contains(h, "n show diff") {
+			t.Errorf("%d: %s", w, h)
+		}
+	}
+}

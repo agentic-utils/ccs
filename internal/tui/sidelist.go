@@ -82,13 +82,17 @@ func (l sideList) draw(top, width, rows int) []string {
 			line = " \033[90m─ " + l.sections[items[r+1]] + " ─\033[0m"
 		case i < 0: // the blank row before a heading
 		default:
-			first, second := l.lines(i, width-3) // the margin and the cursor's two columns
-			line = "  " + l.mark(i) + first
+			mark := l.mark(i)
+			if mark == "*" {
+				mark = " * "
+			}
+			first, second := l.lines(i, width-2-ansi.StringWidth(mark))
+			line = "  " + mark + first
 			if i == l.cur {
-				line = " ›" + l.mark(i) + first
+				line = " ›" + mark + first
 			}
 			if r > 0 && items[r-1] == i {
-				line = "   " + second
+				line = strings.Repeat(" ", 2+ansi.StringWidth(mark)) + second
 			}
 			if i == l.cur {
 				out = append(out, cursorFill(line, width, l.focused))

@@ -959,7 +959,7 @@ func (m model) prScreenHints() string {
 			} else if sc.descCut {
 				pairs = append(pairs, "d", "description")
 			}
-			pairs = append(pairs, "n", "files")
+			pairs = append(pairs, "n", "show diff")
 		}
 		if sc.pane {
 			if t, ok := m.selectedThread(); ok {
@@ -967,14 +967,17 @@ func (m model) prScreenHints() string {
 			} else {
 				pairs = append(pairs, "c", map[bool]string{true: "comment on line", false: "comment"}[m.prDiffView])
 			}
-			pairs = append(pairs, "a/x", "approve/changes", "^P/^N", "PR", "t", map[bool]string{true: "fold resolved", false: "resolved"}[sc.showResolved], "r", "refresh", keyEsc, "list")
+			pairs = append(pairs, "a", "approve", "x", "request changes", "^P/^N", "PR", "t", map[bool]string{true: "fold resolved", false: "resolved"}[sc.showResolved], "r", "refresh", keyEsc, "list")
 		} else {
-			pairs = append(pairs, "a/x/c", "review", "/", "filter")
+			pairs = append(pairs, "/", "filter", "a", "approve", "x", "request changes", "c", "comment")
 			if m.needs == nil { // what needs you is most pressing first, always
 				pairs = append(pairs, "s", map[bool]string{true: "usual order", false: "oldest first"}[m.prOldest])
 			}
 			pairs = append(pairs, "r", "refresh", keyEsc, "back")
 		}
+	}
+	if m.width < 110 && !sc.pane && !sc.filtering && !m.needsSession() && sc.sel != "" {
+		pairs = []string{keyTab, map[bool]string{true: "conversation", false: "diff"}[m.prDiffView], "a", "approve", "x", "request changes", "c", "comment", keyEsc, map[bool]string{true: "list", false: "back"}[sc.pane]}
 	}
 	own := "^G"
 	if m.needs != nil {

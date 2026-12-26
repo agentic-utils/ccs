@@ -22,7 +22,7 @@ func TestPRViewsAgreeOnTheOwner(t *testing.T) {
 		row, detail    string
 		needsNoSession bool
 	}{
-		{true, "boss, unclaimed", "nobody yet: boss opened it and is running, but hasn't claimed it", false},
+		{true, "boss (no owner)", "nobody yet: boss opened it and is running, but hasn't claimed it", false},
 		{false, "unowned, from boss", "nobody: boss opened it and isn't running", true},
 	} {
 		m.live = map[string]bool{"o": c.running}

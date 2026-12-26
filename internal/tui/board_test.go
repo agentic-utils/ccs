@@ -758,7 +758,7 @@ func TestPRScreenHelp(t *testing.T) {
 	m := openBoardKey(t, listModel(t))
 	m, _ = key(m, runes("?"))
 	v := strip2(m.View())
-	if !m.helpOpen || !strings.Contains(v, "the PR screen") || !strings.Contains(v, "flip between its conversation and its diff") {
+	if !m.helpOpen || !strings.Contains(v, "the PR screen") || !strings.Contains(v, "switch views or click the conversation and diff tabs") {
 		t.Errorf("the screen's keys:\n%s", v)
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})

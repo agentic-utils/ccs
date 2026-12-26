@@ -1667,7 +1667,14 @@ func defaultAuthor(author *string) error {
 		return nil
 	}
 	login, err := Login()
-	if err != nil || login == "" {
+	switch {
+	case errors.Is(err, exec.ErrNotFound):
+		return fmt.Errorf("install the GitHub CLI (gh) and make sure it is on PATH: %w", err)
+	case errors.Is(err, ErrUnreachable):
+		return fmt.Errorf("%w. Check your connection and retry", err)
+	case err == nil && login == "":
+		return errors.New("gh returned no username. Check gh auth status or pass --author")
+	case err != nil:
 		return fmt.Errorf("--author not given and gh can't say who you are (gh auth login?): %v", err)
 	}
 	*author = login

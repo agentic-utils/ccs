@@ -42,6 +42,7 @@ Download the binary from [releases](https://github.com/agentic-utils/ccs/release
 ## Requirements
 
 - [Claude Code](https://claude.ai/claude-code) - must be installed and used at least once
+- For live pull requests, install the [GitHub CLI](https://cli.github.com/) and sign in with `gh auth login`. You can search local conversations without it.
 
 
 ## Quick start
@@ -56,8 +57,8 @@ ccs -- --plan      # pass flags to claude when you resume
 Type to search; the preview shows the selected conversation. The keys you need first:
 
 - `↑/↓` - move through the list
-- `Enter` - resume the session, or go to its tab when it's already open
-- `Tab` - the next session that needs you (a question, a permission prompt, a finished reply)
+- `Enter` - resume a closed session. For an open Claude session, press Enter to type, then Enter on an empty message to visit its tab
+- `Tab` - the next session that needs you (a question, a permission prompt, a stuck session, an unread reply)
 - `Ctrl+Y` - everything that needs you, in one list to answer, reply to or merge from
 - `Ctrl+X` then a letter acts on the selected session; `Ctrl+T` then a letter opens a view, setting or tool
 - `?` - every key that works right now

@@ -12,6 +12,7 @@ import (
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/transcript"
+	"github.com/agentic-utils/ccs/internal/usage"
 )
 
 // The sessions page's needs-you list, which is ^Y's (needsyou.go: the same
@@ -182,11 +183,12 @@ func (s *server) needCards(k *serveLook) []needCard {
 
 // homeView is the sessions page.
 type homeView struct {
-	look    *serveLook
-	Needs   []needCard
-	PRNote  string    // how old the PRs are, when that matters
-	Away    *awayView // a time away worth a line
-	Buckets []bucketView
+	Allowances []string
+	look       *serveLook
+	Needs      []needCard
+	PRNote     string    // how old the PRs are, when that matters
+	Away       *awayView // a time away worth a line
+	Buckets    []bucketView
 }
 
 func (s *server) home(ctx context.Context) (homeView, error) {
@@ -195,6 +197,23 @@ func (s *server) home(ctx context.Context) (homeView, error) {
 		return homeView{}, err
 	}
 	v := homeView{look: k, Needs: s.needCards(k)}
+	var newest *transcript.CodexLimits
+	for _, c := range k.convs {
+		if r := c.CodexLimits; r != nil && (newest == nil || r.At.After(newest.At)) {
+			newest = r
+		}
+	}
+	v.Allowances = append(newest.Lines(k.now), transcript.GeminiUnknown)
+	if account := sessions.AccountKey(sessions.DefaultClaudeJSON()); account != "" {
+		if h := usage.Readings(account); len(h) > 0 {
+			r := h[len(h)-1]
+			for i, l := range []usage.Limit{r.Session, r.Week} {
+				if l.Resets.After(k.now) {
+					v.Allowances = append(v.Allowances, fmt.Sprintf("Claude %s · %.0f%% used · resets %s", []string{"5h", "week"}[i], l.Percent, l.Resets.Local().Format("Mon 15:04")))
+				}
+			}
+		}
+	}
 	above := map[string]bool{}
 	for _, n := range k.needs {
 		above[n.Key()] = true

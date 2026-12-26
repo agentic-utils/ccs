@@ -48,6 +48,7 @@ func (p UsagePeriod) key() string { return [...]string{"week", "window", "today"
 
 // UsageReport is where the use went.
 type UsageReport struct {
+	Codex   *transcript.CodexLimits
 	At      time.Time
 	ReadAt  time.Time                // when the transcripts were last added up
 	Limits  []UsageLimit             // the weekly limit, then the 5-hour one; none when ccs has no figures
@@ -529,12 +530,14 @@ func (r UsageReport) Find(name string) *UsageSession {
 var readUsage = usage.Read
 
 type usageJSON struct {
-	At       time.Time          `json:"at"`
-	ReadAt   time.Time          `json:"read_at"`
-	Note     string             `json:"note"`
-	Limits   []usageLimitJSON   `json:"limits"`
-	Periods  []usagePeriodJSON  `json:"periods"`
-	Sessions []usageSessionJSON `json:"sessions"`
+	Codex    *transcript.CodexLimits `json:"codex"`
+	Gemini   string                  `json:"gemini"`
+	At       time.Time               `json:"at"`
+	ReadAt   time.Time               `json:"read_at"`
+	Note     string                  `json:"note"`
+	Limits   []usageLimitJSON        `json:"limits"`
+	Periods  []usagePeriodJSON       `json:"periods"`
+	Sessions []usageSessionJSON      `json:"sessions"`
 }
 
 type usageLimitJSON struct {
@@ -569,7 +572,7 @@ const usageNote = "Estimates. own_percent and tree_percent are shares of the use
 
 func (r UsageReport) json(list []*UsageSession, p UsagePeriod) string {
 	round := func(f float64) float64 { return math.Round(f*10) / 10 }
-	out := usageJSON{At: r.At, ReadAt: r.ReadAt, Note: usageNote, Limits: []usageLimitJSON{}, Sessions: []usageSessionJSON{}}
+	out := usageJSON{Codex: r.Codex.Active(r.At), Gemini: transcript.GeminiUnknown, At: r.At, ReadAt: r.ReadAt, Note: usageNote, Limits: []usageLimitJSON{}, Sessions: []usageSessionJSON{}}
 	for _, l := range r.Limits {
 		j := usageLimitJSON{Limit: l.Period.key(), Percent: l.Percent, At: l.At, Ended: l.Over}
 		if !l.Resets.IsZero() {
@@ -605,6 +608,11 @@ func (r UsageReport) json(list []*UsageSession, p UsagePeriod) string {
 // text is the report to read: the limits, then the sessions of list.
 func (r UsageReport) text(list []*UsageSession, p UsagePeriod, tree bool, most int) string {
 	var b strings.Builder
+	for _, line := range r.Codex.Lines(r.At) {
+		fmt.Fprintln(&b, line)
+	}
+	fmt.Fprintln(&b, transcript.GeminiUnknown)
+	fmt.Fprintln(&b, "Claude")
 	for _, l := range r.Limits {
 		used, ahead := l.Text(r.At)
 		fmt.Fprintln(&b, strings.TrimSpace(used+". "+ahead))
@@ -655,7 +663,9 @@ func CurrentUsage(live map[string]sessions.LiveSession) (UsageReport, error) {
 	if err != nil {
 		return UsageReport{}, err
 	}
-	return BuildUsage(o), nil
+	r := BuildUsage(o)
+	r.Codex = transcript.RecentLimits(o.Now).Active(o.Now)
+	return r, nil
 }
 
 // below is s and every session under it.

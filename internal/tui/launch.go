@@ -199,7 +199,7 @@ func agentGlyph(id string) string {
 func (m model) agentRow() string {
 	parts := make([]string, len(m.launchAgents))
 	for i, a := range m.launchAgents {
-		label := a.label
+		label := a.label + " " + m.gauge(a, time.Now()).percent()
 		if i == m.launchAgentIdx {
 			label = "\033[1;4m" + label + "\033[0m"
 		} else {
@@ -223,6 +223,10 @@ func (m model) launchLine() string {
 		return "  " + m.agentRow() + "  " + where + hints("←/→", "agent", keyEnter, "next", keyEsc, "cancel") + "\033[0m"
 	}
 	a := m.launchAgentNow()
+	if m.gauge(a, time.Now()).p >= 100 {
+		where = "Allowance used up · " + where
+		a.label += " · allowance used up"
+	}
 	next := map[bool]string{true: "next", false: "start it"}[m.launchStep == 2]
 	short := hints(keyEnter, next, keyEsc, "cancel")
 	keys := []string{keyEnter, next, keyEsc, "cancel"}

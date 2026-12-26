@@ -162,6 +162,7 @@ label.field{display:block;margin:14px 0 6px;font-weight:600}
 </section>{{end}}
 
 {{define "triage"}}{{template "head" .}}
+{{range .Allowances}}<div>{{.}}</div>{{end}}
 {{with .Body.Away}}<a class="card" href="{{$.Base}}/away"><div class="top"><span class="name">{{if .Now}}While you've been away{{else}}While you were away{{end}}</span><span class="age">{{.Took}}</span></div><div class="reason">{{.Line}}</div></a>{{end}}
 <h2>Needs you{{if .Body.Needs}} · {{len .Body.Needs}}{{end}}</h2>
 {{range .Body.Needs}}{{template "needCard" (needArgs . $.Base)}}

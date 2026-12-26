@@ -305,7 +305,7 @@ func (m model) usageHead(width int) []string {
 			tabs = append(tabs, "\033[90m"+name+"\033[0m")
 		}
 	}
-	title, bar := "\033[1mClaude use\033[0m", strings.Join(tabs, "  ")
+	title, bar := "\033[1mAgent use · Claude\033[0m", strings.Join(tabs, "  ")
 	if gap := width - ansi.StringWidth(title) - ansi.StringWidth(bar); gap >= 2 {
 		title += strings.Repeat(" ", gap) + bar
 	} else {
@@ -331,28 +331,19 @@ func (m model) usageHead(width int) []string {
 	if u.loaded && len(u.report.Limits) == 0 {
 		out = append(out, wrapIndent("", "\033[90m", "No figures for the limits yet: ccs asks Claude for them each minute.", width)...)
 	}
-	if r := u.codex; r != nil {
-		now := time.Now()
-		for _, w := range r.Windows {
-			if w.Reset <= now.Unix() {
-				continue
-			}
-			span := fmt.Sprintf("%d min", w.Minutes)
-			if w.Minutes%1440 == 0 {
-				span = fmt.Sprintf("%dd", w.Minutes/1440)
-			} else if w.Minutes%60 == 0 {
-				span = fmt.Sprintf("%dh", w.Minutes/60)
-			}
-			line := fmt.Sprintf("Codex %s · %g%% used · resets %s · recorded %s", span, *w.Used, time.Unix(w.Reset, 0).Format("2 Jan 15:04"), r.At.Local().Format("2 Jan 15:04"))
-			out = append(out, ansi.Truncate(line, width, "…"))
-		}
+	r := u.codex
+	if x := u.report.Codex; x != nil && (r == nil || x.At.After(r.At)) {
+		r = x
 	}
-	what := "What used the most " + u.period.String() + ", as a rough share of the use ccs can see (not of the allowance):"
+	for _, line := range append(r.Lines(time.Now()), transcript.GeminiUnknown) {
+		out = append(out, ansi.Truncate(line, width, "…"))
+	}
+	what := "What used the most Claude allowance " + u.period.String() + ", as a rough share of the use ccs can see (not of the allowance):"
 	if u.codex != nil {
 		what = "Claude · " + what
 	}
 	if m.usageShort() {
-		what = "Most Claude use " + u.period.String() + ", a rough share of what ccs can see:"
+		what = "Most Agent use · Claude " + u.period.String() + ", a rough share of what ccs can see:"
 		return append(slices.DeleteFunc(out, func(l string) bool { return l == "" }), wrapIndent("", "\033[1m", what, width)...)
 	}
 	return append(append(append(out, ""), wrapIndent("", "", what, width)...), "")

@@ -2235,7 +2235,10 @@ type codexPayload struct {
 	} `json:"content"`
 	Info       *codexUsage `json:"info"`
 	RateLimits *struct {
-		PlanType  string          `json:"plan_type"`
+		PlanType string `json:"plan_type"`
+		Credits  *struct {
+			Balance json.RawMessage `json:"balance"`
+		} `json:"credits"`
 		ID        string          `json:"limit_id"`
 		Primary   json.RawMessage `json:"primary"`
 		Secondary json.RawMessage `json:"secondary"`
@@ -2371,8 +2374,8 @@ func parseCodexUncached(path string, info os.FileInfo) (*Conversation, error) {
 		ts := rec.Timestamp
 		if rec.Type == "event_msg" && p.Type == "token_count" && p.RateLimits != nil {
 			notePlan(conv, p.RateLimits.PlanType) // with or without info
-			if r := p.RateLimits; r.ID == "codex" {
-				conv.noteCodexLimits(ts, r.Primary, r.Secondary)
+			if r := p.RateLimits; r.ID == "codex" || r.ID == "" {
+				conv.recordLimits(ts, &p)
 			}
 		}
 		switch {
@@ -3905,8 +3908,10 @@ func apiErrorText(status int, err, kind string) string {
 
 // CodexLimits is a snapshot shared across sessions, never a per-session charge.
 type CodexLimits struct {
-	At      time.Time
-	Windows []CodexWindow
+	Plan    string        `json:"plan_type,omitempty"`
+	Credits *float64      `json:"credits,omitempty"`
+	At      time.Time     `json:"at"`
+	Windows []CodexWindow `json:"windows"`
 }
 
 type CodexWindow struct {

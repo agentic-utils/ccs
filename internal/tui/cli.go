@@ -152,7 +152,7 @@ Usage: ccs [filter] [-- claude-flags...]
                             --triage: each in one bucket (waiting_on_user, working, waiting_on_external,
                             done, stalled, idle) with why, its open PRs and next wake-up
        ccs usage [--period week|window|today] [--trees] [--session NAME] [--json]
-                            Where your Claude allowance goes: how full the weekly and 5-hour limits are,
+                            Agent usage, including recorded Codex limits and Claude estimates,
                             whether they last, and which sessions used the most (an estimate)
        ccs wait-until <time> [why]
                             Mark the session running it as waiting on purpose until a time (90m, 2h, 3d,

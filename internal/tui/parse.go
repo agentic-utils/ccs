@@ -202,6 +202,7 @@ func (m *model) applyRefresh(msg refreshMsg) {
 		}
 	}
 	m.items = msg.items
+	m.readings = readingsOf(m.items)
 	m.listGen++
 	m.hits = &hitCounter{byID: make(map[string]int)}
 	if !m.preview.keepsFor(selectedID, msg.items) {

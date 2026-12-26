@@ -1011,7 +1011,7 @@ func TestLinksPopup(t *testing.T) {
 	if _, cmd = key(m, tea.KeyMsg{Type: tea.KeyEnter}); cmd != nil {
 		t.Error("enter with nothing matching opens nothing")
 	}
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlO}) // closes it, filter and all
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlO})
 	if v := strip2(m.View()); !m.linksOpen || !strings.Contains(v, "release notes") {
 		t.Errorf("reopening starts with an empty filter:\n%s", v)

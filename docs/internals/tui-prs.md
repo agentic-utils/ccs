@@ -17,7 +17,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 - the children's done PRs aren't listed.
 - Tab / Shift+Tab (`stepTab`, wrapping), ←/→ while the filter is empty, and a click on the tab row (`tabRow`, `tabAt`, `linksTabRow`) switch.
 - Its size is every tab's: the screen's width less a column either side, up to `linksMaxWidth` (120) of text, and as many rows as the screen has less one above and below, with no blank rows inside the border but one either side of the rows (`linksPadTop`, `linksPadLeft`, `linksFilterRow`, `linksListRow`, which the mouse reads too).
-- ^O, Esc or a click outside close it.
+- ^O or a click outside closes it, as Esc does once the tab's filter is empty: with one typed, Esc clears it first (`clearLinksFilter`, the cursor staying on its row), and `popHints` says which.
 - The tab row shows each tab's count (`tabLabel`: the PRs tab's open PRs GitHub has answered for, `prOpenCount`, a list's `listTabCount`) and the cursor's place (`rowPlace`, 3/25) on every tab.
 - `rowPlace` counts what the tab's count does: the finished rows are apart (`1/4 finished`), and the `N finished` line has no place.
 - PR actions (`practions.go`): on a PR row (`prRow`), the popup's own ^X chord (`popChord`; ccs's chords don't start while a popup is open) then M, D or C (see 1) acts as the user through `prActRun` (see 2).
@@ -63,7 +63,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 ## The ^O popup's link tabs
 
 - `visibleLinks()` / `linkTabBody()` - a link tab of the ^O popup: collects the OSC 8 targets in the preview as drawn (top to bottom, each once; a link split word by word or across lines is joined back into its text), listed in the popup, which owns the keyboard (see 1).
-  - (1) ↑↓ ^P/N, enter opens and leaves it open, ^O/esc close
+  - (1) ↑↓ ^P/N, enter opens and leaves it open, ^O closes, esc too once the filter is empty
     - the mouse is a shortcut for those keys (see a): the wheel moves the cursor one row a notch as ↑/↓ do (`moveLinks`), the view (`linksTop`) following only once it reaches an edge, as the session list's keys move the selection, a click on a link opens it as Enter does (`openLinkAt`), one on the scrollbar scrolls there (`scrollLinksTo`, the cursor kept in view), one in the filter box puts its cursor there, and one outside the popup closes it
       - (a) `linksMouse`, hit-tested against `linksView`, the layout `linksPopup` draws from, at `overlayOrigin`, where `overlayCentre` puts it
     - typing goes to its filter box, `linksInput`, an `editKey` box like the others, and `linksShown` keeps the links whose text as shown or address matches by the search's word rule, so a PR's status is searchable
@@ -163,7 +163,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 - Marks are `m.prMarks` (by address; dropped by `closePopup`, unless ^Y is open under it, `closePRScreen`, `closeNeeds`, `y`, and `takeActInfo` once a PR has ended), set only by a key: ^O Space on an empty filter or ^X Space (`markPR`: `github.MergeReady`, ready whatever ccs depends says; a note says why not), ^X A (`markAllReady` over `markRows`, the rows shown whose Status is ready; none left to mark unmarks every PR, hidden ones too, and says so in a note)
 - the PR screen Space on the list (`m` too, and in the pane, where Space scrolls) and ^X A (`M` still works, unlisted).
 - `hiddenMarks` is the marks a filter hides. They are never merged: `startBatch` leaves them out and the question lists them so, or, with nothing else marked, only a note says so. `y` leaves them marked
-- `markCell` draws `*` in the column after the cursor's, `markedText` the count in the tab label and the screen's title, `markHints` the line over `prActHints` (which leaves M out while there are marks).
+- `markCell` draws `*` in the column after the cursor's, `markedText` the count in the tab label and the screen's title, `markHints` the line over `prActHints` (which leaves M out while there are marks), naming the key that marks right now: `^X space` in ^O with a filter typed, `m` in the PR screen's pane.
 - ^X M with marks (`prPopKey`, `startBatch`; refused while a PR action runs) opens `m.prBatch`, a popup over either (last in `overPopups`; `batchKey` owns the keyboard, ahead of the palette), in four phases: planning (`prPlanMerges`, off the UI goroutine, stubbed in tests; Esc drops it, and a plan for a closed popup is ignored), asking (see 1), running (see 2) and done (the results until Enter/Esc, behind the same grace).
   - (1) `batchText` lists each PR's name, base and title, wrapped, never cut
     - y counts only `updateKeyGrace` after `shown` and once `batchLayout.atEnd`, else it scrolls on

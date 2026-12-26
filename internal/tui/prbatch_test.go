@@ -166,6 +166,48 @@ func TestMarkingReadyPRs(t *testing.T) {
 	}
 }
 
+func TestOverviewHintsWithAFilterTyped(t *testing.T) {
+	m := openPop(batchModel(t))
+	if v := strip2(m.View()); !strings.Contains(v, "space mark") || strings.Contains(v, "^X space mark") || !strings.Contains(v, "^O/esc close") {
+		t.Fatalf("with no filter, space marks and esc closes:\n%s", v)
+	}
+	m = listType(m, "another")
+	v := strip2(m.View())
+	if !strings.Contains(v, "^X space mark") || !strings.Contains(v, "esc clear filter  ^O close") {
+		t.Fatalf("with a filter, the hints name the keys that work:\n%s", v)
+	}
+	m, _ = chord(m, " ")
+	if v := strip2(m.View()); !m.prMarks[batchTwo] || !strings.Contains(v, "^X space unmark") {
+		t.Fatalf("and they do:\n%s", v)
+	}
+	mid, _ := key(m, tea.KeyMsg{Type: tea.KeyCtrlX})
+	if v := strip2(mid.View()); !strings.Contains(v, "space unmark") || strings.Contains(v, "^X space") {
+		t.Errorf("after ^X, the rest of the chord alone:\n%s", v)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if !m.linksOpen || m.linksInput.Value() != "" || m.prRow() != batchTwo || !m.prMarks[batchTwo] {
+		t.Fatalf("esc clears the filter, keeping the row and its mark: open %v, %q on %q", m.linksOpen, m.linksInput.Value(), m.prRow())
+	}
+	if m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc}); m.linksOpen {
+		t.Error("esc again closes the popup")
+	}
+}
+
+func TestEscClearsAListsFilterFirst(t *testing.T) {
+	m := openPop(batchModel(t))
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyTab})
+	if !isListTab(m.linksTab) {
+		t.Fatalf("on %s, not a list", m.linksTab)
+	}
+	m = listType(m, "nothing like it")
+	if m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc}); !m.linksOpen || m.linksInput.Value() != "" {
+		t.Error("esc clears a list's filter too")
+	}
+	if m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc}); m.linksOpen {
+		t.Error("then closes the popup")
+	}
+}
+
 func TestMarkingOnThePRScreen(t *testing.T) {
 	stubBoard(t, true)
 	stubPage(t)

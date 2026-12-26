@@ -131,6 +131,7 @@ func TestListPopupIsViewOnly(t *testing.T) {
 	if m.keyboardBox() != &m.linksInput || !strings.HasPrefix(m.linksInput.Value(), "a edynx") {
 		t.Errorf("a list tab's keys go to its filter box: %q", m.linksInput.Value())
 	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc}) // clears the filter
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
 	if m.listPop != nil || m.linksOpen {
 		t.Fatal("esc closes the popup")

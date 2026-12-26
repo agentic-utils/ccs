@@ -227,7 +227,11 @@ func (m model) popKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	switch k {
 	case "esc":
-		m.closePopup()
+		if m.linksInput.Value() == "" {
+			m.closePopup()
+			break
+		}
+		m.clearLinksFilter()
 	case "up", "ctrl+p", "down", "ctrl+n":
 		down := k == "down" || k == "ctrl+n"
 		switch {
@@ -287,6 +291,24 @@ func (m model) popKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 	return m, nil
+}
+
+// clearLinksFilter empties the tab's filter, the cursor staying on its row
+// while that is still listed.
+func (m *model) clearLinksFilter() {
+	was, shown := linkItem{}, m.linksShown()
+	if m.linksCursor < len(shown) {
+		was = shown[max(m.linksCursor, 0)]
+	}
+	m.linksInput.SetValue("")
+	at := slices.IndexFunc(m.linksShown(), func(l linkItem) bool {
+		return l.url == was.url && l.text == was.text && l.from == was.from && l.item == was.item && l.dec == was.dec
+	})
+	if at < 0 {
+		m.linksNavigating = false
+	}
+	m.linksCursor, m.linksSub = max(at, 0), 0
+	m.linksTop = m.linksView().start
 }
 
 // tabLabel is how tab t reads in the tab row: its name and how many it
@@ -387,6 +409,9 @@ func (m model) linksPopup() string {
 func (m model) popHints(pairs ...string) string {
 	if len(m.popTabs()) > 1 {
 		pairs = append(pairs, keyTab, "next tab")
+	}
+	if m.linksInput.Value() != "" {
+		return "\033[90m" + hints(append(pairs, keyEsc, "clear filter", "^O", "close")...) + "\033[0m"
 	}
 	return "\033[90m" + hints(append(pairs, "^O/"+keyEsc, "close")...) + "\033[0m"
 }

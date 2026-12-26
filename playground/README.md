@@ -37,3 +37,14 @@ The practice copy passes this port to ccs. If another process owns it, choose a 
 
 Use `up --agents` to add five Codex and five agy windows. Each has an idle, busy, long, question and finished example. Type a line in a practice agent window to finish a turn. These stand-ins only write transcripts. They do not run tools.
 Claude windows also receive wrapped messages on private sockets. Check the parent window for notices.
+
+### Practice scenarios
+
+Use the same `--copy` throughout. Add these options to `up` as needed.
+
+- `--heavy` adds 2,300 old conversations including a file over 200 MB. Use `--empty` separately for first use.
+- `--offline` makes practice GitHub unreachable. `--refuse 30` refuses calls for 30 seconds instead. CCS may wait longer before retrying.
+- `--accounts` adds two fake cswap slots, 1 and 2. `--away` starts with a twelve-hour absence and three outcomes.
+
+While looking at the PR, run `python3 play.py --copy demo merged 'example/web#214'` to simulate another reviewer merging it.
+Use `python3 play.py --copy demo crash` after a populated start to lose that copy's terminal server and start CCS again. Run `prove` again before accepting the reopen offer.

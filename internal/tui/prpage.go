@@ -120,8 +120,14 @@ func (m model) buildPage(width int, page github.PRPage, busy bool) *prPageCache 
 		title = r.Title
 	}
 	if title := transcript.CleanText(title); title != "" {
-		for _, l := range wrapPlain(title, width-2) {
-			c.title = append(c.title, " \033[1m"+l+"\033[0m")
+		pieces := wrapPlain(title, width-2)
+		spaced := softBreaks(title, pieces)
+		for i, l := range pieces {
+			l = gutter(" ", "\033[1m"+l+"\033[0m")
+			if i > 0 {
+				l = softMark(spaced[i]) + l
+			}
+			c.title = append(c.title, l)
 		}
 	}
 	var cells, rest []factCell
@@ -148,10 +154,10 @@ func (m model) buildPage(width int, page github.PRPage, busy bool) *prPageCache 
 	}
 	c.url = page.URL
 	if strings.TrimSpace(page.Body) == "" {
-		c.desc = []string{" \033[90mno description\033[0m"}
+		c.desc = []string{gutter(" ", "\033[90mno description\033[0m")}
 	} else {
-		for _, l := range renderBody(page.Body, "", width-2) {
-			c.desc = append(c.desc, " "+l)
+		for _, l := range bodyLines(page.Body, "", width-2) {
+			c.desc = append(c.desc, underGutter(" ", l))
 		}
 	}
 	m.drawActivity(c, page, width)
@@ -180,12 +186,16 @@ func factLines(cells []factCell, w int) []string {
 			continue
 		}
 		if !fits(c) {
-			for _, l := range c.lines(w) {
-				out = append(out, " "+l)
+			for j, l := range c.lines(w) {
+				l = gutter(" ", l)
+				if j > 0 { // the same fact, wrapped
+					l = softMark(true) + l
+				}
+				out = append(out, l)
 			}
 			continue
 		}
-		row := " " + c.lines(col)[0]
+		row := gutter(" ", c.lines(col)[0])
 		for j := i + 1; j < len(cells); j++ {
 			if !done[j] && fits(cells[j]) {
 				done[j] = true
@@ -217,11 +227,11 @@ func (v prPageView) top() int { return len(v.head) + v.descRows + v.gap }
 // inTop says whether row is in the top section, not the activity's.
 func (v prPageView) inTop(row int) bool { return v.actHead == "" || row < v.top() }
 
-// at is the line shown on row, "" for a blank one.
+// at is the line shown on row, as drawn, "" for a blank one.
 func (v prPageView) at(row int) string {
 	pick := func(lines []string, i int) string {
 		if i >= 0 && i < len(lines) {
-			return lines[i]
+			return cleanLine(lines[i])
 		}
 		return ""
 	}
@@ -253,7 +263,9 @@ func (v prPageView) lines(width int) []string {
 			out = append(out, l)
 		}
 	}
-	out = append(out, v.head...)
+	for i := range v.head {
+		out = append(out, v.at(i))
+	}
 	section(len(v.head), len(v.desc), v.descAt, v.descRows)
 	for i := 0; i < v.gap; i++ {
 		out = append(out, "")
@@ -296,7 +308,7 @@ func (m model) pageView(width, rows int) prPageView {
 		if all {
 			return c.facts, c.desc
 		}
-		desc = append(slices.Clone(c.desc), "", " \033[90mdetails\033[0m")
+		desc = append(slices.Clone(c.desc), "", gutter(" ", "\033[90mdetails\033[0m"))
 		if len(c.title) > len(title) { // cut above
 			desc = append(desc, c.title...)
 		}
@@ -473,13 +485,13 @@ func (m model) drawActivity(c *prPageCache, p github.PRPage, width int) {
 	var es []actEntry
 	body := func(text, pad string) []string {
 		var out []string
-		for _, l := range renderBody(text, "", max(width-len(pad)-1, 10)) {
-			out = append(out, pad+l)
+		for _, l := range bodyLines(text, "", max(width-len(pad)-1, 10)) {
+			out = append(out, underGutter(pad, l))
 		}
 		return out
 	}
 	head := func(glyph, colour, who, what, at string) string {
-		s := " " + colour + glyph + "\033[0m \033[1m" + who + "\033[0m"
+		s := gutter(" "+colour+glyph+"\033[0m ", "\033[1m"+who+"\033[0m")
 		if what != "" {
 			s += " " + colour + what + "\033[0m"
 		}
@@ -528,10 +540,10 @@ func (m model) drawActivity(c *prPageCache, p github.PRPage, width int) {
 		what string
 	}{{p.MoreComments, "comment"}, {p.MoreReviews, "review"}, {p.MoreThreads, "thread"}} {
 		if more.n > 0 {
-			c.act = append(c.act, fmt.Sprintf(" \033[90m%s on GitHub: ^X O opens it\033[0m", strings.Replace(plural(more.n, more.what), " ", " older ", 1)))
+			c.act = append(c.act, fmt.Sprintf(gutter(" ", "\033[90m%s on GitHub: ^X O opens it\033[0m"), strings.Replace(plural(more.n, more.what), " ", " older ", 1)))
 		}
 	}
 	if len(es) == 0 {
-		c.act = append(c.act, " \033[90mnothing said yet\033[0m")
+		c.act = append(c.act, gutter(" ", "\033[90mnothing said yet\033[0m"))
 	}
 }

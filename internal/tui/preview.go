@@ -836,11 +836,12 @@ func buildPreviewLines(conv transcript.Conversation, query string, width int) []
 const (
 	softSpace = '\x1e'
 	softJoin  = '\x1f'
+	softCut   = '\x1c' // code cut anywhere (wrapCode): joined with every space it has
 )
 
 // splitMark is l without its soft-wrap mark, and the mark (0 on a line of its own).
 func splitMark(l string) (string, byte) {
-	if len(l) > 0 && (l[0] == softSpace || l[0] == softJoin) {
+	if len(l) > 0 && (l[0] == softSpace || l[0] == softJoin || l[0] == softCut) {
 		return l[1:], l[0]
 	}
 	return l, 0
@@ -2659,12 +2660,12 @@ func (m model) renderPreview(item listItem, height int) string {
 		if start+i == onHit { // reversed, so it stands out from the others without colour too
 			visibleMsgLines[i] = strings.Replace(visibleMsgLines[i], "▶", "\033[7m▶\033[27m", 1)
 		}
-		if a, b, ok := m.sel.selCols(start + i); ok && !m.sel.header {
+		if a, b, ok := m.sel.selCols(start + i); ok && m.sel.part == selMessages {
 			visibleMsgLines[i] = highlightLine(visibleMsgLines[i], a, b)
 		}
 	}
 	for i := range header {
-		if a, b, ok := m.sel.selCols(i); ok && m.sel.header {
+		if a, b, ok := m.sel.selCols(i); ok && m.sel.part == selDetails {
 			header[i] = highlightLine(header[i], a, b)
 		}
 	}

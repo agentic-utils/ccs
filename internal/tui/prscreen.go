@@ -196,6 +196,7 @@ func (m *model) selectPR(u string) tea.Cmd {
 		return nil
 	}
 	sc.sel, sc.want = u, ""
+	m.sel = previewSel{}
 	sc.diffScroll, sc.diffCur, sc.threadFlips, sc.wantThread = 0, 0, nil, false
 	sc.pageTop()
 	if u == "" {
@@ -1051,7 +1052,8 @@ func (m model) prRightPane(width, rows int) []string {
 		return []string{" " + ansi.Truncate(m.prViewTabs()+" "+s, width-2, "…") + "\033[0m"}
 	}
 	if !m.prDiffView {
-		return append(append(heading(m.pageHeading()), m.pageView(width, body).lines(width)...), box...)
+		out := append(heading(m.pageHeading()), m.pageView(width, body).lines(width)...)
+		return append(m.drawPRSel(out), box...)
 	}
 	out := heading(m.diffHeading())
 	lines, _, _ := m.diffLines(width)
@@ -1073,7 +1075,7 @@ func (m model) prRightPane(width, rows int) []string {
 		out = append(out, line)
 	}
 	for i := scroll; i < len(lines) && len(out) <= body; i++ {
-		line := lines[i]
+		line := cleanLine(lines[i])
 		if sc.pane && i == sc.diffCur { // the cursor: what c comments on
 			line = "\033[1;33m▌\033[0m" + ansi.TruncateLeft(line, 1, "")
 		}
@@ -1085,7 +1087,7 @@ func (m model) prRightPane(width, rows int) []string {
 		}
 	}
 	if under < 0 {
-		out = append(out, box...)
+		out = append(m.drawPRSel(out), box...)
 	}
 	return out
 }
@@ -1275,12 +1277,22 @@ func hunkStart(h string) (int, int) {
 // on a list row selects it as ↑↓ would (giving the list the keys), and a
 // click on the right pane gives it the keys as Enter would. The divider is the
 // list's scrollbar: the wheel over it moves the list, as on the main list, and
-// a click on it does nothing. A selection
+// a click on it does nothing. A drag over the right pane selects its text and
+// copies it, as over a conversation. A selection
 // moved here starts its rest from Update (settle).
 func (m model) prScreenMouse(msg tea.MouseMsg) model {
+	if m.sel.pressed {
+		switch msg.Action {
+		case tea.MouseActionMotion:
+			return m.selectDrag(msg)
+		case tea.MouseActionRelease:
+			return m.selectRelease()
+		}
+	}
 	if msg.Action != tea.MouseActionPress {
 		return m
 	}
+	m.sel = previewSel{} // any click or scroll clears a selection
 	sc := m.prScr
 	lw := m.prListWidth()
 	up := msg.Button == tea.MouseButtonWheelUp
@@ -1304,10 +1316,9 @@ func (m model) prScreenMouse(msg tea.MouseMsg) model {
 		if msg.Y < 2 || msg.X == lw {
 			return m
 		}
-		if msg.X > lw {
+		if msg.X > lw { // a click or a drag, known once the button comes up (selection.go)
 			if sc.sel != "" {
-				sc.pane = true
-				m.clickPRPane(msg.X-lw-1, msg.Y-sideHead)
+				m.sel = previewSel{pressed: true, pr: true, px: msg.X, py: msg.Y}
 			}
 			return m
 		}
@@ -1325,12 +1336,17 @@ func (m model) prScreenMouse(msg tea.MouseMsg) model {
 	return m
 }
 
-// clickPRPane is a click on column x of row of the right pane, its heading
-// 0: on a link it opens it, the diff's cursor goes to the line there, and a
-// resolved thread's own line shows or folds them, as t does, staying under
-// the pointer.
-func (m *model) clickPRPane(x, row int) {
+// clickPRPane is a click on the right pane at screen cell (x, y): it gives
+// the pane the keys, and on a link opens it, in the diff puts the cursor on
+// the line there, and on a resolved thread's own line shows or folds them, as
+// t does, staying under the pointer.
+func (m *model) clickPRPane(x, y int) {
 	sc := m.prScr
+	if sc == nil || sc.sel == "" {
+		return
+	}
+	sc.pane = true
+	x, row := x-m.prListWidth()-1, y-sideHead // row 0 is the pane's heading
 	if row < 1 || row > m.prBodyRows() {
 		return
 	}
@@ -1343,7 +1359,7 @@ func (m *model) clickPRPane(x, row int) {
 			return
 		}
 		sc.diffCur = at
-		line = lines[at]
+		line = cleanLine(lines[at])
 	} else {
 		v := m.pageView(m.prPaneWidth(), m.prBodyRows())
 		line, anchor = v.at(row-1), row-1-v.top()-1
@@ -1397,6 +1413,7 @@ func (m model) prScreenShortcuts() [][2]string {
 	}
 	if !sc.filtering {
 		out = append(out, [2]string{"", "reading the selected PR, from the list or the pane"})
+		add("drag", "copy text from the PR conversation or diff on release")
 		add(keyTab, "flip between its conversation and its diff")
 		if sc.pane {
 			add("space b", "a page down / up")

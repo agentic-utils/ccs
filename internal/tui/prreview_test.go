@@ -287,3 +287,34 @@ func TestReviewThreadKeys(t *testing.T) {
 		t.Fatal(*posts)
 	}
 }
+
+func TestReviewQuotedReply(t *testing.T) {
+	stubBoard(t, false)
+	stubPage(t)
+	posts := stubReview(t, errors.New("offline"))
+	m := openBoardKey(t, listModel(t))
+	sc := m.prScr
+	sc.pane = true
+	m.pageParts(m.prPaneWidth())
+	m, _ = key(m, runes("c"))
+	m = listType(m, "Thank you")
+	if v := strip2(m.View()); !strings.Contains(v, "> Ship it.") || !strings.Contains(v, "@carol") {
+		t.Fatal("missing quote preview")
+	}
+	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	m = runAll(t, m, cmd)
+	if len(*posts) != 1 || (*posts)[0].Body != "> Ship it.\n\n@carol Thank you" || (*posts)[0].Kind != github.ReviewComment {
+		t.Fatal(*posts)
+	}
+	sc.actCur = sc.cache.starts[2]
+	m, _ = key(m, runes("c"))
+	if sc.review.box.Value() != "" || !strings.Contains(strip2(m.View()), "> Looks handy.") {
+		t.Fatal("comment reused another draft")
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	sc.actCur = 0
+	m, _ = key(m, runes("c"))
+	if sc.review.box.Value() != "Thank you" {
+		t.Fatal("failed reply lost")
+	}
+}

@@ -964,6 +964,8 @@ func (m model) prScreenHints() string {
 		if sc.pane {
 			if t, ok := m.selectedThread(); ok {
 				pairs = append([]string{"c", "reply", "R", map[bool]string{true: "reopen", false: "resolve"}[t.Resolved]}, pairs...)
+			} else if a := m.selectedActivity(); a.author != "" && strings.TrimSpace(a.body) != "" {
+				pairs = append([]string{"c", "quote and reply"}, pairs...)
 			} else {
 				pairs = append(pairs, "c", map[bool]string{true: "comment on line", false: "comment"}[m.prDiffView])
 			}
@@ -1468,7 +1470,7 @@ func (m model) prScreenShortcuts() [][2]string {
 		out = append(out, [2]string{"", "reviewing it, as you on GitHub (a box opens; enter sends it, esc drops it)"})
 		add("a", "approve it, with a note if you type one; enter asks y/n first")
 		add("x", "request changes: type why")
-		add("c", "reply on a thread, comment on a code line or comment on the PR from the list")
+		add("c", "reply on a thread, quote a comment or review, comment on code or comment from the list")
 		add("R", "resolve or reopen the selected thread (^Z undoes it)")
 	}
 	out = append(out, [2]string{"", "the selected PR"})

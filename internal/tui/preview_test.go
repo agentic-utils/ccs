@@ -1988,3 +1988,37 @@ func TestSummaryKeepsTheName(t *testing.T) {
 		t.Errorf("too narrow for the name, the details have it: %q\n%s", first, rest)
 	}
 }
+
+func TestPreviewHitReuse(t *testing.T) {
+	c := &previewCache{lines: []string{"▶ first", "second"}}
+	first := c.hitsIn(c.lines)
+	again := c.hitsIn(c.lines)
+	if !slices.Equal(first, []int{0}) || &first[0] != &again[0] {
+		t.Fatal("expected shared hit positions")
+	}
+	other := []string{"first", "▶ second"}
+	if !slices.Equal(c.hitsIn(other), []int{1}) {
+		t.Fatal("unrelated lines used cached hits")
+	}
+	c.drop("")
+	c.lines = other
+	if !slices.Equal(c.hitsIn(other), []int{1}) {
+		t.Fatal("stale hits after drop")
+	}
+}
+
+func BenchmarkPreviewHitReuse(b *testing.B) {
+	c := &previewCache{lines: make([]string, 2000000)}
+	for i := range c.lines {
+		c.lines[i] = "     sample"
+		if i%164 == 0 {
+			c.lines[i] = "▶ sample"
+		}
+	}
+	c.hitsIn(c.lines)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		c.hitsIn(c.lines)
+	}
+}

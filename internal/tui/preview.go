@@ -39,6 +39,8 @@ type previewCache struct {
 	// worked out once per build; promptsOK says it has been.
 	prompts   []int
 	promptsOK bool
+	hits      []int
+	hitsOK    bool
 	// resume is where the last build without a search left off, so a
 	// conversation that only grew is drawn from there (canResume) instead
 	// of again from the start: a big busy session adds a message or tool
@@ -108,7 +110,7 @@ func (c *previewCache) drop(id string) {
 		return
 	}
 	c.key, c.lines, c.stamps, c.resume = previewKey{}, nil, nil, nil
-	c.prompts, c.promptsOK = nil, false
+	c.resetIndexes()
 	c.recent = slices.DeleteFunc(c.recent, func(r *previewResume) bool { return r.id == id })
 	c.building = previewKey{}
 	c.gen++
@@ -331,7 +333,7 @@ func (m *model) seekHit() {
 		return
 	}
 	m.hitSought = key
-	hits := hitLinesIn(lines)
+	hits := m.preview.hitsIn(lines)
 	m.hitCur = len(hits) - 1
 	if len(hits) == 0 || m.previewScroll != 0 {
 		return
@@ -414,7 +416,7 @@ func (m *model) applyPreviewBuilt(b previewBuilt) {
 	}
 	c.setResume(nil, b.resume)
 	c.key, c.lines, c.stamps = b.key, b.lines, b.stamps
-	c.prompts, c.promptsOK = nil, false
+	c.resetIndexes()
 }
 
 // queuedShown is what conv's queue holds now: only while it runs mid-turn
@@ -488,7 +490,7 @@ func cachedPreviewNeed(c *previewCache, conv transcript.Conversation, query stri
 		if from == nil && next != nil && start > 0 {
 			next.above = aboveGuess(len(next.lines), start, len(conv.Messages)-start)
 		}
-		c.prompts, c.promptsOK = nil, false
+		c.resetIndexes()
 		c.key = key
 		c.setResume(from, next)
 	}
@@ -570,7 +572,7 @@ func (c *previewCache) prependPreview(conv transcript.Conversation, width, need 
 		}
 		var next *previewResume
 		c.lines, c.stamps, next = buildPreviewFrom(conv, "", width, joined) // nothing new: the tail again
-		c.prompts, c.promptsOK = nil, false
+		c.resetIndexes()
 		c.resume = next
 	}
 }
@@ -1375,6 +1377,22 @@ func carryStyles(lines []string) []string {
 	return lines
 }
 
+func (c *previewCache) resetIndexes() {
+	c.prompts, c.promptsOK = nil, false
+	c.hits, c.hitsOK = nil, false
+}
+
+// hitsIn shares the index across redraws and jumps, including empty results.
+func (c *previewCache) hitsIn(lines []string) []int {
+	if c == nil || len(lines) == 0 || len(c.lines) != len(lines) || &c.lines[0] != &lines[0] {
+		return hitLinesIn(lines)
+	}
+	if !c.hitsOK {
+		c.hits, c.hitsOK = hitLinesIn(lines), true
+	}
+	return c.hits
+}
+
 // hitLinesIn returns the preview line indexes of search matches: the lines
 // buildPreviewLines marks with ▶ (headers and one-line notes, never body text,
 // which is always indented).
@@ -1388,7 +1406,7 @@ func hitLinesIn(lines []string) []int {
 	return hits
 }
 
-// skipLeadingANSI is l after the escape codes it starts with. Every frame
+// skipLeadingANSI is l after the escape codes it starts with. Each build
 // checks every preview line, so it looks only at the start, never the whole
 // line.
 func skipLeadingANSI(l string) string {
@@ -1402,7 +1420,7 @@ func skipLeadingANSI(l string) string {
 	return l
 }
 
-func (m model) hitLines() []int { return hitLinesIn(m.previewLines()) }
+func (m model) hitLines() []int { return m.preview.hitsIn(m.previewLines()) }
 
 // currentHit is which of hits (their lines) ^] and ^\ step from, with lines
 // [start, end) on screen: the one last stepped to or sought, or, scrolled
@@ -1425,7 +1443,7 @@ func (m *model) jumpHit(next bool) {
 		return
 	}
 	lines := m.previewLines()
-	hits := hitLinesIn(lines)
+	hits := m.preview.hitsIn(lines)
 	if len(hits) == 0 {
 		return
 	}
@@ -2601,7 +2619,7 @@ func (m model) renderPreview(item listItem, height int) string {
 	// While searching, where the view is among this conversation's hits.
 	var hits []int
 	if query != "" { // every frame: skip the scan when there can be no hits
-		hits = hitLinesIn(msgLines)
+		hits = m.preview.hitsIn(msgLines)
 	}
 	onHit := -1 // the current one's line
 	if len(hits) > 0 {

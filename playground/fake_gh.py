@@ -72,7 +72,7 @@ def node(key):
     if not p:
         return None
     checks = [{"name": "test", "conclusion": "SUCCESS" if p["rollup"] != "PENDING" else ""}]
-    checks += [{"name": f, "conclusion": "FAILURE"} for f in p["failed"]]
+    checks += [{"name": f, "conclusion": "FAILURE", "detailsUrl": "https://example.test/jobs/42"} for f in p["failed"]]
     return {
         "number": p["number"], "title": p["title"], "state": p["state"], "isDraft": p["draft"], "url": p["url"],
         "mergeStateStatus": "DRAFT" if p["draft"] else p["merge"], "reviewDecision": p["review"],

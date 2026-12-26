@@ -72,19 +72,11 @@ func (m model) prNotes(it linkItem, p github.PRInfo) []detailNote {
 	if r, ok := m.boardRow(it.url); ok && r.Outside && p.State == "" {
 		why = r.Status // only a search's word on it
 	}
+	_, status := p.Status()
+	if base, _, ok := strings.Cut(status, "checks failing: "); ok {
+		why = strings.Replace(why, status, base+"checks failing", 1)
+	}
 	add("status", why, "\033["+colour+"m")
-	failing := p.Failing
-	if len(failing) == 0 && w != nil {
-		failing = w.Failing
-	}
-	// The status names them unless there are too many.
-	named := !slices.ContainsFunc(failing, func(f string) bool { return !strings.Contains(why, transcript.CleanText(f)) })
-	if len(failing) > 0 && !named && p.State == "OPEN" {
-		add("failing", transcript.CleanText(strings.Join(failing, ", ")), "\033[31m")
-	}
-	if w != nil && len(w.Optional) > 0 && p.State == "OPEN" {
-		add("optional failing", transcript.CleanText(strings.Join(w.Optional, ", ")), "")
-	}
 	if p.State == "OPEN" && (p.Unresolved > 0 || p.Unanswered > 0) {
 		add("threads", fmt.Sprintf("%d unresolved, %d unanswered", p.Unresolved, p.Unanswered), "")
 	}

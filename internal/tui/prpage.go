@@ -137,6 +137,7 @@ func (m model) buildPage(width int, page github.PRPage, busy bool) *prPageCache 
 			c.title = append(c.title, l)
 		}
 	}
+	jobs := p.FailedJobs()
 	var cells, rest []factCell
 	for _, n := range m.pageNotes(linkItem{url: sc.sel}, p, page, busy) {
 		if n.label == "title" || n.label == "pr" { // over this, in the pane's heading
@@ -147,6 +148,26 @@ func (m model) buildPage(width int, page github.PRPage, busy bool) *prPageCache 
 		cells = append(cells, cell)
 		if n.label == "status" {
 			c.status = append(c.status, factLines([]factCell{cell}, width-2)...)
+			for i, job := range jobs {
+				j := job
+				label := "failing "
+				if j.Optional {
+					label = "optional failing "
+				}
+				item := factCell{ansi.StringWidth(label + j.Name), func(w int) []string {
+					name := ansi.Truncate(j.Name, max(1, w-len(label)), "…")
+					if j.URL != "" {
+						name = linkOn + hyperlink(j.URL, name) + linkOff
+					}
+					return []string{detailDim + label + "\033[39m" + name + "\033[0m"}
+				}}
+				cells = append(cells, item)
+				if i == 0 && len(c.status) < prTitleRows {
+					c.status = append(c.status, factLines([]factCell{item}, width-2)...)
+				} else {
+					rest = append(rest, item)
+				}
+			}
 		} else {
 			rest = append(rest, cell)
 		}

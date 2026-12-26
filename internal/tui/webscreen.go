@@ -318,7 +318,7 @@ func (m *model) webScroll(msg webScrollMsg) {
 // open: what prScreenMouse does with one.
 func (m *model) webSelectRow(key string) {
 	sc := m.prScr
-	if sc.review != nil || m.prAsk != nil || m.popupOpen() {
+	if sc.jobs != nil || sc.review != nil || m.prAsk != nil || m.popupOpen() {
 		m.errorMsg = webBusyNote
 		return
 	}

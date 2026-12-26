@@ -220,3 +220,13 @@ func reversed(s string) bool {
 	}
 	return false
 }
+
+func TestLimitedTerminal(t *testing.T) {
+	for _, profile := range []termenv.Profile{termenv.ANSI, termenv.Ascii} {
+		withTheme(t, map[string]string{"CCS_THEME": "dark"}, &termenv.Output{Profile: profile})
+		got := paint(userBg + "hello\033[0m")
+		if got != "hello\033[0m" || !reversed(selectedStyle.Render("row")) {
+			t.Errorf("profile %v: message %q, selection %q", profile, got, selectedStyle.Render("row"))
+		}
+	}
+}

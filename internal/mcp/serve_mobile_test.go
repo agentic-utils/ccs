@@ -108,6 +108,9 @@ func TestServePreviewPagesCarryThePath(t *testing.T) {
 	w := httptest.NewRecorder()
 	s.handler().ServeHTTP(w, req)
 	pages := map[string]string{"/": get("/"), "/prs": get("/prs"), "/session": get("/session?id=s-1"), "/launch": get("/launch"), "confirm": w.Body.String()}
+	if strings.Contains(pages["/session"], `http-equiv="refresh"`) {
+		t.Error("a reload would discard the answer or note being typed")
+	}
 	for name, body := range pages {
 		if strings.Contains(strings.ToLower(body), "<script") {
 			t.Errorf("%s has a script", name)

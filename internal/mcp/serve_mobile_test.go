@@ -89,8 +89,12 @@ func TestServePreviewPagesCarryThePath(t *testing.T) {
 	s := hookServer(t, time.Minute)
 	s.cfg.preview, s.cfg.token = true, "tok"
 	s.cfg.load = func() ([]transcript.Conversation, error) { return []transcript.Conversation{chatConv()}, nil }
-	runHook(t, askHook)
+	out := runHook(t, askHook)
 	p := waitHeld(t, s)
+	defer func() {
+		s.hold.ReleaseAll("test complete")
+		hookOutput(t, out)
+	}()
 	get := func(path string) string {
 		req := httptest.NewRequest("GET", "http://127.0.0.1:7467/p/tok"+path, nil)
 		w := httptest.NewRecorder()
@@ -103,7 +107,7 @@ func TestServePreviewPagesCarryThePath(t *testing.T) {
 	req.Header.Set("Origin", "http://127.0.0.1:7467")
 	w := httptest.NewRecorder()
 	s.handler().ServeHTTP(w, req)
-	pages := map[string]string{"/": get("/"), "/session": get("/session?id=s-1"), "/launch": get("/launch"), "confirm": w.Body.String()}
+	pages := map[string]string{"/": get("/"), "/prs": get("/prs"), "/session": get("/session?id=s-1"), "/launch": get("/launch"), "confirm": w.Body.String()}
 	for name, body := range pages {
 		if strings.Contains(strings.ToLower(body), "<script") {
 			t.Errorf("%s has a script", name)

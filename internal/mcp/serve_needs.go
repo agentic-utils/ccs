@@ -210,14 +210,7 @@ func (s *server) home(ctx context.Context) (homeView, error) {
 		}
 	}
 	v.Buckets = buckets(rest)
-	switch {
-	case !k.saved:
-		v.PRNote = "No PRs here: they come from ccs watch, which hasn't run on the Mac."
-	case !k.board.Watching:
-		v.PRNote = "PRs are as ccs watch last saw them, " + whenAt(k.board.Updated, k.now) + ": it isn't running."
-	case k.now.Sub(k.board.Updated) > 15*time.Minute:
-		v.PRNote = "PRs are as ccs watch last saw them, " + whenAt(k.board.Updated, k.now) + "."
-	}
+	v.PRNote = k.prNote()
 	if a := s.away(k); a != nil && a.Line != "" && (a.Now || k.now.Sub(a.To) < 24*time.Hour) {
 		v.Away = a
 	}
@@ -392,4 +385,55 @@ func (s *server) needsCount(ctx context.Context, body any) int {
 		}
 	}
 	return len(k.needs)
+}
+
+func (k *serveLook) prNote() string {
+	switch {
+	case !k.saved:
+		return "No PRs here: they come from ccs watch, which hasn't run on the Mac."
+	case !k.board.Watching:
+		return "PRs are as ccs watch last saw them, " + whenAt(k.board.Updated, k.now) + ": it isn't running."
+	case k.now.Sub(k.board.Updated) > 15*time.Minute:
+		return "PRs are as ccs watch last saw them, " + whenAt(k.board.Updated, k.now) + "."
+	}
+	return ""
+}
+
+type phonePRGroup struct {
+	Name string
+	Rows []github.PRRow
+}
+
+func (s *server) prsPage(w http.ResponseWriter, r *http.Request) {
+	// PRs remain available if the session list can't be loaded for the badge.
+	k, err := s.look(r.Context())
+	if err != nil {
+		k = &serveLook{now: s.now()}
+		k.board, k.ended, k.saved = savedBoard()
+	}
+	var groups []phonePRGroup
+	for _, g := range []struct {
+		group int
+		name  string
+	}{
+		{github.PRReady, "Ready"}, {github.PRFix, "Needs you"}, {github.PRWaiting, "Waiting"}, {github.PRDraft, "Draft"},
+	} {
+		group := phonePRGroup{Name: g.name}
+		for _, row := range k.board.PRs {
+			if github.PRGroup(row.Info) == g.group {
+				group.Rows = append(group.Rows, row)
+			}
+		}
+		if len(group.Rows) > 0 {
+			groups = append(groups, group)
+		}
+	}
+	note := k.prNote()
+	if k.saved && len(groups) == 0 {
+		note = "No open PRs. " + note
+	}
+	if err != nil {
+		k = nil
+	} // let needsCount report an unavailable count
+	s.render(w, r, "prs", map[string]any{"look": k, "Groups": groups, "Note": note})
 }

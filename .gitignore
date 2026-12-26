@@ -3,3 +3,4 @@ dist/
 *.exe
 coverage.out
 .serena/
+__pycache__/

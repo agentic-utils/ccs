@@ -5,6 +5,8 @@ read_before: changing the list: order, rows, marks, sections, pins, nesting, sid
 
 # The session list
 
+The session list, ^G and ^Y use `sidelist.go` for item spans, scrolling the selection into view, hit-testing, the selected line, pane width and drawing the divider and scrollbar. The session tree supplies its own headings, pinned rows and wheel position.
+
 ## List order
 
 - `sortList()` / `startedAt()` / `liveGroup()` / `sortItems()` - list order: newest started first, so rows move only when a new session appears.

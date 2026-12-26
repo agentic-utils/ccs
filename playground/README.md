@@ -34,3 +34,6 @@ Run `python3 playground/play.py --copy e1 up --web-port 37468 --ccs /private/tmp
 Run `prove` with the same copy before the first key, then use Ctrl+T B and choose Turn on without opening.
 Run `prove` again. Open only the link printed by the practice copy.
 The practice copy passes this port to ccs. If another process owns it, choose a free port and recreate the copy. Without the flag the network stays disabled.
+
+Use `up --agents` to add five Codex and five agy windows. Each has an idle, busy, long, question and finished example. Type a line in a practice agent window to finish a turn. These stand-ins only write transcripts. They do not run tools.
+Claude windows also receive wrapped messages on private sockets. Check the parent window for notices.

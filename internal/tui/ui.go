@@ -5129,6 +5129,8 @@ func (m model) topRows(width int) []string {
 			send = "its tab"
 		}
 		pairs, keep = []string{keyEnter, send, keyEsc, "search", "pgup/dn", "scroll", "?", "help"}, 1 // ? opens help on an empty box, as on the search
+	} else if m.paneShown() {
+		pairs, keep = append([]string{keyEnter, "into its pane"}, pairs...), 2
 	}
 	if kept := pairs[max(len(pairs)-2*keep, 0):]; 2+ansi.StringWidth(title)+1+ansi.StringWidth(hints(kept...)) > width {
 		// No room for it all: what is cut is the end, so what waits on you

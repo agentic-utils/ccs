@@ -7,13 +7,15 @@ read_before: changing ^T B, web.go, webansi.go, webmenu.go or webui/
 
 ## The web UI (^T B)
 
+- Divider drags post a width in cells to /pane. webResize saves the offset from the page default, keeping terminal dimensions unchanged.
+
 - `web.go`, `webansi.go`, `webui/` (embedded index.html, app.js, app.css, and icon.svg, the tab's "ccs" icon at `/icon.svg` under the secret path) - the web UI (see 1): an HTTP server inside the TUI's process (`webStart`/`webStop`, `webSrv`; started by Main before NewProgram when on, `startWebWith`; `webSend` is `p.Send`; stopped at quit; an update's restart carries `uiState.WebAddr`/`WebToken` into `webResume` so an open page reconnects).
   - (1) ^T B, a menu like ^T A's, `webmenu.go`: `webMenuPopup`, `webMenuKey`, rows by state from `webMenuRows`: open (`webTurnOn(true)`, starting it first if off), on without opening (off only) and off (on only, `webTurnOff`: `webServer.bye` makes each open stream send `{"stopped":…}` once so the page stops reconnecting, then `webStopIfBye` closes it after `webByeWait` unless `webStart` turned it on again meanwhile)
     - `settings.Web`, `webOn`
     - header `^T B web: on`
 - It draws nothing of its own: `webSnapshot` (answering `webSnapReq` at the very top of `Update`, nil while `viewGen` hasn't moved) hands over `topRows` (or `chordHint`), each list row's `sidebarRow` at the page's `listCols` (see 1), `previewHeader`, `webBottom` (see 2), the open popup's `draw`, and `shortcuts()`
   - (1) `lcols`
-    - `webListCols` when it doesn't say: app.js's `fitList` sizes the list column to a whole number of cells near its stylesheet width and sends that, and rows have no right padding, so every row and the selection bar end at the divider, `TestWebListRowsFillTheColumn`
+    - `webListCols` when it doesn't say: app.js's `fitList` sizes the list column to a whole number of cells using sidebarSized and the saved list_offset and sends that, and rows have no right padding, so every row and the selection bar end at the divider, `TestWebListRowsFillTheColumn`
   - (2) `chatView` without the bordered box: the page's textarea is the one message box, under the status line and any `!` output
     - `boxFocus` tells the page when ccs's box has the keys, so typed text lands in the textarea, which otherwise mirrors `boxText`
 - all at the page's own size, never the terminal's (see 1)

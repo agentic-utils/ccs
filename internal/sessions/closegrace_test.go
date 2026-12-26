@@ -410,3 +410,21 @@ func appendReceipt(t *testing.T, id, kind, body string) {
 		t.Fatal(err)
 	}
 }
+
+func TestCloseHoldsUnreadInbox(t *testing.T) {
+	h := newHandoverFixture(t)
+	h.stubNotices(t, nil)
+	_, signals := codexChild(t, h)
+	old := CheckInbox
+	t.Cleanup(func() { CheckInbox = old })
+	unread := errors.New("unread message")
+	CheckInbox = func(id string) error {
+		if id == cxGuard {
+			return unread
+		}
+		return nil
+	}
+	if _, err := Close("cx", CloseOpts{Todos: TodosLeave}); !errors.Is(err, unread) || *signals != 0 {
+		t.Fatalf("close: %v signals %d", err, *signals)
+	}
+}

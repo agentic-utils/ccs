@@ -356,9 +356,27 @@ func keepNotice(sender, id, name, kind, text string) error {
 }
 
 func init() {
+	sessions.CheckInbox = checkInbox
 	github.AgyInbox = func(id, name, sender, text string) error {
 		return keepNotice(sender, id, name, transcript.KindAgy, text)
 	}
+}
+
+// Read the atomically replaced snapshot without waiting for a writer's lock.
+func checkInbox(id string) error {
+	if id == "" {
+		return nil
+	}
+	var s msgStore
+	if err := state.ReadRecord(messagesPath(), &s); err != nil {
+		return fmt.Errorf("could not check the inbox: %w", err)
+	}
+	for _, m := range s.Messages {
+		if m.To.ID == id && m.Pushed == "" && m.Read.IsZero() && time.Since(m.At) < msgKeep {
+			return errors.New("unread inbox message, let the session call read_messages before closing it")
+		}
+	}
+	return nil
 }
 
 // same: one session, by id (a name can pass to another session).

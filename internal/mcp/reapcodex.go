@@ -252,6 +252,9 @@ func reapCodex(r TriageRow, after time.Duration, why string) (string, error) {
 				return cancelled("unreadable lists or marks")
 			}
 		}
+		if err := checkInbox(r.Session); err != nil {
+			return cancelled(err.Error())
+		}
 		conv, err := transcript.ParseCodexFile(path, time.Time{}, 0)
 		switch {
 		case err != nil || conv == nil || conv.SessionID != r.Session:

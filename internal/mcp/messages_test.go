@@ -271,3 +271,19 @@ func TestMessageStoreKeepsAWeek(t *testing.T) {
 		t.Errorf("messages over a week old are dropped, got %v", ids)
 	}
 }
+
+func TestInboxCloseGuard(t *testing.T) {
+	msgTest(t, sessions.Caller{ID: "worker", Kind: "codex"}, nil)
+	if err := keepNotice("watch", "worker", "worker", "codex", "check the build"); err != nil {
+		t.Fatal(err)
+	}
+	if sessions.CheckInbox("worker") == nil || sessions.CheckInbox("other") != nil {
+		t.Fatal("only the recipient must stay open")
+	}
+	if _, err := readMessages(false, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := sessions.CheckInbox("worker"); err != nil {
+		t.Fatal(err)
+	}
+}

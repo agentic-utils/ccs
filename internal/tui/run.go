@@ -123,18 +123,24 @@ type runTickMsg struct{ gen int }
 func (m *model) commandLine() (tea.Cmd, bool) {
 	text := strings.TrimSpace(m.chatInput.Value())
 	conv := m.filtered[m.cursor].conv
-	switch {
-	case strings.HasPrefix(text, "!!"), strings.HasPrefix(text, "//"):
+	if !strings.HasPrefix(text, "!") && !strings.HasPrefix(text, "/") {
+		return nil, false
+	}
+	if strings.HasPrefix(text, "!!") || strings.HasPrefix(text, "//") {
 		stats.Record("tui.send", stats.Key)
 		return m.sendLine(conv, text, text[1:]), true
-	case strings.HasPrefix(text, "!"):
+	}
+	// Commands receive literal text. Never put attachment paths into shell input.
+	if box := m.pasted[conv.SessionID]; box != nil && withImages(text, box.images) != text {
+		m.errorMsg = "Commands can't include images. Remove the image or send a message instead."
+		return nil, true
+	}
+	if text[0] == '!' {
 		stats.Record("tui.run_command", stats.Key)
 		return m.typeBang(conv, text), true
-	case strings.HasPrefix(text, "/"):
-		stats.Record("tui.slash_command", stats.Key)
-		return m.typeSlash(conv, text), true
 	}
-	return nil, false
+	stats.Record("tui.slash_command", stats.Key)
+	return m.typeSlash(conv, text), true
 }
 
 // hasControl: a character a terminal would act on rather than show.

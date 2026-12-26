@@ -268,7 +268,7 @@ func TestPRScreenTabFlipsToTheDiff(t *testing.T) {
 	raw := m.View()
 	v := strip2(raw)
 	for _, s := range []string{"2 files +2 −1 · 1 unresolved · file 1/2 widget.go · hunk", "M widget.go +2 −1 · 1 unresolved", "A logo.png +0 −0", "@@ -1,3 +1,4 @@",
-		"-old line", "+new line", "dave", "Name this better.", "▸ resolved · erin: Old nit, fixed. · 1 comment", "no lines changed", "n/p file", "]/[ hunk", "f conversation"} {
+		"-old line", "+new line", "dave", "Name this better.", "▸ resolved · erin: Old nit, fixed. · 1 comment", "no text diff from GitHub · ^X O open PR", "n/p file", "]/[ hunk", "f conversation"} {
 		if !strings.Contains(v, s) {
 			t.Errorf("%q missing:\n%s", s, v)
 		}

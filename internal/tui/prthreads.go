@@ -544,10 +544,10 @@ func (b *diffBuild) file(f github.PRFile, threads []github.PRThread) {
 	raw := strings.Split(strings.TrimRight(f.Patch, "\n"), "\n")
 	summary := ""
 	switch {
-	case f.Patch == "" && f.Additions+f.Deletions == 0:
-		summary = fmt.Sprintf("no lines changed (a rename, or its mode): +%d −%d · ^X O opens it on GitHub", f.Additions, f.Deletions)
 	case f.Patch == "":
-		summary = fmt.Sprintf("binary, or too large for GitHub to show: +%d −%d · ^X O opens it on GitHub", f.Additions, f.Deletions)
+		// Zero line counts also occur for binary changes. The file
+		// header already gives the status, paths and counts.
+		summary = "no text diff from GitHub · ^X O open PR"
 	case len(raw) > diffMaxLines:
 		summary = fmt.Sprintf("%d diff lines (+%d −%d): too large to draw here · ^X O opens it on GitHub", len(raw), f.Additions, f.Deletions)
 	}

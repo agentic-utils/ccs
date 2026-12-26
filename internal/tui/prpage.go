@@ -485,7 +485,7 @@ func (m *model) scrollSection(n int, desc bool) {
 
 // actEntry is one thing said in a PR's activity, placed by time. id tells it
 // from the rest from one read to the next.
-type activityTarget struct{ thread, author, body string }
+type activityTarget struct{ thread, author, body, id string }
 type actEntry struct {
 	target   activityTarget
 	at, id   string
@@ -517,7 +517,7 @@ func (m model) drawActivity(c *prPageCache, p github.PRPage, width int) {
 		return s
 	}
 	for _, c := range p.Comments {
-		es = append(es, actEntry{at: c.At, id: "comment " + c.At + c.Author, lines: append([]string{head("●", "\033[37m", c.Author, "commented", c.At)}, body(c.Body, "   ")...)})
+		es = append(es, actEntry{target: activityTarget{author: c.Author, body: c.Body}, at: c.At, id: "comment " + c.At + c.Author, lines: append([]string{head("●", "\033[37m", c.Author, "commented", c.At)}, body(c.Body, "   ")...)})
 	}
 	for _, r := range p.Reviews {
 		if r.State == "COMMENTED" && strings.TrimSpace(r.Body) == "" {
@@ -528,7 +528,7 @@ func (m model) drawActivity(c *prPageCache, p github.PRPage, width int) {
 		if strings.TrimSpace(r.Body) != "" {
 			lines = append(lines, body(r.Body, "   ")...)
 		}
-		es = append(es, actEntry{at: r.At, id: "review " + r.At + r.Author, lines: lines})
+		es = append(es, actEntry{target: activityTarget{author: r.Author, body: r.Body}, at: r.At, id: "review " + r.At + r.Author, lines: lines})
 	}
 	for _, t := range p.Threads {
 		e := actEntry{target: activityTarget{thread: t.Key()}, at: t.LatestAt(), id: "thread " + t.At() + t.Path, lines: m.threadLines(t, width)}
@@ -552,6 +552,7 @@ func (m model) drawActivity(c *prPageCache, p github.PRPage, width int) {
 		if c.targets == nil {
 			c.targets = map[int]activityTarget{}
 		}
+		e.target.id = c.ids[len(c.ids)-1]
 		for i := range e.lines {
 			c.targets[len(c.act)+i] = e.target
 		}

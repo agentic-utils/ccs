@@ -26,14 +26,16 @@ const (
 // line, the diff side it's on (RIGHT for an added or unchanged line, LEFT
 // for a removed one) and the head commit the diff was read at.
 type ReviewPost struct {
-	Thread string // GraphQL node ID
-	Kind   ReviewKind
-	URL    string
-	Body   string
-	Path   string
-	Line   int
-	Side   string
-	Commit string
+	Thread      string // GraphQL node ID
+	QuotePrefix string // already included in Body, stripped when restoring a draft
+	ReplyTarget string // activity entry for draft recovery
+	Kind        ReviewKind
+	URL         string
+	Body        string
+	Path        string
+	Line        int
+	Side        string
+	Commit      string
 }
 
 // Args is the gh command that posts p, the API path at args[1] as

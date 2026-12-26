@@ -42,7 +42,7 @@ type prReview struct {
 // unsentKey is where a post that failed keeps its text: the same action on
 // the same PR, and line.
 func unsentKey(p github.ReviewPost) string {
-	return fmt.Sprintf("%s %s %s:%d %s", p.Kind, p.URL, p.Path, p.Line, p.Side) + " " + p.Thread
+	return fmt.Sprintf("%s %s %s:%d %s", p.Kind, p.URL, p.Path, p.Line, p.Side) + " " + p.Thread + " " + p.ReplyTarget
 }
 
 // prReviewDoneMsg is a review post's outcome.
@@ -68,6 +68,7 @@ func (m *model) prReviewStart(k string) (tea.Cmd, bool) {
 		m.prActNote, m.prActBad = "still posting the last review: wait for it", true
 		return nil, true
 	}
+	target := m.selectedActivity()
 	t, onThread := m.selectedThread()
 	if k == "R" {
 		if !onThread {
@@ -91,6 +92,15 @@ func (m *model) prReviewStart(k string) (tea.Cmd, bool) {
 		r.post.Kind, r.what = github.ReviewApprove, "approve "+addr
 	case k == "x":
 		r.post.Kind, r.what = github.ReviewChanges, "request changes on "+addr
+	case target.author != "" && strings.TrimSpace(target.body) != "":
+		quote := strings.Join(strings.Fields(target.body), " ")
+		if ansi.StringWidth(quote) > 96 {
+			quote = ansi.Truncate(quote, 96, "…")
+		}
+		r.post.Kind = github.ReviewComment
+		r.post.ReplyTarget = target.id
+		r.post.QuotePrefix = "> " + quote + "\n\n@" + target.author + " "
+		r.what = "reply to @" + target.author + " on " + addr
 	case onThread:
 		if !t.CanReply || t.ID == "" {
 			m.prActNote = "cannot reply to this thread (r refreshes permissions)"
@@ -123,6 +133,9 @@ func (m *model) prReviewStart(k string) (tea.Cmd, bool) {
 	}
 	r.box = newTextBox()
 	r.box.Prompt = "› "
+	if r.post.QuotePrefix != "" {
+		r.box.Prompt = "@" + target.author + " "
+	}
 	r.box.Placeholder = "type it, then enter"
 	if r.post.Kind == github.ReviewApprove {
 		r.box.Placeholder = "a note, if you want one"
@@ -175,6 +188,7 @@ func (m model) prReviewKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		sc.review = nil
 		delete(m.prUnsent, unsentKey(r.post))
+		r.post.Body = r.post.QuotePrefix + r.post.Body
 		return m, m.postReviewCmd(r.post)
 	}
 	var cmd tea.Cmd
@@ -254,7 +268,7 @@ func (m *model) applyPRReview(msg prReviewDoneMsg) tea.Cmd {
 			if m.prUnsent == nil {
 				m.prUnsent = map[string]string{}
 			}
-			m.prUnsent[unsentKey(p)] = p.Body
+			m.prUnsent[unsentKey(p)] = strings.TrimPrefix(p.Body, p.QuotePrefix)
 			m.prActNote += " (your text is kept: the same key opens it again)"
 		}
 		return nil
@@ -311,8 +325,18 @@ func (m model) prReviewBox(width int) []string {
 		return reviewFrame(approveQuestion(r.post, inner), inner)
 	}
 	rows := []string{ansi.Truncate("\033[1m"+r.what+"\033[0m \033[90m(as you, on GitHub)", inner, "…") + "\033[0m"}
+	if r.post.QuotePrefix != "" {
+		quote, _, _ := strings.Cut(r.post.QuotePrefix, "\n")
+		rows = append(rows, strings.Split(ansi.Hardwrap(quote, inner, false), "\n")...)
+		rows = append(rows, "")
+	}
 	val := []rune(r.box.Value())
-	rows = append(rows, fieldRows(r.box.Prompt, val, min(max(r.box.Position(), 0), len(val)), r.box.Placeholder, inner, true)...)
+	prompt := r.box.Prompt
+	if r.post.QuotePrefix != "" && ansi.StringWidth(prompt) > inner-10 {
+		rows = append(rows, strings.Split(ansi.Hardwrap(strings.TrimSpace(prompt), inner, false), "\n")...)
+		prompt = ""
+	}
+	rows = append(rows, fieldRows(prompt, val, min(max(r.box.Position(), 0), len(val)), r.box.Placeholder, inner, true)...)
 	if m.prActNote != "" {
 		rows = append(rows, noteLines(m.prActNote, m.prActBad, inner)...)
 	}
@@ -345,6 +369,14 @@ func reviewFrame(rows []string, inner int) []string {
 		out[i] = " " + out[i]
 	}
 	return out
+}
+
+func (m model) selectedActivity() activityTarget {
+	sc := m.prScr
+	if !sc.pane || sc.descOpen || m.prDiffView || sc.cache == nil {
+		return activityTarget{}
+	}
+	return sc.cache.targets[sc.actCur]
 }
 
 func (m model) selectedThread() (github.PRThread, bool) {

@@ -99,7 +99,7 @@ func TestDecisionsScreen(t *testing.T) {
 		t.Errorf("no heading for the day:\n%s", v)
 	}
 	for _, want := range []string{"› Two changes broke main together. How should changes merge?", "● A merge queue · recommended", "Tests them together", "○ Leave it as it is",
-		"Nothing to look after", "boss · Today ", decPR, "passed over: The caller · worker", "    → Redis", "1 go-ahead not listed"} {
+		"Nothing to look after", "boss · Today ", decPR, "passed over: The caller · worker", "    → Redis · long-gone", "1 go-ahead not listed"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("no %q in\n%s", want, v)
 		}

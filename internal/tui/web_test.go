@@ -602,6 +602,8 @@ func TestWebTypingLandsInThePageBox(t *testing.T) {
 	js := string(webAppJS)
 	for _, want := range []string{
 		`boxKeys = !!s.boxFocus;`,
+		"box.addEventListener(\"input\", () => {\n    boxRevision++;",
+		`if (sel === at && revision === boxRevision && box.value === text) {`,
 		`if (boxKeys && !form.hidden && modal.hidden && !chord && [...k].length === 1 && !(k === "?" && !box.value)) {`,
 		`box.setRangeText(k, box.value.length, box.value.length, "end");`,
 		`else if (document.activeElement !== box && !draftT && !drafting && typeof s.boxText === "string" && box.value !== s.boxText) {`,

@@ -77,10 +77,10 @@ def conv(repo, turns, title, ago, custom=False, prs=(), model="claude-opus-5-5",
     return sid
 
 
-def history():
+def history(heavy=False):
     """A few hundred old conversations, and the one to find again. Returns closed children by parent."""
     closed = {}
-    for i in range(300):
+    for i in range(2299 if heavy else 300):
         repo, title, ask, reply = rnd.choice(C.OLD)
         f = {"svc": rnd.choice(C.SVC), "n": rnd.randint(1200, 98000)}
         fill = lambda s: s.replace("{svc}", f["svc"]).replace("{n}", str(f["n"]))
@@ -97,6 +97,12 @@ def history():
         if parent:
             ago = timedelta(hours=rnd.uniform(2, 90))
         sid = conv(repo, turns, name if parent else fill(title), ago, custom=bool(parent))
+        if heavy and not i:
+            project = re.sub(r"[/ .]", "-", cwd_of(repo))
+            with open(os.path.join(HOME, ".claude", "projects", project, sid + ".jsonl"), "a") as f:
+                row = json.dumps({"type": "progress", "sessionId": sid, "data": {"output": "batch " * 10000}}) + "\n"
+                for _ in range(3600):
+                    f.write(row)
         if parent:
             closed[name] = (sid, parent)
     repo, title, turns = C.NEEDLE
@@ -133,7 +139,7 @@ def mouse(a):
         look(a)
 
 
-def fixtures(empty=False):
+def fixtures(empty=False, heavy=False):
     for d in (BIN, LOGS, CFG, os.path.join(HOME, "t"), os.path.join(HOME, "tmp"), os.path.join(HOME, "inbox"), os.path.join(HOME, ".claude", "sessions")):
         os.makedirs(d, exist_ok=True)
     os.chmod(os.path.join(HOME, "t"), 0o700)
@@ -159,7 +165,7 @@ def fixtures(empty=False):
             "comments": [dated(c) for c in comments], "reviews": [dated(r) for r in reviews],
             "threads": [[f, l, r, [dated(c) for c in cs], *more] for f, l, r, cs, *more in threads]}
     write(os.path.join(HOME, "prs.json"), json.dumps(prs, indent=1))
-    closed = history()
+    closed = history(heavy)
     live = {}
     for name, (repo, parent, kind, ask, reply) in C.LIVE.items():
         cwd = cwd_of(repo)
@@ -352,6 +358,8 @@ def binaries(ccs):
     # turns back into claude.
     write(os.path.join(BIN, "claude"), f'#!/bin/sh\nexec {BIN}/stand-in "$@"\n', 0o755)
     write(os.path.join(BIN, "ps"), PS, 0o755)
+    # Without a boot ID ccs cannot record sessions for same-boot recovery.
+    write(os.path.join(BIN, "sysctl"), '#!/bin/sh\n[ "$*" = "-n kern.boottime" ] || exit 1\necho practice-boot\n', 0o755)
     for name, tail in (("osascript", "exit 0"), ("open", "exit 0"), ("launchctl", "exit 1"), ("pbcopy", "exit 0"), ("pbpaste", 'cat "$HOME/clipboard" 2>/dev/null'),
                        ("security", "exit 44"), ("terminal-notifier", "exit 0"), ("curl", "exit 7"), ("brew", "exit 1")):
         write(os.path.join(BIN, name), STUB.format(name, tail), 0o755)
@@ -393,18 +401,62 @@ def been_awake():
         time.sleep(0.25)
 
 
+def accounts():
+    base = os.path.join(HOME, ".claude-swap-backup")
+    slots = {}
+    for n in ("1", "2"):
+        email = f"demo{n}@example.com"
+        uid, org = str(uuid.uuid4()), str(uuid.uuid4())
+        slots[n] = dict(email=email, uuid=uid, organizationUuid=org, organizationName="Team " + n)
+        profile = os.path.join(base, "sessions", n + "-" + email)
+        write(os.path.join(profile, ".claude.json"), json.dumps(dict(oauthAccount=dict(
+            emailAddress=email, accountUuid=uid, organizationUuid=org, organizationName="Team " + n))))
+        os.makedirs(os.path.join(profile, "sessions"))
+        os.symlink(os.path.join(HOME, ".claude", "projects"), os.path.join(profile, "projects"))
+    write(os.path.join(base, "sequence.json"), json.dumps(dict(activeAccountNumber=1, accounts=slots)))
+    write(os.path.join(BIN, "cswap"), """#!/bin/sh
+[ "$1" = run ] && [ "$3" = -- ] || exit 2
+case "$2" in 1|2) slot=$2;; *) exit 2;; esac
+export CLAUDE_CONFIG_DIR="$HOME/.claude-swap-backup/sessions/$slot-demo$slot@example.com"
+shift 3
+exec "$@"
+""", 0o755)
+
+
 def up(a):
+    if a.empty and (a.agents or a.heavy or a.away or a.accounts):
+        sys.exit("Use --empty without the populated fixtures")
     if os.path.exists(HOME):
         sys.exit(f"{HOME} is there already: play.py down first")
     os.makedirs(HOME, 0o700)
     sandbox(a.web_port)
-    live, _ = fixtures(a.empty)
+    live, _ = fixtures(a.empty, a.heavy)
     binaries(a.ccs or tool("ccs"))
+    if a.offline or a.refuse:
+        write(os.path.join(HOME, "outage"), "offline" if a.offline else str(time.time() + a.refuse))
+    if a.away:
+        write(os.path.join(CFG, "away.json"), json.dumps({"used": iso(now() - timedelta(hours=12))}))
+        events = []
+        for i, name in enumerate(("nightly-export", "form-validation")):
+            events.append(dict(event="session_done", at=iso(now() - timedelta(hours=3-i)),
+                               session=name, session_id=live[name]["sid"], cwd=live[name]["cwd"],
+                               reason="says it's finished: The example tests passed."))
+        events.append(dict(event="merged", at=iso(now() - timedelta(minutes=40)),
+                           pr=C.GH + "web/pull/199", title="Keep the export date in local time"))
+        write(os.path.join(HOME, "Library", "Logs", "ccs", "pr-events.jsonl"),
+              "".join(json.dumps(event, separators=(",", ":")) + "\n" for event in events))
+    if a.accounts:
+        accounts()
     write(os.path.join(HOME, ".profile"), f"PATH={BIN}:/usr/bin:/bin; export PATH; PS1='$ '\n")
     write(os.path.join(HOME, "in.conf"), "set -g prefix None\nset -g default-terminal tmux-256color\nset -ga terminal-overrides ',*:Tc'\nset -g focus-events on\nset -g allow-passthrough on\n"
           "set -g default-command '/bin/sh'\nset -g status-right ''\nset -g status-style 'bg=colour236,fg=colour250'\nset -g escape-time 10\nset -g history-limit 5000\nset -g renumber-windows off\nset -g allow-rename off\nset -g set-clipboard on\n")
     write(os.path.join(HOME, "out.conf"), "set -g prefix None\nset -g status off\nset -g default-terminal tmux-256color\nset -ga terminal-overrides ',*:Tc'\nset -g escape-time 10\nset -g set-clipboard on\nset -g focus-events on\n"
           + ("set -g window-style 'bg=#ffffff,fg=#1f2328'\n" if a.light else ""))
+    write(os.path.join(HOME, "startup.json"), json.dumps(vars(a)))
+    start(a, live)
+
+
+def start(a, live):
     size = ("-x", str(a.cols), "-y", str(a.rows))
     start_server("-S", INNER, "-f", os.path.join(HOME, "in.conf"), "new-session", "-d", "-s", "work", "-n", "ccs", *size)
     write(os.path.join(HOME, "server.pid"), tmux(INNER, "display-message", "-p", "#{pid}").strip())
@@ -433,29 +485,62 @@ def up(a):
             tell(s["sid"], [(1, "error", "API Error: 529 Overloaded. The service is busy; try again in a moment.")])
         flag = "--session-id" if k == "new" else "--resume"
         tmux(INNER, "new-window", "-d", "-t", "work:", "-n", name, "-c", s["cwd"], f"exec {BIN}/stand-in {flag} {s['sid']} --name {name}")
-    if a.agents:
+    if live and a.agents:
         for agent, alias, flag in (("codex", "atlas", "resume"), ("agy", "orbit", "--conversation")):
             for kind in ("idle", "busy", "long", "question", "finished"):
                 name = f"{agent}-{kind}"
                 tmux(INNER, "new-window", "-d", "-t", "work:", "-n", name, "-c", cwd_of("web"),
                      f"exec {BIN}/practice-agent {alias} {flag} {uuid.uuid4()} {kind}")
     py = os.path.realpath(sys.executable)
-    os.makedirs(os.path.join(HOME, "world"))
+    os.makedirs(os.path.join(HOME, "world"), exist_ok=True)
     for f in ("play.py", "content.py"):
         shutil.copy(os.path.join(HERE, f), os.path.join(HOME, "world", f))
-    if not a.empty:
+    if live:
         pr_watch()
         tmux(INNER, "new-session", "-d", "-s", "world", "-c", HOME, f"exec {py} {HOME}/world/play.py world{' --calm' if a.calm else ''} > {LOGS}/world.log 2>&1")
     start_server("-S", OUTER, "-f", os.path.join(HOME, "out.conf"), "new-session", "-d", "-s", "eyes", *size, f"exec tmux -S {INNER} attach -t work")
     time.sleep(0.5)
     tmux(INNER, "send-keys", "-t", "work:ccs", f"{extra}ccs", "Enter")
     end = time.time() + 15
-    while time.time() < end and ("? help" if a.empty else "message ") not in tmux(OUTER, "capture-pane", "-p", "-t", "eyes"):
+    while time.time() < end and ("? help" if not live else "message ") not in tmux(OUTER, "capture-pane", "-p", "-t", "eyes"):
         time.sleep(0.2)
     for sid, plan in later:
         tell(sid, plan)
     print(f"up: {HOME}, inner server {INNER}, outer {OUTER}")
     been_awake()
+
+
+def recorded(pid):
+    path = os.path.join(HOME, "Library", "Caches", "ccs", "open-sessions.json")
+    try:
+        with open(path) as f:
+            records = json.load(f).get("procs", {})
+    except FileNotFoundError:
+        return False
+    return any((row.get("host") or {}).get("pid") == pid for row in records.values())
+
+
+def crash(_):
+    """Lose the practice host, then start ccs alone against the same record."""
+    with open(os.path.join(HOME, "startup.json")) as f:
+        a = argparse.Namespace(**json.load(f))
+    if a.web_port is not None:
+        a.web_port = web_port(a.web_port)
+    with open(os.path.join(HOME, "server.pid")) as f:
+        pid = int(f.read())
+    for _ in range(60):
+        if recorded(pid):
+            break
+        time.sleep(0.25)
+    else:
+        sys.exit("No practice sessions recorded yet. Start a populated copy first.")
+    if int(tmux(INNER, "display-message", "-p", "#{pid}")) != pid:
+        sys.exit("Practice server changed")
+    tmux(INNER, "kill-server")
+    time.sleep(1)
+    sandbox(a.web_port)
+    write(os.path.join(HOME, "restarted"), "1")
+    start(a, {})
 
 
 def prove(_):
@@ -490,10 +575,13 @@ def prove(_):
     check("from outside, no stand-in looks like a claude to the real ccs", not shown, shown[0][:150] if shown else "")
     check("ps lists only the playground's processes", "ccsplay" in seen and len(seen.splitlines()) < 90, f"{len(seen.splitlines())} of {len(out)}")
     own = {json.load(open(f))["name"] for f in (os.path.join(HOME, ".claude", "sessions", n) for n in os.listdir(os.path.join(HOME, ".claude", "sessions"))) if f.endswith(".json")}
+    from pathlib import Path
+    for path in Path(HOME).glob(".claude-swap-backup/sessions/*/sessions/*.json"):
+        own.add(json.loads(path.read_text())["name"])
     if os.path.isdir(os.path.join(HOME, ".codex")):
         own.update(f"{agent}-{kind}" for agent in ("codex", "agy") for kind in ("idle", "busy", "long", "question", "finished"))
     got = {l.split(" · ")[0] for l in sh("ccs sessions").stdout.splitlines() if " · " in l and not l.startswith(" ")}
-    check("ccs itself lists only the playground's sessions", (not got and not own) if os.path.exists(os.path.join(HOME, "empty")) else got and got <= own, f"{len(got)} rows, {len(got - own)} not ours")
+    check("ccs itself lists only the playground's sessions", (not got and not own) if os.path.exists(os.path.join(HOME, "empty")) else (got or os.path.exists(os.path.join(HOME, "restarted"))) and got <= own, f"{len(got)} rows, {len(got - own)} not ours")
     other = subprocess.Popen(["sleep", "60"])
     check("ps -E -p of a process outside says nothing", not sh(f"ps -E -ww -o command= -p {other.pid}").stdout.strip())
     other.kill()
@@ -561,6 +649,8 @@ def down(_):
 
 p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 s = p.add_subparsers(dest="cmd", required=True)
+s.add_parser("crash")
+s.add_parser("merged").add_argument("pr")
 u = s.add_parser("up")
 def web_port(value):
     port = int(value)
@@ -570,6 +660,9 @@ def web_port(value):
 
 u.add_argument("--web-port", type=web_port, help="allow the practice ccs to listen on this loopback TCP port only")
 u.add_argument("--ccs"), u.add_argument("--cols", type=int, default=150), u.add_argument("--rows", type=int, default=45)
+for opt in ("heavy", "offline", "accounts", "away"):
+    u.add_argument("--" + opt, action="store_true")
+u.add_argument("--refuse", type=int, metavar="SECONDS")
 u.add_argument("--agents", action="store_true")
 u.add_argument("--empty", action="store_true", help="start without sample sessions, settings, hooks or PRs")
 for f in ("--no-color", "--light", "--calm"):
@@ -591,6 +684,10 @@ r = s.add_parser("run")
 r.add_argument("rest", nargs=argparse.REMAINDER)
 if __name__ == "__main__":
     a = p.parse_args()
+    if a.cmd == "merged":
+        if not re.fullmatch(r"example/[a-z0-9-]+#[0-9]+", a.pr):
+            sys.exit("Use a practice PR such as example/web#214")
+        sys.exit(boxed(os.path.join(BIN, "gh"), "practice-merge", a.pr).returncode)
     if a.cmd == "run":
         sys.exit(boxed("/bin/sh", "-c", " ".join(a.rest[1:] if a.rest[:1] == ["--"] else a.rest)).returncode)
-    {"up": up, "prove": prove, "down": down, "keys": keys, "look": look, "mouse": mouse, "inside": inside, "world": lambda a: world(a.calm)}[a.cmd](a)
+    {"crash": crash, "up": up, "prove": prove, "down": down, "keys": keys, "look": look, "mouse": mouse, "inside": inside, "world": lambda a: world(a.calm)}[a.cmd](a)

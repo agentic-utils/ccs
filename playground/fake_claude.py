@@ -80,7 +80,7 @@ class Claude:
         self.listener = socket.socket(socket.AF_UNIX)
         self.listener.bind(os.path.join(HOME, "t", f"{os.getpid()}.sock"))
         self.listener.listen()
-        self.sfile = os.path.join(HOME, ".claude", "sessions", f"{os.getpid()}.json")
+        self.sfile = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR", os.path.join(HOME, ".claude")), "sessions", f"{os.getpid()}.json")
         self.inbox = os.path.join(HOME, "inbox", self.sid)
         os.makedirs(self.inbox, exist_ok=True)
         self.save()

@@ -107,7 +107,8 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 - A focused pane: `prScreenKey` (from `Update` after the palette, while no popup is open; the ? popup over it is handled there too) owns the keyboard, so its keys are single letters, going to the list or the right pane (`prScreen.pane`): `prEitherKey` first, the keys that do the same from both (see 1), then `prListKey` (see 2) or `prPaneKey` (see 3).
   - (1) Tab/Shift+Tab `flipPRView`, each view keeping its scroll
     - Space (the pane only: on the list it marks) and b a page, ^D/^U half, t resolved threads, n/p file and ]/[ hunk through `nextStop`, which from the conversation flip to the diff
-  - (2) ↑↓ j k ^P ^N, PgUp/PgDn, g/G, Enter/→/l the pane, / filter, r the rows again, Esc clears the filter then closes
+  - (2) ↑↓ j k ^P ^N, PgUp/PgDn, g/G, Enter/→/l the pane, / filter, r the rows again, Esc clears the filter then closes (the hint says which)
+    - in the filter box ^G still closes the screen, and ? is help while it's empty, typed after text and then left out of the hints
   - (3) ↑↓ j k a line, PgUp/PgDn, g/G, ^P/^N the previous/next PR in the same view, r, Esc/←/h back to the list
     - the diff may scroll to its last line so the last file can sit at the top
 - ^X then M/D/C/O/S go through `prPopKey` as on ^O's PRs tab (`prRow` is `prScreen.sel` while it's open), ^O opens the PR, ^G closes from anywhere, ^T chords do nothing.
@@ -163,7 +164,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 - Marks are `m.prMarks` (by address; dropped by `closePopup`, unless ^Y is open under it, `closePRScreen`, `closeNeeds`, `y`, and `takeActInfo` once a PR has ended), set only by a key: ^O Space on an empty filter or ^X Space (`markPR`: `github.MergeReady`, ready whatever ccs depends says; a note says why not), ^X A (`markAllReady` over `markRows`, the rows shown whose Status is ready; none left to mark unmarks every PR, hidden ones too, and says so in a note)
 - the PR screen Space on the list (`m` too, and in the pane, where Space scrolls) and ^X A (`M` still works, unlisted).
 - `hiddenMarks` is the marks a filter hides. They are never merged: `startBatch` leaves them out and the question lists them so, or, with nothing else marked, only a note says so: clear the filter to merge or unmark them (never ^X A, which marks the ready ones shown). `y` leaves them marked
-- `markCell` draws `*` in the column after the cursor's, `markedText` the count in the tab label and the screen's title, `markHints` the line over `prActHints` (which leaves M out while there are marks), naming the key that marks right now: `^X space` in ^O with a filter typed, `m` in the PR screen's pane.
+- `markCell` draws `*` in the column after the cursor's, `markedText` the count in the tab label and the screen's title, `markHints` the line over `prActHints` (which leaves M out while there are marks), naming the key that marks right now: `^X space` in ^O with a filter typed and in the PR screen's filter box, `m` in the PR screen's pane.
 - ^X M with marks (`prPopKey`, `startBatch`; refused while a PR action runs) opens `m.prBatch`, a popup over either (last in `overPopups`; `batchKey` owns the keyboard, ahead of the palette), in four phases: planning (`prPlanMerges`, off the UI goroutine, stubbed in tests; Esc drops it, and a plan for a closed popup is ignored), asking (see 1), running (see 2) and done (the results until Enter/Esc, behind the same grace).
   - (1) `batchText` lists each PR's name, base and title, wrapped, never cut
     - y counts only `updateKeyGrace` after `shown` and once `batchLayout.atEnd`, else it scrolls on

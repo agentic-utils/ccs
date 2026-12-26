@@ -500,6 +500,10 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, m.prUndo()
 	}
 	if letter, ok := strings.CutPrefix(k, "^x "); ok {
+		if letter == " " && !m.needsSession() { // from the filter box too, where space is typed
+			m.markPR()
+			return m, nil
+		}
 		if letter == "a" { // as in ^O and on the needs-you screen
 			m.markAllReady()
 			return m, nil
@@ -518,6 +522,18 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, m.toggleNeeds()
 	}
 	if strings.HasPrefix(k, "^t ") {
+		return m, nil
+	}
+	switch {
+	case k == "ctrl+g":
+		if m.needs != nil { // to every open PR
+			stats.Record("tui.all_prs", stats.Key)
+			return m, m.openPRScreen()
+		}
+		m.closePRScreen()
+		return m, nil
+	case k == "?" && (!sc.filtering || sc.filter.Value() == ""): // after text it's typed, as in the search
+		m.helpOpen, m.helpScroll = true, 0
 		return m, nil
 	}
 	if sc.filtering {
@@ -550,18 +566,6 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, tea.Batch(cmd, m.moveScreen(0)) // onto a row still shown
 		}
 		return m, cmd
-	}
-	switch k {
-	case "ctrl+g":
-		if m.needs != nil { // to every open PR
-			stats.Record("tui.all_prs", stats.Key)
-			return m, m.openPRScreen()
-		}
-		m.closePRScreen()
-		return m, nil
-	case "?":
-		m.helpOpen, m.helpScroll = true, 0
-		return m, nil
 	}
 	if m.needsSession() { // the right side is a session's
 		return m.needsSessionKey(k, msg)
@@ -914,7 +918,17 @@ func (m model) prScreenHints() string {
 	if m.needs != nil {
 		own = "^Y"
 	}
-	pairs = append(pairs, own, "close", "?", "help")
+	if !sc.filtering && !sc.pane && sc.filter.Value() != "" { // what esc does first
+		for i := 0; i+1 < len(pairs); i += 2 {
+			if pairs[i] == keyEsc {
+				pairs[i+1] = "clear filter"
+			}
+		}
+	}
+	pairs = append(pairs, own, "close")
+	if !sc.filtering || sc.filter.Value() == "" {
+		pairs = append(pairs, "?", "help")
+	}
 	for i := len(pairs) - 8; i >= 0 && ansi.StringWidth(hints(pairs...)) > m.width-1; i -= 2 { // the ways out and help stay; ? lists the rest
 		pairs = slices.Delete(pairs, i, i+2)
 	}

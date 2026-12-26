@@ -264,6 +264,41 @@ func TestHiddenMarksNoteIsTrue(t *testing.T) {
 	}
 }
 
+// While ^G's filter box has the keys, every hint under it works there.
+func TestPRFilterBoxHintsAreTrue(t *testing.T) {
+	stubBoard(t, true)
+	stubPage(t)
+	m := openBoardKey(t, listModel(t))
+	m, _ = key(m, runes("/"))
+	foot := func(m model) string { return strip2(strings.Join(m.prFootLines(), "\n")) }
+	if v := foot(m); !strings.Contains(v, "^X space mark") || !strings.Contains(v, "^G close  ? help") {
+		t.Fatalf("an empty filter box:\n%s", v)
+	}
+	if h, _ := key(m, runes("?")); !h.helpOpen || h.prScr.filter.Value() != "" {
+		t.Error("? is help on an empty box, as in the search")
+	}
+	m = typeIn(m, "widget")
+	if v := foot(m); strings.Contains(v, "? help") || !strings.Contains(v, "^G close") {
+		t.Errorf("with text in it ? is typed, so it isn't offered:\n%s", v)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+	m, _ = chord(m, " ")
+	if len(m.prMarks) != 1 || m.prScr.filter.Value() != "widget" {
+		t.Errorf("^X space marks: %v, filter %q", m.prMarks, m.prScr.filter.Value())
+	}
+	if out, _ := key(m, tea.KeyMsg{Type: tea.KeyCtrlG}); out.prScr != nil {
+		t.Error("^G closes the screen from the filter box")
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc}) // leaves the box, its text kept
+	if v := foot(m); !strings.Contains(v, "esc clear filter") || strings.Contains(v, "esc back") {
+		t.Errorf("esc clears the filter next, and the hint says so:\n%s", v)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if v := foot(m); m.prScr == nil || m.prScr.filter.Value() != "" || !strings.Contains(v, "esc back") {
+		t.Errorf("and then goes back:\n%s", v)
+	}
+}
+
 func TestMergeKeyWithoutMarksIsAsBefore(t *testing.T) {
 	ran := stubPRAct(t, "MERGED", nil)
 	m := onRow(t, openPop(batchModel(t)), hubPR)

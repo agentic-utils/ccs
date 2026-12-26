@@ -35,6 +35,7 @@ body { background: var(--bg); color: var(--fg); font: 13px/var(--lh) ui-monospac
 .term .bx { -webkit-text-fill-color: transparent; height: calc(var(--lh) + 2px); margin: -1px 0; }
 .term a { color: inherit; }
 .dim { opacity: .6; }
+footer .dim { opacity: .65; }
 header#top { padding: 4px 8px; border-bottom: 1px solid var(--line); overflow: hidden; flex: none; }
 main { flex: 1; display: flex; min-height: 0; }
 nav#list { position: relative; width: 400px; flex: none; overflow-y: auto; overflow-x: hidden; border-right: 1px solid var(--line); padding: 4px 0; }

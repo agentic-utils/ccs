@@ -782,7 +782,9 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 		if m.errorMsg != "" && !m.chatFocus {
 			msg.done <- "!" + m.errorMsg
 		} else {
-			msg.done <- m.chatInput.Value()
+			// Return only the new marker. A whole draft may start with
+			// the error prefix or have changed while the reply travels.
+			msg.done <- fmt.Sprintf("[Image #%d]", m.pasted[msg.id].next-1)
 		}
 		return m, nil, true
 	case webSendMsg:
@@ -1377,7 +1379,7 @@ func (s *webServer) postImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"box": box})
+	json.NewEncoder(w).Encode(map[string]string{"marker": box})
 }
 
 // webOpen opens the page in the browser; stubbed in tests.

@@ -1997,17 +1997,23 @@ func (p *WatchedPR) threadsCountable() bool {
 // readReviews reads the reviews, and the review threads when they count,
 // into n.
 func readReviews(n *WatchedPR) error {
-	reviews, err := ghPaged[prReview](fmt.Sprintf("repos/%s/pulls/%d/reviews", n.Repo, n.Number), "") // every page: a later approval counts
-	if err != nil {
-		return err
-	}
+	var reviews []prReview
+	var empty bool
 	n.threadsUnknown = true
 	if n.threadsCountable() {
-		if c, unanswered, decision, queue, err := unresolvedThreads(*n); err != nil {
+		if c, unanswered, decision, queue, err := unresolvedThreads(*n, &empty); err != nil {
+			empty = false
 			logUnlessOut(err, "pr watch: %s: counting review threads: %v", n.URL, err)
 		} else {
 			n.Threads, n.Unanswered, n.ReviewDecision, n.threadsUnknown = &c, unanswered, decision, false
 			n.takeQueue(queue)
+		}
+	}
+	if !empty {
+		var err error
+		reviews, err = ghPaged[prReview](fmt.Sprintf("repos/%s/pulls/%d/reviews", n.Repo, n.Number), "") // every page: a later approval counts
+		if err != nil {
+			return err
 		}
 	}
 	latest := map[string]reviewOf{} // each reviewer's last approve, request-changes or dismissal
@@ -2138,7 +2144,7 @@ func operatorLogins(viewer string) map[string]bool {
 // that comment isn't the operator's (threadSelves), with GitHub's
 // reviewDecision and where it stands in its merge queue. A small GraphQL
 // query a page (REST doesn't say), every page read.
-func unresolvedThreads(p WatchedPR) (int, map[string]int64, string, ghQueue, error) {
+func unresolvedThreads(p WatchedPR, empty *bool) (int, map[string]int64, string, ghQueue, error) {
 	owner, name, _ := strings.Cut(p.Repo, "/")
 	n := 0
 	unanswered := map[string]int64{}
@@ -2146,7 +2152,7 @@ func unresolvedThreads(p WatchedPR) (int, map[string]int64, string, ghQueue, err
 	var queue ghQueue
 	for range ghMaxPages {
 		args := []string{"api", "graphql",
-			"-f", "query=query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewDecision " + queueFields + " reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id isResolved comments(last:1){nodes{databaseId author{login}}}}}}}}",
+			"-f", "query=query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewDecision reviews(first:1){totalCount} " + queueFields + " reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id isResolved comments(last:1){nodes{databaseId author{login}}}}}}}}",
 			"-F", "owner=" + owner, "-F", "name=" + name, "-F", fmt.Sprintf("number=%d", p.Number)}
 		if after != "" {
 			args = append(args, "-f", "after="+after)
@@ -2160,6 +2166,7 @@ func unresolvedThreads(p WatchedPR) (int, map[string]int64, string, ghQueue, err
 				Repository *struct {
 					PullRequest *struct {
 						ghQueue
+						Reviews        struct{ TotalCount *int }
 						ReviewDecision string `json:"reviewDecision"`
 						ReviewThreads  struct {
 							PageInfo struct {
@@ -2189,6 +2196,8 @@ func unresolvedThreads(p WatchedPR) (int, map[string]int64, string, ghQueue, err
 		}
 		pr := resp.Data.Repository.PullRequest
 		decision, queue = pr.ReviewDecision, pr.ghQueue
+		// Only an explicit zero saves the paginated REST read.
+		*empty = pr.Reviews.TotalCount != nil && *pr.Reviews.TotalCount == 0
 		rt := pr.ReviewThreads
 		for _, t := range rt.Nodes {
 			if t.IsResolved {

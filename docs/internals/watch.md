@@ -40,6 +40,8 @@ read_before: changing the PR watcher, its events, streams, nudges or launchd age
 
 ## A watch pass and its events
 
+- The thread query asks for the review count too. Only an explicit zero saves the REST reviews call. A missing count, failed query or positive count keeps the paginated read, including on the final check before reporting a review request.
+
 - `github.RunWatch()` / `github.WatchPass()` / `github.PRWatchState` / `github.LoadPRWatchState()` - `ccs watch`: a foreground loop (see 1), one at a time (`github.LockPRWatch`, flock on `pr-watch.lock` beside the settings).
   - (1) `--interval` 3m, `--author` (default `github.Login`, the gh login, asked once at start; `github.defaultAuthor` fails loudly when gh can't say), `--owner` (see a), `--once`
     - (a) an owner set, `owners.go`: repeated or comma-separated through `ownersFlag`, kept as `OwnerSet`, lowercased, sorted, no repeats, comma-joined, in the same `PRWatchState.Owner` and `prsFetch.Owner` string, so a state from one owner still reads, compared with `sameOwners`

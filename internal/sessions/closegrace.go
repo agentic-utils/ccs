@@ -95,6 +95,9 @@ func unticked(how string) string {
 // reach the session: Close then stops it at once.
 var errNoNotice = errors.New("no notice could be sent")
 
+// CheckInbox is installed by mcp, which owns the message store.
+var CheckInbox = func(id string) error { return nil }
+
 // Close closes the one running session called name as described above. No
 // automatic restart stops it, or the parent it hands over to, meanwhile.
 func Close(name string, o CloseOpts) (string, error) {
@@ -128,6 +131,11 @@ func closeNow(name string, o CloseOpts) (string, error) {
 	}
 	// hold keeps it running while todos are open and unanswered.
 	hold := func(id, how string) error {
+		if !o.Force {
+			if err := CheckInbox(id); err != nil {
+				return fmt.Errorf("%s left running: %w", name, err)
+			}
+		}
 		if o.Todos != "" {
 			return nil
 		}

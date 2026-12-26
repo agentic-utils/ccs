@@ -102,3 +102,9 @@ footer { flex: none; border-top: 1px solid var(--line); padding: 3px 8px; displa
 footer button { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 1px 8px; cursor: pointer; }
 #conn.down { color: var(--c1); }
 @media (max-width: 900px) { nav#list { width: 46vw; } aside#keys { position: fixed; right: 0; top: 0; bottom: 0; background: var(--bg); } }
+#sections { position: absolute; inset: 0; overflow: auto; background: var(--bg); z-index: 1; }
+#sections > div { overflow: hidden; padding: 0 8px; }
+#sections > .scrollPart { overflow-y: auto; }
+.cursorLine { box-shadow: inset 3px 0 var(--c3); }
+#screenFoot { border-top: 1px solid var(--line); padding: 0 8px; overflow: auto; flex: none; max-height: 40vh; }
+#list .sticky { position: sticky; top: 0; background: var(--panel); z-index: 1; }

@@ -239,7 +239,10 @@ func (sc *webScreen) page(sent webPartsSent) *webScreenJ {
 		if was, ok := sent[p.name]; ok && p.name != "" && slices.Equal(was, p.lines) {
 			w.Same = true
 		} else {
-			w.Lines = ansiLines(p.lines)
+			w.Lines = make([]string, len(p.lines))
+			for i, line := range p.lines {
+				w.Lines[i] = ansiHTML(cleanLine(line))
+			}
 			if p.name != "" {
 				sent[p.name] = p.lines
 			}

@@ -517,8 +517,9 @@ type webSnap struct {
 	head     []string // the conversation's summary line and details
 	bottom   []string // the status line, a held question or a ! command's output
 	box      bool     // the message box is there (a live session, nothing hiding it)
-	boxFocus bool     // ccs's box has the keys: typing on the page belongs in the page's box
-	boxText  string   // what the TUI's message box holds (an image's [Image #N] lands here)
+	question string
+	boxFocus bool   // ccs's box has the keys: typing on the page belongs in the page's box
+	boxText  string // what the TUI's message box holds (an image's [Image #N] lands here)
 	live     bool
 	modal    []string // the popup on top
 	keys     [][2]string
@@ -637,12 +638,23 @@ func (m model) webSessionSnap(s *webSnap) {
 		s.hit = m.hitCur
 		s.live = m.selectedLive()
 		if m.selectedLive() && !m.listOnly() && m.width > 0 {
+			s.question = m.webQuestion()
 			s.bottom = m.webBottom()
 			s.box = !m.boxHidden()
 			s.boxFocus = s.box && m.chatFocus
 			s.boxText = m.chatInput.Value()
 		}
 	}
+}
+
+// The page may still be editing locally when a prompt replaces the terminal box.
+// Bind keys to the prompt the page saw, including changes of focus.
+func (m model) webQuestion() string {
+	if !m.questionWaiting() {
+		return ""
+	}
+	id := m.selectedSession()
+	return fmt.Sprintf("question:%s:%s:%t:%t", id, m.heldPrompt[id].ID, m.chatFocus, m.heldFocus)
 }
 
 // webModal is the popup on top, nil for none.
@@ -692,6 +704,9 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 			return m, nil, false
 		}
 		if hidden == "" {
+			if m.webQuestion() != "" {
+				return m, nil, true
+			}
 			return m, nil, false
 		}
 		// Never route even the exit keys through a pending chord or question.
@@ -763,7 +778,7 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 		m.toggleFold(msg.id, name)
 		return m, nil, true
 	case webDraftMsg:
-		if (hidden == "" || m.needsSession() && m.prScr.pane && m.takesImages()) && m.selectedSession() == msg.id && m.selectedLive() && !m.boxHidden() {
+		if (hidden == "" || m.needsSession() && m.prScr.pane && m.takesImages()) && m.selectedSession() == msg.id && m.selectedLive() {
 			m.chatInput.SetValue(msg.text)
 			m.chatInput.CursorEnd()
 			m.chatFor = msg.id
@@ -839,7 +854,7 @@ func (m *model) webBoxRefusal(id string) string {
 		m.selectSession(id)
 		m.syncChatDraft()
 	}
-	if m.selectedSession() != id || !m.selectedLive() || m.boxHidden() {
+	if m.selectedSession() != id || !m.selectedLive() || m.questionWaiting() {
 		return "that session has no message box now (not running, or its question is showing)"
 	}
 	return ""
@@ -944,6 +959,7 @@ type webPage struct {
 	BodySame bool      `json:"bodySame,omitempty"` // Body and Pins are what this page has already: kept, not sent again
 	Bottom   []string  `json:"bottom"`
 	Box      bool      `json:"box"`
+	Question string    `json:"question,omitempty"`
 	BoxFocus bool      `json:"boxFocus"`
 	BoxText  string    `json:"boxText"`
 	Live     bool      `json:"live"`
@@ -999,7 +1015,7 @@ type webKeyH struct {
 // page is the snapshot as the page reads it: the conversation's last
 // bodyLines lines, left out (BodySame) when sent says the page has them.
 func (s *webServer) page(snap *webSnap, cols, bodyLines int, sent *webBodySent) webPage {
-	p := webPage{ListCols: snap.listCols, Sel: snap.sel, Box: snap.box, BoxFocus: snap.boxFocus, BoxText: snap.boxText, BoxReturn: snap.boxReturn, Live: snap.live}
+	p := webPage{ListCols: snap.listCols, Sel: snap.sel, Box: snap.box, Question: snap.question, BoxFocus: snap.boxFocus, BoxText: snap.boxText, BoxReturn: snap.boxReturn, Live: snap.live}
 	p.Tabs = snap.tabs
 	p.Top = ansiLines(snap.top)
 	if snap.acct[1] > snap.acct[0] {

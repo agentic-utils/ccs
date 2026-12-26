@@ -2100,6 +2100,18 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		w.reply <- m.webSnapshot(w)
 		return m, nil
 	case webKeyMsg: // a key pressed on the web UI is that key, pressed here
+		if w.after == "draft" {
+			ok := w.key.Type == tea.KeyEsc && w.focus != "" && w.focus == m.webFocus() && m.questionWaiting() && m.takesImages()
+			if w.done != nil {
+				w.done <- ok
+			}
+			if ok {
+				m.revealQuestion()
+				m.showMenu(m.heldShown())
+				m.viewGen++
+			}
+			return m, nil
+		}
 		if n, cmd, handled := m.updateWeb(w); handled {
 			if w.done != nil {
 				k := w.key.String()
@@ -3943,6 +3955,16 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 		if m.chatFocus && !chord {
+			if m.questionWaiting() {
+				switch k {
+				case "esc":
+					m.revealQuestion()
+					return m, nil
+				case "enter":
+					m.errorMsg = "Answer the question first · esc to show it"
+					return m, nil
+				}
+			}
 			switch msg.String() {
 			case "esc":
 				if m.stopRun() { // a ! command's box: stop it, or close it

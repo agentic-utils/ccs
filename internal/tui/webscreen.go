@@ -197,11 +197,11 @@ func (m model) webKeyMatches(msg webKeyMsg) bool {
 func (m model) webFocus() string {
 	sc := m.prScr
 	if sc == nil {
-		return ""
+		return m.webQuestion()
 	}
 	h := sha256.New()
 	if m.needs != nil {
-		fmt.Fprintf(h, "needs %q ", m.screenSel())
+		fmt.Fprintf(h, "needs %q %q ", m.screenSel(), m.webQuestion())
 		if held, _, ok := m.heldOnPane(); ok {
 			fmt.Fprintf(h, "held %q ", held.ID)
 		}

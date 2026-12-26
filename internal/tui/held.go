@@ -613,10 +613,22 @@ func (m model) heldDrawn() (mcp.HeldPrompt, transcript.Conversation, bool) {
 // and for what counts as seen.
 func (m model) heldOnPane() (mcp.HeldPrompt, transcript.Conversation, bool) {
 	h, conv, ok := m.selectedHeld()
-	if !ok || m.waitSignal(conv) != waitPrompt {
+	if !ok || m.editingDraft() || m.waitSignal(conv) != waitPrompt {
 		return mcp.HeldPrompt{}, transcript.Conversation{}, false
 	}
 	return h, conv, true
+}
+
+// revealQuestion gives the prompt a fresh guard against keys already in flight.
+func (m *model) revealQuestion() {
+	m.chatFocus = false
+	m.landed = m.selectedSession()
+	m.chatAfter, m.chatAfterID = m.landed, m.heldPrompt[m.landed].ID
+	if h, _, ok := m.heldOnPane(); ok {
+		m.focusHeldPane(h)
+		m.searchQuestion = h.ID
+		m.heldAutoAt = heldNow()
+	}
 }
 
 // heldPaneKey handles a key while the held prompt has the keys
@@ -649,6 +661,7 @@ func (m *model) heldPaneKey(msg tea.KeyMsg, prevKey time.Time) (tea.Cmd, bool) {
 		return nil, !m.elsewhere(k) // the search's editing keys do nothing; an open box edits with them
 	}
 	leave := func() (tea.Cmd, bool) {
+		m.chatAfter, m.chatAfterID = "", ""
 		m.heldFocus, m.menuLeft, m.landed = false, h.ID, ""
 		if m.selectHandled == nil {
 			m.selectHandled = map[string]string{}
@@ -846,15 +859,23 @@ func (m *model) keepChatAfterAnswer() {
 		return
 	}
 	if h, _, drawn := m.heldDrawn(); drawn && h.ID != m.chatAfterID {
-		m.chatAfter, m.chatAfterID = "", "" // the next question: its menu has the keys
+		m.chatAfterID = h.ID // keep the draft until the last question goes
+		if m.chatInput.Value() == "" {
+			m.chatAfter, m.chatAfterID = "", ""
+		}
 		m.focusHeldPane(h)
+		m.searchQuestion = h.ID
+		m.heldAutoAt = heldNow()
 		return
 	}
 	if h, held := m.heldPrompt[id]; held && h.ID == m.chatAfterID || m.boxHidden() {
 		return // the answered one still showing: wait for it to go
 	}
-	if !m.selectedLive() || m.popupOpen() || m.prompting() || m.textInput.Value() != "" {
+	if !m.selectedLive() || m.popupOpen() || m.prompting() || m.textInput.Value() != "" && m.chatInput.Value() == "" {
 		return
+	}
+	if m.needsSession() {
+		m.prScr.pane, m.needs.inFor = true, ""
 	}
 	m.chatFocus, m.heldFocus, m.heldAutoAt = true, false, time.Time{}
 	m.chatAfter, m.chatAfterID = "", ""

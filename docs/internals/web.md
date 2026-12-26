@@ -18,6 +18,7 @@ read_before: changing ^T B, web.go, webansi.go, webmenu.go or webui/
     - `webListCols` when it doesn't say: app.js's `fitList` sizes the list column to a whole number of cells using sidebarSized and the saved list_offset and sends that, and rows have no right padding, so every row and the selection bar end at the divider, `TestWebListRowsFillTheColumn`
   - (2) `chatView` without the bordered box: the page's textarea is the one message box, under the status line and any `!` output
     - `boxFocus` tells the page when ccs's box has the keys, so typed text lands in the textarea, which otherwise mirrors `boxText`
+    - `boxReturn` advances when delivery fails and ccs puts text back in the selected box. The focused page accepts it only for an unchanged submission, even when the failure arrives before the HTTP reply.
 - all at the page's own size, never the terminal's (see 1)
   - the popup (`#modal`) is centred on the window both ways in CSS (`TestWebPopupIsCentredOnThePage`)
   - the user message the part in view answers is pinned over the conversation's top row as `previewWindow` pins it (see 2)

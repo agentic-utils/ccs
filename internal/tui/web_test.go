@@ -602,6 +602,8 @@ func TestWebTypingLandsInThePageBox(t *testing.T) {
 	js := string(webAppJS)
 	for _, want := range []string{
 		`boxKeys = !!s.boxFocus;`,
+		`sentRevision = revision;`,
+		`s.boxReturn > lastReturn && sentRevision === boxRevision && s.boxText && document.activeElement === box`,
 		"box.addEventListener(\"input\", () => {\n    boxRevision++;",
 		`if (sel === at && revision === boxRevision && box.value === text) {`,
 		`if (boxKeys && !form.hidden && modal.hidden && !chord && [...k].length === 1 && !(k === "?" && !box.value)) {`,
@@ -1277,6 +1279,31 @@ func TestWebRepeatedEnterWhileSending(t *testing.T) {
 	} {
 		if !strings.Contains(string(webAppJS), want) {
 			t.Errorf("missing send guard %q", want)
+		}
+	}
+}
+
+func TestWebReturnedDraft(t *testing.T) {
+	m := chatModel(t)
+	n, _ := m.Update(webSelectMsg{id: "live"})
+	m = n.(model)
+	page := func() string {
+		snap := m.webSnapshot(webSnapReq{force: true})
+		b, err := json.Marshal(testWeb(t).page(snap, 80, 100, &webBodySent{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	m.giveBack("idle", "other")
+	if strings.Contains(page(), `"boxReturn":1`) {
+		t.Fatal("another session changed this box")
+	}
+	for _, want := range []string{`"boxReturn":1`, `"boxReturn":2`} {
+		m.chatInput.SetValue("")
+		m.giveBack("live", "retry")
+		if got := page(); !strings.Contains(got, want) || !strings.Contains(got, `"boxText":"retry"`) {
+			t.Errorf("missing returned text or %s", want)
 		}
 	}
 }

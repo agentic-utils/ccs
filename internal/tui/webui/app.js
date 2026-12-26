@@ -335,6 +335,15 @@
       // Not being edited here: the textarea shows ccs's draft, whatever changed it.
       box.value = s.boxText; box.classList.toggle("bash", isBash());
     }
+    // /send accepts the message before terminal delivery finishes. A
+    // failed delivery can arrive either side of the HTTP acknowledgement.
+    // Only take it into the focused box if the user hasn't edited since.
+    if (s.boxReturn > lastReturn && sentRevision === boxRevision && s.boxText && document.activeElement === box) {
+      boxRevision++; // a late acknowledgement must not clear this retry
+      box.value = s.boxText;
+      box.classList.toggle("bash", isBash());
+    }
+    lastReturn = s.boxReturn;
     boxKeys = !!s.boxFocus;
     sel = s.sel;
     // A popup on top.
@@ -457,7 +466,7 @@
     press([k]);
   });
 
-  let boxRevision = 0;
+  let boxRevision = 0, sentRevision = -1, lastReturn = 0;
   const pendingSends = new Set();
   // The message box: Enter sends through ccs's own box (a message, !cmd or
   // /cmd as there); Esc leaves it, and ccs's chords and Tab still work.
@@ -474,6 +483,7 @@
       pendingSends.add(submission);
       clearTimeout(draftT); draftT = 0;
       const at = sel, revision = boxRevision;
+      sentRevision = revision;
       post("/send", { id: at, text }).then(() => {
         // A slow reply belongs to the submitted draft, even if the next
         // draft has exactly the same words.

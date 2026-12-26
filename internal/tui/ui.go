@@ -285,6 +285,7 @@ type model struct {
 	autoUpdate        bool      // ^T I: install a new version once you're away (the default)
 	remoteControl     bool      // ^T V: Claude sessions ccs starts or resumes get Remote Control, named (state.RemoteControl)
 	webKeyAt          time.Time // lastKeyAt when the last key came from the web UI
+	webBoxReturn      uint64    // giveBack restored the selected draft, even if its text is unchanged
 	webOn             bool      // the web UI (web.go) is served while ccs runs; ^T B's menu (webmenu.go) changes it
 	webMenuOpen       bool      // ^T B's menu (webMenuPopup)
 	webMenuCursor     int

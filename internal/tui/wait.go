@@ -517,6 +517,7 @@ func (m *model) waitingCount() int {
 func (m *model) giveBack(id, text string) string {
 	m.syncChatDraft()
 	if m.chatFor == id {
+		m.webBoxReturn++
 		m.chatInput.SetValue(joinDraft(m.chatInput.Value(), text))
 		m.chatInput.CursorEnd()
 		return "unsent text put back in the box"

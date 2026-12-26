@@ -346,6 +346,8 @@ def binaries(ccs):
     for src, dst in (("fake_claude.py", "stand-in"), ("fake_gh.py", "gh"), ("fake_agent.py", "practice-agent")):
         with open(os.path.join(HERE, src)) as f:
             write(os.path.join(BIN, dst), f"#!{py} -I\n" + f.read().split("\n", 1)[1], 0o755)
+    for agent, alias in (("codex", "atlas"), ("agy", "orbit")):
+        write(os.path.join(BIN, agent), f'#!/bin/sh\nexec {BIN}/practice-agent launch {alias} "$@"\n', 0o755)
     # The process table is everyone's: a process named claude with --resume and
     # no session file is, to the user's real ccs, a session stuck starting. So
     # the stand-in runs under another name, which only the playground's ps
@@ -486,12 +488,16 @@ def prove(_):
     seen = sh("ps -axo pid=,command=").stdout
     out = subprocess.run(["/bin/ps", "-axo", "pid="], capture_output=True, text=True).stdout.split()
     table = subprocess.run(["/bin/ps", "-axo", "command="], capture_output=True, text=True).stdout.splitlines()
-    shown = [l for l in table if HOME in l and not l.startswith("/bin/zsh -c source") and any(os.path.basename(w) == "claude" for w in l.split()[:4])]
-    check("from outside, no stand-in looks like a claude to the real ccs", not shown, shown[0][:150] if shown else "")
+    shown = [l for l in table if HOME in l and not l.startswith("/bin/zsh -c source") and any(os.path.basename(w) in ("claude", "codex", "agy") for w in l.split()[:4])]
+    check("from outside, no stand-in looks like a real agent", not shown, shown[0][:150] if shown else "")
     check("ps lists only the playground's processes", "ccsplay" in seen and len(seen.splitlines()) < 90, f"{len(seen.splitlines())} of {len(out)}")
     own = {json.load(open(f))["name"] for f in (os.path.join(HOME, ".claude", "sessions", n) for n in os.listdir(os.path.join(HOME, ".claude", "sessions"))) if f.endswith(".json")}
     if os.path.isdir(os.path.join(HOME, ".codex")):
         own.update(f"{agent}-{kind}" for agent in ("codex", "agy") for kind in ("idle", "busy", "long", "question", "finished"))
+    from pathlib import Path
+    launch = Path(HOME, "Library/Caches/ccs/launch")
+    if launch.is_dir():
+        own.update(folder.name for folder in launch.iterdir() if folder.is_dir())
     got = {l.split(" · ")[0] for l in sh("ccs sessions").stdout.splitlines() if " · " in l and not l.startswith(" ")}
     check("ccs itself lists only the playground's sessions", (not got and not own) if os.path.exists(os.path.join(HOME, "empty")) else got and got <= own, f"{len(got)} rows, {len(got - own)} not ours")
     other = subprocess.Popen(["sleep", "60"])

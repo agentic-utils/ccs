@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import sqlite3
 from datetime import datetime, timezone
 import uuid
 
@@ -14,18 +15,30 @@ def append(path, **record):
         print(json.dumps(record, separators=(",", ":")), file=stream)
 
 
-def stage(home, agent, sid, kind, prompt):
+def stage(home, agent, sid, kind, prompt, folder=None):
     stamp = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-    name = f"{agent}-{kind}"
+    name = folder.name if folder else f"{agent}-{kind}"
     root = home / ".gemini/antigravity-cli"
     if agent == "agy":
         path = root / "brain" / sid / ".system_generated/logs/transcript.jsonl"
         append(root / "history.jsonl", conversationId=sid, workspace=os.getcwd())
+        if folder:
+            db = sqlite3.connect(root / "conversation_summaries.db")
+            try:
+                with db:
+                    db.execute("""CREATE TABLE IF NOT EXISTS conversation_summaries(
+                        conversation_id TEXT PRIMARY KEY, title TEXT, preview TEXT, workspace_uris TEXT,
+                        status TEXT, parent_conversation_id TEXT, source TEXT, last_user_input_time TEXT)""")
+                    db.execute("INSERT OR REPLACE INTO conversation_summaries VALUES (?, ?, ?, ?, '', '', 'cli', ?)",
+                               (sid, name, prompt[:120], json.dumps([folder.as_uri(), Path.cwd().as_uri()]), stamp))
+            finally:
+                db.close()
     else:
         root = home / ".codex"
         path = root / "sessions" / stamp[:10].replace("-", "/") / f"rollout-{stamp[:19].replace(':', '-')}-{sid}.jsonl"
         append(root / "session_index.jsonl", id=sid, thread_name=name, updated_at=stamp)
-        append(path, timestamp=stamp, type="session_meta", payload=dict(id=sid, cwd=os.getcwd(), source="cli", timestamp=stamp))
+        append(path, timestamp=stamp, type="session_meta", payload=dict(id=sid, cwd=os.getcwd(), source="cli", timestamp=stamp,
+               runtime_workspace_roots=[str(folder)] if folder else []))
 
     def turn(text, state):
         at = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
@@ -66,10 +79,24 @@ def stage(home, agent, sid, kind, prompt):
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "launch":
+        alias, args = sys.argv[2], sys.argv[3:]
+        if "--add-dir" not in args:
+            sys.exit("The practice agent needs a CCS launch folder")
+        folder = Path(args[args.index("--add-dir") + 1])
+        if folder.parent != Path.home() / "Library/Caches/ccs/launch" or not folder.is_dir():
+            sys.exit("Unknown practice launch folder")
+        # Keep the brief out of the process table. Only boxed ps rewrites the alias.
+        flag = "resume" if alias == "atlas" else "--conversation"
+        os.execv(sys.argv[0], [sys.argv[0], alias, flag, str(uuid.uuid4()), "finished", "--add-dir", str(folder)])
     agent, _, sid, kind = sys.argv[1:5]
     agent = {"atlas": "codex", "orbit": "agy"}[agent]
     prompt = f"agy-{kind}" if agent == "agy" else "Add a date to the export."
-    _, turn, answer = stage(Path.home(), agent, sid, kind, prompt)
+    folder = Path(sys.argv[6]) if len(sys.argv) == 7 else None
+    if folder:
+        brief = folder / "brief.md"
+        prompt = brief.read_text() if brief.exists() else folder.name
+    _, turn, answer = stage(Path.home(), agent, sid, kind, prompt, folder)
     print(agent, kind, prompt, answer, sep="\n")
     for line in sys.stdin:
         print(turn(line.strip(), "finished"))

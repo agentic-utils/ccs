@@ -13,7 +13,7 @@ import (
 )
 
 // tabDecisions is the ^O popup's decisions tab, after the lists: the
-// session's own, then those of the sessions below it under a heading each,
+// session's own and those of the sessions below it, under a heading each,
 // drawn as the decisions screen draws them (decrows.go). Left out when
 // there are none.
 const tabDecisions = "decisions"
@@ -54,8 +54,9 @@ func (m *model) fillDecisionTab() {
 	}
 }
 
-// decisionItems is conv's decisions, then its workers', grouped by worker
-// with the one that decided last first. A session is known by its id, and by
+// decisionItems is conv's decisions and its workers', grouped by session with
+// the one that decided last first, conv's own named too when there are
+// others. A session is known by its id, and by
 // its name too, which it keeps through a /clear.
 func (m model) decisionItems(conv transcript.Conversation) []linkItem {
 	if m.decRec == nil || conv.Kind == transcript.KindSubagent {
@@ -68,7 +69,7 @@ func (m model) decisionItems(conv transcript.Conversation) []linkItem {
 			below[id] = m.sessionName(m.items[i].conv)
 		}
 	}
-	var own []linkItem
+	self := m.sessionName(conv)
 	var order []string
 	groups := map[string][]linkItem{}
 	for i := range m.decRec.all {
@@ -77,19 +78,27 @@ func (m model) decisionItems(conv transcript.Conversation) []linkItem {
 		worker, isBelow := below[e.SessionID]
 		switch {
 		case e.SessionID == conv.SessionID || !isBelow && name != "" && e.Session == name:
-			own = append(own, it)
+			it.group = self
 		case isBelow:
-			if groups[worker] == nil {
-				order = append(order, worker)
-			}
 			it.from, it.group = worker, worker
-			groups[worker] = append(groups[worker], it)
+		default:
+			continue
+		}
+		if groups[it.group] == nil {
+			order = append(order, it.group)
+		}
+		groups[it.group] = append(groups[it.group], it)
+	}
+	if len(order) == 1 && order[0] == self { // nobody else's to tell them from
+		for i := range groups[self] {
+			groups[self][i].group = ""
 		}
 	}
-	for _, w := range order {
-		own = append(own, groups[w]...)
+	var out []linkItem
+	for _, g := range order {
+		out = append(out, groups[g]...)
 	}
-	return own
+	return out
 }
 
 // decisionsShown is items matching the filter by the screen's own search,

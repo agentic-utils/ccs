@@ -337,9 +337,9 @@ Key bindings:
                   does for 3 days
   Ctrl+X O        Go to its tab (iTerm tab or tmux pane), or resume it in one;
                   works while its question has the keys (Enter answers there)
-  Ctrl+X K        Close it and its tab after a turn to hand over (2m at most), or
-                  stop a background session; Ctrl+Z resumes it. In the middle of
-                  something it asks first: y, or f to stop it at once
+  Ctrl+X K        Close it and its tab. Claude can take up to 2m to hand over.
+                  Codex and agy get no final turn. Mid-task, y closes and f skips
+                  handover. Ctrl+Z resumes the session.
   Ctrl+X S        Send its queued message now, as Claude Code's Ctrl+X Ctrl+S
                   in its tab (while it writes a reply, not during a tool call;
                   only in a busy Claude Code session in iTerm or tmux)

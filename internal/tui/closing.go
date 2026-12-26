@@ -67,15 +67,20 @@ func (m *model) closeKey(conv transcript.Conversation) tea.Cmd {
 	return m.startClose(conv, sessions.CloseOpts{})
 }
 
-// startClose closes conv as o says: with a turn first (2 minutes at most) to
-// see to its todos and hand over, unless o forces it.
+// Only a session with a message socket can get a turn before closing.
+func noFinalTurn(conv transcript.Conversation) bool {
+	return conv.Kind == transcript.KindCodex || conv.Kind == transcript.KindAgy
+}
+
 func (m *model) startClose(conv transcript.Conversation, o sessions.CloseOpts) tea.Cmd {
 	name := m.restartName(conv)
 	if b, bg := m.bg[conv.SessionID]; bg {
 		m.note("stopping " + name + "…")
 		return stopCmd(name, b, conv, m.beginUndoable("stopping "+name))
 	}
-	if !o.Force && !o.SkipTurn {
+	if noFinalTurn(conv) {
+		m.note("closing " + name + " · no final turn · ^Z undo")
+	} else if !o.Force && !o.SkipTurn {
 		m.note(fmt.Sprintf("closing %s: it first sees to its todos and hands over, 2m at most · ^Z undo", name))
 	} else {
 		m.note("closing " + name + "…")
@@ -103,7 +108,11 @@ func (m *model) handoverKey(conv transcript.Conversation) tea.Cmd {
 
 func (m *model) startHandover(conv transcript.Conversation, parent string) tea.Cmd {
 	name := m.restartName(conv)
-	m.note(fmt.Sprintf("asking %s to hand over to %s; it closes once it's done · ^Z undo", name, parent))
+	if noFinalTurn(conv) {
+		m.note("handing over " + name + " to " + parent + " · no final turn · ^Z undo")
+	} else {
+		m.note(fmt.Sprintf("asking %s to hand over to %s; it closes once it's done · ^Z undo", name, parent))
+	}
 	return handoverCmd(conv, name, m.beginUndoable("handing over "+name))
 }
 
@@ -147,6 +156,10 @@ func (m model) closeQuestion() string {
 	}
 	what := transcript.Truncate(m.restartName(conv), 40) + " " + why + "."
 	long, short := []string{"y", "close, after a turn to wrap up", "f", "stop it now", "n/" + keyEsc, "keep it"}, []string{"y", "close", "f", "now", keyEsc, "keep"}
+	if noFinalTurn(conv) {
+		long = []string{"y", "close with no final turn", "f", "stop without handover", "n/" + keyEsc, "keep it"}
+		short = []string{"y", "close (no final turn)", "f", "force", keyEsc, "keep"}
+	}
 	if _, bg := m.bg[id]; bg {
 		long, short = []string{"y", "stop it", "n/" + keyEsc, "keep it"}, []string{"y", "stop", keyEsc, "keep"}
 	}

@@ -4538,7 +4538,11 @@ func (m model) shortcuts() [][2]string {
 		} else if _, bg := m.bg[id]; bg && m.stoppable(id) {
 			add(true, "^X K", "stop this background session; ^Z starts it again (asks mid-task)")
 		} else if m.stoppable(id) {
-			add(true, "^X K", "close it after a turn to hand over; ^Z resumes it (asks mid-task)")
+			if noFinalTurn(m.filtered[m.cursor].conv) {
+				add(true, "^X K", "close with no final turn (asks mid-task) · ^Z resumes it")
+			} else {
+				add(true, "^X K", "close it after a turn to hand over; ^Z resumes it (asks mid-task)")
+			}
 		}
 		// The turn keys, each only while it works now (turnRefusal).
 		conv := m.filtered[m.cursor].conv
@@ -4868,7 +4872,7 @@ var runningKeys = map[string][][2]string{
 		{"!! //", "in its message box: send a line starting ! or / as a message"},
 	},
 	helpSessionX: {
-		{"^X K", "close it, after a turn to hand over"},
+		{"^X K", "close it (only Claude gets a final turn)"},
 		{"^X R", "restart it in a new tab, the same conversation"},
 		{"^X W", "hand it all to its parent, then close it"},
 		{switchHint, "carry it on in another agent"},

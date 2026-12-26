@@ -3142,6 +3142,15 @@ func sum(xs []int) int {
 // codes' own [ is hidden (styleOpen), or a link would start at it and take the
 // text since then as its own.
 func inlineMarkdown(s string) string {
+	// Every link matched by anyLink contains ://, even a bare URL.
+	// Keep the internal style opener on the full path too.
+	if !strings.ContainsAny(s, "`*_~\x1b") && !strings.Contains(s, "://") {
+		return s
+	}
+	return formatInlineMarkdown(s)
+}
+
+func formatInlineMarkdown(s string) string {
 	const styleOpen = "\033\x02"
 	s = mdCode.ReplaceAllString(s, styleOpen+codeSpanColour+"m$1"+styleOpen+"39m")
 	s = mdBold.ReplaceAllString(s, styleOpen+"1m$1"+styleOpen+"22m")

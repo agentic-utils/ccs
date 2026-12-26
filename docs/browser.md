@@ -6,6 +6,8 @@
 
 `Ctrl+T B` opens a small menu: **Open in browser** (turning it on first if it's off), **Turn on without opening** while it's off, and **Turn off** while it's on; Esc leaves it as it is. It runs inside ccs, so it's up while ccs is: turned on, it starts with every ccs (the header says `^T B web: on`) and survives an update's restart at the same address. The page's `keys` panel offers `^T B` too, and its menu works there as in the terminal; Turn off from the page stops serving that page as well, so the page says the web UI was turned off and stops reconnecting, and `Ctrl+T B` in the terminal turns it on again. It listens on `127.0.0.1` only, under a secret link ccs opens for you, and checks every request as `ccs serve --preview` does ([docs/remote.md](remote.md#the-web-ui-on-this-mac-t-b)).
 
+Drag the divider or press Ctrl+T W and use the arrows to resize the list. Double-click to reset it.
+
 ## Use it from your phone
 
 `ccs serve` shows your sessions, their questions, transcripts and PRs as a web page, and with `--allow-write` sends messages and launches, closes or restarts sessions. With `ccs hook install` (Claude Code's PermissionRequest hook), prompts and questions wait on the page to be answered by their id while `ccs serve --allow-write` runs, and go back to their tab when you press a key on the Mac. The ccs list answers a held prompt too, in its bottom pane. It listens on loopback only, behind a Cloudflare Tunnel with Cloudflare Access, and checks Access's signed token on every request itself:

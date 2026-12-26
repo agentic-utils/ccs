@@ -108,3 +108,6 @@ footer button { font: inherit; color: inherit; background: var(--panel); border:
 .cursorLine { box-shadow: inset 3px 0 var(--c3); }
 #screenFoot { border-top: 1px solid var(--line); padding: 0 8px; overflow: auto; flex: none; max-height: 40vh; }
 #list .sticky { position: sticky; top: 0; background: var(--panel); z-index: 1; }
+#divider { flex: none; width: 8px; margin: 0 -4px; position: relative; z-index: 2; cursor: col-resize; touch-action: none; }
+#divider:hover, #divider:active { background: var(--accent); opacity: .55; }
+#body { align-content: safe end; }

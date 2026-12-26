@@ -1165,3 +1165,47 @@ func TestWebHiddenScreen(t *testing.T) {
 		}
 	}
 }
+
+func TestWebListWidthFollowsOffset(t *testing.T) {
+	m := chatModel(t)
+	m.sidebarOffset = 7
+	req := webSnapReq{force: true, topCols: 170, listCols: 46, paneCols: 122, rows: 40}
+	for _, pr := range []bool{false, true} {
+		if pr {
+			m.openPRScreen()
+		}
+		s := m.webSnapshot(req)
+		p := new(webServer).page(s, 122, 2000, nil)
+		raw, _ := json.Marshal(p)
+		if !strings.Contains(string(raw), fmt.Sprintf(`"listCols":%d`, sidebarSized(170, 7))) {
+			t.Errorf("pr=%v: missing shared width", pr)
+		}
+	}
+}
+
+func TestWebBoxRoutesSessionKeys(t *testing.T) {
+	_, box, _ := strings.Cut(string(webAppJS), `box.addEventListener("keydown"`)
+	box, _, _ = strings.Cut(box, "function isBash")
+	for _, key := range []string{"ctrl+p", "ctrl+n", "ctrl+z", "alt+left", "alt+right", "?"} {
+		if !strings.Contains(box, fmt.Sprintf("%q", key)) {
+			t.Errorf("box swallows %s", key)
+		}
+	}
+	if !strings.Contains(string(webAppCSS), "align-content: safe end") {
+		t.Error("short conversations must sit above the box")
+	}
+}
+
+func TestWebHideList(t *testing.T) {
+	m := chatModel(t)
+	m.hideSidebar = true
+	req := webSnapReq{force: true, topCols: 150, listCols: 40, paneCols: 100, rows: 40}
+	s := m.webSnapshot(req)
+	if s.listCols != 0 {
+		t.Fatal("hidden list still occupies space")
+	}
+	m.openPRScreen()
+	if m.webSnapshot(req).listCols == 0 {
+		t.Fatal("PR reader needs its list")
+	}
+}

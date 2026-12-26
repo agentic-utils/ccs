@@ -26,6 +26,26 @@ import (
 // as something of the page's is drawn or handled, on the program's own
 // goroutine, so nothing else ever sees it.
 
+type webResizeMsg struct {
+	width, cols int
+	focus       string
+}
+
+// Save the offset from the page's default. The terminal keeps its own size.
+func (m *model) webResize(msg webResizeMsg) {
+	defer m.keepDiffLine()()
+	width := msg.width
+	def := sidebarCols(width)
+	cols := msg.cols
+	if cols == 0 || abs(cols-def) <= sidebarSnap {
+		cols = def
+	}
+	m.sidebarOffset = sidebarSized(width, cols-def) - def
+	m.chatInput.Width = chatInputWidth(m.paneWidth())
+	m.usedAt = time.Now()
+	saveSettings(m.settings())
+}
+
 // webSize is the page in cells: across all of it, its list column and its
 // pane, and the rows it has over its footer. Zero for what it didn't say.
 type webSize struct{ width, list, pane, rows int }
@@ -85,6 +105,15 @@ type webScrolled struct {
 // when the PR screen is open; else as ever.
 func (m model) asPage(size webSize, do func(model) (tea.Model, tea.Cmd)) (model, tea.Cmd) {
 	sc := m.prScr
+	if sc == nil && m.resizing && size.width > 0 {
+		width := m.width
+		m.width = size.width
+		res, cmd := do(m)
+		after := res.(model)
+		after.width = width
+		after.chatInput.Width = chatInputWidth(after.paneWidth())
+		return after, cmd
+	}
 	if sc == nil || size.width == 0 || size.rows == 0 {
 		res, cmd := do(m)
 		return res.(model), cmd
@@ -286,16 +315,17 @@ func (sc *webScreen) page(sent webPartsSent) *webScreenJ {
 // postPane takes a scroll or a click of the page's PR screen.
 func (s *webServer) postPane(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		Do   string `json:"do"`
-		Part string `json:"part"`
-		At   int    `json:"at"`
-		By   string `json:"by"`
-		N    int    `json:"n"`
-		I    int    `json:"i"`
-		Line int    `json:"line"`
-		Col  int    `json:"col"`
+		Do    string `json:"do"`
+		Focus string `json:"focus"`
+		Part  string `json:"part"`
+		At    int    `json:"at"`
+		By    string `json:"by"`
+		N     int    `json:"n"`
+		I     int    `json:"i"`
+		Line  int    `json:"line"`
+		Col   int    `json:"col"`
 	}
-	if err := webBody(r, &b); err != nil || len(b.By) > 32 || b.Do != "scroll" && b.Do != "click" {
+	if err := webBody(r, &b); err != nil || len(b.By) > 32 || b.Do != "scroll" && b.Do != "click" && b.Do != "resize" {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
@@ -305,7 +335,9 @@ func (s *webServer) postPane(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	size := webSizeOf(r.URL.Query())
-	if b.Do == "scroll" {
+	if b.Do == "resize" {
+		send(webResizeMsg{size.width, min(max(b.Col, 0), webMaxListCols), b.Focus})
+	} else if b.Do == "scroll" {
 		send(webScrollMsg{size: size, part: b.Part, at: b.At, by: strings.Clone(b.By), n: b.N})
 	} else {
 		send(webClickMsg{size: size, i: b.I, part: b.Part, line: b.Line, col: b.Col})

@@ -107,7 +107,7 @@ const (
 	webFullEvery   = 30 * time.Second // a snapshot even when nothing changed (clocks, "5m ago")
 	webSnapWait    = 2 * time.Second
 	webListCols    = 46  // the list's width in cells for a page that doesn't say (lcols)
-	webMinListCols = 24  // the narrowest list a page may ask for
+	webMinListCols = 20  // the narrowest list a page may ask for
 	webMaxListCols = 120 // and the widest
 	webMinCols     = 40
 	webMaxCols     = 240
@@ -484,6 +484,7 @@ type (
 // webSnap is what the program hands the page: its own drawing, still in
 // terminal colours, turned into HTML off the program's goroutine.
 type webSnap struct {
+	listCols int
 	gen      uint64
 	clock    int64
 	top      []string // the title and search rows, or a pending chord's keys
@@ -524,7 +525,10 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 	if !req.force && req.gen == m.viewGen && req.clock == clock {
 		return nil
 	}
-	s := &webSnap{gen: m.viewGen, clock: clock, query: m.previewQuery(), keys: m.shortcuts()}
+	s := &webSnap{listCols: min(webMaxListCols, sidebarSized(req.topCols, m.sidebarOffset)), gen: m.viewGen, clock: clock, query: m.previewQuery(), keys: m.shortcuts()}
+	if m.prScr == nil && m.sidebarWidth() == 0 {
+		s.listCols = 0
+	}
 	if m.prScr != nil && req.topCols > 0 && req.rows > 0 {
 		sc := m.prScr
 		m.swapPlace(webSize{width: req.topCols, list: req.listCols, pane: req.paneCols, rows: req.rows})
@@ -542,7 +546,10 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 	if req.paneCols > 0 {
 		m.paneCols = req.paneCols
 	}
-	if m.chording() {
+	if m.resizing {
+		m.width = topCols
+		s.top = m.resizeHint(topCols)
+	} else if m.chording() {
 		s.top = m.chordHint(max(topCols, 80))
 	} else if topCols > 0 {
 		s.top = m.topRows(topCols)
@@ -665,6 +672,11 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 		m.syncChatDraft()
 		m.viewGen++
 		return m, cmd, true
+	case webResizeMsg:
+		if msg.width > 0 && msg.focus == m.webFocus() && !m.chording() && !m.popupOpen() && !m.prompting() && !m.resizing {
+			m.webResize(msg)
+		}
+		return m, nil, true
 	case webScrollMsg:
 		if m.prScr != nil {
 			m.webScroll(msg)
@@ -871,6 +883,7 @@ func (s *webServer) stream(w http.ResponseWriter, r *http.Request) {
 
 // webPage is a snapshot as the page reads it: HTML for every drawn line.
 type webPage struct {
+	ListCols int       `json:"listCols"`
 	Top      []string  `json:"top"`
 	Acct     []int     `json:"acct,omitempty"` // the account email's columns on Top's second row
 	Rows     []webRow  `json:"rows"`
@@ -933,7 +946,7 @@ type webKeyH struct {
 // page is the snapshot as the page reads it: the conversation's last
 // bodyLines lines, left out (BodySame) when sent says the page has them.
 func (s *webServer) page(snap *webSnap, cols, bodyLines int, sent *webBodySent) webPage {
-	p := webPage{Sel: snap.sel, Box: snap.box, BoxFocus: snap.boxFocus, BoxText: snap.boxText, Live: snap.live}
+	p := webPage{ListCols: snap.listCols, Sel: snap.sel, Box: snap.box, BoxFocus: snap.boxFocus, BoxText: snap.boxText, Live: snap.live}
 	p.Top = ansiLines(snap.top)
 	if snap.acct[1] > snap.acct[0] {
 		p.Acct = snap.acct[:]

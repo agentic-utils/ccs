@@ -90,12 +90,32 @@
   // that number: ccs draws every list row exactly that wide, so rows and the
   // selection bar end at the divider whatever the browser's width or zoom.
   const rowChrome = 7; // a row's 3px bar border and 4px left padding (app.css)
+  const divider = $("divider");
+  let listCols = 0, dragging = false;
+  divider.onpointerdown = e => {
+    if (e.button !== 0) return;
+    divider.setPointerCapture(e.pointerId);
+    dragging = true;
+    e.preventDefault();
+  };
+  divider.onpointermove = e => {
+    if (!dragging) return;
+    listCols = Math.max(20, Math.round((e.clientX - list.getBoundingClientRect().left - rowChrome) / cellW()));
+    fitList();
+  };
+  divider.onpointerup = () => {
+    if (!dragging) return;
+    dragging = false;
+    paneEvent({do:"resize", focus, col:fitList()});
+  };
+  divider.onpointercancel = () => { dragging = false; connect(); };
+  divider.ondblclick = () => paneEvent({do:"resize", focus, col:0});
   function fitList() {
     list.style.width = "";
     const want = list.getBoundingClientRect().width;
     const extra = list.offsetWidth - list.clientWidth; // the divider and any scrollbar
     const cw = cellW();
-    const n = Math.max(24, Math.min(120, Math.floor((want - extra - rowChrome) / cw)));
+    const n = Math.max(20, Math.min(120, tcols() - 21, listCols || Math.floor((want - extra - rowChrome) / cw)));
     list.style.width = (n * cw + rowChrome + extra) + "px";
     return n;
   }
@@ -244,6 +264,12 @@
   }
 
   function render(s) {
+    list.hidden = divider.hidden = s.listCols === 0;
+    if (!dragging && s.listCols && listCols !== s.listCols) {
+      listCols = s.listCols;
+      fitList();
+      remeasure();
+    }
     drawSections(s.screen);
     focus = s.screen?.focus || "";
     lines(top, s.top);
@@ -399,11 +425,16 @@
     if (e.target === box) return;
     const k = keyName(e);
     if (!k) return;
+    if (k === "ctrl+c" && !getSelection().isCollapsed) return;
     if (k === "ctrl+c") { showErr("Ctrl+C would quit ccs: it isn't sent from here"); e.preventDefault(); return; }
     if (k === "esc") boxBack = false; // leaving for the list: the box stays left
     e.preventDefault();
     if ((k === "shift+down" || k === "shift+up") && modal.hidden && sections.hidden) { // the page's own scroll, not ccs's
       if (k === "shift+down") toEnd(); else toStart();
+      return;
+    }
+    if ((k === "pgup" || k === "pgdown") && modal.hidden && sections.hidden && !chord) {
+      body.scrollBy(0, (k === "pgup" ? -1 : 1) * body.clientHeight * .9);
       return;
     }
     // Text for ccs's box (it has the keys, as after selecting a live
@@ -433,7 +464,9 @@
       return;
     }
     if (e.key === "Escape") { e.preventDefault(); box.blur(); syncDraft().then(() => press(["esc"])); return; }
-    if (k && /^ctrl\+[xtofrlsbgy\]\\]$/.test(k) && !(k === "ctrl+b" && box.value)) {
+    const always = ["ctrl+p", "ctrl+n", "ctrl+z", "ctrl+x", "ctrl+t", "ctrl+o", "ctrl+f", "ctrl+r", "ctrl+l", "ctrl+s", "ctrl+g", "ctrl+y", "ctrl+]", "ctrl+\\", "up", "down"];
+    const empty = ["alt+left", "alt+right", "?", "ctrl+b"];
+    if (always.includes(k) || (!box.value && empty.includes(k))) {
       e.preventDefault();
       if (k === "ctrl+x" || k === "ctrl+t") chord = true;
       syncDraft().then(() => press([k])); // ccs has the text before a key that may move the selection

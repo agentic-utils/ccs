@@ -330,7 +330,7 @@
     form.hidden = !s.box;
     if (changedSel) toTop = false;
     if (changedSel && blines !== bodyWant) { blines = bodyWant; setTimeout(connect); } // a new session starts from its end
-    if (changedSel) { boxRevision++; boxBack = false; clearTimeout(draftT); draftT = 0; box.value = s.boxText || ""; box.classList.toggle("bash", isBash()); showErr(""); }
+    if (changedSel) { boxBack = false; boxRevision++; clearTimeout(draftT); draftT = 0; box.value = s.boxText || ""; box.classList.toggle("bash", isBash()); showErr(""); }
     else if (document.activeElement !== box && !draftT && !drafting && typeof s.boxText === "string" && box.value !== s.boxText) {
       // Not being edited here: the textarea shows ccs's draft, whatever changed it.
       box.value = s.boxText; box.classList.toggle("bash", isBash());

@@ -48,7 +48,7 @@ func TestANoteGoesWithTheNextChord(t *testing.T) {
 			m, _ = key(m, pressed(k))
 		}
 	}
-	press("ctrl+t", "w")
+	press("ctrl+t", "w", "enter")
 	if !strings.Contains(m.errorMsg, "The list is hidden") {
 		t.Fatalf("^T W says why it can't: %q", m.errorMsg)
 	}
@@ -56,7 +56,7 @@ func TestANoteGoesWithTheNextChord(t *testing.T) {
 	if m.errorMsg == "" {
 		t.Error("the prefix alone does nothing yet")
 	}
-	press("l")
+	press("l", "right", "esc")
 	if m.errorMsg != "" {
 		t.Errorf("^T L shows the list, so the note has gone: %q", m.errorMsg)
 	}

@@ -123,13 +123,13 @@ func TestDoubleClickTheDividerResets(t *testing.T) {
 // meanwhile, so letters never reach the search.
 func TestResizeTheSidebarFromTheKeyboard(t *testing.T) {
 	m := resizeModel(t)
-	if !slices.ContainsFunc(m.shortcuts(), func(s [2]string) bool { return s[0] == "^T W" }) {
-		t.Error("? help lists ^T W")
+	if !slices.ContainsFunc(m.shortcuts(), func(s [2]string) bool { return s[0] == "^T C" }) {
+		t.Error("? help lists settings")
 	}
-	if !slices.Contains(chordTPairs, "W") {
+	if slices.Contains(chordTPairs, "W") {
 		t.Error("the ^T hint lists W")
 	}
-	m, _ = chordT(m, "w")
+	m, _ = useSetting(m, "w")
 	if !m.resizing {
 		t.Fatal("^T W starts resizing")
 	}
@@ -177,9 +177,9 @@ func TestResizeTheSidebarFromTheKeyboard(t *testing.T) {
 // ^T W with the list hidden says how to show it, and starts nothing.
 func TestResizeRefusedWhileTheListIsHidden(t *testing.T) {
 	m := resizeModel(t)
-	m, _ = chordT(m, "l")
-	m, _ = chordT(m, "w")
-	if m.resizing || !strings.Contains(m.errorMsg, "^T L") {
+	m, _ = useSetting(m, "l")
+	m, _ = useSetting(m, "w")
+	if m.resizing || !strings.Contains(m.errorMsg, "^T C") {
 		t.Errorf("refused with a note naming ^T L: resizing %v, %q", m.resizing, m.errorMsg)
 	}
 	if slices.ContainsFunc(m.shortcuts(), func(s [2]string) bool { return s[0] == "^T W" }) {
@@ -276,7 +276,7 @@ func TestOneListWidthOnEveryScreen(t *testing.T) {
 		if m.prScr == nil || m.prListWidth() != 60 || m.sidebarOffset != 0 {
 			t.Fatalf("%s: opens at the shared default, got %d", name, m.prListWidth())
 		}
-		m, _ = chordT(m, "w")
+		m, _ = useSetting(m, "w")
 		if v := strip2(m.View()); !m.resizing || !strings.Contains(v, "list width: 60 columns, the default") {
 			t.Fatalf("%s: ^T W resizes here too, its keys on screen:\n%s", name, v)
 		}
@@ -321,17 +321,17 @@ func TestResizeIsOfferedOnThePRScreen(t *testing.T) {
 	m := listModel(t)
 	m.width, m.height, m.hideSidebar = 200, 40, true
 	m = openBoardKey(t, m)
-	if v := strip2(m.View()); !strings.Contains(v, "^T W width") {
+	if v := strip2(m.View()); !strings.Contains(v, "^T C settings") {
 		t.Errorf("the hint row names it:\n%s", v)
 	}
-	if !slices.ContainsFunc(m.shortcuts(), func(s [2]string) bool { return s[0] == "^T W" }) {
-		t.Error("? help lists ^T W")
+	if !slices.ContainsFunc(m.shortcuts(), func(s [2]string) bool { return s[0] == "^T C" }) {
+		t.Error("? help lists settings")
 	}
 	c, _ := key(m, tea.KeyMsg{Type: tea.KeyCtrlT})
-	if top := strings.Join(strings.Split(strip2(c.View()), "\n")[:2], " "); !strings.Contains(top, "W list width") || strings.Contains(top, "auto-focus") {
+	if top := strings.Join(strings.Split(strip2(c.View()), "\n")[:2], " "); !strings.Contains(top, "C settings") || strings.Contains(top, "auto-focus") {
 		t.Errorf("^T shows W alone: %q", top)
 	}
-	if m, _ = chordT(m, "w"); !m.resizing || m.prListWidth() != 60 {
+	if m, _ = useSetting(m, "w"); !m.resizing || m.prListWidth() != 60 {
 		t.Errorf("a list hidden on the main screen is here, and resizes: %v, %d", m.resizing, m.prListWidth())
 	}
 }

@@ -152,7 +152,7 @@ func (m model) rcPopup() string {
 	default:
 		b.WriteString("\033[1mw\033[0m  start it (its launchd agent)\n")
 	}
-	b.WriteString("\n\033[90m" + hints("t", "this one", "a", "all", "v", "setting", "w", "web page", "^T V/"+keyEsc, "close") + "\033[0m")
+	b.WriteString("\n\033[90m" + hints("t", "this one", "a", "all", "v", "setting", "w", "web page", keyEsc, "close") + "\033[0m")
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(palAccent).

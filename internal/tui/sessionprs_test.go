@@ -301,7 +301,7 @@ func TestSessionScreenClicks(t *testing.T) {
 
 // An install that knew the old keys is told once where they went.
 func TestSessionPRKeysMovedNote(t *testing.T) {
-	if keyLayout != 7 {
+	if keyLayout != 8 {
 		t.Fatalf("layout %d", keyLayout)
 	}
 	n := keysMovedNote(5)

@@ -18,7 +18,6 @@ import (
 func TestWebParity(t *testing.T) {
 	terminalOnly := map[string]string{
 		"^X ^C": "Ctrl+C is reserved for copying in the browser and is refused by the server",
-		"^T P":  "the real pane is a native tmux pane",
 	}
 	m := chatModel(t)
 	req := webSnapReq{force: true, topCols: 160, listCols: 50, paneCols: 108, rows: 40}
@@ -113,4 +112,20 @@ func TestWebParity(t *testing.T) {
 		return
 	}
 	t.Fatal("check terminal screen dispatch")
+}
+
+func TestWebSettingsChoices(t *testing.T) {
+	m := chatModel(t)
+	for _, key := range []string{"ctrl+t", "a", "space", "down"} {
+		k, err := parseWebKey(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		next, _ := m.Update(webKeyMsg{key: k})
+		m = next.(model)
+	}
+	snap := m.webSnapshot(webSnapReq{force: true, topCols: 80, listCols: 30, paneCols: 48, rows: 24})
+	if !strings.Contains(strip2(strings.Join(snap.modal, "\n")), "* off") || m.autoFocus {
+		t.Fatal("web choices must show the current value without applying a selection")
+	}
 }

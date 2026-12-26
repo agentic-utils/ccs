@@ -88,7 +88,6 @@ var paletteNames = map[string]struct{ name, words string }{
 	"^X X":       {"shrink its file", "prune compact file size disk"},
 	"^X ^C":      {"interrupt turn", "stop cancel escape"},
 
-	"^T B": {"web UI", "browser page"},
 	"^T C": {"settings", "preferences"},
 	"^X Y": {"copy last reply", "clipboard answer"},
 	"^T D": {"decisions", "choices answers log why"},
@@ -97,19 +96,15 @@ var paletteNames = map[string]struct{ name, words string }{
 
 	"^T J": {"sort tabs", "order arrange iterm tmux"},
 
-	"^T L": {"hide or show the list", "sidebar full width"},
 	"^T M": {"sort into topics", "reorg organise group orchestrators"},
 	"^T N": {"update ccs", "upgrade newest version install"},
 	"^T O": {"orchestrator", "coordinator"},
-	"^T P": {"real pane", "live tmux terminal"},
+
 	"^T Q": {"CPU profile", "slow performance debug"},
 
-	"^T S":   {"steps", "tool calls fold unfold show hide"},
-	"^T U":   {"switch account", "login user cswap organisation"},
-	"^T V":   {"remote control", "phone mobile claude.ai"},
-	"^T V W": {"ccs serve", "phone mobile web remote qr"},
-	"^T W":   {"list width", "resize sidebar divider"},
-	"^T Z":   {"bin", "trash deleted undelete restore recover"},
+	"^T U": {"switch account", "login user cswap organisation"},
+
+	"^T Z": {"bin", "trash deleted undelete restore recover"},
 }
 
 // paletteRow is one action: its key as ? help shows it, what it does, and
@@ -190,7 +185,7 @@ func (m model) paletteRows() []paletteRow {
 		n := paletteNames[r.key]
 		rows[i].name, rows[i].words = n.name, n.words
 	}
-	for _, p := range preferenceRows() {
+	for _, p := range settingsRows {
 		rows = append(rows, paletteRow{key: "^T C", name: p.name, what: p.tip, words: p.id})
 	}
 	rank := func(r paletteRow) int {

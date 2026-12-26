@@ -45,9 +45,6 @@ func sidebarSized(width, offset int) int {
 	return max(min(sidebarCols(width)+offset, hi), lo)
 }
 
-// widthHelp is ^T W in ? help, on every screen.
-const widthHelp = "resize the list (←/→, 0 default, Enter done), or drag its divider"
-
 // shownListWidth is the width of the list on screen, 0 for none.
 func (m model) shownListWidth() int {
 	if m.prScr != nil { // there even while ^T L hides the main screen's
@@ -125,9 +122,9 @@ func (m model) resizeRefusal() string {
 	case m.prScr != nil:
 		return ""
 	case m.listOnly():
-		return "The list fills its own pane beside the session: tmux sizes it (^T P goes back to the preview)"
+		return "The list fills its own pane beside the session: tmux sizes it (Settings takes you back to the preview)"
 	case m.sidebarWidth() == 0:
-		return "The list is hidden: ^T L shows it, then ^T W resizes it"
+		return "The list is hidden. Open ^T C and show the session list first"
 	}
 	return ""
 }
@@ -179,7 +176,7 @@ func (m model) resizeHint(width int) []string {
 		where += ", default " + strconv.Itoa(sidebarCols(m.width))
 	}
 	rows := []string{
-		"  \033[1;36m^T W\033[0m \033[90mlist width: " + where + "\033[0m",
+		"  \033[1;36m^T C\033[0m \033[90mlist width: " + where + "\033[0m",
 		"  " + hints("←→", "a column", "shift+←→", strconv.Itoa(sidebarBigStep)+" columns", "0", "default", keyEnter+"/"+keyEsc, "done"),
 	}
 	for i := range rows {

@@ -55,7 +55,7 @@ func rcModel(t *testing.T, file string) (m model, typed *[]string, onType *func(
 // runRC presses ^T V then k and applies what the worker returns.
 func runRC(t *testing.T, m model, k string) model {
 	t.Helper()
-	m, _ = chordT(m, "v")
+	m, _ = useSetting(m, "v")
 	if !m.rcOpen {
 		t.Fatal("^T V opens the popup")
 	}

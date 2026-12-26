@@ -895,7 +895,7 @@ func (s *webServer) stream(w http.ResponseWriter, r *http.Request) {
 	defer tick.Stop()
 	for {
 		if s.bye.Load() { // turned off: say so, so the page stops reconnecting
-			payload, _ := json.Marshal(map[string]string{"stopped": "Web UI turned off: ^T B in ccs turns it on again"})
+			payload, _ := json.Marshal(map[string]string{"stopped": "Web UI turned off: open Settings in ccs to turn it on again"})
 			fmt.Fprintf(w, "data: %s\n\n", payload)
 			rc.Flush()
 			return

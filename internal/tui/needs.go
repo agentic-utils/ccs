@@ -664,7 +664,7 @@ func (m model) needsShortcuts() [][2]string {
 	add("^X O", "go to its tab")
 	add("^X K", "close it after a turn to hand over; every ^X key of the list works here")
 	add("^O", "its PRs, lists, links and artifacts")
-	add("^T W", widthHelp)
+	add("^T C", "settings including list width")
 	if !m.prScr.pane {
 		add(keyEsc, "back to the session you were on")
 	}

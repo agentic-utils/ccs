@@ -364,19 +364,8 @@ Key bindings:
                   tmux session, iTerm tabs in each window (needs iTerm's Python
                   API on); other tabs stay put
   Ctrl+T M        Move sessions into topics (ccs reorg): see Sonnet's plan, enter applies it
-  Ctrl+T C        Settings: arrows or Space change, / filters, Esc closes
+  Ctrl+T C        Settings: ←/→ change, Space lists choices, / filters, Esc closes
   Ctrl+X Y        Copy the selected session's last reply to the clipboard
-  Ctrl+T S        Show every turn's steps in the preview, or fold them again
-                  into one ▸ N steps line (the default); a click on that line
-                  opens just that turn
-  Ctrl+T L        Hide or show the session list, the preview taking its place
-  Ctrl+T W        Resize the list, here, on ^G and on ^Y: ←/→ a column, shift+←/→ five, 0 the default, Enter or Esc done (or drag the divider; double-click it for the default)
-  Ctrl+T P        In tmux, show the selected session's real pane beside the list (off by default)
-  Ctrl+T B        The web UI: this ccs in a browser on this Mac, every key and
-                  popup as here (not Ctrl+C), under a secret 127.0.0.1 link.
-                  Opens a menu: open it in your browser (turning it on first
-                  if it's off), turn it on without opening, or, while on, turn
-                  it off. While on it starts with ccs
   Ctrl+T D        Decisions: what was chosen in every session, by you or by
                   an agent, with why it came up, the options and the reason.
                   Your answers to sessions' questions are saved by themselves.
@@ -396,16 +385,6 @@ Key bindings:
                   it opening by itself
   Ctrl+T N        The newest ccs now: look for a newer release and install
                   it, or restart into one installed already
-  Ctrl+T V        Remote Control: t turns it on now in the selected session,
-                  a in every running one that can take it (idle Claude Code
-                  sessions in a terminal, with it off: ccs types
-                  /remote-control <name>), v makes sessions ccs launches or
-                  resumes start with it on, under their ccs name (off by
-                  default; a restart keeps it on for a session that had it);
-                  w is ccs serve, the web page: set it up (try it on this
-                  Mac, or a form for your phone), start its launchd agent,
-                  or show its address and QR code (s stops it;
-                  e edits its setup)
   Ctrl+T Q        Record a CPU profile, for when ccs feels slow; again to stop
                   (or set CCS_CPUPROFILE=path; ccs profile records one without you)
   Ctrl+T E        Where your Claude allowance goes: whether the weekly and

@@ -1,13 +1,13 @@
 ---
 title: The real session pane
-read_before: changing ^T P, realpane.go or borrow.go
+read_before: changing Settings → Live session beside list, realpane.go or borrow.go
 ---
 
 # The real session pane
 
-## The real pane (^T P)
+## The real pane (Settings → Live session beside list)
 
-- `realpane.go` / `internal/sessions/borrow.go` - ^T P (see 1): in tmux (`sessions.NewBorrower`, nil without `$TMUX_PANE`; `newBorrower` stubbed to nil in `TestMain`), the selected live Claude Code session's own pane is swapped into ccs's window beside the list (see 2), after `previewDebounce`, one `Show` at a time (`syncBorrow`, `borrowBusy`), and again each live tick.
+- `realpane.go` / `internal/sessions/borrow.go` - Settings → Live session beside list (see 1): in tmux (`sessions.NewBorrower`, nil without `$TMUX_PANE`; `newBorrower` stubbed to nil in `TestMain`), the selected live Claude Code session's own pane is swapped into ccs's window beside the list (see 2), after `previewDebounce`, one `Show` at a time (`syncBorrow`, `borrowBusy`), and again each live tick.
   - (1) `realPane`, `settings.RealPane` as `real_pane`, off unless chosen
     - docs/design/real-session-pane.md
   - (2) `Borrower.Show(pid, bandRows, headerRows)`, laid out as ccs's own screen: a band pane across the top over ccs's pane (the list) beside a right-hand column of a header pane over a slot, all cut from ccs's own `#{pane_width}`, never the window's (`makeColumn`: band, slot, header, all made again if any has gone)

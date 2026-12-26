@@ -268,7 +268,7 @@ func (m *model) startBatch() tea.Cmd {
 	}
 	hidden := m.hiddenMarks()
 	if len(hidden) == len(m.prMarks) {
-		m.prActNote = "nothing merged: the filter hides " + countOf(len(hidden), "marked PR", "marked PRs") + " (" + prNames(hidden) + "). Clear it to merge, or ^X A unmarks"
+		m.prActNote = "nothing merged: the filter hides " + countOf(len(hidden), "marked PR", "marked PRs") + " (" + prNames(hidden) + "). Clear the filter to merge or unmark " + map[bool]string{true: "it", false: "them"}[len(hidden) == 1]
 		return nil
 	}
 	urls := make([]string, 0, len(m.prMarks))

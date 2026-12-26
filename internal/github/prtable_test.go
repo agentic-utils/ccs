@@ -77,7 +77,7 @@ func TestPRsInATerminalLineUp(t *testing.T) {
 		"✓ garden-shed#5  A shed door                ready to merge    beta, alpha",
 		"✓ garden-web#4   Show which beds need water ready to merge    unowned",
 		"◷ garden-docs#3  Say when to prune          review required   unowned, from docs-writer",
-		"○ garden-web#9   Try a trellis              draft             unowned",
+		"◇ garden-web#9   Try a trellis              draft             unowned",
 	}
 	if len(lines) != len(want) {
 		t.Fatalf("one line a PR:\n%s", ansi.Strip(out))

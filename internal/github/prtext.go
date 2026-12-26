@@ -36,7 +36,7 @@ func PRMark(group int) (string, string) {
 	case PRWaiting:
 		return "◷", Amber
 	case PRDraft:
-		return "○", "90"
+		return "◇", "90"
 	case PRMerged:
 		return "+", Purple // never a circle: it would read as a session's state
 	case PRClosed:

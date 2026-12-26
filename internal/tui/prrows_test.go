@@ -77,12 +77,12 @@ func TestPRTabGroupsAndColumns(t *testing.T) {
 		"garden-api-fixes-and-a-name-over-28-columns · 3",
 		"  ✓ garden-api#12   Replace the sample plant names           ready to merge",
 		"  ✗ garden-api#15   Refuse a second watering on the same day 2 checks failing",
-		"  ○ garden-infra#7  Let the shed read the tap schedule       draft",
+		"  ◇ garden-infra#7  Let the shed read the tap schedule       draft",
 		"autumn-planting-plan · 1",
 		"  ◷ garden-web#30   Plan the autumn beds                     review required",
 		"trellis-ideas · 2",
-		"  ○ garden-web#20   A taller trellis                         draft",
-		"  ○ garden-web#21   A wider trellis                          draft",
+		"  ◇ garden-web#20   A taller trellis                         draft",
+		"  ◇ garden-web#21   A wider trellis                          draft",
 	}
 	for i := range want { // two columns between title and status
 		for _, s := range []string{"review required", "ready to merge", "2 checks failing", "draft"} {

@@ -15,6 +15,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/github"
+	"github.com/agentic-utils/ccs/internal/mcp"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/stats"
@@ -427,6 +428,7 @@ type headerCounts struct {
 	waiting int    // waitingCount
 	asked   int    // sessions whose last message asks something
 	stuck   int    // sessions stopped by an error or stuck (stuck.go)
+	prs     int    // PRs ^Y lists, worked out only while no session needs you
 	login   string // loginNote
 }
 
@@ -434,6 +436,28 @@ type headerCounts struct {
 func (m *model) noteHeader() {
 	needs, waiting, asked, stuck := m.liveNeeds()
 	m.hdr = headerCounts{valid: true, hint: m.tabHintFor(needs), waiting: waiting, asked: asked, stuck: stuck, login: m.loginNote()}
+	if waiting+asked+stuck == 0 {
+		m.hdr.prs = m.needsPRs()
+	}
+}
+
+// needsPRs is how many PRs need you, as ^Y lists them.
+func (m model) needsPRs() int {
+	n, repeats := 0, m.boardRepeats()
+	for i, pr := range m.board {
+		if _, ok := mcp.NeedPR(pr, m.prs[pr.PR], m.sessionRuns); ok && !repeats[i] {
+			n++
+		}
+	}
+	return n
+}
+
+// headerPRs is needsPRs as of the last Update, or now before any.
+func (m model) headerPRs() int {
+	if m.hdr.valid {
+		return m.hdr.prs
+	}
+	return m.needsPRs()
 }
 
 // headerHint is tabHint as of the last Update, or now before any.
@@ -654,11 +678,8 @@ func (m model) focusTabs() bool {
 	return m.autoFocus && m.focusTarget() != focusCCS
 }
 
-// focusToggle is the header's ^T A toggle: off, or on with its target.
+// focusToggle is the header's word on auto-focus while it's on: its target.
 func (m model) focusToggle() string {
-	if !m.autoFocus {
-		return toggleHint("^T A", "auto-focus", false)
-	}
 	return "\033[1m^T A\033[22m auto-focus: \033[32m" + m.focusTarget() + "\033[90m"
 }
 

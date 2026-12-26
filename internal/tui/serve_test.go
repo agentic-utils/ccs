@@ -60,8 +60,8 @@ func TestServeChord(t *testing.T) {
 	st.Installed = true
 	m.serveCheckedAt = m.serveCheckedAt.AddDate(0, 0, -1)
 	m = run(m, m.serveCheckCmd())
-	if head := strip2(strings.Split(m.View(), "\n")[0]); !strings.Contains(head, "^T V W web off") {
-		t.Errorf("installed but stopped: %q", head)
+	if head := strip2(strings.Split(m.View(), "\n")[0]); strings.Contains(head, "^T V W") {
+		t.Errorf("installed but stopped, so nothing to say: %q", head)
 	}
 	m, cmd = serveW(m)
 	m = run(m, cmd) // serveDoneMsg, which reads the state again at once

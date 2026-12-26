@@ -1093,13 +1093,13 @@ func TestHeaderTogglesGreyWithOnGreen(t *testing.T) {
 	m.autoFocus, m.autoFocusTarget, m.autoUpdate = true, focusCCS, false
 	head := strings.Split(m.View(), "\n")[0]
 	plain := strip2(head)
-	if !strings.HasSuffix(plain, "^T A auto-focus: ccs  ^T K auto-restart off  ^T I auto-update off   ^T F commands  ? help  ^C quit") {
+	if !strings.HasSuffix(plain, "^T A auto-focus: ccs   ^T F commands  ? help  ^C quit") {
 		t.Errorf("the toggles sit on the right, before the key hints: %q", plain)
 	}
-	if !strings.Contains(head, "auto-focus: \033[32mccs\033[90m") || !strings.Contains(head, "auto-update off") || strings.Contains(head, "\033[33m^") {
+	if !strings.Contains(head, "auto-focus: \033[32mccs\033[90m") || strings.Contains(head, "\033[33m^") {
 		t.Errorf("only an on state is green, the rest grey: %q", head)
 	}
-	m.width = 90 // the toggles go before the title is cut
+	m.width = 70 // the toggles go before the title is cut
 	if plain := strip2(strings.Split(m.View(), "\n")[0]); strings.Contains(plain, "auto-focus") || !strings.Contains(plain, "coding cli sessions") {
 		t.Errorf("a narrow header drops the toggles first: %q", plain)
 	}
@@ -1108,8 +1108,8 @@ func TestHeaderTogglesGreyWithOnGreen(t *testing.T) {
 func TestHeaderShowsAutoFocusKey(t *testing.T) {
 	m := initialModel(nil, "", nil)
 	m.width, m.height = 150, 20
-	if head := strip2(strings.Split(m.View(), "\n")[0]); !strings.Contains(head, "^T A auto-focus off") {
-		t.Errorf("the header should say auto-focus is off, with its key: %q", head)
+	if head := strip2(strings.Split(m.View(), "\n")[0]); strings.Contains(head, "auto-focus") {
+		t.Errorf("the header has only the settings that are on: %q", head)
 	}
 	for _, target := range focusTargets {
 		m.autoFocus, m.autoFocusTarget = true, target
@@ -1133,7 +1133,7 @@ func TestQuestionMarkHelpOnlyOnAnEmptySearch(t *testing.T) {
 	if m, _ = key(m, q); m.helpOpen || m.textInput.Value() != "why?" {
 		t.Errorf("with a search typed, ? is text: help=%v search=%q", m.helpOpen, m.textInput.Value())
 	}
-	if head := strip2(strings.Split(m.View(), "\n")[0]); !strings.HasSuffix(head, "auto-focus off  ^T K auto-restart off   ^T F commands  ? help  ^C quit") || strings.Contains(head, "^T G") {
+	if head := strip2(strings.Split(m.View(), "\n")[0]); !strings.HasSuffix(head, "^T F commands  ? help  ^C quit") || strings.Contains(head, "^T G") {
 		t.Errorf("header keys: %q", head)
 	}
 }

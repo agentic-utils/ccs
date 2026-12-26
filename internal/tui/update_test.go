@@ -772,8 +772,8 @@ func TestHeaderShowsAutoUpdate(t *testing.T) {
 		t.Errorf("the header says auto-update is on:\n%s", v)
 	}
 	m.autoUpdate = false
-	if v := strip2(m.View()); !strings.Contains(v, "^T I auto-update off") {
-		t.Errorf("or off:\n%s", v)
+	if v := strip2(m.View()); strings.Contains(v, "auto-update") {
+		t.Errorf("and nothing while it's off:\n%s", v)
 	}
 }
 

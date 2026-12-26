@@ -36,7 +36,7 @@ read_before: changing internal/selfupdate/, update.go, the changelog popup, or w
 - Automatic updates (see 1): a newer version is prepared with no offer, then every 30s (`autoUpdateTick`) installed once you're away (see 2) through the same `startInstall` as Enter.
   - (1) `autoUpdate`, opt-in: `settings.autoUpdateOn()` is `auto_update` when saved, else on only for an install from before opt-in whose settings file lacks `manual_update`, pinned to `auto_update` at startup
     - a new install starts off
-    - ^T I toggles, and the header says `^T I auto-update on/off`
+    - ^T I toggles, and the header says `^T I auto-update on` while it is
     - the header's toggles are `toggleHint`s on the right before the key hints, grey with only `on` green, dropped by `headerLine` before the title is cut
   - (2) `awayForUpdate`, `waitReason`: ccs not focused or no key for `autoUpdateIdle`, 3 min
     - no prompt, popup or open session start, where the offer and `updatedPopup` don't count (`overPopups` lists them first, which `waitReason` skips: the updated note waited for a key after every update, so the next release never installed while you were away)

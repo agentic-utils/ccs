@@ -49,7 +49,7 @@ read_before: changing statuses, waiting questions, auto-focus, notifications, th
 - The targets are `ccs` (select the session in ccs's own list, `autoSelect` in held.go, `focusInCCS`), `tab` (switch its tab or pane, `focusTabs`; a prompt ccs holds switches its tab too, since its menu is there as well) or `both` (a held prompt is selected in ccs only)
 - no saved target (from before the choice) is `both`, what auto-focus did then.
 - Off, nothing selects or switches to a session for you.
-- The header says `auto-focus off` or `auto-focus: <target>` (`focusToggle`).
+- While on, the header says `auto-focus: <target>` (`focusToggle`).
 - With a tab target, from each live tick, a session that starts waiting on a menu or prompt gets its tab or pane selected (`focusSession(pid, false)`: never `activate`, so iTerm isn't pulled in front of another app).
 - Once per wait (`focusHandled`, by statusUpdatedAt, kept across restarts in `focusRecordPath`, so a restart doesn't switch to a question again but one that came up meanwhile is switched to)
 - questions already waiting at startup or when ^T A turns it on are switched to as well

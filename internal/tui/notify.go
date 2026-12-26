@@ -211,7 +211,7 @@ func (m model) notifyToggle() string {
 	case notifyMac:
 		return "\033[1m^T R\033[22m notify: \033[32mterminal+mac\033[90m"
 	}
-	return toggleHint("^T R", "notify", false)
+	return ""
 }
 
 // notifyRecordPath keeps the waits notified of, so a restart (an update, a

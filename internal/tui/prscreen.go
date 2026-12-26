@@ -825,18 +825,18 @@ func (m model) prListWidth() int { return min(max(m.width/3, 30), 60, max(m.widt
 // prPaneWidth is the right pane's width, its scrollbar's column included.
 func (m model) prPaneWidth() int { return max(m.width-m.prListWidth()-1, 20) }
 
-// prFootLines is the lines under the panes: the PR action line(s) and the
-// hint row.
+// prFootLines is the lines under the panes: a rule, the PR action line(s) and
+// the hint row.
 func (m model) prFootLines() []string {
-	width := max(m.width-2, 10)
-	if sc := m.prScr; sc != nil && sc.review != nil { // its box has the keyboard: only its own keys, and what it said
-		lines := m.prReviewLines(width)
-		if m.prActNote != "" {
-			lines = append(lines, noteLines(m.prActNote, m.prActBad, width)...)
-		}
-		return lines
+	width, rule := max(m.width-2, 10), sideRule(m.prListWidth(), m.width, "┴")
+	if sc := m.prScr; sc != nil && sc.review != nil { // its box, in the pane, has the keyboard, its keys and what it said
+		return []string{rule, ""}
 	}
-	lines := append(m.prReviewLines(width), m.prActLines(width)...)
+	lines := []string{rule}
+	if m.prPosting != "" {
+		lines = append(lines, "\033[90mposting to GitHub…\033[0m")
+	}
+	lines = append(lines, m.prActLines(width)...)
 	lines = append(lines, m.needsNoteLines(width)...)
 	return append(lines, m.prScreenHints())
 }
@@ -844,8 +844,15 @@ func (m model) prFootLines() []string {
 // sideRows is how many rows the panes have.
 func (m model) sideRows() int { return max(m.height-sideHead-len(m.prFootLines()), 4) }
 
-// prBodyRows is the rows of a PR's pane under its heading.
-func (m model) prBodyRows() int { return m.sideRows() - 1 }
+// prBodyRows is the rows of a PR's pane under its heading, less a review's
+// box at its foot.
+func (m model) prBodyRows() int {
+	n := m.sideRows() - 1
+	if !m.reviewOnLine() {
+		n -= len(m.prReviewBox(m.prPaneWidth()))
+	}
+	return max(n, 1)
+}
 
 // prScreenCount is the title's count: every PR, or how many of them the
 // filter shows.
@@ -872,7 +879,7 @@ func (m model) prScreenTitle() string {
 // prScreenView draws the PR screen, or the needs-you screen in its place.
 func (m model) prScreenView() string {
 	lw, pw, rows := m.prListWidth(), m.prPaneWidth(), m.sideRows()
-	head := []string{ansi.Truncate(m.prScreenTitle(), m.width, "…") + "\033[0m", sideRule(lw, m.width)}
+	head := []string{ansi.Truncate(m.prScreenTitle(), m.width, "…") + "\033[0m", sideRule(lw, m.width, "┬")}
 	if m.needs != nil && (m.prompting() || m.chording() && m.chordOver()) { // a session's prompt, or a chord's keys, as over the list
 		copy(head, m.topRows(m.width))
 	}
@@ -884,7 +891,9 @@ func (m model) prScreenView() string {
 		right = m.prRightPane(pw, rows)
 	}
 	out := append(head, joinSides(left, right, lw, pw, rows, thumb, size)...)
-	for _, f := range m.prFootLines() {
+	foot := m.prFootLines()
+	out = append(out, foot[0])
+	for _, f := range foot[1:] {
 		out = append(out, " "+ansi.Truncate(f, m.width-1, "…")+"\033[0m")
 	}
 	return strings.Join(out, "\n")
@@ -1018,26 +1027,50 @@ func (m model) prRightPane(width, rows int) []string {
 	if sc.sel == "" {
 		return []string{" \033[90mno PR selected\033[0m"}
 	}
+	box := m.prReviewBox(width)
 	body := rows - 1
+	if !m.reviewOnLine() {
+		body = max(body-len(box), 1)
+	}
 	heading := func(s string) []string {
 		return []string{" " + ansi.Truncate(m.prViewTabs()+" "+s, width-2, "…") + "\033[0m"}
 	}
 	if !m.prDiffView {
-		return append(heading(m.pageHeading()), m.pageView(width, body).lines(width)...)
+		return append(append(heading(m.pageHeading()), m.pageView(width, body).lines(width)...), box...)
 	}
 	out := heading(m.diffHeading())
 	lines, _, _ := m.diffLines(width)
 	scroll := min(max(sc.diffScroll, 0), max(len(lines)-1, 0))
+	under := -1 // the row a line's box goes under: the last of that line's
+	if m.reviewOnLine() {
+		under = sc.diffCur
+		on, _ := m.diffTargetAt(under)
+		for t, ok := m.diffTargetAt(under + 1); ok && t == on; t, ok = m.diffTargetAt(under + 1) {
+			under++
+		}
+		scroll = min(max(scroll, under+1+len(box)-body), sc.diffCur) // both on screen
+	}
 	thumb, size, bar := scrollThumb(len(lines), scroll, body)
-	for i := scroll; i < min(scroll+body, len(lines)); i++ {
+	add := func(line string) {
+		if bar {
+			line = withBar(line, width, barCell(len(out)-1, thumb, size))
+		}
+		out = append(out, line)
+	}
+	for i := scroll; i < len(lines) && len(out) <= body; i++ {
 		line := lines[i]
 		if sc.pane && i == sc.diffCur { // the cursor: what c comments on
 			line = "\033[1;33m▌\033[0m" + ansi.TruncateLeft(line, 1, "")
 		}
-		if bar {
-			line = withBar(line, width, barCell(i-scroll, thumb, size))
+		add(line)
+		if i == under {
+			for _, l := range box {
+				add(l)
+			}
 		}
-		out = append(out, line)
+	}
+	if under < 0 {
+		out = append(out, box...)
 	}
 	return out
 }
@@ -1364,7 +1397,7 @@ func (m model) fileDiffLines(f github.PRFile, threads []github.PRThread, w int) 
 		case strings.HasPrefix(l, "@@"):
 			oldN, newN = hunkStart(l)
 			hunks = append(hunks, len(out))
-			out = append(out, "\033[36m"+ansi.Truncate(l, w, "…")+"\033[0m")
+			out = append(out, " \033[36m"+ansi.Truncate(l, w-1, "…")+"\033[0m") // its first column the cursor's
 		case strings.HasPrefix(l, "+"):
 			code(num(0)+" "+num(newN), "\033[32m", l, diffTarget{f.Path, newN, "RIGHT"})
 			under("RIGHT", newN)

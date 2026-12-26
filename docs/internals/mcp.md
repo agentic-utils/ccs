@@ -18,6 +18,7 @@ read_before: changing internal/mcp/, an MCP tool, ccs sessions or send_message
     - a Codex thread's subagents through `transcript.CodexSubagentsRunning`
   - (4) `sessions.ParentNamesLoaded` over the rows, as `list_sessions` resolves it, a session with no transcript yet by its session file's name
     - `under <parent>` in the text
+- Running rows in `ccs sessions` include open and blocked todo counts from the same list as triage, even before a transcript exists. Zero counts are omitted.
 - waiting first, then asked, then with an error, then newest
 - `--all` adds sessions not running.
 - A running session with no transcript yet shows from its session file alone.

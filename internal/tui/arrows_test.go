@@ -221,9 +221,7 @@ func TestOneEnterOpensAPossibleApproval(t *testing.T) {
 	}
 }
 
-// A question that takes the place of the box being typed in doesn't get the
-// rest of the sentence, and nor does the search.
-func TestAQuestionOverTheBoxDropsWhatWasBeingTyped(t *testing.T) {
+func TestAQuestionOverTheBoxKeepsWhatWasBeingTyped(t *testing.T) {
 	tick := menuClock(t)
 	m, calls, _ := paneModel(t, colour())
 	held := m.heldPrompt
@@ -238,7 +236,11 @@ func TestAQuestionOverTheBoxDropsWhatWasBeingTyped(t *testing.T) {
 		t.Fatalf("search %q calls %+v active %v", m.textInput.Value(), *calls, m.heldKeysActive())
 	}
 	tick(3 * time.Second)
-	if m = keyType(m, tea.KeyEnter); !m.heldKeysActive() {
-		t.Error("once you've paused, Enter goes in")
+	m = keyType(m, tea.KeyEnter)
+	if !m.chatFocus || m.chatInput.Value() != "please 12 go" || len(*calls) != 0 {
+		t.Fatal("even after a pause, Enter must keep the draft")
+	}
+	if m = keyType(m, tea.KeyEsc); !m.heldKeysActive() {
+		t.Error("Esc gives the question the keys")
 	}
 }

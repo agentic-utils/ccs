@@ -39,15 +39,19 @@ func TestMenuKeysOnlyWhileDrawn(t *testing.T) {
 		t.Fatalf("an undrawn menu answered: %+v", *calls)
 	}
 	m.applyStats(map[string]sessions.SessionStat{"live": waiting(time.Now(), "input needed")})
-	m = keyType(redraw(m), tea.KeyRight)
+	m = redraw(m)
+	if m.chatInput.Value() != "1" || m.heldKeysActive() {
+		t.Fatal("the first key belongs to the draft")
+	}
+	m = keyType(m, tea.KeyEsc)
 	if !strings.Contains(strip2(m.View()), "Which colour?") || !m.heldKeysActive() {
-		t.Fatalf("waiting again, the menu is drawn and → goes in:\n%s", strip2(m.View()))
+		t.Fatalf("waiting again, Esc shows and focuses the menu:\n%s", strip2(m.View()))
 	}
 	m = keyType(m, tea.KeyEnter) // the guard counts from this first draw, not from the hold
 	if len(*calls) != 0 {
 		t.Fatalf("Enter right after the first draw answered: %+v", *calls)
 	}
-	tick(time.Second)
+	tick(2 * time.Second)
 	m = keyType(m, tea.KeyEnter)
 	if len(*calls) != 1 || (*calls)[0].labels[0][0] != "Red" {
 		t.Fatalf("once read, Enter sends: %+v", *calls)

@@ -20,13 +20,28 @@ func UpdateRecord(path string, v any, change func() bool) error {
 		return err
 	}
 	defer lock.Close()
+	if err := LockRecord(lock); err != nil {
+		return err
+	}
+	if err := ReadRecord(path, v); Unreadable(err) {
+		return err
+	}
+	if !change() {
+		return nil
+	}
+	return SaveRecord(path, v)
+}
+
+// LockRecord waits up to a second for an exclusive record lock. The caller
+// closes the file to release it, including on error.
+func LockRecord(lock *os.File) error {
 	// A suspended process can keep the lock indefinitely. Never run the
 	// callback on an unlocked or stale copy, even when the wait expires.
 	deadline := time.Now().Add(time.Second)
 	for {
 		err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
-			break
+			return nil
 		}
 		if !errors.Is(err, syscall.EWOULDBLOCK) {
 			return err
@@ -36,11 +51,4 @@ func UpdateRecord(path string, v any, change func() bool) error {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if err := ReadRecord(path, v); Unreadable(err) {
-		return err
-	}
-	if !change() {
-		return nil
-	}
-	return SaveRecord(path, v)
 }

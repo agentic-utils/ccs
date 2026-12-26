@@ -134,3 +134,30 @@ func TestIndexFiles(t *testing.T) {
 		t.Errorf("got %q from a line naming no files", got)
 	}
 }
+
+// TestReadmeImages: a bracket in an image's alt text that has no pair ends it
+// early, and GitHub prints the text instead of drawing the image.
+func TestReadmeImages(t *testing.T) {
+	image := regexp.MustCompile(`^!\[(.*)\]\(([^()\s]+)\)$`)
+	found := 0
+	for i, line := range strings.Split(readDoc(t, "README.md"), "\n") {
+		if !strings.HasPrefix(line, "![") {
+			continue
+		}
+		found++
+		m := image.FindStringSubmatch(line)
+		if m == nil {
+			t.Errorf("README.md:%d isn't an image GitHub can draw", i+1)
+			continue
+		}
+		if strings.ContainsAny(m[1], "[]") {
+			t.Errorf("README.md:%d has a square bracket in its alt text, so GitHub may not draw it", i+1)
+		}
+		if !strings.Contains(m[2], "://") && !exists(m[2]) {
+			t.Errorf("README.md:%d shows %s, which doesn't exist", i+1, m[2])
+		}
+	}
+	if found == 0 {
+		t.Error("README.md shows no image: the demo is missing")
+	}
+}

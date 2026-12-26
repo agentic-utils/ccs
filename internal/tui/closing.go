@@ -109,7 +109,7 @@ func (m *model) handoverKey(conv transcript.Conversation) tea.Cmd {
 func (m *model) startHandover(conv transcript.Conversation, parent string) tea.Cmd {
 	name := m.restartName(conv)
 	if noFinalTurn(conv) {
-		m.note("handing over " + name + " to " + parent + " · no final turn · ^Z undo")
+		m.note("ccs will hand over to " + parent + " · closing " + name + " with no final turn · ^Z undo")
 	} else {
 		m.note(fmt.Sprintf("asking %s to hand over to %s; it closes once it's done · ^Z undo", name, parent))
 	}

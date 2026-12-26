@@ -10,8 +10,9 @@ import (
 	"github.com/agentic-utils/ccs/internal/stats"
 )
 
-// Resizing the sidebar: drag its divider (the │ and scrollbar column between
-// the list and the preview), or ^T W and ←/→. The width is kept as an
+// Resizing the list, on the main screen, ^G and ^Y alike, which have one
+// width: drag its divider (the │ and scrollbar column between the list and
+// the pane beside it), or ^T W and ←/→. The width is kept as an
 // offset from the default (sidebarCols), so the default stays the default on
 // a terminal of another width, and nothing is saved while it is at the
 // default. Within sidebarSnap columns of the default, a drag lands on it.
@@ -44,9 +45,30 @@ func sidebarSized(width, offset int) int {
 	return max(min(sidebarCols(width)+offset, hi), lo)
 }
 
+// widthHelp is ^T W in ? help, on every screen.
+const widthHelp = "resize the list (←/→, 0 default, Enter done), or drag its divider"
+
+// shownListWidth is the width of the list on screen, 0 for none.
+func (m model) shownListWidth() int {
+	if m.prScr != nil { // there even while ^T L hides the main screen's
+		return m.prListWidth()
+	}
+	return m.sidebarWidth()
+}
+
+// keepOldWidth takes a width chosen in an older ccs, saved as the distance
+// from the default that one had, as the same columns from this one's.
+func (m *model) keepOldWidth() {
+	if m.oldSidebarOffset != 0 {
+		m.sidebarOffset = narrowCols(m.width) + m.oldSidebarOffset - sidebarCols(m.width)
+		m.oldSidebarOffset = 0
+	}
+}
+
 // setSidebarWidth makes the sidebar w columns wide, within its bounds, and
 // the default when w is within snap columns of it.
 func (m *model) setSidebarWidth(w, snap int) {
+	defer m.keepDiffLine()()
 	def := sidebarCols(m.width)
 	if abs(w-def) <= snap {
 		w = def
@@ -56,10 +78,40 @@ func (m *model) setSidebarWidth(w, snap int) {
 	m.chatInput.Width = chatInputWidth(m.paneWidth())
 }
 
+// keepDiffLine notes the code line the PR screen's diff cursor is on, before
+// the pane's width changes: long lines then wrap to other rows. What it
+// returns puts the cursor back on that line, as far down the screen.
+func (m *model) keepDiffLine() func() {
+	sc := m.prScr
+	if sc == nil || !m.prDiffView {
+		return func() {}
+	}
+	at, up := sc.diffCur, sc.diffCur-sc.diffScroll
+	line, ok := m.diffTargetAt(at)
+	for !ok && at > 0 { // on a heading or a thread: by the code line above it
+		at--
+		line, ok = m.diffTargetAt(at)
+	}
+	if !ok {
+		return func() {}
+	}
+	under := sc.diffCur - at
+	return func() {
+		rows, _, _ := m.diffLines(m.prPaneWidth())
+		for i := range rows {
+			if t, ok := m.diffTargetAt(i); ok && t == line {
+				sc.diffCur = min(i+under, len(rows)-1)
+				sc.diffScroll = max(sc.diffCur-up, 0)
+				return
+			}
+		}
+	}
+}
+
 // stepSidebar moves the divider by columns, stopping on the default when a
 // big step would carry it past.
 func (m *model) stepSidebar(by int) {
-	cur, def := m.sidebarWidth(), sidebarCols(m.width)
+	cur, def := m.shownListWidth(), sidebarCols(m.width)
 	next := cur + by
 	if (cur < def && next > def) || (cur > def && next < def) {
 		next = def
@@ -70,10 +122,10 @@ func (m *model) stepSidebar(by int) {
 // resizeRefusal says why the sidebar can't be resized now, "" when it can.
 func (m model) resizeRefusal() string {
 	switch {
+	case m.prScr != nil:
+		return ""
 	case m.listOnly():
 		return "The list fills its own pane beside the session: tmux sizes it (^T P goes back to the preview)"
-	case m.needs != nil:
-		return "This list keeps its own width: ^Y goes back to the session list, which ^T W resizes"
 	case m.sidebarWidth() == 0:
 		return "The list is hidden: ^T L shows it, then ^T W resizes it"
 	}
@@ -120,7 +172,7 @@ func (m model) resizeKey(msg tea.KeyMsg) (model, bool) {
 // resizeHint is the resize mode's hint rows, in place of the title and
 // search rows, as a chord's are, cut to width.
 func (m model) resizeHint(width int) []string {
-	where := strconv.Itoa(m.sidebarWidth()) + " columns"
+	where := strconv.Itoa(m.shownListWidth()) + " columns"
 	if m.sidebarOffset == 0 {
 		where += ", the default"
 	} else {
@@ -139,8 +191,11 @@ func (m model) resizeHint(width int) []string {
 // onDivider reports whether a mouse press at x, y is on the sidebar's
 // divider, beside the list's rows.
 func (m model) onDivider(x, y int) bool {
+	if m.prScr != nil {
+		return x == m.prListWidth() && y >= sideHead && y < sideHead+m.sideRows()
+	}
 	sw := m.sidebarWidth()
-	if sw == 0 || m.listOnly() || m.paneCols > 0 || m.needs != nil {
+	if sw == 0 || m.listOnly() || m.paneCols > 0 {
 		return false
 	}
 	listTop, listHeight, _ := m.listLayout()

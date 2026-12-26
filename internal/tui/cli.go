@@ -348,7 +348,7 @@ Key bindings:
                   into one ▸ N steps line (the default); a click on that line
                   opens just that turn
   Ctrl+T L        Hide or show the session list, the preview taking its place
-  Ctrl+T W        Resize the session list: ←/→ a column, shift+←/→ five, 0 the default, Enter or Esc done (or drag the divider; double-click it for the default)
+  Ctrl+T W        Resize the list, here, on ^G and on ^Y: ←/→ a column, shift+←/→ five, 0 the default, Enter or Esc done (or drag the divider; double-click it for the default)
   Ctrl+T P        In tmux, show the selected session's real pane beside the list (off by default)
   Ctrl+T A        Auto-focus: when a session starts waiting on you, bring it up where
                   you pick: ccs (select it in the list, a held question's menu
@@ -776,7 +776,9 @@ func Main(v string) {
 	m.restartOutdated = s.RestartOutdated
 	m.outArmed = m.restartOutdated && inTmux() // Init starts its tick
 	m.autoFocusTarget = s.AutoFocusTarget
-	m.sidebarOffset = s.SidebarOffset
+	if m.sidebarOffset = s.SidebarOffset; m.sidebarOffset == 0 {
+		m.oldSidebarOffset = s.OldSidebarOffset
+	}
 	m.borrower = newBorrower() // nil outside tmux: ^T P then says so
 	m.openClosed = map[string]bool{}
 	for _, id := range s.OpenClosed {

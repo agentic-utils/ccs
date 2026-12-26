@@ -112,7 +112,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
     - in the filter box ^G still closes the screen, and ? is help while it's empty, typed after text and then left out of the hints
   - (3) ↑↓ j k a line, PgUp/PgDn, g/G, ^P/^N the previous/next PR in the same view, r, Esc/←/h back to the list
     - the diff may scroll to its last line so the last file can sit at the top
-- ^X then M/D/C/O/S go through `prPopKey` as on ^O's PRs tab (`prRow` is `prScreen.sel` while it's open), ^O opens the PR, ^G closes from anywhere, ^T chords do nothing.
+- ^X then M/D/C/O/S go through `prPopKey` as on ^O's PRs tab (`prRow` is `prScreen.sel` while it's open), ^O opens the PR, ^G closes from anywhere; of the ^T chords only ^T W does anything, resizing the list (see [tui-list.md](tui-list.md)).
 - Selecting (see 1) puts both views at their top, shows the page saved on disk at once when none was read this run (`cachedPRPage`, `github.CachedPRPage`, no network), and `prRest` waits `previewDebounce` (`prSettledMsg`; `applyPRSettled` drops a wait for a PR the selection has left) before `prPaneFetch` (the page, and the files while the diff is shown; Enter and Tab fetch at once).
   - (1) `selectPR`, from `moveScreen`, `openPRScreen`, `seekPR` (^G in ^O opens on its highlighted PR, at once or when the answer lists it), `applyBoard`'s first row, and the mouse or ccs itself through `settle`, whose command `Update` starts
 - The conversation side is two sections (`prpage.go`, `pageView`): the title, facts and description on top, which stay, and the activity below. The keys scroll the activity (`prScreen.pageScroll`), or the description (`descScroll`) while d has it open (`descOpen`); the wheel scrolls the one under it.
@@ -142,7 +142,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
   - `prDiffCache.threads` is the thread on each row and `open` where each unresolved one starts, which } and { go through (`goToRow` leaves the code above it in view). From the conversation they open the diff and `wantThread` waits for both reads.
 - `prselect.go` anchors a drag in one PR section. The shared selection code strips gutters and joins wrapped rows. A click acts on release.
 - `prScreenMouse` the wheel (the list under the pointer moves the selection, the pane scrolls), a click on a row (the list gets the keys) and a click on the pane (it gets them; `clickPRPane`: a link opens, on a resolved thread's own line it opens or folds that one, in the diff the cursor goes to the line)
-- on the divider the wheel moves the list and a click does nothing.
+- on the divider the wheel moves the list and a drag resizes it (`dividerMouse`, before `prScreenMouse`).
 - An update restart doesn't restore it (`screenName` stays "list")
 
 ## What the PR screen reads from GitHub

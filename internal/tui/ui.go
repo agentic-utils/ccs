@@ -370,6 +370,9 @@ type model struct {
 	topFoldEnd  *closedLine       // the list's own closed "N closed" line when no row follows it: drawn after the last row
 	// hideSidebar (^T L): the sidebar layout shows only the preview, full width (saved).
 	hideSidebar bool
+	// oldSidebarOffset is an older ccs's, until the terminal's width is known
+	// (keepOldWidth).
+	oldSidebarOffset int
 	// sidebarOffset is the sidebar's width less the default's (resize.go;
 	// saved), 0 at the default. resizing is ^T W's mode, which owns the
 	// keyboard; dragSidebar a drag of the divider under way; dividerPressAt
@@ -585,19 +588,27 @@ func (m model) paneEnd() int {
 	return m.height
 }
 
-// sidebarCols is the sidebar's default width on a terminal width wide: a
-// quarter of it, 30 to 48 columns (42 on 170), so a long title and its marks
-// fit, but never so wide that the preview beside it has under previewMin
-// columns while the sidebar could still give some back. A drag or ^T W
-// moves it from there (sidebarSized).
+// sidebarCols is the default width of the list beside a pane (the session
+// list's, ^G's and ^Y's) on a terminal width wide: a third of it, up to
+// sidebarMax, where that leaves the pane room for replies at their full
+// width (prosePane). Narrower, it gives way to the pane: narrowCols. A drag
+// or ^T W moves it from there (sidebarSized).
 func sidebarCols(width int) int {
-	return max(min(width/4, sidebarMax, width-1-previewMin), sidebarMin)
+	return max(min(width/3, sidebarMax, width-1-prosePane(width)), narrowCols(width))
 }
 
-// The sidebar's default bounds (sidebarCols), and the preview's width it gives way to.
+// narrowCols is a quarter of the terminal, 30 to 48 columns, but never so
+// wide that the pane has under previewMin columns while the list could still
+// give some back. It was the session list's whole default until ^G and ^Y
+// took the same width, so an older ccs's sidebar_offset is from it.
+func narrowCols(width int) int {
+	return max(min(width/4, 48, width-1-previewMin), sidebarMin)
+}
+
+// The list's default bounds (sidebarCols), and the pane's width it gives way to.
 const (
 	sidebarMin = 30
-	sidebarMax = 48
+	sidebarMax = 60
 	previewMin = 80
 )
 
@@ -638,6 +649,11 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 	}
 	if m.binPop != nil {
 		return m.binMouse(msg)
+	}
+	if m.prScr != nil && !m.popupOpen() && !m.prompting() {
+		if mm, done := m.dividerMouse(msg); done {
+			return mm
+		}
 	}
 	if m.prScr != nil && !m.popupOpen() && !m.sessionMouse(msg) {
 		return m.prScreenMouse(msg)
@@ -2303,6 +2319,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// widths vary by terminal), which scrolls the screen and leaves stale rows.
 		m.width = max(msg.Width-1, 1)
 		m.height = msg.Height
+		m.keepOldWidth()
 		// Calculate visible list height
 		m.listHeight = m.height * 30 / 100
 		if m.listHeight < 3 {
@@ -4550,7 +4567,7 @@ func (m model) shortcuts() [][2]string {
 	add(!m.foldSteps, "^T S", "fold each turn's steps into one ▸ N steps line again")
 	add(!m.hideSidebar, "^T L", "hide the list, the preview taking the whole width (↑↓ still move)")
 	add(m.hideSidebar, "^T L", "show the list beside the preview again")
-	add(m.resizeRefusal() == "", "^T W", "resize the list (←/→, 0 default, Enter done), or drag its divider")
+	add(m.resizeRefusal() == "", "^T W", widthHelp)
 	add(!m.realPane && m.borrower != nil, "^T P", "show the selected session's real Claude Code pane beside the list, in place of the preview (tmux; Enter gives it the keys)")
 	add(m.realPane, "^T P", "back to ccs's own preview: the session's pane goes back to its window")
 	add(true, "^T A", "auto-focus a session that waits on you: ccs, its tab, both or off")
@@ -4645,6 +4662,9 @@ func (m model) chordHint(width int) []string {
 	prefix, what, pairs := "^X", "session", chordXPairs
 	if m.chordT {
 		prefix, what, pairs = "^T", "view, tools", chordTPairs
+		if m.prScr != nil && m.needs == nil { // the PR screen has no other
+			pairs = []string{"W", "list width"}
+		}
 	}
 	rows := []string{"  \033[1;36m" + prefix + "\033[0m \033[90m" + what + ":"}
 	for i := 0; i+1 < len(pairs); i += 2 {
@@ -5741,10 +5761,13 @@ type settings struct {
 	NoAwaySummary bool `json:"no_away_summary,omitempty"`
 	// HideSidebar (^T L): the sidebar layout shows the preview alone.
 	HideSidebar bool `json:"hide_sidebar,omitempty"`
-	// SidebarOffset (^T W, or a drag of the divider): the sidebar's width
-	// less the default's, so the default follows the terminal's width;
-	// absent at the default.
-	SidebarOffset int `json:"sidebar_offset,omitempty"`
+	// SidebarOffset (^T W, or a drag of the divider): the width of the list,
+	// on every screen that has one, less the default's, so the default
+	// follows the terminal's width; absent at the default.
+	SidebarOffset int `json:"list_offset,omitempty"`
+	// OldSidebarOffset is an older ccs's, from the default it had
+	// (narrowCols): keepOldWidth turns it into SidebarOffset.
+	OldSidebarOffset int `json:"sidebar_offset,omitempty"`
 	// RealPane (^T P): in tmux, the selected session's real pane beside the
 	// list instead of ccs's preview. Off unless chosen.
 	RealPane bool `json:"real_pane,omitempty"`
@@ -5821,7 +5844,7 @@ func (s settings) autoUpdateOn() bool {
 
 func (m model) settings() settings {
 	auto := m.autoUpdate
-	return settings{AutoFocus: m.autoFocus, AutoFocusTarget: m.autoFocusTarget, Notify: m.notify, NoAwaySummary: m.away.off, HideSidebar: m.hideSidebar, SidebarOffset: m.sidebarOffset, RealPane: m.realPane, RestartOutdated: m.restartOutdated, OpenClosed: m.openFolds(), HeaderOpen: !m.headerCollapsed, ShowSteps: !m.foldSteps, AutoUpdate: &auto, LaunchAgent: m.launchAgent, KeyLayout: keyLayout, Web: m.webOn}
+	return settings{AutoFocus: m.autoFocus, AutoFocusTarget: m.autoFocusTarget, Notify: m.notify, NoAwaySummary: m.away.off, HideSidebar: m.hideSidebar, SidebarOffset: m.sidebarOffset, OldSidebarOffset: m.oldSidebarOffset, RealPane: m.realPane, RestartOutdated: m.restartOutdated, OpenClosed: m.openFolds(), HeaderOpen: !m.headerCollapsed, ShowSteps: !m.foldSteps, AutoUpdate: &auto, LaunchAgent: m.launchAgent, KeyLayout: keyLayout, Web: m.webOn}
 }
 
 // loadSettings reads them; a missing or unreadable file means the defaults.

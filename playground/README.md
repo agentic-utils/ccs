@@ -26,6 +26,12 @@ Several can run at once: put `--copy 2` (any short suffix) straight after `play.
 
 The process table can't be hidden from the outside, so nothing here may look like a session to your real ccs. The stand-ins run as `bin/stand-in`, and only the playground's own `ps` calls them `claude`. `prove` checks it from outside. If you change how sessions start, also run your real `ccs sessions` and check that none of the made-up ones are in it.
 
+### Picture tour
+
+From this directory run `uv run --no-project --with playwright python tour.py --copy demo pictures`. Use a fresh copy name and output folder. It needs Playwright’s installed Chromium headless shell, or pass `--browser` with a Chromium executable. Pass `--ccs` to try a particular build.
+
+It saves sessions, PRs and help at 190×54 and 80×24 in dark and light, plus both browser themes. Each copy passes `prove` before the first key and again before the browser opens its private link.
+
 ### Browser practice
 
 For a dedicated practice port, build from the repository root with

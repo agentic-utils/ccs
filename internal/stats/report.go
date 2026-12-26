@@ -153,13 +153,14 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("stats", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	asJSON := fs.Bool("json", false, "print the report as JSON")
+	all := fs.Bool("all", false, "list the features never used too")
 	off := fs.Bool("off", false, "stop recording feature use")
 	on := fs.Bool("on", false, "record feature use again")
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), `Usage: ccs stats [--json] [--off | --on]
+		fmt.Fprintf(fs.Output(), `Usage: ccs stats [--all] [--json] [--off | --on]
 
 How often each ccs feature was used on this machine, over 7 and 30 days,
-with first and last use, then the features never used.
+with first and last use, and how many were never used (--all lists them).
 
 ccs records only counts: a feature id, the day, how many times, the first and
 last time, the ccs version, where it ran (tui, cli, mcp, watch, bg) and, in
@@ -226,7 +227,11 @@ Nothing is ever sent anywhere. Off: ccs stats --off, or CCS_NO_STATS=1.
 		w.Flush()
 	}
 	if len(r.Never) > 0 {
-		fmt.Fprintf(stdout, "\nNever used since %s:\n", r.Since)
+		if !*all { // most of the registry, so it would push the rest off the screen
+			fmt.Fprintf(stdout, "\n%d features never used since %s: ccs stats --all lists them\n", len(r.Never), r.Since)
+			return 0
+		}
+		fmt.Fprintf(stdout, "\n%d features never used since %s:\n", len(r.Never), r.Since)
 		w = tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
 		for _, row := range r.Never {
 			fmt.Fprintf(w, "  %s\t%s\n", row.Feature, row.What)

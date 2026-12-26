@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/sessions"
+	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
 // fakeBorrower stands in for sessions.Borrower: it records what ccs asked.
@@ -323,5 +324,38 @@ func TestRealPaneListDrawsNoDivider(t *testing.T) {
 	}
 	if v := strip2(m.drawView()); strings.Contains(v, "│") {
 		t.Errorf("ccs's pane beside a borrowed one draws a divider:\n%s", v)
+	}
+}
+
+// With the real pane on, a session it can't show says why and what would
+// show it, and one it does show says how to type in it.
+func TestRealPaneSaysWhyThereIsNone(t *testing.T) {
+	m, _ := realPaneModel(t)
+	m, cmd := chordT(m, "p")
+	m = drive(m, cmd)
+	band := strip2(strings.Join(m.borrowBandLines(190), "\n"))
+	if !strings.Contains(band, "enter into its pane") || !strings.Contains(band, "^T P real pane on") {
+		t.Errorf("shown: %q", band)
+	}
+	m.borrowShown = ""
+	why := func() string { return strip2(strings.Join(m.previewHeader(m.filtered[m.cursor].conv, ""), "\n")) }
+	if w := why(); strings.Contains(w, "can't show") {
+		t.Errorf("one it can show: %q", w)
+	}
+	for i, it := range m.filtered {
+		if it.conv.SessionID == "idle" { // not running
+			m.cursor = i
+		}
+	}
+	if w := why(); !strings.Contains(w, "^T P can't show its pane: it isn't running: enter resumes it") {
+		t.Errorf("not running: %q", w)
+	}
+	m.filtered[m.cursor].conv.Kind = transcript.KindCodex
+	if w := why(); !strings.Contains(w, "only a Claude Code session") {
+		t.Errorf("Codex: %q", w)
+	}
+	m.realPane = false
+	if w := why(); strings.Contains(w, "can't show") {
+		t.Errorf("off: %q", w)
 	}
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
+	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
 // The real session beside the list (^T P, opt-in, saved as real_pane;
@@ -81,6 +82,34 @@ func (m model) borrowTarget() string {
 		return ""
 	}
 	return id
+}
+
+// noPaneWhy is why ^T P, on, shows no pane for the selected session, and what
+// would show one; "" when it does or will, or while it's off.
+func (m model) noPaneWhy(conv transcript.Conversation) string {
+	if !m.realPane || m.borrower == nil || m.needs != nil || m.orderingTabs || m.borrowTarget() == conv.SessionID {
+		return ""
+	}
+	_, bg := m.bg[conv.SessionID]
+	switch app := m.hostedApp(conv.SessionID); {
+	case conv.Kind == transcript.KindSubagent:
+		return "a subagent has none of its own"
+	case isCloudRow(conv):
+		return "it runs on claude.ai"
+	case isLaunchRow(conv):
+		return "it's still starting: enter goes to its tab"
+	case conv.Kind != "":
+		return "only a Claude Code session has one ccs can show"
+	case !m.live[conv.SessionID]:
+		return "it isn't running: enter resumes it"
+	case app != "":
+		return "it runs in " + app
+	case bg:
+		return "it runs in the background: enter opens it in a tab"
+	case m.searching():
+		return "a search is typed: esc clears it"
+	}
+	return ""
 }
 
 // syncBorrow asks for the pane that should be beside the list once the

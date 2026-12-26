@@ -13,6 +13,7 @@ read_before: changing ^T P, realpane.go or borrow.go
   - (2) `Borrower.Show(pid, bandRows, headerRows)`, laid out as ccs's own screen: a band pane across the top over ccs's pane (the list) beside a right-hand column of a header pane over a slot, all cut from ccs's own `#{pane_width}`, never the window's (`makeColumn`: band, slot, header, all made again if any has gone)
     - band, header and slot run `ccs pane-keeper`
     - `swap-pane -d` with the keeper, which takes the session's place in its own window, the `@ccs-borrowed` pane option naming it, set in the same tmux call as the swap
+- A session it can't show says why, and what would show it, under its summary line (`noPaneWhy`, in `previewHeader`). While one is shown the title row's first hint is Enter's.
 - ccs's pane then draws only the list (`listOnly`: `listLayout` from row 0, no title, search or rule rows, `sidebarWidth` the whole pane, no preview, `chatRows` 0, no held keys; a pending chord's hint is drawn whole in the band, never over the list)
 - `drawBorrowHeader` writes, each only when changed, the band (see 1) and `previewHeader` without its trailing blank line at the header pane's width (`paneCols`) straight to their ttys (`Borrower.Draw(sessions.Band|sessions.Header, lines)`), resizing each to fit (`Borrower.SetRows`)
   - (1) `borrowBandLines`: `topRows`, the title and search rows and any note or prompt, at the band's width

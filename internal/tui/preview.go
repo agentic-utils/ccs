@@ -2421,6 +2421,9 @@ func (m model) previewMessageRows(conv transcript.Conversation) int {
 func (m model) previewHeader(conv transcript.Conversation, query string) []string {
 	header := []string{m.headerSummary(conv, query, "")}
 	width := m.paneWidth() - len(detailIndent)
+	if why := m.noPaneWhy(conv); why != "" {
+		header = append(header, detailIndent+"\033[90m"+ansi.Truncate("^T P can't show its pane: "+why, width, "…")+"\033[0m")
+	}
 	var rows []string
 	if m.headerCollapsed {
 		rows = m.prLines(conv, width, m.collapsedPRLines(), false)

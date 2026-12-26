@@ -59,3 +59,7 @@ read_before: changing ^T B, web.go, webansi.go, webmenu.go or webui/
 - A quick second key carries its preceding Ctrl+X or Ctrl+T. webKeyMatches ignores only that active prefix when comparing the rendered input with the current one. Never replay a queued key against a new question.
 - TestWebParity checks the terminal screen dispatch, popup inventory and chord hints. Add a browser check for each new surface. Give terminal-only exceptions a reason there and document them in docs/browser.md.
 - webTyping lets the same page continue typing into the review or filter it just opened. Enter with an approval note can open its confirmation. Sending a comment or answering a question still requires the new focus. A rejected batch reports an error above the footer.
+
+## Message box
+- An untouched empty textarea can receive a draft from another tab while focused. After a local edit, even deleting everything, focus protects the edit.
+- Count queued and active uploads per session from the paste or drop. Enter waits for another keypress so it cannot submit partial text. The image reply carries only the new marker because the draft may have changed and a command starts with the internal error prefix.

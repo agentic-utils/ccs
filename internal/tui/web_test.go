@@ -608,7 +608,7 @@ func TestWebTypingLandsInThePageBox(t *testing.T) {
 		`if (sel === at && revision === boxRevision && box.value === text) {`,
 		`if (boxKeys && !form.hidden && modal.hidden && !chord && [...k].length === 1 && !(k === "?" && !box.value)) {`,
 		`box.setRangeText(k, box.value.length, box.value.length, "end");`,
-		`else if (document.activeElement !== box && !draftT && !drafting && typeof s.boxText === "string" && box.value !== s.boxText) {`,
+		`else if ((document.activeElement !== box || (!box.value && !editedHere)) && !uploads.has(sel) && !draftT && !drafting && typeof s.boxText === "string" && box.value !== s.boxText) {`,
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("app.js lacks %q", want)
@@ -1305,5 +1305,24 @@ func TestWebReturnedDraft(t *testing.T) {
 		if got := page(); !strings.Contains(got, want) || !strings.Contains(got, `"boxText":"retry"`) {
 			t.Errorf("missing returned text or %s", want)
 		}
+	}
+}
+
+func TestWebBoxUpload(t *testing.T) {
+	m := chatModel(t)
+	m.chatInput.SetValue("!echo example")
+	ch := make(chan string, 1)
+	m.Update(webImageMsg{id: "live", path: filepath.Join(t.TempDir(), "x.png"), done: ch})
+	if got := <-ch; strings.HasPrefix(got, "!") || !strings.Contains(got, "[Image #1]") {
+		t.Errorf("command mistaken for upload error: %q", got)
+	}
+	js := string(webAppJS)
+	for _, want := range []string{"uploads.set(at,", "if (uploads.has(sel))", "box.setRangeText(marker", "!box.value && !editedHere"} {
+		if !strings.Contains(js, want) {
+			t.Errorf("missing box safeguard %q", want)
+		}
+	}
+	if !strings.Contains(string(webAppCSS), "footer .dim { opacity: .65; }") {
+		t.Error("footer hint needs at least 4.5:1 on light backgrounds")
 	}
 }

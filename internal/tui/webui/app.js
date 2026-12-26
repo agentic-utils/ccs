@@ -36,7 +36,7 @@
   // textarea is the one box), so typing meant for it goes to the textarea.
   // drafting: /draft posts still on their way, during which ccs's copy of
   // the draft is older than the textarea's.
-  let boxKeys = false, drafting = 0;
+  let editedHere = false, boxKeys = false, drafting = 0;
   // The conversation's last lines only (ccs sends blines of them, bodyFrom
   // the count before), more asked for as it scrolls to the start of what it
   // has: a long session sent whole froze the page each time it changed.
@@ -62,6 +62,10 @@
   const pending = [];
   let sending = false, focus = "", prefix = "";
   function press(ks) {
+    if (uploads.has(sel) && ks.includes("enter") && modal.hidden && sections.hidden) {
+      showErr("Image still uploading. Press Enter when it finishes.");
+      return;
+    }
     for (const key of ks) {
       pending.push({key, focus, after: prefix});
       prefix = focus && !prefix && (key === "ctrl+x" || key === "ctrl+t") ? key : "";
@@ -330,9 +334,9 @@
     form.hidden = !s.box;
     if (changedSel) toTop = false;
     if (changedSel && blines !== bodyWant) { blines = bodyWant; setTimeout(connect); } // a new session starts from its end
-    if (changedSel) { boxBack = false; boxRevision++; clearTimeout(draftT); draftT = 0; box.value = s.boxText || ""; box.classList.toggle("bash", isBash()); showErr(""); }
-    else if (document.activeElement !== box && !draftT && !drafting && typeof s.boxText === "string" && box.value !== s.boxText) {
-      // Not being edited here: the textarea shows ccs's draft, whatever changed it.
+    if (changedSel) { boxBack = false; editedHere = false; boxRevision++; clearTimeout(draftT); draftT = 0; box.value = s.boxText || ""; box.classList.toggle("bash", isBash()); showErr(""); }
+    else if ((document.activeElement !== box || (!box.value && !editedHere)) && !uploads.has(sel) && !draftT && !drafting && typeof s.boxText === "string" && box.value !== s.boxText) {
+      // An untouched empty box can also receive a draft from another tab: the textarea shows ccs's draft, whatever changed it.
       box.value = s.boxText; box.classList.toggle("bash", isBash());
     }
     // /send accepts the message before terminal delivery finishes. A
@@ -475,6 +479,7 @@
     if (chord && k) { e.preventDefault(); chord = false; syncDraft().then(() => press([k])); return; }
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
+      if (uploads.has(sel)) { showErr("Image still uploading. Press Enter when it finishes."); return; }
       const text = box.value;
       if (!text.trim()) { press(["enter"]); return; } // an empty box's Enter: its tab, as in ccs
       // Enter may repeat before the server acknowledges a message or command.
@@ -514,9 +519,11 @@
     drafting++;
     return post("/draft", { id: sel, text: box.value }).catch(() => {}).finally(() => { drafting--; });
   }
+  box.addEventListener("focus", () => { editedHere = false; });
   box.addEventListener("blur", () => { syncDraft(); });
   box.addEventListener("input", () => {
     boxRevision++;
+    editedHere = true;
     box.classList.toggle("bash", isBash());
     clearTimeout(draftT);
     draftT = setTimeout(() => { draftT = 0; syncDraft(true); }, 300);
@@ -524,12 +531,23 @@
   // An image into the session's box as [Image #N], one at a time, through
   // ccs's own ^V path (pasted or dropped alike).
   let images = Promise.resolve();
+  const uploads = new Map();
   function attachImage(blob) {
     const at = sel;
-    images = images.then(() => syncDraft(true)).then(() => post("/image?id=" + encodeURIComponent(at), blob, blob.type)).then((r) => {
-      if (sel === at && r && typeof r.box === "string") { box.value = r.box; box.classList.toggle("bash", isBash()); }
+    uploads.set(at, (uploads.get(at) || 0) + 1);
+    images = images.then(async () => {
+      if (sel !== at) return;
+      await syncDraft(true);
+      const r = await post("/image?id=" + encodeURIComponent(at), blob, blob.type);
+      if (sel !== at) return;
+      const marker = (box.value && !box.value.endsWith(" ") ? " " : "") + r.marker + " ";
+      box.setRangeText(marker, box.value.length, box.value.length, "end");
+      box.dispatchEvent(new Event("input"));
       showErr("");
-    }, showErr);
+    }).catch(showErr).finally(() => {
+      if (uploads.get(at) === 1) uploads.delete(at);
+      else uploads.set(at, uploads.get(at) - 1);
+    });
   }
   box.addEventListener("paste", (e) => {
     const item = [...(e.clipboardData ? e.clipboardData.items : [])].find((i) => i.kind === "file" && i.type.startsWith("image/"));

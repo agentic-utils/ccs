@@ -343,9 +343,15 @@ func TestCodexTypesFirstAndFallsBackToQueue(t *testing.T) {
 	sessions.CodexQueue = func(_, text string) error { queued = text; return nil }
 	t.Cleanup(func() { sessions.CodexQueue = old })
 
-	// With a terminal: types directly, never queues.
+	// Without a rollout we cannot rule out a prompt.
+	if _, err := sessions.DeliverCodexMessage(pid, "cx-1", "flux", "uncertain", true); err != nil || queued != "uncertain" {
+		t.Fatalf("missing rollout: queued=%q err=%v", queued, err)
+	}
+	queued = ""
+	codexFixture(t, cxA, "/work", "cli")
+	// With a terminal and a completed turn: types directly, never queues.
 	log := fakeTerminal(t)
-	note, err := sessions.DeliverCodexMessage(pid, "cx-1", "flux", "hello codex", true)
+	note, err := sessions.DeliverCodexMessage(pid, cxA, "flux", "hello codex", true)
 	if err != nil || note != "✓ Typed into flux's tmux pane (as you)" {
 		t.Fatalf("expected typing first for codex: note=%q err=%v", note, err)
 	}
@@ -1046,8 +1052,9 @@ func TestTypedMessageClearsTheBoxFirst(t *testing.T) {
 		}
 	})
 	t.Run("codex", func(t *testing.T) {
+		codexFixture(t, cxA, "/work", "cli")
 		log := fakeTerminal(t)
-		if note, err := sessions.DeliverCodexMessage(pid, "cx-made-up", "made-up-codex", "hello made-up codex", true); err != nil || !typedNote(note) {
+		if note, err := sessions.DeliverCodexMessage(pid, cxA, "made-up-codex", "hello made-up codex", true); err != nil || !typedNote(note) {
 			t.Fatalf("note=%q err=%v", note, err)
 		}
 		calls := tmuxCalls(t, log)

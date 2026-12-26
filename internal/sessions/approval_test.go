@@ -209,3 +209,47 @@ func TestCodexPollingApproval(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexLongTurn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "turn")
+	write := func(flags int, text string) {
+		t.Helper()
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|flags, 0600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if _, err := f.WriteString(text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := `{"type":"event_msg","timestamp":"2026-01-01T00:00:00Z","payload":{"type":"task_started"}}` + "\n"
+	end := `{"type":"event_msg","payload":{"type":"task_complete"}}` + "\n"
+	call := `{"type":"response_item","timestamp":"2026-01-01T00:01:00Z","payload":{"type":"function_call","name":"sample","call_id":"a"}}` + "\n"
+	padding := strings.Repeat(`{"type":"other"}`+"\n", 100000)
+	write(os.O_TRUNC, padding+start+call+padding)
+	if s := CodexStat(path); s.Status != "busy" || s.Since.IsZero() || s.Pending != "sample" {
+		t.Fatalf("cold: %+v", s)
+	}
+	write(os.O_APPEND, end[:10])
+	CodexStat(path)
+	write(os.O_APPEND, end[10:])
+	if s := CodexStat(path); s.Status != "idle" || s.Pending != "" {
+		t.Fatalf("end: %+v", s)
+	}
+	write(os.O_TRUNC, start+strings.Replace(call, "sample", "request_user_input_async", 1)+padding)
+	if s := CodexStat(path); s.Status != "waiting" {
+		t.Fatalf("question: %+v", s)
+	}
+	if err := os.Rename(path, path+".old"); err != nil {
+		t.Fatal(err)
+	}
+	write(os.O_TRUNC, padding+padding+end)
+	if s := CodexStat(path); s.Status != "idle" {
+		t.Fatalf("replacement: %+v", s)
+	}
+	write(os.O_TRUNC, "{}\n")
+	if s := CodexStat(path); s.Status == "idle" || !codexQueueOnly(s) {
+		t.Fatalf("unknown: %+v", s)
+	}
+}

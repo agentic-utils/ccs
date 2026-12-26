@@ -3422,187 +3422,6 @@ func (c *codexCwdCache) forgetBut(tuis []codexTUI, starts map[int]time.Time) {
 	}
 }
 
-// CodexStat is a Codex session's status from its rollout's last turn
-// event: busy from task_started until task_complete or turn_aborted. A busy
-// one's last tool call still without its output is Pending (codexOpenCall).
-func CodexStat(path string) SessionStat {
-	st := codexTurnStat(path)
-	if st.Status == "busy" {
-		st.Pending, st.PendingAt, st.ambiguousCodexCall = codexOpenCall(path)
-	}
-	if at, ok := codexAskOpen(path); ok {
-		st.Status, st.Since, st.Pending, st.PendingAt = "waiting", at, "AskUserQuestion", at
-	}
-	return st
-}
-
-// codexAskOpen is when the oldest question Codex asked in the tail of the
-// rollout at path was asked, while one waits on the user: a question call
-// with no output yet (ccs's hook holds it, or request_user_input waits), or
-// a request_user_input_async one Codex accepted whose reply hasn't arrived.
-// A refused call or a reply answers it, and a message the user typed since
-// leaves it behind.
-func codexAskOpen(path string) (time.Time, bool) {
-	f, err := os.Open(path)
-	if err != nil {
-		return time.Time{}, false
-	}
-	defer f.Close()
-	if info, err := f.Stat(); err == nil && info.Size() > 256<<10 {
-		f.Seek(info.Size()-256<<10, 0)
-	}
-	open := map[string]time.Time{}
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 1<<20), 64<<20)
-	for sc.Scan() {
-		b := sc.Bytes()
-		if !bytes.Contains(b, []byte(`"call_id"`)) && !bytes.Contains(b, []byte(`"role":"user"`)) {
-			continue
-		}
-		var rec struct {
-			Timestamp string `json:"timestamp"`
-			Type      string `json:"type"`
-			Payload   struct {
-				Type    string          `json:"type"`
-				Name    string          `json:"name"`
-				Role    string          `json:"role"`
-				CallID  string          `json:"call_id"`
-				Output  json.RawMessage `json:"output"`
-				Content []struct {
-					Text string `json:"text"`
-				} `json:"content"`
-			} `json:"payload"`
-		}
-		if json.Unmarshal(b, &rec) != nil || rec.Type != "response_item" {
-			continue
-		}
-		switch p := rec.Payload; {
-		case p.Type == "function_call" && transcript.IsCodexQuestionTool(p.Name):
-			at, _ := time.Parse(time.RFC3339Nano, rec.Timestamp)
-			open[p.CallID] = at
-		case p.Type == "function_call_output":
-			if _, ok := open[p.CallID]; ok && !bytes.Contains(p.Output, []byte(`accepted`)) || bytes.Contains(p.Output, []byte("blocked by PreToolUse hook")) {
-				delete(open, p.CallID)
-			}
-		case p.Type == "message" && p.Role == "user":
-			for _, c := range p.Content {
-				if !transcript.CodexHarness(c.Text) {
-					clear(open) // the user wrote instead
-				}
-				for id := range open {
-					if strings.Contains(c.Text, id) {
-						delete(open, id) // its reply
-					}
-				}
-			}
-		}
-	}
-	var oldest time.Time
-	for _, at := range open {
-		if oldest.IsZero() || at.Before(oldest) {
-			oldest = at
-		}
-	}
-	return oldest, len(open) > 0
-}
-
-// codexOpenCall prefers the oldest explicit escalation over ordinary
-// parallel work. The final result marks a call with no approval evidence.
-func codexOpenCall(path string) (string, time.Time, bool) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", time.Time{}, false
-	}
-	defer f.Close()
-	if info, err := f.Stat(); err == nil && info.Size() > 256<<10 {
-		f.Seek(info.Size()-256<<10, 0)
-	}
-	type call struct {
-		explicit bool
-		name     string
-		at       time.Time
-	}
-	open := map[string]call{}
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 1<<20), 64<<20)
-	for sc.Scan() {
-		b := sc.Bytes()
-		if !bytes.Contains(b, []byte(`"call_id"`)) && !bytes.Contains(b, []byte(`"event_msg"`)) {
-			continue
-		}
-		var rec struct {
-			Timestamp string `json:"timestamp"`
-			Payload   struct {
-				Type      string `json:"type"`
-				Name      string `json:"name"`
-				Input     string `json:"input"`
-				Arguments string `json:"arguments"`
-				CallID    string `json:"call_id"`
-			} `json:"payload"`
-		}
-		if json.Unmarshal(b, &rec) != nil {
-			continue
-		}
-		switch p := rec.Payload; p.Type {
-		case "task_started", "task_complete", "turn_aborted":
-			clear(open)
-		case "function_call", "custom_tool_call":
-			at, _ := time.Parse(time.RFC3339Nano, rec.Timestamp)
-			if p.CallID == "" || at.IsZero() {
-				continue
-			}
-			explicit := codexEscalation(p.Name, p.Input, p.Arguments)
-			if !explicit && (codexTimedWait(p.Name, p.Input) || codexTimedWait(p.Name, p.Arguments)) {
-				continue
-			}
-			open[p.CallID] = call{explicit, transcript.CleanText(p.Name), at}
-		case "function_call_output", "custom_tool_call_output":
-			delete(open, p.CallID)
-		}
-	}
-	var oldest call
-	for _, c := range open { // parallel calls: the one open longest
-		if oldest.name == "" || (c.explicit && !oldest.explicit) || (c.explicit == oldest.explicit && c.at.Before(oldest.at)) {
-			oldest = c
-		}
-	}
-	return oldest.name, oldest.at, oldest.name != "" && !oldest.explicit
-}
-
-// codexTurnStat is CodexStat's status and time, from the turn events alone.
-func codexTurnStat(path string) SessionStat {
-	st := SessionStat{Status: "idle"}
-	f, err := os.Open(path)
-	if err != nil {
-		return st
-	}
-	defer f.Close()
-	if info, err := f.Stat(); err == nil && info.Size() > 256<<10 {
-		f.Seek(info.Size()-256<<10, 0)
-	}
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 1<<20), 64<<20)
-	for sc.Scan() {
-		b := sc.Bytes()
-		for _, ev := range []string{"task_started", "task_complete", "turn_aborted"} {
-			if strings.Contains(string(b), `"type":"`+ev+`"`) {
-				var rec transcript.CodexRecord
-				if json.Unmarshal(b, &rec) == nil {
-					if ev == "task_started" {
-						st.Status = "busy"
-					} else {
-						st.Status = "idle"
-					}
-					if t, err := time.Parse(time.RFC3339Nano, rec.Timestamp); err == nil {
-						st.Since = t
-					}
-				}
-			}
-		}
-	}
-	return st
-}
-
 // DeliverCodexMessage sends the message box's text to a live Codex session:
 // typed into its terminal (iTerm tab / tmux pane) first when safe, falling
 // back to codex queue when it has no terminal (e.g. VS Code / desktop app),
@@ -3626,16 +3445,13 @@ func DeliverCodexMessage(pid int, id, name, text string, verified bool) (string,
 
 func codexNeedsQueue(id string) bool {
 	path := transcript.CodexRollout(id)
-	if path == "" {
-		return false
-	}
 	return codexQueueOnly(CodexStat(path))
 }
 
 // An open tool can still prompt without declaring escalation. Never
 // send keystrokes into an uncertain prompt, even during the grace period.
 func codexQueueOnly(st SessionStat) bool {
-	return st.Status == "waiting" || st.Pending != ""
+	return st.Status == "waiting" || st.Pending != "" || st.Status == "busy" && st.Since.IsZero()
 }
 
 func hasControlRune(s string) bool {

@@ -22,7 +22,7 @@ read_before: changing anything specific to Codex or agy (Gemini)
 - never a thread Codex started inside another (see 1) (`transcript.CodexProcCwd`, lsof) written since it started, since Codex doesn't hold the rollout open
   - (1) `codexMeta.Spawned`: `parent_thread_id` set, or a `source.subagent` object: spawn_agent's and multi-agent v2's subagents and the approvals reviewer's `guardian_review` threads, which share their parent's cwd and workspace roots, so `CodexThreadFor` and the folder fallback skip them and `CodexLaunchName` gives them no name
     - Codex refuses to resume one by itself, and taking one made the session flip between threads, so ccs watch wrote session_ended for it
-- status from the rollout's last turn event (`sessions.CodexStat`, also the fast tick's), and a busy one's oldest call still without its output in `SessionStat.Pending`/`PendingAt` (`codexOpenCall`; agy's `AgyStat` sets them from a last planner step with tool calls, since the file was written)
+- status from the rollout's last turn event (`sessions.CodexStat`, also the fast tick's), and a busy one's oldest call still without its output in `SessionStat.Pending`/`PendingAt` (`rolloutStatus.status`; agy's `AgyStat` sets them from a last planner step with tool calls, since the file was written)
 - neither CLI records an approval wait, so `sessions.GuessApproval` (see 1) makes a call open for `ApprovalGuessAfter` (60s), not one of `longByDesign` (`wait`, `sleep`), with no process started under the agent since it began (see 2) `waiting` on `ApprovalProbably` ("an approval, probably"): an MCP call's server is an older child, so a slow MCP call past the threshold reads as a wait too.
   - (1) `approval.go`, applied by the live scans, the fast tick, `DeliverAgy` and `DeliverCodexMessage`, which then queues instead of typing
   - (2) `StartedUnder`, through `proc.PsTree` and `proc.ProcessStartTimes`
@@ -55,7 +55,7 @@ read_before: changing anything specific to Codex or agy (Gemini)
   - (1) `request_user_input_async`: `{questions: [{title, options: [labels]}]}`, output `{"accepted":true}` at once, the answer later a user message `<send_user_message_question_reply>[{answer, question, questionItemId}]` naming the call id, `codexAsks.noteReply`
     - `request_user_input`: `{questions: [{id, header, question, options: [{label, description}]}]}`, its output the answers
 - `Questions()` gives agy's and Codex's last unanswered one unless the user wrote since (`pendingAskQuestions`).
-- `sessions.CodexStat` is `waiting` while `codexAskOpen` finds a question call with no output (held) or accepted with no reply, until a refusal, a reply or a typed message.
+- `sessions.CodexStat` is `waiting` while `rolloutStatus` holds a question call with no output (held) or accepted with no reply, until a refusal, a reply or a typed message.
 - `ccs hook codex-question` (`codexQuestionHook`, `codexAskRequest`, through `agyHold` and `agyAnswerReason`) prints Codex's `hookSpecificOutput` deny with the answers, or nothing to let Codex show it
 - `ccs hook install|uninstall --codex` (`editCodexHooks`, `writeRawObject` keeping each entry's text and place, since Codex trusts hooks by place) manages its entry, last in `codexHooksPath` (`$CODEX_HOME/hooks.json`, `CodexHookInstalled`; `codexHookOn` in tui, stubbed)
 - Codex runs it only once approved in `/hooks`
@@ -125,3 +125,8 @@ read_before: changing anything specific to Codex or agy (Gemini)
 - The hold never settles an agy prompt by status (`settled`: only its session ending), since its tab shows nothing while held
 - `HeldPrompt.Agent` makes the pane's header say `held here · ^X O sends it to its tab` (`paneHeaderFor`) and ^X O let it go (the `mac` choice) as it opens the tab.
 - `notHeldWhy` says `run ccs hook install --agy` while `agyHookOn` is false (stubbed in tests)
+
+
+### Long Codex turns
+
+The first status read doubles its lookback until it finds a turn event and a typed user message, or reaches the start. Questions can outlive a turn. Each cached rollout keeps its turn, unanswered questions, outstanding calls and the offset after the last newline. Later ticks check file identity, size and the previous end before reading appended lines. A missing rollout, incomplete record or unknown turn counts as busy without a start time, so automatic close waits and delivery uses the queue.

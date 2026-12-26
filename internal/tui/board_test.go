@@ -148,7 +148,7 @@ func TestPRScreenListsEveryPRByReadiness(t *testing.T) {
 		}
 		at += i
 	}
-	for _, s := range []string{"your open PRs 4", "widgets#11 · ready to merge · a topic", "conflicts · unowned", "gadgets#13 · review required", "as of 3m ago", "no ccs watch running",
+	for _, s := range []string{"your open PRs 4", "widgets#11 · a topic", "conflicts · unowned", "gadgets#13 · review required", "as of 3m ago", "no ccs watch running",
 		"add the widget", "status ready to merge", "owned by a topic", "conversation diff", "description · by alice",
 		"tab diff", "enter into the conversation", "^D/^U scroll it", "/ filter", "esc back"} {
 		if !strings.Contains(v, s) {
@@ -537,12 +537,12 @@ func TestPRScreenSelectionShowsWhole(t *testing.T) {
 		m.prScr.filter.SetValue(filter)
 		m.prScr.sel, m.prScr.top = boardReady, 0
 		want := []struct{ url, name, second, heading string }{
-			{boardReady, "add the widget", "#11 · ready to merge", "─ ready ─"},
+			{boardReady, "add the widget", "#11 · a topic", "─ ready ─"},
 			{boardFix, "fix the flaky widget", "#12 · conflicts", "─ needs you ─"},
 			{boardWait, "tidy the gadget", "#13 · review required", "─ waiting ─"},
 		}
 		if filter == "" {
-			want = append(want, struct{ url, name, second, heading string }{boardDraft, "sketch a gadget", "#14 · draft", "─ draft ─"})
+			want = append(want, struct{ url, name, second, heading string }{boardDraft, "sketch a gadget", "gadgets#14", "─ draft ─"})
 		}
 		check := func(i int) {
 			t.Helper()
@@ -889,7 +889,7 @@ func TestPRScreenAgesAndOldestFirst(t *testing.T) {
 	r, _ := m.boardRow(boardWait)
 	r.Owners = []string{"a-session-with-a-name-far-too-long-for-its-row"}
 	for _, w := range []int{27, 40, 57} {
-		_, second := m.boardLines(r, now, w)
+		_, second := m.boardLines(r, "", now, w)
 		if s := strip2(second); !strings.HasSuffix(s, " 2d") || ansi.StringWidth(s) != w {
 			t.Errorf("%d columns: %q", w, s)
 		}

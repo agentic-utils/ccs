@@ -40,6 +40,10 @@ type boardMsg struct {
 // boardSections is the popup's headings, in order.
 var boardSections = []string{"ready", "needs you", "waiting", "draft"}
 
+// sectionSays is the short status a heading of ^G's or ^Y's list says for
+// every row under it.
+var sectionSays = map[string]string{"ready": "ready to merge", "draft": "draft", needsHeads[needsMerge]: "ready to merge"}
+
 // boardSection is the heading r goes under.
 func boardSection(r github.PRRow) string {
 	switch {
@@ -165,8 +169,9 @@ func (m model) boardText(r github.PRRow, now time.Time) string {
 // boardLines is r as the PR screen's list draws it in width columns, in two
 // rows as the session list does (github.StackedPR): its mark and short title, then
 // its repo#N, short status and the session that owns or opened it, with how
-// long it has been open at the right edge, never cut.
-func (m model) boardLines(r github.PRRow, now time.Time, width int) (string, string) {
+// long it has been open at the right edge, never cut. What the heading it is
+// under (section) says already is left out.
+func (m model) boardLines(r github.PRRow, section string, now time.Time, width int) (string, string) {
 	p := m.prs[r.PR]
 	glyph, colour := prLook(p)
 	why := m.prShort(r.PR, p)
@@ -174,7 +179,14 @@ func (m model) boardLines(r github.PRRow, now time.Time, width int) (string, str
 		why, p.Title = r.Status, cmpOr(p.Title, r.Title)
 	}
 	owner := r.Owner(m.sessionRuns)
-	rest := "\033[" + colour + "m" + why + "\033[90m · " + owner
+	var parts []string
+	if says := sectionSays[section]; why != says {
+		parts = append(parts, "\033["+colour+"m"+why+"\033[90m")
+	}
+	if section != needsHeads[needsStuck] || owner != "unowned" {
+		parts = append(parts, owner)
+	}
+	rest := strings.Join(parts, " · ")
 	mark, name, title := "\033["+colour+"m"+glyph+"\033[39m ", github.PRName(r.PR), github.ShortTitle(p)
 	first := github.StackedPR(mark, name, title, rest, width)[0]
 	age := strings.TrimSuffix(transcript.FormatAgo(r.CreatedAt, now), " ago")

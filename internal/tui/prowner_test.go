@@ -26,7 +26,7 @@ func TestPRViewsAgreeOnTheOwner(t *testing.T) {
 		{false, "unowned, from boss", "nobody: boss opened it and isn't running", true},
 	} {
 		m.live = map[string]bool{"o": c.running}
-		if _, l := m.boardLines(r, frameNow(), 80); !strings.Contains(ansi.Strip(l), c.row) {
+		if _, l := m.boardLines(r, "", frameNow(), 80); !strings.Contains(ansi.Strip(l), c.row) {
 			t.Errorf("^G: %q, want %q", ansi.Strip(l), c.row)
 		}
 		if s := m.ownerText(boardFix, r, true); s != c.detail {

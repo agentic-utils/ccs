@@ -974,7 +974,7 @@ func (m model) prListPane(width, rows int) (out []string, thumb, size int) {
 				return needsLines(*r.needs, now, w)
 			}
 			pr, _ := m.boardRow(rowsIn[i].url)
-			return m.boardLines(pr, now, w)
+			return m.boardLines(pr, rowsIn[i].section, now, w)
 		}}
 	items := sideItems(l.sections)
 	avail := max(rows-len(out), 1)

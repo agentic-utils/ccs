@@ -295,7 +295,7 @@ func TestPRScreenRowsReadAtAGlance(t *testing.T) {
 	m := gardenModel(t, 120)
 	now := time.Now()
 	r := github.PRRow{PR: gardenURL + "garden-api/pull/15", Owners: []string{"garden-api-fixes"}, CreatedAt: now.Add(-50 * time.Hour).UTC().Format(time.RFC3339)}
-	first, second := m.boardLines(r, now, 70)
+	first, second := m.boardLines(r, "", now, 70)
 	if got := strip2(first); got != "✗ Refuse a second watering on the same day" {
 		t.Errorf("first line %q", got)
 	}
@@ -303,7 +303,7 @@ func TestPRScreenRowsReadAtAGlance(t *testing.T) {
 		t.Errorf("second line %q", got)
 	}
 	m.prs[r.PR] = github.PRInfo{}
-	if first, _ := m.boardLines(r, now, 70); !strings.Contains(strip2(first), "garden-api#15") {
+	if first, _ := m.boardLines(r, "", now, 70); !strings.Contains(strip2(first), "garden-api#15") {
 		t.Errorf("named while its title isn't known: %q", first)
 	}
 }

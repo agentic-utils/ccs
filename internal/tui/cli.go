@@ -454,7 +454,8 @@ Key bindings:
                   a approves it, x requests changes, c comments (on the
                   line under the diff's cursor while the diff has the keys,
                   else on the PR), as you on GitHub: a box opens, Enter sends
-                  it (an approval needs no text), Esc drops it.
+                  it (an approval needs no text, and asks y/n first), Esc
+                  drops it.
                   GitHub is asked once the selection rests, and not at all
                   when the PR is unchanged. Ctrl+O opens the PR, Ctrl+X then M,
                   D, C, O or S acts on it as in Ctrl+O (S goes to the

@@ -24,9 +24,9 @@ func stubReview(t *testing.T, err error) *[]github.ReviewPost {
 	return &posts
 }
 
-// a opens a box and only Enter sends the approval, so no one key, held down
-// or not, can approve. Esc drops it. The page is then read again.
-func TestPRScreenApprovesOnEnter(t *testing.T) {
+// a opens a box, Enter asks and only y sends the approval, so typing at the
+// wrong screen can't approve. Esc drops it. The page is then read again.
+func TestPRScreenApprovesOnYes(t *testing.T) {
 	stubBoard(t, false)
 	calls := stubPage(t)
 	posts := stubReview(t, nil)
@@ -49,8 +49,15 @@ func TestPRScreenApprovesOnEnter(t *testing.T) {
 	}
 	m, _ = key(m, runes("a"))
 	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd != nil || m.prPosting != "" {
+		t.Fatal("enter asks, posting nothing")
+	}
+	if v := strip2(m.View()); !strings.Contains(v, "approve acme/widgets#11?") || !strings.Contains(v, "with no note") || !strings.Contains(v, "y approve") {
+		t.Errorf("the question:\n%s", v)
+	}
+	m, cmd = key(m, runes("y"))
 	if cmd == nil || m.prPosting != boardReady {
-		t.Fatal("enter on the empty box approves")
+		t.Fatal("y approves")
 	}
 	m = runAll(t, m, cmd)
 	if len(*posts) != 1 || (*posts)[0] != (github.ReviewPost{Kind: github.ReviewApprove, URL: boardReady}) {
@@ -61,6 +68,38 @@ func TestPRScreenApprovesOnEnter(t *testing.T) {
 	}
 	if n := len(*calls); n != 2 || !(*calls)[1].force {
 		t.Errorf("the page read again so the approval shows: %v", *calls)
+	}
+}
+
+// The approval's question shows the note that will be posted; n and Esc go
+// back to it as it was, and no other key, nor a paste, does anything.
+func TestPRScreenApprovalQuestion(t *testing.T) {
+	posts := stubReview(t, nil)
+	stubBoard(t, false)
+	stubPage(t)
+	m := openBoardKey(t, listModel(t))
+	m = typeIn(m, "api") // meant for somewhere else
+	enter := tea.KeyMsg{Type: tea.KeyEnter}
+	m, _ = key(m, enter)
+	if v := strip2(m.View()); !strings.Contains(v, "with the note: pi") || !strings.Contains(v, "n back to the note") {
+		t.Fatalf("the note is shown:\n%s", v)
+	}
+	for _, k := range []tea.KeyMsg{enter, runes("x"), runes(" "), runes("a"), {Type: tea.KeyTab}, {Type: tea.KeyDown}, {Type: tea.KeyRunes, Runes: []rune("yes"), Paste: true}, {Type: tea.KeyRunes, Runes: []rune("y"), Paste: true}} {
+		var cmd tea.Cmd
+		if m, cmd = key(m, k); cmd != nil || m.prScr.review == nil || !m.prScr.review.asking || m.prScr.review.box.Value() != "pi" {
+			t.Fatalf("%q does nothing", k)
+		}
+	}
+	for _, k := range []tea.KeyMsg{runes("n"), {Type: tea.KeyEsc}} {
+		if m, _ = key(m, k); m.prScr.review == nil || m.prScr.review.asking || m.prScr.review.box.Value() != "pi" {
+			t.Fatalf("%q goes back to the note", k)
+		}
+		m, _ = key(m, enter)
+	}
+	m, cmd := key(m, runes("y"))
+	runAll(t, m, cmd)
+	if len(*posts) != 1 || (*posts)[0].Body != "pi" {
+		t.Errorf("one approval with its note: %+v", *posts)
 	}
 }
 
@@ -199,7 +238,8 @@ func TestPRScreenReviewFailureAndOneAtATime(t *testing.T) {
 	stubReview(t, errors.New("GitHub refused it: can not approve your own pull request"))
 	m := openBoardKey(t, listModel(t))
 	m, _ = key(m, runes("a"))
-	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	m, cmd := key(m, runes("y"))
 	m, _ = key(m, runes("a"))
 	if m.prScr.review != nil || !strings.Contains(m.prActNote, "still posting") {
 		t.Fatalf("a second review waits for the first: %q", m.prActNote)

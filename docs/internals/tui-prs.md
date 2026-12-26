@@ -160,7 +160,8 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
   - (1) `prScreen.diffCur`, moved by ↑↓ j k PgUp/PgDn g/G in `prPaneKey` through `moveDiffCursor`, kept in view by `scrollDiff`, drawn as a yellow ▌
     - `diffTargetAt` reads `prDiffCache.targets`, which `diffBuild.file` fills for each added (RIGHT, new line), removed (LEFT, old line) and unchanged (RIGHT) row
     - a row that isn't code, or a head `pageHead` doesn't know, is refused with a note
-- A `prReview` in `prScreen.review` is a box that owns the keyboard (`prReviewKey`, first in `prScreenKey`; `keyboardBox` returns it, so a paste lands there): Enter sends it (empty only for an approval, so that takes two different keys), Esc drops it.
+- A `prReview` in `prScreen.review` is a box that owns the keyboard (`prReviewKey`, first in `prScreenKey`; `keyboardBox` returns it, so a paste lands there): Enter sends it, Esc drops it.
+  - Only an approval, which may be empty, asks first (`prReview.asking`, `approveQuestion`): it names the PR and shows the note, y approves, n or Esc goes back to the box with the note kept, any other key or a paste does nothing.
 - `prReviewBox` draws it in the right pane: what it is, the text wrapped to at most `menuBoxMaxLines` rows, `prActNote` and its keys.
 - A comment on a diff line has its box under that line (`reviewOnLine`), scrolled so both show; any other has it at the pane's foot, its rows taken from `prBodyRows`.
 - While the box is open the foot is a rule and an empty row: no other key works, so none is named.

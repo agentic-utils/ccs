@@ -1410,7 +1410,7 @@ func (m model) prScreenShortcuts() [][2]string {
 	}
 	if !sc.filtering {
 		out = append(out, [2]string{"", "reviewing it, as you on GitHub (a box opens; enter sends it, esc drops it)"})
-		add("a", "approve it, with a note if you type one")
+		add("a", "approve it, with a note if you type one; enter asks y/n first")
 		add("x", "request changes: type why")
 		add("c", "comment: on the line under the cursor while the diff has the keys (↑↓ move it), else on the PR")
 	}

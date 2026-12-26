@@ -87,7 +87,7 @@ var Registry = []Info{
 	{"tui.pr_diff", "the PR screen: Tab (or n, ]) to a PR's diff, every file in one stream"},
 	{"tui.pr_next_thread", "the PR screen: } or {, the next or previous unresolved review thread"},
 	{"tui.pr_screen_refresh", "the PR screen: r, read from GitHub again"},
-	{"tui.pr_approve", "the PR screen: a then y, approve the PR on GitHub"},
+	{"tui.pr_approve", "the PR screen: a, enter then y, approve the PR on GitHub"},
 	{"tui.pr_request_changes", "the PR screen: x, request changes on the PR on GitHub"},
 	{"tui.pr_comment", "the PR screen: c, comment on the PR's conversation on GitHub"},
 	{"tui.pr_line_comment", "the PR screen: c on a diff line, a review comment on that line"},

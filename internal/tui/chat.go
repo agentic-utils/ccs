@@ -142,6 +142,14 @@ func fitPane(lines []string, n int) []string {
 // boxHidden: the selected session waits on a menu or prompt, which holds any
 // message until it's answered, so the bottom pane shows the question instead.
 func (m model) boxHidden() bool {
+	return !m.editingDraft() && m.questionWaiting()
+}
+
+func (m model) editingDraft() bool {
+	return m.chatFocus && m.chatFor == m.selectedSession() && m.chatInput.Value() != ""
+}
+
+func (m model) questionWaiting() bool {
 	if !m.selectedLive() {
 		return false
 	}
@@ -639,6 +647,9 @@ const failNoteMax = 4
 // one row, or, when a note says something wasn't sent and doesn't fit, as many
 // as it needs up to failNoteMax, since its end is the reason why.
 func (m model) statusLines(conv transcript.Conversation, width int) []string {
+	if m.editingDraft() && m.questionWaiting() {
+		return []string{" Question waiting · esc to answer"}
+	}
 	id, name := conv.SessionID, m.sessionName(conv)
 	working, st := "", m.chatStatus[id]
 	keys := m.turnHints(conv)
@@ -739,6 +750,9 @@ func (m model) chatBox(conv transcript.Conversation, in textinput.Model, focus b
 	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(border).
 		Width(max(width-2, 1)).Render(in.View())
 	hint := paneHints(keyEsc, "list")
+	if focus && m.questionWaiting() {
+		hint = paneHints(keyEsc, "question")
+	}
 	if !focus {
 		hint = paneHints(keyEnter, "to type")
 		if m.waitSignal(conv) == waitPrompt && m.possibleApproval(conv) {

@@ -1179,6 +1179,10 @@ func TestDraftDuringPossibleApproval(t *testing.T) {
 	}
 	m.chatStatus["live"] = waiting(time.Now(), "input needed")
 	m.paneAt = time.Now().Add(time.Minute)
+	if m.boxHidden() || !strings.Contains(strip2(m.chatView()), "Question waiting") {
+		t.Fatal("a confirmed wait displaced the draft")
+	}
+	m = keyType(m, tea.KeyEsc)
 	if view := strip2(m.chatView()); !m.boxHidden() || strings.Contains(view, "Delivered") || !strings.Contains(view, "tab") {
 		t.Fatalf("tab-only wait: %q", view)
 	}

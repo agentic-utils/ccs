@@ -36,6 +36,7 @@
   // textarea is the one box), so typing meant for it goes to the textarea.
   // drafting: /draft posts still on their way, during which ccs's copy of
   // the draft is older than the textarea's.
+  let waiting = false;
   let editedHere = false, boxKeys = false, drafting = 0;
   // The conversation's last lines only (ccs sends blines of them, bodyFrom
   // the count before), more asked for as it scrolls to the start of what it
@@ -300,8 +301,9 @@
       remeasure();
     }
     drawSections(s.screen);
-    if (focus !== (s.screen?.focus || "")) prefix = "";
-    focus = s.screen?.focus || "";
+    const nextFocus = s.screen?.focus || s.question || "";
+    if (focus !== nextFocus) prefix = "";
+    focus = nextFocus;
     tabs = s.tabs || [];
     modal.classList.toggle("sessionTabs", tabs.length > 0 && !s.screen);
     lines(top, s.top);
@@ -349,9 +351,10 @@
     }
     pinRow();
     jumpBar();
-    lines(bottom, s.bottom);
+    waiting = !!s.question && !changedSel && document.activeElement === box && !!box.value;
+    lines(bottom, waiting ? ["Question waiting · esc to answer"] : s.bottom);
     if (!s.box && !form.hidden && document.activeElement === box) boxBack = true;
-    form.hidden = !s.box;
+    form.hidden = !s.box && !waiting;
     if (changedSel) toTop = false;
     if (changedSel && blines !== bodyWant) { blines = bodyWant; setTimeout(connect); } // a new session starts from its end
     if (changedSel) { boxBack = false; editedHere = false; boxRevision++; clearTimeout(draftT); draftT = 0; box.value = s.boxText || ""; box.classList.toggle("bash", isBash()); showErr(""); }
@@ -465,6 +468,8 @@
 
   document.addEventListener("keydown", (e) => {
     if (e.target === box) return;
+    // The server may already have a menu where this page still shows a draft.
+    if (waiting) { e.preventDefault(); return; }
     const k = keyName(e);
     if (!k) return;
     if (k === "ctrl+c" && !getSelection().isCollapsed) return;
@@ -500,6 +505,7 @@
     if (chord && k) { e.preventDefault(); chord = false; syncDraft().then(() => press([k])); return; }
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
+      if (waiting) { lines(bottom, ["Answer the question first · esc to show it"]); return; }
       if (uploads.has(sel)) { showErr("Image still uploading. Press Enter when it finishes."); return; }
       const text = box.value;
       if (!text.trim()) { press(["enter"]); return; } // an empty box's Enter: its tab, as in ccs
@@ -518,6 +524,17 @@
           showErr("");
         }
       }, showErr).finally(() => pendingSends.delete(submission));
+      return;
+    }
+    if (e.key === "Escape" && waiting) {
+      e.preventDefault();
+      const seen = focus, at = sel;
+      syncDraft(true).then(() => {
+        if (sel !== at || focus !== seen || !waiting) return;
+        boxBack = true;
+        box.blur();
+        post("/key?" + sizes(), {keys:["esc"], focus:seen, after:"draft", reader}).then(() => showErr(""), showErr);
+      });
       return;
     }
     if (e.key === "Escape") { e.preventDefault(); box.blur(); syncDraft().then(() => press(["esc"])); return; }

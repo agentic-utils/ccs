@@ -142,7 +142,8 @@ func TestSlashRefusedUnlessIdleAndReachable(t *testing.T) {
 				c.prep(&m)
 			}
 			text := "/compact"
-			m, _ = enter(m, text)
+			m.chatInput.SetValue(text)
+			m.commandLine()
 			if m.sending {
 				t.Fatal("nothing is typed")
 			}
@@ -340,7 +341,9 @@ func TestBangWaitsForAMenuToClear(t *testing.T) {
 			bangStillTypable = func(string, int, string, string, string, bool) (string, bool) { return "", false }
 			t.Cleanup(func() { bangStillTypable = old })
 			log := fakeTerminal(t)
-			m, cmd := enter(m, "!pkill x")
+			// Exercise the queue below Enter, which now keeps a waiting draft.
+			m.chatInput.SetValue("!pkill x")
+			cmd, _ := m.commandLine()
 			if cmd != nil || m.run != nil || m.sending || m.chatInput.Value() != "" || len(m.bangQueue["live"]) != 1 {
 				t.Fatalf("queued: run %+v sending %v box %q queue %v", m.run, m.sending, m.chatInput.Value(), m.bangQueue)
 			}
@@ -398,7 +401,8 @@ func TestBangLateMenuQueuesItAgain(t *testing.T) {
 // into anything else: it goes back to the box.
 func TestBangQueueGivesBackWhenTheSessionEnds(t *testing.T) {
 	m := boxModel(t, "waiting", t.TempDir())
-	m, _ = enter(m, "!ls")
+	m.chatInput.SetValue("!ls")
+	m.commandLine()
 	m.livePIDs = map[string]int{"live": 1}
 	res, cmd := m.Update(nothingMsg{})
 	m = res.(model)

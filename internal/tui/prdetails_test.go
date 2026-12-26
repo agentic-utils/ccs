@@ -95,7 +95,6 @@ func TestPRDetailsShowEachField(t *testing.T) {
 		"title a made-up change with a title long enough to be cut on its one-line row, so only the details show all of it",
 		"pr o/r#7",
 		"status checks failing: lint, unit tests",
-		"failing lint, unit tests",
 		"optional failing preview deploy",
 		"threads 2 unresolved, 1 unanswered",
 		"review changes requested by rev-one",

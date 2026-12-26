@@ -126,7 +126,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 - The title row names `github.Backoff` while GitHub is refusing.
 - `prScreenShortcuts` is its ? help
 - While a review is written or a PR question is open, the mouse leaves the list and focus alone, so the PR on show stays the one it is about; the pane still scrolls.
-- `prScreenMouse` the wheel (the list under the pointer moves the selection, the pane scrolls), a click on a row (the list gets the keys) and a click on the pane (it gets them)
+- `prScreenMouse` the wheel (the list under the pointer moves the selection, the pane scrolls), a click on a row (the list gets the keys) and a click on the pane (it gets them; `clickPRPane`: on a resolved thread's own line it does what t does, in the diff the cursor goes to the line)
 - on the divider the wheel moves the list and a click does nothing.
 - An update restart doesn't restore it (`screenName` stays "list")
 

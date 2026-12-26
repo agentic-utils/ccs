@@ -70,6 +70,10 @@ func TestNeedsHintsAgreeWithTheHeldPane(t *testing.T) {
 	if m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter}); !m.heldKeysActive() {
 		t.Error("and Enter does that")
 	}
+	lines := strings.Split(strip2(m.View()), "\n")
+	if footer := lines[len(lines)-1]; strings.Contains(footer, "enter answer") || !strings.Contains(footer, "^P/^N") {
+		t.Errorf("the active menu explains Enter, the footer keeps navigation: %q", footer)
+	}
 }
 
 // The key after a ^X or ^T is never typed into a box that has the keyboard,

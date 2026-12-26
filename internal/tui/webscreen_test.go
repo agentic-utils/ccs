@@ -263,3 +263,38 @@ func TestWebUnseenReviewKeepsDraft(t *testing.T) {
 		}
 	}
 }
+
+func TestWebPaneStaysOnViewedPR(t *testing.T) {
+	stubBoard(t, false)
+	stubPage(t)
+	m := openBoardKey(t, listModel(t))
+	s := testWeb(t)
+	old := webSend
+	webSend = func(v tea.Msg) {
+		res, _ := m.Update(v)
+		m = res.(model)
+	}
+	t.Cleanup(func() { webSend = old })
+	headers := map[string]string{"Origin": "http://127.0.0.1:7468", "X-CCS-CSRF": s.csrfFor(), "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"}
+	post := func(action, seen string) {
+		w := webReq(s, "POST", "/p/"+s.token+"/pane?tcols=170&rows=42", `{"do":"`+action+`","focus":"`+seen+`","n":1,"by":"page"}`, headers)
+		if w.Code != 204 {
+			t.Fatal(w.Code)
+		}
+	}
+	seen := m.webFocus()
+	m.webSelectRow(m.screenRows()[1].key)
+	if seen == m.webFocus() || m.prScr.pane {
+		t.Fatal("expected another PR in the list")
+	}
+	post("scroll", seen)
+	post("click", seen)
+	if m.prScr.pane || m.webScrolled.n != 0 {
+		t.Errorf("old page moved the new PR: pane=%t scroll=%d", m.prScr.pane, m.webScrolled.n)
+	}
+	post("scroll", m.webFocus())
+	post("click", m.webFocus())
+	if !m.prScr.pane || m.webScrolled.n != 1 {
+		t.Error("current page lost its scroll or click")
+	}
+}

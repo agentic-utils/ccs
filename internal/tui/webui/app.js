@@ -264,11 +264,11 @@
         if (!p.name || at === el.lastAt) return;
         el.lastAt = at;
         el.pending = ++scrollNo;
-        paneEvent({do:"scroll", part:p.name, at, by:reader, n:scrollNo});
+        paneEvent({do:"scroll", focus:screen.focus, part:p.name, at, by:reader, n:scrollNo});
       };
       el.onclick = e => {
         if (!getSelection().isCollapsed || e.target.closest("a")) return;
-        paneEvent({do:"click", i, part:p.name || "", ...cellAt(el, e)});
+        paneEvent({do:"click", focus:screen.focus, i, part:p.name || "", ...cellAt(el, e)});
       };
     });
   }

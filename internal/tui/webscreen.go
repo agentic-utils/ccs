@@ -80,6 +80,7 @@ type (
 	// its first. by and n name the page and which of its scrolls this is, so
 	// it can tell a place ccs has moved on to from one it has scrolled past.
 	webScrollMsg struct {
+		focus string
 		size  webSize
 		part  string
 		at    int
@@ -90,6 +91,7 @@ type (
 	// webClickMsg: a click on a section's line, at a column. i is which
 	// section, part its name.
 	webClickMsg struct {
+		focus        string
 		size         webSize
 		i, line, col int
 		part         string
@@ -273,11 +275,17 @@ func (m model) webScreenUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	switch msg := msg.(type) {
 	case webScrollMsg:
+		if msg.focus != m.webFocus() {
+			return m, nil
+		}
 		return m.asPage(msg.size, func(m model) (tea.Model, tea.Cmd) {
 			msg.inner = true
 			return m.Update(msg)
 		})
 	case webClickMsg:
+		if msg.focus != m.webFocus() {
+			return m, nil
+		}
 		return m.asPage(msg.size, func(m model) (tea.Model, tea.Cmd) {
 			y := sideHead
 			for i, p := range m.prPaneParts(m.prPaneWidth(), m.sideRows()) {
@@ -402,9 +410,9 @@ func (s *webServer) postPane(w http.ResponseWriter, r *http.Request) {
 	if b.Do == "resize" {
 		send(webResizeMsg{size.width, min(max(b.Col, 0), webMaxListCols), b.Focus})
 	} else if b.Do == "scroll" {
-		send(webScrollMsg{size: size, part: b.Part, at: b.At, by: strings.Clone(b.By), n: b.N})
+		send(webScrollMsg{focus: b.Focus, size: size, part: b.Part, at: b.At, by: strings.Clone(b.By), n: b.N})
 	} else {
-		send(webClickMsg{size: size, i: b.I, part: b.Part, line: b.Line, col: b.Col})
+		send(webClickMsg{focus: b.Focus, size: size, i: b.I, part: b.Part, line: b.Line, col: b.Col})
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

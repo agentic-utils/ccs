@@ -181,3 +181,14 @@ func TestPagePermissionMenu(t *testing.T) {
 		t.Errorf("decision %v", d)
 	}
 }
+
+func TestPromptDecisionRejectsAllowOnQuestion(t *testing.T) {
+	p := &heldPrompt{}
+	if err := json.Unmarshal([]byte(askHook), &p.req); err != nil {
+		t.Fatal(err)
+	}
+	reply, _, err := promptDecision(p, choiceAllow, nil, nil, nil, "reviewer")
+	if err == nil || reply.Behavior != "" {
+		t.Fatalf("plain permission approval answered a question: %+v, %v", reply, err)
+	}
+}

@@ -275,7 +275,11 @@ def world(calm):
 
 
 # --- the sandbox and what's on its PATH
-def sandbox():
+def sandbox(web_port=None):
+    web = ""
+    if web_port:
+        web = f'(allow network-bind network-inbound (local tcp "localhost:{web_port}"))'
+        write(os.path.join(HOME, "web-port"), str(web_port))
     py = os.path.realpath(sys.executable)
     prefix = os.path.realpath(sys.base_prefix)
     # terminals open before the playground starts are someone else's: never read or written
@@ -289,6 +293,7 @@ def sandbox():
 (deny file-write*)
 (allow file-write* (subpath "{HOME}") (literal "/dev/null") (literal "/dev/tty") (literal "/dev/ptmx") (literal "/dev/dtracehelper") (regex #"^/dev/ttys[0-9]+$") (regex #"^/dev/fd/"))
 (deny network*)
+{web}
 (allow network* (local unix-socket (subpath "{HOME}")) (remote unix-socket (subpath "{HOME}")))
 (deny process-exec (literal "/usr/bin/osascript") (literal "/usr/bin/open") (literal "/bin/launchctl") (literal "/usr/bin/pbcopy") (literal "/usr/bin/pbpaste") (literal "/usr/bin/security"))
 (deny signal)
@@ -380,7 +385,7 @@ def up(a):
     if os.path.exists(HOME):
         sys.exit(f"{HOME} is there already: play.py down first")
     os.makedirs(HOME, 0o700)
-    sandbox()
+    sandbox(a.web_port)
     live, _ = fixtures()
     binaries(a.ccs or tool("ccs"))
     write(os.path.join(HOME, ".profile"), f"PATH={BIN}:/usr/bin:/bin; export PATH; PS1='$ '\n")
@@ -475,7 +480,12 @@ def prove(_):
     fds = subprocess.run(["lsof", "-nP", "-a", "-p", ",".join(pids)], capture_output=True, text=True).stdout.splitlines()[1:]
     leaks = [l for l in fds if REAL in l and os.path.realpath(sys.base_prefix) not in l]
     net = [l for l in fds if " IPv4 " in l or " IPv6 " in l]
-    check("no open file in the real home, no network socket", not leaks and not net, "; ".join((leaks + net)[:2]))
+    port_file = os.path.join(HOME, "web-port")
+    if os.path.exists(port_file):
+        port = web_port(open(port_file).read())
+        allowed = re.compile(rf"^ccs\s+.* IPv4 .* TCP 127\.0\.0\.1:{port}(?: \(LISTEN\)|->127\.0\.0\.1:\d+ \(ESTABLISHED\))$")
+        net = [line for line in net if not allowed.fullmatch(line)]
+    check("no open file in the real home, no unexpected network socket", not leaks and not net, "; ".join((leaks + net)[:2]))
     sys.exit(bool(bad))
 
 
@@ -524,6 +534,13 @@ def down(_):
 p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 s = p.add_subparsers(dest="cmd", required=True)
 u = s.add_parser("up")
+def web_port(value):
+    port = int(value)
+    if not 1024 <= port <= 65535:
+        raise argparse.ArgumentTypeError("expected a port between 1024 and 65535")
+    return port
+
+u.add_argument("--web-port", type=web_port, help="allow the practice ccs to listen on this loopback TCP port only")
 u.add_argument("--ccs"), u.add_argument("--cols", type=int, default=150), u.add_argument("--rows", type=int, default=45)
 for f in ("--no-color", "--light", "--calm"):
     u.add_argument(f, action="store_true")

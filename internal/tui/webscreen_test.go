@@ -104,6 +104,7 @@ func TestWebPRQuestionAndChord(t *testing.T) {
 		return m.webSnapshot(webSnapReq{force: true, topCols: 170, listCols: 50, paneCols: 118, rows: 42}).screen
 	}
 	before := snap().focus
+	m.prActNote = "not posted"
 	m.chordX = true
 	chord := snap()
 	if chord.focus == before || !strings.Contains(strip2(strings.Join(chord.foot, " ")), "merge") {

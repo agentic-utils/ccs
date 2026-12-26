@@ -297,6 +297,8 @@ func (m model) prActLines(width int) []string {
 			lines = append(lines, h)
 		}
 		return lines
+	case m.chordX && m.onScreen() && m.prRow() != "" && m.prMergesWait == nil:
+		return m.prActionKeys(m.prRow(), m.markHints(), width)
 	case m.prActNote != "":
 		return noteLines(m.prActNote, m.prActBad, width)
 	case m.prMergesWait != nil:
@@ -323,6 +325,10 @@ func (m model) prActLines(width int) []string {
 	if r, ok := m.prActing[u]; ok {
 		return []string{"\033[90m" + ansi.Truncate(github.PRName(u)+": "+prActDoing[r.act], width, "…") + "\033[0m"}
 	}
+	return m.prActionKeys(u, marks, width)
+}
+
+func (m model) prActionKeys(u, marks string, width int) []string {
 	keys := []string{"\033[90m" + ansi.Truncate(m.prActHints(u), width, "…") + "\033[0m"}
 	if marks != "" {
 		keys = append([]string{ansi.Truncate(marks, width, "…")}, keys...)

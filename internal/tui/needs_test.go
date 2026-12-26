@@ -468,3 +468,19 @@ func goIn(t *testing.T, m model, at *time.Time) model {
 	*at = at.Add(2 * time.Second)
 	return m
 }
+
+func TestWebNeedsSessionPane(t *testing.T) {
+	at := time.Now()
+	m, calls := openedNeeds(t, &at)
+	req := webSnapReq{force: true, topCols: 165, listCols: 48, paneCols: 115, rows: 40}
+	s := m.webSnapshot(req)
+	if s.screen == nil || s.conv == nil || s.sel != "held" || len(s.bottom) == 0 || s.box {
+		t.Fatalf("missing held pane for %q", s.sel)
+	}
+	k, _ := parseWebKey("down")
+	next, _ := m.Update(webKeyMsg{key: k, size: webSize{165, 48, 115, 40}, focus: s.screen.focus})
+	n := next.(model)
+	if n.screenSel() == s.sel || len(*calls) != 0 {
+		t.Fatal("navigation should move without answering")
+	}
+}

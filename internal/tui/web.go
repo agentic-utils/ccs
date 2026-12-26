@@ -518,7 +518,7 @@ type webRowSnap struct {
 func (m model) webSnapshot(req webSnapReq) *webSnap {
 	clock := m.frameClock(frameNow())
 	hidden := m.webHidden()
-	if hidden != "" && (m.needs != nil || req.topCols <= 0 || req.rows <= 0) { // the page draws the list (m is this call's copy) and says so
+	if hidden != "" && (req.topCols <= 0 || req.rows <= 0) { // the page draws the list (m is this call's copy) and says so
 		m.needs, m.prScr = nil, nil
 	}
 	if !req.force && req.gen == m.viewGen && req.clock == clock {
@@ -580,6 +580,11 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 	if hidden != "" {
 		s.modal = []string{"The " + hidden + " screen is open in the terminal, and this page doesn't have it yet.", "Esc returns to sessions. ^G toggles PRs and ^Y toggles needs-you."}
 	}
+	m.webSessionSnap(s)
+	return s
+}
+
+func (m model) webSessionSnap(s *webSnap) {
 	if len(m.filtered) > 0 && m.cursor < len(m.filtered) {
 		it := m.filtered[m.cursor]
 		conv := it.conv
@@ -595,7 +600,6 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 			s.boxText = m.chatInput.Value()
 		}
 	}
-	return s
 }
 
 // webModal is the popup on top, nil for none.
@@ -639,7 +643,7 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case webKeyMsg:
 		if msg.focus != "" {
-			if m.needs != nil || msg.size.width == 0 || msg.size.rows == 0 || msg.focus != m.webFocus() {
+			if msg.size.width == 0 || msg.size.rows == 0 || msg.focus != m.webFocus() {
 				return m, nil, true
 			}
 			return m, nil, false
@@ -704,7 +708,7 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 		m.toggleFold(msg.id, name)
 		return m, nil, true
 	case webDraftMsg:
-		if hidden == "" && m.selectedSession() == msg.id && m.selectedLive() && !m.boxHidden() {
+		if (hidden == "" || m.needsSession() && m.prScr.pane && m.takesImages()) && m.selectedSession() == msg.id && m.selectedLive() && !m.boxHidden() {
 			m.chatInput.SetValue(msg.text)
 			m.chatInput.CursorEnd()
 			m.chatFor = msg.id
@@ -771,7 +775,7 @@ func webGaveUp(ctx context.Context) bool { return ctx != nil && ctx.Err() != nil
 // listed or running, its question is showing, or a popup, prompt or chord
 // has the keyboard (an Enter would answer that instead).
 func (m *model) webBoxRefusal(id string) string {
-	if m.webHidden() != "" || !m.takesImages() {
+	if m.prScr != nil && (!m.needsSession() || id != m.selectedSession()) || !m.takesImages() {
 		return webBusyNote
 	}
 	if m.selectedSession() != id {
@@ -953,7 +957,7 @@ func (s *webServer) page(snap *webSnap, cols, bodyLines int, sent *webBodySent) 
 			sent.parts = webPartsSent{}
 		}
 		p.Screen = snap.screen.page(sent.parts)
-		p.BodySame = true // the conversation under it stays as the page has it
+		p.BodySame = !snap.screen.session // the conversation under it stays as the page has it
 	}
 	p.Head = ansiLines(snap.head)
 	if snap.conv != nil {

@@ -50,5 +50,6 @@ read_before: changing ^T B, web.go, webansi.go, webmenu.go or webui/
 - Every request is under `/p/<token>/` (`strip`), Host-checked (`webLocalHost`), and every POST needs Origin, Sec-Fetch-Site, `X-CCS-CSRF` (`csrfFor`) and JSON (`postRefusal`, `webBody`), rate-limited (`webLimit`).
 - Tests stub `webOpen`
 - `webDefault` is a var for them
-- While the needs-you screen is open, updateWeb accepts only Esc, ^G and ^Y from the page. Handle these directly so a pending chord or question cannot consume them.
+- When the page gives no dimensions for a PR or needs-you screen, updateWeb accepts only Esc, ^G and ^Y from the page. Handle these directly so a pending chord or question cannot consume them.
 - The PR reader shares prPaneParts with the terminal. asPage swaps in the browser dimensions and scroll positions during dispatch. The page echoes webFocus from the rendered screen with each key. A change of selected PR, chord, review box or confirmation rejects queued keys for the old view.
+- Needs-you reuses the PR list and webSessionSnap for a session row. webFocus includes the row key and held prompt ID. Sends and images require the focused session pane and matching session.

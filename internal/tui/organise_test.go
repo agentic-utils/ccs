@@ -160,3 +160,50 @@ func TestOldMarksWithSnoozeLoad(t *testing.T) {
 		t.Errorf("no snoozed or settled section:\n%s", v)
 	}
 }
+
+func TestEmptySearchShortcuts(t *testing.T) {
+	for _, orch := range []string{"", "o"} {
+		for _, screen := range []string{"main", "prs", "needs", "palette", "help"} {
+			t.Run(screen+"-"+orch, func(t *testing.T) {
+				m := listModel(t)
+				m.orchID = orch
+				switch screen {
+				case "prs":
+					m.openPRScreen()
+				case "needs":
+					m.openNeeds()
+				}
+				m.textInput.SetValue("/refunds")
+				m.updateFilter()
+				if len(m.filtered) != 0 || m.orchListed() != (orch != "") {
+					t.Fatal("expected no matches and unchanged orchestrator presence")
+				}
+				switch screen {
+				case "palette":
+					m, _ = chordT(m, "f")
+					if !m.paletteOpen {
+						t.Fatal("palette did not open")
+					}
+				case "help":
+					// With a search typed, ? is search text. Exercise help already open.
+					m.helpOpen = true
+				}
+				if m.View() == "" {
+					t.Fatal("empty terminal view")
+				}
+				s := m.webSnapshot(webSnapReq{force: true, topCols: 150, listCols: 42, paneCols: 107, rows: 36})
+				if s == nil || len(s.keys) == 0 {
+					t.Fatal("missing browser shortcuts")
+				}
+				if m.pinHelp() != "" {
+					t.Fatal("pin label without a session")
+				}
+				for _, pair := range m.shortcuts() {
+					if pair[0] == "^X P" {
+						t.Error("pin offered without a session")
+					}
+				}
+			})
+		}
+	}
+}

@@ -193,10 +193,12 @@ func (m model) pinnedPlace(from string) string {
 	if from == "" { // a search
 		from = "the session it's nested under"
 	}
-	it := m.filtered[m.cursor]
-	switch p := m.parentRow(m.cursor); {
-	case p < 0:
+	p := m.parentRow(m.cursor)
+	if p < 0 {
 		return "ahead of its neighbours under " + from + "; once closed it still folds away"
+	}
+	it := m.filtered[m.cursor]
+	switch {
 	case it.fold != nil && it.fold.id == m.filtered[p].conv.SessionID:
 		return "among the first closed ones under " + from + "; it still folds away with them"
 	case it.cooling:
@@ -207,6 +209,10 @@ func (m model) pinnedPlace(from string) string {
 
 // pinHelp is ? help's line for pinning the selected session.
 func (m model) pinHelp() string {
+	// shortcuts evaluates the label even when it omits the key.
+	if m.selectedSession() == "" {
+		return ""
+	}
 	return "pin it: it goes " + m.pinnedPlace(m.drawnParent())
 }
 

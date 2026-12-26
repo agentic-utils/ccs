@@ -2624,7 +2624,7 @@ func WithClaims(f func(c *ClaimsFile) bool) error {
 		return err
 	}
 	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+	if err := state.LockRecord(lock); err != nil {
 		return err
 	}
 	c, err := readClaims()

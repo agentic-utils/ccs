@@ -662,6 +662,12 @@ func (m model) statusLines(conv transcript.Conversation, width int) []string {
 	switch {
 	case m.pending[id] != "" && m.sending:
 		left = "\033[90m  sending: " + chatSnippet(m.pending[id], width-40) + "\033[0m"
+	case m.pending[id] != "" && conv.Kind == transcript.KindCodex && strings.HasPrefix(m.sendNote[id], "✓ Queued for "):
+		timing := "queued"
+		if st.Status == "busy" {
+			timing = "queued until the current turn ends"
+		}
+		left = "\033[90m  " + timing + ": " + chatSnippet(m.pending[id], width-len(timing)-4) + "\033[0m"
 	case m.pending[id] != "" && m.held[id]:
 		left = "\033[33m  ⏸ held: approve it in " + name + " · " + chatSnippet(m.pending[id], width-50-len(name)) + "\033[0m"
 	case m.pending[id] != "" && m.typed[id] && !m.sentAt[id].IsZero() && time.Since(m.sentAt[id]) > heldTimeout:
@@ -673,6 +679,8 @@ func (m model) statusLines(conv transcript.Conversation, width int) []string {
 			why = " · it may wait until its menu is answered"
 		}
 		left = "\033[33m  ⚠ not picked up yet: " + chatSnippet(m.pending[id], width-25-len(why)) + why + "\033[0m"
+	case m.pending[id] != "" && (conv.Kind == transcript.KindCodex || conv.Kind == transcript.KindAgy):
+		left = "\033[90m  awaiting confirmation: " + chatSnippet(m.pending[id], width-26) + "\033[0m"
 	case m.pending[id] != "" && m.chatStatus[id].Status == "busy":
 		left = "\033[90m  sent: " + chatSnippet(m.pending[id], width-48) + " · Claude sees it after its current step\033[0m"
 	case m.pending[id] != "":
@@ -725,6 +733,9 @@ func (m model) chatBox(conv transcript.Conversation, in textinput.Model, focus b
 	status := strings.Join(rows, "\n")
 
 	in.Placeholder = "message " + name + "…  · !cmd or /cmd runs in it"
+	if conv.Kind == transcript.KindCodex || conv.Kind == transcript.KindAgy {
+		in.Placeholder = "message " + name + "…  · !cmd runs a shell command"
+	}
 	in.Width = chatInputWidth(width)
 	if !focus {
 		in.Blur() // no cursor while typing goes to the search

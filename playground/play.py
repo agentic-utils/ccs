@@ -398,6 +398,8 @@ def up(a):
     write(os.path.join(HOME, "server.pid"), tmux(INNER, "display-message", "-p", "#{pid}").strip())
     boxed(os.path.join(BIN, "ccs"), "hook", "install", capture_output=True)
     extra = "NO_COLOR=1 " if a.no_color else ""
+    if a.web_port:
+        extra += f"CCS_PLAYGROUND_WEB_PORT={a.web_port} "
     extra += "COLORFGBG='0;15' " if a.light else ""
     later = []  # asked once ccs runs, so it holds them; terraform-drift asks before, so it doesn't
     for name, s in live.items():

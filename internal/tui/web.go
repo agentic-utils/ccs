@@ -29,6 +29,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -198,7 +199,14 @@ func webStart(addr, token string) (*webServer, error) {
 		webSrv.bye.Store(false) // turned on again before it stopped
 		return webSrv, nil
 	}
-	if addr == "" {
+	practice := os.Getenv("CCS_PLAYGROUND_WEB_PORT")
+	if practice != "" {
+		port, err := strconv.Atoi(practice)
+		if err != nil || port < 1024 || port > 65535 {
+			return nil, errors.New("invalid practice web port")
+		}
+		addr = net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	} else if addr == "" {
 		addr = webDefault
 	}
 	if err := webLoopback(addr); err != nil {
@@ -206,6 +214,9 @@ func webStart(addr, token string) (*webServer, error) {
 	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
+		if practice != "" {
+			return nil, err
+		}
 		if ln, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
 			return nil, err
 		}

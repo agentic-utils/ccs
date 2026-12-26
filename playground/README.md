@@ -28,8 +28,8 @@ The process table can't be hidden from the outside, so nothing here may look lik
 ### Browser practice
 
 For a dedicated practice port, build from the repository root with
-`go build -ldflags '-X github.com/agentic-utils/ccs/internal/tui.webDefault=127.0.0.1:37468' -o /private/tmp/ccs-practice .`.
+`go build -o /private/tmp/ccs-practice .`.
 Run `python3 playground/play.py --copy e1 up --web-port 37468 --ccs /private/tmp/ccs-practice`.
 Run `prove` with the same copy before the first key, then use Ctrl+T B and choose Turn on without opening.
 Run `prove` again. Open only the link printed by the practice copy.
-Without the flag the network stays disabled.
+The practice copy passes this port to ccs. If another process owns it, choose a free port and recreate the copy. Without the flag the network stays disabled.

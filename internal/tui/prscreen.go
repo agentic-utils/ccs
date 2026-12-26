@@ -1123,7 +1123,7 @@ func convSummary(p github.PRPage) string {
 			resolved++
 		}
 	}
-	s := fmt.Sprintf("conversation · %d comments · %d reviews · %d threads", len(p.Comments)+p.MoreComments, len(p.Reviews)+p.MoreReviews, len(p.Threads)+p.MoreThreads)
+	s := fmt.Sprintf("conversation · %s · %s · %s", plural(len(p.Comments)+p.MoreComments, "comment"), plural(len(p.Reviews)+p.MoreReviews, "review"), plural(len(p.Threads)+p.MoreThreads, "thread"))
 	if resolved > 0 {
 		s += fmt.Sprintf(" (%d resolved)", resolved)
 	}
@@ -1229,9 +1229,9 @@ func (m model) threadLines(t github.PRThread, width int, inDiff bool) []string {
 		place += " · outdated"
 	}
 	if t.Resolved && !m.prScr.showResolved {
-		s := fmt.Sprintf("▸ resolved thread on %s · %d comments · t shows", place, len(t.Comments)+t.More)
+		s := fmt.Sprintf("▸ resolved thread on %s · %s · t shows", place, plural(len(t.Comments)+t.More, "comment"))
 		if inDiff {
-			s = fmt.Sprintf("▸ resolved thread · %d comments · t shows", len(t.Comments)+t.More)
+			s = fmt.Sprintf("▸ resolved thread · %s · t shows", plural(len(t.Comments)+t.More, "comment"))
 		}
 		return []string{" \033[90m" + ansi.Truncate(s, width-2, "…") + "\033[0m"}
 	}
@@ -1579,6 +1579,7 @@ func (m model) prScreenMouse(msg tea.MouseMsg) model {
 		if msg.X > lw {
 			if sc.sel != "" {
 				sc.pane = true
+				m.clickPRPane(msg.Y - sideHead)
 			}
 			return m
 		}
@@ -1595,6 +1596,40 @@ func (m model) prScreenMouse(msg tea.MouseMsg) model {
 	}
 	return m
 }
+
+// clickPRPane is a click on row of the right pane, its heading 0: the diff's
+// cursor goes to the line there, and a resolved thread's own line shows or
+// folds them, as t does.
+func (m *model) clickPRPane(row int) {
+	sc := m.prScr
+	if row < 1 || row > m.prBodyRows() {
+		return
+	}
+	var lines []string
+	at := row - 1
+	if m.prDiffView {
+		lines, _, _ = m.diffLines(m.prPaneWidth())
+		at += min(max(sc.diffScroll, 0), max(len(lines)-1, 0))
+	} else {
+		lines = m.pageLines(m.prPaneWidth())
+		at += min(max(sc.pageScroll, 0), max(len(lines)-m.prBodyRows(), 0))
+	}
+	if at >= len(lines) {
+		return
+	}
+	if m.prDiffView {
+		sc.diffCur = at
+	}
+	if strings.HasPrefix(lines[at], resolvedFolded) || strings.HasPrefix(lines[at], resolvedShown) {
+		sc.showResolved = !sc.showResolved
+	}
+}
+
+// How threadLines starts a resolved thread's own line, folded and shown.
+const (
+	resolvedFolded = " \033[90m▸ resolved thread"
+	resolvedShown  = " \033[33m▾\033[0m \033[33mresolved thread"
+)
 
 // prScreenShortcuts is the ? popup's keys on the PR screen, for where the
 // keys are.

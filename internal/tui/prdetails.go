@@ -146,7 +146,9 @@ func (m model) prNotes(it linkItem, p github.PRInfo) []detailNote {
 	if len(failing) == 0 && w != nil {
 		failing = w.Failing
 	}
-	if len(failing) > 0 && p.State == "OPEN" {
+	// The status names them unless there are too many.
+	named := !slices.ContainsFunc(failing, func(f string) bool { return !strings.Contains(why, transcript.CleanText(f)) })
+	if len(failing) > 0 && !named && p.State == "OPEN" {
 		add("failing", transcript.CleanText(strings.Join(failing, ", ")), "\033[31m")
 	}
 	if w != nil && len(w.Optional) > 0 && p.State == "OPEN" {

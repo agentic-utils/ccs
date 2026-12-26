@@ -249,7 +249,11 @@ func (m model) prActHints(u string) string {
 	if u := m.undoHint(); u != "" && pre != "" {
 		pairs = append(pairs, "^Z", u)
 	}
-	for _, k := range []struct{ key, what string }{{"M", merge}, {"D", draft}, {"C", closing}, {"O", "open"}, {"S", "its session"}} {
+	session := ""
+	if m.prOwnerSession(u) != "" {
+		session = "its session"
+	}
+	for _, k := range []struct{ key, what string }{{"M", merge}, {"D", draft}, {"C", closing}, {"O", "open"}, {"S", session}} {
 		if k.what != "" {
 			pairs = append(pairs, pre+k.key, k.what)
 		}

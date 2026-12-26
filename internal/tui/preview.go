@@ -313,10 +313,13 @@ func (m model) previewQuery() string {
 	return m.freeQuery()
 }
 
-// seekHit scrolls a conversation a search has just landed on to its newest
-// hit, unless that is in view already or you have scrolled. Once per search
+// seekHit scrolls a conversation a search has just landed on to its chosen
+// hit (otherwise the newest), unless that is in view already or you have scrolled. Once per search
 // and session, when its preview is drawn, which a big one's isn't at first.
 func (m *model) seekHit() {
+	if m.chosenHits != nil && m.freeQuery() != m.chosenQuery {
+		m.chosenHits = nil
+	}
 	query := m.previewQuery()
 	if query == "" {
 		m.hitSought = ""
@@ -336,8 +339,11 @@ func (m *model) seekHit() {
 	if len(hits) == 0 || m.previewScroll != 0 {
 		return
 	}
+	if i, ok := m.chosenHits[m.selectedSession()]; ok && i < len(hits) {
+		m.hitCur = i
+	}
 	rows := m.previewMessageRows(m.filtered[m.cursor].conv)
-	m.previewScroll = min(max(len(lines)-rows-hits[len(hits)-1], 0), m.maxPreviewScroll())
+	m.previewScroll = min(max(len(lines)-rows-hits[m.hitCur], 0), m.maxPreviewScroll())
 }
 
 // previewPending: the selected preview is being built in the background, so
@@ -1443,6 +1449,11 @@ func (m *model) jumpHit(next bool) {
 		to = sort.SearchInts(hits, start) - 1
 	}
 	m.hitCur = (to + len(hits)) % len(hits)
+	if m.chosenHits == nil {
+		m.chosenHits = make(map[string]int)
+		m.chosenQuery = m.freeQuery()
+	}
+	m.chosenHits[m.selectedSession()] = m.hitCur
 	if h := hits[m.hitCur]; h < start || h >= end {
 		m.previewScroll = min(max(len(lines)-rows-h, 0), m.maxPreviewScroll())
 	}

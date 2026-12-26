@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -267,3 +268,23 @@ const (
 	prC = "https://github.com/o/r/pull/3"
 	prD = "https://github.com/o/r/pull/4"
 )
+
+func TestDefaultAuthorRecovery(t *testing.T) {
+	old := Login
+	t.Cleanup(func() { Login = old })
+	for _, tc := range []struct {
+		cause error
+		want  string
+	}{
+		{&exec.Error{Name: "gh", Err: exec.ErrNotFound}, "install the GitHub CLI"},
+		{fmt.Errorf("%w since noon", ErrUnreachable), "retry"},
+		{errors.New("not logged in"), "gh auth login"},
+	} {
+		Login = func() (string, error) { return "", tc.cause }
+		var author string
+		err := defaultAuthor(&author)
+		if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "gh auth login") != (tc.want == "gh auth login") {
+			t.Errorf("%v: want %q, got %v", tc.cause, tc.want, err)
+		}
+	}
+}

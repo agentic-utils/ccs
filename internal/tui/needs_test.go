@@ -484,3 +484,17 @@ func TestWebNeedsSessionPane(t *testing.T) {
 		t.Fatal("navigation should move without answering")
 	}
 }
+
+func TestNeedsNoteHints(t *testing.T) {
+	at := time.Now()
+	m, _ := openedNeeds(t, &at)
+	m = goIn(t, m, &at)
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("n")})
+	s := m.webSnapshot(webSnapReq{force: true, topCols: 165, listCols: 48, paneCols: 115, rows: 40})
+	for _, hints := range []string{m.prScreenHints(), strings.Join(s.screen.foot, " ")} {
+		line := strings.Join(strings.Fields(strip2(hints)), " ")
+		if !strings.Contains(line, "enter save note") || !strings.Contains(line, "esc cancel") {
+			t.Errorf("note editor footer: %q", line)
+		}
+	}
+}

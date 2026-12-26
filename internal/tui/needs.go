@@ -607,8 +607,11 @@ func (m model) needsNoteLines(width int) []string {
 // needsSessionHints is the hint row on a session's row, but for the ends
 // every row has.
 func (m model) needsSessionHints() []string {
-	_, _, held := m.heldOnPane()
+	h, _, held := m.heldOnPane()
 	if m.prScr.pane {
+		if mn := m.menus[h.ID]; held && mn != nil && mn.editing == boxNote {
+			return []string{keyEnter, "save note", "^P/^N", "move", keyEsc, "cancel"}
+		}
 		do := []string{keyEnter, "answer"}
 		if !held && strings.TrimSpace(m.chatInput.Value()) != "" {
 			do[1] = "send"

@@ -2022,3 +2022,30 @@ func BenchmarkPreviewHitReuse(b *testing.B) {
 		c.hitsIn(c.lines)
 	}
 }
+
+func TestPlainPreviewAllocations(t *testing.T) {
+	line := strings.Repeat("The server returned a response. ", 500)
+	if n := testing.AllocsPerRun(10, func() {
+		if inlineMarkdown(line) != line {
+			t.Fatal("changed plain text")
+		}
+	}); n != 0 {
+		t.Fatalf("plain text allocated %v times", n)
+	}
+}
+
+func BenchmarkPlainPreview(b *testing.B) {
+	line := strings.Repeat("The server returned a response. ", 500)
+	b.ReportAllocs()
+	for b.Loop() {
+		bodyLines(line, "absent", 48)
+	}
+}
+
+func TestPlainPreviewMatchesFormatter(t *testing.T) {
+	for _, line := range []string{"", "A reply: [pending] 你好 🐦", "https://example.org", "[file](file:///demo)", "ccs://session/demo", "**bold**", "*italic*", "_word_", "~~strike~~", "`example`", "\033\x02"} {
+		if got, want := inlineMarkdown(line), formatInlineMarkdown(line); got != want {
+			t.Errorf("%q: got %q, want %q", line, got, want)
+		}
+	}
+}

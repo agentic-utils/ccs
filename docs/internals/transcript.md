@@ -138,7 +138,8 @@ read_before: changing internal/transcript/, or anything read from a transcript
 ## Usage and cost
 
 - `sessionStats()` / `TokenUsage.Effective()` - preview header: model, context of window, summed usage (one reply spans several lines with the same `message.id`; counted once), effective tokens (1x input, 1.25x 5m write, 2x 1h write, 0.1x read, 5x output) and cost at `transcript.PricePerMTok`
-- a Codex session's Tokens line instead sums each `token_count` event's `last_token_usage` (one request each; they add up to Codex's own running total) into `Usage` and `Reasoning`, priced per request by `transcript.openAICost` from `transcript.openAIPrices` (OpenAI's standard tier per model, with its long-context rate over `longAbove` input tokens; dated, with the source URL).
+- The Codex Tokens line sums `last_token_usage` into `Usage` and `Reasoning`. Skip a repeated reading only when the same non-zero running total confirms it.
+  - `transcript.openAICost` prices each request using `transcript.openAIPrices` (standard tier per model, long-context rate above `longAbove` input tokens, with date and source URL).
 - A model not in the table shows tokens and "no price for <model>", never a guess
 - the last surfaced API error (`isApiErrorMessage`) until a later successful reply, also shown as a red `!` in the list
 

@@ -449,3 +449,20 @@ func TestCodexFolderLookedUpOncePerProcess(t *testing.T) {
 		t.Errorf("a new process on pid 100 wasn't looked up: %d", asked[100])
 	}
 }
+
+func TestCodexRepeatedUsage(t *testing.T) {
+	record := func(total int) string {
+		return fmt.Sprintf(`{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":%d},"last_token_usage":{"input_tokens":10000,"output_tokens":1000,"reasoning_output_tokens":400}}}}`, total)
+	}
+	path := codexFixture(t, cxA, "/work", "cli",
+		`{"type":"turn_context","payload":{"model":"gpt-6.1-sol"}}`,
+		record(10000), record(10000), record(20000), record(0), record(0))
+	c, err := transcript.ParseCodexFile(path, time.Time{}, 0)
+	if err != nil || c == nil {
+		t.Fatalf("parse: %v", err)
+	}
+	// The fixture includes 42k input. Without totals there is no evidence of a repeat.
+	if c.Usage.Input != 82000 || c.Usage.Output != 4000 || c.Reasoning != 1600 || math.Abs(c.Cost-0.204) > 1e-9 {
+		t.Fatalf("usage %+v reasoning %d cost %f", c.Usage, c.Reasoning, c.Cost)
+	}
+}

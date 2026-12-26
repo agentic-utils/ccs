@@ -2233,21 +2233,7 @@ type codexPayload struct {
 		Type string `json:"type"`
 		Text string `json:"text"`
 	} `json:"content"`
-	Info *struct {
-		Total struct {
-			Input  int64 `json:"input_tokens"`
-			Cached int64 `json:"cached_input_tokens"`
-			Output int64 `json:"output_tokens"`
-		} `json:"total_token_usage"`
-		Last struct {
-			Input     int   `json:"input_tokens"`
-			Cached    int64 `json:"cached_input_tokens"`
-			Write     int64 `json:"cache_write_input_tokens"`
-			Output    int64 `json:"output_tokens"`
-			Reasoning int64 `json:"reasoning_output_tokens"`
-		} `json:"last_token_usage"`
-		Window int `json:"model_context_window"`
-	} `json:"info"`
+	Info       *codexUsage `json:"info"`
 	RateLimits *struct {
 		PlanType  string          `json:"plan_type"`
 		ID        string          `json:"limit_id"`
@@ -2342,6 +2328,22 @@ func ParseCodexFile(path string, cutoff time.Time, maxSize int64) (*Conversation
 	return conv, err
 }
 
+type codexUsage struct {
+	Total struct {
+		Input  int64 `json:"input_tokens"`
+		Cached int64 `json:"cached_input_tokens"`
+		Output int64 `json:"output_tokens"`
+	} `json:"total_token_usage"`
+	Last struct {
+		Input     int   `json:"input_tokens"`
+		Cached    int64 `json:"cached_input_tokens"`
+		Write     int64 `json:"cache_write_input_tokens"`
+		Output    int64 `json:"output_tokens"`
+		Reasoning int64 `json:"reasoning_output_tokens"`
+	} `json:"last_token_usage"`
+	Window int `json:"model_context_window"`
+}
+
 func parseCodexUncached(path string, info os.FileInfo) (*Conversation, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -2350,6 +2352,7 @@ func parseCodexUncached(path string, info os.FileInfo) (*Conversation, error) {
 	defer f.Close()
 	conv := &Conversation{Kind: KindCodex, FilePath: path, Size: info.Size()}
 	var meta codexMeta
+	var previous *codexUsage
 	asks := codexAsks{} // codexasks.go: question calls by id
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 1<<20), 64<<20)
@@ -2422,8 +2425,16 @@ func parseCodexUncached(path string, info os.FileInfo) (*Conversation, error) {
 		case rec.Type == "event_msg" && p.Type == "token_count" && p.Info != nil:
 			conv.ContextTokens = p.Info.Last.Input
 			conv.PeakContext = max(conv.PeakContext, conv.ContextTokens)
-			// Each event is one request (they sum to the running total), so
-			// each is priced on its own tier.
+			if p.Info.Window > 0 {
+				conv.Window = p.Info.Window
+			}
+			// A limits update can repeat the last request. Equal request
+			// sizes alone say nothing when a rollout omits the running total.
+			total := p.Info.Total
+			if previous != nil && (total.Input > 0 || total.Output > 0) && total == previous.Total && p.Info.Last == previous.Last {
+				continue
+			}
+			previous = p.Info
 			l := p.Info.Last
 			in := int64(l.Input)
 			conv.Usage.Input += max(in-l.Cached-l.Write, 0)
@@ -2436,9 +2447,6 @@ func parseCodexUncached(path string, info os.FileInfo) (*Conversation, error) {
 				conv.Cost += c
 			} else if in+l.Output > 0 {
 				conv.Unpriced = true
-			}
-			if p.Info.Window > 0 {
-				conv.Window = p.Info.Window
 			}
 		case rec.Type == "event_msg" && (p.Type == "task_started" || p.Type == "task_complete" || p.Type == "turn_aborted"):
 			conv.CodexBusy = p.Type == "task_started"

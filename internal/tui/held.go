@@ -454,6 +454,10 @@ func (m model) sessionNameByID(id string) string {
 
 func (m *model) answerHeldCmd(h mcp.HeldPrompt, name, choice string, labels map[int][]string, other map[int]bool, notes map[int]string) tea.Cmd {
 	m.heldAt = time.Time{} // ask again straight after
+	if choice != "mac" {   // until applyHeldDone, the prompt still being there
+		m.setHeldNote("sending to " + name + "…")
+		m.heldNoteFor = h.Session
+	}
 	return func() tea.Msg {
 		text, err := answerHeld(h.ID, choice, labels, other, notes)
 		return heldDoneMsg{name: name, session: h.Session, prompt: h.ID, text: text, err: err}

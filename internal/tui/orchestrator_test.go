@@ -904,7 +904,7 @@ func TestOrchestratorOfferNeedsADeliberateAnswer(t *testing.T) {
 		m.width, m.height = 44, 14
 		m.orchOffer.fixes = []mcpFix{{Bin: "claude", Args: []string{"mcp", "add", "--scope", "user", "ccs", "--", "ccs", "mcp"}}}
 		v := strings.Join(strings.Fields(strip2(m.orchestratorPopup())), " ")
-		for _, want := range []string{"Set up an orchestrator?", "--scope", "enter", "esc"} {
+		for _, want := range []string{"Set up an orchestrator?", "starts and tracks sessions", "--scope", "enter", "esc"} {
 			if !strings.Contains(v, want) {
 				t.Errorf("lacks %q: %s", want, v)
 			}

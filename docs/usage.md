@@ -1,5 +1,7 @@
 # Usage
 
+If ccs offers to set up an orchestrator, that’s a Claude Code session that starts and tracks other sessions for you. Press Esc to skip setup. You can return with `Ctrl+T O`.
+
 Type what you remember of a conversation into the search box, or start with it: `ccs shrink table`.
 
 - Every word has to be there, in any order, in one message or in the session's name. Case doesn't matter, and a word is found from its start: `repo` finds `report`, `port` doesn't.

@@ -196,7 +196,7 @@ func RunHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return 0
 	}
-	fmt.Fprintln(stderr, "ccs hook: unknown command", args[0])
+	fmt.Fprintf(stderr, "ccs hook: unknown command %q (try ccs hook --help)\n", args[0])
 	return 2
 }
 

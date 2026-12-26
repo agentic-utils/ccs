@@ -1,5 +1,6 @@
 # Features
 
+- Optionally let a Claude Code session start and track one session per task. See [the orchestrator](orchestrator.md).
 - Open settings with `Ctrl+T C` in the terminal or browser. Search by name with `/` and change a value with the arrow keys.
 - Search through all your Claude Code, Codex, and agy conversations side by side (each row starts with its agent: an orange `✻` for Claude, `⬡` for Codex, a blue `✦` for agy; Codex and agy rows start their grey line with `codex` or `agy`, so searching `codex` or `agy` finds them all)
 - Narrow the search with filters, separate from the words: `is:` waiting, asked, stuck (its turn failed or has hung), busy, done, idle, live, closed, pinned, unread or headless (headless also shows the one-shot runs the list hides); `pr:` any, ready, failing (needs you), open or merged; `in:<folder>` (its folder, worktrees counted as their repo, by word start); `age:<1d` or `age:>7d` (since its last message, in h, d or w); `kind:` claude, codex, agy or subagent. `-is:closed` and the like negate. Only the words count as hits and get highlighted, so `is:busy` alone lists every busy session with no hit counts; an unknown `x:y` is looked for as text. Typing `is:`, `pr:` or `kind:` lists its values, dim, at the right of the search row

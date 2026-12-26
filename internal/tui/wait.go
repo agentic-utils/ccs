@@ -740,12 +740,14 @@ func (m model) focusPickKey(k string) (tea.Model, tea.Cmd) {
 		m.autoFocus, m.focusHeld = false, ""
 		stats.Record("tui.auto_focus_off", stats.Key)
 		state.LogActivity("auto-focus: off")
+		m.note("Auto-focus off")
 		saveSettings(m.settings())
 	} else if pick >= 0 {
 		m.autoFocusOpen = false
 		m.autoFocus, m.autoFocusTarget, m.focusHeld = true, focusTargets[pick], ""
 		stats.Record(focusFeatures[pick], stats.Key)
 		state.LogActivity("auto-focus: on, target %s", focusTargets[pick])
+		m.note("Auto-focus on: " + focusTargets[pick])
 		saveSettings(m.settings())
 	}
 	return m, nil

@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
+
 	"github.com/agentic-utils/ccs/internal/mcp"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
@@ -121,7 +123,22 @@ func TestNotifyOffAndTerminalOnly(t *testing.T) {
 
 	// ^T R turns it on without announcing what's already on screen.
 	m, _ = chordT(m, "r")
-	if m.notify != notifyTerminal || loadSettings().Notify != notifyTerminal {
+	if m.notify != notifyOff || !m.notifyOpen {
+		t.Fatalf("^T R only opens its menu: %q, open %v", m.notify, m.notifyOpen)
+	}
+	if p := strip2(m.notifyPopup()); !strings.Contains(p, "3 off             nothing (now)") {
+		t.Fatalf("the current setting is marked:\n%s", p)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.notify != notifyOff || m.notifyOpen {
+		t.Fatalf("esc leaves it as it is: %q, open %v", m.notify, m.notifyOpen)
+	}
+	pick := func(k string) {
+		m, _ = chordT(m, "r")
+		m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)})
+	}
+	pick("1")
+	if m.notifyOpen || m.notify != notifyTerminal || loadSettings().Notify != notifyTerminal {
 		t.Fatalf("^T R: terminal, saved: %q", m.notify)
 	}
 	if cmd := m.notifyCmd(); cmd != nil {
@@ -134,13 +151,15 @@ func TestNotifyOffAndTerminalOnly(t *testing.T) {
 	if len(*seqs) != 1 || len(*macs) != 0 {
 		t.Fatalf("terminal only: %q %q", *seqs, *macs)
 	}
-	m, _ = chordT(m, "r")
+	pick("2")
 	if m.notify != notifyMac {
-		t.Fatalf("^T R again adds macOS's: %q", m.notify)
+		t.Fatalf("2 adds macOS's: %q", m.notify)
 	}
-	m, _ = chordT(m, "r")
+	m, _ = chordT(m, "r") // opens on macOS's; the next row is off
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
 	if m.notify != notifyOff || loadSettings().Notify != "" {
-		t.Fatalf("and again turns it off: %q", m.notify)
+		t.Fatalf("and off turns it off: %q", m.notify)
 	}
 }
 
@@ -151,5 +170,16 @@ func TestOSC9(t *testing.T) {
 	}
 	if got := mcp.OneLine("a\n\tb\033]9;evil\a "+strings.Repeat("z", 200), 20); strings.ContainsAny(got, "\033\a\n\t") || len([]rune(got)) != 20 {
 		t.Errorf("one clean line, cut: %q", got)
+	}
+}
+
+// A choice in ^T A's menu says so, in place of whatever the last key left.
+func TestAutoFocusChoiceReplacesTheNote(t *testing.T) {
+	m := chatModel(t)
+	m.note("Notifications off")
+	m, _ = chordT(m, "a")
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("2")})
+	if !strings.Contains(m.errorMsg, "Auto-focus on: tab") || strings.Contains(m.errorMsg, "Notifications") {
+		t.Errorf("%q", m.errorMsg)
 	}
 }

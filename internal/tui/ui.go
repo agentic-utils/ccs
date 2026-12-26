@@ -131,6 +131,8 @@ type model struct {
 	autoFocus       bool                 // ^T A: bring up a session that starts waiting on you, where autoFocusTarget says; off, nothing does
 	autoFocusTarget string               // ^T A's target: focusCCS, focusTab or focusBoth ("" is focusBoth, from before the choice)
 	autoFocusOpen   bool                 // ^T A's target picker (focusPopup)
+	notifyOpen      bool                 // ^T R's menu (notifyPopup), and its cursor
+	notifyCursor    int
 	autoFocusCursor int
 	focusBusy       bool                 // an auto-focus attempt is in flight
 	focusHeld       string               // the session auto-focus switched to; none other until it's answered
@@ -584,7 +586,7 @@ func (m model) paneWidth() int {
 // conversation preview scrolls, and so does the list's view (scrollList),
 // leaving the selection where it is. A click on a list row selects it.
 func (m model) handleMouse(msg tea.MouseMsg) model {
-	if m.autoFocusOpen || m.webMenuOpen || m.rcOpen || len(m.reopen) > 0 || m.reorgPlan != nil || m.offerShown() {
+	if m.autoFocusOpen || m.notifyOpen || m.webMenuOpen || m.rcOpen || len(m.reopen) > 0 || m.reorgPlan != nil || m.offerShown() {
 		return m // keyboard only while it's open
 	}
 	if m.prBatch != nil { // the wheel scrolls it, nothing else reacts
@@ -3245,6 +3247,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.linksOpen { // owns the keyboard until closed
 			return m.popKey(k, msg)
 		}
+		if m.notifyOpen { // as ^T A's
+			return m.notifyPickKey(k)
+		}
 		if m.autoFocusOpen { // owns the keyboard until closed
 			return m.focusPickKey(k)
 		}
@@ -3570,7 +3575,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if k == "^t r" && !m.prompting() && !m.acctOpen {
 			m.helpOpen = false
-			m.notifyKey()
+			m.notifyOpen, m.notifyCursor = true, max(slices.Index(notifyModes, m.notify), 0)
 			return m, nil
 		}
 		if k == "^t n" && !m.prompting() && !m.acctOpen {
@@ -4325,6 +4330,7 @@ func (m model) overPopups() []popup {
 		{m.notesOpen, model.notesPopup},
 		{m.linksOpen, model.linksPopup},
 		{m.autoFocusOpen, model.focusPopup},
+		{m.notifyOpen, model.notifyPopup},
 		{m.webMenuOpen, model.webMenuPopup},
 		{m.rcOpen, model.rcPopup},
 		{m.serveQROpen, model.serveQRPopup},
@@ -4513,9 +4519,7 @@ func (m model) shortcuts() [][2]string {
 	add(m.checkLatest != nil, "^T N", "the newest ccs now: look for a newer release and install it, or restart into one installed already")
 	add(true, "^T D", "decisions: what you and agents chose in any session, and why")
 	add(true, "^T H", "what needs you, got stuck and got done while you were away")
-	add(m.notify == notifyOff, "^T R", "notify you when a session waits on you while you're away")
-	add(m.notify == notifyTerminal, "^T R", "notify with a macOS notification too")
-	add(m.notify == notifyMac, "^T R", "stop notifying when a session waits on you")
+	add(true, "^T R", "notify you when a session waits on you while you're away, or not")
 	add(!m.autoUpdate, "^T I", "install ccs updates on their own once you're away")
 	add(m.autoUpdate, "^T I", "stop installing ccs updates on their own")
 	add(!m.restartOutdated, "^T K", "auto-restart idle sessions for a newer Claude Code")

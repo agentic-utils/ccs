@@ -3,6 +3,7 @@ package tui
 import (
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/agentic-utils/ccs/internal/mcp"
 	"github.com/agentic-utils/ccs/internal/proc"
@@ -36,8 +38,15 @@ const (
 	notifyMac      = "mac"      // the terminal's, plus a macOS notification
 )
 
-// notifyModes is the order ^T R steps through.
-var notifyModes = []string{notifyOff, notifyTerminal, notifyMac}
+// notifyModes is ^T R's menu, in order, and notifyModeText its rows.
+var (
+	notifyModes    = []string{notifyTerminal, notifyMac, notifyOff}
+	notifyModeText = map[string]string{
+		notifyTerminal: "terminal        its own notification, and a bell",
+		notifyMac:      "terminal+mac    a macOS notification as well",
+		notifyOff:      "off             nothing",
+	}
+)
 
 // notifyMaxRunes caps the question's line in a notification.
 const notifyMaxRunes = 100
@@ -183,23 +192,70 @@ func (m *model) markNotified() {
 	m.saveNotifyRecord()
 }
 
-// notifyKey (^T R) steps off → terminal → terminal and macOS → off.
-func (m *model) notifyKey() {
-	i := slices.Index(notifyModes, m.notify)
-	m.notify = notifyModes[(i+1)%len(notifyModes)]
+// notifyPopup is ^T R's menu, every time ^T R is pressed, on or off, as ^T
+// A's is. The current setting is marked "(now)".
+func (m model) notifyPopup() string {
+	var rows []string
+	for i, mode := range notifyModes {
+		row := fmt.Sprintf("%d %s", i+1, notifyModeText[mode])
+		if mode == m.notify {
+			row += " (now)"
+		}
+		rows = append(rows, row)
+	}
+	return lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(palAccent).
+		Padding(1, 3).
+		Render("\033[1mNotify you when a session waits on you\033[0m\n\n" + pickRows(rows, m.notifyCursor) +
+			"\n\033[90monly while you're away from ccs\033[0m\n" +
+			"\n\033[90m" + hints("↑↓", "move", keyEnter, "choose", fmt.Sprintf("1-%d", len(rows)), "pick", keyEsc, "leave it as it is") + "\033[0m")
+}
+
+// notifyPickKey handles a key while ^T R's menu is open.
+func (m model) notifyPickKey(k string) (tea.Model, tea.Cmd) {
+	switch k {
+	case "esc", "^t r":
+		m.notifyOpen = false
+	case "ctrl+c":
+		m.quitting = true
+		return m, tea.Quit
+	case "up", "ctrl+p", "k":
+		m.notifyCursor = max(m.notifyCursor-1, 0)
+	case "down", "ctrl+n", "j":
+		m.notifyCursor = min(m.notifyCursor+1, len(notifyModes)-1)
+	case "enter":
+		m.setNotify(notifyModes[m.notifyCursor])
+	default:
+		if len(k) == 1 && k[0] >= '1' && int(k[0]-'1') < len(notifyModes) {
+			m.setNotify(notifyModes[k[0]-'1'])
+		}
+	}
+	return m, nil
+}
+
+// setNotify is the menu's choice.
+func (m *model) setNotify(mode string) {
+	m.notifyOpen = false
+	if mode == m.notify {
+		return
+	}
+	if m.notify == notifyOff {
+		m.markNotified()
+	}
+	m.notify = mode
 	saveSettings(m.settings())
-	state.LogActivity("notify: %s", cmp.Or(m.notify, "off"))
-	switch m.notify {
+	state.LogActivity("notify: %s", cmp.Or(mode, "off"))
+	switch mode {
 	case notifyOff:
 		stats.Record("tui.notify_off", stats.Key)
-		m.note("Notifications off (^T R turns them on)")
+		m.note("Notifications off")
 	case notifyTerminal:
 		stats.Record("tui.notify_terminal", stats.Key)
-		m.markNotified()
-		m.note("Notifications on: the terminal's own, when a session waits on you while you're away (^T R again adds macOS's)")
+		m.note("Notifications on: the terminal's own")
 	case notifyMac:
 		stats.Record("tui.notify_mac", stats.Key)
-		m.note("Notifications on: the terminal's and macOS's (^T R again turns them off)")
+		m.note("Notifications on: the terminal's and macOS's")
 	}
 }
 

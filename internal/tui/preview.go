@@ -520,7 +520,7 @@ func cutBefore(conv transcript.Conversation, i int) int {
 	}
 	if conv.FoldSteps {
 		for k := min(i, len(conv.Messages)); k > 0; k-- {
-			if transcript.AnchorMsg(conv.Messages[k-1]) {
+			if transcript.AnchorMsg(conv.Messages[k-1]) && (k == len(conv.Messages) || !transcript.ShellOutput(conv.Messages[k])) {
 				return k
 			}
 		}
@@ -1183,6 +1183,28 @@ func buildPreviewRange(conv transcript.Conversation, query string, width int, st
 				msgLines = append(msgLines, "")
 				lastRole = ""
 			}
+			continue
+		}
+		if run, ok := transcript.ShellParts(msg.Text); ok && msg.Role == "user" {
+			if run.Cmd == "" && lastRole == "shell" && lastShown == i-1 { // its output, right under it
+				msgLines = msgLines[:len(msgLines)-1]
+				if !newDay && len(stamps) > 0 && msg.Ts != "" {
+					stamps[len(stamps)-1].line--
+				}
+			}
+			if run.Cmd != "" {
+				msgLines = append(msgLines, shellCommand(run.Cmd, query, marker, width)...)
+				marker = " "
+			}
+			if run.Ran {
+				id := -1
+				if fold {
+					id = i + nextTool // its place, as a fold of steps has: this is an anchor, so no stretch starts here
+				}
+				msgLines = append(msgLines, shellOutput(run, query, marker, width, id, conv.OpenSteps[id])...)
+			}
+			msgLines = append(msgLines, "")
+			lastShown, lastRole = i, "shell"
 			continue
 		}
 		if tag, summary, ok := transcript.HarnessNote(msg.Text); ok && msg.Role == "user" {

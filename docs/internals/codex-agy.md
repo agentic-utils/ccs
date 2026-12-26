@@ -10,7 +10,7 @@ read_before: changing anything specific to Codex or agy (Gemini)
 - Codex sessions in the list (no file of their own: parsing is `internal/transcript`, which are live, their status and delivery `internal/sessions`): `transcript.ParseCodexFile` reads a rollout (`$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl`) into a `transcript.Conversation` with `Kind` "codex" (see 1), cached in `transcript.ParseCache` and parsed again whole when it changes (`transcript.ParseAppended` hands Codex ones over).
   - (1) session_meta: id, cwd, source
     - turn_context's model
-    - user and assistant messages, Codex's own AGENTS.md and environment blocks left out by `transcript.codexHarness`
+    - user and assistant messages, Codex's own AGENTS.md and environment blocks left out by `transcript.codexHarness`, a ! command's `<user_shell_command>` kept (`ShellParts`)
     - token_count's context and the window it states, `Conversation.Window`, read through `window()`
     - `CommandExecution` items that are a `transcript.GHPRCall` add the PRs they printed
     - task_started/task_complete for busy

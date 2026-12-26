@@ -667,6 +667,3 @@ func (m model) needsShortcuts() [][2]string {
 	add("^C", "quit")
 	return out
 }
-
-// needsWebNote is what the web page shows while the screen is open.
-var needsWebNote = []string{"", "  The needs-you screen is open in the terminal; this page doesn't have it.  ", "  \033[90m" + hints(keyEsc, "close it there", keyTab, "then goes through what needs you here") + "\033[0m  ", ""}

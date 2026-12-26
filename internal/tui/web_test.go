@@ -1121,3 +1121,45 @@ func TestWebListShowsKeptOpenMark(t *testing.T) {
 	}
 	t.Fatal("no row for the running session")
 }
+
+func TestWebHiddenScreen(t *testing.T) {
+	for _, needs := range []bool{false, true} {
+		m := chatModel(t)
+		m.openPRScreen()
+		if needs {
+			m.openNeeds()
+		}
+		for _, k := range []string{"ctrl+x", "ctrl+t", "m", "a", "c", "d", "r", "y", "enter", "tab", "ctrl+o"} {
+			key, err := parseWebKey(k)
+			if err != nil {
+				t.Fatal(k, err)
+			}
+			if _, cmd, ok := m.updateWeb(webKeyMsg{key}); !ok || cmd != nil {
+				t.Errorf("needs=%v: %s passes web guard", needs, k)
+			}
+		}
+		for _, msg := range []tea.Msg{webSelectMsg{"live"}, webFoldMsg{"live"}, webDraftMsg{"live", "draft"}} {
+			n, cmd, ok := m.updateWeb(msg)
+			if !ok || cmd != nil || n.chatInput.Value() != "" || n.usedAt != m.usedAt {
+				t.Errorf("needs=%v: %T acted", needs, msg)
+			}
+		}
+		ch := make(chan string, 2)
+		m.updateWeb(webSendMsg{id: "live", text: "hello", done: ch})
+		m.updateWeb(webImageMsg{id: "live", path: filepath.Join(t.TempDir(), "fake.png"), done: ch})
+		if <-ch != webBusyNote || <-ch != "!"+webBusyNote {
+			t.Errorf("needs=%v: box accepted input", needs)
+		}
+		for _, k := range []string{"esc", "ctrl+g", "ctrl+y"} {
+			key, _ := parseWebKey(k)
+			res, _ := m.Update(webKeyMsg{key})
+			n := res.(model)
+			if (n.needs != nil) != (k == "ctrl+y" && !needs) || (n.prScr != nil) != (k == "ctrl+g" && needs || k == "ctrl+y" && !needs) {
+				t.Errorf("needs=%v: %s", needs, k)
+			}
+		}
+		if s := m.webSnapshot(webSnapReq{force: true}); !strings.Contains(strings.Join(s.modal, " "), "this page doesn't have it") {
+			t.Error("missing notice")
+		}
+	}
+}

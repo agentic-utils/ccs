@@ -58,7 +58,8 @@ read_before: changing how a permission prompt or question is held, drawn or answ
     - the hook echoes the chosen suggestion from its own input as `updatedPermissions` (`hookReply.Permission`, `suggestionFor`)
     - no T: the menu is in its tab too
 - The bottom pane takes the keys once focused (see 1).
-  - (1) `heldFocus`: Enter or a click on the selected session, or `autoSelect`
+  - (1) `heldFocus`: Enter, → or a click on it (`focusHeldPane`), or Tab, Shift+Tab or `autoSelect` landing there (`landOn`); `selectionMoved` clears it, so going through the list never goes in
+    - `syncLanded`: a held copy that arrives after landing there takes the keys then, behind `heldGuard`
     - `heldPaneKey`: a question's menu takes the arrows, Enter and Esc (Esc leaves for the list at any step, progress kept)
     - a permission prompt's menu takes the arrows, Enter and Esc the same way
     - ^P/^N always move the list, and PgUp/PgDn do unless they scroll the review or a preview taller than its box

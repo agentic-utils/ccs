@@ -102,7 +102,8 @@ func (m *model) historyMove(by int) {
 }
 
 // historyKey handles Alt+←/→ when the box being typed into is empty; with
-// text they move by word, as ever.
+// text they move by word, as ever, unless the last key was one of them too:
+// a session with a message half written is then only passed (histKey).
 func (m *model) historyKey(k string) bool {
 	switch k {
 	case "alt+left":
@@ -114,6 +115,7 @@ func (m *model) historyKey(k string) bool {
 	default:
 		return false
 	}
+	m.histKey = true
 	return true
 }
 

@@ -515,6 +515,14 @@ func (m model) selectedHeld() (mcp.HeldPrompt, transcript.Conversation, bool) {
 func (m model) heldPaneLines(h mcp.HeldPrompt) []string {
 	active := m.heldKeysActive()
 	lines := m.heldLines(h, m.heldInner(), active)
+	if !active { // as tall as with the keys, so going in moves nothing, and its ❯ as grey as the frame
+		for i, l := range lines {
+			lines[i] = strings.Replace(l, "\033[1;"+amber+"m❯", "\033[90m❯", 1)
+		}
+		for n := len(m.heldLines(h, m.heldInner(), true)) - 1; len(lines) < n; {
+			lines = append(lines, "")
+		}
+	}
 	switch {
 	case m.heldErr != "" && (m.heldNoteFor == "" || m.heldNoteFor == h.Session):
 		lines = append(lines, "\033[31m"+m.heldErr+"\033[0m")
@@ -522,10 +530,8 @@ func (m model) heldPaneLines(h mcp.HeldPrompt) []string {
 	case m.heldNote != "" && (m.heldNoteAt != "" || m.heldNoteFor == "" || m.heldNoteFor == h.Session):
 		lines = append(lines, "\033[90m"+m.heldNote+"\033[0m")
 	}
-	if !active && len(h.Questions) > 0 && m.textInput.Value() != "" {
-		lines = append(lines, paneHints(keyEnter, "focus question", keyEsc, "back to search"))
-	} else if !active {
-		lines = append(lines, paneHints("→", "answer it here", keyEnter, "the same", openTabKey, "its tab"))
+	if !active {
+		lines = append(lines, paneHints(keyEnter, "answer", openTabKey, "its tab"))
 	}
 	return lines
 }
@@ -545,7 +551,7 @@ func (m model) heldPermissionShown() bool {
 
 // Only an explicit click or Enter can transfer a search to this question.
 func (m *model) focusHeldPane(h mcp.HeldPrompt) {
-	m.heldFocus, m.heldAutoAt, m.menuLeft = true, time.Time{}, ""
+	m.heldFocus, m.heldAutoAt, m.menuLeft, m.chatFocus = true, time.Time{}, "", false
 	if len(h.Questions) > 0 && m.textInput.Value() != "" {
 		m.searchQuestion = h.ID
 	}
@@ -554,12 +560,10 @@ func (m *model) focusHeldPane(h mcp.HeldPrompt) {
 	}
 }
 
-// heldKeysActive: the menu (or a permission prompt's keys) takes keys now,
-// with no Enter first: the selected session's prompt is held, the search is
-// empty, nothing else has the keyboard (a box, a popup, a prompt, a chord,
-// help or a popup), and it hasn't been left with Esc (menuLeft) since it
-// was selected. heldFocus (Enter, a click, an auto-select) also gives it
-// the keys.
+// heldKeysActive: the menu (or a permission prompt's keys) takes keys now:
+// it was given them (heldFocus: Enter, → or a click on it, Tab or
+// auto-select landing there) and nothing covers it or has them instead. ↑/↓
+// only show it, so going through the list never answers anything.
 func (m model) heldKeysActive() bool {
 	// Only while it's drawn (heldDrawn: the same rule chatAsk draws by), and
 	// never with a pending chord or a prompt open, focused or not.
@@ -573,10 +577,17 @@ func (m model) heldKeysActive() bool {
 	if m.textInput.Value() != "" {
 		return m.heldFocus && m.searchQuestion != "" && m.searchQuestion == h.ID
 	}
-	if m.heldFocus {
-		return true
+	return m.heldFocus
+}
+
+// heldEnterable: → gives the held prompt on screen the keys. With a search
+// typed it moves in the search, and Enter is the way in.
+func (m model) heldEnterable() (mcp.HeldPrompt, bool) {
+	if m.chording() || m.prompting() || m.listOnly() || m.prScr != nil || m.chatFocus || m.heldFocus || m.textInput.Value() != "" {
+		return mcp.HeldPrompt{}, false
 	}
-	return m.menuLeft != h.ID && !m.chatFocus
+	h, _, ok := m.heldDrawn()
+	return h, ok
 }
 
 // heldDrawn is the held prompt the bottom pane draws right now: the
@@ -607,8 +618,8 @@ func (m model) heldOnPane() (mcp.HeldPrompt, transcript.Conversation, bool) {
 // heldPaneKey handles a key while the held prompt has the keys
 // (heldKeysActive): a question's menu (menu.go), or a permission prompt's
 // (permmenu.go: ↑/↓, Enter or a digit sends the row, A yes, D no).
-// Esc leaves it for the list (menuLeft): then ↑/↓ move the list, and →
-// or Enter give it the keys again (Tab is never the menu's: it goes to the next session that needs you). ^P/^N and ^X chords
+// Esc, or ← at its start, leaves it for the list: then ↑/↓ move the list,
+// and → or Enter give it the keys again (Tab is never the menu's: it goes to the next session that needs you). ^P/^N and ^X chords
 // always fall through, PgUp/PgDn too unless they scroll the review or a
 // preview taller than its box, and so do keys with a job of their own
 // (elsewhere). Any other key the prompt doesn't use does nothing. Right after an auto-select the guard drops keys still
@@ -634,7 +645,11 @@ func (m *model) heldPaneKey(msg tea.KeyMsg, prevKey time.Time) (tea.Cmd, bool) {
 		return nil, !m.elsewhere(k) // the search's editing keys do nothing; an open box edits with them
 	}
 	leave := func() (tea.Cmd, bool) {
-		m.heldFocus, m.menuLeft = false, h.ID
+		m.heldFocus, m.menuLeft, m.landed = false, h.ID, ""
+		if m.selectHandled == nil {
+			m.selectHandled = map[string]string{}
+		}
+		m.selectHandled[conv.SessionID] = "held " + h.ID // auto-select doesn't go back in
 		return nil, true
 	}
 	if !m.heldAutoAt.IsZero() {
@@ -645,7 +660,7 @@ func (m *model) heldPaneKey(msg tea.KeyMsg, prevKey time.Time) (tea.Cmd, bool) {
 		}
 		m.heldAutoAt = time.Time{}
 	}
-	if k == "left" && m.needs != nil && !boxOpen && (!menu || m.menuFor(h).step == 0) { // as from a PR's pane
+	if k == "left" && !boxOpen && (!menu || m.menuFor(h).step == 0) { // as from a PR's pane
 		return leave()
 	}
 	cmd, done := m.heldKey(k, msg, conv)
@@ -677,11 +692,17 @@ func (m *model) autoSelect() {
 		slices.ContainsFunc(m.overPopups(), func(p popup) bool { return p.open }) {
 		return
 	}
-	if m.selectionNeedsYou() {
-		return // you may be reading its question: stay until it's answered (Tab moves on)
-	}
 	if m.selectHandled == nil {
 		m.selectHandled = map[string]string{}
+	}
+	if h, conv, ok := m.heldOnPane(); ok && h.At.After(m.userPickAt) && m.selectHandled[conv.SessionID] != "held "+h.ID {
+		// It came up on the session you were already on, not one you moved to.
+		m.selectHandled[conv.SessionID] = "held " + h.ID
+		m.heldFocus, m.heldAutoAt, m.autoSelectAt = true, heldNow(), heldNow()
+		return
+	}
+	if m.selectionNeedsYou() {
+		return // you may be reading its question: stay until it's answered (Tab moves on)
 	}
 	pick, mark, held := "", "", false
 	ids := make([]string, 0, len(m.heldPrompt))
@@ -733,7 +754,7 @@ func (m *model) autoSelect() {
 	if slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == pick }) < 0 {
 		return // not in the list (filtered out): nothing to select
 	}
-	m.selectSession(pick)
+	m.landOn(pick)
 	m.autoSelectAt = heldNow()
 	if held {
 		m.heldFocus, m.heldAutoAt = true, heldNow()
@@ -822,6 +843,7 @@ func (m *model) keepChatAfterAnswer() {
 	}
 	if h, _, drawn := m.heldDrawn(); drawn && h.ID != m.chatAfterID {
 		m.chatAfter, m.chatAfterID = "", "" // the next question: its menu has the keys
+		m.focusHeldPane(h)
 		return
 	}
 	if h, held := m.heldPrompt[id]; held && h.ID == m.chatAfterID || m.boxHidden() {

@@ -476,7 +476,8 @@ Key bindings:
                   none, "nothing needs you"
   Shift+Tab       Back to the one before
   Alt+Left/Right  Back and forward through the sessions you selected (on an
-                  empty search or message box; after text they move by word)
+                  empty search or message box; after text they move by word,
+                  but a half-written message on the way is passed)
   Ctrl+Z          Undo the last delete, shrink, close, PR close, pin or pin move, for 10 minutes (the title
                   row names it); again for the change before that
   Ctrl+L          What changed in each ccs release

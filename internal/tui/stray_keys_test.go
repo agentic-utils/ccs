@@ -259,12 +259,13 @@ func TestPRScreenKeysLeaveTheQuestionAlone(t *testing.T) {
 	}
 }
 
-// A question only its tab can answer: a stray key does nothing there either.
+// A question only its tab can answer, gone to with Tab: a stray key does nothing there either.
 // Esc leaves it, still selected, and typing then searches.
 func TestStrayKeyOnAnUnheldQuestion(t *testing.T) {
 	fresh := func() (model, *[]heldCall) {
 		m, now := flashModel(t)
 		m.applyStats(map[string]sessions.SessionStat{"live": waiting(*now, "input needed")})
+		m.landOn("live") // as Tab does
 		return settle(m), &[]heldCall{}
 	}
 	checkStray(t, "?", fresh)
@@ -292,6 +293,7 @@ func TestStrayKeyBeforeTheHeldCopyArrives(t *testing.T) {
 	stubHeld(t)
 	m.holdTaken = *now
 	m.applyStats(map[string]sessions.SessionStat{"live": waiting(*now, "input needed")})
+	m.landOn("live") // as Tab does
 	m = typeKey(settle(m), "x")
 	m.applyHeld(heldMsg{prompts: []mcp.HeldPrompt{fruitHeld()}})
 	if m = settle(m); m.textInput.Value() != "" || !m.heldKeysActive() {

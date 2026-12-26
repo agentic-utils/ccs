@@ -612,6 +612,10 @@ func (m model) needsSessionHints() []string {
 		if mn := m.menus[h.ID]; held && mn != nil && mn.editing == boxNote {
 			return []string{keyEnter, "save note", "^P/^N", "move", keyEsc, "cancel"}
 		}
+		if m.heldKeysActive() {
+			// The menu says whether Enter picks, reviews or sends.
+			return []string{"^P/^N", "move", keyEsc, "list"}
+		}
 		do := []string{keyEnter, "answer"}
 		if !held && strings.TrimSpace(m.chatInput.Value()) != "" {
 			do[1] = "send"

@@ -301,7 +301,8 @@ func (m *model) applySavedBoard(msg savedBoardMsg) {
 			if len(rows) > 0 {
 				sc.sel = rows[0].url
 			}
-			sc.pageScroll, sc.diffScroll, sc.diffCur = 0, 0, 0
+			sc.diffTop()
+			sc.pageScroll, sc.web.pageScroll = 0, 0
 		}
 	}
 }

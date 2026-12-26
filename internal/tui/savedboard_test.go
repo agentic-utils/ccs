@@ -48,7 +48,7 @@ func TestSavedBoardStartupAndLiveTick(t *testing.T) {
 	if m.savedBoardCmd()() != nil {
 		t.Fatal("unchanged file updated board")
 	}
-	m.prScr = &prScreen{sel: boardReady, pageScroll: 3}
+	m.prScr = &prScreen{sel: boardReady, prPlace: prPlace{pageScroll: 3}}
 	m.prPages = map[string]*prPageState{boardReady: {page: github.PRPage{URL: boardReady, UpdatedAt: "old"}}}
 	m.boardBusy = true
 	m.board = append(m.board, github.PRRow{PR: boardWait, Outside: true})

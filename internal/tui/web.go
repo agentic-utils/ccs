@@ -524,6 +524,7 @@ type webSnap struct {
 	keys     [][2]string
 	screen   *webScreen // the PR screen's right pane and foot while it's open (webscreen.go); conv is nil then
 
+	hit       int // zero-based index in the shared search results
 	boxReturn uint64
 }
 
@@ -633,6 +634,7 @@ func (m model) webSessionSnap(s *webSnap) {
 		conv.Queue = m.queuedShown(conv)          // and what its queue holds now
 		s.sel, s.conv = conv.SessionID, &conv
 		s.head = m.previewHeader(conv, m.freeQuery())
+		s.hit = m.hitCur
 		s.live = m.selectedLive()
 		if m.selectedLive() && !m.listOnly() && m.width > 0 {
 			s.bottom = m.webBottom()
@@ -951,6 +953,7 @@ type webPage struct {
 
 	Screen *webScreenJ `json:"screen,omitempty"` // the PR screen, while it's open: the page draws it in the conversation's place
 
+	Hit       int    `json:"hit,omitempty"` // one-based line at this page's width
 	BoxReturn uint64 `json:"boxReturn"`
 }
 
@@ -1033,6 +1036,19 @@ func (s *webServer) page(snap *webSnap, cols, bodyLines int, sent *webBodySent) 
 			s.html = make([]string, len(s.raw))
 			s.bodyGen++
 		}
+		if snap.query != "" {
+			if hits := s.prev.hitsIn(built); len(hits) > 0 {
+				i := snap.hit
+				if i < 0 || i >= len(hits) {
+					i = len(hits) - 1
+				}
+				p.Hit = hits[i] + 1
+				// previewHeader leaves its last row for the hit counter.
+				if len(p.Head) > 0 {
+					p.Head[len(p.Head)-1] += fmt.Sprintf("  hit %d/%d · ^] next ^\\ prev", i+1, len(hits))
+				}
+			}
+		}
 		s.above = s.prev.above(*snap.conv)
 		if sent != nil && sent.ok && sent.gen == s.bodyGen && sent.lines == bodyLines {
 			p.BodySame = true
@@ -1062,6 +1078,9 @@ func (s *webServer) window(n int) ([]string, int, []webPin) {
 	for i := from; i < len(s.raw); i++ {
 		if s.html[i] == "" && s.raw[i] != "" {
 			s.html[i] = ansiHTML(s.raw[i])
+			if s.bodyKey.query != "" && strings.HasPrefix(skipLeadingANSI(s.raw[i]), "▶") {
+				s.html[i] = strings.Replace(s.html[i], "▶", fmt.Sprintf(`<span data-hit="%d">▶</span>`, i+1), 1)
+			}
 		}
 	}
 	var pins []webPin

@@ -272,6 +272,26 @@
     });
   }
 
+  // A hit can change while the page keeps the same conversation HTML.
+  let lastHit = 0, currentMarker = null;
+  function showHit(hit, changedSel) {
+    if (!changedSel && hit === lastHit && (!hit || currentMarker?.isConnected)) return;
+    const marker = hit && body.querySelector('[data-hit="' + hit + '"]');
+    if (hit && hit <= bodyFrom && (changedSel || hit !== lastHit) && blines < (1 << 20)) {
+      asking = true;
+      blines = Math.min(1 << 20, blines + bodyFrom - hit + 100);
+      setTimeout(connect);
+      return;
+    }
+    if (currentMarker) currentMarker.removeAttribute("aria-current");
+    currentMarker = marker;
+    if (marker) {
+      marker.setAttribute("aria-current", "true");
+      if (changedSel || hit !== lastHit) marker.scrollIntoView({block: "nearest"});
+    }
+    lastHit = hit;
+  }
+
   function render(s) {
     list.hidden = divider.hidden = s.listCols === 0;
     if (!dragging && s.listCols && listCols !== s.listCols) {
@@ -348,6 +368,7 @@
       box.classList.toggle("bash", isBash());
     }
     lastReturn = s.boxReturn;
+    showHit(s.hit || 0, changedSel);
     boxKeys = !!s.boxFocus;
     sel = s.sel;
     // A popup on top.

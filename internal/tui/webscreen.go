@@ -123,6 +123,12 @@ func (m model) webFocus() string {
 		return ""
 	}
 	h := sha256.New()
+	if m.needs != nil {
+		fmt.Fprintf(h, "needs %q ", m.screenSel())
+		if held, _, ok := m.heldOnPane(); ok {
+			fmt.Fprintf(h, "held %q ", held.ID)
+		}
+	}
 	fmt.Fprintf(h, "%q %t %t %t %t %t %t %t %t", sc.sel, sc.pane, sc.filtering, m.prDiffView, m.chordX, m.chordT, m.resizing, m.popupOpen(), m.needs != nil)
 	if r := sc.review; r != nil {
 		fmt.Fprintf(h, " review %q %t %q", unsentKey(r.post), r.asking, r.post.Body)
@@ -134,10 +140,11 @@ func (m model) webFocus() string {
 }
 
 type webScreen struct {
-	focus    string
-	parts    []prPart
-	foot     []string
-	scrolled webScrolled
+	session, needs bool
+	focus          string
+	parts          []prPart
+	foot           []string
+	scrolled       webScrolled
 }
 
 // webScreenSnap fills s with the PR screen, m being the call's own copy at
@@ -145,7 +152,7 @@ type webScreen struct {
 func (m model) webScreenSnap(s *webSnap) {
 	s.top = []string{ansi.Truncate(m.prScreenTitle(), m.width, "…") + "\033[0m"}
 	s.sel = m.screenSel()
-	if m.resizing || m.chording() && m.chordOver() {
+	if m.resizing || m.needs != nil && m.prompting() || m.chording() && m.chordOver() {
 		s.top = m.topRows(m.width)
 	}
 	lw := m.prListWidth()
@@ -168,16 +175,23 @@ func (m model) webScreenSnap(s *webSnap) {
 	for i, f := range foot {
 		foot[i] = ansi.Truncate(f, m.width-1, "…") + "\033[0m"
 	}
-	s.screen = &webScreen{focus: m.webFocus(), parts: m.prPaneParts(m.prPaneWidth(), m.sideRows()), foot: foot, scrolled: m.webScrolled}
+	s.screen = &webScreen{focus: m.webFocus(), session: m.needsSession(), needs: m.needs != nil, foot: foot, scrolled: m.webScrolled}
+	if s.screen.session {
+		m.paneCols = m.prPaneWidth()
+		m.webSessionSnap(s)
+		s.box = s.box && m.prScr.pane
+	} else {
+		s.screen.parts = m.prPaneParts(m.prPaneWidth(), m.sideRows())
+	}
 }
 
 func (m model) webPRReader() bool {
-	return m.prScr != nil && m.needs == nil && m.prScr.review == nil && m.prAsk == nil && !m.chording() && !m.popupOpen() && !m.resizing
+	return m.prScr != nil && !m.prompting() && m.prScr.review == nil && m.prAsk == nil && !m.chording() && !m.popupOpen() && !m.resizing
 }
 
 // webScreenUpdate applies a scroll or a click of the page's PR screen.
 func (m model) webScreenUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if !m.webPRReader() { // closed, or covered, since the page saw it
+	if !m.webPRReader() || m.needsSession() { // closed, or covered, since the page saw it
 		return m, nil
 	}
 	switch msg := msg.(type) {
@@ -227,7 +241,7 @@ func (m *model) webScroll(msg webScrollMsg) {
 // open: what prScreenMouse does with one.
 func (m *model) webSelectRow(key string) {
 	sc := m.prScr
-	if m.needs != nil || sc.review != nil || m.prAsk != nil || m.popupOpen() {
+	if sc.review != nil || m.prAsk != nil || m.popupOpen() {
 		m.errorMsg = webBusyNote
 		return
 	}
@@ -252,11 +266,13 @@ type webPart struct {
 
 // webScreenJ is the PR screen as the page reads it.
 type webScreenJ struct {
-	Focus string    `json:"focus"`
-	Parts []webPart `json:"parts"`
-	Foot  []string  `json:"foot"`
-	By    string    `json:"by,omitempty"` // the last scroll that reached ccs: which page's, and which of its
-	N     int       `json:"n,omitempty"`
+	Session bool      `json:"session,omitempty"`
+	Needs   bool      `json:"needs,omitempty"`
+	Focus   string    `json:"focus"`
+	Parts   []webPart `json:"parts"`
+	Foot    []string  `json:"foot"`
+	By      string    `json:"by,omitempty"` // the last scroll that reached ccs: which page's, and which of its
+	N       int       `json:"n,omitempty"`
 }
 
 // webPartsSent is what a stream last sent of each section that scrolls, so
@@ -264,7 +280,7 @@ type webScreenJ struct {
 type webPartsSent map[string][]string
 
 func (sc *webScreen) page(sent webPartsSent) *webScreenJ {
-	out := &webScreenJ{Focus: sc.focus, Foot: ansiLines(sc.foot), By: sc.scrolled.by, N: sc.scrolled.n}
+	out := &webScreenJ{Session: sc.session, Needs: sc.needs, Focus: sc.focus, Foot: ansiLines(sc.foot), By: sc.scrolled.by, N: sc.scrolled.n}
 	for _, p := range sc.parts {
 		w := webPart{Name: p.name, At: p.at, Rows: p.rows, Cur: p.cur, Under: p.under, Box: ansiLines(p.box)}
 		if was, ok := sent[p.name]; ok && p.name != "" && slices.Equal(was, p.lines) {

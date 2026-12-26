@@ -207,8 +207,9 @@
     paneQueue = paneQueue.then(() => post(path, data)).catch(showErr);
   }
   function drawSections(screen) {
-    sections.hidden = screenFoot.hidden = !screen;
-    list.setAttribute("aria-label", screen ? "pull requests" : "sessions");
+    screenFoot.hidden = !screen;
+    sections.hidden = !screen || !!screen.session;
+    list.setAttribute("aria-label", screen?.needs ? "needs you" : screen ? "pull requests" : "sessions");
     if (!screen) return;
     lines(screenFoot, screen.foot);
     const lh = parseFloat(getComputedStyle(sections).lineHeight);

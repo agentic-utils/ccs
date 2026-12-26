@@ -7,7 +7,9 @@
 # For a package whose tests swap package-level stubs, so they can't be
 # t.Parallel, and leave most of the machine's cores idle. A process each keeps
 # the stubs apart. The tests are dealt out from the binary's own list, and the
-# script fails unless every one of them reported a result.
+# script fails unless every one of them reported a result. A process that dies
+# rather than failing a test is named at the end: its exit code or signal, the
+# test it was in and its last output.
 set -euo pipefail
 
 pkg=$1
@@ -33,13 +35,29 @@ for ((i = 0; i < shards; i++)); do
   pids+=($!)
 done
 
+# How a process ended: "exit 2", or "killed by SIGSEGV (exit 139)".
+ending() {
+  local name
+  if [ "$1" -gt 128 ] && name=$(kill -l "$(($1 - 128))" 2>/dev/null); then
+    echo "killed by SIG${name#SIG} (exit $1)"
+  else
+    echo "exit $1"
+  fi
+}
+
 failed=0
+died=()
 for ((i = 0; i < shards; i++)); do
   status=0
   wait "${pids[$i]}" || status=$?
-  echo "=== shard $((i + 1)) of $shards: exit $status"
+  echo "=== shard $((i + 1)) of $shards: $(ending "$status")"
   cat "$out/log$i"
   if [ "$status" -ne 0 ]; then failed=1; fi
+  # The test binary exits 1 when a test failed, after the last line it prints:
+  # FAIL. Anything else, and it never got to the end of its tests.
+  if [ "$status" -gt 1 ] || { [ "$status" -eq 1 ] && ! grep -aqx FAIL "$out/log$i"; }; then
+    died+=("$i:$status")
+  fi
 done
 
 # A top-level test's result line; a subtest's name has a slash.
@@ -56,6 +74,15 @@ go tool covdata percent -i="$(printf '%s,' "$out"/cover* | sed 's/,$//')"
 if [ "$failed" -ne 0 ]; then
   echo "FAIL $pkg"
   grep -ahE -e '--- FAIL: ' "$out"/log* || true
+  for d in ${died[@]+"${died[@]}"}; do
+    i=${d%%:*}
+    how="shard $((i + 1)) of $shards died: $(ending "${d#*:}")"
+    during=$(grep -aoE '^=== RUN +[^ ]+' "$out/log$i" | tail -n 1 | awk '{print $3}' || true)
+    how+=", last test started: ${during:-none}"
+    echo "=== $how. Its last output:"
+    tail -n 40 "$out/log$i"
+    if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::error title=A test process died::$pkg $how"; fi
+  done
   exit 1
 fi
 echo "ok $pkg"

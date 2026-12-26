@@ -21,6 +21,7 @@ go test -race -v -cover ./...
 ```
 
 - CI runs the whole suite with `-race`, so every test must be race-free and repeatable: a stub read by a goroutine the test started is put back only once that goroutine has ended, and package-level state (caches, throttles, state files) is reset or pointed at `t.TempDir()` per test. `go test -race -count=3 ./...` checks both.
+- No test sets `time.Local`: any ticker still running reads it (its channel gets a `time.Now()`), and on amd64 with Go before 1.27.5 the race detector segfaults reporting that race instead of printing it ([golang/go#82771](https://github.com/golang/go/issues/82771)). Pass a time in the zone the test needs.
 - Run tests before releasing. New features include tests; the target is 60% statement coverage or more.
 - Make dependencies stubbable with package variables rather than functions.
 - Tests live next to their code (`preview_test.go` for `preview.go`), in the package of the code they exercise: one that uses only `transcript` code is in `internal/transcript`, even if a UI feature needs it; one that drives the UI goes in `tui`.

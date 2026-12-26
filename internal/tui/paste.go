@@ -277,7 +277,7 @@ func clipImageCmd() tea.Msg {
 func (m *model) imageBox() (in *textinput.Model, id, why string) {
 	switch {
 	case len(m.filtered) == 0 || !m.selectedLive():
-		return nil, "", "Only a session open in claude (●) can receive an image"
+		return nil, "", "Select a running session to paste an image"
 	case m.boxHidden():
 		return nil, "", "It's waiting on you: answer its question first (" + keyEnter + " opens its tab)"
 	}

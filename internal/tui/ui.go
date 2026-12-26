@@ -2594,7 +2594,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else if msg.gone {
 			m.errorMsg = "Couldn't find " + msg.name + "'s terminal right now: it may have exited"
 		} else if !msg.found {
-			m.errorMsg = "Session is open in claude but its terminal wasn't found - ^F forks it"
+			m.errorMsg = "The session is running, but ccs couldn't find its terminal"
+			if msg.kind != transcript.KindAgy {
+				m.errorMsg += " · ^F forks it"
+			}
 		}
 		m.searchAfterOpen(!msg.gone && msg.found)
 		return m, nil

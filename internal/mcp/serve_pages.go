@@ -4,7 +4,7 @@ package mcp
 // things need you, that list and then session cards by state, a session as
 // message bubbles with its held prompt on top and a composer pinned to the
 // bottom. No scripts (the CSP allows none): the sessions page and a
-// waiting session's page refresh themselves with a meta refresh. Every
+// waiting session without a held prompt refresh automatically. Every
 // value is escaped by html/template, every link and form starts with
 // $.Base (a preview's secret path), and each write is a form posting to
 // /act with the CSRF token, answered first by a confirm page.

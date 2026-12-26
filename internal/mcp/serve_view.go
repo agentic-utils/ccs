@@ -320,15 +320,14 @@ func foldBounds(conv transcript.Conversation, start, end int) (int, int) {
 }
 
 // refreshes says whether a page reloads itself: the sessions page always,
-// a session's page while it waits on the user or has a prompt held (so its
-// composer, hidden then, is never wiped mid-message).
+// a waiting session only until a held prompt offers editable answers or notes.
 func refreshes(name string, body any) bool {
 	switch name {
 	case "triage":
 		return true
 	case "session":
 		v, _ := body.(sessionView)
-		return v.Waiting()
+		return v.Waiting() && len(v.Prompts) == 0
 	}
 	return false
 }

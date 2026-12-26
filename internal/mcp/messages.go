@@ -275,6 +275,8 @@ func sendMessage(to, text, replyTo string) (string, error) {
 	switch {
 	case how == "socket":
 		out = fmt.Sprintf("Sent %s to %s over its message socket; it arrives as a message from %s.", m.ID, rcpt.Name, from.Name)
+	case how == "codex queue":
+		out = fmt.Sprintf("Queued %s for %s via codex queue as a message from %s. %s", m.ID, rcpt.Name, from.Name, sessions.CodexQueueTiming)
 	case how != "":
 		out = fmt.Sprintf("Queued %s for %s with %s; it arrives as a message from %s.", m.ID, rcpt.Name, how, from.Name)
 	case perr != nil:
@@ -420,7 +422,9 @@ func readMessages(all bool, limit int) (string, error) {
 		if m.ReplyTo != "" {
 			fmt.Fprintf(&b, ", in reply to %s", m.ReplyTo)
 		}
-		if m.Pushed != "" {
+		if m.Pushed == "codex queue" {
+			b.WriteString(" (queued via codex queue, delivery unconfirmed)")
+		} else if m.Pushed != "" {
 			fmt.Fprintf(&b, " (already in your conversation via %s)", m.Pushed)
 		}
 		b.WriteString("\n" + m.Text + "\n")

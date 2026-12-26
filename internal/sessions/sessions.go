@@ -3458,10 +3458,13 @@ func hasControlRune(s string) bool {
 	return strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f })
 }
 
+// CodexQueueTiming explains what a successful queue request means.
+const CodexQueueTiming = "If busy, Codex gets it when the current turn ends."
+
 // DeliverCodex sends text to a live Codex session via codex queue.
 func DeliverCodex(id, name, text string) (string, error) {
 	if err := CodexQueue(id, text); err != nil {
 		return "✗ Couldn't queue it for " + name + ": " + err.Error(), fmt.Errorf("%w: %v", ErrUnsent, err)
 	}
-	return "✓ Queued for " + name + " with codex queue (as you)", nil
+	return "✓ Queued for " + name + " with codex queue (as you). " + CodexQueueTiming, nil
 }

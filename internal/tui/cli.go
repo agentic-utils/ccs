@@ -739,7 +739,7 @@ func Main(v string) {
 		defer transcript.RecoverWorker()
 		pids = sessions.LiveSessionPIDs()
 	}()
-	if _, err := os.Stat(projectsDir); !os.IsNotExist(err) {
+	if _, err := os.Stat(projectsDir); !os.IsNotExist(err) || len(transcript.CodexRollouts()) != 0 || len(transcript.AgyTranscripts()) != 0 {
 		fmt.Fprint(os.Stderr, "Loading conversations...")
 		// Running sessions and the last firstLoadDays first, so the list
 		// draws in a second or two; the rest of the window follows in the

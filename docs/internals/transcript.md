@@ -17,6 +17,8 @@ read_before: changing internal/transcript/, or anything read from a transcript
 
 ## First load, recent first
 
+- With Codex or agy history alone, a missing Claude projects folder is optional. Once seen, its path hash marks a file beside the settings so a later disappearance fails the scan even after a restart. A dangling projects symlink always fails.
+
 - First load, recent first: `tui.Main` parses only what `transcript.PlanFirstLoad` puts first (written within `firstLoadDays`, 7, or a running Claude session's, from `sessions.ClaudeRunning`: session files with a live pid, no lsof) through `transcript.ScanFiles`, and counts the rest of the window as `model.restPending`
 - `Init` sends `loadRestMsg`, which starts an early full scan (`startRefresh(true)`, ParseCache holding the first part) whose `refreshMsg` brings the rest in through `applyRefresh` (the selection kept on its session) and `restLoaded`
 - one that doesn't land is asked again after `restRetry`.

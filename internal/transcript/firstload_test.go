@@ -66,3 +66,32 @@ func TestPlanFirstLoad(t *testing.T) {
 		t.Error("a missing projects folder is an error, as GetConversations says")
 	}
 }
+
+func TestCodexOnlyHistory(t *testing.T) {
+	root := t.TempDir()
+	old, home := GetProjectsDir, CodexHome
+	defer func() { GetProjectsDir, CodexHome = old, home }()
+	projects := filepath.Join(root, "projects")
+	GetProjectsDir = func() string { return projects }
+	CodexHome = func() string { return root }
+	file := writeCodexRollout(t, "0199aaaa-bbbb-7ccc-8ddd-eeeeffff0001", "", "", false)
+	plan, err := PlanFirstLoad(time.Time{}, time.Time{}, 0, nil, nil)
+	if err != nil || !slices.Contains(plan.Files, file) {
+		t.Fatalf("%v %v", plan, err)
+	}
+	if rows, err := GetConversations(time.Time{}, 1<<30, nil); err != nil || len(rows) != 1 {
+		t.Fatalf("got %d rows, err %v", len(rows), err)
+	}
+	if err := os.Mkdir(projects, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ClaudeTranscripts(nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(projects); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := GetConversations(time.Time{}, 0, nil); err == nil {
+		t.Fatal("lost Claude history silently")
+	}
+}

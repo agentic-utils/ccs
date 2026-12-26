@@ -247,3 +247,19 @@ func TestWebStaleKeyReported(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 }
+
+func TestWebUnseenReviewKeepsDraft(t *testing.T) {
+	for _, k := range []string{"esc", "ctrl+g", "ctrl+y"} {
+		stubBoard(t, false)
+		stubPage(t)
+		m := openBoardKey(t, listModel(t))
+		m.prReviewStart("c")
+		m.prScr.review.box.SetValue("unfinished")
+		key, _ := parseWebKey(k)
+		res, _ := m.Update(webKeyMsg{key: key, size: webSize{170, 50, 118, 42}})
+		n := res.(model)
+		if n.prScr == nil || n.prScr.review == nil || n.prScr.review.box.Value() != "unfinished" {
+			t.Errorf("%s discarded unseen review", k)
+		}
+	}
+}

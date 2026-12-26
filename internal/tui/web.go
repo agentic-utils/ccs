@@ -709,6 +709,10 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 			}
 			return m, nil, false
 		}
+		// A stale page must not drop a review opened in the terminal.
+		if m.prScr != nil && m.prScr.review != nil {
+			return m, nil, true
+		}
 		// Never route even the exit keys through a pending chord or question.
 		k := msg.key.String()
 		if k != "esc" && k != "ctrl+g" && k != "ctrl+y" {

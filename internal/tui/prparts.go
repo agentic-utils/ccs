@@ -66,6 +66,9 @@ func (p prPart) view(width int) []string {
 // being written on neither of its lines.
 func (m model) prPaneParts(width, rows int) []prPart {
 	sc := m.prScr
+	if sc.jobs != nil {
+		return []prPart{fixedPart(sc.jobs.lines(width, rows)...)}
+	}
 	if sc.sel == "" {
 		if m.needs != nil {
 			return nil // the list already explains an empty screen or filter

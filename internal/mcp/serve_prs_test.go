@@ -20,7 +20,7 @@ func TestServePRCards(t *testing.T) {
 		t.Error("missing empty state")
 	}
 	for i, p := range []github.PRInfo{
-		{State: "OPEN", Draft: true}, {State: "OPEN", Checks: "PENDING"}, {State: "OPEN", Checks: "FAILURE"}, {State: "OPEN", Checks: "SUCCESS", Review: "APPROVED", MergeState: "CLEAN"},
+		{State: "OPEN", Draft: true}, {State: "OPEN", Checks: "PENDING"}, {State: "OPEN", Checks: "FAILURE", Failing: []string{"lint"}, JobURLs: map[string]string{"lint": "https://example.org/job"}}, {State: "OPEN", Checks: "SUCCESS", Review: "APPROVED", MergeState: "CLEAN"},
 	} {
 		board.PRs = append(board.PRs, github.PRRow{PR: "https://github.com/example/demo/pull/7", Repo: "example/demo", Number: 7, Title: "<script>sample</script>", Info: p})
 		if i == 0 {
@@ -36,7 +36,7 @@ func TestServePRCards(t *testing.T) {
 		}
 		last = pos
 	}
-	for _, want := range []string{"example/demo#7", "&lt;script&gt;sample", "A &amp; B", `href="/session?id=s-1"`, `href="https://github.com/example/demo/pull/7"`, board.PRs[2].Info.ShortStatus()} {
+	for _, want := range []string{"example/demo#7", "&lt;script&gt;sample", "A &amp; B", `href="/session?id=s-1"`, `href="https://github.com/example/demo/pull/7"`, board.PRs[2].Info.ShortStatus(), `href="https://example.org/job"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %s", want)
 		}

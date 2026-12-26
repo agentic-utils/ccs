@@ -227,6 +227,7 @@ def pr_watch():
             r["opened_by"] = {"name": p["owner"], "session": live[p["owner"]]["sid"]}
         if p["failed"]:
             r["failing"] = p["failed"]
+            r["job_urls"] = {name: "https://example.test/jobs/42" for name in p["failed"]}
         if p["draft"]:
             r["draft"] = True
         if p.get("auto"):

@@ -251,7 +251,7 @@ func TestLaunchAgentChoice(t *testing.T) {
 
 	m, _ = chord(m, "n")
 	view := strip2(m.View())
-	if !strings.Contains(view, "Agent: ✻ Claude   ⬡ Codex   ✦ Gemini") || m.launchAgentNow().id != "claude" {
+	if !strings.Contains(view, "Agent: ✻ Claude ?   ⬡ Codex ?   ✦ Gemini ?") || m.launchAgentNow().id != "claude" {
 		t.Fatalf("the first default is Claude, all three offered: %q", m.launchAgentNow().id)
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRight})

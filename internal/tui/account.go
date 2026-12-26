@@ -54,9 +54,11 @@ type allowanceLimit struct {
 }
 
 type allowanceMsg struct {
-	limits  []allowanceLimit
-	err     error
-	account string
+	limits    []allowanceLimit
+	err       error
+	account   string
+	gemini    string
+	installed []launchAgent
 }
 
 // accountEmail is the logged-in Claude account, as Claude Code records it in
@@ -238,7 +240,11 @@ func (m *model) allowanceCmd() tea.Cmd {
 			}
 		}()
 		limits, err := readAllowance()
-		return allowanceMsg{limits, err, accountEmail()}
+		g := accountOf(transcript.Conversation{Kind: transcript.KindAgy}).Name
+		if g == sessions.Unknown {
+			g = ""
+		}
+		return allowanceMsg{limits, err, accountEmail(), g, availableAgents()}
 	}
 }
 
@@ -322,8 +328,10 @@ func cswapUsageLabel(a cswapAccount) string {
 }
 
 func (m model) openAccounts() (tea.Model, tea.Cmd) {
-	if cswapPath() == "" {
-		m.errorMsg = "install cswap to switch accounts"
+	m.acctReadOnly = cswapPath() == ""
+	if m.acctReadOnly {
+		m.acctOpen = true
+		m.acctMsg = "install cswap to switch accounts"
 		return m, nil
 	}
 	m.acctOpen, m.acctMsg, m.acctCursor = true, "", 0
@@ -393,6 +401,8 @@ func (m model) acctKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case key == "esc":
 		m.acctOpen = false
 		return m, nil
+	case m.acctReadOnly:
+		return m, nil
 	case m.acctBusy: // one cswap command at a time
 		return m, nil
 	case key == "up" || key == "ctrl+p":
@@ -431,7 +441,15 @@ func (m *model) switchTo(a cswapAccount) tea.Cmd {
 // acctPopup renders the switcher; View overlays it on any screen.
 func (m model) acctPopup() string {
 	var b strings.Builder
-	b.WriteString("\033[1mSwitch Claude account\033[0m\n\n")
+	b.WriteString("\033[1mAgent accounts\033[0m\n\n")
+	g := m.geminiLogin
+	if g == "" {
+		g = "not known"
+	}
+	fmt.Fprintf(&b, "Claude %s\nCodex login not known (private sign-in file)\nGemini %s\n\n", m.account, g)
+	if m.acctReadOnly {
+		return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).Render(b.String() + m.acctMsg + " · Esc close")
+	}
 	emailW, orgW := 0, 0
 	for _, a := range m.accts {
 		emailW = max(emailW, lipgloss.Width(a.Email))
@@ -471,7 +489,10 @@ func (m model) acctPopup() string {
 // the account email is.
 func (m model) searchRowParts() (prefix, usage, count string) {
 	count = fmt.Sprintf("(%d/%d)", len(m.filtered), len(m.items))
-	usage = m.allowanceSummary()
+	usage = m.agentSummary(m.width - 49 - len(count))
+	if usage == "" && errors.Is(m.allowanceErr, errAllowanceLogin) {
+		usage = "open Claude to see usage"
+	}
 	if hint := m.filterHint(m.width - 2 - 2 - 40 - len(count) - 1 - 3); hint != "" {
 		usage = hint // in the account's place while a filter's value is typed
 	}
@@ -531,44 +552,11 @@ func (m model) accountSpan() (start, end int, ok bool) {
 		return 0, 0, false
 	}
 	prefix, usage, _ := m.searchRowParts()
+	if !strings.HasPrefix(usage, m.account) {
+		return 0, 0, false
+	}
 	start = lipgloss.Width(prefix)
 	return start, start + min(lipgloss.Width(m.account), lipgloss.Width(usage)), true
-}
-
-// allowanceSummary is the one-line account and allowance shown in the search
-// row: "you@example.com · 5h 14% ends 18:15 · week 22%". Tab shows the rest.
-func (m model) allowanceSummary() string {
-	var parts []string
-	if m.account != "" {
-		parts = append(parts, "\033[90m"+m.account+"\033[0m")
-	}
-	byKind := make(map[string]allowanceLimit)
-	for _, l := range m.allowance {
-		byKind[l.Kind] = l
-	}
-	now := time.Now()
-	for _, k := range []struct{ kind, label string }{{"session", "5h"}, {"weekly_all", "week"}} {
-		l, ok := byKind[k.kind]
-		if !ok {
-			continue
-		}
-		p := min(max(l.Percent, 0), 100)
-		code, flash := gaugeColour(p)
-		if flash && now.Unix()%2 == 1 {
-			code = "2;31"
-		}
-		part := fmt.Sprintf("\033[90m%s\033[0m \033[%sm%.0f%%\033[0m", k.label, code, p)
-		if k.kind == "session" {
-			if r := resetLabel(l.ResetsAt, now); r != "" {
-				part += " \033[90m" + r + "\033[0m"
-			}
-		}
-		parts = append(parts, part)
-	}
-	if len(m.allowance) == 0 && errors.Is(m.allowanceErr, errAllowanceLogin) {
-		parts = append(parts, "\033[33mopen claude to see usage\033[0m")
-	}
-	return strings.Join(parts, " \033[90m·\033[0m ")
 }
 
 // resetLabel is a reset time as "ends 14:10" today or "ends Mon 09:00".

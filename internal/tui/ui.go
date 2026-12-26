@@ -324,6 +324,10 @@ type model struct {
 	restart           string // after an upgrade: binary to exec once the TUI exits
 
 	// The search row's account and allowance.
+	readings         agentReadings
+	geminiLogin      string
+	installedAgents  []launchAgent
+	acctReadOnly     bool
 	allowance        []allowanceLimit
 	allowanceErr     error
 	allowanceAt      time.Time // last allowance fetch that returned, success or not
@@ -952,9 +956,9 @@ func initialModel(items []listItem, filterQuery string, claudeFlags []string) mo
 	palette.Cursor.SetMode(cursor.CursorStatic)
 	palette.Focus()
 	m := model{
-		chatInput:   chat,
-		linksInput:  links,
-		items:       items,
+		chatInput:  chat,
+		linksInput: links,
+		items:      items, readings: readingsOf(items),
 		textInput:   ti,
 		claudeFlags: claudeFlags,
 		preview:     &previewCache{background: true},
@@ -2869,6 +2873,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case allowanceMsg:
+		m.geminiLogin = msg.gemini
+		m.installedAgents = msg.installed
 		m.allowanceLoading = false
 		m.allowanceAt = time.Now()
 		if m.allowanceStale { // fetched for the previous account: go again
@@ -4443,7 +4449,7 @@ func (m model) shortcuts() [][2]string {
 	if m.prScr != nil {
 		return m.prScreenShortcuts()
 	}
-	hasCswap := cswapPath() != ""
+
 	sel := len(m.filtered) > 0
 	live := sel && m.selectedLive()
 	pinned := sel && m.pinIndex(m.filtered[m.cursor].conv.SessionID) >= 0
@@ -4552,7 +4558,7 @@ func (m model) shortcuts() [][2]string {
 	add(sessions.CanOpenTabs(), "^X N", "start a new session in an iTerm tab or tmux window, in this one's folder: pick Claude, Codex or Gemini (agy) with ←/→ or tab, then its name and brief")
 
 	group("^T then a letter: view and tools")
-	add(true, "^T E", "where your Claude allowance goes, and if it lasts")
+	add(true, "^T E", "agent allowances and Claude session estimates")
 	add(true, "^T Z", "the bin: bring back a deleted conversation, or an original")
 	add(sessions.CanOpenTabs(), "^T O", "open the orchestrator, setting one up if there is none")
 	add(sessions.CanOpenTabs(), "^T J", "put the tabs of live sessions in list order (iTerm needs its Python API on)")
@@ -4564,7 +4570,7 @@ func (m model) shortcuts() [][2]string {
 	add(true, paletteKey, "commands: find any action by typing, and run it")
 	add(m.profileStop == nil, "^T Q", "record a CPU profile, for when ccs feels slow")
 	add(m.profileStop != nil, "^T Q", "stop recording and save the CPU profile")
-	add(hasCswap, "^T U", "switch Claude account (cswap)")
+	add(true, "^T U", "agent accounts and Claude switching")
 
 	group("ccs")
 	add(true, "^R", "refresh sessions, PRs and allowance now; check for an update")
@@ -4627,7 +4633,7 @@ func headerLine(width int, title string, toggles, pairs []string, keep int) stri
 // TestEveryChordHasAHint checks it.
 var (
 	chordXPairs = []string{switchLetter, "another agent", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "close", "N", "new", "O", "its tab", "P", "pin", "R", "restart", "S", "send now", "W", "hand over", "X", "prune", "Y", "copy reply", "^C", "interrupt"}
-	chordTPairs = []string{"C", "settings", "D", "decisions", "E", "use of Claude", "F", "commands", "H", "while away", "J", "tab order", "M", "topics", "N", "newest ccs", "O", "orchestrator", "Q", "profile", "U", "account", "Z", "bin"}
+	chordTPairs = []string{"C", "settings", "D", "decisions", "E", "agent usage", "F", "commands", "H", "while away", "J", "tab order", "M", "topics", "N", "newest ccs", "O", "orchestrator", "Q", "profile", "U", "account", "Z", "bin"}
 )
 
 // chordHint is the hint for a pending chord: its prefix, then what each

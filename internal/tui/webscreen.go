@@ -147,9 +147,13 @@ func (m model) webScreenSnap(s *webSnap) {
 	s.screen = &webScreen{parts: m.prPaneParts(m.prPaneWidth(), m.sideRows()), foot: foot, scrolled: m.webScrolled}
 }
 
+func (m model) webPRReader() bool {
+	return m.prScr != nil && m.needs == nil && m.prScr.review == nil && m.prAsk == nil && !m.chording() && !m.popupOpen() && !m.resizing
+}
+
 // webScreenUpdate applies a scroll or a click of the page's PR screen.
 func (m model) webScreenUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if m.prScr == nil || m.needs != nil || m.popupOpen() { // closed, or covered, since the page saw it
+	if !m.webPRReader() { // closed, or covered, since the page saw it
 		return m, nil
 	}
 	switch msg := msg.(type) {
@@ -169,8 +173,10 @@ func (m model) webScreenUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if p.name != msg.part || msg.line < p.at || msg.line >= p.at+p.rows {
 					return m, nil // drawn differently since
 				}
-				return m.Update(tea.MouseMsg{X: m.prListWidth() + 1 + max(msg.col, 0), Y: y + msg.line - p.at,
-					Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+				m.clickPRPane(m.prListWidth()+1+max(msg.col, 0), y+msg.line-p.at)
+				m.viewGen++
+				m.usedAt = time.Now()
+				return m, nil
 			}
 			return m, nil
 		})

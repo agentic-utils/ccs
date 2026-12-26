@@ -517,7 +517,7 @@ type webRowSnap struct {
 func (m model) webSnapshot(req webSnapReq) *webSnap {
 	clock := m.frameClock(frameNow())
 	hidden := m.webHidden()
-	if hidden != "" { // the page draws the list (m is this call's copy) and says so
+	if hidden != "" && (m.needs != nil || req.topCols <= 0 || req.rows <= 0) { // the page draws the list (m is this call's copy) and says so
 		m.needs, m.prScr = nil, nil
 	}
 	if !req.force && req.gen == m.viewGen && req.clock == clock {
@@ -642,6 +642,12 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 		}
 		// Never route even the exit keys through a pending chord or question.
 		k := msg.key.String()
+		if m.webPRReader() && msg.size.width > 0 && msg.size.rows > 0 {
+			switch k {
+			case "enter", "up", "down", "left", "right", "j", "k", "h", "l", "pgup", "pgdown", "home", "end", "tab", "shift+tab", "ctrl+n", "ctrl+p", "ctrl+u", "ctrl+d", "[", "]", "{", "}", "n", "p", "d", "t", "b", "g", "G":
+				return m, nil, false
+			}
+		}
 		if k != "esc" && k != "ctrl+g" && k != "ctrl+y" {
 			return m, nil, true
 		}
@@ -664,15 +670,15 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 		}
 		return m, nil, true
 	case webSelectMsg:
-		if hidden != "" {
+		if hidden != "" && !m.webPRReader() {
 			return m, nil, true
 		}
-		m.usedAt = time.Now()
 		if m.prScr != nil {
 			m.webSelectRow(msg.id)
 			return m, nil, true
 		}
-		if m.needs != nil || !m.takesImages() {
+		m.usedAt = time.Now()
+		if !m.takesImages() {
 			m.errorMsg = webBusyNote
 			return m, nil, true
 		}

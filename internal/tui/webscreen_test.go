@@ -27,3 +27,18 @@ func TestWebPRSnapshot(t *testing.T) {
 		t.Fatal("missing PR screen or changed terminal")
 	}
 }
+
+func TestWebPRReadOnly(t *testing.T) {
+	for _, k := range []string{"a", "x", "c", "R", "ctrl+x", "ctrl+t", "ctrl+z", "y"} {
+		m := batchModel(t)
+		m.openPRScreen()
+		key, err := parseWebKey(k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := webKeyMsg{key: key, size: webSize{170, 50, 118, 42}}
+		if _, cmd, handled := m.updateWeb(w); !handled || cmd != nil {
+			t.Errorf("%s reached terminal", k)
+		}
+	}
+}

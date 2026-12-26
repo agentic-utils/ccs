@@ -24,7 +24,9 @@ func TestServeSessionHeaderFacts(t *testing.T) {
 	}
 	t.Cleanup(func() { github.RunGH = oldGH })
 	ready, fix, merged := "https://github.com/o/r/pull/1", "https://github.com/o/r/pull/2", "https://github.com/o/r/pull/3"
+	draft := "https://github.com/o/r/pull/4"
 	if err := github.SavePRWatchState(github.PRWatchState{Author: "me", PRs: map[string]*github.WatchedPR{
+		draft:  {Repo: "o/r", Number: 4, Title: "d", State: "open", Draft: true},
 		ready:  {Repo: "o/r", Number: 1, Title: "a", State: "open", Checks: "success", Review: "approved"},
 		fix:    {Repo: "o/r", Number: 2, Title: "b", State: "open", Checks: "failing", Failing: []string{"<b>lint</b>"}},
 		merged: {Repo: "o/r", Number: 3, Title: "c", State: "merged"},
@@ -33,7 +35,7 @@ func TestServeSessionHeaderFacts(t *testing.T) {
 	}
 	conv := chatConv()
 	conv.ActiveModel, conv.ContextTokens, conv.Window = "claude-opus-5-5", 50_000, 200_000
-	conv.PRs = []string{ready, fix, merged}
+	conv.PRs = []string{ready, fix, merged, draft}
 	conv.Artifacts = []transcript.Artifact{{URL: "https://claude.ai/artifact/abc-1", Title: "Plan <i>x</i>", Ts: "2026-11-18T10:03:00Z", Published: true}}
 	conv.Tasks = []transcript.BgTask{{ID: "t1", Kind: "Bash", Desc: "go test <./...>", Started: time.Now().Add(-3 * time.Minute).UTC().Format(time.RFC3339)}}
 	s, _ := testServer(t, false, []transcript.Conversation{conv})
@@ -42,7 +44,7 @@ func TestServeSessionHeaderFacts(t *testing.T) {
 	for _, want := range []string{
 		"opus",                           // the model, short
 		`class="chip ok">25% of 200k`,    // context of its window, graded
-		"PRs ✓1 ✗1 &#43;1",               // counts by group (html/template escapes +)
+		"PRs ✓1 ✗1 ◇1 &#43;1",            // counts by group (html/template escapes +)
 		`class="chip ready">r#1 · ready`, // an open PR's status, from the saved state
 		"checks failing: &lt;b&gt;lint&lt;/b&gt;",
 		"1 merged or closed",

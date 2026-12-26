@@ -143,6 +143,27 @@ func (m *model) swapPlace(size webSize) {
 	}
 }
 
+// A fast second key can precede the frame showing its prefix. Only the
+// indicated prefix may differ. A new box, question or selection still wins.
+func (m model) webKeyMatches(msg webKeyMsg) bool {
+	switch msg.after {
+	case "":
+	case "ctrl+t":
+		if !m.chordT {
+			return false
+		}
+		m.chordT = false
+	case "ctrl+x":
+		if !m.chordX {
+			return false
+		}
+		m.chordX = false
+	default:
+		return false
+	}
+	return msg.focus == m.webFocus()
+}
+
 // webFocus identifies the PR and input currently shown. A batch typed before
 // a box, chord or question appeared must not answer it. Ordinary typing
 // stays in one focus until the box becomes a confirmation.

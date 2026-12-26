@@ -2,11 +2,29 @@
 
 ## Use it in a browser on this Mac
 
-`Ctrl+T B` turns on the web UI: this ccs in a browser tab, with a desktop layout (the list on the left, the conversation and its message box on the right, popups on top). It isn't a second app: the page draws what the ccs in your terminal draws, and every key you press on the page goes to that ccs as if typed there, so every key, chord and popup works the same, except anything that would quit ccs (Ctrl+C, or Enter with nothing listed). Ctrl+G opens the PR list. Use the arrows to navigate, Tab to switch between conversation and diff, and Esc to return to sessions. Wait for each action menu, review box or question to appear before typing its answer. To approve, press a, enter an optional note, then press Enter and confirm with y. Ctrl+Y opens needs-you. Choose a session and press Enter to answer its question or write to it. PR rows use the same reader as Ctrl+G. Click a session to select it, double-click to open it, click a `N closed` line to open it, and paste a screenshot into the message box or drop an image file anywhere on the page. The `theme` button switches between dark, light and your system's setting. The `keys` button lists every key that works right now; click one to press it. Tab and Shift+Tab always go to ccs (the next or previous session that needs you), wherever you last clicked. A long conversation loads its latest part first and the rest as you scroll up; scrolled back, a Jump to bottom bar shows, and Shift+↓ or a click on it goes to the newest message, Shift+↑ to the oldest. Actions that open or focus a terminal tab still do so on the Mac. A key, a click or a message on the page counts as you using ccs, so after an hour or more away the [while-you-were-away summary](usage.md) (`Ctrl+T H`) opens there as well; a page only left open doesn't count.
+Press **Ctrl+T B** in ccs and choose **Open in browser**. To start the listener without opening a tab, choose **Turn on without opening**. The page controls the same ccs as the terminal. Selecting a row, answering a question or changing a setting affects both.
 
-`Ctrl+T B` opens a small menu: **Open in browser** (turning it on first if it's off), **Turn on without opening** while it's off, and **Turn off** while it's on; Esc leaves it as it is. It runs inside ccs, so it's up while ccs is: turned on, it starts with every ccs (the header says `^T B web: on`) and survives an update's restart at the same address. The page's `keys` panel offers `^T B` too, and its menu works there as in the terminal; Turn off from the page stops serving that page as well, so the page says the web UI was turned off and stops reconnecting, and `Ctrl+T B` in the terminal turns it on again. It listens on `127.0.0.1` only, under a secret link ccs opens for you, and checks every request as `ccs serve --preview` does ([docs/remote.md](remote.md#the-web-ui-on-this-mac-t-b)).
+### Sessions and needs-you
 
-Drag the divider or press Ctrl+T W and use the arrows to resize the list. Double-click to reset it.
+Click a session to select it or double-click to open its terminal tab. Click a closed group to expand it. **Ctrl+Y** opens needs-you. Pick a session and press Enter to answer its question or write to it. Tab and Shift+Tab move between sessions that need attention on the main screen, including from the message box.
+
+Paste a screenshot into the message box or drop an image on the page. Short conversations sit above the box. Long conversations load from the end. Scroll up for more, press Shift+↑ for the oldest message or use Shift+↓ or **Jump to bottom** for the newest.
+
+### Pull requests
+
+**Ctrl+G** opens the PR list. Use the arrows to move, Enter to focus the pane and Tab to switch between conversation and diff. Click a tab to switch views. In the diff, use `{` and `}` for unresolved threads. Select text and use the browser’s copy command.
+
+Actions use your GitHub account. Press `c` to comment or reply, `x` to request changes or `a` to approve. Enter on an approval opens a question. Press `y` to approve or `n` to return to the note. Esc drops the note. **Shift+R** resolves or reopens the selected thread immediately. **Ctrl+X** shows PR actions. Some actions, including closing a PR or changing draft status, take effect immediately. Wait for each menu or question to appear before typing the next key. The server drops keys sent for an earlier input state.
+
+### Layout and keys
+
+Drag the divider or press **Ctrl+T W** and use the arrows, then Enter. Double-click the divider or press `0` in resize mode to reset it. Sessions, PRs and needs-you share one saved adjustment from the default width. **Ctrl+T L** hides the main list. Use **theme** for light, dark or system colours. **keys** shows the current shortcuts. Some combinations are reserved by browsers, so use a clickable shortcut where available.
+
+Opening or focusing a terminal tab still happens on the Mac. **Ctrl+T P** controls a real tmux pane, which stays in the terminal. The page cannot quit ccs. It reserves Ctrl+C for copying, so use the terminal for Ctrl+X Ctrl+C to interrupt a running turn.
+
+### Access and shutdown
+
+The listener runs inside ccs on 127.0.0.1. Keep its secret link private. Requests must match the host, and writes also require a same-origin request and a CSRF token. The setting and link survive an update restart. Choose **Ctrl+T B** then **Turn off** to stop serving the page. Restart it from the terminal.
 
 ## Use it from your phone
 

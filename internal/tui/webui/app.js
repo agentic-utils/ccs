@@ -60,16 +60,19 @@
   // Keys go one request at a time, in order (fetches can land out of order),
   // those pressed meanwhile batched into the next, at most 8 a request.
   const pending = [];
-  let sending = false, focus = "";
+  let sending = false, focus = "", prefix = "";
   function press(ks) {
-    pending.push(...ks.map(key => ({key, focus})));
+    for (const key of ks) {
+      pending.push({key, focus, after: prefix});
+      prefix = focus && !prefix && (key === "ctrl+x" || key === "ctrl+t") ? key : "";
+    }
     if (sending) return;
     sending = true;
     (function next() {
       if (!pending.length) { sending = false; return; }
-      const seen = pending[0].focus, batch = [];
-      while (batch.length < 8 && pending[0]?.focus === seen) batch.push(pending.shift().key);
-      paneQueue.then(() => post("/key?" + sizes(), { keys: batch, focus: seen })).then(() => showErr(""), showErr).finally(next);
+      const {focus: seen, after} = pending[0], batch = [];
+      while (batch.length < 8 && pending[0]?.focus === seen && pending[0].after === after) batch.push(pending.shift().key);
+      paneQueue.then(() => post("/key?" + sizes(), { keys: batch, focus: seen, after })).then(() => showErr(""), showErr).finally(next);
     })();
   }
 
@@ -272,6 +275,7 @@
       remeasure();
     }
     drawSections(s.screen);
+    if (focus !== (s.screen?.focus || "")) prefix = "";
     focus = s.screen?.focus || "";
     lines(top, s.top);
     acct = s.acct || null;

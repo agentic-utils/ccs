@@ -1209,3 +1209,31 @@ func TestWebHideList(t *testing.T) {
 		t.Fatal("PR reader needs its list")
 	}
 }
+
+func TestWebPaneChecks(t *testing.T) {
+	s := testWeb(t)
+	path := "/p/" + s.token + "/pane?tcols=150&rows=35"
+	var sent []tea.Msg
+	old := webSend
+	webSend = func(msg tea.Msg) { sent = append(sent, msg) }
+	t.Cleanup(func() { webSend = old })
+	for _, action := range []string{"click", "scroll", "resize"} {
+		body := fmt.Sprintf(`{"do":%q,"col":51}`, action)
+		headers := map[string]string{"Origin": "http://127.0.0.1:7468", "X-CCS-CSRF": s.csrfFor(), "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"}
+		for _, h := range []string{"Origin", "X-CCS-CSRF", "Sec-Fetch-Site"} {
+			v := headers[h]
+			headers[h] = "wrong"
+			if w := webReq(s, "POST", path, body, headers); w.Code < 400 {
+				t.Errorf("%s allowed bad %s", action, h)
+			}
+			headers[h] = v
+		}
+		if len(sent) != 0 {
+			t.Fatal("untrusted input reached the TUI")
+		}
+		if w := webReq(s, "POST", path, body, headers); w.Code != 204 || len(sent) != 1 {
+			t.Fatalf("%s: %d %v", action, w.Code, sent)
+		}
+		sent = nil
+	}
+}

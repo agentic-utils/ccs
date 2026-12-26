@@ -462,6 +462,7 @@ type (
 		reply                       chan *webSnap
 	}
 	webKeyMsg struct {
+		after string
 		focus string
 		key   tea.KeyMsg
 		size  webSize // the page it was pressed on
@@ -650,7 +651,7 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 	switch msg := msg.(type) {
 	case webKeyMsg:
 		if msg.focus != "" {
-			if msg.size.width == 0 || msg.size.rows == 0 || msg.focus != m.webFocus() {
+			if msg.size.width == 0 || msg.size.rows == 0 || !m.webKeyMatches(msg) {
 				return m, nil, true
 			}
 			return m, nil, false
@@ -1134,6 +1135,7 @@ func (s *webServer) postKey(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		Keys  []string `json:"keys"`
 		Focus string   `json:"focus"`
+		After string   `json:"after"`
 	}
 	if err := webBody(r, &b); err != nil || len(b.Keys) == 0 || len(b.Keys) > 8 {
 		http.Error(w, "bad request", http.StatusBadRequest)
@@ -1155,7 +1157,7 @@ func (s *webServer) postKey(w http.ResponseWriter, r *http.Request) {
 	}
 	size := webSizeOf(r.URL.Query())
 	for _, km := range msgs {
-		send(webKeyMsg{key: km, size: size, focus: b.Focus})
+		send(webKeyMsg{key: km, size: size, focus: b.Focus, after: b.After})
 		// The key's name, never typed text: a letter is "a key".
 		name := km.String()
 		if km.Type == tea.KeyRunes {

@@ -115,6 +115,7 @@ Run it with `./ccs`; its flags are in `./ccs --help`, and the ones useful in dev
 - [The real session pane](docs/internals/real-pane.md): read before changing ^T P, `realpane.go` or `borrow.go`. Files: tui `realpane.go`; sessions `borrow.go`
 - [Keys, chords and help](docs/internals/keys.md): read before changing any key, chord, hint, `--help` or ? popup entry. Files: tui `palette.go` `stray.go` `ui.go`
 - [The demo recording](docs/internals/demo.md): read before changing the list's look, or `demo/`.
+- [Reviews of how ccs is to use](docs/internals/ux-reviews.md): read before having Codex, agy or Claude try ccs as a person would, or changing `playground/`.
 
 Design docs and guides:
 

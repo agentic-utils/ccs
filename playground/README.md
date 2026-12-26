@@ -1,0 +1,26 @@
+# ccs playground
+
+Runs ccs against made-up sessions and pull requests, so you can press any key without touching real ones. It has a throwaway home folder (`/private/tmp/ccsplay`), two tmux servers of its own, and stand-ins for `claude` and `gh`, all inside macOS's `sandbox-exec`. It needs `tmux`, and `agg` to draw pictures.
+
+```
+python3 play.py up --ccs /path/to/ccs   # start; --cols 190 --rows 54, --light, --no-color, --calm
+python3 play.py prove                   # check that nothing real is reachable: run this before the first key
+python3 play.py keys C-t y              # press keys; -l types text, -q doesn't print the screen
+python3 play.py look                    # print the screen; look out.png draws it
+python3 play.py look out.png --font 30  # draw it at Retina size (3456 across for 190 columns)
+python3 play.py mouse click 20 8        # click, right, wheel-up, wheel-down or drag, in cells from 1
+python3 play.py run -- ccs sessions     # run a command inside
+python3 play.py inside -- ccs sessions  # the same, for a caller already in a sandbox (Codex, agy)
+python3 play.py down                    # stop it and remove the home folder
+```
+
+Several can run at once: put `--copy 2` (any short suffix) straight after `play.py`, or set `CCSPLAY=2`, on every command. That one lives in `/private/tmp/ccsplay2`.
+
+`up` refuses while the home folder exists, so run `down` first. Every key pressed is logged in `/private/tmp/ccsplay/logs/keys.log`.
+
+- `content.py`: the made-up sessions, conversations and pull requests
+- `fake_claude.py`: a stand-in for Claude Code that writes real-looking transcripts, asks questions and answers messages
+- `fake_gh.py`: a stand-in for `gh`
+- `review.py`: starts a copy per reviewer, writes their briefs and runs them, for a review of how ccs is to use ([how and why](../docs/internals/ux-reviews.md))
+
+The process table can't be hidden from the outside, so nothing here may look like a session to your real ccs. The stand-ins run as `bin/stand-in`, and only the playground's own `ps` calls them `claude`. `prove` checks it from outside. If you change how sessions start, also run your real `ccs sessions` and check that none of the made-up ones are in it.

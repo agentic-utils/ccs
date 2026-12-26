@@ -9,6 +9,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
@@ -788,7 +789,7 @@ func TestOpenFoldListsMoreAsItScrolls(t *testing.T) {
 	}
 	rows := m.listRows()
 	h := foldRow(rows, "boss-id", false)
-	if h < 0 || !strings.Contains(strip2(rows[h].header), "└ ▾ 50 closed") || !strings.Contains(strip2(rows[h].header), " · 20 of 50 listed, more as you scroll") {
+	if h < 0 || !strings.Contains(strip2(rows[h].header), "└ ▾ 50 closed") || !strings.Contains(strip2(rows[h].header), " · 20 listed so far") {
 		t.Fatalf("the heading counts all 50 and says more are behind it: %v", h)
 	}
 	if f := foldRow(rows, "boss-id", true); f >= 0 {
@@ -1114,7 +1115,7 @@ func TestTopFoldPagesAndOpensForASelection(t *testing.T) {
 	}
 	rows := m.listRows()
 	f := foldRow(rows, topFoldID, true)
-	if f < 0 || !strings.Contains(strip2(rows[f].header), "▴ hide 43 closed") || !strings.Contains(strip2(rows[f].header), " · 20 of 43 listed, more as you scroll") {
+	if f < 0 || !strings.Contains(strip2(rows[f].header), "▴ hide 43 closed") || !strings.Contains(strip2(rows[f].header), " · 20 listed so far") {
 		t.Fatalf("the footer says how many are behind it")
 	}
 
@@ -1145,8 +1146,8 @@ func TestClosedLineColoursOnlyItsLabel(t *testing.T) {
 	}{
 		{"closed", closedLine{n: 148, guides: "│ "}, false, "│ └ ", "▸ 148 closed", ""},
 		{"open", closedLine{n: 3, open: true, shown: 3, guides: "│ "}, false, "│ └ ", "▾ 3 closed", ""},
-		{"open, partly listed", closedLine{n: 50, open: true, shown: 20, guides: "│ "}, false, "│ └ ", "▾ 50 closed", " · 20 of 50 listed, more as you scroll"},
-		{"top footer", closedLine{n: 50, open: true, footer: true, shown: 20, top: true}, false, "", "▴ hide 50 closed", " · 20 of 50 listed, more as you scroll"},
+		{"open, partly listed", closedLine{n: 50, open: true, shown: 20, guides: "│ "}, false, "│ └ ", "▾ 50 closed", " · 20 listed so far"},
+		{"top footer", closedLine{n: 50, open: true, footer: true, shown: 20, top: true}, false, "", "▴ hide 50 closed", " · 20 listed so far"},
 		{"sticky", closedLine{n: 50, open: true, shown: 20, guides: "│ "}, true, "│ └ ", "▾ 50 closed", " · ^X C hide"},
 		{"top", closedLine{n: 5, top: true}, false, "", "▸ 5 closed", ""},
 		{"top sticky", closedLine{n: 5, open: true, top: true}, true, "", "▾ 5 closed", " · ^X C hide"},
@@ -1523,6 +1524,28 @@ func TestBranchIsDrawnUnderItsOriginalsParent(t *testing.T) {
 		}
 		if p := m.parentRow(i); p < 0 || m.filtered[p].conv.Title != want {
 			t.Errorf("%s under row %d, want %s: %v", id, p, want, order(m))
+		}
+	}
+}
+
+// The open closed-sessions line fits the list at the size ccs is mostly used
+// at, and is cut with … on a list too narrow for it.
+func TestClosedLineFitsTheList(t *testing.T) {
+	m := bigFoldModel(t)
+	selectTitle(&m, "boss")
+	m, _ = chord(m, "c")
+	m.height = 40
+	for _, w := range []int{190, 80} {
+		m.width = w
+		sw := m.sidebarWidth()
+		var line string
+		for _, l := range strings.Split(strip2(m.View()), "\n") {
+			if strings.Contains(l, "▾ ") && strings.Contains(l, " closed") {
+				line = strings.TrimRight(ansi.Truncate(l, sw, ""), " ")
+			}
+		}
+		if whole := strings.HasSuffix(line, "20 listed so far"); line == "" || !whole && !strings.HasSuffix(line, "…") || w == 190 && !whole {
+			t.Errorf("%d wide, a list of %d: %q", w, sw, line)
 		}
 	}
 }

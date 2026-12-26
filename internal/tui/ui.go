@@ -5327,7 +5327,7 @@ func (m model) sidebarView() string {
 		case slot == slotSel: // the selection, pinned while its row is out of view
 			left = m.sidebarRow(m.pinnedItem(), true, sw)[i]
 		case i < len(rows) && rows[i].item < 0:
-			left = padRight(rows[i].header, sw)
+			left = padRight(ansi.Truncate(rows[i].header, sw, "…")+"\033[0m", sw)
 		case i < len(rows):
 			if n := rows[i].item; n != drawn {
 				drawn, both = n, m.sidebarRow(m.filtered[n], n == m.cursor, sw)

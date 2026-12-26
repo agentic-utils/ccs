@@ -28,7 +28,7 @@ PR panes share `selection.go`. Use `cleanLine` before drawing lines with gutter 
     - a top heading is bold, italic and underlined and the rest bold, bullets all `-` with an ordered item one level down lettered (`listMarker`)
     - blockquotes are drawn as a dim `▎` a level down every line, wrapped ones too, with italic text (`quoteBar`, `quoteDepth`)
     - `[text](url)` is drawn as blue underlined text plus a short grey address (see a), bare http(s) addresses in full with their scheme, all clickable OSC 8 terminal links (`hyperlink`, one per word so a wrapped link never stays open)
-    - tables are drawn as aligned columns via `renderTable` (edge pipes optional, `tableStart`), widest columns cut with … to fit
+    - tables are drawn as aligned columns via `renderTable` (edge pipes optional, `tableStart`), widest columns wrapped to fit
     - (a) a `file://` link, `%20` and all, as its text alone, as Claude Code shows it
       - `anyLink` takes http(s) and file targets
   - (2) prose (replies, your own messages, lists, quotes, headings, notes, answered questions) wraps at `proseWidth` (100) characters, or at the pane's width when that is less (`prosePane`)

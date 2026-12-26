@@ -364,3 +364,79 @@ func TestReviewThreadCountsAfterResolveAndUndo(t *testing.T) {
 		}
 	}
 }
+
+func TestPRScreenFinishedReview(t *testing.T) {
+	for _, state := range []string{"MERGED", "CLOSED"} {
+		t.Run(state, func(t *testing.T) {
+			stubBoard(t, false)
+			stubPage(t)
+			posts := stubReview(t, nil)
+			m := openBoardKey(t, listModel(t))
+			u := m.prScr.sel
+			p := m.prs[u]
+			p.State = state
+			m.prs[u] = p
+			for _, w := range []int{80, 190} {
+				m.width = w
+				for _, pane := range []bool{false, true} {
+					m.prScr.pane = pane
+					h := strip2(m.prScreenHints())
+					if strings.Contains(h, "approve") || strings.Contains(h, "request changes") {
+						t.Errorf("obsolete hints: %s", h)
+					}
+				}
+			}
+			m.prScr.pane = false
+			for _, k := range []string{"a", "x"} {
+				m, _ = key(m, runes(k))
+				if m.prScr.review != nil || !strings.Contains(m.prActNote, strings.ToLower(state)) {
+					t.Fatalf("unexpected %s: %s", k, m.prActNote)
+				}
+			}
+			m, _ = key(m, runes("c"))
+			if m.prScr.review == nil || m.prScr.review.post.Kind != github.ReviewComment {
+				t.Fatal("comment unavailable")
+			}
+			if len(*posts) != 0 {
+				t.Fatal("unexpected post")
+			}
+		})
+	}
+}
+
+func TestPRScreenFinishedDraft(t *testing.T) {
+	for _, k := range []string{"a", "x"} {
+		t.Run(k, func(t *testing.T) {
+			stubBoard(t, false)
+			stubPage(t)
+			posts := stubReview(t, nil)
+			m := openBoardKey(t, listModel(t))
+			u := m.prScr.sel
+			enter := tea.KeyMsg{Type: tea.KeyEnter}
+			m, _ = key(m, runes(k))
+			m, _ = key(m, runes("keep this"))
+			if k == "a" {
+				m, _ = key(m, enter)
+			}
+			focus := m.webFocus()
+			p := m.prs[u]
+			p.State = "MERGED"
+			m.prs[u] = p
+			if focus == m.webFocus() {
+				t.Error("stale browser keys still match")
+			}
+			if k == "a" {
+				m, _ = key(m, runes("y"))
+			}
+			m, cmd := key(m, enter)
+			if cmd != nil || m.prScr.review == nil || !strings.Contains(strip2(m.View()), "as a comment") {
+				t.Fatal("missing comment confirmation")
+			}
+			m, cmd = key(m, runes("y"))
+			m = runAll(t, m, cmd)
+			if len(*posts) != 1 || (*posts)[0].Kind != github.ReviewComment || (*posts)[0].Body != "keep this" || (*posts)[0].URL != u {
+				t.Fatalf("posts: %+v", *posts)
+			}
+		})
+	}
+}

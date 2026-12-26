@@ -151,12 +151,17 @@ func agyTopic(thinking string) string {
 	return oneLine(strings.Trim(strings.TrimSpace(line), "*"))
 }
 
+type agyPendingCall struct {
+	tool int // index in conv.Tools
+	ghPR bool
+}
+
 // agySteps follows one transcript's steps for the preview: tool calls waiting
 // for their results, the thinking waiting for its step's end, and the turn.
 type agySteps struct {
-	results   []int     // conv.Tools indexes of calls whose results are still to come, in order
-	thought   int       // conv.Tools index of a Thought whose duration is still to come; -1 for none
-	thoughtAt time.Time // when that step began
+	results   []agyPendingCall // in call order
+	thought   int              // conv.Tools index of a Thought whose duration is still to come; -1 for none
+	thoughtAt time.Time        // when that step began
 	topic     string
 	turnAt    time.Time // when the turn began: its USER_INPUT
 	last      AgyRecord // the last record, if any
@@ -681,7 +686,7 @@ func parseAgyUncached(path string, info os.FileInfo) (*Conversation, error) {
 		}
 	}
 
-	pendingGHPR, prompts := 0, 0
+	prompts := 0
 	var lastRec AgyRecord
 	hasRec := false
 	steps := agySteps{thought: -1}
@@ -744,21 +749,20 @@ func parseAgyUncached(path string, info os.FileInfo) (*Conversation, error) {
 			steps.results = steps.results[:0]
 			for i, tc := range rec.ToolCalls {
 				if tc.Name == "ask_question" && noteAgyAsk(conv, tc.Args["questions"], strconv.Itoa(rec.StepIndex)+"."+strconv.Itoa(i), rec.CreatedAt) {
-					steps.results = append(steps.results, len(conv.Tools)-1)
+					steps.results = append(steps.results, agyPendingCall{tool: len(conv.Tools) - 1})
 					continue
 				}
 				name, arg := agyTool(tc.Name, tc.Args)
 				NoteTool(conv, name, arg, rec.CreatedAt)
-				steps.results = append(steps.results, len(conv.Tools)-1)
+				pending := agyPendingCall{tool: len(conv.Tools) - 1}
 				if tc.Name == "run_command" {
 					cmd := agyUnquoteArg(tc.Args["CommandLine"])
-					if GHPRCall(cmd) {
-						pendingGHPR++
-					}
+					pending.ghPR = GHPRCall(cmd)
 					if IsSpawn(cmd) {
 						conv.Spawns = append(conv.Spawns, SpawnCmd{Ts: rec.CreatedAt, Text: SpawnText(cmd)})
 					}
 				}
+				steps.results = append(steps.results, pending)
 			}
 		case "ERROR_MESSAGE":
 			if rec.Error != "" {
@@ -768,18 +772,18 @@ func parseAgyUncached(path string, info os.FileInfo) (*Conversation, error) {
 		case "SYSTEM_MESSAGE", "CONVERSATION_HISTORY":
 		default: // a tool call's result
 			if len(steps.results) > 0 {
-				if t := conv.Tools[steps.results[0]]; t.Ask > 0 && t.Ask <= len(conv.Asks) && !t.Answer {
+				pending := steps.results[0]
+				if t := conv.Tools[pending.tool]; t.Ask > 0 && t.Ask <= len(conv.Asks) && !t.Answer {
 					noteAgyAnswer(conv, t.Ask-1, rec)
 				} else if agyFailed(rec) {
-					conv.Tools[steps.results[0]].Failed = true
+					conv.Tools[pending.tool].Failed = true
 				}
 				steps.results = steps.results[1:]
-			}
-			if (rec.Type == "GENERIC" || rec.Type == "RUN_COMMAND") && pendingGHPR > 0 {
-				for _, u := range GHOutputPRs(rec.Content) {
-					addPR(conv, u)
+				if pending.ghPR && (rec.Type == "GENERIC" || rec.Type == "RUN_COMMAND") {
+					for _, u := range GHOutputPRs(rec.Content) {
+						addPR(conv, u)
+					}
 				}
-				pendingGHPR--
 			}
 		}
 	}

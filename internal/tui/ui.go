@@ -4330,6 +4330,9 @@ func (m *model) keyboardBox() *textinput.Model {
 	case m.linksOpen:
 		return &m.linksInput
 	case m.prScr != nil && m.prScr.review != nil && !m.popupOpen():
+		if m.prScr.review.asking {
+			return nil // y or n is awaited
+		}
 		return &m.prScr.review.box // a pasted review lands in its box
 	case m.prScr != nil && m.prScr.filtering && !m.popupOpen():
 		return &m.prScr.filter

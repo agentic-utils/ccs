@@ -90,7 +90,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
 - The rule, stated at the top of the ? popup and --help (`keyRule`): single keys act now and leave nothing behind
 - a chord changes something that stays (a mark, a setting, a file, whether a session runs), ^X for the selected session and ^T for views and tools.
 - A question takes one key for its answer, never one held down (`heldDown`, `answers`); one that comes up by itself also waits for a pause in the typing (`answerPause`).
-- Ask only when the result can't be taken back and matters: ^X K and ^X W ask only in the middle of something, ^X A always, as it also picks the agent. Deleting, pruning, closing an idle session, closing or drafting a PR and pins happen at once, and ^Z takes them back.
+- Ask only when the result can't be taken back and matters: approving a PR asks after Enter (a comment or a change request posts at once), ^X K and ^X W ask only in the middle of something, ^X A always, as it also picks the agent. Deleting, pruning, closing an idle session, closing or drafting a PR and pins happen at once, and ^Z takes them back.
 - ^X R restarts at once without asking, by the user's choice, since it resumes the same conversation.
 - The exception is ^X ^C, Ctrl+B and ^X S on a busy session: they mirror Claude Code's own keys for a running turn, which don't ask, so they act at once (every guard in `turnRefusal` and `turnKeyNow` still applies).
 - A new action is a chord: ^X when it acts on the selected session, ^T when it is a view, a setting or a tool, with a letter that starts its word

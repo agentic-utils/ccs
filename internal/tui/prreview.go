@@ -13,13 +13,16 @@ import (
 	"github.com/agentic-utils/ccs/internal/github"
 	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/stats"
+	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
 // Reviewing from the PR screen (^G): a approves the selected PR, x requests
 // changes, c comments, on the diff line under the cursor when the diff has
 // the keys, else on the PR's conversation. Each goes out as the user on
 // GitHub and can't be taken back, so each opens a box: Enter sends what is in
-// it, Esc drops it. An approval needs no text, and still two different keys.
+// it, Esc drops it. An approval, which needs no text and can let the PR merge,
+// asks after Enter, naming the PR and showing the note: y approves, n or Esc
+// goes back to the box, and no other key does anything.
 // The box is in the right pane, with the keyboard (prReviewBox): under the diff
 // line it's about, else at the pane's foot. The outcome is above the hint row. Posting is github.PostReview through ghCall, one at a time,
 // off the UI goroutine; the outcome is shown as a PR action's is (prActNote)
@@ -32,6 +35,8 @@ type prReview struct {
 	post github.ReviewPost
 	what string // what it is: "comment on acme/widgets#11 · widget.go:12"
 	box  textinput.Model
+	// Enter on an approval: y or n is awaited, the box waiting under it.
+	asking bool
 }
 
 // unsentKey is where a post that failed keeps its text: the same action on
@@ -106,11 +111,22 @@ func (m *model) prReviewStart(k string) (tea.Cmd, bool) {
 
 // prReviewKey is a key while a review action's box is open: it takes every key
 // but Enter, which sends it (only an approval may be empty), and Esc, which
-// drops it.
+// drops it. An approval's Enter asks y/n first.
 func (m model) prReviewKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	sc := m.prScr
 	r := sc.review
 	if isChord(k) { // the box has the keyboard: no chord does anything, nor types its letter
+		return m, nil
+	}
+	if r.asking {
+		switch k {
+		case "y", "Y":
+			sc.review = nil
+			delete(m.prUnsent, unsentKey(r.post))
+			return m, m.postReviewCmd(r.post)
+		case "n", "N", "esc":
+			r.asking = false // the note as it was
+		}
 		return m, nil
 	}
 	m.prActNote, m.prActBad = "", false
@@ -124,6 +140,10 @@ func (m model) prReviewKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		r.post.Body = strings.TrimSpace(r.box.Value())
 		if r.post.Body == "" && r.post.Kind != github.ReviewApprove {
 			m.prActNote, m.prActBad = "type it first, or esc to drop it", true
+			return m, nil
+		}
+		if r.post.Kind == github.ReviewApprove {
+			r.asking = true
 			return m, nil
 		}
 		sc.review = nil
@@ -221,7 +241,7 @@ func (m model) reviewOnLine() bool {
 
 // prReviewBox is the review being written, for a pane width wide: what it is,
 // its text wrapped to a few rows that follow the cursor (fieldRows), its keys
-// and what it said; nothing when none is.
+// and what it said, or an approval's question; nothing when none is.
 func (m model) prReviewBox(width int) []string {
 	if m.prScr == nil || m.prScr.review == nil {
 		return nil
@@ -232,6 +252,9 @@ func (m model) prReviewBox(width int) []string {
 	if r.post.Kind == github.ReviewApprove {
 		send = "approve"
 	}
+	if r.asking {
+		return reviewFrame(approveQuestion(r.post, inner), inner)
+	}
 	rows := []string{ansi.Truncate("\033[1m"+r.what+"\033[0m \033[90m(as you, on GitHub)", inner, "…") + "\033[0m"}
 	val := []rune(r.box.Value())
 	rows = append(rows, fieldRows(r.box.Prompt, val, min(max(r.box.Position(), 0), len(val)), r.box.Placeholder, inner, true)...)
@@ -239,6 +262,27 @@ func (m model) prReviewBox(width int) []string {
 		rows = append(rows, noteLines(m.prActNote, m.prActBad, inner)...)
 	}
 	rows = append(rows, "\033[90m"+ansi.Truncate(hints(keyEnter, send, keyEsc, "drop it"), inner, "…")+"\033[0m")
+	return reviewFrame(rows, inner)
+}
+
+// approveQuestion is what y answers before an approval goes out: the PR, and
+// the note as it will be posted.
+func approveQuestion(p github.ReviewPost, inner int) []string {
+	rows := strings.Split(ansi.Wrap("\033[1mapprove "+prAddress(p.URL)+"?\033[0m \033[90mas you, on GitHub\033[0m", inner, ""), "\n")
+	if p.Body == "" {
+		rows = append(rows, "with no note")
+	} else {
+		note := strings.Split(ansi.Wrap("with the note: "+transcript.CleanText(p.Body), inner, ""), "\n")
+		if len(note) > menuBoxMaxLines {
+			note = append(note[:menuBoxMaxLines-1], ansi.Truncate(note[menuBoxMaxLines-1], inner-2, "")+" …")
+		}
+		rows = append(rows, note...)
+	}
+	return append(carryStyles(rows), "\033[90m"+ansi.Truncate(hints("y", "approve", "n", "back to the note"), inner, "…")+"\033[0m")
+}
+
+// reviewFrame is the box round rows, inner wide.
+func reviewFrame(rows []string, inner int) []string {
 	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(palAccent).
 		Padding(0, 1).Width(inner + 2).Render(strings.Join(rows, "\n"))
 	out := strings.Split(box, "\n")

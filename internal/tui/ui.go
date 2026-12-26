@@ -2323,7 +2323,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.resuming = false
 		switch {
 		case msg.err != nil:
-			m.errorMsg = fmt.Sprintf("Opening a new tab timed out, it may still have opened - check before retrying (%v)", msg.err)
+			m.errorMsg = sessions.TabError(msg.err)
 		case !msg.opened:
 			m.errorMsg = "A background session opens in a new tmux window or iTerm tab: run claude attach " + msg.id
 		}
@@ -2377,7 +2377,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.resuming = false
 		switch {
 		case msg.err != nil:
-			m.errorMsg = fmt.Sprintf("Opening a new tab timed out, it may still have opened - check before retrying (%v)", msg.err)
+			m.errorMsg = sessions.TabError(msg.err)
 		case msg.opened && !msg.fork:
 			// Live before claude writes its session file. Copied, not mutated:
 			// an in-flight live tick may be reading the old map.
@@ -2494,7 +2494,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.live = live
 		switch {
 		case msg.err != nil:
-			m.errorMsg = fmt.Sprintf("Reopened %d, then opening a tab timed out: it may still have opened (%v)", len(msg.opened), msg.err)
+			m.errorMsg = fmt.Sprintf("Reopened %d. %s", len(msg.opened), sessions.TabError(msg.err))
 		case msg.noTabs:
 			m.errorMsg = fmt.Sprintf("Reopened %d: opening the rest needs iTerm or tmux", len(msg.opened))
 		default:

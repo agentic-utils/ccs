@@ -244,6 +244,26 @@ func TestMarkingOnThePRScreen(t *testing.T) {
 	}
 }
 
+// With every marked PR hidden, ^X A marks the ones shown, so the note can't
+// offer it as the way to unmark.
+func TestHiddenMarksNoteIsTrue(t *testing.T) {
+	stubPlan(t)
+	m, _ := key(onRow(t, openPop(batchModel(t)), hubPR), spaceKey)
+	m = listType(m, "another") // hides it, showing one that is ready and unmarked
+	m, _ = chord(m, "m")
+	if m.prBatch != nil || !strings.Contains(m.prActNote, "the filter hides 1 marked PR (r#7)") {
+		t.Fatalf("nothing shown is marked, so nothing merges: %q", m.prActNote)
+	}
+	if strings.Contains(m.prActNote, "^X A") || !strings.Contains(m.prActNote, "Clear the filter to merge or unmark it") {
+		t.Errorf("the way out it names has to work: %q", m.prActNote)
+	}
+	m.linksInput.SetValue("")
+	m, _ = chord(m, "m")
+	if m.prBatch == nil {
+		t.Error("and with the filter cleared, ^X M asks about it")
+	}
+}
+
 func TestMergeKeyWithoutMarksIsAsBefore(t *testing.T) {
 	ran := stubPRAct(t, "MERGED", nil)
 	m := onRow(t, openPop(batchModel(t)), hubPR)

@@ -174,12 +174,26 @@ func (m model) todosQuestion() string {
 		n = fmt.Sprintf("%d open todos", a.open)
 	}
 	what := transcript.Truncate(a.name, 40) + " still has " + n + ", so it's still running."
-	long, short := []string{"l", "close, leave them on its list", keyEsc, "keep it running"}, []string{"l", "leave", keyEsc, "keep"}
+	long, short := []string{"l", "close, leave them on its list", keyEsc, "keep it running"}, []string{"l", "close, leave todos", keyEsc, "keep"}
 	if a.parent != "" {
 		long = []string{"m", "move them to " + transcript.Truncate(a.parent, 30) + " and close", "l", "close, leave them", keyEsc, "keep it running"}
-		short = append([]string{"m", "move"}, short...)
+		short = append([]string{"m", "move and close"}, short...)
 	}
-	return m.questionRow(palAmber, what, hints(long...), hints(short...))
+	keys := hints(long...)
+	if 4+ansi.StringWidth(what)+ansi.StringWidth(keys) > m.width {
+		keys = hints(short...)
+		if ansi.StringWidth(keys)+20 > m.width {
+			short = []string{"l", "close", keyEsc, "keep"}
+			if a.parent != "" {
+				short = append([]string{"m", "move+close"}, short...)
+			}
+			keys = hints(short...)
+		}
+		if 4+ansi.StringWidth(what)+ansi.StringWidth(keys) > m.width {
+			what = transcript.Truncate(a.name, max(1, m.width-6-ansi.StringWidth(keys)-ansi.StringWidth(n))) + ": " + n
+		}
+	}
+	return m.questionRow(palAmber, what, keys, keys)
 }
 
 // applyClosed handles the end of a close or a handover.

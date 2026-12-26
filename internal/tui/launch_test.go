@@ -377,3 +377,13 @@ func TestRestartCodexAndAgyFromTheList(t *testing.T) {
 		t.Errorf("restarted by their whole names: %+v", got)
 	}
 }
+
+func TestNarrowTodoClose(t *testing.T) {
+	for _, parent := range []string{"", "lead"} {
+		m := model{width: 80, askTodos: &todosAsk{name: "coordinator", open: 5, parent: parent}}
+		line := strip2(m.todosQuestion())
+		if !strings.Contains(line, "5 open todos") || !strings.Contains(line, "l close") || !strings.Contains(line, "esc keep") || (parent != "") != strings.Contains(line, "m move and close") {
+			t.Errorf("parent %q: %s", parent, line)
+		}
+	}
+}

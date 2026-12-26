@@ -169,7 +169,9 @@ Usage: ccs [filter] [-- claude-flags...]
        ccs mcp install --claude|--codex|--agy [--print]
                             add the ccs MCP server through the agent's own mcp add;
                             one already named ccs is left as it is
-       ccs stats [--json]   How often you use each ccs feature, and the ones never used;
+       ccs stats [--all] [--json]
+                            How often you use each ccs feature, and how many you never
+                            have (--all lists them);
                             recorded on this machine only (--off / --on, or CCS_NO_STATS=1)
        ccs profile [--pid N | --role tui|watch|mcp|serve] [--kind cpu|heap|trace] [--seconds 30] [--no-wait]
        ccs profile --list [--json]

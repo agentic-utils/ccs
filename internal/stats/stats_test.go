@@ -3,6 +3,7 @@ package stats
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"go/parser"
 	"go/token"
 	"os"
@@ -456,7 +457,15 @@ func TestReport(t *testing.T) {
 		t.Errorf("never used %d, want %d (background features never listed)", len(r.Never), nonBG-3)
 	}
 	var out bytes.Buffer
-	if Run(nil, &out, &out) != 0 || !strings.Contains(out.String(), "tui.pin") || !strings.Contains(out.String(), "Never used since") || !strings.Contains(out.String(), "Background:") {
+	never := fmt.Sprintf("%d features never used since", len(r.Never))
+	if Run(nil, &out, &out) != 0 || !strings.Contains(out.String(), "tui.pin") || !strings.Contains(out.String(), never) || !strings.Contains(out.String(), "ccs stats --all lists them") || !strings.Contains(out.String(), "Background:") {
 		t.Errorf("report:\n%s", out.String())
+	}
+	if strings.Contains(out.String(), r.Never[0].What) {
+		t.Errorf("the ones never used are only counted:\n%s", out.String())
+	}
+	out.Reset()
+	if Run([]string{"--all"}, &out, &out) != 0 || !strings.Contains(out.String(), never) || !strings.Contains(out.String(), r.Never[0].What) || !strings.Contains(out.String(), r.Never[len(r.Never)-1].What) {
+		t.Errorf("--all lists them:\n%s", out.String())
 	}
 }

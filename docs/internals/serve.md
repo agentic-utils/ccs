@@ -50,7 +50,8 @@ read_before: changing ccs serve, its access checks, pages, agent or setup form
   - `home` puts the other sessions under it by triage bucket, never one listed above
   - `away` is a time away still running (`awayFresh`, since the page reloads every 10s), else the last kept. It never claims one (`ClaimAway`): only a use on the Mac ends it
   - `awayPageView`: the first needs-you cards, then `AwayPick` of the works, the rest folded
-- Pages (none asks GitHub: `s.triage` is `SavedTriageRows`, and `/prs` and `/api/prs` pass `savedPRsArgs`, `list_prs` offline; `TestServePagesNeverAskGitHub`): `/` what needs you, then the triage, `/away`, `/session` `read_session` with the pending question and, with `--allow-write`, the forms
+- No page asks GitHub (`TestServePagesNeverAskGitHub`). `/prs` groups the saved board with `github.PRGroup`. `/api/prs` passes `savedPRsArgs` to `list_prs` offline.
+- Pages: `/` what needs you, then the triage, `/away`, `/session` `read_session` with the pending question and, with `--allow-write`, the forms
 - `/prs` `list_prs`
 - JSON under `/api/`.
 - Writes are POSTs to `/act` with the CSRF token (`csrf`, HMAC of the email, a key per process), shown as a confirm page (`describe`) until `confirm=yes`.

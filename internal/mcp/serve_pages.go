@@ -254,7 +254,15 @@ label.field{display:block;margin:14px 0 6px;font-weight:600}
 
 {{define "segments"}}{{range .}}{{if .Code}}<pre>{{.Text}}</pre>{{else}}<p class="p">{{.Text}}</p>{{end}}{{end}}{{end}}
 
-{{define "text"}}{{template "head" .}}<h1>{{.Body.Heading}}</h1><section class="card"><pre class="wrap-text">{{.Body.Text}}</pre></section>{{template "foot"}}{{end}}
+{{define "prs"}}{{template "head" .}}<h1>PRs</h1>
+{{with .Body.Note}}<p class="dim">{{.}}</p>{{end}}
+{{range .Body.Groups}}<h2>{{.Name}} · {{len .Rows}}</h2>
+{{range .Rows}}<article class="card">
+<a href="{{.PR}}" rel="noopener noreferrer" target="_blank">{{.Repo}}#{{.Number}}{{with .Title}} · {{.}}{{end}}</a>
+<div>{{.Info.ShortStatus}}</div>
+{{range .OwnersDetail}}{{if .Session}}<a href="{{$.Base}}/session?id={{.Session}}">{{.Name}}</a>{{else}}{{.Name}}{{end}} {{else}}<span class="dim">No owner</span>{{end}}
+</article>{{end}}{{end}}{{template "foot"}}{{end}}
+
 
 {{define "launch"}}{{template "head" .}}
 <h1>Launch a session</h1>

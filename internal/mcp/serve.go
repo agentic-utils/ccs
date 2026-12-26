@@ -449,7 +449,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /{$}", s.triagePage)
 	mux.HandleFunc("GET /session", s.sessionPage)
 	mux.HandleFunc("GET /away", s.awayPage)
-	mux.HandleFunc("GET /prs", s.textPage("PRs", "list_prs", savedPRsArgs))
+	mux.HandleFunc("GET /prs", s.prsPage)
 	mux.HandleFunc("GET /launch", s.launchPage)
 	mux.HandleFunc("GET /api/triage", s.triageJSON)
 	mux.HandleFunc("GET /api/session", s.sessionJSON)
@@ -696,7 +696,7 @@ func pageTitle(name string) string {
 		return "While you were away"
 	case "session":
 		return "Session"
-	case "text":
+	case "prs":
 		return "PRs"
 	case "launch":
 		return "Launch"
@@ -850,17 +850,6 @@ func (s *server) sessionJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, v)
-}
-
-func (s *server) textPage(title, tool string, args json.RawMessage) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		text, err := serveCall(tool, args, s.loader(r.Context()))
-		if err != nil {
-			s.fail(w, r, http.StatusInternalServerError, err.Error())
-			return
-		}
-		s.render(w, r, "text", map[string]string{"Heading": title, "Text": text})
-	}
 }
 
 // savedPRsArgs is list_prs from ccs watch's saved state only (offline), so

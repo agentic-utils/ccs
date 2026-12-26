@@ -1187,3 +1187,25 @@ func TestDraftDuringPossibleApproval(t *testing.T) {
 		t.Fatalf("tab-only wait: %q", view)
 	}
 }
+
+func TestOtherAgentPendingFeedback(t *testing.T) {
+	for _, kind := range []string{transcript.KindCodex, transcript.KindAgy} {
+		t.Run(kind, func(t *testing.T) {
+			m := chatModel(t)
+			c := transcript.Conversation{Kind: kind, SessionID: "live"}
+			m.pending = map[string]string{"live": "check the build"}
+			m.chatStatus = map[string]sessions.SessionStat{"live": {Status: "busy", Since: time.Now()}}
+			m.sendNote = map[string]string{"live": "✓ Typed into demo"}
+			box := func() string { return strip2(m.chatBox(c, m.chatInput, true, 128)) }
+			if got := box(); strings.Contains(got, "Claude") || strings.Contains(got, "/cmd") || !strings.Contains(got, "!cmd") {
+				t.Errorf("typed: %s", got)
+			}
+			if kind == transcript.KindCodex {
+				m.sendNote["live"] = "✓ Queued for demo with codex queue (as you). " + sessions.CodexQueueTiming
+				if got := box(); !strings.Contains(got, "current turn ends") || strings.Contains(got, "Claude") {
+					t.Errorf("queued: %s", got)
+				}
+			}
+		})
+	}
+}

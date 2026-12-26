@@ -159,14 +159,14 @@ func TestStateSymbolBesideTheTitle(t *testing.T) {
 	}
 
 	// Outside a tree: a spawned session's └ comes before the glyph too, and
-	// the ! stays in the margin before it.
+	// the ! follows the connector.
 	conv := transcript.Conversation{SessionID: "kid", Title: "kid row", LastError: "429", LastTimestamp: time.Now().UTC().Format(time.RFC3339), Messages: []transcript.Message{{Role: "user", Text: "x"}}}
 	k := initialModel(buildItems([]transcript.Conversation{conv}), "", nil)
 	k.width, k.height = 160, 40
 	k.live = map[string]bool{"kid": true}
 	k.chatStatus = map[string]sessions.SessionStat{"kid": {Status: "busy"}}
 	it := listItem{conv: conv, depth: 1}
-	if r := strip2(k.sidebarRow(it, false, 60)[0]); !strings.HasPrefix(r, "!└ ✻ ◐ kid row") {
+	if r := strip2(k.sidebarRow(it, false, 60)[0]); !strings.HasPrefix(r, " └!✻ ◐ kid row") {
 		t.Errorf("sidebar, spawned: %q", r)
 	}
 	if r := strip2(k.sidebarRow(it, false, 60)[1]); !strings.HasPrefix(r, "       ") || strings.HasPrefix(r, "        ") {

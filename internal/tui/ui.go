@@ -5258,7 +5258,7 @@ func greyText(s string) string {
 	return "\033[90m" + s + "\033[0m"
 }
 
-// errMark is the one cell in a row's left margin, before any tree lines: a
+// errMark goes immediately before the agent, after any tree lines: a
 // red ! when the session's last action errored, else a space; plain and
 // coloured. It sits apart from the state's symbol, which goes by the title
 // and, for a session that is stuck, is that red ! itself.
@@ -5540,7 +5540,7 @@ func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 		hits = hitGlyph + fmt.Sprint(m.hitCount(item))
 		colouredHits = "\033[36m" + hits + "\033[0m"
 	}
-	// One cell of margin before the row, a red ! when its last action errored
+	// One cell of margin before the row, a red ! on a root with an error
 	// (errMark), so the glyphs sit under the search's >. Then the tree's
 	// connector (rowConn: │ ├ └ in an orchestrator's tree, └ for a spawned
 	// session), the agent's glyph, the state's symbol and the title, so the
@@ -5548,14 +5548,19 @@ func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 	// row carries the │ down.
 	errMark, colouredErr := m.errMark(conv)
 	blank := " "
-	lead, colouredLead := errMark+blank[1:], colouredErr+blank[1:]
+	lead, colouredLead := errMark, colouredErr
 	conn, greyConn := rowConn(item)
 	mw := ansi.StringWidth(marks)
 	tw := w - len(blank) - ansi.StringWidth(conn) - mw - ansi.StringWidth(hits) - 1
 	title := listTopic(conv, tw)
 	topic := padRight(title, tw)
 	colouredTopic := padRight(paintTitle(title, m.titleColour(item)), tw)
-	marks, colouredMarks = conn+marks, greyText(conn)+colouredMarks
+	if conn != "" {
+		// Use the connector’s trailing space so the tree and titles stay put.
+		lead, colouredLead = blank, blank
+		stem := strings.TrimSuffix(conn, " ")
+		marks, colouredMarks = stem+errMark+marks, greyText(stem)+colouredErr+colouredMarks
+	}
 	todos, prs := m.statusCells(conv, !selected) // the todos keeping it running, and its open PRs
 	stats := strings.TrimSuffix(transcript.FormatAgo(conv.LastTimestamp, time.Now()), " ago")
 	if item.cooling { // it goes behind the closed line once closedCooldown has passed, or once read

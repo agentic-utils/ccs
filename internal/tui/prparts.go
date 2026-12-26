@@ -67,6 +67,9 @@ func (p prPart) view(width int) []string {
 func (m model) prPaneParts(width, rows int) []prPart {
 	sc := m.prScr
 	if sc.sel == "" {
+		if m.needs != nil {
+			return nil // the list already explains an empty screen or filter
+		}
 		return []prPart{fixedPart(" \033[90mno PR selected\033[0m")}
 	}
 	box := m.prReviewBox(width)

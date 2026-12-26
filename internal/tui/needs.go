@@ -564,14 +564,14 @@ func (m model) needsTitle() string {
 			parts = append(parts, countOf(n[g], words[0], words[1]))
 		}
 	}
-	what := "nothing"
+	what := ""
 	if len(parts) > 0 {
-		what = strings.Join(parts, " · ")
+		what = " " + strings.Join(parts, " · ")
 	}
 	if m.prScr.filter.Value() != "" {
 		what += " · " + m.prScreenCount() + " shown"
 	}
-	title := "\033[1mccs · needs you\033[0m " + what + "\033[90m" + m.markedText()
+	title := "\033[1mccs · needs you\033[0m" + what + "\033[90m" + m.markedText()
 	if len(m.board) == 0 && !m.boardWatching {
 		title += " · no PRs here without ccs watch"
 	}

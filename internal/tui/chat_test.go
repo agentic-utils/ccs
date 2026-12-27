@@ -1209,3 +1209,67 @@ func TestOtherAgentPendingFeedback(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexPendingDelivery(t *testing.T) {
+	const id, text = "live", "check the build again"
+	for _, typed := range []bool{true, false} {
+		t.Run(fmt.Sprintf("typed=%t", typed), func(t *testing.T) {
+			m := moveTo(t, chatModel(t), id)
+			i, _ := m.itemAt(id)
+			c := &m.items[i].conv
+			c.Kind = transcript.KindCodex
+			m.chatStatus = make(map[string]sessions.SessionStat)
+			m.chatStatus[id] = sessions.SessionStat{Status: "busy", Since: time.Now().Add(-time.Minute)}
+			m.chatInput.SetValue(text)
+			if m.sendTo(*c) == nil {
+				t.Fatal("could not start send")
+			}
+			note := "✓ Queued for demo with codex queue (as you). " + sessions.CodexQueueTiming
+			if typed {
+				note = "✓ Typed into demo's tmux pane (as you)"
+			}
+			done, _ := m.Update(sendDoneMsg{id: id, note: note, text: text})
+			m = done.(model)
+			if typed {
+				m.sentAt[id] = time.Now().Add(-2 * heldTimeout)
+			}
+			status := func(w int) string { return strip2(strings.Join(m.statusLines(*c, w), "\n")) }
+			for _, w := range []int{128, 47} {
+				line := status(w)
+				if strings.Contains(line, "✗") || strings.Contains(line, "press Enter") || !strings.Contains(line, "queued") {
+					t.Errorf("busy pending at %d: %q", w, line)
+				}
+			}
+			m.chatStatus[id] = sessions.SessionStat{Status: "idle"}
+			if line := status(90); strings.Contains(line, "✗") || strings.Contains(line, "press Enter") || (typed && !strings.Contains(line, "check Codex tab")) {
+				t.Errorf("idle before transcript refresh: %q", line)
+			}
+			c.Messages = append(c.Messages, transcript.Message{Role: "user", Text: text, Ts: time.Now().Add(-time.Hour).Format(time.RFC3339Nano)})
+			m.checkDelivered(id)
+			if m.pending[id] != text {
+				t.Error("an older identical message acknowledged a new send")
+			}
+			c.Messages = append(c.Messages, transcript.Message{Role: "user", Text: text, Ts: time.Now().Format(time.RFC3339Nano)})
+			m.checkDelivered(id)
+			if m.pending[id] != "" || !strings.Contains(status(96), "Delivered") {
+				t.Errorf("fresh confirmation: %q", status(96))
+			}
+		})
+	}
+}
+
+func TestCodexUnsentAfterTyped(t *testing.T) {
+	m := moveTo(t, chatModel(t), "live")
+	c := transcript.Conversation{Kind: transcript.KindCodex, SessionID: "live"}
+	send := func(note string, err error) {
+		m.chatInput.SetValue("please check")
+		_ = m.sendTo(c)
+		next, _ := m.Update(sendDoneMsg{id: "live", note: note, err: err, text: "please check"})
+		m = next.(model)
+	}
+	send("✓ Typed into demo", nil)
+	send("✗ Couldn't queue it for demo", sessions.ErrUnsent)
+	if m.typed["live"] || m.pending["live"] != "" || !m.codexSince["live"].IsZero() || m.chatInput.Value() != "please check" || !strings.Contains(m.sendNote["live"], "✗ Couldn't queue") {
+		t.Fatalf("real failure after typed send: %q, draft %q", m.sendNote["live"], m.chatInput.Value())
+	}
+}

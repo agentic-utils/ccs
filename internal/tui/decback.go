@@ -180,12 +180,8 @@ func (m *model) sendItBack() tea.Cmd {
 		to.Session = name
 	}
 	pid, verified := m.livePIDs[id], !m.unverified[id]
-	if m.pending == nil {
-		m.pending = make(map[string]string)
-	}
-	m.pending[id] = wire
-	delete(m.sendNote, id)
-	m.sending, b.sending = true, true
+	m.beginSend(id, conv.Kind, wire)
+	b.sending = true
 	stats.Record("tui.decision_back", stats.Key)
 	return func() (msg tea.Msg) {
 		done := backDoneMsg{id: id, name: name, wire: wire}

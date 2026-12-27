@@ -497,6 +497,89 @@ func TestInboxWaitsForCodexInput(t *testing.T) {
 	}
 }
 
+func TestReapRecordsBusyInboxBeforeRotation(t *testing.T) {
+	closed := stubReap(t)
+	msgTest(t, sessions.Caller{}, nil)
+	dir := t.TempDir()
+	old := transcript.CodexHome
+	transcript.CodexHome = func() string { return dir }
+	t.Cleanup(func() { transcript.CodexHome = old })
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	parent := TriageRow{Session: "owner", Name: "lead", Kind: "claude", Status: "idle", Bucket: BucketIdle}
+	rows := []TriageRow{parent}
+	var entries []storedMsg
+	var paths []string
+	for i, word := range []string{"accepted", "uncertain", "wrong", "duplicate"} {
+		r := idleRow(word)
+		r.Kind, r.Status, r.Bucket, r.PID = "codex", "busy", BucketWorking, 201+i
+		r.Session = fmt.Sprintf("00000000-0000-0000-0000-%012d", 871+i)
+		rows = append(rows, r)
+		path := filepath.Join(dir, "sessions", "2026", "12", "20", "rollout-2026-12-20-"+r.Session+".jsonl")
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, path)
+		text := "do the work"
+		msg := storedMsg{ID: "m-" + word, At: now.Add(-time.Second), To: msgParty{ID: r.Session, Name: r.Name, Kind: "codex"}, Pushed: "codex queue", QueueDigest: transcript.CodexInputDigest(text)}
+		if word == "uncertain" {
+			msg.Pushed = ""
+			msg.QueueUncertain = true
+		}
+		entries = append(entries, msg)
+		if word == "duplicate" {
+			msg.ID = "m-second"
+			entries = append(entries, msg)
+		}
+		if word == "wrong" {
+			text += " on something else"
+		}
+		ts := now.Format(time.RFC3339Nano)
+		data := fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"cwd":"/work"}}
+{"timestamp":%q,"type":"event_msg","payload":{"type":"user_message","message":%q}}
+{"timestamp":%q,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":%q}]}}
+`, r.Session, ts, text, ts, text)
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stubReapParents(t, parent, rows[1:]...)
+	if err := withMessages(func(s *msgStore) bool { s.Messages = entries; return true }); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		started := reapIdle(rows, DefaultReapAfter, now)
+		DrainReaps()
+		if len(started) != 0 || len(*closed) != 0 {
+			t.Fatal("busy session closed")
+		}
+	}
+	seen, err := readInbox()
+	if err != nil || len(seen.Messages) != len(entries) {
+		t.Fatalf("inbox: %v", err)
+	}
+	for _, msg := range seen.Messages {
+		want := msg.ID != "m-wrong" && msg.ID != "m-second"
+		if msg.QueueArrived.IsZero() == want || !msg.Read.IsZero() {
+			t.Errorf("%s: arrival %v, read %v", msg.ID, msg.QueueArrived, msg.Read)
+		}
+	}
+	// Only a new segment is visible when the workers become eligible.
+	for i, path := range paths {
+		rows[i+1].Status, rows[i+1].Bucket = "idle", BucketIdle
+		data := fmt.Sprintf("{\"type\":\"session_meta\",\"payload\":{\"id\":%q,\"cwd\":\"/work\"}}\n", rows[i+1].Session)
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := newReapContext(rows)
+	for i, r := range rows[1:] {
+		why := reapStartBlock(r, c, DefaultReapAfter)
+		if i < 2 && why != "" || i >= 2 && !strings.Contains(why, "queued Codex message") {
+			t.Errorf("%s after rotation: %q", r.Name, why)
+		}
+	}
+}
+
 func TestReadOlderQueuedMessage(t *testing.T) {
 	me := sessions.Caller{ID: "th", Kind: "codex", Name: "worker"}
 	msgTest(t, me, nil)

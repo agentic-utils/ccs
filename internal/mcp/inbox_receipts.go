@@ -15,6 +15,18 @@ func (m storedMsg) queuedInput() bool {
 	return len(m.QueueDigest) > 0 && (m.Pushed == "codex queue" || m.QueueUncertain)
 }
 
+// Only look for receipts on threads with an outstanding send. The
+// caller indexes the shared inbox once, even with many live workers.
+func (s msgStore) pendingCodexRecipients() map[string]bool {
+	pending := make(map[string]bool)
+	for _, m := range s.Messages {
+		if m.queuedInput() && m.QueueArrived.IsZero() && m.Read.IsZero() && time.Since(m.At) < msgKeep {
+			pending[m.To.ID] = true
+		}
+	}
+	return pending
+}
+
 // A receipt survives the next Codex rollout, independently of whether
 // the recipient has explicitly read the message. Reserve confirmed
 // inputs before matching outstanding sends, including identical notices.

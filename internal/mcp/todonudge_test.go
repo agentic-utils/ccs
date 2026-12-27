@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/transcript"
@@ -203,5 +204,60 @@ func TestNudgeTodosBacksOffOnAPIErrors(t *testing.T) {
 	}
 	if got := todoNudgeWait(good, todoNudgeRec{ErrNudges: 5}); got != todoNudgeEvery {
 		t.Errorf("no API error, the usual hour: %s", got)
+	}
+}
+
+func TestTodoCodexQueueOutcomes(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		err   error
+		event string
+		retry bool
+	}{
+		{"timeout", proc.ErrTimedOut, "session_nudge_unconfirmed", false},
+		{"uncertain", sessions.ErrQueueUnconfirmed, "session_nudge_unconfirmed", false},
+		{"refused", errors.New("not queued"), "session_nudge_failed", true},
+		{"accepted", nil, "session_nudged", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			who := sessions.Caller{Name: "worker", ID: "thread-1", Kind: transcript.KindCodex}
+			listSetup(t, who, true)
+			msgTest(t, who, nil)
+			dir := t.TempDir()
+			oldPath, oldQueue, oldSend := todoNudgesPath, sessions.CodexQueue, sendTodoNudge
+			sendTodoNudge = realSendTodoNudge
+			t.Cleanup(func() { sendTodoNudge = oldSend })
+			t.Cleanup(func() { todoNudgesPath, sessions.CodexQueue = oldPath, oldQueue })
+			todoNudgesPath = func() string { return filepath.Join(dir, "nudges.json") }
+			calls := 0
+			sessions.CodexQueue = func(id, body string) error {
+				if id != who.ID || !strings.Contains(body, "check results") {
+					t.Fatal("missing todo or wrong recipient")
+				}
+				calls++
+				return tc.err
+			}
+			at := time.Now()
+			sessions.AddItem(sessions.ListActor{Name: who.Name, ID: who.ID}, sessions.ListOwner{Name: who.Name, ID: who.ID}, "check results", "", "", at)
+			rows := []TriageRow{{Name: who.Name, Session: who.ID, Kind: who.Kind, Bucket: BucketStalled, TodosOpen: 1}}
+			got := nudgeTodos(rows, at)
+			if len(got) != 1 || got[0].(SessionEvent).Event != tc.event || (got[0].(SessionEvent).Error != "") != (tc.err != nil) {
+				t.Errorf("first event %+v", got)
+			}
+			nudgeTodos(rows, at.Add(todoNudgeRetry+time.Minute))
+			want := 1
+			if tc.retry {
+				want++
+			}
+			if calls != want {
+				t.Errorf("after 16 minutes got %d requests, want %d", calls, want)
+			}
+			if !tc.retry {
+				nudgeTodos(rows, at.Add(todoNudgeEvery+time.Minute))
+				if calls != 2 {
+					t.Errorf("ordinary hourly reminder: %d requests", calls)
+				}
+			}
+		})
 	}
 }

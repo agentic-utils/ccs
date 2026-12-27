@@ -37,6 +37,7 @@ func TestEventCleanup(t *testing.T) {
 	done := make(chan struct{})
 	err = withEvents(first, func(b *eventBook) error {
 		b.Renewed = time.Now().Add(-time.Hour)
+		b.Subs[0].Retry = deferEvent(nil, "digest", "merged")
 		go func() { defer close(done); sessions.FinishPRs(map[string]string{target: "merged"}, time.Now()) }()
 		return nil
 	})
@@ -48,6 +49,12 @@ func TestEventCleanup(t *testing.T) {
 		if err := withEvents(id, func(b *eventBook) error {
 			if len(b.Subs) != 2 || b.Subs[0].Target != sampleTarget || b.Subs[1].Offset != 42 || len(b.Pending) != 1 {
 				t.Fatalf("cleanup %+v", b)
+			}
+			if id == first {
+				if readyTerminal(b) >= 0 || b.Pending[0].Retry == nil || b.Pending[0].Retry.Key != "digest" {
+					t.Fatalf("cleanup forgot unconfirmed queue: %+v", b.Pending)
+				}
+				b.Pending[0].Retry.After = time.Now().Add(-time.Second)
 			}
 			if deliverTerminal(b, func(string) error { return errors.New("retry") }) == nil || len(b.Pending) != 1 {
 				t.Fatal("lost notice")

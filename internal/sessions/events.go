@@ -18,7 +18,17 @@ import (
 
 var EventSlack = regexp.MustCompile(`^C[A-Z0-9]{2,30}:[0-9]{9,11}\.[0-9]{6}$`)
 
+// EventRetry survives a restart if Codex may already have queued this
+// event. Key is a digest, never the original event or message.
+type EventRetry struct {
+	Key      string
+	Terminal string `json:",omitempty"`
+	After    time.Time
+	Delay    time.Duration
+}
+
 type EventCursor struct {
+	Retry     *EventRetry `json:",omitempty"`
 	Target    string
 	Since     time.Time
 	Offset    int64
@@ -171,6 +181,7 @@ func RegisterThreads(id string, b *EventBook) error {
 
 // TerminalNotice survives removal from polling until the owner accepts delivery.
 type TerminalNotice struct {
+	Retry     *EventRetry `json:",omitempty"`
 	PR, Event string
 	At        time.Time
 }
@@ -229,7 +240,11 @@ func FinishPRs(ended map[string]string, now time.Time) {
 					continue
 				}
 				if now.Sub(b.Renewed) < 72*time.Hour {
-					b.Pending = append(b.Pending, TerminalNotice{PR: c.Target, Event: kind, At: now})
+					n := TerminalNotice{PR: c.Target, Event: kind, At: now}
+					if c.Retry != nil && c.Retry.Terminal == kind {
+						n.Retry = c.Retry
+					}
+					b.Pending = append(b.Pending, n)
 				}
 			}
 			if len(keep) != len(b.Subs) {

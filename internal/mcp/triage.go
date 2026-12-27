@@ -387,6 +387,14 @@ func classify(r SessionRow, t TriageRow, said string, scheds []transcript.Schedu
 			return BucketWaitingOnUser, "waits on you: " + m
 		}
 		saysExt = matched(waitsExternal, said, 160)
+	} else {
+		// "All done. Nothing for you to do." contains no external wait.
+		// Require the entire remainder to be an explicit finish. Extra
+		// details may name work ("CI is running") or a dependency.
+		rest := strings.Trim(notForYou.ReplaceAllString(said, ""), " \t\r\n.!*")
+		if rest != "" && saysFinished.FindString(rest) == rest {
+			saysExt = ""
+		}
 	}
 	var ready, waiting, fix []string
 	for _, p := range t.OpenPRs {

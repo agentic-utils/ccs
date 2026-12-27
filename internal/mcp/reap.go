@@ -31,7 +31,7 @@ const DefaultReapAfter = 10 * time.Minute
 // claims.
 type reapContext struct {
 	runningKids map[string]int  // parent name to its running children
-	busyCodex   map[string]bool // names of Codex sessions still on a turn
+	busyCodex   map[string]bool // Codex names, true if on a turn or reserved this scan
 	hadKids     map[string]bool // parent names and ids with a launch-parents record, closed children included
 	teammates   map[string]int  // session id to its running teammate processes
 	orchID      string
@@ -51,8 +51,8 @@ func newReapContext(rows []TriageRow) reapContext {
 	}
 	names := map[string]string{}
 	for _, r := range rows {
-		if r.Kind == transcript.KindCodex && r.Status == "busy" && r.Name != "" {
-			c.busyCodex[r.Name] = true
+		if r.Kind == transcript.KindCodex && r.Name != "" {
+			c.busyCodex[r.Name] = c.busyCodex[r.Name] || r.Status == "busy"
 		}
 		if r.Parent != "" {
 			c.runningKids[r.Parent]++
@@ -311,10 +311,11 @@ var reapClose = func(name, id, why string) (string, error) {
 const reapRetry = time.Hour
 
 var (
-	reapMu     sync.Mutex
-	reapBusy   = map[string]bool{}      // session ids being closed now
-	reapFailed = map[string]time.Time{} // session ids whose close failed, when
-	reapWG     sync.WaitGroup
+	reapMu      sync.Mutex
+	reapBusy    = map[string]bool{}      // session ids being closed now
+	reapParents = map[string]bool{}      // Codex parents with a handover in progress
+	reapFailed  = map[string]time.Time{} // session ids whose close failed, when
+	reapWG      sync.WaitGroup
 )
 
 // reapIdle starts a close, in the background, of each row the rule allows
@@ -331,12 +332,20 @@ func reapIdle(rows []TriageRow, after time.Duration, now time.Time) []string {
 		if reapStartBlock(r, c, after) != "" {
 			continue
 		}
+		// Only one child can rely on this observation of an idle Codex
+		// parent. Its handover may start the parent's next turn, leaving
+		// a sibling queued until after the receipt deadline.
+		_, codexParent := c.busyCodex[r.Parent]
 		reapMu.Lock()
-		if reapBusy[r.Session] || now.Sub(reapFailed[r.Session]) < reapRetry {
+		if reapBusy[r.Session] || reapParents[r.Parent] || now.Sub(reapFailed[r.Session]) < reapRetry {
 			reapMu.Unlock()
 			continue
 		}
 		reapBusy[r.Session] = true
+		if codexParent {
+			reapParents[r.Parent] = true // across overlapping scans
+			c.busyCodex[r.Parent] = true // rest of this scan, even if the close finishes
+		}
 		reapMu.Unlock()
 		started = append(started, r.Name)
 		why := fmt.Sprintf("ccs watch is closing this session because it has sat idle for %s with nothing open (no open todos, PRs, Slack threads, tasks or wake-ups).", r.Idle)
@@ -354,6 +363,9 @@ func reapIdle(rows []TriageRow, after time.Duration, now time.Time) []string {
 			ev := SessionEvent{At: time.Now().UTC().Format(time.RFC3339), Event: "session_reaped", Session: r.Name, SessionID: r.Session, Kind: r.Kind, Cwd: r.Cwd, Parent: r.Parent, Reason: r.Reason, Idle: r.Idle, IdleSeconds: r.IdleSeconds}
 			reapMu.Lock()
 			delete(reapBusy, r.Session)
+			if codexParent {
+				delete(reapParents, r.Parent)
+			}
 			if err != nil {
 				reapFailed[r.Session] = time.Now()
 			}

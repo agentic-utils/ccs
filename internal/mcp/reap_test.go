@@ -21,7 +21,7 @@ func stubReap(t *testing.T) (closed *[]string) {
 	oldTop, oldPin, oldThreads, oldClose, oldMates := reportTopID, pinnedSessions, threadClaims, reapClose, teammateProcs
 	teammateProcs = func() map[string]int { return map[string]int{} }
 	reapMu.Lock()
-	reapBusy, reapFailed = map[string]bool{}, map[string]time.Time{}
+	reapBusy, reapFailed, reapParents = map[string]bool{}, map[string]time.Time{}, map[string]bool{}
 	reapMu.Unlock()
 	var got []string
 	reportTopID = func() (string, string) { return "id-orch", "orch" }
@@ -86,6 +86,37 @@ func TestReapWaitsForCodexParentTurn(t *testing.T) {
 	DrainReaps()
 	if len(started) != 1 || started[0] != child.Name || len(*closed) != 1 {
 		t.Fatalf("next pass missed the worker: %v, closed %v", started, *closed)
+	}
+}
+
+func TestReapOneHandoverAtATimePerCodexParent(t *testing.T) {
+	stubReap(t)
+	t.Cleanup(func() { os.Remove(github.PREventsPath()) })
+	wait := make(chan struct{})
+	reapClose = func(name, id, why string) (string, error) {
+		<-wait
+		if name == "a" {
+			return "", errors.New("receipt pending")
+		}
+		return "closed " + name, nil
+	}
+	lead := TriageRow{Name: "lead", Session: "id-lead", Kind: "codex", Status: "idle", Bucket: BucketIdle}
+	other := TriageRow{Name: "other", Session: "id-other", Kind: "codex", Status: "idle", Bucket: BucketIdle}
+	a, b, c := idleRow("a"), idleRow("b"), idleRow("c")
+	c.Parent = other.Name
+	now := time.Now()
+	first := reapIdle([]TriageRow{a, b, c, lead, other}, DefaultReapAfter, now)
+	overlap := reapIdle([]TriageRow{idleRow("d"), lead}, DefaultReapAfter, now.Add(time.Second))
+	close(wait)
+	DrainReaps()
+	if strings.Join(first, ",") != "a,c" || len(overlap) > 0 {
+		t.Fatalf("expected one handover per Codex parent while closes are pending, got %v then %v", first, overlap)
+	}
+	// Failure holds only that child. A sibling may use the next idle scan.
+	next := reapIdle([]TriageRow{a, b, lead}, DefaultReapAfter, now.Add(2*time.Second))
+	DrainReaps()
+	if len(next) != 1 || next[0] != "b" {
+		t.Fatalf("expected the deferred sibling next, got %v", next)
 	}
 }
 

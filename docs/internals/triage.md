@@ -46,7 +46,7 @@ read_before: changing how a session is judged busy, idle, stalled or done, reapi
 - with a ReapAfter (`--reap-after`, 10m; 0 with `--no-reap`) `reapIdle` (`internal/mcp/reap.go`) starts, in the background (`reapWG`; `DrainReaps` is `github.SessionTickDrain`, run before `ccs watch --once` exits), `reapClose` (`sessions.Close` with its `Why`)
   - for each row `reapBlock` allows, which must be all of: Claude or Codex (reapCodex requires a fresh completed handover and rechecks before signalling)
   - with a recorded parent (a session the user started is never reaped)
-  - `reapStartBlock` defers a handover while its Codex parent is busy. The next scan checks again without the failed-close delay. Once the handover starts, `reapBlock` still checks the child. The parent may be busy processing the receipt.
+  - `reapStartBlock` defers a handover while its Codex parent is busy. Only one child per idle Codex parent begins a handover per scan, and `reapParents` reserves the parent until that attempt finishes. The next scan checks again without the failed-close delay. Once the handover starts, `reapBlock` still checks the child. The parent may be busy processing the receipt.
   - not the orchestrator (`reportTopID`), not an orchestrator of its own (see 1), not pinned (`pinnedSessions`, the marks file's `pinned`)
   - in bucket idle, stalled or done, with no open todos, no open PR, no tasks, subagents or schedules, no teammate process (see 2)
   - no running children (rows naming it as `Parent`), idle at least ReapAfter, and no Slack thread claim (`threadClaims`, `github.ThreadsOf`)

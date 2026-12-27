@@ -49,6 +49,7 @@ type TriagePR struct {
 // TriageRow is one running session as triage sees it.
 type TriageRow struct {
 	Name            string `json:"name"`
+	copies          bool   // multiple running processes share this session
 	listsUnreadable bool   // an incomplete task count must never authorise a close
 	oneShot         bool   // a one-shot run, Parent the session that started it: it ends by itself, so it is never closed, nor counted in its parent's tree
 	Session         string `json:"session"`
@@ -262,7 +263,7 @@ func shortAgo(d time.Duration) string {
 // watcher state says).
 func triageOf(conv transcript.Conversation, l sessions.LiveSession, prs []github.PRRow, wait *waitMark, now time.Time, stallAfter time.Duration) TriageRow {
 	r := sessionRow(conv, l, true, now)
-	t := TriageRow{Name: r.Name, Session: r.Session, Kind: r.Kind, Cwd: r.Cwd, PID: r.PID, Status: r.Status, Tasks: r.Tasks, Subagents: r.Subagents}
+	t := TriageRow{Name: r.Name, Session: r.Session, Kind: r.Kind, Cwd: r.Cwd, PID: r.PID, Status: r.Status, Tasks: r.Tasks, Subagents: r.Subagents, copies: len(l.Copies) > 0}
 	if n := transcript.LastSaid(conv.Messages); n >= 0 {
 		t.LastSaid = cut(strings.Join(strings.Fields(transcript.CleanText(transcript.StripArtifactNotice(conv.Messages[n].Text))), " "), 300)
 	}

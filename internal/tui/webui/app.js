@@ -277,14 +277,20 @@
   const partLines = new Map();
   const reader = crypto.randomUUID().slice(0, 16);
   let scrollNo = 0, paneQueue = Promise.resolve();
-  function paneEvent(data) {
+  function paneEvent(data, failed) {
     const path = "/pane?" + sizes();
-    paneQueue = paneQueue.then(() => post(path, data)).catch(showErr);
+    paneQueue = paneQueue.then(() => post(path, data)).catch(e => {
+      failed?.();
+      showErr(e);
+    });
   }
   function drawSections(screen) {
     screenFoot.hidden = !screen;
     sections.hidden = !screen || !!screen.session;
     list.setAttribute("aria-label", screen?.needs ? "needs you" : screen ? "pull requests" : "sessions");
+    if (sections.hidden) {
+      for (const el of sections.children) el.pendingScroll = null;
+    }
     if (!screen) return;
     lines(screenFoot, screen.foot);
     const lh = parseFloat(getComputedStyle(sections).lineHeight);
@@ -300,17 +306,26 @@
       el.style.height = (lh * p.rows) + "px";
       el.className = p.name ? "scrollPart" : "";
       lines(el, rows.map(l => l || " "));
-      if (el.part !== p.name || screen.by !== reader || screen.n >= (el.pending || 0)) {
+      // Ignore earlier snapshots only while this reader is scrolling
+      // the same section. A new focus or another reader's newer scroll
+      // takes precedence. Element.part is a native DOMTokenList.
+      const waiting = el.pendingScroll;
+      if (!waiting || waiting.part !== p.name || waiting.focus !== screen.focus ||
+          (screen.by === reader ? screen.n >= waiting.n :
+            screen.by !== waiting.by || screen.n !== waiting.previous)) {
+        el.pendingScroll = null;
         el.scrollTop = lh * p.at;
         el.lastAt = Math.round(el.scrollTop / lh);
       }
-      el.part = p.name;
       el.onscroll = () => {
         const at = Math.round(el.scrollTop / lh);
-        if (!p.name || at === el.lastAt) return;
+        if (sections.hidden || !p.name || at === el.lastAt) return;
         el.lastAt = at;
-        el.pending = ++scrollNo;
-        paneEvent({do:"scroll", focus:screen.focus, part:p.name, at, by:reader, n:scrollNo});
+        const n = ++scrollNo;
+        el.pendingScroll = {part:p.name, focus:screen.focus, by:screen.by, previous:screen.n, n};
+        paneEvent({do:"scroll", focus:screen.focus, part:p.name, at, by:reader, n}, () => {
+          if (el.pendingScroll?.n === n) el.pendingScroll = null;
+        });
       };
       el.onclick = e => {
         if (!getSelection().isCollapsed || e.target.closest("a")) return;

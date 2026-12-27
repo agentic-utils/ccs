@@ -16,6 +16,9 @@ function page() {
     style = {};
     dataset = {};
     handlers = {};
+    // HTML elements expose part as a DOMTokenList even after string assignment.
+    get part() { return this.partList ||= {}; }
+    set part(value) { this.part.value = value; }
     value = "";
     textContent = "";
     clientHeight = 800;
@@ -72,7 +75,7 @@ function page() {
     recovery: () => elements.recovery,
     copies: () => (elements.recovered?.children || []).map(row => [row.textContent, row.children[0].value]),
     box, err, requests, form:elements.boxform, focused: () => document.activeElement === box,
-    pin: elements.pin, jump: elements.jump,
+    pin: elements.pin, jump: elements.jump, sections: elements.sections,
     drop(...files) { document.fire("drop", {dataTransfer:{types:["Files"], files}}); },
     show(sel, boxText, boxFocus = true, extra = {}) {
       const data = {sel, boxText, box:true, boxFocus, rows:[], focus:"list:"+sel,...extra};
@@ -87,6 +90,98 @@ function page() {
     tick() { const pending = [...timers]; timers.clear(); pending.forEach(f => f()); }
   };
 }
+
+function showDiff(p, focus, at, n) {
+  const part = {name: "diff", at, rows: 10, cur: -1, lines: Array(80).fill("line")};
+  p.show("PR", "", false, {box: false, screen: {focus, by: "synthetic-reader", n, parts: [part]}});
+  return p.sections.children[0];
+}
+
+test("a scroll ignored while reviewing cannot pin the diff after Escape and g", async () => {
+  const p = page();
+  const el = showDiff(p, "reader", 0, 0);
+  el.scrollTop = 170;
+  el.onscroll();
+  await settle();
+  p.requests[0].resolve({ok: true, status: 204});
+  await settle();
+  showDiff(p, "reader", 10, 1);
+  showDiff(p, "review", 10, 1);
+  el.scrollTop = 510;
+  el.onscroll();
+  await settle();
+  // A covered scroll is a no-op even when the HTTP post succeeds.
+  p.requests[1]?.resolve({ok: true, status: 204});
+  await settle();
+  showDiff(p, "reader", 10, 1);
+  showDiff(p, "reader", 0, 1);
+  assert.equal(el.scrollTop, 0);
+});
+
+test("a stale scroll cannot carry into the same part of a different PR", () => {
+  const p = page();
+  const el = showDiff(p, "first", 0, 0);
+  el.scrollTop = 170;
+  el.onscroll();
+  showDiff(p, "first", 0, 0);
+  assert.equal(el.scrollTop, 170, "earlier snapshots must not undo an ongoing scroll");
+  showDiff(p, "second", 0, 0);
+  assert.equal(el.scrollTop, 0);
+});
+
+test("failed scroll releases only its own pending position", async () => {
+  const p = page();
+  const el = showDiff(p, "same", 0, 0);
+  el.scrollTop = 170;
+  el.onscroll();
+  el.scrollTop = 340;
+  el.onscroll();
+  await settle();
+  p.requests[0].reject(new Error("offline"));
+  await settle();
+  showDiff(p, "same", 0, 0);
+  assert.equal(el.scrollTop, 340);
+  p.requests[1].reject(new Error("offline"));
+  await settle();
+  showDiff(p, "same", 0, 0);
+  assert.equal(el.scrollTop, 0);
+});
+
+test("keep the first scroll pending until this reader gets its own acknowledgement", () => {
+  const p = page();
+  const part = {name: "diff", at: 0, rows: 12, cur: -1, lines: Array(120).fill("line")};
+  const show = (by, n) => p.show("PR", "", false, {box: false, screen: {focus: "same", by, n, parts: [part]}});
+  show();
+  const el = p.sections.children[0];
+  el.scrollTop = 170;
+  el.onscroll();
+  show();
+  assert.equal(el.scrollTop, 170);
+  show("other", 5);
+  assert.equal(el.scrollTop, 0);
+  el.scrollTop = 340;
+  el.onscroll();
+  show("other", 5);
+  assert.equal(el.scrollTop, 340);
+  show("synthetic-reader", 2);
+  assert.equal(el.scrollTop, 0);
+});
+
+test("a hidden PR section cannot pin the next visit or send stale scrolls", async () => {
+  const p = page();
+  const el = showDiff(p, "reader", 0, 0);
+  el.scrollTop = 170;
+  el.onscroll();
+  await settle();
+  p.show("chat", "");
+  el.scrollTop = 340;
+  el.onscroll();
+  p.requests[0].resolve(new Response(null, {status: 204}));
+  await settle();
+  showDiff(p, "reader", 0, 0);
+  assert.equal(el.scrollTop, 0);
+  assert.equal(p.requests.length, 1);
+});
 
 test("PR tabs stay clear of chat overlays, even if the hidden conversation scrolls", () => {
   const p = page();

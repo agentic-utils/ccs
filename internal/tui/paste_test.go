@@ -214,14 +214,14 @@ func TestCtrlVClipboard(t *testing.T) {
 	os.MkdirAll(pastedDir(), 0o700)
 	writePNG(t, path)
 	clipboardImage = func() (string, error) { return path, nil }
-	r, _ := m.Update(clipImageCmd())
+	r, _ := m.Update(m.clipImageCmd()())
 	m = r.(model)
 	if m.chatInput.Value() != "[Image #1] " || !m.chatFocus {
 		t.Errorf("box %q", m.chatInput.Value())
 	}
 	// With no image there, ^V is the usual text paste.
 	clipboardImage = func() (string, error) { return "", nil }
-	if _, then := m.Update(clipImageCmd()); then == nil {
+	if _, then := m.Update(m.clipImageCmd()()); then == nil {
 		t.Error("should fall back to a text paste")
 	}
 }
@@ -246,5 +246,53 @@ func TestImageNoteReachesSocketAndClearsPending(t *testing.T) {
 	plain = strip2(strings.Join(buildPreviewLines(typed, "", 80), "\n"))
 	if strings.Contains(plain, "/p/a.png") {
 		t.Errorf("a typed one hides it too:\n%s", plain)
+	}
+}
+
+func TestCtrlVRetainsItsTarget(t *testing.T) {
+	for _, kind := range []string{"image", "text", "popup"} {
+		t.Run(kind, func(t *testing.T) {
+			old := clipboardImage
+			t.Cleanup(func() { clipboardImage = old })
+			m := moveTo(t, chatModel(t), "live")
+			m.live["idle"] = true
+			path := ""
+			if kind != "text" {
+				path = filepath.Join(t.TempDir(), "clip.png")
+				writePNG(t, path)
+			}
+			clipboardImage = func() (string, error) { return path, nil }
+			m, cmd := key(m, tea.KeyMsg{Type: tea.KeyCtrlV})
+			if cmd == nil {
+				t.Fatal("no clipboard read")
+			}
+			if kind == "popup" {
+				m.helpOpen = true
+			} else {
+				m = moveTo(t, m, "idle")
+			}
+			m.chatInput.SetValue("draft")
+			res, next := m.Update(cmd())
+			m = res.(model)
+			if next != nil || len(m.pasted) != 0 || m.chatInput.Value() != "draft" || m.errorMsg == "" {
+				t.Fatalf("misdirected %s paste: draft %q, further command %t, error %q", kind, m.chatInput.Value(), next != nil, m.errorMsg)
+			}
+			if path != "" {
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Fatalf("unused image remains: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestCtrlVTextFallbackAlsoChecksFocus(t *testing.T) {
+	m := moveTo(t, chatModel(t), "live")
+	target := m.pasteTarget()
+	m.chatFocus = false
+	res, _ := m.Update(clipTextMsg{target: target, text: paste("private draft")})
+	m = res.(model)
+	if m.errorMsg != pasteMoved || m.textInput.Value() != "" || m.chatInput.Value() != "" {
+		t.Fatalf("text went to the wrong input: %q %q %q", m.errorMsg, m.textInput.Value(), m.chatInput.Value())
 	}
 }

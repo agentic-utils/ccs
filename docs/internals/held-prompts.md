@@ -26,7 +26,7 @@ read_before: changing how a permission prompt or question is held, drawn or answ
         - `tabGrace` before it's first seen
         - a session missing from a scan is unknown and kept, dropped only when its last-seen claude pid has exited or now runs another process (a different start time, `heldPrompt.start`, `sameProcess`, `procStart`) (`heldPrompt.pid`, `pidAlive`)
         - a drop closes `heldPrompt.drop` once (`letGoNow`), so a release or timeout waiting on it wakes
-        - and `answeredInTab` re-checks just before an answer is sent, and again right after it is taken from the book
+        - `answerPrompt` checks for a tab answer and an ended or replaced session before taking the prompt and again before sending a decision. The terminal and phone use the same checks.
         - there is no T: the old "mac" choice is still accepted from older clients as a no-op release
     - tests stub `claimHold`
 - Listed through `heldPrompts` (see 1): a waiting question with no held copy is drawn read-only with a status line saying why (`notHeldWhy`: Codex or agy, the permission hook not installed (`permHookOff`, from `permissionHook` in hooks.go), waiting past the timeout the settings give the hook (see 2), nothing holding questions, else `hookCallWhy` from the hook's own record of its last call for the session (see 3)

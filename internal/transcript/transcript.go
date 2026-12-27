@@ -2335,6 +2335,19 @@ func markupPrompt(text string) bool {
 // ParseCodexFile parses one rollout, with the cutoff, size limit and cache
 // parseConversationFile applies to Claude's transcripts.
 func ParseCodexFile(path string, cutoff time.Time, maxSize int64) (*Conversation, error) {
+	return visibleCodex(parseCodexWithInputs(path, cutoff, maxSize))
+}
+
+// A raw user_message can precede the first displayable message. Keep
+// its receipt in the cache without adding an empty conversation row.
+func visibleCodex(c *Conversation, err error) (*Conversation, error) {
+	if c != nil && len(c.Messages) == 0 {
+		return nil, err
+	}
+	return c, err
+}
+
+func parseCodexWithInputs(path string, cutoff time.Time, maxSize int64) (*Conversation, error) {
 	readAt := time.Now()
 	info, err := os.Stat(path)
 	if err != nil {
@@ -2354,7 +2367,7 @@ func ParseCodexFile(path string, cutoff time.Time, maxSize int64) (*Conversation
 		c.ReadAt = readAt
 		return &c, nil
 	}
-	conv, err := parseCodexUncached(path, info)
+	conv, err := scanCodexRollout(path, info)
 	if conv != nil {
 		conv.ReadAt = readAt
 	}
@@ -2383,6 +2396,10 @@ type codexUsage struct {
 }
 
 func parseCodexUncached(path string, info os.FileInfo) (*Conversation, error) {
+	return visibleCodex(scanCodexRollout(path, info))
+}
+
+func scanCodexRollout(path string, info os.FileInfo) (*Conversation, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -2520,8 +2537,11 @@ func parseCodexUncached(path string, info os.FileInfo) (*Conversation, error) {
 	if err := sc.Err(); err != nil {
 		return nil, fmt.Errorf("reading %s: %w", path, err)
 	}
-	if conv.SessionID == "" || len(conv.Messages) == 0 {
+	if conv.SessionID == "" || len(conv.Messages) == 0 && len(conv.codexInputs) == 0 {
 		return nil, nil
+	}
+	if len(conv.Messages) == 0 {
+		return conv, nil
 	}
 	if name := CodexLaunchName(meta); name != "" {
 		conv.Title, conv.IsCustomTitle = name, true

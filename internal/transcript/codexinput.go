@@ -3,6 +3,7 @@ package transcript
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"slices"
 	"time"
 )
 
@@ -152,4 +153,69 @@ func (c *Conversation) ConsumeQueuedInput(digest []byte, since time.Time, used m
 		}
 	}
 	return false
+}
+
+// QueuedInput is one saved send and the time of the raw input that
+// confirmed it. A replacement rollout may omit or repeat that input.
+type QueuedInput struct {
+	Digest         []byte
+	Since, Arrived time.Time
+}
+
+// ConfirmQueuedInputs fills in new arrival times for a single thread, in
+// send order. Reserve earlier confirmations by fingerprint, UTC time and
+// occurrence, even if the corresponding record moved within the file.
+func ConfirmQueuedInputs(id string, queue []QueuedInput) {
+	c, err := parseCodexWithInputs(CodexRollout(id), time.Time{}, 0)
+	if err != nil || c == nil || c.SessionID != id {
+		return
+	}
+	c.confirmQueuedInputs(queue)
+}
+
+func (c *Conversation) confirmQueuedInputs(queue []QueuedInput) {
+	seen := make(CodexInputUses)
+	available := make(map[[sha256.Size]byte][]time.Time)
+	for _, q := range queue {
+		if len(q.Digest) != sha256.Size {
+			continue
+		}
+		digest := [sha256.Size]byte(q.Digest)
+		if q.Arrived.IsZero() {
+			available[digest] = nil
+			continue
+		}
+		seen[codexInput{at: q.Arrived.UTC(), digest: digest}]++
+	}
+	for _, in := range c.codexInputs {
+		times, ok := available[in.digest]
+		if !ok {
+			continue
+		}
+		in.at = in.at.UTC()
+		if seen[in] > 0 {
+			seen[in]--
+			continue
+		}
+		available[in.digest] = append(times, in.at)
+	}
+	for _, times := range available {
+		slices.SortFunc(times, time.Time.Compare)
+	}
+	for i, q := range queue {
+		if len(q.Digest) != sha256.Size || !q.Arrived.IsZero() {
+			continue
+		}
+		digest := [sha256.Size]byte(q.Digest)
+		times := available[digest]
+		since := q.Since.Truncate(time.Millisecond)
+		for len(times) > 0 && times[0].Before(since) {
+			times = times[1:]
+		}
+		if len(times) > 0 {
+			queue[i].Arrived = times[0]
+			times = times[1:]
+		}
+		available[digest] = times
+	}
 }

@@ -35,7 +35,7 @@ read_before: changing internal/selfupdate/, update.go, the changelog popup, or w
 - `dev` builds never check.
 - Automatic updates (see 1): a newer version is prepared with no offer, then every 30s (`autoUpdateTick`) installed once you're away (see 2) through the same `startInstall` as Enter.
   - (1) `autoUpdate`, opt-in: `settings.autoUpdateOn()` is `auto_update` when saved, else on only for an install from before opt-in with a valid settings object unless `manual_update` is true, pinned to `auto_update` at startup
-    - Missing, unreadable, blank, null or malformed settings start with automatic updates off. A valid empty object keeps the legacy default of on.
+    - Missing, unreadable, blank, null or malformed settings start with automatic updates off. A valid empty object keeps the legacy default of on. The first write from feature counting, Remote Control or a single preference uses `state.NewSettings` so it records the current shortcuts and leaves automatic updates off.
     - ^T I toggles, and the header says `^T I auto-update on` while it is
     - the header's toggles are `toggleHint`s on the right before the key hints, grey with only `on` green, dropped by `headerLine` before the title is cut
   - (2) `awayForUpdate`, `waitReason`: ccs not focused or no key for `autoUpdateIdle`, 3 min

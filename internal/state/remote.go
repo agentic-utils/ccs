@@ -27,7 +27,7 @@ func RemoteControl() bool {
 // SetRemoteControl writes RemoteControlKey into settings.json, keeping every
 // other key as it is.
 func SetRemoteControl(on bool) error {
-	raw := map[string]json.RawMessage{}
+	var raw map[string]json.RawMessage
 	if b, err := os.ReadFile(SettingsPath); err == nil {
 		if err := json.Unmarshal(b, &raw); err != nil {
 			return fmt.Errorf("decode %s: %w", SettingsPath, err)
@@ -37,6 +37,8 @@ func SetRemoteControl(on bool) error {
 		}
 	} else if !os.IsNotExist(err) {
 		return err
+	} else {
+		raw = NewSettings()
 	}
 	raw[RemoteControlKey], _ = json.Marshal(on)
 	data, err := json.Marshal(raw)

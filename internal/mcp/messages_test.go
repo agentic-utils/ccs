@@ -466,13 +466,24 @@ func TestInboxWaitsForCodexInput(t *testing.T) {
 			hold(true)
 			write(id, time.Now(), wire+" unrelated")
 			hold(true)
-			write(id, time.Now(), wire)
+			first := time.Now()
+			write(id, first, wire)
 			hold(false)
+			// Only a later segment remains. A receipt must survive the
+			// change without counting as an explicit inbox read.
+			write(id, time.Now(), "next segment")
+			hold(false)
+			s, err := readInbox()
+			if err != nil || len(s.Messages) != 1 || !s.Messages[0].Read.IsZero() {
+				t.Fatal("receipt became an explicit read")
+			}
 			if notice {
 				send()
-				write(id, time.Now(), wire)
+				write(id, first, wire)
 				hold(true)
 				write(id, time.Now(), wire, wire)
+				hold(false)
+				write(id, time.Now(), "another segment")
 				hold(false)
 			}
 			send()
@@ -566,5 +577,98 @@ func TestInboxReadByIDRespectsDeliveryAndExpiry(t *testing.T) {
 	}
 	if out, err := readMessages(false, 0); err != nil || !strings.Contains(out, "ready to read") || strings.Contains(out, "too old") {
 		t.Fatalf("normal read: %q %v", out, err)
+	}
+}
+
+// Two overlapping messages share their exact wire text. The timeout
+// receipt is positive evidence, even if a later scan sees only the retry.
+func TestInboxQueuedInputOverlap(t *testing.T) {
+	const id = "00000000-0000-0000-0000-000000000955"
+	me := sessions.Caller{ID: id, Kind: "codex", Name: "worker"}
+	msgTest(t, me, nil)
+	dir := t.TempDir()
+	old := transcript.CodexHome
+	transcript.CodexHome = func() string { return dir }
+	t.Cleanup(func() { transcript.CodexHome = old })
+	path := filepath.Join(dir, "sessions", "2026", "12", "27", "rollout-2026-12-27-"+id+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	entry := storedMsg{ID: "m-first", To: msgParty{ID: id, Kind: "codex"}, At: now, Text: "same", QueueUncertain: true, QueueDigest: transcript.CodexInputDigest("same")}
+	second := entry
+	second.ID, second.QueueUncertain, second.Pushed = "m-second", false, "codex queue"
+	if err := withMessages(func(s *msgStore) bool { s.Messages = []storedMsg{entry, second}; return true }); err != nil {
+		t.Fatal(err)
+	}
+	write := func(at time.Time, extra string) {
+		t.Helper()
+		data := `{"type":"session_meta","payload":{"id":"` + id + `","cwd":"/work"}}` + "\n" + extra +
+			`{"timestamp":"` + at.Format(time.RFC3339Nano) + `","type":"event_msg","payload":{"type":"user_message","message":"same"}}` + "\n"
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(now, "")
+	before, err := readInbox()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := before.checkInbox(id); err == nil || !strings.Contains(err.Error(), second.ID) {
+			t.Errorf("wrong remaining message: %v", err)
+		}
+	}
+	write(now, "{}\n")
+	if err := checkInbox(id); err == nil || !strings.Contains(err.Error(), second.ID) {
+		t.Errorf("replayed a receipt: %v", err)
+	}
+	if out, err := readMessages(false, 0); err != nil || strings.Contains(out, "same") {
+		t.Errorf("presented confirmed send as new: %s %v", out, err)
+	}
+	write(now.Add(time.Second), "")
+	if err := checkInbox(id); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkInbox(id); err != nil {
+		t.Fatal(err)
+	}
+	out, err := readMessages(true, 0)
+	if err != nil || strings.Count(out, "arrived via codex queue") != 2 {
+		t.Fatalf("lost arrival state: %s %v", out, err)
+	}
+}
+
+func TestInboxQueuedInputConcurrentWrite(t *testing.T) {
+	const id = "some-thread"
+	msgTest(t, sessions.Caller{ID: id, Kind: "codex"}, nil)
+	m := storedMsg{ID: "m-original", To: msgParty{ID: id, Kind: "codex"}, At: time.Now(), Pushed: "codex queue", QueueDigest: transcript.CodexInputDigest("one")}
+	newer := m
+	newer.ID = "m-other"
+	other := m
+	other.To.ID, other.ID = "different", "m-else"
+	if err := withMessages(func(s *msgStore) bool { s.Messages = []storedMsg{m, newer, other}; return true }); err != nil {
+		t.Fatal(err)
+	}
+	matches := []transcript.QueuedInput{{Arrived: m.At}}
+	if _, err := saveInboxArrivals(id, []storedMsg{m}, matches); err == nil {
+		t.Fatal("saved stale matches")
+	}
+	matches = append(matches, transcript.QueuedInput{})
+	saved, err := saveInboxArrivals(id, []storedMsg{m, newer}, matches)
+	if err != nil || len(saved.Messages) != 3 || !saved.Messages[0].QueueArrived.Equal(m.At) || !saved.Messages[1].QueueArrived.IsZero() || !saved.Messages[2].QueueArrived.IsZero() {
+		t.Fatalf("lost another entry: %+v %v", saved, err)
+	}
+	if err := os.WriteFile(messagesPath(), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := saveInboxArrivals(id, []storedMsg{m, newer}, matches); err == nil {
+		t.Fatal("ignored damaged inbox")
+	}
+	if got, err := os.ReadFile(messagesPath()); err != nil || string(got) != "{" {
+		t.Fatal("overwrote damaged inbox")
 	}
 }

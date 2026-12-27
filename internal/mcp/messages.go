@@ -68,6 +68,7 @@ type storedMsg struct {
 	At             time.Time `json:"at"`
 	Text           string    `json:"text"`
 	Pushing        bool      `json:"pushing,omitempty"`         // saved before dispatch, cleared on either success or failure
+	QueueArrived   time.Time `json:"queue_arrived,omitzero"`    // exact raw input time, distinct from reading the inbox
 	QueueDigest    []byte    `json:"queue_digest,omitempty"`    // exact wire fingerprint for new accepted Codex sends
 	QueueUncertain bool      `json:"queue_uncertain,omitempty"` // leave the inbox copy unread until recovered
 	Pushed         string    `json:"pushed,omitempty"`          // how it reached the recipient's conversation: socket or codex queue
@@ -418,7 +419,8 @@ func init() {
 	}
 }
 
-// Read the atomically replaced snapshot without waiting for a writer's lock.
+// Read the snapshot without a writer lock. A new arrival takes the
+// lock only to persist the evidence before allowing the close.
 func checkInbox(id string) error {
 	if id == "" {
 		return nil
@@ -439,24 +441,18 @@ func readInbox() (msgStore, error) {
 }
 
 func (s msgStore) checkInbox(id string) error {
-	var rollout *transcript.Conversation
-	used := make(map[int]bool)
+	s, err := s.confirmCodexInbox(id)
+	if err != nil {
+		return err
+	}
 	for _, m := range s.Messages {
-		if m.To.ID != id || !m.Read.IsZero() || time.Since(m.At) >= msgKeep {
+		if m.To.ID != id || !m.Read.IsZero() || time.Since(m.At) >= msgKeep || m.queuedInput() && !m.QueueArrived.IsZero() {
 			continue
 		}
 		if m.Pushed == "" && (!m.QueueUncertain || len(m.QueueDigest) == 0) {
 			return errors.New("unread inbox message, let the session call read_messages before closing it")
 		}
-		// Older senders did not save the wire fingerprint. Keep their
-		// previous behaviour instead of stranding every upgraded thread.
-		if (m.Pushed != "codex queue" && !m.QueueUncertain) || len(m.QueueDigest) == 0 {
-			continue
-		}
-		if rollout == nil {
-			rollout, _ = transcript.ParseCodexFile(transcript.CodexRollout(id), time.Time{}, 0)
-		}
-		if rollout == nil || rollout.SessionID != id || !rollout.ConsumeQueuedInput(m.QueueDigest, m.At, used) {
+		if m.queuedInput() {
 			return fmt.Errorf("a queued Codex message has no confirmed arrival yet, wait for delivery or have the session call read_messages with message_id=%s", m.ID)
 		}
 	}
@@ -500,7 +496,7 @@ func readInboxMessages(all bool, limit int, id string) (string, error) {
 				pushing = true
 				continue
 			}
-			if id != "" || all || m.Pushed == "" && m.Read.IsZero() {
+			if id != "" || all || m.Pushed == "" && m.Read.IsZero() && m.QueueArrived.IsZero() {
 				idx = append(idx, i)
 			}
 		}
@@ -547,6 +543,8 @@ func readInboxMessages(all bool, limit int, id string) (string, error) {
 		}
 		if m.Pushing { // writer stopped or could not record the result
 			b.WriteString(" (delivery was interrupted and may still arrive. Check this ID before acting twice)")
+		} else if !m.QueueArrived.IsZero() {
+			b.WriteString(" (arrived via codex queue)")
 		} else if m.QueueUncertain {
 			b.WriteString(" (may also arrive via codex queue. Avoid acting twice)")
 		} else if m.Pushed == "codex queue" {

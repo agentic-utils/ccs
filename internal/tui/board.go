@@ -336,3 +336,49 @@ func (m *model) installBoard(b github.Board, ended map[string]github.PRInfo) {
 	}
 	m.prsGen++
 }
+
+// A filter also matches an age or a live owner. Either can change
+// without a GitHub refresh. Reconcile before the next input or frame,
+// and never apply the old key to the replacement row.
+func (m *model) refreshFilteredBoard(msg tea.Msg) bool {
+	sc := m.prScr
+	if sc == nil || m.needs != nil || sc.filter.Value() == "" {
+		return false
+	}
+	if w, ok := msg.(webKeyMsg); ok && webGaveUp(w.ctx) {
+		return false
+	}
+	old := sc.sel
+	// A large board can get many ticks and browser snapshots. The
+	// common case needs just the selected row, without sorting the list.
+	if old != "" && m.quietBoard() {
+		if _, ok := m.boardRow(old); ok && m.screenMatch(screenRow{url: old}, strings.Fields(strings.ToLower(sc.filter.Value())), time.Now()) {
+			return false
+		}
+	}
+	m.followBoard(false)
+	if sc.sel == old {
+		return false
+	}
+	m.viewGen++
+	m.dropMergeWait()
+	if m.popupOpen() || m.prompting() {
+		return false
+	}
+	switch key := msg.(type) {
+	case tea.KeyMsg:
+		if !m.chording() && (key.Type == tea.KeyCtrlC || sc.filtering && types(key)) {
+			return false
+		}
+		m.chordOff = !m.chording() && (key.Type == tea.KeyCtrlX || key.Type == tea.KeyCtrlT)
+		m.chordX, m.chordT, m.popChord = false, false, false
+	case tea.MouseMsg:
+	default:
+		// Browser keys and clicks already check the displayed focus.
+		return false
+	}
+	if m.prActNote == "" {
+		m.prActNote, m.prActBad = "Filtered selection changed · check the highlighted PR", true
+	}
+	return true
+}

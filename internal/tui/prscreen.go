@@ -355,16 +355,18 @@ func (m model) screenRows() []screenRow {
 		return rows
 	}
 	now := time.Now()
-	return slices.DeleteFunc(rows, func(r screenRow) bool {
-		text := ""
-		if r.url != "" {
-			pr := m.screenPR(r)
-			text = m.prSearchText(linkItem{url: r.url, from: r.worker}) + " " + m.boardText(pr, now) + " " + github.ShortTitle(m.prs[r.url]) + " " + m.prShort(r.url, m.prs[r.url])
-		} else {
-			text = r.needs.Name + " " + r.needs.Text + " " + r.section
-		}
-		return !transcript.QueryMatches(strings.ToLower(ansi.Strip(text)+" "+r.url), "", terms)
-	})
+	return slices.DeleteFunc(rows, func(r screenRow) bool { return !m.screenMatch(r, terms, now) })
+}
+
+func (m model) screenMatch(r screenRow, terms []string, now time.Time) bool {
+	text := ""
+	if r.url != "" {
+		pr := m.screenPR(r)
+		text = m.prSearchText(linkItem{url: r.url, from: r.worker}) + " " + m.boardText(pr, now) + " " + github.ShortTitle(m.prs[r.url]) + " " + m.prShort(r.url, m.prs[r.url])
+	} else {
+		text = r.needs.Name + " " + r.needs.Text + " " + r.section
+	}
+	return transcript.QueryMatches(strings.ToLower(ansi.Strip(text)+" "+r.url), "", terms)
 }
 
 // allScreenRows is screenRows whatever the filter says.

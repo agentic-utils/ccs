@@ -2110,6 +2110,9 @@ func (m model) Init() tea.Cmd {
 // selected session is live, and the fast refresh runs only while a live
 // session is selected.
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.refreshFilteredBoard(msg) {
+		return m, nil
+	}
 	switch w := msg.(type) {
 	case webSnapReq: // the web UI asking what to draw: it changes nothing
 		w.reply <- m.webSnapshot(w)

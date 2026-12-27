@@ -691,6 +691,15 @@ func (m model) webListFocus() string {
 			fmt.Fprintf(h, " popup%d", i)
 		}
 	}
+	if m.acctOpen {
+		// Enter follows the cursor, a number can choose any row, and
+		// adding a login depends on the current Claude account. Changes
+		// to usage alone leave each of those actions unchanged.
+		fmt.Fprintf(h, " accounts %t %t %d %q", m.acctBusy, m.acctReadOnly, m.acctCursor, m.account)
+		for _, a := range m.accts {
+			fmt.Fprintf(h, " %d %q %q %t", a.Number, a.Email, a.OrganizationName, a.Active)
+		}
+	}
 	m.webCloseFocus(h)
 	prefix := "list:"
 	if !m.chatFocus && !m.prompting() && !m.popupOpen() && !m.chording() && !m.chordOff && !m.resizing && !m.questionWaiting() && !m.tabQuestion() && !m.heldKeysActive() {

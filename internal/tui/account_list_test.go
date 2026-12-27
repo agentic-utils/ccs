@@ -111,3 +111,53 @@ func TestAccountResultAfterDismissal(t *testing.T) {
 		})
 	}
 }
+
+func TestWebAccountKeyKeepsTheDisplayedTarget(t *testing.T) {
+	old := cswapPath
+	cswapPath = func() string { return "fake-cswap" }
+	t.Cleanup(func() { cswapPath = old })
+	for _, which := range []string{"cursor", "loading", "organisation", "number", "active", "login", "usage"} {
+		t.Run(which, func(t *testing.T) {
+			m := chatModel(t)
+			m.acctOpen = true
+			list := []cswapAccount{{Number: 1, Email: "demo@example.org", OrganizationName: "First"}, {Number: 2, Email: "demo@example.org", OrganizationName: "Second"}}
+			m.accts = list
+			k := tea.KeyMsg{Type: tea.KeyEnter}
+			if which == "loading" {
+				m.acctBusy = true
+				m.accts = nil
+			}
+			before := m.webListFocus()
+			switch which {
+			case "cursor":
+				m = keyType(m, tea.KeyDown)
+			case "loading":
+				n, _ := m.Update(acctListMsg{accts: list})
+				m = n.(model)
+			case "organisation":
+				m.accts[1].OrganizationName = "Third"
+				k = runes("2")
+			case "number":
+				m.accts[0].Number = 8
+			case "active":
+				m.accts[1].Active = true
+			case "login":
+				m.account = "different@example.org"
+				k = runes("+")
+			case "usage":
+				m.accts[0].UsageStatus = "fresh"
+			}
+			check := func(focus string) bool {
+				// Only inspect the action. Never run the returned account command.
+				n, _ := m.Update(webKeyMsg{key: k, focus: focus, reader: "page"})
+				return n.(model).acctBusy
+			}
+			if check(before) != (which == "usage") {
+				t.Error("wrong handling of a key from the previous account view")
+			}
+			if !check(m.webListFocus()) {
+				t.Error("current account choice was blocked")
+			}
+		})
+	}
+}

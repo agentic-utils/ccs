@@ -387,6 +387,22 @@ test("a double-click opens just the selected row, never a link or a plain Enter"
   assert.equal(p.requests[1].body.activate, undefined);
 });
 
+test("a session form explicitly releases a focused draft until chat returns", async () => {
+  const p = page();
+  p.show("A", "parked");
+  p.box.focus();
+  p.show("A", "parked", false, {box:false, focus:"name"});
+  assert.equal(p.focused(), false);
+  assert.equal(p.form.hidden, true);
+  p.key("a");
+  await settle();
+  assert.deepEqual(p.requests[0].body.keys, ["a"]);
+  assert.equal(p.requests[0].body.focus, "name");
+  p.show("A", "parked");
+  assert.equal(p.focused(), true);
+  assert.equal(p.box.value, "parked");
+});
+
 test("a task filter owns typing and Escape while preserving the hidden chat draft", async () => {
  const p=page();
  p.show("A","draft");

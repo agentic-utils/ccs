@@ -661,7 +661,7 @@ func (m model) webSessionSnap(s *webSnap) {
 			s.question = m.webQuestion()
 			s.promptPg = m.heldPaging()
 			s.bottom = m.webBottom()
-			s.box = !m.boxHidden()
+			s.box = !m.boxHidden() && !m.hasWebForm()
 			s.boxFocus = s.box && m.chatFocus
 			s.boxName = m.sessionName(conv)
 			s.boxText = m.chatInput.Value()
@@ -719,9 +719,6 @@ func (m model) webListFocus() string {
 	fmt.Fprintf(h, "%q %d %q %t %d %t %t %t %t %t %t",
 		id, m.livePIDs[id], m.webQuestion(),
 		m.renaming, m.launchStep, m.chatFocus, m.chordX, m.chordT, m.chordOff, m.popChord, m.resizing)
-	if m.launchStep > 0 {
-		fmt.Fprintf(h, " launch %q %q %q", m.launchAgentNow().id, m.launchCwd, m.launchName)
-	}
 	for i, p := range m.overPopups() {
 		if p.open {
 			fmt.Fprintf(h, " popup%d", i)
@@ -761,13 +758,14 @@ func (m model) webListFocus() string {
 		prefix += "search:"
 	}
 	base := m.webPaletteFocus(prefix + hex.EncodeToString(h.Sum(nil)[:16]))
-	if m.back == nil {
-		switch {
-		case m.linksOpen && !m.sessionScreen():
-			return m.webLinkFocus(base)
-		case m.decs != nil, m.binPop != nil:
-			return m.webRecordFocus(base)
-		}
+	if m.hasWebForm() {
+		return m.webFormFocus(base)
+	}
+	switch {
+	case m.linksOpen && !m.sessionScreen():
+		return m.webLinkFocus(base)
+	case m.decs != nil, m.binPop != nil:
+		return m.webRecordFocus(base)
 	}
 	return base
 }
@@ -844,6 +842,9 @@ func (m model) webListMatches(w webKeyMsg) bool {
 		return false
 	}
 	now := m.webListFocus()
+	if m.hasWebForm() {
+		return w.focus == now || m.formContinues(w, now)
+	}
 	if m.paletteOpen && w.focus != now {
 		return webPaletteEdit(w, now)
 	}
@@ -1030,7 +1031,7 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 		m.toggleFold(msg.id, name)
 		return m, nil, true
 	case webDraftMsg:
-		accepted := !webGaveUp(msg.ctx) && msg.base == m.chatInput.Value() && (hidden == "" || m.needsSession() && m.prScr.pane && m.takesImages()) && m.selectedSession() == msg.id && m.selectedLive()
+		accepted := !webGaveUp(msg.ctx) && !m.hasWebForm() && msg.base == m.chatInput.Value() && (hidden == "" || m.needsSession() && m.prScr.pane && m.takesImages()) && m.selectedSession() == msg.id && m.selectedLive()
 		if accepted {
 			m.chatInput.SetValue(msg.text)
 			m.chatInput.CursorEnd()

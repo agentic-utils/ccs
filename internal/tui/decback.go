@@ -102,6 +102,8 @@ func (m *model) startBack(d decisions.Decision) string {
 	in.Placeholder = "what you'd rather have"
 	in.CharLimit = 1000
 	in.Focus()
+	m.formRevision++
+	m.formTyping = webTyping{}
 	m.back = &sendBack{d: d, box: in, to: to}
 	return ""
 }

@@ -399,7 +399,9 @@
     waiting = !popup && !!s.question && !changedSel && document.activeElement === box && !!box.value;
     lines(bottom, waiting ? ["Question waiting · esc to answer"] : s.bottom);
     if (!s.box && !form.hidden && document.activeElement === box) boxBack = true;
-    if (popup && document.activeElement === box) {
+    // WebKit can send another key to a hidden textarea before focus
+    // moves. Keep it only while the user is finishing a draft.
+    if ((popup || (!s.box && !waiting)) && document.activeElement === box) {
       boxBack = true;
       box.blur();
     }

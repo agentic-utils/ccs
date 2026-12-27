@@ -129,3 +129,56 @@ func TestWebKeysStopAtThePRs(t *testing.T) {
 		}
 	}
 }
+
+func TestPaletteOnPRDoesNotOfferSessionChords(t *testing.T) {
+	for _, w := range []int{40, 80, 120} {
+		for _, term := range []string{"closed sessions", "delete session", "switch agent", "send queued message", "go to its tab"} {
+			at := time.Now()
+			m := needsOnPR(t, &at)
+			m.width = w
+			m, _ = chordT(m, "f")
+			m = typeIn(m, term)
+			if got := paletteKeys(m); len(got) != 0 {
+				t.Errorf("width %d, session action %q listed as %v", w, term, got)
+			}
+			// Never execute the returned command, even if it would have dispatched
+			// an action. The model already records the intended PR mutation.
+			m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+			if len(m.prActing) > 0 || m.prAsk != nil || len(m.prMarks) > 0 {
+				t.Errorf("width %d, session search %q started PR work", w, term)
+			}
+		}
+	}
+}
+func TestPaletteOnPRNamesTheActions(t *testing.T) {
+	at := time.Now()
+	m := needsOnPR(t, &at)
+	m, _ = chordT(m, "f")
+	names := map[string]string{"^X A": "mark ready PRs", "^X C": "close or reopen a PR", "^X D": "draft or ready a PR", "^X M": "merge a PR", "^X O": "open a PR", "^X S": "go to a PR's session"}
+	for _, row := range m.paletteShown() {
+		if name, ok := names[row.key]; ok && row.name != name {
+			t.Errorf("key %s has name %q, want %q", row.key, row.name, name)
+		}
+	}
+	m = typeIn(m, "close PR")
+	if !slices.Contains(paletteKeys(m), "^X C") {
+		t.Fatalf("missing PR action by name: %v", paletteKeys(m))
+	}
+}
+
+func TestPaletteDoesNotPromoteAPRAfterSessionAction(t *testing.T) {
+	at := time.Now()
+	m := needsOnPR(t, &at)
+	m.paletteRecent = []string{"^X C", "^X A", "^X D"}
+	m, _ = chordT(m, "f")
+	if rows := m.paletteShown(); len(rows) == 0 || slices.Contains(m.paletteRecent, rows[0].key) {
+		t.Fatal("session history promoted a PR action")
+	}
+	if !strings.Contains(m.paletteOn(), github.PRName(m.prRow())) {
+		t.Fatal("palette omits its PR target")
+	}
+	m.paletteRecent = []string{"pr ^X C"}
+	if got := m.paletteShown()[0]; got.key != "^X C" || got.name != "close or reopen a PR" {
+		t.Fatalf("recent PR action: %+v", got)
+	}
+}

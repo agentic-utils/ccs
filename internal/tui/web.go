@@ -529,6 +529,7 @@ type webSnap struct {
 	question string
 	promptPg bool   // a held prompt takes the page keys instead of the transcript
 	boxFocus bool   // ccs's box has the keys: typing on the page belongs in the page's box
+	boxName  string // label for a delayed edit or send reply
 	boxText  string // what the TUI's message box holds (an image's [Image #N] lands here)
 	live     bool
 	modal    []string // the popup on top
@@ -660,6 +661,7 @@ func (m model) webSessionSnap(s *webSnap) {
 			s.bottom = m.webBottom()
 			s.box = !m.boxHidden()
 			s.boxFocus = s.box && m.chatFocus
+			s.boxName = m.sessionName(conv)
 			s.boxText = m.chatInput.Value()
 		}
 	}
@@ -1079,6 +1081,7 @@ type webPage struct {
 	Question string    `json:"question,omitempty"`
 	PromptPg bool      `json:"promptPg,omitempty"`
 	BoxFocus bool      `json:"boxFocus"`
+	BoxName  string    `json:"boxName,omitempty"`
 	BoxText  string    `json:"boxText"`
 	Live     bool      `json:"live"`
 	Pins     []webPin  `json:"pins,omitempty"` // the user messages' first lines, to pin as the terminal does
@@ -1134,6 +1137,7 @@ type webKeyH struct {
 // bodyLines lines, left out (BodySame) when sent says the page has them.
 func (s *webServer) page(snap *webSnap, cols, bodyLines int, sent *webBodySent) webPage {
 	p := webPage{Focus: snap.focus, ListCols: snap.listCols, Sel: snap.sel, Box: snap.box, Question: snap.question, BoxFocus: snap.boxFocus, BoxText: snap.boxText, BoxReturn: snap.boxReturn, Live: snap.live}
+	p.BoxName = snap.boxName
 	p.Tabs = snap.tabs
 	p.Top = ansiLines(snap.top)
 	if snap.acct[1] > snap.acct[0] {

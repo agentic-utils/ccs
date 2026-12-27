@@ -60,7 +60,9 @@
           refusal.draft = reply.draft;
           throw refusal;
         }
-        throw new Error((await r.text()).trim() || r.statusText);
+        const failure = new Error((await r.text()).trim() || r.statusText);
+        failure.status = r.status;
+        throw failure;
       }
       return r.status === 204 ? null : r.json();
     });
@@ -367,9 +369,8 @@
     form.hidden = !s.box && !waiting;
     if (changedSel) toTop = false;
     if (changedSel && blines !== bodyWant) { blines = bodyWant; setTimeout(connect); } // a new session starts from its end
-    if (changedSel) draft = {base: s.boxText || ""};
-    if (changedSel) { boxBack = false; editedHere = false; boxRevision++; clearTimeout(draftT); draftT = 0; box.value = s.boxText || ""; box.classList.toggle("bash", isBash()); showErr(""); }
-    else if ((document.activeElement !== box || (!box.value && !editedHere)) && !uploads.has(sel) && !draftT && !drafting && !draft.save && typeof s.boxText === "string" && box.value !== s.boxText) {
+    if (changedSel) { boxBack = false; switchBox(s); }
+    else if ((document.activeElement !== box || (!box.value && !editedHere)) && !uploads.has(sel) && !draftT && !drafting && !draft.save && draft.held === undefined && typeof s.boxText === "string" && box.value !== s.boxText) {
       // An untouched empty box can also receive a draft from another tab: the textarea shows ccs's draft, whatever changed it.
       draft = {base: s.boxText}; box.value = s.boxText; box.classList.toggle("bash", isBash());
     }
@@ -381,6 +382,7 @@
       draft = {base: s.boxText}; box.value = s.boxText;
       box.classList.toggle("bash", isBash());
     }
+    draft.name = s.boxName || s.sel;
     lastReturn = s.boxReturn;
     showHit(s.hit || 0, changedSel);
     boxKeys = !!s.boxFocus;
@@ -519,6 +521,11 @@
       if (waiting) { lines(bottom, ["Answer the question first · esc to show it"]); return; }
       if (uploads.has(sel)) { showErr("Image still uploading. Press Enter when it finishes."); return; }
       if (e.repeat) return;
+      if (changedUnderEditor) {
+        changedUnderEditor = false;
+        showErr("Session changed. Check " + draft.name + " and press Enter again to continue.");
+        return;
+      }
       const text = box.value;
       // Flush a deletion before asking for the tab. A failed save must
       // stop this Enter, even when the user typed faster than the timer.
@@ -532,21 +539,26 @@
       sentRevision = revision;
       // Snapshot the draft object, not its value. Earlier writes in the
       // queue update this object. Incoming edits install a different one.
-      const target = draft;
+      const target = draft, edit = draft.edit;
       const sent = draftQueue.then(() => post("/send", { id: at, text, base: target.base })).then(() => {
         target.base = "";
         // A slow reply belongs to the submitted draft, even if the next
         // draft has exactly the same words.
-        if (sel === at && revision === boxRevision && box.value === text) {
+        if (target === draft && edit === target.edit && box.value === text) {
           box.value = ""; box.classList.remove("bash");
           showErr("");
         }
       }, (err) => {
         // Only acknowledge the text the server explicitly kept. A stale
         // tab or focus refusal must never accept another tab's draft.
-        if (typeof err.draft !== "string") throw err;
+        if (typeof err.draft !== "string") {
+          if (!err.status || err.status >= 500) {
+            throw new Error("Send unconfirmed. Check the session before retrying. " + err.message);
+          }
+          throw err;
+        }
         target.base = err.draft;
-        showErr(err);
+        showErr(target === draft ? err : target.name + " · " + err.message);
       }).finally(() => pendingSends.delete(submission));
       trackSave(target, sent);
       return;
@@ -577,14 +589,49 @@
   // Only what's still waiting to go (or, forced, the box as it is), so an
   // untouched box never overwrites what was typed in ccs's own.
   let draft = {base: ""}, draftQueue = Promise.resolve();
+  // A terminal key or another tab can change selection before this page
+  // saves its edit. Keep only outstanding drafts, in this page, with the
+  // base they really edited. A late reply still owns that same object.
+  const parked = new Map();
+  let changedUnderEditor = false;
+  function switchBox(s) {
+    const previous = draft.name;
+    if (sel && (draftT || draft.save || draft.held !== undefined)) {
+      draft.held = box.value;
+      parked.set(sel, draft);
+    }
+    clearTimeout(draftT); draftT = 0;
+    changedUnderEditor = !!sel && document.activeElement === box;
+    draft = parked.get(s.sel) || {base: s.boxText || ""};
+    parked.delete(s.sel);
+    draft.name = s.boxName || s.sel;
+    boxRevision++;
+    editedHere = draft.held !== undefined;
+    box.value = draft.held ?? draft.base;
+    box.classList.toggle("bash", isBash());
+    if (editedHere && !draft.save && s.box && s.boxText === draft.base) scheduleDraft();
+    if (draft.problem) showErr(draft.problem);
+    else if (editedHere && !draft.save) showErr("Restored this tab’s unsaved edit for " + draft.name + ".");
+    else if (parked.has(sel)) showErr("Edit for " + previous + " kept in this tab.");
+    else showErr("");
+  }
+
   // Serialise requests on a queue that always recovers. Navigation needs
   // the actual result, including a save started on blur just before click.
   function trackSave(target, saved) {
+    const id = sel, edit = target.edit;
     target.save = saved;
     draftQueue = saved.then(() => {
-      if (target.save === saved) delete target.save;
+      if (target.save !== saved) return;
+      delete target.save;
+      if (target.edit !== edit) return; // another edit is still waiting for its timer
+      if (parked.get(id) === target) parked.delete(id);
+      delete target.held;
+      delete target.problem;
     }, e => {
-      if (target === draft && target.save === saved) showErr(e);
+      if (target.save !== saved) return;
+      target.problem = e.message || String(e);
+      showErr(target === draft ? e : target.name + " · " + target.problem);
     });
     return saved;
   }
@@ -598,14 +645,18 @@
     }).finally(() => { drafting--; });
     return trackSave(target, saved);
   }
-  box.addEventListener("focus", () => { editedHere = false; });
+  function scheduleDraft() {
+    clearTimeout(draftT);
+    draftT = setTimeout(() => { draftT = 0; syncDraft(true); }, 300);
+  }
+  box.addEventListener("focus", () => { editedHere = false; changedUnderEditor = false; });
   box.addEventListener("blur", () => { syncDraft(); });
   box.addEventListener("input", () => {
     boxRevision++;
     editedHere = true;
     box.classList.toggle("bash", isBash());
-    clearTimeout(draftT);
-    draftT = setTimeout(() => { draftT = 0; syncDraft(true); }, 300);
+    draft.edit = boxRevision;
+    scheduleDraft();
   });
   // An image into the session's box as [Image #N], one at a time, through
   // ccs's own ^V path (pasted or dropped alike).

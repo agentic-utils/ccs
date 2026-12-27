@@ -353,7 +353,7 @@ func reapCodex(r TriageRow, after time.Duration, why string) (string, error) {
 		if now, _ := sessions.LoadParents().RecordFor(r.Name, r.Session); now != parent || transcript.CodexRollout(r.Session) != path {
 			return cancelled("parent record or rollout changed")
 		}
-		return codexChildReady(r, path, live, minIdle, mark, beforeNotice)
+		return childReady(r, path, live, minIdle, handoverText{prefix: mark}, beforeNotice)
 	}
 	send := func(body string, remaining time.Duration) error {
 		text := fmt.Sprintf("[ccs watch] Handover from %s before automatic close:\n%s", r.Name, body)
@@ -371,9 +371,14 @@ func reapCodex(r TriageRow, after time.Duration, why string) (string, error) {
 	})
 }
 
-// Codex children must be free of outstanding work for either a watcher
+type handoverText struct {
+	prefix string // marker on a Codex watcher turn
+	whole  string // all blocks in a verified Claude reply
+}
+
+// Children must be free of outstanding work for either a watcher
 // handover or a report acknowledged directly by the live parent.
-func codexChildReady(r TriageRow, path string, live map[string]sessions.LiveSession, minIdle time.Duration, mark string, beforeNotice bool) error {
+func childReady(r TriageRow, path string, live map[string]sessions.LiveSession, minIdle time.Duration, text handoverText, beforeNotice bool) error {
 	l := live[r.Session]
 	for _, file := range []string{sessions.ListsPath(), state.MarksPath} {
 		data, err := os.ReadFile(file)
@@ -387,11 +392,17 @@ func codexChildReady(r TriageRow, path string, live map[string]sessions.LiveSess
 		}
 		return cancelled(err.Error())
 	}
-	conv, err := transcript.ParseCodexFile(path, time.Time{}, 0)
+	var conv *transcript.Conversation
+	var err error
+	if r.Kind == "claude" {
+		conv, err = transcript.ParseConversationFile(path, time.Time{}, 0)
+	} else {
+		conv, err = transcript.ParseCodexFile(path, time.Time{}, 0)
+	}
 	switch {
 	case err != nil || conv == nil || conv.SessionID != r.Session:
 		return cancelled("unverified rollout identity")
-	case !conv.CompletedAt(l.Stat.Since):
+	case r.Kind != "claude" && !conv.CompletedAt(l.Stat.Since):
 		return cancelled("idle time differs from completed turn")
 	case conv.PendingAsk() != "" || conv.AskedLast() || len(conv.QueuedNow()) > 0:
 		return cancelled("question or queued work")
@@ -400,10 +411,17 @@ func codexChildReady(r TriageRow, path string, live map[string]sessions.LiveSess
 	// answer without our random prefix. Keep every word of the report
 	// so a real wait still prevents the close.
 	report := *conv
-	if mark != "" {
-		if i := transcript.LastSaid(conv.Messages); i >= 0 && conv.Messages[i].Role == "assistant" {
-			report.Messages = slices.Clone(conv.Messages) // the parser shares a read-only cache
-			report.Messages[i].Text = strings.TrimPrefix(conv.Messages[i].Text, mark+" ")
+	if text.prefix != "" || text.whole != "" {
+		i := transcript.LastSaid(conv.Messages)
+		if i < 0 || conv.Messages[i].Role != "assistant" {
+			return cancelled("no final report")
+		}
+		report.Messages = slices.Clone(conv.Messages) // the parser shares a read-only cache
+		if text.whole != "" {
+			// The final fragment alone may omit an explicit wait.
+			report.Messages[i].Text = text.whole
+		} else {
+			report.Messages[i].Text = strings.TrimPrefix(conv.Messages[i].Text, text.prefix+" ")
 		}
 	}
 	rows := triageRows([]transcript.Conversation{report}, live, time.Now(), DefaultStallAfter, false)
@@ -428,6 +446,12 @@ func codexChildReady(r TriageRow, path string, live map[string]sessions.LiveSess
 				return cancelled("thread claim")
 			}
 			return cancelled(reason)
+		}
+		if r.Kind == "claude" {
+			if row.PID != r.PID || row.Status != "idle" || row.TodosBlocked > 0 {
+				return cancelled("Claude worker changed or still has work")
+			}
+			return nil
 		}
 		if err := sessions.CheckCodexInputs(r.Session); err != nil {
 			if beforeNotice {

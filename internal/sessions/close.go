@@ -166,6 +166,7 @@ type graceful struct {
 	end       os.FileInfo  // transcript at idle, before any handover
 	idleAt    int64        // statusUpdatedAt seen on that turn
 	since     time.Time    // effective idle time, including a newer turn end
+	exited    bool         // it exited on its own during the wait
 	check     func() error // last check immediately before the signal
 	how       string
 	// noNotice: refused because no notice could reach it (Codex, agy, no
@@ -185,6 +186,35 @@ func closeGraceful(name, id string, timeout time.Duration, onSent func(pid int),
 // and just before the stop, whether to keep the session running: a non-nil
 // error leaves it running and is returned (Close's open todos).
 func closeGracefulHold(name string, o CloseOpts, notice func(ref string) string, hold func(g *graceful) error) (string, graceful, error) {
+	said, g, err := waitForWrap(name, o, notice, nil)
+	if err != nil || g.exited {
+		return said, g, err
+	}
+	pid, how := g.pid, g.how
+	if hold != nil {
+		if err := hold(&g); err != nil {
+			state.LogActivity("close %s: %s; left running: %v", name, how, err)
+			return "", g, err
+		}
+	}
+	msg, err := CloseChecked(name, pid, g.sessionID, func() error {
+		if err := o.Process.check(pid); err != nil {
+			return err
+		}
+		if g.check != nil {
+			return g.check()
+		}
+		return nil
+	})
+	if err != nil {
+		return "", g, fmt.Errorf("%s: %s; then %v", name, how, err)
+	}
+	return msg + ": " + how + said, g, nil
+}
+
+// waitForWrap asks for one final turn. It never stops a process. A direct
+// reader supplies a final eligibility check and leaves the tab untouched.
+func waitForWrap(name string, o CloseOpts, notice func(string) string, before func() error) (string, graceful, error) {
 	id, timeout, onSent := o.ID, o.Timeout, o.OnSent
 	var g graceful
 	if timeout <= 0 {
@@ -227,17 +257,31 @@ func closeGracefulHold(name string, o CloseOpts, notice func(ref string) string,
 	if tty == "" {
 		return "", g, fmt.Errorf("%s (pid %d) has no terminal: an app or claude --bg started it, close it there", name, pid)
 	}
-	tab := FindTab(tty) // while it runs: should it exit by itself, its pane may go too
+	var tab Tab
+	if before == nil {
+		tab = FindTab(tty)
+	} // a direct read never closes a tab
 	path := transcriptOf(f.SessionID)
 	var offset int64
-	if info, err := os.Stat(path); err == nil {
-		offset = info.Size()
+	startFile, statErr := os.Stat(path)
+	if statErr == nil {
+		offset = startFile.Size()
 	}
 	var b [4]byte
 	rand.Read(b[:])
 	ref := hex.EncodeToString(b[:])
 	if err := o.Process.check(pid); err != nil {
 		return "", g, err
+	}
+	if before != nil {
+		if err := before(); err != nil {
+			return "", g, err
+		}
+		cur, err := ReadSessionFile(pid)
+		info, statErr := os.Stat(path)
+		if err != nil || cur.SessionID != f.SessionID || cur.Name != name || cur.Socket != f.Socket || cur.StatusUpdatedAt != f.StatusUpdatedAt || FileStat(cur).Status != "idle" || statErr != nil || !sameWrapFile(startFile, info) {
+			return "", g, errors.New("worker changed before the wrap-up request")
+		}
 	}
 	sent := time.Now()
 	body := notice(ref)
@@ -292,7 +336,7 @@ func closeGracefulHold(name string, o CloseOpts, notice func(ref string) string,
 		}
 	}
 	said := ""
-	if strings.HasPrefix(how, "it went idle") {
+	if before == nil && strings.HasPrefix(how, "it went idle") {
 		if text := lastSaidBy(path); text != "" {
 			said = "\nIts last message:\n" + text
 		}
@@ -307,28 +351,13 @@ func closeGracefulHold(name string, o CloseOpts, notice func(ref string) string,
 		return "", g, fmt.Errorf("%s (pid %d): %s, and the process now runs another conversation, so nothing was stopped", name, pid, how)
 	}
 	if !proc.PIDAlive(pid) {
-		CloseTab(tab)
+		g.exited = true
+		if before == nil {
+			CloseTab(tab)
+		}
 		return fmt.Sprintf("%s (pid %d): %s%s", name, pid, how, said), g, nil
 	}
-	if hold != nil {
-		if err := hold(&g); err != nil {
-			state.LogActivity("close %s: %s; left running: %v", name, how, err)
-			return "", g, err
-		}
-	}
-	msg, err := CloseChecked(name, pid, f.SessionID, func() error {
-		if err := o.Process.check(pid); err != nil {
-			return err
-		}
-		if g.check != nil {
-			return g.check()
-		}
-		return nil
-	})
-	if err != nil {
-		return "", g, fmt.Errorf("%s: %s; then %v", name, how, err)
-	}
-	return msg + ": " + how + said, g, nil
+	return said, g, nil
 }
 
 // RunClose is `ccs close`.

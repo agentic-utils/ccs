@@ -200,12 +200,13 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "receive_handover",
-		"description": "Read the complete final answer of your own finished Codex child directly, even during a busy Codex turn. Use the exact child name and session_id. Reading leaves it open. Only if the report confirms it is finished and closure is authorised, call again in this server with close_with_receipt from the end of the report. That stops the child after rechecking both processes, the report and all work. No force, queue or replay.",
+		"description": "Read the complete final answer of your own finished child directly during a Codex turn. Use the exact child name and session_id. For Claude only, add wrap_up=true to send one wrap-up request and wait for its reply. Omit wrap_up on acknowledgement. Reading leaves it open. Only if the report confirms it is finished and closure is authorised, call again in this server with close_with_receipt from the end of the report. That stops the child after rechecking both processes, the report and all work. No force, queue or replay.",
 		"inputSchema": map[string]any{
 			"type": "object", "additionalProperties": false,
 			"properties": map[string]any{
 				"name":               map[string]any{"type": "string", "description": "the child's current name"},
-				"session_id":         map[string]any{"type": "string", "description": "the full child Codex thread ID"},
+				"session_id":         map[string]any{"type": "string", "description": "the full child session ID"},
+				"wrap_up":            map[string]any{"type": "boolean", "description": "true only to ask a Claude child for a fresh report, omitted for Codex and for all acknowledgements"},
 				"close_with_receipt": map[string]any{"type": "string", "description": "omit to read. Supply the single-use receipt only to acknowledge the full report and close this child"},
 			},
 			"required": []string{"name", "session_id"},

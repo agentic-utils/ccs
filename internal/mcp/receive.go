@@ -30,6 +30,8 @@ type directReceipt struct {
 	end                   os.FileInfo
 	digest                []byte
 	expires               time.Time
+	claude                bool
+	wrap                  sessions.ClaudeHandover
 }
 
 var receipts = struct {
@@ -74,14 +76,15 @@ func receiveHandover(raw json.RawMessage) (string, error) {
 		Name  string `json:"name"`
 		ID    string `json:"session_id"`
 		Token string `json:"close_with_receipt"`
+		Wrap  bool   `json:"wrap_up"`
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
-	if err := d.Decode(&a); err != nil || d.Decode(new(any)) != io.EOF || a.Name == "" || !transcript.CodexThreadID.MatchString(a.ID) {
-		return "", errors.New("a child name and full Codex session_id are required")
+	if err := d.Decode(&a); err != nil || d.Decode(new(any)) != io.EOF || a.Token != "" && a.Wrap || a.Name == "" || !transcript.CodexThreadID.MatchString(a.ID) {
+		return "", errors.New("supply the exact child name and session_id, using wrap_up only to request a Claude report")
 	}
 	if a.Token == "" {
-		r := directReceipt{name: a.Name, id: a.ID}
+		r := directReceipt{name: a.Name, id: a.ID, claude: a.Wrap}
 		answer, err := r.inspect(true)
 		if err != nil {
 			return "", err
@@ -125,6 +128,84 @@ func (r directReceipt) attempt() reapAttempt {
 	return reapAttempt{Parent: r.parent.Name, ParentID: r.parent.ID, PID: r.pid, At: time.Now()}
 }
 
+func (r *directReceipt) identify(bind bool) (map[string]sessions.LiveSession, error) {
+	p, err := sessions.ReceivingParent(r.name, r.id)
+	if err != nil {
+		return nil, err
+	}
+	live := liveSessions()
+	child, lead := live[r.id], live[p.ID]
+	if !lead.Codex || lead.Unverified || len(lead.Copies) > 0 || lead.PID != p.PID || lead.Start != p.Start {
+		return nil, cancelled("unverified receiving parent")
+	}
+	st := sessions.LiveStat(r.id, child)
+	if child.Codex == r.claude || child.Agy || child.Start == "" || child.Unverified || len(child.Copies) > 0 ||
+		child.PID <= 0 || child.PID == p.PID || proc.TTYOf(child.PID) == "" || st.Status != "idle" || st.Since.IsZero() {
+		return nil, cancelled("expected one idle child of the requested kind in a terminal")
+	}
+	var path string
+	if r.claude {
+		if child.Stat.Name != r.name {
+			return nil, cancelled("renamed Claude worker")
+		}
+		path = transcript.TranscriptPath(r.id)
+	} else {
+		path = transcript.CodexRollout(r.id)
+	}
+	if path == "" {
+		return nil, cancelled("missing child transcript")
+	}
+	if bind {
+		r.parent, r.path, r.start, r.pid = p, path, child.Start, child.PID
+	} else if p != r.parent || path != r.path || r.pid != child.PID || r.start != child.Start {
+		return nil, cancelled("session or parent changed")
+	}
+	return live, nil
+}
+
+func (r directReceipt) row() TriageRow {
+	kind := transcript.KindCodex
+	if r.claude {
+		kind = "claude"
+	}
+	return TriageRow{Session: r.id, Name: r.name, Kind: kind, Parent: r.parent.Name, PID: r.pid}
+}
+
+// Reserve just the wrap-up. Once the child replies, its new idle interval
+// holds off another automatic notice while the parent reads the report.
+// Acknowledgement takes its own reservation, as for a Codex worker.
+func (r *directReceipt) requestClaude() (string, error) {
+	defer sessions.HoldClosing(r.name, r.parent.Name)()
+	attempt := r.attempt()
+	if ok, err := attempt.reserve(r.id); !ok {
+		if err != nil {
+			return "", err
+		}
+		return "", cancelled("another handover was already attempted")
+	}
+	defer func() {
+		if err := attempt.finish(r.id, false, time.Now()); err != nil {
+			state.LogActivity("receive_handover %s: could not clear wrap-up reservation: %v", r.name, err)
+		}
+	}()
+	ready := func() error {
+		live, err := r.identify(false)
+		if err != nil {
+			return err
+		}
+		return childReady(r.row(), r.path, live, DefaultReapAfter, handoverText{}, false)
+	}
+	w, answer, err := sessions.RequestClaudeHandover(r.name, r.id, sessions.CloseProcess{PID: r.pid, Start: r.start}, r.parent, ready)
+	if err != nil {
+		return "", err
+	}
+	if len(answer) > 8192 {
+		return "", cancelled("report too long to acknowledge in full")
+	}
+	r.wrap = w
+	return answer, nil
+}
+
 // Recheck both processes and the work at read, acknowledgement, and
 // immediately before CloseChecked signals the child. Never accept env-only
 // identity, another session with the same name or an older process.
@@ -132,25 +213,23 @@ func (r *directReceipt) inspect(read bool) (string, error) {
 	if !read && !time.Now().Before(r.expires) {
 		return "", cancelled("handover expired")
 	}
-	p, err := sessions.ReceivingParent(r.name, r.id)
+	live, err := r.identify(read)
 	if err != nil {
 		return "", err
 	}
-	live := liveSessions()
-	child, lead := live[r.id], live[p.ID]
-	if !lead.Codex || lead.Unverified || len(lead.Copies) > 0 || lead.PID != p.PID || lead.Start != p.Start {
-		return "", cancelled("unverified receiving parent")
+	var report string
+	if read && r.claude {
+		report, err = r.requestClaude()
+		if err != nil {
+			return "", err
+		}
+		live, err = r.identify(false)
+		if err != nil {
+			return "", err
+		}
 	}
-	if !child.Codex || child.Unverified || len(child.Copies) > 0 || child.PID <= 0 || child.PID == p.PID || proc.TTYOf(child.PID) == "" || child.Stat.Status != "idle" || child.Stat.Since.IsZero() {
-		return "", cancelled("expected one idle Codex child in a terminal")
-	}
-	path := transcript.CodexRollout(r.id)
-	if read {
-		r.parent, r.path, r.start, r.pid = p, path, child.Start, child.PID
-	} else if p != r.parent || path != r.path || r.pid != child.PID || r.start != child.Start {
-		return "", cancelled("session or parent changed")
-	}
-	row := TriageRow{Session: r.id, Name: r.name, Kind: transcript.KindCodex, Parent: p.Name, PID: r.pid}
+	child, path := live[r.id], r.path
+	row := r.row()
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
@@ -163,8 +242,7 @@ func (r *directReceipt) inspect(read bool) (string, error) {
 	if !read && (!os.SameFile(r.end, end) || !unchanged(path, r.end)) {
 		return "", cancelled("child transcript changed")
 	}
-	var report string
-	if read {
+	if read && !r.claude {
 		when, err := time.Parse(time.ANSIC, strings.Join(strings.Fields(child.Start), " "))
 		if err != nil {
 			return "", cancelled("unknown process start")
@@ -190,7 +268,22 @@ func (r *directReceipt) inspect(read bool) (string, error) {
 	} else if !bytes.Equal(digest, r.digest) || !time.Now().Before(r.expires) {
 		return "", cancelled("handover expired or changed")
 	}
-	if err := codexChildReady(row, path, live, DefaultReapAfter, "", false); err != nil {
+	minIdle := DefaultReapAfter
+	var verified handoverText
+	if r.claude {
+		// A completed wrap-up resets the idle timer. The original idle
+		// interval was required before sending the notice.
+		minIdle = 0
+		answer, err := r.wrap.Report()
+		if err != nil {
+			return "", err
+		}
+		if read && report != answer {
+			return "", cancelled("wrap-up changed")
+		}
+		verified.whole = answer
+	}
+	if err := childReady(row, path, live, minIdle, verified, false); err != nil {
 		return "", err
 	}
 	// Process enumeration, triage and hashing may all take time. Recheck the
@@ -200,6 +293,11 @@ func (r *directReceipt) inspect(read bool) (string, error) {
 	}
 	if err := checkInbox(r.id); err != nil {
 		return "", err
+	}
+	if r.claude {
+		if err := r.wrap.Check(r.name); err != nil {
+			return "", err
+		}
 	}
 	if !unchanged(path, end) || (!read && !time.Now().Before(r.expires)) {
 		return "", cancelled("handover expired or changed")
@@ -319,7 +417,7 @@ func markDirectHandovers(rows []TriageRow, c reapContext, live map[string]sessio
 	who := sync.OnceValue(caller)
 	for i := range rows {
 		r := &rows[i]
-		if r.Kind != transcript.KindCodex || r.ReapBlockedBy != busyCodexParent || r.APIError != "" {
+		if r.Kind != transcript.KindCodex && r.Kind != "claude" || r.ReapBlockedBy != busyCodexParent || r.APIError != "" || r.Status != "idle" || r.TodosBlocked > 0 {
 			continue
 		}
 		p, ok := c.parents.RecordFor(r.Name, r.Session)
@@ -328,11 +426,18 @@ func markDirectHandovers(rows []TriageRow, c reapContext, live map[string]sessio
 			continue
 		}
 		child, parent := live[r.Session], live[p.ParentID]
-		if !child.Codex || child.PID != r.PID || child.Unverified || child.Start == "" || child.Stat.Since.IsZero() ||
+		if child.Codex != (r.Kind == transcript.KindCodex) || child.Agy || child.PID <= 0 || child.PID != r.PID || child.Unverified || child.Start == "" || child.Stat.Since.IsZero() ||
 			!parent.Codex || parent.PID <= 0 || parent.PID == child.PID || parent.Unverified || parent.Start == "" {
 			continue
 		}
 		if c.handoverDelay(*r) != "" || childDeliveryBlock(*r, c) != "" {
+			continue
+		}
+		if r.Kind == "claude" {
+			if child.Stat.Name != r.Name || c.claims != nil && c.claims().block(r.Session) != "" {
+				continue
+			}
+			r.DirectHandover = "Use receive_handover with name, session as session_id and wrap_up=true to ask this Claude worker for one final report. It stays open until separately acknowledged."
 			continue
 		}
 		r.DirectHandover = "Try receive_handover with name and session as session_id to read the report. The child stays open until separately acknowledged."

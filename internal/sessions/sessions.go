@@ -3413,14 +3413,14 @@ func CodexLiveSessions() map[string]LiveSession {
 	}
 	starts := proc.ProcessStartTimes(pids)
 	codexCwds.forgetBut(tuis, starts)
-	rollouts := transcript.CodexRollouts()
+	scan := codexTabScan{paths: transcript.CodexRollouts()}
 	for _, t := range tuis {
 		start := starts[t.pid]
 		// ps flattens the brief into words, including examples of resume commands.
 		if argv, err := proc.Argv(t.pid); err == nil && len(argv) > 1 {
 			t.args = argv[1:]
 		}
-		thread := codexThreadOf(t.args, rollouts, start, t.pid)
+		thread := scan.threadOf(t.args, start, t.pid)
 		if thread == "" {
 			continue
 		}
@@ -3428,7 +3428,7 @@ func CodexLiveSessions() map[string]LiveSession {
 		if !start.IsZero() {
 			s.Start = start.UTC().Format(time.ANSIC)
 		}
-		s.Stat = GuessApproval(CodexStat(transcript.CodexRollout(thread)), t.pid, time.Now())
+		s.Stat = GuessApproval(CodexStat(scan.path(thread)), t.pid, time.Now())
 		// Keep all other PIDs visible to callers requiring a unique process.
 		if prior, ok := out[thread]; ok {
 			s.Copies = append(prior.Copies, prior.PID)
@@ -3441,6 +3441,11 @@ func CodexLiveSessions() map[string]LiveSession {
 
 // codexThreadOf is the thread a codex TUI started with args is on.
 func codexThreadOf(args, rollouts []string, start time.Time, pid int) string {
+	scan := codexTabScan{paths: rollouts}
+	return scan.threadOf(args, start, pid)
+}
+
+func (s *codexTabScan) threadOf(args []string, start time.Time, pid int) string {
 	if len(args) > 1 && args[0] == "resume" && transcript.CodexThreadID.MatchString(args[1]) {
 		return args[1]
 	}
@@ -3463,31 +3468,30 @@ func codexThreadOf(args, rollouts []string, start time.Time, pid int) string {
 			continue
 		}
 		match := ""
-		for _, p := range rollouts {
-			if !start.IsZero() {
-				if info, err := os.Stat(p); err == nil && info.ModTime().Before(start) {
-					continue
-				}
+		for i, p := range s.paths {
+			f := s.file(i)
+			if !start.IsZero() && f.statOK && f.mod.Before(start) {
+				continue
 			}
-			m, ok := transcript.ReadCodexMeta(p)
-			if !ok || m.ID == source || !m.CanIdentifyTab() || !containsString(m.Roots, d) {
+			m := f.identity(p)
+			if m.id == "" || m.id == source || !containsString(m.roots, d) {
 				continue
 			}
 			if marker != "" {
-				if !containsString(m.Roots, marker) {
+				if !containsString(m.roots, marker) {
 					continue
 				}
 			} else {
 				// Older launchers have no marker. A recent write to an old thread proves nothing.
-				created, err := time.Parse(time.RFC3339Nano, m.Timestamp)
+				created, err := time.Parse(time.RFC3339Nano, m.timestamp)
 				if err != nil || start.IsZero() || created.Before(start) {
 					continue
 				}
 			}
-			if match != "" && match != m.ID {
+			if match != "" && match != m.id {
 				return ""
 			}
-			match = m.ID
+			match = m.id
 		}
 		return match // never fall through to a different thread in the same cwd
 	}
@@ -3506,25 +3510,25 @@ func codexThreadOf(args, rollouts []string, start time.Time, pid int) string {
 		return ""
 	}
 	best, bestMod := "", time.Time{}
-	for _, p := range rollouts {
-		info, err := os.Stat(p)
-		if err != nil || info.ModTime().Before(start) || !fork && !info.ModTime().After(bestMod) {
+	for i, p := range s.paths {
+		f := s.file(i)
+		if !f.statOK || f.mod.Before(start) || !fork && !f.mod.After(bestMod) {
 			continue
 		}
-		m, ok := transcript.ReadCodexMeta(p)
-		if !ok || m.Cwd != cwd || !m.CanIdentifyTab() || m.ID == source {
+		m := f.identity(p)
+		if m.id == "" || m.cwd != cwd || m.id == source {
 			continue
 		}
 		if fork {
-			created, err := time.Parse(time.RFC3339Nano, m.Timestamp)
+			created, err := time.Parse(time.RFC3339Nano, m.timestamp)
 			if err != nil || created.Before(start) {
 				continue
 			}
-			if best != "" && best != m.ID {
+			if best != "" && best != m.id {
 				return "" // ambiguous, never focus the most recent writer
 			}
 		}
-		best, bestMod = m.ID, info.ModTime()
+		best, bestMod = m.id, f.mod
 	}
 	if best != "" && !known {
 		codexCwds.set(proc, cwd)

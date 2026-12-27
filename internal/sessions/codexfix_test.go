@@ -421,3 +421,51 @@ func TestCodexForkKeepsSourceTab(t *testing.T) {
 	write(cxGuard, "07-00-10", 3*time.Second, 8*time.Second)
 	check("") // two possible new threads in the same folder
 }
+
+func TestCodexTabScanSharesOnlyThisListing(t *testing.T) {
+	codexHomeFor(t)
+	now := time.Now()
+	dir := filepath.Join(state.LaunchDir(), "shared")
+	args := []string{"--add-dir", dir}
+	write := func(id, stamp string) {
+		codexRollout(t, stamp, map[string]any{"id": id, "cwd": "/w", "timestamp": now, "runtime_workspace_roots": []string{dir}, "source": "cli"}, now)
+	}
+	write(cxMain, "06-48-00")
+	s := codexTabScan{paths: transcript.CodexRollouts()}
+	if got := s.threadOf([]string{"resume", cxMain}, now, 124); got != cxMain || len(s.files) != 0 {
+		t.Fatalf("explicit resume scanned unrelated files: %s", got)
+	}
+	if got := s.threadOf(args, now.Add(time.Minute), 125); got != "" || s.files[0].meta != nil {
+		t.Fatalf("scanned an earlier launch: %s", got)
+	}
+	if got := s.threadOf(args, now.Add(-time.Minute), 126); got != cxMain {
+		t.Fatalf("older tab could not see its own launch: %s", got)
+	}
+	before := s.files[0].meta
+	if got := s.threadOf(args, now.Add(-time.Minute), 127); got != cxMain || before == nil || s.files[0].meta != before {
+		t.Fatal("another tab should use the same metadata")
+	}
+	write(cxGuard, "06-49-00")
+	fresh := codexTabScan{paths: transcript.CodexRollouts()}
+	if got := fresh.threadOf(args, now.Add(-time.Minute), 126); got != "" {
+		t.Fatalf("matched %q after a second possible launch", got)
+	}
+}
+
+func TestCodexTabScanStatusPath(t *testing.T) {
+	codexHomeFor(t)
+	now := time.Now()
+	for _, stamp := range []string{"06-48-00", "06-53-00"} {
+		codexRollout(t, stamp, map[string]any{"id": cxMain}, now)
+	}
+	s := codexTabScan{paths: transcript.CodexRollouts()}
+	for _, id := range []string{cxMain, cxSub, "", "invalid"} {
+		if got, want := s.path(id), transcript.CodexRollout(id); got != want {
+			t.Fatalf("got %s for %s, want %s", got, id, want)
+		}
+	}
+	s.paths = []string{"rollout-" + cxMain + ".jsonl"}
+	if s.path(cxMain) != "" {
+		t.Fatal("accepted a name with no timestamp separator")
+	}
+}

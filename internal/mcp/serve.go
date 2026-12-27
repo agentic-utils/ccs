@@ -1028,6 +1028,15 @@ func (s *server) act(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	text, err := s.do(r.Context(), a)
+	if errors.Is(err, sessions.ErrQueueUnconfirmed) {
+		state.LogActivity("serve: %s %s %s: delivery unconfirmed (Codex queue timed out)", email, a.Kind, orDash(a.Name))
+		s.render(w, r, "message", map[string]string{
+			"Heading": "Delivery unconfirmed",
+			"Text":    "Codex took too long to respond. The message may still arrive when this turn ends. Check the session before retrying to avoid sending it twice.",
+			"Back":    a.ID,
+		})
+		return
+	}
 	state.LogActivity("serve: %s %s %s: %s", email, a.Kind, orDash(a.Name), logResult(text, err))
 	if err != nil {
 		s.fail(w, r, http.StatusConflict, err.Error())

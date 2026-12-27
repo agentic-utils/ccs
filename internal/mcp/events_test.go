@@ -1,14 +1,18 @@
 package mcp
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/agentic-utils/ccs/internal/github"
+	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
 )
@@ -233,4 +237,68 @@ func TestDelayedPRDelivery(t *testing.T) {
 	if c.Offset == 0 {
 		t.Fatal("superseded events blocked cursor")
 	}
+}
+
+func TestUncertainEventAcrossRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events")
+	if err := os.WriteFile(path, []byte(sampleReply+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	timeout := func(string) error { return fmt.Errorf("queue: %w", proc.ErrTimedOut) }
+	unexpected := func(string) error { t.Error("another queue attempt while delivery is unconfirmed"); return nil }
+	t.Run("ordinary", func(t *testing.T) {
+		c := eventCursor{Target: sampleTarget}
+		c.step(path, timeout)
+		data, err := json.Marshal(c)
+		var restarted eventCursor
+		if err != nil || json.Unmarshal(data, &restarted) != nil {
+			t.Fatal("restart failed")
+		}
+		restarted.step(path, unexpected)
+		if restarted.Offset != 0 || restarted.Failed || len(restarted.Seen) != 0 {
+			t.Fatalf("uncertain outcome: %+v", restarted)
+		}
+		if restarted.Retry == nil || restarted.Retry.Delay != time.Minute {
+			t.Fatal("missing initial delay")
+		}
+		for i := range 7 {
+			restarted.Retry.After = time.Now().Add(-time.Second)
+			restarted.step(path, timeout)
+			if restarted.Retry == nil || restarted.Retry.Delay != min(30*time.Minute, time.Minute<<(i+1)) {
+				t.Fatalf("attempt %d: %+v", i, restarted.Retry)
+			}
+		}
+		restarted.Retry.After = time.Now().Add(-time.Second)
+		restarted.step(path, func(string) error { return nil })
+		if restarted.Retry != nil || len(restarted.Seen) != 1 || restarted.Offset == 0 {
+			t.Fatalf("event never recovered: %+v", restarted)
+		}
+	})
+	t.Run("terminal", func(t *testing.T) {
+		b := eventBook{Pending: []sessions.TerminalNotice{{PR: "https://github.com/example/sample/pull/42", Event: "merged", At: time.Now()}}}
+		if err := deliverTerminal(&b, timeout); err != nil {
+			t.Errorf("would discard pending state: %v", err)
+		}
+		data, err := json.Marshal(b)
+		var restarted eventBook
+		if err != nil || json.Unmarshal(data, &restarted) != nil {
+			t.Fatal("restart failed")
+		}
+		if err := deliverTerminal(&restarted, unexpected); err != nil || len(restarted.Pending) != 1 {
+			t.Fatalf("lost notice: %+v, %v", restarted, err)
+		}
+		restarted.Pending = append(restarted.Pending, sessions.TerminalNotice{PR: "https://github.com/example/sample/pull/7", Event: "closed", At: time.Now()})
+		var got string
+		send := func(msg string) error { got = msg; return nil }
+		if err := deliverTerminal(&restarted, send); err != nil || !strings.Contains(got, "/7") || len(restarted.Pending) != 1 {
+			t.Fatalf("blocked unrelated notice: %q, %v", got, err)
+		}
+		if restarted.Pending[0].Retry == nil {
+			t.Fatal("lost retry time")
+		}
+		restarted.Pending[0].Retry.After = time.Now().Add(-time.Second)
+		if err := deliverTerminal(&restarted, send); err != nil || !strings.Contains(got, "/42") || len(restarted.Pending) != 0 {
+			t.Fatalf("notice never recovered: %q, %v", got, err)
+		}
+	})
 }

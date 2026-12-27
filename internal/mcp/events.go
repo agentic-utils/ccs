@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/agentic-utils/ccs/internal/github"
+	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/sessions"
 )
 
@@ -145,7 +146,11 @@ func changeVerified(id, name string, raw json.RawMessage, current func() string)
 		}
 		for i, c := range b.Subs {
 			if name == "list_events" {
-				result += fmt.Sprintf("\n%s (queue failure: %t)", c.Target, c.Failed)
+				if c.Retry != nil {
+					result += fmt.Sprintf("\n%s (queue unconfirmed, next attempt after %s)", c.Target, c.Retry.After.Local().Format("15:04:05"))
+				} else {
+					result += fmt.Sprintf("\n%s (queue failure: %t)", c.Target, c.Failed)
+				}
 				continue
 			}
 			if c.Target == t {
@@ -154,6 +159,13 @@ func changeVerified(id, name string, raw json.RawMessage, current func() string)
 					result = "Unsubscribed"
 				}
 				return nil
+			}
+		}
+		if name == "list_events" {
+			for _, n := range b.Pending {
+				if n.Retry != nil {
+					result += fmt.Sprintf("\n%s (%s notice unconfirmed, next attempt after %s)", n.PR, n.Event, n.Retry.After.Local().Format("15:04:05"))
+				}
 			}
 		}
 		if name == "unsubscribe_events" {
@@ -200,6 +212,24 @@ func eventAnchor(f *os.File, end int64) string {
 	return fmt.Sprintf("%x", sha256.Sum256(buf))
 }
 
+// A timeout after acceptance should not flood a busy thread on every
+// three-second tick. Retain the event for a later retry, even on restart.
+func deferEvent(old *sessions.EventRetry, key, terminal string) *sessions.EventRetry {
+	delay := time.Minute
+	if old != nil && old.Key == key {
+		delay = 2 * min(max(time.Minute, old.Delay), 15*time.Minute)
+	}
+	return &sessions.EventRetry{Key: key, Terminal: terminal, Delay: delay, After: time.Now().Add(delay)}
+}
+
+func retryPending(retry *sessions.EventRetry) bool {
+	if retry == nil {
+		return false
+	}
+	left := time.Until(retry.After)
+	return left > 0 && left <= 30*time.Minute
+}
+
 // A changed prefix at the cursor catches replacement and copy-truncate.
 // Read at most one block and deliver at most one notice per turn.
 func (c *eventCursor) step(path string, send func(string) error) {
@@ -235,12 +265,16 @@ func (c *eventCursor) step(path string, send func(string) error) {
 		line := rest[:i]
 		rest = rest[i+1:]
 		msg, key := notice(c.Target, line)
+		var terminal string
 		if msg != "" && eventPR.MatchString(c.Target) {
 			var event struct {
 				Event, Head string
 				At          time.Time
 			}
 			if json.Unmarshal(line, &event) == nil {
+				if event.Event == "merged" || event.Event == "closed" {
+					terminal = event.Event
+				}
 				if event.Event == "issue_comment" {
 					if event.At.Before(c.Since.Truncate(time.Second)) {
 						msg = ""
@@ -255,20 +289,30 @@ func (c *eventCursor) step(path string, send func(string) error) {
 					}
 					if snapshot.Obsolete(c.Target, event.Event, event.Head) {
 						c.Failed = false
+						if c.Retry != nil && c.Retry.Key == key {
+							c.Retry = nil
+						}
 						msg = ""
 					}
 				}
 			}
 		}
 		if !c.Skip && msg != "" && !slices.Contains(c.Seen, key) {
-			c.Failed = send(msg) != nil
+			if retryPending(c.Retry) && c.Retry.Key == key {
+				break
+			}
+			err := send(msg)
+			if errors.Is(err, proc.ErrTimedOut) {
+				c.Failed = false
+				c.Retry = deferEvent(c.Retry, key, terminal)
+				break
+			}
+			c.Retry = nil
+			c.Failed = err != nil
 			if c.Failed {
 				break
 			}
-			var delivered struct{ Event string }
-			if eventPR.MatchString(c.Target) && json.Unmarshal(line, &delivered) == nil {
-				c.Delivered = delivered.Event == "merged" || delivered.Event == "closed"
-			}
+			c.Delivered = terminal != ""
 			c.Seen = append(c.Seen, key)
 			if len(c.Seen) > 128 {
 				c.Seen = c.Seen[1:]
@@ -301,7 +345,7 @@ func eventLoop(stop <-chan struct{}) {
 				continue
 			}
 			_ = withEvents(id, func(b *eventBook) error {
-				if len(b.Pending) > 0 {
+				if readyTerminal(b) >= 0 {
 					if sessions.EventThread() != id {
 						return errors.New("caller gone")
 					}
@@ -346,15 +390,39 @@ func eventLoop(stop <-chan struct{}) {
 	}
 }
 
+// Pending PR closures must not hold up other notices while a retry waits.
+func readyTerminal(b *eventBook) int {
+	for i, n := range b.Pending {
+		if !retryPending(n.Retry) || time.Since(n.At) >= 72*time.Hour {
+			return i
+		}
+	}
+	return -1
+}
+
 func deliverTerminal(b *eventBook, send func(string) error) error {
-	n := b.Pending[0]
+	i := readyTerminal(b)
+	if i < 0 {
+		return nil
+	}
+	n := b.Pending[i]
 	if time.Since(n.At) < 72*time.Hour && eventPR.MatchString(n.PR) && (n.Event == "merged" || n.Event == "closed") {
 		line, _ := json.Marshal(n)
 		msg, _ := notice(n.PR, line)
 		if err := send(msg); err != nil {
+			if errors.Is(err, proc.ErrTimedOut) {
+				// A terminal notice remains the same event after FinishPRs moves
+				// it out of the cursor, even though the serialised record changes.
+				key := ""
+				if n.Retry != nil {
+					key = n.Retry.Key
+				}
+				b.Pending[i].Retry = deferEvent(n.Retry, key, n.Event)
+				return nil // EditEvents persists the retry on success only.
+			}
 			return err
 		}
 	}
-	b.Pending = b.Pending[1:]
+	b.Pending = slices.Delete(b.Pending, i, i+1)
 	return nil
 }

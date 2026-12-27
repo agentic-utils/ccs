@@ -575,7 +575,41 @@ func (m model) needsTitle() string {
 	if len(m.board) == 0 && !m.boardWatching {
 		title += " · no PRs here without ccs watch"
 	}
+	if cue := m.questionPR(time.Now()); cue != "" && ansi.StringWidth(title+" · "+cue) <= m.width {
+		title += " · " + cue
+	}
 	return title + "\033[0m"
+}
+
+// Only a held question positively distinguishes a question from a permission
+// menu in the tab. A transcript can still describe an earlier question.
+func (m model) questionPR(now time.Time) string {
+	r, ok := m.needsSel()
+	if !ok || r.done || r.Group != needsQuestion || r.ID == "" || !m.live[r.ID] || len(m.heldPrompt[r.ID].Questions) == 0 {
+		return ""
+	}
+	fresh := func(t time.Time) bool { return !t.After(now) && now.Sub(t) < 5*time.Minute }
+	i, ok := m.itemAt(r.ID)
+	if !ok || m.boardErr != "" || !fresh(m.boardAt) {
+		return ""
+	}
+	kind := m.items[i].conv.Kind
+	if kind == "" {
+		kind = "claude"
+	}
+	// Count claims before checking freshness: a stale second row still
+	// makes it unclear which PR the question concerns.
+	owned := (github.PRsReport{PRs: m.board}).OwnedBy(kind, r.ID).PRs
+	if len(owned) != 1 {
+		return ""
+	}
+	row := owned[0]
+	p := m.prs[row.PR]
+	if len(row.OwnersDetail) != 1 || row.Unowned || row.Outside || row.Repo == "" || row.Number <= 0 ||
+		p.State != "OPEN" || !p.AsOf.IsZero() || !fresh(p.Read) || p.Head == "" || p.Head != row.Head {
+		return ""
+	}
+	return fmt.Sprintf("%s#%d · %s · checked %s", row.Repo, row.Number, strings.Join(strings.Fields(p.ShortStatus()), " "), agoText(p.Read, now))
 }
 
 // countOf is n and the word for that many.

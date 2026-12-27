@@ -76,6 +76,8 @@ read_before: changing statuses, waiting questions, auto-focus, notifications, th
 
 ## The needs-you screen (^Y): needs.go
 
+- The heading shows the selected held question’s sole claimed PR by agent kind and session ID when it fits. Both board and status must be under five minutes old. A tab-only wait may be a permission prompt even when the transcript still has a question.
+
 - One rule for ^Y and ccs serve's page: mcp `needsyou.go`. `NeedSession.Group` / `Need` judge a session, `NeedPR` a PR (ready without auto-merge; or needing a fix with no owner and no running opener), `CompareNeeds` orders them. A question that leans on what was said before it ("OK to do that?", `leans`) brings that sentence along (`withContext`)
 - The groups in order: `NeedQuestion`, `NeedAsked`, `NeedLogin`, `NeedHalted`, `NeedMerge`, `NeedNoOwner`. A held question's wait is the session's own, so a holder taking it over doesn't make it new
 - PRs listed under two addresses show once in both (`github.RepeatedPRs`)

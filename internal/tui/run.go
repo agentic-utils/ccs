@@ -523,6 +523,7 @@ type bangFallbackMsg struct {
 // typing, so nothing was typed and it waits in the queue again.
 type bangRequeueMsg struct {
 	id, text string
+	pid      int // process checked before typing, even if a live scan has since replaced it
 }
 
 // queuedBang is a "!cmd" waiting for its session's menu to clear: typed
@@ -600,7 +601,7 @@ func (m *model) dispatchBang(conv transcript.Conversation, text string) tea.Cmd 
 		note, err := typeNow(pid, name, word, text, check)
 		switch {
 		case errors.Is(err, sessions.ErrUnsent) && onMenu:
-			return bangRequeueMsg{id: id, text: text}
+			return bangRequeueMsg{id: id, text: text, pid: pid}
 		case errors.Is(err, sessions.ErrUnsent):
 			return bangFallbackMsg{id: id, text: text, why: strings.TrimPrefix(err.Error(), sessions.ErrUnsent.Error()+": ")}
 		}
@@ -717,7 +718,7 @@ func (m *model) applyBangRequeue(msg bangRequeueMsg) {
 	if m.bangQueue == nil {
 		m.bangQueue = make(map[string][]queuedBang)
 	}
-	m.bangQueue[msg.id] = append([]queuedBang{{text: msg.text, pid: m.livePIDs[msg.id]}}, m.bangQueue[msg.id]...)
+	m.bangQueue[msg.id] = append([]queuedBang{{text: msg.text, pid: msg.pid}}, m.bangQueue[msg.id]...)
 	word, _, _ := strings.Cut(msg.text, " ")
 	m.boxNote(msg.id, grey("⏸ "+word+" queued: a menu came up; it's typed as soon as that clears"))
 }

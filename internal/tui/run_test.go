@@ -397,6 +397,29 @@ func TestBangLateMenuQueuesItAgain(t *testing.T) {
 	}
 }
 
+func TestBangLateMenuCannotFollowRestart(t *testing.T) {
+	m := boxModel(t, "idle", t.TempDir())
+	old := bangStillTypable
+	bangStillTypable = func(string, int, string, string, string, bool) (string, bool) { return "menu", true }
+	t.Cleanup(func() { bangStillTypable = old })
+	log := fakeTerminal(t)
+	m, cmd := enter(m, "!ls")
+	msg := work(t, cmd)
+	if _, ok := msg.(bangRequeueMsg); !ok {
+		t.Fatalf("got %T", msg)
+	}
+	m.livePIDs["live"]++
+	m.chatStatus["live"] = sessions.SessionStat{Status: "waiting"}
+	n, cmd := m.Update(msg)
+	m = n.(model)
+	if cmd != nil || m.sending || len(m.bangQueue["live"]) != 0 || !strings.Contains(m.sendNote["live"], "ended or changed") || !strings.Contains(m.chatInput.Value()+m.chatDrafts["live"], "!ls") {
+		t.Errorf("queued for replacement: %v, note %q, box %q", m.bangQueue, m.sendNote["live"], m.chatInput.Value())
+	}
+	if got, _ := os.ReadFile(log); len(got) != 0 {
+		t.Errorf("unexpected typing: %s", got)
+	}
+}
+
 // A queued command whose session ends before its menu clears is never typed
 // into anything else: it goes back to the box.
 func TestBangQueueGivesBackWhenTheSessionEnds(t *testing.T) {

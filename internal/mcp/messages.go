@@ -429,7 +429,16 @@ func checkInbox(id string) error {
 	if id == "" {
 		return nil
 	}
-	s, err := readInbox()
+	return checkDeliveries(id, readInbox)
+}
+
+// Inspect the event book before the inbox. A sender commits the inbox
+// record before it retires its cursor under the event lock.
+func checkDeliveries(id string, inbox func() (msgStore, error)) error {
+	if err := checkEventDeliveries(id); err != nil {
+		return err
+	}
+	s, err := inbox()
 	if err != nil {
 		return err
 	}

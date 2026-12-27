@@ -93,7 +93,7 @@ read_before: changing sending to a session, labels on messages between sessions,
 - Only an atomic operation on Claude Code's side could close the last gap.
 - Also refused: isn't Codex or app-hosted, and has no control characters
 - a refusal is a grey note and the text stays in the box.
-- `!!x` and `//x` send `!x` and `/x` as messages (`sendLine(draft, payload)`): the box's draft is never rewritten, so a refusal or failure gives back the escaped line.
+- `!!x` and `//x` send `!x` and `/x` as messages (`sendLine(draft, payload)`): the box's draft is never rewritten, so a refusal or failure gives back the escaped line. Codex gets the literal text via its queue. agy can only receive typed text, so CCS keeps the draft and explains how to reword it.
 - `deliverMessage` never types a message starting `/` or `!` (with no socket it's refused), since typed it would run.
 - Stubs: `runShell`, `runTimeout`
 

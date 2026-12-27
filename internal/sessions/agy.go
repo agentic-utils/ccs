@@ -341,6 +341,9 @@ func DeliverAgy(pid int, id, name, text string, verified bool) (string, error) {
 	if _, ok := transcript.AgyPrintRunning(id); ok {
 		return "✗ Not sent to " + name + ": it's a one-shot run (agy -p), which takes no messages", fmt.Errorf("%w: one-shot run", ErrUnsent)
 	}
+	if commandPrefix(text) {
+		return "✗ Not sent to " + name + ". agy could run this as a command. Reword the message to avoid a leading ! or /.", fmt.Errorf("%w: command prefix", ErrUnsent)
+	}
 	if GuessApproval(AgyStat(id, transcript.AgyTranscript(id)), pid, time.Now()).Status == "waiting" { // typed keys could answer it
 		return "✗ Not typed into " + name + ": it's waiting on a prompt, answer it in its tab", fmt.Errorf("%w: waiting", ErrUnsent)
 	}

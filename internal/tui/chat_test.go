@@ -930,6 +930,40 @@ func TestSentMessageDoesNotHideAQuestion(t *testing.T) {
 	}
 }
 
+func TestBusyCodexQueueStatusFits(t *testing.T) {
+	const id = "live"
+	for _, tc := range []struct {
+		note, want string
+		typed      bool
+	}{
+		{sessions.CodexQueueUnconfirmed, sessions.CodexQueueUnconfirmed, false},
+		{"✓ Queued for worker with codex queue", "queued until the current turn ends", false},
+		{"✓ Typed into worker", "may be queued in Codex", true},
+	} {
+		m := moveTo(t, chatModel(t), id)
+		c := m.filtered[m.cursor].conv
+		c.Kind = transcript.KindCodex
+		now := time.Now()
+		transcript.NoteOutput(&c, now.Add(-20*time.Second).Format(time.RFC3339Nano), 2400)
+		m.chatStatus = map[string]sessions.SessionStat{id: {Status: "busy", Since: now.Add(-96 * time.Second)}}
+		m.pending = map[string]string{id: "please follow this up"}
+		m.sendNote = map[string]string{id: tc.note}
+		m.typed = map[string]bool{id: tc.typed}
+		for _, width := range []int{32, 47, 80, 140} {
+			lines := m.statusLines(c, width)
+			plain := strings.Join(strings.Fields(strip2(strings.Join(lines, " "))), " ")
+			if !strings.Contains(plain, tc.want) || !strings.Contains(plain, "Working…") || len(lines) > 1+failNoteMax {
+				t.Errorf("width %d want %q, got %q", width, tc.want, plain)
+			}
+			for _, line := range lines {
+				if n := ansi.StringWidth(line); n > width {
+					t.Errorf("width %d, got %d cells", width, n)
+				}
+			}
+		}
+	}
+}
+
 func TestWorkingLine(t *testing.T) {
 	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
 	conv := &transcript.Conversation{}

@@ -661,12 +661,12 @@ func workingLine(conv transcript.Conversation, st sessions.SessionStat, now time
 	return line
 }
 
-// failNoteMax is the most rows a note saying something wasn't sent takes.
+// failNoteMax bounds the rows for delivery warnings and queue status.
 const failNoteMax = 4
 
 // statusLines is what sits over conv's message box or question, width wide:
-// one row, or, when a note says something wasn't sent and doesn't fit, as many
-// as it needs up to failNoteMax, since its end is the reason why.
+// let failures and queue notes wrap up to failNoteMax so the working
+// clock cannot hide the delivery state or the advice about retrying.
 func (m model) statusLines(conv transcript.Conversation, width int) []string {
 	if m.editingDraft() && m.questionWaiting() {
 		return []string{" Question waiting · esc to answer"}
@@ -679,7 +679,12 @@ func (m model) statusLines(conv transcript.Conversation, width int) []string {
 	}
 	full := width
 	width = max(width-lipgloss.Width(working), 0) // what's left for a note beside it
-	left, failed := "", false
+	left, wrapNote := "", ""
+	codexStatus := func(timing string) {
+		snippet := chatSnippet(m.pending[id], width-lipgloss.Width(timing)-4)
+		wrapNote = "\033[90m" + timing + ": " + snippet + "\033[0m"
+		left = "  " + wrapNote
+	}
 	switch {
 	case m.pending[id] != "" && m.sending && m.sendNote[id] == "":
 		left = "\033[90m  sending: " + chatSnippet(m.pending[id], width-40) + "\033[0m"
@@ -688,9 +693,10 @@ func (m model) statusLines(conv transcript.Conversation, width int) []string {
 		if st.Status == "busy" {
 			timing = "queued until the current turn ends"
 		}
-		left = "\033[90m  " + timing + ": " + chatSnippet(m.pending[id], width-len(timing)-4) + "\033[0m"
+		codexStatus(timing)
 	case m.pending[id] != "" && conv.Kind == transcript.KindCodex && m.sendNote[id] == sessions.CodexQueueUnconfirmed:
-		left = "\033[33m  " + m.sendNote[id] + "\033[0m"
+		wrapNote = "\033[33m" + m.sendNote[id] + "\033[0m"
+		left = "  " + wrapNote
 	case m.pending[id] != "" && conv.Kind == transcript.KindCodex && m.typed[id]:
 		// A busy Codex tab can keep typed input until its next tool call.
 		// No transcript entry yet is not a reason to press Enter again.
@@ -700,7 +706,7 @@ func (m model) statusLines(conv transcript.Conversation, width int) []string {
 		} else if at := m.sentAt[id]; !at.IsZero() && time.Since(at) > heldTimeout {
 			timing = "unconfirmed · check Codex tab"
 		}
-		left = "\033[90m  " + timing + ": " + chatSnippet(m.pending[id], width-len(timing)-4) + "\033[0m"
+		codexStatus(timing)
 	case m.pending[id] != "" && m.held[id]:
 		left = "\033[33m  ⏸ held: approve it in " + name + " · " + chatSnippet(m.pending[id], width-50-len(name)) + "\033[0m"
 	case m.pending[id] != "" && m.typed[id] && !m.sentAt[id].IsZero() && time.Since(m.sentAt[id]) > heldTimeout:
@@ -732,7 +738,10 @@ func (m model) statusLines(conv transcript.Conversation, width int) []string {
 		// that is drawn says it in its box's footer (askLines).
 		left = "\033[1;" + amber + "m  ? " + waitingLine(conv, m.notHeldWhy(conv)) + "\033[0m"
 	case m.sendNote[id] != "":
-		left, failed = "  "+m.sendNote[id], strings.Contains(m.sendNote[id], "✗")
+		left = "  " + m.sendNote[id]
+		if strings.Contains(m.sendNote[id], "✗") {
+			wrapNote = m.sendNote[id]
+		}
 	case m.starting[id] != (sessions.ResumeStart{}):
 		left = "\033[" + amber + "m  " + startingText + ": " + keyEnter + " opens it\033[0m"
 	}
@@ -742,9 +751,9 @@ func (m model) statusLines(conv transcript.Conversation, width int) []string {
 		working = workingLine(conv, st, frameNow())
 	}
 	pad := func(s string) string { return s + strings.Repeat(" ", max(width-lipgloss.Width(s), 0)) }
-	if failed && lipgloss.Width(working+left) > width {
+	if wrapNote != "" && lipgloss.Width(working+left) > width {
 		var rows []string
-		for _, l := range carryStyles(strings.Split(ansi.Wrap(strings.TrimSpace(m.sendNote[id]), max(width-2, 1), ""), "\n")) {
+		for _, l := range carryStyles(strings.Split(ansi.Wrap(strings.TrimSpace(wrapNote), max(width-2, 1), ""), "\n")) {
 			rows = append(rows, pad("  "+l+"\033[0m"))
 		}
 		if len(rows) > failNoteMax {

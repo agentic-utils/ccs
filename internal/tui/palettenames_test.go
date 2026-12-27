@@ -56,7 +56,8 @@ func TestPaletteFindsActionsByOtherWords(t *testing.T) {
 			t.Errorf("%q finds %v, want %s first", word, keys, want)
 		}
 	}
-	m.paletteInput.SetValue("changelog")
+	m.paletteInput.SetValue("")
+	m = typeIn(m, "changelog")
 	if v := strip2(m.palettePopup()); !strings.Contains(v, "› changelog ") || !strings.Contains(v, "what changed in each ccs release") {
 		t.Errorf("a row is its name, then what it does:\n%s", v)
 	}

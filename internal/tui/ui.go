@@ -486,7 +486,8 @@ type model struct {
 	paletteOpen   bool            // the command palette (^T F, palette.go) owns the keyboard
 	binPop        *binPopup       // the bin (^T Z, binpopup.go) owns the keyboard
 	paletteInput  textinput.Model // filters its rows (paletteShown)
-	paletteCursor int             // into paletteShown
+	paletteCursor int             // last explicit position in paletteShown
+	palettePick   paletteChoice   // action and target there, preserved across live changes
 	paletteTop    int             // the first of paletteShown in view
 	paletteRecent []string        // keys of actions run from it, newest first, listed first (memory only)
 
@@ -4253,7 +4254,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			before := in.Value()
 			*in, cmd = editKey(*in, msg)
 			if in.Value() != before { // a paste, never a blink tick
-				if in == &m.linksInput {
+				if in == &m.paletteInput {
+					m.selectPalette(m.paletteShown(), 0)
+				} else if in == &m.linksInput {
 					m.linksNavigating = false
 				} else if m.prScr != nil && in == &m.prScr.filter {
 					m.prScr.navigating = false

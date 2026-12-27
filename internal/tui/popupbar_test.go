@@ -69,8 +69,8 @@ func TestPopupScrollbarIsTheBorder(t *testing.T) {
 			{"^T F", tall.palettePopup(), base.palettePopup(),
 				func() string {
 					m := base
-					m.paletteCursor = len(m.paletteShown()) - 1
-					m.paletteTop = len(m.paletteShown()) - m.paletteRowsShown()
+					rows := m.paletteShown()
+					m.selectPalette(rows, len(rows)-1)
 					return m.palettePopup()
 				}(), 4},
 			{"?", tall.helpPopup(), base.helpPopup(),

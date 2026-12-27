@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -253,6 +254,60 @@ func (m *model) openPalette() {
 	m.helpOpen = false
 	m.paletteOpen, m.paletteCursor, m.paletteTop = true, 0, 0
 	m.paletteInput.SetValue("")
+	m.selectPalette(m.paletteShown(), 0)
+}
+
+// A live refresh can remove a row or change what a key does. Enter must
+// follow the chosen action and target, even when its old slot still exists.
+type paletteChoice struct {
+	action, setting, what    string
+	session, pr, head, marks string
+	draft                    bool
+	pid                      int
+}
+
+func (m model) paletteChoiceFor(r paletteRow) paletteChoice {
+	c := paletteChoice{action: r.action, what: r.what}
+	if r.key == "^T C" {
+		c.setting = r.words
+	} else if m.screenCovers() {
+		c.pr = m.prRow()
+		c.head = m.prs[c.pr].Head
+		c.draft = m.prs[c.pr].Draft
+		if r.key == "^X M" {
+			c.marks = strings.Join(slices.Sorted(maps.Keys(m.prMarks)), "\n")
+		}
+	} else {
+		c.session = m.selectedSession()
+		c.pid = m.livePIDs[c.session]
+	}
+	return c
+}
+
+// paletteIndex returns -1 if a gesture is needed to select a new action.
+func (m model) paletteIndex(shown []paletteRow) int {
+	return slices.IndexFunc(shown, func(r paletteRow) bool {
+		return r.action == m.palettePick.action && m.paletteChoiceFor(r) == m.palettePick
+	})
+}
+
+func (m model) paletteStart(cur, total int) int {
+	rows := m.paletteRowsShown()
+	top := min(m.paletteTop, max(total-rows, 0))
+	if cur < 0 {
+		return top
+	}
+	return max(min(top, cur), cur-rows+1)
+}
+
+func (m *model) selectPalette(shown []paletteRow, index int) {
+	if len(shown) == 0 {
+		m.paletteCursor, m.paletteTop, m.palettePick = 0, 0, paletteChoice{}
+		return
+	}
+	m.paletteCursor = min(max(index, 0), len(shown)-1)
+	m.palettePick = m.paletteChoiceFor(shown[m.paletteCursor])
+	m.paletteTop = m.paletteStart(m.paletteCursor, len(shown))
 }
 
 // paletteRowsShown is how many rows the palette shows at once: the screen
@@ -265,12 +320,17 @@ func (m model) paletteWidth() int { return min(max(m.width-10, 30), linksMaxWidt
 // paletteKeyMsg handles a key while the palette is open: it owns the
 // keyboard. k is the key, "^t f" for the chord that opened it.
 func (m model) paletteKeyMsg(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	shown := m.paletteShown()
 	move := func(by int) {
-		if len(shown) == 0 {
-			return
+		shown := m.paletteShown()
+		cur := m.paletteIndex(shown)
+		if cur < 0 {
+			// Choose the row in the vacant slot with Down, the one above with Up.
+			cur = m.paletteCursor
+			if by > 0 {
+				cur--
+			}
 		}
-		m.paletteCursor = min(max(m.paletteCursor+by, 0), len(shown)-1)
+		m.selectPalette(shown, cur+by)
 	}
 	switch k {
 	case "ctrl+c":
@@ -288,10 +348,12 @@ func (m model) paletteKeyMsg(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "pgdown":
 		move(m.paletteRowsShown())
 	case "enter":
-		if len(shown) == 0 {
+		shown := m.paletteShown()
+		cur := m.paletteIndex(shown)
+		if cur < 0 {
 			return m, nil
 		}
-		return m.runPaletteRow(shown[min(m.paletteCursor, len(shown)-1)])
+		return m.runPaletteRow(shown[cur])
 	default:
 		if isChord(k) { // another chord: nothing in the palette
 			return m, nil
@@ -300,15 +362,9 @@ func (m model) paletteKeyMsg(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		m.paletteInput, cmd = editKey(m.paletteInput, msg)
 		if m.paletteInput.Value() != before {
-			m.paletteCursor, m.paletteTop = 0, 0
+			m.selectPalette(m.paletteShown(), 0)
 		}
 		return m, cmd
-	}
-	rows := m.paletteRowsShown()
-	if m.paletteCursor < m.paletteTop {
-		m.paletteTop = m.paletteCursor
-	} else if m.paletteCursor >= m.paletteTop+rows {
-		m.paletteTop = m.paletteCursor - rows + 1
 	}
 	return m, nil
 }
@@ -369,8 +425,8 @@ func (m model) paletteOn() string {
 func (m model) palettePopup() string {
 	width, rows := m.paletteWidth(), m.paletteRowsShown()
 	shown := m.paletteShown()
-	cur := min(m.paletteCursor, max(len(shown)-1, 0))
-	start := min(m.paletteTop, max(len(shown)-rows, 0))
+	cur := m.paletteIndex(shown)
+	start := m.paletteStart(cur, len(shown))
 	end := min(start+rows, len(shown))
 	var b strings.Builder
 	b.WriteString("\033[1mcommands\033[22m" + ansi.Truncate(m.paletteOn(), width-len("commands"), "…") + "\033[0m\n")
@@ -397,7 +453,11 @@ func (m model) palettePopup() string {
 	if len(shown) == 0 {
 		b.WriteString("\033[90mno action matches\033[0m\n")
 	}
-	b.WriteString("\n\033[90m" + ansi.Truncate(hints("↑↓", "move", keyEnter, "run", paletteKey+"/"+keyEsc, "close"), width, "…") + "\033[0m")
+	footer := hints("↑↓", "move", keyEnter, "run", paletteKey+"/"+keyEsc, "close")
+	if cur < 0 && len(shown) > 0 {
+		footer = "↑↓ reselect · actions changed"
+	}
+	b.WriteString("\n\033[90m" + ansi.Truncate(footer, width, "…") + "\033[0m")
 	box := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(palAccent).

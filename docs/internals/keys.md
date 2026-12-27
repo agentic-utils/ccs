@@ -32,7 +32,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
   - ^T C settings (preferences.go). New settings always get a row here, never a chord. A/B/I/K/L/P/R/S/V/W under ^T still select their rows but stay out of hints, help and the palette. Space previews choices, Enter applies one and Esc cancels.
   - ^T D decisions (`decscreen.go`); on one there or in ^O's tab, ^X B sends it back (`decback.go`) and ^X O opens its link
   - ^T E where your Claude allowance goes, the "expensive" sessions (`usage.go`)
-  - ^T F find an action (the command palette, `palette.go`)
+  - ^T F find an action (the command palette, `palette.go`). A live refresh keeps the chosen command and target in view. If either changes, Enter waits until you move the cursor or edit the search.
   - ^T H what happened while you were away (`away.go`): ↑↓ choose, Enter goes to the row
   - ^T J tabs in list order
   - ^T M move into topics (ccs reorg)

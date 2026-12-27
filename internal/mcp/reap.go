@@ -30,17 +30,18 @@ const DefaultReapAfter = 10 * time.Minute
 // pinned sessions, each session's teammate processes and its Slack thread
 // claims.
 type reapContext struct {
-	runningKids map[string]int  // parent name to its running children
-	busyCodex   map[string]bool // Codex names, true if on a turn or reserved this scan
-	hadKids     map[string]bool // parent names and ids with a launch-parents record, closed children included
-	teammates   map[string]int  // session id to its running teammate processes
-	orchID      string
-	orchName    string
-	pinned      map[string]bool
-	threads     func(id string) []string
-	seen        func(id string) (first time.Time, known bool) // when ccs watch first saw it running (watchFirstSeen)
-	now         time.Time
-	branched    map[string]bool // session ids whose parent was only inherited from the session they were branched from
+	runningKids    map[string]int  // parent name to its running children
+	busyCodex      map[string]bool // Codex names, true if on a turn or reserved this scan
+	hadKids        map[string]bool // parent names and ids with a launch-parents record, closed children included
+	teammates      map[string]int  // session id to its running teammate processes
+	orchID         string
+	orchName       string
+	pinned         map[string]bool
+	pinsUnreadable bool
+	threads        func(id string) []string
+	seen           func(id string) (first time.Time, known bool) // when ccs watch first saw it running (watchFirstSeen)
+	now            time.Time
+	branched       map[string]bool // session ids whose parent was only inherited from the session they were branched from
 }
 
 // newReapContext reads the context for rows.
@@ -49,6 +50,7 @@ func newReapContext(rows []TriageRow) reapContext {
 		runningKids: map[string]int{}, busyCodex: map[string]bool{},
 		pinned: pinnedSessions(), threads: threadClaims, seen: watchFirstSeen(), now: time.Now(),
 	}
+	c.pinsUnreadable = c.pinned == nil
 	names := map[string]string{}
 	for _, r := range rows {
 		if r.Kind == transcript.KindCodex && r.Name != "" {
@@ -186,16 +188,21 @@ func firstSightHold(r TriageRow, c reapContext) string {
 var threadClaims = github.ThreadsOf
 
 // pinnedSessions is the session ids pinned in ccs's list (^X P), from the
-// marks file the TUI keeps. Stubbed in tests.
+// marks file the TUI keeps. A nil map means the pins could not be read.
 var pinnedSessions = func() map[string]bool {
-	var m struct {
+	var m *struct {
 		Pinned []string `json:"pinned"`
 	}
 	out := map[string]bool{}
-	if data, err := os.ReadFile(state.MarksPath); err == nil && json.Unmarshal(data, &m) == nil {
-		for _, id := range m.Pinned {
-			out[id] = true
-		}
+	data, err := os.ReadFile(state.MarksPath)
+	if os.IsNotExist(err) {
+		return out
+	}
+	if err != nil || json.Unmarshal(data, &m) != nil || m == nil {
+		return nil
+	}
+	for _, id := range m.Pinned {
+		out[id] = true
 	}
 	return out
 }
@@ -234,6 +241,8 @@ func reapBlock(r TriageRow, c reapContext, after time.Duration) string {
 		// Its todos, claims and pin are still the original's, so nothing
 		// here can say whether it has work open.
 		return "it was branched from another session, which may still hold its todos and claims"
+	case r.listsUnreadable || c.pinsUnreadable:
+		return "unreadable lists or marks"
 	case c.pinned[r.Session]:
 		return "it is pinned"
 	case r.Status == "busy":

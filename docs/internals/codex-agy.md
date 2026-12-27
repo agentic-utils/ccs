@@ -14,6 +14,7 @@ read_before: changing anything specific to Codex or agy (Gemini)
     - token_count's context and the window it states, `Conversation.Window`, read through `window()`
     - `CommandExecution` items that are a `transcript.GHPRCall` add the PRs they printed
     - task_started/task_complete for busy
+    - tool calls, their results and completed tools count as activity when checking for a stalled turn. They leave the last chat message time alone. Usage updates alone do not reset the stall timer.
 - The title is the `ccs launch` name (its launch folder among the workspace roots), else Codex's from `session_index.jsonl` (`transcript.codexThreadNames`).
 - `transcript.GetConversations` adds `transcript.CodexRollouts()` to the same worker pool.
 - Live: `sessions.CodexLiveSessions` (see 1) is merged into `sessions.ScanSessions` and never kept from an earlier scan (`LiveSession.Codex`): each `codex` TUI (a tty, no subcommand) and its thread, from `resume <id>`, else its `ccs launch` folder (`transcript.CodexWritableIn`: an `--add-dir`, or a resume's `writable_roots`), else the latest rollout in its folder

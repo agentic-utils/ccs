@@ -64,6 +64,6 @@ read_before: changing Settings → Browser on this Mac, web.go, webansi.go, webm
 - Search uses the shared hit index at the browser’s own width. The page moves the marker even on `bodySame` and asks for more lines when the chosen hit is above the window. Ticks leave manual scrolling alone.
 
 ## Message box
-- The page queues draft writes and sends in order. Each draft carries the text it replaces. The model compares it with the selected box and acknowledges the stored text before the next write. A conflicting edit from the terminal or another page rejects the write.
+- The page queues draft writes and sends in order. Each write and send carries the text it replaces. The model compares it with the selected box and acknowledges the stored text before the next write. A conflicting edit from the terminal or another page rejects the write or send before Enter. A refusal returns 422 and leaves the page open. Only a changed build returns 409 to trigger a reload.
 - An untouched empty textarea can receive a draft from another tab while focused. After a local edit, even deleting everything, focus protects the edit.
 - Count queued and active uploads per session from the paste or drop. Enter waits for another keypress so it cannot submit partial text. The image reply carries only the new marker because the draft may have changed and a command starts with the internal error prefix.

@@ -65,12 +65,13 @@ function page() {
   }, {filename:"app.js"});
   const {box, err} = elements;
   return {
-    body: elements.body, pin: elements.pin, jump: elements.jump, connections,
+    body: elements.body, connections,
     updated() { stream.onmessage({data:JSON.stringify({reload:"new"})}); },
     reloads: () => reloads,
     recovery: () => elements.recovery,
     copies: () => (elements.recovered?.children || []).map(row => [row.textContent, row.children[0].value]),
     box, err, requests, form:elements.boxform, focused: () => document.activeElement === box,
+    pin: elements.pin, jump: elements.jump,
     drop(...files) { document.fire("drop", {dataTransfer:{types:["Files"], files}}); },
     show(sel, boxText, boxFocus = true, extra = {}) {
       const data = {sel, boxText, box:true, boxFocus, rows:[], focus:"list:"+sel,...extra};

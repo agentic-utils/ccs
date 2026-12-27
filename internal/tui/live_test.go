@@ -47,6 +47,11 @@ func TestEnterOnLiveSessionOpensItsTab(t *testing.T) {
 }
 
 func TestCtrlFForksInPlaceOutsideTabbedTerminals(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
 	t.Setenv("TMUX", "")
 	t.Setenv("TERM_PROGRAM", "")
 	flags := make([]string, 1, 4) // spare capacity: fork must not write into it

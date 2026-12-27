@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Reading only the questions out of a transcript, for the decisions record
@@ -52,8 +53,8 @@ var (
 )
 
 // ReadAsks reads the questions in the transcript at path from offset from
-// (0: all of it), of whichever agent wrote it. Codex's and agy's files are
-// small and always read whole.
+// (0: all of it), of whichever agent wrote it. For Codex and agy the
+// caller receives the complete set of questions on each change.
 func ReadAsks(path string, from int64) (AskScan, error) {
 	if isCodexRollout(path) || IsAgyTranscript(path) {
 		return readAsksWhole(path)
@@ -69,18 +70,27 @@ func ReadAsks(path string, from int64) (AskScan, error) {
 	return readClaudeAsks(f, path, from)
 }
 
-// readAsksWhole parses a Codex rollout or agy transcript, past ParseCache:
-// the reader goes over every one of them once, and would leave them there.
+// Reuse a Codex rollout already in the conversation list, including its
+// parser checkpoint for new answers. A decisions-only history scan must
+// not fill ParseCache with every conversation on disk.
 func readAsksWhole(path string) (AskScan, error) {
 	info, err := os.Stat(path)
 	if err != nil {
 		return AskScan{}, err
 	}
-	parse := parseCodexUncached
+	var conv *Conversation
 	if IsAgyTranscript(path) {
-		parse = parseAgyUncached
+		conv, err = parseAgyUncached(path, info)
+	} else {
+		ParseCacheMu.Lock()
+		_, known := ParseCache[path]
+		ParseCacheMu.Unlock()
+		if known {
+			conv, err = ParseCodexFile(path, time.Time{}, 0)
+		} else {
+			conv, err = parseCodexUncached(path, info)
+		}
 	}
-	conv, err := parse(path, info)
 	s := AskScan{Conv: conv, Around: map[int]AskAround{}, Resume: info.Size()}
 	if err != nil || conv == nil {
 		return s, err
@@ -289,7 +299,7 @@ func AnswersOf(a Ask) []AskAnswer {
 				notes = rest[j+len(" notes: "):]
 			}
 		}
-		out = append(out, AskAnswer{a.Questions[m.q].Question, strings.TrimSpace(strings.TrimSuffix(text, `"`)), strings.TrimSpace(notes)})
+		out = append(out, AskAnswer{Question: a.Questions[m.q].Question, Answer: strings.TrimSpace(strings.TrimSuffix(text, `"`)), Notes: strings.TrimSpace(notes)})
 	}
 	return out
 }

@@ -152,3 +152,36 @@ func BenchmarkCodexLiveAppend(b *testing.B) {
 		}
 	}
 }
+
+func TestCodexAskScanSharesOnlyWarmRollouts(t *testing.T) {
+	const at = "2026-12-20T10:00:00Z"
+	path := writeRolloutLines(t, codexLine(at, "session_meta", map[string]any{"id": "synthetic"}), codexUser(at, "question"))
+	if _, err := ReadAsks(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	ParseCacheMu.Lock()
+	_, stored := ParseCache[path]
+	ParseCacheMu.Unlock()
+	if stored {
+		t.Fatal("cold history retained by decisions scan")
+	}
+	c, err := ParseCodexFile(path, time.Time{}, 0)
+	if err != nil || c == nil {
+		t.Fatal(c, err)
+	}
+	for _, update := range []bool{false, true} {
+		if update {
+			writeMoreCodex(t, path, codexCall(at, "request_user_input_async", "one", asyncQ("Continue?", "Yes", "No"))+"\n")
+		}
+		s, err := ReadAsks(path, 0)
+		if err != nil || s.Conv == nil || len(s.Conv.Messages) != 1 {
+			t.Fatal(err)
+		}
+		if &s.Conv.Messages[0] != &c.Messages[0] {
+			t.Errorf("redecoded loaded conversation, grew=%v", update)
+		}
+		if (len(s.Conv.Asks) == 1) != update || len(c.Asks) != 0 {
+			t.Fatal("new question missed or old view changed")
+		}
+	}
+}

@@ -121,3 +121,23 @@ func TestEditCodexHooks(t *testing.T) {
 		t.Fatalf("from nothing: %v %v", changed, err)
 	}
 }
+
+func TestCodexRepeatedQuestionAnswers(t *testing.T) {
+	var in codexHookInput
+	if err := json.Unmarshal([]byte(codexInput), &in); err != nil {
+		t.Fatal(err)
+	}
+	in.ToolInput = json.RawMessage(`{"questions":[{"question":"Enable?","header":"Production","options":["Yes","No"]},{"question":"Enable?","header":"Development","options":["Yes","No"]},{"question":"1. Enable?","options":["Yes","No"]}]}`)
+	req, ok := codexAskRequest(in)
+	if !ok {
+		t.Fatal("question ignored")
+	}
+	reply, _, err := promptDecision(&heldPrompt{req: req}, "answer", map[string][]string{"q0": {"No"}, "q1": {"Yes"}, "q2": {"No"}}, nil, map[string]string{"q0": "later", "q1": "now"}, "me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := agyAnswerReason(req, hookDecision(req, reply))
+	if got != transcript.AnsweredInCCS+"\nA1: No (note: later)\nA2: Yes (note: now)\nA3: No" {
+		t.Errorf("answers: %q", got)
+	}
+}

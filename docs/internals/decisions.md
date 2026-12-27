@@ -20,6 +20,8 @@ read_before: changing what ccs records as a decision, how it is read from transc
 - `Read` is the backfill and the everyday run in one: `read.json` holds how far each transcript was read, so the first run fills in the past, a run cut short carries on, and later ones read only what was added.
 - It runs with the list's scheduled minute scan and at the end of ccs watch's session tick, one process at a time (`read.lock`, non-blocking: the other gives up).
 - Measured on 10.9 GB in 5,749 transcripts: 11 seconds with 3 workers and about 120 MB, then 0.1 seconds a run. A whole parse would decode all of it, so `transcript.ReadAsks` hands `ParseLine` only the lines that hold a question, its answer, a title or the text just before.
+- A scan of a Codex conversation already open in ccs can use its saved parser state. Scanning other files leaves them out of the conversation cache.
+- Codex answers follow the question's position in the call. The hook numbers questions when the same wording appears twice. An answer identified by wording alone can only match a unique question. Existing decisions keep their recorded answers.
 - What was read is saved (`Add`) before how far, so a crash between them reads again and never skips.
 - A question still waiting holds the next start back to the text before it (`AskScan.Resume`), so its context isn't lost.
 - The id is a hash of the agent, the question call's own id and the question's place in it, so a copy in a branched or resumed transcript is the same decision. agy numbers calls from 0 in each conversation, so its key has the conversation too.

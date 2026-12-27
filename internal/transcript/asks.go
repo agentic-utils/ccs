@@ -67,7 +67,11 @@ type AskQuestion struct {
 type AskOption struct{ Label, Description, Preview string }
 
 // AskAnswer is the user's choice for one question, and any notes they added.
-type AskAnswer struct{ Question, Answer, Notes string }
+type AskAnswer struct {
+	Question, Answer, Notes string
+	// Number is one-based. Zero means the source supplied only the wording.
+	Number int `json:"-"`
+}
 
 // noteAsk records an AskUserQuestion call, and its place among the tool
 // calls, which the preview draws as the questions; false when its input has
@@ -142,7 +146,7 @@ func noteAskResult(conv *Conversation, i int, content json.RawMessage, isError b
 		ans, ok := answers[q.Question]
 		notes := strings.TrimSpace(notesOf[q.Question])
 		if ok || notes != "" {
-			a.Answers = append(a.Answers, AskAnswer{q.Question, ans, notes})
+			a.Answers = append(a.Answers, AskAnswer{Question: q.Question, Answer: ans, Notes: notes})
 		}
 	}
 }

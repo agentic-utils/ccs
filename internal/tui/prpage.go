@@ -181,6 +181,7 @@ func (m model) buildPage(width int, page github.PRPage, busy bool) *prPageCache 
 		return c
 	}
 	c.url = page.URL
+	page.Body = prBodyText(page.Body)
 	if strings.TrimSpace(page.Body) == "" {
 		c.desc = []string{gutter(" ", "\033[90mno description\033[0m")}
 	} else {
@@ -525,9 +526,11 @@ func (m model) drawActivity(c *prPageCache, p github.PRPage, width int) {
 		return s
 	}
 	for _, c := range p.Comments {
+		c.Body = prBodyText(c.Body)
 		es = append(es, actEntry{target: activityTarget{author: c.Author, body: c.Body}, at: c.At, id: "comment " + c.At + c.Author, lines: append([]string{head("●", "\033[37m", c.Author, "commented", c.At)}, body(c.Body, "   ")...)})
 	}
 	for _, r := range p.Reviews {
+		r.Body = prBodyText(r.Body)
 		if r.State == "COMMENTED" && strings.TrimSpace(r.Body) == "" {
 			continue // the shell of a review whose comments are its threads
 		}

@@ -239,7 +239,7 @@ func findOrchestrator() orchestratorState {
 			// Its arguments keep the id it started with, so after /clear (with a
 			// new name too) it's this process that says which session it is now.
 			for id, s := range live {
-				if s.PID == pid {
+				if s.PID == pid && orchestratorCandidate(s) {
 					rec.SessionID = id
 					followName(&rec, s.Stat.Name)
 					rec.save()
@@ -260,6 +260,10 @@ func findOrchestrator() orchestratorState {
 	return orchestratorState{kind: orchNone, rec: rec}
 }
 
+// Only Claude sessions can be adopted or followed by name. A recorded
+// id has precedence, including after an explicit agent switch.
+func orchestratorCandidate(s sessions.LiveSession) bool { return !s.Codex && !s.Agy }
+
 // followLive points rec at the one running session with its name, when the
 // recorded id isn't running: /clear gives a session a new id and keeps its name.
 func followLive(rec *orchestratorRecord, live map[string]sessions.LiveSession) bool {
@@ -268,7 +272,7 @@ func followLive(rec *orchestratorRecord, live map[string]sessions.LiveSession) b
 	}
 	found := ""
 	for id, s := range live {
-		if s.Stat.Name == rec.name() && !s.Codex {
+		if s.Stat.Name == rec.name() && orchestratorCandidate(s) {
 			if found != "" {
 				return false
 			}
@@ -319,9 +323,13 @@ func startingProcess(id string) int {
 // namedTranscript is the newest Claude session named name, "" if none.
 var namedTranscript = func(name string) string {
 	convs, _ := transcript.GetConversations(time.Now().AddDate(0, 0, -60), 1024*1024*1024, nil)
+	return namedClaudeTranscript(convs, name)
+}
+
+func namedClaudeTranscript(convs []transcript.Conversation, name string) string {
 	id, newest := "", ""
 	for _, c := range convs {
-		if c.Kind != transcript.KindCodex && c.IsCustomTitle && c.Title == name && c.LastTimestamp >= newest {
+		if c.Kind == "" && c.IsCustomTitle && c.Title == name && c.LastTimestamp >= newest {
 			id, newest = c.SessionID, c.LastTimestamp
 		}
 	}
@@ -416,7 +424,7 @@ func newSessionID() (string, error) {
 // role works through the ccs commands alone.
 func createOrchestrator(p orchestratorPlan, inPlace bool) (string, error) {
 	if _, err := sessions.LookBin("claude"); err != nil {
-		return "", errors.New("the orchestrator needs Claude Code, since Codex sessions can't receive messages from other sessions (they can still work under it): install claude first")
+		return "", errors.New("setting up the orchestrator needs Claude Code. Install claude first. Codex and agy can work under it")
 	}
 	if err := sessions.CheckLaunchShell(); err != nil {
 		return "", err
@@ -491,7 +499,7 @@ func adoptOrchestrator(who string) (string, error) {
 	rec := loadOrchestrator()
 	id, name, matches := "", "", 0
 	for sid, s := range sessions.ScanSessions(nil) {
-		if !s.Codex && (s.Stat.Name == who || sid == who) {
+		if orchestratorCandidate(s) && (s.Stat.Name == who || sid == who) {
 			id, name = sid, s.Stat.Name
 			matches++
 		}

@@ -1582,7 +1582,7 @@ func (m model) linkText(l linkItem) string {
 
 // linksShown is the ^O popup's links matching what's typed in it, by the
 // search's word rule over the text as shown, the group it's under, the
-// address and a list item's notes, drawn or not.
+// address and a list item's notes and completion details, drawn or not.
 func (m model) linksShown() []linkItem {
 	if m.linksTab == tabDecisions {
 		out, _ := decisionsShown(m.links, m.linksInput.Value())
@@ -1599,7 +1599,11 @@ func (m model) linksShown() []linkItem {
 	for _, l := range m.tabItems() {
 		notes := ""
 		if l.item != nil {
-			notes = l.item.item.Notes
+			item := l.item.item
+			notes = item.Notes
+			if !item.Open() {
+				notes += " " + item.DoneBy + " " + item.CancelReason
+			}
 		}
 		if transcript.QueryMatches(strings.ToLower(l.group+" "+ansi.Strip(m.linkText(l))+" "+l.url+" "+notes), "", terms) {
 			out = append(out, l)
@@ -2002,6 +2006,9 @@ func (m model) linksMouse(msg tea.MouseMsg) model {
 		if m.toggleFinished(l.shown, d) {
 			return m
 		}
+		// Arrow keys should continue from the clicked row, even if it
+		// was already highlighted while the filter still had focus.
+		m.linksNavigating = true
 		if l.full[d] != nil && l.start+r-l.first[d] == l.linkLine[d] {
 			stats.Record("tui.link_open", stats.Mouse)
 			if d != l.cur {

@@ -3335,6 +3335,22 @@ func codexQueueError(out []byte, err error) error {
 	if err == nil || errors.Is(err, proc.ErrTimedOut) {
 		return err
 	}
+	// cmd.Output saves stderr in ExitError. It may include private
+	// information. Only recognise the specific refusal from thread/queue/add
+	// and build our own message from its numeric limit.
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		for line := range strings.Lines(string(exit.Stderr)) {
+			s, ok := strings.CutPrefix(strings.TrimSpace(line), "Error: failed to queue session message: thread/queue/add failed: queue cannot contain more than ")
+			if !ok {
+				continue
+			}
+			s, ok = strings.CutSuffix(s, " submissions (code -32600)")
+			if n, e := strconv.Atoi(s); ok && e == nil && n > 0 && strconv.Itoa(n) == s {
+				return fmt.Errorf("Codex queue is full (limit %d). Space opens when the session takes its next turn", n)
+			}
+		}
+	}
 	if s := strings.TrimSpace(string(out)); s != "" {
 		return errorString(s)
 	}

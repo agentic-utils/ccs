@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/decisions"
+	"github.com/agentic-utils/ccs/internal/github"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
@@ -334,5 +335,79 @@ func TestDecisionsTabNewestGroupFirst(t *testing.T) {
 	_, groups = order(decModel(t, decisions.Decision{ID: "new", Title: "Newest", By: decisions.ByAgent, Via: decisions.ViaLogged, At: time.Now().Add(time.Minute), Session: "worker", SessionID: "w"}))
 	if len(groups) < 4 || groups[0] != "worker" || groups[1] != "worker" || groups[2] != "boss" {
 		t.Errorf("a worker's is the newest: %q", groups)
+	}
+}
+
+func TestDecisionPasteUpdatesScreen(t *testing.T) {
+	m := openDecs(t, decModel(t))
+	m.decs.chord, m.decs.note = true, "previous"
+	m = pasteText(t, m, "postgres")
+	if got := decShown(m); got != "gone" || m.decs.chord || m.decs.note != "" {
+		t.Fatalf("pasted filter left %q, chord=%v, note=%q", got, m.decs.chord, m.decs.note)
+	}
+}
+
+func TestDecisionPasteUpdatesPopup(t *testing.T) {
+	m := decModel(t)
+	m.popLast = tabDecisions
+	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyCtrlO})
+	m = ran(t, m, cmd)
+	m.linksCursor, m.linksTop, m.linksSub = 1, 1, 1
+	m.linksNavigating, m.popChord = true, true
+	m = pasteText(t, m, "caller")
+	if shown := m.linksShown(); len(shown) != 1 || shown[0].dec.ID != "retry" || m.linksCursor != 0 || m.linksSub != 0 || m.linksTop != 0 || m.linksNavigating || m.popChord {
+		t.Fatalf("pasted filter: rows=%d, cursor=%d, top=%d, sub=%d, navigating=%v, chord=%v", len(shown), m.linksCursor, m.linksTop, m.linksSub, m.linksNavigating, m.popChord)
+	}
+	m = keyType(m, tea.KeyEnter)
+	if m.linksOpen || m.selectedSession() != "w" {
+		t.Fatalf("opened %q", m.selectedSession())
+	}
+}
+
+func TestDecisionRefreshKeepsOwnerFromNeeds(t *testing.T) {
+	at := time.Now()
+	m := needsOnPR(t, &at)
+	for i, r := range m.board {
+		if r.PR == needsGH+"1" {
+			m.board[i].OwnersDetail = []github.PROwner{{Name: "busy", Session: "busy", Kind: "claude"}}
+		}
+	}
+	m.selectSession("asked2")
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlO})
+	if m.tabs == nil || m.tabs.id != "busy" || m.selectedSession() != "asked2" {
+		t.Fatalf("popup=%+v selection=%q", m.tabs, m.selectedSession())
+	}
+	rec := &decRecord{all: decisions.Index([]decisions.Decision{
+		{ID: "target", Title: "Release now", At: at, SessionID: "busy", Session: "busy", By: decisions.ByAgent},
+		{ID: "unrelated", Title: "Cancel it", At: at, SessionID: "asked2", Session: "asked2", By: decisions.ByAgent},
+	})}
+	m.applyDecisions(decisionsMsg{rec})
+	m.switchTab(tabDecisions)
+	m.applyDecisions(decisionsMsg{rec})
+	if rows := m.linksShown(); len(rows) != 1 || rows[0].dec.ID != "target" {
+		t.Fatalf("wrong session on refresh: %+v", rows)
+	}
+	m.tabBack()
+	if m.back == nil || m.back.to != "busy" || m.back.d.ID != "target" {
+		t.Fatalf("sent back to %+v", m.back)
+	}
+	m.back = nil
+	m.items = nil
+	m.applyDecisions(decisionsMsg{rec})
+	if len(m.linksShown()) != 0 {
+		t.Fatal("missing owner fell back to another session")
+	}
+}
+
+func TestDecisionBrowserFollowsSameDecision(t *testing.T) {
+	m := openDecs(t, decModel(t))
+	w := webKeyMsg{focus: m.webListFocus(), key: tea.KeyMsg{Type: tea.KeyEnter}}
+	m = keyType(m, tea.KeyDown)
+	if m.webListMatches(w) {
+		t.Error("Enter reached another decision")
+	}
+	w.key = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("z")}
+	if !m.webListMatches(w) {
+		t.Error("filter stopped accepting quick typing")
 	}
 }

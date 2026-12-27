@@ -6,6 +6,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
 // openBinPop opens the bin popup and takes in what it read.
@@ -123,5 +125,46 @@ func TestBinPopupFitsTheScreen(t *testing.T) {
 		if !strings.Contains(v, "› about aaa") || !strings.Contains(v, "esc close") || !strings.Contains(v, "╮") {
 			t.Errorf("%d columns: the last one and the keys show:\n%s", w, v)
 		}
+	}
+}
+
+func TestBinSelectionSurvivesResize(t *testing.T) {
+	m, _ := binModel(t, "alpha", "beta", "gamma")
+	m.width, m.height = 120, 40
+	m = openBinPop(t, m)
+	for _, c := range "abcdefghijklmnopqrstuvwxy" {
+		id := string(c)
+		m.binPop.entries = append(m.binPop.entries, transcript.BinEntry{Dir: id, SessionID: id, Topic: "topic-" + id})
+	}
+	m.binPop.move(20, m.binRows())
+	small, _ := m.Update(tea.WindowSizeMsg{Width: 81, Height: 24})
+	m = small.(model)
+	if !strings.Contains(strip2(m.View()), "› topic-u") {
+		t.Errorf("lost selected entry after resize: cursor=%d, top=%d", m.binPop.cursor, m.binPop.top)
+	}
+	w := webKeyMsg{focus: m.webListFocus(), key: tea.KeyMsg{Type: tea.KeyEnter}}
+	m = keyType(m, tea.KeyDown)
+	if m.webListMatches(w) {
+		t.Error("stale Enter would restore another entry")
+	}
+	w.key = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")}
+	if !m.webListMatches(w) {
+		t.Error("quick filter edit dropped")
+	}
+}
+
+func TestBinPasteSelectsFirstMatch(t *testing.T) {
+	m, paths := binModel(t, "alpha", "alpha2", "gamma", "keep")
+	for _, id := range []string{"alpha", "alpha2", "gamma"} {
+		m = jump(m, id)
+		m, _ = chord(m, "d")
+	}
+	m = openBinPop(t, m)
+	m.binPop.move(2, m.binRows())
+	m = pasteText(t, m, "alpha")
+	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	m = runCmd(t, m, cmd)
+	if !exists(paths["alpha2"]) || exists(paths["alpha"]) {
+		t.Errorf("wrong restore after paste: %q", m.selectedSession())
 	}
 }

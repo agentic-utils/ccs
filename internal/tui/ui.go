@@ -4409,7 +4409,13 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if in == &m.paletteInput {
 					m.selectPalette(m.paletteShown(), 0)
 				} else if in == &m.linksInput {
-					m.linksNavigating = false
+					m.linksNavigating, m.popChord = false, false
+					m.linksCursor, m.linksTop, m.linksSub = 0, 0, 0
+				} else if m.decs != nil && in == &m.decs.input {
+					m.decs.chord, m.decs.note = false, ""
+					m.findDecisions()
+				} else if m.binPop != nil && in == &m.binPop.input {
+					m.binPop.cursor, m.binPop.top = 0, 0
 				} else if m.prScr != nil && in == &m.prScr.filter {
 					cmd = tea.Batch(cmd, m.screenFilterChanged())
 				}

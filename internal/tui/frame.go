@@ -174,6 +174,11 @@ func (m model) driftSig() uint64 {
 	for _, id := range slices.Sorted(maps.Keys(m.pending)) {
 		str(id)
 		str(m.pending[id])
+		num(int64(len(m.codexPending[id])))
+		str(m.sendNote[id])
+		for _, d := range m.codexPending[id] {
+			str(d.note)
+		}
 		flag(m.typed[id])
 	}
 	for _, id := range slices.Sorted(maps.Keys(m.subagents)) {

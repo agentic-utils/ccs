@@ -30,6 +30,9 @@ const DefaultReapAfter = 10 * time.Minute
 // pinned sessions, each session's teammate processes and its Slack thread
 // claims.
 type reapContext struct {
+	parentIDs      map[string]string
+	delays         reapDelays
+	delayErr       error
 	runningKids    map[string]int  // parent name to its running children
 	busyCodex      map[string]bool // Codex names, true unless confirmed idle and available this scan
 	hadKids        map[string]bool // parent names and ids with a launch-parents record, closed children included
@@ -47,10 +50,11 @@ type reapContext struct {
 // newReapContext reads the context for rows.
 func newReapContext(rows []TriageRow) reapContext {
 	c := reapContext{
-		runningKids: map[string]int{}, busyCodex: map[string]bool{},
+		runningKids: map[string]int{}, busyCodex: map[string]bool{}, parentIDs: map[string]string{},
 		pinned: pinnedSessions(), threads: threadClaims, seen: watchFirstSeen(), now: time.Now(),
 	}
 	c.pinsUnreadable = c.pinned == nil
+	c.delayErr = state.ReadRecord(reapDelayPath(), &c.delays)
 	names := map[string]string{}
 	for _, r := range rows {
 		if r.Kind == transcript.KindCodex && r.Name != "" {
@@ -63,6 +67,7 @@ func newReapContext(rows []TriageRow) reapContext {
 		}
 		if r.Session != "" && r.Name != "" {
 			names[r.Session] = r.Name
+			c.parentIDs[r.Name] = r.Session
 		}
 	}
 	c.hadKids = hadKids(names)
@@ -220,7 +225,7 @@ func reapStartBlock(r TriageRow, c reapContext, after time.Duration) string {
 	if c.busyCodex[r.Parent] {
 		return "its Codex parent is not yet available for a handover"
 	}
-	return ""
+	return c.handoverDelay(r)
 }
 
 // reapBlock says why r mustn't be reaped after `after` of idleness, "" when
@@ -358,6 +363,22 @@ func reapIdle(rows []TriageRow, after time.Duration, now time.Time) []string {
 			c.busyCodex[r.Parent] = true // rest of this scan, even if the close finishes
 		}
 		reapMu.Unlock()
+		persist := c.codexHandover(r)
+		attempt := c.attempt(r)
+		if persist {
+			if ok, err := attempt.reserve(r.Session); !ok {
+				reapMu.Lock()
+				delete(reapBusy, r.Session)
+				if codexParent {
+					delete(reapParents, r.Parent)
+				}
+				reapMu.Unlock()
+				if err != nil {
+					state.LogActivity("reap %s: could not save handover attempt: %v", r.Name, err)
+				}
+				continue
+			}
+		}
 		started = append(started, r.Name)
 		why := fmt.Sprintf("ccs watch is closing this session because it has sat idle for %s with nothing open (no open todos, PRs, Slack threads, tasks or wake-ups).", r.Idle)
 		state.LogActivity("reap %s: idle %s under %s with nothing open; closing it", r.Name, r.Idle, r.Parent)
@@ -371,13 +392,18 @@ func reapIdle(rows []TriageRow, after time.Duration, now time.Time) []string {
 			} else {
 				text, err = closeFn(r.Name, r.Session, why)
 			}
+			if persist {
+				if saveErr := attempt.finish(r.Session, err != nil, time.Now()); saveErr != nil {
+					state.LogActivity("reap %s: could not update handover attempt: %v", r.Name, saveErr)
+				}
+			}
 			ev := SessionEvent{At: time.Now().UTC().Format(time.RFC3339), Event: "session_reaped", Session: r.Name, SessionID: r.Session, Kind: r.Kind, Cwd: r.Cwd, Parent: r.Parent, Reason: r.Reason, Idle: r.Idle, IdleSeconds: r.IdleSeconds}
 			reapMu.Lock()
 			delete(reapBusy, r.Session)
 			if codexParent {
 				delete(reapParents, r.Parent)
 			}
-			if err != nil {
+			if err != nil && !persist {
 				reapFailed[r.Session] = time.Now()
 			}
 			reapMu.Unlock()

@@ -20,6 +20,10 @@ import (
 // claims; closes are recorded.
 func stubReap(t *testing.T) (closed *[]string) {
 	t.Helper()
+	oldDelay := reapDelayPath
+	dir := t.TempDir()
+	reapDelayPath = func() string { return filepath.Join(dir, "delays.json") }
+	t.Cleanup(func() { reapDelayPath = oldDelay })
 	oldTop, oldPin, oldThreads, oldClose, oldMates := reportTopID, pinnedSessions, threadClaims, reapClose, teammateProcs
 	teammateProcs = func() map[string]int { return map[string]int{} }
 	reapMu.Lock()
@@ -420,5 +424,108 @@ func TestReapNamesUnparsedCodexParent(t *testing.T) {
 	}
 	if reason := reapStartBlock(idleRow("worker"), newReapContext(rows), DefaultReapAfter); !strings.Contains(reason, "Codex parent") {
 		t.Fatalf("unparsed busy parent would be sent a handover: %q", reason)
+	}
+}
+
+func TestReapRetrySurvivesWatcherRestart(t *testing.T) {
+	stubReap(t)
+	t.Cleanup(func() { os.Remove(github.PREventsPath()) })
+	calls := 0
+	reapClose = func(name, id, why string) (string, error) { calls++; return "", errors.New("receipt unconfirmed") }
+	parent := TriageRow{Name: "lead", Session: "codex-lead", Kind: "codex", Status: "idle", Bucket: BucketIdle}
+	child := idleRow("worker")
+	child.PID = 102
+	rows := []TriageRow{child, parent}
+	now := time.Now()
+	first := reapIdle(rows, DefaultReapAfter, now)
+	DrainReaps()
+	if len(first) != 1 || calls != 1 {
+		t.Fatal("the first close should run")
+	}
+	// Simulate the loss of in-process state on a watcher upgrade.
+	reapMu.Lock()
+	reapFailed = map[string]time.Time{}
+	reapMu.Unlock()
+	markReapable(rows, DefaultReapAfter)
+	if rows[0].Reapable == nil || *rows[0].Reapable || !strings.Contains(rows[0].ReapBlockedBy, "handover") {
+		t.Errorf("triage omits the retry delay: %q", rows[0].ReapBlockedBy)
+	}
+	second := reapIdle(rows, DefaultReapAfter, now.Add(time.Minute))
+	DrainReaps()
+	if len(second) > 0 || calls != 1 {
+		t.Errorf("repeated an uncertain handover after restart: %v, calls %d", second, calls)
+	}
+	later := reapIdle(rows, DefaultReapAfter, now.Add(reapRetry+time.Minute))
+	DrainReaps()
+	if len(later) != 1 || calls != 2 {
+		t.Errorf("expected a fresh attempt after expiry, got %v, calls %d", later, calls)
+	}
+}
+
+func TestReapAttemptReservation(t *testing.T) {
+	stubReap(t)
+	a := reapAttempt{PID: 100, Parent: "parent", ParentID: "one", At: time.Now()}
+	const id = "child"
+	type result struct {
+		ok  bool
+		err error
+	}
+	results := make(chan result, 2)
+	for range 2 {
+		go func() {
+			ok, err := a.reserve(id)
+			results <- result{ok, err}
+		}()
+	}
+	first, second := <-results, <-results
+	if first.err != nil || second.err != nil || first.ok == second.ok {
+		t.Fatalf("wanted one winner, got %+v, %+v", first, second)
+	}
+	// The parent can be renamed, and a close ending in failure extends
+	// the delay from the end of the attempt.
+	if err := a.finish(id, true, a.At.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	next := a
+	next.Parent = "renamed"
+	next.At = next.At.Add(reapRetry + time.Minute)
+	if ok, err := next.reserve(id); err != nil || ok {
+		t.Fatalf("retry too soon: %v %v", ok, err)
+	}
+	next.ParentID = "replacement"
+	if ok, err := next.reserve(id); err != nil || !ok {
+		t.Fatalf("new parent: %v %v", ok, err)
+	}
+	old := next
+	next.PID++
+	if ok, err := next.reserve(id); err != nil || !ok {
+		t.Fatalf("new child process: %v %v", ok, err)
+	}
+	if err := old.finish(id, false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := next.reserve(id); err != nil || ok {
+		t.Fatalf("stale close released a newer attempt: %v %v", ok, err)
+	}
+	if err := next.finish(id, false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := next.reserve(id); err != nil || !ok {
+		t.Fatalf("success failed to clear the delay: %v %v", ok, err)
+	}
+}
+func TestReapDamagedDelay(t *testing.T) {
+	stubReap(t)
+	if err := os.WriteFile(reapDelayPath(), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r := idleRow("worker")
+	c := newReapContext([]TriageRow{r})
+	if why := reapStartBlock(r, c, DefaultReapAfter); why != "" {
+		t.Errorf("unrelated Claude close: %s", why)
+	}
+	c.busyCodex[r.Parent] = false
+	if why := reapStartBlock(r, c, DefaultReapAfter); !strings.Contains(why, "previous handover") {
+		t.Errorf("damaged delay: %q", why)
 	}
 }

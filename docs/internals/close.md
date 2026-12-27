@@ -19,6 +19,7 @@ read_before: changing ccs close, close_session, ^X K, ^X W or a handover
 - `Todos` is `TodosMove` (refused up front with no running parent) or `TodosLeave`
 - `MoveOpenTodos` copies the open items to the parent's todos with `(from <name>)` (`withFrom`), link and assignee kept, and ticks the originals done by `movedBy` ("ccs close"), under one `WithLists`.
 - Blockers move with them (`todoMove`): a copy keeps its own (`carried`: one on another moved item names that copy), and any other open item's blocker on a moved item names its copy on the parent's todos (`repoint`), so a move never unblocks anything.
+- If a child exits on its own before CCS confirms delivery to its Codex parent, the handover stays unconfirmed. Its claims, children and todos stay in place.
 - After the stop `afterClose` moves its PR and Slack claims (`MoveClaims`) and running children (see 1) to the parent, todos as answered, and sends the parent `handoverParentNote` + `todosNote`: whether its handover was seen (see 2), each child moved with its status, the idle ones named for the parent to close (ccs closes none itself), and how many closed children stayed
   - (1) `moveChildren` with liveOnly, Source `handover`
     - `childRunning`, stubbed in tests, reads the running sessions once and gives each its status

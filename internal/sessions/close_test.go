@@ -25,6 +25,7 @@ type gracefulFixture struct {
 	id         string
 	transcript string
 	signalled  int
+	exit       func()
 	tabs       []string
 	setStatus  func(status string, at time.Time)
 	say        func(role, text string)
@@ -40,6 +41,12 @@ func newGracefulFixture(t *testing.T) *gracefulFixture {
 	exited := make(chan struct{})
 	go func() { child.Wait(); close(exited) }()
 	g := &gracefulFixture{pid: child.Process.Pid}
+	g.exit = func() {
+		if err := child.Process.Kill(); err != nil {
+			t.Fatal(err)
+		}
+		<-exited
+	}
 	oldLists, listsDir := ListsPath, t.TempDir()
 	ListsPath = func() string { return filepath.Join(listsDir, "lists.json") }
 	t.Cleanup(func() { ListsPath = oldLists })

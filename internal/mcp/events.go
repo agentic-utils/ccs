@@ -17,8 +17,8 @@ import (
 	"time"
 
 	"github.com/agentic-utils/ccs/internal/github"
-	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/sessions"
+	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
 const coverage = "Registration only. Requires a running updated ccs watch for PR transitions and new general comments, or compatible slack-inbox for internal channel thread replies. Listener health, access and GitHub coverage unverified. No D/G, whole channels, external or own Slack messages."
@@ -232,7 +232,7 @@ func retryPending(retry *sessions.EventRetry) bool {
 
 // A changed prefix at the cursor catches replacement and copy-truncate.
 // Read at most one block and deliver at most one notice per turn.
-func (c *eventCursor) step(path string, send func(string) error) {
+func (c *eventCursor) step(path string, send func(msg, key string) error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return
@@ -301,8 +301,8 @@ func (c *eventCursor) step(path string, send func(string) error) {
 			if retryPending(c.Retry) && c.Retry.Key == key {
 				break
 			}
-			err := send(msg)
-			if errors.Is(err, proc.ErrTimedOut) {
+			err := send(msg, key)
+			if uncertainQueue(transcript.KindCodex, err) {
 				c.Failed = false
 				c.Retry = deferEvent(c.Retry, key, terminal)
 				break
@@ -345,11 +345,12 @@ func eventLoop(stop <-chan struct{}) {
 				continue
 			}
 			_ = withEvents(id, func(b *eventBook) error {
+				sendPR := eventSender(id)
 				if readyTerminal(b) >= 0 {
 					if sessions.EventThread() != id {
 						return errors.New("caller gone")
 					}
-					return deliverTerminal(b, func(msg string) error { return queuePRNotice(id, id, "ccs watch", msg) })
+					return deliverTerminal(b, sendPR)
 				}
 				if len(b.Subs) == 0 {
 					return nil
@@ -362,7 +363,7 @@ func eventLoop(stop <-chan struct{}) {
 					i := (start + j) % len(b.Subs)
 					c := b.Subs[i]
 					attempted := false
-					(*eventCursor)(c).step(eventPath(c.Target), func(msg string) error {
+					(*eventCursor)(c).step(eventPath(c.Target), func(msg, key string) error {
 						attempted = true
 						select {
 						case <-stop:
@@ -373,7 +374,7 @@ func eventLoop(stop <-chan struct{}) {
 							return errors.New("caller gone")
 						}
 						if eventPR.MatchString(c.Target) {
-							return queuePRNotice(id, id, "ccs watch", msg)
+							return sendPR(msg, key)
 						}
 						return sessions.CodexQueue(id, msg)
 					})
@@ -403,24 +404,25 @@ func readyTerminal(b *eventBook) int {
 	return -1
 }
 
-func deliverTerminal(b *eventBook, send func(string) error) error {
+func deliverTerminal(b *eventBook, send func(msg, key string) error) error {
 	i := readyTerminal(b)
 	if i < 0 {
 		return nil
 	}
 	n := b.Pending[i]
 	if time.Since(n.At) < 72*time.Hour && eventPR.MatchString(n.PR) && (n.Event == "merged" || n.Event == "closed") {
+		// Preserve the cursor key across FinishPRs. A pending-only notice
+		// also needs a stable identity, independent of its retry schedule.
+		retry := n.Retry
+		n.Retry = nil
 		line, _ := json.Marshal(n)
-		msg, _ := notice(n.PR, line)
-		if err := send(msg); err != nil {
-			if errors.Is(err, proc.ErrTimedOut) {
-				// A terminal notice remains the same event after FinishPRs moves
-				// it out of the cursor, even though the serialised record changes.
-				key := ""
-				if n.Retry != nil {
-					key = n.Retry.Key
-				}
-				b.Pending[i].Retry = deferEvent(n.Retry, key, n.Event)
+		msg, key := notice(n.PR, line)
+		if retry != nil && retry.Key != "" {
+			key = retry.Key
+		}
+		if err := send(msg, key); err != nil {
+			if uncertainQueue(transcript.KindCodex, err) {
+				b.Pending[i].Retry = deferEvent(retry, key, n.Event)
 				return nil // EditEvents persists the retry on success only.
 			}
 			return err

@@ -238,3 +238,56 @@ func TestCloseWithoutFinalTurn(t *testing.T) {
 		})
 	}
 }
+
+func TestCloseDuringPRFilter(t *testing.T) {
+	for _, k := range []string{"l", "m"} {
+		t.Run(k, func(t *testing.T) {
+			m, _, _ := closeModel(t)
+			m.width, m.height = 120, 30
+			stubBoard(t, false)
+			stubPage(t)
+			calls := 0
+			closeGrace = func(name string, o sessions.CloseOpts) (string, error) {
+				calls++
+				return "", &sessions.OpenTodosError{Name: name, Parent: "lead", Items: []sessions.Item{{ID: 1, Text: "docs"}}}
+			}
+			m, closing := chord(m, "k")
+			m = openBoardKey(t, m)
+			m, _ = key(m, runes("/"))
+			m = runCmd(t, m, closing)
+			if m.askTodos != nil {
+				m.askTodos.shown = time.Time{}
+			}
+			m.lastKeyAt = time.Time{}
+			frame := strip2(m.View())
+			if !strings.Contains(frame, "one keeps running") {
+				t.Errorf("missing reason for held close")
+			}
+			armed := m.askTodos != nil
+			m, cmd := key(m, runes(k))
+			if armed && cmd != nil {
+				cmd()
+			} // closeGrace is stubbed
+			if calls != 1 || m.prScr.filter.Value() != k || m.askTodos != nil {
+				t.Errorf("lost filter key %q with %d close calls, filter %q, prompt %v", k, calls, m.prScr.filter.Value(), m.askTodos != nil)
+			}
+		})
+	}
+}
+
+func TestLateCloseCannotReplaceAnotherQuestion(t *testing.T) {
+	m, _, _ := closeModel(t)
+	closeGrace = func(name string, _ sessions.CloseOpts) (string, error) {
+		return "", &sessions.OpenTodosError{Name: name, Items: []sessions.Item{{ID: 1, Text: "docs"}}}
+	}
+	m, closing := chord(m, "k")
+	m = runCmd(t, m, closing)
+	if m.askTodos == nil || m.askTodos.name != "one" {
+		t.Fatal("no question on the session list")
+	}
+	first := m.askTodos
+	m.applyClosed(graceDoneMsg{name: "two", err: &sessions.OpenTodosError{Name: "two", Items: []sessions.Item{{ID: 2, Text: "other"}}}})
+	if m.askTodos != first {
+		t.Fatal("second result replaced an open question")
+	}
+}

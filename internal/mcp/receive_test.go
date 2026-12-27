@@ -45,7 +45,15 @@ func TestDirectHandoverHint(t *testing.T) {
 	}
 }
 
+func TestReceiveClaudeHandover(t *testing.T) {
+	for _, mode := range []string{"success", "no opt in", "wrong parent", "disconnected", "read during handover", "waiting first", "waiting single", "missing report", "new input", "late pin", "final guard inbox", "final guard claim", "final guard comments", "final guard todo", "final guard pin", "process copy", "child process", "late during triage", "late caller", "late process", "late pid reuse", "parent process", "duplicate notice", "receipt expired", "new request during notice", "fresh session", "transcript changed", "hint success", "hint late pin"} {
+		t.Run(mode, func(t *testing.T) { testReceiveHandover(t, "claude "+mode) })
+	}
+}
+
 func testReceiveHandover(t *testing.T, mode string) {
+	claude := strings.HasPrefix(mode, "claude ")
+	mode = strings.TrimPrefix(mode, "claude ")
 
 	const answer = "Fixed the bug.\nNo outstanding work."
 	stubReap(t)
@@ -99,11 +107,80 @@ func testReceiveHandover(t *testing.T, mode string) {
 	}
 	sessions.CodexQueue = func(string, string) error { t.Fatal("a direct receipt must never queue"); return nil }
 	stopped := 0
+	pid := 101
+	notices := 0
+	if claude {
+		pid = os.Getpid() // just a live PID. Both the stop and socket are stubbed.
+		oldStart, oldSend, oldPoll := proc.ProcessStartTimes, sessions.SendCloseNotice, sessions.GracefulPoll
+		defer func() {
+			proc.ProcessStartTimes, sessions.SendCloseNotice, sessions.GracefulPoll = oldStart, oldSend, oldPoll
+		}()
+		sessions.GracefulPoll = 0
+		proc.ProcessStartTimes = func(map[string]int) map[int]time.Time { return map[int]time.Time{pid: at.Add(-time.Hour)} }
+		path = filepath.Join(transcript.GetProjectsDir(), "demo", receiptChild+".jsonl")
+		for _, dir := range []string{filepath.Dir(path), sessions.GetSessionsDir()} {
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		stat := func(when time.Time) {
+			write(filepath.Join(sessions.GetSessionsDir(), fmt.Sprint(pid)+".json"), fmt.Sprintf(`{"pid":%d,"name":"sprout","procStart":%q,"sessionId":%q,"status":"idle","statusUpdatedAt":%d,"messagingSocketPath":"/stub/socket"}`, pid, start, receiptChild, when.UnixMilli()))
+		}
+		line := func(at time.Time, role, text string) string {
+			b, err := json.Marshal(map[string]any{"sessionId": receiptChild, "cwd": "/demo", "type": role, "timestamp": at, "message": map[string]any{"id": "one", "role": role, "stop_reason": "end_turn", "content": []map[string]string{{"type": "text", "text": text}}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(b) + "\n"
+		}
+		history := line(at, "user", "finish the work") + line(at, "assistant", "Old answer.")
+		write(path, history)
+		stat(at)
+		if mode == "fresh session" {
+			stat(time.Now().Add(-time.Minute))
+		}
+		lead := liveSessions()[receiptLead]
+		proc.PsAll = func() (string, error) {
+			return "102 tty2 /bin/codex --add-dir " + state.LaunchDir() + "/garden task\n", nil
+		}
+		sessions.LiveCodexSessions = func() map[string]sessions.LiveSession { return map[string]sessions.LiveSession{receiptLead: lead} }
+		liveSessions = func() map[string]sessions.LiveSession { return sessions.ScanSessions(nil) }
+		sessions.SendCloseNotice = func(p int, f sessions.SessionFile, notice string) error {
+			notices++
+			if p != pid || f.SessionID != receiptChild || notices > 1 || !strings.Contains(notice, "garden") || strings.Contains(notice, "stopped as soon") {
+				t.Fatalf("wrong wrap-up: %d, %v", p, notice)
+			}
+			if mode == "disconnected" {
+				return fmt.Errorf("offline")
+			}
+			now := time.Now().UTC()
+			history += line(now, "user", "<cross-session-message from-name=\"ccs close\">\n"+sessions.CloseNote+notice+"\n</cross-session-message>")
+			switch mode {
+			case "waiting first":
+				history += strings.ReplaceAll(line(now, "assistant", "Waiting for CI."), `"stop_reason":"end_turn"`, `"stop_reason":null`)
+				history += line(now, "assistant", "Implementation done.")
+			case "waiting single":
+				history += line(now, "assistant", "Waiting for CI.\nImplementation done.")
+			case "missing report":
+			default:
+				history += line(now, "assistant", answer)
+			}
+			if mode == "new request during notice" {
+				history += line(now, "user", "Please wait")
+			}
+			write(path, history)
+			// Simulate an idle time after the request without any wall-clock wait.
+			stat(time.Now().Add(time.Millisecond))
+			return nil
+		}
+	}
 	oldMessages := messagesPath
 	messagesPath = func() string { return home + "/messages.json" }
 	defer func() { messagesPath = oldMessages }()
 	change := func() {
 		switch mode {
+		case "late pid reuse":
+			proc.ProcessStartTimes = func(map[string]int) map[int]time.Time { return map[int]time.Time{pid: time.Now()} }
 		case "wrong parent", "late caller":
 			proc.PsTree = func() (string, error) { return "", nil }
 		case "final guard pin", "late pin":
@@ -149,7 +226,7 @@ func testReceiveHandover(t *testing.T, mode string) {
 				t.Fatal(err)
 			}
 		case "another handover", "read during handover":
-			if ok, err := (reapAttempt{PID: 101, Parent: "garden", ParentID: receiptLead, At: time.Now()}).reserve(receiptChild); err != nil || !ok {
+			if ok, err := (reapAttempt{PID: pid, Parent: "garden", ParentID: receiptLead, At: time.Now()}).reserve(receiptChild); err != nil || !ok {
 				t.Fatal("reservation", err)
 			}
 		case "child renamed":
@@ -171,12 +248,15 @@ func testReceiveHandover(t *testing.T, mode string) {
 				live[id] = c
 				return live
 			}
-			sessions.LiveCodexSessions = liveSessions
+			if !claude {
+				sessions.LiveCodexSessions = liveSessions
+			}
 		}
 	}
 
+	childPID := pid
 	closeReapedCodex = func(name string, pid int, id string, guard func() error) (string, error) {
-		if name != "sprout" || pid != 101 || id != receiptChild || guard == nil {
+		if name != "sprout" || pid != childPID || id != receiptChild || guard == nil {
 			t.Fatal("wrong close target")
 		}
 		if strings.HasPrefix(mode, "final guard") || strings.HasPrefix(mode, "late ") {
@@ -196,7 +276,10 @@ func testReceiveHandover(t *testing.T, mode string) {
 		return "closed sprout", nil
 	}
 	call := func(token string) (string, error) {
-		args := map[string]string{"name": "sprout", "session_id": receiptChild}
+		args := map[string]any{"name": "sprout", "session_id": receiptChild}
+		if claude && token == "" && mode != "no opt in" {
+			args["wrap_up"] = true
+		}
 		if token != "" {
 			args["close_with_receipt"] = token
 		}
@@ -209,6 +292,42 @@ func testReceiveHandover(t *testing.T, mode string) {
 		t.Fatal("environment alone received the report")
 	}
 	proc.PsTree = func() (string, error) { return fmt.Sprintf("%d 102 ccs mcp\n102 1 codex\n", os.Getppid()), nil }
+	if !claude && mode == "success" {
+		wrong, _ := json.Marshal(map[string]any{"name": "sprout", "session_id": receiptChild, "wrap_up": true})
+		if _, err := receiveHandover(wrong); err == nil || !strings.Contains(err.Error(), "omit wrap_up") || stopped != 0 {
+			t.Fatalf("missing Codex guidance: %v", err)
+		}
+	}
+	if claude {
+		if notices != 0 {
+			t.Fatal("a caller lacking verified ancestry sent a notice")
+		}
+		if mode == "wrong parent" {
+			proc.PsTree = func() (string, error) { return "", nil }
+			if _, err := call(""); err == nil || notices != 0 || stopped != 0 {
+				t.Fatal("wrong parent reached child")
+			}
+			return
+		}
+		if strings.HasPrefix(mode, "hint ") {
+			if mode == "hint late pin" {
+				pinnedSessions = func() map[string]bool { return map[string]bool{receiptChild: true} }
+			}
+			conv, err := transcript.ParseConversationFile(path, time.Time{}, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, row := range callerTriage([]transcript.Conversation{*conv}, liveSessions(), time.Now(), DefaultStallAfter, func() string { return receiptLead }) {
+				if row.Session == receiptChild {
+					if strings.Contains(row.DirectHandover, "wrap_up") != (mode == "hint success") || notices != 0 || stopped != 0 || row.Reapable == nil || *row.Reapable {
+						t.Fatalf("wrong hint: %+v", row)
+					}
+					return
+				}
+			}
+			t.Fatal("missing Claude row")
+		}
+	}
 	hint := strings.HasPrefix(mode, "hint ")
 	mode = strings.TrimPrefix(mode, "hint ")
 	receipts.Lock()
@@ -312,6 +431,35 @@ func testReceiveHandover(t *testing.T, mode string) {
 		return
 	}
 	out, err := call("")
+	if claude {
+		switch mode {
+		case "no opt in", "fresh session", "read during handover":
+			if mode == "no opt in" && (err == nil || !strings.Contains(err.Error(), "wrap_up=true")) {
+				t.Fatalf("missing Claude guidance: %v", err)
+			}
+			if err == nil || notices != 0 || stopped != 0 {
+				t.Fatalf("premature notice: %v %d", err, notices)
+			}
+			return
+		case "disconnected", "missing report", "waiting first", "waiting single", "new request during notice":
+			if err == nil || notices != 1 || stopped != 0 || strings.Contains(out, "close_with_receipt=") {
+				t.Fatalf("unconfirmed: %v %d", err, notices)
+			}
+			return
+		}
+		if err != nil || notices != 1 || strings.Contains(out, "Old answer.") {
+			t.Fatalf("missing fresh wrap-up: %v, %s", err, out)
+		}
+		if mode == "duplicate notice" {
+			if _, err := call(""); err == nil || notices != 1 || stopped != 0 {
+				t.Fatal("duplicate notice")
+			}
+			mode = "success"
+		}
+		if mode == "new input" {
+			write(path, "{}\n")
+		}
+	}
 	if mode == "read during handover" || mode == "missing child id" {
 		if err == nil || strings.Contains(out, "close_with_receipt=") {
 			t.Fatalf("offered unusable handover: %s", out)
@@ -324,6 +472,12 @@ func testReceiveHandover(t *testing.T, mode string) {
 	_, token, found := strings.Cut(out, "\nclose_with_receipt=")
 	if !found || token == "" {
 		t.Fatal("missing receipt after full report")
+	}
+	if claude && mode == "success" {
+		mixed, _ := json.Marshal(map[string]any{"name": "sprout", "session_id": receiptChild, "wrap_up": true, "close_with_receipt": token})
+		if _, err := receiveHandover(mixed); err == nil || stopped != 0 || notices != 1 {
+			t.Fatal("requested and acknowledged in one call")
+		}
 	}
 	if _, err := call("unrelated"); err == nil || stopped != 0 {
 		t.Fatal("accepted an unknown receipt")

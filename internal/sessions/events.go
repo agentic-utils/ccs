@@ -46,6 +46,10 @@ type EventBook struct {
 	Pending   []TerminalNotice `json:",omitempty"`
 }
 
+func PREventsPath() string {
+	return filepath.Join(filepath.Dir(state.UpdateLogPath), "pr-events.jsonl")
+}
+
 func EventFile(id string) string {
 	return filepath.Join(filepath.Dir(state.SettingsPath), "events-"+id+".json")
 }
@@ -182,7 +186,11 @@ func RegisterThreads(id string, b *EventBook) error {
 
 // TerminalNotice survives removal from polling until the owner accepts delivery.
 type TerminalNotice struct {
-	Retry     *EventRetry `json:",omitempty"`
+	// Drain unread comments through the terminal publication, even if
+	// the merge line itself was appended first.
+	Cursor    *EventCursor `json:",omitempty"`
+	End       int64        `json:",omitempty"`
+	Retry     *EventRetry  `json:",omitempty"`
 	PR, Event string
 	At        time.Time
 }
@@ -228,6 +236,10 @@ func FinishPRs(ended map[string]string, now time.Time) {
 	if len(ended) == 0 {
 		return
 	}
+	var end int64
+	if info, err := os.Stat(PREventsPath()); err == nil {
+		end = info.Size()
+	}
 	files, err := os.ReadDir(filepath.Dir(state.SettingsPath))
 	if err != nil {
 		state.LogActivity("event scan: %v", err)
@@ -252,6 +264,10 @@ func FinishPRs(ended map[string]string, now time.Time) {
 				}
 				if now.Sub(b.Renewed) < 72*time.Hour {
 					n := TerminalNotice{PR: c.Target, Event: kind, At: now}
+					if c.Offset < end {
+						n.Cursor = c
+						n.End = end
+					}
 					if c.Retry != nil && c.Retry.Terminal == kind {
 						n.Retry = c.Retry
 					}

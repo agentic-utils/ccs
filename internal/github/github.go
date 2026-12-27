@@ -2619,14 +2619,11 @@ func WithClaims(f func(c *ClaimsFile) bool) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	lock, err := os.OpenFile(claimsLockPath(), os.O_RDWR|os.O_CREATE, 0o600)
+	unlock, err := state.LockRecord(claimsLockPath())
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
-	if err := state.LockRecord(lock); err != nil {
-		return err
-	}
+	defer unlock()
 	c, err := readClaims()
 	if state.Unreadable(err) {
 		return err

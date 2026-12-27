@@ -73,22 +73,22 @@
   // those pressed meanwhile batched into the next, at most 8 a request.
   const pending = [];
   let questionFocus = "", promptPg = false, sending = false, focus = "", prefix = "";
-  function press(ks, ready = syncDraft()) {
+  function press(ks, ready = syncDraft(), activate) {
     if (uploads.has(sel) && ks.includes("enter") && modal.hidden && sections.hidden) {
       showErr("Image still uploading. Press Enter when it finishes.");
       return;
     }
     for (const key of ks) {
-      pending.push({key, focus, after: prefix, ready});
+      pending.push({key, focus, after: prefix, ready, activate});
       prefix = focus && !prefix && (key === "ctrl+x" || key === "ctrl+t") ? key : "";
     }
     if (sending) return;
     sending = true;
     (function next() {
       if (!pending.length) { sending = false; return; }
-      const {focus: seen, after, ready: saved} = pending[0], batch = [];
-      while (batch.length < 8 && pending[0]?.focus === seen && pending[0].after === after && pending[0].ready === saved) batch.push(pending.shift().key);
-      Promise.all([paneQueue, saved]).then(() => post("/key?" + sizes(), { keys: batch, focus: seen, after, reader })).then(() => showErr(""), e => {
+      const {focus: seen, after, ready: saved, activate: row} = pending[0], batch = [];
+      while (batch.length < 8 && (!row || !batch.length) && pending[0]?.activate === row && pending[0]?.focus === seen && pending[0].after === after && pending[0].ready === saved) batch.push(pending.shift().key);
+      Promise.all([paneQueue, saved]).then(() => post("/key?" + sizes(), { keys: batch, focus: seen, after, reader, activate: row })).then(() => showErr(""), e => {
         // A refused batch may have applied only a prefix. Continuing with
         // later edits or a confirmation could act on the wrong contents.
         if (pending.length) showErr((e.message || String(e)) + " Later keys stopped. Check the screen before continuing.");
@@ -783,7 +783,8 @@
   });
   list.addEventListener("dblclick", (e) => {
     const row = e.target.closest(".row");
-    if (row && row.dataset.id === sel) press(["enter"]);
+    if (!modal.hidden || e.target.closest("a") || e.target.closest(".fold")) return;
+    if (sel && row?.dataset.id === sel) press(["enter"], syncDraft(), sel);
   });
   bottom.addEventListener("click", () => body.focus());
   // Clicks the TUI answers, made here the same way: through the key that

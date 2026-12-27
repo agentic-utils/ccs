@@ -181,14 +181,14 @@ func TestWebSendGoesThroughTheBox(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() { webSend = old })
-	b, _ := json.Marshal(map[string]string{"id": "live", "text": "  two\nlines  "})
+	b, _ := json.Marshal(map[string]string{"id": "live", "base": "held", "text": "  two\nlines  "})
 	if w := webReq(s, "POST", "/p/"+s.token+"/send", string(b), good); w.Code != http.StatusNoContent {
 		t.Fatalf("send: %d %s", w.Code, w.Body)
 	}
-	if got.id != "live" || got.text != "two lines" {
+	if got.id != "live" || got.base != "held" || got.text != "two lines" {
 		t.Fatalf("got %+v", got)
 	}
-	if w := webReq(s, "POST", "/p/"+s.token+"/send", `{"id":"live","text":"a\u0007b"}`, good); w.Code != http.StatusBadRequest {
+	if w := webReq(s, "POST", "/p/"+s.token+"/send", `{"id":"live","base":"","text":"a\u0007b"}`, good); w.Code != http.StatusBadRequest {
 		t.Errorf("control characters: %d", w.Code)
 	}
 }
@@ -359,12 +359,49 @@ func TestWebSendKeepsSpacing(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() { webSend = old })
-	b, _ := json.Marshal(map[string]string{"id": "live", "text": `!ls -- "a  b"`})
+	b, _ := json.Marshal(map[string]string{"id": "live", "base": "", "text": `!ls -- "a  b"`})
 	if w := webReq(s, "POST", "/p/"+s.token+"/send", string(b), good); w.Code != http.StatusNoContent {
 		t.Fatalf("send: %d", w.Code)
 	}
 	if got.text != `!ls -- "a  b"` {
 		t.Fatalf("spacing inside the line must stay: %q", got.text)
+	}
+}
+
+func TestWebSendDoesNotReplaceNewerDraft(t *testing.T) {
+	s := testWeb(t)
+	m := boxModel(t, "idle", t.TempDir())
+	m.chatInput.SetValue("new terminal text")
+	type outcome struct {
+		text    string
+		sending bool
+	}
+	result := make(chan outcome, 1)
+	old := webSend
+	webSend = func(msg tea.Msg) {
+		next, cmd, _ := m.updateWeb(msg)
+		result <- outcome{next.chatInput.Value(), cmd != nil}
+	}
+	t.Cleanup(func() { webSend = old })
+	headers := map[string]string{"Origin": "http://127.0.0.1:7468", "X-CCS-CSRF": s.csrfFor(), "Content-Type": "application/json"}
+	body := `{"id":"live","base":"original draft","text":"browser submission"}`
+	w := webReq(s, "POST", "/p/"+s.token+"/send", body, headers)
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), webDraftConflict) {
+		t.Fatalf("stale send: HTTP %d: %s", w.Code, w.Body)
+	}
+	if got := <-result; got.text != "new terminal text" || got.sending {
+		t.Fatalf("stale send: draft %q, sending %t", got.text, got.sending)
+	}
+	// Leaving out the base is not a way to submit unconditionally.
+	if w := webReq(s, "POST", "/p/"+s.token+"/send", `{"id":"live","text":"no base"}`, headers); w.Code != http.StatusBadRequest {
+		t.Fatalf("missing base: HTTP %d", w.Code)
+	}
+	body = `{"id":"live","base":"new terminal text","text":"updated browser text"}`
+	if w := webReq(s, "POST", "/p/"+s.token+"/send", body, headers); w.Code != http.StatusNoContent {
+		t.Fatalf("matching send: HTTP %d: %s", w.Code, w.Body)
+	}
+	if got := <-result; got.text != "" || !got.sending {
+		t.Fatalf("matching send: %+v", got)
 	}
 }
 
@@ -513,7 +550,7 @@ func TestAnsiHTMLDropsStringEscapes(t *testing.T) {
 func TestWebSendLimitIsTheBoxs(t *testing.T) {
 	s := testWeb(t)
 	good := map[string]string{"Origin": "http://127.0.0.1:7468", "X-CCS-CSRF": s.csrfFor(), "Content-Type": "application/json"}
-	b, _ := json.Marshal(map[string]string{"id": "live", "text": strings.Repeat("x", webBoxMax+1)})
+	b, _ := json.Marshal(map[string]string{"id": "live", "base": "", "text": strings.Repeat("x", webBoxMax+1)})
 	if w := webReq(s, "POST", "/p/"+s.token+"/send", string(b), good); w.Code != http.StatusBadRequest {
 		t.Fatalf("over the box's limit must be refused, not cut short: %d", w.Code)
 	}
@@ -1270,6 +1307,8 @@ func TestWebRepeatedEnterWhileSending(t *testing.T) {
 		"const submission = JSON.stringify([sel, text]);",
 		"if (pendingSends.has(submission)) return;",
 		"pendingSends.add(submission);",
+		`post("/send", { id: at, text, base: target.base })`,
+		`draft = {base: s.boxText}; box.value = s.boxText;`,
 		".finally(() => pendingSends.delete(submission))",
 	} {
 		if !strings.Contains(string(webAppJS), want) {

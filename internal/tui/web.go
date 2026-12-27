@@ -64,7 +64,7 @@ var webIndex = template.Must(template.New("index").Parse(webIndexHTML))
 // webProto is the event stream's protocol: raise it whenever what /events
 // sends, or what the page posts, changes meaning, so a page from before is
 // told to reload rather than misread it.
-const webProto = 3
+const webProto = 4
 
 // webBuild names this ccs's page: its version, protocol and the page's own
 // files. A page sends the build it was loaded with (b on /events, the
@@ -489,9 +489,9 @@ type (
 		ctx            context.Context
 	}
 	webSendMsg struct {
-		ctx      context.Context // the request's: once it gave up, nothing is sent
-		id, text string
-		done     chan string // the error, or "" when it went to the message box's Enter
+		ctx            context.Context // the request's: once it gave up, nothing is sent
+		id, text, base string
+		done           chan string // the error, or "" when it went to the message box's Enter
 	}
 	webImageMsg struct {
 		ctx      context.Context
@@ -875,6 +875,10 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 		}
 		if why := m.webBoxRefusal(msg.id); why != "" {
 			msg.done <- why
+			return m, nil, true
+		}
+		if msg.base != m.chatInput.Value() {
+			msg.done <- webDraftConflict
 			return m, nil, true
 		}
 		m.chatFocus = true
@@ -1350,6 +1354,8 @@ func (s *webServer) postSelect(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+const webDraftConflict = "Draft changed elsewhere. Check the session before editing again."
+
 // postDraft mirrors the page's message box into ccs's box for that session,
 // as typing there would: ccs keeps it as the session's draft when the
 // selection moves, and counts it as unsent text and as a key pressed.
@@ -1381,7 +1387,7 @@ func (s *webServer) postDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ok {
-		http.Error(w, "Draft changed elsewhere. Check the session before editing again.", http.StatusUnprocessableEntity)
+		http.Error(w, webDraftConflict, http.StatusUnprocessableEntity)
 		return
 	}
 	json.NewEncoder(w).Encode(text)
@@ -1409,10 +1415,11 @@ func (s *webServer) postFold(w http.ResponseWriter, r *http.Request) {
 // /cmd as the TUI runs them, !! and // as messages.
 func (s *webServer) postSend(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		ID   string `json:"id"`
-		Text string `json:"text"`
+		Base *string `json:"base"`
+		ID   string  `json:"id"`
+		Text string  `json:"text"`
 	}
-	if err := webBody(r, &b); err != nil || b.ID == "" {
+	if err := webBody(r, &b); err != nil || b.Base == nil || b.ID == "" {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
@@ -1435,13 +1442,13 @@ func (s *webServer) postSend(w http.ResponseWriter, r *http.Request) {
 	ch := make(chan string, 1)
 	ctx, cancel := context.WithTimeout(r.Context(), webSnapWait)
 	defer cancel()
-	why, err := webAsk(ctx, webSendMsg{ctx: ctx, id: b.ID, text: text, done: ch}, ch)
+	why, err := webAsk(ctx, webSendMsg{ctx: ctx, id: b.ID, text: text, base: *b.Base, done: ch}, ch)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 		return
 	}
 	if why != "" {
-		http.Error(w, why, http.StatusConflict)
+		http.Error(w, why, http.StatusUnprocessableEntity)
 		return
 	}
 	state.LogActivity("web: message box enter in %s", b.ID)
@@ -1485,7 +1492,7 @@ func (s *webServer) postImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if why, bad := strings.CutPrefix(box, "!"); bad {
-		http.Error(w, why, http.StatusConflict)
+		http.Error(w, why, http.StatusUnprocessableEntity)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

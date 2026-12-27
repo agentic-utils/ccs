@@ -362,14 +362,14 @@
     if (changedSel) { boxBack = false; editedHere = false; boxRevision++; clearTimeout(draftT); draftT = 0; box.value = s.boxText || ""; box.classList.toggle("bash", isBash()); showErr(""); }
     else if ((document.activeElement !== box || (!box.value && !editedHere)) && !uploads.has(sel) && !draftT && !drafting && typeof s.boxText === "string" && box.value !== s.boxText) {
       // An untouched empty box can also receive a draft from another tab: the textarea shows ccs's draft, whatever changed it.
-      draft.base = box.value = s.boxText; box.classList.toggle("bash", isBash());
+      draft = {base: s.boxText}; box.value = s.boxText; box.classList.toggle("bash", isBash());
     }
     // /send accepts the message before terminal delivery finishes. A
     // failed delivery can arrive either side of the HTTP acknowledgement.
     // Only take it into the focused box if the user hasn't edited since.
     if (s.boxReturn > lastReturn && sentRevision === boxRevision && s.boxText && document.activeElement === box) {
       boxRevision++; // a late acknowledgement must not clear this retry
-      draft.base = box.value = s.boxText;
+      draft = {base: s.boxText}; box.value = s.boxText;
       box.classList.toggle("bash", isBash());
     }
     lastReturn = s.boxReturn;
@@ -518,9 +518,11 @@
       clearTimeout(draftT); draftT = 0;
       const at = sel, revision = boxRevision;
       sentRevision = revision;
-      const target = draft, returned = lastReturn;
-      draftQueue = draftQueue.then(() => post("/send", { id: at, text })).then(() => {
-        if (sentRevision === revision && lastReturn === returned) target.base = "";
+      // Snapshot the draft object, not its value. Earlier writes in the
+      // queue update this object. Incoming edits install a different one.
+      const target = draft;
+      draftQueue = draftQueue.then(() => post("/send", { id: at, text, base: target.base })).then(() => {
+        target.base = "";
         // A slow reply belongs to the submitted draft, even if the next
         // draft has exactly the same words.
         if (sel === at && revision === boxRevision && box.value === text) {

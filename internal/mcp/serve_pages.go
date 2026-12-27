@@ -281,6 +281,7 @@ label.field{display:block;margin:14px 0 6px;font-weight:600}
 <h1>Confirm</h1>
 <section class="card"><pre class="wrap-text">{{.What}}</pre>
 <form method="post" action="{{$.Base}}/act">{{template "csrf" $csrf}}<input type="hidden" name="confirm" value="yes">
+{{if .Attempt}}<input type="hidden" name="attempt" value="{{.Attempt}}">{{end}}
 <input type="hidden" name="action" value="{{.A.Kind}}"><input type="hidden" name="id" value="{{.A.ID}}"><input type="hidden" name="name" value="{{.A.Name}}">
 <input type="hidden" name="text" value="{{.A.Text}}"><input type="hidden" name="prompt" value="{{.A.Prompt}}"><input type="hidden" name="choice" value="{{.A.Choice}}">{{range .A.AnswerFields}}<input type="hidden" name="{{index . 0}}" value="{{index . 1}}">{{end}}
 <input type="hidden" name="cwd" value="{{.A.Cwd}}"><input type="hidden" name="brief" value="{{.A.Brief}}">

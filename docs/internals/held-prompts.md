@@ -101,3 +101,5 @@ read_before: changing how a permission prompt or question is held, drawn or answ
 - An answer's outcome note (`heldNoteFor`) shows only while its session is selected.
 - What a key on the menu got wrong (`setMenuNote`, "Other… is empty") goes with the next key, and shows only on the prompt, question and row it was said of (`heldNoteAt`, `menuPlace`).
 - The needs-you screen's hint row names Enter as the pane does (`needsSessionHints`).
+
+- In a permission note, a question note or an Other field, Ctrl+V reads text. Enter waits for the paste to finish and needs a fresh key afterwards. Editing or leaving that field cancels the paste, even when you return to the same question.

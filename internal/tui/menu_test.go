@@ -469,3 +469,85 @@ func TestMenuPaneDoesNotWaitForRealRefresh(t *testing.T) {
 	}
 	menuPane(t, colour())
 }
+
+func TestHeldPasteBeforeEnter(t *testing.T) {
+	for _, mode := range []string{"permission", "other", "multi", "note", "changed", "cancelled"} {
+		t.Run(mode, func(t *testing.T) {
+			h := colour()
+			var m model
+			var calls *[]heldCall
+			if mode == "permission" {
+				h = bashPrompt()
+				m, calls, _ = permPane(t, h)
+				m = press(m, "3")
+			} else {
+				h.Questions[0].Multi = mode == "multi"
+				m, calls, _ = menuPane(t, h)
+				if mode == "note" {
+					m = press(m, "n")
+				} else {
+					m = keyType(m, tea.KeyUp)
+				}
+			}
+			mn := m.menus[h.ID]
+			if mn == nil || mn.editing == boxNone {
+				t.Fatalf("no input: %+v", mn)
+			}
+			m, read := key(m, tea.KeyMsg{Type: tea.KeyCtrlV})
+			if read == nil || m.clipPending == nil {
+				t.Fatal("no clipboard read scheduled")
+			}
+			// Supply a synthetic result without accessing the user's clipboard.
+			result := clipTextMsg{target: *m.clipPending, text: tea.KeyMsg{Type: tea.KeyRunes, Paste: true, Runes: []rune("test first")}}
+			m, again := key(m, tea.KeyMsg{Type: tea.KeyCtrlV})
+			if again != nil || m.clipPending == nil {
+				t.Fatal("started a duplicate read")
+			}
+			m, submit := key(m, tea.KeyMsg{Type: tea.KeyEnter})
+			if submit != nil || len(*calls) > 0 || mn.editing == boxNone {
+				t.Fatal("submitted before the paste")
+			}
+			switch mode {
+			case "changed":
+				m = press(m, "x")
+			case "cancelled":
+				m = keyType(m, tea.KeyEsc)
+			}
+			n, _ := m.Update(result)
+			m = n.(model)
+			if m.clipPending != nil || m.textInput.Value() != "" || m.chatInput.Value() != "" {
+				t.Error("paste reached another box or never finished")
+			}
+			if mode == "changed" || mode == "cancelled" {
+				if strings.Contains(mn.box.Value(), "test first") {
+					t.Fatal("stale paste landed")
+				}
+				return
+			}
+			if mn.box.Value() != "test first" {
+				t.Fatalf("paste lost: %q", mn.box.Value())
+			}
+			if mn.editing == boxOther && mn.drafts[mn.step] != "test first" {
+				t.Fatal("Other draft lost")
+			}
+			m = keyType(m, tea.KeyEnter)
+			if mode == "note" {
+				if mn.notes[0] != "test first" {
+					t.Fatal("lost note")
+				}
+				return
+			}
+			if len(*calls) != 1 {
+				t.Fatalf("answer after paste: %+v", *calls)
+			}
+			call := (*calls)[0]
+			if mode == "permission" {
+				if call.choice != "deny" || call.notes[0] != "test first" {
+					t.Errorf("denial lost its note: %+v", call)
+				}
+			} else if !call.other[0] || strings.Join(call.labels[0], "") != "test first" {
+				t.Errorf("wrong Other answer: %+v", call)
+			}
+		})
+	}
+}

@@ -215,3 +215,43 @@ func TestCopyReplyKey(t *testing.T) {
 		t.Errorf("copied %q, note %q", copied, nm.(model).errorMsg)
 	}
 }
+
+func TestReadingSelection(t *testing.T) {
+	m := selModel(stickyConv())
+	top, rows, x := m.msgArea()
+	lines := m.previewLines()
+	m.previewScroll = len(lines) - (rows - 1) - 5
+	m, _ = mouse(m, x+2, top, tea.MouseActionPress)
+	m, _ = mouse(m, x+6, top, tea.MouseActionMotion)
+	a, b := m.sel.selSpan()
+	if got := selectionText(lines, a, b); got != "first" {
+		t.Errorf("pinned prompt copied %q", got)
+	}
+	m.filtered[0].conv.SessionID = "replacement"
+	m, _ = mouse(m, x+6, top, tea.MouseActionRelease)
+	if m.sel.shown {
+		t.Error("drag survived replacement")
+	}
+}
+
+func TestReadingPrepend(t *testing.T) {
+	m := selModel(lazyConv(400, 1_000_000_000))
+	top, _, x := m.msgArea()
+	lines := m.previewLines()
+	for i := 0; i < len(lines); i++ {
+		m.previewScroll = i
+		m, _ = mouse(m, x+2, top+17, tea.MouseActionPress)
+		p, _ := m.pointAt(x+2, top+17)
+		old := m.previewLines()
+		m, _ = mouse(m, x+6, top-1, tea.MouseActionMotion)
+		now := m.previewLines()
+		if len(now) > len(old) {
+			if m.sel.a.line != p.line+len(now)-len(old) {
+				t.Fatalf("anchor %d, expected %d", m.sel.a.line, p.line+len(now)-len(old))
+			}
+			return
+		}
+		m.sel = previewSel{}
+	}
+	t.Fatal("no prepend")
+}

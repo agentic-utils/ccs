@@ -56,6 +56,12 @@ var serveURL = mcp.ServeURL
 func (m *model) serveKey() tea.Cmd {
 	if !m.serve.Installed { // read it now: the last check may be old
 		m.serve, m.serveCheckedAt = serveStatus(), time.Now()
+		if m.serve.Installed && !m.serve.Running {
+			// W offered setup. Show the newly discovered start action
+			// before allowing a key to run the installed service.
+			m.rcOpen = true
+			return nil
+		}
 	}
 	switch {
 	case !m.serve.Installed:

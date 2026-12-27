@@ -135,3 +135,67 @@ func TestServeCheckIsThrottled(t *testing.T) {
 		t.Error("not again within serveCheckEvery")
 	}
 }
+
+func TestServeSetupHintNeverStartsStoppedAgent(t *testing.T) {
+	s := stubSetup(t)
+	s.st = mcp.ServiceStatus{Installed: true}
+	m := initialModel(buildItems(nil), "", nil)
+	m.width, m.height = 80, 24
+	m, _ = useSetting(m, "v")
+	if !strings.Contains(flat(m), "set it up") {
+		t.Fatalf("expected the setup offer: %s", flat(m))
+	}
+	w := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("w")}
+	m, cmd := key(m, w)
+	m = run(m, cmd)
+	if len(s.calls) != 0 || !m.rcOpen || !strings.Contains(flat(m), "start it") {
+		t.Fatalf("setup started an existing service or lost the new action: %v %s", s.calls, flat(m))
+	}
+	m, cmd = key(m, w)
+	m = run(m, cmd)
+	if m.rcOpen || len(s.calls) != 1 || s.calls[0] != "start" {
+		t.Fatalf("deliberate start: %v", s.calls)
+	}
+}
+
+func TestServeSetupBrowserKeyTracksAction(t *testing.T) {
+	s := stubSetup(t)
+	m := initialModel(buildItems(nil), "", nil)
+	m.width, m.height = 80, 24
+	m, _ = useSetting(m, "v")
+	w := runes("w")
+	seen := m.webListFocus()
+	s.st = mcp.ServiceStatus{Installed: true}
+	m = update(m, serveStatusMsg{s.st})
+	press := func(focus string) {
+		n, cmd := m.Update(webKeyMsg{reader: "page", focus: focus, key: w})
+		m = run(n.(model), cmd)
+	}
+	press(seen)
+	if !m.rcOpen || len(s.calls) != 0 {
+		t.Fatalf("old setup key started the agent: %v", s.calls)
+	}
+	press(m.webListFocus())
+	if m.rcOpen || len(s.calls) != 1 || s.calls[0] != "start" {
+		t.Errorf("current start key: %v", s.calls)
+	}
+}
+
+func TestServeSetupBrowserEnterStopsAtWarning(t *testing.T) {
+	m, s := setupModel(t)
+	s.warn = []string{"tunnel missing"}
+	m = fillForm(m, "ccs.example.com", "me", "abc123")
+	seen := m.webListFocus()
+	m = pressKey(m, tea.KeyEnter)
+	if m.setup.step != setupWarn {
+		t.Fatal("missing warning")
+	}
+	m = update(m, webKeyMsg{reader: "page", focus: seen, key: tea.KeyMsg{Type: tea.KeyEnter}})
+	if m.setup == nil || m.setup.step != setupWarn {
+		t.Fatal("stale form submit accepted a new warning")
+	}
+	m = update(m, webKeyMsg{reader: "page", focus: m.webListFocus(), key: tea.KeyMsg{Type: tea.KeyEnter}})
+	if m.setup == nil || m.setup.step != setupBusy {
+		t.Error("current acceptance did not start installation")
+	}
+}

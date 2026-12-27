@@ -728,6 +728,18 @@ func (m model) webListFocus() string {
 		// Enter can open a link. A tab change gives that key a new target.
 		fmt.Fprintf(h, " tab %q", m.linksTab)
 	}
+	if m.rcOpen {
+		// W can mean setup, show the address, or start a service.
+		fmt.Fprintf(h, " serve %t %t", m.serve.Installed, m.serve.Running)
+	}
+	if s := m.setup; s != nil {
+		// In particular, the Enter that submits the form cannot also
+		// accept a warning from the tunnel check.
+		fmt.Fprintf(h, " setup %d %d %d %t %t %t", s.step, s.choice, s.focus, s.write, s.editing, s.wasRunning)
+		if s.step == setupWarn {
+			fmt.Fprintf(h, " warning %q %v", s.warn, s.setup())
+		}
+	}
 	if m.acctOpen {
 		// Enter follows the cursor, a number can choose any row, and
 		// adding a login depends on the current Claude account. Changes

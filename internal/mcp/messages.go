@@ -457,7 +457,7 @@ func (s msgStore) checkInbox(id string) error {
 			rollout, _ = transcript.ParseCodexFile(transcript.CodexRollout(id), time.Time{}, 0)
 		}
 		if rollout == nil || rollout.SessionID != id || !rollout.ConsumeQueuedInput(m.QueueDigest, m.At, used) {
-			return fmt.Errorf("a queued Codex message (%s) has no confirmed arrival yet, wait for delivery or have the session read_messages with all=true", m.ID)
+			return fmt.Errorf("a queued Codex message has no confirmed arrival yet, wait for delivery or have the session call read_messages with message_id=%s", m.ID)
 		}
 	}
 	return nil
@@ -470,6 +470,12 @@ func (p msgParty) same(o msgParty) bool { return p.ID == o.ID && p.Kind == o.Kin
 // pushed into its conversation nor returned before, oldest first, marked
 // read; with all, the last ones whatever their state.
 func readMessages(all bool, limit int) (string, error) {
+	return readInboxMessages(all, limit, "")
+}
+
+// A queued message that holds a close can be older than the latest
+// history window. A targeted read must not mark anything else as read.
+func readInboxMessages(all bool, limit int, id string) (string, error) {
 	me, ok := sessions.SenderSession()
 	if !ok || me.ID == "" {
 		return "", errors.New("couldn't tell which session this is: read_messages works only from a running Claude Code, Codex or agy session's own ccs mcp")
@@ -487,14 +493,14 @@ func readMessages(all bool, limit int) (string, error) {
 	err := withMessages(func(s *msgStore) bool {
 		var idx []int
 		for i, m := range s.Messages {
-			if !m.To.same(self) {
+			if !m.To.same(self) || id != "" && m.ID != id || time.Since(m.At) >= msgKeep {
 				continue
 			}
 			if age := time.Since(m.At); m.Pushing && age >= 0 && age < msgPushWait {
 				pushing = true
 				continue
 			}
-			if all || m.Pushed == "" && m.Read.IsZero() {
+			if id != "" || all || m.Pushed == "" && m.Read.IsZero() {
 				idx = append(idx, i)
 			}
 		}
@@ -523,6 +529,9 @@ func readMessages(all bool, limit int) (string, error) {
 	if len(got) == 0 {
 		if pushing {
 			return waiting, nil
+		}
+		if id != "" {
+			return "No matching message to this session in the last 7 days.", nil
 		}
 		if all {
 			return "No messages to this session in the last 7 days.", nil
@@ -556,11 +565,12 @@ func readMessages(all bool, limit int) (string, error) {
 // messageCall is send_message and read_messages.
 func messageCall(name string, raw json.RawMessage) (string, error) {
 	var a struct {
-		To      string `json:"to"`
-		Text    string `json:"text"`
-		ReplyTo string `json:"reply_to"`
-		All     bool   `json:"all"`
-		Limit   int    `json:"limit"`
+		To        string  `json:"to"`
+		Text      string  `json:"text"`
+		ReplyTo   string  `json:"reply_to"`
+		MessageID *string `json:"message_id"`
+		All       bool    `json:"all"`
+		Limit     int     `json:"limit"`
 	}
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &a); err != nil {
@@ -569,6 +579,13 @@ func messageCall(name string, raw json.RawMessage) (string, error) {
 	}
 	if name == "send_message" {
 		return sendMessage(a.To, a.Text, a.ReplyTo)
+	}
+	if a.MessageID != nil {
+		id := strings.TrimSpace(*a.MessageID)
+		if id == "" {
+			return "", errors.New("message_id must name a message")
+		}
+		return readInboxMessages(true, 1, id)
 	}
 	return readMessages(a.All, a.Limit)
 }
@@ -589,12 +606,13 @@ var messageTools = []map[string]any{
 	},
 	{
 		"name":        "read_messages",
-		"description": "Read messages other sessions sent this session through send_message that didn't already arrive in its conversation (an agy session's, or one whose push failed), oldest first; each is returned once. It answers at once and never waits: call it when your brief or a message says to, or at the start of a turn if you expect a reply. all lists the last 7 days' messages to this session, pushed or read ones included.",
+		"description": "Read messages other sessions sent this session through send_message that didn't already arrive in its conversation (an agy session's, or one whose push failed), oldest first; each is returned once. It answers at once and never waits: call it when your brief or a message says to, or at the start of a turn if you expect a reply. Use all for recent history, including pushed or read messages. Use message_id to retrieve one message to this session even when it is older than the latest 50.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"all":   map[string]any{"type": "boolean", "description": "every message to this session in the last 7 days, not only new ones"},
-				"limit": map[string]any{"type": "integer", "description": "default 20, at most 50"},
+				"all":        map[string]any{"type": "boolean", "description": "the newest messages for this session from the last 7 days, including read ones"},
+				"message_id": map[string]any{"type": "string", "description": "read only this message (m-…) from the last 7 days, overriding all and limit"},
+				"limit":      map[string]any{"type": "integer", "description": "default 20, at most 50"},
 			},
 		},
 	},

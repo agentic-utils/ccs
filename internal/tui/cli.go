@@ -983,19 +983,32 @@ func withEnvClaudeArgs(env string, flags []string) []string {
 	return append(strings.Fields(env), flags...)
 }
 
-// eraseSavedLines follows every screen clear with an erase of the saved
-// lines. iTerm keeps lines cleared off the alternate screen as scrollback,
-// and the wheel then scrolls the window into those old frames: the title row
-// goes off the top and stale rows show. Embedding the *os.File keeps it a
-// terminal to bubbletea (Fd, raw mode, size).
+// eraseSavedLines keeps alternate-screen clears out of the outer terminal's
+// scrollback. Embedding the file keeps it a terminal to Bubble Tea (Fd,
+// raw mode, size).
 type eraseSavedLines struct{ *os.File }
 
 func (e eraseSavedLines) Write(p []byte) (int, error) {
 	if !bytes.Contains(p, []byte(ansi.EraseEntireScreen)) {
 		return e.File.Write(p)
 	}
-	_, err := e.File.Write(bytes.ReplaceAll(p, []byte(ansi.EraseEntireScreen), []byte(ansi.EraseEntireScreen+ansi.EraseEntireDisplay)))
+	var rows int
+	if inTmux() {
+		_, rows, _ = term.GetSize(e.Fd())
+	}
+	_, err := e.File.Write(bytes.ReplaceAll(p, []byte(ansi.EraseEntireScreen), []byte(screenClear(rows))))
 	return len(p), err
+}
+
+// tmux can turn a full clear into a scroll of the entire pane and
+// consume the following erase of saved lines itself. iTerm then has a
+// screenful of blank or stale rows above the title. Erase each line in
+// place instead. Cursor-down stops at the margin even during a resize.
+func screenClear(tmuxRows int) string {
+	if tmuxRows <= 0 {
+		return ansi.EraseEntireScreen + ansi.EraseEntireDisplay
+	}
+	return ansi.CursorHomePosition + strings.Repeat(ansi.EraseEntireLine+ansi.CursorDown1, tmuxRows-1) + ansi.EraseEntireLine + ansi.CursorHomePosition
 }
 
 // WriteString too: io.WriteString (bubbletea's clears) would otherwise use

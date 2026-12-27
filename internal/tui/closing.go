@@ -220,7 +220,7 @@ func (m *model) applyClosed(msg graceDoneMsg) tea.Cmd {
 		// The reply can arrive minutes later. Only the list and a
 		// Needs You session can show this question. A hidden question
 		// would turn ordinary typing in a PR filter into a close.
-		if m.screenCovers() || m.prompting() || m.popupOpen() || m.resizing || m.chording() || m.prAsk != nil {
+		if m.screenCovers() || (m.prScr != nil && m.prScr.filtering) || m.prompting() || m.popupOpen() || m.resizing || m.chording() || m.prAsk != nil {
 			m.note(msg.name + " keeps running · open todos · try ^X K again to close")
 			if m.prScr != nil && m.prActNote == "" {
 				m.prActNote, m.prActBad = m.noteMsg, false

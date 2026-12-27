@@ -661,21 +661,29 @@ func (m model) webSessionSnap(s *webSnap) {
 	}
 }
 
+// Closing, handing over and switching can ask the same questions on
+// the session list and in Needs You. A key sent before one appeared,
+// or before its destination changed, must never answer it.
+func (m model) webCloseFocus(h io.Writer) {
+	fmt.Fprintf(h, " close %q %q %q %p %p", m.confirmStop, m.confirmHandover, m.handoverTo, m.confirmSwitch, m.askTodos)
+	if q := m.confirmSwitch; q != nil {
+		fmt.Fprintf(h, " switch %d %t", q.idx, q.force)
+	}
+}
+
 // Bind list input to its destination, independent of ticks and draft text.
 func (m model) webListFocus() string {
 	id := m.selectedSession()
 	h := sha256.New()
-	fmt.Fprintf(h, "%q %d %q %q %q %p %p %t %d %t %t %t %t %t %t",
-		id, m.livePIDs[id], m.webQuestion(), m.confirmStop, m.confirmHandover, m.confirmSwitch, m.askTodos,
+	fmt.Fprintf(h, "%q %d %q %t %d %t %t %t %t %t %t",
+		id, m.livePIDs[id], m.webQuestion(),
 		m.renaming, m.launchStep, m.chatFocus, m.chordX, m.chordT, m.chordOff, m.popChord, m.resizing)
 	for i, p := range m.overPopups() {
 		if p.open {
 			fmt.Fprintf(h, " popup%d", i)
 		}
 	}
-	if q := m.confirmSwitch; q != nil {
-		fmt.Fprintf(h, " switch %d %t", q.idx, q.force)
-	}
+	m.webCloseFocus(h)
 	prefix := "list:"
 	if !m.chatFocus && !m.prompting() && !m.popupOpen() && !m.chording() && !m.chordOff && !m.resizing && !m.questionWaiting() && !m.tabQuestion() && !m.heldKeysActive() {
 		prefix += "search:"

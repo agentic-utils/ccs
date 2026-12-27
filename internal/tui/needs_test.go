@@ -528,3 +528,71 @@ func TestNeedsEmptyFilterPane(t *testing.T) {
 		t.Fatalf("Esc did not recover the list: %s", strip2(m.View()))
 	}
 }
+
+func TestWebNeedsCloseFocus(t *testing.T) {
+	for _, mode := range []string{"filter", "todo", "stop", "handover", "switch", "switch choice", "switch force"} {
+		t.Run(mode, func(t *testing.T) {
+			now := time.Now()
+			m, _ := openedNeeds(t, &now)
+			for _, r := range "/asked1" {
+				m, _ = key(m, runes(string(r)))
+			}
+			if mode != "filter" {
+				m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+			}
+			if !m.needsSession() || m.screenSel() != "asked1" {
+				t.Fatal("expected the asked session")
+			}
+			if strings.HasPrefix(mode, "switch ") {
+				m.confirmSwitch = &switchPrompt{}
+			}
+			req := webSnapReq{force: true, topCols: 165, listCols: 48, paneCols: 115, rows: 40}
+			frame := m.webSnapshot(req)
+			stale := webKeyMsg{key: runes("l"), size: webSize{165, 48, 115, 40}, focus: frame.screen.focus}
+			if !m.webKeyMatches(stale) {
+				t.Fatal("fresh frame rejected")
+			}
+			switch mode {
+			case "filter", "todo":
+				m.applyClosed(graceDoneMsg{name: "other", err: &sessions.OpenTodosError{Name: "other", Parent: "lead", Items: []sessions.Item{{ID: 1, Text: "docs"}}}})
+				if mode == "filter" {
+					if m.askTodos != nil {
+						t.Fatal("close question interrupted filtering")
+					}
+					if !strings.Contains(m.prActNote, "keeps running") {
+						t.Fatal("missing explanation")
+					}
+					return
+				}
+				if m.askTodos == nil {
+					t.Fatal("expected visible question")
+				}
+				m.askTodos.shown = time.Time{}
+			case "stop":
+				m.confirmStop = "asked1"
+			case "handover":
+				m.confirmHandover = "asked1"
+			case "switch":
+				m.confirmSwitch = &switchPrompt{}
+			case "switch choice":
+				m.confirmSwitch.idx++
+			case "switch force":
+				m.confirmSwitch.force = true
+			}
+			m.lastKeyAt = time.Time{}
+			if m.webKeyMatches(stale) {
+				t.Error("a key from before this close prompt still applies")
+			}
+			if mode == "todo" {
+				next, _ := m.Update(stale)
+				if next.(model).askTodos == nil {
+					t.Error("stale key answered the prompt")
+				}
+			}
+			fresh := m.webSnapshot(req)
+			if !m.webKeyMatches(webKeyMsg{key: stale.key, focus: fresh.screen.focus}) {
+				t.Fatal("fresh prompt rejected")
+			}
+		})
+	}
+}

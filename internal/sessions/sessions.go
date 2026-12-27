@@ -3587,7 +3587,7 @@ const CodexQueueUnconfirmed = "⚠ Queue unconfirmed · check Codex tab before r
 
 // DeliverCodex sends text to a live Codex session via codex queue.
 func DeliverCodex(id, name, text string) (string, error) {
-	if err := CodexQueue(id, text); err != nil {
+	if err := queueDirectInput(id, text); err != nil {
 		if errors.Is(err, proc.ErrTimedOut) {
 			return CodexQueueUnconfirmed, fmt.Errorf("%w: %w", ErrQueueUnconfirmed, err)
 		}

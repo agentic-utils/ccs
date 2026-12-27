@@ -144,6 +144,7 @@ func TestCodexWrap(t *testing.T) {
 func TestReapCodexThroughFinalGuard(t *testing.T) {
 	for _, tc := range []struct{ mode, want string }{
 		{"damaged pin", "unreadable lists or marks"}, {"damaged todo", "unreadable lists or marks"}, {"late broken pin", "unreadable lists or marks"}, {"early inbox", "unread inbox"}, {"queued PR", "queued Codex message"}, {"verified pin", "pinned"},
+		{"queued human", "queued"}, {"uncertain human", "queued"}, {"refused human", ""},
 		{"replacement parent", "unverified or ambiguous parent process"}, {"merged", ""}, {"user item", ""}, {"lost rollout", "unconfirmed"}, {"renamed blocked", "blocked todos"}, {"renamed open", "open todo"}, {"open", "PR claim"}, {"unknown", "PR claim"}, {"closed", "PR claim"}, {"copies", "ambiguous child"}, {"stale", "no newer"}, {"changed", "process identity changed"}, {"work", "thread claim"}, {"mismatch", "idle time differs"},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
@@ -288,6 +289,27 @@ func TestReapCodexThroughFinalGuard(t *testing.T) {
 			closeReapedCodex = func(name string, pid int, thread string, guard func() error) (string, error) {
 				if !sent || name != "sprout" || pid != 101 || thread != id {
 					t.Fatal("wrong close target or order")
+				}
+				if strings.HasSuffix(tc.mode, " human") {
+					sessions.CodexQueue = func(thread, text string) error {
+						if thread != id || text != "more work" {
+							t.Fatal("wrong human queue")
+						}
+						if e := guard(); e == nil || !strings.Contains(e.Error(), "queued") {
+							t.Errorf("unprotected while queue runs: %v", e)
+						}
+						switch tc.mode {
+						case "uncertain human":
+							return proc.ErrTimedOut
+						case "refused human":
+							return errors.New("offline")
+						}
+						return nil
+					}
+					_, err := sessions.DeliverCodex(id, name, "more work")
+					if (err == nil) != (tc.mode == "queued human") {
+						t.Fatalf("queue result: %v", err)
+					}
 				}
 				if tc.mode == "queued PR" {
 					sessions.CodexQueue = func(thread, text string) error {

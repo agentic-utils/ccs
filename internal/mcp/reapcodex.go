@@ -294,6 +294,12 @@ func reapCodex(r TriageRow, after time.Duration, why string) (string, error) {
 				}
 				return cancelled(reason)
 			}
+			if err := sessions.CheckCodexInputs(r.Session); err != nil {
+				if beforeNotice {
+					return fmt.Errorf("%w: %v", errInboxBeforeNotice, err)
+				}
+				return cancelled(err.Error())
+			}
 			return nil
 		}
 		return cancelled("missing triage row")

@@ -298,7 +298,7 @@ func TestRunCloseForceAndTodos(t *testing.T) {
 }
 
 func TestManualCodexQueue(t *testing.T) {
-	for _, mode := range []string{"ok", "tab still open", "tab unknown", "long report", "user item", "failed", "changed", "force", "claude", "accepted", "wrong", "echo", "partial", "wrong marker", "stale marker", "missing", "missing required", "new child rollout", "child start", "second copy", "at signal"} {
+	for _, mode := range []string{"ok", "tab still open", "tab unknown", "long report", "user item", "failed", "changed", "force", "claude", "claude todos", "accepted", "wrong", "echo", "partial", "wrong marker", "stale marker", "missing", "missing required", "new child rollout", "child start", "second copy", "at signal"} {
 		t.Run(mode, func(t *testing.T) {
 			codexHomeFor(t)
 			codexRollout(t, "06-48-00", map[string]any{"id": cxMain}, time.Now())
@@ -306,7 +306,7 @@ func TestManualCodexQueue(t *testing.T) {
 			h := newHandoverFixture(t)
 			h.stubNotices(t, nil)
 			name, id, signals := "worker", h.id, &h.signalled
-			if mode != "claude" {
+			if !strings.HasPrefix(mode, "claude") {
 				name, id = "cx", cxGuard
 				_, signals = codexChild(t, h)
 				codexRollout(t, "06-50-00", map[string]any{"id": id, "source": "cli", "timestamp": "2026-12-17T06:50:00Z"}, time.Now())
@@ -446,6 +446,26 @@ func TestManualCodexQueue(t *testing.T) {
 					}
 					return TabNotFound
 				}
+			}
+			if mode == "claude todos" {
+				o := CloseOpts{ID: id, Timeout: time.Minute, RequireParent: true}
+				_, err := Close(name, o)
+				var held *OpenTodosError
+				if !errors.As(err, &held) {
+					t.Fatal(err)
+				}
+				sent = nil
+				o = o.WithOpenTodos(held)
+				o.SkipTurn, o.Todos = true, TodosMove
+				changed := *held
+				changed.parentID = "different"
+				if _, err := Close(name, o.WithOpenTodos(&changed)); err == nil || *signals != 0 || len(sent) != 0 {
+					t.Fatal("accepted changed parent")
+				}
+				if _, err := Close(name, o); err != nil || *signals != 1 || len(sent) != 2 || !strings.Contains(sent[0], "Handed over to lead.") {
+					t.Fatalf("resume: %v %v", err, sent)
+				}
+				return
 			}
 			msg, err := Close(name, CloseOpts{ID: id, Timeout: time.Second, RequireParent: mode == "ok" || mode == "missing required" || uncertainTab, Force: mode == "force", Todos: TodosMove})
 			if uncertainTab && (!strings.Contains(msg, "could not confirm") || !strings.Contains(msg, "/dev/ttys050") || LoadParents().Parents["helper"].ParentID != cxMain || len(openTodos(name, id)) != 0) {

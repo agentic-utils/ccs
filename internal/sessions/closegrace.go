@@ -78,19 +78,27 @@ type CloseOpts struct {
 	// todos as answered): for a close the user answered right after its
 	// turn held it, as ^X K's question does.
 	SkipTurn bool
+	pending  *OpenTodosError
 	// RequireParent refuses (nothing sent or stopped) when it has no
 	// running parent to hand over to, and when the notice can't be sent:
 	// ccs close --handover, ^X W.
 	RequireParent bool
 }
 
+// WithOpenTodos binds the answer to the destination and report of the original turn.
+func (o CloseOpts) WithOpenTodos(e *OpenTodosError) CloseOpts {
+	o.pending = e
+	return o
+}
+
 // OpenTodosError is a close held because the session still has open
 // todos and the user hasn't said what to do with them: it is still running.
 type OpenTodosError struct {
-	Name   string
-	Items  []Item
-	Parent string // its running parent, "" none
-	How    string // how its turn ended, "" when it had none
+	parentID, parentKind, path string
+	Name                       string
+	Items                      []Item
+	Parent                     string // its running parent, "" none
+	How                        string // how its turn ended, "" when it had none
 }
 
 func (e *OpenTodosError) Error() string {
@@ -152,6 +160,9 @@ func closeNow(name string, o CloseOpts) (string, error) {
 		}
 	}
 	p, perr := parentOf(name, o.ID)
+	if e := o.pending; e != nil && (e.Name != name || e.Parent != p.Name || e.parentID != p.ID || e.parentKind != p.Kind) {
+		return "", fmt.Errorf("handover destination changed while answering open todos for %s", name)
+	}
 	if perr != nil && (o.RequireParent || !o.Force && parentKind(name, o.ID) == transcript.KindCodex) {
 		return "", perr
 	}
@@ -176,6 +187,7 @@ func closeNow(name string, o CloseOpts) (string, error) {
 			e := &OpenTodosError{Name: name, Items: open, How: how}
 			if parent != nil {
 				e.Parent = parent.Name
+				e.parentID, e.parentKind = parent.ID, parent.Kind
 				tellParent(name, *parent, fmt.Sprintf("%s was asked to close, but it still has %d open todo(s)%s: %s. So it is still running. Ask the user what to do with them: close it with todos %q (they move to your todos) or %q (they stay on its list), or leave it running.", name, len(open), unticked(how), todoTexts(open), TodosMove, TodosLeave))
 			}
 			return e
@@ -202,6 +214,10 @@ func closeNow(name string, o CloseOpts) (string, error) {
 	stop := o.Process.closeNamed
 	prepare := func(g graceful) error {
 		if err := hold(g.sessionID, g.how); err != nil {
+			var held *OpenTodosError
+			if errors.As(err, &held) {
+				held.path = g.path
+			}
 			return err
 		}
 		if p.Kind != transcript.KindCodex {
@@ -297,14 +313,19 @@ func closeNow(name string, o CloseOpts) (string, error) {
 		if id == "" {
 			id = idOfNamed(name)
 		}
-		if err := prepare(graceful{sessionID: id}); err != nil {
+		g := graceful{sessionID: id}
+		if o.pending != nil {
+			g.path = o.pending.path
+		}
+		if err := prepare(g); err != nil {
 			return "", err
 		}
 		msg, err := stop(name, id)
 		if err != nil {
 			return "", err
 		}
-		return msg + afterClose(name, graceful{sessionID: id, how: "stopped once the user answered for its open todos"}, parent, perr, o.Todos), nil
+		g.how = "stopped once the user answered for its open todos"
+		return msg + afterClose(name, g, parent, perr, o.Todos), nil
 	}
 	notice := func(ref string) string { return graceNoticeText(o.Timeout, ref, o.Why, parent, name) }
 	msg, g, err := closeGracefulVia(name, o, notice, prepare)

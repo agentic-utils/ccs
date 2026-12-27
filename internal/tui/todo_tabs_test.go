@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -627,5 +628,104 @@ func TestLongActiveChildKeepsSourceInView(t *testing.T) {
 		if !strings.Contains(v, "kept as older") || strings.Contains(v, "kid (closed)") != closed || closed && strings.Contains(v, "message kid") {
 			t.Errorf("source or closed state missing:\n%s", v)
 		}
+	}
+}
+
+func TestListsRecoverAfterDamage(t *testing.T) {
+	m := openPop(fullListModel(t))
+	m.switchTab(tabListPrefix + todosKey)
+	m.moveLinks(1)
+	path := sessions.ListsPath()
+	good, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected := m.webListFocus()
+	write := func(content string, at time.Time) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+		m.reloadLists()
+	}
+	original := m.listsMod
+	write(`{"sessions":{"boss":{"lists":{"todos":{"next":"bad","items":[{"id":2,"text":"wrong","link":"https://example.com/bad"}]}}}}}`, original.Add(time.Second))
+	if rows := m.linksShown(); len(rows) != 3 || m.linksCursor != 1 || !strings.Contains(rows[1].text, "sweep") || !strings.Contains(rows[2].text, "water") {
+		t.Fatalf("lost previous task list after damaged read: %d rows and cursor %d", len(rows), m.linksCursor)
+	}
+	for _, it := range m.linksShown() {
+		if it.url != "" || it.item.item.Link != "" || strings.Contains(it.text, "example.com/") {
+			t.Fatal("outdated task still linked")
+		}
+	}
+	if !strings.Contains(strip2(m.View()), "Lists stale") || strings.Contains(strings.Join(m.todoLines(m.filtered[m.cursor].conv, 450), "\n"), "example.com/") {
+		t.Error("missing warning or active preview link")
+	}
+	if m.webListMatches(webKeyMsg{key: tea.KeyMsg{Type: tea.KeyEnter}, focus: selected}) {
+		t.Error("accepted a browser key meant for an older task")
+	}
+	if _, cmd := key(m, tea.KeyMsg{Type: tea.KeyEnter}); cmd != nil {
+		t.Error("opened an outdated link")
+	}
+	// A repair may put back the original time. Retry even if it matches.
+	write(strings.ReplaceAll(string(good), "example.com/sweep", "example.org/sweep"), original)
+	if it := m.linksShown()[m.linksCursor]; it.url != "https://example.org/sweep" || strings.Contains(strip2(m.View()), "Lists stale") {
+		t.Errorf("stale after repair: %s", it.url)
+	}
+}
+func TestListsFirstReadUnavailable(t *testing.T) {
+	m := listModel(t)
+	if err := os.WriteFile(sessions.ListsPath(), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m = openPop(m)
+	m.switchTab(tabListPrefix + todosKey)
+	if v := strip2(m.View()); !strings.Contains(v, "Lists unavailable") || strings.Contains(v, "nothing on it yet") {
+		t.Fatal("damage looks empty")
+	}
+	if err := os.WriteFile(sessions.ListsPath(), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m.reloadLists()
+	if v := strip2(m.View()); strings.Contains(v, "Lists unavailable") || !strings.Contains(v, "nothing on it yet") {
+		t.Fatal("did not recover empty list")
+	}
+}
+
+func TestListLinkIsOnlyLiveInTaskTab(t *testing.T) {
+	m := listModel(t)
+	m.headerCollapsed = false
+	const link = "https://example.com/abc"
+	addAs(t, "boss", "", "visit", link, "")
+	m.reloadLists()
+	hasLink := func(items []linkItem) bool {
+		return slices.ContainsFunc(items, func(l linkItem) bool { return l.url == link })
+	}
+	if !hasLink(m.visibleLinks()) {
+		t.Fatal("link missing from healthy preview")
+	}
+	m = openPop(m)
+	if hasLink(m.linkTabs[tabLinks].items) {
+		t.Fatal("static tab copied a changing task link")
+	}
+	m.switchTab(tabListPrefix + todosKey)
+	m = listType(m, "visit")
+	if !hasLink(m.linksShown()) {
+		t.Fatal("no link in healthy list")
+	}
+	if err := os.WriteFile(sessions.ListsPath(), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m.listsMod = time.Time{}
+	m.reloadLists()
+	if m.linksInput.Value() != "visit" || len(m.linksShown()) != 1 || hasLink(m.linksShown()) {
+		t.Error("lost search or kept link on damaged read")
+	}
+	m.closePopup()
+	if hasLink(m.visibleLinks()) {
+		t.Error("preview still opens the stale address")
 	}
 }

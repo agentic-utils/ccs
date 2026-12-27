@@ -483,6 +483,7 @@ type model struct {
 	board         []github.PRRow
 	boardAt       time.Time // when GitHub was last asked for it (PRsReport.Updated)
 	boardWatching bool      // a running ccs watch keeps it current
+	boardStale    bool      // shared fetch returned a saved result past its freshness window
 	watchFile     os.FileInfo
 	boardBusy     bool // a fetch is running
 	boardErr      string

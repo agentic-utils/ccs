@@ -221,3 +221,63 @@ func TestDeliverListNoticeByAgent(t *testing.T) {
 		t.Errorf("inbox %+v", s.Messages)
 	}
 }
+
+func TestListNoticeHeldDuringCodexQueue(t *testing.T) {
+	for _, mode := range []string{"accepted", "refused", "store unavailable", "result unavailable"} {
+		t.Run(mode, func(t *testing.T) {
+			const id = "thread-one"
+			msgTest(t, sessions.Caller{ID: id, Kind: "codex", Name: "worker"}, nil)
+			oldQ, oldNamed, store := sessions.CodexQueue, github.LiveNamed, messagesPath
+			t.Cleanup(func() { sessions.CodexQueue, github.LiveNamed, messagesPath = oldQ, oldNamed, store })
+			github.LiveNamed = func(string) []github.PRClaim { return []github.PRClaim{{Session: id, Name: "worker", Kind: "codex"}} }
+			bad := t.TempDir()
+			badStore := func() string { return bad }
+			calls := 0
+			sessions.CodexQueue = func(thread, text string) error {
+				calls++
+				if err := checkInbox(thread); err == nil {
+					t.Error("a close could pass while the queue was running")
+				}
+				if mode == "store unavailable" {
+					return nil
+				}
+				if s, err := readMessages(true, 0); err != nil || strings.Contains(s, "new task") || !strings.Contains(s, "awaiting delivery") {
+					t.Errorf("in flight: %q %v", s, err)
+				}
+				if mode == "refused" {
+					return errors.New("rejected")
+				}
+				if mode == "result unavailable" {
+					messagesPath = badStore
+				}
+				return nil
+			}
+			if mode == "store unavailable" {
+				messagesPath = badStore
+			}
+			how, err := deliverListNotice("worker", "new task")
+			messagesPath = store
+			if mode == "store unavailable" {
+				if calls != 0 || err == nil {
+					t.Errorf("untracked dispatch %d %v", calls, err)
+				}
+				return
+			}
+			if calls != 1 || err != nil {
+				t.Fatalf("queue: %d %q %v", calls, how, err)
+			}
+			if mode == "result unavailable" && (!strings.Contains(how, "codex queue") || !strings.Contains(how, "record")) {
+				t.Errorf("delivery result failure missing: %q", how)
+			}
+			if checkInbox(id) == nil {
+				t.Error("missing unresolved close hold")
+			}
+			if mode == "refused" {
+				got, err := readMessages(false, 0)
+				if err != nil || strings.Count(got, "new task") != 1 || checkInbox(id) != nil {
+					t.Errorf("recovery: %q, %v", got, err)
+				}
+			}
+		})
+	}
+}

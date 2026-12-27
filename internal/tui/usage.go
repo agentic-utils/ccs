@@ -29,6 +29,7 @@ import (
 type usageState struct {
 	open     bool
 	loading  bool
+	stale    bool // the login changed while this report was loading
 	loaded   bool
 	err      string
 	report   mcp.UsageReport
@@ -68,7 +69,7 @@ func refreshAllowance() {
 	if len(h) > 0 && time.Since(h[len(h)-1].At) < 2*allowanceRefresh {
 		return
 	}
-	if _, err := readAllowance(); err != nil {
+	if err := readAllowance(claudeLogin, fetchAllowance).err; err != nil {
 		state.LogActivity("usage: no figures for the limits: %v", err)
 	}
 }

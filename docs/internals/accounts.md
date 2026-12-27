@@ -40,14 +40,14 @@ read_before: changing which account a session runs on, --account, or the search 
 
 ## The search row's account
 
-- Only the Claude gauge shows `email [organisation]` from `accountEmail()`. One email can belong to several organisations, each with its own allowance. Only the visible identity opens cswap in the terminal and browser.
+- Only the Claude gauge shows `email [organisation]` from `allowanceLogin.label`. One email can belong to several organisations, each with its own allowance. Only the visible identity opens cswap in the terminal and browser.
 - The selected agent comes first. As space shrinks, hide the identity before reset times, window labels and other agents’ percentages.
 - the allowance is fetched at startup and each minute.
 
 ## The allowance
 
 - `fetchAllowance()` / `keychainRead` - the search row's allowance: Claude Code's OAuth token read-only (`/usr/bin/security find-generic-password` for `keychainService()`, which hashes CLAUDE_CONFIG_DIR like Claude Code, else `.credentials.json`), then GET `api/oauth/usage` (`limits`: `session`, `weekly_all`).
-- Each fetch is kept for ^T E's forecast (`readAllowance`, [usage](usage.md))
+- The header and ^T E only reuse readings for the same login and organisation. If the identity changes during a fetch, ccs discards the reply. The phone setup form gets the bare email. Stable readings with an account key feed the [usage forecast](usage.md).
 - An expired/missing token or a 401 shows "open claude to refresh the allowance"
 - ccs never refreshes or writes the credential.
 - Fetched at startup and at most once a minute

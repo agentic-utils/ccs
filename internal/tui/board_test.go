@@ -36,7 +36,7 @@ func stubBoard(t *testing.T, watching bool) *int {
 			{PR: boardFix, Group: "needs_you", Status: "conflicts", Unowned: true, CreatedAt: created,
 				Info: github.PRInfo{Number: 12, Title: "fix the flaky widget", State: "OPEN", MergeState: "DIRTY", Read: now}},
 			{PR: boardReady, Group: "ready", Status: "ready to merge", Owners: []string{"a topic"}, OwnersDetail: []github.PROwner{{Name: "a topic", Kind: "claude", Session: "u"}}, CreatedAt: created,
-				Info: github.PRInfo{Number: 11, Title: "add the widget", State: "OPEN", MergeState: "CLEAN", UpdatedAt: boardUpdated, Read: now}},
+				Info: github.PRInfo{Number: 11, Title: "add the widget", Head: "abc123", State: "OPEN", MergeState: "CLEAN", UpdatedAt: boardUpdated, Read: now}},
 			{PR: boardWait, Group: "waiting", Status: "review required", OpenedBy: &github.PRActor{Name: "boss", Session: "o"}, CreatedAt: created,
 				Info: github.PRInfo{Number: 13, Title: "tidy the gadget", State: "OPEN", MergeState: "BLOCKED", Review: "REVIEW_REQUIRED", Read: now}},
 			{PR: boardDraft, Group: "waiting", Status: "draft", Unowned: true,

@@ -210,11 +210,14 @@ func (m model) webFocus() string {
 		}
 	}
 	fmt.Fprintf(h, "%q %t %t %t %t %t %t %t %t", sc.sel, sc.pane, sc.filtering, m.prDiffView, m.chordX, m.chordT, m.resizing, m.popupOpen(), m.needs != nil)
+	if sc.sel != "" {
+		fmt.Fprintf(h, " merge %q", m.mergeTarget(sc.sel))
+	}
 	if r := sc.review; r != nil {
 		fmt.Fprintf(h, " review %q %t %q %t %q", m.endedDraft(r), r.asComment, unsentKey(r.post), r.asking, r.post.Body)
 	}
 	if q := m.prAsk; q != nil {
-		fmt.Fprintf(h, " ask %q %q", q.url, q.text)
+		fmt.Fprintf(h, " ask %p %q %q", q, q.url, q.text)
 	}
 	return fmt.Sprintf("%x", h.Sum(nil)[:16])
 }

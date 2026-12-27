@@ -53,7 +53,7 @@ func TestUpdateWaitsForAPRAction(t *testing.T) {
 func TestQuittingWaitsForAPRAction(t *testing.T) {
 	stubPRAct(t, "MERGED", nil)
 	started, hold := make(chan struct{}), make(chan struct{})
-	prActRun = func(github.PRAction, string, github.MergeMethod) github.PRActResult {
+	prActRun = func(github.PRAction, string, github.MergeMethod, string) github.PRActResult {
 		close(started)
 		<-hold
 		return github.PRActResult{Err: errors.New("a made-up refusal")}

@@ -19,7 +19,7 @@ func hubModel(t *testing.T) model {
 	t.Helper()
 	m := listModel(t)
 	pr := "https://github.com/o/r/pull/7"
-	m.prs[pr] = github.PRInfo{State: "OPEN", MergeState: "CLEAN", Title: "made-up change"}
+	m.prs[pr] = github.PRInfo{State: "OPEN", MergeState: "CLEAN", Head: "abc123", Title: "made-up change"}
 	for _, list := range [][]listItem{m.items, m.filtered} {
 		for i := range list {
 			if list[i].conv.SessionID == "o" {

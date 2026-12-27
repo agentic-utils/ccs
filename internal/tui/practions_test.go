@@ -21,7 +21,7 @@ func stubPRAct(t *testing.T, after string, err error) *[]github.PRAction {
 	t.Helper()
 	old := prActRun
 	ran := &[]github.PRAction{}
-	prActRun = func(a github.PRAction, u string, method github.MergeMethod) github.PRActResult {
+	prActRun = func(a github.PRAction, u string, method github.MergeMethod, head string) github.PRActResult {
 		*ran = append(*ran, a)
 		if err != nil {
 			return github.PRActResult{Err: err}
@@ -48,13 +48,13 @@ func yes(m model) (model, tea.Cmd) {
 
 // heldPR is the made-up PR held back by branch protection: a review
 // required.
-var heldPR = github.PRInfo{State: "OPEN", MergeState: "BLOCKED", Review: "REVIEW_REQUIRED", Title: "made-up change"}
+var heldPR = github.PRInfo{State: "OPEN", MergeState: "BLOCKED", Head: "abc123", Review: "REVIEW_REQUIRED", Title: "made-up change"}
 
 func TestPRMergeSaysQueuedNotMerged(t *testing.T) {
 	old := prActRun
 	t.Cleanup(func() { prActRun = old })
-	info := github.PRInfo{State: "OPEN", MergeState: "CLEAN", Queued: true, HasQueue: true, Title: "made-up change"}
-	prActRun = func(github.PRAction, string, github.MergeMethod) github.PRActResult {
+	info := github.PRInfo{State: "OPEN", MergeState: "CLEAN", Head: "abc123", Queued: true, HasQueue: true, Title: "made-up change"}
+	prActRun = func(github.PRAction, string, github.MergeMethod, string) github.PRActResult {
 		return github.PRActResult{Info: info, InfoOK: true, Landing: github.LandingQueued}
 	}
 	m, cmd := chord(openPop(hubModel(t)), "m")
@@ -99,7 +99,7 @@ func TestPRMergeReadyRunsAtOnceAndRefreshes(t *testing.T) {
 func TestPRMergeWhileChecksRunTurnsOnAutoMergeAtOnce(t *testing.T) {
 	ran := stubPRAct(t, "OPEN", nil)
 	m := hubModel(t)
-	m.prs[hubPR] = github.PRInfo{State: "OPEN", MergeState: "BLOCKED", Checks: "PENDING", Title: "made-up change"}
+	m.prs[hubPR] = github.PRInfo{State: "OPEN", MergeState: "BLOCKED", Head: "abc123", Checks: "PENDING", Title: "made-up change"}
 	m = openPop(m)
 	if v := strip2(m.View()); !strings.Contains(v, "^X M auto-merge") {
 		t.Errorf("a PR whose checks run offers auto-merge:\n%s", v)
@@ -365,7 +365,7 @@ func stubPRActMethods(t *testing.T, fail error) *[]github.MergeMethod {
 	t.Helper()
 	old := prActRun
 	got := &[]github.MergeMethod{}
-	prActRun = func(a github.PRAction, u string, method github.MergeMethod) github.PRActResult {
+	prActRun = func(a github.PRAction, u string, method github.MergeMethod, head string) github.PRActResult {
 		*got = append(*got, method)
 		if fail != nil && (method == "" || method == github.MethodMerge) {
 			return github.PRActResult{Err: fail}
@@ -394,7 +394,7 @@ func TestPRMergeAllowedRepoMergesWithAMergeCommit(t *testing.T) {
 		t.Errorf("a merge commit: %v", *got)
 	}
 	m.prActNote = ""
-	m.prs[hubPR] = github.PRInfo{State: "OPEN", MergeState: "CLEAN"}
+	m.prs[hubPR] = github.PRInfo{State: "OPEN", MergeState: "CLEAN", Head: "abc123"}
 	if m, cmd = chord(m, "m"); cmd == nil || !acting(m, hubPR) || *lookups != 1 {
 		t.Errorf("known settings merge at once, never read again: %v %d", cmd != nil, *lookups)
 	}
@@ -454,7 +454,7 @@ func TestPRAutoMergeOffCancels(t *testing.T) {
 	stubMerges(t, github.RepoMerges{Squash: true}, true, nil)
 	got := stubPRActMethods(t, nil)
 	m := hubModel(t)
-	m.prs[hubPR] = github.PRInfo{State: "OPEN", MergeState: "BLOCKED", Checks: "PENDING"}
+	m.prs[hubPR] = github.PRInfo{State: "OPEN", MergeState: "BLOCKED", Head: "abc123", Checks: "PENDING"}
 	m = openPop(m)
 	m, _ = chord(m, "m")
 	if m.prAsk == nil || m.prAsk.act != github.ActAutoMerge || len(m.prAsk.methods) != 1 {
@@ -535,7 +535,7 @@ func twoPRModel(t *testing.T) (model, string) {
 	t.Helper()
 	m := hubModel(t)
 	other := "https://github.com/o/r/pull/8"
-	m.prs[other] = github.PRInfo{State: "OPEN", MergeState: "CLEAN", Title: "another made-up change"}
+	m.prs[other] = github.PRInfo{State: "OPEN", MergeState: "CLEAN", Head: "abc123", Title: "another made-up change"}
 	for _, list := range [][]listItem{m.items, m.filtered} {
 		for i := range list {
 			if list[i].conv.SessionID == "o" {
@@ -672,7 +672,7 @@ func TestMergeWaitSaysSoOnEveryScreen(t *testing.T) {
 		"^O": func(t *testing.T) model {
 			m := hubModel(t)
 			m.width, m.height = 120, 40
-			m.prs["https://github.com/o/r/pull/8"] = github.PRInfo{State: "OPEN", MergeState: "CLEAN"}
+			m.prs["https://github.com/o/r/pull/8"] = github.PRInfo{State: "OPEN", MergeState: "CLEAN", Head: "abc123"}
 			for _, list := range [][]listItem{m.items, m.filtered} {
 				for i := range list {
 					if list[i].conv.SessionID == "o" {
@@ -707,7 +707,7 @@ func TestMergeWaitSaysSoOnEveryScreen(t *testing.T) {
 			ran := stubPRActMethods(t, nil)
 			m := open(t)
 			u := m.prRow()
-			m.prs[u] = github.PRInfo{State: "OPEN", MergeState: "CLEAN"}
+			m.prs[u] = github.PRInfo{State: "OPEN", MergeState: "CLEAN", Head: "abc123"}
 			m, cmd := chord(m, "m")
 			if v := strip2(m.View()); m.prMergesWait == nil || !strings.Contains(v, github.PRName(u)+": checking which merge methods") {
 				t.Fatalf("says it is checking at once:\n%s", v)
@@ -728,5 +728,127 @@ func TestMergeWaitSaysSoOnEveryScreen(t *testing.T) {
 				t.Error("nothing merges for a PR you moved off")
 			}
 		})
+	}
+}
+
+func TestSingleMergeTarget(t *testing.T) {
+	for _, mode := range []string{"head", "unknown", "state", "base", "dependencies", "page", "files", "retry", "method", "question", "web", "marked", "unchanged"} {
+		t.Run(mode, func(t *testing.T) {
+			stubMerges(t, github.RepoMerges{Merge: mode != "method", Squash: true}, mode == "method" || mode == "question", nil)
+			ran := stubPRActMethods(t, nil)
+			m := openPop(hubModel(t))
+			p := m.prs[hubPR]
+			p.Head, p.BaseRef = "abc123", "main"
+			if mode == "question" {
+				p.BlockedBy = []string{batchTwo}
+			}
+			if mode == "unknown" {
+				p.Head = ""
+			}
+			if mode == "page" {
+				m.prPages = map[string]*prPageState{hubPR: {page: github.PRPage{Head: "old"}}}
+			}
+			if mode == "files" {
+				m.prFiles = map[string]*prFilesState{hubPR: {head: "old", at: time.Now()}}
+			}
+			m.prs[hubPR] = p
+			if mode == "web" {
+				seen := m.webFocus()
+				p.Head = "changed"
+				m.prs[hubPR] = p
+				if m.webKeyMatches(webKeyMsg{key: tea.KeyMsg{Type: tea.KeyCtrlX}, focus: seen}) {
+					t.Fatal("stale browser chord")
+				}
+				return
+			}
+			m, cmd := chord(m, "m")
+			switch mode {
+			case "unknown", "page", "files":
+				if m.prMergesWait != nil || m.prAsk != nil || acting(m, hubPR) || m.prActNote == "" {
+					t.Fatal("did not decline unverified head")
+				}
+				return
+			case "retry":
+				m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+				m, _ = chord(m, "m")
+				wait := m.prMergesWait
+				n, _ := m.Update(cmd())
+				if wait == nil || n.(model).prMergesWait != wait || acting(n.(model), hubPR) {
+					t.Fatal("old reply consumed the new wait")
+				}
+				return
+			case "state":
+				p.Checks = "PENDING"
+				p.MergeState = "BLOCKED"
+			case "base":
+				p.BaseRef = "other"
+			case "dependencies":
+				p.BlockedBy = []string{batchTwo}
+			case "marked":
+				m, _ = key(m, runes(" "))
+				if !m.prMarks[hubPR] {
+					t.Fatal("did not mark")
+				}
+			case "unchanged":
+				p.Title = "retitled"
+			default:
+				p.Head = "def456"
+			}
+			m.prs[hubPR] = p
+			switch mode {
+			case "method", "question":
+				if m.prAsk == nil {
+					t.Fatal("missing question")
+				}
+				k := "s"
+				if mode == "question" {
+					k = "y"
+				}
+				m, cmd = key(m, runes(k))
+			default:
+				if cmd == nil {
+					t.Fatal("missing lookup")
+				}
+				n, next := m.Update(cmd())
+				m, cmd = n.(model), next
+			}
+			if mode == "unchanged" {
+				if cmd == nil || !acting(m, hubPR) {
+					t.Fatal("blocked unchanged target")
+				}
+				m = runCmd(t, m, cmd)
+				if len(*ran) != 1 {
+					t.Fatal("did not dispatch")
+				}
+				return
+			}
+			if acting(m, hubPR) || m.prAsk != nil || len(*ran) > 0 || m.prActNote == "" {
+				t.Fatal("allowed a changed target")
+			}
+		})
+	}
+}
+
+func TestSingleMergeRefusalAfterChange(t *testing.T) {
+	stubMerges(t, github.RepoMerges{Merge: true}, true, nil)
+	before := prActRun
+	t.Cleanup(func() { prActRun = before })
+	prActRun = func(_ github.PRAction, _ string, _ github.MergeMethod, head string) github.PRActResult {
+		if head != "abc123" {
+			t.Errorf("lost original commit %q", head)
+		}
+		return github.PRActResult{Err: errorString("GraphQL: Merge commits are not allowed on this repository. (mergePullRequest)")}
+	}
+	m := openPop(hubModel(t))
+	p := m.prs[hubPR]
+	p.Head = ""
+	p.Watched = &github.WatchedPR{Head: "abc123", Review: "approved", MergeState: "CLEAN"}
+	m.prs[hubPR] = p
+	m, cmd := chord(m, "m")
+	p.Head = "def456"
+	m.prs[hubPR] = p
+	m = runCmd(t, m, cmd)
+	if m.prAsk != nil || !m.prDone[hubPR].bad {
+		t.Fatal("offered another method for a replacement commit")
 	}
 }

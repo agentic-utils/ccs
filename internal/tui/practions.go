@@ -59,6 +59,7 @@ const prActMax = 4
 
 // prRun is an action running on a PR.
 type prRun struct {
+	target mergeTarget
 	act    github.PRAction
 	method github.MergeMethod
 	undo   int  // beginUndoable's id, 0 when ^Z can't take it back
@@ -97,6 +98,7 @@ var (
 // prAsk is a PR action waiting for an answer: y/n, or with methods (merge
 // commits are off in its repo) one of their keys.
 type prAsk struct {
+	target  mergeTarget
 	url     string
 	act     github.PRAction
 	text    string
@@ -109,15 +111,16 @@ var prMethodKey = map[github.MergeMethod]string{github.MethodSquash: "s", github
 
 // prMergesWait is a merge key waiting for its repo's merge settings.
 type prMergesWait struct {
-	url string
-	key string // prActKey's: merge or admin
+	target mergeTarget
+	url    string
+	key    string // prActKey's: merge or admin
 }
 
 // prMergesMsg is a repo's merge settings, read for a waiting key.
 type prMergesMsg struct {
-	url, key string
-	merges   github.RepoMerges
-	err      error
+	*prMergesWait
+	merges github.RepoMerges
+	err    error
 }
 
 // prActDoneMsg is an action's outcome.
@@ -382,7 +385,7 @@ func (m model) prPopKey(k string) (model, tea.Cmd, bool) {
 			for _, mt := range a.methods {
 				if strings.ToLower(k) == prMethodKey[mt] {
 					m.prAsk = nil
-					cmd := m.startPRAct(a.url, a.act, mt)
+					cmd := m.startPRAct(a, mt)
 					return m, cmd, true
 				}
 			}
@@ -395,7 +398,7 @@ func (m model) prPopKey(k string) (model, tea.Cmd, bool) {
 		switch k {
 		case "y", "Y":
 			m.prAsk = nil
-			cmd := m.startPRAct(a.url, a.act, "")
+			cmd := m.startPRAct(a, "")
 			return m, cmd, true
 		case "n", "N", "esc":
 			m.prAsk = nil
@@ -469,7 +472,7 @@ func (m model) runUnasked() (model, tea.Cmd) {
 		return m, nil
 	}
 	m.prAsk = nil
-	cmd := m.startPRAct(a.url, a.act, "")
+	cmd := m.startPRAct(a, "")
 	return m, cmd
 }
 
@@ -495,11 +498,11 @@ func (m *model) dropMergeWait() {
 // moved. A failed read goes on as before, with a merge commit.
 func (m model) applyPRMerges(msg prMergesMsg) (model, tea.Cmd) {
 	w := m.prMergesWait
-	if w == nil || w.url != msg.url || w.key != msg.key {
+	if w == nil || w != msg.prMergesWait {
 		return m, nil
 	}
 	m.prMergesWait = nil
-	if (!m.linksOpen && m.prScr == nil) || m.prRow() != msg.url {
+	if !m.checkMergeTarget(w.url, w.target) {
 		return m, nil
 	}
 	if msg.err != nil {
@@ -537,6 +540,9 @@ func (m model) prActKeyWith(key string, merges *github.RepoMerges, unknown bool)
 	merge, draft, closing := prKeys(p)
 	ask := func(act github.PRAction, text string, red bool) (model, tea.Cmd) {
 		m.prAsk = &prAsk{url: u, act: act, text: text, red: red}
+		if act.IsMerge() {
+			m.prAsk.target = m.mergeTarget(u)
+		}
 		return m, nil
 	}
 	why := func(s string) (model, tea.Cmd) {
@@ -548,6 +554,10 @@ func (m model) prActKeyWith(key string, merges *github.RepoMerges, unknown bool)
 	// read, else among the methods it allows (offText), after reading the
 	// settings if they aren't known.
 	askMerge := func(act github.PRAction, text, offText string, red bool) (model, tea.Cmd) {
+		target := m.mergeTarget(u)
+		if target.head == "" {
+			return why("commit unknown or out of date, refresh before merging")
+		}
 		r, ok := github.RepoMerges{}, false
 		if merges != nil {
 			r, ok = *merges, true
@@ -560,13 +570,14 @@ func (m model) prActKeyWith(key string, merges *github.RepoMerges, unknown bool)
 		case ok && len(r.Others()) == 0:
 			return why(github.RepoOf(u) + " allows no merge method ccs can use")
 		case ok:
-			m.prAsk = &prAsk{url: u, act: act, text: "Merge commits are off in " + github.RepoOf(u) + ". " + offText, red: red, methods: r.Others()}
+			m.prAsk = &prAsk{target: target, url: u, act: act, text: "Merge commits are off in " + github.RepoOf(u) + ". " + offText, red: red, methods: r.Others()}
 			return m, nil
 		}
-		m.prMergesWait = &prMergesWait{url: u, key: key}
+		w := &prMergesWait{url: u, key: key, target: target}
+		m.prMergesWait = w
 		return m, func() tea.Msg {
 			r, err := prMergesLookup(u)
-			return prMergesMsg{url: u, key: key, merges: r, err: err}
+			return prMergesMsg{prMergesWait: w, merges: r, err: err}
 		}
 	}
 	waits := ""
@@ -637,10 +648,49 @@ func (m model) prActBusy(u string) string {
 	return ""
 }
 
-// startPRAct runs act on u off the UI goroutine, a merge landing by method
-// ("" a merge commit). It refuses, saying why, while prActBusy says so.
-func (m *model) startPRAct(u string, act github.PRAction, method github.MergeMethod) tea.Cmd {
-	return m.runPRAct(u, prRun{act: act, method: method})
+// A status refresh can replace a merge with another action even when
+// the URL stays the same. Keep the commit and action from the key
+// press through the asynchronous settings lookup and any questions.
+type mergeTarget struct{ head, base, kind, reason, waits string }
+
+func (m model) mergeTarget(u string) mergeTarget {
+	p := m.prs[u]
+	head := p.MergeHead()
+	if p.State != "OPEN" || p.Draft || head == "" {
+		return mergeTarget{}
+	}
+	if w := p.Watched; w != nil && w.Head != "" && w.Head != head {
+		return mergeTarget{}
+	}
+	if page := m.prPages[u]; page != nil && page.page.Head != "" && page.page.Head != head {
+		return mergeTarget{}
+	}
+	if f := m.prFiles[u]; f != nil && !f.at.IsZero() && f.head != head {
+		return mergeTarget{}
+	}
+	kind, reason := mergeKind(p)
+	return mergeTarget{head: head, base: p.BaseRef, kind: kind, reason: reason, waits: strings.Join(p.BlockedBy, "\n")}
+}
+
+func (m model) sameMergeTarget(u string, t mergeTarget) bool {
+	return t.head != "" && (m.linksOpen || m.prScr != nil) && m.prRow() == u && m.prAsk == nil && m.prBatch == nil &&
+		(!m.canMark() || len(m.prMarks) == 0) && (m.prScr == nil || m.prScr.review == nil) && m.mergeTarget(u) == t
+}
+
+func (m *model) checkMergeTarget(u string, t mergeTarget) bool {
+	if m.sameMergeTarget(u, t) {
+		return true
+	}
+	m.prActNote, m.prActBad = github.PRName(u)+" changed, check the PR and try again", true
+	return false
+}
+
+// startPRAct runs the selected action off the UI goroutine.
+func (m *model) startPRAct(a *prAsk, method github.MergeMethod) tea.Cmd {
+	if a.act.IsMerge() && !m.checkMergeTarget(a.url, a.target) {
+		return nil
+	}
+	return m.runPRAct(a.url, prRun{act: a.act, method: method, target: a.target})
 }
 
 // undoPRAct is ^Z on an action done on u: the opposite one.
@@ -689,7 +739,7 @@ func (m *model) runPRAct(u string, run prRun) tea.Cmd {
 	}
 	state.LogActivity("pr action: %s%s %s: started", act, how, u)
 	return prSeenThrough(func() (tea.Msg, string) {
-		msg := prActDoneMsg{url: u, act: act, method: method, res: prActRun(act, u, method)}
+		msg := prActDoneMsg{url: u, act: act, method: method, res: prActRun(act, u, method, run.target.head)}
 		if err := msg.res.Err; err != nil {
 			return msg, "couldn't " + prActVerb[act] + " " + github.PRName(u) + ": " + transcript.CleanText(strings.TrimSpace(err.Error()))
 		}
@@ -803,7 +853,7 @@ func (m *model) applyPRAct(msg prActDoneMsg) tea.Cmd {
 	if r.Err != nil {
 		state.LogActivity("pr action: %s %s: failed: %v", msg.act, msg.url, r.Err)
 		m.failUndoable(run.undo)
-		if msg.act.IsMerge() && (msg.method == "" || msg.method == github.MethodMerge) && github.MergeCommitsRefused(r.Err) && m.prAsk == nil {
+		if msg.act.IsMerge() && (msg.method == "" || msg.method == github.MethodMerge) && github.MergeCommitsRefused(r.Err) && m.sameMergeTarget(msg.url, run.target) {
 			// Its settings couldn't be read (or have changed): ask now, offering
 			// what the repo is known to allow, else both.
 			methods := []github.MergeMethod{github.MethodSquash, github.MethodRebase}
@@ -817,7 +867,7 @@ func (m *model) applyPRAct(msg prActDoneMsg) tea.Cmd {
 			case github.ActAdmin:
 				text = "GitHub refused a merge commit: they're off in " + github.RepoOf(msg.url) + ". Merge " + name + " as admin, bypassing its required checks and reviews, by which method?"
 			}
-			m.prAsk = &prAsk{url: msg.url, act: msg.act, text: text, red: msg.act == github.ActAdmin, methods: methods}
+			m.prAsk = &prAsk{target: run.target, url: msg.url, act: msg.act, text: text, red: msg.act == github.ActAdmin, methods: methods}
 			return nil
 		}
 		// Another question has the keys (or it's no merge commit refusal):

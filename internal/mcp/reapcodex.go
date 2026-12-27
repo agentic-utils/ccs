@@ -119,7 +119,9 @@ func codexWrap(path, id, why, parent string, queue func(string, string) error, c
 		return "", cancelled("rollout changed before notice")
 	}
 	deadline := time.Now().Add(sessions.GracefulTimeout)
-	if err = queue(id, notice); err != nil {
+	// A timeout can follow acceptance. Only the matching completed turn
+	// proves that the notice arrived. Keep the original deadline.
+	if err = queue(id, notice); err != nil && !uncertainQueue(transcript.KindCodex, err) {
 		return "", err
 	}
 	for time.Now().Before(deadline) {
@@ -153,7 +155,7 @@ func codexWrap(path, id, why, parent string, queue func(string, string) error, c
 			}
 			return stop(guard)
 		}
-		time.Sleep(time.Second)
+		time.Sleep(min(time.Second, time.Until(deadline)))
 	}
 	return "", errors.New("no completed Codex handover before timeout")
 }

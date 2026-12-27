@@ -5,11 +5,13 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"time"
 
+	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
@@ -48,7 +50,13 @@ func (p HandoverParent) deliver(child, id, text string, wait time.Duration) erro
 		return err
 	}
 	message := agentData + "Receipt " + rand.Text() + "\n" + text
-	if err := CodexQueue(p.ID, message); err != nil {
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		return fmt.Errorf("handover deadline expired before queueing to %s", p.Name)
+	}
+	// Timing out does not tell us whether Codex accepted it. The same
+	// exact receipt is needed in either case. Never queue a second copy.
+	if err := CodexQueueWithin(p.ID, message, remaining); err != nil && !errors.Is(err, proc.ErrTimedOut) && !errors.Is(err, ErrQueueUnconfirmed) {
 		return err
 	}
 	unconfirmed := func(reason string) error {
@@ -81,16 +89,20 @@ func (p HandoverParent) deliver(child, id, text string, wait time.Duration) erro
 					if !valid() {
 						return unconfirmed("parent rollout changed")
 					}
-					if time.Now().Before(deadline) {
-						return p.verifyQueue(child, id)
+					if err := p.verifyQueue(child, id); err != nil {
+						return err
 					}
+					if time.Now().Before(deadline) {
+						return nil
+					}
+					return unconfirmed("timed out")
 				}
 			}
 		}
 		if time.Now().After(deadline) {
 			break
 		}
-		time.Sleep(250 * time.Millisecond)
+		time.Sleep(min(250*time.Millisecond, time.Until(deadline)))
 	}
 	return unconfirmed("timed out")
 }

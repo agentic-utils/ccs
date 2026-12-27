@@ -3263,7 +3263,15 @@ const CodexNudgeNote = "[Automatic status notice from ccs watch, the user's PR w
 // CodexQueue queues text into a Codex thread; Codex delivers it to the
 // running session at its next turn. Stubbed in tests.
 var CodexQueue = func(thread, text string) error {
-	out, err := proc.RunBounded(15*time.Second, nil, "codex", "queue", "--thread", thread, "--message", text)
+	return CodexQueueWithin(thread, text, 15*time.Second)
+}
+
+// CodexQueueWithin limits a handover to what remains of its receipt window.
+var CodexQueueWithin = func(thread, text string, remaining time.Duration) error {
+	if remaining <= 0 {
+		return errors.New("Codex queue deadline expired before sending")
+	}
+	out, err := proc.RunBounded(min(remaining, 15*time.Second), nil, "codex", "queue", "--thread", thread, "--message", text)
 	return codexQueueError(out, err)
 }
 

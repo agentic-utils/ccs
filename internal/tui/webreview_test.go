@@ -161,3 +161,51 @@ func TestWebReviewLongTypingBurst(t *testing.T) {
 	reviewWebPress(t, &m, "reader", drawn, "enter", false)
 	reviewWebPress(t, &m, "reader", drawn, "esc", false)
 }
+
+func TestWebRapidCorrections(t *testing.T) {
+	for _, open := range []string{"c", "/"} {
+		for _, test := range []struct {
+			name string
+			keys []string
+			want string
+		}{
+			{"backspace", []string{"a", "x", "backspace", "b"}, "ab"},
+			{"replace", []string{"a", "x", "c", "left", "left", "delete", "b"}, "abc"},
+			{"insert", []string{"b", "home", "a", "end", "c"}, "abc"},
+			{"question", []string{"a", "?"}, "a?"},
+		} {
+			t.Run(open+test.name, func(t *testing.T) {
+				stubBoard(t, false)
+				stubPage(t)
+				posts := stubReview(t, nil)
+				m := openBoardKey(t, listModel(t))
+				start := m.webFocus()
+				reviewWebPress(t, &m, "A", start, open, true)
+				seen := m.webFocus()
+				reviewWebPress(t, &m, "A", start, "backspace", false)
+				for _, k := range test.keys {
+					reviewWebPress(t, &m, "A", seen, k, true)
+				}
+				for _, k := range []string{"esc", "enter", "down", "ctrl+g"} {
+					reviewWebPress(t, &m, "A", seen, k, false)
+				}
+				reviewWebPress(t, &m, "B", seen, "backspace", false)
+				var text string
+				if open == "c" {
+					if m.prScr.review == nil || m.prScr.review.asking {
+						t.Fatal("editor lost")
+					}
+					text = m.prScr.review.box.Value()
+				} else {
+					if !m.prScr.filtering {
+						t.Fatal("filter lost")
+					}
+					text = m.prScr.filter.Value()
+				}
+				if text != test.want || len(*posts) > 0 || m.prPosting != "" {
+					t.Fatalf("got %q instead of %q", text, test.want)
+				}
+			})
+		}
+	}
+}

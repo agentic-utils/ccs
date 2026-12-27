@@ -160,6 +160,20 @@ func (m *model) swapPlace(size webSize) {
 // prefix and the frame where the burst started, even for long pastes.
 type webTyping struct {
 	reader, source, prefix, current string
+	opened                          bool // the source frame preceded this editor
+}
+
+// Only continue edits inside the same single-line editor. Vertical
+// arrows can select a different PR. Shortcuts and actions need a fresh frame.
+func webEditKey(k tea.KeyMsg) bool {
+	if types(k) {
+		return true
+	}
+	switch k.String() {
+	case "left", "right", "home", "end", "backspace", "delete":
+		return true
+	}
+	return false
 }
 
 func (sc *prScreen) webEditing() bool {
@@ -175,13 +189,13 @@ func (m model) noteWebTyping(w webKeyMsg, before string, opening bool) {
 		return
 	}
 	b := &sc.typing
-	if w.reader == "" || before == "" || !sc.webEditing() || !opening && !types(w.key) {
+	if w.reader == "" || before == "" || !sc.webEditing() || !opening && !webEditKey(w.key) {
 		*b = webTyping{}
 		return
 	}
 	if opening || b.reader != w.reader || b.current != before {
 		sum := sha256.Sum256([]byte(before))
-		*b = webTyping{reader: w.reader, source: before, prefix: fmt.Sprintf("edit:%x:", sum[:16])}
+		*b = webTyping{reader: w.reader, source: before, opened: opening, prefix: fmt.Sprintf("edit:%x:", sum[:16])}
 	}
 	b.current = m.webFocus()
 }
@@ -198,8 +212,11 @@ func (m model) webContinues(msg webKeyMsg, current string) bool {
 	if msg.focus != b.source && (b.prefix == "" || !strings.HasPrefix(msg.focus, b.prefix)) {
 		return false
 	}
+	// A quick opening key can reveal a saved note. Only start deleting
+	// or moving in it once this browser has actually seen the editor.
+	edit := webEditKey(msg.key) && (!b.opened || msg.focus != b.source || types(msg.key))
 	if sc.filtering && sc.review == nil {
-		return types(msg.key) && msg.key.String() != "?"
+		return edit && (msg.key.String() != "?" || sc.filter.Value() != "")
 	}
 	r := sc.review
 	if r == nil || r.asking {
@@ -207,7 +224,7 @@ func (m model) webContinues(msg webKeyMsg, current string) bool {
 	}
 	// Approval Enter only opens a second confirmation. No unseen frame
 	// can post, drop a draft, or answer a question.
-	return types(msg.key) || msg.key.Type == tea.KeyEnter && r.post.Kind == github.ReviewApprove && strings.TrimSpace(r.box.Value()) != ""
+	return edit || msg.key.Type == tea.KeyEnter && r.post.Kind == github.ReviewApprove && strings.TrimSpace(r.box.Value()) != ""
 }
 
 // A fast second key can precede the frame showing its prefix. Only the

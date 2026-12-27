@@ -63,11 +63,12 @@ function page() {
   const {box, err} = elements;
   return {
     box, err, requests,
-    show(sel, boxText) {
-      const data = {sel, boxText, box:true, boxFocus:true, rows:[], focus:"list:"+sel};
+    show(sel, boxText, boxFocus = true) {
+      const data = {sel, boxText, box:true, boxFocus, rows:[], focus:"list:"+sel};
       stream.onmessage({data:JSON.stringify(data)});
     },
     edit(text) { box.focus(); box.value = text; box.fire("input"); },
+    key(key) { document.fire("keydown", {key}); },
     enter(repeat = false) { box.fire("keydown", {key:"Enter", repeat}); },
     tick() { const pending = [...timers]; timers.clear(); pending.forEach(f => f()); }
   };
@@ -94,6 +95,38 @@ test("a new selection cannot take Enter from an editor", async () => {
   await settle();
   assert.deepEqual(p.requests[1].body, {id:"A", text:"revised", base:"original"});
 });
+
+
+for (const fail of [true, false]) {
+  test("later keys wait for the first batch, refused = " + fail, async () => {
+    const p = page();
+    p.show("A", "", false);
+    p.key("x");
+    for (const k of ["e", "Backspace", "u", "v", "w", "1", "2", "3", "4", "5", "6", "7", "8"]) p.key(k);
+    await settle();
+    assert.equal(p.requests.length, 1);
+    assert.deepEqual(p.requests[0].body.keys, ["x"]);
+    p.requests[0].resolve(new Response(null, {status:204}));
+    await settle();
+    assert.deepEqual(p.requests[1].body.keys, ["e","backspace","u","v","w","1","2","3"]);
+    const reply = fail ? new Response("stale edit", {status:422}) : new Response(null, {status:204});
+    p.requests[1].resolve(reply);
+    await settle();
+    if (fail) {
+      assert.equal(p.requests.length, 2);
+      assert.match(p.err.textContent, /stale edit/);
+      assert.match(p.err.textContent, /later keys/i);
+      p.key("z");
+      await settle();
+      assert.deepEqual(p.requests[2].body.keys, ["z"]);
+    } else {
+      assert.deepEqual(p.requests[2].body.keys, ["4","5","6","7","8"]);
+    }
+    p.requests[2].resolve(new Response(null, {status:204}));
+    await settle();
+    assert.equal(p.err.textContent, "");
+  });
+}
 
 test("an unsaved deletion survives a switch and another snapshot", () => {
   const p = page();

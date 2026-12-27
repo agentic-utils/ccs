@@ -97,3 +97,62 @@ func TestHandoverReceiptAfterQueue(t *testing.T) {
 		})
 	}
 }
+
+func TestHandoverFollowsRenamedCodexParent(t *testing.T) {
+	codexHomeFor(t)
+	codexRollout(t, "06-48-00", map[string]any{"id": cxMain}, time.Now())
+	h := newHandoverFixture(t)
+	oldLive, oldPs, oldQueue := LiveCodexSessions, proc.PsAll, CodexQueue
+	t.Cleanup(func() { LiveCodexSessions, proc.PsAll, CodexQueue = oldLive, oldPs, oldQueue })
+	lead := LiveSession{PID: 987654, Codex: true, Start: "first"}
+	LiveCodexSessions = func() map[string]LiveSession { return map[string]LiveSession{cxMain: lead} }
+	reused := "guide"
+	proc.PsAll = func() (string, error) {
+		return "987654 ttys002 /bin/codex resume " + cxMain + "\n987655 ttys003 /bin/codex --add-dir " + filepath.Join(state.LaunchDir(), reused) + " task\n", nil
+	}
+	rec := ParentRec{Child: "worker", ChildID: h.id, Parent: "guide", ParentID: cxMain, ParentKind: "codex"}
+	if err := SetParents([]ParentRec{rec}); err != nil {
+		t.Fatal(err)
+	}
+	rec, _ = recordOf("worker", h.id)
+	index := filepath.Join(transcript.CodexHome(), "session_index.jsonl")
+	rename := func(name string) {
+		t.Helper()
+		body := "{\"id\":\"" + cxMain + "\",\"thread_name\":\"guide\"}\n{\"id\":\"" + cxMain + "\",\"thread_name\":\"" + name + "\"}\n"
+		if err := os.WriteFile(index, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rename("new-guide")
+	p, err := parentOf("worker", h.id)
+	if err != nil || p.Name != "new-guide" || p.ID != cxMain || p.PID != lead.PID || p.record != rec {
+		t.Fatalf("renamed parent: %+v %v", p, err)
+	}
+	calls := 0
+	CodexQueue = func(id, body string) error {
+		if id != cxMain {
+			t.Fatalf("wrong destination %q", id)
+		}
+		calls++
+		appendReceipt(t, id, "user_message", body)
+		return nil
+	}
+	if err := p.deliver("worker", h.id, "manual report", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := DeliverCodexHandover("worker", h.id, rec, lead, "automatic report", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	reused = "new-guide"
+	if err := p.deliver("worker", h.id, "ambiguous destination", time.Second); err == nil {
+		t.Fatal("accepted a duplicate name")
+	}
+	reused = "guide"
+	rename("next-guide")
+	if err := p.deliver("worker", h.id, "changed during close", time.Second); err == nil {
+		t.Fatal("accepted stale transfer target")
+	}
+	if calls != 2 {
+		t.Errorf("attempted %d deliveries", calls)
+	}
+}

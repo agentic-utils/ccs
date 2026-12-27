@@ -75,6 +75,13 @@ var (
 	DropHeldClaims func(id string)
 )
 
+// A manually named Codex thread can be renamed while its children run.
+// Follow only the recorded ID, never another session that took its name.
+// A CLI launched with a name marker may have no thread title yet.
+func codexParentName(rec ParentRec) string {
+	return cmp.Or(CodexName(rec.ParentID), rec.Parent)
+}
+
 // parentOf finds child's running parent, or says why there is none to hand
 // over to. id is child's session id, "" when the caller has only its name
 // (looked up when a record is kept by id). Nothing is sent or stopped
@@ -91,11 +98,12 @@ func parentOf(child, id string) (HandoverParent, error) {
 		CodexLiveCache.Out = nil
 		CodexLiveCache.Unlock()
 		l := LiveCodexSessions()[rec.ParentID]
-		ids, _ := Named(rec.Parent)
-		if rec.ParentID == "" || child == rec.Parent || rec.ChildID == rec.ParentID || !l.Codex || l.Unverified || l.Start == "" || l.PID <= 0 || len(l.Copies) != 0 || len(ids) != 1 || ids[0] != l.PID {
-			return HandoverParent{}, fmt.Errorf("cannot verify Codex parent %s for %s", rec.Parent, child)
+		name := codexParentName(rec)
+		ids, _ := Named(name)
+		if rec.ParentID == "" || child == name || id == rec.ParentID || rec.ChildID == rec.ParentID || !l.Codex || l.Unverified || l.Start == "" || l.PID <= 0 || len(l.Copies) != 0 || len(ids) != 1 || ids[0] != l.PID {
+			return HandoverParent{}, fmt.Errorf("cannot verify Codex parent %s for %s", name, child)
 		}
-		return HandoverParent{Name: rec.Parent, ID: rec.ParentID, PID: l.PID, Kind: rec.ParentKind, Start: l.Start, record: rec}, nil
+		return HandoverParent{Name: name, ID: rec.ParentID, PID: l.PID, Kind: rec.ParentKind, Start: l.Start, record: rec}, nil
 	}
 	if rec.ParentKind == transcript.KindAgy {
 		return HandoverParent{}, fmt.Errorf("%s's parent %s is %s session, which can't be sent a handover: use ^X K to close it, or adopt it to a Claude Code session first", child, rec.Parent, agentArticle(rec.ParentKind))
@@ -358,7 +366,7 @@ func handoverParentNote(child string, g graceful, seen bool, said string, claims
 
 func (p HandoverParent) verifyQueue(child, id string) error {
 	current, err := parentOf(child, id)
-	if err != nil || current.record != p.record || current.PID != p.PID || current.Start != p.Start || id == p.ID || p.record.ChildID != "" && p.record.ChildID != id {
+	if err != nil || current.record != p.record || current.ID != p.ID || current.Name != p.Name || current.PID != p.PID || current.Start != p.Start || id == p.ID || p.record.ChildID != "" && p.record.ChildID != id {
 		return fmt.Errorf("cannot verify handover from %s to %s", child, p.Name)
 	}
 	return nil

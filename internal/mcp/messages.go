@@ -258,6 +258,13 @@ func sendMessage(to, text, replyTo string) (string, error) {
 		return "", errors.New("that's this session: nothing was sent")
 	}
 	m := storedMsg{ID: newMsgID(), ReplyTo: strings.TrimSpace(replyTo), From: from, To: rcpt, At: time.Now(), Text: text}
+	// The reply socket belongs in the exact queued text but never in the
+	// store. Resolve it before taking the lock and before hashing the wire.
+	m.From.Socket = senderSocket(from)
+	if rcpt.Kind == transcript.KindCodex {
+		m.QueueUncertain = true
+		m.QueueDigest = transcript.CodexInputDigest(messageNote(m) + m.Text)
+	}
 	var refused error
 	err = withMessages(func(s *msgStore) bool {
 		refused = admit(s, m)
@@ -278,7 +285,6 @@ func sendMessage(to, text, replyTo string) (string, error) {
 		state.LogActivity("message refused: %s (%s) -> %s (%s): %v", from.Name, from.Kind, rcpt.Name, rcpt.Kind, err)
 		return "", err
 	}
-	m.From.Socket = senderSocket(from)
 	how, perr := pushMessage(m, pid)
 	uncertain := uncertainQueue(rcpt.Kind, perr)
 	if m.Pushing {
@@ -462,6 +468,9 @@ func (s msgStore) checkInbox(id string) error {
 		return err
 	}
 	for _, m := range s.Messages {
+		if m.To.ID == id && m.sending() {
+			return errors.New("inbox delivery still in progress, wait for dispatch before closing")
+		}
 		if m.To.ID != id || !m.Read.IsZero() || time.Since(m.At) >= msgKeep || m.queuedInput() && !m.QueueArrived.IsZero() {
 			continue
 		}
@@ -505,6 +514,11 @@ func readInboxMessages(all bool, limit int, id string) (string, error) {
 		me.Kind = "claude"
 	}
 	self := msgParty{ID: me.ID, Kind: me.Kind}
+	if me.Kind == transcript.KindCodex {
+		if err := checkInterruptedInbox(self); err != nil {
+			return "", err
+		}
+	}
 	if limit <= 0 {
 		limit = msgReadDefault
 	}
@@ -566,10 +580,10 @@ func readInboxMessages(all bool, limit int, id string) (string, error) {
 		if m.ReplyTo != "" {
 			fmt.Fprintf(&b, ", in reply to %s", m.ReplyTo)
 		}
-		if m.Pushing { // writer stopped or could not record the result
-			b.WriteString(" (delivery was interrupted and may still arrive. Check this ID before acting twice)")
-		} else if !m.QueueArrived.IsZero() {
+		if !m.QueueArrived.IsZero() {
 			b.WriteString(" (arrived via codex queue)")
+		} else if m.Pushing { // writer stopped or could not record the result
+			b.WriteString(" (delivery was interrupted and may still arrive. Check this ID before acting twice)")
 		} else if m.QueueUncertain {
 			b.WriteString(" (may also arrive via codex queue. Avoid acting twice)")
 		} else if m.Pushed == "codex queue" {

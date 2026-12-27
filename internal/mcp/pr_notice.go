@@ -47,6 +47,8 @@ func sendPRNotice(id, name, sender, text, key string) error {
 	m := storedMsg{ID: newMsgID(), From: msgParty{ID: strings.ReplaceAll(sender, " ", "-"), Name: sender, Kind: "ccs"},
 		To: msgParty{ID: id, Name: name, Kind: transcript.KindCodex}, Text: text}
 	if key == "" {
+		m.QueueUncertain = true
+		m.QueueDigest = transcript.CodexInputDigest(m.Text)
 		if err := beginNotice(m); err != nil {
 			return err
 		}

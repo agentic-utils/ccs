@@ -9,7 +9,8 @@ read_before: changing any key, chord, hint, --help or ? popup entry
 
 - Keys follow Claude Code's prompt: in a text box (the search, the message box) every Ctrl letter edits text as it does there (^A/^E start/end, ^K/^U kill to end/start, ^W kill word, Alt+B/F words), but for putting back what was cut, which is Alt+Y (`editKey`) since ^Y opens the needs-you screen; ^Y never pastes, whatever was cut.
 - ccs's own actions are chords, Claude Code's own pattern for app actions, under two prefixes (`chordX`, `chordT`, `chording()`; `k = "^x <key>"` or `"^t <letter>"`; the second key may be held with Ctrl, so ^X ^S is ^X S and ^T ^A is ^T A, except ^X ^C, which interrupts (^X C is the closed fold); an unknown chord does nothing, never edits text, and ^T never edits a box).
-- ^X then a key acts on the selected session:
+- Auto-select waits while a chord is active. ^X remembers the selected session and process or PR and revision. If that target changes, the second key cancels the chord.
+- The session list uses the following ^X shortcuts.
   - ^X C closed (the closed sessions under the selected session's fold)
   - ^X D delete (into the bin)
   - ^X E edit its name

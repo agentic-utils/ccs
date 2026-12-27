@@ -744,7 +744,7 @@ func (m *model) heldPaneKey(msg tea.KeyMsg, prevKey time.Time) (tea.Cmd, bool) {
 // any box holds unsent text. Once per wait. A deliberate exception to "the
 // selection never changes without the user".
 func (m *model) autoSelect() {
-	if m.needs != nil || !m.focusInCCS() || m.prompting() || m.heldFocus || m.textInput.Value() != "" || m.hasDraft() ||
+	if m.needs != nil || !m.focusInCCS() || m.chording() || m.prompting() || m.heldFocus || m.textInput.Value() != "" || m.hasDraft() ||
 		heldNow().Sub(m.lastActive()) < autoFocusIdle ||
 		slices.ContainsFunc(m.overPopups(), func(p popup) bool { return p.open }) {
 		return

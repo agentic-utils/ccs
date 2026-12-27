@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -159,5 +160,44 @@ func TestWebAccountKeyKeepsTheDisplayedTarget(t *testing.T) {
 				t.Error("current account choice was blocked")
 			}
 		})
+	}
+}
+
+func TestAccountPickerKeepsSelectionVisible(t *testing.T) {
+	m := chatModel(t)
+	m.acctOpen = true
+	for i := 1; i <= 9; i++ {
+		m.accts = append(m.accts, cswapAccount{Number: i, Email: fmt.Sprintf("login%d@example.org", i), OrganizationName: "Workspace"})
+	}
+	for _, size := range [][2]int{{80, 16}, {58, 12}, {120, 30}} {
+		m.width, m.height = size[0], size[1]
+		for i := range 9 {
+			if i > 0 {
+				m = keyType(m, tea.KeyDown)
+			}
+			text := strip2(m.View())
+			if !strings.Contains(text, m.accts[i].Email) || i == 8 && !strings.Contains(text, "switch") {
+				t.Errorf("%v, selection %d, login visible %t, switch visible %t", size, i+1, strings.Contains(text, m.accts[i].Email), strings.Contains(text, "switch"))
+			}
+		}
+		if m.acctCursor != 8 {
+			t.Fatal("did not reach the last account")
+		}
+		m.acctMissed = "Could not switch to another login"
+		text := strip2(m.View())
+		if !strings.Contains(text, m.acctMissed) || !strings.Contains(text, m.accts[8].Email) || !strings.Contains(text, "switch") {
+			t.Errorf("missed switch result hid the selection at %v: %s", size, text)
+		}
+		m.acctMissed = ""
+		n, cmd := m.acctKey(tea.KeyMsg{Type: tea.KeyEnter})
+		if cmd == nil || !strings.Contains(n.(model).acctMsg, m.accts[8].Email) {
+			t.Error("Enter lost the visible account")
+		}
+		for i := 7; i >= 0; i-- {
+			m = keyType(m, tea.KeyUp)
+			if !strings.Contains(strip2(m.View()), m.accts[i].Email) {
+				t.Errorf("%v, moving up lost %d", size, i+1)
+			}
+		}
 	}
 }

@@ -468,11 +468,6 @@ func (m *model) switchTo(a cswapAccount) tea.Cmd {
 
 // acctPopup renders the switcher; View overlays it on any screen.
 func (m model) acctPopup() string {
-	var b strings.Builder
-	b.WriteString("\033[1mAgent accounts\033[0m\n\n")
-	if m.acctMissed != "" {
-		b.WriteString(strings.Join(wrapPlain(m.acctMissed, max(10, m.width-10)), "\n") + "\n\n")
-	}
 	g := m.geminiLogin
 	if g == "" {
 		g = "not known"
@@ -486,17 +481,75 @@ func (m model) acctPopup() string {
 	} else if a.Plan != "" {
 		codex += " · " + a.Plan
 	}
-	fmt.Fprintf(&b, "Claude %s\nCodex %s\nGemini %s\n\n", m.account, codex, g)
-	if m.acctReadOnly {
-		return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).Render(b.String() + m.acctMsg + " · Esc close")
+	const heading = "\033[1mAgent accounts\033[0m"
+	logins := []string{"Claude " + m.account, "Codex " + codex, "Gemini " + g}
+	head := []string{heading, ""}
+	if m.acctReadOnly && m.acctMissed != "" {
+		head = append(head, wrapPlain(m.acctMissed, max(10, m.width-10))...)
 	}
-	b.WriteString("Claude accounts\n")
+	head = append(head, logins...)
+	head = append(head, "")
+	if m.acctReadOnly {
+		return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).Render(strings.Join(head, "\n") + "\n" + m.acctMsg + " · Esc close")
+	}
+
+	keys := hints(keyEsc, "close")
+	if !m.acctBusy {
+		keys = hints("1-9 / ↑↓ "+keyEnter, "switch", "+", "add current login", keyEsc, "close")
+	}
+	padX := 3
+	if m.width < 64 {
+		padX = 1
+	}
+	w := max(1, m.width-2*padX-2)
+	if ansi.StringWidth(keys) > w && !m.acctBusy {
+		keys = hints("↑↓ "+keyEnter, "switch", "+", "add", keyEsc, "close")
+	}
+	var notices []string
+	for _, msg := range []string{m.acctMissed, m.acctMsg} {
+		if msg != "" {
+			notices = append(notices, wrapPlain(msg, max(w, 10))...)
+		}
+	}
+	if len(m.accts) == 0 {
+		if m.acctBusy {
+			notices = append(notices, "reading accounts…")
+		} else {
+			notices = append(notices, "no accounts yet: + adds the current login")
+		}
+	}
+	// The overlay leaves the top row free. Spend the rest on the
+	// selection, the result of the last switch and the keys before padding.
+	padY := 1
+	room := m.height - 3 // two borders and the top row
+	if len(head)+len(m.accts)+len(notices)+5 > room {
+		padY = 0
+		head = append([]string{heading}, logins...)
+		if len(head)+len(notices)+3 > room {
+			head = nil
+		}
+	}
+	room -= 2*padY + len(head) + 2 // heading and keys
+	if padY != 0 {
+		room-- // blank before keys
+	}
+	if len(notices) > max(1, room-1) {
+		notices = clampLines(strings.Join(notices, " "), max(w, 10), max(1, room-1))
+	}
+	n := min(len(m.accts), max(1, room-len(notices)))
+	first := min(max(0, m.acctCursor-n/2), len(m.accts)-n)
+	title := "Claude accounts"
+	if n < len(m.accts) {
+		title += fmt.Sprintf(" · %d of %d", m.acctCursor+1, len(m.accts))
+	}
+	lines := append(head, title)
 	emailW, orgW := 0, 0
 	for _, a := range m.accts {
 		emailW = max(emailW, lipgloss.Width(a.Email))
 		orgW = max(orgW, lipgloss.Width(transcript.Truncate(a.OrganizationName, 30)))
 	}
-	for i, a := range m.accts {
+	for i := first; i < first+n; i++ {
+		a := m.accts[i]
 		mark := "  "
 		if a.Active {
 			mark = "\033[32m●\033[0m "
@@ -506,27 +559,21 @@ func (m model) acctPopup() string {
 		if i == m.acctCursor {
 			row = "\033[7m" + transcript.AnsiCodes.ReplaceAllString(row, "") + "\033[0m"
 		}
-		b.WriteString(row + "\n")
+		lines = append(lines, row)
 	}
-	switch {
-	case len(m.accts) == 0 && m.acctBusy:
-		b.WriteString("\033[90mreading accounts…\033[0m\n")
-	case len(m.accts) == 0:
-		b.WriteString("\033[90mno accounts yet: + adds the current login\033[0m\n")
+	lines = append(lines, notices...)
+	if padY != 0 {
+		lines = append(lines, "")
 	}
-	if m.acctMsg != "" {
-		b.WriteString("\n" + strings.Join(wrapPlain(m.acctMsg, max(10, m.width-10)), "\n") + "\n")
+	lines = append(lines, "\033[90m"+keys+"\033[0m")
+	for i, line := range lines {
+		lines[i] = ansi.Truncate(line, w, "…")
 	}
-	keys := hints(keyEsc, "close")
-	if !m.acctBusy {
-		keys = hints("1-9 / ↑↓ "+keyEnter, "switch", "+", "add current login", keyEsc, "close")
-	}
-	b.WriteString("\n\033[90m" + keys + "\033[0m")
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(palAccent).
-		Padding(1, 3).
-		Render(b.String())
+		Padding(padY, padX).
+		Render(strings.Join(lines, "\n"))
 }
 
 // searchRowParts splits the search row into the search box plus padding, the

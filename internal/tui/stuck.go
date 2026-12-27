@@ -17,7 +17,7 @@ import (
 
 func (m *model) stuckTurn(c transcript.Conversation) mcp.StuckTurn {
 	s := m.needSession(c)
-	return s.Stuck(time.Now(), func() (int, int) { return len(m.runningTasks(c)), m.runningSubagents(c) })
+	return s.Stuck(frameNow(), func() (int, int) { return len(m.runningTasks(c)), m.runningSubagents(c) })
 }
 
 func (m *model) isStuck(c transcript.Conversation) bool { return m.stuckTurn(c).Kind != mcp.NotStuck }

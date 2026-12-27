@@ -113,7 +113,7 @@ func (m *model) needSession(c transcript.Conversation) mcp.NeedSession {
 // needGroup is c's group, mcp.NeedNone for nothing.
 func (m *model) needGroup(c transcript.Conversation) int {
 	s := m.needSession(c)
-	return s.Group(time.Now(), func() (int, int) { return len(m.runningTasks(c)), m.runningSubagents(c) })
+	return s.Group(frameNow(), func() (int, int) { return len(m.runningTasks(c)), m.runningSubagents(c) })
 }
 
 // needsRows is everything waiting on you, in order (mcp.CompareNeeds).
@@ -121,7 +121,7 @@ func (m *model) needsRows() []needsRow {
 	var out []needsRow
 	m.eachRunning(func(c transcript.Conversation) {
 		s := m.needSession(c)
-		n, ok := s.Need(time.Now(), func() (int, int) { return len(m.runningTasks(c)), m.runningSubagents(c) }, m.loginLapses)
+		n, ok := s.Need(frameNow(), func() (int, int) { return len(m.runningTasks(c)), m.runningSubagents(c) }, m.loginLapses)
 		if !ok {
 			return
 		}
@@ -245,7 +245,7 @@ func (m *model) openNeeds() tea.Cmd {
 	}
 	m.searchPending = false
 	m.prScr = newPRScreen()
-	m.needs = &needsScreen{back: m.selectedSession(), minute: time.Now().Unix() / 60}
+	m.needs = &needsScreen{back: m.selectedSession(), minute: frameNow().Unix() / 60}
 	m.needs.rows = m.needsRows()
 	m.chatInput.Width = chatInputWidth(m.paneWidth())
 	m.releaseSession()

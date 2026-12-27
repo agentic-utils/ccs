@@ -529,3 +529,41 @@ func TestReapDamagedDelay(t *testing.T) {
 		t.Errorf("damaged delay: %q", why)
 	}
 }
+
+func TestReapChecksInboxBeforeReservation(t *testing.T) {
+	for _, kind := range []string{"codex", "claude"} {
+		t.Run(kind, func(t *testing.T) {
+			closed := stubReap(t)
+			t.Cleanup(func() { os.Remove(github.PREventsPath()) })
+			now := time.Now()
+			child := idleRow("worker")
+			child.Kind, child.PID, child.Status = kind, 102, "idle"
+			parent := TriageRow{Name: "lead", Session: "codex-lead", Kind: "codex", Status: "idle", Bucket: BucketIdle}
+			rows := []TriageRow{child, parent}
+			msgTest(t, sessions.Caller{ID: child.Session, Name: child.Name, Kind: kind}, nil)
+			if err := withMessages(func(s *msgStore) bool {
+				s.Messages = []storedMsg{{ID: "m-new", At: now, To: msgParty{ID: child.Session, Kind: kind}, Text: "keep this task"}}
+				return true
+			}); err != nil {
+				t.Fatal(err)
+			}
+			markReapable(rows, DefaultReapAfter)
+			if rows[0].Reapable == nil || *rows[0].Reapable || !strings.Contains(rows[0].ReapBlockedBy, "unread inbox") {
+				t.Errorf("missing hold: %q", rows[0].ReapBlockedBy)
+			}
+			started := reapIdle(rows, DefaultReapAfter, now)
+			DrainReaps()
+			if len(started) > 0 || len(*closed) > 0 {
+				t.Errorf("started a handover with an unread message: %v", started)
+			}
+			if out, err := readMessages(false, 10); err != nil || !strings.Contains(out, "keep this task") {
+				t.Fatalf("reading message: %q %v", out, err)
+			}
+			c := newReapContext(rows)
+			c.now = now.Add(time.Minute)
+			if why := reapStartBlock(child, c, DefaultReapAfter); why != "" {
+				t.Errorf("still blocked after read: %s", why)
+			}
+		})
+	}
+}

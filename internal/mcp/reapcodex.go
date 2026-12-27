@@ -201,6 +201,10 @@ func codexClaims(id string) error {
 
 var closeReapedCodex = sessions.CloseChecked
 
+// An inbox change between the scan and the first guard is a deferral.
+// Only that guard knows the child has not been asked to wrap up yet.
+var errInboxBeforeNotice = errors.New("Codex close deferred before the handover notice")
+
 func reapCodex(r TriageRow, after time.Duration, why string) (string, error) {
 	defer sessions.HoldClosing(r.Name, r.Parent)()
 	path := transcript.CodexRollout(r.Session)
@@ -234,8 +238,9 @@ func reapCodex(r TriageRow, after time.Duration, why string) (string, error) {
 		}
 		// Advance once after the notice, then require that same completion
 		// again inside CloseChecked immediately before signalling.
+		beforeNotice := initial.IsZero()
 		switch {
-		case initial.IsZero():
+		case beforeNotice:
 			initial = l.Stat.Since
 		case !l.Stat.Since.After(initial):
 			return cancelled("no newer completed turn")
@@ -255,6 +260,9 @@ func reapCodex(r TriageRow, after time.Duration, why string) (string, error) {
 			}
 		}
 		if err := checkInbox(r.Session); err != nil {
+			if beforeNotice {
+				return fmt.Errorf("%w: %v", errInboxBeforeNotice, err)
+			}
 			return cancelled(err.Error())
 		}
 		conv, err := transcript.ParseCodexFile(path, time.Time{}, 0)

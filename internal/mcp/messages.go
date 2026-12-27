@@ -423,10 +423,22 @@ func checkInbox(id string) error {
 	if id == "" {
 		return nil
 	}
+	s, err := readInbox()
+	if err != nil {
+		return err
+	}
+	return s.checkInbox(id)
+}
+
+func readInbox() (msgStore, error) {
 	var s msgStore
 	if err := state.ReadRecord(messagesPath(), &s); err != nil {
-		return fmt.Errorf("could not check the inbox: %w", err)
+		return s, fmt.Errorf("could not check the inbox: %w", err)
 	}
+	return s, nil
+}
+
+func (s msgStore) checkInbox(id string) error {
 	var rollout *transcript.Conversation
 	used := make(map[int]bool)
 	for _, m := range s.Messages {

@@ -337,6 +337,87 @@ func TestTypingSuccessNeverAlsoUsesSocket(t *testing.T) {
 	<-got
 }
 
+func codexTypingTarget(t *testing.T, pid int) map[string]sessions.LiveSession {
+	t.Helper()
+	live := map[string]sessions.LiveSession{cxA: {PID: pid, Codex: true, Start: "first"}}
+	old := sessions.LiveCodexSessions
+	t.Cleanup(func() { sessions.LiveCodexSessions = old })
+	sessions.LiveCodexSessions = func() map[string]sessions.LiveSession { return live }
+	return live
+}
+
+func TestCodexRechecksBeforeTyping(t *testing.T) {
+	for _, mode := range []string{"new thread", "new start", "after clear", "copy", "unverified", "late question"} {
+		t.Run(mode, func(t *testing.T) {
+			m := chatModel(t)
+			pid := 999998
+			codexFixture(t, cxA, "/made-up", "cli")
+			live := codexTypingTarget(t, pid)
+			m.livePIDs[cxA] = pid
+			m.live[cxA] = true
+			m.lastScan = map[string]sessions.LiveSession{cxA: live[cxA]}
+			oldFind, oldClear, oldSend, oldQueue := sessions.FindTerminal, sessions.ClearInput, sessions.SendKeys, sessions.CodexQueue
+			t.Cleanup(func() {
+				sessions.FindTerminal, sessions.ClearInput, sessions.SendKeys, sessions.CodexQueue = oldFind, oldClear, oldSend, oldQueue
+			})
+			var cleared, typed, queued int
+			change := func() { live[cxB] = live[cxA]; delete(live, cxA) }
+			sessions.FindTerminal = func(int) sessions.Terminal { return sessions.Terminal{Kind: "tmux pane", Target: "%3"} }
+			sessions.ClearInput = func(sessions.Terminal) error {
+				cleared++
+				if mode == "after clear" {
+					change()
+				}
+				if mode == "late question" {
+					target := live[cxA]
+					target.Stat.Status = "waiting"
+					live[cxA] = target
+				}
+				return nil
+			}
+			sessions.SendKeys = func(sessions.Terminal, string, bool) error { typed++; return nil }
+			sessions.CodexQueue = func(id, text string) error {
+				if id != cxA || text != "hello" {
+					t.Fatal("wrong queue")
+				}
+				queued++
+				return nil
+			}
+			cmd := m.sendLine(transcript.Conversation{SessionID: cxA, Kind: transcript.KindCodex}, "hello", "hello")
+			row := live[cxA]
+			switch mode {
+			case "new thread":
+				change()
+			case "new start":
+				row.Start = "different"
+				live[cxA] = row
+			case "copy":
+				row.Copies = []int{123}
+				live[cxA] = row
+			case "unverified":
+				row.Unverified = true
+				live[cxA] = row
+			}
+			got := cmd().(sendDoneMsg)
+			if typed > 0 || (mode != "after clear" && mode != "late question" && cleared != 0) {
+				t.Errorf("wrong target: cleared %d typed %d", cleared, typed)
+			}
+			if mode == "unverified" || mode == "late question" {
+				if got.err != nil || queued != 1 {
+					t.Fatalf("expected one queue to the original ID: %+v", got)
+				}
+			} else if !errors.Is(got.err, sessions.ErrUnsent) || queued != 0 {
+				t.Errorf("draft should be returned: %+v", got)
+			} else {
+				next, _ := m.Update(got)
+				if next.(model).chatDrafts[cxA] != "hello" {
+					t.Error("unsent text missing from original draft")
+				}
+			}
+		})
+	}
+}
+
 func TestCodexTypesFirstAndFallsBackToQueue(t *testing.T) {
 	pid := os.Getpid()
 	queued := ""
@@ -350,6 +431,7 @@ func TestCodexTypesFirstAndFallsBackToQueue(t *testing.T) {
 	}
 	queued = ""
 	codexFixture(t, cxA, "/work", "cli")
+	codexTypingTarget(t, pid)
 	// With a terminal and a completed turn: types directly, never queues.
 	log := fakeTerminal(t)
 	note, err := sessions.DeliverCodexMessage(pid, cxA, "flux", "hello codex", true)
@@ -1087,6 +1169,7 @@ func TestTypedMessageClearsTheBoxFirst(t *testing.T) {
 		}
 	})
 	t.Run("codex", func(t *testing.T) {
+		codexTypingTarget(t, pid)
 		codexFixture(t, cxA, "/work", "cli")
 		log := fakeTerminal(t)
 		if note, err := sessions.DeliverCodexMessage(pid, cxA, "made-up-codex", "hello made-up codex", true); err != nil || !typedNote(note) {

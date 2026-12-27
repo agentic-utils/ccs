@@ -18,8 +18,8 @@ import (
 func backSends(t *testing.T, err error) *[]string {
 	t.Helper()
 	was, sent := deliverBack, &[]string{}
-	deliverBack = func(kind string, pid int, id, name, text string, verified bool) (string, error) {
-		*sent = append(*sent, fmt.Sprintf("%s %d %s", id, pid, text))
+	deliverBack = func(kind string, target sessions.LiveSession, id, name, text string) (string, error) {
+		*sent = append(*sent, fmt.Sprintf("%s %d %s", id, target.PID, text))
 		if err != nil {
 			return "✗ Couldn't reach " + name, err
 		}

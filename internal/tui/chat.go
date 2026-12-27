@@ -937,7 +937,8 @@ func (m *model) sendLine(conv transcript.Conversation, draft, payload string) te
 		m.errorMsg = "Still sending the last message…"
 		return nil
 	}
-	id, name, pid, verified, kind := conv.SessionID, m.sessionName(conv), m.livePIDs[conv.SessionID], !m.unverified[conv.SessionID], conv.Kind
+	id, name, kind := conv.SessionID, m.sessionName(conv), conv.Kind
+	target := m.messageTarget(id)
 	wire := text
 	if box := m.pasted[id]; box != nil {
 		wire = withImages(text, box.images)
@@ -951,16 +952,23 @@ func (m *model) sendLine(conv transcript.Conversation, draft, payload string) te
 				msg = sendDoneMsg{id: id, note: "✗ Internal error, logged to " + transcript.WorkerPanicLog(), err: errors.New("panic"), text: draft}
 			}
 		}()
-		deliver := deliverMessage
-		switch kind {
-		case transcript.KindCodex:
-			deliver = sessions.DeliverCodexMessage
-		case transcript.KindAgy:
-			deliver = sessions.DeliverAgy
-		}
-		note, err := deliver(pid, id, name, wire, verified)
+		note, err := deliverTo(kind, target, id, name, wire)
 		return sendDoneMsg{id: id, note: note, err: err, text: draft}
 	}
+}
+
+func (m model) messageTarget(id string) sessions.LiveSession {
+	return sessions.LiveSession{PID: m.livePIDs[id], Start: m.lastScan[id].Start, Unverified: m.unverified[id]}
+}
+
+func deliverTo(kind string, target sessions.LiveSession, id, name, text string) (string, error) {
+	switch kind {
+	case transcript.KindCodex:
+		return sessions.DeliverCodexTo(target, id, name, text)
+	case transcript.KindAgy:
+		return sessions.DeliverAgy(target.PID, id, name, text, !target.Unverified)
+	}
+	return deliverMessage(target.PID, id, name, text, !target.Unverified)
 }
 
 // deliverMessage sends text to a live Claude Code session: typed into its

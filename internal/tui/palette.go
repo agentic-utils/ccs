@@ -455,7 +455,7 @@ func (m model) palettePopup() string {
 	}
 	footer := hints("↑↓", "move", keyEnter, "run", paletteKey+"/"+keyEsc, "close")
 	if cur < 0 && len(shown) > 0 {
-		footer = "↑↓ reselect · actions changed"
+		footer = hints("↑↓", "reselect", keyEsc, "close") + " · actions changed"
 	}
 	b.WriteString("\n\033[90m" + ansi.Truncate(footer, width, "…") + "\033[0m")
 	box := lipgloss.NewStyle().

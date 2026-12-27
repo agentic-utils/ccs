@@ -1268,7 +1268,7 @@ func (m *model) openReadyReorg() {
 
 // hasDraft: the message box holds unsent text, for this session or another.
 func (m model) hasDraft() bool {
-	if strings.TrimSpace(m.chatInput.Value()) != "" {
+	if len(m.returnedDrafts) > 0 || strings.TrimSpace(m.chatInput.Value()) != "" {
 		return true
 	}
 	for _, d := range m.chatDrafts {

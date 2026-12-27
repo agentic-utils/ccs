@@ -231,6 +231,7 @@ func (m model) driftSig() uint64 {
 	str(m.textInput.Value())
 	str(m.chatInput.Value())
 	str(m.chatFor)
+	num(int64(len(m.returnedDrafts[m.chatFor])))
 	flag(m.chatFocus)
 	flag(m.heldFocus)
 	when(m.heldAutoAt)

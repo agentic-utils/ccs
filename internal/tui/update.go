@@ -226,7 +226,8 @@ type uiState struct {
 	// fields: an older ccs's restore state loads with them ignored.
 	// Drafts is unsent text in message boxes by session, so an update never
 	// waits on a forgotten draft (draftCarryMax caps it).
-	Drafts map[string]string `json:"drafts,omitempty"`
+	Drafts   map[string]string   `json:"drafts,omitempty"`
+	Returned map[string][]string `json:"returned,omitempty"`
 	// WebAddr and WebToken are the web UI's address and secret, so an open
 	// page reconnects to the new ccs (^T B).
 	WebAddr  string `json:"web_addr,omitempty"`
@@ -250,6 +251,7 @@ func (m model) uiState() uiState {
 	if d := m.draftsText(); len(d) > 0 {
 		s.Drafts = d
 	}
+	s.Returned = m.returnedDrafts
 	if len(m.filtered) > 0 {
 		s.Selected = m.filtered[m.cursor].conv.SessionID
 	}
@@ -280,6 +282,7 @@ func (m *model) restore(s uiState) {
 	// Not clamped here: the window size isn't known yet at startup; the
 	// preview clamps it when drawing.
 	m.previewScroll = max(0, s.PreviewScroll)
+	m.returnedDrafts = s.Returned
 	for id, d := range s.Drafts { // the selected one's goes into the box at the next syncChatDraft
 		if m.chatDrafts == nil {
 			m.chatDrafts = make(map[string]string)
@@ -526,6 +529,11 @@ func (m model) waitReason() string {
 	n := 0
 	for _, d := range m.draftsText() {
 		n += len(d)
+	}
+	for _, q := range m.returnedDrafts {
+		for _, d := range q {
+			n += len(d)
+		}
 	}
 	if n > draftCarryMax {
 		return "unsent text in a message box"

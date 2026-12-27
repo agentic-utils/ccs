@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -19,13 +20,46 @@ import (
 )
 
 func (s previewSel) stale(m model) bool {
-	return s.session != "" && s.session != m.selectedSession()
+	if s.session != "" && s.session != m.selectedSession() {
+		return true
+	}
+	if s.frame == nil {
+		return false
+	}
+	top, rows, left := m.msgArea()
+	f := s.frame
+	if len(m.filtered) == 0 || top != f.top || rows != f.rows || left != f.left || m.paneWidth() != f.width || m.previewScroll != f.scroll {
+		return true
+	}
+	if s.py < top {
+		return !slices.Equal(f.lines, m.previewHeader(m.filtered[m.cursor].conv, m.freeQuery()))
+	}
+	return !slices.Equal(f.lines, m.previewLines())
+}
+
+// A stream can replace rows without changing the session or line count.
+// Keep the original rows independent of the mutable preview cache.
+type pressFrame struct {
+	top, rows, left, width, scroll int
+	lines                          []string
+}
+
+func (m *model) capturePress() {
+	top, rows, left := m.msgArea()
+	var lines []string
+	if m.sel.py < top {
+		lines = m.previewHeader(m.filtered[m.cursor].conv, m.freeQuery())
+	} else {
+		lines = m.previewLines()
+	}
+	m.sel.frame = &pressFrame{top, rows, left, m.paneWidth(), m.previewScroll, slices.Clone(lines)}
 }
 
 // ccs holds the mouse, so the terminal's own selection only works with ⌥
 // held. Dragging in the preview selects its text here instead, and letting go
 // copies it: previewSel is that drag.
 type previewSel struct {
+	frame    *pressFrame
 	session  string
 	pinned   bool
 	pressed  bool     // the left button went down on the preview and hasn't come up
@@ -259,6 +293,7 @@ func (m model) selectDrag(msg tea.MouseMsg) model {
 		m.sel.h.col = min(max(msg.X-left, 0), max(m.paneWidth()-2, 0))
 		return m
 	}
+	oldScroll := m.previewScroll
 	beforeScroll := len(m.previewLines())
 	y := msg.Y
 	switch {
@@ -275,6 +310,9 @@ func (m model) selectDrag(msg tea.MouseMsg) model {
 			m.sel.a.line += n - beforeScroll
 		}
 		m.sel.h = p
+	}
+	if oldScroll != m.previewScroll || beforeScroll != len(m.previewLines()) {
+		m.capturePress()
 	}
 	return m
 }
@@ -297,6 +335,7 @@ func (m model) selectRelease() model {
 		}
 		return m
 	}
+	m.sel.frame = nil
 	m.sel.pressed, m.sel.dragging = false, false
 	if !m.sel.shown {
 		return m

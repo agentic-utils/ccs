@@ -2124,6 +2124,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return n, cmd
 		}
+		// A browser submits text only through /send with a checked base.
+		// A plain Enter from the page can open an empty box's tab, but
+		// must never run a draft left here by a delayed or refused save.
+		if w.key.Type == tea.KeyEnter && m.chatFocus && m.takesImages() && !m.boxHidden() && strings.TrimSpace(m.chatInput.Value()) != "" {
+			if w.done != nil {
+				w.done <- false
+			}
+			return m, nil
+		}
 		opening := m.prScr != nil && m.prScr.review == nil && !m.prScr.filtering
 		// A long prompt can fit on the terminal and need pages in the
 		// browser. Use the width webSessionSnap drew while reading its key.

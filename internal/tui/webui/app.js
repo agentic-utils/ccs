@@ -510,8 +510,11 @@
       e.preventDefault();
       if (waiting) { lines(bottom, ["Answer the question first · esc to show it"]); return; }
       if (uploads.has(sel)) { showErr("Image still uploading. Press Enter when it finishes."); return; }
+      if (e.repeat) return;
       const text = box.value;
-      if (!text.trim()) { press(["enter"]); return; } // an empty box's Enter: its tab, as in ccs
+      // Flush a deletion before asking for the tab. A failed save must
+      // stop this Enter, even when the user typed faster than the timer.
+      if (!text.trim()) { press(["enter"], syncDraft(true)); return; }
       // Enter may repeat before the server acknowledges a message or command.
       const submission = JSON.stringify([sel, text]);
       if (pendingSends.has(submission)) return;
@@ -541,7 +544,7 @@
         boxBack = true;
         box.blur();
         post("/key?" + sizes(), {keys:["esc"], focus:question, after:"draft", reader}).then(() => showErr(""), showErr);
-      });
+      }).catch(showErr);
       return;
     }
     if (e.key === "Escape") { e.preventDefault(); box.blur(); press(["esc"], syncDraft()); return; }
@@ -564,10 +567,13 @@
     clearTimeout(draftT); draftT = 0;
     drafting++;
     const target = draft, id = sel, text = box.value;
-    draftQueue = draftQueue.then(async () => {
+    const saved = draftQueue.then(async () => {
       target.base = await post("/draft", { id, text, base: target.base });
-    }).catch(showErr).finally(() => { drafting--; });
-    return draftQueue;
+    }).finally(() => { drafting--; });
+    // A new edit may retry. The action waiting for this edit still
+    // needs its rejection, including a click, an upload or a key.
+    draftQueue = saved.catch(showErr);
+    return saved;
   }
   box.addEventListener("focus", () => { editedHere = false; });
   box.addEventListener("blur", () => { syncDraft(); });

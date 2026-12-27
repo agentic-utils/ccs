@@ -60,6 +60,7 @@ read_before: changing Settings → Browser on this Mac, web.go, webansi.go, webm
 - On the ordinary list, capture `webListFocus` at keydown, before waiting for draft writes. Check the session, live PID, active chord, popup and prompt again for each key at dispatch. Plain search edits can follow a changing result while both views are searching. A double-click sends Enter only once the page shows that row selected.
 - A quick second key carries its preceding Ctrl+X or Ctrl+T. webKeyMatches ignores only that active prefix when comparing the rendered input with the current one. Never replay a queued key against a new question.
 - TestWebParity checks the terminal screen dispatch, popup inventory and chord hints. Add a browser check for each new surface. Give terminal-only exceptions a reason there and document them in docs/browser.md.
+- Enter on an empty browser box saves any deletion first. Only `/send` can send a draft. A browser Enter reaching a non-empty message box through `/key` stops there. Held Enter cannot repeat the submission while a response is lost.
 - webTyping lets the same page continue typing into the review or filter it just opened. Enter with an approval note can open its confirmation. Sending a comment or answering a question still requires the new focus. A rejected batch reports an error above the footer.
 
 - Search uses the shared hit index at the browser’s own width. The page moves the marker even on `bodySame` and asks for more lines when the chosen hit is above the window. Ticks leave manual scrolling alone.

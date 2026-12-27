@@ -182,3 +182,55 @@ func TestRestartHandsHeldPromptsBack(t *testing.T) {
 		t.Error("nothing more to hand back")
 	}
 }
+
+func TestAutoUpdateRechecksWorkAfterInstallation(t *testing.T) {
+	defer func(v string) { state.Version = v }(state.Version)
+	state.Version = "0.24.1"
+	for _, name := range []string{"decision correction", "just returned", "new launch", "oversize message", "turned off"} {
+		t.Run(name, func(t *testing.T) {
+			installs := 0
+			m := autoModel(t, &installs)
+			res, cmd := m.Update(autoUpdateTickMsg{})
+			m = res.(model)
+			if !m.updating || cmd == nil {
+				t.Fatal("install did not start")
+			}
+			switch name {
+			case "decision correction":
+				editing := decUp(t, "o", "w")
+				editing, _ = chord(editing, "b")
+				editing = listType(editing, "keep my edit")
+				if editing.back == nil || editing.back.box.Value() != "keep my edit" {
+					t.Fatal("missing correction")
+				}
+				m.decs, m.back = editing.decs, editing.back
+			case "just returned":
+				m.blurred, m.lastKeyAt = false, time.Now()
+			case "new launch":
+				m.launchStep = 3
+				m.launchInput.SetValue("preserve this brief")
+			case "oversize message":
+				m.chatDrafts = map[string]string{"s": strings.Repeat("a", draftCarryMax+1)}
+			case "turned off":
+				m.autoUpdate = false
+			}
+			res, _ = m.Update(firstOfBatch(cmd))
+			m = res.(model)
+			if m.quitting || m.restart != "" || !m.readyNow() || (m.autoUpdate && !m.autoTickArmed) {
+				t.Fatalf("should keep the install ready, quitting %v restart %q ready %q tick %v", m.quitting, m.restart, m.restartReady, m.autoTickArmed)
+			}
+			if name == "decision correction" && (m.back == nil || m.back.box.Value() != "keep my edit") {
+				t.Fatal("correction lost")
+			}
+			if name == "turned off" && m.autoTickArmed {
+				t.Fatal("still scheduled despite opting out")
+			}
+			m.decs, m.back = nil, nil
+			m.blurred, m.autoUpdate, m.launchStep, m.chatDrafts = true, true, 0, nil
+			res, _ = m.Update(autoUpdateTickMsg{})
+			if m = res.(model); !m.quitting || m.restart != "/bin/ccs" || installs != 1 {
+				t.Fatalf("wanted one install and a restart, got %d and %q", installs, m.restart)
+			}
+		})
+	}
+}

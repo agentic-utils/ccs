@@ -108,6 +108,46 @@ func TestServeConfirmationReplay(t *testing.T) {
 	}
 }
 
+func TestServeSocketConfirmationOutcome(t *testing.T) {
+	for _, mode := range []string{"dial", "write", "close"} {
+		t.Run(mode, func(t *testing.T) {
+			s, _ := testServer(t, true, nil)
+			stubSend(t, "idle")
+			calls := 0
+			sendEnvelope = func(path, token, sender, note, text string, replyTo bool) (string, error) {
+				calls++
+				if replyTo {
+					t.Fatal("the phone must not request a receipt")
+				}
+				if mode == "dial" {
+					return "", errors.Join(sessions.ErrNotConnected, errors.New("socket detail"))
+				}
+				return "synthetic-id", errors.New(mode + " socket detail")
+			}
+			form := confirmedForm(t, s, url.Values{"action": {"send"}, "id": {"s-1"}, "name": {"worker"}, "text": {"private words"}})
+			before := activityLog(t)
+			for range 2 {
+				w := postAct(t, s, form)
+				body := w.Body.String()
+				if mode == "dial" {
+					if w.Code != http.StatusConflict || !strings.Contains(body, "nothing was sent") {
+						t.Errorf("lost dial refusal, HTTP %d", w.Code)
+					}
+				} else if w.Code != http.StatusOK || !strings.Contains(body, "Delivery unconfirmed") || !strings.Contains(body, "before retrying") || !strings.Contains(body, "/session?id=s-1") || strings.Contains(body, "<h1>Done</h1>") {
+					t.Errorf("ambiguous %s presented as definitive, HTTP %d", mode, w.Code)
+				}
+				if strings.Contains(body, "socket detail") || strings.Contains(body, "private words") {
+					t.Error("delivery response exposed private details")
+				}
+			}
+			log := strings.TrimPrefix(activityLog(t), before)
+			if calls != 1 || strings.Contains(log, "private words") || strings.Contains(log, "socket detail") || mode != "dial" && (!strings.Contains(log, "delivery unconfirmed") || strings.Contains(log, "failed:")) {
+				t.Errorf("expected one redacted outcome, got %d calls", calls)
+			}
+		})
+	}
+}
+
 func TestServeConfirmationIsBoundToTheRequest(t *testing.T) {
 	for _, field := range []string{"missing", "unknown", "expired", "id", "name", "text", "action", "graceful", "codex", "brief", "cwd"} {
 		t.Run(field, func(t *testing.T) {

@@ -1039,6 +1039,10 @@ func (s *server) act(w http.ResponseWriter, r *http.Request) {
 			state.LogActivity("serve: %s %s %s: delivery unconfirmed (Codex queue timed out)", email, a.Kind, orDash(a.Name))
 			return phoneResult{http.StatusOK, "Delivery unconfirmed", "Codex took too long to respond. The message may still arrive when this turn ends. Check the session before retrying to avoid sending it twice."}
 		}
+		if errors.Is(err, errSocketUnconfirmed) {
+			state.LogActivity("serve: %s %s %s: delivery unconfirmed (socket write or close)", email, a.Kind, orDash(a.Name))
+			return phoneResult{http.StatusOK, "Delivery unconfirmed", "The connection ended while sending. The message may already have arrived. Check the session before retrying to avoid sending it twice."}
+		}
 		state.LogActivity("serve: %s %s %s: %s", email, a.Kind, orDash(a.Name), logResult(text, err))
 		if err != nil {
 			return phoneResult{http.StatusConflict, "Couldn't do that", err.Error()}
@@ -1137,6 +1141,10 @@ func liveByID(id string) (sessions.LiveSession, bool) {
 	return ls, ok && ls.PID > 0
 }
 
+// After a successful dial, both a write error and a failed CloseWrite
+// leave delivery uncertain. Keep transport details out of the reply and log.
+var errSocketUnconfirmed = errors.New("socket delivery unconfirmed")
+
 // send delivers a message over the session's own message socket (Codex: its
 // queue). It never types into a terminal: from afar nobody can see what's
 // on the screen it would land in.
@@ -1168,7 +1176,7 @@ func (s *server) send(a action) (string, error) {
 		if errors.Is(err, sessions.ErrNotConnected) {
 			return "", fmt.Errorf("couldn't reach %s's message socket: nothing was sent", a.Name)
 		}
-		return "", fmt.Errorf("sending to %s may have failed: %v", a.Name, err)
+		return "", errSocketUnconfirmed
 	}
 	note := "Sent to " + a.Name + " via its message socket. It shows in the conversation once the session takes it."
 	if f.Status == "waiting" {

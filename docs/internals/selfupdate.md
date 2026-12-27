@@ -28,6 +28,7 @@ read_before: changing internal/selfupdate/, update.go, the changelog popup, or w
   - (1) Homebrew: `git pull` of just the ccs tap + `brew fetch`
     - otherwise download + verify against `checksums.txt`, itself trusted only with a valid `checksums.txt.sig`: `selfupdate.SignedSums`, Ed25519 over `ccs <tag>\n` + the file against `selfupdate.ReleaseKey`, so a release CI didn't sign, or one moved to another tag, is refused
 - `Install` waits for an in-flight prepare, then: Homebrew kegs (`/Cellar/`) only ever `brew upgrade agentic-utils/tap/ccs` (never overwritten), once `selfupdate.CheckFormula` finds the tap formula's archive sha256 in its release's signed `checksums.txt` and its version newer than the running one
+- Once you confirm the update or opt into automatic updates, CCS sets [`HOMEBREW_NO_ASK`](https://docs.brew.sh/Manpage#environment) for that single verified CCS upgrade. The background process has no terminal for a second prompt. This leaves your shell and other packages unchanged.
 - `/nix/` notify only
 - anything else atomically renames the verified binary over the old.
 - The header shows the current step and elapsed seconds (`updateProgress`).

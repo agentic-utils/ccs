@@ -22,6 +22,7 @@ type codexDelivery struct {
 	first            int
 	pid              int // process the message was addressed to
 	finished         bool
+	earlyInput       bool // an exact receipt arrived before the transport returned
 }
 
 func (m *model) startCodexDelivery(id, text, wire string) {
@@ -153,9 +154,6 @@ func (m *model) checkCodexDelivered(c transcript.Conversation) {
 	id := c.SessionID
 	q := m.codexPending[id]
 	latest := q[len(q)-1]
-	if !latest.finished {
-		return
-	}
 	keepNote := m.sendNote[id] != "" && m.sendNote[id] != latest.note
 	rawUsed, shownUsed := q[0].used, map[int]bool{}
 	var delivered codexDelivery
@@ -172,10 +170,26 @@ func (m *model) checkCodexDelivered(c transcript.Conversation) {
 	kept := q[:0]
 	for i := range q {
 		d := q[i]
+		if d.earlyInput {
+			if d.finished {
+				delivered, exact = d, true
+			} else {
+				kept = append(kept, d)
+			}
+			continue
+		}
 		found, raw := d.mark.MatchOnce(c, d.since, d.wire, rawUsed)
 		joined := false
 		if !found && (!raw || !d.typedAt.IsZero()) {
 			found, joined = d.matchDisplay(c, raw, rawUsed, shownUsed, exactInputs)
+		}
+		if !d.finished {
+			// The last tick under a prompt may be the only one to see the
+			// input. Remember the match without retaining the transcript or
+			// claiming success until we know the transport outcome.
+			d.earlyInput = found
+			kept = append(kept, d)
+			continue
 		}
 		if found {
 			delivered, exact = d, !joined

@@ -232,24 +232,24 @@ type model struct {
 	reorgBusy       string         // what ^T M is doing: "planning", "reorganising", or ""
 
 	// transcript.Message box for the selected live session (see chat*).
-	chatFocus  bool // typing goes to the message box, not the search
-	chatInput  textinput.Model
-	chatFor    string                          // the session chatInput's draft belongs to
-	chatDrafts map[string]string               // the other sessions' drafts, so a draft never follows the selection
-	pasted     map[string]*sessionImages       // images behind the [Image #N] in each session's boxes
-	chatTickOn bool                            // the fast refresh for the selected live session is running
-	chatStatus map[string]sessions.SessionStat // every live session's last known status (set only by setStat; applyStats drops sessions that are gone)
-	pending    map[string]string               // text sent but not yet seen in the transcript, by SessionID
-	sendNote   map[string]string               // outcome of the last send, by SessionID
-	codexSince map[string]time.Time            // earliest transcript timestamp for this Codex send
-	sentAt     map[string]time.Time            // when a socket or typed send finished, by SessionID, until the session queues it
-	typed      map[string]bool                 // the pending message was typed into its terminal, not sent over the socket
-	typedAt    map[string]time.Time            // when a typed send finished, by SessionID, until it's delivered: a joined line must be no older (joinedTo)
-	held       map[string]bool                 // a receipt said the session is holding the message for approval
-	sending    bool
-	bangQueue  map[string][]queuedBang // "!cmd" lines waiting for their session's menu to clear (run.go, drainBangs)
-	run        *shellRun               //the last ! command run from the message box (run.go)
-	runGen     int                     // bumped per run, so a stale result or tick is dropped
+	chatFocus    bool // typing goes to the message box, not the search
+	chatInput    textinput.Model
+	chatFor      string                          // the session chatInput's draft belongs to
+	chatDrafts   map[string]string               // the other sessions' drafts, so a draft never follows the selection
+	pasted       map[string]*sessionImages       // images behind the [Image #N] in each session's boxes
+	chatTickOn   bool                            // the fast refresh for the selected live session is running
+	chatStatus   map[string]sessions.SessionStat // every live session's last known status (set only by setStat; applyStats drops sessions that are gone)
+	pending      map[string]string               // text sent but not yet seen in the transcript, by SessionID
+	sendNote     map[string]string               // outcome of the last send, by SessionID
+	codexPending map[string]codexDelivery        // transcript position and time at the start of each Codex send
+	sentAt       map[string]time.Time            // when a socket or typed send finished, by SessionID, until the session queues it
+	typed        map[string]bool                 // the pending message was typed into its terminal, not sent over the socket
+	typedAt      map[string]time.Time            // when a typed send finished, by SessionID, until it's delivered: a joined line must be no older (joinedTo)
+	held         map[string]bool                 // a receipt said the session is holding the message for approval
+	sending      bool
+	bangQueue    map[string][]queuedBang // "!cmd" lines waiting for their session's menu to clear (run.go, drainBangs)
+	run          *shellRun               //the last ! command run from the message box (run.go)
+	runGen       int                     // bumped per run, so a stale result or tick is dropped
 
 	unverified     map[string]bool                 // live sessions whose pid couldn't be checked against their file
 	lastScan       map[string]sessions.LiveSession // the last live tick's sessions, so the next can keep one whose file is briefly unreadable
@@ -3204,7 +3204,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.sendNote[msg.id] = msg.note
 		if msg.err != nil && !errors.Is(msg.err, sessions.ErrQueueUnconfirmed) {
 			delete(m.pending, msg.id)
-			delete(m.codexSince, msg.id)
+			delete(m.codexPending, msg.id)
 			if errors.Is(msg.err, sessions.ErrUnsent) && !msg.keepDraft {
 				m.sendNote[msg.id] += " · " + m.giveBack(msg.id, msg.text)
 			}

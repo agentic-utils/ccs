@@ -166,6 +166,7 @@ func closeNow(name string, o CloseOpts) (string, error) {
 	// A Codex parent has no socket. Forward the child's last answer before
 	// signalling it, then recheck both ends after the queue call.
 	confirmed := false
+	stop := CloseByNameID
 	prepare := func(g graceful) error {
 		if err := hold(g.sessionID, g.how); err != nil {
 			return err
@@ -178,8 +179,15 @@ func closeNow(name string, o CloseOpts) (string, error) {
 			return fmt.Errorf("cannot verify child %s", name)
 		}
 		path := g.path
+		var child LiveSession
 		if path == "" {
 			path = transcript.CodexRollout(id)
+			if path != "" {
+				child = LiveCodexSessions()[id]
+				if !child.Codex || child.Unverified || child.Start == "" || child.PID <= 0 || len(child.Copies) != 0 {
+					return fmt.Errorf("cannot verify a single Codex process for %s", name)
+				}
+			}
 		}
 		before, statErr := os.Stat(path)
 		if path != "" && statErr != nil {
@@ -199,14 +207,40 @@ func closeNow(name string, o CloseOpts) (string, error) {
 		if err := p.deliver(name, id, fmt.Sprintf("Handover from %s (%s) before close:\n%s", name, id, said), o.Timeout); err != nil {
 			return fmt.Errorf("handover to %s failed: %w", p.Name, err)
 		}
-		if path != "" {
+		check := func() error {
+			if idOfNamed(name) != id {
+				return fmt.Errorf("child changed during handover")
+			}
+			if child.Codex {
+				current := LiveCodexSessions()[id]
+				if !current.Codex || current.Unverified || current.PID != child.PID || current.Start != child.Start || len(current.Copies) != 0 || transcript.CodexRollout(id) != path {
+					return fmt.Errorf("Codex process or transcript changed during handover")
+				}
+			}
 			now, err := os.Stat(path)
 			if err != nil || !os.SameFile(before, now) || before.Size() != now.Size() || !before.ModTime().Equal(now.ModTime()) {
 				return fmt.Errorf("child transcript changed during handover")
 			}
+			return nil
 		}
-		if idOfNamed(name) != id {
-			return fmt.Errorf("child changed during handover")
+		if err := check(); err != nil {
+			return err
+		}
+		if child.Codex {
+			// A resume can retain the thread ID and leave its old file
+			// unchanged. Check the original process again after finding
+			// the terminal tab, immediately before the stop.
+			stop = func(name, id string) (string, error) {
+				return CloseChecked(name, child.PID, id, func() error {
+					if err := p.verifyQueue(name, id); err != nil {
+						return err
+					}
+					if err := hold(id, g.how); err != nil {
+						return err
+					}
+					return check()
+				})
+			}
 		}
 		confirmed = true
 		return hold(id, g.how)
@@ -219,7 +253,7 @@ func closeNow(name string, o CloseOpts) (string, error) {
 		if err := prepare(graceful{sessionID: id}); err != nil {
 			return "", err
 		}
-		msg, err := CloseByNameID(name, id)
+		msg, err := stop(name, id)
 		if err != nil {
 			return "", err
 		}
@@ -239,7 +273,7 @@ func closeNow(name string, o CloseOpts) (string, error) {
 		if herr := prepare(graceful{sessionID: id}); herr != nil {
 			return "", herr
 		}
-		if msg, err = CloseByNameID(name, id); err != nil {
+		if msg, err = stop(name, id); err != nil {
 			return "", err
 		}
 		g = graceful{sessionID: id, how: "no notice could reach it, so it was stopped at once"}

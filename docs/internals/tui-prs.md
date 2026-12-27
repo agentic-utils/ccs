@@ -42,7 +42,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 - `prActBusy` refuses with a note (`prActNote`), queueing nothing, a second action on a PR one is running on and any past the cap, both when the key is pressed and when a question's answer starts it (`startPRAct`).
 - While one runs its PR's row and details say what it's doing (`prWhyFor`, `prActDoing`) and so does the action line when it's highlighted
 - `applyPRAct` keeps the outcome as its PR's (`prDone`, a `prOutcome`, red on failure, a failure also marking its row `action failed`), shown while that PR's row is highlighted and cleared by the next key pressed then (`keySeen`, `shownOutcome`), so one finishing never wipes another's note or state
-- a merge-commit refusal asks then only when no other question has the keys, else it's the PR's note.
+- A delayed refusal stays in the PR’s note while a filter, jobs menu, review or other question has the keys. A merge shortcut in an open filter can request a method while the filter is unchanged. Typing into it cancels a pending choice.
 - `applyPRAct` logs it to the activity log, and stores the fresh answer in `m.prs`, which `staleAfterAct` keeps over a watcher record or last known status older than the action (`prActedAt`).
 - The PR tab's `prActLine` (the keys for the highlighted row, letters alone mid-chord) takes two of `linksView`'s rows
 - a question or outcome is wrapped to the popup's width, never cut (`prActLines`; an outcome at most `prNoteMaxLines`, the last line pointing at the activity log, which has the whole of it), and `linksView` gives the list that many fewer rows so the hint row stays on screen.

@@ -111,9 +111,11 @@ var prMethodKey = map[github.MergeMethod]string{github.MethodSquash: "s", github
 
 // prMergesWait is a merge key waiting for its repo's merge settings.
 type prMergesWait struct {
-	target mergeTarget
-	url    string
-	key    string // prActKey's: merge or admin
+	filter  *prScreen // only when the merge key was pressed while filtering
+	editRev uint64
+	target  mergeTarget
+	url     string
+	key     string // prActKey's: merge or admin
 }
 
 // prMergesMsg is a repo's merge settings, read for a waiting key.
@@ -493,6 +495,20 @@ func (m *model) dropMergeWait() {
 	m.prActNote, m.prActBad = note, false
 }
 
+// A late choice of merge method must never take s or r away from a
+// text editor. An explicit merge chord inside an untouched filter can
+// still get the methods it asked for.
+func (m model) canOfferMethods(w *prMergesWait) bool {
+	sc := m.prScr
+	if sc == nil {
+		return true
+	}
+	if sc.jobs != nil || sc.review != nil {
+		return false
+	}
+	return !sc.filtering || w != nil && w.filter == sc && w.editRev == sc.editRev
+}
+
 // applyPRMerges takes in a repo's merge settings for the key waiting on them:
 // acts or asks now, unless the wait was dropped or the highlighted row has
 // moved. A failed read goes on as before, with a merge commit.
@@ -502,6 +518,10 @@ func (m model) applyPRMerges(msg prMergesMsg) (model, tea.Cmd) {
 		return m, nil
 	}
 	m.prMergesWait = nil
+	if !m.canOfferMethods(w) {
+		m.prActNote, m.prActBad = github.PRName(w.url)+" was not merged · finish editing and try again", true
+		return m, nil
+	}
 	if !m.checkMergeTarget(w.url, w.target) {
 		return m, nil
 	}
@@ -574,6 +594,9 @@ func (m model) prActKeyWith(key string, merges *github.RepoMerges, unknown bool)
 			return m, nil
 		}
 		w := &prMergesWait{url: u, key: key, target: target}
+		if sc := m.prScr; sc != nil && sc.filtering {
+			w.filter, w.editRev = sc, sc.editRev
+		}
 		m.prMergesWait = w
 		return m, func() tea.Msg {
 			r, err := prMergesLookup(u)
@@ -853,7 +876,7 @@ func (m *model) applyPRAct(msg prActDoneMsg) tea.Cmd {
 	if r.Err != nil {
 		state.LogActivity("pr action: %s %s: failed: %v", msg.act, msg.url, r.Err)
 		m.failUndoable(run.undo)
-		if msg.act.IsMerge() && (msg.method == "" || msg.method == github.MethodMerge) && github.MergeCommitsRefused(r.Err) && m.sameMergeTarget(msg.url, run.target) {
+		if msg.act.IsMerge() && (msg.method == "" || msg.method == github.MethodMerge) && github.MergeCommitsRefused(r.Err) && m.canOfferMethods(nil) && m.sameMergeTarget(msg.url, run.target) {
 			// Its settings couldn't be read (or have changed): ask now, offering
 			// what the repo is known to allow, else both.
 			methods := []github.MergeMethod{github.MethodSquash, github.MethodRebase}

@@ -852,3 +852,59 @@ func TestSingleMergeRefusalAfterChange(t *testing.T) {
 		t.Fatal("offered another method for a replacement commit")
 	}
 }
+
+func TestPRMethodReplyWhileEditing(t *testing.T) {
+	for _, mode := range []string{"filter", "settings", "review", "same", "removed", "removed settings", "from filter", "edited filter"} {
+		t.Run(mode, func(t *testing.T) {
+			stubBoard(t, true)
+			stubPage(t)
+			settings := mode == "settings" || mode == "removed settings" || mode == "from filter" || mode == "edited filter"
+			stubMerges(t, github.RepoMerges{Squash: settings, Merge: !settings}, !settings, nil)
+			attempts := stubPRActMethods(t, errorString("GraphQL: Merge commits are not allowed on this repository. (mergePullRequest)"))
+			m := openBoardKey(t, listModel(t))
+			if mode == "from filter" || mode == "edited filter" {
+				m, _ = key(m, runes("/"))
+			}
+			m, cmd := chord(m, "m")
+			if cmd == nil {
+				t.Fatal("no initial action")
+			}
+			switch mode {
+			case "edited filter":
+				m, _ = key(m, runes("a"))
+			case "filter", "settings":
+				m, _ = key(m, runes("/"))
+			case "review":
+				m, _ = key(m, runes("c"))
+			case "removed", "removed settings":
+				b, _ := boardFetch(time.Now())
+				b.PRs = b.PRs[:1]
+				b.Updated = m.boardAt.Add(time.Minute)
+				res, _ := m.Update(boardMsg{b: b})
+				m = res.(model)
+			}
+			m = runCmd(t, m, cmd)
+			if mode == "same" || mode == "from filter" {
+				if m.prAsk == nil || len(m.prAsk.methods) == 0 {
+					t.Fatal("lost requested method choice")
+				}
+				return
+			}
+			if m.prAsk != nil {
+				t.Error("a late method question took the keys")
+			}
+			if !settings && !m.prDone[boardReady].bad {
+				t.Error("lost failed outcome")
+			}
+			if mode == "filter" || mode == "settings" {
+				m, _ = key(m, runes("s"))
+				if m.prScr.filter.Value() != "s" || acting(m, boardReady) {
+					t.Fatal("filter text selected a merge method")
+				}
+			}
+			if len(*attempts) > 1 {
+				t.Error("unexpected retry")
+			}
+		})
+	}
+}

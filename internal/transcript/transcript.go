@@ -519,6 +519,7 @@ func ParseAppended(prev *Conversation) (*Conversation, error) {
 	}
 	c := *prev
 	c.Messages = slices.Clip(prev.Messages) // appends must not write into prev's array
+	c.Peers = slices.Clip(prev.Peers)
 	c.Tools = slices.Clip(prev.Tools)
 	c.outputs = slices.Clip(prev.outputs)
 	complete, total, tail, err := consumeLines(&c, file)
@@ -3277,24 +3278,23 @@ var PeerMessage = regexp.MustCompile(`(?s)^(?:Another Claude session sent a mess
 var PeerFrom = regexp.MustCompile(`from-name="([^"]*)"`)
 
 // PeerRef is one of a session's messages to or from another session: which
-// message, the start of its text (to find the other end's copy), and the
+// message, a key for its complete text (to find the other copy), and the
 // address it went to or came from.
 type PeerRef struct {
-	Idx  int    // in conv.Messages
-	Key  string // peerKey of its text
-	Sent bool
-	Addr string // sent: SendMessage's to; received: the sender's from="uds:…"
-	Name string // received: the sender's from-name
+	Idx      int    // in conv.Messages
+	Key      string // peerKey of its text
+	Sent     bool
+	Addr     string // sent: SendMessage's to; received: the sender's from="uds:…"
+	Name     string // received: the sender's from-name
+	at       int64  // Unix nanoseconds when known
+	previous uint64 // fingerprint of all earlier peer entries
 }
 
-// peerKey is the start of a message's text, whitespace evened out, so the
-// sender's copy and the recipient's match.
+// peerKey compares the complete text, including whitespace. Keep a fixed
+// size key even when the body is a long brief.
 func peerKey(text string) string {
-	k := strings.Join(strings.Fields(text), " ")
-	if r := []rune(k); len(r) > 120 {
-		k = string(r[:120])
-	}
-	return k
+	sum := sha256.Sum256([]byte(text))
+	return string(sum[:])
 }
 
 // peerAddr is a cross-session message's from="…" attribute.
@@ -3327,7 +3327,7 @@ func noteSent(conv *Conversation, input json.RawMessage, ts string) {
 		return
 	}
 	conv.Messages = append(conv.Messages, Message{Role: "sent", Text: text, Ts: ts, To: in.To, Note: in.Summary})
-	conv.Peers = append(conv.Peers, PeerRef{Idx: len(conv.Messages) - 1, Key: peerKey(text), Sent: true, Addr: in.To})
+	conv.notePeer(PeerRef{Idx: len(conv.Messages) - 1, Key: peerKey(text), Sent: true, Addr: in.To})
 }
 
 // noteReceived records the message just appended when another session sent it.
@@ -3339,14 +3339,19 @@ func noteReceived(conv *Conversation, text string) {
 	if m == nil {
 		return
 	}
-	ref := PeerRef{Idx: len(conv.Messages) - 1, Key: peerKey(strings.TrimPrefix(m[2], CcsNote))}
+	if strings.HasPrefix(m[2], CcsNote) {
+		return
+	}
+	ref := PeerRef{Idx: len(conv.Messages) - 1, Key: peerKey(m[2])}
 	if f := peerAddr.FindStringSubmatch(m[1]); f != nil {
 		ref.Addr = f[1]
 	}
 	if f := PeerFrom.FindStringSubmatch(m[1]); f != nil {
 		ref.Name = f[1]
 	}
-	conv.Peers = append(conv.Peers, ref)
+	if ref.Name != CcsSender {
+		conv.notePeer(ref)
+	}
 }
 
 var ChannelMessage = regexp.MustCompile(`(?s)^<channel\s([^>]*)>\n?(.*?)\n?</channel>\s*$`)

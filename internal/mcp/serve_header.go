@@ -10,8 +10,6 @@ package mcp
 
 import (
 	"fmt"
-	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -211,23 +209,37 @@ type peerLabel struct {
 // as the page lists it (names), else its topic.
 func sentLabels(conv transcript.Conversation, convs []transcript.Conversation, live map[string]sessions.LiveSession, names map[string]string) map[int]peerLabel {
 	var sent []transcript.PeerRef
+	wanted := map[string]bool{}
 	for _, p := range conv.Peers {
 		if p.Sent {
 			sent = append(sent, p)
+			wanted[p.Key] = true
 		}
 	}
 	if len(sent) == 0 {
 		return nil
 	}
-	recipients := map[string]string{} // peer key -> the session holding it
-	topics := map[string]string{}
-	for _, c := range convs {
-		topics[c.SessionID] = transcript.ShortTopic(c)
+	index := make(transcript.PeerIndex)
+	titles, topics := map[string]string{}, map[string]string{}
+	for i := range convs {
+		c := &convs[i]
+		titles[c.SessionID] = c.Title
+		topics[c.SessionID] = transcript.ShortTopic(*c)
 		for _, p := range c.Peers {
-			if !p.Sent {
-				recipients[p.Key] = c.SessionID
+			if wanted[p.Key] {
+				index.Add(c.SessionID, p)
 			}
 		}
+	}
+	sockets := make(transcript.PeerSockets, len(live))
+	for id, l := range live {
+		sockets.Add(l.PID, id, l.Start, l.Unverified || len(l.Copies) > 0)
+	}
+	peerName := func(id string) string {
+		if n := live[id].Stat.Name; n != "" {
+			return n
+		}
+		return titles[id]
 	}
 	nameOf := func(id string) string {
 		if n := names[id]; n != "" {
@@ -237,37 +249,19 @@ func sentLabels(conv transcript.Conversation, convs []transcript.Conversation, l
 	}
 	out := map[int]peerLabel{}
 	for _, p := range sent {
-		if id := recipients[p.Key]; id != "" && id != conv.SessionID {
+		if id := index.Other(conv.SessionID, p, sockets, peerName); id != "" {
 			if n := nameOf(id); n != "" {
 				out[p.Idx] = peerLabel{To: n, Arrived: true}
 				continue
 			}
 		}
-		if id := sessionOnSocket(p.Addr, live); id != "" {
+		if id := sockets.LabelID(p, peerName); id != "" {
 			if n := nameOf(id); n != "" {
 				out[p.Idx] = peerLabel{To: n}
 			}
 		}
 	}
 	return out
-}
-
-// sessionOnSocket is the live session listening on a uds:/…/<pid>.sock
-// address.
-func sessionOnSocket(addr string, live map[string]sessions.LiveSession) string {
-	if !strings.HasPrefix(addr, "uds:") {
-		return ""
-	}
-	pid, err := strconv.Atoi(strings.TrimSuffix(filepath.Base(strings.TrimPrefix(addr, "uds:")), ".sock"))
-	if err != nil || pid <= 0 {
-		return ""
-	}
-	for id, l := range live {
-		if l.PID == pid {
-			return id
-		}
-	}
-	return ""
 }
 
 // labelSent puts labels on the sent bubbles among views, fold steps too.

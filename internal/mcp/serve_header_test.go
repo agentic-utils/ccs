@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/agentic-utils/ccs/internal/github"
+	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
@@ -117,5 +118,29 @@ func TestServeSentMessageArrived(t *testing.T) {
 	}
 	if n := strings.Count(page, "✓ arrived"); n != 1 {
 		t.Errorf("%d arrived marks, want 1", n)
+	}
+}
+
+func TestServeReceiptBelongsToJustOneRecipient(t *testing.T) {
+	a := transcript.Conversation{SessionID: "a", Title: "sender", Peers: []transcript.PeerRef{
+		{Idx: 0, Sent: true, Key: "done", Addr: "uds:/x/11.sock"},
+		{Idx: 1, Sent: true, Key: "done", Addr: "uds:/x/12.sock"},
+	}}
+	b := transcript.Conversation{SessionID: "b", Title: "one", Peers: []transcript.PeerRef{{Key: "done", Addr: "uds:/x/10.sock"}}}
+	c := transcript.Conversation{SessionID: "c", Title: "two"}
+	live := map[string]sessions.LiveSession{"a": {PID: 10}, "b": {PID: 11}, "c": {PID: 12}}
+	for _, convs := range [][]transcript.Conversation{{a, b, c}, {c, b, a}} {
+		got := sentLabels(a, convs, live, nil)
+		if got[0] != (peerLabel{To: "one", Arrived: true}) || got[1] != (peerLabel{To: "two"}) {
+			t.Errorf("one reply to two addresses: %+v", got)
+		}
+	}
+}
+
+func TestServeReceiptsNeverUseTopicsAsAddresses(t *testing.T) {
+	a := transcript.Conversation{SessionID: "a", Title: "sender", Peers: []transcript.PeerRef{{Key: "ok", Sent: true, Addr: "reviewer"}}}
+	b := transcript.Conversation{SessionID: "b", Messages: []transcript.Message{{Text: "reviewer", Role: "user"}}, Peers: []transcript.PeerRef{{Name: "sender", Key: "ok"}}}
+	if got := sentLabels(a, []transcript.Conversation{a, b}, nil, map[string]string{"b": "reviewer"}); got[0].Arrived {
+		t.Error("a matching conversation topic is not an agent name")
 	}
 }

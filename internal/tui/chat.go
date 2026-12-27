@@ -5,9 +5,7 @@ import (
 	"fmt"
 	"hash/maphash"
 	"os"
-	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -1265,32 +1263,33 @@ const ccsSender = "the user, via ccs"
 // m.peerNotes. Peers are only ever added to a transcript, so once built it
 // takes in just the new ones (update), whoever they are between.
 type peerEnds struct {
-	ids                 []string       // the listed sessions, in order
-	at                  map[string]int // each one's place
-	read                []peerRead     // what has been taken in of each
-	senders, recipients map[string]int // a key's session, by place: the last in the list wins
-	taken               int            // peers taken in, for tests
+	ids   []string       // the listed sessions, in order
+	at    map[string]int // each one's place
+	read  []peerRead     // what has been taken in of each
+	index transcript.PeerIndex
+	taken int // peers taken in, for tests
 }
 
 // peerRead is how many of a session's peers are taken in, and the last of
 // them: another there means the transcript was replaced, not added to.
 type peerRead struct {
 	n    int
-	last string
+	last transcript.PeerRef
 }
 
 // update brings e up to date with items: from the start when the sessions
 // listed, or their order, changed or one's peers aren't those it had with
 // more after them.
-func (e *peerEnds) update(items []listItem) {
+func (e *peerEnds) update(items []listItem, cached map[string]peerLabelEntry) {
 	same := len(e.ids) == len(items) && e.at != nil
 	for i := 0; same && i < len(items); i++ {
 		c, r := &items[i].conv, e.read[i]
-		same = e.ids[i] == c.SessionID && len(c.Peers) >= r.n && (r.n == 0 || c.Peers[r.n-1].Key == r.last)
+		same = e.ids[i] == c.SessionID && len(c.Peers) >= r.n && (r.n == 0 || c.Peers[r.n-1] == r.last)
 	}
 	if !same {
+		clear(cached)
 		*e = peerEnds{ids: make([]string, len(items)), at: make(map[string]int, len(items)), read: make([]peerRead, len(items)),
-			senders: map[string]int{}, recipients: map[string]int{}, taken: e.taken}
+			index: make(transcript.PeerIndex), taken: e.taken}
 		for i := range items {
 			e.ids[i] = items[i].conv.SessionID
 			e.at[e.ids[i]] = i
@@ -1303,76 +1302,51 @@ func (e *peerEnds) update(items []listItem) {
 			continue
 		}
 		for _, p := range peers[e.read[i].n:] {
-			ends := e.recipients
-			if p.Sent {
-				ends = e.senders
+			// A new copy can prove delivery or make a match ambiguous.
+			// Only cached views containing this text can change.
+			for id, entry := range cached {
+				if _, uses := entry.bodies[p.Key]; uses {
+					delete(cached, id)
+				}
 			}
-			if j, ok := ends[p.Key]; !ok || i >= j {
-				ends[p.Key] = i
-			}
+			e.index.Add(e.ids[i], p)
 			e.taken++
 		}
-		e.read[i] = peerRead{n, peers[n-1].Key}
+		e.read[i] = peerRead{n, peers[n-1]}
 	}
-}
-
-// sessionAt is the live session listening on a uds:/…/<pid>.sock address.
-func (m model) sessionAt(addr string) string {
-	base := filepath.Base(strings.TrimPrefix(addr, "uds:"))
-	pid, err := strconv.Atoi(strings.TrimSuffix(base, ".sock"))
-	if err != nil || !strings.HasPrefix(addr, "uds:") {
-		return ""
-	}
-	for id, p := range m.livePIDs {
-		if p == pid {
-			return id
-		}
-	}
-	return ""
 }
 
 // peerLabels is what the preview says about each of conv's peer messages'
 // other ends, by message index: "To name ✓ arrived" or "From name". The
 // other end is the session whose transcript holds the same message, else
-// (live) the one on its socket, else for a received one the session titled
-// as its sender. A sent one found in the recipient's transcript has arrived.
+// (live) the one on its socket. Without either, the preview keeps the name
+// recorded in the envelope. Only a unique pair earns an arrival tick.
 func (m model) peerLabels(conv transcript.Conversation) map[int]string {
 	if len(conv.Peers) == 0 {
 		return nil
 	}
 	e := &peerEnds{}
 	if m.peerNotes != nil {
+		m.peerRowsHash()
 		e = &m.peerNotes.ends
+	} else {
+		e.update(m.items, nil)
 	}
-	e.update(m.items)
-	// Each address, sender's name and session's name is worked out once: an
-	// orchestrator has thousands of peer messages with a few dozen of them,
-	// and a sender that is no session (ccs hook, ccs watch) is only ruled
-	// out by looking at every title.
-	atAddr, titled, names, ticked := map[string]string{}, map[string]string{}, map[string]string{}, map[string]string{}
-	onSocket := func(addr string) string {
-		id, ok := atAddr[addr]
-		if !ok {
-			id = m.sessionAt(addr)
-			atAddr[addr] = id
-		}
-		return id
+
+	names, ticked := map[string]string{}, map[string]string{}
+	sockets := make(transcript.PeerSockets, len(m.livePIDs))
+	for id, pid := range m.livePIDs {
+		l := m.lastScan[id]
+		sockets.Add(pid, id, l.Start, m.unverified[id] || l.Unverified || len(l.Copies) > 0)
 	}
-	byTitle := func(name string) string {
-		if name == "" {
-			return ""
+	peerName := func(id string) string {
+		if n := m.chatStatus[id].Name; n != "" {
+			return n
 		}
-		id, ok := titled[name]
-		if !ok {
-			for i := range m.items {
-				if c := &m.items[i].conv; c.Title == name && c.SessionID != conv.SessionID {
-					id = c.SessionID
-					break
-				}
-			}
-			titled[name] = id
+		if i, ok := e.at[id]; ok {
+			return m.items[i].conv.Title
 		}
-		return id
+		return ""
 	}
 	nameOf := func(id string) string {
 		name, ok := names[id]
@@ -1384,20 +1358,10 @@ func (m model) peerLabels(conv transcript.Conversation) map[int]string {
 	}
 	out := make(map[int]string, len(conv.Peers))
 	for _, p := range conv.Peers {
-		ends := e.senders
-		if p.Sent {
-			ends = e.recipients
-		}
-		id := ""
-		if i, ok := ends[p.Key]; ok && e.ids[i] != conv.SessionID {
-			id = e.ids[i]
-		}
+		id := e.index.Other(conv.SessionID, p, sockets, peerName)
 		arrived := id != ""
 		if id == "" {
-			id = onSocket(p.Addr)
-		}
-		if id == "" && !p.Sent {
-			id = byTitle(p.Name)
+			id = sockets.LabelID(p, peerName)
 		}
 		name := nameOf(id)
 		switch {
@@ -1485,40 +1449,57 @@ func (m model) cachedPeerLabels(conv transcript.Conversation) map[int]string {
 	if _, kept := c.bySession[conv.SessionID]; c.bySession == nil || (!kept && len(c.bySession) >= peerLabelSessions) {
 		c.bySession = map[string]peerLabelEntry{}
 	}
-	c.bySession[conv.SessionID] = peerLabelEntry{k, notes}
+	bodies := make(map[string]struct{}, len(conv.Peers))
+	for _, p := range conv.Peers {
+		bodies[p.Key] = struct{}{}
+	}
+	c.bySession[conv.SessionID] = peerLabelEntry{key: k, notes: notes, bodies: bodies}
 	return notes
 }
 
 // peerLabelEntry is one session's peer labels and the key they were worked
 // out for.
 type peerLabelEntry struct {
-	key   uint64
-	notes map[int]string
+	bodies map[string]struct{}
+	key    uint64
+	notes  map[int]string
 }
 
 // peerLabelSessions is how many sessions' labels are kept.
 const peerLabelSessions = 8
 
 // peerLabelKey hashes what peerLabels reads: conv's peers, and for every
-// listed session (in order, since a name match takes the first) its id, its
-// peers, title, the name its status gives it and, with neither, its topic
+// listed session its id, its
+// title, the name its status gives it and, with neither, its topic
 // (what sessionName falls back to), plus the live sessions' pids. Not their
-// messages: a message anywhere that isn't between sessions leaves the labels
-// as they were. It reads the items in place, never copying a conversation.
+// messages: peerEnds.update drops just the cached labels affected by an
+// append. It reads the items in place, never copying a conversation.
 func (m model) peerLabelKey(conv transcript.Conversation) uint64 {
 	h := fnvStart
 	h.str(conv.SessionID)
-	h.num(len(conv.Peers))
+	hashPeerTail(&h, conv.Peers)
 	h.num(int(m.peerRowsHash()))
 	var live uint64 // the map's order is random: sum each entry's own hash
 	for id, pid := range m.livePIDs {
 		e := fnvStart
 		e.str(id)
 		e.num(pid)
+		l := m.lastScan[id]
+		e.str(l.Start)
+		if m.unverified[id] || l.Unverified || len(l.Copies) > 0 {
+			e.num(-1)
+		}
 		live += uint64(e)
 	}
 	h.num(int(live))
 	return uint64(h)
+}
+
+func hashPeerTail(h *fnv, peers []transcript.PeerRef) {
+	h.num(len(peers))
+	if len(peers) > 0 {
+		h.num(int(maphash.Comparable(topicSeed, peers[len(peers)-1])))
+	}
 }
 
 // peerRowsHash hashes the listed sessions for peerLabelKey, kept in
@@ -1542,7 +1523,6 @@ func (m *model) peerRowsHash() uint64 {
 		it := &m.items[i].conv
 		h.str(it.SessionID)
 		h.str(it.Title)
-		h.num(len(it.Peers))
 		name := m.chatStatus[it.SessionID].Name
 		h.str(name)
 		if name == "" && it.Title == "" {
@@ -1550,6 +1530,7 @@ func (m *model) peerRowsHash() uint64 {
 		}
 	}
 	if c != nil {
+		c.ends.update(m.items, c.bySession)
 		c.rowsFor, c.rowsHash = key, uint64(h)
 		c.rowsRead++
 	}

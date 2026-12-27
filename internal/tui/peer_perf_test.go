@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"maps"
+	"strings"
 	"testing"
 
 	"github.com/agentic-utils/ccs/internal/transcript"
@@ -101,12 +102,13 @@ func TestPeerLabelsAddedToMatchAFreshBuild(t *testing.T) {
 	if got := strip2(check("it arrives")[sent]); got != "task 4 ✓ arrived" {
 		t.Errorf("arrived: %q", got)
 	}
-	// The same text sent to several: the last listed names it, whichever
-	// transcript showed it first.
+	// A second recipient with the same text must not change the label.
 	for _, id := range []string{"s9", "s2"} {
 		c := at(id)
 		c.Peers = append(c.Peers, transcript.PeerRef{Key: "new", Addr: "uds:/x/1.sock", Name: "boss"})
-		check("also at " + id)
+		if got := strip2(check("also at " + id)[sent]); got != "task 4 ✓ arrived" {
+			t.Errorf("same message elsewhere changed the recipient to %q", got)
+		}
 	}
 	at("s9").Title = "renamed"
 	check("a rename")
@@ -128,6 +130,7 @@ func TestPeerLabelsAddedToMatchAFreshBuild(t *testing.T) {
 func TestNewPeerMessageReadsOnlyItself(t *testing.T) {
 	m, boss := peerTraffic(t, 60, 100)
 	m.cachedPeerLabels(m.items[boss].conv)
+	builds := m.peerNotes.builds
 	before := m.peerNotes.ends.taken
 	if before == 0 {
 		t.Fatal("nothing was taken in")
@@ -137,7 +140,88 @@ func TestNewPeerMessageReadsOnlyItself(t *testing.T) {
 	c.Peers = append(c.Peers, transcript.PeerRef{Key: "one more", Sent: true, Addr: "uds:/x/104.sock"})
 	m.listGen++
 	m.cachedPeerLabels(m.items[boss].conv)
+	if m.peerNotes.builds != builds {
+		t.Error("an unrelated receipt rebuilt the labels")
+	}
 	if n := m.peerNotes.ends.taken - before; n != 1 {
 		t.Errorf("one new message made ccs read %d, want 1", n)
+	}
+}
+
+func TestPeerArrivalFollowsTheSocket(t *testing.T) {
+	m, boss := peerTraffic(t, 60, 0)
+	c := &m.items[boss].conv
+	for _, pid := range []int{104, 109} {
+		c.Peers = append(c.Peers, transcript.PeerRef{Idx: len(c.Messages), Key: "ok", Sent: true, Addr: fmt.Sprintf("uds:/x/%d.sock", pid)})
+		c.Messages = append(c.Messages, transcript.Message{Role: "sent", Text: "ok"})
+	}
+	w, _ := m.itemAt("s4")
+	recv := &m.items[w].conv
+	recv.Peers = []transcript.PeerRef{{Idx: 1, Key: "ok", Name: "boss", Addr: "uds:/x/1.sock"}}
+	recv.Messages = append(recv.Messages, transcript.Message{Role: "user", Text: "ok"})
+	check := func(what, first string) {
+		t.Helper()
+		m.listGen++
+		got := m.cachedPeerLabels(*c)
+		if strip2(got[1]) != first || strip2(got[2]) != "task 9" {
+			t.Errorf("%s: %q and %q", what, strip2(got[1]), strip2(got[2]))
+		}
+	}
+	check("one copy", "task 4 ✓ arrived")
+	recv.Peers = []transcript.PeerRef{{Idx: 1, Key: "ok", Name: "task 2", Addr: "uds:/x/102.sock"}}
+	check("replaced, different sender", "task 4")
+	recv.Peers = []transcript.PeerRef{{Idx: 1, Key: "ok", Name: transcript.CcsSender}}
+	check("user message", "task 4")
+	recv.Peers = []transcript.PeerRef{{Idx: 1, Key: "ok", Name: "boss", Addr: "uds:/x/1.sock"}}
+	check("original restored", "task 4 ✓ arrived")
+	c.Peers = append(c.Peers, transcript.PeerRef{Idx: 3, Key: "ok", Sent: true, Addr: "uds:/x/104.sock"})
+	c.Messages = append(c.Messages, transcript.Message{Role: "sent", Text: "ok"})
+	m.listGen++
+	for i, label := range m.cachedPeerLabels(*c) {
+		if strings.Contains(label, "arrived") {
+			t.Errorf("one receipt cannot prove repeat %d: %q", i, label)
+		}
+	}
+}
+
+func TestPeerBodyCannotReuseAnotherReceipt(t *testing.T) {
+	conv := func(body string) transcript.Conversation {
+		return transcript.Conversation{SessionID: "same", Messages: []transcript.Message{{Role: "sent", To: "uds:/x/2.sock", Text: body}, {Role: "assistant", Text: "done"}}, Peers: []transcript.PeerRef{{Idx: 0, Sent: true, Key: body, Addr: "uds:/x/2.sock"}}}
+	}
+	for _, tick := range []bool{false, true} {
+		old, next := conv("hold fire"), conv("send now")
+		if tick {
+			next.PeerNotes = map[int]string{0: "worker ✓ arrived"}
+		}
+		cache := new(previewCache)
+		cachedPreview(cache, old, "", 80)
+		if cache.keepsFor(next.SessionID, []listItem{{conv: next}}) {
+			t.Error("kept a changed message after rescan")
+		}
+		check := func(where string, lines []string) {
+			t.Helper()
+			got := strings.Join(lines, " ")
+			if strings.Contains(got, "hold fire") || !strings.Contains(got, "send now") || strings.Contains(got, "arrived") != tick {
+				t.Errorf("%s stale body with tick=%v: %s", where, tick, got)
+			}
+		}
+		check("terminal", cachedPreview(cache, next, "", 80))
+		s := testWeb(t)
+		var sent webBodySent
+		s.page(&webSnap{conv: &old}, 80, webBodyLines, &sent)
+		check("browser", s.page(&webSnap{conv: &next}, 80, webBodyLines, &sent).Body)
+	}
+}
+
+func TestPeerReusedSocketCannotRelabelSender(t *testing.T) {
+	sender := transcript.Conversation{SessionID: "replacement", Title: "replacement", Peers: []transcript.PeerRef{{Key: "ok", Sent: true, Addr: "uds:/x/2.sock"}}}
+	recipient := transcript.Conversation{SessionID: "receiver", Title: "receiver", Peers: []transcript.PeerRef{{Key: "ok", Name: "earlier", Addr: "uds:/x/1.sock"}}}
+	m := initialModel(buildItems([]transcript.Conversation{sender, recipient}), "", nil)
+	m.livePIDs = map[string]int{"replacement": 1, "receiver": 2}
+	if got := m.cachedPeerLabels(sender)[0]; strings.Contains(got, "arrived") {
+		t.Error("borrowed a receipt after a process change")
+	}
+	if got := m.cachedPeerLabels(recipient)[0]; got == "replacement" {
+		t.Error("label replaced a recorded sender with a later process")
 	}
 }

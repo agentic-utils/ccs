@@ -1604,13 +1604,15 @@ func (m *model) clickPRPane(x, y int) {
 		if m.prDiffView {
 			other = "conversation"
 		}
-		sc.pane, sc.filtering, sc.navigating = true, false, false
+		sc.pane = true
+		sc.filtering, sc.navigating = false, false
 		if start := strings.Index(tabs, other); start >= 0 && x >= 1+start && x < 1+start+len(other) {
 			sc.settle = m.flipPRView()
 		}
 		return
 	}
-	sc.pane, sc.filtering, sc.navigating = true, false, false
+	sc.pane = true
+	sc.filtering, sc.navigating = false, false
 	if row < 1 || row > m.prBodyRows() {
 		return
 	}

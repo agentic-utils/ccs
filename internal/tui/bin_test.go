@@ -165,3 +165,113 @@ func TestFailedDeleteAndFailedUndoSaySo(t *testing.T) {
 		t.Error("and it stays in the bin")
 	}
 }
+
+func TestRefusedUndoRetriesSameBinEntry(t *testing.T) {
+	m, paths := binModel(t, "alpha", "beta", "gamma")
+	for _, id := range []string{"alpha", "beta"} {
+		m = jump(m, id)
+		m, _ = chord(m, "d")
+	}
+	if err := os.WriteFile(paths["beta"], []byte("later\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m, cmd := ctrlZ(m)
+	if cmd == nil {
+		t.Fatal("no restore")
+	}
+	if _, duplicate := ctrlZ(m); duplicate != nil {
+		t.Errorf("another undo was started before the first returned")
+	}
+	m = runCmd(t, m, cmd)
+	if !strings.Contains(m.undoHint(), "beta") || exists(paths["alpha"]) {
+		t.Errorf("refusal exposed another change, next %q", m.undoHint())
+	}
+	if err := os.Remove(paths["beta"]); err != nil {
+		t.Fatal(err)
+	}
+	m, cmd = ctrlZ(m)
+	m = runCmd(t, m, cmd)
+	if !exists(paths["beta"]) || exists(paths["alpha"]) || !strings.Contains(m.undoHint(), "alpha") {
+		t.Fatalf("retry acted on wrong file, next %q", m.undoHint())
+	}
+	m, cmd = ctrlZ(m)
+	m = runCmd(t, m, cmd)
+	if !exists(paths["alpha"]) || len(m.undos) != 0 {
+		t.Fatal("second successful undo was blocked")
+	}
+}
+
+func TestUndoOfShrinkWaitsForClosedSession(t *testing.T) {
+	for _, early := range []bool{false, true} {
+		t.Run(fmt.Sprintf("early=%v", early), func(t *testing.T) {
+			m, paths := binModel(t, "alpha", "beta", "gamma")
+			m = jump(m, "alpha")
+			m, _ = chord(m, "d")
+			m = jump(m, "beta")
+			was := fatten(t, paths["beta"])
+			m, shrink := chord(m, "x")
+			if early {
+				m, _ = ctrlZ(m)
+			}
+			done := shrink()
+			m.live = map[string]bool{"beta": true}
+			result, _ := m.Update(done)
+			m = result.(model)
+			if !early {
+				m, _ = ctrlZ(m)
+			}
+			if len(m.restoring) != 0 || size(paths["beta"]) >= was || !strings.Contains(m.errorMsg, "open") || !strings.Contains(m.undoHint(), "beta") {
+				t.Errorf("live refusal lost undo: %q, %q", m.errorMsg, m.undoHint())
+			}
+			m.live = nil
+			m, cmd := ctrlZ(m)
+			m = runCmd(t, m, cmd)
+			if size(paths["beta"]) != was || exists(paths["alpha"]) || !strings.Contains(m.undoHint(), "alpha") {
+				t.Error("retry did not restore beta alone")
+			}
+		})
+	}
+}
+
+func TestUndoResultDoesNotRemoveNewerAction(t *testing.T) {
+	m, paths := binModel(t, "alpha", "beta", "gamma")
+	m = jump(m, "alpha")
+	m, _ = chord(m, "d")
+	m, cmd := ctrlZ(m)
+	m = jump(m, "beta")
+	m, _ = chord(m, "d")
+	m = runCmd(t, m, cmd)
+	if !exists(paths["alpha"]) || exists(paths["beta"]) || !strings.Contains(m.undoHint(), "beta") || len(m.undos) != 1 {
+		t.Fatalf("newer change lost: %q", m.undoHint())
+	}
+}
+
+func TestExpiredUndoNeverRetriesAnUnrelatedEntry(t *testing.T) {
+	m, _ := binModel(t, "alpha", "beta", "gamma")
+	for _, id := range []string{"alpha", "beta"} {
+		m = jump(m, id)
+		m, _ = chord(m, "d")
+	}
+	m, cmd := ctrlZ(m)
+	if len(m.restoring) != 1 {
+		t.Fatal("entry not reserved")
+	}
+	entries, err := transcript.Bin()
+	if err != nil || len(entries) != 2 {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.SessionID == "beta" {
+			if err := e.Erase(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	m = runCmd(t, m, cmd)
+	if len(m.restoring) != 0 || !strings.Contains(m.undoHint(), "alpha") {
+		t.Fatalf("gone forever, remaining %q", m.undoHint())
+	}
+	if _, again := ctrlZ(m); again != nil {
+		t.Fatal("retried an unrelated entry without warning")
+	}
+}

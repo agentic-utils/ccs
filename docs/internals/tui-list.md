@@ -101,6 +101,7 @@ The session list, ^G and ^Y use `sidelist.go` for item spans, scrolling the sele
 - The title row names the step ^Z would take back (`undoHint`, in the title rather than the hints, which go first on a narrow terminal). Steps expire only in the live tick (`expireUndos`), so ^Z never does something other than what is on screen.
 - Steps are in memory: after a restart, an update's included, `ccs bin` still has what was deleted.
 - Work that goes on after its key calls `beginUndoable`, then `finishUndoable` or `failUndoable`: ^Z meanwhile is about that work, and takes it back as soon as it's done.
+- Undo keeps the selected bin entry until it is back. A temporary refusal leaves the same change available to retry. A second key while that restore is running starts no other restore.
 - A step whose bin entry comes back another way (`undoStep.bin`, the bin popup) is dropped (`broughtBack`), so ^Z never offers what is already undone.
 - After a failure takes a step off the list, ^Z only says what it would undo for `undoSettle` (1s), since its meaning just changed.
 - `closing.go`: ^X K and ^X W on an idle session, whose undo is `resumeClosed`: it resumes the session; what it gave its parent stays there.

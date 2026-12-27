@@ -432,6 +432,54 @@ test("a failed hidden draft does not trap the user inside lists", async () => {
  assert.equal(p.focused(),true);
 });
 
+for (const key of ["o", "g", "y"]) {
+  test("Enter cannot submit a draft while Ctrl+" + key.toUpperCase() + " opens a board", async () => {
+    const p = page();
+    p.show("A", "");
+    p.edit("!unfinished");
+    p.box.fire("keydown", {key, ctrlKey:true});
+    p.enter();
+    p.key("Enter");
+    await settle();
+    assert.deepEqual(p.requests.map(r => r.path), ["/draft"]);
+    p.requests[0].resolve(new Response(null, {status:204}));
+    await settle();
+    assert.deepEqual(p.requests.map(r => r.path.split("?")[0]), ["/draft", "/key"]);
+    assert.deepEqual(p.requests[1].body.keys, ["ctrl+" + key]);
+    p.requests[1].resolve(new Response(null, {status:204}));
+    await settle();
+    p.show("A", "!unfinished", false, {box:false, screen:{focus:"board", parts:[]}});
+    p.show("A", "!unfinished");
+    assert.equal(p.box.value, "!unfinished");
+    assert.equal(p.focused(), true);
+  });
+}
+
+test("Enter after Ctrl+T Y waits for Needs you", async () => {
+  const p = page();
+  p.show("A", "draft");
+  p.box.focus();
+  p.box.fire("keydown", {key:"t", ctrlKey:true});
+  p.box.fire("keydown", {key:"y"});
+  p.enter();
+  await settle();
+  assert.deepEqual(p.requests[0].body.keys, ["ctrl+t"]);
+  p.requests[0].resolve(new Response(null, {status:204}));
+  await settle();
+  assert.equal(p.requests.length, 2);
+  assert.deepEqual(p.requests[1].body.keys, ["y"]);
+  assert.equal(p.box.value, "draft");
+});
+
+test("Ctrl+X Y keeps chat focus when copying a reply", () => {
+  const p = page();
+  p.show("A", "draft");
+  p.box.focus();
+  p.box.fire("keydown", {key:"x", ctrlKey:true});
+  p.box.fire("keydown", {key:"y"});
+  assert.equal(p.focused(), true);
+});
+
 test("Enter while opening the task list cannot submit chat",async()=>{
  const p=page();
  p.show("A","draft");
@@ -540,52 +588,4 @@ test("an earlier search hit stays in the expanded preview without reconnecting",
   body.scrollTop = body.scrollHeight - body.clientHeight;
   body.fire("scroll");
   assert.deepEqual(p.connections, ["2000", "4600", "2000"]);
-});
-
-for (const key of ["o", "g", "y"]) {
-  test("Enter cannot submit a draft while Ctrl+" + key.toUpperCase() + " opens a board", async () => {
-    const p = page();
-    p.show("A", "");
-    p.edit("!unfinished");
-    p.box.fire("keydown", {key, ctrlKey:true});
-    p.enter();
-    p.key("Enter");
-    await settle();
-    assert.deepEqual(p.requests.map(r => r.path), ["/draft"]);
-    p.requests[0].resolve(new Response(null, {status:204}));
-    await settle();
-    assert.deepEqual(p.requests.map(r => r.path.split("?")[0]), ["/draft", "/key"]);
-    assert.deepEqual(p.requests[1].body.keys, ["ctrl+" + key]);
-    p.requests[1].resolve(new Response(null, {status:204}));
-    await settle();
-    p.show("A", "!unfinished", false, {box:false, screen:{focus:"board", parts:[]}});
-    p.show("A", "!unfinished");
-    assert.equal(p.box.value, "!unfinished");
-    assert.equal(p.focused(), true);
-  });
-}
-
-test("Enter after Ctrl+T Y waits for Needs you", async () => {
-  const p = page();
-  p.show("A", "draft");
-  p.box.focus();
-  p.box.fire("keydown", {key:"t", ctrlKey:true});
-  p.box.fire("keydown", {key:"y"});
-  p.enter();
-  await settle();
-  assert.deepEqual(p.requests[0].body.keys, ["ctrl+t"]);
-  p.requests[0].resolve(new Response(null, {status:204}));
-  await settle();
-  assert.equal(p.requests.length, 2);
-  assert.deepEqual(p.requests[1].body.keys, ["y"]);
-  assert.equal(p.box.value, "draft");
-});
-
-test("Ctrl+X Y keeps chat focus when copying a reply", () => {
-  const p = page();
-  p.show("A", "draft");
-  p.box.focus();
-  p.box.fire("keydown", {key:"x", ctrlKey:true});
-  p.box.fire("keydown", {key:"y"});
-  assert.equal(p.focused(), true);
 });

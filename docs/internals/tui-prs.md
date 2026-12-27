@@ -86,6 +86,9 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 
 ## The PR screen: prscreen.go
 
+- On ^G alone the idle footer is just the rule. Keep questions, progress, outcomes and active filter or job prompts below the panes. ? opens help.
+- ^X overlays the top rows without moving mouse targets. The browser uses the same wrapped keys above its panes. ^O and ^Y keep their own hints.
+
 - `sidelist.go` - the list beside a pane that ^G and ^Y share: `sideItems` says which item each display row shows, and drawing (`sideList`, `joinSides`), scrolling (`sideTop`) and clicks all go by it. What differs is the rows (`screenRow`, `screenRows`): the board's, or `needsScreenRows` while `m.needs` is set (see [waiting.md](waiting.md))
 - `cursorFill` fills both lines of the selected row to the list's width, in the session list's `selectedStyle` while the list has the keys and on grey (`userBg`) while the pane has them. Every popup fills its highlighted row with it too (`pickRows` for a small menu), an opened item only its own text
 - `prscreen.go` - the PR screen (^G, `openPRScreen`, `closePRScreen`, `m.prScr`, a `prScreen`): a screen of its own (`viewScreen` draws `prScreenView` while it's open; popups still overlay it), the list (see 1) left at `prListWidth`, its scrollbar's thumb drawn on the divider, the selected PR right (`prRightPane`), following the selection with no Enter.
@@ -94,7 +97,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 - A focused pane: `prScreenKey` (from `Update` after the palette, while no popup is open; the ? popup over it is handled there too) owns the keyboard, so its keys are single letters, going to the list or the right pane (`prScreen.pane`): `prEitherKey` first, the keys that do the same from both (see 1), then `prListKey` (see 2) or `prPaneKey` (see 3).
   - (1) Tab/Shift+Tab `flipPRView`, each view keeping its scroll
     - Space (the pane only: on the list it marks) and b a page, ^D/^U half, t resolved threads, n/p file and ]/[ hunk through `nextStop`, which from the conversation flip to the diff, }/{ the unresolved threads (`nextThread`)
-  - (2) ↑↓ j k ^P ^N, PgUp/PgDn, g/G, Enter/→/l the pane, / filter, r the rows again, Esc clears the filter then closes (the hint says which)
+  - (2) ↑↓ j k ^P ^N, PgUp/PgDn, g/G, Enter/→/l the pane, / filter, r the rows again, Esc clears the filter then closes
     - in the filter box ^G still closes the screen, and ? is help while it's empty, typed after text and then left out of the hints
   - (3) ↑↓ j k a line, PgUp/PgDn, g/G, ^P/^N the previous/next PR in the same view, r, Esc/←/h back to the list
     - the diff may scroll to its last line so the last file can sit at the top
@@ -152,7 +155,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
   - On an open PR only an approval, which may be empty, asks first (`prReview.asking`, `reviewQuestion`): it names the PR and shows the note, y approves, n or Esc goes back to the box with the note kept, any other key or a paste does nothing.
 - `prReviewBox` draws it in the right pane: what it is, the text wrapped to at most `menuBoxMaxLines` rows, `prActNote` and its keys.
 - A comment on a diff line has its box under that line (`reviewOnLine`), scrolled so both show; any other has it at the pane's foot, its rows taken from `prBodyRows`.
-- While the box is open the foot is a rule and an empty row: no other key works, so none is named.
+- While the box is open the foot is a rule (plus an empty row outside standalone ^G): no other key works, so none is named.
 - A post that failed keeps its text in `m.prUnsent` (`unsentKey`: action, PR and line), and the same key opens it again.
 - `postReviewCmd` (stats `tui.pr_approve`/`pr_request_changes`/`pr_comment`/`pr_line_comment`) runs `postReview` (`github.PostReview`, stubbed in tests) off the UI goroutine
 - `applyPRReview` shows the outcome in `prActNote` (red on failure), logs kind and PR to the activity log (never the text) and reads the page again (`pageCmd` forced) so the post shows

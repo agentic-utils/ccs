@@ -60,5 +60,6 @@ read_before: changing ccs restart, auto-restart or ccs switch
     - the last `briefRecentMax` messages within `briefRecentCap`, harness notes left out
 - `switchLaunch` (`LaunchSession`, never `RecordParent`) starts it with the same name and folder, tried twice
 - failing, the error names the brief and the `ccs launch --resume` that brings the old one back.
+- A Codex tab still starting has no verified thread. Stop before moving links or claims. For historical mismatches, verify the switch log, both rollouts, live process and exact child and parent IDs before explicitly adopting by full IDs. Leave ambiguous links alone.
 - Then `retarget` points the name's parent record at the new id (Source "switch") and moves its children with `moveChildren` (shared with the handover close), and `MoveClaims` plus `ClaimUnowned` (github: its open PRs no running session owns) give it the PR claims.
 - Tests stub `switchLaunch`, `LookBin`, `gitLines`, `IsCaller`, `MoveClaims`, `ClaimUnowned`, `SwitchPRs` and `ParentsPath`

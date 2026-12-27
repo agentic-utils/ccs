@@ -388,6 +388,10 @@ func ancestorIn(byPID map[int]Caller) (Caller, bool) {
 // with no parent. With no orchestrator, or a name that already has a record
 // or was detached, it records nothing and leaves the record as it was.
 func recordLaunchParent(name string, childPID int) (ParentRec, bool) {
+	return recordLaunchParentID(name, childPID, "")
+}
+
+func recordLaunchParentID(name string, childPID int, childID string) (ParentRec, bool) {
 	me, ok := CallingSession()
 	source := ""
 	if !ok {
@@ -401,8 +405,7 @@ func recordLaunchParent(name string, childPID int) (ParentRec, bool) {
 		state.LogActivity("launch %s: it is the orchestrator, so %s isn't recorded as its parent", name, me.Name)
 		return ParentRec{}, false
 	}
-	childID := ""
-	if childPID > 0 {
+	if childPID > 0 && childID == "" {
 		for id, s := range ScanSessions(nil) {
 			if s.PID == childPID {
 				childID = id

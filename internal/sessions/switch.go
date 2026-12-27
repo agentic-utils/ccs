@@ -558,6 +558,9 @@ func SwitchSession(o SwitchOpts) (string, error) {
 		}
 		return "", fmt.Errorf("couldn't start %s in %s: %v. Its brief is in %s; bring the old one back with: %s", o.Name, to.Label, err, filepath.Join(state.LaunchDir(), o.Name, "brief.md"), back)
 	}
+	if lo.Codex && (l.Starting || l.thread == "" || l.PID <= 0) {
+		return "", fmt.Errorf("could not verify the new Codex thread on %s; parent links and claims unchanged", l.TTY)
+	}
 	newID := l.thread
 	if newID == "" && l.PID > 0 {
 		if f, err := ReadSessionFile(l.PID); err == nil {

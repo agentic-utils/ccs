@@ -206,3 +206,29 @@ func TestUsageCommandAndTool(t *testing.T) {
 		t.Errorf("all: %v\n%s", err, text)
 	}
 }
+
+func TestUsageOnlyReportsObservedWindows(t *testing.T) {
+	for _, p := range []UsagePeriod{UsageWeek, UsageWindow} {
+		t.Run(p.key(), func(t *testing.T) {
+			o := shopUsage()
+			if p == UsageWeek {
+				o.Reading.Session = usage.Limit{}
+				o.Reading.Week.Percent = 0
+			} else {
+				o.Reading.Week = usage.Limit{}
+				o.Reading.Session.Percent = 0
+			}
+			r := BuildUsage(o)
+			if len(r.Limits) != 1 || r.Limits[0].Period != p || r.Limits[0].Percent != 0 {
+				t.Errorf("limits: %+v", r.Limits)
+			}
+			if text := r.text(nil, p, false, 1); strings.Count(text, "0% used") != 1 {
+				t.Errorf("wrong zero readings: %s", text)
+			}
+			var out usageJSON
+			if err := json.Unmarshal([]byte(r.json(nil, p)), &out); err != nil || len(out.Limits) != 1 || out.Limits[0].Limit != p.key() {
+				t.Errorf("JSON: %+v %v", out.Limits, err)
+			}
+		})
+	}
+}

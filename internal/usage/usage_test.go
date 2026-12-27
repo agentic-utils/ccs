@@ -238,7 +238,7 @@ func TestReadingsKeepWhatMoved(t *testing.T) {
 	week := noon.Add(48 * time.Hour)
 	note := func(at time.Duration, account string, pct float64) {
 		t.Helper()
-		if err := NoteReading(Reading{At: noon.Add(at), Account: account, Week: Limit{pct, week.Add(at / 1000)}}); err != nil {
+		if err := NoteReading(Reading{At: noon.Add(at), Account: account, Week: Limit{Percent: pct, Resets: week.Add(at / 1000)}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -256,5 +256,22 @@ func TestReadingsKeepWhatMoved(t *testing.T) {
 	note(Keep+time.Hour, "a", 5)
 	if got := Readings("a"); len(got) != 1 {
 		t.Errorf("old readings stay: %+v", got)
+	}
+}
+
+func TestReadingKeepsMeasuredZero(t *testing.T) {
+	fresh(t)
+	r := Reading{At: noon, Account: "a", Week: Limit{Percent: 30}}
+	if err := NoteReading(r); err != nil {
+		t.Fatal(err)
+	}
+	r.At = noon.Add(time.Minute)
+	r.Session.Measured = true
+	if err := NoteReading(r); err != nil {
+		t.Fatal(err)
+	}
+	got := Readings("a")
+	if len(got) != 2 || got[0].Session.Known() || !got[1].Session.Known() || !got[0].Week.Known() {
+		t.Errorf("readings: %+v", got)
 	}
 }

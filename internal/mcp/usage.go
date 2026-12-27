@@ -249,9 +249,12 @@ func BuildUsage(o UsageOpts) UsageReport {
 		}
 	}
 	if !o.Reading.At.IsZero() {
-		week := outlook(UsageWeek, o.Reading.Week, weekLong, 24*time.Hour, "the last 24 hours", o, mine)
-		window := outlook(UsageWindow, o.Reading.Session, windowLong, time.Hour, "the last hour", o, mine)
-		r.Limits = []UsageLimit{week, window}
+		if o.Reading.Week.Known() {
+			r.Limits = append(r.Limits, outlook(UsageWeek, o.Reading.Week, weekLong, 24*time.Hour, "the last 24 hours", o, mine))
+		}
+		if o.Reading.Session.Known() {
+			r.Limits = append(r.Limits, outlook(UsageWindow, o.Reading.Session, windowLong, time.Hour, "the last hour", o, mine))
+		}
 	}
 	return r
 }

@@ -39,6 +39,7 @@ read_before: changing how ccs measures sessions' use, its forecast, `ccs usage`,
 
 ## The limits and the forecast
 
+- A missing Claude window is left out of text and JSON. An explicit zero is kept, including when it has no reset time. For older saved readings, a nonzero percentage or a recorded reset identifies a measured window.
 - Every allowance fetch is kept (`usage.NoteReading`, `allowance.json`), an unchanged one at most every 30 minutes. `ccs usage` asks Claude itself only when the last figure is over 2 minutes old.
 - `outlook`: the pace over the last 24 hours (week) or hour (window), from the percentages kept. With too few of those, from the share of the period's use that came in that time.
 - Periods start at the real resets. With no figures they are the last 7 days and 5 hours.

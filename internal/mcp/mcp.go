@@ -200,7 +200,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "close_session",
-		"description": "Close the running session with this name: stop it, confirm its process exited, and close its iTerm tab or tmux pane. A Claude Code session first gets a turn: it is asked, as a required first step before anything else, to settle its own todos (tick what's done, drop what's stale, hand items someone else should carry on to its parent or a sibling with send_message), then to send its parent its handover (what it finished, leftover work, what it created); ccs waits until it goes idle, or the timeout passes (2 minutes by default). A session that still has open todos then is never stopped without the user's answer: it is left running, and you and its parent get an automatic notice listing them; ask the user, then call again with todos \"move\" (to the parent's todos) or \"leave\" (on its own list), or leave it running. Once closed, its PR and Slack claims and child sessions move to its parent, and the parent gets an automatic notice saying what moved and whether the handover message was seen. The call returns as soon as the notice is sent, with the pid; the close goes on in the background, and list_sessions shows the session gone once it's done. A Codex or agy session gets no turn (it can't be sent a notice): with open todos it is refused until todos is given, else stopped at once, its claims and children moved to its parent. An unread inbox message keeps it running until it calls read_messages. force is for a stuck session: it stops at once with no turn and no handover, and is refused too while todos are open and unanswered.",
+		"description": "Close the running session with this name: stop it, confirm its process exited, and close its iTerm tab or tmux pane. A Claude Code session first gets a turn: it is asked, as a required first step before anything else, to settle its own todos (tick what's done, drop what's stale, hand items someone else should carry on to its parent or a sibling with send_message), then to send its parent its handover (what it finished, leftover work, what it created); ccs waits until it goes idle, or the timeout passes (2 minutes by default). A session that still has open todos then is never stopped without the user's answer: it is left running, and you and its parent get an automatic notice listing them; ask the user, then call again with todos \"move\" (to the parent's todos) or \"leave\" (on its own list), or leave it running. Once closed, its PR and Slack claims and child sessions move to its parent, and the parent gets an automatic notice saying what moved and whether the handover message was seen. The call returns as soon as the notice is sent, with the pid; the close goes on in the background, and list_sessions shows the session gone once it's done. A Codex or agy session gets no turn (it can't be sent a notice): open todos require an answer. A Codex parent must record a fresh receipt before a normal close. A queued handover may arrive after a timeout. Check the activity log before retrying to avoid duplicates. An unread inbox message keeps it running until it calls read_messages. force is for a stuck session: it stops at once with no turn and no handover, and is refused too while todos are open and unanswered.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -630,6 +630,8 @@ func capped(tool, name, slow string, f func() (string, error)) (string, error) {
 	}
 }
 
+const closeReceiptNote = "A Codex parent must record a fresh receipt before CCS stops the child. Check list_sessions and the activity log before retrying. A retry can duplicate a handover that arrives late."
+
 // closeCall is close_session: sessions.Close, which gives a Claude Code
 // session its turn to review its todos and hand over first, unless force.
 func closeCall(name string, raw json.RawMessage) (string, error) {
@@ -692,12 +694,12 @@ func closeCall(name string, raw json.RawMessage) (string, error) {
 		return r.text, r.err
 	case pid := <-sent:
 		logLater()
-		return fmt.Sprintf("asked %s (pid %d) to evaluate its todos and hand its leftovers to its parent: it will be stopped and its tab closed once it goes idle, or after %s, unless it still has open todos, which keep it running: then you (and its parent) get an automatic notice listing them, and you ask the user whether to close it with todos \"move\" (to the parent's todos) or \"leave\", or leave it running. Once closed, its PR and Slack claims and child sessions move to its parent, which is told. list_sessions shows it gone once it is", name, pid, o.Timeout), nil
+		return fmt.Sprintf("asked %s (pid %d) to evaluate its todos and hand over to its parent. CCS checks whether it can close once idle or after %s. If open todos remain, ask the user whether to move them, leave them or keep the session running. %s", name, pid, o.Timeout, closeReceiptNote), nil
 	case <-time.After(sessionCallCap):
 		// Neither sent nor refused yet (finding the parent or the session
 		// took long): answer within the cap and let it run on.
 		logLater()
-		return name + " is still handing over: check with list_sessions in a minute (the outcome goes to ccs's activity log)", nil
+		return name + " is still handing over. " + closeReceiptNote, nil
 	}
 }
 

@@ -92,6 +92,13 @@ func TestSlowLaunchAnswersWithinTheCap(t *testing.T) {
 			t.Errorf("a slow close answers within the cap: %q %v", text, err)
 		}
 	})
+	t.Run("slow handover", func(t *testing.T) {
+		stubSessionCalls(t, 500*time.Millisecond, 50*time.Millisecond)
+		text, err := Call("close_session", json.RawMessage(`{"name":"w"}`), nil)
+		if err != nil || !strings.Contains(text, "still handing over") || !strings.Contains(text, "Codex parent") || !strings.Contains(text, "duplicate") {
+			t.Errorf("early reply should explain the wait and duplicate risk: %q %v", text, err)
+		}
+	})
 	t.Run("fast close", func(t *testing.T) {
 		stubSessionCalls(t, 0, time.Second)
 		if text, err := Call("close_session", json.RawMessage(`{"name":"w","force":true}`), nil); err != nil || text != "closed w" {

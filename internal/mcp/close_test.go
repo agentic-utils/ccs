@@ -57,7 +57,7 @@ func TestCloseSessionGivesATurn(t *testing.T) {
 	})
 	start := time.Now()
 	text, err = Call("close_session", json.RawMessage(`{"name":"worker","timeout_seconds":600}`), nil)
-	if err != nil || !strings.Contains(text, "asked worker (pid 4242) to evaluate its todos") || !strings.Contains(text, "after 10m0s") || !strings.Contains(text, "open todos") || time.Since(start) > time.Second {
+	if err != nil || !strings.Contains(text, "asked worker (pid 4242) to evaluate its todos") || !strings.Contains(text, "after 10m0s") || !strings.Contains(text, "open todos") || !strings.Contains(text, "Codex parent") || !strings.Contains(text, "receipt") || !strings.Contains(text, "duplicate") || time.Since(start) > time.Second {
 		t.Errorf("answers once the notice is sent: %q %v", text, err)
 	}
 	close(release)

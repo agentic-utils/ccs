@@ -39,10 +39,11 @@ type EventCursor struct {
 	Delivered bool `json:"-"`
 }
 type EventBook struct {
-	Renewed time.Time
-	Subs    []*EventCursor
-	Next    int
-	Pending []TerminalNotice `json:",omitempty"`
+	Restarted int64 `json:",omitempty"`
+	Renewed   time.Time
+	Subs      []*EventCursor
+	Next      int
+	Pending   []TerminalNotice `json:",omitempty"`
 }
 
 func EventFile(id string) string {
@@ -188,7 +189,11 @@ type TerminalNotice struct {
 
 // DropEvents waits out any in-flight queue/renewal and removes only this
 // thread's files. Keep the lock inode so waiters still serialise.
-func DropEvents(id string) {
+func DropEvents(id string) { DropEndedEvents(id, time.Time{}) }
+
+// DropEndedEvents ignores a scan whose last sighting predates the restart.
+// An explicit close always removes the book.
+func DropEndedEvents(id string, lastSeen time.Time) {
 	if !transcript.CodexThreadID.MatchString(id) {
 		return
 	}
@@ -202,6 +207,12 @@ func DropEvents(id string) {
 	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		state.LogActivity("event cleanup: %v", err)
 		return
+	}
+	if !lastSeen.IsZero() {
+		var b EventBook
+		if data, e := os.ReadFile(path); e == nil && json.Unmarshal(data, &b) == nil && b.Restarted >= lastSeen.Unix() {
+			return
+		}
 	}
 	if err = os.Remove(path); err != nil && !os.IsNotExist(err) {
 		state.LogActivity("event cleanup: %v", err)

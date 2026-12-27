@@ -2346,6 +2346,9 @@ func CloseSession(name string, pid int, id string) (string, error) {
 
 // CloseChecked lets an automatic close veto the signal after identity verification.
 func CloseChecked(name string, pid int, id string, check func() error) (string, error) {
+	return closeChecked(name, pid, id, check, false)
+}
+func closeChecked(name string, pid int, id string, check func() error, restarting bool) (string, error) {
 	tty := proc.TTYOf(pid)
 	if tty == "" {
 		return "", fmt.Errorf("%s (pid %d) has no terminal: an app or claude --bg started it, close it there", name, pid)
@@ -2389,7 +2392,9 @@ func CloseChecked(name string, pid int, id string, check func() error) (string, 
 	} else {
 		state.LogActivity("close %s: pid %d exited", name, pid)
 	}
-	DropEvents(id)
+	if !restarting {
+		DropEvents(id)
+	}
 	if closed := CloseTab(tab); closed != TabClosed {
 		if closed == TabGone || TTYEmptied(tty) {
 			state.LogActivity("close %s: its tab on %s closed itself", name, tty)

@@ -970,7 +970,8 @@ func WatchSessions(o github.SessionTickOpts) error {
 		}
 		for _, raw := range events {
 			if e, ok := raw.(SessionEvent); ok && e.Event == "session_ended" && e.Kind == "codex" {
-				sessions.DropEvents(e.SessionID)
+				lastSeen, _ := time.Parse(time.RFC3339, e.At)
+				sessions.DropEndedEvents(e.SessionID, lastSeen)
 			}
 		}
 		if err := state.SaveRecord(sessionEventsPath(), prev); err != nil {

@@ -56,10 +56,10 @@ func TestEventCleanup(t *testing.T) {
 				}
 				b.Pending[0].Retry.After = time.Now().Add(-time.Second)
 			}
-			if deliverTerminal(b, func(string) error { return errors.New("retry") }) == nil || len(b.Pending) != 1 {
+			if deliverTerminal(b, func(string, string) error { return errors.New("retry") }) == nil || len(b.Pending) != 1 {
 				t.Fatal("lost notice")
 			}
-			return deliverTerminal(b, func(msg string) error {
+			return deliverTerminal(b, func(msg, _ string) error {
 				if !strings.Contains(msg, "merged") || !strings.Contains(msg, target) {
 					t.Fatal(msg)
 				}

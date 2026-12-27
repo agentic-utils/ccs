@@ -68,6 +68,8 @@ type storedMsg struct {
 	At             time.Time `json:"at"`
 	Text           string    `json:"text"`
 	Pushing        bool      `json:"pushing,omitempty"`         // saved before dispatch, cleared on either success or failure
+	PRKey          string    `json:"pr_key,omitempty"`          // event digest stable across queue retries
+	RetryAt        time.Time `json:"retry_at,omitzero"`         // keep At as the lower bound for arrival
 	QueueArrived   time.Time `json:"queue_arrived,omitzero"`    // exact raw input time, distinct from reading the inbox
 	QueueDigest    []byte    `json:"queue_digest,omitempty"`    // exact wire fingerprint for new accepted Codex sends
 	QueueUncertain bool      `json:"queue_uncertain,omitempty"` // leave the inbox copy unread until recovered
@@ -383,6 +385,7 @@ func recordPush(id, how string, uncertain bool, wire string) error {
 				continue
 			}
 			m.Pushing = false
+			m.RetryAt = time.Time{}
 			m.Pushed = how
 			m.QueueUncertain = uncertain
 			if how == "codex queue" || uncertain {
@@ -462,6 +465,15 @@ func (s msgStore) checkInbox(id string) error {
 // same: one session, by id (a name can pass to another session).
 func (p msgParty) same(o msgParty) bool { return p.ID == o.ID && p.Kind == o.Kind }
 
+func (m storedMsg) sending() bool {
+	at := m.At
+	if !m.RetryAt.IsZero() {
+		at = m.RetryAt
+	}
+	age := time.Since(at)
+	return m.Pushing && age >= 0 && age < msgPushWait
+}
+
 // readMessages is read_messages: the calling session's messages not yet
 // pushed into its conversation nor returned before, oldest first, marked
 // read; with all, the last ones whatever their state.
@@ -492,7 +504,7 @@ func readInboxMessages(all bool, limit int, id string) (string, error) {
 			if !m.To.same(self) || id != "" && m.ID != id || time.Since(m.At) >= msgKeep {
 				continue
 			}
-			if age := time.Since(m.At); m.Pushing && age >= 0 && age < msgPushWait {
+			if m.sending() {
 				pushing = true
 				continue
 			}

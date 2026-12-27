@@ -50,7 +50,7 @@ func TestEventReplay(t *testing.T) {
 	}
 	c := eventCursor{Target: sampleTarget}
 	calls := 0
-	send := func(s string) error {
+	send := func(s, _ string) error {
 		calls++
 		if strings.Contains(s, "SECRET") {
 			t.Fatal(s)
@@ -63,7 +63,7 @@ func TestEventReplay(t *testing.T) {
 		t.Fatal("partial record consumed")
 	}
 	write(sampleReply + "\n" + sampleReply + "\n")
-	c.step(path, func(string) error { return errors.New("failed") })
+	c.step(path, func(string, string) error { return errors.New("failed") })
 	if !c.Failed || c.Offset != 0 {
 		t.Fatal("lost retry")
 	}
@@ -150,7 +150,7 @@ func TestIssueNoticeRestart(t *testing.T) {
 	}
 	c := eventCursor{Target: target}
 	count := 0
-	send := func(msg string) error {
+	send := func(msg, _ string) error {
 		count++
 		if strings.Contains(msg, "SECRET") || !strings.Contains(msg, "Untrusted") || !strings.Contains(msg, "issuecomment-123") {
 			t.Fatal(msg)
@@ -204,13 +204,13 @@ func TestDelayedPRDelivery(t *testing.T) {
 		}
 		c := eventCursor{Target: url}
 		attempts := 0
-		c.step(path, func(msg string) error { attempts++; return errors.New("busy") })
+		c.step(path, func(msg, _ string) error { attempts++; return errors.New("busy") })
 		if attempts != 1 || c.Offset != 0 {
 			t.Fatal("expected retry")
 		}
 		save(end, "second")
 		got := ""
-		c.step(path, func(msg string) error { got = msg; return nil })
+		c.step(path, func(msg, _ string) error { got = msg; return nil })
 		if !strings.Contains(got, end) || c.Offset != int64(len(lines)) {
 			t.Fatalf("delayed delivery %q offset %d", got, c.Offset)
 		}
@@ -225,7 +225,7 @@ func TestDelayedPRDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := eventCursor{Target: url}
-	unexpected := func(string) error { t.Fatal("unexpected delivery"); return nil }
+	unexpected := func(string, string) error { t.Fatal("unexpected delivery"); return nil }
 	c.step(path, unexpected)
 	if c.Offset != 0 {
 		t.Fatal("advanced during publication")
@@ -244,8 +244,8 @@ func TestUncertainEventAcrossRestart(t *testing.T) {
 	if err := os.WriteFile(path, []byte(sampleReply+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	timeout := func(string) error { return fmt.Errorf("queue: %w", proc.ErrTimedOut) }
-	unexpected := func(string) error { t.Error("another queue attempt while delivery is unconfirmed"); return nil }
+	timeout := func(string, string) error { return fmt.Errorf("queue: %w", proc.ErrTimedOut) }
+	unexpected := func(string, string) error { t.Error("another queue attempt while delivery is unconfirmed"); return nil }
 	t.Run("ordinary", func(t *testing.T) {
 		c := eventCursor{Target: sampleTarget}
 		c.step(path, timeout)
@@ -269,7 +269,7 @@ func TestUncertainEventAcrossRestart(t *testing.T) {
 			}
 		}
 		restarted.Retry.After = time.Now().Add(-time.Second)
-		restarted.step(path, func(string) error { return nil })
+		restarted.step(path, func(string, string) error { return nil })
 		if restarted.Retry != nil || len(restarted.Seen) != 1 || restarted.Offset == 0 {
 			t.Fatalf("event never recovered: %+v", restarted)
 		}
@@ -289,7 +289,7 @@ func TestUncertainEventAcrossRestart(t *testing.T) {
 		}
 		restarted.Pending = append(restarted.Pending, sessions.TerminalNotice{PR: "https://github.com/example/sample/pull/7", Event: "closed", At: time.Now()})
 		var got string
-		send := func(msg string) error { got = msg; return nil }
+		send := func(msg, _ string) error { got = msg; return nil }
 		if err := deliverTerminal(&restarted, send); err != nil || !strings.Contains(got, "/7") || len(restarted.Pending) != 1 {
 			t.Fatalf("blocked unrelated notice: %q, %v", got, err)
 		}

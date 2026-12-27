@@ -157,6 +157,8 @@ func TestWatchBinaryVersion(t *testing.T) {
 func TestWatchExitsForTheNewVersionBetweenPasses(t *testing.T) {
 	upgradeEnv(t)
 	oldGH, oldTick, oldDrain, oldUpgrade := RunGH, SessionTick, SessionTickDrain, watchUpgrade
+	oldClaims, oldSelves := AutoClaim, threadSelves
+	t.Cleanup(func() { AutoClaim, threadSelves = oldClaims, oldSelves })
 	t.Cleanup(func() { RunGH, SessionTick, SessionTickDrain, watchUpgrade = oldGH, oldTick, oldDrain, oldUpgrade })
 	RunGH = func(...string) ([]byte, error) { return []byte("[]"), nil }
 	drained, saved, late := false, false, false

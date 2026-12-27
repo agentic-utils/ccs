@@ -286,6 +286,15 @@ func (v codexClaimView) block(id string) string {
 	return ""
 }
 
+// A turn can end or a handover can finish inside the live scan cache lifetime.
+func freshReapSessions() map[string]sessions.LiveSession {
+	proc.Fresh()
+	sessions.CodexLiveCache.Lock()
+	sessions.CodexLiveCache.Out = nil
+	sessions.CodexLiveCache.Unlock()
+	return liveSessions()
+}
+
 var closeReapedCodex = sessions.CloseChecked
 
 // If the parent disappears or work arrives after the scan but before the
@@ -304,12 +313,7 @@ func reapCodex(r TriageRow, after time.Duration, why string) (string, error) {
 	var child, lead sessions.LiveSession
 	var initial, completed time.Time
 	check := func(minIdle time.Duration, mark string) error {
-		proc.Fresh()
-		// A short handover can finish inside the live scan cache lifetime.
-		sessions.CodexLiveCache.Lock()
-		sessions.CodexLiveCache.Out = nil
-		sessions.CodexLiveCache.Unlock()
-		live := liveSessions()
+		live := freshReapSessions()
 		l, p := live[r.Session], live[parent.ParentID]
 		switch {
 		case proc.TTYOf(r.PID) == "":

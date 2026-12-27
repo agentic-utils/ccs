@@ -71,12 +71,13 @@ type serveConfig struct {
 }
 
 type server struct {
-	cfg     serveConfig
-	csrfKey []byte
-	limits  *rateLimits
-	prompts *promptBook // the holder's: prompts `ccs hook permission` hands over, held for the page
-	hold    *Holder
-	now     func() time.Time
+	cfg      serveConfig
+	csrfKey  []byte
+	attempts phoneAttempts
+	limits   *rateLimits
+	prompts  *promptBook // the holder's: prompts `ccs hook permission` hands over, held for the page
+	hold     *Holder
+	now      func() time.Time
 
 	loadMu   sync.Mutex
 	inflight *loadCall     // the scan running now, which concurrent requests share
@@ -931,7 +932,7 @@ func formAction(r *http.Request) action {
 		// Browsers submit textarea line breaks as CRLF, including when the
 		// confirmation form posts the message again. Keep lone CRs invalid.
 		Kind: f("action"), ID: f("id"), Name: f("name"), Text: strings.ReplaceAll(f("text"), "\r\n", "\n"),
-		Cwd: f("cwd"), Brief: f("brief"),
+		Cwd: f("cwd"), Brief: strings.ReplaceAll(f("brief"), "\r\n", "\n"),
 		Codex: f("codex") == "on", Graceful: f("graceful") == "on",
 		Prompt: f("prompt"), Choice: f("choice"), Answers: answers, Other: other, Notes: notes,
 	}
@@ -1024,25 +1025,27 @@ func (s *server) act(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.PostFormValue("confirm") != "yes" {
-		s.render(w, r, "confirm", map[string]any{"What": what, "A": a})
+		id := s.attempts.issue(email, a, s.now())
+		if id == "" {
+			s.fail(w, r, http.StatusServiceUnavailable, "Too many actions in progress. Try again later.")
+			return
+		}
+		s.render(w, r, "confirm", map[string]any{"What": what, "A": a, "Attempt": id})
 		return
 	}
-	text, err := s.do(r.Context(), a)
-	if errors.Is(err, sessions.ErrQueueUnconfirmed) {
-		state.LogActivity("serve: %s %s %s: delivery unconfirmed (Codex queue timed out)", email, a.Kind, orDash(a.Name))
-		s.render(w, r, "message", map[string]string{
-			"Heading": "Delivery unconfirmed",
-			"Text":    "Codex took too long to respond. The message may still arrive when this turn ends. Check the session before retrying to avoid sending it twice.",
-			"Back":    a.ID,
-		})
-		return
-	}
-	state.LogActivity("serve: %s %s %s: %s", email, a.Kind, orDash(a.Name), logResult(text, err))
-	if err != nil {
-		s.fail(w, r, http.StatusConflict, err.Error())
-		return
-	}
-	s.render(w, r, "message", map[string]string{"Heading": "Done", "Text": text, "Back": a.ID})
+	result := s.attempts.run(r.PostFormValue("attempt"), email, a, s.now, func() phoneResult {
+		text, err := s.do(r.Context(), a)
+		if errors.Is(err, sessions.ErrQueueUnconfirmed) {
+			state.LogActivity("serve: %s %s %s: delivery unconfirmed (Codex queue timed out)", email, a.Kind, orDash(a.Name))
+			return phoneResult{http.StatusOK, "Delivery unconfirmed", "Codex took too long to respond. The message may still arrive when this turn ends. Check the session before retrying to avoid sending it twice."}
+		}
+		state.LogActivity("serve: %s %s %s: %s", email, a.Kind, orDash(a.Name), logResult(text, err))
+		if err != nil {
+			return phoneResult{http.StatusConflict, "Couldn't do that", err.Error()}
+		}
+		return phoneResult{http.StatusOK, "Done", text}
+	})
+	s.renderCode(w, r, result.status, "message", map[string]string{"Heading": result.heading, "Text": result.text, "Back": a.ID})
 }
 
 // actPrompt answers a held prompt: shown first, then, confirmed, sent back

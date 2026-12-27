@@ -264,7 +264,7 @@ func TestServeSendChecksOriginCSRFAndConfirm(t *testing.T) {
 	}
 	f = form()
 	f.Set("confirm", "yes")
-	w = postAct(t, s, f)
+	w = postConfirmed(t, s, f)
 	if w.Code != http.StatusOK || len(*got) != 1 {
 		t.Fatalf("confirmed send: %d %v\n%s", w.Code, *got, w.Body)
 	}
@@ -278,7 +278,7 @@ func TestServeSendChecksOriginCSRFAndConfirm(t *testing.T) {
 	f = form()
 	f.Set("text", "a\x1b[2Jb")
 	f.Set("confirm", "yes")
-	if w := postAct(t, s, f); w.Code != http.StatusConflict || len(*got) != 1 {
+	if w := postConfirmed(t, s, f); w.Code != http.StatusConflict || len(*got) != 1 {
 		t.Errorf("control characters: %d", w.Code)
 	}
 }
@@ -300,7 +300,7 @@ func TestServeQueueUnconfirmed(t *testing.T) {
 	}
 	form := url.Values{"action": {"send"}, "id": {"s-1"}, "name": {"worker"}, "text": {"please run tests"}, "confirm": {"yes"}}
 	before := activityLog(t)
-	w := postAct(t, s, form)
+	w := postConfirmed(t, s, form)
 	body := w.Body.String()
 	if calls != 1 || !strings.Contains(body, "Delivery unconfirmed") || !strings.Contains(body, "/session?id=s-1") || !strings.Contains(body, "before retrying") || strings.Contains(body, "<h1>Done</h1>") {
 		t.Errorf("need a warning and a way back to this session: calls=%d, HTTP %d", calls, w.Code)
@@ -310,7 +310,7 @@ func TestServeQueueUnconfirmed(t *testing.T) {
 	}
 	before = activityLog(t)
 	form.Set("text", "refuse")
-	if got := postAct(t, s, form); got.Code != http.StatusConflict || !strings.Contains(strings.TrimPrefix(activityLog(t), before), "failed:") || calls != 2 {
+	if got := postConfirmed(t, s, form); got.Code != http.StatusConflict || !strings.Contains(strings.TrimPrefix(activityLog(t), before), "failed:") || calls != 2 {
 		t.Errorf("lost rejection: HTTP %d calls=%d", got.Code, calls)
 	}
 }
@@ -324,11 +324,11 @@ func TestServeSendMultilineForm(t *testing.T) {
 		t.Errorf("the preview should show normalised line breaks before sending, got %d", w.Code)
 	}
 	f.Set("confirm", "yes")
-	if w := postAct(t, s, f); w.Code != http.StatusOK || len(*got) != 1 || (*got)[0].text != "first\n\n\tsecond" {
+	if w := postConfirmed(t, s, f); w.Code != http.StatusOK || len(*got) != 1 || (*got)[0].text != "first\n\n\tsecond" {
 		t.Errorf("confirmed textarea gave HTTP %d, sent %v", w.Code, *got)
 	}
 	f.Set("text", "only\ra carriage return")
-	if w := postAct(t, s, f); w.Code != http.StatusConflict || len(*got) != 1 {
+	if w := postConfirmed(t, s, f); w.Code != http.StatusConflict || len(*got) != 1 {
 		t.Errorf("a lone carriage return gave HTTP %d, sent %v", w.Code, *got)
 	}
 }
@@ -339,7 +339,7 @@ func TestServeSendNeverTypes(t *testing.T) {
 	readSessionFile = func(int) (sessions.SessionFile, error) { return sessions.SessionFile{SessionID: "s-1"}, nil } // no socket
 	typed := false
 	stubTerminal(t, func(sessions.Terminal, string, bool) error { typed = true; return nil })
-	w := postAct(t, s, url.Values{"action": {"send"}, "id": {"s-1"}, "name": {"w"}, "text": {"hi"}, "confirm": {"yes"}})
+	w := postConfirmed(t, s, url.Values{"action": {"send"}, "id": {"s-1"}, "name": {"w"}, "text": {"hi"}, "confirm": {"yes"}})
 	if w.Code != http.StatusConflict || typed || !strings.Contains(w.Body.String(), "never types") {
 		t.Errorf("no socket must refuse, never type: %d typed=%v %s", w.Code, typed, w.Body)
 	}
@@ -353,7 +353,7 @@ func TestServeSendsCommandLinesAsText(t *testing.T) {
 	typed := false
 	stubTerminal(t, func(sessions.Terminal, string, bool) error { typed = true; return nil })
 	for _, text := range []string{"!touch ccs-remote-ran", "/compact"} {
-		w := postAct(t, s, url.Values{"action": {"send"}, "id": {"s-1"}, "name": {"w"}, "text": {text}, "confirm": {"yes"}})
+		w := postConfirmed(t, s, url.Values{"action": {"send"}, "id": {"s-1"}, "name": {"w"}, "text": {text}, "confirm": {"yes"}})
 		if w.Code != http.StatusOK && w.Code != http.StatusSeeOther {
 			t.Fatalf("%s: %d %s", text, w.Code, w.Body)
 		}
@@ -492,9 +492,12 @@ func TestServeSessionActionsGoThroughTheTools(t *testing.T) {
 		{"action": {"close"}, "id": {"s-1"}, "name": {"worker"}, "graceful": {"on"}},
 		{"action": {"restart"}, "id": {"s-1"}, "name": {"worker"}},
 	} {
-		f.Set("confirm", "yes")
-		if w := postAct(t, s, f); w.Code != http.StatusOK {
-			t.Errorf("%v: %d %s", f, w.Code, w.Body)
+		s.limits = newRateLimits()
+		confirm := confirmedForm(t, s, f)
+		for range 2 {
+			if w := postAct(t, s, confirm); w.Code != http.StatusOK {
+				t.Errorf("%v: %d %s", f, w.Code, w.Body)
+			}
 		}
 	}
 	want := []string{
@@ -515,7 +518,7 @@ func TestServeSessionActionsGoThroughTheTools(t *testing.T) {
 		{"action": {"restart"}, "id": {"s-2"}, "name": {"worker"}},
 	} {
 		f.Set("confirm", "yes")
-		if w := postAct(t, s, f); w.Code != http.StatusConflict || len(calls) != 3 {
+		if w := postConfirmed(t, s, f); w.Code != http.StatusConflict || len(calls) != 3 {
 			t.Errorf("%v: %d, calls %d", f, w.Code, len(calls))
 		}
 	}
@@ -684,12 +687,20 @@ func TestServePreview(t *testing.T) {
 	if w := call(rw, "POST", "127.0.0.1:7467", "/", "act", send, same); w.Code != http.StatusNotFound || len(*got) != 0 {
 		t.Errorf("a post without the secret path: %d", w.Code)
 	}
+	send.Del("confirm")
+	before := call(rw, "POST", "127.0.0.1:7467", "", "/act", send, same)
+	send.Set("attempt", confirmAttempt(t, before))
+	send.Set("confirm", "yes")
 	w := call(rw, "POST", "127.0.0.1:7467", "", "/act", send, same)
 	if w.Code != http.StatusOK || len(*got) != 1 {
 		t.Errorf("a same-origin confirmed send: %d %v", w.Code, *got)
 	}
 	if !strings.Contains(w.Body.String(), `href="/p/tokrw/`) {
 		t.Error("the result page links back under the secret path")
+	}
+	again := call(rw, "POST", "127.0.0.1:7467", "", "/act", send, same)
+	if len(*got) != 1 || again.Code != http.StatusOK || !strings.Contains(again.Body.String(), `href="/p/tokrw/session?id=s-1"`) {
+		t.Error("preview did not replay the same result and link")
 	}
 }
 

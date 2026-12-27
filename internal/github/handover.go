@@ -2,6 +2,7 @@ package github
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -20,8 +21,12 @@ func MoveClaims(from, to string) ([]string, error) {
 	if _, err := namedSession(to); err != nil {
 		return nil, err
 	}
+	current, err := readClaims()
+	if err != nil {
+		return nil, err
+	}
 	var prs []string
-	for pr, cs := range LoadClaims().Claims {
+	for pr, cs := range current.Claims {
 		if slices.ContainsFunc(cs, func(c PRClaim) bool { return c.Session == from || c.Thread == from }) {
 			prs = append(prs, pr)
 		}
@@ -29,14 +34,16 @@ func MoveClaims(from, to string) ([]string, error) {
 	slices.Sort(prs)
 	now := time.Now()
 	var moved []string
+	var failed []error
 	for _, pr := range prs {
 		if _, err := ClaimAs(pr, to, false, false, now); err != nil {
 			state.LogActivity("handover: couldn't claim %s for %s: %v", pr, to, err)
+			failed = append(failed, fmt.Errorf("%s: %w", pr, err))
 			continue
 		}
 		moved = append(moved, pr)
 	}
-	err := WithClaims(func(c *ClaimsFile) bool {
+	err = WithClaims(func(c *ClaimsFile) bool {
 		changed := false
 		for _, pr := range moved {
 			kept := slices.DeleteFunc(slices.Clone(c.Claims[pr]), func(x PRClaim) bool { return x.Session == from || x.Thread == from })
@@ -47,5 +54,5 @@ func MoveClaims(from, to string) ([]string, error) {
 		return changed
 	})
 	threads, terr := moveThreads(from, to)
-	return append(moved, threads...), errors.Join(err, terr)
+	return append(moved, threads...), errors.Join(errors.Join(failed...), err, terr)
 }

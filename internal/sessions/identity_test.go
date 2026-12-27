@@ -266,13 +266,13 @@ func TestOldNameReusedGainsNothing(t *testing.T) {
 		t.Errorf("moved another's todos: %+v %v", moved, err)
 	}
 	lead := HandoverParent{Name: "elsewhere", ID: "id-e"}
-	if moved, _ := moveChildren("mid", "id-x", lead, "", "handover", true); len(moved) != 0 {
+	if moved, _, _ := moveChildren("mid", "id-x", lead, "", "handover", true); len(moved) != 0 {
 		t.Errorf("moved another's children: %+v", moved)
 	}
 	if open := openTodos("mid-new", "id-mid"); len(open) != 1 {
 		t.Errorf("the renamed one's own todos hold its close: %+v", open)
 	}
-	if moved, _ := moveChildren("mid-new", "id-mid", lead, "", "handover", true); len(moved) != 1 || LoadParents().Parents["kid"].Parent != "elsewhere" {
+	if moved, _, _ := moveChildren("mid-new", "id-mid", lead, "", "handover", true); len(moved) != 1 || LoadParents().Parents["kid"].Parent != "elsewhere" {
 		t.Errorf("the renamed one's children move: %+v", moved)
 	}
 }

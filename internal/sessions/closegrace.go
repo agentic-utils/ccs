@@ -450,28 +450,43 @@ func afterClose(name string, g graceful, p *HandoverParent, perr error, answer s
 		return fmt.Sprintf("\nno running parent to hand over to; %d open todo(s) left on its list, as asked: %s", len(open), todoTexts(open))
 	}
 	seen := p.Kind == "" && g.path != "" && handoverSeen(g.path, g.offset, *p)
+	// The stop has already succeeded. Keep partial progress and tell
+	// both parties which work still needs attention.
+	var warnings strings.Builder
+	warn := func(what string, err error) {
+		if err == nil {
+			return
+		}
+		if warnings.Len() == 0 {
+			warnings.WriteString("\nHandover incomplete.")
+		}
+		fmt.Fprintf(&warnings, " CCS could not move %s to %s (%v).", what, p.Name, err)
+	}
 	var claims []string
 	var err error
 	if MoveClaims != nil && g.sessionID != "" {
-		if claims, err = MoveClaims(g.sessionID, p.Name); err != nil {
-			state.LogActivity("close %s: couldn't move its claims to %s: %v", name, p.Name, err)
-		}
+		claims, err = MoveClaims(g.sessionID, p.Name)
+		warn("all claims", err)
 	}
-	children, kept := moveChildren(name, g.sessionID, *p, p.Kind, "handover", true)
+	children, kept, childErr := moveChildren(name, g.sessionID, *p, p.Kind, "handover", true)
+	warn("child sessions", childErr)
 	var moved []Item
 	left := open
 	if answer == TodosMove && len(open) > 0 {
-		if moved, err = MoveOpenTodos(name, g.sessionID, *p); err != nil {
-			state.LogActivity("close %s: couldn't move its open todos to %s: %v", name, p.Name, err)
-		}
+		moved, err = MoveOpenTodos(name, g.sessionID, *p)
+		warn("all open todos", err)
 		left = openTodos(name, g.sessionID)
+	}
+	if warnings.Len() > 0 {
+		state.LogActivity("close %s: %s", name, strings.TrimSpace(warnings.String()))
 	}
 	state.LogActivity("close %s: handed over to %s (handover message seen: %t); moved claims %v, children %v (%d closed left under it), %d todo(s); %d todo(s) left open", name, p.Name, seen, claims, children, kept, len(moved), len(left))
 	said := ""
 	if p.Kind == "" && !seen && g.path != "" {
 		said = lastSaidBy(g.path)
 	}
-	tell := handoverParentNote(name, g, seen, said, claims, children, kept) + todosNote(moved, left, p.Name)
+	todoSummary := todosNote(moved, left, p.Name, answer)
+	tell := handoverParentNote(name, g, seen, said, claims, children, kept) + warnings.String() + todoSummary
 	var b strings.Builder
 	if p.Kind == transcript.KindCodex {
 		tell = strings.Replace(tell, "Its handover message to you: not seen in its transcript.", "", 1)
@@ -497,20 +512,27 @@ func afterClose(name string, g graceful, p *HandoverParent, perr error, answer s
 		seenText = "seen"
 	}
 	fmt.Fprintf(&b, "\nhanded over to %s (its handover message: %s); moved to %s: %d claim(s), %d child session(s), %d todo(s)", p.Name, seenText, p.Name, len(claims), len(children), len(moved))
+	b.WriteString(warnings.String())
 	if len(left) > 0 {
-		fmt.Fprintf(&b, "; %d open todo(s) left on its list, as asked: %s", len(left), todoTexts(left))
+		if answer == TodosLeave {
+			fmt.Fprintf(&b, "; %d open todo(s) left on its list, as asked: %s", len(left), todoTexts(left))
+		} else {
+			fmt.Fprintf(&b, "\n%d open todo(s) remain on %s's list. %s", len(left), name, todoTexts(left))
+		}
 	}
 	return b.String()
 }
 
 // todosNote is what the parent's notice adds about the closed session's
 // todos.
-func todosNote(moved, left []Item, parent string) string {
+func todosNote(moved, left []Item, parent, answer string) string {
 	var b strings.Builder
 	if len(moved) > 0 {
 		fmt.Fprintf(&b, "\nIts open todos, moved to your todos (%s's list_items) as the user asked: %s.", parent, todoTexts(moved))
 	}
-	if len(left) > 0 {
+	if len(left) > 0 && answer != TodosLeave {
+		fmt.Fprintf(&b, "\n%d open todo(s) remain on the original list. %s", len(left), todoTexts(left))
+	} else if len(left) > 0 {
 		fmt.Fprintf(&b, "\nTodos left open on its own list, as the user asked: %s.", todoTexts(left))
 	}
 	return b.String()
@@ -630,7 +652,11 @@ func MoveOpenTodos(from, fromID string, p HandoverParent) ([]Item, error) {
 		m.repoint(lf, dl)
 		return true
 	})
-	return moved, errors.Join(err, ferr)
+	if err != nil {
+		// WithLists failed before committing the new items.
+		return nil, errors.Join(err, ferr)
+	}
+	return moved, ferr
 }
 
 // todoMove is one MoveOpenTodos: from's todos (src, kept under any of

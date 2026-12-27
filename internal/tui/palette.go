@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"maps"
 	"slices"
 	"strings"
 
@@ -260,26 +259,16 @@ func (m *model) openPalette() {
 // A live refresh can remove a row or change what a key does. Enter must
 // follow the chosen action and target, even when its old slot still exists.
 type paletteChoice struct {
-	action, setting, what    string
-	session, pr, head, marks string
-	draft                    bool
-	pid                      int
+	action, setting, what string
+	target                actionTarget
 }
 
 func (m model) paletteChoiceFor(r paletteRow) paletteChoice {
 	c := paletteChoice{action: r.action, what: r.what}
 	if r.key == "^T C" {
 		c.setting = r.words
-	} else if m.screenCovers() {
-		c.pr = m.prRow()
-		c.head = m.prs[c.pr].Head
-		c.draft = m.prs[c.pr].Draft
-		if r.key == "^X M" {
-			c.marks = strings.Join(slices.Sorted(maps.Keys(m.prMarks)), "\n")
-		}
 	} else {
-		c.session = m.selectedSession()
-		c.pid = m.livePIDs[c.session]
+		c.target = m.actionTarget()
 	}
 	return c
 }

@@ -100,6 +100,7 @@ type model struct {
 	noParent        map[string]int       // spawned SessionID -> len(items) when no parent was found
 	chordOff        bool                 // ^X or ^T was pressed where neither starts a chord: the next key is dropped (noChord)
 	chordX          bool                 // ^X pressed: the next key picks an action on the selected session
+	chordOn         actionTarget         // the session or PR when ^X was pressed
 	chordT          bool                 // ^T pressed: the next key picks a view or tool
 	byID            map[string]int       // m.items by session id (itemAt); rebuilt when an entry is stale
 	byIDFor         itemsKey             // the m.items byID was built from, so an id it lacks is known not to be listed
@@ -3295,6 +3296,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		switch {
+		case m.chordX && m.chordOn != m.actionTarget():
+			m.chordX = false
+			m.note("Selection changed · press ^X again")
+			return m, nil
 		case m.chordX && k == "ctrl+c":
 			m.chordX = false
 			if slices.ContainsFunc(m.overPopups(), func(p popup) bool { return p.open }) {
@@ -3312,6 +3317,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case (k == "ctrl+x" || k == "ctrl+t") && !m.prompting() && !slices.ContainsFunc(m.overPopups(), func(p popup) bool { return p.open }):
 			m.chordX, m.chordT = k == "ctrl+x", k == "ctrl+t"
+			if m.chordX {
+				m.chordOn = m.actionTarget()
+			}
 			return m, nil
 		case k == "ctrl+y": // the needs-you screen in one press: ^T Y, which still works, by its own key
 			k = needsChord

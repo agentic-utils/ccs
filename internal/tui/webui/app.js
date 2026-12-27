@@ -194,6 +194,9 @@
   // the top row's line is the scroll offset over the row height.
   let pins = [], pinAt = -1;
   function pinRow() {
+    // PR views keep the previous conversation for the return trip. A
+    // scroll event from that hidden body must not pin a row over its tabs.
+    if (!sections.hidden) { pin.hidden = true; pinAt = -1; return; }
     const cs = getComputedStyle(body), lh = parseFloat(cs.lineHeight) || 17.5;
     const first = Math.floor(Math.max(0, body.scrollTop - parseFloat(cs.paddingTop)) / lh);
     let p = null;
@@ -209,6 +212,7 @@
   // the newest message. A click or Shift+↓ goes there; Shift+↑ to the
   // oldest, the whole conversation fetched first.
   function jumpBar() {
+    if (!sections.hidden) { jump.hidden = true; return; }
     const back = body.scrollHeight - body.scrollTop - body.clientHeight >= 40;
     jump.hidden = !back;
     // Back at the newest: the last lines are enough again (more meant every

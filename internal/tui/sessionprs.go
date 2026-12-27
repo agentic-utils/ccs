@@ -76,10 +76,15 @@ func (m *model) sessionFromPR() tea.Cmd {
 }
 
 func (m *model) startPRTab() tea.Cmd {
-	if m.sessionScreen() && m.prScr.sel == "" {
+	if !m.sessionScreen() {
+		return nil
+	}
+	if m.prScr.sel == "" {
 		return m.moveScreen(0)
 	}
-	return nil
+	// The selected PR survives changing tabs, but its deferred read may
+	// have expired while another tab was showing. Cached reads are cheap.
+	return m.prRest()
 }
 func (m model) tabsTitle() string {
 	return m.tabRow(m.width, linksLayout{}) + " · " + strings.TrimSpace(m.tabs.name)

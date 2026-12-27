@@ -1513,6 +1513,14 @@ func hunkStart(h string) (int, int) {
 	return start(f[1]), start(f[2])
 }
 
+// A click, like the wheel, starts navigating from this match. The
+// filter stays editable until a click gives the pane the keys.
+func (m *model) clickPRRow(row screenRow) {
+	sc := m.prScr
+	sc.settle = m.selectRow(row)
+	sc.pane, sc.navigating = false, sc.filtering
+}
+
 // prScreenMouse is the mouse on the PR screen, a shortcut for its keys: the
 // wheel moves the list or scrolls the right pane under the pointer, a click
 // on a list row selects it as ↑↓ would (giving the list the keys), and a
@@ -1591,8 +1599,7 @@ func (m model) prScreenMouse(msg tea.MouseMsg) model {
 		rows := m.screenRows()
 		items := sideItems(sectionsOf(rows))
 		if at >= 0 && at < len(items) && items[at] >= 0 {
-			sc.settle = m.selectRow(rows[items[at]])
-			sc.pane = false
+			m.clickPRRow(rows[items[at]])
 		}
 	}
 	return m
@@ -1613,12 +1620,14 @@ func (m *model) clickPRPane(x, y int) {
 		tabs, other := m.prViewTabs(m.prPaneWidth())
 		tabs = ansi.Strip(ansi.Truncate(tabs, m.prPaneWidth()-2, "…"))
 		sc.pane = true
+		sc.filtering, sc.navigating = false, false
 		if start := strings.Index(tabs, other); start >= 0 && x >= 1+start && x < 1+start+len(other) {
 			sc.settle = m.flipPRView()
 		}
 		return
 	}
 	sc.pane = true
+	sc.filtering, sc.navigating = false, false
 	if row < 1 || row > m.prBodyRows() {
 		return
 	}

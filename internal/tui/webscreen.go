@@ -494,8 +494,7 @@ func (m *model) webSelectRow(key string) {
 	}
 	rows := m.screenRows()
 	if i := slices.IndexFunc(rows, func(r screenRow) bool { return r.key == key }); i >= 0 {
-		sc.settle = m.selectRow(rows[i])
-		sc.pane = false
+		m.clickPRRow(rows[i])
 	}
 }
 

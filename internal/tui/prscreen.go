@@ -1319,9 +1319,21 @@ func sectionsOf(rows []screenRow) []string {
 	return out
 }
 
-// prViewTabs is the right pane's two views as tabs, Tab between them: the
-// one shown bold and underlined, reversed while the pane has the keys.
-func (m model) prViewTabs() string {
+// prViewTabs returns the heading and the inactive tab's clickable text.
+// In ^O Tab moves between the session's tabs, so put f on the view it
+// opens. Use the same layout to draw the heading and hit-test it.
+func (m model) prViewTabs(width int) (string, string) {
+	sc := m.prScr
+	conversation := "conversation"
+	shortcut := ""
+	if m.sessionScreen() && !sc.filtering && sc.review == nil && sc.parkedReview == nil && m.prAsk == nil && !m.chording() && !m.resizing {
+		shortcut = " [f]"
+	}
+	// Leave space for padding when focused and the ellipsis on short headings.
+	if width < 22+len(shortcut) {
+		conversation = "thread"
+	}
+	var other string
 	tab := func(name string, on bool) string {
 		switch {
 		case on && m.prScr.pane:
@@ -1329,9 +1341,11 @@ func (m model) prViewTabs() string {
 		case on:
 			return "\033[1;4m" + name + "\033[0m"
 		}
-		return "\033[90m" + name + "\033[0m"
+		other = name + shortcut
+		return "\033[90m" + name + "\033[0m" + shortcut
 	}
-	return tab("conversation", !m.prDiffView) + " " + tab("diff", m.prDiffView) + " \033[90m│\033[0m"
+	text := tab(conversation, !m.prDiffView) + " " + tab("diff", m.prDiffView) + " \033[90m│\033[0m"
+	return text, other
 }
 
 // pageHeading is the page's heading: which PR, and how current its page is.
@@ -1596,11 +1610,8 @@ func (m *model) clickPRPane(x, y int) {
 	x, row := x-m.prListWidth()-1, y-sideHead
 	if row == 0 {
 		// Focusing the pane pads the active tab. Hit-test the old layout.
-		tabs := ansi.Strip(ansi.Truncate(m.prViewTabs(), m.prPaneWidth()-2, "…"))
-		other := "diff"
-		if m.prDiffView {
-			other = "conversation"
-		}
+		tabs, other := m.prViewTabs(m.prPaneWidth())
+		tabs = ansi.Strip(ansi.Truncate(tabs, m.prPaneWidth()-2, "…"))
 		sc.pane = true
 		if start := strings.Index(tabs, other); start >= 0 && x >= 1+start && x < 1+start+len(other) {
 			sc.settle = m.flipPRView()

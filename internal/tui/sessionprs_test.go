@@ -346,3 +346,72 @@ func TestSessionMarksStayInScope(t *testing.T) {
 		t.Fatal("lost the parent selection")
 	}
 }
+
+func TestSessionPRDiffSwitch(t *testing.T) {
+	for _, width := range []int{44, 80, 190} {
+		m := sessionPRsModel(t)
+		m.width, m.height = width, 24
+		for _, pane := range []bool{false, true} {
+			if pane {
+				m = tap(t, m, keyRight)
+			}
+			for _, diff := range []bool{false, true} {
+				var snap webSnap
+				m.webScreenSnap(&snap)
+				title := strip2(snap.screen.parts[0].lines[0])
+				row := strings.Split(strip2(m.View()), "\n")[sideHead]
+				label := "diff [f]"
+				if diff {
+					label = "conversation [f]"
+					if m.prPaneWidth() < 26 {
+						label = "thread [f]"
+					}
+				}
+				if !strings.Contains(title, label) || !strings.Contains(row, label) {
+					t.Errorf("width %d pane %v %q absent from %q / %q", width, pane, label, title, row)
+				}
+				if pane {
+					cmd := reviewWebPress(t, &m, "desk", m.webFocus(), "f", true)
+					m = runAll(t, m, cmd)
+				} else {
+					m = tap(t, m, runes("f"))
+				}
+				if !m.sessionScreen() || m.prDiffView == diff || m.prScr.pane != pane {
+					t.Fatalf("width %d pane %v: f failed", width, pane)
+				}
+			}
+		}
+	}
+}
+
+func TestSessionPRDiffSwitchWhileEditing(t *testing.T) {
+	m := tap(t, sessionPRsModel(t), runes("/"), runes("f"))
+	if m.prDiffView || m.prScr.filter.Value() != "f" || strings.Contains(strip2(m.View()), "[f]") {
+		t.Fatal("filter owns letters")
+	}
+	m = tap(t, m, keyEscape, runes("f"))
+	if !m.prDiffView || !strings.Contains(strip2(m.View()), "conversation [f]") {
+		t.Fatal("f after leaving filter")
+	}
+	m = tap(t, m, runes("c"), runes("f"))
+	if m.prScr.review == nil || !m.prDiffView || strings.Contains(strip2(m.View()), "[f]") {
+		t.Fatal("comment box owns letters")
+	}
+}
+
+func TestSessionPRDiffSwitchClick(t *testing.T) {
+	for _, w := range []int{44, 80, 190} {
+		m := sessionPRsModel(t)
+		m.width = w
+		for _, diff := range []bool{true, false, true, false} {
+			x, y := paneCell(t, m, "[f]")
+			if y != sideHead {
+				t.Fatal("shortcut outside heading")
+			}
+			m.clickPRPane(x+1, y)
+			if !m.prScr.pane || m.prDiffView != diff {
+				t.Fatalf("width %d: click on shortcut missed, wanted diff %v", w, diff)
+			}
+		}
+	}
+}

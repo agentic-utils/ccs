@@ -28,7 +28,7 @@ func TestUpdatePopupFlow(t *testing.T) {
 	upgraded := false
 	m := initialModel([]listItem{{conv: transcript.Conversation{SessionID: "s"}}}, "", nil)
 	m.width, m.height = 100, 30
-	m.upgrade = &selfupdate.Upgrader{InstallFunc: func(_ string, step func(string)) (string, error) {
+	m.upgrade = &selfupdate.Upgrader{InstallFunc: func(_ string, step func(string), _ func() bool) (string, error) {
 		step("brew upgrade")
 		upgraded = true
 		return "/bin/ccs", nil
@@ -64,7 +64,7 @@ func TestUpdatePopupLaterAndFailure(t *testing.T) {
 	defer func(v string) { state.Version = v }(state.Version)
 	state.Version = "0.24.1"
 	m := initialModel(nil, "", nil)
-	m.upgrade = &selfupdate.Upgrader{InstallFunc: func(string, func(string)) (string, error) { return "", fmt.Errorf("network down") }}
+	m.upgrade = &selfupdate.Upgrader{InstallFunc: func(string, func(string), func() bool) (string, error) { return "", fmt.Errorf("network down") }}
 
 	res, _ := m.Update(latestMsg{tag: "v0.25.0"})
 	m = res.(model)
@@ -122,7 +122,7 @@ func TestUpdatePopupWaitsBehindPrompts(t *testing.T) {
 	state.Version = "0.27.1"
 	m := initialModel([]listItem{{conv: transcript.Conversation{SessionID: "s", Title: "old"}}}, "", nil)
 	m.width, m.height = 100, 30
-	m.upgrade = &selfupdate.Upgrader{InstallFunc: func(string, func(string)) (string, error) { return "", nil }}
+	m.upgrade = &selfupdate.Upgrader{InstallFunc: func(string, func(string), func() bool) (string, error) { return "", nil }}
 	m.renaming = true
 	m.renameInput = textinput.New()
 	m.renameInput.Focus()
@@ -213,7 +213,7 @@ func TestFailedUpdatePopupPointsAtLog(t *testing.T) {
 	m := initialModel(nil, "", nil)
 	m.width, m.height = 120, 30
 	m.updateTo, m.updateErr, m.updateOpen = "v9.9.9", "brew upgrade: curl: (35) Recv failure", true
-	m.upgrade = &selfupdate.Upgrader{InstallFunc: func(string, func(string)) (string, error) { return "", nil }}
+	m.upgrade = &selfupdate.Upgrader{InstallFunc: func(string, func(string), func() bool) (string, error) { return "", nil }}
 	if !strings.Contains(m.View(), state.UpdateLogPath) {
 		t.Error("a failed update should point at the update log")
 	}
@@ -224,7 +224,7 @@ func TestUpdatePopupOverlaysEveryScreen(t *testing.T) {
 	state.Version = "0.36.0"
 	m := initialModel(buildItems([]transcript.Conversation{{SessionID: "s", Title: "Some session", Messages: []transcript.Message{{Role: "user", Text: "x"}}}}), "", nil)
 	m.width, m.height = 140, 40
-	m.upgrade = &selfupdate.Upgrader{InstallFunc: func(string, func(string)) (string, error) { return "", nil }}
+	m.upgrade = &selfupdate.Upgrader{InstallFunc: func(string, func(string), func() bool) (string, error) { return "", nil }}
 	res, _ := m.Update(latestMsg{tag: "v0.37.0"})
 	m = res.(model)
 	strip := regexp.MustCompile("\033\\[[0-9;]*m")
@@ -432,13 +432,14 @@ func TestChangelogWidthSteady(t *testing.T) {
 }
 
 func TestAutoUpdateInstallsWhileAway(t *testing.T) {
+	savedAutomaticUpdates(t, true)
 	defer func(v string) { state.Version = v }(state.Version)
 	state.Version = "0.24.1"
 	installs := 0
 	m := initialModel([]listItem{{conv: transcript.Conversation{SessionID: "s"}}}, "", nil)
 	m.width, m.height = 100, 30
 	m.autoUpdate = true
-	m.upgrade = &selfupdate.Upgrader{InstallFunc: func(string, func(string)) (string, error) { installs++; return "/bin/ccs", nil }}
+	m.upgrade = &selfupdate.Upgrader{InstallFunc: func(string, func(string), func() bool) (string, error) { installs++; return "/bin/ccs", nil }}
 
 	res, cmd := m.Update(latestMsg{tag: "v0.25.0"})
 	m = res.(model)
@@ -474,6 +475,7 @@ func TestAutoUpdateInstallsWhileAway(t *testing.T) {
 // update while you're away): the header says so and when it tries again,
 // it retries after autoRetryDelay, and a newer release goes at once.
 func TestAutoUpdateFailureRetries(t *testing.T) {
+	savedAutomaticUpdates(t, true)
 	defer func(v string) { state.Version = v }(state.Version)
 	state.Version = "0.24.1"
 	fail := true
@@ -481,7 +483,7 @@ func TestAutoUpdateFailureRetries(t *testing.T) {
 	m := initialModel([]listItem{{conv: transcript.Conversation{SessionID: "s"}}}, "", nil)
 	m.width, m.height = 160, 30
 	m.autoUpdate, m.blurred = true, true
-	m.upgrade = &selfupdate.Upgrader{InstallFunc: func(tag string, _ func(string)) (string, error) {
+	m.upgrade = &selfupdate.Upgrader{InstallFunc: func(tag string, _ func(string), _ func() bool) (string, error) {
 		tried = append(tried, tag)
 		if fail {
 			return "", fmt.Errorf("network down")
@@ -632,7 +634,7 @@ func TestInstalledVersionOffered(t *testing.T) {
 	m := initialModel([]listItem{{conv: transcript.Conversation{SessionID: "s"}}}, "", nil)
 	m.width, m.height = 120, 30
 	installs := 0
-	m.upgrade = &selfupdate.Upgrader{InstallFunc: func(string, func(string)) (string, error) { installs++; return "/bin/ccs", nil }}
+	m.upgrade = &selfupdate.Upgrader{InstallFunc: func(string, func(string), func() bool) (string, error) { installs++; return "/bin/ccs", nil }}
 	res, _ := m.Update(latestMsg{tag: "v0.25.0", installed: "0.25.0", path: "/brew/bin/ccs"})
 	m = res.(model)
 	if v := strip2(m.View()); !m.updateOpen || !strings.Contains(v, "ccs v0.25.0 is installed (this one is v0.24.1)") {
@@ -653,7 +655,7 @@ func TestUpdateNowKey(t *testing.T) {
 	m.width, m.height = 120, 30
 	m.lastKeyAt = time.Now()
 	installs := 0
-	m.upgrade = &selfupdate.Upgrader{InstallFunc: func(string, func(string)) (string, error) { installs++; return "/bin/ccs", nil }}
+	m.upgrade = &selfupdate.Upgrader{InstallFunc: func(string, func(string), func() bool) (string, error) { installs++; return "/bin/ccs", nil }}
 	m.checkLatest = func() (string, error) { return "v0.24.1", nil }
 	m, cmd := chordT(m, "n")
 	if cmd == nil {
@@ -725,6 +727,7 @@ func TestUpdatedPopupAfterRestart(t *testing.T) {
 }
 
 func TestAutoUpdateToggle(t *testing.T) {
+	savedAutomaticUpdates(t, true)
 	m := initialModel([]listItem{{conv: transcript.Conversation{SessionID: "s"}}}, "", nil)
 	m.autoUpdate = true
 	m, _ = chordT(m, "i")
@@ -803,13 +806,15 @@ func TestAutoUpdateOptIn(t *testing.T) {
 			t.Errorf("%s: auto-update %v, want %v", c.name, got, c.want)
 		}
 	}
-	on := true
-	saveSettings(settings{AutoUpdate: &on})
+	if err := state.SetPreference("auto_update", true); err != nil {
+		t.Fatal(err)
+	}
 	if b, _ := os.ReadFile(state.SettingsPath); !strings.Contains(string(b), `"auto_update":true`) {
 		t.Errorf("the choice is saved explicitly: %s", b)
 	}
-	off := false
-	saveSettings(settings{AutoUpdate: &off})
+	if err := state.SetPreference("auto_update", false); err != nil {
+		t.Fatal(err)
+	}
 	if b, _ := os.ReadFile(state.SettingsPath); !strings.Contains(string(b), `"auto_update":false`) {
 		t.Errorf("off is saved too, so it isn't read as an older install: %s", b)
 	}

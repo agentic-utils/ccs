@@ -27,25 +27,27 @@ func RemoteControl() bool {
 // SetRemoteControl writes RemoteControlKey into settings.json, keeping every
 // other key as it is.
 func SetRemoteControl(on bool) error {
-	var raw map[string]json.RawMessage
-	if b, err := os.ReadFile(SettingsPath); err == nil {
-		if err := json.Unmarshal(b, &raw); err != nil {
-			return fmt.Errorf("decode %s: %w", SettingsPath, err)
+	return WithSettingsLock(func() error {
+		var raw map[string]json.RawMessage
+		if b, err := os.ReadFile(SettingsPath); err == nil {
+			if err := json.Unmarshal(b, &raw); err != nil {
+				return fmt.Errorf("decode %s: %w", SettingsPath, err)
+			}
+			if raw == nil {
+				return fmt.Errorf("decode %s: expected a JSON object, got null", SettingsPath)
+			}
+		} else if !os.IsNotExist(err) {
+			return err
+		} else {
+			raw = NewSettings()
 		}
-		if raw == nil {
-			return fmt.Errorf("decode %s: expected a JSON object, got null", SettingsPath)
+		raw[RemoteControlKey], _ = json.Marshal(on)
+		data, err := json.Marshal(raw)
+		if err != nil {
+			return err
 		}
-	} else if !os.IsNotExist(err) {
-		return err
-	} else {
-		raw = NewSettings()
-	}
-	raw[RemoteControlKey], _ = json.Marshal(on)
-	data, err := json.Marshal(raw)
-	if err != nil {
-		return err
-	}
-	return ReplaceRecord(SettingsPath, data, &map[string]json.RawMessage{})
+		return ReplaceRecord(SettingsPath, data, &map[string]json.RawMessage{})
+	})
 }
 
 // RemoteControlArgs are the claude flags that turn Remote Control on under

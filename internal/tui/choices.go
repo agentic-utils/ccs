@@ -75,6 +75,12 @@ func (m model) choiceKey(r preference, k string) (tea.Model, tea.Cmd) {
 		p.pick = o.count - 1
 	case "enter":
 		p.choosing = false
+		// The disk setting can change while the chooser is open. Honour
+		// the value the user explicitly picked, even if it looks unchanged.
+		if r.id == "auto_update" {
+			cmd := m.setAutoUpdate(o.at(p.pick).value == "on")
+			return m, cmd
+		}
 		if p.pick == o.current {
 			return m, nil
 		}

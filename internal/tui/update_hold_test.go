@@ -46,7 +46,7 @@ func updateModel(t *testing.T, installs *int) model {
 	t.Helper()
 	m := initialModel([]listItem{{conv: transcript.Conversation{SessionID: "s"}}}, "", nil)
 	m.width, m.height = 100, 30
-	m.upgrade = &selfupdate.Upgrader{InstallFunc: func(string, func(string)) (string, error) { *installs++; return "/bin/ccs", nil }}
+	m.upgrade = &selfupdate.Upgrader{InstallFunc: func(string, func(string), func() bool) (string, error) { *installs++; return "/bin/ccs", nil }}
 	res, _ := m.Update(latestMsg{tag: "v0.25.0"})
 	return res.(model)
 }

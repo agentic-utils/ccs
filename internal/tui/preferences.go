@@ -2,7 +2,6 @@ package tui
 
 import (
 	"cmp"
-	"encoding/json"
 	"slices"
 	"strings"
 
@@ -247,17 +246,5 @@ func (m model) preferenceKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func setPreference(id string, value any) error {
-	var raw map[string]json.RawMessage
-	if err := state.ReadRecord(state.SettingsPath, &raw); state.Unreadable(err) {
-		return err
-	}
-	if raw == nil {
-		raw = state.NewSettings()
-	}
-	raw[id], _ = json.Marshal(value)
-	data, err := json.Marshal(raw)
-	if err != nil {
-		return err
-	}
-	return state.ReplaceRecord(state.SettingsPath, data, &map[string]json.RawMessage{})
+	return state.SetPreference(id, value)
 }

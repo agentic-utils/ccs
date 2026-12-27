@@ -83,7 +83,7 @@ func TestUpgraderInstallWaitsForPrepare(t *testing.T) {
 	log := func(s string) { mu.Lock(); order = append(order, s); mu.Unlock() }
 	u := &Upgrader{
 		prepare:     func(string) error { <-release; log("prepared"); return nil },
-		InstallFunc: func(string, func(string)) (string, error) { log("installed"); return "", nil },
+		InstallFunc: func(string, func(string), func() bool) (string, error) { log("installed"); return "", nil },
 	}
 	u.Prepare("v1")
 	u.Prepare("v1") // second call is a no-op
@@ -103,7 +103,7 @@ func TestInstallLogsEachStepAsItStarts(t *testing.T) {
 	state.UpdateLogPath = filepath.Join(t.TempDir(), "update.log")
 	defer func() { state.UpdateLogPath = old }()
 	var shown []string
-	u := &Upgrader{InstallFunc: func(_ string, step func(string)) (string, error) {
+	u := &Upgrader{InstallFunc: func(_ string, step func(string), _ func() bool) (string, error) {
 		step("refreshing tap")
 		step("brew upgrade")
 		return "", nil
@@ -559,5 +559,67 @@ func TestLatestReleaseFallsBackPastBadAddress(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(state.UpdateLogPath); len(b) > 0 {
 		t.Errorf("the check logs no connections: %s", b)
+	}
+}
+
+func TestInstallWhenOptOutDuringPreparation(t *testing.T) {
+	done := make(chan struct{})
+	const tag = "v9.9.9"
+	u := &Upgrader{Pending: map[string]chan struct{}{tag: done}, InstallFunc: func(string, func(string), func() bool) (string, error) {
+		t.Fatal("started install after opt-out")
+		return "", nil
+	}}
+	on := true
+	path, err := u.InstallWhen(tag, func(s string) {
+		if s == "finishing download" {
+			on = false
+			close(done)
+		}
+	}, func() bool { return on })
+	if path != "" || !errors.Is(err, ErrInstallCancelled) {
+		t.Fatalf("installed %q, err %v", path, err)
+	}
+}
+
+func TestInstallWhenOptOutBeforeReplacement(t *testing.T) {
+	exe := filepath.Join(t.TempDir(), "ccs")
+	if err := os.WriteFile(exe, []byte("installed"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	fakeRelease(t, "v9.9.9", []byte("new binary"), false)
+	on := true
+	path, err := ChooseUpgrader(exe).InstallWhen("v9.9.9", func(s string) {
+		if s == "installing" {
+			on = false
+		}
+	}, func() bool { return on })
+	if on || path != "" || !errors.Is(err, ErrInstallCancelled) {
+		t.Fatalf("installed %q, err %v", path, err)
+	}
+	if b, err := os.ReadFile(exe); err != nil || string(b) != "installed" {
+		t.Fatalf("found %q, err %v", b, err)
+	}
+}
+
+func TestInstallWhenOptOutAtRename(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "ccs")
+	if err := os.WriteFile(exe, []byte("old"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	err := installBinary(exe, []byte("new"), func() bool {
+		if entries, e := os.ReadDir(dir); e != nil || len(entries) != 2 {
+			t.Fatalf("expected temporary binary, %v %v", entries, e)
+		}
+		return false
+	})
+	if !errors.Is(err, ErrInstallCancelled) {
+		t.Fatal(err)
+	}
+	if b, e := os.ReadFile(exe); e != nil || string(b) != "old" {
+		t.Fatalf("changed installed binary %q %v", b, e)
+	}
+	if entries, e := os.ReadDir(dir); e != nil || len(entries) != 1 {
+		t.Errorf("left temporary binary, %v %v", entries, e)
 	}
 }

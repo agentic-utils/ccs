@@ -3086,7 +3086,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if newer && !selfupdate.NewerVersion(m.updateTo, msg.tag) {
 			m.updateTo = msg.tag
 		}
-		if m.autoUpdate && m.upgrade != nil {
+		if m.automaticUpdates() && m.upgrade != nil {
 			// No offer: prepared now, installed (or restarted into) once you're away.
 			if newer {
 				m.upgrade.Prepare(msg.tag)
@@ -3143,7 +3143,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case autoUpdateTickMsg:
 		m.autoTickArmed = false
-		if m.updating || !m.autoUpdate || m.upgrade == nil || (m.updateTo == "" && m.restartReady == "") {
+		if m.updating || !m.automaticUpdates() || m.upgrade == nil || (m.updateTo == "" && m.restartReady == "") {
 			return m, nil // nothing to install on its own now; armAutoTick starts it again
 		}
 		ready := m.readyNow()
@@ -3184,6 +3184,15 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.progress != nil {
 			state.LogUpdate("install %s: %v in %s", m.updateTo, state.ErrOrOK(msg.err), time.Since(m.progress.started).Round(time.Millisecond))
 		}
+		if m.autoInstalling && (!m.automaticUpdates() || errors.Is(msg.err, selfupdate.ErrInstallCancelled)) {
+			// An install already committed can still finish after an opt-out.
+			// Keep it ready for a manual restart. Never take the manual quit path.
+			m.autoInstalling = false
+			if msg.err == nil {
+				m.restartReady, m.readyTag = msg.path, m.updateTo
+			}
+			return m, nil
+		}
 		if msg.err != nil && m.autoInstalling {
 			// No popup: the header says it failed and when it tries again,
 			// and a newer release goes at once.
@@ -3210,10 +3219,6 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// work. Apply the same restart policy as the tick that started it.
 		if m.autoInstalling {
 			m.restartReady, m.readyTag = msg.path, m.updateTo
-			if !m.autoUpdate {
-				m.autoInstalling = false
-				return m, nil
-			}
 			if why := m.waitReason(); why != "" {
 				state.LogActivity("update ready: waiting for %s", why)
 				m.updateWaitWhy = why
@@ -4002,7 +4007,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.updateOpen = false
 					return m, nil
 				}
-				m.updateOpen = false
+				m.updateOpen, m.autoInstalling = false, false
 				if m.readyNow() { // installed already: just restart into it
 					return m.restartIntoReady()
 				}
@@ -6067,12 +6072,23 @@ func (m model) settings() settings {
 func loadSettings() settings {
 	// Missing, blank and null leave s nil. A type error can leave it
 	// partially populated, even with auto_update set to true.
-	var s *settings
+	var s *struct {
+		settings
+		Choice json.RawMessage `json:"auto_update"`
+	}
 	if err := state.ReadRecord(state.SettingsPath, &s); err != nil || s == nil {
 		return settings{}
 	}
+	// Only a missing field can mean an older installation. Explicit
+	// null decodes into false and must never enable automatic updates.
+	if s.Choice != nil {
+		s.AutoUpdate = new(bool)
+		if err := json.Unmarshal(s.Choice, s.AutoUpdate); err != nil {
+			return settings{}
+		}
+	}
 	s.found = true
-	return *s
+	return s.settings
 }
 
 // foreignSettings are the keys of settings.json something other than the
@@ -6111,8 +6127,16 @@ func mergeSettings(s settings) []byte {
 // saveSettings writes them atomically. A failure only means the next start
 // opens in the default view, so it's only logged.
 func saveSettings(s settings) {
-	data := mergeSettings(s)
-	state.ReplaceRecord(state.SettingsPath, data, &map[string]json.RawMessage{})
+	err := state.WithSettingsLock(func() error {
+		// Only setAutoUpdate may change this choice. A second window can
+		// have turned it off since this window opened.
+		auto := loadSettings().autoUpdateOn()
+		s.AutoUpdate = &auto
+		return state.ReplaceRecord(state.SettingsPath, mergeSettings(s), &map[string]json.RawMessage{})
+	})
+	if err != nil {
+		state.LogActivity("saving preferences: %v", err)
+	}
 }
 
 // refreshNow (^R) does now what the minute's ticks do: rescans the sessions,
@@ -6249,10 +6273,23 @@ func (m *model) note(msg string) {
 	m.errorMsg, m.noteMsg = msg, msg
 }
 
-func (m *model) changeAutoUpdate() tea.Cmd {
+func (m *model) changeAutoUpdate() tea.Cmd { return m.setAutoUpdate(!m.autoUpdate) }
+
+func (m *model) setAutoUpdate(on bool) tea.Cmd {
 	stats.Record("tui.auto_update", stats.Key)
-	m.helpOpen, m.autoUpdate = false, !m.autoUpdate
-	saveSettings(m.settings())
+	err := state.SetPreference("auto_update", on)
+	if err == nil && on && !loadSettings().autoUpdateOn() {
+		err = errors.New("Automatic updates stayed off. Check settings.json for invalid values.")
+	}
+	if err != nil {
+		if m.prefs != nil {
+			m.preferenceError(err)
+		} else {
+			m.errorMsg = err.Error()
+		}
+		return nil
+	}
+	m.helpOpen, m.autoUpdate = false, on
 	if !m.autoUpdate {
 		m.note("Automatic updates off: new versions are offered instead (change this in ^T C settings)")
 		return nil

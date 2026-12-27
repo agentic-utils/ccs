@@ -550,6 +550,17 @@ func (m model) changelogBlock() string {
 	return strings.Join(out, "\n") + more
 }
 
+// A window can withdraw its own permission on any automatic step.
+// Only an explicit local choice turns automatic updates on here.
+func (m *model) automaticUpdates() bool {
+	if m.autoUpdate && !loadSettings().autoUpdateOn() {
+		m.autoUpdate = false
+		m.updateWaitWhy, m.autoFailTag, m.autoFailErr = "", "", ""
+		m.autoFails, m.autoRetryAt = 0, time.Time{}
+	}
+	return m.autoUpdate
+}
+
 // autoUpdateTickMsg checks whether you're away, so a prepared update can
 // install without interrupting you.
 type autoUpdateTickMsg struct{}
@@ -630,9 +641,9 @@ func (m *model) startInstall() tea.Cmd {
 	m.updating = true
 	m.updateErr = ""
 	m.progress = &updateProgress{step: "starting", started: time.Now()}
-	upgrade, tag, progress := m.upgrade, m.updateTo, m.progress
+	upgrade, tag, progress, automatic := m.upgrade, m.updateTo, m.progress, m.autoInstalling
 	return tea.Batch(func() tea.Msg {
-		path, err := upgrade.Install(tag, progress.set)
+		path, err := upgrade.InstallWhen(tag, progress.set, func() bool { return !automatic || loadSettings().autoUpdateOn() })
 		return upgradeDoneMsg{path, err}
 	}, updatingTick())
 }

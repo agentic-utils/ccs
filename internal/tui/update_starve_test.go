@@ -15,6 +15,7 @@ import (
 // away, installing to /bin/ccs.
 func autoModel(t *testing.T, installs *int) model {
 	t.Helper()
+	savedAutomaticUpdates(t, true)
 	m := updateModel(t, installs)
 	m.autoUpdate, m.blurred, m.updateOpen = true, true, false
 	return m

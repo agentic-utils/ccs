@@ -28,7 +28,8 @@ type codexDelivery struct {
 	pid            int       // process the message was addressed to
 	procStart      string    // distinguish a later reuse of that pid
 	finished       bool
-	earlyInput     bool // an exact receipt arrived before the transport returned
+	earlyInput     bool            // an exact receipt arrived before the transport returned
+	correction     *backCorrection // ^X B awaiting this receipt
 }
 
 // The transport carries the complete draft through a possible refusal.
@@ -188,6 +189,9 @@ func (m *model) retireCodexSends(id string, pids map[string]int) {
 	seen := map[int]bool{}
 	for _, d := range q {
 		if d.pid > 0 && d.procStart != "" && d.pid == pids[id] && p.PID == d.pid && !p.Unverified && p.Start != "" && p.Start != d.procStart {
+			if d.correction != nil {
+				delete(m.backWaiting, d.correction.old.ID)
+			}
 			continue // the same pid now belongs to a later process
 		}
 		if d.pid <= 0 || d.pid == pids[id] {
@@ -201,6 +205,8 @@ func (m *model) retireCodexSends(id string, pids map[string]int) {
 		}
 		if alive {
 			kept = append(kept, d)
+		} else if d.correction != nil {
+			delete(m.backWaiting, d.correction.old.ID)
 		}
 	}
 	n := len(q) - len(kept)
@@ -241,6 +247,9 @@ func (m *model) checkCodexDelivered(c transcript.Conversation) {
 		d := q[i]
 		if d.earlyInput {
 			if d.finished {
+				if d.correction != nil {
+					d.correction.arrived = true
+				}
 				delivered, exact = d, true
 			} else {
 				kept = append(kept, d)
@@ -261,6 +270,9 @@ func (m *model) checkCodexDelivered(c transcript.Conversation) {
 			continue
 		}
 		if found {
+			if d.correction != nil {
+				d.correction.arrived = true
+			}
 			delivered, exact = d, !joined
 			continue
 		}

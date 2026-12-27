@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/decisions"
+	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/stats"
 	"github.com/agentic-utils/ccs/internal/transcript"
@@ -35,6 +36,44 @@ type backDoneMsg struct {
 	note           string
 	err            error // of the sending
 	saveErr        error // sent, but not kept
+	uncertain      *backCorrection
+}
+
+// An uncertain send remains attached to the same Codex attempt until
+// its input arrives or the process exits. Only the UI changes these flags.
+type backCorrection struct {
+	old             decisions.Decision
+	to              decisions.Recipient
+	words, name     string
+	arrived, saving bool
+}
+
+type backSavedMsg struct {
+	id, name string
+	err      error
+	read     decisionsMsg
+}
+
+// A live tick can confirm several messages, even on other screens.
+// Save outside Update and keep the resend guard through the write.
+func (m *model) backSaveCmd() tea.Cmd {
+	if len(m.backWaiting) == 0 {
+		return nil
+	}
+	var work []tea.Cmd
+	for id, c := range m.backWaiting {
+		if !c.arrived || c.saving {
+			continue
+		}
+		c.saving = true
+		correction, read := *c, m.decisionsCmd()
+		work = append(work, func() tea.Msg {
+			err := decisions.SendBack(correction.old, correction.to, correction.words, time.Now())
+			fresh, _ := read().(decisionsMsg)
+			return backSavedMsg{id, correction.name, err, fresh}
+		})
+	}
+	return tea.Batch(work...)
 }
 
 // deliverBack sends as the message box does, as the user; stubbed in tests.
@@ -44,6 +83,12 @@ var deliverBack = deliverTo
 func (m *model) startBack(d decisions.Decision) string {
 	if d.ChangedBy != "" {
 		return "this one was changed already: send back the newer one"
+	}
+	if c := m.backWaiting[d.ID]; c != nil {
+		if c.arrived {
+			return "delivered to " + c.name + " · saving your decision"
+		}
+		return "waiting for delivery to " + c.name + " · check its tab"
 	}
 	to := m.backTo(d)
 	if to == "" {
@@ -185,6 +230,8 @@ func (m *model) sendItBack() tea.Cmd {
 		}()
 		if done.note, done.err = deliverBack(conv.Kind, target, id, name, wire); done.err == nil {
 			done.saveErr = decisions.SendBack(d, to, words, time.Now())
+		} else if conv.Kind == transcript.KindCodex && (errors.Is(done.err, sessions.ErrQueueUnconfirmed) || errors.Is(done.err, sessions.ErrTypingUnconfirmed)) {
+			done.uncertain = &backCorrection{old: d, to: to, words: words, name: name}
 		}
 		return done
 	}
@@ -193,6 +240,18 @@ func (m *model) sendItBack() tea.Cmd {
 // applyBack shows how it went: sent, on whatever it was sent from; not
 // sent, in the popup, with what they typed still there.
 func (m model) applyBack(msg backDoneMsg) (tea.Model, tea.Cmd) {
+	// Attach before sendDoneMsg consumes a receipt that beat the command.
+	if c, q := msg.uncertain, m.codexPending[msg.id]; c != nil && len(q) > 0 && !q[len(q)-1].finished {
+		if m.backWaiting == nil {
+			m.backWaiting = make(map[string]*backCorrection)
+		}
+		m.backWaiting[c.old.ID] = c
+		q[len(q)-1].correction = c
+		if m.back != nil && m.back.d.ID == c.old.ID {
+			m.back = nil
+			m.backNote = "delivery to " + msg.name + " unconfirmed · waiting for receipt"
+		}
+	}
 	res, cmd := m.Update(sendDoneMsg{id: msg.id, note: msg.note, err: msg.err, text: msg.wire, keepDraft: true}) // its message box follows the delivery
 	m = res.(model)
 	if m.back == nil {
@@ -205,12 +264,16 @@ func (m model) applyBack(msg backDoneMsg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 	m.back = nil
-	m.backNote = "sent to " + msg.name + ", and saved as your decision"
-	if msg.saveErr != nil {
-		m.backNote = "sent to " + msg.name + ", but not saved: " + transcript.CleanText(msg.saveErr.Error())
-	}
-	state.LogActivity("decisions: one sent back to %s (saved: %v)", msg.name, msg.saveErr == nil)
+	m.noteCorrection(msg.name, msg.saveErr)
 	return m, tea.Batch(cmd, m.decisionsCmd())
+}
+
+func (m *model) noteCorrection(name string, err error) {
+	m.backNote = "sent to " + name + ", and saved as your decision"
+	if err != nil {
+		m.backNote = "sent to " + name + ", but not saved: " + transcript.CleanText(err.Error())
+	}
+	state.LogActivity("decisions: one sent back to %s (saved: %v)", name, err == nil)
 }
 
 // backPopup is the popup: the decision, the box, who gets it and the

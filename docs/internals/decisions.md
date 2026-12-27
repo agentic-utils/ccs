@@ -76,7 +76,8 @@ read_before: changing what ccs records as a decision, how it is read from transc
 - `backTo` picks who: the session that decided if it runs (by id, else by name after a /clear), else the nearest running session above it, else the orchestrator, else nobody and nothing opens.
 - It is worked out again on Enter. If it changed while they typed, the popup shows the new one and waits for another Enter.
 - `deliverBack` is the message box's own path, so it is typed or sent as the user, and the session's message box follows the delivery.
-- Only a send that worked is saved (`decisions.SendBack`): the user's decision, in their words, under the session it went to (`Recipient`), with the old options and `Replaces`. The old one stays, with `ChangedBy`. A failed send keeps their words in the popup.
+- Only a send that worked is saved (`decisions.SendBack`): the user's decision, in their words, under the session it went to (`Recipient`), with the old options and `Replaces`. The old one stays, with `ChangedBy`. A refused send keeps their words in the popup.
+- If a Codex queue or typing attempt times out, the popup closes and the same decision cannot be sent again while delivery is uncertain. A matching fresh input, even one seen before the command returned, triggers one save off the UI thread. If that process exits first, ccs releases the hold.
 - A decision that was changed already can't be sent back: the newer one can.
 
 ## Secrets

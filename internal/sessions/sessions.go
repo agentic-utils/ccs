@@ -2652,6 +2652,21 @@ var ErrUnsent = errors.New("not sent")
 // replyTo gives a return address for receipts (only a process that serves
 // them should ask for them).
 func SendEnvelope(path, token, sender, note, text string, replyTo bool) (string, error) {
+	return sendEnvelope(path, token, sender, note, text, replyTo, "", NewMessageID())
+}
+
+// SendWithReceipt uses the ID the caller reserved for the outgoing draft.
+// Register before writing, since an acknowledgement can beat CloseWrite.
+func SendWithReceipt(path, token, sender, note, text, sessionID, msgID string) error {
+	if msgID == "" {
+		_, err := SendEnvelope(path, token, sender, note, text, false)
+		return err
+	}
+	_, err := sendEnvelope(path, token, sender, note, text, true, sessionID, msgID)
+	return err
+}
+
+func sendEnvelope(path, token, sender, note, text string, replyTo bool, sessionID, msgID string) (string, error) {
 	conn, err := net.DialTimeout("unix", path, 2*time.Second)
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", ErrNotConnected, err)
@@ -2664,7 +2679,6 @@ func SendEnvelope(path, token, sender, note, text string, replyTo bool) (string,
 		out.Write(append(line, '\n'))
 	}
 	body := strings.ReplaceAll(text, "</cross-session-message>", "</ cross-session-message>")
-	msgID := newUUID()
 	msg := map[string]any{
 		"type":    "user",
 		"message": map[string]string{"role": "user", "content": "<cross-session-message from-name=\"" + sender + "\">\n" + note + body + "\n</cross-session-message>"},
@@ -2676,6 +2690,9 @@ func SendEnvelope(path, token, sender, note, text string, replyTo bool) (string,
 	if replyTo {
 		if inbox := receiptInbox(filepath.Dir(path)); inbox != "" {
 			msg["from"] = "uds:" + inbox
+			if sessionID != "" {
+				SentMsgs.Store(msgID, sessionID)
+			}
 		}
 	}
 	line, _ := json.Marshal(msg)
@@ -2698,12 +2715,13 @@ func SendEnvelope(path, token, sender, note, text string, replyTo bool) (string,
 // own socket folder, and checks the listener is the process that sent.
 var (
 	inboxMu    sync.Mutex
-	inboxes    = map[string]net.Listener{} // socket folder -> ccs's listener there
-	SentMsgs   sync.Map                    // msg_id -> SessionID
-	ReceiptsCh = make(chan ReceiptMsg, 16)
+	inboxes    = map[string]net.Listener{}  // socket folder -> ccs's listener there
+	SentMsgs   sync.Map                     // msg_id -> SessionID
+	ReceiptsCh = make(chan ReceiptMsg, 128) // one grouped drop can settle all tracked sends
 )
 
 type ReceiptMsg struct {
+	MsgID              string // the exact outgoing message, even for identical drafts
 	ID, Status, Reason string // id is the SessionID the message went to
 }
 
@@ -2757,7 +2775,7 @@ func serveReceipts(l net.Listener) {
 			sc := bufio.NewScanner(conn)
 			sc.Buffer(make([]byte, 64<<10), 1<<20)
 			for sc.Scan() {
-				if r, ok := ParseReceipt(sc.Bytes()); ok {
+				for _, r := range parseReceipts(sc.Bytes()) {
 					select {
 					case ReceiptsCh <- r:
 					default: // nobody's reading fast enough; the heuristic still covers it
@@ -2771,6 +2789,16 @@ func serveReceipts(l net.Listener) {
 // ParseReceipt reads one line sent to ccs's inbox; anything but a receipt
 // for a message ccs sent (an auth line, a reply, an idle notice) is ignored.
 func ParseReceipt(line []byte) (ReceiptMsg, bool) {
+	receipts := parseReceipts(line)
+	if len(receipts) == 0 {
+		return ReceiptMsg{}, false
+	}
+	return receipts[0], true
+}
+
+// One dropped notice can name a whole batch. Only a dropped notice
+// describes more than its own message.
+func parseReceipts(line []byte) []ReceiptMsg {
 	var r struct {
 		Type, Action, Status, Reason string
 		StatusDetail                 string   `json:"status_detail"`
@@ -2779,7 +2807,7 @@ func ParseReceipt(line []byte) (ReceiptMsg, bool) {
 		DroppedMsgIDs                []string `json:"dropped_msg_ids"`
 	}
 	if json.Unmarshal(line, &r) != nil || r.Type != "control" || r.Action != "peer_message_status" {
-		return ReceiptMsg{}, false
+		return nil
 	}
 	if r.Status == "expired" && r.StatusDetail == "refused" {
 		r.Status = "refused"
@@ -2787,12 +2815,25 @@ func ParseReceipt(line []byte) (ReceiptMsg, bool) {
 	if r.Status == "dropped" && r.DropReason != "" {
 		r.Reason = r.DropReason
 	}
+	switch r.Status {
+	case "denied", "expired", "refused", "held", "delivered":
+		r.DroppedMsgIDs = nil
+	case "dropped":
+	default:
+		return nil
+	}
+	var receipts []ReceiptMsg
+	seen := map[string]bool{}
 	for _, id := range append([]string{r.OrigMsgID}, r.DroppedMsgIDs...) {
-		if sid, ok := SentMsgs.Load(id); ok && id != "" {
-			return ReceiptMsg{ID: sid.(string), Status: r.Status, Reason: r.Reason}, true
+		if seen[id] || id == "" {
+			continue
+		}
+		seen[id] = true
+		if sid, ok := SentMsgs.Load(id); ok {
+			receipts = append(receipts, ReceiptMsg{ID: sid.(string), MsgID: id, Status: r.Status, Reason: transcript.CleanText(r.Reason)})
 		}
 	}
-	return ReceiptMsg{}, false
+	return receipts
 }
 
 // CloseInboxes stops ccs's receipt sockets and removes their files.
@@ -2829,7 +2870,8 @@ func PeerToken(pid int, socket string) string {
 	return ""
 }
 
-func newUUID() string {
+// NewMessageID identifies one outgoing envelope independently of its text.
+func NewMessageID() string {
 	var b [16]byte
 	rand.Read(b[:])
 	b[6] = b[6]&0x0f | 0x40

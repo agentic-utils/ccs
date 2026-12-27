@@ -77,7 +77,11 @@ func (m *model) backSaveCmd() tea.Cmd {
 }
 
 // deliverBack sends as the message box does, as the user; stubbed in tests.
-var deliverBack = deliverTo
+// Decision corrections have their own delivery state. A receipt for one
+// must never edit the session's chat status.
+var deliverBack = func(kind string, target sessions.LiveSession, id, name, text string) (string, error) {
+	return deliverTo(kind, target, id, name, text, "")
+}
 
 // startBack opens the popup on d, or says why it can't.
 func (m *model) startBack(d decisions.Decision) string {

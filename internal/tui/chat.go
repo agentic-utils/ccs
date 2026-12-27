@@ -42,6 +42,7 @@ type chatTickResult struct {
 }
 
 type sendDoneMsg struct {
+	msgID  string        // non-empty for a send that may use the message socket
 	images []pastedImage // attachments on the outgoing message
 	id     string
 	note   string
@@ -926,6 +927,8 @@ func (m *model) beginSendWithWire(id, kind, text, wire string) {
 		text = codexPendingPreview(text)
 	}
 	m.pending[id] = text
+	delete(m.latestSocket, id)
+	delete(m.held, id)
 	delete(m.sendNote, id)
 	delete(m.typed, id)
 	delete(m.typedAt, id)
@@ -956,16 +959,17 @@ func (m *model) sendLine(conv transcript.Conversation, draft, payload string) te
 		wire, images = imageDelivery(text, box.images)
 	}
 	m.beginSendWithWire(id, conv.Kind, text, wire)
+	msgID := m.startSocketSend(id, kind)
 	in.SetValue("")
 	return func() (msg tea.Msg) {
 		defer func() {
 			if r := recover(); r != nil {
 				transcript.RecoverWorkerValue(r)
-				msg = sendDoneMsg{id: id, note: "✗ Internal error, logged to " + transcript.WorkerPanicLog(), err: errors.New("panic"), text: draft}
+				msg = sendDoneMsg{id: id, msgID: msgID, note: "✗ Internal error, logged to " + transcript.WorkerPanicLog(), err: errors.New("panic"), text: draft}
 			}
 		}()
-		note, err := deliverTo(kind, target, id, name, wire)
-		return sendDoneMsg{id: id, note: note, err: err, text: draft, images: images}
+		note, err := deliverTo(kind, target, id, name, wire, msgID)
+		return sendDoneMsg{id: id, msgID: msgID, note: note, err: err, text: draft, images: images}
 	}
 }
 
@@ -973,14 +977,14 @@ func (m model) messageTarget(id string) sessions.LiveSession {
 	return sessions.LiveSession{PID: m.livePIDs[id], Start: m.lastScan[id].Start, Unverified: m.unverified[id]}
 }
 
-func deliverTo(kind string, target sessions.LiveSession, id, name, text string) (string, error) {
+func deliverTo(kind string, target sessions.LiveSession, id, name, text, msgID string) (string, error) {
 	switch kind {
 	case transcript.KindCodex:
 		return sessions.DeliverCodexTo(target, id, name, text)
 	case transcript.KindAgy:
 		return sessions.DeliverAgy(target.PID, id, name, text, !target.Unverified)
 	}
-	return deliverMessage(target.PID, id, name, text, !target.Unverified)
+	return deliverMessage(target.PID, id, name, text, !target.Unverified, msgID)
 }
 
 // deliverMessage sends text to a live Claude Code session: typed into its
@@ -989,7 +993,7 @@ func deliverTo(kind string, target sessions.LiveSession, id, name, text string) 
 // commands, or multi-line/control text). Never both: once typing or the socket
 // attempted delivery, a later error isn't retried the other way.
 // Typing needs a verified pid: keys typed into a recycled one reach a stranger.
-func deliverMessage(pid int, id, name, text string, verified bool) (string, error) {
+func deliverMessage(pid int, id, name, text string, verified bool, msgID string) (string, error) {
 	changed := func(err error) (string, error) {
 		return "✗ Couldn't reach " + name + ": its session has changed", fmt.Errorf("%w: session file: %v", sessions.ErrUnsent, err)
 	}
@@ -1011,10 +1015,7 @@ func deliverMessage(pid int, id, name, text string, verified bool) (string, erro
 		}
 	}
 	if f.Socket != "" {
-		msgID, err := sendViaSocket(f.Socket, sessions.PeerToken(pid, f.Socket), text)
-		if msgID != "" {
-			sessions.SentMsgs.Store(msgID, id) // so a receipt can find the session
-		}
+		err := sendViaSocket(f.Socket, sessions.PeerToken(pid, f.Socket), text, id, msgID)
 		if err == nil {
 			return "✓ Sent to " + name + " via its message socket (as a message from ccs)", nil
 		}
@@ -1038,8 +1039,8 @@ func deliverMessage(pid int, id, name, text string, verified bool) (string, erro
 // sendViaSocket writes one message to a Claude Code session's message
 // socket: newline-delimited JSON, an auth line with the session's peer token
 // first, then the message wrapped so the session sees it came from ccs.
-func sendViaSocket(path, token, text string) (string, error) {
-	return sessions.SendEnvelope(path, token, ccsSender, transcript.CcsNote, text, true)
+func sendViaSocket(path, token, text, id, msgID string) error {
+	return sessions.SendWithReceipt(path, token, ccsSender, transcript.CcsNote, text, id, msgID)
 }
 
 // waitReceipt delivers the next receipt to Update; it blocks, so an idle
@@ -1097,7 +1098,14 @@ func (m *model) checkDelivered(id string) {
 			return
 		}
 		msgs := item.conv.Messages
-		for i := len(msgs) - 1; i >= max(0, len(msgs)-20); i-- {
+		from := 0
+		if a := m.socketSends[m.latestSocket[id]]; a != nil {
+			if m.held[id] {
+				return
+			}
+			from = a.prior
+		}
+		for i := len(msgs) - 1; i >= max(from, len(msgs)-20); i-- {
 			if msgs[i].Role != "user" {
 				continue
 			}
@@ -1120,6 +1128,7 @@ func (m *model) checkDelivered(id string) {
 
 func (m *model) confirmDelivery(conv transcript.Conversation, exact bool) {
 	id := conv.SessionID
+	m.forgetSocket(m.latestSocket[id])
 	delete(m.codexPending, id)
 	delete(m.pending, id)
 	delete(m.sentAt, id)
@@ -1178,6 +1187,27 @@ func sentText(line string) string {
 
 // applyReceipt updates the status line from a session's delivery receipt.
 func (m *model) applyReceipt(r sessions.ReceiptMsg) {
+	a := m.socketSends[r.MsgID]
+	if a == nil || a.session != r.ID {
+		return
+	}
+	if !a.finished {
+		// An early terminal outcome wins even if another held notice follows.
+		if a.early.Status == "" || a.early.Status == "held" {
+			a.early = r
+		}
+		return
+	}
+	current := m.latestSocket[r.ID] == r.MsgID
+	if r.Status != "held" {
+		m.forgetSocket(r.MsgID)
+	}
+	if !current {
+		if r.Status != "held" && r.Status != "delivered" {
+			m.recoverSocketDraft(a)
+		}
+		return
+	}
 	name := r.ID
 	for _, item := range m.items {
 		if item.conv.SessionID == r.ID {
@@ -1195,7 +1225,9 @@ func (m *model) applyReceipt(r sessions.ReceiptMsg) {
 	case "held":
 		m.held[r.ID] = true
 	case "delivered":
-		delete(m.held, r.ID) // approved; the transcript shows it next
+		delete(m.held, r.ID)
+		delete(m.pending, r.ID)
+		m.sendNote[r.ID] = "✓ Delivered to " + name + " (as a message from ccs)"
 	default:
 		why := map[string]string{
 			"denied":  "declined in that session",
@@ -1212,6 +1244,9 @@ func (m *model) applyReceipt(r sessions.ReceiptMsg) {
 		delete(m.held, r.ID)
 		delete(m.pending, r.ID)
 		m.sendNote[r.ID] = "✗ " + name + " didn't take it: " + why
+		if note := m.recoverSocketDraft(a); note != "" {
+			m.sendNote[r.ID] += " · " + note
+		}
 	}
 }
 

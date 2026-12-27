@@ -57,7 +57,8 @@ read_before: changing sending to a session, labels on messages between sessions,
 - the session connects back with `{"type":"control","action":"peer_message_status","status":…,"orig_msg_id":…}` only when a message doesn't go straight in: held (shown as `⏸ held: approve it in <name>`, replacing the 5s guess), then delivered, denied or expired
 - refused (`expired` + `status_detail:"refused"`)
 - or dropped (`drop_reason`, `dropped_msg_ids`).
-- `sessions.SentMsgs` maps msg_id to session
+- `sessions.SendWithReceipt` registers each message ID in `sessions.SentMsgs` before the write. A grouped drop settles each ID once. Only the latest attempt owns the status line. A refusal returns the original typed draft and its attachments to that session without replacing a newer edit. Command results never become drafts.
+- `receipts.go` holds early replies until the transport returns and forgets completed attempts. At most 128 pending socket attempts are kept in memory because straight-through delivery can be silent.
 - `waitReceipt` blocks, so idle frames stay still.
 - The inbox is removed when ccs exits (`sessions.CloseInboxes`), and inboxes of exited ccs processes are reaped (`sessions.reapInboxes`).
 - Replies and idle notices sent to the inbox are ignored.

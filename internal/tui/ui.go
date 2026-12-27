@@ -253,6 +253,8 @@ type model struct {
 	typed        map[string]bool                 // the pending message was typed into its terminal, not sent over the socket
 	typedAt      map[string]time.Time            // when a typed send finished, by SessionID, until it's delivered: a joined line must be no older (joinedTo)
 	held         map[string]bool                 // a receipt said the session is holding the message for approval
+	socketSends  map[string]*socketSend
+	latestSocket map[string]string
 	sending      bool
 	bangQueue    map[string][]queuedBang // "!cmd" lines waiting for their session's menu to clear (run.go, drainBangs)
 	run          *shellRun               //the last ! command run from the message box (run.go)
@@ -3351,6 +3353,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.sentAt[msg.id] = time.Now()
 			delete(m.typed, msg.id)
 		}
+		m.finishSocketSend(msg)
 		m.checkDelivered(msg.id)
 		return m, nil
 

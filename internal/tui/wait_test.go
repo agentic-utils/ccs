@@ -170,7 +170,7 @@ func TestWaitNeverTypesIntoAMenuOrAnUncheckedPid(t *testing.T) {
 	pid := os.Getpid()
 	sessionFileFor(t, `{"sessionId":"live","status":"waiting","messagingSocketPath":"/tmp/ccs-no-such.sock"}`)
 	log := fakeTerminal(t)
-	note, err := deliverMessage(pid, "live", "busy", "no, stop", true)
+	note, err := deliverMessage(pid, "live", "busy", "no, stop", true, "")
 	if got, _ := os.ReadFile(log); err == nil || len(got) != 0 || !strings.Contains(note, "menu") {
 		t.Fatalf("typing into a session on a menu could pick an option: note=%q err=%v typed=%q", note, err, got)
 	}

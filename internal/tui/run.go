@@ -371,6 +371,7 @@ func (m *model) typeSlash(conv transcript.Conversation, text string) tea.Cmd {
 		m.slashRefused[id] = slashRefused{conv, text, m.sendNote[id]}
 		return nil
 	}
+	m.leaveSocketStatus(id)
 	m.sending = true
 	m.chatInput.SetValue("")
 	delete(m.sendNote, id)
@@ -588,6 +589,7 @@ func (m *model) queueBang(conv transcript.Conversation, text string) {
 // dispatchBang types text into conv's terminal off the UI goroutine.
 func (m *model) dispatchBang(conv transcript.Conversation, text string) tea.Cmd {
 	id, name, pid := conv.SessionID, m.sessionName(conv), m.livePIDs[conv.SessionID]
+	m.leaveSocketStatus(id)
 	m.sending = true
 	unverified, kind, path := m.unverified[id], conv.Kind, conv.FilePath
 	return func() (msg tea.Msg) {

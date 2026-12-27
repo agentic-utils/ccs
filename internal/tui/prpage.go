@@ -88,11 +88,37 @@ func (m model) pageParts(width int) *prPageCache {
 	if old := sc.cache; old != nil && old.url != "" && old.url == c.url {
 		before := sc.pageScroll
 		sc.keepPlace(old, c)
-		sc.actCur += sc.pageScroll - before
+		sc.actCur = c.activityCursor(old, sc.actCur, sc.pageScroll-before)
 	}
 	sc.anchor = 0
 	sc.cache = c
 	return c
+}
+
+// The visible top and the selected activity can move independently:
+// expanding a thread above the cursor moves only the latter. Stay on
+// the selected entry even when its body folds down to one line.
+func (c *prPageCache) activityCursor(old *prPageCache, at, shift int) int {
+	id := old.targets[at].id
+	if id == "" {
+		return at + shift
+	}
+	if j := slices.Index(c.ids, id); j >= 0 {
+		if i := stopIndex(old.starts, at); i >= 0 {
+			line := c.starts[j] + at - old.starts[i]
+			if c.targets[line].id == id {
+				return line
+			}
+		}
+		return c.starts[j] // the selected line folded away
+	}
+	// The item disappeared. Leave the cursor on a separator so that a
+	// subsequent resolve cannot silently act on the thread that replaced it.
+	line := min(max(at+shift, 0), len(c.act)-1)
+	for line+1 < len(c.act) && c.targets[line].id != "" {
+		line++
+	}
+	return max(line, 0)
 }
 
 // keepPlace moves the activity's scroll from old's lines to c's, so that the
@@ -364,11 +390,14 @@ func (m model) pageView(width, rows int) prPageView {
 	v.head[len(v.head)-1] = m.descHeading(v, width-1)
 	v.actRows = max(rows-top-1, 0)
 	sc.pageScroll = min(max(sc.pageScroll, 0), max(len(c.act)-v.actRows, 0))
-	v.actAt = sc.pageScroll
-	sc.actCur = max(sc.pageScroll, min(sc.actCur, sc.pageScroll+v.actRows-1, len(c.act)-1))
+	sc.actCur = max(0, min(sc.actCur, len(c.act)-1))
 	if sc.pane && !sc.descOpen && v.actRows > 0 {
+		// A reply box or a resize can temporarily leave only two lines.
+		// Scroll to the selection instead of changing its review target.
+		sc.pageScroll = min(sc.actCur, max(sc.pageScroll, sc.actCur-v.actRows+1))
 		v.cursor = sc.actCur + 1
 	}
+	v.actAt = sc.pageScroll
 	v.actHead = m.activityHeading(c, width-1)
 	return v
 }
@@ -482,14 +511,18 @@ func (m *model) scrollPage(n int) { m.scrollSection(n, m.prScr.descOpen) }
 // scrollSection scrolls the description, or the activity, n rows, clamped.
 func (m *model) scrollSection(n int, desc bool) {
 	sc := m.prScr
-	m.pageParts(m.prPaneWidth()) // any place to keep is kept before it moves
+	v := m.pageView(m.prPaneWidth(), m.prBodyRows())
 	sc.follow = false
 	if desc {
-		sc.descScroll += n
+		sc.descScroll = min(max(sc.descScroll+n, 0), max(len(v.desc)-v.descRows, 0))
 	} else {
-		sc.pageScroll += n
+		// An explicit scroll moves the selection only as far as needed
+		// to keep it on the page being read.
+		sc.pageScroll = min(max(sc.pageScroll+n, 0), max(len(v.act)-v.actRows, 0))
+		if v.actRows > 0 {
+			sc.actCur = max(sc.pageScroll, min(sc.actCur, sc.pageScroll+v.actRows-1))
+		}
 	}
-	m.pageView(m.prPaneWidth(), m.prBodyRows()) // clamps them
 }
 
 // actEntry is one thing said in a PR's activity, placed by time. id tells it
@@ -542,7 +575,7 @@ func (m model) drawActivity(c *prPageCache, p github.PRPage, width int) {
 		es = append(es, actEntry{target: activityTarget{author: r.Author, body: r.Body}, at: r.At, id: "review " + r.At + r.Author, lines: lines})
 	}
 	for _, t := range p.Threads {
-		e := actEntry{target: activityTarget{thread: t.Key()}, at: t.LatestAt(), id: "thread " + t.At() + t.Path, lines: m.threadLines(t, width)}
+		e := actEntry{target: activityTarget{thread: t.Key()}, at: t.LatestAt(), id: "thread " + t.Key(), lines: m.threadLines(t, width)}
 		if t.Resolved {
 			e.resolved = t.Key()
 		}

@@ -45,7 +45,7 @@ import (
 // prepare still in flight so the two never run brew at the same time.
 type Upgrader struct {
 	prepare     func(tag string) error
-	InstallFunc func(tag string, step func(string)) (string, error)
+	InstallFunc func(tag string, step func(string), allowed func() bool) (string, error)
 	// InstalledFunc is the version installed for this ccs and the binary to
 	// restart into, "" when that can't be told: brew may have upgraded it
 	// already (by hand, or from another ccs) while this one runs on.
@@ -80,6 +80,14 @@ func (u *Upgrader) Prepare(tag string) {
 }
 
 func (u *Upgrader) Install(tag string, step func(string)) (string, error) {
+	return u.InstallWhen(tag, step, func() bool { return true })
+}
+
+var ErrInstallCancelled = errors.New("automatic updates turned off")
+
+// InstallWhen rechecks the choice after waiting for any downloads and
+// just before changing the installed copy. No lock spans the download.
+func (u *Upgrader) InstallWhen(tag string, step func(string), allowed func() bool) (string, error) {
 	shown := step
 	step = func(s string) { // each step goes to the log as it starts, not only on screen
 		state.LogUpdate("install %s: %s", tag, s)
@@ -97,7 +105,10 @@ func (u *Upgrader) Install(tag string, step func(string)) (string, error) {
 		case <-time.After(2 * time.Minute):
 		}
 	}
-	return u.InstallFunc(tag, step)
+	if !allowed() {
+		return "", ErrInstallCancelled
+	}
+	return u.InstallFunc(tag, step, allowed)
 }
 
 // ReleaseChangelog lists what changed in every release after from up to tag,
@@ -289,7 +300,7 @@ func ChooseUpgrader(exe string) *Upgrader {
 				preseedBrewCache(brew)
 				return runBrew(brew, "fetch", "agentic-utils/tap/ccs") // into brew's download cache
 			},
-			InstallFunc: func(_ string, step func(string)) (string, error) {
+			InstallFunc: func(_ string, step func(string), allowed func() bool) (string, error) {
 				if err := refreshTap(brew, step); err != nil {
 					return "", err
 				}
@@ -299,6 +310,9 @@ func ChooseUpgrader(exe string) *Upgrader {
 				}
 				preseedBrewCache(brew)
 				step("brew upgrade")
+				if !allowed() {
+					return "", ErrInstallCancelled
+				}
 				if err := runBrew(brew, "upgrade", "agentic-utils/tap/ccs"); err != nil {
 					return "", err
 				}
@@ -330,7 +344,7 @@ func ChooseUpgrader(exe string) *Upgrader {
 			}
 			return err
 		},
-		InstallFunc: func(tag string, step func(string)) (string, error) {
+		InstallFunc: func(tag string, step func(string), allowed func() bool) (string, error) {
 			bin, ok := fetched.Load(tag)
 			if !ok {
 				b, err := fetchRelease(tag, step)
@@ -340,7 +354,13 @@ func ChooseUpgrader(exe string) *Upgrader {
 				bin = b
 			}
 			step("installing")
-			return exe, installBinary(exe, bin.([]byte))
+			if !allowed() {
+				return "", ErrInstallCancelled
+			}
+			if err := installBinary(exe, bin.([]byte), allowed); err != nil {
+				return "", err
+			}
+			return exe, nil
 		},
 	}
 }
@@ -476,7 +496,7 @@ func SignedSums(tag string) ([]byte, error) {
 }
 
 // installBinary atomically swaps bin in place of exe.
-func installBinary(exe string, bin []byte) error {
+func installBinary(exe string, bin []byte, allowed func() bool) error {
 	// Temp file beside exe so the rename is atomic (same filesystem).
 	tmp, err := os.CreateTemp(filepath.Dir(exe), ".ccs-update-*")
 	if err != nil {
@@ -496,6 +516,9 @@ func installBinary(exe string, bin []byte) error {
 	}
 	if err := os.Chmod(tmp.Name(), 0o755); err != nil {
 		return err
+	}
+	if !allowed() {
+		return ErrInstallCancelled
 	}
 	return os.Rename(tmp.Name(), exe)
 }

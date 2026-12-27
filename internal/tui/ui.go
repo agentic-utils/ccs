@@ -6081,6 +6081,15 @@ func editBoxKey(in textinput.Model, msg tea.Msg, chat *model) (textinput.Model, 
 	switch k.String() {
 	case "alt+y":
 		if killed.text != "" {
+			// SetValue truncates the suffix even when the cut text fits
+			// on its own. Keep the original and the cut buffer intact.
+			n := len([]rune(killed.text))
+			if in.CharLimit > 0 && len(before)+n > in.CharLimit {
+				if chat != nil {
+					chat.errorMsg = "The cut text won't fit. Shorten the message and press Alt+Y again."
+				}
+				return in, nil
+			}
 			left := string(before[:pos])
 			value := left + killed.text + string(before[pos:])
 			if chat != nil && !slices.Equal(killed.images, chat.cutImages(value, len(left), len(left)+len(killed.text))) {
@@ -6088,7 +6097,7 @@ func editBoxKey(in textinput.Model, msg tea.Msg, chat *model) (textinput.Model, 
 				return in, nil
 			}
 			in.SetValue(value)
-			in.SetCursor(pos + len([]rune(killed.text)))
+			in.SetCursor(pos + n)
 		}
 		return in, nil
 	case "ctrl+k":

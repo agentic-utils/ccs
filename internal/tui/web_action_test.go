@@ -1,8 +1,10 @@
 package tui
 
 import (
-	"github.com/agentic-utils/ccs/internal/github"
+	"strings"
 	"testing"
+
+	"github.com/agentic-utils/ccs/internal/github"
 )
 
 // Inspect the returned model without ever running a merge or close command.
@@ -142,7 +144,7 @@ func TestWebResolveOnTheSameThread(t *testing.T) {
 func TestWebResolveAfterDiffLayout(t *testing.T) {
 	stubReview(t, nil)
 	a, b := said("A", "a.go", 2, "first"), said("B", "a.go", 2, "other")
-	a.CanResolve, b.CanResolve = true, true
+	a.CanResolve, b.CanResolve, a.CanReply, b.CanReply = true, true, true, true
 	m := threadsDiff(t, 190, 53, []github.PRFile{{Path: "a.go", Patch: threadPatch}}, a, b)
 	sc := m.prScr
 	snap := func() string {
@@ -172,10 +174,114 @@ func TestWebResolveAfterDiffLayout(t *testing.T) {
 			t.Errorf("after layout want action=%t, posting=%q", want, n.(model).prPosting)
 		}
 	}
+	if m.webKeyMatches(webKeyMsg{reader: "page", key: runes("c"), focus: seen, size: webSize{170, 50, 118, 42}}) {
+		t.Error("stale reply could open on another thread")
+	}
 	check(seen, false)
 	fresh := snap()
 	if v, ok := m.threadAt(sc.web); !ok || v.ID != "B" {
 		t.Fatalf("expected B, got %q", v.ID)
 	}
+	if !m.webKeyMatches(webKeyMsg{reader: "page", key: runes("c"), focus: fresh, size: webSize{170, 50, 118, 42}}) {
+		t.Error("fresh reply refused")
+	}
 	check(fresh, true)
+}
+
+func TestWebCommentsAndClicksAfterDiffResize(t *testing.T) {
+	for _, mode := range []string{"comment", "click", "second reader", "changed head"} {
+		t.Run(mode, func(t *testing.T) {
+			stubReview(t, nil)
+			m := threadsDiff(t, 190, 53, []github.PRFile{{Path: "a.go", Patch: "@@ -0,0 +1,2 @@\n+" + strings.Repeat("x", 70) + "\n+second"}})
+			draw := func(width int) string {
+				return m.webSnapshot(webSnapReq{force: true, topCols: width + 51, listCols: 50, paneCols: width, rows: 42}).screen.focus
+			}
+			draw(118)
+			sc := m.prScr
+			sc.web.diffCur = 3
+			seen := draw(118)
+			if sc.web.diffCache.targets[3].line != 2 {
+				t.Fatal("expected line 2")
+			}
+			size := webSize{100, 50, 49, 42}
+			if mode == "second reader" {
+				draw(49)
+			}
+			if mode == "changed head" {
+				m.prPages[sc.sel].page.Head = "different"
+				size = webSize{169, 50, 118, 42}
+			}
+			comment := func(focus string, want int) {
+				t.Helper()
+				done := make(chan bool, 1)
+				n, _ := m.Update(webKeyMsg{key: runes("c"), focus: focus, size: size, reader: "page", done: done})
+				r := n.(model).prScr.review
+				if len(done) != 1 || <-done != (want > 0) || want == 0 && r != nil || want != 0 && (r == nil || r.post.Line != want) {
+					t.Fatalf("wanted line %d (zero refuses), got %+v", want, r)
+				}
+			}
+			click := func(focus string, want int) {
+				t.Helper()
+				sc.web.diffCur = 0
+				n, _ := m.webScreenUpdate(webClickMsg{size: size, focus: focus, i: 1, part: partDiff, line: 3, col: 14})
+				if cur := n.(model).prScr.web.diffCur; cur != want {
+					t.Fatalf("click moved cursor to %d, want %d", cur, want)
+				}
+			}
+			if mode == "click" {
+				click(seen, 0)
+			} else {
+				comment(seen, 0)
+			}
+			if mode == "changed head" {
+				return
+			}
+			if sc.diffCur != 0 {
+				t.Fatal("moved terminal cursor")
+			}
+			fresh := draw(49)
+			if sc.web.diffCache.targets[3].line != 1 {
+				t.Fatal("expected wrapped first line")
+			}
+			if mode == "click" {
+				click(fresh, 3)
+			} else {
+				comment(fresh, 1)
+			}
+		})
+	}
+}
+
+func TestWebSessionCommentAfterRewrap(t *testing.T) {
+	m := sessionPRsModel(t)
+	stubReview(t, nil)
+	fetchPRFiles = func(string) ([]github.PRFile, error) {
+		return []github.PRFile{{Path: "file.go", Patch: "@@ -0,0 +1,2 @@\n+" + strings.Repeat("x", 70) + "\n+second"}}, nil
+	}
+	m = tap(t, m, runes("f"), keyRight)
+	snap := func(width int) string {
+		return m.webSnapshot(webSnapReq{force: true, topCols: width + 51, listCols: 50, paneCols: width, rows: 42}).screen.focus
+	}
+	snap(118)
+	m.prScr.web.diffCur = 3
+	seen := snap(118)
+	press := func(focus string, k string, size int, want bool) {
+		t.Helper()
+		done := make(chan bool, 1)
+		next, _ := m.Update(webKeyMsg{focus: focus, reader: "browser", size: webSize{size + 51, 50, size, 42}, key: runes(k), done: done})
+		if len(done) != 1 || <-done != want {
+			t.Fatalf("key %q acceptance, want %t", k, want)
+		}
+		m = next.(model)
+	}
+	press(seen, "c", 49, false)
+	if m.prScr.review != nil {
+		t.Fatal("opened on a different line")
+	}
+	press(snap(49), "c", 49, true)
+	press(snap(49), "c", 118, true) // text, even while resizing
+	press(snap(118), "R", 49, true)
+	if r := m.prScr.review; r == nil || r.post.Line != 1 || r.box.Value() != "cR" {
+		t.Fatal("lost resized edit or changed its target")
+	}
 }

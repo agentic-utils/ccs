@@ -61,23 +61,23 @@
   // Keys go one request at a time, in order (fetches can land out of order),
   // those pressed meanwhile batched into the next, at most 8 a request.
   const pending = [];
-  let sending = false, focus = "", prefix = "";
-  function press(ks) {
+  let questionFocus = "", sending = false, focus = "", prefix = "";
+  function press(ks, ready = draftQueue) {
     if (uploads.has(sel) && ks.includes("enter") && modal.hidden && sections.hidden) {
       showErr("Image still uploading. Press Enter when it finishes.");
       return;
     }
     for (const key of ks) {
-      pending.push({key, focus, after: prefix});
+      pending.push({key, focus, after: prefix, ready});
       prefix = focus && !prefix && (key === "ctrl+x" || key === "ctrl+t") ? key : "";
     }
     if (sending) return;
     sending = true;
     (function next() {
       if (!pending.length) { sending = false; return; }
-      const {focus: seen, after} = pending[0], batch = [];
-      while (batch.length < 8 && pending[0]?.focus === seen && pending[0].after === after) batch.push(pending.shift().key);
-      paneQueue.then(() => post("/key?" + sizes(), { keys: batch, focus: seen, after, reader })).then(() => showErr(""), showErr).finally(next);
+      const {focus: seen, after, ready: saved} = pending[0], batch = [];
+      while (batch.length < 8 && pending[0]?.focus === seen && pending[0].after === after && pending[0].ready === saved) batch.push(pending.shift().key);
+      Promise.all([paneQueue, saved]).then(() => post("/key?" + sizes(), { keys: batch, focus: seen, after, reader })).then(() => showErr(""), showErr).finally(next);
     })();
   }
 
@@ -301,9 +301,10 @@
       remeasure();
     }
     drawSections(s.screen);
-    const nextFocus = s.screen?.focus || s.question || "";
+    const nextFocus = s.screen?.focus || s.focus || "";
     if (focus !== nextFocus) prefix = "";
     focus = nextFocus;
+    questionFocus = s.screen?.focus || s.question || "";
     tabs = s.tabs || [];
     modal.classList.toggle("sessionTabs", tabs.length > 0 && !s.screen);
     lines(top, s.top);
@@ -357,17 +358,18 @@
     form.hidden = !s.box && !waiting;
     if (changedSel) toTop = false;
     if (changedSel && blines !== bodyWant) { blines = bodyWant; setTimeout(connect); } // a new session starts from its end
+    if (changedSel) draft = {base: s.boxText || ""};
     if (changedSel) { boxBack = false; editedHere = false; boxRevision++; clearTimeout(draftT); draftT = 0; box.value = s.boxText || ""; box.classList.toggle("bash", isBash()); showErr(""); }
     else if ((document.activeElement !== box || (!box.value && !editedHere)) && !uploads.has(sel) && !draftT && !drafting && typeof s.boxText === "string" && box.value !== s.boxText) {
       // An untouched empty box can also receive a draft from another tab: the textarea shows ccs's draft, whatever changed it.
-      box.value = s.boxText; box.classList.toggle("bash", isBash());
+      draft.base = box.value = s.boxText; box.classList.toggle("bash", isBash());
     }
     // /send accepts the message before terminal delivery finishes. A
     // failed delivery can arrive either side of the HTTP acknowledgement.
     // Only take it into the focused box if the user hasn't edited since.
     if (s.boxReturn > lastReturn && sentRevision === boxRevision && s.boxText && document.activeElement === box) {
       boxRevision++; // a late acknowledgement must not clear this retry
-      box.value = s.boxText;
+      draft.base = box.value = s.boxText;
       box.classList.toggle("bash", isBash());
     }
     lastReturn = s.boxReturn;
@@ -462,7 +464,7 @@
     e.stopImmediatePropagation();
     const k = e.shiftKey ? "shift+tab" : "tab";
     chord = false;
-    if (e.target === box) syncDraft().then(() => press([k])); // ccs has the text before the selection moves
+    if (e.target === box) press([k], syncDraft()); // ccs has the text before the selection moves
     else press([k]);
   }, true);
 
@@ -502,7 +504,7 @@
   // /cmd as there); Esc leaves it, and ccs's chords and Tab still work.
   box.addEventListener("keydown", (e) => {
     const k = keyName(e);
-    if (chord && k) { e.preventDefault(); chord = false; syncDraft().then(() => press([k])); return; }
+    if (chord && k) { e.preventDefault(); chord = false; press([k], syncDraft()); return; }
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       if (waiting) { lines(bottom, ["Answer the question first · esc to show it"]); return; }
@@ -516,7 +518,9 @@
       clearTimeout(draftT); draftT = 0;
       const at = sel, revision = boxRevision;
       sentRevision = revision;
-      post("/send", { id: at, text }).then(() => {
+      const target = draft, returned = lastReturn;
+      draftQueue = draftQueue.then(() => post("/send", { id: at, text })).then(() => {
+        if (sentRevision === revision && lastReturn === returned) target.base = "";
         // A slow reply belongs to the submitted draft, even if the next
         // draft has exactly the same words.
         if (sel === at && revision === boxRevision && box.value === text) {
@@ -528,22 +532,22 @@
     }
     if (e.key === "Escape" && waiting) {
       e.preventDefault();
-      const seen = focus, at = sel;
+      const seen = focus, question = questionFocus, at = sel;
       syncDraft(true).then(() => {
         if (sel !== at || focus !== seen || !waiting) return;
         boxBack = true;
         box.blur();
-        post("/key?" + sizes(), {keys:["esc"], focus:seen, after:"draft", reader}).then(() => showErr(""), showErr);
+        post("/key?" + sizes(), {keys:["esc"], focus:question, after:"draft", reader}).then(() => showErr(""), showErr);
       });
       return;
     }
-    if (e.key === "Escape") { e.preventDefault(); box.blur(); syncDraft().then(() => press(["esc"])); return; }
+    if (e.key === "Escape") { e.preventDefault(); box.blur(); press(["esc"], syncDraft()); return; }
     const always = ["ctrl+p", "ctrl+n", "ctrl+z", "ctrl+x", "ctrl+t", "ctrl+o", "ctrl+f", "ctrl+r", "ctrl+l", "ctrl+s", "ctrl+g", "ctrl+y", "ctrl+]", "ctrl+\\", "up", "down"];
     const empty = ["alt+left", "alt+right", "?", "ctrl+b"];
     if (always.includes(k) || (!box.value && empty.includes(k))) {
       e.preventDefault();
       if (k === "ctrl+x" || k === "ctrl+t") chord = true;
-      syncDraft().then(() => press([k])); // ccs has the text before a key that may move the selection
+      press([k], syncDraft()); // ccs has the text before a key that may move the selection
     }
   });
   function isBash() { return box.value.startsWith("!") && !box.value.startsWith("!!"); }
@@ -551,11 +555,16 @@
   // unsent text (so nothing selects another session or restarts meanwhile).
   // Only what's still waiting to go (or, forced, the box as it is), so an
   // untouched box never overwrites what was typed in ccs's own.
+  let draft = {base: ""}, draftQueue = Promise.resolve();
   function syncDraft(force) {
-    if (!draftT && !force) return Promise.resolve();
+    if (!draftT && !force) return draftQueue;
     clearTimeout(draftT); draftT = 0;
     drafting++;
-    return post("/draft", { id: sel, text: box.value }).catch(() => {}).finally(() => { drafting--; });
+    const target = draft, id = sel, text = box.value;
+    draftQueue = draftQueue.then(async () => {
+      target.base = await post("/draft", { id, text, base: target.base });
+    }).catch(showErr).finally(() => { drafting--; });
+    return draftQueue;
   }
   box.addEventListener("focus", () => { editedHere = false; });
   box.addEventListener("blur", () => { syncDraft(); });
@@ -579,6 +588,7 @@
       const r = await post("/image?id=" + encodeURIComponent(at), blob, blob.type);
       if (sel !== at) return;
       const marker = (box.value && !box.value.endsWith(" ") ? " " : "") + r.marker + " ";
+      draft.base += (draft.base && !draft.base.endsWith(" ") ? " " : "") + r.marker + " ";
       box.setRangeText(marker, box.value.length, box.value.length, "end");
       box.dispatchEvent(new Event("input"));
       showErr("");
@@ -649,7 +659,7 @@
   });
   list.addEventListener("dblclick", (e) => {
     const row = e.target.closest(".row");
-    if (row) post("/select", { id: row.dataset.id }).then(() => press(["enter"]), showErr);
+    if (row && row.dataset.id === sel) press(["enter"]);
   });
   bottom.addEventListener("click", () => body.focus());
   // Clicks the TUI answers, made here the same way: through the key that

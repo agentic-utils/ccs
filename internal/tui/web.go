@@ -483,8 +483,12 @@ type (
 	}
 	webSelectMsg struct{ id, tab string }
 	webFoldMsg   struct{ id string }
-	webDraftMsg  struct{ id, text string }
-	webSendMsg   struct {
+	webDraftMsg  struct {
+		id, text, base string
+		done           chan bool
+		ctx            context.Context
+	}
+	webSendMsg struct {
 		ctx      context.Context // the request's: once it gave up, nothing is sent
 		id, text string
 		done     chan string // the error, or "" when it went to the message box's Enter
@@ -504,6 +508,7 @@ type webTab struct {
 
 // webSnap holds the terminal drawing for conversion to HTML off the UI goroutine.
 type webSnap struct {
+	focus    string
 	tabs     []webTab
 	listCols int
 	gen      uint64
@@ -551,6 +556,9 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 		return nil
 	}
 	s := &webSnap{boxReturn: m.webBoxReturn, listCols: min(webMaxListCols, sidebarSized(req.topCols, m.sidebarOffset)), gen: m.viewGen, clock: clock, query: m.previewQuery(), keys: m.shortcuts()}
+	if hidden == "" {
+		s.focus = m.webListFocus()
+	}
 	if m.tabs != nil && !m.chording() && !m.resizing && m.back == nil && m.prAsk == nil && (m.prScr == nil || m.webPRReader()) {
 		x := 0
 		for _, id := range m.popTabs() {
@@ -647,6 +655,52 @@ func (m model) webSessionSnap(s *webSnap) {
 	}
 }
 
+// Bind list input to its destination, independent of ticks and draft text.
+func (m model) webListFocus() string {
+	id := m.selectedSession()
+	h := sha256.New()
+	fmt.Fprintf(h, "%q %d %q %q %q %p %p %t %d %t %t %t %t %t %t",
+		id, m.livePIDs[id], m.webQuestion(), m.confirmStop, m.confirmHandover, m.confirmSwitch, m.askTodos,
+		m.renaming, m.launchStep, m.chatFocus, m.chordX, m.chordT, m.chordOff, m.popChord, m.resizing)
+	for i, p := range m.overPopups() {
+		if p.open {
+			fmt.Fprintf(h, " popup%d", i)
+		}
+	}
+	if q := m.confirmSwitch; q != nil {
+		fmt.Fprintf(h, " switch %d %t", q.idx, q.force)
+	}
+	prefix := "list:"
+	if !m.chatFocus && !m.prompting() && !m.popupOpen() && !m.chording() && !m.chordOff && !m.resizing && !m.questionWaiting() && !m.tabQuestion() && !m.heldKeysActive() {
+		prefix += "search:"
+	}
+	return prefix + hex.EncodeToString(h.Sum(nil)[:16])
+}
+
+func (m model) webListMatches(w webKeyMsg) bool {
+	switch w.after {
+	case "":
+	case "ctrl+x":
+		if !m.chordX {
+			return false
+		}
+		m.chordX = false
+	case "ctrl+t":
+		if !m.chordT {
+			return false
+		}
+		m.chordT = false
+	default:
+		return false
+	}
+	now := m.webListFocus()
+	// Typing filters the list under the cursor. Only plain search edits
+	// can follow a changed result, never a chord or a prompt answer.
+	const search = "list:search:"
+	return w.focus == now || w.after == "" && strings.HasPrefix(now, search) && strings.HasPrefix(w.focus, search) &&
+		(types(w.key) && w.key.String() != "?" || w.key.Type == tea.KeyBackspace)
+}
+
 // The page may still be editing locally when a prompt replaces the terminal box.
 // Bind keys to the prompt the page saw, including changes of focus.
 func (m model) webQuestion() string {
@@ -697,6 +751,9 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 	hidden := m.webHidden()
 	switch msg := msg.(type) {
 	case webKeyMsg:
+		if strings.HasPrefix(msg.focus, "list:") {
+			return m, nil, hidden != "" || !m.webListMatches(msg)
+		}
 		if msg.focus != "" {
 			if msg.size.width == 0 || msg.size.rows == 0 || !m.webKeyMatches(msg) {
 				return m, nil, true
@@ -704,7 +761,7 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 			return m, nil, false
 		}
 		if hidden == "" {
-			if m.webQuestion() != "" {
+			if msg.reader != "" || m.webQuestion() != "" {
 				return m, nil, true
 			}
 			return m, nil, false
@@ -732,7 +789,7 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 		m.viewGen++
 		return m, cmd, true
 	case webResizeMsg:
-		if msg.width > 0 && msg.focus == m.webFocus() && !m.chording() && !m.popupOpen() && !m.prompting() && !m.resizing {
+		if msg.width > 0 && (msg.focus == m.webFocus() || hidden == "" && msg.focus == m.webListFocus()) && !m.chording() && !m.popupOpen() && !m.prompting() && !m.resizing {
 			m.webResize(msg)
 		}
 		return m, nil, true
@@ -782,11 +839,15 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 		m.toggleFold(msg.id, name)
 		return m, nil, true
 	case webDraftMsg:
-		if (hidden == "" || m.needsSession() && m.prScr.pane && m.takesImages()) && m.selectedSession() == msg.id && m.selectedLive() {
+		accepted := !webGaveUp(msg.ctx) && msg.base == m.chatInput.Value() && (hidden == "" || m.needsSession() && m.prScr.pane && m.takesImages()) && m.selectedSession() == msg.id && m.selectedLive()
+		if accepted {
 			m.chatInput.SetValue(msg.text)
 			m.chatInput.CursorEnd()
 			m.chatFor = msg.id
 			m.lastKeyAt = time.Now()
+		}
+		if msg.done != nil {
+			msg.done <- accepted
 		}
 		return m, nil, true
 	case webImageMsg:
@@ -951,6 +1012,7 @@ func (s *webServer) stream(w http.ResponseWriter, r *http.Request) {
 
 // webPage is a snapshot as the page reads it: HTML for every drawn line.
 type webPage struct {
+	Focus    string    `json:"focus"`
 	Tabs     []webTab  `json:"tabs,omitempty"`
 	ListCols int       `json:"listCols"`
 	Top      []string  `json:"top"`
@@ -1019,7 +1081,7 @@ type webKeyH struct {
 // page is the snapshot as the page reads it: the conversation's last
 // bodyLines lines, left out (BodySame) when sent says the page has them.
 func (s *webServer) page(snap *webSnap, cols, bodyLines int, sent *webBodySent) webPage {
-	p := webPage{ListCols: snap.listCols, Sel: snap.sel, Box: snap.box, Question: snap.question, BoxFocus: snap.boxFocus, BoxText: snap.boxText, BoxReturn: snap.boxReturn, Live: snap.live}
+	p := webPage{Focus: snap.focus, ListCols: snap.listCols, Sel: snap.sel, Box: snap.box, Question: snap.question, BoxFocus: snap.boxFocus, BoxText: snap.boxText, BoxReturn: snap.boxReturn, Live: snap.live}
 	p.Tabs = snap.tabs
 	p.Top = ansiLines(snap.top)
 	if snap.acct[1] > snap.acct[0] {
@@ -1245,6 +1307,8 @@ func (s *webServer) postKey(w http.ResponseWriter, r *http.Request) {
 	for _, km := range msgs {
 		msg := webKeyMsg{key: km, size: size, focus: b.Focus, after: b.After, reader: b.Reader}
 		if b.Reader == "" {
+			// Legacy pages do not await a reply, but still need the focus guard.
+			msg.reader = "legacy"
 			send(msg)
 		} else {
 			msg.done = make(chan bool, 1)
@@ -1291,16 +1355,12 @@ func (s *webServer) postSelect(w http.ResponseWriter, r *http.Request) {
 // selection moves, and counts it as unsent text and as a key pressed.
 func (s *webServer) postDraft(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		ID   string `json:"id"`
-		Text string `json:"text"`
+		Base *string `json:"base"`
+		ID   string  `json:"id"`
+		Text string  `json:"text"`
 	}
-	if err := webBody(r, &b); err != nil || b.ID == "" || utf8.RuneCountInString(b.Text) > webBoxMax {
+	if err := webBody(r, &b); err != nil || b.Base == nil || b.ID == "" || utf8.RuneCountInString(b.Text) > webBoxMax {
 		http.Error(w, "bad request", http.StatusBadRequest)
-		return
-	}
-	send := webSender()
-	if send == nil {
-		http.Error(w, "ccs isn't running", http.StatusServiceUnavailable)
 		return
 	}
 	text := strings.Map(func(c rune) rune {
@@ -1312,8 +1372,19 @@ func (s *webServer) postDraft(w http.ResponseWriter, r *http.Request) {
 		}
 		return c
 	}, b.Text)
-	send(webDraftMsg{id: b.ID, text: text})
-	w.WriteHeader(http.StatusNoContent)
+	ctx, cancel := context.WithTimeout(r.Context(), webSnapWait)
+	defer cancel()
+	msg := webDraftMsg{id: b.ID, text: text, base: *b.Base, ctx: ctx, done: make(chan bool, 1)}
+	ok, err := webAsk(ctx, msg, msg.done)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	if !ok {
+		http.Error(w, "Draft changed elsewhere. Check the session before editing again.", http.StatusUnprocessableEntity)
+		return
+	}
+	json.NewEncoder(w).Encode(text)
 }
 
 func (s *webServer) postFold(w http.ResponseWriter, r *http.Request) {

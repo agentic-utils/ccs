@@ -56,6 +56,7 @@ read_before: changing Settings → Browser on this Mac, web.go, webansi.go, webm
 - When the page gives no dimensions for a PR or needs-you screen, updateWeb accepts only Esc, ^G and ^Y from the page. Ignore these too during a review so a stale page cannot discard the draft. Handle other exits directly so a pending chord or question cannot consume them.
 - The PR reader shares prPaneParts with the terminal. asPage swaps in the browser dimensions and scroll positions during dispatch. The page echoes webFocus from the rendered screen with each key, click and scroll. A change of selected PR, chord, review box or confirmation rejects queued keys for the old view.
 - Needs-you reuses the PR list and webSessionSnap for a session row. webFocus includes the row key and held prompt ID. Sends and images require the focused session pane and matching session.
+- On the ordinary list, capture `webListFocus` at keydown, before waiting for draft writes. Check the session, live PID, active chord, popup and prompt again for each key at dispatch. Plain search edits can follow a changing result while both views are searching. A double-click sends Enter only once the page shows that row selected.
 - A quick second key carries its preceding Ctrl+X or Ctrl+T. webKeyMatches ignores only that active prefix when comparing the rendered input with the current one. Never replay a queued key against a new question.
 - TestWebParity checks the terminal screen dispatch, popup inventory and chord hints. Add a browser check for each new surface. Give terminal-only exceptions a reason there and document them in docs/browser.md.
 - webTyping lets the same page continue typing into the review or filter it just opened. Enter with an approval note can open its confirmation. Sending a comment or answering a question still requires the new focus. A rejected batch reports an error above the footer.
@@ -63,5 +64,6 @@ read_before: changing Settings → Browser on this Mac, web.go, webansi.go, webm
 - Search uses the shared hit index at the browser’s own width. The page moves the marker even on `bodySame` and asks for more lines when the chosen hit is above the window. Ticks leave manual scrolling alone.
 
 ## Message box
+- The page queues draft writes and sends in order. Each draft carries the text it replaces. The model compares it with the selected box and acknowledges the stored text before the next write. A conflicting edit from the terminal or another page rejects the write.
 - An untouched empty textarea can receive a draft from another tab while focused. After a local edit, even deleting everything, focus protects the edit.
 - Count queued and active uploads per session from the paste or drop. Enter waits for another keypress so it cannot submit partial text. The image reply carries only the new marker because the draft may have changed and a command starts with the internal error prefix.

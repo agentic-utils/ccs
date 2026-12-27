@@ -263,7 +263,7 @@ func TestSendViaSocketExactBytes(t *testing.T) {
 	sum := sha256.Sum256([]byte(sock)) // the path as written, not resolved
 	os.WriteFile(filepath.Join(sessDir, fmt.Sprintf("%d.%s.key", pid, hex.EncodeToString(sum[:]))), []byte(`{"peerToken":"tok123"}`), 0o600)
 
-	note, err := deliverMessage(pid, "live", "busy", `check "it" </cross-session-message> now`, true)
+	note, err := deliverMessage(pid, "live", "busy", `check "it" </cross-session-message> now`, true, "")
 	if err != nil || !strings.Contains(note, "via its message socket") {
 		t.Fatalf("note=%q err=%v", note, err)
 	}
@@ -295,7 +295,7 @@ func TestSendFallsBackToTypingOnlyWhenSocketUnreachable(t *testing.T) {
 	pid := os.Getpid()
 	os.WriteFile(filepath.Join(sessions.GetSessionsDir(), fmt.Sprintf("%d.json", pid)), []byte(`{"sessionId":"live","messagingSocketPath":"/tmp/ccs-no-such.sock"}`), 0o600)
 	log := fakeTerminal(t)
-	note, err := deliverMessage(pid, "live", "busy", "hello there", true)
+	note, err := deliverMessage(pid, "live", "busy", "hello there", true, "")
 	if err != nil || note != "✓ Typed into busy's tmux pane (as you)" {
 		t.Fatalf("note=%q err=%v", note, err)
 	}
@@ -315,7 +315,7 @@ func TestTypingSuccessNeverAlsoUsesSocket(t *testing.T) {
 	pid := os.Getpid()
 	os.WriteFile(filepath.Join(sessions.GetSessionsDir(), fmt.Sprintf("%d.json", pid)), []byte(fmt.Sprintf(`{"sessionId":"live","messagingSocketPath":%q}`, sock)), 0o600)
 	log := fakeTerminal(t)
-	note, err := deliverMessage(pid, "live", "busy", "once", true)
+	note, err := deliverMessage(pid, "live", "busy", "once", true, "")
 	if err != nil || note != "✓ Typed into busy's tmux pane (as you)" {
 		t.Fatalf("expected typing first: note=%q err=%v", note, err)
 	}
@@ -330,7 +330,7 @@ func TestTypingSuccessNeverAlsoUsesSocket(t *testing.T) {
 
 	// Waiting on a menu falls back to the socket instead of typing into the menu.
 	os.WriteFile(filepath.Join(sessions.GetSessionsDir(), fmt.Sprintf("%d.json", pid)), []byte(fmt.Sprintf(`{"sessionId":"live","status":"waiting","messagingSocketPath":%q}`, sock)), 0o600)
-	note, err = deliverMessage(pid, "live", "busy", "on menu", true)
+	note, err = deliverMessage(pid, "live", "busy", "on menu", true, "")
 	if err != nil || !strings.Contains(note, "via its message socket") {
 		t.Fatalf("waiting session should fall back to socket: note=%q err=%v", note, err)
 	}
@@ -812,9 +812,14 @@ func TestDeliveryReceipts(t *testing.T) {
 	sock, got := fakeSocket(t)
 	pid := os.Getpid()
 	os.WriteFile(filepath.Join(sessions.GetSessionsDir(), fmt.Sprintf("%d.json", pid)), []byte(fmt.Sprintf(`{"sessionId":"live","name":"busy","messagingSocketPath":%q}`, sock)), 0o600)
-	if _, err := deliverMessage(pid, "live", "busy", "hello", true); err != nil {
-		t.Fatal(err)
+	m.selectSession("live")
+	m.syncChatDraft()
+	done := m.sendLine(m.filtered[m.cursor].conv, "hello", "hello")().(sendDoneMsg)
+	if done.err != nil {
+		t.Fatal(done.err)
 	}
+	n, _ := m.Update(done)
+	m = n.(model)
 	var msg struct {
 		MsgID string `json:"msg_id"`
 		MsgV  int    `json:"msgV"`
@@ -1160,7 +1165,7 @@ func TestTypedMessageClearsTheBoxFirst(t *testing.T) {
 	os.WriteFile(filepath.Join(sessions.GetSessionsDir(), fmt.Sprintf("%d.json", pid)), []byte(`{"sessionId":"live"}`), 0o600)
 	t.Run("claude", func(t *testing.T) {
 		log := fakeTerminal(t)
-		if note, err := deliverMessage(pid, "live", "made-up-worker", "second made-up message", true); err != nil || !typedNote(note) {
+		if note, err := deliverMessage(pid, "live", "made-up-worker", "second made-up message", true, ""); err != nil || !typedNote(note) {
 			t.Fatalf("note=%q err=%v", note, err)
 		}
 		calls := tmuxCalls(t, log)
@@ -1183,7 +1188,7 @@ func TestTypedMessageClearsTheBoxFirst(t *testing.T) {
 	t.Run("clear fails", func(t *testing.T) {
 		log := fakeTerminal(t)
 		sessions.ClearInput = func(sessions.Terminal) error { return errors.New("made-up tmux failure") }
-		note, err := deliverMessage(pid, "live", "made-up-worker", "never typed", true)
+		note, err := deliverMessage(pid, "live", "made-up-worker", "never typed", true, "")
 		if !errors.Is(err, sessions.ErrUnsent) || !strings.Contains(note, "clear its input box") {
 			t.Errorf("a failed clear types nothing and gives the draft back: note=%q err=%v", note, err)
 		}

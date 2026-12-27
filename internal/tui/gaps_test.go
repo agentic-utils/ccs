@@ -99,7 +99,7 @@ func TestRunSendUnconfirmed(t *testing.T) {
 	m, _ := finishedRun(t, home(t)+"/proj", "ok\n", 0)
 	old := deliverRunResult
 	t.Cleanup(func() { deliverRunResult = old })
-	deliverRunResult = func(int, string, string, string, string) (string, error) {
+	deliverRunResult = func(int, string, string, string, string, string) (string, error) {
 		return sessions.CodexQueueUnconfirmed, sessions.ErrQueueUnconfirmed
 	}
 	before, _ := os.ReadFile(state.ActivityLogPath)
@@ -119,7 +119,7 @@ func TestRunSendLogsWhatHappened(t *testing.T) {
 		m, _ := finishedRun(t, home(t)+"/proj", "ok\n", 0)
 		if fail {
 			old := deliverRunResult
-			deliverRunResult = func(int, string, string, string, string) (string, error) {
+			deliverRunResult = func(int, string, string, string, string, string) (string, error) {
 				return "✗ Not sent", errors.New("no socket")
 			}
 			t.Cleanup(func() { deliverRunResult = old })

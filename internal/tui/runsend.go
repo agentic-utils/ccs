@@ -136,9 +136,10 @@ func (m *model) sendRunResult(withOutput bool) tea.Cmd {
 	stats.Record("tui.run_send", stats.Key)
 	what := fmt.Sprintf("`%s` (%s) to %s %s", r.line, r.runOutcome(), name, map[bool]string{true: "with its output", false: "without its output"}[withOutput])
 	m.beginSend(id, conv.Kind, text)
+	msgID := m.startSocketSend(id, conv.Kind)
 	pid, kind := r.pid, conv.Kind
 	return func() tea.Msg {
-		note, err := deliverRunResult(pid, id, name, kind, text)
+		note, err := deliverRunResult(pid, id, name, kind, text, msgID)
 		if errors.Is(err, sessions.ErrQueueUnconfirmed) {
 			state.LogActivity("run: delivery unconfirmed for %s (Codex queue timed out)", what)
 		} else if err != nil {
@@ -146,13 +147,13 @@ func (m *model) sendRunResult(withOutput bool) tea.Cmd {
 		} else {
 			state.LogActivity("run: sent %s", what)
 		}
-		return sendDoneMsg{id: id, note: note, err: err, keepDraft: true}
+		return sendDoneMsg{id: id, msgID: msgID, note: note, err: err, keepDraft: true}
 	}
 }
 
 // deliverRunResult sends text over the session's message socket, never
 // typed (a Codex session through codex queue, which types nothing either).
-var deliverRunResult = func(pid int, id, name, kind, text string) (string, error) {
+var deliverRunResult = func(pid int, id, name, kind, text, msgID string) (string, error) {
 	if kind == transcript.KindCodex {
 		return sessions.DeliverCodex(id, name, text)
 	}
@@ -163,10 +164,7 @@ var deliverRunResult = func(pid int, id, name, kind, text string) (string, error
 	if f.Socket == "" {
 		return "✗ Not sent to " + name + ": it has no message socket, and a command's result is never typed", fmt.Errorf("%w: no socket", sessions.ErrUnsent)
 	}
-	msgID, err := sendViaSocket(f.Socket, sessions.PeerToken(pid, f.Socket), text)
-	if msgID != "" {
-		sessions.SentMsgs.Store(msgID, id)
-	}
+	err = sendViaSocket(f.Socket, sessions.PeerToken(pid, f.Socket), text, id, msgID)
 	switch {
 	case err == nil:
 		return "✓ Sent the result to " + name + " via its message socket (as a message from ccs)", nil

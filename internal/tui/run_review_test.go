@@ -83,7 +83,7 @@ func TestCommandLikeMessagesAreNeverTyped(t *testing.T) {
 	os.WriteFile(filepath.Join(sessions.GetSessionsDir(), fmt.Sprintf("%d.json", pid)), []byte(`{"sessionId":"live","messagingSocketPath":"/tmp/ccs-no-such.sock"}`), 0o600)
 	log := fakeTerminal(t)
 	for _, text := range []string{"/compact", "!rm -rf x", "  /model"} {
-		note, err := deliverMessage(pid, "live", "busy", text, true)
+		note, err := deliverMessage(pid, "live", "busy", text, true, "")
 		if err == nil || !strings.Contains(note, "would run as a command") {
 			t.Errorf("%q: note %q err %v", text, note, err)
 		}

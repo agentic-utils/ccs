@@ -29,7 +29,7 @@ func finishedRun(t *testing.T, dir, out string, code int) (model, *[]string) {
 	var mu sync.Mutex
 	sent := &[]string{}
 	old := deliverRunResult
-	deliverRunResult = func(pid int, id, name, kind, text string) (string, error) {
+	deliverRunResult = func(pid int, id, name, kind, text, msgID string) (string, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		*sent = append(*sent, id+"|"+text)
@@ -222,7 +222,7 @@ func TestRunResultIsNeverTyped(t *testing.T) {
 	m := boxModel(t, "idle", t.TempDir()) // its session file names an unreachable socket
 	log := fakeTerminal(t)
 	m.livePIDs = map[string]int{"live": os.Getpid()}
-	note, err := deliverRunResult(os.Getpid(), "live", "live", "", "I ran `ls` in /tmp: exit 0")
+	note, err := deliverRunResult(os.Getpid(), "live", "live", "", "I ran `ls` in /tmp: exit 0", "")
 	if !errors.Is(err, sessions.ErrUnsent) || !strings.Contains(note, "never typed") {
 		t.Errorf("note %q err %v", note, err)
 	}

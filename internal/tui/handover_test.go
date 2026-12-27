@@ -65,8 +65,14 @@ func TestHandoverFromTheList(t *testing.T) {
 	if cmd == nil || m.confirmHandover != "" || !strings.Contains(m.errorMsg, "asking one to hand over to lead") {
 		t.Fatalf("y hands it over: %q", m.errorMsg)
 	}
+	if m.updateBlocker() == "" {
+		t.Error("update could interrupt handover")
+	}
 	res, _ := m.Update(cmd())
 	m = res.(model)
+	if why := m.updateBlocker(); why != "" {
+		t.Errorf("finished handover still blocks update: %s", why)
+	}
 	if len(got) != 1 || got[0] != (call{"one", "s1"}) || !strings.Contains(m.errorMsg, "handed over to lead") || strings.Contains(m.errorMsg, "pid") {
 		t.Errorf("handed over by name and id: %+v, %q", got, m.errorMsg)
 	}

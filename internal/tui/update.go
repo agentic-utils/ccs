@@ -236,6 +236,8 @@ type uiState struct {
 	Drafts   map[string]string      `json:"drafts,omitempty"`
 	Returned map[string][]string    `json:"returned,omitempty"`
 	Images   map[string]savedImages `json:"images,omitempty"`
+	// A session restart can finish before the new process registers.
+	Restarting map[string]int `json:"restarting,omitempty"`
 	// Carry saved text and commit only. Never restore a confirmation or submission.
 	Reviews map[string][]reviewDraft `json:"reviews,omitempty"`
 	// WebAddr and WebToken are the web UI's address and secret, so an open
@@ -260,6 +262,14 @@ func (m model) uiState() uiState {
 	}
 	if d := m.draftsText(); len(d) > 0 {
 		s.Drafts = d
+		for id, pid := range m.restartDraftPID {
+			if d[id] != "" {
+				if s.Restarting == nil {
+					s.Restarting = make(map[string]int)
+				}
+				s.Restarting[id] = pid
+			}
+		}
 	}
 	s.Reviews = m.prUnsent
 	s.Returned = m.returnedDrafts
@@ -294,6 +304,7 @@ func (m *model) restore(s uiState) {
 	// Not clamped here: the window size isn't known yet at startup; the
 	// preview clamps it when drawing.
 	m.previewScroll = max(0, s.PreviewScroll)
+	m.restartDraftPID = s.Restarting
 	m.prUnsent = s.Reviews
 	m.returnedDrafts = s.Returned
 	m.restoreImages(s.Images)
@@ -393,12 +404,46 @@ func (m model) updatePopup() string {
 	return box
 }
 
+// sessionCmd reserves a place before the command can run. A launch,
+// switch or close can overlap another, and the result may restore a
+// draft or start an undo. Nothing is left running after its result.
+func (m *model) sessionCmd(cmd tea.Cmd) tea.Cmd {
+	if cmd != nil {
+		m.sessionJobs++
+	}
+	return cmd
+}
+
 // updateBlocker is why an automatic update can't restart ccs now, "" when
 // nothing stops it: a ! command running (bounded by its deadline), or a
 // held question half answered, whose progress the restart would lose (the
 // question itself comes back; what was picked or typed doesn't), or a PR
 // action GitHub hasn't answered (prActionBlocker).
 func (m model) updateBlocker() string {
+	// A socket may never acknowledge a successful send. Wait only for
+	// the dispatch result, not the delivery history or a future receipt.
+	if m.sending {
+		return "a message being sent"
+	}
+	if m.sessionJobs > 0 {
+		return "a session command running"
+	}
+	for _, q := range m.bangQueue {
+		if len(q) != 0 {
+			return "a ! command waiting to be typed"
+		}
+	}
+	for _, c := range m.backWaiting {
+		if c.saving {
+			return "a decision correction being saved"
+		}
+	}
+	if len(m.restoring) > 0 {
+		return "a conversation being restored"
+	}
+	if len(m.shrinking) > 0 {
+		return "a conversation being shrunk"
+	}
 	if runActive() {
 		return "a ! command running"
 	}

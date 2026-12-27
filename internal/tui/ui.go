@@ -259,6 +259,7 @@ type model struct {
 	socketSends  map[string]*socketSend
 	latestSocket map[string]string
 	sending      bool
+	sessionJobs  int                     // concurrent session commands whose results have not reached Update
 	bangQueue    map[string][]queuedBang // "!cmd" lines waiting for their session's menu to clear (run.go, drainBangs)
 	run          *shellRun               //the last ! command run from the message box (run.go)
 	runGen       int                     // bumped per run, so a stale result or tick is dropped
@@ -2443,6 +2444,12 @@ func movesOnly(msg tea.Msg) bool {
 }
 
 func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	// Complete on the UI goroutine, even on failure or an interrupted
+	// close. Any follow-up command claims its own place.
+	switch msg.(type) {
+	case launchDoneMsg, closeDoneMsg, graceDoneMsg, stopDoneMsg, cloudDismissedMsg, turnDoneMsg, heldDoneMsg:
+		m.sessionJobs = max(0, m.sessionJobs-1)
+	}
 	if n, cmd, ok := m.updateWeb(msg); ok {
 		return n, cmd
 	}
@@ -3756,7 +3763,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.restartDraftPID = make(map[string]int)
 				}
 				m.restartDraftPID[id] = m.livePIDs[id]
-				return m, restartCmd(name, id, force)
+				return m, m.sessionCmd(restartCmd(name, id, force))
 			}
 			return m, nil
 		}
@@ -4028,7 +4035,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				m.note("Starting " + m.launchName + " (" + a.label + ")…")
 				m.newest = newSession{name: m.launchName, at: m.lastKeyAt}
-				return m, launchCmd(launchOptsFor(a, m.launchName, v, m.launchCwd))
+				return m, m.sessionCmd(launchCmd(launchOptsFor(a, m.launchName, v, m.launchCwd)))
 			case "esc", "ctrl+c":
 				m.launchStep = 0
 				return m, nil

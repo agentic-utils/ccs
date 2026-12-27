@@ -141,7 +141,7 @@ func (m model) switchConfirmKey(k string) (tea.Model, tea.Cmd) {
 		}
 		to := p.agents[p.idx]
 		m.note(fmt.Sprintf("Switching %s to %s; a running Claude Code session writes its handover note first", p.name, to.Label))
-		return m, switchCmd(sessions.SwitchOpts{Name: p.name, ID: p.id, To: to.ID, Force: p.force})
+		return m, m.sessionCmd(switchCmd(sessions.SwitchOpts{Name: p.name, ID: p.id, To: to.ID, Force: p.force}))
 	case "n", "N", "esc":
 		m.confirmSwitch = nil
 	}

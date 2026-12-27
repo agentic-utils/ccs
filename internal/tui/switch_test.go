@@ -50,8 +50,14 @@ func TestSwitchFromTheList(t *testing.T) {
 	if cmd == nil || m.confirmSwitch != nil {
 		t.Fatal("y switches it")
 	}
+	if m.updateBlocker() == "" {
+		t.Error("update could interrupt switch")
+	}
 	res, _ := m.Update(cmd())
 	m = res.(model)
+	if why := m.updateBlocker(); why != "" {
+		t.Errorf("finished switch still blocks update: %s", why)
+	}
 	if len(got) != 1 || got[0].Name != "one" || got[0].ID != "s1" || got[0].To != transcript.KindCodex || !strings.Contains(m.errorMsg, "switched one") {
 		t.Errorf("switched by name and id: %+v, %q", got, m.errorMsg)
 	}

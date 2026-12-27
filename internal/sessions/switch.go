@@ -90,6 +90,17 @@ type switchSource struct {
 	conv           *transcript.Conversation
 }
 
+// A generated name cannot find an unnamed live session, and a stopped
+// session can resume while the brief is being made. Check the source id
+// immediately before each launch, even when no named process was found.
+func (s switchSource) checkStopped() error {
+	proc.Fresh()
+	if _, ok := ScanSessions(nil)[s.id]; ok {
+		return fmt.Errorf("the original session for %s is still running. Check its name and status in its tab before trying again", s.name)
+	}
+	return nil
+}
+
 // kindOfSession is the kind of transcript id has, and its path.
 func kindOfSession(id string) (kind, path string, ok bool) {
 	if p := transcript.TranscriptPath(id); p != "" && !strings.ContainsAny(id, `/\*?[`) {
@@ -545,10 +556,16 @@ func SwitchSession(o SwitchOpts) (string, error) {
 		in.tasks = taskLines(src.conv, src.start)
 	}
 	lo := LaunchOpts{Name: o.Name, Brief: switchBrief(in), Cwd: src.cwd, Codex: to.ID == transcript.KindCodex, Agy: to.ID == transcript.KindAgy, OnTab: o.OnTab}
+	if err := src.checkStopped(); err != nil {
+		return "", err
+	}
 	l, err := switchLaunch(lo)
 	if err != nil && l.TTY == "" {
 		state.LogActivity("switch %s: launch failed (%v), trying again in %s", o.Name, err, RestartRetry)
 		Sleep(RestartRetry)
+		if err := src.checkStopped(); err != nil {
+			return "", err
+		}
 		l, err = switchLaunch(lo)
 	}
 	if err != nil {

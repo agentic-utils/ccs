@@ -689,6 +689,8 @@ func (m model) statusLines(conv transcript.Conversation, width int) []string {
 			timing = "queued until the current turn ends"
 		}
 		left = "\033[90m  " + timing + ": " + chatSnippet(m.pending[id], width-len(timing)-4) + "\033[0m"
+	case m.pending[id] != "" && conv.Kind == transcript.KindCodex && m.sendNote[id] == sessions.CodexQueueUnconfirmed:
+		left = "\033[33m  " + m.sendNote[id] + "\033[0m"
 	case m.pending[id] != "" && conv.Kind == transcript.KindCodex && m.typed[id]:
 		// A busy Codex tab can keep typed input until its next tool call.
 		// No transcript entry yet is not a reason to press Enter again.

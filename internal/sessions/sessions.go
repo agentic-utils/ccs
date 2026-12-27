@@ -3264,13 +3264,19 @@ const CodexNudgeNote = "[Automatic status notice from ccs watch, the user's PR w
 // running session at its next turn. Stubbed in tests.
 var CodexQueue = func(thread, text string) error {
 	out, err := proc.RunBounded(15*time.Second, nil, "codex", "queue", "--thread", thread, "--message", text)
-	if err != nil {
-		if s := strings.TrimSpace(string(out)); s != "" {
-			return errorString(s)
-		}
+	return codexQueueError(out, err)
+}
+
+func codexQueueError(out []byte, err error) error {
+	// The request may have reached Codex before its command timed out.
+	// Keep the timeout identity even when it printed progress.
+	if err == nil || errors.Is(err, proc.ErrTimedOut) {
 		return err
 	}
-	return nil
+	if s := strings.TrimSpace(string(out)); s != "" {
+		return errorString(s)
+	}
+	return err
 }
 
 type errorString string
@@ -3540,9 +3546,18 @@ func hasControlRune(s string) bool {
 // CodexQueueTiming explains what a successful queue request means.
 const CodexQueueTiming = "If busy, Codex gets it when the current turn ends."
 
+// ErrQueueUnconfirmed means Codex may already have accepted the message.
+// Keep checking for delivery instead of offering the same message again.
+var ErrQueueUnconfirmed = errors.New("Codex queue unconfirmed")
+
+const CodexQueueUnconfirmed = "⚠ Queue unconfirmed · check Codex tab before retrying"
+
 // DeliverCodex sends text to a live Codex session via codex queue.
 func DeliverCodex(id, name, text string) (string, error) {
 	if err := CodexQueue(id, text); err != nil {
+		if errors.Is(err, proc.ErrTimedOut) {
+			return CodexQueueUnconfirmed, fmt.Errorf("%w: %w", ErrQueueUnconfirmed, err)
+		}
 		return "✗ Couldn't queue it for " + name + ": " + err.Error(), fmt.Errorf("%w: %v", ErrUnsent, err)
 	}
 	return "✓ Queued for " + name + " with codex queue (as you). " + CodexQueueTiming, nil

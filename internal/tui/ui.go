@@ -3202,7 +3202,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.sendNote = make(map[string]string)
 		}
 		m.sendNote[msg.id] = msg.note
-		if msg.err != nil {
+		if msg.err != nil && !errors.Is(msg.err, sessions.ErrQueueUnconfirmed) {
 			delete(m.pending, msg.id)
 			delete(m.codexSince, msg.id)
 			if errors.Is(msg.err, sessions.ErrUnsent) && !msg.keepDraft {

@@ -169,7 +169,7 @@
     list.style.width = (n * cw + rowChrome + extra) + "px";
     return n;
   }
-  function cols() { return Math.max(40, Math.floor((body.clientWidth - 24) / cellW())); }
+  function cols() { return Math.max(20, Math.floor((body.clientWidth - 24) / cellW())); }
   function tcols() { return Math.max(40, Math.floor((top.clientWidth - 16) / cellW()) - 1); } // a cell spare: fonts round
   // The cell (line, column) a click landed on inside a .term element.
   function cellAt(el, e) {

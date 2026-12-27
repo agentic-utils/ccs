@@ -110,7 +110,8 @@ const (
 	webListCols    = 46  // the list's width in cells for a page that doesn't say (lcols)
 	webMinListCols = 20  // the narrowest list a page may ask for
 	webMaxListCols = 120 // and the widest
-	webMinCols     = 40
+	webMinCols     = 40  // full page, including the list
+	webMinPaneCols = 20  // the list and pane each need their own minimum
 	webMaxCols     = 240
 	webMaxTopCols  = 600 // the title and search rows span the whole page, a wide browser's included
 )

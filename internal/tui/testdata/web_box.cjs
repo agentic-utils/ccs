@@ -790,3 +790,15 @@ test("an earlier search hit stays in the expanded preview without reconnecting",
   body.fire("scroll");
   assert.deepEqual(p.connections, ["2000", "4600", "2000"]);
 });
+
+test("a narrow PR sends f at the width of its visible pane", async () => {
+  const p = page();
+  p.body.clientWidth = 184; // padding and one spare cell leave 20 cells
+  p.show("PR", "", false, {box:false, screen:{focus:"pr", parts:[{name:"act", at:0, rows:5, lines:["conversation"]}]}});
+  p.key("f");
+  await settle();
+  assert.deepEqual(Array.from(p.requests[0].body.keys), ["f"]);
+  const q = new URLSearchParams(p.requests[0].path.split("?")[1]);
+  assert.equal(q.get("cols"), "20");
+  assert.ok(Number(q.get("tcols")) > 40);
+});

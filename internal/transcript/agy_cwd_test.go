@@ -20,19 +20,19 @@ func TestAgyPrimaryCwd(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings := filepath.Dir(state.SettingsPath)
-	if got := AgyPrimaryCwd([]string{settings, launch}); got != "" {
+	if got := AgyPrimaryCwd([]string{settings, launch}, ""); got != "" {
 		t.Errorf("no cwd file: got %q", got)
 	}
 	if err := os.WriteFile(filepath.Join(launch, LaunchCwdFile), []byte("/work/repo"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := AgyPrimaryCwd([]string{settings, launch}); got != "/work/repo" {
+	if got := AgyPrimaryCwd([]string{settings, launch}, ""); got != "/work/repo" {
 		t.Errorf("launched: got %q", got)
 	}
-	if got := AgyPrimaryCwd([]string{launch, "/elsewhere"}); got != "/elsewhere" {
+	if got := AgyPrimaryCwd([]string{launch, "/elsewhere"}, "/history"); got != "/elsewhere" {
 		t.Errorf("a real workspace wins: got %q", got)
 	}
-	if got := AgyPrimaryCwd(nil); got != "" {
+	if got := AgyPrimaryCwd(nil, ""); got != "" {
 		t.Errorf("none: got %q", got)
 	}
 }

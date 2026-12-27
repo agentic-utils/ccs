@@ -1209,6 +1209,10 @@ func (s *webServer) page(snap *webSnap, cols, bodyLines int, sent *webBodySent) 
 			}
 		}
 		s.prevMu.Unlock()
+	} else if sent != nil && !p.BodySame {
+		// An empty search clears this page's body. If the same session
+		// returns, the page needs the lines again even on a cache hit.
+		sent.ok = false
 	}
 	p.Bottom = ansiLines(snap.bottom)
 	p.PromptPg = snap.promptPg

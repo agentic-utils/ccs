@@ -46,6 +46,8 @@ const (
 	msgPairPerHr   = 30                 // one sender to one recipient in an hour
 	msgReadMax     = 50                 // messages read_messages returns at most
 	msgReadDefault = 20
+	// Longer than either transport deadline (queue 15s, socket 5s).
+	msgPushWait = 30 * time.Second
 )
 
 // msgParty is one end of a message.
@@ -65,6 +67,7 @@ type storedMsg struct {
 	To             msgParty  `json:"to"`
 	At             time.Time `json:"at"`
 	Text           string    `json:"text"`
+	Pushing        bool      `json:"pushing,omitempty"`         // saved before dispatch, cleared on either success or failure
 	QueueUncertain bool      `json:"queue_uncertain,omitempty"` // leave the inbox copy unread until recovered
 	Pushed         string    `json:"pushed,omitempty"`          // how it reached the recipient's conversation: socket or codex queue
 	Read           time.Time `json:"read,omitzero"`             // when read_messages first returned it
@@ -256,6 +259,10 @@ func sendMessage(to, text, replyTo string) (string, error) {
 		if refused != nil {
 			return false
 		}
+		// Keep the inbox copy for crash recovery, but withhold its body
+		// until the delivery command returns. Never hold the store lock over I/O.
+		m.Pushing = rcpt.Kind != transcript.KindAgy
+		m.At = time.Now()
 		s.Messages = append(s.Messages, m)
 		return true
 	})
@@ -269,10 +276,11 @@ func sendMessage(to, text, replyTo string) (string, error) {
 	m.From.Socket = senderSocket(from)
 	how, perr := pushMessage(m, pid)
 	uncertain := uncertainQueue(rcpt.Kind, perr)
-	if how != "" || uncertain {
-		withMessages(func(s *msgStore) bool {
+	if m.Pushing {
+		err = withMessages(func(s *msgStore) bool {
 			for i := range s.Messages {
 				if s.Messages[i].ID == m.ID {
+					s.Messages[i].Pushing = false
 					s.Messages[i].Pushed = how
 					s.Messages[i].QueueUncertain = uncertain
 					return true
@@ -308,6 +316,10 @@ func sendMessage(to, text, replyTo string) (string, error) {
 		if perr != nil {
 			logHow += " (push failed: " + perr.Error() + ")"
 		}
+	}
+	if err != nil {
+		out += " The inbox could not save the delivery result. Check the message ID before acting again."
+		logHow += " (could not record outcome)"
 	}
 	state.LogActivity("message %s: %s (%s) -> %s (%s): %s", m.ID, from.Name, from.Kind, rcpt.Name, rcpt.Kind, logHow)
 	return out + " A reply comes the same way; read_messages lists any that weren't pushed to you.", nil
@@ -413,10 +425,18 @@ func readMessages(all bool, limit int) (string, error) {
 	}
 	limit = min(limit, msgReadMax)
 	var got []storedMsg
+	pushing := false
 	err := withMessages(func(s *msgStore) bool {
 		var idx []int
 		for i, m := range s.Messages {
-			if m.To.same(self) && (all || m.Pushed == "" && m.Read.IsZero()) {
+			if !m.To.same(self) {
+				continue
+			}
+			if age := time.Since(m.At); m.Pushing && age >= 0 && age < msgPushWait {
+				pushing = true
+				continue
+			}
+			if all || m.Pushed == "" && m.Read.IsZero() {
 				idx = append(idx, i)
 			}
 		}
@@ -441,7 +461,11 @@ func readMessages(all bool, limit int) (string, error) {
 		return "", err
 	}
 	state.LogActivity("messages read by %s (%s): %d", me.Name, me.Kind, len(got))
+	const waiting = "A message is awaiting delivery. Check again shortly if it does not arrive."
 	if len(got) == 0 {
+		if pushing {
+			return waiting, nil
+		}
 		if all {
 			return "No messages to this session in the last 7 days.", nil
 		}
@@ -454,7 +478,9 @@ func readMessages(all bool, limit int) (string, error) {
 		if m.ReplyTo != "" {
 			fmt.Fprintf(&b, ", in reply to %s", m.ReplyTo)
 		}
-		if m.QueueUncertain {
+		if m.Pushing { // writer stopped or could not record the result
+			b.WriteString(" (delivery was interrupted and may still arrive. Check this ID before acting twice)")
+		} else if m.QueueUncertain {
 			b.WriteString(" (may also arrive via codex queue. Avoid acting twice)")
 		} else if m.Pushed == "codex queue" {
 			b.WriteString(" (queued via codex queue, delivery unconfirmed)")
@@ -462,6 +488,9 @@ func readMessages(all bool, limit int) (string, error) {
 			fmt.Fprintf(&b, " (already in your conversation via %s)", m.Pushed)
 		}
 		b.WriteString("\n" + m.Text + "\n")
+	}
+	if pushing {
+		b.WriteString("\n" + waiting + "\n")
 	}
 	return b.String(), nil
 }

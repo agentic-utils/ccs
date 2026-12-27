@@ -329,3 +329,77 @@ func TestUncertainCodexPushKeepsOneLabelledInboxCopy(t *testing.T) {
 		})
 	}
 }
+
+func TestInboxWaitsForPushResult(t *testing.T) {
+	for _, outcome := range []string{"queued", "refused", "timeout"} {
+		t.Run(outcome, func(t *testing.T) {
+			sender := sessions.Caller{ID: "alice", Name: "alice", Kind: "claude"}
+			recipient := sessions.Caller{ID: "th", Name: "cx", Kind: "codex"}
+			msgTest(t, sender, map[string]msgParty{"cx": {ID: "th", Name: "cx", Kind: "codex"}})
+			oldQ := sessions.CodexQueue
+			t.Cleanup(func() { sessions.CodexQueue = oldQ })
+			calls := 0
+			sessions.CodexQueue = func(thread, body string) error {
+				calls++
+				setMe(recipient)
+				defer setMe(sender)
+				if e := checkInbox("th"); e == nil {
+					t.Error("close during dispatch should still wait")
+				}
+				for _, all := range []bool{false, true} {
+					got, e := readMessages(all, 0)
+					if e != nil || strings.Contains(got, "one request") || !strings.Contains(got, "delivery") {
+						t.Errorf("read during push all=%v exposed request=%t err=%v", all, strings.Contains(got, "one request"), e)
+					}
+				}
+				if outcome == "refused" {
+					return errors.New("refused")
+				}
+				if outcome == "timeout" {
+					return proc.ErrTimedOut
+				}
+				return nil
+			}
+			_, err := call(t, "send_message", map[string]string{"to": "cx", "text": "one request"})
+			if err != nil || calls != 1 {
+				t.Fatalf("push count %d, err %v", calls, err)
+			}
+			setMe(recipient)
+			got, e := readMessages(false, 0)
+			if e != nil || strings.Contains(got, "one request") != (outcome != "queued") {
+				t.Errorf("wrong recovery after %s: %q %v", outcome, got, e)
+			}
+			if outcome == "timeout" && !strings.Contains(got, "twice") {
+				t.Error("recovered timeout lacked duplicate warning")
+			}
+			if got, e = readMessages(false, 0); e != nil || strings.Contains(got, "one request") {
+				t.Errorf("read again: %q %v", got, e)
+			}
+		})
+	}
+}
+
+func TestInboxRecoversInterruptedPush(t *testing.T) {
+	me := sessions.Caller{ID: "th", Name: "cx", Kind: "codex"}
+	msgTest(t, me, nil)
+	to := msgParty{ID: me.ID, Kind: me.Kind}
+	err := withMessages(func(s *msgStore) bool {
+		s.Messages = []storedMsg{
+			{ID: "m-old", To: to, Text: "recover this", At: time.Now().Add(-2 * msgPushWait), Pushing: true},
+			{ID: "m-new", To: to, Text: "still sending", At: time.Now(), Pushing: true},
+			{ID: "m-normal", To: to, Text: "normal", At: time.Now()},
+		}
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := readMessages(false, 0)
+	if err != nil || !strings.Contains(got, "recover this") || !strings.Contains(got, "twice") || !strings.Contains(got, "normal") || strings.Contains(got, "still sending") || !strings.Contains(got, "awaiting delivery") {
+		t.Errorf("recovery: %q %v", got, err)
+	}
+	got, err = readMessages(false, 0)
+	if err != nil || strings.Contains(got, "recover this") || strings.Contains(got, "still sending") || !strings.Contains(got, "awaiting delivery") {
+		t.Errorf("repeat: %q %v", got, err)
+	}
+}

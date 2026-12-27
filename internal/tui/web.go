@@ -686,6 +686,9 @@ func (m model) webListFocus() string {
 	fmt.Fprintf(h, "%q %d %q %t %d %t %t %t %t %t %t",
 		id, m.livePIDs[id], m.webQuestion(),
 		m.renaming, m.launchStep, m.chatFocus, m.chordX, m.chordT, m.chordOff, m.popChord, m.resizing)
+	if m.launchStep > 0 {
+		fmt.Fprintf(h, " launch %q %q %q", m.launchAgentNow().id, m.launchCwd, m.launchName)
+	}
 	for i, p := range m.overPopups() {
 		if p.open {
 			fmt.Fprintf(h, " popup%d", i)

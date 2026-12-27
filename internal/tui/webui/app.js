@@ -303,10 +303,17 @@
       if (!el) el = sections.appendChild(document.createElement("div"));
       if (!p.same && p.name) partLines.set(p.name, p.lines || []);
       const rows = (p.same ? partLines.get(p.name) : p.lines || []).slice();
-      if (p.cur >= 0 && p.cur < rows.length) rows[p.cur] = '<span class="cursorLine">' + rows[p.cur] + '</span>';
+      // The cursor is decoration. Replacing the text under a native
+      // selection as the cursor moves discards the selection.
+      const cursor = p.cur >= 0 && p.cur < rows.length;
+      if (cursor) el.style.setProperty("--cursor-top", (lh * p.cur) + "px");
       if (p.box) rows.splice(p.under + 1, 0, ...p.box);
       el.style.height = (lh * p.rows) + "px";
-      el.className = p.name ? "scrollPart" : "";
+      el.className = p.name ? (cursor ? "scrollPart hasCursor" : "scrollPart") : "";
+      // scrollDiff allows even the final row at the top. Leave room
+      // below it without adding selectable text or shifting line numbers.
+      const tail = p.name === "diff" ? Math.max(0, p.rows - 1) : 0;
+      el.style.setProperty("--diff-tail", (lh * tail) + "px");
       lines(el, rows.map(l => l || " "));
       // Ignore earlier snapshots only while this reader is scrolling
       // the same section. A new focus or another reader's newer scroll

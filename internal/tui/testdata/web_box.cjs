@@ -13,7 +13,7 @@ function page() {
   const connections = [];
   let stream, reloads = 0;
   class Element {
-    style = {};
+    style = {setProperty(key, value) { this[key] = value; }};
     dataset = {};
     handlers = {};
     // HTML elements expose part as a DOMTokenList even after string assignment.
@@ -117,6 +117,38 @@ test("a scroll ignored while reviewing cannot pin the diff after Escape and g", 
   showDiff(p, "reader", 10, 1);
   showDiff(p, "reader", 0, 1);
   assert.equal(el.scrollTop, 0);
+});
+
+test("short diffs leave space to put the last file at the top", () => {
+  const p = page();
+  const show = part => p.show("PR", "", false, {box:false, screen:{focus:"diff", parts:[part]}});
+  show({name:"diff", cur:4, at:4, rows:10, lines:["a","b","c","d","e","f"]});
+  const el = p.sections.children[0];
+  assert.equal(el.scrollTop, 68);
+  assert.equal(el.style["--diff-tail"], "153px");
+  show({name:"diff", cur:5, at:5, rows:8, same:true});
+  assert.equal(el.style["--diff-tail"], "119px");
+  show({name:"act", cur:-1, at:0, rows:8, lines:["comment"]});
+  assert.equal(el.style["--diff-tail"], "0px");
+});
+
+test("moving the diff cursor leaves selected code in place", () => {
+  const p = page();
+  const show = part => p.show("PR", "", false, {box:false, screen:{focus:"diff", parts:[part]}});
+  show({name:"diff", cur:0, at:0, rows:8, lines:["first","last"]});
+  const el = p.sections.children[0];
+  const html = el.innerHTML;
+  const writes = [];
+  Object.defineProperty(el,"innerHTML",{set(v){writes.push(v);}});
+  show({name:"diff", cur:1, at:0, rows:8, same:true});
+  assert.deepEqual(writes, []);
+  assert.equal(html, "first\nlast");
+  assert.equal(el.style["--cursor-top"], "17px");
+  show({name:"diff", cur:-1, at:0, rows:8, same:true});
+  assert.deepEqual(writes, []);
+  assert.doesNotMatch(el.className, /hasCursor/);
+  show({name:"diff", cur:0, at:0, rows:8, same:true, under:0, box:["note"]});
+  assert.deepEqual(writes, ["first\nnote\nlast"]);
 });
 
 test("a stale scroll cannot carry into the same part of a different PR", () => {

@@ -162,7 +162,8 @@ func nudgeTodos(rows []TriageRow, now time.Time) []any {
 		}
 		e := SessionEvent{At: at, Event: "session_nudged", Session: r.Name, SessionID: r.Session, Kind: r.Kind, Cwd: r.Cwd, Parent: r.Parent, Reason: plural(len(open), "open unblocked todo"), Idle: r.Idle, IdleSeconds: r.IdleSeconds}
 		rec.Name = r.Name
-		if err := sendTodoNudge(r, todoNudgeText(r, open)); err != nil {
+		err := sendTodoNudge(r, todoNudgeText(r, open))
+		if err != nil && !uncertainQueue(r.Kind, err) {
 			e.Event, e.Error = "session_nudge_failed", err.Error()
 			rec.Failed = now
 			state.LogActivity("todo nudge %s: %v", r.Name, err)
@@ -171,7 +172,14 @@ func nudgeTodos(rows []TriageRow, now time.Time) []any {
 			if r.APIError != "" {
 				rec.ErrNudges++
 			}
-			state.LogActivity("todo nudge %s: idle %s with %s", r.Name, r.Idle, e.Reason)
+			// A timeout can follow acceptance. Keep the ordinary hourly
+			// interval and API backoff instead of retrying as a refusal.
+			if err != nil {
+				e.Event, e.Error = "session_nudge_unconfirmed", err.Error()
+				state.LogActivity("todo nudge %s: queue unconfirmed: %v", r.Name, err)
+			} else {
+				state.LogActivity("todo nudge %s: idle %s with %s", r.Name, r.Idle, e.Reason)
+			}
 		}
 		recs[r.Session] = rec
 		changed = true

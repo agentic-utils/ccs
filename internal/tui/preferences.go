@@ -158,6 +158,7 @@ func init() {
 }
 
 func (m *model) openPreferences(id string) {
+	m.prefsRound++
 	m.helpOpen = false
 	if id == "" {
 		switch {

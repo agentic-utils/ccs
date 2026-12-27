@@ -245,6 +245,10 @@ func (m model) webKeyMatches(msg webKeyMsg) bool {
 	default:
 		return false
 	}
+	if m.prefs != nil && msg.size.width > 0 {
+		// Width choices in the PR view are drawn at the page width.
+		m.width = msg.size.width
+	}
 	current := m.webFocus()
 	if msg.focus != current {
 		if m.paletteOpen {
@@ -320,6 +324,7 @@ func (m model) webFocus() string {
 	// The same key can mean close or reopen, or become a single
 	// immediate merge when the last marked row is cleared.
 	fmt.Fprintf(h, " action %#v", m.actionTarget())
+	m.webPreferencesFocus(h)
 	// R toggles the highlighted thread immediately. Each reader has
 	// its own cursor, even with the same PR open in both.
 	if sc.review == nil && !sc.filtering && !m.needsSession() {

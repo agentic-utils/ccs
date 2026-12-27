@@ -231,3 +231,108 @@ func TestSettingsFilterPasteStaysInTheFilter(t *testing.T) {
 		t.Fatal("closed filter sent clipboard text to search")
 	}
 }
+
+func TestPreferencesBrowserTarget(t *testing.T) {
+	for _, mode := range []string{"row", "changed value", "choice", "filter", "typing", "reopen", "current", "over PRs"} {
+		t.Run(mode, func(t *testing.T) {
+			old := state.SettingsPath
+			state.SettingsPath = t.TempDir() + "/settings.json"
+			t.Cleanup(func() { state.SettingsPath = old })
+			m := chatModel(t)
+			if mode == "over PRs" {
+				stubBoard(t, true)
+				stubPage(t)
+				m = openBoardKey(t, listModel(t))
+			}
+			m.autoUpdate = false
+			m.width, m.height = 190, 53
+			m.openPreferences("auto_update")
+			snapshot := func() string {
+				s := m.webSnapshot(webSnapReq{force: true, topCols: 80, listCols: 30, paneCols: 48, rows: 24})
+				if s.screen != nil {
+					return s.screen.focus
+				}
+				return s.focus
+			}
+			key := func(f string, k tea.KeyMsg) {
+				n, _ := m.Update(webKeyMsg{reader: "page", focus: f, key: k, size: webSize{80, 30, 48, 24}})
+				m = n.(model)
+			}
+			if mode == "row" || mode == "over PRs" {
+				m.openPreferences("no_away_summary")
+			}
+			if mode == "choice" {
+				m = keyType(m, tea.KeyEnter)
+			}
+			if mode == "typing" || mode == "filter" {
+				m = press(m, "/")
+			}
+			seen := snapshot()
+			want := false
+			k := tea.KeyMsg{Type: tea.KeyRight}
+			switch mode {
+			case "row", "over PRs":
+				m = keyType(m, tea.KeyDown)
+			case "changed value":
+				m.autoUpdate = true
+				want = true
+			case "choice":
+				m = keyType(m, tea.KeyDown)
+				k.Type = tea.KeyEnter
+			case "reopen":
+				m = keyType(m, tea.KeyEsc)
+				m.openPreferences("auto_update")
+			case "filter", "typing":
+				for _, r := range "auto_update" {
+					key(seen, runes(string(r)))
+				}
+				if m.prefs.filter.Value() != "auto_update" {
+					t.Fatal("lost fast filter typing")
+				}
+				if mode == "typing" {
+					return
+				}
+				m = keyType(m, tea.KeyEnter)
+			case "current":
+				want = true
+			}
+			key(seen, k)
+			if m.autoUpdate != want {
+				t.Errorf("auto update %t, want %t", m.autoUpdate, want)
+			}
+			if mode == "choice" && !m.prefs.choosing {
+				t.Error("stale choice accepted")
+			}
+		})
+	}
+}
+
+func TestBrowserWidthChoiceOnPR(t *testing.T) {
+	old := state.SettingsPath
+	state.SettingsPath = t.TempDir() + "/settings.json"
+	t.Cleanup(func() { state.SettingsPath = old })
+	stubBoard(t, true)
+	stubPage(t)
+	m := openBoardKey(t, listModel(t))
+	m.width, m.height = 190, 53
+	m.openPreferences("list_offset")
+	key := func(k tea.KeyMsg) {
+		t.Helper()
+		s := m.webSnapshot(webSnapReq{force: true, topCols: 140, listCols: 46, paneCols: 92, rows: 24})
+		n, _ := m.Update(webKeyMsg{reader: "page", focus: s.screen.focus, key: k, size: webSize{140, 46, 92, 24}})
+		m = n.(model)
+	}
+	key(spaceKey)
+	if m.prefs == nil || !m.prefs.choosing {
+		t.Fatal("page cannot choose a width")
+	}
+	before := m.prefs.pick
+	key(tea.KeyMsg{Type: tea.KeyDown})
+	if m.prefs.pick != before+1 {
+		t.Fatal("page cursor did not move")
+	}
+	key(tea.KeyMsg{Type: tea.KeyEnter})
+	if m.prefs.choosing || m.sidebarOffset != 1 || m.width != 190 {
+		t.Errorf("width offset %d, terminal width %d", m.sidebarOffset, m.width)
+	}
+}

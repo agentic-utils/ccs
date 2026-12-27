@@ -419,15 +419,7 @@ func lockLists() (func(), error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
-	lock, err := os.OpenFile(path+".lock", os.O_RDWR|os.O_CREATE, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	if err := state.LockRecord(lock); err != nil {
-		lock.Close()
-		return nil, err
-	}
-	return func() { lock.Close() }, nil
+	return state.LockRecord(path + ".lock")
 }
 
 // ListActor is who changes a list: a session, by Name and ID, from

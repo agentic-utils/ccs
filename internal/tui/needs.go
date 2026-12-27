@@ -422,7 +422,13 @@ func (m *model) syncNeeds() {
 	if now := place(s.sel); now >= 0 {
 		sc.top = max(now-line, 0)
 	} else { // the filter hides it: onto a row it shows
+		wasVisible := s.sel
 		sc.settle = tea.Batch(sc.settle, m.moveScreen(0))
+		// A title or owner change can move the highlight even when
+		// the previous PR remains ready in the unfiltered list.
+		if s.sel != "" && s.sel != wasVisible {
+			s.movedAt = heldNow()
+		}
 	}
 }
 

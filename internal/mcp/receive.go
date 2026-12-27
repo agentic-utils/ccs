@@ -310,3 +310,31 @@ func completedReport(f *os.File, size int64, started, idle time.Time) (string, e
 	}
 	return final, nil
 }
+
+// markDirectHandovers runs only for the parent inspecting its own children.
+// The automatic verdict remains unchanged. Reuse its checks before the busy
+// parent gate and the scan's snapshots for any outstanding work after it.
+// Leave expensive report validation and receipt creation to the explicit read.
+func markDirectHandovers(rows []TriageRow, c reapContext, live map[string]sessions.LiveSession, caller func() string) {
+	who := sync.OnceValue(caller)
+	for i := range rows {
+		r := &rows[i]
+		if r.Kind != transcript.KindCodex || r.ReapBlockedBy != busyCodexParent || r.APIError != "" {
+			continue
+		}
+		p, ok := c.parents.RecordFor(r.Name, r.Session)
+		if !ok || p.ChildID != r.Session || c.parentIDs[r.Name] != r.Session || p.ParentID == "" || p.ParentID == r.Session ||
+			p.ParentID != c.parentIDs[r.Parent] || p.Parent != r.Parent || p.ParentID != who() {
+			continue
+		}
+		child, parent := live[r.Session], live[p.ParentID]
+		if !child.Codex || child.PID != r.PID || child.Unverified || child.Start == "" || child.Stat.Since.IsZero() ||
+			!parent.Codex || parent.PID <= 0 || parent.PID == child.PID || parent.Unverified || parent.Start == "" {
+			continue
+		}
+		if c.handoverDelay(*r) != "" || childDeliveryBlock(*r, c) != "" {
+			continue
+		}
+		r.DirectHandover = "Try receive_handover with name and session as session_id to read the report. The child stays open until separately acknowledged."
+	}
+}

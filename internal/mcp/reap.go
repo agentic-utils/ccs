@@ -277,6 +277,10 @@ func reapStartBlock(r TriageRow, c reapContext, after time.Duration) string {
 			return "waiting for its Codex parent: " + err.Error()
 		}
 	}
+	return childDeliveryBlock(r, c)
+}
+
+func childDeliveryBlock(r TriageRow, c reapContext) string {
 	if r.Kind == transcript.KindCodex && r.Session != "" {
 		if err := c.inputs.Check(r.Session); err != nil {
 			return err.Error()

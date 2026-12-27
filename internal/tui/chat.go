@@ -747,7 +747,7 @@ func (m model) statusLines(conv transcript.Conversation, width int) []string {
 		left = "\033[1;" + amber + "m  ? " + waitingLine(conv, m.notHeldWhy(conv)) + "\033[0m"
 	case m.sendNote[id] != "":
 		left = "  " + m.sendNote[id]
-		if strings.Contains(m.sendNote[id], "✗") {
+		if strings.Contains(m.sendNote[id], "✗") || strings.HasPrefix(m.sendNote[id], "⚠") {
 			wrapNote = m.sendNote[id]
 		}
 	case m.starting[id] != (sessions.ResumeStart{}):

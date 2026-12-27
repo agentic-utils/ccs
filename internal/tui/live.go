@@ -24,6 +24,9 @@ import (
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
+// deliveryPIDAlive is stubbed for synthetic session exits.
+var deliveryPIDAlive = proc.PIDAlive
+
 // liveTickMsg starts a live read. gen is the tick chain it belongs to: a
 // wake (idle.go) starts a new chain at once, and the old one stops at its
 // next step instead of running beside it.

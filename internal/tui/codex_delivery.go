@@ -20,6 +20,7 @@ type codexDelivery struct {
 	used             transcript.CodexInputUses
 	since, typedAt   time.Time
 	first            int
+	pid              int // process the message was addressed to
 	finished         bool
 }
 
@@ -28,7 +29,7 @@ func (m *model) startCodexDelivery(id, text, wire string) {
 		m.codexPending = make(map[string][]codexDelivery)
 	}
 	// A rollout can grow before the queue command returns.
-	d := codexDelivery{text: text, wire: wire, since: time.Now().Truncate(time.Millisecond)}
+	d := codexDelivery{text: text, wire: wire, pid: m.livePIDs[id], since: time.Now().Truncate(time.Millisecond)}
 	if q := m.codexPending[id]; len(q) > 0 {
 		d.used = q[0].used
 	} else {
@@ -86,6 +87,44 @@ func (m *model) finishCodexSend(msg sendDoneMsg) {
 		last.typedAt = time.Now()
 	}
 	m.showCodexPending(id, q, false)
+}
+
+// retireCodexSends runs after the final transcript read. Missing from
+// one scan does not mean a process exited. Forget the text only after
+// the command returned and the original process is known to have gone.
+func (m *model) retireCodexSends(id string, pids map[string]int) {
+	q := m.codexPending[id]
+	if len(q) == 0 || pids == nil || !q[len(q)-1].finished {
+		return
+	}
+	last := q[len(q)-1]
+	kept := q[:0]
+	seen := map[int]bool{}
+	for _, d := range q {
+		if d.pid <= 0 || d.pid == pids[id] {
+			kept = append(kept, d)
+			continue
+		}
+		alive, ok := seen[d.pid]
+		if !ok {
+			alive = deliveryPIDAlive(d.pid)
+			seen[d.pid] = alive
+		}
+		if alive {
+			kept = append(kept, d)
+		}
+	}
+	n := len(q) - len(kept)
+	if n == 0 {
+		return
+	}
+	clear(q[len(kept):])
+	m.showCodexPending(id, kept, true)
+	s := fmt.Sprintf("⚠ %d unconfirmed when Codex exited · check the thread before retrying", n)
+	if note := m.sendNote[id]; note != "" && note != last.note {
+		s += " · " + note
+	}
+	m.sendNote[id] = s
 }
 
 // Check oldest first, consuming each input at most once. Advance every

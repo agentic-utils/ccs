@@ -35,7 +35,7 @@ read_before: changing anything specific to Codex or agy (Gemini)
     - every Codex start (`codexSandboxFlags`) also passes `-c approvals_reviewer="<value>"` from `$CODEX_HOME/config.toml`'s top level (`CodexReviewer`; nothing when unset or odd), since a thread keeps the reviewer it was created with and a resume brings it back over the config (threads made with `user` sent every approval to the user while the config said `auto_review`)
     - the launcher quotes any flag holding a `"`
     - a new launch keeps `transcript.CodexSandboxArgs`' `--add-dir`, which Codex records as the thread's workspace roots
-- The message box tries typing first when safe. A successful `codex queue` confirms only queue acceptance. A busy session gets the message when its current turn ends.
+- The message box tries typing first when safe. A successful `codex queue` confirms only queue acceptance. A busy session gets the message when its current turn ends. CCS checks new user inputs against the complete outgoing text, including pasted image paths. A matching `user_message` event or a single `input_text` in a user message can confirm it even when the preview omits that input.
 - rename, delete and prune are refused with a grey note.
 - A Codex row's grey line starts `codex`, the preview header has `Agent: ⬡ codex`, and `transcript.SearchTextOf` adds the kind so `codex` matches.
 - Nesting: a `codex exec` seen running is linked to the live Claude session its process descends from (see 1), and `spawnParent` uses that link first

@@ -1413,3 +1413,124 @@ func TestCodexUnsentAfterTyped(t *testing.T) {
 		t.Fatalf("real failure after typed send: %q, draft %q", m.sendNote["live"], m.chatInput.Value())
 	}
 }
+
+func TestCodexQueueNeedsExactInput(t *testing.T) {
+	for _, mode := range []string{"different image", "missing image", "event only", "literal code", "raw input", "multipart", "native", "new rollout", "old same tick", "exact same tick"} {
+		t.Run(mode, func(t *testing.T) {
+			const id = "live"
+			m := moveTo(t, chatModel(t), id)
+			i, _ := m.itemAt(id)
+			c := &m.items[i].conv
+			var history strings.Builder
+			history.WriteString(`{"type":"session_meta","payload":{"id":"live","cwd":"/work"}}` + "\n")
+			input := func(ts time.Time, kind, body string) {
+				quoted, _ := json.Marshal(body)
+				switch kind {
+				case "native":
+					fmt.Fprintf(&history, `{"timestamp":%q,"type":"event_msg","payload":{"type":"user_message","message":%s,"local_images":["/other"]}}`+"\n", ts.Format(time.RFC3339Nano), quoted)
+				case "event":
+					fmt.Fprintf(&history, `{"timestamp":%q,"type":"event_msg","payload":{"type":"user_message","message":%s}}`+"\n", ts.Format(time.RFC3339Nano), quoted)
+				case "multipart":
+					fmt.Fprintf(&history, `{"timestamp":%q,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":%s},{"type":"input_image","image_url":"dummy"}]}}`+"\n", ts.Format(time.RFC3339Nano), quoted)
+				default:
+					fmt.Fprintf(&history, `{"timestamp":%q,"type":"response_item","payload":{"type":"message","role":%q,"content":[{"type":"input_text","text":%s}]}}`+"\n", ts.Format(time.RFC3339Nano), kind, quoted)
+				}
+			}
+			path := filepath.Join(t.TempDir(), "rollout.jsonl")
+			parse := func() {
+				if err := os.WriteFile(path, []byte(history.String()), 0600); err != nil {
+					t.Fatal(err)
+				}
+				conv, err := transcript.ParseCodexFile(path, time.Time{}, 0)
+				if err != nil || conv == nil {
+					t.Fatal("parse", err)
+				}
+				*c = *conv
+			}
+			old := time.Now().Add(-time.Hour)
+			input(old, "user", "older")
+			prefix := history.String()
+			text := "read this"
+			if strings.Contains(mode, "image") {
+				text = "[Image #1] look"
+				m.pasted = map[string]*sessionImages{id: {next: 1, images: []pastedImage{{1, "/a.png"}}}}
+			}
+			if mode == "literal code" {
+				text = "<MyComponent />"
+			}
+			if mode == "raw input" {
+				text = ">>> import sys"
+			}
+			if mode == "new rollout" || mode == "old same tick" {
+				for range 8 {
+					input(old, "assistant", "old reply")
+				}
+			}
+			parse()
+			m.chatInput.SetValue(text)
+			if m.sendTo(*c) == nil {
+				t.Fatal("send did not start")
+			}
+			next, _ := m.Update(sendDoneMsg{id: id, note: "✓ Queued via codex queue", text: text})
+			m = next.(model)
+			when := m.codexPending[id].since
+			now := when.Add(time.Second)
+			if mode == "exact same tick" {
+				now = when
+			}
+			if mode == "new rollout" || mode == "old same tick" {
+				path = filepath.Join(t.TempDir(), "rollout.jsonl")
+			}
+			switch mode {
+			case "different image", "missing image", "multipart", "native", "old same tick":
+				switch mode {
+				case "different image":
+					input(now, "user", withImages(text, []pastedImage{{1, "/b.png"}}))
+				case "missing image":
+					input(now, "user", text)
+				case "multipart", "native":
+					input(now, mode, text)
+				default:
+					history.Reset()
+					history.WriteString(prefix)
+					input(when, "user", text)
+				}
+				parse()
+				m.checkDelivered(id)
+				if m.pending[id] == "" {
+					t.Errorf("wrong input confirmed delivery: %s", m.sendNote[id])
+				}
+			case "new rollout":
+				history.Reset()
+				history.WriteString(prefix)
+			}
+			wire := text
+			if strings.Contains(mode, "image") {
+				wire = withImages(text, []pastedImage{{1, "/a.png"}})
+			}
+			input(now, "assistant", wire)
+			if mode != "new rollout" {
+				parse()
+				m.checkDelivered(id)
+				if m.pending[id] == "" {
+					t.Errorf("assistant echo confirmed delivery: %s", m.sendNote[id])
+				}
+			}
+			if mode == "event only" {
+				input(now, "event", wire)
+			} else {
+				input(now, "user", wire)
+			}
+			if mode == "new rollout" {
+				for range 14 {
+					input(now, "assistant", "later")
+				}
+			}
+			parse()
+			m.checkDelivered(id)
+			if m.pending[id] != "" || !strings.Contains(m.sendNote[id], "Delivered") {
+				t.Errorf("exact input was missed: %s", m.sendNote[id])
+			}
+		})
+	}
+}

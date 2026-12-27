@@ -1,0 +1,84 @@
+package transcript
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"time"
+)
+
+// Record only a fingerprint, never a second copy of a potentially large
+// input. A displayed message may omit a wrapper, a pasted image path or
+// an entire code snippet. None of those transformations prove delivery.
+type codexInput struct {
+	at     time.Time
+	digest [sha256.Size]byte
+}
+
+func (c *Conversation) noteCodexInput(kind, ts string, p *codexPayload, raw json.RawMessage) {
+	var text string
+	switch {
+	case kind == "event_msg" && p.Type == "user_message":
+		var event struct {
+			Message string
+			Images  []json.RawMessage
+			Local   []json.RawMessage `json:"local_images"`
+		}
+		if json.Unmarshal(raw, &event) != nil || len(event.Images)+len(event.Local) > 0 {
+			return
+		}
+		text = event.Message
+	case kind == "response_item" && p.Type == "message" && p.Role == "user" && len(p.Content) == 1 && p.Content[0].Type == "input_text":
+		text = p.Content[0].Text
+	default:
+		return
+	}
+	if text == "" {
+		return
+	}
+	if at, err := time.Parse(time.RFC3339Nano, ts); err == nil {
+		c.codexInputs = append(c.codexInputs, codexInput{at, sha256.Sum256([]byte(text))})
+	}
+}
+
+// CodexInputMark identifies the last input already considered. Keep no
+// reference to the conversation itself as a refresh replaces the slice.
+type CodexInputMark struct {
+	path  string
+	size  int64
+	count int
+	last  codexInput
+}
+
+func (c Conversation) CodexInputMark() CodexInputMark {
+	n := len(c.codexInputs)
+	mark := CodexInputMark{path: c.FilePath, size: c.Size, count: n}
+	if n > 0 {
+		mark.last = c.codexInputs[n-1]
+	}
+	return mark
+}
+
+// Matches checks newly parsed records and advances the mark. When a
+// different rollout replaces this one the same timestamp is ambiguous.
+// available is false for a conversation built only from display rows.
+func (m *CodexInputMark) Matches(c Conversation, since time.Time, wire string) (found, available bool) {
+	inputs := c.codexInputs
+	if inputs == nil {
+		return false, false
+	}
+	fresh := m.path == c.FilePath && m.size <= c.Size && m.count <= len(inputs) && (m.count == 0 || inputs[m.count-1] == m.last)
+	if fresh {
+		inputs = inputs[m.count:]
+	}
+	*m = c.CodexInputMark()
+	if len(inputs) == 0 {
+		return false, true
+	}
+	digest := sha256.Sum256([]byte(wire))
+	for _, in := range inputs {
+		if in.digest == digest && (in.at.After(since) || fresh && in.at.Equal(since)) {
+			return true, true
+		}
+	}
+	return false, true
+}

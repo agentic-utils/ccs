@@ -45,9 +45,9 @@ func (m model) listViewData(key string) *listTabData {
 	if name != todosKey {
 		return data
 	}
-	now := frameNow()
+	now := m.listPop.asOf
 	views := data.status
-	if views == nil || (data.checked != now.Unix() && views[blockedKey].count != 0) {
+	if views == nil {
 		views = map[string]*listTabData{todosKey: {}, blockedKey: {}, doneKey: {}, cancelledKey: {}}
 		for _, item := range data.own {
 			v := views[todoStatus(item.Item, now)]
@@ -78,7 +78,7 @@ func (m model) listViewData(key string) *listTabData {
 				return cmp.Compare(b.ID, a.ID)
 			})
 		}
-		data.status, data.checked = views, now.Unix()
+		data.status = views
 	}
 	return views[key]
 }

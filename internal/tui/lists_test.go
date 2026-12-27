@@ -381,7 +381,7 @@ func TestListsFromChildren(t *testing.T) {
 // under a cell of ink that ends just past it, so a space always follows them
 // (TestListBoxesAreFollowedBySpace).
 func TestListGlyphsAreOneCell(t *testing.T) {
-	extras := ansi.Strip(itemExtras(sessions.Item{Assignee: "worker-a"}))
+	extras := ansi.Strip(itemExtras(sessions.Item{Assignee: "worker-a"}, time.Now()))
 	if !strings.Contains(extras, "@worker-a") {
 		t.Errorf("assignee drawn as %q", extras)
 	}

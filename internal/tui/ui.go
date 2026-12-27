@@ -383,6 +383,7 @@ type model struct {
 	listViews   map[sessions.ListOwner]ownerLists // cached for this list and running-name snapshot
 	listsMod    time.Time
 	listsLoaded bool
+	tasksGen    int               // moves when the stored tasks, tree or active blockers change
 	listPop     *listPopup        // the ^O popup's lists; nil while it's closed or the session can't have any
 	listsWhy    string            // why it can't, shown on its todos tab
 	treeTodos   map[string]int    // open todos below each session, by name and by id (recountTree)
@@ -2771,9 +2772,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.starting = msg.starting
 		m.syncOrchestrator()
-		m.noteRunningNames()
-		m.reloadParents() // a launch or adoption from any session
-		m.reloadLists()   // a list tool call from any session
+		m.refreshTaskLists()
 		// Keep sessions ccs just opened live until claude's own file shows
 		// up, or until the resume shows as still starting in its tab
 		// (m.starting), which then says so: a session waiting there on a

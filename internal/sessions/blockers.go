@@ -126,9 +126,18 @@ func (b Blocker) String() string {
 	return fmt.Sprintf("#%d", b.ID)
 }
 
+// ExpiresAt is when a free-text blocker stops holding. References
+// clear on events, so they have no expiry time.
+func (b Blocker) ExpiresAt() time.Time {
+	if b.Text == "" {
+		return time.Time{}
+	}
+	return b.At.Add(blockerTextKeep)
+}
+
 // textExpired: a free-text blocker past blockerTextKeep.
 func (b Blocker) textExpired(now time.Time) bool {
-	return b.Text != "" && now.Sub(b.At) >= blockerTextKeep
+	return b.Text != "" && !now.Before(b.ExpiresAt())
 }
 
 // Holding is the blockers that still hold at now: all but free text past

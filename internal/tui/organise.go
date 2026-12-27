@@ -217,9 +217,8 @@ func (m model) pinHelp() string {
 }
 
 // pinBeside is the place in Pinned of the pin the selected pinned session
-// swaps with to move by (-1 up, 1 down), -1 for none: the next pin that way,
-// or, under the orchestrator, the next one drawn among the same siblings,
-// since one elsewhere in the tree would move nothing on screen.
+// swaps with to move by (-1 up, 1 down), -1 for none. Skip pins missing
+// from the list as well as those drawn under a different parent or fold.
 func (m model) pinBeside(by int) int {
 	if m.marks == nil || len(m.filtered) == 0 {
 		return -1
@@ -230,9 +229,6 @@ func (m model) pinBeside(by int) int {
 	}
 	p := m.parentRow(m.cursor)
 	for j := i + by; j >= 0 && j < len(m.marks.Pinned); j += by {
-		if p < 0 { // the pinned section, or a search
-			return j
-		}
 		k := slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == m.marks.Pinned[j] })
 		if k >= 0 && m.parentRow(k) == p && m.filtered[k].fold == m.filtered[m.cursor].fold {
 			return j
@@ -262,9 +258,7 @@ func (m *model) movePin(by int) {
 		return
 	}
 	if j < 0 {
-		if where := m.pinsWhere(); where != "" {
-			m.note("no pinned session " + map[int]string{-1: "above", 1: "below"}[by] + " it" + where)
-		}
+		m.note("no pinned session " + map[int]string{-1: "above", 1: "below"}[by] + " it" + m.pinsWhere())
 		return
 	}
 	before := slices.Clone(m.marks.Pinned)

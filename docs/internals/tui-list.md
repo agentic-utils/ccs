@@ -83,7 +83,7 @@ The session list, ^G and ^Y use `sidelist.go` for item spans, scrolling the sele
 - With the orchestrator listed, a pinned session never leaves its parent: `pinsFirst` puts it ahead of its siblings, in pin order. A pin doesn't keep a closed one on show: it goes behind its parent's fold like any other, first in it, its children with it.
 - With none listed, pinned sessions sit in a `pinnedSection` above the rest: a pinned family's `familyState` is negative, its place among the pins (`familyPin`; `sectionOf` folds them into one section).
   - One nested under another leaves it (`nestFamilies` gives it no parent) and heads its own family there; the section's count is of pins, not their children.
-- `movePin` swaps with the next pin drawn beside it (`pinBeside`), not the next in `Pinned`, which may be elsewhere in the tree and would move nothing on screen.
+- `movePin` swaps with the next pin drawn beside it (`pinBeside`), not the next in `Pinned`, which may be missing from the list or elsewhere in the tree. An absent pin keeps its saved place.
 - A pin, unpin, move or undo keeps the selection on its session (`stayOn`), opening a fold that would hide it.
 - The orchestrator is always first, so `togglePin` refuses to pin it; `pinnedPlace` says where a pinned session is, for the note and ? help.
 - An ordinary session's `familyState` is the constant `restSec` (0).

@@ -140,7 +140,7 @@ func TestCodexWrap(t *testing.T) {
 
 func TestReapCodexThroughFinalGuard(t *testing.T) {
 	for _, tc := range []struct{ mode, want string }{
-		{"merged", ""}, {"lost rollout", "unconfirmed"}, {"open", "PR claim"}, {"unknown", "PR claim"}, {"closed", "PR claim"}, {"copies", "ambiguous child"}, {"stale", "no newer"}, {"changed", "process identity changed"}, {"work", "thread claim"}, {"mismatch", "idle time differs"},
+		{"replacement parent", "unverified or ambiguous parent process"}, {"merged", ""}, {"lost rollout", "unconfirmed"}, {"open", "PR claim"}, {"unknown", "PR claim"}, {"closed", "PR claim"}, {"copies", "ambiguous child"}, {"stale", "no newer"}, {"changed", "process identity changed"}, {"work", "thread claim"}, {"mismatch", "idle time differs"},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			stubReap(t)
@@ -206,7 +206,11 @@ func TestReapCodexThroughFinalGuard(t *testing.T) {
 				if sent && tc.mode == "changed" {
 					child.Start = "different"
 				}
-				return map[string]sessions.LiveSession{id: child, lead: {PID: 102, Start: start, Codex: true}}
+				parentID := lead
+				if tc.mode == "replacement parent" {
+					parentID = "33333333-3333-3333-3333-333333333333"
+				}
+				return map[string]sessions.LiveSession{id: child, parentID: {PID: 102, Start: start, Codex: true}}
 			}
 			oldLive, oldPs := sessions.LiveCodexSessions, proc.PsAll
 			t.Cleanup(func() { sessions.LiveCodexSessions, proc.PsAll = oldLive, oldPs })
@@ -215,6 +219,9 @@ func TestReapCodexThroughFinalGuard(t *testing.T) {
 				return "102 tty2 /bin/codex --add-dir " + state.LaunchDir() + "/garden task\n", nil
 			}
 			sessions.CodexQueue = func(target, msg string) error {
+				if tc.mode == "replacement parent" {
+					t.Fatal("queued despite stale parent")
+				}
 				if target == lead {
 					if !strings.Contains(msg, "Agent data") {
 						t.Fatal("missing agent label")

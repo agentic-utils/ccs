@@ -224,3 +224,20 @@ func TestSwitchNameAndAgents(t *testing.T) {
 		t.Error("AgentOf")
 	}
 }
+
+func TestSwitchUnverifiedCodexLeavesChildrenAlone(t *testing.T) {
+	s := newSwitchFixture(t)
+	os.Remove(filepath.Join(GetSessionsDir(), fmt.Sprintf("%d.json", s.pid)))
+	if err := SetParents([]ParentRec{{Child: "kid", ChildID: "kid-id", Parent: "worker", ParentID: s.id}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range []Launched{{TTY: "tty", Starting: true}, {TTY: "tty", PID: s.pid}} {
+		switchLaunch = func(LaunchOpts) (Launched, error) { return l, nil }
+		if _, err := SwitchSession(SwitchOpts{Name: "worker", ID: s.id, To: "codex"}); err == nil || !strings.Contains(err.Error(), "verify") {
+			t.Fatalf("switch: %v", err)
+		}
+		if got := LoadParents().Parents["kid"].ParentID; got != s.id {
+			t.Fatalf("parent changed to %q", got)
+		}
+	}
+}

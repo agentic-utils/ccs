@@ -54,7 +54,7 @@ func codexRollout(t *testing.T, stamp string, meta map[string]any, mod time.Time
 func launchedWithSubagents(t *testing.T, name string, now time.Time) {
 	t.Helper()
 	roots := []string{"/w", filepath.Join(state.LaunchDir(), name), filepath.Dir(state.SettingsPath)}
-	codexRollout(t, "06-48-00", map[string]any{"id": cxMain, "session_id": cxMain, "cwd": "/w", "runtime_workspace_roots": roots, "source": "cli", "thread_source": "user"}, now.Add(-time.Minute))
+	codexRollout(t, "06-48-00", map[string]any{"id": cxMain, "timestamp": now.Add(-time.Minute), "session_id": cxMain, "cwd": "/w", "runtime_workspace_roots": roots, "source": "cli", "thread_source": "user"}, now.Add(-time.Minute))
 	codexRollout(t, "06-49-55", map[string]any{"id": cxSub, "session_id": cxMain, "parent_thread_id": cxMain, "cwd": "/w", "runtime_workspace_roots": roots, "thread_source": "subagent",
 		"source": map[string]any{"subagent": map[string]any{"thread_spawn": map[string]any{"parent_thread_id": cxMain, "depth": 1, "agent_path": "/root/release"}}}}, now)
 	codexRollout(t, "06-50-10", map[string]any{"id": cxGuard, "session_id": cxMain, "parent_thread_id": cxMain, "cwd": "/w", "runtime_workspace_roots": roots, "thread_source": "guardian_review",
@@ -293,5 +293,48 @@ func TestParsedChildrenDoNotInheritLaunchName(t *testing.T) {
 		} else if c.Title == "tower" || !c.Spawned || c.ParentID != cxMain {
 			t.Errorf("child %s inherited title or lost parent", c.SessionID)
 		}
+	}
+}
+
+func TestCodexLaunchWaitsForItsOwnRollout(t *testing.T) {
+	sessionsFixture(t)
+	stubLaunch(t)
+	codexHomeFor(t)
+	oldPS, oldArgs, oldTTY, oldSleep := proc.PsAll, proc.Argv, proc.TTYOf, Sleep
+	t.Cleanup(func() { proc.PsAll, proc.Argv, proc.TTYOf, Sleep = oldPS, oldArgs, oldTTY, oldSleep })
+	dir := filepath.Join(state.LaunchDir(), "worker")
+	now := time.Now()
+	launchedWithSubagents(t, "worker", now)
+	var args []string
+	proc.Argv = func(int) ([]string, error) { return args, nil }
+	proc.TTYOf = func(int) string { return "/dev/ttys042" }
+	proc.PsAll = func() (string, error) {
+		if args == nil {
+			return "", nil
+		}
+		return "42 ttys042 " + strings.Join(args, " "), nil
+	}
+	OpenLaunchTab = func(script string) (string, error) {
+		markers, _ := filepath.Glob(filepath.Join(state.LaunchDir(), ".codex-*"))
+		data, _ := os.ReadFile(script)
+		if len(markers) != 1 || !strings.Contains(string(data), markers[0]) {
+			t.Fatal("missing launch marker")
+		}
+		args = []string{"/bin/codex", "--add-dir", dir, "--add-dir", markers[0]}
+		return "/dev/ttys042", nil
+	}
+	const fresh = "11111111-1111-1111-1111-111111111111"
+	Sleep = func(time.Duration) {
+		if got := codexThreadOf(args[1:], transcript.CodexRollouts(), now, 42); got != "" {
+			t.Fatalf("premature identity %s", got)
+		}
+		codexRollout(t, "07-00-00", map[string]any{"id": fresh, "runtime_workspace_roots": []string{dir, args[4]}}, time.Now())
+	}
+	l, err := LaunchSession(LaunchOpts{Name: "worker", Codex: true, Brief: "work", Cwd: t.TempDir()})
+	if err != nil || l.thread != fresh {
+		t.Fatalf("launch %+v: %v", l, err)
+	}
+	if got := launchedCodex(LaunchOpts{Name: "worker", codexMarker: args[4]}, "/dev/other", 42); got != "" {
+		t.Fatal("accepted wrong terminal")
 	}
 }

@@ -1242,6 +1242,8 @@ func LinkStatus(stdout io.Writer) int {
 // LaunchOpts says what to start: a brief (the first prompt), or a session to
 // resume, under a name, in a folder.
 type LaunchOpts struct {
+	codexMarker              string
+	codexSince               time.Time
 	Name, Brief, Resume, Cwd string
 	Codex, Agy               bool
 	Cloud                    bool             // a cloud session on claude.ai (LaunchCloud), not a local one
@@ -1556,6 +1558,9 @@ func launchScript(o LaunchOpts, bin, dir string) string {
 		// that. A resume can't take --add-dir, so it gets them as
 		// writable_roots (CodexResumeSandboxArgs).
 		flags := transcript.CodexSandboxArgs(dir)
+		if o.codexMarker != "" {
+			flags = append(flags, "--add-dir", o.codexMarker)
+		}
 		if o.Resume != "" {
 			flags = transcript.CodexResumeSandboxArgs(dir)
 		}
@@ -1698,8 +1703,12 @@ func LaunchSession(o LaunchOpts) (Launched, error) {
 	l.Warning = warning
 	// The parent was recorded by name before the tab opened (launchSession);
 	// now that the child's pid is known, fill in its session id.
-	if o.RecordParent && !o.InPlace && l.PID > 0 {
-		recordLaunchParent(o.Name, l.PID)
+	if err == nil && o.RecordParent && !o.InPlace && l.PID > 0 {
+		if o.Codex {
+			recordLaunchParentID(o.Name, l.PID, l.thread)
+		} else {
+			recordLaunchParent(o.Name, l.PID)
+		}
 	}
 	return l, err
 }
@@ -1812,6 +1821,14 @@ func launchSession(o LaunchOpts) (Launched, error) {
 	if err := os.WriteFile(filepath.Join(dir, transcript.LaunchCwdFile), []byte(o.Cwd), 0o600); err != nil {
 		return Launched{}, err
 	}
+	if o.Codex && o.Resume == "" {
+		// A separate root survives workspace root normalisation. Keep it for resumes.
+		o.codexSince = time.Now().Truncate(time.Second)
+		o.codexMarker, err = os.MkdirTemp(state.LaunchDir(), ".codex-")
+		if err != nil {
+			return Launched{}, err
+		}
+	}
 	script := filepath.Join(dir, "launch.sh")
 	if err := os.WriteFile(script, []byte(launchScript(o, bin, dir)), 0o700); err != nil {
 		return Launched{}, err
@@ -1879,21 +1896,23 @@ func launchSession(o LaunchOpts) (Launched, error) {
 		}
 		pids, _ := Named(o.Name)
 		thread := ""
-		if (o.Codex || o.Agy) && o.Resume != "" {
+		if o.Agy && o.Resume != "" {
 			thread = o.Resume // the thread or conversation it resumes, never a newer one in its roots
 		} else if o.Codex {
-			thread = CodexThreadFor(o.Name) // queue and claim need it
+			if len(pids) == 1 {
+				thread = launchedCodex(o, tty, pids[0])
+			}
 		} else if o.Agy {
 			thread = AgyConvFor(o.Name)
 		}
-		if len(pids) > 0 && (!o.Codex || thread != "" || o.Resume != "") {
+		if len(pids) > 0 && (!o.Codex || thread != "") {
 			os.Remove(starting)
 			return Launched{PID: pids[0], TTY: tty, thread: thread, agy: o.Agy}, nil
 		}
 		if time.Now().After(deadline) {
 			if len(pids) > 0 {
 				os.Remove(starting)
-				return Launched{PID: pids[0], TTY: tty}, fmt.Errorf("%s started (pid %d) but Codex wrote no transcript for it within %s, so it can't be messaged: see the tab on %s", o.Name, pids[0], wait, tty)
+				return Launched{PID: pids[0], TTY: tty}, fmt.Errorf("%s started (pid %d) but ccs couldn't verify its Codex thread within %s, so it can't be messaged: see the tab on %s", o.Name, pids[0], wait, tty)
 			}
 			if LauncherRunning(tty, script) {
 				// Up, but not registered: the marker stays, so the name isn't
@@ -3161,6 +3180,28 @@ func CodexThreadName(thread string) string {
 	return name
 }
 
+func launchedCodex(o LaunchOpts, tty string, pid int) string {
+	args, err := proc.Argv(pid)
+	if err != nil || len(args) < 2 || filepath.Base(args[0]) != "codex" || tty == "" || proc.TTYOf(pid) != tty {
+		return ""
+	}
+	roots := transcript.CodexWritableIn(args)
+	if !containsString(roots, filepath.Join(state.LaunchDir(), o.Name)) {
+		return ""
+	}
+	if o.Resume != "" {
+		if len(args) > 2 && args[1] == "resume" && args[2] == o.Resume {
+			return o.Resume
+		}
+		return ""
+	}
+	if o.codexMarker == "" || !containsString(roots, o.codexMarker) {
+		return ""
+	}
+	return codexThreadOf(args[1:], transcript.CodexRollouts(), o.codexSince, pid)
+}
+
+// CodexThreadFor is historical only. Never use a name to identify a live process.
 // CodexThreadFor is the thread ccs launch started under name: the newest
 // transcript with the name's launch folder among its workspace roots, never
 // one spawned inside it (a subagent's or reviewer's thread inherits its
@@ -3307,6 +3348,10 @@ func CodexLiveSessions() map[string]LiveSession {
 	rollouts := transcript.CodexRollouts()
 	for _, t := range tuis {
 		start := starts[t.pid]
+		// ps flattens the brief into words, including examples of resume commands.
+		if argv, err := proc.Argv(t.pid); err == nil && len(argv) > 1 {
+			t.args = argv[1:]
+		}
 		thread := codexThreadOf(t.args, rollouts, start, t.pid)
 		if thread == "" {
 			continue
@@ -3328,17 +3373,51 @@ func CodexLiveSessions() map[string]LiveSession {
 
 // codexThreadOf is the thread a codex TUI started with args is on.
 func codexThreadOf(args, rollouts []string, start time.Time, pid int) string {
-	for i, a := range args {
-		if a == "resume" && i+1 < len(args) && transcript.CodexThreadID.MatchString(args[i+1]) { // a fork starts a new thread
-			return args[i+1]
+	if len(args) > 1 && args[0] == "resume" && transcript.CodexThreadID.MatchString(args[1]) {
+		return args[1]
+	}
+	roots := transcript.CodexWritableIn(args)
+	marker := ""
+	for _, d := range roots {
+		if filepath.Dir(d) == state.LaunchDir() && strings.HasPrefix(filepath.Base(d), ".codex-") {
+			marker = d
 		}
 	}
-	for _, d := range transcript.CodexWritableIn(args) {
-		if name, ok := strings.CutPrefix(d, state.LaunchDir()+string(filepath.Separator)); ok && state.SessionName.MatchString(name) {
-			if th := CodexThreadFor(name); th != "" {
-				return th
-			}
+	for _, d := range roots {
+		if filepath.Dir(d) != state.LaunchDir() || !state.SessionName.MatchString(filepath.Base(d)) {
+			continue
 		}
+		match := ""
+		for _, p := range rollouts {
+			if !start.IsZero() {
+				if info, err := os.Stat(p); err == nil && info.ModTime().Before(start) {
+					continue
+				}
+			}
+			m, ok := transcript.ReadCodexMeta(p)
+			if !ok || m.Spawned() || !containsString(m.Roots, d) {
+				continue
+			}
+			if marker != "" {
+				if !containsString(m.Roots, marker) {
+					continue
+				}
+			} else {
+				// Older launchers have no marker. A recent write to an old thread proves nothing.
+				created, err := time.Parse(time.RFC3339Nano, m.Timestamp)
+				if err != nil || start.IsZero() || created.Before(start) {
+					continue
+				}
+			}
+			if match != "" && match != m.ID {
+				return ""
+			}
+			match = m.ID
+		}
+		return match // never fall through to a different thread in the same cwd
+	}
+	if marker != "" {
+		return ""
 	}
 	if start.IsZero() {
 		return ""

@@ -562,8 +562,13 @@ func (m *model) recoverReturned() {
 	}
 }
 
-// dropDrafts throws away the kept drafts of sessions that have exited, and
-// says so: they can't be sent anywhere now.
+// Keep a newer message separate from any refused sends through a gap in registration.
+func (m model) keepOfflineDraft(id string) bool {
+	_, restarting := m.restartDraftPID[id]
+	return restarting || len(m.returnedDrafts[id]) > 0
+}
+
+// Report ordinary drafts discarded on exit.
 func (m *model) dropDrafts() {
 	// A restart can span several scans without a registered process.
 	for id, old := range m.restartDraftPID {
@@ -572,10 +577,7 @@ func (m *model) dropDrafts() {
 		}
 	}
 	for id, d := range m.chatDrafts {
-		if _, restarting := m.restartDraftPID[id]; restarting {
-			continue
-		}
-		if m.live[id] {
+		if m.live[id] || m.keepOfflineDraft(id) {
 			continue
 		}
 		delete(m.chatDrafts, id)

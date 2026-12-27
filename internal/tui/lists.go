@@ -35,9 +35,29 @@ const todoColour = "38;5;180"
 // there why a space always follows it, todoCell's count included).
 const todoGlyph = sessions.OpenBox
 
+// A change of owner, lists or blocker status can move the cursor. Read
+// its identity from the old snapshot only when the popup actually changes.
+func (m *model) refreshTaskLists() {
+	before := *m
+	m.noteRunningNames()
+	m.reloadParents()
+	m.loadTaskLists()
+	if before.listPop != m.listPop {
+		m.followTodo(before.readingTodo())
+	}
+}
+
 // reloadLists rereads lists.json when it changed, from each live tick, so a
 // list tool call from any session shows up.
 func (m *model) reloadLists() {
+	before := *m
+	m.loadTaskLists()
+	if before.listPop != m.listPop {
+		m.followTodo(before.readingTodo())
+	}
+}
+
+func (m *model) loadTaskLists() {
 	info, err := os.Stat(sessions.ListsPath())
 	mod := time.Time{}
 	if err == nil {
@@ -46,14 +66,15 @@ func (m *model) reloadLists() {
 		mod = info.ModTime() // read in its place until lists.json exists
 	}
 	if mod.Equal(m.listsMod) && m.listsLoaded {
+		if p := m.listPop; p != nil && !p.expires.IsZero() && !frameNow().Before(p.expires) {
+			m.resetListTabs()
+		}
 		return
 	}
-	mark := m.readingTodo()
 	m.listsMod, m.listsLoaded = mod, true
 	m.lists = sessions.LoadLists()
 	m.resetListTabs()
 	m.recountTree()
-	m.followTodo(mark)
 }
 
 // listOwner is the name and id conv's lists are kept under; the name is ""
@@ -126,18 +147,19 @@ func (m model) todoLines(conv transcript.Conversation, width int) []string {
 	open := todos.OpenCount()
 	var lines []string
 	shown := 0
+	now := frameNow()
 	for _, t := range todos.Sorted() {
 		if !t.Open() || shown == transcript.MaxTaskLines {
 			break
 		}
 		shown++
-		lines = append(lines, fmt.Sprintf("%s %s%s", itemBox(t, todoColour), blockedTag(t), t.Text)+itemExtras(t))
+		lines = append(lines, fmt.Sprintf("%s %s%s", itemBox(t, todoColour, now), blockedTag(t, now), t.Text)+itemExtras(t, now))
 	}
 	var rest []string
 	if more := open - shown; more > 0 {
 		rest = append(rest, fmt.Sprintf("+%d more open", more))
 	}
-	if _, blocked := todos.OpenSplit(time.Now()); blocked > 0 {
+	if _, blocked := todos.OpenSplit(now); blocked > 0 {
 		rest = append(rest, fmt.Sprintf("%d blocked", blocked))
 	}
 	done, cancelled := todos.ClosedCounts()
@@ -169,7 +191,7 @@ func (m model) todoLines(conv transcript.Conversation, width int) []string {
 
 // itemExtras is an item's assignee, link and, while open, what blocks it,
 // grey, after its text.
-func itemExtras(t sessions.Item) string {
+func itemExtras(t sessions.Item, now time.Time) string {
 	var parts []string
 	if t.Assignee != "" {
 		parts = append(parts, "@"+t.Assignee)
@@ -177,7 +199,7 @@ func itemExtras(t sessions.Item) string {
 	if t.Link != "" {
 		parts = append(parts, hyperlink(t.Link, shortLink(t.Link)))
 	}
-	if b := t.BlockedText(time.Now()); b != "" {
+	if b := t.BlockedText(now); b != "" {
 		parts = append(parts, b)
 	}
 	if len(parts) == 0 {
@@ -199,8 +221,8 @@ const blockedColour = "38;5;136"
 
 // itemBox is t's box: blockedColour while it's open and blocked, else
 // colour ("" for the terminal's own).
-func itemBox(t sessions.Item, colour string) string {
-	if t.Blocked(time.Now()) {
+func itemBox(t sessions.Item, colour string, now time.Time) string {
+	if t.Blocked(now) {
 		colour = blockedColour
 	}
 	if colour == "" {
@@ -211,8 +233,8 @@ func itemBox(t sessions.Item, colour string) string {
 
 // blockedTag goes before an open, blocked item's text wherever a list is
 // drawn: "blocked · ", the word in blockedColour; "" for any other item.
-func blockedTag(t sessions.Item) string {
-	if !t.Blocked(time.Now()) {
+func blockedTag(t sessions.Item, now time.Time) string {
+	if !t.Blocked(now) {
 		return ""
 	}
 	return "\033[" + blockedColour + "mblocked\033[39m · "
@@ -221,14 +243,15 @@ func blockedTag(t sessions.Item) string {
 // listDetail is a list tab row's item as drawn in full (expandItem): what
 // goes before its text, the text, and what a one-line row cuts off.
 type listDetail struct {
+	asOf      time.Time
 	source    sessions.ListOwner
 	lead      string // box and id: what blocks it has a line of its own (expandItem), so no blockedTag
 	item      sessions.Item
 	showNotes bool // every item on the Blocked tab, even away from the cursor
 }
 
-func newListDetail(lead string, t sessions.Item, tab string, source sessions.ListOwner) *listDetail {
-	return &listDetail{source: source, lead: lead, item: t, showNotes: tab == blockedKey}
+func (p *listPopup) newListDetail(lead string, t sessions.Item, tab string, source sessions.ListOwner) *listDetail {
+	return &listDetail{asOf: p.asOf, source: source, lead: lead, item: t, showNotes: tab == blockedKey}
 }
 
 // expandItem is d drawn in full in width columns, as every open item is,
@@ -286,7 +309,7 @@ func expandItem(d *listDetail, width int, cur bool) (lines []string, linkLine in
 		lines = append(lines, pad+detailDim+"link"+detailOff(open)+" "+on+hyperlink(t.Link, ansi.Truncate(t.Link, max(noteW-5, 8), "…"))+off+"\033[0m")
 	}
 	var notes []detailNote
-	if b := t.BlockedText(time.Now()); b != "" {
+	if b := t.BlockedText(d.asOf); b != "" {
 		notes = append(notes, detailNote{"blocked by", strings.TrimPrefix(b, "blocked by "), "\033[" + blockedColour + "m"})
 	}
 	if t.Assignee != "" {
@@ -356,7 +379,7 @@ func (p *listPopup) openItemLines(d *listDetail, width int) itemLines {
 		p.drawn, p.drawnWidth = map[itemKey]itemLines{}, width
 	}
 	t := d.item
-	k := itemKey{d.lead, t.Text, t.Link, t.Assignee, t.BlockedText(time.Now()), t.Notes, d.showNotes}
+	k := itemKey{d.lead, t.Text, t.Link, t.Assignee, t.BlockedText(d.asOf), t.Notes, d.showNotes}
 	e, ok := p.drawn[k]
 	if !ok {
 		e.lines, e.link = expandItem(d, width, false)
@@ -429,8 +452,11 @@ func wrapPlain(s string, width int) []string {
 // tab is drawn as the link tabs are (filter box, cursor, n/N beside the
 // tabs), from listTabRows.
 type listPopup struct {
-	tabs  map[sessions.ListOwner]*listTabData
-	owner sessions.ListOwner // owner.List is the list shown
+	// The screen and Enter must agree on which task a row represents
+	// until a live tick advances the whole popup.
+	asOf, expires time.Time
+	tabs          map[sessions.ListOwner]*listTabData
+	owner         sessions.ListOwner // owner.List is the list shown
 
 	drawn      map[itemKey]itemLines // openItemLines, at drawnWidth
 	drawnWidth int
@@ -442,22 +468,32 @@ type listEntry struct {
 	source sessions.ListOwner
 }
 
-// Cache the ordered items and count together for this popup. Live labels
-// and expiring blockers are still rendered from current state on each draw.
+func (p *listPopup) noteExpiry(t sessions.Item) {
+	if !t.Open() {
+		return
+	}
+	for _, b := range t.BlockedBy {
+		if when := b.ExpiresAt(); when.After(p.asOf) && (p.expires.IsZero() || when.Before(p.expires)) {
+			p.expires = when
+		}
+	}
+}
+
+// Cache the ordered items and count together for this snapshot.
 type listTabData struct {
-	own     []listEntry
-	groups  []sessions.TreeList
-	count   int
-	status  map[string]*listTabData
-	checked int64 // second of the last check for an expired free-text blocker
+	own    []listEntry
+	groups []sessions.TreeList
+	count  int
+	status map[string]*listTabData
 }
 
 // Replace the popup on either snapshot change so older model copies
 // cannot populate the new cache with stale items.
 func (m *model) resetListTabs() {
+	m.tasksGen++
 	m.listViews = make(map[sessions.ListOwner]ownerLists)
 	if p := m.listPop; p != nil {
-		m.listPop = &listPopup{owner: p.owner}
+		m.listPop = &listPopup{owner: p.owner, asOf: frameNow()}
 	}
 }
 
@@ -473,6 +509,7 @@ func (m model) listTabData(name string) *listTabData {
 	for i, set := range view.sets {
 		source := sessions.ListOwner{Name: set.Key, ID: set.OwnerID, List: name}
 		for _, t := range set.List(name).Sorted() {
+			p.noteExpiry(t)
 			if i > 0 {
 				t.Text += " (kept as " + set.Key + ")"
 			}
@@ -492,6 +529,9 @@ func (m model) listTabData(name string) *listTabData {
 	}
 	for _, g := range d.groups {
 		d.count += len(g.Items)
+		for _, t := range g.Items {
+			p.noteExpiry(t)
+		}
 	}
 	if p.tabs == nil {
 		p.tabs = make(map[sessions.ListOwner]*listTabData)
@@ -503,7 +543,7 @@ func (m model) listTabData(name string) *listTabData {
 // newListPopup is o's lists for the ^O popup, on its todos.
 func newListPopup(o sessions.ListOwner) *listPopup {
 	o.List = sessions.DefaultList
-	return &listPopup{owner: o}
+	return &listPopup{owner: o, asOf: frameNow()}
 }
 
 // listNames is the lists the popup steps through: the session's, todos
@@ -558,8 +598,8 @@ func childrenSection(groups []sessions.TreeList, tab string) string {
 }
 
 // itemLead is what a list tab's item starts with: its box and id.
-func itemLead(t sessions.Item) string {
-	return fmt.Sprintf("%s #%d ", itemBox(t, ""), t.ID)
+func (p *listPopup) itemLead(t sessions.Item) string {
+	return fmt.Sprintf("%s #%d ", itemBox(t, "", p.asOf), t.ID)
 }
 
 // listTabRows returns the session's matching items, followed by
@@ -581,12 +621,12 @@ func (m model) popupListRows(name string, fold bool) []linkItem {
 	var out []linkItem
 	add := func(entry listEntry) {
 		t := entry.Item
-		lead := itemLead(t)
+		lead := p.itemLead(t)
 		text := t.Text
 		if !t.Open() {
 			text = "\033[90m" + text + "\033[0m"
 		}
-		out = append(out, linkItem{url: t.Link, text: lead + blockedTag(t) + text + itemExtras(t), item: newListDetail(lead, t, name, entry.source)})
+		out = append(out, linkItem{url: t.Link, text: lead + blockedTag(t, p.asOf) + text + itemExtras(t, p.asOf), item: p.newListDetail(lead, t, name, entry.source)})
 	}
 	// Sorted puts open items first, including blocked ones.
 	own := data.own
@@ -614,9 +654,9 @@ func (m model) popupListRows(name string, fold bool) []linkItem {
 				who += " (kept as " + g.KeptAs + ")"
 			}
 			for _, t := range g.Items {
-				lead := itemLead(t)
-				out = append(out, linkItem{url: t.Link, text: lead + blockedTag(t) + t.Text + itemExtras(t), from: g.Name,
-					section: sec, group: who, groupN: len(g.Items), item: newListDetail(lead, t, name, sessions.ListOwner{Name: g.Key, ID: g.ID, List: g.List})})
+				lead := p.itemLead(t)
+				out = append(out, linkItem{url: t.Link, text: lead + blockedTag(t, p.asOf) + t.Text + itemExtras(t, p.asOf), from: g.Name,
+					section: sec, group: who, groupN: len(g.Items), item: p.newListDetail(lead, t, name, sessions.ListOwner{Name: g.Key, ID: g.ID, List: g.List})})
 			}
 		}
 	}

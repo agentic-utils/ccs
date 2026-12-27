@@ -204,6 +204,7 @@ func (m model) driftSig() uint64 {
 	when(m.refreshStarted)
 	str(m.orchID)
 	when(m.launchMod)
+	num(int64(m.tasksGen))
 	str(m.errorMsg)
 	str(m.noteMsg)
 

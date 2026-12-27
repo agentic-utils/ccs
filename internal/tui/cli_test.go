@@ -166,3 +166,24 @@ func TestMCPServerArguments(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentHelp(t *testing.T) {
+	for _, want := range []string{"Fork it (Claude and Codex only)", "Edit its name (Claude only)", "Shrink its file (Claude only)", "Delete it (Claude only)"} {
+		if !strings.Contains(helpText(""), want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	for _, kind := range []string{"", transcript.KindCodex, transcript.KindAgy} {
+		c := transcript.Conversation{Kind: kind, SessionID: "s", Title: "session", FilePath: "session.jsonl"}
+		m := initialModel(buildItems([]transcript.Conversation{c}), "", nil)
+		shrink := false
+		for _, row := range m.shortcuts() {
+			if row[0] == "^X X" {
+				shrink = true
+			}
+		}
+		if shrink != (kind == "") {
+			t.Errorf("kind %v shrink=%v", c.Kind, shrink)
+		}
+	}
+}

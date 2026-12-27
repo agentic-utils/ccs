@@ -4740,7 +4740,7 @@ func (m model) shortcuts() [][2]string {
 		add(true, keyEnter, "type in its message box (a search typed is cleared, the session kept selected); enter again on the empty box goes to its tab")
 		add(true, "^V", "paste a screenshot from the clipboard into a message to it")
 	default:
-		add(sel, keyEnter, "resume it in claude, in a new tab in tmux or iTerm")
+		add(sel, keyEnter, "resume it with its agent, in a new tab in tmux or iTerm")
 	}
 	add(fork, "^F", "fork it: a new session with the same history, in a new tab")
 	add(sel, "^O", "its PRs, its lists to read, links and artifacts")
@@ -4767,7 +4767,7 @@ func (m model) shortcuts() [][2]string {
 	add(sel && m.headerCollapsed, "^X F", "show its details under the summary line (or click the line)")
 	add(sel && !m.headerCollapsed, "^X F", "hide its details, leaving the summary line (or click the line)")
 	add(len(m.filtered) > 0, "^X Y", "copy its last reply; drag over the conversation to copy any text")
-	add(sel, "^X X", "shrink its file, keeping the dialogue, not /rewind; ^Z undoes it")
+	add(manage, "^X X", "shrink its file, keeping the dialogue, not /rewind; ^Z undoes it")
 	if sel {
 		id := m.filtered[m.cursor].conv.SessionID
 		if what := m.closeShortcut(); what != "" {

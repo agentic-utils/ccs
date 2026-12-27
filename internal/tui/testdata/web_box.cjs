@@ -10,6 +10,7 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 
 function page() {
   const timers = new Set(), requests = [], elements = {};
+  const connections = [];
   let stream, reloads = 0;
   class Element {
     style = {};
@@ -54,7 +55,7 @@ function page() {
       }
     }},
     getComputedStyle: () => ({lineHeight:"17px", paddingTop:0}),
-    EventSource: class { constructor() { stream = this; } close() {} },
+    EventSource: class { constructor(url) { connections.push(new URLSearchParams(url.split("?")[1]).get("blines")); stream = this; } close() {} },
     setTimeout: f => { timers.add(f); return f; },
     clearTimeout: f => timers.delete(f),
     fetch: (path, req) => new Promise((resolve, reject) => {
@@ -64,6 +65,7 @@ function page() {
   }, {filename:"app.js"});
   const {box, err} = elements;
   return {
+    body: elements.body, connections,
     updated() { stream.onmessage({data:JSON.stringify({reload:"new"})}); },
     reloads: () => reloads,
     recovery: () => elements.recovery,
@@ -515,4 +517,27 @@ test("an update with a saved draft still reloads automatically", async () => {
   await settle();
   p.updated();
   assert.equal(p.reloads(),1);
+});
+
+test("an earlier search hit stays in the expanded preview without reconnecting", () => {
+  const p = page(), body = p.body;
+  body.scrollHeight = 34000;
+  let reveals = 0;
+  const marker = {
+    isConnected:true, setAttribute() {}, removeAttribute() {},
+    scrollIntoView() { reveals++; body.scrollTop = 1700; }
+  };
+  body.querySelector = selector => selector === '[data-hit="500"]' && body.innerHTML.includes("needle") ? marker : null;
+  p.show("A", "", false, {body:["tail"], bodyFrom:3000, hit:500});
+  p.tick();
+  assert.deepEqual(p.connections, ["2000", "4600"]);
+  p.show("A", "", false, {body:["needle", "tail"], bodyFrom:400, hit:500});
+  body.fire("scroll");
+  p.show("A", "", false, {bodySame:true, hit:500});
+  p.tick();
+  assert.equal(reveals, 1);
+  assert.deepEqual(p.connections, ["2000", "4600"]);
+  body.scrollTop = body.scrollHeight - body.clientHeight;
+  body.fire("scroll");
+  assert.deepEqual(p.connections, ["2000", "4600", "2000"]);
 });

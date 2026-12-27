@@ -384,7 +384,12 @@ func (m *model) applyLive(updated []transcript.Conversation) {
 	if _, changed := byID[selectedID]; changed && found && m.previewScroll > 0 {
 		// Scrolled back reading: new lines arrive at the bottom, so move the
 		// offset by as much, keeping the same lines on screen.
-		m.previewScroll += len(m.previewLines()) - oldLines
+		lines := m.previewLines()
+		if lines == nil && m.previewQuery() != "" && oldLines > 0 {
+			// The placeholder has no height. Measure growth once the search lands.
+			m.pendingScroll = &searchScroll{selectedID, m.previewQuery(), oldLines - m.previewScroll}
+		}
+		m.previewScroll += len(lines) - oldLines
 	}
 	if _, changed := byID[selectedID]; changed || !found {
 		m.previewScroll = max(0, min(m.previewScroll, m.maxPreviewScroll()))

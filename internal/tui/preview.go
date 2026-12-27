@@ -323,6 +323,9 @@ func (m *model) seekHit() {
 		m.chosenHits = nil
 	}
 	query := m.previewQuery()
+	if p := m.pendingScroll; p != nil && (p.id != m.selectedSession() || p.query != query) {
+		m.pendingScroll = nil
+	}
 	if query == "" {
 		m.hitSought = ""
 		return
@@ -400,6 +403,11 @@ func (m model) previewBuildCmd() tea.Cmd {
 	}
 }
 
+type searchScroll struct {
+	id, query string
+	end       int // exclusive line at the bottom before the live update
+}
+
 // applyPreviewBuilt takes a background build: the selected session's becomes
 // the preview (a newer state resumes from it as it's drawn), another's is
 // kept in recent for when it's selected again.
@@ -423,6 +431,10 @@ func (m *model) applyPreviewBuilt(b previewBuilt) {
 	c.setResume(nil, b.resume)
 	c.key, c.lines, c.stamps = b.key, b.lines, b.stamps
 	c.resetIndexes()
+	if p := m.pendingScroll; p != nil && p.id == b.key.id && p.query == b.key.query && p.query == m.previewQuery() {
+		m.previewScroll = max(0, min(len(b.lines)-p.end, m.maxPreviewScroll()))
+		m.pendingScroll = nil
+	}
 }
 
 // queuedShown is what conv's queue holds now: only while it runs mid-turn

@@ -199,3 +199,36 @@ func benchSelectOrchestrator(b *testing.B, cold bool) {
 	b.ReportMetric(ui.Seconds()*1000/float64(b.N), "ui-ms/op")
 	b.ReportMetric(body.Seconds()*1000/float64(b.N), "body-ms/op")
 }
+
+func TestReadingSearch(t *testing.T) {
+	m := initialModel(buildItems(orchestratorLike()[:1]), "", nil)
+	m.width, m.height = 200, 50
+	m.textInput.SetValue("passes")
+	m.updateFilter()
+	res, _ := m.Update(previewSettledMsg{})
+	m = res.(model)
+	finish := func() {
+		k := m.preview.building
+		if k.id != "orch" {
+			t.Fatal("missing rebuild")
+		}
+		lines, stamps, next := buildPreviewFrom(m.filtered[m.cursor].conv, k.query, k.width, nil)
+		res, _ := m.Update(previewBuilt{k, m.preview.gen, lines, stamps, next})
+		m = res.(model)
+	}
+	finish()
+	lines := m.previewLines()
+	c := m.filtered[m.cursor].conv
+	m.hitCur = 0
+	m.previewScroll = len(lines) - m.previewMessageRows(c) - m.preview.hitsIn(lines)[0]
+	c.Tools = append(c.Tools, transcript.ToolUse{At: len(c.Messages), Name: "Bash", Arg: "echo done"})
+	c.Size++
+	m.applyLive([]transcript.Conversation{c})
+	m.previewBuildCmd()
+	finish()
+	lines = m.previewLines()
+	start, end, _ := m.previewWindow(lines, m.previewMessageRows(c))
+	if hit := m.preview.hitsIn(lines)[0]; hit < start || hit >= end {
+		t.Fatalf("first hit %d outside %d..%d", hit, start, end)
+	}
+}

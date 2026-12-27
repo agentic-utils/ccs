@@ -47,6 +47,7 @@ func treeModel(t *testing.T) model {
 	m := initialModel(buildItems(convs), "", nil)
 	m.width, m.height = 140, 40
 	m.marks = &sessionMarks{Since: now.Add(-30 * time.Minute), Seen: map[string]time.Time{"leaf-id": now, "hub-id": now, "worker-id": now, "sub-id": now, "ops-id": now, "deploy-id": now, "loner-id": now}}
+	seedMarks(t, m.marks)
 	m.live = map[string]bool{}
 	m.chatStatus = map[string]sessions.SessionStat{}
 	for _, c := range convs {
@@ -739,6 +740,7 @@ func bigFoldModel(t *testing.T) model {
 	m := initialModel(buildItems(convs), "", nil)
 	m.width, m.height = 110, 40
 	m.marks = &sessionMarks{Since: now.Add(-30 * time.Minute), Seen: map[string]time.Time{}}
+	seedMarks(t, m.marks)
 	m.live = map[string]bool{"boss-id": true, "busy-id": true}
 	m.chatStatus = map[string]sessions.SessionStat{"boss-id": {Status: "idle"}, "busy-id": {Status: "idle"}}
 	m.launchLoaded = false
@@ -949,6 +951,7 @@ func topFoldModel(t *testing.T, extra int) model {
 	m := initialModel(buildItems(convs), "", nil)
 	m.width, m.height = 110, 40
 	m.marks = &sessionMarks{Since: now.Add(-30 * time.Minute), Seen: map[string]time.Time{}, Pinned: []string{"pin-id"}}
+	seedMarks(t, m.marks)
 	m.live = map[string]bool{"boss-id": true, "now-id": true}
 	m.chatStatus = map[string]sessions.SessionStat{"boss-id": {Status: "idle"}, "now-id": {Status: "idle"}}
 	m.launchLoaded = false

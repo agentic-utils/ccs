@@ -20,6 +20,7 @@ func historyModel(t *testing.T) model {
 	m := initialModel(buildItems(convs), "", nil)
 	m.width, m.height = 140, 30
 	m.marks = &sessionMarks{Since: now, Seen: map[string]time.Time{}}
+	seedMarks(t, m.marks)
 	m.sortList()
 	return m
 }

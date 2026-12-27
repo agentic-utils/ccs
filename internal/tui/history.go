@@ -229,22 +229,23 @@ func (m model) undoHint() string {
 
 func undoText(what string) string { return "undo: " + transcript.Truncate(what, 32) }
 
-// pinsChanged finishes a pin change made without asking: if the pins aren't
-// as they were, the note says what happened and ^Z puts them back.
-func (m *model) pinsChanged(before []string, what, where string) {
-	if m.marks == nil || slices.Equal(before, m.marks.Pinned) {
-		return
-	}
-	m.didUndoable(what, func(m *model) tea.Cmd {
-		m.marks.Pinned = before
-		m.marks.save()
-		sel := m.selectedSession()
-		m.sortList()
-		m.stayOn(sel)
-		m.note("undid: " + what)
+// Undo the one change. Restoring the old list would also undo edits made
+// in a different window since this key was pressed.
+func (m *model) pinsChanged(undo pinEdit, what, where string) {
+	var apply func(*model) tea.Cmd
+	apply = func(m *model) tea.Cmd {
+		_, changed, err := m.editPins(undo)
+		if err != nil {
+			m.didUndoable(what, apply)
+		} else if changed {
+			m.note("undid: " + what)
+		} else {
+			m.undoMoved = time.Now()
+		}
 		return nil
-	})
-	m.note(what + where + " · ^Z undo") // plain: the note row is drawn in one colour
+	}
+	m.didUndoable(what, apply)
+	m.note(what + where + " · ^Z undo")
 }
 
 // undoKey (^Z) takes back the last change that can be, the one undoHint

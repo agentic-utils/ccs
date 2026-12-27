@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -30,6 +31,7 @@ const DefaultReapAfter = 10 * time.Minute
 // pinned sessions, each session's teammate processes and its Slack thread
 // claims.
 type reapContext struct {
+	inbox          func() (msgStore, error)
 	parentIDs      map[string]string
 	delays         reapDelays
 	delayErr       error
@@ -50,6 +52,7 @@ type reapContext struct {
 // newReapContext reads the context for rows.
 func newReapContext(rows []TriageRow) reapContext {
 	c := reapContext{
+		inbox:       sync.OnceValues(readInbox),
 		runningKids: map[string]int{}, busyCodex: map[string]bool{}, parentIDs: map[string]string{},
 		pinned: pinnedSessions(), threads: threadClaims, seen: watchFirstSeen(), now: time.Now(),
 	}
@@ -225,7 +228,21 @@ func reapStartBlock(r TriageRow, c reapContext, after time.Duration) string {
 	if c.busyCodex[r.Parent] {
 		return "its Codex parent is not yet available for a handover"
 	}
-	return c.handoverDelay(r)
+	if why := c.handoverDelay(r); why != "" {
+		return why
+	}
+	// Read one snapshot per scan, only for otherwise eligible sessions.
+	// The close itself still checks a fresh copy before sending or stopping.
+	if c.inbox != nil && r.Session != "" {
+		s, err := c.inbox()
+		if err != nil {
+			return err.Error()
+		}
+		if err := s.checkInbox(r.Session); err != nil {
+			return err.Error()
+		}
+	}
+	return ""
 }
 
 // reapBlock says why r mustn't be reaped after `after` of idleness, "" when
@@ -393,7 +410,8 @@ func reapIdle(rows []TriageRow, after time.Duration, now time.Time) []string {
 				text, err = closeFn(r.Name, r.Session, why)
 			}
 			if persist {
-				if saveErr := attempt.finish(r.Session, err != nil, time.Now()); saveErr != nil {
+				backoff := err != nil && !errors.Is(err, errInboxBeforeNotice)
+				if saveErr := attempt.finish(r.Session, backoff, time.Now()); saveErr != nil {
 					state.LogActivity("reap %s: could not update handover attempt: %v", r.Name, saveErr)
 				}
 			}

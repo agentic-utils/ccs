@@ -143,7 +143,7 @@ func TestCodexWrap(t *testing.T) {
 
 func TestReapCodexThroughFinalGuard(t *testing.T) {
 	for _, tc := range []struct{ mode, want string }{
-		{"damaged pin", "unreadable lists or marks"}, {"damaged todo", "unreadable lists or marks"}, {"late broken pin", "unreadable lists or marks"}, {"queued PR", "queued Codex message"}, {"verified pin", "pinned"},
+		{"damaged pin", "unreadable lists or marks"}, {"damaged todo", "unreadable lists or marks"}, {"late broken pin", "unreadable lists or marks"}, {"early inbox", "unread inbox"}, {"queued PR", "queued Codex message"}, {"verified pin", "pinned"},
 		{"replacement parent", "unverified or ambiguous parent process"}, {"merged", ""}, {"user item", ""}, {"lost rollout", "unconfirmed"}, {"renamed blocked", "blocked todos"}, {"renamed open", "open todo"}, {"open", "PR claim"}, {"unknown", "PR claim"}, {"closed", "PR claim"}, {"copies", "ambiguous child"}, {"stale", "no newer"}, {"changed", "process identity changed"}, {"work", "thread claim"}, {"mismatch", "idle time differs"},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
@@ -350,7 +350,19 @@ func TestReapCodexThroughFinalGuard(t *testing.T) {
 					t.Errorf("report has %d open items, want 1", got)
 				}
 			}
+			if tc.mode == "early inbox" {
+				if err := withMessages(func(s *msgStore) bool {
+					s.Messages = []storedMsg{{ID: "m-new", At: time.Now(), To: msgParty{ID: id, Kind: "codex"}, Text: "new request"}}
+					return true
+				}); err != nil {
+					t.Fatal(err)
+				}
+				sessions.CodexQueue = func(string, string) error { t.Fatal("sent a notice despite the inbox hold"); return nil }
+			}
 			_, err = reapCodex(r, DefaultReapAfter, "idle")
+			if errors.Is(err, errInboxBeforeNotice) != (tc.mode == "early inbox") {
+				t.Errorf("wrong retry decision for %s: %v", tc.mode, err)
+			}
 			if renamed && sent {
 				t.Error("tried to close a renamed child with an outstanding todo")
 			}

@@ -17,6 +17,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
@@ -1253,6 +1254,54 @@ func TestCodexPendingDelivery(t *testing.T) {
 			m.checkDelivered(id)
 			if m.pending[id] != "" || !strings.Contains(status(96), "Delivered") {
 				t.Errorf("fresh confirmation: %q", status(96))
+			}
+		})
+	}
+}
+
+func TestCodexQueueTimeout(t *testing.T) {
+	const id, text = "live", "verify this"
+	for _, early := range []bool{false, true} {
+		t.Run(fmt.Sprintf("arrived-before-timeout=%t", early), func(t *testing.T) {
+			m := moveTo(t, chatModel(t), id)
+			i, _ := m.itemAt(id)
+			c := &m.items[i].conv
+			c.Kind = transcript.KindCodex
+			m.chatInput.SetValue(text)
+			old := sessions.CodexQueue
+			t.Cleanup(func() { sessions.CodexQueue = old })
+			calls := 0
+			sessions.CodexQueue = func(dst, body string) error {
+				calls++
+				if dst != id || body != text {
+					t.Fatalf("unexpected payload %q to %q", body, dst)
+				}
+				return fmt.Errorf("codex: %w", proc.ErrTimedOut)
+			}
+			done := m.sendTo(*c)().(sendDoneMsg)
+			arrive := func() {
+				c.Messages = append(c.Messages, transcript.Message{Role: "user", Text: text, Ts: time.Now().Format(time.RFC3339Nano)})
+				m.checkDelivered(id)
+			}
+			if early {
+				arrive()
+			}
+			next, _ := m.Update(done)
+			m = next.(model)
+			if errors.Is(done.err, sessions.ErrUnsent) || !errors.Is(done.err, proc.ErrTimedOut) || m.chatInput.Value() != "" || calls != 1 {
+				t.Errorf("timeout called a refusal: %v, draft %q, calls %d", done.err, m.chatInput.Value(), calls)
+			}
+			if !early {
+				for _, w := range []int{47, 128} {
+					line := strip2(strings.Join(m.statusLines(*c, w), " "))
+					if m.pending[id] != text || !strings.Contains(line, "unconfirmed") || strings.Contains(line, "✗") || strings.Contains(line, "press Enter") {
+						t.Errorf("pending at %d: %s", w, line)
+					}
+				}
+				arrive()
+			}
+			if m.pending[id] != "" || !strings.Contains(m.sendNote[id], "Delivered") || calls != 1 {
+				t.Errorf("fresh evidence not used: %s", m.sendNote[id])
 			}
 		})
 	}

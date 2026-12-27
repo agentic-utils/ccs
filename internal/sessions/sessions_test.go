@@ -19,6 +19,19 @@ import (
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
+func TestCodexQueueError(t *testing.T) {
+	out := []byte("partial output\n")
+	if err := codexQueueError(out, fmt.Errorf("deadline: %w", proc.ErrTimedOut)); !errors.Is(err, proc.ErrTimedOut) {
+		t.Errorf("lost timeout: %v", err)
+	}
+	if err := codexQueueError([]byte("unknown thread\n"), errors.New("exit status 1")); err == nil || err.Error() != "unknown thread" {
+		t.Errorf("missing refusal reason: %v", err)
+	}
+	if err := codexQueueError(out, nil); err != nil {
+		t.Errorf("success: %v", err)
+	}
+}
+
 func TestCodexExecArgs(t *testing.T) {
 	for _, c := range []struct {
 		cmd  []string

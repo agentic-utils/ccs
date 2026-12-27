@@ -54,6 +54,8 @@ read_before: changing which account a session runs on, --account, or the search 
 
 ## The account switcher (^T U)
 
+- The account picker shows the current Codex login and plan through the session preview’s existing account lookup. It does not use a historical thread’s plan. Switching accounts with cswap applies only to Claude.
+
 - `acctKey()` / `acctPopup()` / `cswapActionCmd()` - account switcher (Ctrl+X U, or click the account email in the search row via `accountSpan()`), backed by the cswap CLI (`cswapPath`, absent means Ctrl+X U just says to install it): rows from `cswap list --json` (active marked, 5h/7d from `usage` else `lastGoodUsage`, `re-login` when `relogin_required`, as claude-dashboard).
 - Digits or ↑↓ Enter run `cswap switch <n>`, `+` runs `cswap add`, both detached with a deadline, one at a time
 - the popup owns the keyboard and is overlaid last in `View`.

@@ -297,7 +297,7 @@ func childDeliveryBlock(r TriageRow, c reapContext) string {
 			}
 		}
 	}
-	// Read one snapshot per scan, only for otherwise eligible sessions.
+	// Reuse the pass's inbox snapshot, including for a previously busy turn.
 	// The close itself still checks a fresh copy before sending or stopping.
 	if c.inbox != nil && r.Session != "" {
 		if err := checkDeliveries(r.Session, c.inbox); err != nil {
@@ -441,17 +441,37 @@ type reapScan struct {
 	stopping func() bool
 }
 
+// Observe direct and peer inputs even while work, a pin or an open PR
+// prevents a close. By the next pass the input can have rotated away.
+// A failed observation never grants permission to close. The eligibility
+// and final delivery checks still have to pass.
+func (c reapContext) observeCodexReceipts(rows []TriageRow) {
+	var inbox msgStore
+	var pending map[string]bool
+	for _, r := range rows {
+		if r.Kind != transcript.KindCodex || r.Session == "" {
+			continue
+		}
+		_ = c.inputs.Check(r.Session)
+		if pending == nil {
+			if s, err := c.inbox(); err == nil {
+				inbox = s
+			}
+			pending = inbox.pendingCodexRecipients()
+		}
+		if pending[r.Session] {
+			// Use the complete thread so an earlier confirmed input is
+			// reserved even when another queue entry has the same text.
+			_, _ = inbox.confirmCodexInbox(r.Session)
+			delete(pending, r.Session)
+		}
+	}
+}
+
 func (scan reapScan) start(rows []TriageRow, after time.Duration, now time.Time) []string {
 	c := newReapContext(rows)
 	c.now = now
-	// Observe receipts even while a turn, a pin or an open PR
-	// prevents a close. The next scan may see a different rollout.
-	// Eligibility and the final checks still require a fresh answer.
-	for _, r := range rows {
-		if r.Kind == transcript.KindCodex && r.Session != "" {
-			_ = c.inputs.Check(r.Session)
-		}
-	}
+	c.observeCodexReceipts(rows)
 	closeFn := reapClose // read here, never in the goroutines, so a test's stub can be put back
 	var started []string
 	for _, r := range rows {

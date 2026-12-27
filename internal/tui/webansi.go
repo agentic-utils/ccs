@@ -22,6 +22,13 @@ type ansiStyle struct {
 	fg, bg                                    string // CSS colours, "" for the default
 }
 
+// The browser theme can differ from the terminal's. Map the busy
+// dot and title on plain rows, leaving selection colours as drawn.
+var webBusyColours = map[string]string{
+	ansi256(208): "light-dark(" + palOrange.Light + "," + ansi256(208) + ")",
+	ansi256(214): "light-dark(" + ansi256(94) + "," + ansi256(214) + ")",
+}
+
 func (s ansiStyle) css() string {
 	var b []string
 	fg, bg := s.fg, s.bg
@@ -34,9 +41,10 @@ func (s ansiStyle) css() string {
 			bg = "var(--fg)"
 		}
 	}
-	if bg == "" && fg == ansi256(208) {
-		// The browser theme can differ from the terminal's.
-		fg = "light-dark(" + palOrange.Light + "," + fg + ")"
+	if bg == "" {
+		if colour, ok := webBusyColours[fg]; ok {
+			fg = colour
+		}
 	}
 	if fg != "" {
 		b = append(b, "color:"+fg)

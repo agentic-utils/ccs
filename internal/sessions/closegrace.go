@@ -66,8 +66,9 @@ type CloseOpts struct {
 	Timeout time.Duration // the turn's cap; 0 is GracefulTimeout
 	// Force stops it at once, with no turn and no handover of claims or
 	// children; still refused with open todos unless Todos answers.
-	Force  bool
-	OnSent func(pid int) // called once the notice is sent, before the wait
+	Force         bool
+	OnSent        func(pid int)     // called once the notice is sent, before the wait
+	OnReceiptWait func(ReceiptWait) // called once if still waiting for the Codex parent
 	// Why, when set, opens the notice: who is closing it and why (the
 	// reaper says it has sat idle with nothing open).
 	Why string
@@ -264,7 +265,7 @@ func closeNow(name string, o CloseOpts) (string, error) {
 				return err
 			}
 		}
-		if err := p.deliver(name, id, fmt.Sprintf("Handover from %s (%s) before close:\n%s", name, id, said), o.Timeout); err != nil {
+		if err := p.deliverWaiting(name, id, fmt.Sprintf("Handover from %s (%s) before close:\n%s", name, id, said), o.Timeout, o.OnReceiptWait); err != nil {
 			return fmt.Errorf("handover to %s failed: %w", p.Name, err)
 		}
 		check := func() error {
@@ -333,7 +334,7 @@ func closeNow(name string, o CloseOpts) (string, error) {
 	case errors.Is(err, errNoNotice) && (!o.RequireParent || p.Kind == transcript.KindCodex && LiveCodexSessions()[idOfNamed(name)].Codex):
 		// Codex, agy, no socket, or a send that failed: no turn, so its
 		// todos are checked now, and it's stopped as it is.
-		state.LogActivity("close %s: %v; stopping it at once", name, err)
+		state.LogActivity("close %s: no wrap-up notice sent. Checking outstanding work and handover before stopping", name)
 		id := o.ID
 		if id == "" {
 			id = idOfNamed(name)
@@ -344,7 +345,7 @@ func closeNow(name string, o CloseOpts) (string, error) {
 		if msg, err = stop(name, id); err != nil {
 			return "", err
 		}
-		g = graceful{sessionID: id, how: "no notice could reach it, so it was stopped at once"}
+		g = graceful{sessionID: id, how: "stopped without a wrap-up turn"}
 	case errors.Is(err, errNoNotice):
 		return "", errors.Unwrap(err)
 	case err != nil:
@@ -548,16 +549,21 @@ func afterClose(name string, g graceful, p *HandoverParent, perr error, answer s
 	if warnings.Len() > 0 {
 		state.LogActivity("close %s: %s", name, strings.TrimSpace(warnings.String()))
 	}
-	state.LogActivity("close %s: handed over to %s (handover message seen: %t); moved claims %v, children %v (%d closed left under it), %d todo(s); %d todo(s) left open", name, p.Name, seen, claims, children, kept, len(moved), len(left))
+	seenText := "not seen"
+	if p.Kind == transcript.KindCodex {
+		seenText = recordedHandover
+	} else if seen {
+		seenText = "seen"
+	}
+	state.LogActivity("close %s: handed over to %s (handover message: %s); moved claims %v, children %v (%d closed left under it), %d todo(s); %d todo(s) left open", name, p.Name, seenText, claims, children, kept, len(moved), len(left))
 	said := ""
 	if p.Kind == "" && !seen && g.path != "" {
 		said = lastSaidBy(g.path)
 	}
 	todoSummary := todosNote(moved, left, p.Name, answer)
-	tell := handoverParentNote(name, g, seen, said, claims, children, kept) + warnings.String() + todoSummary
+	tell := handoverParentNote(name, g, seenText, said, claims, children, kept) + warnings.String() + todoSummary
 	var b strings.Builder
 	if p.Kind == transcript.KindCodex {
-		tell = strings.Replace(tell, "Its handover message to you: not seen in its transcript.", "", 1)
 		if err := p.queue(name, g.sessionID, tell); err != nil {
 			fmt.Fprintf(&b, "\ncouldn't tell %s: %v", p.Name, err)
 		}
@@ -572,12 +578,6 @@ func afterClose(name string, g graceful, p *HandoverParent, perr error, answer s
 				fmt.Fprintf(&b, "\ncouldn't tell %s: %v", p.Name, err)
 			}
 		}
-	}
-	seenText := "not seen"
-	if p.Kind == transcript.KindCodex {
-		seenText = "recorded in parent rollout"
-	} else if seen {
-		seenText = "seen"
 	}
 	fmt.Fprintf(&b, "\nhanded over to %s (its handover message: %s); moved to %s: %d claim(s), %d child session(s), %d todo(s)", p.Name, seenText, p.Name, len(claims), len(children), len(moved))
 	b.WriteString(warnings.String())

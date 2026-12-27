@@ -467,7 +467,22 @@ func TestManualCodexQueue(t *testing.T) {
 				}
 				return
 			}
+			oldLog := state.ActivityLogPath
+			state.ActivityLogPath = filepath.Join(t.TempDir(), "activity.log")
+			t.Cleanup(func() { state.ActivityLogPath = oldLog })
 			msg, err := Close(name, CloseOpts{ID: id, Timeout: time.Second, RequireParent: mode == "ok" || mode == "missing required" || uncertainTab, Force: mode == "force", Todos: TodosMove})
+			if mode == "ok" || mode == "accepted" {
+				log, _ := os.ReadFile(state.ActivityLogPath)
+				if strings.Contains(string(log), "stopping it at once") || strings.Contains(string(log), "handover message seen: false") || (mode == "ok") != strings.Contains(string(log), "recorded in parent rollout") {
+					t.Errorf("misleading handover status: %s", log)
+				}
+				if len(sent) == 0 || !strings.Contains(sent[0], "Receipt deadline") || !strings.Contains(sent[0], "may still be running") {
+					t.Errorf("late handover missing deadline and outcome: %v", sent)
+				}
+				if mode == "ok" && (len(sent) != 2 || !strings.Contains(sent[1], "recorded in your session") || strings.Contains(sent[1], "(notice )")) {
+					t.Errorf("missing confirmed receipt or empty notice: %v", sent)
+				}
+			}
 			if uncertainTab && (!strings.Contains(msg, "could not confirm") || !strings.Contains(msg, "/dev/ttys050") || LoadParents().Parents["helper"].ParentID != cxMain || len(openTodos(name, id)) != 0) {
 				t.Errorf("missing warning or handover: %q %v", msg, err)
 			}

@@ -669,8 +669,16 @@ func closeCall(name string, raw json.RawMessage) (string, error) {
 		err  error
 	}
 	sent := make(chan int, 1)
+	pending := make(chan sessions.ReceiptWait, 1)
 	done := make(chan result, 1)
 	o.OnSent = func(pid int) { sent <- pid }
+	// A Codex parent cannot take queued input while it waits on us.
+	// A different caller may still get a definitive reply within the cap.
+	o.OnReceiptWait = func(w sessions.ReceiptWait) {
+		if caller.ID != "" && caller.ID == w.ParentID && caller.Kind == transcript.KindCodex {
+			pending <- w
+		}
+	}
 	go func() {
 		text, err := closeWith(name, o)
 		done <- result{text, err}
@@ -692,6 +700,13 @@ func closeCall(name string, raw json.RawMessage) (string, error) {
 	select {
 	case r := <-done:
 		return r.text, r.err
+	case w := <-pending:
+		logLater()
+		status := "The handover is queued for this session."
+		if w.Uncertain {
+			status = "The handover queue did not confirm acceptance."
+		}
+		return fmt.Sprintf("%s is still open. %s Codex may take it after this turn ends. CCS can close it only after a receipt by %s and fresh checks. A late handover can leave the child running. Check list_sessions before retrying to avoid a duplicate.", name, status, w.Deadline.UTC().Format(time.RFC3339Nano)), nil
 	case pid := <-sent:
 		logLater()
 		return fmt.Sprintf("asked %s (pid %d) to evaluate its todos and hand over to its parent. CCS checks whether it can close once idle or after %s. If open todos remain, ask the user whether to move them, leave them or keep the session running. %s", name, pid, o.Timeout, closeReceiptNote), nil

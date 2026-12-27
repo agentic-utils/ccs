@@ -34,6 +34,7 @@ read_before: changing ccs close, close_session, ^X K, ^X W or a handover
 - Close and handover questions remember the selected process and its start when known. A resume invalidates the answer, including the later open-todos choice. The worker verifies the process again before a notice and at the final stop. A background stop remembers its job ID.
 - A session no notice can reach (`graceful.noNotice`: no session file (Codex, agy), no socket, a failed send; `errNoNotice` via `noNoticeErr`) gets no turn: its todos are checked, then it's stopped and handed over as above.
 - `RequireParent` (`CloseHandover`: `--handover`, ^X W) refuses without a running parent and when the notice can't be sent.
+- When a Codex parent requests a close and the report needs a receipt from that same session, `close_session` returns the deadline while the check continues. A queue timeout still leaves acceptance uncertain. A late report carries its original deadline so the parent knows to check whether the child is still running.
 - Early replies from `close_session` explain that a Codex parent must record the handover. A timeout or a change to the parent transcript leaves delivery unconfirmed. Check the activity log before retrying because the original may still arrive.
 - `TellSession` sends any running Claude session an automatic notice (close_session tells its caller of a held close through `tellCaller`).
 - `ccs close [--force] [--todos move|leave] [--timeout 2m] [--handover] <name>` (`RunClose`; `--graceful` is the default, kept).

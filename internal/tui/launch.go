@@ -88,22 +88,8 @@ func restartCmd(name, id string, force bool) tea.Cmd {
 // restartSession is sessions.RestartSession, stubbed in tests.
 var restartSession = sessions.RestartSession
 
-// handoverCmd asks the session called name (still conv) to hand its leftovers
-// to its parent, then closes it (^X W), off the UI goroutine: it waits until
-// the session goes idle after the notice.
-func handoverCmd(conv transcript.Conversation, name string, undo int) tea.Cmd {
-	return func() tea.Msg {
-		text, err := closeHandover(name, conv.SessionID, 0, nil)
-		return graceDoneMsg{conv: conv, name: name, text: text, err: err, undo: undo}
-	}
-}
-
-// handoverParent and closeHandover are sessions.HandoverParentName and
-// sessions.CloseHandover, stubbed in tests.
-var (
-	handoverParent = sessions.HandoverParentName
-	closeHandover  = sessions.CloseHandover
-)
+// handoverParent is the preflight lookup for ^X W, stubbed in tests.
+var handoverParent = sessions.HandoverParentName
 
 // graceCloseCmd closes the session called name (still conv) as o says, off
 // the UI goroutine: a turn waits until it goes idle, 2 minutes at most.
@@ -111,20 +97,20 @@ func graceCloseCmd(conv transcript.Conversation, name string, o sessions.CloseOp
 	o.ID = conv.SessionID
 	return func() tea.Msg {
 		text, err := closeGrace(name, o)
-		return graceDoneMsg{conv: conv, name: name, force: o.Force, text: text, err: err, undo: undo}
+		return graceDoneMsg{conv: conv, name: name, opts: o, text: text, err: err, undo: undo}
 	}
 }
 
-// graceDoneMsg is graceCloseCmd's or handoverCmd's outcome: an
+// graceDoneMsg is the outcome of a close or handover: an
 // *sessions.OpenTodosError asks the user what to do with the todos it still
 // has open.
 type graceDoneMsg struct {
-	conv  transcript.Conversation
-	name  string
-	force bool
-	text  string
-	err   error
-	undo  int // beginUndoable's id
+	conv transcript.Conversation
+	name string
+	opts sessions.CloseOpts
+	text string
+	err  error
+	undo int // beginUndoable's id
 }
 
 // todosAsk is the question after a close held by open todos: m moves them to
@@ -132,7 +118,7 @@ type graceDoneMsg struct {
 type todosAsk struct {
 	conv         transcript.Conversation
 	name, parent string
-	force        bool
+	opts         sessions.CloseOpts
 	open         int
 	shown        time.Time
 }

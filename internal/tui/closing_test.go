@@ -291,3 +291,76 @@ func TestLateCloseCannotReplaceAnotherQuestion(t *testing.T) {
 		t.Fatal("second result replaced an open question")
 	}
 }
+
+func TestCloseAnswerKeepsOriginalProcess(t *testing.T) {
+	for _, mode := range []string{"force", "after turn", "changed start", "todos move", "todos leave", "handover", "background", "same process"} {
+		t.Run(mode, func(t *testing.T) {
+			m, closes, _ := closeModel(t)
+			m.chatStatus["one"] = sessions.SessionStat{Status: "busy"}
+			m.lastScan = map[string]sessions.LiveSession{"one": {PID: m.livePIDs["one"], Start: "first"}}
+			oldP := handoverParent
+			t.Cleanup(func() { handoverParent = oldP })
+			handoverParent = func(string) (string, error) { return "lead", nil }
+			closeGrace = func(name string, o sessions.CloseOpts) (string, error) {
+				*closes = append(*closes, o)
+				if strings.HasPrefix(mode, "todos") && len(*closes) == 1 {
+					return "", &sessions.OpenTodosError{Name: name, Parent: "lead", Items: []sessions.Item{{ID: 1, Text: "docs"}}}
+				}
+				return "closed", nil
+			}
+			suffix, k := "k", "y"
+			if mode == "force" {
+				k = "f"
+			}
+			if mode == "handover" {
+				suffix = "w"
+			}
+			if mode == "background" {
+				m.bg = map[string]sessions.BgSession{"one": {ID: "first"}}
+			}
+			m, _ = chord(m, suffix)
+			if m.confirmStop+m.confirmHandover != "one" {
+				t.Fatal("no question")
+			}
+			if strings.HasPrefix(mode, "todos") {
+				next, cmd := letter(m, k)
+				m = runCmd(t, next, cmd)
+				if m.askTodos == nil {
+					t.Fatal("no todo choice")
+				}
+				m.askTodos.shown, m.lastKeyAt = time.Time{}, time.Time{}
+				k = "l"
+				if mode == "todos move" {
+					k = "m"
+				}
+			}
+			switch mode {
+			case "background":
+				m.bg["one"] = sessions.BgSession{ID: "second"}
+			case "same process":
+			default:
+				pid := 999994
+				if mode == "changed start" {
+					pid = m.livePIDs["one"]
+				}
+				row := sessions.LiveSession{PID: pid, Start: "second", Stat: sessions.SessionStat{Status: "busy", Name: "one"}}
+				next, _ := m.Update(liveMsg{live: map[string]bool{"one": true}, pids: map[string]int{"one": pid}, scan: map[string]sessions.LiveSession{"one": row}, stats: map[string]sessions.SessionStat{"one": row.Stat}})
+				m = next.(model)
+			}
+			m, cmd := letter(m, k)
+			if mode == "same process" {
+				if cmd == nil {
+					t.Fatal("valid close lost")
+				}
+				cmd()
+				if len(*closes) != 1 {
+					t.Fatal("expected one close")
+				}
+				return
+			}
+			if cmd != nil || m.prompting() || !strings.Contains(m.errorMsg, "changed") {
+				t.Errorf("stale answer accepted=%t prompt=%t note=%q", cmd != nil, m.prompting(), m.errorMsg)
+			}
+		})
+	}
+}

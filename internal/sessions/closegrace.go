@@ -35,8 +35,33 @@ const (
 	TodosLeave = "leave" // close and leave them on its own list
 )
 
+// CloseProcess identifies the process chosen by an interactive close.
+// PID zero leaves selection to the usual name and session checks.
+type CloseProcess struct {
+	PID   int
+	Start string
+}
+
+// check supplements SameSession. A resume can run the same thread
+// under a new pid, or reuse the original pid after a delay.
+func (p CloseProcess) check(pid int) error {
+	if p.PID == 0 {
+		return nil
+	}
+	if pid != p.PID {
+		return errors.New("the session process changed, so nothing was stopped")
+	}
+	if p.Start != "" {
+		if same, known := sameStart(p.Start, startOf(pid)); !known || !same {
+			return errors.New("cannot verify the original process start, so nothing was stopped")
+		}
+	}
+	return nil
+}
+
 // CloseOpts is how Close closes a session.
 type CloseOpts struct {
+	Process CloseProcess
 	ID      string        // the session it must still be ("" any)
 	Timeout time.Duration // the turn's cap; 0 is GracefulTimeout
 	// Force stops it at once, with no turn and no handover of claims or
@@ -118,6 +143,14 @@ func closeNow(name string, o CloseOpts) (string, error) {
 	if o.Timeout <= 0 {
 		o.Timeout = GracefulTimeout
 	}
+	if pid := o.Process.PID; pid != 0 {
+		if err := SameSession(name, pid, o.ID); err != nil {
+			return "", err
+		}
+		if err := o.Process.check(pid); err != nil {
+			return "", err
+		}
+	}
 	p, perr := parentOf(name, o.ID)
 	if perr != nil && (o.RequireParent || !o.Force && parentKind(name, o.ID) == transcript.KindCodex) {
 		return "", perr
@@ -157,7 +190,7 @@ func closeNow(name string, o CloseOpts) (string, error) {
 		if err := hold(id, ""); err != nil {
 			return "", err
 		}
-		msg, err := CloseByNameID(name, id)
+		msg, err := o.Process.closeNamed(name, id)
 		if err != nil {
 			return "", err
 		}
@@ -166,7 +199,7 @@ func closeNow(name string, o CloseOpts) (string, error) {
 	// A Codex parent has no socket. Forward the child's last answer before
 	// signalling it, then recheck both ends after the queue call.
 	confirmed := false
-	stop := CloseByNameID
+	stop := o.Process.closeNamed
 	prepare := func(g graceful) error {
 		if err := hold(g.sessionID, g.how); err != nil {
 			return err
@@ -204,6 +237,17 @@ func closeNow(name string, o CloseOpts) (string, error) {
 		if strings.TrimSpace(said) == "" {
 			return fmt.Errorf("cannot hand over %s to %s: missing assistant report", name, p.Name)
 		}
+		if pid := o.Process.PID; pid > 0 {
+			if child.Codex {
+				pid = child.PID
+			}
+			if err := o.Process.check(pid); err != nil {
+				return err
+			}
+			if err := SameSession(name, pid, id); err != nil {
+				return err
+			}
+		}
 		if err := p.deliver(name, id, fmt.Sprintf("Handover from %s (%s) before close:\n%s", name, id, said), o.Timeout); err != nil {
 			return fmt.Errorf("handover to %s failed: %w", p.Name, err)
 		}
@@ -232,6 +276,9 @@ func closeNow(name string, o CloseOpts) (string, error) {
 			// the terminal tab, immediately before the stop.
 			stop = func(name, id string) (string, error) {
 				return CloseChecked(name, child.PID, id, func() error {
+					if err := o.Process.check(child.PID); err != nil {
+						return err
+					}
 					if err := p.verifyQueue(name, id); err != nil {
 						return err
 					}
@@ -260,7 +307,7 @@ func closeNow(name string, o CloseOpts) (string, error) {
 		return msg + afterClose(name, graceful{sessionID: id, how: "stopped once the user answered for its open todos"}, parent, perr, o.Todos), nil
 	}
 	notice := func(ref string) string { return graceNoticeText(o.Timeout, ref, o.Why, parent, name) }
-	msg, g, err := closeGracefulVia(name, o.ID, o.Timeout, o.OnSent, notice, prepare)
+	msg, g, err := closeGracefulVia(name, o, notice, prepare)
 	switch {
 	case errors.Is(err, errNoNotice) && (!o.RequireParent || p.Kind == transcript.KindCodex && LiveCodexSessions()[idOfNamed(name)].Codex):
 		// Codex, agy, no socket, or a send that failed: no turn, so its
@@ -354,8 +401,8 @@ func CloseHandover(name, id string, timeout time.Duration, onSent func(pid int))
 
 // closeGracefulVia is closeGraceful, with a refusal because no notice could
 // be sent wrapped in errNoNotice (the reason underneath, for errors.Unwrap).
-func closeGracefulVia(name, id string, timeout time.Duration, onSent func(int), notice func(string) string, hold func(graceful) error) (string, graceful, error) {
-	msg, g, err := closeGracefulHold(name, id, timeout, onSent, notice, hold)
+func closeGracefulVia(name string, o CloseOpts, notice func(string) string, hold func(graceful) error) (string, graceful, error) {
+	msg, g, err := closeGracefulHold(name, o, notice, hold)
 	if err != nil && g.noNotice {
 		return "", g, &noNoticeErr{err}
 	}

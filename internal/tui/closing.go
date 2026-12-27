@@ -52,6 +52,23 @@ func (m model) midTask(conv transcript.Conversation) string {
 	return ""
 }
 
+// A resume can keep the conversation ID and replace the process.
+// A delayed answer belongs only to the process that was shown.
+type closeSelection struct {
+	process    sessions.CloseProcess
+	background string
+}
+
+func (m model) closingTarget(id string) closeSelection {
+	p := sessions.CloseProcess{PID: m.livePIDs[id]}
+	if l := m.lastScan[id]; l.PID == p.PID {
+		p.Start = l.Start
+	}
+	return closeSelection{process: p, background: m.bg[id].ID}
+}
+
+const closeChanged = "The session changed while you were deciding. Check it before closing."
+
 // closeKey is ^X K on conv.
 func (m *model) closeKey(conv transcript.Conversation) tea.Cmd {
 	switch {
@@ -61,6 +78,8 @@ func (m *model) closeKey(conv transcript.Conversation) tea.Cmd {
 		m.errorMsg = "^X K stops a live session in a terminal tab, or a background one; this one isn't"
 		return nil
 	case m.midTask(conv) != "":
+		target := m.closingTarget(conv.SessionID)
+		m.closeSelection = &target
 		m.confirmStop, m.errorMsg = conv.SessionID, ""
 		return nil
 	}
@@ -85,6 +104,7 @@ func (m *model) startClose(conv transcript.Conversation, o sessions.CloseOpts) t
 	} else {
 		m.note("closing " + name + "…")
 	}
+	o.Process = m.closingTarget(conv.SessionID).process
 	return graceCloseCmd(conv, name, o, m.beginUndoable("closing "+name))
 }
 
@@ -100,6 +120,8 @@ func (m *model) handoverKey(conv transcript.Conversation) tea.Cmd {
 		return nil
 	}
 	if m.midTask(conv) != "" {
+		target := m.closingTarget(conv.SessionID)
+		m.closeSelection = &target
 		m.confirmHandover, m.handoverTo, m.errorMsg = conv.SessionID, parent, ""
 		return nil
 	}
@@ -113,7 +135,8 @@ func (m *model) startHandover(conv transcript.Conversation, parent string) tea.C
 	} else {
 		m.note(fmt.Sprintf("asking %s to hand over to %s; it closes once it's done · ^Z undo", name, parent))
 	}
-	return handoverCmd(conv, name, m.beginUndoable("handing over "+name))
+	o := sessions.CloseOpts{RequireParent: true, Process: m.closingTarget(conv.SessionID).process}
+	return graceCloseCmd(conv, name, o, m.beginUndoable("handing over "+name))
 }
 
 // closeAnswer handles a key while ^X K or ^X W asks about a session in the
@@ -127,13 +150,18 @@ func (m *model) closeAnswer(k string) tea.Cmd {
 	if k != "y" && k != "n" && k != "esc" && (k != "f" || handover) {
 		return nil // every other key is ignored
 	}
-	m.confirmStop, m.confirmHandover = "", ""
+	target := m.closeSelection
+	m.confirmStop, m.confirmHandover, m.closeSelection = "", "", nil
 	if k == "n" || k == "esc" {
 		return nil
 	}
 	i, listed := m.itemAt(id)
 	if !listed || handover && !m.handoverable(id) || !m.stoppable(id) { // it ended, or went, while asking
 		m.errorMsg = "It isn't running any more"
+		return nil
+	}
+	if target == nil || *target != m.closingTarget(id) {
+		m.errorMsg = closeChanged
 		return nil
 	}
 	if handover {
@@ -227,7 +255,7 @@ func (m *model) applyClosed(msg graceDoneMsg) tea.Cmd {
 			}
 			return nil
 		}
-		m.askTodos = &todosAsk{conv: msg.conv, name: msg.name, parent: held.Parent, force: msg.force, open: len(held.Items), shown: time.Now()}
+		m.askTodos = &todosAsk{conv: msg.conv, name: msg.name, parent: held.Parent, opts: msg.opts, open: len(held.Items), shown: time.Now()}
 		m.errorMsg = "" // the note that it is closing
 		return nil
 	}
@@ -307,7 +335,16 @@ func (m *model) todosAnswer(k string, prevKey time.Time) tea.Cmd {
 		return nil // every other key is ignored
 	}
 	m.askTodos = nil
-	return graceCloseCmd(a.conv, a.name, sessions.CloseOpts{Todos: answer, Force: a.force, SkipTurn: !a.force}, m.beginUndoable("closing "+a.name))
+	o := a.opts
+	if o.Process.PID > 0 {
+		target := m.closingTarget(a.conv.SessionID)
+		if !m.stoppable(a.conv.SessionID) || target.background != "" || o.Process != target.process {
+			m.errorMsg = closeChanged
+			return nil
+		}
+	}
+	o.Todos, o.SkipTurn = answer, !o.Force
+	return graceCloseCmd(a.conv, a.name, o, m.beginUndoable("closing "+a.name))
 }
 
 // answers reports that k would answer a question on screen. Other keys of the

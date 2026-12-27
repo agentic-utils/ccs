@@ -1566,6 +1566,27 @@ func TestWebPromptTypingAndTicks(t *testing.T) {
 	}
 }
 
+func TestWebCloseAfterReopen(t *testing.T) {
+	m, closes, _ := closeModel(t)
+	m.chatStatus["one"] = sessions.SessionStat{Status: "busy"}
+	list := m.webListFocus()
+	m, _ = chord(m, "k")
+	first := m.webListFocus()
+	if first == list || m.confirmStop != "one" {
+		t.Fatal("close question not shown")
+	}
+	m.closeAnswer("esc")
+	if m.webListFocus() != list {
+		t.Fatal("dismissed question still changes list focus")
+	}
+	m, _ = chord(m, "k")
+	km, _ := parseWebKey("f")
+	next, cmd := m.Update(webKeyMsg{reader: "page", key: km, focus: first})
+	if cmd != nil || next.(model).confirmStop != "one" || len(*closes) != 0 {
+		t.Fatal("old force answer applied to new confirmation")
+	}
+}
+
 func TestWebListIntent(t *testing.T) {
 	m, closes, _ := closeModel(t)
 	seen := m.webSnapshot(webSnapReq{force: true}).focus

@@ -2302,6 +2302,10 @@ func IdentityOf(pid int) (string, error) {
 // CloseByNameID is CloseByName, refused unless the session is still id
 // (SameSession).
 func CloseByNameID(name, id string) (string, error) {
+	return CloseProcess{}.closeNamed(name, id)
+}
+
+func (p CloseProcess) closeNamed(name, id string) (string, error) {
 	pids, err := Named(name)
 	if err != nil {
 		return "", err
@@ -2320,7 +2324,7 @@ func CloseByNameID(name, id string) (string, error) {
 		}
 		id = got
 	}
-	return CloseSession(name, pids[0], id)
+	return CloseChecked(name, pids[0], id, func() error { return p.check(pids[0]) })
 }
 
 // CloseSession stops pid (SIGTERM, as quitting does), confirms it exited,

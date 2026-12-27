@@ -182,6 +182,7 @@ type model struct {
 	bg              map[string]sessions.BgSession // background sessions (claude --bg), opened with claude attach
 	agentsAt        time.Time                     // when claude agents was last asked
 	agentsSoon      bool                          // ask claude agents once AgentsSoon has passed (focus, a new live session)
+	closeSelection  *closeSelection               // the process shown when asking to close or hand over
 	confirmStop     string                        // ^X K asked whether to close this session: y after its turn, f at once
 	orderingTabs    bool                          // ^T J is putting the terminal tabs in list order
 	heldPrompt      map[string]mcp.HeldPrompt     // prompts held by ccs serve or this ccs, by session (held.go)

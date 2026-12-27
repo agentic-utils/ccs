@@ -70,7 +70,7 @@
   // those pressed meanwhile batched into the next, at most 8 a request.
   const pending = [];
   let questionFocus = "", promptPg = false, sending = false, focus = "", prefix = "";
-  function press(ks, ready = draftQueue) {
+  function press(ks, ready = syncDraft()) {
     if (uploads.has(sel) && ks.includes("enter") && modal.hidden && sections.hidden) {
       showErr("Image still uploading. Press Enter when it finishes.");
       return;
@@ -369,7 +369,7 @@
     if (changedSel && blines !== bodyWant) { blines = bodyWant; setTimeout(connect); } // a new session starts from its end
     if (changedSel) draft = {base: s.boxText || ""};
     if (changedSel) { boxBack = false; editedHere = false; boxRevision++; clearTimeout(draftT); draftT = 0; box.value = s.boxText || ""; box.classList.toggle("bash", isBash()); showErr(""); }
-    else if ((document.activeElement !== box || (!box.value && !editedHere)) && !uploads.has(sel) && !draftT && !drafting && typeof s.boxText === "string" && box.value !== s.boxText) {
+    else if ((document.activeElement !== box || (!box.value && !editedHere)) && !uploads.has(sel) && !draftT && !drafting && !draft.save && typeof s.boxText === "string" && box.value !== s.boxText) {
       // An untouched empty box can also receive a draft from another tab: the textarea shows ccs's draft, whatever changed it.
       draft = {base: s.boxText}; box.value = s.boxText; box.classList.toggle("bash", isBash());
     }
@@ -533,7 +533,7 @@
       // Snapshot the draft object, not its value. Earlier writes in the
       // queue update this object. Incoming edits install a different one.
       const target = draft;
-      draftQueue = draftQueue.then(() => post("/send", { id: at, text, base: target.base })).then(() => {
+      const sent = draftQueue.then(() => post("/send", { id: at, text, base: target.base })).then(() => {
         target.base = "";
         // A slow reply belongs to the submitted draft, even if the next
         // draft has exactly the same words.
@@ -544,9 +544,11 @@
       }, (err) => {
         // Only acknowledge the text the server explicitly kept. A stale
         // tab or focus refusal must never accept another tab's draft.
-        if (typeof err.draft === "string") target.base = err.draft;
+        if (typeof err.draft !== "string") throw err;
+        target.base = err.draft;
         showErr(err);
       }).finally(() => pendingSends.delete(submission));
+      trackSave(target, sent);
       return;
     }
     if (e.key === "Escape" && waiting) {
@@ -575,18 +577,26 @@
   // Only what's still waiting to go (or, forced, the box as it is), so an
   // untouched box never overwrites what was typed in ccs's own.
   let draft = {base: ""}, draftQueue = Promise.resolve();
+  // Serialise requests on a queue that always recovers. Navigation needs
+  // the actual result, including a save started on blur just before click.
+  function trackSave(target, saved) {
+    target.save = saved;
+    draftQueue = saved.then(() => {
+      if (target.save === saved) delete target.save;
+    }, e => {
+      if (target === draft && target.save === saved) showErr(e);
+    });
+    return saved;
+  }
   function syncDraft(force) {
-    if (!draftT && !force) return draftQueue;
+    if (!draftT && !force) return draft.save || draftQueue;
     clearTimeout(draftT); draftT = 0;
     drafting++;
     const target = draft, id = sel, text = box.value;
     const saved = draftQueue.then(async () => {
       target.base = await post("/draft", { id, text, base: target.base });
     }).finally(() => { drafting--; });
-    // A new edit may retry. The action waiting for this edit still
-    // needs its rejection, including a click, an upload or a key.
-    draftQueue = saved.catch(showErr);
-    return saved;
+    return trackSave(target, saved);
   }
   box.addEventListener("focus", () => { editedHere = false; });
   box.addEventListener("blur", () => { syncDraft(); });
@@ -676,8 +686,12 @@
     // The pinned selection: scroll the list back to it, as the terminal's
     // click on its pin does; it is selected already.
     if (row && (row.classList.contains("pintop") || row.classList.contains("pinbot"))) { revealSel(); return; }
-    if (row) syncDraft().then(() => post("/select", { id: row.dataset.id })).catch(showErr);
-    else if (fold) post("/fold", { id: fold.dataset.fold }).catch(showErr);
+    if (!row && !fold) return;
+    const at = sel, revision = boxRevision;
+    syncDraft().then(() => {
+      if (sel !== at || revision !== boxRevision) return;
+      return row ? post("/select", { id: row.dataset.id }) : post("/fold", { id: fold.dataset.fold });
+    }).catch(showErr);
   });
   list.addEventListener("dblclick", (e) => {
     const row = e.target.closest(".row");

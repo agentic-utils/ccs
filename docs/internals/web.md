@@ -68,6 +68,7 @@ read_before: changing Settings → Browser on this Mac, web.go, webansi.go, webm
 
 ## Message box
 - The page queues draft writes and sends in order. Each write and send carries the text it replaces. The model compares it with the selected box and acknowledges the stored text before the next write. A conflicting edit from the terminal or another page rejects the write or send before Enter. A refusal returns 422 and leaves the page open. When Enter was refused after installing the submitted draft, the reply includes the stored text as the base for the next edit or retry. A stale base or focus refusal never supplies replacement text. Only a changed build returns 409 to trigger a reload.
+- A click, fold or key waits for the edit whose save blur may already have started. The per-draft promise retains a rejection and keeps the textarea safe from incoming snapshots. A new edit or send can retry on the separate request queue.
 - An untouched empty textarea can receive a draft from another tab while focused. After a local edit, even deleting everything, focus protects the edit.
 - A delayed send or image upload cannot reselect its original session. A rejected upload is removed.
 - Count queued and active uploads per session from the paste or drop. Enter waits for another keypress so it cannot submit partial text. The image reply carries only the new marker because the draft may have changed and a command starts with the internal error prefix.

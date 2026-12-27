@@ -22,11 +22,12 @@ import (
 
 // RunningNames is each running session's name now, by session id: Claude
 // Code's from their session files, Codex and agy ones as they go by.
-// Sessions with no name are left out. Stubbed in tests.
+// Keep even unnamed ids. A live id rules out a restart under another id.
+// Stubbed in tests.
 var RunningNames = func() map[string]string {
 	out := claudeNames()
 	add := func(id, name string) {
-		if id != "" && name != "" {
+		if id != "" {
 			out[id] = name
 		}
 	}
@@ -51,7 +52,7 @@ func claudeNames() map[string]string {
 		}
 		var f SessionFile
 		if data, err := os.ReadFile(p); err == nil && json.Unmarshal(data, &f) == nil {
-			if n := f.cleaned().Name; f.SessionID != "" && n != "" {
+			if n := f.cleaned().Name; f.SessionID != "" {
 				out[f.SessionID] = n
 			}
 		}
@@ -63,8 +64,8 @@ func claudeNames() map[string]string {
 func LiveNames(live map[string]LiveSession) map[string]string {
 	out := map[string]string{}
 	for id, s := range live {
-		if n := liveName(id, s); n != "" {
-			out[id] = n
+		if id != "" {
+			out[id] = liveName(id, s)
 		}
 	}
 	return out
@@ -173,6 +174,9 @@ func (f *ParentsFile) keepRenamed(key, childID string) {
 // IDNamed is the id of the one running session called name, "" when none
 // is or several are.
 func IDNamed(running map[string]string, name string) string {
+	if name == "" {
+		return ""
+	}
 	id := ""
 	for k, n := range running {
 		if n == name {

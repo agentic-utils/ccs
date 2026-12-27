@@ -25,7 +25,7 @@ func TestSessionsShowTheirAccountAndResumeOnTheDefaultLogin(t *testing.T) {
 
 	convs := mcpConvs()
 	convs[0].Owner = transcript.Owner{Account: acct, Org: team}
-	text := mcpList(convs, nil, nil, 20)
+	text := mcpList(convs, nil, nil, nil, 20)
 	for _, want := range []string{
 		"account: claude · slot 2 · Example Team",
 		"resume: cd /code/payments && claude --resume aaaa-1111",

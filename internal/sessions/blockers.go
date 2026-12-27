@@ -175,14 +175,25 @@ func (l *List) OpenSplit(now time.Time) (open, blocked int) {
 	return open, blocked
 }
 
-// UnblockedOpen is the open items of the session's list kind that nothing
-// blocks, in the order added.
-func (f ListsFile) UnblockedOpen(name, id, kind string, now time.Time) []Item {
-	_, s := f.Find(name, id)
-	var out []Item
-	for _, t := range s.List(kind).Sorted() {
-		if t.Open() && !t.Blocked(now) {
-			out = append(out, t)
+// OpenItem identifies a number local to a list kept under an older name.
+// Only the primary list can be changed by number alone.
+type OpenItem struct {
+	Item
+	KeptAs string
+}
+
+// UnblockedOpen gives the primary list first, then each additional list.
+func (l *ListLookup) UnblockedOpen(name, id, kind string, now time.Time) []OpenItem {
+	var out []OpenItem
+	for i, owner := range l.For(name, id) {
+		key := ""
+		if i > 0 {
+			key = owner.Key
+		}
+		for _, t := range owner.List(kind).Sorted() {
+			if t.Open() && !t.Blocked(now) {
+				out = append(out, OpenItem{Item: t, KeptAs: key})
+			}
 		}
 	}
 	return out

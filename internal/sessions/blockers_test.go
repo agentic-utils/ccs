@@ -148,8 +148,8 @@ func TestUnblockedOpen(t *testing.T) {
 	own := ListOwner{Name: "worker", ID: "w1"}
 	AddItem(me, own, "a", "", "", listNow)
 	AddItem(me, own, "b", "", "", listNow, "#1")
-	got := LoadLists().UnblockedOpen("worker", "w1", DefaultList, time.Now())
-	if !slices.EqualFunc(got, []string{"a"}, func(i Item, s string) bool { return i.Text == s }) {
+	got := LoadLists().Lookup().UnblockedOpen("worker", "w1", DefaultList, time.Now())
+	if !slices.EqualFunc(got, []string{"a"}, func(i OpenItem, s string) bool { return i.Text == s }) {
 		t.Errorf("only the unblocked: %+v", got)
 	}
 }

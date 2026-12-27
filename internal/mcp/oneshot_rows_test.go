@@ -66,7 +66,7 @@ func TestOneShotRunsHaveTheirStarterAndAShortName(t *testing.T) {
 	if lines := treeWidthLines(rows, nil, now); len(lines) != 0 {
 		t.Errorf("not counted in its parent's tree: %+v", lines)
 	}
-	out := mcpList(convs, live, map[string]string{"run": "garden-boss"}, 10)
+	out := mcpList(convs, live, map[string]string{"run": "garden-boss"}, sessions.LiveNames(live), 10)
 	if strings.Contains(out, "Then write a report:\n") {
 		t.Errorf("list_sessions names it on one line:\n%s", out)
 	}

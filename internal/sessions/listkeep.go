@@ -141,11 +141,19 @@ func restoreKept[V any](lf *ListsFile, path string, put func(*Item, V)) {
 	for owner, s := range lf.Sessions {
 		o := kept.Owners[owner]
 		if o == nil && s.OwnerID != "" {
-			for _, c := range kept.Owners {
-				if c != nil && c.OwnerID == s.OwnerID {
-					o = c
-					break
+			for key, c := range kept.Owners {
+				if c == nil || c.OwnerID != s.OwnerID {
+					continue
 				}
+				// A list still present under its own name is not a rename.
+				if original := lf.Sessions[key]; original != nil && original.OwnerID == s.OwnerID {
+					continue
+				}
+				if o != nil {
+					o = nil
+					break
+				} // No unique former name.
+				o = c
 			}
 		}
 		if o == nil {

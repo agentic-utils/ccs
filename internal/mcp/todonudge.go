@@ -91,15 +91,20 @@ var sendTodoNudge = func(r TriageRow, text string) error {
 }
 
 // todoNudgeText is what r is told about its open, unblocked todos.
-func todoNudgeText(r TriageRow, open []sessions.Item) string {
+func todoNudgeText(r TriageRow, open []sessions.OpenItem) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "You've been idle %s with %s nothing blocks:\n", cmpOr(r.Idle, "a while"), plural(len(open), "open todo"))
+	older := false
 	for i, t := range open {
 		if i == todoNudgeItems {
 			fmt.Fprintf(&b, "  +%d more (list_items)\n", len(open)-i)
 			break
 		}
-		fmt.Fprintf(&b, "  #%d %s\n", t.ID, cut(t.Text, 160))
+		fmt.Fprintf(&b, "  %s#%d %s\n", t.KeptAs, t.ID, cut(t.Text, 160))
+		older = older || t.KeptAs != ""
+	}
+	if older {
+		b.WriteString("Check list_items for older names before editing. Never use a prefixed number on the current list or edit under a name another session has taken.\n")
 	}
 	b.WriteString("Work on one now. If one can't move until something else happens, mark it blocked with list_edit blocked_by (\"#3\", \"session#3\", a PR address, or a few plain words on who or what you wait for, such as \"Sam's approval of the registry change\"), so it stops counting; tick or drop any that are done or no longer wanted. If you're waiting on purpose until a known time, use wait_until. Keep each item's text a plain sentence the user can read, with your working detail in its notes (list_edit).")
 	return b.String()
@@ -123,8 +128,7 @@ func nudgeTodos(rows []TriageRow, now time.Time) []any {
 			changed = true
 		}
 	}
-	var lists sessions.ListsFile
-	loaded := false
+	var lists *sessions.ListLookup
 	var events []any
 	at := now.UTC().Format(time.RFC3339)
 	for _, r := range rows {
@@ -153,8 +157,8 @@ func nudgeTodos(rows []TriageRow, now time.Time) []any {
 			}
 			continue
 		}
-		if !loaded {
-			lists, loaded = sessions.LoadLists(), true
+		if lists == nil {
+			lists = sessions.LoadLists().Lookup()
 		}
 		open := lists.UnblockedOpen(r.Name, r.Session, sessions.DefaultList, now)
 		if len(open) == 0 {

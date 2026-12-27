@@ -224,18 +224,36 @@ func StartWatchService() (string, error) {
 
 // StopWatchService unloads the agent, so it stays stopped until the next
 // login, when launchd loads its plist again; uninstall is for good. launchd
-// sends it
-// SIGTERM, on which ccs watch deletes its Event Streams subscriptions. A
+// sends it SIGTERM, on which it drops its Event Streams subscriptions. A
 // ccs watch running outside the agent is never touched.
 func StopWatchService() (string, error) {
-	if !WatchServiceStatus().Loaded {
+	st := WatchServiceStatus()
+	if !st.Loaded {
 		return "ccs watch's agent isn't running", nil
 	}
 	if out, err := Launchctl("bootout", targetOf(WatchLabel)); err != nil {
 		return "", fmt.Errorf("launchctl bootout: %v %s", err, strings.TrimSpace(out))
 	}
+	// bootout can return before the watcher finishes cleaning up. A
+	// following start would mistake the retiring PID for another watcher.
+	// Wait a little beyond the two-second shutdown grace, without ever
+	// signalling that PID or waiting on a different lock owner.
+	if st.Running && !watchRetired(st.PID, 3*time.Second) {
+		return "", fmt.Errorf("the agent is unloaded but its previous watcher (pid %d) is still stopping. Wait for it to exit before starting again", st.PID)
+	}
 	state.LogActivity("pr watch: agent stopped")
 	return "stopped ccs watch's agent until your next login (ccs watch uninstall stops it for good)", nil
+}
+
+func watchRetired(pid int, limit time.Duration) bool {
+	deadline := time.Now().Add(limit)
+	for pid > 0 && github.PRWatchPID() == pid {
+		if time.Until(deadline) <= 0 {
+			return false
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return true
 }
 
 // WatchServiceStatus reads the agent's plist and `launchctl print`'s state.

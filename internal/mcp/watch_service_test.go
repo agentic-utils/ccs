@@ -233,3 +233,50 @@ func TestWatchServiceCommands(t *testing.T) {
 		}
 	}
 }
+
+func TestWatchStopThenImmediateStart(t *testing.T) {
+	dir, oldDir, oldPID := t.TempDir(), LaunchAgentsDir, github.PRWatchPID
+	LaunchAgentsDir = func() string { return dir }
+	t.Cleanup(func() { LaunchAgentsDir, github.PRWatchPID = oldDir, oldPID })
+	if err := os.WriteFile(WatchPlistPath(), []byte("installed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	state := "running"
+	calls := stubLaunchctl(t, &state)
+	checks := 0
+	github.PRWatchPID = func() int {
+		if state == "running" {
+			return 4321
+		}
+		checks++
+		if checks <= 2 {
+			return 4321
+		}
+		return 0
+	}
+	if _, err := StopWatchService(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := StartWatchService(); err != nil {
+		t.Fatalf("start raced the retiring watcher: %v", err)
+	}
+	if state != "running" || checks < 3 {
+		t.Fatalf("state %s, checks %d", state, checks)
+	}
+	for _, call := range *calls {
+		if strings.HasPrefix(call, "kill") {
+			t.Fatalf("sent a signal: %s", call)
+		}
+	}
+}
+
+func TestWatchStopDoesNotWaitForAnotherWatcher(t *testing.T) {
+	pid := 234
+	stubWatchPID(t, &pid)
+	if !watchRetired(4321, 0) || !watchRetired(0, 0) {
+		t.Error("waited for an unrelated process")
+	}
+	if watchRetired(pid, 0) {
+		t.Error("claimed watcher stopped before it exited")
+	}
+}

@@ -17,7 +17,7 @@ read_before: changing the PR watcher, its events, streams, nudges or launchd age
 - Install checks the flags with `github.CheckWatchFlags` (ccs watch's own parser: `runWatch(args, checkOnly)` stops after parsing, `--help` gives `watchHelped` so nothing is written) and refuses `--once` (`github.OnceIn`)
 - the plist carries the installing shell's PATH and `github.WatchAgentEnv` (`CCS_WATCH_AGENT=1`).
 - Install only writes the plist, which launchd loads at the next login
-- `StartWatchService` loads it now, and stop lasts until the next login.
+- `StartWatchService` loads it now, and stop lasts until the next login. After unloading, stop waits up to three seconds for that watcher to give up its lock, so a following start can distinguish a retiring process from a separate watcher.
 - `watchPlistOutdated` (a plist without RunAtLoad true, from an older ccs) makes status ask for a reinstall.
 - With gh missing, logged out or offline and no `--author`, ccs watch exits 1 (`defaultAuthor`), so launchd retries every 30s.
 - After an upgrade (`watch_upgrade.go`, `watchUpgrade`, checked before each full pass) `watchRestartDue` only warns a watcher run by hand (`watch_restart_required`)

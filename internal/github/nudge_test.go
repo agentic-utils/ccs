@@ -3,10 +3,16 @@ package github
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/agentic-utils/ccs/internal/proc"
+	"github.com/agentic-utils/ccs/internal/sessions"
+	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
 // nudgeEnv is claimEnv plus a stubbed sendNudge recording what each session got.
@@ -162,5 +168,95 @@ func TestNudgeFailureIsRetried(t *testing.T) {
 	ev := newEvents(t, from)
 	if tries != 2 || len(ev) != 2 || ev[0].Event != "nudge_failed" || ev[0].Error != "not connected" || ev[1].Event != "nudged" {
 		t.Errorf("a failed nudge is reported and tried next pass: tries=%d %+v", tries, ev)
+	}
+}
+
+func TestUnconfirmedCodexNudge(t *testing.T) {
+	for _, outcome := range []string{"arrived", "stale", "changed", "thread", "head", "timeout", "refused"} {
+		t.Run(outcome, func(t *testing.T) {
+			live, sent := nudgeEnv(t)
+			const id = "12345678-1234-4234-8234-123456789abc"
+			home := t.TempDir()
+			oldLive, oldHome := sessions.CodexLive, transcript.CodexHome
+			t.Cleanup(func() { sessions.CodexLive, transcript.CodexHome = oldLive, oldHome })
+			sessions.CodexLive = func(s string) bool { return s == id }
+			transcript.CodexHome = func() string { return home }
+			live[1] = PRClaim{Session: id, Thread: id, Kind: transcript.KindCodex, Name: "alpha"}
+			claimAs(t, live, 1, claimA)
+			pr := &WatchedPR{URL: claimA, Repo: "o/r", Number: 1, Title: "fix it", State: "open", Head: "h1", Checks: "failing", Failing: []string{"lint"}, Unanswered: map[string]int64{"A": 10}}
+			now := time.Now().UTC()
+			writeWatchState(t, now, pr)
+			from := eventsLen()
+			SendNudge = func(c PRClaim, text string) error {
+				*sent = append(*sent, sessions.CodexNudgeNote+text)
+				if outcome == "refused" {
+					return errors.New("refused")
+				}
+				if outcome == "timeout" {
+					return fmt.Errorf("queue: %w", proc.ErrTimedOut)
+				}
+				return sessions.ErrQueueUnconfirmed
+			}
+			check := func(at time.Duration, want int) {
+				t.Helper()
+				if err := NudgeTick(now.Add(at)); err != nil {
+					t.Fatal(err)
+				}
+				if len(*sent) != want {
+					t.Fatalf("after %v got %d sends, want %d", at, len(*sent), want)
+				}
+			}
+			check(0, 1)
+			if outcome == "refused" {
+				check(time.Second, 2)
+				return
+			}
+			check(time.Second, 1)
+			if ev := newEvents(t, from); len(ev) != 1 || ev[0].Event != "nudge_unconfirmed" {
+				t.Fatalf("unconfirmed: %+v", ev)
+			}
+			switch outcome {
+			case "changed", "thread", "head":
+				if outcome == "changed" {
+					pr.Conflicts = true
+				} else if outcome == "thread" {
+					pr.Unanswered["A"]++
+				} else {
+					pr.Head = "h2"
+				}
+				writeWatchState(t, now, pr)
+				check(2*time.Second, 2)
+				check(10*time.Second, 2)
+				return
+			case "arrived", "stale":
+				path := filepath.Join(home, "sessions", "2026", "01", "01", "rollout-2026-01-01-"+id+".jsonl")
+				if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+					t.Fatal(err)
+				}
+				at := now.Add(20 * time.Second)
+				if outcome == "stale" {
+					at = now.Add(-time.Minute)
+				}
+				record := fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"cwd":%q}}
+{"timestamp":%q,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Start work"}]}}
+{"timestamp":%q,"type":"event_msg","payload":{"type":"user_message","message":%q}}
+`, id, home, now.Add(-time.Hour).Format(time.RFC3339Nano), at.Format(time.RFC3339Nano), (*sent)[0])
+				if err := os.WriteFile(path, []byte(record), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if outcome == "arrived" {
+					check(time.Minute, 1)
+					check(time.Hour, 1)
+					if ev := newEvents(t, from); len(ev) != 2 || ev[1].Event != "nudged" {
+						t.Fatalf("receipt: %+v", ev)
+					}
+					return
+				}
+			}
+			check(59*time.Second, 1)
+			check(time.Minute, 2)
+			check(2*time.Minute, 2)
+			check(3*time.Minute, 3)
+		})
 	}
 }

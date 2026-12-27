@@ -68,7 +68,7 @@ The notice goes over the session's own message socket, as `ccs watch`, and says 
 This session claimed it with ccs claim. If it's yours, deal with it; if not, run: ccs claim <PR URL> --release
 ```
 
-Events: `nudged` (pr, head, session, reasons) and `nudge_failed` (the same plus the error; tried again next pass). What was sent is kept in `nudges.json` beside ccs's settings, so a restart never sends it again. `--no-nudge` turns this off.
+A successful reminder emits `nudged`. A definite failure emits `nudge_failed` and the next pass retries it. If Codex may already have queued the reminder, `nudge_unconfirmed` records the uncertainty. ccs waits a minute and checks the thread for the exact reminder before retrying. Repeated timeouts double the wait up to 30 minutes. A new head, review comment or reason can trigger a reminder immediately. The record in `nudges.json` survives a restart. `--no-nudge` turns reminders off.
 
 ## Merge order
 

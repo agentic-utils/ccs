@@ -434,7 +434,7 @@ func runWatch(args []string, checkOnly bool) int {
 	noScorecard := fs.Bool("no-scorecard", false, "don't send orchestrators their daily scorecard")
 	streamsMax := fs.Int("streams-max", DefaultStreamsMax, "most PRs to stream at once (GitHub allows 100 subscriptions per token, shared with anything else using gh's token); the PRs most likely to change go first, the rest are polled")
 	fs.Usage = func() {
-		fmt.Fprintf(fs.Output(), "Usage: ccs watch [flags]\n\nWatch an author's open PRs and append one JSON line per change to\n%s (and stdout).\nEvents: watch_started, watch_restart_required, new, ready, needs_review, review_not_needed, checks_failing, checks_passed,\nconflicts, approved, changes_requested, threads_unresolved, threads_resolved, threads_unanswered, draft, ready_for_review (converted to draft or back), blocked, unblocked, blocked_automerge, merged_early, dependency_dropped, waits_on_closed (ccs depends), merged, closed, claimed; unless --no-session-events, session_stalled and session_done (a live session idle past --stall-after with nothing pending, or saying it is finished, as ccs sessions --triage buckets it), session_active (it left either), session_started and session_ended; unless --no-reap too, session_reaped (a session under a parent idle past --reap-after with nothing open, closed with a turn to hand over first; never agy, an orchestrator or a pinned session) and session_reap_failed (that close left it running); unless --no-nudge, nudged and nudge_failed (the live sessions that claimed a PR are told of its failing\nchecks, conflicts and new unanswered review threads), and with session events, session_nudged and session_nudge_failed (a stalled\nsession with open todos nothing blocks is told to work on one, mark it blocked, or tick or drop it; at most hourly, backing off to 8h while its turns end in an API error); unless --no-scorecard,\nscorecard_sent and scorecard_failed (each running Claude Code orchestrator is sent its orchestrator_report scorecard once a day,\non the first session check at or after --scorecard-at). new says which local session opened the PR\n(opened_by, origin) and merged which one merged it or turned on auto-merge (merged_by, merge),\nread from the sessions' transcripts. Only one ccs watch runs at a time.\n\n", PREventsPath())
+		fmt.Fprintf(fs.Output(), "Usage: ccs watch [flags]\n\nWatch an author's open PRs and append one JSON line per change to\n%s (and stdout).\nEvents: watch_started, watch_restart_required, new, ready, needs_review, review_not_needed, checks_failing, checks_passed,\nconflicts, approved, changes_requested, threads_unresolved, threads_resolved, threads_unanswered, draft, ready_for_review (converted to draft or back), blocked, unblocked, blocked_automerge, merged_early, dependency_dropped, waits_on_closed (ccs depends), merged, closed, claimed; unless --no-session-events, session_stalled and session_done (a live session idle past --stall-after with nothing pending, or saying it is finished, as ccs sessions --triage buckets it), session_active (it left either), session_started and session_ended; unless --no-reap too, session_reaped (a session under a parent idle past --reap-after with nothing open, closed with a turn to hand over first; never agy, an orchestrator or a pinned session) and session_reap_failed (that close left it running); unless --no-nudge, nudged, nudge_unconfirmed and nudge_failed (the live sessions that claimed a PR are told of its failing\nchecks, conflicts and new unanswered review threads), and with session events, session_nudged and session_nudge_failed (a stalled\nsession with open todos nothing blocks is told to work on one, mark it blocked, or tick or drop it; at most hourly, backing off to 8h while its turns end in an API error); unless --no-scorecard,\nscorecard_sent and scorecard_failed (each running Claude Code orchestrator is sent its orchestrator_report scorecard once a day,\non the first session check at or after --scorecard-at). new says which local session opened the PR\n(opened_by, origin) and merged which one merged it or turned on auto-merge (merged_by, merge),\nread from the sessions' transcripts. Only one ccs watch runs at a time.\n\n", PREventsPath())
 		fs.PrintDefaults()
 	}
 	for _, a := range args {
@@ -4729,7 +4729,27 @@ type nudgeSent struct {
 	Blocked   bool   `json:"blocked,omitempty"` // told auto-merge is on for a PR that must wait
 	// Told: the unanswered threads it was told of, each at its last comment;
 	// kept across heads, since a push doesn't answer a thread.
-	Told map[string]int64 `json:"told,omitempty"`
+	Told    map[string]int64 `json:"told,omitempty"`
+	Pending *nudgePending    `json:"pending,omitempty"`
+}
+
+// Only uncertain Codex deliveries need backoff. The visible reminder can
+// be identical after a new head or a new comment on the same thread.
+type nudgePending struct {
+	Key   []byte
+	Since time.Time
+	After time.Time
+	Delay time.Duration
+}
+
+func nudgeFingerprint(p *WatchedPR, body string) []byte {
+	comments, _ := json.Marshal(p.Unanswered)
+	return transcript.CodexInputDigest(p.Head + "\x00" + string(comments) + "\x00" + body)
+}
+
+func (r *nudgePending) arrived(thread, body string) bool {
+	c, _ := transcript.ParseCodexFile(transcript.CodexRollout(thread), time.Time{}, 0)
+	return c != nil && c.SessionID == thread && c.ConsumeQueuedInput(transcript.CodexInputDigest(sessions.CodexNudgeNote+body), r.Since, make(map[int]bool))
 }
 
 // nudgeState is nudgesPath: what was sent, by nudgeKey.
@@ -4747,7 +4767,7 @@ func nudgeKey(pr, session string) string { return pr + " " + session }
 // NudgeEvent is a line of prEventsPath about a nudge.
 type NudgeEvent struct {
 	At      string   `json:"at"`
-	Event   string   `json:"event"` // nudged, nudge_failed
+	Event   string   `json:"event"` // nudged, nudge_unconfirmed, nudge_failed
 	PR      string   `json:"pr"`
 	Head    string   `json:"head,omitempty"`
 	Session string   `json:"session"` // the session's name
@@ -4877,15 +4897,6 @@ func NudgeTick(now time.Time) error {
 				if len(reasons) == 0 {
 					continue
 				}
-				name := ownerName(c, live)
-				e := NudgeEvent{At: now.UTC().Format(time.RFC3339), Event: "nudged", PR: u, Head: p.Head, Session: name, Reasons: reasons}
-				if err := SendNudge(c, nudgeText(p, reasons)); err != nil {
-					e.Event, e.Error = "nudge_failed", err.Error()
-					state.LogActivity("nudge %s about %s: %v", name, u, err)
-					events = append(events, e)
-					continue // not recorded: tried again next pass
-				}
-				events = append(events, e)
 				sent := s.Sent[key]
 				if sent == nil || sent.Head != p.Head {
 					var told map[string]int64
@@ -4893,8 +4904,41 @@ func NudgeTick(now time.Time) error {
 						told = sent.Told
 					}
 					sent = &nudgeSent{Head: p.Head, Told: told}
-					s.Sent[key] = sent
 				}
+				body := nudgeText(p, reasons)
+				var pending *nudgePending
+				if c.Kind == transcript.KindCodex && sent.Pending != nil && bytes.Equal(sent.Pending.Key, nudgeFingerprint(p, body)) {
+					pending = sent.Pending
+					if left := pending.After.Sub(now); left > 0 && left <= 30*time.Minute {
+						continue
+					}
+				}
+				name := ownerName(c, live)
+				e := NudgeEvent{At: now.UTC().Format(time.RFC3339), Event: "nudged", PR: u, Head: p.Head, Session: name, Reasons: reasons}
+				var err error
+				if pending == nil || !pending.arrived(c.Thread, body) {
+					err = SendNudge(c, body)
+				}
+				if err != nil {
+					e.Event, e.Error = "nudge_failed", err.Error()
+					if c.Kind == transcript.KindCodex && (errors.Is(err, proc.ErrTimedOut) || errors.Is(err, sessions.ErrQueueUnconfirmed)) {
+						e.Event = "nudge_unconfirmed"
+						delay, since := time.Minute, now
+						if pending != nil {
+							delay = 2 * min(max(time.Minute, pending.Delay), 15*time.Minute)
+							since = pending.Since
+						}
+						sent.Pending = &nudgePending{Key: nudgeFingerprint(p, body), Since: since, After: now.Add(delay), Delay: delay}
+						s.Sent[key] = sent
+						changed = true
+					}
+					state.LogActivity("nudge %s about %s: %v", name, u, err)
+					events = append(events, e)
+					continue
+				}
+				events = append(events, e)
+				sent.Pending = nil
+				s.Sent[key] = sent
 				for _, r := range reasons {
 					switch r {
 					case "threads":

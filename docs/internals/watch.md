@@ -170,6 +170,7 @@ read_before: changing the PR watcher, its events, streams, nudges or launchd age
 - no typing fallback.
 - A Codex owner gets it through `codex queue`
 - an agy owner, which nothing reaches without typing, gets it in its `read_messages` inbox through `github.AgyInbox` (`agyInbox`; set by `internal/mcp`'s `init` to `keepNotice`, which appends an unpushed message from `ccs watch` to messages.json; nil in `internal/github`'s tests is an error), as do claim notices (`SendClaimNotice`, from `ccs claim`).
-- ccs never types a notice into agy A failure emits `nudge_failed`, is logged and isn't recorded, so the next pass tries again
+- ccs never types a notice into agy. A definite failure emits `nudge_failed` and the next pass retries it.
+- A Codex timeout emits `nudge_unconfirmed`. `nudgeSent.Pending` stores the retry time and a fingerprint of the head, unanswered comments and text. A fresh matching input in that thread cancels the retry.
 - a success emits `nudged`.
 - Tests stub `github.SendNudge` and `github.LiveByPID`

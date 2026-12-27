@@ -419,7 +419,7 @@ const reapRetry = time.Hour
 var (
 	reapMu      sync.Mutex
 	reapBusy    = map[string]bool{}      // session ids being closed now
-	reapParents = map[string]bool{}      // Codex parents with a handover in progress
+	reapParents = map[string]bool{}      // Codex parent ids with a handover in progress
 	reapFailed  = map[string]time.Time{} // session ids whose close failed, when
 	reapWG      sync.WaitGroup
 )
@@ -430,6 +430,18 @@ var (
 // session_reaped only once the session really was closed, else
 // session_reap_failed with the close's error. It returns the sessions it started on.
 func reapIdle(rows []TriageRow, after time.Duration, now time.Time) []string {
+	return reapScan{}.start(rows, after, now)
+}
+
+// A regular pass collects the child and parent ids it had to defer.
+// An extra scan sees the whole tree but only considers those exact pairs.
+type reapScan struct {
+	waiting  map[string]string
+	only     map[string]string
+	stopping func() bool
+}
+
+func (scan reapScan) start(rows []TriageRow, after time.Duration, now time.Time) []string {
 	c := newReapContext(rows)
 	c.now = now
 	// Observe receipts even while a turn, a pin or an open PR
@@ -443,39 +455,69 @@ func reapIdle(rows []TriageRow, after time.Duration, now time.Time) []string {
 	closeFn := reapClose // read here, never in the goroutines, so a test's stub can be put back
 	var started []string
 	for _, r := range rows {
-		if reapStartBlock(r, c, after) != "" {
+		if scan.stopping != nil && scan.stopping() {
+			break
+		}
+		parentID := c.parentIDs[r.Parent]
+		if scan.only != nil && (parentID == "" || scan.only[r.Session] != parentID) {
 			continue
+		}
+		if block := reapStartBlock(r, c, after); block != "" {
+			if block == busyCodexParent && scan.waiting != nil && parentID != "" && r.Session != "" && c.handoverDelay(r) == "" {
+				scan.waiting[r.Session] = parentID
+			}
+			continue
+		}
+		if scan.stopping != nil && scan.stopping() {
+			break
 		}
 		// Only one child can rely on this observation of an idle Codex
 		// parent. Its handover may start the parent's next turn, leaving
 		// a sibling queued until after the receipt deadline.
 		_, codexParent := c.busyCodex[r.Parent]
 		reapMu.Lock()
-		if reapBusy[r.Session] || reapParents[r.Parent] || now.Sub(reapFailed[r.Session]) < reapRetry {
+		if reapBusy[r.Session] || (codexParent && reapParents[parentID]) || now.Sub(reapFailed[r.Session]) < reapRetry {
 			reapMu.Unlock()
 			continue
 		}
 		reapBusy[r.Session] = true
 		if codexParent {
-			reapParents[r.Parent] = true // across overlapping scans
+			reapParents[parentID] = true // across overlapping scans and renames
 			c.busyCodex[r.Parent] = true // rest of this scan, even if the close finishes
 		}
 		reapMu.Unlock()
 		persist := c.codexHandover(r)
+		release := func(failed bool) {
+			reapMu.Lock()
+			delete(reapBusy, r.Session)
+			if codexParent {
+				delete(reapParents, parentID)
+			}
+			if failed && !persist {
+				reapFailed[r.Session] = time.Now()
+			}
+			reapMu.Unlock()
+		}
 		attempt := c.attempt(r)
 		if persist {
 			if ok, err := attempt.reserve(r.Session); !ok {
-				reapMu.Lock()
-				delete(reapBusy, r.Session)
-				if codexParent {
-					delete(reapParents, r.Parent)
-				}
-				reapMu.Unlock()
+				release(false)
 				if err != nil {
 					state.LogActivity("reap %s: could not save handover attempt: %v", r.Name, err)
 				}
 				continue
 			}
+		}
+		// Reserving can wait on the file lock. A stop during that wait
+		// must neither send a notice nor start a retry delay.
+		if scan.stopping != nil && scan.stopping() {
+			if persist {
+				if err := attempt.finish(r.Session, false, now); err != nil {
+					state.LogActivity("reap %s: could not release handover attempt: %v", r.Name, err)
+				}
+			}
+			release(false)
+			break
 		}
 		started = append(started, r.Name)
 		why := fmt.Sprintf("ccs watch is closing this session because it has sat idle for %s with nothing open (no open todos, PRs, Slack threads, tasks or wake-ups).", r.Idle)
@@ -496,15 +538,7 @@ func reapIdle(rows []TriageRow, after time.Duration, now time.Time) []string {
 				}
 			}
 			ev := SessionEvent{At: time.Now().UTC().Format(time.RFC3339), Event: "session_reaped", Session: r.Name, SessionID: r.Session, Kind: r.Kind, Cwd: r.Cwd, Parent: r.Parent, Reason: r.Reason, Idle: r.Idle, IdleSeconds: r.IdleSeconds}
-			reapMu.Lock()
-			delete(reapBusy, r.Session)
-			if codexParent {
-				delete(reapParents, r.Parent)
-			}
-			if err != nil && !persist {
-				reapFailed[r.Session] = time.Now()
-			}
-			reapMu.Unlock()
+			release(err != nil)
 			if err != nil {
 				// Not closed: say so under its own name, so nothing reading
 				// the events takes a session that is still running for gone.

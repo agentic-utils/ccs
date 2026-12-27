@@ -504,18 +504,25 @@ func runWatch(args []string, checkOnly bool) int {
 		}()
 	}
 	takeCallCounts()
-	var tick func() // one session tick: triage, events and reaping
+	tickContext, stopTicks := context.WithCancel(stopped)
+	defer stopTicks()
+	var tick func() ReapProbe // one session tick: triage, events and reaping
 	if f := SessionTick; f != nil && (!*noSessionEvents || !*noScorecard) {
-		tick = func() {
+		tick = func() ReapProbe {
+			var probe ReapProbe
 			o := SessionTickOpts{StallAfter: *stallAfter, ReapAfter: *reapAfter, Now: time.Now(), NudgeTodos: !*noNudge, TreeWidth: !*noTreeWidth,
-				NoEvents: *noSessionEvents, Scorecard: !*noScorecard, ScorecardAt: at, Stopped: stopped}
+				NoEvents: *noSessionEvents, Scorecard: !*noScorecard, ScorecardAt: at, Stopped: tickContext}
 			if *noReap || *reapAfter <= 0 {
 				o.ReapAfter = 0
+			} else if !*once && !o.NoEvents {
+				o.ArmReap = func(p ReapProbe) { probe = p }
 			}
 			if err := f(o); err != nil {
 				fmt.Fprintln(os.Stderr, "ccs watch:", err)
 				state.LogActivity("session events: %v", err)
+				return nil
 			}
+			return probe
 		}
 	}
 	endTicks := func() {} // no more session ticks, once the one running ends
@@ -524,9 +531,8 @@ func runWatch(args []string, checkOnly bool) int {
 		// a pass stalled on GitHub (timeouts, a Mac sleeping through one)
 		// would otherwise leave sessions unwatched for hours, to be judged
 		// on their first sight by idleness nobody saw.
-		ctx, stopTicks := context.WithCancel(stopped)
 		done := make(chan struct{})
-		go func() { defer close(done); sessionTicks(ctx, *interval, tick) }()
+		go func() { defer close(done); sessionTicks(tickContext, *interval, tick) }()
 		endTicks = func() { stopTicks(); <-done }
 		defer func() {
 			stopTicks()
@@ -589,7 +595,7 @@ func runWatch(args []string, checkOnly bool) int {
 		}
 		if *once {
 			if tick != nil {
-				untilStopped(stopped, tick) // --once: the sessions after the pass, as one pass of each
+				untilStopped(stopped, func() { tick() }) // --once: the sessions after the pass, as one pass of each
 			}
 			if SessionTickDrain != nil {
 				untilStopped(stopped, SessionTickDrain) // closes the tick started finish before the process goes
@@ -649,18 +655,48 @@ func untilStopped(stopped context.Context, f func()) {
 // sessionTicks runs tick at once and then every interval, apart from the
 // PR passes, until ctx ends. A tick that runs long delays the next; ticks
 // never overlap.
-func sessionTicks(ctx context.Context, interval time.Duration, tick func()) {
+func sessionTicks(ctx context.Context, interval time.Duration, tick func() ReapProbe) {
 	if interval <= 0 {
-		interval = 3 * time.Minute // a ticker needs a positive period
+		interval = 3 * time.Minute
 	}
 	t := time.NewTicker(interval)
 	defer t.Stop()
-	for {
-		tick()
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
+	sessionLoop(ctx, t.C, func() <-chan time.Time { return time.After(5 * time.Second) }, tick)
+}
+
+// ReapProbe checks only the parents a session tick is waiting for. Return
+// false to disarm until the next regular tick. It runs on the same goroutine
+// as tick so a new scan cannot race the session cache or upgrade drain.
+type ReapProbe func(context.Context) bool
+
+func sessionLoop(ctx context.Context, regular <-chan time.Time, after func() <-chan time.Time, tick func() ReapProbe) {
+full:
+	for ctx.Err() == nil {
+		probe := tick()
+		for ctx.Err() == nil {
+			var wake <-chan time.Time
+			if probe != nil {
+				wake = after()
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-regular:
+				continue full
+			case <-wake:
+				// Coalesce a simultaneous wake with the ordinary pass.
+				select {
+				case <-regular:
+					continue full
+				default:
+				}
+				if ctx.Err() != nil {
+					return
+				}
+				if !probe(ctx) {
+					probe = nil
+				}
+			}
 		}
 	}
 }
@@ -858,6 +894,8 @@ type SessionTickOpts struct {
 	// nothing it couldn't finish (no reaping, which closes sessions). Nil
 	// never ends.
 	Stopped context.Context
+	// ArmReap installs a temporary probe until the next tick. Nil for --once or no reaping.
+	ArmReap func(ReapProbe)
 }
 
 // Stopping says the tick's ccs watch has been told to stop.

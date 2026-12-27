@@ -677,8 +677,9 @@ func TestWatchLeavesAnOwnedPRAndCanBeToldNotToClaim(t *testing.T) {
 	g.prs = []*fakePR{a}
 	say(t, "p/s-alpha.jsonl", ran("t1", "gh pr create --fill", now), answered("t1", a.url(), false, now))
 
+	old := AutoClaim
 	AutoClaim = false
-	t.Cleanup(func() { AutoClaim = true })
+	t.Cleanup(func() { AutoClaim = old })
 	if got := passEvents(t, now.Add(3*time.Minute)); !slices.Equal(got, []string{"new " + a.url()}) || len(LoadClaims().Claims) != 0 {
 		t.Errorf("--no-auto-claim claims nothing: %v", got)
 	}

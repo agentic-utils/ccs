@@ -49,6 +49,7 @@ read_before: changing the PR watcher, its events, streams, nudges or launchd age
       - `github.searchPRs` passes one `--owner` per owner in one search, which gh ORs, and none for every owner's repos
 - SIGTERM, SIGINT or SIGHUP cancels one context (`watchStopContext`, `stop.go`) that every wait honours: gh calls through `ghContext` (see 1), the sleep between passes (`sleepCtx`), and at exit the session tick and the stream deletes share `stopGrace` (2s; `Streamer.CloseWithin`, the deletes with a context of their own, the rest recorded for the next run)
   - (1) `RunGH` kills a running gh, `ghCall` refuses with `ErrStopped`, the rate-limit rechecks and probes ask nothing
+- When a busy Codex parent holds up a handover, the session loop checks up to eight waiting parents every five seconds until the next regular pass. An idle transition prompts one fresh check of the affected children. It leaves the ordinary event and reminder schedule alone.
 - a pass cut short writes no events and no state, and a stopping tick starts no reaps (`SessionTickOpts.Stopped`)
 - a second signal kills at once.
 - Each pass, REST through `github.RunGH` (stubbed in tests; never a GraphQL search, which hits RESOURCE_LIMITS_EXCEEDED): `gh search prs --state open`, and merged ones with `--merged-at ">=<max(watch start, now - mergedWindow)>"` (never a moving date window with a result cap, which makes old merges look new)

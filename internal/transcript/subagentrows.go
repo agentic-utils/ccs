@@ -64,7 +64,7 @@ func parseSubagentWhole(path, parentID, name, cwd string) (*Conversation, error)
 		conv.SearchLower = SearchLowerOf(*conv) // with its kind and title
 	}
 	ParseCacheMu.Lock()
-	ParseCache[path] = parsedFile{info.Size(), info.ModTime(), conv}
+	ParseCache[path] = parsedFile{size: info.Size(), modTime: info.ModTime(), conv: conv}
 	ParseCacheMu.Unlock()
 	return conv, nil
 }

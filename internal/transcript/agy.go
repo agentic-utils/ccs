@@ -628,7 +628,7 @@ func ParseAgyFile(path string, cutoff time.Time, maxSize int64) (*Conversation, 
 			c.AgyPrint, c.Spawned = true, true
 			kept := c
 			ParseCacheMu.Lock()
-			ParseCache[path] = parsedFile{info.Size(), info.ModTime(), &kept}
+			ParseCache[path] = parsedFile{size: info.Size(), modTime: info.ModTime(), conv: &kept}
 			ParseCacheMu.Unlock()
 		}
 		return &c, nil
@@ -639,7 +639,7 @@ func ParseAgyFile(path string, cutoff time.Time, maxSize int64) (*Conversation, 
 	}
 	if err == nil {
 		ParseCacheMu.Lock()
-		ParseCache[path] = parsedFile{info.Size(), info.ModTime(), conv}
+		ParseCache[path] = parsedFile{size: info.Size(), modTime: info.ModTime(), conv: conv}
 		ParseCacheMu.Unlock()
 	}
 	return conv, err

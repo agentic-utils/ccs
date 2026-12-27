@@ -399,6 +399,14 @@ var (
 func reapIdle(rows []TriageRow, after time.Duration, now time.Time) []string {
 	c := newReapContext(rows)
 	c.now = now
+	// Observe receipts even while a turn, a pin or an open PR
+	// prevents a close. The next scan may see a different rollout.
+	// Eligibility and the final checks still require a fresh answer.
+	for _, r := range rows {
+		if r.Kind == transcript.KindCodex && r.Session != "" {
+			_ = c.inputs.Check(r.Session)
+		}
+	}
 	closeFn := reapClose // read here, never in the goroutines, so a test's stub can be put back
 	var started []string
 	for _, r := range rows {

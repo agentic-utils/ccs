@@ -130,16 +130,25 @@ func pastedDir() string { return filepath.Join(filepath.Dir(state.SettingsPath),
 // withImages adds the note naming the files behind text's placeholders. It
 // stays on one line: a message typed into a terminal can't hold a newline.
 func withImages(text string, images []pastedImage) string {
+	wire, _ := imageDelivery(text, images)
+	return wire
+}
+
+// imageDelivery snapshots just the files included in this send. The user
+// can paste more images or switch drafts before the queue replies.
+func imageDelivery(text string, images []pastedImage) (string, []pastedImage) {
 	var named []string
+	var sent []pastedImage
 	for _, n := range placeholderNumbers(text) {
 		if i := slices.IndexFunc(images, func(p pastedImage) bool { return p.n == n }); i >= 0 {
 			named = append(named, fmt.Sprintf("[Image #%d] %s", n, images[i].path))
+			sent = append(sent, images[i])
 		}
 	}
 	if len(named) == 0 {
-		return text
+		return text, nil
 	}
-	return text + " " + transcript.ImageNoteStart + strings.Join(named, ", ") + "]"
+	return text + " " + transcript.ImageNoteStart + strings.Join(named, ", ") + "]", sent
 }
 
 func placeholderNumbers(text string) []int {
@@ -429,12 +438,9 @@ func (m *model) pasteImages(text string) bool {
 	return true
 }
 
-// dropSentImages forgets the images text sent, keeping any in other drafts.
-func (m *model) dropSentImages(id, text string) {
-	box := m.pasted[id]
-	if box == nil {
-		return
+// dropSentImages forgets the exact attachments dispatched with this message.
+func (m *model) dropSentImages(id string, sent []pastedImage) {
+	if box := m.pasted[id]; box != nil && len(sent) > 0 {
+		box.images = slices.DeleteFunc(box.images, func(p pastedImage) bool { return slices.Contains(sent, p) })
 	}
-	sent := placeholderNumbers(text)
-	box.images = slices.DeleteFunc(box.images, func(p pastedImage) bool { return slices.Contains(sent, p.n) })
 }

@@ -420,6 +420,7 @@ func keepNotice(sender, id, name, kind, text string) error {
 func init() {
 	sessions.CheckInbox = checkInbox
 	github.CodexNotice = queuePRNotice
+	github.CodexPRNudge = sendPRNotice
 	github.AgyInbox = func(id, name, sender, text string) error {
 		return keepNotice(sender, id, name, transcript.KindAgy, text)
 	}

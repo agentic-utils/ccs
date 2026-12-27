@@ -529,6 +529,7 @@ func TestMarksTheFilterHides(t *testing.T) {
 	m.prs[boardWait] = wait
 	filter := func(m model, s string) model {
 		m.prScr.filter.SetValue(s)
+		m.screenFilterChanged() // as when typing, move to the matching row before invoking the chord
 		return m
 	}
 

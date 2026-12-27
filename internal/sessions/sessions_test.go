@@ -787,7 +787,7 @@ func TestCloseRefusals(t *testing.T) {
 
 // A tab CloseTab can't find is fine when nothing runs on its tty any more
 // (claude exec'd in place of the shell, so the terminal closed the tab
-// itself); a shell still there, or a ps that fails, is still an error.
+// itself). A surviving shell or failed listing still deserves a warning.
 func TestCloseSessionTabGone(t *testing.T) {
 	write := sessionsFixture(t)
 	oldTTY, oldSig, oldTab, oldWait, oldPs, oldGone, oldSleep := proc.TTYOf, proc.SignalPID, CloseTab, CloseWait, proc.PsAll, TabGoneWait, Sleep
@@ -832,12 +832,13 @@ func TestCloseSessionTabGone(t *testing.T) {
 		t.Errorf("tab already gone: %q, %v, asked %v", msg, err, asked)
 	}
 
-	if _, _, _, err := stop(false, func() (string, error) { return " 2 ttys026  -zsh\n", nil }); err == nil || !strings.Contains(err.Error(), "found no tab on /dev/ttys026") {
-		t.Errorf("a shell still on the tty means a tab was missed: %v", err)
-	}
-
-	if _, _, _, err := stop(false, func() (string, error) { return "", errors.New("ps failed") }); err == nil || !strings.Contains(err.Error(), "found no tab") {
-		t.Errorf("a failed ps can't say the tab went: %v", err)
+	for _, list := range []func() (string, error){
+		func() (string, error) { return " 2 ttys026  -zsh\n", nil },
+		func() (string, error) { return "", errors.New("ps failed") },
+	} {
+		if out, _, _, err := stop(false, list); err != nil || !strings.Contains(out, "stopped gone") || !strings.Contains(out, "could not confirm tab closure on /dev/ttys026") {
+			t.Errorf("report the stop and uncertain tab separately: %q %v", out, err)
+		}
 	}
 
 	msg, pid, asked, err := stop(true, func() (string, error) { return " 2 ttys026  -zsh\n", nil })

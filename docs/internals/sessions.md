@@ -134,4 +134,4 @@ read_before: changing internal/sessions/: which sessions run, opening, focusing,
 - AppleScript naming iTerm makes macOS ask the user for permission (and, as releases are ad hoc signed, again after an update), so it runs only for a tty that may be iTerm's: never one whose device has gone (`ttyGone`: `TabGone`, the tab closed itself; `tabWentToo` waits for its login), nor one tmux or another app holds (`mayBeITerm`; a host that can't be told is still asked about), nor, for a close, with iTerm not running.
 - Focus, retype, typing keys and ^T J go by the same `mayBeITerm`, and any new AppleScript about a tty must too.
 - No tab found is still a close when nothing runs on the tty any more (`sessions.TTYEmptied`, waiting `TabGoneWait` for the login to go): claude exec'd in place of the tab's shell, and the terminal closed the tab itself
-- a shell still there or a failed ps stays an error.
+- If a shell still occupies the tab or the process listing fails, a verified stop carries a warning that tab closure is unconfirmed. This lets the handover continue after the process exits. A missing tab alone never proves that it exited.

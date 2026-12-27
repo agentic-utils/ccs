@@ -298,7 +298,7 @@ func TestRunCloseForceAndTodos(t *testing.T) {
 }
 
 func TestManualCodexQueue(t *testing.T) {
-	for _, mode := range []string{"ok", "long report", "user item", "failed", "changed", "force", "claude", "accepted", "wrong", "echo", "partial", "wrong marker", "stale marker", "missing", "missing required", "new child rollout", "child start", "second copy", "at signal"} {
+	for _, mode := range []string{"ok", "tab still open", "tab unknown", "long report", "user item", "failed", "changed", "force", "claude", "accepted", "wrong", "echo", "partial", "wrong marker", "stale marker", "missing", "missing required", "new child rollout", "child start", "second copy", "at signal"} {
 		t.Run(mode, func(t *testing.T) {
 			codexHomeFor(t)
 			codexRollout(t, "06-48-00", map[string]any{"id": cxMain}, time.Now())
@@ -430,7 +430,27 @@ func TestManualCodexQueue(t *testing.T) {
 				appendReceipt(t, cxMain, "user_message", stale)
 				sent = nil
 			}
-			_, err := Close(name, CloseOpts{ID: id, Timeout: time.Second, RequireParent: mode == "ok" || mode == "missing required", Force: mode == "force", Todos: TodosMove})
+			uncertainTab := mode == "tab still open" || mode == "tab unknown"
+			if uncertainTab {
+				oldWait, oldClose := TabGoneWait, CloseTab
+				t.Cleanup(func() { TabGoneWait, CloseTab = oldWait, oldClose })
+				TabGoneWait = 0
+				CloseTab = func(tab Tab) TabClose {
+					previous := proc.PsAll
+					proc.PsAll = func() (string, error) {
+						proc.PsAll = previous // allow the parent check after tab cleanup
+						if mode == "tab unknown" {
+							return "", errors.New("listing failed")
+						}
+						return " 98 " + strings.TrimPrefix(tab.TTY, "/dev/") + " -zsh\n", nil
+					}
+					return TabNotFound
+				}
+			}
+			msg, err := Close(name, CloseOpts{ID: id, Timeout: time.Second, RequireParent: mode == "ok" || mode == "missing required" || uncertainTab, Force: mode == "force", Todos: TodosMove})
+			if uncertainTab && (!strings.Contains(msg, "could not confirm") || !strings.Contains(msg, "/dev/ttys050") || LoadParents().Parents["helper"].ParentID != cxMain || len(openTodos(name, id)) != 0) {
+				t.Errorf("missing warning or handover: %q %v", msg, err)
+			}
 			switch mode {
 			case "missing", "missing required":
 				if err == nil || !strings.Contains(err.Error(), "missing assistant report") || *signals != 0 || len(sent) != 0 || len(h.moves) != 0 || len(openTodos(name, id)) != 1 || len(openTodos("guide", cxMain)) != 0 || LoadParents().Parents["helper"].ParentID != id {

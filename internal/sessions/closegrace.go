@@ -165,6 +165,7 @@ func closeNow(name string, o CloseOpts) (string, error) {
 	}
 	// A Codex parent has no socket. Forward the child's last answer before
 	// signalling it, then recheck both ends after the queue call.
+	confirmed := false
 	prepare := func(g graceful) error {
 		if err := hold(g.sessionID, g.how); err != nil {
 			return err
@@ -207,6 +208,7 @@ func closeNow(name string, o CloseOpts) (string, error) {
 		if idOfNamed(name) != id {
 			return fmt.Errorf("child changed during handover")
 		}
+		confirmed = true
 		return hold(id, g.how)
 	}
 	if o.SkipTurn {
@@ -245,6 +247,11 @@ func closeNow(name string, o CloseOpts) (string, error) {
 		return "", errors.Unwrap(err)
 	case err != nil:
 		return "", err
+	}
+	// If it exited on its own, closeGracefulVia had no signal to send
+	// and skipped prepare. Never transfer work on an assumed receipt.
+	if p.Kind == transcript.KindCodex && !confirmed {
+		return msg, fmt.Errorf("%s exited on its own. Handover to %s unconfirmed. Claims, children and todos remain in place", name, p.Name)
 	}
 	return msg + afterClose(name, g, parent, perr, o.Todos), nil
 }

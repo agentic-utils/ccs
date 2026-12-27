@@ -63,6 +63,35 @@ func TestPlainCloseHandsOver(t *testing.T) {
 	}
 }
 
+func TestCodexParentUnconfirmedAfterIndependentExit(t *testing.T) {
+	codexHomeFor(t)
+	codexRollout(t, "06-48-00", map[string]any{"id": cxMain}, time.Now())
+	h := newHandoverFixture(t)
+	h.stubNotices(t, h.exit)
+	oldLive, oldPs, oldQueue := LiveCodexSessions, proc.PsAll, CodexQueue
+	t.Cleanup(func() { LiveCodexSessions, proc.PsAll, CodexQueue = oldLive, oldPs, oldQueue })
+	LiveCodexSessions = func() map[string]LiveSession {
+		return map[string]LiveSession{cxMain: {PID: 987654, Codex: true, Start: "first"}}
+	}
+	proc.PsAll = func() (string, error) {
+		ps, _ := oldPs()
+		return ps + fmt.Sprintf("\n987654 ttys002 /bin/codex --add-dir %s do it\n", filepath.Join(state.LaunchDir(), "guide")), nil
+	}
+	queued := 0
+	CodexQueue = func(thread, body string) error { queued++; return nil }
+	if err := SetParents([]ParentRec{{Child: "worker", ChildID: h.id, Parent: "guide", ParentID: cxMain, ParentKind: "codex"}}); err != nil {
+		t.Fatal(err)
+	}
+	addTodo(t, "worker", "finish parser")
+	msg, err := Close("worker", CloseOpts{ID: h.id, Timeout: time.Second, Todos: TodosMove})
+	if err == nil || !strings.Contains(err.Error(), "exited") || !strings.Contains(err.Error(), "unconfirmed") || strings.Contains(msg, "recorded in parent rollout") {
+		t.Errorf("missing unconfirmed handover: %q, %v", msg, err)
+	}
+	if queued != 0 || h.signalled != 0 || len(h.moves) != 0 || LoadParents().Parents["helper"].ParentID != h.id || len(openTodos("worker", h.id)) != 1 || len(openTodos("guide", cxMain)) != 0 {
+		t.Errorf("independent exit moved work: queued %d, signals %d, claims %v, child parent %q, open items %d", queued, h.signalled, h.moves, LoadParents().Parents["helper"].ParentID, len(openTodos("worker", h.id)))
+	}
+}
+
 // Todos still open when the turn ends keep it running; the parent is told
 // to ask the user, and nothing moves. The user's move answer then closes it
 // and puts them on lead's todos, with where they came from.

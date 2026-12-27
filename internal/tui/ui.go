@@ -498,6 +498,7 @@ type model struct {
 	acctCursor  int
 	acctBusy    bool       // a cswap command is running
 	acctMsg     string     // outcome of the last list/switch/add, shown in the popup
+	acctMissed  string     // action failed after the popup closed, keep until the next dismissal
 	acctPending bool       // opened by a click: the list still needs loading
 	lastMouse   time.Time  // when the last mouse report arrived, to spot split ones
 	linkPending string     // a clicked link, opened by Update (handleMouse can't return a command)
@@ -2884,10 +2885,16 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case acctActionMsg:
 		m.acctBusy = false
 		if msg.err != nil {
-			m.acctMsg = "✗ " + msg.what + ": " + msg.err.Error()
+			m.acctMsg = "✗ " + msg.what + " · " + transcript.CleanText(msg.err.Error())
+			if !m.acctOpen {
+				m.errorMsg, m.acctMissed = m.acctMsg, m.acctMsg
+			}
 			return m, nil
 		}
 		m.acctMsg = "✓ " + msg.done
+		if !m.acctOpen {
+			m.note(msg.done)
+		}
 		// The live login changed: re-read the account and allowance now.
 		cmds := []tea.Cmd{m.acctListCmd()}
 		if m.allowanceLoading {

@@ -54,3 +54,60 @@ func TestAccountListMustBeCurrent(t *testing.T) {
 		t.Error("fresh list did not restore account selection")
 	}
 }
+
+func TestAccountResultAfterDismissal(t *testing.T) {
+	old := cswapPath
+	cswapPath = func() string { return "fake-cswap" }
+	t.Cleanup(func() { cswapPath = old })
+	for _, result := range []string{"failed", "success"} {
+		t.Run(result, func(t *testing.T) {
+			m := chatModel(t)
+			m.width = 80
+			m.acctOpen = true
+			m.accts = []cswapAccount{{Number: 1, Email: "demo@example.org", OrganizationName: "First team", Active: true}, {Number: 2, Email: "demo@example.org", OrganizationName: "Second team"}}
+			n, cmd := m.acctKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("2")})
+			m = n.(model)
+			if cmd == nil || !m.acctBusy {
+				t.Fatal("expected switch command")
+			}
+			what := strings.TrimSuffix(m.acctMsg, "…")
+			if !strings.Contains(what, "Second team") || !strings.Contains(what, "2") {
+				t.Errorf("ambiguous account: %q", what)
+			}
+			// Never execute the external command. Let the user return to work first.
+			m = keyType(m, tea.KeyEsc)
+			if m.acctOpen {
+				t.Fatal("still open")
+			}
+			msg := acctActionMsg{what: what, done: "Switched to Claude account 2"}
+			if result == "failed" {
+				msg.err = errors.New("offline")
+			}
+			n, _ = m.Update(msg)
+			m = n.(model)
+			if m.acctOpen {
+				t.Error("reopened over ongoing work")
+			}
+			if result == "success" {
+				if !strings.Contains(m.errorMsg, msg.done) {
+					t.Errorf("missing confirmation: %q", m.errorMsg)
+				}
+				return
+			}
+			if !strings.Contains(m.errorMsg, "offline") || !strings.Contains(m.errorMsg, "Second team") {
+				t.Errorf("missing error: %q", m.errorMsg)
+			}
+			n, _ = m.openAccounts()
+			n, _ = n.(model).Update(acctListMsg{accts: []cswapAccount{{Number: 1, Email: "demo@example.org"}}})
+			m = n.(model)
+			if got := strip2(m.acctPopup()); !strings.Contains(got, "offline") || !strings.Contains(got, "Second team") {
+				t.Errorf("lost error on reopen: %q", got)
+			}
+			m = keyType(m, tea.KeyEsc)
+			n, _ = m.openAccounts()
+			if strings.Contains(n.(model).acctPopup(), "offline") {
+				t.Error("stale error after dismissal")
+			}
+		})
+	}
+}

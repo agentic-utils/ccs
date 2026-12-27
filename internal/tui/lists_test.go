@@ -463,7 +463,7 @@ func TestListBoxesAreFollowedBySpace(t *testing.T) {
 		t.Errorf("todos block:\n%s", ansi.Strip(block))
 	}
 	m = openPop(m)
-	rows := m.listTabRows("todos")
+	rows := append(m.listTabRows("todos"), m.listTabRows(doneKey)...)
 	var all []string
 	for _, r := range rows {
 		all = append(all, ansi.Strip(r.text))
@@ -652,9 +652,8 @@ func fullListModel(t *testing.T) model {
 	return m
 }
 
-// Own, blocked and children's open items are all whole with their details;
-// closed ones are folded away on every list, then one line each until
-// highlighted.
+// Todos split into views. Each open item keeps its details. Other
+// lists retain their disclosure for finished work.
 func TestListFullItemsAndClosedOnes(t *testing.T) {
 	for _, width := range []int{42, 140} {
 		m := fullListModel(t)
@@ -662,26 +661,23 @@ func TestListFullItemsAndClosedOnes(t *testing.T) {
 		m = openPop(m)
 		m.switchTab("list:todos")
 		v := strip2(m.View())
-		for _, want := range []string{"paint_end", "sweep_end", "mow_end", "water_end", "link https://", "assigned to", "@worker-a", "blocked by", "from children", "▸ 2 finished"} {
+		for _, want := range []string{"paint_end", "sweep_end", "water_end", "link https://", "assigned to", "@worker-a", "from children"} {
 			if !strings.Contains(v, want) {
 				t.Errorf("%d cols: no %q:\n%s", width, want, v)
 			}
 		}
-		if strings.Contains(v, "rake") || strings.Contains(v, "prune") {
-			t.Errorf("%d cols: closed items are folded away:\n%s", width, v)
+		if strings.Contains(v, "rake") || strings.Contains(v, "prune") || strings.Contains(v, "mow_end") || len(m.linksShown()) != 3 {
+			t.Errorf("other statuses leaked into ready work")
 		}
-		if strings.Index(v, "▸ 2 finished") > strings.Index(v, "from children") {
-			t.Errorf("%d cols: its own finished ones go before its children's:\n%s", width, v)
+		m.switchTab(tabListPrefix + blockedKey)
+		if v := strip2(m.View()); !strings.Contains(v, "mow_end") || !strings.Contains(v, "blocked by") {
+			t.Error("hidden blocker detail")
 		}
-		m.linksCursor = 3 // after its three open ones
-		m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
-		l := m.linksView()
-		if n := len(l.shown); n != 7 || l.lines(4) != 1 || l.lines(5) != 1 {
-			t.Fatalf("%d cols: %d rows, closed ones one line each: %v", width, n, l.disp)
-		}
-		m.moveLinks(1)
-		if l := m.linksView(); l.lines(4) < 3 || l.lines(5) != 1 {
-			t.Errorf("%d cols: a highlighted closed item is whole, the other one line: %v", width, l.disp)
+		for status, end := range map[string]string{doneKey: "rake_end", cancelledKey: "prune_end"} {
+			m.switchTab(tabListPrefix + status)
+			if l := m.linksView(); len(l.shown) != 1 || l.lines(0) < 3 || !strings.Contains(strip2(m.View()), end) {
+				t.Errorf("%d cols: %s detail", width, status)
+			}
 		}
 		m.switchTab("list:ideas")
 		if rows := m.linksShown(); len(rows) != 1 || rows[0].text != "▸ 1 finished" {
@@ -775,7 +771,7 @@ func TestListClickOnFullItem(t *testing.T) {
 	if got := click(m, "https://example.com/sweep"); got.linksCursor != 1 || got.linkPending != "https://example.com/sweep" {
 		t.Errorf("a click on its link opens it: %d %q", got.linksCursor, got.linkPending)
 	}
-	if got := click(m, "https://example.com/water"); got.linksCursor != 4 || got.linkPending != "https://example.com/water" {
+	if got := click(m, "https://example.com/water"); got.linksCursor != 2 || got.linkPending != "https://example.com/water" {
 		t.Errorf("a child's too: %d %q", got.linksCursor, got.linkPending)
 	}
 	for _, heading := range []string{"from children", "kid (closed)"} {
@@ -1037,7 +1033,7 @@ func TestListBlockedItemsMarked(t *testing.T) {
 	})
 	m = openPop(m)
 	var blocked, free string
-	for _, r := range m.listTabRows("todos") {
+	for _, r := range append(m.listTabRows("todos"), m.listTabRows(blockedKey)...) {
 		if strings.Contains(r.text, "waits on a review") {
 			blocked = r.text
 		} else {
@@ -1053,8 +1049,7 @@ func TestListBlockedItemsMarked(t *testing.T) {
 	if got := repaint(blocked, true, nil); !strings.Contains(ansi.Strip(got), "blocked ·") || strings.Contains(got, blockedColour) {
 		t.Errorf("with NO_COLOR the word stays and the colour goes: %q", got)
 	}
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown}) // focus the first result
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+	m = pressKey(m, tea.KeyRight)
 	if v := strip2(m.linksPopup()); !strings.Contains(v, "› ☐ #2 waits on a review") || !strings.Contains(v, `blocked by "reviewer approval"`) || strings.Contains(v, "blocked ·") {
 		t.Errorf("in full, its own line says what blocks it, once:\n%s", v)
 	}
@@ -1119,27 +1114,26 @@ func TestListCancelledItemDrawn(t *testing.T) {
 	}
 	m = openPop(m)
 	m.switchTab("list:todos")
-	if rows := m.linksShown(); len(rows) != 2 || rows[1].text != "▸ 2 finished" {
-		t.Fatalf("mixed: %v", rows)
+	if rows := m.linksShown(); len(rows) != 1 || rows[0].item.item.ID != 1 {
+		t.Fatalf("mixed %v", rows)
 	}
+	m.switchTab(tabListPrefix + cancelledKey)
 	m.linksInput.SetValue("sweep")
-	if rows := m.linksShown(); len(rows) != 1 || rows[0].item == nil {
-		t.Fatalf("finished match: %v", rows)
+	if rows := m.linksShown(); len(rows) != 1 || rows[0].item.item.ID != 2 {
+		t.Fatalf("cancelled match: %v", rows)
 	}
 	m.linksInput.SetValue("absent")
 	if len(m.linksShown()) != 0 {
 		t.Fatal("empty filter result has a disclosure")
 	}
 	m.linksInput.SetValue("")
-	m.linksNavigating = true
-	m = pressKey(m, tea.KeyDown)
-	m = pressKey(m, tea.KeyEnter)
 	m.listsLoaded = false
 	m.reloadLists()
-	if rows := m.linksShown(); len(rows) != 4 || rows[1].text != "▾ 2 finished" {
+	if rows := m.linksShown(); len(rows) != 1 || !rows[0].item.item.IsCancelled() {
 		t.Fatalf("refresh: %v", rows)
 	}
-	rows := m.listTabRows("todos")
+	rows := append(m.listTabRows("todos"), m.listTabRows(doneKey)...)
+	rows = append(rows, m.listTabRows(cancelledKey)...)
 	var all []string
 	for _, r := range rows {
 		all = append(all, ansi.Strip(r.text))

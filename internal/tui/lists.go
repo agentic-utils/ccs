@@ -48,10 +48,12 @@ func (m *model) reloadLists() {
 	if mod.Equal(m.listsMod) && m.listsLoaded {
 		return
 	}
+	mark := m.readingTodo()
 	m.listsMod, m.listsLoaded = mod, true
 	m.lists = sessions.LoadLists()
 	m.resetListTabs()
 	m.recountTree()
+	m.followTodo(mark)
 }
 
 // listOwner is the name and id conv's lists are kept under; the name is ""
@@ -402,9 +404,11 @@ type listPopup struct {
 // Cache the ordered items and count together for this popup. Live labels
 // and expiring blockers are still rendered from current state on each draw.
 type listTabData struct {
-	own    []sessions.Item
-	groups []sessions.TreeList
-	count  int
+	own     []sessions.Item
+	groups  []sessions.TreeList
+	count   int
+	status  map[string]*listTabData
+	checked int64 // second of the last check for an expired free-text blocker
 }
 
 // Replace the popup on either snapshot change so older model copies
@@ -494,12 +498,9 @@ func itemLead(t sessions.Item) string {
 	return fmt.Sprintf("%s #%d ", itemBox(t, ""), t.ID)
 }
 
-// listTabRows is list name's rows for the popup's tab: the session's own items,
-// open first, then its finished ones, then the open items on that list of every session below it
-// (sessions.TreeOpen: running or closed, since an item left open on a closed
-// session is still open), under a childrenSection heading and then one a
-// session naming it (linkItem.group). An item's link is its row's address; the lists
-// are read only, so Enter does nothing with it.
+// listTabRows returns the session's matching items, followed by
+// matching open work below it grouped by session, even on closed
+// sessions. Enter opens the item's link when it has one.
 func (m model) listTabRows(name string) []linkItem {
 	return m.popupListRows(name, false)
 }
@@ -509,7 +510,10 @@ func (m model) popupListRows(name string, fold bool) []linkItem {
 	if p == nil {
 		return nil
 	}
-	data := m.listTabData(name)
+	data := m.listViewData(name)
+	if listNameFor(name) == sessions.DefaultList {
+		fold = false
+	}
 	var out []linkItem
 	add := func(t sessions.Item) {
 		lead := itemLead(t)
@@ -554,14 +558,13 @@ func (m model) popupListRows(name string, fold bool) []linkItem {
 	return out
 }
 
-// listTabCount is list name's tab count: the session's own open items and
-// those open below it, as listTabRows lists them.
+// listTabCount counts the tab's items before filtering.
 func (m model) listTabCount(name string) int {
 	p := m.listPop
 	if p == nil {
 		return 0
 	}
-	return m.listTabData(name).count
+	return m.listViewData(name).count
 }
 
 // recountTree works out treeTodos again, from the lists and the launch

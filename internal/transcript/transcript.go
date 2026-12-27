@@ -31,6 +31,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+	"golang.org/x/net/html/atom"
 
 	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/state"
@@ -1951,9 +1952,8 @@ func MessageTopic(conv *Conversation) (string, bool) {
 			continue
 		}
 		// Harness text (command echoes and output, task notifications, teammate
-		// messages) is tag-wrapped. ponytail: a real prompt starting with "<"
-		// is treated as harness text too.
-		if !strings.HasPrefix(msg.Text, "<") {
+		// messages) is tag-wrapped. Users can also paste markup.
+		if !strings.HasPrefix(msg.Text, "<") || markupPrompt(msg.Text) {
 			if UntypedOpener(strings.TrimSpace(msg.Text)) {
 				continue
 			}
@@ -2287,7 +2287,41 @@ func codexSource(raw json.RawMessage) (source, parent string, guardian bool) {
 // environment, retained instructions, app context), never typed.
 func codexHarness(text string) bool {
 	t := strings.TrimSpace(text)
-	return strings.HasPrefix(t, "<") || strings.HasPrefix(t, "# AGENTS.md instructions") || strings.HasPrefix(t, ">>> ")
+	if code, ok := strings.CutPrefix(t, ">>> "); ok {
+		// REPL prompts and retained instructions share this opening.
+		// Inspect only the first line, never code inside a setup block.
+		line, _, _ := strings.Cut(code, "\n")
+		heading := strings.ToLower(strings.Join(strings.Fields(line), " "))
+		if strings.Contains(heading, "retained instructions") || strings.HasPrefix(heading, "begin ") {
+			return true
+		}
+		return !strings.ContainsAny(line, "()=[]+{}*/") && !strings.HasPrefix(line, "import ") && !strings.HasPrefix(line, "from ")
+	}
+	return strings.HasPrefix(t, "# AGENTS.md instructions") || strings.HasPrefix(t, "<") && !markupPrompt(t)
+}
+
+// markupPrompt distinguishes pasted HTML from an agent's tag-wrapped
+// notices. Use the same test for import, titles, folding and both previews.
+func markupPrompt(text string) bool {
+	rest, ok := strings.CutPrefix(text, "<")
+	if !ok {
+		return false
+	}
+	const doctype = "!doctype html>"
+	if len(rest) >= len(doctype) && strings.EqualFold(rest[:len(doctype)], doctype) {
+		return true
+	}
+	rest = strings.TrimPrefix(rest, "/")
+	end := strings.IndexAny(rest, " \t\r\n/>")
+	if end < 1 || end > 32 || !strings.Contains(rest[end:], ">") {
+		return false
+	}
+	tag := strings.ToLower(rest[:end])
+	switch tag {
+	case "image", "meta", "summary":
+		return false // image and metadata wrappers can use these names
+	}
+	return atom.Lookup([]byte(tag)) != 0
 }
 
 // Codex sessions in the list: each transcript (a "rollout" under
@@ -3717,7 +3751,7 @@ var (
 // its text with the tags removed.
 func HarnessNote(text string) (tag, summary string, ok bool) {
 	m := harnessTag.FindStringSubmatch(text)
-	if m == nil {
+	if m == nil || markupPrompt(text) {
 		return "", "", false
 	}
 	if sm := harnessSumm.FindStringSubmatch(text); sm != nil {

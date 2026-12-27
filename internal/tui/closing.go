@@ -217,6 +217,16 @@ func (m *model) applyClosed(msg graceDoneMsg) tea.Cmd {
 			m.note(msg.name + " keeps running, with its todos")
 			return nil
 		}
+		// The reply can arrive minutes later. Only the list and a
+		// Needs You session can show this question. A hidden question
+		// would turn ordinary typing in a PR filter into a close.
+		if m.screenCovers() || m.prompting() || m.popupOpen() || m.resizing || m.chording() || m.prAsk != nil {
+			m.note(msg.name + " keeps running · open todos · try ^X K again to close")
+			if m.prScr != nil && m.prActNote == "" {
+				m.prActNote, m.prActBad = m.noteMsg, false
+			}
+			return nil
+		}
 		m.askTodos = &todosAsk{conv: msg.conv, name: msg.name, parent: held.Parent, force: msg.force, open: len(held.Items), shown: time.Now()}
 		m.errorMsg = "" // the note that it is closing
 		return nil

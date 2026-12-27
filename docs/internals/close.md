@@ -34,6 +34,7 @@ read_before: changing ccs close, close_session, ^X K, ^X W or a handover
 - Early replies from `close_session` explain that a Codex parent must record the handover. A timeout or a change to the parent transcript leaves delivery unconfirmed. Check the activity log before retrying because the original may still arrive.
 - `TellSession` sends any running Claude session an automatic notice (close_session tells its caller of a held close through `tellCaller`).
 - `ccs close [--force] [--todos move|leave] [--timeout 2m] [--handover] <name>` (`RunClose`; `--graceful` is the default, kept).
+- If a close finds open todos after another screen or prompt has taken the keyboard, the session keeps running. Show a note and leave the active input alone.
 - Restart (^X R) doesn't hand over: it resumes the same conversation, which keeps its todos, claims and children.
 - Tests stub `SendCloseNotice`, `MoveClaims`, `ListsPath` (`newGracefulFixture`), `proc.PsAll` and `LiveCodexSessions` for a Codex child
 

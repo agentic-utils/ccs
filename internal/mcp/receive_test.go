@@ -1,0 +1,324 @@
+package mcp
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/agentic-utils/ccs/internal/github"
+	"github.com/agentic-utils/ccs/internal/proc"
+	"github.com/agentic-utils/ccs/internal/sessions"
+	"github.com/agentic-utils/ccs/internal/state"
+	"github.com/agentic-utils/ccs/internal/transcript"
+)
+
+const receiptChild = "11111111-1111-1111-1111-111111111111"
+const receiptLead = "22222222-2222-2222-2222-222222222222"
+
+func receiptTurn(at time.Time, answer string) string {
+	var lines strings.Builder
+	add := func(typ string, p any) {
+		_ = json.NewEncoder(&lines).Encode(map[string]any{"timestamp": at, "type": typ, "payload": p})
+	}
+	add("session_meta", map[string]any{"id": receiptChild, "timestamp": at, "source": "cli", "runtime_workspace_roots": []string{state.LaunchDir() + "/sprout"}})
+	add("event_msg", map[string]any{"type": "task_started", "turn_id": "turn"})
+	add("event_msg", map[string]any{"type": "user_message", "message": "finish the work"})
+	add("response_item", map[string]any{"type": "message", "role": "assistant", "phase": "final_answer", "content": []map[string]string{{"type": "output_text", "text": answer}}})
+	add("token_usage_record", map[string]any{"turn_id": "turn", "usage": map[string]int{"tokens": 13}})
+	add("event_msg", map[string]any{"type": "token_count"})
+	add("event_msg", map[string]any{"type": "task_complete", "turn_id": "turn", "last_agent_message": answer})
+	return lines.String()
+}
+
+func TestReceiveHandoverReadBeforeClose(t *testing.T) {
+	for _, mode := range []string{"success", "wrong parent", "parent process", "child process", "final guard inbox", "final guard claim", "final guard todo", "final guard pin", "final guard input", "transcript changed", "changed same length", "another handover", "receipt expired", "receipt superseded", "late caller", "late pin", "child renamed", "process copy", "late process", "late during triage", "final guard comments", "read during handover", "missing child id"} {
+		t.Run(mode, func(t *testing.T) { testReceiveHandover(t, mode) })
+	}
+}
+func testReceiveHandover(t *testing.T, mode string) {
+
+	const answer = "Fixed the bug.\nNo outstanding work."
+	stubReap(t)
+	home := t.TempDir()
+	listSetup(t, sessions.Caller{}, false)
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", home)
+	oldSettings, oldMarks, oldHome := state.SettingsPath, state.MarksPath, transcript.CodexHome
+	oldLive, oldTTY, oldQueue, oldStop := liveSessions, proc.TTYOf, sessions.CodexQueue, closeReapedCodex
+	oldCodex, oldPs, oldTree := sessions.LiveCodexSessions, proc.PsAll, proc.PsTree
+	oldSeen := watchFirstSeen
+	defer func() {
+		state.SettingsPath, state.MarksPath, transcript.CodexHome = oldSettings, oldMarks, oldHome
+		liveSessions, proc.TTYOf, sessions.CodexQueue, closeReapedCodex = oldLive, oldTTY, oldQueue, oldStop
+		sessions.LiveCodexSessions, proc.PsAll, proc.PsTree = oldCodex, oldPs, oldTree
+		watchFirstSeen = oldSeen
+	}()
+	defer stubOwned(nil)()
+	watchFirstSeen = func() func(string) (time.Time, bool) {
+		return func(string) (time.Time, bool) { return time.Time{}, true }
+	}
+	state.SettingsPath, state.MarksPath = home+"/settings.json", home+"/marks.json"
+	transcript.CodexHome = func() string { return home }
+	dir := filepath.Join(home, "sessions", "2026", "01", "01")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(p, data string) {
+		t.Helper()
+		if err := os.WriteFile(p, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := dir + "/rollout-worker-" + receiptChild + ".jsonl"
+	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Millisecond)
+	start := at.Add(-time.Hour).Format(time.ANSIC)
+	write(path, receiptTurn(at, answer))
+	write(dir+"/rollout-parent-"+receiptLead+".jsonl", `{"type":"session_meta","payload":{"id":"`+receiptLead+`","source":"cli","runtime_workspace_roots":["`+state.LaunchDir()+`/garden"]}}`+"\n")
+	write(sessions.ParentsPath(), `{"parents":{"sprout":{"child":"sprout","child_id":"`+receiptChild+`","parent":"garden","parent_id":"`+receiptLead+`","parent_kind":"codex"}}}`)
+	write(github.ClaimsPath(), `{"claims":{}}`)
+	proc.TTYOf = func(int) string { return "tty1" }
+	liveSessions = func() map[string]sessions.LiveSession {
+		return map[string]sessions.LiveSession{
+			receiptChild: {PID: 101, Start: start, Codex: true, Stat: sessions.CodexStat(path)},
+			receiptLead:  {PID: 102, Start: start, Codex: true, Stat: sessions.SessionStat{Name: "garden", Status: "busy"}},
+		}
+	}
+	sessions.LiveCodexSessions = liveSessions
+	proc.PsAll = func() (string, error) {
+		return "102 tty2 /bin/codex --add-dir " + state.LaunchDir() + "/garden task\n101 tty1 /bin/codex --add-dir " + state.LaunchDir() + "/sprout task\n", nil
+	}
+	sessions.CodexQueue = func(string, string) error { t.Fatal("a direct receipt must never queue"); return nil }
+	stopped := 0
+	oldMessages := messagesPath
+	messagesPath = func() string { return home + "/messages.json" }
+	defer func() { messagesPath = oldMessages }()
+	change := func() {
+		switch mode {
+		case "wrong parent", "late caller":
+			proc.PsTree = func() (string, error) { return "", nil }
+		case "final guard pin", "late pin":
+			pinnedSessions = func() map[string]bool { return map[string]bool{receiptChild: true} }
+		case "final guard comments":
+			const pr = "https://github.com/example/sample/pull/42"
+			oldLog := state.UpdateLogPath
+			state.UpdateLogPath = filepath.Join(home, "log")
+			defer func() { state.UpdateLogPath = oldLog }()
+			now := time.Now()
+			if err := withEvents(receiptChild, func(b *eventBook) error {
+				b.Subs = []*sessions.EventCursor{{Target: pr, Since: now.Add(-time.Minute)}}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			write(eventPath(pr), fmt.Sprintf("{\"event\":\"issue_comment\",\"pr\":%q,\"at\":%q,\"comment_id\":1}\n", pr, now.Format(time.RFC3339)))
+			sessions.FinishPRs(map[string]string{pr: "merged"}, now)
+		case "final guard claim":
+			write(github.ClaimsPath(), `{"claims":{"pr":[{"thread":"`+receiptChild+`"}]}}`)
+		case "final guard todo":
+			write(sessions.ListsPath(), `{"sessions":{"sprout":{"lists":{"todos":{"items":[{"id":1,"text":"new work"}]}}}}}`)
+		case "final guard inbox", "late during triage":
+			if err := withMessages(func(s *msgStore) bool {
+				s.Messages = []storedMsg{{ID: "m-new", At: time.Now(), To: msgParty{ID: receiptChild, Kind: "codex"}, Text: "new request"}}
+				return true
+			}); err != nil {
+				t.Fatal(err)
+			}
+		case "final guard input":
+			if _, err := sessions.DeliverCodex(receiptChild, "sprout", "sudden work"); err != nil {
+				t.Fatal(err)
+			}
+		case "transcript changed":
+			write(path, receiptTurn(at, answer)+"{}\n")
+		case "changed same length":
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(path, strings.ReplaceAll(receiptTurn(at, answer), "Fixed", "Moved"))
+			if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+				t.Fatal(err)
+			}
+		case "another handover", "read during handover":
+			if ok, err := (reapAttempt{PID: 101, Parent: "garden", ParentID: receiptLead, At: time.Now()}).reserve(receiptChild); err != nil || !ok {
+				t.Fatal("reservation", err)
+			}
+		case "child renamed":
+			write(sessions.ParentsPath(), `{"parents":{}}`)
+		case "parent process", "child process", "late process", "process copy":
+			prior := liveSessions
+			liveSessions = func() map[string]sessions.LiveSession {
+				live := prior()
+				id := receiptChild
+				if mode == "parent process" {
+					id = receiptLead
+				}
+				c := live[id]
+				if mode == "process copy" {
+					c.Copies = []int{213}
+				} else {
+					c.Start = at.Add(-time.Minute).Format(time.ANSIC)
+				}
+				live[id] = c
+				return live
+			}
+			sessions.LiveCodexSessions = liveSessions
+		}
+	}
+
+	closeReapedCodex = func(name string, pid int, id string, guard func() error) (string, error) {
+		if name != "sprout" || pid != 101 || id != receiptChild || guard == nil {
+			t.Fatal("wrong close target")
+		}
+		if strings.HasPrefix(mode, "final guard") || strings.HasPrefix(mode, "late ") {
+			if mode == "final guard input" {
+				sessions.CodexQueue = func(string, string) error { return nil }
+			}
+			if mode == "late during triage" {
+				ownedPRs = func(time.Time) map[string][]github.PRRow { change(); return nil }
+			} else {
+				change()
+			}
+		}
+		if err := guard(); err != nil {
+			return "", err
+		}
+		stopped++
+		return "closed sprout", nil
+	}
+	call := func(token string) (string, error) {
+		args := map[string]string{"name": "sprout", "session_id": receiptChild}
+		if token != "" {
+			args["close_with_receipt"] = token
+		}
+		raw, _ := json.Marshal(args)
+		return Call("receive_handover", raw, func() ([]transcript.Conversation, error) { return nil, nil })
+	}
+	t.Setenv("CODEX_THREAD_ID", receiptLead)
+	proc.PsTree = func() (string, error) { return "", nil }
+	if _, err := call(""); err == nil {
+		t.Fatal("environment alone received the report")
+	}
+	proc.PsTree = func() (string, error) { return fmt.Sprintf("%d 102 ccs mcp\n102 1 codex\n", os.Getppid()), nil }
+	if mode == "read during handover" {
+		change()
+	}
+	if mode == "missing child id" {
+		write(sessions.ParentsPath(), `{"parents":{"sprout":{"child":"sprout","parent":"garden","parent_id":"`+receiptLead+`","parent_kind":"codex"}}}`)
+	}
+	out, err := call("")
+	if mode == "read during handover" || mode == "missing child id" {
+		if err == nil || strings.Contains(out, "close_with_receipt=") {
+			t.Fatalf("offered unusable handover: %s", out)
+		}
+		return
+	}
+	if err != nil || !strings.Contains(out, answer) || stopped != 0 {
+		t.Fatalf("read %q: %v, stopped %d", out, err, stopped)
+	}
+	_, token, found := strings.Cut(out, "\nclose_with_receipt=")
+	if !found || token == "" {
+		t.Fatal("missing receipt after full report")
+	}
+	if _, err := call("unrelated"); err == nil || stopped != 0 {
+		t.Fatal("accepted an unknown receipt")
+	}
+	if mode != "success" {
+		switch mode {
+		case "receipt expired":
+			receipts.Lock()
+			old := receipts.byToken[token]
+			old.expires = time.Now().Add(-time.Second)
+			receipts.byToken[token] = old
+			receipts.Unlock()
+		case "receipt superseded":
+			if _, err := call(""); err != nil {
+				t.Fatal(err)
+			}
+		default:
+			if !strings.HasPrefix(mode, "final guard") && !strings.HasPrefix(mode, "late ") {
+				change()
+			}
+		}
+		if _, err := call(token); err == nil || stopped != 0 {
+			t.Fatalf("accepted stale handover, stopped %d", stopped)
+		} else if mode == "final guard comments" && !strings.Contains(err.Error(), "PR comments") {
+			t.Fatalf("held for wrong reason: %v", err)
+		}
+		if _, err := call(token); err == nil || stopped != 0 {
+			t.Fatalf("accepted replay, stopped %d", stopped)
+		}
+		return
+	}
+	if _, err := call(token); err != nil || stopped != 1 {
+		t.Fatalf("close %v, stopped %d", err, stopped)
+	}
+	if _, err := call(token); err == nil || stopped != 1 {
+		t.Fatal("receipt replayed")
+	}
+}
+
+func TestCompletedReport(t *testing.T) {
+	at := time.Now().UTC().Truncate(time.Millisecond)
+	data := receiptTurn(at, "Finish.")
+	lines := strings.Split(strings.TrimSuffix(data, "\n"), "\n")
+	after := func(s string) string {
+		return strings.Join(lines[:len(lines)-1], "\n") + "\n" + s + "\n" + lines[len(lines)-1] + "\n"
+	}
+	abort := `{"type":"event_msg","payload":{"type":"turn_aborted"}}`
+	count := `{"type":"event_msg","payload":{"type":"token_count"}}`
+	input := `{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_image"}]}}`
+	for _, tc := range []struct {
+		name, data string
+		ok         bool
+	}{
+		{"done", data, true},
+		{"trailing accounting", data + count + "\n", true},
+		{"old interrupted turn", abort + "\n" + data, true},
+		{"truncated", strings.TrimSuffix(data, "\n"), false},
+		{"aborted after completion", data + abort + "\n", false},
+		{"user item before completion", after(input), false},
+		{"user item after completion", data + input + "\n", false},
+		{"blank", receiptTurn(at, "  "), false},
+		{"oversize", receiptTurn(at, strings.Repeat("x", 8193)), false},
+		{"aborted", after(abort), false},
+		{"error", after(`{"type":"event_msg","payload":{"type":"error"}}`), false},
+		{"partial", data + "{", false},
+		{"malformed", after("bad"), false},
+		{"mismatched turn", strings.Replace(data, `"turn_id":"turn"`, `"turn_id":"stale"`, 1), false},
+		{"mismatched report", strings.Replace(data, "Finish.", "Differ.", 1), false},
+		{"no final", strings.Replace(data, "final_answer", "commentary", 1), false},
+		{"no start", strings.Replace(data, "task_started", "token_count", 1), false},
+		{"older process", data, false},
+		{"old idle timestamp", data, false},
+		{"interrupted", data + lines[1] + "\n", false},
+		{"later shell", data + `{"type":"response_item","payload":{"type":"function_call"}}` + "\n", false},
+		{"malformed accounting", data + `{"type":"token_usage_record","payload":null}` + "\n", false},
+		{"unknown accounting", data + `{"type":"token_usage_record","payload":{"type":"message","role":"user"}}` + "\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, err := os.CreateTemp(t.TempDir(), "report")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			if _, err = f.WriteString(tc.data); err != nil {
+				t.Fatal(err)
+			}
+			start, idle := at.Add(-time.Hour), at
+			if tc.name == "older process" {
+				start = at.Add(time.Second)
+			}
+			if tc.name == "old idle timestamp" {
+				idle = at.Add(-time.Second)
+			}
+			answer, err := completedReport(f, int64(len(tc.data)), start, idle)
+			if (err == nil) != tc.ok || tc.ok && answer != "Finish." {
+				t.Fatalf("answer %q, error %v", answer, err)
+			}
+		})
+	}
+}

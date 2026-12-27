@@ -5,6 +5,12 @@ read_before: changing ccs close, close_session, ^X K, ^X W or a handover
 
 # Closing and handing over
 
+## Reading a finished child's report directly
+
+A busy Codex parent may call `receive_handover` with the name and full session ID of one of its own Codex children. The call returns the complete final answer followed by an expiring receipt. It leaves the child running and sends nothing to either queue. Only after checking the report and confirming the work is finished should the parent repeat the call in the same server with `close_with_receipt`. That consumes the receipt and requests a close.
+
+The server verifies the parent through a live ancestor and requires the original recorded relationship and processes. The child must pass the usual idle and work checks and have a matching final answer and completion from this run. Missing, truncated, changed or ambiguous reports keep the child open. The second call shares the watcher's reservation and repeats the checks inside `CloseChecked`. Automatic closes and ordinary queued handovers still need their usual receipt.
+
 ## Every close
 
 - How the process is stopped and its tab closed is in [sessions.md](sessions.md).

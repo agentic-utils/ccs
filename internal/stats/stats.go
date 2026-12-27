@@ -233,6 +233,7 @@ var Registry = []Info{
 	{"mcp.read_session", "read_session"},
 	{"mcp.launch_session", "launch_session"},
 	{"mcp.close_session", "close_session"},
+	{"mcp.receive_handover", "receive_handover"},
 	{"mcp.adopt_session", "adopt_session"},
 	{"mcp.restart_session", "restart_session"},
 	{"mcp.switch_session", "switch_session"},

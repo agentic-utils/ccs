@@ -241,3 +241,67 @@ func TestSwitchUnverifiedCodexLeavesChildrenAlone(t *testing.T) {
 		}
 	}
 }
+
+func TestSwitchWaitsForVerifiedDestination(t *testing.T) {
+	for _, mode := range []string{"starting", "unreadable", "wrong name", "empty id", "registered", "agy starting", "agy unverified"} {
+		t.Run(mode, func(t *testing.T) {
+			s := newSwitchFixture(t)
+			codexHomeFor(t)
+			if err := os.Remove(filepath.Join(GetSessionsDir(), fmt.Sprintf("%d.json", s.pid))); err != nil {
+				t.Fatal(err)
+			}
+			codexRollout(t, "03-01-01", map[string]any{"id": cxMain, "cwd": s.cwd, "timestamp": time.Now().UTC(), "source": "cli"}, time.Now())
+			f, err := os.OpenFile(transcript.CodexRollout(cxMain), os.O_APPEND|os.O_WRONLY, 0600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = fmt.Fprintln(f, `{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"please carry on"}]}}`)
+			f.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := SetParents([]ParentRec{{Child: "worker", ChildID: cxMain, Parent: "lead", ParentID: "leader"}, {Child: "kid", ChildID: "kid-id", Parent: "worker", ParentID: cxMain, ParentKind: "codex"}}); err != nil {
+				t.Fatal(err)
+			}
+			to := "claude"
+			if strings.HasPrefix(mode, "agy ") {
+				to = "agy"
+			}
+			switchLaunch = func(o LaunchOpts) (Launched, error) {
+				if strings.HasSuffix(mode, "starting") {
+					return Launched{Starting: true, TTY: "tty2", Script: "run-agent"}, nil
+				}
+				l := Launched{PID: 4243, TTY: "tty2", agy: o.Agy}
+				if mode != "unreadable" {
+					name, id := "worker", "new-claude"
+					if mode == "wrong name" {
+						name = "other"
+					}
+					if mode == "empty id" {
+						id = ""
+					}
+					file := []byte(fmt.Sprintf(`{"sessionId":%q,"name":%q}`, id, name))
+					if err := os.WriteFile(filepath.Join(GetSessionsDir(), "4243.json"), file, 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return l, nil
+			}
+			msg, err := SwitchSession(SwitchOpts{Name: "worker", ID: cxMain, To: to})
+			links := LoadParents().Parents
+			if mode == "registered" {
+				if err != nil || links["kid"].ParentID != "new-claude" || links["worker"].ChildID != "new-claude" || len(s.moved) != 1 || len(s.claimed) != 1 {
+					t.Fatalf("verified transfer: %v, %s", err, msg)
+				}
+				return
+			}
+			if links["kid"].ParentID != cxMain || links["kid"].ParentKind != "codex" || links["worker"].ChildID != cxMain || len(s.moved)+len(s.claimed) > 0 {
+				t.Errorf("changed links or claims prematurely: child under %q and %d claims", links["kid"].ParentID, len(s.moved)+len(s.claimed))
+			}
+			outcome := fmt.Sprint(msg, err)
+			if !strings.Contains(outcome, "unchanged") || !strings.Contains(outcome, "tty2") || strings.Contains(outcome, "moved to it") {
+				t.Errorf("unclear pending outcome: %s", outcome)
+			}
+		})
+	}
+}

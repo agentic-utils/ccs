@@ -3507,14 +3507,21 @@ func (c *codexCwdCache) forgetBut(tuis []codexTUI, starts map[int]time.Time) {
 	}
 }
 
+// A doubled prefix in the box means a literal message. It has already
+// lost its first character here, so typing it could run a command.
+func commandPrefix(text string) bool {
+	t := strings.TrimSpace(text)
+	return strings.HasPrefix(t, "!") || strings.HasPrefix(t, "/")
+}
+
 // DeliverCodexMessage sends the message box's text to a live Codex session:
 // typed into its terminal (iTerm tab / tmux pane) first when safe, falling
 // back to codex queue when it has no terminal (e.g. VS Code / desktop app),
-// its pid isn't verified, the text has control characters, or it is
+// its pid isn't verified, the text has control characters or a command prefix, or it is
 // probably waiting on an approval (GuessApproval), which typed keys could
 // answer.
 func DeliverCodexMessage(pid int, id, name, text string, verified bool) (string, error) {
-	if verified && pid > 0 && !hasControlRune(text) && !codexNeedsQueue(id) {
+	if verified && pid > 0 && !commandPrefix(text) && !hasControlRune(text) && !codexNeedsQueue(id) {
 		where, err := TypeKeys(pid, text, true)
 		switch {
 		case where != "" && err == nil:

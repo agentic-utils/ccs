@@ -14,6 +14,7 @@ import (
 
 	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/sessions"
+	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
 // An escaped line is never rewritten in the box: a refusal leaves "!!x",
@@ -34,6 +35,43 @@ func TestEscapedLineKeepsItsDraft(t *testing.T) {
 	m = update(m, sendDoneMsg{id: "live", note: "✗", err: fmt.Errorf("%w: test", sessions.ErrUnsent), text: "!!touch x"})
 	if m.chatInput.Value() != "!!touch x" {
 		t.Errorf("given back %q", m.chatInput.Value())
+	}
+}
+
+func TestEscapedLineNeverTypesAnAgentCommand(t *testing.T) {
+	for _, kind := range []string{transcript.KindCodex, transcript.KindAgy} {
+		for _, draft := range []string{"!!pwd", "//help"} {
+			t.Run(kind+draft, func(t *testing.T) {
+				m := boxModel(t, "idle", t.TempDir())
+				log := fakeTerminal(t)
+				if kind == transcript.KindCodex {
+					codexFixture(t, cxA, "/work", "cli")
+				}
+				m.filtered[m.cursor].conv.Kind = kind
+				m.filtered[m.cursor].conv.SessionID = cxA
+				m.livePIDs[cxA] = os.Getpid()
+				old := sessions.CodexQueue
+				t.Cleanup(func() { sessions.CodexQueue = old })
+				var queued []string
+				sessions.CodexQueue = func(id, text string) error { queued = append(queued, id+" "+text); return nil }
+				m.chatInput.SetValue(draft)
+				cmd, ok := m.commandLine()
+				if !ok || cmd == nil {
+					t.Fatal("expected an escaped send")
+				}
+				msg := cmd().(sendDoneMsg)
+				if b, _ := os.ReadFile(log); len(b) != 0 {
+					t.Errorf("typed into the terminal: %s", b)
+				}
+				if kind == transcript.KindCodex {
+					if msg.err != nil || len(queued) != 1 || queued[0] != cxA+" "+draft[1:] {
+						t.Errorf("wanted a single literal message: %q, %v", queued, msg.err)
+					}
+				} else if msg.err == nil || msg.text != draft || !strings.Contains(msg.note, "command") || len(queued) != 0 {
+					t.Errorf("preserve escaped draft when no literal route: %#v, %v", msg, queued)
+				}
+			})
+		}
 	}
 }
 

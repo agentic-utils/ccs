@@ -81,7 +81,8 @@ func (m model) prPaneParts(width, rows int) []prPart {
 		body = max(body-len(box), 1)
 	}
 	heading := func(s string) prPart {
-		return fixedPart(" " + ansi.Truncate(m.prViewTabs()+" "+s, width-2, "…") + "\033[0m")
+		tabs, _ := m.prViewTabs(width)
+		return fixedPart(" " + ansi.Truncate(tabs+" "+s, width-2, "…") + "\033[0m")
 	}
 	var out []prPart
 	if !m.prDiffView {

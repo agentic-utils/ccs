@@ -21,6 +21,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/mcp"
 )
@@ -269,6 +270,12 @@ func (m model) serveSetupPopup() string {
 	st := m.setup
 	dim := func(s string) string { return "\033[90m" + s + "\033[0m" }
 	width := max(min(m.width-10, 90), 40)
+	compact := (st.step == setupForm || st.step == setupBusy) && (m.height < 25 || m.width < 54)
+	padding := 1
+	if compact {
+		width = max(20, min(m.width-6, 90))
+		padding = 0
+	}
 	wrap := func(s string) string { return lipgloss.NewStyle().Width(width).Render(s) }
 	var b strings.Builder
 	switch st.step {
@@ -302,7 +309,9 @@ func (m model) serveSetupPopup() string {
 		if st.editing {
 			title = "Edit ccs serve's setup"
 		}
-		b.WriteString("\033[1m" + title + "\033[0m\n\n")
+		if !compact {
+			b.WriteString("\033[1m" + title + "\033[0m\n\n")
+		}
 		for i := 0; i < fieldCount; i++ {
 			mark := "  "
 			if i == st.focus {
@@ -313,11 +322,31 @@ func (m model) serveSetupPopup() string {
 				if st.write {
 					box = "[x]"
 				}
+				if compact {
+					b.WriteString(mark + box + " Phone may send messages,\n  answer questions & permissions,\n  launch, close, restart sessions\n")
+					continue
+				}
 				b.WriteString(mark + box + " " + setupLabels[i] + "\n")
 			} else {
 				b.WriteString(mark + setupLabels[i] + ": " + fitBox(st.fields[i], width-2-len(setupLabels[i])-2-1).View() + "\n")
 			}
-			b.WriteString(wrap("    "+dim(setupHints[i])) + "\n")
+			if !compact {
+				b.WriteString(wrap("    "+dim(setupHints[i])) + "\n")
+			}
+		}
+		if compact {
+			if st.err != "" {
+				b.WriteString(ansi.Truncate(strings.ReplaceAll(st.err, "\n", " "), width, "…") + "\n")
+			}
+			action := "Tab move  Space tick  Enter submit"
+			if st.focus < fieldWrite {
+				action = "Tab move  Enter on box to submit"
+			}
+			if st.step == setupBusy {
+				action = "Installing…"
+			}
+			b.WriteString(dim(action))
+			break
 		}
 		if st.err != "" {
 			b.WriteString("\n" + wrap("\033[31m"+st.err+"\033[0m") + "\n")
@@ -346,7 +375,7 @@ func (m model) serveSetupPopup() string {
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(palAccent).
-		Padding(1, 2).
+		Padding(padding, 2).
 		Render(b.String())
 }
 

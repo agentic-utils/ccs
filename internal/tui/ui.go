@@ -3564,7 +3564,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.rcOpen { // owns the keyboard until closed
 			return m.rcKey(k)
 		}
-		if m.setup != nil { // owns the keyboard until closed
+		if m.setup != nil && len(m.reopen) == 0 { // recovery is drawn above setup
 			return m.serveSetupKey(msg)
 		}
 		if m.serveQROpen { // owns the keyboard until closed

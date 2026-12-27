@@ -233,23 +233,35 @@ func retryPending(retry *sessions.EventRetry) bool {
 // A changed prefix at the cursor catches replacement and copy-truncate.
 // Read at most one block and deliver at most one notice per turn.
 func (c *eventCursor) step(path string, send func(msg, key string) error) {
+	c.stepThrough(path, send, 0)
+}
+
+// A positive end restricts delivery to comments preceding retirement.
+func (c *eventCursor) stepThrough(path string, send func(msg, key string) error, end int64) bool {
 	f, err := os.Open(path)
 	if err != nil {
-		return
+		return false
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		return
+		return false
 	}
 	if info.Size() < c.Offset || eventAnchor(f, c.Offset) != c.Anchor {
 		c.Offset = 0
 		c.Skip = false
 	}
 	buf := make([]byte, 128<<10)
+	if end > 0 {
+		end = min(end, info.Size())
+		if c.Offset >= end {
+			return true
+		}
+		buf = buf[:min(int64(len(buf)), end-c.Offset)]
+	}
 	n, err := f.ReadAt(buf, c.Offset)
 	if err != nil && err != io.EOF {
-		return
+		return false
 	}
 	var snapshot *github.PRWatchState
 	rest := buf[:n]
@@ -275,7 +287,9 @@ func (c *eventCursor) step(path string, send func(msg, key string) error) {
 				if event.Event == "merged" || event.Event == "closed" {
 					terminal = event.Event
 				}
-				if event.Event == "issue_comment" {
+				if end > 0 && event.Event != "issue_comment" {
+					msg = ""
+				} else if event.Event == "issue_comment" {
 					if event.At.Before(c.Since.Truncate(time.Second)) {
 						msg = ""
 					}
@@ -324,6 +338,7 @@ func (c *eventCursor) step(path string, send func(msg, key string) error) {
 		c.Offset += int64(i + 1)
 	}
 	c.Anchor = eventAnchor(f, c.Offset)
+	return c.Offset >= end
 }
 func eventLoop(stop <-chan struct{}) {
 	ticker := time.NewTicker(3 * time.Second)
@@ -397,7 +412,11 @@ func eventLoop(stop <-chan struct{}) {
 // Pending PR closures must not hold up other notices while a retry waits.
 func readyTerminal(b *eventBook) int {
 	for i, n := range b.Pending {
-		if !retryPending(n.Retry) || time.Since(n.At) >= 72*time.Hour {
+		retry := n.Retry
+		if n.Cursor != nil {
+			retry = n.Cursor.Retry
+		}
+		if !retryPending(retry) || time.Since(n.At) >= 72*time.Hour {
 			return i
 		}
 	}
@@ -411,6 +430,22 @@ func deliverTerminal(b *eventBook, send func(msg, key string) error) error {
 	}
 	n := b.Pending[i]
 	if time.Since(n.At) < 72*time.Hour && eventPR.MatchString(n.PR) && (n.Event == "merged" || n.Event == "closed") {
+		if c := n.Cursor; c != nil {
+			attempted := false
+			done := (*eventCursor)(c).stepThrough(eventPath(n.PR), func(msg, key string) error {
+				attempted = true
+				return send(msg, key)
+			}, n.End)
+			if attempted || !done {
+				return nil
+			}
+			b.Pending[i].Cursor = nil
+			b.Pending[i].End = 0
+			n = b.Pending[i]
+			if retryPending(n.Retry) {
+				return nil
+			}
+		}
 		// Preserve the cursor key across FinishPRs. A pending-only notice
 		// also needs a stable identity, independent of its retry schedule.
 		retry := n.Retry

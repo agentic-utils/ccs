@@ -162,13 +162,12 @@ func (m *model) finishUndoable(id int, what string, undo func(m *model) tea.Cmd)
 	if i < 0 {
 		return nil, false
 	}
-	wanted := m.undos[i].wanted
+	step := m.undos[i]
 	m.undos = slices.Clone(m.undos)
-	if wanted {
-		m.undos = slices.Delete(m.undos, i, i+1)
-		return undo(m), true
+	m.undos[i] = undoStep{what: what, at: time.Now(), undo: undo, id: id, bin: step.bin}
+	if step.wanted {
+		return m.takeBack(i), true
 	}
-	m.undos[i] = undoStep{what: what, at: time.Now(), undo: undo, id: id}
 	return nil, false
 }
 
@@ -201,6 +200,9 @@ func (m *model) didUndoable(what string, undo func(m *model) tea.Cmd) {
 func (m *model) expireUndos(now time.Time) {
 	i := 0
 	for i < len(m.undos) && !m.undos[i].busy && now.Sub(m.undos[i].at) > undoWindow {
+		if _, restoring := m.restoring[m.undos[i].bin]; restoring {
+			break
+		}
 		i++
 	}
 	m.undos = m.undos[i:]
@@ -265,16 +267,25 @@ func (m *model) undoKey() tea.Cmd {
 		m.note("still " + u.what + "; undoing it as soon as that's done")
 		return nil
 	}
-	m.undos = slices.Delete(m.undos, i, i+1)
+	return m.takeBack(i)
+}
+
+// A bin restore can still be refused by a newly opened session or a file
+// in the way. Keep that undo until the matching restore succeeds.
+func (m *model) takeBack(i int) tea.Cmd {
+	u := m.undos[i]
+	if u.bin == "" {
+		m.undos = slices.Delete(m.undos, i, i+1)
+	}
 	return u.undo(m)
 }
 
-// broughtBack forgets the change whose bin entry (dir) is back already, by the
-// bin popup: ^Z has nothing left to undo there.
-func (m *model) broughtBack(dir string) {
+// broughtBack forgets only the entry restored. A restore from the popup
+// changes what ^Z means without an undo key, so offer the next step first.
+func (m *model) broughtBack(dir string, viaUndo bool) {
 	n := len(m.undos)
 	m.undos = slices.DeleteFunc(slices.Clone(m.undos), func(u undoStep) bool { return u.bin == dir })
-	if len(m.undos) != n {
+	if !viaUndo && len(m.undos) != n {
 		m.undoMoved = time.Now()
 	}
 }

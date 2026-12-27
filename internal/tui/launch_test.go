@@ -455,3 +455,42 @@ func TestWebLaunchEnterKeepsAgent(t *testing.T) {
 		t.Error("current choice was blocked")
 	}
 }
+
+func TestRestartKeepsChatAcrossRegistrationGap(t *testing.T) {
+	m := boxModel(t, "idle", t.TempDir())
+	m.filtered[m.cursor].conv.Title = "worker"
+	m.syncChatDraft()
+	m.livePIDs = map[string]int{"live": 999999}
+	m.chatInput.SetValue("unfinished")
+	m, cmd := chord(m, "r")
+	if cmd == nil {
+		t.Fatal(m.errorMsg)
+	}
+	m = moveTo(t, m, "idle")
+	delete(m.live, "live")
+	m.applyStats(map[string]sessions.SessionStat{})
+	m.live["live"] = true
+	m.livePIDs["live"] = 999998
+	m.applyStats(map[string]sessions.SessionStat{"live": {Status: "idle"}})
+	m = moveTo(t, m, "live")
+	if m.chatInput.Value() != "unfinished" {
+		t.Fatal("lost draft", m.errorMsg)
+	}
+}
+
+func TestEmptyHistoryLaunch(t *testing.T) {
+	stubLaunch(t)
+	sessionsFixture(t)
+	sessions.LookBin = func(name string) (string, error) {
+		if name == "codex" {
+			return "/bin/codex", nil
+		}
+		return "", os.ErrNotExist
+	}
+	m := startupModel(nil, "", nil)
+	m.width, m.height = 160, 30
+	m, _ = chord(m, "n")
+	if view := strip2(m.View()); m.launchStep == 0 || m.launchAgentNow().id != "codex" {
+		t.Fatalf("missing Codex launch: %s", view)
+	}
+}

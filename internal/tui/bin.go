@@ -10,6 +10,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
@@ -49,7 +50,7 @@ func (m *model) deleteConversation(conv transcript.Conversation) {
 	m.cursor = max(min(m.cursor, len(m.filtered)-1), 0)
 
 	what := fmt.Sprintf("deleted %q", name)
-	m.didUndoable(what, func(m *model) tea.Cmd { return m.bringBack(e) })
+	m.didUndoable(what, func(m *model) tea.Cmd { return m.startRestore(e, true) })
 	m.undos[len(m.undos)-1].bin = e.Dir
 	m.note(fmt.Sprintf("%s · ^Z undo · in the bin (^T Z) for %d days", what, state.BinDays()))
 }
@@ -96,7 +97,7 @@ func (m *model) shrinkCmd(conv transcript.Conversation) tea.Cmd {
 	m.note(doing + "…")
 	undo := m.beginUndoable(doing)
 	return func() tea.Msg {
-		e, err := transcript.ShrinkConversation(conv, time.Now())
+		e, err := transcript.ShrinkConversation(conv, time.Now, sessions.CheckTranscriptClosed)
 		if err == nil {
 			transcript.SweepBin(time.Now()) // the originals' size limit
 		}
@@ -122,13 +123,13 @@ func (m *model) applyShrunk(msg shrunkMsg) tea.Cmd {
 	}
 	m.rewritten(id, msg.conv.FilePath, msg.entry.Shrunk.Size)
 	what := fmt.Sprintf("shrunk %q", name)
-	if cmd, undone := m.finishUndoable(msg.undo, what, func(m *model) tea.Cmd { return m.bringBack(msg.entry) }); undone {
-		return cmd
+	// An early ^Z can launch the restore inside finishUndoable.
+	if i := slices.IndexFunc(m.undos, func(u undoStep) bool { return u.id == msg.undo }); i >= 0 {
+		m.undos = slices.Clone(m.undos)
+		m.undos[i].bin = msg.entry.Dir
 	}
-	for i := range m.undos {
-		if m.undos[i].id == msg.undo {
-			m.undos[i].bin = msg.entry.Dir
-		}
+	if cmd, undone := m.finishUndoable(msg.undo, what, func(m *model) tea.Cmd { return m.startRestore(msg.entry, true) }); undone {
+		return cmd
 	}
 	m.note(fmt.Sprintf("%s: %s → %s · ^Z undo · the original is in the bin (^T Z) for %d days", what,
 		transcript.FormatBytes(msg.entry.Size), transcript.FormatBytes(msg.entry.Shrunk.Size), int(transcript.OriginalKeep.Hours()/24)))
@@ -160,10 +161,23 @@ type restoredMsg struct {
 // original is refused while its conversation is open: claude would go on
 // writing to the file it replaces.
 func (m *model) bringBack(e transcript.BinEntry) tea.Cmd {
+	return m.startRestore(e, false)
+}
+
+func (m *model) startRestore(e transcript.BinEntry, viaUndo bool) tea.Cmd {
+	if _, ok := m.restoring[e.Dir]; ok {
+		m.note("still bringing it back")
+		return nil
+	}
 	if _, starting := m.starting[e.SessionID]; e.Shrunk != nil && (starting || m.isLive(e.SessionID)) {
 		m.errorMsg = fmt.Sprintf("Original not put back: %v", errOpenInClaude)
 		return nil
 	}
+	m.restoring = maps.Clone(m.restoring)
+	if m.restoring == nil {
+		m.restoring = map[string]bool{}
+	}
+	m.restoring[e.Dir] = viaUndo
 	return restoreCmd(e)
 }
 
@@ -171,7 +185,7 @@ func (m *model) bringBack(e transcript.BinEntry) tea.Cmd {
 // transcript takes a while to read.
 func restoreCmd(e transcript.BinEntry) tea.Cmd {
 	return func() tea.Msg {
-		if err := e.Restore(); err != nil {
+		if err := e.Restore(sessions.CheckTranscriptClosed); err != nil {
 			return restoredMsg{entry: e, err: err}
 		}
 		if e.Shrunk != nil { // still in the list
@@ -186,12 +200,18 @@ func restoreCmd(e transcript.BinEntry) tea.Cmd {
 // selects it.
 func (m *model) applyRestored(msg restoredMsg) tea.Cmd {
 	e := msg.entry
+	viaUndo := m.restoring[e.Dir]
+	m.restoring = maps.Clone(m.restoring)
+	delete(m.restoring, e.Dir)
 	state.LogActivity("restore %s from the bin: %v", e.SessionID, state.ErrOrOK(msg.err))
 	if msg.err != nil {
+		if errors.Is(msg.err, transcript.ErrNotInBin) {
+			m.broughtBack(e.Dir, false)
+		}
 		m.errorMsg = fmt.Sprintf("Couldn't bring back %q: %v", transcript.Truncate(e.Topic, 40), msg.err)
 		return nil
 	}
-	m.broughtBack(e.Dir)
+	m.broughtBack(e.Dir, viaUndo)
 	if e.Shrunk != nil {
 		m.rewritten(e.SessionID, e.Parts[0].From, e.Size)
 		m.note(fmt.Sprintf("%q has its original back, %s", transcript.Truncate(e.Topic, 40), transcript.FormatBytes(e.Size)))

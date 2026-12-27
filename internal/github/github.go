@@ -338,7 +338,7 @@ func prWatchLockPath() string {
 
 // PREventsPath is where events go, beside the update and activity logs.
 func PREventsPath() string {
-	return filepath.Join(filepath.Dir(state.UpdateLogPath), "pr-events.jsonl")
+	return sessions.PREventsPath()
 }
 
 // RunGH runs gh; tests stub it. It honours ghContext: once ccs watch is

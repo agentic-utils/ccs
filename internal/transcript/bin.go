@@ -223,9 +223,9 @@ func (e BinEntry) has(p BinPart) bool {
 
 // Restore puts e back where it was. It never writes over anything: a
 // conversation with that id there already stays, and e stays in the bin.
-func (e BinEntry) Restore() error {
+func (e BinEntry) Restore(checkClosed func(string) error) error {
 	if e.Shrunk != nil {
-		return e.unshrink()
+		return e.unshrink(checkClosed)
 	}
 	return withBin(func(string) error {
 		var parts []BinPart
@@ -265,36 +265,47 @@ func (e BinEntry) Restore() error {
 
 // Erase deletes e for good.
 func (e BinEntry) Erase() error {
-	return withBin(func(dir string) error {
-		if filepath.Dir(e.Dir) != dir || !binEntryName.MatchString(filepath.Base(e.Dir)) {
-			return fmt.Errorf("%s isn't in the bin", e.Dir)
-		}
-		if _, err := os.Lstat(e.Dir); errors.Is(err, fs.ErrNotExist) {
-			return ErrNotInBin
-		}
-		return os.RemoveAll(e.Dir)
-	})
+	return withBin(e.eraseLocked)
 }
 
-// SweepBin deletes for good what the bin has kept long enough, and the oldest
-// originals past OriginalsMax; the latest original stays, however big.
+func (e BinEntry) eraseLocked(dir string) error {
+	if filepath.Dir(e.Dir) != dir || !binEntryName.MatchString(filepath.Base(e.Dir)) {
+		return fmt.Errorf("%s isn't in the bin", e.Dir)
+	}
+	if _, err := os.Lstat(e.Dir); errors.Is(err, fs.ErrNotExist) {
+		return ErrNotInBin
+	}
+	return os.RemoveAll(e.Dir)
+}
+
+// SweepBin deletes expired entries and the oldest originals past OriginalsMax.
+// Decide and erase under one lock. Otherwise a concurrent restore can remove
+// the newest original while we are counting it against an older one.
 func SweepBin(now time.Time) {
-	entries, err := Bin()
+	err := withBin(func(dir string) error {
+		entries, err := readBin(dir)
+		if err != nil {
+			return err
+		}
+		var originals int64
+		haveOriginal := false
+		for _, e := range entries {
+			expired := !now.Before(e.Expires())
+			if e.Shrunk != nil && !expired {
+				originals += e.Size
+				if !haveOriginal || originals <= OriginalsMax {
+					haveOriginal = true
+					continue // always keep the newest original, however big
+				}
+			} else if !expired {
+				continue
+			}
+			err := e.eraseLocked(dir)
+			state.LogActivity("bin: emptied of %s, deleted %s: %v", e.SessionID, e.Deleted.Format(time.DateOnly), state.ErrOrOK(err))
+		}
+		return nil
+	})
 	if err != nil {
 		state.LogActivity("bin: can't be read: %v", err)
-		return
-	}
-	var originals int64
-	for i, e := range entries { // the latest first
-		full := false
-		if e.Shrunk != nil {
-			originals += e.Size
-			full = originals > OriginalsMax && slices.ContainsFunc(entries[:i], func(o BinEntry) bool { return o.Shrunk != nil })
-		}
-		if now.Before(e.Expires()) && !full {
-			continue
-		}
-		err := e.Erase()
-		state.LogActivity("bin: emptied of %s, deleted %s: %v", e.SessionID, e.Deleted.Format(time.DateOnly), state.ErrOrOK(err))
 	}
 }

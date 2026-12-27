@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,9 @@ import (
 
 func TestEventCleanup(t *testing.T) {
 	root := t.TempDir()
+	oldLog := state.UpdateLogPath
+	state.UpdateLogPath = filepath.Join(root, "log")
+	t.Cleanup(func() { state.UpdateLogPath = oldLog })
 	old, slack := state.SettingsPath, sessions.SlackStateDir
 	state.SettingsPath = filepath.Join(root, "settings")
 	sessions.SlackStateDir = func() string { return root }
@@ -92,5 +96,40 @@ func TestEventCleanup(t *testing.T) {
 	}
 	if _, err := os.Stat(listener(second)); !os.IsNotExist(err) {
 		t.Fatal("expired listener revived")
+	}
+}
+
+func TestFinalCommentsBeforeMerge(t *testing.T) {
+	root := t.TempDir()
+	old, log := state.SettingsPath, state.UpdateLogPath
+	state.SettingsPath, state.UpdateLogPath = filepath.Join(root, "settings"), filepath.Join(root, "log")
+	t.Cleanup(func() { state.SettingsPath, state.UpdateLogPath = old, log })
+	const id = "00000000-0000-0000-0000-000000000302"
+	const target = "https://github.com/example/sample/pull/42"
+	now := time.Now()
+	if err := withEvents(id, func(b *eventBook) error {
+		b.Subs = []*sessions.EventCursor{{Target: target, Since: now.Add(-time.Minute)}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var lines string
+	for index, kind := range []string{"merged", "issue_comment", "issue_comment"} {
+		lines += fmt.Sprintf("{\"event\":%q,\"pr\":%q,\"at\":%q,\"comment_id\":%d}\n", kind, target, now.UTC().Format(time.RFC3339), index+1)
+	}
+	if err := os.WriteFile(eventPath(target), []byte(lines), 0600); err != nil {
+		t.Fatal(err)
+	}
+	sessions.FinishPRs(map[string]string{target: "merged"}, now)
+	for _, want := range []string{"issuecomment-2", "issuecomment-3", "merged"} {
+		var got string
+		if err := withEvents(id, func(b *eventBook) error {
+			return deliverTerminal(b, func(msg, key string) error { got = msg; return nil })
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(got, want) {
+			t.Fatalf("want %s, got %s", want, got)
+		}
 	}
 }

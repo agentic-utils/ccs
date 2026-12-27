@@ -161,7 +161,9 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 - `prReviewBox` draws it in the right pane: what it is, the text wrapped to at most `menuBoxMaxLines` rows, `prActNote` and its keys.
 - A comment on a diff line has its box under that line (`reviewOnLine`), scrolled so both show; any other has it at the pane's foot, its rows taken from `prBodyRows`.
 - While the box is open the foot is a rule (plus an empty row outside standalone ^G): no other key works, so none is named.
-- A post that failed keeps its text in `m.prUnsent` (`unsentKey`: action, PR and line), and the same key opens it again.
+- A failed or parked post keeps its text and original commit in `m.prUnsent`, grouped by PR, action and target. Use the same key to open it again. A failed conversion keeps its place behind earlier comments. On a finished PR, c also recovers a parked verdict as a comment for explicit confirmation.
+- A line comment saved on an earlier commit requires confirmation naming the file, side, line and both revisions. A new change invalidates that confirmation. GitHub's current head must match before posting.
+- A restart for an update waits for an open review editor. It carries saved drafts within the same limit as unsent messages. A restored draft never reopens a confirmation or starts a submission.
 - `postReviewCmd` (stats `tui.pr_approve`/`pr_request_changes`/`pr_comment`/`pr_line_comment`) runs `postReview` (`github.PostReview`, stubbed in tests) off the UI goroutine
 - `applyPRReview` shows the outcome in `prActNote` (red on failure), logs kind and PR to the activity log (never the text) and reads the page again (`pageCmd` forced) so the post shows
 

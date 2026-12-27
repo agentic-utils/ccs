@@ -150,6 +150,12 @@ func (m model) readyNow() bool {
 
 // restartIntoReady quits so cli.go execs the installed ccs.
 func (m model) restartIntoReady() (model, tea.Cmd) {
+	// A manual check or a previously shown offer may finish after a
+	// review starts. Keep the installed binary ready for the next try.
+	if why := m.prActionBlocker(); why != "" {
+		m.note("Update ready · " + why + " · ^T N when finished")
+		return m, nil
+	}
 	m.restart, m.quitting = m.restartReady, true
 	logHandBack()
 	return m, tea.Quit
@@ -230,6 +236,10 @@ type uiState struct {
 	Drafts   map[string]string      `json:"drafts,omitempty"`
 	Returned map[string][]string    `json:"returned,omitempty"`
 	Images   map[string]savedImages `json:"images,omitempty"`
+	// A session restart can finish before the new process registers.
+	Restarting map[string]int `json:"restarting,omitempty"`
+	// Carry saved text and commit only. Never restore a confirmation or submission.
+	Reviews map[string][]reviewDraft `json:"reviews,omitempty"`
 	// WebAddr and WebToken are the web UI's address and secret, so an open
 	// page reconnects to the new ccs (^T B).
 	WebAddr  string `json:"web_addr,omitempty"`
@@ -252,7 +262,16 @@ func (m model) uiState() uiState {
 	}
 	if d := m.draftsText(); len(d) > 0 {
 		s.Drafts = d
+		for id, pid := range m.restartDraftPID {
+			if d[id] != "" {
+				if s.Restarting == nil {
+					s.Restarting = make(map[string]int)
+				}
+				s.Restarting[id] = pid
+			}
+		}
 	}
+	s.Reviews = m.prUnsent
 	s.Returned = m.returnedDrafts
 	s.Images = m.draftImages(s.Drafts)
 	if len(m.filtered) > 0 {
@@ -285,6 +304,8 @@ func (m *model) restore(s uiState) {
 	// Not clamped here: the window size isn't known yet at startup; the
 	// preview clamps it when drawing.
 	m.previewScroll = max(0, s.PreviewScroll)
+	m.restartDraftPID = s.Restarting
+	m.prUnsent = s.Reviews
 	m.returnedDrafts = s.Returned
 	m.restoreImages(s.Images)
 	for id, d := range s.Drafts { // the selected one's goes into the box at the next syncChatDraft
@@ -416,6 +437,9 @@ func (m model) updateBlocker() string {
 		if c.saving {
 			return "a decision correction being saved"
 		}
+	}
+	if len(m.restoring) > 0 {
+		return "a conversation being restored"
 	}
 	if len(m.shrinking) > 0 {
 		return "a conversation being shrunk"
@@ -577,6 +601,12 @@ func (m model) waitReason() string {
 	}
 	if n > draftCarryMax {
 		return "unsent text in a message box"
+	}
+	if len(m.prUnsent) > 0 {
+		data, _ := json.Marshal(m.prUnsent)
+		if n+len(data) > draftCarryMax {
+			return "unsent text in a PR review"
+		}
 	}
 	if !m.blurred && time.Since(m.lastKeyAt) < autoUpdateIdle {
 		return reasonActive

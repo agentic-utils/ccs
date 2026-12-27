@@ -565,7 +565,16 @@ func (m *model) recoverReturned() {
 // dropDrafts throws away the kept drafts of sessions that have exited, and
 // says so: they can't be sent anywhere now.
 func (m *model) dropDrafts() {
+	// A restart can span several scans without a registered process.
+	for id, old := range m.restartDraftPID {
+		if pid := m.livePIDs[id]; m.live[id] && pid != 0 && pid != old {
+			delete(m.restartDraftPID, id)
+		}
+	}
 	for id, d := range m.chatDrafts {
+		if _, restarting := m.restartDraftPID[id]; restarting {
+			continue
+		}
 		if m.live[id] {
 			continue
 		}

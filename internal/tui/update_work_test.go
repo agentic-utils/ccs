@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -122,5 +123,66 @@ func TestUpdateHoldsQueuedCommandsAndAnswers(t *testing.T) {
 	v, _ := m.Update(heldDoneMsg{name: "worker", session: "s", prompt: "h", text: "released"})
 	if m = v.(model); m.waitReason() != "" {
 		t.Errorf("finished answer blocks update: %s", m.waitReason())
+	}
+}
+
+func TestUpdateDuringRegistrationGap(t *testing.T) {
+	m := boxModel(t, "idle", t.TempDir())
+	m.filtered[m.cursor].conv.Title = "worker"
+	m.syncChatDraft()
+	m.livePIDs = map[string]int{"live": 999999}
+	m.chatInput.SetValue("unfinished")
+	m, cmd := chord(m, "r")
+	if cmd == nil || m.updateBlocker() == "" {
+		t.Fatal("no restart guard")
+	}
+	m = moveTo(t, m, "idle")
+	delete(m.live, "live")
+	m.applyStats(map[string]sessions.SessionStat{})
+	v, _ := m.Update(closeDoneMsg{text: "restarted worker"})
+	m = v.(model)
+	// The command finished before the new process registered. A ccs
+	// update may now run, including another live scan in that same gap.
+	data, err := json.Marshal(m.uiState())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved uiState
+	if err = json.Unmarshal(data, &saved); err != nil {
+		t.Fatal(err)
+	}
+	next := boxModel(t, "idle", t.TempDir())
+	delete(next.live, "live")
+	next.restore(saved)
+	next.applyStats(map[string]sessions.SessionStat{})
+	if next.draftsText()["live"] != "unfinished" {
+		t.Fatal("update discarded restart draft")
+	}
+	next.live["live"] = true
+	next.livePIDs = map[string]int{"live": 999998}
+	next.applyStats(map[string]sessions.SessionStat{"live": {Status: "idle"}})
+	if _, held := next.restartDraftPID["live"]; held {
+		t.Fatal("still held after registration")
+	}
+	next = moveTo(t, next, "live")
+	if next.chatInput.Value() != "unfinished" {
+		t.Fatalf("draft after update %q", next.chatInput.Value())
+	}
+}
+
+func TestUpdateWaitsForBinUndo(t *testing.T) {
+	m, _ := binModel(t, "alpha", "beta")
+	m = jump(m, "alpha")
+	m, _ = chord(m, "d")
+	m, cmd := ctrlZ(m)
+	if cmd == nil || len(m.restoring) != 1 {
+		t.Fatal("no restore")
+	}
+	if m.updateBlocker() == "" {
+		t.Error("update can interrupt restoring the original")
+	}
+	m = runCmd(t, m, cmd)
+	if why := m.updateBlocker(); why != "" {
+		t.Fatalf("finished restore still blocks: %s", why)
 	}
 }

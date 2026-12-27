@@ -3470,8 +3470,9 @@ func CodexLaunchName(m codexMeta) string {
 // PruneOpts selects which categories of redundant data to remove. Conversation
 // (user/assistant) messages are never touched.
 type PruneOpts struct {
-	DropSnapshots    bool // drop file-history-snapshot lines (rewind/checkpoint backups)
-	StripToolResults bool // remove toolUseResult copies, keeping structured answers and notes
+	DropSnapshots    bool               // drop file-history-snapshot lines (rewind/checkpoint backups)
+	StripToolResults bool               // remove toolUseResult copies, keeping structured answers and notes
+	CheckClosed      func(string) error // final check by session id before any replacement
 }
 
 type pruneStats struct {
@@ -3561,10 +3562,18 @@ func PruneFile(path string, write bool, opts PruneOpts) (pruneStats, error) {
 	return pruneFile(path, write, opts, nil)
 }
 
-// pruneFile is PruneFile with a step just before the shrunk file takes the
-// original's place: it gets what was saved and the new file, and an error
-// from it leaves the original as it was.
-func pruneFile(path string, write bool, opts PruneOpts, before func(pruneStats, os.FileInfo) error) (pruneStats, error) {
+// A backup made just before replacement also supplies its rollback. Both
+// happen under the bin lock so a failed attempt cannot evict an original.
+type makeBackup func(pruneStats, os.FileInfo) (rollback func() error, err error)
+
+func (st pruneStats) actual() pruneStats {
+	if st.BytesOut >= st.BytesIn {
+		st.BytesOut, st.droppedSnapshots, st.strippedResults = st.BytesIn, 0, 0
+	}
+	return st
+}
+
+func pruneFile(path string, write bool, opts PruneOpts, before makeBackup) (pruneStats, error) {
 	in, err := os.Open(path)
 	if err != nil {
 		return pruneStats{}, err
@@ -3572,7 +3581,8 @@ func pruneFile(path string, write bool, opts PruneOpts, before func(pruneStats, 
 	defer in.Close()
 
 	if !write {
-		return pruneStream(in, nil, opts)
+		st, err := pruneStream(in, nil, opts)
+		return st.actual(), err
 	}
 
 	was, err := in.Stat()
@@ -3600,15 +3610,15 @@ func pruneFile(path string, write bool, opts PruneOpts, before func(pruneStats, 
 		// Only the last check and swap need serialising with another
 		// shrink, a bin restore or a delete. Never lock while streaming.
 		err = withBin(func(string) error {
-			return swapIn(was, st, tmpPath, path, before)
+			return swapIn(was, st, tmpPath, path, before, opts.CheckClosed)
 		})
 	}
-	return st, err
+	return st.actual(), err
 }
 
 // swapIn puts the shrunk file in the original's place, as private as it was,
 // unless the original was written to meanwhile: those lines would be lost.
-func swapIn(was os.FileInfo, st pruneStats, tmpPath, path string, before func(pruneStats, os.FileInfo) error) error {
+func swapIn(was os.FileInfo, st pruneStats, tmpPath, path string, before makeBackup, checkClosed func(string) error) (err error) {
 	// A maintenance write must not make an older project copy the
 	// session's newest transcript. The undo stamp uses this time too.
 	if err := os.Chtimes(tmpPath, time.Now(), was.ModTime()); err != nil {
@@ -3617,19 +3627,46 @@ func swapIn(was os.FileInfo, st pruneStats, tmpPath, path string, before func(pr
 	if err := os.Chmod(tmpPath, was.Mode().Perm()); err != nil {
 		return err
 	}
-	if before != nil {
-		tmp, err := os.Stat(tmpPath)
+	unchanged := func() error {
+		now, err := os.Lstat(path)
 		if err != nil {
 			return err
 		}
-		if err := before(st, tmp); err != nil {
+		if !os.SameFile(now, was) || now.Size() != st.BytesIn || now.Size() != was.Size() || !now.ModTime().Equal(was.ModTime()) {
+			return errors.New("it changed meanwhile")
+		}
+		return nil
+	}
+	var rollback func() error
+	if before != nil {
+		if err := unchanged(); err != nil {
+			return err
+		}
+		tmp, statErr := os.Stat(tmpPath)
+		if statErr != nil {
+			return statErr
+		}
+		rollback, err = before(st, tmp)
+	}
+	if rollback != nil {
+		defer func() {
+			if err != nil {
+				if cleanupErr := rollback(); cleanupErr != nil {
+					err = errors.Join(err, cleanupErr)
+				}
+			}
+		}()
+	}
+	if err != nil {
+		return err
+	}
+	if checkClosed != nil {
+		if err := checkClosed(fileSessionID(path)); err != nil {
 			return err
 		}
 	}
-	if now, err := os.Lstat(path); err != nil {
+	if err := unchanged(); err != nil {
 		return err
-	} else if !os.SameFile(now, was) || now.Size() != st.BytesIn || now.Size() != was.Size() || !now.ModTime().Equal(was.ModTime()) {
-		return errors.New("it changed meanwhile")
 	}
 	return os.Rename(tmpPath, path)
 }
@@ -3667,10 +3704,10 @@ func shortPath(p string) string {
 	return filepath.Join(filepath.Base(filepath.Dir(p)), filepath.Base(p))
 }
 
-func RunPrune(args []string) {
+func RunPrune(args []string, checkClosed func(string) error) {
 	apply, yes := false, false // dry run by default; --apply to actually rewrite
 	minSizeMB := int64(50)
-	opts := PruneOpts{DropSnapshots: true, StripToolResults: true}
+	opts := PruneOpts{DropSnapshots: true, StripToolResults: true, CheckClosed: checkClosed}
 	for _, a := range args {
 		switch {
 		case a == "-h" || a == "--help":

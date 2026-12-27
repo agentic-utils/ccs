@@ -214,19 +214,43 @@ func (m model) prListed(u string) bool {
 	return slices.ContainsFunc(m.prScreenRows(), func(l linkItem) bool { return l.url == u })
 }
 
-// selectPR makes u the selected PR: each view back at its top, the page
-// saved on disk shown at once when none was read this run, and GitHub
-// asked once the selection has rested (prRest).
-func (m *model) selectPR(u string) tea.Cmd {
+// setPRRow changes only local state, so a background update cannot
+// start a lookup. A review still belongs to its original PR even when
+// that PR disappears while the editor has the keys.
+func (m *model) setPRRow(u string) {
 	sc := m.prScr
-	if sc == nil || u == sc.sel {
-		return nil
+	if r := sc.review; r != nil {
+		body := r.box.Value()
+		m.keepReview(r.post, body)
+		sc.review = nil
+		sc.editRev++
+		m.prActBad = true
+		m.prActNote = "Selection changed · cancelled review of " + github.PRName(r.post.URL)
+		if strings.TrimSpace(body) != "" {
+			m.prActNote = "Selection changed · draft kept on " + github.PRName(r.post.URL)
+		}
 	}
-	sc.sel, sc.want = u, ""
+	if a := m.prAsk; a != nil && a.url == sc.sel {
+		m.prAsk = nil
+		m.prActNote, m.prActBad = "Selection changed · cancelled action on "+github.PRName(a.url), true
+	}
+	sc.jobs = nil
+	sc.sel = u
 	m.sel = previewSel{}
 	sc.threadFlips, sc.wantThread = nil, false
 	sc.diffTop()
 	sc.pageTop()
+}
+
+// selectPR makes u the selected PR: each view back at its top, the page
+// saved on disk shown at once when none was read this run, and GitHub
+// asked once the selection has rested (prRest).
+func (m *model) selectPR(u string) tea.Cmd {
+	if m.prScr == nil || u == m.prScr.sel {
+		return nil
+	}
+	m.prScr.want = ""
+	m.setPRRow(u)
 	if u == "" {
 		return nil
 	}

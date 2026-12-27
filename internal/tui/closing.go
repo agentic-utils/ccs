@@ -73,7 +73,7 @@ const closeChanged = "The session changed while you were deciding. Check it befo
 func (m *model) closeKey(conv transcript.Conversation) tea.Cmd {
 	switch {
 	case isCloudRow(conv):
-		return dismissCloudCmd(conv)
+		return m.sessionCmd(dismissCloudCmd(conv))
 	case !m.stoppable(conv.SessionID):
 		m.errorMsg = "^X K stops a live session in a terminal tab, or a background one; this one isn't"
 		return nil
@@ -95,7 +95,7 @@ func (m *model) startClose(conv transcript.Conversation, o sessions.CloseOpts) t
 	name := m.restartName(conv)
 	if b, bg := m.bg[conv.SessionID]; bg {
 		m.note("stopping " + name + "…")
-		return stopCmd(name, b, conv, m.beginUndoable("stopping "+name))
+		return m.sessionCmd(stopCmd(name, b, conv, m.beginUndoable("stopping "+name)))
 	}
 	if noFinalTurn(conv) {
 		m.note("closing " + name + " · no final turn · ^Z undo")
@@ -105,7 +105,7 @@ func (m *model) startClose(conv transcript.Conversation, o sessions.CloseOpts) t
 		m.note("closing " + name + "…")
 	}
 	o.Process = m.closingTarget(conv.SessionID).process
-	return graceCloseCmd(conv, name, o, m.beginUndoable("closing "+name))
+	return m.sessionCmd(graceCloseCmd(conv, name, o, m.beginUndoable("closing "+name)))
 }
 
 // handoverKey is ^X W on conv.
@@ -136,7 +136,7 @@ func (m *model) startHandover(conv transcript.Conversation, parent string) tea.C
 		m.note(fmt.Sprintf("asking %s to hand over to %s; it closes once it's done · ^Z undo", name, parent))
 	}
 	o := sessions.CloseOpts{RequireParent: true, Process: m.closingTarget(conv.SessionID).process}
-	return graceCloseCmd(conv, name, o, m.beginUndoable("handing over "+name))
+	return m.sessionCmd(graceCloseCmd(conv, name, o, m.beginUndoable("handing over "+name)))
 }
 
 // closeAnswer handles a key while ^X K or ^X W asks about a session in the
@@ -344,7 +344,7 @@ func (m *model) todosAnswer(k string, prevKey time.Time) tea.Cmd {
 		}
 	}
 	o.Todos, o.SkipTurn = answer, !o.Force
-	return graceCloseCmd(a.conv, a.name, o, m.beginUndoable("closing "+a.name))
+	return m.sessionCmd(graceCloseCmd(a.conv, a.name, o, m.beginUndoable("closing "+a.name)))
 }
 
 // answers reports that k would answer a question on screen. Other keys of the

@@ -214,8 +214,14 @@ func TestRestartFromTheList(t *testing.T) {
 	if cmd == nil || m.prompting() || !strings.Contains(m.errorMsg, "Restarting one") {
 		t.Fatalf("^X R restarts at once, asking nothing: %q", m.errorMsg)
 	}
+	if m.updateBlocker() == "" {
+		t.Error("update could interrupt restart")
+	}
 	res, _ := m.Update(cmd())
 	m = res.(model)
+	if why := m.updateBlocker(); why != "" {
+		t.Errorf("finished restart still blocks update: %s", why)
+	}
 	if len(got) != 1 || got[0].Name != "one" || got[0].ID != "s1" || got[0].Force || !strings.Contains(m.errorMsg, "restarted one") {
 		t.Errorf("restarted by name, not forced: %+v, %q", got, m.errorMsg)
 	}

@@ -463,6 +463,7 @@ func (m *model) answerHeldCmd(h mcp.HeldPrompt, name, choice string, labels map[
 		return nil
 	}
 	mn.sent = true
+	m.sessionJobs++
 	m.heldAt = time.Time{} // ask again straight after
 	if choice != "mac" {   // until applyHeldDone, the prompt still being there
 		m.setHeldNote("sending to " + name + "…")

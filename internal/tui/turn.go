@@ -125,6 +125,7 @@ func (m *model) turnKey(act turnAct) tea.Cmd {
 
 // turnCmd presses act's key for conv off the UI goroutine.
 func (m *model) turnCmd(conv transcript.Conversation, act turnAct) tea.Cmd {
+	m.sessionJobs++
 	id, name, pid, unverified := conv.SessionID, m.sessionName(conv), m.livePIDs[conv.SessionID], m.unverified[conv.SessionID]
 	return func() tea.Msg {
 		note, err := turnKeyNow(pid, id, name, act, unverified)

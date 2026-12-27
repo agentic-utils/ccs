@@ -4101,7 +4101,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				// fall through to the list's handling below
 			default:
 				var cmd tea.Cmd
-				m.chatInput, cmd = editKey(m.chatInput, msg)
+				m.chatInput, cmd = editBoxKey(m.chatInput, msg, &m)
 				return m, cmd
 			}
 		}
@@ -5995,7 +5995,10 @@ func (m *model) refreshNow() tea.Cmd {
 
 // killed is what ^K, ^U or ^W last deleted in any text box, for Alt+Y to
 // put back. Claude Code's prompt has that on ^Y, which is needsChord's here.
-var killed string
+var killed struct {
+	text   string
+	images []pastedImage
+}
 
 // fitBox is in drawn w cells wide: text longer than that scrolls so the
 // cursor stays in view. Setting Width on a copy isn't enough, since a text
@@ -6041,31 +6044,51 @@ const (
 // editKey passes a message to a text box, adding Alt+Y, which puts
 // back what was last cut.
 func editKey(in textinput.Model, msg tea.Msg) (textinput.Model, tea.Cmd) {
+	return editBoxKey(in, msg, nil)
+}
+
+// chat is set only for the message box, where an image marker becomes
+// a file on send. Other inputs treat the text literally.
+func editBoxKey(in textinput.Model, msg tea.Msg, chat *model) (textinput.Model, tea.Cmd) {
 	k, ok := msg.(tea.KeyMsg)
 	if !ok {
 		return in.Update(msg)
 	}
 	before, pos := []rune(in.Value()), in.Position()
+	cut := func(lo, hi int) {
+		killed.text = string(before[lo:hi])
+		killed.images = nil
+		if chat != nil {
+			start := len(string(before[:lo]))
+			killed.images = chat.cutImages(string(before), start, start+len(killed.text))
+		}
+	}
 	switch k.String() {
 	case "alt+y":
-		if killed != "" {
-			in.SetValue(string(before[:pos]) + killed + string(before[pos:]))
-			in.SetCursor(pos + len([]rune(killed)))
+		if killed.text != "" {
+			left := string(before[:pos])
+			value := left + killed.text + string(before[pos:])
+			if chat != nil && !slices.Equal(killed.images, chat.cutImages(value, len(left), len(left)+len(killed.text))) {
+				chat.errorMsg = "This would change the attached image. Paste the image again here."
+				return in, nil
+			}
+			in.SetValue(value)
+			in.SetCursor(pos + len([]rune(killed.text)))
 		}
 		return in, nil
 	case "ctrl+k":
 		if pos < len(before) {
-			killed = string(before[pos:])
+			cut(pos, len(before))
 		}
 	case "ctrl+u":
 		if pos > 0 {
-			killed = string(before[:pos])
+			cut(0, pos)
 		}
 	}
 	in, cmd := in.Update(msg)
 	if s := k.String(); s == "ctrl+w" || s == "alt+backspace" {
 		if p := in.Position(); p < pos {
-			killed = string(before[p:pos])
+			cut(p, pos)
 		}
 	}
 	return in, cmd

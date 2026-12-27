@@ -71,12 +71,12 @@ func strayKeys() []tea.KeyMsg {
 func checkStray(t *testing.T, jobs string, fresh func() (model, *[]heldCall)) {
 	t.Helper()
 	oldKilled := killed
-	killed = "cut earlier"
+	killed.text = "cut earlier"
 	oldClip := clipboardImage
 	clipboardImage = func() (string, error) { return "", nil }
 	t.Cleanup(func() { killed, clipboardImage = oldKilled, oldClip })
 	for _, k := range strayKeys() {
-		killed = "cut earlier"
+		killed.text = "cut earlier"
 		m, calls := fresh()
 		before := strayState(m)
 		m, _ = key(m, k)

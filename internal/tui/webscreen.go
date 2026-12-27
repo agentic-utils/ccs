@@ -246,7 +246,21 @@ func (m model) webKeyMatches(msg webKeyMsg) bool {
 		return false
 	}
 	current := m.webFocus()
-	return msg.focus == current || msg.after == "" && m.webContinues(msg, current)
+	if msg.focus != current {
+		return msg.after == "" && m.webContinues(msg, current)
+	}
+	if m.prScr != nil && m.prScr.pane && m.prDiffView && msg.key.String() == "R" {
+		// A new patch or width can put a different thread under the
+		// same row when asPage lays it out. Preview that layout on a
+		// copy so a refused key moves neither reader.
+		sc := *m.prScr
+		m.prScr = &sc
+		before, was := m.threadAt(sc.web)
+		m.swapPlace(msg.size)
+		after, now := m.selectedThread()
+		return was == now && (!was || before.Key() == after.Key())
+	}
+	return true
 }
 
 // A batch owns all keys. On a short page y only scrolls, but on the
@@ -285,6 +299,13 @@ func (m model) webFocus() string {
 	// The same key can mean close or reopen, or become a single
 	// immediate merge when the last marked row is cleared.
 	fmt.Fprintf(h, " action %#v", m.actionTarget())
+	// R toggles the highlighted thread immediately. Each reader has
+	// its own cursor, even with the same PR open in both.
+	if sc.review == nil && !sc.filtering && !m.needsSession() {
+		if t, ok := m.threadAt(sc.web); ok {
+			fmt.Fprintf(h, " thread %q %t %t %t %t", t.Key(), t.Resolved, t.CanResolve, t.CanReopen, t.CanReply)
+		}
+	}
 	if r := sc.review; r != nil {
 		if r.verdict() {
 			fmt.Fprintf(h, " verdict %q %q", r.post.Commit, m.reviewHead(r.post.URL))
@@ -340,7 +361,7 @@ func (m model) webScreenSnap(s *webSnap) {
 	for i, f := range foot {
 		foot[i] = ansi.Truncate(f, m.width-1, "…") + "\033[0m"
 	}
-	s.screen = &webScreen{focus: m.webFocus(), session: m.needsSession(), needs: m.needs != nil, foot: foot, scrolled: m.webScrolled}
+	s.screen = &webScreen{session: m.needsSession(), needs: m.needs != nil, foot: foot, scrolled: m.webScrolled}
 	if s.screen.session {
 		m.paneCols = m.prPaneWidth()
 		m.webSessionSnap(s)

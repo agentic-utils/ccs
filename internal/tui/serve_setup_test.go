@@ -12,6 +12,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/agentic-utils/ccs/internal/mcp"
+	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
 // setupStubs stubs the agent and the tunnel check: status st, install and
@@ -414,5 +415,35 @@ func TestOrchestratorOfferWaitsForSetupWarning(t *testing.T) {
 	m, cmd = enterKey(m)
 	if cmd == nil || m.orchOffer != nil {
 		t.Error("deliberate Enter did not work")
+	}
+}
+
+func TestSetupShortForm(t *testing.T) {
+	for _, w := range []int{80, 40} {
+		m, _ := setupModel(t)
+		m.width, m.height = w, 12
+		m = fillForm(m, "ccs.example.com", "team", "tag")
+		for i, label := range []string{"Hostname", "Access team", "Access AUD tag", "Email", "[x]"} {
+			m.setup.focusField(i)
+			m.setup.write = true
+			m.setup.err = "Invalid hostname"
+			screen := flat(m)
+			for _, want := range []string{"❯ " + label, "[x]", "send messages", "permissions", "launch, close", "restart", "submit"} {
+				if !strings.Contains(screen, want) {
+					t.Errorf("%d missing %q: %s", w, want, screen)
+					break
+				}
+			}
+		}
+	}
+}
+
+func TestSetupBehindRecovery(t *testing.T) {
+	m, _ := setupModel(t)
+	m = fillForm(m, "ccs.example.com", "team", "tag")
+	m.reopen = []transcript.Conversation{{SessionID: "synthetic"}}
+	m = pressKey(m, tea.KeyEnter)
+	if m.setup.step != setupForm || len(m.reopen) != 0 {
+		t.Fatal("Enter missed recovery or submitted hidden setup")
 	}
 }

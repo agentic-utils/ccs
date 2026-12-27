@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -875,6 +876,37 @@ func TestWebPopupIsCentredOnThePage(t *testing.T) {
 	for _, want := range []string{"position: fixed", "inset: 50% 50% auto auto", "transform: translate(50%, -50%)", "max-height: 86vh"} {
 		if !strings.Contains(rule, want) {
 			t.Fatalf("#modal must be centred on the window (%s): %s", want, rule)
+		}
+	}
+}
+
+// The board, the divider and sticky rows remain mounted during a
+// confirmation. A fixed element with an automatic stacking level loses
+// to all of them, even though it is later in the document.
+func TestWebPopupAboveInteractiveLayers(t *testing.T) {
+	css := string(webAppCSS)
+	level := func(selector string) int {
+		rules := regexp.MustCompile("\n"+regexp.QuoteMeta(selector)+`\s*\{([^}]*)\}`).FindAllStringSubmatch(css, -1)
+		if len(rules) == 0 {
+			t.Fatalf("missing %s", selector)
+		}
+		declaration := regexp.MustCompile(`z-index:\s*([0-9]+)`)
+		value := 0
+		for _, rule := range rules {
+			if z := declaration.FindStringSubmatch(rule[1]); z != nil {
+				n, err := strconv.Atoi(z[1])
+				if err != nil {
+					t.Fatal(err)
+				}
+				value = n
+			}
+		}
+		return value
+	}
+	modal := level("#modal")
+	for _, under := range []string{"#sections", "#divider", "nav#list .row.sel", "#list .sticky", "#pin", "#jump"} {
+		if behind := level(under); behind >= modal {
+			t.Errorf("%s at %d can obscure an active confirmation at %d", under, behind, modal)
 		}
 	}
 }

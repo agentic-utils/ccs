@@ -147,7 +147,7 @@ func TestTreeAlignment(t *testing.T) {
 		// the ! margin, the tree's lines, the agent's glyph, then the state's
 		// symbol by the name (idle's ○ when nothing else, so names line up)
 		"hub": " ✻ ○ hub", "worker": " ├ ✻ » worker", "sub": " │ └ ✻ ○ sub", "leaf": " │   └ ✻ ○ leaf",
-		"fresh": " └ ✻ ● fresh", "ops": " ✻ ○ ops", "deploy": " └ ✻ ○ deploy",
+		"fresh": " └ ✻ ✓ fresh", "ops": " ✻ ○ ops", "deploy": " └ ✻ ○ deploy",
 	}
 	for name, w := range want {
 		if !strings.Contains(rows[name], w) {

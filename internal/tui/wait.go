@@ -132,17 +132,17 @@ func (m model) needsYou(c transcript.Conversation) bool {
 const (
 	attentionNone   = iota
 	attentionWaits  // a question ccs holds, or a menu or prompt in its tab (needsYou)
-	attentionAsked  // idle, its last message asks something (the light magenta ●)
+	attentionAsked  // idle, its last message asks something (the light magenta ?)
 	attentionStuck  // stopped by an error, or far too long on one command (the red !, stuck.go)
-	attentionUnread // done since you last looked (the cyan ●)
+	attentionUnread // done since you last looked (the cyan ✓)
 	attentionReady  // a PR ready to merge (the PRS column's ✓)
 	attentionOpenPR // any other open PR: needs you, waiting or draft
 	attentionTiers  = attentionOpenPR
 )
 
-// attention is c's tier for Tab. Done-unread is the cyan ● exactly: a live,
+// attention is c's tier for Tab. Done-unread is the cyan ✓ exactly: a live,
 // idle session (liveGroup 2) whose last message you haven't looked at, and
-// not the one being read now; an exited session shows no circle, so it
+// not the one being read now; an exited session shows no tick, so it
 // isn't a stop. The PR tiers count PRs as the PRS column does (prCounts:
 // not looked up yet or not found doesn't count; merged and closed aren't
 // open), live or not.

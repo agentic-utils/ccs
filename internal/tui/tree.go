@@ -528,13 +528,14 @@ func (m model) titleColour(it listItem) string {
 // symbol fits one cell in the list and in tmux.
 // Every row has one, so there's never a blank cell between the glyph and
 // the name, and each shape differs from the others so NO_COLOR still tells
-// them apart. The terminal blinks the busy dot without any redraws.
+// them apart. Use matching filled and hollow circles here. The ringed
+// dot can fall back to a double-size glyph in macOS terminals.
 const (
 	waitGlyph   = "»" // a menu or prompt waits on you
 	askedGlyph  = "?" // idle, its last message asks something
 	stuckGlyph  = "!" // stopped by an error, or far too long on one command
-	busyGlyph   = "◉" // working
-	doneGlyph   = "●" // done since you last looked
+	busyGlyph   = "●" // working
+	doneGlyph   = "✓" // done since you last looked
 	idleGlyph   = "○" // running and idle
 	closedGlyph = "·" // not running (a subagent: finished)
 )
@@ -550,7 +551,7 @@ const (
 
 // stateMark is a row's state symbol and its colour, the same state
 // titleColour paints the title in, with a green ○ for running and idle and
-// a grey · for not running. A subagent has ◉ while it works, ○ while it's
+// a grey · for not running. A subagent has ● while it works, ○ while it's
 // alive and quiet, and · once finished (no waiting or unread state).
 func (m model) stateMark(it listItem) (glyph, colour string) {
 	conv := it.conv

@@ -43,7 +43,6 @@ read_before: changing Settings → Browser on this Mac, web.go, webansi.go, webm
 - nothing on the page scrolls sideways, and every list row kind (session, header, fold line) is one box (`nav#list > div`) so columns line up (`TestWebListRowsShareOneGrid`)
 - `ansiHTML` (see 1) turns them into HTML, streamed as server-sent events (`stream`, every `webTick` when changed, `webMaxStreams`).
   - (1) webansi.go, the trust boundary: escapes all text, SGR to inline styles, OSC 8 to `<a>` for http(s) only, every other escape dropped
-    - SGR 5 and 25 delimit the list's busy dot. The browser pulses it only when motion is allowed.
     - a background is a `bg` span and each box-drawing or block character in `boxSegments`/`blockFills` a `bx` span drawn as CSS backgrounds by `boxCSS`, both cell-high blocks under app.css's `--lh`, so rows and tree guides join as in a terminal
 - Input is key presses: `webKeyMsg` becomes the `tea.KeyMsg` at the top of `Update` (see 1), plus `webSelectMsg` (`selectSession`), `webFoldMsg` (`toggleFold`), `webSendMsg` (the text into `chatInput`, then the box's own Enter) and `webImageMsg` (`attachImage`; the page posts pasted and dropped images alike through `/image`), in `updateWeb`.
   - (1) `parseWebKey` from bubbletea's own names, `webRefusedKeys` ctrl+c only: ctrl+z is ^Z undo, since raw mode makes it a key and ccs never returns `tea.Suspend`

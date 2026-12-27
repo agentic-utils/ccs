@@ -746,7 +746,7 @@ func TestLiveMarkerColours(t *testing.T) {
 	if r := row("idle"); strings.Contains(r, "●") || !strings.Contains(r, "✻\033[0m \033[32m○\033[0m s ") {
 		t.Errorf("idle: a green ○, a plain title: %q", r)
 	}
-	if r := row("busy"); !strings.Contains(r, "\033["+amber+"m") || strings.Contains(r, "●") {
+	if r := row("busy"); !strings.Contains(r, "\033["+amber+"m") || !strings.Contains(r, "\033["+busyColour+"m●\033[0m") {
 		t.Errorf("busy: an amber title: %q", r)
 	}
 	if r := row("waiting"); !strings.Contains(r, "\033["+waitColour+"m") || strings.Contains(r, "●") {
@@ -1381,7 +1381,7 @@ func TestScrollingDoesntSort(t *testing.T) {
 	}
 }
 
-func TestDotOnlyWhenItAdds(t *testing.T) {
+func TestUnreadTickOnlyWhenItAdds(t *testing.T) {
 	convs := []transcript.Conversation{
 		{SessionID: "idle", Title: "idle one", LastTimestamp: "2026-09-29T11:00:00Z", Messages: []transcript.Message{{Role: "assistant", Text: "ok."}}},
 		{SessionID: "done", Title: "done one", LastTimestamp: "2026-09-29T11:00:00Z", Messages: []transcript.Message{{Role: "assistant", Text: "ok.", Ts: "2026-09-29T11:00:00Z"}}},
@@ -1410,12 +1410,12 @@ func TestDotOnlyWhenItAdds(t *testing.T) {
 		return ""
 	}
 	for _, id := range []string{"idle", "pin"} {
-		if r := row(id); strings.Contains(r, "●") || !strings.Contains(r, "✻ ○ ") {
-			t.Errorf("%s: idle has idle's ○, not done's ●: %q", id, r)
+		if r := row(id); strings.Contains(r, "✓") || !strings.Contains(r, "✻ ○ ") {
+			t.Errorf("%s: expected idle ○ without the unread tick: %q", id, r)
 		}
 	}
-	if r := row("done"); !strings.Contains(r, "✻ ● done") {
-		t.Errorf("done and unread: the ● beside its colour: %q", r)
+	if r := row("done"); !strings.Contains(r, "✻ ✓ done") {
+		t.Errorf("done and unread: the ✓ beside its colour: %q", r)
 	}
 	if r := row("app"); !strings.Contains(r, "✻ ○ app one") {
 		t.Errorf("idle in another app: idle's ○, the app named on its grey row: %q", r)

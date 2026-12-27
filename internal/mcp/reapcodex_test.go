@@ -61,7 +61,7 @@ func TestCodexWrap(t *testing.T) {
 	if result, err := wrapResult(nil, "notice", "mark"); err != nil || result != "" {
 		t.Fatal("queue acceptance alone")
 	}
-	for _, mode := range []string{"success", "notice timeout", "abort", "wrong turn", "other user", "no marker", "queue failed", "delivery failed", "unconfirmed receipt", "new work", "identity changed"} {
+	for _, mode := range []string{"success", "notice timeout", "abort", "wrong turn", "other user", "no marker", "queue failed", "delivery failed", "unconfirmed receipt", "new work", "identity changed", "usage before", "usage after", "usage partial", "usage then work", "usage wrong file", "usage rewrite", "usage then lost identity", "usage then changed at stop", "usage and new response", "usage then bad record", "usage oversized"} {
 		t.Run(mode, func(t *testing.T) {
 			path := t.TempDir() + "/rollout"
 			f, err := os.Create(path)
@@ -98,14 +98,24 @@ func TestCodexWrap(t *testing.T) {
 					answer = "unable"
 				}
 				emit("task_complete", turn, "", answer)
+				if mode == "usage before" {
+					emit("token_count", turn, "", "")
+				}
 				if mode == "notice timeout" {
 					return errors.Join(proc.ErrTimedOut, failed)
 				}
 				return nil
 			}
 			sent, closed := false, false
+			checksAfterReceipt := 0
 			check := func(d time.Duration) error {
-				if sent && mode == "identity changed" {
+				if sent {
+					checksAfterReceipt++
+				}
+				if checksAfterReceipt == 2 && mode == "usage then changed at stop" {
+					emit("task_started", "next", "", "")
+				}
+				if sent && (mode == "identity changed" || mode == "usage then lost identity" && checksAfterReceipt == 2) {
 					return failed
 				}
 				return nil
@@ -121,7 +131,44 @@ func TestCodexWrap(t *testing.T) {
 				if mode == "delivery failed" {
 					return failed
 				}
-				if mode == "new work" {
+				if strings.HasPrefix(mode, "usage ") && mode != "usage before" {
+					if mode == "usage rewrite" {
+						if _, err := f.WriteAt([]byte(" "), 0); err != nil {
+							t.Fatal(err)
+						}
+					}
+					emit("token_count", "one", "", "")
+					if mode == "usage wrong file" {
+						if err := os.Rename(path, path+".old"); err != nil {
+							t.Fatal(err)
+						}
+						data, err := os.ReadFile(path + ".old")
+						if err != nil {
+							t.Fatal(err)
+						}
+						if err = os.WriteFile(path, data, 0600); err != nil {
+							t.Fatal(err)
+						}
+					}
+					switch mode {
+					case "usage and new response":
+						if _, err := f.WriteString("{\"type\":\"response_item\",\"payload\":{\"type\":\"token_count\"}}\n"); err != nil {
+							t.Fatal(err)
+						}
+					case "usage then bad record":
+						if _, err := f.WriteString("{}\n"); err != nil {
+							t.Fatal(err)
+						}
+					case "usage oversized":
+						emit("token_count", "one", strings.Repeat("x", 1<<20), "")
+					}
+					if mode == "usage partial" {
+						if _, err := f.WriteString("{"); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				if mode == "new work" || mode == "usage then work" {
 					emit("task_started", "two", "", "")
 				}
 				return nil
@@ -134,7 +181,10 @@ func TestCodexWrap(t *testing.T) {
 				return "closed", nil
 			}
 			_, err = codexWrap(path, "sprout", "idle", "tree", queue, check, time.Minute, send, stop)
-			if closed != (mode == "success" || mode == "notice timeout") || closed != (err == nil) || closed && !sent {
+			if mode == "usage after" && checksAfterReceipt != 2 {
+				t.Errorf("live guard ran %d times after receipt", checksAfterReceipt)
+			}
+			if closed != (mode == "success" || mode == "notice timeout" || mode == "usage before" || mode == "usage after") || closed != (err == nil) || closed && !sent {
 				t.Fatalf("closed %v sent %v err %v", closed, sent, err)
 			}
 		})
@@ -145,7 +195,7 @@ func TestReapCodexThroughFinalGuard(t *testing.T) {
 	for _, tc := range []struct{ mode, want string }{
 		{"damaged pin", "unreadable lists or marks"}, {"damaged todo", "unreadable lists or marks"}, {"late broken pin", "unreadable lists or marks"}, {"early inbox", "unread inbox"}, {"queued PR", "queued Codex message"}, {"verified pin", "pinned"},
 		{"queued human", "queued"}, {"uncertain human", "queued"}, {"refused human", ""},
-		{"replacement parent", "unverified or ambiguous parent process"}, {"merged", ""}, {"user item", ""}, {"lost rollout", "unconfirmed"}, {"renamed blocked", "blocked todos"}, {"renamed open", "open todo"}, {"open", "PR claim"}, {"unknown", "PR claim"}, {"closed", "PR claim"}, {"copies", "ambiguous child"}, {"stale", "no newer"}, {"changed", "process identity changed"}, {"work", "thread claim"}, {"mismatch", "idle time differs"},
+		{"replacement parent", "unverified or ambiguous parent process"}, {"merged", ""}, {"late usage", ""}, {"early usage", ""}, {"user item", ""}, {"lost rollout", "unconfirmed"}, {"renamed blocked", "blocked todos"}, {"renamed open", "open todo"}, {"open", "PR claim"}, {"unknown", "PR claim"}, {"closed", "PR claim"}, {"copies", "ambiguous child"}, {"stale", "no newer"}, {"changed", "process identity changed"}, {"work", "thread claim"}, {"mismatch", "idle time differs"},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			realPins := pinnedSessions
@@ -267,6 +317,9 @@ func TestReapCodexThroughFinalGuard(t *testing.T) {
 					if !strings.Contains(msg, "All done.") {
 						t.Fatal("wrong handover")
 					}
+					if tc.mode == "late usage" {
+						emit("event_msg", map[string]any{"type": "token_count"})
+					}
 					if tc.mode == "work" {
 						write(github.ClaimsPath(), `{"threads":{"topic":[{"session":"`+id+`"}]}}`)
 					}
@@ -284,6 +337,9 @@ func TestReapCodexThroughFinalGuard(t *testing.T) {
 				emit("event_msg", map[string]any{"type": "user_message", "message": msg})
 				emit("response_item", map[string]any{"type": "message", "role": "assistant", "content": []map[string]string{{"text": answer}}})
 				emit("event_msg", map[string]any{"type": "task_complete", "turn_id": "new", "last_agent_message": answer})
+				if tc.mode == "early usage" {
+					emit("event_msg", map[string]any{"type": "token_count"})
+				}
 				return nil
 			}
 			closeReapedCodex = func(name string, pid int, thread string, guard func() error) (string, error) {

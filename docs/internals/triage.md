@@ -54,6 +54,7 @@ read_before: changing how a session is judged busy, idle, stalled or done, reapi
   - (1) `isOrchestrator`: a launch-parents record names it as parent, by name or id, even with every child closed (`hadKids`), or its name is `orchestrator` or ends `-orchestrator`
   - (2) `teammateProcs`: a process in `proc.PsTree` with `--parent-session-id <its id>`, `parentSessionArg`, since a tmux teammate writes no meta.json
 - The first scan checks for unread or unconfirmed inbox deliveries before reserving a handover. A Codex inbox hold found before dispatch releases the reservation. A possible dispatch still keeps the retry delay, even across a watcher restart.
+- After a marked Codex handover, a late append containing only complete `token_count` events (at most 1 MiB) can pass the guard. The original file and all its bytes must still match. Watch repeats every live check, then checks that the new snapshot is unchanged and still within the handover deadline.
 - never one in `reapBusy`, nor one whose close failed within `reapRetry` (1h).
 - For a Codex child or parent, `reap-delays.json` records the attempt before sending a notice. A restart keeps the retry delay. Success clears it and a failed attempt starts the hour from its end. This check can only delay an automatic close.
 - Each writes an activity log line and, once the close ends, `session_reaped` (`SessionEvent` with `Parent`, `Outcome`) only when it really closed, else `session_reap_failed` (with `Error`)

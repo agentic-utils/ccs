@@ -2,7 +2,9 @@ package mcp
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -100,6 +102,41 @@ func unchanged(path string, old os.FileInfo) bool {
 	return err == nil && os.SameFile(f, old) && f.Size() == old.Size() && f.ModTime() == old.ModTime()
 }
 
+// Bind the completed handover to its entire original prefix. Replacing
+// earlier bytes and then appending valid accounting must still cancel it.
+func rolloutDigest(f *os.File, size int64) ([]byte, error) {
+	h := sha256.New()
+	if _, err := io.CopyN(h, io.NewSectionReader(f, 0, size), size); err != nil {
+		return nil, err
+	}
+	return h.Sum(nil), nil
+}
+
+// Codex can flush its final token count while the parent is receiving
+// the handover. Accept only complete accounting records on the same file.
+// Any other write, including a partial record, still vetoes the close.
+func usageAppend(f *os.File, end os.FileInfo, digest []byte) (os.FileInfo, bool) {
+	next, err := f.Stat()
+	if err != nil || !os.SameFile(end, next) || next.Size() <= end.Size() || next.Size()-end.Size() > 1<<20 {
+		return nil, false
+	}
+	data := make([]byte, next.Size()-end.Size())
+	if _, err := f.ReadAt(data, end.Size()); err != nil || data[len(data)-1] != '\n' {
+		return nil, false
+	}
+	for line := range bytes.SplitSeq(data[:len(data)-1], []byte{'\n'}) {
+		var rec struct {
+			Type    string
+			Payload struct{ Type string }
+		}
+		if json.Unmarshal(line, &rec) != nil || rec.Type != "event_msg" || rec.Payload.Type != "token_count" {
+			return nil, false
+		}
+	}
+	sum, err := rolloutDigest(f, end.Size())
+	return next, err == nil && bytes.Equal(sum, digest)
+}
+
 func codexWrap(path, id, why, parent string, queue func(string, string) error, check func(time.Duration) error, after time.Duration, send func(string, time.Duration) error, stop func(func() error) (string, error)) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -138,11 +175,29 @@ func codexWrap(path, id, why, parent string, queue func(string, string) error, c
 			return "", err
 		}
 		if body != "" {
+			digest, err := rolloutDigest(f, end.Size())
+			if err != nil || !unchanged(path, end) {
+				return "", cancelled("rollout changed during handover")
+			}
 			guard := func() error {
 				if err := check(0); err != nil {
 					return err
 				}
-				if !unchanged(path, end) || !time.Now().Before(deadline) {
+				if !unchanged(path, end) {
+					latest, ok := usageAppend(f, end, digest)
+					if !ok || !time.Now().Before(deadline) {
+						return cancelled("rollout changed or handover expired")
+					}
+					// Repeat all live checks against this later snapshot, then
+					// require it to stay fixed through the final identity check.
+					if err := check(0); err != nil {
+						return err
+					}
+					if !unchanged(path, latest) {
+						return cancelled("rollout changed during final check")
+					}
+				}
+				if !time.Now().Before(deadline) {
 					return cancelled("rollout changed or handover expired")
 				}
 				return nil

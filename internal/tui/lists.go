@@ -190,12 +190,13 @@ func blockedTag(t sessions.Item) string {
 // listDetail is a list tab row's item as drawn in full (expandItem): what
 // goes before its text, the text, and what a one-line row cuts off.
 type listDetail struct {
-	lead string // box and id: what blocks it has a line of its own (expandItem), so no blockedTag
-	item sessions.Item
+	lead      string // box and id: what blocks it has a line of its own (expandItem), so no blockedTag
+	item      sessions.Item
+	showNotes bool // every item on the Blocked tab, even away from the cursor
 }
 
-func newListDetail(lead string, t sessions.Item) *listDetail {
-	return &listDetail{lead: lead, item: t}
+func newListDetail(lead string, t sessions.Item, tab string) *listDetail {
+	return &listDetail{lead: lead, item: t, showNotes: tab == blockedKey}
 }
 
 // expandItem is d drawn in full in width columns, as every open item is,
@@ -209,7 +210,7 @@ func newListDetail(lead string, t sessions.Item) *listDetail {
 // "› " on the first and a "│" down the rest, so the whole item reads as the
 // highlighted one, without colour too, among others drawn in full; else
 // blank. The text is filled (cursorFill) while highlighted. Its notes, the session's
-// working detail, are drawn only while highlighted, dim and last, so the
+// working detail, are drawn on the Blocked tab or while highlighted, dim and last, so the
 // lines above them stay where they were; otherwise a dim notesMark after its
 // text says there are some. linkLine is the line its link is on, -1 for none.
 func expandItem(d *listDetail, width int, cur bool) (lines []string, linkLine int) {
@@ -229,7 +230,8 @@ func expandItem(d *listDetail, width int, cur bool) (lines []string, linkLine in
 		}
 		body = append(body, lead+style+l+"\033[39m")
 	}
-	if !cur && t.Notes != "" {
+	notesVisible := cur || d.showNotes
+	if !notesVisible && t.Notes != "" {
 		if last := len(body) - 1; ansi.StringWidth(body[last]+notesMark) <= textW {
 			body[last] += "\033[90m" + notesMark + "\033[39m"
 		} else {
@@ -272,7 +274,7 @@ func expandItem(d *listDetail, width int, cur bool) (lines []string, linkLine in
 			notes = append(notes, detailNote{"reason:", t.CancelReason, ""})
 		}
 	}
-	if cur && t.Notes != "" {
+	if notesVisible && t.Notes != "" {
 		notes = append(notes, detailNote{"notes", t.Notes, detailDim})
 	}
 	for _, n := range notes {
@@ -302,6 +304,7 @@ const notesMark = " · notes"
 // drawn again.
 type itemKey struct {
 	lead, text, link, assignee, blocked, notes string
+	showNotes                                  bool
 }
 
 // itemLines is an open item drawn in full, not highlighted; more is how many
@@ -321,11 +324,11 @@ func (p *listPopup) openItemLines(d *listDetail, width int) itemLines {
 		p.drawn, p.drawnWidth = map[itemKey]itemLines{}, width
 	}
 	t := d.item
-	k := itemKey{d.lead, t.Text, t.Link, t.Assignee, t.BlockedText(time.Now()), t.Notes}
+	k := itemKey{d.lead, t.Text, t.Link, t.Assignee, t.BlockedText(time.Now()), t.Notes, d.showNotes}
 	e, ok := p.drawn[k]
 	if !ok {
 		e.lines, e.link = expandItem(d, width, false)
-		if t.Notes != "" {
+		if !d.showNotes && t.Notes != "" {
 			cur, _ := expandItem(d, width, true)
 			e.more = max(len(cur)-len(e.lines), 0)
 		}
@@ -484,13 +487,17 @@ func listHint(it linkItem) string {
 // childrenSection is the heading over a list tab's items from the sessions
 // below: how many open items on how many sessions, counted from the same
 // groups the rows are drawn from, running and closed alike.
-func childrenSection(groups []sessions.TreeList) string {
+func childrenSection(groups []sessions.TreeList, tab string) string {
 	total, names := 0, map[string]bool{}
 	for _, g := range groups {
 		total += len(g.Items)
 		names[g.Name] = true
 	}
-	return fmt.Sprintf("from children · %d open on %s", total, plural(len(names), "session"))
+	status := "open"
+	if tab == blockedKey {
+		status = "blocked"
+	}
+	return fmt.Sprintf("from children · %d %s on %s", total, status, plural(len(names), "session"))
 }
 
 // itemLead is what a list tab's item starts with: its box and id.
@@ -521,7 +528,7 @@ func (m model) popupListRows(name string, fold bool) []linkItem {
 		if !t.Open() {
 			text = "\033[90m" + text + "\033[0m"
 		}
-		out = append(out, linkItem{url: t.Link, text: lead + blockedTag(t) + text + itemExtras(t), item: newListDetail(lead, t)})
+		out = append(out, linkItem{url: t.Link, text: lead + blockedTag(t) + text + itemExtras(t), item: newListDetail(lead, t, name)})
 	}
 	// Sorted puts open items first, including blocked ones.
 	own := data.own
@@ -539,7 +546,7 @@ func (m model) popupListRows(name string, fold bool) []linkItem {
 	}
 	groups := data.groups
 	if len(groups) > 0 {
-		sec := childrenSection(groups)
+		sec := childrenSection(groups, name)
 		for _, g := range groups {
 			who := g.Name
 			if !g.Running {
@@ -551,7 +558,7 @@ func (m model) popupListRows(name string, fold bool) []linkItem {
 			for _, t := range g.Items {
 				lead := itemLead(t)
 				out = append(out, linkItem{url: t.Link, text: lead + blockedTag(t) + t.Text + itemExtras(t), from: g.Name,
-					section: sec, group: who, groupN: len(g.Items), item: newListDetail(lead, t)})
+					section: sec, group: who, groupN: len(g.Items), item: newListDetail(lead, t, name)})
 			}
 		}
 	}

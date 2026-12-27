@@ -1534,7 +1534,7 @@ var BoardPRs = func(now time.Time) (Board, error) {
 	}
 	b := Board{PRsReport: rep, Watching: PRWatchRunning()}
 	if owner != "" { // the list covers one owner's repos: the rest from one author-wide search
-		b.PRs = append(b.PRs, outsideRows(author, rep.PRs, now)...)
+		b.PRs = append(b.PRs, outsideRows(author, owner, rep.PRs, now)...)
 	}
 	markOpeners(b.PRs)
 	return b, nil
@@ -1544,11 +1544,11 @@ var BoardPRs = func(now time.Time) (Board, error) {
 // a repo ccs watch's --owner leaves out: only what a search says of it.
 const OutsideStatus = "outside ccs watch's --owner: checks not looked up"
 
-// outsideRows is the author's open PRs that rows doesn't hold, from one
+// outsideRows is the author's open PRs outside the watched owners, from one
 // author-wide search shared by every ccs process (sharedSearch), each with
 // only what a search knows (title, draft, times) and its claims; nothing
 // when the search fails (logged).
-func outsideRows(author string, rows []PRRow, now time.Time) []PRRow {
+func outsideRows(author, owner string, rows []PRRow, now time.Time) []PRRow {
 	found, err := sharedSearch(author, now)
 	if err != nil {
 		logUnlessOut(err, "all PRs: no author-wide search: %v", err)
@@ -1562,7 +1562,9 @@ func outsideRows(author string, rows []PRRow, now time.Time) []PRRow {
 	live := LiveAmong(claimPIDs(claims))
 	var out []PRRow
 	for _, p := range found {
-		if have[p.URL] || p.State != "open" {
+		// A lagging search may still list a PR the owner lookup has
+		// already seen close. It cannot be an outside PR.
+		if have[p.URL] || p.State != "open" || ownersCover(owner, p.Repo) {
 			continue
 		}
 		have[p.URL] = true
@@ -3111,21 +3113,23 @@ func rowRank(r PRRow) int {
 	return OrderRank(PRWaiting, r.Status)
 }
 
-// FetchOpenPRs asks GitHub (REST) for the author's open PRs; one that
-// couldn't be read is left out. Stubbed in tests.
+// FetchOpenPRs asks GitHub for the author's open PRs. Only a complete
+// answer can replace the last good shared snapshot. Stubbed in tests.
 var FetchOpenPRs = func(author, owner string) (map[string]*WatchedPR, error) {
 	open, err := searchOpenPRs(author, owner)
 	if err != nil {
 		return nil, err
 	}
+	open, details := dropEnded(open, prDetailsAll(open), false)
 	out := map[string]*WatchedPR{}
-	for _, d := range prDetailsAll(open) {
-		if d != nil {
+	for _, d := range details {
+		// REST approvals alone cannot tell us whether another review
+		// is required. Drafts and pending checks skip this lookup.
+		if d != nil && !(d.threadsCountable() && d.threadsUnknown) {
 			out[d.URL] = d
 		}
 	}
-	// A list cut short by the rate limit would stand for prsFresh as if it
-	// were whole: fail instead, so the caller keeps what it had.
+	// Preserve the specific backoff notices when GitHub gave us one.
 	if len(out) < len(open) {
 		if until, ok := limitedUntil("core", time.Now()); ok {
 			return nil, &RateLimitedError{Resource: "core", Until: until}
@@ -3134,6 +3138,9 @@ var FetchOpenPRs = func(author, owner string) (map[string]*WatchedPR, error) {
 	// Likewise when GraphQL was limited: the threads went uncounted.
 	if until, ok := limitedUntil("graphql", time.Now()); ok {
 		return nil, &RateLimitedError{Resource: "graphql", Until: until}
+	}
+	if len(out) < len(open) {
+		return nil, fmt.Errorf("GitHub returned incomplete details for %d of %d open PRs", len(open)-len(out), len(open))
 	}
 	return out, nil
 }

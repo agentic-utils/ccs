@@ -117,6 +117,9 @@ func restoreBlockers(lf *ListsFile) {
 	restoreKept(lf, BlockersPath(), func(it *Item, k blockersKept) {
 		if it.Open() && len(it.BlockedBy) == 0 && k.Created.Equal(it.Created) {
 			it.BlockedBy = k.BlockedBy
+			if len(it.BlockedBy) > 0 {
+				it.InProgress = false
+			}
 		}
 	})
 }
@@ -172,7 +175,7 @@ func restoreKept[V any](lf *ListsFile, path string, put func(*Item, V)) {
 
 // itemFields is the JSON names Item's own fields use.
 var itemFields = func() map[string]bool {
-	m := map[string]bool{}
+	m := map[string]bool{"progress_for": true}
 	t := reflect.TypeFor[itemJSON]()
 	for i := range t.NumField() {
 		f := t.Field(i)
@@ -193,9 +196,22 @@ var itemFields = func() map[string]bool {
 // itemJSON is Item without its JSON methods.
 type itemJSON Item
 
+// An older writer may copy fields it doesn't understand to a new
+// assignment or a parent's handover item. Record which assignment
+// actually started. The first release wrote only in_progress.
+type savedItem struct {
+	itemJSON
+	ProgressFor *progressAssignment `json:"progress_for,omitempty"`
+}
+
+type progressAssignment struct {
+	Created  time.Time `json:"created"`
+	Assignee string    `json:"assignee,omitempty"`
+}
+
 // UnmarshalJSON reads an item, keeping the fields this build doesn't know.
 func (t *Item) UnmarshalJSON(data []byte) error {
-	var a itemJSON
+	var a savedItem
 	if err := json.Unmarshal(data, &a); err != nil {
 		return err
 	}
@@ -208,10 +224,10 @@ func (t *Item) UnmarshalJSON(data []byte) error {
 			delete(all, k)
 		}
 	}
-	*t = Item(a)
+	*t = Item(a.itemJSON)
 	// Pre-progress writers preserve unknown fields even when blocking or
 	// closing a task. Don't restart it when the blocker expires.
-	if !t.Open() || len(t.BlockedBy) > 0 {
+	if p := a.ProgressFor; !t.Open() || len(t.BlockedBy) > 0 || p != nil && (p.Assignee != t.Assignee || !p.Created.Equal(t.Created)) {
 		t.InProgress = false
 	}
 	t.extra = nil
@@ -224,7 +240,11 @@ func (t *Item) UnmarshalJSON(data []byte) error {
 // MarshalJSON writes an item with any fields it was read with that this
 // build doesn't know.
 func (t Item) MarshalJSON() ([]byte, error) {
-	data, err := json.Marshal(itemJSON(t))
+	saved := savedItem{itemJSON: itemJSON(t)}
+	if t.InProgress {
+		saved.ProgressFor = &progressAssignment{Created: t.Created, Assignee: t.Assignee}
+	}
+	data, err := json.Marshal(saved)
 	if err != nil || len(t.extra) == 0 {
 		return data, err
 	}

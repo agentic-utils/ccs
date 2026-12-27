@@ -167,3 +167,49 @@ func TestListsKeepNotesAndBlockersWithTheirOwnAlias(t *testing.T) {
 		t.Errorf("same number on another list acquired details: %+v", newItem)
 	}
 }
+
+func TestProgressSurvivesOnlySameAssignment(t *testing.T) {
+	// A session started before In progress rewrites all the fields it
+	// knows and carries any newer fields to the edited or handed-over item.
+	it := Item{ID: 2, Text: "Look at diffs", Created: listNow, Assignee: "alice", InProgress: true}
+	data, err := json.Marshal(it)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		key    string
+		value  any
+		active bool
+	}{
+		{"assignee", "bob", false},
+		{"assignee", "", false},
+		{"created", listNow.Add(time.Minute), false},
+		{"text", "Look at all diffs", true},
+		{"notes", "new detail", true},
+		{"progress_for", nil, true}, // the original In progress format
+	} {
+		var fields map[string]any
+		if err := json.Unmarshal(data, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if tc.value == nil {
+			delete(fields, tc.key)
+		} else {
+			fields[tc.key] = tc.value
+		}
+		updated, err := json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got Item
+		if err := json.Unmarshal(updated, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.InProgress != tc.active {
+			t.Errorf("change %s to %v: active=%t", tc.key, tc.value, got.InProgress)
+		}
+		if len(got.extra) != 0 {
+			t.Errorf("unexpected retained fields: %v", got.extra)
+		}
+	}
+}

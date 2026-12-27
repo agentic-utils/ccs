@@ -538,3 +538,94 @@ func TestCurrentTodoLeadsPreview(t *testing.T) {
 		t.Fatalf("current work hidden: %v", lines)
 	}
 }
+
+func TestFilteredFirstProgressItemSurvivesRefresh(t *testing.T) {
+	for _, away := range []bool{false, true} {
+		t.Run(fmt.Sprint("switched=", away), func(t *testing.T) {
+			m := fullListModel(t)
+			owner := sessions.ListOwner{Name: "boss", ID: "o"}
+			active := tabListPrefix + progressKey
+			edit := func(id int, started bool) {
+				title := fmt.Sprintf("Fix %d", id)
+				link := fmt.Sprintf("https://example.org/%d", id)
+				_, err := sessions.EditItem(sessions.ListActor{Name: "boss"}, owner, id, sessions.ItemChange{Text: &title, Link: &link, InProgress: &started})
+				if err != nil {
+					t.Fatal(err)
+				}
+				m.listsLoaded = false
+				m.reloadLists()
+			}
+			edit(1, false)
+			edit(2, true)
+			m = openPop(m)
+			m.switchTab(active)
+			m = listType(m, "Fix")
+			seen := m.webListFocus()
+			if m.linksNavigating || len(m.linksShown()) != 1 || m.linksCursor != 0 {
+				t.Fatal("expected first match without navigation")
+			}
+			if away {
+				m.switchTab(tabListPrefix + blockedKey)
+			}
+			edit(1, true)
+			if away {
+				m.switchTab(active)
+			}
+			rows := m.linksShown()
+			if len(rows) != 2 || rows[m.linksCursor].url != "https://example.org/2" {
+				t.Fatalf("a refresh redirected Enter to row %d of %d", m.linksCursor, len(rows))
+			}
+			if m.webListMatches(webKeyMsg{key: tea.KeyMsg{Type: tea.KeyEnter}, focus: seen}) {
+				t.Fatal("accepted an old Enter after rows moved")
+			}
+			if !m.webListMatches(webKeyMsg{key: tea.KeyMsg{Type: tea.KeyEnter}, focus: m.webListFocus()}) {
+				t.Fatal("fresh Enter rejected")
+			}
+		})
+	}
+}
+
+func TestCachedItemsKeepTheirOwnProgress(t *testing.T) {
+	for _, first := range []bool{false, true} {
+		p := listPopup{asOf: time.Now()}
+		for i, working := range []bool{first, !first} {
+			it := sessions.Item{ID: 1, Text: "Write tests", InProgress: working}
+			d := p.newListDetail("☐ #1 ", it, "ideas", sessions.ListOwner{Name: fmt.Sprintf("kid-%d", i), List: "ideas"})
+			got := strip2(strings.Join(p.openItemLines(d, 80).lines, " "))
+			if strings.Contains(got, "in progress") != working {
+				t.Errorf("expected working=%v, got %q", working, got)
+			}
+		}
+	}
+}
+
+func TestLongActiveChildKeepsSourceInView(t *testing.T) {
+	m := fullListModel(t)
+	for _, name := range []string{"kid", "older"} {
+		m.lists.Sessions[name] = &sessions.SessionLists{OwnerID: "k", Lists: map[string]*sessions.List{
+			todosKey: {Items: []sessions.Item{{ID: 1, InProgress: true, Text: "Testing " + name, Notes: words(120)}}},
+		}}
+	}
+	r := m.launchRecs.Parents["kid"]
+	r.ChildID = "k"
+	m.launchRecs.Parents["kid"] = r
+	m.treeNames = map[string]string{"k": "kid"}
+	m.resetListTabs()
+	m = openPop(m)
+	m.switchTab(tabListPrefix + progressKey)
+	m = listType(m, "older")
+	if rows := m.linksShown(); len(rows) != 1 || rows[0].group != "kid (kept as older)" {
+		t.Fatalf("expected older assignment, got %+v", rows)
+	}
+	for _, closed := range []bool{false, true} {
+		if closed {
+			m.treeNames = map[string]string{}
+			m.resetListTabs()
+		}
+		s := m.webSnapshot(webSnapReq{force: true, topCols: 48, listCols: 16, paneCols: 30, rows: 16})
+		v := strip2(strings.Join(s.modal, "\n"))
+		if !strings.Contains(v, "kept as older") || strings.Contains(v, "kid (closed)") != closed || closed && strings.Contains(v, "message kid") {
+			t.Errorf("source or closed state missing:\n%s", v)
+		}
+	}
+}

@@ -4,40 +4,131 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
+	"sort"
 	"time"
+)
+
+const (
+	limitBlock = 256 << 10
+	// Cap the extra work across the whole history, even if no file has a
+	// reading. Each candidate still gets its original fast tail.
+	limitLookback = 8 << 20
 )
 
 // RecentLimits reads bounded tails for the CLI, which has no loaded session list.
 // A rollout may have started long before this week's token counts.
 func RecentLimits(now time.Time) *CodexLimits {
-	var c Conversation
+	type file struct {
+		path string
+		size int64
+		mod  time.Time
+	}
+	var files []file
 	for _, path := range CodexRollouts() {
 		info, err := os.Lstat(path)
-		if err != nil || !info.Mode().IsRegular() || now.Sub(info.ModTime()) > 7*24*time.Hour || c.CodexLimits != nil && info.ModTime().Before(c.CodexLimits.At) {
+		if err != nil || !info.Mode().IsRegular() || now.Sub(info.ModTime()) > 7*24*time.Hour {
 			continue
 		}
-		f, err := os.Open(path)
+		files = append(files, file{path, info.Size(), info.ModTime()})
+	}
+	// A resumed session may have the oldest filename and the newest usage.
+	sort.SliceStable(files, func(i, j int) bool { return files[i].mod.After(files[j].mod) })
+	s := limitScan{left: limitLookback}
+	var best *CodexLimits
+	var unknown time.Time
+	for _, v := range files {
+		if best != nil && v.mod.Before(best.At) {
+			break
+		}
+		f, err := os.Open(v.path)
 		if err != nil {
 			continue
 		}
-		buf := make([]byte, min(info.Size(), 256<<10))
-		n, _ := f.ReadAt(buf, info.Size()-int64(len(buf)))
+		got, ok := s.read(f, v.size)
 		f.Close()
-		for line := range bytes.SplitSeq(buf[:n], []byte("\n")) {
-			if !bytes.Contains(line, []byte(`"rate_limits"`)) {
+		if !ok && unknown.IsZero() {
+			unknown = v.mod
+		}
+		if got != nil && (best == nil || !got.At.Before(best.At)) {
+			best = got
+		}
+	}
+	// Do not present an older percentage as current if a newer, truncated
+	// file could still supersede it.
+	if best != nil && !unknown.Before(best.At) {
+		return nil
+	}
+	return best
+}
+
+type limitScan struct {
+	buf  []byte
+	left int64
+}
+
+// read returns the newest valid reading in the first block with any.
+// The second half of buf keeps the head of a split line. Skip a tool
+// result spanning a whole block without retaining it or parsing fragments.
+// The bool is false when we ran out of data or budget before an answer.
+func (s *limitScan) read(r io.ReaderAt, size int64) (*CodexLimits, bool) {
+	if s.buf == nil {
+		s.buf = make([]byte, 2*limitBlock)
+	}
+	tail, skip := 0, false
+	for end := size; end > 0; {
+		n := min(end, int64(limitBlock))
+		if end < size {
+			if n > s.left {
+				return nil, false
+			}
+			s.left -= n
+		}
+		end -= n
+		chunk := s.buf[limitBlock-n : limitBlock]
+		if got, _ := r.ReadAt(chunk, end); got != len(chunk) {
+			return nil, false
+		}
+		start := 0
+		if end > 0 {
+			start = bytes.IndexByte(chunk, '\n') + 1
+			if start == 0 {
+				skip = true
+				tail = 0
 				continue
 			}
-			var rec struct {
-				Timestamp, Type string
-				Payload         codexPayload
-			}
-			if json.Unmarshal(line, &rec) != nil || rec.Type != "event_msg" || rec.Payload.Type != "token_count" {
-				continue
-			}
-			if r := rec.Payload.RateLimits; r != nil && (r.ID == "codex" || r.ID == "") {
-				c.recordLimits(rec.Timestamp, &rec.Payload)
-			}
+		}
+		complete := chunk[start:]
+		if skip {
+			complete = complete[:bytes.LastIndexByte(complete, '\n')+1]
+			skip = false
+		} else {
+			complete = complete[:len(complete)+tail]
+		}
+		if result := limitsInBlock(complete); result != nil {
+			return result, true
+		}
+		tail = copy(s.buf[limitBlock:], chunk[:max(0, start-1)])
+	}
+	return nil, true
+}
+
+func limitsInBlock(buf []byte) *CodexLimits {
+	var c Conversation
+	for line := range bytes.SplitSeq(buf, []byte("\n")) {
+		if !bytes.Contains(line, []byte(`"rate_limits"`)) {
+			continue
+		}
+		var rec struct {
+			Timestamp, Type string
+			Payload         codexPayload
+		}
+		if json.Unmarshal(line, &rec) != nil || rec.Type != "event_msg" || rec.Payload.Type != "token_count" {
+			continue
+		}
+		if r := rec.Payload.RateLimits; r != nil && (r.ID == "codex" || r.ID == "") {
+			c.recordLimits(rec.Timestamp, &rec.Payload)
 		}
 	}
 	return c.CodexLimits

@@ -231,7 +231,7 @@ func (m model) usageKey(k string) (tea.Model, tea.Cmd) {
 		if i < 0 {
 			break
 		}
-		for _, id := range rows[i].s.IDs {
+		for _, id := range rows[i].s.ConversationIDs(u.period, m.live) {
 			if _, ok := m.itemAt(id); ok {
 				u.open = false
 				m.selectSession(id)

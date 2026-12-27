@@ -47,6 +47,7 @@ read_before: changing how ccs measures sessions' use, its forecast, `ccs usage`,
 
 - `mcp.BuildUsage` makes the one `UsageReport` behind `ccs usage`, `session_usage` and ^T E. Conversations with one given name are one session, as /clear starts a new one.
 - Trees come from launch-parents.json. A parent with no use of its own still heads its tree.
+- Enter in ^T E opens a contributor to the selected period, preferring live conversations and then the largest contributor. For a parent with only child usage, the contributing children must agree on its recorded ID.
 - ^T E (`tui/usage.go`) is a popup, so the web UI has it too. It is worked out off the UI goroutine when opened and after each allowance fetch while open.
 - Its layout (`usageLayout`) depends only on the screen's size and the report's head, so moving the cursor never changes the popup's size.
 - It changes nothing: Enter selects the session in the list, where its own keys stop it.

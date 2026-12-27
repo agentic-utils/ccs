@@ -91,7 +91,13 @@ type UsageSession struct {
 	Notice   [usagePeriods]usage.Sums // of Own: turns a notice started
 	models   [usagePeriods]map[string]float64
 	named    bool // called what the user or a launch named it
-	byID     map[string]float64
+	byID     map[string]usageContribution
+	parentID string // recorded destination for a parent with no use of its own
+}
+
+type usageContribution struct {
+	total float64 // preserve the existing order across periods
+	cost  [usagePeriods]float64
 }
 
 // UsageOpts are BuildUsage's inputs, stubbed in tests.
@@ -141,7 +147,7 @@ func BuildUsage(o UsageOpts) UsageReport {
 		}
 		s := by[k]
 		if s == nil {
-			s = &UsageSession{Key: k, Name: cmp.Or(name, id), named: named, byID: map[string]float64{}}
+			s = &UsageSession{Key: k, Name: cmp.Or(name, id), named: named, byID: make(map[string]usageContribution)}
 			by[k] = s
 		}
 		return s
@@ -171,7 +177,10 @@ func BuildUsage(o UsageOpts) UsageReport {
 			}
 			s := get(n.Name, n.Custom, row.Session)
 			s.Own[p].Add(row.Sums)
-			s.byID[row.Session] += row.Cost
+			contributed := s.byID[row.Session]
+			contributed.total += row.Cost
+			contributed.cost[p] += row.Cost
+			s.byID[row.Session] = contributed
 			s.Cwd = cmp.Or(n.Cwd, s.Cwd)
 			if running {
 				s.Running, s.Status = true, live.Stat.Status
@@ -192,7 +201,7 @@ func BuildUsage(o UsageOpts) UsageReport {
 		for id := range s.byID {
 			s.IDs = append(s.IDs, id)
 		}
-		slices.SortFunc(s.IDs, func(a, b string) int { return cmp.Or(cmp.Compare(s.byID[b], s.byID[a]), cmp.Compare(a, b)) })
+		slices.SortFunc(s.IDs, func(a, b string) int { return cmp.Or(cmp.Compare(s.byID[b].total, s.byID[a].total), cmp.Compare(a, b)) })
 	}
 	// Who is under whom, as launch-parents.json has it. A parent with no use
 	// of its own in any period still heads its tree.
@@ -234,6 +243,7 @@ func BuildUsage(o UsageOpts) UsageReport {
 		}
 		if parent != nil {
 			s.Parent = parent
+			s.parentID = rec.ParentID
 			parent.Children = append(parent.Children, s)
 		}
 	}
@@ -412,6 +422,46 @@ func (r UsageReport) ShareText(p UsagePeriod, cost float64) string {
 	default:
 		return fmt.Sprintf("%.0f%%", s)
 	}
+}
+
+// ConversationIDs returns the contributors in the displayed period, with
+// live conversations first and then the most active. IDs retains the
+// ordering across all periods used by the CLI and for grouping the tree.
+func (s *UsageSession) ConversationIDs(p UsagePeriod, live map[string]bool) []string {
+	var ids []string
+	for _, id := range s.IDs {
+		if s.byID[id].cost[p] > 0 {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) > 0 {
+		slices.SortStableFunc(ids, func(a, b string) int {
+			if live[a] != live[b] {
+				if live[a] {
+					return -1
+				}
+				return 1
+			}
+			return cmp.Compare(s.byID[b].cost[p], s.byID[a].cost[p])
+		})
+		return ids
+	}
+	// A Codex parent can head a tree of Claude sessions without having
+	// any Claude usage. Follow the recorded ID, never just a shared name.
+	var parent string
+	for _, child := range s.Children {
+		if child.Tree[p].Cost <= 0 {
+			continue
+		}
+		if child.parentID == "" || parent != "" && parent != child.parentID {
+			return nil
+		}
+		parent = child.parentID
+	}
+	if parent != "" {
+		return []string{parent}
+	}
+	return nil
 }
 
 // SortUsage orders sessions by use in p, the most first: their trees', or only

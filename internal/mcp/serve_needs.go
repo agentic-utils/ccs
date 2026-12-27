@@ -96,7 +96,7 @@ func (s *server) needs(k *serveLook) []Need {
 			continue
 		}
 		listed[c.SessionID] = true
-		n := NeedSession{Conv: c, Live: live, Stat: sessions.StatNow(l.Stat, &c), Start: processStart(l), Starting: since, Answered: s.answeredAt(c.SessionID)}
+		n := NeedSession{Conv: c, Live: live, Stat: sessions.StatNow(l.Stat, &c), Start: processStart(l), Starting: since, Answered: s.answeredAt(c.SessionID, held[c.SessionID].ID)}
 		n.Held, n.IsHeld = held[c.SessionID]
 		if x, ok := n.Need(k.now, func() (int, int) { return runningCounts(c, n.Start, k.now) }, lapses); ok {
 			out = append(out, x)
@@ -125,22 +125,38 @@ func (s *server) needs(k *serveLook) []Need {
 	return out
 }
 
-// noteAnswered remembers the wait just answered from the page, so the list
-// leaves it out until the session's status moves on (NeedSession.Answered).
-func (s *server) noteAnswered(id string) {
-	since := liveSessions()[id].Stat.Since
+// A session may still report its old wait just after a phone answer.
+// Suppress that one briefly, as in the terminal. A different prompt can
+// arrive on the same wait, even with the very same timestamp.
+type phoneAnswer struct {
+	prompt    string
+	since, at time.Time
+}
+
+func (s *server) noteAnswered(id, prompt string, since time.Time) {
 	s.answeredMu.Lock()
 	defer s.answeredMu.Unlock()
 	if s.answered == nil {
-		s.answered = map[string]time.Time{}
+		s.answered = map[string]phoneAnswer{}
 	}
-	s.answered[id] = since
+	s.answered[id] = phoneAnswer{prompt: prompt, since: since, at: s.now()}
 }
 
-func (s *server) answeredAt(id string) time.Time {
+func (s *server) answeredAt(id, prompt string) time.Time {
 	s.answeredMu.Lock()
 	defer s.answeredMu.Unlock()
-	return s.answered[id]
+	a, ok := s.answered[id]
+	if !ok {
+		return time.Time{}
+	}
+	if s.now().Sub(a.at) >= 30*time.Second {
+		delete(s.answered, id)
+		return time.Time{}
+	}
+	if prompt != "" && prompt != a.prompt {
+		return time.Time{}
+	}
+	return a.since
 }
 
 // needCard is a Need as the page draws it.

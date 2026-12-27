@@ -115,3 +115,9 @@ footer button { font: inherit; color: inherit; background: var(--panel); border:
 #modal.sessionTabs { inset: 0; transform: none; max-width: none; max-height: none; border: 0; border-radius: 0; padding: 4px 8px; }
 
 #body [data-hit][aria-current="true"] { background: var(--accent); color: var(--bg); outline: 1px solid var(--fg); }
+
+#recovery { background: var(--panel); color: var(--fg); border: 1px solid var(--line); width: min(95vw, 40rem); max-height: 90vh; overflow: auto; box-sizing: border-box; }
+#recovery::backdrop { background: rgb(0 0 0 / 60%); }
+#recovery h2 { font-size: 1.1rem; margin: 0; }
+#recovered label { display: block; overflow-wrap: anywhere; }
+#recovered textarea { display: block; width: 100%; box-sizing: border-box; color: var(--fg); background: var(--bg); margin: .4rem 0 1rem; padding: .5rem; font: inherit; }

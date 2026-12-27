@@ -32,6 +32,12 @@
 </main>
 <div id="err" role="status"></div>
 <div id="modal" class="term" hidden role="dialog" aria-label="ccs popup"></div>
+<dialog id="recovery" aria-labelledby="recovery-title">
+  <h2 id="recovery-title" tabindex="-1" autofocus>Copy your drafts before reloading</h2>
+  <p>CCS has updated. These edits may only be in this tab. Check the conversation before resending anything and reattach any missing images.</p>
+  <div id="recovered"></div>
+  <button type="button" id="reloadpage">Reload and discard these copies</button>
+</dialog>
 <div id="screenFoot" class="term" hidden></div>
 <footer>
   <button id="keysbtn" type="button" title="Every key that works now; click one to press it">keys ?</button>

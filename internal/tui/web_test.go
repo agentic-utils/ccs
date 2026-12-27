@@ -612,9 +612,9 @@ func TestWebBoxGetsTheKeysBackAfterHiding(t *testing.T) {
 	js := string(webAppJS)
 	for _, want := range []string{
 		`if (!s.box && !form.hidden && document.activeElement === box) boxBack = true;`,
-		`if (s.box && boxBack && !popup) { boxBack = false; box.focus(); }`,
+		`if (s.box && boxBack && !popup && !openingTabs) { boxBack = false; box.focus(); }`,
 		`if (changedSel) { boxBack = false;`,
-		`if (k === "esc") boxBack = false;`,
+		`if (k === "esc" && modal.hidden) boxBack = false;`,
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("app.js lacks %q", want)
@@ -1702,7 +1702,7 @@ func TestWebNavigationWaitsForTheActualDraft(t *testing.T) {
 		"if (!draftT && !force) return draft.save || draftQueue;",
 		"return trackSave(target, saved);",
 		"trackSave(target, sent);",
-		"function press(ks, ready = syncDraft(), activate)",
+		"function press(ks, ready = modal.hidden ? syncDraft() : null, activate)",
 		"if (sel !== at || revision !== boxRevision) return;",
 		"return row ? post(\"/select\", { id: row.dataset.id }) : post(\"/fold\", { id: fold.dataset.fold });",
 	} {

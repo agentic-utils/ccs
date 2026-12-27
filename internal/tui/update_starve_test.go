@@ -2,6 +2,7 @@ package tui
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -28,10 +29,19 @@ func heldQuestion(m *model, id string) {
 		Questions: []mcp.HeldQuestion{{Question: "Which colour?", Options: []string{"Red", "Blue"}}}}
 }
 
+// Each assertion counts the entries from one restart, even with -count.
+func useUpdateActivityLog(t *testing.T) {
+	t.Helper()
+	old := state.ActivityLogPath
+	state.ActivityLogPath = filepath.Join(t.TempDir(), "activity.log")
+	t.Cleanup(func() { state.ActivityLogPath = old })
+}
+
 // Questions held all the time (a new one always waiting) no longer stop an
 // automatic update: once you're away it installs and restarts, logging
 // that the held questions are handed back.
 func TestHeldQuestionsDontStarveUpdates(t *testing.T) {
+	useUpdateActivityLog(t)
 	defer func(v string) { state.Version = v }(state.Version)
 	state.Version = "0.24.1"
 	held, installs := 3, 0
@@ -77,7 +87,7 @@ func TestHalfAnsweredQuestionHoldsTheUpdate(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			defer func(v string) { state.Version = v }(state.Version)
 			state.Version = "0.24.1"
-			os.Remove(state.ActivityLogPath)
+			useUpdateActivityLog(t)
 			held, installs := 1, 0
 			stubHeldCount(t, &held)
 			m := autoModel(t, &installs)

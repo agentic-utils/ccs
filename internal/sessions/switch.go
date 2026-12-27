@@ -143,6 +143,9 @@ func findSwitchSource(name, id string) (switchSource, error) {
 			return s, fmt.Errorf("no running session named %s, and no launch recorded one: give its session id", name)
 		}
 		if n := RunningNames()[id]; n != "" && n != name {
+			if !state.SessionName.MatchString(n) {
+				return s, fmt.Errorf("cannot switch the running session %q. First rename it to %s or close it", n, SwitchName(n))
+			}
 			return s, fmt.Errorf("%s runs as %s now: use that name", name, n)
 		}
 	case 1:
@@ -212,7 +215,7 @@ func SwitchName(title string) string {
 			break
 		}
 	}
-	name := strings.Trim(b.String(), "-.")
+	name := strings.TrimLeft(strings.TrimRight(b.String(), "-."), "-._")
 	if name == "" {
 		name = "switched"
 	}
@@ -472,7 +475,7 @@ func SwitchSession(o SwitchOpts) (string, error) {
 		o.Timeout = GracefulTimeout
 	}
 	if !state.SessionName.MatchString(o.Name) {
-		return "", fmt.Errorf("name %q: use letters, digits, '.', '_' and '-' (at most 64)", o.Name)
+		return "", fmt.Errorf("invalid name %q. First rename the session to a name like %s starting with a letter or digit (up to 64 letters, digits, '.', '_' and '-')", o.Name, SwitchName(o.Name))
 	}
 	src, err := findSwitchSource(o.Name, o.ID)
 	if err != nil {

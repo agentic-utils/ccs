@@ -100,3 +100,42 @@ func TestSwitchShowsConsequenceWhenNarrow(t *testing.T) {
 		t.Fatal("cancel did not leave the prompt")
 	}
 }
+
+func TestSwitchChecksTheLiveNameBeforeAsking(t *testing.T) {
+	old := sessions.LookBin
+	t.Cleanup(func() { sessions.LookBin = old })
+	sessions.LookBin = func(bin string) (string, error) { return bin, nil }
+	t.Setenv("TMUX", "/tmp/tmux-test,1,0")
+	for _, kind := range []string{transcript.KindCodex, transcript.KindAgy} {
+		for _, tt := range []struct {
+			title, name string
+			live        bool
+			want        string
+			refused     bool
+		}{
+			{"Fix payments", "", true, "fix-payments", true},
+			{"Fix payments", "_worker", true, "worker", true},
+			{"Fix payments", "worker", true, "worker", false},
+			{"Fix payments", "", false, "fix-payments", false},
+			{"FixPay", "", true, "FixPay", false},
+		} {
+			m := initialModel(buildItems([]transcript.Conversation{{SessionID: "cx", Title: tt.title, Kind: kind, LastTimestamp: "2026-11-03T10:00:00Z"}}), "", nil)
+			m.width, m.height = 80, 24
+			if tt.live {
+				m.live, m.livePIDs = map[string]bool{"cx": true}, map[string]int{"cx": 999999}
+				m.chatStatus = map[string]sessions.SessionStat{"cx": {Status: "idle", Name: tt.name}}
+			}
+			m, cmd := chord(m, strings.ToLower(switchLetter))
+			if cmd != nil {
+				t.Fatal("started before asking")
+			}
+			if tt.refused {
+				if m.confirmSwitch != nil || !strings.Contains(m.errorMsg, tt.want) || !strings.Contains(strings.ToLower(m.errorMsg), "rename") {
+					t.Errorf("%s %+v offered %+v, message %q", kind, tt, m.confirmSwitch, m.errorMsg)
+				}
+			} else if m.confirmSwitch == nil || m.confirmSwitch.name != tt.want {
+				t.Errorf("%s %+v should offer switch, got %+v %q", kind, tt, m.confirmSwitch, m.errorMsg)
+			}
+		}
+	}
+}

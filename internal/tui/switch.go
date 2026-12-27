@@ -93,8 +93,14 @@ func (m model) switchOptions(conv transcript.Conversation) ([]sessions.Agent, st
 		if _, ok := m.livePIDs[id]; !ok || m.hostedApp(id) != "" {
 			return nil, switchHint + " switches a session in a terminal tab, or one that isn't running; this one runs in an app"
 		}
-		if name := m.switchName(conv); sessions.SwitchName(name) != name {
-			return nil, switchHint + " needs a session name of letters, digits, '.', '_' and '-'; " + name + " isn't one"
+		// A native thread title can be its live name. A slug made from it
+		// is safe for a closed conversation, but cannot identify a live one.
+		name := m.chatStatus[id].Name
+		if name == "" && (conv.Kind == transcript.KindCodex || conv.Kind == transcript.KindAgy) {
+			name = conv.Title
+		}
+		if suggested := sessions.SwitchName(name); name != "" && suggested != name {
+			return nil, switchHint + " needs a short session name. First rename it to " + suggested + " or close it"
 		}
 	}
 	return agents, ""

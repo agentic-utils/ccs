@@ -100,3 +100,26 @@ func TestOnlyATerminalCommandSaysItItself(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadSettingsDefaults(t *testing.T) {
+	for _, input := range []string{"", " \n", "null", "[]", "{", `{"auto_update":true,"manual_update":42}`, `{"manual_update":42,"auto_focus":true}`} {
+		t.Run(input, func(t *testing.T) {
+			damagedFixture(t)
+			if err := os.WriteFile(state.SettingsPath, []byte(input), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if s := loadSettings(); s.found || s.autoUpdateOn() || s.AutoUpdate != nil || s.AutoFocus {
+				t.Errorf("input %q leaked settings: %+v", input, s)
+			}
+		})
+	}
+	t.Run("read error", func(t *testing.T) {
+		damagedFixture(t)
+		if err := os.Mkdir(state.SettingsPath, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if s := loadSettings(); s.found || s.autoUpdateOn() {
+			t.Errorf("unreadable settings: %+v", s)
+		}
+	})
+}

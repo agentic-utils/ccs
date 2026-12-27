@@ -680,7 +680,7 @@ func TestWebTypingLandsInThePageBox(t *testing.T) {
 		`if (sel === at && revision === boxRevision && box.value === text) {`,
 		`if (boxKeys && !form.hidden && modal.hidden && !chord && [...k].length === 1 && !(k === "?" && !box.value)) {`,
 		`box.setRangeText(k, box.value.length, box.value.length, "end");`,
-		`else if ((document.activeElement !== box || (!box.value && !editedHere)) && !uploads.has(sel) && !draftT && !drafting && typeof s.boxText === "string" && box.value !== s.boxText) {`,
+		`else if ((document.activeElement !== box || (!box.value && !editedHere)) && !uploads.has(sel) && !draftT && !drafting && !draft.save && typeof s.boxText === "string" && box.value !== s.boxText) {`,
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("app.js lacks %q", want)
@@ -1637,5 +1637,24 @@ func TestWebPagesLongHeldPromptAtPageWidth(t *testing.T) {
 	}
 	if len(*calls) > 0 || m.paneCols != termPane || m.width != termWidth {
 		t.Errorf("paging sent %d answers or changed dimensions %d/%d to %d/%d", len(*calls), termWidth, termPane, m.width, m.paneCols)
+	}
+}
+
+// A blur starts the save before the row click. Keep the rejected result
+// available to navigation even though the next edit can retry.
+func TestWebNavigationWaitsForTheActualDraft(t *testing.T) {
+	for _, want := range []string{
+		"target.save = saved;",
+		"if (target.save === saved) delete target.save;",
+		"if (!draftT && !force) return draft.save || draftQueue;",
+		"return trackSave(target, saved);",
+		"trackSave(target, sent);",
+		"function press(ks, ready = syncDraft())",
+		"if (sel !== at || revision !== boxRevision) return;",
+		"return row ? post(\"/select\", { id: row.dataset.id }) : post(\"/fold\", { id: fold.dataset.fold });",
+	} {
+		if !strings.Contains(string(webAppJS), want) {
+			t.Errorf("missing draft guard %q", want)
+		}
 	}
 }

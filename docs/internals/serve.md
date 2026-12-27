@@ -55,6 +55,7 @@ read_before: changing ccs serve, its access checks, pages, agent or setup form
 - `/prs` `list_prs`
 - JSON under `/api/`.
 - Writes are POSTs to `/act` with the CSRF token (`csrf`, HMAC of the email, a key per process), shown as a confirm page (`describe`) until `confirm=yes`.
+- A Codex queue timeout shows a delivery warning and a link back to the original session. A fresh message can still arrive.
 - Send goes over the session's socket as `the user, via ccs` with `CcsNote` (Codex: its queue), never typed
 - nothing is ever typed into a terminal
 - prompts are answered through `ccs hook permission` (see 1).

@@ -139,7 +139,9 @@ func (m *model) sendRunResult(withOutput bool) tea.Cmd {
 	pid, kind := r.pid, conv.Kind
 	return func() tea.Msg {
 		note, err := deliverRunResult(pid, id, name, kind, text)
-		if err != nil {
+		if errors.Is(err, sessions.ErrQueueUnconfirmed) {
+			state.LogActivity("run: delivery unconfirmed for %s (Codex queue timed out)", what)
+		} else if err != nil {
 			state.LogActivity("run: couldn't send %s: %v", what, err)
 		} else {
 			state.LogActivity("run: sent %s", what)

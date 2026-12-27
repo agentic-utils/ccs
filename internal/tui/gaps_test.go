@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/github"
+	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
 )
 
@@ -91,6 +92,24 @@ func TestReviewFailuresRead(t *testing.T) {
 		if got := reviewFailed(kind, errors.New("no")); got != want {
 			t.Errorf("%q, want %q", got, want)
 		}
+	}
+}
+
+func TestRunSendUnconfirmed(t *testing.T) {
+	m, _ := finishedRun(t, home(t)+"/proj", "ok\n", 0)
+	old := deliverRunResult
+	t.Cleanup(func() { deliverRunResult = old })
+	deliverRunResult = func(int, string, string, string, string) (string, error) {
+		return sessions.CodexQueueUnconfirmed, sessions.ErrQueueUnconfirmed
+	}
+	before, _ := os.ReadFile(state.ActivityLogPath)
+	m, _ = ctrlS(m)
+	m, cmd := runeKey(m, 'e')
+	update(m, work(t, cmd))
+	after, _ := os.ReadFile(state.ActivityLogPath)
+	line := string(after[len(before):])
+	if !strings.Contains(line, "delivery unconfirmed") || strings.Contains(line, "couldn't send") || strings.Contains(line, "run: sent") {
+		t.Fatalf("queue timeout: %s", line)
 	}
 }
 

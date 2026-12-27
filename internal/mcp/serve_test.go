@@ -283,6 +283,38 @@ func TestServeSendChecksOriginCSRFAndConfirm(t *testing.T) {
 	}
 }
 
+func TestServeQueueUnconfirmed(t *testing.T) {
+	s, _ := testServer(t, true, nil)
+	oldLive, oldDeliver := liveSessions, deliverCodex
+	t.Cleanup(func() { liveSessions, deliverCodex = oldLive, oldDeliver })
+	liveSessions = func() map[string]sessions.LiveSession {
+		return map[string]sessions.LiveSession{"s-1": {PID: 42, Codex: true}}
+	}
+	calls := 0
+	deliverCodex = func(id, name, text string) (string, error) {
+		calls++
+		if text == "refuse" {
+			return "✗ no", sessions.ErrUnsent
+		}
+		return sessions.CodexQueueUnconfirmed, errors.Join(sessions.ErrQueueUnconfirmed, errors.New("timed out"))
+	}
+	form := url.Values{"action": {"send"}, "id": {"s-1"}, "name": {"worker"}, "text": {"please run tests"}, "confirm": {"yes"}}
+	before := activityLog(t)
+	w := postAct(t, s, form)
+	body := w.Body.String()
+	if calls != 1 || !strings.Contains(body, "Delivery unconfirmed") || !strings.Contains(body, "/session?id=s-1") || !strings.Contains(body, "before retrying") || strings.Contains(body, "<h1>Done</h1>") {
+		t.Errorf("need a warning and a way back to this session: calls=%d, HTTP %d", calls, w.Code)
+	}
+	if log := strings.TrimPrefix(activityLog(t), before); !strings.Contains(log, "delivery unconfirmed") || strings.Contains(log, "failed:") || strings.Contains(log, "please run tests") {
+		t.Errorf("unexpected log: %s", log)
+	}
+	before = activityLog(t)
+	form.Set("text", "refuse")
+	if got := postAct(t, s, form); got.Code != http.StatusConflict || !strings.Contains(strings.TrimPrefix(activityLog(t), before), "failed:") || calls != 2 {
+		t.Errorf("lost rejection: HTTP %d calls=%d", got.Code, calls)
+	}
+}
+
 func TestServeSendMultilineForm(t *testing.T) {
 	s, _ := testServer(t, true, nil)
 	got := stubSend(t, "idle")

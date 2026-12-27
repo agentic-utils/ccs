@@ -108,7 +108,7 @@ func TestCodexWrap(t *testing.T) {
 			}
 			sent, closed := false, false
 			checksAfterReceipt := 0
-			check := func(d time.Duration) error {
+			check := func(d time.Duration, _ string) error {
 				if sent {
 					checksAfterReceipt++
 				}
@@ -196,7 +196,7 @@ func TestReapCodexThroughFinalGuard(t *testing.T) {
 		{"damaged pin", "unreadable lists or marks"}, {"damaged todo", "unreadable lists or marks"}, {"late broken pin", "unreadable lists or marks"}, {"early inbox", "unread inbox"}, {"queued PR", "queued Codex message"}, {"verified pin", "pinned"},
 		{"queued human", "queued"}, {"uncertain human", "queued"}, {"refused human", ""},
 		{"parent busy", "parent"}, {"parent waiting", "parent"}, {"parent input", "queued"},
-		{"replacement parent", "unverified or ambiguous parent process"}, {"merged", ""}, {"late usage", ""}, {"early usage", ""}, {"user item", ""}, {"lost rollout", "unconfirmed"}, {"renamed blocked", "blocked todos"}, {"renamed open", "open todo"}, {"open", "PR claim"}, {"unknown", "PR claim"}, {"closed", "PR claim"}, {"copies", "ambiguous child"}, {"stale", "no newer"}, {"changed", "process identity changed"}, {"work", "thread claim"}, {"mismatch", "idle time differs"},
+		{"replacement parent", "unverified or ambiguous parent process"}, {"merged", ""}, {"nothing left", ""}, {"still waiting", "external"}, {"late usage", ""}, {"early usage", ""}, {"user item", ""}, {"lost rollout", "unconfirmed"}, {"renamed blocked", "blocked todos"}, {"renamed open", "open todo"}, {"open", "PR claim"}, {"unknown", "PR claim"}, {"closed", "PR claim"}, {"copies", "ambiguous child"}, {"stale", "no newer"}, {"changed", "process identity changed"}, {"work", "thread claim"}, {"mismatch", "idle time differs"},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			realPins := pinnedSessions
@@ -337,6 +337,12 @@ func TestReapCodexThroughFinalGuard(t *testing.T) {
 				}
 				_, tail, _ := strings.Cut(msg, "exactly ")
 				answer := strings.Fields(tail)[0] + " All done."
+				switch tc.mode {
+				case "nothing left":
+					answer += " Nothing for you to do."
+				case "still waiting":
+					answer += " Nothing for you to do. CI is running."
+				}
 				if tc.mode != "stale" {
 					at = time.Now().UTC().Truncate(time.Millisecond)
 				}
@@ -455,6 +461,12 @@ func TestReapCodexThroughFinalGuard(t *testing.T) {
 			_, err = reapCodex(r, DefaultReapAfter, "idle")
 			if errors.Is(err, errDeferredBeforeNotice) != (tc.mode == "early inbox" || tc.mode == "replacement parent" || strings.HasPrefix(tc.mode, "parent ")) {
 				t.Errorf("wrong retry decision for %s: %v", tc.mode, err)
+			}
+			if tc.mode == "nothing left" {
+				saved, err := transcript.ParseCodexFile(path, time.Time{}, 0)
+				if err != nil || saved == nil || !strings.HasPrefix(lastFrom(*saved), "HANDOVER-") {
+					t.Error("classification changed the original transcript")
+				}
 			}
 			if renamed && sent {
 				t.Error("tried to close a renamed child with an outstanding todo")

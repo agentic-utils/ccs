@@ -47,6 +47,7 @@ read_before: changing ccs close, close_session, ^X K, ^X W or a handover
   - (2) `SendCloseNotice`: `SendEnvelope` with `closeSender` "ccs close" and `CloseNote`, an automatic notice, never `ccsSender`/`CcsNote`
     - no typing fallback, no return address
 - Then `CloseSession` as ever, the result carrying an excerpt of the last message (`lastSaidBy`). A handover queued to a Codex parent uses the complete last report (`lastReportAt` or `lastAssistant`) and requires a matching receipt for that whole message.
+- When checking a completed automatic handover, classify the report without the exact marker verified for that turn. The marker alone cannot turn a clear finish into a wait. An outstanding check or task still keeps the worker open.
 - A queue timeout leaves delivery uncertain. The watcher still checks for the exact completed handover turn, and delivery to a Codex parent still checks the fresh receipt. Neither step resends or extends the deadline. An expired window prevents queueing to the parent.
 - At the timeout it is stopped anyway, saying whether the notice never showed (held for approval) or it hadn't gone idle.
 - A notice that can't be sent stops nothing

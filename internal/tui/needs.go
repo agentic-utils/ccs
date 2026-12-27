@@ -467,7 +467,7 @@ func (m *model) needsPasses(k string) bool {
 	if s != nil && m.needsSession() && m.run != nil && m.run.asking {
 		return true // where its result goes: the choice has the keys
 	}
-	if s == nil || sc.review != nil || sc.filtering && k != "ctrl+c" || m.prAsk != nil || m.prMergesWait != nil && k == "esc" {
+	if s == nil || sc.review != nil || sc.parkedReview != nil || sc.filtering && k != "ctrl+c" || m.prAsk != nil || m.prMergesWait != nil && k == "esc" {
 		return false
 	}
 	s.note, m.errorMsg = "", ""

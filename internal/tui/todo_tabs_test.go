@@ -440,3 +440,101 @@ func TestListReusedNameWhenCodexFilesHaveNoName(t *testing.T) {
 		t.Fatal("same name restart lost tasks")
 	}
 }
+
+func TestTodoInProgress(t *testing.T) {
+	for _, w := range []int{40, 80, 190} {
+		m := fullListModel(t)
+		m.width, m.height = w, 36
+		// The child and parent have independent ids. Assignment alone doesn't start anything.
+		const active = "list:todos:in-progress"
+		mine := m.lists.Sessions["boss"].List(todosKey)
+		mine.Items[1].InProgress = true
+		mine.Items[1].Notes = "current work"
+		kid := m.lists.Sessions["kid"].List(todosKey)
+		kid.Items[0].InProgress = true
+		kid.Items[0].Notes = "child details"
+		mine.Items[2].InProgress = true // An old writer preserved this when blocking it.
+		m = openPop(m)
+		if got := m.popTabs(); !slices.Contains(got, active) || m.tabLabel(active) != "in progress 2" || m.tabLabel("list:todos") != "todos 1" || m.tabLabel("list:todos:blocked") != "blocked 1" {
+			t.Fatalf("width %d: tabs %v", w, got)
+		}
+		m = pressKey(m, tea.KeyTab)
+		if m.linksTab != active || m.listPop.owner.List != "todos" {
+			t.Fatalf("wrong tab %s", m.linksTab)
+		}
+		rows := m.linksShown()
+		if len(rows) != 2 || rows[0].url != "https://example.com/sweep" || rows[1].from != "kid" || !strings.Contains(rows[1].section, "1 in progress") {
+			t.Fatalf("rows %+v", rows)
+		}
+		snap := m.webSnapshot(webSnapReq{force: true, topCols: w, listCols: w / 3, paneCols: w - w/3 - 2, rows: m.height})
+		for _, v := range []string{strip2(m.View()), strip2(strings.Join(snap.modal, "\n"))} {
+			for _, label := range []string{"in progress 2", "current work", "child details"} {
+				if !strings.Contains(v, label) {
+					t.Errorf("width %d missing %q", w, label)
+				}
+			}
+		}
+		if !slices.ContainsFunc(snap.tabs, func(hit webTab) bool {
+			return hit.To == active && hit.Start >= 0 && hit.End <= w && m.tabAt(hit.Start) == active && m.tabAt(hit.End-1) == active
+		}) {
+			t.Fatalf("no clickable tab at width %d: %+v", w, snap.tabs)
+		}
+		m = listType(m, "details")
+		if rows := m.linksShown(); len(rows) != 1 || rows[0].url != "https://example.com/water" {
+			t.Fatal("child filter or link")
+		}
+		m = pressKey(pressKey(m, tea.KeyTab), tea.KeyShiftTab)
+		if m.linksTab != active || m.linksInput.Value() != "details" {
+			t.Fatal("filter lost across tabs")
+		}
+	}
+}
+
+func TestTodoInProgressRefresh(t *testing.T) {
+	m := fullListModel(t)
+	addAs(t, "boss", "in-progress", "a custom list", "", "")
+	edit := func(started bool) {
+		t.Helper()
+		_, err := sessions.EditItem(sessions.ListActor{Name: "boss"}, sessions.ListOwner{Name: "boss", ID: "o"}, 2, sessions.ItemChange{InProgress: &started})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.listsLoaded = false
+		m.reloadLists()
+	}
+	m = openPop(m)
+	const active = "list:todos:in-progress"
+	if slices.Contains(m.popTabs(), active) {
+		t.Fatal("assignment marked as started")
+	}
+	edit(true)
+	if m.tabLabel("list:in-progress") != "list in-progress 1" || m.tabLabel(active) != "in progress 1" {
+		t.Fatal("custom and status lists collided")
+	}
+	m = update(m, webSelectMsg{id: m.linksTab, tab: active})
+	if m.linksTab != active || len(m.linksShown()) != 1 {
+		t.Fatal("browser missed a newly active item")
+	}
+	seen := m.webListFocus()
+	edit(false)
+	if m.webListMatches(webKeyMsg{key: tea.KeyMsg{Type: tea.KeyEnter}, focus: seen}) || len(m.linksShown()) > 0 || !slices.Contains(m.popTabs(), active) {
+		t.Fatal("unsafe or lost empty tab")
+	}
+	m = pressKey(m, tea.KeyLeft)
+	if slices.Contains(m.popTabs(), active) || len(m.linksShown()) != 3 {
+		t.Fatal("paused work did not return to todos")
+	}
+}
+
+func TestCurrentTodoLeadsPreview(t *testing.T) {
+	m := fullListModel(t)
+	l := m.lists.Sessions["boss"].List(todosKey)
+	for i := 6; i < 32; i++ {
+		l.Items = append(l.Items, sessions.Item{ID: i, Text: "queued"})
+	}
+	l.Items = append(l.Items, sessions.Item{ID: 32, Text: "Now writing", InProgress: true})
+	lines := m.todoLines(m.filtered[m.cursor].conv, 80)
+	if len(lines) == 0 || !strings.Contains(strip2(lines[0]), "in progress · Now writing") {
+		t.Fatalf("current work hidden: %v", lines)
+	}
+}

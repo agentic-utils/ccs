@@ -148,12 +148,19 @@ func (m model) todoLines(conv transcript.Conversation, width int) []string {
 	var lines []string
 	shown := 0
 	now := frameNow()
-	for _, t := range todos.Sorted() {
-		if !t.Open() || shown == transcript.MaxTaskLines {
-			break
+	// Put current work first even if it was added after the preview limit.
+	sorted := todos.Sorted()
+	for _, active := range []bool{true, false} {
+		for _, t := range sorted {
+			if !t.Open() || shown == transcript.MaxTaskLines {
+				break
+			}
+			if t.Working(now) != active {
+				continue
+			}
+			shown++
+			lines = append(lines, fmt.Sprintf("%s %s%s", itemBox(t, todoColour, now), itemStatusTag(t, now), t.Text)+itemExtras(t, now))
 		}
-		shown++
-		lines = append(lines, fmt.Sprintf("%s %s%s", itemBox(t, todoColour, now), blockedTag(t, now), t.Text)+itemExtras(t, now))
 	}
 	var rest []string
 	if more := open - shown; more > 0 {
@@ -231,9 +238,11 @@ func itemBox(t sessions.Item, colour string, now time.Time) string {
 	return "\033[" + colour + "m" + t.Box() + "\033[39m"
 }
 
-// blockedTag goes before an open, blocked item's text wherever a list is
-// drawn: "blocked · ", the word in blockedColour; "" for any other item.
-func blockedTag(t sessions.Item, now time.Time) string {
+// itemStatusTag names the status even without colour.
+func itemStatusTag(t sessions.Item, now time.Time) string {
+	if t.Working(now) {
+		return "\033[1min progress\033[22m · "
+	}
 	if !t.Blocked(now) {
 		return ""
 	}
@@ -251,7 +260,7 @@ type listDetail struct {
 }
 
 func (p *listPopup) newListDetail(lead string, t sessions.Item, tab string, source sessions.ListOwner) *listDetail {
-	return &listDetail{asOf: p.asOf, source: source, lead: lead, item: t, showNotes: tab == blockedKey}
+	return &listDetail{asOf: p.asOf, source: source, lead: lead, item: t, showNotes: tab == blockedKey || tab == progressKey}
 }
 
 // expandItem is d drawn in full in width columns, as every open item is,
@@ -265,7 +274,7 @@ func (p *listPopup) newListDetail(lead string, t sessions.Item, tab string, sour
 // "› " on the first and a "│" down the rest, so the whole item reads as the
 // highlighted one, without colour too, among others drawn in full; else
 // blank. The text is filled (cursorFill) while highlighted. Its notes, the session's
-// working detail, are drawn on the Blocked tab or while highlighted, dim and last, so the
+// working detail, are drawn on In progress and Blocked or while highlighted, dim and last, so the
 // lines above them stay where they were; otherwise a dim notesMark after its
 // text says there are some. linkLine is the line its link is on, -1 for none.
 func expandItem(d *listDetail, width int, cur bool) (lines []string, linkLine int) {
@@ -309,6 +318,9 @@ func expandItem(d *listDetail, width int, cur bool) (lines []string, linkLine in
 		lines = append(lines, pad+detailDim+"link"+detailOff(open)+" "+on+hyperlink(t.Link, ansi.Truncate(t.Link, max(noteW-5, 8), "…"))+off+"\033[0m")
 	}
 	var notes []detailNote
+	if t.Working(d.asOf) && d.source.List != todosKey {
+		notes = append(notes, detailNote{"status", "in progress", ""})
+	}
 	if b := t.BlockedText(d.asOf); b != "" {
 		notes = append(notes, detailNote{"blocked by", strings.TrimPrefix(b, "blocked by "), "\033[" + blockedColour + "m"})
 	}
@@ -591,7 +603,10 @@ func childrenSection(groups []sessions.TreeList, tab string) string {
 		names[g.Name] = true
 	}
 	status := "open"
-	if tab == blockedKey {
+	switch tab {
+	case progressKey:
+		status = "in progress"
+	case blockedKey:
 		status = "blocked"
 	}
 	return fmt.Sprintf("from children · %d %s on %s", total, status, plural(len(names), "session"))
@@ -626,7 +641,7 @@ func (m model) popupListRows(name string, fold bool) []linkItem {
 		if !t.Open() {
 			text = "\033[90m" + text + "\033[0m"
 		}
-		out = append(out, linkItem{url: t.Link, text: lead + blockedTag(t, p.asOf) + text + itemExtras(t, p.asOf), item: p.newListDetail(lead, t, name, entry.source)})
+		out = append(out, linkItem{url: t.Link, text: lead + itemStatusTag(t, p.asOf) + text + itemExtras(t, p.asOf), item: p.newListDetail(lead, t, name, entry.source)})
 	}
 	// Sorted puts open items first, including blocked ones.
 	own := data.own
@@ -655,7 +670,7 @@ func (m model) popupListRows(name string, fold bool) []linkItem {
 			}
 			for _, t := range g.Items {
 				lead := p.itemLead(t)
-				out = append(out, linkItem{url: t.Link, text: lead + blockedTag(t, p.asOf) + t.Text + itemExtras(t, p.asOf), from: g.Name,
+				out = append(out, linkItem{url: t.Link, text: lead + itemStatusTag(t, p.asOf) + t.Text + itemExtras(t, p.asOf), from: g.Name,
 					section: sec, group: who, groupN: len(g.Items), item: p.newListDetail(lead, t, name, sessions.ListOwner{Name: g.Key, ID: g.ID, List: g.List})})
 			}
 		}

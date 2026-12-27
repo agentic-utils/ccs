@@ -354,3 +354,45 @@ func TestListNoticesFollowRename(t *testing.T) {
 		t.Error("the change as kept was altered")
 	}
 }
+
+func TestListToolsInProgress(t *testing.T) {
+	listSetup(t, sessions.Caller{Name: "boss", ID: "id-boss"}, true)
+	if err := sessions.SetParents([]sessions.ParentRec{{Child: "kid", Parent: "boss", ParentID: "id-boss"}}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(name string, args map[string]any, want string, active int) {
+		t.Helper()
+		out, err := listTool(t, name, args)
+		if err != nil || !strings.Contains(out, want) || strings.Count(out, " · in progress") != active {
+			t.Fatalf("%s %v: %q %v, want %q and %d in progress", name, args, out, err, want, active)
+		}
+	}
+	check("list_add", map[string]any{"text": "Prepare", "assignee": "kid"}, "#1", 0)
+	check("list_add", map[string]any{"text": "Write", "in_progress": true}, "#2", 1)
+	check("list_add", map[string]any{"text": "Read", "session": "kid", "in_progress": true}, "#1", 1)
+	check("list_edit", map[string]any{"id": 2, "notes": "part one"}, "has notes", 1)
+	check("list_items", map[string]any{"tree": true}, "2 open", 2)
+	check("list_edit", map[string]any{"id": 2, "in_progress": false}, "Write", 0)
+	check("list_edit", map[string]any{"id": 1, "in_progress": true}, "Prepare", 1)
+	check("list_edit", map[string]any{"id": 1, "blocked_by": []string{"approval"}}, `blocked by "approval"`, 0)
+	if _, err := listTool(t, "list_edit", map[string]any{"id": 1, "in_progress": true}); err == nil {
+		t.Error("started blocked task")
+	}
+	check("list_edit", map[string]any{"id": 1, "blocked_by": []string{}, "in_progress": true}, "Prepare", 1)
+	check("list_done", map[string]any{"id": 1}, "done", 0)
+	check("list_done", map[string]any{"id": 1, "reopen": true}, "Prepare", 0)
+	for _, tool := range listTools {
+		if name := tool["name"]; name == "list_add" || name == "list_edit" {
+			props := tool["inputSchema"].(map[string]any)["properties"].(map[string]any)
+			if p, ok := props["in_progress"].(map[string]any); !ok || p["type"] != "boolean" {
+				t.Errorf("%s lacks in_progress", name)
+			}
+		}
+	}
+	oldCaller := sessions.CallingSession
+	sessions.CallingSession = func() (sessions.Caller, bool) { return sessions.Caller{Name: "kid", ID: "id-kid"}, true }
+	defer func() { sessions.CallingSession = oldCaller }()
+	if _, err := listTool(t, "list_edit", map[string]any{"session": "boss", "id": 1, "in_progress": true}); err == nil {
+		t.Error("assignee edited parent list")
+	}
+}

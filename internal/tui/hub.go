@@ -354,7 +354,10 @@ func (m model) tabLabel(t string) string {
 	case isListTab(t):
 		name := strings.TrimPrefix(t, tabListPrefix)
 		label := strings.TrimPrefix(name, todosKey+":")
-		if name == "done" || name == "blocked" || name == "cancelled" {
+		switch name {
+		case progressKey:
+			label = "in progress"
+		case "done", "blocked", "cancelled", "in-progress":
 			label = "list " + name
 		}
 		return fmt.Sprintf("%s %d", label, m.listTabCount(name))

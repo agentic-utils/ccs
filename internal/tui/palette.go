@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/agentic-utils/ccs/internal/github"
 	"github.com/agentic-utils/ccs/internal/stats"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
@@ -111,6 +112,7 @@ var paletteNames = map[string]struct{ name, words string }{
 // the keys that run it.
 type paletteRow struct {
 	key, what   string
+	action      string // separate recent actions that share a chord on different screens
 	name, words string // its short name, and other words the filter finds it by (paletteNames)
 	help        string // ? help's words for it, when what isn't them: the filter finds it by either
 	seq         []tea.KeyMsg
@@ -181,15 +183,40 @@ func (m model) paletteRows() []paletteRow {
 			rows = append(rows, paletteRow{key: s[0], what: s[1], seq: seq})
 		}
 	}
+	// The PR screen and Needs You use the session chords for different
+	// actions. Share the PR labels from the overview, but keep the direct
+	// keys, descriptions and recent choices specific to this screen.
+	prScreen := m.screenCovers()
 	for i, r := range rows {
 		n := paletteNames[r.key]
-		rows[i].name, rows[i].words = n.name, n.words
+		action := r.key
+		if prScreen {
+			switch {
+			case strings.HasPrefix(r.key, "^X "):
+				n = paletteNames["^O "+r.key]
+				action = "pr " + r.key
+			case r.key == keyTab:
+				n.name, n.words = "conversation or diff", "switch PR view"
+				action = "pr " + r.key
+			case r.key == "^O":
+				n.name, n.words = "session PRs", "pull requests"
+				action = "pr " + r.key
+			case r.key == "^G" && m.needs == nil:
+				n.name, n.words = "close PR screen", "back to sessions"
+				action = "pr " + r.key
+			}
+		}
+		if r.key == "^Y" && m.needs != nil {
+			n.name, n.words = "close Needs You", "back"
+			action = "needs " + r.key
+		}
+		rows[i].name, rows[i].words, rows[i].action = n.name, n.words, action
 	}
 	for _, p := range settingsRows {
 		rows = append(rows, paletteRow{key: "^T C", name: p.name, what: p.tip, words: p.id})
 	}
 	rank := func(r paletteRow) int {
-		if i := slices.Index(m.paletteRecent, r.key); i >= 0 {
+		if i := slices.Index(m.paletteRecent, r.action); i >= 0 {
 			return i
 		}
 		return len(m.paletteRecent)
@@ -295,7 +322,7 @@ func (m model) runPaletteRow(r paletteRow) (tea.Model, tea.Cmd) {
 		m.openPreferences(r.words)
 		return m, nil
 	}
-	m.paletteRecent = append([]string{r.key}, slices.DeleteFunc(slices.Clone(m.paletteRecent), func(k string) bool { return k == r.key })...)
+	m.paletteRecent = append([]string{r.action}, slices.DeleteFunc(slices.Clone(m.paletteRecent), func(k string) bool { return k == r.action })...)
 	if len(m.paletteRecent) > paletteRecentMax {
 		m.paletteRecent = m.paletteRecent[:paletteRecentMax]
 	}
@@ -323,6 +350,12 @@ func (m model) runPaletteRow(r paletteRow) (tea.Model, tea.Cmd) {
 // covers most of a small screen, the selected row with it. On the needs-you
 // screen a PR's rows name it themselves.
 func (m model) paletteOn() string {
+	if m.screenCovers() {
+		if u := m.prRow(); u != "" {
+			return " · on " + github.PRName(u)
+		}
+		return ""
+	}
 	if len(m.filtered) == 0 || m.needs != nil && m.needsNoSession() {
 		return ""
 	}

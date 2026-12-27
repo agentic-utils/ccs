@@ -164,7 +164,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
 - Its rows are `shortcuts()` (the ? help list, so one list and the same conditions) whose key `paletteSeq` can turn into key presses (^X/^T chords, ^R, ^L, ^O, ^F, ^S, ^Z, Ctrl+B, Tab, ⇧Tab, and `historyKeys`' Alt+←→ as a back row and a forward row; movement, typing and menu keys are left out)
 - `paletteNames` gives every action a short name (its row's first column, `paletteNameCols`) and the other words people would type for it (usage: quota, tokens). A new action needs an entry: `TestPaletteNamesEveryAction`
 - `paletteShown` filters by `transcript.QueryMatches` over all of it and the key, name matches first, then those words, then the description
-- `paletteRecent` (memory only, `paletteRecentMax`) puts recently run ones first.
+- `paletteRecent` (memory only, `paletteRecentMax`) puts recently run ones first. On a PR, the palette shows the PR name and uses PR action names, aliases and history for chords that do something else on a session.
 - Enter (`runPaletteRow`) closes it and replays the keys through `Update`, so an action runs exactly as its key does, y/n included
 - the palette has no action code of its own.
 - A row must never act on something the user hasn't seen: one for a PR of the session's (`palettePRs`, ^O ^X M/D/C/O/S) stops at ^O's PRs tab with a row chosen and a note naming the chord to press, since replaying it all acted on whichever PR came first. ^O ^X A (marking) still runs, always in the PRs tab.

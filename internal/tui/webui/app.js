@@ -53,7 +53,15 @@
     else headers["Content-Type"] = type;
     return fetch(base + path, { method: "POST", headers, body: payload, credentials: "same-origin" }).then(async (r) => {
       if (r.status === 409) reloadForBuild("post", "ccs was updated");
-      if (!r.ok) throw new Error((await r.text()).trim() || r.statusText);
+      if (!r.ok) {
+        if (path === "/send" && r.status === 422 && r.headers.get("Content-Type") === "application/json") {
+          const reply = await r.json();
+          const refusal = new Error(reply.error);
+          refusal.draft = reply.draft;
+          throw refusal;
+        }
+        throw new Error((await r.text()).trim() || r.statusText);
+      }
       return r.status === 204 ? null : r.json();
     });
   }
@@ -533,7 +541,12 @@
           box.value = ""; box.classList.remove("bash");
           showErr("");
         }
-      }, showErr).finally(() => pendingSends.delete(submission));
+      }, (err) => {
+        // Only acknowledge the text the server explicitly kept. A stale
+        // tab or focus refusal must never accept another tab's draft.
+        if (typeof err.draft === "string") target.base = err.draft;
+        showErr(err);
+      }).finally(() => pendingSends.delete(submission));
       return;
     }
     if (e.key === "Escape" && waiting) {

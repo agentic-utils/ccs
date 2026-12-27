@@ -178,7 +178,7 @@ func TestWebSendGoesThroughTheBox(t *testing.T) {
 	webSend = func(m tea.Msg) {
 		if sm, ok := m.(webSendMsg); ok {
 			got = sm
-			sm.done <- ""
+			sm.done <- webSendReply{}
 		}
 	}
 	t.Cleanup(func() { webSend = old })
@@ -356,7 +356,7 @@ func TestWebSendKeepsSpacing(t *testing.T) {
 	webSend = func(m tea.Msg) {
 		if sm, ok := m.(webSendMsg); ok {
 			got = sm
-			sm.done <- ""
+			sm.done <- webSendReply{}
 		}
 	}
 	t.Cleanup(func() { webSend = old })
@@ -393,6 +393,9 @@ func TestWebSendDoesNotReplaceNewerDraft(t *testing.T) {
 	if got := <-result; got.text != "new terminal text" || got.sending {
 		t.Fatalf("stale send: draft %q, sending %t", got.text, got.sending)
 	}
+	if strings.Contains(w.Body.String(), "new terminal text") || w.Header().Get("Content-Type") == "application/json" {
+		t.Error("a stale send must not adopt the terminal draft")
+	}
 	// Leaving out the base is not a way to submit unconditionally.
 	if w := webReq(s, "POST", "/p/"+s.token+"/send", `{"id":"live","text":"no base"}`, headers); w.Code != http.StatusBadRequest {
 		t.Fatalf("missing base: HTTP %d", w.Code)
@@ -404,15 +407,51 @@ func TestWebSendDoesNotReplaceNewerDraft(t *testing.T) {
 	if got := <-result; got.text != "" || !got.sending {
 		t.Fatalf("matching send: %+v", got)
 	}
+	m.sending = true
+	w = webReq(s, "POST", "/p/"+s.token+"/send", body, headers)
+	var refused webSendReply
+	if w.Code != http.StatusUnprocessableEntity || w.Header().Get("Content-Type") != "application/json" || json.Unmarshal(w.Body.Bytes(), &refused) != nil || refused.Draft != "updated browser text" || refused.Error == "" {
+		t.Fatalf("refused after saving draft: HTTP %d: %s", w.Code, w.Body)
+	}
+	if got := <-result; got.sending || got.text != refused.Draft {
+		t.Fatalf("refusal: %+v", got)
+	}
+}
+
+func TestWebSendAfterTemporaryRefusal(t *testing.T) {
+	for _, base := range []string{"", "first draft"} {
+		t.Run(base, func(t *testing.T) {
+			m := boxModel(t, "idle", t.TempDir())
+			m.chatInput.SetValue(base)
+			m.sending = true
+			post := func() (string, bool) {
+				reply := make(chan webSendReply, 1)
+				next, cmd, _ := m.updateWeb(webSendMsg{id: "live", text: "second", base: base, done: reply})
+				m = next
+				result := <-reply
+				if result.Draft != "" {
+					base = result.Draft
+				}
+				return result.Error, cmd != nil
+			}
+			if why, submitted := post(); why == "" || why == webDraftConflict || submitted {
+				t.Fatalf("temporary refusal = %q, submitted %v", why, submitted)
+			}
+			m.sending = false
+			if why, submitted := post(); why != "" || !submitted || m.pending["live"] != "second" {
+				t.Fatalf("retry: %q, submitted %v, pending %q", why, submitted, m.pending["live"])
+			}
+		})
+	}
 }
 
 func TestWebSendRefusedWhileSomethingHasTheKeyboard(t *testing.T) {
 	m := chatModel(t)
 	m.helpOpen = true
-	ch := make(chan string, 1)
+	ch := make(chan webSendReply, 1)
 	n, _ := m.Update(webSendMsg{id: "live", text: "hello", done: ch})
 	m = n.(model)
-	if why := <-ch; why == "" {
+	if why := <-ch; why.Error == "" {
 		t.Fatal("an Enter with help open must not be sent")
 	}
 	if !m.helpOpen || m.chatInput.Value() != "" {
@@ -499,7 +538,7 @@ func TestWebSendAfterItsRequestGaveUp(t *testing.T) {
 	m := chatModel(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	ch := make(chan string, 1)
+	ch := make(chan webSendReply, 1)
 	n, _ := m.Update(webSendMsg{ctx: ctx, id: "live", text: "hello", done: ch})
 	if m = n.(model); m.chatInput.Value() != "" || len(ch) != 0 {
 		t.Fatal("a send the page was told failed must not go later")
@@ -1184,10 +1223,11 @@ func TestWebHiddenScreen(t *testing.T) {
 				t.Errorf("needs=%v: %T acted", needs, msg)
 			}
 		}
-		ch := make(chan string, 2)
-		m.updateWeb(webSendMsg{id: "live", text: "hello", done: ch})
+		ch := make(chan string, 1)
+		reply := make(chan webSendReply, 1)
+		m.updateWeb(webSendMsg{id: "live", text: "hello", done: reply})
 		m.updateWeb(webImageMsg{id: "live", path: filepath.Join(t.TempDir(), "fake.png"), done: ch})
-		if <-ch != webBusyNote || <-ch != "!"+webBusyNote {
+		if (<-reply).Error != webBusyNote || <-ch != "!"+webBusyNote {
 			t.Errorf("needs=%v: box accepted input", needs)
 		}
 		for _, k := range []string{"esc", "ctrl+g", "ctrl+y"} {

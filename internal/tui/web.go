@@ -64,7 +64,7 @@ var webIndex = template.Must(template.New("index").Parse(webIndexHTML))
 // webProto is the event stream's protocol: raise it whenever what /events
 // sends, or what the page posts, changes meaning, so a page from before is
 // told to reload rather than misread it.
-const webProto = 5
+const webProto = 6
 
 // webBuild names this ccs's page: its version, protocol and the page's own
 // files. A page sends the build it was loaded with (b on /events, the
@@ -491,7 +491,11 @@ type (
 	webSendMsg struct {
 		ctx            context.Context // the request's: once it gave up, nothing is sent
 		id, text, base string
-		done           chan string // the error, or "" when it went to the message box's Enter
+		done           chan webSendReply
+	}
+	webSendReply struct {
+		Error string `json:"error"`
+		Draft string `json:"draft"` // nonempty only if Enter left the submitted text in this box
 	}
 	webImageMsg struct {
 		ctx      context.Context
@@ -888,11 +892,11 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 			return m, nil, true
 		}
 		if why := m.webBoxRefusal(msg.id); why != "" {
-			msg.done <- why
+			msg.done <- webSendReply{Error: why}
 			return m, nil, true
 		}
 		if msg.base != m.chatInput.Value() {
-			msg.done <- webDraftConflict
+			msg.done <- webSendReply{Error: webDraftConflict}
 			return m, nil, true
 		}
 		m.chatFocus = true
@@ -906,9 +910,15 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 			if why == "" {
 				why = "not sent: it's still in the box"
 			}
-			msg.done <- why
+			// A quick Enter can beat the draft autosave. This draft is
+			// now the base of the next edit even though Enter was refused.
+			reply := webSendReply{Error: why}
+			if after.selectedSession() == msg.id && after.chatInput.Value() == msg.text {
+				reply.Draft = msg.text
+			}
+			msg.done <- reply
 		} else {
-			msg.done <- ""
+			msg.done <- webSendReply{}
 		}
 		return after, cmd, true
 	}
@@ -1455,16 +1465,22 @@ func (s *webServer) postSend(w http.ResponseWriter, r *http.Request) {
 	// paste into it does. Spacing inside the line is kept (a quoted path in
 	// a !command, say).
 	text = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ").Replace(text)
-	ch := make(chan string, 1)
+	ch := make(chan webSendReply, 1)
 	ctx, cancel := context.WithTimeout(r.Context(), webSnapWait)
 	defer cancel()
-	why, err := webAsk(ctx, webSendMsg{ctx: ctx, id: b.ID, text: text, base: *b.Base, done: ch}, ch)
+	reply, err := webAsk(ctx, webSendMsg{ctx: ctx, id: b.ID, text: text, base: *b.Base, done: ch}, ch)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 		return
 	}
-	if why != "" {
-		http.Error(w, why, http.StatusUnprocessableEntity)
+	if reply.Error != "" {
+		if reply.Draft != "" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			json.NewEncoder(w).Encode(reply)
+		} else {
+			http.Error(w, reply.Error, http.StatusUnprocessableEntity)
+		}
 		return
 	}
 	state.LogActivity("web: message box enter in %s", b.ID)

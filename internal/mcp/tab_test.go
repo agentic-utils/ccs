@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -119,7 +120,12 @@ func TestServeDropsAPromptAnsweredInItsTab(t *testing.T) {
 	s := hookServer(t, time.Minute) // liveSessions: s-1 waiting
 	out := runHook(t, askHook)
 	p := waitHeld(t, s)
-	time.Sleep(50 * time.Millisecond) // a scan sees it waiting
+	for deadline := time.Now().Add(3 * time.Second); p.waitAt.Load() == 0; {
+		if time.Now().After(deadline) {
+			t.Fatal("no scan saw the session waiting")
+		}
+		time.Sleep(time.Millisecond)
+	}
 	hookLive.Store(liveFn(func() map[string]sessions.LiveSession { return waitingAt("idle", time.Now()) }))
 	for range 200 {
 		if len(s.hold.List()) == 0 {
@@ -470,5 +476,75 @@ func TestPhoneTabAnswerAtTheSameMoment(t *testing.T) {
 	}
 	if !s.answeredAt("s-1", "").IsZero() {
 		t.Error("recorded a phone answer to a different wait")
+	}
+}
+
+func TestServeStopReconcile(t *testing.T) {
+	s, _ := testServer(t, true, nil)
+	p := &heldPrompt{id: "in flight", at: time.Now(), reply: make(chan hookReply, 1), drop: make(chan struct{})}
+	if err := json.Unmarshal([]byte(askHook), &p.req); err != nil {
+		t.Fatal(err)
+	}
+	s.prompts.add(p)
+	prev, period := liveSessions, reconcilePeriod
+	entered, resume := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	liveSessions = func() map[string]sessions.LiveSession {
+		once.Do(func() { close(entered) })
+		<-resume
+		return waitingAt("waiting", time.Now())
+	}
+	reconcilePeriod = time.Millisecond
+	t.Cleanup(func() { liveSessions, reconcilePeriod = prev, period })
+	stop, err := s.listenHooks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := s.hold.release()
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		close(resume)
+		stop()
+		t.Fatal("no scan")
+	}
+	done := make(chan struct{})
+	go func() { stop(); close(done) }()
+	// Release the hooks promptly, even during a slow scan. Wait for
+	// that scan to stop using the old holder before returning.
+	select {
+	case <-release:
+	case <-time.After(3 * time.Second):
+		close(resume)
+		<-done
+		t.Fatal("handoff blocked on scan")
+	}
+	select {
+	case <-done:
+		t.Error("returned with a scan running")
+	case <-time.After(25 * time.Millisecond):
+	}
+	close(resume)
+	<-done
+	if p.waitAt.Load() != 0 {
+		t.Error("applied the old scan after handing over")
+	}
+}
+
+func TestServeStopIsBoundToOneOwner(t *testing.T) {
+	s, _ := testServer(t, true, nil)
+	stop, err := s.listenHooks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	next, err := s.listenHooks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next()
+	stop()
+	if !s.hold.Owns() {
+		t.Fatal("old cleanup closed the replacement holder")
 	}
 }

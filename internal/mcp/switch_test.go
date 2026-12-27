@@ -33,6 +33,9 @@ func TestSwitchSessionReturnsOnceTheTabIsOpen(t *testing.T) {
 	}()
 	select {
 	case text := <-done:
+		if !strings.Contains(text, "pending") || strings.Contains(text, "moved to it") {
+			t.Errorf("unconfirmed transfer: %q", text)
+		}
 		if !strings.Contains(text, "worker") || !strings.Contains(text, "/dev/ttys043") {
 			t.Errorf("says where the new tab is: %q", text)
 		}

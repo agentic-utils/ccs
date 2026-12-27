@@ -812,7 +812,7 @@ func switchCall(name string, raw json.RawMessage) (string, error) {
 		return r.text, r.err
 	case tty := <-tab:
 		logLater()
-		return fmt.Sprintf("closed %s and opened its new %s tab on %s with the handover brief: list_sessions shows it once it's up, with its parent, children and PR claims moved to it (the outcome goes to ccs's activity log)", name, a.To, tty), nil
+		return fmt.Sprintf("Opened the new tab for %s in %s on %s. The transfer is pending until ccs verifies the session. Check list_sessions and the activity log for the outcome.", name, a.To, tty), nil
 	case <-time.After(sessionCallCap):
 		logLater()
 		return name + " is still switching (a running Claude Code session is writing its handover note first): check with list_sessions in a few minutes (the outcome goes to ccs's activity log)", nil

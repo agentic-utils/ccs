@@ -558,28 +558,36 @@ func SwitchSession(o SwitchOpts) (string, error) {
 		}
 		return "", fmt.Errorf("couldn't start %s in %s: %v. Its brief is in %s; bring the old one back with: %s", o.Name, to.Label, err, filepath.Join(state.LaunchDir(), o.Name, "brief.md"), back)
 	}
-	if lo.Codex && (l.Starting || l.thread == "" || l.PID <= 0) {
-		return "", fmt.Errorf("could not verify the new Codex thread on %s; parent links and claims unchanged", l.TTY)
-	}
+	// The tab can still be waiting on trust. A name alone is not a
+	// handover target. Only Claude has a session file for this PID.
 	newID := l.thread
-	if newID == "" && l.PID > 0 {
-		if f, err := ReadSessionFile(l.PID); err == nil {
-			newID = f.SessionID
+	if !lo.Codex && !lo.Agy {
+		newID = ""
+		if !l.Starting && l.PID > 0 {
+			if f, err := ReadSessionFile(l.PID); err == nil && f.Name == o.Name {
+				newID = f.SessionID
+			}
 		}
+	}
+	if l.Starting || l.PID <= 0 || newID == "" || newID == src.id {
+		why := fmt.Sprintf("could not verify the new %s session on %s. Parent links and claims unchanged.", to.Label, l.TTY)
+		if l.Starting {
+			why += " " + l.Text(o.Name)
+		}
+		state.LogActivity("switch %s: %s", o.Name, why)
+		return "", fmt.Errorf("%s Check the new tab before adopting children and claiming PRs by hand.", why)
 	}
 	children := retarget(o.Name, src.id, newID, to)
 	var claims []string
-	if !l.Starting {
-		if MoveClaims != nil {
-			moved, err := MoveClaims(src.id, o.Name)
-			if err != nil {
-				state.LogActivity("switch %s: couldn't move its PR claims: %v", o.Name, err)
-			}
-			claims = append(claims, moved...)
+	if MoveClaims != nil {
+		moved, err := MoveClaims(src.id, o.Name)
+		if err != nil {
+			state.LogActivity("switch %s: couldn't move its PR claims: %v", o.Name, err)
 		}
-		if ClaimUnowned != nil {
-			claims = append(claims, ClaimUnowned(open, o.Name)...)
-		}
+		claims = append(claims, moved...)
+	}
+	if ClaimUnowned != nil {
+		claims = append(claims, ClaimUnowned(open, o.Name)...)
 	}
 	state.LogActivity("switch %s: %s to %s (%s); children %v, claims %v", o.Name, from.Label, to.Label, l.Text(o.Name), children, claims)
 	var b strings.Builder
@@ -588,9 +596,6 @@ func SwitchSession(o SwitchOpts) (string, error) {
 		b.WriteString("\nold session: " + closed)
 	} else {
 		b.WriteString("\nold session: wasn't running, left as it was")
-	}
-	if l.Starting {
-		b.WriteString("\nits PR claims move once it's up: run ccs claim from it")
 	}
 	fmt.Fprintf(&b, "\nmoved to it: %d PR claim(s), %d child session(s); its brief: %s", len(claims), len(children), filepath.Join(state.LaunchDir(), o.Name, "brief.md"))
 	return b.String(), nil

@@ -3547,8 +3547,39 @@ func commandPrefix(text string) bool {
 // probably waiting on an approval (GuessApproval), which typed keys could
 // answer.
 func DeliverCodexMessage(pid int, id, name, text string, verified bool) (string, error) {
-	if verified && pid > 0 && !commandPrefix(text) && !hasControlRune(text) && !codexNeedsQueue(id) {
-		where, err := TypeKeys(pid, text, true)
+	return DeliverCodexTo(LiveSession{PID: pid, Unverified: !verified}, id, name, text)
+}
+
+// DeliverCodexTo also knows when the selected process started. An
+// uncertain terminal falls back to the queue addressed by thread ID.
+// An observed replacement returns the draft instead.
+func DeliverCodexTo(target LiveSession, id, name, text string) (string, error) {
+	if !target.Unverified && target.PID > 0 && !commandPrefix(text) && !hasControlRune(text) && !codexNeedsQueue(id) {
+		check := func() error {
+			proc.Fresh()
+			CodexLiveCache.Lock()
+			CodexLiveCache.Out = nil
+			CodexLiveCache.Unlock()
+			live := LiveCodexSessions()
+			current, ok := live[id]
+			if !ok {
+				for _, other := range live {
+					if other.PID == target.PID || slices.Contains(other.Copies, target.PID) {
+						return fmt.Errorf("%w: the Codex thread changed", ErrUnsent)
+					}
+				}
+				return ErrNoTerminal
+			}
+			if current.PID != target.PID || len(current.Copies) > 0 || target.Start != "" && current.Start != "" && current.Start != target.Start {
+				return fmt.Errorf("%w: the Codex process changed or has another copy", ErrUnsent)
+			}
+			if !current.Codex || current.Unverified || current.Start == "" || codexQueueOnly(current.Stat) {
+				return ErrNoTerminal
+			}
+			target.Start = current.Start
+			return nil
+		}
+		where, err := typeKeys(target.PID, text, true, check)
 		switch {
 		case where != "" && err == nil:
 			return "✓ Typed into " + name + "'s " + where + " (as you)", nil
@@ -3587,7 +3618,7 @@ const CodexQueueUnconfirmed = "⚠ Queue unconfirmed · check Codex tab before r
 
 // DeliverCodex sends text to a live Codex session via codex queue.
 func DeliverCodex(id, name, text string) (string, error) {
-	if err := CodexQueue(id, text); err != nil {
+	if err := queueDirectInput(id, text); err != nil {
 		if errors.Is(err, proc.ErrTimedOut) {
 			return CodexQueueUnconfirmed, fmt.Errorf("%w: %w", ErrQueueUnconfirmed, err)
 		}

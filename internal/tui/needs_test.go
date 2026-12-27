@@ -543,8 +543,9 @@ func TestWebNeedsCloseFocus(t *testing.T) {
 			if !m.needsSession() || m.screenSel() != "asked1" {
 				t.Fatal("expected the asked session")
 			}
+			sw := &switchPrompt{id: "asked1", name: "asked1", agents: []sessions.Agent{{ID: "codex", Label: "Codex"}, {ID: "agy", Label: "agy"}}}
 			if strings.HasPrefix(mode, "switch ") {
-				m.confirmSwitch = &switchPrompt{}
+				m.confirmSwitch = sw
 			}
 			req := webSnapReq{force: true, topCols: 165, listCols: 48, paneCols: 115, rows: 40}
 			frame := m.webSnapshot(req)
@@ -573,7 +574,7 @@ func TestWebNeedsCloseFocus(t *testing.T) {
 			case "handover":
 				m.confirmHandover = "asked1"
 			case "switch":
-				m.confirmSwitch = &switchPrompt{}
+				m.confirmSwitch = sw
 			case "switch choice":
 				m.confirmSwitch.idx++
 			case "switch force":

@@ -12,7 +12,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/decisions"
-	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/stats"
 	"github.com/agentic-utils/ccs/internal/transcript"
@@ -39,15 +38,7 @@ type backDoneMsg struct {
 }
 
 // deliverBack sends as the message box does, as the user; stubbed in tests.
-var deliverBack = func(kind string, pid int, id, name, text string, verified bool) (string, error) {
-	switch kind {
-	case transcript.KindCodex:
-		return sessions.DeliverCodexMessage(pid, id, name, text, verified)
-	case transcript.KindAgy:
-		return sessions.DeliverAgy(pid, id, name, text, verified)
-	}
-	return deliverMessage(pid, id, name, text, verified)
-}
+var deliverBack = deliverTo
 
 // startBack opens the popup on d, or says why it can't.
 func (m *model) startBack(d decisions.Decision) string {
@@ -179,7 +170,7 @@ func (m *model) sendItBack() tea.Cmd {
 	if !own {
 		to.Session = name
 	}
-	pid, verified := m.livePIDs[id], !m.unverified[id]
+	target := m.messageTarget(id)
 	m.beginSend(id, conv.Kind, wire)
 	b.sending = true
 	stats.Record("tui.decision_back", stats.Key)
@@ -192,7 +183,7 @@ func (m *model) sendItBack() tea.Cmd {
 				msg = done
 			}
 		}()
-		if done.note, done.err = deliverBack(conv.Kind, pid, id, name, wire, verified); done.err == nil {
+		if done.note, done.err = deliverBack(conv.Kind, target, id, name, wire); done.err == nil {
 			done.saveErr = decisions.SendBack(d, to, words, time.Now())
 		}
 		return done

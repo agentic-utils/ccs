@@ -251,12 +251,28 @@ var ErrNotCleared = fmt.Errorf("%w: couldn't clear its input box first", ErrUnse
 // for the user. A clear that finds no terminal is ErrNoTerminal; any other
 // clear failure is ErrNotCleared (an ErrUnsent), with nothing typed.
 func TypeCleared(t Terminal, text string) error {
+	return typeCleared(t, text, nil)
+}
+
+// A terminal can move to another Codex thread while it is being
+// located or during the pause after clearing the input.
+func typeCleared(t Terminal, text string, check func() error) error {
+	if check != nil {
+		if err := check(); err != nil {
+			return err
+		}
+	}
 	if err := ClearInput(t); errors.Is(err, ErrNoTerminal) {
 		return err
 	} else if err != nil {
 		return fmt.Errorf("%w (%v)", ErrNotCleared, err)
 	}
 	time.Sleep(ClearDelay)
+	if check != nil {
+		if err := check(); err != nil {
+			return err
+		}
+	}
 	return SendKeys(t, text, true)
 }
 
@@ -266,6 +282,10 @@ func TypeCleared(t Terminal, text string) error {
 // it is (a digit alone picks a question menu's option). where names what it
 // used ("" if nothing found it).
 func TypeKeys(pid int, text string, enter bool) (where string, err error) {
+	return typeKeys(pid, text, enter, nil)
+}
+
+func typeKeys(pid int, text string, enter bool, check func() error) (where string, err error) {
 	if strings.ContainsFunc(text, func(r rune) bool { return r < 0x20 || r == 0x7f || r == utf8.RuneError }) {
 		return "terminal", errors.New("the message contains control characters")
 	}
@@ -275,7 +295,7 @@ func TypeKeys(pid int, text string, enter bool) (where string, err error) {
 	}
 	send := func() error { return SendKeys(t, text, false) }
 	if enter {
-		send = func() error { return TypeCleared(t, text) }
+		send = func() error { return typeCleared(t, text, check) }
 	}
 	if err := send(); errors.Is(err, ErrNoTerminal) {
 		return "", nil

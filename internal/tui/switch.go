@@ -69,27 +69,35 @@ func switchTargets(conv transcript.Conversation) []sessions.Agent {
 
 // switchRefusal is why ^X A can't switch conv, "" when it can.
 func (m model) switchRefusal(conv transcript.Conversation) string {
+	_, why := m.switchOptions(conv)
+	return why
+}
+
+// Use the same installed agents for the check and the question.
+func (m model) switchOptions(conv transcript.Conversation) ([]sessions.Agent, string) {
 	switch {
 	case conv.Kind == transcript.KindSubagent:
-		return switchHint + " switches a session, not a subagent"
+		return nil, switchHint + " switches a session, not a subagent"
 	case !sessions.CanOpenTabs():
-		return switchHint + " opens a tab in iTerm or tmux, and this is neither"
-	case len(switchTargets(conv)) == 0:
-		return "No other agent is installed to switch " + m.sessionName(conv) + " to"
+		return nil, switchHint + " opens a tab in iTerm or tmux, and this is neither"
+	}
+	agents := switchTargets(conv)
+	if len(agents) == 0 {
+		return nil, "No other agent is installed to switch " + m.sessionName(conv) + " to"
 	}
 	id := conv.SessionID
 	if m.live[id] {
 		if _, bg := m.bg[id]; bg {
-			return switchHint + " can't switch a background session: stop it first"
+			return nil, switchHint + " can't switch a background session: stop it first"
 		}
 		if _, ok := m.livePIDs[id]; !ok || m.hostedApp(id) != "" {
-			return switchHint + " switches a session in a terminal tab, or one that isn't running; this one runs in an app"
+			return nil, switchHint + " switches a session in a terminal tab, or one that isn't running; this one runs in an app"
 		}
 		if name := m.switchName(conv); sessions.SwitchName(name) != name {
-			return switchHint + " needs a session name of letters, digits, '.', '_' and '-'; " + name + " isn't one"
+			return nil, switchHint + " needs a session name of letters, digits, '.', '_' and '-'; " + name + " isn't one"
 		}
 	}
-	return ""
+	return agents, ""
 }
 
 // switchKeyPressed is ^X A: ask which agent, and whether to.
@@ -97,11 +105,12 @@ func (m model) switchKeyPressed() (tea.Model, tea.Cmd) {
 	stats.Record("tui.switch", stats.Key)
 	m.helpOpen = false
 	conv := m.filtered[m.cursor].conv
-	if why := m.switchRefusal(conv); why != "" {
+	agents, why := m.switchOptions(conv)
+	if why != "" {
 		m.errorMsg = why
 		return m, nil
 	}
-	p := &switchPrompt{id: conv.SessionID, name: m.switchName(conv), agents: switchTargets(conv)}
+	p := &switchPrompt{id: conv.SessionID, name: m.switchName(conv), agents: agents}
 	if conv.Kind != "" && m.live[conv.SessionID] {
 		st := m.chatStatus[conv.SessionID].Status
 		p.force = st == "busy" || st == "waiting"
@@ -149,18 +158,24 @@ func (m model) switchLine() string {
 	for i, a := range p.agents {
 		label := "\033[90m" + a.Label + "\033[0m"
 		if i == p.idx {
-			label = "\033[1;4m" + a.Label + "\033[0m"
+			label = "\033[1;4m[" + a.Label + "]\033[0m"
 		}
 		parts[i] = agentGlyph(a.ID) + " " + label
 	}
 	what, colour := fmt.Sprintf("Switch %q to another agent? It closes this session; the new one gets a brief, not its memory.", transcript.Truncate(p.name, 40)), "214" // Amber
 	if p.force {
-		what, colour = fmt.Sprintf("%q is mid-turn: switch it anyway, stopping it where it is? The new one gets a brief, not its memory.", transcript.Truncate(p.name, 40)), "196" // Red
+		what, colour = fmt.Sprintf("Stop turn in %q? Switching mid-turn gives the new agent a brief.", transcript.Truncate(p.name, 40)), "196" // Red
 	}
 	keys := []string{"y", "switch", "n/" + keyEsc, "cancel"}
 	if len(p.agents) > 1 {
 		keys = append([]string{"←/→", "agent"}, keys...)
 	}
 	keysText := strings.Join(parts, "   ") + "  \033[90m" + hints(keys...)
-	return m.questionRow(lipgloss.Color(colour), what, keysText, keysText)
+	// Always keep the consequence and selected agent visible, including
+	// when the terminal strips colour and underlining.
+	short := "[" + p.agents[p.idx].Label + "]  " + hints("y", "switch", keyEsc, "no")
+	if len(p.agents) > 1 && m.width >= 44 {
+		short = "←→ " + short
+	}
+	return m.questionRow(lipgloss.Color(colour), what, keysText, short)
 }

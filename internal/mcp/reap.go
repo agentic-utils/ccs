@@ -231,6 +231,11 @@ func reapStartBlock(r TriageRow, c reapContext, after time.Duration) string {
 	if why := c.handoverDelay(r); why != "" {
 		return why
 	}
+	if r.Kind == transcript.KindCodex && r.Session != "" {
+		if err := sessions.CheckCodexInputs(r.Session); err != nil {
+			return err.Error()
+		}
+	}
 	// Read one snapshot per scan, only for otherwise eligible sessions.
 	// The close itself still checks a fresh copy before sending or stopping.
 	if c.inbox != nil && r.Session != "" {

@@ -371,10 +371,16 @@ func (m *model) syncNeeds() {
 	at, moved := find(s.sel), false
 	switch {
 	case at >= 0:
-	case was < 0: // an empty screen: its first arrival, if there is one
-		if len(rows) > 0 {
-			at, moved = 0, true
+	case was < 0:
+		// Only a visible arrival moves the cursor. Selecting a hidden row
+		// every refresh would keep dropping Esc on an empty filter.
+		s.rows = rows
+		shown := m.screenRows()
+		if len(shown) == 0 {
+			s.movedAt = time.Time{}
+			return
 		}
+		at, moved = find(shown[0].key), true
 	case m.needsHold(s.rows[was]):
 		r := s.rows[was]
 		r.done = true

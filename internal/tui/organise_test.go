@@ -23,6 +23,7 @@ func TestDoneUntilSeen(t *testing.T) {
 	m := initialModel(buildItems(convs), "", nil)
 	m.width, m.height = 140, 30
 	m.marks = &sessionMarks{Since: now.Add(-time.Hour), Seen: map[string]time.Time{}}
+	seedMarks(t, m.marks)
 	m.live = map[string]bool{"old": true, "new": true}
 	m.chatStatus = map[string]sessions.SessionStat{"old": {Status: "idle"}, "new": {Status: "idle"}}
 	m.blurred = true // not looking yet
@@ -62,6 +63,7 @@ func TestDoneUntilSeen(t *testing.T) {
 }
 
 func TestMarksFirstRunAndPrune(t *testing.T) {
+	isolateMarks(t)
 	os.Remove(state.MarksPath)
 	s := loadMarks()
 	if s.Since.IsZero() || time.Since(s.Since) > time.Minute {
@@ -88,6 +90,7 @@ func TestPinnedSectionKeepsOrder(t *testing.T) {
 	m := initialModel(buildItems(convs), "", nil)
 	m.width, m.height = 140, 30
 	m.marks = &sessionMarks{Since: now, Seen: map[string]time.Time{}}
+	seedMarks(t, m.marks)
 	m.live = map[string]bool{"a": true}
 	m.chatStatus = map[string]sessions.SessionStat{"a": {Status: "waiting"}}
 	m.sortList()
@@ -127,6 +130,7 @@ func TestPinnedSectionKeepsOrder(t *testing.T) {
 // settled entries are ignored, the rest is kept, and the next save drops
 // them. Such a session lists with the rest, with no section of its own.
 func TestOldMarksWithSnoozeLoad(t *testing.T) {
+	isolateMarks(t)
 	now := time.Now().UTC()
 	old := `{"since":"2026-01-01T00:00:00Z","seen":{"s":"` + now.Format(time.RFC3339) + `"},"pinned":["p"],` +
 		`"snoozed":{"s":"` + now.Add(time.Hour).Format(time.RFC3339) + `"},"settled":{"o":"` + now.Format(time.RFC3339) + `"}}`
@@ -216,6 +220,7 @@ func TestMovePinSkipsGapsInTheList(t *testing.T) {
 	m := initialModel(buildItems(convs), "", nil)
 	m.width, m.height = 120, 30
 	m.marks = &sessionMarks{Pinned: []string{"gone", "one", "missing", "two", "unloaded"}}
+	seedMarks(t, m.marks)
 	m.sortList()
 	m.stayOn("two")
 	check := func(want, first string) {

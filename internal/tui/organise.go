@@ -2,6 +2,8 @@ package tui
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -20,30 +22,75 @@ type sessionMarks struct {
 	// on load and gone on the next save.
 }
 
-// loadMarks reads them; with no file, everything so far counts as seen.
+// loadMarks reads them. When two windows start together only the first
+// one sets the boundary between old and new sessions.
 func loadMarks() *sessionMarks {
 	s := &sessionMarks{}
-	state.ReadRecord(state.MarksPath, s) // unreadable: save then leaves the file alone
+	err := state.ReadRecord(state.MarksPath, s)
 	if s.Since.IsZero() {
 		s.Since = time.Now()
-		s.save()
+		if !state.Unreadable(err) {
+			if _, err := s.edit(func(*sessionMarks) bool { return false }); err != nil {
+				state.LogActivity("initial session marks: %v", err)
+			}
+		}
 	}
+	s.trimSeen()
+	return s
+}
+
+func (s *sessionMarks) trimSeen() {
 	if s.Seen == nil {
 		s.Seen = map[string]time.Time{}
 	}
-	for id, t := range s.Seen { // older than any session the list shows
+	for id, t := range s.Seen {
 		if time.Since(t) > 365*24*time.Hour {
 			delete(s.Seen, id)
 		}
 	}
-	return s
 }
 
-// save writes them atomically. A failure only means a session may show as
-// done again after a restart, so it's only logged.
-func (s *sessionMarks) save() {
-	data, _ := json.Marshal(s)
-	state.ReplaceRecord(state.MarksPath, data, &sessionMarks{})
+// edit re-reads under the record lock. Only the requested change belongs
+// to this window. In particular a read marker must never replace pins.
+func (s *sessionMarks) edit(change func(*sessionMarks) bool) (bool, error) {
+	path := state.MarksPath
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return false, err
+	}
+	unlock, err := state.LockRecord(path + ".lock")
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	var fresh sessionMarks
+	if err := state.ReadRecord(path, &fresh); state.Unreadable(err) {
+		return false, err
+	}
+	first := fresh.Since.IsZero()
+	if first {
+		fresh.Since = s.Since
+		if fresh.Since.IsZero() {
+			fresh.Since = time.Now()
+		}
+	}
+	fresh.trimSeen()
+	changed := change(&fresh)
+	if changed || first {
+		if err := fresh.save(); err != nil {
+			return false, err
+		}
+	}
+	*s = fresh
+	return changed, nil
+}
+
+// save writes the compact format while edit holds the lock.
+func (s *sessionMarks) save() error {
+	data, err := json.Marshal(s)
+	if err != nil {
+		return err
+	}
+	return state.ReplaceRecord(state.MarksPath, data, &sessionMarks{})
 }
 
 // unseen: c's last message came after you last looked at it in ccs (or
@@ -82,6 +129,7 @@ func (m *model) noteSeen() (folds bool) {
 	}
 	if m.viewing != "" && m.viewing != sel {
 		m.markSeen(m.viewing)
+		sel = m.selectedSession()
 		folds = slices.ContainsFunc(m.filtered, func(it listItem) bool {
 			return it.conv.SessionID == m.viewing && !m.live[it.conv.SessionID] && justClosed(it.conv)
 		})
@@ -102,8 +150,23 @@ func (m *model) noteSeen() (folds bool) {
 // markSeen records that you've looked at session id now.
 func (m *model) markSeen(id string) {
 	if m.marks != nil && !isLaunchID(id) { // a launch row isn't a session to remember
-		m.marks.Seen[id] = time.Now()
-		m.marks.save()
+		pins := m.marks.Pinned
+		at := time.Now()
+		_, err := m.marks.edit(func(s *sessionMarks) bool {
+			if !at.After(s.Seen[id]) {
+				return false
+			}
+			s.Seen[id] = at
+			return true
+		})
+		if err != nil {
+			state.LogActivity("mark session seen: %v", err)
+		} else if !slices.Equal(pins, m.marks.Pinned) {
+			// A navigation key can skip the usual sort. Visible neighbours
+			// must still agree with the order used by the next Alt+arrow.
+			m.refilterState()
+			m.sortList()
+		}
 	}
 }
 
@@ -123,29 +186,24 @@ func (m *model) togglePin() {
 		return
 	}
 	id := m.filtered[m.cursor].conv.SessionID
-	before, from := slices.Clone(m.marks.Pinned), m.drawnParent()
-	i := m.pinIndex(id)
-	switch {
-	case i >= 0:
-		m.marks.Pinned = slices.Delete(m.marks.Pinned, i, i+1)
-	case id == m.orchID:
+	from, i := m.drawnParent(), m.pinIndex(id)
+	if i < 0 && id == m.orchID {
 		m.note("the orchestrator always comes first: nothing to pin")
 		return
-	default:
-		m.marks.Pinned = append(m.marks.Pinned, id)
 	}
-	m.marks.save()
-	m.sortList()
-	m.stayOn(id)
+	undo, changed, _ := m.editPins(pinEdit{id: id, pin: i < 0})
+	if !changed {
+		return
+	}
 	if i >= 0 {
 		where := ", back in its usual place"
 		if p := m.drawnParent(); p != "" {
 			where += " under " + p
 		}
-		m.pinsChanged(before, "unpinned it", where)
+		m.pinsChanged(undo, "unpinned it", where)
 		return
 	}
-	m.pinsChanged(before, "pinned it", ", "+m.pinnedPlace(from))
+	m.pinsChanged(undo, "pinned it", ", "+m.pinnedPlace(from))
 }
 
 // stayOn puts the cursor back on session id after a sort that folded it
@@ -261,11 +319,76 @@ func (m *model) movePin(by int) {
 		m.note("no pinned session " + map[int]string{-1: "above", 1: "below"}[by] + " it" + m.pinsWhere())
 		return
 	}
-	before := slices.Clone(m.marks.Pinned)
+	lo, hi := min(i, j), max(i, j)
 	p := m.marks.Pinned
-	p[i], p[j] = p[j], p[i]
-	m.marks.save()
+	undo, changed, _ := m.editPins(pinEdit{id: p[lo], swap: p[hi], between: slices.Clone(p[lo+1 : hi])})
+	if !changed {
+		return
+	}
+	m.pinsChanged(undo, map[int]string{-1: "moved it up", 1: "moved it down"}[by], "")
+}
+
+// A move names the earlier and later pin as displayed, not two indexes
+// into a file that may have changed. An unpin remembers its neighbours.
+type pinEdit struct {
+	id, swap string
+	pin      bool
+	restore  []string
+	between  []string // untouched pins hidden between two visible neighbours
+}
+
+func (e pinEdit) apply(p []string) ([]string, pinEdit, bool) {
+	i := slices.Index(p, e.id)
+	switch {
+	case e.swap != "":
+		j := slices.Index(p, e.swap)
+		if i >= 0 && j > i && slices.Equal(p[i+1:j], e.between) {
+			p[i], p[j] = p[j], p[i]
+			return p, pinEdit{id: e.swap, swap: e.id, between: e.between}, true
+		}
+	case e.pin && i < 0:
+		at := len(p)
+		if k := slices.Index(e.restore, e.id); k >= 0 {
+			// Prefer the first surviving successor, else the nearest
+			// predecessor. Never rearrange any of the other pins.
+			for _, prior := range e.restore[:k] {
+				if n := slices.Index(p, prior); n >= 0 {
+					at = n + 1
+				}
+			}
+			for _, next := range e.restore[k+1:] {
+				if n := slices.Index(p, next); n >= 0 {
+					at = n
+					break
+				}
+			}
+		}
+		return slices.Insert(p, at, e.id), pinEdit{id: e.id}, true
+	case !e.pin && i >= 0:
+		undo := pinEdit{id: e.id, pin: true, restore: slices.Clone(p)}
+		return slices.Delete(p, i, i+1), undo, true
+	}
+	return p, pinEdit{}, false
+}
+
+func (m *model) editPins(edit pinEdit) (pinEdit, bool, error) {
+	var undo pinEdit
+	changed, err := m.marks.edit(func(s *sessionMarks) bool {
+		var ok bool
+		s.Pinned, undo, ok = edit.apply(s.Pinned)
+		return ok
+	})
+	if err != nil {
+		state.LogActivity("change pins: %v", err)
+		m.errorMsg = "Could not save pins: " + err.Error()
+		return pinEdit{}, false, err
+	}
+	sel := m.selectedSession()
+	m.refilterState()
 	m.sortList()
-	m.stayOn(id)
-	m.pinsChanged(before, map[int]string{-1: "moved it up", 1: "moved it down"}[by], "")
+	m.stayOn(sel)
+	if !changed {
+		m.note("pins changed in another window · list refreshed")
+	}
+	return undo, changed, nil
 }

@@ -1,0 +1,187 @@
+package tui
+
+import (
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/agentic-utils/ccs/internal/sessions"
+	"github.com/agentic-utils/ccs/internal/transcript"
+)
+
+func TestCodexSuccessiveSends(t *testing.T) {
+	const id = "live"
+	for _, mode := range []string{"different", "same", "reverse", "same raw", "two at once", "refused", "unconfirmed", "suffix"} {
+		t.Run(mode, func(t *testing.T) {
+			m := moveTo(t, chatModel(t), id)
+			i, _ := m.itemAt(id)
+			c := &m.items[i].conv
+			c.Kind = transcript.KindCodex
+			send := func(text, note string, err error) {
+				m.beginSend(id, c.Kind, text)
+				n, _ := m.Update(sendDoneMsg{id: id, text: text, note: note, err: err})
+				m = n.(model)
+			}
+			line := func(w int) string { return strip2(strings.Join(m.statusLines(*c, w), " ")) }
+			const queued = "✓ Queued for demo with codex queue"
+			a, b := "do not go", "go"
+			switch mode {
+			case "same", "same raw", "two at once":
+				a = b
+			}
+			send(a, queued, nil)
+			switch mode {
+			case "refused":
+				send(b, "✗ Could not queue", sessions.ErrUnsent)
+			case "unconfirmed":
+				send(b, sessions.CodexQueueUnconfirmed, sessions.ErrQueueUnconfirmed)
+			case "suffix":
+				send(b, "✓ Typed into demo", nil)
+			default:
+				send(b, queued, nil)
+			}
+			for _, width := range []int{47, 128} {
+				v := line(width)
+				if mode == "refused" {
+					if m.chatInput.Value() != b || !strings.Contains(v, "Could not queue") || !strings.Contains(v, "pending") {
+						t.Errorf("refusal lost the earlier send or draft: %q draft %q", v, m.chatInput.Value())
+					}
+				} else if !strings.Contains(v, "2 ") || strings.Contains(v, "✗") {
+					t.Errorf("both sends missing at %d: %q", width, v)
+				}
+				if mode == "unconfirmed" && !strings.Contains(v, "unconfirmed") {
+					t.Errorf("no warning: %q", v)
+				}
+			}
+			ts := time.Now().UTC().Format(time.RFC3339Nano)
+			var raw strings.Builder
+			raw.WriteString("{\"type\":\"session_meta\",\"payload\":{\"id\":\"live\",\"cwd\":\"/work\"}}\n")
+			path := t.TempDir() + "/rollout.jsonl"
+			land := func(messages ...string) {
+				for _, text := range messages {
+					if mode == "same raw" || mode == "two at once" {
+						fmt.Fprintf(&raw, `{"timestamp":%q,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":%q}]}}`+"\n", ts, text)
+						if err := os.WriteFile(path, []byte(raw.String()), 0600); err != nil {
+							t.Fatal(err)
+						}
+						conv, err := transcript.ParseCodexFile(path, time.Time{}, 0)
+						if err != nil || conv == nil {
+							t.Fatal("parse", err)
+						}
+						*c = *conv
+					} else {
+						c.Messages = append(c.Messages, transcript.Message{Role: "user", Text: text, Ts: ts})
+					}
+				}
+				m.checkDelivered(id)
+			}
+			if mode == "two at once" {
+				land(a, b)
+			} else {
+				if mode == "reverse" {
+					a, b = b, a
+				}
+				land(a)
+				m.checkDelivered(id)
+				if mode == "refused" {
+					if m.pending[id] != "" || m.chatInput.Value() != b || !strings.Contains(line(128), "Could not queue") {
+						t.Errorf("earlier receipt hid refusal: %q", line(128))
+					}
+					return
+				}
+				if m.pending[id] != b || strings.Contains(line(128), "Delivered") || strings.Contains(line(128), "Arrived") {
+					t.Errorf("one input confirmed both or the wrong send: pending %q, line %q", m.pending[id], line(128))
+				}
+				land(b)
+			}
+			if m.pending[id] != "" || !strings.Contains(m.sendNote[id], "Delivered") {
+				t.Errorf("missing final receipt: pending %q status %q", m.pending[id], line(128))
+			}
+		})
+	}
+}
+
+func TestCodexCommandPreservesPendingReceipt(t *testing.T) {
+	const id = "live"
+	m := moveTo(t, chatModel(t), id)
+	i, _ := m.itemAt(id)
+	c := &m.items[i].conv
+	c.Kind = transcript.KindCodex
+	m.beginSend(id, c.Kind, "first")
+	next, _ := m.Update(sendDoneMsg{id: id, text: "first", note: sessions.CodexQueueUnconfirmed, err: sessions.ErrQueueUnconfirmed})
+	m = next.(model)
+	next, _ = m.Update(sendDoneMsg{id: id, note: "✗ Command timed out", err: fmt.Errorf("timeout")})
+	m = next.(model)
+	line := func() string {
+		return strings.Join(strings.Fields(strip2(strings.Join(m.statusLines(*c, 47), " "))), " ")
+	}
+	if v := line(); !strings.Contains(v, "unconfirmed") || !strings.Contains(v, "Command timed out") {
+		t.Errorf("command hid delivery warning: %q", v)
+	}
+	c.Messages = append(c.Messages, transcript.Message{Role: "user", Text: "first", Ts: time.Now().UTC().Format(time.RFC3339Nano)})
+	m.checkDelivered(id)
+	if m.pending[id] != "" || !strings.Contains(line(), "Command timed out") {
+		t.Errorf("late receipt replaced command feedback: %q", line())
+	}
+}
+
+func TestCodexQueuedAfterCommandNoteClears(t *testing.T) {
+	const id = "live"
+	m := moveTo(t, chatModel(t), id)
+	i, _ := m.itemAt(id)
+	c := &m.items[i].conv
+	c.Kind = transcript.KindCodex
+	m.beginSend(id, c.Kind, "first")
+	next, _ := m.Update(sendDoneMsg{id: id, text: "first", note: "✓ Queued for demo with codex queue"})
+	m = next.(model)
+	delete(m.sendNote, id) // the slash command was edited, dropping its refusal
+	if v := strip2(strings.Join(m.statusLines(*c, 80), " ")); !strings.Contains(v, "queued") {
+		t.Errorf("missing original queue status: %q", v)
+	}
+}
+
+func TestCodexPairedInputsDoNotDrainTwoSends(t *testing.T) {
+	const id, wire = "live", "repeat"
+	m := moveTo(t, chatModel(t), id)
+	i, _ := m.itemAt(id)
+	c := &m.items[i].conv
+	c.Kind = transcript.KindCodex
+	path := t.TempDir() + "/rollout.jsonl"
+	var log strings.Builder
+	log.WriteString(`{"type":"session_meta","payload":{"id":"live","cwd":"/work"}}` + "\n")
+	log.WriteString(`{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hello"}]}}` + "\n")
+	read := func() {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(log.String()), 0600); err != nil {
+			t.Fatal(err)
+		}
+		v, err := transcript.ParseCodexFile(path, time.Time{}, 0)
+		if v == nil || err != nil {
+			t.Fatal("parse", err)
+		}
+		*c = *v
+		m.checkDelivered(id)
+	}
+	read()
+	for range 2 {
+		m.beginSend(id, c.Kind, wire)
+		n, _ := m.Update(sendDoneMsg{id: id, note: "✓ Queued for demo with codex queue", text: wire})
+		m = n.(model)
+	}
+	stamp := m.codexPending[id][1].since.Format(time.RFC3339Nano)
+	event := fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"user_message","message":%q}}`+"\n", stamp, wire)
+	response := fmt.Sprintf(`{"timestamp":%q,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":%q}]}}`+"\n", stamp, wire)
+	for i, line := range []string{event, response, response, event} {
+		log.WriteString(line)
+		read()
+		want := 0
+		if i < 2 {
+			want = 1
+		}
+		if n := len(m.codexPending[id]); n != want {
+			t.Fatalf("after record %d: %d pending, want %d", i+1, n, want)
+		}
+	}
+}

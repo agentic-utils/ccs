@@ -76,6 +76,12 @@ func (c Conversation) CodexInputMark() CodexInputMark {
 // different rollout replaces this one the same timestamp is ambiguous.
 // available is false for a conversation built only from display rows.
 func (m *CodexInputMark) Matches(c Conversation, since time.Time, wire string) (found, available bool) {
+	return m.MatchOnce(c, since, wire, nil)
+}
+
+// MatchOnce consumes at most one matching record. Call it oldest send first
+// with the same used set for every outstanding attempt in a single read.
+func (m *CodexInputMark) MatchOnce(c Conversation, since time.Time, wire string, used map[int]bool) (found, available bool) {
 	inputs := c.codexInputs
 	if inputs == nil {
 		return false, false
@@ -89,8 +95,12 @@ func (m *CodexInputMark) Matches(c Conversation, since time.Time, wire string) (
 		return false, true
 	}
 	digest := sha256.Sum256([]byte(wire))
-	for _, in := range inputs {
-		if in.digest == digest && (in.at.After(since) || fresh && in.at.Equal(since)) {
+	offset := len(c.codexInputs) - len(inputs)
+	for i, in := range inputs {
+		if !used[offset+i] && in.digest == digest && (in.at.After(since) || fresh && in.at.Equal(since)) {
+			if used != nil {
+				used[offset+i] = true
+			}
 			return true, true
 		}
 	}

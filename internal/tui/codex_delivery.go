@@ -1,0 +1,225 @@
+package tui
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/agentic-utils/ccs/internal/sessions"
+	"github.com/agentic-utils/ccs/internal/transcript"
+)
+
+// A transport result ends the send, not the wait for its input record.
+// Keep each attempt independently until it arrives or the transport refuses it.
+type codexDelivery struct {
+	text, wire, note string
+	mark             transcript.CodexInputMark
+	since, typedAt   time.Time
+	first            int
+	finished         bool
+}
+
+func (m *model) startCodexDelivery(id, text, wire string) {
+	if m.codexPending == nil {
+		m.codexPending = make(map[string][]codexDelivery)
+	}
+	// A rollout can grow before the queue command returns.
+	d := codexDelivery{text: text, wire: wire, since: time.Now().Truncate(time.Millisecond)}
+	if i, ok := m.itemAt(id); ok {
+		c := m.items[i].conv
+		d.first = len(c.Messages)
+		d.mark = c.CodexInputMark()
+	}
+	m.codexPending[id] = append(m.codexPending[id], d)
+}
+
+// Keep the ordinary message box fields on the newest outstanding send.
+// A more recent error (including a returned draft) keeps its own note.
+func (m *model) showCodexPending(id string, q []codexDelivery, keepNote bool) {
+	delete(m.typed, id)
+	delete(m.typedAt, id)
+	delete(m.sentAt, id)
+	if len(q) == 0 {
+		delete(m.pending, id)
+		delete(m.codexPending, id)
+		return
+	}
+	m.codexPending[id] = q
+	last := q[len(q)-1]
+	m.pending[id] = last.text
+	if !keepNote {
+		m.sendNote[id] = last.note
+	}
+	if !last.typedAt.IsZero() {
+		m.trackTyped(id, last.typedAt)
+	}
+}
+
+func (m *model) finishCodexSend(msg sendDoneMsg) {
+	id := msg.id
+	q := m.codexPending[id]
+	last := &q[len(q)-1]
+	failed := msg.err != nil && !errors.Is(msg.err, sessions.ErrQueueUnconfirmed)
+	if failed && errors.Is(msg.err, sessions.ErrUnsent) && !msg.keepDraft {
+		m.sendNote[id] += " · " + m.giveBack(id, msg.text)
+	}
+	if last.finished { // a command used the same box
+		return
+	}
+	if failed {
+		*last = codexDelivery{}
+		m.showCodexPending(id, q[:len(q)-1], true)
+		return
+	}
+	last.note, last.finished = msg.note, true
+	if typedNote(msg.note) {
+		last.typedAt = time.Now()
+	}
+	m.showCodexPending(id, q, false)
+}
+
+// Check oldest first, consuming each input at most once. Advance every
+// surviving attempt past this read so a later tick cannot reuse evidence.
+func (m *model) checkCodexDelivered(c transcript.Conversation) {
+	id := c.SessionID
+	q := m.codexPending[id]
+	latest := q[len(q)-1]
+	if !latest.finished {
+		return
+	}
+	keepNote := m.sendNote[id] != "" && m.sendNote[id] != latest.note
+	rawUsed, shownUsed := map[int]bool{}, map[int]bool{}
+	var delivered codexDelivery
+	var exact bool
+	// A queued message such as “do not go” must not stand in for a
+	// later typed “go” joined to a draft.
+	var exactInputs map[string]bool
+	if len(q) > 1 && slices.ContainsFunc(q, func(d codexDelivery) bool { return !d.typedAt.IsZero() }) {
+		exactInputs = make(map[string]bool, len(q))
+		for _, a := range q {
+			exactInputs[a.wire] = true
+		}
+	}
+	kept := q[:0]
+	for i := range q {
+		d := q[i]
+		before := d.mark
+		found, raw := d.mark.MatchOnce(c, d.since, d.wire, rawUsed)
+		joined := false
+		if !found && (!raw || !d.typedAt.IsZero()) {
+			found, joined = d.matchDisplay(c, raw, before, rawUsed, shownUsed, exactInputs)
+		}
+		if found {
+			delivered, exact = d, !joined
+			continue
+		}
+		d.first = len(c.Messages)
+		kept = append(kept, d)
+	}
+	if len(kept) == len(q) {
+		return
+	}
+	clear(q[len(kept):])
+	if len(kept) > 0 || keepNote {
+		m.showCodexPending(id, kept, keepNote)
+		return
+	}
+	if !delivered.typedAt.IsZero() {
+		m.trackTyped(id, delivered.typedAt)
+	} else {
+		delete(m.typed, id)
+	}
+	m.confirmDelivery(c, exact)
+}
+
+// Parsed rollouts normally use exact records alone. Check the display
+// for a typed suffix, or as a fallback when there are no raw records.
+func (d codexDelivery) matchDisplay(c transcript.Conversation, raw bool, before transcript.CodexInputMark, rawUsed, shownUsed map[int]bool, exactInputs map[string]bool) (found, joined bool) {
+	first := d.first
+	if first > len(c.Messages) {
+		first = 0
+	}
+	for j := first; j < len(c.Messages); j++ {
+		msg := c.Messages[j]
+		if msg.Role != "user" || shownUsed[j] {
+			continue
+		}
+		at, err := time.Parse(time.RFC3339Nano, msg.Ts)
+		if err != nil || at.Before(d.since) {
+			continue
+		}
+		if !raw && msg.Text == d.wire {
+			shownUsed[j] = true
+			return true, false
+		}
+		if !d.joined(msg.Text, at) || exactInputs[msg.Text] {
+			continue
+		}
+		if raw {
+			// The display may be a delayed copy of a record consumed earlier.
+			cursor := before
+			if ok, _ := cursor.MatchOnce(c, d.since, msg.Text, rawUsed); !ok {
+				continue
+			}
+		}
+		shownUsed[j] = true
+		return true, true
+	}
+	return false, false
+}
+
+func (d codexDelivery) joined(line string, at time.Time) bool {
+	if d.typedAt.IsZero() || at.Before(d.typedAt.Add(-joinedSlack)) {
+		return false
+	}
+	// Notices enter Codex as user lines too. Their final words are never
+	// evidence of text joined to the user's draft.
+	s := strings.TrimSpace(line)
+	if strings.HasPrefix(s, "[ccs watch]") || strings.HasPrefix(s, "[ccs close]") ||
+		strings.HasPrefix(s, sessions.CodexNudgeNote) || strings.HasPrefix(s, "[Message m-") && strings.Contains(s, ", sent through ccs mcp") {
+		return false
+	}
+	return len(s) > len(d.wire) && strings.HasSuffix(s, d.wire)
+}
+
+func (m model) codexQueueSummary(id string, busy bool) string {
+	q := m.codexPending[id]
+	if len(q) == 0 {
+		return ""
+	}
+	last := q[len(q)-1]
+	note := m.sendNote[id]
+	other := last.finished && note != "" && note != last.note
+	if len(q) == 1 && !other {
+		return ""
+	}
+	queued, unknown := 0, 0
+	for _, d := range q {
+		switch {
+		case d.note == sessions.CodexQueueUnconfirmed:
+			unknown++
+		case strings.HasPrefix(d.note, "✓ Queued for "):
+			queued++
+		}
+	}
+	switch {
+	case other && unknown > 0:
+		return fmt.Sprintf("%d pending · %d unconfirmed · %s", len(q), unknown, note)
+	case other:
+		return fmt.Sprintf("%d pending · %s", len(q), note)
+	case unknown > 0:
+		return fmt.Sprintf("%d pending · %d unconfirmed · check Codex tab before retrying", len(q), unknown)
+	case queued == len(q):
+		s := fmt.Sprintf("%d queued", queued)
+		if busy {
+			s += " until the current turn ends"
+		}
+		return s + " · latest: " + chatSnippet(last.text, 32)
+	case !last.finished:
+		return fmt.Sprintf("%d pending · sending: %s", len(q), chatSnippet(last.text, 32))
+	default:
+		return fmt.Sprintf("%d pending · latest: %s", len(q), chatSnippet(last.text, 32))
+	}
+}

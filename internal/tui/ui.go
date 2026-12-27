@@ -241,7 +241,7 @@ type model struct {
 	chatStatus   map[string]sessions.SessionStat // every live session's last known status (set only by setStat; applyStats drops sessions that are gone)
 	pending      map[string]string               // text sent but not yet seen in the transcript, by SessionID
 	sendNote     map[string]string               // outcome of the last send, by SessionID
-	codexPending map[string]codexDelivery        // transcript position and time at the start of each Codex send
+	codexPending map[string][]codexDelivery      // transcript position and time at the start of each Codex send
 	sentAt       map[string]time.Time            // when a socket or typed send finished, by SessionID, until the session queues it
 	typed        map[string]bool                 // the pending message was typed into its terminal, not sent over the socket
 	typedAt      map[string]time.Time            // when a typed send finished, by SessionID, until it's delivered: a joined line must be no older (joinedTo)
@@ -3213,27 +3213,21 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.sendNote = make(map[string]string)
 		}
 		m.sendNote[msg.id] = msg.note
-		if msg.err != nil && !errors.Is(msg.err, sessions.ErrQueueUnconfirmed) {
+		if len(m.codexPending[msg.id]) > 0 {
+			m.finishCodexSend(msg)
+		} else if msg.err != nil && !errors.Is(msg.err, sessions.ErrQueueUnconfirmed) {
 			delete(m.pending, msg.id)
-			delete(m.codexPending, msg.id)
 			if errors.Is(msg.err, sessions.ErrUnsent) && !msg.keepDraft {
 				m.sendNote[msg.id] += " · " + m.giveBack(msg.id, msg.text)
 			}
-		} else if typed := typedNote(msg.note); typed || strings.Contains(msg.note, "socket") {
+		} else if typedNote(msg.note) {
+			m.trackTyped(msg.id, time.Now())
+		} else if strings.Contains(msg.note, "socket") {
 			if m.sentAt == nil {
 				m.sentAt = make(map[string]time.Time)
 			}
-			if m.typed == nil {
-				m.typed = make(map[string]bool)
-			}
 			m.sentAt[msg.id] = time.Now()
-			m.typed[msg.id] = typed
-			if typed {
-				if m.typedAt == nil {
-					m.typedAt = make(map[string]time.Time)
-				}
-				m.typedAt[msg.id] = m.sentAt[msg.id]
-			}
+			delete(m.typed, msg.id)
 		}
 		m.checkDelivered(msg.id)
 		return m, nil

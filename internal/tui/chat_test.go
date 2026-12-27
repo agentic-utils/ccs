@@ -1257,7 +1257,7 @@ func TestCodexDelayedDeliveryEvidence(t *testing.T) {
 				c.Messages = append(c.Messages, transcript.Message{Role: "user", Text: text})
 			}
 			m.beginSend(id, c.Kind, text)
-			ts := m.codexPending[id].since.Format(time.RFC3339Nano)
+			ts := m.codexPending[id][0].since.Format(time.RFC3339Nano)
 			if mode == "same millisecond" {
 				c.Messages[len(c.Messages)-1].Ts = ts
 			}
@@ -1409,7 +1409,8 @@ func TestCodexUnsentAfterTyped(t *testing.T) {
 	}
 	send("✓ Typed into demo", nil)
 	send("✗ Couldn't queue it for demo", sessions.ErrUnsent)
-	if m.typed["live"] || m.pending["live"] != "" || !m.codexPending["live"].since.IsZero() || m.chatInput.Value() != "please check" || !strings.Contains(m.sendNote["live"], "✗ Couldn't queue") {
+	// Refusing the new send must restore its draft without discarding the earlier typed attempt.
+	if !m.typed["live"] || m.pending["live"] != "please check" || len(m.codexPending["live"]) != 1 || m.chatInput.Value() != "please check" || !strings.Contains(m.sendNote["live"], "✗ Couldn't queue") {
 		t.Fatalf("real failure after typed send: %q, draft %q", m.sendNote["live"], m.chatInput.Value())
 	}
 }
@@ -1473,7 +1474,7 @@ func TestCodexQueueNeedsExactInput(t *testing.T) {
 			}
 			next, _ := m.Update(sendDoneMsg{id: id, note: "✓ Queued via codex queue", text: text})
 			m = next.(model)
-			when := m.codexPending[id].since
+			when := m.codexPending[id][0].since
 			now := when.Add(time.Second)
 			if mode == "exact same tick" {
 				now = when

@@ -37,6 +37,7 @@ read_before: changing anything specific to Codex or agy (Gemini)
     - the launcher quotes any flag holding a `"`
     - a new launch keeps `transcript.CodexSandboxArgs`' `--add-dir`, which Codex records as the thread's workspace roots
 - The message box tries typing first when safe. A successful `codex queue` confirms only queue acceptance. A busy session gets the message when its current turn ends. CCS checks new user inputs against the complete outgoing text, including pasted image paths. A matching `user_message` event or a single `input_text` in a user message can confirm it even when the preview omits that input.
+- Several Codex sends can wait for evidence at once. Each fresh input confirms one matching send, oldest first. A later failure returns only its own draft. The box shows the count still waiting, including any unconfirmed sends.
 - rename, delete and prune are refused with a grey note.
 - A Codex row's grey line starts `codex`, the preview header has `Agent: ⬡ codex`, and `transcript.SearchTextOf` adds the kind so `codex` matches.
 - Nesting: a `codex exec` seen running is linked to the live Claude session its process descends from (see 1), and `spawnParent` uses that link first

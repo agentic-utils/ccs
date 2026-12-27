@@ -31,6 +31,7 @@ const DefaultReapAfter = 10 * time.Minute
 // claims.
 type reapContext struct {
 	runningKids map[string]int  // parent name to its running children
+	busyCodex   map[string]bool // names of Codex sessions still on a turn
 	hadKids     map[string]bool // parent names and ids with a launch-parents record, closed children included
 	teammates   map[string]int  // session id to its running teammate processes
 	orchID      string
@@ -44,9 +45,15 @@ type reapContext struct {
 
 // newReapContext reads the context for rows.
 func newReapContext(rows []TriageRow) reapContext {
-	c := reapContext{runningKids: map[string]int{}, hadKids: map[string]bool{}, pinned: pinnedSessions(), threads: threadClaims, seen: watchFirstSeen(), now: time.Now()}
+	c := reapContext{
+		runningKids: map[string]int{}, busyCodex: map[string]bool{},
+		pinned: pinnedSessions(), threads: threadClaims, seen: watchFirstSeen(), now: time.Now(),
+	}
 	names := map[string]string{}
 	for _, r := range rows {
+		if r.Kind == transcript.KindCodex && r.Status == "busy" && r.Name != "" {
+			c.busyCodex[r.Name] = true
+		}
 		if r.Parent != "" {
 			c.runningKids[r.Parent]++
 		}
@@ -193,6 +200,20 @@ var pinnedSessions = func() map[string]bool {
 	return out
 }
 
+// A busy Codex parent reads its queue after the turn. Wait for another
+// scan instead of spending the receipt deadline and then backing off for
+// an hour. Only check this before starting. Receiving the handover itself
+// can make the parent busy when reapCodex runs its final checks.
+func reapStartBlock(r TriageRow, c reapContext, after time.Duration) string {
+	if why := reapBlock(r, c, after); why != "" {
+		return why
+	}
+	if c.busyCodex[r.Parent] {
+		return "its Codex parent is still working"
+	}
+	return ""
+}
+
 // reapBlock says why r mustn't be reaped after `after` of idleness, "" when
 // it may. The first rule that holds it is the one named.
 func reapBlock(r TriageRow, c reapContext, after time.Duration) string {
@@ -267,7 +288,7 @@ func markReapableWith(rows []TriageRow, c reapContext, after time.Duration) {
 		if r.Bucket != BucketIdle && r.Bucket != BucketStalled && r.Bucket != BucketDone {
 			continue
 		}
-		why := reapBlock(*r, c, after)
+		why := reapStartBlock(*r, c, after)
 		ok := why == ""
 		r.Reapable = &ok
 		r.ReapBlockedBy = why
@@ -307,7 +328,7 @@ func reapIdle(rows []TriageRow, after time.Duration, now time.Time) []string {
 	closeFn := reapClose // read here, never in the goroutines, so a test's stub can be put back
 	var started []string
 	for _, r := range rows {
-		if reapBlock(r, c, after) != "" {
+		if reapStartBlock(r, c, after) != "" {
 			continue
 		}
 		reapMu.Lock()

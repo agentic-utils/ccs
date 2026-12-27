@@ -59,6 +59,7 @@ The server verifies the parent through a live ancestor and requires the original
     - no typing fallback, no return address
 - Then `CloseSession` as ever, the result carrying an excerpt of the last message (`lastSaidBy`). A handover queued to a Codex parent uses the complete last report (`lastReportAt` or `lastAssistant`) and requires a matching receipt for that whole message.
 - When checking a completed automatic handover, classify the report without the exact marker verified for that turn. The marker alone cannot turn a clear finish into a wait. An outstanding check or task still keeps the worker open.
+- If a full Codex parent queue explicitly refuses a completed Codex report, the watcher still waits an hour before another automatic attempt. The recorded parent can read the idle child's report with `receive_handover` and acknowledge it separately. The read sends nothing. The acknowledgement checks the original refusal, both sessions and outstanding work again. A failed acknowledgement leaves the retry deadline in place.
 - A queue timeout leaves delivery uncertain. The watcher still checks for the exact completed handover turn, and delivery to a Codex parent still checks the fresh receipt. Neither step resends or extends the deadline. An expired window prevents queueing to the parent.
 - At the timeout it is stopped anyway, saying whether the notice never showed (held for approval) or it hadn't gone idle.
 - A notice that can't be sent stops nothing

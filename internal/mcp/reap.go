@@ -55,7 +55,14 @@ type reapContext struct {
 
 // newReapContext reads the context for rows.
 func newReapContext(rows []TriageRow) reapContext {
+	var delays reapDelays
+	err := state.ReadRecord(reapDelayPath(), &delays)
+	return reapContextWithDelays(rows, delays, err)
+}
+
+func reapContextWithDelays(rows []TriageRow, delays reapDelays, delayErr error) reapContext {
 	c := reapContext{
+		delays: delays, delayErr: delayErr,
 		inputs:      new(sessions.CodexInputScan),
 		claims:      sync.OnceValue(readCodexClaims),
 		inbox:       sync.OnceValues(readInbox),
@@ -63,7 +70,6 @@ func newReapContext(rows []TriageRow) reapContext {
 		pinned: pinnedSessions(), threads: threadClaims, seen: watchFirstSeen(), now: time.Now(),
 	}
 	c.pinsUnreadable = c.pinned == nil
-	c.delayErr = state.ReadRecord(reapDelayPath(), &c.delays)
 	names := map[string]string{}
 	for _, r := range rows {
 		if r.Kind == transcript.KindCodex && r.Name != "" {
@@ -398,6 +404,15 @@ var reapClose = func(name, id, why string) (string, error) {
 	return sessions.Close(name, sessions.CloseOpts{ID: id, Why: why})
 }
 
+func (a reapAttempt) finishWatch(id string, result error, now time.Time) error {
+	backoff := result != nil && !errors.Is(result, errDeferredBeforeNotice)
+	var refused *refusedReport
+	if errors.As(result, &refused) {
+		a.RefusedReport = refused.fingerprint
+	}
+	return a.finish(id, backoff, now)
+}
+
 // reapRetry is how long a session whose reap failed is left alone.
 const reapRetry = time.Hour
 
@@ -476,8 +491,7 @@ func reapIdle(rows []TriageRow, after time.Duration, now time.Time) []string {
 				text, err = closeFn(r.Name, r.Session, why)
 			}
 			if persist {
-				backoff := err != nil && !errors.Is(err, errDeferredBeforeNotice)
-				if saveErr := attempt.finish(r.Session, backoff, time.Now()); saveErr != nil {
+				if saveErr := attempt.finishWatch(r.Session, err, time.Now()); saveErr != nil {
 					state.LogActivity("reap %s: could not update handover attempt: %v", r.Name, saveErr)
 				}
 			}

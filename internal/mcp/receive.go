@@ -32,6 +32,8 @@ type directReceipt struct {
 	expires               time.Time
 	claude                bool
 	wrap                  sessions.ClaudeHandover
+	refused               reapAttempt // the exact parent refusal this read observed
+	marker                string      // for classification through the final guard
 }
 
 var receipts = struct {
@@ -106,19 +108,23 @@ func receiveHandover(raw json.RawMessage) (string, error) {
 		return "", err
 	}
 	attempt := r.attempt()
-	if ok, err := attempt.reserve(r.id); !ok {
+	if ok, err := attempt.reserveAfter(r.id, r.refused); !ok {
 		if err != nil {
 			return "", err
 		}
 		return "", cancelled("another handover was already attempted")
 	}
+	// If the final check or stop fails, keep the watcher's original
+	// retry deadline. A parent read never permits an automatic retry.
+	restore := r.refused
 	defer func() {
-		if err := attempt.finish(r.id, false, time.Now()); err != nil {
+		if err := attempt.replace(r.id, restore); err != nil {
 			state.LogActivity("receive_handover %s: could not clear reservation: %v", r.name, err)
 		}
 	}()
 	msg, err := closeReapedCodex(r.name, r.pid, r.id, guard)
 	if err == nil {
+		restore = reapAttempt{}
 		state.LogActivity("receive_handover %s: received by %s, %s", r.name, r.parent.Name, msg)
 	}
 	return msg, err
@@ -260,12 +266,21 @@ func (r *directReceipt) inspect(read bool) (string, error) {
 		if err := state.ReadRecord(reapDelayPath(), &delays); err != nil {
 			return "", cancelled("could not check a previous handover")
 		}
-		if last := delays[r.id]; last.holds(r.attempt()) {
+		attempt := r.attempt()
+		if last := delays[r.id]; last.refusedFor(attempt) {
+			r.refused = last
+		} else if last.holds(attempt) {
 			return "", cancelled("a handover was already attempted, retry after " + last.At.Add(reapRetry).Local().Format("15:04"))
 		}
 		report, err = completedReport(f, end.Size(), when, child.Stat.Since)
 		if err != nil {
 			return "", err
+		}
+		if !r.refused.At.IsZero() {
+			r.marker = r.refused.verifiedMarker(report)
+			if r.marker == "" {
+				return "", cancelled("refused report changed")
+			}
 		}
 	}
 	digest, err := rolloutDigest(f, end.Size())
@@ -278,7 +293,7 @@ func (r *directReceipt) inspect(read bool) (string, error) {
 		return "", cancelled("handover expired or changed")
 	}
 	minIdle := DefaultReapAfter
-	var verified handoverText
+	verified := handoverText{prefix: r.marker}
 	if r.claude {
 		// A completed wrap-up resets the idle timer. The original idle
 		// interval was required before sending the notice.
@@ -439,7 +454,8 @@ func markDirectHandovers(rows []TriageRow, c reapContext, live map[string]sessio
 			!parent.Codex || parent.PID <= 0 || parent.PID == child.PID || parent.Unverified || parent.Start == "" {
 			continue
 		}
-		if c.handoverDelay(*r) != "" || childDeliveryBlock(*r, c) != "" {
+		refused := r.refusedMatch && r.Kind == transcript.KindCodex && c.delayErr == nil && c.delays[r.Session].refusedFor(c.attempt(*r))
+		if (!refused && c.handoverDelay(*r) != "") || childDeliveryBlock(*r, c) != "" {
 			continue
 		}
 		if r.Kind == "claude" {

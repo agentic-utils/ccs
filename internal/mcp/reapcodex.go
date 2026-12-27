@@ -208,6 +208,9 @@ func codexWrap(path, id, why, parent string, queue func(string, string) error, c
 				return "", err
 			}
 			if err = send(body, time.Until(deadline)); err != nil {
+				if errors.Is(err, errParentQueueFull) {
+					return "", &refusedReport{cause: err, fingerprint: reportFingerprint(mark + " " + body)}
+				}
 				return "", err
 			}
 			return stop(guard)
@@ -292,6 +295,29 @@ var closeReapedCodex = sessions.CloseChecked
 // first notice, no one needs a retry delay. Later failures still do.
 var errDeferredBeforeNotice = errors.New("Codex close deferred before the handover notice")
 
+// Only a confirmed refusal of the completed report at the parent can
+// leave that report available for a separate direct read.
+var errParentQueueFull = errors.New("parent refused handover")
+
+// Save only a fingerprint of the exact reply confirmed by wrapResult.
+// This distinguishes the watcher's marker from ordinary assistant text.
+type refusedReport struct {
+	cause       error
+	fingerprint string
+}
+
+func (e *refusedReport) Error() string     { return e.cause.Error() }
+func (e *refusedReport) Unwrap() error     { return e.cause }
+func reportFingerprint(text string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(text))) }
+
+func (a reapAttempt) verifiedMarker(text string) string {
+	if a.RefusedReport == "" || !strings.HasPrefix(text, "HANDOVER-") || reportFingerprint(text) != a.RefusedReport {
+		return ""
+	}
+	mark, _, _ := strings.Cut(text, " ")
+	return mark
+}
+
 func reapCodex(r TriageRow, after time.Duration, why string) (string, error) {
 	defer sessions.HoldClosing(r.Name, r.Parent)()
 	path := transcript.CodexRollout(r.Session)
@@ -358,7 +384,11 @@ func reapCodex(r TriageRow, after time.Duration, why string) (string, error) {
 	send := func(body string, remaining time.Duration) error {
 		text := fmt.Sprintf("[ccs watch] Handover from %s before automatic close:\n%s", r.Name, body)
 		if lead.Codex {
-			return sessions.DeliverCodexHandover(r.Name, r.Session, parent, lead, text, remaining)
+			err := sessions.DeliverCodexHandover(r.Name, r.Session, parent, lead, text, remaining)
+			if errors.Is(err, sessions.ErrCodexQueueFull) && !errors.Is(err, proc.ErrTimedOut) && !errors.Is(err, sessions.ErrQueueUnconfirmed) {
+				return fmt.Errorf("%w: %w", errParentQueueFull, err)
+			}
+			return err
 		}
 		file, err := sessions.ReadSessionFile(lead.PID)
 		if err != nil || file.SessionID != parent.ParentID || file.Name != r.Parent {

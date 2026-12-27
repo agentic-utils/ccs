@@ -113,7 +113,8 @@ func (m *model) finishCodexSend(msg sendDoneMsg) {
 	id := msg.id
 	q := m.codexPending[id]
 	last := &q[len(q)-1]
-	failed := msg.err != nil && !errors.Is(msg.err, sessions.ErrQueueUnconfirmed)
+	uncertainTyping := errors.Is(msg.err, sessions.ErrTypingUnconfirmed)
+	failed := msg.err != nil && !uncertainTyping && !errors.Is(msg.err, sessions.ErrQueueUnconfirmed)
 	if failed && errors.Is(msg.err, sessions.ErrUnsent) && !msg.keepDraft {
 		m.sendNote[id] += " · " + m.giveBack(id, msg.text)
 	}
@@ -126,7 +127,7 @@ func (m *model) finishCodexSend(msg sendDoneMsg) {
 		return
 	}
 	last.note, last.finished = msg.note, true
-	if typedNote(msg.note) {
+	if uncertainTyping || typedNote(msg.note) {
 		last.typedAt = time.Now()
 	}
 	m.showCodexPending(id, q, false)
@@ -337,7 +338,7 @@ func (m model) codexQueueSummary(id string, busy bool) string {
 	queued, unknown := 0, 0
 	for _, d := range q {
 		switch {
-		case d.note == sessions.CodexQueueUnconfirmed,
+		case d.note == sessions.CodexQueueUnconfirmed, d.note == sessions.CodexTypingUnconfirmed,
 			!busy && !d.typedAt.IsZero() && time.Since(d.typedAt) > heldTimeout:
 			unknown++
 		case strings.HasPrefix(d.note, "✓ Queued for "):

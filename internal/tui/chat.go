@@ -720,7 +720,7 @@ func (m model) deliveryLines(conv transcript.Conversation, width int) []string {
 			timing = "queued until the current turn ends"
 		}
 		codexStatus(timing)
-	case m.pending[id] != "" && conv.Kind == transcript.KindCodex && note == sessions.CodexQueueUnconfirmed:
+	case m.pending[id] != "" && conv.Kind == transcript.KindCodex && (note == sessions.CodexQueueUnconfirmed || note == sessions.CodexTypingUnconfirmed):
 		wrapNote = "\033[33m" + note + "\033[0m"
 		left = "  " + wrapNote
 	case m.pending[id] != "" && conv.Kind == transcript.KindCodex && m.typed[id]:

@@ -646,9 +646,9 @@ func TestCommandWithAttachedImage(t *testing.T) {
 		if n.chatInput.Value() != line || !strings.Contains(n.errorMsg, "image") {
 			t.Errorf("terminal lost %q: %q, %q", line, n.chatInput.Value(), n.errorMsg)
 		}
-		ch := make(chan string, 1)
+		ch := make(chan webSendReply, 1)
 		res, _ := m.Update(webSendMsg{id: "live", text: line, done: ch})
-		if why := <-ch; !strings.Contains(why, "image") || res.(model).chatInput.Value() != line {
+		if why := (<-ch).Error; !strings.Contains(why, "image") || res.(model).chatInput.Value() != line {
 			t.Errorf("browser accepted %q: %q", line, why)
 		}
 	}

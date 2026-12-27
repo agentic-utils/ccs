@@ -94,7 +94,8 @@ type model struct {
 	cursor          int
 	listTop         int  // the list's first row in view as last drawn; listStart moves it only as far as the selection needs
 	listFree        bool // the wheel scrolled the list: listStart keeps listTop even with the selection out of view, until a key moves the selection or the search
-	previewScroll   int  // lines scrolled back from the newest message; 0 shows the latest at the bottom
+	pendingScroll   *searchScroll
+	previewScroll   int // lines scrolled back from the newest message; 0 shows the latest at the bottom
 	width           int
 	parents         map[string]string    // spawned SessionID -> the session whose claude -p started it
 	noParent        map[string]int       // spawned SessionID -> len(items) when no parent was found

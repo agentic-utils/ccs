@@ -269,6 +269,9 @@ func (m model) webFocus() string {
 		fmt.Fprintf(h, " merge %q", m.mergeTarget(sc.sel))
 	}
 	if r := sc.review; r != nil {
+		if r.verdict() {
+			fmt.Fprintf(h, " verdict %q %q", r.post.Commit, m.reviewHead(r.post.URL))
+		}
 		fmt.Fprintf(h, " review %p %q %t %q %t %q %d %q", r, m.endedDraft(r), r.asComment, unsentKey(r.post), r.asking, r.post.Body, r.box.Position(), r.box.Value())
 	}
 	if q := m.prAsk; q != nil {

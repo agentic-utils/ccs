@@ -64,7 +64,7 @@ func TestPRScreenApprovesOnYes(t *testing.T) {
 		t.Fatal("y approves")
 	}
 	m = runAll(t, m, cmd)
-	if len(*posts) != 1 || (*posts)[0] != (github.ReviewPost{Kind: github.ReviewApprove, URL: boardReady}) {
+	if len(*posts) != 1 || (*posts)[0] != (github.ReviewPost{Kind: github.ReviewApprove, Commit: "abc123", URL: boardReady}) {
 		t.Errorf("one approval: %+v", *posts)
 	}
 	if m.prPosting != "" || m.prActNote != "approved acme/widgets#11" || m.prActBad {

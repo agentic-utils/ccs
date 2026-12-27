@@ -2789,8 +2789,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.applyPRReview(msg)
 
 	case prFilesMsg:
-		m.applyPRFiles(msg)
-		return m, nil
+		return m, m.applyPRFiles(msg)
 
 	case prActDoneMsg:
 		return m, m.applyPRAct(msg)

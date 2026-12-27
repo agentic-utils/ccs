@@ -120,6 +120,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 - `diffHeading` counts the unresolved threads (`threadsHeading`) and names the file and hunk the view's top is in (`stopIndex`).
 - GitHub (`fetchPRPage`, `fetchPRFiles`, `cachedPRPage`, `ghBackoff`, stubbed in `TestMain`): only for the selected PR once rested, on Enter, Tab or r (`pageCmd`, `filesCmd`, one at a time per PR, `prPageState`/`prFilesState` in `m.prPages`/`m.prFiles` for the run)
 - `pageCmd` skips a page held at the shared state's `UpdatedAt`, `filesCmd` files held at the page's head (`pageHead`).
+- A files read carries the head known at its start. If the page changes commit, discard the old patch and its comment targets. Read the replacement only while that diff is selected. With no known head, the first files read waits for the page already in flight.
 - Never polled: `prScreenFollow`, after a board answer or a PR round, reads the selected page again only when `m.prs`' `UpdatedAt` moved.
 - The title row names `github.Backoff` while GitHub is refusing.
 - `prScreenShortcuts` is its ? help

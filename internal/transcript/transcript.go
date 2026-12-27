@@ -84,10 +84,11 @@ type Conversation struct {
 	// ForkedFrom is the session this one was branched from: the lines copied
 	// into a branch each name it (forkedFrom), the latest winning. "" for a
 	// session that isn't a branch. Raw: matched, never drawn.
-	ForkedFrom string `json:"forked_from,omitempty"`
-	Window     int    `json:"-"` // the context window the transcript states (Codex does); 0: inferred from the model
-	CodexBusy  bool   // a Codex session's last turn hasn't finished
-	AgyBusy    bool   // an agy session's last turn hasn't finished
+	ForkedFrom  string       `json:"forked_from,omitempty"`
+	Window      int          `json:"-"` // the context window the transcript states (Codex does); 0: inferred from the model
+	CodexBusy   bool         // a Codex session's last turn hasn't finished
+	codexInputs []codexInput // evidence for sends, independent of the display filters
+	AgyBusy     bool         // an agy session's last turn hasn't finished
 	// Owner is the claude.ai account and organisation a Claude Code
 	// conversation belongs to, from its session-owner lines (account.go),
 	// not always the one it runs on; zero when the transcript has none.
@@ -2387,7 +2388,7 @@ func parseCodexUncached(path string, info os.FileInfo) (*Conversation, error) {
 		return nil, err
 	}
 	defer f.Close()
-	conv := &Conversation{Kind: KindCodex, FilePath: path, Size: info.Size()}
+	conv := &Conversation{Kind: KindCodex, FilePath: path, Size: info.Size(), codexInputs: []codexInput{}}
 	var meta codexMeta
 	var previous *codexUsage
 	asks := codexAsks{} // codexasks.go: question calls by id
@@ -2420,6 +2421,7 @@ func parseCodexUncached(path string, info os.FileInfo) (*Conversation, error) {
 				conv.recordLimits(ts, &p)
 			}
 		}
+		conv.noteCodexInput(rec.Type, ts, &p, rec.Payload)
 		switch {
 		case rec.Type == "session_meta":
 			if conv.SessionID != "" { // a fork or resume carries its parent's meta too

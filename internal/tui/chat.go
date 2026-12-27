@@ -887,6 +887,8 @@ func (m *model) sendTo(conv transcript.Conversation) tea.Cmd {
 }
 
 type codexDelivery struct {
+	wire  string
+	mark  transcript.CodexInputMark
 	since time.Time
 	first int
 }
@@ -894,6 +896,10 @@ type codexDelivery struct {
 // beginSend tracks one pending message per session. A repeated message must
 // wait for a fresh Codex user line, even if the previous one is still in view.
 func (m *model) beginSend(id, kind, text string) {
+	m.beginSendWithWire(id, kind, text, text)
+}
+
+func (m *model) beginSendWithWire(id, kind, text, wire string) {
 	if m.pending == nil {
 		m.pending = make(map[string]string)
 	}
@@ -908,9 +914,10 @@ func (m *model) beginSend(id, kind, text string) {
 		}
 		// Codex records timestamps to the millisecond. Start before the
 		// command runs, since delivery may precede its return.
-		start := codexDelivery{since: time.Now().Truncate(time.Millisecond)}
+		start := codexDelivery{wire: wire, since: time.Now().Truncate(time.Millisecond)}
 		if i, ok := m.itemAt(id); ok {
 			start.first = len(m.items[i].conv.Messages)
+			start.mark = m.items[i].conv.CodexInputMark()
 		}
 		m.codexPending[id] = start
 	}
@@ -934,7 +941,7 @@ func (m *model) sendLine(conv transcript.Conversation, draft, payload string) te
 	if box := m.pasted[id]; box != nil {
 		wire = withImages(text, box.images)
 	}
-	m.beginSend(id, conv.Kind, text)
+	m.beginSendWithWire(id, conv.Kind, text, wire)
 	in.SetValue("")
 	return func() (msg tea.Msg) {
 		defer func() {
@@ -1052,7 +1059,18 @@ func (m *model) checkDelivered(id string) {
 		msgs := item.conv.Messages
 		start, codex := m.codexPending[id]
 		first := max(0, len(msgs)-20)
+		raw := false
 		if codex {
+			found, available := start.mark.Matches(item.conv, start.since, start.wire)
+			if found {
+				m.confirmDelivery(item.conv, true)
+				return
+			}
+			raw = available
+			if raw && !m.typed[id] {
+				m.codexPending[id] = start
+				return
+			}
 			// A full turn can land between refreshes. Even when an older
 			// line shares this millisecond, it cannot confirm the send.
 			first = start.first
@@ -1065,6 +1083,9 @@ func (m *model) checkDelivered(id string) {
 				continue
 			}
 			exact := sentText(msgs[i].Text) == text
+			if codex {
+				exact = !raw && msgs[i].Text == start.wire
+			}
 			if !exact && !m.joinedTo(id, msgs[i].Text, msgs[i].Ts) {
 				continue
 			}
@@ -1074,23 +1095,7 @@ func (m *model) checkDelivered(id string) {
 					continue
 				}
 			}
-			delete(m.codexPending, id)
-			delete(m.pending, id)
-			delete(m.sentAt, id)
-			delete(m.held, id)
-			name := m.sessionName(item.conv)
-			switch {
-			case !exact:
-				m.sendNote[id] = "✓ Arrived in " + name + ", joined to text already in its box (typed, as you)"
-			case m.typed[id]:
-				m.sendNote[id] = "✓ Delivered to " + name + " (typed, as you)"
-			case item.conv.Kind == transcript.KindCodex:
-				m.sendNote[id] = "✓ Delivered to " + name + " (via codex queue)"
-			case strings.Contains(m.sendNote[id], "socket"):
-				m.sendNote[id] = "✓ Delivered to " + name + " (as a message from ccs)"
-			}
-			delete(m.typed, id)
-			delete(m.typedAt, id)
+			m.confirmDelivery(item.conv, exact)
 			return
 		}
 		if codex {
@@ -1107,6 +1112,27 @@ func (m *model) checkDelivered(id string) {
 			}
 		}
 	}
+}
+
+func (m *model) confirmDelivery(conv transcript.Conversation, exact bool) {
+	id := conv.SessionID
+	delete(m.codexPending, id)
+	delete(m.pending, id)
+	delete(m.sentAt, id)
+	delete(m.held, id)
+	name := m.sessionName(conv)
+	switch {
+	case !exact:
+		m.sendNote[id] = "✓ Arrived in " + name + ", joined to text already in its box (typed, as you)"
+	case m.typed[id]:
+		m.sendNote[id] = "✓ Delivered to " + name + " (typed, as you)"
+	case conv.Kind == transcript.KindCodex:
+		m.sendNote[id] = "✓ Delivered to " + name + " (via codex queue)"
+	case strings.Contains(m.sendNote[id], "socket"):
+		m.sendNote[id] = "✓ Delivered to " + name + " (as a message from ccs)"
+	}
+	delete(m.typed, id)
+	delete(m.typedAt, id)
 }
 
 // joinedSlack is how far before a typed send finished its joined line may be
@@ -1134,12 +1160,13 @@ func (m model) joinedTo(id, line, ts string) bool {
 	}
 	// Notices enter Codex as user lines too. Their final words are
 	// never evidence of text joined to the user's draft.
-	if _, codex := m.codexPending[id]; codex {
+	if start, codex := m.codexPending[id]; codex {
 		s := strings.TrimSpace(line)
 		if strings.HasPrefix(s, "[ccs watch]") || strings.HasPrefix(s, "[ccs close]") ||
 			strings.HasPrefix(s, sessions.CodexNudgeNote) || strings.HasPrefix(s, "[Message m-") && strings.Contains(s, ", sent through ccs mcp") {
 			return false
 		}
+		return len(s) > len(start.wire) && strings.HasSuffix(s, start.wire)
 	}
 	got := sentText(line)
 	return len(got) > len(text) && strings.HasSuffix(got, text)

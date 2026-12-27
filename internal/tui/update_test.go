@@ -787,6 +787,9 @@ func TestAutoUpdateOptIn(t *testing.T) {
 		want       bool
 	}{
 		{"new install, no file", "", true, false},
+		{"empty legacy object", `{}`, false, true},
+		{"legacy manual mode disabled", `{"manual_update":false}`, false, true},
+		{"explicit choice wins", `{"auto_update":true,"manual_update":true}`, false, true},
 		{"older install, never turned off", `{"auto_focus":true}`, false, true},
 		{"older install, turned off", `{"manual_update":true}`, false, false},
 		{"chose on", `{"auto_update":true}`, false, true},

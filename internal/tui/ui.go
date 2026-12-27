@@ -5806,14 +5806,16 @@ func (m model) settings() settings {
 	return settings{AutoFocus: m.autoFocus, AutoFocusTarget: m.autoFocusTarget, Notify: m.notify, NoAwaySummary: m.away.off, HideSidebar: m.hideSidebar, SidebarOffset: m.sidebarOffset, OldSidebarOffset: m.oldSidebarOffset, RealPane: m.realPane, RestartOutdated: m.restartOutdated, OpenClosed: m.openFolds(), HeaderOpen: !m.headerCollapsed, ShowSteps: !m.foldSteps, AutoUpdate: &auto, LaunchAgent: m.launchAgent, KeyLayout: keyLayout, Web: m.webOn}
 }
 
-// loadSettings reads them; a missing or unreadable file means the defaults.
-func loadSettings() (s settings) {
-	err := state.ReadRecord(state.SettingsPath, &s)
-	// A damaged file isn't an install from before a setting existed, whose
-	// defaults (automatic updates on) differ.
-	_, serr := os.Stat(state.SettingsPath)
-	s.found = err == nil && serr == nil // hide_orchestrator, from before ^X C went, is ignored
-	return s
+// loadSettings counts only a successfully decoded object as a prior install.
+func loadSettings() settings {
+	// Missing, blank and null leave s nil. A type error can leave it
+	// partially populated, even with auto_update set to true.
+	var s *settings
+	if err := state.ReadRecord(state.SettingsPath, &s); err != nil || s == nil {
+		return settings{}
+	}
+	s.found = true
+	return *s
 }
 
 // foreignSettings are the keys of settings.json something other than the

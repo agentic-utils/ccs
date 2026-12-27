@@ -151,6 +151,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
   - (1) `prScreen.diffCur`, moved by ↑↓ j k PgUp/PgDn g/G in `prPaneKey` through `moveDiffCursor`, kept in view by `scrollDiff`, drawn as a yellow ▌
     - `diffTargetAt` reads `prDiffCache.targets`, which `diffBuild.file` fills for each added (RIGHT, new line), removed (LEFT, old line) and unchanged (RIGHT) row
     - a row that isn't code, or a head `pageHead` doesn't know, is refused with a note
+- Browser review keys carry the editor, text and cursor they saw. Enter to post, Esc to discard and a confirmation key need the current view. Plain typing can continue from earlier frames in one uninterrupted edit by the same browser. Enter to preview a non-empty approval can only open the question.
 - A `prReview` in `prScreen.review` is a box that owns the keyboard (`prReviewKey`, first in `prScreenKey`; `keyboardBox` returns it, so a paste lands there): Enter sends it, Esc drops it.
   - Merged and closed PRs leave a and x out of the hints and refuse both keys. A review already being written stays on its original PR. Enter previews its text as a comment and y posts it. A pending approval confirmation first returns to the editor without posting. The browser focus includes both the changed state and the kind of confirmation.
   - On an open PR only an approval, which may be empty, asks first (`prReview.asking`, `reviewQuestion`): it names the PR and shows the note, y approves, n or Esc goes back to the box with the note kept, any other key or a paste does nothing.

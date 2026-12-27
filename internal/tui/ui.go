@@ -2143,6 +2143,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
+		beforeFocus := ""
+		if m.prScr != nil {
+			beforeFocus = m.webFocus()
+		}
 		opening := m.prScr != nil && m.prScr.review == nil && !m.prScr.filtering
 		// A long prompt can fit on the terminal and need pages in the
 		// browser. Use the width webSessionSnap drew while reading its key.
@@ -2164,13 +2168,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if w.done != nil {
 			w.done <- true
 		}
-		if sc := after.prScr; sc != nil {
-			if !sc.filtering && sc.review == nil {
-				sc.typing = webTyping{}
-			} else if opening {
-				sc.typing = webTyping{reader: w.reader, focus: w.focus, review: sc.review, url: sc.sel}
-			}
-		}
+		after.noteWebTyping(w, beforeFocus, opening)
 		after.webKeyAt = after.lastKeyAt // the last key was the page's (resumeDoneMsg asks)
 		return after, cmd
 	case webScrollMsg:

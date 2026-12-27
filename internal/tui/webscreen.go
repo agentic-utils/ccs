@@ -154,29 +154,59 @@ func (m *model) swapPlace(size webSize) {
 	}
 }
 
-// webTyping lets a page keep typing into the box it just opened while
-// the next frame is in flight. Never carry a send or answer across frames.
+// Every frame identifies the exact editor contents. Keys typed in
+// quick succession by the same browser also share a prefix until
+// something else edits the box or takes the keyboard. Keep just that
+// prefix and the frame where the burst started, even for long pastes.
 type webTyping struct {
-	reader, focus, url string
-	review             *prReview
+	reader, source, prefix, current string
 }
 
-func (m model) webContinues(msg webKeyMsg) bool {
+func (sc *prScreen) webEditing() bool {
+	if sc.review != nil {
+		return !sc.review.asking
+	}
+	return sc.filtering
+}
+
+func (m model) noteWebTyping(w webKeyMsg, before string, opening bool) {
+	sc := m.prScr
+	if sc == nil {
+		return
+	}
+	b := &sc.typing
+	if w.reader == "" || before == "" || !sc.webEditing() || !opening && !types(w.key) {
+		*b = webTyping{}
+		return
+	}
+	if opening || b.reader != w.reader || b.current != before {
+		sum := sha256.Sum256([]byte(before))
+		*b = webTyping{reader: w.reader, source: before, prefix: fmt.Sprintf("edit:%x:", sum[:16])}
+	}
+	b.current = m.webFocus()
+}
+
+func (m model) webContinues(msg webKeyMsg, current string) bool {
 	sc := m.prScr
 	if sc == nil || m.chording() || m.popupOpen() || m.resizing || m.prAsk != nil || m.prompting() {
 		return false
 	}
 	b := sc.typing
-	if msg.reader == "" || b.reader != msg.reader || msg.focus == "" {
+	if msg.reader == "" || msg.reader != b.reader || msg.focus == "" || current != b.current {
 		return false
 	}
-	if sc.filtering && sc.review == nil && b.review == nil {
+	if msg.focus != b.source && (b.prefix == "" || !strings.HasPrefix(msg.focus, b.prefix)) {
+		return false
+	}
+	if sc.filtering && sc.review == nil {
 		return types(msg.key) && msg.key.String() != "?"
 	}
 	r := sc.review
-	if b.focus != msg.focus || r == nil || r != b.review || sc.sel != b.url || r.asking {
+	if r == nil || r.asking {
 		return false
 	}
+	// Approval Enter only opens a second confirmation. No unseen frame
+	// can post, drop a draft, or answer a question.
 	return types(msg.key) || msg.key.Type == tea.KeyEnter && r.post.Kind == github.ReviewApprove && strings.TrimSpace(r.box.Value()) != ""
 }
 
@@ -198,7 +228,8 @@ func (m model) webKeyMatches(msg webKeyMsg) bool {
 	default:
 		return false
 	}
-	return msg.focus == m.webFocus() || msg.after == "" && m.webContinues(msg)
+	current := m.webFocus()
+	return msg.focus == current || msg.after == "" && m.webContinues(msg, current)
 }
 
 // A batch owns all keys. On a short page y only scrolls, but on the
@@ -211,8 +242,8 @@ func (m model) webBatchFocus(width, rows int) string {
 }
 
 // webFocus identifies the PR and input currently shown. A batch typed before
-// a box, chord or question appeared must not answer it. Ordinary typing
-// stays in one focus until the box becomes a confirmation.
+// a box, chord or question appeared must not answer it. A cursor move,
+// a paste or a replacement editor also invalidates an old submission.
 func (m model) webFocus() string {
 	if m.prBatch != nil {
 		return m.webBatchFocus(m.width, m.height)
@@ -230,16 +261,24 @@ func (m model) webFocus() string {
 		}
 	}
 	fmt.Fprintf(h, "%q %t %t %t %t %t %t %t %t", sc.sel, sc.pane, sc.filtering, m.prDiffView, m.chordX, m.chordT, m.resizing, m.popupOpen(), m.needs != nil)
+	fmt.Fprintf(h, " editor %p %d", sc, sc.editRev)
+	if sc.filtering {
+		fmt.Fprintf(h, " filter %q %d", sc.filter.Value(), sc.filter.Position())
+	}
 	if sc.sel != "" {
 		fmt.Fprintf(h, " merge %q", m.mergeTarget(sc.sel))
 	}
 	if r := sc.review; r != nil {
-		fmt.Fprintf(h, " review %q %t %q %t %q", m.endedDraft(r), r.asComment, unsentKey(r.post), r.asking, r.post.Body)
+		fmt.Fprintf(h, " review %p %q %t %q %t %q %d %q", r, m.endedDraft(r), r.asComment, unsentKey(r.post), r.asking, r.post.Body, r.box.Position(), r.box.Value())
 	}
 	if q := m.prAsk; q != nil {
 		fmt.Fprintf(h, " ask %p %q %q", q, q.url, q.text)
 	}
-	return fmt.Sprintf("%x", h.Sum(nil)[:16])
+	focus := fmt.Sprintf("%x", h.Sum(nil)[:16])
+	if sc.webEditing() {
+		return sc.typing.prefix + focus
+	}
+	return focus
 }
 
 type webScreen struct {

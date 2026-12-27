@@ -73,6 +73,7 @@ const diffMaxLines = 4000
 type prScreen struct {
 	jobs         *jobMenu
 	typing       webTyping
+	editRev      uint64 // distinguish cancelling an edit and re-entering the same text
 	sel          string // the selected PR's address
 	want         string // the PR to select once an answer lists it (seekPR), until another is selected
 	filter       textinput.Model
@@ -551,6 +552,9 @@ func (m *model) prScreenFollow() tea.Cmd {
 // keyboard. k is the key, "^x <letter>" for a chord.
 func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	sc := m.prScr
+	if sc.review != nil || sc.filtering {
+		sc.editRev++
+	}
 	if k == "ctrl+c" {
 		m.quitting = true
 		return m, tea.Quit
@@ -801,6 +805,7 @@ func (m model) prListKey(k string) (tea.Model, tea.Cmd) {
 		return m, m.moveScreen(1 << 20)
 	case "/":
 		sc.navigating = false
+		sc.editRev++
 		sc.filtering = true
 	case "s": // the selection stays on its PR
 		if m.needs != nil {

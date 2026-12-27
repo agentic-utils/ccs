@@ -169,6 +169,7 @@ func (m *model) prReviewStart(k string) (tea.Cmd, bool) {
 	r.box.Focus()
 	r.box.SetValue(m.prUnsent[unsentKey(r.post)])
 	r.box.CursorEnd()
+	sc.editRev++
 	sc.review = r
 	return nil, true
 }

@@ -65,17 +65,23 @@ func trimInputHolds(saved []codexInputHold) []codexInputHold {
 		digest [sha256.Size]byte
 	}
 	key := func(h codexInputHold) identity { return identity{h.Thread, [sha256.Size]byte(h.Digest)} }
-	pending := make(map[identity]bool)
+	// Only an arrival at or after the earliest remaining send can be
+	// reused. Match Codex's millisecond precision, including ties.
+	earliest := make(map[identity]time.Time)
 	for _, h := range saved {
 		if h.Arrived.IsZero() && h.At.After(cutoff) {
-			pending[key(h)] = true
+			id, at := key(h), h.At.Truncate(time.Millisecond)
+			if first, ok := earliest[id]; !ok || at.Before(first) {
+				earliest[id] = at
+			}
 		}
 	}
 	return slices.DeleteFunc(saved, func(h codexInputHold) bool {
 		if h.Arrived.IsZero() {
 			return !h.At.After(cutoff)
 		}
-		return !pending[key(h)]
+		first, ok := earliest[key(h)]
+		return !ok || h.Arrived.Before(first)
 	})
 }
 

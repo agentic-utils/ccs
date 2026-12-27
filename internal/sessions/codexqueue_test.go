@@ -248,3 +248,47 @@ func TestDirectCodexInputNewerSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A popular message should not retain a chain of every earlier receipt
+// just because one more copy is still pending.
+func TestDirectCodexInputOverlapWindow(t *testing.T) {
+	at := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+	expired := at.Add(-holdLife)
+	h := func(key string, sent, receipt time.Time) codexInputHold {
+		return codexInputHold{Key: key, Thread: cxMain, Digest: transcript.CodexInputDigest("next"), At: sent, Arrived: receipt}
+	}
+	var saved []codexInputHold
+	for i := 1; i <= 1000; i++ {
+		saved = append(saved, h("old", at.Add(-time.Minute), at.Add(-time.Duration(i)*time.Millisecond)))
+	}
+	// Preserve both occurrences at the exact millisecond of the oldest
+	// pending input, even if the send they belonged to has aged out.
+	saved = append(saved,
+		h("later", at.Add(time.Second), time.Time{}),
+		h("expired", expired, time.Time{}),
+		h("first", expired, at),
+		h("second", at.Add(-time.Minute), at),
+		h("earliest", at.Add(998*time.Microsecond), time.Time{}),
+		h("recent", at, at.Add(time.Minute)))
+	unrelated := h("unrelated", at.Add(-2*time.Minute), time.Time{})
+	unrelated.Thread = "other"
+	saved = append(saved, unrelated)
+	otherText := h("different", at.Add(-2*time.Minute), time.Time{})
+	otherText.Digest = transcript.CodexInputDigest("other")
+	saved = append(saved, otherText)
+	kept := trimInputHolds(saved)
+	want := []string{"later", "first", "second", "earliest", "recent", "unrelated", "different"}
+	if len(kept) != len(want) {
+		t.Fatalf("kept %d input records, want %d", len(kept), len(want))
+	}
+	for i, w := range want {
+		if kept[i].Key != w {
+			t.Fatalf("at %d got %q, want %q", i, kept[i].Key, w)
+		}
+	}
+	kept[3].Arrived = at.Add(2 * time.Second)
+	kept = trimInputHolds(kept)
+	if len(kept) != 5 || kept[1].Key != "earliest" || kept[2].Key != "recent" {
+		t.Fatalf("unchanged overlap after arrival: %v", kept)
+	}
+}

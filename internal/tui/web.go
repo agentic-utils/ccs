@@ -716,6 +716,7 @@ func (m model) webPreferencesFocus(h io.Writer) {
 func (m model) webListFocus() string {
 	id := m.selectedSession()
 	h := sha256.New()
+	fmt.Fprintf(h, "undo %d ", m.undoTarget())
 	fmt.Fprintf(h, "%q %d %q %t %d %t %t %t %t %t %t",
 		id, m.livePIDs[id], m.webQuestion(),
 		m.renaming, m.launchStep, m.chatFocus, m.chordX, m.chordT, m.chordOff, m.popChord, m.resizing)

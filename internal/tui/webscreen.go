@@ -309,6 +309,7 @@ func (m model) webFocus() string {
 		return m.webQuestion()
 	}
 	h := sha256.New()
+	fmt.Fprintf(h, "undo %d ", m.undoTarget())
 	if m.needs != nil {
 		fmt.Fprintf(h, "needs %q %q ", m.screenSel(), m.webQuestion())
 		m.webCloseFocus(h)

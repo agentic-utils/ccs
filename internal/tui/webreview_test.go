@@ -209,3 +209,53 @@ func TestWebRapidCorrections(t *testing.T) {
 		}
 	}
 }
+
+func TestWebUndoTargetsTheDisplayedChange(t *testing.T) {
+	stubPRAct(t, "CLOSED", nil)
+	m, second := twoPRModel(t)
+	m = rowTo(t, m, hubPR)
+	m, closeFirst := chord(m, "c")
+	m = runCmd(t, m, closeFirst)
+	m = rowTo(t, m, second)
+	shown := m.webFocus()
+	m, closeSecond := chord(m, "c")
+	if closeSecond == nil || len(m.undos) != 2 || !m.undos[1].busy {
+		t.Fatal("second close did not start")
+	}
+	reviewWebPress(t, &m, "reader", shown, "ctrl+z", false)
+	if m.undos[1].wanted || m.undos[0].wanted {
+		t.Fatal("queued an undo for an unseen change")
+	}
+	fresh := m.webFocus()
+	reviewWebPress(t, &m, "reader", fresh, "ctrl+z", true)
+	if !m.undos[1].wanted {
+		t.Fatal("could not undo the displayed close")
+	}
+	reviewWebPress(t, &m, "reader", fresh, "ctrl+z", false)
+	if m.undos[0].wanted || len(m.undos) != 2 {
+		t.Fatal("an old second undo reached the earlier PR")
+	}
+}
+
+func TestWebUndoSameLabel(t *testing.T) {
+	m := historyModel(t)
+	calls := 0
+	change := func(m *model) tea.Cmd { calls++; return nil }
+	m.didUndoable("pinned it", change)
+	shown := m.webListFocus()
+	m.didUndoable("pinned it", change)
+	reviewWebPress(t, &m, "reader", shown, "ctrl+z", false)
+	if calls != 0 {
+		t.Fatal("undid a different pin")
+	}
+	fresh := m.webListFocus()
+	reviewWebPress(t, &m, "reader", fresh, "ctrl+z", true)
+	reviewWebPress(t, &m, "reader", fresh, "ctrl+z", false)
+	if calls != 1 {
+		t.Fatal(calls)
+	}
+	m, _ = ctrlZ(m)
+	if calls != 2 {
+		t.Fatal("terminal undo changed")
+	}
+}

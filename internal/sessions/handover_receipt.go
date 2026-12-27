@@ -18,7 +18,7 @@ import (
 // DeliverCodexHandover pins the watcher’s original parent across the child's
 // wrap-up turn. A new parent of the same name must not receive the message.
 func DeliverCodexHandover(child, id string, rec ParentRec, lead LiveSession, text string, wait time.Duration) error {
-	p := HandoverParent{Name: rec.Parent, ID: rec.ParentID, PID: lead.PID, Start: lead.Start, Kind: rec.ParentKind, record: rec}
+	p := HandoverParent{Name: codexParentName(rec), ID: rec.ParentID, PID: lead.PID, Start: lead.Start, Kind: rec.ParentKind, record: rec}
 	return p.deliver(child, id, text, wait)
 }
 

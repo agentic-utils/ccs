@@ -274,8 +274,8 @@ Key bindings:
                   back to the top
 
  This session
-  Enter           Resume it in claude, in a new tab in tmux or iTerm; on one
-                  open in claude, type in its message box, and Enter again on
+  Enter           Resume it with its agent, in a new tab in tmux or iTerm; on one
+                  already running, type in its message box, and Enter again on
                   the empty box goes to its tab. From a search, the search is
                   cleared, the session kept selected
   Ctrl+V          Paste a screenshot from the clipboard into a message to it
@@ -304,7 +304,7 @@ Key bindings:
                   Otherwise back a character. The Working… line names
                   either key while it works; only in a Claude Code session
                   in iTerm or tmux
-  Ctrl+F          Fork it: a new session with the same history, in a new tab
+  Ctrl+F          Fork it (Claude and Codex only): a new session with the same history, in a new tab
   Ctrl+O          Session and worker PRs, todos, other lists, decisions,
                   links and artifacts. Tab/Shift+Tab switch tabs. Left
                   and right also work on lists and unfiltered link tabs.
@@ -330,9 +330,9 @@ Key bindings:
   Ctrl+X P        Pin it (again to unpin): ahead of the others under its parent, or, with no
                   orchestrator set up, in a pinned section at the top of the list
   Alt+Up/Down     Move it among the pinned sessions
-  Ctrl+X E        Edit its name, as /rename does (while it runs: typed into its tab, once idle)
+  Ctrl+X E        Edit its name (Claude only), as /rename does (while it runs: typed into its tab, once idle)
   Ctrl+X F        Show or hide its details under the summary line (clicking the line does too)
-  Ctrl+X X        Shrink its file, at once, keeping the dialogue but not the
+  Ctrl+X X        Shrink its file (Claude only), keeping the dialogue but not the
                   rewind history; Ctrl+Z puts the original back, and ccs bin
                   does for 3 days
   Ctrl+X O        Go to its tab (iTerm tab or tmux pane), or resume it in one;
@@ -351,9 +351,9 @@ Key bindings:
   Ctrl+X A        Carry it on in another agent: pick Claude, Codex or Gemini
                   (agy) with ←/→, then y; the new session gets its name, folder,
                   children and PRs, briefed with a handover (see ccs switch)
-  Ctrl+X D        Delete it, at once: its transcript and subagents go to a bin
+  Ctrl+X D        Delete it (Claude only): its transcript and subagents go to a bin
                   for 30 days (ccs bin), and Ctrl+Z brings it back; not while
-                  it's open in claude
+                  it's running
   Ctrl+X N        Start a new session in an iTerm tab or tmux window, in this one's folder:
                   pick Claude, Codex or Gemini (agy) with ←/→ or Tab (the ones on PATH; the last choice
                   is remembered), Enter, then its name and brief

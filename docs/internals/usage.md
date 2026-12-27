@@ -53,4 +53,4 @@ read_before: changing how ccs measures sessions' use, its forecast, `ccs usage`,
 
 ## Codex limits
 
-- On opening ^T E the newest Codex account reading among loaded sessions supplies both windows. Each disappears at its recorded reset. The reading comes from the rollout alone, separate from Claude forecasts and per-session shares.
+- The header, launcher and ^T E share the newest Codex reading from loaded sessions and the usage report. A live transcript refresh updates all three even while ^T E is open. Each disappears at its recorded reset. The reading comes from the rollout alone, separate from Claude forecasts and per-session shares.

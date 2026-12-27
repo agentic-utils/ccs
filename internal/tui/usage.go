@@ -26,7 +26,6 @@ import (
 
 // usageState is the popup's part of the model.
 type usageState struct {
-	codex    *transcript.CodexLimits
 	open     bool
 	loading  bool
 	loaded   bool
@@ -75,12 +74,7 @@ func refreshAllowance() {
 
 func (m *model) openUsage() tea.Cmd {
 	m.usage.open = true
-	m.usage.codex = nil
-	for i := range m.items {
-		if r := m.items[i].conv.CodexLimits; r != nil && (m.usage.codex == nil || r.At.After(m.usage.codex.At)) {
-			m.usage.codex = r
-		}
-	}
+	m.readings = readingsOf(m.items)
 	return m.usageCmd()
 }
 
@@ -331,15 +325,12 @@ func (m model) usageHead(width int) []string {
 	if u.loaded && len(u.report.Limits) == 0 {
 		out = append(out, wrapIndent("", "\033[90m", "No figures for the limits yet: ccs asks Claude for them each minute.", width)...)
 	}
-	r := u.codex
-	if x := u.report.Codex; x != nil && (r == nil || x.At.After(r.At)) {
-		r = x
-	}
+	r := m.codexReading()
 	for _, line := range append(r.Lines(time.Now()), transcript.GeminiUnknown) {
 		out = append(out, ansi.Truncate(line, width, "…"))
 	}
 	what := "What used the most Claude allowance " + u.period.String() + ", as a rough share of the use ccs can see (not of the allowance):"
-	if u.codex != nil {
+	if r != nil {
 		what = "Claude · " + what
 	}
 	if m.usageShort() {

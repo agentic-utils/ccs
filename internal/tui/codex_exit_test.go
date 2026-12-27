@@ -113,3 +113,65 @@ func TestCodexEarlyInputRefusal(t *testing.T) {
 		t.Fatal("ignored a definite refusal", m.sendNote[id])
 	}
 }
+
+func TestCodexEarlyInputRotation(t *testing.T) {
+	for _, mode := range []string{"live", "fast", "timeout", "refused", "stale generation", "older read", "old message", "another thread"} {
+		t.Run(mode, func(t *testing.T) {
+			const id, wire = "live", "hello"
+			m := moveTo(t, chatModel(t), id)
+			i, _ := m.itemAt(id)
+			m.items[i].conv.Kind = transcript.KindCodex
+			orig := m.items[i].conv
+			orig.ReadAt = time.Now()
+			m.items[i].conv = orig
+			m.beginSend(id, transcript.KindCodex, wire)
+			gen := m.gen
+			c := orig
+			ts := time.Now().Add(time.Second)
+			c.ReadAt = c.ReadAt.Add(time.Second)
+			switch mode {
+			case "stale generation":
+				gen++
+			case "older read":
+				c.ReadAt = orig.ReadAt.Add(-time.Second)
+			case "old message":
+				ts = ts.Add(-time.Hour)
+			case "another thread":
+				c.SessionID = "elsewhere"
+			}
+			c.Messages = append(c.Messages, transcript.Message{Role: "user", Text: wire, Ts: ts.Format(time.RFC3339Nano)})
+			if mode == "fast" {
+				n, _ := m.Update(chatTickResult{id: id, conv: &c, gen: gen})
+				m = n.(model)
+			} else {
+				n, _ := m.Update(liveMsg{gen: gen, updated: []transcript.Conversation{c}, live: map[string]bool{id: true}, stats: map[string]sessions.SessionStat{id: {Status: "busy"}}})
+				m = n.(model)
+			}
+			if !m.sending || strings.Contains(m.sendNote[id], "Delivered") {
+				t.Fatal("success before transport")
+			}
+			// A later scan has moved to a segment without this input.
+			orig.ReadAt = orig.ReadAt.Add(2 * time.Second)
+			n, _ := m.Update(chatTickResult{id: id, conv: &orig, gen: m.gen})
+			m = n.(model)
+			result := sendDoneMsg{id: id, text: wire, note: "✓ Queued with codex queue"}
+			if mode == "timeout" {
+				result.err = sessions.ErrQueueUnconfirmed
+				result.note = sessions.CodexQueueUnconfirmed
+			}
+			if mode == "refused" {
+				result.err = sessions.ErrUnsent
+				result.note = "refused"
+			}
+			n, _ = m.Update(result)
+			m = n.(model)
+			want := mode == "fast" || mode == "live" || mode == "timeout"
+			if got := strings.Contains(m.sendNote[id], "Delivered"); got != want {
+				t.Fatalf("delivered = %t, want %t, %q", got, want, m.sendNote[id])
+			}
+			if (len(m.codexPending[id]) == 0) != (want || mode == "refused") {
+				t.Fatal("wrong pending state")
+			}
+		})
+	}
+}

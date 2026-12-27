@@ -1077,8 +1077,10 @@ func (m *model) trackTyped(id string, at time.Time) {
 // transcript, sent through the socket (wrapped) or typed.
 func (m *model) checkDelivered(id string) {
 	text := m.pending[id]
-	// A send elsewhere must not hold up evidence for this conversation.
-	if text == "" || m.sending && m.sendNote[id] == "" {
+	// Codex can record input before its queue command returns. Save the
+	// receipt now, since the next read may show another transcript segment.
+	// checkCodexDelivered waits for the transport before reporting success.
+	if text == "" || m.sending && m.sendNote[id] == "" && len(m.codexPending[id]) == 0 {
 		return
 	}
 	for _, item := range m.items {

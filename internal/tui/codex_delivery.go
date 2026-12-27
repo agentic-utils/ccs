@@ -184,7 +184,7 @@ func (m *model) checkCodexDelivered(c transcript.Conversation) {
 			found, joined = d.matchDisplay(c, raw, rawUsed, shownUsed, exactInputs)
 		}
 		if !d.finished {
-			// The last tick under a prompt may be the only one to see the
+			// A tick before the command ends may be the only one to see the
 			// input. Remember the match without retaining the transcript or
 			// claiming success until we know the transport outcome.
 			d.earlyInput = found

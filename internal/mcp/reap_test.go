@@ -622,12 +622,31 @@ func TestReapWaitsForCodexParentQueue(t *testing.T) {
 	}
 	rec := "{\"type\":\"session_meta\",\"payload\":{\"id\":\"" + id + "\",\"cwd\":\"/work\"}}\n" +
 		`{"timestamp":"` + time.Now().UTC().Format(time.RFC3339Nano) + `","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"more work"}]}}` + "\n"
+	rows[1].Status = "busy"
+	if err := os.WriteFile(path, []byte(strings.Replace(rec, body, "something else", 1)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if started := reapIdle(rows, DefaultReapAfter, now.Add(15*time.Second)); len(started) > 0 {
+		DrainReaps()
+		t.Fatal("started a handover on an unrelated input")
+	}
+	if err := sessions.CheckCodexInputs(id); err == nil {
+		t.Fatal("unrelated input was credited")
+	}
 	if err := os.WriteFile(path, []byte(rec), 0600); err != nil {
 		t.Fatal(err)
 	}
-	rows[1].Status = "busy"
+	if started := reapIdle(rows, DefaultReapAfter, now.Add(30*time.Second)); len(started) > 0 {
+		DrainReaps()
+		t.Fatal("started a handover before the turn ended")
+	}
 	if why := reapStartBlock(child, newReapContext(rows), DefaultReapAfter); why == "" {
 		t.Error("wait for turn end")
+	}
+	// The next pass can be a new watcher after the input has rotated out.
+	// A receipt observed during the busy turn must survive both changes.
+	if err := os.WriteFile(path, []byte(strings.Split(rec, "\n")[0]+"\n"), 0600); err != nil {
+		t.Fatal(err)
 	}
 	rows[1].Status = "idle"
 	started = reapIdle(rows, DefaultReapAfter, now.Add(time.Minute))

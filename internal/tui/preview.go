@@ -133,6 +133,7 @@ type previewResume struct {
 	// above is about how many lines the messages before from would take,
 	// so a scrollbar or a page can show the whole; 0 once from is 0.
 	above    int
+	peers    uint64             // fingerprint of the peer messages before next
 	lastMsg  transcript.Message // the last message drawn, to check it's still there
 	lastTool transcript.ToolUse
 	// heads is the header line of each message drawn as one between
@@ -172,7 +173,7 @@ func (h peerHead) text(marker, note, query string) string {
 // buildPreviewFrom rewrites in place (heads).
 func (st *previewResume) canResume(conv transcript.Conversation, query string, width int) bool {
 	if st == nil || query != "" || conv.SessionID != st.id || width != st.width ||
-		len(conv.Messages) < st.next || len(conv.Tools) < st.tools || st.fold != foldSum(conv) {
+		len(conv.Messages) < st.next || len(conv.Tools) < st.tools || st.fold != foldSum(conv) || st.peers != previewPeers(conv, st.next) {
 		return false
 	}
 	if st.next > 0 {
@@ -661,7 +662,7 @@ func (c *previewCache) above(conv transcript.Conversation) int {
 // keyOf is the previewKey of conv's preview. Preview lines depend only on the
 // messages and tool calls, and on the width they're wrapped to.
 func keyOf(conv transcript.Conversation, query string, width int) previewKey {
-	return previewKey{conv.SessionID, len(conv.Messages), len(conv.Tools), width, query, notesSum(conv.PeerNotes), queueSum(conv.Queue), foldSum(conv)}
+	return previewKey{conv.SessionID, len(conv.Messages), len(conv.Tools), width, query, notesSum(conv.PeerNotes), queueSum(conv.Queue), foldSum(conv), previewPeers(conv, len(conv.Messages))}
 }
 
 // previewKey is what a built preview depends on. Asked on every frame, so
@@ -673,6 +674,19 @@ type previewKey struct {
 	query              string
 	notes, queue       uint64
 	fold               uint64 // foldSum: ^T S and the folds opened
+	peers              uint64
+}
+
+// New receipts can patch the headings of an unchanged transcript only.
+// A fold may resume before the last message, so compare just its prefix.
+func previewPeers(conv transcript.Conversation, before int) uint64 {
+	p := conv.Peers
+	if len(p) > 0 && p[len(p)-1].Idx >= before {
+		p = p[:sort.Search(len(p), func(i int) bool { return p[i].Idx >= before })]
+	}
+	h := fnvStart
+	hashPeerTail(&h, p)
+	return uint64(h)
 }
 
 var previewSeed = maphash.MakeSeed()
@@ -1307,6 +1321,7 @@ func buildPreviewRange(conv transcript.Conversation, query string, width int, st
 			next = snap
 		}
 		next.fold = foldSum(conv)
+		next.peers = previewPeers(conv, next.next)
 	}
 	msgLines, stamps = slices.Clip(msgLines), slices.Clip(stamps)
 	if lastShown < len(conv.Messages)-1 {

@@ -84,7 +84,6 @@ type prScreen struct {
 	follow       bool // the page being read shows from its newest: a PR just selected, r at the top, your own comment
 	showResolved bool
 	threadFlips  map[string]bool
-	wantThread   bool
 	settle       tea.Cmd            // what the mouse or ccs itself began, which Update starts: a moved selection's rest, a clicked link
 	review       *prReview          // a review action being written or asked about (prreview.go)
 	parkedReview *interruptedReview // keep an interrupted review from turning typing into commands
@@ -104,6 +103,7 @@ type prPlace struct {
 	newerThan  string  // the entry that was the newest when others came in above the view
 	anchor     int     // the activity row that stays put when its lines are drawn again: a clicked one, else the top
 	split      prSplit // how the pane is divided, kept so nothing read moves (prpage.go)
+	wantThread bool    // waiting for the files to jump to the first unresolved comment
 	diffScroll int
 	diffCur    int          // the diff row the cursor is on while the pane has the keys: what c comments on
 	cache      *prPageCache // the page's drawn lines, kept between frames
@@ -117,7 +117,7 @@ func (sc *prScreen) places() [2]*prPlace { return [2]*prPlace{&sc.prPlace, &sc.w
 // diffTop puts the diff back at its first line, for both readers.
 func (sc *prScreen) diffTop() {
 	for _, p := range sc.places() {
-		p.diffScroll, p.diffCur = 0, 0
+		p.diffScroll, p.diffCur, p.wantThread = 0, 0, false
 	}
 }
 
@@ -248,7 +248,7 @@ func (m *model) setPRRow(u string) {
 	sc.jobs = nil
 	sc.sel = u
 	m.sel = previewSel{}
-	sc.threadFlips, sc.wantThread = nil, false
+	sc.threadFlips = nil
 	sc.diffTop()
 	sc.pageTop()
 }
@@ -326,7 +326,12 @@ func (m *model) prPaneFetch() tea.Cmd {
 		sc.follow = false
 	}
 	if m.prDiffView {
-		return tea.Batch(page, m.filesCmd(sc.sel, false))
+		cmd := tea.Batch(page, m.filesCmd(sc.sel, false))
+		if cmd == nil {
+			// Both reads may have completed while another ^O tab was open.
+			m.finishThreadJumps()
+		}
+		return cmd
 	}
 	return page
 }
@@ -562,7 +567,7 @@ func (m *model) applyPRPage(msg prPageMsg) tea.Cmd {
 	if fs != nil && fs.at.IsZero() && !fs.busy && fs.err == "" {
 		return m.filesCmd(msg.url, false)
 	}
-	m.goToWantedThread()
+	m.finishThreadJumps()
 	return nil
 }
 
@@ -589,7 +594,7 @@ func (m *model) applyPRFiles(msg prFilesMsg) tea.Cmd {
 		return nil
 	}
 	st.err, st.files, st.at = "", msg.files, time.Now()
-	m.goToWantedThread()
+	m.finishThreadJumps()
 	return nil
 }
 
@@ -855,6 +860,11 @@ func (m *model) flipPRView() tea.Cmd {
 	if m.prDiffView {
 		stats.Record("tui.pr_diff", stats.Key)
 	} else {
+		// Leaving the diff cancels a jump even if the reader comes back
+		// before a pending read completes.
+		for _, p := range m.prScr.places() {
+			p.wantThread = false
+		}
 		stats.Record("tui.pr_page", stats.Key)
 	}
 	return m.prPaneFetch()

@@ -210,6 +210,22 @@ func (m *model) nextThread(forward bool) tea.Cmd {
 	return nil
 }
 
+// A fetch finishes outside asPage, after the terminal has regained
+// its own cursor and width. Apply each request in the reader it came from.
+func (m *model) finishThreadJumps() {
+	sc := m.prScr
+	if sc == nil {
+		return
+	}
+	m.goToWantedThread()
+	if sc.web.wantThread {
+		*m, _ = m.asPage(sc.web.size, func(page model) (tea.Model, tea.Cmd) {
+			page.goToWantedThread()
+			return page, nil
+		})
+	}
+}
+
 // goToWantedThread goes to the first unresolved thread once both the files
 // and the threads are read, when } or { asked for it from the conversation.
 func (m *model) goToWantedThread() {

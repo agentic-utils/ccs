@@ -212,3 +212,60 @@ func TestThreadsFitThePane(t *testing.T) {
 		}
 	}
 }
+
+func TestThreadJumpStaysWithRequestingReader(t *testing.T) {
+	for _, mode := range []string{"terminal", "browser", "browser cached", "browser cancelled", "browser left diff", "browser switched PR"} {
+		t.Run(mode, func(t *testing.T) {
+			var patch strings.Builder
+			patch.WriteString("@@ -0,0 +1,100 @@")
+			for i := 1; i <= 100; i++ {
+				fmt.Fprintf(&patch, "\n+code %d", i)
+			}
+			files := []github.PRFile{{Path: "a.go", Status: "added", Patch: patch.String()}}
+			m := threadsDiff(t, 90, 32, files, said("1", "a.go", 60, "one here"))
+			m = tap(t, m, runes("f"))
+			sc := m.prScr
+			if mode != "browser cached" {
+				delete(m.prFiles, sc.sel)
+			}
+			var cmd tea.Cmd
+			if mode == "terminal" {
+				m, cmd = key(m, runes("}"))
+			} else {
+				cmd = reviewWebPress(t, &m, "reader", m.webFocus(), "}", true)
+			}
+			if !m.prDiffView {
+				t.Fatal("diff not opened")
+			}
+			if mode == "browser cancelled" || mode == "browser left diff" {
+				m, _ = key(m, runes("f"))
+				if mode == "browser cancelled" {
+					m, _ = key(m, runes("f"))
+				}
+			}
+			if mode == "browser switched PR" {
+				m.selectPR(boardFix)
+			}
+			m = runAll(t, m, cmd)
+			if mode == "browser left diff" {
+				m = tap(t, m, runes("f"))
+			}
+			var target *prPlace
+			switch mode {
+			case "terminal":
+				target = &sc.prPlace
+			case "browser", "browser cached":
+				target = &sc.web
+			}
+			for _, p := range sc.places() {
+				if p != target {
+					if p.diffCur != 0 || p.diffScroll != 0 {
+						t.Errorf("moved another reader or honoured a cancelled jump to row %d", p.diffCur)
+					}
+				} else if p.diffCache == nil || len(p.diffCache.open) != 1 || p.diffCur != p.diffCache.open[0] || p.diffScroll == 0 {
+					t.Errorf("requesting reader left at cursor %d, scroll %d", p.diffCur, p.diffScroll)
+				}
+			}
+		})
+	}
+}

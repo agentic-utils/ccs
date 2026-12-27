@@ -720,6 +720,9 @@ func (m *model) heldPaneKey(msg tea.KeyMsg, prevKey time.Time) (tea.Cmd, bool) {
 	if k == "left" && !boxOpen && (!menu || m.menuFor(h).step == 0) { // as from a PR's pane
 		return leave()
 	}
+	if k != "esc" && m.heldTooShort() {
+		return nil, true
+	}
 	cmd, done := m.heldKey(k, msg, conv)
 	if !done && k == "esc" { // Esc with no box open: back to the list, progress kept
 		return leave()
@@ -933,7 +936,7 @@ var heldCount = func() int {
 // heldPaging lets a browser keep local conversation scrolling except
 // when the held menu, its review or its preview owns the page keys.
 func (m model) heldPaging() bool {
-	if !m.heldKeysActive() {
+	if !m.heldKeysActive() || m.heldTooShort() {
 		return false
 	}
 	h, _, ok := m.selectedHeld()

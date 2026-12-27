@@ -180,6 +180,9 @@ func (m model) chatAsk() []string {
 		return nil
 	}
 	if h, _, held := m.heldOnPane(); held {
+		if m.heldTooShort() {
+			return heldBox([]string{ansi.Truncate("Resize to answer · ^X O open tab", max(m.heldInner(), 1), "…")}, m.paneWidth(), m.heldKeysActive())
+		}
 		body, tail, room, review := m.heldParts(h)
 		var inner []string
 		if review {
@@ -232,6 +235,10 @@ func (m model) heldLimit() int {
 }
 
 func (m model) heldRoom() int { return m.heldLimit() - 2 }
+
+// cursorWindow needs four rows to keep the highlighted choice visible,
+// plus the hint row. Never accept an answer when only the header fits.
+func (m model) heldTooShort() bool { return m.heldRoom() < 5 }
 
 // heldInner is the text width inside a held prompt's box: the pane less the
 // border and one column of padding each side.

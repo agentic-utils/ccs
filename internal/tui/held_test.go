@@ -529,3 +529,50 @@ func TestLongLabelKeepsPointerAndPagesThroughEnd(t *testing.T) {
 		t.Error("stale page swallowed movement or selected an answer after resize")
 	}
 }
+
+func TestHeldPermissionInAShortTerminal(t *testing.T) {
+	for _, k := range []string{"enter", "2", "a", "d"} {
+		t.Run(k, func(t *testing.T) {
+			m, calls, typed := permPane(t, bashPrompt())
+			n, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 9})
+			m = keyType(n.(model), tea.KeyDown)
+			if s := strip2(m.View()); !strings.Contains(s, "Resize") {
+				t.Errorf("no guidance for an invisible permission choice: %q", strip2(strings.Join(m.chatAsk(), " ")))
+			}
+			if k == "enter" {
+				m = keyType(m, tea.KeyEnter)
+			} else {
+				m = press(m, k)
+			}
+			if len(*calls) > 0 || *typed {
+				t.Fatalf("answered an invisible choice: %+v", *calls)
+			}
+			n, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+			m = n.(model)
+			if !strings.Contains(strip2(m.View()), "❯ 1. Yes") {
+				t.Fatal("an invisible key moved the cursor")
+			}
+			m = keyType(m, tea.KeyDown)
+			m = keyType(m, tea.KeyEnter)
+			if len(*calls) != 1 || (*calls)[0].choice != "always:1" {
+				t.Fatal("visible choice was blocked")
+			}
+		})
+	}
+}
+
+func TestShortQuestionDoesNotAdvance(t *testing.T) {
+	h := threeQuestions()
+	m, calls, _ := menuPane(t, h)
+	m.height = 9
+	m = redraw(m)
+	before := mn(m, h).step
+	m = keyType(m, tea.KeyEnter)
+	if !strings.Contains(strip2(m.View()), "Resize") || mn(m, h).step != before || len(*calls) > 0 || m.heldPaging() {
+		t.Fatal("a hidden choice advanced or still offered page keys")
+	}
+	m = keyType(m, tea.KeyEsc)
+	if m.heldKeysActive() {
+		t.Error("Escape should still leave the menu")
+	}
+}

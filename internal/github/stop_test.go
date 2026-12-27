@@ -20,6 +20,7 @@ func TestWatchStopsPromptlyOnSIGTERMWhileBackedOff(t *testing.T) {
 	dir := t.TempDir()
 	oldSettings, oldUpdate, oldGH, oldTick, oldDrain := state.SettingsPath, state.UpdateLogPath, RunGH, SessionTick, SessionTickDrain
 	oldStop := watchStopContext
+	oldClaims, oldSelves := AutoClaim, threadSelves
 	state.SettingsPath = filepath.Join(dir, "settings.json")
 	state.UpdateLogPath = filepath.Join(dir, "update.log")
 	SessionTick, SessionTickDrain = nil, nil
@@ -27,6 +28,7 @@ func TestWatchStopsPromptlyOnSIGTERMWhileBackedOff(t *testing.T) {
 	t.Cleanup(func() {
 		state.SettingsPath, state.UpdateLogPath, RunGH, SessionTick, SessionTickDrain = oldSettings, oldUpdate, oldGH, oldTick, oldDrain
 		watchStopContext = oldStop
+		AutoClaim, threadSelves = oldClaims, oldSelves
 		resetChecked()
 	})
 

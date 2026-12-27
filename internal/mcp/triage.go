@@ -947,7 +947,11 @@ func WatchSessions(o github.SessionTickOpts) error {
 		rows := triageRows(convs, live, now, stallAfter, false) // the state is a moment old
 		// Never start closing a session on the way out.
 		if o.ReapAfter > 0 && !o.Stopping() {
-			reapIdle(rows, o.ReapAfter, now)
+			if o.ArmReap == nil {
+				reapIdle(rows, o.ReapAfter, now)
+			} else {
+				watchReap(rows, convs, o)
+			}
 		}
 		prev := map[string]sessionEventRec{}
 		if err := state.ReadRecord(sessionEventsPath(), &prev); state.Unreadable(err) {

@@ -556,6 +556,7 @@
   // window before anything else sees them, so the browser's tab order never
   // moves focus instead. An IME composing text keeps them.
   window.addEventListener("keydown", (e) => {
+    if (e.target.closest?.("#failedSends")) return;
     if (e.key !== "Tab" || e.isComposing || e.metaKey) return;
     if (recovering) return;
     e.preventDefault();
@@ -568,6 +569,7 @@
 
   document.addEventListener("keydown", (e) => {
     if (e.target === box) return;
+    if (e.target.closest?.("#failedSends")) return;
     if (recovering) return;
     // The server may already have a menu where this page still shows a draft.
     if (waiting || openingTabs) { e.preventDefault(); return; }
@@ -599,6 +601,33 @@
 
   let boxRevision = 0, sentRevision = -1, lastReturn = 0;
   const pendingSends = new Set();
+
+  // A later autosave or Enter can take over the editor while a send is
+  // awaiting its reply. Keep that submission separately in this tab only.
+  const failedSends = new Map();
+  function keepSubmission(id, name, text, err) {
+    if (recovering || err.status === 409) return; // already copied for reload
+    const uncertain = typeof err.draft !== "string" && (!err.status || err.status >= 500);
+    const status = uncertain ? "Send unconfirmed. Check the session before retrying." : "Message not sent.";
+    const label = (name || id) + " · " + status;
+    const row = document.createElement("details"), heading = document.createElement("summary");
+    heading.textContent = label + " Show message";
+    const copy = document.createElement("textarea");
+    copy.readOnly = true;
+    copy.rows = 3;
+    copy.value = text;
+    copy.setAttribute("aria-label", label);
+    copy.addEventListener("focus", () => copy.select());
+    const dismiss = document.createElement("button");
+    dismiss.type = "button";
+    dismiss.textContent = "Discard this copy";
+    dismiss.addEventListener("click", () => { failedSends.delete(row); row.remove(); });
+    row.appendChild(heading);
+    row.appendChild(copy);
+    row.appendChild(dismiss);
+    failedSends.set(row, {id, label, text});
+    $("failedSends").appendChild(row);
+  }
   // The message box: Enter sends through ccs's own box (a message, !cmd or
   // /cmd as there); Esc leaves it, and ccs's chords and Tab still work.
   box.addEventListener("keydown", (e) => {
@@ -628,7 +657,7 @@
       sentRevision = revision;
       // Snapshot the draft object, not its value. Earlier writes in the
       // queue update this object. Incoming edits install a different one.
-      const target = draft, edit = draft.edit;
+      const target = draft, edit = draft.edit, name = target.name;
       const sent = draftQueue.then(() => post("/send", { id: at, text, base: target.base })).then(() => {
         target.base = "";
         // A slow reply belongs to the submitted draft, even if the next
@@ -638,6 +667,7 @@
           showErr("");
         }
       }, (err) => {
+        if (target.edit !== edit || target.save !== sent) keepSubmission(at, name, text, err);
         // Only acknowledge the text the server explicitly kept. A stale
         // tab or focus refusal must never accept another tab's draft.
         if (typeof err.draft !== "string") {
@@ -689,7 +719,7 @@
   function keepEditsForReload() {
     if (recovering) return true;
     const dirty = draftT || draft.save || draft.held !== undefined || draft.upload;
-    if (!dirty && !parked.size && !pendingSends.size && !uploads.size) return false;
+    if (!dirty && !parked.size && !pendingSends.size && !uploads.size && !failedSends.size) return false;
     recovering = true;
     clearTimeout(draftT); draftT = 0;
     const recovery = $("recovery"), recovered = $("recovered");
@@ -713,6 +743,7 @@
       const [id, text] = JSON.parse(item);
       if (copies.get(id) !== text) add(id, id + " · check delivery", text);
     }
+    for (const {id, label, text} of failedSends.values()) add(id, label, text);
     recovery.addEventListener("cancel", e => e.preventDefault());
     $("reloadpage").addEventListener("click", () => location.reload());
     recovery.showModal();

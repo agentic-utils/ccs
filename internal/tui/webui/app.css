@@ -91,6 +91,10 @@ section#pane { flex: 1; min-width: 0; display: flex; flex-direction: column; pos
 /* An image dragged over the page: it drops into the message box. */
 body.dropping #pane { outline: 2px dashed var(--accent); outline-offset: -3px; }
 body.dropping #box { outline: 2px solid var(--accent); }
+#failedSends { max-height: 26vh; flex: none; overflow: auto; }
+#failedSends details { padding: 4px 8px; background: var(--panel); border-left: 3px solid var(--c3); }
+#failedSends summary { cursor: pointer; overflow-wrap: anywhere; }
+#failedSends textarea { display: block; box-sizing: border-box; width: 100%; padding: 4px; margin: 4px 0; background: var(--bg); color: var(--fg); font: inherit; }
 #err { color: var(--c1); padding: 0 8px; min-height: 0; }
 aside#keys { width: 340px; flex: none; overflow-y: auto; border-left: 1px solid var(--line); padding: 6px 8px; }
 aside#keys h3 { font-size: 12px; margin: 10px 0 4px; opacity: .7; text-transform: uppercase; letter-spacing: .04em; }

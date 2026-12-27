@@ -663,7 +663,8 @@ type orchestratorOfferMsg struct {
 // behind anything being typed (the search, the message box, a prompt), so what
 // was meant for those can't answer it.
 func (m model) offerShown() bool {
-	if m.orchOffer == nil || len(m.reopen) > 0 || m.prompting() {
+	if m.orchOffer == nil || m.prompting() || m.chording() || m.linksOpen || m.prScr != nil ||
+		slices.ContainsFunc(m.popupStack(false), func(p popup) bool { return p.open }) {
 		return false
 	}
 	return m.orchAsked || !m.chatFocus && m.textInput.Value() == ""

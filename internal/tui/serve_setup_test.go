@@ -378,3 +378,41 @@ func TestPasteGoesToTheBoxWithTheKeyboard(t *testing.T) {
 		t.Error("the QR popup has no box, but owns the keyboard")
 	}
 }
+
+func TestOrchestratorOfferWaitsForSetupWarning(t *testing.T) {
+	orchestratorFixture(t)
+	m, s := setupModel(t)
+	m.width, m.height = 80, 24
+	s.warn = []string{"tunnel missing"}
+	m = fillForm(m, "ccs.example.com", "me", "abc123")
+	m = pressKey(m, tea.KeyEnter)
+	if m.setup == nil || m.setup.step != setupWarn {
+		t.Fatal("no warning")
+	}
+	m = update(m, orchestratorOfferMsg{opened: true})
+	if m.offerShown() || !strings.Contains(flat(m), "install anyway") || strings.Contains(flat(m), "Set up an orchestrator?") {
+		_, hidden := enterKey(m)
+		t.Fatalf("visible warning must own Enter (install command while hidden: %v): %s", hidden != nil, flat(m))
+	}
+	// The warning has been on screen long enough for the original grace to expire.
+	m.orchSince = time.Now().Add(-2 * updateKeyGrace)
+	m = pressKey(m, tea.KeyEsc)
+	if m.setup == nil || m.setup.step != setupForm || m.offerShown() {
+		t.Fatal("Esc should return to the form")
+	}
+	for i := 0; i < 3 && m.setup != nil; i++ {
+		m = pressKey(m, tea.KeyEsc)
+	}
+	if !m.offerShown() || !strings.Contains(flat(m), "Set up an orchestrator?") {
+		t.Fatalf("offer never appeared: %s", flat(m))
+	}
+	m, cmd := enterKey(m)
+	if cmd != nil || m.orchOffer == nil || len(s.installed) > 0 || loadOrchestrator().Offered {
+		t.Error("key meant for the setup form answered the newly visible offer")
+	}
+	m.orchSince = time.Now().Add(-2 * updateKeyGrace)
+	m, cmd = enterKey(m)
+	if cmd == nil || m.orchOffer != nil {
+		t.Error("deliberate Enter did not work")
+	}
+}

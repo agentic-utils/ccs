@@ -1796,13 +1796,7 @@ func (m model) linksView() linksLayout {
 	case l.overflows(): // as far into it as linksSub has read
 		l.start = l.at + min(max(m.linksSub, 0), l.curLines()-l.rows)
 	case l.at < l.start:
-		l.start = l.at
-		for l.start > 0 && l.disp[l.start-1] < 0 && l.at-l.start+l.curLines() < l.rows {
-			l.start-- // its headings with it, as many as there's room for
-		}
-		if m.linksTab == tabDecisions && l.start > 0 && l.start < l.at && l.heads[-l.disp[l.start]-1] == "" {
-			l.start++ // not the gap over them
-		}
+		l.start = l.withHeadings(m.linksTab)
 	case last >= l.start+l.rows: // every line of it in view
 		l.start = last - l.rows + 1
 	}
@@ -1811,6 +1805,19 @@ func (m model) linksView() linksLayout {
 	// screen, doesn't move as notes come and go under the cursor.
 	l.pad = max(min(len(l.disp)-moreCur+more, l.rows)-(l.end-l.start), 0)
 	return l
+}
+
+// withHeadings includes the selected item's headings where they fit,
+// leaving the gap above a new decision group off the top edge.
+func (l linksLayout) withHeadings(tab string) int {
+	start := l.at
+	for start > 0 && l.disp[start-1] < 0 && l.at-start+l.curLines() < l.rows {
+		start--
+	}
+	if tab == tabDecisions && start > 0 && start < l.at && l.heads[-l.disp[start]-1] == "" {
+		start++
+	}
+	return start
 }
 
 // moveLinks moves the ^O popup's cursor by n, the view following it. A
@@ -1831,12 +1838,9 @@ func (m *model) moveLinks(n int) {
 	m.linksTop = m.linksView().start
 }
 
-// pageLinks moves the ^O popup a screenful down (dir 1) or up (-1). A list
-// tab's items differ in height, so there it counts the lines drawn: the
-// cursor goes to the last item starting within a screenful of it, stopping
-// short of one taller than the list, which then pages within itself, so
-// nothing is passed over unseen; so do stacked PRs. The other tabs move as
-// many rows.
+// pageLinks moves the ^O popup a screenful down (dir 1) or up (-1).
+// Read-only rows can expand on selection. Continue at the edge of what
+// was actually visible rather than measuring from the cursor.
 func (m *model) pageLinks(dir int) {
 	l := m.linksView()
 	if !readOnlyTab(m.linksTab) || len(l.shown) == 0 {
@@ -1852,15 +1856,29 @@ func (m *model) pageLinks(dir int) {
 			return
 		}
 	}
-	i := min(max(l.cur+dir, 0), len(l.shown)-1)
-	for next := i + dir; next >= 0 && next < len(l.shown) && l.lines(i) <= l.rows && l.lines(next) <= l.rows; next += dir {
-		if d := l.first[next] - l.at; d > l.rows || -d > l.rows {
-			break
-		}
-		i = next
+	i := l.cur + dir
+	if i < 0 || i >= len(l.shown) {
+		return // keep the last page of a tall final item in view
 	}
+	if dir > 0 {
+		for i+1 < len(l.shown) && l.first[i+1] <= l.end {
+			i++
+		}
+	} else {
+		for i > 0 && l.first[i-1]+l.lines(i-1) >= l.start {
+			i--
+		}
+	}
+	// Reflow once to account for the previous notes collapsing and the
+	// new ones opening. Page up enters a tall item at its last line.
 	m.linksCursor, m.linksSub = i, 0
-	m.linksTop = m.linksView().start
+	next := m.linksView()
+	if dir > 0 {
+		m.linksTop = min(next.withHeadings(m.linksTab), max(len(next.disp)-next.rows, 0))
+	} else {
+		m.linksSub = max(next.curLines()-next.rows, 0)
+		m.linksTop = max(next.at+next.curLines()-next.rows, 0)
+	}
 }
 
 // scrollLinksTo puts the ^O popup's view at screen row start, taking the

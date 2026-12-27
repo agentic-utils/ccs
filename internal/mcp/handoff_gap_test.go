@@ -42,7 +42,6 @@ func waitInGap(t *testing.T, f *ownFile, out <-chan string) {
 			t.Fatal("hook never checked the wait during handoff")
 		}
 	}
-
 }
 
 // A question asked between one holder handing off and the next listening
@@ -115,5 +114,79 @@ func TestGapWaitStopsAtTheDeadline(t *testing.T) {
 	restartGap(t)
 	if got := hookOutput(t, runHook(t, askHook)); got != "" {
 		t.Errorf("the deadline prints nothing: %q", got)
+	}
+}
+
+func TestPromptListenerChangesDuringMiss(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		readyAt  int
+		answered bool
+	}{
+		{"initial probe", 1, false}, {"redial", 2, false}, {"answered during redial", 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stubHandoffFresh(t, 30*time.Second)
+			now := time.Now()
+			f := stubOwnFile(t, "waiting", now)
+			own := &ownWait{session: "s-1", start: now}
+			own.observe()
+			markHandoff()
+			calls := 0
+			_, held, miss := awaitPromptHolder(own, now.Add(time.Second), func() (*hookReply, bool, string) {
+				calls++
+				if calls == tc.readyAt {
+					// A new listener starts after the socket lookup misses but
+					// before the hook checks the marker left by the old holder.
+					if err := os.Remove(handoffPath()); err != nil {
+						t.Fatal(err)
+					}
+					if tc.answered {
+						f.set("busy", now.UnixMilli())
+					}
+				}
+				if calls <= tc.readyAt {
+					return nil, false, CallNoHolder
+				}
+				return &hookReply{}, true, ""
+			})
+			if tc.answered {
+				if held || calls != tc.readyAt || miss != CallOver {
+					t.Fatalf("answered in tab: held=%t calls=%d result=%q", held, calls, miss)
+				}
+			} else if !held || calls != tc.readyAt+1 {
+				t.Fatalf("listener missed: held=%t calls=%d result=%q", held, calls, miss)
+			}
+		})
+	}
+}
+
+func TestPromptHandoverLastProbeIsBounded(t *testing.T) {
+	for _, miss := range []string{CallNoHolder, CallUntrusted, CallNoAck} {
+		t.Run(miss, func(t *testing.T) {
+			stubHandoffFresh(t, 30*time.Second)
+			now := time.Now()
+			stubOwnFile(t, "waiting", now)
+			own := &ownWait{session: "s-1", start: now}
+			own.observe()
+			markHandoff()
+			calls := 0
+			_, held, why := awaitPromptHolder(own, now.Add(time.Second), func() (*hookReply, bool, string) {
+				calls++
+				if calls == 1 {
+					if err := os.Remove(handoffPath()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return nil, false, miss
+			})
+			want := 1
+			if miss == CallNoHolder {
+				want++
+			}
+			if calls != want || held || why != miss {
+				t.Errorf("calls=%d want=%d held=%t result=%q", calls, want, held, why)
+			}
+		})
 	}
 }

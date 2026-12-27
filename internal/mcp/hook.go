@@ -265,18 +265,9 @@ func permissionHook(stdin io.Reader, stdout io.Writer) {
 	own.observe()
 	stopWatch := own.watch()
 	defer stopWatch()
-	reply, held, miss := hookOnce(req, own.at(), deadline)
-	// No holder, but one just handed off (an update's restart): wait for
-	// the next, so a question asked in that gap still reaches ccs. The tab
-	// shows its menu meanwhile, and answering it there ends the wait.
-	for !held && handoffPending() && hookNow().Before(deadline) {
-		hookSleep(hookRedial)
-		if own.known() && own.over() {
-			note(CallOver)
-			return
-		}
-		reply, held, miss = hookOnce(req, own.at(), deadline)
-	}
+	reply, held, miss := awaitPromptHolder(own, deadline, func() (*hookReply, bool, string) {
+		return hookOnce(req, own.at(), deadline)
+	})
 	if !held {
 		note(miss)
 		return // no holder: the terminal asks
@@ -319,6 +310,33 @@ var (
 // hookRedial is how long a hook waits between dials once its holder has gone.
 var hookRedial = time.Second
 
+// awaitPromptHolder waits through the gap between listeners. The next
+// listener clears the marker once its socket is ready. If a lookup that
+// missed the socket straddled that change, check once more immediately.
+func awaitPromptHolder(own *ownWait, deadline time.Time, dial func() (*hookReply, bool, string)) (*hookReply, bool, string) {
+	pending := handoffPending()
+	for {
+		reply, held, miss := dial()
+		if held || !hookNow().Before(deadline) {
+			return reply, held, miss
+		}
+		next := handoffPending()
+		if !next && (!pending || miss != CallNoHolder) {
+			return reply, held, miss
+		}
+		if next {
+			hookSleep(hookRedial)
+		}
+		if own.known() && own.over() {
+			return nil, false, CallOver
+		}
+		if !hookNow().Before(deadline) {
+			return nil, false, miss
+		}
+		pending = next
+	}
+}
+
 // hookOnce hands req to the holder once, with every check made afresh: the
 // socket and its folder this user's own, the listener this user (peerUID),
 // a new nonce, and an acknowledgement. held is false when it never got as
@@ -326,8 +344,8 @@ var hookRedial = time.Second
 // not held, a Retry, or the connection closing before a reply.
 func hookOnce(req hookRequest, waitAt int64, deadline time.Time) (reply *hookReply, held bool, miss string) {
 	path := hookSockPath()
-	if trustedSocket(path) != nil {
-		if _, err := os.Lstat(path); err != nil {
+	if err := trustedSocket(path); err != nil {
+		if os.IsNotExist(err) {
 			return nil, false, CallNoHolder
 		}
 		return nil, false, CallUntrusted

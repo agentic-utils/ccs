@@ -67,6 +67,7 @@ read_before: changing ccs serve, its access checks, pages, agent or setup form
     - A holder going away (`Holder.Handoff`: the TUI's `releaseHold` on quit or update restart, a yield to ccs serve, ccs serve stopping) replies `Retry` instead of a final no-decision (logged "handed back for a restart"), and the hook (`hookOnce` in a loop) dials again every `hookRedial` with every check repeated (trustedSocket, `hookPeerUID`, a new nonce, the acknowledgement), as it does when the connection closes with no reply (a crash).
     - A handoff also leaves `serve-hook.handoff` (`markHandoff`, `handoffPath`) until the next holder's `Listen` removes it
     - a hook that finds no holder while it is under `handoffFresh` (30s) old (`handoffPending`) dials every `hookRedial` until one listens, `ownWait.known` and `over` say it was answered in its tab, or its deadline, so a question asked during an update's restart is still held.
+    - When the next listener clears the marker during a failed socket lookup, check once more after confirming the tab is still waiting. Every attempt uses the same socket and peer checks.
     - It stops, printing nothing, when `ownWait.over` (its file shows another session, not waiting, or another wait; an unreadable file says nothing) or its session ends (`hookParent`, its claude, is another process: launchd once claude has gone), or `hookMaxWait` (a minute short of `HookTimeout`) after its start (`hookNow`, `hookSleep` stubbed in tests).
     - A reply for another nonce, or a final no-decision, ends it.
     - `Close` stays final

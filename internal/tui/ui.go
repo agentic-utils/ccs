@@ -562,15 +562,15 @@ const errorRowsMax = 5
 func (m model) errorLines(width int) []string {
 	var lines []string
 	width = max(width-3, 4)
-	if m.partial != nil && m.errorMsg == "" {
-		return []string{"  " + lipgloss.NewStyle().Foreground(palSoft).Render(ansi.Truncate("Claude history unavailable · ^R retry", width, "…"))}
-	}
 	for _, w := range strings.Fields(m.errorMsg) { // only at spaces: wrapPlain would break a command's --flag
 		if n := len(lines); n > 0 && ansi.StringWidth(lines[n-1]+" "+w) <= width {
 			lines[n-1] += " " + w
 		} else {
 			lines = append(lines, strings.Split(ansi.Hardwrap(w, width, false), "\n")...)
 		}
+	}
+	if m.partial != nil && len(lines) == 0 {
+		return []string{"  " + lipgloss.NewStyle().Foreground(palSoft).Render(ansi.Truncate("Claude history unavailable · ^R retry", width, "…"))}
 	}
 	style := lipgloss.NewStyle().Foreground(palBrightRed)
 	if m.errorMsg == m.noteMsg {

@@ -265,9 +265,9 @@ func (m model) webFocus() string {
 	if sc.filtering {
 		fmt.Fprintf(h, " filter %q %d", sc.filter.Value(), sc.filter.Position())
 	}
-	if sc.sel != "" {
-		fmt.Fprintf(h, " merge %q", m.mergeTarget(sc.sel))
-	}
+	// The same key can mean close or reopen, or become a single
+	// immediate merge when the last marked row is cleared.
+	fmt.Fprintf(h, " action %#v", m.actionTarget())
 	if r := sc.review; r != nil {
 		if r.verdict() {
 			fmt.Fprintf(h, " verdict %q %q", r.post.Commit, m.reviewHead(r.post.URL))

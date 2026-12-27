@@ -75,11 +75,11 @@ type closeDoneMsg struct {
 	err  error
 }
 
-// restartCmd restarts the session called name (^X R, after y), force when
-// it was mid-turn when asked.
-func restartCmd(name string, force bool) tea.Cmd {
+// restartCmd targets the session selected at ^X R. A later session with
+// the same name must never inherit the request to stop an active turn.
+func restartCmd(name, id string, force bool) tea.Cmd {
 	return func() tea.Msg {
-		text, err := restartSession(sessions.RestartOpts{Name: name, Force: force})
+		text, err := restartSession(sessions.RestartOpts{Name: name, ID: id, Force: force})
 		return closeDoneMsg{text, err}
 	}
 }

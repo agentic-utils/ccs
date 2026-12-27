@@ -3554,7 +3554,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				} else {
 					m.note("Restarting " + name + "...")
 				}
-				return m, restartCmd(name, force)
+				return m, restartCmd(name, id, force)
 			}
 			return m, nil
 		}

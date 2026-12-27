@@ -1266,12 +1266,26 @@ func (m *model) openReadyReorg() {
 	m.reorgPlan, m.reorgReady, m.reorgShownAt, m.reorgScroll = m.reorgReady, nil, time.Now(), 0
 }
 
+func (m model) activeChatDraft() bool {
+	return (m.live[m.chatFor] || len(m.returnedDrafts[m.chatFor]) == 0) && strings.TrimSpace(m.chatInput.Value()) != ""
+}
+
 // hasDraft: the message box holds unsent text, for this session or another.
 func (m model) hasDraft() bool {
-	if len(m.returnedDrafts) > 0 || strings.TrimSpace(m.chatInput.Value()) != "" {
+	// A returned message and any newer draft stay with their session.
+	// Until it returns neither can be edited, so let other questions through.
+	for id := range m.returnedDrafts {
+		if m.live[id] {
+			return true
+		}
+	}
+	if m.activeChatDraft() {
 		return true
 	}
-	for _, d := range m.chatDrafts {
+	for id, d := range m.chatDrafts {
+		if len(m.returnedDrafts[id]) != 0 {
+			continue
+		}
 		if strings.TrimSpace(d) != "" {
 			return true
 		}

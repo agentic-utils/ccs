@@ -271,6 +271,35 @@ func TestHeldAutoSelect(t *testing.T) {
 	selected := func(m model) bool { return m.filtered[m.cursor].conv.SessionID == "live" }
 
 	m := fresh()
+	m.autoFocusTarget = focusCCS
+	id := m.selectedSession()
+	m.syncChatDraft()
+	m.chatInput.SetValue("newer")
+	m.giveBack(id, "refused")
+	m.live[id] = true
+	m.autoSelect()
+	if selected(m) {
+		t.Fatal("moved off a live draft")
+	}
+	delete(m.live, id)
+	m.dropDrafts()
+	m.autoSelect()
+	if !selected(m) {
+		t.Fatal("unreachable draft blocked unrelated question")
+	}
+	m.syncChatDraft()
+	m.dropDrafts()
+	if m.chatInput.Value() != "" || m.hasDraft() {
+		t.Fatal("draft followed selection or still blocks questions")
+	}
+	m.live[id] = true
+	m.selectSession(id)
+	m.syncChatDraft()
+	if m.chatInput.Value() != "newer" || len(m.returnedDrafts[id]) != 1 || m.returnedDrafts[id][0] != "refused" {
+		t.Fatal("lost separate drafts")
+	}
+
+	m = fresh()
 	m.autoFocus = false
 	if m.autoSelect(); selected(m) || m.heldFocus {
 		t.Error("^T A off: nothing is selected for you")

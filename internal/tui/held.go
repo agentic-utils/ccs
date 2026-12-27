@@ -897,7 +897,7 @@ func (m model) selectionNeedsYou() bool {
 	if _, held := m.heldPrompt[c.SessionID]; held {
 		return true
 	}
-	return m.waitSignal(c) == waitPrompt || strings.TrimSpace(m.chatInput.Value()) != ""
+	return m.waitSignal(c) == waitPrompt || m.activeChatDraft()
 }
 
 // keepChatAfterAnswer: once a question answered from ccs has gone from the

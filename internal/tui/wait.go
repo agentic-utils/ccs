@@ -566,7 +566,7 @@ func (m *model) recoverReturned() {
 // says so: they can't be sent anywhere now.
 func (m *model) dropDrafts() {
 	for id, d := range m.chatDrafts {
-		if m.live[id] {
+		if m.live[id] || len(m.returnedDrafts[id]) != 0 {
 			continue
 		}
 		delete(m.chatDrafts, id)

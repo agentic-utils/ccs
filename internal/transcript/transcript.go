@@ -4070,8 +4070,34 @@ func artifactNoticeOf(text string) string {
 	return strings.Join(ns, "\n\n")
 }
 
+// Codex queues the warning and message together without an XML envelope.
+// Attribute the header for display only and retain the entire warning.
+var queuedSender = regexp.MustCompile(`^\[Message m-\S+ from the \S+ session ("(?:[^"\\]|\\.)*"), sent through ccs mcp`)
+
+func queuedSource(text string) string {
+	if strings.HasPrefix(text, "[Message ") {
+		if m := queuedSender.FindStringSubmatch(text); m != nil {
+			if name, err := strconv.Unquote(m[1]); err == nil && name != "" {
+				return CleanText(name)
+			}
+		}
+		return "another session"
+	}
+	if strings.HasPrefix(text, "[ccs close]") {
+		return "ccs close"
+	}
+	_, source, _ := strings.Cut(text, "notice from ")
+	if i := strings.IndexAny(source, ",:]\n"); i > 0 {
+		return source[:i]
+	}
+	return "ccs"
+}
+
 // peerRaw is a cross-session message's sender and body, without ccs's note.
 func peerRaw(text string) (from, body string, ok bool) {
+	if CodexNotice(text) {
+		return queuedSource(text), text, true
+	}
 	m := PeerMessage.FindStringSubmatch(text)
 	if m == nil {
 		return "", "", false

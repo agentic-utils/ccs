@@ -271,7 +271,7 @@ func messageView(conv transcript.Conversation, m transcript.Message) (msgView, b
 		} else if from, body, ok := transcript.PeerParts(text); ok {
 			v.Kind, text = "peer", transcript.StripImageNote(body)
 			v.Who = "From " + from
-			if from == remoteSender {
+			if from == remoteSender && !transcript.CodexNotice(m.Text) {
 				v.Kind, v.Who = "you", "You, via ccs"
 			}
 		} else {

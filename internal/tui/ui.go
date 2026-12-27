@@ -237,8 +237,10 @@ type model struct {
 	// transcript.Message box for the selected live session (see chat*).
 	chatFocus    bool // typing goes to the message box, not the search
 	chatInput    textinput.Model
-	chatFor      string                          // the session chatInput's draft belongs to
-	chatDrafts   map[string]string               // the other sessions' drafts, so a draft never follows the selection
+	chatFor      string            // the session chatInput's draft belongs to
+	chatDrafts   map[string]string // the other sessions' drafts, so a draft never follows the selection
+	clipPending  *clipTarget       // Ctrl+V is still reading the clipboard
+	clipSerial   uint64
 	pasted       map[string]*sessionImages       // images behind the [Image #N] in each session's boxes
 	chatTickOn   bool                            // the fast refresh for the selected live session is running
 	chatStatus   map[string]sessions.SessionStat // every live session's last known status (set only by setStat; applyStats drops sessions that are gone)
@@ -2276,6 +2278,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	n.syncSession()
 	n.autoSelect()
 	n.syncLanded()
+	n.checkPaste()
 	if n.prScr != nil && n.prScr.settle != nil { // the mouse, or ccs itself, moved the selection
 		cmd = tea.Batch(cmd, n.prScr.settle)
 		n.prScr.settle = nil
@@ -3173,6 +3176,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case clipTextMsg:
+		m.finishPaste(msg.target)
 		if !m.takesImages() || msg.target != m.pasteTarget() {
 			m.errorMsg = pasteMoved
 			return m, nil
@@ -3180,6 +3184,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.update(msg.text)
 
 	case clipImageMsg:
+		if msg.err != nil || msg.path != "" { // otherwise the text read follows
+			m.finishPaste(msg.target)
+		}
 		switch {
 		case !m.takesImages() || msg.target != m.pasteTarget():
 			if msg.path != "" {
@@ -3288,11 +3295,18 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if m.takesImages() {
+			if m.clipPending != nil && (msg.Type == tea.KeyEnter || msg.Type == tea.KeyCtrlV) {
+				m.errorMsg = pasteWaiting
+				return m, nil
+			}
 			if msg.Type == tea.KeyRunes && (msg.Paste || len(msg.Runes) > 1) && m.pasteImages(string(msg.Runes)) {
 				return m, nil
 			}
 			if msg.Type == tea.KeyCtrlV {
 				stats.Record("tui.paste_image", stats.Key)
+				m.clipSerial++
+				target := m.pasteTarget()
+				m.clipPending = &target
 				return m, m.clipImageCmd()
 			}
 		}

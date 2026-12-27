@@ -945,6 +945,9 @@ func (m *model) webBoxRefusal(id string) string {
 	if m.selectedSession() != id {
 		return "the selected session changed, return to that session and try again"
 	}
+	if m.clipPending != nil {
+		return pasteWaiting
+	}
 	if !m.selectedLive() || m.questionWaiting() {
 		return "that session has no message box now (not running, or its question is showing)"
 	}

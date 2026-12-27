@@ -64,7 +64,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
     - ^G edits nothing in ccs's boxes, which have no external editor, the action Claude Code's prompt binds it to
     - the action it held went to a chord in d751010, and these two are the only exceptions to "every action added since has been a chord"
   - (2) `tabNext`, by urgency over `attention`'s tiers: a question ccs holds or a menu or prompt in its tab (`needsYou`), then an idle session whose last message asks something (`waitAsked`), then a stuck one (`isStuck`), then a done one not read (see a), then a session with a PR ready to merge (`attentionReady`: `prCounts`' `PRReady`, the PRS column's ✓), then one with any other open PR (see b), live or exited
-    - (a) the cyan ●: live, `liveGroup` 2, `unseen`, not `viewing`
+    - (a) the cyan ✓: live, `liveGroup` 2, `unseen`, not `viewing`
       - an exited session has no circle so isn't a stop
       - looking at it and moving on marks it read as usual
     - (b) `attentionOpenPR`: fix, waiting or draft

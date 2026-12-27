@@ -55,11 +55,7 @@ func TestStateSymbols(t *testing.T) {
 		if g, col := m.stateMark(it); g != c.glyph || col != c.colour {
 			t.Errorf("%s: want %q in %s, got %q in %s", c.id, c.glyph, c.colour, g, col)
 		}
-		symbol := c.glyph
-		if symbol == busyGlyph {
-			symbol = "\033[5m" + symbol + "\033[25m"
-		}
-		mark := "\033[" + c.colour + "m" + symbol + "\033[0m"
+		mark := "\033[" + c.colour + "m" + c.glyph + "\033[0m"
 		title := c.id + " row"
 		if c.titleColour != "" {
 			title = "\033[" + c.titleColour + "m" + title
@@ -84,7 +80,7 @@ func TestStateSymbols(t *testing.T) {
 	}
 }
 
-// A subagent row has ◉ while it works, the idle ○ while it's alive and
+// A subagent row has ● while it works, the idle ○ while it's alive and
 // quiet, and the grey · once finished.
 func TestSubagentStateSymbol(t *testing.T) {
 	sub := transcript.Conversation{SessionID: "agent-a1", Kind: transcript.KindSubagent, ParentID: "p", Title: "helper"}
@@ -93,7 +89,7 @@ func TestSubagentStateSymbol(t *testing.T) {
 	m.subagents = map[string]transcript.Subagent{"agent-a1": {LastWrite: time.Now()}}
 	it := listItem{conv: sub}
 	if g, c := m.stateMark(it); g != busyGlyph || c != busyColour {
-		t.Errorf("a working subagent: ◉ in orange, got %q %q", g, c)
+		t.Errorf("a working subagent: ● in orange, got %q %q", g, c)
 	}
 	m.subagents["agent-a1"] = transcript.Subagent{LastWrite: time.Now().Add(-time.Hour)}
 	if g, c := m.stateMark(it); g != idleGlyph || c != idleColour {
@@ -148,7 +144,7 @@ func TestStateSymbolBesideTheTitle(t *testing.T) {
 		return ""
 	}
 	for title, want := range map[string]string{
-		"hub": "✻ ○ hub", "worker": "├ ✻ » worker", "sub": "│ └ ✻ ○ sub", "fresh": "└ ✻ ● fresh",
+		"hub": "✻ ○ hub", "worker": "├ ✻ » worker", "sub": "│ └ ✻ ○ sub", "fresh": "└ ✻ ✓ fresh",
 	} {
 		if r := rowOf(title); !strings.Contains(r, want) {
 			t.Errorf("%s: want %q in %q", title, want, r)
@@ -170,7 +166,7 @@ func TestStateSymbolBesideTheTitle(t *testing.T) {
 	k.live = map[string]bool{"kid": true}
 	k.chatStatus = map[string]sessions.SessionStat{"kid": {Status: "busy"}}
 	it := listItem{conv: conv, depth: 1}
-	if r := strip2(k.sidebarRow(it, false, 60)[0]); !strings.HasPrefix(r, " └!✻ ◉ kid row") {
+	if r := strip2(k.sidebarRow(it, false, 60)[0]); !strings.HasPrefix(r, " └!✻ ● kid row") {
 		t.Errorf("sidebar, spawned: %q", r)
 	}
 	if r := strip2(k.sidebarRow(it, false, 60)[1]); !strings.HasPrefix(r, "       ") || strings.HasPrefix(r, "        ") {
@@ -195,7 +191,7 @@ func TestBusyPinInTitleRow(t *testing.T) {
 			m.marks.Pinned = []string{conv.SessionID}
 			row := m.sidebarRow(it, selected, 24)
 			first := ansi.Strip(row[0])
-			if !strings.Contains(first, "!⬡") || !strings.Contains(first, "◉ runner") ||
+			if !strings.Contains(first, "!⬡") || !strings.Contains(first, "● runner") ||
 				strings.Count(first, pinGlyph) != 1 || strings.Replace(first, pinGlyph, " ", 1) != ansi.Strip(plain[0]) ||
 				row[1] != plain[1] || (it.tree && !strings.Contains(row[1], "│")) {
 				t.Errorf("pin moved the title or obscured another mark: %q vs %q", row, plain)
@@ -205,10 +201,10 @@ func TestBusyPinInTitleRow(t *testing.T) {
 					t.Errorf("wrong width %q", line)
 				}
 			}
-			if !strings.Contains(row[0], "\033[5m◉\033[25m") || strings.Contains(row[1], "\033[5m") {
-				t.Errorf("only the dot should blink: %q", row)
+			if strings.Contains(row[0]+row[1], "\033[5m") || strings.Contains(row[0], "\033[25m") {
+				t.Errorf("the busy dot must stay steady: %q", row)
 			}
-			if page := ansiHTML(row[0]); strings.Count(page, "animation:") != 1 || !strings.Contains(page, ">◉</span>") {
+			if page := ansiHTML(row[0]); strings.Contains(page, "animation:") || !strings.Contains(page, ">●</span>") {
 				t.Errorf("web dot: %s", page)
 			}
 		}
@@ -224,7 +220,7 @@ func TestBusyPinNoColor(t *testing.T) {
 	m.marks = &sessionMarks{Pinned: []string{"id"}}
 	for _, selected := range []bool{false, true} {
 		line := paint(m.sidebarRow(listItem{conv: c}, selected, 24)[0])
-		if !strings.HasPrefix(ansi.Strip(line), "⚑✻ ◉ runner") || len(colourUnits(line)) > 0 || strings.Contains(line, "\033[5m") {
+		if !strings.HasPrefix(ansi.Strip(line), "⚑✻ ● runner") || len(colourUnits(line)) > 0 || strings.Contains(line, "\033[5m") {
 			t.Errorf("monochrome busy row: %q", line)
 		}
 	}

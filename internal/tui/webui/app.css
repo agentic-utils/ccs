@@ -49,10 +49,6 @@ nav#list { position: relative; width: 400px; flex: none; overflow-y: auto; overf
    that many cells wide, so the selection bar runs to the divider. */
 nav#list > div { padding: 0 0 0 4px; margin: 0; border-left: 3px solid transparent; }
 nav#list .row { cursor: pointer; }
-@media (prefers-reduced-motion: no-preference) {
-  nav#list .row { --blink: busy-pulse 1.5s ease-in-out infinite; }
-}
-@keyframes busy-pulse { 50% { opacity: .62; } }
 nav#list .row:hover { background: var(--panel); }
 nav#list .row.sel { border-left-color: var(--accent); background: var(--panel); }
 nav#list .fold { cursor: pointer; }

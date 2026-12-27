@@ -5219,7 +5219,7 @@ func (m model) viewScreen() string {
 }
 
 // colMarks is the cells a row's marks take before its title: the agent's
-// glyph (✻ ⬡), a space or pin, the state's symbol (» ? ◉ ● ○ ·), a space.
+// glyph (✻ ⬡), a space or pin, the state's symbol (» ? ! ● ✓ ○ ·), a space.
 const colMarks = 4
 
 // searching: a search is typed, so HITS has something to count.
@@ -5264,13 +5264,11 @@ func (m model) errMark(conv transcript.Conversation) (string, string) {
 }
 
 // stateCell returns the state on the selection and on an ordinary row.
-// Use the terminal's own slow blink so the frame stays still. Reset only
-// the blink and foreground inside the selection, keeping its background.
+// Use a lighter orange on the selection and keep the row's background.
 func (m model) stateCell(item listItem) (string, string) {
 	glyph, colour := m.stateMark(item)
 	selected := glyph
 	if glyph == busyGlyph && !theme.noColor {
-		glyph = "\033[5m" + glyph + "\033[25m"
 		selected = "\033[" + sgrOf(palSelBusy.Dark, false) + "m" + glyph + "\033[" + sgrOf(palSelText.Dark, false) + "m"
 	}
 	return selected, "\033[" + colour + "m" + glyph + "\033[0m"

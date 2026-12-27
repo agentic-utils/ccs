@@ -3,6 +3,7 @@ package sessions
 import (
 	"errors"
 	"io"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -286,5 +287,31 @@ func TestRestartCarriesItsClaimsOver(t *testing.T) {
 	}
 	if got := strings.Join(steps, " "); got != "hold" {
 		t.Errorf("a failed resume: %s", got)
+	}
+}
+
+func TestRestartKeepsEvents(t *testing.T) {
+	r := newRestartFixture(t)
+	r.id = "00000000-0000-0000-0000-000000000301"
+	r.transcript = strings.Replace(r.transcript, "id-worker-"+strconv.Itoa(r.pid), r.id, 1)
+	r.say("user", "hello")
+	r.setStatus("idle", time.Now().Add(-time.Hour))
+	if err := EditEvents(r.id, true, func(b *EventBook) error {
+		b.Subs = []*EventCursor{{Target: "https://github.com/example/sample/pull/42", Retry: &EventRetry{Key: "digest"}}}
+		return nil
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RestartSession(RestartOpts{Name: "worker"}); err != nil {
+		t.Fatal(err)
+	}
+	DropEndedEvents(r.id, time.Now().Add(-time.Minute))
+	if err := EditEvents(r.id, true, func(b *EventBook) error {
+		if len(b.Subs) != 1 || b.Subs[0].Retry == nil || b.Subs[0].Retry.Key != "digest" {
+			t.Fatal("lost pending retry")
+		}
+		return nil
+	}, nil); err != nil {
+		t.Fatal(err)
 	}
 }

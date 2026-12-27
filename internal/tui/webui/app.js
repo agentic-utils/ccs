@@ -394,7 +394,6 @@
       if (toTop && !from) { toTop = false; body.scrollTop = 0; }
     }
     pinRow();
-    jumpBar();
     const popup = !!(s.modal && s.modal.length);
     if (popup || changedSel || openingTabs?.sent || s.screen) openingTabs = null;
     waiting = !popup && !!s.question && !changedSel && document.activeElement === box && !!box.value;
@@ -406,7 +405,7 @@
     }
     form.hidden = !s.box && !waiting || popup;
     if (changedSel) toTop = false;
-    if (changedSel && blines !== bodyWant) { blines = bodyWant; setTimeout(connect); } // a new session starts from its end
+    if (changedSel && !s.hit && blines !== bodyWant) { blines = bodyWant; setTimeout(connect); } // a new session starts from its end
     if (changedSel) { boxBack = false; switchBox(s); }
     else if ((document.activeElement !== box || (!box.value && !editedHere)) && !uploads.has(sel) && !draftT && !drafting && !draft.save && draft.held === undefined && typeof s.boxText === "string" && box.value !== s.boxText) {
       // An untouched empty box can also receive a draft from another tab: the textarea shows ccs's draft, whatever changed it.
@@ -422,7 +421,10 @@
     }
     draft.name = s.boxName || s.sel;
     lastReturn = s.boxReturn;
+    // Reveal the match before jumpBar decides whether to drop earlier lines.
+    if (changedSel) lastHit = 0;
     showHit(s.hit || 0, changedSel);
+    jumpBar();
     boxKeys = !!s.boxFocus;
     sel = s.sel;
     // A popup on top.

@@ -238,9 +238,11 @@ type model struct {
 	returnedDrafts map[string][]string // refused while a newer draft was in the box
 
 	// transcript.Message box for the selected live session (see chat*).
-	chatFocus    bool // typing goes to the message box, not the search
-	chatInput    textinput.Model
-	chatFor      string            // the session chatInput's draft belongs to
+	chatFocus       bool // typing goes to the message box, not the search
+	chatInput       textinput.Model
+	chatFor         string         // the session chatInput's draft belongs to
+	restartDraftPID map[string]int // original process until the same session registers again
+
 	chatDrafts   map[string]string // the other sessions' drafts, so a draft never follows the selection
 	clipPending  *clipTarget       // Ctrl+V is still reading the clipboard
 	clipSerial   uint64
@@ -481,18 +483,18 @@ type model struct {
 	boardBusy     bool // a fetch is running
 	boardErr      string
 	// PR actions on its PR rows (practions.go).
-	popChord     bool                   // ^X pressed in the popup: the next key picks a PR action
-	prUnsent     map[string]reviewDraft // review text and the commit it was written for, by unsentKey
-	prAsk        *prAsk                 // an action waiting for y/n
-	prMarks      map[string]bool        // PRs marked to merge together (prbatch.go), while ^O or the PR screen is open
-	prBatch      *prBatch               // their merge popup, nil when closed
-	prActing     map[string]prRun       // the actions running, by PR (at most prActMax)
-	prDone       map[string]prOutcome   // each PR's last action's outcome, until a key is pressed while it shows
-	prActNote    string                 // a note on the last key (why it did nothing), until the next key
-	prActBad     bool                   // prActNote is a failure
-	prMergesWait *prMergesWait          // a merge key waiting for its repo's merge settings
-	prActedAt    map[string]time.Time   // when an action here last saw each PR's state
-	prOwners     map[string]prOwnerInfo // claims read for PR details while the popup is open
+	popChord     bool                     // ^X pressed in the popup: the next key picks a PR action
+	prUnsent     map[string][]reviewDraft // saved reviews in recovery order, by unsentKey
+	prAsk        *prAsk                   // an action waiting for y/n
+	prMarks      map[string]bool          // PRs marked to merge together (prbatch.go), while ^O or the PR screen is open
+	prBatch      *prBatch                 // their merge popup, nil when closed
+	prActing     map[string]prRun         // the actions running, by PR (at most prActMax)
+	prDone       map[string]prOutcome     // each PR's last action's outcome, until a key is pressed while it shows
+	prActNote    string                   // a note on the last key (why it did nothing), until the next key
+	prActBad     bool                     // prActNote is a failure
+	prMergesWait *prMergesWait            // a merge key waiting for its repo's merge settings
+	prActedAt    map[string]time.Time     // when an action here last saw each PR's state
+	prOwners     map[string]prOwnerInfo   // claims read for PR details while the popup is open
 
 	away          awayState // while you were away (^T H, away.go)
 	fromPage      bool
@@ -2691,6 +2693,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		m.searchAfterOpen(!msg.gone && msg.found)
+		if h, ok := m.heldPrompt[msg.handbackSession]; ok && msg.handbackPrompt != "" && h.ID == msg.handbackPrompt {
+			return m, m.answerHeldCmd(h, m.sessionName(transcript.Conversation{SessionID: msg.handbackSession}), "mac", nil, nil, nil)
+		}
 		return m, nil
 
 	case liveTickMsg:
@@ -3698,7 +3703,17 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// agy shows a question only once ccs lets it go, so going to its
 			// tab sends a held one back there to be answered.
 			if h, ok := m.heldPrompt[conv.SessionID]; ok && (h.Agent == transcript.KindAgy || h.Agent == transcript.KindCodex) {
-				return m, tea.Batch(m.answerHeldCmd(h, m.sessionName(conv), "mac", nil, nil, nil), open)
+				if open == nil {
+					return m, nil
+				}
+				return m, func() tea.Msg {
+					result := open()
+					if focus, ok := result.(focusDoneMsg); ok && focus.found && !focus.gone && !focus.starting {
+						focus.handbackSession, focus.handbackPrompt = conv.SessionID, h.ID
+						return focus
+					}
+					return result
+				}
 			}
 			return m, open
 		}
@@ -3737,6 +3752,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				} else {
 					m.note("Restarting " + name + "...")
 				}
+				if m.restartDraftPID == nil {
+					m.restartDraftPID = make(map[string]int)
+				}
+				m.restartDraftPID[id] = m.livePIDs[id]
 				return m, restartCmd(name, id, force)
 			}
 			return m, nil
@@ -4727,7 +4746,7 @@ func (m model) shortcuts() [][2]string {
 		add(true, keyEnter, "type in its message box (a search typed is cleared, the session kept selected); enter again on the empty box goes to its tab")
 		add(true, "^V", "paste a screenshot from the clipboard into a message to it")
 	default:
-		add(sel, keyEnter, "resume it in claude, in a new tab in tmux or iTerm")
+		add(sel, keyEnter, "resume it with its agent, in a new tab in tmux or iTerm")
 	}
 	add(fork, "^F", "fork it: a new session with the same history, in a new tab")
 	add(sel, "^O", "its PRs, its lists to read, links and artifacts")
@@ -4754,7 +4773,7 @@ func (m model) shortcuts() [][2]string {
 	add(sel && m.headerCollapsed, "^X F", "show its details under the summary line (or click the line)")
 	add(sel && !m.headerCollapsed, "^X F", "hide its details, leaving the summary line (or click the line)")
 	add(len(m.filtered) > 0, "^X Y", "copy its last reply; drag over the conversation to copy any text")
-	add(sel, "^X X", "shrink its file, keeping the dialogue, not /rewind; ^Z undoes it")
+	add(manage, "^X X", "shrink its file, keeping the dialogue, not /rewind; ^Z undoes it")
 	if sel {
 		id := m.filtered[m.cursor].conv.SessionID
 		if what := m.closeShortcut(); what != "" {

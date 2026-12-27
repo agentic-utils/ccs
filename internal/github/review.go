@@ -108,7 +108,7 @@ func PostReview(p ReviewPost) error {
 	if err != nil {
 		return err
 	}
-	if p.Kind == ReviewApprove || p.Kind == ReviewChanges {
+	if p.Kind == ReviewApprove || p.Kind == ReviewChanges || p.Kind == ReviewLine {
 		// Reject a change already visible upstream. The write also names
 		// the original commit in case a push races this final lookup.
 		infos, lookupErr := PRActLookup(p.URL)

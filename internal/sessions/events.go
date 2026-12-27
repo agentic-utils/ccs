@@ -39,10 +39,15 @@ type EventCursor struct {
 	Delivered bool `json:"-"`
 }
 type EventBook struct {
-	Renewed time.Time
-	Subs    []*EventCursor
-	Next    int
-	Pending []TerminalNotice `json:",omitempty"`
+	Restarted int64 `json:",omitempty"`
+	Renewed   time.Time
+	Subs      []*EventCursor
+	Next      int
+	Pending   []TerminalNotice `json:",omitempty"`
+}
+
+func PREventsPath() string {
+	return filepath.Join(filepath.Dir(state.UpdateLogPath), "pr-events.jsonl")
 }
 
 func EventFile(id string) string {
@@ -181,14 +186,22 @@ func RegisterThreads(id string, b *EventBook) error {
 
 // TerminalNotice survives removal from polling until the owner accepts delivery.
 type TerminalNotice struct {
-	Retry     *EventRetry `json:",omitempty"`
+	// Drain unread comments through the terminal publication, even if
+	// the merge line itself was appended first.
+	Cursor    *EventCursor `json:",omitempty"`
+	End       int64        `json:",omitempty"`
+	Retry     *EventRetry  `json:",omitempty"`
 	PR, Event string
 	At        time.Time
 }
 
 // DropEvents waits out any in-flight queue/renewal and removes only this
 // thread's files. Keep the lock inode so waiters still serialise.
-func DropEvents(id string) {
+func DropEvents(id string) { DropEndedEvents(id, time.Time{}) }
+
+// DropEndedEvents ignores a scan whose last sighting predates the restart.
+// An explicit close always removes the book.
+func DropEndedEvents(id string, lastSeen time.Time) {
 	if !transcript.CodexThreadID.MatchString(id) {
 		return
 	}
@@ -203,6 +216,12 @@ func DropEvents(id string) {
 		state.LogActivity("event cleanup: %v", err)
 		return
 	}
+	if !lastSeen.IsZero() {
+		var b EventBook
+		if data, e := os.ReadFile(path); e == nil && json.Unmarshal(data, &b) == nil && b.Restarted >= lastSeen.Unix() {
+			return
+		}
+	}
 	if err = os.Remove(path); err != nil && !os.IsNotExist(err) {
 		state.LogActivity("event cleanup: %v", err)
 	}
@@ -216,6 +235,10 @@ func DropEvents(id string) {
 func FinishPRs(ended map[string]string, now time.Time) {
 	if len(ended) == 0 {
 		return
+	}
+	var end int64
+	if info, err := os.Stat(PREventsPath()); err == nil {
+		end = info.Size()
 	}
 	files, err := os.ReadDir(filepath.Dir(state.SettingsPath))
 	if err != nil {
@@ -241,6 +264,10 @@ func FinishPRs(ended map[string]string, now time.Time) {
 				}
 				if now.Sub(b.Renewed) < 72*time.Hour {
 					n := TerminalNotice{PR: c.Target, Event: kind, At: now}
+					if c.Offset < end {
+						n.Cursor = c
+						n.End = end
+					}
 					if c.Retry != nil && c.Retry.Terminal == kind {
 						n.Retry = c.Retry
 					}

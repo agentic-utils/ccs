@@ -33,13 +33,14 @@ var deliveryPIDAlive = proc.PIDAlive
 type liveTickMsg struct{ gen int }
 
 type focusDoneMsg struct {
-	kind     string // the agent whose tab was requested, even if selection changed
-	pid      int
-	found    bool
-	gone     bool                   // the session wasn't running any more, so nothing was opened
-	name     string                 // with gone or starting
-	starting bool                   // pid is a resume still starting in its tab (sessions.ResumeStart): focused, not opened again
-	asks     sessions.StartQuestion // with starting: what that tab most likely asks
+	handbackSession, handbackPrompt string
+	kind                            string // the agent whose tab was requested, even if selection changed
+	pid                             int
+	found                           bool
+	gone                            bool                   // the session wasn't running any more, so nothing was opened
+	name                            string                 // with gone or starting
+	starting                        bool                   // pid is a resume still starting in its tab (sessions.ResumeStart): focused, not opened again
+	asks                            sessions.StartQuestion // with starting: what that tab most likely asks
 }
 
 // resumeDoneMsg reports how Enter/Ctrl+F opened a conversation: in a new
@@ -624,6 +625,10 @@ func (m *model) closedParent(conv transcript.Conversation) *transcript.Conversat
 // running already. Off the UI goroutine.
 func resumeParent(parent transcript.Conversation, flags []string) (bool, error) {
 	if _, ok := liveSessionPIDs()[parent.SessionID]; ok {
+		return false, nil
+	}
+	proc.Fresh()
+	if _, starting := resumesStarting()[parent.SessionID]; starting {
 		return false, nil
 	}
 	if parent.Kind == transcript.KindAgy {

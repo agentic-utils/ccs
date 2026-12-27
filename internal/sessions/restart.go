@@ -458,6 +458,12 @@ var launch = LaunchSession
 // Its PR and Slack thread claims go to the new process: a claim ends with
 // the process that made it, and this is still the same session.
 func stopAndResume(o RestartOpts, t restartTarget, exited bool) (string, error) {
+	// A delayed session_ended scan may still refer to the old process.
+	if transcript.CodexThreadID.MatchString(t.id) {
+		if err := EditEvents(t.id, false, func(b *EventBook) error { b.Restarted = time.Now().Unix(); return nil }, nil); err != nil {
+			state.LogActivity("restart event marker: %v", err)
+		}
+	}
 	if HoldClaims != nil {
 		if err := HoldClaims(t.id, t.pid); err != nil {
 			state.LogActivity("restart %s: couldn't keep its claims for the resumed session: %v", o.Name, err)
@@ -465,7 +471,7 @@ func stopAndResume(o RestartOpts, t restartTarget, exited bool) (string, error) 
 	}
 	if exited {
 		CloseTab(t.tab)
-	} else if _, err := CloseChecked(o.Name, t.pid, t.id, o.Check); err != nil && proc.PIDAlive(t.pid) {
+	} else if _, err := closeChecked(o.Name, t.pid, t.id, o.Check, true); err != nil && proc.PIDAlive(t.pid) {
 		if DropHeldClaims != nil {
 			DropHeldClaims(t.id)
 		}

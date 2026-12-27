@@ -354,7 +354,7 @@ func (d codexDelivery) joined(line string, at time.Time) bool {
 			return false
 		}
 	}
-	if strings.HasPrefix(s, "[ccs watch]") || strings.HasPrefix(s, "[ccs close]") ||
+	if transcript.CodexNotice(s) || strings.HasPrefix(s, "[ccs watch]") || strings.HasPrefix(s, "[ccs close]") ||
 		strings.HasPrefix(s, sessions.CodexNudgeNote) || strings.HasPrefix(s, "[Message m-") && strings.Contains(s, ", sent through ccs mcp") {
 		return false
 	}

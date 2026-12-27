@@ -78,6 +78,7 @@ func TestPRNoticeRetryReceipt(t *testing.T) {
 				t.Fatalf("first dispatch %d, inbox %+v", calls, inbox())
 			}
 			m := inbox()[0]
+			firstWire := wire
 			arrive := func(thread string, at time.Time) {
 				t.Helper()
 				p := filepath.Join(dir, "sessions", "2026", "12", "27", "rollout-2026-12-27-"+id+".jsonl")
@@ -148,14 +149,38 @@ func TestPRNoticeRetryReceipt(t *testing.T) {
 				}
 			}
 			rows := inbox()
+			if mode != "changed head" && firstWire != wire {
+				t.Error("retry changed the wire")
+			}
 			if calls != wantCalls || len(rows) != wantRows || rows[0].ID != m.ID || !rows[0].At.Equal(m.At) {
 				t.Errorf("got %d sends and %d rows, want %d and %d", calls, len(rows), wantCalls, wantRows)
 			}
 			switch mode {
 			case "changed head":
-				arrive(id, time.Now())
+				if firstWire == wire || !strings.Contains(wire, rows[1].ID) || rows[1].Text != m.Text {
+					t.Error("one notice ID needed per head without changing the stored text")
+				}
+				// One input appears first as an event. After rotation only
+				// its paired response survives, with a later timestamp.
+				at := time.Now().UTC()
+				arrive(id, at)
 				if checkInbox(id) == nil {
 					t.Error("one input confirmed two heads")
+				}
+				path := filepath.Join(dir, "sessions", "2026", "12", "27", "rollout-2026-12-27-"+id+".jsonl")
+				response := fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"cwd":"/work"}}
+{"timestamp":%q,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":%q}]}}
+`, id, at.Add(time.Millisecond).Format(time.RFC3339Nano), wire)
+				if err := os.WriteFile(path, []byte(response), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := checkInbox(id); err == nil || !strings.Contains(err.Error(), m.ID) {
+					t.Errorf("paired response consumed another event: %v", err)
+				}
+				wire = firstWire
+				arrive(id, at.Add(time.Second))
+				if err := checkInbox(id); err != nil {
+					t.Fatal(err)
 				}
 				return
 			case "retry", "accepted cursor lost", "wrong thread", "stale":
@@ -232,7 +257,12 @@ func TestPRNoticeRetryKeepsIDAcrossExpiry(t *testing.T) {
 	msgTest(t, sessions.Caller{ID: id, Kind: "codex"}, nil)
 	old := sessions.CodexQueue
 	t.Cleanup(func() { sessions.CodexQueue = old })
-	sessions.CodexQueue = func(thread, text string) error { return nil }
+	sessions.CodexQueue = func(thread, text string) error {
+		if text != "notice" {
+			t.Fatalf("legacy retry changed to %q", text)
+		}
+		return nil
+	}
 	to := msgParty{ID: id, Kind: "codex"}
 	m := storedMsg{ID: "m-keep", To: to, From: msgParty{ID: "ccs-watch", Kind: "ccs"}, Text: "notice", PRKey: "retry", At: time.Now().Add(-time.Minute), QueueUncertain: true, QueueDigest: transcript.CodexInputDigest("notice")}
 	data := msgStore{Messages: []storedMsg{{ID: "m-old", At: time.Now().Add(-2 * msgKeep)}, m, {ID: "m-later", To: to, At: time.Now(), Text: "different"}}}

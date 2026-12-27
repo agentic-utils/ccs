@@ -196,12 +196,16 @@ var deliverListNotice = func(to, text string) (string, error) {
 	}
 	m := storedMsg{ID: newMsgID(), From: msgParty{ID: "ccs-lists", Name: listSender, Kind: "ccs"}, To: msgParty{ID: c.Session, Name: to, Kind: kind}, At: time.Now(), Text: ListNoticeNote + text}
 	how, perr := "", error(nil)
+	var wire string
 	switch kind {
 	case transcript.KindCodex:
+		wire = m.noticeWire()
+		m.QueueUncertain = true
+		m.QueueDigest = transcript.CodexInputDigest(wire)
 		if err := beginNotice(m); err != nil {
 			return "", fmt.Errorf("could not save list notice before queueing: %w", err)
 		}
-		if perr = sessions.CodexQueue(c.Session, m.Text); perr == nil {
+		if perr = sessions.CodexQueue(c.Session, wire); perr == nil {
 			how = "codex queue"
 		}
 	case transcript.KindAgy:
@@ -221,7 +225,7 @@ var deliverListNotice = func(to, text string) (string, error) {
 	m.Pushed = how
 	m.QueueUncertain = uncertainQueue(kind, perr)
 	if kind == transcript.KindCodex {
-		if err := recordPush(m.ID, how, m.QueueUncertain, m.Text); err != nil {
+		if err := recordPush(m.ID, how, m.QueueUncertain, wire); err != nil {
 			if how == "" {
 				how = "inbox"
 			}

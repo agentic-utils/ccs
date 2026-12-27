@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -279,5 +280,36 @@ func TestListNoticeHeldDuringCodexQueue(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRepeatedListNoticesHaveSeparateReceipts(t *testing.T) {
+	const id = "thread-one"
+	msgTest(t, sessions.Caller{ID: id, Kind: "codex", Name: "worker"}, nil)
+	oldQ, oldNamed := sessions.CodexQueue, github.LiveNamed
+	t.Cleanup(func() { sessions.CodexQueue, github.LiveNamed = oldQ, oldNamed })
+	github.LiveNamed = func(string) []github.PRClaim { return []github.PRClaim{{Session: id, Name: "worker", Kind: "codex"}} }
+	var wires []string
+	check := func(inFlight bool) {
+		t.Helper()
+		box, err := readInbox()
+		if err != nil || len(box.Messages) != len(wires) {
+			t.Fatalf("inbox: %v %v", box, err)
+		}
+		for i, m := range box.Messages {
+			if m.Text != ListNoticeNote+"new task" || !strings.Contains(wires[i], m.ID) || !transcript.CodexNotice(wires[i]) || !bytes.Equal(m.QueueDigest, transcript.CodexInputDigest(wires[i])) || !m.queuedInput() || m.Pushing != (inFlight && i == len(wires)-1) {
+				t.Fatalf("wire %q and inbox item %+v disagree", wires[i], m)
+			}
+		}
+	}
+	sessions.CodexQueue = func(thread, text string) error { wires = append(wires, text); check(true); return nil }
+	for range 2 {
+		if _, err := deliverListNotice("worker", "new task"); err != nil {
+			t.Fatal(err)
+		}
+		check(false)
+	}
+	if len(wires) != 2 || wires[0] == wires[1] {
+		t.Fatalf("identical delivery identities: %q", wires)
 	}
 }

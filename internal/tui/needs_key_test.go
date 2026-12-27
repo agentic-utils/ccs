@@ -55,8 +55,8 @@ func TestNeedsKeyNeverPastes(t *testing.T) {
 	m.selectionMoved()
 	m = typeKey(m, "draft")
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlU})
-	if killed != "draft" || m.chatInput.Value() != "" {
-		t.Fatalf("setup: cut %q, box %q", killed, m.chatInput.Value())
+	if killed.text != "draft" || m.chatInput.Value() != "" {
+		t.Fatalf("setup: cut %q, box %q", killed.text, m.chatInput.Value())
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y"), Alt: true})
 	if m.chatInput.Value() != "draft" || m.needs != nil {
@@ -74,7 +74,7 @@ func TestNeedsKeyNeverPastes(t *testing.T) {
 func TestNeedsKeyInAPrompt(t *testing.T) {
 	old := killed
 	t.Cleanup(func() { killed = old })
-	killed = "cut earlier"
+	killed.text = "cut earlier"
 	at := time.Now()
 	m, _ := needsModel(t, &at)
 	m.renaming = true

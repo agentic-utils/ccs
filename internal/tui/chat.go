@@ -668,6 +668,17 @@ const failNoteMax = 4
 // let failures and queue notes wrap up to failNoteMax so the working
 // clock cannot hide the delivery state or the advice about retrying.
 func (m model) statusLines(conv transcript.Conversation, width int) []string {
+	lines := m.deliveryLines(conv, width)
+	if n := len(m.returnedDrafts[conv.SessionID]); n > 0 {
+		hint := fmt.Sprintf("  %d unsent · Esc in empty box to recover", n)
+		if width < 42 {
+			hint = fmt.Sprintf("  Esc in empty box · %d unsent", n)
+		}
+		lines = append(lines, ansi.Truncate(hint, max(width, 1), "…"))
+	}
+	return lines
+}
+func (m model) deliveryLines(conv transcript.Conversation, width int) []string {
 	if m.editingDraft() && m.questionWaiting() {
 		return []string{" Question waiting · esc to answer"}
 	}

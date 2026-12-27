@@ -689,12 +689,12 @@ func (m *model) drainBangs() tea.Cmd {
 		if !m.live[id] || m.livePIDs[id] != q[0].pid {
 			delete(m.bangQueue, id)
 			name := m.sessionName(conv)
-			var texts []string
+			note := ""
 			for _, b := range q {
-				texts = append(texts, b.text)
+				note = m.giveBack(id, b.text)
 			}
 			state.LogActivity("run: %d queued ! command(s) for %s not typed: its session ended or changed", len(q), name)
-			m.boxNote(id, grey("! not typed: "+name+" ended or changed before its menu cleared")+" · "+m.giveBack(id, strings.Join(texts, "\n")))
+			m.boxNote(id, grey("! not typed: "+name+" ended or changed before its menu cleared")+" · "+note)
 			continue
 		}
 		if m.bangHeldBack(conv) {

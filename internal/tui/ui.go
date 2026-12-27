@@ -232,6 +232,8 @@ type model struct {
 	reorgScroll     int            // the popup's first line in view
 	reorgBusy       string         // what ^T M is doing: "planning", "reorganising", or ""
 
+	returnedDrafts map[string][]string // refused while a newer draft was in the box
+
 	// transcript.Message box for the selected live session (see chat*).
 	chatFocus    bool // typing goes to the message box, not the search
 	chatInput    textinput.Model
@@ -4001,6 +4003,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				// Never an interrupt, busy or not (that's ^X ^C): a stray
 				// Esc meant to leave the box mustn't stop a running turn.
 				m.chatFocus = false // out of the box, the session still selected; the next Esc walks up
+				m.recoverReturned()
 				return m, nil
 			case "ctrl+b":
 				// Claude Code's Ctrl+B while a Bash call runs; otherwise back a

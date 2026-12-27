@@ -510,23 +510,51 @@ func (m *model) waitingCount() int {
 	return n
 }
 
-// giveBack puts text that wasn't sent back in the message box, if it still
-// shows the session, else kept as that session's draft until it does. A
-// draft written since keeps the text after it, so it's never dropped. It
-// returns what the send note should say.
+// giveBack returns a refused send to its own session. Never join it to
+// later typing: that can silently truncate the text or change a command.
 func (m *model) giveBack(id, text string) string {
 	m.syncChatDraft()
+	occupied := m.chatDrafts[id] != ""
+	if m.chatFor == id {
+		occupied = m.chatInput.Value() != ""
+	}
+	if occupied {
+		if m.returnedDrafts == nil {
+			m.returnedDrafts = make(map[string][]string)
+		}
+		m.returnedDrafts[id] = append(m.returnedDrafts[id], text)
+		return "unsent text kept separately"
+	}
 	if m.chatFor == id {
 		m.webBoxReturn++
-		m.chatInput.SetValue(joinDraft(m.chatInput.Value(), text))
+		m.chatInput.SetValue(text)
 		m.chatInput.CursorEnd()
 		return "unsent text put back in the box"
 	}
 	if m.chatDrafts == nil {
 		m.chatDrafts = make(map[string]string)
 	}
-	m.chatDrafts[id] = joinDraft(m.chatDrafts[id], text)
+	m.chatDrafts[id] = text
 	return "unsent text kept in its message box: select it to see it"
+}
+
+// recoverReturned only runs when leaving an empty box. Never insert
+// text while the user is typing or when the next key could submit it.
+func (m *model) recoverReturned() {
+	id := m.chatFor
+	q := m.returnedDrafts[id]
+	if len(q) == 0 || m.chatInput.Value() != "" || m.selectedSession() != id || m.questionWaiting() {
+		return
+	}
+	m.chatInput.SetValue(q[0])
+	m.chatInput.CursorEnd()
+	m.webBoxReturn++
+	if len(q) == 1 {
+		delete(m.returnedDrafts, id)
+	} else {
+		q[0] = ""
+		m.returnedDrafts[id] = q[1:]
+	}
 }
 
 // dropDrafts throws away the kept drafts of sessions that have exited, and

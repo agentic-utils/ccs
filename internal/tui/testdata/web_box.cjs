@@ -68,6 +68,9 @@ function page() {
       stream.onmessage({data:JSON.stringify(data)});
     },
     edit(text) { box.focus(); box.value = text; box.fire("input"); },
+    double(id, link = false) {
+      elements.list.fire("dblclick", {target:{closest:q => q === ".row" ? {dataset:{id}} : q === "a" && link}});
+    },
     key(key) { document.fire("keydown", {key}); },
     enter(repeat = false) { box.fire("keydown", {key:"Enter", repeat}); },
     tick() { const pending = [...timers]; timers.clear(); pending.forEach(f => f()); }
@@ -310,4 +313,22 @@ test("changing session during the caption save stops the upload", async () => {
   assert.equal(p.requests.length, 1);
   assert.equal(p.box.value, "other");
   assert.match(p.err.textContent, /session changed/i);
+});
+
+test("a double-click opens just the selected row, never a link or a plain Enter", async () => {
+  const p = page();
+  p.show("A", "", false);
+  p.double("B");
+  p.double("A", true);
+  await settle();
+  assert.equal(p.requests.length, 0);
+  p.double("A");
+  await settle();
+  assert.deepEqual(p.requests[0].body.keys, ["enter"]);
+  assert.equal(p.requests[0].body.activate, "A");
+  assert.equal(p.requests[0].body.focus, "list:A");
+  p.requests[0].resolve(new Response(null, {status:204}));
+  p.key("Enter");
+  await settle();
+  assert.equal(p.requests[1].body.activate, undefined);
 });

@@ -474,13 +474,14 @@ type (
 		reply                       chan *webSnap
 	}
 	webKeyMsg struct {
-		ctx    context.Context // acknowledged requests only
-		reader string
-		done   chan bool
-		after  string
-		focus  string
-		key    tea.KeyMsg
-		size   webSize // the page it was pressed on
+		activate string          // a double-click is only for opening the selected row
+		ctx      context.Context // acknowledged requests only
+		reader   string
+		done     chan bool
+		after    string
+		focus    string
+		key      tea.KeyMsg
+		size     webSize // the page it was pressed on
 	}
 	webSelectMsg struct{ id, tab string }
 	webFoldMsg   struct{ id string }
@@ -705,10 +706,26 @@ func (m model) webListFocus() string {
 	}
 	m.webCloseFocus(h)
 	prefix := "list:"
-	if !m.chatFocus && !m.prompting() && !m.popupOpen() && !m.chording() && !m.chordOff && !m.resizing && !m.questionWaiting() && !m.tabQuestion() && !m.heldKeysActive() {
+	if m.webSearchActive() {
 		prefix += "search:"
 	}
 	return prefix + hex.EncodeToString(h.Sum(nil)[:16])
+}
+
+func (m model) webSearchActive() bool {
+	return !m.chatFocus && !m.prompting() && !m.popupOpen() && !m.chording() && !m.chordOff && !m.resizing && !m.questionWaiting() && !m.tabQuestion() && !m.heldKeysActive()
+}
+
+// A double-click is a request to open that list row. Enter on a
+// different surface can answer a question or submit a review instead.
+func (m model) webOpenRow(w webKeyMsg) bool {
+	if w.key.Type != tea.KeyEnter || w.after != "" || w.focus == "" || m.prBatch != nil {
+		return false
+	}
+	if sc := m.prScr; sc != nil {
+		return w.activate == m.screenSel() && m.webPRReader() && !sc.pane && !sc.filtering && sc.jobs == nil && !m.chordOff
+	}
+	return w.activate == m.selectedSession() && m.webSearchActive()
 }
 
 func (m model) webListMatches(w webKeyMsg) bool {
@@ -797,6 +814,9 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 	hidden := m.webHidden()
 	switch msg := msg.(type) {
 	case webKeyMsg:
+		if msg.activate != "" && !m.webOpenRow(msg) {
+			return m, nil, true
+		}
 		if m.prBatch != nil || strings.HasPrefix(msg.focus, "batch:") {
 			w, h := msg.size.width, msg.size.rows
 			if m.prBatch == nil || w <= 0 || h <= 0 || msg.after != "" {
@@ -1364,10 +1384,11 @@ func webBody(r *http.Request, v any) error {
 
 func (s *webServer) postKey(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		Keys   []string `json:"keys"`
-		Focus  string   `json:"focus"`
-		After  string   `json:"after"`
-		Reader string   `json:"reader"`
+		Keys     []string `json:"keys"`
+		Focus    string   `json:"focus"`
+		After    string   `json:"after"`
+		Reader   string   `json:"reader"`
+		Activate string   `json:"activate"`
 	}
 	if err := webBody(r, &b); err != nil || len(b.Reader) > 32 || len(b.Keys) == 0 || len(b.Keys) > 8 {
 		http.Error(w, "bad request", http.StatusBadRequest)
@@ -1389,7 +1410,7 @@ func (s *webServer) postKey(w http.ResponseWriter, r *http.Request) {
 	}
 	size := webSizeOf(r.URL.Query())
 	for _, km := range msgs {
-		msg := webKeyMsg{key: km, size: size, focus: b.Focus, after: b.After, reader: b.Reader}
+		msg := webKeyMsg{key: km, size: size, focus: b.Focus, after: b.After, reader: b.Reader, activate: b.Activate}
 		if b.Reader == "" {
 			// Legacy pages do not await a reply, but still need the focus guard.
 			msg.reader = "legacy"

@@ -171,6 +171,9 @@ func TestWebChecks(t *testing.T) {
 	if w := webReq(s, "POST", base+"/select", `{"id":"s1"}`, good); w.Code != http.StatusNoContent || sent[2].(webSelectMsg).id != "s1" {
 		t.Errorf("select: %d", w.Code)
 	}
+	if w := webReq(s, "POST", base+"/key", `{"keys":["enter"],"focus":"list:selected","activate":"s1"}`, good); w.Code != http.StatusNoContent || len(sent) != 4 || sent[3].(webKeyMsg).activate != "s1" {
+		t.Errorf("double click lost its row: %d %v", w.Code, sent)
+	}
 }
 
 func TestWebSendGoesThroughTheBox(t *testing.T) {
@@ -1678,7 +1681,7 @@ func TestWebNavigationWaitsForTheActualDraft(t *testing.T) {
 		"if (!draftT && !force) return draft.save || draftQueue;",
 		"return trackSave(target, saved);",
 		"trackSave(target, sent);",
-		"function press(ks, ready = syncDraft())",
+		"function press(ks, ready = syncDraft(), activate)",
 		"if (sel !== at || revision !== boxRevision) return;",
 		"return row ? post(\"/select\", { id: row.dataset.id }) : post(\"/fold\", { id: fold.dataset.fold });",
 	} {

@@ -292,6 +292,12 @@ func testReceiveHandover(t *testing.T, mode string) {
 		t.Fatal("environment alone received the report")
 	}
 	proc.PsTree = func() (string, error) { return fmt.Sprintf("%d 102 ccs mcp\n102 1 codex\n", os.Getppid()), nil }
+	if !claude && mode == "success" {
+		wrong, _ := json.Marshal(map[string]any{"name": "sprout", "session_id": receiptChild, "wrap_up": true})
+		if _, err := receiveHandover(wrong); err == nil || !strings.Contains(err.Error(), "omit wrap_up") || stopped != 0 {
+			t.Fatalf("missing Codex guidance: %v", err)
+		}
+	}
 	if claude {
 		if notices != 0 {
 			t.Fatal("a caller lacking verified ancestry sent a notice")
@@ -428,6 +434,9 @@ func testReceiveHandover(t *testing.T, mode string) {
 	if claude {
 		switch mode {
 		case "no opt in", "fresh session", "read during handover":
+			if mode == "no opt in" && (err == nil || !strings.Contains(err.Error(), "wrap_up=true")) {
+				t.Fatalf("missing Claude guidance: %v", err)
+			}
 			if err == nil || notices != 0 || stopped != 0 {
 				t.Fatalf("premature notice: %v %d", err, notices)
 			}
@@ -463,6 +472,12 @@ func testReceiveHandover(t *testing.T, mode string) {
 	_, token, found := strings.Cut(out, "\nclose_with_receipt=")
 	if !found || token == "" {
 		t.Fatal("missing receipt after full report")
+	}
+	if claude && mode == "success" {
+		mixed, _ := json.Marshal(map[string]any{"name": "sprout", "session_id": receiptChild, "wrap_up": true, "close_with_receipt": token})
+		if _, err := receiveHandover(mixed); err == nil || stopped != 0 || notices != 1 {
+			t.Fatal("requested and acknowledged in one call")
+		}
 	}
 	if _, err := call("unrelated"); err == nil || stopped != 0 {
 		t.Fatal("accepted an unknown receipt")

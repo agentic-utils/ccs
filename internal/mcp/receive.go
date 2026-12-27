@@ -139,9 +139,18 @@ func (r *directReceipt) identify(bind bool) (map[string]sessions.LiveSession, er
 		return nil, cancelled("unverified receiving parent")
 	}
 	st := sessions.LiveStat(r.id, child)
-	if child.Codex == r.claude || child.Agy || child.Start == "" || child.Unverified || len(child.Copies) > 0 ||
+	if child.Agy || child.Start == "" || child.Unverified || len(child.Copies) > 0 ||
 		child.PID <= 0 || child.PID == p.PID || proc.TTYOf(child.PID) == "" || st.Status != "idle" || st.Since.IsZero() {
 		return nil, cancelled("expected one idle child of the requested kind in a terminal")
+	}
+	if child.Codex == r.claude {
+		if !bind {
+			return nil, cancelled("worker kind changed")
+		}
+		if child.Codex {
+			return nil, cancelled("omit wrap_up to read a Codex report")
+		}
+		return nil, cancelled("use wrap_up=true to request a fresh Claude report")
 	}
 	var path string
 	if r.claude {

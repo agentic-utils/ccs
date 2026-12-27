@@ -121,3 +121,57 @@ func TestNeedsMarksFit(t *testing.T) {
 		}
 	}
 }
+
+// An unfiltered PR can stay ready while a title change moves the filtered selection.
+// Inspect the command target only. No action command runs.
+func TestNeedsGuardFilteredAction(t *testing.T) {
+	for _, change := range []bool{true, false} {
+		at := time.Now()
+		m := needsOnPR(t, &at)
+		stubPage(t)
+		stubMerges(t, github.RepoMerges{Merge: true}, true, nil)
+		stubPRActMethods(t, nil)
+		m = press(m, "/")
+		for _, r := range "made-up" {
+			m = press(m, string(r))
+		}
+		m = keyType(m, tea.KeyEnter)
+		if m.prRow() != needsGH+"6" || m.prScr.filtering {
+			t.Fatalf("filtered to %q, editing %t", m.prRow(), m.prScr.filtering)
+		}
+		at = at.Add(4 * time.Second)
+		p := m.prs[needsGH+"6"]
+		p.Read = at.Add(time.Minute)
+		if change {
+			p.Title = "renamed"
+		}
+		b := github.Board{Watching: true}
+		b.Updated, b.PRs = at, slices.Clone(m.board)
+		for i := range b.PRs {
+			if b.PRs[i].PR == needsGH+"6" {
+				b.PRs[i].Info = p
+			}
+		}
+		res, _ := m.Update(savedBoardMsg{prev: m.watchFile, b: b})
+		m = res.(model)
+		want := needsGH + "6"
+		if change {
+			want = needsGH + "7"
+		}
+		if m.prRow() != want {
+			t.Fatalf("change %t, on %q, want %q", change, m.prRow(), want)
+		}
+		m, _ = chord(m, "m")
+		if change {
+			if len(m.prActing) > 0 || m.prAsk != nil || m.prMergesWait != nil {
+				t.Errorf("action followed replacement row: %v", m.prActing)
+				continue
+			}
+			at = at.Add(4 * time.Second)
+			m, _ = chord(m, "m")
+		}
+		if _, ok := m.prActing[want]; !ok {
+			t.Errorf("fresh action lost on %s", want)
+		}
+	}
+}

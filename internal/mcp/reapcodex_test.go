@@ -195,6 +195,7 @@ func TestReapCodexThroughFinalGuard(t *testing.T) {
 	for _, tc := range []struct{ mode, want string }{
 		{"damaged pin", "unreadable lists or marks"}, {"damaged todo", "unreadable lists or marks"}, {"late broken pin", "unreadable lists or marks"}, {"early inbox", "unread inbox"}, {"queued PR", "queued Codex message"}, {"verified pin", "pinned"},
 		{"queued human", "queued"}, {"uncertain human", "queued"}, {"refused human", ""},
+		{"parent busy", "parent"}, {"parent waiting", "parent"}, {"parent input", "queued"},
 		{"replacement parent", "unverified or ambiguous parent process"}, {"merged", ""}, {"late usage", ""}, {"early usage", ""}, {"user item", ""}, {"lost rollout", "unconfirmed"}, {"renamed blocked", "blocked todos"}, {"renamed open", "open todo"}, {"open", "PR claim"}, {"unknown", "PR claim"}, {"closed", "PR claim"}, {"copies", "ambiguous child"}, {"stale", "no newer"}, {"changed", "process identity changed"}, {"work", "thread claim"}, {"mismatch", "idle time differs"},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
@@ -277,6 +278,12 @@ func TestReapCodexThroughFinalGuard(t *testing.T) {
 					parentID = "33333333-3333-3333-3333-333333333333"
 				}
 				parent := sessions.LiveSession{PID: 102, Start: start, Codex: true, Stat: sessions.SessionStat{Name: "garden", Status: "idle"}}
+				switch tc.mode {
+				case "parent busy":
+					parent.Stat.Status = "busy"
+				case "parent waiting":
+					parent.Stat.Status = "waiting"
+				}
 				if sent {
 					parent.Stat.Status = "busy" // Taking the handover starts a turn.
 				}
@@ -289,8 +296,8 @@ func TestReapCodexThroughFinalGuard(t *testing.T) {
 				return "102 tty2 /bin/codex --add-dir " + state.LaunchDir() + "/garden task\n", nil
 			}
 			sessions.CodexQueue = func(target, msg string) error {
-				if tc.mode == "replacement parent" {
-					t.Fatal("queued despite stale parent")
+				if tc.mode == "replacement parent" || strings.HasPrefix(tc.mode, "parent ") {
+					t.Fatal("queued despite unavailable parent")
 				}
 				if target == lead {
 					if !strings.Contains(msg, "Agent data") {
@@ -437,8 +444,16 @@ func TestReapCodexThroughFinalGuard(t *testing.T) {
 				}
 				sessions.CodexQueue = func(string, string) error { t.Fatal("sent a notice despite the inbox hold"); return nil }
 			}
+			if tc.mode == "parent input" {
+				q := sessions.CodexQueue
+				sessions.CodexQueue = func(string, string) error { return nil }
+				if _, err := sessions.DeliverCodex(lead, r.Parent, "new work"); err != nil {
+					t.Fatal(err)
+				}
+				sessions.CodexQueue = q
+			}
 			_, err = reapCodex(r, DefaultReapAfter, "idle")
-			if errors.Is(err, errDeferredBeforeNotice) != (tc.mode == "early inbox" || tc.mode == "replacement parent") {
+			if errors.Is(err, errDeferredBeforeNotice) != (tc.mode == "early inbox" || tc.mode == "replacement parent" || strings.HasPrefix(tc.mode, "parent ")) {
 				t.Errorf("wrong retry decision for %s: %v", tc.mode, err)
 			}
 			if renamed && sent {

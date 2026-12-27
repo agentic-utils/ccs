@@ -450,6 +450,8 @@ type model struct {
 	back            *sendBack       // ^X B on a decision: sending it back (decback.go)
 	backNote        string          // how the last one sent back went, until the next key
 	decWant         bool            // ^O was last on its decisions tab, whose rows are still being read
+	// Corrections waiting for a Codex receipt or a save, by original decision id.
+	backWaiting map[string]*backCorrection
 	// Ctrl+G (board.go, prscreen.go): the PR screen, every open PR of yours
 	// from ccs prs's list, with the selected one's page.
 	tabs          *sessionTabs
@@ -2222,6 +2224,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	selBefore, queryBefore := m.selectedSession(), m.textInput.Value()
 	res, cmd := m.update(msg)
 	n := res.(model)
+	if save := n.backSaveCmd(); save != nil {
+		cmd = tea.Batch(cmd, save)
+	}
 	if _, isKey := msg.(tea.KeyMsg); isKey && n.listFree && (n.selectedSession() != selBefore || n.textInput.Value() != queryBefore) {
 		n.listFree = false // a key moved the selection or the search: show the selection again
 	}
@@ -2842,6 +2847,13 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case backDoneMsg:
 		return m.applyBack(msg)
+	case backSavedMsg:
+		delete(m.backWaiting, msg.id)
+		m.noteCorrection(msg.name, msg.err)
+		if msg.read.rec != nil {
+			m.applyDecisions(msg.read)
+		}
+		return m, nil
 
 	case decisionsMsg:
 		m.applyDecisions(msg)

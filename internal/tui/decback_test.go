@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -233,5 +234,103 @@ func TestBackToAfterAClear(t *testing.T) {
 	}
 	if to := m.backTo(decisions.Decision{SessionID: "gone", Agent: transcript.KindCodex}); to != "" {
 		t.Errorf("nobody: %q", to)
+	}
+}
+
+func TestSendBackCodexReceipt(t *testing.T) {
+	for _, transport := range []error{sessions.ErrQueueUnconfirmed, sessions.ErrTypingUnconfirmed} {
+		for _, early := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%v/early=%t", transport, early), func(t *testing.T) {
+				sent := backSends(t, transport)
+				m := decUp(t, "w")
+				i, _ := m.itemAt("w")
+				m.items[i].conv.Kind = transcript.KindCodex
+				m, _ = chord(m, "b")
+				original := m.back.d
+				m = listType(m, "use the caller")
+				m, cmd := enterKey(m)
+				msg := cmd().(backDoneMsg)
+				receipt := func() {
+					i, _ := m.itemAt("w")
+					c := &m.items[i].conv
+					c.Messages = append(c.Messages, transcript.Message{Role: "user", Text: msg.wire, Ts: time.Now().UTC().Format(time.RFC3339Nano)})
+					m.checkDelivered("w")
+				}
+				if early {
+					receipt()
+				}
+				res, cmd := m.Update(msg)
+				m = res.(model)
+				if m.back != nil {
+					t.Error("unconfirmed delivery still offers Enter to resend")
+				}
+				if !early {
+					if _, ok := saved(t, "retry"); ok {
+						t.Fatal("saved before receipt")
+					}
+					if note := m.startBack(original); note == "" {
+						t.Error("second correction allowed before receipt")
+						m.back = nil
+					}
+					receipt()
+					res, cmd = m.Update(struct{}{})
+					m = res.(model)
+				}
+				if cmd == nil {
+					t.Fatal("no save on arrival")
+				}
+				if note := m.startBack(original); !strings.Contains(note, "saving") || m.backSaveCmd() != nil {
+					t.Fatal("save in progress must hold the original without a second write")
+				}
+				m = ran(t, m, cmd)
+				if len(m.backWaiting) != 0 || !strings.Contains(m.backNote, "saved as your decision") {
+					t.Errorf("receipt did not complete: %q", m.backNote)
+				}
+				if d, ok := saved(t, "retry"); !ok || d.Title != "use the caller" || d.SessionID != "w" || d.Agent != "codex" {
+					t.Errorf("wrong saved correction: %+v", d)
+				}
+				receipt()
+				m = update(m, struct{}{})
+				ds, err := decisions.Load()
+				count := 0
+				for _, d := range ds {
+					if d.Replaces == "retry" {
+						count++
+					}
+				}
+				if err != nil || count != 1 || len(*sent) != 1 || len(m.codexPending["w"]) != 0 {
+					t.Errorf("saves %d, sends %d, error %v", count, len(*sent), err)
+				}
+			})
+		}
+	}
+}
+
+func TestSendBackCodexExitBeforeReceipt(t *testing.T) {
+	old := deliveryPIDAlive
+	deliveryPIDAlive = func(int) bool { return false }
+	t.Cleanup(func() { deliveryPIDAlive = old })
+	sent := backSends(t, sessions.ErrQueueUnconfirmed)
+	m := decUp(t, "w")
+	i, _ := m.itemAt("w")
+	m.items[i].conv.Kind = transcript.KindCodex
+	m, _ = chord(m, "b")
+	original := m.back.d
+	m = listType(m, "the caller")
+	m, cmd := enterKey(m)
+	m = ran(t, m, cmd)
+	i, _ = m.itemAt("w")
+	c := &m.items[i].conv
+	c.Messages = append(c.Messages, transcript.Message{Role: "user", Text: "something else", Ts: time.Now().UTC().Format(time.RFC3339Nano)})
+	m.checkDelivered("w")
+	if m.backSaveCmd() != nil || m.startBack(original) == "" {
+		t.Fatal("other input released the hold or saved a correction")
+	}
+	m.retireCodexSends("w", map[string]int{})
+	if len(m.backWaiting) != 0 || m.backSaveCmd() != nil || len(*sent) != 1 {
+		t.Fatal("exited process retained or repeated the correction")
+	}
+	if _, ok := saved(t, "retry"); ok {
+		t.Fatal("saved without receipt")
 	}
 }

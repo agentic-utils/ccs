@@ -258,15 +258,47 @@ func (m model) webKeyMatches(msg webKeyMsg) bool {
 		if m.paletteOpen {
 			return webPaletteEdit(msg, current)
 		}
-		return msg.after == "" && m.webContinues(msg, current)
+		if !sameWebReader(msg.focus, current) || msg.key.String() == "c" || msg.key.String() == "R" {
+			return msg.after == "" && m.webContinues(msg, current)
+		}
 	}
-	if sc := m.prScr; sc != nil && sc.pane && m.prDiffView && !sc.webEditing() && m.webPRReader() {
+	if sc := m.prScr; sc != nil && sc.pane && !sc.webEditing() && m.webPRReader() && !m.needsSession() {
 		switch msg.key.String() {
-		case "R", "c":
-			return m.webDiffMatches(msg.size)
+		case "c", "R":
+			if m.prDiffView {
+				return m.webDiffMatches(msg.size)
+			}
+			return m.webActivityMatches(msg.size, false)
 		}
 	}
 	return true
+}
+
+// A burst of arrows or scrolls can span multiple comments before the
+// browser gets a new frame. Only a targeted action needs that frame.
+func sameWebReader(a, b string) bool {
+	left, _, ok := strings.Cut(a, ":pane:")
+	right, _, seen := strings.Cut(b, ":pane:")
+	return ok && seen && left == right
+}
+
+// A refresh can arrive before the next frame. A reply still belongs to
+// the same author and text if only the layout changed. A click needs the
+// original layout too, including the split between facts and description.
+func (m model) webActivityMatches(size webSize, click bool) bool {
+	sc := *m.prScr
+	old := sc.web
+	if old.cache == nil || old.cache.key == "" {
+		return false
+	}
+	m.prScr = &sc
+	m.swapPlace(size)
+	target := m.selectedActivity()
+	c := m.pageParts(m.prPaneWidth())
+	if click {
+		return c.key == old.cache.key && old.size.rows == size.rows
+	}
+	return m.selectedActivity() == target
 }
 
 // A click, comment or resolution must stay on the drawn diff. A new
@@ -374,6 +406,21 @@ func (m model) webFocus() string {
 	if sc.webEditing() {
 		return sc.typing.prefix + focus
 	}
+	if m.webPRReader() && !m.needsSession() {
+		// Cursor and rows here belong to the browser, independently of
+		// where the terminal is reading. A wrapped line has one target.
+		if c := sc.web.diffCache; m.prDiffView && sc.pane && c != nil {
+			fmt.Fprintf(h, " code %#v", c.targets[sc.web.diffCur])
+		} else if c := sc.web.cache; !m.prDiffView && c != nil {
+			fmt.Fprintf(h, " activity %q %d %t", c.key, sc.web.size.rows, sc.descOpen)
+			if sc.pane && !sc.descOpen {
+				fmt.Fprintf(h, " %q", c.targets[sc.web.actCur].id)
+			}
+		} else {
+			return focus
+		}
+		return fmt.Sprintf("%s:pane:%x", focus, h.Sum(nil)[:16])
+	}
 	return focus
 }
 
@@ -437,7 +484,7 @@ func (m model) webScreenUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	switch msg := msg.(type) {
 	case webScrollMsg:
-		if msg.focus != m.webFocus() {
+		if current := m.webFocus(); msg.focus != current && !sameWebReader(msg.focus, current) {
 			return m, nil
 		}
 		return m.asPage(msg.size, func(m model) (tea.Model, tea.Cmd) {
@@ -446,6 +493,9 @@ func (m model) webScreenUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 		})
 	case webClickMsg:
 		if msg.focus != m.webFocus() || msg.part == partDiff && m.prDiffView && !m.webDiffMatches(msg.size) {
+			return m, nil
+		}
+		if !m.prDiffView && (msg.part == partAct || msg.part == partDesc) && !m.webActivityMatches(msg.size, true) {
 			return m, nil
 		}
 		return m.asPage(msg.size, func(m model) (tea.Model, tea.Cmd) {

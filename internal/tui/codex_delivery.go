@@ -290,6 +290,12 @@ func (d codexDelivery) joined(line string, at time.Time) bool {
 	// Notices enter Codex as user lines too. Their final words are never
 	// evidence of text joined to the user's draft.
 	s := strings.TrimSpace(line)
+	if strings.HasPrefix(s, "[Automatic notice from ccs") {
+		header, _, _ := strings.Cut(s, "\n")
+		if strings.HasSuffix(header, "]") && strings.Contains(header, "Not typed by the user") {
+			return false
+		}
+	}
 	if strings.HasPrefix(s, "[ccs watch]") || strings.HasPrefix(s, "[ccs close]") ||
 		strings.HasPrefix(s, sessions.CodexNudgeNote) || strings.HasPrefix(s, "[Message m-") && strings.Contains(s, ", sent through ccs mcp") {
 		return false

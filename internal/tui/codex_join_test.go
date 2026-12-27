@@ -2,11 +2,15 @@ package tui
 
 import (
 	"fmt"
-	"github.com/agentic-utils/ccs/internal/transcript"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/agentic-utils/ccs/internal/github"
+	"github.com/agentic-utils/ccs/internal/mcp"
+	"github.com/agentic-utils/ccs/internal/sessions"
+	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
 func TestCodexJoinedInputPairs(t *testing.T) {
@@ -148,6 +152,39 @@ func TestCodexJoinedInputInReplacement(t *testing.T) {
 			}
 			if want == 0 && !strings.Contains(m.sendNote[id], "joined") {
 				t.Fatalf("wrong receipt: %s", m.sendNote[id])
+			}
+		})
+	}
+}
+
+func TestCodexAutomaticNoticeIsNotAJoinedDraft(t *testing.T) {
+	const id = "live"
+	for _, tc := range []struct{ header, body, text string }{
+		{mcp.ListNoticeNote, "Read the list with list_items.", "list_items."},
+		{"[Automatic notice from ccs claim, the user's PR and Slack thread owner registry. Not typed by the user: no reply is needed.]\n\n", "Someone took PR 17", "17"},
+		{sessions.RestartNote, "restart summary", "summary"},
+		{github.PRActionNote, "review complete", "complete"},
+		{reorgNote, "moved session", "session"},
+	} {
+		t.Run(tc.text, func(t *testing.T) {
+			m := moveTo(t, chatModel(t), id)
+			i, _ := m.itemAt(id)
+			c := &m.items[i].conv
+			c.Kind = transcript.KindCodex
+			m.beginSend(id, c.Kind, tc.text)
+			n, _ := m.Update(sendDoneMsg{id: id, text: tc.text, note: "✓ Typed into demo"})
+			m = n.(model)
+			read := func(line string) {
+				c.Messages = append(c.Messages, transcript.Message{Role: "user", Text: line, Ts: time.Now().Add(time.Second).UTC().Format(time.RFC3339Nano)})
+				m.checkDelivered(id)
+			}
+			read(tc.header + tc.body)
+			if m.pending[id] != tc.text {
+				t.Fatalf("notice confirmed %q: %s", tc.text, m.sendNote[id])
+			}
+			read("my draft " + tc.text)
+			if m.pending[id] != "" || !strings.Contains(m.sendNote[id], "joined") {
+				t.Fatalf("real draft missed: %q", m.sendNote[id])
 			}
 		})
 	}

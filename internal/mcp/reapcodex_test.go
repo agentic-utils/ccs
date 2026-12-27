@@ -61,7 +61,7 @@ func TestCodexWrap(t *testing.T) {
 	if result, err := wrapResult(nil, "notice", "mark"); err != nil || result != "" {
 		t.Fatal("queue acceptance alone")
 	}
-	for _, mode := range []string{"success", "abort", "wrong turn", "other user", "no marker", "queue failed", "delivery failed", "unconfirmed receipt", "new work", "identity changed"} {
+	for _, mode := range []string{"success", "notice timeout", "abort", "wrong turn", "other user", "no marker", "queue failed", "delivery failed", "unconfirmed receipt", "new work", "identity changed"} {
 		t.Run(mode, func(t *testing.T) {
 			path := t.TempDir() + "/rollout"
 			f, err := os.Create(path)
@@ -98,6 +98,9 @@ func TestCodexWrap(t *testing.T) {
 					answer = "unable"
 				}
 				emit("task_complete", turn, "", answer)
+				if mode == "notice timeout" {
+					return errors.Join(proc.ErrTimedOut, failed)
+				}
 				return nil
 			}
 			sent, closed := false, false
@@ -131,7 +134,7 @@ func TestCodexWrap(t *testing.T) {
 				return "closed", nil
 			}
 			_, err = codexWrap(path, "sprout", "idle", "tree", queue, check, time.Minute, send, stop)
-			if closed != (mode == "success") || closed != (err == nil) || closed && !sent {
+			if closed != (mode == "success" || mode == "notice timeout") || closed != (err == nil) || closed && !sent {
 				t.Fatalf("closed %v sent %v err %v", closed, sent, err)
 			}
 		})

@@ -156,6 +156,7 @@ func TestMain(m *testing.M) {
 	// never the real Codex: its data folder is a temp one, and nothing is queued.
 	transcript.CodexHome = func() string { return filepath.Join(dir, "codex") }
 	sessions.CodexQueue = func(string, string) error { return errors.New("tests queue nothing") }
+	sessions.CodexQueueWithin = func(id, text string, _ time.Duration) error { return sessions.CodexQueue(id, text) }
 	sessions.LiveCodexSessions = func() map[string]sessions.LiveSession { return nil } // never the machine's own Codex tabs
 	transcript.CodexProcCwd = func(int) string { return "" }
 	// never the real agy: its data folder is a temp one, and nothing is delivered.

@@ -94,6 +94,7 @@ func TestMain(m *testing.M) {
 	sessions.ClearInput = func(sessions.Terminal) error { return nil }
 	sessions.ClearDelay = 0
 	sessions.CodexQueue = func(string, string) error { return errors.New("tests queue nothing") }
+	sessions.CodexQueueWithin = func(id, text string, _ time.Duration) error { return sessions.CodexQueue(id, text) }
 	sessions.LiveCodexSessions = func() map[string]sessions.LiveSession { return nil }
 	prsNow = func([]string) map[string]string { return nil } // tests ask GitHub nothing: triage keeps the saved state's word
 	transcript.AgyHome = func() string { return filepath.Join(dir, "agy") }

@@ -14,7 +14,7 @@ import (
 
 func TestHandoverReceiptAfterQueue(t *testing.T) {
 	for _, tc := range []struct{ mode, want string }{
-		{"lost", "unavailable"}, {"rewrite", "replaced"}, {"shortened", "truncated"}, {"old only", "timed out"}, {"both", ""},
+		{"queue timeout", ""}, {"timeout without receipt", "unconfirmed"}, {"expired", "expired"}, {"lost", "unavailable"}, {"rewrite", "replaced"}, {"shortened", "truncated"}, {"old only", "timed out"}, {"both", ""},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			codexHomeFor(t)
@@ -38,6 +38,9 @@ func TestHandoverReceiptAfterQueue(t *testing.T) {
 			path := transcript.CodexRollout(cxMain)
 			var first string
 			CodexQueue = func(id, msg string) error {
+				if tc.mode == "expired" {
+					t.Fatal("queued despite expired deadline")
+				}
 				if first == "" {
 					first = msg
 					return errors.New("queue status lost")
@@ -46,6 +49,11 @@ func TestHandoverReceiptAfterQueue(t *testing.T) {
 					t.Fatal("marker reused")
 				}
 				switch tc.mode {
+				case "queue timeout":
+					appendReceipt(t, id, "user_message", msg)
+					return errors.Join(proc.ErrTimedOut, errors.New("queued"))
+				case "timeout without receipt":
+					return proc.ErrTimedOut
 				case "lost":
 					return os.Remove(path)
 				case "rewrite":
@@ -65,6 +73,12 @@ func TestHandoverReceiptAfterQueue(t *testing.T) {
 					appendReceipt(t, id, "user_message", msg)
 				}
 				return nil
+			}
+			if tc.mode == "expired" {
+				if err := p.deliver("worker", h.id, "same report", 0); err == nil || !strings.Contains(err.Error(), "expired") {
+					t.Errorf("expected expiry: %v", err)
+				}
+				return
 			}
 			send := func() error { return p.deliver("worker", h.id, "same report", time.Second) }
 			if err := send(); err == nil || first == "" {

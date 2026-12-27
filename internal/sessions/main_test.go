@@ -56,6 +56,7 @@ func TestMain(m *testing.M) {
 	SpawnRestartHelper = func(string, int, string, time.Duration, string) error { return errors.New("tests spawn no helper") }
 	SpawnListNotifier = func() error { return errors.New("tests spawn no helper") }
 	CodexQueue = func(string, string) error { return errors.New("tests queue nothing") }
+	CodexQueueWithin = func(id, text string, _ time.Duration) error { return CodexQueue(id, text) }
 	transcript.AgyHome = func() string { return filepath.Join(dir, "agy") }
 	LiveAgySessions = func() map[string]LiveSession { return nil }
 	AgyPresenceLocks = func() map[int]string { return nil }

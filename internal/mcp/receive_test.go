@@ -39,6 +39,12 @@ func TestReceiveHandoverReadBeforeClose(t *testing.T) {
 		t.Run(mode, func(t *testing.T) { testReceiveHandover(t, mode) })
 	}
 }
+func TestDirectHandoverHint(t *testing.T) {
+	for _, mode := range []string{"success", "wrong parent", "read during handover", "missing child id", "final guard todo", "final guard claim", "final guard pin", "final guard inbox", "final guard comments", "process copy", "final guard input", "unverified parent", "unverified child", "new session"} {
+		t.Run(mode, func(t *testing.T) { testReceiveHandover(t, "hint "+mode) })
+	}
+}
+
 func testReceiveHandover(t *testing.T, mode string) {
 
 	const answer = "Fixed the bug.\nNo outstanding work."
@@ -203,11 +209,107 @@ func testReceiveHandover(t *testing.T, mode string) {
 		t.Fatal("environment alone received the report")
 	}
 	proc.PsTree = func() (string, error) { return fmt.Sprintf("%d 102 ccs mcp\n102 1 codex\n", os.Getppid()), nil }
+	hint := strings.HasPrefix(mode, "hint ")
+	mode = strings.TrimPrefix(mode, "hint ")
+	receipts.Lock()
+	before := len(receipts.byToken)
+	receipts.Unlock()
 	if mode == "read during handover" {
 		change()
 	}
 	if mode == "missing child id" {
 		write(sessions.ParentsPath(), `{"parents":{"sprout":{"child":"sprout","parent":"garden","parent_id":"`+receiptLead+`","parent_kind":"codex"}}}`)
+	}
+	if hint {
+		switch mode {
+		case "unverified parent", "unverified child":
+			old := liveSessions
+			liveSessions = func() map[string]sessions.LiveSession {
+				m := old()
+				id := receiptChild
+				if mode == "unverified parent" {
+					id = receiptLead
+				}
+				r := m[id]
+				r.Unverified = true
+				m[id] = r
+				return m
+			}
+		case "final guard input":
+			sessions.CodexQueue = func(string, string) error { return nil }
+		case "new session":
+			watchFirstSeen = func() func(string) (time.Time, bool) {
+				return func(string) (time.Time, bool) { return time.Now(), true }
+			}
+		}
+		if mode != "success" && mode != "read during handover" && mode != "missing child id" {
+			change()
+		}
+		conv, err := transcript.ParseCodexFile(path, time.Time{}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lead := transcript.Conversation{SessionID: receiptLead, Kind: transcript.KindCodex, Title: "garden"}
+		load := func() ([]transcript.Conversation, error) { return []transcript.Conversation{*conv, lead}, nil }
+		if mode == "final guard input" {
+			sessions.CodexQueue = func(string, string) error { t.Fatal("triage must not queue"); return nil }
+		}
+		out, err := Call("session_triage", json.RawMessage(`{"parent":"garden"}`), load)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var response struct {
+			Sessions []struct {
+				Session       string
+				Reapable      *bool
+				ReapBlockedBy string `json:"reap_blocked_by"`
+				Direct        string `json:"direct_handover"`
+			}
+		}
+		if err := json.Unmarshal([]byte(out), &response); err != nil || len(response.Sessions) != 1 {
+			t.Fatalf("triage %v: %s", err, out)
+		}
+		row := response.Sessions[0]
+		if row.Session != receiptChild || row.Reapable == nil || *row.Reapable || row.ReapBlockedBy == "" {
+			t.Fatalf("automatic close verdict changed: %s", out)
+		}
+		if got := strings.Contains(row.Direct, "receive_handover") && strings.Contains(row.Direct, "session_id"); got != (mode == "success") {
+			t.Fatalf("direct hint for %s: %s", mode, out)
+		}
+		if mode == "success" || mode == "read during handover" {
+			convs, _ := load()
+			now := time.Now()
+			// Caller-free views, including ccs serve, should never direct a human to an MCP tool.
+			for _, r := range TriageRows(convs, liveSessions(), now, DefaultStallAfter) {
+				if r.DirectHandover != "" {
+					t.Fatal("caller-only hint in general triage")
+				}
+			}
+			for _, tc := range []struct {
+				at   time.Time
+				want bool
+			}{
+				{at.Add(DefaultReapAfter - time.Second), false},
+				{now.Add(reapRetry + time.Second), true},
+			} {
+				got := false
+				for _, r := range callerTriage(convs, liveSessions(), tc.at, DefaultStallAfter, func() string { return receiptLead }) {
+					if r.Session == receiptChild {
+						got = r.DirectHandover != ""
+					}
+				}
+				if got != tc.want {
+					t.Errorf("direct handover at %s = %v, want %v", tc.at, got, tc.want)
+				}
+			}
+		}
+		receipts.Lock()
+		pending := len(receipts.byToken)
+		receipts.Unlock()
+		if stopped != 0 || pending != before {
+			t.Fatal("listing sessions started a handover")
+		}
+		return
 	}
 	out, err := call("")
 	if mode == "read during handover" || mode == "missing child id" {

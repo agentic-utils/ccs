@@ -857,6 +857,28 @@ func (m model) stoppable(id string) bool {
 	return live && m.hostedApp(id) == ""
 }
 
+// closeShortcut describes the same selected session in both help screens.
+func (m model) closeShortcut() string {
+	it := m.selectedItem()
+	if it == nil {
+		return ""
+	}
+	id := it.conv.SessionID
+	if isCloudRow(it.conv) {
+		return "take this cloud session off the list, at once (it carries on on claude.ai)"
+	}
+	if !m.stoppable(id) {
+		return ""
+	}
+	if _, bg := m.bg[id]; bg {
+		return "stop this background session · ^Z starts it again (asks mid-task)"
+	}
+	if noFinalTurn(it.conv) {
+		return "close with no final turn (asks mid-task) · ^Z resumes it"
+	}
+	return "close it after a turn to hand over · ^Z resumes it (asks mid-task)"
+}
+
 // chording is whether a chord's first key (^X or ^T) waits for its second.
 func (m model) chording() bool { return m.chordX || m.chordT }
 
@@ -4657,16 +4679,8 @@ func (m model) shortcuts() [][2]string {
 	add(sel, "^X X", "shrink its file, keeping the dialogue, not /rewind; ^Z undoes it")
 	if sel {
 		id := m.filtered[m.cursor].conv.SessionID
-		if isCloudRow(m.filtered[m.cursor].conv) {
-			add(true, "^X K", "take this cloud session off the list, at once (it carries on on claude.ai)")
-		} else if _, bg := m.bg[id]; bg && m.stoppable(id) {
-			add(true, "^X K", "stop this background session; ^Z starts it again (asks mid-task)")
-		} else if m.stoppable(id) {
-			if noFinalTurn(m.filtered[m.cursor].conv) {
-				add(true, "^X K", "close with no final turn (asks mid-task) · ^Z resumes it")
-			} else {
-				add(true, "^X K", "close it after a turn to hand over; ^Z resumes it (asks mid-task)")
-			}
+		if what := m.closeShortcut(); what != "" {
+			add(true, "^X K", what)
 		}
 		// The turn keys, each only while it works now (turnRefusal).
 		conv := m.filtered[m.cursor].conv

@@ -335,6 +335,56 @@
     lastHit = hit;
   }
 
+  // Keep native link targets and selection nodes until the click has fired
+  // and any selected text has been cleared.
+  let pointer = null, pendingPreview = null;
+  const previewParts = [head, body, pin];
+  function previewHeld() {
+    if (pointer !== null) return true;
+    const selection = window.getSelection?.();
+    return selection && !selection.isCollapsed && previewParts.some(el => selection.containsNode(el, true));
+  }
+  function flushPreview() {
+    if (!pendingPreview || previewHeld()) return;
+    drawPreview(pendingPreview, false);
+    pendingPreview = null;
+    jumpBar();
+  }
+  for (const el of previewParts) el.addEventListener("pointerdown", e => { pointer = e; });
+  function endPress(e) {
+    const down = pointer;
+    if (down?.pointerId !== e.pointerId) return;
+    setTimeout(() => {
+      if (pointer === down) { pointer = null; flushPreview(); }
+    }, 0);
+  }
+  document.addEventListener("pointerup", endPress, true);
+  document.addEventListener("pointercancel", endPress, true);
+  window.addEventListener("blur", () => { pointer = null; flushPreview(); });
+  document.addEventListener("selectionchange", flushPreview);
+
+  function drawPreview(s, changedSel) {
+    const atEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
+    lines(head, s.head);
+    if (!s.bodySame) { // else ccs left it out: the page has it already
+      const html = (s.body || []).join("\n"), from = s.bodyFrom || 0;
+      if (html !== lastBody) {
+        // Lines added above or dropped off the top move what's in view by
+        // that many rows: keep it where it was.
+        const shift = (bodyFrom - from) * (parseFloat(getComputedStyle(body).lineHeight) || 17.5), was = body.scrollTop;
+        body.innerHTML = html; lastBody = html;
+        if (changedSel || atEnd) body.scrollTop = body.scrollHeight;
+        else body.scrollTop = was + shift;
+      }
+      bodyFrom = from; asking = false;
+      pins = s.pins || [];
+      if (toTop && !from) { toTop = false; body.scrollTop = 0; }
+    }
+    pinRow();
+    if (changedSel) lastHit = 0;
+    showHit(s.hit || 0, changedSel);
+  }
+
   function render(s) {
     list.hidden = divider.hidden = s.listCols === 0;
     if (!dragging && s.listCols && listCols !== s.listCols) {
@@ -377,23 +427,16 @@
     selPin();
     // The conversation: newest at the bottom, staying there unless scrolled up.
     const changedSel = s.sel !== sel;
-    const atEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
-    lines(head, s.head);
-    if (!s.bodySame) { // else ccs left it out: the page has it already
-      const html = (s.body || []).join("\n"), from = s.bodyFrom || 0;
-      if (html !== lastBody) {
-        // Lines added above or dropped off the top move what's in view by
-        // that many rows: keep it where it was.
-        const shift = (bodyFrom - from) * (parseFloat(getComputedStyle(body).lineHeight) || 17.5), was = body.scrollTop;
-        body.innerHTML = html; lastBody = html;
-        if (changedSel || atEnd) body.scrollTop = body.scrollHeight;
-        else body.scrollTop = was + shift;
-      }
-      bodyFrom = from; asking = false;
-      pins = s.pins || [];
-      if (toTop && !from) { toTop = false; body.scrollTop = 0; }
+    if (changedSel) pendingPreview = null;
+    if (!changedSel && previewHeld()) {
+      // A bodySame event depends on the last full body, even while deferred.
+      if (!s.bodySame || !pendingPreview) pendingPreview = s;
+      else Object.assign(pendingPreview, {head:s.head, hit:s.hit});
+    } else {
+      const preview = pendingPreview && s.bodySame ? {...pendingPreview, head:s.head, hit:s.hit} : s;
+      pendingPreview = null;
+      drawPreview(preview, changedSel);
     }
-    pinRow();
     const popup = !!(s.modal && s.modal.length);
     if (popup || changedSel || openingTabs?.sent || s.screen) openingTabs = null;
     waiting = !popup && !!s.question && !changedSel && document.activeElement === box && !!box.value;
@@ -421,9 +464,6 @@
     }
     draft.name = s.boxName || s.sel;
     lastReturn = s.boxReturn;
-    // Reveal the match before jumpBar decides whether to drop earlier lines.
-    if (changedSel) lastHit = 0;
-    showHit(s.hit || 0, changedSel);
     jumpBar();
     boxKeys = !!s.boxFocus;
     sel = s.sel;

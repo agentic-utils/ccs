@@ -46,8 +46,9 @@ function page() {
     querySelector: () => ({content:""}),
     createElement: () => new Element(), createDocumentFragment: () => new Element()
   });
+  const selection = {isCollapsed:true, containsNode:el => el === elements.body};
   vm.runInNewContext(app, {
-    document, window:new Element(), Event, TextEncoder, location:{reload(){ reloads++; }},
+    document, window:Object.assign(new Element(), {getSelection:() => selection}), Event, TextEncoder, location:{reload(){ reloads++; }},
     crypto:{randomUUID: () => "synthetic-reader", subtle:{
       async digest(name, bytes) {
         assert.equal(name, "SHA-256");
@@ -65,7 +66,7 @@ function page() {
   }, {filename:"app.js"});
   const {box, err} = elements;
   return {
-    body: elements.body, connections,
+    body: elements.body, connections, document, selection,
     updated() { stream.onmessage({data:JSON.stringify({reload:"new"})}); },
     reloads: () => reloads,
     recovery: () => elements.recovery,
@@ -540,4 +541,31 @@ test("an earlier search hit stays in the expanded preview without reconnecting",
   body.scrollTop = body.scrollHeight - body.clientHeight;
   body.fire("scroll");
   assert.deepEqual(p.connections, ["2000", "4600", "2000"]);
+});
+
+test("preview keeps the pressed link through streaming and applies the latest body on release", () => {
+  const p = page();
+  p.show("A", "", false, {body:["original"]});
+  p.body.fire("pointerdown", {pointerId:1});
+  p.show("A", "", false, {body:["replacement"]});
+  p.show("A", "", false, {bodySame:true});
+  assert.equal(p.body.innerHTML, "original");
+  p.document.fire("pointerup", {pointerId:1});
+  p.tick();
+  assert.equal(p.body.innerHTML, "replacement");
+});
+
+test("streaming waits until the reader clears a dragged selection", () => {
+  const p = page();
+  p.show("A", "", false, {body:["original"]});
+  p.body.fire("pointerdown", {pointerId:1});
+  p.selection.isCollapsed = false;
+  p.show("A", "", false, {body:["first"]});
+  p.document.fire("pointerup", {pointerId:1});
+  p.tick();
+  p.show("A", "", false, {body:["latest"]});
+  assert.equal(p.body.innerHTML, "original");
+  p.selection.isCollapsed = true;
+  p.document.fire("selectionchange");
+  assert.equal(p.body.innerHTML, "latest");
 });

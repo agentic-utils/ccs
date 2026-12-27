@@ -821,6 +821,7 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 			// a link or toggles the details, a drag selects text instead.
 			if !m.pressBar(msg.X, msg.Y) {
 				m.sel = previewSel{pressed: true, session: m.selectedSession(), px: msg.X, py: msg.Y}
+				m.capturePress()
 			}
 			return m
 		}

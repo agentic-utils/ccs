@@ -255,3 +255,23 @@ func TestReadingPrepend(t *testing.T) {
 	}
 	t.Fatal("no prepend")
 }
+
+func TestStreamingPreview(t *testing.T) {
+	frame := func(url string) model {
+		return selModel(transcript.Conversation{SessionID: "s", Cwd: "/p", Messages: []transcript.Message{{Role: "assistant", Text: "see https://" + url, Ts: "2026-09-30T10:00:00Z"}}})
+	}
+	for _, drag := range []bool{false, true} {
+		m := frame("example.com/a")
+		x, y := screenOf(t, m, "example.com")
+		m, _ = mouse(m, x, y, tea.MouseActionPress)
+		if drag {
+			m, _ = mouse(m, x+6, y, tea.MouseActionMotion)
+		}
+		next := frame("changed.com/b")
+		screenOf(t, next, "changed.com")
+		next.sel = m.sel
+		if _, cmd := mouse(next, x+6, y, tea.MouseActionRelease); cmd != nil {
+			t.Errorf("replacement triggered action (drag=%v)", drag)
+		}
+	}
+}

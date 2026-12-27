@@ -78,3 +78,77 @@ func TestCodexJoinedInputPairs(t *testing.T) {
 		})
 	}
 }
+
+// A replacement rollout can be longer even though the user's new
+// message is near its beginning. Its index in the old file is irrelevant.
+func TestCodexJoinedInputInReplacement(t *testing.T) {
+	for _, mode := range []string{"longer", "same length", "same path", "stale", "ordinary queue", "two typed"} {
+		t.Run(mode, func(t *testing.T) {
+			const id = "live"
+			m := moveTo(t, chatModel(t), id)
+			i, _ := m.itemAt(id)
+			c := &m.items[i].conv
+			path := t.TempDir() + "/rollout.jsonl"
+			const meta = `{"type":"session_meta","payload":{"id":"live","cwd":"/work"}}` + "\n"
+			const row = `{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hi"}]}}` + "\n"
+			read := func(body string) {
+				t.Helper()
+				if err := os.WriteFile(path, []byte(meta+body), 0600); err != nil {
+					t.Fatal(err)
+				}
+				v, err := transcript.ParseCodexFile(path, time.Time{}, 0)
+				if err != nil || v == nil {
+					t.Fatal(err)
+				}
+				*c = *v
+				m.checkDelivered(id)
+			}
+			read(strings.Repeat(row, 4))
+			if len(c.Messages) != 4 {
+				t.Fatalf("initial rows %d", len(c.Messages))
+			}
+			sends := 1
+			if mode == "two typed" {
+				sends = 2
+			}
+			for range sends {
+				note := "✓ Typed into demo"
+				if mode == "ordinary queue" {
+					note = "✓ Queued for demo with codex queue"
+				}
+				m.beginSend(id, c.Kind, "go")
+				n, _ := m.Update(sendDoneMsg{id: id, text: "go", note: note})
+				m = n.(model)
+			}
+			if mode != "same path" {
+				path = t.TempDir() + "/new.jsonl"
+			}
+			at := time.Now().Add(time.Second)
+			if mode == "stale" {
+				at = at.Add(-time.Hour)
+			}
+			user := fmt.Sprintf(`{"timestamp":%q,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"ready to go"}]}}`+"\n", at.UTC().Format(time.RFC3339Nano))
+			extra := 3
+			if mode == "same length" {
+				extra = 2
+			}
+			read(row + user + strings.Repeat(row, extra))
+			for range 3 {
+				m.checkDelivered(id)
+			}
+			if len(c.Messages) != extra+2 {
+				t.Fatalf("replacement rows %d", len(c.Messages))
+			}
+			want := 0
+			if mode == "stale" || mode == "ordinary queue" || mode == "two typed" {
+				want = 1
+			}
+			if got := len(m.codexPending[id]); got != want {
+				t.Fatalf("%d pending, want %d (%s)", got, want, m.sendNote[id])
+			}
+			if want == 0 && !strings.Contains(m.sendNote[id], "joined") {
+				t.Fatalf("wrong receipt: %s", m.sendNote[id])
+			}
+		})
+	}
+}

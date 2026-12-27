@@ -76,3 +76,48 @@ func TestParentQueueFullPreservesAutomaticDelay(t *testing.T) {
 		})
 	}
 }
+
+func TestParentQueueFullOneAcknowledgement(t *testing.T) {
+	stubReap(t)
+	at := time.Now().UTC().Add(-time.Minute)
+	previous := reapAttempt{PID: 101, Parent: "garden", ParentID: receiptLead, At: at, RefusedReport: reportFingerprint("HANDOVER-MARK done")}
+	if ok, err := previous.reserve(receiptChild); err != nil || !ok {
+		t.Fatal("save refusal", err)
+	}
+	next := previous
+	next.At = at.Add(time.Minute)
+	next.RefusedReport = ""
+	wrong := previous
+	wrong.RefusedReport = reportFingerprint("HANDOVER-MARK different")
+	if ok, err := next.reserveAfter(receiptChild, wrong); err != nil || ok {
+		t.Fatalf("changed fingerprint reserved: %v %v", ok, err)
+	}
+
+	// Two readers can check an identical snapshot before either acknowledges.
+	// Exactly one may replace the refusal, even with the same clock reading.
+	type result struct {
+		ok  bool
+		err error
+	}
+	results := make(chan result, 2)
+	start := make(chan struct{})
+	for range 2 {
+		go func() {
+			<-start
+			ok, err := next.reserveAfter(receiptChild, previous)
+			results <- result{ok, err}
+		}()
+	}
+	close(start)
+	a, b := <-results, <-results
+	if a.err != nil || b.err != nil || a.ok == b.ok {
+		t.Fatalf("acknowledgements: %+v %+v", a, b)
+	}
+	var saved reapDelays
+	if err := state.ReadRecord(reapDelayPath(), &saved); err != nil {
+		t.Fatal(err)
+	}
+	if got := saved[receiptChild]; !got.sameAttempt(next) || got.RefusedReport != "" {
+		t.Fatalf("reservation %+v", got)
+	}
+}

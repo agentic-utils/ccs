@@ -761,10 +761,35 @@ func (m model) webListFocus() string {
 		prefix += "search:"
 	}
 	base := m.webPaletteFocus(prefix + hex.EncodeToString(h.Sum(nil)[:16]))
-	if m.linksOpen && !m.sessionScreen() && m.back == nil {
-		return m.webLinkFocus(base)
+	if m.back == nil {
+		switch {
+		case m.linksOpen && !m.sessionScreen():
+			return m.webLinkFocus(base)
+		case m.decs != nil, m.binPop != nil:
+			return m.webRecordFocus(base)
+		}
 	}
 	return base
+}
+
+// The decision to revisit or the file to restore must be the one seen
+// by the browser. The filter itself can still take rapid edits.
+func (m model) webRecordFocus(base string) string {
+	h := sha256.New()
+	if s := m.decs; s != nil {
+		if s.chord {
+			base += ":chord"
+		}
+		if s.cur >= 0 && s.cur < len(s.shown) {
+			d := s.shown[s.cur]
+			fmt.Fprintf(h, "decision %q %q %q", d.ID, d.SessionID, d.Link)
+		}
+	} else if b := m.binPop; b != nil {
+		if rows := b.shown(); len(rows) > 0 {
+			fmt.Fprintf(h, "bin %q", rows[min(b.cursor, len(rows)-1)].Dir)
+		}
+	}
+	return base + ":row:" + hex.EncodeToString(h.Sum(nil)[:16])
 }
 
 // Enter acts on the highlighted item, which can change under an open
@@ -822,7 +847,7 @@ func (m model) webListMatches(w webKeyMsg) bool {
 	if m.paletteOpen && w.focus != now {
 		return webPaletteEdit(w, now)
 	}
-	if m.linksOpen && w.after == "" && !m.chording() && !m.popChord && w.focus != now {
+	if (m.linksOpen || m.decs != nil || m.binPop != nil) && w.after == "" && !m.chording() && !m.popChord && (m.decs == nil || !m.decs.chord) && w.focus != now {
 		// A filter edit or arrow can move the cursor faster than the
 		// page redraws. Only allow those keys inside this same tab.
 		a, _, old := strings.Cut(w.focus, ":row:")

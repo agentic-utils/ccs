@@ -137,7 +137,8 @@ func (m model) binPopupView() string {
 	b, width, rows := m.binPop, m.paletteWidth(), m.binRows()
 	shown := b.shown()
 	cur := min(b.cursor, max(len(shown)-1, 0))
-	start := max(min(b.top, len(shown)-rows), 0)
+	// A resize can change the visible rows without a cursor movement.
+	start := max(min(b.top, len(shown)-rows, cur), cur-rows+1, 0)
 	end := min(start+rows, len(shown))
 	var s strings.Builder
 	s.WriteString(ansi.Truncate("\033[1mbin\033[0m \033[90m· deleted conversations, and the originals of shrunk ones", width, "…") + "\033[0m\n")

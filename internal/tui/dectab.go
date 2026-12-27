@@ -25,7 +25,7 @@ func readOnlyTab(t string) bool { return isListTab(t) || t == tabDecisions }
 // fillDecisionTab brings the popup's decisions up to date with the record,
 // showing the tab if the popup was waiting for it (decWant).
 func (m *model) fillDecisionTab() {
-	if !m.linksOpen || m.linkTabs == nil || len(m.filtered) == 0 {
+	if !m.linksOpen || m.linkTabs == nil || m.tabs == nil {
 		return
 	}
 	lt := m.linkTabs[tabDecisions]
@@ -39,15 +39,23 @@ func (m *model) fillDecisionTab() {
 			at = shown[m.linksCursor].dec.ID
 		}
 	}
-	lt.items = m.decisionItems(m.filtered[m.cursor].conv)
+	// The parent screen can be on another session, especially when a
+	// PR on Needs you opened the tabs for its owner.
+	lt.items = nil
+	if i, ok := m.itemAt(m.tabs.id); ok {
+		lt.items = m.decisionItems(m.items[i].conv)
+	}
 	switch {
 	case m.linksTab == tabDecisions:
 		m.links = lt.items
 		for i, l := range m.linksShown() {
 			if l.dec.ID == at {
 				m.linksCursor = i
+				return
 			}
 		}
+		m.linksCursor, m.linksTop, m.linksSub = 0, 0, 0
+		m.popChord = false
 	case m.decWant && len(lt.items) > 0:
 		m.decWant = false
 		m.switchTab(tabDecisions)

@@ -204,7 +204,11 @@ func TestBusyPinInTitleRow(t *testing.T) {
 			if strings.Contains(row[0]+row[1], "\033[5m") || strings.Contains(row[0], "\033[25m") {
 				t.Errorf("the busy dot must stay steady: %q", row)
 			}
-			if page := ansiHTML(row[0]); strings.Contains(page, "animation:") || !strings.Contains(page, ">●</span>") {
+			page := ansiHTML(row[0])
+			if !selected && (!strings.Contains(page, "color:light-dark(#875f00,#ffaf00)") || !strings.Contains(page, "color:light-dark(#b04800,#ff8700)")) {
+				t.Errorf("web busy title and dot need both colours: %s", page)
+			}
+			if strings.Contains(page, "animation:") || !strings.Contains(page, ">●</span>") {
 				t.Errorf("web dot: %s", page)
 			}
 		}
@@ -222,6 +226,16 @@ func TestBusyPinNoColor(t *testing.T) {
 		line := paint(m.sidebarRow(listItem{conv: c}, selected, 24)[0])
 		if !strings.HasPrefix(ansi.Strip(line), "⚑✻ ● runner") || len(colourUnits(line)) > 0 || strings.Contains(line, "\033[5m") {
 			t.Errorf("monochrome busy row: %q", line)
+		}
+	}
+}
+
+func TestWebBusyOnExplicitBackground(t *testing.T) {
+	for _, index := range []int{208, 214} {
+		for _, style := range []ansiStyle{{fg: ansi256(index), bg: "#123456"}, {fg: ansi256(index), reverse: true}} {
+			if css := style.css(); strings.Contains(css, "light-dark") || !strings.Contains(css, ansi256(index)) {
+				t.Errorf("changed a selected colour: %s", css)
+			}
 		}
 	}
 }

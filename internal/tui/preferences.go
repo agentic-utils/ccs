@@ -251,7 +251,7 @@ func setPreference(id string, value any) error {
 		return err
 	}
 	if raw == nil {
-		raw = map[string]json.RawMessage{}
+		raw = state.NewSettings()
 	}
 	raw[id], _ = json.Marshal(value)
 	data, err := json.Marshal(raw)

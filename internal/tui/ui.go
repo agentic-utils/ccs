@@ -5870,7 +5870,7 @@ type settings struct {
 // 3: interrupting a busy session moved from Esc in its message box to ^X Esc.
 // 4: interrupting moved again, from ^X Esc to ^X ^C (Ctrl held for both).
 // 5: needs you moved from ^T Y to ^Y, and putting back cut text from ^Y to Alt+Y.
-const keyLayout = 8
+const keyLayout = state.KeyLayout
 
 // keysMoved says, for each layout after the first (keysMoved[n-2] for
 // layout n), where the keys it moved went.

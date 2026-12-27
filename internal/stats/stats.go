@@ -643,12 +643,12 @@ func pruneOld(dir string) {
 // SetEnabled writes "feature_stats" into settings.json, keeping every other
 // key as it is.
 func SetEnabled(on bool) error {
-	raw := map[string]json.RawMessage{}
+	var raw map[string]json.RawMessage
 	if err := state.ReadRecord(state.SettingsPath, &raw); state.Unreadable(err) {
 		return err
 	}
 	if raw == nil {
-		raw = map[string]json.RawMessage{}
+		raw = state.NewSettings()
 	}
 	raw["feature_stats"], _ = json.Marshal(on)
 	data, err := json.Marshal(raw)

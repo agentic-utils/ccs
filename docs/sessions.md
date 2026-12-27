@@ -27,8 +27,10 @@ Every session's account is shown the same way for each agent, `<agent> · <accou
 agy asks "Trust this folder?" the first time it starts in a folder, and until someone answers in its tab a launched agy session doesn't start. ccs can answer it for you, but only for folders you choose. Add `agy_trusted_roots` to ccs's settings (`~/Library/Application Support/ccs/settings.json` on macOS) with the folders whose subfolders you trust:
 
 ```json
-{"agy_trusted_roots": ["~/Code", "~/Documents/work"]}
+{"auto_update": false, "agy_trusted_roots": ["~/Code", "~/Documents/work"]}
 ```
+
+If you already have a settings file, add just the `agy_trusted_roots` entry and keep your existing update choice.
 
 An agy session ccs launches (`ccs launch --agy`, `launch_session`, `ccs switch --to agy`) or resumes in one of those folders, or anywhere under one, then starts with `--settings '{"trustedWorkspaces":["<its folder>"]}'`. That trusts the folder for that session only, so agy skips the question. Nothing is written to agy's own settings, and when you run `agy` there yourself it still asks. Before comparing, ccs resolves symlinks and `..` in the folder and in each root, so a link inside a root that points somewhere else isn't trusted. A root must be a full path or start with `~/`; any other entry is ignored. Each trusted launch or resume goes to the activity log. It's empty by default, and agy asks as before until you set it. agy has no other way around the question: its `trustedWorkspaces` list matches exact folders only (a parent folder or a `dir/*` entry doesn't count), and `--add-dir` doesn't help, because agy only checks the folder it runs in. If your `CCS_AGY_ARGS` has its own `--settings`, that one comes later on the command line.
 

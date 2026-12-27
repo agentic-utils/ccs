@@ -27,10 +27,47 @@ func (s msgStore) pendingCodexRecipients() map[string]bool {
 	return pending
 }
 
+var errInboxChanged = errors.New("Codex inbox changed while checking delivery, check again before closing")
+
+// A concurrent append invalidates the set of candidate inputs. Make
+// one fresh observation before a rollout can rotate away. Never use
+// partially updated rows from an unsuccessful save.
+func (s msgStore) confirmCodexInbox(id string) (msgStore, error) {
+	latest, err := s.matchCodexInbox(id)
+	if !errors.Is(err, errInboxChanged) {
+		return latest, err
+	}
+	fresh, err := readInbox()
+	if err != nil {
+		return msgStore{}, err
+	}
+	return fresh.matchCodexInbox(id)
+}
+
+// An interrupted sender can leave the body available for recovery
+// even after Codex received it. Check before replaying it, outside
+// the writer lock. An uncertain match must not mark the body read.
+func checkInterruptedInbox(self msgParty) error {
+	box, err := readInbox()
+	if err != nil {
+		return err
+	}
+	for _, m := range box.Messages {
+		if !m.To.same(self) || !m.QueueUncertain || !m.queuedInput() || m.sending() {
+			continue
+		}
+		if m.QueueArrived.IsZero() && m.Read.IsZero() && time.Since(m.At) < msgKeep {
+			_, err = box.confirmCodexInbox(self.ID)
+			return err
+		}
+	}
+	return nil
+}
+
 // A receipt survives the next Codex rollout, independently of whether
 // the recipient has explicitly read the message. Reserve confirmed
 // inputs before matching outstanding sends, including identical notices.
-func (s msgStore) confirmCodexInbox(id string) (msgStore, error) {
+func (s msgStore) matchCodexInbox(id string) (msgStore, error) {
 	var entries []storedMsg
 	var queue []transcript.QueuedInput
 	pending := false
@@ -69,7 +106,7 @@ func saveInboxArrivals(id string, entries []storedMsg, queue []transcript.Queued
 	if err != nil {
 		return latest, err
 	}
-	changed := errors.New("Codex inbox changed while checking delivery, check again before closing")
+	changed := errInboxChanged
 	dirty := false
 	n := 0
 	cutoff := time.Now().Add(-msgKeep)

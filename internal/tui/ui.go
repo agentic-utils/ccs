@@ -2125,7 +2125,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return n, cmd
 		}
 		opening := m.prScr != nil && m.prScr.review == nil && !m.prScr.filtering
+		// A long prompt can fit on the terminal and need pages in the
+		// browser. Use the width webSessionSnap drew while reading its key.
+		cols := m.paneCols
+		if m.prScr == nil && w.size.pane > 0 && m.heldKeysActive() {
+			m.paneCols = w.size.pane
+		}
 		after, cmd := m.asPage(w.size, func(m model) (tea.Model, tea.Cmd) { m.fromPage = true; return m.Update(w.key) })
+		after.paneCols = cols
 		after.fromPage = false
 		if after.quitting && after.restart == "" { // Enter with nothing listed, say: it would take the page with it
 			if w.done != nil {
@@ -4272,8 +4279,12 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if prevValue == "" {
 			stats.Record("tui.search", stats.Key) // a search begun, never its words
 		}
-		m.updateFilter()
-		m.firstSearchResult()
+		// An incomplete pattern keeps the last valid results. Keep their
+		// selection and reading position too, until the query is valid.
+		if p := patternFor(sessionQuery(m.searchQuery()).Free()); p == nil || p.err == nil {
+			m.updateFilter()
+			m.firstSearchResult()
+		}
 	}
 	return m, cmd
 }
@@ -4504,6 +4515,7 @@ func (m model) shortcuts() [][2]string {
 		add(true, "↑↓ j k", "a permission prompt: move over its rows, as in its tab")
 		add(true, keyEnter+" 1-9", "send the highlighted row, or that row, at once: yes, yes and don't ask again, or no")
 		add(true, "A D", "yes or no at once")
+		add(true, "pgup/dn", "read a long command or choice in full, then esc to return to the choices")
 		add(true, "no", "its box says what Claude should do instead; enter sends it (empty: just no), esc closes it")
 		add(true, keyEsc+" ←", "back to the list ("+keyEnter+" or → returns to the menu)")
 		add(true, "^P ^N", "move the list from here; a key the menu doesn't use does nothing (to search: esc, then type)")
@@ -4515,6 +4527,7 @@ func (m model) shortcuts() [][2]string {
 		add(true, "space", "a pick-any question: tick or untick; enter confirms")
 		add(true, "n", "a note on this question's answer, sent with it (empty removes it); a single-select question's note also chooses the highlighted option")
 		add(true, "←", "back a question, keeping your answers, and from the first back to the list (several end on a review: enter submits)")
+		add(!m.heldPreviewScrolls(), "pgup/dn", "read a long question or highlighted option, then esc to return to the choices")
 		add(m.heldPreviewScrolls(), "pgup/dn", "a preview taller than its box: scroll it (the mouse wheel over it too); it starts at the top for each option")
 		add(true, keyEsc, "back to the list, keeping your answers ("+keyEnter+" or → returns to the menu)")
 		add(true, "^P ^N", "move the list from here; a key the menu doesn't use does nothing (to search: esc, then type)")

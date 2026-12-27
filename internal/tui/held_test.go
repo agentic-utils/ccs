@@ -451,3 +451,81 @@ func TestAutoSelectHoldsYourPick(t *testing.T) {
 		t.Error("Enter on the selected session holds it")
 	}
 }
+
+func TestLongPermissionReadBeforeAnswer(t *testing.T) {
+	h := bashPrompt()
+	h.Summary = "deploy --target=PRODUCTION " + strings.Repeat("--include=service ", 16)
+	m, calls, typed := permPane(t, h)
+	m.width, m.height = 80, 24
+	m = redraw(keyType(redraw(m), tea.KeyDown))
+	body := func() string { return strings.Join(boxRows(m), "\n") }
+	if s := body(); !strings.Contains(s, "in this project") || !strings.Contains(s, "❯ 2.") {
+		t.Errorf("selected permission scope is clipped:\n%s", s)
+	}
+	m = redraw(keyType(m, tea.KeyPgUp))
+	if s := body(); !strings.Contains(s, "deploy --target=PRODUCTION") {
+		t.Errorf("command start hidden:\n%s", s)
+	}
+	m = redraw(keyType(m, tea.KeyPgDown))
+	if s := body(); !strings.Contains(s, "in this project") {
+		t.Errorf("could not return to rule:\n%s", s)
+	}
+	m = redraw(keyType(m, tea.KeyEnter))
+	if !strings.Contains(body(), "❯ 2.") || mn(m, h).readAt != 0 {
+		t.Error("Enter should show the highlighted choice again")
+	}
+	m = redraw(keyType(m, tea.KeyPgUp))
+	m = redraw(keyType(m, tea.KeyEsc))
+	if !m.heldKeysActive() || mn(m, h).readAt != 0 {
+		t.Error("Esc should return from reading to the choices")
+	}
+	m = redraw(keyType(m, tea.KeyEsc))
+	if m.heldKeysActive() || !strings.Contains(body(), "❯ 2.") {
+		t.Error("leaving the menu should keep its grey cursor in view")
+	}
+	if len(*calls) > 0 || *typed {
+		t.Fatal("reading a permission sent input")
+	}
+}
+
+func TestLongOptionsRevealSelectedSuffix(t *testing.T) {
+	h := threeQuestions()
+	prefix := strings.Repeat("migration ", 12)
+	h.Questions[0].Options = []string{prefix + "STAGING", prefix + "PRODUCTION"}
+	m, calls, _ := menuPane(t, h)
+	m.width, m.height = 80, 24
+	m = redraw(m)
+	for _, want := range []string{"STAGING", "PRODUCTION"} {
+		if s := strings.Join(boxRows(m), "\n"); !strings.Contains(s, want) {
+			t.Errorf("cannot read %s:\n%s", want, s)
+		}
+		m = redraw(keyType(m, tea.KeyDown))
+	}
+	if len(*calls) > 0 {
+		t.Fatal("browsing options sent an answer")
+	}
+}
+
+func TestLongLabelKeepsPointerAndPagesThroughEnd(t *testing.T) {
+	h := threeQuestions()
+	h.Questions[0].Options = []string{strings.Repeat("example ", 100) + "FINAL", "second"}
+	m, calls, _ := menuPane(t, h)
+	m.width, m.height = 80, 24
+	m = redraw(m)
+	body := func() string { return strings.Join(boxRows(m), "\n") }
+	if !strings.Contains(body(), "❯") || !strings.Contains(body(), "pgup/dn") {
+		t.Errorf("lost the cursor or paging hint:\n%s", body())
+	}
+	m = redraw(keyType(m, tea.KeyPgUp))
+	for i := 0; i < 10 && !strings.Contains(body(), "FINAL"); i++ {
+		m = redraw(keyType(m, tea.KeyPgDown))
+	}
+	if !strings.Contains(body(), "FINAL") {
+		t.Error("the label ending is unreachable")
+	}
+	m.width, m.height = 190, 54
+	m = redraw(keyType(redraw(m), tea.KeyDown))
+	if mn(m, h).cursor != 1 || len(*calls) != 0 {
+		t.Error("stale page swallowed movement or selected an answer after resize")
+	}
+}

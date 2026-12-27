@@ -670,6 +670,23 @@ func (m *model) heldPaneKey(msg tea.KeyMsg, prevKey time.Time) (tea.Cmd, bool) {
 		// the review scrolls with them (menuKey)
 	case (k == "pgup" || k == "pgdown") && menu && m.previewScrolls(h):
 		// so does a preview taller than its box (menuKey)
+	case (k == "pgup" || k == "pgdown") && !boxOpen:
+		body, _, room, _ := m.heldParts(h)
+		if room < 3 || len(body) <= room {
+			return nil, false
+		}
+		mn := m.menuFor(h)
+		last := len(body) - (room - 1)
+		step := max(1, room-2)
+		switch {
+		case mn.readAt == 0 && k == "pgdown":
+			mn.readAt = last
+		case k == "pgup":
+			mn.readAt = min(last, max(1, mn.readAt-step))
+		default:
+			mn.readAt = min(last, mn.readAt+step)
+		}
+		return nil, true
 	case k == "ctrl+p", k == "ctrl+n", k == "pgup", k == "pgdown", k == "shift+up", k == "shift+down", k == "ctrl+c", k == "tab", k == "shift+tab", k == "ctrl+x", k == "ctrl+t":
 		return nil, false
 	case (strings.HasPrefix(k, "ctrl+") || strings.HasPrefix(k, "alt+")) && !boxOpen:
@@ -691,6 +708,14 @@ func (m *model) heldPaneKey(msg tea.KeyMsg, prevKey time.Time) (tea.Cmd, bool) {
 			return nil, true
 		}
 		m.heldAutoAt = time.Time{}
+	}
+	if mn := m.menus[h.ID]; mn != nil && mn.readAt != 0 {
+		mn.readAt = 0
+		// Return to the choices before acting on any of them. A resize
+		// may already have made the whole menu visible.
+		if body, _, room, _ := m.heldParts(h); room >= 3 && len(body) > room {
+			return nil, true
+		}
 	}
 	if k == "left" && !boxOpen && (!menu || m.menuFor(h).step == 0) { // as from a PR's pane
 		return leave()
@@ -903,4 +928,25 @@ var heldCount = func() int {
 		return h.Active()
 	}
 	return 0
+}
+
+// heldPaging lets a browser keep local conversation scrolling except
+// when the held menu, its review or its preview owns the page keys.
+func (m model) heldPaging() bool {
+	if !m.heldKeysActive() {
+		return false
+	}
+	h, _, ok := m.selectedHeld()
+	if !ok {
+		return false
+	}
+	mnu := mn(m, h)
+	if mnu.editing != boxNone {
+		return false
+	}
+	if len(h.Questions) > 0 && (mnu.step >= len(h.Questions) || m.previewScrolls(h)) {
+		return true
+	}
+	body, _, room, _ := m.heldParts(h)
+	return room >= 3 && len(body) > room
 }

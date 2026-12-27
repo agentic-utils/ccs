@@ -283,6 +283,24 @@ func TestServeSendChecksOriginCSRFAndConfirm(t *testing.T) {
 	}
 }
 
+func TestServeSendMultilineForm(t *testing.T) {
+	s, _ := testServer(t, true, nil)
+	got := stubSend(t, "idle")
+	// A browser normalises every textarea line break to CRLF on submission.
+	f := url.Values{"action": {"send"}, "id": {"s-1"}, "name": {"worker"}, "text": {"first\r\n\r\n\tsecond"}}
+	if w := postAct(t, s, f); w.Code != http.StatusOK || len(*got) != 0 || !strings.Contains(w.Body.String(), "first\n\n\tsecond") {
+		t.Errorf("the preview should show normalised line breaks before sending, got %d", w.Code)
+	}
+	f.Set("confirm", "yes")
+	if w := postAct(t, s, f); w.Code != http.StatusOK || len(*got) != 1 || (*got)[0].text != "first\n\n\tsecond" {
+		t.Errorf("confirmed textarea gave HTTP %d, sent %v", w.Code, *got)
+	}
+	f.Set("text", "only\ra carriage return")
+	if w := postAct(t, s, f); w.Code != http.StatusConflict || len(*got) != 1 {
+		t.Errorf("a lone carriage return gave HTTP %d, sent %v", w.Code, *got)
+	}
+}
+
 func TestServeSendNeverTypes(t *testing.T) {
 	s, _ := testServer(t, true, nil)
 	stubSend(t, "idle")

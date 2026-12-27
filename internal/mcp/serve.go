@@ -928,7 +928,9 @@ func formAction(r *http.Request) action {
 	f := r.PostFormValue
 	answers, other, notes := answerFields(r)
 	return action{
-		Kind: f("action"), ID: f("id"), Name: f("name"), Text: f("text"),
+		// Browsers submit textarea line breaks as CRLF, including when the
+		// confirmation form posts the message again. Keep lone CRs invalid.
+		Kind: f("action"), ID: f("id"), Name: f("name"), Text: strings.ReplaceAll(f("text"), "\r\n", "\n"),
 		Cwd: f("cwd"), Brief: f("brief"),
 		Codex: f("codex") == "on", Graceful: f("graceful") == "on",
 		Prompt: f("prompt"), Choice: f("choice"), Answers: answers, Other: other, Notes: notes,

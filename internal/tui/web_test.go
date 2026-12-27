@@ -1443,3 +1443,30 @@ func TestWebRapidSearch(t *testing.T) {
 		t.Fatal(m.textInput.Value())
 	}
 }
+
+func TestWebPagesLongHeldPromptAtPageWidth(t *testing.T) {
+	h := bashPrompt()
+	h.Summary = "deploy PRODUCTION " + strings.Repeat("--include=service ", 20)
+	m, calls, _ := permPane(t, h)
+	m.width, m.height = 190, 24
+	m = redraw(m)
+	termWidth, termPane := m.width, m.paneCols
+	page := func(cols int) *webSnap {
+		return m.webSnapshot(webSnapReq{force: true, paneCols: cols, topCols: cols + 40, rows: 24})
+	}
+	if page(150).promptPg {
+		t.Fatal("short prompt should keep conversation scrolling")
+	}
+	s := page(42)
+	if !s.promptPg {
+		t.Fatal("page keys would miss the clipped prompt")
+	}
+	res, cmd := m.Update(webKeyMsg{reader: "page", focus: s.focus, key: tea.KeyMsg{Type: tea.KeyPgUp}, size: webSize{width: 82, pane: 42, rows: 24}})
+	m = run(res.(model), cmd)
+	if s := page(42); !strings.Contains(strip2(strings.Join(s.bottom, "\n")), "deploy PRODUCTION") || mn(m, h).readAt == 0 {
+		t.Errorf("page did not reveal the command: %s", strip2(strings.Join(s.bottom, "\n")))
+	}
+	if len(*calls) > 0 || m.paneCols != termPane || m.width != termWidth {
+		t.Errorf("paging sent %d answers or changed dimensions %d/%d to %d/%d", len(*calls), termWidth, termPane, m.width, m.paneCols)
+	}
+}

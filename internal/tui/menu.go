@@ -61,6 +61,7 @@ type heldMenu struct {
 	editing int             // what has the box: boxNone, boxOther or boxNote
 	box     textinput.Model // the Other… field or the note box, whichever is open
 	shownAt time.Time       // when this step first showed: menuFresh from it
+	readAt  int             // first body row when reading a long prompt, zero follows the cursor
 	revTop  int             // the review's first line on screen, when it's taller than the pane
 	revSeen bool            // the review's last line has been on screen: only then does Enter send it
 	prevTop int             // the preview box's first line on screen, for prevAt's option
@@ -547,6 +548,8 @@ func (m model) menuLines(h mcp.HeldPrompt, width int, active bool) []string {
 	} else {
 		if m.previewScrolls(h) {
 			keys = append(keys, "pgup/dn", "preview")
+		} else if len(lines)+1 > m.heldRoom() {
+			keys = append(keys, "pgup/dn", "read")
 		}
 		keys = append(keys, "n", "note")
 		if mn.step > 0 {
@@ -571,8 +574,8 @@ func (mn *heldMenu) optionLines(q mcp.HeldQuestion, ow int, active bool) []strin
 	return lines
 }
 
-// optionRows is optionLines with boxEnd, the index of the open editor's
-// last row (-1 with none), which cursorWindow keeps on screen with "❯".
+// optionRows also returns the last row of the highlighted label or open
+// editor, which cursorWindow keeps on screen with "❯".
 func (mn *heldMenu) optionRows(q mcp.HeldQuestion, ow int, active bool) (lines []string, boxEnd int) {
 	boxEnd = -1
 	cursor := func(i int) string {
@@ -617,7 +620,12 @@ func (mn *heldMenu) optionRows(q mcp.HeldQuestion, ow int, active bool) (lines [
 				label += " ✓"
 			}
 		}
-		lines = append(lines, ansi.Truncate(cursor(i)+number(i)+mark+label, ow, "…"))
+		if i == mn.cursor {
+			lines = append(lines, wrapIndent(cursor(i)+number(i)+mark, "", label, ow)...)
+			boxEnd = len(lines) - 1
+		} else {
+			lines = append(lines, ansi.Truncate(cursor(i)+number(i)+mark+label, ow, "…"))
+		}
 		indent := strings.Repeat(" ", 2+len(number(i))+len(mark))
 		if i < len(q.Descriptions) && q.Descriptions[i] != "" {
 			lines = append(lines, descLines(q.Descriptions[i], indent, ow, 2)...)

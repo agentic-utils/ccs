@@ -373,3 +373,51 @@ func TestCodexExecNeverDisplacesInteractiveThread(t *testing.T) {
 		t.Error("an explicit resume still identifies its own thread")
 	}
 }
+
+func TestCodexForkKeepsSourceTab(t *testing.T) {
+	codexHomeFor(t)
+	oldPS, oldArgv, oldStart, oldCwd := proc.PsAll, proc.Argv, proc.ProcessStartTimes, transcript.CodexProcCwd
+	clearCache := func() { CodexLiveCache.Lock(); CodexLiveCache.Out = nil; CodexLiveCache.Unlock() }
+	t.Cleanup(func() {
+		proc.PsAll, proc.Argv, proc.ProcessStartTimes, transcript.CodexProcCwd = oldPS, oldArgv, oldStart, oldCwd
+		clearCache()
+		codexCwds.forgetBut(nil, nil)
+	})
+	proc.PsAll = func() (string, error) {
+		return "100 ttys001 codex resume " + cxMain + "\n101 ttys002 codex fork " + cxMain + "\n", nil
+	}
+	proc.Argv = func(pid int) ([]string, error) {
+		if pid == 100 {
+			return []string{"codex", "resume", cxMain}, nil
+		}
+		return []string{"codex", "fork", cxMain}, nil
+	}
+	start := time.Now().Add(-time.Minute)
+	proc.ProcessStartTimes = func(map[string]int) map[int]time.Time {
+		return map[int]time.Time{100: start.Add(-time.Hour), 101: start}
+	}
+	transcript.CodexProcCwd = func(int) string { return "/w" }
+	write := func(id, stamp string, created, updated time.Duration) {
+		codexRollout(t, stamp, map[string]any{"id": id, "cwd": "/w", "source": "cli", "timestamp": start.Add(created)}, start.Add(updated))
+	}
+	check := func(want string) {
+		t.Helper()
+		clearCache()
+		live := CodexLiveSessions()
+		if live[cxMain].PID != 100 || len(live[cxMain].Copies) != 0 {
+			t.Errorf("fork attached to source: %+v", live[cxMain])
+		}
+		if want == "" && len(live) != 1 || want != "" && (len(live) != 2 || live[want].PID != 101) {
+			t.Errorf("expected fork %q, live=%+v", want, live)
+		}
+	}
+	write(cxMain, "06-48-00", -time.Hour, 6*time.Second)
+	check("") // the fork has not created its own thread yet
+	write(cxSub, "07-00-00", time.Second, 2*time.Second)
+	check(cxSub)
+	const other = "01a282d5-21c5-72b2-a296-030576b3ffff"
+	write(other, "06-49-00", -time.Hour, 7*time.Second)
+	check(cxSub) // another old session writes late
+	write(cxGuard, "07-00-10", 3*time.Second, 8*time.Second)
+	check("") // two possible new threads in the same folder
+}

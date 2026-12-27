@@ -3390,6 +3390,13 @@ func codexThreadOf(args, rollouts []string, start time.Time, pid int) string {
 	if len(args) > 1 && args[0] == "resume" && transcript.CodexThreadID.MatchString(args[1]) {
 		return args[1]
 	}
+	// A fork names its source, never the new thread. Its source can
+	// still be running and writing in the same folder.
+	fork := len(args) > 0 && args[0] == "fork"
+	source := ""
+	if fork && len(args) > 1 && transcript.CodexThreadID.MatchString(args[1]) {
+		source = args[1]
+	}
 	roots := transcript.CodexWritableIn(args)
 	marker := ""
 	for _, d := range roots {
@@ -3409,7 +3416,7 @@ func codexThreadOf(args, rollouts []string, start time.Time, pid int) string {
 				}
 			}
 			m, ok := transcript.ReadCodexMeta(p)
-			if !ok || !m.CanIdentifyTab() || !containsString(m.Roots, d) {
+			if !ok || m.ID == source || !m.CanIdentifyTab() || !containsString(m.Roots, d) {
 				continue
 			}
 			if marker != "" {
@@ -3447,12 +3454,23 @@ func codexThreadOf(args, rollouts []string, start time.Time, pid int) string {
 	best, bestMod := "", time.Time{}
 	for _, p := range rollouts {
 		info, err := os.Stat(p)
-		if err != nil || info.ModTime().Before(start) || !info.ModTime().After(bestMod) {
+		if err != nil || info.ModTime().Before(start) || !fork && !info.ModTime().After(bestMod) {
 			continue
 		}
-		if m, ok := transcript.ReadCodexMeta(p); ok && m.Cwd == cwd && m.CanIdentifyTab() {
-			best, bestMod = m.ID, info.ModTime()
+		m, ok := transcript.ReadCodexMeta(p)
+		if !ok || m.Cwd != cwd || !m.CanIdentifyTab() || m.ID == source {
+			continue
 		}
+		if fork {
+			created, err := time.Parse(time.RFC3339Nano, m.Timestamp)
+			if err != nil || created.Before(start) {
+				continue
+			}
+			if best != "" && best != m.ID {
+				return "" // ambiguous, never focus the most recent writer
+			}
+		}
+		best, bestMod = m.ID, info.ModTime()
 	}
 	if best != "" && !known {
 		codexCwds.set(proc, cwd)

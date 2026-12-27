@@ -32,7 +32,7 @@ read_before: changing anything specific to Codex or agy (Gemini)
 - Enter focuses its tab by pid as for Claude
 - otherwise `sessions.OpenResumeTab` and the exec-in-place path run `transcript.CodexResumeArgs` (see 1)
   - (1) `codex resume <id>` with `transcript.CodexResumeSandboxArgs`: codex resume refuses `--add-dir` ("Cannot confirm --add-dir in the current workspace before resuming", codex-cli 0.177), so the launch folder of a thread ccs launched and ccs's state folder go in `-c sandbox_workspace_write.writable_roots=[...]` (`CodexWritableRoots`), which it applies
-    - `codex fork <id>` takes no extra folders in either form, so a fork gets only the sandbox flags
+    - `codex fork <id>` takes no extra folders in either form, so a fork gets only the sandbox flags. The argument names the source. When matching a fork by folder, exclude the source and accept just one eligible thread created since the process started. A more recent write cannot identify the fork.
     - every Codex start (`codexSandboxFlags`) also passes `-c approvals_reviewer="<value>"` from `$CODEX_HOME/config.toml`'s top level (`CodexReviewer`; nothing when unset or odd), since a thread keeps the reviewer it was created with and a resume brings it back over the config (threads made with `user` sent every approval to the user while the config said `auto_review`)
     - the launcher quotes any flag holding a `"`
     - a new launch keeps `transcript.CodexSandboxArgs`' `--add-dir`, which Codex records as the thread's workspace roots

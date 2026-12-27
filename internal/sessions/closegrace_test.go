@@ -298,13 +298,44 @@ func TestRunCloseForceAndTodos(t *testing.T) {
 }
 
 func TestManualCodexQueue(t *testing.T) {
-	for _, mode := range []string{"ok", "tab still open", "tab unknown", "long report", "user item", "failed", "changed", "force", "claude", "claude todos", "accepted", "wrong", "echo", "partial", "wrong marker", "stale marker", "missing", "missing required", "new child rollout", "child start", "second copy", "at signal"} {
+	for _, mode := range []string{"ok", "tab still open", "tab unknown", "long report", "user item", "failed", "changed", "force", "claude", "claude todos", "claude stale busy", "claude todos changed", "claude missing notice", "claude missing answer", "claude wrong envelope", "claude later request", "claude at signal", "claude busy at signal", "claude inbox at signal", "accepted", "wrong", "echo", "partial", "wrong marker", "stale marker", "missing", "missing required", "new child rollout", "child start", "second copy", "at signal"} {
 		t.Run(mode, func(t *testing.T) {
 			codexHomeFor(t)
 			codexRollout(t, "06-48-00", map[string]any{"id": cxMain}, time.Now())
 			codexRollout(t, "06-49-00", map[string]any{"id": cxSub}, time.Now())
 			h := newHandoverFixture(t)
 			h.stubNotices(t, nil)
+			switch mode {
+			case "claude stale busy":
+				send := SendCloseNotice
+				SendCloseNotice = func(pid int, f SessionFile, text string) error {
+					if err := send(pid, f, text); err != nil {
+						return err
+					}
+					h.setStatus("busy", time.Now().Add(-time.Minute))
+					h.endTurn(t, time.Now().Add(time.Second))
+					return nil
+				}
+			case "claude missing notice", "claude missing answer", "claude wrong envelope", "claude later request":
+				SendCloseNotice = func(pid int, f SessionFile, text string) error {
+					if mode == "claude missing notice" {
+						return nil
+					}
+					if mode == "claude wrong envelope" {
+						h.say("user", text)
+					} else {
+						h.say("user", "<cross-session-message from-name=\"ccs close\">\n"+CloseNote+text+"\n</cross-session-message>")
+					}
+					if mode != "claude missing answer" {
+						h.say("assistant", "No more work.")
+					}
+					if mode == "claude later request" {
+						h.say("user", "Please check this too.")
+					}
+					h.setStatus("idle", time.Now().Add(time.Second))
+					return nil
+				}
+			}
 			name, id, signals := "worker", h.id, &h.signalled
 			if !strings.HasPrefix(mode, "claude") {
 				name, id = "cx", cxGuard
@@ -382,6 +413,22 @@ func TestManualCodexQueue(t *testing.T) {
 					childStart = "resumed"
 				case "second copy":
 					copies = []int{9876543}
+				case "claude at signal", "claude busy at signal", "claude inbox at signal":
+					oldTTY, oldInbox := proc.TTYOf, CheckInbox
+					t.Cleanup(func() { proc.TTYOf, CheckInbox = oldTTY, oldInbox })
+					proc.TTYOf = func(pid int) string {
+						if pid == h.pid {
+							switch mode {
+							case "claude at signal":
+								h.say("user", "Keep going")
+							case "claude busy at signal":
+								h.setStatus("busy", time.Now().Add(2*time.Second))
+							case "claude inbox at signal":
+								CheckInbox = func(string) error { return errors.New("new work") }
+							}
+						}
+						return oldTTY(pid)
+					}
 				case "at signal":
 					oldTTY := proc.TTYOf
 					t.Cleanup(func() { proc.TTYOf = oldTTY })
@@ -447,7 +494,7 @@ func TestManualCodexQueue(t *testing.T) {
 					return TabNotFound
 				}
 			}
-			if mode == "claude todos" {
+			if mode == "claude todos" || mode == "claude todos changed" {
 				o := CloseOpts{ID: id, Timeout: time.Minute, RequireParent: true}
 				_, err := Close(name, o)
 				var held *OpenTodosError
@@ -457,6 +504,13 @@ func TestManualCodexQueue(t *testing.T) {
 				sent = nil
 				o = o.WithOpenTodos(held)
 				o.SkipTurn, o.Todos = true, TodosMove
+				if mode == "claude todos changed" {
+					h.say("user", "One more task")
+					if _, err := Close(name, o); err == nil || *signals != 0 || len(sent) != 0 || len(h.moves) != 0 || len(openTodos(name, id)) != 1 {
+						t.Fatalf("closed after fresh input while answering todos: %v", err)
+					}
+					return
+				}
 				changed := *held
 				changed.parentID = "different"
 				if _, err := Close(name, o.WithOpenTodos(&changed)); err == nil || *signals != 0 || len(sent) != 0 {
@@ -487,6 +541,14 @@ func TestManualCodexQueue(t *testing.T) {
 				t.Errorf("missing warning or handover: %q %v", msg, err)
 			}
 			switch mode {
+			case "claude missing notice", "claude missing answer", "claude wrong envelope", "claude later request", "claude at signal", "claude busy at signal", "claude inbox at signal":
+				queued := 0
+				if strings.HasSuffix(mode, "at signal") {
+					queued = 1
+				}
+				if err == nil || *signals != 0 || len(sent) != queued || len(h.moves) != 0 || len(openTodos(name, id)) != 1 || LoadParents().Parents["helper"].ParentID != id {
+					t.Fatalf("unsafe Claude close: %v signals=%d queued=%d transferred=%v", err, *signals, len(sent), h.moves)
+				}
 			case "missing", "missing required":
 				if err == nil || !strings.Contains(err.Error(), "missing assistant report") || *signals != 0 || len(sent) != 0 || len(h.moves) != 0 || len(openTodos(name, id)) != 1 || len(openTodos("guide", cxMain)) != 0 || LoadParents().Parents["helper"].ParentID != id {
 					t.Fatalf("unsafe close without report: %v %v", err, sent)

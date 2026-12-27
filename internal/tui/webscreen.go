@@ -204,6 +204,7 @@ func (m model) webFocus() string {
 	h := sha256.New()
 	if m.needs != nil {
 		fmt.Fprintf(h, "needs %q %q ", m.screenSel(), m.webQuestion())
+		m.webCloseFocus(h)
 		if held, _, ok := m.heldOnPane(); ok {
 			fmt.Fprintf(h, "held %q ", held.ID)
 		}

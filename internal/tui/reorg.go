@@ -1271,7 +1271,10 @@ func (m model) hasDraft() bool {
 	if len(m.returnedDrafts) > 0 || strings.TrimSpace(m.chatInput.Value()) != "" {
 		return true
 	}
-	for _, d := range m.chatDrafts {
+	for id, d := range m.chatDrafts {
+		if _, restarting := m.restartDraftPID[id]; restarting && !m.live[id] {
+			continue
+		}
 		if strings.TrimSpace(d) != "" {
 			return true
 		}

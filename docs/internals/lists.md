@@ -56,6 +56,7 @@ read_before: changing todos and other lists, their MCP tools, notices, how they 
 - `list_items` counts `N open (M blocked)`, the preview's Todos block `M blocked`
 - text, link and assignee are cleaned where they enter (`cleanItemText`: `CleanText`, one line; `cleanItemNotes`: line breaks kept, at most `itemNotesMax`, 4000, else refused; `cleanItemLink`: http(s) with a host; `cleanItemAssignee`: a session name).
 - `ParentsFile.Descendants(root, id, running)`: every session below root, breadth first, a level in name order, each running one under its name now with `Running` set (`treeRecs`: one record a session, as `ResolveParents` picks between two), a record under a node by its parent's id or name, but not by the name of a parent running on under another, each once (a loop ends), at most `treeDepthMax`
+- The preview and list tabs use `ListsFile.OwnedBy` to follow a renamed session. They count its lists under earlier names too and retain each original key when matching the selected item across a filter or refresh. Reusing a live session’s old name does not transfer its tasks.
 - `ListsFile.TreeOpen` is their open items (`TreeList`) on one list or, with "", every list.
 - MCP `list_items` (see 1), `list_add`, `list_done`, `list_cancel` (`reason`), `list_edit`, `list_drop` (`listCall`; `list`, `session`): the calling session's own lists (`CallingSession`; an unnamed caller is asked to /rename), or `session`'s by name, which anyone may read.
   - (1) counts `N open, M done, K cancelled`, the cancelled only when there are some

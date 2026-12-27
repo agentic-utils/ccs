@@ -258,3 +258,95 @@ func TestBlockedNotesPageWithinTask(t *testing.T) {
 	}
 	t.Fatal("could not reach the last line of notes")
 }
+
+func TestTodoTabsIncludePriorNames(t *testing.T) {
+	m := fullListModel(t)
+	conv := m.filtered[m.cursor].conv
+	now := time.Now().UTC()
+	old := func(id int, text string) sessions.Item {
+		return sessions.Item{ID: id, Text: text, Link: "https://example.org/" + text, Created: now}
+	}
+	earlier := old(3, "earlier")
+	earlier.BlockedBy = []sessions.Blocker{{Text: "waiting on a spare part", At: now}}
+	ended := old(4, "finished")
+	ended.Done = now.Add(time.Minute)
+	m.lists.Sessions["previous"] = &sessions.SessionLists{OwnerID: conv.SessionID, Lists: map[string]*sessions.List{
+		"todos": {Items: []sessions.Item{earlier, ended}}, "oldideas": {Items: []sessions.Item{old(1, "consider")}},
+	}}
+	list := m.lists.Sessions["boss"].List(todosKey)
+	for i := range list.Items {
+		if list.Items[i].ID == 3 {
+			list.Items[i].Created = now
+		}
+	}
+	m.resetListTabs()
+	if got := m.todoOpenCount(conv); got != 4 {
+		t.Errorf("preview count %d, want 4", got)
+	}
+	m = openPop(m)
+	if !slices.Contains(m.listNames(), "oldideas") {
+		t.Error("lost the other list")
+	}
+	m.switchTab(tabListPrefix + blockedKey)
+	if m.listTabCount(blockedKey) != 2 || len(m.linksShown()) != 2 || !strings.Contains(strip2(m.View()), "previous") {
+		t.Fatalf("missing renamed blocker: %s", strip2(m.View()))
+	}
+	m = listType(m, "earlier")
+	m = pressKey(m, tea.KeyDown)
+	m = pressKey(m, tea.KeyEsc)
+	check := func() {
+		l := m.linksView()
+		if len(l.shown) != 2 || l.shown[l.cur].url != earlier.Link {
+			t.Fatal("same number under a different name stole the selection")
+		}
+	}
+	check()
+	m.switchTab(tabListPrefix + doneKey)
+	if rows := m.linksShown(); len(rows) != 2 || rows[0].url != ended.Link {
+		t.Fatalf("older list missing or out of order: %v", rows)
+	}
+	m.switchTab(tabListPrefix + blockedKey)
+	check()
+}
+
+func TestListDoesNotShowAnotherActiveOwnersTasks(t *testing.T) {
+	m := fullListModel(t)
+	conv := m.filtered[m.cursor].conv
+	m.lists.Sessions["boss"].OwnerID = "old"
+	m.treeNames = map[string]string{"old": "boss-renamed", conv.SessionID: "boss"}
+	m.resetListTabs()
+	if got := m.todoOpenCount(conv); got != 0 {
+		t.Fatalf("name reuse claimed %d tasks", got)
+	}
+	m = openPop(m)
+	m.switchTab(tabListPrefix + blockedKey)
+	if len(m.linksShown()) != 0 {
+		t.Fatal("other owner's blocker visible")
+	}
+}
+
+func TestTodoTabKeepsChildAliasThroughFilter(t *testing.T) {
+	m := fullListModel(t)
+	now := time.Now()
+	item := func(key string) *sessions.SessionLists {
+		return &sessions.SessionLists{OwnerID: "k", Lists: map[string]*sessions.List{"todos": {Items: []sessions.Item{{ID: 1, Text: key, Created: now, Link: "https://example.org/" + key}}}}}
+	}
+	m.lists.Sessions["kid"] = item("current")
+	m.lists.Sessions["older"] = item("earlier")
+	m.treeNames = map[string]string{"k": "kid"}
+	r := m.launchRecs.Parents["kid"]
+	r.ChildID = "k"
+	m.launchRecs.Parents["kid"] = r
+	m.resetListTabs()
+	m = openPop(m)
+	m.switchTab(tabListPrefix + todosKey)
+	if got := len(m.linksShown()); got != 4 {
+		t.Fatalf("expected two own and two child tasks, got %d", got)
+	}
+	m = listType(m, "earlier")
+	m = pressKey(m, tea.KeyDown)
+	m = pressKey(m, tea.KeyEsc)
+	if l := m.linksView(); l.shown[l.cur].url != "https://example.org/earlier" {
+		t.Fatal("child link replaced by same number under another name")
+	}
+}

@@ -66,14 +66,45 @@ func listOwner(conv transcript.Conversation) sessions.ListOwner {
 	return o
 }
 
+// The preview only needs totals and text. Tabs also keep the storage
+// keys so equal numbers from two names remain different tasks.
+type ownerLists struct {
+	sets    []sessions.OwnedLists
+	summary *sessions.SessionLists
+}
+
+func (m model) listsFor(owner sessions.ListOwner) ownerLists {
+	owner.List = ""
+	if found, ok := m.listViews[owner]; ok {
+		return found
+	}
+	view := ownerLists{sets: m.lists.OwnedBy(owner.Name, owner.ID, m.treeNames)}
+	if len(view.sets) == 1 {
+		view.summary = view.sets[0].SessionLists
+	} else if len(view.sets) > 1 {
+		combined := &sessions.SessionLists{OwnerID: owner.ID, Lists: map[string]*sessions.List{}}
+		for _, set := range view.sets {
+			for name, list := range set.Lists {
+				if combined.Lists[name] == nil {
+					combined.Lists[name] = &sessions.List{}
+				}
+				combined.Lists[name].Items = append(combined.Lists[name].Items, list.Items...)
+			}
+		}
+		view.summary = combined
+	}
+	if m.listViews != nil {
+		m.listViews[owner] = view
+	}
+	return view
+}
+
 // sessionLists is conv's lists, nil if it has none.
 func (m model) sessionLists(conv transcript.Conversation) *sessions.SessionLists {
 	if conv.Kind == transcript.KindSubagent {
 		return nil
 	}
-	o := listOwner(conv)
-	_, s := m.lists.Find(o.Name, o.ID)
-	return s
+	return m.listsFor(listOwner(conv)).summary
 }
 
 // todoOpenCount is how many of conv's todos are open.
@@ -190,13 +221,14 @@ func blockedTag(t sessions.Item) string {
 // listDetail is a list tab row's item as drawn in full (expandItem): what
 // goes before its text, the text, and what a one-line row cuts off.
 type listDetail struct {
+	source    sessions.ListOwner
 	lead      string // box and id: what blocks it has a line of its own (expandItem), so no blockedTag
 	item      sessions.Item
 	showNotes bool // every item on the Blocked tab, even away from the cursor
 }
 
-func newListDetail(lead string, t sessions.Item, tab string) *listDetail {
-	return &listDetail{lead: lead, item: t, showNotes: tab == blockedKey}
+func newListDetail(lead string, t sessions.Item, tab string, source sessions.ListOwner) *listDetail {
+	return &listDetail{source: source, lead: lead, item: t, showNotes: tab == blockedKey}
 }
 
 // expandItem is d drawn in full in width columns, as every open item is,
@@ -404,10 +436,16 @@ type listPopup struct {
 	drawnWidth int
 }
 
+// Each storage name has its own numbers, even after a rename.
+type listEntry struct {
+	sessions.Item
+	source sessions.ListOwner
+}
+
 // Cache the ordered items and count together for this popup. Live labels
 // and expiring blockers are still rendered from current state on each draw.
 type listTabData struct {
-	own     []sessions.Item
+	own     []listEntry
 	groups  []sessions.TreeList
 	count   int
 	status  map[string]*listTabData
@@ -417,6 +455,7 @@ type listTabData struct {
 // Replace the popup on either snapshot change so older model copies
 // cannot populate the new cache with stale items.
 func (m *model) resetListTabs() {
+	m.listViews = make(map[sessions.ListOwner]ownerLists)
 	if p := m.listPop; p != nil {
 		m.listPop = &listPopup{owner: p.owner}
 	}
@@ -429,9 +468,28 @@ func (m model) listTabData(name string) *listTabData {
 	if d := p.tabs[key]; d != nil {
 		return d
 	}
-	_, s := m.lists.Find(key.Name, key.ID)
-	l := s.List(name)
-	d := &listTabData{own: l.Sorted(), count: l.OpenCount(), groups: m.lists.TreeOpen(m.launchRecs, key.Name, key.ID, name, m.treeNames)}
+	view := m.listsFor(key)
+	d := &listTabData{count: view.summary.List(name).OpenCount(), groups: m.lists.TreeOpen(m.launchRecs, key.Name, key.ID, name, m.treeNames)}
+	for i, set := range view.sets {
+		source := sessions.ListOwner{Name: set.Key, ID: set.OwnerID, List: name}
+		for _, t := range set.List(name).Sorted() {
+			if i > 0 {
+				t.Text += " (kept as " + set.Key + ")"
+			}
+			d.own = append(d.own, listEntry{t, source})
+		}
+	}
+	if len(view.sets) > 1 {
+		slices.SortStableFunc(d.own, func(a, b listEntry) int {
+			if a.Open() == b.Open() {
+				return 0
+			}
+			if a.Open() {
+				return -1
+			}
+			return 1
+		})
+	}
 	for _, g := range d.groups {
 		d.count += len(g.Items)
 	}
@@ -452,8 +510,7 @@ func newListPopup(o sessions.ListOwner) *listPopup {
 // first, and todos even while it has nothing on it, so the popup always
 // has a tab.
 func (m model) listNames() []string {
-	_, s := m.lists.Find(m.listPop.owner.Name, m.listPop.owner.ID)
-	names := s.Names()
+	names := m.listsFor(m.listPop.owner).summary.Names()
 	if !slices.Contains(names, sessions.DefaultList) {
 		names = append([]string{sessions.DefaultList}, names...)
 	}
@@ -522,13 +579,14 @@ func (m model) popupListRows(name string, fold bool) []linkItem {
 		fold = false
 	}
 	var out []linkItem
-	add := func(t sessions.Item) {
+	add := func(entry listEntry) {
+		t := entry.Item
 		lead := itemLead(t)
 		text := t.Text
 		if !t.Open() {
 			text = "\033[90m" + text + "\033[0m"
 		}
-		out = append(out, linkItem{url: t.Link, text: lead + blockedTag(t) + text + itemExtras(t), item: newListDetail(lead, t, name)})
+		out = append(out, linkItem{url: t.Link, text: lead + blockedTag(t) + text + itemExtras(t), item: newListDetail(lead, t, name, entry.source)})
 	}
 	// Sorted puts open items first, including blocked ones.
 	own := data.own
@@ -558,7 +616,7 @@ func (m model) popupListRows(name string, fold bool) []linkItem {
 			for _, t := range g.Items {
 				lead := itemLead(t)
 				out = append(out, linkItem{url: t.Link, text: lead + blockedTag(t) + t.Text + itemExtras(t), from: g.Name,
-					section: sec, group: who, groupN: len(g.Items), item: newListDetail(lead, t, name)})
+					section: sec, group: who, groupN: len(g.Items), item: newListDetail(lead, t, name, sessions.ListOwner{Name: g.Key, ID: g.ID, List: g.List})})
 			}
 		}
 	}

@@ -50,7 +50,7 @@ func (m model) listViewData(key string) *listTabData {
 	if views == nil || (data.checked != now.Unix() && views[blockedKey].count != 0) {
 		views = map[string]*listTabData{todosKey: {}, blockedKey: {}, doneKey: {}, cancelledKey: {}}
 		for _, item := range data.own {
-			v := views[todoStatus(item, now)]
+			v := views[todoStatus(item.Item, now)]
 			v.own = append(v.own, item)
 			v.count++
 		}
@@ -71,7 +71,7 @@ func (m model) listViewData(key string) *listTabData {
 			}
 		}
 		for _, status := range []string{doneKey, cancelledKey} {
-			slices.SortFunc(views[status].own, func(a, b sessions.Item) int {
+			slices.SortStableFunc(views[status].own, func(a, b listEntry) int {
 				if when := b.Done.Compare(a.Done); when != 0 {
 					return when
 				}
@@ -108,7 +108,7 @@ func (m model) todoTabNames() []string {
 // A new completion goes at the top. A reader who has moved into
 // the list should stay on the same task, even across a tab switch.
 type todoBookmark struct {
-	owner   string
+	source  sessions.ListOwner
 	id      int
 	created time.Time
 }
@@ -121,7 +121,7 @@ func (m model) readingTodo() todoBookmark {
 	if m.linksCursor >= 0 && m.linksCursor < len(rows) {
 		row := rows[m.linksCursor]
 		if row.item != nil {
-			return todoBookmark{row.from, row.item.item.ID, row.item.item.Created}
+			return todoBookmark{row.item.source, row.item.item.ID, row.item.item.Created}
 		}
 	}
 	return todoBookmark{}
@@ -133,7 +133,7 @@ func (m *model) followTodo(mark todoBookmark) {
 	}
 	rows := m.linksShown()
 	for i, row := range rows {
-		if row.item != nil && row.from == mark.owner && row.item.item.ID == mark.id && row.item.item.Created.Equal(mark.created) {
+		if row.item != nil && row.item.source == mark.source && row.item.item.ID == mark.id && row.item.item.Created.Equal(mark.created) {
 			m.linksTop = max(0, m.linksTop+i-m.linksCursor)
 			m.linksCursor = i
 			return

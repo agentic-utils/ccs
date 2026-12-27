@@ -711,6 +711,7 @@ func Main(v string) {
 
 	projectsDir := transcript.GetProjectsDir()
 	var conversations []transcript.Conversation
+	var partial *partialHistory
 	rest := 0 // transcripts left for the background scan
 	// The full look at what runs (Codex and agy too, by lsof) takes most of a
 	// second: alongside the load, not before it.
@@ -728,7 +729,7 @@ func Main(v string) {
 		// background (loadRestMsg).
 		recent := time.Now().AddDate(0, 0, -firstLoadDays)
 		var plan transcript.FirstLoad
-		if plan, err = transcript.PlanFirstLoad(cutoff, recent, maxSize, excludeDirs, sessions.ClaudeRunning()); err == nil {
+		if plan, partial, err = planHistory(cutoff, recent, maxSize, excludeDirs, sessions.ClaudeRunning()); err == nil {
 			rest = plan.Rest
 			// The subagents' PRs are read alongside the parse, not after it:
 			// the first frame's Tab hint asks every session's.
@@ -754,6 +755,7 @@ func Main(v string) {
 	// Update as typed text; mouseLeak drops those before the search box.
 	go sessions.RefreshLinkApp()
 	m := startupModel(conversations, filterQuery, claudeFlags)
+	m.partial = partial
 	m.crashNote = unseenCrashNote() // a crash no ccs has mentioned: said once
 	s := loadSettings()             // the view it was left in
 	m.autoFocus, m.hideSidebar, m.launchAgent, m.realPane = s.AutoFocus, s.HideSidebar, s.LaunchAgent, s.RealPane

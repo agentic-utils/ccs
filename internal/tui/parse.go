@@ -14,11 +14,12 @@ import (
 )
 
 type refreshMsg struct {
-	items []listItem
-	err   error // scan failed: keep the current list
-	live  map[string]bool
-	gen   int  // m.gen when the scan started
-	early bool // started by the live tick, outside the one-minute schedule
+	items   []listItem
+	partial bool  // still missing the Claude projects folder
+	err     error // scan failed: keep the current list
+	live    map[string]bool
+	gen     int  // m.gen when the scan started
+	early   bool // started by the live tick, outside the one-minute schedule
 }
 
 // refreshStalled reports a scan running far longer than normal (e.g. blocked
@@ -120,16 +121,23 @@ func (m *model) restLoaded() {
 // startRefresh begins a full scan off the UI goroutine.
 func (m *model) startRefresh(early bool) tea.Cmd {
 	m.refreshStarted = time.Now()
-	reload, gen := m.reload, m.gen
+	reload, gen, history := m.reload, m.gen, m.partial
 	return func() tea.Msg {
 		sweepBin(time.Now())
 		items, err := reload()
+		partial := false
+		if history != nil && err != nil {
+			if files := otherHistory(err); len(files) > 0 {
+				items, err = history.scan(files)
+				partial = true
+			}
+		}
 		if err == nil {
 			recordBranchParents(items) // first: a branch's copied brief may name an older parent
 			recordBriefParents(items)
 			recordTranscriptClouds(items)
 		}
-		return refreshMsg{items: items, err: err, live: sessions.ReadLiveSessions(), gen: gen, early: early}
+		return refreshMsg{items: items, partial: partial, err: err, live: sessions.ReadLiveSessions(), gen: gen, early: early}
 	}
 }
 

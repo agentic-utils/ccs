@@ -268,6 +268,7 @@ type model struct {
 
 	unverified     map[string]bool                 // live sessions whose pid couldn't be checked against their file
 	lastScan       map[string]sessions.LiveSession // the last live tick's sessions, so the next can keep one whose file is briefly unreadable
+	partial        *partialHistory                 // a startup without Claude history, until a full refresh lands
 	reload         func() ([]listItem, error)      // re-scans conversations; nil disables auto-refresh
 	gen            int                             // bumped by delete/prune/rename so an older in-flight refresh can't undo them
 	refreshStarted time.Time                       // when the in-flight scan began; zero when none
@@ -573,6 +574,9 @@ func (m model) errorLines(width int) []string {
 		} else {
 			lines = append(lines, strings.Split(ansi.Hardwrap(w, width, false), "\n")...)
 		}
+	}
+	if m.partial != nil && len(lines) == 0 {
+		return []string{"  " + lipgloss.NewStyle().Foreground(palSoft).Render(ansi.Truncate("Claude history unavailable · ^R retry", width, "…"))}
 	}
 	style := lipgloss.NewStyle().Foreground(palBrightRed)
 	if m.errorMsg == m.noteMsg {
@@ -2937,6 +2941,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// prune or rename would undo it. The next tick catches up.
 		var retry tea.Cmd
 		if msg.gen == m.gen && !m.prompting() && msg.err == nil {
+			if !msg.partial {
+				m.partial = nil
+			}
 			m.applyRefresh(refreshMsg{items: keepNewer(m.items, msg.items), live: msg.live})
 			m.lastRefresh = time.Now()
 			m.restLoaded()

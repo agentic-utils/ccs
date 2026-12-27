@@ -313,6 +313,16 @@ func (m *model) restore(s uiState) {
 			m.chatDrafts = make(map[string]string)
 		}
 		m.chatDrafts[id] = joinDraft(m.chatDrafts[id], d)
+		// A missing history folder can outlast live registration checks.
+		// Keep each restored draft with its own ID until it registers.
+		if m.partial != nil {
+			if m.restartDraftPID == nil {
+				m.restartDraftPID = make(map[string]int)
+			}
+			if _, exists := m.restartDraftPID[id]; !exists {
+				m.restartDraftPID[id] = 0
+			}
+		}
 	}
 }
 

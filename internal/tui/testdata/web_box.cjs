@@ -68,6 +68,7 @@ function page() {
     body: elements.body, connections,
     updated() { stream.onmessage({data:JSON.stringify({reload:"new"})}); },
     reloads: () => reloads,
+    failed: () => elements.failedSends?.children || [],
     recovery: () => elements.recovery,
     copies: () => (elements.recovered?.children || []).map(row => [row.textContent, row.children[0].value]),
     box, err, requests, form:elements.boxform, focused: () => document.activeElement === box,
@@ -226,6 +227,101 @@ test("another keystroke in the same focused box cannot dismiss the switch", asyn
   await settle();
   assert.equal(p.requests.length, 0);
   assert.match(p.err.textContent, /session changed/i);
+});
+
+for (const kind of ["timeout", "offline", "rejected", "retained", "ok"]) {
+  test("a later draft cannot hide an earlier send: " + kind, async () => {
+    const p = page();
+    p.show("A", "base", true, {boxName:"worker"});
+    p.edit("first");
+    p.enter();
+    await settle();
+    p.edit("later");
+    p.tick();
+    await settle();
+    assert.equal(p.requests.length, 1);
+    const first=p.requests[0];
+    if(kind === "offline") first.reject(new TypeError("lost"));
+    else if(kind === "timeout") first.resolve(new Response("timeout", {status:503}));
+    else if(kind === "rejected") first.resolve(new Response("no longer selected", {status:422}));
+    else if(kind === "retained") first.resolve(new Response(JSON.stringify({error:"refused", draft:"first"}), {status:422, headers:{"Content-Type":"application/json"}}));
+    else first.resolve(new Response(null,{status:204}));
+    await settle();
+    assert.equal(p.requests.length,2);
+    const later=p.requests[1];
+    assert.match(later.path,/^\/draft/);
+    assert.equal(later.body.text,"later");
+    assert.equal(later.body.base,kind==="ok" ? "" : kind==="retained" ? "first" : "base");
+    later.resolve(Response.json("later"));
+    await settle();
+    assert.equal(p.box.value, "later");
+    p.show("B","elsewhere");
+    p.show("A","later");
+    assert.equal(p.requests.length,2);
+    if (kind==="ok") {
+      assert.equal(p.failed().length, 0);
+      p.updated();
+      assert.equal(p.reloads(),1);
+      return;
+    }
+    assert.equal(p.failed().length,1);
+    const [heading, copy] = p.failed()[0].children;
+    assert.match(heading.textContent,/worker/);
+    assert.match(heading.textContent, kind==="offline"||kind==="timeout" ? /check.*before retrying/i : /not sent/i);
+    assert.equal(copy.value,"first");
+    assert.equal(copy.readOnly,true);
+    p.updated();
+    assert.equal(p.reloads(),0);
+    assert.equal(p.copies()[0][1],"first");
+    assert.equal(p.requests.length,2);
+  });
+}
+
+test("an edit before the autosave timer fires keeps a refused message", async () => {
+  const p = page();
+  p.show("A", "");
+  p.edit("first"); p.enter();
+  await settle();
+  p.edit("later");
+  p.requests[0].resolve(new Response("refused", {status:422}));
+  await settle();
+  assert.equal(p.failed()[0].children[1].value, "first");
+  p.tick();
+  await settle();
+  assert.equal(p.requests[1].body.text, "later");
+  p.requests[1].resolve(Response.json("later"));
+  await settle();
+  assert.equal(p.failed().length, 1);
+  assert.equal(p.box.value, "later");
+});
+
+test("a draft save alone is never reported as a failed send", async () => {
+  const p = page();
+  p.show("A", "");
+  p.edit("draft"); p.tick();
+  await settle();
+  p.requests[0].resolve(new Response("refused", {status:422}));
+  await settle();
+  assert.equal(p.failed().length, 0);
+  assert.equal(p.box.value, "draft");
+});
+
+test("another Enter cannot erase a refused submission or replay it on dismiss", async () => {
+  const p = page();
+  p.show("A", "");
+  p.edit("first"); p.enter();
+  await settle();
+  p.edit("second"); p.enter();
+  p.requests[0].resolve(new Response("refused", {status:422}));
+  await settle();
+  p.requests[1].resolve(new Response(null, {status:204}));
+  await settle();
+  assert.equal(p.box.value,"");
+  assert.equal(p.failed()[0].children[1].value, "first");
+  p.failed()[0].children[2].fire("click");
+  p.updated();
+  assert.equal(p.reloads(),1);
+  assert.equal(p.requests.length,2);
 });
 
 for (const timeout of [false, true]) {

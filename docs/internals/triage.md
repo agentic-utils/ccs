@@ -8,7 +8,7 @@ read_before: changing how a session is judged busy, idle, stalled or done, reapi
 ## Triage, session events, todo nudges and reaping
 
 - Lapsed logins and unanswered turns, which triage also sorts, are in [hooks.md](hooks.md).
-- `ccs sessions --triage` and MCP `session_triage` (`internal/mcp/triage.go`): an idle or stalled row whose open todos are all blocked (`TodosOpen`, `TodosBlocked` from `List.OpenSplit`) is moved to waiting_on_external by `allBlocked`, naming the first blocked item.
+- `ccs sessions --triage` and MCP `session_triage` (`internal/mcp/triage.go`): an idle or stalled row whose open todos are all blocked (`TodosOpen`, `TodosBlocked` from `List.OpenSplit` across all names held by this session in `ListsFile.FindAll`) is moved to waiting_on_external by `allBlocked`, naming the first blocked item.
 - Todo nudges (see 1): a stalled row with open todos nothing blocks (`ListsFile.UnblockedOpen`) is sent `todoNudgeText` through `sendTodoNudge` (see 2) at most every `todoNudgeEvery` (see 3), a failure retried after `todoNudgeRetry`, recorded in `todo-nudges.json` (`todoNudgesPath`), each a `session_nudged` or `session_nudge_failed` event.
   - (1) `internal/mcp/todonudge.go`, `nudgeTodos` from `WatchSessions` when `SessionTickOpts.NudgeTodos`, set unless `--no-nudge`
   - (2) `github.SendNudge`: the socket with `NudgeNote`, `codex queue`, or an agy session's `read_messages` inbox (`github.AgyInbox`)

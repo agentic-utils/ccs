@@ -140,11 +140,12 @@ func TestCodexWrap(t *testing.T) {
 
 func TestReapCodexThroughFinalGuard(t *testing.T) {
 	for _, tc := range []struct{ mode, want string }{
-		{"replacement parent", "unverified or ambiguous parent process"}, {"merged", ""}, {"user item", ""}, {"lost rollout", "unconfirmed"}, {"open", "PR claim"}, {"unknown", "PR claim"}, {"closed", "PR claim"}, {"copies", "ambiguous child"}, {"stale", "no newer"}, {"changed", "process identity changed"}, {"work", "thread claim"}, {"mismatch", "idle time differs"},
+		{"replacement parent", "unverified or ambiguous parent process"}, {"merged", ""}, {"user item", ""}, {"lost rollout", "unconfirmed"}, {"renamed blocked", "blocked todos"}, {"renamed open", "open todo"}, {"open", "PR claim"}, {"unknown", "PR claim"}, {"closed", "PR claim"}, {"copies", "ambiguous child"}, {"stale", "no newer"}, {"changed", "process identity changed"}, {"work", "thread claim"}, {"mismatch", "idle time differs"},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			stubReap(t)
 			home := t.TempDir()
+			listSetup(t, sessions.Caller{}, false)
 			t.Setenv("HOME", home)
 			t.Setenv("CLAUDE_CONFIG_DIR", home)
 			settings, marks, root := state.SettingsPath, state.MarksPath, transcript.CodexHome
@@ -282,7 +283,46 @@ func TestReapCodexThroughFinalGuard(t *testing.T) {
 			}
 			r := idleRow("sprout")
 			r.Kind, r.Session, r.Parent, r.PID = "codex", id, "garden", 101
+			renamed := strings.HasPrefix(tc.mode, "renamed ")
+			if renamed {
+				item := sessions.Item{ID: 1, Text: "finish the review"}
+				blocked := 0
+				if tc.mode == "renamed blocked" {
+					item.BlockedBy = []sessions.Blocker{{Text: "reviewer approval", At: time.Now()}}
+					blocked = 1
+				}
+				owner := func(ownerID string, items ...sessions.Item) *sessions.SessionLists {
+					return &sessions.SessionLists{OwnerID: ownerID, Lists: map[string]*sessions.List{sessions.DefaultList: {Items: items}}}
+				}
+				data, err := json.Marshal(sessions.ListsFile{Sessions: map[string]*sessions.SessionLists{
+					"sprout": owner(id), "old-sprout": owner(id, item), "unrelated": owner("different", item),
+				}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				write(sessions.ListsPath(), string(data))
+				convs := []transcript.Conversation{{SessionID: id, Kind: transcript.KindCodex, Title: "sprout", IsCustomTitle: true}}
+				found := false
+				for _, s := range SessionRows(convs, liveSessions(), false, time.Now()) {
+					if s.Session != id {
+						continue
+					}
+					found = true
+					if s.TodosOpen != 1 || s.TodosBlocked != blocked {
+						t.Errorf("session counts %d/%d, want 1/%d", s.TodosOpen, s.TodosBlocked, blocked)
+					}
+				}
+				if !found {
+					t.Fatal("worker missing from live sessions")
+				}
+				if got := sessions.LoadLists().OpenFor("sprout", id, sessions.DefaultList); got != 1 {
+					t.Errorf("report has %d open items, want 1", got)
+				}
+			}
 			_, err = reapCodex(r, DefaultReapAfter, "idle")
+			if renamed && sent {
+				t.Error("tried to close a renamed child with an outstanding todo")
+			}
 			if closed != (tc.want == "") || (err == nil) != (tc.want == "") || err != nil && !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("closed=%v err=%v", closed, err)
 			}

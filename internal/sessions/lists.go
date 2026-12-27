@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -353,10 +352,14 @@ func (f ListsFile) keepAt(key, name string) string {
 	return name
 }
 
-// OpenFor is the open count of the session's list kind.
+// OpenFor counts open items of kind under all the names the session
+// has kept lists under. Item numbers stay local to each list.
 func (f ListsFile) OpenFor(name, id, kind string) int {
-	_, s := f.Find(name, id)
-	return s.List(kind).OpenCount()
+	total := 0
+	for _, owner := range f.FindAll(name, id) {
+		total += owner.List(kind).OpenCount()
+	}
+	return total
 }
 
 // WithLists changes the lists under a flock, written through a unique temp
@@ -1040,11 +1043,15 @@ func (f ListsFile) FindAll(name, id string) []OwnedLists {
 	if id == "" {
 		return out
 	}
-	for _, k := range slices.Sorted(maps.Keys(f.Sessions)) {
-		if k != key && f.Sessions[k].OwnerID == id {
-			out = append(out, OwnedLists{k, f.Sessions[k]})
+	// Session listings do this for every row. Sort only this session's
+	// other names, preserving Find's first choice.
+	first := len(out)
+	for k, lists := range f.Sessions {
+		if k != key && lists.OwnerID == id {
+			out = append(out, OwnedLists{k, lists})
 		}
 	}
+	slices.SortFunc(out[first:], func(a, b OwnedLists) int { return cmp.Compare(a.Key, b.Key) })
 	return out
 }
 

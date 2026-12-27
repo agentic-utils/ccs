@@ -151,6 +151,19 @@ func TestListWhoMayChange(t *testing.T) {
 	}
 }
 
+func TestFindAllOldNamesInOrder(t *testing.T) {
+	f := ListsFile{Sessions: map[string]*SessionLists{
+		"now": {OwnerID: "same"}, "early": {OwnerID: "same"}, "earlier": {OwnerID: "same"}, "elsewhere": {OwnerID: "other"},
+	}}
+	all := f.FindAll("now", "same")
+	if len(all) != 3 || all[0].Key != "now" || all[1].Key != "earlier" || all[2].Key != "early" {
+		t.Fatalf("names: %+v", all)
+	}
+	if got := f.FindAll("elsewhere", "same"); len(got) != 3 || got[0].Key != "earlier" {
+		t.Fatalf("reused name: %+v", got)
+	}
+}
+
 func TestListsFollowRenameAndClear(t *testing.T) {
 	listFiles(t)
 	if _, err := AddItem(ListActor{Name: "old", ID: "id-1"}, ListOwner{Name: "old", ID: "id-1"}, "one", "", "", listNow); err != nil {

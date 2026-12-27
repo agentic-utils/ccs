@@ -12,6 +12,7 @@ import (
 	"github.com/agentic-utils/ccs/internal/github"
 	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/sessions"
+	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
@@ -565,5 +566,87 @@ func TestReapChecksInboxBeforeReservation(t *testing.T) {
 				t.Errorf("still blocked after read: %s", why)
 			}
 		})
+	}
+}
+
+// Codex may look idle between accepting a message from the user and
+// beginning the next turn. An empty child must wait before wrapping up.
+func TestReapWaitsForCodexParentQueue(t *testing.T) {
+	closed := stubReap(t)
+	oldQ, oldHome, oldSettings := sessions.CodexQueue, transcript.CodexHome, state.SettingsPath
+	dir := t.TempDir()
+	t.Cleanup(func() {
+		os.Remove(github.PREventsPath())
+		sessions.CodexQueue, transcript.CodexHome, state.SettingsPath = oldQ, oldHome, oldSettings
+	})
+	transcript.CodexHome = func() string { return dir }
+	state.SettingsPath = filepath.Join(dir, "settings.json")
+	sessions.CodexQueue = func(string, string) error { return nil }
+	const id = "00000000-0000-0000-0000-000000000345"
+	lead := TriageRow{Name: "lead", Session: id, Kind: "codex", Status: "idle", Bucket: BucketIdle}
+	child := idleRow("worker")
+	rows := []TriageRow{child, lead}
+	const body = "more work"
+	if _, err := sessions.DeliverCodex(id, lead.Name, body); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"claude", "codex"} {
+		r := child
+		r.Kind, r.Status, r.PID = kind, "idle", 123
+		c := newReapContext([]TriageRow{r, lead})
+		if why := reapStartBlock(r, c, DefaultReapAfter); !strings.Contains(why, "Codex parent") || !strings.Contains(why, "queue") {
+			t.Errorf("did not explain why %s waits: %q", kind, why)
+		}
+		if why := reapBlock(r, c, DefaultReapAfter); why != "" {
+			t.Errorf("held final check: %s", why)
+		}
+		r.Parent = "other"
+		if why := reapStartBlock(r, c, DefaultReapAfter); why != "" {
+			t.Errorf("blocked unrelated parent: %q", why)
+		}
+	}
+	now := time.Now()
+	started := reapIdle(rows, DefaultReapAfter, now)
+	DrainReaps()
+	if len(started) > 0 || len(*closed) > 0 {
+		t.Fatalf("started a handover while parent had input: %v", started)
+	}
+	path := filepath.Join(dir, "sessions", "2026", "12", "24", "rollout-2026-12-24-"+id+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	rec := "{\"type\":\"session_meta\",\"payload\":{\"id\":\"" + id + "\",\"cwd\":\"/work\"}}\n" +
+		`{"timestamp":"` + time.Now().UTC().Format(time.RFC3339Nano) + `","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"more work"}]}}` + "\n"
+	if err := os.WriteFile(path, []byte(rec), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rows[1].Status = "busy"
+	if why := reapStartBlock(child, newReapContext(rows), DefaultReapAfter); why == "" {
+		t.Error("wait for turn end")
+	}
+	rows[1].Status = "idle"
+	started = reapIdle(rows, DefaultReapAfter, now.Add(time.Minute))
+	DrainReaps()
+	if len(started) != 1 || started[0] != child.Name || len(*closed) != 1 {
+		t.Fatalf("missed first idle pass after receipt: %v", started)
+	}
+}
+func TestReapNeedsOneCodexParentID(t *testing.T) {
+	stubReap(t)
+	child := idleRow("worker")
+	lead := TriageRow{Name: "lead", Kind: "codex", Status: "idle"}
+	rows := []TriageRow{child, lead}
+	if why := reapStartBlock(child, newReapContext(rows), DefaultReapAfter); !strings.Contains(why, "Codex parent") {
+		t.Error("missing parent identity")
+	}
+	rows[1].Session = "first"
+	for _, kind := range []string{"codex", "claude"} {
+		other := lead
+		other.Session, other.Kind = "another", kind
+		for _, rr := range [][]TriageRow{{child, other, rows[1]}, {child, rows[1], other}} {
+			if why := reapStartBlock(child, newReapContext(rr), DefaultReapAfter); !strings.Contains(why, "Codex parent") {
+				t.Error("ambiguous parent name", kind)
+			}
+		}
 	}
 }

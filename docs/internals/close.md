@@ -19,6 +19,7 @@ read_before: changing ccs close, close_session, ^X K, ^X W or a handover
 - `Todos` is `TodosMove` (refused up front with no running parent) or `TodosLeave`
 - `MoveOpenTodos` copies the open items to the parent's todos with `(from <name>)` (`withFrom`), link and assignee kept, and ticks the originals done by `movedBy` ("ccs close"), under one `WithLists`.
 - Blockers move with them (`todoMove`): a copy keeps its own (`carried`: one on another moved item names that copy), and any other open item's blocker on a moved item names its copy on the parent's todos (`repoint`), so a move never unblocks anything.
+- Before starting an automatic handover, watch checks that the Codex parent can be identified and has received any messages you queued for it. If it needs to wait, the next scan can try again without a one-hour delay.
 - A Codex parent that has been renamed is located by its recorded thread ID. Its current name must point uniquely to that process and stay unchanged through delivery. Another thread reusing the old name cannot receive the handover.
 - When both sides use Codex, the manual close checks the worker process and its latest transcript before and after the parent receives the report and again just before signalling. A resumed worker can keep the same thread ID while its previous transcript stays unchanged.
 - If a child exits on its own before CCS confirms delivery to its Codex parent, the handover stays unconfirmed. Its claims, children and todos stay in place.

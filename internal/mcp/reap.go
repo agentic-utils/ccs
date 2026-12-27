@@ -68,9 +68,15 @@ func newReapContext(rows []TriageRow) reapContext {
 		if r.Parent != "" {
 			c.runningKids[r.Parent]++
 		}
-		if r.Session != "" && r.Name != "" {
-			names[r.Session] = r.Name
-			c.parentIDs[r.Name] = r.Session
+		if r.Name != "" {
+			if r.Session != "" {
+				names[r.Session] = r.Name
+			}
+			if _, seen := c.parentIDs[r.Name]; seen {
+				c.parentIDs[r.Name] = "" // a name shared by two sessions identifies neither
+			} else {
+				c.parentIDs[r.Name] = r.Session
+			}
 		}
 	}
 	c.hadKids = hadKids(names)
@@ -230,6 +236,17 @@ func reapStartBlock(r TriageRow, c reapContext, after time.Duration) string {
 	}
 	if why := c.handoverDelay(r); why != "" {
 		return why
+	}
+	// Codex can still look idle between queue acceptance and the next
+	// turn. Give the user's work priority before sending a handover.
+	if _, codex := c.busyCodex[r.Parent]; codex {
+		id := c.parentIDs[r.Parent]
+		if id == "" {
+			return "cannot identify a unique Codex parent for the handover"
+		}
+		if err := sessions.CheckCodexInputs(id); err != nil {
+			return "waiting for its Codex parent: " + err.Error()
+		}
 	}
 	if r.Kind == transcript.KindCodex && r.Session != "" {
 		if err := sessions.CheckCodexInputs(r.Session); err != nil {

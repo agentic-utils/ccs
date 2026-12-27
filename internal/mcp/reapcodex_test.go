@@ -382,7 +382,7 @@ func TestReapCodexThroughFinalGuard(t *testing.T) {
 				sessions.CodexQueue = func(string, string) error { t.Fatal("sent a notice despite the inbox hold"); return nil }
 			}
 			_, err = reapCodex(r, DefaultReapAfter, "idle")
-			if errors.Is(err, errInboxBeforeNotice) != (tc.mode == "early inbox") {
+			if errors.Is(err, errDeferredBeforeNotice) != (tc.mode == "early inbox" || tc.mode == "replacement parent") {
 				t.Errorf("wrong retry decision for %s: %v", tc.mode, err)
 			}
 			if renamed && sent {

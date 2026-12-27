@@ -23,7 +23,9 @@ func TestReapQueuedInputSnapshot(t *testing.T) {
 	r.Kind, r.Status, r.PID = "codex", "idle", 121
 	other := r
 	other.Name, other.Session, other.PID = "second", "id-second", 122
-	rows := []TriageRow{r, other}
+	lead := TriageRow{Name: r.Parent, Session: "id-lead", Kind: "claude"}
+	stubReapParents(t, lead, r, other)
+	rows := []TriageRow{r, other, lead}
 	c := newReapContext(rows)
 	if why := reapStartBlock(r, c, DefaultReapAfter); why != "" {
 		t.Fatal(why)

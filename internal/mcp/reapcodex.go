@@ -201,9 +201,9 @@ func codexClaims(id string) error {
 
 var closeReapedCodex = sessions.CloseChecked
 
-// An inbox change between the scan and the first guard is a deferral.
-// Only that guard knows the child has not been asked to wrap up yet.
-var errInboxBeforeNotice = errors.New("Codex close deferred before the handover notice")
+// If the parent disappears or work arrives after the scan but before the
+// first notice, no one needs a retry delay. Later failures still do.
+var errDeferredBeforeNotice = errors.New("Codex close deferred before the handover notice")
 
 func reapCodex(r TriageRow, after time.Duration, why string) (string, error) {
 	defer sessions.HoldClosing(r.Name, r.Parent)()
@@ -212,7 +212,7 @@ func reapCodex(r TriageRow, after time.Duration, why string) (string, error) {
 	parent, _ := parents.RecordFor(r.Name, r.Session)
 	parentName, _ := parents.ParentNow(sessions.RunningNames())(parent) // as triage names it
 	if parentName != r.Parent || parent.ParentID == "" || parent.ParentID == r.Session || parent.ChildID != "" && parent.ChildID != r.Session {
-		return "", cancelled("missing or inconsistent parent record")
+		return "", fmt.Errorf("%w: missing or inconsistent parent record", errDeferredBeforeNotice)
 	}
 	var child, lead sessions.LiveSession
 	var initial, completed time.Time
@@ -232,6 +232,9 @@ func reapCodex(r TriageRow, after time.Duration, why string) (string, error) {
 		case l.Stat.Status != "idle" || l.Stat.Since.IsZero():
 			return cancelled("no confirmed idle time")
 		case p.PID <= 0 || p.Unverified || p.Start == "" || p.Agy || len(p.Copies) > 0:
+			if initial.IsZero() {
+				return fmt.Errorf("%w: unverified or ambiguous parent process", errDeferredBeforeNotice)
+			}
 			return cancelled("unverified or ambiguous parent process")
 		case child.PID != 0 && (child.Start != l.Start || lead.PID != p.PID || lead.Start != p.Start || lead.Codex != p.Codex):
 			return cancelled("process identity changed")
@@ -261,7 +264,7 @@ func reapCodex(r TriageRow, after time.Duration, why string) (string, error) {
 		}
 		if err := checkInbox(r.Session); err != nil {
 			if beforeNotice {
-				return fmt.Errorf("%w: %v", errInboxBeforeNotice, err)
+				return fmt.Errorf("%w: %v", errDeferredBeforeNotice, err)
 			}
 			return cancelled(err.Error())
 		}
@@ -296,7 +299,7 @@ func reapCodex(r TriageRow, after time.Duration, why string) (string, error) {
 			}
 			if err := sessions.CheckCodexInputs(r.Session); err != nil {
 				if beforeNotice {
-					return fmt.Errorf("%w: %v", errInboxBeforeNotice, err)
+					return fmt.Errorf("%w: %v", errDeferredBeforeNotice, err)
 				}
 				return cancelled(err.Error())
 			}

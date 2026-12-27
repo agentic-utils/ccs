@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -159,5 +160,104 @@ func TestPaletteRunsBackThroughSelections(t *testing.T) {
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
 	if m.paletteOpen || m.selectedSession() != "a" {
 		t.Errorf("Alt+← from the palette goes back to a: open=%v on %q", m.paletteOpen, m.selectedSession())
+	}
+}
+
+func TestPaletteLosingAnActionDoesNotBinTheSession(t *testing.T) {
+	m, paths := binModel(t, "alpha")
+	m.live = map[string]bool{"alpha": true}
+	m.livePIDs = map[string]int{"alpha": 102}
+	m.paletteRecent = []string{"^X K", "^X D"}
+	m, _ = chordT(m, "f")
+	if got := paletteKeys(m); len(got) < 1 || got[0] != "^X K" {
+		t.Fatalf("before close: %v", got)
+	}
+	n, _ := m.Update(liveMsg{live: map[string]bool{}, pids: map[string]int{}})
+	m = n.(model)
+	if got := paletteKeys(m); len(got) < 1 || got[0] != "^X D" {
+		t.Fatalf("after close: %v", got)
+	}
+	m = keyType(m, tea.KeyEnter)
+	if _, err := os.Stat(paths["alpha"]); err != nil || !m.paletteOpen {
+		t.Fatalf("Enter followed the slot to delete the session: open %v, stat %v", m.paletteOpen, err)
+	}
+	if !strings.Contains(strip2(m.palettePopup()), "reselect") {
+		t.Error("no reselect hint")
+	}
+	m = keyType(m, tea.KeyDown)
+	if !strings.Contains(strip2(m.palettePopup()), "› ") {
+		t.Fatal("navigation did not choose a fresh row")
+	}
+}
+
+func TestPaletteSelectionVisibleAfterResize(t *testing.T) {
+	m := paletteModel(t)
+	m, _ = chordT(m, "f")
+	m = keyType(m, tea.KeyPgDown)
+	r := m.paletteShown()[m.paletteCursor]
+	n, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = n.(model)
+	if v := strip2(m.palettePopup()); !strings.Contains(v, "› "+r.name) {
+		t.Errorf("lost %q on resize", r.name)
+	}
+}
+func TestPaletteWillNotFollowAnotherPR(t *testing.T) {
+	at := time.Now()
+	m := needsOnPR(t, &at)
+	m.paletteRecent = []string{"pr ^X C"}
+	m, _ = chordT(m, "f")
+	if r := m.paletteShown()[0]; r.key != "^X C" {
+		t.Fatalf("first action: %s", r.key)
+	}
+	m.prScr.sel = needsGH + "6"
+	m = keyType(m, tea.KeyEnter)
+	if !m.paletteOpen || m.prAsk != nil || len(m.prActing) != 0 {
+		t.Fatal("ran a command on the replacement PR")
+	}
+}
+
+func TestPaletteKeepsActionThroughReorderAndPaste(t *testing.T) {
+	m := paletteModel(t)
+	m.paletteRecent = []string{"^X P", "^X D"}
+	m, _ = chordT(m, "f")
+	m.paletteRecent = []string{"^X D", "^X P"}
+	if v := strip2(m.palettePopup()); !strings.Contains(v, "› "+paletteNames["^X P"].name) {
+		t.Fatal("the highlight followed a slot")
+	}
+	m = keyType(m, tea.KeyEnter)
+	if m.pinIndex("a") < 0 {
+		t.Fatal("Enter did not follow the chosen row")
+	}
+	m, _ = chordT(m, "f")
+	m = keyType(m, tea.KeyPgDown)
+	m = pasteText(t, m, "changelog")
+	if v := strip2(m.palettePopup()); !strings.Contains(v, "› changelog ") {
+		t.Fatal("paste did not select the filtered action")
+	}
+}
+
+func TestPaletteChecksTheStateOfTheSamePR(t *testing.T) {
+	for _, change := range []string{"commit", "draft"} {
+		t.Run(change, func(t *testing.T) {
+			at := time.Now()
+			m := needsOnPR(t, &at)
+			m.paletteRecent = []string{"pr ^X D"}
+			m, _ = chordT(m, "f")
+			if r := m.paletteShown()[0]; r.key != "^X D" {
+				t.Fatalf("first action: %s", r.key)
+			}
+			url := m.prRow()
+			info := m.prs[url]
+			if change == "commit" {
+				info.Head = "next"
+			} else {
+				info.Draft = !info.Draft
+			}
+			m.prs[url] = info
+			m = keyType(m, tea.KeyEnter)
+			if !m.paletteOpen || m.prAsk != nil || len(m.prActing) != 0 {
+				t.Error("ran despite the changed PR")
+			}
+		})
 	}
 }

@@ -2731,6 +2731,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// one it isn't following (or while it's stopped) arrives through here.
 		for id := range m.pending {
 			m.checkDelivered(id)
+			m.retireCodexSends(id, msg.pids)
 		}
 		cmds := []tea.Cmd{m.autoFocusCmd(), m.notifyCmd(), m.heldCmd(), listNoticeCmd, m.decisionsTick()}
 		if msg.tickGen == m.liveGen { // else a wake has started the chain afresh

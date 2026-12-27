@@ -58,3 +58,26 @@ func TestCodexInputPairsAcrossReads(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexQueuedInputReceiptOrder(t *testing.T) {
+	at := time.Date(2026, 12, 26, 8, 0, 0, 0, time.UTC)
+	later := at.Add(time.Second)
+	d := CodexInputDigest("same")
+	c := Conversation{}
+	for _, ts := range []time.Time{later, at.Add(-time.Hour), at, at} {
+		c.codexInputs = append(c.codexInputs, codexInput{at: ts, digest: [32]byte(d)})
+	}
+	q := []QueuedInput{
+		{Since: at, Digest: d, Arrived: at.In(time.FixedZone("east", 8*3600))},
+		{Since: at.Add(time.Microsecond), Digest: d},
+		{Since: later, Digest: d},
+		{Since: later, Digest: d},
+		{Since: at, Digest: []byte{1}},
+	}
+	c.confirmQueuedInputs(q)
+	for i, want := range []time.Time{at, at, later, {}, {}} {
+		if !q[i].Arrived.Equal(want) {
+			t.Fatalf("receipt %d: %v, want %v", i, q[i].Arrived, want)
+		}
+	}
+}

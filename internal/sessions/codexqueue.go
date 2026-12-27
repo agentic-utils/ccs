@@ -24,6 +24,7 @@ type codexInputHold struct {
 	At      time.Time
 	Digest  []byte
 	Sending bool
+	Arrived time.Time `json:",omitzero"`
 }
 
 const holdLife = 7 * 24 * time.Hour // same horizon as the agent inbox
@@ -44,11 +45,38 @@ func inputHolds() ([]codexInputHold, error) {
 		}
 	}
 	for _, h := range saved {
-		if h.Key == "" || h.Thread == "" || h.At.IsZero() || len(h.Digest) != sha256.Size {
+		if h.Key == "" || h.Thread == "" || h.At.IsZero() || len(h.Digest) != sha256.Size ||
+			(!h.Arrived.IsZero() && h.Arrived.Before(h.At.Truncate(time.Millisecond))) {
 			return nil, errors.New("incomplete Codex inputs record")
 		}
 	}
-	return slices.DeleteFunc(saved, func(h codexInputHold) bool { return time.Since(h.At) >= holdLife }), nil
+	return trimInputHolds(saved), nil
+}
+
+// While identical sends overlap, keep their claimed receipts even if the
+// original send ages out. Otherwise a replay could confirm another send.
+func trimInputHolds(saved []codexInputHold) []codexInputHold {
+	cutoff := time.Now().Add(-holdLife)
+	if !slices.ContainsFunc(saved, func(h codexInputHold) bool { return !h.Arrived.IsZero() }) {
+		return slices.DeleteFunc(saved, func(h codexInputHold) bool { return !h.At.After(cutoff) })
+	}
+	type identity struct {
+		thread string
+		digest [sha256.Size]byte
+	}
+	key := func(h codexInputHold) identity { return identity{h.Thread, [sha256.Size]byte(h.Digest)} }
+	pending := make(map[identity]bool)
+	for _, h := range saved {
+		if h.Arrived.IsZero() && h.At.After(cutoff) {
+			pending[key(h)] = true
+		}
+	}
+	return slices.DeleteFunc(saved, func(h codexInputHold) bool {
+		if h.Arrived.IsZero() {
+			return !h.At.After(cutoff)
+		}
+		return !pending[key(h)]
+	})
 }
 
 // Serialise only the record update. Never wait on a queue or parse the
@@ -74,7 +102,7 @@ func changeInputHolds(change func([]codexInputHold) ([]codexInputHold, error)) e
 	if err != nil {
 		return err
 	}
-	return state.SaveRecord(path, next)
+	return state.SaveRecord(path, trimInputHolds(next))
 }
 
 func queueDirectInput(id, text string) error {
@@ -112,45 +140,69 @@ func queueDirectInput(id, text string) error {
 var errInputPending = errors.New("a queued message to Codex has no confirmed arrival yet, check the tab before closing")
 
 // CheckCodexInputs is for automatic close only. Read the rollout afresh
-// when needed. Settle the thread together so a single input can never
-// release two identical pending messages.
+// when needed. A confirmed input stays confirmed across rollout changes.
 func CheckCodexInputs(id string) error {
 	saved, err := inputHolds()
 	if err != nil {
 		return fmt.Errorf("could not check queued Codex inputs: %w", err)
 	}
-	var c *transcript.Conversation
-	seen := map[string]bool{}
-	used := map[int]bool{}
+	return checkCodexInputs(id, saved)
+}
+
+func checkCodexInputs(id string, saved []codexInputHold) error {
+	var queue []transcript.QueuedInput
+	var thread []codexInputHold
 	for _, h := range saved {
 		if h.Thread != id {
 			continue
 		}
-		// A sender that died before recording the result must still be
-		// releasable on positive proof after the bounded queue call.
-		if h.Sending && time.Since(h.At) < time.Minute {
-			return errInputPending
-		}
-		if c == nil {
-			c, err = transcript.ParseCodexFile(transcript.CodexRollout(id), time.Time{}, 0)
-			if err != nil || c == nil || c.SessionID != id {
-				return errInputPending
-			}
-		}
-		if !c.ConsumeQueuedInput(h.Digest, h.At, used) {
-			return errInputPending
-		}
-		seen[h.Key] = true
+		thread = append(thread, h)
+		queue = append(queue, transcript.QueuedInput{Digest: h.Digest, Since: h.At, Arrived: h.Arrived})
 	}
-	if len(seen) == 0 {
+	if len(thread) == 0 {
 		return nil
 	}
-	return changeInputHolds(func(latest []codexInputHold) ([]codexInputHold, error) {
-		for _, h := range latest {
-			if h.Thread == id && !seen[h.Key] {
+	transcript.ConfirmQueuedInputs(id, queue)
+	matched := false
+	for i, h := range thread {
+		// Even positive proof must not release a sender inside the queue
+		// call. Allow for a sender that died before recording the result.
+		if h.Sending && time.Since(h.At) < time.Minute {
+			queue[i].Arrived = time.Time{}
+		}
+		if h.Arrived.IsZero() && !queue[i].Arrived.IsZero() {
+			matched = true
+		}
+	}
+	if !matched {
+		return errInputPending
+	}
+	pending := false
+	err := changeInputHolds(func(latest []codexInputHold) ([]codexInputHold, error) {
+		n := 0
+		for i, h := range latest {
+			if h.Thread != id {
+				continue
+			}
+			// Another process may have settled an entry or queued another
+			// send. Recheck that thread on the next watch pass.
+			if n >= len(thread) || h.Key != thread[n].Key || !h.Arrived.Equal(thread[n].Arrived) || h.Sending != thread[n].Sending {
 				return nil, errInputPending
 			}
+			latest[i].Arrived = queue[n].Arrived
+			pending = pending || latest[i].Arrived.IsZero()
+			n++
 		}
-		return slices.DeleteFunc(latest, func(h codexInputHold) bool { return seen[h.Key] }), nil
+		if n != len(thread) {
+			return nil, errInputPending
+		}
+		return latest, nil
 	})
+	if err != nil {
+		return err
+	}
+	if pending {
+		return errInputPending
+	}
+	return nil
 }

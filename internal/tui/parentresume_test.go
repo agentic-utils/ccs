@@ -222,3 +222,14 @@ func TestHooksCheckOnFocusOnlyReads(t *testing.T) {
 		t.Error("nor a backup of them")
 	}
 }
+
+func TestStartingParent(t *testing.T) {
+	m, opens := familyModel(t)
+	old := resumesStarting
+	defer func() { resumesStarting = old }()
+	resumesStarting = func() map[string]sessions.ResumeStart { return map[string]sessions.ResumeStart{"parent-id": {PID: 42}} }
+	m.resumeCmd(child(m), false)()
+	if strings.Join(*opens, ",") != "child-id" {
+		t.Fatalf("opened %v", *opens)
+	}
+}

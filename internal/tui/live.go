@@ -626,6 +626,10 @@ func resumeParent(parent transcript.Conversation, flags []string) (bool, error) 
 	if _, ok := liveSessionPIDs()[parent.SessionID]; ok {
 		return false, nil
 	}
+	proc.Fresh()
+	if _, starting := resumesStarting()[parent.SessionID]; starting {
+		return false, nil
+	}
 	if parent.Kind == transcript.KindAgy {
 		if !sessions.ResumableKind(parent.SessionID, transcript.KindAgy) {
 			return false, fmt.Errorf("its transcript is gone")

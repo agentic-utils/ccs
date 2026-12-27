@@ -574,6 +574,11 @@ func (m *model) searchAfterOpen(ok bool) {
 // went behind one) and scrolled into view. Focus is left as it was.
 func (m *model) clearSearchKeepingSelection() {
 	id := m.selectedSession()
+	// Leaving an is:headless search can hide the very row about to
+	// receive the next keystroke. Keep just this run, as for a link.
+	if id != "" && m.filtered[m.cursor].conv.Headless() {
+		m.revealSession(id)
+	}
 	m.textInput.SetValue("")
 	m.updateFilter()
 	if id == "" {

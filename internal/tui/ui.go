@@ -3168,13 +3168,20 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.updateShownAt = time.Now()
 			return m, nil
 		}
-		// An automatic update installed while you started answering a
-		// question (or ran a command) waits for that; held questions alone
-		// don't stop it, since the restart hands them back to their hooks.
-		if why := m.updateBlocker(); why != "" && m.autoInstalling {
+		// An install can take long enough for you to come back and start
+		// work. Apply the same restart policy as the tick that started it.
+		if m.autoInstalling {
 			m.restartReady, m.readyTag = msg.path, m.updateTo
-			state.LogActivity("update ready: waiting for %s", why)
-			return m, m.armAutoTick()
+			if !m.autoUpdate {
+				m.autoInstalling = false
+				return m, nil
+			}
+			if why := m.waitReason(); why != "" {
+				state.LogActivity("update ready: waiting for %s", why)
+				m.updateWaitWhy = why
+				return m, m.armAutoTick()
+			}
+			return m.restartIntoReady()
 		}
 		if m.prBatch != nil || m.prActionBlocker() != "" { // asked for by hand: it restarts once the merge popup is closed, or GitHub has answered
 			return m, tea.Tick(time.Second, func(time.Time) tea.Msg { return msg })

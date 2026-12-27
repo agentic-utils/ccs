@@ -1545,6 +1545,13 @@ func (m model) convByID() map[string]transcript.Conversation {
 	return out
 }
 
+func (m *model) revealSession(id string) {
+	if m.revealed == nil {
+		m.revealed = map[string]bool{}
+	}
+	m.revealed[id] = true
+}
+
 // selectSession puts the cursor on session id, clearing the search if it
 // hides it, and scrolls a wheel-scrolled list back to it (listFree).
 func (m *model) selectSession(id string) {
@@ -1552,10 +1559,7 @@ func (m *model) selectSession(id string) {
 		return slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == id })
 	}
 	if find() < 0 {
-		if m.revealed == nil {
-			m.revealed = map[string]bool{}
-		}
-		m.revealed[id] = true // a headless run is shown once asked for
+		m.revealSession(id)
 		m.textInput.SetValue("")
 		m.updateFilter()
 	}

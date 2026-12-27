@@ -765,6 +765,13 @@ func TestListClickOnFullItem(t *testing.T) {
 		x, y := at(m, text)
 		return m.linksMouse(tea.MouseMsg{X: x, Y: y, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
 	}
+	selected := click(m, "sweep_end")
+	if next := pressKey(selected, tea.KeyDown); next.linksCursor != 2 || next.linksShown()[next.linksCursor].from != "kid" {
+		t.Errorf("Down after the second row click should reach the child, got row %d", next.linksCursor)
+	}
+	if prev := pressKey(selected, tea.KeyUp); prev.linksCursor != 0 {
+		t.Errorf("Up after the second row click should reach the first task, got row %d", prev.linksCursor)
+	}
 	if got := click(m, "sweep_end"); got.linksCursor != 1 || got.linkPending != "" {
 		t.Errorf("a click on its last text line highlights it: %d %q", got.linksCursor, got.linkPending)
 	}
@@ -1333,5 +1340,21 @@ func TestListTreeFollowsRename(t *testing.T) {
 	scan("kid-new")
 	if m.treeTodos["kept"] != 1 {
 		t.Error("the trees were worked out again with no name changed")
+	}
+}
+
+func TestFilterCompletedTasksByReasonAndName(t *testing.T) {
+	for _, tc := range []struct {
+		tab, query string
+		want       int
+	}{
+		{cancelledKey, "no time", 5}, {cancelledKey, "prune boss", 5}, {doneKey, "rake boss", 4},
+	} {
+		m := openPop(fullListModel(t))
+		m.switchTab(tabListPrefix + tc.tab)
+		m = listType(m, tc.query)
+		if rows := m.linksShown(); len(rows) != 1 || rows[0].item.item.ID != tc.want {
+			t.Errorf("search for %q in %s lost item %d", tc.query, tc.tab, tc.want)
+		}
 	}
 }

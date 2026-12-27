@@ -452,3 +452,57 @@ func (m *model) dropSentImages(id string, sent []pastedImage) {
 		box.images = slices.DeleteFunc(box.images, func(p pastedImage) bool { return slices.Contains(sent, p) })
 	}
 }
+
+// savedImages carries only references to private copies for a session's
+// unsent text. Sent or removed attachments need no space in the restart.
+type savedImages struct {
+	Next  int            `json:"next"`
+	Files map[int]string `json:"files,omitempty"`
+}
+
+func (m model) draftImages(drafts map[string]string) map[string]savedImages {
+	var out map[string]savedImages
+	for id, box := range m.pasted {
+		if box == nil || drafts[id] == "" && len(m.returnedDrafts[id]) == 0 {
+			continue
+		}
+		saved := savedImages{Next: box.next, Files: make(map[int]string)}
+		keep := func(text string) {
+			for _, n := range placeholderNumbers(text) {
+				for _, p := range box.images {
+					if p.n == n && filepath.Dir(p.path) == pastedDir() {
+						saved.Files[n] = filepath.Base(p.path)
+						break
+					}
+				}
+			}
+		}
+		keep(drafts[id])
+		for _, d := range m.returnedDrafts[id] {
+			keep(d)
+		}
+		if out == nil {
+			out = make(map[string]savedImages)
+		}
+		out[id] = saved
+	}
+	return out
+}
+
+func (m *model) restoreImages(saved map[string]savedImages) {
+	for id, s := range saved {
+		if s.Next < 1 {
+			continue
+		}
+		box := &sessionImages{next: s.Next}
+		for n, file := range s.Files {
+			if n > 0 && n < s.Next && filepath.IsLocal(file) && file != "." && filepath.Base(file) == file {
+				box.images = append(box.images, pastedImage{n: n, path: filepath.Join(pastedDir(), file)})
+			}
+		}
+		if m.pasted == nil {
+			m.pasted = make(map[string]*sessionImages)
+		}
+		m.pasted[id] = box
+	}
+}

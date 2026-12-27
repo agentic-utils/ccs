@@ -3474,7 +3474,7 @@ func pruneStream(r io.Reader, w io.Writer, opts PruneOpts) (pruneStats, error) {
 }
 
 // PruneFile prunes one conversation file. With write=true it streams to
-// <path>.pruned and atomically replaces path, aborting (no replace) if the
+// a private sibling and atomically replaces path, aborting if the
 // conversation line count would change. With write=false it only measures.
 func PruneFile(path string, write bool, opts PruneOpts) (pruneStats, error) {
 	return pruneFile(path, write, opts, nil)
@@ -3494,11 +3494,16 @@ func pruneFile(path string, write bool, opts PruneOpts, before func(pruneStats, 
 		return pruneStream(in, nil, opts)
 	}
 
-	tmpPath := path + ".pruned"
-	tmp, err := os.Create(tmpPath)
+	was, err := in.Stat()
 	if err != nil {
 		return pruneStats{}, err
 	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".ccs-prune-*")
+	if err != nil {
+		return pruneStats{}, err
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
 	bw := bufio.NewWriter(tmp)
 	st, err := pruneStream(in, bw, opts)
 	if err == nil {
@@ -3510,20 +3515,22 @@ func pruneFile(path string, write bool, opts PruneOpts, before func(pruneStats, 
 	if err == nil && st.convLinesIn != st.convLinesOut {
 		err = fmt.Errorf("integrity check failed: %d conversation lines in, %d out", st.convLinesIn, st.convLinesOut)
 	}
-	if err == nil {
-		err = swapIn(in, st, tmpPath, path, before)
-	}
-	if err != nil {
-		os.Remove(tmpPath)
+	if err == nil && (before != nil || st.BytesOut < st.BytesIn) {
+		// Only the last check and swap need serialising with another
+		// shrink, a bin restore or a delete. Never lock while streaming.
+		err = withBin(func(string) error {
+			return swapIn(was, st, tmpPath, path, before)
+		})
 	}
 	return st, err
 }
 
 // swapIn puts the shrunk file in the original's place, as private as it was,
 // unless the original was written to meanwhile: those lines would be lost.
-func swapIn(in *os.File, st pruneStats, tmpPath, path string, before func(pruneStats, os.FileInfo) error) error {
-	was, err := in.Stat()
-	if err != nil {
+func swapIn(was os.FileInfo, st pruneStats, tmpPath, path string, before func(pruneStats, os.FileInfo) error) error {
+	// A maintenance write must not make an older project copy the
+	// session's newest transcript. The undo stamp uses this time too.
+	if err := os.Chtimes(tmpPath, time.Now(), was.ModTime()); err != nil {
 		return err
 	}
 	if err := os.Chmod(tmpPath, was.Mode().Perm()); err != nil {
@@ -3538,9 +3545,9 @@ func swapIn(in *os.File, st pruneStats, tmpPath, path string, before func(pruneS
 			return err
 		}
 	}
-	if now, err := os.Stat(path); err != nil {
+	if now, err := os.Lstat(path); err != nil {
 		return err
-	} else if !os.SameFile(now, was) || now.Size() != st.BytesIn {
+	} else if !os.SameFile(now, was) || now.Size() != st.BytesIn || now.Size() != was.Size() || !now.ModTime().Equal(was.ModTime()) {
 		return errors.New("it changed meanwhile")
 	}
 	return os.Rename(tmpPath, path)
@@ -3553,11 +3560,15 @@ func findPrunableFiles(minSize int64) ([]string, error) {
 		size int64
 	}
 	var found []fileSize
-	err := filepath.Walk(GetProjectsDir(), func(path string, info os.FileInfo, err error) error {
+	root := GetProjectsDir()
+	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return nil
 		}
-		if !info.IsDir() && strings.HasSuffix(path, ".jsonl") && info.Size() >= minSize {
+		if info.IsDir() && path != root && HiddenProjectDir(info.Name()) {
+			return filepath.SkipDir
+		}
+		if info.Mode().IsRegular() && strings.HasSuffix(path, ".jsonl") && info.Size() >= minSize {
 			found = append(found, fileSize{path, info.Size()})
 		}
 		return nil

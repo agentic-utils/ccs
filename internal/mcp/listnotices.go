@@ -198,9 +198,11 @@ var deliverListNotice = func(to, text string) (string, error) {
 	how, perr := "", error(nil)
 	switch kind {
 	case transcript.KindCodex:
+		if err := beginNotice(m); err != nil {
+			return "", fmt.Errorf("could not save list notice before queueing: %w", err)
+		}
 		if perr = sessions.CodexQueue(c.Session, m.Text); perr == nil {
 			how = "codex queue"
-			m.QueueDigest = transcript.CodexInputDigest(m.Text)
 		}
 	case transcript.KindAgy:
 	default:
@@ -218,10 +220,14 @@ var deliverListNotice = func(to, text string) (string, error) {
 	}
 	m.Pushed = how
 	m.QueueUncertain = uncertainQueue(kind, perr)
-	if err := withMessages(func(s *msgStore) bool { s.Messages = append(s.Messages, m); return true }); err != nil && how == "" {
-		if m.QueueUncertain {
-			return "", fmt.Errorf("Codex queue unconfirmed and inbox copy unavailable: %w", err)
+	if kind == transcript.KindCodex {
+		if err := recordPush(m.ID, how, m.QueueUncertain, m.Text); err != nil {
+			if how == "" {
+				how = "inbox"
+			}
+			return fmt.Sprintf("%s (could not record dispatch result: %v)", how, err), nil
 		}
+	} else if err := withMessages(func(s *msgStore) bool { s.Messages = append(s.Messages, m); return true }); err != nil && how == "" {
 		return "", fmt.Errorf("not pushed (%v) and not kept in its inbox: %v", perr, err)
 	}
 	if m.QueueUncertain {

@@ -278,20 +278,7 @@ func sendMessage(to, text, replyTo string) (string, error) {
 	how, perr := pushMessage(m, pid)
 	uncertain := uncertainQueue(rcpt.Kind, perr)
 	if m.Pushing {
-		err = withMessages(func(s *msgStore) bool {
-			for i := range s.Messages {
-				if s.Messages[i].ID == m.ID {
-					s.Messages[i].Pushing = false
-					s.Messages[i].Pushed = how
-					s.Messages[i].QueueUncertain = uncertain
-					if how == "codex queue" {
-						s.Messages[i].QueueDigest = transcript.CodexInputDigest(messageNote(m) + m.Text)
-					}
-					return true
-				}
-			}
-			return false
-		})
+		err = recordPush(m.ID, how, uncertain, messageNote(m)+m.Text)
 	}
 	var out string
 	switch {
@@ -371,6 +358,44 @@ func admit(s *msgStore, m storedMsg) error {
 		return fmt.Errorf("this session has sent %s %d messages in the last hour, the most it may: are you two replying to each other's acknowledgements?", m.To.Name, pair)
 	}
 	return nil
+}
+
+// beginNotice makes a queued notice visible to close guards without
+// making it readable twice while the queue command is running.
+func beginNotice(m storedMsg) error {
+	return withMessages(func(s *msgStore) bool {
+		m.Pushing = true
+		m.At = time.Now()
+		s.Messages = append(s.Messages, m)
+		return true
+	})
+}
+
+// recordPush commits the outcome to the original inbox entry. A crash or
+// failed save leaves a recoverable in-flight entry, never a second one.
+func recordPush(id, how string, uncertain bool, wire string) error {
+	found := false
+	err := withMessages(func(s *msgStore) bool {
+		for i := range s.Messages {
+			m := &s.Messages[i]
+			if m.ID != id {
+				continue
+			}
+			m.Pushing = false
+			m.Pushed = how
+			m.QueueUncertain = uncertain
+			if how == "codex queue" {
+				m.QueueDigest = transcript.CodexInputDigest(wire)
+			}
+			found = true
+			return true
+		}
+		return false
+	})
+	if err == nil && !found {
+		return errors.New("inbox entry no longer available")
+	}
+	return err
 }
 
 // keepNotice puts an automatic notice from sender (ccs watch, ccs claim) in

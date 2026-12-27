@@ -74,6 +74,7 @@ read_before: changing todos and other lists, their MCP tools, notices, how they 
     - each assignee, not the owner nor the maker, of changes to its items
     - `cancelToggles` drops a tick or cancel undone at once by its maker
     - a notice with a tick or cancel says to reopen with list_done if it disagrees and tell the user why
+- For Codex, save the notice to the inbox before dispatch. This holds an ordinary close while the queue command runs. A failed dispatch leaves the same notice in the inbox.
 - Every outcome goes to the activity log.
 - It runs from `RunListNotices` (`ccs list-notices`, hidden: holds the lock, sleeps until the first owner is quiet (`listHelperSleep`, `listHelperNow`), stops after `listHelperMax`, and before ending lets the lock go and looks again, so a change made while it held the lock is never stranded) and from the TUI's live tick as a backstop (`listNoticeCmd`, `flushListNotices`, stubbed in tui's `TestMain`).
 - The orchestrator role (`orchestrator.md`) tells orchestrators to keep their plan on their todos and ideas on an ideas list, `text` for the user and `notes` for themselves, as the tools' descriptions, the close and switch notices and the todo nudge do

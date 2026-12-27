@@ -155,3 +155,64 @@ func TestPRReviewRefreshesDecision(t *testing.T) {
 		}
 	}
 }
+
+func TestPRScreenSavedReviewKeepsFirstCommit(t *testing.T) {
+	for _, mode := range []string{"temporary mismatch", "moved twice", "board changed"} {
+		t.Run(mode, func(t *testing.T) {
+			stubBoard(t, true)
+			stubPage(t)
+			posted := stubReview(t, nil)
+			m := openBoardKey(t, listModel(t))
+			u := m.prRow()
+			head := func(sha string) {
+				info := m.prs[u]
+				info.Head = sha
+				m.prs[u] = info
+				m.prPages[u].page.Head = sha
+			}
+			enter := tea.KeyMsg{Type: tea.KeyEnter}
+			m, _ = key(m, runes("x"))
+			m, _ = key(m, runes("original"))
+			head("def456")
+			m, _ = key(m, enter)
+			m, _ = key(m, runes("x"))
+			if m.prScr.review == nil || m.earlierReview(m.prScr.review) != "abc123" {
+				t.Fatal("missing first draft")
+			}
+			m, _ = key(m, runes(" with edit"))
+			switch mode {
+			case "temporary mismatch":
+				m.prPages[u].page.Head = "abc123"
+				m, _ = key(m, enter)
+				head("def456")
+			case "moved twice":
+				head("ghi789")
+				m, _ = key(m, enter)
+			case "board changed":
+				m.selectPR(boardFix)
+				m.selectPR(u)
+			}
+			if m.prPosting != "" || m.prScr.review != nil {
+				t.Fatal("expected a second saved draft")
+			}
+			m, _ = key(m, runes("x"))
+			r := m.prScr.review
+			if r == nil || r.box.Value() != "original with edit" {
+				t.Fatal("lost the edited body")
+			}
+			if old := m.earlierReview(r); old != "abc123" {
+				t.Errorf("attributed to %q", old)
+			}
+			target := m.prs[u].Head
+			m, cmd := key(m, enter)
+			if cmd != nil || m.prScr.review == nil || !m.prScr.review.asking || m.prPosting != "" {
+				t.Fatal("posted without confirming reuse")
+			}
+			m, cmd = key(m, runes("y"))
+			m = runAll(t, m, cmd)
+			if len(*posted) != 1 || (*posted)[0].Commit != target || (*posted)[0].Body != "original with edit" {
+				t.Error("confirmation lost the target or text")
+			}
+		})
+	}
+}

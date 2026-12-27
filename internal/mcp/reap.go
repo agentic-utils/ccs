@@ -34,6 +34,7 @@ type reapContext struct {
 	inputs         *sessions.CodexInputScan
 	inbox          func() (msgStore, error)
 	parentIDs      map[string]string
+	copies         map[string]bool // session names with multiple running processes
 	parents        sessions.ParentsFile
 	delays         reapDelays
 	delayErr       error
@@ -56,7 +57,7 @@ func newReapContext(rows []TriageRow) reapContext {
 	c := reapContext{
 		inputs:      new(sessions.CodexInputScan),
 		inbox:       sync.OnceValues(readInbox),
-		runningKids: map[string]int{}, busyCodex: map[string]bool{}, parentIDs: map[string]string{},
+		runningKids: map[string]int{}, busyCodex: map[string]bool{}, parentIDs: map[string]string{}, copies: map[string]bool{},
 		pinned: pinnedSessions(), threads: threadClaims, seen: watchFirstSeen(), now: time.Now(),
 	}
 	c.pinsUnreadable = c.pinned == nil
@@ -72,6 +73,9 @@ func newReapContext(rows []TriageRow) reapContext {
 			c.runningKids[r.Parent]++
 		}
 		if r.Name != "" {
+			if r.copies {
+				c.copies[r.Name] = true
+			}
 			if r.Session != "" {
 				names[r.Session] = r.Name
 			}
@@ -238,6 +242,9 @@ func reapStartBlock(r TriageRow, c reapContext, after time.Duration) string {
 	if why := reapBlock(r, c, after); why != "" {
 		return why
 	}
+	if c.copies[r.Parent] {
+		return "its parent has multiple running copies"
+	}
 	if c.busyCodex[r.Parent] {
 		return "its Codex parent is not yet available for a handover"
 	}
@@ -293,6 +300,8 @@ func reapBlock(r TriageRow, c reapContext, after time.Duration) string {
 		return "Codex needs a known idle process with no blocked todos"
 	case r.Kind != "claude" && r.Kind != transcript.KindCodex:
 		return r.Kind + " sessions are never closed automatically"
+	case r.copies:
+		return "this session has multiple running copies"
 	case r.oneShot:
 		return "it is a one-shot run, which ends by itself"
 	case r.Parent == "":

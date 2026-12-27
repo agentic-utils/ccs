@@ -731,3 +731,41 @@ func TestReapWaitsForRecordedParent(t *testing.T) {
 		})
 	}
 }
+
+func TestReapWaitsForOneProcess(t *testing.T) {
+	for _, where := range []string{"child", "parent"} {
+		t.Run(where, func(t *testing.T) {
+			stubReap(t)
+			now := time.Now()
+			makeRow := func(name string, pid int, duplicates bool) TriageRow {
+				s := sessions.LiveSession{PID: pid, Codex: true, Start: "first", Stat: sessions.SessionStat{Name: name, Status: "idle", Since: now.Add(-time.Hour)}}
+				if duplicates {
+					s.Copies = []int{103}
+				}
+				conv := transcript.Conversation{Kind: transcript.KindCodex, SessionID: "id-" + name, Title: name, IsCustomTitle: true, LastTimestamp: now.Add(-time.Hour).UTC().Format(time.RFC3339Nano)}
+				return triageOf(conv, s, nil, nil, now, DefaultStallAfter)
+			}
+			rows := func(extra bool) []TriageRow {
+				lead := makeRow("lead", 102, extra && where == "parent")
+				r := makeRow("worker", 101, extra && where == "child")
+				r.Parent = lead.Name
+				return []TriageRow{r, lead}
+			}
+			got := rows(true)
+			stubReapParents(t, got[1], got[0])
+			markReapable(got, DefaultReapAfter)
+			if got[0].Reapable == nil || *got[0].Reapable || !strings.Contains(got[0].ReapBlockedBy, "copies") || !strings.Contains(triageText(got), "copies") {
+				t.Errorf("did not explain extra %s: %s", where, triageText(got))
+			}
+			if started := reapIdle(got, DefaultReapAfter, now); len(started) != 0 {
+				DrainReaps()
+				t.Errorf("tried to close %v", started)
+			}
+			ready := rows(false)
+			markReapable(ready, DefaultReapAfter)
+			if ready[0].Reapable == nil || !*ready[0].Reapable {
+				t.Errorf("still held once unique: %s", triageText(ready))
+			}
+		})
+	}
+}

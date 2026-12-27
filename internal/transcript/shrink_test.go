@@ -136,3 +136,101 @@ func TestSweepKeepsOriginalsForDaysAndToASize(t *testing.T) {
 		t.Errorf("past the limit only the latest stays: %+v", in)
 	}
 }
+
+func TestPruneKeepsAnotherWritersOutputSeparate(t *testing.T) {
+	conv, _ := binFixture(t)
+	body := fat(t, conv)
+	legacy := conv.FilePath + ".pruned"
+	_, err := pruneFile(conv.FilePath, true, PruneOpts{DropSnapshots: true}, func(pruneStats, os.FileInfo) error {
+		// A second writer starts its own output before the first replaces the file.
+		return os.WriteFile(legacy, nil, 0600)
+	})
+	if err != nil || read(conv.FilePath) != strings.SplitN(body, "\n", 2)[0]+"\n" || !has(legacy) {
+		t.Errorf("shared output replaced the dialogue or was removed, err %v, got %q", err, read(conv.FilePath))
+	}
+}
+
+func TestPruneRefusesAnEditOfTheSameSize(t *testing.T) {
+	conv, _ := binFixture(t)
+	body := fat(t, conv)
+	changed := strings.Replace(body, "keep", "edit", 1)
+	_, err := pruneFile(conv.FilePath, true, PruneOpts{DropSnapshots: true}, func(pruneStats, os.FileInfo) error {
+		if err := os.WriteFile(conv.FilePath, []byte(changed), 0600); err != nil {
+			return err
+		}
+		future := time.Now().Add(time.Minute)
+		return os.Chtimes(conv.FilePath, future, future)
+	})
+	if err == nil || read(conv.FilePath) != changed {
+		t.Errorf("overwrote a concurrent edit: %v", err)
+	}
+	if names, _ := os.ReadDir(filepath.Dir(conv.FilePath)); len(names) != 2 {
+		t.Errorf("temporary file left behind: %v", names)
+	}
+}
+
+func TestPrunePreservesTheNewestConversation(t *testing.T) {
+	conv, root := binFixture(t)
+	body := fat(t, conv)
+	old := time.Now().Add(-time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(conv.FilePath, old, old); err != nil {
+		t.Fatal(err)
+	}
+	current := filepath.Join(root, "-b", "s1.jsonl")
+	hidden := filepath.Join(root, ".moved", "s1.jsonl")
+	writeTranscript(t, hidden, body, time.Now())
+	files, err := findPrunableFiles(100)
+	if err != nil || len(files) != 1 || files[0] != conv.FilePath {
+		t.Errorf("unexpected candidates: %v %v", files, err)
+	}
+	if _, err := PruneFile(conv.FilePath, true, PruneOpts{DropSnapshots: true}); err != nil {
+		t.Fatal(err)
+	}
+	shrunk, err := os.Stat(conv.FilePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !shrunk.ModTime().Equal(old) || TranscriptPath("s1") != current {
+		t.Errorf("shrinking made the old copy current: %v %s", shrunk.ModTime(), TranscriptPath("s1"))
+	}
+	if _, err := PruneFile(conv.FilePath, true, PruneOpts{DropSnapshots: true}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(conv.FilePath)
+	if err != nil || !os.SameFile(after, shrunk) {
+		t.Fatal("a second prune needlessly replaced the transcript")
+	}
+}
+
+func TestConcurrentShrinkKeepsOneRestorableOriginal(t *testing.T) {
+	conv, _ := binFixture(t)
+	body := fat(t, conv)
+	const writers = 8
+	start := make(chan struct{})
+	results := make(chan error, writers)
+	now := time.Now()
+	for i := range writers {
+		go func() {
+			<-start
+			_, err := ShrinkConversation(conv, now.Add(time.Duration(i)))
+			results <- err
+		}()
+	}
+	close(start)
+	successes := 0
+	for range writers {
+		err := <-results
+		if err == nil {
+			successes++
+		} else if !errors.Is(err, ErrNothingToShrink) && !strings.Contains(err.Error(), "changed meanwhile") {
+			t.Errorf("unexpected error %v", err)
+		}
+	}
+	entries, err := Bin()
+	if err != nil || len(entries) != 1 || successes != 1 || !strings.Contains(read(conv.FilePath), "keep") {
+		t.Fatalf("originals %d, successes %d, err %v", len(entries), successes, err)
+	}
+	if err := entries[0].Restore(); err != nil || read(conv.FilePath) != body {
+		t.Fatalf("did not restore intact original: %v", err)
+	}
+}

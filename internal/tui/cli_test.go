@@ -121,6 +121,18 @@ func TestEraseSavedLinesAfterClear(t *testing.T) {
 	}
 }
 
+func TestTmuxClearDoesNotScroll(t *testing.T) {
+	for _, rows := range []int{1, 35, 53, 71} {
+		got := screenClear(rows)
+		if got != "\x1b[H"+strings.Repeat("\x1b[2K\x1b[B", rows-1)+"\x1b[2K\x1b[H" {
+			t.Errorf("clear %d rows in place and return to the top, got %q", rows, got)
+		}
+	}
+	if got := screenClear(0); got != "\x1b[2J\x1b[3J" {
+		t.Errorf("without a pane size: %q", got)
+	}
+}
+
 func TestProfileChord(t *testing.T) {
 	m := initialModel([]listItem{{conv: transcript.Conversation{SessionID: "s"}}}, "", nil)
 	m.width, m.height = 200, 30

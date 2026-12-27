@@ -1,15 +1,16 @@
 package tui
 
 import (
-	"github.com/agentic-utils/ccs/internal/sessions"
-	"github.com/agentic-utils/ccs/internal/transcript"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/agentic-utils/ccs/internal/sessions"
+	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
 func TestCodexPendingExit(t *testing.T) {
-	for _, mode := range []string{"exit", "resume", "in flight", "last input"} {
+	for _, mode := range []string{"exit", "resume", "in flight", "last input", "prompt receipt", "fast receipt", "stale generation", "older read"} {
 		t.Run(mode, func(t *testing.T) {
 			const id = "live"
 			m := moveTo(t, chatModel(t), id)
@@ -33,6 +34,22 @@ func TestCodexPendingExit(t *testing.T) {
 					msg.live[id] = true
 					msg.pids[id] = pid
 					msg.stats[id] = sessions.SessionStat{Status: "idle"}
+				}
+				if !alive && (mode == "prompt receipt" || mode == "fast receipt" || mode == "stale generation" || mode == "older read") {
+					m.renaming = true
+					c := m.items[i].conv
+					c.Messages = append(c.Messages, transcript.Message{Role: "user", Ts: time.Now().Add(time.Second).Format(time.RFC3339Nano), Text: text})
+					msg.updated, msg.gen = []transcript.Conversation{c}, m.gen
+					switch mode {
+					case "stale generation":
+						msg.gen++
+					case "older read":
+						msg.updated[0].ReadAt = c.ReadAt.Add(-time.Second)
+					case "fast receipt":
+						next, _ := m.Update(chatTickResult{id: id, conv: &c, gen: m.gen})
+						m = next.(model)
+						msg.updated = nil
+					}
 				}
 				next, _ := m.Update(msg)
 				m = next.(model)
@@ -58,10 +75,13 @@ func TestCodexPendingExit(t *testing.T) {
 				end(text)
 				scan(0)
 			}
+			if msgs := m.items[i].conv.Messages; m.renaming && len(msgs) > 0 && msgs[len(msgs)-1].Text == text {
+				t.Error("applied a list change during rename")
+			}
 			if len(m.codexPending[id]) != 0 || m.pending[id] != "" {
 				t.Error("pending send retained across a confirmed exit")
 			}
-			if mode == "last input" {
+			if mode == "last input" || mode == "prompt receipt" || mode == "fast receipt" {
 				if !strings.Contains(m.sendNote[id], "Delivered") {
 					t.Error("final receipt lost")
 				}

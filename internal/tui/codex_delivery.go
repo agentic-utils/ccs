@@ -89,6 +89,26 @@ func (m *model) finishCodexSend(msg sendDoneMsg) {
 	m.showCodexPending(id, q, false)
 }
 
+// A prompt freezes the list, not the delivery check. The live tick
+// that drops the process can also be the last one to carry its input.
+// Use only current evidence and never apply these rows to the list.
+func (m *model) checkLiveDelivery(id string, gen int, updated []transcript.Conversation) {
+	if gen == m.gen && m.prompting() && len(m.codexPending[id]) != 0 {
+		for i := len(updated) - 1; i >= 0; i-- {
+			c := updated[i]
+			if c.SessionID != id || c.Kind != transcript.KindCodex {
+				continue
+			}
+			if j, ok := m.itemAt(id); ok && m.items[j].conv.ReadAt.After(c.ReadAt) {
+				break
+			}
+			m.checkCodexDelivered(c)
+			return
+		}
+	}
+	m.checkDelivered(id)
+}
+
 // retireCodexSends runs after the final transcript read. Missing from
 // one scan does not mean a process exited. Forget the text only after
 // the command returned and the original process is known to have gone.

@@ -2736,7 +2736,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// The fast tick checks only the selected session; a message sent to
 		// one it isn't following (or while it's stopped) arrives through here.
 		for id := range m.pending {
-			m.checkDelivered(id)
+			m.checkLiveDelivery(id, msg.gen, msg.updated)
 			m.retireCodexSends(id, msg.pids)
 		}
 		cmds := []tea.Cmd{m.autoFocusCmd(), m.notifyCmd(), m.heldCmd(), listNoticeCmd, m.decisionsTick()}
@@ -3154,11 +3154,15 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.tickGen == m.chatGen {
 			m.chatTickOn = false // rescheduled by Update while its session stays live
 		}
-		if msg.conv != nil && msg.gen == m.gen && !m.prompting() {
-			m.applyLive([]transcript.Conversation{*msg.conv})
+		var updated []transcript.Conversation
+		if msg.conv != nil && msg.gen == m.gen {
+			updated = []transcript.Conversation{*msg.conv}
+			if !m.prompting() {
+				m.applyLive(updated)
+			}
 		}
 		m.setStat(msg.id, msg.stat) // after the transcript, which can say a busy turn ended
-		m.checkDelivered(msg.id)
+		m.checkLiveDelivery(msg.id, msg.gen, updated)
 		return m, m.heldCmd() // quickly while a wait's held copy is due (heldPending)
 
 	case sessions.ReceiptMsg:

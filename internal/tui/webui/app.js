@@ -75,12 +75,14 @@
   // those pressed meanwhile batched into the next, at most 8 a request.
   const pending = [];
   let questionFocus = "", promptPg = false, sending = false, focus = "", prefix = "";
-  // Ctrl+O moves typing out of the chat editor immediately, even while
-  // saving the draft or waiting for the first snapshot of the task list.
+  // Move typing out of chat before waiting for a draft save or board
+  // snapshot. Otherwise a fast Enter can submit the draft before the key.
   let openingTabs = null;
   function press(ks, ready = modal.hidden ? syncDraft() : null, activate) {
-    if (ks.includes("ctrl+o") && modal.hidden && document.activeElement === box) {
-      openingTabs = {sel, focus};
+    // Ctrl+T Y also opens Needs you. Ctrl+X Y just copies the last reply.
+    const boardKey = ks.find(k => k === "ctrl+o" || k === "ctrl+g" || k === "ctrl+y" || (k === "y" && chord === "T"));
+    if (boardKey && modal.hidden && document.activeElement === box) {
+      openingTabs = {sel, focus, key:boardKey};
       boxBack = true;
       box.blur();
     }
@@ -100,7 +102,7 @@
       while (batch.length < 8 && (!row || !batch.length) && pending[0]?.activate === row && pending[0]?.focus === seen && pending[0].after === after && pending[0].ready === saved) batch.push(pending.shift().key);
       Promise.all([paneQueue, saved]).then(() => post("/key?" + sizes(), { keys: batch, focus: seen, after, reader, activate: row })).then(() => {
         showErr("");
-        if (openingTabs && batch.includes("ctrl+o")) {
+        if (openingTabs && batch.includes(openingTabs.key)) {
           // Even a no-op key needs one fresh view to release the editor.
           openingTabs.sent = true;
           connect();
@@ -435,7 +437,7 @@
     // back, as ccs gives its own box the keys after a question is answered.
     if (s.box && boxBack && !popup && !openingTabs) { boxBack = false; box.focus(); }
     renderKeys(s.keys || []);
-    chord = (s.top || []).length > 0 && /\^[XT]<\/span> <span[^>]*>(session|view, tools):/.test((s.top || [])[0]);
+    chord = /\^([XT])<\/span> <span[^>]*>(session|view, tools):/.exec(s.top?.[0] || "")?.[1];
   }
 
   function renderKeys(ks) {
@@ -558,7 +560,7 @@
   box.addEventListener("keydown", (e) => {
     if (recovering || openingTabs || !modal.hidden) { e.preventDefault(); return; }
     const k = keyName(e);
-    if (chord && k) { e.preventDefault(); chord = false; press([k], syncDraft()); return; }
+    if (chord && k) { e.preventDefault(); press([k], syncDraft()); chord = false; return; }
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       if (waiting) { lines(bottom, ["Answer the question first · esc to show it"]); return; }
@@ -622,7 +624,7 @@
     const empty = ["alt+left", "alt+right", "?", "ctrl+b"];
     if (always.includes(k) || (!box.value && empty.includes(k))) {
       e.preventDefault();
-      if (k === "ctrl+x" || k === "ctrl+t") chord = true;
+      if (k === "ctrl+x" || k === "ctrl+t") chord = k === "ctrl+t" ? "T" : "X";
       press([k], syncDraft()); // ccs has the text before a key that may move the selection
     }
   });

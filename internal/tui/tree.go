@@ -524,40 +524,40 @@ func (m model) titleColour(it listItem) string {
 }
 
 // The state symbols in the cell after the agent's glyph, right before the
-// title (stateCell), each one cell in every terminal and in tmux, drawn in
-// its state's colour (titleColour) so a state never rests on colour alone.
+// title (stateCell). The orange dot pairs with an amber title. Each
+// symbol fits one cell in the list and in tmux.
 // Every row has one, so there's never a blank cell between the glyph and
 // the name, and each shape differs from the others so NO_COLOR still tells
-// them apart. Static glyphs only: an idle frame must stay identical
-// (refreshNote), so busy is a half circle, never a spinner.
+// them apart. The terminal blinks the busy dot without any redraws.
 const (
 	waitGlyph   = "»" // a menu or prompt waits on you
 	askedGlyph  = "?" // idle, its last message asks something
 	stuckGlyph  = "!" // stopped by an error, or far too long on one command
-	busyGlyph   = "◐" // working
+	busyGlyph   = "◉" // working
 	doneGlyph   = "●" // done since you last looked
 	idleGlyph   = "○" // running and idle
 	closedGlyph = "·" // not running (a subagent: finished)
 )
 
-// The colours of the two quiet states: palGreen and palGrey. The title of
+// The busy dot uses palOrange. The two quiet states use palGreen and palGrey. The title of
 // an idle session stays plain and a closed one's dim (titleColour); only
 // the symbol takes the green.
 const (
+	busyColour   = "38;5;208"
 	idleColour   = "32"
 	closedColour = "90"
 )
 
 // stateMark is a row's state symbol and its colour, the same state
 // titleColour paints the title in, with a green ○ for running and idle and
-// a grey · for not running. A subagent has ◐ while it works, ○ while it's
+// a grey · for not running. A subagent has ◉ while it works, ○ while it's
 // alive and quiet, and · once finished (no waiting or unread state).
 func (m model) stateMark(it listItem) (glyph, colour string) {
 	conv := it.conv
 	if conv.Kind == transcript.KindSubagent {
 		switch m.subagentTitleColour(conv) {
 		case amber:
-			return busyGlyph, amber
+			return busyGlyph, busyColour
 		case closedColour:
 			return closedGlyph, closedColour
 		}
@@ -573,7 +573,7 @@ func (m model) stateMark(it listItem) (glyph, colour string) {
 		if m.launchStuck(conv) {
 			return waitGlyph, waitColour
 		}
-		return busyGlyph, amber
+		return busyGlyph, busyColour
 	}
 	if !m.live[conv.SessionID] {
 		return closedGlyph, closedColour
@@ -586,7 +586,7 @@ func (m model) stateMark(it listItem) (glyph, colour string) {
 	case stuckColour:
 		return stuckGlyph, stuckColour
 	case amber:
-		return busyGlyph, amber
+		return busyGlyph, busyColour
 	case doneColour:
 		return doneGlyph, doneColour
 	}

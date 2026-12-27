@@ -18,8 +18,8 @@ import (
 
 // ansiStyle is the SGR state.
 type ansiStyle struct {
-	bold, dim, italic, under, reverse, strike bool
-	fg, bg                                    string // CSS colours, "" for the default
+	bold, dim, italic, under, reverse, strike, blink bool
+	fg, bg                                           string // CSS colours, "" for the default
 }
 
 func (s ansiStyle) css() string {
@@ -34,6 +34,10 @@ func (s ansiStyle) css() string {
 			bg = "var(--fg)"
 		}
 	}
+	if s.blink && bg == "" && fg == ansi256(208) {
+		// The browser theme can differ from the terminal's.
+		fg = "light-dark(" + palOrange.Light + "," + fg + ")"
+	}
 	if fg != "" {
 		b = append(b, "color:"+fg)
 	}
@@ -45,6 +49,9 @@ func (s ansiStyle) css() string {
 	}
 	if s.dim {
 		b = append(b, "opacity:.6")
+	}
+	if s.blink {
+		b = append(b, "animation:var(--blink,none)")
 	}
 	if s.italic {
 		b = append(b, "font-style:italic")
@@ -179,6 +186,8 @@ func (s *ansiStyle) apply(params string) {
 			s.italic = true
 		case n == 4:
 			s.under = true
+		case n == 5 || n == 25:
+			s.blink = n == 5
 		case n == 7:
 			s.reverse = true
 		case n == 9:

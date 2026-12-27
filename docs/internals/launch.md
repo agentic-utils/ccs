@@ -52,7 +52,7 @@ read_before: changing ccs launch, launch_session, ^X N, folder trust, or a launc
 
 ## Launches still starting
 
-- `launching.go` - launches still starting (`sessions.StartingTabsIn` from the live tick, `startingLaunches` stubbed in tests): a row each (see 1), dim with an amber ◐ (`stateMark`) and `starting` on its grey row and preview header, or past `launchNeedsYouAfter` (1 minute, `launchStuck`) a » and "waiting on folder trust?", when `attention` makes it a Tab stop and `waitingCount` counts it.
+- `launching.go` - launches still starting (`sessions.StartingTabsIn` from the live tick, `startingLaunches` stubbed in tests): a row each (see 1), dim with an orange ◉ (`stateMark`) and `starting` on its grey row and preview header, or past `launchNeedsYouAfter` (1 minute, `launchStuck`) a » and "waiting on folder trust?", when `attention` makes it a Tab stop and `waitingCount` counts it.
   - (1) `launchRowConv`, SessionID `launch:<name>`, `isLaunchRow`
     - `applyLaunching` rebuilds them as `applySubagents` does, `applyRefresh` keeps them
 - Enter focuses its tab by tty (`launchFocusCmd`, `sessions.FocusTTY`)

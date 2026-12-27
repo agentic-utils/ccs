@@ -373,7 +373,7 @@ func TestQuestionMarkColours(t *testing.T) {
 		t.Errorf("a menu or prompt waiting: a magenta title, got %q", c)
 	}
 	m.hosts = map[string]string{"s": "Zed"}
-	if _, marks := m.listMarks(listItem{conv: conv}); !strings.Contains(marks, "\033["+waitColour+"m»") || strings.Contains(marks, "○") {
+	if _, marks := m.listMarks(listItem{conv: conv}, false); !strings.Contains(marks, "\033["+waitColour+"m»") || strings.Contains(marks, "○") {
 		t.Errorf("one in an app shows its state's » while waiting, in place of the hollow ○: %q", marks)
 	}
 }

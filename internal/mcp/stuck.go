@@ -43,7 +43,7 @@ func StuckOf(c transcript.Conversation, st sessions.SessionStat, start, now time
 		if !last.IsZero() { // nothing said yet: nothing to judge by, as in quietTurn
 			quiet = quietFor(maxTime(last, lastStir(c, st)), now)
 		}
-		if unanswered == 0 && quiet == 0 {
+		if unanswered == 0 && quiet == 0 || waitMarked(c.SessionID, now) {
 			return StuckTurn{}
 		}
 		if _, subagents := running(); subagents > 0 {

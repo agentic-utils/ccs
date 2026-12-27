@@ -361,6 +361,11 @@ func classify(r SessionRow, t TriageRow, said string, scheds []transcript.Schedu
 		}
 		return BucketWaitingOnUser, "waiting on you: " + cmpOr(r.WaitingFor, "a menu or prompt")
 	case "busy":
+		// A deliberately quiet turn is still busy for close and
+		// delivery. Only triage treats it as waiting until expiry.
+		if t.WaitUntil != "" {
+			return BucketWaitingOnExternal, t.waitReason
+		}
 		if t.unanswered > 0 {
 			return BucketStalled, "no answer from Claude for " + shortAgo(t.unanswered) + " and no tool running: it probably can't reach Claude, or its login has lapsed (Claude Code writes nothing while it retries); its turn ends with the error if it gives up"
 		}

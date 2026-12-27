@@ -1012,6 +1012,32 @@ func TestWebDoesntResendAnUnchangedConversation(t *testing.T) {
 	if again := s.page(snap, 80, webBodyLines, &sent); !again.BodySame || again.Body != nil {
 		t.Fatal("the same conversation again must be left out")
 	}
+	// A board leaves the conversation in place. An empty search or a
+	// session screen with no preview clears it, even if the same session
+	// returns immediately. Other streams keep their own copy.
+	untouched := sent
+	for _, middle := range []*webSnap{{screen: &webScreen{}}, {}, {screen: &webScreen{session: true}}} {
+		frame := s.page(middle, 80, webBodyLines, &sent)
+		if frame.BodySame != (middle.screen != nil && !middle.screen.session) {
+			t.Fatal("the page kept the wrong background")
+		}
+		next := s.page(snap, 80, webBodyLines, &sent)
+		if frame.BodySame {
+			if !next.BodySame {
+				t.Error("resent an untouched background conversation")
+			}
+			continue
+		}
+		if next.BodySame || !slices.Equal(next.Body, first.Body) {
+			t.Error("conversation stayed blank after the empty frame")
+		}
+		if !s.page(snap, 80, webBodyLines, &sent).BodySame {
+			t.Error("resent a restored conversation twice")
+		}
+	}
+	if !s.page(snap, 80, webBodyLines, &untouched).BodySame {
+		t.Error("invalidated a different stream")
+	}
 	if more := s.page(snap, 80, 2*webBodyLines, &sent); more.BodySame {
 		t.Fatal("a page asking for more lines gets them")
 	}

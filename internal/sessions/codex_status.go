@@ -19,6 +19,11 @@ type rolloutCall struct {
 	at       time.Time
 }
 
+type rolloutAsk struct {
+	at    time.Time
+	async bool
+}
+
 type rolloutStatus struct {
 	info     os.FileInfo
 	boundary []byte
@@ -26,7 +31,7 @@ type rolloutStatus struct {
 	turn     SessionStat
 	sawUser  bool
 	calls    map[string]rolloutCall
-	asks     map[string]time.Time
+	asks     map[string]rolloutAsk
 }
 
 type rolloutEntry struct {
@@ -101,7 +106,7 @@ func CodexStat(path string) SessionStat {
 	}
 	for size := int64(256 << 10); ; size *= 2 {
 		start := max(0, n-size)
-		c = &rolloutStatus{info: info, offset: start, calls: make(map[string]rolloutCall), asks: make(map[string]time.Time)}
+		c = &rolloutStatus{info: info, offset: start, calls: make(map[string]rolloutCall), asks: make(map[string]rolloutAsk)}
 		if !c.read(f, n, start != 0) {
 			return unknown
 		}
@@ -170,7 +175,7 @@ func (c *rolloutStatus) record(b []byte) {
 	switch p.Type {
 	case "function_call", "custom_tool_call":
 		if p.Type == "function_call" && transcript.IsCodexQuestionTool(p.Name) {
-			c.asks[p.CallID] = at
+			c.asks[p.CallID] = rolloutAsk{at: at, async: p.Name == transcript.CodexQuestionTools[0]}
 		}
 		if p.CallID == "" || at.IsZero() {
 			return
@@ -182,8 +187,14 @@ func (c *rolloutStatus) record(b []byte) {
 		c.calls[p.CallID] = rolloutCall{explicit, transcript.CleanText(p.Name), at}
 	case "function_call_output", "custom_tool_call_output":
 		delete(c.calls, p.CallID)
-		if _, ok := c.asks[p.CallID]; ok && (!bytes.Contains(p.Output, []byte("accepted")) || bytes.Contains(p.Output, []byte("blocked by PreToolUse hook"))) {
-			delete(c.asks, p.CallID)
+		if ask, ok := c.asks[p.CallID]; ok {
+			var output string
+			if json.Unmarshal(p.Output, &output) != nil {
+				output = string(p.Output)
+			}
+			if !ask.async || !transcript.CodexQuestionAccepted(output) {
+				delete(c.asks, p.CallID)
+			}
 		}
 	case "message":
 		if p.Role != "user" {
@@ -210,9 +221,9 @@ func (c *rolloutStatus) status() SessionStat {
 	st := c.turn
 	if len(c.asks) > 0 {
 		var oldest time.Time
-		for _, at := range c.asks {
-			if oldest.IsZero() || at.Before(oldest) {
-				oldest = at
+		for _, ask := range c.asks {
+			if oldest.IsZero() || ask.at.Before(oldest) {
+				oldest = ask.at
 			}
 		}
 		return SessionStat{Status: "waiting", Since: oldest, Pending: "AskUserQuestion", PendingAt: oldest}

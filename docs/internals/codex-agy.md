@@ -55,7 +55,7 @@ read_before: changing anything specific to Codex or agy (Gemini)
   - (1) `request_user_input_async`: `{questions: [{title, options: [labels]}]}`, output `{"accepted":true}` at once, the answer later a user message `<send_user_message_question_reply>[{answer, question, questionItemId}]` naming the call id, `codexAsks.noteReply`
     - `request_user_input`: `{questions: [{id, header, question, options: [{label, description}]}]}`, its output the answers
 - `Questions()` gives agy's and Codex's last unanswered one unless the user wrote since (`pendingAskQuestions`).
-- `sessions.CodexStat` is `waiting` while `rolloutStatus` holds a question call with no output (held) or accepted with no reply, until a refusal, a reply or a typed message.
+- `sessions.CodexStat` is `waiting` while `rolloutStatus` holds a question call with no output (held) or an asynchronous call whose output has a top-level boolean `accepted` set to true, until a reply or a typed message. A synchronous answer or a failed call ends that wait even if its text contains the word “accepted”.
 - `ccs hook codex-question` (`codexQuestionHook`, `codexAskRequest`, through `agyHold` and `agyAnswerReason`) prints Codex's `hookSpecificOutput` deny with the answers, or nothing to let Codex show it
 - `ccs hook install|uninstall --codex` (`editCodexHooks`, `writeRawObject` keeping each entry's text and place, since Codex trusts hooks by place) manages its entry, last in `codexHooksPath` (`$CODEX_HOME/hooks.json`, `CodexHookInstalled`; `codexHookOn` in tui, stubbed)
 - Codex runs it only once approved in `/hooks`

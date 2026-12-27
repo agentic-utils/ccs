@@ -142,6 +142,22 @@ func TestCodexStatQuestion(t *testing.T) {
 	if st := CodexStat(p); st.Status != "waiting" {
 		t.Errorf("waiting in Codex's panel after the turn: %+v", st)
 	}
+	for _, c := range []struct {
+		name, call, output, want string
+	}{
+		{"answered synchronously", strings.Replace(ask, "_async", "", 1), `"{\"answers\":{\"terms_accepted\":{\"answers\":[\"Yes\"]}}}"`, "idle"},
+		{"answer contains accepted", strings.Replace(ask, "_async", "", 1), `"{\"answers\":{\"test\":{\"answers\":[\"accepted\"]}}}"`, "idle"},
+		{"async declined", ask, `"{\"accepted\":false}"`, "idle"},
+		{"async failed", ask, `"not accepted"`, "idle"},
+		{"async structured", ask, `{"accepted":true}`, "waiting"},
+		{"async with ID", ask, `"{\"id\":\"x\", \"accepted\":true}"`, "waiting"},
+	} {
+		output := strings.Replace(accepted, `"{\"accepted\":true}"`, c.output, 1)
+		write(started, c.call, output, done)
+		if st := CodexStat(p); st.Status != c.want {
+			t.Errorf("%s: got %s, want %s", c.name, st.Status, c.want)
+		}
+	}
 	for name, end := range map[string]string{"refused": blocked, "replied": reply, "typed": typed} {
 		lines := []string{started, ask, accepted, done, end}
 		if end == blocked {

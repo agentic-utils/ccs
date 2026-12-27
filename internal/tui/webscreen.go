@@ -105,10 +105,10 @@ type webScrolled struct {
 }
 
 // asPage runs do with the page's size and place in the terminal's stead,
-// when the PR screen is open; else as ever.
+// for the PR screen and popups which page at the browser dimensions.
 func (m model) asPage(size webSize, do func(model) (tea.Model, tea.Cmd)) (model, tea.Cmd) {
 	sc := m.prScr
-	if sc == nil && m.prBatch != nil && size.width > 0 && size.rows > 0 {
+	if sc == nil && (m.prBatch != nil || m.linksOpen || m.decs != nil) && size.width > 0 && size.rows > 0 {
 		w, h := m.width, m.height
 		m.width, m.height = max(size.width, 40), max(size.rows, 12)
 		res, cmd := do(m)

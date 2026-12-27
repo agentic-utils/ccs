@@ -571,6 +571,9 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 			s.focus = m.webBatchFocus(m.width, m.height)
 		}
 	}
+	if m.decs != nil && m.prScr == nil && req.topCols > 0 && req.rows > 0 {
+		m.width, m.height = max(req.topCols, 40), max(req.rows, 12)
+	}
 	if m.tabs != nil && !m.chording() && !m.resizing && m.back == nil && m.prAsk == nil && (m.prScr == nil || m.webPRReader()) {
 		_, s.tabs = m.tabHeader(max(req.topCols, 40))
 		if !m.sessionScreen() {
@@ -725,8 +728,10 @@ func (m model) webListFocus() string {
 		}
 	}
 	if m.linksOpen {
-		// Enter can open a link. A tab change gives that key a new target.
-		fmt.Fprintf(h, " tab %q", m.linksTab)
+		fmt.Fprintf(h, " tab %p %q", m.tabs, m.linksTab)
+		if m.tabs != nil {
+			fmt.Fprintf(h, " owner %q", m.tabs.id)
+		}
 	}
 	if m.rcOpen {
 		// W can mean setup, show the address, or start a service.
@@ -755,7 +760,30 @@ func (m model) webListFocus() string {
 	if m.webSearchActive() {
 		prefix += "search:"
 	}
-	return m.webPaletteFocus(prefix + hex.EncodeToString(h.Sum(nil)[:16]))
+	base := m.webPaletteFocus(prefix + hex.EncodeToString(h.Sum(nil)[:16]))
+	if m.linksOpen && !m.sessionScreen() && m.back == nil {
+		return m.webLinkFocus(base)
+	}
+	return base
+}
+
+// Enter acts on the highlighted item, which can change under an open
+// tab on a refresh, in another window or while typing a filter.
+func (m model) webLinkFocus(base string) string {
+	h := sha256.New()
+	if rows := m.linksShown(); len(rows) > 0 {
+		i := min(max(m.linksCursor, 0), len(rows)-1)
+		row := rows[i]
+		fmt.Fprintf(h, "%d %q %q %t", i, row.from, row.url, row.disclosure)
+		if row.item != nil {
+			it := row.item.item
+			fmt.Fprintf(h, " task %d %d", it.ID, it.Created.UnixNano())
+		}
+		if row.dec != nil {
+			fmt.Fprintf(h, " decision %q", row.dec.ID)
+		}
+	}
+	return base + ":row:" + hex.EncodeToString(h.Sum(nil)[:16])
 }
 
 func (m model) webSearchActive() bool {
@@ -793,6 +821,19 @@ func (m model) webListMatches(w webKeyMsg) bool {
 	now := m.webListFocus()
 	if m.paletteOpen && w.focus != now {
 		return webPaletteEdit(w, now)
+	}
+	if m.linksOpen && w.after == "" && !m.chording() && !m.popChord && w.focus != now {
+		// A filter edit or arrow can move the cursor faster than the
+		// page redraws. Only allow those keys inside this same tab.
+		a, _, old := strings.Cut(w.focus, ":row:")
+		b, _, fresh := strings.Cut(now, ":row:")
+		if old && fresh && a == b {
+			switch w.key.String() {
+			case "up", "down", "pgup", "pgdown", "ctrl+n", "ctrl+p", "backspace", "delete":
+				return true
+			}
+			return types(w.key)
+		}
 	}
 	// Typing filters the list under the cursor. Only plain search edits
 	// can follow a changed result, never a chord or a prompt answer.

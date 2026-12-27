@@ -258,3 +258,77 @@ func TestBlockedNotesPageWithinTask(t *testing.T) {
 	}
 	t.Fatal("could not reach the last line of notes")
 }
+
+func TestBrowserPagesBlockedTaskAtBrowserHeight(t *testing.T) {
+	m := fullListModel(t)
+	m.width, m.height = 160, 60
+	mine := m.lists.Sessions["boss"].List(todosKey)
+	for i := range mine.Items {
+		if mine.Items[i].ID == 3 {
+			mine.Items[i].Notes = strings.Repeat("keep reading ", 80) + "last_note"
+		}
+	}
+	m = openPop(m)
+	m.switchTab(tabListPrefix + blockedKey)
+	for i := 0; i < 30; i++ {
+		frame := m.webSnapshot(webSnapReq{force: true, topCols: 48, listCols: 16, paneCols: 30, rows: 16})
+		if strings.Contains(strip2(strings.Join(frame.modal, "\n")), "last_note") {
+			if i == 0 {
+				t.Fatal("fixture has no overflow")
+			}
+			return
+		}
+		m = update(m, webKeyMsg{key: tea.KeyMsg{Type: tea.KeyPgDown}, focus: frame.focus, size: webSize{width: 48, rows: 16, list: 16, pane: 30}})
+		if m.width != 160 || m.height != 60 {
+			t.Fatal("browser resized terminal")
+		}
+	}
+	t.Fatal("last line of blocked note unreachable in the browser")
+}
+
+func TestBrowserUsesDisplayedTaskLink(t *testing.T) {
+	for _, change := range []string{"selection", "address"} {
+		t.Run(change, func(t *testing.T) {
+			m := openPop(fullListModel(t))
+			m.switchTab(tabListPrefix + todosKey)
+			m.moveLinks(1)
+			if m.linksShown()[m.linksCursor].url != "https://example.com/sweep" {
+				t.Fatal("need original link")
+			}
+			before := m.webListFocus()
+			if change == "selection" {
+				m.moveLinks(1)
+			} else {
+				setItem(t, "todos", 2, func(it *sessions.Item) { it.Link = "https://example.org/changed" })
+				m.listsLoaded = false
+				m.reloadLists()
+			}
+			if dest := m.linksShown()[m.linksCursor].url; dest == "" || dest == "https://example.com/sweep" {
+				t.Fatalf("need changed link, got %s", dest)
+			}
+			accepted := make(chan bool, 1)
+			_, cmd := m.Update(webKeyMsg{key: tea.KeyMsg{Type: tea.KeyEnter}, focus: before, done: accepted})
+			if <-accepted || cmd != nil {
+				t.Fatal("opened a different link with a stale Enter")
+			}
+			if !m.webListMatches(webKeyMsg{key: tea.KeyMsg{Type: tea.KeyEnter}, focus: m.webListFocus()}) {
+				t.Fatal("fresh Enter rejected")
+			}
+		})
+	}
+}
+
+func TestBrowserCanTypeThroughTaskFilterChange(t *testing.T) {
+	m := openPop(fullListModel(t))
+	m.switchTab(tabListPrefix + todosKey)
+	before := m.webListFocus()
+	for _, r := range "water" {
+		m = update(m, webKeyMsg{key: tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}}, focus: before})
+	}
+	if m.linksInput.Value() != "water" || len(m.linksShown()) != 1 {
+		t.Fatalf("lost filter %q", m.linksInput.Value())
+	}
+	if m.webListMatches(webKeyMsg{key: tea.KeyMsg{Type: tea.KeyEnter}, focus: before}) {
+		t.Fatal("stale Enter after filtering")
+	}
+}

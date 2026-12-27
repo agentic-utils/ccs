@@ -261,3 +261,41 @@ func TestPaletteChecksTheStateOfTheSamePR(t *testing.T) {
 		})
 	}
 }
+
+func TestPaletteActionsFollowSessionKind(t *testing.T) {
+	for _, tc := range []struct {
+		kind         string
+		fork, manage bool
+	}{
+		{"", true, true},
+		{transcript.KindCodex, true, false},
+		{transcript.KindAgy, false, false},
+		{transcript.KindSubagent, false, false},
+		{transcript.KindCloud, false, false},
+		{"starting", false, false},
+		{"unwritten", false, false},
+	} {
+		m := paletteModel(t)
+		c := &m.filtered[m.cursor].conv
+		switch tc.kind {
+		case "starting":
+			c.SessionID = launchRowPrefix + "tab"
+		case "unwritten":
+			c.Unwritten = true
+		default:
+			c.Kind = tc.kind
+		}
+		var help, commands []string
+		for _, s := range m.shortcuts() {
+			help = append(help, s[0])
+		}
+		for _, r := range m.paletteRows() {
+			commands = append(commands, r.key)
+		}
+		for k, want := range map[string]bool{"^F": tc.fork, "^X E": tc.manage, "^X D": tc.manage} {
+			if slices.Contains(help, k) != want || slices.Contains(commands, k) != want {
+				t.Errorf("agent %q, key %s should be offered %t in help and commands", tc.kind, k, want)
+			}
+		}
+	}
+}

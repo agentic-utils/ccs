@@ -107,3 +107,19 @@ func TestCodexQuestionsShapes(t *testing.T) {
 		t.Error("question tools")
 	}
 }
+
+func TestCodexQuestionDeclinedByPanel(t *testing.T) {
+	const ts = "2026-12-11T10:00:00Z"
+	path := writeRolloutLines(t,
+		codexLine(ts, "session_meta", map[string]any{"id": "01a264de-0000-7000-8000-000000000001", "cwd": "/tmp/made-up", "source": "cli"}),
+		codexUser(ts, "Ask me something"),
+		codexCall(ts, "request_user_input_async", "a1", asyncQ("Which colour?", "Red", "Green")),
+		codexOutput(ts, "a1", `{"accepted":false}`))
+	c, err := ParseCodexFile(path, time.Time{}, 0)
+	if err != nil || c == nil || len(c.Asks) != 1 {
+		t.Fatalf("parse: %v %v", c, err)
+	}
+	if !c.Asks[0].Failed || len(c.Questions()) != 0 {
+		t.Errorf("declined question still pending: %+v", c.Asks[0])
+	}
+}

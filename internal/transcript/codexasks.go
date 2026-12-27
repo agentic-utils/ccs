@@ -131,6 +131,15 @@ func answered(conv *Conversation, i int, ts string) *Ask {
 // codexBlocked is how Codex words a call a PreToolUse hook refused.
 const codexBlocked = "Tool call blocked by PreToolUse hook: "
 
+// CodexQuestionAccepted reports whether the asynchronous tool opened its
+// panel. The word "accepted" can also occur inside an answer or an error.
+func CodexQuestionAccepted(output string) bool {
+	var result struct {
+		Accepted bool `json:"accepted"`
+	}
+	return json.Unmarshal([]byte(output), &result) == nil && result.Accepted
+}
+
 // noteOutput records a question call's output: ccs's answers, another
 // hook's refusal, or (request_user_input) the answers themselves. An
 // asynchronous question's acceptance answers nothing: it waits in Codex's
@@ -155,6 +164,10 @@ func (ca codexAsks) noteOutput(conv *Conversation, callID, output, ts string) {
 		return
 	}
 	if ref.async {
+		if !CodexQuestionAccepted(output) {
+			a := answered(conv, ref.i, ts)
+			a.Failed, a.Result = true, CleanText(strings.TrimSpace(output))
+		}
 		return
 	}
 	a := answered(conv, ref.i, ts)

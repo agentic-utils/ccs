@@ -45,6 +45,19 @@ def now():
 
 
 db = load()
+if args[:1] == ["practice-merge"]:
+    if args[1] not in db:
+        die("Unknown practice PR")
+    change(args[1], state="MERGED", merged=now(), merged_by="demo-reviewer")
+    sys.exit(0)
+outage = os.path.join(HOME, "outage")
+if os.path.exists(outage) and args[:1] != ["auth"]:
+    with open(outage) as f:
+        until = f.read()
+    if until == "offline":
+        die("error connecting to api.github.com")
+    if datetime.now(timezone.utc).timestamp() < float(until):
+        die("HTTP 403: secondary rate limit exceeded")
 
 
 def reviews(p):
@@ -74,7 +87,8 @@ def node(key):
     checks = [{"name": "test", "conclusion": "SUCCESS" if p["rollup"] != "PENDING" else ""}]
     checks += [{"name": f, "conclusion": "FAILURE", "detailsUrl": "https://example.test/jobs/42"} for f in p["failed"]]
     return {
-        "number": p["number"], "title": p["title"], "state": p["state"], "isDraft": p["draft"], "url": p["url"],
+        "mergedBy": {"login": p["merged_by"]} if p.get("merged_by") else None,
+        "mergedAt": p.get("merged"), "number": p["number"], "title": p["title"], "state": p["state"], "isDraft": p["draft"], "url": p["url"],
         "mergeStateStatus": "DRAFT" if p["draft"] else p["merge"], "reviewDecision": p["review"],
         "mergeable": "CONFLICTING" if p["merge"] == "DIRTY" else "MERGEABLE",
         "headRefOid": p["head"], "headRefName": p["branch"], "baseRefName": "main", "createdAt": p["created"], "updatedAt": p["updated"],

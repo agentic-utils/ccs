@@ -186,7 +186,7 @@ func closeNow(name string, o CloseOpts) (string, error) {
 		}
 		said := ""
 		if g.path != "" {
-			said = lastSaidBy(g.path)
+			said = lastReportAt(g.path)
 		} else if path != "" {
 			if c, err := transcript.ParseCodexFile(path, time.Time{}, 0); err == nil && c != nil && c.SessionID == id {
 				said = lastAssistant(c)

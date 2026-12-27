@@ -104,6 +104,16 @@ func AppendedHas(path string, offset int64, want string) bool { return appendedH
 // lastSaidBy is the session's last message of its own in the transcript at
 // path, cut to a few lines' worth, "" if none.
 func lastSaidBy(path string) string {
+	text := lastReportAt(path)
+	if r := []rune(text); len(r) > 1500 {
+		return string(r[:1500]) + "…"
+	}
+	return text
+}
+
+// lastReportAt reads the complete report for the parent. Truncating the
+// queued message would only confirm delivery of the first few lines.
+func lastReportAt(path string) string {
 	c, err := transcript.ParseConversationFile(path, time.Time{}, 0)
 	if err != nil || c == nil {
 		return ""
@@ -114,11 +124,7 @@ func lastSaidBy(path string) string {
 func lastAssistant(c *transcript.Conversation) string {
 	for i := len(c.Messages) - 1; i >= 0; i-- {
 		if m := c.Messages[i]; m.Role == "assistant" && strings.TrimSpace(m.Text) != "" {
-			text := transcript.CleanText(strings.TrimSpace(m.Text))
-			if r := []rune(text); len(r) > 1500 {
-				text = string(r[:1500]) + "…"
-			}
-			return text
+			return transcript.CleanText(strings.TrimSpace(m.Text))
 		}
 	}
 	return ""

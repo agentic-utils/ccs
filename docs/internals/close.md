@@ -40,7 +40,7 @@ read_before: changing ccs close, close_session, ^X K, ^X W or a handover
   - (1) `internal/sessions/close.go`, `CloseGracefully`, used by tests and, through `closeGraceful`, by `ccs switch`
   - (2) `SendCloseNotice`: `SendEnvelope` with `closeSender` "ccs close" and `CloseNote`, an automatic notice, never `ccsSender`/`CcsNote`
     - no typing fallback, no return address
-- Then `CloseSession` as ever, the result carrying the session's last message (`lastSaidBy`).
+- Then `CloseSession` as ever, the result carrying an excerpt of the last message (`lastSaidBy`). A handover queued to a Codex parent uses the complete last report (`lastReportAt` or `lastAssistant`) and requires a matching receipt for that whole message.
 - At the timeout it is stopped anyway, saying whether the notice never showed (held for approval) or it hadn't gone idle.
 - A notice that can't be sent stops nothing
 - a session with no session file (Codex) is refused.

@@ -394,14 +394,9 @@ func AgyLaunchName(paths []string) string {
 	return ""
 }
 
-// AgyPrimaryCwd returns the first workspace path that isn't a ccs launch or
-// settings directory.
-//
-// agy lists only the --add-dir folders as a conversation's workspaces, so a
-// session ccs launched (both its folders ccs's own) is in the folder its
-// launch recorded in LaunchCwdFile; with neither, "" (the caller then tries
-// agy's history).
-func AgyPrimaryCwd(paths []string) string {
+// AgyPrimaryCwd prefers a real workspace, then the conversation's history.
+// The launch folder belongs to a reusable name, so its cwd is a last resort.
+func AgyPrimaryCwd(paths []string, history string) string {
 	lBase := state.LaunchDir() + string(filepath.Separator)
 	sDir := filepath.Dir(state.SettingsPath)
 	launch := ""
@@ -414,6 +409,9 @@ func AgyPrimaryCwd(paths []string) string {
 			continue
 		}
 		return p
+	}
+	if history != "" {
+		return history
 	}
 	if launch != "" {
 		if b, err := os.ReadFile(filepath.Join(launch, LaunchCwdFile)); err == nil {
@@ -621,6 +619,8 @@ func ParseAgyFile(path string, cutoff time.Time, maxSize int64) (*Conversation, 
 			return nil, nil
 		}
 		c := *cached.conv
+		// Both history and the launch marker can change without a transcript write.
+		c.Cwd = agyConversationCwd(c.SessionID, AgySummaries()[c.SessionID])
 		c.ReadAt = readAt
 		// What says it's agy -p can come after its last line was read: its
 		// process seen since, or, once it ends, its summary row.
@@ -645,6 +645,10 @@ func ParseAgyFile(path string, cutoff time.Time, maxSize int64) (*Conversation, 
 	return conv, err
 }
 
+func agyConversationCwd(id string, sum AgySummary) string {
+	return AgyPrimaryCwd(AgyWorkspacePaths(sum.WorkspaceURIs), AgyHistoryWorkspaces()[id])
+}
+
 func parseAgyUncached(path string, info os.FileInfo) (*Conversation, error) {
 	id := AgyConvIDFromPath(path)
 	if id == "" {
@@ -665,9 +669,7 @@ func parseAgyUncached(path string, info os.FileInfo) (*Conversation, error) {
 
 	sum, hasSum := AgySummaries()[id]
 	if hasSum {
-		paths := AgyWorkspacePaths(sum.WorkspaceURIs)
-		conv.Cwd = AgyPrimaryCwd(paths)
-		if name := AgyLaunchName(paths); name != "" {
+		if name := AgyLaunchName(AgyWorkspacePaths(sum.WorkspaceURIs)); name != "" {
 			conv.Title, conv.IsCustomTitle = name, true
 		} else if sum.Title != "" {
 			conv.Title = sum.Title
@@ -680,11 +682,7 @@ func parseAgyUncached(path string, info os.FileInfo) (*Conversation, error) {
 			conv.AgyBusy = true
 		}
 	}
-	if conv.Cwd == "" {
-		if cwd := AgyHistoryWorkspaces()[id]; cwd != "" {
-			conv.Cwd = cwd
-		}
-	}
+	conv.Cwd = agyConversationCwd(id, sum)
 
 	prompts := 0
 	var lastRec AgyRecord

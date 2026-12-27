@@ -319,3 +319,43 @@ func TestAgyPreviewSteps(t *testing.T) {
 		t.Error("a call that worked is marked failed")
 	}
 }
+
+func TestAgyReusedLaunchFolder(t *testing.T) {
+	if err := os.MkdirAll(state.LaunchDir(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(state.LaunchDir(), "reuse-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	uris, _ := json.Marshal([]string{"file://" + dir})
+	agyEnv(t, map[string]transcript.AgySummary{agyConvA: {ID: agyConvA, WorkspaceURIs: string(uris)}})
+	write := func(path, value string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(dir, transcript.LaunchCwdFile), "/new")
+	path := writeAgyTranscript(t, agyConvA, `{"type":"USER_INPUT","content":"hi","status":"DONE"}`)
+	check := func(want string) {
+		t.Helper()
+		c, err := transcript.ParseAgyFile(path, time.Time{}, 0)
+		if err != nil || c == nil {
+			t.Fatalf("parse: %v %v", c, err)
+		}
+		if c.Cwd != want {
+			t.Errorf("cwd = %q, want %q", c.Cwd, want)
+		}
+	}
+	check("/new")
+	history := filepath.Join(transcript.AgyHome(), "history.jsonl")
+	write(history, `{"workspace":"/original","conversationId":"`+agyConvA+`"}
+{"workspace":"/new","conversationId":"`+agyConvB+`"}`)
+	check("/original")
+	resetAgyCaches()
+	writeAgyTranscript(t, agyConvA, `{"type":"USER_INPUT","content":"changed","status":"DONE"}`)
+	check("/original")
+	write(history, "")
+	check("/new")
+}

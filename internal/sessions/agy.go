@@ -184,13 +184,7 @@ func agyConvOf(pid int, args []string, locks map[int]string, transcripts []strin
 		if id == "" {
 			continue
 		}
-		tCwd := ""
-		if sum, ok := sums[id]; ok {
-			tCwd = transcript.AgyPrimaryCwd(transcript.AgyWorkspacePaths(sum.WorkspaceURIs))
-		}
-		if tCwd == "" {
-			tCwd = cwds[id]
-		}
+		tCwd := transcript.AgyPrimaryCwd(transcript.AgyWorkspacePaths(sums[id].WorkspaceURIs), cwds[id])
 		if tCwd == cwd {
 			best, bestMod = id, info.ModTime()
 		}

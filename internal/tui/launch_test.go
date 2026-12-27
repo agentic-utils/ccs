@@ -449,3 +449,20 @@ func TestWebLaunchEnterKeepsAgent(t *testing.T) {
 		t.Error("current choice was blocked")
 	}
 }
+
+func TestEmptyHistoryLaunch(t *testing.T) {
+	stubLaunch(t)
+	sessionsFixture(t)
+	sessions.LookBin = func(name string) (string, error) {
+		if name == "codex" {
+			return "/bin/codex", nil
+		}
+		return "", os.ErrNotExist
+	}
+	m := startupModel(nil, "", nil)
+	m.width, m.height = 160, 30
+	m, _ = chord(m, "n")
+	if view := strip2(m.View()); m.launchStep == 0 || m.launchAgentNow().id != "codex" {
+		t.Fatalf("missing Codex launch: %s", view)
+	}
+}

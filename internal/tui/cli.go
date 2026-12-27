@@ -749,19 +749,11 @@ func Main(v string) {
 		fmt.Fprint(os.Stderr, "\r                         \r")
 	}
 
-	items := buildItems(conversations)
-	// Nothing to list: open only if there's an orchestrator to offer.
-	if len(items) == 0 && rest == 0 && !orchestratorOfferable() {
-		fmt.Fprintf(os.Stderr, "No conversations found in %s\n", projectsDir)
-		fmt.Fprintf(os.Stderr, "Start one with claude, or set up an orchestrator with ccs orchestrator.\n")
-		os.Exit(1)
-	}
-
 	// Run TUI with mouse reporting, so the wheel scrolls whatever is under the
 	// pointer (see listLayout). A report that arrives fragmented can reach
 	// Update as typed text; mouseLeak drops those before the search box.
 	go sessions.RefreshLinkApp()
-	m := initialModel(items, filterQuery, claudeFlags)
+	m := startupModel(conversations, filterQuery, claudeFlags)
 	m.crashNote = unseenCrashNote() // a crash no ccs has mentioned: said once
 	s := loadSettings()             // the view it was left in
 	m.autoFocus, m.hideSidebar, m.launchAgent, m.realPane = s.AutoFocus, s.HideSidebar, s.LaunchAgent, s.RealPane
@@ -1147,4 +1139,9 @@ func checkMCPServerArgs(args []string) error {
 		return fmt.Errorf("ccs mcp: unexpected argument %q (try ccs mcp --help)", arg)
 	}
 	return nil
+}
+
+// An empty history still has live discovery and the new-session shortcut.
+func startupModel(conversations []transcript.Conversation, filterQuery string, claudeFlags []string) model {
+	return initialModel(buildItems(conversations), filterQuery, claudeFlags)
 }

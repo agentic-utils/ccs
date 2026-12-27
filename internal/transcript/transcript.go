@@ -426,7 +426,7 @@ func ParseConversationFile(path string, cutoff time.Time, maxSize int64) (*Conve
 	}
 	if err == nil {
 		ParseCacheMu.Lock()
-		ParseCache[path] = parsedFile{info.Size(), info.ModTime(), conv}
+		ParseCache[path] = parsedFile{size: info.Size(), modTime: info.ModTime(), conv: conv}
 		ParseCacheMu.Unlock()
 	}
 	return conv, err
@@ -439,6 +439,7 @@ type parsedFile struct {
 	size    int64
 	modTime time.Time
 	conv    *Conversation
+	codex   *codexCheckpoint
 }
 
 var (
@@ -476,7 +477,7 @@ func ParseConversationUncached(path string, info os.FileInfo) (*Conversation, er
 // a prune) or an unterminated last line was applied as a record. Returns prev
 // itself when the file hasn't grown.
 func ParseAppended(prev *Conversation) (*Conversation, error) {
-	if prev.Kind == KindCodex { // small, and a resume rewrites it: parsed again whole
+	if prev.Kind == KindCodex { // verify the cached prefix in case a resume rewrote it
 		return ParseCodexFile(prev.FilePath, time.Time{}, 0)
 	}
 	if prev.Kind == KindAgy {
@@ -534,7 +535,7 @@ func ParseAppended(prev *Conversation) (*Conversation, error) {
 	c.SearchLower = appendedSearchText(prev, &c)
 	if info, err := file.Stat(); err == nil {
 		ParseCacheMu.Lock()
-		ParseCache[c.FilePath] = parsedFile{c.Size, info.ModTime(), &c}
+		ParseCache[c.FilePath] = parsedFile{size: c.Size, modTime: info.ModTime(), conv: &c}
 		ParseCacheMu.Unlock()
 	}
 	return &c, nil
@@ -2327,10 +2328,9 @@ func markupPrompt(text string) bool {
 
 // Codex sessions in the list: each transcript (a "rollout" under
 // $CODEX_HOME/sessions/YYYY/MM/DD) parses into a Conversation with Kind
-// "codex", sorted, searched and previewed with Claude's. A Codex rollout is
-// small next to a Claude transcript and isn't appended to in place by a
-// resume, so a changed one is simply parsed again (ParseCache keeps the
-// unchanged ones).
+// "codex", sorted, searched and previewed with Claude's. Rollouts can be
+// long and grow with every tool result. Retain the parser state between
+// reads, but never assume that a changed rollout has only been appended to.
 
 // ParseCodexFile parses one rollout, with the cutoff, size limit and cache
 // parseConversationFile applies to Claude's transcripts.
@@ -2367,13 +2367,21 @@ func parseCodexWithInputs(path string, cutoff time.Time, maxSize int64) (*Conver
 		c.ReadAt = readAt
 		return &c, nil
 	}
-	conv, err := scanCodexRollout(path, info)
+	var next codexCheckpoint
+	conv, err := scanCodexRollout(path, info, cached, &next)
 	if conv != nil {
 		conv.ReadAt = readAt
 	}
 	if err == nil {
+		entry := parsedFile{size: info.Size(), modTime: info.ModTime(), conv: conv}
+		if next.digest != nil {
+			entry.codex = &next
+		}
 		ParseCacheMu.Lock()
-		ParseCache[path] = parsedFile{info.Size(), info.ModTime(), conv}
+		// Do not let a slower scan supersede another reader's newer snapshot.
+		if cur, present := ParseCache[path]; present == ok && cur == cached {
+			ParseCache[path] = entry
+		}
 		ParseCacheMu.Unlock()
 	}
 	return conv, err
@@ -2396,22 +2404,79 @@ type codexUsage struct {
 }
 
 func parseCodexUncached(path string, info os.FileInfo) (*Conversation, error) {
-	return visibleCodex(scanCodexRollout(path, info))
+	return visibleCodex(scanCodexRollout(path, info, parsedFile{}, nil))
 }
 
-func scanCodexRollout(path string, info os.FileInfo) (*Conversation, error) {
+// The parser can only resume at a line boundary. A Codex resume may
+// rewrite old records even when the same file has grown. Verify the entire
+// prefix before reusing it. A sequential checksum costs far less than
+// decoding gigabytes of earlier tool results on every live refresh.
+type codexCheckpoint struct {
+	digest   []byte
+	meta     codexMeta
+	previous *codexUsage
+	asks     codexAsks
+	inputs   codexInputPairs
+}
+
+// No mutation of a conversation already handed out to a reader. Most
+// records are append-only. One exception is an input whose paired event
+// retroactively records its other timestamp.
+func (p parsedFile) resumeCodex() (*Conversation, codexCheckpoint) {
+	c := *p.conv
+	c.Messages = slices.Clip(c.Messages)
+	c.Tools = slices.Clip(c.Tools)
+	c.outputs = slices.Clip(c.outputs)
+	c.Asks = slices.Clip(c.Asks)
+	c.codexInputs = slices.Clone(c.codexInputs)
+	state := *p.codex
+	state.asks = maps.Clone(state.asks)
+	state.inputs = maps.Clone(state.inputs)
+	for key, pair := range state.inputs {
+		pair.pending = slices.Clip(pair.pending)
+		state.inputs[key] = pair
+	}
+	return &c, state
+}
+
+func scanCodexRollout(path string, info os.FileInfo, cached parsedFile, save *codexCheckpoint) (*Conversation, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	conv := &Conversation{Kind: KindCodex, FilePath: path, Size: info.Size(), codexInputs: []codexInput{}}
-	var meta codexMeta
-	var previous *codexUsage
-	asks := codexAsks{} // codexasks.go: question calls by id
-	inputs := codexInputPairs{}
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 1<<20), 64<<20)
+
+	var prev *Conversation
+	conv := &Conversation{Kind: KindCodex, FilePath: path, codexInputs: []codexInput{}}
+	state := codexCheckpoint{asks: codexAsks{}, inputs: codexInputPairs{}}
+	h := sha256.New()
+	var off int64
+	if cached.codex != nil && cached.conv != nil && cached.size < info.Size() {
+		if _, err := io.CopyN(h, f, cached.size); err != nil {
+			return nil, err
+		}
+		if bytes.Equal(h.Sum(nil), cached.codex.digest) {
+			prev = cached.conv
+			conv, state = cached.resumeCodex()
+			off = cached.size
+		} else {
+			h.Reset()
+			if _, err := f.Seek(0, io.SeekStart); err != nil {
+				return nil, err
+			}
+		}
+	}
+	conv.Size = info.Size()
+	meta, previous, asks, inputs := state.meta, state.previous, state.asks, state.inputs
+	// Read precisely the size we observed. Bytes written during the scan
+	// belong to the next pass and must not be counted twice.
+	r := &io.LimitedReader{R: f, N: info.Size() - off}
+	var records io.Reader = r
+	if save != nil {
+		records = io.TeeReader(r, h)
+	}
+	sc := bufio.NewScanner(records)
+	sc.Buffer(make([]byte, min(128<<10, max(4096, r.N))), 64<<20)
 	m := markOf(conv)
 	for sc.Scan() {
 		cleanSince(conv, m) // ingest.go: the previous record's additions
@@ -2537,12 +2602,24 @@ func scanCodexRollout(path string, info os.FileInfo) (*Conversation, error) {
 	if err := sc.Err(); err != nil {
 		return nil, fmt.Errorf("reading %s: %w", path, err)
 	}
+	if r.N != 0 {
+		return nil, fmt.Errorf("reading %s: %w", path, io.ErrUnexpectedEOF)
+	}
 	if conv.SessionID == "" || len(conv.Messages) == 0 && len(conv.codexInputs) == 0 {
 		return nil, nil
+	}
+	// A last line caught mid-write or valid JSON without its terminator
+	// must be read from scratch next time, even if it was displayable.
+	if save != nil {
+		var end [1]byte
+		if _, e := f.ReadAt(end[:], conv.Size-1); e == nil && end[0] == '\n' {
+			*save = codexCheckpoint{digest: h.Sum(nil), meta: meta, previous: previous, asks: asks, inputs: inputs}
+		}
 	}
 	if len(conv.Messages) == 0 {
 		return conv, nil
 	}
+	conv.IsCustomTitle = false
 	if name := CodexLaunchName(meta); name != "" {
 		conv.Title, conv.IsCustomTitle = name, true
 	} else {
@@ -2551,7 +2628,11 @@ func scanCodexRollout(path string, info os.FileInfo) (*Conversation, error) {
 	cleanSince(conv, m) // the last record's additions, and the title
 	conv.ParsedBytes = conv.Size
 	FinishParse(conv)
-	conv.SearchLower = SearchLowerOf(*conv)
+	if prev != nil {
+		conv.SearchLower = appendedSearchText(prev, conv)
+	} else {
+		conv.SearchLower = SearchLowerOf(*conv)
+	}
 	return conv, nil
 }
 

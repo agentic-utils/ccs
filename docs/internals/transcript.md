@@ -15,6 +15,10 @@ read_before: changing internal/transcript/, or anything read from a transcript
     - `read_session` keeps it through `PeerPartsForModel`
 - Its `TestMain` points the `state` paths and `CodexHome` at a temp folder
 
+## Live Codex conversations
+
+When a rollout grows, `parseCodexWithInputs` checks the entire previous byte prefix against the saved digest. Only an exact match at a complete line boundary lets the reader reuse the messages and decode just the new records. It still reads the old bytes. A rewrite, shorter file or unfinished last line needs a fresh parse. Each reader keeps its own question and input pairing state so later answers and delivery receipts cannot change a displayed snapshot. The cache retains the last usage report for deduplication across reads.
+
 ## First load, recent first
 
 - With Codex or agy history alone, a missing Claude projects folder is optional. Once seen, its path hash marks a file beside the settings so a later disappearance fails the scan even after a restart. A dangling projects symlink always fails.

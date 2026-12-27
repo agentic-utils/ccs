@@ -183,7 +183,8 @@ func (sc *prScreen) webEditing() bool {
 	return sc.filtering
 }
 
-func (m model) noteWebTyping(w webKeyMsg, before string, opening bool) {
+func (m *model) noteWebTyping(w webKeyMsg, before string, opening bool) {
+	m.noteFormTyping(w, before)
 	sc := m.prScr
 	if sc == nil {
 		return
@@ -251,6 +252,9 @@ func (m model) webKeyMatches(msg webKeyMsg) bool {
 	}
 	current := m.webFocus()
 	if msg.focus != current {
+		if m.hasWebForm() {
+			return m.formContinues(msg, current)
+		}
 		if m.paletteOpen {
 			return webPaletteEdit(msg, current)
 		}
@@ -345,6 +349,9 @@ func (m model) webFocus() string {
 		fmt.Fprintf(h, " ask %p %q %q", q, q.url, q.text)
 	}
 	focus := fmt.Sprintf("%x", h.Sum(nil)[:16])
+	if m.hasWebForm() {
+		return m.webFormFocus(focus)
+	}
 	if m.paletteOpen {
 		return m.webPaletteFocus(focus)
 	}

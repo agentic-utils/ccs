@@ -162,6 +162,8 @@ type model struct {
 	renameInput     textinput.Model
 	launchStep      int // ^X N: 1 choosing the agent, 2 typing the new session's name, 3 its brief
 	launchInput     textinput.Model
+	formRevision    uint64 // launch or decision correction edited, retried or reopened
+	formTyping      webTyping
 	launchName      string                        // the name typed at step 2
 	launchAgents    []launchAgent                 // ^X N's agents: those on PATH when it opened
 	launchAgentIdx  int                           // the one chosen, in launchAgents
@@ -2198,6 +2200,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		beforeFocus := ""
 		if m.prScr != nil {
 			beforeFocus = m.webFocus()
+		} else if m.hasWebForm() {
+			beforeFocus = m.webListFocus()
 		}
 		opening := m.prScr != nil && m.prScr.review == nil && !m.prScr.filtering
 		// A long prompt can fit on the terminal and need pages in the
@@ -3382,6 +3386,12 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyMsg:
+		if m.hasWebForm() {
+			m.formRevision++
+			if !m.fromPage {
+				m.formTyping = webTyping{}
+			}
+		}
 		if m.chordOff {
 			// A dropped prefix still owns the next key. In particular
 			// the second half of ^X ^C must never become a bare quit.
@@ -3819,6 +3829,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			m.launchAgentIdx = agentIndex(m.launchAgents, m.launchAgent)
+			m.formRevision++
+			m.formTyping = webTyping{}
 			m.launchStep, m.errorMsg = 1, ""
 			if len(m.launchAgents) == 1 { // nothing to choose
 				m.launchStep = 2

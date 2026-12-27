@@ -94,9 +94,10 @@ read_before: changing how a permission prompt or question is held, drawn or answ
       - (a) `previewView`, `scrollPreview`, `mn.prevTop` for the option in `prevAt`, which `notePreview` resets to the top whenever the highlighted option or question changes
   - (4) the question, descriptions, notes and the review wrap at `proseWidth` (100) in a wider box, which stays as wide as the pane
     - `descLines` then allows more lines in proportion, so a description shows as many words as the full width would
-    - option labels stay one line, cut at the box's width
+    - the highlighted option wraps to show its full label. Other labels stay on one line
 - `read_session` shows each option's preview (`AskOption.Preview`, `AskQuestion.Text`) and ccs serve's page under its option, and one hint row (`paneHintsFit`: only the keys that work at that step, ↑↓ dropped first when narrow)
 - `heldSplit` keeps the footer (what Enter sends, a permission prompt's open No box, the hint row, the outcome note) on screen while the body scrolls (`cursorWindow` follows ❯, the header line and the question (`questionRows`) staying above, as much of it as leaves the options `cursorRoom` rows; `reviewWindow` the review).
+- PgUp and PgDn page a long prompt and its choices when no editor, scrolling preview or review has those keys. The header stays visible. Esc or an answer key returns to the choices without sending. Permission rules wrap through their destination.
 - An answer's outcome note (`heldNoteFor`) shows only while its session is selected.
 - What a key on the menu got wrong (`setMenuNote`, "Other… is empty") goes with the next key, and shows only on the prompt, question and row it was said of (`heldNoteAt`, `menuPlace`).
 - The needs-you screen's hint row names Enter as the pane does (`needsSessionHints`).

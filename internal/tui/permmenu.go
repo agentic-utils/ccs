@@ -15,7 +15,6 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/mcp"
 )
@@ -111,18 +110,7 @@ func (m *model) permSend(h mcp.HeldPrompt, name, choice, note string) tea.Cmd {
 func (m model) permLines(h mcp.HeldPrompt, width int, active bool) []string {
 	mn := mn(m, h)
 	width = max(width, 20)
-	rows := permRows(h)
-	cur := min(max(mn.cursor, 0), len(rows)-1)
-	lines := []string{paneHeader("\033[1;"+amber+"m"+h.Tool+"\033[0m \033[90m· permission\033[0m", width)}
-	lines = append(lines, wrapIndent("", "\033[1m", h.Summary, width)...)
-	lines = append(lines, "", "Do you want to proceed?")
-	for i, r := range rows {
-		lead := "  "
-		if i == cur && mn.editing == boxNone {
-			lead = "\033[1;" + amber + "m❯\033[0m "
-		}
-		lines = append(lines, ansi.Truncate(fmt.Sprintf("%s%d. %s", lead, i+1, r.Label), width, "…"))
-	}
+	lines, _, deny := permBody(h, width, mn)
 	if mn.editing != boxNone {
 		lines = append(append(lines, ""), menuBoxLines(mn, width)...)
 		return append(lines, paneHintsFit(width, keyEnter, "send no", keyEsc, "cancel"))
@@ -131,8 +119,33 @@ func (m model) permLines(h mcp.HeldPrompt, width int, active bool) []string {
 		return lines
 	}
 	send := "send"
-	if rows[cur].Choice == "deny" {
+	if deny {
 		send = "no, with a note"
 	}
+	if len(lines)+2 > m.heldRoom() {
+		return append(lines, "", paneHintsFit(width, "pgup/dn", "read", keyEnter, send, keyEsc, "list"))
+	}
 	return append(lines, "", paneHintsFit(width, "↑↓", "move", keyEnter, send, "a", "yes", "d", "no", keyEsc, "list"))
+}
+
+// permBody keeps the whole rule, including the destination at the end of
+// a persistent permission. Return the last row of the highlighted choice.
+func permBody(h mcp.HeldPrompt, width int, mn *heldMenu) ([]string, int, bool) {
+	rows := permRows(h)
+	cur := min(max(mn.cursor, 0), len(rows)-1)
+	end := -1
+	lines := []string{paneHeader("\033[1;"+amber+"m"+h.Tool+"\033[0m \033[90m· permission\033[0m", width)}
+	lines = append(lines, wrapIndent("", "\033[1m", h.Summary, width)...)
+	lines = append(lines, "", "Do you want to proceed?")
+	for i, r := range rows {
+		lead := "  "
+		if i == cur && mn.editing == boxNone {
+			lead = "\033[1;" + amber + "m❯\033[0m "
+		}
+		lines = append(lines, wrapIndent(fmt.Sprintf("%s%d. ", lead, i+1), "", r.Label, width)...)
+		if i == cur {
+			end = len(lines) - 1
+		}
+	}
+	return lines, end, rows[cur].Choice == "deny"
 }

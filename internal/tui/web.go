@@ -64,7 +64,7 @@ var webIndex = template.Must(template.New("index").Parse(webIndexHTML))
 // webProto is the event stream's protocol: raise it whenever what /events
 // sends, or what the page posts, changes meaning, so a page from before is
 // told to reload rather than misread it.
-const webProto = 4
+const webProto = 5
 
 // webBuild names this ccs's page: its version, protocol and the page's own
 // files. A page sends the build it was loaded with (b on /events, the
@@ -523,6 +523,7 @@ type webSnap struct {
 	bottom   []string // the status line, a held question or a ! command's output
 	box      bool     // the message box is there (a live session, nothing hiding it)
 	question string
+	promptPg bool   // a held prompt takes the page keys instead of the transcript
 	boxFocus bool   // ccs's box has the keys: typing on the page belongs in the page's box
 	boxText  string // what the TUI's message box holds (an image's [Image #N] lands here)
 	live     bool
@@ -647,6 +648,7 @@ func (m model) webSessionSnap(s *webSnap) {
 		s.live = m.selectedLive()
 		if m.selectedLive() && !m.listOnly() && m.width > 0 {
 			s.question = m.webQuestion()
+			s.promptPg = m.heldPaging()
 			s.bottom = m.webBottom()
 			s.box = !m.boxHidden()
 			s.boxFocus = s.box && m.chatFocus
@@ -1030,6 +1032,7 @@ type webPage struct {
 	Bottom   []string  `json:"bottom"`
 	Box      bool      `json:"box"`
 	Question string    `json:"question,omitempty"`
+	PromptPg bool      `json:"promptPg,omitempty"`
 	BoxFocus bool      `json:"boxFocus"`
 	BoxText  string    `json:"boxText"`
 	Live     bool      `json:"live"`
@@ -1148,6 +1151,7 @@ func (s *webServer) page(snap *webSnap, cols, bodyLines int, sent *webBodySent) 
 		s.prevMu.Unlock()
 	}
 	p.Bottom = ansiLines(snap.bottom)
+	p.PromptPg = snap.promptPg
 	p.Modal = ansiLines(snap.modal)
 	for _, k := range snap.keys {
 		p.Keys = append(p.Keys, webKeyH{Key: k[0], What: k[1], Press: webPresses(k[0])})

@@ -304,7 +304,7 @@ func TestQuestionStaysAboveTheOptions(t *testing.T) {
 		body = append(body, "question")
 	}
 	body = append(body, "", "  1. a", "\033[1;"+amber+"m❯\033[0m 2. b", "  3. c")
-	got := strings.Join(cursorWindow(body, 10, 9, -1), "\n")
+	got := strings.Join(cursorWindow(body, 10, 9, -1, false), "\n")
 	if !strings.HasPrefix(got, "header\nquestion\nquestion\n") || !strings.Contains(got, "❯") {
 		t.Errorf("a long question gives way to the options:\n%s", got)
 	}

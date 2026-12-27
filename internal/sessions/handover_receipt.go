@@ -51,10 +51,20 @@ func (p HandoverParent) deliver(child, id, text string, wait time.Duration) erro
 	if err := CodexQueue(p.ID, message); err != nil {
 		return err
 	}
+	unconfirmed := func(reason string) error {
+		return fmt.Errorf("receipt by %s unconfirmed (%s). The handover may still arrive. Retrying can send a duplicate", p.Name, reason)
+	}
 	for time.Now().Before(deadline) {
 		info, err := os.Stat(path)
-		if err != nil || !os.SameFile(initial, info) || info.Size() < offset || info.Size()-initial.Size() > 16<<20 {
-			break
+		switch {
+		case err != nil:
+			return unconfirmed("parent rollout unavailable")
+		case !os.SameFile(initial, info):
+			return unconfirmed("parent rollout replaced")
+		case info.Size() < offset:
+			return unconfirmed("parent rollout truncated")
+		case info.Size()-initial.Size() > 16<<20:
+			return unconfirmed("parent rollout grew beyond the 16 MiB check limit")
 		}
 		if info.Size() > offset {
 			r := bufio.NewReader(io.NewSectionReader(f, offset, info.Size()-offset))
@@ -64,11 +74,16 @@ func (p HandoverParent) deliver(child, id, text string, wait time.Duration) erro
 					break
 				}
 				if err != nil {
-					return err
+					return unconfirmed("cannot read parent rollout")
 				}
 				offset += int64(len(line))
-				if handoverReceipt(line, message) && valid() && time.Now().Before(deadline) {
-					return p.verifyQueue(child, id)
+				if handoverReceipt(line, message) {
+					if !valid() {
+						return unconfirmed("parent rollout changed")
+					}
+					if time.Now().Before(deadline) {
+						return p.verifyQueue(child, id)
+					}
 				}
 			}
 		}
@@ -77,7 +92,7 @@ func (p HandoverParent) deliver(child, id, text string, wait time.Duration) erro
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
-	return fmt.Errorf("receipt by %s unconfirmed; the handover may still arrive", p.Name)
+	return unconfirmed("timed out")
 }
 
 // Some Codex CLIs record the input as a user response item without a

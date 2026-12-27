@@ -29,6 +29,7 @@ read_before: changing ccs close, close_session, ^X K, ^X W or a handover
 - `SkipTurn` (the TUI's answer right after a held turn) stops at once and still hands over.
 - A session no notice can reach (`graceful.noNotice`: no session file (Codex, agy), no socket, a failed send; `errNoNotice` via `noNoticeErr`) gets no turn: its todos are checked, then it's stopped and handed over as above.
 - `RequireParent` (`CloseHandover`: `--handover`, ^X W) refuses without a running parent and when the notice can't be sent.
+- Early replies from `close_session` explain that a Codex parent must record the handover. A timeout or a change to the parent transcript leaves delivery unconfirmed. Check the activity log before retrying because the original may still arrive.
 - `TellSession` sends any running Claude session an automatic notice (close_session tells its caller of a held close through `tellCaller`).
 - `ccs close [--force] [--todos move|leave] [--timeout 2m] [--handover] <name>` (`RunClose`; `--graceful` is the default, kept).
 - Restart (^X R) doesn't hand over: it resumes the same conversation, which keeps its todos, claims and children.

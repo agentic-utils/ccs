@@ -85,7 +85,7 @@ type model struct {
 
 	hist      selHistory      // the sessions selected, for Alt+←/→ (history.go)
 	undos     []undoStep      // what ^Z can take back, oldest first (history.go)
-	undoID    int             // the last id beginUndoable gave
+	undoID    int             // the last id didUndoable gave
 	undoMoved time.Time       // when a failure last changed what ^Z means
 	restoring map[string]bool // bin directory to whether ^Z started the restore
 

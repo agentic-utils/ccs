@@ -149,9 +149,8 @@ var undoSettle = time.Second
 // failUndoable, one of which must follow.
 func (m *model) beginUndoable(doing string) int {
 	m.didUndoable(doing, nil)
-	m.undoID++
 	u := &m.undos[len(m.undos)-1]
-	u.id, u.busy = m.undoID, true
+	u.busy = true
 	return u.id
 }
 
@@ -189,7 +188,8 @@ func (m *model) failUndoable(id int) (wanted bool) {
 
 // didUndoable notes a change that ^Z can take back.
 func (m *model) didUndoable(what string, undo func(m *model) tea.Cmd) {
-	m.undos = append(slices.Clone(m.undos), undoStep{what: what, at: time.Now(), undo: undo})
+	m.undoID++
+	m.undos = append(slices.Clone(m.undos), undoStep{id: m.undoID, what: what, at: time.Now(), undo: undo})
 	if n := len(m.undos); n > undoMax {
 		m.undos = m.undos[n-undoMax:]
 	}
@@ -217,6 +217,15 @@ func (m model) undoNext() int {
 		}
 	}
 	return -1
+}
+
+// A browser's ^Z must refer to the same change, even when two actions
+// have identical labels. A busy change keeps its ID until it settles.
+func (m model) undoTarget() int {
+	if i := m.undoNext(); i >= 0 {
+		return m.undos[i].id
+	}
+	return 0
 }
 
 // undoHint is what ^Z would do now, for the header; "" when nothing.

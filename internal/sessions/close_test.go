@@ -277,3 +277,68 @@ func TestRestartStopsNothingOnceThePIDRunsAnotherSession(t *testing.T) {
 		t.Errorf("restart of a pid that now runs another session: %v, signalled %d", err, g.signalled)
 	}
 }
+
+func TestCloseChecksChosenProcess(t *testing.T) {
+	for _, mode := range []string{"different pid", "reused pid", "at force", "at stop", "after notice", "todo answer", "unknown now", "same"} {
+		t.Run(mode, func(t *testing.T) {
+			g := newGracefulFixture(t)
+			t.Cleanup(func() {
+				if g.signalled == 0 {
+					g.exit()
+				}
+			})
+			original := time.Now().UTC().Truncate(time.Second)
+			current := original
+			was := proc.ProcessStartTimes
+			t.Cleanup(func() { proc.ProcessStartTimes = was })
+			proc.ProcessStartTimes = func(map[string]int) map[int]time.Time { return map[int]time.Time{g.pid: current} }
+			o := CloseOpts{ID: g.id, Process: CloseProcess{PID: g.pid, Start: original.Format(time.ANSIC)}, Timeout: 500 * time.Millisecond}
+			changed := original.Add(time.Hour)
+			switch mode {
+			case "different pid":
+				o.Process.PID++
+			case "reused pid":
+				current = changed
+			case "unknown now":
+				current = time.Time{}
+			case "at force":
+				o.Force = true
+			case "todo answer":
+				o.Todos = TodosLeave
+				o.SkipTurn = true
+			}
+			notices := 0
+			SendCloseNotice = func(pid int, f SessionFile, text string) error {
+				notices++
+				g.say("user", "<cross-session-message from-name=\"ccs close\">\n"+CloseNote+text+"\n</cross-session-message>")
+				g.say("assistant", "Done")
+				g.setStatus("idle", time.Now().Add(time.Second))
+				if mode == "after notice" {
+					current = changed
+				}
+				return nil
+			}
+			ttyCalls := 0
+			proc.TTYOf = func(int) string {
+				ttyCalls++
+				if mode == "at force" || mode == "todo answer" || mode == "at stop" && ttyCalls == 2 {
+					current = changed
+				}
+				return "/dev/ttys050"
+			}
+			_, err := Close("worker", o)
+			if mode == "same" {
+				if err != nil || g.signalled != 1 || notices != 1 {
+					t.Fatalf("valid close err=%v signals=%d notices=%d", err, g.signalled, notices)
+				}
+				return
+			}
+			if err == nil || g.signalled != 0 || len(g.tabs) != 0 {
+				t.Errorf("replacement reached err=%v signals=%d tabs=%v", err, g.signalled, g.tabs)
+			}
+			if (mode == "different pid" || mode == "reused pid" || mode == "unknown now") && notices != 0 {
+				t.Error("notice reached replacement")
+			}
+		})
+	}
+}

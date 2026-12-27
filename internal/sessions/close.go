@@ -173,13 +173,14 @@ type graceful struct {
 // closeGraceful is CloseGracefullyNotifyID with the notice's text from
 // notice, given the notice's mark.
 func closeGraceful(name, id string, timeout time.Duration, onSent func(pid int), notice func(ref string) string) (string, graceful, error) {
-	return closeGracefulHold(name, id, timeout, onSent, notice, nil)
+	return closeGracefulHold(name, CloseOpts{ID: id, Timeout: timeout, OnSent: onSent}, notice, nil)
 }
 
 // closeGracefulHold is closeGraceful asking hold, once the wait has ended
 // and just before the stop, whether to keep the session running: a non-nil
 // error leaves it running and is returned (Close's open todos).
-func closeGracefulHold(name, id string, timeout time.Duration, onSent func(pid int), notice func(ref string) string, hold func(g graceful) error) (string, graceful, error) {
+func closeGracefulHold(name string, o CloseOpts, notice func(ref string) string, hold func(g graceful) error) (string, graceful, error) {
+	id, timeout, onSent := o.ID, o.Timeout, o.OnSent
 	var g graceful
 	if timeout <= 0 {
 		timeout = GracefulTimeout
@@ -196,6 +197,9 @@ func closeGracefulHold(name, id string, timeout time.Duration, onSent func(pid i
 		return "", g, fmt.Errorf("%d running sessions are named %s (pids %v): close one by hand", len(pids), name, pids)
 	}
 	pid := pids[0]
+	if err := o.Process.check(pid); err != nil {
+		return "", g, err
+	}
 	plain := fmt.Sprintf("nothing was stopped; ccs close %s stops it at once", name)
 	f, err := ReadSessionFile(pid)
 	if err != nil || f.SessionID == "" {
@@ -227,6 +231,9 @@ func closeGracefulHold(name, id string, timeout time.Duration, onSent func(pid i
 	var b [4]byte
 	rand.Read(b[:])
 	ref := hex.EncodeToString(b[:])
+	if err := o.Process.check(pid); err != nil {
+		return "", g, err
+	}
 	sent := time.Now()
 	if err := SendCloseNotice(pid, f, notice(ref)); err != nil {
 		g.noNotice = true
@@ -298,7 +305,7 @@ func closeGracefulHold(name, id string, timeout time.Duration, onSent func(pid i
 			return "", g, err
 		}
 	}
-	msg, err := CloseSession(name, pid, f.SessionID)
+	msg, err := CloseChecked(name, pid, f.SessionID, func() error { return o.Process.check(pid) })
 	if err != nil {
 		return "", g, fmt.Errorf("%s: %s; then %v", name, how, err)
 	}

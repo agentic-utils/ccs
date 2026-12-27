@@ -31,6 +31,7 @@ read_before: changing ccs close, close_session, ^X K, ^X W or a handover
 - with no parent it only reports open todos.
 - `Force` stops at once (`CloseByNameID`), no turn and no handover, still held by unanswered open todos
 - `SkipTurn` (the TUI's answer right after a held turn) stops at once and still hands over.
+- Close and handover questions remember the selected process and its start when known. A resume invalidates the answer, including the later open-todos choice. The worker verifies the process again before a notice and at the final stop. A background stop remembers its job ID.
 - A session no notice can reach (`graceful.noNotice`: no session file (Codex, agy), no socket, a failed send; `errNoNotice` via `noNoticeErr`) gets no turn: its todos are checked, then it's stopped and handed over as above.
 - `RequireParent` (`CloseHandover`: `--handover`, ^X W) refuses without a running parent and when the notice can't be sent.
 - Early replies from `close_session` explain that a Codex parent must record the handover. A timeout or a change to the parent transcript leaves delivery unconfirmed. Check the activity log before retrying because the original may still arrive.

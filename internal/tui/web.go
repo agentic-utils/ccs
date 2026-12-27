@@ -676,7 +676,7 @@ func (m model) webSessionSnap(s *webSnap) {
 // the session list and in Needs You. A key sent before one appeared,
 // or before its destination changed, must never answer it.
 func (m model) webCloseFocus(h io.Writer) {
-	fmt.Fprintf(h, " close %q %q %q %p %p", m.confirmStop, m.confirmHandover, m.handoverTo, m.confirmSwitch, m.askTodos)
+	fmt.Fprintf(h, " close %q %q %q %p %p %p", m.confirmStop, m.confirmHandover, m.handoverTo, m.confirmSwitch, m.askTodos, m.closeSelection)
 	if q := m.confirmSwitch; q != nil {
 		fmt.Fprintf(h, " switch %d %t", q.idx, q.force)
 	}

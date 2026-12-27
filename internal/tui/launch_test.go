@@ -136,7 +136,7 @@ func TestLaunchAndCloseFromTheList(t *testing.T) {
 	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("f")})
 	res, _ = m.Update(cmd())
 	m = res.(model)
-	if o := calls[2]; !o.Force || m.askTodos == nil || !m.askTodos.force {
+	if o := calls[2]; !o.Force || m.askTodos == nil || !m.askTodos.opts.Force {
 		t.Fatalf("f forces, still asking about open todos: %+v %+v", o, m.askTodos)
 	}
 	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("l")})

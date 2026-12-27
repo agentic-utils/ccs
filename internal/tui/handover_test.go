@@ -4,7 +4,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -16,8 +15,8 @@ import (
 // first, naming the parent, and only y hands it over (by name and session
 // id). Esc cancels.
 func TestHandoverFromTheList(t *testing.T) {
-	oldP, oldH := handoverParent, closeHandover
-	t.Cleanup(func() { handoverParent, closeHandover = oldP, oldH })
+	oldP, oldH := handoverParent, closeGrace
+	t.Cleanup(func() { handoverParent, closeGrace = oldP, oldH })
 	parent := ""
 	handoverParent = func(name string) (string, error) {
 		if parent == "" {
@@ -27,8 +26,11 @@ func TestHandoverFromTheList(t *testing.T) {
 	}
 	type call struct{ name, id string }
 	var got []call
-	closeHandover = func(name, id string, _ time.Duration, _ func(int)) (string, error) {
-		got = append(got, call{name, id})
+	closeGrace = func(name string, o sessions.CloseOpts) (string, error) {
+		if !o.RequireParent || o.Process.PID != 999999 {
+			t.Fatalf("missing handover target: %+v", o)
+		}
+		got = append(got, call{name, o.ID})
 		return "closed " + name + " (pid 41, /dev/ttys009; its tab closed itself)\nhanded over to lead", nil
 	}
 	m := initialModel(buildItems([]transcript.Conversation{{SessionID: "s1", Title: "one", LastTimestamp: "2026-11-03T10:00:00Z"}}), "", nil)

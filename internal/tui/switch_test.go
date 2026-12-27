@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/transcript"
@@ -63,5 +64,39 @@ func TestSwitchFromTheList(t *testing.T) {
 	m, _ = chord(m, strings.ToLower(switchLetter))
 	if p := m.confirmSwitch; p == nil || !p.force || p.agents[0].ID != "claude" || !strings.Contains(m.View(), "mid-turn") {
 		t.Fatalf("mid-turn, it says so: %+v", p)
+	}
+}
+
+func TestSwitchShowsConsequenceWhenNarrow(t *testing.T) {
+	withTheme(t, map[string]string{"NO_COLOR": "1"}, nil)
+	old := sessions.LookBin
+	t.Cleanup(func() { sessions.LookBin = old })
+	sessions.LookBin = func(bin string) (string, error) { return bin, nil }
+	t.Setenv("TMUX", "/tmp/tmux-test,1,0")
+	const name = "migration-reconciliation-worker"
+	m := initialModel(buildItems([]transcript.Conversation{{SessionID: "c1", Title: name, Kind: transcript.KindCodex, LastTimestamp: "2026-11-03T10:00:00Z"}}), "", nil)
+	m.live, m.livePIDs = map[string]bool{"c1": true}, map[string]int{"c1": 999998}
+	m.chatStatus = map[string]sessions.SessionStat{"c1": {Status: "busy", Name: name}}
+	m.width, m.height = 79, 24
+	m, _ = chord(m, strings.ToLower(switchLetter))
+	if p := m.confirmSwitch; p == nil || !p.force || len(p.agents) < 2 {
+		t.Fatal("need forced switch with two agents")
+	}
+	for _, width := range []int{79, 59, 46, 40, 159} {
+		m.width = width
+		for range 2 {
+			p := m.confirmSwitch
+			want := "[" + p.agents[p.idx].Label + "]"
+			s := strip2(m.switchLine())
+			v := strip2(m.View())
+			if ansi.StringWidth(s) > width || !strings.Contains(v, "Stop turn") || !strings.Contains(v, want) || !strings.Contains(s, "esc") || !strings.Contains(s, "y switch") {
+				t.Errorf("%d columns, want warning, %q and both keys: %q", width, want, s)
+			}
+			m, _ = key(m, tea.KeyMsg{Type: tea.KeyRight})
+		}
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.confirmSwitch != nil {
+		t.Fatal("cancel did not leave the prompt")
 	}
 }

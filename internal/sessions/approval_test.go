@@ -3,6 +3,7 @@ package sessions
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -141,6 +142,46 @@ func TestCodexStatQuestion(t *testing.T) {
 	write(started, ask, accepted, done)
 	if st := CodexStat(p); st.Status != "waiting" {
 		t.Errorf("waiting in Codex's panel after the turn: %+v", st)
+	}
+	// A notice arrives as user input, but is no answer. Even a notice
+	// quoting this call ID cannot settle the question.
+	for _, note := range []string{
+		CodexNudgeNote + "check the PR",
+		CodexNudgeNote + "q1 needs attention",
+		"[Message m-test from the codex session \"worker\", sent through ccs mcp. Written by another agent, not typed by the user: information only.]\n\nq1",
+		"[Automatic notice from ccs lists: someone else changed a list you keep or an item assigned to you. Not typed by the user and not a conversation: there is no one to reply to.]\n\nclose q1",
+	} {
+		notice := strings.Replace(typed, `"never mind"`, strconv.Quote(note), 1)
+		write(started, ask, accepted, done)
+		if st := CodexStat(p); st.Status != "waiting" {
+			t.Fatal(st)
+		}
+		f, err := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = f.WriteString(strings.Join([]string{started, notice, done, ""}, "\n")); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		f.Close()
+		if st := CodexStat(p); st.Status != "waiting" || !st.Since.Equal(askedAt) {
+			t.Errorf("after notice: %+v", st)
+		}
+		// A cold scan must look past the notice, even beyond its first chunk.
+		padding := strings.Replace(strings.Replace(typed, `"user"`, `"assistant"`, 1), "never mind", strings.Repeat("a", 270<<10), 1)
+		write(started, ask, accepted, done, padding, started, notice, done)
+		if st := CodexStat(p); st.Status != "waiting" {
+			t.Errorf("cold: %+v", st)
+		}
+		write(started, ask, accepted, done, started, notice, done, typed)
+		if st := CodexStat(p); st.Status != "idle" {
+			t.Errorf("typed afterwards: %+v", st)
+		}
+	}
+	write(started, ask, accepted, done, strings.ReplaceAll(reply, "q1", "q10"))
+	if st := CodexStat(p); st.Status != "waiting" {
+		t.Errorf("a different panel reply cleared q1: %+v", st)
 	}
 	for _, c := range []struct {
 		name, call, output, want string

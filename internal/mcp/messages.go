@@ -384,7 +384,7 @@ func recordPush(id, how string, uncertain bool, wire string) error {
 			m.Pushing = false
 			m.Pushed = how
 			m.QueueUncertain = uncertain
-			if how == "codex queue" {
+			if how == "codex queue" || uncertain {
 				m.QueueDigest = transcript.CodexInputDigest(wire)
 			}
 			found = true
@@ -412,6 +412,7 @@ func keepNotice(sender, id, name, kind, text string) error {
 
 func init() {
 	sessions.CheckInbox = checkInbox
+	github.CodexNotice = queuePRNotice
 	github.AgyInbox = func(id, name, sender, text string) error {
 		return keepNotice(sender, id, name, transcript.KindAgy, text)
 	}
@@ -432,12 +433,12 @@ func checkInbox(id string) error {
 		if m.To.ID != id || !m.Read.IsZero() || time.Since(m.At) >= msgKeep {
 			continue
 		}
-		if m.Pushed == "" {
+		if m.Pushed == "" && (!m.QueueUncertain || len(m.QueueDigest) == 0) {
 			return errors.New("unread inbox message, let the session call read_messages before closing it")
 		}
 		// Older senders did not save the wire fingerprint. Keep their
 		// previous behaviour instead of stranding every upgraded thread.
-		if m.Pushed != "codex queue" || len(m.QueueDigest) == 0 {
+		if (m.Pushed != "codex queue" && !m.QueueUncertain) || len(m.QueueDigest) == 0 {
 			continue
 		}
 		if rollout == nil {

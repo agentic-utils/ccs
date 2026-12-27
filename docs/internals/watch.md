@@ -169,6 +169,7 @@ read_before: changing the PR watcher, its events, streams, nudges or launchd age
 - `github.SendNudge` checks the pid still runs that session (`sessions.ReadSessionFile`), then `sessions.SendEnvelope` with `github.nudgeSender` (`ccs watch`) and `github.NudgeNote` (an automatic notice, not the user: never `ccsSender`/`transcript.CcsNote`) and no return address, since the watcher serves no receipts
 - no typing fallback.
 - A Codex owner gets it through `codex queue`
+- Codex PR events, claim transfers, actions and nudges keep an inbox entry from dispatch through confirmation. Check for the exact input or an explicit inbox read before closing the recipient. A definite rejection releases the hold and leaves retries to the sender.
 - an agy owner, which nothing reaches without typing, gets it in its `read_messages` inbox through `github.AgyInbox` (`agyInbox`; set by `internal/mcp`'s `init` to `keepNotice`, which appends an unpushed message from `ccs watch` to messages.json; nil in `internal/github`'s tests is an error), as do claim notices (`SendClaimNotice`, from `ccs claim`).
 - ccs never types a notice into agy A failure emits `nudge_failed`, is logged and isn't recorded, so the next pass tries again
 - a success emits `nudged`.

@@ -38,7 +38,7 @@ const (
 // inbox. Stubbed in tests.
 var SendClaimNotice = func(c PRClaim, text string) error {
 	if c.Kind == transcript.KindCodex {
-		return sessions.CodexQueue(c.Thread, claimQueueNote+text)
+		return CodexNotice(c.Thread, c.Name, claimSender, claimQueueNote+text)
 	}
 	if c.Kind == transcript.KindAgy {
 		return agyInbox(c, claimSender, ClaimNote+text)

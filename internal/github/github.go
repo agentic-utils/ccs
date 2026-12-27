@@ -4705,6 +4705,12 @@ const (
 	NudgeNote   = "[Automatic status notice from ccs watch, the user's PR watcher. Not typed by the user and not from another Claude session: there is no one to reply to.]\n\n"
 )
 
+// CodexNotice is wired to the inbox by mcp so an accepted PR
+// notification keeps the target session open until delivery.
+var CodexNotice = func(id, name, sender, text string) error {
+	return sessions.CodexQueue(id, text)
+}
+
 // AgyInbox keeps an automatic notice in an agy session's ccs mcp inbox
 // (messages.json beside the settings), where the session finds it with
 // read_messages, as it finds what send_message sends it: agy has no way in
@@ -4758,7 +4764,7 @@ type NudgeEvent struct {
 // SendNudge delivers a nudge to a live session; stubbed in tests.
 var SendNudge = func(c PRClaim, text string) error {
 	if c.Kind == transcript.KindCodex {
-		return sessions.CodexQueue(c.Thread, sessions.CodexNudgeNote+text)
+		return CodexNotice(c.Thread, c.Name, nudgeSender, sessions.CodexNudgeNote+text)
 	}
 	if c.Kind == transcript.KindAgy {
 		return agyInbox(c, nudgeSender, NudgeNote+text)

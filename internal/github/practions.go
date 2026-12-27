@@ -351,7 +351,7 @@ func PRActionText(a PRAction, url string, method MergeMethod, landing Landing) s
 // never typed.
 var SendPRNotice = func(c PRClaim, text string) error {
 	if c.Kind == transcript.KindCodex {
-		return sessions.CodexQueue(c.Thread, sessions.CodexNudgeNote+text)
+		return CodexNotice(c.Thread, c.Name, prActSender, sessions.CodexNudgeNote+text)
 	}
 	if c.Kind == transcript.KindAgy {
 		return agyInbox(c, prActSender, PRActionNote+text)

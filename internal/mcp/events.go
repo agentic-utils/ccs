@@ -349,7 +349,7 @@ func eventLoop(stop <-chan struct{}) {
 					if sessions.EventThread() != id {
 						return errors.New("caller gone")
 					}
-					return deliverTerminal(b, func(msg string) error { return sessions.CodexQueue(id, msg) })
+					return deliverTerminal(b, func(msg string) error { return queuePRNotice(id, id, "ccs watch", msg) })
 				}
 				if len(b.Subs) == 0 {
 					return nil
@@ -371,6 +371,9 @@ func eventLoop(stop <-chan struct{}) {
 						}
 						if sessions.EventThread() != id {
 							return errors.New("caller gone")
+						}
+						if eventPR.MatchString(c.Target) {
+							return queuePRNotice(id, id, "ccs watch", msg)
 						}
 						return sessions.CodexQueue(id, msg)
 					})

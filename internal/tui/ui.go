@@ -238,9 +238,11 @@ type model struct {
 	returnedDrafts map[string][]string // refused while a newer draft was in the box
 
 	// transcript.Message box for the selected live session (see chat*).
-	chatFocus    bool // typing goes to the message box, not the search
-	chatInput    textinput.Model
-	chatFor      string            // the session chatInput's draft belongs to
+	chatFocus       bool // typing goes to the message box, not the search
+	chatInput       textinput.Model
+	chatFor         string         // the session chatInput's draft belongs to
+	restartDraftPID map[string]int // original process until the same session registers again
+
 	chatDrafts   map[string]string // the other sessions' drafts, so a draft never follows the selection
 	clipPending  *clipTarget       // Ctrl+V is still reading the clipboard
 	clipSerial   uint64
@@ -3750,6 +3752,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				} else {
 					m.note("Restarting " + name + "...")
 				}
+				if m.restartDraftPID == nil {
+					m.restartDraftPID = make(map[string]int)
+				}
+				m.restartDraftPID[id] = m.livePIDs[id]
 				return m, restartCmd(name, id, force)
 			}
 			return m, nil

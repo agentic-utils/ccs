@@ -514,4 +514,15 @@ func TestNeedsEmptyFilterPane(t *testing.T) {
 			t.Error("browser asks for a PR on an empty needs-you screen")
 		}
 	}
+	// Leaving filter edit mode with no results must not arm a fresh
+	// movement guard on every refresh. Esc clears the filter.
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	for range 3 {
+		at = at.Add(3 * time.Second)
+		m.syncNeeds()
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.needs == nil || m.prScr.filter.Value() != "" || m.needs.sel == "" {
+		t.Fatalf("Esc did not recover the list: %s", strip2(m.View()))
+	}
 }

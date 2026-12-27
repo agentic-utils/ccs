@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
+
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
@@ -83,5 +85,27 @@ func TestDirectRegexAndOrdinarySearch(t *testing.T) {
 		if len(search(&m, q)) != 0 {
 			t.Fatalf("%s: the dot matched X", q)
 		}
+	}
+}
+
+func TestIncompletePatternKeepsSelection(t *testing.T) {
+	m := initialModel(buildItems([]transcript.Conversation{
+		{SessionID: "one", Title: "build-api"},
+		{SessionID: "two", Title: "build-web"},
+	}), "^build", nil)
+	m.width, m.height = 120, 40
+	m = keyType(m, tea.KeyDown)
+	sel := m.selectedSession()
+	if sel == "" || m.cursor != 1 {
+		t.Fatal("no second result")
+	}
+	m.previewScroll = 3
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("(")})
+	if !strings.Contains(m.filterHint(60), "Invalid pattern") || m.selectedSession() != sel || m.previewScroll != 3 {
+		t.Fatalf("incomplete pattern moved %q to %q at scroll %d, %s", sel, m.selectedSession(), m.previewScroll, m.filterHint(60))
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("-api)")})
+	if m.selectedSession() != "one" || len(m.filtered) != 1 || m.previewScroll != 0 {
+		t.Fatalf("valid expression not applied: %s", m.textInput.Value())
 	}
 }

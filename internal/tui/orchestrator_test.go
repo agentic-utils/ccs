@@ -1277,3 +1277,45 @@ func TestOrchestratorKeepsTheCoordinatorFolder(t *testing.T) {
 		t.Errorf("both: %s", got)
 	}
 }
+
+func TestOrchestratorIgnoresOtherAgentNames(t *testing.T) {
+	orchestratorFixture(t)
+	old := sessions.LiveAgySessions
+	t.Cleanup(func() { sessions.LiveAgySessions = old })
+	same := map[string]sessions.LiveSession{"other": {PID: 99, Agy: true, Stat: sessions.SessionStat{Name: orchestratorName}}}
+	sessions.LiveAgySessions = func() map[string]sessions.LiveSession { return same }
+	rec := orchestratorRecord{SessionID: "before-clear", Offered: true}
+	if err := rec.save(); err != nil {
+		t.Fatal(err)
+	}
+	m := initialModel(buildItems([]transcript.Conversation{{SessionID: "before-clear"}, {SessionID: "other", Kind: transcript.KindAgy}}), "", nil)
+	m.orchID = rec.SessionID
+	m = update(m, liveMsg{pids: map[string]int{"other": 99}, scan: same})
+	if m.orchID != rec.SessionID || loadOrchestrator().SessionID != rec.SessionID {
+		t.Errorf("a different agent took over: %s", m.orchID)
+	}
+	for _, who := range []string{orchestratorName, "other"} {
+		if out, code := runOrch("--adopt", who); code == 0 || !strings.Contains(out, "no Claude Code session") {
+			t.Errorf("adopted %s: %s", who, out)
+		}
+	}
+	same["codex"] = sessions.LiveSession{PID: 98, Codex: true, Stat: sessions.SessionStat{Name: orchestratorName}}
+	same["after-clear"] = sessions.LiveSession{PID: 97, Stat: sessions.SessionStat{Name: orchestratorName}}
+	if !followLive(&rec, same) || rec.SessionID != "after-clear" {
+		t.Errorf("another agent masked the matching session: %s", rec.SessionID)
+	}
+}
+
+func TestOrchestratorClosedNameIsClaudeOnly(t *testing.T) {
+	makeRow := func(kind, id string) transcript.Conversation {
+		return transcript.Conversation{Kind: kind, SessionID: id, Title: "hub", IsCustomTitle: true, LastTimestamp: "2026-12-27T04:00:00Z"}
+	}
+	rows := []transcript.Conversation{makeRow(transcript.KindCodex, "codex"), makeRow(transcript.KindAgy, "agy"), makeRow(transcript.KindSubagent, "child")}
+	if id := namedClaudeTranscript(rows, "hub"); id != "" {
+		t.Errorf("adopted %s", id)
+	}
+	rows = append([]transcript.Conversation{makeRow("", "claude")}, rows...)
+	if id := namedClaudeTranscript(rows, "hub"); id != "claude" {
+		t.Errorf("lost the resumable session to %q", id)
+	}
+}

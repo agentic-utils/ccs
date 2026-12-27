@@ -2406,6 +2406,14 @@ func parseCodexUncached(path string, info os.FileInfo) (*Conversation, error) {
 			continue
 		}
 		ts := rec.Timestamp
+		// A long Codex turn may use tools for an hour without adding to the
+		// conversation. Track that activity separately from the last message.
+		if rec.Type == "response_item" {
+			switch p.Type {
+			case "function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output":
+				conv.noteCodexActivity(ts)
+			}
+		}
 		if rec.Type == "event_msg" && p.Type == "token_count" && p.RateLimits != nil {
 			notePlan(conv, p.RateLimits.PlanType) // with or without info
 			if r := p.RateLimits; r.ID == "codex" || r.ID == "" {
@@ -2523,6 +2531,12 @@ func parseCodexUncached(path string, info os.FileInfo) (*Conversation, error) {
 	return conv, nil
 }
 
+func (c *Conversation) noteCodexActivity(ts string) {
+	if _, err := time.Parse(time.RFC3339Nano, ts); err == nil {
+		c.lastTurnTs = ts
+	}
+}
+
 // noteCodexTool records an item that is a tool call, named as Claude's are.
 func noteCodexTool(conv *Conversation, p codexPayload, ts string) {
 	before := len(conv.Tools)
@@ -2540,6 +2554,7 @@ func noteCodexTool(conv *Conversation, p codexPayload, ts string) {
 		}
 	}
 	if len(conv.Tools) > before {
+		conv.noteCodexActivity(ts)
 		conv.Tools[before].Failed = string(it.Status) == `"failed"`
 		conv.Tools[before].Runtime = executionTime(it.DurationMs, it.Duration)
 	}

@@ -85,8 +85,9 @@ type prScreen struct {
 	showResolved bool
 	threadFlips  map[string]bool
 	wantThread   bool
-	settle       tea.Cmd   // what the mouse or ccs itself began, which Update starts: a moved selection's rest, a clicked link
-	review       *prReview // a review action being written or asked about (prreview.go)
+	settle       tea.Cmd            // what the mouse or ccs itself began, which Update starts: a moved selection's rest, a clicked link
+	review       *prReview          // a review action being written or asked about (prreview.go)
+	parkedReview *interruptedReview // keep an interrupted review from turning typing into commands
 
 	prPlace         // where whoever is being drawn or heard is: the terminal, but for the length of asPage
 	web     prPlace // the web page's, which wraps rows at its own width
@@ -214,6 +215,8 @@ func (m model) prListed(u string) bool {
 	return slices.ContainsFunc(m.prScreenRows(), func(l linkItem) bool { return l.url == u })
 }
 
+type interruptedReview struct{ url, note string }
+
 // setPRRow changes only local state, so a background update cannot
 // start a lookup. A review still belongs to its original PR even when
 // that PR disappears while the editor has the keys.
@@ -229,6 +232,7 @@ func (m *model) setPRRow(u string) {
 		if strings.TrimSpace(body) != "" {
 			m.prActNote = "Selection changed · draft kept on " + github.PRName(r.post.URL)
 		}
+		sc.parkedReview = &interruptedReview{url: r.post.URL, note: m.prActNote}
 	}
 	if a := m.prAsk; a != nil && a.url == sc.sel {
 		m.prAsk = nil
@@ -251,6 +255,11 @@ func (m *model) selectPR(u string) tea.Cmd {
 	}
 	m.prScr.want = ""
 	m.setPRRow(u)
+	if r := m.prScr.parkedReview; r != nil && u == r.url {
+		// Returning to the original row is also a deliberate way back.
+		m.prScr.parkedReview = nil
+		m.prScr.editRev++
+	}
 	if u == "" {
 		return nil
 	}
@@ -603,6 +612,18 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if k == "ctrl+c" {
 		m.quitting = true
 		return m, tea.Quit
+	}
+	// The next letters (including a new "c" and Enter) can be the
+	// rest of a comment the user was still typing during a refresh.
+	if sc.parkedReview != nil {
+		if k == "esc" {
+			if m.prActNote == sc.parkedReview.note {
+				m.prActNote, m.prActBad = "", false
+			}
+			sc.parkedReview = nil
+			sc.editRev++
+		}
+		return m, nil
 	}
 	if k == "^t w" || k == "^t c" {
 		m.openPreferences("list_offset")
@@ -1003,6 +1024,9 @@ func (m model) boardChordRows() []string {
 // prFootLines always starts with the rule, also the browser's border.
 func (m model) prFootLines() []string {
 	width, rule := max(m.width-2, 10), sideRule(m.prListWidth(), m.width, "┴")
+	if sc := m.prScr; sc != nil && sc.parkedReview != nil {
+		return append([]string{rule}, wrapIndent("", "", sc.parkedReview.note+" · esc continue", width)...)
+	}
 	if sc := m.prScr; sc != nil && sc.review != nil { // its box, in the pane, has the keyboard, its keys and what it said
 		if m.quietBoard() {
 			return []string{rule}

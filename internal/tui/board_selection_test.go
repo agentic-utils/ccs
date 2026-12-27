@@ -198,3 +198,47 @@ func TestBoardRefreshAfterTabsOrStatus(t *testing.T) {
 		})
 	}
 }
+
+func TestBoardTypingAfterRefresh(t *testing.T) {
+	for _, empty := range []bool{true, false} {
+		stubBoard(t, true)
+		stubPage(t)
+		stubReview(t, nil)
+		m := openBoardKey(t, listModel(t))
+		m.width, m.height = 80, 24
+		m, _ = key(m, runes("c"))
+		if !empty {
+			m, _ = key(m, runes("before "))
+		}
+		original := m.prScr.review.post
+		b, _ := boardFetch(time.Now())
+		b.Updated = m.boardAt.Add(time.Minute)
+		b.PRs = b.PRs[:1]
+		n, _ := m.Update(savedBoardMsg{prev: m.watchFile, b: b})
+		m = n.(model)
+		if m.prRow() != boardFix {
+			t.Fatalf("target %s", m.prRow())
+		}
+		for _, r := range "check this" {
+			m, _ = key(m, runes(string(r)))
+		}
+		m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+		if m.prPosting != "" || m.prScr.review != nil {
+			t.Errorf("typing became a post on %q, editor open %t", m.prPosting, m.prScr.review != nil)
+		}
+		if !empty && m.prUnsent[unsentKey(original)].body != "before " {
+			t.Error("original draft was lost")
+		}
+		if !strings.Contains(strings.ToLower(strip2(m.View())), "esc") {
+			t.Error("missing recovery key")
+		}
+		m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+		if m.prScr == nil || m.prRow() != boardFix {
+			t.Fatal("Esc must leave the replacement selected")
+		}
+		m, _ = key(m, runes("c"))
+		if r := m.prScr.review; r == nil || r.post.URL != boardFix || r.box.Value() != "" {
+			t.Fatal("deliberate comment unavailable or carried over text")
+		}
+	}
+}

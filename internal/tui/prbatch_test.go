@@ -562,3 +562,53 @@ func TestMarksTheFilterHides(t *testing.T) {
 		t.Errorf("unmark all unmarks all: %v %q", m.prMarks, m.prActNote)
 	}
 }
+
+func TestPastedPRFilterTargetsOnlyVisibleRow(t *testing.T) {
+	for _, query := range []string{"another", "missing-xyz"} {
+		t.Run(query, func(t *testing.T) {
+			stubMerges(t, github.RepoMerges{Merge: true}, true, nil)
+			stubPRActMethods(t, nil)
+			m := onRow(t, openPop(batchModel(t)), hubPR)
+			m = listType(m, "/")
+			if m.prScr == nil || !m.prScr.filtering {
+				t.Fatal("not filtering")
+			}
+			m = pasteText(t, m, query)
+			m = keyType(m, tea.KeyEnter)
+			want := batchTwo
+			if query != "another" {
+				want = ""
+			}
+			if got := m.prRow(); got != want {
+				t.Errorf("pasted %q, selected %q, want %q", query, got, want)
+			}
+			// Inspect the selected action without executing a command.
+			m, _ = chord(m, "m")
+			if _, ok := m.prActing[hubPR]; ok {
+				t.Error("merge started for hidden PR")
+			}
+			if want != "" {
+				if _, ok := m.prActing[want]; !ok {
+					t.Error("visible result was not the target")
+				}
+			}
+		})
+	}
+}
+
+func TestScreenFilterKeepsOnlyVisibleTargets(t *testing.T) {
+	for _, query := range []string{"another", "missing-xyz", "change"} {
+		m := onRow(t, openPop(batchModel(t)), hubPR)
+		m.prScr.navigating = true
+		m.prScr.top = 20
+		m.prScr.filter.SetValue(query)
+		m.screenFilterChanged()
+		want := ""
+		if rows := m.screenRows(); len(rows) > 0 {
+			want = rows[m.screenCursor(rows)].url
+		}
+		if m.prRow() != want || m.prScr.navigating || m.prScr.top != 0 {
+			t.Errorf("%q: selected %q instead of %q, navigating %v, top %d", query, m.prRow(), want, m.prScr.navigating, m.prScr.top)
+		}
+	}
+}

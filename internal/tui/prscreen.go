@@ -382,6 +382,14 @@ func (m *model) selectRow(r screenRow) tea.Cmd {
 	return m.selectPR(r.url)
 }
 
+// screenFilterChanged keeps the action target and the highlighted row
+// together, including when the clipboard result arrives after the key.
+func (m *model) screenFilterChanged() tea.Cmd {
+	m.prScr.navigating = false
+	m.prScr.top = 0
+	return m.moveScreen(0)
+}
+
 // moveScreen moves the selection n rows, clamped, and starts the new
 // selection's rest.
 func (m *model) moveScreen(n int) tea.Cmd {
@@ -641,8 +649,7 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		sc.filter, cmd = editKey(sc.filter, msg)
 		if sc.filter.Value() != before {
-			sc.top = 0
-			return m, tea.Batch(cmd, m.moveScreen(0)) // onto a row still shown
+			cmd = tea.Batch(cmd, m.screenFilterChanged())
 		}
 		return m, cmd
 	}

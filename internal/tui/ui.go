@@ -4266,7 +4266,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if in == &m.linksInput {
 					m.linksNavigating = false
 				} else if m.prScr != nil && in == &m.prScr.filter {
-					m.prScr.navigating = false
+					cmd = tea.Batch(cmd, m.screenFilterChanged())
 				}
 			}
 			return m, cmd

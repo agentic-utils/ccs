@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -84,7 +85,18 @@ func (m *model) usageCmd() tea.Cmd {
 		return nil
 	}
 	m.usage.loading = true
-	live := m.lastScan
+	// Snapshot the same turn evidence as the session list. The live
+	// command still owns the raw scan and may read it concurrently.
+	live := maps.Clone(m.lastScan)
+	for id, s := range live {
+		if s.Stat.Status != "busy" || s.Codex || s.Agy {
+			continue
+		}
+		if i, ok := m.itemAt(id); ok {
+			s.Stat = sessions.StatNow(s.Stat, &m.items[i].conv)
+			live[id] = s
+		}
+	}
 	return func() (msg tea.Msg) {
 		defer func() {
 			if r := recover(); r != nil {

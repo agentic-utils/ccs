@@ -210,3 +210,44 @@ func TestUsageEnterSelectsRelevantConversation(t *testing.T) {
 		})
 	}
 }
+
+func TestUsageMarkFollowsTurnEnd(t *testing.T) {
+	old := usageReport
+	t.Cleanup(func() { usageReport = old })
+	now := time.Now().UTC()
+	busy := sessions.SessionStat{Name: "worker", Status: "busy", Since: now.Add(-2 * time.Hour)}
+	usageReport = func(live map[string]sessions.LiveSession) (mcp.UsageReport, error) {
+		var row usage.Row
+		row.Session, row.At = "live", now.Unix()
+		row.Cost = 7
+		return mcp.BuildUsage(mcp.UsageOpts{Now: now, Live: live, Record: usage.Record{Rows: []usage.Row{row}}}), nil
+	}
+	m := chatModel(t)
+	m.lastScan = map[string]sessions.LiveSession{"live": {PID: 45, Stat: busy}}
+	i, _ := m.itemAt("live")
+	m.items[i].conv = staleConv("live", now, "All done.")
+	check := func(want, glyph string, cmd tea.Cmd) {
+		t.Helper()
+		m = ran(t, m, cmd)
+		row := m.usage.report.Find("live")
+		if row == nil {
+			t.Fatal("missing usage")
+		}
+		mark, _ := usageMark(row)
+		detail := strip2(strings.Join(m.usageWhy(usageRow{s: row}, 110), " "))
+		if mark != glyph || row.Status != want || !strings.Contains(detail, "running, "+want) {
+			t.Errorf("want %s %s, got %s %s", want, glyph, mark, detail)
+		}
+		if m.lastScan["live"].Stat.Status != "busy" {
+			t.Fatal("changed the scan shared with a live command")
+		}
+	}
+	m.setStat("live", busy)
+	check("idle", idleGlyph, m.openUsage())
+	m.items[i].conv = staleConv("live", now, "All done.", fmt.Sprintf(`{"type":"user","timestamp":%q,"message":{"role":"user","content":"continue"}}`, now.Add(-time.Minute).Format(time.RFC3339Nano)))
+	m.setStat("live", busy)
+	check("busy", busyGlyph, m.usageCmd())
+	m.items[i].conv = staleConv("live", now, "All done.")
+	m.setStat("live", busy)
+	check("idle", idleGlyph, m.usageCmd())
+}

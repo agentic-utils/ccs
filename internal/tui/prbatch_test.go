@@ -25,7 +25,7 @@ func batchModel(t *testing.T) model {
 	t.Helper()
 	m := hubModel(t)
 	m.width, m.height = 120, 40
-	m.prs[batchTwo] = github.PRInfo{State: "OPEN", MergeState: "CLEAN", Title: "another change"}
+	m.prs[batchTwo] = github.PRInfo{State: "OPEN", MergeState: "CLEAN", Head: "abc123", Title: "another change"}
 	m.prs[batchFix] = github.PRInfo{State: "OPEN", MergeState: "DIRTY", Title: "a clash"}
 	for _, list := range [][]listItem{m.items, m.filtered} {
 		for i := range list {

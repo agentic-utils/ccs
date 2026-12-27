@@ -224,7 +224,7 @@ func landingOf(p PRInfo, ok bool) Landing {
 // wentThrough asks GitHub whether a happened on the PR at url though gh failed
 // with err: it can time out after GitHub did it. A refusal is asked about
 // once, an unsure failure for up to mergeErrFor.
-func wentThrough(a PRAction, url string, err error) bool {
+func wentThrough(a PRAction, url, head string, err error) bool {
 	if MergeCommitsRefused(err) {
 		return false
 	}
@@ -236,7 +236,7 @@ func wentThrough(a PRAction, url string, err error) bool {
 		infos, lookErr := PRActLookup(url)
 		if p, ok := infos[url]; ok && lookErr == nil {
 			switch {
-			case a.IsMerge() && (p.State == "MERGED" || p.Queued),
+			case a.IsMerge() && p.MergeHead() == head && (p.State == "MERGED" || p.Queued),
 				a == ActClose && p.State == "CLOSED",
 				a == ActReopen && p.State == "OPEN",
 				a == ActDraft && p.State == "OPEN" && p.Draft,
@@ -250,13 +250,22 @@ func wentThrough(a PRAction, url string, err error) bool {
 	}
 }
 
+// MergeHead uses the same status record as the action. Older watcher
+// records keep the commit only in Watched.
+func (p PRInfo) MergeHead() string {
+	if p.Head == "" && p.Watched != nil {
+		return p.Watched.Head
+	}
+	return p.Head
+}
+
 // ActOnPR runs a on the PR at url with gh (a merge landing by method, "" a
 // merge commit), asks GitHub for the PR's state
 // again (not the watcher, whose record is now behind), and tells each live
 // session that claims it (PRActionNotice). Nothing is told when it failed,
 // by GitHub's word when gh's isn't enough (wentThrough).
 // It blocks: call it off the UI goroutine.
-func ActOnPR(a PRAction, url string, method MergeMethod) PRActResult {
+func ActOnPR(a PRAction, url string, method MergeMethod, head string) PRActResult {
 	var r PRActResult
 	if !transcript.PRURL.MatchString(url) {
 		r.Err = fmt.Errorf("not a PR address: %s", url)
@@ -267,13 +276,26 @@ func ActOnPR(a PRAction, url string, method MergeMethod) PRActResult {
 		r.Err = fmt.Errorf("unknown PR action %q", a)
 		return r
 	}
-	if _, err := PRActGH(args...); err != nil && !wentThrough(a, url, err) {
+	if a.IsMerge() {
+		if strings.TrimSpace(head) == "" {
+			r.Err = fmt.Errorf("missing PR head, refresh before merging")
+			return r
+		}
+		args = append(args, "--match-head-commit", head)
+	}
+	if _, err := PRActGH(args...); err != nil && !wentThrough(a, url, head, err) {
 		r.Err = err
 		return r
 	}
 	for end := time.Now().Add(mergeCheckFor); ; time.Sleep(mergeCheckEvery) {
 		if infos, err := PRActLookup(url); err == nil {
 			r.Info, r.InfoOK = infos[url]
+			if a.IsMerge() && r.InfoOK && r.Info.MergeHead() != head {
+				// A later push may already be in the queue. Never tell
+				// owners to clean up based on a different commit.
+				r.Landing = LandingUnseen
+				return r
+			}
 		}
 		switch a {
 		case ActMerge:

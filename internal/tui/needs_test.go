@@ -53,7 +53,7 @@ func needsModel(t *testing.T, at *time.Time) (model, *[]heldCall) {
 	m.applyStats(stats)
 	m.heldPrompt = map[string]mcp.HeldPrompt{"held": q}
 
-	open := github.PRInfo{State: "OPEN", MergeState: "CLEAN", Checks: "SUCCESS", UpdatedAt: at.Add(-time.Hour).UTC().Format(time.RFC3339)}
+	open := github.PRInfo{State: "OPEN", Head: "abc123", MergeState: "CLEAN", Checks: "SUCCESS", UpdatedAt: at.Add(-time.Hour).UTC().Format(time.RFC3339)}
 	m.prs = map[string]github.PRInfo{}
 	add := func(n, title string, owners []string, change func(*github.PRInfo)) {
 		p := open
@@ -277,7 +277,7 @@ func TestNeedsPRRow(t *testing.T) {
 	m, _ := openedNeeds(t, &at)
 	var acted []string
 	old := prActRun
-	prActRun = func(a github.PRAction, u string, _ github.MergeMethod) github.PRActResult {
+	prActRun = func(a github.PRAction, u string, _ github.MergeMethod, _ string) github.PRActResult {
 		acted = append(acted, string(a)+" "+strings.TrimPrefix(u, needsGH))
 		return github.PRActResult{Info: github.PRInfo{State: "MERGED"}, InfoOK: true}
 	}
@@ -301,7 +301,7 @@ func TestNeedsPRRow(t *testing.T) {
 	if cmd == nil || len(m.prActing) != 1 {
 		t.Fatalf("^X M started nothing: note %q", m.prActNote)
 	}
-	res, _ := m.Update(prActDoneMsg{url: needsGH + "1", act: github.ActMerge, res: prActRun(github.ActMerge, needsGH+"1", "")})
+	res, _ := m.Update(prActDoneMsg{url: needsGH + "1", act: github.ActMerge, res: prActRun(github.ActMerge, needsGH+"1", "", "abc123")})
 	m = res.(model)
 	if len(acted) == 0 || m.needs.sel != needsGH+"4" || !strings.Contains(m.needs.note, "shop#1") {
 		t.Errorf("after the merge: acted %v, on %q, note %q", acted, m.needs.sel, m.needs.note)

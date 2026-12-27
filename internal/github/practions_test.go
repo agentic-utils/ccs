@@ -22,7 +22,7 @@ func prActEnv(t *testing.T, ghErr error) (live map[int]PRClaim, ran *[][]string,
 		return nil, ghErr
 	}
 	PRActLookup = func(url string) (map[string]PRInfo, error) {
-		return map[string]PRInfo{url: {State: "MERGED", Title: "made-up change"}}, nil
+		return map[string]PRInfo{url: {State: "MERGED", Head: "abc123", Title: "made-up change"}}, nil
 	}
 	SendPRNotice = func(c PRClaim, text string) error {
 		*told = append(*told, c.Name+": "+text)
@@ -66,11 +66,11 @@ func TestActOnPRRunsGHThenTellsLiveOwners(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	r := ActOnPR(ActMerge, claimA, "")
+	r := ActOnPR(ActMerge, claimA, "", "abc123")
 	if r.Err != nil {
 		t.Fatal(r.Err)
 	}
-	if len(*ran) != 1 || !slices.Equal((*ran)[0], ActMerge.Args(claimA)) {
+	if len(*ran) != 1 || !slices.Equal((*ran)[0], append(ActMerge.Args(claimA), "--match-head-commit", "abc123")) {
 		t.Errorf("one gh merge with a merge commit: %v", *ran)
 	}
 	if !r.InfoOK || r.Info.State != "MERGED" {
@@ -86,11 +86,13 @@ func TestActOnPRRunsGHThenTellsLiveOwners(t *testing.T) {
 
 func TestActOnPRFailureTellsNobody(t *testing.T) {
 	live, _, told := prActEnv(t, errors.New("exit status 1: Pull request is not mergeable"))
-	PRActLookup = func(u string) (map[string]PRInfo, error) { return map[string]PRInfo{u: {State: "OPEN"}}, nil }
+	PRActLookup = func(u string) (map[string]PRInfo, error) {
+		return map[string]PRInfo{u: {State: "OPEN", Head: "abc123"}}, nil
+	}
 	for pid := range live {
 		claimAs(t, live, pid, claimA)
 	}
-	r := ActOnPR(ActAdmin, claimA, "")
+	r := ActOnPR(ActAdmin, claimA, "", "abc123")
 	if r.Err == nil || !strings.Contains(r.Err.Error(), "not mergeable") {
 		t.Errorf("gh's failure comes back: %v", r.Err)
 	}
@@ -105,7 +107,7 @@ func TestActOnPRNoticeFailureIsNamed(t *testing.T) {
 		claimAs(t, live, pid, claimA)
 	}
 	SendPRNotice = func(PRClaim, string) error { return errors.New("it has no message socket") }
-	r := ActOnPR(ActClose, claimA, "")
+	r := ActOnPR(ActClose, claimA, "", "abc123")
 	if r.Err != nil || len(r.Told) != 0 || len(r.TellErr) != 1 || !strings.Contains(r.TellErr[0], "alpha: it has no message socket") {
 		t.Errorf("a notice that can't be sent is named, the action still done: %+v", r)
 	}
@@ -113,7 +115,7 @@ func TestActOnPRNoticeFailureIsNamed(t *testing.T) {
 
 func TestActOnPRRefusesWhatIsntAPR(t *testing.T) {
 	_, ran, _ := prActEnv(t, nil)
-	if r := ActOnPR(ActMerge, "https://example.com/x", ""); r.Err == nil || len(*ran) != 0 {
+	if r := ActOnPR(ActMerge, "https://example.com/x", "", "abc123"); r.Err == nil || len(*ran) != 0 {
 		t.Errorf("only a PR address reaches gh: %v %v", r.Err, *ran)
 	}
 }
@@ -224,7 +226,7 @@ func TestActOnPRPassesTheMethodAndSaysSo(t *testing.T) {
 	for pid := range live {
 		claimAs(t, live, pid, claimA)
 	}
-	if r := ActOnPR(ActAdmin, claimA, MethodRebase); r.Err != nil {
+	if r := ActOnPR(ActAdmin, claimA, MethodRebase, "abc123"); r.Err != nil {
 		t.Fatal(r.Err)
 	}
 	if len(*ran) != 1 || !slices.Contains((*ran)[0], "--rebase") || slices.Contains((*ran)[0], "--merge") {
@@ -254,7 +256,7 @@ func TestActOnPRIsOnlyMergedWhenGitHubSaysSo(t *testing.T) {
 	oldEvery, oldFor := mergeCheckEvery, mergeCheckFor
 	mergeCheckEvery, mergeCheckFor = time.Millisecond, 20*time.Millisecond
 	t.Cleanup(func() { mergeCheckEvery, mergeCheckFor = oldEvery, oldFor })
-	open := PRInfo{State: "OPEN", MergeState: "CLEAN"}
+	open := PRInfo{State: "OPEN", Head: "abc123", MergeState: "CLEAN"}
 	inQueue, joining := open, open
 	inQueue.Queued, inQueue.HasQueue = true, true
 	joining.HasQueue = true
@@ -273,7 +275,7 @@ func TestActOnPRIsOnlyMergedWhenGitHubSaysSo(t *testing.T) {
 		{"still open, no queue", ActMerge, open, nil, LandingUnseen, "Check that it has"},
 		{"admin, still open", ActAdmin, joining, nil, LandingUnseen, "Check that it has"},
 		{"GitHub couldn't be asked", ActMerge, PRInfo{}, errors.New("timed out"), LandingUnseen, "Check that it has"},
-		{"merged", ActMerge, PRInfo{State: "MERGED"}, nil, Landed, "Clean up"},
+		{"merged", ActMerge, PRInfo{State: "MERGED", Head: "abc123"}, nil, Landed, "Clean up"},
 	} {
 		*told = nil
 		PRActLookup = func(u string) (map[string]PRInfo, error) {
@@ -282,7 +284,7 @@ func TestActOnPRIsOnlyMergedWhenGitHubSaysSo(t *testing.T) {
 			}
 			return map[string]PRInfo{u: c.info}, nil
 		}
-		r := ActOnPR(c.act, claimA, "")
+		r := ActOnPR(c.act, claimA, "", "abc123")
 		if r.Err != nil || r.Landing != c.want {
 			t.Errorf("%s: %+v, want landing %d", c.name, r, c.want)
 		}
@@ -306,16 +308,53 @@ func TestActOnPRBelievesGitHubNotGh(t *testing.T) {
 		now  PRInfo
 		fine bool
 	}{
-		{ActMerge, "timed out", PRInfo{State: "MERGED"}, true},
-		{ActMerge, "timed out", PRInfo{State: "OPEN"}, false},
+		{ActMerge, "timed out", PRInfo{State: "MERGED", Head: "abc123"}, true},
+		{ActMerge, "timed out", PRInfo{State: "OPEN", Head: "abc123"}, false},
 		{ActClose, "HTTP 502", PRInfo{State: "CLOSED"}, true},
 		{ActReopen, "exit status 1: the branch is gone", PRInfo{State: "CLOSED"}, false},
-		{ActReady, "unexpected EOF", PRInfo{State: "OPEN"}, true},
+		{ActReady, "unexpected EOF", PRInfo{State: "OPEN", Head: "abc123"}, true},
 	} {
 		prActEnv(t, errors.New(c.err))
 		PRActLookup = func(u string) (map[string]PRInfo, error) { return map[string]PRInfo{u: c.now}, nil }
-		if r := ActOnPR(c.act, claimA, ""); (r.Err == nil) != c.fine {
+		if r := ActOnPR(c.act, claimA, "", "abc123"); (r.Err == nil) != c.fine {
 			t.Errorf("%s, gh saying %q, now %s: %+v", c.act, c.err, c.now.State, r)
 		}
+	}
+}
+
+func TestActOnPRPinsHead(t *testing.T) {
+	live, ran, told := prActEnv(t, nil)
+	for pid := range live {
+		claimAs(t, live, pid, claimA)
+	}
+	if r := ActOnPR(ActMerge, claimA, "", ""); r.Err == nil || len(*ran) != 0 {
+		t.Fatal("no known head must not reach gh")
+	}
+	for _, act := range []PRAction{ActMerge, ActAutoMerge} {
+		for _, method := range []MergeMethod{MethodMerge, MethodRebase, MethodSquash} {
+			*ran = nil
+			r := ActOnPR(act, claimA, method, "abc123")
+			want := append(act.ArgsWith(claimA, method), "--match-head-commit", "abc123")
+			if r.Err != nil || len(*ran) != 1 || !slices.Equal((*ran)[0], want) {
+				t.Fatalf("wanted %v, got %v %v", want, *ran, r.Err)
+			}
+		}
+	}
+	*told = nil
+	PRActLookup = func(u string) (map[string]PRInfo, error) {
+		return map[string]PRInfo{u: {State: "MERGED", Head: "def456"}}, nil
+	}
+	if r := ActOnPR(ActMerge, claimA, "", "abc123"); r.Landing != LandingUnseen || len(*told) != 0 {
+		t.Fatalf("credited a replacement commit: %+v", r)
+	}
+	PRActGH = func(...string) ([]byte, error) { return nil, errors.New("head does not match") }
+	if r := ActOnPR(ActMerge, claimA, "", "abc123"); r.Err == nil || len(*told) != 0 {
+		t.Fatalf("a replacement merge masked rejection: %+v", r)
+	}
+	PRActLookup = func(u string) (map[string]PRInfo, error) {
+		return map[string]PRInfo{u: {State: "OPEN", Queued: true, Head: "def456"}}, nil
+	}
+	if r := ActOnPR(ActAutoMerge, claimA, "", "abc123"); r.Err == nil || len(*told) != 0 {
+		t.Fatalf("a replacement queue masked rejection: %+v", r)
 	}
 }

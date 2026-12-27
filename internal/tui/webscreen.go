@@ -247,6 +247,9 @@ func (m model) webKeyMatches(msg webKeyMsg) bool {
 	}
 	current := m.webFocus()
 	if msg.focus != current {
+		if m.paletteOpen {
+			return webPaletteEdit(msg, current)
+		}
 		return msg.after == "" && m.webContinues(msg, current)
 	}
 	if m.prScr != nil && m.prScr.pane && m.prDiffView && msg.key.String() == "R" {
@@ -270,6 +273,24 @@ func (m model) webBatchFocus(width, rows int) string {
 	b := m.prBatch
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%p %d %d %d %d %d", b, b.shown.UnixNano(), b.phase, b.top, width, rows)))
 	return fmt.Sprintf("batch:%x", sum[:16])
+}
+
+// Enter in the command palette can act immediately. Bind it to the
+// chosen action and this opening, both on the list and over PRs.
+func (m model) webPaletteFocus(base string) string {
+	if !m.paletteOpen {
+		return base
+	}
+	choice := sha256.Sum256([]byte(fmt.Sprintf("%#v %q %d", m.palettePick, m.paletteInput.Value(), m.paletteInput.Position())))
+	return fmt.Sprintf("%s:palette:%d:pick:%x", base, m.paletteRound, choice[:16])
+}
+
+// Plain edits can change the top match faster than the page renders.
+// Only let them follow that change inside this same palette.
+func webPaletteEdit(msg webKeyMsg, current string) bool {
+	a, _, ok := strings.Cut(current, ":pick:")
+	b, _, seen := strings.Cut(msg.focus, ":pick:")
+	return ok && seen && a == b && msg.after == "" && webEditKey(msg.key)
 }
 
 // webFocus identifies the PR and input currently shown. A batch typed before
@@ -316,6 +337,9 @@ func (m model) webFocus() string {
 		fmt.Fprintf(h, " ask %p %q %q", q, q.url, q.text)
 	}
 	focus := fmt.Sprintf("%x", h.Sum(nil)[:16])
+	if m.paletteOpen {
+		return m.webPaletteFocus(focus)
+	}
 	if sc.webEditing() {
 		return sc.typing.prefix + focus
 	}

@@ -3313,6 +3313,12 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyMsg:
+		if m.chordOff {
+			// A dropped prefix still owns the next key. In particular
+			// the second half of ^X ^C must never become a bare quit.
+			m.chordOff = false
+			return m, nil
+		}
 		if m.prefs != nil {
 			return m.preferenceKey(msg)
 		}
@@ -3348,6 +3354,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil // a fragmented mouse report, not typing
 		}
 		if m.needsGuard(msg, prevKey) {
+			m.chordOff = !m.chording() && (msg.Type == tea.KeyCtrlX || msg.Type == tea.KeyCtrlT)
 			m.chordX, m.chordT = false, false
 			return m, nil
 		}
@@ -3376,11 +3383,6 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// the key, or "^x <key>" / "^t <key>" for a chord.
 		k := msg.String()
 		chord := m.chording()
-		if m.chordOff {
-			if m.chordOff = false; k != "ctrl+c" {
-				return m, nil
-			}
-		}
 		switch {
 		case m.chordX && m.chordOn != m.actionTarget():
 			m.chordX = false

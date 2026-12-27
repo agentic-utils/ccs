@@ -65,7 +65,7 @@ function page() {
   }, {filename:"app.js"});
   const {box, err} = elements;
   return {
-    body: elements.body, connections,
+    body: elements.body, pin: elements.pin, jump: elements.jump, connections,
     updated() { stream.onmessage({data:JSON.stringify({reload:"new"})}); },
     reloads: () => reloads,
     recovery: () => elements.recovery,
@@ -85,6 +85,31 @@ function page() {
     tick() { const pending = [...timers]; timers.clear(); pending.forEach(f => f()); }
   };
 }
+
+test("PR tabs stay clear of chat overlays, even if the hidden conversation scrolls", () => {
+  const p = page();
+  p.body.scrollHeight = 2400;
+  p.show("A", "", false, {body:["message"], pins:[{at:1, row:"last question"}]});
+  p.body.scrollTop = 680;
+  p.body.fire("scroll");
+  assert.equal(p.pin.hidden, false);
+  assert.equal(p.jump.hidden, false);
+  for (const needs of [false, true]) {
+    p.show("PR", "", false, {screen:{needs, parts:[]}, bodySame:true, box:false});
+    assert.equal(p.pin.hidden, true);
+    assert.equal(p.jump.hidden, true);
+    p.body.fire("scroll");
+    assert.equal(p.pin.hidden, true);
+    assert.equal(p.jump.hidden, true);
+    p.show("A", "", false, {screen:{needs:true, session:true}, bodySame:true});
+    assert.equal(p.pin.hidden, false);
+    assert.equal(p.jump.hidden, false);
+  }
+  p.show("A", "", false, {bodySame:true});
+  assert.equal(p.body.scrollTop, 680);
+  assert.equal(p.pin.innerHTML, "last question");
+  assert.equal(p.pin.hidden, false);
+});
 
 test("a new selection cannot take Enter from an editor", async () => {
   const p = page();

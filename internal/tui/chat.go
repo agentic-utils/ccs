@@ -681,7 +681,7 @@ func (m model) statusLines(conv transcript.Conversation, width int) []string {
 	width = max(width-lipgloss.Width(working), 0) // what's left for a note beside it
 	left, failed := "", false
 	switch {
-	case m.pending[id] != "" && m.sending:
+	case m.pending[id] != "" && m.sending && m.sendNote[id] == "":
 		left = "\033[90m  sending: " + chatSnippet(m.pending[id], width-40) + "\033[0m"
 	case m.pending[id] != "" && conv.Kind == transcript.KindCodex && strings.HasPrefix(m.sendNote[id], "✓ Queued for "):
 		timing := "queued"
@@ -877,6 +877,11 @@ func (m *model) sendTo(conv transcript.Conversation) tea.Cmd {
 	return m.sendLine(conv, text, text)
 }
 
+type codexDelivery struct {
+	since time.Time
+	first int
+}
+
 // beginSend tracks one pending message per session. A repeated message must
 // wait for a fresh Codex user line, even if the previous one is still in view.
 func (m *model) beginSend(id, kind, text string) {
@@ -889,12 +894,16 @@ func (m *model) beginSend(id, kind, text string) {
 	delete(m.typedAt, id)
 	delete(m.sentAt, id)
 	if kind == transcript.KindCodex {
-		if m.codexSince == nil {
-			m.codexSince = make(map[string]time.Time)
+		if m.codexPending == nil {
+			m.codexPending = make(map[string]codexDelivery)
 		}
 		// Codex records timestamps to the millisecond. Start before the
 		// command runs, since delivery may precede its return.
-		m.codexSince[id] = time.Now().Truncate(time.Millisecond)
+		start := codexDelivery{since: time.Now().Truncate(time.Millisecond)}
+		if i, ok := m.itemAt(id); ok {
+			start.first = len(m.items[i].conv.Messages)
+		}
+		m.codexPending[id] = start
 	}
 	m.sending = true
 }
@@ -1023,7 +1032,8 @@ func typeKeys(pid int, text string, enter bool) (where string, err error) {
 // transcript, sent through the socket (wrapped) or typed.
 func (m *model) checkDelivered(id string) {
 	text := m.pending[id]
-	if text == "" || m.sending {
+	// A send elsewhere must not hold up evidence for this conversation.
+	if text == "" || m.sending && m.sendNote[id] == "" {
 		return
 	}
 	for _, item := range m.items {
@@ -1031,7 +1041,17 @@ func (m *model) checkDelivered(id string) {
 			continue
 		}
 		msgs := item.conv.Messages
-		for i := len(msgs) - 1; i >= 0 && i >= len(msgs)-20; i-- {
+		start, codex := m.codexPending[id]
+		first := max(0, len(msgs)-20)
+		if codex {
+			// A full turn can land between refreshes. Even when an older
+			// line shares this millisecond, it cannot confirm the send.
+			first = start.first
+			if first > len(msgs) { // conversation shortened or reloaded
+				first = 0
+			}
+		}
+		for i := len(msgs) - 1; i >= first; i-- {
 			if msgs[i].Role != "user" {
 				continue
 			}
@@ -1039,13 +1059,13 @@ func (m *model) checkDelivered(id string) {
 			if !exact && !m.joinedTo(id, msgs[i].Text, msgs[i].Ts) {
 				continue
 			}
-			if start, ok := m.codexSince[id]; ok {
+			if codex {
 				t, err := time.Parse(time.RFC3339Nano, msgs[i].Ts)
-				if err != nil || t.Before(start) {
+				if err != nil || t.Before(start.since) {
 					continue
 				}
 			}
-			delete(m.codexSince, id)
+			delete(m.codexPending, id)
 			delete(m.pending, id)
 			delete(m.sentAt, id)
 			delete(m.held, id)
@@ -1062,6 +1082,11 @@ func (m *model) checkDelivered(id string) {
 			}
 			delete(m.typed, id)
 			delete(m.typedAt, id)
+			return
+		}
+		if codex {
+			start.first = len(msgs)
+			m.codexPending[id] = start
 			return
 		}
 		// Claude Code logs a message as queued the moment it arrives while
@@ -1095,6 +1120,15 @@ func (m model) joinedTo(id, line, ts string) bool {
 	if ts != "" {
 		t, err := time.Parse(time.RFC3339Nano, ts)
 		if err != nil || t.Before(at.Add(-joinedSlack)) {
+			return false
+		}
+	}
+	// Notices enter Codex as user lines too. Their final words are
+	// never evidence of text joined to the user's draft.
+	if _, codex := m.codexPending[id]; codex {
+		s := strings.TrimSpace(line)
+		if strings.HasPrefix(s, "[ccs watch]") || strings.HasPrefix(s, "[ccs close]") ||
+			strings.HasPrefix(s, sessions.CodexNudgeNote) || strings.HasPrefix(s, "[Message m-") && strings.Contains(s, ", sent through ccs mcp") {
 			return false
 		}
 	}

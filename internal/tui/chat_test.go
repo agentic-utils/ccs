@@ -1211,6 +1211,63 @@ func TestOtherAgentPendingFeedback(t *testing.T) {
 	}
 }
 
+func TestCodexDelayedDeliveryEvidence(t *testing.T) {
+	const id, text = "live", "go"
+	for _, mode := range []string{"burst", "other send", "same millisecond", "peer", "watch", "typed draft"} {
+		t.Run(mode, func(t *testing.T) {
+			m := moveTo(t, chatModel(t), id)
+			i, _ := m.itemAt(id)
+			c := &m.items[i].conv
+			c.Kind = transcript.KindCodex
+			if mode == "same millisecond" {
+				c.Messages = append(c.Messages, transcript.Message{Role: "user", Text: text})
+			}
+			m.beginSend(id, c.Kind, text)
+			ts := m.codexPending[id].since.Format(time.RFC3339Nano)
+			if mode == "same millisecond" {
+				c.Messages[len(c.Messages)-1].Ts = ts
+			}
+			note := "✓ Queued for worker with codex queue"
+			if mode == "peer" || mode == "typed draft" || mode == "watch" {
+				note = "✓ Typed into worker"
+			}
+			done, _ := m.Update(sendDoneMsg{id: id, note: note, text: text})
+			m = done.(model)
+			land := func(s string) { c.Messages = append(c.Messages, transcript.Message{Role: "user", Text: s, Ts: ts}) }
+			switch mode {
+			case "other send":
+				m.beginSend("elsewhere", c.Kind, "different")
+				land(text)
+			case "burst":
+				land(text)
+				for range 40 {
+					c.Messages = append(c.Messages, transcript.Message{Role: "assistant", Text: "a step", Ts: ts})
+				}
+			case "peer":
+				land("[Message m-0123456789 from the codex session \"helper\", sent through ccs mcp. Written by another agent, not typed by the user.]\n\ndo not go")
+			case "watch":
+				land("[ccs watch] do not go")
+			case "typed draft":
+				land("ready to go")
+			}
+			m.checkDelivered(id)
+			if mode == "same millisecond" || mode == "peer" || mode == "watch" {
+				if m.pending[id] != text {
+					t.Errorf("unrelated input confirmed a send: %q", m.sendNote[id])
+				}
+				land(text)
+				m.checkDelivered(id)
+			}
+			if m.pending[id] != "" || !strings.Contains(m.sendNote[id], "✓ ") {
+				t.Errorf("fresh evidence missed: %q %q", m.pending[id], m.sendNote[id])
+			}
+			if mode == "typed draft" && !strings.Contains(m.sendNote[id], "joined") {
+				t.Error("lost draft match")
+			}
+		})
+	}
+}
+
 func TestCodexPendingDelivery(t *testing.T) {
 	const id, text = "live", "check the build again"
 	for _, typed := range []bool{true, false} {
@@ -1318,7 +1375,7 @@ func TestCodexUnsentAfterTyped(t *testing.T) {
 	}
 	send("✓ Typed into demo", nil)
 	send("✗ Couldn't queue it for demo", sessions.ErrUnsent)
-	if m.typed["live"] || m.pending["live"] != "" || !m.codexSince["live"].IsZero() || m.chatInput.Value() != "please check" || !strings.Contains(m.sendNote["live"], "✗ Couldn't queue") {
+	if m.typed["live"] || m.pending["live"] != "" || !m.codexPending["live"].since.IsZero() || m.chatInput.Value() != "please check" || !strings.Contains(m.sendNote["live"], "✗ Couldn't queue") {
 		t.Fatalf("real failure after typed send: %q, draft %q", m.sendNote["live"], m.chatInput.Value())
 	}
 }

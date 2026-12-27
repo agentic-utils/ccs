@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -137,7 +138,7 @@ func usageAppend(f *os.File, end os.FileInfo, digest []byte) (os.FileInfo, bool)
 	return next, err == nil && bytes.Equal(sum, digest)
 }
 
-func codexWrap(path, id, why, parent string, queue func(string, string) error, check func(time.Duration) error, after time.Duration, send func(string, time.Duration) error, stop func(func() error) (string, error)) (string, error) {
+func codexWrap(path, id, why, parent string, queue func(string, string) error, check func(time.Duration, string) error, after time.Duration, send func(string, time.Duration) error, stop func(func() error) (string, error)) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
@@ -149,7 +150,7 @@ func codexWrap(path, id, why, parent string, queue func(string, string) error, c
 	}
 	mark := "HANDOVER-" + rand.Text()
 	notice := fmt.Sprintf("[ccs watch] %s Stop at a safe point and start nothing new. Review your todos. If ready to close, reply with exactly %s followed by a space and your handover for %s. Include completed work, PR URLs, outstanding reviews, todos, follow-ups, worktrees, branches, processes and temporary files needing cleanup. ccs forwards your reply. If anything prevents closing, omit the marker.", why, mark, parent)
-	if err = check(after); err != nil {
+	if err = check(after, ""); err != nil {
 		return "", err
 	}
 	if !unchanged(path, before) {
@@ -180,7 +181,7 @@ func codexWrap(path, id, why, parent string, queue func(string, string) error, c
 				return "", cancelled("rollout changed during handover")
 			}
 			guard := func() error {
-				if err := check(0); err != nil {
+				if err := check(0, mark); err != nil {
 					return err
 				}
 				if !unchanged(path, end) {
@@ -190,7 +191,7 @@ func codexWrap(path, id, why, parent string, queue func(string, string) error, c
 					}
 					// Repeat all live checks against this later snapshot, then
 					// require it to stay fixed through the final identity check.
-					if err := check(0); err != nil {
+					if err := check(0, mark); err != nil {
 						return err
 					}
 					if !unchanged(path, latest) {
@@ -271,7 +272,7 @@ func reapCodex(r TriageRow, after time.Duration, why string) (string, error) {
 	}
 	var child, lead sessions.LiveSession
 	var initial, completed time.Time
-	check := func(minIdle time.Duration) error {
+	check := func(minIdle time.Duration, mark string) error {
 		proc.Fresh()
 		// A short handover can finish inside the live scan cache lifetime.
 		sessions.CodexLiveCache.Lock()
@@ -342,7 +343,17 @@ func reapCodex(r TriageRow, after time.Duration, why string) (string, error) {
 		case conv.PendingAsk() != "" || conv.AskedLast() || len(conv.QueuedNow()) > 0:
 			return cancelled("question or queued work")
 		}
-		rows := triageRows([]transcript.Conversation{*conv}, live, time.Now(), DefaultStallAfter, false)
+		// Only after wrapResult verified this turn, classify the actual
+		// answer without our random prefix. Keep every word of the report
+		// so a real wait still prevents the close.
+		report := *conv
+		if mark != "" {
+			if i := transcript.LastSaid(conv.Messages); i >= 0 && conv.Messages[i].Role == "assistant" {
+				report.Messages = slices.Clone(conv.Messages) // the parser shares a read-only cache
+				report.Messages[i].Text = strings.TrimPrefix(conv.Messages[i].Text, mark+" ")
+			}
+		}
+		rows := triageRows([]transcript.Conversation{report}, live, time.Now(), DefaultStallAfter, false)
 		for _, row := range rows {
 			if row.Session != r.Session {
 				continue

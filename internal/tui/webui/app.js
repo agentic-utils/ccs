@@ -702,19 +702,30 @@
     box.setRangeText(marker, box.value.length, box.value.length, "end");
     delete target.upload;
     box.dispatchEvent(new Event("input"));
-    showErr("");
   }
   function attachImage(blob) {
     const at = sel, target = draft;
-    uploads.set(at, (uploads.get(at) || 0) + 1);
+    // A drop or a burst of pastes shares one result. A later success
+    // mustn't erase an earlier failure. Report the original file positions.
+    const batch = uploads.get(at) || {total:0, done:0, failed:[]};
+    uploads.set(at, batch);
+    const index = ++batch.total;
     images = images.then(async () => {
       if (sel !== at || draft !== target) throw new Error("Session changed. Paste the image again.");
       target.upload = uploadImage(at, target, blob, syncDraft(true));
       try { await target.upload; }
       finally { delete target.upload; }
-    }).catch(showErr).finally(() => {
-      if (uploads.get(at) === 1) uploads.delete(at);
-      else uploads.set(at, uploads.get(at) - 1);
+    }).catch(e => {
+      batch.failed.push(index);
+      batch.error ||= e.message || String(e);
+    }).finally(() => {
+      if (++batch.done !== batch.total) return;
+      uploads.delete(at);
+      if (batch.failed.length) {
+        const which = batch.total === 1 ? "" :
+          (batch.failed.length === 1 ? "File " : "Files ") + batch.failed.join(", ") + " of " + batch.total + " failed. ";
+        showErr((draft === target ? "" : target.name + " · ") + which + batch.error);
+      } else if (draft === target) showErr("");
     });
   }
   box.addEventListener("paste", (e) => {

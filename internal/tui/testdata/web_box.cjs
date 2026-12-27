@@ -63,6 +63,7 @@ function page() {
   const {box, err} = elements;
   return {
     box, err, requests,
+    drop(...files) { document.fire("drop", {dataTransfer:{types:["Files"], files}}); },
     show(sel, boxText, boxFocus = true) {
       const data = {sel, boxText, box:true, boxFocus, rows:[], focus:"list:"+sel};
       stream.onmessage({data:JSON.stringify(data)});
@@ -272,6 +273,51 @@ test("a refused caption never uploads a file", async () => {
   assert.equal(p.requests.length, 1);
   assert.equal(p.box.value, "new caption");
   assert.match(p.err.textContent, /newer draft/);
+});
+
+test("every failed position in the drop is reported", async () => {
+  const p = page();
+  p.show("A", "");
+  const file = new Blob(["one"], {type:"image/png"});
+  p.drop(file, file);
+  await settle();
+  for (let i = 0; i < 2; i++) {
+    p.requests[2*i].resolve(Response.json(""));
+    await settle();
+    p.requests[2*i+1].resolve(new Response("bad file " + i, {status:422}));
+    await settle();
+  }
+  assert.equal(p.box.value, "");
+  assert.match(p.err.textContent,/Files 1, 2 of 2 failed.*bad file 0/);
+});
+
+test("a successful second file keeps a failed drop visible", async () => {
+  const p = page();
+  p.show("A", "caption");
+  const file = body => new Blob([body], {type:"image/png"});
+  p.drop(file("one"),file("two"));
+  await settle();
+  p.requests[0].resolve(Response.json("caption"));
+  await settle();
+  p.requests[1].resolve(new Response("not a PNG", {status:422}));
+  await settle();
+  p.requests[2].resolve(Response.json("caption"));
+  await settle();
+  assert.equal(await p.requests[3].body.text(),"two");
+  p.requests[3].resolve(Response.json({marker:"[Image #1]"}));
+  await settle();
+  assert.equal(p.box.value, "caption [Image #1] ");
+  assert.match(p.err.textContent,/1 of 2.*not a PNG/i);
+  assert.equal(p.requests.length,4);
+  // A fresh paste can recover after the partial failure.
+  paste(p);
+  await settle();
+  p.requests[4].resolve(Response.json(p.box.value));
+  await settle();
+  p.requests[5].resolve(Response.json({marker:"[Image #2]"}));
+  await settle();
+  assert.equal(p.err.textContent,"");
+  assert.equal(p.box.value,"caption [Image #1] [Image #2] ");
 });
 
 test("two images follow one another, with the normalised base", async () => {

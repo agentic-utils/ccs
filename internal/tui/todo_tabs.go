@@ -135,10 +135,44 @@ func (m model) readingTodo() todoBookmark {
 	return todoBookmark{}
 }
 
+// The first edit after a rename moves the whole list. Only follow a
+// disappeared key to a unique copy of the same task. Two lists kept
+// under different names can have the same owner and item numbers.
+func (mark todoBookmark) currentSource(lists sessions.ListsFile) sessions.ListOwner {
+	source := mark.source
+	if source.ID == "" || lists.Sessions[source.Name] != nil {
+		return source
+	}
+	var found string
+	for name, set := range lists.Sessions {
+		if set == nil || set.OwnerID != source.ID {
+			continue
+		}
+		list := set.List(source.List)
+		if list == nil {
+			continue
+		}
+		for _, it := range list.Items {
+			if it.ID != mark.id || !it.Created.Equal(mark.created) {
+				continue
+			}
+			if found != "" {
+				return source
+			}
+			found = name
+		}
+	}
+	if found != "" {
+		source.Name = found
+	}
+	return source
+}
+
 func (m *model) followTodo(mark todoBookmark) {
 	if mark.id == 0 {
 		return
 	}
+	mark.source = mark.currentSource(m.lists)
 	rows := m.linksShown()
 	for i, row := range rows {
 		if row.item != nil && row.item.source == mark.source && row.item.item.ID == mark.id && row.item.item.Created.Equal(mark.created) {

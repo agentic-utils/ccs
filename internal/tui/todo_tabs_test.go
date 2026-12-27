@@ -541,8 +541,9 @@ func TestCurrentTodoLeadsPreview(t *testing.T) {
 }
 
 func TestFilteredFirstProgressItemSurvivesRefresh(t *testing.T) {
-	for _, away := range []bool{false, true} {
-		t.Run(fmt.Sprint("switched=", away), func(t *testing.T) {
+	for _, mode := range []string{"unchanged", "switched", "renamed", "renamed while away"} {
+		t.Run(mode, func(t *testing.T) {
+			away := mode == "switched" || mode == "renamed while away"
 			m := fullListModel(t)
 			owner := sessions.ListOwner{Name: "boss", ID: "o"}
 			active := tabListPrefix + progressKey
@@ -558,6 +559,18 @@ func TestFilteredFirstProgressItemSurvivesRefresh(t *testing.T) {
 			}
 			edit(1, false)
 			edit(2, true)
+			if strings.HasPrefix(mode, "renamed") {
+				// The first edit after a rename moves the existing list to its new name.
+				if err := sessions.WithLists(func(l *sessions.ListsFile) bool {
+					l.Sessions["previous"] = l.Sessions["boss"]
+					delete(l.Sessions, "boss")
+					return true
+				}); err != nil {
+					t.Fatal(err)
+				}
+				m.listsLoaded = false
+				m.reloadLists()
+			}
 			m = openPop(m)
 			m.switchTab(active)
 			m = listType(m, "Fix")
@@ -728,4 +741,30 @@ func TestListLinkIsOnlyLiveInTaskTab(t *testing.T) {
 	if hasLink(m.visibleLinks()) {
 		t.Error("preview still opens the stale address")
 	}
+}
+
+func TestTodoRenameRequiresUniqueSource(t *testing.T) {
+	now := time.Now()
+	mark := todoBookmark{source: sessions.ListOwner{Name: "previous", ID: "o", List: todosKey}, id: 9, created: now}
+	makeSet := func(id string, at time.Time) *sessions.SessionLists {
+		return &sessions.SessionLists{OwnerID: id, Lists: map[string]*sessions.List{todosKey: {Items: []sessions.Item{{ID: 9, Created: at}}}}}
+	}
+	lists := sessions.ListsFile{Sessions: map[string]*sessions.SessionLists{
+		"renamed": makeSet("o", now), "other": makeSet("another", now), "unrelated": makeSet("o", now.Add(time.Minute)),
+	}}
+	check := func(want string) {
+		t.Helper()
+		if got := mark.currentSource(lists).Name; got != want {
+			t.Fatalf("followed %q, want %q", got, want)
+		}
+	}
+	check("renamed")
+	lists.Sessions["extra"] = makeSet("o", now)
+	check("previous")
+	delete(lists.Sessions, "extra")
+	lists.Sessions["previous"] = makeSet("o", now)
+	check("previous")
+	delete(lists.Sessions, "previous")
+	mark.source.ID = ""
+	check("previous")
 }

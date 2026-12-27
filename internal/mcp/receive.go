@@ -319,7 +319,7 @@ func markDirectHandovers(rows []TriageRow, c reapContext, live map[string]sessio
 	who := sync.OnceValue(caller)
 	for i := range rows {
 		r := &rows[i]
-		if r.Kind != transcript.KindCodex || r.ReapBlockedBy != parentBusyForHandover || r.APIError != "" {
+		if r.Kind != transcript.KindCodex || r.ReapBlockedBy != busyCodexParent || r.APIError != "" {
 			continue
 		}
 		p, ok := c.parents.RecordFor(r.Name, r.Session)

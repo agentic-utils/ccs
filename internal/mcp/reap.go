@@ -236,7 +236,7 @@ var pinnedSessions = func() map[string]bool {
 	return out
 }
 
-const parentBusyForHandover = "its Codex parent is not yet available for a handover"
+const busyCodexParent = "its Codex parent is not yet available for a handover"
 
 // A busy Codex parent reads its queue after the turn. Wait for another
 // scan instead of spending the receipt deadline and then backing off for
@@ -250,7 +250,7 @@ func reapStartBlock(r TriageRow, c reapContext, after time.Duration) string {
 		return "its parent has multiple running copies"
 	}
 	if c.busyCodex[r.Parent] {
-		return parentBusyForHandover
+		return busyCodexParent
 	}
 	// Triage can still show a recorded parent by name while it is
 	// offline. A same-named replacement cannot receive its handover.

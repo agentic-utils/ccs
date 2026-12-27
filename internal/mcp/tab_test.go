@@ -548,3 +548,76 @@ func TestServeStopIsBoundToOneOwner(t *testing.T) {
 		t.Fatal("old cleanup closed the replacement holder")
 	}
 }
+
+func TestAnswerAfterSessionEnds(t *testing.T) {
+	for _, source := range []string{"phone", "terminal"} {
+		for _, mode := range []string{"ended", "ended after take", "replaced", "recycled", "scan missed", "unknown pid"} {
+			t.Run(source+"/"+mode, func(t *testing.T) {
+				s, _ := testServer(t, true, nil)
+				p := &heldPrompt{id: "test", at: time.Now(), reply: make(chan hookReply, 1), drop: make(chan struct{})}
+				if err := json.Unmarshal([]byte(askHook), &p.req); err != nil {
+					t.Fatal(err)
+				}
+				s.prompts.add(p)
+				old, oldStart := liveSessions, procStart
+				t.Cleanup(func() { liveSessions, procStart = old, oldStart })
+				start := time.Unix(1000, 0)
+				procStart = func(int) (time.Time, bool) { return start, true }
+				since := time.Now()
+				if mode != "unknown pid" {
+					s.hold.Reconcile(waitingAt("waiting", since))
+				}
+				stubPID(t, mode == "scan missed" || mode == "recycled")
+				if mode == "ended after take" {
+					pidAlive = func(int) bool { return s.prompts.get(p.id) != nil }
+				}
+				calls := 0
+				liveSessions = func() map[string]sessions.LiveSession {
+					calls++
+					if mode == "ended after take" && s.prompts.get(p.id) != nil {
+						return waitingAt("waiting", since)
+					}
+					if mode == "replaced" {
+						live := waitingAt("waiting", since)
+						other := live["s-1"]
+						other.PID = 999
+						live["s-1"] = other
+						return live
+					}
+					if mode == "recycled" {
+						start = time.Unix(2000, 0)
+						return waitingAt("waiting", since)
+					}
+					return nil
+				}
+				var result string
+				var ok bool
+				switch source {
+				case "phone":
+					w := postAct(t, s, url.Values{"action": {"prompt"}, "choice": {"answer"}, "prompt": {p.id}, "id": {"s-1"}, "name": {"worker"}, "q0": {"Red"}, "confirm": {"yes"}})
+					ok, result = w.Code == http.StatusOK, w.Body.String()
+					if !ok && w.Code != http.StatusConflict {
+						t.Errorf("status %d", w.Code)
+					}
+				case "terminal":
+					reply := s.hold.control(controlRequest{Op: "answer", Prompt: p.id, Choice: "answer", Answers: map[string][]string{"q0": {"Red"}}}, "tui")
+					ok, result = reply.Error == "", reply.Error
+				}
+				if mode == "scan missed" || mode == "unknown pid" {
+					if !ok || len(p.reply) != 1 {
+						t.Fatal("missing scan rejected a live or unknown session")
+					}
+					return
+				}
+				if ok || !strings.Contains(result, "session ended") || len(p.reply) != 0 || !s.answeredAt("s-1", "").IsZero() {
+					t.Errorf("false answer, success %v, %d scans, %d replies", ok, calls, len(p.reply))
+				}
+				select {
+				case <-p.drop:
+				default:
+					t.Error("still holding ended prompt")
+				}
+			})
+		}
+	}
+}

@@ -498,14 +498,16 @@ func (h *Holder) Reconcile(live map[string]sessions.LiveSession) {
 // predecessor's wait, which would then be "answered" and drop it.
 func (h *Holder) settled(p *heldPrompt, live map[string]sessions.LiveSession, now time.Time) string {
 	ls, ok := live[p.req.SessionID]
-	if !ok {
-		if pid := int(p.pid.Load()); pid > 0 && !sameProcess(pid, p.start.Load()) {
+	pid := int(p.pid.Load())
+	// A resumed session can have the same ID and a different process.
+	// Its wait belongs to a different hook. Keep the original binding.
+	if !ok || pid > 0 && ls.PID > 0 && ls.PID != pid {
+		if pid > 0 && !sameProcess(pid, p.start.Load()) {
 			return "its session ended"
 		}
 		return ""
 	}
-	if ls.PID > 0 && int64(ls.PID) != p.pid.Load() {
-		p.pid.Store(int64(ls.PID))
+	if ls.PID > 0 && p.pid.CompareAndSwap(0, int64(ls.PID)) {
 		st := int64(0)
 		if t, ok := procStart(ls.PID); ok {
 			st = t.Unix()
@@ -587,33 +589,42 @@ func (h *Holder) drop(p *heldPrompt, why string) {
 	p.letGoNow(why)
 }
 
-// answeredInTab checks p's session just before an answer is sent: one its
-// tab has settled since is dropped, and the answer refused.
-func (h *Holder) answeredInTab(p *heldPrompt) bool {
-	if h.settled(p, liveSessions(), h.cfg.Now()) != "answered in its tab" {
-		return false
-	}
-	h.drop(p, "answered in its tab")
-	return true
-}
-
-// answerTaken is the last check for both the terminal and the phone.
-// The caller has just taken the prompt, so only we can release the hook.
-// Use that same scan for suppressing a just-answered wait on the phone.
-func (h *Holder) answerTaken(p *heldPrompt, reply hookReply) (time.Time, bool) {
-	live := liveSessions()
-	if h.settled(p, live, h.cfg.Now()) == "answered in its tab" {
-		if p.drop != nil {
-			p.letGoNow("answered in its tab")
+// The phone and the terminal both check the original session before
+// claiming a prompt and immediately before sending the answer. A missed
+// scan alone is inconclusive. An exited or replaced process is not.
+func (h *Holder) answerPrompt(p *heldPrompt, reply hookReply, gone string) (time.Time, string) {
+	check := func(live map[string]sessions.LiveSession) string {
+		if why := h.settled(p, live, h.cfg.Now()); why != "" {
+			return why
 		}
-		return time.Time{}, false
+		if start := p.start.Load(); start != 0 && !sameProcess(int(p.pid.Load()), start) {
+			return "its session ended"
+		}
+		return ""
+	}
+	refused := func(why string) (time.Time, string) {
+		if why == "answered in its tab" {
+			return time.Time{}, "answered in its tab already: nothing was sent"
+		}
+		return time.Time{}, "The session ended. No answer was sent."
+	}
+	if why := check(liveSessions()); why != "" {
+		h.drop(p, why)
+		return refused(why)
+	}
+	if p = h.book.take(p.id); p == nil {
+		return time.Time{}, gone
+	}
+	live := liveSessions()
+	if why := check(live); why != "" {
+		if p.drop != nil {
+			p.letGoNow(why)
+		}
+		return refused(why)
 	}
 	p.reply <- reply
-	return live[p.req.SessionID].Stat.Since, true
+	return live[p.req.SessionID].Stat.Since, ""
 }
-
-// errAnsweredInTab: the prompt was settled in its own tab first.
-const errAnsweredInTab = "answered in its tab already: nothing was sent"
 
 // serveControl answers one control request: list, answer or yield.
 func (h *Holder) serveControl(c net.Conn) {
@@ -666,14 +677,8 @@ func (h *Holder) control(req controlRequest, who string) controlReply {
 		if err != nil {
 			return controlReply{Error: err.Error()}
 		}
-		if h.answeredInTab(p) {
-			return controlReply{Error: errAnsweredInTab}
-		}
-		if p = h.book.take(req.Prompt); p == nil { // another answer got there first
-			return controlReply{Error: gone}
-		}
-		if _, ok := h.answerTaken(p, reply); !ok {
-			return controlReply{Error: errAnsweredInTab}
+		if _, failure := h.answerPrompt(p, reply, gone); failure != "" {
+			return controlReply{Error: failure}
 		}
 		state.LogActivity("%s: %s settled %s's %s prompt %s: %s", h.cfg.Who, who, shortID(p.req.SessionID), p.req.ToolName, p.id, req.Choice)
 		return controlReply{Text: what}

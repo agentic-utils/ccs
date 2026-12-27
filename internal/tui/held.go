@@ -289,6 +289,7 @@ func hookCallsOf(ids []string) map[string]mcp.HookCall {
 
 type heldDoneMsg struct {
 	name, text string
+	answers    int    // number of questions answered, independent of multi-select
 	session    string // the session the answer was for: its outcome shows only there
 	prompt     string // the held prompt answered
 	err        error
@@ -471,7 +472,13 @@ func (m *model) answerHeldCmd(h mcp.HeldPrompt, name, choice string, labels map[
 	}
 	return func() tea.Msg {
 		text, err := answerHeld(h.ID, choice, labels, other, notes)
-		return heldDoneMsg{name: name, session: h.Session, prompt: h.ID, text: text, err: err}
+		done := heldDoneMsg{name: name, session: h.Session, prompt: h.ID, text: text, err: err}
+		if choice == "answer" && err == nil {
+			// The holder also supplies the phone confirmation, which repeats
+			// every question, answer and note. We only need a receipt here.
+			done.answers, done.text = len(labels), ""
+		}
+		return done
 	}
 }
 
@@ -491,7 +498,11 @@ func (m *model) applyHeldDone(msg heldDoneMsg) {
 	case msg.err != nil:
 		m.heldErr = "Couldn't answer " + msg.name + ": " + msg.err.Error()
 	default:
-		m.setHeldNote("✓ " + msg.name + ": " + strings.ReplaceAll(msg.text, "\n", " · "))
+		if msg.answers > 0 {
+			m.setHeldNote("✓ " + countOf(msg.answers, "answer sent", "answers sent") + " · " + msg.name)
+		} else {
+			m.setHeldNote("✓ " + msg.name + ": " + strings.ReplaceAll(msg.text, "\n", " · "))
+		}
 		m.chatAfter, m.chatAfterID = msg.session, msg.prompt // keepChatAfterAnswer gives it the keys
 		if m.heldAnswered == nil {
 			m.heldAnswered = make(map[string]answeredWait)

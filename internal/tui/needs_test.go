@@ -189,8 +189,9 @@ func TestNeedsSaysTheOutcomeOnce(t *testing.T) {
 	if m.needs.sel != needsGH+"1" {
 		t.Fatalf("on %q, want the PR", m.needs.sel)
 	}
-	if v := strip2(m.View()); strings.Count(v, "✓ held") != 1 {
-		t.Errorf("the outcome is said %d times:\n%s", strings.Count(v, "✓ held"), v)
+	const receipt = "✓ 1 answer sent · held"
+	if v := strip2(m.View()); strings.Count(v, receipt) != 1 {
+		t.Errorf("the outcome is said %d times:\n%s", strings.Count(v, receipt), v)
 	}
 }
 

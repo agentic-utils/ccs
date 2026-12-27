@@ -3587,7 +3587,7 @@ func DeliverCodexTo(target LiveSession, id, name, text string) (string, error) {
 		case where != "" && err == nil:
 			return "✓ Typed into " + name + "'s " + where + " (as you)", nil
 		case where != "" && errors.Is(err, proc.ErrTimedOut):
-			return "⚠ Typing into " + name + "'s " + where + " timed out; it may have been typed", err
+			return CodexTypingUnconfirmed, fmt.Errorf("%w: %w", ErrTypingUnconfirmed, err)
 		case where != "":
 			return "✗ Couldn't type into " + name + "'s " + where + ": " + err.Error(), err
 		}
@@ -3612,6 +3612,12 @@ func hasControlRune(s string) bool {
 
 // CodexQueueTiming explains what a successful queue request means.
 const CodexQueueTiming = "If busy, Codex gets it when the current turn ends."
+
+// ErrTypingUnconfirmed means the terminal could already have the text.
+// Never fall back to the queue or offer another copy on a timeout.
+var ErrTypingUnconfirmed = errors.New("Codex typing unconfirmed")
+
+const CodexTypingUnconfirmed = "⚠ Typing unconfirmed · check Codex tab before retrying"
 
 // ErrQueueUnconfirmed means Codex may already have accepted the message.
 // Keep checking for delivery instead of offering the same message again.

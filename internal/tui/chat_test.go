@@ -1481,6 +1481,91 @@ func TestCodexQueueTimeout(t *testing.T) {
 	}
 }
 
+func TestCodexTypingTimeout(t *testing.T) {
+	for _, mode := range []string{"exact", "early", "joined", "other queued message", "refused"} {
+		t.Run(mode, func(t *testing.T) {
+			const pid, text = 999998, "please check"
+			m := moveTo(t, chatModel(t), "live")
+			i, _ := m.itemAt("live")
+			c := &m.items[i].conv
+			c.SessionID, c.Kind = cxA, transcript.KindCodex
+			m.byID = nil
+			codexFixture(t, cxA, "/made-up", "cli")
+			m.live[cxA], m.livePIDs[cxA] = true, pid
+			m.lastScan = codexTypingTarget(t, pid)
+			oldFind, oldClear, oldSend, oldQueue := sessions.FindTerminal, sessions.ClearInput, sessions.SendKeys, sessions.CodexQueue
+			t.Cleanup(func() {
+				sessions.FindTerminal, sessions.ClearInput, sessions.SendKeys, sessions.CodexQueue = oldFind, oldClear, oldSend, oldQueue
+			})
+			sessions.FindTerminal = func(int) sessions.Terminal { return sessions.Terminal{Kind: "tmux pane", Target: "%3"} }
+			sessions.ClearInput = func(sessions.Terminal) error { return nil }
+			typed := 0
+			sessions.SendKeys = func(_ sessions.Terminal, s string, enter bool) error {
+				typed++
+				if typed != 1 || s != text || !enter {
+					t.Fatal("unexpected retry or payload")
+				}
+				if mode == "refused" {
+					return errors.New("terminal refused")
+				}
+				return fmt.Errorf("tmux: %w", proc.ErrTimedOut)
+			}
+			sessions.CodexQueue = func(string, string) error { t.Fatal("resent through the queue"); return nil }
+			line := "draft " + text
+			if mode == "other queued message" {
+				m.beginSend(cxA, c.Kind, line)
+				n, _ := m.Update(sendDoneMsg{id: cxA, note: "✓ Queued for demo with codex queue", text: line})
+				m = n.(model)
+			}
+			m.chatInput.SetValue(text)
+			done := m.sendLine(*c, text, text)().(sendDoneMsg)
+			arrive := func(body string) {
+				c.Messages = append(c.Messages, transcript.Message{Role: "user", Text: body, Ts: time.Now().Format(time.RFC3339Nano)})
+				m.checkDelivered(cxA)
+			}
+			if mode == "early" {
+				arrive(text)
+			}
+			n, _ := m.Update(done)
+			m = n.(model)
+			if typed != 1 || m.chatInput.Value() != "" {
+				t.Fatalf("attempts=%d draft=%q", typed, m.chatInput.Value())
+			}
+			if mode == "refused" {
+				if m.pending[cxA] != "" || !strings.Contains(m.sendNote[cxA], "✗") {
+					t.Error("definite refusal ignored")
+				}
+				return
+			}
+			if !errors.Is(done.err, proc.ErrTimedOut) || errors.Is(done.err, sessions.ErrUnsent) {
+				t.Fatal("unexpected transport error", done.err)
+			}
+			if mode != "early" {
+				for _, w := range []int{47, 128} {
+					status := strip2(strings.Join(m.statusLines(*c, w), " "))
+					if m.pending[cxA] != text || !strings.Contains(status, "unconfirmed") || strings.Contains(status, "press Enter") {
+						t.Errorf("pending at %d: %s", w, status)
+					}
+				}
+				if mode == "other queued message" {
+					arrive(line)
+					if m.pending[cxA] != text {
+						t.Error("used an earlier queue message as a typed suffix")
+					}
+				}
+				if mode == "joined" {
+					arrive(line)
+				} else {
+					arrive(text)
+				}
+			}
+			if m.pending[cxA] != "" || !strings.Contains(m.sendNote[cxA], "typed, as you") || strings.Contains(m.sendNote[cxA], "joined") != (mode == "joined") {
+				t.Error("no typed receipt", m.sendNote[cxA])
+			}
+		})
+	}
+}
+
 func TestCodexUnsentAfterTyped(t *testing.T) {
 	m := moveTo(t, chatModel(t), "live")
 	c := transcript.Conversation{Kind: transcript.KindCodex, SessionID: "live"}

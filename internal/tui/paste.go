@@ -66,25 +66,46 @@ type clipTextMsg struct {
 	text   tea.Msg
 }
 
+func clipTextCmd(target clipTarget) tea.Cmd {
+	return func() tea.Msg { return clipTextMsg{target: target, text: textinput.Paste()} }
+}
+
 // A clipboard read can outlive a draft, or even a trip to another
 // session and back. Both the image and text reads belong to one paste.
 type clipTarget struct {
 	serial               uint64
 	focus, draft, query  string
 	cursor, searchCursor int
+	menu                 *heldMenu
 }
 
 func (m model) pasteTarget() clipTarget {
-	return clipTarget{m.clipSerial, m.webListFocus() + "/" + m.webFocus(),
-		m.chatInput.Value(), m.textInput.Value(), m.chatInput.Position(), m.textInput.Position()}
+	return clipTarget{serial: m.clipSerial, focus: m.webListFocus() + "/" + m.webFocus(), draft: m.chatInput.Value(), query: m.textInput.Value(), cursor: m.chatInput.Position(), searchCursor: m.textInput.Position()}
+}
+
+// A permission note or custom answer takes text only. Bind its paste to
+// this prompt, question, row, editor and cursor, even across a round trip
+// to another box on the same prompt.
+func (m *model) menuPasteTarget(mn *heldMenu) clipTarget {
+	return clipTarget{serial: m.clipSerial, focus: m.webQuestion(), menu: mn, draft: mn.box.Value(), cursor: mn.box.Position()}
+}
+
+func (m *model) pasteCurrent(p clipTarget) bool {
+	if mn := p.menu; mn != nil {
+		return m.heldKeysActive() && m.keyboardBox() == &mn.box && p == m.menuPasteTarget(mn)
+	}
+	return m.takesImages() && p == m.pasteTarget()
 }
 
 // Keep Enter available as soon as the user cancels the paste by editing.
 // Invalidate the old result even if the same draft is restored later.
 func (m *model) checkPaste() {
-	if p := m.clipPending; p != nil && (!m.takesImages() || *p != m.pasteTarget()) {
+	if p := m.clipPending; p != nil && !m.pasteCurrent(*p) {
 		m.clipPending = nil
 		m.clipSerial++
+		if p.menu != nil && m.heldNote == pasteWaiting {
+			m.setHeldNote("")
+		}
 		if m.errorMsg == "" || m.errorMsg == pasteWaiting {
 			m.errorMsg = pasteMoved
 		}

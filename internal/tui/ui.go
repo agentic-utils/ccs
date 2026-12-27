@@ -3183,6 +3183,26 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case clipTextMsg:
+		if mn := msg.target.menu; mn != nil {
+			if m.clipPending == nil || *m.clipPending != msg.target || !m.pasteCurrent(msg.target) {
+				return m, nil
+			}
+			m.finishPaste(msg.target)
+			if m.heldNote == pasteWaiting {
+				m.setHeldNote("")
+			}
+			var cmd tea.Cmd
+			mn.box, cmd = editKey(mn.box, msg.text)
+			if mn.editing == boxOther {
+				mn.drafts[mn.step] = mn.box.Value()
+			}
+			if mn.box.Err != nil {
+				if h, _, ok := m.selectedHeld(); ok {
+					m.setMenuNote(h, "Could not read the clipboard")
+				}
+			}
+			return m, cmd
+		}
 		m.finishPaste(msg.target)
 		if !m.takesImages() || msg.target != m.pasteTarget() {
 			m.errorMsg = pasteMoved
@@ -3205,9 +3225,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case msg.path != "":
 			m.attachImage(msg.path)
 		default:
-			return m, func() tea.Msg {
-				return clipTextMsg{target: msg.target, text: textinput.Paste()}
-			}
+			return m, clipTextCmd(msg.target)
 		}
 		return m, nil
 

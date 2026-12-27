@@ -723,6 +723,18 @@ func (m *model) heldPaneKey(msg tea.KeyMsg, prevKey time.Time) (tea.Cmd, bool) {
 	if k != "esc" && m.heldTooShort() {
 		return nil, true
 	}
+	if boxOpen && (msg.Type == tea.KeyCtrlV || msg.Type == tea.KeyEnter) {
+		if m.clipPending != nil {
+			m.setMenuNote(h, pasteWaiting)
+			return nil, true
+		}
+		if msg.Type == tea.KeyCtrlV {
+			m.clipSerial++
+			target := m.menuPasteTarget(m.menus[h.ID])
+			m.clipPending = &target
+			return clipTextCmd(target), true
+		}
+	}
 	cmd, done := m.heldKey(k, msg, conv)
 	if !done && k == "esc" { // Esc with no box open: back to the list, progress kept
 		return leave()

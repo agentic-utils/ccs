@@ -20,9 +20,14 @@ type Reading struct {
 
 // Limit is how much of one limit is used, and when it starts again.
 type Limit struct {
-	Percent float64   `json:"percent"`
-	Resets  time.Time `json:"resets,omitzero"`
+	Percent  float64   `json:"percent"`
+	Resets   time.Time `json:"resets,omitzero"`
+	Measured bool      `json:"measured,omitempty"`
 }
+
+// Known distinguishes an absent window from an observed zero. Older
+// records had no flag, so a percentage or reset is the only evidence.
+func (l Limit) Known() bool { return l.Measured || l.Percent != 0 || !l.Resets.IsZero() }
 
 type readingsFile struct {
 	Readings []Reading `json:"readings"`
@@ -68,7 +73,7 @@ func NoteReading(r Reading) error {
 // same: nothing moved. Claude gives a reset time to the microsecond, which
 // differs a little from one answer to the next.
 func (l Limit) same(o Limit) bool {
-	return l.Percent == o.Percent && l.Resets.Sub(o.Resets).Abs() < time.Minute
+	return l.Known() == o.Known() && l.Percent == o.Percent && l.Resets.Sub(o.Resets).Abs() < time.Minute
 }
 
 // Readings is what was kept for account, oldest first.

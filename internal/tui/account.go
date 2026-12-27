@@ -191,13 +191,27 @@ func fetchAllowance(now time.Time) ([]allowanceLimit, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("allowance: HTTP %d", resp.StatusCode)
 	}
+	return decodeAllowance(resp.Body)
+}
+
+func decodeAllowance(r io.Reader) ([]allowanceLimit, error) {
 	var body struct {
-		Limits []allowanceLimit `json:"limits"`
+		Limits []struct {
+			Kind     string   `json:"kind"`
+			Percent  *float64 `json:"percent"`
+			ResetsAt string   `json:"resets_at"`
+		} `json:"limits"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r, 1<<20)).Decode(&body); err != nil {
 		return nil, fmt.Errorf("allowance: %w", err)
 	}
-	return body.Limits, nil
+	var limits []allowanceLimit
+	for _, l := range body.Limits {
+		if l.Percent != nil {
+			limits = append(limits, allowanceLimit{Kind: l.Kind, Percent: *l.Percent, ResetsAt: l.ResetsAt})
+		}
+	}
+	return limits, nil
 }
 
 // readAllowance is fetchAllowance, kept for ccs usage and ^T E: how the
@@ -213,12 +227,12 @@ func readAllowance() ([]allowanceLimit, error) {
 		at, _ := time.Parse(time.RFC3339, l.ResetsAt)
 		switch l.Kind {
 		case "session":
-			r.Session = usage.Limit{Percent: l.Percent, Resets: at}
+			r.Session = usage.Limit{Percent: l.Percent, Resets: at, Measured: true}
 		case "weekly_all":
-			r.Week = usage.Limit{Percent: l.Percent, Resets: at}
+			r.Week = usage.Limit{Percent: l.Percent, Resets: at, Measured: true}
 		}
 	}
-	if len(limits) > 0 {
+	if r.Session.Known() || r.Week.Known() {
 		if err := usage.NoteReading(r); err != nil {
 			state.LogActivity("usage: the allowance wasn't kept: %v", err)
 		}

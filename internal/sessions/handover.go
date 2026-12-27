@@ -384,3 +384,19 @@ func (p HandoverParent) queue(child, id, text string) error {
 	}
 	return CodexQueue(p.ID, agentData+text)
 }
+
+// ReceivingParent binds an explicit receipt to the calling Codex process.
+// A caller name or a thread id inherited through the environment is not proof.
+func ReceivingParent(child, id string) (HandoverParent, error) {
+	p, err := parentOf(child, id)
+	if err != nil {
+		return HandoverParent{}, err
+	}
+	if p.Kind != transcript.KindCodex || p.ID == "" || p.record.ChildID != id || p.ID != EventThread() {
+		return HandoverParent{}, fmt.Errorf("only the live Codex parent may receive this handover")
+	}
+	if err := p.verifyQueue(child, id); err != nil {
+		return HandoverParent{}, err
+	}
+	return p, nil
+}

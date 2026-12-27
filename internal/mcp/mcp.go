@@ -152,7 +152,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "session_triage",
-		"description": "Each running session in exactly one bucket, with a one-line reason (as ccs sessions --triage --json): waiting_on_user (a menu, permission prompt or question waits on the user, its last message asks something or asks them to run a command, or its open PR is ready to merge and needs their go), working (mid-turn), waiting_on_external (an open PR it owns with checks running, review required or a recorded depends wait; a background task or Monitor running; a subagent running; a ScheduleWakeup or CronCreate wake-up pending; a wait_until mark not yet passed; every open todo of its own blocked (list_edit blocked_by); its last message saying it waits on CI, a review or the PR watch, or that there is nothing for the user to do), done (no open PRs, nothing pending, and its last message says it is finished), stalled (idle past stall_after_minutes with nothing pending, an open PR it should fix named in the reason) or idle (the same, not yet that long). An orchestrator (it launched or adopted sessions) is never done or stalled: waiting_on_external while sessions run under it, else idle. Each row also has its parent (the session that launched or adopted it), its idle time and since when, its open PRs with their status (from ccs watch's saved state and the claims), and its next scheduled wake-up when known. Listed waiting_on_user first, then stalled, done, idle, waiting_on_external, working; the longest idle first within each.",
+		"description": "Each running session in exactly one bucket, with a one-line reason (as ccs sessions --triage --json): waiting_on_user (a menu, permission prompt or question waits on the user, its last message asks something or asks them to run a command, or its open PR is ready to merge and needs their go), working (mid-turn), waiting_on_external (an open PR it owns with checks running, review required or a recorded depends wait; a background task or Monitor running; a subagent running; a ScheduleWakeup or CronCreate wake-up pending; a wait_until mark not yet passed; every open todo of its own blocked (list_edit blocked_by); its last message saying it waits on CI, a review or the PR watch, or that there is nothing for the user to do), done (no open PRs, nothing pending, and its last message says it is finished), stalled (idle past stall_after_minutes with nothing pending, an open PR it should fix named in the reason) or idle (the same, not yet that long). An orchestrator (it launched or adopted sessions) is never done or stalled: waiting_on_external while sessions run under it, else idle. Each row also has its parent (the session that launched or adopted it), its idle time and since when, its open PRs with their status (from ccs watch's saved state and the claims), and its next scheduled wake-up when known. Listed waiting_on_user first, then stalled, done, idle, waiting_on_external, working; the longest idle first within each. A direct_handover hint means the calling Codex parent can try receive_handover with name and session as session_id while automatic closure waits. Reading a report does not close the child.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -196,6 +196,20 @@ var mcpTools = []map[string]any{
 				"account":     map[string]any{"type": "string", "description": "the claude.ai account to start a claude session on, through cswap run: a cswap slot number or alias, or an email only one slot has (an email several slots share, as when one login is in two organisations, is refused: give the slot). Without one, a resume included, it starts on the login claude itself uses, whatever account the session ran on before"},
 			},
 			"required": []string{"name", "cwd"},
+		},
+	},
+	{
+		"name":        "receive_handover",
+		"description": "Read the complete final answer of your own finished child directly during a Codex turn. Use the exact child name and session_id. For Claude only, add wrap_up=true to send one wrap-up request and wait for its reply. Omit wrap_up on acknowledgement. Reading leaves it open. Only if the report confirms it is finished and closure is authorised, call again in this server with close_with_receipt from the end of the report. That stops the child after rechecking both processes, the report and all work. No force, queue or replay.",
+		"inputSchema": map[string]any{
+			"type": "object", "additionalProperties": false,
+			"properties": map[string]any{
+				"name":               map[string]any{"type": "string", "description": "the child's current name"},
+				"session_id":         map[string]any{"type": "string", "description": "the full child session ID"},
+				"wrap_up":            map[string]any{"type": "boolean", "description": "true only to ask a Claude child for a fresh report, omitted for Codex and for all acknowledgements"},
+				"close_with_receipt": map[string]any{"type": "string", "description": "omit to read. Supply the single-use receipt only to acknowledge the full report and close this child"},
+			},
+			"required": []string{"name", "session_id"},
 		},
 	},
 	{
@@ -835,6 +849,9 @@ func switchCall(name string, raw json.RawMessage) (string, error) {
 }
 
 func Call(name string, raw json.RawMessage, load mcpSource) (string, error) {
+	if name == "receive_handover" {
+		return receiveHandover(raw)
+	}
 	if name == "launch_session" || name == "close_session" || name == "restart_session" || name == "switch_session" || name == "adopt_session" {
 		return mcpSessionCall(name, raw)
 	}
@@ -945,7 +962,7 @@ func Call(name string, raw json.RawMessage, load mcpSource) (string, error) {
 		if a.StallAfter > 0 {
 			stall = time.Duration(a.StallAfter) * time.Minute
 		}
-		rows := TriageRows(convs, liveSessions(), time.Now(), stall)
+		rows := callerTriage(convs, liveSessions(), time.Now(), stall, sessions.EventThread)
 		if a.Project != "" {
 			p := strings.ToLower(a.Project)
 			kept := rows[:0]

@@ -159,9 +159,15 @@ func CloseGracefullyNotifyID(name, id string, timeout time.Duration, onSent func
 type graceful struct {
 	pid       int
 	sessionID string
-	path      string // its transcript
-	offset    int64  // the transcript's size when the notice was sent
-	ref       string // the notice's mark
+	path      string       // its transcript
+	offset    int64        // the transcript's size when the notice was sent
+	ref       string       // the notice's mark
+	notice    string       // exact text sent, before the fixed envelope
+	end       os.FileInfo  // transcript at idle, before any handover
+	idleAt    int64        // statusUpdatedAt seen on that turn
+	since     time.Time    // effective idle time, including a newer turn end
+	exited    bool         // it exited on its own during the wait
+	check     func() error // last check immediately before the signal
 	how       string
 	// noNotice: refused because no notice could reach it (Codex, agy, no
 	// socket, a send that failed); nothing was stopped.
@@ -179,7 +185,36 @@ func closeGraceful(name, id string, timeout time.Duration, onSent func(pid int),
 // closeGracefulHold is closeGraceful asking hold, once the wait has ended
 // and just before the stop, whether to keep the session running: a non-nil
 // error leaves it running and is returned (Close's open todos).
-func closeGracefulHold(name string, o CloseOpts, notice func(ref string) string, hold func(g graceful) error) (string, graceful, error) {
+func closeGracefulHold(name string, o CloseOpts, notice func(ref string) string, hold func(g *graceful) error) (string, graceful, error) {
+	said, g, err := waitForWrap(name, o, notice, nil)
+	if err != nil || g.exited {
+		return said, g, err
+	}
+	pid, how := g.pid, g.how
+	if hold != nil {
+		if err := hold(&g); err != nil {
+			state.LogActivity("close %s: %s; left running: %v", name, how, err)
+			return "", g, err
+		}
+	}
+	msg, err := CloseChecked(name, pid, g.sessionID, func() error {
+		if err := o.Process.check(pid); err != nil {
+			return err
+		}
+		if g.check != nil {
+			return g.check()
+		}
+		return nil
+	})
+	if err != nil {
+		return "", g, fmt.Errorf("%s: %s; then %v", name, how, err)
+	}
+	return msg + ": " + how + said, g, nil
+}
+
+// waitForWrap asks for one final turn. It never stops a process. A direct
+// reader supplies a final eligibility check and leaves the tab untouched.
+func waitForWrap(name string, o CloseOpts, notice func(string) string, before func() error) (string, graceful, error) {
 	id, timeout, onSent := o.ID, o.Timeout, o.OnSent
 	var g graceful
 	if timeout <= 0 {
@@ -222,11 +257,15 @@ func closeGracefulHold(name string, o CloseOpts, notice func(ref string) string,
 	if tty == "" {
 		return "", g, fmt.Errorf("%s (pid %d) has no terminal: an app or claude --bg started it, close it there", name, pid)
 	}
-	tab := FindTab(tty) // while it runs: should it exit by itself, its pane may go too
+	var tab Tab
+	if before == nil {
+		tab = FindTab(tty)
+	} // a direct read never closes a tab
 	path := transcriptOf(f.SessionID)
 	var offset int64
-	if info, err := os.Stat(path); err == nil {
-		offset = info.Size()
+	startFile, statErr := os.Stat(path)
+	if statErr == nil {
+		offset = startFile.Size()
 	}
 	var b [4]byte
 	rand.Read(b[:])
@@ -234,8 +273,19 @@ func closeGracefulHold(name string, o CloseOpts, notice func(ref string) string,
 	if err := o.Process.check(pid); err != nil {
 		return "", g, err
 	}
+	if before != nil {
+		if err := before(); err != nil {
+			return "", g, err
+		}
+		cur, err := ReadSessionFile(pid)
+		info, statErr := os.Stat(path)
+		if err != nil || cur.SessionID != f.SessionID || cur.Name != name || cur.Socket != f.Socket || cur.StatusUpdatedAt != f.StatusUpdatedAt || FileStat(cur).Status != "idle" || statErr != nil || !sameWrapFile(startFile, info) {
+			return "", g, errors.New("worker changed before the wrap-up request")
+		}
+	}
 	sent := time.Now()
-	if err := SendCloseNotice(pid, f, notice(ref)); err != nil {
+	body := notice(ref)
+	if err := SendCloseNotice(pid, f, body); err != nil {
 		g.noNotice = true
 		return "", g, fmt.Errorf("couldn't ask %s (pid %d) to wrap up: %v: %s", name, pid, err, plain)
 	}
@@ -249,6 +299,9 @@ func closeGracefulHold(name string, o CloseOpts, notice func(ref string) string,
 	// notice is in its transcript, so the idle it's in now isn't the one it
 	// was in before it read it.
 	deadline := sent.Add(timeout)
+	var idleAt int64
+	var since time.Time
+	var end os.FileInfo
 	arrived, sawBusy, how, replaced, ranOut := false, false, "", false, false
 	for how == "" {
 		Sleep(GracefulPoll)
@@ -267,6 +320,8 @@ func closeGracefulHold(name string, o CloseOpts, notice func(ref string) string,
 			st := FileStat(cur)
 			sawBusy = sawBusy || st.Status == "busy"
 			if arrived && st.Status == "idle" && (sawBusy || st.Since.After(sent)) {
+				idleAt, since = cur.StatusUpdatedAt, st.Since
+				end, _ = os.Stat(path)
 				how = fmt.Sprintf("it went idle %s after being asked to wrap up", time.Since(sent).Round(time.Second))
 			}
 		}
@@ -274,20 +329,20 @@ func closeGracefulHold(name string, o CloseOpts, notice func(ref string) string,
 			ranOut = true
 			switch {
 			case !arrived:
-				how = fmt.Sprintf("the notice never showed in its transcript within %s (it may be holding it for approval), so it was stopped without wrapping up", timeout)
+				how = fmt.Sprintf("the notice never showed in its transcript within %s (it may be holding it for approval)", timeout)
 			default:
-				how = fmt.Sprintf("it hadn't gone idle %s after being asked to wrap up, so it was stopped as it was", timeout)
+				how = fmt.Sprintf("it hadn't gone idle %s after being asked to wrap up", timeout)
 			}
 		}
 	}
 	said := ""
-	if strings.HasPrefix(how, "it went idle") {
+	if before == nil && strings.HasPrefix(how, "it went idle") {
 		if text := lastSaidBy(path); text != "" {
 			said = "\nIts last message:\n" + text
 		}
 	}
 	state.LogActivity("close %s: %s", name, how)
-	g = graceful{pid: pid, sessionID: f.SessionID, path: path, offset: offset, ref: ref, how: how, ranOut: ranOut}
+	g = graceful{pid: pid, sessionID: f.SessionID, path: path, offset: offset, ref: ref, how: how, ranOut: ranOut, notice: body, idleAt: idleAt, since: since, end: end}
 	// Its conversation ended while the process lives on (/clear, or a resume
 	// in place): whatever runs there now isn't what was asked to wrap up, so
 	// it's left running.
@@ -296,20 +351,13 @@ func closeGracefulHold(name string, o CloseOpts, notice func(ref string) string,
 		return "", g, fmt.Errorf("%s (pid %d): %s, and the process now runs another conversation, so nothing was stopped", name, pid, how)
 	}
 	if !proc.PIDAlive(pid) {
-		CloseTab(tab)
+		g.exited = true
+		if before == nil {
+			CloseTab(tab)
+		}
 		return fmt.Sprintf("%s (pid %d): %s%s", name, pid, how, said), g, nil
 	}
-	if hold != nil {
-		if err := hold(g); err != nil {
-			state.LogActivity("close %s: %s; left running: %v", name, how, err)
-			return "", g, err
-		}
-	}
-	msg, err := CloseChecked(name, pid, f.SessionID, func() error { return o.Process.check(pid) })
-	if err != nil {
-		return "", g, fmt.Errorf("%s: %s; then %v", name, how, err)
-	}
-	return msg + ": " + how + said, g, nil
+	return said, g, nil
 }
 
 // RunClose is `ccs close`.

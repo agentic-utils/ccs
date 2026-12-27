@@ -810,12 +810,23 @@ func (m *model) prEitherKey(k string) (tea.Cmd, bool) {
 		if k == "]" || k == "[" {
 			stops = hunks
 		}
-		sc.diffScroll = nextStop(stops, sc.diffScroll, k == "n" || k == "]")
-		sc.diffCur = sc.diffScroll
+		from := sc.diffPosition()
+		if to := nextStop(stops, from, k == "n" || k == "]"); to != from {
+			sc.diffScroll, sc.diffCur = to, to
+		}
 	default:
 		return nil, false
 	}
 	return nil, true
+}
+
+// In the diff the line under review can be well below the top. When
+// the list has focus there is no visible cursor, so use the top line.
+func (sc *prScreen) diffPosition() int {
+	if sc.pane {
+		return sc.diffCur
+	}
+	return sc.diffScroll
 }
 
 // nextStop is the first of stops (ascending) after at, or with forward
@@ -1019,7 +1030,7 @@ func (m model) quietBoard() bool {
 }
 
 func (m model) boardChordRows() []string {
-	if !m.quietBoard() || !m.chordX || m.prAsk != nil || m.prMergesWait != nil || m.prScr.review != nil || m.prRow() == "" {
+	if !m.quietBoard() || !m.chordX || m.prAsk != nil || m.prMergesWait != nil || m.prScr.review != nil || m.prScr.jobs != nil || m.prRow() == "" {
 		return nil
 	}
 	// ^X space marks even in the pane, where plain space scrolls.
@@ -1046,6 +1057,9 @@ func (m model) prFootLines() []string {
 	if m.prPosting != "" {
 		lines = append(lines, "\033[90mposting to GitHub…\033[0m")
 	}
+	if m.prScr != nil && m.prScr.jobs != nil && m.prAsk == nil {
+		return append(lines, m.prScreenHints())
+	}
 	if m.quietBoard() {
 		m.chordX = false // the header owns keys, even while an outcome is visible
 		u := m.prRow()
@@ -1056,7 +1070,7 @@ func (m model) prFootLines() []string {
 		}
 		if m.prAsk == nil {
 			switch {
-			case m.prScr.filtering, m.prScr.jobs != nil:
+			case m.prScr.filtering:
 				lines = append(lines, m.prScreenHints())
 			case !m.prScr.pane && m.prScr.filter.Value() != "":
 				lines = append(lines, hints(keyEsc, "clear filter"))
@@ -1141,7 +1155,9 @@ func (m model) prScreenHints() string {
 	}
 	switch {
 	case sc.jobs != nil:
-		pairs = []string{"↑↓", "choose", keyEnter, "open", keyEsc, "back"}
+		// The picker consumes the keys. A narrow screen or an active filter
+		// must not replace these with actions on the underlying PR.
+		return "\033[90m" + hints("↑↓", "choose", keyEnter, "open", keyEsc, "back") + "\033[0m"
 	case sc.filtering:
 		pairs = []string{"type", "filter", keyEnter + "/" + keyEsc, "done"}
 	case m.needs != nil && m.needsNoSession() && sc.sel == "": // nothing listed
@@ -1362,9 +1378,8 @@ func prFileStatus(s string) (string, string) {
 }
 
 // diffHeading is the diff's heading: which PR (where there's room), how many
-// files, lines and unresolved threads, then the file and hunk the top of the
-// view is in (a sticky header, as GitHub keeps the file's name in view), and
-// how current the files are.
+// files, lines and unresolved threads, the file and hunk at the active
+// reading position and how current the files are.
 func (m model) diffHeading() string {
 	sc := m.prScr
 	s := ""
@@ -1394,13 +1409,14 @@ func (m model) diffHeading() string {
 	}
 	m.diffLines(m.prPaneWidth())
 	c := sc.diffCache
-	if f := stopIndex(c.files, sc.diffScroll); f >= 0 {
+	at := sc.diffPosition()
+	if f := stopIndex(c.files, at); f >= 0 {
 		if f < len(st.files) {
 			s += fmt.Sprintf(" \033[90m· file %d/%d\033[0m", f+1, len(st.files))
 		}
 		s += " \033[1m" + c.names[f] + "\033[0m"
 	}
-	if h := stopIndex(c.hunks, sc.diffScroll); len(c.hunks) > 0 {
+	if h := stopIndex(c.hunks, at); len(c.hunks) > 0 {
 		s += fmt.Sprintf(" \033[90m· hunk %d/%d\033[0m", max(h+1, 1), len(c.hunks))
 	}
 	if st.busy {
@@ -1665,7 +1681,11 @@ func (m model) prScreenShortcuts() [][2]string {
 			add(keyTab, "switch conversation and diff")
 			add("^O", "show session PRs")
 		}
-		add("o", "open in the browser")
+		if len(m.jobTargets()) > 1 {
+			add("o", "choose the PR or a failed job to open")
+		} else {
+			add("o", "open in the browser")
+		}
 		if sc.pane {
 			add("space b", "a page down / up")
 		}
@@ -1693,14 +1713,32 @@ func (m model) prScreenShortcuts() [][2]string {
 		}
 		add(mark, "mark it to merge with others, or unmark it (only a ready PR)")
 	}
-	add("^X A", "mark every ready PR shown, or unmark them all")
+	hidden := len(m.hiddenMarks())
+	markAll := "mark every ready PR shown, or unmark them all"
+	if hidden > 0 {
+		markAll += fmt.Sprintf(" (%d hidden)", hidden)
+	}
+	add("^X A", markAll)
 	u := m.prRow()
 	merge, draft, closing := prKeys(m.prs[u])
 	pr := github.PRName(u) // the palette lists these over the row they act on
-	if n := len(m.prMarks) - len(m.hiddenMarks()); n > 0 {
-		add("^X M", "merge the "+strconv.Itoa(n)+" marked: lists them and asks first")
+	if len(m.prMarks) > 0 {
+		if n := len(m.prMarks) - hidden; n > 0 {
+			text := "merge " + strconv.Itoa(n) + " marked"
+			if hidden > 0 {
+				text += fmt.Sprintf(" (%d hidden and excluded)", hidden)
+			}
+			add("^X M", text+" (lists them and asks first)")
+		}
 	} else if u != "" && merge != "" {
-		add("^X M", merge+" "+pr+" (asks first when something holds it back)")
+		switch {
+		case merge == "admin merge" || len(m.prs[u].BlockedBy) > 0:
+			add("^X M", merge+" "+pr+" (asks first)")
+		case merge == "auto-merge":
+			add("^X M", "enable auto-merge immediately for "+pr+" if allowed")
+		default:
+			add("^X M", "merge "+pr+" immediately if allowed")
+		}
 	}
 	if u != "" && draft != "" {
 		add("^X D", "turn "+pr+" to a draft, or back to ready")
@@ -1709,7 +1747,11 @@ func (m model) prScreenShortcuts() [][2]string {
 		add("^X C", closing+" "+pr+"; ^Z takes it back")
 	}
 	if u != "" {
-		add("^X O", "open "+pr+" in the browser (o too)")
+		text := "open " + pr + " in the browser"
+		if len(m.jobTargets()) <= 1 {
+			text += " (o too)"
+		}
+		add("^X O", text)
 	}
 	if u != "" && m.prOwnerSession(u) != "" {
 		add("^X S", "go to the session that owns "+pr)

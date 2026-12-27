@@ -95,11 +95,12 @@ func (o CloseOpts) WithOpenTodos(e *OpenTodosError) CloseOpts {
 // OpenTodosError is a close held because the session still has open
 // todos and the user hasn't said what to do with them: it is still running.
 type OpenTodosError struct {
-	parentID, parentKind, path string
-	Name                       string
-	Items                      []Item
-	Parent                     string // its running parent, "" none
-	How                        string // how its turn ended, "" when it had none
+	parentID, parentKind string
+	turn                 graceful
+	Name                 string
+	Items                []Item
+	Parent               string // its running parent, "" none
+	How                  string // how its turn ended, "" when it had none
 }
 
 func (e *OpenTodosError) Error() string {
@@ -209,15 +210,15 @@ func closeNow(name string, o CloseOpts) (string, error) {
 		}
 		return msg + moveTodosAnswered(name, id, parent, o.Todos), nil
 	}
-	// A Codex parent has no socket. Forward the child's last answer before
+	// A Codex parent has no socket. Forward the child's report before
 	// signalling it, then recheck both ends after the queue call.
 	confirmed := false
 	stop := o.Process.closeNamed
-	prepare := func(g graceful) error {
+	prepare := func(g *graceful) error {
 		if err := hold(g.sessionID, g.how); err != nil {
 			var held *OpenTodosError
 			if errors.As(err, &held) {
-				held.path = g.path
+				held.turn = *g
 			}
 			return err
 		}
@@ -245,7 +246,14 @@ func closeNow(name string, o CloseOpts) (string, error) {
 		}
 		said := ""
 		if g.path != "" {
-			said = lastReportAt(g.path)
+			if err := g.checkIdle(name); err != nil {
+				return err
+			}
+			var err error
+			said, err = g.claudeReport()
+			if err != nil {
+				return fmt.Errorf("cannot hand over %s: %w", name, err)
+			}
 		} else if path != "" {
 			if c, err := transcript.ParseCodexFile(path, time.Time{}, 0); err == nil && c != nil && c.SessionID == id {
 				said = lastAssistant(c)
@@ -278,8 +286,13 @@ func closeNow(name string, o CloseOpts) (string, error) {
 					return fmt.Errorf("Codex process or transcript changed during handover")
 				}
 			}
+			if g.path != "" {
+				if err := g.checkIdle(name); err != nil {
+					return err
+				}
+			}
 			now, err := os.Stat(path)
-			if err != nil || !os.SameFile(before, now) || before.Size() != now.Size() || !before.ModTime().Equal(now.ModTime()) {
+			if err != nil || !sameWrapFile(before, now) {
 				return fmt.Errorf("child transcript changed during handover")
 			}
 			return nil
@@ -287,25 +300,26 @@ func closeNow(name string, o CloseOpts) (string, error) {
 		if err := check(); err != nil {
 			return err
 		}
+		// Recheck both kinds of child after terminal discovery. A newer
+		// prompt or an unread inbox item takes priority even after receipt.
+		pid := g.pid
 		if child.Codex {
-			// A resume can retain the thread ID and leave its old file
-			// unchanged. Check the original process again after finding
-			// the terminal tab, immediately before the stop.
-			stop = func(name, id string) (string, error) {
-				return CloseChecked(name, child.PID, id, func() error {
-					if err := o.Process.check(child.PID); err != nil {
-						return err
-					}
-					if err := p.verifyQueue(name, id); err != nil {
-						return err
-					}
-					if err := hold(id, g.how); err != nil {
-						return err
-					}
-					return check()
-				})
-			}
+			pid = child.PID
 		}
+		final := func() error {
+			if err := o.Process.check(pid); err != nil {
+				return err
+			}
+			if err := p.verifyQueue(name, id); err != nil {
+				return err
+			}
+			if err := hold(id, g.how); err != nil {
+				return err
+			}
+			return check()
+		}
+		g.check = final
+		stop = func(name, id string) (string, error) { return CloseChecked(name, pid, id, final) }
 		confirmed = true
 		return hold(id, g.how)
 	}
@@ -316,9 +330,12 @@ func closeNow(name string, o CloseOpts) (string, error) {
 		}
 		g := graceful{sessionID: id}
 		if o.pending != nil {
-			g.path = o.pending.path
+			g = o.pending.turn
+			if g.sessionID != id {
+				return "", errors.New("the child changed while answering open todos")
+			}
 		}
-		if err := prepare(g); err != nil {
+		if err := prepare(&g); err != nil {
 			return "", err
 		}
 		msg, err := stop(name, id)
@@ -339,7 +356,7 @@ func closeNow(name string, o CloseOpts) (string, error) {
 		if id == "" {
 			id = idOfNamed(name)
 		}
-		if herr := prepare(graceful{sessionID: id}); herr != nil {
+		if herr := prepare(&graceful{sessionID: id}); herr != nil {
 			return "", herr
 		}
 		if msg, err = stop(name, id); err != nil {
@@ -423,7 +440,7 @@ func CloseHandover(name, id string, timeout time.Duration, onSent func(pid int))
 
 // closeGracefulVia is closeGraceful, with a refusal because no notice could
 // be sent wrapped in errNoNotice (the reason underneath, for errors.Unwrap).
-func closeGracefulVia(name string, o CloseOpts, notice func(string) string, hold func(graceful) error) (string, graceful, error) {
+func closeGracefulVia(name string, o CloseOpts, notice func(string) string, hold func(*graceful) error) (string, graceful, error) {
 	msg, g, err := closeGracefulHold(name, o, notice, hold)
 	if err != nil && g.noNotice {
 		return "", g, &noNoticeErr{err}

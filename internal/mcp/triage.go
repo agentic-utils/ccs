@@ -105,8 +105,9 @@ type TriageRow struct {
 	// would close it once idle for its --reap-after (10 minutes by
 	// default), and if not, ReapBlockedBy says why ("idle with 2 open
 	// todos", "it owns 1 open PR", "it has no parent", ...).
-	Reapable      *bool  `json:"reapable,omitempty"`
-	ReapBlockedBy string `json:"reap_blocked_by,omitempty"`
+	Reapable       *bool  `json:"reapable,omitempty"`
+	ReapBlockedBy  string `json:"reap_blocked_by,omitempty"`
+	DirectHandover string `json:"direct_handover,omitempty"` // advisory and visible only to its own Codex parent in MCP
 }
 
 // ownedPRs is each claimant's open PRs (github.OpenPRsByOwner: saved state,
@@ -484,7 +485,11 @@ func cmpOr(a, b string) string {
 // TriageRows is every running session's row, those needing someone first
 // (bucketOrder), then the longest idle.
 func TriageRows(convs []transcript.Conversation, live map[string]sessions.LiveSession, now time.Time, stallAfter time.Duration) []TriageRow {
-	return withCloudTriage(withStarting(triageRows(convs, live, now, stallAfter, true), convs, now), now)
+	return callerTriage(convs, live, now, stallAfter, nil)
+}
+
+func callerTriage(convs []transcript.Conversation, live map[string]sessions.LiveSession, now time.Time, stallAfter time.Duration, caller func() string) []TriageRow {
+	return withCloudTriage(withStarting(triageFor(convs, live, now, stallAfter, true, caller), convs, now), now)
 }
 
 // SavedTriageRows is TriageRows from ccs watch's saved state alone: it never
@@ -542,6 +547,10 @@ func withStarting(rows []TriageRow, convs []transcript.Conversation, now time.Ti
 // state calls ready (recheckReady), which ccs watch's own tick, straight
 // after the pass that saved it, has no need to.
 func triageRows(convs []transcript.Conversation, live map[string]sessions.LiveSession, now time.Time, stallAfter time.Duration, recheck bool) []TriageRow {
+	return triageFor(convs, live, now, stallAfter, recheck, nil)
+}
+
+func triageFor(convs []transcript.Conversation, live map[string]sessions.LiveSession, now time.Time, stallAfter time.Duration, recheck bool, caller func() string) []TriageRow {
 	state.NoteSleep(time.Now())
 	prs := ownedPRs(now)
 	if recheck {
@@ -604,6 +613,9 @@ func triageRows(convs []transcript.Conversation, live map[string]sessions.LiveSe
 	rc.now = now
 	standingOrchestrators(rows, rc)
 	markReapableWith(rows, rc, DefaultReapAfter)
+	if caller != nil {
+		markDirectHandovers(rows, rc, live, caller)
+	}
 	sort.SliceStable(rows, func(i, j int) bool {
 		if a, b := bucketOrder[rows[i].Bucket], bucketOrder[rows[j].Bucket]; a != b {
 			return a < b

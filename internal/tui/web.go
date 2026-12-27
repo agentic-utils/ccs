@@ -710,7 +710,19 @@ func (m model) webQuestion() string {
 		return ""
 	}
 	id := m.selectedSession()
-	return fmt.Sprintf("question:%s:%s:%t:%t", id, m.heldPrompt[id].ID, m.chatFocus, m.heldFocus)
+	prompt := m.heldPrompt[id]
+	focus := fmt.Sprintf("question:%s:%s:%t:%t", id, prompt.ID, m.chatFocus, m.heldFocus)
+	menu := m.menus[prompt.ID]
+	if menu == nil {
+		return focus
+	}
+	// The same prompt can change what Enter or a letter will do. Bind
+	// keys to its step, highlighted option, ticks and saved answers.
+	// Keep typing in an open field stable until the field itself changes.
+	h := sha256.New()
+	fmt.Fprintf(h, "%d %d %d %t %t %t %#v %#v %#v", menu.step, menu.cursor, menu.editing,
+		menu.readAt != 0, menu.revSeen, menu.sent, menu.picks, menu.other, menu.notes)
+	return fmt.Sprintf("%s:%x", focus, h.Sum(nil)[:16])
 }
 
 // webModal is the popup on top, nil for none.

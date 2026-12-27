@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/agentic-utils/ccs/internal/sessions"
@@ -1381,6 +1382,110 @@ func TestWebSearchHitMovesWithoutResendingBody(t *testing.T) {
 	next := page()
 	if !next.BodySame || next.Hit != 1 || first.Hit <= next.Hit || !strings.Contains(strings.Join(next.Head, " "), "hit 1/2") {
 		t.Fatalf("step should change the counter alone: %v", next.Head)
+	}
+}
+
+func TestWebEnterOnlyForVisibleOption(t *testing.T) {
+	for _, focus := range []string{"list", "question"} {
+		t.Run(focus, func(t *testing.T) {
+			h := bashPrompt()
+			m, calls, typed := permPane(t, h)
+			m = keyType(keyType(m, tea.KeyDown), tea.KeyDown)
+			seen := func() string {
+				if focus == "list" {
+					return m.webListFocus()
+				}
+				return m.webQuestion()
+			}
+			old := seen()             // No
+			m = keyType(m, tea.KeyUp) // Always
+			if mn(m, h).cursor != 1 {
+				t.Fatal("expected the lasting choice")
+			}
+			enter := func(at string) bool {
+				done := make(chan bool, 1)
+				r, cmd := m.Update(webKeyMsg{key: tea.KeyMsg{Type: tea.KeyEnter}, size: webSize{170, 50, 118, 42}, reader: "page", focus: at, done: done})
+				m = run(r.(model), cmd)
+				return <-done
+			}
+			if enter(old) || len(*calls) > 0 || *typed {
+				t.Fatalf("stale enter sent the new choice: %+v", *calls)
+			}
+			if !enter(seen()) || len(*calls) != 1 || (*calls)[0].choice != "always:1" {
+				t.Fatalf("current enter did not choose the highlighted option: %+v", *calls)
+			}
+		})
+	}
+}
+
+func TestWebPromptReadingDoesNotCrossBackToChoices(t *testing.T) {
+	h := bashPrompt()
+	h.Summary = strings.Repeat("example ", 70)
+	m, calls, _ := permPane(t, h)
+	m.width, m.height = 80, 24
+	m = keyType(redraw(m), tea.KeyPgUp)
+	seen := m.webListFocus()
+	m = keyType(m, tea.KeyEsc)
+	next, cmd := m.Update(webKeyMsg{reader: "page", key: tea.KeyMsg{Type: tea.KeyEnter}, focus: seen})
+	run(next.(model), cmd)
+	if len(*calls) != 0 {
+		t.Fatalf("a key sent while reading became an answer: %+v", *calls)
+	}
+}
+
+func TestWebStaleNoteKeyCannotBecomeApproval(t *testing.T) {
+	h := bashPrompt()
+	m, calls, _ := permPane(t, h)
+	m = press(m, "3")
+	if mn(m, h).editing != boxNote {
+		t.Fatal("missing denial note")
+	}
+	before := m.webListFocus()
+	m = keyType(m, tea.KeyEsc)
+	r, cmd := m.Update(webKeyMsg{key: runes("a"), focus: before, reader: "page"})
+	m = run(r.(model), cmd)
+	if len(*calls) != 0 || mn(m, h).editing != boxNone {
+		t.Fatalf("typing in retired note approved the prompt: %+v", *calls)
+	}
+}
+
+func TestWebNeedsRecheckAnswer(t *testing.T) {
+	at := time.Now()
+	m, calls := openedNeeds(t, &at)
+	m = goIn(t, m, &at)
+	seen := m.webFocus()
+	m = keyType(m, tea.KeyDown)
+	enter := func(focus string) {
+		res, cmd := m.Update(webKeyMsg{key: tea.KeyMsg{Type: tea.KeyEnter}, size: webSize{165, 48, 115, 40}, reader: "page", focus: focus})
+		m = run(res.(model), cmd)
+	}
+	enter(seen)
+	if len(*calls) != 0 {
+		t.Fatalf("stale Enter sent an answer: %+v", *calls)
+	}
+	enter(m.webFocus())
+	if len(*calls) != 1 || !slices.Equal((*calls)[0].labels[0], []string{"South"}) {
+		t.Fatalf("current choice: %+v", *calls)
+	}
+}
+
+func TestWebPromptTypingAndTicks(t *testing.T) {
+	h := colour()
+	h.Questions[0].Multi = true
+	m, calls, _ := menuPane(t, h)
+	old := m.webListFocus()
+	m = press(m, " ")
+	if old == m.webListFocus() {
+		t.Error("a tick should require a new view before submission")
+	}
+	m = press(m, "n")
+	seen := m.webListFocus()
+	for _, letter := range "detail" {
+		res, cmd := m.Update(webKeyMsg{reader: "page", focus: seen, key: runes(string(letter))})
+		m = run(res.(model), cmd)
+	}
+	if got := mn(m, h).box.Value(); got != "detail" || len(*calls) != 0 {
+		t.Fatalf("lost typing in the same note box: %q", got)
 	}
 }
 

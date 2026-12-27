@@ -97,6 +97,10 @@ func TestStaleStartingMarkerIsDroppedAndLogged(t *testing.T) {
 // nothing by that name runs.
 func TestATabStuckBeforeRegisteringIsSaid(t *testing.T) {
 	sessionsFixture(t)
+	// Closing the vanished tab records its name beside the open sessions.
+	oldRecord := OpenRecordPath
+	OpenRecordPath = filepath.Join(t.TempDir(), "open-sessions.json")
+	t.Cleanup(func() { OpenRecordPath = oldRecord })
 	stubLaunch(t)
 	oldPs := proc.PsAll
 	t.Cleanup(func() { proc.PsAll = oldPs })
@@ -133,6 +137,9 @@ func TestATabStuckBeforeRegisteringIsSaid(t *testing.T) {
 	proc.PsAll = func() (string, error) { return "52 ttys050 -zsh\n", nil }
 	if _, err := CloseByName("stuck"); err == nil || !strings.Contains(err.Error(), "no running session named stuck") {
 		t.Errorf("%v", err)
+	}
+	if !ClosedByName("stuck", time.Time{}) {
+		t.Error("the missing tab should be recorded as closed")
 	}
 	if tabs := StartingTabs(); len(tabs) != 0 {
 		t.Errorf("nothing starting: %+v", tabs)

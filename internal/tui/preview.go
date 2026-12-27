@@ -2102,6 +2102,8 @@ func (m model) linkTabBody(l linksLayout) string {
 	}
 	switch {
 	case len(shown) > 0:
+	case list && m.listsStale && len(m.tabItems()) == 0:
+		b.WriteString("\033[33mLists unavailable\033[0m\n")
 	case list && len(m.tabItems()) == 0:
 		b.WriteString("\033[90mnothing on it yet\033[0m\n")
 	case list, m.linksTab == tabDecisions:
@@ -2112,7 +2114,12 @@ func (m model) linkTabBody(l linksLayout) string {
 	if list {
 		b.WriteString(strings.Repeat("\n", l.pad))
 		hint := listChangeHint
-		if cur < len(shown) {
+		if m.listsStale {
+			hint = "Lists stale · links disabled"
+			if len(m.tabItems()) == 0 {
+				hint = "Retrying automatically"
+			}
+		} else if cur < len(shown) {
 			hint = listHint(shown[cur])
 		}
 		b.WriteString("\n\033[90m" + ansi.Truncate(hint, width, "…") + "\033[0m\n")

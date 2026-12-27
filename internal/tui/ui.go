@@ -385,6 +385,7 @@ type model struct {
 	listViews   map[sessions.ListOwner]ownerLists // cached for this list and running-name snapshot
 	listsMod    time.Time
 	listsLoaded bool
+	listsStale  bool              // retry on the next tick, even with the old timestamp
 	tasksGen    int               // moves when the stored tasks, tree or active blockers change
 	listPop     *listPopup        // the ^O popup's lists; nil while it's closed or the session can't have any
 	listsWhy    string            // why it can't, shown on its todos tab

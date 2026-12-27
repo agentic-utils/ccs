@@ -2,6 +2,7 @@ package tui
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -59,22 +60,43 @@ func (m *model) reloadLists() {
 
 func (m *model) loadTaskLists() {
 	info, err := os.Stat(sessions.ListsPath())
-	mod := time.Time{}
+	if errors.Is(err, os.ErrNotExist) {
+		info, err = os.Stat(sessions.LegacyTodosPath())
+	}
+	var mod time.Time
 	if err == nil {
 		mod = info.ModTime()
-	} else if info, err := os.Stat(sessions.LegacyTodosPath()); err == nil {
-		mod = info.ModTime() // read in its place until lists.json exists
 	}
-	if mod.Equal(m.listsMod) && m.listsLoaded {
-		if p := m.listPop; p != nil && !p.expires.IsZero() && !frameNow().Before(p.expires) {
+	p := m.listPop
+	expired := p != nil && !p.expires.IsZero() && !frameNow().Before(p.expires)
+	if (err == nil || errors.Is(err, os.ErrNotExist)) && mod.Equal(m.listsMod) && m.listsLoaded && !m.listsStale {
+		if expired {
 			m.resetListTabs()
 		}
 		return
 	}
-	m.listsMod, m.listsLoaded = mod, true
-	m.lists = sessions.LoadLists()
+	lists, err := sessions.LoadListsChecked()
+	if err != nil {
+		// Decoding can return partial rows, even with valid-looking links.
+		// Keep the complete snapshot and let time-based blockers expire.
+		if !m.listsStale || expired {
+			m.listsStale = true
+			m.resetListTabs()
+		}
+		return
+	}
+	m.lists, m.listsMod, m.listsLoaded, m.listsStale = lists, mod, true, false
 	m.resetListTabs()
 	m.recountTree()
+}
+
+// Keep the saved task intact for the next snapshot. The text and notes
+// are still useful while the destination can no longer be verified.
+func (m model) displayListItem(t sessions.Item) sessions.Item {
+	if m.listsStale {
+		t.Link = ""
+	}
+	return t
 }
 
 // listOwner is the name and id conv's lists are kept under; the name is ""
@@ -141,6 +163,9 @@ func (m model) todoLines(conv transcript.Conversation, width int) []string {
 	s := m.sessionLists(conv)
 	below := m.treeTodoCount(conv)
 	if (s == nil || len(s.Lists) == 0) && below == 0 {
+		if m.listsStale {
+			return []string{"\033[33mLists unavailable\033[0m"}
+		}
 		return nil
 	}
 	todos := s.List(sessions.DefaultList)
@@ -159,10 +184,19 @@ func (m model) todoLines(conv transcript.Conversation, width int) []string {
 				continue
 			}
 			shown++
+			t = m.displayListItem(t)
+			if m.tabs != nil {
+				// The Links tab takes a static snapshot of preview links.
+				// Leave tasks to the list tabs, which refresh their addresses.
+				t.Link = ""
+			}
 			lines = append(lines, fmt.Sprintf("%s %s%s", itemBox(t, todoColour, now), itemStatusTag(t, now), t.Text)+itemExtras(t, now))
 		}
 	}
 	var rest []string
+	if m.listsStale {
+		rest = append(rest, "Lists stale")
+	}
 	if more := open - shown; more > 0 {
 		rest = append(rest, fmt.Sprintf("+%d more open", more))
 	}
@@ -645,7 +679,7 @@ func (m model) popupListRows(name string, fold bool) []linkItem {
 	}
 	var out []linkItem
 	add := func(entry listEntry) {
-		t := entry.Item
+		t := m.displayListItem(entry.Item)
 		lead := p.itemLead(t)
 		text := t.Text
 		if !t.Open() {
@@ -679,6 +713,7 @@ func (m model) popupListRows(name string, fold bool) []linkItem {
 				who += " (kept as " + g.KeptAs + ")"
 			}
 			for _, t := range g.Items {
+				t = m.displayListItem(t)
 				lead := p.itemLead(t)
 				out = append(out, linkItem{url: t.Link, text: lead + itemStatusTag(t, p.asOf) + t.Text + itemExtras(t, p.asOf), from: g.Name,
 					section: sec, group: who, groupN: len(g.Items), item: p.newListDetail(lead, t, name, sessions.ListOwner{Name: g.Key, ID: g.ID, List: g.List})})

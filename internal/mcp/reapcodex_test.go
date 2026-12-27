@@ -194,6 +194,7 @@ func TestCodexWrap(t *testing.T) {
 func TestReapCodexThroughFinalGuard(t *testing.T) {
 	for _, tc := range []struct{ mode, want string }{
 		{"damaged pin", "unreadable lists or marks"}, {"damaged todo", "unreadable lists or marks"}, {"late broken pin", "unreadable lists or marks"}, {"early inbox", "unread inbox"}, {"queued PR", "queued Codex message"}, {"verified pin", "pinned"},
+		{"full parent queue", "parent refused handover"}, {"full child queue", "queue is full"},
 		{"queued human", "queued"}, {"uncertain human", "queued"}, {"refused human", ""},
 		{"parent busy", "parent"}, {"parent waiting", "parent"}, {"parent input", "queued"},
 		{"replacement parent", "unverified or ambiguous parent process"}, {"merged", ""}, {"nothing left", ""}, {"still waiting", "external"}, {"late usage", ""}, {"early usage", ""}, {"user item", ""}, {"lost rollout", "unconfirmed"}, {"renamed blocked", "blocked todos"}, {"renamed open", "open todo"}, {"open", "PR claim"}, {"unknown", "PR claim"}, {"closed", "PR claim"}, {"copies", "ambiguous child"}, {"stale", "no newer"}, {"changed", "process identity changed"}, {"work", "thread claim"}, {"mismatch", "idle time differs"},
@@ -299,6 +300,9 @@ func TestReapCodexThroughFinalGuard(t *testing.T) {
 				if tc.mode == "replacement parent" || strings.HasPrefix(tc.mode, "parent ") {
 					t.Fatal("queued despite unavailable parent")
 				}
+				if target == lead && tc.mode == "full parent queue" || target == id && tc.mode == "full child queue" {
+					return sessions.ErrCodexQueueFull
+				}
 				if target == lead {
 					if !strings.Contains(msg, "Agent data") {
 						t.Fatal("missing agent label")
@@ -348,7 +352,7 @@ func TestReapCodexThroughFinalGuard(t *testing.T) {
 				}
 				emit("event_msg", map[string]any{"type": "task_started", "turn_id": "new"})
 				emit("event_msg", map[string]any{"type": "user_message", "message": msg})
-				emit("response_item", map[string]any{"type": "message", "role": "assistant", "content": []map[string]string{{"text": answer}}})
+				emit("response_item", map[string]any{"type": "message", "role": "assistant", "phase": "final_answer", "content": []map[string]string{{"type": "output_text", "text": answer}}})
 				emit("event_msg", map[string]any{"type": "task_complete", "turn_id": "new", "last_agent_message": answer})
 				if tc.mode == "early usage" {
 					emit("event_msg", map[string]any{"type": "token_count"})
@@ -459,6 +463,18 @@ func TestReapCodexThroughFinalGuard(t *testing.T) {
 				sessions.CodexQueue = q
 			}
 			_, err = reapCodex(r, DefaultReapAfter, "idle")
+			var refused *refusedReport
+			if tc.mode == "full parent queue" {
+				conv, parseErr := transcript.ParseCodexFile(path, time.Time{}, 0)
+				if parseErr != nil || conv == nil || !errors.As(err, &refused) || refused.fingerprint != reportFingerprint(lastFrom(*conv)) {
+					t.Fatalf("missing refused report fingerprint: %v, %v", err, parseErr)
+				}
+			} else if errors.As(err, &refused) {
+				t.Fatal("marked an unverified report as refused")
+			}
+			if errors.Is(err, errParentQueueFull) != (tc.mode == "full parent queue") {
+				t.Fatalf("wrong refusal for %s: %v", tc.mode, err)
+			}
 			preflightClaim := tc.mode == "open" || tc.mode == "unknown" || tc.mode == "closed"
 			if errors.Is(err, errDeferredBeforeNotice) != (preflightClaim || tc.mode == "early inbox" || tc.mode == "replacement parent" || strings.HasPrefix(tc.mode, "parent ")) {
 				t.Errorf("wrong retry decision for %s: %v", tc.mode, err)

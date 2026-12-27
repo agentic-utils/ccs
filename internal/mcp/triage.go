@@ -50,6 +50,7 @@ type TriagePR struct {
 type TriageRow struct {
 	Name            string `json:"name"`
 	copies          bool   // multiple running processes share this session
+	refusedMatch    bool   // last answer matches the watcher report the parent queue refused
 	listsUnreadable bool   // an incomplete task count must never authorise a close
 	oneShot         bool   // a one-shot run, Parent the session that started it: it ends by itself, so it is never closed, nor counted in its parent's tree
 	Session         string `json:"session"`
@@ -263,6 +264,10 @@ func shortAgo(d time.Duration) string {
 // triageOf is conv's row; l its live session, prs its open PRs (nil when no
 // watcher state says).
 func triageOf(conv transcript.Conversation, l sessions.LiveSession, prs []github.PRRow, wait *waitMark, now time.Time, stallAfter time.Duration) TriageRow {
+	return triageSaid(conv, l, prs, wait, now, stallAfter, lastFrom(conv))
+}
+
+func triageSaid(conv transcript.Conversation, l sessions.LiveSession, prs []github.PRRow, wait *waitMark, now time.Time, stallAfter time.Duration, said string) TriageRow {
 	r := sessionRow(conv, l, true, now)
 	t := TriageRow{Name: r.Name, Session: r.Session, Kind: r.Kind, Cwd: r.Cwd, PID: r.PID, Status: r.Status, Tasks: r.Tasks, Subagents: r.Subagents, copies: len(l.Copies) > 0}
 	if n := transcript.LastSaid(conv.Messages); n >= 0 {
@@ -307,7 +312,7 @@ func triageOf(conv transcript.Conversation, l sessions.LiveSession, prs []github
 	if t.Subagents == 0 && r.Status == "busy" {
 		t.unanswered = sessions.Unanswered(conv, sessions.StatNow(l.Stat, &conv), now)
 	}
-	t.Bucket, t.Reason = classify(r, t, lastFrom(conv), scheds, now, stallAfter)
+	t.Bucket, t.Reason = classify(r, t, said, scheds, now, stallAfter)
 	if t.Bucket == BucketWaitingOnUser && conv.Headless() {
 		// Nobody talks to a one-shot run: its answer goes to what started it.
 		t.Bucket, t.Reason = BucketIdle, "a one-shot run, which nobody answers: "+t.Reason
@@ -560,6 +565,8 @@ func triageFor(convs []transcript.Conversation, live map[string]sessions.LiveSes
 	parents := sessions.ParentNamesLoaded(convs, names)
 	oneShots := sessions.ExecParentNames(parents, convs, names)
 	lists, listErr := sessions.LoadListsChecked()
+	var delays reapDelays
+	delayErr := state.ReadRecord(reapDelayPath(), &delays)
 	waits := activeWaits(now)
 	byID := map[string]transcript.Conversation{}
 	for _, c := range convs {
@@ -595,7 +602,18 @@ func triageFor(convs []transcript.Conversation, live map[string]sessions.LiveSes
 		if m, ok := waits[id]; ok {
 			wait = &m
 		}
-		r := triageOf(c, l, prs[ownerKey(kind, id)], wait, now, stallAfter)
+		said := lastFrom(c)
+		// As in childReady, remove only a verified watcher marker, just
+		// for classification. The complete answer remains in LastSaid.
+		matched := false
+		if a := delays[id]; delayErr == nil && kind == transcript.KindCodex && a.PID == l.PID {
+			if prefix := a.verifiedMarker(said); prefix != "" {
+				said = strings.TrimPrefix(said, prefix+" ")
+				matched = true
+			}
+		}
+		r := triageSaid(c, l, prs[ownerKey(kind, id)], wait, now, stallAfter, said)
+		r.refusedMatch = matched
 		r.Parent, r.oneShot = parents[id], oneShots[id]
 		r.listsUnreadable = listErr != nil
 		if kind == "claude" {
@@ -609,7 +627,7 @@ func triageFor(convs []transcript.Conversation, live map[string]sessions.LiveSes
 		rows = append(rows, r)
 	}
 	loginRows(rows, convs, live)
-	rc := newReapContext(rows)
+	rc := reapContextWithDelays(rows, delays, delayErr)
 	rc.now = now
 	standingOrchestrators(rows, rc)
 	markReapableWith(rows, rc, DefaultReapAfter)

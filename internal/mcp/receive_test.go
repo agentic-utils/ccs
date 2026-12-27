@@ -35,12 +35,12 @@ func receiptTurn(at time.Time, answer string) string {
 }
 
 func TestReceiveHandoverReadBeforeClose(t *testing.T) {
-	for _, mode := range []string{"success", "wrong parent", "parent process", "child process", "final guard inbox", "final guard claim", "final guard todo", "final guard pin", "final guard input", "transcript changed", "changed same length", "another handover", "receipt expired", "receipt superseded", "late caller", "late pin", "child renamed", "process copy", "late process", "late during triage", "final guard comments", "read during handover", "missing child id"} {
+	for _, mode := range []string{"success", "full parent", "full still waiting", "full different report", "full then changed", "full then todo", "wrong parent", "parent process", "child process", "final guard inbox", "final guard claim", "final guard todo", "final guard pin", "final guard input", "transcript changed", "changed same length", "another handover", "receipt expired", "receipt superseded", "late caller", "late pin", "child renamed", "process copy", "late process", "late during triage", "final guard comments", "read during handover", "missing child id"} {
 		t.Run(mode, func(t *testing.T) { testReceiveHandover(t, mode) })
 	}
 }
 func TestDirectHandoverHint(t *testing.T) {
-	for _, mode := range []string{"success", "wrong parent", "read during handover", "missing child id", "final guard todo", "final guard claim", "final guard pin", "final guard inbox", "final guard comments", "process copy", "final guard input", "unverified parent", "unverified child", "new session"} {
+	for _, mode := range []string{"success", "full parent", "wrong parent", "read during handover", "missing child id", "final guard todo", "final guard claim", "final guard pin", "final guard inbox", "final guard comments", "process copy", "final guard input", "unverified parent", "unverified child", "new session"} {
 		t.Run(mode, func(t *testing.T) { testReceiveHandover(t, "hint "+mode) })
 	}
 }
@@ -55,7 +55,15 @@ func testReceiveHandover(t *testing.T, mode string) {
 	claude := strings.HasPrefix(mode, "claude ")
 	mode = strings.TrimPrefix(mode, "claude ")
 
-	const answer = "Fixed the bug.\nNo outstanding work."
+	answer := "Fixed the bug.\nNo outstanding work."
+	full := strings.HasPrefix(strings.TrimPrefix(mode, "hint "), "full ")
+	const marker = "HANDOVER-A23456789EXAMPLEREPORT1234"
+	if full {
+		answer = marker + " All done. Nothing for you to do."
+		if mode == "full still waiting" {
+			answer += " CI is running."
+		}
+	}
 	stubReap(t)
 	home := t.TempDir()
 	listSetup(t, sessions.Caller{}, false)
@@ -90,7 +98,11 @@ func testReceiveHandover(t *testing.T, mode string) {
 	path := dir + "/rollout-worker-" + receiptChild + ".jsonl"
 	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Millisecond)
 	start := at.Add(-time.Hour).Format(time.ANSIC)
-	write(path, receiptTurn(at, answer))
+	turn := receiptTurn(at, answer)
+	if full {
+		turn = strings.Replace(turn, "finish the work", "[ccs watch] idle Stop at a safe point and start nothing new. Review your todos. If ready to close, reply with exactly "+marker+" followed by a space and your handover for garden. Include completed work, PR URLs, outstanding reviews, todos, follow-ups, worktrees, branches, processes and temporary files needing cleanup. ccs forwards your reply. If anything prevents closing, omit the marker.", 1)
+	}
+	write(path, turn)
 	write(dir+"/rollout-parent-"+receiptLead+".jsonl", `{"type":"session_meta","payload":{"id":"`+receiptLead+`","source":"cli","runtime_workspace_roots":["`+state.LaunchDir()+`/garden"]}}`+"\n")
 	write(sessions.ParentsPath(), `{"parents":{"sprout":{"child":"sprout","child_id":"`+receiptChild+`","parent":"garden","parent_id":"`+receiptLead+`","parent_kind":"codex"}}}`)
 	write(github.ClaimsPath(), `{"claims":{}}`)
@@ -333,6 +345,17 @@ func testReceiveHandover(t *testing.T, mode string) {
 	receipts.Lock()
 	before := len(receipts.byToken)
 	receipts.Unlock()
+	if strings.HasPrefix(mode, "full ") {
+		// A different watcher recorded a confirmed refusal 11 minutes ago.
+		refused := answer
+		if mode == "full different report" {
+			refused = marker + " Earlier report."
+		}
+		write(reapDelayPath(), fmt.Sprintf(`{"%s":{"pid":101,"parent":"garden","parent_id":"%s","at":%q,"refused_report":%q}}`, receiptChild, receiptLead, time.Now().Add(-11*time.Minute).Format(time.RFC3339Nano), reportFingerprint(refused)))
+		if mode == "full parent" {
+			mode = "success"
+		}
+	}
 	if mode == "read during handover" {
 		change()
 	}
@@ -460,6 +483,16 @@ func testReceiveHandover(t *testing.T, mode string) {
 			write(path, "{}\n")
 		}
 	}
+	if mode == "full still waiting" || mode == "full different report" {
+		want := "waiting on external"
+		if mode == "full different report" {
+			want = "refused report changed"
+		}
+		if err == nil || !strings.Contains(err.Error(), want) || stopped != 0 || strings.Contains(out, "close_with_receipt=") {
+			t.Fatalf("unverified report %v, stopped %d", err, stopped)
+		}
+		return
+	}
 	if mode == "read during handover" || mode == "missing child id" {
 		if err == nil || strings.Contains(out, "close_with_receipt=") {
 			t.Fatalf("offered unusable handover: %s", out)
@@ -484,6 +517,10 @@ func testReceiveHandover(t *testing.T, mode string) {
 	}
 	if mode != "success" {
 		switch mode {
+		case "full then changed":
+			write(reapDelayPath(), fmt.Sprintf(`{"%s":{"pid":101,"parent":"garden","parent_id":"%s","at":%q}}`, receiptChild, receiptLead, time.Now().Format(time.RFC3339Nano)))
+		case "full then todo":
+			write(sessions.ListsPath(), `{"sessions":{"sprout":{"lists":{"todos":{"items":[{"id":1,"text":"new work"}]}}}}}`)
 		case "receipt expired":
 			receipts.Lock()
 			old := receipts.byToken[token]

@@ -373,8 +373,10 @@ func sameStart(recorded string, actual time.Time) (match, checked bool) {
 	return d > -2*time.Second && d < 2*time.Second, true
 }
 
+var errResumeProgram = errors.New("cannot run resume command")
+
 // OpenResumeTab tries to resume conv in a new tmux window or iTerm tab. Returns
-// false when that isn't possible, leaving the caller to exec claude in place.
+// false, nil only when the caller can resume in place. Never retry an error.
 func OpenResumeTab(conv transcript.Conversation, claudeFlags []string) (bool, error) {
 	cwd := conv.Cwd
 	if cwd == "" || cwd == "unknown" {
@@ -385,19 +387,19 @@ func OpenResumeTab(conv transcript.Conversation, claudeFlags []string) (bool, er
 	case transcript.KindCodex: // claude's flags don't apply; a fork asks for one
 		codexPath, err := exec.LookPath("codex")
 		if err != nil {
-			return false, nil
+			return false, fmt.Errorf("%w: %w", errResumeProgram, err)
 		}
 		args = transcript.CodexResumeArgs(codexPath, conv, slices.Contains(claudeFlags, "--fork-session"))
 	case transcript.KindAgy:
 		agyPath, err := exec.LookPath("agy")
 		if err != nil {
-			return false, nil
+			return false, fmt.Errorf("%w: %w", errResumeProgram, err)
 		}
 		args = append(transcript.AgyResumeArgs(agyPath, conv), AgyTrust(cwd, conv.SessionID)...)
 	default:
 		claudePath, err := exec.LookPath("claude")
 		if err != nil {
-			return false, nil
+			return false, fmt.Errorf("%w: %w", errResumeProgram, err)
 		}
 		args = ResumeArgs(claudePath, conv.SessionID, append(slices.Clone(claudeFlags), ResumeRemoteControlArgs(conv, claudeFlags)...))
 	}
@@ -449,7 +451,7 @@ var errTmuxRefused = errors.New("tmux opened no window")
 
 // TabError is what to tell the user of a tab that didn't open for err.
 func TabError(err error) string {
-	if errors.Is(err, errTmuxRefused) {
+	if errors.Is(err, errTmuxRefused) || errors.Is(err, errResumeProgram) {
 		return fmt.Sprintf("Not opened: %v", err)
 	}
 	return fmt.Sprintf("Opening a new tab timed out, it may still have opened - check before retrying (%v)", err)

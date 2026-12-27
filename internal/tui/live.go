@@ -46,10 +46,11 @@ type focusDoneMsg struct {
 // resumeDoneMsg reports how Enter/Ctrl+F opened a conversation: in a new
 // tab/window (ccs stays up), or not at all (exec in place after quitting).
 type resumeDoneMsg struct {
-	conv   transcript.Conversation
-	fork   bool
-	opened bool
-	err    error
+	fromPage bool
+	conv     transcript.Conversation
+	fork     bool
+	opened   bool
+	err      error
 	// parent is conv's recorded parent, resumed in a tab of its own as well
 	// (parentOpened) or not (parentErr, a note) because it wasn't running.
 	parent       *transcript.Conversation
@@ -525,6 +526,7 @@ func (m *model) resumeCmd(conv transcript.Conversation, fork bool) tea.Cmd {
 	if fork {
 		flags = append(flags, "--fork-session")
 	}
+	fromPage := m.fromPage
 	name := m.sessionName(conv)
 	return func() tea.Msg {
 		if !fork {
@@ -542,7 +544,7 @@ func (m *model) resumeCmd(conv transcript.Conversation, fork bool) tea.Cmd {
 			}
 		}
 		opened, err := openResumeTab(conv, flags)
-		done := resumeDoneMsg{conv: conv, fork: fork, opened: opened, err: err}
+		done := resumeDoneMsg{fromPage: fromPage, conv: conv, fork: fork, opened: opened, err: err}
 		if opened && err == nil && parent != nil {
 			done.parent = parent
 			done.parentOpened, done.parentErr = resumeParent(*parent, parentFlags)
@@ -720,7 +722,7 @@ func (m *model) reopenCmd(convs []transcript.Conversation) tea.Cmd {
 	flags := slices.Clone(m.claudeFlags)
 	return func() tea.Msg {
 		var done reopenDoneMsg
-		live := sessions.LiveSessionPIDs()
+		live := liveSessionPIDs()
 		for _, conv := range convs {
 			if _, ok := live[conv.SessionID]; ok {
 				continue
@@ -728,7 +730,7 @@ func (m *model) reopenCmd(convs []transcript.Conversation) tea.Cmd {
 			if sessions.ClosedID(conv.SessionID) { // closed since the offer was answered
 				continue
 			}
-			opened, err := sessions.OpenResumeTab(conv, flags)
+			opened, err := openResumeTab(conv, flags)
 			if err != nil {
 				done.err = err
 				break

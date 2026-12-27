@@ -296,12 +296,11 @@ type model struct {
 	notesFetching     bool      // a fetch is in flight (started at launch or by Ctrl+L)
 	updateShownAt     time.Time // popup ignores keys for a moment so in-flight typing can't answer it
 	updateOpen        bool
-	autoUpdate        bool      // ^T I: install a new version once you're away (the default)
-	remoteControl     bool      // ^T V: Claude sessions ccs starts or resumes get Remote Control, named (state.RemoteControl)
-	webKeyAt          time.Time // lastKeyAt when the last key came from the web UI
-	webBoxReturn      uint64    // giveBack restored the selected draft, even if its text is unchanged
-	webOn             bool      // the web UI (web.go) is served while ccs runs; ^T B's menu (webmenu.go) changes it
-	webMenuOpen       bool      // ^T B's menu (webMenuPopup)
+	autoUpdate        bool   // ^T I: install a new version once you're away (the default)
+	remoteControl     bool   // ^T V: Claude sessions ccs starts or resumes get Remote Control, named (state.RemoteControl)
+	webBoxReturn      uint64 // giveBack restored the selected draft, even if its text is unchanged
+	webOn             bool   // the web UI (web.go) is served while ccs runs; ^T B's menu (webmenu.go) changes it
+	webMenuOpen       bool   // ^T B's menu (webMenuPopup)
 	webMenuCursor     int
 	profileStop       func() // ^T Q: a CPU profile is being recorded to profilePath; this stops it
 	profilePath       string
@@ -2216,7 +2215,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			w.done <- true
 		}
 		after.noteWebTyping(w, beforeFocus, opening)
-		after.webKeyAt = after.lastKeyAt // the last key was the page's (resumeDoneMsg asks)
 		return after, cmd
 	case webScrollMsg:
 		if !w.inner {
@@ -2556,7 +2554,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.applyParentResume(msg)
 		case !msg.opened && m.updating:
 			m.errorMsg = "Update in progress - resume again once it finishes"
-		case !msg.opened && !m.webKeyAt.IsZero() && m.webKeyAt.Equal(m.lastKeyAt):
+		case !msg.opened && msg.fromPage:
 			// Opened from the page, it would open in place of ccs (not in tmux or
 			// iTerm), which serves the page.
 			m.errorMsg = "ccs can only open it in place of itself here (not in tmux or iTerm): press Enter in ccs's own terminal"

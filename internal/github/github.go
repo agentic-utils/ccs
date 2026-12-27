@@ -4759,6 +4759,10 @@ var CodexNotice = func(id, name, sender, text string) error {
 	return sessions.CodexQueue(id, text)
 }
 
+// CodexPRNudge reserves a single inbox entry across retries of a PR
+// reminder. One-off notices and pre-upgrade retries still use SendNudge.
+var CodexPRNudge func(id, name, sender, text, key string) error
+
 // AgyInbox keeps an automatic notice in an agy session's ccs mcp inbox
 // (messages.json beside the settings), where the session finds it with
 // read_messages, as it finds what send_message sends it: agy has no way in
@@ -4790,10 +4794,11 @@ type nudgeSent struct {
 // Only uncertain Codex deliveries need backoff. The visible reminder can
 // be identical after a new head or a new comment on the same thread.
 type nudgePending struct {
-	Key   []byte
-	Since time.Time
-	After time.Time
-	Delay time.Duration
+	NoticeKey string `json:"notice_key,omitempty"`
+	Key       []byte
+	Since     time.Time
+	After     time.Time
+	Delay     time.Duration
 }
 
 func nudgeFingerprint(p *WatchedPR, body string) []byte {
@@ -4804,6 +4809,17 @@ func nudgeFingerprint(p *WatchedPR, body string) []byte {
 func (r *nudgePending) arrived(thread, body string) bool {
 	c, _ := transcript.ParseCodexFile(transcript.CodexRollout(thread), time.Time{}, 0)
 	return c != nil && c.SessionID == thread && c.ConsumeQueuedInput(transcript.CodexInputDigest(sessions.CodexNudgeNote+body), r.Since, make(map[int]bool))
+}
+
+// Persist the attempt before the queue runs. A restart between accepting
+// the message and saving its result can then find the same inbox entry.
+// Callers hold nudges.lock. Keep s unchanged until the outcome is known.
+func (s *nudgeState) reserve(key string, sent nudgeSent, fingerprint []byte, now time.Time) (string, error) {
+	id := fmt.Sprintf("nudge:%x:%d", fingerprint, now.UnixNano())
+	sent.Pending = &nudgePending{Key: fingerprint, NoticeKey: id, Since: now, After: now.Add(time.Minute), Delay: time.Minute}
+	snapshot := nudgeState{Sent: maps.Clone(s.Sent)}
+	snapshot.Sent[key] = &sent
+	return id, state.SaveRecord(NudgesPath(), snapshot)
 }
 
 // nudgeState is nudgesPath: what was sent, by nudgeKey.
@@ -4970,7 +4986,23 @@ func NudgeTick(now time.Time) error {
 				name := ownerName(c, live)
 				e := NudgeEvent{At: now.UTC().Format(time.RFC3339), Event: "nudged", PR: u, Head: p.Head, Session: name, Reasons: reasons}
 				var err error
-				if pending == nil || !pending.arrived(c.Thread, body) {
+				var noticeKey string
+				if pending != nil {
+					noticeKey = pending.NoticeKey
+				} else if c.Kind == transcript.KindCodex && CodexPRNudge != nil {
+					noticeKey, err = s.reserve(key, *sent, nudgeFingerprint(p, body), now)
+					// Replace the reservation even after a definite refusal: that
+					// delivery can be tried again immediately on the next pass.
+					changed = true
+				}
+				switch {
+				case err != nil:
+					// Do not dispatch an untracked attempt.
+				case noticeKey != "" && CodexPRNudge == nil:
+					continue // never retry a tagged reminder without its identity
+				case noticeKey != "":
+					err = CodexPRNudge(c.Thread, c.Name, nudgeSender, sessions.CodexNudgeNote+body, noticeKey)
+				case pending == nil || !pending.arrived(c.Thread, body):
 					err = SendNudge(c, body)
 				}
 				if err != nil {
@@ -4982,7 +5014,7 @@ func NudgeTick(now time.Time) error {
 							delay = 2 * min(max(time.Minute, pending.Delay), 15*time.Minute)
 							since = pending.Since
 						}
-						sent.Pending = &nudgePending{Key: nudgeFingerprint(p, body), Since: since, After: now.Add(delay), Delay: delay}
+						sent.Pending = &nudgePending{Key: nudgeFingerprint(p, body), NoticeKey: noticeKey, Since: since, After: now.Add(delay), Delay: delay}
 						s.Sent[key] = sent
 						changed = true
 					}

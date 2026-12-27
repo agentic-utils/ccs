@@ -85,3 +85,94 @@ func TestBoardAddsPRsOutsideTheWatchersOwner(t *testing.T) {
 		t.Errorf("and made again after it: %d searches, %v", searches, err)
 	}
 }
+
+func TestSharedBoardRejectsPartialDetails(t *testing.T) {
+	for _, failure := range []string{"details", "reviews"} {
+		t.Run(failure, func(t *testing.T) {
+			g := watchWorld(t)
+			now := time.Now().UTC().Truncate(time.Second)
+			a := &fakePR{repo: "o/widget", number: 1, state: "open", head: "h1", mergeable: "clean"}
+			b := &fakePR{repo: "o/tool", number: 2, state: "open", head: "h2", mergeable: "clean", reviews: [][2]string{{"reader", "APPROVED"}}, reviewOn: []string{"h2"}, decision: "REVIEW_REQUIRED"}
+			green(a)
+			green(b)
+			g.prs = []*fakePR{a, b}
+			check := func(at time.Time, stale bool) {
+				t.Helper()
+				rep, err := PRsList("me", "", false, at)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(rep.PRs) != 2 || rep.Stale != stale || !rep.Updated.Equal(now) {
+					t.Errorf("rows=%d stale=%t updated=%v, want both rows, stale=%t from %v", len(rep.PRs), rep.Stale, rep.Updated, stale, now)
+				}
+				for _, r := range rep.PRs {
+					if r.PR == b.url() && r.Group == "ready" {
+						t.Error("incomplete review lookup promoted a PR to ready")
+					}
+				}
+			}
+			check(now, false)
+			b.failDetails, b.threadsFail = failure == "details", failure == "reviews"
+			check(now.Add(prsFresh+time.Minute), true)
+			check(now.Add(prsFresh+2*time.Minute), true)
+			if len(g.searchOwners) != 2 {
+				t.Errorf("searches: %v", g.searchOwners)
+			}
+			b.failDetails, b.threadsFail = false, false
+			g.prs = nil
+			recovered, err := PRsList("me", "", false, now.Add(2*prsFresh+2*time.Minute))
+			if err != nil || len(recovered.PRs) != 0 || recovered.Stale {
+				t.Errorf("valid empty refresh: %v %+v", err, recovered)
+			}
+		})
+	}
+}
+
+func TestSharedBoardWithoutGoodSnapshot(t *testing.T) {
+	g := watchWorld(t)
+	b := &fakePR{repo: "o/tool", number: 2, state: "open", head: "h2", failDetails: true}
+	g.prs = []*fakePR{b}
+	now := time.Now()
+	for i := range 2 {
+		if rep, err := PRsList("me", "", false, now.Add(time.Duration(i)*time.Second)); err == nil {
+			t.Fatalf("unknown board looks empty: %+v", rep)
+		}
+	}
+	if len(g.searchOwners) != 1 {
+		t.Fatalf("retried an incomplete result: %v", g.searchOwners)
+	}
+}
+
+func TestSharedBoardHonoursEndedDetailsAndOwnerScope(t *testing.T) {
+	g := watchWorld(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	closed := &fakePR{repo: "o/tool", number: 2, state: "closed", head: "h2", mergeable: "clean"}
+	external := &fakePR{repo: "other/repo", number: 3, state: "open", head: "h3", mergeable: "clean"}
+	draft := &fakePR{repo: "o/example", number: 1, state: "open", head: "h1", draft: true, threadsFail: true}
+	pendingPR := &fakePR{repo: "o/open", number: 4, state: "open", head: "h4", threadsFail: true}
+	pending(pendingPR)
+	g.prs = []*fakePR{closed, external, draft, pendingPR}
+	g.staleOpen, g.byOwner = closed.url(), true
+	writeWatchState(t, now.Add(-2*watchTrust))
+	for i := range 2 {
+		at := now.Add(time.Duration(i) * time.Second)
+		list, err := PRsList("me", "o", false, at)
+		if err != nil || list.Stale || len(list.PRs) != 2 {
+			t.Errorf("fresh owner list: err=%v stale=%t rows=%d", err, list.Stale, len(list.PRs))
+		}
+		b, err := BoardPRs(at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		have := map[string]bool{}
+		for _, r := range b.PRs {
+			have[r.PR] = r.Outside
+		}
+		if len(have) != 3 || !have[external.url()] || have[draft.url()] || have[pendingPR.url()] {
+			t.Errorf("wrong board: %v", have)
+		}
+		if _, ok := have[closed.url()]; ok {
+			t.Error("search brought a closed PR back")
+		}
+	}
+}

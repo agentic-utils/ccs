@@ -1305,6 +1305,8 @@ func TestWebPracticePortBusy(t *testing.T) {
 // Release the guard on failure too, so the user can retry.
 func TestWebRepeatedEnterWhileSending(t *testing.T) {
 	for _, want := range []string{
+		"if (e.repeat) return;",
+		`if (!text.trim()) { press(["enter"], syncDraft(true)); return; }`,
 		"const submission = JSON.stringify([sel, text]);",
 		"if (pendingSends.has(submission)) return;",
 		"pendingSends.add(submission);",
@@ -1523,6 +1525,25 @@ func TestWebListIntent(t *testing.T) {
 	runCmd(t, m, cmd)
 	if len(*closes) != 1 || (*closes)[0].ID != "one" {
 		t.Fatal(*closes)
+	}
+}
+
+func TestWebEmptyEnterCannotSendADifferentDraft(t *testing.T) {
+	for _, text := range []string{"earlier message", "!pwd", "/help", ""} {
+		t.Run(text, func(t *testing.T) {
+			m := chatModel(t)
+			m.selectSession("live")
+			m.chatFocus = true
+			m.syncChatDraft()
+			seen := m.webListFocus()
+			m.chatInput.SetValue(text)
+			done := make(chan bool, 1)
+			next, _ := m.Update(webKeyMsg{reader: "page", focus: seen, key: tea.KeyMsg{Type: tea.KeyEnter}, size: webSize{170, 50, 118, 42}, done: done})
+			m = next.(model) // never run a command or open a live tab
+			if ok := <-done; ok != (text == "") || m.sending || m.chatInput.Value() != text || m.run != nil {
+				t.Fatalf("accepted=%t, sending=%t, command=%t, draft=%q", ok, m.sending, m.run != nil, m.chatInput.Value())
+			}
+		})
 	}
 }
 

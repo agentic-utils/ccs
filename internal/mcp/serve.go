@@ -83,7 +83,7 @@ type server struct {
 	slots    chan struct{} // requests being served at once
 
 	answeredMu sync.Mutex
-	answered   map[string]time.Time // each session's wait last answered from the page (noteAnswered)
+	answered   map[string]phoneAnswer // each session's wait last answered from the page (noteAnswered)
 
 	awayMu   sync.Mutex
 	awayKept *awayView // the time away that hasn't ended, as last read
@@ -1073,8 +1073,12 @@ func (s *server) actPrompt(w http.ResponseWriter, r *http.Request, a action, ema
 		s.fail(w, r, http.StatusConflict, gone)
 		return
 	}
-	s.noteAnswered(p.req.SessionID)
-	p.reply <- reply
+	since, ok := s.hold.answerTaken(p, reply)
+	if !ok {
+		s.fail(w, r, http.StatusConflict, errAnsweredInTab)
+		return
+	}
+	s.noteAnswered(p.req.SessionID, p.id, since)
 	state.LogActivity("serve: %s settled %s's %s prompt %s: %s", email, orDash(a.Name), p.req.ToolName, p.id, a.Choice)
 	s.render(w, r, "message", map[string]string{"Heading": "Done", "Text": what, "Back": p.req.SessionID, "Next": "yes"})
 }

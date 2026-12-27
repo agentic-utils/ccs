@@ -142,7 +142,7 @@ func TestServeReadOnlyNeedsOfferNothing(t *testing.T) {
 
 func TestServeNeedsAnswered(t *testing.T) {
 	s := needsServer(t, true)
-	s.noteAnswered("tab")
+	s.noteAnswered("tab", "first", liveSessions()["tab"].Stat.Since)
 	k, _ := s.look(t.Context())
 	if slices.ContainsFunc(k.needs, func(n Need) bool { return n.ID == "tab" }) {
 		t.Error("just answered, its status yet to say so: it's off the list")
@@ -209,4 +209,30 @@ func TestServeAway(t *testing.T) {
 	if page := get("/away"); !strings.Contains(page, "While you were away") || !strings.Contains(page, "An older one") {
 		t.Error("back at the Mac, it shows the last summary")
 	}
+}
+
+func TestPhoneAnswerNeverHidesAnotherQuestion(t *testing.T) {
+	s := needsServer(t, true)
+	now := time.Now()
+	s.now = func() time.Time { return now }
+	s.noteAnswered("tab", "first", liveSessions()["tab"].Stat.Since)
+	check := func(visible bool) {
+		t.Helper()
+		k, err := s.look(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := slices.ContainsFunc(k.needs, func(n Need) bool { return n.ID == "tab" }); got != visible {
+			t.Errorf("question visible=%t, want %t", got, visible)
+		}
+	}
+	check(false)
+	old := heldElsewhere
+	heldElsewhere = func() ([]HeldPrompt, error) {
+		return []HeldPrompt{{ID: "next", Session: "tab", Tool: "Bash", At: now}}, nil
+	}
+	check(true)
+	heldElsewhere = old
+	now = now.Add(time.Minute)
+	check(true)
 }

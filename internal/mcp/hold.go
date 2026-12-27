@@ -597,6 +597,21 @@ func (h *Holder) answeredInTab(p *heldPrompt) bool {
 	return true
 }
 
+// answerTaken is the last check for both the terminal and the phone.
+// The caller has just taken the prompt, so only we can release the hook.
+// Use that same scan for suppressing a just-answered wait on the phone.
+func (h *Holder) answerTaken(p *heldPrompt, reply hookReply) (time.Time, bool) {
+	live := liveSessions()
+	if h.settled(p, live, h.cfg.Now()) == "answered in its tab" {
+		if p.drop != nil {
+			p.letGoNow("answered in its tab")
+		}
+		return time.Time{}, false
+	}
+	p.reply <- reply
+	return live[p.req.SessionID].Stat.Since, true
+}
+
 // errAnsweredInTab: the prompt was settled in its own tab first.
 const errAnsweredInTab = "answered in its tab already: nothing was sent"
 
@@ -657,15 +672,9 @@ func (h *Holder) control(req controlRequest, who string) controlReply {
 		if p = h.book.take(req.Prompt); p == nil { // another answer got there first
 			return controlReply{Error: gone}
 		}
-		// Once more, as late as it can be: the tab may have answered since
-		// the check above. Taken now, so letting it go is ours to do.
-		if h.settled(p, liveSessions(), h.cfg.Now()) == "answered in its tab" {
-			if p.drop != nil {
-				p.letGoNow("answered in its tab")
-			}
+		if _, ok := h.answerTaken(p, reply); !ok {
 			return controlReply{Error: errAnsweredInTab}
 		}
-		p.reply <- reply
 		state.LogActivity("%s: %s settled %s's %s prompt %s: %s", h.cfg.Who, who, shortID(p.req.SessionID), p.req.ToolName, p.id, req.Choice)
 		return controlReply{Text: what}
 	}

@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
@@ -434,4 +435,40 @@ func TestAReheldPromptSurvivesAScanFromBeforeItsWait(t *testing.T) {
 		t.Fatal("dropped while its wait is still on show")
 	}
 	answerBlue(t, b, out)
+}
+
+func TestPhoneTabAnswerAtTheSameMoment(t *testing.T) {
+	stubPID(t, true)
+	s, _ := testServer(t, true, nil)
+	p := &heldPrompt{id: "test", at: time.Now(), reply: make(chan hookReply, 1), drop: make(chan struct{})}
+	if err := json.Unmarshal([]byte(askHook), &p.req); err != nil {
+		t.Fatal(err)
+	}
+	s.prompts.add(p)
+	since := time.Now()
+	s.hold.Reconcile(waitingAt("waiting", since))
+	calls := 0
+	old := liveSessions
+	t.Cleanup(func() { liveSessions = old })
+	liveSessions = func() map[string]sessions.LiveSession {
+		calls++
+		if calls == 1 {
+			return waitingAt("waiting", since)
+		}
+		return waitingAt("busy", time.Now())
+	}
+	w := postAct(t, s, url.Values{"action": {"prompt"}, "choice": {"answer"}, "prompt": {p.id}, "id": {"s-1"}, "name": {"worker"}, "q0": {"Red"}, "confirm": {"yes"}})
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "answered in its tab already") {
+		t.Errorf("ignored tab answer, HTTP %d, checks %d", w.Code, calls)
+	}
+	select {
+	case <-p.reply:
+		t.Error("sent second answer")
+	case <-p.drop:
+	default:
+		t.Error("hook left waiting")
+	}
+	if !s.answeredAt("s-1", "").IsZero() {
+		t.Error("recorded a phone answer to a different wait")
+	}
 }

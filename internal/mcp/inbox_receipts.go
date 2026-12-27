@@ -3,7 +3,6 @@ package mcp
 import (
 	"bytes"
 	"errors"
-	"os"
 	"time"
 
 	"github.com/agentic-utils/ccs/internal/state"
@@ -48,14 +47,11 @@ func (s msgStore) confirmCodexInbox(id string) (msgStore, error) {
 func saveInboxArrivals(id string, entries []storedMsg, queue []transcript.QueuedInput) (msgStore, error) {
 	var latest msgStore
 	path := messagesPath()
-	lock, err := os.OpenFile(path+".lock", os.O_RDWR|os.O_CREATE, 0600)
+	unlock, err := state.LockRecord(path + ".lock")
 	if err != nil {
 		return latest, err
 	}
-	defer lock.Close()
-	if err := state.LockRecord(lock); err != nil {
-		return latest, err
-	}
+	defer unlock()
 	latest, err = readInbox()
 	if err != nil {
 		return latest, err

@@ -93,14 +93,11 @@ func changeInputHolds(change func([]codexInputHold) ([]codexInputHold, error)) e
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
-	lock, err := os.OpenFile(path+".lock", os.O_RDWR|os.O_CREATE, 0600)
+	unlock, err := state.LockRecord(path + ".lock")
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
-	if err := state.LockRecord(lock); err != nil {
-		return err
-	}
+	defer unlock()
 	saved, err := inputHolds()
 	if err != nil {
 		return err

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -15,14 +16,11 @@ func UpdateRecord(path string, v any, change func() bool) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	lock, err := os.OpenFile(path+".lock", os.O_RDWR|os.O_CREATE, 0o600)
+	unlock, err := LockRecord(path + ".lock")
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
-	if err := LockRecord(lock); err != nil {
-		return err
-	}
+	defer unlock()
 	if err := ReadRecord(path, v); Unreadable(err) {
 		return err
 	}
@@ -32,23 +30,75 @@ func UpdateRecord(path string, v any, change func() bool) error {
 	return SaveRecord(path, v)
 }
 
-// LockRecord waits up to a second for an exclusive record lock. The caller
-// closes the file to release it, including on error.
-func LockRecord(lock *os.File) error {
-	// A suspended process can keep the lock indefinitely. Never run the
-	// callback on an unlocked or stale copy, even when the wait expires.
+// Each path has a queue only while in use. Passing the turn directly
+// avoids a full flock polling delay between short writes in one process.
+type recordQueue struct {
+	turn  chan struct{}
+	users int
+}
+
+var (
+	queuesMu sync.Mutex
+	queues   = map[string]*recordQueue{}
+)
+
+func joinRecordQueue(path string) (*recordQueue, func()) {
+	queuesMu.Lock()
+	q := queues[path]
+	if q == nil {
+		q = &recordQueue{turn: make(chan struct{}, 1)}
+		queues[path] = q
+	}
+	q.users++
+	queuesMu.Unlock()
+	return q, func() {
+		queuesMu.Lock()
+		q.users--
+		if q.users == 0 {
+			delete(queues, path)
+		}
+		queuesMu.Unlock()
+	}
+}
+
+// LockRecord acquires an exclusive flock. The local queue and contention
+// with other processes share a one-second deadline. Call unlock on success.
+func LockRecord(path string) (func(), error) {
 	deadline := time.Now().Add(time.Second)
+	timeout := &os.PathError{Op: "lock", Path: path, Err: os.ErrDeadlineExceeded}
+	q, leave := joinRecordQueue(path)
+	select {
+	case q.turn <- struct{}{}:
+	case <-time.After(time.Until(deadline)):
+		leave()
+		return nil, timeout
+	}
+	release := func() {
+		<-q.turn
+		leave()
+	}
+	lock, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		release()
+		return nil, err
+	}
+	unlock := func() {
+		lock.Close()
+		release()
+	}
 	for {
-		err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if time.Until(deadline) <= 0 {
+			unlock()
+			return nil, timeout
+		}
+		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
-			return nil
+			return unlock, nil
 		}
 		if !errors.Is(err, syscall.EWOULDBLOCK) {
-			return err
+			unlock()
+			return nil, err
 		}
-		if time.Until(deadline) <= 0 {
-			return &os.PathError{Op: "lock", Path: lock.Name(), Err: os.ErrDeadlineExceeded}
-		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(min(time.Until(deadline), 10*time.Millisecond))
 	}
 }

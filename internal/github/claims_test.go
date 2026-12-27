@@ -203,7 +203,9 @@ func TestAnAncestorTakesWithoutAsking(t *testing.T) {
 
 func TestConcurrentClaimsAllLand(t *testing.T) {
 	claimEnv(t)
-	Claim(claimA, false, time.Now())
+	if _, err := Claim(claimA, false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
 
 	// Many claims at once through the lock: none lost.
 	var wg sync.WaitGroup
@@ -211,11 +213,13 @@ func TestConcurrentClaimsAllLand(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			WithClaims(func(c *ClaimsFile) bool {
+			if err := WithClaims(func(c *ClaimsFile) bool {
 				u := "https://github.com/o/r/pull/" + string(rune('a'+i))
 				c.Claims[u] = append(c.Claims[u], PRClaim{Session: "s"})
 				return true
-			})
+			}); err != nil {
+				t.Errorf("claim %d: %v", i, err)
+			}
 		}()
 	}
 	wg.Wait()

@@ -56,21 +56,51 @@ type sessionImages struct {
 
 // clipImageMsg is ^V's look at the clipboard; path is "" with no image there.
 type clipImageMsg struct {
-	target string
+	target clipTarget
 	path   string
 	err    error
 }
 
 type clipTextMsg struct {
-	target string
+	target clipTarget
 	text   tea.Msg
 }
 
-// Bind both parts of a clipboard read to the same session and input.
-// The browser protects delayed keystrokes with the same focus checks.
-func (m model) pasteTarget() string {
-	return m.webListFocus() + "/" + m.webFocus()
+// A clipboard read can outlive a draft, or even a trip to another
+// session and back. Both the image and text reads belong to one paste.
+type clipTarget struct {
+	serial               uint64
+	focus, draft, query  string
+	cursor, searchCursor int
 }
+
+func (m model) pasteTarget() clipTarget {
+	return clipTarget{m.clipSerial, m.webListFocus() + "/" + m.webFocus(),
+		m.chatInput.Value(), m.textInput.Value(), m.chatInput.Position(), m.textInput.Position()}
+}
+
+// Keep Enter available as soon as the user cancels the paste by editing.
+// Invalidate the old result even if the same draft is restored later.
+func (m *model) checkPaste() {
+	if p := m.clipPending; p != nil && (!m.takesImages() || *p != m.pasteTarget()) {
+		m.clipPending = nil
+		m.clipSerial++
+		if m.errorMsg == "" || m.errorMsg == pasteWaiting {
+			m.errorMsg = pasteMoved
+		}
+	}
+}
+
+func (m *model) finishPaste(target clipTarget) {
+	if p := m.clipPending; p != nil && *p == target {
+		m.clipPending = nil
+		if m.errorMsg == pasteWaiting {
+			m.errorMsg = ""
+		}
+	}
+}
+
+const pasteWaiting = "Waiting for the paste · try again when it appears"
 
 const pasteMoved = "Paste cancelled because the destination changed"
 

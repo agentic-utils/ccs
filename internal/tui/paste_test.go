@@ -296,3 +296,119 @@ func TestCtrlVTextFallbackAlsoChecksFocus(t *testing.T) {
 		t.Fatalf("text went to the wrong input: %q %q %q", m.errorMsg, m.textInput.Value(), m.chatInput.Value())
 	}
 }
+
+func TestCtrlVPasteBeforeSend(t *testing.T) {
+	for _, mode := range []string{"message", "command", "web", "changed", "text"} {
+		t.Run(mode, func(t *testing.T) {
+			m := boxModel(t, "idle", t.TempDir())
+			draft := "draft"
+			if mode == "command" {
+				draft = "!pwd"
+			}
+			m.chatInput.SetValue(draft)
+			path := filepath.Join(t.TempDir(), "clip.png")
+			writePNG(t, path)
+			old := clipboardImage
+			t.Cleanup(func() { clipboardImage = old })
+			clipboardImage = func() (string, error) { return path, nil }
+			m, cmd := key(m, tea.KeyMsg{Type: tea.KeyCtrlV})
+			if cmd == nil {
+				t.Fatal("missing clipboard read")
+			}
+			delayed := cmd()
+			switch mode {
+			case "web":
+				done := make(chan webSendReply, 1)
+				n, _ := m.Update(webSendMsg{id: "live", base: draft, text: draft, done: done})
+				m = n.(model)
+				if reply := <-done; !strings.Contains(reply.Error, "paste") {
+					t.Errorf("send despite pending image: %+v", reply)
+				}
+			case "changed":
+				m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
+				m, _ = key(m, tea.KeyMsg{Type: tea.KeyBackspace})
+			case "text":
+				img := delayed.(clipImageMsg)
+				img.path = ""
+				n, next := m.Update(img)
+				m = n.(model)
+				if next == nil {
+					t.Fatal("no text fallback")
+				}
+				delayed = clipTextMsg{target: img.target, text: paste("from clipboard")}
+				m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+			default:
+				m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+			}
+			if m.sending || m.run != nil || m.chatInput.Value() != draft {
+				t.Errorf("early send: draft %q sending %v", m.chatInput.Value(), m.sending)
+			}
+			n, _ := m.Update(delayed)
+			m = n.(model)
+			if mode == "changed" {
+				if len(m.pasted) != 0 || m.chatInput.Value() != draft || m.errorMsg != pasteMoved {
+					t.Errorf("paste after draft replacement: %q %q", m.chatInput.Value(), m.errorMsg)
+				}
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Error("unused image kept")
+				}
+				return
+			}
+			want := "[Image #1]"
+			if mode == "text" {
+				want = "from clipboard"
+			}
+			if !strings.Contains(m.chatInput.Value(), want) || !strings.Contains(m.chatInput.Value(), draft) || m.sending {
+				t.Fatalf("wrong draft: %q", m.chatInput.Value())
+			}
+			if mode == "message" {
+				m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+				if !m.sending {
+					t.Error("Enter did not resume after the paste")
+				}
+			}
+		})
+	}
+}
+
+func TestCtrlVRetryAfterEdit(t *testing.T) {
+	m := boxModel(t, "idle", t.TempDir())
+	m.chatInput.SetValue("draft")
+	old := clipboardImage
+	t.Cleanup(func() { clipboardImage = old })
+	path := filepath.Join(t.TempDir(), "old.png")
+	writePNG(t, path)
+	clipboardImage = func() (string, error) { return path, nil }
+	pasteKey := tea.KeyMsg{Type: tea.KeyCtrlV}
+	m, read := key(m, pasteKey)
+	first := read()
+	m, second := key(m, pasteKey)
+	if second != nil || m.errorMsg != pasteWaiting {
+		t.Fatalf("duplicate paste accepted or invisible: %q", m.errorMsg)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyBackspace})
+	clipboardImage = func() (string, error) { return "", os.ErrNotExist }
+	m, retry := key(m, pasteKey)
+	if retry == nil {
+		t.Fatal("could not retry")
+	}
+	n, _ := m.Update(first)
+	m = n.(model)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Error("cancelled image remains")
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m.sending || m.chatInput.Value() != "draft" || m.errorMsg != pasteWaiting {
+		t.Fatal("old paste interfered with the retry")
+	}
+	n, _ = m.Update(retry())
+	m = n.(model)
+	if !strings.Contains(m.errorMsg, "clipboard") {
+		t.Fatalf("missing read error: %s", m.errorMsg)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if !m.sending {
+		t.Fatal("clipboard failure blocked sending")
+	}
+}

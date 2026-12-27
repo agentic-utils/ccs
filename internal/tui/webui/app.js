@@ -87,7 +87,15 @@
       if (!pending.length) { sending = false; return; }
       const {focus: seen, after, ready: saved} = pending[0], batch = [];
       while (batch.length < 8 && pending[0]?.focus === seen && pending[0].after === after && pending[0].ready === saved) batch.push(pending.shift().key);
-      Promise.all([paneQueue, saved]).then(() => post("/key?" + sizes(), { keys: batch, focus: seen, after, reader })).then(() => showErr(""), showErr).finally(next);
+      Promise.all([paneQueue, saved]).then(() => post("/key?" + sizes(), { keys: batch, focus: seen, after, reader })).then(() => showErr(""), e => {
+        // A refused batch may have applied only a prefix. Continuing with
+        // later edits or a confirmation could act on the wrong contents.
+        if (pending.length) showErr((e.message || String(e)) + " Later keys stopped. Check the screen before continuing.");
+        else showErr(e);
+        pending.length = 0;
+        chord = false;
+        prefix = "";
+      }).finally(next);
     })();
   }
 

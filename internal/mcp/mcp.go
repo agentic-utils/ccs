@@ -199,6 +199,19 @@ var mcpTools = []map[string]any{
 		},
 	},
 	{
+		"name":        "receive_handover",
+		"description": "Read the complete final answer of your own finished Codex child directly, even during a busy Codex turn. Use the exact child name and session_id. Reading leaves it open. Only if the report confirms it is finished and closure is authorised, call again in this server with close_with_receipt from the end of the report. That stops the child after rechecking both processes, the report and all work. No force, queue or replay.",
+		"inputSchema": map[string]any{
+			"type": "object", "additionalProperties": false,
+			"properties": map[string]any{
+				"name":               map[string]any{"type": "string", "description": "the child's current name"},
+				"session_id":         map[string]any{"type": "string", "description": "the full child Codex thread ID"},
+				"close_with_receipt": map[string]any{"type": "string", "description": "omit to read. Supply the single-use receipt only to acknowledge the full report and close this child"},
+			},
+			"required": []string{"name", "session_id"},
+		},
+	},
+	{
 		"name":        "close_session",
 		"description": "Close the running session with this name: stop it, confirm its process exited, and close its iTerm tab or tmux pane. A Claude Code session first gets a turn: it is asked, as a required first step before anything else, to settle its own todos (tick what's done, drop what's stale, hand items someone else should carry on to its parent or a sibling with send_message), then to send its parent its handover (what it finished, leftover work, what it created); ccs waits until it goes idle, or the timeout passes (2 minutes by default). A session that still has open todos then is never stopped without the user's answer: it is left running, and you and its parent get an automatic notice listing them; ask the user, then call again with todos \"move\" (to the parent's todos) or \"leave\" (on its own list), or leave it running. Once closed, its PR and Slack claims and child sessions move to its parent, and the parent gets an automatic notice saying what moved and whether the handover message was seen. The call returns as soon as the notice is sent, with the pid; the close goes on in the background, and list_sessions shows the session gone once it's done. A Codex or agy session gets no turn (it can't be sent a notice): open todos require an answer. A Codex parent must record a fresh receipt before a normal close. A queued handover may arrive after a timeout. Check the activity log before retrying to avoid duplicates. An unread inbox message keeps it running until it calls read_messages. force is for a stuck session: it stops at once with no turn and no handover, and is refused too while todos are open and unanswered.",
 		"inputSchema": map[string]any{
@@ -835,6 +848,9 @@ func switchCall(name string, raw json.RawMessage) (string, error) {
 }
 
 func Call(name string, raw json.RawMessage, load mcpSource) (string, error) {
+	if name == "receive_handover" {
+		return receiveHandover(raw)
+	}
 	if name == "launch_session" || name == "close_session" || name == "restart_session" || name == "switch_session" || name == "adopt_session" {
 		return mcpSessionCall(name, raw)
 	}

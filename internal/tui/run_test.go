@@ -717,3 +717,58 @@ func TestCommandWithAttachedImage(t *testing.T) {
 		}
 	}
 }
+
+// A popup can open before the cached idle status catches up. Returning
+// a command from the requeue itself would make every retry start another.
+func TestBangLateMenuWaitsForFreshStatus(t *testing.T) {
+	m := boxModel(t, "idle", t.TempDir())
+	old := bangStillTypable
+	t.Cleanup(func() { bangStillTypable = old })
+	blocked := true
+	checks := 0
+	bangStillTypable = func(string, int, string, string, string, bool) (string, bool) {
+		checks++
+		if blocked {
+			return "menu", true
+		}
+		return "", false
+	}
+	log := fakeTerminal(t)
+	m, cmd := enter(m, "!ls")
+	for round := 1; round <= 2; round++ {
+		if cmd == nil {
+			t.Fatal("missing attempt")
+		}
+		msg := work(t, cmd)
+		if _, ok := msg.(bangRequeueMsg); !ok {
+			t.Fatalf("got %T", msg)
+		}
+		out, again := m.Update(msg)
+		m = out.(model)
+		if again != nil || m.sending || len(m.bangQueue["live"]) != 1 {
+			t.Fatalf("immediate retry on cached idle status, queue %v sending %v", m.bangQueue, m.sending)
+		}
+		m.setStat("other", sessions.SessionStat{Status: "busy"})
+		for range 20 {
+			out, again = m.Update(nothingMsg{})
+			m = out.(model)
+			if again != nil || m.sending {
+				t.Fatal("unrelated update retried keys")
+			}
+		}
+		m.setStat("live", sessions.SessionStat{Status: "waiting"})
+		if m.drainBangs() != nil || len(m.bangQueue["live"]) != 1 || checks != round {
+			t.Fatalf("still on menu: %d attempts", checks)
+		}
+		m.setStat("live", sessions.SessionStat{Status: "idle"})
+		cmd = m.drainBangs()
+	}
+	blocked = false
+	if cmd == nil {
+		t.Fatal("command stuck after fresh status")
+	}
+	m = update(m, work(t, cmd))
+	if calls := tmuxCalls(t, log); len(calls) != 3 || !strings.Contains(calls[1], "!ls") || m.sending || len(m.bangQueue) != 0 {
+		t.Fatalf("command not typed once: %v", calls)
+	}
+}

@@ -83,6 +83,11 @@ func (m *model) setStat(id string, st sessions.SessionStat) {
 		delete(m.heldAnswered, id) // the answered wait ended or changed
 	}
 	m.chatStatus[id] = st
+	// A dispatch can encounter a menu after the last scan. Give it one
+	// more try only after a fresh status for that same session.
+	if q := m.bangQueue[id]; len(q) > 0 {
+		q[0].waitForStatus = false
+	}
 }
 
 // applyStats takes the live tick's statuses and forgets sessions that are

@@ -529,8 +529,9 @@ type bangRequeueMsg struct {
 // keys would pick or confirm an option there. pid is the session's process
 // when it was queued, so it's never typed into whatever runs there later.
 type queuedBang struct {
-	text string
-	pid  int
+	text          string
+	pid           int
+	waitForStatus bool // a late menu check overruled the cached session status
 }
 
 // typeBang types "!cmd" into conv's terminal with Enter, so its CLI runs cmd
@@ -703,7 +704,7 @@ func (m *model) drainBangs() tea.Cmd {
 			m.boxNote(id, grey("! not typed: "+name+" ended or changed before its menu cleared")+" · "+note)
 			continue
 		}
-		if m.bangHeldBack(conv) {
+		if q[0].waitForStatus || m.bangHeldBack(conv) {
 			continue
 		}
 		if len(q) == 1 {
@@ -723,7 +724,7 @@ func (m *model) applyBangRequeue(msg bangRequeueMsg) {
 	if m.bangQueue == nil {
 		m.bangQueue = make(map[string][]queuedBang)
 	}
-	m.bangQueue[msg.id] = append([]queuedBang{{text: msg.text, pid: msg.pid}}, m.bangQueue[msg.id]...)
+	m.bangQueue[msg.id] = append([]queuedBang{{text: msg.text, pid: msg.pid, waitForStatus: true}}, m.bangQueue[msg.id]...)
 	word, _, _ := strings.Cut(msg.text, " ")
 	m.boxNote(msg.id, grey("⏸ "+word+" queued: a menu came up; it's typed as soon as that clears"))
 }

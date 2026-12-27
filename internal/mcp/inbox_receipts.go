@@ -29,14 +29,14 @@ func (s msgStore) confirmCodexInbox(id string) (msgStore, error) {
 		}
 		pending = pending || m.QueueArrived.IsZero() && m.Read.IsZero()
 		entries = append(entries, m)
-		queue = append(queue, transcript.QueuedInput{Since: m.At, Digest: m.QueueDigest, Arrived: m.QueueArrived})
+		queue = append(queue, transcript.QueuedInput{Since: m.At, Digest: m.QueueDigest, Arrived: m.QueueArrived, Other: m.QueueOther})
 	}
 	if !pending {
 		return s, nil
 	}
 	transcript.ConfirmQueuedInputs(id, queue)
 	for i, m := range entries {
-		if m.QueueArrived.IsZero() && !queue[i].Arrived.IsZero() {
+		if !m.QueueArrived.Equal(queue[i].Arrived) || !m.QueueOther.Equal(queue[i].Other) {
 			return saveInboxArrivals(id, entries, queue)
 		}
 	}
@@ -75,11 +75,11 @@ func saveInboxArrivals(id string, entries []storedMsg, queue []transcript.Queued
 			return latest, changed
 		}
 		// A concurrent pass may have seen the very same receipt.
-		if !m.QueueArrived.Equal(queue[n].Arrived) {
-			if !old.QueueArrived.Equal(m.QueueArrived) {
+		if !m.QueueArrived.Equal(queue[n].Arrived) || !m.QueueOther.Equal(queue[n].Other) {
+			if !old.QueueArrived.Equal(m.QueueArrived) || !old.QueueOther.Equal(m.QueueOther) {
 				return latest, changed
 			}
-			latest.Messages[i].QueueArrived = queue[n].Arrived
+			latest.Messages[i].QueueArrived, latest.Messages[i].QueueOther = queue[n].Arrived, queue[n].Other
 			dirty = true
 		}
 		n++

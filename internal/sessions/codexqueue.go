@@ -25,6 +25,7 @@ type codexInputHold struct {
 	Digest  []byte
 	Sending bool
 	Arrived time.Time `json:",omitzero"`
+	Other   time.Time `json:",omitzero"` // the paired record can survive alone
 }
 
 const holdLife = 7 * 24 * time.Hour // same horizon as the agent inbox
@@ -46,7 +47,7 @@ func inputHolds() ([]codexInputHold, error) {
 	}
 	for _, h := range saved {
 		if h.Key == "" || h.Thread == "" || h.At.IsZero() || len(h.Digest) != sha256.Size ||
-			(!h.Arrived.IsZero() && h.Arrived.Before(h.At.Truncate(time.Millisecond))) {
+			(!h.Arrived.IsZero() && h.Arrived.Before(h.At.Truncate(time.Millisecond))) || h.Arrived.IsZero() && !h.Other.IsZero() {
 			return nil, errors.New("incomplete Codex inputs record")
 		}
 	}
@@ -81,7 +82,7 @@ func trimInputHolds(saved []codexInputHold) []codexInputHold {
 			return !h.At.After(cutoff)
 		}
 		first, ok := earliest[key(h)]
-		return !ok || h.Arrived.Before(first)
+		return !ok || h.Arrived.Before(first) && h.Other.Before(first)
 	})
 }
 
@@ -163,7 +164,7 @@ func checkCodexInputs(id string, saved []codexInputHold) error {
 			continue
 		}
 		thread = append(thread, h)
-		queue = append(queue, transcript.QueuedInput{Digest: h.Digest, Since: h.At, Arrived: h.Arrived})
+		queue = append(queue, transcript.QueuedInput{Digest: h.Digest, Since: h.At, Arrived: h.Arrived, Other: h.Other})
 	}
 	if len(thread) == 0 {
 		return nil
@@ -174,9 +175,9 @@ func checkCodexInputs(id string, saved []codexInputHold) error {
 		// Even positive proof must not release a sender inside the queue
 		// call. Allow for a sender that died before recording the result.
 		if h.Sending && time.Since(h.At) < time.Minute {
-			queue[i].Arrived = time.Time{}
+			queue[i].Arrived, queue[i].Other = time.Time{}, time.Time{}
 		}
-		if h.Arrived.IsZero() && !queue[i].Arrived.IsZero() {
+		if !h.Arrived.Equal(queue[i].Arrived) || !h.Other.Equal(queue[i].Other) {
 			matched = true
 		}
 	}
@@ -192,10 +193,10 @@ func checkCodexInputs(id string, saved []codexInputHold) error {
 			}
 			// Another process may have settled an entry or queued another
 			// send. Recheck that thread on the next watch pass.
-			if n >= len(thread) || h.Key != thread[n].Key || !h.Arrived.Equal(thread[n].Arrived) || h.Sending != thread[n].Sending {
+			if n >= len(thread) || h.Key != thread[n].Key || !h.Arrived.Equal(thread[n].Arrived) || !h.Other.Equal(thread[n].Other) || h.Sending != thread[n].Sending {
 				return nil, errInputPending
 			}
-			latest[i].Arrived = queue[n].Arrived
+			latest[i].Arrived, latest[i].Other = queue[n].Arrived, queue[n].Other
 			pending = pending || latest[i].Arrived.IsZero()
 			n++
 		}

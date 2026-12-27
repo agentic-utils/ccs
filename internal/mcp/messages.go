@@ -70,6 +70,7 @@ type storedMsg struct {
 	Pushing        bool      `json:"pushing,omitempty"`         // saved before dispatch, cleared on either success or failure
 	PRKey          string    `json:"pr_key,omitempty"`          // event digest stable across queue retries
 	RetryAt        time.Time `json:"retry_at,omitzero"`         // keep At as the lower bound for arrival
+	QueueOther     time.Time `json:"queue_other,omitzero"`      // other timestamp of the paired input
 	QueueArrived   time.Time `json:"queue_arrived,omitzero"`    // exact raw input time, distinct from reading the inbox
 	QueueDigest    []byte    `json:"queue_digest,omitempty"`    // exact wire fingerprint for new accepted Codex sends
 	QueueUncertain bool      `json:"queue_uncertain,omitempty"` // leave the inbox copy unread until recovered

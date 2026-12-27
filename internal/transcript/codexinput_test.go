@@ -81,3 +81,37 @@ func TestCodexQueuedInputReceiptOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexQueuedInputPairsSharingATimestamp(t *testing.T) {
+	d := CodexInputDigest("again")
+	at := time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
+	next := at.Add(time.Millisecond)
+	other := next.Add(time.Millisecond)
+	event := func(a, b time.Time) codexInput { return codexInput{at: a, other: b, digest: [32]byte(d)} }
+	var zero time.Time
+	for _, tc := range []struct {
+		name             string
+		receipts, replay []codexInput
+		want             time.Time
+	}{
+		{"single before pair", []codexInput{event(at, next)}, []codexInput{event(next, zero), event(at, next)}, next},
+		{"reversed pair", []codexInput{event(at, next)}, []codexInput{event(next, at), event(next, zero)}, next},
+		{"overlap", []codexInput{event(at, next), event(next, other)}, []codexInput{event(next, zero), event(at, zero)}, zero},
+		{"shared time", []codexInput{event(at, next), event(next, zero)}, []codexInput{event(next, zero), event(at, zero)}, zero},
+		{"real repeat", []codexInput{event(at, next), event(next, zero)}, []codexInput{event(next, zero), event(at, zero), event(next, zero)}, next},
+		{"no transitive match", []codexInput{event(at, next), event(next, other)}, []codexInput{event(at, zero), event(at, zero)}, at},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var q []QueuedInput
+			for _, r := range tc.receipts {
+				q = append(q, QueuedInput{Digest: d, Since: at, Arrived: r.at, Other: r.other})
+			}
+			q = append(q, QueuedInput{Digest: d, Since: at})
+			c := Conversation{codexInputs: tc.replay}
+			c.confirmQueuedInputs(q)
+			if got := q[len(q)-1].Arrived; !got.Equal(tc.want) {
+				t.Errorf("got %v want %v", got, tc.want)
+			}
+		})
+	}
+}

@@ -292,3 +292,58 @@ func TestDirectCodexInputOverlapWindow(t *testing.T) {
 		t.Fatalf("unchanged overlap after arrival: %v", kept)
 	}
 }
+
+func TestDirectCodexPairedReceiptAfterRotation(t *testing.T) {
+	for _, order := range []string{"event", "response", "separate", "same millisecond"} {
+		t.Run(order, func(t *testing.T) {
+			setupDirectInput(t)
+			add := directInputFixture(t)
+			for range 2 {
+				if err := queueDirectInput(cxMain, "next"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			at := time.Now().UTC().Add(time.Second).Truncate(time.Millisecond)
+			later := at.Add(2 * time.Millisecond)
+			first, last := "event_msg", "response_item"
+			if order == "response" {
+				first, last = last, first
+			}
+			if order == "same millisecond" {
+				later = at
+			}
+			pending := func() {
+				t.Helper()
+				if err := CheckCodexInputs(cxMain); !errors.Is(err, errInputPending) {
+					t.Fatalf("one input released both messages: %v", err)
+				}
+			}
+			add(at, first, "user", "next")
+			if order == "separate" {
+				pending()
+			}
+			add(later, last, "user", "next")
+			pending()
+			add = directInputFixture(t)
+			add(later, last, "user", "next")
+			pending()
+			add(later, last, "user", "next")
+			if err := CheckCodexInputs(cxMain); err != nil {
+				t.Fatalf("missed a genuine second occurrence: %v", err)
+			}
+		})
+	}
+}
+
+func TestDirectCodexOverlapWithLaterCounterpart(t *testing.T) {
+	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Millisecond)
+	old := codexInputHold{Key: "seen", Thread: cxMain, At: at.Add(-holdLife), Digest: transcript.CodexInputDigest("ok"), Arrived: at.Add(-time.Second), Other: at}
+	pending := codexInputHold{Key: "pending", Thread: cxMain, At: at.Add(500 * time.Microsecond), Digest: old.Digest}
+	if got := trimInputHolds([]codexInputHold{old, pending}); len(got) != 2 {
+		t.Fatal("lost a possible replay")
+	}
+	pending.At = at.Add(time.Millisecond)
+	if got := trimInputHolds([]codexInputHold{old, pending}); len(got) != 1 || got[0].Key != "pending" {
+		t.Fatal("kept an obsolete pair")
+	}
+}

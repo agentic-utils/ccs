@@ -11,20 +11,29 @@ import (
 // input. A displayed message may omit a wrapper, a pasted image path or
 // an entire code snippet. None of those transformations prove delivery.
 type codexInput struct {
+	other  time.Time // the second format, if its timestamp differs
 	at     time.Time
 	digest [sha256.Size]byte
 }
 
 // Codex can record each input as both a user_message event and a user
 // response item, in either order. Count the first record of each pair.
-// The balance per digest is positive for unmatched events and negative for
-// unmatched responses. Two records of the same kind are two inputs, even
-// in the same millisecond. A new turn starts with no unmatched records.
-type codexInputPairs map[[sha256.Size]byte]int
+// Pair in occurrence order within each turn. Two records of the same
+// kind are two inputs, even in the same millisecond.
+type codexInputPairs map[[sha256.Size]byte]struct {
+	response bool
+	pending  []int
+}
+
+// first is the stable part of a record, before its counterpart turns up.
+func (in codexInput) first() codexInput {
+	in.other = time.Time{}
+	return in
+}
 
 func (pairs codexInputPairs) note(c *Conversation, kind, ts string, p *codexPayload, raw json.RawMessage) {
 	var text string
-	delta := 1
+	response := false
 	switch {
 	case kind == "event_msg" && p.Type == "user_message":
 		var event struct {
@@ -38,7 +47,7 @@ func (pairs codexInputPairs) note(c *Conversation, kind, ts string, p *codexPayl
 		text = event.Message
 	case kind == "response_item" && p.Type == "message" && p.Role == "user" && len(p.Content) == 1 && p.Content[0].Type == "input_text":
 		text = p.Content[0].Text
-		delta = -1
+		response = true
 	default:
 		return
 	}
@@ -47,11 +56,20 @@ func (pairs codexInputPairs) note(c *Conversation, kind, ts string, p *codexPayl
 	}
 	if at, err := time.Parse(time.RFC3339Nano, ts); err == nil {
 		digest := sha256.Sum256([]byte(text))
-		balance := pairs[digest]
-		pairs[digest] = balance + delta
-		if balance*delta >= 0 {
-			c.codexInputs = append(c.codexInputs, codexInput{at, digest})
+		at = at.UTC()
+		group := pairs[digest]
+		if len(group.pending) > 0 && group.response != response {
+			first := &c.codexInputs[group.pending[0]]
+			if at != first.at {
+				first.other = at
+			}
+			group.pending = group.pending[1:]
+		} else {
+			group.response = response
+			group.pending = append(group.pending, len(c.codexInputs))
+			c.codexInputs = append(c.codexInputs, codexInput{at: at, digest: digest})
 		}
+		pairs[digest] = group
 	}
 }
 
@@ -68,7 +86,7 @@ func (c Conversation) CodexInputMark() CodexInputMark {
 	n := len(c.codexInputs)
 	mark := CodexInputMark{path: c.FilePath, size: c.Size, count: n}
 	if n > 0 {
-		mark.last = c.codexInputs[n-1]
+		mark.last = c.codexInputs[n-1].first()
 	}
 	return mark
 }
@@ -92,7 +110,7 @@ func (m *CodexInputMark) MatchOnce(c Conversation, since time.Time, wire string,
 	if inputs == nil {
 		return false, false
 	}
-	fresh := m.path == c.FilePath && m.size <= c.Size && m.count <= len(inputs) && (m.count == 0 || inputs[m.count-1] == m.last)
+	fresh := m.path == c.FilePath && m.size <= c.Size && m.count <= len(inputs) && (m.count == 0 || inputs[m.count-1].first() == m.last)
 	if fresh {
 		inputs = inputs[m.count:]
 	}
@@ -105,7 +123,7 @@ func (m *CodexInputMark) MatchOnce(c Conversation, since time.Time, wire string,
 	for i, in := range inputs {
 		if in.digest == digest && (in.at.After(since) || fresh && in.at.Equal(since)) {
 			if used != nil {
-				key := in
+				key := in.first()
 				key.at = key.at.UTC()
 				if count := used[key]; count > 0 {
 					// Normally there is only one such record. Count earlier
@@ -160,6 +178,7 @@ func (c *Conversation) ConsumeQueuedInput(digest []byte, since time.Time, used m
 type QueuedInput struct {
 	Digest         []byte
 	Since, Arrived time.Time
+	Other          time.Time // other timestamp of the same logical input
 }
 
 // ConfirmQueuedInputs fills in new arrival times for a single thread, in
@@ -173,10 +192,122 @@ func ConfirmQueuedInputs(id string, queue []QueuedInput) {
 	c.confirmQueuedInputs(queue)
 }
 
+// reserveInputs gives each earlier receipt at most one place in a
+// replacement rollout. Prefer complete pairs. For partial copies, two
+// receipts can share a timestamp, so the first fit may need to move.
+// An unpaired receipt can learn its missing time on a later read.
+func reserveInputs(inputs, receipts []codexInput) map[int]bool {
+	if len(receipts) == 0 {
+		return nil
+	}
+	reserved := make(map[int]bool, len(receipts))
+	owner := make([]int, len(receipts)) // one plus the input index, zero for unused
+
+	// A replay can reverse the order of the event and response.
+	pairs := make(map[codexInput][]int)
+	for j, r := range receipts {
+		if !r.other.IsZero() {
+			pairs[r] = append(pairs[r], j)
+		}
+	}
+	for i, in := range inputs {
+		if in.other.IsZero() {
+			continue
+		}
+		if len(pairs[in]) == 0 {
+			in.at, in.other = in.other, in.at
+		}
+		if list := pairs[in]; len(list) > 0 {
+			owner[list[0]] = i + 1
+			pairs[in] = list[1:]
+			reserved[i] = true
+		}
+	}
+
+	// Index remaining receipts by either timestamp. Keep the first free
+	// position for repeated identical inputs in the same millisecond.
+	type bucket struct {
+		indices     []int
+		next, visit int
+	}
+	byTime := make(map[codexInput]*bucket)
+	add := func(stamp codexInput, j int) {
+		b := byTime[stamp]
+		if b == nil {
+			b = &bucket{}
+			byTime[stamp] = b
+		}
+		b.indices = append(b.indices, j)
+	}
+	for j, r := range receipts {
+		if owner[j] != 0 {
+			continue
+		}
+		key := r.first()
+		add(key, j)
+		if !r.other.IsZero() {
+			key.at = r.other
+			add(key, j)
+		}
+	}
+
+	// If an earlier match took the only receipt for this time, try its
+	// other candidates before treating this occurrence as new.
+	var claim func(i, visit int) bool
+	claim = func(i, visit int) bool {
+		in := inputs[i]
+		for _, at := range [2]time.Time{in.at, in.other} {
+			if at.IsZero() {
+				continue
+			}
+			b := byTime[codexInput{at: at, digest: in.digest}]
+			if b == nil || b.visit == visit {
+				continue
+			}
+			b.visit = visit
+			for b.next < len(b.indices) {
+				j := b.indices[b.next]
+				b.next++
+				if owner[j] == 0 {
+					owner[j] = i + 1
+					return true
+				}
+			}
+			for _, j := range b.indices {
+				if claim(owner[j]-1, visit) {
+					owner[j] = i + 1
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for i := range inputs {
+		if len(reserved) == len(receipts) {
+			break
+		}
+		if !reserved[i] && claim(i, i+1) {
+			reserved[i] = true
+		}
+	}
+	for j, n := range owner {
+		if n == 0 || !receipts[j].other.IsZero() {
+			continue
+		}
+		in := inputs[n-1]
+		receipts[j].other = in.other
+		if in.other == receipts[j].at {
+			receipts[j].other = in.at
+		}
+	}
+	return reserved
+}
+
 func (c *Conversation) confirmQueuedInputs(queue []QueuedInput) {
-	seen := make(CodexInputUses)
-	available := make(map[[sha256.Size]byte][]time.Time)
-	for _, q := range queue {
+	available := make(map[[sha256.Size]byte][]codexInput)
+	var receipts []codexInput
+	var confirmed []int
+	for i, q := range queue {
 		if len(q.Digest) != sha256.Size {
 			continue
 		}
@@ -185,37 +316,35 @@ func (c *Conversation) confirmQueuedInputs(queue []QueuedInput) {
 			available[digest] = nil
 			continue
 		}
-		seen[codexInput{at: q.Arrived.UTC(), digest: digest}]++
+		receipts = append(receipts, codexInput{at: q.Arrived.UTC(), other: q.Other.UTC(), digest: digest})
+		confirmed = append(confirmed, i)
 	}
-	for _, in := range c.codexInputs {
-		times, ok := available[in.digest]
-		if !ok {
-			continue
-		}
-		in.at = in.at.UTC()
-		if seen[in] > 0 {
-			seen[in]--
-			continue
-		}
-		available[in.digest] = append(times, in.at)
+	reserved := reserveInputs(c.codexInputs, receipts)
+	for j, i := range confirmed {
+		queue[i].Other = receipts[j].other
 	}
-	for _, times := range available {
-		slices.SortFunc(times, time.Time.Compare)
+	for i, in := range c.codexInputs {
+		if entries, ok := available[in.digest]; ok && !reserved[i] {
+			available[in.digest] = append(entries, in)
+		}
+	}
+	for _, entries := range available {
+		slices.SortStableFunc(entries, func(a, b codexInput) int { return a.at.Compare(b.at) })
 	}
 	for i, q := range queue {
 		if len(q.Digest) != sha256.Size || !q.Arrived.IsZero() {
 			continue
 		}
 		digest := [sha256.Size]byte(q.Digest)
-		times := available[digest]
+		entries := available[digest]
 		since := q.Since.Truncate(time.Millisecond)
-		for len(times) > 0 && times[0].Before(since) {
-			times = times[1:]
+		for len(entries) > 0 && entries[0].at.Before(since) {
+			entries = entries[1:]
 		}
-		if len(times) > 0 {
-			queue[i].Arrived = times[0]
-			times = times[1:]
+		if len(entries) > 0 {
+			queue[i].Arrived, queue[i].Other = entries[0].at, entries[0].other
+			entries = entries[1:]
 		}
-		available[digest] = times
+		available[digest] = entries
 	}
 }

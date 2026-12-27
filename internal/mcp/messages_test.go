@@ -626,6 +626,21 @@ func TestInboxQueuedInputOverlap(t *testing.T) {
 	if out, err := readMessages(false, 0); err != nil || strings.Contains(out, "same") {
 		t.Errorf("presented confirmed send as new: %s %v", out, err)
 	}
+	// The response paired with the first event can turn up later, at
+	// a different time, then survive on its own in a replacement file.
+	paired := now.Add(time.Millisecond)
+	response := `{"timestamp":"` + paired.Format(time.RFC3339Nano) + `","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"same"}]}}` + "\n"
+	write(now, response)
+	if err := checkInbox(id); err == nil || !strings.Contains(err.Error(), second.ID) {
+		t.Fatal("the delayed response released the second send", err)
+	}
+	meta := `{"type":"session_meta","payload":{"id":"` + id + `","cwd":"/work"}}` + "\n"
+	if err := os.WriteFile(path, []byte(meta+response), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkInbox(id); err == nil || !strings.Contains(err.Error(), second.ID) {
+		t.Fatal("only the response survived rotation", err)
+	}
 	write(now.Add(time.Second), "")
 	if err := checkInbox(id); err != nil {
 		t.Fatal(err)

@@ -216,8 +216,15 @@ var deliverListNotice = func(to, text string) (string, error) {
 		}
 	}
 	m.Pushed = how
+	m.QueueUncertain = uncertainQueue(kind, perr)
 	if err := withMessages(func(s *msgStore) bool { s.Messages = append(s.Messages, m); return true }); err != nil && how == "" {
+		if m.QueueUncertain {
+			return "", fmt.Errorf("Codex queue unconfirmed and inbox copy unavailable: %w", err)
+		}
 		return "", fmt.Errorf("not pushed (%v) and not kept in its inbox: %v", perr, err)
+	}
+	if m.QueueUncertain {
+		return "inbox (Codex queue unconfirmed)", nil
 	}
 	if how == "" {
 		how = "inbox"

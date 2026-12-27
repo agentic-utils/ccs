@@ -3,6 +3,7 @@ package mcp
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentic-utils/ccs/internal/github"
+	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
 )
@@ -285,5 +288,44 @@ func TestInboxCloseGuard(t *testing.T) {
 	}
 	if err := sessions.CheckInbox("worker"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestUncertainCodexPushKeepsOneLabelledInboxCopy(t *testing.T) {
+	for _, notice := range []bool{false, true} {
+		t.Run(fmt.Sprintf("notice=%t", notice), func(t *testing.T) {
+			msgTest(t, sessions.Caller{ID: "alice", Name: "alice", Kind: "claude"}, map[string]msgParty{"cx": {ID: "th", Name: "cx", Kind: "codex"}})
+			oldQ, oldNamed := sessions.CodexQueue, github.LiveNamed
+			t.Cleanup(func() { sessions.CodexQueue, github.LiveNamed = oldQ, oldNamed })
+			github.LiveNamed = func(string) []github.PRClaim { return []github.PRClaim{{Session: "th", Name: "cx", Kind: "codex"}} }
+			var wire []string
+			sessions.CodexQueue = func(th, body string) error {
+				wire = append(wire, body)
+				return fmt.Errorf("queue: %w", proc.ErrTimedOut)
+			}
+			var out string
+			var err error
+			if notice {
+				out, err = deliverListNotice("cx", "one update")
+			} else {
+				out, err = call(t, "send_message", map[string]string{"to": "cx", "text": "one update"})
+			}
+			if err != nil || !strings.Contains(out, "unconfirmed") || !strings.Contains(out, "inbox") || len(wire) != 1 {
+				t.Errorf("sender %q, %v, sent %d", out, err, len(wire))
+			}
+			setMe(sessions.Caller{ID: "th", Name: "cx", Kind: "codex"})
+			for _, all := range []bool{false, true} {
+				got, e := readMessages(all, 0)
+				if e != nil || strings.Count(got, "one update") != 1 || !strings.Contains(got, "may also arrive") || !strings.Contains(got, "twice") {
+					t.Errorf("inbox all=%v: %q, %v", all, got, e)
+				}
+				if !notice && len(wire) == 1 && (!strings.Contains(got, strings.Fields(wire[0])[1]) || !strings.Contains(out, strings.Fields(wire[0])[1])) {
+					t.Errorf("message id mismatch: %q, %q, %q", wire, out, got)
+				}
+			}
+			if got, _ := readMessages(false, 0); got != "No new messages." {
+				t.Errorf("inbox copy replayed: %s", got)
+			}
+		})
 	}
 }

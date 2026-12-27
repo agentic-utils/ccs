@@ -4272,8 +4272,12 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if prevValue == "" {
 			stats.Record("tui.search", stats.Key) // a search begun, never its words
 		}
-		m.updateFilter()
-		m.firstSearchResult()
+		// An incomplete pattern keeps the last valid results. Keep their
+		// selection and reading position too, until the query is valid.
+		if p := patternFor(sessionQuery(m.searchQuery()).Free()); p == nil || p.err == nil {
+			m.updateFilter()
+			m.firstSearchResult()
+		}
 	}
 	return m, cmd
 }

@@ -473,7 +473,7 @@ type model struct {
 	boardErr      string
 	// PR actions on its PR rows (practions.go).
 	popChord     bool                   // ^X pressed in the popup: the next key picks a PR action
-	prUnsent     map[string]string      // review text GitHub refused, by unsentKey: the same key opens it again
+	prUnsent     map[string]reviewDraft // review text and the commit it was written for, by unsentKey
 	prAsk        *prAsk                 // an action waiting for y/n
 	prMarks      map[string]bool        // PRs marked to merge together (prbatch.go), while ^O or the PR screen is open
 	prBatch      *prBatch               // their merge popup, nil when closed

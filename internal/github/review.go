@@ -24,7 +24,8 @@ const (
 // ReviewPost is one review action, posted as the user: on URL, with Body
 // (required but for an approval), and for a line comment the file, its
 // line, the diff side it's on (RIGHT for an added or unchanged line, LEFT
-// for a removed one) and the head commit the diff was read at.
+// for a removed one) and the head commit the diff was read at. Approval
+// and change requests also name the commit that was reviewed.
 type ReviewPost struct {
 	Thread      string // GraphQL node ID
 	QuotePrefix string // already included in Body, stripped when restoring a draft
@@ -71,11 +72,14 @@ func (p ReviewPost) Args() ([]string, error) {
 	}
 	switch p.Kind {
 	case ReviewApprove, ReviewChanges:
+		if strings.TrimSpace(p.Commit) == "" {
+			return nil, fmt.Errorf("missing reviewed commit")
+		}
 		event := "APPROVE"
 		if p.Kind == ReviewChanges {
 			event = "REQUEST_CHANGES"
 		}
-		args := []string{"api", "repos/" + repo + "/pulls/" + n + "/reviews", "-X", "POST", "-f", "event=" + event}
+		args := []string{"api", "repos/" + repo + "/pulls/" + n + "/reviews", "-X", "POST", "-f", "event=" + event, "-f", "commit_id=" + p.Commit}
 		if body != "" {
 			args = append(args, "-f", "body="+body)
 		}
@@ -103,6 +107,18 @@ func PostReview(p ReviewPost) error {
 	args, err := p.Args()
 	if err != nil {
 		return err
+	}
+	if p.Kind == ReviewApprove || p.Kind == ReviewChanges {
+		// Reject a change already visible upstream. The write also names
+		// the original commit in case a push races this final lookup.
+		infos, lookupErr := PRActLookup(p.URL)
+		current := infos[p.URL]
+		if lookupErr != nil || current.MergeHead() == "" {
+			return fmt.Errorf("could not verify the reviewed commit. Refresh the PR and try again")
+		}
+		if current.State != "OPEN" || current.MergeHead() != p.Commit {
+			return fmt.Errorf("the PR changed. Refresh and review it again")
+		}
 	}
 	if _, err := ghCall(args...); err != nil {
 		return fmt.Errorf("GitHub refused it: %s", transcript.Truncate(strings.TrimSpace(transcript.CleanText(err.Error())), 200))

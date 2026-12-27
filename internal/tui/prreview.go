@@ -40,6 +40,62 @@ type prReview struct {
 	asComment bool // asking to post a draft after the PR ended
 }
 
+type reviewDraft struct{ body, commit string }
+
+func (m *model) keepReview(p github.ReviewPost, body string) {
+	key := unsentKey(p)
+	if strings.TrimSpace(body) == "" {
+		delete(m.prUnsent, key)
+		return
+	}
+	if m.prUnsent == nil {
+		m.prUnsent = map[string]reviewDraft{}
+	}
+	m.prUnsent[key] = reviewDraft{body: body, commit: p.Commit}
+}
+
+func (r *prReview) verdict() bool {
+	return r.post.Kind == github.ReviewApprove || r.post.Kind == github.ReviewChanges
+}
+
+// All displayed sources have to agree on what is being reviewed.
+// A draft PR can be reviewed even when it cannot be merged.
+func (m model) reviewHead(u string) string {
+	info := m.prs[u]
+	if info.State != "OPEN" {
+		return ""
+	}
+	head := info.MergeHead()
+	if page := m.prPages[u]; page != nil && page.page.Head != "" {
+		if head != "" && head != page.page.Head {
+			return ""
+		}
+		head = page.page.Head
+	}
+	if w := info.Watched; w != nil && w.Head != "" && w.Head != head {
+		return ""
+	}
+	if files := m.prFiles[u]; files != nil && !files.at.IsZero() && files.head != head {
+		return ""
+	}
+	return head
+}
+
+func (m model) changedReview(r *prReview) bool {
+	return r.verdict() && m.endedDraft(r) == "" && m.reviewHead(r.post.URL) != r.post.Commit
+}
+
+func (m model) earlierReview(r *prReview) string {
+	if r.verdict() {
+		if old := m.prUnsent[unsentKey(r.post)].commit; old != r.post.Commit {
+			return old
+		}
+	}
+	return ""
+}
+
+func reviewSHA(commit string) string { return commit[:min(len(commit), 8)] }
+
 // unsentKey is where a post that failed keeps its text: the same action on
 // the same PR, and line.
 func unsentKey(p github.ReviewPost) string {
@@ -155,6 +211,13 @@ func (m *model) prReviewStart(k string) (tea.Cmd, bool) {
 	default:
 		r.post.Kind, r.what = github.ReviewComment, "comment on "+addr
 	}
+	if r.verdict() {
+		r.post.Commit = m.reviewHead(sc.sel)
+		if r.post.Commit == "" {
+			m.prActNote, m.prActBad = "Check the current commit first · r refreshes the PR", true
+			return nil, true
+		}
+	}
 	r.box = newTextBox()
 	r.box.Prompt = "› "
 	if r.post.QuotePrefix != "" {
@@ -167,7 +230,7 @@ func (m *model) prReviewStart(k string) (tea.Cmd, bool) {
 	r.box.CharLimit = 0
 	r.box.Cursor.SetMode(cursor.CursorStatic)
 	r.box.Focus()
-	r.box.SetValue(m.prUnsent[unsentKey(r.post)])
+	r.box.SetValue(m.prUnsent[unsentKey(r.post)].body)
 	r.box.CursorEnd()
 	sc.editRev++
 	sc.review = r
@@ -184,6 +247,19 @@ func (m model) prReviewKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	ended := m.endedDraft(r) != ""
+	if m.changedReview(r) {
+		// A queued yes must never publish a note or become part of it.
+		if k == "enter" {
+			m.keepReview(r.post, r.box.Value())
+			sc.review = nil
+			m.prActNote, m.prActBad = "Commit changed. Check the new diff before reviewing again.", true
+			return m, nil
+		}
+		if r.asking {
+			r.asking, r.asComment = false, false
+			return m, nil
+		}
+	}
 	if r.asking && ended && !r.asComment {
 		// A yes meant for an approval must never publish a comment.
 		r.asking = false
@@ -195,7 +271,7 @@ func (m model) prReviewKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			sc.review = nil
 			delete(m.prUnsent, unsentKey(r.post))
 			if r.asComment {
-				r.post.Kind = github.ReviewComment
+				r.post.Kind, r.post.Commit = github.ReviewComment, ""
 			}
 			return m, m.postReviewCmd(r.post)
 		case "n", "N", "esc":
@@ -216,7 +292,7 @@ func (m model) prReviewKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.prActNote, m.prActBad = "type it first, or esc to drop it", true
 			return m, nil
 		}
-		if ended || r.post.Kind == github.ReviewApprove {
+		if ended || r.post.Kind == github.ReviewApprove || m.earlierReview(r) != "" {
 			r.asComment = ended
 			r.asking = true
 			return m, nil
@@ -253,10 +329,10 @@ func (m *model) postReviewCmd(p github.ReviewPost) tea.Cmd {
 		}
 		done := prReviewDoneMsg{post: p}
 		// The page and the PR status are separate reads. A watcher snapshot can
-		// predate this write, so ask GitHub directly for the new thread counts.
+		// predate this write. Ask GitHub for the thread counts and verdict.
 		// A failed read must never turn a successful write into a retry.
 		switch p.Kind {
-		case github.ReviewResolve, github.ReviewReopen, github.ReviewReply, github.ReviewLine:
+		case github.ReviewResolve, github.ReviewReopen, github.ReviewReply, github.ReviewLine, github.ReviewApprove, github.ReviewChanges:
 			infos, _ := github.PRActLookup(p.URL)
 			done.info = infos[p.URL]
 		}
@@ -309,10 +385,7 @@ func (m *model) applyPRReview(msg prReviewDoneMsg) tea.Cmd {
 		state.LogActivity("pr review: %s on %s failed: %v", p.Kind, p.URL, msg.err)
 		m.prActNote, m.prActBad = reviewFailed(p, msg.err), true
 		if p.Body != "" {
-			if m.prUnsent == nil {
-				m.prUnsent = map[string]string{}
-			}
-			m.prUnsent[unsentKey(p)] = strings.TrimPrefix(p.Body, p.QuotePrefix)
+			m.keepReview(p, strings.TrimPrefix(p.Body, p.QuotePrefix))
 			m.prActNote += " (your text is kept: the same key opens it again)"
 		}
 		return nil
@@ -368,7 +441,8 @@ func (m model) prReviewBox(width int) []string {
 	if r.post.Kind == github.ReviewApprove {
 		send = "approve"
 	}
-	if r.asking {
+	changed := m.changedReview(r)
+	if r.asking && !changed {
 		if state := m.endedDraft(r); state != "" && !r.asComment {
 			rows := strings.Split(ansi.Wrap(prAddress(r.post.URL)+" is "+state+". Your note is still here.", inner, ""), "\n")
 			return reviewFrame(append(rows, "enter back to the note"), inner)
@@ -380,9 +454,23 @@ func (m model) prReviewBox(width int) []string {
 		return reviewFrame(reviewQuestion(p, inner), inner)
 	}
 	rows := []string{ansi.Truncate("\033[1m"+r.what+"\033[0m \033[90m(as you, on GitHub)", inner, "…") + "\033[0m"}
-	if state := m.endedDraft(r); state != "" {
+	if changed {
+		if r.asking {
+			rows = strings.Split(ansi.Wrap("Commit changed. Your note is still here.", inner, ""), "\n")
+			return reviewFrame(append(rows, ansi.Truncate(hints(keyEnter, "keep draft", keyEsc, "back"), inner, "…")), inner)
+		}
+		rows = strings.Split(ansi.Wrap("Commit changed since "+reviewSHA(r.post.Commit)+". Check the new diff.", inner, ""), "\n")
+		send = "keep draft"
+	} else if state := m.endedDraft(r); state != "" {
 		rows = strings.Split(ansi.Wrap(prAddress(r.post.URL)+" is "+state, inner, ""), "\n")
 		send = "preview comment"
+	} else if r.verdict() {
+		label := "Commit " + reviewSHA(r.post.Commit)
+		if old := m.earlierReview(r); old != "" {
+			label += " · draft from " + reviewSHA(old)
+			send = "preview"
+		}
+		rows = append(rows, strings.Split(ansi.Wrap(label, inner, ""), "\n")...)
 	}
 	if r.post.QuotePrefix != "" {
 		quote, _, _ := strings.Cut(r.post.QuotePrefix, "\n")
@@ -411,10 +499,16 @@ func (m model) prReviewBox(width int) []string {
 // the note as it will be posted.
 func reviewQuestion(p github.ReviewPost, inner int) []string {
 	action, question := "approve", "approve "+prAddress(p.URL)
+	if p.Kind == github.ReviewChanges {
+		action, question = "request changes", "request changes on "+prAddress(p.URL)
+	}
 	if p.Kind == github.ReviewComment {
 		action, question = "post", "post on "+prAddress(p.URL)+" as a comment"
 	}
 	rows := strings.Split(ansi.Wrap("\033[1m"+question+"?\033[0m \033[90mas you, on GitHub\033[0m", inner, ""), "\n")
+	if p.Kind != github.ReviewComment && p.Commit != "" {
+		rows = append(rows, "Commit "+reviewSHA(p.Commit))
+	}
 	if p.Body == "" {
 		rows = append(rows, "with no note")
 	} else {

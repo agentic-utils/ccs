@@ -155,7 +155,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 - Browser review keys carry the editor, text and cursor they saw. Enter to post, Esc to discard and a confirmation key need the current view. Plain typing can continue from earlier frames in one uninterrupted edit by the same browser. Enter to preview a non-empty approval can only open the question.
 - A `prReview` in `prScreen.review` is a box that owns the keyboard (`prReviewKey`, first in `prScreenKey`; `keyboardBox` returns it, so a paste lands there): Enter sends it, Esc drops it.
   - Merged and closed PRs leave a and x out of the hints and refuse both keys. A review already being written stays on its original PR. Enter previews its text as a comment and y posts it. A pending approval confirmation first returns to the editor without posting. The browser focus includes both the changed state and the kind of confirmation.
-  - On an open PR only an approval, which may be empty, asks first (`prReview.asking`, `reviewQuestion`): it names the PR and shows the note, y approves, n or Esc goes back to the box with the note kept, any other key or a paste does nothing.
+  - An approval names the reviewed commit and asks first (`prReview.asking`, `reviewQuestion`). If the commit changes during an approval or change request, Enter keeps the note for the same key and returns to the PR. Reusing it on a different commit shows its origin and asks before posting.
 - `prReviewBox` draws it in the right pane: what it is, the text wrapped to at most `menuBoxMaxLines` rows, `prActNote` and its keys.
 - A comment on a diff line has its box under that line (`reviewOnLine`), scrolled so both show; any other has it at the pane's foot, its rows taken from `prBodyRows`.
 - While the box is open the foot is a rule (plus an empty row outside standalone ^G): no other key works, so none is named.
@@ -169,8 +169,9 @@ For a main comment or review with text, `selectedActivity` supplies the author, 
 
 ## Posting a review
 
-- `internal/github/review.go` - the PR screen's review posts as the user: `ReviewPost` (`ReviewApprove`, `ReviewChanges`, `ReviewComment`, `ReviewLine`) and its `Args`, one `gh api <path> -X POST` with the path at args[1] for `ghResource` and every value its own raw `-f` field (`line` a typed `-F`), so the text is never read as a file or by a shell: approve and request changes `pulls/N/reviews` with `event`, a comment `issues/N/comments`, a line comment `pulls/N/comments` with `commit_id`, `path`, `line`, `side`
+- `internal/github/review.go` - the PR screen's review posts as the user: `ReviewPost` (`ReviewApprove`, `ReviewChanges`, `ReviewComment`, `ReviewLine`) and its `Args`, one `gh api <path> -X POST` with the path at args[1] for `ghResource` and every value its own raw `-f` field (`line` a typed `-F`), so the text is never read as a file or by a shell: approve and request changes `pulls/N/reviews` with `event` and `commit_id`, a comment `issues/N/comments`, a line comment `pulls/N/comments` with `commit_id`, `path`, `line`, `side`
 - an empty body (but an approval's), a line comment missing its file, line, side or commit, or an address that isn't a PR's is refused before gh runs.
+- `PostReview` checks that GitHub still shows the reviewed commit on an open PR before sending a verdict. The write names that commit even if a push races the check. A successful post refreshes the verdict separately.
 - `PostReview` runs it through `ghCall`, so the back-off holds it, and its error carries GitHub's refusal, cleaned and cut, never the body
 
 ## Marking and merging several PRs: prbatch.go

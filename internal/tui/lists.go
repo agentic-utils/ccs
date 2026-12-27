@@ -254,13 +254,17 @@ func itemStatusTag(t sessions.Item, now time.Time) string {
 type listDetail struct {
 	asOf      time.Time
 	source    sessions.ListOwner
-	lead      string // box and id: what blocks it has a line of its own (expandItem), so no blockedTag
+	lead      string // box and id: what blocks it has a line of its own (expandItem), so no itemStatusTag
 	item      sessions.Item
-	showNotes bool // every item on the Blocked tab, even away from the cursor
+	showNotes bool // every item on In progress and Blocked, even away from the cursor
 }
 
 func (p *listPopup) newListDetail(lead string, t sessions.Item, tab string, source sessions.ListOwner) *listDetail {
 	return &listDetail{asOf: p.asOf, source: source, lead: lead, item: t, showNotes: tab == blockedKey || tab == progressKey}
+}
+
+func (d *listDetail) showProgress() bool {
+	return d.item.Working(d.asOf) && d.source.List != todosKey
 }
 
 // expandItem is d drawn in full in width columns, as every open item is,
@@ -318,7 +322,7 @@ func expandItem(d *listDetail, width int, cur bool) (lines []string, linkLine in
 		lines = append(lines, pad+detailDim+"link"+detailOff(open)+" "+on+hyperlink(t.Link, ansi.Truncate(t.Link, max(noteW-5, 8), "…"))+off+"\033[0m")
 	}
 	var notes []detailNote
-	if t.Working(d.asOf) && d.source.List != todosKey {
+	if d.showProgress() {
 		notes = append(notes, detailNote{"status", "in progress", ""})
 	}
 	if b := t.BlockedText(d.asOf); b != "" {
@@ -371,7 +375,7 @@ const notesMark = " · notes"
 // drawn again.
 type itemKey struct {
 	lead, text, link, assignee, blocked, notes string
-	showNotes                                  bool
+	showNotes, showProgress                    bool
 }
 
 // itemLines is an open item drawn in full, not highlighted; more is how many
@@ -391,7 +395,7 @@ func (p *listPopup) openItemLines(d *listDetail, width int) itemLines {
 		p.drawn, p.drawnWidth = map[itemKey]itemLines{}, width
 	}
 	t := d.item
-	k := itemKey{d.lead, t.Text, t.Link, t.Assignee, t.BlockedText(d.asOf), t.Notes, d.showNotes}
+	k := itemKey{d.lead, t.Text, t.Link, t.Assignee, t.BlockedText(d.asOf), t.Notes, d.showNotes, d.showProgress()}
 	e, ok := p.drawn[k]
 	if !ok {
 		e.lines, e.link = expandItem(d, width, false)
@@ -589,6 +593,12 @@ const listChangeHint = "message the session to change its lists"
 func listHint(it linkItem) string {
 	if it.from == "" {
 		return listChangeHint
+	}
+	// A tall task can hide the heading that distinguishes two #1s.
+	// Keep its original owner visible and avoid suggesting a message
+	// to a closed session.
+	if it.group != "" && it.group != it.from && it.item != nil {
+		return fmt.Sprintf("%s · #%d", it.group, it.item.item.ID)
 	}
 	return "message " + it.from + " to change its lists"
 }

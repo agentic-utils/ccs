@@ -117,7 +117,12 @@ type todoBookmark struct {
 }
 
 func (m model) readingTodo() todoBookmark {
-	if !isListTab(m.linksTab) || m.listPop == nil || m.listPop.owner.List != todosKey || !m.linksNavigating && m.linksCursor == 0 && m.linksSub == 0 {
+	if !isListTab(m.linksTab) || m.listPop == nil || m.listPop.owner.List != todosKey {
+		return todoBookmark{}
+	}
+	// Even before the first arrow key, Enter opens the first filtered
+	// match. A new item above it must not redirect that action.
+	if m.linksInput.Value() == "" && !m.linksNavigating && m.linksCursor == 0 && m.linksSub == 0 {
 		return todoBookmark{}
 	}
 	rows := m.linksShown()

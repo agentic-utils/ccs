@@ -536,7 +536,7 @@ func TestListChildrenCountMatchesRows(t *testing.T) {
 	for range 5 {
 		m, _ = key(m, tea.KeyMsg{Type: tea.KeyPgDown})
 	}
-	if v := strip2(m.View()); !strings.Contains(v, "10/10") || !strings.Contains(v, "› ☐ #8 gamma task 8") || !strings.Contains(v, "message worker-c to change its lists") {
+	if v := strip2(m.View()); !strings.Contains(v, "10/10") || !strings.Contains(v, "› ☐ #8 gamma task 8") || !strings.Contains(v, "worker-c (closed) · #8") || strings.Contains(v, "message worker-c") {
 		t.Errorf("the last row reachable on a short screen:\n%s", v)
 	}
 }

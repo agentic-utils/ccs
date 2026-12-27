@@ -6,6 +6,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/transcript"
@@ -219,13 +220,19 @@ func launchOptsFor(a launchAgent, name, brief, cwd string) sessions.LaunchOpts {
 // then the name or brief box with the agent it will start.
 func (m model) launchLine() string {
 	where := "\033[90min " + sessions.TildePath(m.launchCwd) + "  "
-	if m.launchStep == 1 {
-		return "  " + m.agentRow() + "  " + where + hints("←/→", "agent", keyEnter, "next", keyEsc, "cancel") + "\033[0m"
-	}
 	a := m.launchAgentNow()
-	if m.gauge(a, time.Now()).p >= 100 {
-		where = "Allowance used up · " + where
+	gauge := m.gauge(a, time.Now())
+	if m.launchStep == 1 {
+		row := m.agentRow()
+		if ansi.StringWidth(row)+2 > m.width {
+			row = "← " + agentGlyph(a.id) + " " + a.label + " " + gauge.percent() + " →"
+		}
+		return "  " + row + "  " + where + hints("←/→", "agent", keyEnter, "next", keyEsc, "cancel") + "\033[0m"
+	}
+	compact := a.label
+	if gauge.p >= 100 {
 		a.label += " · allowance used up"
+		compact += " 100%"
 	}
 	next := map[bool]string{true: "next", false: "start it"}[m.launchStep == 2]
 	short := hints(keyEnter, next, keyEsc, "cancel")
@@ -234,5 +241,22 @@ func (m model) launchLine() string {
 		keys = append([]string{keyTab, "agent"}, keys...)
 	}
 	agent := agentGlyph(a.id) + " \033[90m" + a.label + "  "
-	return boxRow(m.launchInput, m.width, agent+where+hints(keys...), agent+hints(keys...), agent+short, short)
+	// Tab can still change the destination while typing. Give up hints
+	// and shorten the prompt before letting the agent scroll off screen.
+	in := m.launchInput
+	room := m.width - 5 - ansi.StringWidth(compact)
+	if room-ansi.StringWidth(in.Prompt) < boxRowMin {
+		in.Prompt = map[bool]string{true: "Name: ", false: "Brief: "}[m.launchStep == 2]
+		if room-ansi.StringWidth(in.Prompt) < boxRowMin {
+			in.Prompt = "› "
+		}
+	}
+	tail := compact
+	for _, hint := range []string{short, hints(keyEsc, "cancel")} {
+		if room-ansi.StringWidth(in.Prompt)-2-ansi.StringWidth(hint) >= boxRowMin {
+			tail += "  " + hint
+			break
+		}
+	}
+	return boxRow(in, m.width, agent+where+hints(keys...), agent+hints(keys...), agent+short, tail)
 }

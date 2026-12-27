@@ -11,6 +11,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/sessions"
@@ -385,5 +386,66 @@ func TestNarrowTodoClose(t *testing.T) {
 		if !strings.Contains(line, "5 open todos") || !strings.Contains(line, "l close") || !strings.Contains(line, "esc keep") || (parent != "") != strings.Contains(line, "m move and close") {
 			t.Errorf("parent %q: %s", parent, line)
 		}
+	}
+}
+
+func TestLaunchKeepsAgentVisible(t *testing.T) {
+	m := chatModel(t)
+	m.launchAgents = launchAgents
+	m.launchAgentIdx = 1
+	m.launchCwd = "/work/demo"
+	now := time.Now()
+	p := 0.0
+	m.readings.codex = &transcript.CodexLimits{At: now, Windows: []transcript.CodexWindow{{Used: &p, Minutes: 10080, Reset: now.Unix() + 3600}}}
+	for _, w := range []int{80, 60, 40, 32, 112, 190} {
+		m.width = w
+		m.launchStep = 1
+		m.launchAgentIdx = 2
+		if line := ansi.Truncate(strip2(m.launchLine()), w, ""); !strings.Contains(line, "Gemini") {
+			t.Errorf("hidden agent at %d: %q", w, line)
+		}
+		m.launchAgentIdx = 1
+		for step, prompt := range map[int]string{2: "New session name: ", 3: "Brief: "} {
+			m.launchStep = step
+			m.launchInput = sessions.LaunchPrompt(prompt, "")
+			for _, used := range []float64{0, 100} {
+				p = used
+				for _, s := range []string{strings.Repeat("n", 33), strings.Repeat("🌱", 128) + "end"} {
+					m.launchInput.SetValue(s)
+					m.launchInput.CursorEnd()
+					line := strip2(m.launchLine())
+					if w >= 60 && !strings.Contains(line, "esc cancel") {
+						t.Errorf("missing cancel at %d: %q", w, line)
+					}
+					if ansi.StringWidth(line) > w || !strings.Contains(line, "Codex") || used == 100 && !strings.Contains(line, "used up") && !strings.Contains(line, "100%") || strings.HasSuffix(s, "end") && !strings.Contains(line, "end") {
+						t.Errorf("width %d step %d, %v%%: %q", w, step, used, line)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestWebLaunchEnterKeepsAgent(t *testing.T) {
+	m := chatModel(t)
+	m.launchAgents = launchAgents
+	m.launchStep = 3
+	m.launchName = "demo"
+	m.launchInput = sessions.LaunchPrompt("Brief: ", "read this")
+	seen := m.webListFocus()
+	m = keyType(m, tea.KeyTab)
+	if m.launchAgentNow().id != transcript.KindCodex {
+		t.Fatal("Tab did not select Codex")
+	}
+	m.launchAgent = transcript.KindCodex // no settings write
+	enter := func(focus string) int {
+		n, _ := m.Update(webKeyMsg{reader: "page", key: tea.KeyMsg{Type: tea.KeyEnter}, focus: focus})
+		return n.(model).launchStep // never run the launch command
+	}
+	if enter(seen) != 3 {
+		t.Error("started the unseen agent")
+	}
+	if enter(m.webListFocus()) != 0 {
+		t.Error("current choice was blocked")
 	}
 }

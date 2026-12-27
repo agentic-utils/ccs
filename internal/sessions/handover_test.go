@@ -274,7 +274,7 @@ func TestHandoverSeenCountsCcsSendMessage(t *testing.T) {
 // With no running children, the parent's notice says none and names no idle
 // ones to close.
 func TestHandoverParentNoteWithoutChildren(t *testing.T) {
-	got := handoverParentNote("worker", graceful{ref: "r1", how: "went idle"}, true, "", nil, nil, 0)
+	got := handoverParentNote("worker", graceful{ref: "r1", how: "went idle"}, "seen", "", nil, nil, 0)
 	if !strings.Contains(got, "running child sessions: none.") || strings.Contains(got, "Idle now") || strings.Contains(got, "stay under") {
 		t.Errorf("no children: %s", got)
 	}

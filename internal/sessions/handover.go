@@ -326,17 +326,23 @@ var childRunning = func() func(name, id string) string {
 	}
 }
 
+const recordedHandover = "recorded in parent rollout"
+
 // handoverParentNote is the automatic notice the parent gets once the child
 // is closed, so it learns of the handover even when the child didn't send it.
 // Each child moved is listed with its state, and the idle ones are named as
 // the parent's to close: ccs closes none of them itself.
-func handoverParentNote(child string, g graceful, seen bool, said string, claims []string, children []MovedChild, kept int) string {
+func handoverParentNote(child string, g graceful, delivery, said string, claims []string, children []MovedChild, kept int) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s was closed after being asked to hand its leftovers over to you (notice %s): %s.\n", child, g.ref, g.how)
-	if seen {
-		b.WriteString("Its handover message to you: seen in its transcript.\n")
+	if g.ref == "" {
+		fmt.Fprintf(&b, "%s was closed.\n", child)
 	} else {
-		b.WriteString("Its handover message to you: not seen in its transcript.\n")
+		fmt.Fprintf(&b, "%s was closed after being asked to hand its leftovers over to you (notice %s): %s.\n", child, g.ref, g.how)
+	}
+	if delivery == recordedHandover {
+		b.WriteString("Its handover was recorded in your session before the close.\n")
+	} else {
+		fmt.Fprintf(&b, "Its handover message to you: %s in its transcript.\n", delivery)
 		if said != "" {
 			b.WriteString("Its last message:\n" + said + "\n")
 		}

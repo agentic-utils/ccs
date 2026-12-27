@@ -119,3 +119,62 @@ func TestCloseSessionHeldTellsTheCaller(t *testing.T) {
 		t.Errorf("a refusal comes straight back: %v", err)
 	}
 }
+
+func TestCloseSessionReleasesOnlyTheWaitingCodexParent(t *testing.T) {
+	for _, mode := range []string{"queued", "unknown", "different parent", "different provider", "unknown caller"} {
+		t.Run(mode, func(t *testing.T) {
+			deadline := time.Date(2026, 12, 26, 12, 0, 0, 123456789, time.UTC)
+			caller := sessions.Caller{ID: "p", Kind: "codex", Name: "parent"}
+			pending := true
+			switch mode {
+			case "different parent":
+				caller.ID = "other"
+				pending = false
+			case "different provider":
+				caller.Kind = "claude"
+				pending = false
+			case "unknown caller":
+				caller.ID = ""
+				pending = false
+			}
+			finish := make(chan struct{})
+			release := make(chan struct{})
+			stubClose(t, func(_ string, o sessions.CloseOpts) (string, error) {
+				defer close(finish)
+				if o.OnReceiptWait == nil {
+					return "", errors.New("no progress handler")
+				}
+				o.OnReceiptWait(sessions.ReceiptWait{ParentID: "p", Deadline: deadline, Uncertain: mode == "unknown"})
+				if pending {
+					<-release
+				}
+				return "finished", nil
+			})
+			sessions.CallingSession = func() (sessions.Caller, bool) { return caller, caller.ID != "" }
+			result, err := Call("close_session", json.RawMessage(`{"name":"worker"}`), nil)
+			close(release)
+			<-finish
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !pending {
+				if result != "finished" {
+					t.Fatalf("caller lost the final outcome: %s", result)
+				}
+				return
+			}
+			want := "queued for this session"
+			if mode == "unknown" {
+				want = "did not confirm acceptance"
+			}
+			for _, text := range []string{want, "still open", "after this turn", deadline.Format(time.RFC3339Nano), "duplicate"} {
+				if !strings.Contains(result, text) {
+					t.Errorf("missing %q in %s", text, result)
+				}
+			}
+			if mode == "unknown" && strings.Contains(result, "is queued") {
+				t.Errorf("assumed acceptance: %s", result)
+			}
+		})
+	}
+}

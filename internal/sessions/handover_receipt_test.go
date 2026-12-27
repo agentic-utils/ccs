@@ -80,11 +80,25 @@ func TestHandoverReceiptAfterQueue(t *testing.T) {
 				}
 				return
 			}
-			send := func() error { return p.deliver("worker", h.id, "same report", time.Second) }
-			if err := send(); err == nil || first == "" {
+			var progress []ReceiptWait
+			send := func() error {
+				return p.deliverWaiting("worker", h.id, "same report", time.Second, func(w ReceiptWait) { progress = append(progress, w) })
+			}
+			if err := send(); err == nil || first == "" || len(progress) != 0 {
 				t.Fatal("expected uncertain first send")
 			}
+			before := time.Now()
 			err = send()
+			switch tc.mode {
+			case "timeout without receipt", "old only":
+				if len(progress) != 1 || progress[0].Uncertain != (tc.mode == "timeout without receipt") || progress[0].ParentID != cxMain || progress[0].Deadline.Before(before.Add(time.Second)) {
+					t.Errorf("wrong wait: %+v", progress)
+				}
+			default:
+				if len(progress) != 0 {
+					t.Errorf("reported a wait for a settled result: %+v", progress)
+				}
+			}
 			if tc.want == "" {
 				if err != nil {
 					t.Fatal(err)

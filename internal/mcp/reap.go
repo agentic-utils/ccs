@@ -288,11 +288,7 @@ func reapStartBlock(r TriageRow, c reapContext, after time.Duration) string {
 	// Read one snapshot per scan, only for otherwise eligible sessions.
 	// The close itself still checks a fresh copy before sending or stopping.
 	if c.inbox != nil && r.Session != "" {
-		s, err := c.inbox()
-		if err != nil {
-			return err.Error()
-		}
-		if err := s.checkInbox(r.Session); err != nil {
+		if err := checkDeliveries(r.Session, c.inbox); err != nil {
 			return err.Error()
 		}
 	}

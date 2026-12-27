@@ -1,14 +1,17 @@
 package mcp
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/agentic-utils/ccs/internal/github"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
 )
@@ -122,6 +125,12 @@ func TestFinalCommentsBeforeMerge(t *testing.T) {
 	}
 	sessions.FinishPRs(map[string]string{target: "merged"}, now)
 	for _, want := range []string{"issuecomment-2", "issuecomment-3", "merged"} {
+		if err := checkInbox(id); err == nil {
+			t.Errorf("allowed a close before %s", want)
+		}
+		if err := checkDeliveries(id, func() (msgStore, error) { return msgStore{}, nil }); err == nil {
+			t.Errorf("allowed an automatic close before %s", want)
+		}
 		var got string
 		if err := withEvents(id, func(b *eventBook) error {
 			return deliverTerminal(b, func(msg, key string) error { got = msg; return nil })
@@ -130,6 +139,110 @@ func TestFinalCommentsBeforeMerge(t *testing.T) {
 		}
 		if !strings.Contains(got, want) {
 			t.Fatalf("want %s, got %s", want, got)
+		}
+	}
+	if err := checkInbox(id); err != nil {
+		t.Errorf("still held after delivery: %v", err)
+	}
+}
+
+func TestPendingEventsHoldClose(t *testing.T) {
+	const id = "00000000-0000-0000-0000-000000000303"
+	const target = "https://github.com/example/sample/pull/42"
+	old := state.SettingsPath
+	defer func() { state.SettingsPath = old }()
+	state.SettingsPath = filepath.Join(t.TempDir(), "settings")
+	if err := checkInbox(id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(sessions.EventFile(id) + ".lock"); !os.IsNotExist(err) {
+		t.Fatal("checking created a lock")
+	}
+	now := time.Now()
+	set := func(b eventBook) {
+		data, err := json.Marshal(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(sessions.EventFile(id), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := withEvents(id, func(b *eventBook) error {
+		if err := checkInbox(id); err == nil {
+			t.Error("close during an event edit")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c := &sessions.EventCursor{Target: target}
+	b := eventBook{Renewed: now, Subs: []*sessions.EventCursor{c}}
+	set(b)
+	if err := checkInbox(id); err != nil {
+		t.Errorf("empty subscription: %v", err)
+	}
+	oldLog := state.UpdateLogPath
+	state.UpdateLogPath = filepath.Join(filepath.Dir(state.SettingsPath), "log")
+	defer func() { state.UpdateLogPath = oldLog }()
+	publish, err := os.OpenFile(github.PRWatchStatePath()+".publish", os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(publish.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		publish.Close()
+		t.Fatal(err)
+	}
+	if err := checkInbox(id); err == nil {
+		t.Error("close while publishing a subscribed PR")
+	}
+	publish.Close()
+	line := func(url string) string {
+		return fmt.Sprintf("{\"event\":\"issue_comment\",\"pr\":%q,\"at\":%q,\"comment_id\":1}\n", url, now.UTC().Format(time.RFC3339))
+	}
+	write := func(s string) {
+		if err := os.WriteFile(eventPath(target), []byte(s), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(line(target + "2"))
+	if err := checkInbox(id); err != nil {
+		t.Errorf("unrelated PR blocked the close: %v", err)
+	}
+	write(line(target))
+	for range 2 {
+		if err := checkInbox(id); err == nil {
+			t.Error("closed before first event delivery")
+		}
+	}
+	write("")
+	c.Retry = &sessions.EventRetry{Key: "retry", After: now.Add(time.Minute)}
+	set(b)
+	if err := checkInbox(id); err == nil {
+		t.Error("close during an uncertain delivery")
+	}
+	c.Retry = nil
+	c.Failed = true
+	set(b)
+	if err := checkInbox(id); err == nil {
+		t.Error("close during a failed delivery")
+	}
+	b.Renewed = now.Add(-73 * time.Hour)
+	set(b)
+	if err := checkInbox(id); err != nil {
+		t.Error("expired subscription still blocks", err)
+	}
+	b = eventBook{Renewed: now, Pending: []sessions.TerminalNotice{{PR: target, Event: "merged", At: now.Add(-73 * time.Hour)}}}
+	set(b)
+	if err := checkInbox(id); err != nil {
+		t.Error("expired notice still blocks", err)
+	}
+	for _, bad := range []string{"null", "{", `{"Subs":[null]}`} {
+		if err := os.WriteFile(sessions.EventFile(id), []byte(bad), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkInbox(id); err == nil {
+			t.Errorf("close with invalid event book %q", bad)
 		}
 	}
 }

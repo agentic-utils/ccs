@@ -64,7 +64,7 @@ var webIndex = template.Must(template.New("index").Parse(webIndexHTML))
 // webProto is the event stream's protocol: raise it whenever what /events
 // sends, or what the page posts, changes meaning, so a page from before is
 // told to reload rather than misread it.
-const webProto = 6
+const webProto = 7
 
 // webBuild names this ccs's page: its version, protocol and the page's own
 // files. A page sends the build it was loaded with (b on /events, the
@@ -501,7 +501,8 @@ type (
 	webImageMsg struct {
 		ctx      context.Context
 		id, path string
-		done     chan string // the box's text after, or an error prefixed "!"
+		base     [sha256.Size]byte // saved caption before this upload
+		done     chan string       // the marker, or an error prefixed "!"
 	}
 )
 
@@ -903,8 +904,17 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 			msg.done <- "!" + why
 			return m, nil, true
 		}
-		m.attachImage(msg.path)
-		if m.errorMsg != "" && !m.chatFocus {
+		if msg.base != sha256.Sum256([]byte(m.chatInput.Value())) {
+			os.Remove(msg.path)
+			msg.done <- "!" + webDraftConflict
+			return m, nil, true
+		}
+		// A cursor movement in the terminal must not change where a
+		// browser upload appends its marker.
+		position := m.chatInput.Position()
+		m.chatInput.CursorEnd()
+		if !m.attachImage(msg.path) {
+			m.chatInput.SetCursor(position)
 			msg.done <- "!" + m.errorMsg
 		} else {
 			// Return only the new marker. A whole draft may start with
@@ -1526,7 +1536,8 @@ func (s *webServer) postSend(w http.ResponseWriter, r *http.Request) {
 func (s *webServer) postImage(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("id")
 	ext := map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp"}[r.Header.Get("Content-Type")]
-	if id == "" || ext == "" {
+	base, err := hex.DecodeString(r.Header.Get("X-CCS-Draft"))
+	if id == "" || ext == "" || err != nil || len(base) != sha256.Size {
 		http.Error(w, "bad request: an image for a session", http.StatusBadRequest)
 		return
 	}
@@ -1551,7 +1562,7 @@ func (s *webServer) postImage(w http.ResponseWriter, r *http.Request) {
 	ch := make(chan string, 1)
 	ctx, cancel := context.WithTimeout(r.Context(), webSnapWait)
 	defer cancel()
-	box, err := webAsk(ctx, webImageMsg{ctx: ctx, id: id, path: path, done: ch}, ch)
+	box, err := webAsk(ctx, webImageMsg{ctx: ctx, id: id, path: path, base: [sha256.Size]byte(base), done: ch}, ch)
 	if err != nil { // not removed: ccs may still attach it once it answers (pastedDir is swept)
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 		return

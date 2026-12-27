@@ -2,11 +2,13 @@ package tui
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -498,7 +500,7 @@ func TestWebDraftIsKeptByCCS(t *testing.T) {
 
 func TestWebImageMustBeWhatItClaims(t *testing.T) {
 	s := testWeb(t)
-	hdr := map[string]string{"Origin": "http://127.0.0.1:7468", "X-CCS-CSRF": s.csrfFor(), "Content-Type": "image/webp"}
+	hdr := map[string]string{"Origin": "http://127.0.0.1:7468", "X-CCS-CSRF": s.csrfFor(), "Content-Type": "image/webp", "X-CCS-Draft": fmt.Sprintf("%x", sha256.Sum256(nil))}
 	if w := webReq(s, "POST", "/p/"+s.token+"/image?id=live", "\x00", hdr); w.Code != http.StatusBadRequest {
 		t.Fatalf("a NUL byte isn't a WebP: %d", w.Code)
 	}
@@ -1390,7 +1392,7 @@ func TestWebBoxUpload(t *testing.T) {
 	m := moveTo(t, chatModel(t), "live")
 	m.chatInput.SetValue("!echo example")
 	ch := make(chan string, 1)
-	next, _ := m.Update(webImageMsg{id: "live", path: filepath.Join(t.TempDir(), "x.png"), done: ch})
+	next, _ := m.Update(webImageMsg{id: "live", path: filepath.Join(t.TempDir(), "x.png"), base: sha256.Sum256([]byte(m.chatInput.Value())), done: ch})
 	if text := next.(model).chatInput.Value(); !strings.Contains(text, "!echo example [Image #1]") {
 		t.Errorf("upload replaced command: %q", text)
 	}
@@ -1676,5 +1678,62 @@ func TestWebBoxEvents(t *testing.T) {
 	defer cancel()
 	if b, err := exec.CommandContext(ctx, node, "testdata/web_box.cjs").CombinedOutput(); err != nil {
 		t.Fatalf("browser draft tests: %v\n%s", err, b)
+	}
+}
+
+func TestWebImageNeedsItsOriginalCaption(t *testing.T) {
+	const caption = "live caption 🌱"
+	for _, tc := range []struct {
+		name, caption, base string
+		status              int
+	}{
+		{"missing", caption, "", http.StatusBadRequest},
+		{"changed", caption, "old caption", http.StatusUnprocessableEntity},
+		{"cleared", "", caption, http.StatusUnprocessableEntity},
+		{"same", caption, caption, http.StatusOK},
+		{"full", strings.Repeat("界", webBoxMax), strings.Repeat("界", webBoxMax), http.StatusUnprocessableEntity},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := testWeb(t)
+			m := moveTo(t, chatModel(t), "live")
+			m.chatInput.SetValue(tc.caption)
+			m.chatInput.CursorStart() // a move in the terminal should not move the browser attachment
+			type outcome struct {
+				text, path string
+				attached   bool
+				position   int
+			}
+			result := make(chan outcome, 1)
+			old := webSend
+			webSend = func(msg tea.Msg) {
+				next, _, _ := m.updateWeb(msg)
+				result <- outcome{next.chatInput.Value(), msg.(webImageMsg).path, next.pasted["live"] != nil, next.chatInput.Position()}
+			}
+			t.Cleanup(func() { webSend = old })
+			h := map[string]string{"Origin": "http://127.0.0.1:7468", "X-CCS-CSRF": s.csrfFor(), "Content-Type": "image/png"}
+			if tc.base != "" {
+				h["X-CCS-Draft"] = fmt.Sprintf("%x", sha256.Sum256([]byte(tc.base)))
+			}
+			w := webReq(s, "POST", "/p/"+s.token+"/image?id=live", "\x89PNG\r\n\x1a\n", h)
+			if w.Code != tc.status {
+				t.Fatalf("status %d, want %d", w.Code, tc.status)
+			}
+			if w.Code == http.StatusBadRequest {
+				return
+			}
+			got := <-result
+			if tc.status == http.StatusOK {
+				if !got.attached || got.text != tc.caption+" [Image #1] " {
+					t.Error("marker did not follow the original caption")
+				}
+				return
+			}
+			if got.attached || got.text != tc.caption || got.position != 0 {
+				t.Error("an invalid upload changed the current box")
+			}
+			if _, err := os.Stat(got.path); !os.IsNotExist(err) {
+				t.Error("abandoned upload retained")
+			}
+		})
 	}
 }

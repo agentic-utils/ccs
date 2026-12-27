@@ -358,33 +358,41 @@ func (m model) takesImages() bool {
 }
 
 // attachImage puts an image already in pastedDir into its box as a placeholder.
-func (m *model) attachImage(path string) {
+func (m *model) attachImage(path string) bool {
 	in, id, why := m.imageBox()
 	if in == nil {
 		os.Remove(path)
 		m.errorMsg = why
-		return
-	}
-	if m.pasted == nil {
-		m.pasted = make(map[string]*sessionImages)
+		return false
 	}
 	box := m.pasted[id]
 	if box == nil {
 		box = &sessionImages{next: 1}
-		m.pasted[id] = box
 	}
 	n := box.next
-	box.next++
-	box.images = append(box.images, pastedImage{n: n, path: path})
 
 	v, pos := []rune(in.Value()), in.Position()
 	text := fmt.Sprintf("[Image #%d] ", n)
 	if pos > 0 && v[pos-1] != ' ' {
 		text = " " + text
 	}
+	// SetValue silently clips the end. Never lose the marker or the
+	// existing text that follows it.
+	if in.CharLimit > 0 && len(v)+len(text) > in.CharLimit { // marker is ASCII
+		os.Remove(path)
+		m.errorMsg = "No room for an image marker. Shorten the message and paste again."
+		return false
+	}
+	if m.pasted == nil {
+		m.pasted = make(map[string]*sessionImages)
+	}
+	m.pasted[id] = box
+	box.next++
+	box.images = append(box.images, pastedImage{n: n, path: path})
 	in.SetValue(string(v[:pos]) + text + string(v[pos:]))
-	in.SetCursor(pos + len([]rune(text)))
+	in.SetCursor(pos + len(text))
 	m.chatFocus = true
+	return true
 }
 
 // pasteImages handles text pasted as image paths; false leaves it to be text.

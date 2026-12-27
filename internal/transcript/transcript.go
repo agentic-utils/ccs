@@ -1653,11 +1653,12 @@ func scanFiles(files []string, numWorkers int, cutoff time.Time, maxSize int64) 
 // add up to a GB, which one at a time took longer than an MCP client waits
 // for session_triage.
 func GetConversationsFor(ids []string) []Conversation {
+	var codex CodexLookup
 	var paths []string
 	for _, id := range ids {
 		path := TranscriptPath(id)
 		if path == "" {
-			path = CodexRollout(id)
+			path = codex.Rollout(id)
 		}
 		if path == "" {
 			path = AgyTranscript(id)
@@ -2727,6 +2728,12 @@ func codexThreadNames() map[string]string {
 	if codexIndex.names != nil && info.Size() == codexIndex.size && info.ModTime().Equal(codexIndex.mod) {
 		return codexIndex.names
 	}
+	names := readCodexNames(path)
+	codexIndex.size, codexIndex.mod, codexIndex.names = info.Size(), info.ModTime(), names
+	return names
+}
+
+func readCodexNames(path string) map[string]string {
 	names := map[string]string{}
 	if f, err := os.Open(path); err == nil {
 		sc := bufio.NewScanner(f)
@@ -2742,7 +2749,6 @@ func codexThreadNames() map[string]string {
 		}
 		f.Close()
 	}
-	codexIndex.size, codexIndex.mod, codexIndex.names = info.Size(), info.ModTime(), names
 	return names
 }
 
@@ -3437,6 +3443,10 @@ func CodexRollout(thread string) string {
 	return paths[len(paths)-1]
 }
 
+// Reading the first line of every recent rollout otherwise allocates
+// 64 KiB per file. Return only decoded values, never a view of this buffer.
+var metaReaders = sync.Pool{New: func() any { return bufio.NewReaderSize(nil, 1<<16) }}
+
 // ReadCodexMeta reads a transcript's session_meta.
 func ReadCodexMeta(path string) (codexMeta, bool) {
 	f, err := os.Open(path)
@@ -3444,8 +3454,11 @@ func ReadCodexMeta(path string) (codexMeta, bool) {
 		return codexMeta{}, false
 	}
 	defer f.Close()
-	r := bufio.NewReaderSize(f, 1<<16)
+	r := metaReaders.Get().(*bufio.Reader)
+	r.Reset(f)
 	line, _ := r.ReadBytes('\n')
+	r.Reset(nil)
+	metaReaders.Put(r)
 	var rec struct {
 		Type    string    `json:"type"`
 		Payload codexMeta `json:"payload"`

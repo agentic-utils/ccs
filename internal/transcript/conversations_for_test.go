@@ -41,3 +41,45 @@ func TestGetConversationsForParallel(t *testing.T) {
 		}
 	}
 }
+
+func TestGetConversationsForMixedPaths(t *testing.T) {
+	ownCodexHome(t)
+	old, root := GetProjectsDir, t.TempDir()
+	GetProjectsDir = func() string { return root }
+	t.Cleanup(func() { GetProjectsDir = old; DropParseCache() })
+	for _, id := range []string{csParent, csKidA, csKidB} {
+		writeCodexRollout(t, id, "", "", false)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "p"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	claude := filepath.Join(root, "p", csParent+".jsonl")
+	if err := os.WriteFile(claude, []byte(fmt.Sprintf(`{"type":"user","timestamp":"2026-11-18T10:00:00Z","sessionId":"%s","cwd":"/r","message":{"role":"user","content":"hello"}}`, csParent)+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if i == 1 {
+			path := CodexRollout(csKidA)
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(filepath.Dir(path), "rollout-z-"+csKidA+".jsonl"), data, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got := GetConversationsFor([]string{csParent, csKidA, csKidB, csKidA, csOther, "*", ""})
+		if len(got) != 3 {
+			t.Fatalf("returned %d sessions", len(got))
+		}
+		for _, c := range got {
+			want := CodexRollout(c.SessionID)
+			if c.SessionID == csParent {
+				want = claude
+			}
+			if c.FilePath != want {
+				t.Errorf("got %q want %q", c.FilePath, want)
+			}
+		}
+	}
+}

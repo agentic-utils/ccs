@@ -4643,12 +4643,11 @@ func (m model) popupStack(offer bool) []popup {
 // top of the ? popup and --help: a single key does something now and leaves
 // nothing behind; a chord changes something that stays. docs/internals/keys.md says why.
 var keyRule = []string{
-	"single keys act now and leave nothing behind; a chord changes something",
-	"that stays: ^X then a key for the selected session, ^T then a letter for",
-	"views and tools (the two used most have one key: ^Y what needs you, ^G your",
-	"PRs). One ^Z can take back happens at once; one it can't asks first (not",
-	"^X ^C, ctrl+b and ^X S, Claude Code's own keys for a running turn, which",
-	"don't ask, nor ^X R: a restart resumes the same conversation)",
+	"Use ^X then a key for actions on the selection and ^T then a letter for",
+	"views and tools. ^Y opens what needs you and ^G opens your PRs.",
+	"Some actions run immediately. ^X M can merge a PR or turn on auto-merge",
+	"without asking. Merging marked PRs always asks first.",
+	"^Z takes back the last action when an undo is available.",
 }
 
 // Compact key labels, shared by every hint so they stay consistent.

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"regexp"
@@ -226,8 +227,9 @@ type uiState struct {
 	// fields: an older ccs's restore state loads with them ignored.
 	// Drafts is unsent text in message boxes by session, so an update never
 	// waits on a forgotten draft (draftCarryMax caps it).
-	Drafts   map[string]string   `json:"drafts,omitempty"`
-	Returned map[string][]string `json:"returned,omitempty"`
+	Drafts   map[string]string      `json:"drafts,omitempty"`
+	Returned map[string][]string    `json:"returned,omitempty"`
+	Images   map[string]savedImages `json:"images,omitempty"`
 	// WebAddr and WebToken are the web UI's address and secret, so an open
 	// page reconnects to the new ccs (^T B).
 	WebAddr  string `json:"web_addr,omitempty"`
@@ -252,6 +254,7 @@ func (m model) uiState() uiState {
 		s.Drafts = d
 	}
 	s.Returned = m.returnedDrafts
+	s.Images = m.draftImages(s.Drafts)
 	if len(m.filtered) > 0 {
 		s.Selected = m.filtered[m.cursor].conv.SessionID
 	}
@@ -283,6 +286,7 @@ func (m *model) restore(s uiState) {
 	// preview clamps it when drawing.
 	m.previewScroll = max(0, s.PreviewScroll)
 	m.returnedDrafts = s.Returned
+	m.restoreImages(s.Images)
 	for id, d := range s.Drafts { // the selected one's goes into the box at the next syncChatDraft
 		if m.chatDrafts == nil {
 			m.chatDrafts = make(map[string]string)
@@ -527,7 +531,12 @@ func (m model) waitReason() string {
 		return "a popup open"
 	}
 	n := 0
-	for _, d := range m.draftsText() {
+	drafts := m.draftsText()
+	if images := m.draftImages(drafts); len(images) > 0 {
+		data, _ := json.Marshal(images)
+		n += len(data)
+	}
+	for _, d := range drafts {
 		n += len(d)
 	}
 	for _, q := range m.returnedDrafts {

@@ -479,3 +479,70 @@ func TestQueuedImageCleanupUsesSentFiles(t *testing.T) {
 		})
 	}
 }
+
+func TestDraftImagesSurviveUpdate(t *testing.T) {
+	m := moveTo(t, chatModel(t), "live")
+	m.syncChatDraft()
+	dir := pastedDir()
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	file := func(name string) string { p := filepath.Join(dir, name+".png"); writePNG(t, p); return p }
+	first, second, third, other := file("first"), file("second"), file("dropped"), file("other")
+	if !m.attachImage(first) || !m.attachImage(second) || !m.attachImage(third) {
+		t.Fatal(m.errorMsg)
+	}
+	m.chatInput.SetValue("current [Image #2] [Image #77]")
+	m.chatDrafts = map[string]string{"idle": "other [Image #1]"}
+	m.returnedDrafts = map[string][]string{"live": {"returned [Image #1]"}}
+	m.pasted["idle"] = &sessionImages{next: 2, images: []pastedImage{{n: 1, path: other}}}
+	data, err := json.Marshal(m.uiState())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "dropped.png") {
+		t.Errorf("removed attachment was saved: %s", data)
+	}
+	var state uiState
+	if err = json.Unmarshal(data, &state); err != nil {
+		t.Fatal(err)
+	}
+	n := chatModel(t)
+	n.restore(state)
+	n.chatFor = ""
+	n.syncChatDraft()
+	b, c := n.pasted["live"], n.pasted["idle"]
+	if b == nil || c == nil || len(b.images) != 2 || len(c.images) != 1 || b.next != 4 {
+		t.Fatalf("lost attachments: %s", data)
+	}
+	for _, tc := range []struct {
+		text string
+		box  *sessionImages
+		path string
+	}{
+		{n.chatInput.Value(), b, second}, {n.returnedDrafts["live"][0], b, first}, {n.chatDrafts["idle"], c, other},
+	} {
+		wire, images := imageDelivery(tc.text, tc.box.images)
+		if len(images) != 1 || images[0].path != tc.path {
+			t.Errorf("wrong attachments in %q for %s", wire, tc.path)
+		}
+	}
+	if !n.attachImage(file("added")) || !strings.Contains(n.chatInput.Value(), "[Image #4]") {
+		t.Fatalf("new marker collided after restart: %q", n.chatInput.Value())
+	}
+}
+
+func TestDraftImageUpdateSize(t *testing.T) {
+	m := moveTo(t, chatModel(t), "live")
+	m.syncChatDraft()
+	m.blurred = true
+	m.chatInput.SetValue("[Image #1]")
+	m.chatDrafts = map[string]string{"idle": strings.Repeat("x", draftCarryMax-20)}
+	if !m.awayForUpdate() {
+		t.Fatalf("without attachments: %v", m.waitReason())
+	}
+	m.pasted = map[string]*sessionImages{"live": {next: 2, images: []pastedImage{{n: 1, path: filepath.Join(pastedDir(), "1234567890abcdef.png")}}}}
+	if m.awayForUpdate() {
+		t.Fatal("image metadata exceeded the restart allowance")
+	}
+}

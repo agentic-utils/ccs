@@ -40,14 +40,14 @@ read_before: changing internal/selfupdate/, update.go, the changelog popup, or w
     - the header's toggles are `toggleHint`s on the right before the key hints, grey with only `on` green, dropped by `headerLine` before the title is cut
   - (2) `awayForUpdate`, `waitReason`: ccs not focused or no key for `autoUpdateIdle`, 3 min
     - no prompt, popup or open session start, where the offer and `updatedPopup` don't count (`overPopups` lists them first, which `waitReason` skips: the updated note waited for a key after every update, so the next release never installed while you were away)
-    - unsent text in boxes and drafts goes across the restart in `uiState.Drafts` (`draftsText`) and holds it only past `draftCarryMax`
+    - The restart keeps unsent text in `uiState.Drafts` and `Returned`. `Images` keeps each draft’s attachment numbers and file names in the pasted folder. The text and image references together hold an automatic restart past `draftCarryMax`.
     - nothing `updateBlocker` names: a `!` command running, or a held question half answered (`menuInProgress`: an answer picked, your own text, a note or an Other draft, a box open, or past its first question, in a menu whose prompt is still held)
     - nor while a PR action or review is on its way to GitHub (`prActionBlocker`), whose outcome and notices to the PR's owners a restart would lose; a restart asked for by hand waits for it too
     - each reason, `reasonActive` included, logged to the activity log as "update waits: <why>" when it changes (`updateWaitWhy`).
     - Held questions alone never stop it: `releaseHold` hands each back with retry (`handBack`, `Holder.Handoff`), and its hook dials the new ccs, which holds it again bound to the same wait (#343)
     - waiting for none to be held starved updates for hours with many sessions
     - Enter on the offer installs at once, its offer (and a failed install's retry) saying "N held question(s) come back once ccs restarts" (`heldUpdateNote`)
-- `updateBlocker` is checked again when an automatic install finishes: with something it names then, the install is kept in `restartReady` (logged "update ready: waiting for <why>") and a later `autoUpdateTick` restarts into it once you're away again.
+- When an automatic install finishes, CCS checks `waitReason` and the automatic update setting again. If work resumed, the install is kept in `restartReady` (logged "update ready: waiting for <why>") and a later `autoUpdateTick` restarts into it once you're away again.
 - `restartReady`/`readyTag` is also set by `noteInstalled` from every check (`latestMsg.installed`, `Upgrader.Installed`: for Homebrew the version in the linked keg's path, `CellarVersion`), so a ccs brew has already upgraded (by hand, or from another ccs) is restarted into, even when the release check fails
 - `readyNow` is false once a release newer than it is known, which is installed instead.
 - With automatic updates off it's offered ("ccs vX is installed"; Enter restarts into it).

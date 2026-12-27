@@ -153,3 +153,93 @@ func TestUnblockedOpen(t *testing.T) {
 		t.Errorf("only the unblocked: %+v", got)
 	}
 }
+
+func TestPRBlockerLookupAllowsListEdits(t *testing.T) {
+	listFiles(t)
+	me := ListActor{Name: "owner", ID: "o1"}
+	own := ListOwner{Name: me.Name, ID: me.ID}
+	const closed = "https://github.com/o/r/pull/7"
+	const open = "https://github.com/o/r/pull/8"
+	add := func(text string, prs ...string) Item {
+		it, err := AddItem(me, own, text, "", "", listNow, prs...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return it
+	}
+	first := add("Check queue", closed, open)
+	second := add("Check build", closed, open)
+	renew := add("Check new review", closed)
+	before := len(waitingChanges())
+	calls := map[string]int{}
+	notes := "latest review"
+	err := ClearPRBlockers(func(pr string) string {
+		calls[pr]++
+		if pr == open {
+			return ""
+		}
+		if pr != closed {
+			t.Fatalf("unexpected lookup %q", pr)
+		}
+		if calls[pr] == 1 {
+			// An ordinary edit must still work while the watcher waits on GitHub.
+			if _, err := EditItem(me, own, first.ID, ItemChange{Notes: &notes}); err != nil {
+				t.Fatalf("edit during lookup: %v", err)
+			}
+			// Even a new wait on the same URL needs its own check.
+			for _, waits := range [][]string{{}, {closed}} {
+				if _, err := EditItem(me, own, renew.ID, ItemChange{BlockedBy: &waits}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		return "merged"
+	}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls[closed] != 1 || calls[open] != 1 {
+		t.Errorf("lookups: %v", calls)
+	}
+	l := listOf(me.Name, DefaultList)
+	if got := l.item(first.ID).Notes; got != notes {
+		t.Errorf("notes lost: %q", got)
+	}
+	for _, it := range []Item{first, second, renew} {
+		want := open
+		if it.ID == renew.ID {
+			want = closed
+		}
+		if bs := l.item(it.ID).BlockedBy; len(bs) != 1 || bs[0].PR != want {
+			t.Errorf("#%d blockers = %+v, want %s", it.ID, bs, want)
+		}
+	}
+	var told []int
+	for _, c := range waitingChanges()[before:] {
+		if c.Verb == "unblocked" {
+			told = append(told, c.Item)
+		}
+	}
+	if !slices.Equal(told, []int{first.ID, second.ID}) {
+		t.Errorf("notices for %v", told)
+	}
+}
+
+func TestPRBlockerPassStillExpiresTextWithoutPRs(t *testing.T) {
+	listFiles(t)
+	me := ListActor{Name: "worker", ID: "w1"}
+	own := ListOwner{Name: me.Name, ID: me.ID}
+	it, err := AddItem(me, own, "Wait for input", "", "", listNow, "reply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ClearPRBlockers(func(string) string {
+		t.Fatal("no PR to check")
+		return ""
+	}, listNow.Add(blockerTextKeep+time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got := listOf(me.Name, DefaultList).item(it.ID).BlockedBy; len(got) > 0 {
+		t.Errorf("expired wait remained: %+v", got)
+	}
+}

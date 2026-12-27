@@ -209,6 +209,11 @@ func (t *Item) UnmarshalJSON(data []byte) error {
 		}
 	}
 	*t = Item(a)
+	// Pre-progress writers preserve unknown fields even when blocking or
+	// closing a task. Don't restart it when the blocker expires.
+	if !t.Open() || len(t.BlockedBy) > 0 {
+		t.InProgress = false
+	}
 	t.extra = nil
 	if len(all) > 0 {
 		t.extra = all

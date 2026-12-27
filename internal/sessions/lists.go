@@ -49,6 +49,9 @@ type Item struct {
 	// CancelReason is the optional why ("superseded by #592").
 	Cancelled    bool   `json:"cancelled,omitempty"`
 	CancelReason string `json:"cancel_reason,omitempty"`
+	// InProgress is set when a session explicitly starts work. A named
+	// assignee can have several items waiting their turn.
+	InProgress bool `json:"in_progress,omitempty"`
 	// BlockedBy is what it waits on (blockers.go): it doesn't count as work
 	// to do now while any holds.
 	BlockedBy []Blocker `json:"blocked_by,omitempty"`
@@ -59,6 +62,28 @@ type Item struct {
 
 // Open: neither ticked done nor cancelled yet.
 func (t Item) Open() bool { return t.Done.IsZero() }
+
+// Working reports work explicitly underway. Older writers preserve unknown
+// fields, so closed or blocked items may still carry an old marker.
+func (t Item) Working(now time.Time) bool { return t.InProgress && t.Open() && !t.Blocked(now) }
+
+// setProgress applies the marker to a proposed change, before it is saved.
+func (t *Item) setProgress(start *bool, now time.Time) error {
+	if start != nil && *start {
+		if !t.Open() {
+			return fmt.Errorf("#%d is closed: reopen it before starting work", t.ID)
+		}
+		if t.Blocked(now) {
+			return fmt.Errorf("#%d is blocked: clear its blockers before starting work", t.ID)
+		}
+	}
+	if start != nil {
+		t.InProgress = *start
+	} else {
+		t.InProgress = t.Working(now)
+	}
+	return nil
+}
 
 // IsCancelled: closed by list_cancel, not done. An open item is never
 // cancelled, whatever an older ccs's reopen left in the field.
@@ -462,6 +487,7 @@ func (o ListOwner) kind() string {
 // ItemChange is one change to an item: the fields given replace its own.
 type ItemChange struct {
 	Text, Notes, Link, Assignee *string
+	InProgress                  *bool
 	// BlockedBy replaces its blockers (ParseBlocker's forms); empty clears them.
 	BlockedBy *[]string
 }
@@ -531,7 +557,7 @@ func cleanItemAssignee(s string) (string, error) {
 }
 
 func (c ItemChange) clean() (ItemChange, error) {
-	var out ItemChange
+	out := ItemChange{InProgress: c.InProgress, BlockedBy: c.BlockedBy}
 	if c.Text != nil {
 		s, err := cleanItemText(*c.Text)
 		if err != nil {
@@ -716,7 +742,6 @@ func AddItem(a ListActor, o ListOwner, text, link, assignee string, now time.Tim
 // AddItemWith puts an item with c's fields on o's list, making the list if
 // it has none.
 func AddItemWith(a ListActor, o ListOwner, c ItemChange, now time.Time) (Item, error) {
-	blockedBy := c.BlockedBy
 	if c.Text == nil {
 		return Item{}, errors.New("text is empty")
 	}
@@ -739,12 +764,15 @@ func AddItemWith(a ListActor, o ListOwner, c ItemChange, now time.Time) (Item, e
 				*to = *from
 			}
 		}
-		bs, err := ItemChange{BlockedBy: blockedBy}.blockers(l, added.ID, nil, now)
+		bs, err := c.blockers(l, added.ID, nil, now)
 		if err != nil {
 			return err
 		}
 		if bs != nil {
 			added.BlockedBy = *bs
+		}
+		if err := added.setProgress(c.InProgress, now); err != nil {
+			return err
 		}
 		l.Next++
 		l.Items = append(l.Items, added)
@@ -770,12 +798,14 @@ func TickItem(a ListActor, o ListOwner, id int, reopen bool, now time.Time) (Ite
 		}
 		switch {
 		case reopen && !it.Open():
+			it.InProgress = false
 			it.Done, it.DoneBy = time.Time{}, ""
 			it.Cancelled, it.CancelReason = false, ""
 			ch.note("reopened", *it, it.Assignee)
 		case !reopen && (it.Open() || it.Cancelled):
 			it.Done, it.DoneBy = now.UTC(), doneBy(a)
 			it.Cancelled, it.CancelReason = false, ""
+			it.InProgress = false
 			ch.note("ticked", *it, it.Assignee)
 		}
 		got = *it
@@ -818,6 +848,7 @@ func CancelItem(a ListActor, o ListOwner, id int, reason string, now time.Time) 
 		if !it.IsCancelled() {
 			it.Done, it.DoneBy = now.UTC(), doneBy(a)
 		}
+		it.InProgress = false
 		it.Cancelled, it.CancelReason = true, reason
 		ch.note("cancelled", *it, it.Assignee)
 		ch.Detail = reason
@@ -827,18 +858,16 @@ func CancelItem(a ListActor, o ListOwner, id int, reason string, now time.Time) 
 	return got, err
 }
 
-// EditItem changes item id's text, notes, link, assignee or blockers (those
+// EditItem changes item id's text, notes, link, assignee, progress or blockers (those
 // given). Only a text or words it changes are held to their length, so an
 // item from before the limits can still be edited.
 func EditItem(a ListActor, o ListOwner, id int, c ItemChange) (Item, error) {
-	blockedBy := c.BlockedBy
 	c, err := c.clean()
 	if err != nil {
 		return Item{}, err
 	}
-	c.BlockedBy = blockedBy
-	if c.Text == nil && c.Notes == nil && c.Link == nil && c.Assignee == nil && c.BlockedBy == nil {
-		return Item{}, errors.New("nothing to change: give text, notes, link, assignee or blocked_by")
+	if c.Text == nil && c.Notes == nil && c.Link == nil && c.Assignee == nil && c.BlockedBy == nil && c.InProgress == nil {
+		return Item{}, errors.New("nothing to change: give text, notes, link, assignee, in_progress or blocked_by")
 	}
 	now := time.Now()
 	var got Item
@@ -847,8 +876,7 @@ func EditItem(a ListActor, o ListOwner, id int, c ItemChange) (Item, error) {
 		if it == nil {
 			return fmt.Errorf("%s's %s list has no item %d", o.Name, o.kind(), id)
 		}
-		was := *it
-		was.BlockedBy = slices.Clone(it.BlockedBy)
+		next := *it
 		if c.Text != nil && *c.Text != it.Text {
 			if err := checkTitle(*c.Text); err != nil {
 				return err
@@ -862,25 +890,30 @@ func EditItem(a ListActor, o ListOwner, id int, c ItemChange) (Item, error) {
 			if !it.Open() && len(*bs) > 0 {
 				return fmt.Errorf("#%d is closed: reopen it before marking it blocked", id)
 			}
-			it.BlockedBy = keepSetAt(it.BlockedBy, *bs)
+			next.BlockedBy = keepSetAt(it.BlockedBy, *bs)
 		}
 		if c.Text != nil {
-			it.Text = *c.Text
+			next.Text = *c.Text
 		}
 		if c.Notes != nil {
-			it.Notes = *c.Notes
+			next.Notes = *c.Notes
 		}
 		if c.Link != nil {
-			it.Link = *c.Link
+			next.Link = *c.Link
 		}
-		if c.Assignee != nil {
-			it.Assignee = *c.Assignee
+		if c.Assignee != nil && *c.Assignee != it.Assignee {
+			next.Assignee = *c.Assignee
+			next.InProgress = false
 		}
-		if d := editDetail(was, *it); d != "" {
-			ch.note("edited", *it, was.Assignee, it.Assignee)
+		// WithLists may still save an unrelated blocker sweep on an error.
+		if err := next.setProgress(c.InProgress, now); err != nil {
+			return err
+		}
+		if d := editDetail(*it, next); d != "" {
+			ch.note("edited", next, it.Assignee, next.Assignee)
 			ch.Detail = d
 		}
-		got = *it
+		*it, got = next, next
 		return nil
 	})
 	return got, err

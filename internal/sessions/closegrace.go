@@ -652,7 +652,7 @@ func ownLists(x *identities, lf *ListsFile, name, id string) (string, *SessionLi
 const movedBy = "ccs close"
 
 // MoveOpenTodos copies the open items on from's todos list to p's todos
-// (its text with "(from <from>)" added, everything else it has kept) and
+// (its text with "(from <from>)" added, progress cleared for the new owner) and
 // ticks the originals done by ccs close, under one lock, returning the
 // items as added. It stops, with an error, where p's list is full. Items on
 // lists from still has under an older name stay there (openTodos has them).
@@ -697,6 +697,7 @@ func MoveOpenTodos(from, fromID string, p HandoverParent) ([]Item, error) {
 			t := Item{ID: dl.Next, Text: withFrom(it.Text, from), Notes: it.Notes, Link: it.Link, Assignee: it.Assignee, Created: now, extra: maps.Clone(it.extra)}
 			dl.Next++
 			dl.Items = append(dl.Items, t)
+			it.InProgress = false
 			it.Done, it.DoneBy = now, movedBy
 			moved = append(moved, t)
 			newID[it.ID] = t.ID

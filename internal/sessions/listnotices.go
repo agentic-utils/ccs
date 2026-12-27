@@ -83,6 +83,13 @@ func editDetail(was, now Item) string {
 	if was.Link != now.Link {
 		parts = append(parts, "link "+orNone(was.Link)+" -> "+orNone(now.Link))
 	}
+	if was.InProgress != now.InProgress {
+		if now.InProgress {
+			parts = append(parts, "in progress")
+		} else {
+			parts = append(parts, "progress cleared")
+		}
+	}
 	if was.Assignee != now.Assignee {
 		parts = append(parts, "assignee "+orNone(was.Assignee)+" -> "+orNone(now.Assignee))
 	}

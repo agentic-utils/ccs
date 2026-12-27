@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/agentic-utils/ccs/internal/state"
 )
 
 // listFiles points lists.json, todos.json and launch-parents.json at a
@@ -333,5 +335,88 @@ func TestDescendantsAndTreeOpen(t *testing.T) {
 	}
 	if want := "worker-b/todos worker-b/ideas worker-c/todos"; strings.Join(got, " ") != want {
 		t.Errorf("every list in the tree: %v", got)
+	}
+}
+
+func TestItemInProgress(t *testing.T) {
+	listFiles(t)
+	a, o := ListActor{Name: "boss"}, ListOwner{Name: "boss"}
+	title, yes, no := "Review", true, false
+	waiting, clear := []string{"approval"}, []string{}
+	if _, err := AddItemWith(a, o, ItemChange{Text: &title, InProgress: &yes, BlockedBy: &waiting}, listNow); err == nil {
+		t.Fatal("accepted blocked start")
+	}
+	item, err := AddItemWith(a, o, ItemChange{Text: &title, InProgress: &yes}, listNow)
+	if err != nil || item.ID != 1 || !item.Working(listNow) {
+		t.Fatalf("start: %+v %v", item, err)
+	}
+	check := func(change ItemChange, working bool) {
+		t.Helper()
+		it, err := EditItem(a, o, 1, change)
+		l := listOf("boss", DefaultList)
+		if err != nil || l.OpenCount() != 1 || it.InProgress != working || l.item(1).Working(time.Now()) != working {
+			t.Fatalf("edit %+v: %+v %v", change, it, err)
+		}
+	}
+	worker := "kid"
+	check(ItemChange{Notes: &title}, true)
+	check(ItemChange{Assignee: &worker}, false)
+	check(ItemChange{InProgress: &yes}, true)
+	if changes := waitingChanges(); len(changes) == 0 || changes[len(changes)-1].Detail != "in progress" {
+		t.Fatal("missing progress notice")
+	}
+	check(ItemChange{Assignee: &worker}, true)
+	check(ItemChange{InProgress: &no}, false)
+	check(ItemChange{InProgress: &yes}, true)
+	check(ItemChange{BlockedBy: &waiting}, false)
+	check(ItemChange{BlockedBy: &clear}, false)
+	for _, cancel := range []bool{false, true} {
+		check(ItemChange{InProgress: &yes}, true)
+		if cancel {
+			item, err = CancelItem(a, o, 1, "", listNow)
+		} else {
+			item, err = TickItem(a, o, 1, false, listNow)
+		}
+		if err != nil || item.InProgress {
+			t.Fatalf("closing: %+v %v", item, err)
+		}
+		if _, err := EditItem(a, o, 1, ItemChange{InProgress: &yes}); err == nil {
+			t.Error("started closed item")
+		}
+		if it, err := TickItem(a, o, 1, true, listNow); err != nil || it.InProgress || !it.Open() {
+			t.Fatalf("reopen: %+v %v", it, err)
+		}
+	}
+	check(ItemChange{InProgress: &yes}, true)
+	moved, err := MoveOpenTodos("boss", "", HandoverParent{Name: "lead"})
+	if err != nil || len(moved) != 1 || moved[0].InProgress || listOf("boss", DefaultList).item(1).InProgress {
+		t.Fatalf("handed over as active: %+v %v", moved, err)
+	}
+}
+
+func TestInProgressRejectsPartialChanges(t *testing.T) {
+	listFiles(t)
+	a, o := ListActor{Name: "owner"}, ListOwner{Name: "owner"}
+	if _, err := AddItem(a, o, "first", "", "", listNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AddItem(a, o, "second", "", "", listNow, "approval"); err != nil {
+		t.Fatal(err)
+	}
+	// An unrelated expired blocker causes a save even if the edit fails.
+	f := LoadLists()
+	stale := f.Sessions["owner"].List(DefaultList).item(2)
+	stale.BlockedBy[0].At = listNow.Add(-8 * 24 * time.Hour)
+	stale.InProgress = true // A writer that did not understand the new field.
+	if err := state.SaveRecord(ListsPath(), f); err != nil {
+		t.Fatal(err)
+	}
+	yes, changed, waiting := true, "changed", []string{"test"}
+	if _, err := EditItem(a, o, 1, ItemChange{Text: &changed, BlockedBy: &waiting, InProgress: &yes}); err == nil {
+		t.Fatal("started blocked work")
+	}
+	l := listOf("owner", DefaultList)
+	if one := l.item(1); one.Text != "first" || one.InProgress || len(one.BlockedBy) != 0 || len(l.item(2).BlockedBy) > 0 || l.item(2).InProgress {
+		t.Fatalf("bad saved edit: %+v", l)
 	}
 }

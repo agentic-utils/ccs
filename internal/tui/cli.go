@@ -308,8 +308,9 @@ Key bindings:
   Ctrl+O          Session and worker PRs, todos, other lists, decisions,
                   links and artifacts. Tab/Shift+Tab switch tabs. Left
                   and right also work on lists and unfiltered link tabs.
-                  Todos shows available work. Blocked shows what each
-                  task needs. Done and Cancelled show recent history.
+                  Todos shows queued work. In progress shows work
+                  underway. Blocked shows what each task needs.
+                  Done and Cancelled show recent history.
                   Type to filter a list. Up/down scroll. Highlight an
                   item to read its notes. Message its session to edit it.
                   Opens on the tab last used. On PRs, / filters, f

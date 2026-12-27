@@ -13,6 +13,7 @@ import (
 // "done" stays independent of the completed items on todos.
 const (
 	todosKey     = sessions.DefaultList
+	progressKey  = todosKey + ":in-progress"
 	blockedKey   = todosKey + ":blocked"
 	doneKey      = todosKey + ":done"
 	cancelledKey = todosKey + ":cancelled"
@@ -31,13 +32,15 @@ func todoStatus(t sessions.Item, now time.Time) string {
 		return doneKey
 	case t.Blocked(now):
 		return blockedKey
+	case t.InProgress:
+		return progressKey
 	default:
 		return todosKey
 	}
 }
 
 // listViewData is the subset counted and drawn on a particular tab.
-// Share the tree walk and sort across all four views. Only the owner's
+// Share the tree walk and sort across all five views. Only the owner's
 // list keeps history here. Open work includes children, as before.
 func (m model) listViewData(key string) *listTabData {
 	name := listNameFor(key)
@@ -48,14 +51,14 @@ func (m model) listViewData(key string) *listTabData {
 	now := m.listPop.asOf
 	views := data.status
 	if views == nil {
-		views = map[string]*listTabData{todosKey: {}, blockedKey: {}, doneKey: {}, cancelledKey: {}}
+		views = map[string]*listTabData{todosKey: {}, progressKey: {}, blockedKey: {}, doneKey: {}, cancelledKey: {}}
 		for _, item := range data.own {
 			v := views[todoStatus(item.Item, now)]
 			v.own = append(v.own, item)
 			v.count++
 		}
 		for _, group := range data.groups {
-			for _, status := range []string{todosKey, blockedKey} {
+			for _, status := range []string{todosKey, progressKey, blockedKey} {
 				part := group
 				part.Items = nil
 				for _, item := range group.Items {
@@ -95,7 +98,7 @@ func (m model) todoTabNames() []string {
 	if m.listPop == nil {
 		return names
 	}
-	for _, key := range []string{blockedKey, doneKey, cancelledKey} {
+	for _, key := range []string{progressKey, blockedKey, doneKey, cancelledKey} {
 		// Keep an emptied tab until the reader leaves it. A tick can clear
 		// the last blocker while the user is typing a filter.
 		if m.linksTab == tabListPrefix+key || m.listTabCount(key) > 0 {

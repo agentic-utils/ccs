@@ -2,6 +2,7 @@ package github
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/agentic-utils/ccs/internal/sessions"
@@ -53,5 +54,38 @@ func TestMoveClaimsToTheParent(t *testing.T) {
 	}
 	if _, err := MoveClaims("s-worker", "nobody"); err == nil {
 		t.Error("a parent that isn't running is refused")
+	}
+}
+
+func TestMoveClaimsReportsAnUnmovedPR(t *testing.T) {
+	claimEnv(t)
+	old := LiveNamed
+	t.Cleanup(func() { LiveNamed = old })
+	requests := 0
+	LiveNamed = func(name string) []PRClaim {
+		if name != "lead" {
+			return nil
+		}
+		requests++
+		if requests > 2 {
+			return nil
+		}
+		return []PRClaim{{Session: "s-lead", Name: "lead", PID: 4242}}
+	}
+	if err := WithClaims(func(c *ClaimsFile) bool {
+		for _, pr := range []string{claimA, claimB} {
+			c.Claims[pr] = []PRClaim{{Session: "s-worker", Name: "worker"}}
+		}
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	moved, err := MoveClaims("s-worker", "lead")
+	if len(moved) != 1 || err == nil || !strings.Contains(err.Error(), claimB) {
+		t.Fatalf("missing failure: moved %v, err %v", moved, err)
+	}
+	c := LoadClaims().Claims
+	if len(c[claimA]) != 1 || c[claimA][0].Session != "s-lead" || len(c[claimB]) != 1 || c[claimB][0].Session != "s-worker" {
+		t.Errorf("wrong partial transfer: %+v", c)
 	}
 }

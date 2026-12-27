@@ -547,3 +547,87 @@ func TestHandoverReceiptRequiresExactUserInput(t *testing.T) {
 		}
 	}
 }
+
+func TestCloseReportsTransferFailures(t *testing.T) {
+	for _, mode := range []string{"partial", "full", "claim", "children"} {
+		t.Run(mode, func(t *testing.T) {
+			h := newHandoverFixture(t)
+			h.stubNotices(t, nil)
+			addTodo(t, "worker", "check the tests")
+			addTodo(t, "worker", "check the release")
+			wantMoved := 2
+			warning := "claim store busy"
+			if mode == "children" {
+				warning = "could not move child sessions"
+				oldPath := ParentsPath
+				t.Cleanup(func() { ParentsPath = oldPath })
+				bad := t.TempDir()
+				MoveClaims = func(string, string) ([]string, error) {
+					ParentsPath = func() string { return bad }
+					return nil, nil
+				}
+			} else if mode == "claim" {
+				MoveClaims = func(string, string) ([]string, error) { return nil, errors.New(warning) }
+			} else {
+				wantMoved = 0
+				if mode == "partial" {
+					wantMoved = 1
+				}
+				warning = "todos list is full"
+				addTodo(t, "lead", "read the summary")
+				if err := WithLists(func(lf *ListsFile) bool {
+					l := lf.Sessions["lead"].List(DefaultList)
+					for len(l.Items) < listItemsMax-wantMoved {
+						l.Items = append(l.Items, Item{ID: l.Next, Created: time.Now(), Text: "existing work"})
+						l.Next++
+					}
+					return true
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			msg, err := Close("worker", CloseOpts{Timeout: time.Minute, Todos: TodosMove, SkipTurn: true})
+			if err != nil || h.signalled != 1 {
+				t.Fatalf("expected one successful stop: %v %d", err, h.signalled)
+			}
+			left := openTodos("worker", h.id)
+			if len(left) != 2-wantMoved {
+				t.Fatalf("wrong remaining todos: %+v", left)
+			}
+			if wantMoved < 2 && len(openTodos("lead", "id-lead")) != listItemsMax {
+				t.Error("lost parent items")
+			}
+			for _, out := range []string{msg, strings.Join(h.notices[h.leadPID], " ")} {
+				if !strings.Contains(out, warning) || strings.Contains(out, "left on its list, as asked") || strings.Contains(out, "left open on its own list, as the user asked") {
+					t.Errorf("incorrect summary: %s", out)
+				}
+				for _, item := range left {
+					if !strings.Contains(out, item.Text) {
+						t.Errorf("missing remaining todo %q in %s", item.Text, out)
+					}
+				}
+			}
+		})
+	}
+}
+
+// A failed write after building the copies must not report them as moved.
+func TestTodoMoveSaveFailure(t *testing.T) {
+	h := newHandoverFixture(t)
+	addTodo(t, "worker", "check release")
+	old := ListsPath
+	t.Cleanup(func() { ListsPath = old })
+	target := t.TempDir()
+	first := true
+	ListsPath = func() string {
+		if first {
+			first = false
+			return target
+		} // the write path is a directory
+		return old()
+	}
+	got, err := MoveOpenTodos("worker", h.id, HandoverParent{Name: "lead", ID: "id-lead"})
+	if err == nil || len(got) != 0 || len(openTodos("worker", h.id)) != 1 || len(openTodos("lead", "id-lead")) != 0 {
+		t.Errorf("uncommitted transfer: %v %v", got, err)
+	}
+}

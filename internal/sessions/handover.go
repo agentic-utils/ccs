@@ -234,7 +234,7 @@ type MovedChild struct {
 // its tree in the list keeps them, so closing a sub-orchestrator doesn't
 // pour its whole history into its parent's tree. A switch moves every one,
 // since the session itself carries on under a new id.
-func moveChildren(child, childID string, p HandoverParent, kind, source string, liveOnly bool) ([]MovedChild, int) {
+func moveChildren(child, childID string, p HandoverParent, kind, source string, liveOnly bool) ([]MovedChild, int, error) {
 	var moved []MovedChild
 	kept := 0
 	status := childRunning()
@@ -269,10 +269,10 @@ func moveChildren(child, childID string, p HandoverParent, kind, source string, 
 	})
 	if err != nil {
 		state.LogActivity("close %s: couldn't move its children to %s: %v", child, p.Name, err)
-		return nil, 0
+		return nil, 0, err
 	}
 	slices.SortFunc(moved, func(a, b MovedChild) int { return cmp.Compare(a.Name, b.Name) })
-	return moved, kept
+	return moved, kept, nil
 }
 
 // childNames are moved children's names.

@@ -252,3 +252,61 @@ func TestMissingTerminalAdvice(t *testing.T) {
 		}
 	}
 }
+
+func TestMissingResumeProgram(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	for kind, name := range map[string]string{"": "claude", transcript.KindCodex: "codex", transcript.KindAgy: "agy"} {
+		m := searchModel(t)
+		c := transcript.Conversation{Kind: kind, SessionID: "synthetic"}
+		opened, err := sessions.OpenResumeTab(c, nil)
+		res, _ := m.Update(resumeDoneMsg{conv: c, opened: opened, err: err})
+		m = res.(model)
+		if m.quitting || m.selected != nil || !strings.Contains(m.errorMsg, name) || strings.Contains(m.errorMsg, "timed out") || m.textInput.Value() != "beta" {
+			t.Errorf("%s quitting=%v error=%q", name, m.quitting, m.errorMsg)
+		}
+	}
+}
+
+func TestLatePageResume(t *testing.T) {
+	stubOpenTab(t, false, nil)
+	m := searchModel(t)
+	res, cmd := m.Update(webKeyMsg{key: tea.KeyMsg{Type: tea.KeyEnter}, focus: m.webListFocus()})
+	if cmd == nil {
+		t.Fatal("no open")
+	}
+	res, _ = res.(model).Update(tea.KeyMsg{Type: tea.KeyDown})
+	res, _ = res.(model).Update(cmd())
+	m = res.(model)
+	if m.quitting || !strings.Contains(m.errorMsg, "terminal") {
+		t.Fatalf("quitting=%v error=%q", m.quitting, m.errorMsg)
+	}
+}
+
+func TestReopenStopsOnUncertainLaunch(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	stubOpenTab(t, true, nil)
+	var calls []string
+	openResumeTab = func(c transcript.Conversation, _ []string) (bool, error) {
+		calls = append(calls, c.SessionID)
+		if c.SessionID == "second" {
+			return true, errors.New("timeout")
+		}
+		return true, nil
+	}
+	m := searchModel(t)
+	done := m.reopenCmd([]transcript.Conversation{{SessionID: "first"}, {SessionID: "second"}, {SessionID: "third"}})().(reopenDoneMsg)
+	if !slices.Equal(calls, []string{"first", "second"}) || !slices.Equal(done.opened, []string{"first"}) || done.err == nil {
+		t.Fatalf("%v %+v", calls, done)
+	}
+}
+
+func TestTerminalResumeInPlace(t *testing.T) {
+	stubOpenTab(t, false, nil)
+	m := searchModel(t)
+	cmd := m.resumeCmd(m.filtered[0].conv, false)
+	res, _ := m.Update(cmd())
+	m = res.(model)
+	if !m.quitting || m.selected == nil || m.selected.SessionID != "b" {
+		t.Fatal("terminal resume should replace ccs")
+	}
+}

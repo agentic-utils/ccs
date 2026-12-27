@@ -23,7 +23,7 @@ them. An original goes back only while the conversation hasn't been used since.
 `
 
 // RunBin is `ccs bin`.
-func RunBin(args []string, stdin io.Reader, stdout, stderr io.Writer, now time.Time) int {
+func RunBin(args []string, stdin io.Reader, stdout, stderr io.Writer, now time.Time, checkClosed func(string) error) int {
 	yes := false
 	var words []string
 	for _, a := range args {
@@ -56,7 +56,7 @@ func RunBin(args []string, stdin io.Reader, stdout, stderr io.Writer, now time.T
 	case verb == "restore" && len(words) == 2:
 		e, err := findInBin(entries, words[1])
 		if err == nil {
-			err = e.Restore()
+			err = e.Restore(checkClosed)
 		}
 		if err != nil {
 			fmt.Fprintf(stderr, "ccs bin: not restored: %v\n", err)

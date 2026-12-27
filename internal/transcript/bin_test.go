@@ -65,7 +65,7 @@ func TestBinMovesEverythingAndRestorePutsItBack(t *testing.T) {
 	if err != nil || len(in) != 1 || in[0].SessionID != "s1" || in[0].Topic != "fix login" {
 		t.Fatalf("listed as %+v, %v", in, err)
 	}
-	if err := in[0].Restore(); err != nil {
+	if err := in[0].Restore(nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range []string{"-a", "-b"} {
@@ -110,17 +110,17 @@ func TestRestoreNeverWritesOverAnything(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.WriteFile(conv.FilePath, []byte("newer\n"), 0o600)
-	if err := e.Restore(); err == nil || !strings.Contains(err.Error(), "there already") {
+	if err := e.Restore(nil); err == nil || !strings.Contains(err.Error(), "there already") {
 		t.Errorf("restore over another: %v", err)
 	}
 	if b, _ := os.ReadFile(conv.FilePath); string(b) != "newer\n" {
 		t.Error("it wrote over it")
 	}
 	os.Remove(conv.FilePath)
-	if err := e.Restore(); err != nil {
+	if err := e.Restore(nil); err != nil {
 		t.Errorf("it stayed in the bin for later: %v", err)
 	}
-	if err := e.Restore(); err != ErrNotInBin {
+	if err := e.Restore(nil); err != ErrNotInBin {
 		t.Errorf("twice: %v", err)
 	}
 }
@@ -164,7 +164,7 @@ func TestRunBin(t *testing.T) {
 	now := time.Now()
 	run := func(stdin string, args ...string) (string, int) {
 		var out bytes.Buffer
-		code := RunBin(args, strings.NewReader(stdin), &out, &out, now)
+		code := RunBin(args, strings.NewReader(stdin), &out, &out, now, nil)
 		return out.String(), code
 	}
 	if out, code := run(""); code != 0 || !strings.Contains(out, "empty") {

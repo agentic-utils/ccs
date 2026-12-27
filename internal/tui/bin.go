@@ -10,6 +10,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
@@ -96,7 +97,7 @@ func (m *model) shrinkCmd(conv transcript.Conversation) tea.Cmd {
 	m.note(doing + "…")
 	undo := m.beginUndoable(doing)
 	return func() tea.Msg {
-		e, err := transcript.ShrinkConversation(conv, time.Now())
+		e, err := transcript.ShrinkConversation(conv, time.Now, sessions.CheckTranscriptClosed)
 		if err == nil {
 			transcript.SweepBin(time.Now()) // the originals' size limit
 		}
@@ -171,7 +172,7 @@ func (m *model) bringBack(e transcript.BinEntry) tea.Cmd {
 // transcript takes a while to read.
 func restoreCmd(e transcript.BinEntry) tea.Cmd {
 	return func() tea.Msg {
-		if err := e.Restore(); err != nil {
+		if err := e.Restore(sessions.CheckTranscriptClosed); err != nil {
 			return restoredMsg{entry: e, err: err}
 		}
 		if e.Shrunk != nil { // still in the list

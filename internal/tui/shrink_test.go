@@ -4,6 +4,9 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/agentic-utils/ccs/internal/proc"
+	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
 // fatten adds a rewind snapshot to a transcript, which shrinking drops.
@@ -106,5 +109,56 @@ func TestUndoJustAfterAFailureOnlySays(t *testing.T) {
 	runCmd(t, m, cmd)
 	if !exists(paths["beta"]) {
 		t.Error("then it does")
+	}
+}
+
+func TestShrinkAndUndoRecheckNewWriter(t *testing.T) {
+	for _, mode := range []string{"shrink", "restore"} {
+		t.Run(mode, func(t *testing.T) {
+			old := proc.PsAll
+			t.Cleanup(func() { proc.PsAll = old })
+			proc.PsAll = func() (string, error) { return "", nil }
+			m, paths := binModel(t, "alpha", "beta")
+			p := paths["alpha"]
+			fatten(t, p)
+			m = jump(m, "alpha")
+			m, cmd := chord(m, "x")
+			if mode == "restore" {
+				m = runCmd(t, m, cmd)
+				m, cmd = ctrlZ(m)
+			}
+			before, err := os.Stat(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f, err := os.OpenFile(p, os.O_WRONLY|os.O_APPEND, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			proc.PsAll = func() (string, error) { return "9123 ttys012 claude --resume alpha\n", nil }
+			m = runCmd(t, m, cmd)
+			after, err := os.Stat(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !os.SameFile(before, after) || !strings.Contains(strings.ToLower(m.errorMsg), "open") {
+				t.Errorf("replaced file or no refusal: %s", m.errorMsg)
+			}
+			if _, err := f.WriteString("final reply\n"); err != nil {
+				t.Fatal(err)
+			}
+			data, _ := os.ReadFile(p)
+			if !strings.HasSuffix(string(data), "final reply\n") {
+				t.Error("new writer's reply lost")
+			}
+			n := 0
+			if mode == "restore" {
+				n = 1
+			}
+			if entries, err := transcript.Bin(); err != nil || len(entries) != n {
+				t.Errorf("retained %d originals want %d, err=%v", len(entries), n, err)
+			}
+		})
 	}
 }

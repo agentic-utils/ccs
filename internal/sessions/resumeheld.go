@@ -123,3 +123,31 @@ func resumesID(args []string, id, kind string) bool {
 	}
 	return held
 }
+
+// CheckTranscriptClosed checks for Claude writers just before a file is
+// replaced. An idle writer can keep using the old inode after a rename,
+// even though the file size and modification time have not changed.
+func CheckTranscriptClosed(id string) error {
+	if id == "" {
+		return fmt.Errorf("cannot identify the conversation")
+	}
+	proc.Fresh()
+	listing, err := proc.PsAll()
+	if err != nil {
+		return fmt.Errorf("cannot check whether the conversation is open: %w", err)
+	}
+	self := strconv.Itoa(os.Getpid())
+	for _, line := range strings.Split(listing, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 3 || f[0] == self {
+			continue
+		}
+		if resumesID(f[2:], id, "") || resumedID(f[2:]) == id {
+			return fmt.Errorf("it is open or starting in Claude Code. Close it first")
+		}
+	}
+	if ClaudeRunning()[id] {
+		return fmt.Errorf("it is open in Claude Code. Close it first")
+	}
+	return nil
+}

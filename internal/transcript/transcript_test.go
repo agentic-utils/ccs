@@ -725,7 +725,7 @@ func TestPruningPreservesStructuredAnswers(t *testing.T) {
 			}
 			var err error
 			if mode == "shrink" {
-				_, err = ShrinkConversation(conv, time.Now())
+				_, err = ShrinkConversation(conv, time.Now, nil)
 			} else {
 				_, err = PruneFile(conv.FilePath, true, PruneOpts{DropSnapshots: true, StripToolResults: true})
 			}

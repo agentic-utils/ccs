@@ -22,20 +22,22 @@ var ErrNothingToShrink = errors.New("there is nothing in it to drop")
 // ShrinkConversation prunes conv's transcript and keeps the original in the
 // bin, as a second link to the same file: nothing is copied, and the original
 // has its place until the shrunk file takes it in one step.
-func ShrinkConversation(conv Conversation, now time.Time) (e BinEntry, err error) {
-	opts := PruneOpts{DropSnapshots: true, StripToolResults: true}
-	_, err = pruneFile(conv.FilePath, true, opts, func(st pruneStats, shrunk os.FileInfo) error {
+func ShrinkConversation(conv Conversation, clock func() time.Time, checkClosed func(string) error) (e BinEntry, err error) {
+	opts := PruneOpts{DropSnapshots: true, StripToolResults: true, CheckClosed: checkClosed}
+	_, err = pruneFile(conv.FilePath, true, opts, func(st pruneStats, shrunk os.FileInfo) (func() error, error) {
 		if st.BytesOut >= st.BytesIn {
-			return ErrNothingToShrink
+			return nil, ErrNothingToShrink
 		}
-		// pruneFile holds the bin lock through the replacement.
+		// Order originals by when the swap commits. A slower shrink may
+		// have started before a different original entered the bin.
+		now := clock()
 		dir := BinDir()
 		made := BinEntry{SessionID: conv.SessionID, Topic: ShortTopic(conv), Cwd: conv.Cwd, Size: st.BytesIn, Deleted: now,
 			Parts:  []BinPart{{"transcript-0", conv.FilePath}},
 			Shrunk: &FileStamp{shrunk.Size(), shrunk.ModTime()},
 			Dir:    filepath.Join(dir, now.UTC().Format("20060102T150405.000000000")+"-"+safeID(conv.SessionID))}
 		if err := os.Mkdir(made.Dir, 0o700); err != nil {
-			return err
+			return nil, err
 		}
 		e = made
 		meta, err := json.Marshal(e)
@@ -45,22 +47,27 @@ func ShrinkConversation(conv Conversation, now time.Time) (e BinEntry, err error
 		if err == nil {
 			err = os.Link(conv.FilePath, filepath.Join(e.Dir, "transcript-0"))
 		}
-		return err
+		return func() error { return os.RemoveAll(made.Dir) }, err
 	})
-	if err != nil && e.Dir != "" {
-		os.RemoveAll(e.Dir) // only ever a second link to a file still in its place
+	if err != nil {
+		return BinEntry{}, err
 	}
-	return e, err
+	return e, nil
 }
 
 // unshrink puts the original back in the place of the shrunk file, only while
 // that file is as shrinking left it: anything said since would be lost.
-func (e BinEntry) unshrink() error {
+func (e BinEntry) unshrink(checkClosed func(string) error) error {
 	return withBin(func(string) error {
 		if len(e.Parts) != 1 || !e.has(e.Parts[0]) {
 			return ErrNotInBin
 		}
 		p := e.Parts[0]
+		if checkClosed != nil {
+			if err := checkClosed(e.SessionID); err != nil {
+				return err
+			}
+		}
 		info, err := os.Lstat(p.From)
 		if err != nil {
 			return fmt.Errorf("the conversation isn't where it was: %w", err)

@@ -2,6 +2,7 @@ package sessions
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -125,5 +126,31 @@ func TestCodexRestartChecksReusedPIDAfterExit(t *testing.T) {
 	}
 	if _, err := stopAndResume(RestartOpts{Name: "worker", Force: true}, target, true); err == nil || !strings.Contains(err.Error(), "replacement holds transcript") {
 		t.Fatalf("expected replacement to block resume, got %v", err)
+	}
+}
+
+func TestCheckTranscriptClosed(t *testing.T) {
+	write := sessionsFixture(t)
+	stubPs(t, "")
+	write("held.json", os.Getpid(), "worker")
+	if CheckTranscriptClosed(fmt.Sprintf("id-worker-%d", os.Getpid())) == nil {
+		t.Fatal("registered writer missed")
+	}
+	for _, cmd := range []string{"claude --resume abc", "claude -p --resume=abc", "node cli.js --session-id abc", "cswap -r abc", "zsh -c 'exec claude --resume abc'"} {
+		proc.PsAll = func() (string, error) { return "987654 ?? " + cmd + "\n", nil }
+		if CheckTranscriptClosed("abc") == nil {
+			t.Errorf("missed %s", cmd)
+		}
+		if err := CheckTranscriptClosed("abcd"); err != nil {
+			t.Errorf("another id blocked by %s: %v", cmd, err)
+		}
+	}
+	proc.PsAll = func() (string, error) { return "987654 ?? claude --resume abc --fork-session\n", nil }
+	if err := CheckTranscriptClosed("abc"); err != nil {
+		t.Fatalf("fork: %v", err)
+	}
+	proc.PsAll = func() (string, error) { return "", fmt.Errorf("unavailable") }
+	if CheckTranscriptClosed("abc") == nil {
+		t.Fatal("could not verify writer and still replaced")
 	}
 }

@@ -328,3 +328,28 @@ func TestTreeShowsListsUnderBothNames(t *testing.T) {
 		}
 	}
 }
+
+func TestListsOwnedByDistinguishesRenamesFromRestarts(t *testing.T) {
+	lf := ListsFile{Sessions: map[string]*SessionLists{"worker": {OwnerID: "old"}}}
+	for _, tc := range []struct {
+		name, current, last string
+		ok                  bool
+	}{
+		{"renamed", "worker-new", "", false}, {"old still running", "worker", "", false}, {"previous rename", "", "worker-new", false}, {"same name restart", "", "worker", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			names := map[string]string{"new": "worker"}
+			if tc.current != "" {
+				names["old"] = tc.current
+			}
+			identityFixture(t, names, map[string]transcript.Lineage{"old": {Name: tc.last}})
+			got := lf.OwnedBy("worker", "new", names)
+			if (len(got) > 0) != tc.ok {
+				t.Fatalf("lists visible to new holder: %v", got)
+			}
+			if original := lf.OwnedBy("worker-new", "old", names); len(original) != 1 || original[0].Key != "worker" {
+				t.Fatalf("missing original %v", original)
+			}
+		})
+	}
+}

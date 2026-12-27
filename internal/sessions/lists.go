@@ -1009,6 +1009,7 @@ func (f ParentsFile) Descendants(root, rootID string, running map[string]string)
 // TreeList is one descendant's open items on a list, for a roll-up.
 type TreeList struct {
 	Descendant
+	Key   string // storage name, even for the primary list
 	List  string
 	Items []Item // open only, in the order added
 	// KeptAs is the older name these are kept under, when the session has
@@ -1047,15 +1048,28 @@ func (f ListsFile) FindAll(name, id string) []OwnedLists {
 	return out
 }
 
+// OwnedBy is FindAll for a read-only view. A name may have been reused
+// since the original owner moved on. Apply the same identity rule as
+// close, including the normal case of a restart under the same name.
+func (f ListsFile) OwnedBy(name, id string, running map[string]string) []OwnedLists {
+	sets := f.FindAll(name, id)
+	if len(sets) > 0 && id != "" && sets[0].OwnerID != "" && sets[0].OwnerID != id {
+		if running == nil {
+			running = map[string]string{}
+		}
+		if !StillIs(running, ListActor{Name: name, ID: id}, ListActor{Name: name, ID: sets[0].OwnerID}) {
+			return nil
+		}
+	}
+	return sets
+}
+
 // TreeOpen is the open items on list kind ("" every list) of each of
 // root's descendants that has any, in Descendants' order.
 func (f ListsFile) TreeOpen(parents ParentsFile, root, rootID, kind string, running map[string]string) []TreeList {
 	var out []TreeList
 	for _, d := range parents.Descendants(root, rootID, running) {
-		for i, s := range f.FindAll(d.Name, d.ID) {
-			if n := running[s.OwnerID]; d.ID != "" && s.OwnerID != d.ID && n != "" && n != d.Name {
-				continue // the lists of the session that had d's name before it
-			}
+		for i, s := range f.OwnedBy(d.Name, d.ID, running) {
 			as := ""
 			if i > 0 {
 				as = s.Key
@@ -1072,7 +1086,7 @@ func (f ListsFile) TreeOpen(parents ParentsFile, root, rootID, kind string, runn
 					}
 				}
 				if len(open) > 0 {
-					out = append(out, TreeList{Descendant: d, List: k, Items: open, KeptAs: as})
+					out = append(out, TreeList{Descendant: d, Key: s.Key, List: k, Items: open, KeptAs: as})
 				}
 			}
 		}

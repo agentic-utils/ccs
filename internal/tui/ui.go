@@ -373,6 +373,7 @@ type model struct {
 	prsGen                       int // moves on whenever m.prs takes in an answer
 	// Lists (lists.go): lists.json as last read, and the ^O popup's lists.
 	lists       sessions.ListsFile
+	listViews   map[sessions.ListOwner]ownerLists // cached for this list and running-name snapshot
 	listsMod    time.Time
 	listsLoaded bool
 	listPop     *listPopup        // the ^O popup's lists; nil while it's closed or the session can't have any

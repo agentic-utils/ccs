@@ -333,7 +333,7 @@ func (m *model) clearLinksFilter() {
 	at := slices.IndexFunc(m.linksShown(), func(l linkItem) bool {
 		if l.item != nil && was.item != nil {
 			// Rebuilding the unfiltered list creates fresh detail pointers.
-			return l.from == was.from && l.item.item.ID == was.item.item.ID && l.item.item.Created.Equal(was.item.item.Created)
+			return l.item.source == was.item.source && l.item.item.ID == was.item.item.ID && l.item.item.Created.Equal(was.item.item.Created)
 		}
 		return l.url == was.url && l.text == was.text && l.from == was.from && l.item == was.item && l.dec == was.dec
 	})

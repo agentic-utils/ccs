@@ -926,16 +926,53 @@ func (m model) prPaneWidth() int {
 	return paneBeside(m.width, m.prListWidth())
 }
 
-// prFootLines is the lines under the panes: a rule, the PR action line(s) and
-// the hint row.
+// Only the standalone board has a quiet footer. Other screens share these panes.
+func (m model) quietBoard() bool {
+	return m.prScr != nil && m.needs == nil && !m.sessionScreen()
+}
+
+func (m model) boardChordRows() []string {
+	if !m.quietBoard() || !m.chordX || m.prAsk != nil || m.prMergesWait != nil || m.prScr.review != nil || m.prRow() == "" {
+		return nil
+	}
+	// ^X space marks even in the pane, where plain space scrolls.
+	sc := *m.prScr
+	sc.pane = false
+	m.prScr = &sc
+	keys := strings.TrimSpace(ansi.Strip(m.markHints()) + "  " + ansi.Strip(m.prActHints(m.prRow())))
+	return wrapIndent("^X ", "\033[90m", keys, m.width)
+}
+
+// prFootLines always starts with the rule, also the browser's border.
 func (m model) prFootLines() []string {
 	width, rule := max(m.width-2, 10), sideRule(m.prListWidth(), m.width, "┴")
 	if sc := m.prScr; sc != nil && sc.review != nil { // its box, in the pane, has the keyboard, its keys and what it said
+		if m.quietBoard() {
+			return []string{rule}
+		}
 		return []string{rule, ""}
 	}
 	lines := []string{rule}
 	if m.prPosting != "" {
 		lines = append(lines, "\033[90mposting to GitHub…\033[0m")
+	}
+	if m.quietBoard() {
+		m.chordX = false // the header owns keys, even while an outcome is visible
+		u := m.prRow()
+		_, done := m.prDone[u]
+		_, busy := m.prActing[u]
+		if m.prAsk != nil || m.prActNote != "" || m.prMergesWait != nil || done || busy {
+			lines = append(lines, m.prActLines(width)...)
+		}
+		if m.prAsk == nil {
+			switch {
+			case m.prScr.filtering, m.prScr.jobs != nil:
+				lines = append(lines, m.prScreenHints())
+			case !m.prScr.pane && m.prScr.filter.Value() != "":
+				lines = append(lines, hints(keyEsc, "clear filter"))
+			}
+		}
+		return lines
 	}
 	lines = append(lines, m.prActLines(width)...)
 	lines = append(lines, m.needsNoteLines(width)...)
@@ -995,6 +1032,7 @@ func (m model) prScreenView() string {
 		right = m.prRightPane(pw, rows)
 	}
 	out := append(head, joinSides(left, right, lw, pw, rows, thumb, size)...)
+	copy(out, m.boardChordRows())
 	foot := m.prFootLines()
 	out = append(out, foot[0])
 	for _, f := range foot[1:] {
@@ -1360,6 +1398,9 @@ func hunkStart(h string) (int, int) {
 // copies it, as over a conversation. A selection
 // moved here starts its rest from Update (settle).
 func (m model) prScreenMouse(msg tea.MouseMsg) model {
+	if msg.Y < len(m.boardChordRows()) {
+		return m
+	}
 	if menu := m.prScr.jobs; menu != nil {
 		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft && m.prAsk == nil {
 			lines := menu.lines(m.prPaneWidth(), m.sideRows())

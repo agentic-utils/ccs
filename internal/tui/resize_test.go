@@ -321,8 +321,8 @@ func TestResizeIsOfferedOnThePRScreen(t *testing.T) {
 	m := listModel(t)
 	m.width, m.height, m.hideSidebar = 200, 40, true
 	m = openBoardKey(t, m)
-	if v := strip2(m.View()); !strings.Contains(v, "^T C settings") {
-		t.Errorf("the hint row names it:\n%s", v)
+	if v := strip2(m.View()); strings.Contains(v, "^T C settings") {
+		t.Errorf("idle board shows settings:\n%s", v)
 	}
 	if !slices.ContainsFunc(m.shortcuts(), func(s [2]string) bool { return s[0] == "^T C" }) {
 		t.Error("? help lists settings")

@@ -150,8 +150,7 @@ func TestPRScreenListsEveryPRByReadiness(t *testing.T) {
 		at += i
 	}
 	for _, s := range []string{"your open PRs 4", "widgets#11 · a topic", "conflicts · unowned", "gadgets#13 · review required", "as of 3m ago", "no ccs watch running",
-		"add the widget", "status ready to merge", "owned by a topic", "conversation diff", "description · by alice",
-		"f diff", "enter into the conversation", "^D/^U scroll it", "/ filter", "esc back"} {
+		"add the widget", "status ready to merge", "owned by a topic", "conversation diff", "description · by alice"} {
 		if !strings.Contains(v, s) {
 			t.Errorf("%q missing:\n%s", s, v)
 		}
@@ -268,7 +267,7 @@ func TestPRScreenTabFlipsToTheDiff(t *testing.T) {
 	raw := m.View()
 	v := strip2(raw)
 	for _, s := range []string{"2 files +2 −1 · 1 unresolved · file 1/2 widget.go · hunk", "M widget.go +2 −1 · 1 unresolved", "A logo.png +0 −0", "@@ -1,3 +1,4 @@",
-		"-old line", "+new line", "dave", "Name this better.", "▸ resolved · erin: Old nit, fixed. · 1 comment", "no text diff from GitHub · ^X O open PR", "n/p file", "]/[ hunk", "f conversation"} {
+		"-old line", "+new line", "dave", "Name this better.", "▸ resolved · erin: Old nit, fixed. · 1 comment", "no text diff from GitHub · ^X O open PR"} {
 		if !strings.Contains(v, s) {
 			t.Errorf("%q missing:\n%s", s, v)
 		}
@@ -742,8 +741,8 @@ func TestPRScreenTakesThePRActions(t *testing.T) {
 	ran := stubPRAct(t, "MERGED", nil)
 	stubBoard(t, false)
 	m := openBoardKey(t, listModel(t))
-	if v := strip2(m.View()); !strings.Contains(v, "^X M merge") {
-		t.Fatalf("the ready PR offers merge:\n%s", v)
+	if v := strip2(m.View()); strings.Contains(v, "^X M merge") {
+		t.Fatalf("idle board lists merge:\n%s", v)
 	}
 	m, cmd := chord(m, "m")
 	if m.prAsk != nil || !acting(m, boardReady) {
@@ -942,6 +941,32 @@ func TestPRReviewHintsExplainChanges(t *testing.T) {
 		h := strip2(m.prScreenHints())
 		if !strings.Contains(h, "x request changes") || ansi.StringWidth(h) >= w || w == 190 && !strings.Contains(h, "n show diff") {
 			t.Errorf("%d: %s", w, h)
+		}
+	}
+}
+
+func TestPRScreenQuietBoard(t *testing.T) {
+	stubBoard(t, false)
+	stubPage(t)
+	m := openBoardKey(t, listModel(t))
+	for _, w := range []int{48, 80, 170} {
+		m.width = w
+		if len(m.prFootLines()) != 1 || m.sideRows() != m.height-sideHead-1 {
+			t.Fatal("idle shortcuts took pane rows")
+		}
+		mid, _ := key(m, tea.KeyMsg{Type: tea.KeyCtrlX})
+		rows := mid.boardChordRows()
+		if len(rows) == 0 || mid.sideRows() != m.sideRows() {
+			t.Fatal("missing chord or moved panes")
+		}
+		lines := strings.Split(mid.prScreenView(), "\n")
+		for i, row := range rows {
+			if lines[i] != row || ansi.StringWidth(row) > w {
+				t.Fatalf("header at %d: %q", w, row)
+			}
+		}
+		if h := strings.Join(strings.Fields(strip2(strings.Join(rows, " "))), " "); !strings.Contains(h, "M merge") || !strings.Contains(h, "O open") {
+			t.Fatal(h)
 		}
 	}
 }

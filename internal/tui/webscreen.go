@@ -230,6 +230,9 @@ type webScreen struct {
 // the page's size.
 func (m model) webScreenSnap(s *webSnap) {
 	s.top = []string{ansi.Truncate(m.prScreenTitle(), m.width, "…") + "\033[0m"}
+	if rows := m.boardChordRows(); len(rows) > 0 {
+		s.top = rows
+	}
 	s.sel = m.screenSel()
 	if m.resizing || m.needs != nil && m.prompting() || m.chording() && m.chordOver() {
 		s.top = m.topRows(m.width)

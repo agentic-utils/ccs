@@ -217,7 +217,7 @@ func TestMarkingOnThePRScreen(t *testing.T) {
 	asked := stubPlan(t)
 	m := openBoardKey(t, listModel(t))
 	m, _ = key(m, spaceKey)
-	if v := strip2(m.View()); !m.prMarks[boardReady] || !strings.Contains(v, "4 (1 marked)") || !strings.Contains(v, "› * ✓") || !strings.Contains(v, "space unmark") {
+	if v := strip2(m.View()); !m.prMarks[boardReady] || !strings.Contains(v, "4 (1 marked)") || !strings.Contains(v, "› * ✓") || strings.Contains(v, "space unmark") {
 		t.Fatalf("space marks the selected PR, as in ^O:\n%s", v)
 	}
 	if m, _ = key(m, spaceKey); len(m.prMarks) != 0 {
@@ -274,7 +274,7 @@ func TestPRFilterBoxHintsAreTrue(t *testing.T) {
 	m := openBoardKey(t, listModel(t))
 	m, _ = key(m, runes("/"))
 	foot := func(m model) string { return strip2(strings.Join(m.prFootLines(), "\n")) }
-	if v := foot(m); !strings.Contains(v, "^X space mark") || !strings.Contains(v, "^G close  ? help") {
+	if v := foot(m); strings.Contains(v, "^X space mark") || !strings.Contains(v, "^G close  ? help") {
 		t.Fatalf("an empty filter box:\n%s", v)
 	}
 	if h, _ := key(m, runes("?")); !h.helpOpen || h.prScr.filter.Value() != "" {
@@ -297,7 +297,7 @@ func TestPRFilterBoxHintsAreTrue(t *testing.T) {
 		t.Errorf("esc clears the filter next, and the hint says so:\n%s", v)
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
-	if v := foot(m); m.prScr == nil || m.prScr.filter.Value() != "" || !strings.Contains(v, "esc back") {
+	if v := foot(m); m.prScr == nil || m.prScr.filter.Value() != "" || strings.Contains(v, "esc back") {
 		t.Errorf("and then goes back:\n%s", v)
 	}
 }
@@ -533,7 +533,8 @@ func TestMarksTheFilterHides(t *testing.T) {
 	}
 
 	m, _ = chord(m, "a")
-	if len(m.prMarks) != 2 || !strings.Contains(strip2(m.View()), "^X M merge 2 marked") {
+	mid, _ := key(m, tea.KeyMsg{Type: tea.KeyCtrlX})
+	if len(m.prMarks) != 2 || !strings.Contains(strip2(mid.View()), "M merge 2 marked") {
 		t.Fatalf("^X A marks as in ^O, and says so: %v\n%s", m.prMarks, strip2(m.View()))
 	}
 	m = filter(m, "gadget")

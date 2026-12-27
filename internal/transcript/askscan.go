@@ -106,7 +106,7 @@ func readAsksWhole(path string) (AskScan, error) {
 }
 
 func readClaudeAsks(r io.Reader, path string, from int64) (AskScan, error) {
-	conv := &Conversation{SessionID: askSessionID(path), FilePath: path}
+	conv := &Conversation{SessionID: fileSessionID(path), FilePath: path}
 	s := AskScan{Conv: conv, Around: map[int]AskAround{}, Resume: from}
 	br := bigReaders.Get().(*bufio.Reader)
 	br.Reset(r)
@@ -212,9 +212,8 @@ func setCwd(conv *Conversation) {
 	}
 }
 
-// askSessionID is the session a transcript's questions were asked in: its
-// file's id, or for a subagent's, the session it belongs to.
-func askSessionID(path string) string {
+// fileSessionID is the session that owns the file, including a subagent's.
+func fileSessionID(path string) string {
 	if i := strings.Index(filepath.ToSlash(path), "/subagents/"); i >= 0 {
 		return filepath.Base(path[:i])
 	}

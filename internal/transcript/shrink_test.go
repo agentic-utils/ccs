@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -31,7 +32,7 @@ func read(path string) string {
 func TestShrinkKeepsTheOriginalAndPutsItBack(t *testing.T) {
 	conv, _ := binFixture(t)
 	body := fat(t, conv)
-	e, err := ShrinkConversation(conv, time.Now())
+	e, err := ShrinkConversation(conv, time.Now, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,11 +47,11 @@ func TestShrinkKeepsTheOriginalAndPutsItBack(t *testing.T) {
 		t.Fatalf("the original is in the bin: %+v", in)
 	}
 	var out bytes.Buffer
-	RunBin(nil, strings.NewReader(""), &out, &out, time.Now())
+	RunBin(nil, strings.NewReader(""), &out, &out, time.Now(), nil)
 	if !strings.Contains(out.String(), "original from before it was shrunk") {
 		t.Errorf("ccs bin says which it is: %q", out.String())
 	}
-	if err := in[0].Restore(); err != nil {
+	if err := in[0].Restore(nil); err != nil {
 		t.Fatal(err)
 	}
 	if read(conv.FilePath) != body || has(e.Dir) {
@@ -61,21 +62,21 @@ func TestShrinkKeepsTheOriginalAndPutsItBack(t *testing.T) {
 func TestUnshrinkRefusedOnceUsedSince(t *testing.T) {
 	conv, _ := binFixture(t)
 	fat(t, conv)
-	e, err := ShrinkConversation(conv, time.Now())
+	e, err := ShrinkConversation(conv, time.Now, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	f, _ := os.OpenFile(conv.FilePath, os.O_APPEND|os.O_WRONLY, 0)
 	f.WriteString(`{"type":"user","message":{"content":"later"}}` + "\n")
 	f.Close()
-	if err := e.Restore(); err == nil || !strings.Contains(err.Error(), "used since") {
+	if err := e.Restore(nil); err == nil || !strings.Contains(err.Error(), "used since") {
 		t.Errorf("what was said since would be lost: %v", err)
 	}
 	if !strings.Contains(read(conv.FilePath), "later") {
 		t.Error("it was lost")
 	}
 	os.Remove(conv.FilePath)
-	if err := e.Restore(); err == nil {
+	if err := e.Restore(nil); err == nil {
 		t.Error("nor does it bring back a conversation that has gone")
 	}
 }
@@ -84,7 +85,7 @@ func TestShrinkLeavesAloneWhatItCantShrink(t *testing.T) {
 	conv, _ := binFixture(t)
 	os.WriteFile(conv.FilePath, []byte(`{"type":"user","message":{"content":"keep"}}`+"\n"), 0o600)
 	before, _ := os.Stat(conv.FilePath)
-	if _, err := ShrinkConversation(conv, time.Now()); !errors.Is(err, ErrNothingToShrink) {
+	if _, err := ShrinkConversation(conv, time.Now, nil); !errors.Is(err, ErrNothingToShrink) {
 		t.Errorf("nothing to drop: %v", err)
 	}
 	after, _ := os.Stat(conv.FilePath)
@@ -100,11 +101,11 @@ func TestShrinkLeavesAloneWhatItCantShrink(t *testing.T) {
 func TestShrinkGivesUpWhenItIsWrittenTo(t *testing.T) {
 	conv, _ := binFixture(t)
 	body := fat(t, conv)
-	_, err := pruneFile(conv.FilePath, true, PruneOpts{DropSnapshots: true}, func(pruneStats, os.FileInfo) error {
+	_, err := pruneFile(conv.FilePath, true, PruneOpts{DropSnapshots: true}, func(pruneStats, os.FileInfo) (func() error, error) {
 		f, _ := os.OpenFile(conv.FilePath, os.O_APPEND|os.O_WRONLY, 0)
 		defer f.Close()
 		_, err := f.WriteString("late\n")
-		return err
+		return nil, err
 	})
 	if err == nil || read(conv.FilePath) != body+"late\n" || has(conv.FilePath+".pruned") {
 		t.Errorf("%v, now %d bytes", err, len(read(conv.FilePath)))
@@ -119,7 +120,7 @@ func TestSweepKeepsOriginalsForDaysAndToASize(t *testing.T) {
 	shrink := func(at time.Time) {
 		t.Helper()
 		fat(t, conv)
-		if _, err := ShrinkConversation(conv, at); err != nil {
+		if _, err := ShrinkConversation(conv, func() time.Time { return at }, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -141,9 +142,9 @@ func TestPruneKeepsAnotherWritersOutputSeparate(t *testing.T) {
 	conv, _ := binFixture(t)
 	body := fat(t, conv)
 	legacy := conv.FilePath + ".pruned"
-	_, err := pruneFile(conv.FilePath, true, PruneOpts{DropSnapshots: true}, func(pruneStats, os.FileInfo) error {
+	_, err := pruneFile(conv.FilePath, true, PruneOpts{DropSnapshots: true}, func(pruneStats, os.FileInfo) (func() error, error) {
 		// A second writer starts its own output before the first replaces the file.
-		return os.WriteFile(legacy, nil, 0600)
+		return nil, os.WriteFile(legacy, nil, 0600)
 	})
 	if err != nil || read(conv.FilePath) != strings.SplitN(body, "\n", 2)[0]+"\n" || !has(legacy) {
 		t.Errorf("shared output replaced the dialogue or was removed, err %v, got %q", err, read(conv.FilePath))
@@ -154,12 +155,12 @@ func TestPruneRefusesAnEditOfTheSameSize(t *testing.T) {
 	conv, _ := binFixture(t)
 	body := fat(t, conv)
 	changed := strings.Replace(body, "keep", "edit", 1)
-	_, err := pruneFile(conv.FilePath, true, PruneOpts{DropSnapshots: true}, func(pruneStats, os.FileInfo) error {
+	_, err := pruneFile(conv.FilePath, true, PruneOpts{DropSnapshots: true}, func(pruneStats, os.FileInfo) (func() error, error) {
 		if err := os.WriteFile(conv.FilePath, []byte(changed), 0600); err != nil {
-			return err
+			return nil, err
 		}
 		future := time.Now().Add(time.Minute)
-		return os.Chtimes(conv.FilePath, future, future)
+		return nil, os.Chtimes(conv.FilePath, future, future)
 	})
 	if err == nil || read(conv.FilePath) != changed {
 		t.Errorf("overwrote a concurrent edit: %v", err)
@@ -212,7 +213,7 @@ func TestConcurrentShrinkKeepsOneRestorableOriginal(t *testing.T) {
 	for i := range writers {
 		go func() {
 			<-start
-			_, err := ShrinkConversation(conv, now.Add(time.Duration(i)))
+			_, err := ShrinkConversation(conv, func() time.Time { return now.Add(time.Duration(i)) }, nil)
 			results <- err
 		}()
 	}
@@ -230,7 +231,178 @@ func TestConcurrentShrinkKeepsOneRestorableOriginal(t *testing.T) {
 	if err != nil || len(entries) != 1 || successes != 1 || !strings.Contains(read(conv.FilePath), "keep") {
 		t.Fatalf("originals %d, successes %d, err %v", len(entries), successes, err)
 	}
-	if err := entries[0].Restore(); err != nil || read(conv.FilePath) != body {
+	if err := entries[0].Restore(nil); err != nil || read(conv.FilePath) != body {
 		t.Fatalf("did not restore intact original: %v", err)
+	}
+}
+
+func TestSweepDoesNotDeleteOnlyRemainingOriginal(t *testing.T) {
+	a, _ := binFixture(t)
+	oldMax := OriginalsMax
+	OriginalsMax = 10
+	t.Cleanup(func() { OriginalsMax = oldMax })
+	now := time.Now()
+	fat(t, a)
+	first, err := ShrinkConversation(a, func() time.Time { return now.Add(-time.Minute) }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := a
+	b.FilePath, b.SessionID = filepath.Join(filepath.Dir(a.FilePath), "s2.jsonl"), "s2"
+	fat(t, b)
+	last, err := ShrinkConversation(b, func() time.Time { return now }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// If the sweep releases the lock between listing and deciding what
+	// to erase, restore the newest entry in that gap.
+	originalDir := BinDir
+	calls := 0
+	BinDir = func() string {
+		calls++
+		if calls == 2 {
+			if err := last.Restore(nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return originalDir()
+	}
+	SweepBin(now)
+	BinDir = originalDir
+	if !has(last.Dir) && !has(first.Dir) {
+		t.Error("stale rotation discarded the only remaining original")
+	}
+	if calls != 1 {
+		t.Errorf("sweep acquired %d snapshots", calls)
+	}
+}
+
+func TestPruneLeavesStaleSourceOutOfBin(t *testing.T) {
+	conv, _ := binFixture(t)
+	body := fat(t, conv)
+	original, err := os.Open(conv.FilePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer original.Close()
+	was, _ := original.Stat()
+	fat(t, conv) // same bytes, a newly selected file
+	tmp := conv.FilePath + ".tmp"
+	if err := os.WriteFile(tmp, []byte("smaller"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	offered := false
+	err = swapIn(was, pruneStats{BytesIn: int64(len(body))}, tmp, conv.FilePath, func(pruneStats, os.FileInfo) (func() error, error) { offered = true; return nil, nil }, nil)
+	if err == nil || offered || read(conv.FilePath) != body {
+		t.Errorf("stale replacement reached backup: %v, err=%v", offered, err)
+	}
+}
+
+func TestPruneReportsOnlyRealSavings(t *testing.T) {
+	conv, _ := binFixture(t)
+	// JSON escaping costs more than removing this field saves.
+	line := `{"type":"user","message":{"content":"<<<<<<<<<<"},"toolUseResult":"ok"}` + "\n"
+	if err := os.WriteFile(conv.FilePath, []byte(line), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.Stat(conv.FilePath)
+	for _, write := range []bool{false, true} {
+		st, err := PruneFile(conv.FilePath, write, PruneOpts{StripToolResults: true})
+		after, _ := os.Stat(conv.FilePath)
+		if err != nil || st.BytesOut != int64(len(line)) || st.BytesIn != st.BytesOut || !os.SameFile(before, after) || read(conv.FilePath) != line {
+			t.Errorf("apply=%v: no change, got %+v, %v", write, st, err)
+		}
+	}
+}
+
+func TestFailedShrinkRollsBackBeforeUnlock(t *testing.T) {
+	conv, _ := binFixture(t)
+	body := fat(t, conv)
+	fail := errors.New("writer opened")
+	now := time.Now()
+	inside := func() {
+		lock, err := os.OpenFile(filepath.Join(BinDir(), ".lock"), os.O_RDWR, 0600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lock.Close()
+		if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); !errors.Is(err, syscall.EWOULDBLOCK) {
+			t.Fatalf("no lock: %v", err)
+		}
+	}
+	// The clock is read once this writer has the lock. The new entry
+	// exists at the last check and must be removed if the check fails.
+	e, err := ShrinkConversation(conv, func() time.Time { inside(); return now }, func(id string) error {
+		inside()
+		entries, err := Bin()
+		if err != nil || len(entries) != 1 || !entries[0].Deleted.Equal(now) || id != conv.SessionID {
+			t.Fatalf("check ran at wrong time %q %v %v", id, entries, err)
+		}
+		return fail
+	})
+	if !errors.Is(err, fail) || e.Dir != "" || read(conv.FilePath) != body {
+		t.Fatalf("refusal: %+v, %v", e, err)
+	}
+	if entries, err := Bin(); err != nil || len(entries) != 0 {
+		t.Errorf("failed backup still visible: %v, %v", entries, err)
+	}
+	rolledBack := false
+	_, err = pruneFile(conv.FilePath, true, PruneOpts{DropSnapshots: true}, func(pruneStats, os.FileInfo) (func() error, error) {
+		return func() error { inside(); rolledBack = true; return nil }, fail
+	})
+	if !errors.Is(err, fail) || !rolledBack {
+		t.Fatalf("partial backup: rolled back %v, err %v", rolledBack, err)
+	}
+}
+
+func TestPruneChecksSubagentWriterOnlyForReplacement(t *testing.T) {
+	conv, root := binFixture(t)
+	conv.FilePath = filepath.Join(root, "-a", conv.SessionID, "subagents", "x.jsonl")
+	body := fat(t, conv)
+	calls := 0
+	held := errors.New("still open")
+	opts := PruneOpts{DropSnapshots: true, CheckClosed: func(id string) error {
+		calls++
+		if id != conv.SessionID {
+			t.Errorf("checked %q, want %q", id, conv.SessionID)
+		}
+		return held
+	}}
+	if _, err := PruneFile(conv.FilePath, false, opts); err != nil || calls != 0 {
+		t.Fatal("dry run checked for a writer")
+	}
+	if _, err := PruneFile(conv.FilePath, true, opts); !errors.Is(err, held) || calls != 1 || read(conv.FilePath) != body {
+		t.Fatalf("refusal %v, checks %d", err, calls)
+	}
+	opts.DropSnapshots = false
+	if _, err := PruneFile(conv.FilePath, true, opts); err != nil || calls != 1 {
+		t.Fatal("checked for a writer without a change")
+	}
+}
+
+func TestRunBinRechecksBeforeReplacement(t *testing.T) {
+	conv, _ := binFixture(t)
+	body := fat(t, conv)
+	e, err := ShrinkConversation(conv, time.Now, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	guard := func(id string) error {
+		if id != conv.SessionID {
+			t.Fatalf("guard called with %q", id)
+		}
+		return errors.New("still open")
+	}
+	run := func() int {
+		out.Reset()
+		return RunBin([]string{"restore", conv.SessionID}, strings.NewReader(""), &out, &out, time.Now(), guard)
+	}
+	if run() != 1 || !strings.Contains(out.String(), "still open") || read(conv.FilePath) == body || !has(e.Dir) {
+		t.Fatalf("failed restore lost the entry: %s", out.String())
+	}
+	guard = func(string) error { return nil }
+	if run() != 0 || read(conv.FilePath) != body || has(e.Dir) {
+		t.Fatalf("couldn't retry: %s", out.String())
 	}
 }

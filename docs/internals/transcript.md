@@ -161,7 +161,9 @@ When a rollout grows, `parseCodexWithInputs` checks the entire previous byte pre
 - `pruneFile` streams to its own temporary file and holds the bin lock during backup and replacement. It checks the original file, size and modification time before the swap and preserves the timestamp so an older copy stays older.
 - `shrink.go`: `ShrinkConversation` keeps a pruned transcript's original in the bin as a second link to the same file, so nothing is copied. Kept `OriginalKeep` (3 days), at most `OriginalsMax` (2GB) in all but always the latest.
 - Such an entry has `Shrunk`, the size and time of the file that took its place; it goes back only while that file is unchanged, or what was said since would be lost.
-- `pruneFile` refuses to swap the shrunk file in when the original was written to while it was read.
+- Shrink, prune and restoring an original check for an open or starting writer immediately before replacing the file. A subagent's file belongs to the parent session. An unavailable process list stops the replacement. Dry runs and unchanged files need no process lookup.
+- Shrinking dates each backup under the bin lock and removes it under that lock if the swap fails. A sweep takes the same lock for both the retention decision and deletion, so a concurrent restore cannot change which original is newest.
+- Pruning reports zero savings if re-encoding would make the file larger.
 - `bin_cli.go`: `ccs bin`.
 
 ## ccs prune

@@ -505,11 +505,11 @@ func Main(v string) {
 	}
 
 	if len(args) > 0 && args[0] == "prune" {
-		transcript.RunPrune(args[1:])
+		transcript.RunPrune(args[1:], sessions.CheckTranscriptClosed)
 		return
 	}
 	if len(args) > 0 && args[0] == "bin" {
-		os.Exit(transcript.RunBin(args[1:], os.Stdin, os.Stdout, os.Stderr, time.Now()))
+		os.Exit(transcript.RunBin(args[1:], os.Stdin, os.Stdout, os.Stderr, time.Now(), sessions.CheckTranscriptClosed))
 	}
 	if len(args) > 0 && args[0] == "launch" {
 		os.Exit(sessions.RunLaunch(args[1:], os.Stdout, os.Stderr))

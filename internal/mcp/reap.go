@@ -34,6 +34,7 @@ type reapContext struct {
 	inputs         *sessions.CodexInputScan
 	inbox          func() (msgStore, error)
 	parentIDs      map[string]string
+	parents        sessions.ParentsFile
 	delays         reapDelays
 	delayErr       error
 	runningKids    map[string]int  // parent name to its running children
@@ -81,8 +82,9 @@ func newReapContext(rows []TriageRow) reapContext {
 			}
 		}
 	}
-	c.hadKids = hadKids(names)
-	c.branched = branchedIDs()
+	c.parents = sessions.LoadParents()
+	c.hadKids = hadKidsFrom(c.parents, names)
+	c.branched = branchedIDs(c.parents)
 	c.teammates = teammateProcs()
 	c.orchID, c.orchName = reportTopID()
 	return c
@@ -91,8 +93,11 @@ func newReapContext(rows []TriageRow) reapContext {
 // hadKids is every parent name and id with a launch-parents record, by the
 // name each has now (running: the running sessions' names by id).
 func hadKids(running map[string]string) map[string]bool {
+	return hadKidsFrom(sessions.LoadParents(), running)
+}
+
+func hadKidsFrom(f sessions.ParentsFile, running map[string]string) map[string]bool {
 	out := map[string]bool{}
-	f := sessions.LoadParents()
 	parentNow := f.ParentNow(running)
 	for _, p := range f.Parents {
 		if name, _ := parentNow(p); name != "" {
@@ -106,9 +111,9 @@ func hadKids(running map[string]string) map[string]bool {
 }
 
 // branchedIDs is each session with a sessions.SourceBranch record.
-func branchedIDs() map[string]bool {
+func branchedIDs(f sessions.ParentsFile) map[string]bool {
 	out := map[string]bool{}
-	for _, p := range sessions.LoadParents().Parents {
+	for _, p := range f.Parents {
 		if p.Source == sessions.SourceBranch {
 			out[p.ChildID] = true
 		}
@@ -235,6 +240,17 @@ func reapStartBlock(r TriageRow, c reapContext, after time.Duration) string {
 	}
 	if c.busyCodex[r.Parent] {
 		return "its Codex parent is not yet available for a handover"
+	}
+	// Triage can still show a recorded parent by name while it is
+	// offline. A same-named replacement cannot receive its handover.
+	if r.Kind == transcript.KindCodex {
+		p, ok := c.parents.RecordFor(r.Name, r.Session)
+		if !ok || p.ParentID == "" || p.ParentID == r.Session || p.ChildID != "" && p.ChildID != r.Session {
+			return "cannot verify the recorded parent for the Codex handover"
+		}
+		if c.parentIDs[r.Parent] != p.ParentID {
+			return "its recorded parent is unavailable or ambiguous"
+		}
 	}
 	if why := c.handoverDelay(r); why != "" {
 		return why
@@ -434,7 +450,7 @@ func reapIdle(rows []TriageRow, after time.Duration, now time.Time) []string {
 				text, err = closeFn(r.Name, r.Session, why)
 			}
 			if persist {
-				backoff := err != nil && !errors.Is(err, errInboxBeforeNotice)
+				backoff := err != nil && !errors.Is(err, errDeferredBeforeNotice)
 				if saveErr := attempt.finish(r.Session, backoff, time.Now()); saveErr != nil {
 					state.LogActivity("reap %s: could not update handover attempt: %v", r.Name, saveErr)
 				}

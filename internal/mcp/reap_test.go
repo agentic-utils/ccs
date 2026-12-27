@@ -542,6 +542,7 @@ func TestReapChecksInboxBeforeReservation(t *testing.T) {
 			parent := TriageRow{Name: "lead", Session: "codex-lead", Kind: "codex", Status: "idle", Bucket: BucketIdle}
 			rows := []TriageRow{child, parent}
 			msgTest(t, sessions.Caller{ID: child.Session, Name: child.Name, Kind: kind}, nil)
+			stubReapParents(t, parent, child)
 			if err := withMessages(func(s *msgStore) bool {
 				s.Messages = []storedMsg{{ID: "m-new", At: now, To: msgParty{ID: child.Session, Kind: kind}, Text: "keep this task"}}
 				return true
@@ -593,6 +594,7 @@ func TestReapWaitsForCodexParentQueue(t *testing.T) {
 	for _, kind := range []string{"claude", "codex"} {
 		r := child
 		r.Kind, r.Status, r.PID = kind, "idle", 123
+		stubReapParents(t, lead, r)
 		c := newReapContext([]TriageRow{r, lead})
 		if why := reapStartBlock(r, c, DefaultReapAfter); !strings.Contains(why, "Codex parent") || !strings.Contains(why, "queue") {
 			t.Errorf("did not explain why %s waits: %q", kind, why)
@@ -601,6 +603,9 @@ func TestReapWaitsForCodexParentQueue(t *testing.T) {
 			t.Errorf("held final check: %s", why)
 		}
 		r.Parent = "other"
+		other := TriageRow{Name: r.Parent, Session: "id-other", Kind: "claude"}
+		stubReapParents(t, other, r)
+		c = newReapContext([]TriageRow{r, lead, other})
 		if why := reapStartBlock(r, c, DefaultReapAfter); why != "" {
 			t.Errorf("blocked unrelated parent: %q", why)
 		}
@@ -648,5 +653,81 @@ func TestReapNeedsOneCodexParentID(t *testing.T) {
 				t.Error("ambiguous parent name", kind)
 			}
 		}
+	}
+}
+
+func stubReapParents(t *testing.T, parent TriageRow, children ...TriageRow) {
+	t.Helper()
+	old := sessions.ParentsPath
+	dir := t.TempDir()
+	sessions.ParentsPath = func() string { return filepath.Join(dir, "parents.json") }
+	t.Cleanup(func() { sessions.ParentsPath = old })
+	f := sessions.ParentsFile{Parents: map[string]sessions.ParentRec{}}
+	for _, r := range children {
+		f.Parents[r.Name] = sessions.ParentRec{Child: r.Name, ChildID: r.Session, Parent: parent.Name, ParentID: parent.Session, ParentKind: parent.Kind}
+	}
+	data, err := json.Marshal(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(sessions.ParentsPath(), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReapWaitsForRecordedParent(t *testing.T) {
+	for _, kind := range []string{"claude", "codex"} {
+		t.Run(kind, func(t *testing.T) {
+			stubReap(t)
+			old := transcript.CodexHome
+			dir := t.TempDir()
+			transcript.CodexHome = func() string { return dir }
+			t.Cleanup(func() { transcript.CodexHome = old; os.Remove(github.PREventsPath()) })
+			child := idleRow("sprout")
+			child.Kind, child.PID, child.Status = "codex", 101, "idle"
+			child.Session = "11111111-1111-1111-1111-111111111111"
+			path := filepath.Join(dir, "sessions", "2026", "01", "01", "rollout-example-"+child.Session+".jsonl")
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("{}\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			oldLive, oldTTY, oldQueue := liveSessions, proc.TTYOf, sessions.CodexQueue
+			t.Cleanup(func() { liveSessions, proc.TTYOf, sessions.CodexQueue = oldLive, oldTTY, oldQueue })
+			proc.TTYOf = func(int) string { return "test" }
+			liveSessions = func() map[string]sessions.LiveSession {
+				return map[string]sessions.LiveSession{child.Session: {PID: child.PID, Start: "earlier", Codex: true, Stat: sessions.SessionStat{Status: "idle", Since: time.Now().Add(-time.Hour)}}}
+			}
+			sessions.CodexQueue = func(string, string) error {
+				t.Error("handed over to a missing parent")
+				return errors.New("unexpected notice")
+			}
+			lead := TriageRow{Name: child.Parent, Session: "id-parent", Kind: kind, Status: "idle"}
+			stubReapParents(t, lead, child)
+			other := lead
+			other.Session = "replacement"
+			now := time.Now()
+			for _, rows := range [][]TriageRow{{child}, {child, other}, {child, other, lead}} {
+				markReapable(rows, DefaultReapAfter)
+				if rows[0].Reapable == nil || *rows[0].Reapable || !strings.Contains(rows[0].ReapBlockedBy, "parent") {
+					t.Errorf("unexpected eligibility for %d rows: %q", len(rows), rows[0].ReapBlockedBy)
+				}
+				started := reapIdle(rows, DefaultReapAfter, now)
+				DrainReaps()
+				if len(started) != 0 {
+					t.Errorf("started with the wrong parent: %v", started)
+				}
+			}
+			rows := []TriageRow{child, lead}
+			c := newReapContext(rows)
+			c.now = now.Add(time.Minute)
+			if why := reapStartBlock(child, c, DefaultReapAfter); why != "" {
+				t.Errorf("returning parent held: %q", why)
+			}
+			if len(c.delays) != 0 {
+				t.Error("reserved an unsent handover")
+			}
+		})
 	}
 }

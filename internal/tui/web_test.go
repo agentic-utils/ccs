@@ -1386,10 +1386,13 @@ func TestWebReturnedDraft(t *testing.T) {
 }
 
 func TestWebBoxUpload(t *testing.T) {
-	m := chatModel(t)
+	m := moveTo(t, chatModel(t), "live")
 	m.chatInput.SetValue("!echo example")
 	ch := make(chan string, 1)
-	m.Update(webImageMsg{id: "live", path: filepath.Join(t.TempDir(), "x.png"), done: ch})
+	next, _ := m.Update(webImageMsg{id: "live", path: filepath.Join(t.TempDir(), "x.png"), done: ch})
+	if text := next.(model).chatInput.Value(); !strings.Contains(text, "!echo example [Image #1]") {
+		t.Errorf("upload replaced command: %q", text)
+	}
 	if got := <-ch; strings.HasPrefix(got, "!") || !strings.Contains(got, "[Image #1]") {
 		t.Errorf("command mistaken for upload error: %q", got)
 	}

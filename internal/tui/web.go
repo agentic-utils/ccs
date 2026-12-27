@@ -935,19 +935,17 @@ const webBusyNote = "something else in ccs has the keyboard (a popup, a prompt o
 // with a failure, so the message mustn't act.
 func webGaveUp(ctx context.Context) bool { return ctx != nil && ctx.Err() != nil }
 
-// webBoxRefusal says why session id's message box can't take a send or an
-// image from the page now, selecting it first if it isn't: it isn't
-// listed or running, its question is showing, or a popup, prompt or chord
-// has the keyboard (an Enter would answer that instead).
+// webBoxRefusal checks the box the page saw without changing selection.
+// A delayed request from a different tab can arrive after the user has
+// moved on. Only an explicit selection may switch the active draft.
 func (m *model) webBoxRefusal(id string) string {
 	if m.prScr != nil && (!m.needsSession() || id != m.selectedSession()) || !m.takesImages() {
 		return webBusyNote
 	}
 	if m.selectedSession() != id {
-		m.selectSession(id)
-		m.syncChatDraft()
+		return "the selected session changed, return to that session and try again"
 	}
-	if m.selectedSession() != id || !m.selectedLive() || m.questionWaiting() {
+	if !m.selectedLive() || m.questionWaiting() {
 		return "that session has no message box now (not running, or its question is showing)"
 	}
 	return ""

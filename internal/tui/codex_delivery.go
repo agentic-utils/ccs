@@ -20,7 +20,8 @@ type codexDelivery struct {
 	used             transcript.CodexInputUses
 	since, typedAt   time.Time
 	first            int
-	pid              int // process the message was addressed to
+	displayRead      time.Time // last parsed rollout checked for a typed suffix
+	pid              int       // process the message was addressed to
 	finished         bool
 	earlyInput       bool // an exact receipt arrived before the transport returned
 }
@@ -196,6 +197,7 @@ func (m *model) checkCodexDelivered(c transcript.Conversation) {
 			continue
 		}
 		d.first = len(c.Messages)
+		d.displayRead = c.ReadAt
 		kept = append(kept, d)
 	}
 	if len(kept) == len(q) {
@@ -218,12 +220,15 @@ func (m *model) checkCodexDelivered(c transcript.Conversation) {
 // for a typed suffix, or as a fallback when there are no raw records.
 func (d codexDelivery) matchDisplay(c transcript.Conversation, raw bool, rawUsed transcript.CodexInputUses, shownUsed map[int]bool, exactInputs map[string]bool) (found, joined bool) {
 	first := d.first
-	if first > len(c.Messages) {
+	// A freshly parsed rollout can replace the prefix without getting
+	// shorter, even at the same path. Recheck its display rows once.
+	// The raw mark and shared ledger below still gate every match.
+	if first > len(c.Messages) || raw && (c.ReadAt.IsZero() || c.ReadAt != d.displayRead) {
 		first = 0
 	}
 	for j := first; j < len(c.Messages); j++ {
 		msg := c.Messages[j]
-		if msg.Role != "user" || shownUsed[j] {
+		if msg.Role != "user" || shownUsed[j] || raw && len(msg.Text) <= len(d.wire) {
 			continue
 		}
 		at, err := time.Parse(time.RFC3339Nano, msg.Ts)

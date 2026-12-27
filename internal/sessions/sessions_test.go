@@ -32,6 +32,30 @@ func TestCodexQueueError(t *testing.T) {
 	}
 }
 
+func TestCodexQueueErrorFull(t *testing.T) {
+	const before = "Error: failed to queue session message: thread/queue/add failed: queue cannot contain more than "
+	const after = " submissions (code -32600)"
+	for _, n := range []string{"100", "12"} {
+		msg := before + n + after
+		for _, extra := range []string{"", "WARNING: private config path\n"} {
+			exit := &exec.ExitError{Stderr: []byte(extra + msg + "\n")}
+			err := codexQueueError(nil, fmt.Errorf("queue: %w", exit))
+			if err == nil || !strings.Contains(err.Error(), "Codex queue is full") || !strings.Contains(err.Error(), n) || strings.Contains(err.Error(), "private") || errors.Is(err, proc.ErrTimedOut) {
+				t.Errorf("missing safe refusal for limit %s: %v", n, err)
+			}
+			if err := codexQueueError(nil, errors.Join(proc.ErrTimedOut, exit)); !errors.Is(err, proc.ErrTimedOut) {
+				t.Errorf("uncertain delivery became refusal: %v", err)
+			}
+		}
+	}
+	for _, s := range []string{"private config", before + "private" + after, before + "0" + after, before + "099" + after, before + "100" + after + " private", "secret " + before + "100" + after, before + "100"} {
+		exit := &exec.ExitError{Stderr: []byte(s)}
+		if got := codexQueueError(nil, exit); got != exit {
+			t.Errorf("misreported stderr as %v", got)
+		}
+	}
+}
+
 func TestCodexExecArgs(t *testing.T) {
 	for _, c := range []struct {
 		cmd  []string

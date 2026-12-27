@@ -298,7 +298,7 @@ func TestRunCloseForceAndTodos(t *testing.T) {
 }
 
 func TestManualCodexQueue(t *testing.T) {
-	for _, mode := range []string{"ok", "long report", "user item", "failed", "changed", "force", "claude", "accepted", "wrong", "echo", "partial", "wrong marker", "stale marker", "missing", "missing required"} {
+	for _, mode := range []string{"ok", "long report", "user item", "failed", "changed", "force", "claude", "accepted", "wrong", "echo", "partial", "wrong marker", "stale marker", "missing", "missing required", "new child rollout", "child start", "second copy", "at signal"} {
 		t.Run(mode, func(t *testing.T) {
 			codexHomeFor(t)
 			codexRollout(t, "06-48-00", map[string]any{"id": cxMain}, time.Now())
@@ -329,10 +329,14 @@ func TestManualCodexQueue(t *testing.T) {
 			}
 			oldLive, oldPs, oldQueue := LiveCodexSessions, proc.PsAll, CodexQueue
 			t.Cleanup(func() { LiveCodexSessions, proc.PsAll, CodexQueue = oldLive, oldPs, oldQueue })
-			start := "first"
+			start, childStart := "first", "original"
+			var copies []int
 			LiveCodexSessions = func() map[string]LiveSession {
 				live := map[string]LiveSession{}
 				for k, v := range oldLive() {
+					if k == cxGuard {
+						v.Start, v.Copies = childStart, copies
+					}
 					live[k] = v
 				}
 				live[cxMain] = LiveSession{PID: 987654, Codex: true, Start: start}
@@ -365,8 +369,28 @@ func TestManualCodexQueue(t *testing.T) {
 				if mode == "failed" {
 					return errors.New("offline")
 				}
-				if mode == "changed" {
+				resume := func() {
+					codexRollout(t, "06-52-00", map[string]any{"id": id, "source": "cli", "timestamp": "2026-12-17T06:52:00Z"}, time.Now())
+					appendReceipt(t, id, "user_message", "new work")
+				}
+				switch mode {
+				case "changed":
 					start = "second"
+				case "new child rollout":
+					resume()
+				case "child start":
+					childStart = "resumed"
+				case "second copy":
+					copies = []int{9876543}
+				case "at signal":
+					oldTTY := proc.TTYOf
+					t.Cleanup(func() { proc.TTYOf = oldTTY })
+					proc.TTYOf = func(pid int) string {
+						if pid != 987654 {
+							resume()
+						}
+						return oldTTY(pid)
+					}
 				}
 				if mode != "accepted" {
 					kind := "user_message"
@@ -412,7 +436,7 @@ func TestManualCodexQueue(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), "missing assistant report") || *signals != 0 || len(sent) != 0 || len(h.moves) != 0 || len(openTodos(name, id)) != 1 || len(openTodos("guide", cxMain)) != 0 || LoadParents().Parents["helper"].ParentID != id {
 					t.Fatalf("unsafe close without report: %v %v", err, sent)
 				}
-			case "failed", "changed", "accepted", "wrong", "echo", "partial", "wrong marker", "stale marker":
+			case "failed", "changed", "accepted", "wrong", "echo", "partial", "wrong marker", "stale marker", "new child rollout", "child start", "second copy", "at signal":
 				if err == nil || *signals != 0 || len(h.moves) != 0 || len(openTodos(name, id)) != 1 || len(sent) != 1 || LoadParents().Parents["helper"].ParentID != id || len(openTodos("guide", cxMain)) != 0 {
 					t.Fatalf("unsafe close: %v %v", err, sent)
 				}

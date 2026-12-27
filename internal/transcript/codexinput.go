@@ -14,8 +14,16 @@ type codexInput struct {
 	digest [sha256.Size]byte
 }
 
-func (c *Conversation) noteCodexInput(kind, ts string, p *codexPayload, raw json.RawMessage) {
+// Codex can record each input as both a user_message event and a user
+// response item, in either order. Count the first record of each pair.
+// The balance per digest is positive for unmatched events and negative for
+// unmatched responses. Two records of the same kind are two inputs, even
+// in the same millisecond. A new turn starts with no unmatched records.
+type codexInputPairs map[[sha256.Size]byte]int
+
+func (pairs codexInputPairs) note(c *Conversation, kind, ts string, p *codexPayload, raw json.RawMessage) {
 	var text string
+	delta := 1
 	switch {
 	case kind == "event_msg" && p.Type == "user_message":
 		var event struct {
@@ -29,6 +37,7 @@ func (c *Conversation) noteCodexInput(kind, ts string, p *codexPayload, raw json
 		text = event.Message
 	case kind == "response_item" && p.Type == "message" && p.Role == "user" && len(p.Content) == 1 && p.Content[0].Type == "input_text":
 		text = p.Content[0].Text
+		delta = -1
 	default:
 		return
 	}
@@ -36,7 +45,12 @@ func (c *Conversation) noteCodexInput(kind, ts string, p *codexPayload, raw json
 		return
 	}
 	if at, err := time.Parse(time.RFC3339Nano, ts); err == nil {
-		c.codexInputs = append(c.codexInputs, codexInput{at, sha256.Sum256([]byte(text))})
+		digest := sha256.Sum256([]byte(text))
+		balance := pairs[digest]
+		pairs[digest] = balance + delta
+		if balance*delta >= 0 {
+			c.codexInputs = append(c.codexInputs, codexInput{at, digest})
+		}
 	}
 }
 

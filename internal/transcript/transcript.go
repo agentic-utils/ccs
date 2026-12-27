@@ -2392,6 +2392,7 @@ func parseCodexUncached(path string, info os.FileInfo) (*Conversation, error) {
 	var meta codexMeta
 	var previous *codexUsage
 	asks := codexAsks{} // codexasks.go: question calls by id
+	inputs := codexInputPairs{}
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 1<<20), 64<<20)
 	m := markOf(conv)
@@ -2421,7 +2422,7 @@ func parseCodexUncached(path string, info os.FileInfo) (*Conversation, error) {
 				conv.recordLimits(ts, &p)
 			}
 		}
-		conv.noteCodexInput(rec.Type, ts, &p, rec.Payload)
+		inputs.note(conv, rec.Type, ts, &p, rec.Payload)
 		switch {
 		case rec.Type == "session_meta":
 			if conv.SessionID != "" { // a fork or resume carries its parent's meta too
@@ -2496,6 +2497,7 @@ func parseCodexUncached(path string, info os.FileInfo) (*Conversation, error) {
 				conv.Unpriced = true
 			}
 		case rec.Type == "event_msg" && (p.Type == "task_started" || p.Type == "task_complete" || p.Type == "turn_aborted"):
+			clear(inputs)
 			conv.CodexBusy = p.Type == "task_started"
 			if p.Type == "task_complete" {
 				noteTurnEnd(conv, p.DurationMs, ts)

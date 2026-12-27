@@ -2691,6 +2691,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		m.searchAfterOpen(!msg.gone && msg.found)
+		if h, ok := m.heldPrompt[msg.handbackSession]; ok && msg.handbackPrompt != "" && h.ID == msg.handbackPrompt {
+			return m, m.answerHeldCmd(h, m.sessionName(transcript.Conversation{SessionID: msg.handbackSession}), "mac", nil, nil, nil)
+		}
 		return m, nil
 
 	case liveTickMsg:
@@ -3698,7 +3701,17 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// agy shows a question only once ccs lets it go, so going to its
 			// tab sends a held one back there to be answered.
 			if h, ok := m.heldPrompt[conv.SessionID]; ok && (h.Agent == transcript.KindAgy || h.Agent == transcript.KindCodex) {
-				return m, tea.Batch(m.answerHeldCmd(h, m.sessionName(conv), "mac", nil, nil, nil), open)
+				if open == nil {
+					return m, nil
+				}
+				return m, func() tea.Msg {
+					result := open()
+					if focus, ok := result.(focusDoneMsg); ok && focus.found && !focus.gone && !focus.starting {
+						focus.handbackSession, focus.handbackPrompt = conv.SessionID, h.ID
+						return focus
+					}
+					return result
+				}
 			}
 			return m, open
 		}

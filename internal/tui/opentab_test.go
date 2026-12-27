@@ -105,3 +105,24 @@ func TestOpenTabResumesAndIsListed(t *testing.T) {
 		t.Error("the ^X hint row lists O")
 	}
 }
+
+func TestHeldTabFocus(t *testing.T) {
+	for _, agent := range []string{transcript.KindAgy, transcript.KindCodex} {
+		for _, found := range []bool{false, true} {
+			h := colour()
+			h.Agent = agent
+			m, calls, _ := menuPane(t, h)
+			stubTab(t, map[string]int{"live": 42})
+			focusPID = func(int, bool) bool { return found }
+			m, cmd := chord(m, "o")
+			if m.menuFor(m.heldPrompt["live"]).sent {
+				t.Fatal("released before focus")
+			}
+			res, next := m.Update(cmd())
+			m = run(res.(model), next)
+			if (len(*calls) == 1) != found {
+				t.Fatalf("%s focus %v: %v", agent, found, *calls)
+			}
+		}
+	}
+}

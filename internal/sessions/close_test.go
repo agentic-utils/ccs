@@ -64,8 +64,12 @@ func newGracefulFixture(t *testing.T) *gracefulFixture {
 			t.Fatal(err)
 		}
 		defer f.Close()
-		fmt.Fprintf(f, `{"type":%q,"sessionId":%q,"cwd":"/code/app","timestamp":%q,"message":{"role":%q,"content":[{"type":"text","text":%q}]}}`+"\n",
-			role, g.id, time.Now().UTC().Format(time.RFC3339), role, text)
+		stop := ""
+		if role == "assistant" {
+			stop = `"stop_reason":"end_turn",`
+		}
+		fmt.Fprintf(f, `{"type":%q,"sessionId":%q,"cwd":"/code/app","timestamp":%q,"message":{"role":%q,%s"content":[{"type":"text","text":%q}]}}`+"\n",
+			role, g.id, time.Now().UTC().Format(time.RFC3339), role, stop, text)
 	}
 	g.say("user", "do the thing")
 	g.say("assistant", "Working on it.")

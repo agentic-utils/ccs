@@ -474,6 +474,7 @@ type (
 		reply                       chan *webSnap
 	}
 	webKeyMsg struct {
+		ctx    context.Context // acknowledged requests only
 		reader string
 		done   chan bool
 		after  string
@@ -1369,7 +1370,12 @@ func (s *webServer) postKey(w http.ResponseWriter, r *http.Request) {
 			send(msg)
 		} else {
 			msg.done = make(chan bool, 1)
-			accepted, err := webAsk(r.Context(), msg, msg.done)
+			// Dispatch can be waiting on the TUI even after the
+			// page received a timeout. Retire this key with its reply.
+			ctx, cancel := context.WithTimeout(r.Context(), webSnapWait)
+			msg.ctx = ctx
+			accepted, err := webAsk(ctx, msg, msg.done)
+			cancel()
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusServiceUnavailable)
 				return

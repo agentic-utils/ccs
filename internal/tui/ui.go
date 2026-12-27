@@ -2115,6 +2115,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		w.reply <- m.webSnapshot(w)
 		return m, nil
 	case webKeyMsg: // a key pressed on the web UI is that key, pressed here
+		if webGaveUp(w.ctx) {
+			return m, nil
+		}
 		if w.after == "draft" {
 			ok := w.key.Type == tea.KeyEsc && w.focus != "" && w.focus == m.webFocus() && m.questionWaiting() && m.takesImages()
 			if w.done != nil {

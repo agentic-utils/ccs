@@ -10,7 +10,7 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 
 function page() {
   const timers = new Set(), requests = [], elements = {};
-  let stream;
+  let stream, reloads = 0;
   class Element {
     style = {};
     dataset = {};
@@ -31,7 +31,9 @@ function page() {
     getBoundingClientRect() { return {left:0, top:0, width:160, height:40}; }
     querySelector() { return null; }
     querySelectorAll() { return []; }
-    appendChild() {}
+    children = [];
+    appendChild(el) { this.children.push(el); return el; }
+    showModal() { this.open = true; }
     replaceChildren() {}
     remove() {}
     removeAttribute() {}
@@ -44,7 +46,7 @@ function page() {
     createElement: () => new Element(), createDocumentFragment: () => new Element()
   });
   vm.runInNewContext(app, {
-    document, window:new Element(), Event, TextEncoder,
+    document, window:new Element(), Event, TextEncoder, location:{reload(){ reloads++; }},
     crypto:{randomUUID: () => "synthetic-reader", subtle:{
       async digest(name, bytes) {
         assert.equal(name, "SHA-256");
@@ -62,10 +64,14 @@ function page() {
   }, {filename:"app.js"});
   const {box, err} = elements;
   return {
-    box, err, requests,
+    updated() { stream.onmessage({data:JSON.stringify({reload:"new"})}); },
+    reloads: () => reloads,
+    recovery: () => elements.recovery,
+    copies: () => (elements.recovered?.children || []).map(row => [row.textContent, row.children[0].value]),
+    box, err, requests, form:elements.boxform, focused: () => document.activeElement === box,
     drop(...files) { document.fire("drop", {dataTransfer:{types:["Files"], files}}); },
-    show(sel, boxText, boxFocus = true) {
-      const data = {sel, boxText, box:true, boxFocus, rows:[], focus:"list:"+sel};
+    show(sel, boxText, boxFocus = true, extra = {}) {
+      const data = {sel, boxText, box:true, boxFocus, rows:[], focus:"list:"+sel,...extra};
       stream.onmessage({data:JSON.stringify(data)});
     },
     edit(text) { box.focus(); box.value = text; box.fire("input"); },
@@ -377,4 +383,136 @@ test("a double-click opens just the selected row, never a link or a plain Enter"
   p.key("Enter");
   await settle();
   assert.equal(p.requests[1].body.activate, undefined);
+});
+
+test("a task filter owns typing and Escape while preserving the hidden chat draft", async () => {
+ const p=page();
+ p.show("A","draft");
+ p.box.focus();
+ p.show("A","draft",true,{modal:["Blocked"],focus:"list:blocked"});
+ assert.equal(p.focused(), false);
+ assert.equal(p.form.hidden, true);
+ p.key("r");
+ p.key("Enter");
+ await settle();
+ assert.deepEqual(p.requests[0].body.keys,["r"]);
+ p.requests[0].resolve(new Response(null,{status:204}));
+ await settle();
+ assert.deepEqual(p.requests[1].body.keys,["enter"]);
+ p.requests[1].resolve(new Response(null,{status:204}));
+ await settle();
+ p.key("Escape");
+ await settle();
+ assert.deepEqual(p.requests[2].body.keys,["esc"]);
+ p.requests[2].resolve(new Response(null,{status:204}));
+ p.show("A","draft");
+ assert.equal(p.box.value,"draft");
+ assert.equal(p.focused(),true);
+ assert.equal(p.form.hidden,false);
+ assert.ok(p.requests.every(r=>r.path.startsWith("/key?")));
+});
+
+test("a failed hidden draft does not trap the user inside lists", async () => {
+ const p=page();
+ p.show("A","base");
+ p.edit("new draft");
+ p.tick();
+ await settle();
+ p.requests[0].resolve(new Response("conflict",{status:422}));
+ await settle();
+ p.show("A","other",true,{modal:["Todo"],focus:"list:filter"});
+ p.key("Escape");
+ await settle();
+ assert.deepEqual(p.requests[1]?.body.keys,["esc"]);
+ p.requests[1].resolve(new Response(null,{status:204}));
+ p.show("A","other");
+ assert.equal(p.box.value,"new draft");
+ assert.equal(p.focused(),true);
+});
+
+test("Enter while opening the task list cannot submit chat",async()=>{
+ const p=page();
+ p.show("A","draft");
+ p.box.focus();
+ p.box.fire("keydown",{key:"o",ctrlKey:true});
+ p.enter();
+ await settle();
+ assert.equal(p.requests.length,1);
+ assert.deepEqual(p.requests[0].body.keys,["ctrl+o"]);
+ p.requests[0].resolve(new Response("stale",{status:422}));
+ await settle();
+ assert.equal(p.box.value,"draft");
+ assert.equal(p.focused(),true);
+ p.enter();
+ await settle();
+ assert.equal(p.requests[1].path,"/send");
+});
+
+test("a popup changing session never restores focus to another box",()=>{
+ const p=page();
+ p.show("A","draft");
+ p.box.focus();
+ p.show("A","draft",true,{modal:["Todo"]});
+ p.show("B","other");
+ assert.equal(p.focused(),false);
+ assert.equal(p.box.value,"other");
+});
+
+test("an update offers a copy of parked and current edits before reloading", async () => {
+  const p = page();
+  p.show("A", "old");
+  p.edit("before <a> & after");
+  p.show("B", "");
+  p.edit("B text");
+  p.updated();
+  assert.equal(p.reloads(), 0);
+  assert.equal(p.recovery().open, true);
+  assert.deepEqual(p.copies(), [["A", "before <a> & after"], ["B", "B text"]]);
+  p.tick();
+  p.key("Enter");
+  await settle();
+  assert.equal(p.requests.length, 0);
+});
+
+test("a rejected save from an old build cannot erase a draft", async () => {
+  const p = page();
+  p.show("A", "old");
+  p.edit("next");
+  p.tick();
+  await settle();
+  p.requests[0].resolve(new Response("old build", {status:409}));
+  await settle();
+  assert.equal(p.reloads(), 0);
+  assert.deepEqual(p.copies(), [["A","next"]]);
+  p.updated();
+  assert.equal(p.copies().length, 1);
+});
+
+test("a send in flight and a later edit are both recoverable without replay", async () => {
+  const p = page();
+  p.show("A", "queued");
+  p.enter();
+  await settle();
+  p.edit("later");
+  p.updated();
+  p.tick();
+  await settle();
+  assert.equal(p.reloads(), 0);
+  assert.deepEqual(p.copies(), [["A", "later"], ["A · check delivery", "queued"]]);
+  assert.equal(p.requests.length, 1);
+  p.requests[0].resolve(new Response(null,{status:204}));
+  await settle();
+  assert.equal(p.copies().length,2);
+});
+
+test("an update with a saved draft still reloads automatically", async () => {
+  const p = page();
+  p.show("A", "");
+  p.edit("saved");
+  p.tick();
+  await settle();
+  p.requests[0].resolve(Response.json("saved"));
+  await settle();
+  p.updated();
+  assert.equal(p.reloads(),1);
 });

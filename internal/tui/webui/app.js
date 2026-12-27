@@ -12,6 +12,7 @@
   const build = document.querySelector('meta[name="ccs-build"]').content;
   function reloadForBuild(to, why) {
     if (es) { es.close(); es = null; }
+    if (keepEditsForReload()) return;
     let tried = "";
     try { tried = sessionStorage.getItem("ccs-reload") || ""; } catch (_) {}
     const [want, at] = tried.split(" ");
@@ -47,6 +48,7 @@
   let toTop = false;
 
   function post(path, data, type, draftDigest) {
+    if (recovering) return Promise.reject(new Error("CCS has updated. Copy the drafts before reloading."));
     const headers = { "X-CCS-CSRF": csrf, "X-CCS-Build": build };
     if (draftDigest) headers["X-CCS-Draft"] = draftDigest;
     let payload = data;
@@ -73,7 +75,15 @@
   // those pressed meanwhile batched into the next, at most 8 a request.
   const pending = [];
   let questionFocus = "", promptPg = false, sending = false, focus = "", prefix = "";
-  function press(ks, ready = syncDraft(), activate) {
+  // Ctrl+O moves typing out of the chat editor immediately, even while
+  // saving the draft or waiting for the first snapshot of the task list.
+  let openingTabs = null;
+  function press(ks, ready = modal.hidden ? syncDraft() : null, activate) {
+    if (ks.includes("ctrl+o") && modal.hidden && document.activeElement === box) {
+      openingTabs = {sel, focus};
+      boxBack = true;
+      box.blur();
+    }
     if (uploads.has(sel) && ks.includes("enter") && modal.hidden && sections.hidden) {
       showErr("Image still uploading. Press Enter when it finishes.");
       return;
@@ -88,7 +98,20 @@
       if (!pending.length) { sending = false; return; }
       const {focus: seen, after, ready: saved, activate: row} = pending[0], batch = [];
       while (batch.length < 8 && (!row || !batch.length) && pending[0]?.activate === row && pending[0]?.focus === seen && pending[0].after === after && pending[0].ready === saved) batch.push(pending.shift().key);
-      Promise.all([paneQueue, saved]).then(() => post("/key?" + sizes(), { keys: batch, focus: seen, after, reader, activate: row })).then(() => showErr(""), e => {
+      Promise.all([paneQueue, saved]).then(() => post("/key?" + sizes(), { keys: batch, focus: seen, after, reader, activate: row })).then(() => {
+        showErr("");
+        if (openingTabs && batch.includes("ctrl+o")) {
+          // Even a no-op key needs one fresh view to release the editor.
+          openingTabs.sent = true;
+          connect();
+        }
+      }, e => {
+        if (openingTabs) {
+          const same = openingTabs.sel === sel && openingTabs.focus === focus;
+          openingTabs = null;
+          boxBack = false;
+          if (same && modal.hidden && !form.hidden) box.focus();
+        }
         // A refused batch may have applied only a prefix. Continuing with
         // later edits or a confirmation could act on the wrong contents.
         if (pending.length) showErr((e.message || String(e)) + " Later keys stopped. Check the screen before continuing.");
@@ -372,10 +395,16 @@
     }
     pinRow();
     jumpBar();
-    waiting = !!s.question && !changedSel && document.activeElement === box && !!box.value;
+    const popup = !!(s.modal && s.modal.length);
+    if (popup || changedSel || openingTabs?.sent || s.screen) openingTabs = null;
+    waiting = !popup && !!s.question && !changedSel && document.activeElement === box && !!box.value;
     lines(bottom, waiting ? ["Question waiting · esc to answer"] : s.bottom);
     if (!s.box && !form.hidden && document.activeElement === box) boxBack = true;
-    form.hidden = !s.box && !waiting;
+    if (popup && document.activeElement === box) {
+      boxBack = true;
+      box.blur();
+    }
+    form.hidden = !s.box && !waiting || popup;
     if (changedSel) toTop = false;
     if (changedSel && blines !== bodyWant) { blines = bodyWant; setTimeout(connect); } // a new session starts from its end
     if (changedSel) { boxBack = false; switchBox(s); }
@@ -397,13 +426,12 @@
     boxKeys = !!s.boxFocus;
     sel = s.sel;
     // A popup on top.
-    const popup = !!(s.modal && s.modal.length);
     if (popup) {
       lines(modal, s.modal); modal.hidden = false;
     } else modal.hidden = true;
     // The box is back for the same session it had the keys in: give them
     // back, as ccs gives its own box the keys after a question is answered.
-    if (s.box && boxBack && !popup) { boxBack = false; box.focus(); }
+    if (s.box && boxBack && !popup && !openingTabs) { boxBack = false; box.focus(); }
     renderKeys(s.keys || []);
     chord = (s.top || []).length > 0 && /\^[XT]<\/span> <span[^>]*>(session|view, tools):/.test((s.top || [])[0]);
   }
@@ -430,6 +458,7 @@
   // width follows it.
   function sizes() { const lc = fitList(); return "rows=" + (Math.floor($("pane").clientHeight / parseFloat(getComputedStyle(body).lineHeight)) + 1) + "&cols=" + cols() + "&tcols=" + tcols() + "&lcols=" + lc + "&blines=" + blines; }
   function connect() {
+    if (recovering) return;
     if (es) es.close();
     sent = sizes();
     es = new EventSource(base + "/events?b=" + encodeURIComponent(build) + "&" + sent);
@@ -480,6 +509,7 @@
   // moves focus instead. An IME composing text keeps them.
   window.addEventListener("keydown", (e) => {
     if (e.key !== "Tab" || e.isComposing || e.metaKey) return;
+    if (recovering) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     const k = e.shiftKey ? "shift+tab" : "tab";
@@ -490,13 +520,14 @@
 
   document.addEventListener("keydown", (e) => {
     if (e.target === box) return;
+    if (recovering) return;
     // The server may already have a menu where this page still shows a draft.
-    if (waiting) { e.preventDefault(); return; }
+    if (waiting || openingTabs) { e.preventDefault(); return; }
     const k = keyName(e);
     if (!k) return;
     if (k === "ctrl+c" && !getSelection().isCollapsed) return;
     if (k === "ctrl+c") { showErr("Ctrl+C would quit ccs: it isn't sent from here"); e.preventDefault(); return; }
-    if (k === "esc") boxBack = false; // leaving for the list: the box stays left
+    if (k === "esc" && modal.hidden) boxBack = false; // leaving for the list: the box stays left
     e.preventDefault();
     if ((k === "shift+down" || k === "shift+up") && modal.hidden && sections.hidden) { // the page's own scroll, not ccs's
       if (k === "shift+down") toEnd(); else toStart();
@@ -523,6 +554,7 @@
   // The message box: Enter sends through ccs's own box (a message, !cmd or
   // /cmd as there); Esc leaves it, and ccs's chords and Tab still work.
   box.addEventListener("keydown", (e) => {
+    if (recovering || openingTabs || !modal.hidden) { e.preventDefault(); return; }
     const k = keyName(e);
     if (chord && k) { e.preventDefault(); chord = false; press([k], syncDraft()); return; }
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -602,6 +634,42 @@
   // saves its edit. Keep only outstanding drafts, in this page, with the
   // base they really edited. A late reply still owns that same object.
   const parked = new Map();
+
+  // A stale build cannot save to the new server. Keep a copy in this
+  // page only, never in browser storage or a message to the new build.
+  let recovering = false;
+  function keepEditsForReload() {
+    if (recovering) return true;
+    const dirty = draftT || draft.save || draft.held !== undefined || draft.upload;
+    if (!dirty && !parked.size && !pendingSends.size && !uploads.size) return false;
+    recovering = true;
+    clearTimeout(draftT); draftT = 0;
+    const recovery = $("recovery"), recovered = $("recovered");
+    const copies = new Map();
+    function add(id, name, text) {
+      const label = document.createElement("label");
+      label.textContent = name || id;
+      const copy = document.createElement("textarea");
+      copy.readOnly = true;
+      copy.rows = 4;
+      copy.value = text;
+      copy.placeholder = "Empty draft";
+      copy.addEventListener("focus", () => copy.select());
+      label.appendChild(copy);
+      recovered.appendChild(label);
+      copies.set(id, text);
+    }
+    for (const [id, entry] of parked) add(id, entry.name, entry.held);
+    if (dirty) add(sel, draft.name, box.value);
+    for (const item of pendingSends) {
+      const [id, text] = JSON.parse(item);
+      if (copies.get(id) !== text) add(id, id + " · check delivery", text);
+    }
+    recovery.addEventListener("cancel", e => e.preventDefault());
+    $("reloadpage").addEventListener("click", () => location.reload());
+    recovery.showModal();
+    return true;
+  }
   let changedUnderEditor = false;
   function switchBox(s) {
     const previous = draft.name;
@@ -645,6 +713,7 @@
     return saved;
   }
   function syncDraft(force) {
+    if (recovering) return;
     if (draft.upload) return draft.upload;
     if (!draftT && !force) return draft.save || draftQueue;
     clearTimeout(draftT); draftT = 0;
@@ -753,7 +822,7 @@
     if (!hasFiles(e)) return;
     e.preventDefault();
     dropping(false);
-    if (form.hidden) return;
+    if (form.hidden || recovering) return;
     const imgs = [...e.dataTransfer.files].filter((f) => f.type.startsWith("image/"));
     if (!imgs.length) return;
     imgs.forEach(attachImage);

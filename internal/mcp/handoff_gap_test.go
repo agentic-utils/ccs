@@ -29,15 +29,31 @@ func restartGap(t *testing.T) {
 	}
 }
 
+func waitInGap(t *testing.T, f *ownFile, out <-chan string) {
+	t.Helper()
+	// First the hook sees the wait, then it checks it again in the
+	// restart gap. A fixed delay can expire before the hook even starts.
+	for range 2 {
+		select {
+		case <-f.reads:
+		case got := <-out:
+			t.Fatalf("hook left the gap before the next holder or tab answer: %q", got)
+		case <-time.After(5 * time.Second):
+			t.Fatal("hook never checked the wait during handoff")
+		}
+	}
+
+}
+
 // A question asked between one holder handing off and the next listening
 // (an update's restart) waits for the next and is held there, so ccs can
 // answer it, rather than being left to its tab for good.
 func TestQuestionAskedDuringARestartIsHeld(t *testing.T) {
 	stubHandoffFresh(t, 30*time.Second)
-	stubOwnFile(t, "waiting", time.Now())
+	f := stubOwnFile(t, "waiting", time.Now())
 	restartGap(t)
 	out := runHook(t, askHook)
-	time.Sleep(5 * hookRedial)
+	waitInGap(t, f, out)
 	select {
 	case got := <-out:
 		t.Fatalf("the hook gave up in the gap: %q", got)
@@ -83,7 +99,7 @@ func TestTabAnswerInTheGapEndsTheHook(t *testing.T) {
 	f := stubOwnFile(t, "waiting", time.Now())
 	restartGap(t)
 	out := runHook(t, askHook)
-	time.Sleep(3 * hookRedial)
+	waitInGap(t, f, out)
 	f.set("busy", time.Now().UnixMilli())
 	start := time.Now()
 	if got := hookOutput(t, out); got != "" || time.Since(start) > time.Second {

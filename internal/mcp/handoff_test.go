@@ -20,6 +20,7 @@ type ownFile struct {
 	mu     sync.Mutex
 	status string
 	at     int64
+	reads  chan struct{}
 }
 
 func (f *ownFile) set(status string, at int64) {
@@ -31,12 +32,16 @@ func (f *ownFile) set(status string, at int64) {
 func (f *ownFile) file() sessions.SessionFile {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	select {
+	case f.reads <- struct{}{}:
+	default:
+	}
 	return sessions.SessionFile{SessionID: "s-1", Status: f.status, StatusUpdatedAt: f.at}
 }
 
 func stubOwnFile(t *testing.T, status string, at time.Time) *ownFile {
 	t.Helper()
-	f := &ownFile{status: status, at: at.UnixMilli()}
+	f := &ownFile{status: status, at: at.UnixMilli(), reads: make(chan struct{}, 2)}
 	testOwnFile.Store(f)
 	t.Cleanup(func() { testOwnFile.Store(nil) })
 	return f

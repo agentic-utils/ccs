@@ -31,6 +31,7 @@ const DefaultReapAfter = 10 * time.Minute
 // pinned sessions, each session's teammate processes and its Slack thread
 // claims.
 type reapContext struct {
+	inputs         *sessions.CodexInputScan
 	inbox          func() (msgStore, error)
 	parentIDs      map[string]string
 	delays         reapDelays
@@ -52,6 +53,7 @@ type reapContext struct {
 // newReapContext reads the context for rows.
 func newReapContext(rows []TriageRow) reapContext {
 	c := reapContext{
+		inputs:      new(sessions.CodexInputScan),
 		inbox:       sync.OnceValues(readInbox),
 		runningKids: map[string]int{}, busyCodex: map[string]bool{}, parentIDs: map[string]string{},
 		pinned: pinnedSessions(), threads: threadClaims, seen: watchFirstSeen(), now: time.Now(),
@@ -244,12 +246,12 @@ func reapStartBlock(r TriageRow, c reapContext, after time.Duration) string {
 		if id == "" {
 			return "cannot identify a unique Codex parent for the handover"
 		}
-		if err := sessions.CheckCodexInputs(id); err != nil {
+		if err := c.inputs.Check(id); err != nil {
 			return "waiting for its Codex parent: " + err.Error()
 		}
 	}
 	if r.Kind == transcript.KindCodex && r.Session != "" {
-		if err := sessions.CheckCodexInputs(r.Session); err != nil {
+		if err := c.inputs.Check(r.Session); err != nil {
 			return err.Error()
 		}
 	}

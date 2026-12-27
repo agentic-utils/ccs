@@ -31,7 +31,7 @@ const DefaultReapAfter = 10 * time.Minute
 // claims.
 type reapContext struct {
 	runningKids    map[string]int  // parent name to its running children
-	busyCodex      map[string]bool // Codex names, true if on a turn or reserved this scan
+	busyCodex      map[string]bool // Codex names, true unless confirmed idle and available this scan
 	hadKids        map[string]bool // parent names and ids with a launch-parents record, closed children included
 	teammates      map[string]int  // session id to its running teammate processes
 	orchID         string
@@ -54,7 +54,9 @@ func newReapContext(rows []TriageRow) reapContext {
 	names := map[string]string{}
 	for _, r := range rows {
 		if r.Kind == transcript.KindCodex && r.Name != "" {
-			c.busyCodex[r.Name] = c.busyCodex[r.Name] || r.Status == "busy"
+			// An asynchronous question can outlive a turn or appear while
+			// tools are still running. Neither waiting nor unknown proves idle.
+			c.busyCodex[r.Name] = c.busyCodex[r.Name] || r.Status != "idle"
 		}
 		if r.Parent != "" {
 			c.runningKids[r.Parent]++
@@ -216,7 +218,7 @@ func reapStartBlock(r TriageRow, c reapContext, after time.Duration) string {
 		return why
 	}
 	if c.busyCodex[r.Parent] {
-		return "its Codex parent is still working"
+		return "its Codex parent is not yet available for a handover"
 	}
 	return ""
 }

@@ -551,6 +551,12 @@ func triageRows(convs []transcript.Conversation, live map[string]sessions.LiveSe
 			}
 			c = transcript.Conversation{SessionID: id, Title: l.Stat.Name}
 			if l.Codex {
+				// A large rollout can be absent from the parsed conversations.
+				// Keep the name used to resolve its children even then.
+				if names[id] != "" {
+					l.Stat.Name = names[id]
+					c.Title = names[id]
+				}
 				c.Kind = transcript.KindCodex
 			} else if l.Agy {
 				c.Kind = transcript.KindAgy

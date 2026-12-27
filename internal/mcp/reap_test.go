@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/agentic-utils/ccs/internal/github"
 	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/sessions"
+	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
 // stubReap stubs everything the reap rule and its close read, with a
@@ -380,5 +382,43 @@ func TestReapLeavesLongCodexTurn(t *testing.T) {
 	r.Status = sessions.CodexStat(path).Status
 	if reapBlock(r, newReapContext([]TriageRow{r}), 10*time.Minute) == "" {
 		t.Fatal("would close an active turn")
+	}
+}
+
+func TestReapNeedsIdleCodexParent(t *testing.T) {
+	for _, status := range []string{"waiting", "", "busy", "idle"} {
+		t.Run("parent-"+status, func(t *testing.T) {
+			stubReap(t)
+			lead := TriageRow{Name: "lead", Session: "id-lead", Kind: "codex", Status: status}
+			worker := idleRow("worker")
+			rows := []TriageRow{worker, lead}
+			markReapable(rows, DefaultReapAfter)
+			if rows[0].Reapable == nil || *rows[0].Reapable != (status == "idle") {
+				t.Errorf("parent %q -> %v, %s", status, rows[0].Reapable, rows[0].ReapBlockedBy)
+			}
+			if why := reapBlock(worker, newReapContext(rows), DefaultReapAfter); why != "" {
+				t.Errorf("final receipt check would be blocked: %s", why)
+			}
+		})
+	}
+}
+
+func TestReapNamesUnparsedCodexParent(t *testing.T) {
+	stubReap(t)
+	defer stubOwned(nil)()
+	old, home := transcript.CodexHome, t.TempDir()
+	transcript.CodexHome = func() string { return home }
+	t.Cleanup(func() { transcript.CodexHome = old })
+	const id = "00000000-0000-0000-0000-000000000123"
+	if err := os.WriteFile(filepath.Join(home, "session_index.jsonl"), []byte(`{"id":"`+id+`","thread_name":"lead"}`+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	live := map[string]sessions.LiveSession{id: {PID: 7, Codex: true, Stat: sessions.SessionStat{Status: "busy"}}}
+	rows := triageRows(nil, live, time.Now(), DefaultStallAfter, false)
+	if len(rows) != 1 || rows[0].Name != "lead" {
+		t.Errorf("missing live name without parsed transcript: %+v", rows)
+	}
+	if reason := reapStartBlock(idleRow("worker"), newReapContext(rows), DefaultReapAfter); !strings.Contains(reason, "Codex parent") {
+		t.Fatalf("unparsed busy parent would be sent a handover: %q", reason)
 	}
 }

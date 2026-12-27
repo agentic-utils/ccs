@@ -269,7 +269,7 @@ func TestRunCloseForceAndTodos(t *testing.T) {
 }
 
 func TestManualCodexQueue(t *testing.T) {
-	for _, mode := range []string{"ok", "user item", "failed", "changed", "force", "claude", "accepted", "wrong", "echo", "partial", "wrong marker", "stale marker", "missing", "missing required"} {
+	for _, mode := range []string{"ok", "long report", "user item", "failed", "changed", "force", "claude", "accepted", "wrong", "echo", "partial", "wrong marker", "stale marker", "missing", "missing required"} {
 		t.Run(mode, func(t *testing.T) {
 			codexHomeFor(t)
 			codexRollout(t, "06-48-00", map[string]any{"id": cxMain}, time.Now())
@@ -286,8 +286,12 @@ func TestManualCodexQueue(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
+					report := "Parser reviewed."
+					if mode == "long report" {
+						report += strings.Repeat("長", 1501) + " Outstanding work at the end."
+					}
 					_, err = fmt.Fprintln(f, `{"timestamp":"2026-12-17T06:50:01Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Review parser"}]}}
-{"timestamp":"2026-12-17T06:50:02Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Parser reviewed."}]}}`)
+{"timestamp":"2026-12-17T06:50:02Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"`+report+`"}]}}`)
 					f.Close()
 					if err != nil {
 						t.Fatal(err)
@@ -390,6 +394,9 @@ func TestManualCodexQueue(t *testing.T) {
 			default:
 				if err != nil || *signals != 1 || len(sent) != 2 || len(h.moves) != 1 || len(openTodos("guide", cxMain)) != 1 {
 					t.Fatalf("handover: %v %v", err, sent)
+				}
+				if mode == "long report" && !strings.HasSuffix(sent[0], " Outstanding work at the end.") {
+					t.Fatal("the queued report omitted remaining work after 1500 characters")
 				}
 				if mode == "ok" && !strings.Contains(sent[0], "Parser reviewed.") {
 					t.Fatal(sent)

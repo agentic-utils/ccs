@@ -38,6 +38,7 @@ var (
 	palAccent    = lipgloss.AdaptiveColor{Dark: "39", Light: "25"}           // popup borders
 	palIndigo    = lipgloss.AdaptiveColor{Dark: "62", Light: "61"}           // the selection, focused borders, folds
 	palSelText   = lipgloss.AdaptiveColor{Dark: "230", Light: "230"}         // the selection's text, on palIndigo
+	palSelBusy   = lipgloss.AdaptiveColor{Dark: "222", Light: "222"}         // busy on the indigo selection
 	palBorder    = lipgloss.AdaptiveColor{Dark: "240", Light: "248"}         // the message box's border
 	palSoft      = lipgloss.AdaptiveColor{Dark: "250", Light: "240"}         // a soft error
 	palAmber     = lipgloss.AdaptiveColor{Dark: "214", Light: "94"}          // busy (amber)
@@ -64,7 +65,7 @@ var colourPalette = []struct {
 }{
 	{"red", palRed}, {"green", palGreen}, {"yellow", palYellow}, {"blue", palBlue},
 	{"magenta", palMagenta}, {"cyan", palCyan}, {"white", palWhite}, {"grey", palGrey},
-	{"link", palLink}, {"accent", palAccent}, {"indigo", palIndigo}, {"selText", palSelText},
+	{"link", palLink}, {"accent", palAccent}, {"indigo", palIndigo}, {"selText", palSelText}, {"selBusy", palSelBusy},
 	{"border", palBorder}, {"soft", palSoft}, {"amber", palAmber}, {"orange", palOrange},
 	{"brightRed", palBrightRed}, {"wait", palWait}, {"asked", palAsked}, {"todo", palTodo}, {"blocked", palBlocked},
 	{"code", palCode}, {"purple", palPurple}, {"claude", palClaude}, {"task", palTask},

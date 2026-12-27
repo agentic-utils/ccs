@@ -167,8 +167,8 @@ func TestPinningUnderTheOrchestrator(t *testing.T) {
 		t.Errorf("%s, note %q", kids(), m.noteMsg)
 	}
 	row := m.sidebarRow(m.filtered[m.cursor], false, 40)
-	if !strings.Contains(strip2(row[1]), pinGlyph) || ansi.StringWidth(pinGlyph) != 1 || ansi.StringWidth(row[1]) > 40 {
-		t.Errorf("its row is marked: %q", strip2(row[1]))
+	if !strings.Contains(strip2(row[0]), pinGlyph) || strings.Contains(row[1], pinGlyph) || ansi.StringWidth(row[0]) > 40 {
+		t.Errorf("only the title row should carry the flag: %q", row)
 	}
 	pin("far")
 	pin("b")

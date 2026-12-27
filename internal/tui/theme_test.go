@@ -72,7 +72,7 @@ func TestNamedColoursAreInThePalette(t *testing.T) {
 		dark[sgrOf(e.colour.Dark, false)], dark[sgrOf(e.colour.Dark, true)] = true, true
 	}
 	for name, sgr := range map[string]string{
-		"amber": amber, "prPurple": prPurple, "todoColour": todoColour, "blockedColour": blockedColour, "foldColour": foldColour,
+		"busyColour": busyColour, "amber": amber, "prPurple": prPurple, "todoColour": todoColour, "blockedColour": blockedColour, "foldColour": foldColour,
 		"codeSpanColour": codeSpanColour, "waitColour": waitColour, "askedColour": askedColour, "stuckColour": stuckColour,
 		"doneColour": doneColour, "TaskColour": transcript.TaskColour, "SubagentColour": transcript.SubagentColour,
 		"userBg": strings.TrimSuffix(strings.TrimPrefix(userBg, "\033["), "m"),
@@ -111,7 +111,7 @@ func splitColourUnits(params string) []string {
 // what is drawn as a background or on one of ccs's own, and bash mode's
 // pink, which is Claude Code's.
 func TestLightTextHasEnoughContrast(t *testing.T) {
-	exempt := map[string]bool{"border": true, "selText": true, "userBg": true, "userText": true, "bash": true}
+	exempt := map[string]bool{"border": true, "selText": true, "selBusy": true, "userBg": true, "userText": true, "bash": true}
 	luminance := func(c string) float64 {
 		r, g, b := termenv.ConvertToRGB(termenv.TrueColor.Color(c)).RGB255()
 		lin := func(v uint8) float64 {

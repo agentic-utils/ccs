@@ -4697,7 +4697,7 @@ func hints(pairs ...string) string {
 // hitGlyph marks the count of messages matching the search (HITS).
 const hitGlyph = "⌕"
 
-// pinGlyph marks a pinned session, on its grey row under its state's symbol.
+// pinGlyph marks a pinned session on its title line.
 const pinGlyph = "⚑"
 
 // renameTypedMsg is how typing /rename into a running session went.
@@ -4763,7 +4763,7 @@ func legendLines() string {
 		item(waitGlyph, waitColour, "waiting on you"),
 		item(askedGlyph, askedColour, "asked something"),
 		item(stuckGlyph, stuckColour, "stuck"),
-		item(busyGlyph, amber, "working"),
+		item(busyGlyph, busyColour, "working"),
 		item(doneGlyph, doneColour, "done, unread"),
 		item(idleGlyph, idleColour, "idle"),
 		item(closedGlyph, closedColour, "not running"),
@@ -5219,7 +5219,7 @@ func (m model) viewScreen() string {
 }
 
 // colMarks is the cells a row's marks take before its title: the agent's
-// glyph (✻ ⬡), a space, the state's symbol (» ? ◐ ● ○ ·), a space.
+// glyph (✻ ⬡), a space or pin, the state's symbol (» ? ◉ ● ○ ·), a space.
 const colMarks = 4
 
 // searching: a search is typed, so HITS has something to count.
@@ -5263,26 +5263,29 @@ func (m model) errMark(conv transcript.Conversation) (string, string) {
 	return "!", "\033[1;31m!\033[0m"
 }
 
-// stateCell is the one cell after the agent's glyph: the state's symbol
-// (stateMark) in its colour, so the state never rests on colour alone.
-// Every row has one, so names at one depth line up with no blank cell. A
-// session in an app ccs can't open says so on its grey row (in <app>), not
-// here. Plain and coloured.
-// ponytail: the glyphs are ambiguous-width, so a marked row may sit one
-// cell off on CJK-width terminals - cosmetic only.
+// stateCell returns the state on the selection and on an ordinary row.
+// Use the terminal's own slow blink so the frame stays still. Reset only
+// the blink and foreground inside the selection, keeping its background.
 func (m model) stateCell(item listItem) (string, string) {
 	glyph, colour := m.stateMark(item)
-	return glyph, "\033[" + colour + "m" + glyph + "\033[0m"
+	selected := glyph
+	if glyph == busyGlyph && !theme.noColor {
+		glyph = "\033[5m" + glyph + "\033[25m"
+		selected = "\033[" + sgrOf(palSelBusy.Dark, false) + "m" + glyph + "\033[" + sgrOf(palSelText.Dark, false) + "m"
+	}
+	return selected, "\033[" + colour + "m" + glyph + "\033[0m"
 }
 
-// listMarks is a row's colMarks-wide marks, plain and coloured, right
-// before its title and after any tree connector (rowConn): the agent's
-// glyph, a space, the state's cell (stateCell) and a space, so the state
-// reads with the name it belongs to.
-func (m model) listMarks(item listItem) (string, string) {
+// listMarks keeps the title in the same column even when a root row
+// needs its margin for an error and the gap for a flag.
+func (m model) listMarks(item listItem, pinInGap bool) (string, string) {
 	state, colouredState := m.stateCell(item)
-	glyph, colour := transcript.AgentGlyph(item.conv) // every row: which agent it is
-	return glyph + " " + state + " ", "\033[" + colour + "m" + glyph + "\033[0m " + colouredState + " "
+	glyph, colour := transcript.AgentGlyph(item.conv)
+	gap, colouredGap := " ", " "
+	if pinInGap {
+		gap, colouredGap = pinGlyph, "\033["+pinnedSection.colour+"m"+pinGlyph+"\033[0m"
+	}
+	return glyph + gap + state + " ", "\033[" + colour + "m" + glyph + "\033[0m" + colouredGap + colouredState + " "
 }
 
 // sessionPane is the selected session's pane, at most h rows: its preview
@@ -5508,7 +5511,6 @@ func groupKey(cwd string) string { return transcript.GroupFolder(cwd) }
 // further; the age always stays (greyRow).
 func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 	conv := item.conv
-	marks, colouredMarks := m.listMarks(item)
 	// The title row's right: HITS while searching; the PR counts have the
 	// grey row below.
 	hits, colouredHits := "", ""
@@ -5526,6 +5528,8 @@ func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 	blank := " "
 	lead, colouredLead := errMark, colouredErr
 	conn, greyConn := rowConn(item)
+	pinned := m.pinIndex(conv.SessionID) >= 0
+	marks, colouredMarks := m.listMarks(item, pinned && conn == "" && errMark != blank)
 	mw := ansi.StringWidth(marks)
 	tw := w - len(blank) - ansi.StringWidth(conn) - mw - ansi.StringWidth(hits) - 1
 	title := listTopic(conv, tw)
@@ -5536,6 +5540,9 @@ func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 		lead, colouredLead = blank, blank
 		stem := strings.TrimSuffix(conn, " ")
 		marks, colouredMarks = stem+errMark+marks, greyText(stem)+colouredErr+colouredMarks
+	}
+	if pinned && lead == blank {
+		lead, colouredLead = pinGlyph, "\033["+pinnedSection.colour+"m"+pinGlyph+"\033[0m"
 	}
 	todos, prs := m.statusCells(conv, !selected) // the todos keeping it running, and its open PRs
 	stats := strings.TrimSuffix(transcript.FormatAgo(conv.LastTimestamp, time.Now()), " ago")
@@ -5586,12 +5593,8 @@ func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 	if item.tree && item.kids > 0 { // a │ under its glyph joins it to its children's connectors
 		under = "│"
 	}
-	gap, colouredGap := strings.Repeat(" ", mw-1), strings.Repeat(" ", mw-1)
-	if m.pinIndex(conv.SessionID) >= 0 { // under its state's symbol, so no row gives up width for it
-		after := strings.Repeat(" ", mw-3)
-		gap, colouredGap = " "+pinGlyph+after, " \033["+pinnedSection.colour+"m"+pinGlyph+"\033[0m"+after
-	}
-	indent, colouredIndent := blank+greyConn+under+gap, blank+greyText(greyConn+under)+colouredGap
+	gap := strings.Repeat(" ", mw-1)
+	indent, colouredIndent := blank+greyConn+under+gap, blank+greyText(greyConn+under)+gap
 	stats, prs = greyRow(stats, ctx, mid, project, todos, prs, w-ansi.StringWidth(indent)-1)
 	sw := w - ansi.StringWidth(indent) - ansi.StringWidth(prs) - 1
 	stats = padRight(transcript.Truncate(stats, sw), sw)

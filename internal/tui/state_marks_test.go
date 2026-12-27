@@ -44,7 +44,7 @@ func TestStateSymbols(t *testing.T) {
 	colours := map[string]bool{}
 	for _, c := range []struct{ id, glyph, colour, titleColour string }{
 		{"waits", waitGlyph, waitColour, waitColour}, {"asks", askedGlyph, askedColour, askedColour},
-		{"works", busyGlyph, amber, amber}, {"done", doneGlyph, doneColour, doneColour},
+		{"works", busyGlyph, busyColour, amber}, {"done", doneGlyph, doneColour, doneColour},
 		{"idle", idleGlyph, idleColour, ""}, {"gone", closedGlyph, closedColour, closedColour},
 	} {
 		if colours[c.colour] {
@@ -55,7 +55,11 @@ func TestStateSymbols(t *testing.T) {
 		if g, col := m.stateMark(it); g != c.glyph || col != c.colour {
 			t.Errorf("%s: want %q in %s, got %q in %s", c.id, c.glyph, c.colour, g, col)
 		}
-		mark := "\033[" + c.colour + "m" + c.glyph + "\033[0m"
+		symbol := c.glyph
+		if symbol == busyGlyph {
+			symbol = "\033[5m" + symbol + "\033[25m"
+		}
+		mark := "\033[" + c.colour + "m" + symbol + "\033[0m"
 		title := c.id + " row"
 		if c.titleColour != "" {
 			title = "\033[" + c.titleColour + "m" + title
@@ -80,7 +84,7 @@ func TestStateSymbols(t *testing.T) {
 	}
 }
 
-// A subagent row has ◐ while it works, the idle ○ while it's alive and
+// A subagent row has ◉ while it works, the idle ○ while it's alive and
 // quiet, and the grey · once finished.
 func TestSubagentStateSymbol(t *testing.T) {
 	sub := transcript.Conversation{SessionID: "agent-a1", Kind: transcript.KindSubagent, ParentID: "p", Title: "helper"}
@@ -88,8 +92,8 @@ func TestSubagentStateSymbol(t *testing.T) {
 	m.width = 160
 	m.subagents = map[string]transcript.Subagent{"agent-a1": {LastWrite: time.Now()}}
 	it := listItem{conv: sub}
-	if g, c := m.stateMark(it); g != busyGlyph || c != amber {
-		t.Errorf("a working subagent: ◐ in amber, got %q %q", g, c)
+	if g, c := m.stateMark(it); g != busyGlyph || c != busyColour {
+		t.Errorf("a working subagent: ◉ in orange, got %q %q", g, c)
 	}
 	m.subagents["agent-a1"] = transcript.Subagent{LastWrite: time.Now().Add(-time.Hour)}
 	if g, c := m.stateMark(it); g != idleGlyph || c != idleColour {
@@ -105,7 +109,7 @@ func TestSubagentStateSymbol(t *testing.T) {
 // with the titles, and with NO_COLOR all seven states keep shapes that differ.
 func TestStateSymbolsUnderThemes(t *testing.T) {
 	toLight := lightMap(termenv.TrueColor)
-	glyphs := map[string]string{waitGlyph: waitColour, askedGlyph: askedColour, stuckGlyph: "31", busyGlyph: amber, doneGlyph: "36", idleGlyph: idleColour, closedGlyph: closedColour}
+	glyphs := map[string]string{waitGlyph: waitColour, askedGlyph: askedColour, stuckGlyph: "31", busyGlyph: busyColour, doneGlyph: "36", idleGlyph: idleColour, closedGlyph: closedColour}
 	if len(glyphs) != 7 {
 		t.Fatalf("seven states, seven shapes: %v", glyphs)
 	}
@@ -166,10 +170,62 @@ func TestStateSymbolBesideTheTitle(t *testing.T) {
 	k.live = map[string]bool{"kid": true}
 	k.chatStatus = map[string]sessions.SessionStat{"kid": {Status: "busy"}}
 	it := listItem{conv: conv, depth: 1}
-	if r := strip2(k.sidebarRow(it, false, 60)[0]); !strings.HasPrefix(r, " └!✻ ◐ kid row") {
+	if r := strip2(k.sidebarRow(it, false, 60)[0]); !strings.HasPrefix(r, " └!✻ ◉ kid row") {
 		t.Errorf("sidebar, spawned: %q", r)
 	}
 	if r := strip2(k.sidebarRow(it, false, 60)[1]); !strings.HasPrefix(r, "       ") || strings.HasPrefix(r, "        ") {
 		t.Errorf("its grey line starts under its name: %q", r)
+	}
+}
+
+func TestBusyPinInTitleRow(t *testing.T) {
+	conv := transcript.Conversation{SessionID: "worker", Kind: transcript.KindCodex, Title: "runner", LastError: "429", LastTimestamp: time.Now().UTC().Format(time.RFC3339)}
+	m := initialModel(buildItems([]transcript.Conversation{conv}), "", nil)
+	m.live = map[string]bool{conv.SessionID: true}
+	m.chatStatus = map[string]sessions.SessionStat{conv.SessionID: {Status: "busy"}}
+	m.marks = &sessionMarks{}
+	for _, it := range []listItem{
+		{conv: conv, tree: true, kids: 1},
+		{conv: conv, tree: true, kids: 1, depth: 1},
+		{conv: conv, foldDepth: 1},
+	} {
+		for _, selected := range []bool{false, true} {
+			m.marks.Pinned = nil
+			plain := m.sidebarRow(it, selected, 24)
+			m.marks.Pinned = []string{conv.SessionID}
+			row := m.sidebarRow(it, selected, 24)
+			first := ansi.Strip(row[0])
+			if !strings.Contains(first, "!⬡") || !strings.Contains(first, "◉ runner") ||
+				strings.Count(first, pinGlyph) != 1 || strings.Replace(first, pinGlyph, " ", 1) != ansi.Strip(plain[0]) ||
+				row[1] != plain[1] || (it.tree && !strings.Contains(row[1], "│")) {
+				t.Errorf("pin moved the title or obscured another mark: %q vs %q", row, plain)
+			}
+			for _, line := range row {
+				if ansi.StringWidth(line) != 24 {
+					t.Errorf("wrong width %q", line)
+				}
+			}
+			if !strings.Contains(row[0], "\033[5m◉\033[25m") || strings.Contains(row[1], "\033[5m") {
+				t.Errorf("only the dot should blink: %q", row)
+			}
+			if page := ansiHTML(row[0]); strings.Count(page, "animation:") != 1 || !strings.Contains(page, ">◉</span>") {
+				t.Errorf("web dot: %s", page)
+			}
+		}
+	}
+}
+
+func TestBusyPinNoColor(t *testing.T) {
+	withTheme(t, map[string]string{"NO_COLOR": "1"}, nil)
+	c := transcript.Conversation{SessionID: "id", Title: "runner", LastTimestamp: time.Now().UTC().Format(time.RFC3339)}
+	m := initialModel(buildItems([]transcript.Conversation{c}), "", nil)
+	m.live = map[string]bool{"id": true}
+	m.chatStatus = map[string]sessions.SessionStat{"id": {Status: "busy"}}
+	m.marks = &sessionMarks{Pinned: []string{"id"}}
+	for _, selected := range []bool{false, true} {
+		line := paint(m.sidebarRow(listItem{conv: c}, selected, 24)[0])
+		if !strings.HasPrefix(ansi.Strip(line), "⚑✻ ◉ runner") || len(colourUnits(line)) > 0 || strings.Contains(line, "\033[5m") {
+			t.Errorf("monochrome busy row: %q", line)
+		}
 	}
 }

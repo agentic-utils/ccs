@@ -49,12 +49,12 @@ The session list, ^G and ^Y use `sidelist.go` for item spans, scrolling the sele
 ## A row's marks and title
 
 - `sidebarRow()` / `listMarks()` - a list row's marks and title
-- the title's colour gives the state, on every row, since no section heading says it (`titleColour`, `paintTitle`: magenta waiting on you, light magenta asked something, amber busy, cyan done, plain idle, dim not running; the selected row's highlight hides it), and `stateMark` puts the same state's symbol in that colour right before the title, so a state never rests on colour alone (see 1).
-  - (1) `waitGlyph` » waiting, `askedGlyph` ? asked, `busyGlyph` ◐ busy, also a working subagent row, `doneGlyph` ● done, `idleGlyph` a green (`idleColour`, palGreen) ○ running and idle, also an idle subagent row, `closedGlyph` a grey (`closedColour`, palGrey) · not running, also a finished subagent row
+- the title's colour gives the state, on every row, since no section heading says it (`titleColour`, `paintTitle`: magenta waiting on you, light magenta asked something, amber busy, cyan done, plain idle, dim not running; the selected row's highlight hides it), and `stateMark` puts the state's symbol right before the title, so a state never rests on colour alone (see 1).
+  - (1) `waitGlyph` » waiting, `askedGlyph` ? asked, `busyGlyph` ◉ busy, also a working subagent row, `doneGlyph` ● done, `idleGlyph` a green (`idleColour`, palGreen) ○ running and idle, also an idle subagent row, `closedGlyph` a grey (`closedColour`, palGrey) · not running, also a finished subagent row
     - every row has one, each shape its own so NO_COLOR tells all six apart
-    - static, never a spinner, so idle frames stay identical
+    - `stateCell` uses terminal slow blink for the orange busy dot and a lighter orange on the selection. No timer changes idle frames. With NO_COLOR the dot stays still.
     - listed in `legendLines`
-- Each nested row puts its error mark in the trailing space of its connector. Each root row starts with the margin cell (`errMark`: a red `!` when its last action errored, else a space, and a space when it is stuck, whose state symbol is that `!`), its connector (`rowConn`), then `colMarks` (4) cells (`listMarks`): the agent's glyph (`transcript.AgentGlyph`: an orange ✻ for Claude, ⬡ for Codex), a space, the state's cell (see 1) and a space, then the title, so titles stay aligned
+- Each nested row puts its error mark in the trailing space of its connector. Each root row starts with the margin cell (`errMark`: a red `!` when its last action errored, else a space, and a space when it is stuck, whose state symbol is that `!`), its connector (`rowConn`), then `colMarks` (4) cells (`listMarks`): the agent's glyph (`transcript.AgentGlyph`: an orange ✻ for Claude, ⬡ for Codex), a space or pin, the state's cell (see 1) and a space, then the title, so titles stay aligned
   - (1) `stateCell`: the state symbol, never a blank, so names at one depth line up
     - a session in an app ccs can't open says so only on its grey row's `in <app>`
 - a user-set name has no mark
@@ -79,7 +79,7 @@ The session list, ^G and ^Y use `sidelist.go` for item spans, scrolling the sele
 - its circle stops showing it unread as soon as it is being looked at (`noteSeen`, from `Update`, keeps it in `viewing` meanwhile; `tea.WithReportFocus`, `blurred`; a terminal that doesn't report focus counts as focused), or opened with Enter (`markSeen` in `focusCmd`/`resumeCmd`)
 - a session read in its own tab without ccs stays done until selected.
 - Seen times over a year old are dropped on load.
-- Pins are `Pinned`, in order; ^X P is `togglePin`, Alt+↑/↓ `movePin`. A pinned row has a `⚑` (`pinGlyph`) on its grey line, under its state's symbol, so it costs no width.
+- Pins are `Pinned`, in order; ^X P is `togglePin`, Alt+↑/↓ `movePin`. A pinned row has a `⚑` (`pinGlyph`) in the title margin. A root with an error uses the gap between agent and state instead so both marks fit.
 - With the orchestrator listed, a pinned session never leaves its parent: `pinsFirst` puts it ahead of its siblings, in pin order. A pin doesn't keep a closed one on show: it goes behind its parent's fold like any other, first in it, its children with it.
 - With none listed, pinned sessions sit in a `pinnedSection` above the rest: a pinned family's `familyState` is negative, its place among the pins (`familyPin`; `sectionOf` folds them into one section).
   - One nested under another leaves it (`nestFamilies` gives it no parent) and heads its own family there; the section's count is of pins, not their children.
@@ -144,7 +144,7 @@ The sidebar, the only layout:
   ccs · coding cli sessions · v0.66.0 · refreshed just now · 1 waiting   ^T A auto-focus: ccs  ^T K auto-restart off  ^T I auto-update on   ? help  ^C quit
   > type to search...                                                                          (N/total)
 ───────────────────────────┬────────────────────────────────────────────────
- ✻ ◐ fix login flow        ┃▸ fix login flow · app · opus 5.5 · 9% ctx · PRs ✓1  ^X F details  Mon 8 Jan 12:00
+ ✻ ◉ fix login flow        ┃▸ fix login flow · app · opus 5.5 · 9% ctx · PRs ✓1  ^X F details  Mon 8 Jan 12:00
      5m · 92k ctx · app    ┃                    (the top message's time; ^X F or a click adds the details below)
  ✻ ○ refactor auth         │❯ message text here...                                        │  (a grey row)
      now · 281k · api    ✓1│                                                              │
@@ -157,7 +157,7 @@ The sidebar, the only layout:
                            │  ✻ 6m 53s · 12:07                                            │
 ```
 
-- Sessions are newest started first, with no state headings: each title's colour gives its state, and a symbol in that colour before the agent's glyph says it too (» waiting, ? asked, ◐ busy, ● done, ○ idle, · not running).
+- Sessions are newest started first, with no state headings: each title's colour gives its state, and a symbol before the name says it too (» waiting, ? asked, ◉ busy, ● done, ○ idle, · not running).
 - The orchestrator comes first with every other session drawn under it, pinned ones first among their siblings, and no heading
 - with no orchestrator set up, pinned sessions sit in a `pinned` section and the rest is an ordinary list below them.
 - While a search is typed the list is flat, with no sections or trees: an exact name first, then running matches, then name hits, phrase, the rest.

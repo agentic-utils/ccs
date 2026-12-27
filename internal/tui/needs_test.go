@@ -632,3 +632,40 @@ func TestNeedsCloseHelpMatchesSession(t *testing.T) {
 		})
 	}
 }
+
+// A dropped prefix still owns its second key. Ctrl+C on its own
+// keeps the normal quit behaviour once the interrupted chord is gone.
+func TestInterruptedChordAfterMove(t *testing.T) {
+	for _, screen := range []string{"needs", "board"} {
+		t.Run(screen, func(t *testing.T) {
+			var m model
+			if screen == "needs" {
+				at := time.Now()
+				m, _ = openedNeeds(t, &at)
+				m = goIn(t, keyType(keyType(m, tea.KeyCtrlN), tea.KeyCtrlN), &at)
+				m.applyStats(map[string]sessions.SessionStat{"asked1": {Status: "busy", Since: at}})
+				res, _ := m.Update(heldMsg{prompts: []mcp.HeldPrompt{m.heldPrompt["held"], {ID: "p2", Session: "busy", Tool: "Bash", Summary: "check", At: at}}})
+				m = res.(model)
+				if m.needs.sel != "asked2" || m.needs.movedAt.IsZero() {
+					t.Fatal("expected automatic move")
+				}
+			} else {
+				stubBoard(t, true)
+				stubPage(t)
+				m = openBoardKey(t, listModel(t))
+				m.prScr.filter.SetValue("pull/12")
+			}
+			m, _ = interruptChord(m)
+			if screen == "board" && m.prRow() != boardFix {
+				t.Fatalf("moved to %s", m.prRow())
+			}
+			if m.quitting || m.chordX || m.chordOff {
+				t.Errorf("dropped interrupt became quit or remained active: quit %t", m.quitting)
+			}
+			m = keyType(m, tea.KeyCtrlC)
+			if !m.quitting {
+				t.Error("bare Ctrl+C stopped working")
+			}
+		})
+	}
+}

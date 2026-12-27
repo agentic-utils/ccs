@@ -387,7 +387,7 @@ func refreshTap(brew string, step func(string)) error {
 }
 
 // runBrew runs brew without its own auto-update (we refresh the tap
-// ourselves), returning brew's last output line as the error.
+// ourselves). The full output goes to the update log.
 func runBrew(brew string, args ...string) error {
 	env := []string{"HOMEBREW_NO_AUTO_UPDATE=1", "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -oBatchMode=yes"}
 	if args[0] == "fetch" || args[0] == "upgrade" {
@@ -396,13 +396,31 @@ func runBrew(brew string, args ...string) error {
 		env = append(env, "HOMEBREW_CURL_VERBOSE=1")
 	}
 	if out, err := proc.RunCommand(10*time.Minute, env, true, brew, args...); err != nil {
-		if errors.Is(err, proc.ErrTimedOut) {
-			return fmt.Errorf("brew %s: %w", args[0], err)
-		}
-		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-		return fmt.Errorf("brew %s: %s", args[0], lines[len(lines)-1])
+		return brewFailure(args[0], out, err)
 	}
 	return nil
+}
+
+// Homebrew can follow the cause with a stack trace and a generic help
+// link. Prefer the first explicit error for the short update popup.
+func brewFailure(op string, out []byte, err error) error {
+	if !errors.Is(err, proc.ErrTimedOut) {
+		last := ""
+		for line := range strings.Lines(string(out)) {
+			line = strings.TrimSpace(transcript.CleanText(line))
+			if line == "" {
+				continue
+			}
+			last = line
+			if cause, found := strings.CutPrefix(line, "Error:"); found && strings.TrimSpace(cause) != "" {
+				return fmt.Errorf("brew %s: %s", op, strings.TrimSpace(cause))
+			}
+		}
+		if last != "" {
+			return fmt.Errorf("brew %s: %s", op, last)
+		}
+	}
+	return fmt.Errorf("brew %s: %w", op, err)
 }
 
 // ReleaseDownloadURL is the base for release assets; a var so tests can

@@ -1100,6 +1100,8 @@ func (m model) prScreenTitle() string {
 	title := "\033[1mccs · all your open PRs\033[0m \033[90m" + m.prScreenCount() + m.markedText() + map[bool]string{true: " · oldest first"}[m.prOldest] + " · " + ansi.Strip(m.boardStatus(m.width, time.Now())) + "\033[0m"
 	if m.needs != nil {
 		title = m.needsTitle()
+	} else if warning := m.boardWarning(frameNow()); warning != "" {
+		title = warning
 	}
 	if b := ghBackoff(time.Now()); len(b) > 0 {
 		title += " \033[33m· GitHub refusing: " + strings.Join(b, ", ") + "\033[0m"
@@ -1266,6 +1268,8 @@ func (m model) prListHead(width int) (out []string) {
 			out = append(out, " \033[90mnothing matches\033[0m")
 		case len(m.board) == 0 && m.boardBusy:
 			out = append(out, " \033[90masking for your PRs…\033[0m")
+		case m.quietBoard() && len(m.board) == 0 && (m.boardErr != "" || m.boardOutdated(frameNow())):
+			out = append(out, " "+ansi.Truncate("No current list", max(1, width-1), "…"))
 		case len(m.board) == 0:
 			out = append(out, " \033[90mno open PRs\033[0m")
 		default:

@@ -76,11 +76,14 @@ func (m *model) boardCmd() tea.Cmd {
 func (m *model) applyBoard(msg boardMsg) tea.Cmd {
 	m.boardBusy = false
 	if msg.err != nil {
-		m.boardErr = transcript.Truncate(strings.TrimSpace(msg.err.Error()), 120)
+		m.boardErr = transcript.Truncate(strings.Join(strings.Fields(transcript.CleanText(msg.err.Error())), " "), 120)
+		if m.boardErr == "" {
+			m.boardErr = "could not load PRs"
+		}
 		return nil
 	}
-	m.boardErr = ""
 	if !msg.b.Updated.Before(m.boardAt) {
+		m.boardErr = ""
 		m.installBoard(msg.b, nil)
 	}
 	if sc := m.prScr; sc != nil && sc.want != "" {
@@ -215,22 +218,51 @@ func (m model) boardSession(u string) string {
 	return ""
 }
 
-// boardStatus is the screen's title-row note: where the rows came
-// from and as of when, or why there are none.
+func (m model) boardOutdated(now time.Time) bool {
+	return m.boardStale || github.PRsOutOfDate(m.boardAt, now)
+}
+
+// Put a failed refresh ahead of counts and source details. On a narrow
+// screen the end of the title can be entirely out of sight.
+func (m model) boardWarning(now time.Time) string {
+	if !m.quietBoard() || m.boardErr == "" && !m.boardOutdated(now) {
+		return ""
+	}
+	note := "PRs out of date"
+	if m.boardErr != "" {
+		note = "PR refresh failed"
+		if len(m.board) == 0 {
+			note = "PRs unavailable"
+		}
+	}
+	sc := m.prScr
+	if m.boardBusy {
+		note += " · refreshing…"
+	} else if !sc.pane && !sc.filtering && sc.review == nil && m.prAsk == nil && sc.jobs == nil {
+		note += " · r retry"
+	}
+	if len(m.board) > 0 {
+		note += " · " + m.prScreenCount() + " saved" + m.markedText()
+	}
+	if !m.boardAt.IsZero() {
+		note += " · " + agoText(m.boardAt, now)
+	}
+	if m.boardErr != "" {
+		note += " · " + m.boardErr
+	}
+	return "\033[1mccs\033[0m · \033[33m" + note + "\033[0m"
+}
+
+// boardStatus is where the rows came from and as of when.
 func (m model) boardStatus(width int, now time.Time) string {
 	var s string
 	switch {
-	case m.boardErr != "" && len(m.board) == 0:
-		return "\033[31m" + ansi.Truncate(m.boardErr, width, "…") + "\033[0m"
 	case m.boardBusy && m.boardAt.IsZero():
 		s = "asking for your PRs…"
 	case m.boardWatching:
 		s = "from ccs watch · as of " + agoText(m.boardAt, now)
 	default:
 		s = "as of " + agoText(m.boardAt, now) + " · no ccs watch running: ccs watch keeps this current"
-	}
-	if m.boardErr != "" {
-		s += " · last try failed: " + m.boardErr
 	}
 	return "\033[90m" + ansi.Truncate(s, width, "…") + "\033[0m"
 }
@@ -319,6 +351,7 @@ func (m *model) followBoard(fetch bool) tea.Cmd {
 
 func (m *model) installBoard(b github.Board, ended map[string]github.PRInfo) {
 	m.board, m.boardAt, m.boardWatching = b.PRs, b.Updated, b.Watching
+	m.boardStale = b.Stale
 	if m.prs == nil {
 		m.prs = map[string]github.PRInfo{}
 	}

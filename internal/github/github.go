@@ -1509,6 +1509,12 @@ var boardLogin struct {
 	login string
 }
 
+// PRsOutOfDate uses the shared fetch's freshness window for a board
+// left open while the watcher is stopped.
+func PRsOutOfDate(updated, now time.Time) bool {
+	return !updated.IsZero() && now.Sub(updated) >= prsFresh
+}
+
 // BoardPRs is ccs prs for the PR screen (^G), with ccs prs's
 // defaults: the saved watcher state's author and owner, else the gh user's
 // PRs in every owner's repos. Without a running ccs watch it goes through

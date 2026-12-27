@@ -4622,6 +4622,15 @@ func (m model) shortcuts() [][2]string {
 	}
 
 	sel := len(m.filtered) > 0
+	// Match resumeCmd and the rename and delete handlers. A row may
+	// represent a launch, an unwritten session or a child transcript.
+	var fork, manage bool
+	if sel {
+		c := m.filtered[m.cursor].conv
+		local := !isCloudRow(c) && !isLaunchRow(c) && !isNewRow(c) && c.Kind != transcript.KindSubagent
+		fork = local && c.Kind != transcript.KindAgy
+		manage = local && c.Kind != transcript.KindAgy && c.Kind != transcript.KindCodex
+	}
 	live := sel && m.selectedLive()
 	pinned := sel && m.pinIndex(m.filtered[m.cursor].conv.SessionID) >= 0
 
@@ -4684,7 +4693,7 @@ func (m model) shortcuts() [][2]string {
 	default:
 		add(sel, keyEnter, "resume it in claude, in a new tab in tmux or iTerm")
 	}
-	add(sel, "^F", "fork it: a new session with the same history, in a new tab")
+	add(fork, "^F", "fork it: a new session with the same history, in a new tab")
 	add(sel, "^O", "its PRs, its lists to read, links and artifacts")
 	add(sel, "^O "+keyEnter, "focus the selected PR conversation or diff")
 	add(sel, "^O ^X M", "on a PR row there: merge, auto-merge, or asks in red to merge as admin")
@@ -4704,8 +4713,8 @@ func (m model) shortcuts() [][2]string {
 	add(pinned, "^X P", "unpin it")
 	add(pinned && (m.pinBeside(-1) >= 0 || m.pinBeside(1) >= 0), "Alt+↑↓", "move it among the pinned sessions"+m.pinsWhere())
 	add(sel, "^X O", "go to its tab, even while its question has the keys")
-	add(sel && !live, "^X E", "edit its name, as /rename does")
-	add(live && m.renameTyped(m.filtered[m.cursor].conv), "^X E", "edit its name: ccs types /rename into its tab (only while it's idle)")
+	add(manage && !live, "^X E", "edit its name, as /rename does")
+	add(manage && live && m.renameTyped(m.filtered[m.cursor].conv), "^X E", "edit its name: ccs types /rename into its tab (only while it's idle)")
 	add(sel && m.headerCollapsed, "^X F", "show its details under the summary line (or click the line)")
 	add(sel && !m.headerCollapsed, "^X F", "hide its details, leaving the summary line (or click the line)")
 	add(len(m.filtered) > 0, "^X Y", "copy its last reply; drag over the conversation to copy any text")
@@ -4723,7 +4732,7 @@ func (m model) shortcuts() [][2]string {
 		add(m.handoverable(id), "^X W", "hand it all to its parent, then close it; ^Z resumes it (asks mid-task)")
 		add(m.switchRefusal(conv) == "", switchHint, "carry it on in another agent (Claude, Codex or Gemini): closes it, then starts that agent with the same name and folder, briefed with a handover; the new one gets the brief, not its memory, and takes its place, children and PRs; asks first")
 	}
-	add(sel, "^X D", "delete it: into the bin for 30 days (ccs bin), ^Z brings it back")
+	add(manage, "^X D", "delete it: into the bin for 30 days (ccs bin), ^Z brings it back")
 	add(sessions.CanOpenTabs(), "^X N", "start a new session in an iTerm tab or tmux window, in this one's folder: pick Claude, Codex or Gemini (agy) with ←/→ or tab, then its name and brief")
 
 	group("^T then a letter: view and tools")

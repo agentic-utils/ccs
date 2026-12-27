@@ -299,6 +299,16 @@ func reapCodex(r TriageRow, after time.Duration, why string) (string, error) {
 		beforeNotice := initial.IsZero()
 		switch {
 		case beforeNotice:
+			// Work can reach the parent after the scheduling scan.
+			// Once the notice is out, the receipt itself may start a turn.
+			if p.Codex {
+				if p.Stat.Status != "idle" {
+					return fmt.Errorf("%w: Codex parent is no longer idle", errDeferredBeforeNotice)
+				}
+				if err := sessions.CheckCodexInputs(parent.ParentID); err != nil {
+					return fmt.Errorf("%w: Codex parent: %v", errDeferredBeforeNotice, err)
+				}
+			}
 			initial = l.Stat.Since
 		case !l.Stat.Since.After(initial):
 			return cancelled("no newer completed turn")

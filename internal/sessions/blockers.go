@@ -345,15 +345,39 @@ func (lf *ListsFile) blockerList(owner, kind string, b Blocker) *List {
 // "merged" or "closed" for a PR known to have, "" otherwise. ccs watch runs
 // it after each pass with its state.
 func ClearPRBlockers(ended func(pr string) string, now time.Time) error {
+	// ended can ask GitHub. Look each PR up once, without holding the
+	// lock other sessions need to edit their lists. Never save this copy.
+	snapshot, err := LoadListsChecked()
+	if state.Unreadable(err) {
+		return err
+	}
+	checked := make(map[string]string)
+	cleared := make(map[Blocker]string)
+	changed := snapshot.sweepBlockers(now, func(_, _ string, b Blocker) string {
+		if b.PR == "" {
+			return ""
+		}
+		end, ok := checked[b.PR]
+		if !ok {
+			end = ended(b.PR)
+			checked[b.PR] = end
+		}
+		if end == "" {
+			return ""
+		}
+		b.At = b.At.UTC()
+		cleared[b] = b.String() + " " + end
+		return cleared[b]
+	})
+	if !changed {
+		return nil
+	}
+	// Replay against the latest lists. A wait removed and set again
+	// while the lookup ran has a different At and needs a new check.
 	return WithLists(func(lf *ListsFile) bool {
 		return lf.sweepBlockers(now, func(_, _ string, b Blocker) string {
-			if b.PR == "" {
-				return ""
-			}
-			if e := ended(b.PR); e != "" {
-				return b.String() + " " + e
-			}
-			return ""
+			b.At = b.At.UTC()
+			return cleared[b]
 		})
 	})
 }

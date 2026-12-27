@@ -366,6 +366,9 @@ func (m *model) applyLive(updated []transcript.Conversation) {
 		m.foldedAway = slices.DeleteFunc(slices.Clone(m.foldedAway), func(id string) bool { return back[id] })
 	}
 	m.items, m.filtered = items, filtered
+	if len(byID) > 0 {
+		m.readings = readingsOf(m.items)
+	}
 	m.hideHeadless(q) // a hidden run that wrote a line is still hidden
 	filtered = m.filtered
 	m.cursor = min(m.cursor, max(0, len(filtered)-1))

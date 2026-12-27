@@ -35,6 +35,16 @@ func readingsOf(items []listItem) agentReadings {
 	return a
 }
 
+// Share the newest observation across the header, launcher and usage
+// popup. A full usage report can include a rollout outside the search.
+func (m model) codexReading() *transcript.CodexLimits {
+	r := m.readings.codex
+	if x := m.usage.report.Codex; x != nil && (r == nil || x.At.After(r.At)) {
+		return x
+	}
+	return r
+}
+
 type agentGauge struct {
 	name, span, reset, account string
 	p                          float64
@@ -63,7 +73,7 @@ func (m model) gauge(a launchAgent, now time.Time) agentGauge {
 			}
 		}
 	case transcript.KindCodex:
-		if r := m.readings.codex; r != nil {
+		if r := m.codexReading(); r != nil {
 			for _, w := range r.Windows {
 				consider(w.Span(), *w.Used, time.Unix(w.Reset, 0))
 			}

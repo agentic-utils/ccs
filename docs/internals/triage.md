@@ -48,6 +48,7 @@ read_before: changing how a session is judged busy, idle, stalled or done, reapi
   - with a recorded parent (a session the user started is never reaped)
   - `reapStartBlock` defers a handover while its Codex parent is busy. Only one child per idle Codex parent begins a handover per scan, and `reapParents` reserves the parent until that attempt finishes. The next scan checks again without the failed-close delay. Once the handover starts, `reapBlock` still checks the child. The parent may be busy processing the receipt.
   - not the orchestrator (`reportTopID`), not an orchestrator of its own (see 1), not pinned (`pinnedSessions`, the marks file's `pinned`)
+  - readable pins and task lists. A decoding error prevents a close even when the file is valid JSON.
   - in bucket idle, stalled or done, with no open todos, no open PR, no tasks, subagents or schedules, no teammate process (see 2)
   - no running children (rows naming it as `Parent`), idle at least ReapAfter, and no Slack thread claim (`threadClaims`, `github.ThreadsOf`)
   - (1) `isOrchestrator`: a launch-parents record names it as parent, by name or id, even with every child closed (`hadKids`), or its name is `orchestrator` or ends `-orchestrator`

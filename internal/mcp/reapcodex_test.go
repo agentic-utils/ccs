@@ -140,10 +140,13 @@ func TestCodexWrap(t *testing.T) {
 
 func TestReapCodexThroughFinalGuard(t *testing.T) {
 	for _, tc := range []struct{ mode, want string }{
+		{"damaged pin", "unreadable lists or marks"}, {"damaged todo", "unreadable lists or marks"}, {"late broken pin", "unreadable lists or marks"}, {"verified pin", "pinned"},
 		{"replacement parent", "unverified or ambiguous parent process"}, {"merged", ""}, {"user item", ""}, {"lost rollout", "unconfirmed"}, {"renamed blocked", "blocked todos"}, {"renamed open", "open todo"}, {"open", "PR claim"}, {"unknown", "PR claim"}, {"closed", "PR claim"}, {"copies", "ambiguous child"}, {"stale", "no newer"}, {"changed", "process identity changed"}, {"work", "thread claim"}, {"mismatch", "idle time differs"},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
+			realPins := pinnedSessions
 			stubReap(t)
+			pinnedSessions = realPins
 			home := t.TempDir()
 			listSetup(t, sessions.Caller{}, false)
 			t.Setenv("HOME", home)
@@ -171,6 +174,14 @@ func TestReapCodexThroughFinalGuard(t *testing.T) {
 				}
 			}
 			const lead = "22222222-2222-2222-2222-222222222222"
+			switch tc.mode {
+			case "damaged pin":
+				write(state.MarksPath, `{"pinned":["`+id+`",7]}`)
+			case "verified pin":
+				write(state.MarksPath, `{"pinned":["`+id+`"]}`)
+			case "damaged todo":
+				write(sessions.ListsPath(), `{"sessions":{"sprout":{"lists":{"todos":{"items":"bad"}}}}}`)
+			}
 			parentPath := dir + "/rollout-parent-" + lead + ".jsonl"
 			write(parentPath, `{"type":"session_meta","payload":{"id":"`+lead+`","source":"cli"}}`+"\n")
 			write(sessions.ParentsPath(), `{"parents":{"sprout":{"child":"sprout","parent":"garden","parent_id":"`+lead+`","parent_kind":"codex"}}}`)
@@ -274,6 +285,9 @@ func TestReapCodexThroughFinalGuard(t *testing.T) {
 			closeReapedCodex = func(name string, pid int, thread string, guard func() error) (string, error) {
 				if !sent || name != "sprout" || pid != 101 || thread != id {
 					t.Fatal("wrong close target or order")
+				}
+				if tc.mode == "late broken pin" {
+					write(state.MarksPath, `{"pinned":["`+id+`",7]}`)
 				}
 				if err := guard(); err != nil {
 					return "", err

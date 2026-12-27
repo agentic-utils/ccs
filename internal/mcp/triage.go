@@ -48,17 +48,18 @@ type TriagePR struct {
 
 // TriageRow is one running session as triage sees it.
 type TriageRow struct {
-	Name    string `json:"name"`
-	oneShot bool   // a one-shot run, Parent the session that started it: it ends by itself, so it is never closed, nor counted in its parent's tree
-	Session string `json:"session"`
-	Kind    string `json:"kind"`
-	Parent  string `json:"parent,omitempty"` // the session that launched or adopted it, by name
-	URL     string `json:"url,omitempty"`    // a cloud session's claude.ai address
-	Cwd     string `json:"cwd,omitempty"`
-	PID     int    `json:"pid,omitempty"`
-	Bucket  string `json:"bucket"`
-	Reason  string `json:"reason"` // one line: why this bucket
-	Status  string `json:"status,omitempty"`
+	Name            string `json:"name"`
+	listsUnreadable bool   // an incomplete task count must never authorise a close
+	oneShot         bool   // a one-shot run, Parent the session that started it: it ends by itself, so it is never closed, nor counted in its parent's tree
+	Session         string `json:"session"`
+	Kind            string `json:"kind"`
+	Parent          string `json:"parent,omitempty"` // the session that launched or adopted it, by name
+	URL             string `json:"url,omitempty"`    // a cloud session's claude.ai address
+	Cwd             string `json:"cwd,omitempty"`
+	PID             int    `json:"pid,omitempty"`
+	Bucket          string `json:"bucket"`
+	Reason          string `json:"reason"` // one line: why this bucket
+	Status          string `json:"status,omitempty"`
 	// Idle is how long it has been in its status (idle, waiting) or, without
 	// one, since its last message; IdleSince when that began (RFC3339).
 	Idle        string     `json:"idle,omitempty"`
@@ -535,7 +536,7 @@ func triageRows(convs []transcript.Conversation, live map[string]sessions.LiveSe
 	names := sessions.LiveNames(live)
 	parents := sessions.ParentNamesLoaded(convs, names)
 	oneShots := sessions.ExecParentNames(parents, convs, names)
-	lists := sessions.LoadLists()
+	lists, listErr := sessions.LoadListsChecked()
 	waits := activeWaits(now)
 	byID := map[string]transcript.Conversation{}
 	for _, c := range convs {
@@ -567,6 +568,7 @@ func triageRows(convs []transcript.Conversation, live map[string]sessions.LiveSe
 		}
 		r := triageOf(c, l, prs[ownerKey(kind, id)], wait, now, stallAfter)
 		r.Parent, r.oneShot = parents[id], oneShots[id]
+		r.listsUnreadable = listErr != nil
 		if kind == "claude" {
 			if s := sessions.SlackSubsOf(id); !s.Empty() {
 				r.Slack = s

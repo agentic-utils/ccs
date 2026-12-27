@@ -260,13 +260,13 @@ func legacyTodos() (ListsFile, bool) {
 // old or the new file, never half of one). With no lists.json yet, the
 // todos.json of the first release stands in.
 func LoadLists() ListsFile {
-	f, _ := readLists()
+	f, _ := LoadListsChecked()
 	return f
 }
 
-// readLists is LoadLists saying why lists.json couldn't be read
+// LoadListsChecked is LoadLists saying why lists.json could not be read
 // (state.ReadRecord).
-func readLists() (ListsFile, error) {
+func LoadListsChecked() (ListsFile, error) {
 	var f ListsFile
 	err := state.ReadRecord(ListsPath(), &f)
 	if _, serr := os.Stat(ListsPath()); errors.Is(serr, os.ErrNotExist) {
@@ -373,7 +373,7 @@ func WithLists(f func(l *ListsFile) bool) error {
 		return err
 	}
 	defer unlock()
-	lf, rerr := readLists()
+	lf, rerr := LoadListsChecked()
 	if state.Unreadable(rerr) {
 		return rerr
 	}

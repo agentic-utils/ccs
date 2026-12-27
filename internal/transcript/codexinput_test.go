@@ -1,7 +1,9 @@
 package transcript
 
 import (
+	"crypto/sha256"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -113,5 +115,40 @@ func TestCodexQueuedInputPairsSharingATimestamp(t *testing.T) {
 				t.Errorf("got %v want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestCodexOnlyOutstandingReceiptsSurvive(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	past := now.Add(-time.Second)
+	later := now.Add(time.Second)
+	live := sha256.Sum256([]byte("waiting"))
+	active := map[[sha256.Size]byte]CodexInputWindow{live: {Since: now}}
+	var u CodexInputUses
+	for i := range 1000 {
+		u.take(i, codexInput{digest: sha256.Sum256([]byte(strconv.Itoa(i))), at: later})
+	}
+	for i, in := range []codexInput{{digest: live, at: past}, {digest: live, at: past, other: now}, {digest: live, at: later}, {digest: live, at: now}} {
+		u.take(i+1000, in)
+	}
+	u.Retain(active, CodexInputWindow{})
+	if len(u.receipts) != 3 || cap(u.receipts) > 8 || len(u.reserved) > 3 {
+		t.Fatalf("retained %d receipts, %d slots and %d reservations for one send", len(u.receipts), cap(u.receipts), len(u.reserved))
+	}
+	// A typed suffix may need evidence of a longer input. Only retain
+	// these extra receipts until there are no more such sends.
+	u.take(0, codexInput{at: now})
+	u.take(1, codexInput{at: later})
+	u.Retain(active, CodexInputWindow{Since: later})
+	if len(u.receipts) != 4 {
+		t.Fatalf("typed: %d receipts", len(u.receipts))
+	}
+	u.Retain(active, CodexInputWindow{})
+	if len(u.receipts) != 3 {
+		t.Fatalf("after typed: %d receipts", len(u.receipts))
+	}
+	u.Retain(nil, CodexInputWindow{})
+	if cap(u.receipts) != 0 || len(u.reserved) != 0 {
+		t.Error("left completed receipts behind")
 	}
 }

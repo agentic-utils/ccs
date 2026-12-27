@@ -106,6 +106,39 @@ type CodexInputUses struct {
 	reserved map[int]bool
 	read     time.Time
 	mark     CodexInputMark
+	exact    map[[sha256.Size]byte]CodexInputWindow
+	joined   CodexInputWindow
+}
+
+// CodexInputWindow is the first dispatch that could use a given input.
+type CodexInputWindow struct {
+	Start CodexInputMark
+	Since time.Time
+}
+
+// Retain discards receipts that cannot match a remaining send. The
+// caller supplies exact windows only up to the first possible suffix
+// match. From then on any longer input may belong to a typed draft.
+func (u *CodexInputUses) Retain(exact map[[sha256.Size]byte]CodexInputWindow, joined CodexInputWindow) {
+	u.exact, u.joined = exact, joined
+	u.reserved, u.read = nil, time.Time{} // rebuild against the new dispatch boundaries
+	u.receipts = slices.DeleteFunc(u.receipts, func(in codexInput) bool { return u.window(in).Since.IsZero() })
+	if len(u.receipts) == 0 {
+		u.receipts = nil
+	} else if cap(u.receipts) > 2*len(u.receipts) {
+		u.receipts = slices.Clone(u.receipts)
+	}
+}
+
+func (u *CodexInputUses) window(in codexInput) CodexInputWindow {
+	w, ok := u.exact[in.digest]
+	if !ok {
+		w = u.joined
+	}
+	if in.at.Before(w.Since) && in.other.Before(w.Since) {
+		return CodexInputWindow{}
+	}
+	return w
 }
 
 func (m CodexInputMark) continues(c Conversation) bool {
@@ -124,7 +157,7 @@ func (u *CodexInputUses) take(i int, in codexInput) {
 // Observe also runs when no new logical inputs were appended. One of
 // the old ones may just have gained its second timestamp. Keep it from
 // becoming a delivery when a later file contains only the second record.
-func (u *CodexInputUses) Observe(c Conversation, start CodexInputMark, since time.Time) {
+func (u *CodexInputUses) Observe(c Conversation) {
 	if c.codexInputs == nil {
 		return
 	}
@@ -134,16 +167,13 @@ func (u *CodexInputUses) Observe(c Conversation, start CodexInputMark, since tim
 	}
 	u.read, u.mark = c.ReadAt, mark
 	u.reserved = reserveInputs(c.codexInputs, u.receipts)
-	prefix := 0
-	if start.continues(c) {
-		prefix = start.count
-	}
 	for i, in := range c.codexInputs {
-		if in.at.Before(since) && in.other.Before(since) || u.reserved[i] {
+		w := u.window(in)
+		if w.Since.IsZero() || u.reserved[i] {
 			continue
 		}
 		// A clock can fall after dispatch even for an input we saw before it.
-		if i < prefix || in.at.Before(since) {
+		if in.at.Before(w.Since) || i < w.Start.count && w.Start.continues(c) {
 			u.take(i, in)
 		}
 	}

@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/agentic-utils/ccs/internal/github"
+	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/transcript"
@@ -58,15 +59,16 @@ type msgParty struct {
 
 // storedMsg is a message in the store.
 type storedMsg struct {
-	ID      string    `json:"id"`
-	ReplyTo string    `json:"reply_to,omitempty"`
-	From    msgParty  `json:"from"`
-	To      msgParty  `json:"to"`
-	At      time.Time `json:"at"`
-	Text    string    `json:"text"`
-	Pushed  string    `json:"pushed,omitempty"` // how it reached the recipient's conversation: socket or codex queue
-	Read    time.Time `json:"read,omitzero"`    // when read_messages first returned it
-	Told    time.Time `json:"told,omitzero"`    // when ccs hook agy-inbox told its agy recipient it waits
+	ID             string    `json:"id"`
+	ReplyTo        string    `json:"reply_to,omitempty"`
+	From           msgParty  `json:"from"`
+	To             msgParty  `json:"to"`
+	At             time.Time `json:"at"`
+	Text           string    `json:"text"`
+	QueueUncertain bool      `json:"queue_uncertain,omitempty"` // leave the inbox copy unread until recovered
+	Pushed         string    `json:"pushed,omitempty"`          // how it reached the recipient's conversation: socket or codex queue
+	Read           time.Time `json:"read,omitzero"`             // when read_messages first returned it
+	Told           time.Time `json:"told,omitzero"`             // when ccs hook agy-inbox told its agy recipient it waits
 }
 
 type msgStore struct {
@@ -135,6 +137,12 @@ var recipientOf = func(name string) (msgParty, int, error) {
 		kind = "claude"
 	}
 	return msgParty{ID: c.Session, Name: name, Kind: kind}, c.PID, nil
+}
+
+// A queue timeout can happen after Codex accepted the message. Keep the
+// inbox copy available and label it even after the sender has gone away.
+func uncertainQueue(kind string, err error) bool {
+	return kind == transcript.KindCodex && (errors.Is(err, proc.ErrTimedOut) || errors.Is(err, sessions.ErrQueueUnconfirmed))
 }
 
 // pushMessage puts the message in the recipient's conversation where its
@@ -260,11 +268,13 @@ func sendMessage(to, text, replyTo string) (string, error) {
 	}
 	m.From.Socket = senderSocket(from)
 	how, perr := pushMessage(m, pid)
-	if how != "" {
+	uncertain := uncertainQueue(rcpt.Kind, perr)
+	if how != "" || uncertain {
 		withMessages(func(s *msgStore) bool {
 			for i := range s.Messages {
 				if s.Messages[i].ID == m.ID {
 					s.Messages[i].Pushed = how
+					s.Messages[i].QueueUncertain = uncertain
 					return true
 				}
 			}
@@ -279,6 +289,8 @@ func sendMessage(to, text, replyTo string) (string, error) {
 		out = fmt.Sprintf("Queued %s for %s via codex queue as a message from %s. %s", m.ID, rcpt.Name, from.Name, sessions.CodexQueueTiming)
 	case how != "":
 		out = fmt.Sprintf("Queued %s for %s with %s; it arrives as a message from %s.", m.ID, rcpt.Name, how, from.Name)
+	case uncertain:
+		out = fmt.Sprintf("Codex queue unconfirmed for %s to %s. The message is in its inbox and may also arrive after the current turn. Check before resending.", m.ID, rcpt.Name)
 	case perr != nil:
 		out = fmt.Sprintf("Couldn't push %s to %s (%v): it's in its inbox, where read_messages finds it.", m.ID, rcpt.Name, perr)
 	case rcpt.Kind == transcript.KindAgy && agyInboxOn():
@@ -289,7 +301,9 @@ func sendMessage(to, text, replyTo string) (string, error) {
 		out = fmt.Sprintf("Put %s in %s's inbox: %s sessions have no way in that types nothing, so it sees it when it calls read_messages.", m.ID, rcpt.Name, rcpt.Kind)
 	}
 	logHow := how
-	if logHow == "" {
+	if uncertain {
+		logHow = "inbox (Codex queue unconfirmed)"
+	} else if logHow == "" {
 		logHow = "inbox only"
 		if perr != nil {
 			logHow += " (push failed: " + perr.Error() + ")"
@@ -440,7 +454,9 @@ func readMessages(all bool, limit int) (string, error) {
 		if m.ReplyTo != "" {
 			fmt.Fprintf(&b, ", in reply to %s", m.ReplyTo)
 		}
-		if m.Pushed == "codex queue" {
+		if m.QueueUncertain {
+			b.WriteString(" (may also arrive via codex queue. Avoid acting twice)")
+		} else if m.Pushed == "codex queue" {
 			b.WriteString(" (queued via codex queue, delivery unconfirmed)")
 		} else if m.Pushed != "" {
 			fmt.Fprintf(&b, " (already in your conversation via %s)", m.Pushed)

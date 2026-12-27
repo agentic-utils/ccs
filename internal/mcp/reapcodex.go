@@ -12,6 +12,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/agentic-utils/ccs/internal/github"
@@ -223,36 +224,66 @@ func cancelled(reason string) error {
 // Claims survive merges. Only a recorded merge is irreversible, so a
 // closed, missing or unreadable PR still blocks automatic close.
 func codexClaims(id string) error {
+	if why := readCodexClaims().block(id); why != "" {
+		return cancelled(why)
+	}
+	return nil
+}
+
+// Share the two local records only for one eligibility pass. The checks
+// during the handover always read them afresh.
+type codexClaimView struct {
+	claims     github.ClaimsFile
+	unreadable bool
+	watch      func() github.PRWatchState
+}
+
+func readCodexClaims() codexClaimView {
 	var c github.ClaimsFile
 	data, err := os.ReadFile(github.ClaimsPath())
 	if os.IsNotExist(err) {
-		return nil
+		return codexClaimView{}
 	}
 	if err != nil || json.Unmarshal(data, &c) != nil || c.Claims == nil && c.Threads == nil {
-		return cancelled("unreadable claims")
+		return codexClaimView{unreadable: true}
 	}
-	for _, claims := range c.Threads {
+	return codexClaimView{claims: c, watch: sync.OnceValue(func() github.PRWatchState {
+		w, _ := github.LoadPRWatchState()
+		return w
+	})}
+}
+
+func (v codexClaimView) block(id string) string {
+	if v.unreadable {
+		return "unreadable claims"
+	}
+	for _, claims := range v.claims.Threads {
 		for _, claim := range claims {
 			if claim.Session == id || claim.Thread == id {
-				return cancelled("thread claim")
+				return "thread claim"
 			}
 		}
 	}
-	var watch github.PRWatchState
-	for url, claims := range c.Claims {
+	first := ""
+	for url, claims := range v.claims.Claims {
 		for _, claim := range claims {
 			if claim.Session != id && claim.Thread != id {
 				continue
 			}
-			if watch.PRs == nil {
-				watch, _ = github.LoadPRWatchState()
+			if strings.TrimSpace(url) == "" {
+				return "PR claim without a pull request address"
 			}
-			if pr := watch.PRs[url]; pr == nil || pr.State != "merged" {
-				return cancelled("PR claim without confirmed merge")
+			if pr := v.watch().PRs[url]; pr == nil || pr.State != "merged" {
+				if first == "" || url < first {
+					first = url
+				}
 			}
 		}
 	}
-	return nil
+	if first != "" {
+		return "PR claim without confirmed merge: " + cut(transcript.CleanText(github.PRName(first)), 96)
+	}
+	return ""
 }
 
 var closeReapedCodex = sessions.CloseChecked
@@ -365,6 +396,9 @@ func reapCodex(r TriageRow, after time.Duration, why string) (string, error) {
 				return cancelled("turn ended in error")
 			}
 			if err := codexClaims(r.Session); err != nil {
+				if beforeNotice {
+					return fmt.Errorf("%w: %v", errDeferredBeforeNotice, err)
+				}
 				return err
 			}
 			if reason := reapBlock(row, newReapContext(rows), minIdle); reason != "" {

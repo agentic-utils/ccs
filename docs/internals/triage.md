@@ -57,6 +57,7 @@ read_before: changing how a session is judged busy, idle, stalled or done, reapi
 - The first scan checks for unread or unconfirmed inbox deliveries before reserving a handover. Recheck the Codex parent’s live status and outstanding inputs at dispatch. If either prevents the first notice, release the reservation without a retry delay. A Codex inbox hold found before dispatch releases the reservation. A possible dispatch still keeps the retry delay, even across a watcher restart.
 - After a marked Codex handover, a late append containing only complete `token_count` events (at most 1 MiB) can pass the guard. The original file and all its bytes must still match. Watch repeats every live check, then checks that the new snapshot is unchanged and still within the handover deadline.
 - never one in `reapBusy`, nor one whose close failed within `reapRetry` (1h).
+- For a Codex worker, a claimed PR without a recorded merge blocks scheduling. Triage names the PR. This check uses local records and reserves no handover. The checks during the handover still read fresh records.
 - For a Codex child or parent, `reap-delays.json` records the attempt before sending a notice. A restart keeps the retry delay. Success clears it and a failed attempt starts the hour from its end. This check can only delay an automatic close.
 - Each writes an activity log line and, once the close ends, `session_reaped` (`SessionEvent` with `Parent`, `Outcome`) only when it really closed, else `session_reap_failed` (with `Error`)
 - both in stats.

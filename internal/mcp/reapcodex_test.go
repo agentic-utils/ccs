@@ -459,7 +459,8 @@ func TestReapCodexThroughFinalGuard(t *testing.T) {
 				sessions.CodexQueue = q
 			}
 			_, err = reapCodex(r, DefaultReapAfter, "idle")
-			if errors.Is(err, errDeferredBeforeNotice) != (tc.mode == "early inbox" || tc.mode == "replacement parent" || strings.HasPrefix(tc.mode, "parent ")) {
+			preflightClaim := tc.mode == "open" || tc.mode == "unknown" || tc.mode == "closed"
+			if errors.Is(err, errDeferredBeforeNotice) != (preflightClaim || tc.mode == "early inbox" || tc.mode == "replacement parent" || strings.HasPrefix(tc.mode, "parent ")) {
 				t.Errorf("wrong retry decision for %s: %v", tc.mode, err)
 			}
 			if tc.mode == "nothing left" {

@@ -7,6 +7,14 @@ import (
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
+func TestServeShowsMarkup(t *testing.T) {
+	const code = `<input name="search">`
+	v, ok := messageView(transcript.Conversation{Kind: transcript.KindCodex}, transcript.Message{Role: "user", Text: code})
+	if !ok || v.Kind != "you" || len(v.Segments) != 1 || v.Segments[0].Text != code {
+		t.Fatalf("lost markup: %+v", v)
+	}
+}
+
 func TestServeShowsShellCommands(t *testing.T) {
 	conv := transcript.Conversation{SessionID: "s"}
 	var got []string

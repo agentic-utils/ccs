@@ -490,6 +490,15 @@ func TestToolArgControlCodesCleaned(t *testing.T) {
 	}
 }
 
+func TestMarkupStaysVisibleInPreview(t *testing.T) {
+	const code = `<input name="search">`
+	conv := transcript.Conversation{Kind: transcript.KindCodex, Messages: []transcript.Message{{Role: "user", Text: code}}}
+	plain := strip2(strings.Join(buildPreviewLines(conv, "", 80), "\n"))
+	if !strings.Contains(plain, code) {
+		t.Fatalf("missing markup: %s", plain)
+	}
+}
+
 func TestHarnessNotesStack(t *testing.T) {
 	note := "<task-notification>\n<summary>Monitor event: CI</summary>\n</task-notification>"
 	conv := transcript.Conversation{Messages: []transcript.Message{

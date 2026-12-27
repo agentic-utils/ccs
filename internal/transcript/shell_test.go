@@ -42,6 +42,29 @@ func TestShellCommandsAreNotSteps(t *testing.T) {
 	}
 }
 
+func TestCodexKeepsCodePrompts(t *testing.T) {
+	const ts = "2026-12-11T10:00:00Z"
+	for _, prompt := range []string{`<input name="search">`, "<div>why is this hidden?</div>", ">>> import sys", ">>> 2 * 3", "<Button type=\"submit\">Run</Button>", "<!DOCTYPE html>\n<html></html>", ">>> print(42)", ">>> x = 2\n>>> x + 3"} {
+		path := writeRolloutLines(t,
+			codexLine(ts, "session_meta", map[string]any{"id": "01a264de-0000-7000-8000-000000000001", "cwd": "/tmp/made-up", "source": "cli"}),
+			codexUser(ts, "# AGENTS.md instructions for /p\nHidden setup"),
+			codexUser(ts, "<environment_context>Hidden env</environment_context>"),
+			codexUser(ts, "<app_context>Hidden app</app_context>"),
+			codexUser(ts, ">>> BEGIN RETAINED  INSTRUCTIONS (1/2)\nHidden setup"),
+			codexUser(ts, "<meta>Hidden setup</meta>"),
+			codexUser(ts, ">>> BEGIN RETAINED INSTRUCTIONS\nHidden setup\n<<< END RETAINED INSTRUCTIONS"),
+			codexUser(ts, prompt))
+		c, err := ParseCodexFile(path, time.Time{}, 0)
+		if err != nil || c == nil {
+			t.Errorf("missing prompt %q, conversation %v: %v", prompt, c, err)
+			continue
+		}
+		if len(c.Messages) != 1 || c.Messages[0].Text != prompt || MsgStep(c.Messages[0]) != StepAnchor || GetTopic(*c) != prompt || !strings.Contains(SearchTextOf(*c), prompt) || strings.Contains(SearchTextOf(*c), "Hidden setup") {
+			t.Errorf("prompt %q: messages %v, topic %q", prompt, c.Messages, GetTopic(*c))
+		}
+	}
+}
+
 func TestCodexKeepsShellCommands(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rollout-2026-01-02T03-04-05-0199aaaa-bbbb-7ccc-8ddd-eeeeffff0001.jsonl")
 	line := func(text string) string {

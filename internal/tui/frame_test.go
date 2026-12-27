@@ -257,3 +257,16 @@ func lineDiff(a, b string) string {
 	}
 	return strings.Join(out, "\n")
 }
+
+func TestStuckAgeFollowsFrameClock(t *testing.T) {
+	at := time.Date(2026, 11, 27, 16, 0, 0, 0, time.UTC)
+	m := frameModel(t, &at)
+	res, _ := m.Update(m.liveFor(map[string]string{"c": "busy"}, nil))
+	m = res.(model)
+	for _, want := range []string{"3d 4h silent", "3d 5h silent"} {
+		if got := m.View(); !strings.Contains(got, want) || got != m.drawView() {
+			t.Fatalf("wanted %q on both draws at %v, got %q", want, at, m.stuckShort(m.items[2].conv))
+		}
+		at = at.Add(time.Hour)
+	}
+}

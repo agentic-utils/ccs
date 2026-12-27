@@ -257,7 +257,7 @@ func commentLines(t github.PRThread, bar string, w int, apart bool) []string {
 			h += " \033[90m· " + w + "\033[0m"
 		}
 		out = append(out, h)
-		for _, l := range bodyLines(c.Body, "", max(w-2, 10)) {
+		for _, l := range bodyLines(prBodyText(c.Body), "", max(w-2, 10)) {
 			out = append(out, underGutter(bar+"  ", l))
 		}
 	}
@@ -297,7 +297,10 @@ func (m model) diffThread(t github.PRThread, w int, code bool) []string {
 		}
 		tail := " · " + count + " · " + keyEnter + " opens"
 		if len(t.Comments) > 0 {
-			said := t.Comments[0].Author + ": " + strings.Join(strings.Fields(t.Comments[0].Body), " ")
+			said := t.Comments[0].Author
+			if body := strings.Join(strings.Fields(prBodyText(t.Comments[0].Body)), " "); body != "" {
+				said += ": " + body
+			}
 			if left := room - ansi.StringWidth(s+tail); left >= 12 {
 				s += ansi.Truncate(said, left, "…")
 			} else {

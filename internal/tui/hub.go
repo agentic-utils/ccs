@@ -17,9 +17,9 @@ import (
 // The ^O popup: everything the selected session has to open or keep, a tab
 // each, in popTabs' order: its PRs (its own and its children's open ones,
 // each child's under a heading naming it, then its own merged and closed
-// folded away: prLinks), its lists to read (todos always, so the
-// popup always has a tab, then ideas and any other it has: its own items,
-// then its children's open ones: listTabRows), the decisions made in it and
+// folded away: prLinks), its lists (todos always, with blocked, done
+// and cancelled beside it when present, then ideas and custom lists),
+// the decisions made in it and
 // its children (dectab.go), the links drawn in the
 // preview that no other tab lists, and its artifacts. A tab with nothing in
 // it is left out, but todos. Every tab is drawn and moved alike (linkTabBody,
@@ -27,10 +27,9 @@ import (
 // opens a link, on a PR shows or hides its details (prdetails.go; ^X O
 // opens it), and on a list, which is read only, the highlighted item's
 // link if it has one. A list's open items are all drawn in full
-// (expandItem), its closed ones folded away, then one line each until
-// highlighted. The PRs and
-// list tabs count the same thing, the open ones, own and children's. Tab /
-// Shift+Tab switch tabs, as do ←/→ while the filter is empty, and a click on
+// (expandItem). Finished items on other lists start folded away.
+// Tab / Shift+Tab switch tabs, as do ←/→ on lists or with an empty
+// filter on a link tab, and a click on
 // a tab. Each tab keeps its own filter and cursor while the popup is open.
 // It opens on the tab last used (popLast), PRs the first time, else the
 // first tab with something in it, else todos.
@@ -47,10 +46,13 @@ const (
 // linkTab is one link tab's rows, taken when the popup opens, and its
 // filter, cursor and view while another tab is shown.
 type linkTab struct {
+	bookmark     todoBookmark
 	finishedOpen bool
 	items        []linkItem
 	filter       string
 	cursor, top  int
+	sub          int
+	navigating   bool
 }
 
 func isListTab(t string) bool { return strings.HasPrefix(t, tabListPrefix) }
@@ -139,7 +141,13 @@ func (m model) popTabs() []string {
 		names = m.listNames()
 	}
 	for _, n := range names {
-		out = append(out, tabListPrefix+n)
+		if n == todosKey {
+			for _, name := range m.todoTabNames() {
+				out = append(out, tabListPrefix+name)
+			}
+		} else {
+			out = append(out, tabListPrefix+n)
+		}
 	}
 	for _, k := range []string{tabDecisions, tabLinks, tabArtifacts} {
 		if t := m.linkTabs[k]; t != nil && len(t.items) > 0 {
@@ -153,6 +161,8 @@ func (m model) popTabs() []string {
 func (m *model) switchTab(t string) {
 	if cur := m.linkTabs[m.linksTab]; cur != nil {
 		cur.filter, cur.cursor, cur.top = m.linksInput.Value(), m.linksCursor, m.linksTop
+		cur.sub, cur.navigating = m.linksSub, m.linksNavigating
+		cur.bookmark = m.readingTodo()
 	}
 	m.linksTab, m.popLast, m.linksSub = t, t, 0
 	if m.tabs != nil {
@@ -172,10 +182,14 @@ func (m *model) switchTab(t string) {
 		m.linksInput.SetValue(lt.filter)
 		m.linksInput.CursorEnd()
 		m.linksCursor, m.linksTop = lt.cursor, lt.top
+		m.linksSub, m.linksNavigating = lt.sub, lt.navigating
 	}
 	if p := m.listPop; p != nil && isListTab(t) {
 		stats.Record("tui.lists", stats.Key)
-		p.owner.List = strings.TrimPrefix(t, tabListPrefix)
+		p.owner.List = listNameFor(strings.TrimPrefix(t, tabListPrefix))
+		if lt := m.linkTabs[t]; lt != nil {
+			m.followTodo(lt.bookmark)
+		}
 	}
 }
 
@@ -317,6 +331,10 @@ func (m *model) clearLinksFilter() {
 	}
 	m.linksInput.SetValue("")
 	at := slices.IndexFunc(m.linksShown(), func(l linkItem) bool {
+		if l.item != nil && was.item != nil {
+			// Rebuilding the unfiltered list creates fresh detail pointers.
+			return l.from == was.from && l.item.item.ID == was.item.item.ID && l.item.item.Created.Equal(was.item.item.Created)
+		}
 		return l.url == was.url && l.text == was.text && l.from == was.from && l.item == was.item && l.dec == was.dec
 	})
 	if at < 0 {
@@ -327,16 +345,19 @@ func (m *model) clearLinksFilter() {
 }
 
 // tabLabel is how tab t reads in the tab row: its name and how many it
-// holds. The PRs and list tabs count the same thing: what's open, the
-// session's own and its children's (prOpenCount, listTabCount); the rows
-// after them (merged and closed PRs, done items) aren't counted.
+// holds. PRs and custom lists count open items. Each todo tab
+// counts the items in its particular state.
 func (m model) tabLabel(t string) string {
 	switch {
 	case t == tabPRs:
 		return fmt.Sprintf("PRs %d", m.prOpenCount(m.linkTabs[t].items)) + m.markedText()
 	case isListTab(t):
 		name := strings.TrimPrefix(t, tabListPrefix)
-		return fmt.Sprintf("%s %d", name, m.listTabCount(name))
+		label := strings.TrimPrefix(name, todosKey+":")
+		if name == "done" || name == "blocked" || name == "cancelled" {
+			label = "list " + name
+		}
+		return fmt.Sprintf("%s %d", label, m.listTabCount(name))
 	case t == tabDecisions:
 		return m.decisionTabLabel()
 	default:
@@ -359,16 +380,72 @@ func (m model) tabRow(width int, l linksLayout) string {
 		pos = "  \033[90m" + at + "\033[0m"
 		width = max(width-ansi.StringWidth(pos), 10)
 	}
-	var parts []string
-	for _, t := range m.popTabs() {
-		label := m.tabLabel(t)
-		if t == m.linksTab {
-			parts = append(parts, "\033[1;4m"+label+"\033[0m")
-		} else {
-			parts = append(parts, "\033[90m"+label+"\033[0m")
+	line, _ := m.tabHeader(width)
+	return line + "\033[0m" + pos
+}
+
+// tabHeader keeps the active tab visible. The window and its clickable
+// edges are identical for terminal users and the browser at this width.
+func (m model) tabHeader(width int) (string, []webTab) {
+	tabs := m.popTabs()
+	active := max(0, slices.Index(tabs, m.linksTab))
+	labels := make([]string, len(tabs))
+	var stops []int
+	x := 0
+	for i, t := range tabs {
+		labels[i] = m.tabLabel(t)
+		x += ansi.StringWidth(labels[i])
+		stops = append(stops, x)
+		x += len(tabSep)
+	}
+	start, limit := 0, width
+	if active < len(tabs)-1 {
+		limit -= 2 // room for the next chevron and a space
+	}
+	for start < active && stops[active] > limit {
+		start++
+		if stops[active]-stops[start-1] <= limit {
+			break
 		}
 	}
-	return ansi.Truncate(strings.Join(parts, tabSep), width, "…") + "\033[0m" + pos
+	var b strings.Builder
+	var spans []webTab
+	x = 0
+	draw := func(id, label string) {
+		n := ansi.StringWidth(label)
+		spans = append(spans, webTab{From: m.linksTab, To: id, Start: x, End: x + n})
+		if id == m.linksTab {
+			b.WriteString("\033[1;4m")
+		} else {
+			b.WriteString("\033[90m")
+		}
+		b.WriteString(label + "\033[0m")
+		x += n
+	}
+	if start > 0 {
+		draw(tabs[start-1], "‹")
+		b.WriteByte(' ')
+		x++
+	}
+	for i := start; i < len(tabs); i++ {
+		room := width - x
+		if i < len(tabs)-1 {
+			room -= 2
+		}
+		if i > start {
+			if len(tabSep)+ansi.StringWidth(labels[i]) > room {
+				b.WriteByte(' ')
+				x++
+				draw(tabs[i], "›")
+				break
+			}
+			b.WriteString(tabSep)
+			x += len(tabSep)
+			room -= len(tabSep)
+		}
+		draw(tabs[i], ansi.Truncate(labels[i], max(room, 1), "…"))
+	}
+	return b.String(), spans
 }
 
 // rowPlace is where row cur is among rows. The finished rows are counted
@@ -392,13 +469,19 @@ func rowPlace(rows []linkItem, cur int) string {
 
 // tabAt is the tab drawn at column col of the tab row, "" for none.
 func (m model) tabAt(col int) string {
-	x := 0
-	for _, t := range m.popTabs() {
-		w := ansi.StringWidth(m.tabLabel(t))
-		if col >= x && col < x+w {
-			return t
+	width := m.width
+	if m.tabs == nil {
+		l := m.linksView()
+		width = l.width
+		if at := rowPlace(l.shown, l.cur); at != "" {
+			width = max(width-2-ansi.StringWidth(at), 10)
 		}
-		x += w + len(tabSep)
+	}
+	_, tabs := m.tabHeader(width)
+	for _, t := range tabs {
+		if col >= t.Start && col < t.End {
+			return t.To
+		}
 	}
 	return ""
 }

@@ -1591,7 +1591,7 @@ func (m model) linksShown() []linkItem {
 	terms := strings.Fields(strings.ToLower(m.linksInput.Value()))
 	if len(terms) == 0 {
 		if isListTab(m.linksTab) && m.listPop != nil {
-			return m.popupListRows(m.listPop.owner.List, true)
+			return m.popupListRows(m.listViewKey(), true)
 		}
 		return m.tabItems()
 	}
@@ -1614,7 +1614,7 @@ func (m model) linksShown() []linkItem {
 func (m model) tabItems() []linkItem {
 	if isListTab(m.linksTab) {
 		if p := m.listPop; p != nil {
-			return m.listTabRows(p.owner.List)
+			return m.listTabRows(m.listViewKey())
 		}
 		return nil
 	}

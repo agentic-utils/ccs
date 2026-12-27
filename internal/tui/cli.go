@@ -305,17 +305,17 @@ Key bindings:
                   either key while it works; only in a Claude Code session
                   in iTerm or tmux
   Ctrl+F          Fork it: a new session with the same history, in a new tab
-  Ctrl+O          Session and worker PRs, todos, ideas and other lists,
-                  decisions made in it (then its children's), links in view and artifacts, a tab each (only those with
-                  something, but todos): Tab/Shift+Tab or left/right switch
-                  (left/right on a link tab only while its filter is empty).
-                  On PRs, / filters, f switches conversation and diff,
-                  o opens GitHub and Enter focuses the pane. A list tab
-                  is read only, open items in full and finished ones
-                  folded (up/down scroll a long one), the highlighted
-                  one's notes under it: a session keeps its own lists, so message it to change one. Opens on the
-                  tab last used. On a PR row, Ctrl+X then M merges (a merge
-                  commit when it's ready, auto-merge while checks run, and
+  Ctrl+O          Session and worker PRs, todos, other lists, decisions,
+                  links and artifacts. Tab/Shift+Tab switch tabs. Left
+                  and right also work on lists and unfiltered link tabs.
+                  Todos shows available work. Blocked shows what each
+                  task needs. Done and Cancelled show recent history.
+                  Type to filter a list. Up/down scroll. Highlight an
+                  item to read its notes. Message its session to edit it.
+                  Opens on the tab last used. On PRs, / filters, f
+                  switches conversation and diff, o opens GitHub and
+                  Enter focuses the pane. On a PR row, Ctrl+X then M merges
+                  (a merge commit when ready, auto-merge while checks run, and
                   when branch protection holds it, asks y/n in red to merge
                   as admin), D turns it to a draft or back to ready, C
                   closes or reopens it (Ctrl+Z takes C and D back), O opens it, S goes to

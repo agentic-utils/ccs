@@ -37,7 +37,6 @@ import (
 	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/mcp"
 	"github.com/agentic-utils/ccs/internal/state"
@@ -573,12 +572,7 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 		}
 	}
 	if m.tabs != nil && !m.chording() && !m.resizing && m.back == nil && m.prAsk == nil && (m.prScr == nil || m.webPRReader()) {
-		x := 0
-		for _, id := range m.popTabs() {
-			end := x + ansi.StringWidth(m.tabLabel(id))
-			s.tabs = append(s.tabs, webTab{From: m.linksTab, To: id, Start: x, End: end})
-			x = end + len(tabSep)
-		}
+		_, s.tabs = m.tabHeader(max(req.topCols, 40))
 		if !m.sessionScreen() {
 			m.width, m.height = max(req.topCols, 40), max(req.rows, 12)
 		}
@@ -729,6 +723,10 @@ func (m model) webListFocus() string {
 		if p.open {
 			fmt.Fprintf(h, " popup%d", i)
 		}
+	}
+	if m.linksOpen {
+		// Enter can open a link. A tab change gives that key a new target.
+		fmt.Fprintf(h, " tab %q", m.linksTab)
 	}
 	if m.acctOpen {
 		// Enter follows the cursor, a number can choose any row, and

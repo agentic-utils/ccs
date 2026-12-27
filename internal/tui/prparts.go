@@ -93,13 +93,28 @@ func (m model) prPaneParts(width, rows int) []prPart {
 		if sc.pane {
 			p.cur = sc.diffCur
 		}
-		if m.reviewOnLine() { // its box goes under the last row of that line
-			p.box, p.under = box, sc.diffCur
-			on, _ := m.diffTargetAt(p.under)
-			for t, ok := m.diffTargetAt(p.under + 1); ok && t == on; t, ok = m.diffTargetAt(p.under + 1) {
+		if m.reviewOnLine() {
+			post := sc.review.post
+			on := diffTarget{post.Path, post.Line, post.Side}
+			row := sc.diffCache.reviewRow(on, sc.diffCur)
+			if row < 0 || m.changedReview(sc.review) {
+				// The line has gone or changed. Never attach the draft to
+				// whatever happens to be at its old position.
+				p.cur, p.rows = -1, max(1, body-len(box))
+				return []prPart{heading(m.diffHeading()), p, fixedPart(box...)}
+			}
+			p.box, p.under = box, row
+			for p.under+1 < len(lines) && sc.diffCache.targets[p.under+1] == on {
 				p.under++
 			}
-			p.at = min(max(p.at, p.under+1+len(box)-body), sc.diffCur) // both on screen
+			// A wrapped line can fill the entire pane. Keep the box in
+			// view with a continuation row of the same line, without
+			// moving either reader's actual cursor.
+			p.at = max(min(p.at, row), p.under+1+len(box)-body)
+			p.cur = max(row, p.at)
+			if p.cur > p.under {
+				p.cur = -1
+			}
 		}
 		out = []prPart{heading(m.diffHeading()), p}
 	}
@@ -107,6 +122,29 @@ func (m model) prPaneParts(width, rows int) []prPart {
 		out = append(out, fixedPart(box...))
 	}
 	return out
+}
+
+// reviewRow finds the draft's target at this reader's width. The terminal
+// and browser have independent cursors even when editing the same draft.
+func (c *prDiffCache) reviewRow(on diffTarget, cursor int) int {
+	if t, ok := c.targets[cursor]; ok && t == on {
+		return cursor
+	}
+	for i, path := range c.names {
+		if path != on.path {
+			continue
+		}
+		end := len(c.lines)
+		if i+1 < len(c.files) {
+			end = c.files[i+1]
+		}
+		for row := c.files[i]; row < end; row++ {
+			if c.targets[row] == on {
+				return row
+			}
+		}
+	}
+	return -1
 }
 
 // prRightPane is the right pane's lines.

@@ -24,7 +24,7 @@ func TestTodoStatusTabs(t *testing.T) {
 	}
 	m = listType(m, "sweep")
 	m = pressKey(m, tea.KeyTab)
-	if v := strip2(m.View()); len(m.linksShown()) != 2 || !strings.Contains(v, "dry weather") || !strings.Contains(v, "child wait") || !strings.Contains(v, "1 open on 1 session") {
+	if v := strip2(m.View()); len(m.linksShown()) != 2 || !strings.Contains(v, "dry weather") || !strings.Contains(v, "child wait") || !strings.Contains(v, "1 blocked on 1 session") {
 		t.Fatalf("blocked: %s", v)
 	}
 	m = listType(m, "weather")
@@ -191,4 +191,70 @@ func TestTodoStatusAndCustomList(t *testing.T) {
 	if l := m.linksShown(); len(l) != 1 || l[0].item.item.ID != 4 || m.listPop.owner.List != "todos" {
 		t.Fatal("wrong completed items")
 	}
+}
+
+func TestBlockedTabShowsEveryNote(t *testing.T) {
+	for _, width := range []int{42, 80, 190} {
+		m := fullListModel(t)
+		m.width, m.height = width, 64
+		mine := m.lists.Sessions["boss"].List(todosKey)
+		for i := range mine.Items {
+			if mine.Items[i].ID == 3 {
+				mine.Items[i].Notes = "First check\nWait for forecast_end"
+			}
+			if mine.Items[i].ID == 2 {
+				mine.Items[i].Notes = "ordinary_note"
+			}
+		}
+		kid := m.lists.Sessions["kid"].List(todosKey)
+		kid.Items = append(kid.Items, sessions.Item{ID: 2, Text: "Mend the gate", Notes: "Check hinges and fasteners before the delivery_end", BlockedBy: []sessions.Blocker{{Text: "parts needed", At: time.Now()}}, Assignee: "helper", Link: "https://example.org/parts"})
+		m = openPop(m)
+		m.switchTab(tabListPrefix + blockedKey)
+		for cursor := 0; cursor < 2; cursor++ {
+			l := m.linksView()
+			if len(l.shown) != 2 || l.cur != cursor {
+				t.Fatalf("got %d rows, choice %d, wanted %d", len(l.shown), l.cur, cursor)
+			}
+			body := strip2(m.View())
+			web := m.webSnapshot(webSnapReq{force: true, topCols: width, listCols: width / 3, paneCols: width - width/3 - 2, rows: m.height})
+			modal := strip2(strings.Join(web.modal, "\n"))
+			for _, wanted := range []string{"dry weather", "forecast_end", "Mend the gate", "parts needed", "delivery_end", "@helper"} {
+				if !strings.Contains(body, wanted) || !strings.Contains(modal, wanted) {
+					t.Errorf("width %d, cursor %d: terminal and browser should both show %q", width, cursor, wanted)
+				}
+			}
+			if strings.Contains(body, notesMark) || l.linkLine[1] < 0 {
+				t.Errorf("collapsed notes or missing link at %d", width)
+			}
+			m.moveLinks(1)
+		}
+		m = listType(m, "delivery_end")
+		if rows := m.linksShown(); len(rows) != 1 || rows[0].from != "kid" || !strings.Contains(strip2(m.View()), "delivery_end") {
+			t.Error("filter should reveal the child's matching note")
+		}
+		m.switchTab(tabListPrefix + todosKey)
+		if strings.Contains(strip2(m.View()), "ordinary_note") {
+			t.Error("regular tasks should still show their notes on selection")
+		}
+	}
+}
+
+func TestBlockedNotesPageWithinTask(t *testing.T) {
+	m := fullListModel(t)
+	m.width, m.height = 48, 16
+	mine := m.lists.Sessions["boss"].List(todosKey)
+	for i := range mine.Items {
+		if mine.Items[i].ID == 3 {
+			mine.Items[i].Notes = strings.Repeat("keep reading ", 80) + "last_note"
+		}
+	}
+	m = openPop(m)
+	m.switchTab(tabListPrefix + blockedKey)
+	for range 30 {
+		if strings.Contains(strip2(m.View()), "last_note") {
+			return
+		}
+		m = pressKey(m, tea.KeyPgDown)
+	}
+	t.Fatal("could not reach the last line of notes")
 }

@@ -1744,7 +1744,7 @@ func (m model) linksView() linksLayout {
 	l.full, l.linkLine = make([][]string, len(l.shown)), make([]int, len(l.shown))
 	more, moreCur := 0, 0 // lines notes add: the most any item's would, and the highlighted one's
 	for i, it := range l.shown {
-		if it.item != nil && it.item.item.Open() && it.item.item.Notes != "" && m.listPop != nil {
+		if it.item != nil && !it.item.showNotes && it.item.item.Open() && it.item.item.Notes != "" && m.listPop != nil {
 			n := m.listPop.openItemLines(it.item, l.width).more
 			more = max(more, n)
 			if i == l.cur {

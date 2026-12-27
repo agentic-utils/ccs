@@ -17,6 +17,7 @@ import (
 	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
+	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
 // msgTest points the store at a temp folder and makes the calling session
@@ -401,5 +402,86 @@ func TestInboxRecoversInterruptedPush(t *testing.T) {
 	got, err = readMessages(false, 0)
 	if err != nil || strings.Contains(got, "recover this") || strings.Contains(got, "still sending") || !strings.Contains(got, "awaiting delivery") {
 		t.Errorf("repeat: %q %v", got, err)
+	}
+}
+
+func TestInboxWaitsForCodexInput(t *testing.T) {
+	for _, notice := range []bool{false, true} {
+		t.Run(fmt.Sprintf("notice=%t", notice), func(t *testing.T) {
+			const id = "00000000-0000-0000-0000-000000000456"
+			msgTest(t, sessions.Caller{ID: "sender", Name: "alice", Kind: "claude"}, map[string]msgParty{"bob": {ID: id, Name: "bob", Kind: "codex"}})
+			oldQ, oldNamed, oldHome := sessions.CodexQueue, github.LiveNamed, transcript.CodexHome
+			t.Cleanup(func() { sessions.CodexQueue, github.LiveNamed, transcript.CodexHome = oldQ, oldNamed, oldHome })
+			github.LiveNamed = func(string) []github.PRClaim { return []github.PRClaim{{Session: id, Name: "bob", Kind: "codex"}} }
+			dir := t.TempDir()
+			transcript.CodexHome = func() string { return dir }
+			path := filepath.Join(dir, "sessions", "2026", "01", "02", "rollout-2026-01-02-"+id+".jsonl")
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				t.Fatal(err)
+			}
+			senderSocket = func(msgParty) string { return "/tmp/example.sock" }
+			var wire string
+			sessions.CodexQueue = func(th, body string) error { wire = body; return nil }
+			send := func() {
+				t.Helper()
+				var err error
+				if notice {
+					_, err = deliverListNotice("bob", "check the build")
+				} else {
+					_, err = sendMessage("bob", "check the build", "")
+				}
+				if err != nil || wire == "" {
+					t.Fatalf("send: %v", err)
+				}
+			}
+			hold := func(want bool) {
+				t.Helper()
+				if err := sessions.CheckInbox(id); (err != nil) != want || err != nil && !strings.Contains(err.Error(), "queue") {
+					t.Errorf("want hold %v, got %v", want, err)
+				}
+			}
+			write := func(thread string, at time.Time, texts ...string) {
+				t.Helper()
+				f, err := os.Create(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer f.Close()
+				enc := json.NewEncoder(f)
+				writeRecord := func(kind string, data any) {
+					if err := enc.Encode(map[string]any{"timestamp": at.Format(time.RFC3339Nano), "type": kind, "payload": data}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				writeRecord("session_meta", map[string]string{"type": "session_meta", "cwd": dir, "id": thread})
+				for _, text := range texts {
+					writeRecord("response_item", map[string]any{"type": "message", "role": "user", "content": []map[string]string{{"type": "input_text", "text": text}}})
+				}
+			}
+			send()
+			hold(true)
+			write(id, time.Now().Add(-time.Hour), wire)
+			hold(true)
+			write("someone-else", time.Now(), wire)
+			hold(true)
+			write(id, time.Now(), wire+" unrelated")
+			hold(true)
+			write(id, time.Now(), wire)
+			hold(false)
+			if notice {
+				send()
+				write(id, time.Now(), wire)
+				hold(true)
+				write(id, time.Now(), wire, wire)
+				hold(false)
+			}
+			send()
+			hold(true)
+			setMe(sessions.Caller{ID: id, Name: "bob", Kind: "codex"})
+			if _, err := readMessages(true, 0); err != nil {
+				t.Fatal(err)
+			}
+			hold(false)
+		})
 	}
 }

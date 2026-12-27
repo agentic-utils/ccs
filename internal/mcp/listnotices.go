@@ -200,6 +200,7 @@ var deliverListNotice = func(to, text string) (string, error) {
 	case transcript.KindCodex:
 		if perr = sessions.CodexQueue(c.Session, m.Text); perr == nil {
 			how = "codex queue"
+			m.QueueDigest = transcript.CodexInputDigest(m.Text)
 		}
 	case transcript.KindAgy:
 	default:

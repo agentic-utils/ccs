@@ -788,7 +788,8 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 			m.chatFocus, m.heldFocus = false, false
 			return m
 		}
-		if h, _, held := m.selectedHeld(); held && m.chatRows() > 0 && msg.Y >= m.paneEnd()-m.chatRows() && msg.X >= paneX { // the held prompt's pane
+		// A prompt can be waiting behind the draft. Hit-test what is visible.
+		if h, _, held := m.heldOnPane(); held && m.chatRows() > 0 && msg.Y >= m.paneEnd()-m.chatRows() && msg.X >= paneX { // the held prompt's pane
 			m.focusHeldPane(h)
 			return m
 		}

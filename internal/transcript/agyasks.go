@@ -137,7 +137,7 @@ func (c Conversation) pendingAskQuestions() []askQuestion {
 		return nil
 	}
 	for _, m := range c.Messages[min(a.At, len(c.Messages)):] {
-		if m.Role == "user" {
+		if m.Role == "user" && !(c.Kind == KindCodex && CodexNotice(m.Text)) {
 			return nil
 		}
 	}

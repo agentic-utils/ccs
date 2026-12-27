@@ -201,13 +201,21 @@ func (c *rolloutStatus) record(b []byte) {
 			return
 		}
 		for _, part := range p.Content {
-			if !transcript.CodexHarness(part.Text) {
+			text := strings.TrimSpace(part.Text)
+			if text == "" || transcript.CodexNotice(text) {
+				continue // even a notice quoting the call ID is no answer
+			}
+			if !transcript.CodexHarness(text) {
 				clear(c.asks)
 				c.sawUser = true
+				continue
 			}
-			for id := range c.asks {
-				if strings.Contains(part.Text, id) {
-					delete(c.asks, id)
+			if len(c.asks) > 0 {
+				replies, _ := transcript.CodexReplies(text)
+				for _, r := range replies {
+					if r.CallID != "" {
+						delete(c.asks, r.CallID)
+					}
 				}
 			}
 		}

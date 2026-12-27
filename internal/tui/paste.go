@@ -56,9 +56,23 @@ type sessionImages struct {
 
 // clipImageMsg is ^V's look at the clipboard; path is "" with no image there.
 type clipImageMsg struct {
-	path string
-	err  error
+	target string
+	path   string
+	err    error
 }
+
+type clipTextMsg struct {
+	target string
+	text   tea.Msg
+}
+
+// Bind both parts of a clipboard read to the same session and input.
+// The browser protects delayed keystrokes with the same focus checks.
+func (m model) pasteTarget() string {
+	return m.webListFocus() + "/" + m.webFocus()
+}
+
+const pasteMoved = "Paste cancelled because the destination changed"
 
 func pastedDir() string { return filepath.Join(filepath.Dir(state.SettingsPath), "pasted") }
 
@@ -267,9 +281,12 @@ var clipboardImage = func() (string, error) {
 	return dst, nil
 }
 
-func clipImageCmd() tea.Msg {
-	path, err := clipboardImage()
-	return clipImageMsg{path: path, err: err}
+func (m model) clipImageCmd() tea.Cmd {
+	target := m.pasteTarget()
+	return func() tea.Msg {
+		path, err := clipboardImage()
+		return clipImageMsg{target: target, path: path, err: err}
+	}
 }
 
 // imageBox is the message box a pasted image goes to: the selected live

@@ -3129,14 +3129,28 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.applyReceipt(msg)
 		return m, waitReceipt
 
+	case clipTextMsg:
+		if !m.takesImages() || msg.target != m.pasteTarget() {
+			m.errorMsg = pasteMoved
+			return m, nil
+		}
+		return m.update(msg.text)
+
 	case clipImageMsg:
 		switch {
+		case !m.takesImages() || msg.target != m.pasteTarget():
+			if msg.path != "" {
+				os.Remove(msg.path)
+			}
+			m.errorMsg = pasteMoved
 		case msg.err != nil:
 			m.errorMsg = "Couldn't read the clipboard: " + msg.err.Error()
 		case msg.path != "":
 			m.attachImage(msg.path)
 		default:
-			return m, textinput.Paste // no image there: the usual text paste
+			return m, func() tea.Msg {
+				return clipTextMsg{target: msg.target, text: textinput.Paste()}
+			}
 		}
 		return m, nil
 
@@ -3242,7 +3256,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if msg.Type == tea.KeyCtrlV {
 				stats.Record("tui.paste_image", stats.Key)
-				return m, clipImageCmd
+				return m, m.clipImageCmd()
 			}
 		}
 		// ccs's own actions are chords, Claude Code's pattern, so every other

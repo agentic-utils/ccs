@@ -71,8 +71,8 @@ func (m *model) boardCmd() tea.Cmd {
 
 // applyBoard takes ccs prs's answer: its rows, and each PR's record into
 // m.prs unless the one there is newer (or from straight after an action
-// here). The screen's selection stays on its PR (prScreen.sel); with none
-// yet, the first row is selected and its rest started.
+// here). Keep the selection while it is visible, otherwise follow the
+// first remaining row.
 func (m *model) applyBoard(msg boardMsg) tea.Cmd {
 	m.boardBusy = false
 	if msg.err != nil {
@@ -91,12 +91,7 @@ func (m *model) applyBoard(msg boardMsg) tea.Cmd {
 		}
 		m.prActNote = github.PRName(u) + " isn't in this list of your open PRs"
 	}
-	if sc := m.prScr; sc != nil && sc.sel == "" && m.needs == nil {
-		if rows := m.prScreenRows(); len(rows) > 0 {
-			return m.selectPR(rows[0].url)
-		}
-	}
-	return nil
+	return m.followBoard(true)
 }
 
 // boardItems is the screen's rows: ccs prs's, under boardSections' headings,
@@ -294,17 +289,32 @@ func (m *model) applySavedBoard(msg savedBoardMsg) {
 		}
 	}
 	m.installBoard(msg.b, msg.ended)
-	if sc := m.prScr; sc != nil && m.needs == nil { // the needs-you screen keeps its own (syncNeeds)
-		rows := m.prScreenRows()
-		if !slices.ContainsFunc(rows, func(r linkItem) bool { return r.url == sc.sel }) {
-			sc.sel = ""
-			if len(rows) > 0 {
-				sc.sel = rows[0].url
-			}
-			sc.diffTop()
-			sc.pageScroll, sc.web.pageScroll = 0, 0
-		}
+	m.followBoard(false)
+}
+
+// followBoard keeps the right pane and the action target on the row
+// the list highlights. A watcher snapshot must never schedule a fetch.
+func (m *model) followBoard(fetch bool) tea.Cmd {
+	sc := m.prScr
+	if sc == nil || m.needs != nil {
+		return nil
 	}
+	rows := m.prScreenRows()
+	if slices.ContainsFunc(rows, func(r linkItem) bool { return r.url == sc.sel }) {
+		return nil
+	}
+	u := ""
+	if len(rows) > 0 {
+		u = rows[0].url
+	}
+	if u == sc.sel {
+		return nil
+	}
+	if fetch {
+		return m.selectPR(u)
+	}
+	m.setPRRow(u)
+	return nil
 }
 
 func (m *model) installBoard(b github.Board, ended map[string]github.PRInfo) {

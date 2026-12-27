@@ -2240,6 +2240,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		n.needs.minute = minute
 		n.syncNeeds()
 	}
+	// The filter matches live status and title as well as the board rows.
+	if n.prScr != nil && n.prsGen != m.prsGen && n.prScr.filter.Value() != "" {
+		n.followBoard(false)
+	}
 	if settle := n.noteSelection(); settle != nil {
 		cmd = tea.Batch(cmd, settle)
 	}

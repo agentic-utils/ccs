@@ -164,6 +164,7 @@ type prPageMsg struct {
 // prFilesMsg is a PR's files read, or why they couldn't be.
 type prFilesMsg struct {
 	url   string
+	head  string // captured when the read started
 	files []github.PRFile
 	err   error
 }
@@ -447,26 +448,32 @@ func (m *model) filesCmd(u string, force bool) tea.Cmd {
 		return nil
 	}
 	head := m.pageHead(u)
-	if !force && !st.at.IsZero() && st.err == "" && st.head == head {
+	if !st.at.IsZero() && st.head != head {
+		*st = prFilesState{}
+	}
+	if head == "" && m.prPages[u] != nil && m.prPages[u].busy {
+		// The first page can supply a missing head. Wait for its answer
+		// instead of reading all the files twice.
+		*st = prFilesState{}
+		return nil
+	}
+	if !force && !st.at.IsZero() && st.err == "" {
 		return nil
 	}
 	st.busy = true
 	return func() tea.Msg {
 		fs, err := fetchPRFiles(u)
-		return prFilesMsg{url: u, files: fs, err: err}
+		return prFilesMsg{url: u, head: head, files: fs, err: err}
 	}
 }
 
 // pageHead is the head commit of u as last read: its page's, else the
-// watcher's.
+// shared PR state's.
 func (m model) pageHead(u string) string {
 	if st := m.prPages[u]; st != nil && st.page.Head != "" {
 		return st.page.Head
 	}
-	if w := m.prs[u].Watched; w != nil {
-		return w.Head
-	}
-	return ""
+	return m.prs[u].MergeHead()
 }
 
 // applyPRPage takes a page read. A failed read keeps what was held (or the
@@ -493,6 +500,12 @@ func (m *model) applyPRPage(msg prPageMsg) tea.Cmd {
 	if msg.page.URL == msg.url {
 		st.page = msg.page
 	}
+	fs := m.prFiles[msg.url]
+	if fs != nil && (!fs.at.IsZero() || fs.err != "") && fs.head != m.pageHead(msg.url) {
+		// Stop drawing and targeting the old lines even if the next read
+		// fails, or the user has switched away while it was in flight.
+		*fs = prFilesState{busy: fs.busy}
+	}
 	sc := m.prScr
 	if sc == nil || sc.sel != msg.url {
 		return nil
@@ -504,7 +517,7 @@ func (m *model) applyPRPage(msg prPageMsg) tea.Cmd {
 	if !m.prDiffView {
 		return nil
 	}
-	if fs := m.prFiles[msg.url]; fs != nil && !fs.at.IsZero() && fs.head != st.page.Head {
+	if fs != nil && fs.at.IsZero() && !fs.busy && fs.err == "" {
 		return m.filesCmd(msg.url, false)
 	}
 	m.goToWantedThread()
@@ -512,7 +525,7 @@ func (m *model) applyPRPage(msg prPageMsg) tea.Cmd {
 }
 
 // applyPRFiles takes a PR's files read.
-func (m *model) applyPRFiles(msg prFilesMsg) {
+func (m *model) applyPRFiles(msg prFilesMsg) tea.Cmd {
 	if m.prFiles == nil {
 		m.prFiles = map[string]*prFilesState{}
 	}
@@ -522,12 +535,20 @@ func (m *model) applyPRFiles(msg prFilesMsg) {
 		m.prFiles[msg.url] = st
 	}
 	st.busy = false
+	if msg.head != m.pageHead(msg.url) {
+		if m.prScr != nil && m.prScr.sel == msg.url && m.prDiffView {
+			return m.filesCmd(msg.url, false)
+		}
+		return nil
+	}
+	st.head = msg.head
 	if msg.err != nil {
 		st.err = transcript.Truncate(strings.TrimSpace(transcript.CleanText(msg.err.Error())), 160)
-		return
+		return nil
 	}
-	st.err, st.files, st.head, st.at = "", msg.files, m.pageHead(msg.url), time.Now()
+	st.err, st.files, st.at = "", msg.files, time.Now()
 	m.goToWantedThread()
+	return nil
 }
 
 // prScreenFollow reads the selected PR's page again when the shared state

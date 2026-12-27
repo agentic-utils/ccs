@@ -215,7 +215,7 @@ func TestRestartFromTheList(t *testing.T) {
 	}
 	res, _ := m.Update(cmd())
 	m = res.(model)
-	if len(got) != 1 || got[0].Name != "one" || got[0].Force || !strings.Contains(m.errorMsg, "restarted one") {
+	if len(got) != 1 || got[0].Name != "one" || got[0].ID != "s1" || got[0].Force || !strings.Contains(m.errorMsg, "restarted one") {
 		t.Errorf("restarted by name, not forced: %+v, %q", got, m.errorMsg)
 	}
 
@@ -225,7 +225,7 @@ func TestRestartFromTheList(t *testing.T) {
 		t.Fatalf("mid-turn: at once, saying it stops the turn: %q", m.errorMsg)
 	}
 	cmd()
-	if len(got) != 2 || !got[1].Force {
+	if len(got) != 2 || got[1].ID != "s1" || !got[1].Force {
 		t.Errorf("mid-turn is forced: %+v", got)
 	}
 }
@@ -373,7 +373,7 @@ func TestRestartCodexAndAgyFromTheList(t *testing.T) {
 		}
 		cmd()
 	}
-	if len(got) != 2 || got[0].Name != long || got[1].Name != "gem-worker" {
+	if len(got) != 2 || got[0].Name != long || got[0].ID != "cx" || got[1].Name != "gem-worker" || got[1].ID != "ag" {
 		t.Errorf("restarted by their whole names: %+v", got)
 	}
 }

@@ -260,18 +260,28 @@ func (m model) webKeyMatches(msg webKeyMsg) bool {
 		}
 		return msg.after == "" && m.webContinues(msg, current)
 	}
-	if m.prScr != nil && m.prScr.pane && m.prDiffView && msg.key.String() == "R" {
-		// A new patch or width can put a different thread under the
-		// same row when asPage lays it out. Preview that layout on a
-		// copy so a refused key moves neither reader.
-		sc := *m.prScr
-		m.prScr = &sc
-		before, was := m.threadAt(sc.web)
-		m.swapPlace(msg.size)
-		after, now := m.selectedThread()
-		return was == now && (!was || before.Key() == after.Key())
+	if sc := m.prScr; sc != nil && sc.pane && m.prDiffView && !sc.webEditing() && m.webPRReader() {
+		switch msg.key.String() {
+		case "R", "c":
+			return m.webDiffMatches(msg.size)
+		}
 	}
 	return true
+}
+
+// A click, comment or resolution must stay on the drawn diff. A new
+// patch, discussion or width can put different code or another thread
+// on the same row. Lay it out on a copy so a rejected action moves
+// neither cursor. Scrolling and keyboard navigation keep their own pace.
+func (m model) webDiffMatches(size webSize) bool {
+	sc := *m.prScr
+	before := sc.web.diffCache
+	if before == nil || before.key == "" {
+		return false
+	}
+	m.prScr = &sc
+	m.swapPlace(size)
+	return sc.diffCache != nil && sc.diffCache.key == before.key
 }
 
 // A batch owns all keys. On a short page y only scrolls, but on the
@@ -333,6 +343,11 @@ func (m model) webFocus() string {
 	// immediate merge when the last marked row is cleared.
 	fmt.Fprintf(h, " action %#v", m.actionTarget())
 	m.webPreferencesFocus(h)
+	// Another browser can have drawn the resized diff already. A click
+	// from the previous frame still carries its original layout and head.
+	if c := sc.web.diffCache; m.prDiffView && c != nil && !sc.webEditing() {
+		fmt.Fprintf(h, " diff %q %q", c.key, m.pageHead(sc.sel))
+	}
 	// R toggles the highlighted thread immediately. Each reader has
 	// its own cursor, even with the same PR open in both.
 	if sc.review == nil && !sc.filtering && !m.needsSession() {
@@ -430,7 +445,7 @@ func (m model) webScreenUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.Update(msg)
 		})
 	case webClickMsg:
-		if msg.focus != m.webFocus() {
+		if msg.focus != m.webFocus() || msg.part == partDiff && m.prDiffView && !m.webDiffMatches(msg.size) {
 			return m, nil
 		}
 		return m.asPage(msg.size, func(m model) (tea.Model, tea.Cmd) {

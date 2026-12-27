@@ -3329,6 +3329,10 @@ var CodexQueueWithin = func(thread, text string, remaining time.Duration) error 
 	return codexQueueError(out, err)
 }
 
+// ErrCodexQueueFull means the queue explicitly refused the submission.
+// Neither an ambiguous error nor a timeout proves this.
+var ErrCodexQueueFull = errors.New("Codex queue is full")
+
 func codexQueueError(out []byte, err error) error {
 	// The request may have reached Codex before its command timed out.
 	// Keep the timeout identity even when it printed progress.
@@ -3347,7 +3351,7 @@ func codexQueueError(out []byte, err error) error {
 			}
 			s, ok = strings.CutSuffix(s, " submissions (code -32600)")
 			if n, e := strconv.Atoi(s); ok && e == nil && n > 0 && strconv.Itoa(n) == s {
-				return fmt.Errorf("Codex queue is full (limit %d). Space opens when the session takes its next turn", n)
+				return fmt.Errorf("%w (limit %d). Space opens when the session takes its next turn", ErrCodexQueueFull, n)
 			}
 		}
 	}

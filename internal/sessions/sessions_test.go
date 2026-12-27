@@ -40,10 +40,10 @@ func TestCodexQueueErrorFull(t *testing.T) {
 		for _, extra := range []string{"", "WARNING: private config path\n"} {
 			exit := &exec.ExitError{Stderr: []byte(extra + msg + "\n")}
 			err := codexQueueError(nil, fmt.Errorf("queue: %w", exit))
-			if err == nil || !strings.Contains(err.Error(), "Codex queue is full") || !strings.Contains(err.Error(), n) || strings.Contains(err.Error(), "private") || errors.Is(err, proc.ErrTimedOut) {
+			if !errors.Is(err, ErrCodexQueueFull) || !strings.Contains(err.Error(), "Codex queue is full") || !strings.Contains(err.Error(), n) || strings.Contains(err.Error(), "private") || errors.Is(err, proc.ErrTimedOut) {
 				t.Errorf("missing safe refusal for limit %s: %v", n, err)
 			}
-			if err := codexQueueError(nil, errors.Join(proc.ErrTimedOut, exit)); !errors.Is(err, proc.ErrTimedOut) {
+			if err := codexQueueError(nil, errors.Join(proc.ErrTimedOut, exit)); !errors.Is(err, proc.ErrTimedOut) || errors.Is(err, ErrCodexQueueFull) {
 				t.Errorf("uncertain delivery became refusal: %v", err)
 			}
 		}

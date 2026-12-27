@@ -394,6 +394,7 @@ func (m *model) acctListCmd() tea.Cmd {
 // add), detached so it can't prompt behind the TUI.
 func (m *model) cswapActionCmd(what, done string, args ...string) tea.Cmd {
 	bin := cswapPath()
+	m.acctMissed = ""
 	m.acctBusy, m.acctMsg = true, what+"…"
 	return func() (msg tea.Msg) {
 		defer func() {
@@ -421,6 +422,7 @@ func (m model) acctKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	case key == "esc":
 		m.acctOpen = false
+		m.acctMissed = ""
 		return m, nil
 	case m.acctReadOnly:
 		return m, nil
@@ -451,18 +453,26 @@ func (m model) acctKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *model) switchTo(a cswapAccount) tea.Cmd {
+	label := fmt.Sprintf("Claude account %d · %s", a.Number, a.Email)
+	if a.OrganizationName != "" {
+		label += " [" + a.OrganizationName + "]"
+	}
+	label = strings.Join(strings.Fields(transcript.CleanText(label)), " ")
 	if a.Active {
-		m.acctMsg = a.Email + " is already active"
+		m.acctMsg = label + " is already active"
 		return nil
 	}
 	stats.Record("tui.account_switch", stats.Key)
-	return m.cswapActionCmd("switching to "+a.Email, "Switched to "+a.Email, "switch", strconv.Itoa(a.Number))
+	return m.cswapActionCmd("switching to "+label, "Switched to "+label, "switch", strconv.Itoa(a.Number))
 }
 
 // acctPopup renders the switcher; View overlays it on any screen.
 func (m model) acctPopup() string {
 	var b strings.Builder
 	b.WriteString("\033[1mAgent accounts\033[0m\n\n")
+	if m.acctMissed != "" {
+		b.WriteString(strings.Join(wrapPlain(m.acctMissed, max(10, m.width-10)), "\n") + "\n\n")
+	}
 	g := m.geminiLogin
 	if g == "" {
 		g = "not known"
@@ -496,7 +506,7 @@ func (m model) acctPopup() string {
 		b.WriteString("\033[90mno accounts yet: + adds the current login\033[0m\n")
 	}
 	if m.acctMsg != "" {
-		b.WriteString("\n" + m.acctMsg + "\n")
+		b.WriteString("\n" + strings.Join(wrapPlain(m.acctMsg, max(10, m.width-10)), "\n") + "\n")
 	}
 	keys := hints(keyEsc, "close")
 	if !m.acctBusy {

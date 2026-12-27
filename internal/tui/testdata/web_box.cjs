@@ -1,0 +1,168 @@
+// Run the page itself with controlled snapshots, timers and HTTP replies.
+// No browser, server or real session is involved.
+"use strict";
+const assert = require("node:assert/strict");
+const {test} = require("node:test");
+const vm = require("node:vm");
+const app = require("node:fs").readFileSync("webui/app.js", "utf8");
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+function page() {
+  const timers = new Set(), requests = [], elements = {};
+  let stream;
+  class Element {
+    style = {};
+    dataset = {};
+    handlers = {};
+    value = "";
+    textContent = "";
+    clientHeight = 800;
+    clientWidth = 900;
+    classList = {toggle() {}, contains() { return false; }, add() {}, remove() {}};
+    addEventListener(k, f) { (this.handlers[k] ||= []).push(f); }
+    fire(k, data) {
+      for (const f of this.handlers[k] || []) f({target:this, preventDefault() {}, ...data});
+    }
+    focus() { document.activeElement = this; this.fire("focus"); }
+    blur() { document.activeElement = document.body; this.fire("blur"); }
+    getBoundingClientRect() { return {left:0, top:0, width:160, height:40}; }
+    querySelector() { return null; }
+    querySelectorAll() { return []; }
+    appendChild() {}
+    replaceChildren() {}
+    remove() {}
+    removeAttribute() {}
+    setAttribute() {}
+  }
+  const document = Object.assign(new Element(), {
+    getElementById: id => elements[id] ||= new Element(),
+    body: new Element(), documentElement: new Element(),
+    querySelector: () => ({content:""}),
+    createElement: () => new Element(), createDocumentFragment: () => new Element()
+  });
+  vm.runInNewContext(app, {
+    document, window:new Element(), crypto:{randomUUID: () => "synthetic-reader"},
+    getComputedStyle: () => ({lineHeight:"17px", paddingTop:0}),
+    EventSource: class { constructor() { stream = this; } close() {} },
+    setTimeout: f => { timers.add(f); return f; },
+    clearTimeout: f => timers.delete(f),
+    fetch: (path, req) => new Promise((resolve, reject) => {
+      requests.push({path, body:JSON.parse(req.body), resolve, reject});
+    })
+  }, {filename:"app.js"});
+  const {box, err} = elements;
+  return {
+    box, err, requests,
+    show(sel, boxText) {
+      const data = {sel, boxText, box:true, boxFocus:true, rows:[], focus:"list:"+sel};
+      stream.onmessage({data:JSON.stringify(data)});
+    },
+    edit(text) { box.focus(); box.value = text; box.fire("input"); },
+    enter(repeat = false) { box.fire("keydown", {key:"Enter", repeat}); },
+    tick() { const pending = [...timers]; timers.clear(); pending.forEach(f => f()); }
+  };
+}
+
+test("a new selection cannot take Enter from an editor", async () => {
+  const p = page();
+  p.show("A", "original");
+  p.edit("unfinished");
+  p.show("B", "!run b");
+  p.enter();
+  p.enter(true);
+  await settle();
+  assert.equal(p.requests.length, 0);
+  assert.match(p.err.textContent, /session changed/i);
+  p.enter();
+  await settle();
+  assert.deepEqual(p.requests[0].body, {id:"B", text:"!run b", base:"!run b"});
+  p.show("A", "changed elsewhere");
+  assert.equal(p.box.value, "unfinished");
+  p.requests[0].resolve(new Response(null, {status:204}));
+  p.edit("revised");
+  p.tick();
+  await settle();
+  assert.deepEqual(p.requests[1].body, {id:"A", text:"revised", base:"original"});
+});
+
+test("an unsaved deletion survives a switch and another snapshot", () => {
+  const p = page();
+  p.show("A", "original");
+  p.edit("");
+  p.show("B", "other");
+  p.show("A", "original");
+  p.box.blur();
+  p.show("A", "original");
+  assert.equal(p.box.value, "");
+});
+
+for (const kind of ["draft", "send"]) {
+  test("a late " + kind + " refusal keeps the original edit", async () => {
+    const p = page();
+    p.show("A", "original");
+    p.edit("unfinished");
+    if (kind === "draft") p.tick();
+    else p.enter();
+    await settle();
+    p.show("B", "other");
+    assert.equal(p.requests[0].path, "/" + kind);
+    p.requests[0].resolve(new Response("refused", {status:422}));
+    await settle();
+    assert.match(p.err.textContent, /A.*refused/);
+    assert.equal(p.box.value, "other");
+    p.show("A", "original");
+    assert.equal(p.box.value, "unfinished");
+    assert.match(p.err.textContent, /refused/);
+    assert.equal(p.requests.length, 1);
+  });
+}
+
+for (const editAgain of [false, true]) {
+  test("send reply after a round trip, edited again = " + editAgain, async () => {
+    const p = page();
+    p.show("A", "");
+    p.edit("one");
+    p.enter();
+    await settle();
+    p.show("B", "other");
+    p.show("A", "");
+    assert.equal(p.box.value, "one");
+    if (editAgain) p.edit("one");
+    p.requests[0].resolve(new Response(null, {status:204}));
+    await settle();
+    assert.equal(p.box.value, editAgain ? "one" : "");
+  });
+}
+
+test("another keystroke in the same focused box cannot dismiss the switch", async () => {
+  const p = page();
+  p.show("A", "");
+  p.edit("one");
+  p.show("B", "!command");
+  p.box.value += "x";
+  p.box.fire("input");
+  p.enter();
+  await settle();
+  assert.equal(p.requests.length, 0);
+  assert.match(p.err.textContent, /session changed/i);
+});
+
+for (const timeout of [false, true]) {
+  test("lost send reply, timed out = " + timeout, async () => {
+    const p = page();
+    p.show("A", "");
+    p.edit("check first");
+    p.enter();
+    await settle();
+    p.show("B", "other");
+    if (timeout) p.requests[0].resolve(new Response("timeout", {status:503}));
+    else p.requests[0].reject(new TypeError("connection lost"));
+    await settle();
+    assert.match(p.err.textContent, /A.*check.*before retrying/i);
+    p.show("A", "");
+    p.tick();
+    await settle();
+    assert.equal(p.requests.length, 1);
+    assert.equal(p.box.value, "check first");
+  });
+}

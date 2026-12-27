@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -601,7 +602,7 @@ func TestWebSendLimitIsTheBoxs(t *testing.T) {
 // Seen by hand: typing carried on into ccs's search, where Enter opens the
 // top match. The page must give the box the keys back when it returns for
 // the same session, and forget that on Esc, a list click or a new
-// selection. There is no JS test runner, so this pins the served script.
+// selection. Keep this check available on machines without Node.
 func TestWebBoxGetsTheKeysBackAfterHiding(t *testing.T) {
 	js := string(webAppJS)
 	for _, want := range []string{
@@ -669,7 +670,7 @@ func TestWebBottomHasNoSecondMessageBox(t *testing.T) {
 
 // With ccs's box hidden from the page, typing meant for it goes to the
 // textarea, and the textarea mirrors ccs's draft while it isn't being edited.
-// There is no JS test runner, so this pins the served script.
+// Pin the served script even on machines without Node.
 func TestWebTypingLandsInThePageBox(t *testing.T) {
 	js := string(webAppJS)
 	for _, want := range []string{
@@ -677,10 +678,10 @@ func TestWebTypingLandsInThePageBox(t *testing.T) {
 		`sentRevision = revision;`,
 		`s.boxReturn > lastReturn && sentRevision === boxRevision && s.boxText && document.activeElement === box`,
 		"box.addEventListener(\"input\", () => {\n    boxRevision++;",
-		`if (sel === at && revision === boxRevision && box.value === text) {`,
+		`if (target === draft && edit === target.edit && box.value === text) {`,
 		`if (boxKeys && !form.hidden && modal.hidden && !chord && [...k].length === 1 && !(k === "?" && !box.value)) {`,
 		`box.setRangeText(k, box.value.length, box.value.length, "end");`,
-		`else if ((document.activeElement !== box || (!box.value && !editedHere)) && !uploads.has(sel) && !draftT && !drafting && !draft.save && typeof s.boxText === "string" && box.value !== s.boxText) {`,
+		`else if ((document.activeElement !== box || (!box.value && !editedHere)) && !uploads.has(sel) && !draftT && !drafting && !draft.save && draft.held === undefined && typeof s.boxText === "string" && box.value !== s.boxText) {`,
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("app.js lacks %q", want)
@@ -1645,7 +1646,7 @@ func TestWebPagesLongHeldPromptAtPageWidth(t *testing.T) {
 func TestWebNavigationWaitsForTheActualDraft(t *testing.T) {
 	for _, want := range []string{
 		"target.save = saved;",
-		"if (target.save === saved) delete target.save;",
+		"if (target.save !== saved) return;",
 		"if (!draftT && !force) return draft.save || draftQueue;",
 		"return trackSave(target, saved);",
 		"trackSave(target, sent);",
@@ -1656,5 +1657,24 @@ func TestWebNavigationWaitsForTheActualDraft(t *testing.T) {
 		if !strings.Contains(string(webAppJS), want) {
 			t.Errorf("missing draft guard %q", want)
 		}
+	}
+}
+
+// TestWebBoxEvents runs the browser script against a small, offline DOM.
+// Keep the Go-only assertions too for machines without a current Node.
+func TestWebBoxEvents(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node is unavailable")
+	}
+	version, err := exec.Command(node, "--version").Output()
+	var major int
+	if _, parseErr := fmt.Sscanf(string(version), "v%d", &major); err != nil || parseErr != nil || major < 18 {
+		t.Skip("requires Node 18 or later")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if b, err := exec.CommandContext(ctx, node, "testdata/web_box.cjs").CombinedOutput(); err != nil {
+		t.Fatalf("browser draft tests: %v\n%s", err, b)
 	}
 }

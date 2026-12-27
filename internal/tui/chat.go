@@ -921,6 +921,9 @@ func (m *model) beginSendWithWire(id, kind, text, wire string) {
 	if m.pending == nil {
 		m.pending = make(map[string]string)
 	}
+	if kind == transcript.KindCodex {
+		text = codexPendingPreview(text)
+	}
 	m.pending[id] = text
 	delete(m.sendNote, id)
 	delete(m.typed, id)

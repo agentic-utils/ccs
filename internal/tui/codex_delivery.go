@@ -1,11 +1,13 @@
 package tui
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/transcript"
@@ -14,16 +16,32 @@ import (
 // A transport result ends the send, not the wait for its input record.
 // Keep each attempt independently until it arrives or the transport refuses it.
 type codexDelivery struct {
-	text, wire, note string
-	mark             transcript.CodexInputMark
-	start            transcript.CodexInputMark // before dispatch, for a delayed display row
-	used             *transcript.CodexInputUses
-	since, typedAt   time.Time
-	first            int
-	displayRead      time.Time // last parsed rollout checked for a typed suffix
-	pid              int       // process the message was addressed to
-	finished         bool
-	earlyInput       bool // an exact receipt arrived before the transport returned
+	text, note     string
+	digest         [sha256.Size]byte
+	wireLen        int
+	mark           transcript.CodexInputMark
+	start          transcript.CodexInputMark // before dispatch, for a delayed display row
+	used           *transcript.CodexInputUses
+	since, typedAt time.Time
+	first          int
+	displayRead    time.Time // last parsed rollout checked for a typed suffix
+	pid            int       // process the message was addressed to
+	finished       bool
+	earlyInput     bool // an exact receipt arrived before the transport returned
+}
+
+// The transport carries the complete draft through a possible refusal.
+// Keep only enough text for the one-line status while awaiting a receipt.
+func codexPendingPreview(text string) string {
+	const capBytes = 512
+	if len(text) <= capBytes {
+		return strings.Clone(text)
+	}
+	n := capBytes - len("…")
+	for n > 0 && !utf8.RuneStart(text[n]) {
+		n--
+	}
+	return text[:n] + "…"
 }
 
 func (m *model) startCodexDelivery(id, text, wire string) {
@@ -31,7 +49,7 @@ func (m *model) startCodexDelivery(id, text, wire string) {
 		m.codexPending = make(map[string][]codexDelivery)
 	}
 	// A rollout can grow before the queue command returns.
-	d := codexDelivery{text: text, wire: wire, pid: m.livePIDs[id], since: time.Now().Truncate(time.Millisecond)}
+	d := codexDelivery{text: text, digest: sha256.Sum256([]byte(wire)), wireLen: len(wire), pid: m.livePIDs[id], since: time.Now().Truncate(time.Millisecond)}
 	if q := m.codexPending[id]; len(q) > 0 {
 		d.used = q[0].used
 	} else {
@@ -165,11 +183,11 @@ func (m *model) checkCodexDelivered(c transcript.Conversation) {
 	var exact bool
 	// A queued message such as “do not go” must not stand in for a
 	// later typed “go” joined to a draft.
-	var exactInputs map[string]bool
+	var exactInputs map[[sha256.Size]byte]bool
 	if len(q) > 1 && slices.ContainsFunc(q, func(d codexDelivery) bool { return !d.typedAt.IsZero() }) {
-		exactInputs = make(map[string]bool, len(q))
+		exactInputs = make(map[[sha256.Size]byte]bool, len(q))
 		for _, a := range q {
-			exactInputs[a.wire] = true
+			exactInputs[a.digest] = true
 		}
 	}
 	kept := q[:0]
@@ -183,7 +201,7 @@ func (m *model) checkCodexDelivered(c transcript.Conversation) {
 			}
 			continue
 		}
-		found, raw := d.mark.MatchOnce(c, d.since, d.wire, rawUsed)
+		found, raw := d.mark.MatchDigest(c, d.since, d.digest, rawUsed)
 		joined := false
 		if !found && (!raw || !d.typedAt.IsZero()) {
 			found, joined = d.matchDisplay(c, raw, rawUsed, shownUsed, exactInputs)
@@ -222,7 +240,7 @@ func (m *model) checkCodexDelivered(c transcript.Conversation) {
 
 // Parsed rollouts normally use exact records alone. Check the display
 // for a typed suffix, or as a fallback when there are no raw records.
-func (d codexDelivery) matchDisplay(c transcript.Conversation, raw bool, rawUsed *transcript.CodexInputUses, shownUsed map[int]bool, exactInputs map[string]bool) (found, joined bool) {
+func (d codexDelivery) matchDisplay(c transcript.Conversation, raw bool, rawUsed *transcript.CodexInputUses, shownUsed map[int]bool, exactInputs map[[sha256.Size]byte]bool) (found, joined bool) {
 	first := d.first
 	// A freshly parsed rollout can replace the prefix without getting
 	// shorter, even at the same path. Recheck its display rows once.
@@ -232,18 +250,22 @@ func (d codexDelivery) matchDisplay(c transcript.Conversation, raw bool, rawUsed
 	}
 	for j := first; j < len(c.Messages); j++ {
 		msg := c.Messages[j]
-		if msg.Role != "user" || shownUsed[j] || raw && len(msg.Text) <= len(d.wire) {
+		if msg.Role != "user" || shownUsed[j] || raw && len(msg.Text) <= d.wireLen {
 			continue
 		}
 		at, err := time.Parse(time.RFC3339Nano, msg.Ts)
 		if err != nil || at.Before(d.since) {
 			continue
 		}
-		if !raw && msg.Text == d.wire {
+		if !raw && len(msg.Text) == d.wireLen && sha256.Sum256([]byte(msg.Text)) == d.digest {
 			shownUsed[j] = true
 			return true, false
 		}
-		if !d.joined(msg.Text, at) || exactInputs[msg.Text] {
+		if !d.joined(msg.Text, at) {
+			continue
+		}
+		key := sha256.Sum256([]byte(msg.Text))
+		if exactInputs[key] {
 			continue
 		}
 		if raw {
@@ -251,7 +273,7 @@ func (d codexDelivery) matchDisplay(c transcript.Conversation, raw bool, rawUsed
 			// display row. Check from dispatch and honour every input
 			// already used by an exact match or an earlier joined send.
 			cursor := d.start
-			if ok, _ := cursor.MatchOnce(c, d.since, msg.Text, rawUsed); !ok {
+			if ok, _ := cursor.MatchDigest(c, d.since, key, rawUsed); !ok {
 				continue
 			}
 		}
@@ -272,7 +294,7 @@ func (d codexDelivery) joined(line string, at time.Time) bool {
 		strings.HasPrefix(s, sessions.CodexNudgeNote) || strings.HasPrefix(s, "[Message m-") && strings.Contains(s, ", sent through ccs mcp") {
 		return false
 	}
-	return len(s) > len(d.wire) && strings.HasSuffix(s, d.wire)
+	return len(s) > d.wireLen && sha256.Sum256([]byte(s[len(s)-d.wireLen:])) == d.digest
 }
 
 func (m model) codexQueueSummary(id string, busy bool) string {

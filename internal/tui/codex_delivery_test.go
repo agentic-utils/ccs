@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/transcript"
@@ -295,6 +296,74 @@ func TestCodexPairedReceiptsAtDifferentTimes(t *testing.T) {
 			read(end + last(second, wire))
 			if n := len(m.codexPending[id]); n != 0 {
 				t.Fatalf("genuine second message missed, %d pending", n)
+			}
+		})
+	}
+}
+
+func TestCodexPendingPreviewAndExactWire(t *testing.T) {
+	const id = "live"
+	for _, mode := range []string{"raw", "display", "typed", "refused"} {
+		t.Run(mode, func(t *testing.T) {
+			m := moveTo(t, chatModel(t), id)
+			i, _ := m.itemAt(id)
+			c := &m.items[i].conv
+			c.Kind = transcript.KindCodex
+			original := "x" + strings.Repeat("🌱", 960) + " end"
+			wire := original + " [attachment path hidden]"
+			m.beginSendWithWire(id, c.Kind, original, wire)
+			msg := sendDoneMsg{id: id, text: original, note: "✓ Queued for demo with codex queue"}
+			if mode == "typed" {
+				msg.note = "✓ Typed into demo"
+			}
+			if mode == "refused" {
+				msg.note = "refused"
+				msg.err = sessions.ErrUnsent
+			}
+			n, _ := m.Update(msg)
+			m = n.(model)
+			if mode == "refused" {
+				if m.chatInput.Value() != original || m.pending[id] != "" {
+					t.Fatal("lost the original draft on refusal")
+				}
+				return
+			}
+			preview := m.pending[id]
+			if len(preview) > 512 || !strings.HasPrefix(preview, "x🌱") || !strings.HasSuffix(preview, "…") || !utf8.ValidString(preview) || m.codexPending[id][0].text != preview {
+				t.Errorf("retained %d bytes or cut the preview incorrectly", len(preview))
+			}
+			path := t.TempDir() + "/rollout.jsonl"
+			body := `{"type":"session_meta","payload":{"id":"live","cwd":"/work"}}` + "\n"
+			deliver := func(text string) {
+				t.Helper()
+				stamp := time.Now().UTC().Add(time.Second).Format(time.RFC3339Nano)
+				if mode == "display" {
+					c.Messages = append(c.Messages, transcript.Message{Role: "user", Text: text, Ts: stamp})
+				} else {
+					body += fmt.Sprintf(`{"timestamp":%q,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":%q}]}}`+"\n", stamp, text)
+					if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+						t.Fatal(err)
+					}
+					v, err := transcript.ParseCodexFile(path, time.Time{}, 0)
+					if v == nil || err != nil {
+						t.Fatal(err)
+					}
+					*c = *v
+				}
+				m.checkDelivered(id)
+			}
+			for _, text := range []string{preview, original, wire[:len(wire)-1] + "X"} {
+				deliver(text)
+				if m.pending[id] != preview {
+					t.Fatal("a truncated or different input matched")
+				}
+			}
+			if mode == "typed" {
+				wire = "previous draft " + wire
+			}
+			deliver(wire)
+			if m.pending[id] != "" || strings.Contains(m.sendNote[id], "joined") != (mode == "typed") {
+				t.Errorf("wrong status %q", m.sendNote[id])
 			}
 		})
 	}

@@ -95,7 +95,7 @@ func (c Conversation) CodexInputMark() CodexInputMark {
 // different rollout replaces this one the same timestamp is ambiguous.
 // available is false for a conversation built only from display rows.
 func (m *CodexInputMark) Matches(c Conversation, since time.Time, wire string) (found, available bool) {
-	return m.MatchOnce(c, since, wire, nil)
+	return m.MatchDigest(c, since, sha256.Sum256([]byte(wire)), nil)
 }
 
 // CodexInputUses remembers the raw occurrences that have already
@@ -149,9 +149,9 @@ func (u *CodexInputUses) Observe(c Conversation, start CodexInputMark, since tim
 	}
 }
 
-// MatchOnce consumes at most one matching record. Observe the rollout
+// MatchDigest consumes at most one matching record. Observe the rollout
 // once before checking sends in dispatch order.
-func (m *CodexInputMark) MatchOnce(c Conversation, since time.Time, wire string, used *CodexInputUses) (found, available bool) {
+func (m *CodexInputMark) MatchDigest(c Conversation, since time.Time, digest [sha256.Size]byte, used *CodexInputUses) (found, available bool) {
 	if c.codexInputs == nil {
 		return false, false
 	}
@@ -164,7 +164,6 @@ func (m *CodexInputMark) MatchOnce(c Conversation, since time.Time, wire string,
 	if first == len(c.codexInputs) {
 		return false, true
 	}
-	digest := sha256.Sum256([]byte(wire))
 	for i := first; i < len(c.codexInputs); i++ {
 		in := c.codexInputs[i]
 		if in.digest != digest || in.at.Before(since) || !fresh && in.at.Equal(since) {

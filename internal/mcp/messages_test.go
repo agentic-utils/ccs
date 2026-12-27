@@ -485,3 +485,86 @@ func TestInboxWaitsForCodexInput(t *testing.T) {
 		})
 	}
 }
+
+func TestReadOlderQueuedMessage(t *testing.T) {
+	me := sessions.Caller{ID: "th", Kind: "codex", Name: "worker"}
+	msgTest(t, me, nil)
+	to := msgParty{ID: me.ID, Kind: me.Kind}
+	const target = "m-0123456789"
+	now := time.Now()
+	if err := withMessages(func(s *msgStore) bool {
+		s.Messages = []storedMsg{{ID: target, To: to, Text: "a held request", At: now.Add(-time.Hour), Pushed: "codex queue", QueueDigest: transcript.CodexInputDigest("a held request")}}
+		for i := range msgReadMax + 1 {
+			s.Messages = append(s.Messages, storedMsg{ID: fmt.Sprintf("m-%010x", i), To: to, Text: "newer announcement", At: now, Pushed: "socket"})
+		}
+		s.Messages = append(s.Messages, storedMsg{ID: "m-1111111111", To: msgParty{ID: "else", Kind: "codex"}, Text: "different conversation", At: now})
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := readMessages(true, msgReadMax); err != nil || strings.Contains(out, "a held request") {
+		t.Fatalf("history window: %q %v", out, err)
+	}
+	if err := checkInbox(me.ID); err == nil || !strings.Contains(err.Error(), target) {
+		t.Fatalf("missing message hold: %v", err)
+	}
+	if err := withMessages(func(s *msgStore) bool {
+		s.Messages = append(s.Messages, storedMsg{ID: "m-2222222222", To: to, Text: "another message", At: now})
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	read := func(id string) string {
+		t.Helper()
+		got, err := call(t, "read_messages", map[string]any{"message_id": id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if out := read(target); !strings.Contains(out, "a held request") || strings.Contains(out, "another message") || strings.Contains(out, "newer announcement") {
+		t.Fatalf("specific read: %q", out)
+	}
+	if out := read("m-1111111111"); !strings.Contains(out, "No matching message") || strings.Contains(out, "different conversation") {
+		t.Errorf("other session: %q", out)
+	}
+	if err := checkInbox(me.ID); err == nil || !strings.Contains(err.Error(), "unread inbox") {
+		t.Errorf("unrelated hold: %v", err)
+	}
+	if out, err := readMessages(false, 0); err != nil || !strings.Contains(out, "another message") {
+		t.Errorf("other message was consumed: %q %v", out, err)
+	}
+	if err := checkInbox(me.ID); err != nil {
+		t.Errorf("still held: %v", err)
+	}
+}
+
+func TestInboxReadByIDRespectsDeliveryAndExpiry(t *testing.T) {
+	me := sessions.Caller{ID: "th", Kind: "codex", Name: "worker"}
+	msgTest(t, me, nil)
+	to := msgParty{ID: me.ID, Kind: me.Kind}
+	// No writes since one message expired, so it is still on disk.
+	b, err := json.Marshal(msgStore{Messages: []storedMsg{
+		{ID: "m-expired", At: time.Now().Add(-msgKeep - time.Hour), To: to, Text: "too old"},
+		{ID: "m-busy", At: time.Now(), Pushing: true, To: to, Text: "being delivered"},
+		{ID: "m-ready", At: time.Now(), To: to, Text: "ready to read"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(messagesPath(), b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{"m-busy": "awaiting delivery", "m-expired": "No matching", "m-missing": "No matching"} {
+		out, err := call(t, "read_messages", map[string]any{"message_id": id, "all": true})
+		if err != nil || !strings.Contains(out, want) || strings.Contains(out, "too old") || strings.Contains(out, "being delivered") || strings.Contains(out, "ready to read") {
+			t.Fatalf("read %s: %q %v", id, out, err)
+		}
+	}
+	if _, err := call(t, "read_messages", map[string]any{"message_id": " "}); err == nil {
+		t.Fatal("blank ID consumed the inbox")
+	}
+	if out, err := readMessages(false, 0); err != nil || !strings.Contains(out, "ready to read") || strings.Contains(out, "too old") {
+		t.Fatalf("normal read: %q %v", out, err)
+	}
+}

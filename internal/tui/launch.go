@@ -252,8 +252,11 @@ func (m model) launchLine() string {
 		}
 	}
 	tail := compact
-	if room-ansi.StringWidth(in.Prompt)-2-ansi.StringWidth(short) >= 24 {
-		tail += "  " + short
+	for _, hint := range []string{short, hints(keyEsc, "cancel")} {
+		if room-ansi.StringWidth(in.Prompt)-2-ansi.StringWidth(hint) >= boxRowMin {
+			tail += "  " + hint
+			break
+		}
 	}
 	return boxRow(in, m.width, agent+where+hints(keys...), agent+hints(keys...), agent+short, tail)
 }

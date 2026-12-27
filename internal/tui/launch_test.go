@@ -414,6 +414,9 @@ func TestLaunchKeepsAgentVisible(t *testing.T) {
 					m.launchInput.SetValue(s)
 					m.launchInput.CursorEnd()
 					line := strip2(m.launchLine())
+					if w >= 60 && !strings.Contains(line, "esc cancel") {
+						t.Errorf("missing cancel at %d: %q", w, line)
+					}
 					if ansi.StringWidth(line) > w || !strings.Contains(line, "Codex") || used == 100 && !strings.Contains(line, "used up") && !strings.Contains(line, "100%") || strings.HasSuffix(s, "end") && !strings.Contains(line, "end") {
 						t.Errorf("width %d step %d, %v%%: %q", w, step, used, line)
 					}

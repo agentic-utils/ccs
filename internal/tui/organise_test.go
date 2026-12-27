@@ -207,3 +207,38 @@ func TestEmptySearchShortcuts(t *testing.T) {
 		}
 	}
 }
+
+func TestMovePinSkipsGapsInTheList(t *testing.T) {
+	var convs []transcript.Conversation
+	for _, id := range []string{"one", "two", "three"} {
+		convs = append(convs, transcript.Conversation{SessionID: id, Title: id, LastTimestamp: time.Now().UTC().Format(time.RFC3339), Messages: []transcript.Message{{Role: "user", Text: id}}})
+	}
+	m := initialModel(buildItems(convs), "", nil)
+	m.width, m.height = 120, 30
+	m.marks = &sessionMarks{Pinned: []string{"gone", "one", "missing", "two", "unloaded"}}
+	m.sortList()
+	m.stayOn("two")
+	check := func(want, first string) {
+		t.Helper()
+		if got := strings.Join(loadMarks().Pinned, ","); got != want || m.filtered[0].conv.SessionID != first || m.selectedSession() != "two" {
+			t.Errorf("saved %q, first %q, selected %q", got, m.filtered[0].conv.SessionID, m.selectedSession())
+		}
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyUp, Alt: true})
+	check("gone,two,missing,one,unloaded", "two")
+	if m.pinBeside(-1) >= 0 {
+		t.Error("help offers a hidden pin before the first")
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyUp, Alt: true})
+	check("gone,two,missing,one,unloaded", "two")
+	if !strings.Contains(m.noteMsg, "no pinned session above") {
+		t.Errorf("misleading result at the top: %q", m.noteMsg)
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown, Alt: true})
+	check("gone,one,missing,two,unloaded", "one")
+	if m.pinBeside(1) >= 0 {
+		t.Error("help offers a hidden pin after the last")
+	}
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlZ})
+	check("gone,two,missing,one,unloaded", "two")
+}

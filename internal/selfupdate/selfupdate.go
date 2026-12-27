@@ -410,6 +410,11 @@ func refreshTap(brew string, step func(string)) error {
 // ourselves). The full output goes to the update log.
 func runBrew(brew string, args ...string) error {
 	env := []string{"HOMEBREW_NO_AUTO_UPDATE=1", "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -oBatchMode=yes"}
+	// CCS runs without a terminal. Only this single, verified formula
+	// has already been approved by Enter or the automatic update setting.
+	if len(args) == 2 && args[0] == "upgrade" && args[1] == "agentic-utils/tap/ccs" {
+		env = append(env, "HOMEBREW_NO_ASK=1")
+	}
 	if args[0] == "fetch" || args[0] == "upgrade" {
 		// Makes curl print each address it tries and how it failed, for the
 		// update log (brew's own --verbose doesn't show that).

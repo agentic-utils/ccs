@@ -88,7 +88,7 @@ type msgStore struct {
 var messagesPath = func() string { return filepath.Join(filepath.Dir(state.SettingsPath), "messages.json") }
 
 // withMessages reads and, when f says so, writes the store under a flock,
-// dropping messages past msgKeep and the oldest beyond msgKeepMax.
+// dropping expired messages and making room in settled history first.
 func withMessages(f func(s *msgStore) bool) error {
 	path := messagesPath()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -109,16 +109,9 @@ func withMessages(f func(s *msgStore) bool) error {
 	if !f(&s) {
 		return nil
 	}
-	kept := s.Messages[:0]
-	for _, m := range s.Messages {
-		if time.Since(m.At) < msgKeep {
-			kept = append(kept, m)
-		}
+	if err := s.trimMessages(time.Now()); err != nil {
+		return err
 	}
-	if len(kept) > msgKeepMax {
-		kept = kept[len(kept)-msgKeepMax:]
-	}
-	s.Messages = kept
 	return state.SaveRecord(path, s)
 }
 

@@ -22,8 +22,9 @@ func (s msgStore) confirmCodexInbox(id string) (msgStore, error) {
 	var entries []storedMsg
 	var queue []transcript.QueuedInput
 	pending := false
+	cutoff := time.Now().Add(-msgKeep)
 	for _, m := range s.Messages {
-		if m.To.ID != id || !m.queuedInput() || time.Since(m.At) >= msgKeep {
+		if !m.receiptCandidate(id, cutoff) {
 			continue
 		}
 		pending = pending || m.QueueArrived.IsZero() && m.Read.IsZero()
@@ -59,8 +60,9 @@ func saveInboxArrivals(id string, entries []storedMsg, queue []transcript.Queued
 	changed := errors.New("Codex inbox changed while checking delivery, check again before closing")
 	dirty := false
 	n := 0
+	cutoff := time.Now().Add(-msgKeep)
 	for i, m := range latest.Messages {
-		if m.To.ID != id || !m.queuedInput() || time.Since(m.At) >= msgKeep {
+		if !m.receiptCandidate(id, cutoff) {
 			continue
 		}
 		if n >= len(entries) {

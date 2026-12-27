@@ -1298,14 +1298,23 @@ func (m model) reorgPopupLines() []string {
 
 func (m model) reorgRoom() int { return max(m.height-14, 3) }
 
+// Rewrapping at a different width can leave the old first row
+// beyond even the last line. A view may also have its own dimensions.
+func (m model) reorgTop(lines int) int {
+	return max(0, min(m.reorgScroll, lines-m.reorgRoom()))
+}
+
 // reorgAtEnd: the plan's last line has been on screen, so enter may apply it.
 func (m model) reorgAtEnd() bool {
-	return m.reorgScroll+m.reorgRoom() >= len(m.reorgPopupLines())
+	n := len(m.reorgPopupLines())
+	return m.reorgTop(n)+m.reorgRoom() >= n
 }
 
 // scrollReorg moves the popup's view by n lines, within the plan.
 func (m *model) scrollReorg(n int) {
-	m.reorgScroll = max(min(m.reorgScroll+n, len(m.reorgPopupLines())-m.reorgRoom()), 0)
+	lines := len(m.reorgPopupLines())
+	m.reorgScroll = m.reorgTop(lines) + n
+	m.reorgScroll = m.reorgTop(lines)
 }
 
 // reorgPopup shows the whole checked plan, scrolling when it's taller than
@@ -1316,15 +1325,16 @@ func (m model) reorgPopup() string {
 	fmt.Fprintf(&b, "\033[1mMove sessions into topics, at most %d per orchestrator?\033[0m\n\n", reorgMaxTopics)
 	lines := m.reorgPopupLines()
 	room := m.reorgRoom()
-	end := min(m.reorgScroll+room, len(lines))
-	for _, l := range lines[m.reorgScroll:end] {
+	start := m.reorgTop(len(lines))
+	end := min(start+room, len(lines))
+	for _, l := range lines[start:end] {
 		b.WriteString(l + "\n")
 	}
 	keys := []string{keyEnter, "apply", keyEsc, "cancel"}
 	if len(lines) > room {
-		fmt.Fprintf(&b, "\033[90mlines %d-%d of %d\033[0m\n", m.reorgScroll+1, end, len(lines))
+		fmt.Fprintf(&b, "\033[90mlines %d-%d of %d\033[0m\n", start+1, end, len(lines))
 		keys = append([]string{"↑↓ pgup/dn", "scroll"}, keys...)
-		if !m.reorgAtEnd() {
+		if end < len(lines) {
 			keys[3] = "show the rest"
 		}
 	}

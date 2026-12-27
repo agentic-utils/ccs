@@ -2395,6 +2395,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width = max(msg.Width-1, 1)
 		m.height = msg.Height
 		m.keepOldWidth()
+		if m.reorgPlan != nil {
+			m.scrollReorg(0)
+		}
 		// Calculate visible list height
 		m.listHeight = m.height * 30 / 100
 		if m.listHeight < 3 {

@@ -251,6 +251,7 @@ func (m model) paletteShown() []paletteRow {
 func (m *model) openPalette() {
 	stats.Record("tui.palette", stats.Key)
 	m.helpOpen = false
+	m.paletteRound++
 	m.paletteOpen, m.paletteCursor, m.paletteTop = true, 0, 0
 	m.paletteInput.SetValue("")
 	m.selectPalette(m.paletteShown(), 0)

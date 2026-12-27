@@ -711,7 +711,7 @@ func (m model) webListFocus() string {
 	if m.webSearchActive() {
 		prefix += "search:"
 	}
-	return prefix + hex.EncodeToString(h.Sum(nil)[:16])
+	return m.webPaletteFocus(prefix + hex.EncodeToString(h.Sum(nil)[:16]))
 }
 
 func (m model) webSearchActive() bool {
@@ -747,6 +747,9 @@ func (m model) webListMatches(w webKeyMsg) bool {
 		return false
 	}
 	now := m.webListFocus()
+	if m.paletteOpen && w.focus != now {
+		return webPaletteEdit(w, now)
+	}
 	// Typing filters the list under the cursor. Only plain search edits
 	// can follow a changed result, never a chord or a prompt answer.
 	const search = "list:search:"

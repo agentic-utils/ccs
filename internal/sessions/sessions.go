@@ -2391,8 +2391,11 @@ func CloseChecked(name string, pid int, id string, check func() error) (string, 
 			state.LogActivity("close %s: its tab on %s closed itself", name, tty)
 			return fmt.Sprintf("closed %s (pid %d, %s; its tab closed itself)", name, pid, tty), nil
 		}
-		state.LogActivity("close %s: found no tab on %s to close", name, tty)
-		return "", fmt.Errorf("stopped %s (pid %d), but found no tab on %s to close", name, pid, tty)
+		// The stop was verified above. A shell may still own the tab,
+		// or the tty listing may have failed. Report that separately so
+		// the caller can still complete an authorised handover.
+		state.LogActivity("close %s: could not confirm tab closure on %s", name, tty)
+		return fmt.Sprintf("stopped %s (pid %d). Warning: could not confirm tab closure on %s", name, pid, tty), nil
 	}
 	state.LogActivity("close %s: closed its tab on %s", name, tty)
 	return fmt.Sprintf("closed %s (pid %d, %s)", name, pid, tty), nil

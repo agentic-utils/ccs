@@ -78,3 +78,30 @@ func TestCutKeepsTheOriginalImage(t *testing.T) {
 		})
 	}
 }
+
+func TestYankKeepsImageAndSuffixAtLimit(t *testing.T) {
+	old := killed
+	t.Cleanup(func() { killed = old })
+	m := moveTo(t, chatModel(t), "live")
+	path := filepath.Join(t.TempDir(), "screen.png")
+	writePNG(t, path)
+	const marker = "[Image #1] "
+	full := strings.Repeat("界", m.chatInput.CharLimit)
+	m.chatInput.SetValue(full)
+	m.chatInput.CursorEnd()
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlU})
+	if killed.text != full || !m.attachImage(path) {
+		t.Fatal("missing caption or marker")
+	}
+	m.chatInput.CursorStart()
+	yank := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y"), Alt: true}
+	m, _ = key(m, yank)
+	if m.chatInput.Value() != marker || m.chatInput.Position() != 0 || m.errorMsg == "" || killed.text != full {
+		t.Fatal("oversize restore displaced the attachment or lost the cut text")
+	}
+	killed.text = strings.Repeat("界", m.chatInput.CharLimit-len(marker))
+	m, _ = key(m, yank)
+	if m.chatInput.Value() != killed.text+marker || m.chatInput.Position() != m.chatInput.CharLimit-len(marker) || !strings.Contains(withImages(m.chatInput.Value(), m.pasted["live"].images), path) {
+		t.Fatal("exact fit did not keep the marker and attachment")
+	}
+}

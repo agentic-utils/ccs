@@ -208,3 +208,51 @@ func TestMenuTallScrollsToTheCursor(t *testing.T) {
 		t.Errorf("%d lines, more than the pane's %d", n, m.askLimit())
 	}
 }
+
+func TestAnswerReceiptFitsOneLine(t *testing.T) {
+	h := writeAccess()
+	h.Questions = append(h.Questions, h.Questions[0])
+	m, _, _ := menuPane(t, h)
+	const private = "private answer"
+	answerHeld = func(id, choice string, labels map[int][]string, other map[int]bool, notes map[int]string) (string, error) {
+		if labels[0][0] != private || notes[0] != "context" {
+			t.Fatal("answer lost details")
+		}
+		return "Answer:\n" + strings.Repeat("long question → "+private+"\n", 26), nil
+	}
+	for _, n := range []int{1, 2} {
+		p := h
+		p.Questions = h.Questions[:n]
+		m.menus = nil
+		labels := map[int][]string{0: {private}}
+		if n == 2 {
+			labels[1] = []string{"second"}
+		}
+		got := m.answerHeldCmd(p, "Menu one", "answer", labels, nil, map[int]string{0: "context"})()
+		next, _ := m.Update(got)
+		m = next.(model)
+		for _, width := range []int{190, 80, 24} {
+			m.width = width
+			lines := m.errorLines(width)
+			if len(lines) != 1 {
+				t.Errorf("%d columns: answer occupies %d rows", width, len(lines))
+				continue
+			}
+			line := ansi.Strip(lines[0])
+			if strings.Contains(line, private) || !strings.Contains(line, "✓") || !strings.Contains(line, "sent") || ansi.StringWidth(line) > width {
+				t.Errorf("bad receipt %q", line)
+			}
+			if width >= 80 && !strings.Contains(line, "Menu one") {
+				t.Errorf("missing session in %q", line)
+			}
+			if n == 2 && !strings.Contains(line, "2 answers") {
+				t.Errorf("expected two answers: %q", line)
+			}
+		}
+	}
+	m.width = 80
+	m = ctrl(m, tea.KeyCtrlN)
+	if m.heldNote != "" || strings.Contains(m.errorMsg, "answers sent") {
+		t.Fatal("receipt followed selection")
+	}
+}

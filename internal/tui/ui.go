@@ -559,7 +559,13 @@ const errorRowsMax = 5
 func (m model) errorLines(width int) []string {
 	var lines []string
 	width = max(width-3, 4)
-	for _, w := range strings.Fields(m.errorMsg) { // only at spaces: wrapPlain would break a command's --flag
+	msg := m.errorMsg
+	if m.heldNoteShown && msg == m.heldNote && msg == m.noteMsg {
+		// Successful receipts get one row even after a resize. Failures
+		// and notes that need action still wrap below.
+		msg = ansi.Truncate(strings.Join(strings.Fields(msg), " "), width, "…")
+	}
+	for _, w := range strings.Fields(msg) { // only at spaces: wrapPlain would break a command's --flag
 		if n := len(lines); n > 0 && ansi.StringWidth(lines[n-1]+" "+w) <= width {
 			lines[n-1] += " " + w
 		} else {

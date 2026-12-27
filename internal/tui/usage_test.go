@@ -158,3 +158,55 @@ func TestUsageCodexLimits(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestUsageEnterSelectsRelevantConversation(t *testing.T) {
+	for _, which := range []string{"recent", "live", "parent", "unlisted"} {
+		t.Run(which, func(t *testing.T) {
+			m := chatModel(t)
+			now := time.Now()
+			o := mcp.UsageOpts{Now: now}
+			o.Record.Names = map[string]usage.Name{"idle": {Name: "shared", Custom: true}, "live": {Name: "shared", Custom: true}}
+			add := func(id string, ago time.Duration, cost float64) {
+				var row usage.Row
+				row.Session, row.At, row.Cost = id, now.Add(-ago).Unix(), cost
+				row.Turns = 1
+				o.Record.Rows = append(o.Record.Rows, row)
+			}
+			if which == "parent" {
+				add("idle", time.Hour, 90)
+				o.Parents = sessions.ParentsFile{Parents: map[string]sessions.ParentRec{
+					"shared": {Child: "shared", ChildID: "idle", Parent: "lead", ParentID: "live", ParentKind: "codex"},
+				}}
+				o.Live = map[string]sessions.LiveSession{"live": {PID: 100, Codex: true, Stat: sessions.SessionStat{Name: "lead", Status: "idle"}}}
+			} else {
+				if which == "live" {
+					add("idle", 2*time.Hour, 100)
+				} else {
+					add("idle", 30*time.Hour, 100)
+				}
+				if which == "unlisted" {
+					o.Record.Names["other"] = usage.Name{Name: "shared", Custom: true}
+					add("other", time.Hour, 1)
+				} else {
+					add("live", time.Hour, 1)
+				}
+			}
+			m.usage.open = true
+			m.applyUsage(usageMsg{report: mcp.BuildUsage(o)})
+			n, _ := m.usageKey("tab")
+			m = n.(model)
+			if m.usage.period != mcp.UsageWindow {
+				t.Fatal(m.usage.period)
+			}
+			n, _ = m.usageKey("enter")
+			m = n.(model)
+			if which == "unlisted" {
+				if !m.usage.open || m.usage.err == "" {
+					t.Errorf("fell back to another period: %q", m.selectedSession())
+				}
+			} else if m.usage.open || m.selectedSession() != "live" {
+				t.Errorf("selected %q, error %q", m.selectedSession(), m.usage.err)
+			}
+		})
+	}
+}

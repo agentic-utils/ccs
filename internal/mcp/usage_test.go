@@ -101,6 +101,22 @@ func TestUsageTreesHold(t *testing.T) {
 	}
 }
 
+func TestUsageConflictingParentDestinations(t *testing.T) {
+	parent := &UsageSession{}
+	for _, id := range []string{"first", "second"} {
+		c := &UsageSession{parentID: id}
+		c.Tree[UsageWeek].Cost = 4
+		parent.Children = append(parent.Children, c)
+	}
+	if ids := parent.ConversationIDs(UsageWeek, map[string]bool{"second": true}); len(ids) != 0 {
+		t.Errorf("ambiguous parent selected: %v", ids)
+	}
+	parent.Children[1].Tree[UsageWeek].Cost = 0
+	if ids := parent.ConversationIDs(UsageWeek, nil); len(ids) != 1 || ids[0] != "first" {
+		t.Errorf("expected only contributing parent: %v", ids)
+	}
+}
+
 func TestUsageForecast(t *testing.T) {
 	limit := func(o UsageOpts, i int) (string, string) { return BuildUsage(o).Limits[i].Text(o.Now) }
 	// 90% of the week's use came in the last 24 hours: 45 points a day.

@@ -368,3 +368,77 @@ func TestCodexPendingPreviewAndExactWire(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexPendingWithDifferentStartPoints(t *testing.T) {
+	for _, mode := range []string{"exact", "typed", "inflight", "long delay", "already used", "used before typing confirmed"} {
+		t.Run(mode, func(t *testing.T) {
+			const id = "live"
+			m := moveTo(t, chatModel(t), id)
+			i, _ := m.itemAt(id)
+			c := &m.items[i].conv
+			path := t.TempDir() + "/first.jsonl"
+			at := time.Now().Add(time.Second).UTC()
+			meta := `{"type":"session_meta","payload":{"id":"live","cwd":"/work"}}` + "\n" + `{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}}` + "\n"
+			read := func(s string) {
+				t.Helper()
+				if err := os.WriteFile(path, []byte(meta+s), 0600); err != nil {
+					t.Fatal(err)
+				}
+				v, err := transcript.ParseCodexFile(path, time.Time{}, 0)
+				if v == nil || err != nil {
+					t.Fatal(err)
+				}
+				*c = *v
+				m.checkDelivered(id)
+			}
+			send := func(text, note string) {
+				m.beginSend(id, c.Kind, text)
+				if note != "" {
+					n, _ := m.Update(sendDoneMsg{id: id, text: text, note: note})
+					m = n.(model)
+				}
+			}
+			const queued = "✓ Queued for demo with codex queue"
+			read("")
+			send("waiting", queued)
+			event := fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"user_message","message":"ready to go"}}`+"\n", at.Format(time.RFC3339Nano))
+			response := fmt.Sprintf(`{"timestamp":%q,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"ready to go"}]}}`+"\n", at.Add(time.Second).Format(time.RFC3339Nano))
+			if mode == "long delay" {
+				// The old wait started before the paired event, the new one after it.
+				m.codexPending[id][0].since = at.Add(-2 * time.Minute)
+				event = strings.Replace(event, at.Format(time.RFC3339Nano), at.Add(-time.Minute).Format(time.RFC3339Nano), 1)
+			}
+			used := mode == "already used" || mode == "used before typing confirmed"
+			if used {
+				send("ready to go", queued)
+			} else {
+				read(event)
+			}
+			switch mode {
+			case "typed", "already used":
+				send("go", "✓ Typed into demo")
+			case "inflight", "used before typing confirmed":
+				send("go", "")
+			default:
+				send("ready to go", queued)
+			}
+			if used {
+				read(event)
+			}
+			read(event + response)
+			if mode == "inflight" || mode == "used before typing confirmed" {
+				n, _ := m.Update(sendDoneMsg{id: id, text: "go", note: "✓ Typed into demo"})
+				m = n.(model)
+			}
+			path = t.TempDir() + "/replacement.jsonl"
+			read(response)
+			if got := len(m.codexPending[id]); got != 2 {
+				t.Fatalf("old input acknowledged a new send after rotation: %d pending", got)
+			}
+			read(response + response)
+			if got := len(m.codexPending[id]); got != 1 || m.pending[id] != "waiting" {
+				t.Fatalf("real input lost: %d pending, last %q", got, m.pending[id])
+			}
+		})
+	}
+}

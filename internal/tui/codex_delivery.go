@@ -44,6 +44,24 @@ func codexPendingPreview(text string) string {
 	return text[:n] + "…"
 }
 
+// Establish a separate starting point for each payload. A send waiting
+// on unrelated text must not make an older input available to a new one.
+func retainCodexInputs(q []codexDelivery) {
+	exact := make(map[[sha256.Size]byte]transcript.CodexInputWindow)
+	var joined transcript.CodexInputWindow
+	for _, d := range q {
+		w := transcript.CodexInputWindow{Start: d.start, Since: d.since}
+		if !d.finished || !d.typedAt.IsZero() {
+			joined = w // the transport can still report that it typed into a draft
+			break
+		}
+		if _, ok := exact[d.digest]; !ok {
+			exact[d.digest] = w
+		}
+	}
+	q[0].used.Retain(exact, joined)
+}
+
 func (m *model) startCodexDelivery(id, text, wire string) {
 	if m.codexPending == nil {
 		m.codexPending = make(map[string][]codexDelivery)
@@ -55,16 +73,17 @@ func (m *model) startCodexDelivery(id, text, wire string) {
 	} else {
 		d.used = new(transcript.CodexInputUses)
 	}
+	var c transcript.Conversation
 	if i, ok := m.itemAt(id); ok {
-		c := m.items[i].conv
+		c = m.items[i].conv
 		d.first = len(c.Messages)
 		d.mark = c.CodexInputMark()
 		d.start = d.mark
-		if len(m.codexPending[id]) == 0 {
-			d.used.Observe(c, d.start, d.since)
-		}
 	}
-	m.codexPending[id] = append(m.codexPending[id], d)
+	q := append(m.codexPending[id], d)
+	m.codexPending[id] = q
+	retainCodexInputs(q)
+	d.used.Observe(c)
 }
 
 // Keep the ordinary message box fields on the newest outstanding send.
@@ -78,6 +97,7 @@ func (m *model) showCodexPending(id string, q []codexDelivery, keepNote bool) {
 		delete(m.codexPending, id)
 		return
 	}
+	retainCodexInputs(q)
 	m.codexPending[id] = q
 	last := q[len(q)-1]
 	m.pending[id] = last.text
@@ -178,7 +198,7 @@ func (m *model) checkCodexDelivered(c transcript.Conversation) {
 	latest := q[len(q)-1]
 	keepNote := m.sendNote[id] != "" && m.sendNote[id] != latest.note
 	rawUsed, shownUsed := q[0].used, map[int]bool{}
-	rawUsed.Observe(c, q[0].start, q[0].since)
+	rawUsed.Observe(c)
 	var delivered codexDelivery
 	var exact bool
 	// A queued message such as “do not go” must not stand in for a

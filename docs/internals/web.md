@@ -56,6 +56,7 @@ read_before: changing Settings → Browser on this Mac, web.go, webansi.go, webm
 - `webDefault` is a var for them
 - When the page gives no dimensions for a PR or needs-you screen, updateWeb accepts only Esc, ^G and ^Y from the page. Ignore these too during a review so a stale page cannot discard the draft. Handle other exits directly so a pending chord or question cannot consume them.
 - Browser PR shortcuts check the same action as the terminal, including which PRs are marked or hidden by the filter. Clearing the marks cannot turn a pending batch preview into an immediate single merge.
+- The browser binds R to its own highlighted discussion after layout. A change of thread, resolution or available actions invalidates the shortcut. Moving the terminal cursor alone leaves it valid.
 - The PR reader shares prPaneParts with the terminal. asPage swaps in the browser dimensions and scroll positions during dispatch. The page echoes webFocus from the rendered screen with each key, click and scroll. A change of selected PR, chord, review box or confirmation rejects queued keys for the old view.
 - `promptPg` sends PgUp and PgDn to a held prompt that takes those keys, using the pane width the browser saw. Otherwise the browser scrolls the conversation locally.
 - Needs-you reuses the PR list and webSessionSnap for a session row. webFocus includes the row key and held prompt ID. Sends and images require the focused session pane and matching session.

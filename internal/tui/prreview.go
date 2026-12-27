@@ -546,17 +546,19 @@ func (m model) selectedActivity() activityTarget {
 }
 
 func (m model) selectedThread() (github.PRThread, bool) {
-	sc := m.prScr
-	if !sc.pane {
-		return github.PRThread{}, false
+	return m.threadAt(m.prScr.prPlace)
+}
+
+func (m model) threadAt(p prPlace) (github.PRThread, bool) {
+	if m.prScr.pane {
+		if m.prDiffView && p.diffCache != nil {
+			return m.threadByKey(p.diffCache.threads[p.diffCur])
+		}
+		if !m.prDiffView && !m.prScr.descOpen && p.cache != nil {
+			return m.threadByKey(p.cache.targets[p.actCur].thread)
+		}
 	}
-	if m.prDiffView {
-		return m.threadByKey(sc.diffCache.threads[sc.diffCur])
-	}
-	if sc.descOpen {
-		return github.PRThread{}, false
-	}
-	return m.threadByKey(sc.cache.targets[sc.actCur].thread)
+	return github.PRThread{}, false
 }
 
 func (m *model) keepThreadUndo(p github.ReviewPost) {

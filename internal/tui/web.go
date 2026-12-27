@@ -591,6 +591,8 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 		m.webScreenSnap(s)
 		s.modal = m.webModal()
 		sc.prPlace, sc.web = sc.web, sc.prPlace
+		// The page has now laid out its rows and restored the two cursors.
+		s.screen.focus = m.webFocus()
 		return s
 	}
 	// Drawn at the page's size, not the terminal's: m is this call's copy,

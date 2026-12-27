@@ -668,6 +668,16 @@ func (m model) statusLines(conv transcript.Conversation, width int) []string {
 			timing = "queued until the current turn ends"
 		}
 		left = "\033[90m  " + timing + ": " + chatSnippet(m.pending[id], width-len(timing)-4) + "\033[0m"
+	case m.pending[id] != "" && conv.Kind == transcript.KindCodex && m.typed[id]:
+		// A busy Codex tab can keep typed input until its next tool call.
+		// No transcript entry yet is not a reason to press Enter again.
+		timing := "awaiting confirmation"
+		if st.Status == "busy" {
+			timing = "may be queued in Codex"
+		} else if at := m.sentAt[id]; !at.IsZero() && time.Since(at) > heldTimeout {
+			timing = "unconfirmed · check Codex tab"
+		}
+		left = "\033[90m  " + timing + ": " + chatSnippet(m.pending[id], width-len(timing)-4) + "\033[0m"
 	case m.pending[id] != "" && m.held[id]:
 		left = "\033[33m  ⏸ held: approve it in " + name + " · " + chatSnippet(m.pending[id], width-50-len(name)) + "\033[0m"
 	case m.pending[id] != "" && m.typed[id] && !m.sentAt[id].IsZero() && time.Since(m.sentAt[id]) > heldTimeout:
@@ -844,6 +854,28 @@ func (m *model) sendTo(conv transcript.Conversation) tea.Cmd {
 	return m.sendLine(conv, text, text)
 }
 
+// beginSend tracks one pending message per session. A repeated message must
+// wait for a fresh Codex user line, even if the previous one is still in view.
+func (m *model) beginSend(id, kind, text string) {
+	if m.pending == nil {
+		m.pending = make(map[string]string)
+	}
+	m.pending[id] = text
+	delete(m.sendNote, id)
+	delete(m.typed, id)
+	delete(m.typedAt, id)
+	delete(m.sentAt, id)
+	if kind == transcript.KindCodex {
+		if m.codexSince == nil {
+			m.codexSince = make(map[string]time.Time)
+		}
+		// Codex records timestamps to the millisecond. Start before the
+		// command runs, since delivery may precede its return.
+		m.codexSince[id] = time.Now().Truncate(time.Millisecond)
+	}
+	m.sending = true
+}
+
 // sendLine sends payload to conv and empties the box; draft is the box's
 // text as typed, which a failure puts back (an escaped "!!x" stays "!!x").
 func (m *model) sendLine(conv transcript.Conversation, draft, payload string) tea.Cmd {
@@ -861,12 +893,7 @@ func (m *model) sendLine(conv transcript.Conversation, draft, payload string) te
 	if box := m.pasted[id]; box != nil {
 		wire = withImages(text, box.images)
 	}
-	if m.pending == nil {
-		m.pending = make(map[string]string)
-	}
-	m.pending[id] = text
-	delete(m.sendNote, id)
-	m.sending = true
+	m.beginSend(id, conv.Kind, text)
 	in.SetValue("")
 	return func() (msg tea.Msg) {
 		defer func() {
@@ -989,6 +1016,13 @@ func (m *model) checkDelivered(id string) {
 			if !exact && !m.joinedTo(id, msgs[i].Text, msgs[i].Ts) {
 				continue
 			}
+			if start, ok := m.codexSince[id]; ok {
+				t, err := time.Parse(time.RFC3339Nano, msgs[i].Ts)
+				if err != nil || t.Before(start) {
+					continue
+				}
+			}
+			delete(m.codexSince, id)
 			delete(m.pending, id)
 			delete(m.sentAt, id)
 			delete(m.held, id)
@@ -998,6 +1032,8 @@ func (m *model) checkDelivered(id string) {
 				m.sendNote[id] = "✓ Arrived in " + name + ", joined to text already in its box (typed, as you)"
 			case m.typed[id]:
 				m.sendNote[id] = "✓ Delivered to " + name + " (typed, as you)"
+			case item.conv.Kind == transcript.KindCodex:
+				m.sendNote[id] = "✓ Delivered to " + name + " (via codex queue)"
 			case strings.Contains(m.sendNote[id], "socket"):
 				m.sendNote[id] = "✓ Delivered to " + name + " (as a message from ccs)"
 			}

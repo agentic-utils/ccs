@@ -241,6 +241,7 @@ type model struct {
 	chatStatus map[string]sessions.SessionStat // every live session's last known status (set only by setStat; applyStats drops sessions that are gone)
 	pending    map[string]string               // text sent but not yet seen in the transcript, by SessionID
 	sendNote   map[string]string               // outcome of the last send, by SessionID
+	codexSince map[string]time.Time            // earliest transcript timestamp for this Codex send
 	sentAt     map[string]time.Time            // when a socket or typed send finished, by SessionID, until the session queues it
 	typed      map[string]bool                 // the pending message was typed into its terminal, not sent over the socket
 	typedAt    map[string]time.Time            // when a typed send finished, by SessionID, until it's delivered: a joined line must be no older (joinedTo)
@@ -3173,6 +3174,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.sendNote[msg.id] = msg.note
 		if msg.err != nil {
 			delete(m.pending, msg.id)
+			delete(m.codexSince, msg.id)
 			if errors.Is(msg.err, sessions.ErrUnsent) && !msg.keepDraft {
 				m.sendNote[msg.id] += " · " + m.giveBack(msg.id, msg.text)
 			}

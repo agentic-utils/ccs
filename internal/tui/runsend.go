@@ -135,12 +135,7 @@ func (m *model) sendRunResult(withOutput bool) tea.Cmd {
 	text := r.runMessage(withOutput)
 	stats.Record("tui.run_send", stats.Key)
 	what := fmt.Sprintf("`%s` (%s) to %s %s", r.line, r.runOutcome(), name, map[bool]string{true: "with its output", false: "without its output"}[withOutput])
-	if m.pending == nil {
-		m.pending = make(map[string]string)
-	}
-	m.pending[id] = text
-	delete(m.sendNote, id)
-	m.sending = true
+	m.beginSend(id, conv.Kind, text)
 	pid, kind := r.pid, conv.Kind
 	return func() tea.Msg {
 		note, err := deliverRunResult(pid, id, name, kind, text)

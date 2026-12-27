@@ -59,6 +59,46 @@ func TestReapWhenEveryConditionHolds(t *testing.T) {
 	}
 }
 
+func TestReapWaitsForCodexParentTurn(t *testing.T) {
+	closed := stubReap(t)
+	t.Cleanup(func() { os.Remove(github.PREventsPath()) })
+	now := time.Now()
+	lead := TriageRow{Name: "lead", Session: "id-lead", Kind: "codex", Status: "busy", Bucket: BucketWorking}
+	child := idleRow("worker")
+	codex := idleRow("coder")
+	codex.Kind, codex.Status, codex.PID = "codex", "idle", 101
+	rows := []TriageRow{child, codex, lead}
+	markReapable(rows, DefaultReapAfter)
+	for _, r := range rows[:2] {
+		if r.Reapable == nil || *r.Reapable || !strings.Contains(r.ReapBlockedBy, "Codex parent") {
+			t.Errorf("expected %s to wait for its parent, got %q", r.Name, r.ReapBlockedBy)
+		}
+	}
+	// Only test the scheduling with the stubbed closer. A deferral must
+	// never enter the one-hour failed-close backoff.
+	started := reapIdle([]TriageRow{child, lead}, DefaultReapAfter, now)
+	DrainReaps()
+	if len(started) != 0 || len(*closed) != 0 {
+		t.Fatalf("opened a handover while the parent was busy: %v", started)
+	}
+	lead.Status, lead.Bucket = "idle", BucketIdle
+	started = reapIdle([]TriageRow{child, lead}, DefaultReapAfter, now.Add(time.Minute))
+	DrainReaps()
+	if len(started) != 1 || started[0] != child.Name || len(*closed) != 1 {
+		t.Fatalf("next pass missed the worker: %v, closed %v", started, *closed)
+	}
+}
+
+func TestReapDoesNotWaitForOtherBusySessions(t *testing.T) {
+	stubReap(t)
+	rows := []TriageRow{idleRow("worker"), {Name: "lead", Kind: "claude", Status: "busy"},
+		{Name: "different", Kind: "codex", Status: "busy"}}
+	markReapable(rows, DefaultReapAfter)
+	if r := rows[0]; r.Reapable == nil || !*r.Reapable {
+		t.Errorf("worker unexpectedly blocked: %s", r.ReapBlockedBy)
+	}
+}
+
 // One test per condition: each alone keeps it running.
 func TestReapBlockedByEachCondition(t *testing.T) {
 	stubReap(t)

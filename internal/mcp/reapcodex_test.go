@@ -210,7 +210,11 @@ func TestReapCodexThroughFinalGuard(t *testing.T) {
 				if tc.mode == "replacement parent" {
 					parentID = "33333333-3333-3333-3333-333333333333"
 				}
-				return map[string]sessions.LiveSession{id: child, parentID: {PID: 102, Start: start, Codex: true}}
+				parent := sessions.LiveSession{PID: 102, Start: start, Codex: true, Stat: sessions.SessionStat{Name: "garden", Status: "idle"}}
+				if sent {
+					parent.Stat.Status = "busy" // Taking the handover starts a turn.
+				}
+				return map[string]sessions.LiveSession{id: child, parentID: parent}
 			}
 			oldLive, oldPs := sessions.LiveCodexSessions, proc.PsAll
 			t.Cleanup(func() { sessions.LiveCodexSessions, proc.PsAll = oldLive, oldPs })

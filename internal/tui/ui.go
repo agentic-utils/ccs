@@ -2340,6 +2340,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if !n.heldFocus || n.textInput.Value() == "" {
 		n.searchQuestion = ""
 	}
+	// A different popup can take every key while the offer waits.
+	// Count its grace from the first frame where it can be seen.
+	if n.orchOffer != nil {
+		if !n.offerShown() {
+			n.orchSince = time.Time{}
+		} else if n.orchSince.IsZero() {
+			n.orchSince = time.Now()
+		}
+	}
 	n.showMenu(n.heldShown())
 	n.noteReview()
 	n.notePreview()
@@ -4524,6 +4533,12 @@ func (m model) popupOver() bool {
 }
 
 func (m model) overPopups() []popup {
+	return m.popupStack(m.offerShown())
+}
+
+// The orchestrator offer waits until the rest of the stack is clear.
+// Use the same popup list for that check and for drawing it.
+func (m model) popupStack(offer bool) []popup {
 	return []popup{
 		{m.updateOpen && !m.prompting(), model.updatePopup}, // first three (reportPopups): waitReason skips them
 		{m.updatedOpen, model.updatedPopup},
@@ -4541,7 +4556,7 @@ func (m model) overPopups() []popup {
 		{m.setup != nil, model.serveSetupPopup},
 		{len(m.reopen) > 0, model.reopenPopup},
 		{m.reorgPlan != nil, model.reorgPopup},
-		{m.offerShown(), model.orchestratorPopup},
+		{offer, model.orchestratorPopup},
 		{m.prefs != nil, model.preferencesPopup}, {m.paletteOpen, model.palettePopup},
 		{m.decs != nil, model.decPopup},
 		{m.binPop != nil, model.binPopupView},

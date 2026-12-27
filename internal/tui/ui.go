@@ -2219,7 +2219,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			w.done <- true
 		}
 		after.noteWebTyping(w, beforeFocus, opening)
-		after.noteFormTyping(w, beforeFocus)
 		after.webKeyAt = after.lastKeyAt // the last key was the page's (resumeDoneMsg asks)
 		return after, cmd
 	case webScrollMsg:

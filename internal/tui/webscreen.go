@@ -183,7 +183,8 @@ func (sc *prScreen) webEditing() bool {
 	return sc.filtering
 }
 
-func (m model) noteWebTyping(w webKeyMsg, before string, opening bool) {
+func (m *model) noteWebTyping(w webKeyMsg, before string, opening bool) {
+	m.noteFormTyping(w, before)
 	sc := m.prScr
 	if sc == nil {
 		return

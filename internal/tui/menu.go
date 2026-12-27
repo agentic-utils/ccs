@@ -50,6 +50,7 @@ const (
 // heldMenu is the progress through one held prompt's questions; kept per
 // prompt, so leaving the menu and coming back resumes it.
 type heldMenu struct {
+	sent    bool // this prompt has an outstanding or accepted reply
 	id      string
 	step    int             // the question shown; len(questions) is the review
 	cursor  int             // over the options and the "Other…" row

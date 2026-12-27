@@ -184,7 +184,6 @@ func (m *model) startRun(conv transcript.Conversation, line string) tea.Cmd {
 	pid := m.livePIDs[id]
 	procFrom, _ := liveStart(pid, id)
 	m.run = &shellRun{id: id, dir: dir, line: line, gen: gen, start: time.Now(), running: true, cancel: cancel, pid: pid, procFrom: procFrom}
-	m.chatInput.SetValue("")
 	delete(m.sendNote, id)
 	timeout := runTimeout
 	done := make(chan struct{})
@@ -551,7 +550,13 @@ func (m *model) typeBang(conv transcript.Conversation, text string) tea.Cmd {
 		return nil
 	}
 	if why := m.bangInCCS(conv, text); why != "" {
-		return m.runHere(conv, line, why)
+		// Only this submission owns the input. A later fallback from the
+		// terminal may arrive after another draft or session is selected.
+		cmd := m.runHere(conv, line, why)
+		if cmd != nil {
+			m.chatInput.SetValue("")
+		}
+		return cmd
 	}
 	text = "!" + line // what's typed: the command as trimmed, one leading !
 	m.chatInput.SetValue("")

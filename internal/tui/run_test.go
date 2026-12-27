@@ -474,6 +474,47 @@ func TestBangLateRefusalRunsInCCS(t *testing.T) {
 	}
 }
 
+func TestBangFallbackKeepsNewDraft(t *testing.T) {
+	for _, target := range []string{"live", "idle"} {
+		t.Run(target, func(t *testing.T) {
+			dir := t.TempDir()
+			m := boxModel(t, "busy", dir)
+			fakeTerminal(t)
+			old := sessions.FindTerminal
+			sessions.FindTerminal = func(int) sessions.Terminal { return sessions.Terminal{} }
+			t.Cleanup(func() { sessions.FindTerminal = old })
+			m, cmd := enter(m, "!pwd")
+			late := work(t, cmd)
+			if _, ok := late.(bangFallbackMsg); !ok || m.chatInput.Value() != "" {
+				t.Fatalf("submission: %T, %q", late, m.chatInput.Value())
+			}
+			m.live[target] = true
+			if m.selectedSession() != target {
+				m = moveTo(t, m, target)
+			}
+			if m.chatFor != target {
+				t.Fatalf("wrong initial draft owner %s", m.chatFor)
+			}
+			m.chatFocus = true
+			m.chatInput.SetValue("keep this")
+			m.attachImage(filepath.Join(dir, "example.png"))
+			want := m.chatInput.Value()
+			if !strings.Contains(want, "[Image #1]") {
+				t.Fatalf("missing attachment: %q", want)
+			}
+			n, cmd := m.Update(late)
+			m = n.(model)
+			if m.run == nil || m.run.id != "live" || m.run.dir != dir {
+				t.Fatalf("wrong command: %+v", m.run)
+			}
+			m = update(m, work(t, cmd))
+			if m.selectedSession() != target || m.chatInput.Value() != want || m.pasted[target] == nil || len(m.pasted[target].images) != 1 {
+				t.Errorf("draft after fallback: %q in %s, want %q in %s", m.chatInput.Value(), m.selectedSession(), want, target)
+			}
+		})
+	}
+}
+
 // A late refusal that can't run in ccs either (another command running)
 // gives the line back to the box.
 func TestBangLateRefusalGivesTheLineBack(t *testing.T) {

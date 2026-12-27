@@ -186,7 +186,20 @@ func (m model) chatAsk() []string {
 			out, _ := reviewWindow(body, mn(m, h).revTop, room)
 			inner = append(out, tail...)
 		} else {
-			inner = append(cursorWindow(body, 1+m.questionRows(h), room, m.editorEnd(h)), tail...)
+			mnu := mn(m, h)
+			if mnu.readAt > 0 && m.heldKeysActive() && room >= 3 && len(body) > room {
+				start := min(mnu.readAt, len(body)-(room-1))
+				end := start + room - 1
+				inner = append([]string{body[0]}, body[start:end]...)
+				span := fmt.Sprintf("%d–%d/%d", start, end-1, len(body)-1)
+				inner = append(inner, paneHintsFit(m.heldInner(), keyEsc, "choices", "pgup/dn", span))
+			} else {
+				end := -1
+				if len(body) > room {
+					end = m.optionEnd(h)
+				}
+				inner = append(cursorWindow(body, 1+m.questionRows(h), room, end, mnu.editing != boxNone), tail...)
+			}
 		}
 		return heldBox(inner, m.paneWidth(), m.heldKeysActive())
 	}
@@ -328,11 +341,14 @@ func (m model) heldSplit(h mcp.HeldPrompt, pane []string) (body, tail []string, 
 	return pane[:n], pane[n:], mnu.step >= len(h.Questions)
 }
 
-// editorEnd is the body row of a held question's open editor's last
-// line (drawn under the highlighted option), or -1 with no box open.
-func (m model) editorEnd(h mcp.HeldPrompt) int {
+// optionEnd keeps a wrapped label or its open editor in the window.
+func (m model) optionEnd(h mcp.HeldPrompt) int {
 	mnu := mn(m, h)
-	if mnu.editing == boxNone || mnu.step >= len(h.Questions) {
+	if len(h.Questions) == 0 {
+		_, end, _ := permBody(h, max(m.heldInner(), 20), mnu)
+		return end
+	}
+	if mnu.step >= len(h.Questions) {
 		return -1
 	}
 	q := h.Questions[mnu.step]
@@ -368,7 +384,7 @@ const cursorRoom = menuBoxMaxLines + 2
 // preview beside the options can hold a ❯ of its own),
 // and, when boxEnd is a row (not -1), the rows down to it: the note box
 // or wrapped Other field. "↑ more" or "↓ more" where options are out of view.
-func cursorWindow(body []string, headRows, room, boxEnd int) []string {
+func cursorWindow(body []string, headRows, room, boxEnd int, editing bool) []string {
 	if room <= 0 {
 		return nil
 	}
@@ -379,7 +395,7 @@ func cursorWindow(body []string, headRows, room, boxEnd int) []string {
 	head, rest := body[:headRows], body[headRows:]
 	at := 0
 	for i, l := range rest {
-		if strings.HasPrefix(l, "\033[1;"+amber+"m❯") {
+		if strings.HasPrefix(l, "\033[1;"+amber+"m❯") || strings.HasPrefix(l, "\033[90m❯") {
 			at = i
 		}
 	}
@@ -387,6 +403,11 @@ func cursorWindow(body []string, headRows, room, boxEnd int) []string {
 	last := at // the lowest row that must show
 	if boxEnd-len(head) > at && boxEnd < len(body) {
 		last = boxEnd - len(head)
+		// Keep the pointer for a label longer than the entire window.
+		// The rest is readable with PgUp/PgDn. An editor needs its caret.
+		if !editing && last-at >= space-2 {
+			last = at
+		}
 	}
 	top := 0
 	if last >= space-1 {

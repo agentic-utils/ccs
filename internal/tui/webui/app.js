@@ -61,7 +61,7 @@
   // Keys go one request at a time, in order (fetches can land out of order),
   // those pressed meanwhile batched into the next, at most 8 a request.
   const pending = [];
-  let questionFocus = "", sending = false, focus = "", prefix = "";
+  let questionFocus = "", promptPg = false, sending = false, focus = "", prefix = "";
   function press(ks, ready = draftQueue) {
     if (uploads.has(sel) && ks.includes("enter") && modal.hidden && sections.hidden) {
       showErr("Image still uploading. Press Enter when it finishes.");
@@ -305,6 +305,7 @@
     if (focus !== nextFocus) prefix = "";
     focus = nextFocus;
     questionFocus = s.screen?.focus || s.question || "";
+    promptPg = !!s.promptPg;
     tabs = s.tabs || [];
     modal.classList.toggle("sessionTabs", tabs.length > 0 && !s.screen);
     lines(top, s.top);
@@ -482,7 +483,7 @@
       if (k === "shift+down") toEnd(); else toStart();
       return;
     }
-    if ((k === "pgup" || k === "pgdown") && modal.hidden && sections.hidden && !chord) {
+    if ((k === "pgup" || k === "pgdown") && modal.hidden && sections.hidden && !chord && !promptPg) {
       body.scrollBy(0, (k === "pgup" ? -1 : 1) * body.clientHeight * .9);
       return;
     }

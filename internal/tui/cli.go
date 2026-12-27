@@ -455,6 +455,8 @@ Key bindings:
                   your own answer; n notes the highlighted option (and, in a
                   single-select question, chooses it). A preview taller than
                   its box scrolls with PgUp/PgDn (the wheel over it too).
+                  PgUp/PgDn also read a long command or highlighted choice.
+                  Esc returns from reading to the choices without answering.
                   Any other key does nothing: to search, Esc, then type
   Tab             Select the next session that needs you, most urgent first: a held
                   question, menu or prompt; then one that asked you something;

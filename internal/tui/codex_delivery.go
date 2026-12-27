@@ -26,6 +26,7 @@ type codexDelivery struct {
 	first          int
 	displayRead    time.Time // last parsed rollout checked for a typed suffix
 	pid            int       // process the message was addressed to
+	procStart      string    // distinguish a later reuse of that pid
 	finished       bool
 	earlyInput     bool // an exact receipt arrived before the transport returned
 }
@@ -68,6 +69,9 @@ func (m *model) startCodexDelivery(id, text, wire string) {
 	}
 	// A rollout can grow before the queue command returns.
 	d := codexDelivery{text: text, digest: sha256.Sum256([]byte(wire)), wireLen: len(wire), pid: m.livePIDs[id], since: time.Now().Truncate(time.Millisecond)}
+	if d.pid > 0 {
+		d.bindProcess(m.lastScan[id])
+	}
 	if q := m.codexPending[id]; len(q) > 0 {
 		d.used = q[0].used
 	} else {
@@ -152,18 +156,39 @@ func (m *model) checkLiveDelivery(id string, gen int, updated []transcript.Conve
 	m.checkDelivered(id)
 }
 
+// A resumed thread may take a message before the first live scan.
+// Attach it to the first unique verified process, even if the queue
+// command is still running. Never reassign an existing attempt.
+func (d *codexDelivery) bindProcess(p sessions.LiveSession) {
+	if d.procStart == "" && (d.pid <= 0 || d.pid == p.PID) && p.PID > 0 && p.Codex && !p.Unverified && p.Start != "" && len(p.Copies) == 0 {
+		d.pid, d.procStart = p.PID, p.Start
+	}
+}
+
 // retireCodexSends runs after the final transcript read. Missing from
 // one scan does not mean a process exited. Forget the text only after
 // the command returned and the original process is known to have gone.
 func (m *model) retireCodexSends(id string, pids map[string]int) {
 	q := m.codexPending[id]
-	if len(q) == 0 || pids == nil || !q[len(q)-1].finished {
+	if len(q) == 0 || pids == nil {
 		return
 	}
+	p := m.lastScan[id]
+	if p.PID == pids[id] {
+		for i := range q {
+			q[i].bindProcess(p)
+		}
+	}
 	last := q[len(q)-1]
+	if !last.finished {
+		return
+	}
 	kept := q[:0]
 	seen := map[int]bool{}
 	for _, d := range q {
+		if d.pid > 0 && d.procStart != "" && d.pid == pids[id] && p.PID == d.pid && !p.Unverified && p.Start != "" && p.Start != d.procStart {
+			continue // the same pid now belongs to a later process
+		}
 		if d.pid <= 0 || d.pid == pids[id] {
 			kept = append(kept, d)
 			continue

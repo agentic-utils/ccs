@@ -175,3 +175,91 @@ func TestCodexEarlyInputRotation(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexSendBeforeProcessDiscovery(t *testing.T) {
+	const id = "live"
+	for _, mode := range []string{"exit", "in flight", "last input", "same PID reused", "known PID reused", "unverified", "other agent", "copies", "unknown start"} {
+		t.Run(mode, func(t *testing.T) {
+			m := moveTo(t, chatModel(t), id)
+			i, _ := m.itemAt(id)
+			c := &m.items[i].conv
+			c.Kind = transcript.KindCodex
+			delete(m.livePIDs, id)
+			var alive bool
+			old := deliveryPIDAlive
+			deliveryPIDAlive = func(pid int) bool { return pid == 123 && alive }
+			t.Cleanup(func() { deliveryPIDAlive = old })
+			scan := func(row sessions.LiveSession) {
+				msg := liveMsg{live: map[string]bool{}, pids: map[string]int{}, stats: map[string]sessions.SessionStat{}, scan: map[string]sessions.LiveSession{}, gen: m.gen}
+				if row.PID != 0 {
+					msg.live[id] = true
+					msg.pids[id] = row.PID
+					msg.stats[id] = sessions.SessionStat{Status: "idle"}
+					msg.scan[id] = row
+				}
+				next, _ := m.Update(msg)
+				m = next.(model)
+			}
+			row := sessions.LiveSession{PID: 123, Codex: true, Start: "first"}
+			if mode == "known PID reused" {
+				scan(row)
+			}
+			m.beginSend(id, c.Kind, "check")
+			end := func() {
+				n, _ := m.Update(sendDoneMsg{id: id, text: "check", note: "✓ Queued for demo with codex queue"})
+				m = n.(model)
+			}
+			if mode != "in flight" {
+				end()
+			}
+			uncertain := row
+			switch mode {
+			case "unverified":
+				uncertain.Unverified = true
+			case "other agent":
+				uncertain.Codex = false
+			case "copies":
+				uncertain.Copies = []int{456}
+			case "unknown start":
+				uncertain.Start = ""
+			}
+			if mode == "unverified" || mode == "other agent" || mode == "copies" || mode == "unknown start" {
+				scan(uncertain)
+				scan(sessions.LiveSession{})
+				if m.pending[id] == "" {
+					t.Fatal("bound to a process without a unique verified identity")
+				}
+			}
+			alive = true
+			scan(row)
+			scan(sessions.LiveSession{})
+			if m.pending[id] == "" {
+				t.Fatal("one scan gap lost the pending message")
+			}
+			if mode == "in flight" {
+				end()
+			}
+			if mode == "last input" {
+				v := &m.items[i].conv
+				v.Messages = append(v.Messages, transcript.Message{Role: "user", Text: "check", Ts: time.Now().UTC().Format(time.RFC3339Nano)})
+			}
+			if mode == "same PID reused" || mode == "known PID reused" {
+				row.Start = "second"
+				scan(row)
+			} else {
+				alive = false
+				scan(sessions.LiveSession{})
+			}
+			if len(m.codexPending[id]) != 0 || m.pending[id] != "" {
+				t.Errorf("send followed an exited process: %s", m.sendNote[id])
+			}
+			want := "unconfirmed"
+			if mode == "last input" {
+				want = "Delivered"
+			}
+			if !strings.Contains(m.sendNote[id], want) {
+				t.Errorf("want %s, got %s", want, m.sendNote[id])
+			}
+		})
+	}
+}

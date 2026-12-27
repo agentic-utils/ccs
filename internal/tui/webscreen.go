@@ -69,7 +69,7 @@ func webSizeOf(q url.Values) webSize {
 	return webSize{
 		width: get("tcols", 0, webMinCols, webMaxTopCols),
 		list:  get("lcols", webListCols, webMinListCols, webMaxListCols),
-		pane:  get("cols", 100, webMinCols, webMaxCols),
+		pane:  get("cols", 100, webMinPaneCols, webMaxCols),
 		rows:  get("rows", 0, webMinRows, webMaxRows),
 	}
 }

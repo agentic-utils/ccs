@@ -119,6 +119,18 @@ test("a scroll ignored while reviewing cannot pin the diff after Escape and g", 
   assert.equal(el.scrollTop, 0);
 });
 
+test("a narrow PR sends f at the width of its visible pane", async () => {
+  const p = page();
+  p.body.clientWidth = 184; // padding and one spare cell leave 20 cells
+  p.show("PR", "", false, {box:false, screen:{focus:"pr", parts:[{name:"act", at:0, rows:5, lines:["conversation"]}]}});
+  p.key("f");
+  await settle();
+  assert.deepEqual(Array.from(p.requests[0].body.keys), ["f"]);
+  const q = new URLSearchParams(p.requests[0].path.split("?")[1]);
+  assert.equal(q.get("cols"), "20");
+  assert.ok(Number(q.get("tcols")) > 40);
+});
+
 test("short diffs leave space to put the last file at the top", () => {
   const p = page();
   const show = part => p.show("PR", "", false, {box:false, screen:{focus:"diff", parts:[part]}});

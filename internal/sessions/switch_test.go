@@ -212,7 +212,7 @@ func TestSwitchBriefStaysWithinItsCaps(t *testing.T) {
 }
 
 func TestSwitchNameAndAgents(t *testing.T) {
-	for in, want := range map[string]string{"ccs-worker": "ccs-worker", "Fix the Login flow!": "fix-the-login-flow", "": "switched"} {
+	for in, want := range map[string]string{"ccs-worker": "ccs-worker", "Fix the Login flow!": "fix-the-login-flow", "": "switched", "_launch": "launch", "___": "switched"} {
 		if got := SwitchName(in); got != want {
 			t.Errorf("SwitchName(%q) = %q", in, got)
 		}
@@ -365,5 +365,16 @@ func TestSwitchRechecksSourceBeforeSecondLaunch(t *testing.T) {
 	_, err := SwitchSession(SwitchOpts{Name: "worker", ID: s.id, To: "codex"})
 	if err == nil || !strings.Contains(err.Error(), "still running") || attempts != 1 || s.signalled != 0 {
 		t.Errorf("working session returned: %v, attempts %d, signals %d", err, attempts, s.signalled)
+	}
+}
+
+func TestSwitchDoesNotRecommendAnInvalidName(t *testing.T) {
+	s := newSwitchFixture(t)
+	old := RunningNames
+	t.Cleanup(func() { RunningNames = old })
+	RunningNames = func() map[string]string { return map[string]string{s.id: "Fix payments"} }
+	_, err := SwitchSession(SwitchOpts{Name: "fix-payments", ID: s.id, To: "codex"})
+	if err == nil || !strings.Contains(err.Error(), "rename") || !strings.Contains(err.Error(), "fix-payments") || s.signalled != 0 || len(s.launches) != 0 {
+		t.Fatalf("unusable switch advice or changed source: %v, %d, %d", err, s.signalled, len(s.launches))
 	}
 }

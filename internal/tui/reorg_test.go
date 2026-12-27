@@ -499,3 +499,41 @@ func TestReorgRun(t *testing.T) {
 		t.Error("unless the search names it")
 	}
 }
+
+func TestReorgResizeAfterPaging(t *testing.T) {
+	m := treeModel(t)
+	m.reorgPlan = &reorgProposal{}
+	for i := 1; i <= 20; i++ {
+		m.reorgPlan.dropped = append(m.reorgPlan.dropped, fmt.Sprintf("task %02d %s", i, strings.Repeat("proposal ", 9)))
+	}
+	resize := func(w, h int) {
+		t.Helper()
+		n, _ := m.Update(tea.WindowSizeMsg{Width: w, Height: h})
+		m = n.(model)
+	}
+	resize(80, 18)
+	m.scrollReorg(1000)
+	wide := m
+	wide.width, wide.height = 159, 40
+	if m.reorgScroll <= len(wide.reorgPopupLines()) {
+		t.Fatal("fixture needs a scroll larger than the new plan")
+	}
+	// A second view can ask for the plan at a different size without
+	// a resize message reaching the model first.
+	if !strings.Contains(strip2(wide.reorgPopup()), "task 20") {
+		t.Error("no last item at the wider size")
+	}
+	resize(160, 40)
+	if !strings.Contains(strip2(m.View()), "task 20") || m.reorgScroll != 0 || !m.reorgAtEnd() {
+		t.Error("the full plan should fit")
+	}
+	resize(80, 18)
+	if m.reorgAtEnd() {
+		t.Fatal("hidden rows count as read after shrinking")
+	}
+	m.reorgShownAt = time.Time{}
+	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd != nil || m.reorgPlan == nil || m.reorgScroll == 0 {
+		t.Fatal("Enter should scroll before applying")
+	}
+}

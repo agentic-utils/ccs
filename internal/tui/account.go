@@ -477,7 +477,16 @@ func (m model) acctPopup() string {
 	if g == "" {
 		g = "not known"
 	}
-	fmt.Fprintf(&b, "Claude %s\nCodex login not known (private sign-in file)\nGemini %s\n\n", m.account, g)
+	// Use the same login as the session preview. The plan recorded in
+	// a selected transcript can belong to an earlier login.
+	a := accountOf(transcript.Conversation{Kind: transcript.KindCodex})
+	codex := a.Name
+	if codex == "" || codex == sessions.Unknown {
+		codex = "not known"
+	} else if a.Plan != "" {
+		codex += " · " + a.Plan
+	}
+	fmt.Fprintf(&b, "Claude %s\nCodex %s\nGemini %s\n\n", m.account, codex, g)
 	if m.acctReadOnly {
 		return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).Render(b.String() + m.acctMsg + " · Esc close")
 	}

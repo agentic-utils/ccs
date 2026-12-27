@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
+
 	"github.com/agentic-utils/ccs/internal/mcp"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
@@ -171,4 +173,27 @@ func toolText(t *testing.T, r map[string]any) string {
 		t.Fatalf("no content in %v", r)
 	}
 	return content[0].(map[string]any)["text"].(string)
+}
+
+func TestEnterKeepsSelectedHeadlessSession(t *testing.T) {
+	run := parsedSession("run", userLine("sdk-cli", "p1", "run me"))
+	other := parsedSession("other", userLine("sdk-cli", "p2", "second run"))
+	kept := parsedSession("kept", userLine("cli", "p3", "different conversation"))
+	m := headlessModel(run, other, kept)
+	m.width, m.height = 120, 36
+	m.live = map[string]bool{"run": true, "kept": true}
+	m.livePIDs = map[string]int{"run": 100, "kept": 101}
+	m.chatDrafts = map[string]string{"kept": "unrelated draft"}
+	m.textInput.SetValue("is:headless")
+	m.updateFilter()
+	m.cursor = slices.IndexFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == "run" })
+	if m.cursor < 0 || len(m.filtered) != 2 {
+		t.Fatalf("expected two runs: %v", ids(m))
+	}
+	m.syncChatDraft()
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
+	if m.textInput.Value() != "" || !m.chatFocus || m.selectedSession() != "run" || m.chatFor != "run" || m.chatInput.Value() != "x" || m.chatDrafts["kept"] != "unrelated draft" || !slices.Equal(ids(m), []string{"kept", "run"}) {
+		t.Fatalf("selected %q, typing for %q, text %q, drafts %v, rows %v", m.selectedSession(), m.chatFor, m.chatInput.Value(), m.chatDrafts, ids(m))
+	}
 }

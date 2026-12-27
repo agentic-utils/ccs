@@ -860,7 +860,7 @@ func TestWebForwardsTab(t *testing.T) {
 		"e.preventDefault();",
 		"e.stopImmediatePropagation();",
 		`const k = e.shiftKey ? "shift+tab" : "tab";`,
-		"if (e.target === box) syncDraft().then(() => press([k]));", // the box's text first, as for its other keys
+		"if (e.target === box) press([k], syncDraft());", // the box's text first, as for its other keys
 		"else press([k]);",
 	} {
 		if !strings.Contains(capture, want) {
@@ -1140,7 +1140,7 @@ func TestWebHiddenScreen(t *testing.T) {
 				t.Errorf("needs=%v: %s passes web guard", needs, k)
 			}
 		}
-		for _, msg := range []tea.Msg{webSelectMsg{id: "live"}, webFoldMsg{"live"}, webDraftMsg{"live", "draft"}} {
+		for _, msg := range []tea.Msg{webSelectMsg{id: "live"}, webFoldMsg{"live"}, webDraftMsg{id: "live", text: "draft"}} {
 			n, cmd, ok := m.updateWeb(msg)
 			if !ok || cmd != nil || n.chatInput.Value() != "" || n.usedAt != m.usedAt {
 				t.Errorf("needs=%v: %T acted", needs, msg)
@@ -1342,5 +1342,65 @@ func TestWebSearchHitMovesWithoutResendingBody(t *testing.T) {
 	next := page()
 	if !next.BodySame || next.Hit != 1 || first.Hit <= next.Hit || !strings.Contains(strings.Join(next.Head, " "), "hit 1/2") {
 		t.Fatalf("step should change the counter alone: %v", next.Head)
+	}
+}
+
+func TestWebListIntent(t *testing.T) {
+	m, closes, _ := closeModel(t)
+	seen := m.webSnapshot(webSnapReq{force: true}).focus
+	dispatch := func(k, after string) tea.Cmd {
+		km, _ := parseWebKey(k)
+		next, cmd := m.Update(webKeyMsg{reader: "page", key: km, focus: seen, after: after})
+		m = next.(model)
+		return cmd
+	}
+	dispatch("ctrl+x", "")
+	if !m.chordX {
+		t.Fatal("prefix lost")
+	}
+	m = jump(m, "two")
+	if dispatch("k", "ctrl+x") != nil || len(*closes) != 0 {
+		t.Fatal("stale close")
+	}
+	m = jump(m, "one")
+	m.chordX = false
+	m.chatStatus["one"] = sessions.SessionStat{Status: "busy"}
+	m, _ = chord(m, "k")
+	if dispatch("f", "") != nil || m.confirmStop != "one" {
+		t.Fatal("accepted unseen force")
+	}
+	m.confirmStop = ""
+	m.chatStatus["one"] = sessions.SessionStat{Status: "idle"}
+	dispatch("ctrl+x", "")
+	cmd := dispatch("k", "ctrl+x")
+	if cmd == nil {
+		t.Fatal("rapid chord lost")
+	}
+	runCmd(t, m, cmd)
+	if len(*closes) != 1 || (*closes)[0].ID != "one" {
+		t.Fatal(*closes)
+	}
+}
+
+func TestWebDraftOutOfOrder(t *testing.T) {
+	m := jump(chatModel(t), "live")
+	for _, text := range []string{"latest", "old"} {
+		next, _ := m.Update(webDraftMsg{id: "live", text: text})
+		m = next.(model)
+	}
+	if got := m.chatInput.Value(); got != "latest" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestWebRapidSearch(t *testing.T) {
+	m := chatModel(t)
+	seen := m.webListFocus()
+	for _, r := range "busy" {
+		n, _ := m.Update(webKeyMsg{reader: "page", focus: seen, key: runes(string(r))})
+		m = n.(model)
+	}
+	if m.textInput.Value() != "busy" {
+		t.Fatal(m.textInput.Value())
 	}
 }

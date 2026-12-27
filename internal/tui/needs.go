@@ -702,7 +702,9 @@ func (m model) needsShortcuts() [][2]string {
 	}
 	add("shift+↑↓", "its oldest / newest message")
 	add("^X O", "go to its tab")
-	add("^X K", "close it after a turn to hand over; every ^X key of the list works here")
+	if what := m.closeShortcut(); what != "" {
+		add("^X K", what)
+	}
 	add("^O", "its PRs, lists, links and artifacts")
 	add("^T C", "settings including list width")
 	if !m.prScr.pane {

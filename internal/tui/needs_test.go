@@ -597,3 +597,38 @@ func TestWebNeedsCloseFocus(t *testing.T) {
 		})
 	}
 }
+
+func TestNeedsCloseHelpMatchesSession(t *testing.T) {
+	for _, kind := range []string{"", transcript.KindCodex, transcript.KindAgy} {
+		t.Run(kind, func(t *testing.T) {
+			at := time.Now()
+			m, _ := openedNeeds(t, &at)
+			m.selectNeed(screenRow{key: "asked1"})
+			if m.selectedSession() != "asked1" {
+				t.Fatal("no session selected")
+			}
+			m.filtered[m.cursor].conv.Kind = kind
+			for _, size := range [][2]int{{80, 24}, {190, 54}} {
+				m.width, m.height = size[0], size[1]
+				for _, pane := range []bool{false, true} {
+					m.prScr.pane = pane
+					what := ""
+					for _, s := range m.shortcuts() {
+						if s[0] == "^X K" {
+							what = s[1]
+						}
+					}
+					if kind == "" && !strings.Contains(what, "turn to hand over") || kind != "" && (!strings.Contains(what, "no final turn") || strings.Contains(what, "turn to hand over")) {
+						t.Errorf("%v pane %v close help %q", size, pane, what)
+					}
+				}
+			}
+			delete(m.livePIDs, "asked1")
+			for _, s := range m.shortcuts() {
+				if s[0] == "^X K" {
+					t.Errorf("no live tab: %s", s[1])
+				}
+			}
+		})
+	}
+}

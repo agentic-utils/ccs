@@ -120,3 +120,47 @@ func TestCodexToolActivityKeepsTurnWorking(t *testing.T) {
 		})
 	}
 }
+
+func TestBusyCodexWaitExpires(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "waits.json")
+	old := waitsPath
+	waitsPath = func() string { return path }
+	t.Cleanup(func() { waitsPath = old })
+	start := time.Now().UTC()
+	until := start.Add(2 * time.Hour)
+	const id = "00000000-0000-0000-0000-000000000070"
+	if err := setWait(id, "worker", until, "release window", start); err != nil {
+		t.Fatal(err)
+	}
+	data := fmt.Sprintf(`{"timestamp":"%[1]s","type":"session_meta","payload":{"id":"%[2]s","cwd":"/work"}}
+{"timestamp":"%[1]s","type":"event_msg","payload":{"type":"task_started"}}
+{"timestamp":"%[1]s","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"wait for the release"}]}}
+{"timestamp":"%[1]s","type":"response_item","payload":{"type":"function_call","name":"clock.sleep","call_id":"wait","arguments":"{}"}}
+`, start.Format(time.RFC3339Nano), id)
+	file := filepath.Join(t.TempDir(), "rollout.jsonl")
+	if err := os.WriteFile(file, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := transcript.ParseCodexFile(file, time.Time{}, 0)
+	if err != nil || c == nil {
+		t.Fatalf("parse: %v", err)
+	}
+	st := sessions.SessionStat{Status: "busy", Since: start}
+	prev := map[string]sessionEventRec{}
+	for _, at := range []time.Time{start, start.Add(HungAfter + 5*time.Minute), until, until.Add(time.Minute)} {
+		var w *waitMark
+		if mark, ok := activeWaits(at)[id]; ok {
+			w = &mark
+		}
+		row := triageOf(*c, sessions.LiveSession{PID: 42, Codex: true, Stat: st}, nil, w, at, DefaultStallAfter)
+		stuck := StuckOf(*c, st, time.Time{}, at, func() (int, int) { return 0, 0 })
+		stalled := onlyEvents(sessionEvents([]TriageRow{row}, prev, at), "session_stalled")
+		if at.Before(until) {
+			if row.Status != "busy" || row.Bucket != BucketWaitingOnExternal || !strings.Contains(row.Reason, "release window") || stuck.Kind != NotStuck || len(stalled) != 0 {
+				t.Errorf("during wait %v: status %s bucket %s stuck %v events %d", at.Sub(start), row.Status, row.Bucket, stuck.Kind, len(stalled))
+			}
+		} else if row.Bucket != BucketStalled || stuck.Kind != StuckHung || (len(stalled) == 1) != at.Equal(until) {
+			t.Errorf("after expiry %v: bucket %s stuck %v events %d", at.Sub(start), row.Bucket, stuck.Kind, len(stalled))
+		}
+	}
+}

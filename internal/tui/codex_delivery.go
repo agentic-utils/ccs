@@ -16,6 +16,7 @@ import (
 type codexDelivery struct {
 	text, wire, note string
 	mark             transcript.CodexInputMark
+	start            transcript.CodexInputMark // before dispatch, for a delayed display row
 	used             transcript.CodexInputUses
 	since, typedAt   time.Time
 	first            int
@@ -37,6 +38,7 @@ func (m *model) startCodexDelivery(id, text, wire string) {
 		c := m.items[i].conv
 		d.first = len(c.Messages)
 		d.mark = c.CodexInputMark()
+		d.start = d.mark
 	}
 	m.codexPending[id] = append(m.codexPending[id], d)
 }
@@ -111,11 +113,10 @@ func (m *model) checkCodexDelivered(c transcript.Conversation) {
 	kept := q[:0]
 	for i := range q {
 		d := q[i]
-		before := d.mark
 		found, raw := d.mark.MatchOnce(c, d.since, d.wire, rawUsed)
 		joined := false
 		if !found && (!raw || !d.typedAt.IsZero()) {
-			found, joined = d.matchDisplay(c, raw, before, rawUsed, shownUsed, exactInputs)
+			found, joined = d.matchDisplay(c, raw, rawUsed, shownUsed, exactInputs)
 		}
 		if found {
 			delivered, exact = d, !joined
@@ -142,7 +143,7 @@ func (m *model) checkCodexDelivered(c transcript.Conversation) {
 
 // Parsed rollouts normally use exact records alone. Check the display
 // for a typed suffix, or as a fallback when there are no raw records.
-func (d codexDelivery) matchDisplay(c transcript.Conversation, raw bool, before transcript.CodexInputMark, rawUsed transcript.CodexInputUses, shownUsed map[int]bool, exactInputs map[string]bool) (found, joined bool) {
+func (d codexDelivery) matchDisplay(c transcript.Conversation, raw bool, rawUsed transcript.CodexInputUses, shownUsed map[int]bool, exactInputs map[string]bool) (found, joined bool) {
 	first := d.first
 	if first > len(c.Messages) {
 		first = 0
@@ -164,8 +165,10 @@ func (d codexDelivery) matchDisplay(c transcript.Conversation, raw bool, before 
 			continue
 		}
 		if raw {
-			// The display may be a delayed copy of a record consumed earlier.
-			cursor := before
+			// The raw event may have arrived one refresh before the
+			// display row. Check from dispatch and honour every input
+			// already used by an exact match or an earlier joined send.
+			cursor := d.start
 			if ok, _ := cursor.MatchOnce(c, d.since, msg.Text, rawUsed); !ok {
 				continue
 			}

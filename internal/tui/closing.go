@@ -255,7 +255,7 @@ func (m *model) applyClosed(msg graceDoneMsg) tea.Cmd {
 			}
 			return nil
 		}
-		m.askTodos = &todosAsk{conv: msg.conv, name: msg.name, parent: held.Parent, opts: msg.opts, open: len(held.Items), shown: time.Now()}
+		m.askTodos = &todosAsk{conv: msg.conv, name: msg.name, parent: held.Parent, opts: msg.opts.WithOpenTodos(held), open: len(held.Items), shown: time.Now()}
 		m.errorMsg = "" // the note that it is closing
 		return nil
 	}

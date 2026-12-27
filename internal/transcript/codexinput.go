@@ -79,9 +79,14 @@ func (m *CodexInputMark) Matches(c Conversation, since time.Time, wire string) (
 	return m.MatchOnce(c, since, wire, nil)
 }
 
-// MatchOnce consumes at most one matching record. Call it oldest send first
-// with the same used set for every outstanding attempt in a single read.
-func (m *CodexInputMark) MatchOnce(c Conversation, since time.Time, wire string, used map[int]bool) (found, available bool) {
+// CodexInputUses remembers how many copies of a timestamped input have
+// acknowledged sends while this thread still has outstanding messages.
+// A replacement rollout can replay a record at a different index.
+type CodexInputUses map[codexInput]int
+
+// MatchOnce consumes at most one matching record. Call it oldest send
+// first with the same ledger until all outstanding sends are settled.
+func (m *CodexInputMark) MatchOnce(c Conversation, since time.Time, wire string, used CodexInputUses) (found, available bool) {
 	inputs := c.codexInputs
 	if inputs == nil {
 		return false, false
@@ -97,9 +102,26 @@ func (m *CodexInputMark) MatchOnce(c Conversation, since time.Time, wire string,
 	digest := sha256.Sum256([]byte(wire))
 	offset := len(c.codexInputs) - len(inputs)
 	for i, in := range inputs {
-		if !used[offset+i] && in.digest == digest && (in.at.After(since) || fresh && in.at.Equal(since)) {
+		if in.digest == digest && (in.at.After(since) || fresh && in.at.Equal(since)) {
 			if used != nil {
-				used[offset+i] = true
+				key := in
+				key.at = key.at.UTC()
+				if count := used[key]; count > 0 {
+					// Normally there is only one such record. Count earlier
+					// identical occurrences only on a possible replay.
+					for _, prev := range c.codexInputs[:offset+i] {
+						if prev.digest == in.digest && prev.at.Equal(in.at) {
+							count--
+							if count == 0 {
+								break
+							}
+						}
+					}
+					if count > 0 {
+						continue
+					}
+				}
+				used[key]++
 			}
 			return true, true
 		}

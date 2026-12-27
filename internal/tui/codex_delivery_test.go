@@ -143,6 +143,10 @@ func TestCodexQueuedAfterCommandNoteClears(t *testing.T) {
 }
 
 func TestCodexPairedInputsDoNotDrainTwoSends(t *testing.T) {
+	t.Run("append", func(t *testing.T) { checkCodexPair(t, false) })
+	t.Run("rollout replaced", func(t *testing.T) { checkCodexPair(t, true) })
+}
+func checkCodexPair(t *testing.T, replace bool) {
 	const id, wire = "live", "repeat"
 	m := moveTo(t, chatModel(t), id)
 	i, _ := m.itemAt(id)
@@ -170,10 +174,22 @@ func TestCodexPairedInputsDoNotDrainTwoSends(t *testing.T) {
 		n, _ := m.Update(sendDoneMsg{id: id, note: "✓ Queued for demo with codex queue", text: wire})
 		m = n.(model)
 	}
-	stamp := m.codexPending[id][1].since.Format(time.RFC3339Nano)
+	at := m.codexPending[id][1].since
+	if replace {
+		at = at.Add(time.Second)
+	}
+	stamp := at.Format(time.RFC3339Nano)
 	event := fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"user_message","message":%q}}`+"\n", stamp, wire)
 	response := fmt.Sprintf(`{"timestamp":%q,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":%q}]}}`+"\n", stamp, wire)
 	for i, line := range []string{event, response, response, event} {
+		if replace && i == 1 {
+			path = t.TempDir() + "/reloaded.jsonl"
+			// The predecessor was copied. It is still only one input.
+			read()
+			if n := len(m.codexPending[id]); n != 1 {
+				t.Fatalf("a copy of the first input confirmed both sends, %d left", n)
+			}
+		}
 		log.WriteString(line)
 		read()
 		want := 0

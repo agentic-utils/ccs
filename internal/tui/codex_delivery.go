@@ -16,6 +16,7 @@ import (
 type codexDelivery struct {
 	text, wire, note string
 	mark             transcript.CodexInputMark
+	used             transcript.CodexInputUses
 	since, typedAt   time.Time
 	first            int
 	finished         bool
@@ -27,6 +28,11 @@ func (m *model) startCodexDelivery(id, text, wire string) {
 	}
 	// A rollout can grow before the queue command returns.
 	d := codexDelivery{text: text, wire: wire, since: time.Now().Truncate(time.Millisecond)}
+	if q := m.codexPending[id]; len(q) > 0 {
+		d.used = q[0].used
+	} else {
+		d.used = make(transcript.CodexInputUses)
+	}
 	if i, ok := m.itemAt(id); ok {
 		c := m.items[i].conv
 		d.first = len(c.Messages)
@@ -90,7 +96,7 @@ func (m *model) checkCodexDelivered(c transcript.Conversation) {
 		return
 	}
 	keepNote := m.sendNote[id] != "" && m.sendNote[id] != latest.note
-	rawUsed, shownUsed := map[int]bool{}, map[int]bool{}
+	rawUsed, shownUsed := q[0].used, map[int]bool{}
 	var delivered codexDelivery
 	var exact bool
 	// A queued message such as “do not go” must not stand in for a
@@ -136,7 +142,7 @@ func (m *model) checkCodexDelivered(c transcript.Conversation) {
 
 // Parsed rollouts normally use exact records alone. Check the display
 // for a typed suffix, or as a fallback when there are no raw records.
-func (d codexDelivery) matchDisplay(c transcript.Conversation, raw bool, before transcript.CodexInputMark, rawUsed, shownUsed map[int]bool, exactInputs map[string]bool) (found, joined bool) {
+func (d codexDelivery) matchDisplay(c transcript.Conversation, raw bool, before transcript.CodexInputMark, rawUsed transcript.CodexInputUses, shownUsed map[int]bool, exactInputs map[string]bool) (found, joined bool) {
 	first := d.first
 	if first > len(c.Messages) {
 		first = 0

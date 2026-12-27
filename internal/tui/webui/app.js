@@ -46,8 +46,9 @@
   // toTop: Shift+↑ asked for the whole conversation, to show its start.
   let toTop = false;
 
-  function post(path, data, type) {
+  function post(path, data, type, draftDigest) {
     const headers = { "X-CCS-CSRF": csrf, "X-CCS-Build": build };
+    if (draftDigest) headers["X-CCS-Draft"] = draftDigest;
     let payload = data;
     if (!type) { headers["Content-Type"] = "application/json"; payload = JSON.stringify(data); }
     else headers["Content-Type"] = type;
@@ -636,6 +637,7 @@
     return saved;
   }
   function syncDraft(force) {
+    if (draft.upload) return draft.upload;
     if (!draftT && !force) return draft.save || draftQueue;
     clearTimeout(draftT); draftT = 0;
     drafting++;
@@ -646,6 +648,9 @@
     return trackSave(target, saved);
   }
   function scheduleDraft() {
+    // An autosave must include the pending marker. Preserve any typing
+    // across a switch until the acknowledgement can append it.
+    if (draft.upload) { draft.held = box.value; return; }
     clearTimeout(draftT);
     draftT = setTimeout(() => { draftT = 0; syncDraft(true); }, 300);
   }
@@ -662,19 +667,43 @@
   // ccs's own ^V path (pasted or dropped alike).
   let images = Promise.resolve();
   const uploads = new Map();
+  function imageSuffix(text, marker) {
+    return (text && !text.endsWith(" ") ? " " : "") + marker + " ";
+  }
+  async function uploadImage(at, target, blob, saved) {
+    await saved;
+    if (sel !== at || draft !== target) throw new Error("Session changed. Paste the image again.");
+    // Send a fingerprint of the exact caption CCS accepted. Another tab
+    // can change that same box while the file is in flight.
+    const before = target.base;
+    const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(before));
+    const digest = Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, "0")).join("");
+    const r = await post("/image?id=" + encodeURIComponent(at), blob, blob.type, digest);
+    const after = before + imageSuffix(before, r.marker);
+    target.base = after;
+    if (target !== draft) {
+      if (parked.get(at) === target && target.held !== undefined) {
+        target.held += imageSuffix(target.held, r.marker);
+      }
+      // Coming back to this session can show the server's marker before
+      // the HTTP reply. Never add it twice or touch a replacement draft.
+      if (sel !== at || draft.base !== before || draft.edit !== undefined) return;
+      draft.base = after;
+    }
+    const marker = imageSuffix(box.value, r.marker);
+    box.setRangeText(marker, box.value.length, box.value.length, "end");
+    delete target.upload;
+    box.dispatchEvent(new Event("input"));
+    showErr("");
+  }
   function attachImage(blob) {
-    const at = sel;
+    const at = sel, target = draft;
     uploads.set(at, (uploads.get(at) || 0) + 1);
     images = images.then(async () => {
-      if (sel !== at) return;
-      await syncDraft(true);
-      const r = await post("/image?id=" + encodeURIComponent(at), blob, blob.type);
-      if (sel !== at) return;
-      const marker = (box.value && !box.value.endsWith(" ") ? " " : "") + r.marker + " ";
-      draft.base += (draft.base && !draft.base.endsWith(" ") ? " " : "") + r.marker + " ";
-      box.setRangeText(marker, box.value.length, box.value.length, "end");
-      box.dispatchEvent(new Event("input"));
-      showErr("");
+      if (sel !== at || draft !== target) throw new Error("Session changed. Paste the image again.");
+      target.upload = uploadImage(at, target, blob, syncDraft(true));
+      try { await target.upload; }
+      finally { delete target.upload; }
     }).catch(showErr).finally(() => {
       if (uploads.get(at) === 1) uploads.delete(at);
       else uploads.set(at, uploads.get(at) - 1);

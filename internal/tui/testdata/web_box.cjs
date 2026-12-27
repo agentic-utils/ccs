@@ -4,6 +4,7 @@
 const assert = require("node:assert/strict");
 const {test} = require("node:test");
 const vm = require("node:vm");
+const {createHash} = require("node:crypto");
 const app = require("node:fs").readFileSync("webui/app.js", "utf8");
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
@@ -23,6 +24,8 @@ function page() {
     fire(k, data) {
       for (const f of this.handlers[k] || []) f({target:this, preventDefault() {}, ...data});
     }
+    dispatchEvent(e) { this.fire(e.type); }
+    setRangeText(text, start, end) { this.value = this.value.slice(0, start) + text + this.value.slice(end); }
     focus() { document.activeElement = this; this.fire("focus"); }
     blur() { document.activeElement = document.body; this.fire("blur"); }
     getBoundingClientRect() { return {left:0, top:0, width:160, height:40}; }
@@ -41,13 +44,20 @@ function page() {
     createElement: () => new Element(), createDocumentFragment: () => new Element()
   });
   vm.runInNewContext(app, {
-    document, window:new Element(), crypto:{randomUUID: () => "synthetic-reader"},
+    document, window:new Element(), Event, TextEncoder,
+    crypto:{randomUUID: () => "synthetic-reader", subtle:{
+      async digest(name, bytes) {
+        assert.equal(name, "SHA-256");
+        return createHash("sha256").update(bytes).digest();
+      }
+    }},
     getComputedStyle: () => ({lineHeight:"17px", paddingTop:0}),
     EventSource: class { constructor() { stream = this; } close() {} },
     setTimeout: f => { timers.add(f); return f; },
     clearTimeout: f => timers.delete(f),
     fetch: (path, req) => new Promise((resolve, reject) => {
-      requests.push({path, body:JSON.parse(req.body), resolve, reject});
+      const body = path.startsWith("/image?") ? req.body : JSON.parse(req.body);
+      requests.push({path, body, headers:req.headers, resolve, reject});
     })
   }, {filename:"app.js"});
   const {box, err} = elements;
@@ -166,3 +176,105 @@ for (const timeout of [false, true]) {
     assert.equal(p.box.value, "check first");
   });
 }
+
+function paste(p) {
+  const item = {kind:"file", type:"image/png", getAsFile:() => new Blob(["fixture"], {type:"image/png"})};
+  p.box.fire("paste", {clipboardData:{items:[item]}});
+}
+
+async function startUpload(p) {
+  p.show("A", "caption");
+  p.box.focus();
+  paste(p);
+  await settle();
+  assert.equal(p.requests[0].path, "/draft");
+  p.requests[0].resolve(Response.json("caption"));
+  await settle();
+  const upload = p.requests[1];
+  assert.equal(upload.path, "/image?id=A");
+  return upload;
+}
+
+for (const mode of ["late", "no snapshot", "typing", "away", "new draft"]) {
+  test("image acknowledgement belongs to the original edit, " + mode, async () => {
+    const p = page();
+    const upload = await startUpload(p);
+    const marked = "caption [Image #1] ";
+    if (mode === "typing" || mode === "away") {
+      p.edit("caption revised");
+      p.tick();
+      await settle();
+      assert.equal(p.requests.length, 2);
+    }
+    p.show("B", "other");
+    if (mode !== "away") p.show("A", mode === "no snapshot" ? "caption" : mode === "new draft" ? "new" : marked);
+    upload.resolve(Response.json({marker:"[Image #1]"}));
+    await settle();
+    if (mode === "away") {
+      assert.equal(p.box.value, "other");
+      p.show("A", marked);
+    }
+    const want = mode === "typing" || mode === "away" ? "caption revised [Image #1] " :
+      mode === "new draft" ? "new" : marked;
+    assert.equal(p.box.value, want);
+    p.box.focus();
+    p.enter();
+    await settle();
+    assert.deepEqual(p.requests[2].body, {id:"A", text:want, base:mode === "new draft" ? "new" : marked});
+    assert.equal(upload.headers["X-CCS-Draft"], createHash("sha256").update("caption").digest("hex"));
+  });
+}
+
+test("a refused caption never uploads a file", async () => {
+  const p = page();
+  p.show("A", "old");
+  p.edit("new caption");
+  paste(p);
+  await settle();
+  p.requests[0].resolve(new Response("newer draft elsewhere", {status:422}));
+  await settle();
+  assert.equal(p.requests.length, 1);
+  assert.equal(p.box.value, "new caption");
+  assert.match(p.err.textContent, /newer draft/);
+});
+
+test("two images follow one another, with the normalised base", async () => {
+  const p = page();
+  p.show("A", "");
+  p.edit("🌱\nnotes");
+  paste(p);
+  paste(p);
+  await settle();
+  const caption = "🌱 notes";
+  p.requests[0].resolve(Response.json(caption));
+  await settle();
+  const first = p.requests[1];
+  assert.equal(first.headers["X-CCS-Draft"], createHash("sha256").update(caption).digest("hex"));
+  first.resolve(Response.json({marker:"[Image #1]"}));
+  await settle();
+  const marked = caption + " [Image #1] ";
+  assert.deepEqual(p.requests[2].body, {id:"A", text:"🌱\nnotes [Image #1] ", base:marked});
+  p.requests[2].resolve(Response.json(marked));
+  await settle();
+  p.enter();
+  assert.match(p.err.textContent, /still uploading/);
+  assert.equal(p.requests.length, 4);
+  p.requests[3].resolve(Response.json({marker:"[Image #2]"}));
+  await settle();
+  p.enter();
+  await settle();
+  assert.deepEqual(p.requests[4].body, {id:"A", text:"🌱\nnotes [Image #1] [Image #2] ", base:marked + "[Image #2] "});
+});
+
+test("changing session during the caption save stops the upload", async () => {
+  const p = page();
+  p.show("A", "first");
+  paste(p);
+  await settle();
+  p.show("B", "other");
+  p.requests[0].resolve(Response.json("first"));
+  await settle();
+  assert.equal(p.requests.length, 1);
+  assert.equal(p.box.value, "other");
+  assert.match(p.err.textContent, /session changed/i);
+});

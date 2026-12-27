@@ -412,3 +412,27 @@ func TestCtrlVRetryAfterEdit(t *testing.T) {
 		t.Fatal("clipboard failure blocked sending")
 	}
 }
+
+func TestPasteMarkerMustFitWithoutLosingTheEnd(t *testing.T) {
+	m := moveTo(t, chatModel(t), "live")
+	const marker = " [Image #1] "
+	text := strings.Repeat("界", m.chatInput.CharLimit-len(marker)) + "!"
+	src := filepath.Join(t.TempDir(), "copy.png")
+	writePNG(t, src)
+	m.chatInput.SetValue(text)
+	m.chatInput.SetCursor(1)
+	m.attachImage(src)
+	if m.chatInput.Value() != text || m.chatInput.Position() != 1 || m.pasted["live"] != nil || m.errorMsg == "" {
+		t.Fatal("oversized marker displaced text or claimed an image number")
+	}
+	if _, err := os.Stat(src); !os.IsNotExist(err) {
+		t.Fatal("abandoned copy retained")
+	}
+	writePNG(t, src)
+	m.chatInput.SetValue(text[:len(text)-1])
+	m.chatInput.SetCursor(1)
+	m.attachImage(src)
+	if m.chatInput.Value() != "界"+marker+strings.Repeat("界", m.chatInput.CharLimit-len(marker)-1) {
+		t.Fatal("marker did not fit at the exact limit")
+	}
+}

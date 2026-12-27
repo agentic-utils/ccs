@@ -68,6 +68,7 @@ type storedMsg struct {
 	At             time.Time `json:"at"`
 	Text           string    `json:"text"`
 	Pushing        bool      `json:"pushing,omitempty"`         // saved before dispatch, cleared on either success or failure
+	QueueDigest    []byte    `json:"queue_digest,omitempty"`    // exact wire fingerprint for new accepted Codex sends
 	QueueUncertain bool      `json:"queue_uncertain,omitempty"` // leave the inbox copy unread until recovered
 	Pushed         string    `json:"pushed,omitempty"`          // how it reached the recipient's conversation: socket or codex queue
 	Read           time.Time `json:"read,omitzero"`             // when read_messages first returned it
@@ -283,6 +284,9 @@ func sendMessage(to, text, replyTo string) (string, error) {
 					s.Messages[i].Pushing = false
 					s.Messages[i].Pushed = how
 					s.Messages[i].QueueUncertain = uncertain
+					if how == "codex queue" {
+						s.Messages[i].QueueDigest = transcript.CodexInputDigest(messageNote(m) + m.Text)
+					}
 					return true
 				}
 			}
@@ -397,9 +401,25 @@ func checkInbox(id string) error {
 	if err := state.ReadRecord(messagesPath(), &s); err != nil {
 		return fmt.Errorf("could not check the inbox: %w", err)
 	}
+	var rollout *transcript.Conversation
+	used := make(map[int]bool)
 	for _, m := range s.Messages {
-		if m.To.ID == id && m.Pushed == "" && m.Read.IsZero() && time.Since(m.At) < msgKeep {
+		if m.To.ID != id || !m.Read.IsZero() || time.Since(m.At) >= msgKeep {
+			continue
+		}
+		if m.Pushed == "" {
 			return errors.New("unread inbox message, let the session call read_messages before closing it")
+		}
+		// Older senders did not save the wire fingerprint. Keep their
+		// previous behaviour instead of stranding every upgraded thread.
+		if m.Pushed != "codex queue" || len(m.QueueDigest) == 0 {
+			continue
+		}
+		if rollout == nil {
+			rollout, _ = transcript.ParseCodexFile(transcript.CodexRollout(id), time.Time{}, 0)
+		}
+		if rollout == nil || rollout.SessionID != id || !rollout.ConsumeQueuedInput(m.QueueDigest, m.At, used) {
+			return fmt.Errorf("a queued Codex message (%s) has no confirmed arrival yet, wait for delivery or have the session read_messages with all=true", m.ID)
 		}
 	}
 	return nil

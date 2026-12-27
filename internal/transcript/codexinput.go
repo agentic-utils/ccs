@@ -106,3 +106,28 @@ func (m *CodexInputMark) MatchOnce(c Conversation, since time.Time, wire string,
 	}
 	return false, true
 }
+
+// CodexInputDigest fingerprints the exact text sent to the queue, including
+// any non-persisted sender details. Never reconstruct it from a display row.
+func CodexInputDigest(wire string) []byte {
+	sum := sha256.Sum256([]byte(wire))
+	return sum[:]
+}
+
+// ConsumeQueuedInput counts one matching input for a saved queue entry.
+// Codex timestamps have millisecond precision. The caller checks the
+// destination thread and shares used between entries in the same inbox.
+func (c *Conversation) ConsumeQueuedInput(digest []byte, since time.Time, used map[int]bool) bool {
+	if len(digest) != sha256.Size || used == nil {
+		return false
+	}
+	want := [sha256.Size]byte(digest)
+	since = since.Truncate(time.Millisecond)
+	for i, in := range c.codexInputs {
+		if in.digest == want && !in.at.Before(since) && !used[i] {
+			used[i] = true
+			return true
+		}
+	}
+	return false
+}

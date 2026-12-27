@@ -36,8 +36,8 @@ func readingsOf(items []listItem) agentReadings {
 }
 
 type agentGauge struct {
-	name, span, reset string
-	p                 float64
+	name, span, reset, account string
+	p                          float64
 }
 
 func (m model) gauge(a launchAgent, now time.Time) agentGauge {
@@ -54,6 +54,7 @@ func (m model) gauge(a launchAgent, now time.Time) agentGauge {
 	}
 	switch a.id {
 	case "claude":
+		g.account = m.account
 		for _, l := range m.allowance {
 			span := map[string]string{"session": "5h", "weekly_all": "week"}[l.Kind]
 			if span != "" {
@@ -80,11 +81,16 @@ func (g agentGauge) percent() string {
 	}
 	return fmt.Sprintf("\033[%sm%d%%\033[0m", code, int(g.p))
 }
-func (m model) agentSummary(room int) string {
+
+// agentSummary returns the rendered gauges and the Claude account's first
+// cell within them (-1 when hidden).
+func (m model) agentSummary(room int) (string, int) {
 	now := time.Now()
 	var gs []agentGauge
+	firstDroppable := 0
 	selected := "claude"
-	if it := m.selectedItem(); it != nil && it.conv.Kind != "" {
+	it := m.selectedItem()
+	if it != nil && it.conv.Kind != "" {
 		selected = it.conv.Kind
 	}
 	agents := m.installedAgents
@@ -97,6 +103,9 @@ func (m model) agentSummary(room int) string {
 			continue
 		}
 		if a.id == selected {
+			if it != nil {
+				firstDroppable = 1
+			}
 			gs = append([]agentGauge{g}, gs...)
 		} else {
 			gs = append(gs, g)
@@ -104,11 +113,17 @@ func (m model) agentSummary(room int) string {
 	}
 	for level := 0; len(gs) > 0; level++ {
 		var parts []string
-		if level == 0 && m.account != "" {
-			parts = append(parts, m.account)
-		}
+		offset := -1
+		const sep = " · "
 		for _, g := range gs {
 			label := g.name
+			if level == 0 && g.account != "" {
+				offset = ansi.StringWidth(label + " ")
+				if len(parts) > 0 {
+					offset += ansi.StringWidth(strings.Join(parts, sep) + sep)
+				}
+				label += " " + g.account
+			}
 			if level < 3 && g.span != "" {
 				label += " " + g.span
 			}
@@ -118,13 +133,13 @@ func (m model) agentSummary(room int) string {
 			}
 			parts = append(parts, label)
 		}
-		s := strings.Join(parts, " · ")
+		s := strings.Join(parts, sep)
 		if ansi.StringWidth(s) <= room || level >= 3 && len(gs) == 1 {
-			return s
+			return s, offset
 		}
 		if level >= 3 {
-			drop := len(gs) - 1
-			for i := drop - 1; i >= 0; i-- {
+			drop := len(gs) - 1 // keep the first gauge when it belongs to the selection
+			for i := drop - 1; i >= firstDroppable; i-- {
 				if gs[i].p < gs[drop].p {
 					drop = i
 				}
@@ -132,5 +147,5 @@ func (m model) agentSummary(room int) string {
 			gs = slices.Delete(gs, drop, drop+1)
 		}
 	}
-	return ""
+	return "", -1
 }

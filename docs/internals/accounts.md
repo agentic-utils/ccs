@@ -40,7 +40,8 @@ read_before: changing which account a session runs on, --account, or the search 
 
 ## The search row's account
 
-- `allowanceSummary()` / `accountEmail()` - the search row shows the Claude account as cswap does, `email [organisation]` (`oauthAccount.emailAddress` and `organizationName` from `.claude.json`: one email can be in several organisations, and the allowance is the organisation's) and 5h/weekly % with the 5h reset
+- Only the Claude gauge shows `email [organisation]` from `accountEmail()`. One email can belong to several organisations, each with its own allowance. Only the visible identity opens cswap in the terminal and browser.
+- The selected agent comes first. As space shrinks, hide the identity before reset times, window labels and other agents’ percentages.
 - the allowance is fetched at startup and each minute.
 
 ## The allowance

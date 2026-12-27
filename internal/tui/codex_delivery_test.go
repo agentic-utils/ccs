@@ -201,3 +201,101 @@ func checkCodexPair(t *testing.T, replace bool) {
 		}
 	}
 }
+
+// One physical submission may be visible in two records with different
+// clocks. Replacing the file must not give the second clock a new vote.
+func TestCodexPairedReceiptsAtDifferentTimes(t *testing.T) {
+	for _, mode := range []string{"event", "response", "separate", "before send", "notice before send", "paired before", "paired reverse", "unchanged", "other text"} {
+		t.Run(mode, func(t *testing.T) {
+			const id, wire = "live", "again"
+			m := moveTo(t, chatModel(t), id)
+			i, _ := m.itemAt(id)
+			c := &m.items[i].conv
+			const meta = `{"type":"session_meta","payload":{"id":"live","cwd":"/work"}}` + "\n" + `{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hi"}]}}` + "\n"
+			path := t.TempDir() + "/first.jsonl"
+			read := func(body string) {
+				t.Helper()
+				if err := os.WriteFile(path, []byte(meta+body), 0600); err != nil {
+					t.Fatal(err)
+				}
+				v, err := transcript.ParseCodexFile(path, time.Time{}, 0)
+				if v == nil || err != nil {
+					t.Fatal(err)
+				}
+				*c = *v
+				m.checkDelivered(id)
+			}
+			read("")
+			at := time.Now().UTC().Add(time.Second)
+			paired := mode == "paired before" || mode == "paired reverse"
+			before := mode == "before send" || mode == "notice before send" || paired
+			if before {
+				at = at.Add(-time.Minute)
+			}
+			second := time.Now().UTC().Add(2 * time.Second)
+			event := func(at time.Time, text string) string {
+				return fmt.Sprintf(`{"timestamp":%q,"type":"event_msg","payload":{"type":"user_message","message":%q}}`+"\n", at.Format(time.RFC3339Nano), text)
+			}
+			response := func(at time.Time, text string) string {
+				return fmt.Sprintf(`{"timestamp":%q,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":%q}]}}`+"\n", at.Format(time.RFC3339Nano), text)
+			}
+			first, last := event, response
+			if mode == "response" {
+				first, last = last, first
+			}
+			start, end := first(at, wire), last(second, wire)
+			if mode == "paired reverse" {
+				start, end = end, start
+			}
+			count := 2
+			if before {
+				count = 1
+				if mode == "notice before send" {
+					start += event(at, "unrelated")
+				}
+				if paired {
+					read(start + end)
+				} else {
+					read(start)
+				}
+			}
+			for range count {
+				m.beginSend(id, c.Kind, wire)
+				n, _ := m.Update(sendDoneMsg{id: id, note: "✓ Queued for demo with codex queue", text: wire})
+				m = n.(model)
+			}
+			if mode == "separate" {
+				read(start)
+			}
+			if !paired {
+				read(start + end)
+			}
+			if n := len(m.codexPending[id]); n != 1 {
+				t.Fatalf("after pair, %d pending", n)
+			}
+			path = t.TempDir() + "/second.jsonl"
+			if mode == "unchanged" {
+				end = start + end
+			}
+			if mode == "paired reverse" {
+				end = start
+			}
+			if mode == "other text" {
+				end = last(second, "different")
+			}
+			read(end)
+			if mode == "other text" {
+				// The original receipt returns after a different input.
+				end += last(second, wire)
+				read(end)
+			}
+			if n := len(m.codexPending[id]); n != 1 {
+				t.Fatalf("after replacement, %d pending", n)
+			}
+			read(end + last(second, wire))
+			if n := len(m.codexPending[id]); n != 0 {
+				t.Fatalf("genuine second message missed, %d pending", n)
+			}
+		})
+	}
+}

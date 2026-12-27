@@ -98,52 +98,85 @@ func (m *CodexInputMark) Matches(c Conversation, since time.Time, wire string) (
 	return m.MatchOnce(c, since, wire, nil)
 }
 
-// CodexInputUses remembers how many copies of a timestamped input have
-// acknowledged sends while this thread still has outstanding messages.
-// A replacement rollout can replay a record at a different index.
-type CodexInputUses map[codexInput]int
+// CodexInputUses remembers the raw occurrences that have already
+// acknowledged a send, shared by every outstanding send to this thread.
+// Keep fingerprints and a small index, never the entire conversation.
+type CodexInputUses struct {
+	receipts []codexInput
+	reserved map[int]bool
+	read     time.Time
+	mark     CodexInputMark
+}
 
-// MatchOnce consumes at most one matching record. Call it oldest send
-// first with the same ledger until all outstanding sends are settled.
-func (m *CodexInputMark) MatchOnce(c Conversation, since time.Time, wire string, used CodexInputUses) (found, available bool) {
-	inputs := c.codexInputs
-	if inputs == nil {
+func (m CodexInputMark) continues(c Conversation) bool {
+	return m.path == c.FilePath && m.size <= c.Size && m.count <= len(c.codexInputs) &&
+		(m.count == 0 || c.codexInputs[m.count-1].first() == m.last)
+}
+
+func (u *CodexInputUses) take(i int, in codexInput) {
+	if u.reserved == nil {
+		u.reserved = make(map[int]bool)
+	}
+	u.reserved[i] = true
+	u.receipts = append(u.receipts, in)
+}
+
+// Observe also runs when no new logical inputs were appended. One of
+// the old ones may just have gained its second timestamp. Keep it from
+// becoming a delivery when a later file contains only the second record.
+func (u *CodexInputUses) Observe(c Conversation, start CodexInputMark, since time.Time) {
+	if c.codexInputs == nil {
+		return
+	}
+	mark := c.CodexInputMark()
+	if u.mark == mark && !c.ReadAt.IsZero() && u.read == c.ReadAt {
+		return
+	}
+	u.read, u.mark = c.ReadAt, mark
+	u.reserved = reserveInputs(c.codexInputs, u.receipts)
+	prefix := 0
+	if start.continues(c) {
+		prefix = start.count
+	}
+	for i, in := range c.codexInputs {
+		if in.at.Before(since) && in.other.Before(since) || u.reserved[i] {
+			continue
+		}
+		// A clock can fall after dispatch even for an input we saw before it.
+		if i < prefix || in.at.Before(since) {
+			u.take(i, in)
+		}
+	}
+}
+
+// MatchOnce consumes at most one matching record. Observe the rollout
+// once before checking sends in dispatch order.
+func (m *CodexInputMark) MatchOnce(c Conversation, since time.Time, wire string, used *CodexInputUses) (found, available bool) {
+	if c.codexInputs == nil {
 		return false, false
 	}
-	fresh := m.path == c.FilePath && m.size <= c.Size && m.count <= len(inputs) && (m.count == 0 || inputs[m.count-1].first() == m.last)
+	first := 0
+	fresh := m.continues(c)
 	if fresh {
-		inputs = inputs[m.count:]
+		first = m.count
 	}
 	*m = c.CodexInputMark()
-	if len(inputs) == 0 {
+	if first == len(c.codexInputs) {
 		return false, true
 	}
 	digest := sha256.Sum256([]byte(wire))
-	offset := len(c.codexInputs) - len(inputs)
-	for i, in := range inputs {
-		if in.digest == digest && (in.at.After(since) || fresh && in.at.Equal(since)) {
-			if used != nil {
-				key := in.first()
-				key.at = key.at.UTC()
-				if count := used[key]; count > 0 {
-					// Normally there is only one such record. Count earlier
-					// identical occurrences only on a possible replay.
-					for _, prev := range c.codexInputs[:offset+i] {
-						if prev.digest == in.digest && prev.at.Equal(in.at) {
-							count--
-							if count == 0 {
-								break
-							}
-						}
-					}
-					if count > 0 {
-						continue
-					}
-				}
-				used[key]++
-			}
-			return true, true
+	for i := first; i < len(c.codexInputs); i++ {
+		in := c.codexInputs[i]
+		if in.digest != digest || in.at.Before(since) || !fresh && in.at.Equal(since) {
+			continue
 		}
+		if used != nil {
+			if used.reserved[i] {
+				continue
+			}
+			used.take(i, in)
+		}
+		return true, true
 	}
 	return false, true
 }

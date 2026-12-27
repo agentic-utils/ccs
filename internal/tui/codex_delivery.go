@@ -17,7 +17,7 @@ type codexDelivery struct {
 	text, wire, note string
 	mark             transcript.CodexInputMark
 	start            transcript.CodexInputMark // before dispatch, for a delayed display row
-	used             transcript.CodexInputUses
+	used             *transcript.CodexInputUses
 	since, typedAt   time.Time
 	first            int
 	displayRead      time.Time // last parsed rollout checked for a typed suffix
@@ -35,13 +35,16 @@ func (m *model) startCodexDelivery(id, text, wire string) {
 	if q := m.codexPending[id]; len(q) > 0 {
 		d.used = q[0].used
 	} else {
-		d.used = make(transcript.CodexInputUses)
+		d.used = new(transcript.CodexInputUses)
 	}
 	if i, ok := m.itemAt(id); ok {
 		c := m.items[i].conv
 		d.first = len(c.Messages)
 		d.mark = c.CodexInputMark()
 		d.start = d.mark
+		if len(m.codexPending[id]) == 0 {
+			d.used.Observe(c, d.start, d.since)
+		}
 	}
 	m.codexPending[id] = append(m.codexPending[id], d)
 }
@@ -157,6 +160,7 @@ func (m *model) checkCodexDelivered(c transcript.Conversation) {
 	latest := q[len(q)-1]
 	keepNote := m.sendNote[id] != "" && m.sendNote[id] != latest.note
 	rawUsed, shownUsed := q[0].used, map[int]bool{}
+	rawUsed.Observe(c, q[0].start, q[0].since)
 	var delivered codexDelivery
 	var exact bool
 	// A queued message such as “do not go” must not stand in for a
@@ -218,7 +222,7 @@ func (m *model) checkCodexDelivered(c transcript.Conversation) {
 
 // Parsed rollouts normally use exact records alone. Check the display
 // for a typed suffix, or as a fallback when there are no raw records.
-func (d codexDelivery) matchDisplay(c transcript.Conversation, raw bool, rawUsed transcript.CodexInputUses, shownUsed map[int]bool, exactInputs map[string]bool) (found, joined bool) {
+func (d codexDelivery) matchDisplay(c transcript.Conversation, raw bool, rawUsed *transcript.CodexInputUses, shownUsed map[int]bool, exactInputs map[string]bool) (found, joined bool) {
 	first := d.first
 	// A freshly parsed rollout can replace the prefix without getting
 	// shorter, even at the same path. Recheck its display rows once.

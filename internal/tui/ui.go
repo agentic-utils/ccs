@@ -339,6 +339,7 @@ type model struct {
 	allowanceErr     error
 	allowanceAt      time.Time // last allowance fetch that returned, success or not
 	allowanceLoading bool
+	allowanceKey     string // the account and organisation behind the current figures
 	allowanceEnabled bool   // fetch the allowance for the header (off in tests)
 	account          string // Claude account email, from Claude Code's config
 	allowanceStale   bool   // the account changed while a fetch was in flight: fetch again
@@ -2956,6 +2957,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.note(msg.done)
 		}
 		// The live login changed: re-read the account and allowance now.
+		m.clearAllowance()
 		cmds := []tea.Cmd{m.acctListCmd()}
 		if m.allowanceLoading {
 			m.allowanceStale = true
@@ -2966,6 +2968,13 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(cmds...)
 
 	case usageMsg:
+		if m.usage.stale {
+			m.usage.loading, m.usage.stale = false, false
+			if m.usage.open {
+				return m, m.usageCmd()
+			}
+			return m, nil
+		}
 		m.applyUsage(msg)
 		return m, nil
 
@@ -2979,14 +2988,16 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.allowanceAt = time.Time{}
 			return m, m.allowanceCmd()
 		}
+		changed := m.allowanceKey != msg.key || m.account != msg.account
+		if changed {
+			m.clearAllowance()
+		}
+		m.account, m.allowanceKey = msg.account, msg.key
 		m.allowanceErr = msg.err
 		if msg.err == nil {
 			m.allowance = msg.limits
 		}
-		if msg.account != "" {
-			m.account = msg.account
-		}
-		if m.usage.open && msg.err == nil {
+		if m.usage.open && (changed || msg.err == nil) {
 			return m, m.usageCmd()
 		}
 		return m, nil

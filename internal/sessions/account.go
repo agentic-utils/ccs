@@ -416,6 +416,13 @@ func ownerAt(path string) transcript.Owner {
 	return l.Owner
 }
 
+// AccountLogin reads the identity used for allowance history, the
+// email and the organisation from one snapshot of the Claude login.
+func AccountLogin(claudeJSON string) (key, email, organisation string) {
+	l, _ := readLogin(claudeJSON)
+	return ownerKey(l.Owner), l.Email, l.OrgName
+}
+
 // AccountKey names the account a Claude Code config (.claude.json) is logged
 // in to, for keeping beside a figure: "" when that can't be read.
 func AccountKey(claudeJSON string) string {

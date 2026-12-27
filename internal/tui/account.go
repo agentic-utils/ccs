@@ -57,33 +57,29 @@ type allowanceMsg struct {
 	limits    []allowanceLimit
 	err       error
 	account   string
+	key       string
 	gemini    string
 	installed []launchAgent
 }
 
-// accountEmail is the logged-in Claude account, as Claude Code records it in
-// its config (.claude.json in the home folder, or in CLAUDE_CONFIG_DIR), with
-// its organisation as cswap shows it ("me@x.com [Org]"): one email can be in
-// several organisations, and the allowance is the organisation's.
-var accountEmail = func() string {
-	data, err := os.ReadFile(sessions.DefaultClaudeJSON())
-	if err != nil {
-		return ""
-	}
-	var cfg struct {
-		OauthAccount struct {
-			EmailAddress     string `json:"emailAddress"`
-			OrganizationName string `json:"organizationName"`
-		} `json:"oauthAccount"`
-	}
-	if json.Unmarshal(data, &cfg) != nil {
-		return ""
-	}
-	if a := cfg.OauthAccount; a.EmailAddress != "" && a.OrganizationName != "" {
-		return a.EmailAddress + " [" + a.OrganizationName + "]"
-	}
-	return cfg.OauthAccount.EmailAddress
+// Keep the identity and display label together. Two organisations can
+// use one email address and even the same display name.
+type allowanceLogin struct{ key, email, org string }
+
+func claudeLogin() allowanceLogin {
+	key, email, org := sessions.AccountLogin(sessions.DefaultClaudeJSON())
+	return allowanceLogin{key, email, org}
 }
+
+func (l allowanceLogin) label() string {
+	if l.email != "" && l.org != "" {
+		return l.email + " [" + l.org + "]"
+	}
+	return l.email
+}
+
+// The phone setup form needs the address alone.
+var accountEmail = func() string { return claudeLogin().email }
 
 // claudeConfigHome is where Claude Code keeps its profile (CLAUDE_CONFIG_DIR
 // moves it, e.g. cswap).
@@ -216,13 +212,19 @@ func decodeAllowance(r io.Reader) ([]allowanceLimit, error) {
 
 // readAllowance is fetchAllowance, kept for ccs usage and ^T E: how the
 // percentages moved says whether they last.
-func readAllowance() ([]allowanceLimit, error) {
-	account := sessions.AccountKey(sessions.DefaultClaudeJSON())
-	limits, err := fetchAllowance(time.Now())
-	if err != nil || account == "" || sessions.AccountKey(sessions.DefaultClaudeJSON()) != account { // switched meanwhile: whose is it?
-		return limits, err
+func readAllowance(login func() allowanceLogin, fetch func(time.Time) ([]allowanceLimit, error)) allowanceMsg {
+	before := login()
+	limits, err := fetch(time.Now())
+	current := login()
+	msg := allowanceMsg{account: current.label(), key: current.key, limits: limits, err: err}
+	if current != before {
+		msg.limits, msg.err = nil, errors.New("Claude account changed while checking the allowance")
+		return msg
 	}
-	r := usage.Reading{At: time.Now(), Account: account}
+	if err != nil || current.key == "" {
+		return msg
+	}
+	r := usage.Reading{At: time.Now(), Account: current.key}
 	for _, l := range limits {
 		at, _ := time.Parse(time.RFC3339, l.ResetsAt)
 		switch l.Kind {
@@ -237,7 +239,15 @@ func readAllowance() ([]allowanceLimit, error) {
 			state.LogActivity("usage: the allowance wasn't kept: %v", err)
 		}
 	}
-	return limits, nil
+	return msg
+}
+
+// A previous login's report may still be computing. Discard its result
+// before running another, so an older result cannot replace the new one.
+func (m *model) clearAllowance() {
+	m.account, m.allowanceKey, m.allowance, m.allowanceErr = "", "", nil, nil
+	u := &m.usage
+	*u = usageState{open: u.open, period: u.period, flat: u.flat, loading: u.loading, stale: u.loading}
 }
 
 // allowanceCmd fetches the allowance at most once a minute.
@@ -253,12 +263,13 @@ func (m *model) allowanceCmd() tea.Cmd {
 				msg = allowanceMsg{err: fmt.Errorf("internal error, logged to %s", transcript.WorkerPanicLog())}
 			}
 		}()
-		limits, err := readAllowance()
+		out := readAllowance(claudeLogin, fetchAllowance)
 		g := accountOf(transcript.Conversation{Kind: transcript.KindAgy}).Name
 		if g == sessions.Unknown {
 			g = ""
 		}
-		return allowanceMsg{limits, err, accountEmail(), g, availableAgents()}
+		out.gemini, out.installed = g, availableAgents()
+		return out
 	}
 }
 

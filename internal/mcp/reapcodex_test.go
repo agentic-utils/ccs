@@ -140,7 +140,7 @@ func TestCodexWrap(t *testing.T) {
 
 func TestReapCodexThroughFinalGuard(t *testing.T) {
 	for _, tc := range []struct{ mode, want string }{
-		{"replacement parent", "unverified or ambiguous parent process"}, {"merged", ""}, {"lost rollout", "unconfirmed"}, {"open", "PR claim"}, {"unknown", "PR claim"}, {"closed", "PR claim"}, {"copies", "ambiguous child"}, {"stale", "no newer"}, {"changed", "process identity changed"}, {"work", "thread claim"}, {"mismatch", "idle time differs"},
+		{"replacement parent", "unverified or ambiguous parent process"}, {"merged", ""}, {"user item", ""}, {"lost rollout", "unconfirmed"}, {"open", "PR claim"}, {"unknown", "PR claim"}, {"closed", "PR claim"}, {"copies", "ambiguous child"}, {"stale", "no newer"}, {"changed", "process identity changed"}, {"work", "thread claim"}, {"mismatch", "idle time differs"},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			stubReap(t)
@@ -234,7 +234,13 @@ func TestReapCodexThroughFinalGuard(t *testing.T) {
 						t.Fatal(err)
 					}
 					defer out.Close()
-					if err := json.NewEncoder(out).Encode(map[string]any{"type": "event_msg", "payload": map[string]string{"type": "user_message", "message": msg}}); err != nil {
+					receipt := map[string]any{"type": "event_msg", "payload": map[string]string{"type": "user_message", "message": msg}}
+					if tc.mode == "user item" {
+						receipt = map[string]any{"type": "response_item", "payload": map[string]any{
+							"type": "message", "role": "user", "content": []map[string]string{{"type": "input_text", "text": msg}},
+						}}
+					}
+					if err := json.NewEncoder(out).Encode(receipt); err != nil {
 						t.Fatal(err)
 					}
 					sent = true

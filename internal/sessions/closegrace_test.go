@@ -269,7 +269,7 @@ func TestRunCloseForceAndTodos(t *testing.T) {
 }
 
 func TestManualCodexQueue(t *testing.T) {
-	for _, mode := range []string{"ok", "failed", "changed", "force", "claude", "accepted", "wrong", "echo", "partial", "wrong marker", "stale marker", "missing", "missing required"} {
+	for _, mode := range []string{"ok", "user item", "failed", "changed", "force", "claude", "accepted", "wrong", "echo", "partial", "wrong marker", "stale marker", "missing", "missing required"} {
 		t.Run(mode, func(t *testing.T) {
 			codexHomeFor(t)
 			codexRollout(t, "06-48-00", map[string]any{"id": cxMain}, time.Now())
@@ -354,6 +354,9 @@ func TestManualCodexQueue(t *testing.T) {
 					if mode == "partial" {
 						body += " extra"
 					}
+					if mode == "user item" {
+						kind = "response_item"
+					}
 					appendReceipt(t, thread, kind, body)
 				}
 				return nil
@@ -406,6 +409,18 @@ func appendReceipt(t *testing.T, id, kind, body string) {
 		t.Fatal(err)
 	}
 	defer f.Close()
+	if kind == "response_item" {
+		// Current Codex CLI records incoming queue messages this way,
+		// without a separate user_message event.
+		if err := json.NewEncoder(f).Encode(map[string]any{
+			"type": "response_item", "payload": map[string]any{
+				"type": "message", "role": "user", "content": []map[string]string{{"type": "input_text", "text": body}},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
 	if err := json.NewEncoder(f).Encode(map[string]any{"type": "event_msg", "payload": map[string]string{"type": kind, "message": body}}); err != nil {
 		t.Fatal(err)
 	}
@@ -426,5 +441,29 @@ func TestCloseHoldsUnreadInbox(t *testing.T) {
 	}
 	if _, err := Close("cx", CloseOpts{Todos: TodosLeave}); !errors.Is(err, unread) || *signals != 0 {
 		t.Fatalf("close: %v signals %d", err, *signals)
+	}
+}
+
+func TestHandoverReceiptRequiresExactUserInput(t *testing.T) {
+	const message = "Receipt unique\nreport"
+	const item = `{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Receipt unique\nreport"}]}}`
+	if !handoverReceipt([]byte(item), message) {
+		t.Fatal("missing the exact incoming item")
+	}
+	for name, line := range map[string]string{
+		"assistant":      strings.Replace(item, `"user"`, `"assistant"`, 1),
+		"developer":      strings.Replace(item, `"user"`, `"developer"`, 1),
+		"output":         strings.Replace(item, "input_text", "output_text", 1),
+		"tool":           strings.Replace(item, `"message"`, `"function_call_output"`, 1),
+		"wrong envelope": strings.Replace(item, "response_item", "event_msg", 1),
+		"other receipt":  strings.Replace(item, "unique", "other", 1),
+		"quote":          strings.Replace(item, "Receipt", "> Receipt", 1),
+		"extra text":     strings.Replace(item, "report", "report ", 1),
+		"another part":   strings.Replace(item, "]", `,{"type":"input_text","text":"more"}]`, 1),
+		"incomplete":     item[:len(item)-1],
+	} {
+		if handoverReceipt([]byte(line), message) {
+			t.Errorf("%s counted as a receipt", name)
+		}
 	}
 }

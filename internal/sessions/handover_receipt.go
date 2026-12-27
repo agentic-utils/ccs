@@ -67,14 +67,7 @@ func (p HandoverParent) deliver(child, id, text string, wait time.Duration) erro
 					return err
 				}
 				offset += int64(len(line))
-				var event struct {
-					Type    string
-					Payload struct{ Type, Message string }
-				}
-				if !bytes.Contains(line, []byte("user_message")) {
-					continue
-				}
-				if json.Unmarshal(line, &event) == nil && event.Type == "event_msg" && event.Payload.Type == "user_message" && event.Payload.Message == message && valid() && time.Now().Before(deadline) {
+				if handoverReceipt(line, message) && valid() && time.Now().Before(deadline) {
 					return p.verifyQueue(child, id)
 				}
 			}
@@ -85,4 +78,32 @@ func (p HandoverParent) deliver(child, id, text string, wait time.Duration) erro
 		time.Sleep(250 * time.Millisecond)
 	}
 	return fmt.Errorf("receipt by %s unconfirmed; the handover may still arrive", p.Name)
+}
+
+// Some Codex CLIs record the input as a user response item without a
+// user_message event. Require the entire input, including the fresh marker,
+// in either format. A quote, tool result or assistant echo doesn't count.
+func handoverReceipt(line []byte, message string) bool {
+	if !bytes.Contains(line, []byte("user_message")) && !bytes.Contains(line, []byte("input_text")) {
+		return false
+	}
+	var record struct {
+		Type    string
+		Payload struct {
+			Type, Message, Role string
+			Content             []struct{ Type, Text string }
+		}
+	}
+	if json.Unmarshal(line, &record) != nil {
+		return false
+	}
+	p := record.Payload
+	switch record.Type {
+	case "event_msg":
+		return p.Type == "user_message" && p.Message == message
+	case "response_item":
+		return p.Type == "message" && p.Role == "user" && len(p.Content) == 1 &&
+			p.Content[0].Type == "input_text" && p.Content[0].Text == message
+	}
+	return false
 }

@@ -31,8 +31,9 @@ var RunningNames = func() map[string]string {
 			out[id] = name
 		}
 	}
+	var codex transcript.CodexLookup
 	for id := range LiveCodexSessions() {
-		add(id, CodexName(id))
+		add(id, codex.Name(id))
 	}
 	for id := range LiveAgySessions() {
 		add(id, AgyName(id))
@@ -62,9 +63,15 @@ func claudeNames() map[string]string {
 
 // LiveNames is RunningNames from a scan the caller already has.
 func LiveNames(live map[string]LiveSession) map[string]string {
+	var codex transcript.CodexLookup
 	out := map[string]string{}
 	for id, s := range live {
-		if id != "" {
+		switch {
+		case id == "":
+			continue
+		case s.Codex:
+			out[id] = codex.Name(id)
+		default:
 			out[id] = liveName(id, s)
 		}
 	}

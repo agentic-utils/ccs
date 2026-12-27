@@ -170,3 +170,64 @@ func TestSettingsChoiceAppliesOnlyOnEnter(t *testing.T) {
 		m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
 	}
 }
+
+func TestFilterArrowsEditWithoutChangingSettings(t *testing.T) {
+	old := state.SettingsPath
+	state.SettingsPath = t.TempDir() + "/settings.json"
+	t.Cleanup(func() { state.SettingsPath = old })
+	for _, id := range []string{"auto_update", "bin_days"} {
+		t.Run(id, func(t *testing.T) {
+			m := chatModel(t)
+			m.width, m.height = 80, 24
+			const initial = `{"bin_days":30,"future":42}`
+			if err := os.WriteFile(state.SettingsPath, []byte(initial), 0600); err != nil {
+				t.Fatal(err)
+			}
+			m, _ = chordT(m, "c")
+			m = typeIn(m, "/"+id)
+			if len(m.prefs.rows()) != 1 {
+				t.Fatal("filter did not select a single row")
+			}
+			before := m.prefs.rows()[0].value(m)
+			for _, k := range []tea.KeyType{tea.KeyLeft, tea.KeyRight, tea.KeyHome, tea.KeyEnd, tea.KeyLeft} {
+				m = keyType(m, k)
+				data, err := os.ReadFile(state.SettingsPath)
+				if !m.prefs.typing || m.prefs.rows()[0].value(m) != before || err != nil || string(data) != initial {
+					t.Fatalf("%v changed %s while filtering: %s", k, id, data)
+				}
+			}
+			m = keyType(m, tea.KeyBackspace)
+			edited := id[:len(id)-2] + id[len(id)-1:]
+			if !strings.Contains(strip2(m.preferencesPopup()), edited) {
+				t.Errorf("expected edit within filter %q", edited)
+			}
+			m = typeIn(m, id[len(id)-2:len(id)-1])
+			if rows := m.prefs.rows(); len(rows) != 1 || rows[0].id != id {
+				t.Fatal("wrong selection after correction")
+			}
+			m = keyType(m, tea.KeyEnter)
+			m = keyType(m, tea.KeyRight)
+			if m.prefs.rows()[0].value(m) == before {
+				t.Error("finished filter left setting disabled")
+			}
+		})
+	}
+}
+
+func TestSettingsFilterPasteStaysInTheFilter(t *testing.T) {
+	m := chatModel(t)
+	m, _ = chordT(m, "c")
+	m = typeIn(m, "/")
+	before := m.prefs
+	paste := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("auto_update"), Paste: true}
+	res, _ := m.Update(preferenceEditMsg{target: before, result: paste})
+	n := res.(model)
+	if n.prefs.filter.Value() != "auto_update" || n.prefs.rows()[0].id != "auto_update" {
+		t.Fatal("pasted filter lost its text")
+	}
+	n = keyType(n, tea.KeyEsc)
+	next, _ := n.Update(preferenceEditMsg{target: before, result: paste})
+	if next.(model).textInput.Value() != "" {
+		t.Fatal("closed filter sent clipboard text to search")
+	}
+}

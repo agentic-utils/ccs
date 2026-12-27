@@ -3145,6 +3145,16 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.applyReceipt(msg)
 		return m, waitReceipt
 
+	case preferenceEditMsg:
+		if m.prefs == nil || !m.prefs.typing || m.prefs != msg.target {
+			return m, nil
+		}
+		p := *m.prefs
+		p.filter, _ = editKey(p.filter, msg.result)
+		p.cursor = 0
+		m.prefs = &p
+		return m, nil
+
 	case clipTextMsg:
 		if !m.takesImages() || msg.target != m.pasteTarget() {
 			m.errorMsg = pasteMoved

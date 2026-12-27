@@ -9,6 +9,8 @@ import (
 	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/stats"
 	"github.com/agentic-utils/ccs/internal/transcript"
+	"github.com/charmbracelet/bubbles/cursor"
+	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -16,7 +18,7 @@ type preferences struct {
 	cursor   int
 	choosing bool
 	pick     int
-	filter   string
+	filter   textinput.Model
 	typing   bool
 	warning  string
 }
@@ -170,12 +172,19 @@ func (m *model) openPreferences(id string) {
 func (p preferences) rows() []preference {
 	var rows []preference
 	for _, r := range settingsRows {
-		if strings.Contains(strings.ToLower(r.group+" "+r.name+" "+r.id), strings.ToLower(p.filter)) {
+		if strings.Contains(strings.ToLower(r.group+" "+r.name+" "+r.id), strings.ToLower(p.filter.Value())) {
 			rows = append(rows, r)
 		}
 	}
 	return rows
 }
+
+// Keep an asynchronous clipboard result with the filter that requested it.
+type preferenceEditMsg struct {
+	target *preferences
+	result tea.Msg
+}
+
 func (m model) preferenceKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	p := *m.prefs
 	m.prefs = &p
@@ -196,21 +205,23 @@ func (m model) preferenceKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		p.typing = false
 	case p.typing && k == "enter":
 		p.typing = false
-	case p.typing && k == "backspace":
-		if a := []rune(p.filter); len(a) > 0 {
-			p.filter = string(a[:len(a)-1])
+	case p.typing:
+		// The filter owns editing keys, including Left and Right. Only
+		// after leaving it can the same keys change and save a setting.
+		if msg.Type == tea.KeyRunes {
+			msg.Runes = []rune(transcript.CleanText(string(msg.Runes)))
 		}
+		var cmd tea.Cmd
+		p.filter, cmd = editKey(p.filter, msg)
 		p.cursor = 0
-	case p.typing && (msg.Type == tea.KeyRunes || k == " "):
-		p.filter += strings.Map(func(r rune) rune {
-			if r < 32 {
-				return -1
-			}
-			return r
-		}, transcript.CleanText(k))
-		p.cursor = 0
+		if cmd != nil {
+			return m, func() tea.Msg { return preferenceEditMsg{target: &p, result: cmd()} }
+		}
 	case k == "/":
-		p = preferences{typing: true}
+		p = preferences{typing: true, filter: newTextBox()}
+		p.filter.Prompt = ""
+		p.filter.Cursor.SetMode(cursor.CursorStatic)
+		p.filter.Focus()
 	case len(rows) > 0 && (k == "left" || k == "right" || k == " " || k == "enter"):
 		p.typing = false
 		r := rows[p.cursor]

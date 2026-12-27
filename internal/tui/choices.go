@@ -150,6 +150,10 @@ func (m model) preferencesPopup() string {
 	} else if p.choosing {
 		hint = "* current   ↑↓ move   Enter choose   Space or esc cancel"
 	}
-	body := "\033[1mSettings\033[0m   / " + ansi.Truncate(p.filter, w-16, "…") + "\n" + strings.Join(lines[start:end], "\n") + "\n" + ansi.Truncate(hint, w, "…")
+	filter := ansi.Truncate(p.filter.Value(), w-16, "…")
+	if p.typing {
+		filter = fitBox(p.filter, w-16).View()
+	}
+	body := "\033[1mSettings\033[0m   / " + filter + "\n" + strings.Join(lines[start:end], "\n") + "\n" + ansi.Truncate(hint, w, "…")
 	return borderBar(lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(palAccent).Padding(0, 1).Render(body), 2, len(lines), start, end-start)
 }

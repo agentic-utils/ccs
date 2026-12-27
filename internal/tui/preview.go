@@ -2676,7 +2676,11 @@ func (m model) renderPreview(item listItem, height int) string {
 		}
 	}
 	if sticky >= 0 { // the reserved top row: what was asked for the part in view
-		visibleMsgLines = append([]string{stickyRow(msgLines, sticky, m.paneWidth()-1)}, visibleMsgLines...)
+		row := stickyRow(msgLines, sticky, m.paneWidth()-1)
+		if a, b, ok := m.sel.selCols(sticky); ok && m.sel.pinned {
+			row = highlightLine(row, a, b)
+		}
+		visibleMsgLines = append([]string{row}, visibleMsgLines...)
 	}
 	if n := len(visibleMsgLines); n > 0 && end < len(msgLines) { // scrolled back: the way down
 		visibleMsgLines[n-1] = withJumpBar(visibleMsgLines[n-1], m.paneWidth()-1)

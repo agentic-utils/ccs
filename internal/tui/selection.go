@@ -18,10 +18,16 @@ import (
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
+func (s previewSel) stale(m model) bool {
+	return s.session != "" && s.session != m.selectedSession()
+}
+
 // ccs holds the mouse, so the terminal's own selection only works with ⌥
 // held. Dragging in the preview selects its text here instead, and letting go
 // copies it: previewSel is that drag.
 type previewSel struct {
+	session  string
+	pinned   bool
 	pressed  bool     // the left button went down on the preview and hasn't come up
 	px, py   int      // where it went down, on the screen
 	dragging bool     // it moved a cell or more: a drag, not a click
@@ -220,6 +226,14 @@ func (m model) selectDrag(msg tea.MouseMsg) model {
 			}
 		} else {
 			a, ok := m.pointAt(m.sel.px, m.sel.py)
+			if ok {
+				lines := m.previewLines()
+				top, rows, _ := m.msgArea()
+				if _, _, pin := m.previewWindow(lines, rows); pin >= 0 && m.sel.py == top {
+					m.sel.pinned = true
+					a.line = pin
+				}
+			}
 			if !ok { // over the messages: the details, or the summary line, which has nothing to select
 				if a, ok = m.headerPoint(m.sel.px, m.sel.py); !ok {
 					return m
@@ -240,7 +254,12 @@ func (m model) selectDrag(msg tea.MouseMsg) model {
 		m.sel.h, _ = m.headerPoint(msg.X, msg.Y)
 		return m
 	}
-	top, rows, _ := m.msgArea()
+	top, rows, left := m.msgArea()
+	if m.sel.pinned {
+		m.sel.h.col = min(max(msg.X-left, 0), max(m.paneWidth()-2, 0))
+		return m
+	}
+	beforeScroll := len(m.previewLines())
 	y := msg.Y
 	switch {
 	case y < top:
@@ -251,6 +270,10 @@ func (m model) selectDrag(msg tea.MouseMsg) model {
 		y = top + rows - 1
 	}
 	if p, ok := m.pointAt(msg.X, y); ok {
+		// Lazy loading inserts rows above both ends of the drag.
+		if n := len(m.previewLines()); n > beforeScroll {
+			m.sel.a.line += n - beforeScroll
+		}
 		m.sel.h = p
 	}
 	return m

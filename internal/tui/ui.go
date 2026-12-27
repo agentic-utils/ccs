@@ -742,6 +742,9 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 	if mm, done := m.dividerMouse(msg); done { // a drag or double-click on the divider
 		return mm
 	}
+	if m.sel.stale(m) {
+		m.sel = previewSel{}
+	}
 	if m.sel.pressed { // a press on the preview: a click, or a drag that selects
 		switch msg.Action {
 		case tea.MouseActionMotion:
@@ -813,7 +816,7 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 			// Acted on when the button comes up (selectRelease): a click opens
 			// a link or toggles the details, a drag selects text instead.
 			if !m.pressBar(msg.X, msg.Y) {
-				m.sel = previewSel{pressed: true, px: msg.X, py: msg.Y}
+				m.sel = previewSel{pressed: true, session: m.selectedSession(), px: msg.X, py: msg.Y}
 			}
 			return m
 		}
@@ -2363,6 +2366,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	n.noteReview()
 	n.notePreview()
 	n.seekHit()
+	if n.sel.stale(n) {
+		n.sel = previewSel{}
+	}
 	n.paneAt = heldNow()                                  // the pane's clock for this frame (paneNow)
 	changed := !still || sorted || n.driftSig() != before // Update's own steps since may have changed something
 	if changed || !n.hdr.valid || n.hdrMinute != minute {

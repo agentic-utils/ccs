@@ -489,6 +489,7 @@ type model struct {
 	away          awayState // while you were away (^T H, away.go)
 	fromPage      bool
 	prefs         *preferences
+	prefsRound    uint64
 	paletteRound  uint64          // a browser key belongs to one opening
 	paletteOpen   bool            // the command palette (^T F, palette.go) owns the keyboard
 	binPop        *binPopup       // the bin (^T Z, binpopup.go) owns the keyboard

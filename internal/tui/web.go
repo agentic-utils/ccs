@@ -688,6 +688,33 @@ func (m model) webCloseFocus(h io.Writer) {
 	}
 }
 
+// Arrow keys can save a setting immediately. Bind the key to the row,
+// current value and any choice the page showed. While editing a filter
+// no key saves a setting, so quick typing can change the matches.
+func (m model) webPreferencesFocus(h io.Writer) {
+	p := m.prefs
+	if p == nil {
+		return
+	}
+	fmt.Fprintf(h, " settings %d %t %t", m.prefsRound, p.typing, p.choosing)
+	if p.typing {
+		return
+	}
+	rows := p.rows()
+	if p.cursor < 0 || p.cursor >= len(rows) {
+		return
+	}
+	r := rows[p.cursor]
+	value := r.value(m)
+	fmt.Fprintf(h, " row %q %q", r.id, value)
+	if p.choosing {
+		o := r.optionsFor(m, value)
+		if o.count > 0 {
+			fmt.Fprintf(h, " choice %q", o.at(min(max(0, p.pick), o.count-1)).value)
+		}
+	}
+}
+
 // Bind list input to its destination, independent of ticks and draft text.
 func (m model) webListFocus() string {
 	id := m.selectedSession()
@@ -713,6 +740,7 @@ func (m model) webListFocus() string {
 		}
 	}
 	m.webCloseFocus(h)
+	m.webPreferencesFocus(h)
 	prefix := "list:"
 	if m.webSearchActive() {
 		prefix += "search:"

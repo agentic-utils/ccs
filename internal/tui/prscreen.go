@@ -224,7 +224,14 @@ func (m *model) setPRRow(u string) {
 	sc := m.prScr
 	if r := sc.review; r != nil {
 		body := r.box.Value()
-		m.keepReview(r.post, body)
+		post := r.post
+		if r.commentOnly {
+			// The user resumed it with c. Park the edited comment in the
+			// (previously empty) comment slot, even if the PR reopens.
+			m.dropReview(post)
+			post.Kind, post.Commit = github.ReviewComment, ""
+		}
+		m.keepReview(post, body)
 		sc.review = nil
 		sc.editRev++
 		m.prActBad = true

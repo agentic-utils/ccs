@@ -2,6 +2,8 @@ package tui
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/cursor"
@@ -36,27 +38,57 @@ type prReview struct {
 	what string // what it is: "comment on acme/widgets#11 · widget.go:12"
 	box  textinput.Model
 	// Enter on an approval: y or n is awaited, the box waiting under it.
-	asking    bool
-	asComment bool // asking to post a draft after the PR ended
+	asking      bool
+	asComment   bool // asking to post a draft after the PR ended
+	commentOnly bool // opened with c on a finished PR, even if it reopens
 }
 
-type reviewDraft struct{ body, commit string }
+// The first draft is the one the editor opens. A converted verdict that
+// fails to post goes behind any comment already saved for the same PR.
+type reviewDraft struct {
+	Body   string `json:"body"`
+	Commit string `json:"commit,omitempty"`
+}
 
-func (m *model) keepReview(p github.ReviewPost, body string) {
-	key := unsentKey(p)
-	if strings.TrimSpace(body) == "" {
+func (m model) firstReview(p github.ReviewPost) reviewDraft {
+	if q := m.prUnsent[unsentKey(p)]; len(q) > 0 {
+		return q[0]
+	}
+	return reviewDraft{}
+}
+
+func (m *model) setReviews(key string, drafts []reviewDraft) {
+	m.prUnsent = maps.Clone(m.prUnsent)
+	if len(drafts) == 0 {
 		delete(m.prUnsent, key)
 		return
 	}
 	if m.prUnsent == nil {
-		m.prUnsent = map[string]reviewDraft{}
+		m.prUnsent = map[string][]reviewDraft{}
 	}
-	// Saving again is not consent to reuse a draft on the new commit.
-	// Explicit confirmation clears the saved entry before we try the post.
-	if original := m.prUnsent[key].commit; original != "" {
-		p.Commit = original
+	m.prUnsent[key] = drafts
+}
+
+func (m *model) dropReview(p github.ReviewPost) {
+	key := unsentKey(p)
+	if q := m.prUnsent[key]; len(q) > 0 {
+		m.setReviews(key, q[1:])
 	}
-	m.prUnsent[key] = reviewDraft{body: body, commit: p.Commit}
+}
+
+func (m *model) keepReview(p github.ReviewPost, body string) {
+	if strings.TrimSpace(body) == "" {
+		m.dropReview(p)
+		return
+	}
+	key := unsentKey(p)
+	q := slices.Clone(m.prUnsent[key])
+	if len(q) == 0 {
+		q = []reviewDraft{{Commit: p.Commit}}
+	}
+	// Reopening on a later commit does not change where the text came from.
+	q[0].Body = body
+	m.setReviews(key, q)
 }
 
 func (r *prReview) verdict() bool {
@@ -87,12 +119,14 @@ func (m model) reviewHead(u string) string {
 }
 
 func (m model) changedReview(r *prReview) bool {
-	return r.verdict() && m.endedDraft(r) == "" && m.reviewHead(r.post.URL) != r.post.Commit
+	return r.onCommit() && m.endedDraft(r) == "" && m.reviewHead(r.post.URL) != r.post.Commit
 }
 
+func (r *prReview) onCommit() bool { return r.verdict() || r.post.Kind == github.ReviewLine }
+
 func (m model) earlierReview(r *prReview) string {
-	if r.verdict() {
-		if old := m.prUnsent[unsentKey(r.post)].commit; old != r.post.Commit {
+	if r.onCommit() {
+		if old := m.firstReview(r.post).Commit; old != r.post.Commit {
 			return old
 		}
 	}
@@ -109,9 +143,10 @@ func unsentKey(p github.ReviewPost) string {
 
 // prReviewDoneMsg is a review post's outcome.
 type prReviewDoneMsg struct {
-	post github.ReviewPost
-	info github.PRInfo
-	err  error
+	converted bool
+	post      github.ReviewPost
+	info      github.PRInfo
+	err       error
 }
 
 // postReview posts a review action; stubbed in tests.
@@ -128,8 +163,13 @@ func (m model) reviewEnded(url string) string {
 }
 
 func (m model) endedDraft(r *prReview) string {
-	if r.post.Kind == github.ReviewApprove || r.post.Kind == github.ReviewChanges {
-		return m.reviewEnded(r.post.URL)
+	if r.verdict() {
+		if state := m.reviewEnded(r.post.URL); state != "" {
+			return state
+		}
+		if r.commentOnly {
+			return "open again"
+		}
 	}
 	return ""
 }
@@ -216,7 +256,20 @@ func (m *model) prReviewStart(k string) (tea.Cmd, bool) {
 	default:
 		r.post.Kind, r.what = github.ReviewComment, "comment on "+addr
 	}
-	if r.verdict() {
+	// A parked verdict may have outlived its PR. Only offer it after
+	// ordinary comments, using the same explicit conversion as an open editor.
+	if r.post.Kind == github.ReviewComment && r.post.ReplyTarget == "" && r.post.QuotePrefix == "" && m.reviewEnded(sc.sel) != "" && m.firstReview(r.post).Body == "" {
+		for _, kind := range []github.ReviewKind{github.ReviewChanges, github.ReviewApprove} {
+			p := github.ReviewPost{URL: sc.sel, Kind: kind}
+			if draft := m.firstReview(p); draft.Body != "" {
+				p.Commit = draft.Commit
+				r.post = p
+				r.commentOnly = true
+				break
+			}
+		}
+	}
+	if r.verdict() && m.endedDraft(r) == "" {
 		r.post.Commit = m.reviewHead(sc.sel)
 		if r.post.Commit == "" {
 			m.prActNote, m.prActBad = "Check the current commit first · r refreshes the PR", true
@@ -229,13 +282,16 @@ func (m *model) prReviewStart(k string) (tea.Cmd, bool) {
 		r.box.Prompt = "@" + target.author + " "
 	}
 	r.box.Placeholder = "type it, then enter"
-	if r.post.Kind == github.ReviewApprove {
+	if r.post.Kind == github.ReviewApprove && m.endedDraft(r) == "" {
 		r.box.Placeholder = "a note, if you want one"
 	}
 	r.box.CharLimit = 0
 	r.box.Cursor.SetMode(cursor.CursorStatic)
 	r.box.Focus()
-	r.box.SetValue(m.prUnsent[unsentKey(r.post)].body)
+	r.box.SetValue(m.firstReview(r.post).Body)
+	if n := len(m.prUnsent[unsentKey(r.post)]); n > 1 {
+		r.what += fmt.Sprintf(" · draft 1 of %d", n)
+	}
 	r.box.CursorEnd()
 	sc.editRev++
 	sc.review = r
@@ -274,11 +330,13 @@ func (m model) prReviewKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		switch k {
 		case "y", "Y":
 			sc.review = nil
-			delete(m.prUnsent, unsentKey(r.post))
+			if r.asComment || r.post.Body == "" {
+				m.dropReview(r.post)
+			}
 			if r.asComment {
 				r.post.Kind, r.post.Commit = github.ReviewComment, ""
 			}
-			return m, m.postReviewCmd(r.post)
+			return m, m.postReviewAs(r.post, r.asComment)
 		case "n", "N", "esc":
 			r.asking, r.asComment = false, false // the note as it was
 		}
@@ -288,8 +346,11 @@ func (m model) prReviewKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch k {
 	case "esc":
 		sc.review = nil
-		delete(m.prUnsent, unsentKey(r.post))
+		m.dropReview(r.post)
 		m.prActNote = "not posted"
+		if m.firstReview(r.post).Body != "" {
+			m.prActNote += " · c opens the next saved comment"
+		}
 		return m, nil
 	case "enter":
 		r.post.Body = strings.TrimSpace(r.box.Value())
@@ -303,7 +364,6 @@ func (m model) prReviewKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		sc.review = nil
-		delete(m.prUnsent, unsentKey(r.post))
 		r.post.Body = r.post.QuotePrefix + r.post.Body
 		return m, m.postReviewCmd(r.post)
 	}
@@ -314,6 +374,10 @@ func (m model) prReviewKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 // postReviewCmd posts p off the UI goroutine.
 func (m *model) postReviewCmd(p github.ReviewPost) tea.Cmd {
+	return m.postReviewAs(p, false)
+}
+
+func (m *model) postReviewAs(p github.ReviewPost, converted bool) tea.Cmd {
 	m.prPosting = p.URL
 	switch p.Kind {
 	case github.ReviewResolve, github.ReviewReopen:
@@ -330,9 +394,9 @@ func (m *model) postReviewCmd(p github.ReviewPost) tea.Cmd {
 	return prSeenThrough(func() (tea.Msg, string) {
 		err := postReview(p)
 		if err != nil {
-			return prReviewDoneMsg{post: p, err: err}, reviewFailed(p, err)
+			return prReviewDoneMsg{post: p, err: err, converted: converted}, reviewFailed(p, err)
 		}
-		done := prReviewDoneMsg{post: p}
+		done := prReviewDoneMsg{post: p, converted: converted}
 		// The page and the PR status are separate reads. A watcher snapshot can
 		// predate this write. Ask GitHub for the thread counts and verdict.
 		// A failed read must never turn a successful write into a retry.
@@ -390,8 +454,15 @@ func (m *model) applyPRReview(msg prReviewDoneMsg) tea.Cmd {
 		state.LogActivity("pr review: %s on %s failed: %v", p.Kind, p.URL, msg.err)
 		m.prActNote, m.prActBad = reviewFailed(p, msg.err), true
 		if p.Body != "" {
-			m.keepReview(p, strings.TrimPrefix(p.Body, p.QuotePrefix))
-			m.prActNote += " (your text is kept: the same key opens it again)"
+			body := strings.TrimPrefix(p.Body, p.QuotePrefix)
+			if msg.converted {
+				key := unsentKey(p)
+				m.setReviews(key, append(slices.Clone(m.prUnsent[key]), reviewDraft{Body: body}))
+				m.prActNote += " (saved with comments · c opens them in order)"
+			} else {
+				m.keepReview(p, body)
+				m.prActNote += " (your text is kept: the same key opens it again)"
+			}
 		}
 		return nil
 	}
@@ -400,6 +471,12 @@ func (m *model) applyPRReview(msg prReviewDoneMsg) tea.Cmd {
 		m.takeActInfo(p.URL, msg.info)
 	}
 	m.prActNote, m.prActBad = reviewDone(p), false
+	if !msg.converted {
+		m.dropReview(p)
+	}
+	if m.firstReview(p).Body != "" {
+		m.prActNote += " · c opens the next saved comment"
+	}
 	if p.Kind == github.ReviewResolve || p.Kind == github.ReviewReopen {
 		inverse := p
 		inverse.Kind = github.ReviewResolve
@@ -456,7 +533,7 @@ func (m model) prReviewBox(width int) []string {
 		if r.asComment {
 			p.Kind = github.ReviewComment
 		}
-		return reviewFrame(reviewQuestion(p, inner), inner)
+		return reviewFrame(reviewQuestion(p, m.earlierReview(r), inner), inner)
 	}
 	rows := []string{ansi.Truncate("\033[1m"+r.what+"\033[0m \033[90m(as you, on GitHub)", inner, "…") + "\033[0m"}
 	if changed {
@@ -469,7 +546,7 @@ func (m model) prReviewBox(width int) []string {
 	} else if state := m.endedDraft(r); state != "" {
 		rows = strings.Split(ansi.Wrap(prAddress(r.post.URL)+" is "+state, inner, ""), "\n")
 		send = "preview comment"
-	} else if r.verdict() {
+	} else if r.onCommit() {
 		label := "Commit " + reviewSHA(r.post.Commit)
 		if old := m.earlierReview(r); old != "" {
 			label += " · draft from " + reviewSHA(old)
@@ -500,9 +577,9 @@ func (m model) prReviewBox(width int) []string {
 	return reviewFrame(rows, inner)
 }
 
-// reviewQuestion is what y answers before an approval or converted comment goes out: the PR, and
-// the note as it will be posted.
-func reviewQuestion(p github.ReviewPost, inner int) []string {
+// reviewQuestion shows the PR, the revision for a review or diff line
+// and the note to be posted when the user confirms.
+func reviewQuestion(p github.ReviewPost, original string, inner int) []string {
 	action, question := "approve", "approve "+prAddress(p.URL)
 	if p.Kind == github.ReviewChanges {
 		action, question = "request changes", "request changes on "+prAddress(p.URL)
@@ -510,9 +587,17 @@ func reviewQuestion(p github.ReviewPost, inner int) []string {
 	if p.Kind == github.ReviewComment {
 		action, question = "post", "post on "+prAddress(p.URL)+" as a comment"
 	}
+	if p.Kind == github.ReviewLine {
+		action = "post"
+		question = fmt.Sprintf("post on %s · %s:%d (%s)", prAddress(p.URL), p.Path, p.Line, p.Side)
+	}
 	rows := strings.Split(ansi.Wrap("\033[1m"+question+"?\033[0m \033[90mas you, on GitHub\033[0m", inner, ""), "\n")
 	if p.Kind != github.ReviewComment && p.Commit != "" {
-		rows = append(rows, "Commit "+reviewSHA(p.Commit))
+		label := "Commit " + reviewSHA(p.Commit)
+		if original != "" {
+			label += " · draft from " + reviewSHA(original)
+		}
+		rows = append(rows, strings.Split(ansi.Wrap(label, inner, ""), "\n")...)
 	}
 	if p.Body == "" {
 		rows = append(rows, "with no note")

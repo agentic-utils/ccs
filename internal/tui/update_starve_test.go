@@ -186,7 +186,7 @@ func TestRestartHandsHeldPromptsBack(t *testing.T) {
 func TestAutoUpdateRechecksWorkAfterInstallation(t *testing.T) {
 	defer func(v string) { state.Version = v }(state.Version)
 	state.Version = "0.24.1"
-	for _, name := range []string{"decision correction", "just returned", "new launch", "oversize message", "turned off"} {
+	for _, name := range []string{"decision correction", "just returned", "new launch", "review editor", "oversize message", "turned off"} {
 		t.Run(name, func(t *testing.T) {
 			installs := 0
 			m := autoModel(t, &installs)
@@ -209,6 +209,10 @@ func TestAutoUpdateRechecksWorkAfterInstallation(t *testing.T) {
 			case "new launch":
 				m.launchStep = 3
 				m.launchInput.SetValue("preserve this brief")
+			case "review editor":
+				m.prScr = newPRScreen()
+				m.prScr.review = &prReview{box: newTextBox()}
+				m.prScr.review.box.SetValue("keep my review")
 			case "oversize message":
 				m.chatDrafts = map[string]string{"s": strings.Repeat("a", draftCarryMax+1)}
 			case "turned off":
@@ -225,7 +229,10 @@ func TestAutoUpdateRechecksWorkAfterInstallation(t *testing.T) {
 			if name == "turned off" && m.autoTickArmed {
 				t.Fatal("still scheduled despite opting out")
 			}
-			m.decs, m.back = nil, nil
+			if name == "review editor" && (m.prScr == nil || m.prScr.review == nil || m.prScr.review.box.Value() != "keep my review") {
+				t.Fatal("lost the active review")
+			}
+			m.decs, m.back, m.prScr = nil, nil, nil
 			m.blurred, m.autoUpdate, m.launchStep, m.chatDrafts = true, true, 0, nil
 			res, _ = m.Update(autoUpdateTickMsg{})
 			if m = res.(model); !m.quitting || m.restart != "/bin/ccs" || installs != 1 {

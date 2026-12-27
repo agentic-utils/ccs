@@ -746,9 +746,12 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 	if msg.Button == tea.MouseButtonLeft && msg.Y == 1 && !bandAbove && m.needs == nil && cswapPath() != "" {
 		if start, end, ok := m.accountSpan(); ok && msg.X >= start && msg.X < end {
 			stats.Record("tui.account", stats.Mouse)
-			m.acctOpen, m.acctMsg, m.acctCursor = true, "", 0
-			m.acctBusy = true
-			m.acctPending = true // Update starts the list command (handleMouse can't return one)
+			m.acctOpen = true
+			if !m.acctBusy {
+				m.acctMsg, m.acctCursor = "", 0
+				m.acctBusy = true
+				m.acctPending = true // Update starts the list command (handleMouse can't return one)
+			}
 			return m
 		}
 	}
@@ -2863,7 +2866,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case acctListMsg:
 		m.acctBusy = false
 		if msg.err != nil {
-			m.acctMsg = "✗ cswap list: " + msg.err.Error()
+			m.accts = nil
+			m.acctReadOnly = true
+			m.acctMsg = "✗ Could not list Claude accounts · reopen to retry · " + msg.err.Error()
 			return m, nil
 		}
 		m.accts = msg.accts

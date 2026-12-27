@@ -328,19 +328,26 @@ func cswapUsageLabel(a cswapAccount) string {
 }
 
 func (m model) openAccounts() (tea.Model, tea.Cmd) {
+	m.acctOpen = true
+	if m.acctBusy {
+		return m, nil
+	} // reopening while the current command is still running
 	m.acctReadOnly = cswapPath() == ""
 	if m.acctReadOnly {
-		m.acctOpen = true
-		m.acctMsg = "install cswap to switch accounts"
+		m.accts = nil
+		m.acctMsg = "install cswap to switch Claude accounts"
 		return m, nil
 	}
-	m.acctOpen, m.acctMsg, m.acctCursor = true, "", 0
+	m.acctMsg, m.acctCursor = "", 0
 	return m, m.acctListCmd()
 }
 
 // acctListCmd reads `cswap list --json` off the UI goroutine.
 func (m *model) acctListCmd() tea.Cmd {
 	bin := cswapPath()
+	// Account numbers are meaningful only in the list that supplied them.
+	m.accts = nil
+	m.acctReadOnly = false
 	m.acctBusy = true
 	return func() (msg tea.Msg) {
 		defer func() {
@@ -450,6 +457,7 @@ func (m model) acctPopup() string {
 	if m.acctReadOnly {
 		return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).Render(b.String() + m.acctMsg + " · Esc close")
 	}
+	b.WriteString("Claude accounts\n")
 	emailW, orgW := 0, 0
 	for _, a := range m.accts {
 		emailW = max(emailW, lipgloss.Width(a.Email))
@@ -476,7 +484,11 @@ func (m model) acctPopup() string {
 	if m.acctMsg != "" {
 		b.WriteString("\n" + m.acctMsg + "\n")
 	}
-	b.WriteString("\n\033[90m" + hints("1-9 / ↑↓ "+keyEnter, "switch", "+", "add current login", keyEsc, "close") + "\033[0m")
+	keys := hints(keyEsc, "close")
+	if !m.acctBusy {
+		keys = hints("1-9 / ↑↓ "+keyEnter, "switch", "+", "add current login", keyEsc, "close")
+	}
+	b.WriteString("\n\033[90m" + keys + "\033[0m")
 	return lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(palAccent).

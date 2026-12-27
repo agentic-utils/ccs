@@ -32,6 +32,7 @@ const DefaultReapAfter = 10 * time.Minute
 // claims.
 type reapContext struct {
 	inputs         *sessions.CodexInputScan
+	claims         func() codexClaimView
 	inbox          func() (msgStore, error)
 	parentIDs      map[string]string
 	parents        sessions.ParentsFile
@@ -55,6 +56,7 @@ type reapContext struct {
 func newReapContext(rows []TriageRow) reapContext {
 	c := reapContext{
 		inputs:      new(sessions.CodexInputScan),
+		claims:      sync.OnceValue(readCodexClaims),
 		inbox:       sync.OnceValues(readInbox),
 		runningKids: map[string]int{}, busyCodex: map[string]bool{}, parentIDs: map[string]string{},
 		pinned: pinnedSessions(), threads: threadClaims, seen: watchFirstSeen(), now: time.Now(),
@@ -269,6 +271,11 @@ func reapStartBlock(r TriageRow, c reapContext, after time.Duration) string {
 	if r.Kind == transcript.KindCodex && r.Session != "" {
 		if err := c.inputs.Check(r.Session); err != nil {
 			return err.Error()
+		}
+		if c.claims != nil {
+			if why := c.claims().block(r.Session); why != "" {
+				return why
+			}
 		}
 	}
 	// Read one snapshot per scan, only for otherwise eligible sessions.

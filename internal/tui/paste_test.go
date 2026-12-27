@@ -153,7 +153,7 @@ func TestPasteLandsInLiveSessionAndSends(t *testing.T) {
 	if _, err := os.Stat(path); err != nil {
 		t.Errorf("the copy should be there: %v", err)
 	}
-	r, _ = m.Update(sendDoneMsg{id: id, text: "[Image #1] x", note: "✓ Sent via its message socket"})
+	r, _ = m.Update(sendDoneMsg{id: id, text: "[Image #1] x", images: slices.Clone(m.pasted[id].images), note: "✓ Sent via its message socket"})
 	m = r.(model)
 	if len(m.pasted[id].images) != 0 {
 		t.Error("sent images should be forgotten")
@@ -166,7 +166,7 @@ func TestPasteLandsInLiveSessionAndSends(t *testing.T) {
 		t.Errorf("numbers keep rising: %q", m.chatInput.Value())
 	}
 	// Nothing delivered: the text comes back, so its image must stay.
-	r, _ = m.Update(sendDoneMsg{id: id, text: "[Image #2]", err: sessions.ErrUnsent, note: "✗"})
+	r, _ = m.Update(sendDoneMsg{id: id, text: "[Image #2]", images: slices.Clone(m.pasted[id].images), err: sessions.ErrUnsent, note: "✗"})
 	m = r.(model)
 	if len(m.pasted[id].images) != 1 {
 		t.Error("an unsent image should stay")
@@ -434,5 +434,48 @@ func TestPasteMarkerMustFitWithoutLosingTheEnd(t *testing.T) {
 	m.attachImage(src)
 	if m.chatInput.Value() != "界"+marker+strings.Repeat("界", m.chatInput.CharLimit-len(marker)-1) {
 		t.Fatal("marker did not fit at the exact limit")
+	}
+}
+
+func TestQueuedImageCleanupUsesSentFiles(t *testing.T) {
+	old := sessions.CodexQueue
+	t.Cleanup(func() { sessions.CodexQueue = old })
+	for _, mode := range []string{"literal", "other reply", "attached", "replacement"} {
+		t.Run(mode, func(t *testing.T) {
+			m := moveTo(t, chatModel(t), "live")
+			conv := m.filtered[m.cursor].conv
+			conv.Kind = transcript.KindCodex
+			const text = "[Image #1] hello"
+			var queued string
+			sessions.CodexQueue = func(id, body string) error { queued = body; return nil }
+			dir := t.TempDir()
+			first, next := filepath.Join(dir, "first.png"), filepath.Join(dir, "next.png")
+			if mode == "attached" || mode == "replacement" {
+				writePNG(t, first)
+				m.attachImage(first)
+			}
+			m.chatInput.SetValue(text)
+			done := sendDoneMsg{id: "live", text: text, keepDraft: true}
+			if mode != "other reply" {
+				cmd := m.sendLine(conv, text, text)
+				done = cmd().(sendDoneMsg)
+				if done.err != nil || !strings.Contains(queued, text) || strings.Contains(queued, first) != (mode == "attached" || mode == "replacement") {
+					t.Fatalf("send %v, queued %q", done.err, queued)
+				}
+			}
+			if mode == "replacement" {
+				delete(m.pasted, "live")
+			}
+			m.chatInput.SetValue("")
+			writePNG(t, next)
+			if !m.attachImage(next) {
+				t.Fatal(m.errorMsg)
+			}
+			m = update(m, done)
+			images := m.pasted["live"].images
+			if len(images) != 1 || !strings.Contains(withImages(m.chatInput.Value(), images), next) {
+				t.Errorf("lost next image or kept sent file: %q %v", m.chatInput.Value(), images)
+			}
+		})
 	}
 }

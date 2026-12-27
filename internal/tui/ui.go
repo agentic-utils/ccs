@@ -3262,7 +3262,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case sendDoneMsg:
 		m.sending = false
 		if !errors.Is(msg.err, sessions.ErrUnsent) {
-			m.dropSentImages(msg.id, msg.text)
+			m.dropSentImages(msg.id, msg.images)
 		}
 		if m.sendNote == nil {
 			m.sendNote = make(map[string]string)

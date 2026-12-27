@@ -204,7 +204,8 @@ func (m model) codexQueueSummary(id string, busy bool) string {
 	queued, unknown := 0, 0
 	for _, d := range q {
 		switch {
-		case d.note == sessions.CodexQueueUnconfirmed:
+		case d.note == sessions.CodexQueueUnconfirmed,
+			!busy && !d.typedAt.IsZero() && time.Since(d.typedAt) > heldTimeout:
 			unknown++
 		case strings.HasPrefix(d.note, "✓ Queued for "):
 			queued++
@@ -212,7 +213,7 @@ func (m model) codexQueueSummary(id string, busy bool) string {
 	}
 	switch {
 	case other && unknown > 0:
-		return fmt.Sprintf("%d pending · %d unconfirmed · %s", len(q), unknown, note)
+		return fmt.Sprintf("%d pending · %d unconfirmed · check Codex tab · %s", len(q), unknown, note)
 	case other:
 		return fmt.Sprintf("%d pending · %s", len(q), note)
 	case unknown > 0:

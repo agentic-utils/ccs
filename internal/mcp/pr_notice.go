@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"errors"
 	"slices"
 	"strings"
@@ -10,6 +11,20 @@ import (
 	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
+
+// Different events can have identical labels. Give each a stable wire
+// identity, independently of the text shown in read_messages. Retries
+// of older untagged notices must match their original delivery too.
+func (m storedMsg) noticeWire() string {
+	if len(m.QueueDigest) > 0 && bytes.Equal(m.QueueDigest, transcript.CodexInputDigest(m.Text)) {
+		return m.Text
+	}
+	tag := "[ccs message " + m.ID + "]"
+	if header, body, ok := strings.Cut(m.Text, "\n\n"); ok {
+		return header + "\n\n" + tag + "\n" + body
+	}
+	return m.Text + "\n" + tag
+}
 
 // A PR event can be retired immediately after the queue accepts it.
 // Keep the inbox copy as evidence for ordinary closes and the last
@@ -43,7 +58,11 @@ func sendPRNotice(id, name, sender, text, key string) error {
 		}
 		m = *pending
 	}
-	err := sessions.CodexQueue(id, text)
+	wire := m.Text
+	if key != "" {
+		wire = m.noticeWire()
+	}
+	err := sessions.CodexQueue(id, wire)
 	uncertain := uncertainQueue(transcript.KindCodex, err)
 	var saveErr error
 	if err != nil && !uncertain && !m.RetryAt.IsZero() {
@@ -66,7 +85,7 @@ func sendPRNotice(id, name, sender, text, key string) error {
 		if uncertain {
 			how = ""
 		}
-		saveErr = recordPush(m.ID, how, uncertain, text)
+		saveErr = recordPush(m.ID, how, uncertain, wire)
 	}
 	if saveErr != nil {
 		// Leave the recoverable in-flight entry. An accepted queue command
@@ -122,7 +141,7 @@ func reservePREvent(m storedMsg) (*storedMsg, error) {
 		// A crash between queuing and saving the result also leaves an
 		// uncertain notice. Its original wire and timestamp can still match.
 		m.QueueUncertain = true
-		m.QueueDigest = transcript.CodexInputDigest(m.Text)
+		m.QueueDigest = transcript.CodexInputDigest(m.noticeWire())
 		s.Messages = append(s.Messages, m)
 		entry = &m
 		return true

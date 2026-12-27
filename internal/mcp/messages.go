@@ -391,6 +391,8 @@ func recordPush(id, how string, uncertain bool, wire string) error {
 			m.QueueUncertain = uncertain
 			if how == "codex queue" || uncertain {
 				m.QueueDigest = transcript.CodexInputDigest(wire)
+			} else {
+				m.QueueDigest = nil
 			}
 			found = true
 			return true

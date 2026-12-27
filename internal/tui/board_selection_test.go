@@ -129,7 +129,7 @@ func TestBoardRefreshParksReview(t *testing.T) {
 			if m.prScr.review != nil {
 				t.Error("an editor for the previous selection still has the keys")
 			}
-			if m.prUnsent[unsentKey(saved)].body != "keep these words" || !strings.Contains(m.prActNote, "kept") {
+			if m.firstReview(saved).Body != "keep these words" || !strings.Contains(m.prActNote, "kept") {
 				t.Errorf("lost the draft or explanation: %q", m.prActNote)
 			}
 			m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
@@ -226,7 +226,7 @@ func TestBoardTypingAfterRefresh(t *testing.T) {
 		if m.prPosting != "" || m.prScr.review != nil {
 			t.Errorf("typing became a post on %q, editor open %t", m.prPosting, m.prScr.review != nil)
 		}
-		if !empty && m.prUnsent[unsentKey(original)].body != "before " {
+		if !empty && m.firstReview(original).Body != "before " {
 			t.Error("original draft was lost")
 		}
 		if !strings.Contains(strings.ToLower(strip2(m.View())), "esc") {

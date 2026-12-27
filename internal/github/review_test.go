@@ -98,8 +98,11 @@ func TestReviewVerdictCommit(t *testing.T) {
 	old, lookup, settings := RunGH, PRActLookup, state.SettingsPath
 	t.Cleanup(func() { RunGH, PRActLookup, state.SettingsPath = old, lookup, settings })
 	state.SettingsPath = t.TempDir() + "/settings.json"
-	for _, kind := range []ReviewKind{ReviewApprove, ReviewChanges} {
+	for _, kind := range []ReviewKind{ReviewApprove, ReviewChanges, ReviewLine} {
 		p := ReviewPost{Kind: kind, URL: u, Body: "A note"}
+		if kind == ReviewLine {
+			p.Path, p.Line, p.Side = "widget.go", 1, "LEFT"
+		}
 		if args, err := p.Args(); err == nil {
 			t.Errorf("accepted missing commit %v", args)
 		}

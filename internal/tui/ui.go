@@ -480,18 +480,18 @@ type model struct {
 	boardBusy     bool // a fetch is running
 	boardErr      string
 	// PR actions on its PR rows (practions.go).
-	popChord     bool                   // ^X pressed in the popup: the next key picks a PR action
-	prUnsent     map[string]reviewDraft // review text and the commit it was written for, by unsentKey
-	prAsk        *prAsk                 // an action waiting for y/n
-	prMarks      map[string]bool        // PRs marked to merge together (prbatch.go), while ^O or the PR screen is open
-	prBatch      *prBatch               // their merge popup, nil when closed
-	prActing     map[string]prRun       // the actions running, by PR (at most prActMax)
-	prDone       map[string]prOutcome   // each PR's last action's outcome, until a key is pressed while it shows
-	prActNote    string                 // a note on the last key (why it did nothing), until the next key
-	prActBad     bool                   // prActNote is a failure
-	prMergesWait *prMergesWait          // a merge key waiting for its repo's merge settings
-	prActedAt    map[string]time.Time   // when an action here last saw each PR's state
-	prOwners     map[string]prOwnerInfo // claims read for PR details while the popup is open
+	popChord     bool                     // ^X pressed in the popup: the next key picks a PR action
+	prUnsent     map[string][]reviewDraft // saved reviews in recovery order, by unsentKey
+	prAsk        *prAsk                   // an action waiting for y/n
+	prMarks      map[string]bool          // PRs marked to merge together (prbatch.go), while ^O or the PR screen is open
+	prBatch      *prBatch                 // their merge popup, nil when closed
+	prActing     map[string]prRun         // the actions running, by PR (at most prActMax)
+	prDone       map[string]prOutcome     // each PR's last action's outcome, until a key is pressed while it shows
+	prActNote    string                   // a note on the last key (why it did nothing), until the next key
+	prActBad     bool                     // prActNote is a failure
+	prMergesWait *prMergesWait            // a merge key waiting for its repo's merge settings
+	prActedAt    map[string]time.Time     // when an action here last saw each PR's state
+	prOwners     map[string]prOwnerInfo   // claims read for PR details while the popup is open
 
 	away          awayState // while you were away (^T H, away.go)
 	fromPage      bool

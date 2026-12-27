@@ -698,6 +698,48 @@ func TestPruneStreamRemovesDuplicatesKeepsDialogue(t *testing.T) {
 	}
 }
 
+func TestPruningPreservesStructuredAnswers(t *testing.T) {
+	const question = `{"type":"assistant","timestamp":"2026-11-24T10:01:00Z","message":{"content":[{"type":"tool_use","id":"q1","name":"AskUserQuestion","input":{"questions":[{"question":"Where?"},{"question":"When?"}]}}]}}`
+	const result = `{"type":"user","timestamp":"2026-11-24T10:02:00Z","toolUseResult":{"answers":{"Where?":"Staging","When?":"Later"},"annotations":{"When?":{"notes":"after the deploy window"}}},"message":{"content":[{"type":"tool_result","tool_use_id":"q1","content":"User has answered your questions."}]}}`
+	const snapshot = `{"type":"file-history-snapshot","snapshot":{"data":"redundant"}}`
+	body := strings.Join([]string{question, result, snapshot, ""}, "\n")
+	parse := func(text string) []AskAnswer {
+		var conv Conversation
+		for line := range strings.SplitSeq(text, "\n") {
+			ParseLine(&conv, []byte(line))
+		}
+		if len(conv.Asks) != 1 {
+			t.Fatalf("missing question: %+v", conv.Asks)
+		}
+		return conv.Asks[0].Answers
+	}
+	want := parse(body)
+	if len(want) != 2 || want[1].Notes != "after the deploy window" {
+		t.Fatalf("bad fixture: %+v", want)
+	}
+	for _, mode := range []string{"prune", "shrink"} {
+		t.Run(mode, func(t *testing.T) {
+			conv, _ := binFixture(t)
+			if err := os.WriteFile(conv.FilePath, []byte(body), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			if mode == "shrink" {
+				_, err = ShrinkConversation(conv, time.Now())
+			} else {
+				_, err = PruneFile(conv.FilePath, true, PruneOpts{DropSnapshots: true, StripToolResults: true})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := read(conv.FilePath)
+			if strings.Contains(got, snapshot) || !slices.Equal(parse(got), want) {
+				t.Errorf("lost answers or retained the snapshot: %+v", parse(got))
+			}
+		})
+	}
+}
+
 func TestPruneOptsRespected(t *testing.T) {
 	input := `{"type":"file-history-snapshot","snapshot":{}}` + "\n" +
 		`{"type":"user","toolUseResult":{"x":1},"message":{"content":"hi"}}` + "\n"

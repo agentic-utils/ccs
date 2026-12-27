@@ -338,3 +338,38 @@ func TestCodexLaunchWaitsForItsOwnRollout(t *testing.T) {
 		t.Fatal("accepted wrong terminal")
 	}
 }
+
+func TestCodexExecNeverDisplacesInteractiveThread(t *testing.T) {
+	codexHomeFor(t)
+	now := time.Now()
+	start := now.Add(-time.Hour)
+	const name = "interactive"
+	root := filepath.Join(state.LaunchDir(), name)
+	write := func(stamp, id, source string, mod time.Time) {
+		codexRollout(t, stamp, map[string]any{"id": id, "timestamp": mod, "cwd": "/w", "runtime_workspace_roots": []string{"/w", root}, "source": source}, mod)
+	}
+	write("06-50-10", cxSub, "exec", now)
+	codexCwds.set(codexProc{5243, start}, "/w")
+	t.Cleanup(func() { codexCwds.forgetBut(nil, nil) })
+	check := func(want string) {
+		t.Helper()
+		files := transcript.CodexRollouts()
+		if got := CodexThreadFor(name); got != want {
+			t.Errorf("launch history got %q, want %q", got, want)
+		}
+		for _, args := range [][]string{nil, {"--add-dir", root}} {
+			if got := codexThreadOf(args, files, start, 5243); got != want {
+				t.Errorf("inferred tab for %q got %q, want %q", args, got, want)
+			}
+		}
+	}
+	check("")
+	write("06-48-00", cxMain, "cli", now.Add(-time.Minute))
+	check(cxMain)
+	if got := CodexName(cxSub); got == name {
+		t.Error("the exec inherited the tab name")
+	}
+	if got := codexThreadOf([]string{"resume", cxSub}, nil, start, 5243); got != cxSub {
+		t.Error("an explicit resume still identifies its own thread")
+	}
+}

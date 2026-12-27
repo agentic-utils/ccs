@@ -3209,7 +3209,7 @@ func launchedCodex(o LaunchOpts, tty string, pid int) string {
 func CodexThreadFor(name string) string {
 	dir := filepath.Join(state.LaunchDir(), name)
 	for _, p := range transcript.CodexRollouts() {
-		if m, ok := transcript.ReadCodexMeta(p); ok && !m.Spawned() && containsString(m.Roots, dir) {
+		if m, ok := transcript.ReadCodexMeta(p); ok && m.CanIdentifyTab() && containsString(m.Roots, dir) {
 			return m.ID
 		}
 	}
@@ -3395,7 +3395,7 @@ func codexThreadOf(args, rollouts []string, start time.Time, pid int) string {
 				}
 			}
 			m, ok := transcript.ReadCodexMeta(p)
-			if !ok || m.Spawned() || !containsString(m.Roots, d) {
+			if !ok || !m.CanIdentifyTab() || !containsString(m.Roots, d) {
 				continue
 			}
 			if marker != "" {
@@ -3436,7 +3436,7 @@ func codexThreadOf(args, rollouts []string, start time.Time, pid int) string {
 		if err != nil || info.ModTime().Before(start) || !info.ModTime().After(bestMod) {
 			continue
 		}
-		if m, ok := transcript.ReadCodexMeta(p); ok && m.Cwd == cwd && !m.Spawned() { // a subagent's thread writes in the same folder
+		if m, ok := transcript.ReadCodexMeta(p); ok && m.Cwd == cwd && m.CanIdentifyTab() {
 			best, bestMod = m.ID, info.ModTime()
 		}
 	}

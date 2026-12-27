@@ -3245,6 +3245,17 @@ func (m codexMeta) Spawned() bool {
 	return src == "subagent"
 }
 
+// CanIdentifyTab excludes background threads which may write to the same
+// folder or inherit the same roots as a tab. An explicit resume needs no
+// inference and can still identify a thread that began as a one-shot run.
+func (m codexMeta) CanIdentifyTab() bool {
+	if m.ParentThread != "" {
+		return false
+	}
+	src, _, _ := codexSource(m.Source)
+	return src != "exec" && src != "subagent"
+}
+
 // CodexRollouts is Codex's transcripts, newest first by name (each starts
 // rollout-<start time>-<thread id>).
 func CodexRollouts() []string {
@@ -3290,7 +3301,7 @@ func ReadCodexMeta(path string) (codexMeta, bool) {
 // one of the thread's workspace roots. "" for a thread ccs didn't launch,
 // and for one spawned inside it, whose roots are its parent's.
 func CodexLaunchName(m codexMeta) string {
-	if m.Spawned() {
+	if !m.CanIdentifyTab() {
 		return ""
 	}
 	base := state.LaunchDir() + string(filepath.Separator)

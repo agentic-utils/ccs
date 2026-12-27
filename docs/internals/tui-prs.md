@@ -168,6 +168,8 @@ The activity cursor uses the same movement keys as the diff cursor. Each rendere
 
 For a main comment or review with text, `selectedActivity` supplies the author, body and activity entry ID. The reply box shows the quote and mention separately from the editable draft. Enter joins them for a normal issue comment. Failed posts retain just the editable part, keyed by entry ID.
 
+Saving a review draft again keeps the commit it was first written against. Switching rows or seeing two different commits during a refresh cannot count as permission to reuse the draft. Confirming on the new commit makes that commit the reference for any retry.
+
 ## Posting a review
 
 - `internal/github/review.go` - the PR screen's review posts as the user: `ReviewPost` (`ReviewApprove`, `ReviewChanges`, `ReviewComment`, `ReviewLine`) and its `Args`, one `gh api <path> -X POST` with the path at args[1] for `ghResource` and every value its own raw `-f` field (`line` a typed `-F`), so the text is never read as a file or by a shell: approve and request changes `pulls/N/reviews` with `event` and `commit_id`, a comment `issues/N/comments`, a line comment `pulls/N/comments` with `commit_id`, `path`, `line`, `side`

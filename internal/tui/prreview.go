@@ -51,6 +51,11 @@ func (m *model) keepReview(p github.ReviewPost, body string) {
 	if m.prUnsent == nil {
 		m.prUnsent = map[string]reviewDraft{}
 	}
+	// Saving again is not consent to reuse a draft on the new commit.
+	// Explicit confirmation clears the saved entry before we try the post.
+	if original := m.prUnsent[key].commit; original != "" {
+		p.Commit = original
+	}
 	m.prUnsent[key] = reviewDraft{body: body, commit: p.Commit}
 }
 

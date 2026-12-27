@@ -595,7 +595,7 @@ func triageRows(convs []transcript.Conversation, live map[string]sessions.LiveSe
 			}
 		}
 		var firstBlocked *sessions.List
-		r.TodosOpen, r.TodosBlocked, firstBlocked = todoCounts(lists, r.Name, id, now)
+		r.TodosOpen, r.TodosBlocked, firstBlocked = todoCounts(lists, r.Name, id, names, now)
 		allBlocked(&r, firstBlocked, now)
 		rows = append(rows, r)
 	}

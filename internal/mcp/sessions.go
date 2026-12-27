@@ -299,7 +299,7 @@ func SessionRows(convs []transcript.Conversation, live map[string]sessions.LiveS
 	for i := range rows {
 		r := &rows[i]
 		if r.Live {
-			r.TodosOpen, r.TodosBlocked, _ = todoCounts(lists, r.Name, r.Session, now)
+			r.TodosOpen, r.TodosBlocked, _ = todoCounts(lists, r.Name, r.Session, names, now)
 		}
 	}
 	sortSessionRows(rows, now)
@@ -309,8 +309,8 @@ func SessionRows(convs []transcript.Conversation, live map[string]sessions.LiveS
 // A renamed session can have several todo lists. Count all of them for
 // both the session list and triage, including the final check before a
 // close. Keep the first blocked list for the explanation in allBlocked.
-func todoCounts(lists sessions.ListsFile, name, id string, now time.Time) (open, blocked int, first *sessions.List) {
-	for _, owner := range lists.FindAll(name, id) {
+func todoCounts(lists sessions.ListsFile, name, id string, running map[string]string, now time.Time) (open, blocked int, first *sessions.List) {
+	for _, owner := range lists.OwnedBy(name, id, running) {
 		todos := owner.List(sessions.DefaultList)
 		n, b := todos.OpenSplit(now)
 		open += n

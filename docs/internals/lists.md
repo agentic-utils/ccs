@@ -24,6 +24,7 @@ read_before: changing todos and other lists, their MCP tools, notices, how they 
 - the first write makes lists.json and todos.json is then ignored.
 - `WithLists` changes it under a flock on `lists.json.lock`, written through a unique temp file, dropping done and cancelled items `itemDoneKeep` (7 days) after they were closed, empty lists and sessions with none.
 - `Find(name, id)`: by name, else the session whose `OwnerID` is id (a /rename since), which also wins over lists another session left under that name
+- Session counts, reminders and list views check live owner IDs before treating a reused name as a restart. Items kept under earlier names keep their own numbers. A reminder prefixes those numbers with the storage name.
 - `changeList` moves them to the new name on the next change (`keepAt`: never over another session's lists), and the owner's own change records its id (a /clear).
 - `LoadLists` gives lists with no owner id the one launch-parents.json has for their name (`fillOwners`).
 - Who a name means after renames is `internal/sessions/identity.go` (see 1): with both ids known the id decides, and, for who may change a list, two ids under one name are one session (`same`) only when the later transcript began with a /clear and the earlier, no longer running, kept that name to its end (`cleared`, from `transcript.LineageOf`: a transcript's start and end only).

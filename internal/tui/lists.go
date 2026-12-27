@@ -735,9 +735,15 @@ func (m model) statusCells(conv transcript.Conversation, coloured bool) (todos, 
 func (m *model) noteRunningNames() {
 	names := make(map[string]string, len(m.lastScan))
 	for id, s := range m.lastScan {
-		if s.Stat.Name != "" {
-			names[id] = s.Stat.Name
+		name := s.Stat.Name
+		if name == "" && (s.Codex || s.Agy) {
+			if i, ok := m.itemAt(id); ok {
+				name = listOwner(m.items[i].conv).Name
+			}
 		}
+		// Even when a new rollout has no title yet, its live ID rules
+		// out a restart under a different ID.
+		names[id] = name
 	}
 	if maps.Equal(names, m.treeNames) {
 		return

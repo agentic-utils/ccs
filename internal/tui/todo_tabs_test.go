@@ -424,3 +424,19 @@ func TestBrowserCanTypeThroughTaskFilterChange(t *testing.T) {
 		t.Fatal("stale Enter after filtering")
 	}
 }
+
+func TestListReusedNameWhenCodexFilesHaveNoName(t *testing.T) {
+	m := fullListModel(t)
+	c := m.filtered[m.cursor].conv
+	m.lists.Sessions["boss"].OwnerID = "renamed"
+	m.lastScan = map[string]sessions.LiveSession{"renamed": {Codex: true}, c.SessionID: {Stat: sessions.SessionStat{Name: "boss"}}}
+	m.noteRunningNames()
+	if got := m.todoOpenCount(c); got != 0 {
+		t.Fatalf("reused name saw %d other tasks", got)
+	}
+	delete(m.lastScan, "renamed")
+	m.noteRunningNames()
+	if m.todoOpenCount(c) == 0 {
+		t.Fatal("same name restart lost tasks")
+	}
+}

@@ -186,8 +186,12 @@ func listCall(name string, raw json.RawMessage, now time.Time) (string, error) {
 	case owner.Name == "" || owner.Name == c.Name:
 		owner = sessions.ListOwner{Name: c.Name, ID: c.ID}
 	}
+	var running map[string]string
+	if owner.ID == "" || name == "list_items" && a.Tree {
+		running = sessions.RunningNames()
+	}
 	if owner.ID == "" { // another session: its lists may still be under an older name
-		owner.ID = sessions.IDNamed(sessions.RunningNames(), owner.Name)
+		owner.ID = sessions.IDNamed(running, owner.Name)
 	}
 	owner.List = a.List
 	kind := cmp.Or(strings.ToLower(strings.TrimSpace(a.List)), sessions.DefaultList)
@@ -197,11 +201,30 @@ func listCall(name string, raw json.RawMessage, now time.Time) (string, error) {
 	switch name {
 	case "list_items":
 		lf := sessions.LoadLists()
-		_, s := lf.Find(owner.Name, owner.ID)
+		var all []sessions.OwnedLists
+		if running == nil {
+			all = lf.Lookup().For(owner.Name, owner.ID)
+		} else {
+			all = lf.OwnedBy(owner.Name, owner.ID, running)
+		}
+		var s *sessions.SessionLists
+		if len(all) > 0 {
+			s = all[0].SessionLists
+		}
 		out := listsText(owner.Name, s, kind, a.All, a.IncludeDone, now)
-		if all := lf.FindAll(owner.Name, owner.ID); len(all) > 1 {
+		if len(all) > 1 {
+			if running == nil {
+				running = sessions.RunningNames()
+			}
 			for _, o := range all[1:] {
-				out += fmt.Sprintf("\n%s also has lists kept under its older name (pass session %q for these):\n", owner.Name, o.Key) + listsText(o.Key, o.SessionLists, kind, a.All, a.IncludeDone, now)
+				hint := fmt.Sprintf("pass session %q for these", o.Key)
+				for id, n := range running {
+					if n == o.Key && id != owner.ID {
+						hint = fmt.Sprintf("%q now belongs to another session. Do not edit by this name or by number alone", o.Key)
+						break
+					}
+				}
+				out += fmt.Sprintf("\n%s also has lists kept under its older name (%s):\n", owner.Name, hint) + listsText(o.Key, o.SessionLists, kind, a.All, a.IncludeDone, now)
 			}
 		}
 		if a.Tree {
@@ -209,7 +232,7 @@ func listCall(name string, raw json.RawMessage, now time.Time) (string, error) {
 			if a.All {
 				treeKind = ""
 			}
-			out += "\n" + treeText(owner.Name, owner.ID, treeKind, now)
+			out += "\n" + treeText(owner.Name, owner.ID, treeKind, now, lf, running)
 		}
 		return out, nil
 	case "list_add":
@@ -373,9 +396,8 @@ const (
 // treeText is list_items' tree part: the open items on list kind ("" every
 // list) of each session below owner, grouped by session with whether it
 // runs and where it sits, capped, saying what was cut.
-func treeText(owner, ownerID, kind string, now time.Time) string {
+func treeText(owner, ownerID, kind string, now time.Time, lists sessions.ListsFile, running map[string]string) string {
 	parents := sessions.LoadParents()
-	running := sessions.RunningNames()
 	below := parents.Descendants(owner, ownerID, running)
 	what := kind
 	if kind == "" {
@@ -384,7 +406,7 @@ func treeText(owner, ownerID, kind string, now time.Time) string {
 	if len(below) == 0 {
 		return fmt.Sprintf("below %s: no sessions (none launched or adopted under it)\n", owner)
 	}
-	groups := sessions.LoadLists().TreeOpen(parents, owner, ownerID, kind, running)
+	groups := lists.TreeOpen(parents, owner, ownerID, kind, running)
 	live := 0
 	for _, d := range below {
 		if d.Running {

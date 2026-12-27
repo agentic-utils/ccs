@@ -991,7 +991,7 @@ func Call(name string, raw json.RawMessage, load mcpSource) (string, error) {
 			}
 			convs = kept
 		}
-		return startingList(a.Parent, live, every) + cloudList(a.Parent, time.Now()) + mcpList(convs, live, parents, clampInt(a.Limit, 20, 100)), nil
+		return startingList(a.Parent, live, every) + cloudList(a.Parent, time.Now()) + mcpList(convs, live, parents, names, clampInt(a.Limit, 20, 100)), nil
 	case "read_session":
 		return mcpRead(convs, a.SessionID, a.Query, a.Offset, clampInt(a.Limit, 40, 200))
 	}
@@ -1191,7 +1191,7 @@ func startingList(parent string, live map[string]sessions.LiveSession, convs []t
 	return "Starting (launched or resumed, no session registered yet):\n" + b.String() + "\n"
 }
 
-func mcpList(convs []transcript.Conversation, live map[string]sessions.LiveSession, parents map[string]string, n int) string {
+func mcpList(convs []transcript.Conversation, live map[string]sessions.LiveSession, parents, names map[string]string, n int) string {
 	now := time.Now()
 	sort.SliceStable(convs, func(i, j int) bool { return convs[i].LastTimestamp > convs[j].LastTimestamp })
 	var b strings.Builder
@@ -1207,8 +1207,9 @@ func mcpList(convs []transcript.Conversation, live map[string]sessions.LiveSessi
 		if p := parents[c.SessionID]; p != "" {
 			fmt.Fprintf(&b, "  parent: %s\n", p)
 		}
-		if t := lists.OpenFor(listName(c), c.SessionID, sessions.DefaultList); t > 0 {
-			fmt.Fprintf(&b, "  todos: %d open (list_items session %s)\n", t, cmp.Or(listName(c), c.SessionID))
+		name := cmp.Or(names[c.SessionID], listName(c))
+		if t, _, _ := todoCounts(lists, name, c.SessionID, names, now); t > 0 {
+			fmt.Fprintf(&b, "  todos: %d open (list_items session %s)\n", t, cmp.Or(name, c.SessionID))
 		}
 		if l, ok := live[c.SessionID]; ok {
 			b.WriteString(sessionRow(c, l, true, now).liveLine(now) + "\n")

@@ -137,7 +137,7 @@ func TestOpenTodosShowInListAndTriage(t *testing.T) {
 	sessions.AddItem(sessions.ListActor{Name: "orch"}, sessions.ListOwner{Name: "orch"}, "two", "", "", time.Now())
 	sessions.AddItem(sessions.ListActor{Name: "orch"}, sessions.ListOwner{Name: "orch", List: "ideas"}, "not counted", "", "", time.Now())
 	convs := []transcript.Conversation{{SessionID: "id-o", Title: "orch", IsCustomTitle: true, Cwd: "/x"}}
-	if out := mcpList(convs, nil, nil, 10); !strings.Contains(out, "todos: 2 open") {
+	if out := mcpList(convs, nil, nil, nil, 10); !strings.Contains(out, "todos: 2 open") {
 		t.Errorf("list_sessions:\n%s", out)
 	}
 	live := map[string]sessions.LiveSession{"id-o": {PID: 1, Stat: sessions.SessionStat{Status: "idle", Name: "orch"}}}

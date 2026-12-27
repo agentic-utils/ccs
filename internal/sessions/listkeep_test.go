@@ -47,7 +47,7 @@ func TestBlockersSurviveAnOlderWriter(t *testing.T) {
 
 	olderWriter(t)
 	lf := LoadLists()
-	if open := lf.UnblockedOpen("worker", "w1", DefaultList, now); len(open) != 0 {
+	if open := lf.Lookup().UnblockedOpen("worker", "w1", DefaultList, now); len(open) != 0 {
 		t.Fatalf("an older ccs dropped blocked_by: the blocker comes back, nothing to nudge about: %+v", open)
 	}
 	if open, blocked := lf.Sessions["worker"].List(DefaultList).OpenSplit(now); open != 1 || blocked != 1 {
@@ -68,7 +68,7 @@ func TestBlockersSurviveAnOlderWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	olderWriter(t)
-	if open := LoadLists().UnblockedOpen("worker", "w1", DefaultList, now); len(open) != 2 {
+	if open := LoadLists().Lookup().UnblockedOpen("worker", "w1", DefaultList, now); len(open) != 2 {
 		t.Errorf("a blocker this ccs cleared stays cleared: %+v", open)
 	}
 }
@@ -91,7 +91,7 @@ func TestBlockersFollowTheOwnerID(t *testing.T) {
 	out, _ := json.Marshal(f)
 	os.WriteFile(ListsPath(), out, 0o600)
 	olderWriter(t)
-	if open := LoadLists().UnblockedOpen("worker-renamed", "w1", DefaultList, time.Now()); len(open) != 0 {
+	if open := LoadLists().Lookup().UnblockedOpen("worker-renamed", "w1", DefaultList, time.Now()); len(open) != 0 {
 		t.Errorf("found by owner id after a rename: %+v", open)
 	}
 }
@@ -108,7 +108,7 @@ func TestBlockersNotPutOnAnotherItem(t *testing.T) {
 	s := strings.Replace(string(data), listNow.Format(time.RFC3339), listNow.Add(time.Minute).Format(time.RFC3339), 1)
 	os.WriteFile(ListsPath(), []byte(s), 0o600)
 	olderWriter(t)
-	if open := LoadLists().UnblockedOpen("worker", "w1", DefaultList, time.Now()); len(open) != 1 {
+	if open := LoadLists().Lookup().UnblockedOpen("worker", "w1", DefaultList, time.Now()); len(open) != 1 {
 		t.Errorf("blockers kept for another item aren't put on this one: %+v", open)
 	}
 }
@@ -140,5 +140,30 @@ func TestItemKeepsFieldsItDoesntKnow(t *testing.T) {
 	}
 	if it.extra != nil || len(it.BlockedBy) != 1 {
 		t.Errorf("known fields aren't kept as extra: %+v", it)
+	}
+}
+
+func TestListsKeepNotesAndBlockersWithTheirOwnAlias(t *testing.T) {
+	listFiles(t)
+	if err := WithLists(func(lf *ListsFile) bool {
+		for _, key := range []string{"kid", "kid-new"} {
+			it := Item{ID: 1, Text: key, Created: listNow}
+			if key == "kid" {
+				it.Notes = "original"
+				it.BlockedBy = []Blocker{{Text: "review", At: listNow}}
+			}
+			lf.Sessions[key] = &SessionLists{OwnerID: "same", Lists: map[string]*List{DefaultList: {Next: 2, Items: []Item{it}}}}
+		}
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	olderWriter(t, "notes")
+	lf := LoadLists()
+	if old := lf.Sessions["kid"].List(DefaultList).Items[0]; old.Notes != "original" || len(old.BlockedBy) != 1 {
+		t.Errorf("original lost details: %+v", old)
+	}
+	if newItem := lf.Sessions["kid-new"].List(DefaultList).Items[0]; newItem.Notes != "" || len(newItem.BlockedBy) != 0 {
+		t.Errorf("same number on another list acquired details: %+v", newItem)
 	}
 }

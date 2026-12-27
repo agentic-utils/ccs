@@ -352,11 +352,28 @@ func (f ListsFile) keepAt(key, name string) string {
 	return name
 }
 
+// ListLookup shares the live identity check across one batch of reads.
+// Callers with an existing scan use OwnedBy directly.
+type ListLookup struct {
+	file    ListsFile
+	running map[string]string
+}
+
+func (f ListsFile) Lookup() *ListLookup { return &ListLookup{file: f} }
+
+// For needs a live scan only if another session last wrote under this name.
+func (l *ListLookup) For(name, id string) []OwnedLists {
+	if s := l.file.Sessions[name]; l.running == nil && s != nil && id != "" && s.OwnerID != "" && id != s.OwnerID {
+		l.running = RunningNames()
+	}
+	return l.file.OwnedBy(name, id, l.running)
+}
+
 // OpenFor counts open items of kind under all the names the session
 // has kept lists under. Item numbers stay local to each list.
 func (f ListsFile) OpenFor(name, id, kind string) int {
 	total := 0
-	for _, owner := range f.FindAll(name, id) {
+	for _, owner := range f.Lookup().For(name, id) {
 		total += owner.List(kind).OpenCount()
 	}
 	return total

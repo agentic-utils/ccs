@@ -542,7 +542,7 @@ func BuildReport(o ReportOpts) ([]Scorecard, error) {
 		}
 		sc := Scorecard{Orchestrator: name, SessionID: node.ID, From: o.From, To: o.To, Sessions: len(members), Depth: depth}
 		if o.Now.Sub(o.To).Abs() < 5*time.Minute { // only when the period ends now, as Live
-			sc.TodosOpen = lists.OpenFor(name, node.ID, sessions.DefaultList)
+			sc.TodosOpen, _, _ = todoCounts(lists, name, node.ID, current, o.Now)
 		}
 		var tr orchTranscript
 		if p := transcript.TranscriptPath(node.ID); p != "" {

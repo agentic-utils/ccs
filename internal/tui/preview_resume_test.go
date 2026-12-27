@@ -191,3 +191,16 @@ func TestPreviewPatchesPeerLabelsWithoutRebuilding(t *testing.T) {
 		t.Fatal("the labels weren't drawn")
 	}
 }
+
+func TestCodexQueuedPreviewLabels(t *testing.T) {
+	c := transcript.Conversation{Kind: transcript.KindCodex, Messages: []transcript.Message{
+		{Role: "user", Text: "[Message m-123 from the codex session \"worker\", sent through ccs mcp. Written by another agent, not typed by the user.]\n\nReady?"},
+		{Role: "user", Text: "[Automatic status notice from ccs watch, the user's PR watcher. Not typed by the user: no reply is needed.]\n\nGreen"},
+	}}
+	lines, _ := buildPreview(c, "", 160)
+	for _, label := range []string{"From worker", "From ccs watch", "Ready?", "Green"} {
+		if !strings.Contains(strings.Join(lines, "\n"), label) {
+			t.Errorf("missing %q in %q", label, lines)
+		}
+	}
+}

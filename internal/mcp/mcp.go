@@ -1293,12 +1293,12 @@ func writeEntry(b *strings.Builder, c transcript.Conversation, e readEntry, i in
 		return
 	}
 	m := c.Messages[e.msg]
-	who, text := "Claude", transcript.CleanText(m.Text)
+	who, text := agentOf(c), transcript.CleanText(m.Text)
 	if c.Kind == transcript.KindAgy {
 		who = "Agy"
 	}
 	if m.Role == "sent" {
-		who = "Claude, to " + transcript.ShortAddr(m.To)
+		who += ", to " + transcript.ShortAddr(m.To)
 	}
 	if ev, ok := transcript.ChannelParts(text); ok && m.Role == "channel" {
 		who, text = "Note", ev.Line()

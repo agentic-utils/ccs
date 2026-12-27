@@ -397,6 +397,14 @@ func (m *model) attachImage(path string) bool {
 
 // pasteImages handles text pasted as image paths; false leaves it to be text.
 func (m *model) pasteImages(text string) bool {
+	// An existing command takes literal arguments, including a terminal's
+	// shell-escaped image paths. Doubled prefixes still send a message.
+	if m.chatFocus {
+		line := strings.TrimSpace(m.chatInput.Value())
+		if bashMode(line) || strings.HasPrefix(line, "/") && !strings.HasPrefix(line, "//") {
+			return false
+		}
+	}
 	paths := pastedImagePaths(text)
 	if paths == nil {
 		return false

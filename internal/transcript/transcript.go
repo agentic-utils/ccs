@@ -3317,7 +3317,7 @@ func CodexLaunchName(m codexMeta) string {
 // (user/assistant) messages are never touched.
 type PruneOpts struct {
 	DropSnapshots    bool // drop file-history-snapshot lines (rewind/checkpoint backups)
-	StripToolResults bool // remove the toolUseResult field (a copy of the tool_result already in message.content)
+	StripToolResults bool // remove toolUseResult copies, keeping structured answers and notes
 }
 
 type pruneStats struct {
@@ -3344,7 +3344,14 @@ func pruneLine(line []byte, opts PruneOpts) (out []byte, typ string, dropped, st
 		return nil, typ, true, false
 	}
 	if opts.StripToolResults {
-		if _, ok := obj["toolUseResult"]; ok {
+		if raw, ok := obj["toolUseResult"]; ok {
+			// AskUserQuestion's displayed result can say only that the
+			// user answered. The answers and any conditions they attached
+			// may exist solely in this structured result.
+			var question struct{ Answers, Annotations json.RawMessage }
+			if json.Unmarshal(raw, &question) == nil && (question.Answers != nil || question.Annotations != nil) {
+				return line, typ, false, false
+			}
 			delete(obj, "toolUseResult")
 			b, err := json.Marshal(obj)
 			if err != nil {
@@ -3593,7 +3600,7 @@ func printPruneHelp() {
 
 Removes data that duplicates content kept elsewhere, so pruned conversations
 still resume with full dialogue:
-  - toolUseResult fields (a copy of the tool_result already in message.content)
+  - toolUseResult copies, keeping structured answers and their notes
   - file-history-snapshot lines (rewind/checkpoint backups; pruning loses
     rewind history, not the conversation)
 

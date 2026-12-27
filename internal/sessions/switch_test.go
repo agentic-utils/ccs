@@ -305,3 +305,65 @@ func TestSwitchWaitsForVerifiedDestination(t *testing.T) {
 		})
 	}
 }
+
+func TestSwitchRejectsLiveUnnamedSource(t *testing.T) {
+	for _, recorded := range []bool{false, true} {
+		t.Run(fmt.Sprintf("launch-record=%t", recorded), func(t *testing.T) {
+			s := newSwitchFixture(t)
+			f := filepath.Join(GetSessionsDir(), fmt.Sprintf("%d.json", s.pid))
+			body := fmt.Sprintf(`{"pid":%d,"sessionId":%q,"name":"","status":"busy","statusUpdatedAt":%d}`, s.pid, s.id, time.Now().UnixMilli())
+			if err := os.WriteFile(f, []byte(body), 0600); err != nil {
+				t.Fatal(err)
+			}
+			o := SwitchOpts{Name: "fix-payments", ID: s.id, To: "codex", Force: true}
+			if recorded {
+				if err := SetParents([]ParentRec{{Child: o.Name, ChildID: s.id, Parent: "lead"}}); err != nil {
+					t.Fatal(err)
+				}
+				if LoadParents().Parents[o.Name].ChildID != s.id {
+					t.Fatal("fixture did not save the source")
+				}
+				o.ID = ""
+			}
+			if _, ok := ScanSessions(nil)[s.id]; !ok {
+				t.Fatal("source is missing from the scan")
+			}
+			_, err := SwitchSession(o)
+			if err == nil || !strings.Contains(err.Error(), "still running") || len(s.launches) > 0 || s.signalled > 0 || len(s.claimed) > 0 {
+				t.Errorf("live unnamed session should stay put: %v, %d launches, %d signals, %d claims", err, len(s.launches), s.signalled, len(s.claimed))
+			}
+		})
+	}
+}
+
+func TestSwitchSourceReturnsWhileMakingBrief(t *testing.T) {
+	s := newSwitchFixture(t)
+	if err := os.Remove(filepath.Join(GetSessionsDir(), fmt.Sprintf("%d.json", s.pid))); err != nil {
+		t.Fatal(err)
+	}
+	SwitchPRs = func(transcript.Conversation) ([]string, []string) {
+		s.setStatus("busy", time.Now())
+		return nil, nil
+	}
+	_, err := SwitchSession(SwitchOpts{Name: "worker", ID: s.id, To: "codex"})
+	if err == nil || !strings.Contains(err.Error(), "still running") || len(s.launches) != 0 || s.signalled != 0 {
+		t.Errorf("source came back: %v, %d launches and %d signals", err, len(s.launches), s.signalled)
+	}
+}
+
+func TestSwitchRechecksSourceBeforeSecondLaunch(t *testing.T) {
+	s := newSwitchFixture(t)
+	if err := os.Remove(filepath.Join(GetSessionsDir(), fmt.Sprintf("%d.json", s.pid))); err != nil {
+		t.Fatal(err)
+	}
+	attempts := 0
+	switchLaunch = func(LaunchOpts) (Launched, error) {
+		attempts++
+		s.setStatus("busy", time.Now())
+		return Launched{}, errors.New("no terminal opened")
+	}
+	_, err := SwitchSession(SwitchOpts{Name: "worker", ID: s.id, To: "codex"})
+	if err == nil || !strings.Contains(err.Error(), "still running") || attempts != 1 || s.signalled != 0 {
+		t.Errorf("working session returned: %v, attempts %d, signals %d", err, attempts, s.signalled)
+	}
+}

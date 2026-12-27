@@ -116,13 +116,18 @@ func (s *server) ownHold() (func(), error) {
 		}
 		return nil, err
 	}
-	stop := make(chan struct{})
-	go s.reconcileLoop(stop)
-	var once sync.Once
-	return func() {
-		once.Do(func() { close(stop) })
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		s.reconcileLoop(stop)
+	}()
+	return sync.OnceFunc(func() {
+		close(stop)
+		// Hooks can retry with the next owner immediately. A scan already
+		// in progress must finish before we reuse this server.
 		s.hold.Handoff("ccs serve stopped")
-	}, nil
+		<-done
+	}), nil
 }
 
 // reconcilePeriod is how often a holder checks its prompts' sessions.
@@ -139,7 +144,13 @@ func (s *server) reconcileLoop(stop <-chan struct{}) {
 			return
 		case <-t.C:
 			if s.hold.Owns() && len(s.hold.List()) > 0 {
-				s.hold.Reconcile(liveSessions())
+				live := liveSessions()
+				select {
+				case <-stop:
+					return
+				default:
+					s.hold.Reconcile(live)
+				}
 			}
 		}
 	}

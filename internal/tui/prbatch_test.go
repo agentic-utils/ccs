@@ -612,3 +612,82 @@ func TestScreenFilterKeepsOnlyVisibleTargets(t *testing.T) {
 		}
 	}
 }
+
+func TestWebBatchConfirmation(t *testing.T) {
+	for _, screen := range []string{"board", "session", "list"} {
+		for _, mode := range []string{"replaced", "planned", "moved", "resized", "short page", "current", "missing"} {
+			t.Run(screen+"/"+mode, func(t *testing.T) {
+				stubMergeGH(t, "")
+				m := batchModel(t)
+				switch screen {
+				case "board":
+					stubBoard(t, false)
+					stubPage(t)
+					m = openBoardKey(t, m)
+				case "session":
+					m = openPop(m)
+				}
+				show := func(url string) {
+					m.prMarks = map[string]bool{url: true}
+					m.prBatch = &prBatch{phase: batchAsking, urls: []string{url}, plan: github.MergePlan{PRs: []github.MergeItem{{URL: url, Title: batchLong, Base: "production", Head: "abc"}}}}
+					m = settled(m)
+				}
+				show(hubPR)
+				size := webSize{140, 45, 94, 40}
+				switch mode {
+				case "planned":
+					m.prBatch.phase = batchPlanning
+				case "short page", "moved", "resized":
+					size = webSize{68, 24, 43, 12}
+					m.prBatch.plan.PRs = append(m.prBatch.plan.PRs, github.MergeItem{URL: batchTwo, Title: batchLong, Base: "production", Head: "abc"})
+				}
+				s := m.webSnapshot(webSnapReq{force: true, topCols: size.width, listCols: size.list, paneCols: size.pane, rows: size.rows})
+				seen := s.focus
+				if s.screen != nil {
+					seen = s.screen.focus
+				}
+				if seen == "" {
+					t.Fatal("no focus for merge popup")
+				}
+				if mode == "short page" && !strings.Contains(strip2(strings.Join(s.modal, " ")), "show the rest") {
+					t.Fatalf("expected a short page: %v", s.modal)
+				}
+				switch mode {
+				case "replaced":
+					m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+					show(batchTwo)
+				case "planned":
+					m.prBatch.phase = batchAsking
+					m = settled(m)
+				case "moved":
+					m.prBatch.top = 100
+				case "resized":
+					size = webSize{140, 45, 94, 40}
+				case "missing":
+					seen = ""
+				}
+				done := make(chan bool, 1)
+				n, _ := m.Update(webKeyMsg{key: runes("y"), size: size, focus: seen, reader: "one", done: done})
+				after := n.(model)
+				ok := <-done
+				if after.width != m.width || after.height != m.height {
+					t.Error("changed terminal size")
+				}
+				switch mode {
+				case "current":
+					if !ok || after.prBatch.phase != batchRunning {
+						t.Fatal("fresh confirmation rejected")
+					}
+				case "short page":
+					if !ok || after.prBatch.phase != batchAsking || after.prBatch.top == 0 {
+						t.Error("show the rest did not just page")
+					}
+				default:
+					if ok || after.prBatch.phase != batchAsking || after.prBatch.run != nil {
+						t.Error("old frame allowed to confirm")
+					}
+				}
+			})
+		}
+	}
+}

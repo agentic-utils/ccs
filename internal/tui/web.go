@@ -563,6 +563,10 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 	s := &webSnap{boxReturn: m.webBoxReturn, listCols: min(webMaxListCols, sidebarSized(req.topCols, m.sidebarOffset)), gen: m.viewGen, clock: clock, query: m.previewQuery(), keys: m.shortcuts()}
 	if hidden == "" {
 		s.focus = m.webListFocus()
+		if m.prBatch != nil {
+			m.width, m.height = max(req.topCols, 40), max(req.rows, 12)
+			s.focus = m.webBatchFocus(m.width, m.height)
+		}
 	}
 	if m.tabs != nil && !m.chording() && !m.resizing && m.back == nil && m.prAsk == nil && (m.prScr == nil || m.webPRReader()) {
 		x := 0
@@ -777,6 +781,16 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 	hidden := m.webHidden()
 	switch msg := msg.(type) {
 	case webKeyMsg:
+		if m.prBatch != nil || strings.HasPrefix(msg.focus, "batch:") {
+			w, h := msg.size.width, msg.size.rows
+			if m.prBatch == nil || w <= 0 || h <= 0 || msg.after != "" {
+				return m, nil, true
+			}
+			if m.prScr == nil {
+				w, h = max(w, 40), max(h, 12)
+			}
+			return m, nil, msg.focus != m.webBatchFocus(w, h)
+		}
 		if strings.HasPrefix(msg.focus, "list:") {
 			return m, nil, hidden != "" || !m.webListMatches(msg)
 		}

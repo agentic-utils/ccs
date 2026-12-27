@@ -108,6 +108,14 @@ type webScrolled struct {
 // when the PR screen is open; else as ever.
 func (m model) asPage(size webSize, do func(model) (tea.Model, tea.Cmd)) (model, tea.Cmd) {
 	sc := m.prScr
+	if sc == nil && m.prBatch != nil && size.width > 0 && size.rows > 0 {
+		w, h := m.width, m.height
+		m.width, m.height = max(size.width, 40), max(size.rows, 12)
+		res, cmd := do(m)
+		after := res.(model)
+		after.width, after.height = w, h
+		return after, cmd
+	}
 	if sc == nil && m.resizing && size.width > 0 {
 		width := m.width
 		m.width = size.width
@@ -193,10 +201,22 @@ func (m model) webKeyMatches(msg webKeyMsg) bool {
 	return msg.focus == m.webFocus() || msg.after == "" && m.webContinues(msg)
 }
 
+// A batch owns all keys. On a short page y only scrolls, but on the
+// last page it starts merging. Match the exact popup, phase and page
+// that were drawn, including the size used to wrap the plan.
+func (m model) webBatchFocus(width, rows int) string {
+	b := m.prBatch
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%p %d %d %d %d %d", b, b.shown.UnixNano(), b.phase, b.top, width, rows)))
+	return fmt.Sprintf("batch:%x", sum[:16])
+}
+
 // webFocus identifies the PR and input currently shown. A batch typed before
 // a box, chord or question appeared must not answer it. Ordinary typing
 // stays in one focus until the box becomes a confirmation.
 func (m model) webFocus() string {
+	if m.prBatch != nil {
+		return m.webBatchFocus(m.width, m.height)
+	}
 	sc := m.prScr
 	if sc == nil {
 		return m.webQuestion()

@@ -153,8 +153,10 @@ func TestNeedsAnswerMovesOn(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("Enter on the held menu did nothing")
 	}
-	m = run(m, m.answerHeldCmd(m.heldPrompt["held"], "held", "answer", map[int][]string{0: {"North"}}, nil, nil))
-	if len(*calls) == 0 || (*calls)[0].id != "p1" {
+	// Run the answer Enter already dispatched. A second answer to the
+	// same prompt must be ignored while the first is on its way.
+	m = run(m, cmd)
+	if len(*calls) != 1 || (*calls)[0].id != "p1" || !slices.Equal((*calls)[0].labels[0], []string{"North"}) {
 		t.Fatalf("answers %v", *calls)
 	}
 	if m.needs.sel != "tab" || m.selectedSession() != "tab" || slices.Contains(needsKeys(m), "held") {

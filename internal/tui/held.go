@@ -436,6 +436,9 @@ func (m *model) heldKey(k string, msg tea.KeyMsg, conv transcript.Conversation) 
 	if !ok {
 		return nil, false
 	}
+	if mn := m.menus[h.ID]; mn != nil && mn.sent {
+		return nil, k != "esc" // still allow leaving the pane
+	}
 	name := m.sessionName(conv)
 	if len(h.Questions) > 0 {
 		return m.menuKey(h, name, k, msg)
@@ -453,6 +456,13 @@ func (m model) sessionNameByID(id string) string {
 }
 
 func (m *model) answerHeldCmd(h mcp.HeldPrompt, name, choice string, labels map[int][]string, other map[int]bool, notes map[int]string) tea.Cmd {
+	// Commands run independently. Claim this prompt before dispatch so
+	// a second key cannot race the first decision to the holder.
+	mn := m.menuFor(h)
+	if mn.sent {
+		return nil
+	}
+	mn.sent = true
 	m.heldAt = time.Time{} // ask again straight after
 	if choice != "mac" {   // until applyHeldDone, the prompt still being there
 		m.setHeldNote("sending to " + name + "…")
@@ -465,6 +475,11 @@ func (m *model) answerHeldCmd(h mcp.HeldPrompt, name, choice string, labels map[
 }
 
 func (m *model) applyHeldDone(msg heldDoneMsg) {
+	// Only a definite failure permits a retry. The holder may still
+	// list an answered prompt until the next poll.
+	if mn := m.menus[msg.prompt]; mn != nil && msg.err != nil && !errors.Is(msg.err, mcp.ErrOutcomeUnknown) {
+		mn.sent = false
+	}
 	m.heldErr = ""
 	m.heldNoteFor = msg.session
 	switch {

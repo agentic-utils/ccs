@@ -112,8 +112,39 @@ func isServiceCommand(a string) bool {
 	return false
 }
 
+// Service commands run before general flag parsing. Handle help and
+// reject stray arguments before consulting launchd or touching a plist.
+// Only install has its own flags and flag parser.
+func serviceUsage(service string, args []string, stdout, stderr io.Writer) (int, bool) {
+	if len(args) == 0 {
+		fmt.Fprintf(stderr, "Choose a command. Run ccs %s --help for the list.\n", service)
+		return 2, true
+	}
+	if len(args) == 1 || args[0] == "install" {
+		return 0, false
+	}
+	command := "ccs " + service + " " + args[0]
+	if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
+		about := map[string]string{
+			"start":     "Start the installed agent with its saved settings.",
+			"stop":      "Stop the agent and keep its saved settings.",
+			"status":    "Show whether the agent is installed and running.",
+			"uninstall": "Stop the agent and remove its launchd configuration.",
+			"qr":        "Show the installed agent’s address as a QR code for a phone.",
+		}
+		fmt.Fprintln(stdout, command)
+		fmt.Fprintln(stdout, about[args[0]])
+		return 0, true
+	}
+	fmt.Fprintf(stderr, "%s takes no arguments. Run %s --help for usage.\n", command, command)
+	return 2, true
+}
+
 // RunService is `ccs serve install|uninstall|start|stop|status|qr`.
 func RunService(args []string, stdout, stderr io.Writer) int {
+	if code, done := serviceUsage("serve", args, stdout, stderr); done {
+		return code
+	}
 	var msg string
 	var err error
 	switch args[0] {

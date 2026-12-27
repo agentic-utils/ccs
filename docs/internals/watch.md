@@ -13,6 +13,7 @@ read_before: changing the PR watcher, its events, streams, nudges or launchd age
   - (1) `internal/mcp/watch_service.go`, dispatched in `cli.go` before ccs watch itself, `IsWatchServiceCommand`
   - (2) `agentPlist`: label, argv, log, ProcessType (watch `Standard`, serve `Interactive`), atLogin, environment
     - `privateLog`, `targetOf`, `agentStatus`
+- For both watch and serve, `serviceUsage` handles help and rejects extra arguments before a start, stop, uninstall, status check or QR display.
 - Install checks the flags with `github.CheckWatchFlags` (ccs watch's own parser: `runWatch(args, checkOnly)` stops after parsing, `--help` gives `watchHelped` so nothing is written) and refuses `--once` (`github.OnceIn`)
 - the plist carries the installing shell's PATH and `github.WatchAgentEnv` (`CCS_WATCH_AGENT=1`).
 - Install only writes the plist, which launchd loads at the next login

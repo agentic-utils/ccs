@@ -55,6 +55,9 @@ func IsWatchServiceCommand(a string) bool {
 
 // RunWatchService is `ccs watch install|uninstall|start|stop|status`.
 func RunWatchService(args []string, stdout, stderr io.Writer) int {
+	if code, done := serviceUsage("watch", args, stdout, stderr); done {
+		return code
+	}
 	var msg string
 	var err error
 	switch args[0] {

@@ -212,3 +212,47 @@ func TestServeAgentLogIsPrivate(t *testing.T) {
 		t.Error("what a symlinked log points at is left alone")
 	}
 }
+
+func TestServiceHelpLeavesAgentAlone(t *testing.T) {
+	for _, service := range []string{"watch", "serve"} {
+		for _, command := range []string{"uninstall", "stop", "start", "status", "qr"} {
+			if service == "watch" && command == "qr" {
+				continue
+			}
+			for _, arg := range []string{"--help", "-h", "--no-reap", "extra"} {
+				t.Run(service+"/"+command+"/"+arg, func(t *testing.T) {
+					dir, old := t.TempDir(), LaunchAgentsDir
+					LaunchAgentsDir = func() string { return dir }
+					t.Cleanup(func() { LaunchAgentsDir = old })
+					state := "running"
+					if command == "start" {
+						state = ""
+					}
+					calls := stubLaunchctl(t, &state)
+					stubWatchPID(t, new(int))
+					path := ServePlistPath()
+					run := RunService
+					if service == "watch" {
+						run = RunWatchService
+						path = WatchPlistPath()
+					}
+					if err := os.WriteFile(path, []byte("agent"), 0600); err != nil {
+						t.Fatal(err)
+					}
+					var out, errs strings.Builder
+					code := run([]string{command, arg}, &out, &errs)
+					help := arg == "--help" || arg == "-h"
+					if help && (code != 0 || !strings.Contains(out.String(), "ccs "+service+" "+command)) {
+						t.Errorf("missing help, exit %d: %s %s", code, out.String(), errs.String())
+					}
+					if !help && (code != 2 || errs.Len() == 0) {
+						t.Errorf("unexpected argument accepted: %d, %s", code, errs.String())
+					}
+					if data, err := os.ReadFile(path); err != nil || string(data) != "agent" || len(*calls) > 0 {
+						t.Errorf("touched agent or its file: %v, %v", *calls, err)
+					}
+				})
+			}
+		}
+	}
+}

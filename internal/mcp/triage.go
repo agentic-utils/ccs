@@ -572,9 +572,9 @@ func triageRows(convs []transcript.Conversation, live map[string]sessions.LiveSe
 				r.Slack = s
 			}
 		}
-		_, sl := lists.Find(r.Name, id)
-		r.TodosOpen, r.TodosBlocked = sl.List(sessions.DefaultList).OpenSplit(now)
-		allBlocked(&r, sl.List(sessions.DefaultList), now)
+		var firstBlocked *sessions.List
+		r.TodosOpen, r.TodosBlocked, firstBlocked = todoCounts(lists, r.Name, id, now)
+		allBlocked(&r, firstBlocked, now)
 		rows = append(rows, r)
 	}
 	loginRows(rows, convs, live)

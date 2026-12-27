@@ -63,8 +63,22 @@ func codexAskRequest(in codexHookInput) (hookRequest, bool) {
 	var ask struct {
 		Questions []question `json:"questions"`
 	}
+	// The hold keys choices and notes by wording. When wording repeats,
+	// number the whole set so no generated label can match another prompt.
+	seen := make(map[string]bool)
+	number := false
 	for _, q := range qs {
+		if seen[q.Question] {
+			number = true
+			break
+		}
+		seen[q.Question] = true
+	}
+	for i, q := range qs {
 		aq := question{Question: q.Question, Header: q.Header, Options: []option{}}
+		if number {
+			aq.Question = fmt.Sprintf("%d. %s", i+1, q.Question)
+		}
 		for _, o := range q.Options {
 			aq.Options = append(aq.Options, option{o.Label, o.Description})
 		}

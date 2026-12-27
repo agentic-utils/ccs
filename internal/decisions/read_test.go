@@ -409,3 +409,73 @@ func TestReadAfterDamage(t *testing.T) {
 		t.Fatalf("the damaged file wasn't kept: %v", kept)
 	}
 }
+
+func TestDistinctCodexDecisions(t *testing.T) {
+	for _, mode := range []string{"plan", "only second", "async reversed", "hook", "ambiguous", "repeated ID"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := fresh(t)
+			const id = "01a264de-0000-7000-8000-000000000001"
+			const at = "2026-03-02T10:00:00Z"
+			rec := func(typ string, p obj) string { return js(obj{"timestamp": at, "type": typ, "payload": p}) }
+			user := func(text string) string {
+				return rec("response_item", obj{"type": "message", "role": "user", "content": []obj{{"type": "input_text", "text": text}}})
+			}
+			path := filepath.Join(dir, "codex", "sessions", "2026", "03", "02", "rollout-2026-03-02T10-00-00-"+id+".jsonl")
+			ask := func(key string) obj {
+				if mode == "repeated ID" {
+					key = "dev"
+				}
+				return obj{"id": key, "header": key, "question": "Enable?", "options": []string{"Yes", "No"}}
+			}
+			tool := "request_user_input"
+			answers := obj{"dev": obj{"answers": []string{"Yes"}}}
+			if mode != "only second" {
+				answers["prod"] = obj{"answers": []string{"No"}}
+			}
+			var reply string
+			if mode == "ambiguous" {
+				tool = "request_user_input_async"
+				reply = user("<send_user_message_question_reply>" + js([]obj{
+					{"answer": "Yes", "question": "Enable?", "questionItemId": js([]any{tool, "pair"})},
+				}) + "</send_user_message_question_reply>")
+			} else if mode == "async reversed" {
+				tool = "request_user_input_async"
+				reply = user("<send_user_message_question_reply>" + js([]obj{
+					{"answer": "Yes", "question": "Enable?", "questionItemId": js([]any{tool, "pair", 1})},
+					{"answer": "No", "question": "Enable?", "questionItemId": js([]any{tool, "pair", 0})},
+				}) + "</send_user_message_question_reply>")
+			} else {
+				out := js(obj{"answers": answers})
+				if mode == "hook" {
+					out = "Tool call blocked by PreToolUse hook: " + transcript.AnsweredInCCS + "\nA2: Yes\nA1: No. Tool: request_user_input"
+				}
+				reply = rec("response_item", obj{"type": "function_call_output", "call_id": "pair", "output": out})
+			}
+			write(t, path, rec("session_meta", obj{"id": id, "cwd": "/test", "source": "cli"}), user("choose for both"),
+				rec("response_item", obj{"type": "function_call", "name": tool, "call_id": "pair", "arguments": js(obj{"questions": []obj{ask("prod"), ask("dev")}})}), reply)
+			read(t)
+			read(t)
+			if mode == "ambiguous" || mode == "repeated ID" {
+				if got := load(t); len(got) != 0 {
+					t.Errorf("attributed ambiguous answer: %+v", got)
+				}
+				return
+			}
+			got := map[string]string{}
+			for _, d := range load(t) {
+				for _, o := range d.Options {
+					if o.Chosen {
+						got[d.ID] = o.Label
+					}
+				}
+			}
+			want := map[string]string{NewID("codex", "pair", "1"): "Yes"}
+			if mode != "only second" {
+				want[NewID("codex", "pair", "0")] = "No"
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("choices by question: %v want %v", got, want)
+			}
+		})
+	}
+}

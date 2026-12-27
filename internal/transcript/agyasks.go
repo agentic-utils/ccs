@@ -118,7 +118,7 @@ func noteAnswerLines(a *Ask, text string) {
 				ans, notes = ans[:nm[0]], ans[nm[2]:nm[3]]
 			}
 		}
-		a.Answers = append(a.Answers, AskAnswer{Question: a.Questions[n-1].Question, Answer: CleanText(ans), Notes: CleanText(notes)})
+		a.Answers = append(a.Answers, AskAnswer{Number: n, Question: a.Questions[n-1].Question, Answer: CleanText(ans), Notes: CleanText(notes)})
 	}
 	if len(a.Answers) == 0 {
 		a.Result = CleanText(strings.TrimSpace(text))

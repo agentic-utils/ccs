@@ -36,13 +36,33 @@ func fromAsk(conv *transcript.Conversation, a transcript.Ask, around transcript.
 	if agent == "agy" { // its ids are steps, counted from 0 in each conversation
 		key = conv.SessionID + "/" + a.ID
 	}
-	answers := map[string]transcript.AskAnswer{}
+	// Two questions can have identical wording but different targets.
+	// Use a source-provided position and only fall back to unique text.
+	positions := map[string]int{}
+	for i, q := range a.Questions {
+		if _, ok := positions[q.Question]; ok {
+			positions[q.Question] = -1
+		} else {
+			positions[q.Question] = i
+		}
+	}
+	answers := map[int]transcript.AskAnswer{}
 	for _, x := range transcript.AnswersOf(a) {
-		answers[x.Question] = x
+		i := x.Number - 1
+		if x.Number == 0 {
+			var ok bool
+			i, ok = positions[x.Question]
+			if !ok {
+				continue
+			}
+		}
+		if i >= 0 && i < len(a.Questions) && x.Question == a.Questions[i].Question {
+			answers[i] = x
+		}
 	}
 	var out []Decision
 	for i, q := range a.Questions {
-		x, ok := answers[q.Question]
+		x, ok := answers[i]
 		if !ok || strings.TrimSpace(x.Answer) == "" && strings.TrimSpace(x.Notes) == "" {
 			continue // skipped
 		}

@@ -2,6 +2,7 @@ package transcript
 
 import (
 	"encoding/json"
+	"math"
 	"strings"
 )
 
@@ -177,10 +178,14 @@ func (ca codexAsks) noteOutput(conv *Conversation, callID, output, ts string) {
 		} `json:"answers"`
 	}
 	if json.Unmarshal([]byte(output), &out) == nil && len(out.Answers) > 0 {
+		ids := make(map[string]int)
+		for _, id := range ref.ids {
+			ids[id]++
+		}
 		for n, q := range a.Questions {
-			if n < len(ref.ids) {
+			if n < len(ref.ids) && ids[ref.ids[n]] == 1 {
 				if ans, ok := out.Answers[ref.ids[n]]; ok {
-					a.Answers = append(a.Answers, AskAnswer{Question: q.Question, Answer: CleanText(strings.Join(ans.Answers, ", "))})
+					a.Answers = append(a.Answers, AskAnswer{Number: n + 1, Question: q.Question, Answer: CleanText(strings.Join(ans.Answers, ", "))})
 				}
 			}
 		}
@@ -196,6 +201,7 @@ type CodexReply struct {
 	Question string `json:"question"`
 	ItemID   string `json:"questionItemId"`
 	CallID   string `json:"-"`
+	Number   int    `json:"-"`
 }
 
 // CodexReplies parses the panel message once for both live status and
@@ -212,6 +218,10 @@ func CodexReplies(text string) ([]CodexReply, bool) {
 		var item []json.RawMessage
 		if json.Unmarshal([]byte(r.ItemID), &item) == nil && len(item) >= 2 {
 			json.Unmarshal(item[1], &replies[i].CallID)
+			var index *int
+			if len(item) >= 3 && json.Unmarshal(item[2], &index) == nil && index != nil && *index >= 0 && *index < math.MaxInt {
+				replies[i].Number = *index + 1
+			}
 		}
 	}
 	return replies, true
@@ -223,26 +233,31 @@ func (ca codexAsks) noteReply(conv *Conversation, text, ts string) bool {
 	if !ok {
 		return false
 	}
-	byCall := map[string]*Ask{}
+	byCall := map[string]bool{}
 	for _, r := range replies {
 		callID := r.CallID
 		ref, ok := ca[callID]
 		if !ok {
 			continue
 		}
-		a := byCall[callID]
-		if a == nil {
+		if !byCall[callID] {
 			if conv.Asks[ref.i].Answered {
 				continue
 			}
-			a = answered(conv, ref.i, ts)
-			byCall[callID] = a
+			answered(conv, ref.i, ts)
+			byCall[callID] = true
 		}
+		// Answering another call can replace the Asks slice between replies.
+		a := &conv.Asks[ref.i]
 		q := r.Question
-		if q == "" && len(a.Questions) > 0 {
-			q = a.Questions[0].Question
+		if q == "" {
+			if r.Number > 0 && r.Number <= len(a.Questions) {
+				q = a.Questions[r.Number-1].Question
+			} else if len(a.Questions) == 1 {
+				q = a.Questions[0].Question
+			}
 		}
-		a.Answers = append(a.Answers, AskAnswer{Question: CleanText(q), Answer: CleanText(r.Answer)})
+		a.Answers = append(a.Answers, AskAnswer{Number: r.Number, Question: CleanText(q), Answer: CleanText(r.Answer)})
 	}
 	return true
 }

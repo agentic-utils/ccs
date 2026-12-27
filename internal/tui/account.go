@@ -488,12 +488,18 @@ func (m model) acctPopup() string {
 // account/allowance summary, and the match count, so a click can tell where
 // the account email is.
 func (m model) searchRowParts() (prefix, usage, count string) {
+	prefix, usage, count, _ = m.searchRowLayout()
+	return
+}
+
+func (m model) searchRowLayout() (prefix, usage, count string, offset int) {
 	count = fmt.Sprintf("(%d/%d)", len(m.filtered), len(m.items))
-	usage = m.agentSummary(m.width - 49 - len(count))
+	usage, offset = m.agentSummary(m.width - 49 - len(count))
 	if usage == "" && errors.Is(m.allowanceErr, errAllowanceLogin) {
 		usage = "open Claude to see usage"
 	}
 	if hint := m.filterHint(m.width - 2 - 2 - 40 - len(count) - 1 - 3); hint != "" {
+		offset = -1
 		usage = hint // in the account's place while a filter's value is typed
 	}
 	if room := m.width - 2 - 2 - 40 - len(count) - 2 - 3; lipgloss.Width(usage) > room { // the count stays whole
@@ -507,7 +513,7 @@ func (m model) searchRowParts() (prefix, usage, count string) {
 	if !m.searchHasKeys() {
 		search.Blur() // typing goes to a message box or a held menu; one cursor on screen
 	}
-	return "  " + search.View() + strings.Repeat(" ", max(pad, 1)), usage, count
+	return "  " + search.View() + strings.Repeat(" ", max(pad, 1)), usage, count, offset
 }
 
 // filterHint is the values a search filter takes while its value is being
@@ -548,15 +554,15 @@ func (m model) searchHasKeys() bool {
 // accountSpan is the screen columns [start, end) of the account email in the
 // search row, or ok=false when it isn't shown.
 func (m model) accountSpan() (start, end int, ok bool) {
-	if m.account == "" || m.prompting() || m.filterHint(m.width) != "" {
+	if m.account == "" || m.prompting() {
 		return 0, 0, false
 	}
-	prefix, usage, _ := m.searchRowParts()
-	if !strings.HasPrefix(usage, m.account) {
+	prefix, _, _, offset := m.searchRowLayout()
+	if offset < 0 {
 		return 0, 0, false
 	}
-	start = lipgloss.Width(prefix)
-	return start, start + min(lipgloss.Width(m.account), lipgloss.Width(usage)), true
+	start = lipgloss.Width(prefix) + offset
+	return start, start + lipgloss.Width(m.account), true
 }
 
 // resetLabel is a reset time as "ends 14:10" today or "ends Mon 09:00".

@@ -318,6 +318,9 @@ func (m model) webFocus() string {
 	}
 	fmt.Fprintf(h, "%q %t %t %t %t %t %t %t %t", sc.sel, sc.pane, sc.filtering, m.prDiffView, m.chordX, m.chordT, m.resizing, m.popupOpen(), m.needs != nil)
 	fmt.Fprintf(h, " editor %p %d", sc, sc.editRev)
+	if jobs := sc.jobs; jobs != nil {
+		fmt.Fprintf(h, " jobs %p %d", jobs, jobs.at)
+	}
 	if sc.filtering {
 		fmt.Fprintf(h, " filter %q %d", sc.filter.Value(), sc.filter.Position())
 	}

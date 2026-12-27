@@ -143,7 +143,7 @@ func TestCodexWrap(t *testing.T) {
 
 func TestReapCodexThroughFinalGuard(t *testing.T) {
 	for _, tc := range []struct{ mode, want string }{
-		{"damaged pin", "unreadable lists or marks"}, {"damaged todo", "unreadable lists or marks"}, {"late broken pin", "unreadable lists or marks"}, {"verified pin", "pinned"},
+		{"damaged pin", "unreadable lists or marks"}, {"damaged todo", "unreadable lists or marks"}, {"late broken pin", "unreadable lists or marks"}, {"queued PR", "queued Codex message"}, {"verified pin", "pinned"},
 		{"replacement parent", "unverified or ambiguous parent process"}, {"merged", ""}, {"user item", ""}, {"lost rollout", "unconfirmed"}, {"renamed blocked", "blocked todos"}, {"renamed open", "open todo"}, {"open", "PR claim"}, {"unknown", "PR claim"}, {"closed", "PR claim"}, {"copies", "ambiguous child"}, {"stale", "no newer"}, {"changed", "process identity changed"}, {"work", "thread claim"}, {"mismatch", "idle time differs"},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
@@ -288,6 +288,20 @@ func TestReapCodexThroughFinalGuard(t *testing.T) {
 			closeReapedCodex = func(name string, pid int, thread string, guard func() error) (string, error) {
 				if !sent || name != "sprout" || pid != 101 || thread != id {
 					t.Fatal("wrong close target or order")
+				}
+				if tc.mode == "queued PR" {
+					sessions.CodexQueue = func(thread, text string) error {
+						if thread != id || !strings.Contains(text, "merged") {
+							t.Fatal("wrong PR notice")
+						}
+						if err := checkInbox(id); err == nil {
+							t.Error("could pass final check even during queue command")
+						}
+						return nil
+					}
+					if err := github.SendPRNotice(github.PRClaim{Session: id, Thread: id, Name: name, Kind: "codex"}, "merged"); err != nil {
+						t.Fatal(err)
+					}
 				}
 				if tc.mode == "late broken pin" {
 					write(state.MarksPath, `{"pinned":["`+id+`",7]}`)

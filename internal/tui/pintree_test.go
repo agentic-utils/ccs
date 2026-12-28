@@ -65,8 +65,8 @@ func oneTree(t *testing.T, m model, what string) {
 }
 
 // Two old pins, closed for days under a sub-orchestrator that isn't running,
-// with closed children of their own: they stay in the orchestrator's tree,
-// folded away, and nothing is drawn after it.
+// with closed children of their own: they stay on show in the orchestrator's
+// tree, under their parent, while their unpinned children fold away.
 func TestClosedPinsStayInTheTree(t *testing.T) {
 	m := underOrchestrator(t)
 	day := 24 * time.Hour
@@ -75,9 +75,12 @@ func TestClosedPinsStayInTheTree(t *testing.T) {
 	m.marks.Pinned = []string{"birch-id", "atlas-id"}
 	m.refilter()
 	oneTree(t, m, "folded")
-	for _, name := range []string{"lead", "atlas", "birch", "atlas-kid"} {
+	if got := strings.Join(order(m), ","); !strings.Contains(got, " lead,  birch,  atlas") {
+		t.Errorf("the pins stay on show under their parent, in pin order: %s", got)
+	}
+	for _, name := range []string{"atlas-kid", "birch-kid"} {
 		if shownTitles(m)[name] {
-			t.Errorf("%s is closed, so it folds away: %v", name, order(m))
+			t.Errorf("%s is closed and not pinned, so it folds away: %v", name, order(m))
 		}
 	}
 	if v := strip2(m.View()); strings.Contains(v, "pinned") {
@@ -88,6 +91,14 @@ func TestClosedPinsStayInTheTree(t *testing.T) {
 	oneTree(t, m, "opened")
 	if got := strings.Join(order(m), ","); !strings.Contains(got, " lead,  birch,  atlas,   atlas-kid") {
 		t.Errorf("under their parent in pin order, their children with them: %s", got)
+	}
+	m.marks.Pinned, m.openClosed = nil, nil
+	m.refilter()
+	oneTree(t, m, "unpinned")
+	for _, name := range []string{"lead", "atlas", "birch"} {
+		if shownTitles(m)[name] {
+			t.Errorf("%s is no longer pinned, so it folds away: %v", name, order(m))
+		}
 	}
 }
 
@@ -189,13 +200,13 @@ func TestPinningUnderTheOrchestrator(t *testing.T) {
 		t.Errorf("unpinned: %s, note %q", kids(), m.noteMsg)
 	}
 	pin("now")
-	if !strings.Contains(m.noteMsg, "under the orchestrator") || m.filtered[1].conv.Title != "now" {
-		t.Errorf("one with no parent of its own: %v, note %q", order(m), m.noteMsg)
+	if !strings.Contains(m.noteMsg, "under the orchestrator") || m.filtered[1].conv.Title != "pin" || m.filtered[2].conv.Title != "now" {
+		t.Errorf("one with no parent of its own, after the closed pin before it: %v, note %q", order(m), m.noteMsg)
 	}
 }
 
-// A closed session pinned or unpinned keeps the selection, in a fold longer
-// than a page too, and the note says it still folds away.
+// A closed session pinned leaves its fold, unpinned goes back into it, and
+// keeps the selection either way, in a fold longer than a page too.
 func TestPinningAClosedSession(t *testing.T) {
 	m := underOrchestrator(t)
 	var convs []transcript.Conversation
@@ -209,9 +220,9 @@ func TestPinningAClosedSession(t *testing.T) {
 		t.Fatal("not selected")
 	}
 	m, _ = chord(m, "p")
-	m.foldShown = nil // the fold is back to its first page
+	m.foldShown, m.openClosed = nil, nil // the fold shut
 	m.sortList()
-	if m.selectedSession() != last+"-id" || !strings.Contains(m.noteMsg, "among the first closed ones under the orchestrator; it still folds away with them") {
+	if m.selectedSession() != last+"-id" || !strings.Contains(m.noteMsg, "ahead of those under the orchestrator that aren't pinned, and never folded away with the closed ones") {
 		t.Errorf("selected %s, note %q", m.selectedSession(), m.noteMsg)
 	}
 	m, _ = chord(m, "p") // past the first page again
@@ -223,7 +234,7 @@ func TestPinningAClosedSession(t *testing.T) {
 	// Just stopped, it's still among the running ones for a while.
 	selectTitle(&m, "cool")
 	m, _ = chord(m, "p")
-	if m.selectedSession() != "cool-id" || !strings.Contains(m.noteMsg, "until it folds away with the closed ones") {
+	if m.selectedSession() != "cool-id" || !strings.Contains(m.noteMsg, "never folded away with the closed ones") {
 		t.Errorf("selected %s, note %q", m.selectedSession(), m.noteMsg)
 	}
 }

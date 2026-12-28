@@ -1563,16 +1563,23 @@ func (m *model) nestFamilies() {
 		m.pinsFirst(parent, kids, at)
 	}
 	// A nested session, launched or spawned, is closed when nothing in its
-	// tree runs; it waits behind its parent's "N closed" line. A
-	// search shows everything where it is.
+	// tree runs; it waits behind its parent's "N closed" line. A pinned one
+	// never does, nor do the sessions above it. A search shows everything
+	// where it is.
 	closed := make([]bool, n)
 	if !m.searching() {
+		pinned := map[string]bool{}
+		if m.marks != nil {
+			for _, id := range m.marks.Pinned {
+				pinned[id] = true
+			}
+		}
 		alive := make([]int8, n) // 0 unknown, 1 alive, 2 not
 		var isAlive func(i, d int) bool
 		isAlive = func(i, d int) bool {
 			if alive[i] == 0 {
 				alive[i] = 2
-				if m.running(m.filtered[i].conv) {
+				if c := m.filtered[i].conv; m.running(c) || pinned[c.SessionID] {
 					alive[i] = 1
 				}
 				for _, k := range kids[i] {

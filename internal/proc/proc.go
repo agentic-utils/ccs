@@ -73,6 +73,7 @@ func runCommand(parent context.Context, dir string, timeout time.Duration, env [
 		// Logged as it starts too: a command that hangs (a pull on a stalled
 		// network) otherwise leaves no line until its deadline.
 		state.LogUpdate("$ %s %s\n  -> started, up to %s", name, strings.Join(args, " "), timeout)
+		PrepareUpdateExec()
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 		out, err = cmd.CombinedOutput()
 	} else {

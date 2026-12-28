@@ -29,8 +29,9 @@ func setup(t *testing.T) string {
 	state.SettingsPath = filepath.Join(dir, "settings.json")
 	state.Version = "1.2.3"
 	t.Setenv("CCS_NO_STATS", "")
+	NoBackground() // Flush is called by hand
 	mu.Lock()
-	buf, started, pruned = map[string]*Count{}, true, false // no background flusher in tests: Flush is called by hand
+	buf, pruned = map[string]*Count{}, false
 	mu.Unlock()
 	t.Cleanup(func() {
 		Flush()

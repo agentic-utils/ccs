@@ -24,6 +24,7 @@ import (
 	"github.com/agentic-utils/ccs/internal/selfupdate"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
+	"github.com/agentic-utils/ccs/internal/stats"
 	"github.com/agentic-utils/ccs/internal/testenv"
 	"github.com/agentic-utils/ccs/internal/transcript"
 	"github.com/agentic-utils/ccs/internal/usage"
@@ -59,6 +60,7 @@ func TestMain(m *testing.M) {
 	proc.MayRun = func(string) bool { return true }                   // never the machine's own processes
 	sessions.StartedUnder = func(int, time.Time) bool { return true } // an open Codex or agy call stays busy
 	os.Setenv("CCS_NO_STATS", "1")                                    // feature stats are tested in internal/stats; nothing else writes them
+	stats.NoBackground()
 	// ccs prs checks only the claims' pids (github.LiveAmong): through each test's LiveByPID stub.
 	github.LiveAmong = func([]int) map[int]github.PRClaim { return github.LiveByPID() }
 	github.Reachable = func() bool { return true }                                    // never the network

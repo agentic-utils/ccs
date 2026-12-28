@@ -29,6 +29,22 @@ jobs:
           # shellcheck disable=SC2086 # one argument each
           go test -race -v -cover -count=1 $packages
 
+  # The code and tests only macOS has (*_darwin.go), on the Go version that
+  # builds the releases: a newer Go can hide a fault they have. internal/tui
+  # has next to none of it and would take several times as long.
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/go
+      - name: Run every package's tests but internal/tui's
+        shell: bash # with pipefail
+        run: |
+          packages=$(go list ./... | grep -vx 'github.com/agentic-utils/ccs/internal/tui')
+          # shellcheck disable=SC2086 # one argument each
+          go test -race -v -count=1 $packages
+
   build:
     runs-on: ubuntu-latest
     steps:
@@ -44,12 +60,12 @@ jobs:
   # a skipped required check as passed, and fails unless every job above passed.
   test:
     if: always()
-    needs: [tui, others, build]
+    needs: [tui, others, mac, build]
     runs-on: ubuntu-latest
     steps:
       - name: Check that every part passed
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          echo "tui, others, build: $RESULTS"
-          [ "$RESULTS" = "success success success" ]
+          echo "tui, others, mac, build: $RESULTS"
+          [ "$RESULTS" = "success success success success" ]

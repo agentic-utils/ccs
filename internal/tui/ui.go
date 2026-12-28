@@ -479,6 +479,7 @@ type model struct {
 	hitSought     string                   // the session and search seekHit last scrolled for
 	prDiffView    bool                     // the screen's right pane shows the diff, not the conversation (Tab), kept while ccs runs
 	prPosting     string                   // the PR a review post is running on (prreview.go)
+	prTelling     string                   // the PR a message to its session is on its way about (prtell.go), "" for none
 	prPages       map[string]*prPageState  // each PR's page as read this run (prscreen.go)
 	prFiles       map[string]*prFilesState // each PR's files as read this run
 	board         []github.PRRow
@@ -2470,7 +2471,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// Complete on the UI goroutine, even on failure or an interrupted
 	// close. Any follow-up command claims its own place.
 	switch msg.(type) {
-	case launchDoneMsg, closeDoneMsg, graceDoneMsg, stopDoneMsg, cloudDismissedMsg, turnDoneMsg, heldDoneMsg:
+	case launchDoneMsg, closeDoneMsg, graceDoneMsg, stopDoneMsg, cloudDismissedMsg, turnDoneMsg, heldDoneMsg, prTellMsg:
 		m.sessionJobs = max(0, m.sessionJobs-1)
 	}
 	if n, cmd, ok := m.updateWeb(msg); ok {
@@ -2878,6 +2879,14 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case binReadMsg:
 		m.applyBinRead(msg)
+		return m, nil
+
+	case prTellDirMsg:
+		m.applyTellDir(msg)
+		return m, nil
+
+	case prTellMsg:
+		m.applyTell(msg)
 		return m, nil
 
 	case prReviewDoneMsg:
@@ -3403,6 +3412,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.finishSocketSend(msg)
 		m.checkDelivered(msg.id)
+		if msg.about != "" {
+			m.tellSent(msg)
+		}
 		return m, nil
 
 	case tea.KeyMsg:

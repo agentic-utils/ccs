@@ -39,8 +39,9 @@ type prReview struct {
 	box  textinput.Model
 	// Enter on an approval: y or n is awaited, the box waiting under it.
 	asking      bool
-	asComment   bool // asking to post a draft after the PR ended
-	commentOnly bool // opened with c on a finished PR, even if it reopens
+	asComment   bool    // asking to post a draft after the PR ended
+	commentOnly bool    // opened with c on a finished PR, even if it reopens
+	tell        *prTell // not a review: a message to the PR's session (prtell.go)
 }
 
 // The first draft is the one the editor opens. A converted verdict that
@@ -307,6 +308,9 @@ func (m model) prReviewKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if isChord(k) { // the box has the keyboard: no chord does anything, nor types its letter
 		return m, nil
 	}
+	if r.tell != nil {
+		return m.prTellKey(k, msg)
+	}
 	ended := m.endedDraft(r) != ""
 	if m.changedReview(r) {
 		// A queued yes must never publish a note or become part of it.
@@ -519,6 +523,9 @@ func (m model) prReviewBox(width int) []string {
 	}
 	r := m.prScr.review
 	inner := max(width-6, 10) // a column clear either side, the border and its padding
+	if r.tell != nil {
+		return reviewFrame(m.prTellBox(r, inner), inner)
+	}
 	send := "post it"
 	if r.post.Kind == github.ReviewApprove {
 		send = "approve"

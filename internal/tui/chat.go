@@ -49,6 +49,7 @@ type sendDoneMsg struct {
 	// keepDraft: the text wasn't typed in the box (a command's result, ^S), so
 	// a failure puts nothing back there.
 	keepDraft bool
+	about     string // the PR it was about, from the PR screen (prtell.go), "" for none
 }
 
 func (m model) selectedLive() bool {

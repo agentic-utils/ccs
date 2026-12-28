@@ -91,6 +91,7 @@ var Registry = []Info{
 	{"tui.pr_request_changes", "the PR screen: x, request changes on the PR on GitHub"},
 	{"tui.pr_comment", "the PR screen: c, comment on the PR's conversation on GitHub"},
 	{"tui.pr_line_comment", "the PR screen: c on a diff line, a review comment on that line"},
+	{"tui.pr_tell", "the PR screen: i, tell the PR's session what's wrong with it, reopening or starting one if none runs"},
 	{"tui.all_prs_owner", "^G or ^O then ^X S: select the PR's owning session"},
 	{"tui.pr_details", "^O then Enter or a click on a PR: show its details"},
 	{"tui.link_open", "open a link (from ^O or a click)"},

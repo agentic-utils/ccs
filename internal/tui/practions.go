@@ -787,6 +787,8 @@ func (m model) prActionBlocker() string {
 		return "a PR action running"
 	case m.prPosting != "":
 		return "a PR review being posted"
+	case m.prTelling != "":
+		return "a message about a PR being sent"
 	case m.prScr != nil && m.prScr.review != nil:
 		return "a PR review being edited"
 	}

@@ -167,6 +167,12 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 - `postReviewCmd` (stats `tui.pr_approve`/`pr_request_changes`/`pr_comment`/`pr_line_comment`) runs `postReview` (`github.PostReview`, stubbed in tests) off the UI goroutine
 - `applyPRReview` shows the outcome in `prActNote` (red on failure), logs kind and PR to the activity log (never the text) and reads the page again (`pageCmd` forced) so the post shows
 
+## Telling a PR's session: prtell.go
+
+- `prtell.go` - i on the PR screen (`prTellStart`): the review box with `prReview.tell` set (kind `tellOwner`, never posted to GitHub), so drafts, the web page's focus and the update restart treat it as a review's. `prTellKey` and `prTellBox` are its keys and rows. `tellText` fills it in, on one line, since the box holds one.
+- `tellTarget` is who gets it: `prOwnerSession`, running (`tellRunning`, `deliverTo`, as the message box sends), or closed with its folder still there (y/n, then `tellOpen` resumes it with the message as its brief), else a new session (`tellName`, y/n) in `checkoutOf`'s folder, looked for off the UI goroutine (`tellDirCmd`). Enter works the target out again and sends nothing when it isn't the one the box names. An owner the list doesn't hold yet is refused, never doubled.
+- An opened session claims the PR (`tellClaim`, `github.ClaimAs`). `m.prTelling` allows one at a time and holds an update's restart. The text stays in `m.prUnsent` until it has gone; the activity log never has it. Stats `tui.pr_tell`.
+
 The activity cursor uses the same movement keys as the diff cursor. Each rendered thread row points to its thread key. With the pane focused, `c` replies to the thread and `R` resolves or reopens it. The box keeps the GraphQL node ID across refreshes and resizes. GitHub's viewer permissions gate each operation. A successful state change puts the opposite operation on the undo stack. If a page read was already in flight, another read follows it.
 
 For a main comment or review with text, `selectedActivity` supplies the author, body and activity entry ID. The reply box shows the quote and mention separately from the editable draft. Enter joins them for a normal issue comment. Failed posts retain just the editable part, keyed by entry ID.

@@ -16,7 +16,7 @@ import (
 // check outside them is optional: the list still shows it (a failed
 // optional check often skipped the build or deploy after it), but triage
 // doesn't call the PR's session stalled on it (OpenPRsByOwner,
-// triageStatus).
+// status).
 
 // requiredTTL is how long one base branch's required checks are kept in a
 // process: rules change rarely, and every open PR on a base asks.
@@ -189,19 +189,63 @@ func (p *WatchedPR) onlyOptionalFailing() bool {
 	return p.Checks == "failing" && p.RequiredChecks != "" && p.RequiredChecks != "failing" && len(p.Optional) > 0
 }
 
-// triageStatus is status() for triage: when every failing check is
-// optional, the PR stands where its required checks put it (waiting on a
-// review, say), with the optional failures named after, so its session
-// isn't stalled on a check the base branch doesn't need.
-func (p *WatchedPR) triageStatus() (int, string) {
-	if !p.onlyOptionalFailing() {
-		return p.status()
+// optionalSep comes between where a PR stands and the failing checks its
+// base doesn't require, every one of them named.
+const optionalSep = "; optional checks failing: "
+
+// withOptional is a status with the optional checks failing named after it.
+// A draft's says only that it is one.
+func withOptional(why string, names []string) string {
+	if len(names) == 0 || why == "draft" {
+		return why
 	}
+	return why + optionalSep + strings.Join(names, ", ")
+}
+
+// StatusBase is a status without the optional failures named after it: what
+// decides where it sorts and what its keys do.
+func StatusBase(why string) string {
+	base, _, _ := strings.Cut(why, optionalSep)
+	return base
+}
+
+// requiredOnly is an open PR's record as its required checks alone leave
+// it, for status, when every failing check is optional.
+func (p *WatchedPR) requiredOnly() *WatchedPR {
 	c := *p
 	c.Checks = p.RequiredChecks
 	if c.Checks == "none" {
 		c.Checks = "success"
 	}
-	g, why := c.status()
-	return g, why + "; optional checks failing: " + strings.Join(p.Optional, ", ")
+	return &c
+}
+
+// OptionalFailing is every failing check of an open PR when its base
+// requires none of them: they don't change where it stands, so they are
+// named beside it. Nil when a required one fails too, or when which are
+// required isn't known: the status then names them all as failing.
+func (p PRInfo) OptionalFailing() []string {
+	if p.State != "OPEN" {
+		return nil
+	}
+	if w := p.Watched; w != nil {
+		if w.onlyOptionalFailing() {
+			return w.Optional
+		}
+		return nil
+	}
+	// GitHub would merge an UNSTABLE one, so nothing it requires failed.
+	if p.MergeState == "UNSTABLE" || len(p.Optional) == len(p.Failing) {
+		return p.Failing
+	}
+	return nil
+}
+
+// OptionalNote names those checks, "" with none.
+func (p PRInfo) OptionalNote() string {
+	names := p.OptionalFailing()
+	if len(names) == 0 {
+		return ""
+	}
+	return "optional failing: " + strings.Join(names, ", ")
 }

@@ -3095,9 +3095,15 @@ type PRsReport struct {
 	PRs     []PRRow   `json:"prs"`
 }
 
-// status is the PR's group and why, by the list's rules (prInfo.status): a
-// failed check, optional or not, needs you.
+// status is the PR's group and why, by the list's rules (PRInfo.Status): a
+// failed check its base requires needs you. When every failing one is
+// optional, the PR stands where its required checks put it, with the
+// optional failures named after.
 func (p *WatchedPR) status() (int, string) {
+	if p.onlyOptionalFailing() {
+		g, why := p.requiredOnly().status()
+		return g, withOptional(why, p.Optional)
+	}
 	switch {
 	case p.Draft:
 		return PRWaiting, "draft"
@@ -3466,6 +3472,9 @@ func appendBoardRows(rep *PRsReport, open map[string]*WatchedPR, claims ClaimsFi
 	for u, p := range open {
 		g, why := p.status()
 		row := PRRow{PR: u, Repo: p.Repo, Number: p.Number, Title: p.Title, Head: p.Head, NeedsReview: p.NeedsReview(), Group: groupNames[g], Status: why, OpenedBy: p.OpenedBy, Origin: p.Origin, BlockedBy: p.BlockedBy, WaitsOnClosed: p.ClosedAfter, CreatedAt: p.CreatedAt}
+		if p.onlyOptionalFailing() {
+			row.OptionalFailing = p.Optional
+		}
 		row.Info = watchedInfo(p)
 		row.Info.BlockedBy, row.Info.ClosedAfter = p.BlockedBy, p.ClosedAfter
 		row.Info.Read = cmp.Or(row.Info.Read, rep.Updated) // a shared fetch's record says no read time of its own
@@ -3517,7 +3526,7 @@ func OpenPRsByOwner() (map[string][]PRRow, bool) {
 		if deps.Depends[u] != nil {
 			c.BlockedBy, c.ClosedAfter = listBlocked(u, deps, st, false)
 		}
-		g, why := c.triageStatus()
+		g, why := c.status()
 		row := PRRow{PR: u, Repo: c.Repo, Number: c.Number, Title: c.Title, Head: c.Head, NeedsReview: c.NeedsReview(), Group: groupNames[g], Status: why, BlockedBy: c.BlockedBy, WaitsOnClosed: c.ClosedAfter}
 		if c.onlyOptionalFailing() {
 			row.OptionalFailing = c.Optional
@@ -3538,7 +3547,7 @@ func OpenPRsByOwner() (map[string][]PRRow, bool) {
 
 // SavedPRs is where each of urls stands by ccs watch's saved state alone,
 // with no network: an open PR's Group and Status by the list's rules
-// (status, a failed check of any kind needing you, its merge order applied
+// (status, optional failures named after it, its merge order applied
 // as ccs prs applies it offline), "draft" for a draft, "merged" or
 // "closed" for one that ended, and "unknown" for one the watcher doesn't
 // follow (another author's, or one it hasn't seen). ok is false with no
@@ -3562,6 +3571,9 @@ func SavedPRs(urls []string) (rows []PRRow, ok bool) {
 				}
 				g, why := c.status()
 				row.Group, row.Status, row.BlockedBy = groupNames[g], why, c.BlockedBy
+				if c.onlyOptionalFailing() {
+					row.OptionalFailing = c.Optional
+				}
 				if c.Draft { // counted apart from waiting, as the list counts it
 					row.Group = "draft"
 				}
@@ -4155,7 +4167,11 @@ type PRInfo struct {
 	Checks     string            // the head commit's check rollup: SUCCESS, FAILURE, ERROR, PENDING, EXPECTED or ""
 	JobURLs    map[string]string `json:",omitempty"`
 	Failing    []string          // the names of its failing checks, first seen first
-	Unresolved int               // its unresolved review threads (of the first 100)
+	// Optional: those of Failing its base doesn't require. Empty when that
+	// isn't known. RequiredPending: a check it does require hasn't finished.
+	Optional        []string `json:",omitempty"`
+	RequiredPending bool     `json:",omitempty"`
+	Unresolved      int      // its unresolved review threads (of the first 100)
 	// Unanswered: those of Unresolved whose last comment isn't the
 	// operator's (answeredBy, operatorLogins): they need you; the rest wait
 	// on the reviewer to resolve them.
@@ -4272,7 +4288,7 @@ func OrderRank(g int, why string) int {
 	case PRFix:
 		return 1
 	case PRWaiting:
-		switch why {
+		switch StatusBase(why) {
 		case "review required", StaleApproval:
 			return 2
 		case "draft":
@@ -4320,6 +4336,17 @@ func (p PRInfo) Status() (int, string) {
 		w := *p.Watched
 		w.BlockedBy, w.ClosedAfter = p.BlockedBy, p.ClosedAfter
 		return w.status()
+	case len(p.OptionalFailing()) > 0: // where the checks it needs leave it
+		c := p
+		c.Failing, c.Optional = nil, nil
+		switch {
+		case p.RequiredPending:
+			c.Checks = "PENDING"
+		case p.Checks == "FAILURE" || p.Checks == "ERROR":
+			c.Checks = "SUCCESS"
+		}
+		g, why := c.Status()
+		return g, withOptional(why, p.OptionalFailing())
 	case p.Draft:
 		return PRWaiting, "draft"
 	case p.QueueStuck:
@@ -4328,9 +4355,6 @@ func (p PRInfo) Status() (int, string) {
 		return PRWaiting, QueuedToMerge
 	case p.MergeState == "DIRTY":
 		return PRFix, "conflicts"
-	case p.MergeState == "UNSTABLE" && len(p.Failing) > 0:
-		// Mergeable, but a failed check often skips what follows it (build, deploy).
-		return PRFix, "optional checks failing" + p.failingNames()
 	case p.Checks == "FAILURE" || p.Checks == "ERROR":
 		return PRFix, "checks failing" + p.failingNames()
 	case p.Unanswered > 0: // a reviewer waits on your reply
@@ -4390,6 +4414,7 @@ func (p PRInfo) ByHand() PRInfo {
 // Status's own words, so the two never disagree.
 func (p PRInfo) ShortStatus() string {
 	_, why := p.Status()
+	why = StatusBase(why) // the optional failures have a place of their own (OptionalNote)
 	failing, unresolved, unanswered := p.Failing, p.Unresolved, p.Unanswered
 	if w := p.Watched; w != nil && !p.Final() {
 		failing, unanswered = w.Failing, len(w.Unanswered)
@@ -4409,8 +4434,6 @@ func (p PRInfo) ShortStatus() string {
 			return failing[0] + " failing"
 		}
 		return "1 check failing"
-	case is("optional checks failing"):
-		return fmt.Sprintf("%d optional failing", len(failing))
 	case strings.HasSuffix(why, " unanswered"):
 		return threadsText(unanswered, unanswered)
 	case strings.HasSuffix(why, " answered"), strings.HasSuffix(why, ", answered"):
@@ -4568,7 +4591,7 @@ func queryPRs(gh string, urls []string, comments bool) (map[string]PRInfo, error
 	q.WriteString("query{viewer{login} ")
 	for i, u := range urls {
 		p := transcript.PRURL.FindStringSubmatch(u) // validated when parsed; owner and repo are [A-Za-z0-9_.-]
-		fmt.Fprintf(&q, `p%d:repository(owner:%q,name:%q){pullRequest(number:%s){number title state isDraft %s reviewDecision headRefOid headRefName baseRefName createdAt updatedAt autoMergeRequest{mergeMethod} latestOpinionatedReviews(first:30){nodes{state author{login} commit{oid}}} reviewThreads(first:100){totalCount nodes{%s}} commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:50){nodes{...on CheckRun{name conclusion startedAt detailsUrl} ...on StatusContext{context state targetUrl}}}}}}}}}`, i, p[1], p[2], p[3], queueFields, threadNode)
+		fmt.Fprintf(&q, `p%d:repository(owner:%q,name:%q){pullRequest(number:%s){number title state isDraft %s reviewDecision headRefOid headRefName baseRefName createdAt updatedAt autoMergeRequest{mergeMethod} latestOpinionatedReviews(first:30){nodes{state author{login} commit{oid}}} reviewThreads(first:100){totalCount nodes{%s}} commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:50){nodes{...on CheckRun{name conclusion startedAt detailsUrl isRequired(pullRequestNumber:%s)} ...on StatusContext{context state targetUrl isRequired(pullRequestNumber:%s)}}}}}}}}}`, i, p[1], p[2], p[3], queueFields, threadNode, p[3], p[3])
 	}
 	q.WriteString("}")
 	if until, ok := limitedUntil("graphql", time.Now()); ok { // the shared backoff (ghCall)
@@ -4633,6 +4656,7 @@ func queryPRs(gh string, urls []string, comments bool) (map[string]PRInfo, error
 										DetailsURL, TargetURL       string
 										Name, Conclusion, StartedAt string // a check run
 										Context, State              string // a commit status
+										IsRequired                  *bool  // by the PR's base
 									}
 								}
 							}
@@ -4713,19 +4737,30 @@ func queryPRs(gh string, urls []string, comments bool) (map[string]PRInfo, error
 			}
 			replaced := supersededCancels(names, concl, started)
 			waiting := false
+			needed := map[string]bool{} // failing names not known to be optional
 			for i, c := range nodes {
 				if replaced[i] {
 					continue
 				}
-				waiting = waiting || (c.Context == "" && c.Conclusion == "") || c.State == "PENDING" || c.State == "EXPECTED"
+				running := c.Context == "" && c.Conclusion == "" || c.State == "PENDING" || c.State == "EXPECTED"
+				waiting = waiting || running
+				info.RequiredPending = info.RequiredPending || running && c.IsRequired != nil && *c.IsRequired
 				// Names and titles come from GitHub: cleaned as they arrive.
 				name, failed := transcript.CleanText(c.Name), failedCheck[c.Conclusion]
 				if c.Context != "" { // a commit status rather than a check run
 					name, failed = transcript.CleanText(c.Context), c.State == "FAILURE" || c.State == "ERROR"
 				}
+				needed[name] = needed[name] || failed && (c.IsRequired == nil || *c.IsRequired)
 				if failed && name != "" && !slices.Contains(info.Failing, name) {
 					keepJob(&info.JobURLs, name, c.DetailsURL, c.TargetURL)
 					info.Failing = append(info.Failing, name)
+				}
+			}
+			if len(nodes) < 50 { // every check read, so no required failure is unseen
+				for _, name := range info.Failing {
+					if !needed[name] {
+						info.Optional = append(info.Optional, name)
+					}
 				}
 			}
 			// GitHub's rollup fails on a replaced cancellation too: when that

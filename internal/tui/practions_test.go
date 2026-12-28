@@ -136,6 +136,35 @@ func TestPRMergeBeforeItsPrerequisiteAsks(t *testing.T) {
 	}
 }
 
+// Failing checks the base doesn't require leave a PR ready, but merging it
+// asks first, naming every one, and its page names them too.
+func TestPRMergeNamesOptionalFailures(t *testing.T) {
+	ran := stubPRAct(t, "MERGED", nil)
+	m := hubModel(t)
+	names := []string{"DeepSource: Python", "DeepSource: Test coverage", "preview deploy"}
+	m.prs[hubPR] = github.PRInfo{State: "OPEN", MergeState: "UNSTABLE", Head: "abc123", Checks: "FAILURE", Failing: names, Optional: names, Title: "made-up change"}
+	m = openPop(m)
+	page := m.pageParts(100)
+	shown := strip2(strings.Join(append(page.title, page.facts...), "\n"))
+	for _, n := range names {
+		if !strings.Contains(shown, "optional failing "+n) {
+			t.Errorf("the page names %q:\n%s", n, shown)
+		}
+	}
+	if !strings.Contains(shown, "ready to merge") {
+		t.Errorf("and says where it stands:\n%s", shown)
+	}
+	m, cmd := chord(m, "m")
+	if cmd != nil || m.prAsk == nil || m.prAsk.act != github.ActMerge || m.prAsk.red || !strings.Contains(m.prAsk.text, "Optional checks failing: "+strings.Join(names, ", ")) {
+		t.Fatalf("asks first, naming them: %+v", m.prAsk)
+	}
+	m, cmd = yes(m)
+	runCmd(t, m, cmd)
+	if len(*ran) != 1 || (*ran)[0] != github.ActMerge {
+		t.Errorf("y merges: %v", *ran)
+	}
+}
+
 // Conflicts: no merge gets past them, admin or not.
 func TestPRMergeRefusesConflicts(t *testing.T) {
 	ran := stubPRAct(t, "MERGED", nil)

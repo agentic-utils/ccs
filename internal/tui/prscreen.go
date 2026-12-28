@@ -1766,7 +1766,7 @@ func (m model) prScreenShortcuts() [][2]string {
 		}
 	} else if u != "" && merge != "" {
 		switch {
-		case merge == "admin merge" || len(m.prs[u].BlockedBy) > 0:
+		case merge == "admin merge" || len(m.prs[u].BlockedBy) > 0 || merge == "merge" && len(m.prs[u].OptionalFailing()) > 0:
 			add("^X M", merge+" "+pr+" (asks first)")
 		case merge == "auto-merge":
 			add("^X M", "enable auto-merge immediately for "+pr+" if allowed")

@@ -222,14 +222,15 @@ func prKeys(p github.PRInfo) (merge, draft, closing string) {
 
 // mergeKind is what ^X M does to the open, non-draft PR p, judged as if
 // nothing it waits on (ccs depends) held it, and why: "merge" when GitHub
-// calls it ready (or mergeable with only optional checks failing),
+// calls it ready (with only optional checks failing too, which it names),
 // "auto-merge" while it waits on its checks or on GitHub, "admin merge"
 // when branch protection holds it back, "" with conflicts or in a merge
 // queue, which no merge gets past. One the queue dropped can be tried again.
 func mergeKind(p github.PRInfo) (kind, why string) {
 	g, why := p.ByHand().Status()
+	why = github.StatusBase(why)
 	switch {
-	case g == github.PRReady, strings.HasPrefix(why, "optional checks failing"), strings.HasPrefix(why, github.LeftQueue):
+	case g == github.PRReady, strings.HasPrefix(why, github.LeftQueue):
 		return "merge", why
 	case why == "conflicts", why == github.QueuedToMerge, why == github.QueueStuck:
 		return "", why
@@ -611,11 +612,14 @@ func (m model) prActKeyWith(key string, merges *github.RepoMerges, unknown bool)
 	if len(p.BlockedBy) > 0 {
 		waits = " It must merge after " + prNames(p.BlockedBy) + " (ccs depends)."
 	}
+	if names := p.OptionalFailing(); len(names) > 0 { // never merged without being told which
+		waits = " Optional checks failing: " + transcript.CleanText(strings.Join(names, ", ")) + "." + waits
+	}
 	switch key {
 	case "merge":
 		_, held := mergeKind(p)
 		switch merge {
-		case "merge": // GitHub allows it: no question, unless ccs depends says it waits
+		case "merge": // GitHub allows it: no question, unless optional checks fail or ccs depends says it waits
 			text := ""
 			if waits != "" {
 				text = "Merge " + name + " with a merge commit?" + waits

@@ -196,7 +196,11 @@ func (m model) prLine(u string) string {
 	p := m.prs[u]
 	why := m.prShort(u, p)
 	glyph, colour := prLook(p)
-	return "\033[" + colour + "m" + glyph + "\033[0m " + hyperlink(u, github.PRName(u)) + " " + github.ShortTitle(p) + " \033[" + colour + "m· " + why + "\033[0m"
+	note := p.OptionalNote()
+	if note != "" {
+		note = "\033[90m · " + note + "\033[0m"
+	}
+	return "\033[" + colour + "m" + glyph + "\033[0m " + hyperlink(u, github.PRName(u)) + " " + github.ShortTitle(p) + " \033[" + colour + "m· " + why + "\033[0m" + note
 }
 
 // prLinks is conv's PRs for the ^O popup, in the order the header lists them.

@@ -19,8 +19,8 @@ func TestUnstableSaysWhyNotClean(t *testing.T) {
 		want  string
 	}{
 		{PRInfo{State: "OPEN", MergeState: "UNSTABLE", Checks: "PENDING"}, PRReady, "ready to merge · optional checks running"},
-		// mergeable, but a failed check needs looking at, whether required or not
-		{PRInfo{State: "OPEN", MergeState: "UNSTABLE", Checks: "FAILURE", Failing: []string{"lint"}}, PRFix, "optional checks failing: lint"},
+		// GitHub would merge it: ready, naming every failed check
+		{PRInfo{State: "OPEN", MergeState: "UNSTABLE", Checks: "FAILURE", Failing: []string{"lint", "docs", "e2e", "size"}}, PRReady, "ready to merge; optional checks failing: lint, docs, e2e, size"},
 		{PRInfo{State: "OPEN", MergeState: "UNSTABLE", Checks: "SUCCESS"}, PRReady, "ready to merge"},
 	} {
 		if g, why := c.p.Status(); g != c.group || why != c.want {

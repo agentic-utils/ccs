@@ -495,6 +495,9 @@ func (m model) batchText(b *prBatch, width int) (title string, lines, keys []str
 			lead := fmt.Sprintf("%*d. ", len(strconv.Itoa(len(b.plan.PRs))), i+1)
 			entry(lead, "\033[1m", text)
 			entry(strings.Repeat(" ", len(lead)), "", github.ShortTitle(github.PRInfo{Title: p.Title}))
+			if len(p.Optional) > 0 {
+				entry(strings.Repeat(" ", len(lead)), "\033[33m", "optional checks failing: "+strings.Join(p.Optional, ", "))
+			}
 		}
 		left()
 		return "Merge " + prs(len(b.plan.PRs)) + ", each with a merge commit?", lines, []string{"y", "merge them", "n/" + keyEsc, "cancel"}

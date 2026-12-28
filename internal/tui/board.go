@@ -184,6 +184,9 @@ func (m model) boardLines(r github.PRRow, section string, now time.Time, width i
 	if section != needsHeads[needsStuck] || owner != "unowned" {
 		parts = append(parts, owner)
 	}
+	if note := p.OptionalNote(); note != "" { // last, as the pane beside names them all
+		parts = append(parts, note)
+	}
 	rest := strings.Join(parts, " · ")
 	mark, name, title := "\033["+colour+"m"+glyph+"\033[39m ", github.PRName(r.PR), github.ShortTitle(p)
 	first := github.StackedPR(mark, name, title, rest, width)[0]

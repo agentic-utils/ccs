@@ -85,12 +85,9 @@ func TestOptionalFailingCheckLeavesThePRWaitingForTriage(t *testing.T) {
 	if p.Threads == nil {
 		t.Error("its review threads are counted, as for a green PR")
 	}
-	if g, why := p.status(); g != PRFix {
-		t.Errorf("the list still shows a failed check: %d %s", g, why)
-	}
-	g2, why := p.triageStatus()
+	g2, why := p.status()
 	if g2 != PRWaiting || !strings.HasPrefix(why, "review required") || !strings.Contains(why, "optional checks failing: DeepSource: Coverage") {
-		t.Errorf("triage sees it waiting on review: %d %q", g2, why)
+		t.Errorf("it waits on review, the failure named: %d %q", g2, why)
 	}
 	if txt := nudgeText(p, []string{"checks"}); !strings.Contains(txt, "optional checks failing (staging requires none of them)") {
 		t.Errorf("the nudge says the checks are optional: %s", txt)
@@ -98,13 +95,13 @@ func TestOptionalFailingCheckLeavesThePRWaitingForTriage(t *testing.T) {
 
 	stubRequired(t, []string{"test", "DeepSource: Coverage"}, nil)
 	p, _ = PRDetails(WatchedPR{URL: "https://github.com/o/r/pull/1", Repo: "o/r", Number: 1})
-	if g, _ := p.triageStatus(); g != PRFix || len(p.Optional) != 0 {
+	if g, _ := p.status(); g != PRFix || len(p.Optional) != 0 {
 		t.Errorf("a required check failing still needs you: %d %+v", g, p)
 	}
 
 	stubRequired(t, nil, errors.New("403"))
 	p, _ = PRDetails(WatchedPR{URL: "https://github.com/o/r/pull/1", Repo: "o/r", Number: 1})
-	if g, _ := p.triageStatus(); g != PRFix || p.RequiredChecks != "" {
+	if g, _ := p.status(); g != PRFix || p.RequiredChecks != "" {
 		t.Errorf("required checks unknown: every failure counts, as before: %d %+v", g, p)
 	}
 }

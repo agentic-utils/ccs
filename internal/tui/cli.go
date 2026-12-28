@@ -19,6 +19,7 @@ import (
 
 	"github.com/agentic-utils/ccs/internal/github"
 	"github.com/agentic-utils/ccs/internal/mcp"
+	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/profiling"
 	"github.com/agentic-utils/ccs/internal/selfupdate"
 	"github.com/agentic-utils/ccs/internal/sessions"
@@ -917,6 +918,7 @@ func Main(v string) {
 			}
 			env = append(env, updatedEnv+"="+from)
 		}
+		proc.PrepareUpdateExec()
 		err := syscall.Exec(final.restart, append([]string{"ccs"}, os.Args[1:]...), env)
 		fmt.Fprintf(os.Stderr, "Updated; run ccs again (%v)\n", err)
 		os.Exit(1)

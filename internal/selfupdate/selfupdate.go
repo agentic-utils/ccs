@@ -600,7 +600,7 @@ func preseedBrewCache(brew string) {
 func formulaDownload(brew string) (url, sum string, err error) {
 	out, err := proc.RunCommand(30*time.Second, []string{"HOMEBREW_NO_AUTO_UPDATE=1"}, true, brew, "info", "--json=v2", "agentic-utils/tap/ccs")
 	if err != nil {
-		return "", "", err
+		return "", "", brewFailure("info", out, err)
 	}
 	var info struct {
 		Formulae []struct {

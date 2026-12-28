@@ -233,6 +233,10 @@ func mergeKind(p github.PRInfo) (kind, why string) {
 		return "merge", why
 	case why == "conflicts", why == github.QueuedToMerge, why == github.QueueStuck:
 		return "", why
+	// Answering every thread leaves it to the reviewer to resolve. GitHub
+	// can still require those resolutions before allowing a normal merge.
+	case strings.HasSuffix(why, "answered") && (p.MergeState == "BLOCKED" || p.Watched != nil && p.Watched.MergeState == "BLOCKED"):
+		return "admin merge", why
 	case g == github.PRFix, why == "review required", why == github.StaleApproval, why == "blocked":
 		return "admin merge", why
 	}

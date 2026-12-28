@@ -206,3 +206,19 @@ func TestPRsNow(t *testing.T) {
 		t.Errorf("got %v in %d calls, want %v", got, calls, want)
 	}
 }
+
+func TestWatchApprovedUnblockedWithoutUpdate(t *testing.T) {
+	g := watchWorld(t)
+	pr := &fakePR{repo: "o/a", number: 1, state: "open", head: "h1", mergeable: "blocked", reviews: [][2]string{{"rev", "APPROVED"}}, updatedAt: "2026-11-03T08:00:00Z"}
+	green(pr)
+	g.prs = []*fakePR{pr}
+	now := time.Date(2026, 11, 3, 9, 0, 0, 0, time.UTC)
+	ready := "ready " + pr.url()
+	if got := passEvents(t, now); slices.Contains(got, ready) {
+		t.Errorf("blocked: %v", got)
+	}
+	pr.mergeable = "clean"
+	if got := passEvents(t, now.Add(time.Minute)); !slices.Contains(got, ready) {
+		t.Errorf("unblocked: %v", got)
+	}
+}

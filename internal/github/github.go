@@ -187,8 +187,8 @@ func (p *WatchedPR) threadsAnswered() bool { return p.Threads != nil && len(p.Un
 // checks green, no unresolved thread, not a draft, waiting for no other PR
 // to merge first, and neither in a merge queue nor dropped from one.
 func (p *WatchedPR) ready() bool {
-	return p.State == "open" && !p.Draft && p.Checks == "success" && p.threadsClear() && len(p.BlockedBy) == 0 &&
-		!p.Queued && !p.AutoMerge && p.Dequeued == "" && (p.Review == "approved" || p.Review == ReviewNotRequired && p.mergeable())
+	group, _ := p.status()
+	return p.State == "open" && p.Checks == "success" && p.threadsClear() && group == PRReady
 }
 
 // NeedsReview: green, or only optional checks failing (reviewChecks), no
@@ -3105,7 +3105,7 @@ func (p *WatchedPR) status() (int, string) {
 		return PRFix, QueueStuck
 	case p.Queued:
 		return PRWaiting, QueuedToMerge
-	case p.Conflicts:
+	case p.Conflicts || p.MergeState == "DIRTY":
 		return PRFix, "conflicts"
 	case p.Checks == "failing":
 		return PRFix, "checks failing: " + strings.Join(p.Failing, ", ")
@@ -3127,6 +3127,10 @@ func (p *WatchedPR) status() (int, string) {
 		return PRWaiting, threadsText(*p.Threads, 0)
 	case p.Dequeued != "":
 		return PRFix, LeftQueue + ": " + p.Dequeued
+	case p.MergeState == "BEHIND":
+		return PRFix, "behind its base"
+	case p.MergeState == "BLOCKED" && (p.Review == "approved" || p.Review == ReviewNotRequired):
+		return PRWaiting, "blocked"
 	case p.AutoMerge && (p.Review == "approved" || p.Review == ReviewNotRequired && p.mergeable()):
 		return PRWaiting, SetToAutoMerge
 	case p.Review == "approved", p.Review == ReviewNotRequired && p.mergeable():
@@ -3134,14 +3138,6 @@ func (p *WatchedPR) status() (int, string) {
 	case len(p.StaleBy) > 0:
 		return PRWaiting, StaleApproval
 	case p.Review == ReviewNotRequired: // nobody has to review it, but GitHub won't merge it: say why, as PRInfo.Status does
-		switch p.MergeState {
-		case "DIRTY":
-			return PRFix, "conflicts"
-		case "BEHIND":
-			return PRFix, "behind its base"
-		case "BLOCKED":
-			return PRWaiting, "blocked"
-		}
 		return PRWaiting, "github is checking it"
 	}
 	return PRWaiting, "review required"

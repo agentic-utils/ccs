@@ -398,9 +398,13 @@ func LockPRWatch() (*os.File, error) {
 		return nil, err
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			f.Close()
+			return nil, err
+		}
 		b, _ := os.ReadFile(path)
 		f.Close()
-		return nil, fmt.Errorf("ccs watch is already running (pid %s)", strings.TrimSpace(string(b)))
+		return nil, fmt.Errorf("%w (pid %s)", errWatchBusy, strings.TrimSpace(string(b)))
 	}
 	f.Truncate(0)
 	f.WriteAt([]byte(strconv.Itoa(os.Getpid())+"\n"), 0)

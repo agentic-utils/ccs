@@ -52,7 +52,16 @@ func TestOnceIn(t *testing.T) {
 // so launchd (which restarts only after a failure) leaves it stopped rather
 // than retrying beside that watcher; anywhere else it's an error.
 func TestWatchLockRefused(t *testing.T) {
-	err := errors.New("ccs watch is already running (pid 7)")
+	lock, err := LockPRWatch()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	second, err := LockPRWatch()
+	if err == nil {
+		second.Close()
+		t.Fatal("second lock succeeded")
+	}
 	t.Setenv(WatchAgentEnv, "")
 	if code := watchLockRefused(err); code != 1 {
 		t.Errorf("by hand: %d", code)

@@ -25,8 +25,11 @@ import (
 	"time"
 
 	"github.com/agentic-utils/ccs/internal/github"
+	"github.com/agentic-utils/ccs/internal/profiling"
 	"github.com/agentic-utils/ccs/internal/state"
 )
+
+var watchInfo = profiling.Info
 
 // WatchLabel is the launchd label of ccs watch's agent.
 const WatchLabel = "io.github.agentic-utils.ccs-watch"
@@ -104,6 +107,14 @@ func watchStatusText(st ServiceStatus, pid int) string {
 	}
 	if byHand {
 		msg += fmt.Sprintf("\na ccs watch runs outside the agent (pid %d)", pid)
+	}
+	if pid == 0 && st.Running {
+		pid = st.PID
+	}
+	if pid > 0 {
+		if target, err := watchInfo(pid); err == nil && target.PID == pid && target.Role == "watch" && target.Version != "" && state.Version != "" && target.Version != state.Version {
+			msg += fmt.Sprintf("\nwatcher %d runs %s, this ccs runs %s", pid, target.Version, state.Version)
+		}
 	}
 	return msg
 }

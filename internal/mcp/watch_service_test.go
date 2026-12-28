@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/agentic-utils/ccs/internal/github"
+	"github.com/agentic-utils/ccs/internal/profiling"
+	"github.com/agentic-utils/ccs/internal/state"
 )
 
 // stubWatchPID says which ccs watch holds the lock (0 none).
@@ -293,5 +295,28 @@ func TestWatchStopDoesNotWaitForAnotherWatcher(t *testing.T) {
 	}
 	if watchRetired(pid, 0) {
 		t.Error("claimed watcher stopped before it exited")
+	}
+}
+
+func TestWatchStatusVersion(t *testing.T) {
+	old, v := watchInfo, state.Version
+	defer func() { watchInfo, state.Version = old, v }()
+	state.Version = "0.364.32"
+	target := profiling.Target{PID: 42, Role: "watch", Version: "0.362.3"}
+	watchInfo = func(pid int) (profiling.Target, error) {
+		if pid != 42 {
+			t.Fatalf("pid %d", pid)
+		}
+		return target, nil
+	}
+	st := ServiceStatus{Installed: true, Running: true, PID: 42}
+	for _, pid := range []int{0, 42} {
+		if msg := watchStatusText(st, pid); !strings.Contains(msg, "0.362.3") || !strings.Contains(msg, state.Version) {
+			t.Fatal(msg)
+		}
+	}
+	target.Role = "serve"
+	if strings.Contains(watchStatusText(st, 42), target.Version) {
+		t.Fatal("wrong role")
 	}
 }

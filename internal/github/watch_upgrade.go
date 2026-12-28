@@ -4,12 +4,19 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/state"
 )
+
+// InstallationPath returns the matching launch alias or executable.
+func InstallationPath() string {
+	exe, _ := os.Executable()
+	return watchBinaryPath(exe, os.Args[0])
+}
 
 // Keep the launch symlink (Homebrew can repoint it while the old Cellar
 // file still exists). Only follow a PATH entry that matches this process.
@@ -24,7 +31,10 @@ func watchBinaryPath(executable, invocation string) string {
 			continue
 		}
 		if info, err := os.Stat(path); err == nil && os.SameFile(initial, info) {
-			return path
+			abs, err := filepath.Abs(path)
+			if err == nil && abs != executable {
+				return abs
+			}
 		}
 	}
 	return executable
@@ -72,8 +82,7 @@ var watchBinaryVersion = func(path string) (string, error) {
 // watchUpgrade is RunWatch's check before each full pass: whether to exit
 // for the new version now. Stubbed in tests.
 var watchUpgrade = func() func(now time.Time) bool {
-	executable, _ := os.Executable()
-	return watchRestartDue(watchBinaryPath(executable, os.Args[0]))
+	return watchRestartDue(InstallationPath())
 }
 
 // watchRestartDue watches the binary at path. A ccs watch run by hand is

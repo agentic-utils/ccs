@@ -29,6 +29,9 @@ func TestWatchReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir)
+	if got := watchBinaryPath(old, old); got != link {
+		t.Errorf("direct invocation lost link: %s", got)
+	}
 	path := watchBinaryPath(old, "ccs")
 	if path != link {
 		t.Fatalf("lost launch link: %s", path)

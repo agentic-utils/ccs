@@ -188,3 +188,21 @@ func TestWatchExitsForTheNewVersionBetweenPasses(t *testing.T) {
 	}
 	lock.Close()
 }
+
+func TestAgentStorageFailure(t *testing.T) {
+	t.Setenv(WatchAgentEnv, "1")
+	old := state.SettingsPath
+	defer func() { state.SettingsPath = old }()
+	state.SettingsPath = filepath.Join(t.TempDir(), "settings.json")
+	if err := os.Mkdir(prWatchLockPath(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	f, err := LockPRWatch()
+	if err == nil {
+		f.Close()
+		t.Fatal("locked directory")
+	}
+	if watchLockRefused(err) == 0 {
+		t.Fatal("storage failure stops launchd retries")
+	}
+}

@@ -1,6 +1,7 @@
 package github
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -60,13 +61,15 @@ func OnceIn(args []string) bool {
 // `ccs watch install`'s launchd agent runs.
 const WatchAgentEnv = "CCS_WATCH_AGENT"
 
+var errWatchBusy = errors.New("ccs watch is already running")
+
 // watchLockRefused is ccs watch's exit when another holds its lock. In a
 // terminal or a session that's an error (exit 1). Under the launchd agent it
 // exits 0, so launchd (which restarts it only after a failure) leaves it
 // stopped rather than retrying every 30 seconds beside the watcher already
 // running; the log and `ccs watch status` say why.
 func watchLockRefused(err error) int {
-	if os.Getenv(WatchAgentEnv) == "1" {
+	if errors.Is(err, errWatchBusy) && os.Getenv(WatchAgentEnv) == "1" {
 		fmt.Fprintf(os.Stderr, "%v: the agent stops here and won't run beside it; stop that one, then ccs watch start\n", err)
 		state.LogActivity("pr watch: agent not started: %v", err)
 		return 0

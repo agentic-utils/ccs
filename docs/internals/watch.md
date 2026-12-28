@@ -59,7 +59,7 @@ read_before: changing the PR watcher, its events, streams, nudges or launchd age
     - an approval counts only on the head, `reviewVerdict`, by its `commit_id`: one on an older commit, which a repo that doesn't dismiss stale reviews keeps as APPROVED, leaves the PR `required` with `StaleBy`, status `StaleApproval` ("approved on an older commit"), and `needs_review` asks again at the new head with `stale_by`
     - `prRead` reads the pull again before calling an approval stale when this read didn't
     - the list's GraphQL lookup reads `headRefOid` and `latestOpinionatedReviews` into `PRInfo.StaleApproval` by the same rule, and the catch-up replay's `reviewAt` judges against the head then
-- Checks are failing on any failed run or status, optional or not, so a PR GitHub calls mergeable (UNSTABLE) with a failed check is never `ready`, and `needs_review` only when every failing check is optional (`reviewChecks`).
+- Checks are failing on any failed run or status, optional or not, so a PR GitHub calls mergeable (UNSTABLE) with a failed check gets no `ready` event, and `needs_review` only when every failing check is optional (`reviewChecks`).
 - When a check fails, `github.requiredChecks` (`required.go`, cached `requiredTTL` per repo and base; stubbed in tests) reads the base branch's required checks (see 1) and `requiredState` sets `RequiredChecks` (the verdict over them, a required check not reported yet pending, `none` when the base requires none) and `Optional` (failing, not required)
   - (1) `rules/branches/<base>` and the branch's classic protection summary
     - an unreadable or hidden one is unknown, so every failure counts
@@ -69,8 +69,7 @@ read_before: changing the PR watcher, its events, streams, nudges or launchd age
   - `keepQueue` drops the last answer once the head moves or its checks aren't green
   - `ready()` is false in a queue or dropped from one, and with auto-merge on (`SetToAutoMerge`, "set to auto-merge", waiting: GitHub merges it by itself), so neither gets a `ready` event
   - `PRInfo.ByHand` is the PR without auto-merge or its merge order, which the merge keys and marking judge by, since you can still merge it yourself
-- `status()` and the list are unchanged
-- `OpenPRsByOwner` (triage) uses `triageStatus`: with only optional failures the PR stands where its required checks put it, `PRRow.OptionalFailing` naming them, so a session waiting on review isn't stalled
+- `status()`, so the list, `ccs prs` and triage alike: with only optional failures the PR stands where its required checks put it (`requiredOnly`), `PRRow.OptionalFailing` naming them, so a session waiting on review isn't stalled
 - the checks nudge says they're optional.
 - `reviewChecks` is the checks' part of `NeedsReview`, `notNeededReason` and `stillNeedsReview`: `Checks` success, or `onlyOptionalFailing` with `RequiredChecks` success (so at least one required check, all passed) and no `Conflicts`
 - a base requiring none or unreadable rules stay strict.

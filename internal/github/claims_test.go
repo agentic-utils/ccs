@@ -245,7 +245,7 @@ func TestPRsListsOwnersAndFlags(t *testing.T) {
 	now := time.Now()
 	writeWatchState(t, now.Add(-time.Minute),
 		&WatchedPR{URL: claimA, Repo: "o/r", Number: 1, Title: "ready one", State: "open", Checks: "success", Review: "approved"},
-		&WatchedPR{URL: claimB, Repo: "o/r", Number: 2, Title: "optional fail", State: "open", Checks: "failing", Failing: []string{"setup"}, Review: "approved"},
+		&WatchedPR{URL: claimB, Repo: "o/r", Number: 2, Title: "failing", State: "open", Checks: "failing", Failing: []string{"setup"}, Review: "approved"},
 		&WatchedPR{URL: claimC, Repo: "o/r", Number: 3, Title: "nobody's", State: "open", Checks: "pending", Review: "required"},
 		&WatchedPR{URL: "https://github.com/o/r/pull/9", Repo: "o/r", Number: 9, State: "merged"},
 	)
@@ -276,7 +276,7 @@ func TestPRsListsOwnersAndFlags(t *testing.T) {
 		got[r.PR] = r
 	}
 	if r := got[claimB]; r.Group != "needs_you" || r.Status != "checks failing: setup" || strings.Join(r.Owners, ",") != "alpha" {
-		t.Errorf("a failed optional check needs you, the oldest live claim its owner: %+v", r)
+		t.Errorf("a failed check nobody calls optional needs you, the oldest live claim its owner: %+v", r)
 	}
 	if r := got[claimA]; r.Group != "ready" || r.Unowned || r.Owners[0] != "alpha" {
 		t.Errorf("owned and ready: %+v", r)

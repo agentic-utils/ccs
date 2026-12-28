@@ -160,6 +160,9 @@ func NeedPR(pr github.PRRow, p github.PRInfo, live github.Running) (Need, bool) 
 	default:
 		return Need{}, false
 	}
+	if note := p.OptionalNote(); note != "" {
+		n.Text += " (" + note + ")"
+	}
 	return n, true
 }
 

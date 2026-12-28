@@ -391,6 +391,9 @@ func (m model) webFocus() string {
 		if r.onCommit() {
 			fmt.Fprintf(h, " review commit %q %q %q", r.post.Commit, m.reviewHead(r.post.URL), m.earlierReview(r))
 		}
+		if r.tell != nil {
+			fmt.Fprintf(h, " tell %q %q %t %q", r.tell.id, r.tell.name, r.tell.runs, r.tell.dir)
+		}
 		fmt.Fprintf(h, " review %p %q %t %q %t %q %d %q", r, m.endedDraft(r), r.asComment, unsentKey(r.post), r.asking, r.post.Body, r.box.Position(), r.box.Value())
 	}
 	if q := m.prAsk; q != nil {

@@ -83,10 +83,11 @@ read_before: changing internal/github/, any call to GitHub, or how a PR's status
     - `KnownPRs`, loaded at startup, kept `knownKeep`
 - while GitHub rate-limits the lookups, a PR it didn't answer gets the newer of that and ccs watch's record, however old (`lastKnown`), marked `PRInfo.AsOf`, which `prWhy` shows as `· as of 15:04` (`asOfText`): a rate limit never hides a status ccs knew.
 - `github.QueryPRs` asks about `github.PRBatch` PRs per `gh api graphql` call (aliased fields), in two steps: a lean query without each thread's last comment (which priced a batch of 40 at 41 points; lean is 1), then only the PRs with an unresolved thread again with it (`queryPRs(…, true)`; a PR whose second query fails is left out) and reads the data even when gh exits non-zero over a missing PR.
-- "Ready to merge" is GitHub's `mergeStateStatus` CLEAN/HAS_HOOKS/UNSTABLE on an open non-draft PR with no failed check and a `reviewDecision` that isn't REVIEW_REQUIRED or CHANGES_REQUESTED (`reviewStands`) (UNSTABLE says "optional checks running" while the rollup is pending)
+- "Ready to merge" is GitHub's `mergeStateStatus` CLEAN/HAS_HOOKS/UNSTABLE on an open non-draft PR with no failed check its base requires and a `reviewDecision` that isn't REVIEW_REQUIRED or CHANGES_REQUESTED (`reviewStands`) (UNSTABLE says "optional checks running" while the rollup is pending)
 - `status()` groups the rest: needs you (see 1)
   - (1) conflicts, checks failing, named: the rollup's contexts, check runs whose conclusion `github.failedCheck` counts and commit statuses in FAILURE/ERROR, at most three then +N
-    - "optional checks failing" for an UNSTABLE PR with a failed check: mergeable, but a failed optional check often skipped the build or deploy after it
+    - when every failing check is optional (`PRInfo.OptionalFailing`: the watcher's `onlyOptionalFailing`, else `isRequired` on each context, else UNSTABLE), the PR stands where its required checks put it and `withOptional` names every one after it: `review required; optional checks failing: lint, size`
+    - compare statuses through `StatusBase`, which takes those names off. `ShortStatus` leaves them to `OptionalNote`, which rows, `ccs prs`' table and needs-you lines add
     - unanswered review threads, after conflicts and failing checks but before any ready case (see a)
       - (a) `Unresolved` and `Unanswered`, from `reviewThreads(first:100)` with each thread's last comment author and `viewer{login}` in the same batch query
         - unanswered means the last comment isn't the operator's, `answeredBy` over `operatorLogins`: the viewer, `threadSelves`, and the `--self-logins` ccs watch saved as `PRWatchState.SelfLogins`, the watcher's own test

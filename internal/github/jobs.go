@@ -44,8 +44,7 @@ func (p PRInfo) FailedJobs() []FailedJob {
 	if p.State != "OPEN" {
 		return nil
 	}
-	names, links := p.Failing, p.JobURLs
-	var optional []string
+	names, links, optional := p.Failing, p.JobURLs, p.Optional
 	if w := p.Watched; w != nil {
 		names, links, optional = w.Failing, w.JobURLs, w.Optional
 	} else if p.MergeState == "UNSTABLE" {

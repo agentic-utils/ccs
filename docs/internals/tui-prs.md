@@ -13,7 +13,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 - The tab row shows each tab's count (`tabLabel`: the PRs tab's open PRs GitHub has answered for, `prOpenCount`, a list's `listTabCount`) and the cursor's place (`rowPlace`, 3/25) on every tab.
 - `rowPlace` counts what the tab's count does: the finished rows are apart (`1/4 finished`), and the `N finished` line has no place.
 - PR actions (`practions.go`): on a PR row (`prRow`), the popup's own ^X chord (`popChord`; ccs's chords don't start while a popup is open) then M, D or C (see 1) acts as the user through `prActRun` (see 2).
-  - (1) `prPopKey`, `prActKey`, `prKeys` by the PR's state: M is `mergeKind`, judged from `Status` with the ccs depends waits taken out: merge when ready (or only optional checks failing), auto-merge while it waits on checks or GitHub, admin merge when branch protection holds it (needs you, review required, a stale approval, blocked), merge again once a merge queue dropped it, nothing with conflicts or while in the queue
+  - (1) `prPopKey`, `prActKey`, `prKeys` by the PR's state: M is `mergeKind`, judged from `Status` with the ccs depends waits taken out: merge when ready (asking first, naming them, when optional checks fail), auto-merge while it waits on checks or GitHub, admin merge when branch protection holds it (needs you, review required, a stale approval, blocked), merge again once a merge queue dropped it, nothing with conflicts or while in the queue
     - D draft or ready
     - C close or reopen
     - a draft refuses merging, a merged PR everything
@@ -166,6 +166,12 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 - A restart for an update waits for an open review editor. It carries saved drafts within the same limit as unsent messages. A restored draft never reopens a confirmation or starts a submission.
 - `postReviewCmd` (stats `tui.pr_approve`/`pr_request_changes`/`pr_comment`/`pr_line_comment`) runs `postReview` (`github.PostReview`, stubbed in tests) off the UI goroutine
 - `applyPRReview` shows the outcome in `prActNote` (red on failure), logs kind and PR to the activity log (never the text) and reads the page again (`pageCmd` forced) so the post shows
+
+## Telling a PR's session: prtell.go
+
+- `prtell.go` - i on the PR screen (`prTellStart`): the review box with `prReview.tell` set (kind `tellOwner`, never posted to GitHub), so drafts, the web page's focus and the update restart treat it as a review's. `prTellKey` and `prTellBox` are its keys and rows. `tellText` fills it in, on one line, since the box holds one.
+- `tellTarget` is who gets it: `prOwnerSession`, running (`tellRunning`, `deliverTo`, as the message box sends), or closed with its folder still there (y/n, then `tellOpen` resumes it with the message as its brief), else a new session (`tellName`, y/n) in `checkoutOf`'s folder, looked for off the UI goroutine (`tellDirCmd`). Enter works the target out again and sends nothing when it isn't the one the box names. An owner the list doesn't hold yet is refused, never doubled.
+- An opened session claims the PR (`tellClaim`, `github.ClaimAs`). `m.prTelling` allows one at a time and holds an update's restart. The text stays in `m.prUnsent` until it has gone; the activity log never has it. Stats `tui.pr_tell`.
 
 The activity cursor uses the same movement keys as the diff cursor. Each rendered thread row points to its thread key. With the pane focused, `c` replies to the thread and `R` resolves or reopens it. The box keeps the GraphQL node ID across refreshes and resizes. GitHub's viewer permissions gate each operation. A successful state change puts the opposite operation on the undo stack. If a page read was already in flight, another read follows it.
 

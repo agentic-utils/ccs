@@ -413,7 +413,8 @@ Key bindings:
                   Laid out as the PR screen: the list on the left, the selected
                   one on the right as you move: a session's conversation with
                   its question or message box under it, or a PR's whole pane
-                  (Tab its diff, a approve, x request changes, c comment, Ctrl+X M, D, C, O and S).
+                  (Tab its diff, a approve, x request changes, c comment, i tell its
+                  session, Ctrl+X M, D, C, O and S).
                   ↑↓ (j/k, Ctrl+P/Ctrl+N) go through them all; Enter or →
                   goes into the right side to answer or write, Esc or ←
                   back to the list. / filters. What you deal with leaves
@@ -444,6 +445,11 @@ Key bindings:
                   else on the PR), as you on GitHub: a box opens, Enter sends
                   it (an approval needs no text, and asks y/n first), Esc
                   drops it.
+                  i tells the PR's session what's wrong with it: a box
+                  opens with the failing checks, review threads and
+                  conflicts filled in, and Enter sends it. If that session
+                  has closed it asks to reopen it, and if no session has the
+                  PR it asks to start one in a checkout of its repo.
                   GitHub is asked once the selection rests, and not at all
                   when the PR is unchanged. Ctrl+O shows session PRs, o opens the PR. Ctrl+X then M,
                   D, C, O or S acts on it as in Ctrl+O (S goes to the

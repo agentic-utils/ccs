@@ -235,7 +235,7 @@ func (m *model) setPRRow(u string) {
 		sc.review = nil
 		sc.editRev++
 		m.prActBad = true
-		m.prActNote = "Selection changed · cancelled review of " + github.PRName(r.post.URL)
+		m.prActNote = "Selection changed · cancelled " + map[bool]string{true: "the message about ", false: "review of "}[r.tell != nil] + github.PRName(r.post.URL)
 		if strings.TrimSpace(body) != "" {
 			m.prActNote = "Selection changed · draft kept on " + github.PRName(r.post.URL)
 		}
@@ -760,6 +760,9 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if k == "i" {
+		return m, m.prTellStart()
+	}
 	if cmd, ok := m.prReviewStart(k); ok {
 		return m, cmd
 	}
@@ -1161,7 +1164,7 @@ func (m model) prScreenView() string {
 func (m model) prScreenHints() string {
 	sc := m.prScr
 	var pairs []string
-	decisions := []string{"a", "approve", "x", "request changes"}
+	decisions := []string{"a", "approve", "x", "request changes", "i", "tell its session"}
 	if m.reviewEnded(sc.sel) != "" {
 		decisions = nil
 	}
@@ -1766,7 +1769,7 @@ func (m model) prScreenShortcuts() [][2]string {
 		}
 	} else if u != "" && merge != "" {
 		switch {
-		case merge == "admin merge" || len(m.prs[u].BlockedBy) > 0:
+		case merge == "admin merge" || len(m.prs[u].BlockedBy) > 0 || merge == "merge" && len(m.prs[u].OptionalFailing()) > 0:
 			add("^X M", merge+" "+pr+" (asks first)")
 		case merge == "auto-merge":
 			add("^X M", "enable auto-merge immediately for "+pr+" if allowed")
@@ -1786,6 +1789,16 @@ func (m model) prScreenShortcuts() [][2]string {
 			text += " (o too)"
 		}
 		add("^X O", text)
+	}
+	if u != "" && !sc.filtering && m.reviewEnded(u) == "" {
+		text := "start a session on " + pr + ", in a checkout of its repo, with a message saying what's wrong (asks first)"
+		if id := m.prOwnerSession(u); id != "" {
+			text = "tell " + m.sessionNameByID(id) + " what's wrong with " + pr + ": a message to check, then " + keyEnter
+			if !m.live[id] {
+				text += " (it has closed: asks to reopen it)"
+			}
+		}
+		add("i", text)
 	}
 	if u != "" && m.prOwnerSession(u) != "" {
 		add("^X S", "go to the session that owns "+pr)

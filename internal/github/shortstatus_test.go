@@ -16,7 +16,7 @@ func TestShortStatus(t *testing.T) {
 		{PRInfo{State: "OPEN", Checks: "FAILURE", Failing: []string{"integration tests: north"}}, "1 check failing"},
 		{PRInfo{State: "OPEN", Checks: "FAILURE", Failing: []string{"a", "b", "c", "d"}}, "4 checks failing"},
 		{PRInfo{State: "OPEN", Checks: "FAILURE"}, "checks failing"},
-		{PRInfo{State: "OPEN", MergeState: "UNSTABLE", Failing: []string{"preview"}}, "1 optional failing"},
+		{PRInfo{State: "OPEN", MergeState: "UNSTABLE", Failing: []string{"preview"}}, "ready to merge"},
 		{PRInfo{State: "OPEN", Watched: &WatchedPR{Checks: "failing", Failing: []string{"a", "b"}}}, "2 checks failing"},
 		{PRInfo{State: "OPEN", Unresolved: 3, Unanswered: 1}, "1 unanswered thread"},
 		{PRInfo{State: "OPEN", Unresolved: 2, Unanswered: 2}, "2 unanswered threads"},

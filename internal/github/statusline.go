@@ -47,7 +47,7 @@ func statusBucket(p *WatchedPR) int {
 		return 3
 	case g == PRReady:
 		return 0
-	case why == "checks running":
+	case StatusBase(why) == "checks running":
 		return 2
 	}
 	return 1

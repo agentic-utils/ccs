@@ -369,7 +369,7 @@ func (m model) pageNotes(it linkItem, p github.PRInfo, page github.PRPage, busy 
 			if warning != "" && !p.Final() {
 				detail := strings.ReplaceAll(n.value, "ready to merge", "")
 				n.value = warning
-				if detail = strings.Trim(detail, " ·"); detail != "" {
+				if detail = strings.Trim(detail, " ·;"); detail != "" {
 					n.value += " · " + detail
 				}
 				n.colour = "\033[33m"

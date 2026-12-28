@@ -100,6 +100,12 @@ func (r PRsReport) Table(width int) string {
 		if p.Unowned {
 			owner = "\033[33m" + owner
 		}
+		optional := "" // under its row, whole: which checks matters
+		if note := p.Info.OptionalNote(); note != "" {
+			for _, l := range strings.Split(ansi.Wrap(note, max(width-4, 10), ""), "\n") {
+				optional += "    \033[90m" + l + "\033[39m\n"
+			}
+		}
 		if stacked {
 			for i, l := range StackedPR(mark, PRName(p.PR), title, tint+status+"\033[90m · "+owner, width) {
 				if name := ShortName(PRName(p.PR), max(width/2, 12)); i == 1 {
@@ -107,13 +113,14 @@ func (r PRsReport) Table(width int) string {
 				}
 				b.WriteString(l + "\n")
 			}
+			b.WriteString(optional)
 			continue
 		}
 		name := ShortName(PRName(p.PR), nameW)
 		b.WriteString(mark + PadTo("\033[90m"+link(p.PR, name), nameW) + "\033[39m  " +
 			PadTo(ansi.Truncate(title, titleW, "…"), titleW) + "  " +
 			tint + PadTo(ansi.Truncate(status, statusW, "…"), statusW) + "\033[90m  " +
-			ansi.Truncate(owner, ownerW, "…") + "\033[39m\n")
+			ansi.Truncate(owner, ownerW, "…") + "\033[39m\n" + optional)
 	}
 	if r.Stale {
 		b.WriteString(r.staleNote())

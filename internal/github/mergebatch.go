@@ -30,6 +30,7 @@ type MergeItem struct {
 	Base       string   // the branch it merges into
 	Head       string   // the commit it merges, and no other
 	After      []string // PRs of the plan that must merge first (ccs depends)
+	Optional   []string // its failing checks, none required (PRInfo.OptionalFailing)
 }
 
 // MergeLeft is a PR left out of a plan, and why.
@@ -216,7 +217,7 @@ func PlanMerges(urls []string) MergePlan {
 				continue
 			}
 			p := infos[u]
-			plan.PRs = append(plan.PRs, MergeItem{URL: u, Title: p.Title, Base: p.BaseRef, Head: p.Head, After: after[u]})
+			plan.PRs = append(plan.PRs, MergeItem{URL: u, Title: p.Title, Base: p.BaseRef, Head: p.Head, After: after[u], Optional: p.OptionalFailing()})
 			placed[u], moved = true, true
 			break // from the top again, so the order stays as close to urls as it can
 		}

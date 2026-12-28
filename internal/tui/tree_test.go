@@ -1400,12 +1400,12 @@ func TestEverythingSitsUnderTheOrchestrator(t *testing.T) {
 			t.Errorf("%s in section %d", it.conv.Title, sectionOf(it.familyState))
 		}
 	}
-	for title, want := range map[string]int{"main": 0, "task": 1, "boss": 1, "now": 1, "cool": 1} {
+	for title, want := range map[string]int{"main": 0, "task": 1, "boss": 1, "now": 1, "cool": 1, "pin": 1} {
 		if d, ok := depth[title]; !ok || d != want {
 			t.Errorf("%s at depth %d (listed %v), want %d", title, d, ok, want)
 		}
 	}
-	for _, title := range []string{"old-claude", "old-agy", "older-agy", "kid", "pin"} {
+	for _, title := range []string{"old-claude", "old-agy", "older-agy", "kid"} {
 		if _, ok := depth[title]; ok {
 			t.Errorf("%s waits behind a fold: %v", title, order(m))
 		}
@@ -1414,8 +1414,8 @@ func TestEverythingSitsUnderTheOrchestrator(t *testing.T) {
 		t.Error("the list has no closed fold of its own")
 	}
 	v := strip2(m.View())
-	if strings.Contains(v, "orchestrator") || !strings.Contains(v, "└ ▸ 4 closed") || !strings.Contains(v, "└ ▸ 1 closed") || strings.Contains(v, "pinned") {
-		t.Errorf("no heading, the closed ones in the orchestrator's own fold, boss's kid in boss's:\n%s", v)
+	if strings.Contains(v, "orchestrator") || !strings.Contains(v, "└ ▸ 3 closed") || !strings.Contains(v, "└ ▸ 1 closed") || strings.Contains(v, "pinned") {
+		t.Errorf("no heading, the closed ones but the pin in the orchestrator's own fold, boss's kid in boss's:\n%s", v)
 	}
 
 	selectTitle(&m, "main")

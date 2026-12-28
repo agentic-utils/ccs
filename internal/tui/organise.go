@@ -253,16 +253,13 @@ func (m model) pinnedPlace(from string) string {
 	}
 	p := m.parentRow(m.cursor)
 	if p < 0 {
-		return "ahead of its neighbours under " + from + "; once closed it still folds away"
+		return "ahead of its neighbours under " + from
 	}
-	it := m.filtered[m.cursor]
-	switch {
-	case it.fold != nil && it.fold.id == m.filtered[p].conv.SessionID:
-		return "among the first closed ones under " + from + "; it still folds away with them"
-	case it.cooling:
-		return "ahead of those under " + from + " that aren't pinned, until it folds away with the closed ones"
+	where := "ahead of those under " + from + " that aren't pinned"
+	if it := m.filtered[m.cursor]; it.cooling || !m.running(it.conv) {
+		where += ", and never folded away with the closed ones"
 	}
-	return "ahead of those under " + from + " that aren't pinned"
+	return where
 }
 
 // pinHelp is ? help's line for pinning the selected session.

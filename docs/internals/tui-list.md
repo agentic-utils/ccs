@@ -80,7 +80,7 @@ The session list, ^G and ^Y use `sidelist.go` for item spans, scrolling the sele
 - a session read in its own tab without ccs stays done until selected.
 - Seen times over a year old are dropped on load.
 - Pins are `Pinned`, in order; ^X P is `togglePin`, Alt+↑/↓ `movePin`. A pinned row has a `⚑` (`pinGlyph`) in the title margin. A root with an error uses the gap between agent and state instead so both marks fit.
-- With the orchestrator listed, a pinned session never leaves its parent: `pinsFirst` puts it ahead of its siblings, in pin order. A pin doesn't keep a closed one on show: it goes behind its parent's fold like any other, first in it, its children with it.
+- With the orchestrator listed, a pinned session never leaves its parent: `pinsFirst` puts it ahead of its siblings, in pin order. A pinned one never goes behind a closed fold, nor do the sessions above it (`nestFamilies` counts a pin as alive); its own closed children fold under it.
 - With none listed, pinned sessions sit in a `pinnedSection` above the rest: a pinned family's `familyState` is negative, its place among the pins (`familyPin`; `sectionOf` folds them into one section).
   - One nested under another leaves it (`nestFamilies` gives it no parent) and heads its own family there; the section's count is of pins, not their children.
 - `movePin` swaps with the next pin drawn beside it (`pinBeside`), not the next in `Pinned`, which may be missing from the list or elsewhere in the tree. An absent pin keeps its saved place.

@@ -18,13 +18,20 @@ func PrepareUpdateExec() {
 	if runtime.GOOS != "darwin" {
 		return
 	}
-	entries, err := os.ReadDir("/dev/fd")
+	// Names only: os.ReadDir looks at each entry too, and before Go 1.27 gives
+	// up at the resolver's network policy descriptor, which can't be looked at.
+	dir, err := os.Open("/dev/fd")
 	if err != nil {
 		state.LogUpdate("checking update descriptors: %v", err)
 		return
 	}
-	for _, entry := range entries {
-		fd, err := strconv.Atoi(entry.Name())
+	names, err := dir.Readdirnames(-1)
+	dir.Close()
+	if err != nil { // those read before it still count
+		state.LogUpdate("checking update descriptors: %v", err)
+	}
+	for _, name := range names {
+		fd, err := strconv.Atoi(name)
 		if err != nil || fd < 3 {
 			continue
 		}

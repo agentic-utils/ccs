@@ -154,7 +154,8 @@ func PRsNow(urls []string) map[string]string {
 // moving, so a settled PR (prSettled) is asked about too: joining or leaving
 // a merge queue doesn't move it, nor does GitHub finishing its sums.
 func (p *WatchedPR) queueChanges() bool {
-	return p.State == "open" && p.threadsCountable() && (p.HasQueue || p.Review == ReviewNotRequired && !p.mergeable())
+	held := p.Review == "approved" && slices.Contains([]string{"BLOCKED", "BEHIND", "DIRTY"}, p.MergeState)
+	return p.State == "open" && p.threadsCountable() && (p.HasQueue || held || p.Review == ReviewNotRequired && !p.mergeable())
 }
 
 // refreshQueues asks GitHub how the PRs that queueChanges says could have

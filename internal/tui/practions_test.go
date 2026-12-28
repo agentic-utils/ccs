@@ -908,3 +908,18 @@ func TestPRMethodReplyWhileEditing(t *testing.T) {
 		})
 	}
 }
+
+func TestPRMergeApprovedBlocked(t *testing.T) {
+	for _, threads := range []int{0, 1} {
+		m := hubModel(t)
+		p := github.PRInfo{State: "OPEN", Head: "abc123", Watched: &github.WatchedPR{State: "open", Review: "approved", Checks: "success", MergeState: "BLOCKED", Threads: &threads}}
+		if ok, _ := github.MergeReady(p); ok {
+			t.Error("blocked PR eligible for batch")
+		}
+		m.prs[hubPR] = p
+		m, cmd := chord(openPop(m), "m")
+		if cmd != nil || m.prAsk == nil || !m.prAsk.red || m.prAsk.act != github.ActAdmin {
+			t.Errorf("%d threads: %+v", threads, m.prAsk)
+		}
+	}
+}

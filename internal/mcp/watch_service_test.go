@@ -315,6 +315,17 @@ func TestWatchStatusVersion(t *testing.T) {
 			t.Fatal(msg)
 		}
 	}
+	const restarts, byHand = "restarts itself", "run ccs watch again"
+	if msg := watchStatusText(st, 42); !strings.Contains(msg, restarts) || strings.Contains(msg, byHand) {
+		t.Errorf("the agent's older watcher: %s", msg)
+	}
+	if msg := watchStatusText(ServiceStatus{Installed: true}, 42); strings.Contains(msg, restarts) || !strings.Contains(msg, byHand) {
+		t.Errorf("an older watcher run by hand: %s", msg)
+	}
+	target.Version = "0.365.0"
+	if msg := watchStatusText(st, 42); !strings.Contains(msg, "0.365.0") || strings.Contains(msg, restarts) {
+		t.Errorf("a watcher newer than this ccs: %s", msg)
+	}
 	target.Role = "serve"
 	if strings.Contains(watchStatusText(st, 42), target.Version) {
 		t.Fatal("wrong role")

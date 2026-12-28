@@ -26,6 +26,7 @@ import (
 
 	"github.com/agentic-utils/ccs/internal/github"
 	"github.com/agentic-utils/ccs/internal/profiling"
+	"github.com/agentic-utils/ccs/internal/selfupdate"
 	"github.com/agentic-utils/ccs/internal/state"
 )
 
@@ -114,6 +115,13 @@ func watchStatusText(st ServiceStatus, pid int) string {
 	if pid > 0 {
 		if target, err := watchInfo(pid); err == nil && target.PID == pid && target.Role == "watch" && target.Version != "" && state.Version != "" && target.Version != state.Version {
 			msg += fmt.Sprintf("\nwatcher %d runs %s, this ccs runs %s", pid, target.Version, state.Version)
+			switch { // the agent's own restart: github.watchRestartDue
+			case !selfupdate.NewerVersion(state.Version, target.Version):
+			case byHand:
+				msg += "; stop it and run ccs watch again to update it"
+			default:
+				msg += "; it restarts itself on the new version before its next full pass, nothing to do"
+			}
 		}
 	}
 	return msg

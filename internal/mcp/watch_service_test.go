@@ -18,6 +18,21 @@ func stubWatchPID(t *testing.T, pid *int) {
 	t.Cleanup(func() { github.PRWatchPID = old })
 }
 
+func TestWatchInstallerIdentity(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	if err := os.WriteFile(dir+"/ccs", []byte("other"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := serveBinary(); got != exe {
+		t.Fatalf("installed %s instead of %s", got, exe)
+	}
+}
+
 func TestWatchInstallWritesTheAgent(t *testing.T) {
 	os.RemoveAll(LaunchAgentsDir())
 	state := ""

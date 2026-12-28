@@ -154,7 +154,11 @@ func InstallWatchService(flags []string) (string, error) {
 	}
 	path := WatchPlistPath()
 	tmp := fmt.Sprintf("%s.tmp-%d-%d", path, os.Getpid(), time.Now().UnixNano())
-	if err := os.WriteFile(tmp, watchPlist(serveBinary(), flags), 0o600); err != nil {
+	bin := serveBinary()
+	if bin == "" {
+		return "", errors.New("cannot locate installing ccs executable")
+	}
+	if err := os.WriteFile(tmp, watchPlist(bin, flags), 0o600); err != nil {
 		return "", err
 	}
 	if err := os.Rename(tmp, path); err != nil {

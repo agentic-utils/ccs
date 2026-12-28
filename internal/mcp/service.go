@@ -15,12 +15,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/agentic-utils/ccs/internal/github"
 	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/state"
 )
@@ -44,17 +44,7 @@ var Launchctl = func(args ...string) (string, error) {
 
 // serveBinary is the ccs the agent runs: by its full path, since launchd
 // has no shell and no PATH of the user's.
-var serveBinary = func() string {
-	if bin, err := exec.LookPath("ccs"); err == nil {
-		if abs, err := filepath.Abs(bin); err == nil {
-			return abs
-		}
-	}
-	if bin, err := os.Executable(); err == nil {
-		return bin
-	}
-	return "ccs"
-}
+var serveBinary = github.InstallationPath
 
 // ServePlistPath is the agent's plist.
 func ServePlistPath() string { return filepath.Join(LaunchAgentsDir(), ServeLabel+".plist") }
@@ -264,7 +254,11 @@ func InstallServeService(f serveFlags, flags []string) (string, error) {
 	}
 	path := ServePlistPath()
 	tmp := fmt.Sprintf("%s.tmp-%d-%d", path, os.Getpid(), time.Now().UnixNano())
-	if err := os.WriteFile(tmp, servePlist(serveBinary(), flags), 0o600); err != nil {
+	bin := serveBinary()
+	if bin == "" {
+		return "", errors.New("cannot locate installing ccs executable")
+	}
+	if err := os.WriteFile(tmp, servePlist(bin, flags), 0o600); err != nil {
 		return "", err
 	}
 	if err := os.Rename(tmp, path); err != nil {

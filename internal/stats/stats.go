@@ -410,6 +410,15 @@ func version() string {
 	return "unknown"
 }
 
+// NoBackground stops Record starting its background flush, for tests: one
+// reads state.SettingsPath whenever it fires, while another test swaps it.
+// Call it before anything is recorded.
+func NoBackground() {
+	mu.Lock()
+	defer mu.Unlock()
+	started = true
+}
+
 // Record notes one use of f. It never blocks on disk: the use is counted in
 // memory and written by a background flush (or Flush). Unknown ids and vias
 // are dropped.

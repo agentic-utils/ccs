@@ -463,7 +463,8 @@ Key bindings:
                   your own answer; n notes the highlighted option (and, in a
                   single-select question, chooses it). A preview taller than
                   its box scrolls with PgUp/PgDn (the wheel over it too).
-                  PgUp/PgDn also read a long command or highlighted choice.
+                  PgUp/PgDn, or the wheel over it, also read a long
+                  question, command or review, with a scrollbar.
                   Esc returns from reading to the choices without answering.
                   Any other key does nothing: to search, Esc, then type
   Tab             Select the next session that needs you, most urgent first: a held

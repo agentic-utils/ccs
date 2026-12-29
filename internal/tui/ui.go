@@ -807,6 +807,10 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 			if h, _, ok := m.heldDrawn(); ok {
 				m.scrollPreview(h, m.menuFor(h), map[bool]int{true: -3, false: 3}[up])
 			}
+		case m.overHeldPane(msg.X, msg.Y): // as does a question, or its review, taller than the pane
+			if h, _, ok := m.heldDrawn(); ok {
+				m.scrollHeld(h, map[bool]int{true: -3, false: 3}[up])
+			}
 		case onPreview && up:
 			m.previewScroll = min(m.previewScroll+3, m.maxPreviewScroll()) // back towards older messages
 		case onPreview:
@@ -4787,7 +4791,7 @@ func (m model) shortcuts() [][2]string {
 		add(true, "space", "a pick-any question: tick or untick; enter confirms")
 		add(true, "n", "a note on this question's answer, sent with it (empty removes it); a single-select question's note also chooses the highlighted option")
 		add(true, "←", "back a question, keeping your answers, and from the first back to the list (several end on a review: enter submits)")
-		add(!m.heldPreviewScrolls(), "pgup/dn", "read a long question or highlighted option, then esc to return to the choices")
+		add(!m.heldPreviewScrolls(), "pgup/dn", "read a long question or highlighted option (the mouse wheel over it too), then esc to return to the choices")
 		add(m.heldPreviewScrolls(), "pgup/dn", "a preview taller than its box: scroll it (the mouse wheel over it too); it starts at the top for each option")
 		add(true, keyEsc, "back to the list, keeping your answers ("+keyEnter+" or → returns to the menu)")
 		add(true, "^P ^N", "move the list from here; a key the menu doesn't use does nothing (to search: esc, then type)")

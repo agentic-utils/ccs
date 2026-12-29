@@ -31,8 +31,11 @@ jobs:
 
   # The code and tests only macOS has (*_darwin.go), on the Go version that
   # builds the releases: a newer Go can hide a fault they have. internal/tui
-  # has next to none of it and would take several times as long.
+  # has next to none of it and would take several times as long. Only on pull
+  # requests: GitHub can be short of Macs for longer than the merge queue or a
+  # release should wait, and a PR needs this to pass before it can be queued.
   mac:
+    if: github.event_name == 'pull_request'
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
@@ -57,7 +60,8 @@ jobs:
         run: go test -run '^$' -bench '^BenchmarkListTabScroll$' -benchtime=300ms ./internal/tui
 
   # The one check main's ruleset requires. It always runs, since GitHub counts
-  # a skipped required check as passed, and fails unless every job above passed.
+  # a skipped required check as passed, and fails unless every job above passed
+  # (mac is skipped, and only allowed to be, when this isn't a pull request).
   test:
     if: always()
     needs: [tui, others, mac, build]
@@ -66,6 +70,7 @@ jobs:
       - name: Check that every part passed
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
+          MAC: ${{ github.event_name == 'pull_request' && 'success' || 'skipped' }}
         run: |
           echo "tui, others, mac, build: $RESULTS"
-          [ "$RESULTS" = "success success success success" ]
+          [ "$RESULTS" = "success success $MAC success" ]

@@ -184,28 +184,9 @@ func (m model) chatAsk() []string {
 		if m.heldTooShort() {
 			return heldBox([]string{ansi.Truncate("Resize to answer · ^X O open tab", max(m.heldInner(), 1), "…")}, m.paneWidth(), m.heldKeysActive())
 		}
-		body, tail, room, review := m.heldParts(h)
-		var inner []string
-		if review {
-			out, _ := reviewWindow(body, mn(m, h).revTop, room)
-			inner = append(out, tail...)
-		} else {
-			mnu := mn(m, h)
-			if mnu.readAt > 0 && m.heldKeysActive() && room >= 3 && len(body) > room {
-				start := min(mnu.readAt, len(body)-(room-1))
-				end := start + room - 1
-				inner = append([]string{body[0]}, body[start:end]...)
-				span := fmt.Sprintf("%d–%d/%d", start, end-1, len(body)-1)
-				inner = append(inner, paneHintsFit(m.heldInner(), keyEsc, "choices", "pgup/dn", span))
-			} else {
-				end := -1
-				if len(body) > room {
-					end = m.optionEnd(h)
-				}
-				inner = append(cursorWindow(body, 1+m.questionRows(h), room, end, mnu.editing != boxNone), tail...)
-			}
-		}
-		return heldBox(inner, m.paneWidth(), m.heldKeysActive())
+		inner, bar := m.heldInside(h)
+		box := heldBox(inner, m.paneWidth(), m.heldKeysActive())
+		return strings.Split(borderBar(strings.Join(box, "\n"), 1+bar.from, bar.total, bar.start, bar.rows), "\n")
 	}
 	if m.heldPending(conv.SessionID) { // its held copy is due, or was just answered: never the transcript's view meanwhile
 		return nil
@@ -217,6 +198,97 @@ func (m model) chatAsk() []string {
 		return nil
 	}
 	return heldBox(cutAsk(lines, max(m.askLimit()-2, 3)), m.paneWidth(), false)
+}
+
+// paneBar is the scrolling part of a held prompt's box, for the scrollbar on
+// its border: rows rows from row from inside the box, showing total lines
+// from start. With all of them showing there is no bar.
+type paneBar struct{ from, total, start, rows int }
+
+// heldInside is what a held prompt's box holds, and where it scrolls.
+func (m model) heldInside(h mcp.HeldPrompt) ([]string, paneBar) {
+	body, tail, room, review := m.heldParts(h)
+	mnu, active := mn(m, h), m.heldKeysActive()
+	if review {
+		out, _ := reviewWindow(body, mnu.revTop, room)
+		return append(out, tail...), paneBar{0, len(body), min(max(mnu.revTop, 0), max(len(body)-(room-1), 0)), min(room-1, len(out))}.fit(len(body) > room)
+	}
+	if mnu.readAt > 0 && room >= 3 && len(body) > room {
+		start := min(mnu.readAt, len(body)-(room-1))
+		end := start + room - 1
+		inner := append([]string{body[0]}, body[start:end]...)
+		bar := paneBar{1, len(body) - 1, start - 1, room - 1}
+		if !active { // scrolled by the wheel: its footer still says how to answer
+			return append(inner, tail...), bar
+		}
+		more := ""
+		if n := len(body) - end; n > 0 {
+			more = moreBar("↓", n) + " "
+		}
+		span := fmt.Sprintf("%d–%d/%d", start, end-1, len(body)-1)
+		return append(inner, more+paneHintsFit(max(m.heldInner()-ansi.StringWidth(more), 1), keyEsc, "choices", "pgup/dn", span)), bar
+	}
+	end := -1
+	if len(body) > room {
+		end = m.optionEnd(h)
+	}
+	out, bar := cursorView(body, 1+m.questionRows(h), room, end, mnu.editing != boxNone)
+	return append(out, tail...), bar
+}
+
+// fit is the bar when what it is for overflows, else none.
+func (b paneBar) fit(over bool) paneBar {
+	if !over {
+		return paneBar{}
+	}
+	return b
+}
+
+// moreBar says n lines are out of view, up or down, in reverse video so it
+// isn't read past.
+func moreBar(arrow string, n int) string {
+	return fmt.Sprintf("\033[1;7;%sm %s more · %s \033[0m", amber, arrow, plural(n, "line"))
+}
+
+// overHeldPane says screen cell (x, y) is on a held prompt's box that has
+// more than it shows, so the wheel there scrolls it (scrollHeld).
+func (m model) overHeldPane(x, y int) bool {
+	h, conv, ok := m.heldDrawn()
+	if !ok || m.heldTooShort() {
+		return false
+	}
+	paneX := 0
+	if sw := m.sidebarWidth(); sw > 0 {
+		paneX = sw + 1
+	}
+	top := m.paneEnd() - m.chatRows() + len(m.statusLines(conv, m.paneWidth())) // the status is above the box
+	if x < paneX || y < top || y >= m.paneEnd() {
+		return false
+	}
+	body, _, room, _ := m.heldParts(h)
+	return room >= 3 && len(body) > room && mn(m, h).editing == boxNone
+}
+
+// scrollHeld moves a held prompt's box by delta lines: the review, or the
+// question and its choices, read as PgUp/PgDn read them (readAt).
+func (m *model) scrollHeld(h mcp.HeldPrompt, delta int) {
+	body, _, room, review := m.heldParts(h)
+	mnu := m.menuFor(h)
+	if review {
+		mnu.revTop += delta // clamped by noteReview
+		return
+	}
+	last, at := len(body)-(room-1), mnu.readAt
+	if at == 0 { // from what the choices' view shows
+		at = 1
+		// A question cut in its middle reads on from its first lines.
+		if _, bar := m.heldInside(h); bar.start > 0 && bar.from > m.questionRows(h) {
+			at = bar.from + bar.start
+		}
+	}
+	if to := min(max(at+delta, 1), last); to != at {
+		mnu.readAt = to
+	}
 }
 
 // askLimit is how many rows the bottom pane gives a question ccs doesn't
@@ -285,7 +357,7 @@ func reviewWindow(lines []string, top, limit int) (out []string, atEnd bool) {
 	if top+room >= len(lines) {
 		return lines[top:], true
 	}
-	return append(append([]string{}, lines[top:top+room]...), "\033[90m↓ more · enter sends once you've seen the end\033[0m"), false
+	return append(append([]string{}, lines[top:top+room]...), moreBar("↓", len(lines)-top-room)+"\033[90m enter sends once you've seen the end\033[0m"), false
 }
 
 // noteReview clamps a held menu's review scroll to what the pane shows and
@@ -393,11 +465,17 @@ const cursorRoom = menuBoxMaxLines + 2
 // and, when boxEnd is a row (not -1), the rows down to it: the note box
 // or wrapped Other field. "↑ more" or "↓ more" where options are out of view.
 func cursorWindow(body []string, headRows, room, boxEnd int, editing bool) []string {
+	out, _ := cursorView(body, headRows, room, boxEnd, editing)
+	return out
+}
+
+// cursorView is cursorWindow with where its rows scroll.
+func cursorView(body []string, headRows, room, boxEnd int, editing bool) ([]string, paneBar) {
 	if room <= 0 {
-		return nil
+		return nil, paneBar{}
 	}
 	if len(body) <= room || room < 4 {
-		return body[:min(room, len(body))]
+		return body[:min(room, len(body))], paneBar{}
 	}
 	headRows = min(max(min(headRows, room-cursorRoom), 1), len(body))
 	head, rest := body[:headRows], body[headRows:]
@@ -426,16 +504,17 @@ func cursorWindow(body []string, headRows, room, boxEnd int, editing bool) []str
 	}
 	top = min(top, max(len(rest)-space, 0))
 	out := append([]string{}, head...)
+	bar := paneBar{len(head), len(rest), top, space}
 	view := rest[top:]
 	if top > 0 {
-		out = append(out, "  \033[90m↑ more\033[0m")
+		out = append(out, "  "+moreBar("↑", top+1))
 		space--
 		view = view[1:]
 	}
 	if len(view) > space {
-		view = append(append([]string{}, view[:space-1]...), "  \033[90m↓ more\033[0m")
+		view = append(append([]string{}, view[:space-1]...), "  "+moreBar("↓", len(view)-space+1))
 	}
-	return append(out, view...)
+	return append(out, view...), bar
 }
 
 // mn is a held prompt's menu, or a fresh one (for drawing).

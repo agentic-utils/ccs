@@ -204,7 +204,7 @@ Saving a review draft again keeps the commit it was first written against. Switc
 
 ## GitHub stacks
 
-- For merge and admin merge, the action worker reads the PR through `stackGH` (rate-limited `ghCall`, API 2026-03-10). An ordinary PR keeps the CLI path.
+- For merge and admin merge, the action worker reads the PR through `StackGH` (rate-limited `ghCall`, API 2026-03-10). An ordinary PR keeps the CLI path.
 - For a stack, `readStack` checks the bottom-to-top membership. An unreadable stack stops the action. Open PRs below come back in `PRActResult.Below` for a y/n question.
 - On y, `ActWithStack` compares their ordered addresses and heads again before sending the selected SHA and method to merge-async. Only admin sends bypass_rules.
 - A pending response or conflict with a UUID is polled within the merge check window. The usual landing checks still run. Each lower PR gets its own owner notice once verified merged at the expected head.

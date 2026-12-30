@@ -55,6 +55,10 @@ func appendTo(t *testing.T, path, s string) {
 }
 
 func TestMain(m *testing.M) {
+	github.StackGH = func(args ...string) ([]byte, error) {
+		path := args[1]
+		return []byte(`{"number":` + path[strings.LastIndexByte(path, '/')+1:] + `}`), nil
+	}
 	cleanHome := testenv.Start()
 	sessions.ProfileHomes = func() []string { return nil }            // never the machine's cswap profiles
 	proc.MayRun = func(string) bool { return true }                   // never the machine's own processes

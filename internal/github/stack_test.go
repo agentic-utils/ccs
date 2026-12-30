@@ -9,9 +9,9 @@ import (
 )
 
 func stubStack(t *testing.T, lower *string, submit func([]string) ([]byte, error)) {
-	old := stackGH
-	t.Cleanup(func() { stackGH = old })
-	stackGH = func(args ...string) ([]byte, error) {
+	old := StackGH
+	t.Cleanup(func() { StackGH = old })
+	StackGH = func(args ...string) ([]byte, error) {
 		switch args[1] {
 		case "repos/o/r/pulls/2":
 			return []byte(`{"number":2,"stack":{"number":3,"size":2}}`), nil

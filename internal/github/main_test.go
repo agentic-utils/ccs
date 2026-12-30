@@ -17,7 +17,7 @@ import (
 // TestMain keeps tests off the machine's own files and gh, as in tui's
 // TestMain: logs, settings and the watcher's state go to a temp folder.
 func TestMain(m *testing.M) {
-	stackGH = func(args ...string) ([]byte, error) {
+	StackGH = func(args ...string) ([]byte, error) {
 		path := args[1]
 		return []byte(`{"number":` + path[strings.LastIndexByte(path, '/')+1:] + `}`), nil
 	}

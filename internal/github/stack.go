@@ -9,10 +9,11 @@ import (
 	"time"
 )
 
-var stackGH = ghCall
+// StackGH runs stack API requests. Both GitHub and TUI tests stub it.
+var StackGH = ghCall
 
 func stackAPI(path string, args ...string) ([]byte, error) {
-	return stackGH(append([]string{"api", path, "-H", "X-GitHub-Api-Version: 2026-03-10"}, args...)...)
+	return StackGH(append([]string{"api", path, "-H", "X-GitHub-Api-Version: 2026-03-10"}, args...)...)
 }
 
 type StackMember struct{ URL, Head string }

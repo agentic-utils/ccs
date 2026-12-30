@@ -106,7 +106,10 @@ func TestQuestionScrollsWithTheWheel(t *testing.T) {
 	}
 	m = keyType(m, tea.KeyEnter)
 	if v := askPane(m); m.menus["q9"].step != 0 || !strings.Contains(v, "❯ 1.") || len(*calls) != 0 {
-		t.Errorf("the first key returns to the choices, answering nothing:\n%s", v)
+		t.Errorf("with the choices out of view the first key returns to them, answering nothing:\n%s", v)
+	}
+	if v := askPane(m); !strings.Contains(v, "press enter again") {
+		t.Errorf("and says so:\n%s", v)
 	}
 
 	// Without the keys the wheel still scrolls it, and doesn't take them.
@@ -115,6 +118,34 @@ func TestQuestionScrollsWithTheWheel(t *testing.T) {
 	m = wheelPane(m, tea.MouseButtonWheelDown)
 	if m.heldKeysActive() || askPane(m) == at || !strings.Contains(askPane(m), "enter answer") {
 		t.Errorf("scrolled without the keys:\n%s", askPane(m))
+	}
+}
+
+// Scrolled down to its choices, a question takes Enter at once: the
+// highlighted option is on screen, so there is nothing to go back to.
+func TestEnterAfterScrollingToTheChoices(t *testing.T) {
+	for _, focused := range []bool{true, false} {
+		m, _, tick := menuPane(t, longQuestion())
+		m.height = 30
+		tick(time.Second)
+		m = redraw(m)
+		if !focused {
+			m = keyType(m, tea.KeyEsc)
+		}
+		for range 40 {
+			m = wheelPane(m, tea.MouseButtonWheelDown)
+		}
+		tick(time.Second)
+		if !focused {
+			m = keyType(m, tea.KeyEnter) // in
+			tick(time.Second)
+		}
+		if v := askPane(m); m.menus["q9"].step != 0 || !strings.Contains(v, "❯ 1. Alpha") || !strings.Contains(v, "enter select") {
+			t.Fatalf("focused %v: at the choices, Enter offered:\n%s", focused, v)
+		}
+		if m = keyType(m, tea.KeyEnter); m.menus["q9"].step != 1 || len(m.menus["q9"].picks[0]) != 1 {
+			t.Errorf("focused %v: Enter chooses the highlighted option:\n%s", focused, askPane(m))
+		}
 	}
 }
 

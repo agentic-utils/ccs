@@ -722,10 +722,15 @@ func (m *model) heldPaneKey(msg tea.KeyMsg, prevKey time.Time) (tea.Cmd, bool) {
 		m.heldAutoAt = time.Time{}
 	}
 	if mn := m.menus[h.ID]; mn != nil && mn.readAt != 0 {
+		shown := k != "esc" && m.choiceInView(h)
 		mn.readAt = 0
-		// Return to the choices before acting on any of them. A resize
-		// may already have made the whole menu visible.
-		if body, _, room, _ := m.heldParts(h); room >= 3 && len(body) > room {
+		// Return to the choices before acting on any of them, unless the
+		// highlighted one is on screen already. A resize may already have
+		// made the whole menu visible.
+		if body, _, room, _ := m.heldParts(h); !shown && room >= 3 && len(body) > room {
+			if k == "enter" { // say so: a silent Enter reads as stuck
+				m.setMenuNote(h, "back at the choices: press "+keyEnter+" again to answer")
+			}
 			return nil, true
 		}
 	}

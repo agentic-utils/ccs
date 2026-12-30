@@ -72,13 +72,13 @@ func TestSessionPRDiffReturnsAfterTabChange(t *testing.T) {
 	if wait == nil || m.prScr.sel != boardFix {
 		t.Fatalf("expected deferred read on other PR")
 	}
-	m = tap(t, m, keyTabbed)
+	m = tap(t, m, keyRight)
 	if m.prScr != nil {
 		t.Fatal("still viewing PR")
 	}
 	m = update(m, prSettledMsg{boardFix})
 	previewDebounce = 0
-	m = tap(t, m, tea.KeyMsg{Type: tea.KeyShiftTab})
+	m = tap(t, m, keyLeft)
 	if m.prScr == nil || m.prScr.sel != boardFix || !m.prDiffView || !strings.Contains(strip2(m.View()), "widget.go") {
 		t.Fatal("returning after the deferred read left the selected diff unloaded")
 	}

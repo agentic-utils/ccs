@@ -198,7 +198,7 @@ func TestOverviewHintsWithAFilterTyped(t *testing.T) {
 
 func TestEscClearsAListsFilterFirst(t *testing.T) {
 	m := openPop(batchModel(t))
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyTab})
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRight})
 	if !isListTab(m.linksTab) {
 		t.Fatalf("on %s, not a list", m.linksTab)
 	}

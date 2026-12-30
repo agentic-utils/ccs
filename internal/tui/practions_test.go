@@ -336,7 +336,7 @@ func TestPRKeysIgnoreOtherRows(t *testing.T) {
 	ran := stubPRAct(t, "MERGED", nil)
 	m := openPop(hubModel(t))
 	for m.linksTab != tabLinks {
-		m, _ = key(m, tea.KeyMsg{Type: tea.KeyTab})
+		m, _ = key(m, tea.KeyMsg{Type: tea.KeyRight})
 	}
 	m, cmd := chord(m, "m")
 	if cmd != nil || m.prAsk != nil || m.prActNote != "" || len(*ran) != 0 || m.linksInput.Value() != "" {

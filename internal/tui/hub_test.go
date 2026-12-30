@@ -54,9 +54,10 @@ func TestPopupTabs(t *testing.T) {
 	if m.linksTab != tabPRs || m.prScr.filter.Position() != 1 {
 		t.Fatalf("← moves in a filter with text, not between tabs: %q at %d", m.linksTab, m.prScr.filter.Position())
 	}
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyTab})
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRight})
 	if m.linksTab != "list:todos" || m.listPop.owner.List != "todos" {
-		t.Fatalf("tab goes to todos: %q", m.linksTab)
+		t.Fatalf("out of the filter, → goes to todos: %q", m.linksTab)
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRight})
 	if m.linksTab != "list:ideas" || !strings.Contains(strip2(m.View()), "an idea") {
@@ -70,9 +71,9 @@ func TestPopupTabs(t *testing.T) {
 	if m.linksTab != tabPRs || m.prScr.filter.Value() != "zz" {
 		t.Errorf("→ on an empty filter wraps to PRs, its own filter kept: %q %q", m.linksTab, m.linksInput.Value())
 	}
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyShiftTab})
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyLeft})
 	if m.linksTab != tabLinks || m.linksInput.Value() != "" {
-		t.Errorf("shift+tab back to links, whose filter is empty: %q %q", m.linksTab, m.linksInput.Value())
+		t.Errorf("← back to links, whose filter is empty: %q %q", m.linksTab, m.linksInput.Value())
 	}
 
 	// A click on a tab shows it.

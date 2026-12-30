@@ -226,7 +226,11 @@ func (m model) heldInside(h mcp.HeldPrompt) ([]string, paneBar) {
 			more = moreBar("↓", n) + " "
 		}
 		span := fmt.Sprintf("%d–%d/%d", start, end-1, len(body)-1)
-		return append(inner, more+paneHintsFit(max(m.heldInner()-ansi.StringWidth(more), 1), keyEsc, "choices", "pgup/dn", span)), bar
+		pairs := []string{keyEsc, "choices", "pgup/dn", span}
+		if m.choiceInView(h) {
+			pairs = append([]string{keyEnter, "select"}, pairs...)
+		}
+		return append(inner, more+paneHintsFit(max(m.heldInner()-ansi.StringWidth(more), 1), pairs...)), bar
 	}
 	end := -1
 	if len(body) > room {
@@ -234,6 +238,32 @@ func (m model) heldInside(h mcp.HeldPrompt) ([]string, paneBar) {
 	}
 	out, bar := cursorView(body, 1+m.questionRows(h), room, end, mnu.editing != boxNone)
 	return append(out, tail...), bar
+}
+
+// choiceInView: a question scrolled by hand (readAt) still shows all of its
+// highlighted option, so a key can act on it where it is. Never for a
+// permission prompt, whose choices are always gone back to first.
+func (m model) choiceInView(h mcp.HeldPrompt) bool {
+	mnu := mn(m, h)
+	if mnu.step >= len(h.Questions) || mnu.readAt == 0 {
+		return false
+	}
+	body, _, room, _ := m.heldParts(h)
+	start := min(mnu.readAt, len(body)-(room-1))
+	end := start + room - 1
+	at := pointerRow(body)
+	return at >= start && max(at, m.optionEnd(h)) < end
+}
+
+// pointerRow is the row ❯ is on, -1 without one.
+func pointerRow(lines []string) int {
+	at := -1
+	for i, l := range lines {
+		if strings.HasPrefix(l, "\033[1;"+amber+"m❯") || strings.HasPrefix(l, "\033[90m❯") {
+			at = i
+		}
+	}
+	return at
 }
 
 // fit is the bar when what it is for overflows, else none.
@@ -479,12 +509,7 @@ func cursorView(body []string, headRows, room, boxEnd int, editing bool) ([]stri
 	}
 	headRows = min(max(min(headRows, room-cursorRoom), 1), len(body))
 	head, rest := body[:headRows], body[headRows:]
-	at := 0
-	for i, l := range rest {
-		if strings.HasPrefix(l, "\033[1;"+amber+"m❯") || strings.HasPrefix(l, "\033[90m❯") {
-			at = i
-		}
-	}
+	at := max(pointerRow(rest), 0)
 	space := room - len(head)
 	last := at // the lowest row that must show
 	if boxEnd-len(head) > at && boxEnd < len(body) {

@@ -677,13 +677,12 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		switch k {
 		case "ctrl+o", "ctrl+g", needsChord:
 			return m.popKey(k, msg)
-		case "tab", "shift+tab":
-			if k == "tab" {
-				m.stepTab(1)
-			} else {
-				m.stepTab(-1)
+		case "left", "right": // between the session's tabs, as on the others; in the pane ← is back to the list
+			if sc.pane || sc.filtering {
+				break
 			}
-			return m, nil
+			m.stepTab(map[string]int{"left": -1, "right": 1}[k])
+			return m, m.startPRTab()
 		}
 	}
 	if k == needsChord { // straight to the needs-you screen, or closing it
@@ -1188,6 +1187,9 @@ func (m model) prScreenHints() string {
 			pairs = []string{"↑↓", map[bool]string{true: "line", false: "scroll"}[m.prDiffView], "f", other}
 		} else {
 			pairs = []string{"↑↓", "move", "f", other, keyEnter, "into the " + here, "^D/^U", "scroll it"}
+			if m.sessionScreen() {
+				pairs = slices.Insert(pairs, 2, "←→", "tabs")
+			}
 		}
 		if len(m.jobTargets()) > 1 {
 			pairs = append([]string{"o", "PR or job"}, pairs...)
@@ -1333,8 +1335,8 @@ func sectionsOf(rows []screenRow) []string {
 }
 
 // prViewTabs returns the heading and the inactive tab's clickable text.
-// In ^O Tab moves between the session's tabs, so put f on the view it
-// opens. Use the same layout to draw the heading and hit-test it.
+// In ^O, whose other tabs use Tab to move between tabs, put f on the view
+// it opens. Use the same layout to draw the heading and hit-test it.
 func (m model) prViewTabs(width int) (string, string) {
 	sc := m.prScr
 	conversation := "conversation"
@@ -1694,7 +1696,12 @@ func (m model) prScreenShortcuts() [][2]string {
 		add("↑↓ j k", "move through "+prs+"; the right pane follows, no Enter needed")
 		add("g G", "the first / last PR")
 		add("pgup pgdn", "half a page of PRs")
-		add(keyEnter+" →", "give the right pane the keys")
+		if m.sessionScreen() {
+			add("← →", "the previous / next session tab")
+			add(keyEnter, "give the right pane the keys")
+		} else {
+			add(keyEnter+" →", "give the right pane the keys")
+		}
 		add("/", "filter the PRs (esc clears the filter, then closes the screen)")
 		if m.needs == nil {
 			add("s", "the longest open first in each group, or back to the usual order")
@@ -1711,11 +1718,8 @@ func (m model) prScreenShortcuts() [][2]string {
 	if !sc.filtering {
 		out = append(out, [2]string{"", "reading the selected PR, from the list or the pane"})
 		add("drag", "copy text from the PR conversation or diff on release")
-		add("f", "switch conversation and diff")
-		if m.sessionScreen() {
-			add(keyTab, "next session tab")
-		} else {
-			add(keyTab, "switch conversation and diff")
+		add(keyTab+" f", "switch conversation and diff")
+		if !m.sessionScreen() {
 			add("^O", "show session PRs")
 		}
 		if len(m.jobTargets()) > 1 {

@@ -28,9 +28,10 @@ import (
 // opens it), and on a list, which is read only, the highlighted item's
 // link if it has one. A list's open items are all drawn in full
 // (expandItem). Finished items on other lists start folded away.
-// Tab / Shift+Tab switch tabs, as do ←/→ on lists or with an empty
-// filter on a link tab, and a click on
-// a tab. Each tab keeps its own filter and cursor while the popup is open.
+// ←/→ switch tabs from a list, from a link tab with an empty filter and
+// from the PRs tab's list, as does a click on a tab. So do Tab and
+// Shift+Tab, except on the PRs tab, where they flip the conversation and
+// the diff as in ^G. Each tab keeps its own filter and cursor while the popup is open.
 // It opens on the tab last used (popLast), PRs the first time, else the
 // first tab with something in it, else todos.
 // m.linksOpen says it is open.
@@ -515,7 +516,11 @@ func (m model) linksPopup() string {
 // the tab's own.
 func (m model) popHints(pairs ...string) string {
 	if len(m.popTabs()) > 1 {
-		pairs = append(pairs, keyTab, "next tab")
+		k := "←→/" + keyTab
+		if !isListTab(m.linksTab) && m.linksInput.Value() != "" { // the arrows move in the filter
+			k = keyTab
+		}
+		pairs = append(pairs, k, "tabs")
 	}
 	if m.linksInput.Value() != "" {
 		return "\033[90m" + hints(append(pairs, keyEsc, "clear filter", "^O", "close")...) + "\033[0m"

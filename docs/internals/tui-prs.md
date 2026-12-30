@@ -7,9 +7,9 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 
 ## The ^O screen and PR actions: hub.go, practions.go, prdetails.go
 
-- `hub.go` opens full-screen session tabs. Tab and Shift+Tab wrap. Each tab keeps its own filter and position. Clicks use the same labels on the terminal and on the browser page.
+- `hub.go` opens full-screen session tabs. ←/→ move between tabs and wrap, as do Tab and Shift+Tab except on the PRs tab. Each tab keeps its own filter and position. Clicks use the same labels on the terminal and on the browser page.
 - `sessionprs.go` keeps the previous PR screen and needs-you selection while the tabs are open. The PR tab supplies a snapshot of rows to `allScreenRows`. A worker’s name appears on the row. Updates change status without moving the selection. The session’s merged and closed PRs come last under done.
-- `prScreenKey` handles PR keys, including / to filter, f to switch views and o to open GitHub. Other tabs use `popKey` and filter as you type. Esc from the list with an empty filter restores the previous screen.
+- `prScreenKey` handles PR keys, including / to filter, Tab or f to switch views and o to open GitHub. Other tabs use `popKey` and filter as you type. Esc from the list with an empty filter restores the previous screen.
 - The tab row shows each tab's count (`tabLabel`: the PRs tab's open PRs GitHub has answered for, `prOpenCount`, a list's `listTabCount`) and the cursor's place (`rowPlace`, 3/25) on every tab.
 - `rowPlace` counts what the tab's count does: the finished rows are apart (`1/4 finished`), and the `N finished` line has no place.
 - PR actions (`practions.go`): on a PR row (`prRow`), the popup's own ^X chord (`popChord`; ccs's chords don't start while a popup is open) then M, D or C (see 1) acts as the user through `prActRun` (see 2).

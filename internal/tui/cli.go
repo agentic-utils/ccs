@@ -307,15 +307,16 @@ Key bindings:
                   in iTerm or tmux
   Ctrl+F          Fork it (Claude and Codex only): a new session with the same history, in a new tab
   Ctrl+O          Session and worker PRs, todos, other lists, decisions,
-                  links and artifacts. Tab/Shift+Tab switch tabs. Left
-                  and right also work on lists and unfiltered link tabs.
+                  links and artifacts. Left/right switch tabs (in a link
+                  tab's filter they move the cursor). So do Tab and
+                  Shift+Tab, except on PRs.
                   Todos shows queued work. In progress shows work
                   underway. Blocked shows what each task needs.
                   Done and Cancelled show recent history.
                   Type to filter a list. Up/down scroll. Highlight an
                   item to read its notes. Message its session to edit it.
-                  Opens on the tab last used. On PRs, / filters, f
-                  switches conversation and diff, o opens GitHub and
+                  Opens on the tab last used. On PRs, / filters, Tab
+                  or f switches conversation and diff, o opens GitHub and
                   Enter focuses the pane. On a PR row, Ctrl+X then M merges
                   (a merge commit when ready, auto-merge while checks run, and
                   when branch protection holds it, asks y/n in red to merge

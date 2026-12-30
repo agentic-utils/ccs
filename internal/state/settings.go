@@ -9,7 +9,7 @@ import (
 
 // KeyLayout is the current shortcut layout. The TUI keeps migration
 // messages for users who have seen earlier layouts.
-const KeyLayout = 8
+const KeyLayout = 9
 
 // NewSettings is for first writes only. An existing settings object
 // without auto_update or key_layout belongs to an older installation,

@@ -1356,7 +1356,7 @@ func TestArtifactsInHeaderAndLinksPopup(t *testing.T) {
 		t.Errorf("an artifact the preview links is on the artifacts tab only: %+v", m.linkTabs[tabLinks].items)
 	}
 	for m.linksTab != tabArtifacts {
-		m, _ = key(m, tea.KeyMsg{Type: tea.KeyTab})
+		m, _ = key(m, tea.KeyMsg{Type: tea.KeyRight})
 	}
 	v := strip2(m.View())
 	if !strings.Contains(v, "› ◇ Shared Notes · opened") || !strings.Contains(v, "◇ Made-up Plan claude.ai/artifact/Older1") {

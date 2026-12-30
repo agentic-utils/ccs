@@ -523,13 +523,16 @@ func (m model) batchText(b *prBatch, width int) (title string, lines, keys []str
 	if n := counts[github.MergeInQueue]; n > 0 {
 		title += fmt.Sprintf(", %d queued to merge", n)
 	}
+	if n := counts[github.MergePending]; n > 0 {
+		title += fmt.Sprintf(", %d still merging", n)
+	}
 	if n := counts[github.MergeFailed]; n > 0 {
 		title += fmt.Sprintf(", %d failed", n)
 	}
 	if n := counts[github.MergeSkipped] + len(b.plan.Left); n > 0 {
 		title += fmt.Sprintf(", %d skipped", n)
 	}
-	for _, s := range []github.MergeState{github.MergeFailed, github.MergeSkipped} {
+	for _, s := range []github.MergeState{github.MergeFailed, github.MergeSkipped, github.MergePending} {
 		for _, p := range b.prs {
 			if p.State == s {
 				entry(batchLine(p))
@@ -570,6 +573,8 @@ func batchLine(p github.MergeProgress) (lead, style, text string) {
 			text += "; couldn't tell " + strings.Join(p.TellErr, "; ")
 		}
 		return lead, style, text
+	case github.MergePending:
+		return "◷ ", "\033[33m", name + ": " + p.Why
 	case github.MergeSkipped:
 		return "- ", "\033[33m", name + " skipped: " + p.Why
 	case github.MergeFailed:

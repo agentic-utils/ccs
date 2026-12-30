@@ -14,7 +14,7 @@ func stubStack(t *testing.T, lower *string, submit func([]string) ([]byte, error
 	StackGH = func(args ...string) ([]byte, error) {
 		switch args[1] {
 		case "repos/o/r/pulls/2":
-			return []byte(`{"number":2,"stack":{"number":3,"size":2}}`), nil
+			return []byte(`{"number":2,"stack":{"number":3,"size":2,"base":{"ref":"main"}}}`), nil
 		case "repos/o/r/stacks?pull_request=2":
 			return []byte(fmt.Sprintf(`[{"number":3,"pull_requests":[%s,{"number":2,"state":"open","head":{"sha":"bbb"}}]}]`, *lower)), nil
 		default:
@@ -153,4 +153,95 @@ func TestStackBatchRechecksBeforeSending(t *testing.T) {
 	if got := finish(t, StartMerges(plan, 1)); got[mergeB].State != MergeMerged || len(h.ran) != 0 {
 		t.Fatal(got)
 	}
+}
+
+func TestStackBatchRetarget(t *testing.T) {
+	for _, dest := range []string{"main", "unexpected"} {
+		t.Run(dest, func(t *testing.T) {
+			h := newFakeHub(t)
+			top := h.prs[mergeB]
+			top.BaseRef = "lower"
+			h.prs[mergeB] = top
+			h.onLook = func(u string, n int, p *PRInfo) {
+				if u == mergeB && h.prs[mergeA].State == "MERGED" && n >= 3 {
+					p.BaseRef = dest
+				}
+			}
+			old := StackGH
+			t.Cleanup(func() { StackGH = old })
+			var sent []string
+			stale := true
+			StackGH = func(args ...string) ([]byte, error) {
+				h.Lock()
+				defer h.Unlock()
+				path := args[1]
+				for i, u := range []string{mergeA, mergeB} {
+					switch path {
+					case pullPath(u):
+						return []byte(fmt.Sprintf(`{"number":%d,"stack":{"number":3,"size":2,"base":{"ref":"main"}}}`, i+1)), nil
+					case pullPath(u) + "/merge-async":
+						sent = append(sent, u)
+						p := h.prs[u]
+						p.State = "MERGED"
+						h.prs[u] = p
+						return []byte(`{"status":"merged"}`), nil
+					}
+				}
+				if !strings.HasPrefix(path, "repos/o/r/stacks?pull_request=") {
+					return nil, fmt.Errorf("unexpected %s", path)
+				}
+				lower := "open"
+				if h.prs[mergeA].State == "MERGED" {
+					if !stale {
+						lower = "closed"
+					}
+					stale = false
+				}
+				return []byte(fmt.Sprintf(`[{"number":3,"pull_requests":[{"number":1,"state":%q,"head":{"sha":"aaa"}},{"number":2,"state":"open","head":{"sha":"bbb"}}]}]`, lower)), nil
+			}
+			plan := PlanMerges([]string{mergeB, mergeA})
+			if len(plan.PRs) != 2 || plan.PRs[1].URL != mergeB || plan.PRs[1].Base != "main" {
+				t.Fatal(plan)
+			}
+			res := finish(t, StartMerges(plan, 1))
+			if res[mergeA].State != MergeMerged {
+				t.Fatal(res)
+			}
+			if dest == "main" {
+				if res[mergeB].State != MergeMerged || len(sent) != 2 || sent[0] != mergeA || sent[1] != mergeB || stale {
+					t.Fatal(res, sent)
+				}
+			} else if res[mergeB].State != MergeSkipped || len(sent) != 1 || !strings.Contains(res[mergeB].Why, dest) {
+				t.Fatal(res, sent)
+			}
+		})
+	}
+}
+
+func TestStackStillPending(t *testing.T) {
+	lower := `{"number":1,"state":"closed"}`
+	pending := func(args []string) ([]byte, error) {
+		return []byte(`{"status":"pending","details":{"uuid":"job"}}`), nil
+	}
+	t.Run("single", func(t *testing.T) {
+		prActEnv(t, nil)
+		old := mergeCheckFor
+		t.Cleanup(func() { mergeCheckFor = old })
+		mergeCheckFor = 0
+		stubStack(t, &lower, pending)
+		PRActLookup = func(u string) (map[string]PRInfo, error) { return map[string]PRInfo{u: ready("bbb")}, nil }
+		r := ActOnPR(ActMerge, mergeB, "", "bbb")
+		if r.Err != nil || r.Landing != LandingUnseen {
+			t.Fatal(r)
+		}
+	})
+	t.Run("batch", func(t *testing.T) {
+		newFakeHub(t)
+		mergeCheckFor = 0
+		stubStack(t, &lower, pending)
+		got := finish(t, StartMerges(PlanMerges([]string{mergeB}), 1))[mergeB]
+		if got.State != MergePending || !strings.Contains(got.Why, "still merging") {
+			t.Fatal(got)
+		}
+	})
 }

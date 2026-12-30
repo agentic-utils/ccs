@@ -207,14 +207,16 @@ Saving a review draft again keeps the commit it was first written against. Switc
 - For merge and admin merge, the action worker reads the PR through `StackGH` (rate-limited `ghCall`, API 2026-03-10). An ordinary PR keeps the CLI path.
 - For a stack, `readStack` checks the bottom-to-top membership. An unreadable stack stops the action. Open PRs below come back in `PRActResult.Below` for a y/n question.
 - On y, `ActWithStack` compares their ordered addresses and heads again before sending the selected SHA and method to merge-async. Only admin sends bypass_rules.
-- A pending response or conflict with a UUID is polled within the merge check window. The usual landing checks still run. Each lower PR gets its own owner notice once verified merged at the expected head.
+- A pending response or conflict with a UUID is polled within the merge check window. A final PR read can confirm landing. A request still pending is accepted but unseen (`LandingUnseen`), or `MergePending` in a batch, which holds back dependent PRs. Each lower PR gets its own owner notice once verified merged at the expected head.
 
 ## The batch merge itself
 
 - `internal/github/mergebatch.go` - the merging behind it, with no drawing: `PlanMerges(urls)` asks GitHub about them all (`MergeLookup`, never the watcher; again while mergeability is `settling`, every `mergeCheckEvery` for at most `mergeCheckFor`) and gives a `MergePlan`: `PRs` in merge order (`MergeItem`: title, base, head, `After`) and `Left` with why (see 1).
   - (1) not ready, no merge commits in its repo by `mergeSettings` (settings that can't be read don't leave it out), or `waitsOn` something not in the plan, so also whatever waits on that
 - `StartMerges(plan, max)` returns a `MergeRun` (`Progress`, `Changed`, `Done`, `Stop`): one PR at a time per repo, repos at once up to max, a PR after its `After` have merged and skipped if one didn't.
-- `mergeOne` rechecks each just before (`recheck`: open, the head and base listed, ready, `stillWaits`), then reads the stack again. Planning adds open lower members as prerequisites. Any still open at execution stop that PR. A stack uses merge-async and an ordinary PR runs `ActMerge.ArgsWith(url, MethodMerge)` with `--match-head-commit` through `PRActGH`, never another method, --auto or --admin (once more when GitHub says the base branch was modified).
+- `mergeOne` rechecks each just before (`recheck`: open, the head and base listed, ready, `stillWaits`), then reads the stack again. Planning adds open lower members as prerequisites and shows the stack base as the destination.
+- After those members merge in this run, wait within `mergeCheckFor` for the original base to change to that destination and for those same lower heads to disappear from the open list. A different destination, a push or a new lower member stops the merge.
+- A stack uses merge-async and an ordinary PR runs `ActMerge.ArgsWith(url, MethodMerge)` with `--match-head-commit` through `PRActGH`, never another method, --auto or --admin (once more when GitHub says the base branch was modified).
 - `confirm` takes GitHub's word over gh's: merged only when the PR says MERGED, also after an error or timeout (asked for up to `mergeErrFor` when `unsure`; never answered, `Why` says it may have merged)
 - one that joined its base's merge queue is `MergeInQueue` (a PR that must merge after it is skipped)
 - then `tellOwners`, as for one merge.

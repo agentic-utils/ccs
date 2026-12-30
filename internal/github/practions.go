@@ -192,7 +192,7 @@ func (a PRAction) Done() string {
 // false when that lookup failed; Told the owning sessions told of it and
 // TellErr the notices that couldn't be sent. Landing is how far a merge got.
 type PRActResult struct {
-	Below   []StackMember
+	Below   []StackMember // open lower PRs needing confirmation before submission
 	Err     error
 	Landing Landing
 	Info    PRInfo
@@ -271,6 +271,7 @@ func ActOnPR(a PRAction, url string, method MergeMethod, head string) PRActResul
 	return ActWithStack(a, url, method, head, nil)
 }
 
+// ActWithStack repeats the stack read and submits only the approved lower heads.
 func ActWithStack(a PRAction, url string, method MergeMethod, head string, approved []StackMember) PRActResult {
 	var r PRActResult
 	if !transcript.PRURL.MatchString(url) {
@@ -292,7 +293,8 @@ func ActWithStack(a PRAction, url string, method MergeMethod, head string, appro
 	var below []StackMember
 	var err error
 	if a == ActMerge || a == ActAdmin {
-		below, err = readStack(url, head)
+		stack, err := readStack(url, head)
+		below = stack.below
 		if err != nil {
 			return PRActResult{Err: err}
 		}
@@ -303,9 +305,9 @@ func ActWithStack(a PRAction, url string, method MergeMethod, head string, appro
 			return PRActResult{Below: below, Err: fmt.Errorf("confirm the open PRs below before merging")}
 		}
 	}
-	queued := false
+	var async MergeState
 	if below != nil {
-		queued, err = asyncMerge(a, url, method, head)
+		async, err = asyncMerge(a, url, method, head)
 	} else {
 		_, err = PRActGH(args...)
 	}
@@ -341,10 +343,13 @@ func ActWithStack(a PRAction, url string, method MergeMethod, head string, appro
 				r.Landing = LandingQueued
 			}
 		}
-		if queued && r.Landing != Landed {
+		if async == MergePending && r.Landing != Landed && !r.Info.Queued {
+			r.Landing = LandingUnseen
+		}
+		if async == MergeInQueue && r.Landing != Landed {
 			r.Landing = LandingQueued
 		}
-		if r.Landing != LandingUnseen || !time.Now().Before(end) {
+		if async == MergePending || r.Landing != LandingUnseen || !time.Now().Before(end) {
 			break
 		}
 	}

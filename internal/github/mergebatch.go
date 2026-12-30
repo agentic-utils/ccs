@@ -26,11 +26,13 @@ import (
 
 // MergeItem is a PR a plan would merge.
 type MergeItem struct {
-	URL, Title string
-	Base       string   // the branch it merges into
-	Head       string   // the commit it merges, and no other
-	After      []string // PRs of the plan that must merge first (ccs depends)
-	Optional   []string // its failing checks, none required (PRInfo.OptionalFailing)
+	URL, Title   string
+	Base         string        // destination shown in the plan
+	originalBase string        // branch before GitHub retargets a stack
+	lower        []StackMember // all must merge in this run before retargeting
+	Head         string        // the commit it merges, and no other
+	After        []string      // PRs of the plan that must merge first (ccs depends)
+	Optional     []string      // its failing checks, none required (PRInfo.OptionalFailing)
 }
 
 // MergeLeft is a PR left out of a plan, and why.
@@ -51,6 +53,7 @@ const (
 	MergeMerging                    // gh pr merge is running
 	MergeMerged
 	MergeInQueue // in its base's merge queue: GitHub merges it by itself, or drops it
+	MergePending // GitHub accepted it but is still merging
 	MergeSkipped // not tried: Why says what changed
 	MergeFailed  // tried, and not merged as far as ccs knows
 )
@@ -167,6 +170,7 @@ func PlanMerges(urls []string) MergePlan {
 			infos[u] = p
 		}
 	}
+	stacks := map[string]stackInfo{}
 	after := map[string][]string{}
 	for _, u := range urls {
 		p, ok := infos[u]
@@ -191,7 +195,24 @@ func PlanMerges(urls []string) MergePlan {
 			why[u] = RepoOf(u) + " doesn't allow merge commits: merge it on its own"
 			continue
 		}
+		stack, e := readStack(u, p.Head)
+		if e != nil {
+			why[u] = cleanErr(e)
+			continue
+		}
 		after[u] = waitsOn(u)
+		if len(stack.below) > 0 {
+			if stack.base == "" {
+				why[u] = "GitHub didn't give the stack base"
+				continue
+			}
+			stacks[u] = stack
+		}
+		for _, member := range stack.below {
+			if !slices.Contains(after[u], member.URL) {
+				after[u] = append(after[u], member.URL)
+			}
+		}
 	}
 	// One waiting on something that won't merge here is left out, and so is
 	// whatever waits on that one.
@@ -217,7 +238,11 @@ func PlanMerges(urls []string) MergePlan {
 				continue
 			}
 			p := infos[u]
-			plan.PRs = append(plan.PRs, MergeItem{URL: u, Title: p.Title, Base: p.BaseRef, Head: p.Head, After: after[u], Optional: p.OptionalFailing()})
+			item := MergeItem{URL: u, Title: p.Title, Base: p.BaseRef, Head: p.Head, After: after[u], Optional: p.OptionalFailing()}
+			if stack, ok := stacks[u]; ok {
+				item.originalBase, item.Base, item.lower = p.BaseRef, stack.base, stack.below
+			}
+			plan.PRs = append(plan.PRs, item)
 			placed[u], moved = true, true
 			break // from the top again, so the order stays as close to urls as it can
 		}
@@ -321,6 +346,8 @@ func (r *MergeRun) run(max int) {
 			for _, a := range p.After {
 				switch s := stateOf[a]; {
 				case s == MergeMerged:
+				case s == MergePending:
+					bad = PRName(a) + " is still merging"
 				case s == MergeInQueue:
 					bad = PRName(a) + " is only queued to merge, and this must merge after it"
 				case s.Ended():
@@ -366,7 +393,7 @@ func (r *MergeRun) end(i int, out MergeProgress) {
 		out.MergeItem = p.MergeItem
 		*p = out
 	})
-	what := map[MergeState]string{MergeMerged: "merged", MergeInQueue: QueuedToMerge, MergeSkipped: "skipped", MergeFailed: "failed"}[out.State]
+	what := map[MergeState]string{MergeMerged: "merged", MergePending: "pending", MergeInQueue: QueuedToMerge, MergeSkipped: "skipped", MergeFailed: "failed"}[out.State]
 	if out.Why != "" {
 		what += ": " + out.Why
 	}
@@ -377,27 +404,57 @@ func (r *MergeRun) end(i int, out MergeProgress) {
 // and still ready, merges it.
 func (r *MergeRun) mergeOne(i int, p MergeItem) MergeProgress {
 	for try := 0; ; try++ {
-		if why := r.recheck(p); why != "" {
-			return MergeProgress{State: MergeSkipped, Why: why}
+		end := time.Now().Add(mergeCheckFor)
+		var stack stackInfo
+		var err error
+		for {
+			if why := r.recheck(p, end); why != "" {
+				return MergeProgress{State: MergeSkipped, Why: why}
+			}
+			stack, err = readStack(p.URL, p.Head)
+			if err != nil {
+				return MergeProgress{State: MergeSkipped, Why: cleanErr(err)}
+			}
+			if len(p.lower) > 0 && stack.below != nil && stack.base != p.Base {
+				return MergeProgress{State: MergeSkipped, Why: "stack base changed"}
+			}
+			if len(stack.below) == 0 {
+				break
+			}
+			// GitHub may list a PR we just merged as open for another read.
+			for _, member := range stack.below {
+				if !slices.Contains(p.lower, member) || !time.Now().Before(end) {
+					return MergeProgress{State: MergeSkipped, Why: "still open below: " + PRName(member.URL)}
+				}
+			}
+			r.pause()
+		}
+		if r.Stopping() {
+			return MergeProgress{State: MergeSkipped, Why: "stopped before it started"}
 		}
 		r.set(i, func(p *MergeProgress) { p.State = MergeMerging })
 		state.LogActivity("merging PRs: %s at %s into %s: merging", p.URL, p.Head, p.Base)
 		args := append(ActMerge.ArgsWith(p.URL, MethodMerge), "--match-head-commit", p.Head)
-		_, err := PRActGH(args...)
+		var async MergeState
+		if stack.below != nil {
+			async, err = asyncMerge(ActMerge, p.URL, MethodMerge, p.Head)
+		} else {
+			_, err = PRActGH(args...)
+		}
 		if err != nil && try == 0 && strings.Contains(strings.ToLower(err.Error()), "base branch was modified") {
 			// The merge before it is still settling: look again, once.
 			r.set(i, func(p *MergeProgress) { p.State = MergeChecking })
 			r.pause()
 			continue
 		}
-		return confirm(p, err)
+		return confirm(p, err, async)
 	}
 }
 
 // confirm asks GitHub whether p has really merged, whatever gh said: gh may
 // fail or time out after the merge went through, and says yes when it only
 // joined a merge queue (MergeInQueue).
-func confirm(p MergeItem, ghErr error) MergeProgress {
+func confirm(p MergeItem, ghErr error, async MergeState) MergeProgress {
 	out := MergeProgress{State: MergeFailed}
 	long := mergeCheckFor
 	if ghErr != nil {
@@ -415,11 +472,22 @@ func confirm(p MergeItem, ghErr error) MergeProgress {
 				out.Told, out.TellErr = tellOwners(ActMerge, p.URL, MethodMerge, Landed)
 				return out
 			}
-			if info.Queued || ghErr == nil && landingOf(info, true) == LandingQueued {
+			if info.Queued || async != MergePending && ghErr == nil && landingOf(info, true) == LandingQueued {
 				out.State = MergeInQueue
 				out.Told, out.TellErr = tellOwners(ActMerge, p.URL, MethodMerge, LandingQueued)
 				return out
 			}
+		}
+		if async == MergePending {
+			out.State = MergePending
+			out.Why = "GitHub is still merging it, check before trying again"
+			out.Told, out.TellErr = tellOwners(ActMerge, p.URL, MethodMerge, LandingUnseen)
+			return out
+		}
+		if async == MergeInQueue {
+			out.State = MergeInQueue
+			out.Told, out.TellErr = tellOwners(ActMerge, p.URL, MethodMerge, LandingQueued)
+			return out
 		}
 		if time.Now().Before(end) {
 			continue
@@ -442,8 +510,8 @@ func confirm(p MergeItem, ghErr error) MergeProgress {
 
 // recheck is why p mustn't merge now, "" when it may: asked of GitHub
 // again, waiting only mergeCheckFor for it to work out mergeability.
-func (r *MergeRun) recheck(p MergeItem) string {
-	for end := time.Now().Add(mergeCheckFor); ; {
+func (r *MergeRun) recheck(p MergeItem, end time.Time) string {
+	for {
 		infos, err := MergeLookup([]string{p.URL})
 		if r.Stopping() {
 			return "stopped before it started"
@@ -459,6 +527,8 @@ func (r *MergeRun) recheck(p MergeItem) string {
 			return "already " + strings.ToLower(why)
 		case info.Head != p.Head:
 			return "it has new commits since it was listed"
+		case len(p.lower) > 0 && info.BaseRef == p.originalBase && info.BaseRef != p.Base && time.Now().Before(end):
+		// Wait for GitHub to retarget the PR after its prerequisites merged.
 		case info.BaseRef != p.Base:
 			return "it now merges into " + info.BaseRef + ", not " + p.Base
 		case ready:

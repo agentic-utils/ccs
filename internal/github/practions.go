@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -191,6 +192,7 @@ func (a PRAction) Done() string {
 // false when that lookup failed; Told the owning sessions told of it and
 // TellErr the notices that couldn't be sent. Landing is how far a merge got.
 type PRActResult struct {
+	Below   []StackMember
 	Err     error
 	Landing Landing
 	Info    PRInfo
@@ -266,6 +268,10 @@ func (p PRInfo) MergeHead() string {
 // by GitHub's word when gh's isn't enough (wentThrough).
 // It blocks: call it off the UI goroutine.
 func ActOnPR(a PRAction, url string, method MergeMethod, head string) PRActResult {
+	return ActWithStack(a, url, method, head, nil)
+}
+
+func ActWithStack(a PRAction, url string, method MergeMethod, head string, approved []StackMember) PRActResult {
 	var r PRActResult
 	if !transcript.PRURL.MatchString(url) {
 		r.Err = fmt.Errorf("not a PR address: %s", url)
@@ -283,7 +289,33 @@ func ActOnPR(a PRAction, url string, method MergeMethod, head string) PRActResul
 		}
 		args = append(args, "--match-head-commit", head)
 	}
-	if _, err := PRActGH(args...); err != nil && !wentThrough(a, url, head, err) {
+	var below []StackMember
+	var err error
+	if a == ActMerge || a == ActAdmin {
+		below, err = readStack(url, head)
+		if err != nil {
+			return PRActResult{Err: err}
+		}
+		if approved != nil && !slices.Equal(approved, below) {
+			return PRActResult{Err: fmt.Errorf("stack changed since confirmation, refresh before merging")}
+		}
+		if approved == nil && len(below) > 0 {
+			return PRActResult{Below: below, Err: fmt.Errorf("confirm the open PRs below before merging")}
+		}
+	}
+	queued := false
+	if below != nil {
+		queued, err = asyncMerge(a, url, method, head)
+	} else {
+		_, err = PRActGH(args...)
+	}
+	if err != nil && !wentThrough(a, url, head, err) {
+		if a == ActAutoMerge && strings.Contains(strings.ToLower(err.Error()), "part of a stack") {
+			err = fmt.Errorf("GitHub refused auto-merge for this stacked PR")
+		}
+		for _, p := range below {
+			notifyStackOwner(&r, p, a, method)
+		}
 		r.Err = err
 		return r
 	}
@@ -309,16 +341,22 @@ func ActOnPR(a PRAction, url string, method MergeMethod, head string) PRActResul
 				r.Landing = LandingQueued
 			}
 		}
+		if queued && r.Landing != Landed {
+			r.Landing = LandingQueued
+		}
 		if r.Landing != LandingUnseen || !time.Now().Before(end) {
 			break
 		}
 	}
 	r.Told, r.TellErr = tellOwners(a, url, method, r.Landing)
+	for _, p := range below {
+		notifyStackOwner(&r, p, a, method)
+	}
 	return r
 }
 
 // PRActGH runs one PR action's gh command, with a deadline; stubbed in tests.
-var PRActGH = func(args ...string) ([]byte, error) { return RunGH(args...) }
+var PRActGH = func(args ...string) ([]byte, error) { return ghCall(args...) }
 
 // PRActLookup asks GitHub about url, never the watcher; stubbed in tests.
 var PRActLookup = func(url string) (map[string]PRInfo, error) {

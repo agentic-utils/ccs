@@ -5,6 +5,7 @@ import (
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +17,10 @@ import (
 // TestMain keeps tests off the machine's own files and gh, as in tui's
 // TestMain: logs, settings and the watcher's state go to a temp folder.
 func TestMain(m *testing.M) {
+	stackGH = func(args ...string) ([]byte, error) {
+		path := args[1]
+		return []byte(`{"number":` + path[strings.LastIndexByte(path, '/')+1:] + `}`), nil
+	}
 	cleanHome := testenv.Start()
 	sessions.ProfileHomes = func() []string { return nil } // never the machine's cswap profiles
 	os.Setenv("CCS_NO_STATS", "1")                         // feature stats are tested in internal/stats; nothing else writes them

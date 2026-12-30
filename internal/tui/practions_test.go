@@ -952,3 +952,25 @@ func TestPRMergeApprovedBlocked(t *testing.T) {
 		}
 	}
 }
+
+func TestStackQuestion(t *testing.T) {
+	old := prActRun
+	t.Cleanup(func() { prActRun = old })
+	prActRun = func(github.PRAction, string, github.MergeMethod, string) github.PRActResult {
+		return github.PRActResult{Below: []github.StackMember{{URL: "https://github.com/o/r/pull/6", Head: "six"}}, Err: strconv.ErrSyntax}
+	}
+	for _, answer := range []string{"n", "y"} {
+		m, cmd := chord(openPop(hubModel(t)), "m")
+		m = runCmd(t, m, cmd)
+		if m.prAsk == nil || !strings.Contains(m.prAsk.text, "r#6") {
+			t.Fatal(m.prAsk)
+		}
+		m, cmd = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(answer)})
+		if m.prAsk != nil || acting(m, hubPR) != (answer == "y") {
+			t.Fatal(answer)
+		}
+		if answer == "y" && len(m.prActing[hubPR].below) != 1 {
+			t.Fatal("lost confirmation")
+		}
+	}
+}

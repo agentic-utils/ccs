@@ -191,7 +191,17 @@ func PlanMerges(urls []string) MergePlan {
 			why[u] = RepoOf(u) + " doesn't allow merge commits: merge it on its own"
 			continue
 		}
+		below, e := readStack(u, p.Head)
+		if e != nil {
+			why[u] = cleanErr(e)
+			continue
+		}
 		after[u] = waitsOn(u)
+		for _, member := range below {
+			if !slices.Contains(after[u], member.URL) {
+				after[u] = append(after[u], member.URL)
+			}
+		}
 	}
 	// One waiting on something that won't merge here is left out, and so is
 	// whatever waits on that one.
@@ -383,21 +393,36 @@ func (r *MergeRun) mergeOne(i int, p MergeItem) MergeProgress {
 		r.set(i, func(p *MergeProgress) { p.State = MergeMerging })
 		state.LogActivity("merging PRs: %s at %s into %s: merging", p.URL, p.Head, p.Base)
 		args := append(ActMerge.ArgsWith(p.URL, MethodMerge), "--match-head-commit", p.Head)
-		_, err := PRActGH(args...)
+		below, err := readStack(p.URL, p.Head)
+		if err != nil {
+			return MergeProgress{State: MergeSkipped, Why: cleanErr(err)}
+		}
+		if len(below) > 0 {
+			return MergeProgress{State: MergeSkipped, Why: "still open below: " + PRName(below[0].URL)}
+		}
+		if r.Stopping() {
+			return MergeProgress{State: MergeSkipped, Why: "stopped before it started"}
+		}
+		queued := false
+		if below != nil {
+			queued, err = asyncMerge(ActMerge, p.URL, MethodMerge, p.Head)
+		} else {
+			_, err = PRActGH(args...)
+		}
 		if err != nil && try == 0 && strings.Contains(strings.ToLower(err.Error()), "base branch was modified") {
 			// The merge before it is still settling: look again, once.
 			r.set(i, func(p *MergeProgress) { p.State = MergeChecking })
 			r.pause()
 			continue
 		}
-		return confirm(p, err)
+		return confirm(p, err, queued)
 	}
 }
 
 // confirm asks GitHub whether p has really merged, whatever gh said: gh may
 // fail or time out after the merge went through, and says yes when it only
 // joined a merge queue (MergeInQueue).
-func confirm(p MergeItem, ghErr error) MergeProgress {
+func confirm(p MergeItem, ghErr error, queued bool) MergeProgress {
 	out := MergeProgress{State: MergeFailed}
 	long := mergeCheckFor
 	if ghErr != nil {
@@ -415,11 +440,16 @@ func confirm(p MergeItem, ghErr error) MergeProgress {
 				out.Told, out.TellErr = tellOwners(ActMerge, p.URL, MethodMerge, Landed)
 				return out
 			}
-			if info.Queued || ghErr == nil && landingOf(info, true) == LandingQueued {
+			if queued || info.Queued || ghErr == nil && landingOf(info, true) == LandingQueued {
 				out.State = MergeInQueue
 				out.Told, out.TellErr = tellOwners(ActMerge, p.URL, MethodMerge, LandingQueued)
 				return out
 			}
+		}
+		if queued {
+			out.State = MergeInQueue
+			out.Told, out.TellErr = tellOwners(ActMerge, p.URL, MethodMerge, LandingQueued)
+			return out
 		}
 		if time.Now().Before(end) {
 			continue

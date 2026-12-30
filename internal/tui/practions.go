@@ -59,6 +59,7 @@ const prActMax = 4
 
 // prRun is an action running on a PR.
 type prRun struct {
+	below  []github.StackMember
 	target mergeTarget
 	act    github.PRAction
 	method github.MergeMethod
@@ -98,6 +99,8 @@ var (
 // prAsk is a PR action waiting for an answer: y/n, or with methods (merge
 // commits are off in its repo) one of their keys.
 type prAsk struct {
+	below   []github.StackMember
+	method  github.MergeMethod
 	target  mergeTarget
 	url     string
 	act     github.PRAction
@@ -405,7 +408,7 @@ func (m model) prPopKey(k string) (model, tea.Cmd, bool) {
 		switch k {
 		case "y", "Y":
 			m.prAsk = nil
-			cmd := m.startPRAct(a, "")
+			cmd := m.startPRAct(a, a.method)
 			return m, cmd, true
 		case "n", "N", "esc":
 			m.prAsk = nil
@@ -721,7 +724,7 @@ func (m *model) startPRAct(a *prAsk, method github.MergeMethod) tea.Cmd {
 	if a.act.IsMerge() && !m.checkMergeTarget(a.url, a.target) {
 		return nil
 	}
-	return m.runPRAct(a.url, prRun{act: a.act, method: method, target: a.target})
+	return m.runPRAct(a.url, prRun{below: a.below, act: a.act, method: method, target: a.target})
 }
 
 // undoPRAct is ^Z on an action done on u: the opposite one.
@@ -770,7 +773,12 @@ func (m *model) runPRAct(u string, run prRun) tea.Cmd {
 	}
 	state.LogActivity("pr action: %s%s %s: started", act, how, u)
 	return prSeenThrough(func() (tea.Msg, string) {
-		msg := prActDoneMsg{url: u, act: act, method: method, res: prActRun(act, u, method, run.target.head)}
+		msg := prActDoneMsg{url: u, act: act, method: method}
+		if run.below != nil {
+			msg.res = github.ActWithStack(act, u, method, run.target.head, run.below)
+		} else {
+			msg.res = prActRun(act, u, method, run.target.head)
+		}
 		if err := msg.res.Err; err != nil {
 			return msg, "couldn't " + prActVerb[act] + " " + github.PRName(u) + ": " + transcript.CleanText(strings.TrimSpace(err.Error()))
 		}
@@ -888,6 +896,18 @@ func (m *model) applyPRAct(msg prActDoneMsg) tea.Cmd {
 	if r.Err != nil {
 		state.LogActivity("pr action: %s %s: failed: %v", msg.act, msg.url, r.Err)
 		m.failUndoable(run.undo)
+		if len(r.Below) > 0 && m.canOfferMethods(nil) && m.sameMergeTarget(msg.url, run.target) {
+			names := []string{}
+			for _, p := range r.Below {
+				names = append(names, github.PRName(p.URL))
+			}
+			verb := "Merge "
+			if msg.act == github.ActAdmin {
+				verb = "Admin merge "
+			}
+			m.prAsk = &prAsk{target: run.target, url: msg.url, act: msg.act, red: msg.act == github.ActAdmin, method: msg.method, below: r.Below, text: verb + name + " together with " + strings.Join(names, ", ") + "?"}
+			return nil
+		}
 		if msg.act.IsMerge() && (msg.method == "" || msg.method == github.MethodMerge) && github.MergeCommitsRefused(r.Err) && m.canOfferMethods(nil) && m.sameMergeTarget(msg.url, run.target) {
 			// Its settings couldn't be read (or have changed): ask now, offering
 			// what the repo is known to allow, else both.

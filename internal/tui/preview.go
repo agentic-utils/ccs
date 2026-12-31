@@ -1612,7 +1612,7 @@ func (m model) linkText(l linkItem) string {
 // address and a list item's notes and completion details, drawn or not.
 func (m model) linksShown() []linkItem {
 	if m.linksTab == tabDecisions {
-		out, _ := decisionsShown(m.links, m.linksInput.Value())
+		out, _ := m.tabShown(m.links, m.linksInput.Value())
 		return out
 	}
 	terms := strings.Fields(strings.ToLower(m.linksInput.Value()))
@@ -1691,6 +1691,14 @@ func dispRows(shown []linkItem, full [][]string) (disp, first []int, heads []str
 			prev = shown[i-1]
 		}
 		if l.dec != nil {
+			if i > 0 && l.group == prev.group && sameDay(l.dec.At, prev.dec.At) { // most: only the gap
+				head("")
+				first[i] = len(disp)
+				for range full[i] {
+					disp = append(disp, i)
+				}
+				continue
+			}
 			group, day := "", ""
 			if i > 0 && l.group == prev.group {
 				day = decDay(prev.dec.Decision)
@@ -1773,6 +1781,10 @@ func (m model) linksView() linksLayout {
 	l.shown = m.linksShown()
 	l.cur = min(max(m.linksCursor, 0), max(len(l.shown)-1, 0))
 	l.full, l.linkLine = make([][]string, len(l.shown)), make([]int, len(l.shown))
+	var words []string
+	if m.linksTab == tabDecisions {
+		words = decisions.ParseQuery(m.linksInput.Value()).Words()
+	}
 	more, moreCur := 0, 0 // lines notes add: the most any item's would, and the highlighted one's
 	for i, it := range l.shown {
 		if it.item != nil && !it.item.showNotes && it.item.item.Open() && it.item.item.Notes != "" && m.listPop != nil {
@@ -1785,9 +1797,10 @@ func (m model) linksView() linksLayout {
 		l.linkLine[i] = -1
 		switch {
 		case it.dec != nil && i == l.cur:
-			l.full[i], l.linkLine[i] = m.decisionFull(it.dec.Decision, m.decRec.rows(it.dec.Decision, l.width), l.width, decisions.ParseQuery(m.linksInput.Value()).Words())
-		case it.dec != nil:
-			l.full[i] = decisionRows(it.dec.Decision, m.decRec.rows(it.dec.Decision, l.width), decisions.ParseQuery(m.linksInput.Value()).Words())
+			l.full[i], l.linkLine[i] = m.decisionFull(it.dec.Decision, m.decRec.rows(it.dec.Decision, l.width), l.width, words)
+		case it.dec != nil: // only its height: the ones in view are drawn below
+			r := m.decRec.rows(it.dec.Decision, l.width)
+			l.full[i] = blankRows(len(r.subject) + len(r.answer))
 		case it.item != nil && i == l.cur:
 			l.full[i], l.linkLine[i] = expandItem(it.item, l.width, true)
 		case it.item != nil && it.item.item.Open():
@@ -1816,11 +1829,27 @@ func (m model) linksView() linksLayout {
 		l.start = last - l.rows + 1
 	}
 	l.end = min(l.start+l.rows, len(l.disp))
+	for r, last := l.start, -1; r < l.end; r++ {
+		if i := l.disp[r]; i >= 0 && i != last && i != l.cur && l.shown[i].dec != nil {
+			d := l.shown[i].dec.Decision
+			l.full[i], last = decisionRows(d, m.decRec.rows(d, l.width), words), i
+		}
+	}
 	// As tall whichever item is highlighted, so the popup, centred on the
 	// screen, doesn't move as notes come and go under the cursor.
 	l.pad = max(min(len(l.disp)-moreCur+more, l.rows)-(l.end-l.start), 0)
 	return l
 }
+
+// blankRows is n empty rows, shared, for a decision not drawn.
+func blankRows(n int) []string {
+	if n > len(noRows) {
+		return make([]string, n)
+	}
+	return noRows[:n:n]
+}
+
+var noRows [8]string
 
 // withHeadings includes the selected item's headings where they fit,
 // leaving the gap above a new decision group off the top edge.

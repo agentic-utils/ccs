@@ -113,10 +113,16 @@ func TestSendMessageToCodexQueuesItWithTheNote(t *testing.T) {
 	if !strings.Contains(out, "codex queue") || !strings.Contains(out, "current turn ends") {
 		t.Errorf("result should say how it went: %q", out)
 	}
-	// Pushed, so not new to the recipient.
+	if !strings.Contains(out, "Not delivered yet") {
+		t.Errorf("queued must not read as delivered: %q", out)
+	}
+	// Still queued, so new to a recipient in the middle of a turn, once.
 	setMe(sessions.Caller{ID: "th-1", Name: "cx", Kind: "codex"})
+	if got, err := call(t, "read_messages", map[string]any{}); err != nil || !strings.Contains(got, "/clear everything") || !strings.Contains(got, "Avoid acting twice") {
+		t.Errorf("a queued message that hasn't arrived should be readable: %q, %v", got, err)
+	}
 	if got, _ := call(t, "read_messages", map[string]any{}); got != "No new messages." {
-		t.Errorf("a pushed message isn't new in the inbox, got %q", got)
+		t.Errorf("a queued message is returned once, got %q", got)
 	}
 	if got, err := call(t, "read_messages", map[string]any{"all": true}); err != nil || !strings.Contains(got, "delivery unconfirmed") || strings.Contains(got, "already in your conversation") {
 		t.Errorf("queue acceptance is not a receipt: %q, %v", got, err)
@@ -367,11 +373,11 @@ func TestInboxWaitsForPushResult(t *testing.T) {
 			}
 			setMe(recipient)
 			got, e := readMessages(false, 0)
-			if e != nil || strings.Contains(got, "one request") != (outcome != "queued") {
+			if e != nil || !strings.Contains(got, "one request") {
 				t.Errorf("wrong recovery after %s: %q %v", outcome, got, e)
 			}
-			if outcome == "timeout" && !strings.Contains(got, "twice") {
-				t.Error("recovered timeout lacked duplicate warning")
+			if outcome != "refused" && !strings.Contains(got, "twice") {
+				t.Error("a message that may still arrive lacked the duplicate warning")
 			}
 			if got, e = readMessages(false, 0); e != nil || strings.Contains(got, "one request") {
 				t.Errorf("read again: %q %v", got, e)
@@ -706,9 +712,6 @@ func TestInboxQueuedInputOverlap(t *testing.T) {
 	if err := checkInbox(id); err == nil || !strings.Contains(err.Error(), second.ID) {
 		t.Errorf("replayed a receipt: %v", err)
 	}
-	if out, err := readMessages(false, 0); err != nil || strings.Contains(out, "same") {
-		t.Errorf("presented confirmed send as new: %s %v", out, err)
-	}
 	// The response paired with the first event can turn up later, at
 	// a different time, then survive on its own in a replacement file.
 	paired := now.Add(time.Millisecond)
@@ -727,6 +730,9 @@ func TestInboxQueuedInputOverlap(t *testing.T) {
 	write(now.Add(time.Second), "")
 	if err := checkInbox(id); err != nil {
 		t.Fatal(err)
+	}
+	if out, err := readMessages(false, 0); err != nil || out != "No new messages." {
+		t.Errorf("presented confirmed sends as new: %s %v", out, err)
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
@@ -768,5 +774,78 @@ func TestInboxQueuedInputConcurrentWrite(t *testing.T) {
 	}
 	if got, err := os.ReadFile(messagesPath()); err != nil || string(got) != "{" {
 		t.Fatal("overwrote damaged inbox")
+	}
+}
+
+// A long Codex turn: what arrived between turns isn't returned again, what
+// is still queued is, with or without the fingerprint an older ccs drops.
+func TestReadMessagesReturnsQueuedNotYetArrived(t *testing.T) {
+	const id = "00000000-0000-0000-0000-000000000484"
+	msgTest(t, sessions.Caller{ID: id, Kind: "codex", Name: "worker"}, nil)
+	dir := t.TempDir()
+	old := transcript.CodexHome
+	transcript.CodexHome = func() string { return dir }
+	t.Cleanup(func() { transcript.CodexHome = old })
+	path := filepath.Join(dir, "sessions", "2026", "12", "31", "rollout-2026-12-31-"+id+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	to := msgParty{ID: id, Name: "worker", Kind: "codex"}
+	boss := msgParty{ID: "boss", Name: "boss", Kind: "claude"}
+	ccs := msgParty{ID: "ccs-watch", Name: "ccs watch", Kind: "ccs"}
+	msg := func(mid, text string, from msgParty, digest bool) storedMsg {
+		m := storedMsg{ID: mid, From: from, To: to, At: now, Text: text, Pushed: "codex queue"}
+		if digest {
+			m.QueueDigest = transcript.CodexInputDigest(messageNote(m) + text)
+		}
+		return m
+	}
+	arrived, arrivedOld := msg("m-aaaaaaaaaa", "first job", boss, true), msg("m-bbbbbbbbbb", "second job", boss, false)
+	waiting, waitingOld := msg("m-cccccccccc", "third job", boss, true), msg("m-dddddddddd", "second job", boss, false)
+	notice, noticeAgain := msg("m-eeeeeeeeee", "checks failed", ccs, false), msg("m-ffffffffff", "checks failed", ccs, false)
+	tagged := msg("m-9999999999", "a todo changed", ccs, false)
+	if err := withMessages(func(s *msgStore) bool {
+		s.Messages = []storedMsg{arrived, arrivedOld, waiting, waitingOld, notice, noticeAgain, tagged}
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	enc := json.NewEncoder(f)
+	record := func(kind string, payload any) {
+		if err := enc.Encode(map[string]any{"timestamp": now.Add(time.Second).UTC().Format(time.RFC3339Nano), "type": kind, "payload": payload}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record("session_meta", map[string]string{"id": id, "cwd": dir})
+	// Codex records each input twice.
+	for _, text := range []string{messageNote(arrived) + arrived.Text, messageNote(arrivedOld) + arrivedOld.Text, notice.Text, tagged.noticeWire()} {
+		record("event_msg", map[string]string{"type": "user_message", "message": text})
+		record("response_item", map[string]any{"type": "message", "role": "user", "content": []map[string]string{{"type": "input_text", "text": text}}})
+	}
+	// A command's output naming a message is no arrival.
+	record("response_item", map[string]any{"type": "function_call_output", "output": messageNote(waitingOld) + waitingOld.Text})
+
+	got, err := readMessages(false, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []storedMsg{arrived, arrivedOld, notice, tagged} {
+		if strings.Contains(got, m.ID) {
+			t.Errorf("%s had arrived and was returned again", m.ID)
+		}
+	}
+	for _, m := range []storedMsg{waiting, waitingOld, noticeAgain} {
+		if !strings.Contains(got, m.ID) {
+			t.Errorf("%s is still queued and wasn't returned", m.ID)
+		}
+	}
+	if again, err := readMessages(false, 0); err != nil || again != "No new messages." {
+		t.Errorf("returned twice: %q %v", again, err)
 	}
 }

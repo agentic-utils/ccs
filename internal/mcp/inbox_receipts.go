@@ -44,24 +44,50 @@ func (s msgStore) confirmCodexInbox(id string) (msgStore, error) {
 	return fresh.matchCodexInbox(id)
 }
 
-// An interrupted sender can leave the body available for recovery
-// even after Codex received it. Check before replaying it, outside
-// the writer lock. An uncertain match must not mark the body read.
-func checkInterruptedInbox(self msgParty) error {
+// queuedArrivals records which of a Codex session's queued messages have
+// arrived in its conversation, before read_messages offers the rest, and
+// returns those it can only tell by their text. Outside the writer lock;
+// an uncertain match must not mark the body read.
+func queuedArrivals(self msgParty) (map[string]bool, error) {
 	box, err := readInbox()
 	if err != nil {
-		return err
+		return nil, err
 	}
+	confirm := false
+	var ids []string
+	var sends []transcript.QueuedText
 	for _, m := range box.Messages {
-		if !m.To.same(self) || !m.QueueUncertain || !m.queuedInput() || m.sending() {
+		if !m.To.same(self) || m.sending() || !m.QueueArrived.IsZero() || time.Since(m.At) >= msgKeep {
 			continue
 		}
-		if m.QueueArrived.IsZero() && m.Read.IsZero() && time.Since(m.At) < msgKeep {
-			_, err = box.confirmCodexInbox(self.ID)
-			return err
+		if m.queuedInput() {
+			confirm = confirm || m.Read.IsZero()
+			continue
+		}
+		if m.Pushed != "codex queue" {
+			continue
+		}
+		// No fingerprint: an older ccs sent it, or rewrote the store and
+		// dropped the field. A session's message opens with its id; ccs's
+		// own notices are tagged with theirs or sent as they are.
+		q := transcript.QueuedText{Since: m.At, Opens: "[Message " + m.ID + " from "}
+		if m.From.Kind == "ccs" {
+			q = transcript.QueuedText{Since: m.At, Tag: "[ccs message " + m.ID + "]", Exact: m.Text}
+		}
+		ids, sends = append(ids, m.ID), append(sends, q)
+	}
+	if confirm {
+		if _, err := box.confirmCodexInbox(self.ID); err != nil {
+			return nil, err
 		}
 	}
-	return nil
+	arrived := make(map[string]bool)
+	for i, ok := range transcript.QueuedTextsArrived(self.ID, sends) {
+		if ok {
+			arrived[ids[i]] = true
+		}
+	}
+	return arrived, nil
 }
 
 // A receipt survives the next Codex rollout, independently of whether

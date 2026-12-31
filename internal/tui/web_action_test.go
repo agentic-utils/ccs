@@ -64,7 +64,7 @@ func TestWebPRActionMatchesWhatWasDrawn(t *testing.T) {
 					t.Fatal("missing acknowledgement")
 				}
 			}
-			if !stable && (m.prBatch != nil || m.prAsk != nil || len(m.prActing) > 0 || m.prMergesWait != nil) {
+			if !stable && (m.prBatch != nil || m.prAsk != nil || len(m.prActing) > 0 || len(m.prMergeWaits) > 0) {
 				t.Errorf("acted on a replacement: %v", m.prActing)
 			}
 			if mode == "same marks" && m.prBatch == nil {

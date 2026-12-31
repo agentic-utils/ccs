@@ -397,7 +397,6 @@ func (m *model) refreshFilteredBoard(msg tea.Msg) bool {
 		return false
 	}
 	m.viewGen++
-	m.dropMergeWait()
 	if m.popupOpen() || m.prompting() {
 		return false
 	}

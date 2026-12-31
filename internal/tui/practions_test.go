@@ -410,7 +410,7 @@ func TestPRMergeAllowedRepoMergesWithAMergeCommit(t *testing.T) {
 	got := stubPRActMethods(t, nil)
 	m := openPop(hubModel(t))
 	m, cmd := chord(m, "m")
-	if m.prMergesWait == nil || m.prAsk != nil || !strings.Contains(strip2(m.View()), "checking which merge methods o/r allows") {
+	if len(m.prMergeWaits) == 0 || m.prAsk != nil || !strings.Contains(strip2(m.View()), "checking which merge methods o/r allows") {
 		t.Fatalf("the repo's settings are read first, saying so: %+v", m.prAsk)
 	}
 	res, cmd := m.Update(cmd())
@@ -693,8 +693,7 @@ func acting(m model, u string) bool {
 }
 
 // While GitHub is asked for the repo's merge settings, each screen with PRs
-// says so from the key press on; moving to another row drops the merge, and
-// says that too.
+// says so from the key press on; moving to another row doesn't end the merge.
 func TestMergeWaitSaysSoOnEveryScreen(t *testing.T) {
 	at := time.Now()
 	for name, open := range map[string]func(t *testing.T) model{
@@ -738,7 +737,7 @@ func TestMergeWaitSaysSoOnEveryScreen(t *testing.T) {
 			u := m.prRow()
 			m.prs[u] = github.PRInfo{State: "OPEN", MergeState: "CLEAN", Head: "abc123"}
 			m, cmd := chord(m, "m")
-			if v := strip2(m.View()); m.prMergesWait == nil || !strings.Contains(v, github.PRName(u)+": checking which merge methods") {
+			if v := strip2(m.View()); len(m.prMergeWaits) == 0 || !strings.Contains(v, github.PRName(u)+": checking which merge methods") {
 				t.Fatalf("says it is checking at once:\n%s", v)
 			}
 			for _, k := range []tea.KeyType{tea.KeyDown, tea.KeyDown, tea.KeyUp} { // ^O's first Down only leaves its filter box
@@ -749,12 +748,16 @@ func TestMergeWaitSaysSoOnEveryScreen(t *testing.T) {
 			if m.prRow() == u {
 				t.Fatal("it moved")
 			}
-			if v := strip2(m.View()); m.prMergesWait != nil || !strings.Contains(v, github.PRName(u)+" wasn't merged: you moved off it") {
-				t.Errorf("says the merge was dropped:\n%s", v)
+			if v := strip2(m.View()); m.prMergeWaits[u] == nil || strings.Contains(v, "wasn't merged") {
+				t.Errorf("the merge still waits:\n%s", v)
 			}
-			res, _ := m.Update(cmd())
-			if m = res.(model); len(m.prActing) > 0 || len(*ran) > 0 {
-				t.Error("nothing merges for a PR you moved off")
+			res, next := m.Update(cmd())
+			if m = res.(model); !acting(m, u) {
+				t.Fatal("it merges though you moved off it")
+			}
+			runCmd(t, m, next)
+			if len(*ran) != 1 {
+				t.Errorf("merged once: %v", *ran)
 			}
 		})
 	}
@@ -793,16 +796,16 @@ func TestSingleMergeTarget(t *testing.T) {
 			m, cmd := chord(m, "m")
 			switch mode {
 			case "unknown", "page", "files":
-				if m.prMergesWait != nil || m.prAsk != nil || acting(m, hubPR) || m.prActNote == "" {
+				if len(m.prMergeWaits) > 0 || m.prAsk != nil || acting(m, hubPR) || m.prActNote == "" {
 					t.Fatal("did not decline unverified head")
 				}
 				return
 			case "retry":
 				m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
 				m, _ = chord(m, "m")
-				wait := m.prMergesWait
+				wait := m.prMergeWaits[hubPR]
 				n, _ := m.Update(cmd())
-				if wait == nil || n.(model).prMergesWait != wait || acting(n.(model), hubPR) {
+				if wait == nil || n.(model).prMergeWaits[hubPR] != wait || acting(n.(model), hubPR) {
 					t.Fatal("old reply consumed the new wait")
 				}
 				return
@@ -972,5 +975,114 @@ func TestStackQuestion(t *testing.T) {
 		if answer == "y" && len(m.prActing[hubPR].below) != 1 {
 			t.Fatal("lost confirmation")
 		}
+	}
+}
+
+// A merge still waiting for its repo's settings isn't lost to whatever you do
+// next: a second merge, closing the screen or another question. It starts only
+// if its PR is unchanged and nothing needs asking, and never takes the keys.
+func TestMergeCarriesOnWithoutYou(t *testing.T) {
+	const other = "https://github.com/o/r/pull/8"
+	for _, mode := range []string{"second merge", "closed", "esc elsewhere", "question elsewhere", "changed", "changed, closed", "method", "admin", "failed read"} {
+		t.Run(mode, func(t *testing.T) {
+			var failed error
+			if mode == "failed read" {
+				failed = errorString("no answer")
+			}
+			stubMerges(t, github.RepoMerges{Merge: mode != "method", Squash: true}, false, failed)
+			ran := stubPRActMethods(t, nil)
+			m := hubModel(t)
+			m.width, m.height = 120, 40
+			m.prs[other] = github.PRInfo{State: "OPEN", MergeState: "CLEAN", Head: "abc123"}
+			if mode == "admin" {
+				m.prs[hubPR], m.prs[other] = heldPR, heldPR
+			}
+			for _, list := range [][]listItem{m.items, m.filtered} {
+				for i := range list {
+					if list[i].conv.SessionID == "o" {
+						list[i].conv.PRs = append(list[i].conv.PRs, other)
+					}
+				}
+			}
+			m = openPop(m)
+			m, first := chord(m, "m")
+			u := m.prRow()
+			if first == nil || m.prMergeWaits[u] == nil {
+				t.Fatal("no wait")
+			}
+			if n, again := chord(m, "m"); again != nil || !strings.Contains(n.prActNote, "wait for it") {
+				t.Error("a second press on the same PR starts nothing")
+			}
+			marked := m
+			if marked.startBatch(); marked.prBatch != nil {
+				t.Error("the marked ones wait for it")
+			}
+			if m.prActionBlocker() == "" {
+				t.Error("an update's restart waits for it")
+			}
+			for range 3 {
+				if m.prRow() == u {
+					m, _ = key(m, tea.KeyMsg{Type: tea.KeyDown})
+				}
+			}
+			next := m.prRow()
+			if next == u {
+				t.Fatal("it moved")
+			}
+			p := m.prs[u]
+			var second tea.Cmd
+			switch mode {
+			case "second merge":
+				if m, second = chord(m, "m"); second == nil || len(m.prMergeWaits) != 2 {
+					t.Fatalf("both wait: %v", m.prMergeWaits)
+				}
+			case "closed":
+				m.closePopup()
+			case "esc elsewhere":
+				m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+			case "question elsewhere":
+				m.prAsk = &prAsk{url: next, act: github.ActAdmin, text: "sure?"}
+			case "changed", "changed, closed":
+				p.Head = "def456"
+				m.prs[u] = p
+				if mode == "changed, closed" {
+					m.closePopup()
+				}
+			}
+			ask := m.prAsk
+			res, run := m.Update(first())
+			m = res.(model)
+			if m.prMergeWaits[u] != nil || m.prAsk != ask {
+				t.Fatalf("settled, and the keys are left alone: %+v", m.prAsk)
+			}
+			switch mode {
+			case "changed", "changed, closed", "method", "admin":
+				want := "it changed while ccs was checking"
+				if mode == "method" || mode == "admin" {
+					want = "it needs your answer, press ^X M on it again"
+				}
+				if o := m.prDone[u]; !o.bad || !strings.Contains(o.note, want) || acting(m, u) || len(*ran) > 0 {
+					t.Errorf("not merged, and its row says why: %+v", o)
+				}
+				if mode == "changed, closed" && !strings.Contains(m.errorMsg, want) {
+					t.Errorf("the list says so with the screen closed: %q", m.errorMsg)
+				}
+				return
+			}
+			if !acting(m, u) {
+				t.Fatalf("it merges: %+v", m.prDone[u])
+			}
+			m = runCmd(t, m, run)
+			if mode == "second merge" {
+				res, run = m.Update(second())
+				if m = res.(model); !acting(m, next) {
+					t.Fatal("so does the second")
+				}
+				runCmd(t, m, run)
+				if len(*ran) != 2 {
+					t.Errorf("each merged once: %v", *ran)
+				}
+			}
+		})
 	}
 }

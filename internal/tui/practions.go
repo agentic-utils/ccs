@@ -44,7 +44,8 @@ import (
 //
 // A merge is a merge commit whenever the PR's repo allows one. Before asking
 // to merge, ccs reads which methods the repo allows (github.LookupRepoMerges,
-// off the UI goroutine, once per repo per process: prMergesWait meanwhile);
+// off the UI goroutine, once per repo per process: prMergeWaits meanwhile, one
+// a PR, which moving to another row or closing the screen doesn't end);
 // a repo with merge commits off gets a question offering only the methods it
 // allows as keys (prAsk.methods: s squash, r rebase), never a silent
 // fallback. When the settings can't be read, it asks as before and, if
@@ -151,11 +152,17 @@ var prActDoing = map[github.PRAction]string{
 	github.ActReopen:    "reopening…",
 }
 
+// prMergeChecking is a row whose merge waits for its repo's settings.
+const prMergeChecking = "about to merge…"
+
 // prWhyFor is prWhy for u's row: what an action running on it is doing, or,
 // while a failure's note waits to be seen, that it failed first.
 func (m model) prWhyFor(u string, p github.PRInfo) string {
 	if r, ok := m.prActing[u]; ok {
 		return prActDoing[r.act]
+	}
+	if m.prMergeWaits[u] != nil {
+		return prMergeChecking
 	}
 	why := m.prWhy(p)
 	if o, ok := m.prDone[u]; ok && o.bad {
@@ -310,12 +317,13 @@ func (m model) prActLines(width int) []string {
 			lines = append(lines, h)
 		}
 		return lines
-	case m.chordX && m.onScreen() && m.prRow() != "" && m.prMergesWait == nil:
+	case m.chordX && m.onScreen() && m.prRow() != "" && m.mergeWaitHere() == nil:
 		return m.prActionKeys(m.prRow(), m.markHints(), width)
 	case m.prActNote != "":
 		return noteLines(m.prActNote, m.prActBad, width)
-	case m.prMergesWait != nil:
-		return []string{"\033[90m" + ansi.Truncate(github.PRName(m.prMergesWait.url)+": checking which merge methods "+github.RepoOf(m.prMergesWait.url)+" allows…", width, "…") + "\033[0m"}
+	case m.mergeWaitHere() != nil:
+		u := m.prRow()
+		return []string{"\033[90m" + ansi.Truncate(github.PRName(u)+": checking which merge methods "+github.RepoOf(u)+" allows…", width, "…") + "\033[0m"}
 	}
 	u := m.prRow()
 	marks := m.markHints()
@@ -368,7 +376,7 @@ func noteLines(note string, bad bool, width int) []string {
 
 // shownOutcome is the PR whose outcome prActLines draws now, "" for none.
 func (m model) shownOutcome() string {
-	if m.prAsk != nil || m.prActNote != "" || m.prMergesWait != nil {
+	if m.prAsk != nil || m.prActNote != "" || m.mergeWaitHere() != nil {
 		return ""
 	}
 	u := m.prRow()
@@ -416,8 +424,8 @@ func (m model) prPopKey(k string) (model, tea.Cmd, bool) {
 		}
 		return m, nil, true // the question has the keys until answered
 	}
-	if m.prMergesWait != nil && k == "esc" { // stop waiting for the repo's settings
-		m.prMergesWait = nil
+	if w := m.mergeWaitHere(); w != nil && k == "esc" { // stop waiting for the repo's settings
+		delete(m.prMergeWaits, w.url)
 		return m, nil, true
 	}
 	if m.popChord {
@@ -486,23 +494,6 @@ func (m model) runUnasked() (model, tea.Cmd) {
 	return m, cmd
 }
 
-// dropMergeWait ends the wait for a repo's merge settings once its PR isn't
-// the highlighted one, saying so: the merge isn't started for a row you have
-// left, and would otherwise be forgotten without a word. From Update.
-func (m *model) dropMergeWait() {
-	w := m.prMergesWait
-	if w == nil || m.prRow() == w.url {
-		return
-	}
-	m.prMergesWait = nil
-	note := github.PRName(w.url) + " wasn't merged: you moved off it while ccs was checking"
-	if m.needs != nil && !m.linksOpen { // its own line, as the next row may be a session's
-		m.needs.note = note
-		return
-	}
-	m.prActNote, m.prActBad = note, false
-}
-
 // A late choice of merge method must never take s or r away from a
 // text editor. An explicit merge chord inside an untouched filter can
 // still get the methods it asked for.
@@ -517,27 +508,75 @@ func (m model) canOfferMethods(w *prMergesWait) bool {
 	return !sc.filtering || w != nil && w.filter == sc && w.editRev == sc.editRev
 }
 
-// applyPRMerges takes in a repo's merge settings for the key waiting on them:
-// acts or asks now, unless the wait was dropped or the highlighted row has
-// moved. A failed read goes on as before, with a merge commit.
+// applyPRMerges takes in a repo's merge settings for the key waiting on them.
+// With its PR still highlighted and the keys free it acts or asks now;
+// otherwise the merge carries on without you (mergeAway). A failed read goes
+// on as before, with a merge commit.
 func (m model) applyPRMerges(msg prMergesMsg) (model, tea.Cmd) {
-	w := m.prMergesWait
-	if w == nil || w != msg.prMergesWait {
+	w := msg.prMergesWait
+	if w == nil || m.prMergeWaits[w.url] != w { // Esc dropped it
 		return m, nil
 	}
-	m.prMergesWait = nil
-	if !m.canOfferMethods(w) {
-		m.prActNote, m.prActBad = github.PRName(w.url)+" was not merged · finish editing and try again", true
-		return m, nil
+	delete(m.prMergeWaits, w.url)
+	if msg.err != nil {
+		state.LogActivity("pr action: merge settings of %s: %v; trying a merge commit", github.RepoOf(w.url), msg.err)
+	}
+	here := (m.linksOpen || m.prScr != nil) && m.prRow() == w.url && m.prAsk == nil && m.prBatch == nil &&
+		m.canOfferMethods(w) && (len(m.prMarks) == 0 || m.prMarks[w.url])
+	if !here {
+		cmd := m.mergeAway(w, msg)
+		return m, cmd
 	}
 	if !m.checkMergeTarget(w.url, w.target) {
 		return m, nil
 	}
-	if msg.err != nil {
-		state.LogActivity("pr action: merge settings of %s: %v; trying a merge commit", github.RepoOf(msg.url), msg.err)
-	}
-	m, _ = m.prActKeyWith(msg.key, &msg.merges, msg.err != nil)
+	m, _ = m.prActKeyWith(w.url, w.key, &msg.merges, msg.err != nil)
 	return m.runUnasked()
+}
+
+// mergeAway carries on with a merge whose PR you have left, or while the keys
+// are busy with something else: it starts when the PR is as it was at the key
+// press and nothing needs asking. Otherwise why it didn't is the PR's
+// outcome, shown on its row: a question never takes the keys from elsewhere.
+func (m *model) mergeAway(w *prMergesWait, msg prMergesMsg) tea.Cmd {
+	left := func(why string) tea.Cmd {
+		note := github.PRName(w.url) + " wasn't merged: " + why
+		state.LogActivity("pr action: %s", note)
+		if m.prDone == nil {
+			m.prDone = map[string]prOutcome{}
+		}
+		m.prDone[w.url] = prOutcome{note: note, bad: true}
+		if !m.linksOpen && m.prScr == nil { // no row shows it
+			m.note(note)
+		}
+		return nil
+	}
+	if m.mergeTarget(w.url) != w.target {
+		return left("it changed while ccs was checking, look at it and try again")
+	}
+	try := *m // works out the action without touching what's on screen
+	try.prAsk, try.prActNote = nil, ""
+	try, _ = try.prActKeyWith(w.url, w.key, &msg.merges, msg.err != nil)
+	switch a := try.prAsk; {
+	case a == nil:
+		return left(strings.TrimPrefix(try.prActNote, github.PRName(w.url)+": "))
+	case a.text != "":
+		return left("it needs your answer, press ^X M on it again")
+	default:
+		note, bad := m.prActNote, m.prActBad
+		cmd := m.runPRAct(w.url, prRun{act: a.act, target: w.target})
+		m.prActNote, m.prActBad = note, bad // another row's
+		return cmd
+	}
+}
+
+// mergeWaitHere is the highlighted PR's wait for its repo's merge settings,
+// nil when it has none.
+func (m model) mergeWaitHere() *prMergesWait {
+	if len(m.prMergeWaits) == 0 {
+		return nil
+	}
+	return m.prMergeWaits[m.prRow()]
 }
 
 // prActKey works out what key (merge, draft, close) does to the
@@ -545,13 +584,12 @@ func (m model) applyPRMerges(msg prMergesMsg) (model, tea.Cmd) {
 // PR ignores it. A merge first needs its repo's merge settings: the command
 // reads them when this process doesn't know them yet.
 func (m model) prActKey(key string) (model, tea.Cmd) {
-	return m.prActKeyWith(key, nil, false)
+	return m.prActKeyWith(m.prRow(), key, nil, false)
 }
 
-// prActKeyWith is prActKey with the repo's merge settings given (read, nil
+// prActKeyWith is prActKey on the PR u with the repo's merge settings given (read, nil
 // for the cache), or unknown (the read failed: ask for a merge commit).
-func (m model) prActKeyWith(key string, merges *github.RepoMerges, unknown bool) (model, tea.Cmd) {
-	u := m.prRow()
+func (m model) prActKeyWith(u, key string, merges *github.RepoMerges, unknown bool) (model, tea.Cmd) {
 	if u == "" {
 		return m, nil
 	}
@@ -605,7 +643,10 @@ func (m model) prActKeyWith(key string, merges *github.RepoMerges, unknown bool)
 		if sc := m.prScr; sc != nil && sc.filtering {
 			w.filter, w.editRev = sc, sc.editRev
 		}
-		m.prMergesWait = w
+		if m.prMergeWaits == nil {
+			m.prMergeWaits = map[string]*prMergesWait{}
+		}
+		m.prMergeWaits[u] = w
 		return m, func() tea.Msg {
 			r, err := prMergesLookup(u)
 			return prMergesMsg{prMergesWait: w, merges: r, err: err}
@@ -670,14 +711,14 @@ func (m model) prActKeyWith(key string, merges *github.RepoMerges, unknown bool)
 	return m, nil
 }
 
-// prActBusy says why no action can start on u now: one is running on it,
-// or prActMax are running. "" when one can.
+// prActBusy says why no action can start on u now: one is running on it or
+// waiting for its repo's merge settings, or prActMax are. "" when one can.
 func (m model) prActBusy(u string) string {
-	if _, ok := m.prActing[u]; ok {
+	if _, ok := m.prActing[u]; ok || m.prMergeWaits[u] != nil {
 		return github.PRName(u) + " is still being acted on: wait for it"
 	}
-	if len(m.prActing) >= prActMax {
-		return strconv.Itoa(len(m.prActing)) + " PR actions are running, the most at once: wait for one to finish"
+	if n := len(m.prActing) + len(m.prMergeWaits); n >= prActMax { // a waiting merge keeps its place
+		return strconv.Itoa(n) + " PR actions are running, the most at once: wait for one to finish"
 	}
 	return ""
 }
@@ -791,7 +832,7 @@ func (m *model) runPRAct(u string, run prRun) tea.Cmd {
 // lose its outcome.
 func (m model) prActionBlocker() string {
 	switch {
-	case len(m.prActing) > 0:
+	case len(m.prActing)+len(m.prMergeWaits) > 0:
 		return "a PR action running"
 	case m.prPosting != "":
 		return "a PR review being posted"

@@ -231,7 +231,7 @@ func TestWebQuickMergeChord(t *testing.T) {
 		res, cmd := m.Update(w)
 		m = res.(model)
 		// Inspect the command without running it.
-		if name == "m" && (cmd == nil || m.chordX || m.prMergesWait == nil && !acting(m, boardReady)) {
+		if name == "m" && (cmd == nil || m.chordX || len(m.prMergeWaits) == 0 && !acting(m, boardReady)) {
 			t.Fatal("quick merge chord was lost")
 		}
 	}

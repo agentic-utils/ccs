@@ -163,7 +163,7 @@ func TestNeedsGuardFilteredAction(t *testing.T) {
 		}
 		m, _ = chord(m, "m")
 		if change {
-			if len(m.prActing) > 0 || m.prAsk != nil || m.prMergesWait != nil {
+			if len(m.prActing) > 0 || m.prAsk != nil || len(m.prMergeWaits) > 0 {
 				t.Errorf("action followed replacement row: %v", m.prActing)
 				continue
 			}

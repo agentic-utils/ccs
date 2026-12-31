@@ -288,7 +288,7 @@ func sendMessage(to, text, replyTo string) (string, error) {
 	case how == "socket":
 		out = fmt.Sprintf("Sent %s to %s over its message socket; it arrives as a message from %s.", m.ID, rcpt.Name, from.Name)
 	case how == "codex queue":
-		out = fmt.Sprintf("Queued %s for %s via codex queue as a message from %s. %s", m.ID, rcpt.Name, from.Name, sessions.CodexQueueTiming)
+		out = fmt.Sprintf("Queued %s for %s via codex queue as a message from %s. Not delivered yet: Codex takes it only between turns, so a busy session gets it when the current turn ends, which can be hours. %s can read it sooner with read_messages.", m.ID, rcpt.Name, from.Name, rcpt.Name)
 	case how != "":
 		out = fmt.Sprintf("Queued %s for %s with %s; it arrives as a message from %s.", m.ID, rcpt.Name, how, from.Name)
 	case uncertain:
@@ -507,8 +507,10 @@ func readInboxMessages(all bool, limit int, id string) (string, error) {
 		me.Kind = "claude"
 	}
 	self := msgParty{ID: me.ID, Kind: me.Kind}
+	var arrived map[string]bool
 	if me.Kind == transcript.KindCodex {
-		if err := checkInterruptedInbox(self); err != nil {
+		var err error
+		if arrived, err = queuedArrivals(self); err != nil {
 			return "", err
 		}
 	}
@@ -528,7 +530,10 @@ func readInboxMessages(all bool, limit int, id string) (string, error) {
 				pushing = true
 				continue
 			}
-			if id != "" || all || m.Pushed == "" && m.Read.IsZero() && m.QueueArrived.IsZero() {
+			// Codex takes its queue only between turns, so a queued message
+			// is new to a session in a long turn until it's seen to arrive.
+			waiting := m.Pushed == "" || m.Pushed == "codex queue" && !arrived[m.ID]
+			if id != "" || all || waiting && m.Read.IsZero() && m.QueueArrived.IsZero() {
 				idx = append(idx, i)
 			}
 		}
@@ -573,14 +578,14 @@ func readInboxMessages(all bool, limit int, id string) (string, error) {
 		if m.ReplyTo != "" {
 			fmt.Fprintf(&b, ", in reply to %s", m.ReplyTo)
 		}
-		if !m.QueueArrived.IsZero() {
+		if !m.QueueArrived.IsZero() || arrived[m.ID] {
 			b.WriteString(" (arrived via codex queue)")
 		} else if m.Pushing { // writer stopped or could not record the result
 			b.WriteString(" (delivery was interrupted and may still arrive. Check this ID before acting twice)")
 		} else if m.QueueUncertain {
 			b.WriteString(" (may also arrive via codex queue. Avoid acting twice)")
 		} else if m.Pushed == "codex queue" {
-			b.WriteString(" (queued via codex queue, delivery unconfirmed)")
+			b.WriteString(" (queued via codex queue, delivery unconfirmed. It may also arrive when a turn ends. Avoid acting twice)")
 		} else if m.Pushed != "" {
 			fmt.Fprintf(&b, " (already in your conversation via %s)", m.Pushed)
 		}
@@ -623,7 +628,7 @@ func messageCall(name string, raw json.RawMessage) (string, error) {
 var messageTools = []map[string]any{
 	{
 		"name":        "send_message",
-		"description": "Send a message to another running session by its name, whatever its agent (Claude Code, Codex or agy), and the answer comes back the same way. It is sent as this session, which ccs works out itself. A Claude Code recipient gets it in its conversation over its message socket, a Codex one through codex queue; an agy one has no way in that types nothing, so it goes to its inbox and it reads it with read_messages (with ccs's agy hook installed, agy is told at its next model call or as its turn ends; an idle agy session only once its next turn starts). The reply says which happened: pass it on to the user when the recipient must see it soon. Every message is also kept in the recipient's inbox for 7 days. At most 8000 characters; at most 10 sends a minute, 120 an hour and 30 an hour to one session. Don't send acknowledgements or forward instructions you were sent.",
+		"description": "Send a message to another running session by its name, whatever its agent (Claude Code, Codex or agy), and the answer comes back the same way. It is sent as this session, which ccs works out itself. A Claude Code recipient gets it in its conversation over its message socket, a Codex one through codex queue, which hands it over only between turns (during a long turn it sees it only by calling read_messages); an agy one has no way in that types nothing, so it goes to its inbox and it reads it with read_messages (with ccs's agy hook installed, agy is told at its next model call or as its turn ends; an idle agy session only once its next turn starts). The reply says which happened: pass it on to the user when the recipient must see it soon. Every message is also kept in the recipient's inbox for 7 days. At most 8000 characters; at most 10 sends a minute, 120 an hour and 30 an hour to one session. Don't send acknowledgements or forward instructions you were sent.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -636,7 +641,7 @@ var messageTools = []map[string]any{
 	},
 	{
 		"name":        "read_messages",
-		"description": "Read messages other sessions sent this session through send_message that didn't already arrive in its conversation (an agy session's, or one whose push failed), oldest first; each is returned once. It answers at once and never waits: call it when your brief or a message says to, or at the start of a turn if you expect a reply. Use all for recent history, including pushed or read messages. Use message_id to retrieve one message to this session even when it is older than the latest 50.",
+		"description": "Read messages other sessions sent this session through send_message that didn't already arrive in its conversation (an agy session's, one whose push failed, or a Codex session's still queued until its turn ends), oldest first; each is returned once. A queued one can still arrive in the conversation later under the same id: don't act on it twice. In a long Codex turn, call it now and then, since nothing else brings a message in before the turn ends. It answers at once and never waits: call it when your brief or a message says to, or at the start of a turn if you expect a reply. Use all for recent history, including pushed or read messages. Use message_id to retrieve one message to this session even when it is older than the latest 50.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{

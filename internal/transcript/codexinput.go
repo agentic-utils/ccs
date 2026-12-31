@@ -1,9 +1,13 @@
 package transcript
 
 import (
+	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"os"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -409,4 +413,84 @@ func (c *Conversation) confirmQueuedInputs(queue []QueuedInput) {
 		}
 		available[digest] = entries
 	}
+}
+
+// QueuedText is a queued send with no saved fingerprint, known by any of
+// how its text opens, a tag in it, or the whole of it; "" for those it has
+// none of.
+type QueuedText struct {
+	Since             time.Time
+	Opens, Tag, Exact string
+}
+
+func (q QueuedText) is(text string, at time.Time) bool {
+	return !at.Before(q.Since.Truncate(time.Millisecond)) &&
+		(q.Opens != "" && strings.HasPrefix(text, q.Opens) || q.Tag != "" && strings.Contains(text, q.Tag) || q.Exact != "" && text == q.Exact)
+}
+
+// QueuedTextsArrived says which sends, in send order, the thread's rollout
+// has as a user input since. One input confirms one send. Each input is
+// recorded as an event and as a response item, so the two are matched
+// apart and either is enough. It reads the rollout only when asked about
+// any; one it can't read confirms nothing.
+func QueuedTextsArrived(id string, sends []QueuedText) []bool {
+	arrived := make([]bool, len(sends))
+	if len(sends) == 0 {
+		return arrived
+	}
+	f, err := os.Open(CodexRollout(id))
+	if err != nil {
+		return arrived
+	}
+	defer f.Close()
+	var byKind [2][]bool
+	for i := range byKind {
+		byKind[i] = make([]bool, len(sends))
+	}
+	br := bufio.NewReaderSize(f, 1<<20)
+	for {
+		line, err := br.ReadBytes('\n')
+		if text, at, kind, ok := codexUserText(line); ok {
+			for i, q := range sends {
+				if !byKind[kind][i] && q.is(text, at) {
+					byKind[kind][i], arrived[i] = true, true
+					break
+				}
+			}
+		}
+		if err != nil {
+			return arrived
+		}
+	}
+}
+
+// codexUserText is the text of a rollout line that is a user input, and
+// which of its two records it is: 0 the event, 1 the response item.
+func codexUserText(line []byte) (text string, at time.Time, kind int, ok bool) {
+	if !bytes.Contains(line, []byte(`"user_message"`)) && !bytes.Contains(line, []byte(`"user"`)) {
+		return "", at, 0, false
+	}
+	var l struct {
+		Timestamp time.Time
+		Type      string
+		Payload   struct {
+			Type, Role string
+			Message    json.RawMessage
+			Content    json.RawMessage
+		}
+	}
+	if json.Unmarshal(line, &l) != nil {
+		return "", at, 0, false
+	}
+	switch p := l.Payload; {
+	case l.Type == "event_msg" && p.Type == "user_message":
+		ok = json.Unmarshal(p.Message, &text) == nil
+	case l.Type == "response_item" && p.Type == "message" && p.Role == "user":
+		var parts []struct{ Type, Text string }
+		ok = json.Unmarshal(p.Content, &parts) == nil && len(parts) == 1 && parts[0].Type == "input_text"
+		if ok {
+			text, kind = parts[0].Text, 1
+		}
+	}
+	return text, l.Timestamp, kind, ok && text != ""
 }

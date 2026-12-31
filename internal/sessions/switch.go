@@ -598,6 +598,10 @@ func SwitchSession(o SwitchOpts) (string, error) {
 		return "", fmt.Errorf("%s Check the new tab before adopting children and claiming PRs by hand.", why)
 	}
 	children := retarget(o.Name, src.id, newID, to)
+	pinned, err := state.MovePin(src.id, newID)
+	if err != nil {
+		state.LogActivity("switch %s: couldn't move its pin: %v", o.Name, err)
+	}
 	var claims []string
 	if MoveClaims != nil {
 		moved, err := MoveClaims(src.id, o.Name)
@@ -609,7 +613,7 @@ func SwitchSession(o SwitchOpts) (string, error) {
 	if ClaimUnowned != nil {
 		claims = append(claims, ClaimUnowned(open, o.Name)...)
 	}
-	state.LogActivity("switch %s: %s to %s (%s); children %v, claims %v", o.Name, from.Label, to.Label, l.Text(o.Name), children, claims)
+	state.LogActivity("switch %s: %s to %s (%s); children %v, claims %v, pin %v", o.Name, from.Label, to.Label, l.Text(o.Name), children, claims, pinned)
 	var b strings.Builder
 	fmt.Fprintf(&b, "switched %s from %s to %s: %s", o.Name, from.Label, to.Label, l.Text(o.Name))
 	if closed != "" {
@@ -617,7 +621,7 @@ func SwitchSession(o SwitchOpts) (string, error) {
 	} else {
 		b.WriteString("\nold session: wasn't running, left as it was")
 	}
-	fmt.Fprintf(&b, "\nmoved to it: %d PR claim(s), %d child session(s); its brief: %s", len(claims), len(children), filepath.Join(state.LaunchDir(), o.Name, "brief.md"))
+	fmt.Fprintf(&b, "\nmoved to it: %d PR claim(s), %d child session(s)%s; its brief: %s", len(claims), len(children), map[bool]string{true: ", its pin"}[pinned], filepath.Join(state.LaunchDir(), o.Name, "brief.md"))
 	return b.String(), nil
 }
 

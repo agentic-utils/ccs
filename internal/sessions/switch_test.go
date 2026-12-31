@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
 
@@ -70,6 +71,11 @@ func TestSwitchAsksAClaudeSessionForANoteThenLaunchesTheOtherAgent(t *testing.T)
 		{Child: "worker", ChildID: s.id, Parent: "lead", ParentID: "id-lead"},
 		{Child: "kid", ChildID: "id-kid", Parent: "worker", ParentID: s.id},
 	})
+	marks := state.MarksPath
+	t.Cleanup(func() { state.MarksPath = marks })
+	pins := filepath.Join(t.TempDir(), "sessions.json")
+	state.MarksPath = pins
+	os.WriteFile(pins, []byte(`{"pinned":["first","`+s.id+`"]}`), 0o600)
 	var notice string
 	SendCloseNotice = func(pid int, f SessionFile, text string) error {
 		notice = text
@@ -111,6 +117,9 @@ func TestSwitchAsksAClaudeSessionForANoteThenLaunchesTheOtherAgent(t *testing.T)
 	}
 	if p["kid"].Parent != "worker" || p["kid"].ParentID != "thread-new" || p["kid"].ParentKind != transcript.KindCodex {
 		t.Errorf("its child moves to the new session: %+v", p["kid"])
+	}
+	if got, _ := os.ReadFile(pins); string(got) != `{"pinned":["first","thread-new"]}` || !strings.Contains(msg, "its pin") {
+		t.Errorf("its pin moves to the new session: %s, %s", got, msg)
 	}
 	if len(s.moved) != 1 || s.moved[0] != [2]string{s.id, "worker"} || len(s.claimed) != 1 {
 		t.Errorf("its claims move, and its open PRs are claimed: %v %v", s.moved, s.claimed)

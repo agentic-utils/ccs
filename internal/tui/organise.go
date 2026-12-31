@@ -170,6 +170,23 @@ func (m *model) markSeen(id string) {
 	}
 }
 
+// reloadPins rereads the pins when the marks file changed, from each live
+// tick: ccs switch, in any process, moves a pin to the new session.
+func (m *model) reloadPins() {
+	if m.marks == nil {
+		return
+	}
+	info, err := os.Stat(state.MarksPath)
+	if err != nil || info.ModTime().Equal(m.marksMod) {
+		return
+	}
+	m.marksMod = info.ModTime()
+	var fresh sessionMarks
+	if state.ReadRecord(state.MarksPath, &fresh) == nil {
+		m.marks.Pinned = fresh.Pinned
+	}
+}
+
 // pinIndex is id's place among the pinned sessions, -1 if not pinned.
 func (m model) pinIndex(id string) int {
 	if m.marks == nil {

@@ -17,6 +17,7 @@ type rolloutCall struct {
 	explicit bool
 	name     string
 	at       time.Time
+	handBack time.Duration // codexHandBack
 }
 
 type rolloutAsk struct {
@@ -184,7 +185,7 @@ func (c *rolloutStatus) record(b []byte) {
 		if !explicit && (codexTimedWait(p.Name, p.Input) || codexTimedWait(p.Name, p.Arguments)) {
 			return
 		}
-		c.calls[p.CallID] = rolloutCall{explicit, transcript.CleanText(p.Name), at}
+		c.calls[p.CallID] = rolloutCall{explicit, transcript.CleanText(p.Name), at, codexHandBack(p.Type, p.Name, p.Input)}
 	case "function_call_output", "custom_tool_call_output":
 		delete(c.calls, p.CallID)
 		if ask, ok := c.asks[p.CallID]; ok {
@@ -247,6 +248,7 @@ func (c *rolloutStatus) status() SessionStat {
 			}
 		}
 		st.Pending, st.PendingAt, st.ambiguousCodexCall = oldest.name, oldest.at, oldest.name != "" && !oldest.explicit
+		st.handBack = oldest.handBack
 	}
 	return st
 }

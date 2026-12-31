@@ -35,8 +35,16 @@ var longByDesign = map[string]bool{"wait": true, "sleep": true}
 // GuessApproval is st, made waiting on ApprovalProbably when it is a busy
 // Codex or agy session (process pid) whose open call has gone
 // ApprovalGuessAfter with no process started under pid since it began. Any
-// doubt (no pid, no listing, a start time unknown) leaves it busy.
+// doubt (no pid, no listing, a start time unknown) leaves it busy. A Codex
+// script needs no look at processes: Codex answers its call after handBack
+// whether or not it has finished, so one open well past that is held up by a
+// prompt in its tab (an approval, a connected app's sign-in).
 func GuessApproval(st SessionStat, pid int, now time.Time) SessionStat {
+	if st.Status == "busy" && st.handBack > 0 && pid > 0 && !st.PendingAt.IsZero() &&
+		state.AwakeFor(st.PendingAt, now, st.handBack+ApprovalGuessAfter) {
+		st.Status, st.WaitingFor, st.Since = "waiting", ApprovalProbably, st.PendingAt
+		return st
+	}
 	if st.ambiguousCodexCall || st.Status != "busy" || st.Pending == "" || pid <= 0 || longByDesign[st.Pending] ||
 		st.PendingAt.IsZero() || !state.AwakeFor(st.PendingAt, now, ApprovalGuessAfter) {
 		return st
@@ -87,6 +95,28 @@ func startedUnderPS(pid int, after time.Time) bool {
 		}
 	}
 	return false
+}
+
+// codexYield is how long Codex lets a script run before it answers the call
+// with what there is so far, unless the script's first line asks for longer.
+const codexYield = 30 * time.Second
+
+var yieldPragma = regexp.MustCompile(`^\s*//\s*@exec:\s*(\{[^\n]*\})`)
+
+// codexHandBack is when Codex answers a script's call (exec, a custom tool)
+// whatever the script is doing; 0 for any other call, which can take as long
+// as it likes.
+func codexHandBack(kind, name, code string) time.Duration {
+	if kind != "custom_tool_call" || strings.TrimPrefix(name, "functions.") != "exec" {
+		return 0
+	}
+	var opts struct {
+		Yield float64 `json:"yield_time_ms"`
+	}
+	if m := yieldPragma.FindStringSubmatch(code); m != nil && json.Unmarshal([]byte(m[1]), &opts) != nil {
+		return 0 // it asks for something ccs can't read
+	}
+	return max(codexYield, time.Duration(min(opts.Yield, 24*3600*1000))*time.Millisecond)
 }
 
 // Match awaited sleeps, not a timeout callback or an arbitrary long exec.

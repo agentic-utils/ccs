@@ -25,6 +25,7 @@ read_before: changing anything specific to Codex or agy (Gemini)
     - Codex refuses to resume one by itself, and taking one made the session flip between threads, so ccs watch wrote session_ended for it
 - status from the rollout's last turn event (`sessions.CodexStat`, also the fast tick's), and a busy one's oldest call still without its output in `SessionStat.Pending`/`PendingAt` (`rolloutStatus.status`; agy's `AgyStat` sets them from a last planner step with tool calls, since the file was written)
 - neither CLI records an approval wait, so `sessions.GuessApproval` (see 1) makes a call open for `ApprovalGuessAfter` (60s), not one of `longByDesign` (`wait`, `sleep`), with no process started under the agent since it began (see 2) `waiting` on `ApprovalProbably` ("an approval, probably"): an MCP call's server is an older child, so a slow MCP call past the threshold reads as a wait too.
+- A Codex script (an `exec` custom tool call) is answered after 30s, or its `// @exec` line's `yield_time_ms`, whether or not it has finished (`codexHandBack`). One still open `ApprovalGuessAfter` past that is `waiting` whatever runs under Codex: a prompt in its tab, such as an approval or a connected app's sign-in, stops the clock and is recorded nowhere. Of 18,000 past scripts, none open that long was still running.
   - (1) `approval.go`, applied by the live scans, the fast tick, `DeliverAgy` and `DeliverCodexMessage`, which then queues instead of typing
   - (2) `StartedUnder`, through `proc.PsTree` and `proc.ProcessStartTimes`
     - any doubt keeps it busy

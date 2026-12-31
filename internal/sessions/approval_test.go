@@ -53,6 +53,40 @@ func TestGuessApproval(t *testing.T) {
 	}
 }
 
+// Codex answers a script's call after 30s, or what its first line asks for,
+// so one open well past that is waiting on the user, whatever else runs under
+// Codex: here a connected app's sign-in, which nothing records.
+func TestCodexScriptPastItsHandBackIsWaiting(t *testing.T) {
+	stubStartedUnder(t, true)
+	path := filepath.Join(t.TempDir(), "rollout-signin.jsonl")
+	at := time.Date(2026, 12, 8, 11, 0, 0, 0, time.UTC)
+	const signIn = `let a=await tools.mcp__codex_apps__example_list_mine({limit:20});text(a)`
+	for _, c := range []struct {
+		why, kind, code string
+		open            time.Duration
+		status          string
+	}{
+		{"a sign-in prompt", "custom_tool_call", signIn, 2 * time.Minute, "waiting"},
+		{"may still answer", "custom_tool_call", signIn, 80 * time.Second, "busy"},
+		{"asked for longer", "custom_tool_call", `// @exec: {\"yield_time_ms\": 300000}\n` + signIn, 5 * time.Minute, "busy"},
+		{"past the longer one", "custom_tool_call", `// @exec: {\"yield_time_ms\": 300000}\n` + signIn, 7 * time.Minute, "waiting"},
+		{"asked for less", "custom_tool_call", `// @exec: {\"yield_time_ms\": 1000}\n` + signIn, 80 * time.Second, "busy"},
+		{"a limit it can't read", "custom_tool_call", `// @exec: {yield: 1}\n` + signIn, time.Hour, "busy"},
+		{"not a script", "function_call", "", time.Hour, "busy"},
+	} {
+		lines := `{"timestamp":"2026-12-08T10:59:59Z","type":"event_msg","payload":{"type":"task_started"}}
+{"timestamp":"2026-12-08T11:00:00Z","type":"response_item","payload":{"type":"` + c.kind + `","name":"exec","call_id":"a","input":"` + c.code + `"}}
+`
+		if err := os.WriteFile(path, []byte(lines), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got := GuessApproval(CodexStat(path), 4242, at.Add(c.open))
+		if got.Status != c.status || c.status == "waiting" && (got.WaitingFor != ApprovalProbably || !got.Since.Equal(at)) {
+			t.Errorf("%s: %+v", c.why, got)
+		}
+	}
+}
+
 // startedUnderPS looks at every process under pid, at any depth.
 func TestStartedUnder(t *testing.T) {
 	oldTree, oldStarts := proc.PsTree, proc.ProcessStartTimes
@@ -253,7 +287,7 @@ func TestCodexPollingApproval(t *testing.T) {
 		{"completed", poll + "\n" + cmd + "\n" + done, "busy", ""},
 		{"question", poll + "\n" + ask, "waiting", "AskUserQuestion"},
 		{"explicit approval", strings.Replace(poll, "cmd:'date'", "cmd:'date', sandbox_permissions:'require_escalated'", 1), "waiting", "exec"},
-		{"ordinary exec", strings.Replace(poll, "await new Promise", "new Promise", 1), "busy", "exec"},
+		{"ordinary exec", strings.Replace(poll, "await new Promise", "new Promise", 1), "waiting", "exec"},
 	} {
 		if err := os.WriteFile(path, []byte(start+"\n"+tc.lines+"\n"), 0600); err != nil {
 			t.Fatal(err)

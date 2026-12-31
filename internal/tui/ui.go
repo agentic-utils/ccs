@@ -114,6 +114,7 @@ type model struct {
 	selectedID      string               // the selected session, to see when it changes
 	selectedAt      time.Time            // when it was selected: its preview waits previewDebounce
 	marks           *sessionMarks        // when each session was last looked at (done)
+	marksMod        time.Time            // the marks file's when reloadPins last read it
 	blurred         bool                 // the terminal says ccs isn't focused: nothing is being seen
 	crashNote       string               // a crash an earlier ccs had, named once in the header (crash.go)
 	damaged         []state.Damaged      // ccs's records found damaged and kept aside, said while this ccs runs (hooks.go)
@@ -2800,6 +2801,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.starting = msg.starting
 		m.syncOrchestrator()
 		m.refreshTaskLists()
+		m.reloadPins()
 		// Keep sessions ccs just opened live until claude's own file shows
 		// up, or until the resume shows as still starting in its tab
 		// (m.starting), which then says so: a session waiting there on a

@@ -203,6 +203,11 @@ func (m model) driftSig() uint64 {
 	num(int64(m.serve.PID))
 	when(m.refreshStarted)
 	str(m.orchID)
+	if m.marks != nil {
+		for _, id := range m.marks.Pinned {
+			str(id)
+		}
+	}
 	when(m.launchMod)
 	num(int64(m.tasksGen))
 	str(m.errorMsg)

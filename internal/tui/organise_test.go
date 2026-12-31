@@ -2,6 +2,7 @@ package tui
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -246,4 +247,27 @@ func TestMovePinSkipsGapsInTheList(t *testing.T) {
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyCtrlZ})
 	check("gone,two,missing,one,unloaded", "two")
+}
+
+// A pin another process moved (ccs switch) shows without a key pressed here.
+func TestPinsMovedElsewhereShow(t *testing.T) {
+	path, was := filepath.Join(t.TempDir(), "sessions.json"), state.MarksPath
+	state.MarksPath = path
+	t.Cleanup(func() { state.MarksPath = was })
+	os.WriteFile(path, []byte(`{"since":"2026-01-02T03:04:05Z","pinned":["o"]}`), 0o600)
+	m := listModel(t)
+	m.marks = loadMarks()
+	m.reloadPins()
+	sig := m.driftSig()
+	if ok, err := state.MovePin("o", "u"); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	os.Chtimes(path, time.Now(), time.Now().Add(time.Second))
+	m.reloadPins()
+	if m.pinIndex("u") != 0 || m.pinIndex("o") != -1 {
+		t.Errorf("the pin moved: %v", m.marks.Pinned)
+	}
+	if m.driftSig() == sig {
+		t.Error("the list isn't sorted and drawn again")
+	}
 }

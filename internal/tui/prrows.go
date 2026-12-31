@@ -19,6 +19,9 @@ func (m model) prShort(u string, p github.PRInfo) string {
 	if r, ok := m.prActing[u]; ok {
 		return prActDoing[r.act]
 	}
+	if m.prMergeWaits[u] != nil {
+		return prMergeChecking
+	}
 	if o, ok := m.prDone[u]; ok && o.bad {
 		return "action failed"
 	}

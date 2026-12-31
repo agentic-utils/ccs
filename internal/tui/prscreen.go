@@ -344,7 +344,7 @@ func (m *model) closePRScreen() {
 	}
 	m.prScr = nil
 	m.dropMarks()
-	m.popChord, m.prAsk, m.prActNote, m.prActBad, m.prMergesWait = false, nil, "", false, nil
+	m.popChord, m.prAsk, m.prActNote, m.prActBad = false, nil, "", false
 }
 
 // screenRow is one item of the screen's list: a PR's (url), or on the
@@ -646,7 +646,7 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if sc.review != nil { // a review being written or asked about has the keys (prreview.go)
 		return m.prReviewKey(k, msg)
 	}
-	if m.prAsk != nil || (m.prMergesWait != nil && k == "esc") { // a question has the keys until answered
+	if m.prAsk != nil || (m.mergeWaitHere() != nil && k == "esc") { // a question has the keys until answered
 		m, cmd, _ := m.prPopKey(k)
 		return m, cmd
 	}
@@ -1042,7 +1042,7 @@ func (m model) quietBoard() bool {
 }
 
 func (m model) boardChordRows() []string {
-	if !m.quietBoard() || !m.chordX || m.prAsk != nil || m.prMergesWait != nil || m.prScr.review != nil || m.prScr.jobs != nil || m.prRow() == "" {
+	if !m.quietBoard() || !m.chordX || m.prAsk != nil || m.mergeWaitHere() != nil || m.prScr.review != nil || m.prScr.jobs != nil || m.prRow() == "" {
 		return nil
 	}
 	// ^X space marks even in the pane, where plain space scrolls.
@@ -1077,7 +1077,7 @@ func (m model) prFootLines() []string {
 		u := m.prRow()
 		_, done := m.prDone[u]
 		_, busy := m.prActing[u]
-		if m.prAsk != nil || m.prActNote != "" || m.prMergesWait != nil || done || busy {
+		if m.prAsk != nil || m.prActNote != "" || m.mergeWaitHere() != nil || done || busy {
 			lines = append(lines, m.prActLines(width)...)
 		}
 		if m.prAsk == nil {

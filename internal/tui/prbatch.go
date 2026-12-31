@@ -262,7 +262,7 @@ func (m model) markHints() string {
 // startBatch opens the merge popup for the marked PRs and asks GitHub about
 // them.
 func (m *model) startBatch() tea.Cmd {
-	if len(m.prActing) > 0 {
+	if len(m.prActing)+len(m.prMergeWaits) > 0 {
 		m.prActNote = "a PR action is still running: wait for it to finish"
 		return nil
 	}
@@ -294,7 +294,7 @@ func (m *model) startBatch() tea.Cmd {
 	slices.Sort(rest)
 	urls = append(urls, rest...)
 	b := &prBatch{urls: urls, shown: time.Now()}
-	m.prBatch, m.prMergesWait = b, nil
+	m.prBatch = b
 	return func() tea.Msg {
 		plan := prPlanMerges(urls)
 		for _, u := range hidden {

@@ -353,7 +353,7 @@ func (m model) needsHold(r needsRow) bool {
 	if r.URL != "" {
 		_, acting := m.prActing[r.URL]
 		_, acted := m.prDone[r.URL]
-		return acting || m.prAsk != nil || m.prMergesWait != nil || m.prScr.review != nil ||
+		return acting || m.prAsk != nil || m.prMergeWaits[r.URL] != nil || m.prScr.review != nil ||
 			m.prScr.pane && !acted && m.prs[r.URL].State == "OPEN"
 	}
 	return m.selectedSession() == r.ID && strings.TrimSpace(m.chatInput.Value()) != ""
@@ -473,7 +473,7 @@ func (m *model) needsPasses(k string) bool {
 	if s != nil && m.needsSession() && m.run != nil && m.run.asking {
 		return true // where its result goes: the choice has the keys
 	}
-	if s == nil || sc.review != nil || sc.parkedReview != nil || sc.filtering && k != "ctrl+c" || m.prAsk != nil || m.prMergesWait != nil && k == "esc" {
+	if s == nil || sc.review != nil || sc.parkedReview != nil || sc.filtering && k != "ctrl+c" || m.prAsk != nil || m.mergeWaitHere() != nil && k == "esc" {
 		return false
 	}
 	s.note, m.errorMsg = "", ""

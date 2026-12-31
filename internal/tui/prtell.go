@@ -23,8 +23,9 @@ import (
 // (prreview.go) opens filled in with what is wrong with the PR, headed with
 // who gets it. Enter sends it to the session that owns the PR when that
 // runs. When it has closed, Enter asks y/n, then reopens it in a new tab with
-// the message; when ccs knows of none, it asks to start one in a checkout of
-// the PR's repo, which then claims the PR. A message that didn't go is kept
+// the message. A PR no session has goes to the orchestrator, to hand to one;
+// with no orchestrator, Enter asks to start a session, in a checkout of the
+// PR's repo when one is known, which then claims the PR. A message that didn't go is kept
 // for the same key, as a review's text is.
 
 // tellOwner is the box's kind: a message to a session, never a post on
@@ -37,12 +38,14 @@ type prTell struct {
 	name string
 	runs bool
 	conv transcript.Conversation
+	orch bool // the orchestrator, standing in for a PR no session has
 
 	// A new session's folder: a checkout of the PR's repo, found off the UI
 	// goroutine (tellDirCmd).
 	agent  launchAgent
 	dir    string
 	looked bool
+	clone  bool // no checkout is known: it starts in the home folder and finds or clones one
 }
 
 // Stubbed in tests.
@@ -121,6 +124,13 @@ func (m model) tellTarget(u string) (prTell, string) {
 	}
 	if r, found := m.boardRow(u); found && len(r.OwnersDetail) > 0 && !ok {
 		return prTell{}, transcript.CleanText(r.OwnersDetail[0].Name) + " owns it, but isn't in the list yet: ^R reads the sessions again"
+	}
+	if conv, ok := m.convByID()[m.orchID]; ok && m.orchID != "" {
+		t := prTell{id: m.orchID, name: m.sessionName(conv), conv: conv, runs: m.live[m.orchID], orch: true}
+		_, starting := m.starting[m.orchID]
+		if t.runs || !starting && transcript.DirExists(conv.Cwd) {
+			return t, ""
+		}
 	}
 	agents := availableAgents()
 	if len(agents) == 0 {
@@ -278,6 +288,9 @@ func (m model) prTellKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if why != "" {
 		return refuse(why)
 	}
+	if to.orch {
+		text += tellHandOut(u)
+	}
 	if to.id != r.tell.id || to.runs != r.tell.runs { // never to anyone but whom the box names
 		r.tell, r.asking = &to, false
 		m.prActNote, m.prActBad = "who has it changed: check who gets this, then enter again", true
@@ -289,7 +302,12 @@ func (m model) prTellKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return refuse("still looking for a checkout of " + github.RepoOf(u) + ": enter again in a moment")
 		}
 		if to.dir == "" {
-			return refuse("no session has it, and none of your sessions ran in a checkout of " + github.RepoOf(u) + ": clone it, or start one yourself with ^X N")
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return refuse("no session has it, and ccs couldn't find your home folder to start one in: " + err.Error())
+			}
+			to.dir, to.clone = home, true
+			r.tell.dir, r.tell.clone = to.dir, to.clone // what the question names
 		}
 	}
 	if !to.runs && !r.asking {
@@ -313,6 +331,12 @@ func (m model) prTellKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.prActNote = "starting " + to.name + "…"
 	}
 	return m, tellOpen(u, to, text)
+}
+
+// tellHandOut is what the orchestrator is told after a message about a PR no
+// session has: it hands work out, it doesn't do it.
+func tellHandOut(u string) string {
+	return " No session has this PR: hand it to one that fits, or start one, and have it run `ccs claim " + u + "`."
 }
 
 // tellRunning sends text to a running session as its message box does.
@@ -348,11 +372,15 @@ func tellOpen(u string, to prTell, text string) tea.Cmd {
 			o.Name = tellName(u)
 		}
 	} else {
-		o = launchOptsFor(to.agent, to.name, text+"\n\nNo session had this PR, so it is yours now: run `ccs claim "+u+"`. Work on its branch in a git worktree of your own, not in this checkout.", to.dir)
+		where := "Work on its branch in a git worktree of your own, not in this checkout."
+		if to.clone {
+			where = "ccs knows of no checkout of " + github.RepoOf(u) + ": find one on this machine or clone it, then work on its branch in a git worktree of your own."
+		}
+		o = launchOptsFor(to.agent, to.name, text+"\n\nNo session had this PR, so it is yours now: run `ccs claim "+u+"`. "+where, to.dir)
 	}
 	return func() tea.Msg {
 		l, err := tellLaunch(o)
-		if err == nil && !l.Starting {
+		if err == nil && !l.Starting && !to.orch { // the orchestrator hands it on, so it isn't its own
 			if _, cerr := tellClaim(u, o.Name, false, false, time.Now()); cerr != nil {
 				state.LogActivity("pr message: %s couldn't claim %s: %v", o.Name, u, cerr)
 			}
@@ -375,7 +403,10 @@ func (m *model) tellSent(msg sendDoneMsg) {
 	default:
 		state.LogActivity("pr message: about %s sent to %s", msg.about, msg.id)
 		m.dropReview(post)
-		m.prActNote, m.prActBad = msg.note+" · ^X S goes to it", false
+		m.prActNote, m.prActBad = msg.note, false
+		if m.prOwnerSession(msg.about) == msg.id { // not the orchestrator, for a PR no session has
+			m.prActNote += " · ^X S goes to it"
+		}
 	}
 }
 
@@ -408,6 +439,9 @@ func (m model) prTellBox(r *prReview, inner int) []string {
 	}
 	if r.asking {
 		q, yes := to.name+" has closed. Reopen it in a new tab with this message?", "reopen it"
+		if to.orch {
+			q = "No session has " + addr + ", and " + q
+		}
 		if to.id == "" {
 			q, yes = "No session has "+addr+". Start "+to.name+" ("+to.agent.label+") in "+sessions.TildePath(to.dir)+" with this message?", "start it"
 		}
@@ -419,6 +453,10 @@ func (m model) prTellBox(r *prReview, inner int) []string {
 	}
 	head, send := "\033[1mtell "+to.name+" about "+addr+"\033[0m \033[90m(running)\033[0m", "send it"
 	switch {
+	case to.orch && to.runs:
+		head, send = "\033[1mno session has "+addr+"\033[0m \033[90m(enter hands it to "+to.name+")\033[0m", "hand it over"
+	case to.orch:
+		head, send = "\033[1mno session has "+addr+"\033[0m \033[90m("+to.name+" has closed: enter asks to reopen it)\033[0m", "reopen it"
 	case to.id == "":
 		head, send = "\033[1mno session has "+addr+"\033[0m \033[90m(enter asks to start one)\033[0m", "start one"
 	case !to.runs:

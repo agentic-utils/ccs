@@ -449,8 +449,9 @@ Key bindings:
                   i tells the PR's session what's wrong with it: a box
                   opens with the failing checks, review threads and
                   conflicts filled in, and Enter sends it. If that session
-                  has closed it asks to reopen it, and if no session has the
-                  PR it asks to start one in a checkout of its repo.
+                  has closed it asks to reopen it. If no session has the PR it
+                  goes to the orchestrator to hand out, or with none it asks
+                  to start a session for it.
                   GitHub is asked once the selection rests, and not at all
                   when the PR is unchanged. Ctrl+O shows session PRs, o opens the PR. Ctrl+X then M,
                   D, C, O or S acts on it as in Ctrl+O (S goes to the

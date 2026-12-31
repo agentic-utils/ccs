@@ -174,10 +174,20 @@ func TestTellStartsASessionForAPRNobodyHas(t *testing.T) {
 		t.Fatalf("waits for the folder: %q", m.prActNote)
 	}
 	none := runCmd(t, m, cmd)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
 	none, _ = tellEnter(none)
-	if !strings.Contains(none.prActNote, "none of your sessions ran in a checkout of acme/widgets") || none.prScr.review == nil {
-		t.Fatalf("no checkout: says so, the text kept: %q", none.prActNote)
+	if none.prActBad || none.prScr.review == nil || !none.prScr.review.asking {
+		t.Fatalf("no checkout: asks to start one all the same: %q", none.prActNote)
 	}
+	none, start := key(none, runes("y"))
+	runCmd(t, none, start)
+	if len(did.opened) != 1 || did.opened[0].Cwd != home || !strings.Contains(did.opened[0].Brief, "find one on this machine or clone it") {
+		t.Fatalf("started in the home folder, told to find the repo: %+v", did.opened)
+	}
+	did.opened = nil
+	did.claims = nil
+	m, cmd = key(m, runes("i")) // the copies share the screen, whose box has gone
 	tellRepoOf = func(d string) (string, error) {
 		if d != repo {
 			return "", errors.New("another")
@@ -198,6 +208,42 @@ func TestTellStartsASessionForAPRNobodyHas(t *testing.T) {
 	o := did.opened[0]
 	if o.Name != "widgets-pr-12" || o.Cwd != repo || o.Resume != "" || !o.RecordParent || !strings.Contains(o.Brief, "conflicts with its base branch") || !strings.Contains(o.Brief, "ccs claim "+boardFix) {
 		t.Errorf("a new session in the repo, told to claim it: %+v", o)
+	}
+}
+
+// A PR no session has goes to the orchestrator, running or reopened, which
+// is told to hand it on and never claims it.
+func TestTellHandsAPRNobodyHasToTheOrchestrator(t *testing.T) {
+	did := stubTell(t)
+	m, dir := listModel(t), t.TempDir()
+	setSession(&m, "u", dir, true)
+	m.orchID = "u"
+	m = tellScreen(t, m, boardFix)
+	m, _ = key(m, runes("i"))
+	if v := strip2(m.View()); !strings.Contains(v, "no session has acme/widgets#12 (enter hands it to a topic)") || !strings.Contains(v, "enter hand it over") {
+		t.Fatalf("the box says who gets it:\n%s", v)
+	}
+	closed := m
+	m, cmd := tellEnter(m)
+	m = runCmd(t, m, cmd)
+	if len(did.sent) != 1 || !strings.HasPrefix(did.sent[0], "u: Please look at "+boardFix) || !strings.Contains(did.sent[0], "hand it to one that fits") || !strings.Contains(did.sent[0], "ccs claim "+boardFix) {
+		t.Fatalf("sent to the orchestrator to hand out: %q", did.sent)
+	}
+	if len(did.opened)+len(did.claims) != 0 || m.prActBad || strings.Contains(m.prActNote, "^X S") {
+		t.Errorf("nothing opened or claimed: %+v %q", did, m.prActNote)
+	}
+
+	closed.live = map[string]bool{}
+	closed.prScr.review = nil
+	closed, _ = key(closed, runes("i"))
+	closed, _ = tellEnter(closed)
+	if v := strings.Join(strings.Fields(strip2(closed.View())), " "); !strings.Contains(v, "No session has acme/widgets#12, and a topic has closed. Reopen it") {
+		t.Fatalf("asks before reopening it:\n%s", strip2(closed.View()))
+	}
+	closed, cmd = key(closed, runes("y"))
+	runCmd(t, closed, cmd)
+	if len(did.opened) != 1 || did.opened[0].Resume != "u" || !strings.Contains(did.opened[0].Brief, "hand it to one that fits") || len(did.claims) != 0 {
+		t.Errorf("reopened with it, claiming nothing: %+v", did)
 	}
 }
 

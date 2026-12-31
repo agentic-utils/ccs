@@ -23,7 +23,7 @@ import (
 
 // listModel is a list of a named orchestrator and an unnamed session, with
 // lists.json in a fresh folder.
-func listModel(t *testing.T) model {
+func listModel(t testing.TB) model {
 	t.Helper()
 	dir := t.TempDir()
 	oldL, oldT := sessions.ListsPath, sessions.LegacyTodosPath

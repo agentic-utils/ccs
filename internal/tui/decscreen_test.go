@@ -21,7 +21,7 @@ const decPR = "https://github.com/example/shop/pull/12"
 
 // decModel is listModel's boss with a worker, and a record of made-up
 // decisions in a fresh folder.
-func decModel(t *testing.T, more ...decisions.Decision) model {
+func decModel(t testing.TB, more ...decisions.Decision) model {
 	t.Helper()
 	dir, was := t.TempDir(), decisions.Dir
 	decisions.Dir = func() string { return dir }

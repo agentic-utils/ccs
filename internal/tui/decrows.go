@@ -34,6 +34,7 @@ type decDrawn struct {
 type decCache struct {
 	width int
 	rows  map[string]decDrawn
+	found [2]tabFound // the ^O tab's last searches
 }
 
 func (c *decCache) of(d decisions.Decision, width int) decDrawn {
@@ -109,6 +110,13 @@ func drawDecision(d decisions.Decision, width int) decDrawn {
 
 // decDay is the local date d was made on.
 func decDay(d decisions.Decision) string { return d.At.Local().Format("2006-01-02") }
+
+// sameDay: a and b are on one local date, told without writing either out.
+func sameDay(a, b time.Time) bool {
+	ay, am, ad := a.Local().Date()
+	by, bm, bd := b.Local().Date()
+	return ad == bd && am == bm && ay == by
+}
 
 // decBy is the name of the session an agent's decision was made in.
 func decBy(d decisions.Decision) string {

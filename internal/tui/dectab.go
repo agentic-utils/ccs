@@ -3,6 +3,7 @@ package tui
 import (
 	"cmp"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
@@ -128,16 +129,48 @@ func decisionsShown(items []linkItem, filter string) (out []linkItem, goAheads i
 	return out, goAheads
 }
 
+// tabFound is decisionsShown's answer for one list and filter, kept because
+// a scroll step and the frame it draws ask for it many times over.
+type tabFound struct {
+	items    []linkItem
+	filter   string
+	minute   int64 // age: moves with the clock
+	shown    []linkItem
+	goAheads int
+}
+
+func (f *tabFound) of(items []linkItem, filter string, minute int64) bool {
+	return len(items) > 0 && len(items) == len(f.items) && &items[0] == &f.items[0] && filter == f.filter && minute == f.minute
+}
+
+// tabShown is decisionsShown, searched again only when the list, the filter
+// or the minute changes. It keeps two: the tab's own count and what's typed.
+func (m model) tabShown(items []linkItem, filter string) ([]linkItem, int) {
+	if m.decRec == nil || m.decRec.drawn == nil {
+		return decisionsShown(items, filter)
+	}
+	c, minute := m.decRec.drawn, time.Now().Unix()/60
+	for i := range c.found {
+		if f := &c.found[i]; f.of(items, filter, minute) {
+			return slices.Clip(f.shown), f.goAheads
+		}
+	}
+	shown, n := decisionsShown(items, filter)
+	c.found[1] = c.found[0]
+	c.found[0] = tabFound{items, filter, minute, shown, n}
+	return slices.Clip(shown), n
+}
+
 // decisionTabLabel is the tab's name and how many it lists.
 func (m model) decisionTabLabel() string {
-	shown, _ := decisionsShown(m.linkTabs[tabDecisions].items, "")
+	shown, _ := m.tabShown(m.linkTabs[tabDecisions].items, "")
 	return fmt.Sprintf("%s %d", tabDecisions, len(shown))
 }
 
 // decisionTabFoot is the tab's last two rows: what it leaves out, its keys.
 func (m model) decisionTabFoot(l linksLayout) string {
 	note := ""
-	if _, n := decisionsShown(m.links, m.linksInput.Value()); n > 0 {
+	if _, n := m.tabShown(m.links, m.linksInput.Value()); n > 0 {
 		note = goAheadNote(n)
 	}
 	note = cmp.Or(m.backNote, note)

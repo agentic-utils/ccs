@@ -2596,7 +2596,8 @@ type SessionStat struct {
 	// session file says waiting itself.
 	Pending            string
 	PendingAt          time.Time
-	ambiguousCodexCall bool // open without explicit escalation, queue only
+	ambiguousCodexCall bool          // open without explicit escalation, queue only
+	handBack           time.Duration // a Codex script's: how long it runs before Codex answers the call anyway (codexHandBack)
 }
 
 // SessionFile is the part of ~/.claude/sessions/<pid>.json ccs uses.

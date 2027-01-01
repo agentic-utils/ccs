@@ -67,6 +67,7 @@ const (
 // needsRow is one thing waiting on you, as the screen draws it.
 type needsRow struct {
 	mcp.Need
+	opened       time.Time
 	mark, colour string // its glyph
 	done         bool   // dealt with, kept while you're in the middle of something on it
 }
@@ -142,11 +143,19 @@ func (m *model) needsRows() []needsRow {
 		p := m.prs[pr.PR]
 		if n, ok := mcp.NeedPR(pr, p, m.sessionRuns); ok {
 			r := needsRow{Need: n}
+			r.opened, _ = time.Parse(time.RFC3339, pr.CreatedAt)
 			r.mark, r.colour = prLook(p)
 			out = append(out, r)
 		}
 	}
-	slices.SortFunc(out, func(a, b needsRow) int { return mcp.CompareNeeds(a.Need, b.Need) })
+	slices.SortFunc(out, func(a, b needsRow) int {
+		if m.prOldest && a.Group == b.Group && a.URL != "" && b.URL != "" {
+			if order := compareOpened(a.opened, b.opened); order != 0 {
+				return order
+			}
+		}
+		return mcp.CompareNeeds(a.Need, b.Need)
+	})
 	return out
 }
 
@@ -221,7 +230,7 @@ func (m model) needsSession() bool { return m.needs != nil && !m.needsNoSession(
 func (m model) screenCovers() bool { return m.prScr != nil && !m.needsSession() }
 
 // chordOver: a pending chord's keys are drawn over the title and what is under
-// it, as over the list; a PR's ^X keys are in the hints at the bottom instead.
+// it, as over the list. A PR has its own overlay in boardChordRows.
 func (m model) chordOver() bool {
 	return m.prScr == nil || m.chordT || m.needsSession()
 }
@@ -535,7 +544,7 @@ func (m model) needsSessionKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.markAllReady()
 	case "tab", "shift+tab":
 	default:
-		if types(msg) && !slices.Contains([]string{"j", "k", "g", "G", "/", "r"}, k) {
+		if types(msg) && !slices.Contains([]string{"j", "k", "g", "G", "/", "r", "s"}, k) {
 			m.needs.note = "that key does nothing on a session's row: " + keyEnter + " first, to answer it or write to it"
 			return m, nil
 		}
@@ -583,14 +592,7 @@ func (m model) needsTitle() string {
 	if m.prScr.filter.Value() != "" {
 		what += " · " + m.prScreenCount() + " shown"
 	}
-	title := "\033[1mccs · needs you\033[0m" + what + "\033[90m" + m.markedText()
-	if len(m.board) == 0 && !m.boardWatching {
-		title += " · no PRs here without ccs watch"
-	}
-	if cue := m.questionPR(time.Now()); cue != "" && ansi.StringWidth(title+" · "+cue) <= m.width {
-		title += " · " + cue
-	}
-	return title + "\033[0m"
+	return m.prListTitle("needs you", what, m.questionPR(frameNow()))
 }
 
 // Only a held question positively distinguishes a question from a permission
@@ -639,6 +641,9 @@ func (m model) needsNoteLines(width int) []string {
 		return nil
 	}
 	var out []string
+	if u := m.undoHint(); u != "" && m.needsSession() && !m.prScr.pane {
+		out = append(out, ansi.Truncate("^Z "+u, width, "…"))
+	}
 	if m.needs.note != "" {
 		out = append(out, "\033[90m"+ansi.Truncate(m.needs.note, width, "…")+"\033[0m")
 	}
@@ -686,7 +691,7 @@ func (m model) needsSessionHints() []string {
 // needsShortcuts is the ? help on a session's row; a PR's is the PR
 // screen's (prScreenShortcuts).
 func (m model) needsShortcuts() [][2]string {
-	out := [][2]string{{"", "needs you"}}
+	out := [][2]string{{"", "PR list and pane"}}
 	add := func(k, what string) { out = append(out, [2]string{k, what}) }
 	_, _, held := m.heldOnPane()
 	do := "go to its tab, to answer it there"
@@ -699,8 +704,11 @@ func (m model) needsShortcuts() [][2]string {
 		add(keyEsc+" ←", "back to the list, keeping your answers or your text")
 		add("^P ^N", "the previous / next one")
 	} else {
-		add("↑↓ j k", "move through what needs you, sessions and PRs; the right side follows")
-		add("g G", "the first / last one")
+		add("↑↓ j k", "move through the list; the right pane follows")
+		add("g G", "the first / last item")
+		add("pgup pgdn", "move a page through the list")
+		add("s", prSortHelp)
+		add("r", "refresh PRs")
 		add(keyEnter+" →", do)
 		add("/", "filter the list (esc clears the filter, then closes the screen)")
 		add("space b", "a page of its conversation down / up")

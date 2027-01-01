@@ -107,8 +107,7 @@ func TestSessionPRsReviewBox(t *testing.T) {
 	}
 }
 
-// f and Tab flip the conversation and the diff on every PR screen; in ^O
-// ←/→ from the list move between the session's tabs.
+// On session PRs Tab changes tabs and f changes views.
 func TestFlipKeyAndTab(t *testing.T) {
 	m := tap(t, sessionPRsModel(t), runes("f"))
 	if v := strip2(m.View()); !m.prDiffView || !strings.Contains(v, "widget.go") {
@@ -117,28 +116,19 @@ func TestFlipKeyAndTab(t *testing.T) {
 	if m = tap(t, m, runes("f")); m.prDiffView {
 		t.Error("f again shows the conversation")
 	}
-	for _, k := range []tea.KeyMsg{keyTabbed, {Type: tea.KeyShiftTab}} {
-		if m = tap(t, m, k); !m.prDiffView || m.linksTab != tabPRs {
-			t.Errorf("%s shows the diff in ^O: on %q", k, m.linksTab)
-		}
-		if m = tap(t, m, k); m.prDiffView || m.linksTab != tabPRs {
-			t.Errorf("%s again shows the conversation: on %q", k, m.linksTab)
-		}
+	if m = tap(t, m, keyLeft, keyRight); m.linksTab != tabPRs || !m.prScr.pane {
+		t.Fatal("right enters the pane")
 	}
-	if m = tap(t, m, tea.KeyMsg{Type: tea.KeyEnter}, keyTabbed); !m.prDiffView || !m.prScr.pane {
-		t.Error("tab flips from inside the pane too, which keeps the keys")
+	if m = tap(t, m, keyTabbed); m.linksTab != tabListPrefix+"todos" {
+		t.Fatal("Tab from pane")
 	}
-	m = tap(t, m, keyTabbed, keyLeft, keyRight)
-	if v := strip2(m.View()); m.linksTab != tabListPrefix+"todos" || !strings.Contains(v, "PRs 2") {
-		t.Errorf("→ on the list is the next tab in ^O, the tab row still there: on %q\n%s", m.linksTab, v)
+	if m = tap(t, m, keyLeft, keyLeft); m.linksTab != tabPRs || m.prScr.pane {
+		t.Fatal("left returns")
 	}
-	if m = tap(t, m, keyLeft); m.linksTab != tabPRs || m.prRow() != boardReady {
-		t.Errorf("← comes back to the PR it was on: %q %q", m.linksTab, m.prRow())
+	if m = tap(t, m, tea.KeyMsg{Type: tea.KeyShiftTab}); m.linksTab == tabPRs {
+		t.Fatal("Shift+Tab wraps")
 	}
-	if m = tap(t, m, keyLeft); m.linksTab == tabPRs {
-		t.Error("← on the first tab wraps to the last")
-	}
-	m = tap(t, m, keyRight)
+	m = tap(t, m, keyTabbed)
 	g := tap(t, m, keyG, runes("f"))
 	if !g.prDiffView {
 		t.Error("f shows the diff in ^G")
@@ -284,10 +274,10 @@ func TestSessionScreenFits(t *testing.T) {
 			if !strings.Contains(first, "PRs 2") || !strings.Contains(first, "todos 0") || first != top {
 				t.Errorf("%v on %s: the title row holds the tabs and stays put: %q, was %q", size, m.linksTab, first, top)
 			}
-			m = tap(t, m, keyRight)
+			m = tap(t, m, keyTabbed)
 		}
 	}
-	m := tap(t, sessionPRsModel(t), keyRight, keyRight, runes("/"), runes("i"), runes("d"))
+	m := tap(t, sessionPRsModel(t), keyTabbed, keyTabbed, runes("/"), runes("i"), runes("d"))
 	if m.linksTab != tabListPrefix+"ideas" || m.linksInput.Value() != "id" {
 		t.Errorf("/ then typing filters any tab: %q on %q", m.linksInput.Value(), m.linksTab)
 	}
@@ -316,11 +306,11 @@ func TestSessionScreenClicks(t *testing.T) {
 
 // An install that knew the old keys is told once where they went.
 func TestSessionPRKeysMovedNote(t *testing.T) {
-	if keyLayout != 9 {
+	if keyLayout != 10 {
 		t.Fatalf("layout %d", keyLayout)
 	}
 	n := keysMovedNote(5)
-	for _, want := range []string{"^O", "/", " o ", "browser", "←→ switch tabs"} {
+	for _, want := range []string{"^O", "/", " o ", "browser", "Tab and Shift+Tab switch tabs", "→ enters the pane"} {
 		if !strings.Contains(n, want) {
 			t.Errorf("the note leaves out %q: %s", want, n)
 		}

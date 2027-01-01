@@ -7,9 +7,9 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 
 ## The ^O screen and PR actions: hub.go, practions.go, prdetails.go
 
-- `hub.go` opens full-screen session tabs. ←/→ move between tabs and wrap, as do Tab and Shift+Tab except on the PRs tab. Each tab keeps its own filter and position. Clicks use the same labels on the terminal and on the browser page.
+- `hub.go` opens full-screen session tabs. Tab and Shift+Tab move between tabs and wrap. ←/→ do too outside PRs unless editing a link filter. Each tab keeps its own filter and position. Clicks use the same labels on the terminal and on the browser page.
 - `sessionprs.go` keeps the previous PR screen and needs-you selection while the tabs are open. The PR tab supplies a snapshot of rows to `allScreenRows`. A worker’s name appears on the row. Updates change status without moving the selection. The session’s merged and closed PRs come last under done.
-- `prScreenKey` handles PR keys, including / to filter, Tab or f to switch views and o to open GitHub. Other tabs use `popKey` and filter as you type. Esc from the list with an empty filter restores the previous screen.
+- `prScreenKey` handles PR keys, including / to filter, f to switch views and o to open GitHub. Other tabs use `popKey` and filter as you type. Esc from the list with an empty filter restores the previous screen.
 - The tab row shows each tab's count (`tabLabel`: the PRs tab's open PRs GitHub has answered for, `prOpenCount`, a list's `listTabCount`) and the cursor's place (`rowPlace`, 3/25) on every tab.
 - `rowPlace` counts what the tab's count does: the finished rows are apart (`1/4 finished`), and the `N finished` line has no place.
 - PR actions (`practions.go`): on a PR row (`prRow`), the popup's own ^X chord (`popChord`; ccs's chords don't start while a popup is open) then M, D or C (see 1) acts as the user through `prActRun` (see 2).
@@ -85,21 +85,24 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 - `sideList.layout` wraps PR and needs-you session titles at words across up to three lines, indented after the mark. The terminal, mouse and browser share its row map. A final line shows the details (`boardLines` uses `github.StackedPR` for repo#N, short status, owner and, never cut, how long it's been open at the right edge; a PR also listed under another address once, `boardRepeats`; `sectionSays`: the status its heading gives is left out), `boardText` the one-line form its filter matches.
 - `boardSession` and `prOwnerSession` find the listed session that owns a PR for ^X S.
 - `boardStatus` says where the rows came from and how old (`from ccs watch · as of`, or `no ccs watch running: ccs watch keeps this current`), or the fetch's error.
-- Session PRs keep their own 1-minute rounds (`prCmd`)
+- Session PRs keep their own 1-minute rounds (`prCmd`). ^O warns about an old status only for a listed non-final PR marked (old). It shows a board refresh failure only if the latest board answer arrived during this visit.
 
 ## The PR screen: prscreen.go
 
-- On ^G alone the idle footer is just the rule. Keep questions, progress, outcomes and active filter or job prompts below the panes. ? opens help.
-- ^X overlays the top rows without moving mouse targets. The browser uses the same wrapped keys above its panes. ^O and ^Y keep their own hints.
+- ^G and ^Y share `prListTitle` for counts, marks, sort and freshness. On the PRs tab `tabHeader` reserves room for stale or failed refresh warnings when calculating both terminal and browser click targets. Keep the active tab visible even if only a warning symbol fits.
+- On ^Y, s changes only PRs within a group from oldest update to oldest opening and back. `syncNeeds` keeps the selected item and its line where possible. Sessions always stay longest waiting first.
 
-- `sidelist.go` - the list beside a pane that ^G and ^Y share: `sideItems` says which item each display row shows, and drawing (`sideList`, `joinSides`), scrolling (`sideTop`) and clicks all go by it. What differs is the rows (`screenRow`, `screenRows`): the board's, or `needsScreenRows` while `m.needs` is set (see [waiting.md](waiting.md))
-- `cursorFill` fills both lines of the selected row to the list's width, in the session list's `selectedStyle` while the list has the keys and on grey (`userBg`) while the pane has them. Every popup fills its highlighted row with it too (`pickRows` for a small menu), an opened item only its own text
+- On ^G, ^Y and the PRs tab of ^O the idle footer is just the rule. Keep questions, progress, outcomes and active filter or job prompts below the panes. ? opens help.
+- ^X overlays the top rows without moving mouse targets. The browser uses the same wrapped keys above its panes. Session rows in ^Y use session chords and keep active menu and message box keys.
+
+- `sidelist.go` - the list beside a pane that ^G and ^Y share: `sideLayout.items` says which item each display row shows, and drawing (`sideList`, `joinSides`), scrolling (`sideTop`) and clicks all go by it. What differs is the rows (`screenRow`, `screenRows`): the board's, or `needsScreenRows` while `m.needs` is set (see [waiting.md](waiting.md))
+- `cursorFill` fills every line of the selected row to the list's width, in the session list's `selectedStyle` while the list has the keys and on grey (`userBg`) while the pane has them. Every popup fills its highlighted row with it too (`pickRows` for a small menu), an opened item only its own text
 - `prscreen.go` - the PR screen (^G, `openPRScreen`, `closePRScreen`, `m.prScr`, a `prScreen`): a screen of its own (`viewScreen` draws `prScreenView` while it's open; popups still overlay it), the list (see 1) left at `prListWidth`, its scrollbar's thumb drawn on the divider, the selected PR right (`prRightPane`), following the selection with no Enter.
   - Before handling a filtered board key, check visibility again. Age and owner labels can change between GitHub reads. Drop input meant for a row that disappeared.
   - (1) `prListPane`, `screenRows` filtered by `/`'s box with the search's word rule, the selection kept by address in `prScreen.sel`
 - The right pane shows the conversation or the diff (`model.prDiffView`, kept while ccs runs, so ^G reopens on the view last used), named as tabs in its heading (`prViewTabs`: the shown one underlined, reversed while the pane has the keys).
 - A focused pane: `prScreenKey` (from `Update` after the palette, while no popup is open; the ? popup over it is handled there too) owns the keyboard, so its keys are single letters, going to the list or the right pane (`prScreen.pane`): `prEitherKey` first, the keys that do the same from both (see 1), then `prListKey` (see 2) or `prPaneKey` (see 3).
-  - (1) Tab/Shift+Tab `flipPRView`, each view keeping its scroll
+  - (1) f (also Tab/Shift+Tab outside ^O) `flipPRView`, each view keeping its scroll
     - Space (the pane only: on the list it marks) and b a page, ^D/^U half, t resolved threads, n/p file and ]/[ hunk through `nextStop`, which from the conversation flip to the diff, }/{ the unresolved threads (`nextThread`)
   - (2) ↑↓ j k ^P ^N, PgUp/PgDn, g/G, Enter/→/l the pane, / filter, r the rows again, Esc clears the filter then closes
     - in the filter box ^G still closes the screen, and ? is help while it's empty, typed after text and then left out of the hints
@@ -121,7 +124,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
     - its review threads (Review threads, below) under the lines they're on
     - no patch or over `diffMaxLines` summarised
 - `diffHeading` counts the unresolved threads (`threadsHeading`) and names the file and hunk the view's top is in (`stopIndex`).
-- GitHub (`fetchPRPage`, `fetchPRFiles`, `cachedPRPage`, `ghBackoff`, stubbed in `TestMain`): only for the selected PR once rested, on Enter, Tab or r (`pageCmd`, `filesCmd`, one at a time per PR, `prPageState`/`prFilesState` in `m.prPages`/`m.prFiles` for the run)
+- GitHub (`fetchPRPage`, `fetchPRFiles`, `cachedPRPage`, `ghBackoff`, stubbed in `TestMain`): only for the selected PR once rested, on Enter, f or r (`pageCmd`, `filesCmd`, one at a time per PR, `prPageState`/`prFilesState` in `m.prPages`/`m.prFiles` for the run)
 - `pageCmd` skips a page held at the shared state's `UpdatedAt`, `filesCmd` files held at the page's head (`pageHead`).
 - A files read carries the head known at its start. If the page changes commit, discard the old patch and its comment targets. Read the replacement only while that diff is selected. With no known head, the first files read waits for the page already in flight.
 - Never polled: `prScreenFollow`, after a board answer or a PR round, reads the selected page again only when `m.prs`' `UpdatedAt` moved.

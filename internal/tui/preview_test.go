@@ -1360,8 +1360,14 @@ func TestArtifactsInHeaderAndLinksPopup(t *testing.T) {
 	if slices.ContainsFunc(m.linkTabs[tabLinks].items, func(l linkItem) bool { return l.url == newer }) {
 		t.Errorf("an artifact the preview links is on the artifacts tab only: %+v", m.linkTabs[tabLinks].items)
 	}
-	for m.linksTab != tabArtifacts {
-		m, _ = key(m, tea.KeyMsg{Type: tea.KeyRight})
+	for range m.popTabs() {
+		if m.linksTab == tabArtifacts {
+			break
+		}
+		m, _ = key(m, keyTabbed)
+	}
+	if m.linksTab != tabArtifacts {
+		t.Fatal("tab not reached")
 	}
 	v := strip2(m.View())
 	if !strings.Contains(v, "› ◇ Shared Notes · opened") || !strings.Contains(v, "◇ Made-up Plan claude.ai/artifact/Older1") {

@@ -69,11 +69,8 @@ func (m model) prPaneParts(width, rows int) []prPart {
 	if sc.jobs != nil {
 		return []prPart{fixedPart(sc.jobs.lines(width, rows)...)}
 	}
-	if sc.sel == "" {
-		if m.needs != nil {
-			return nil // the list already explains an empty screen or filter
-		}
-		return []prPart{fixedPart(" \033[90mno PR selected\033[0m")}
+	if sc.sel == "" { // The list explains the empty result.
+		return nil
 	}
 	box := m.prReviewBox(width)
 	body := rows - 1

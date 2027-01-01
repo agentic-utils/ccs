@@ -85,7 +85,7 @@ read_before: changing statuses, waiting questions, auto-focus, notifications, th
 - It is the PR screen with other rows (see [tui-prs.md](tui-prs.md)): `m.prScr` is open, and `m.needs` (a `needsScreen`) beside it gives `screenRows` its rows (`needsScreenRows`). The list, filter, scrolling, mouse, marks and a PR's whole pane are that screen's code, never a copy
 - Tab's `liveAttention` reads the same groups (`needGroup`), never a second rule
 - a finished session not read stays Tab's alone.
-- Longest waiting first within a group.
+- Sessions stay longest waiting first within each group. On ^Y, s toggles PRs between oldest update and oldest opening within each group.
 - `eachRunning` visits only `m.live`, `m.launching` and `m.starting` (shared with `liveNeeds`), so neither a frame nor an Update walks every session.
 - `needsLogin` rows are the stuck sessions a lapsed login stopped, ahead of the others: `loginTodo` says what to do by `loginLapses` (one /login for all on an account, then a message to each; only the message once it works), and ccs never logs in
 - PRs are marked and merged together as in ^O and ^G, by the same code (`canMark`, `markRows`, `startBatch`; see [tui-prs.md](tui-prs.md)): Space, ^X A and ^X M on a PR's row. The marks last until the screen closes (`dropMarks`), through ^O opened over it; ^G replaces it

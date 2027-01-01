@@ -1314,10 +1314,14 @@ func (m model) prListHead(width int) (out []string) {
 			out = append(out, " \033[90mnothing matches\033[0m")
 		case m.boardBusy:
 			out = append(out, " \033[90mrefreshing PRs…\033[0m")
+		case m.needs != nil:
+			out = append(out, " \033[90mnothing needs you\033[0m")
+		case m.sessionScreen():
+			out = append(out, " \033[90mno PRs\033[0m")
 		case m.boardErr != "" || m.boardOutdated(frameNow()):
 			out = append(out, " "+ansi.Truncate("No current list", max(1, width-1), "…"))
 		default:
-			out = append(out, " \033[90mnothing to show\033[0m")
+			out = append(out, " \033[90mno open PRs\033[0m")
 		}
 	}
 	return out

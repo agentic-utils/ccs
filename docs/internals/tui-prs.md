@@ -85,7 +85,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 - `sideList.layout` wraps PR and needs-you session titles at words across up to three lines, indented after the mark. The terminal, mouse and browser share its row map. A final line shows the details (`boardLines` uses `github.StackedPR` for repo#N, short status, owner and, never cut, how long it's been open at the right edge; a PR also listed under another address once, `boardRepeats`; `sectionSays`: the status its heading gives is left out), `boardText` the one-line form its filter matches.
 - `boardSession` and `prOwnerSession` find the listed session that owns a PR for ^X S.
 - `boardStatus` says where the rows came from and how old (`from ccs watch · as of`, or `no ccs watch running: ccs watch keeps this current`), or the fetch's error.
-- Session PRs keep their own 1-minute rounds (`prCmd`)
+- Session PRs keep their own 1-minute rounds (`prCmd`). ^O warns about an old status only for a listed non-final PR marked (old). It shows a board refresh failure only if the latest board answer arrived during this visit.
 
 ## The PR screen: prscreen.go
 

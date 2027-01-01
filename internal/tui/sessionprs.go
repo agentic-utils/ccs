@@ -19,6 +19,7 @@ type sessionTabs struct {
 	name, id       string
 	rows           []screenRow
 	marks          map[string]bool
+	boardFailed    bool // the latest board answer arrived during this visit and failed
 	oldest         bool
 	diff           bool
 }

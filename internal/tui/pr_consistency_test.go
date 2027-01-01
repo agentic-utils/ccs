@@ -1,10 +1,13 @@
 package tui
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/agentic-utils/ccs/internal/github"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -55,7 +58,17 @@ func TestPRListSurfaces(t *testing.T) {
 				m.width = w
 				m.boardStale = true
 				for _, failure := range []string{"", "offline"} {
-					m.boardErr = failure
+					if m.sessionScreen() {
+						p := m.prs[boardReady]
+						p.AsOf = at
+						m.prs[boardReady] = p
+						m.boardErr = ""
+						if failure != "" {
+							m.applyBoard(boardMsg{err: errors.New(failure)})
+						}
+					} else {
+						m.boardErr = failure
+					}
 					want := "PRs out of date"
 					if failure != "" {
 						want = "PR refresh failed"
@@ -110,5 +123,38 @@ func TestNeedsUnderSessionTabs(t *testing.T) {
 	m.closePopup()
 	if m.needs != parent || !m.prOldest || m.needs.sel != "held" {
 		t.Fatal("lost needs-you state")
+	}
+}
+
+func TestSessionWarningUsesListedStatuses(t *testing.T) {
+	m := sessionPRsModel(t)
+	now := time.Now()
+	m.boardAt = now.Add(-time.Hour)
+	m.boardErr = "earlier visit"
+	check := func(want string) {
+		t.Helper()
+		if got := strip2(m.boardWarning(now)); got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	}
+	check("")
+	p := m.prs[boardReady]
+	p.AsOf = now.Add(-time.Minute)
+	m.prs["unlisted"] = p
+	check("")
+	m.prs[boardReady] = p
+	check("PRs out of date")
+	for _, state := range []string{"MERGED", "CLOSED"} {
+		p.State = state
+		m.prs[boardReady] = p
+		check("")
+	}
+	m.applyBoard(boardMsg{err: errors.New("offline")})
+	check("PR refresh failed")
+	m.applyBoard(boardMsg{err: nil, b: github.Board{PRsReport: github.PRsReport{Updated: now}}})
+	check("")
+	m.tabs.rows = nil
+	if got := strip2(strings.Join(m.prListHead(48), "")); strings.TrimSpace(got) != "no PRs" {
+		t.Fatal(got)
 	}
 }

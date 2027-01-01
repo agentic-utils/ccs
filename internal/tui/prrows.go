@@ -13,6 +13,10 @@ import (
 // PR held under two addresses, as ccs prs in a terminal does (github/prtext.go). The full title and status
 // are in the details (prNotes) and are what the filters search.
 
+func oldPRStatus(p github.PRInfo) bool {
+	return p.State != "" && !p.AsOf.IsZero() && !p.Final()
+}
+
 // prShort is prWhyFor in a few words, for a row: the details have the rest.
 // "(old)" marks a last known status not confirmed since (AsOf).
 func (m model) prShort(u string, p github.PRInfo) string {
@@ -26,7 +30,7 @@ func (m model) prShort(u string, p github.PRInfo) string {
 		return "action failed"
 	}
 	switch {
-	case p.State != "" && !p.AsOf.IsZero() && !p.Final():
+	case oldPRStatus(p):
 		return p.ShortStatus() + " (old)"
 	case p.State != "":
 	case m.fetchPRs == nil:

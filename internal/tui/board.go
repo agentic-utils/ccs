@@ -75,6 +75,9 @@ func (m *model) boardCmd() tea.Cmd {
 // first remaining row.
 func (m *model) applyBoard(msg boardMsg) tea.Cmd {
 	m.boardBusy = false
+	if m.tabs != nil {
+		m.tabs.boardFailed = msg.err != nil
+	}
 	if msg.err != nil {
 		m.boardErr = transcript.Truncate(strings.Join(strings.Fields(transcript.CleanText(msg.err.Error())), " "), 120)
 		if m.boardErr == "" {
@@ -233,18 +236,27 @@ func (m model) boardOutdated(now time.Time) bool {
 
 // A tab label needs only the warning. The lists can also show recovery details.
 func (m model) boardWarning(now time.Time) string {
+	if m.sessionScreen() {
+		// Session PR rounds refresh these statuses independently of the board.
+		if m.tabs.boardFailed && m.boardErr != "" {
+			return "\033[33mPR refresh failed\033[0m"
+		}
+		for _, r := range m.tabs.rows {
+			if oldPRStatus(m.prs[r.url]) {
+				return "\033[33mPRs out of date\033[0m"
+			}
+		}
+		return ""
+	}
 	if m.prScr == nil || m.boardErr == "" && !m.boardOutdated(now) {
 		return ""
 	}
 	note := "PRs out of date"
 	if m.boardErr != "" {
 		note = "PR refresh failed"
-		if len(m.board) == 0 && m.needs == nil && !m.sessionScreen() {
+		if len(m.board) == 0 && m.needs == nil {
 			note = "PRs unavailable"
 		}
-	}
-	if m.sessionScreen() {
-		return "\033[33m" + note + "\033[0m"
 	}
 	sc := m.prScr
 	if m.boardBusy {
@@ -360,6 +372,9 @@ func (m *model) followBoard(fetch bool) tea.Cmd {
 func (m *model) installBoard(b github.Board, ended map[string]github.PRInfo) {
 	m.board, m.boardAt, m.boardWatching = b.PRs, b.Updated, b.Watching
 	m.boardStale = b.Stale
+	if m.tabs != nil {
+		m.tabs.boardFailed = false
+	}
 	if m.prs == nil {
 		m.prs = map[string]github.PRInfo{}
 	}

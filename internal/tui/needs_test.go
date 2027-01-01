@@ -345,10 +345,11 @@ func TestNeedsEmpty(t *testing.T) {
 	at := time.Now()
 	m, calls := needsModel(t, &at)
 	m.board, m.heldPrompt = nil, nil
+	m.boardStale = true
 	m.applyStats(map[string]sessions.SessionStat{"held": {Status: "busy", Since: at}, "tab": {Status: "busy", Since: at},
 		"asked1": {Status: "busy", Since: at}, "asked2": {Status: "busy", Since: at}})
 	m, _ = chordT(m, "y")
-	if v := strip2(m.View()); len(m.needs.rows) != 0 || !strings.Contains(v, "nothing to show") || strings.Contains(v, "needs you nothing") || strings.Contains(v, "no PR selected") {
+	if v := strip2(m.View()); len(m.needs.rows) != 0 || !strings.Contains(v, "nothing needs you") || strings.Contains(v, "needs you nothing") || strings.Contains(v, "no PR selected") {
 		t.Fatalf("rows %v\n%s", needsKeys(m), v)
 	}
 	for _, k := range []tea.KeyMsg{{Type: tea.KeyEnter}, {Type: tea.KeyCtrlN}, {Type: tea.KeyUp}, {Type: tea.KeyRunes, Runes: []rune("d")}} {

@@ -113,15 +113,22 @@ func (m model) boardItems() []linkItem {
 		}
 		if m.prOldest {
 			slices.SortStableFunc(out[from:], func(a, b linkItem) int {
-				x, y := opened[a.url], opened[b.url]
-				if x.IsZero() != y.IsZero() { // not known: last
-					return map[bool]int{true: 1, false: -1}[x.IsZero()]
-				}
-				return x.Compare(y)
+				return compareOpened(opened[a.url], opened[b.url])
 			})
 		}
 	}
 	return out
+}
+
+// compareOpened puts unknown opening dates last.
+func compareOpened(x, y time.Time) int {
+	if x.IsZero() != y.IsZero() {
+		if x.IsZero() {
+			return 1
+		}
+		return -1
+	}
+	return x.Compare(y)
 }
 
 // boardRepeats is the rows of PRs listed under another address too
@@ -224,27 +231,26 @@ func (m model) boardOutdated(now time.Time) bool {
 	return m.boardStale || github.PRsOutOfDate(m.boardAt, now)
 }
 
-// Put a failed refresh ahead of counts and source details. On a narrow
-// screen the end of the title can be entirely out of sight.
+// A tab label needs only the warning. The lists can also show recovery details.
 func (m model) boardWarning(now time.Time) string {
-	if !m.quietBoard() || m.boardErr == "" && !m.boardOutdated(now) {
+	if m.prScr == nil || m.boardErr == "" && !m.boardOutdated(now) {
 		return ""
 	}
 	note := "PRs out of date"
 	if m.boardErr != "" {
 		note = "PR refresh failed"
-		if len(m.board) == 0 {
+		if len(m.board) == 0 && m.needs == nil && !m.sessionScreen() {
 			note = "PRs unavailable"
 		}
 	}
+	if m.sessionScreen() {
+		return "\033[33m" + note + "\033[0m"
+	}
 	sc := m.prScr
 	if m.boardBusy {
-		note += " · refreshing…"
+		note += " · refreshing PRs…"
 	} else if !sc.pane && !sc.filtering && sc.review == nil && m.prAsk == nil && sc.jobs == nil {
 		note += " · r retry"
-	}
-	if len(m.board) > 0 {
-		note += " · " + m.prScreenCount() + " saved" + m.markedText()
 	}
 	if !m.boardAt.IsZero() {
 		note += " · " + agoText(m.boardAt, now)
@@ -252,15 +258,15 @@ func (m model) boardWarning(now time.Time) string {
 	if m.boardErr != "" {
 		note += " · " + m.boardErr
 	}
-	return "\033[1mccs\033[0m · \033[33m" + note + "\033[0m"
+	return "\033[33m" + note + "\033[0m"
 }
 
 // boardStatus is where the rows came from and as of when.
 func (m model) boardStatus(width int, now time.Time) string {
 	var s string
 	switch {
-	case m.boardBusy && m.boardAt.IsZero():
-		s = "asking for your PRs…"
+	case m.boardBusy:
+		s = "refreshing PRs…"
 	case m.boardWatching:
 		s = "from ccs watch · as of " + agoText(m.boardAt, now)
 	default:
@@ -386,7 +392,7 @@ func (m *model) refreshFilteredBoard(msg tea.Msg) bool {
 	old := sc.sel
 	// A large board can get many ticks and browser snapshots. The
 	// common case needs just the selected row, without sorting the list.
-	if old != "" && m.quietBoard() {
+	if old != "" && !m.sessionScreen() {
 		if _, ok := m.boardRow(old); ok && m.screenMatch(screenRow{url: old}, strings.Fields(strings.ToLower(sc.filter.Value())), time.Now()) {
 			return false
 		}

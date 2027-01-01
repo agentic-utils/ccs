@@ -21,8 +21,9 @@ func TestWebScreenParts(t *testing.T) {
 }
 
 func TestWebPRSnapshot(t *testing.T) {
-	m := batchModel(t)
-	m.openPRScreen()
+	stubBoard(t, false)
+	stubPage(t)
+	m := openBoardKey(t, listModel(t))
 	width := m.width
 	s := m.webSnapshot(webSnapReq{force: true, topCols: 170, listCols: 50, paneCols: 118, rows: 42})
 	if s.screen == nil || len(s.rows) == 0 || len(s.screen.parts) == 0 || s.conv != nil || m.width != width {

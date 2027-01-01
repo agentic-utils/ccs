@@ -129,7 +129,7 @@ func TestMarkingReadyPRs(t *testing.T) {
 	}
 	m, _ = key(onRow(t, m, hubPR), spaceKey)
 	v := strip2(m.View())
-	if !m.prMarks[hubPR] || !strings.Contains(v, "* ✓") || !strings.Contains(v, "PRs 3 (1 marked)") || !strings.Contains(v, "^X M merge 1 marked") {
+	if !m.prMarks[hubPR] || !strings.Contains(v, "* ✓") || !strings.Contains(v, "PRs 3 (1 marked)") || !strings.Contains(prChordView(m), "M merge 1 marked") {
 		t.Fatalf("space marks it, shown without colour and counted:\n%s", v)
 	}
 	if m.prScr.filter.Value() != "" {
@@ -170,16 +170,16 @@ func TestMarkingReadyPRs(t *testing.T) {
 
 func TestOverviewHintsWithAFilterTyped(t *testing.T) {
 	m := openPop(batchModel(t))
-	if v := strip2(m.View()); !strings.Contains(v, "space mark") || strings.Contains(v, "^X space mark") || !strings.Contains(v, "^O close") {
-		t.Fatalf("with no filter, space marks and esc closes:\n%s", v)
+	if v := strip2(m.View()); strings.Contains(v, "space mark") || strings.Contains(v, "^O close") || !strings.Contains(prChordView(m), "space mark") {
+		t.Fatalf("mark keys only appear after ^X:\n%s", v)
 	}
 	m = listType(listType(m, "/"), "another")
 	v := strip2(m.View())
-	if !strings.Contains(v, "^X space mark") || !strings.Contains(v, "esc done") {
+	if !strings.Contains(prChordView(m), "space mark") || !strings.Contains(v, "esc done") {
 		t.Fatalf("with a filter, the hints name the keys that work:\n%s", v)
 	}
 	m, _ = chord(m, " ")
-	if v := strip2(m.View()); !m.prMarks[batchTwo] || !strings.Contains(v, "^X space unmark") {
+	if v := strip2(m.View()); !m.prMarks[batchTwo] || !strings.Contains(prChordView(m), "space unmark") {
 		t.Fatalf("and they do:\n%s", v)
 	}
 	mid, _ := key(m, tea.KeyMsg{Type: tea.KeyCtrlX})
@@ -198,7 +198,7 @@ func TestOverviewHintsWithAFilterTyped(t *testing.T) {
 
 func TestEscClearsAListsFilterFirst(t *testing.T) {
 	m := openPop(batchModel(t))
-	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRight})
+	m, _ = key(m, tea.KeyMsg{Type: tea.KeyTab})
 	if !isListTab(m.linksTab) {
 		t.Fatalf("on %s, not a list", m.linksTab)
 	}

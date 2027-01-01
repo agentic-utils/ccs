@@ -87,7 +87,7 @@ func (m *model) startPRTab() tea.Cmd {
 	return m.prRest()
 }
 func (m model) tabsTitle() string {
-	return m.tabRow(m.width, linksLayout{}) + " · " + strings.TrimSpace(m.tabs.name)
+	return m.tabRow(m.width, linksLayout{}) + m.sortLabel() + " · " + strings.TrimSpace(m.tabs.name)
 }
 func (m model) screenPR(r screenRow) github.PRRow {
 	p, _ := m.boardRow(r.url)

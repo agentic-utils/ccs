@@ -72,7 +72,7 @@ func TestSessionPRDiffReturnsAfterTabChange(t *testing.T) {
 	if wait == nil || m.prScr.sel != boardFix {
 		t.Fatalf("expected deferred read on other PR")
 	}
-	m = tap(t, m, keyRight)
+	m = tap(t, m, keyTabbed)
 	if m.prScr != nil {
 		t.Fatal("still viewing PR")
 	}

@@ -40,7 +40,7 @@ func TestPRListUnavailable(t *testing.T) {
 	boardFetch = fail
 	m = openBoardKey(t, m)
 	for surface, s := range boardSurfaces(m) {
-		if strings.Contains(s, "no open PRs") || !strings.Contains(s, "PRs unavailable") || !strings.Contains(s, "r retry") || !strings.Contains(s, "offline") {
+		if strings.Contains(s, "nothing to show") || !strings.Contains(s, "PRs unavailable") || !strings.Contains(s, "r retry") || !strings.Contains(s, "offline") {
 			t.Errorf("%s does not explain first failure: %.155q", surface, s)
 		}
 	}
@@ -71,7 +71,7 @@ func TestPRListUnavailable(t *testing.T) {
 	}
 	m = retry(m)
 	for surface, s := range boardSurfaces(m) {
-		if !strings.Contains(s, "no open PRs") || strings.Contains(s, "refresh failed") || m.prScr.sel != "" {
+		if !strings.Contains(s, "nothing to show") || strings.Contains(s, "refresh failed") || m.prScr.sel != "" {
 			t.Errorf("%s missing genuine empty result: %.155q", surface, s)
 		}
 	}
@@ -95,7 +95,7 @@ func TestPRListOldSnapshot(t *testing.T) {
 		m.width, m.height = 80, 24
 		m = openBoardKey(t, m)
 		for surface, s := range boardSurfaces(m) {
-			if !strings.Contains(s, "out of date") || strings.Contains(s, "no open PRs") {
+			if !strings.Contains(s, "out of date") || strings.Contains(s, "nothing to show") {
 				t.Errorf("%s empty=%t mislabelled saved list: %.111q", surface, empty, s)
 			}
 		}

@@ -24,3 +24,27 @@ func TestSideWindowKeepsSelectionAndClickTogether(t *testing.T) {
 		}
 	}
 }
+
+func TestSidePageStep(t *testing.T) {
+	l := sideList{sections: []string{"A", "A", "A", "A", "A"}, mark: func(int) string { return " " }, lines: func(i, w int) (string, string) {
+		if i%2 == 1 {
+			return "✓ one two three four five", "details"
+		}
+		return "✓ short", "details"
+	}}
+	d := l.layout(11)
+	for _, dir := range []int{-1, 1} {
+		cur := 0
+		if dir < 0 {
+			cur = 4
+		}
+		for _, tc := range []struct{ height, step int }{{3, 1}, {5, 1}, {6, 2}, {8, 2}, {10, 3}} {
+			if got := d.pageStep(cur, dir, tc.height); got != dir*tc.step {
+				t.Errorf("direction %d height %d moved %d, items %v", dir, tc.height, got, d.items)
+			}
+			if got := l.layout(60).pageStep(cur, dir, tc.height); got != dir*(tc.height/2) {
+				t.Fatal(got)
+			}
+		}
+	}
+}

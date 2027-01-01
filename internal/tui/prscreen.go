@@ -893,10 +893,19 @@ func (m model) prListKey(k string) (tea.Model, tea.Cmd) {
 		return m, m.moveScreen(-1)
 	case "down", "j", "ctrl+n":
 		return m, m.moveScreen(1)
-	case "pgup":
-		return m, m.moveScreen(-m.prBodyRows() / 2)
-	case "pgdown":
-		return m, m.moveScreen(m.prBodyRows() / 2)
+	case "pgup", "pgdown":
+		dir := 1
+		if k == "pgup" {
+			dir = -1
+		}
+		l := m.prList()
+		w := m.prListWidth()
+		d := l.layout(w)
+		height := m.prBodyRows()
+		if d.wrapped {
+			height = min(height, m.sideRows()-len(m.prListHead(w)))
+		}
+		return m, m.moveScreen(d.pageStep(l.cur, dir, height))
 	case "home", "g":
 		return m, m.moveScreen(-1 << 20)
 	case "end", "G":
@@ -1696,7 +1705,7 @@ func (m model) prScreenShortcuts() [][2]string {
 	case !sc.pane:
 		add("↑↓ j k", "move through "+prs+"; the right pane follows, no Enter needed")
 		add("g G", "the first / last PR")
-		add("pgup pgdn", "half a page of PRs")
+		add("pgup pgdn", "move a page through the list")
 		if m.sessionScreen() {
 			add("← →", "the previous / next session tab")
 			add(keyEnter, "give the right pane the keys")

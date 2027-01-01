@@ -168,8 +168,8 @@ func (m model) needsScreenRows() []screenRow {
 	return out
 }
 
-// needsLines is a session's row, with the full title: what is
-// wanted, then whose it is and for how long.
+// needsLines returns the full request for wrapping, then a detail line
+// naming the session and how long it has waited.
 func needsLines(r needsRow, now time.Time, width int) (string, string) {
 	mark, colour, text := r.mark, r.colour, r.Text
 	if r.done {

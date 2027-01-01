@@ -16,8 +16,9 @@ const sideHead = 2
 // sideLayout keeps the row map and rendered text together. Headings and
 // spacers have item -1. Wrap each title once for this pane width.
 type sideLayout struct {
-	items []int
-	lines []string
+	wrapped bool
+	items   []int
+	lines   []string
 }
 
 func (l sideList) layout(width int) sideLayout {
@@ -44,13 +45,42 @@ func (l sideList) layout(width int) sideLayout {
 		indent := ansi.StringWidth(prefix)
 		w := max(width-indent, 1)
 		first, last := l.lines(i, w)
-		for _, line := range titleRows(first, w) {
+		titles := titleRows(first, w)
+		d.wrapped = d.wrapped || len(titles) > 1
+		for _, line := range titles {
 			add(i, prefix+line)
 			prefix = strings.Repeat(" ", indent)
 		}
 		add(i, prefix+last)
 	}
 	return d
+}
+
+// pageStep counts complete items beyond the cursor in either direction.
+// Include headings in the budget for wrapped lists. Always allow one move
+// when even the next item is taller than the viewport.
+func (d sideLayout) pageStep(cur, dir, height int) int {
+	if !d.wrapped {
+		return dir * (height / 2)
+	}
+	first, last := itemSpan(len(d.items), cur, func(r int) int { return d.items[r] })
+	edge := last
+	if dir < 0 {
+		edge = first
+	}
+	step := dir
+	for n := 1; n <= height; n++ {
+		r := edge + dir*n
+		if r < 0 || r >= len(d.items) {
+			break
+		}
+		i := d.items[r]
+		next := r + dir
+		if i >= 0 && (next < 0 || next >= len(d.items) || d.items[next] != i) {
+			step = i - cur
+		}
+	}
+	return step
 }
 
 // The first space separates the status glyph from the title. Keep its

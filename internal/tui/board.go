@@ -164,8 +164,8 @@ func (m model) boardText(r github.PRRow, now time.Time) string {
 	return "\033[" + colour + "m" + glyph + "\033[39m " + github.PRName(r.PR) + " \033[" + colour + "m" + why + "\033[39m · \033[90m" + meta + "\033[39m · " + transcript.CleanText(p.Title)
 }
 
-// boardLines is r as the PR screen's list draws it in width columns, with its mark and short title, then
-// its repo#N, short status and the session that owns or opened it, with how
+// boardLines returns the marked title for wrapping and a detail line with
+// repo#N, short status and the session that owns or opened it, with how
 // long it has been open at the right edge, never cut. What the heading it is
 // under (section) says already is left out.
 func (m model) boardLines(r github.PRRow, section string, now time.Time, width int) (string, string) {

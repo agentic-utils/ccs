@@ -209,7 +209,7 @@ func TestNeedsArrivalWhileTyping(t *testing.T) {
 	}
 	line := needsLineOf(m)
 	m.applyStats(map[string]sessions.SessionStat{"busy": {Status: "waiting", Since: at}})
-	prompts := []mcp.HeldPrompt{m.heldPrompt["held"], {ID: "p2", Session: "busy", Tool: "Bash", Summary: "make deploy", At: at}}
+	prompts := []mcp.HeldPrompt{m.heldPrompt["held"], {ID: "p2", Session: "busy", Tool: "Bash", Summary: strings.Repeat("make deploy ", 20), At: at}}
 	res, _ := m.Update(heldMsg{prompts: prompts})
 	m = res.(model)
 	if got, want := needsKeys(m)[:4], []string{"held", "tab", "busy", "asked1"}; !slices.Equal(got, want) {
@@ -218,6 +218,10 @@ func TestNeedsArrivalWhileTyping(t *testing.T) {
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("t")})
 	if m.needs.sel != "asked1" || m.selectedSession() != "asked1" || !m.chatFocus || m.chatInput.Value() != "wait" {
 		t.Errorf("on %q (session %q), box %v %q", m.needs.sel, m.selectedSession(), m.chatFocus, m.chatInput.Value())
+	}
+	items := m.prList().layout(m.prListWidth()).items
+	if first := sideRowOf(items, 2); first < 0 || items[first+2] != 2 {
+		t.Fatal("expected a wrapped session above the selection", items)
 	}
 	if got := needsLineOf(m); got != line {
 		t.Errorf("the row moved from line %d to %d", line, got)
@@ -458,7 +462,7 @@ func TestNeedsShortScreenShowsThePrompt(t *testing.T) {
 // needsLineOf is the row of the list the selected item is drawn on.
 func needsLineOf(m model) int {
 	rows := m.screenRows()
-	return sideRowOf(sideItems(sectionsOf(rows)), m.screenCursor(rows)) - m.prScr.top
+	return sideRowOf(m.prList().layout(m.prListWidth()).items, m.screenCursor(rows)) - m.prScr.top
 }
 
 // goIn gives the selected row's right side the keys, past what guards them.

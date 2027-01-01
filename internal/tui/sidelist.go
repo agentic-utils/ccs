@@ -7,26 +7,104 @@ import (
 )
 
 // Sessions, PRs and needs-you share the viewport, divider and pane layout.
-// sideItems describes the two-line entries on the PR and needs-you screens.
+// sideLayout maps display rows to entries on the PR and needs-you screens.
 // The session tree supplies its own rows, including fold headings and footers.
 
 // sideHead is the rows over the panes: the title and a rule.
 const sideHead = 2
 
-// sideItems is the item each display row of a list shows, -1 for a heading or
-// the blank row before one, given each item's section. An item has two rows.
-func sideItems(sections []string) []int {
-	out := make([]int, 0, 2*len(sections)+4)
-	for i, s := range sections {
-		if i == 0 || sections[i-1] != s {
-			if i > 0 {
-				out = append(out, -1)
-			}
-			out = append(out, -1)
-		}
-		out = append(out, i, i)
+// sideLayout keeps the row map and rendered text together. Headings and
+// spacers have item -1. Wrap each title once for this pane width.
+type sideLayout struct {
+	wrapped bool
+	items   []int
+	lines   []string
+}
+
+func (l sideList) layout(width int) sideLayout {
+	var d sideLayout
+	add := func(i int, line string) {
+		d.items = append(d.items, i)
+		d.lines = append(d.lines, line)
 	}
-	return out
+	for i, section := range l.sections {
+		if i == 0 || section != l.sections[i-1] {
+			if i > 0 {
+				add(-1, "")
+			}
+			add(-1, " \033[90m─ "+section+" ─\033[0m")
+		}
+		mark := l.mark(i)
+		if mark == "*" {
+			mark = " * "
+		}
+		prefix := "  " + mark
+		if i == l.cur {
+			prefix = " ›" + mark
+		}
+		indent := ansi.StringWidth(prefix)
+		w := max(width-indent, 1)
+		first, last := l.lines(i, w)
+		titles := titleRows(first, w)
+		d.wrapped = d.wrapped || len(titles) > 1
+		for _, line := range titles {
+			add(i, prefix+line)
+			prefix = strings.Repeat(" ", indent)
+		}
+		add(i, prefix+last)
+	}
+	return d
+}
+
+// pageStep counts complete items beyond the cursor in either direction.
+// Include headings in the budget for wrapped lists. Always allow one move
+// when even the next item is taller than the viewport.
+func (d sideLayout) pageStep(cur, dir, height int) int {
+	if !d.wrapped {
+		return dir * (height / 2)
+	}
+	first, last := itemSpan(len(d.items), cur, func(r int) int { return d.items[r] })
+	edge := last
+	if dir < 0 {
+		edge = first
+	}
+	step := dir
+	for n := 1; n <= height; n++ {
+		r := edge + dir*n
+		if r < 0 || r >= len(d.items) {
+			break
+		}
+		i := d.items[r]
+		next := r + dir
+		if i >= 0 && (next < 0 || next >= len(d.items) || d.items[next] != i) {
+			step = i - cur
+		}
+	}
+	return step
+}
+
+// The first space separates the status glyph from the title. Keep its
+// colour, but wrap plain text so links and styles cannot cross rows.
+func titleRows(first string, width int) []string {
+	if ansi.StringWidth(first) <= width {
+		return []string{first}
+	}
+	glyph, title, _ := strings.Cut(first, " ")
+	glyph += " "
+	n := width - ansi.StringWidth(glyph)
+	if n < 2 {
+		return []string{ansi.Truncate(first, width, "…")}
+	}
+	lines := strings.SplitN(ansi.Wrap(ansi.Strip(title), n, ""), "\n", 4)
+	if len(lines) > 3 {
+		lines[2] = ansi.Truncate(lines[2], n-1, "") + "…"
+		lines = lines[:3]
+	}
+	for j := 1; j < len(lines); j++ {
+		lines[j] = strings.Repeat(" ", width-n) + lines[j]
+	}
+	lines[0] = glyph + lines[0]
+	return lines
 }
 
 // sideRowOf is the first display row of item i, -1 for none.
@@ -78,39 +156,20 @@ type sideList struct {
 	cur      int                                 // the selected item
 	focused  bool                                // the list has the keys, not the pane
 	mark     func(i int) string                  // the column after the cursor's
-	lines    func(i, width int) (string, string) // an item's two lines
+	lines    func(i, width int) (string, string) // full title with glyph, then metadata
 }
 
-// draw is the rows of l in view from display row top, width wide.
-func (l sideList) draw(top, width, rows int) []string {
-	items := sideItems(l.sections)
+// draw fills every visible line of the selected item.
+func (l sideList) draw(d sideLayout, top, width, rows int) []string {
 	out := make([]string, 0, rows)
-	for r := top; r < min(top+rows, len(items)); r++ {
-		i := items[r]
-		line := ""
-		switch {
-		case i < 0 && r+1 < len(items) && items[r+1] >= 0:
-			line = " \033[90m─ " + l.sections[items[r+1]] + " ─\033[0m"
-		case i < 0: // the blank row before a heading
-		default:
-			mark := l.mark(i)
-			if mark == "*" {
-				mark = " * "
-			}
-			first, second := l.lines(i, width-2-ansi.StringWidth(mark))
-			line = "  " + mark + first
-			if i == l.cur {
-				line = " ›" + mark + first
-			}
-			if r > 0 && items[r-1] == i {
-				line = strings.Repeat(" ", 2+ansi.StringWidth(mark)) + second
-			}
-			if i == l.cur {
-				out = append(out, cursorFill(line, width, l.focused))
-				continue
-			}
+	for r := top; r < min(top+rows, len(d.items)); r++ {
+		line := d.lines[r]
+		if d.items[r] >= 0 && d.items[r] == l.cur {
+			line = cursorFill(line, width, l.focused)
+		} else {
+			line = ansi.Truncate(line, width, "…")
 		}
-		out = append(out, ansi.Truncate(line, width, "…"))
+		out = append(out, line)
 	}
 	return out
 }

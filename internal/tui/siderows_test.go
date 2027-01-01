@@ -16,7 +16,7 @@ func TestSideListSelectionFillsBothLines(t *testing.T) {
 	}
 	for _, focused := range []bool{true, false} {
 		l := sideList{sections: []string{"ready", "ready"}, cur: 1, focused: focused, mark: func(int) string { return " " }, lines: lines}
-		out := l.draw(0, 40, 5)
+		out := l.draw(l.layout(40), 0, 40, 5)
 		fill := func(s string) string { return userBg + "\033[1m" + s + "\033[0m" }
 		if focused {
 			fill = func(s string) string { return selectedStyle.Render(s) }
@@ -73,4 +73,66 @@ func TestPopupSelectionIsFilled(t *testing.T) {
 	filled("^T F", palette.palettePopup())
 	filled("^T A", m.focusPopup())
 	filled("^T B", m.webMenuPopup())
+}
+
+func TestWrappedPRRows(t *testing.T) {
+	stubBoard(t, false)
+	stubPage(t)
+	stubFiles(t)
+	m := openBoardKey(t, listModel(t))
+	u := m.screenRows()[1].url
+	p := m.prs[u]
+	p.Title = strings.Repeat("garden 界 ", 40) + "findthissuffix"
+	m.prs[u] = p
+	w := m.prListWidth()
+	d := m.prList().layout(w)
+	start := sideRowOf(d.items, 1)
+	for j := 0; j < 4; j++ {
+		if d.items[start+j] != 1 {
+			t.Fatal(d.items)
+		}
+		n := m.prScreenMouse(tea.MouseMsg{X: 3, Y: sideHead + start + j, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+		if n.prScr.sel != u {
+			t.Fatalf("missed row %d", j)
+		}
+		m.prScr.sel = m.screenRows()[0].url
+	}
+	m.prScr.sel = u
+	out, thumb, size := m.prListPane(w, 4)
+	if m.prScr.top != start || len(out) != 4 || !strings.HasSuffix(strings.TrimSpace(strip2(out[2])), "…") {
+		t.Fatal(m.prScr.top, start, out)
+	}
+	if a, b, _ := scrollThumb(len(d.items), start, 4); a != thumb || b != size {
+		t.Fatal(thumb, size)
+	}
+	for _, line := range out {
+		if ansi.StringWidth(line) != w {
+			t.Fatal(line)
+		}
+	}
+	var s webSnap
+	m.webScreenSnap(&s)
+	found := false
+	for _, r := range s.rows {
+		if r.sel {
+			found = len(r.lines) == 4
+		}
+	}
+	if !found {
+		t.Fatal("missing wrapped web selection")
+	}
+	m.prScr.filter.SetValue("findthissuffix")
+	if rows := m.screenRows(); len(rows) != 1 || rows[0].url != u {
+		t.Fatal(rows)
+	}
+}
+
+func TestTitleRowsWidths(t *testing.T) {
+	first := "✓ one 界界 three four five"
+	if got := titleRows(first, 50); len(got) != 1 || got[0] != first {
+		t.Fatal(got)
+	}
+	if got := titleRows(first, 8); len(got) != 3 || got[0] != "✓ one" || got[1] != "  界界" || got[2] != "  three…" {
+		t.Fatalf("%q", got)
+	}
 }

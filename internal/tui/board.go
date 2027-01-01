@@ -164,8 +164,7 @@ func (m model) boardText(r github.PRRow, now time.Time) string {
 	return "\033[" + colour + "m" + glyph + "\033[39m " + github.PRName(r.PR) + " \033[" + colour + "m" + why + "\033[39m · \033[90m" + meta + "\033[39m · " + transcript.CleanText(p.Title)
 }
 
-// boardLines is r as the PR screen's list draws it in width columns, in two
-// rows as the session list does (github.StackedPR): its mark and short title, then
+// boardLines is r as the PR screen's list draws it in width columns, with its mark and short title, then
 // its repo#N, short status and the session that owns or opened it, with how
 // long it has been open at the right edge, never cut. What the heading it is
 // under (section) says already is left out.
@@ -189,7 +188,7 @@ func (m model) boardLines(r github.PRRow, section string, now time.Time, width i
 	}
 	rest := strings.Join(parts, " · ")
 	mark, name, title := "\033["+colour+"m"+glyph+"\033[39m ", github.PRName(r.PR), github.ShortTitle(p)
-	first := github.StackedPR(mark, name, title, rest, width)[0]
+	first := mark + cmpOr(title, name)
 	age := strings.TrimSuffix(transcript.FormatAgo(r.CreatedAt, now), " ago")
 	if age == "" {
 		return first, github.StackedPR(mark, name, title, rest, width)[1] + "\033[0m"

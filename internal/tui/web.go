@@ -548,7 +548,7 @@ type webRowSnap struct {
 	header string // a section's or folder's header, or a fold line
 	fold   string // a fold line: the session whose closed sessions it opens
 	stick  bool   // a header that stays at the list's top: the PR screen's filter box
-	lines  [2]string
+	lines  []string
 	sel    bool
 	pin    *[2]string // the selected row as pinned at the list's edge (pinnedItem), when it differs
 }
@@ -630,7 +630,7 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 		}
 		it := m.filtered[r.item]
 		lines := m.sidebarRow(it, r.item == m.cursor, listCols)
-		row := webRowSnap{id: it.conv.SessionID, lines: lines, sel: r.item == m.cursor}
+		row := webRowSnap{id: it.conv.SessionID, lines: lines[:], sel: r.item == m.cursor}
 		if row.sel {
 			// The page pins the selection at the list's edge while its own
 			// row is scrolled off, drawn as the terminal's pin draws it.
@@ -1281,7 +1281,7 @@ type webRow struct {
 	Header string     `json:"header,omitempty"`
 	Fold   string     `json:"fold,omitempty"`
 	Stick  bool       `json:"stick,omitempty"`
-	Lines  [2]string  `json:"lines"`
+	Lines  []string   `json:"lines"`
 	Sel    bool       `json:"sel,omitempty"`
 	Pin    *[2]string `json:"pin,omitempty"` // the selected row as the page pins it at the list's edge, when it differs from Lines
 }
@@ -1305,7 +1305,10 @@ func (s *webServer) page(snap *webSnap, cols, bodyLines int, sent *webBodySent) 
 		p.Acct = snap.acct[:]
 	}
 	for _, r := range snap.rows {
-		row := webRow{ID: r.id, Header: ansiHTML(r.header), Fold: r.fold, Stick: r.stick, Lines: [2]string{ansiHTML(r.lines[0]), ansiHTML(r.lines[1])}, Sel: r.sel}
+		row := webRow{ID: r.id, Header: ansiHTML(r.header), Fold: r.fold, Stick: r.stick, Sel: r.sel}
+		for _, line := range r.lines {
+			row.Lines = append(row.Lines, ansiHTML(line))
+		}
 		if r.pin != nil {
 			row.Pin = &[2]string{ansiHTML(r.pin[0]), ansiHTML(r.pin[1])}
 		}

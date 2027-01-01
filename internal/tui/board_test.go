@@ -591,7 +591,7 @@ func TestPRScreenListTextReachesTheDivider(t *testing.T) {
 	lw := m.prListWidth()
 	for _, l := range strings.Split(ansi.Strip(m.prScreenView()), "\n") {
 		if strings.Contains(l, "✓ www") && strings.Contains(l, "│") {
-			if got := ansi.Cut(l, lw-1, lw+1); got != "…│" {
+			if got := ansi.Cut(l, lw-1, lw+1); got != "w│" {
 				t.Errorf("the title runs up to the divider, got %q", got)
 			}
 			return

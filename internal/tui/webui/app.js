@@ -430,14 +430,14 @@
     modal.classList.toggle("sessionTabs", tabs.length > 0 && !s.screen);
     lines(top, s.top);
     acct = s.acct || null;
-    // The list: a row per session, its two lines from ccs's own sidebar.
+    // The list: one element per item, including all its title and detail lines.
     const frag = document.createDocumentFragment();
     for (const r of s.rows || []) {
       const d = document.createElement("div");
       if (r.id) {
         d.className = "row" + (r.sel ? " sel" : "");
         d.dataset.id = r.id;
-        d.innerHTML = r.lines[0] + "\n" + r.lines[1];
+        d.innerHTML = r.lines.join("\n");
         if (r.pin) { d.dataset.own = d.innerHTML; d.dataset.pin = r.pin[0] + "\n" + r.pin[1]; }
       } else {
         d.className = "hdr" + (r.fold ? " fold" : "");

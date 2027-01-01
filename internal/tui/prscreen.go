@@ -1270,12 +1270,13 @@ func (m model) prListPane(width, rows int) (out []string, thumb, size int) {
 	if len(l.sections) == 0 {
 		return out, 0, 0
 	}
-	items := sideItems(l.sections)
+	layout := l.layout(width)
+	items := layout.items
 	avail := max(rows-len(out), 1)
 	sc.top = sideTop(items, l.cur, sc.top, avail)
 	thumb, size, _ = scrollThumb(len(items), sc.top, avail)
 	thumb += len(out) // under the filter box
-	return append(out, l.draw(sc.top, width, avail)...), thumb, size
+	return append(out, l.draw(layout, sc.top, width, avail)...), thumb, size
 }
 
 // prListHead is what is over the list's rows: the filter box when it's in
@@ -1325,7 +1326,7 @@ func (m model) prList() sideList {
 		}}
 }
 
-// sectionsOf is each row's section, for sideItems.
+// sectionsOf is each row's section, for the list layout.
 func sectionsOf(rows []screenRow) []string {
 	out := make([]string, len(rows))
 	for i, r := range rows {
@@ -1612,7 +1613,7 @@ func (m model) prScreenMouse(msg tea.MouseMsg) model {
 			return m
 		}
 		rows := m.screenRows()
-		items := sideItems(sectionsOf(rows))
+		items := m.prList().layout(lw).items
 		if at >= 0 && at < len(items) && items[at] >= 0 {
 			m.clickPRRow(rows[items[at]])
 		}

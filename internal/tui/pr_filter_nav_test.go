@@ -33,7 +33,7 @@ func TestFilterRowClickNavigation(t *testing.T) {
 						if client == "browser" {
 							m.webSelectRow(rows[at].key)
 						} else {
-							y := sideHead + 2 + slices.Index(sideItems(sectionsOf(rows)), at) - m.prScr.top
+							y := sideHead + 2 + slices.Index(m.prList().layout(m.prListWidth()).items, at) - m.prScr.top
 							m = m.prScreenMouse(tea.MouseMsg{X: 3, Y: y, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
 						}
 						if m.prScr.sel != rows[at].url {

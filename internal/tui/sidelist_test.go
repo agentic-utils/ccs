@@ -3,7 +3,12 @@ package tui
 import "testing"
 
 func TestSideWindowKeepsSelectionAndClickTogether(t *testing.T) {
-	items := sideItems([]string{"A", "A", "B", "B"})
+	list := sideList{
+		sections: []string{"A", "A", "B", "B"},
+		mark:     func(int) string { return "" },
+		lines:    func(int, int) (string, string) { return "✓ title", "status" },
+	}
+	items := list.layout(30).items
 	for height := 1; height <= len(items); height++ {
 		for cur := 0; cur < 4; cur++ {
 			for top := -1; top <= len(items); top++ {

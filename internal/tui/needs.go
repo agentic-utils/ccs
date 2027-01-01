@@ -168,7 +168,7 @@ func (m model) needsScreenRows() []screenRow {
 	return out
 }
 
-// needsLines is a session's row, two lines width wide as a PR's is: what is
+// needsLines is a session's row, with the full title: what is
 // wanted, then whose it is and for how long.
 func needsLines(r needsRow, now time.Time, width int) (string, string) {
 	mark, colour, text := r.mark, r.colour, r.Text
@@ -184,7 +184,7 @@ func needsLines(r needsRow, now time.Time, width int) (string, string) {
 		}
 	}
 	room := max(width-ansi.StringWidth(says)-1, 8) // at the right edge as a PR's age is, and never what's cut
-	return ansi.Truncate("\033["+colour+"m"+mark+"\033[0m "+text, width, "…"),
+	return "\033[" + colour + "m" + mark + "\033[0m " + text,
 		ansi.Truncate(github.PadTo(ansi.Truncate("  \033[90m"+r.Name, room, "…"), room)+" \033["+strings.TrimPrefix(colour, "1;")+"m"+says, width, "…") + "\033[0m"
 }
 
@@ -404,7 +404,7 @@ func (m *model) syncNeeds() {
 	}
 	place := func(key string) int { // its first row in the list, headings and the filter counted
 		shown := m.screenRows()
-		return sideRowOf(sideItems(sectionsOf(shown)), slices.IndexFunc(shown, func(r screenRow) bool { return r.key == key }))
+		return sideRowOf(m.prList().layout(m.prListWidth()).items, slices.IndexFunc(shown, func(r screenRow) bool { return r.key == key }))
 	}
 	sc := m.prScr
 	line := max(place(s.sel)-sc.top, 0)

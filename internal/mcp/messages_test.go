@@ -485,7 +485,9 @@ func TestInboxWaitsForCodexInput(t *testing.T) {
 			}
 			if notice {
 				send()
-				write(id, first, wire)
+				// Times compare by the millisecond, and this send can be in
+				// the same one as first.
+				write(id, first.Add(-time.Millisecond), wire)
 				hold(true)
 				write(id, time.Now(), wire, wire)
 				hold(false)

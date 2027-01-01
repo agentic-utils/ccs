@@ -745,6 +745,9 @@ func TestHumanWhen(t *testing.T) {
 	if got := humanWhen("2020-10-28", "Mon 2 Jan"); got != "Wed 28 Oct 2020" {
 		t.Errorf("a date alone: %q", got)
 	}
+	if got := humanWhen("2020-10-28", "2 January"); got != "28 October 2020" {
+		t.Errorf("a month in full, in another year: %q", got)
+	}
 	if got := humanWhen("not a date", "Mon 2 Jan"); got != "not a date" {
 		t.Errorf("anything else is left as it is: %q", got)
 	}

@@ -272,7 +272,7 @@ func commentLines(t github.PRThread, bar string, w int, apart bool) []string {
 		if w := rfcWhen(c.At); w != "" {
 			h += " \033[90m· " + w + "\033[0m"
 		}
-		out = append(out, h)
+		out = append(out, ansi.Truncate(h, ansi.StringWidth(bar)+w, "…")+"\033[0m") // a date from another year is longer
 		for _, l := range bodyLines(prBodyText(c.Body), "", max(w-2, 10)) {
 			out = append(out, underGutter(bar+"  ", l))
 		}

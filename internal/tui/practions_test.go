@@ -68,11 +68,16 @@ func TestPRMergeSaysQueuedNotMerged(t *testing.T) {
 	}
 }
 
+func prChordView(m model) string {
+	mid, _ := key(m, tea.KeyMsg{Type: tea.KeyCtrlX})
+	return strip2(mid.View())
+}
+
 func TestPRMergeReadyRunsAtOnceAndRefreshes(t *testing.T) {
 	ran := stubPRAct(t, "MERGED", nil)
 	m := openPop(hubModel(t))
-	v := strip2(m.View())
-	for _, s := range []string{"^X M merge", "^X C close", "^X O open", "^X S its session"} {
+	v := prChordView(m)
+	for _, s := range []string{"M merge", "C close", "O open", "S its session"} {
 		if !strings.Contains(v, s) {
 			t.Errorf("a ready PR's row offers %q:\n%s", s, v)
 		}
@@ -101,7 +106,7 @@ func TestPRMergeWhileChecksRunTurnsOnAutoMergeAtOnce(t *testing.T) {
 	m := hubModel(t)
 	m.prs[hubPR] = github.PRInfo{State: "OPEN", MergeState: "BLOCKED", Head: "abc123", Checks: "PENDING", Title: "made-up change"}
 	m = openPop(m)
-	if v := strip2(m.View()); !strings.Contains(v, "^X M auto-merge") {
+	if v := prChordView(m); !strings.Contains(v, "M auto-merge") {
 		t.Errorf("a PR whose checks run offers auto-merge:\n%s", v)
 	}
 	m, cmd := chord(m, "m")
@@ -122,7 +127,7 @@ func TestPRMergeBeforeItsPrerequisiteAsks(t *testing.T) {
 	p.BlockedBy = []string{"https://github.com/o/r/pull/6"}
 	m.prs[hubPR] = p
 	m = openPop(m)
-	if v := strip2(m.View()); !strings.Contains(v, "^X M merge") {
+	if v := prChordView(m); !strings.Contains(v, "M merge") {
 		t.Errorf("judged as GitHub would, the wait set aside:\n%s", v)
 	}
 	m, cmd := chord(m, "m")
@@ -208,7 +213,7 @@ func TestPRMergeHeldBackAsksInRedForAnAdminMerge(t *testing.T) {
 	m := hubModel(t)
 	m.prs[hubPR] = heldPR
 	m = openPop(m)
-	if v := strip2(m.View()); !strings.Contains(v, "^X M admin merge") {
+	if v := prChordView(m); !strings.Contains(v, "M admin merge") {
 		t.Errorf("a PR branch protection holds offers an admin merge on ^X M:\n%s", v)
 	}
 	m, cmd := chord(m, "m")
@@ -335,8 +340,14 @@ func TestPRActionOneAtATime(t *testing.T) {
 func TestPRKeysIgnoreOtherRows(t *testing.T) {
 	ran := stubPRAct(t, "MERGED", nil)
 	m := openPop(hubModel(t))
-	for m.linksTab != tabLinks {
-		m, _ = key(m, tea.KeyMsg{Type: tea.KeyRight})
+	for range m.popTabs() {
+		if m.linksTab == tabLinks {
+			break
+		}
+		m, _ = key(m, keyTabbed)
+	}
+	if m.linksTab != tabLinks {
+		t.Fatal("tab not reached")
 	}
 	m, cmd := chord(m, "m")
 	if cmd != nil || m.prAsk != nil || m.prActNote != "" || len(*ran) != 0 || m.linksInput.Value() != "" {
@@ -542,8 +553,8 @@ func TestPRActionLongFailureWrapsInFull(t *testing.T) {
 	if !strings.Contains(strings.Join(strings.Fields(joined), " "), "couldn't merge r#7: "+long) || strings.Contains(joined, "…") {
 		t.Errorf("the whole failure is shown, nothing cut: %q", joined)
 	}
-	if v := strip2(m.View()); !strings.Contains(v, "↑↓ move") || !strings.Contains(v, "(mergePullRequest)") {
-		t.Errorf("the hint row stays on screen with the failure's end:\n%s", v)
+	if v := strip2(m.View()); strings.Contains(v, "↑↓ move") || !strings.Contains(v, "(mergePullRequest)") {
+		t.Errorf("the failure's end stays visible without idle hints:\n%s", v)
 	}
 }
 

@@ -63,7 +63,7 @@ func TestNeedsHintsAgreeWithTheHeldPane(t *testing.T) {
 	if m.needs == nil || !strings.Contains(v, "enter answer · ^X O its tab") {
 		t.Fatalf("the pane's hints:\n%s", v)
 	}
-	if l := strings.Split(v, "\n"); !strings.Contains(l[len(l)-1], "enter answer") || strings.Contains(l[len(l)-1], "its tab") {
+	if l := strings.Split(v, "\n"); strings.Contains(l[len(l)-1], "enter answer") || strings.Contains(l[len(l)-1], "its tab") {
 		t.Errorf("hint row %q", l[len(l)-1])
 	}
 	now = now.Add(time.Minute)

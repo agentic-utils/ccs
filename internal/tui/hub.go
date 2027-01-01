@@ -28,10 +28,8 @@ import (
 // opens it), and on a list, which is read only, the highlighted item's
 // link if it has one. A list's open items are all drawn in full
 // (expandItem). Finished items on other lists start folded away.
-// ←/→ switch tabs from a list, from a link tab with an empty filter and
-// from the PRs tab's list, as does a click on a tab. So do Tab and
-// Shift+Tab, except on the PRs tab, where they flip the conversation and
-// the diff as in ^G. Each tab keeps its own filter and cursor while the popup is open.
+// Tab and Shift+Tab switch tabs. Arrows also switch from a list or an
+// empty link filter. On PRs arrows move between the list and its pane.
 // It opens on the tab last used (popLast), PRs the first time, else the
 // first tab with something in it, else todos.
 // m.linksOpen says it is open.
@@ -391,6 +389,17 @@ func (m model) tabRow(width int, l linksLayout) string {
 // tabHeader keeps the active tab visible. The window and its clickable
 // edges are identical for terminal users and the browser at this width.
 func (m model) tabHeader(width int) (string, []webTab) {
+	// Reserve the same cells for drawing and both clients' click targets.
+	warning := ""
+	if m.sessionScreen() {
+		if note := m.boardWarning(frameNow()); note != "" {
+			warning = " · " + note
+			if width-ansi.StringWidth(warning) < ansi.StringWidth(m.tabLabel(tabPRs))+2 {
+				warning = " ⚠"
+			}
+			width -= ansi.StringWidth(warning)
+		}
+	}
 	tabs := m.popTabs()
 	active := max(0, slices.Index(tabs, m.linksTab))
 	labels := make([]string, len(tabs))
@@ -449,7 +458,7 @@ func (m model) tabHeader(width int) (string, []webTab) {
 		}
 		draw(tabs[i], ansi.Truncate(labels[i], max(room, 1), "…"))
 	}
-	return b.String(), spans
+	return b.String() + warning, spans
 }
 
 // rowPlace is where row cur is among rows. The finished rows are counted

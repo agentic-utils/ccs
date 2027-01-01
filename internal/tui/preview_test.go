@@ -575,6 +575,9 @@ func TestHeaderCollapses(t *testing.T) {
 	}
 }
 
+// headerTime is the top message's time at the end of the summary line.
+var headerTime = regexp.MustCompile(` +\w{3} \d+ \w{3}( \d{4})? \d\d:\d\d$`)
+
 // The summary line is the header's first line in both states: the same text
 // in the same columns, only its glyph and hint saying which state it's in.
 func TestHeaderFirstLineStaysPut(t *testing.T) {
@@ -598,8 +601,10 @@ func TestHeaderFirstLineStaysPut(t *testing.T) {
 		if fh, oh := strings.Contains(f, "  ^X F details"), strings.Contains(o, "  ^X F hide details"); fh != oh || width == 200 && !fh {
 			t.Errorf("width %d: the hint should say what ^X F does, in both states or neither: %q / %q", width, f, o)
 		}
-		fb, _, _ := strings.Cut(strings.TrimPrefix(f, "▸ "), "  ") // the facts end where the hint or the padding before the time starts
-		ob, _, _ := strings.Cut(strings.TrimPrefix(o, "▾ "), "  ")
+		// The facts end where the hint, or the top message's time, starts: one
+		// space before the time when a date from another year leaves no more.
+		fb, _, _ := strings.Cut(headerTime.ReplaceAllString(strings.TrimPrefix(f, "▸ "), ""), "  ")
+		ob, _, _ := strings.Cut(headerTime.ReplaceAllString(strings.TrimPrefix(o, "▾ "), ""), "  ")
 		if fb != ob {
 			t.Errorf("width %d: the summary should read the same in both states:\n%q\n%q", width, fb, ob)
 		}
@@ -1355,8 +1360,14 @@ func TestArtifactsInHeaderAndLinksPopup(t *testing.T) {
 	if slices.ContainsFunc(m.linkTabs[tabLinks].items, func(l linkItem) bool { return l.url == newer }) {
 		t.Errorf("an artifact the preview links is on the artifacts tab only: %+v", m.linkTabs[tabLinks].items)
 	}
-	for m.linksTab != tabArtifacts {
-		m, _ = key(m, tea.KeyMsg{Type: tea.KeyRight})
+	for range m.popTabs() {
+		if m.linksTab == tabArtifacts {
+			break
+		}
+		m, _ = key(m, keyTabbed)
+	}
+	if m.linksTab != tabArtifacts {
+		t.Fatal("tab not reached")
 	}
 	v := strip2(m.View())
 	if !strings.Contains(v, "› ◇ Shared Notes · opened") || !strings.Contains(v, "◇ Made-up Plan claude.ai/artifact/Older1") {

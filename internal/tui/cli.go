@@ -307,17 +307,18 @@ Key bindings:
                   in iTerm or tmux
   Ctrl+F          Fork it (Claude and Codex only): a new session with the same history, in a new tab
   Ctrl+O          Session and worker PRs, todos, other lists, decisions,
-                  links and artifacts. Left/right switch tabs (in a link
-                  tab's filter they move the cursor). So do Tab and
-                  Shift+Tab, except on PRs.
+                  links and artifacts. Tab and Shift+Tab switch tabs.
+                  Left/right also switch tabs outside PRs unless
+                  moving the cursor in a link filter.
                   Todos shows queued work. In progress shows work
                   underway. Blocked shows what each task needs.
                   Done and Cancelled show recent history.
                   Type to filter a list. Up/down scroll. Highlight an
                   item to read its notes. Message its session to edit it.
-                  Opens on the tab last used. On PRs, / filters, Tab
-                  or f switches conversation and diff, o opens GitHub and
-                  Enter focuses the pane. On a PR row, Ctrl+X then M merges
+                  Opens on the tab last used. On PRs, / filters,
+                  Enter or → enters the pane, ← returns, f switches
+                  conversation and diff, and o opens GitHub.
+                  On a PR row, Ctrl+X then M merges
                   (a merge commit when ready, auto-merge while checks run, and
                   when branch protection holds it, asks y/n in red to merge
                   as admin), D turns it to a draft or back to ready, C
@@ -418,7 +419,8 @@ Key bindings:
                   session, Ctrl+X M, D, C, O and S).
                   ↑↓ (j/k, Ctrl+P/Ctrl+N) go through them all; Enter or →
                   goes into the right side to answer or write, Esc or ←
-                  back to the list. / filters. What you deal with leaves
+                  back to the list. / filters. s toggles oldest PRs first
+                  within groups. What you deal with leaves
                   the list and the next is selected. Esc goes back to where
                   you were; Ctrl+Y again closes it, staying on that session
   Ctrl+G          The PR screen: every open PR of yours on the left, grouped

@@ -6060,7 +6060,8 @@ var keysMoved = []string{
 	"^O shows session PRs, / filters, o opens the browser and f flips conversation and diff",
 	"^T C opens settings; ^X Y copies the last reply",
 	"^T C now includes list, steps, pane, browser and phone settings. Space shows choices",
-	"in ^O, ←→ switch tabs and Tab on PRs flips conversation and diff, as in ^G",
+	"in ^O, ←→ switch tabs outside PRs",
+	"on ^O PRs, Tab and Shift+Tab switch tabs, → enters the pane, ← returns and f switches conversation and diff",
 }
 
 // keysMovedNote is the grey note an install told about layout `from` sees

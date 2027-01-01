@@ -451,16 +451,20 @@ func (m model) webScreenSnap(s *webSnap) {
 		s.rows = append(s.rows, webRowSnap{header: l, stick: true})
 	}
 	rows, l := m.screenRows(), m.prList()
-	items := sideItems(l.sections)
-	lines := l.draw(0, lw, len(items))
+	layout := l.layout(lw)
+	items := layout.items
+	lines := l.draw(layout, 0, lw, len(items))
 	for r := 0; r < len(items); r++ {
 		i := items[r]
 		if i < 0 {
 			s.rows = append(s.rows, webRowSnap{header: lines[r]})
 			continue
 		}
-		s.rows = append(s.rows, webRowSnap{id: rows[i].key, lines: [2]string{lines[r], lines[r+1]}, sel: i == l.cur})
-		r++
+		start := r
+		for r+1 < len(items) && items[r+1] == i {
+			r++
+		}
+		s.rows = append(s.rows, webRowSnap{id: rows[i].key, lines: lines[start : r+1], sel: i == l.cur})
 	}
 	foot := m.prFootLines()[1:] // the rule is the page's own border
 	for i, f := range foot {

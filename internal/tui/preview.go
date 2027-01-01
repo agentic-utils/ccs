@@ -2277,7 +2277,11 @@ func humanWhen(when, format string) string {
 		return when
 	}
 	if t.Year() != time.Now().Year() {
-		format = strings.Replace(format, "2 Jan", "2 Jan 2006", 1)
+		month := "2 Jan"
+		if strings.Contains(format, "2 January") {
+			month = "2 January"
+		}
+		format = strings.Replace(format, month, month+" 2006", 1)
 	}
 	return t.Format(format)
 }

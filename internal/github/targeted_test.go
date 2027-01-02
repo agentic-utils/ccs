@@ -148,3 +148,24 @@ func TestReviewAndStateEventsReadWhatTheyName(t *testing.T) {
 		t.Errorf("the new head's checks: %+v", p)
 	}
 }
+
+func TestPullOnlyClearsHumanApprovalOnHeadChange(t *testing.T) {
+	g := watchWorld(t)
+	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	a := &fakePR{repo: "o/a", number: 1, state: "open", head: "h1", mergeable: "clean", reviews: [][2]string{{"rev", "APPROVED"}}, reviewOn: []string{"h1"}}
+	green(a)
+	g.prs = []*fakePR{a}
+	passEvents(t, now)
+	partsPass(t, now.Add(time.Minute), a.url(), partPull)
+	st, _ := LoadPRWatchState()
+	if st.PRs[a.url()].HumanApproval != "approved" {
+		t.Fatal("unchanged head must retain approval")
+	}
+	a.head = "h2"
+	a.runs = [][3]string{{"test", "completed", "failure"}}
+	partsPass(t, now.Add(2*time.Minute), a.url(), partPull)
+	st, _ = LoadPRWatchState()
+	if p := st.PRs[a.url()]; p.Head != "h2" || p.HumanApproval != "" {
+		t.Fatalf("head %q label %q", p.Head, p.HumanApproval)
+	}
+}

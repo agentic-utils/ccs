@@ -321,7 +321,7 @@ func (m model) pageNotes(it linkItem, p github.PRInfo, page github.PRPage, busy 
 		author += " (" + page.AuthorName + ")"
 	}
 	extra := []detailNote{{"author", transcript.CleanText(author), ""}}
-	uncertain := busy || page.Head == "" || page.Incomplete || !page.OpinionsRead || p.UpdatedAt != "" && page.UpdatedAt != p.UpdatedAt
+	uncertain := busy || page.Head == "" || p.Head != "" && p.Head != page.Head || page.Incomplete || !page.OpinionsRead || p.UpdatedAt != "" && page.UpdatedAt != p.UpdatedAt
 	if st := m.prPages[it.url]; st != nil && st.err != "" {
 		uncertain = true
 	}
@@ -331,35 +331,46 @@ func (m model) pageNotes(it linkItem, p github.PRInfo, page github.PRPage, busy 
 		uncertain = uncertain || w.Head != "" && w.Head != page.Head
 	}
 	missing := false
-	stale := p.StaleApproval
+	var people, bots, deleted []string
 	for _, a := range page.Approvals {
-		ref := "commit unknown"
-		if a.Commit != "" {
-			ref = a.Commit[:min(7, len(a.Commit))]
+		text := transcript.CleanText(a.Login)
+		if a.Deleted {
+			text = "deleted account"
 		}
 		switch {
 		case uncertain || a.Commit == "":
-			ref += " · unverified"
+			text += " (commit unverified)"
 			missing = true
 		case a.Commit == page.Head:
-			ref += " · current head"
+			text += " on the latest commit"
+		case a.OnlyBase != "":
+			text += " (only merges from " + transcript.CleanText(a.OnlyBase) + " since)"
+		case a.Behind > 0:
+			text += " " + plural(a.Behind, "commit") + " ago"
 		default:
-			stale = true
-			if a.Behind > 0 {
-				ref += fmt.Sprintf(" · %d behind", a.Behind)
-			} else {
-				ref += " · different commit, distance unknown"
-			}
+			text += " on an older commit"
 		}
-		extra = append(extra, detailNote{"approved by", transcript.CleanText(a.Login + " · " + ref), ""})
+		if a.Deleted {
+			deleted = append(deleted, text)
+		} else if a.Bot {
+			bots = append(bots, text)
+		} else {
+			people = append(people, text)
+		}
+	}
+	if len(people) > 0 {
+		extra = append(extra, detailNote{"approved by", strings.Join(people, ", "), ""})
+	}
+	if len(bots) > 0 {
+		extra = append(extra, detailNote{"bot approvals", strings.Join(bots, ", "), ""})
+	}
+	if len(deleted) > 0 {
+		extra = append(extra, detailNote{"other approvals", strings.Join(deleted, ", "), ""})
 	}
 	if page.Incomplete {
 		extra = append(extra, detailNote{"approvals", "incomplete", ""})
 	}
 	warning := ""
-	if stale {
-		warning = "stale approval"
-	}
 	if missing || page.Incomplete || expected && len(page.Approvals) == 0 {
 		warning = "approval unverified"
 	}

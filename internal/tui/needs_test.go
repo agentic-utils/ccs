@@ -698,3 +698,47 @@ func TestUsagePauseGrouped(t *testing.T) {
 		t.Fatal(m.needs.usagePause)
 	}
 }
+
+func TestCompactUsagePause(t *testing.T) {
+	now := time.Date(2027, 1, 3, 12, 0, 0, 0, time.Local)
+	m, _ := needsModel(t, &now)
+	i, _ := m.itemAt("done")
+	c := &m.items[i].conv
+	c.ContextTokens = 43000
+	c.UsageReset = now.Add(20 * time.Minute)
+	m.paneCols = 190
+	if s := strip2(m.headerSummary(*c, "", "")); !strings.Contains(s, "paused by the usage limit") {
+		t.Fatal(s)
+	}
+	for _, want := range []string{"paused · 12:20", "paused · Mon 14:00"} {
+		if row := strip2(m.sidebarRow(m.items[i], false, 120)[1]); !strings.Contains(row, want) || strings.Contains(row, "usage limit") {
+			t.Fatal(row)
+		}
+		m.paneCols = 60
+		s := strip2(m.headerSummary(*c, "", ""))
+		if !strings.Contains(s, want) || !strings.Contains(s, "done") || !strings.Contains(s, "ctx") {
+			t.Fatal(s)
+		}
+		c.UsageReset = now.Add(26 * time.Hour)
+	}
+}
+
+func TestClosedSessionKeepsUsageError(t *testing.T) {
+	now := time.Now()
+	m, _ := needsModel(t, &now)
+	i, _ := m.itemAt("done")
+	c := &m.items[i].conv
+	c.UsageReset = now.Add(time.Hour)
+	c.LastError, c.LastErrorTs = "429", now.Format(time.RFC3339)
+	delete(m.live, c.SessionID)
+	row := m.sidebarRow(m.items[i], false, 120)
+	if !strings.Contains(strip2(row[0]), "!") || strings.Contains(strip2(row[1]), "paused") {
+		t.Fatal(row)
+	}
+	m.paneCols = 120
+	for _, s := range []string{m.headerSummary(*c, "", ""), strings.Join(m.sessionStats(*c), "\n")} {
+		if !strings.Contains(s, "429") || strings.Contains(s, "paused") {
+			t.Fatal(s)
+		}
+	}
+}

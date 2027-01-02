@@ -322,12 +322,12 @@ func TestCodexUsageIsPricedPerRequest(t *testing.T) {
 	if u.Input != 42_000+10_000+100_000+1_000 || u.CacheRead != 280_000 || u.Cache5m != 10_000 || u.Output != 3_010 || c.Reasoning != 500 {
 		t.Errorf("usage summed over requests: %+v reasoning %d", u, c.Reasoning)
 	}
-	line := strings.Join(sessionStats(*c), "\n")
+	line := strings.Join((&model{}).sessionStats(*c), "\n")
 	if !strings.Contains(strip2(line), "out 3k (reasoning 500)") || !strings.Contains(line, "some usage on a model with no price") {
 		t.Errorf("Tokens line: %q", strip2(line))
 	}
 	c.Cost, c.ActiveModel = 0, "gpt-unknown"
-	if line := strip2(strings.Join(sessionStats(*c), "\n")); !strings.Contains(line, "no price for gpt-unknown") || strings.Contains(line, "$") {
+	if line := strip2(strings.Join((&model{}).sessionStats(*c), "\n")); !strings.Contains(line, "no price for gpt-unknown") || strings.Contains(line, "$") {
 		t.Errorf("no cost guessed: %q", line)
 	}
 }

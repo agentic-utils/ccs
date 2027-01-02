@@ -769,23 +769,31 @@ func restartCall(name string, raw json.RawMessage) (string, error) {
 	tab := make(chan string, 1)
 	done := make(chan result, 1)
 	go func() {
+		var stopped string
 		text, err := restartSession(sessions.RestartOpts{
 			Name: name, ID: a.ID, Force: a.Force, Account: a.Account,
-			Timeout: time.Duration(clampInt(a.Timeout, 120, 900)) * time.Second,
-			OnTab:   func(tty string) { tab <- tty },
+			Timeout:   time.Duration(clampInt(a.Timeout, 120, 900)) * time.Second,
+			OnStopped: func(summary string) { stopped = summary },
+			OnTab: func(tty string) {
+				if stopped != "" {
+					tab <- fmt.Sprintf("stopped %s%s. Resuming the same conversation on %s. list_sessions shows it once it's up", name, stopped, tty)
+					return
+				}
+				tab <- fmt.Sprintf("stopped %s and opened its new tab on %s, where it is resuming the same conversation: list_sessions shows it once it's up", name, tty)
+			},
 		})
 		done <- result{text, err}
 	}()
 	select {
 	case r := <-done:
 		return r.text, r.err
-	case tty := <-tab:
+	case msg := <-tab:
 		go func() {
 			if r := <-done; r.err != nil {
 				state.LogActivity("restart_session %s: %v", name, r.err)
 			}
 		}()
-		return fmt.Sprintf("stopped %s and opened its new tab on %s, where it is resuming the same conversation: list_sessions shows it once it's up", name, tty), nil
+		return msg, nil
 	}
 }
 

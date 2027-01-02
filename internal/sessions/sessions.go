@@ -2348,9 +2348,9 @@ func CloseSession(name string, pid int, id string) (string, error) {
 
 // CloseChecked lets an automatic close veto the signal after identity verification.
 func CloseChecked(name string, pid int, id string, check func() error) (string, error) {
-	return closeChecked(name, pid, id, check, false)
+	return closeChecked(name, pid, id, check, false, nil)
 }
-func closeChecked(name string, pid int, id string, check func() error, restarting bool) (string, error) {
+func closeChecked(name string, pid int, id string, check func() error, restarting bool, snapshot func(time.Time)) (string, error) {
 	tty := proc.TTYOf(pid)
 	if tty == "" {
 		return "", fmt.Errorf("%s (pid %d) has no terminal: an app or claude --bg started it, close it there", name, pid)
@@ -2360,6 +2360,10 @@ func closeChecked(name string, pid int, id string, check func() error, restartin
 	}
 	tab := FindTab(tty)   // now: once the session has gone, its pane may have too
 	start := startOf(pid) // the process checked: a pid recycled later is never it
+	// Read potentially large transcripts before the final identity check.
+	if snapshot != nil {
+		snapshot(start)
+	}
 	if err := SameSession(name, pid, id); err != nil {
 		return "", err
 	}

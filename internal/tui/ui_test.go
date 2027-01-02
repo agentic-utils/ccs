@@ -507,7 +507,7 @@ func TestSessionStatsAndErrorIcon(t *testing.T) {
 	conv := transcript.Conversation{SessionID: "s", Title: "T", Model: "claude-opus-5-5", ContextTokens: 281_000, PeakContext: 281_000,
 		Usage: transcript.TokenUsage{Input: 1000, Output: 1000, CacheRead: 1_000_000}, LastError: "429 rate_limit", LastErrorTs: time.Now().Format(time.RFC3339),
 		Messages: []transcript.Message{{Role: "user", Text: "x"}}}
-	stats := strings.Join(sessionStats(conv), "\n")
+	stats := strings.Join((&model{}).sessionStats(conv), "\n")
 	for _, want := range []string{"claude-opus-5-5", "281k", "of 1.0M", "28%", "effective 106k", "~$0.53 at API prices", "429 rate_limit"} {
 		if !strings.Contains(stats, want) {
 			t.Errorf("stats missing %q:\n%s", want, stats)

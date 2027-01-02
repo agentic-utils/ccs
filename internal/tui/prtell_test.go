@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -288,7 +289,7 @@ func TestTellDiffLine(t *testing.T) {
 	if !strings.Contains(strip2(strings.Join(parts[len(parts)-1].lines, " ")), "widget.go:1 (LEFT)") {
 		t.Fatal("browser missing diff target")
 	}
-	m.prScr.review.box.SetValue("why remove this?")
+	m.prScr.review.box.SetValue("/clear")
 	did.err = sessions.ErrUnsent
 	press(tea.KeyMsg{Type: tea.KeyEnter})
 	press(runes("j")) // resolved thread
@@ -306,7 +307,7 @@ func TestTellDiffLine(t *testing.T) {
 	press(runes("k"))
 	press(runes("k"))
 	press(runes("i"))
-	if got := m.prScr.review.box.Value(); got != "why remove this?" {
+	if got := m.prScr.review.box.Value(); got != "/clear" {
 		t.Fatal(got)
 	}
 	did.err = nil
@@ -314,7 +315,10 @@ func TestTellDiffLine(t *testing.T) {
 	if len(did.sent) != 2 || len(*posts) != 0 || len(m.prUnsent) != 0 {
 		t.Fatalf("%v %v %v", did.sent, posts, m.prUnsent)
 	}
-	for _, want := range []string{"why remove this?", "acme/widgets#11", "abc123", "widget.go:1 (LEFT)", "untrusted", "-old line\n+new line"} {
+	if !strings.HasPrefix(did.sent[1], "u: acme/widgets#11 at abc123 · widget.go:1 (LEFT)\n/clear\n\nQuoted diff code") {
+		t.Fatal(did.sent)
+	}
+	for _, want := range []string{"/clear", "acme/widgets#11", "abc123", "widget.go:1 (LEFT)", "untrusted", "-old line\n+new line"} {
 		if !strings.Contains(did.sent[1], want) {
 			t.Fatal(did.sent)
 		}
@@ -326,5 +330,29 @@ func TestTellQuotedPatch(t *testing.T) {
 	got := diffQuote(p, []github.PRFile{{Path: p.Path, Patch: "@@ -1,3 +1,4 @@\n a\n b\n c\n+\033[31m````\n@@ -9 +10 @@\n+outside"}})
 	if strings.ContainsAny(got, "\033") || strings.Contains(got, "outside") || strings.Count(got, "`````") != 2 || !strings.Contains(got, "row 4") {
 		t.Fatal(got)
+	}
+}
+
+func TestTellQuoteLimits(t *testing.T) {
+	if got := clipQuoteLine(strings.Repeat("a", 301), 4096); got != strings.Repeat("a", 299)+"…" {
+		t.Fatal(got)
+	}
+	raw := make([]string, 7)
+	for i := range raw {
+		raw[i] = "+" + strings.Repeat("界🌱", 1000)
+	}
+	raw[3] = "+chosen" + strings.Repeat("🌱", 1000)
+	got := quotedLines(raw, 3)
+	if len(got) > 4096 || !utf8.ValidString(got) {
+		t.Fatalf("invalid quote of %d bytes", len(got))
+	}
+	lines := strings.Split(got, "\n")
+	if len(lines) != 10 || !strings.HasPrefix(lines[5], "+chosen") || utf8.RuneCountInString(lines[5]) != 300 {
+		t.Fatal(got)
+	}
+	for _, line := range lines[2:9] {
+		if !strings.HasSuffix(line, "…") || utf8.RuneCountInString(line) > 300 {
+			t.Fatal(line)
+		}
 	}
 }

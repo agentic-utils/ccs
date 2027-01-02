@@ -479,6 +479,7 @@ type model struct {
 	hitSought     string                   // the session and search seekHit last scrolled for
 	prDiffView    bool                     // the screen's right pane shows the diff, not the conversation (Tab), kept while ccs runs
 	prPosting     string                   // the PR a review post is running on (prreview.go)
+	tellDraft     github.ReviewPost        // draft to drop only after a successful send
 	prTelling     string                   // the PR a message to its session is on its way about (prtell.go), "" for none
 	prPages       map[string]*prPageState  // each PR's page as read this run (prscreen.go)
 	prFiles       map[string]*prFilesState // each PR's files as read this run

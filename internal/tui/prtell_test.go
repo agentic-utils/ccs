@@ -264,3 +264,67 @@ func TestTellNoticesTheOwnerChanged(t *testing.T) {
 		t.Errorf("the box says so:\n%s", v)
 	}
 }
+
+func TestTellDiffLine(t *testing.T) {
+	did := stubTell(t)
+	stubFiles(t)
+	posts := stubReview(t, nil)
+	m := listModel(t)
+	m.height = 60
+	setSession(&m, "u", t.TempDir(), true)
+	m = tellScreen(t, m, boardReady)
+	press := func(k tea.KeyMsg) { var cmd tea.Cmd; m, cmd = key(m, k); m = runAll(t, m, cmd) }
+	press(tea.KeyMsg{Type: tea.KeyTab})
+	press(tea.KeyMsg{Type: tea.KeyEnter})
+	press(runes("j"))
+	press(runes("j"))
+	press(runes("i"))
+	if v := strip2(m.View()); !strings.Contains(v, "widget.go:1 (LEFT)") {
+		t.Fatal(v)
+	}
+	var snap webSnap
+	m.webScreenSnap(&snap)
+	parts := snap.screen.parts
+	if !strings.Contains(strip2(strings.Join(parts[len(parts)-1].lines, " ")), "widget.go:1 (LEFT)") {
+		t.Fatal("browser missing diff target")
+	}
+	m.prScr.review.box.SetValue("why remove this?")
+	did.err = sessions.ErrUnsent
+	press(tea.KeyMsg{Type: tea.KeyEnter})
+	press(runes("j")) // resolved thread
+	press(runes("i"))
+	if m.prScr.review.quote != "" {
+		t.Fatal("quoted a thread")
+	}
+	press(tea.KeyMsg{Type: tea.KeyEsc})
+	press(runes("j"))
+	press(runes("i"))
+	if r := m.prScr.review; r.box.Value() != "" || r.post.Side != "RIGHT" {
+		t.Fatal(r.post)
+	}
+	press(tea.KeyMsg{Type: tea.KeyEsc})
+	press(runes("k"))
+	press(runes("k"))
+	press(runes("i"))
+	if got := m.prScr.review.box.Value(); got != "why remove this?" {
+		t.Fatal(got)
+	}
+	did.err = nil
+	press(tea.KeyMsg{Type: tea.KeyEnter})
+	if len(did.sent) != 2 || len(*posts) != 0 || len(m.prUnsent) != 0 {
+		t.Fatalf("%v %v %v", did.sent, posts, m.prUnsent)
+	}
+	for _, want := range []string{"why remove this?", "acme/widgets#11", "abc123", "widget.go:1 (LEFT)", "untrusted", "-old line\n+new line"} {
+		if !strings.Contains(did.sent[1], want) {
+			t.Fatal(did.sent)
+		}
+	}
+}
+
+func TestTellQuotedPatch(t *testing.T) {
+	p := github.ReviewPost{Path: "sample", Line: 4, Side: "RIGHT"}
+	got := diffQuote(p, []github.PRFile{{Path: p.Path, Patch: "@@ -1,3 +1,4 @@\n a\n b\n c\n+\033[31m````\n@@ -9 +10 @@\n+outside"}})
+	if strings.ContainsAny(got, "\033") || strings.Contains(got, "outside") || strings.Count(got, "`````") != 2 || !strings.Contains(got, "row 4") {
+		t.Fatal(got)
+	}
+}

@@ -35,22 +35,8 @@ func (m *model) beginTabs(conv transcript.Conversation, prs []linkItem) {
 	m.prOldest = false
 	m.needs, m.prScr = nil, nil
 	for _, it := range prs {
-		section := "waiting"
-		p := m.prs[it.url]
-		switch {
-		case prDone(p):
-			section = "done"
-		case prGroup(p) == github.PRReady:
-			section = "ready"
-		case prGroup(p) == github.PRFix:
-			section = "needs you"
-		case p.Draft:
-			section = "draft"
-		}
-		t.rows = append(t.rows, screenRow{key: it.url, url: it.url, section: section, worker: it.from})
+		t.rows = append(t.rows, screenRow{key: it.url, url: it.url, worker: it.from})
 	}
-	order := sessionSections
-	slices.SortStableFunc(t.rows, func(a, b screenRow) int { return slices.Index(order, a.section) - slices.Index(order, b.section) })
 }
 
 func (m *model) sessionFromPR() tea.Cmd {
@@ -94,6 +80,9 @@ func (m model) tabsTitle() string {
 	if room := m.width - ansi.StringWidth(title); room >= 5 {
 		title += ansi.Truncate(m.sortLabel()+" · "+strings.TrimSpace(m.tabs.name), room, "…")
 	}
+	if !m.sessionScreen() {
+		return title
+	}
 	return m.withHelp(title)
 }
 func (m model) screenPR(r screenRow) github.PRRow {
@@ -105,23 +94,39 @@ func (m model) screenPR(r screenRow) github.PRRow {
 	return p
 }
 
-// sessionRows keeps the opening order unless the user explicitly sorts.
+// sessionRows groups by current status, keeping opening order within each group unless sorted.
 func (m model) sessionRows() []screenRow {
 	rows := slices.Clone(m.tabs.rows)
-	if m.prOldest {
-		slices.SortStableFunc(rows, func(a, b screenRow) int {
-			if a.section != b.section {
-				return slices.Index(sessionSections, a.section) - slices.Index(sessionSections, b.section)
-			}
-			x, y := m.prs[a.url].CreatedAt, m.prs[b.url].CreatedAt
-			if x == "" && y != "" {
-				return 1
-			}
-			if y == "" && x != "" {
-				return -1
-			}
-			return strings.Compare(x, y)
-		})
+	for i, r := range rows {
+		p := m.prs[r.url]
+		section := "waiting"
+		switch {
+		case prDone(p):
+			section = "done"
+		case prGroup(p) == github.PRReady:
+			section = "ready"
+		case prGroup(p) == github.PRFix:
+			section = "needs you"
+		case p.Draft:
+			section = "draft"
+		}
+		rows[i].section = section
 	}
+	slices.SortStableFunc(rows, func(a, b screenRow) int {
+		if a.section != b.section {
+			return slices.Index(sessionSections, a.section) - slices.Index(sessionSections, b.section)
+		}
+		if !m.prOldest {
+			return 0
+		}
+		x, y := m.prs[a.url].CreatedAt, m.prs[b.url].CreatedAt
+		if x == "" && y != "" {
+			return 1
+		}
+		if y == "" && x != "" {
+			return -1
+		}
+		return strings.Compare(x, y)
+	})
 	return rows
 }

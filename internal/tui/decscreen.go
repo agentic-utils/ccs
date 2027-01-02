@@ -325,6 +325,7 @@ func (m *model) goToDecision(d decisions.Decision) string {
 	if m.linksOpen {
 		m.closePopup()
 	}
+	m.closeNeeds(true)
 	m.selectSession(id)
 	return ""
 }

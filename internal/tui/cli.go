@@ -255,10 +255,11 @@ Key bindings:
   Single keys act now and leave nothing behind; a chord changes something
   that stays (a mark, a setting, a file, whether it runs): Ctrl+X then a key
   for the selected session, Ctrl+T then a letter for views and tools. The
-  ones Ctrl+Z can take back happen at once, the others ask first. Ctrl+X Ctrl+C,
-  Ctrl+B and Ctrl+X S on a busy session don't: they are Claude Code's own keys for a running
-  turn, which don't ask there either. Ctrl+X R doesn't either: a restart
-  resumes the same conversation. The second key may be held with Ctrl
+  ones Ctrl+Z can take back happen at once. Others usually ask first.
+  On a PR row Ctrl+X M can merge immediately or enable auto-merge.
+  Ctrl+X Ctrl+C, Ctrl+B and Ctrl+X S act immediately on a busy session,
+  as in Claude Code. Ctrl+X R restarts the same conversation without
+  asking. The second key may be held with Ctrl
   (Ctrl+X Ctrl+S), except C: Ctrl+X Ctrl+C interrupts, Ctrl+X C is the
   closed fold. After either prefix ccs lists what each key does.
 
@@ -279,7 +280,8 @@ Key bindings:
   Enter           Resume it with its agent, in a new tab in tmux or iTerm; on one
                   already running, type in its message box, and Enter again on
                   the empty box goes to its tab. From a search, the search is
-                  cleared, the session kept selected
+                  cleared, the session kept selected. A held question keeps
+                  the search. A permission menu clears it
   Ctrl+V          Paste a screenshot from the clipboard into a message to it
   !cmd            In its message box: type !cmd into its tab (tmux or
                   iTerm), so Claude Code, Codex or agy runs it in its own
@@ -402,7 +404,9 @@ Key bindings:
   Ctrl+T F        Commands: every action that works now, filtered as you
                   type (the search's word rule); enter runs it on the
                   selection as its key would, y/n included; esc or Ctrl+T F
-                  closes it. Recently run ones come first
+                  closes it. From the session list, PR actions open Ctrl+O.
+                  On a PR row they act on that PR and can merge immediately.
+                  Recently run ones come first
   Ctrl+T U        Switch Claude account (needs cswap)
   Ctrl+T Z        The bin: the conversations you deleted and the originals of
                   shrunk ones, while they are kept. Type to filter, Enter
@@ -417,7 +421,10 @@ Key bindings:
                   Laid out as the PR screen: the list on the left, the selected
                   one on the right as you move: a session's conversation with
                   its question or message box under it, or a PR's whole pane
-                  (Tab its diff, a approve, x request changes, c comment, i tell its
+                  (Tab cycles conversation, description, diff and actions.
+                  Shift+Tab goes back. From conversation press Tab twice
+                  for the diff. Use a to approve,
+                  x to request changes, c to comment, i to tell its
                   session, Ctrl+X M, D, C, O and S).
                   ↑↓ (j/k, Ctrl+P/Ctrl+N) go through them all; Enter or →
                   goes into the right side to answer or write, Esc or ←

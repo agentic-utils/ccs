@@ -458,6 +458,19 @@ func (m *model) applyPRReview(msg prReviewDoneMsg) tea.Cmd {
 	if msg.err != nil {
 		state.LogActivity("pr review: %s on %s failed: %v", p.Kind, p.URL, msg.err)
 		m.prActNote, m.prActBad = reviewFailed(p, msg.err), true
+		if m.prScr == nil {
+			recovery := "^G"
+			if p.Body != "" {
+				key := "c"
+				if !msg.converted && p.Kind == github.ReviewApprove {
+					key = "a"
+				} else if !msg.converted && p.Kind == github.ReviewChanges {
+					key = "x"
+				}
+				recovery += " · " + key + " at the same place reopens your draft"
+			}
+			m.errorMsg = recovery + " · " + m.prActNote
+		}
 		if p.Body != "" {
 			body := strings.TrimPrefix(p.Body, p.QuotePrefix)
 			if msg.converted {
@@ -541,7 +554,7 @@ func (m model) prReviewBox(width int) []string {
 		if r.asComment {
 			p.Kind = github.ReviewComment
 		}
-		return reviewFrame(reviewQuestion(p, m.earlierReview(r), inner), inner)
+		return reviewFrame(reviewQuestion(p, m.earlierReview(r), inner, m.sideRows()), inner)
 	}
 	rows := []string{ansi.Truncate("\033[1m"+r.what+"\033[0m \033[90m(as you, on GitHub)", inner, "…") + "\033[0m"}
 	if changed {
@@ -587,7 +600,7 @@ func (m model) prReviewBox(width int) []string {
 
 // reviewQuestion shows the PR, the revision for a review or diff line
 // and the note to be posted when the user confirms.
-func reviewQuestion(p github.ReviewPost, original string, inner int) []string {
+func reviewQuestion(p github.ReviewPost, original string, inner, height int) []string {
 	action, question := "approve", "approve "+prAddress(p.URL)
 	if p.Kind == github.ReviewChanges {
 		action, question = "request changes", "request changes on "+prAddress(p.URL)
@@ -611,10 +624,15 @@ func reviewQuestion(p github.ReviewPost, original string, inner int) []string {
 		rows = append(rows, "with no note")
 	} else {
 		note := strings.Split(ansi.Wrap("with the note: "+transcript.CleanText(p.Body), inner, ""), "\n")
-		if len(note) > menuBoxMaxLines {
-			note = append(note[:menuBoxMaxLines-1], ansi.Truncate(note[menuBoxMaxLines-1], inner-2, "")+" …")
+		// Reserve the tabs, one row of context, both borders and the answer keys.
+		room := max(1, height-len(rows)-5)
+		if len(note) > room {
+			shown := room - 1
+			rows = append(rows, note[:shown]...)
+			rows = append(rows, ansi.Truncate(fmt.Sprintf("%d lines hidden · y posts the whole note", len(note)-shown), inner, "…"))
+		} else {
+			rows = append(rows, note...)
 		}
-		rows = append(rows, note...)
 	}
 	return append(carryStyles(rows), "\033[90m"+ansi.Truncate(hints("y", action, "n", "back to the note"), inner, "…")+"\033[0m")
 }

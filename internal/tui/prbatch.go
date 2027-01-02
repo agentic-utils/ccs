@@ -248,10 +248,13 @@ func (m model) markHints() string {
 	}
 	pairs := []string{mark, what, all, every}
 	if m.onScreen() && m.needsSession() { // ^X A is the session's there, and it can't be marked
-		if n == 0 {
+		if m.prScr.filtering && m.chordX {
+			pairs = []string{all, every}
+		} else if n == 0 {
 			return "" // the rows are worth more to its conversation
+		} else {
+			pairs = []string{"M", every}
 		}
-		pairs = []string{"M", every}
 	}
 	if n > 0 {
 		pairs = append([]string{merge, "merge " + strconv.Itoa(n) + " marked"}, pairs...)

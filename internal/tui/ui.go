@@ -172,6 +172,7 @@ type model struct {
 	launchCwd       string        // where it starts: the selected session's folder
 	errorMsg        string        // Show deletion/prune errors
 	brief           briefClock
+	webViews        map[string]webView
 	noteMsg         string        // errorMsg set by note(): information, not an error, so not red
 	preview         *previewCache // memoised preview lines for the selected conversation
 	sentLabels      map[string]string
@@ -2171,6 +2172,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	switch w := msg.(type) {
+	case webViewing:
+		return m.noteViewing(w)
 	case webSnapReq: // the web UI asking what to draw: it changes nothing
 		w.reply <- m.webSnapshot(w)
 		return m, nil
@@ -2303,7 +2306,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		m.dismissBrief(m.timedBrief())
 	case briefExpired:
-		if v != m.brief.generation || m.blurred || m.brief.note.text == "" {
+		if v != m.brief.generation || m.briefPaused() || m.brief.note.text == "" {
 			return m, nil
 		}
 		if b := m.timedBrief(); b == m.brief.note {
@@ -4687,8 +4690,9 @@ func clampFrame(s string, w, h int) string {
 }
 
 type popup struct {
-	open bool
-	draw func(model) string // a method expression, so listing popups copies no model
+	mouse popupTargets
+	open  bool
+	draw  func(model) string // a method expression, so listing popups copies no model
 }
 
 // overPopups is every popup, bottom first: View draws them in this order,
@@ -4761,28 +4765,28 @@ func (m model) overPopups() []popup {
 // Use the same popup list for that check and for drawing it.
 func (m model) popupStack(offer bool) []popup {
 	return []popup{
-		{m.updateOpen && !m.prompting(), model.updatePopup}, // first three (reportPopups): waitReason skips them
-		{m.updatedOpen, model.updatedPopup},
-		{m.away.open, model.awayPopup}, // a restart brings it back (uiState.Away)
-		{m.usage.open, model.usagePopup},
-		{m.acctOpen, model.acctPopup},
-		{m.helpOpen, model.helpPopup},
-		{m.notesOpen, model.notesPopup},
-		{m.linksOpen && !m.sessionScreen(), model.linksPopup},
-		{m.autoFocusOpen, model.focusPopup},
-		{m.notifyOpen, model.notifyPopup},
-		{m.webMenuOpen, model.webMenuPopup},
-		{m.rcOpen, model.rcPopup},
-		{m.serveQROpen, model.serveQRPopup},
-		{m.setup != nil, model.serveSetupPopup},
-		{len(m.reopen) > 0, model.reopenPopup},
-		{m.reorgPlan != nil, model.reorgPopup},
-		{offer, model.orchestratorPopup},
-		{m.prefs != nil, model.preferencesPopup}, {m.paletteOpen, model.palettePopup},
-		{m.decs != nil, model.decPopup},
-		{m.binPop != nil, model.binPopupView},
-		{m.prBatch != nil, model.batchPopup},
-		{m.back != nil, model.backPopup},
+		{nil, m.updateOpen && !m.prompting(), model.updatePopup}, // first three (reportPopups): waitReason skips them
+		{nil, m.updatedOpen, model.updatedPopup},
+		{model.webAwayTargets, m.away.open, model.awayPopup}, // a restart brings it back (uiState.Away)
+		{model.webUsageTargets, m.usage.open, model.usagePopup},
+		{nil, m.acctOpen, model.acctPopup},
+		{model.webHelpTargets, m.helpOpen, model.helpPopup},
+		{model.webNotesTargets, m.notesOpen, model.notesPopup},
+		{model.webLinksTargets, m.linksOpen && !m.sessionScreen(), model.linksPopup},
+		{nil, m.autoFocusOpen, model.focusPopup},
+		{nil, m.notifyOpen, model.notifyPopup},
+		{nil, m.webMenuOpen, model.webMenuPopup},
+		{nil, m.rcOpen, model.rcPopup},
+		{nil, m.serveQROpen, model.serveQRPopup},
+		{nil, m.setup != nil, model.serveSetupPopup},
+		{nil, len(m.reopen) > 0, model.reopenPopup},
+		{nil, m.reorgPlan != nil, model.reorgPopup},
+		{nil, offer, model.orchestratorPopup},
+		{nil, m.prefs != nil, model.preferencesPopup}, {nil, m.paletteOpen, model.palettePopup},
+		{model.webDecisionsTargets, m.decs != nil, model.decPopup},
+		{model.webBinTargets, m.binPop != nil, model.binPopupView},
+		{model.webBatchTargets, m.prBatch != nil, model.batchPopup},
+		{nil, m.back != nil, model.backPopup},
 	}
 }
 

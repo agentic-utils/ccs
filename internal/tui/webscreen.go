@@ -108,7 +108,7 @@ type webScrolled struct {
 // for the PR screen and popups which page at the browser dimensions.
 func (m model) asPage(size webSize, do func(model) (tea.Model, tea.Cmd)) (model, tea.Cmd) {
 	sc := m.prScr
-	if sc == nil && (m.prBatch != nil || m.linksOpen || m.decs != nil) && size.width > 0 && size.rows > 0 {
+	if sc == nil && (m.popupOpen() || m.linksOpen) && size.width > 0 && size.rows > 0 {
 		w, h := m.width, m.height
 		m.width, m.height = max(size.width, 40), max(size.rows, 12)
 		res, cmd := do(m)
@@ -631,7 +631,11 @@ func (s *webServer) postPane(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	size := webSizeOf(r.URL.Query())
-	if b.Do == "resize" {
+	if b.Part == "viewing" && len(b.Focus) == 16 {
+		send(webViewing{b.Focus, size.width, time.Time{}})
+	} else if b.Part == "popup" {
+		send(webPopupEvent{size, b.Focus, b.Line, b.Col, b.N})
+	} else if b.Do == "resize" {
 		send(webResizeMsg{size.width, min(max(b.Col, 0), webMaxListCols), b.Focus})
 	} else if b.Do == "scroll" {
 		send(webScrollMsg{focus: b.Focus, size: size, part: b.Part, at: b.At, by: strings.Clone(b.By), n: b.N})

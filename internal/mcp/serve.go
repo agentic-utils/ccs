@@ -479,7 +479,7 @@ func (s *server) handler() http.Handler {
 		email, err := s.check(r)
 		if err != nil {
 			http.Error(rec, err.msg, err.code)
-			state.LogActivity("serve: refused %s %s from %s: %d %s (%s)", r.Method, r.URL.Path, orDash(email), err.code, err.msg, err.detail)
+			logRequest("serve: refused %s %s from %s: %d %s (%s)", r.Method, r.URL.EscapedPath(), orDash(email), err.code, err.msg, err.detail)
 			return
 		}
 		select {
@@ -489,12 +489,12 @@ func (s *server) handler() http.Handler {
 			return
 		case <-time.After(serveWait):
 			http.Error(rec, "busy, try again", http.StatusServiceUnavailable)
-			state.LogActivity("serve: %s %s %s 503 busy", email, r.Method, r.URL.RequestURI())
+			logRequest("serve: %s %s %s 503 busy", email, r.Method, r.URL.RequestURI())
 			return
 		}
 		mux.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), ctxKey{}, email)))
 		// Every request, a write's own line (what it did) besides.
-		state.LogActivity("serve: %s %s %s %d", email, r.Method, r.URL.RequestURI(), rec.status)
+		logRequest("serve: %s %s %s %d", email, r.Method, r.URL.RequestURI(), rec.status)
 	})
 }
 
@@ -995,7 +995,7 @@ func (a action) describe() (string, error) {
 		if a.Graceful {
 			return fmt.Sprintf("Ask %s to wrap up, then stop it and close its tab.", a.Name), nil
 		}
-		return fmt.Sprintf("Stop %s now and close its tab.", a.Name), nil
+		return fmt.Sprintf("Stop %s now and close its tab. Open todos will prevent the stop.", a.Name), nil
 	case "restart":
 		return fmt.Sprintf("Stop %s and resume the same conversation in a new tab.", a.Name), nil
 	}
@@ -1005,12 +1005,12 @@ func (a action) describe() (string, error) {
 func (s *server) act(w http.ResponseWriter, r *http.Request) {
 	email := emailOf(r)
 	if !s.cfg.allowWrite {
-		state.LogActivity("serve: %s refused %s: read-only", email, r.PostFormValue("action"))
+		logRequest("serve: %s refused %s: read-only", email, r.PostFormValue("action"))
 		s.fail(w, r, http.StatusForbidden, "ccs serve is read-only: start it with --allow-write to act on sessions")
 		return
 	}
 	if !hmac.Equal([]byte(r.PostFormValue("csrf")), []byte(s.csrf(email))) {
-		state.LogActivity("serve: %s refused %s: bad form token", email, r.PostFormValue("action"))
+		logRequest("serve: %s refused %s: bad form token", email, r.PostFormValue("action"))
 		s.fail(w, r, http.StatusForbidden, "the form is out of date (ccs serve restarted?): reload the page and try again")
 		return
 	}
@@ -1036,14 +1036,14 @@ func (s *server) act(w http.ResponseWriter, r *http.Request) {
 	result := s.attempts.run(r.PostFormValue("attempt"), email, a, s.now, func() phoneResult {
 		text, err := s.do(r.Context(), a)
 		if errors.Is(err, sessions.ErrQueueUnconfirmed) {
-			state.LogActivity("serve: %s %s %s: delivery unconfirmed (Codex queue timed out)", email, a.Kind, orDash(a.Name))
+			logRequest("serve: %s %s %s: delivery unconfirmed (Codex queue timed out)", email, a.Kind, orDash(a.Name))
 			return phoneResult{http.StatusOK, "Delivery unconfirmed", "Codex took too long to respond. The message may still arrive when this turn ends. Check the session before retrying to avoid sending it twice."}
 		}
 		if errors.Is(err, errSocketUnconfirmed) {
-			state.LogActivity("serve: %s %s %s: delivery unconfirmed (socket write or close)", email, a.Kind, orDash(a.Name))
+			logRequest("serve: %s %s %s: delivery unconfirmed (socket write or close)", email, a.Kind, orDash(a.Name))
 			return phoneResult{http.StatusOK, "Delivery unconfirmed", "The connection ended while sending. The message may already have arrived. Check the session before retrying to avoid sending it twice."}
 		}
-		state.LogActivity("serve: %s %s %s: %s", email, a.Kind, orDash(a.Name), logResult(text, err))
+		logRequest("serve: %s %s %s: %s", email, a.Kind, orDash(a.Name), logResult(text, err))
 		if err != nil {
 			return phoneResult{http.StatusConflict, "Couldn't do that", err.Error()}
 		}
@@ -1078,8 +1078,17 @@ func (s *server) actPrompt(w http.ResponseWriter, r *http.Request, a action, ema
 		return
 	}
 	s.noteAnswered(p.req.SessionID, p.id, since)
-	state.LogActivity("serve: %s settled %s's %s prompt %s: %s", email, orDash(a.Name), p.req.ToolName, p.id, a.Choice)
+	logRequest("serve: %s settled %s's %s prompt %s: %s", email, orDash(a.Name), p.req.ToolName, p.id, a.Choice)
 	s.render(w, r, "message", map[string]string{"Heading": "Done", "Text": what, "Back": p.req.SessionID, "Next": "yes"})
+}
+
+// Keep request fields on one line even when a decoded form value contains controls.
+func logRequest(format string, args ...any) {
+	line := fmt.Sprintf(format, args...)
+	if strings.ContainsFunc(line, func(r rune) bool { return !strconv.IsPrint(r) }) {
+		line = strconv.Quote(line)
+	}
+	state.LogActivity("%s", line)
 }
 
 func logResult(text string, err error) string {
@@ -1103,7 +1112,7 @@ func (s *server) do(ctx context.Context, a action) (string, error) {
 		if err := s.sameSession(ctx, a); err != nil {
 			return "", err
 		}
-		args, _ := json.Marshal(map[string]any{"name": a.Name, "session_id": a.ID, "graceful": a.Graceful})
+		args, _ := json.Marshal(map[string]any{"name": a.Name, "session_id": a.ID, "force": !a.Graceful})
 		return serveCall("close_session", args, s.loader(ctx))
 	case "restart":
 		if err := s.sameSession(ctx, a); err != nil {

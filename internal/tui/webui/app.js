@@ -864,7 +864,10 @@
       press([k], syncDraft()); // ccs has the text before a key that may move the selection
     }
   });
-  function isBash() { return box.value.startsWith("!") && !box.value.startsWith("!!"); }
+  function isBash() {
+    // Unicode White_Space matches strings.TrimSpace in postSend.
+    return /^\p{White_Space}*!(?!!)/u.test(box.value);
+  }
   // ccs keeps the draft: it moves with the selection there, and counts as
   // unsent text (so nothing selects another session or restarts meanwhile).
   // Only what's still waiting to go (or, forced, the box as it is), so an

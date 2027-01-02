@@ -502,7 +502,7 @@ func TestServeSessionActionsGoThroughTheTools(t *testing.T) {
 	}
 	want := []string{
 		`launch_session {"brief":"do it","codex":true,"cwd":"/r","name":"new"}`,
-		`close_session {"graceful":true,"name":"worker","session_id":"s-1"}`,
+		`close_session {"force":false,"name":"worker","session_id":"s-1"}`,
 		`restart_session {"name":"worker","session_id":"s-1"}`,
 	}
 	if strings.Join(calls, "\n") != strings.Join(want, "\n") {
@@ -710,5 +710,46 @@ func TestServeRemoteHasNoPrefix(t *testing.T) {
 	body := request(s, "GET", "/launch", signJWT(t, testKey, "RS256", goodClaims()), nil, nil).Body.String()
 	if !strings.Contains(body, `action="/act"`) || !strings.Contains(body, `href="/prs"`) || strings.Contains(body, "/p/") {
 		t.Errorf("remote pages:\n%s", body)
+	}
+}
+
+func TestPhoneRefusalLog(t *testing.T) {
+	s, _ := testServer(t, true, nil)
+	before := activityLog(t)
+	request(s, "GET", "/bad%0Aline%1B", "", nil, nil)
+	log := strings.TrimPrefix(activityLog(t), before)
+	if strings.Count(log, "\n") != 1 || strings.Contains(log, "\x1b") {
+		t.Fatalf("%q", log)
+	}
+}
+
+func TestPhoneCommand(t *testing.T) {
+	s, _ := testServer(t, true, nil)
+	p := &heldPrompt{id: "p", req: hookRequest{SessionID: "s", ToolName: "Bash", ToolInput: json.RawMessage(`{"command":"echo  x\n\techo y\u001b"}`)}}
+	s.prompts.add(p)
+	_, confirm, err := promptDecision(p, choiceAllow, nil, nil, nil, "me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{s.promptViews("s", nil)[0].Summary, confirm} {
+		if !strings.Contains(text, "echo  x\n\techo y\\x1b") {
+			t.Errorf("%q", text)
+		}
+	}
+}
+
+func TestPhoneCloseChoices(t *testing.T) {
+	s, _ := testServer(t, true, []transcript.Conversation{{SessionID: "s-1", Title: "worker", Cwd: "/r", LastTimestamp: time.Now().UTC().Format(time.RFC3339)}})
+	old := liveSessions
+	liveSessions = func() map[string]sessions.LiveSession { return map[string]sessions.LiveSession{"s-1": {PID: 42}} }
+	defer func() { liveSessions = old }()
+	got := stubClose(t, func(string, sessions.CloseOpts) (string, error) { return "ok", nil })
+	for i, wrap := range []bool{false, true} {
+		if _, err := s.do(t.Context(), action{Kind: "close", Name: "worker", ID: "s-1", Graceful: wrap}); err != nil {
+			t.Fatal(err)
+		}
+		if o := (*got)[i]; o.ID != "s-1" || o.Force == wrap || o.Todos != "" {
+			t.Errorf("wrap %t: %+v", wrap, o)
+		}
 	}
 }

@@ -414,6 +414,16 @@ func TestWebSendDoesNotReplaceNewerDraft(t *testing.T) {
 	if got := <-result; got.text != "" || !got.sending {
 		t.Fatalf("matching send: %+v", got)
 	}
+	s.bye.Store(true)
+	if w := webReq(s, "POST", "/p/"+s.token+"/send", body, headers); w.Code != http.StatusForbidden {
+		t.Fatalf("send after switch off: %d", w.Code)
+	}
+	select {
+	case <-result:
+		t.Fatal("send reached model")
+	default:
+	}
+	s.bye.Store(false)
 	m.sending = true
 	w = webReq(s, "POST", "/p/"+s.token+"/send", body, headers)
 	var refused webSendReply
@@ -1817,5 +1827,23 @@ func TestWebImageNeedsItsOriginalCaption(t *testing.T) {
 				t.Error("abandoned upload retained")
 			}
 		})
+	}
+}
+
+func TestWebFallbackToken(t *testing.T) {
+	t.Setenv("CCS_PLAYGROUND_WEB_PORT", "")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	old := webToken()
+	s, err := webStart(ln.Addr().String(), old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer webStop()
+	if s.token == old {
+		t.Error("reused token on new address")
 	}
 }

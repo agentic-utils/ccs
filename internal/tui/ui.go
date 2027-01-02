@@ -172,8 +172,9 @@ type model struct {
 	launchCwd       string        // where it starts: the selected session's folder
 	errorMsg        string        // Show deletion/prune errors
 	brief           briefClock
-	noteMsg         string                        // errorMsg set by note(): information, not an error, so not red
-	preview         *previewCache                 // memoised preview lines for the selected conversation
+	noteMsg         string        // errorMsg set by note(): information, not an error, so not red
+	preview         *previewCache // memoised preview lines for the selected conversation
+	sentLabels      map[string]string
 	peerNotes       *peerLabelCache               // memoised peerLabels for the selected conversation
 	kidPRs          *childPRCache                 // memoised childPRs for the selected conversation
 	hits            *hitCounter                   // memoised per-query hit counts, keyed by SessionID
@@ -243,6 +244,9 @@ type model struct {
 	// transcript.Message box for the selected live session (see chat*).
 	chatFocus       bool // typing goes to the message box, not the search
 	chatInput       textinput.Model
+	messaged        []string // distinct recipients, newest first
+	messageIndex    int
+	messageAt       string         // selection while walking message history
 	chatFor         string         // the session chatInput's draft belongs to
 	restartDraftPID map[string]int // original process until the same session registers again
 
@@ -2174,6 +2178,23 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if webGaveUp(w.ctx) {
 			return m, nil
 		}
+		if suffix := m.reviewSuffix(w.size.pane, w.size.rows); suffix != "" && w.after != "draft" {
+			var ok bool
+			w.focus, ok = strings.CutSuffix(w.focus, suffix)
+			if !ok || w.size.rows <= 0 || w.size.pane <= 0 || w.focus == "" {
+				if w.done != nil {
+					w.done <- false
+				}
+				return m, nil
+			}
+		}
+		if w.mouse != nil {
+			n, ok := m.webHeldMouse(w)
+			if w.done != nil {
+				w.done <- ok
+			}
+			return n, nil
+		}
 		if w.after == "top" {
 			// A title click must never type into a draft or clear a query.
 			ok := m.prScr == nil && !m.popupOpen() && !m.prompting() && !m.chording() && !m.resizing && w.focus == m.webListFocus()
@@ -2234,12 +2255,21 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		opening := m.prScr != nil && m.prScr.review == nil && !m.prScr.filtering
 		// A long prompt can fit on the terminal and need pages in the
 		// browser. Use the width webSessionSnap drew while reading its key.
-		cols := m.paneCols
-		if m.prScr == nil && w.size.pane > 0 && m.heldKeysActive() {
-			m.paneCols = w.size.pane
-		}
-		after, cmd := m.asPage(w.size, func(m model) (tea.Model, tea.Cmd) { m.fromPage = true; return m.Update(w.key) })
-		after.paneCols = cols
+		after, cmd := m.asPage(w.size, func(m model) (tea.Model, tea.Cmd) {
+			cols, height := m.paneCols, m.height
+			if w.size.pane > 0 && (m.heldKeysActive() || m.runShown() || m.webReview() != nil) {
+				m.paneCols = w.size.pane
+				if w.size.rows > 0 {
+					m.height = w.size.rows
+				}
+			}
+			defer m.pageReview()()
+			m.fromPage = true
+			res, cmd := m.Update(w.key)
+			after := res.(model)
+			after.paneCols, after.height = cols, height
+			return after, cmd
+		})
 		after.fromPage = false
 		if after.quitting && after.restart == "" { // Enter with nothing listed, say: it would take the page with it
 			if w.done != nil {
@@ -2801,6 +2831,12 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case liveMsg:
 		m.listPRs = msg.listPRs
+		if !maps.Equal(m.sentLabels, msg.sentLabels) {
+			m.sentLabels = msg.sentLabels
+			if m.peerNotes != nil {
+				m.peerNotes.bySession = nil
+			}
+		}
 		m.expireUndos(time.Now())
 		if m.newUnknownLive(msg.live) {
 			m.agentsSoon = true // perhaps a claude --bg: say so without waiting a minute
@@ -3423,6 +3459,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case sendDoneMsg:
+		if msg.fromBox && msg.err == nil {
+			m.messaged = append([]string{msg.id}, slices.DeleteFunc(m.messaged, func(id string) bool { return id == msg.id })...)
+			m.messageIndex, m.messageAt = 0, ""
+		}
 		m.sending = false
 		if !errors.Is(msg.err, sessions.ErrUnsent) {
 			m.dropSentImages(msg.id, msg.images)
@@ -3807,6 +3847,23 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 			return m, open
+		}
+		if k == "^x b" && !m.prompting() && !m.acctOpen {
+			stats.Record("tui.message_back", stats.Key)
+			m.helpOpen = false
+			m.resetMessageWalk()
+			m.messageAt = m.selectedSession()
+			for m.messageIndex < len(m.messaged) {
+				id := m.messaged[m.messageIndex]
+				m.messageIndex++
+				if id != m.selectedSession() && slices.ContainsFunc(m.filtered, func(it listItem) bool { return it.conv.SessionID == id }) {
+					m.messageAt = id
+					m.landOn(id)
+					return m, nil
+				}
+			}
+			m.note("no earlier messaged session in this list")
+			return m, nil
 		}
 		if k == "^x k" && len(m.filtered) > 0 && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.kill", stats.Key)
@@ -4220,6 +4277,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if k == "ctrl+s" && m.runSendable() {
 			stats.Record("tui.run_send_ask", stats.Key)
+			m.run.choice++
 			m.run.asking = true
 			return m, nil
 		}
@@ -4883,6 +4941,7 @@ func (m model) shortcuts() [][2]string {
 		add(m.handoverable(id), "^X W", "hand it all to its parent, then close it; ^Z resumes it (asks mid-task)")
 		add(m.switchRefusal(conv) == "", switchHint, "carry it on in another agent (Claude, Codex or Gemini): closes it, then starts that agent with the same name and folder, briefed with a handover; the new one gets the brief, not its memory, and takes its place, children and PRs; asks first")
 	}
+	add(true, "^X B", "go back through sessions you messaged")
 	add(manage, "^X D", "delete it: into the bin for 30 days (ccs bin), ^Z brings it back")
 	add(sessions.CanOpenTabs(), "^X N", "start a new session in an iTerm tab or tmux window, in this one's folder: pick Claude, Codex or Gemini (agy) with ←/→ or tab, then its name and brief")
 
@@ -4904,7 +4963,7 @@ func (m model) shortcuts() [][2]string {
 	group("ccs")
 	add(true, "^R", "refresh sessions, PRs and allowance now; check for an update")
 	add(true, "^Y", "all that needs you in one list, to answer, reply to or merge")
-	add(true, "^G", "the PR screen: your open PRs, conversation, description (d) and diff")
+	add(true, "^G", "open PRs, human approvals, conversation, description (d) and diff")
 	add(true, keyTab, "needs you (question, asked, stuck, unread), then ready PRs, open PRs")
 	add(true, keyBackTab, "the same, backwards")
 	add(len(m.hist.entries) > 1, historyKeys, "back / forward through the sessions you selected (on an empty box)")
@@ -4947,7 +5006,7 @@ func headerLine(width int, title string, toggles []string) string {
 // handles is in its list, in order, but ^T Y, which is ^Y now;
 // TestEveryChordHasAHint checks it.
 var (
-	chordXPairs = []string{switchLetter, "another agent", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "close", "N", "new", "O", "its tab", "P", "pin", "R", "restart", "S", "send now", "W", "hand over", "X", "prune", "Y", "copy reply", "^C", "interrupt"}
+	chordXPairs = []string{switchLetter, "another agent", "B", "back", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "close", "N", "new", "O", "its tab", "P", "pin", "R", "restart", "S", "send now", "W", "hand over", "X", "prune", "Y", "copy reply", "^C", "interrupt"}
 	chordTPairs = []string{"C", "settings", "D", "decisions", "E", "agent usage", "F", "commands", "H", "while away", "J", "tab order", "M", "topics", "N", "newest ccs", "O", "orchestrator", "Q", "profile", "U", "account", "Z", "bin"}
 )
 
@@ -5192,6 +5251,7 @@ var runningKeys = map[string][][2]string{
 	helpSessionX: {
 		{"^X K", "close it (only Claude gets a final turn)"},
 		{"^X R", "restart it in a new tab, the same conversation"},
+		{"^X B", "back through sessions you messaged"},
 		{"^X W", "hand it all to its parent, then close it"},
 		{switchHint, "carry it on in another agent"},
 		{"^X ^C", "while it's working: interrupt it"},

@@ -98,7 +98,8 @@ type shellRun struct {
 	// (sendRunResult), never to whatever is selected now.
 	pid      int
 	procFrom string
-	asking   bool // ^S's "send to …" choice is open: it owns the keys
+	choice   uint64 // each new ^S invalidates the previous browser choice
+	asking   bool   // ^S's "send to …" choice is open: it owns the keys
 }
 
 // runSendCap is how much of a command's output ^S then o sends.

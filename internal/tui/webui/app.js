@@ -74,6 +74,7 @@
   // Keys go one request at a time, in order (fetches can land out of order),
   // those pressed meanwhile batched into the next, at most 8 a request.
   const pending = [];
+  let heldMouse = false, runOutput = false;
   let questionFocus = "", promptPg = false, sending = false, focus = "", prefix = "";
   // Move typing out of chat before waiting for a draft save or board
   // snapshot. Otherwise a fast Enter can submit the draft before the key.
@@ -184,6 +185,32 @@
   let tabs = [];
 
 
+  // Trackpads emit many fractional rows per frame. Keep the remainder
+  // for this target only, and allow at most 20 posts/s even on loopback.
+  let wheelTarget, wheelSend, wheelPixels = 0, wheelBusy = false;
+  function wheelRows(e, target, send) {
+    e.preventDefault();
+    const line = parseFloat(getComputedStyle(body).lineHeight) || 17.5;
+    if (target !== wheelTarget) {
+      wheelTarget = target;
+      wheelPixels = 0;
+    }
+    wheelSend = send;
+    const unit = e.deltaMode === 1 ? line : e.deltaMode === 2 ? body.clientHeight : 1;
+    wheelPixels = Math.max(-100 * line, Math.min(100 * line, wheelPixels + e.deltaY * unit));
+    if (wheelBusy) return;
+    wheelBusy = true;
+    async function flush() {
+      const rows = Math.trunc(wheelPixels / line);
+      if (!rows) { wheelBusy = false; return; }
+      wheelPixels -= rows * line;
+      try { await wheelSend(rows); }
+      catch (err) { showErr(err); }
+      finally { setTimeout(flush, 50); }
+    }
+    setTimeout(flush, 50);
+  }
+
   function lines(el, ls) {
     const html = (ls || []).join("\n");
     if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
@@ -195,12 +222,44 @@
   // Every line is exactly one row (--lh) and ccs wraps them to the pane, so
   // the top row's line is the scroll offset over the row height.
   let pins = [], pinAt = -1;
+  let stamps = [], markers = [], hitCount = 0, needsList = false, steps = "";
+  function firstAfter(rows, line, at) {
+    let lo = 0, hi = rows.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (at(rows[mid]) <= line) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+  function readingPosition(first, end) {
+    const clock = head.querySelector("[data-when]");
+    if (clock) {
+      const stamp = stamps[firstAfter(stamps, first, x => x.at) - 1];
+      const label = stamp?.when ? stamp.when + "  " : "";
+      if (clock.textContent !== label) clock.textContent = label;
+    }
+    const counter = head.querySelector("[data-counter]");
+    if (!counter) return;
+    const at = x => Number(x.dataset.hit) - bodyFrom - 1;
+    const visible = x => x && at(x) >= first && at(x) < end;
+    let marker = currentMarker;
+    if (!visible(marker)) marker = markers[firstAfter(markers, first - 1, at)];
+    const label = visible(marker) ? "hit " + marker.dataset.index + "/" + hitCount :
+      hitCount + (hitCount === 1 ? " hit" : " hits") + ", none in view";
+    if (counter.textContent !== label) counter.textContent = label;
+  }
+  body.addEventListener("click", e => {
+    const row = e.target.closest("[data-step]");
+    if (row && steps && getSelection().isCollapsed) post("/fold", {id:sel, steps, step:Number(row.dataset.step)}).catch(showErr);
+  });
   function pinRow() {
     // PR views keep the previous conversation for the return trip. A
     // scroll event from that hidden body must not pin a row over its tabs.
     if (!sections.hidden) { pin.hidden = true; pinAt = -1; return; }
     const cs = getComputedStyle(body), lh = parseFloat(cs.lineHeight) || 17.5;
     const first = Math.floor(Math.max(0, body.scrollTop - parseFloat(cs.paddingTop)) / lh);
+    readingPosition(first, first + Math.ceil(body.clientHeight / lh));
     let p = null;
     for (const x of pins) { if (x.at < first + 2) p = x; else break; }
     if (!p || p.at >= first) { pin.hidden = true; pinAt = -1; return; }
@@ -285,6 +344,7 @@
       failed?.();
       showErr(e);
     });
+    return paneQueue;
   }
   function drawSections(screen) {
     screenFoot.hidden = !screen;
@@ -393,7 +453,11 @@
 
   function drawPreview(s, changedSel) {
     const atEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
-    lines(head, s.head);
+    steps = s.steps || "";
+    hitCount = s.hitCount || 0;
+    const summary = (s.head || []).slice();
+    if (summary.length) summary[0] = '<span data-when></span>' + summary[0];
+    lines(head, summary);
     if (!s.bodySame) { // else ccs left it out: the page has it already
       const html = (s.body || []).join("\n"), from = s.bodyFrom || 0;
       if (html !== lastBody) {
@@ -406,11 +470,13 @@
       }
       bodyFrom = from; asking = false;
       pins = s.pins || [];
+      stamps = s.stamps || [];
+      markers = hitCount ? body.querySelectorAll("[data-hit]") : [];
       if (toTop && !from) { toTop = false; body.scrollTop = 0; }
     }
-    pinRow();
     if (changedSel) lastHit = 0;
     showHit(s.hit || 0, changedSel);
+    pinRow();
   }
 
   function render(s) {
@@ -425,7 +491,9 @@
     if (focus !== nextFocus) prefix = "";
     focus = nextFocus;
     questionFocus = s.screen?.focus || s.question || "";
-    promptPg = !!s.promptPg;
+    runOutput = !!s.runOutput;
+    promptPg = !!s.promptPg || runOutput;
+    needsList = !!s.needsList;
     tabs = s.tabs || [];
     modal.classList.toggle("sessionTabs", tabs.length > 0 && !s.screen);
     lines(top, s.top);
@@ -477,7 +545,9 @@
     }
     const popup = !!(s.modal && s.modal.length);
     if (popup || changedSel || openingTabs?.sent || s.screen) openingTabs = null;
-    waiting = !popup && !!s.question && !changedSel && document.activeElement === box && !!box.value;
+    waiting = !s.exclusive && !popup && !!s.question && !changedSel && document.activeElement === box && !!box.value;
+    heldMouse = !!s.heldMouse && !waiting && !popup && !s.exclusive;
+    bottom.classList.toggle("held", heldMouse);
     lines(bottom, waiting ? ["Question waiting · esc to answer"] : s.bottom);
     if (!s.box && !form.hidden && document.activeElement === box) boxBack = true;
     // WebKit can send another key to a hidden textarea before focus
@@ -514,7 +584,13 @@
     // The box is back for the same session it had the keys in: give them
     // back, as ccs gives its own box the keys after a question is answered.
     if (s.box && boxBack && !popup && !openingTabs) { boxBack = false; box.focus(); }
-    renderKeys(s.keys || []);
+    const actions = [...(s.keys || [])];
+    if (!form.hidden && modal.hidden) {
+      for (const [key, what, name] of [["^K", "cut to end", "ctrl+k"], ["^U", "cut to start", "ctrl+u"], ["^W", "cut word", "ctrl+w"], ["Alt+Y", "put back the last cut", "alt+y"]]) {
+        actions.push({key, what, edit:name});
+      }
+    }
+    renderKeys(actions);
     chord = /\^([XT])<\/span> <span[^>]*>(session|view, tools):/.exec(s.top?.[0] || "")?.[1];
   }
 
@@ -529,8 +605,16 @@
       b.type = "button";
       const kb = document.createElement("b"); kb.textContent = k.key;
       b.append(kb, " " + k.what);
-      if (k.press && k.press.length) b.addEventListener("click", () => press(k.press));
-      else { b.disabled = true; b.title = "type it: this key takes text or has several forms"; }
+      if (k.edit) b.addEventListener("click", () => editBox(k.edit));
+      else if (k.press && k.press.length) b.addEventListener("click", () => {
+        if (k.press.length === 1 && scrollKey(k.press[0])) return;
+        if (k.press[0] === "enter" && boxKeys && !form.hidden && modal.hidden) {
+          box.dispatchEvent(new KeyboardEvent("keydown", {key:"Enter", cancelable:true}));
+          return;
+        }
+        press(k.press);
+      });
+      else { b.disabled = true; b.title = "Use native input or the terminal for this action"; }
       out.push(b);
     }
     keys.replaceChildren(...out);
@@ -554,6 +638,25 @@
       render(s);
     };
     es.onerror = () => { conn.textContent = "reconnecting… (ccs restarting or stopped)"; conn.className = "down"; };
+  }
+
+  function scrollKey(k) {
+    if ((k === "shift+down" || k === "shift+up") && modal.hidden && sections.hidden) { // the page's own scroll, not ccs's
+      if (k === "shift+down") toEnd(); else toStart();
+      return true;
+    }
+    if (needsList && modal.hidden && sections.hidden && !chord && !boxKeys) {
+      const pages = {" ":1, b:-1, "ctrl+d":.5, "ctrl+u":-.5}[k];
+      if (pages) {
+        body.scrollBy(0, pages * body.clientHeight * .9);
+        return true;
+      }
+    }
+    if (!needsList && (k === "pgup" || k === "pgdown") && modal.hidden && sections.hidden && !chord && !promptPg) {
+      body.scrollBy(0, (k === "pgup" ? -1 : 1) * body.clientHeight * .9);
+      return true;
+    }
+    return false;
   }
 
   // A key as bubbletea names it.
@@ -609,18 +712,15 @@
     if (waiting || openingTabs) { e.preventDefault(); return; }
     const k = keyName(e);
     if (!k) return;
+    if (k === "ctrl+c" && (prefix || chord)) {
+      press(["esc"]);
+      chord = false;
+    }
     if (k === "ctrl+c" && !getSelection().isCollapsed) return;
     if (k === "ctrl+c") { showErr("Ctrl+C would quit ccs: it isn't sent from here"); e.preventDefault(); return; }
     if (k === "esc" && modal.hidden) boxBack = false; // leaving for the list: the box stays left
     e.preventDefault();
-    if ((k === "shift+down" || k === "shift+up") && modal.hidden && sections.hidden) { // the page's own scroll, not ccs's
-      if (k === "shift+down") toEnd(); else toStart();
-      return;
-    }
-    if ((k === "pgup" || k === "pgdown") && modal.hidden && sections.hidden && !chord && !promptPg) {
-      body.scrollBy(0, (k === "pgup" ? -1 : 1) * body.clientHeight * .9);
-      return;
-    }
+    if (scrollKey(k)) return;
     // Text for ccs's box (it has the keys, as after selecting a live
     // session) goes in the page's box, the only one drawn. ? on an empty box
     // is still help, as in ccs.
@@ -662,12 +762,40 @@
     failedSends.set(row, {id, label, text});
     $("failedSends").appendChild(row);
   }
+  // Keep cuts in this page, outside the system clipboard. Use textarea
+  // offsets throughout so a non-BMP character stays whole.
+  let cutText = "";
+  function editBox(k) {
+    if (recovering || openingTabs || form.hidden || !modal.hidden) return;
+    let lo = box.selectionStart, hi = box.selectionEnd, text = "";
+    if (k === "alt+y") {
+      if (!cutText) return;
+      text = cutText;
+    } else {
+      if (lo === hi) {
+        if (k === "ctrl+k") hi = box.value.length;
+        else if (k === "ctrl+u") lo = 0;
+        else lo = box.value.slice(0, lo).replace(/\S+\s*$|^\s+$/u, "").length;
+      }
+      if (lo === hi) return;
+      cutText = box.value.slice(lo, hi);
+    }
+    box.setRangeText(text, lo, hi, "end");
+    box.dispatchEvent(new Event("input"));
+    box.focus();
+  }
+
   // The message box: Enter sends through ccs's own box (a message, !cmd or
   // /cmd as there); Esc leaves it, and ccs's chords and Tab still work.
   box.addEventListener("keydown", (e) => {
-    if (recovering || openingTabs || !modal.hidden) { e.preventDefault(); return; }
+    if (form.hidden || recovering || openingTabs || !modal.hidden) { e.preventDefault(); return; }
     const k = keyName(e);
-    if (chord && k) { e.preventDefault(); press([k], syncDraft()); chord = false; return; }
+    if (chord && k) { e.preventDefault(); press([k === "ctrl+c" ? "esc" : k], syncDraft()); chord = false; return; }
+    if (["ctrl+k", "ctrl+u", "ctrl+w", "alt+backspace", "alt+y"].includes(k)) {
+      e.preventDefault();
+      editBox(k);
+      return;
+    }
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       if (waiting) { lines(bottom, ["Answer the question first · esc to show it"]); return; }
@@ -730,7 +858,7 @@
     if (e.key === "Escape") { e.preventDefault(); box.blur(); press(["esc"], syncDraft()); return; }
     const always = ["ctrl+p", "ctrl+n", "ctrl+z", "ctrl+x", "ctrl+t", "ctrl+o", "ctrl+f", "ctrl+r", "ctrl+l", "ctrl+s", "ctrl+g", "ctrl+y", "ctrl+]", "ctrl+\\", "up", "down"];
     const empty = ["alt+left", "alt+right", "?", "ctrl+b"];
-    if (always.includes(k) || (!box.value && empty.includes(k))) {
+    if ((runOutput && (k === "pgup" || k === "pgdown")) || always.includes(k) || (!box.value && empty.includes(k))) {
       e.preventDefault();
       if (k === "ctrl+x" || k === "ctrl+t") chord = k === "ctrl+t" ? "T" : "X";
       press([k], syncDraft()); // ccs has the text before a key that may move the selection
@@ -979,7 +1107,22 @@
     if (!modal.hidden || e.target.closest("a") || e.target.closest(".fold")) return;
     if (sel && row?.dataset.id === sel) press(["enter"], syncDraft(), sel);
   });
-  bottom.addEventListener("click", () => body.focus());
+  bottom.addEventListener("click", e => {
+    body.focus();
+    if (!heldMouse || chord || recovering) return;
+    e.preventDefault();
+    const mouse = {...cellAt(bottom, e), action:"focus"};
+    post("/key?" + sizes(), {keys:[], mouse, focus, reader}).catch(showErr);
+  });
+  bottom.addEventListener("wheel", e => {
+    if (!heldMouse || chord || recovering || !e.deltaY || e.ctrlKey || e.shiftKey) return;
+    const seen = focus, cell = cellAt(bottom, e), layout = sizes();
+    wheelRows(e, "held:" + seen + ":" + layout + ":" + cell.line + ":" + cell.col, rows => {
+      if (!heldMouse || chord || recovering || seen !== focus || layout !== sizes()) return;
+      const mouse = {...cell, action:"scroll", rows};
+      return post("/key?" + layout, {keys:[], mouse, focus:seen, reader});
+    });
+  }, {passive:false});
   // Clicks the TUI answers, made here the same way: through the key that
   // does the same, so ccs decides as it does for its own click. The summary
   // line (the preview header's first) shows or hides the details (^X F);

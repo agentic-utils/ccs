@@ -25,6 +25,8 @@ read_before: changing Settings → Browser on this Mac, web.go, webansi.go, webm
   - the selection is pinned at the list's top or bottom edge while the wheel has scrolled its own row off, as `listView` pins it (see 3)
   - the conversation is `cachedPreviewNeed` at the page's width in the server's own `previewCache`, built only as far back as the page asks (`blines`), so the rest is never built or held (`webServer.above` adds the guess for it to `BodyFrom`)
   - it is sent as its last `webBodyLines` (2000) lines (see 4), more as the page scrolls near the top (see 5), and left out (`BodySame`) while the stream's page already has that build (`webBodySent`, `bodyGen`)
+  - The body window carries message times from the last stamp at or before its start, and search markers carry their hit numbers. Native scrolling updates the summary and counter locally. On a needs-you session row the page sends list paging keys and scrolls the conversation itself for Space, b, ^D and ^U.
+  - Fold rows carry their step ID. A click posts it to /fold with the selected session and a token for the message and tool counts and open folds. Search always unfolds.
   - why: a long session sent whole (229k lines, 80MB a snapshot) froze the page on every change and keys, Tab among them, seemed lost.
   - (1) `webSnapReq.topCols` across the page for `topRows`, `paneCols` set as `m.paneCols` on the call's copy for the summary line and bottom
     - app.js sends `cols`, `tcols` and `lcols` with `/events` and reconnects whenever they change, window resize or not: a `ResizeObserver` on the conversation and title rows, `remeasure`, `sizes()`
@@ -51,7 +53,7 @@ read_before: changing Settings → Browser on this Mac, web.go, webansi.go, webm
 - links are `<a>`s and the wheel scrolls each pane natively.
 - A double-click sends a separate Enter tagged with the row that was clicked. Only that row with the list active can accept it. A review, question or confirmation still accepts a deliberate keyboard Enter.
 - The page's theme is the system's or the footer button's pick (`data-theme`, localStorage).
-- `webPresses` turns a help entry's key into presses for the page's keys panel; a ^O ^X entry presses ^O alone, as the rest would act on a PR not chosen yet.
+- `webPresses` checks the complete sequence in `actionKeys` before offering a button. A refused key disables the whole sequence. Overview actions stop at ^O so the user sees the PR first. `actionChoices` separates alternatives on a single help line. The textarea keeps its own cut buffer for this browser tab.
 - Every request is under `/p/<token>/` (`strip`), Host-checked (`webLocalHost`), and every POST needs Origin, Sec-Fetch-Site, `X-CCS-CSRF` (`csrfFor`) and JSON (`postRefusal`, `webBody`), rate-limited (`webLimit`).
 - Tests stub `webOpen`
 - `webDefault` is a var for them
@@ -59,7 +61,8 @@ read_before: changing Settings → Browser on this Mac, web.go, webansi.go, webm
 - Browser PR shortcuts check the same action as the terminal, including which PRs are marked or hidden by the filter. Clearing the marks cannot turn a pending batch preview into an immediate single merge.
 - The browser binds R to its own highlighted discussion after layout. A change of thread, resolution or available actions invalidates the shortcut. Moving the terminal cursor alone leaves it valid.
 - The PR reader shares prPaneParts with the terminal. asPage swaps in the browser dimensions and scroll positions during dispatch. The page echoes webFocus from the rendered screen with each key, click and scroll. A change of selected PR, chord, review box or confirmation rejects queued keys for the old view.
-- `promptPg` sends PgUp and PgDn to a held prompt that takes those keys, using the pane width the browser saw. Otherwise the browser scrolls the conversation locally.
+- `promptPg` sends PgUp and PgDn to a held prompt that takes those keys, using the pane width and height the browser saw. A visible local command takes page keys through `runOutput`. While `exclusive` is set, the page hides its textarea and restores focus afterwards.
+- Prompt mouse events use the same /key focus check as keyboard input, with a line and column relative to the bottom pane. `webHeldMouse` uses the terminal preview hit test. `reviewSuffix` binds a review to its browser scroll position and layout. `pageReview` temporarily uses that position and recomputes visibility at the page size, keeping the terminal's scroll and seen flag separate.
 - Needs-you reuses the PR list and webSessionSnap for a session row. webFocus includes the row key and held prompt ID. Sends and images require the focused session pane and matching session.
 - Held menu keys on both the list and Needs You are bound to the visible step, highlighted option, ticks, saved answers and active field. Changing a choice or leaving a note field invalidates queued keys. Typing within the same field can continue before the next redraw.
 - On the ordinary list, capture `webListFocus` at keydown, before waiting for draft writes. Check the session, live PID, active chord, popup and prompt again for each key at dispatch. Plain search edits can follow a changing result while both views are searching. A double-click sends Enter only once the page shows that row selected.

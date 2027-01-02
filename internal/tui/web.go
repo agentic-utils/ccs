@@ -25,10 +25,12 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -474,6 +476,7 @@ type (
 		reply                       chan *webSnap
 	}
 	webKeyMsg struct {
+		mouse    *webHeldEvent
 		activate string          // a double-click is only for opening the selected row
 		ctx      context.Context // acknowledged requests only
 		reader   string
@@ -515,12 +518,14 @@ type webTab struct {
 
 // webSnap holds the terminal drawing for conversion to HTML off the UI goroutine.
 type webSnap struct {
-	focus    string
-	tabs     []webTab
-	listCols int
-	gen      uint64
-	clock    int64
-	top      []string // the shared top line, or a pending chord's keys
+	empty     []string
+	needsList bool
+	focus     string
+	tabs      []webTab
+	listCols  int
+	gen       uint64
+	clock     int64
+	top       []string // the shared top line, or a pending chord's keys
 
 	rows     []webRowSnap
 	sel      string
@@ -530,6 +535,11 @@ type webSnap struct {
 	bottom   []string // the status line, a held question or a ! command's output
 	box      bool     // the message box is there (a live session, nothing hiding it)
 	question string
+
+	heldMouse bool
+	runOutput bool
+	exclusive bool
+
 	promptPg bool   // a held prompt takes the page keys instead of the transcript
 	boxFocus bool   // ccs's box has the keys: typing on the page belongs in the page's box
 	boxName  string // label for a delayed edit or send reply
@@ -566,8 +576,26 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 		return nil
 	}
 	s := &webSnap{boxReturn: m.webBoxReturn, listCols: min(webMaxListCols, sidebarSized(req.topCols, m.sidebarOffset)), gen: m.viewGen, clock: clock, query: m.previewQuery(), keys: m.shortcuts()}
+	if m.back != nil {
+		s.keys = [][2]string{{"enter", "send"}, {"esc", "drop this message"}}
+	} else if m.decs != nil {
+		s.keys = [][2]string{
+			{"^X B", "send this decision back"},
+			{"^X O", "open its link"},
+			{"↑↓ j k", "move through decisions"},
+			{"pgup pgdn", "move a page"},
+			{"tab shift+tab", "change tab"},
+			{"enter", "go to its session"},
+			{"esc", "close decisions"},
+		}
+	} else if m.prScr != nil && !m.prScr.filtering && !m.needsSession() {
+		s.keys = append(s.keys, [2]string{"M", "mark or unmark all ready PRs"})
+		if !m.prScr.pane {
+			s.keys = append(s.keys, [2]string{"m", "mark or unmark this PR"})
+		}
+	}
 	if hidden == "" {
-		s.focus = m.webListFocus()
+		s.focus = m.webListFocus() + m.reviewSuffix(req.paneCols, req.rows)
 		if m.prBatch != nil {
 			m.width, m.height = max(req.topCols, 40), max(req.rows, 12)
 			s.focus = m.webBatchFocus(m.width, m.height)
@@ -592,7 +620,7 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 		s.modal = m.webModal()
 		sc.prPlace, sc.web = sc.web, sc.prPlace
 		// The page has now laid out its rows and restored the two cursors.
-		s.screen.focus = m.webFocus()
+		s.screen.focus = m.webFocus() + m.reviewSuffix(req.paneCols, req.rows)
 		return s
 	}
 	// Drawn at the page's size, not the terminal's: m is this call's copy,
@@ -640,7 +668,13 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 	if hidden != "" {
 		s.modal = []string{"The " + hidden + " screen is open in the terminal, and this page doesn't have it yet.", "Esc returns to sessions. ^G toggles PRs and ^Y toggles needs-you."}
 	}
+	if req.rows > 0 {
+		m.height = req.rows
+	}
 	m.webSessionSnap(s)
+	if len(m.filtered) == 0 {
+		s.empty = m.noMatchLines(max(req.paneCols, 20), max(req.rows, 12))
+	}
 	return s
 }
 
@@ -648,6 +682,8 @@ func (m model) webSessionSnap(s *webSnap) {
 	if len(m.filtered) > 0 && m.cursor < len(m.filtered) {
 		it := m.filtered[m.cursor]
 		conv := it.conv
+		s.needsList = m.needsSession() && !m.prScr.pane && !m.prompting() && !m.resizing && !m.chording() && !m.popupOpen()
+		conv.FoldSteps, conv.OpenSteps = m.foldSteps, maps.Clone(m.openSteps[conv.SessionID])
 		conv.PeerNotes = m.cachedPeerLabels(conv) // as previewInput: the other ends' labels
 		conv.Queue = m.queuedShown(conv)          // and what its queue holds now
 		s.sel, s.conv = conv.SessionID, &conv
@@ -657,8 +693,16 @@ func (m model) webSessionSnap(s *webSnap) {
 		if m.selectedLive() && !m.listOnly() && m.width > 0 {
 			s.question = m.webQuestion()
 			s.promptPg = m.heldPaging()
+			if menu := m.webReview(); menu != nil {
+				top := menu.revTop
+				menu.revTop = menu.webRevTop
+				defer func() { menu.revTop = top }()
+			}
 			s.bottom = m.webBottom()
-			s.box = !m.boxHidden() && !m.hasWebForm()
+			_, _, s.heldMouse = m.heldDrawn()
+			s.runOutput = m.runShown()
+			s.exclusive = m.prompting() || m.runChoice()
+			s.box = !m.boxHidden() && !m.hasWebForm() && !s.exclusive
 			s.boxFocus = s.box && m.chatFocus
 			s.boxName = m.sessionName(conv)
 			s.boxText = m.chatInput.Value()
@@ -670,6 +714,10 @@ func (m model) webSessionSnap(s *webSnap) {
 // the session list and in Needs You. A key sent before one appeared,
 // or before its destination changed, must never answer it.
 func (m model) webCloseFocus(h io.Writer) {
+	if m.runShown() {
+		fmt.Fprintf(h, " run %p %d %t %t %d", m.run, m.run.start.UnixNano(), m.run.running, m.run.asking, m.run.choice)
+	}
+
 	fmt.Fprintf(h, " close %q %q %p %p", m.confirmStop, m.confirmHandover, m.confirmSwitch, m.askTodos)
 	if m.confirmStop != "" || m.confirmHandover != "" {
 		fmt.Fprintf(h, " target %p", m.closeSelection)
@@ -811,7 +859,7 @@ func (m model) webLinkFocus(base string) string {
 }
 
 func (m model) webSearchActive() bool {
-	return !m.chatFocus && !m.prompting() && !m.popupOpen() && !m.chording() && !m.chordOff && !m.resizing && !m.questionWaiting() && !m.tabQuestion() && !m.heldKeysActive()
+	return !m.runChoice() && !m.chatFocus && !m.prompting() && !m.popupOpen() && !m.chording() && !m.chordOff && !m.resizing && !m.questionWaiting() && !m.tabQuestion() && !m.heldKeysActive()
 }
 
 // A double-click is a request to open that list row. Enter on a
@@ -826,20 +874,35 @@ func (m model) webOpenRow(w webKeyMsg) bool {
 	return w.activate == m.selectedSession() && m.webSearchActive()
 }
 
-func (m model) webListMatches(w webKeyMsg) bool {
-	switch w.after {
+// webBeforePrefix rewinds a private model copy for the focus comparison.
+// The real model still needs its prefix when Update receives the key.
+func (m *model) webBeforePrefix(after string) bool {
+	switch after {
 	case "":
 	case "ctrl+x":
-		if !m.chordX {
+		if m.decs != nil && m.decs.chord {
+			// Compare the pre-prefix frame without consuming the real chord.
+			copyDecs := *m.decs
+			copyDecs.chord = false
+			m.decs = &copyDecs
+		} else if m.chordX {
+			m.chordX = false
+		} else {
 			return false
 		}
-		m.chordX = false
 	case "ctrl+t":
 		if !m.chordT {
 			return false
 		}
 		m.chordT = false
 	default:
+		return false
+	}
+	return true
+}
+
+func (m model) webListMatches(w webKeyMsg) bool {
+	if !m.webBeforePrefix(w.after) {
 		return false
 	}
 	now := m.webListFocus()
@@ -888,6 +951,7 @@ func (m model) webQuestion() string {
 	h := sha256.New()
 	fmt.Fprintf(h, "%d %d %d %t %t %t %#v %#v %#v", menu.step, menu.cursor, menu.editing,
 		menu.readAt != 0, menu.revSeen, menu.sent, menu.picks, menu.other, menu.notes)
+	fmt.Fprintf(h, " %d", menu.shownAt.UnixNano())
 	return fmt.Sprintf("%s:%x", focus, h.Sum(nil)[:16])
 }
 
@@ -1014,6 +1078,15 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 		m.selectSession(msg.id)
 		m.markUserPick() // auto-select doesn't move off what was just clicked
 		return m, nil, true
+	case webStepMsg:
+		if msg.id == m.selectedSession() && msg.id != "" && m.foldSteps && m.previewQuery() == "" && !m.screenCovers() && !m.popupOpen() && !m.chording() {
+			c := m.filtered[m.cursor].conv
+			c.FoldSteps, c.OpenSteps = true, m.openSteps[msg.id]
+			if msg.steps == webSteps(c) && msg.step >= 0 && msg.step < len(c.Messages)+len(c.Tools) {
+				m.toggleStepFold(msg.step)
+			}
+		}
+		return m, nil, true
 	case webFoldMsg:
 		if hidden != "" {
 			return m, nil, true
@@ -1123,7 +1196,7 @@ func webGaveUp(ctx context.Context) bool { return ctx != nil && ctx.Err() != nil
 // A delayed request from a different tab can arrive after the user has
 // moved on. Only an explicit selection may switch the active draft.
 func (m *model) webBoxRefusal(id string) string {
-	if m.prScr != nil && (!m.needsSession() || id != m.selectedSession()) || !m.takesImages() {
+	if m.runChoice() || m.prScr != nil && (!m.needsSession() || id != m.selectedSession()) || !m.takesImages() {
 		return webBusyNote
 	}
 	if m.selectedSession() != id {
@@ -1223,8 +1296,18 @@ func (s *webServer) stream(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+type webStamp struct {
+	At   int    `json:"at"`
+	When string `json:"when"`
+}
+
 // webPage is a snapshot as the page reads it: HTML for every drawn line.
 type webPage struct {
+	Stamps    []webStamp `json:"stamps,omitempty"`
+	NeedsList bool       `json:"needsList,omitempty"`
+	Steps     string     `json:"steps,omitempty"`
+	HitCount  int        `json:"hitCount,omitempty"`
+
 	Focus    string   `json:"focus"`
 	Tabs     []webTab `json:"tabs,omitempty"`
 	ListCols int      `json:"listCols"`
@@ -1247,6 +1330,10 @@ type webPage struct {
 	Pins     []webPin  `json:"pins,omitempty"` // the user messages' first lines, to pin as the terminal does
 	Modal    []string  `json:"modal"`
 	Keys     []webKeyH `json:"keys"`
+
+	HeldMouse bool `json:"heldMouse,omitempty"`
+	RunOutput bool `json:"runOutput,omitempty"`
+	Exclusive bool `json:"exclusive,omitempty"`
 
 	Screen *webScreenJ `json:"screen,omitempty"` // the PR screen, while it's open: the page draws it in the conversation's place
 
@@ -1323,8 +1410,16 @@ func (s *webServer) page(snap *webSnap, cols, bodyLines int, sent *webBodySent) 
 		p.BodySame = !snap.screen.session // the conversation under it stays as the page has it
 	}
 	p.Head = ansiLines(snap.head)
+	p.NeedsList = snap.needsList
+	p.Body = ansiLines(snap.empty)
 	if snap.conv != nil {
+		if snap.conv.FoldSteps && snap.query == "" {
+			p.Steps = webSteps(*snap.conv)
+		}
 		s.prevMu.Lock()
+		if s.prev == nil {
+			s.prev = &previewCache{}
+		}
 		// Built only as far back as the page asks (one line more, so a
 		// conversation with more before says so): a page that scrolls back
 		// asks for more, and the rest is never built or held.
@@ -1343,9 +1438,10 @@ func (s *webServer) page(snap *webSnap, cols, bodyLines int, sent *webBodySent) 
 					i = len(hits) - 1
 				}
 				p.Hit = hits[i] + 1
+				p.HitCount = len(hits)
 				// previewHeader leaves its last row for the hit counter.
 				if len(p.Head) > 0 {
-					p.Head[len(p.Head)-1] += fmt.Sprintf("  hit %d/%d · ^] next ^\\ prev", i+1, len(hits))
+					p.Head[len(p.Head)-1] += fmt.Sprintf("  <span data-counter>hit %d/%d</span> · ^] next ^\\ prev", i+1, len(hits))
 				}
 			}
 		}
@@ -1354,6 +1450,11 @@ func (s *webServer) page(snap *webSnap, cols, bodyLines int, sent *webBodySent) 
 			p.BodySame = true
 		} else {
 			p.Body, p.BodyFrom, p.Pins = s.window(bodyLines)
+			st := s.prev.stamps
+			start := sort.Search(len(st), func(i int) bool { return st[i].line > p.BodyFrom })
+			for _, v := range st[max(0, start-1):] {
+				p.Stamps = append(p.Stamps, webStamp{v.line - p.BodyFrom, humanWhen(v.when, "Mon 2 Jan 15:04")})
+			}
 			p.BodyFrom += s.above
 			if sent != nil {
 				sent.gen, sent.lines, sent.ok = s.bodyGen, bodyLines, true
@@ -1367,9 +1468,16 @@ func (s *webServer) page(snap *webSnap, cols, bodyLines int, sent *webBodySent) 
 	}
 	p.Bottom = ansiLines(snap.bottom)
 	p.PromptPg = snap.promptPg
+	p.HeldMouse, p.RunOutput, p.Exclusive = snap.heldMouse, snap.runOutput, snap.exclusive
 	p.Modal = ansiLines(snap.modal)
 	for _, k := range snap.keys {
-		p.Keys = append(p.Keys, webKeyH{Key: k[0], What: k[1], Press: webPresses(k[0])})
+		labels := actionChoices[k[0]]
+		if labels == nil {
+			labels = []string{k[0]}
+		}
+		for _, label := range labels {
+			p.Keys = append(p.Keys, webKeyH{Key: label, What: k[1], Press: webPresses(label)})
+		}
 	}
 	return p
 }
@@ -1383,8 +1491,11 @@ func (s *webServer) window(n int) ([]string, int, []webPin) {
 	for i := from; i < len(s.raw); i++ {
 		if s.html[i] == "" && s.raw[i] != "" {
 			s.html[i] = ansiHTML(s.raw[i])
+			if id, ok := foldIn(s.raw[i]); ok && s.bodyKey.fold != 0 && s.bodyKey.query == "" {
+				s.html[i] = fmt.Sprintf(`<span data-step="%d">%s</span>`, id, s.html[i])
+			}
 			if s.bodyKey.query != "" && strings.HasPrefix(skipLeadingANSI(s.raw[i]), "▶") {
-				s.html[i] = strings.Replace(s.html[i], "▶", fmt.Sprintf(`<span data-hit="%d">▶</span>`, i+1), 1)
+				s.html[i] = strings.Replace(s.html[i], "▶", fmt.Sprintf(`<span data-hit="%d" data-index="%d">▶</span>`, i+1, sort.SearchInts(s.prev.hits, i)+1), 1)
 			}
 		}
 	}
@@ -1408,56 +1519,19 @@ func ansiLines(ls []string) []string {
 	return out
 }
 
-// webPresses is the key presses a help entry's key stands for, when it is
-// one clear sequence a click can send: "^X P" is ctrl+x then p, "^T V W"
-// ctrl+t, v, w, "^F" ctrl+f, "enter", "esc", "tab". Alternatives ("↑↓ ^P/N",
-// "pgup/dn") and keys that take text ("!cmd") get none.
-func webPresses(k string) []string {
-	switch k {
-	case keyEnter, keyEsc, keyTab:
-		return []string{k}
-	case keyBackTab:
-		return []string{"shift+tab"}
-	case "?":
-		return []string{"?"}
+// Validate the entire action before offering even its first key.
+func webPresses(label string) []string {
+	keys := actionKeys[label]
+	if len(keys) > 1 && keys[0] == "ctrl+o" {
+		return actionKeys["^O"]
 	}
-	if strings.HasPrefix(k, popPRs) { // ^O only: the rest would act on a PR not chosen yet (palettePRs)
-		return []string{"ctrl+o"}
-	}
-	f := strings.Fields(k)
-	if len(f) == 0 || strings.ContainsAny(k, "/↑↓←→") {
-		return nil
-	}
-	var out []string
-	for i, w := range f {
-		switch {
-		case len(w) == 2 && w[0] == '^':
-			out = append(out, "ctrl+"+strings.ToLower(w[1:]))
-		case i > 0 && len(w) == 1 && out != nil:
-			out = append(out, strings.ToLower(w))
-		default:
+	for _, name := range keys {
+		if _, err := parseWebKey(name); err != nil {
 			return nil
 		}
 	}
-	return out
+	return keys
 }
-
-// webKeyNames maps bubbletea's names for keys ("ctrl+x", "enter",
-// "shift+tab", "pgup") to their types.
-var webKeyNames = func() map[string]tea.KeyType {
-	out := map[string]tea.KeyType{}
-	for t := tea.KeyType(-200); t <= 127; t++ {
-		if t == tea.KeyRunes {
-			continue
-		}
-		if n := (tea.Key{Type: t}).String(); n != "" {
-			if _, dup := out[n]; !dup {
-				out[n] = t
-			}
-		}
-	}
-	return out
-}()
 
 // webRefusedKeys can't come from the page: ctrl+c quits the ccs serving it.
 // ctrl+z is allowed: bubbletea holds the terminal raw, so ctrl+z is only ever
@@ -1471,27 +1545,10 @@ func parseWebKey(s string) (tea.KeyMsg, error) {
 	if webRefusedKeys[s] {
 		return tea.KeyMsg{}, fmt.Errorf("%s isn't sent from the web page: it would stop ccs", s)
 	}
-	alt := false
-	rest := s
-	if r, ok := strings.CutPrefix(s, "alt+"); ok && r != "" {
-		alt, rest = true, r
-	}
-	if webRefusedKeys[rest] {
+	if rest, ok := strings.CutPrefix(s, "alt+"); ok && webRefusedKeys[rest] {
 		return tea.KeyMsg{}, fmt.Errorf("%s isn't sent from the web page: it would stop ccs", s)
 	}
-	if rest == " " || rest == "space" {
-		return tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}, Alt: alt}, nil
-	}
-	if t, ok := webKeyNames[rest]; ok {
-		return tea.KeyMsg{Type: t, Alt: alt}, nil
-	}
-	if utf8.RuneCountInString(rest) == 1 {
-		r, _ := utf8.DecodeRuneInString(rest)
-		if r >= 0x20 && r != 0x7f {
-			return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}, Alt: alt}, nil
-		}
-	}
-	return tea.KeyMsg{}, fmt.Errorf("unknown key %q", s)
+	return parseKeyName(s)
 }
 
 func webBody(r *http.Request, v any) error {
@@ -1503,17 +1560,22 @@ func webBody(r *http.Request, v any) error {
 
 func (s *webServer) postKey(w http.ResponseWriter, r *http.Request) {
 	var b struct {
+		Mouse *webHeldEvent `json:"mouse"`
+
 		Keys     []string `json:"keys"`
 		Focus    string   `json:"focus"`
 		After    string   `json:"after"`
 		Reader   string   `json:"reader"`
 		Activate string   `json:"activate"`
 	}
-	if err := webBody(r, &b); err != nil || len(b.Reader) > 32 || len(b.Keys) == 0 || len(b.Keys) > 8 {
+	if err := webBody(r, &b); err != nil || len(b.Reader) > 32 || (len(b.Keys) == 0) != (b.Mouse != nil) || len(b.Keys) > 8 {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
 	msgs := make([]tea.KeyMsg, 0, len(b.Keys))
+	if b.Mouse != nil {
+		msgs = append(msgs, tea.KeyMsg{})
+	}
 	for _, k := range b.Keys {
 		km, err := parseWebKey(k)
 		if err != nil {
@@ -1529,7 +1591,7 @@ func (s *webServer) postKey(w http.ResponseWriter, r *http.Request) {
 	}
 	size := webSizeOf(r.URL.Query())
 	for _, km := range msgs {
-		msg := webKeyMsg{key: km, size: size, focus: b.Focus, after: b.After, reader: b.Reader, activate: b.Activate}
+		msg := webKeyMsg{mouse: b.Mouse, key: km, size: size, focus: b.Focus, after: b.After, reader: b.Reader, activate: b.Activate}
 		if b.Reader == "" {
 			// Legacy pages do not await a reply, but still need the focus guard.
 			msg.reader = "legacy"
@@ -1618,9 +1680,20 @@ func (s *webServer) postDraft(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(text)
 }
 
+type webStepMsg struct {
+	id, steps string
+	step      int
+}
+
+func webSteps(c transcript.Conversation) string {
+	return fmt.Sprintf("%d-%d-%x", len(c.Messages), len(c.Tools), foldSum(c))
+}
+
 func (s *webServer) postFold(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		ID string `json:"id"`
+		Step  *int
+		Steps string
+		ID    string `json:"id"`
 	}
 	if err := webBody(r, &b); err != nil || b.ID == "" {
 		http.Error(w, "bad request", http.StatusBadRequest)
@@ -1631,7 +1704,11 @@ func (s *webServer) postFold(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "ccs isn't running", http.StatusServiceUnavailable)
 		return
 	}
-	send(webFoldMsg{id: b.ID})
+	if b.Step != nil {
+		send(webStepMsg{b.ID, b.Steps, *b.Step})
+	} else {
+		send(webFoldMsg{id: b.ID})
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

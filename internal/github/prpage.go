@@ -474,6 +474,7 @@ func prunePRPages(now time.Time) {
 // from), how (added, removed, modified, renamed...), its line counts and
 // its patch, empty when GitHub gives none (a binary file, or one too large).
 type PRFile struct {
+	reviewID  string
 	Path      string `json:"path"`
 	Previous  string `json:"previous,omitempty"`
 	Status    string `json:"status"`
@@ -491,6 +492,7 @@ func FetchPRFiles(u string) ([]PRFile, error) {
 		return nil, fmt.Errorf("%s: not a PR address", u)
 	}
 	type fileJSON struct {
+		SHA              string `json:"sha"`
 		Filename         string `json:"filename"`
 		PreviousFilename string `json:"previous_filename"`
 		Status           string `json:"status"`
@@ -505,6 +507,7 @@ func FetchPRFiles(u string) ([]PRFile, error) {
 	out := make([]PRFile, 0, len(raw))
 	for _, f := range raw {
 		out = append(out, PRFile{
+			reviewID:  patchID(f.Status, f.PreviousFilename, f.Patch, f.SHA),
 			Path:      transcript.CleanText(f.Filename),
 			Previous:  transcript.CleanText(f.PreviousFilename),
 			Status:    transcript.CleanText(f.Status),

@@ -107,6 +107,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
 ## Focused panes
 
 - A focused pane is like a popup: it owns the keyboard and takes single keys of its own.
+- In a PR diff, `v` toggles the current file’s local review mark and `V` toggles the remaining files filter, in the terminal and browser.
 - ^G, ^Y on a PR and ^O’s PRs tab share `prScreenKey`. / filters, o opens GitHub, f cycles through conversation, description, diff and actions, Enter or → enters the pane and ← returns. Tab and Shift+Tab change tabs in ^O and flip views on PRs elsewhere. ^O narrows ^G to the selected session and ^Y to the PR owner.
 - The needs-you screen (^Y) is the same screen: on a PR's row every key is the PR screen's; on a session's, ↑↓ j k ^P ^N / g G move, b ^D ^U read its conversation, and Enter or → gives its question or message box the keys.
 - keys that read the right pane without moving the list (b, ^D, ^U, n, p, ], [, t, d, Tab) work whether the list or the pane has the keys (Space pages only in the pane: on the list it marks, as in ^O), as do m and M, which mark PRs to merge together, and a, x and c, which review the PR as the user on GitHub from a box Enter sends.

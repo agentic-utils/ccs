@@ -67,6 +67,7 @@ const diffMaxLines = 4000
 
 // prScreen is the PR screen's state while it is open.
 type prScreen struct {
+	remaining    bool
 	actions      *actionView
 	jobs         *jobMenu
 	typing       webTyping
@@ -119,6 +120,7 @@ func (sc *prScreen) diffTop() {
 // prDiffCache is the diff stream drawn for one key: its lines and where
 // each hunk and each file starts.
 type prDiffCache struct {
+	source       []int // indices of visible files, excluding threads on removed paths
 	key          string
 	url          string // the PR, "" until its files have been read
 	lines        []string
@@ -144,11 +146,14 @@ type prPageState struct {
 
 // prFilesState is a PR's files as read this run.
 type prFilesState struct {
-	files []github.PRFile
-	err   string
-	busy  bool
-	head  string // the page's head they were read at
-	at    time.Time
+	marks       github.FileReviews
+	markVersion uint64
+	marking     bool
+	files       []github.PRFile
+	err         string
+	busy        bool
+	head        string // the page's head they were read at
+	at          time.Time
 }
 
 // prPageMsg is a page read, or why it couldn't be.
@@ -160,6 +165,7 @@ type prPageMsg struct {
 
 // prFilesMsg is a PR's files read, or why they couldn't be.
 type prFilesMsg struct {
+	marks github.FileReviews
 	url   string
 	head  string // captured when the read started
 	files []github.PRFile
@@ -243,6 +249,7 @@ func (m *model) setPRRow(u string) {
 	}
 	sc.jobs = nil
 	sc.actions = nil
+	sc.remaining = false
 	sc.sel = u
 	m.sel = previewSel{}
 	sc.threadFlips = nil
@@ -524,7 +531,8 @@ func (m *model) filesCmd(u string, force bool) tea.Cmd {
 	st.busy = true
 	return func() tea.Msg {
 		fs, err := fetchPRFiles(u)
-		return prFilesMsg{url: u, head: head, files: fs, err: err}
+		marks, _ := github.LoadFileReviews()
+		return prFilesMsg{marks: marks, url: u, head: head, files: fs, err: err}
 	}
 }
 
@@ -622,6 +630,9 @@ func (m *model) applyPRFiles(msg prFilesMsg) tea.Cmd {
 		st.err = transcript.Truncate(strings.TrimSpace(transcript.CleanText(msg.err.Error())), 160)
 		return nil
 	}
+	st.marks = msg.marks
+	st.markVersion++
+	st.marking = false
 	st.err, st.files, st.at = "", msg.files, time.Now()
 	m.finishThreadJumps()
 	return nil
@@ -846,6 +857,9 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // can be read without leaving the list. Space is only the pane's: on the list
 // it marks. ok is false for any other key.
 func (m *model) prEitherKey(k string) (tea.Cmd, bool) {
+	if m.showingDiff() && m.prScr.sel != "" && (k == "v" || k == "V") {
+		return m.reviewFile(k), true
+	}
 	sc := m.prScr
 	switch k {
 	case "tab", "shift+tab", "f":
@@ -1383,6 +1397,9 @@ func (m model) prScreenHints() string {
 		pairs = append(pairs, decisions...)
 		pairs = append(pairs, "d", "description or back", "c", "comment", keyEsc, "back")
 	}
+	if m.showingDiff() && !sc.filtering && !m.needsSession() && sc.sel != "" {
+		pairs = append([]string{"v", "reviewed", "V", map[bool]string{true: "all files", false: "remaining"}[sc.remaining]}, pairs...)
+	}
 	if !sc.filtering {
 		pairs = slices.Insert(pairs, len(pairs)-2, "^T C", "settings")
 	}
@@ -1573,7 +1590,10 @@ func prFileStatus(s string) (string, string) {
 func (m model) diffHeading() string {
 	sc := m.prScr
 	s := ""
-	if m.prPaneWidth() >= prHeadingWide { // the list beside it names it too
+	if sc.remaining {
+		s = "remaining · "
+	}
+	if !sc.remaining && m.prPaneWidth() >= prHeadingWide { // the list beside it names it too
 		s = "\033[1m" + prAddress(sc.sel) + "\033[0m "
 	}
 	st := m.prFiles[sc.sel]
@@ -1586,23 +1606,24 @@ func (m model) diffHeading() string {
 	if st.at.IsZero() {
 		return s
 	}
+	m.diffLines(m.prPaneWidth())
+	c := sc.diffCache
 	add, del := 0, 0
-	for _, f := range st.files {
+	for _, index := range c.source {
+		f := st.files[index]
 		add += f.Additions
 		del += f.Deletions
 	}
-	totals := fmt.Sprintf("\033[90m%d files\033[0m \033[32m+%d\033[0m \033[31m−%d\033[0m", len(st.files), add, del)
+	totals := fmt.Sprintf("\033[90m%d files\033[0m \033[32m+%d\033[0m \033[31m−%d\033[0m", len(c.source), add, del)
 	if threads := m.threadsHeading(); threads == "" || m.prPaneWidth() >= 60 {
 		s += totals + threads
 	} else { // no room for both
 		s += strings.Replace(threads, "· ", "", 1)
 	}
-	m.diffLines(m.prPaneWidth())
-	c := sc.diffCache
 	at := sc.diffPosition()
 	if f := stopIndex(c.files, at); f >= 0 {
-		if f < len(st.files) {
-			s += fmt.Sprintf(" \033[90m· file %d/%d\033[0m", f+1, len(st.files))
+		if f < len(c.source) {
+			s += fmt.Sprintf(" \033[90m· file %d/%d\033[0m", f+1, len(c.source))
 		}
 		s += " \033[1m" + c.names[f] + "\033[0m"
 	}
@@ -1911,6 +1932,10 @@ func (m model) prScreenShortcuts() [][2]string {
 			add("space b", "a page down / up")
 		}
 		add("^D ^U", "half a page down / up")
+		if m.showingDiff() {
+			add("v", "mark or unmark the current file as reviewed locally")
+			add("V", "show remaining files or all files")
+		}
 		add("n p", "the next / previous file in the diff (from the conversation, opens the diff)")
 		add("] [", "the next / previous hunk")
 		add("} {", "the next / previous unresolved review thread in the diff")

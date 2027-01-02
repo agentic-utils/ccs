@@ -319,6 +319,7 @@ Key bindings:
                   Opens on the tab last used. On PRs, / filters,
                   Enter or → enters the pane, ← returns, f cycles
                   conversation, description, diff and actions, d toggles description, and o opens GitHub.
+                  In a diff, v toggles a local review mark and V toggles remaining files.
                   On a PR row, Ctrl+X then M merges
                   (a merge commit when ready, auto-merge while checks run, and
                   when branch protection holds it, asks y/n in red to merge
@@ -446,6 +447,7 @@ Key bindings:
                   every ready one); Enter or → gives the right pane the keys (↑↓
                   scroll, Space/b a page, ^P/^N the previous/next PR, r reads it
                   from GitHub again), Esc gives them back, then closes.
+                  In a diff, v toggles a local review mark and V toggles remaining files.
                   a approves it, x requests changes, c comments (on the
                   line under the diff's cursor while the diff has the keys,
                   else on the PR), as you on GitHub: a box opens, Enter sends

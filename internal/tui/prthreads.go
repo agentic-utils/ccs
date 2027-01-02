@@ -416,7 +416,10 @@ func (m model) diffLines(width int) ([]string, []int, []int) {
 		page = ps.page
 	}
 	place := fmt.Sprint(sc.sel, width, st.at.UnixNano(), len(st.files))
-	key := fmt.Sprint(place, page.Fetched.UnixNano(), page.URL, sc.showResolved, sc.flipped())
+	if sc.remaining {
+		place += fmt.Sprint("/remaining/", st.markVersion)
+	}
+	key := fmt.Sprint(place, "/", st.markVersion, "/", page.Fetched.UnixNano(), page.URL, sc.showResolved, sc.flipped())
 	old := sc.diffCache
 	if old.key == key {
 		return old.lines, old.hunks, old.files
@@ -441,15 +444,33 @@ func (m model) diffLines(width int) ([]string, []int, []int) {
 		c.files, c.names = append(c.files, len(b.lines)), append(c.names, name)
 		b.add(header)
 	}
-	for _, f := range st.files {
+	for index, f := range st.files {
 		threads := byPath[f.Path]
 		if f.Previous != "" && f.Previous != f.Path { // written before the rename
 			threads = append(threads, byPath[f.Previous]...)
 			delete(byPath, f.Previous)
 		}
 		delete(byPath, f.Path)
-		start(f.Path, fileHeader(f, unresolved(threads), width-1))
+		label := ""
+		if mark := st.marks[github.ReviewKey(sc.sel, f.Path)]; mark.Patch != "" {
+			if mark.Patch == f.ReviewID() {
+				if sc.remaining {
+					continue
+				}
+				label = " ✓ reviewed"
+			} else {
+				label = " changed"
+			}
+		}
+		c.source = append(c.source, index)
+		start(f.Path, fileHeader(f, unresolved(threads), width-1, label))
 		b.file(f, threads)
+	}
+	if sc.remaining {
+		paths = nil
+		if len(b.lines) == 0 {
+			b.add(" All files reviewed · V shows all files")
+		}
 	}
 	for _, p := range paths { // files the diff no longer has
 		if threads := byPath[p]; len(threads) > 0 {
@@ -519,13 +540,13 @@ func unresolved(threads []github.PRThread) int {
 // fileHeader is a file's row in the diff stream: its status letter, its
 // path (and the one it was renamed from), its counts, its unresolved
 // threads, then a rule.
-func fileHeader(f github.PRFile, open, width int) string {
+func fileHeader(f github.PRFile, open, width int, label string) string {
 	letter, colour := prFileStatus(f.Status)
 	name := f.Path
 	if f.Previous != "" && f.Previous != f.Path {
 		name = f.Previous + " → " + f.Path
 	}
-	return ruledHeader(colour+"\033[1m"+letter, name, fmt.Sprintf("\033[32m+%d\033[0m \033[31m−%d\033[0m", f.Additions, f.Deletions), open, width)
+	return ruledHeader(colour+"\033[1m"+letter+label, name, fmt.Sprintf("\033[32m+%d\033[0m \033[31m−%d\033[0m", f.Additions, f.Deletions), open, width)
 }
 
 // goneHeader is fileHeader for a file only its threads are left of.

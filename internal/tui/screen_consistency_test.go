@@ -108,6 +108,9 @@ func TestScreenConsistency(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if !strings.Contains(string(b), fmt.Sprintf("The right pane has %d tabs", len(prViews))) {
+			t.Error("guide does not match PR view count")
+		}
 		for _, bad := range []string{"stops at `Ctrl+O`", "Ctrl+X Esc` interrupts", "tab needs you", "held question's menu clears", "thread in the conversation, description", "`Tab` for its diff", "auto-focus, auto-update) sit"} {
 			if strings.Contains(string(b), bad) {
 				t.Error(bad)

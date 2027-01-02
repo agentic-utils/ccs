@@ -946,6 +946,19 @@ test("held wheel batches by distance, waits for replies and drops stale movement
   assert.equal(p.requests[2].body.focus, "second");
 });
 
+test("shell warning follows Go whitespace immediately", () => {
+  const p = page();
+  p.show("A", "");
+  let bash;
+  p.box.classList.toggle = (name, on) => { if (name === "bash") bash = on; };
+  for (const space of ["  ", "\n\t", "\u0085", "\u2003"]) {
+    p.edit(space + "!echo");
+    assert.equal(bash, true);
+    p.edit(space + "!!echo");
+    assert.equal(bash, false);
+  }
+});
+
 test("popup wheel batches distance, waits for replies and drops stale motion", async () => {
   const p = page();
   const show = popupToken => p.show("A", "", false, {modal:["help"], popupToken});

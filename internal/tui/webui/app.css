@@ -91,6 +91,8 @@ section#pane { flex: 1; min-width: 0; display: flex; flex-direction: column; pos
 #boxform { flex: none; padding: 6px 8px; border-top: 1px solid var(--line); }
 #box { width: 100%; resize: vertical; font: inherit; color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
 #box:focus { outline: 2px solid var(--accent); }
+#shellWarning { display: none; }
+#box.bash + #shellWarning { display: block; font-weight: bold; }
 #box.bash { border-color: #fd5db1; }
 @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) #box.bash { border-color: #ff0087; } }
 :root[data-theme="light"] #box.bash { border-color: #ff0087; }

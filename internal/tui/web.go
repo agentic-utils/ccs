@@ -220,6 +220,7 @@ func webStart(addr, token string) (*webServer, error) {
 		if practice != "" {
 			return nil, err
 		}
+		token = "" // The old address may now receive reconnects with the old token.
 		if ln, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
 			return nil, err
 		}
@@ -415,6 +416,9 @@ func webLocalHost(host string) bool {
 
 // postRefusal is why a POST isn't this page's own, or "".
 func (s *webServer) postRefusal(r *http.Request) string {
+	if s.bye.Load() {
+		return "web UI off"
+	}
 	if r.Header.Get("Origin") != "http://"+r.Host {
 		return "cross-site request (origin)"
 	}

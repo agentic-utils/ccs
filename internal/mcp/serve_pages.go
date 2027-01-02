@@ -228,7 +228,7 @@ label.field{display:block;margin:14px 0 6px;font-weight:600}
 <button class="btn quiet">Restart</button></form>
 <form method="post" action="{{$base}}/act">{{template "csrf" $csrf}}
 <input type="hidden" name="action" value="close"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="name" value="{{.Name}}">
-{{if not .Codex}}<label class="check"><input type="checkbox" name="graceful" checked> Let it wrap up first</label>{{end}}
+{{if not .Codex}}<label class="check"><input type="checkbox" name="graceful" checked> Let it wrap up first</label><p>Open todos prevent an immediate stop.</p>{{end}}
 <button class="btn danger">Close</button></form>
 </details>
 {{end}}{{end}}

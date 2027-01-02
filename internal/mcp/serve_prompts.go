@@ -22,6 +22,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
@@ -198,6 +199,26 @@ type askInput struct {
 	} `json:"questions"`
 }
 
+// Both permission pages use the original command. A summary loses shell whitespace.
+func permissionText(req hookRequest) string {
+	var in struct {
+		Command string `json:"command"`
+	}
+	if req.ToolName != "Bash" || json.Unmarshal(req.ToolInput, &in) != nil || in.Command == "" {
+		return transcript.CleanText(transcript.ToolSummary(req.ToolInput))
+	}
+	var b strings.Builder
+	for _, r := range in.Command {
+		if r == '\n' || r == '\t' || unicode.IsPrint(r) {
+			b.WriteRune(r)
+		} else {
+			q := strconv.QuoteRune(r)
+			b.WriteString(q[1 : len(q)-1])
+		}
+	}
+	return b.String()
+}
+
 func (s *server) promptViews(session string, names map[string]string) []promptView {
 	var out []promptView
 	for _, p := range s.prompts.list(session) {
@@ -221,7 +242,7 @@ func (s *server) promptViews(session string, names map[string]string) []promptVi
 				v.Questions = append(v.Questions, qv)
 			}
 		} else {
-			v.Summary = transcript.CleanText(transcript.ToolSummary(p.req.ToolInput))
+			v.Summary = permissionText(p.req)
 			v.Options = permOptions(p.req)
 			var pretty any
 			if json.Unmarshal(p.req.ToolInput, &pretty) == nil {
@@ -264,7 +285,7 @@ func promptDecision(p *heldPrompt, choice string, answers map[string][]string, o
 		if p.req.ToolName == "AskUserQuestion" {
 			return hookReply{}, "", errors.New("a question is answered by choosing its options")
 		}
-		return hookReply{Behavior: "allow"}, fmt.Sprintf("Allow %s: %s", p.req.ToolName, transcript.ToolSummary(p.req.ToolInput)), nil
+		return hookReply{Behavior: "allow"}, fmt.Sprintf("Allow %s: %s", p.req.ToolName, permissionText(p.req)), nil
 	case "answer":
 		if p.req.ToolName != "AskUserQuestion" {
 			return hookReply{}, "", errors.New("only a question is answered with options")
@@ -312,7 +333,7 @@ func promptDecision(p *heldPrompt, choice string, answers map[string][]string, o
 	}
 	if n := alwaysIndex(choice); n > 0 {
 		if _, label, ok := suggestionFor(p.req, n); ok {
-			return hookReply{Behavior: "allow", Permission: n}, fmt.Sprintf("%s: %s", label, transcript.ToolSummary(p.req.ToolInput)), nil
+			return hookReply{Behavior: "allow", Permission: n}, fmt.Sprintf("%s: %s", label, permissionText(p.req)), nil
 		}
 		return hookReply{}, "", errors.New("that \"don't ask again\" choice isn't one this prompt offers")
 	}

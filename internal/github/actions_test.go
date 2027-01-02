@@ -1,6 +1,7 @@
 package github
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -26,7 +27,7 @@ func TestActionsForHead(t *testing.T) {
 		t.Fatal(p)
 		return nil, nil
 	}
-	jobs, err := ActionJobs("https://github.com/o/r/pull/1", head)
+	jobs, err := ActionJobs(context.Background(), "https://github.com/o/r/pull/1", head)
 	if err != nil || len(jobs) != 4 || jobs[0].Name != "external" || jobs[0].ID != 0 || jobs[1].Workflow != "CI" || jobs[2].URL != "" || jobs[3].ID != 11 {
 		t.Fatal(jobs, err)
 	}
@@ -46,7 +47,7 @@ func TestActionLog(t *testing.T) {
 	} {
 		RunGH = func(...string) ([]byte, error) { return []byte(tc.meta), nil }
 		fetched := false
-		_, log, err := readJob(pr, 17, func(args ...string) ([]byte, error) {
+		_, log, err := readJob(context.Background(), pr, 17, func(args ...string) ([]byte, error) {
 			fetched = true
 			if !strings.Contains(strings.Join(args, " "), "Range: bytes=-2097152") {
 				t.Fatal(args)

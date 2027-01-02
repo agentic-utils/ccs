@@ -258,6 +258,9 @@ func (m model) webKeyMatches(msg webKeyMsg) bool {
 		if m.paletteOpen {
 			return webPaletteEdit(msg, current)
 		}
+		if m.actionsVisible() && (msg.key.String() == "enter" || msg.key.String() == "o") {
+			return false
+		}
 		if !sameWebReader(msg.focus, current) || msg.key.String() == "c" || msg.key.String() == "R" {
 			return msg.after == "" && m.webContinues(msg, current)
 		}
@@ -365,7 +368,7 @@ func (m model) webFocus() string {
 	}
 	fmt.Fprintf(h, "%q %t %t %s %t %t %t %t %t", sc.sel, sc.pane, sc.filtering, m.prView(), m.chordX, m.chordT, m.resizing, m.popupOpen(), m.needs != nil)
 	if a := sc.actions; m.actionsVisible() && a != nil {
-		fmt.Fprintf(h, " actions %p %d %d %d", a, a.id, a.layout, sc.web.actionCur)
+		fmt.Fprintf(h, " actions %p %d %d", a, a.id, a.layout)
 	}
 	fmt.Fprintf(h, " editor %p %d", sc, sc.editRev)
 	if jobs := sc.jobs; jobs != nil {
@@ -415,7 +418,9 @@ func (m model) webFocus() string {
 	if m.webPRReader() && !m.needsSession() {
 		// Cursor and rows here belong to the browser, independently of
 		// where the terminal is reading. A wrapped line has one target.
-		if c := sc.web.diffCache; m.showingDiff() && sc.pane && c != nil {
+		if m.actionsVisible() {
+			fmt.Fprintf(h, " action row %d", sc.web.actionCur)
+		} else if c := sc.web.diffCache; m.showingDiff() && sc.pane && c != nil {
 			fmt.Fprintf(h, " code %#v", c.targets[sc.web.diffCur])
 		} else if c := sc.web.cache; !m.showingDiff() && c != nil {
 			fmt.Fprintf(h, " activity %q %d %t", c.key, sc.web.size.rows, m.showingDescription())

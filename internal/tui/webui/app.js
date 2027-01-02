@@ -324,7 +324,8 @@
       // the same section. A new focus or another reader's newer scroll
       // takes precedence. Element.part is a native DOMTokenList.
       const waiting = el.pendingScroll;
-      if (!waiting || waiting.part !== p.name || waiting.focus !== screen.focus ||
+      const scrollFocus = p.name === "actions" ? screen.focus.split(":pane:")[0] : screen.focus;
+      if (!waiting || waiting.part !== p.name || waiting.focus !== scrollFocus ||
           (screen.by === reader ? screen.n >= waiting.n :
             screen.by !== waiting.by || screen.n !== waiting.previous)) {
         el.pendingScroll = null;
@@ -336,7 +337,7 @@
         if (sections.hidden || !p.name || at === el.lastAt) return;
         el.lastAt = at;
         const n = ++scrollNo;
-        el.pendingScroll = {part:p.name, focus:screen.focus, by:screen.by, previous:screen.n, n};
+        el.pendingScroll = {part:p.name, focus:scrollFocus, by:screen.by, previous:screen.n, n};
         paneEvent({do:"scroll", focus:screen.focus, part:p.name, at, by:reader, n}, () => {
           if (el.pendingScroll?.n === n) el.pendingScroll = null;
         });

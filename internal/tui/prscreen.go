@@ -318,7 +318,7 @@ func (m *model) prPaneFetch() tea.Cmd {
 		return nil
 	}
 	if m.actionsVisible() && m.pageHead(sc.sel) != "" {
-		if a := sc.actions; a != nil && a.head == m.pageHead(sc.sel) && a.loaded {
+		if a := sc.actions; a != nil && a.head == m.pageHead(sc.sel) && a.loaded && !a.suspended {
 			return nil
 		}
 		if st := m.prPages[sc.sel]; st != nil && st.page.Head != "" && m.prs[sc.sel].MergeHead() != "" && m.prs[sc.sel].MergeHead() != st.page.Head {
@@ -567,7 +567,7 @@ func (m *model) applyPRPage(msg prPageMsg) tea.Cmd {
 			sc.actions = &actionView{problem: "PR head unavailable · r retry"}
 			return nil
 		}
-		if a := sc.actions; a != nil && a.head == m.pageHead(msg.url) && a.loaded {
+		if a := sc.actions; a != nil && a.head == m.pageHead(msg.url) && a.loaded && !a.suspended {
 			return nil
 		}
 		return m.actionsFetch()

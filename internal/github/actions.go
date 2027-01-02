@@ -59,10 +59,16 @@ func (j *ActionJob) clean() {
 }
 
 // Metadata alone goes through the shared ETag cache.
-func ActionJobs(pr, head string) ([]ActionJob, error) {
+func ActionJobs(ctx context.Context, pr, head string) ([]ActionJob, error) {
 	repo := "repos/" + RepoOf(pr)
 	if repo == "repos/" || len(head) != 40 || strings.Trim(head, "0123456789abcdefABCDEF") != "" {
 		return nil, errors.New("missing PR head")
+	}
+	read := func(v any, path string) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return ghJSON(v, path)
 	}
 	var jobs []ActionJob
 	for page := 1; ; page++ {
@@ -73,13 +79,13 @@ func ActionJobs(pr, head string) ([]ActionJob, error) {
 				URL                      string `json:"html_url"`
 			} `json:"workflow_runs"`
 		}
-		if err := ghJSON(&runs, fmt.Sprintf("%s/actions/runs?head_sha=%s&per_page=100&page=%d", repo, head, page)); err != nil {
+		if err := read(&runs, fmt.Sprintf("%s/actions/runs?head_sha=%s&per_page=100&page=%d", repo, head, page)); err != nil {
 			return nil, err
 		}
 		for _, r := range runs.Runs {
 			for n := 1; ; n++ {
 				var list struct{ Jobs []ActionJob }
-				if err := ghJSON(&list, fmt.Sprintf("%s/actions/runs/%d/jobs?per_page=100&page=%d", repo, r.ID, n)); err != nil {
+				if err := read(&list, fmt.Sprintf("%s/actions/runs/%d/jobs?per_page=100&page=%d", repo, r.ID, n)); err != nil {
 					return nil, err
 				}
 				if n == 1 && len(list.Jobs) == 0 {
@@ -106,7 +112,7 @@ func ActionJobs(pr, head string) ([]ActionJob, error) {
 				App     struct{ Slug string }
 			} `json:"check_runs"`
 		}
-		if err := ghJSON(&checks, fmt.Sprintf("%s/commits/%s/check-runs?per_page=100&page=%d", repo, head, n)); err != nil {
+		if err := read(&checks, fmt.Sprintf("%s/commits/%s/check-runs?per_page=100&page=%d", repo, head, n)); err != nil {
 			return nil, err
 		}
 		for _, c := range checks.Checks {
@@ -125,7 +131,7 @@ func ActionJobs(pr, head string) ([]ActionJob, error) {
 				Target         string `json:"target_url"`
 			}
 		}
-		if err := ghJSON(&states, fmt.Sprintf("%s/commits/%s/status?per_page=100&page=%d", repo, head, n)); err != nil {
+		if err := read(&states, fmt.Sprintf("%s/commits/%s/status?per_page=100&page=%d", repo, head, n)); err != nil {
 			return nil, err
 		}
 		for _, c := range states.Statuses {
@@ -176,12 +182,15 @@ type JobLog struct {
 	Whole  bool
 }
 
-func ReadJob(pr string, id int64) (ActionJob, JobLog, error) {
-	return readJob(pr, id, logGH)
+func ReadJob(ctx context.Context, pr string, id int64) (ActionJob, JobLog, error) {
+	return readJob(ctx, pr, id, logGH)
 }
-func readJob(pr string, id int64, download func(...string) ([]byte, error)) (ActionJob, JobLog, error) {
+func readJob(ctx context.Context, pr string, id int64, download func(...string) ([]byte, error)) (ActionJob, JobLog, error) {
 	var j ActionJob
 	path := fmt.Sprintf("repos/%s/actions/jobs/%d", RepoOf(pr), id)
+	if ctx.Err() != nil {
+		return j, JobLog{}, ctx.Err()
+	}
 	if err := ghJSON(&j, path); err != nil {
 		return j, JobLog{}, err
 	}
@@ -191,6 +200,9 @@ func readJob(pr string, id int64, download func(...string) ([]byte, error)) (Act
 	}
 	if j.Conclusion == "skipped" {
 		return j, JobLog{Note: "Skipped · no log"}, nil
+	}
+	if ctx.Err() != nil {
+		return j, JobLog{}, ctx.Err()
 	}
 	data, err := ghWith(download, "api", path+"/logs", "-i", "-H", fmt.Sprintf("Range: bytes=-%d", logLimit))
 	status, _, body := splitHTTP(data)
@@ -215,13 +227,20 @@ func splitJobLog(body []byte, steps []ActionStep, cut bool) JobLog {
 		note = "Log cut · showing the end"
 	}
 	raw := strings.TrimSuffix(transcript.CleanText(string(body)), "\n")
-	if i := strings.LastIndexByte(raw, '\n'); i >= 0 && cut {
+	if cut && strings.Contains(raw, "\n") {
 		_, raw, _ = strings.Cut(raw, "\n")
 	}
+	// Bound individual rows too, so one generated line cannot dominate a browser frame.
 	lines := strings.Split(raw, "\n")
 	if len(lines) > 50000 {
 		lines = lines[len(lines)-50000:]
 		note = "Log cut · showing the end"
+	}
+	for i, line := range lines {
+		if len(line) > 4096 {
+			lines[i] = "…" + strings.ToValidUTF8(line[len(line)-4096:], "�")
+			note = "Log cut · showing the end"
+		}
 	}
 	whole := JobLog{[][]string{lines}, note, true}
 	blocks := make([][]string, len(steps))

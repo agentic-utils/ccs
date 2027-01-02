@@ -101,7 +101,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 - `prscreen.go` - the PR screen (^G, `openPRScreen`, `closePRScreen`, `m.prScr`, a `prScreen`): a screen of its own (`viewScreen` draws `prScreenView` while it's open; popups still overlay it), the list (see 1) left at `prListWidth`, its scrollbar's thumb drawn on the divider, the selected PR right (`prRightPane`), following the selection with no Enter.
   - Before handling a filtered board key, check visibility again. Age and owner labels can change between GitHub reads. Drop input meant for a row that disappeared.
   - (1) `prListPane`, `screenRows` filtered by `/`'s box with the search's word rule, the selection kept by address in `prScreen.sel`
-- The right pane shows the conversation, description or diff (`model.prTab`, kept while ccs runs, so ^G reopens on the view last used), named as tabs in its heading (`prViewTabs`: the shown one underlined, reversed while the pane has the keys).
+- The right pane shows the conversation, description, diff or actions (`model.prTab`, kept while ccs runs, so ^G reopens on the view last used), named as tabs in its heading (`prViewTabs`: the shown one underlined, reversed while the pane has the keys).
 - A focused pane: `prScreenKey` (from `Update` after the palette, while no popup is open; the ? popup over it is handled there too) owns the keyboard, so its keys are single letters, going to the list or the right pane (`prScreen.pane`): `prEitherKey` first, the keys that do the same from both (see 1), then `prListKey` (see 2) or `prPaneKey` (see 3).
   - (1) f (also Tab/Shift+Tab outside ^O) `nextPRView` and `showPRView` (Shift+Tab cycles backwards), each view keeping its scroll
     - Space (the pane only: on the list it marks) and b a page, ^D/^U half, t resolved threads, n/p file and ]/[ hunk through `nextStop`, which from the conversation flip to the diff, }/{ the unresolved threads (`nextThread`)
@@ -233,3 +233,9 @@ Saving a review draft again keeps the commit it was first written against. Switc
 
 - Scrollbars, popups drawn over a screen, and the mouse follow [tui-core.md](tui-core.md).
 - The ^O screen's list tabs are in [lists.md](lists.md), and how a PR's status is decided in [github.md](github.md).
+
+## Actions
+
+`actionview.go` shares a read between the two PR screens' terminal and connected browser readers. The selected PR owns an `actionView`. Each `prPlace` tracks its cursor and scroll. Changing PR, job or tab invalidates pending results and timers. A running job schedules the next read after five seconds, or fifteen while idle or blurred. A finished job stops polling. Browser snapshots include a window of rows with space above and below for native scrolling.
+
+`internal/github/actions.go` reads workflow runs for the head SHA, their jobs, third-party check runs and commit statuses through the ordinary ETag path. Job logs use a bounded suffix read through the same rate limiter without the disk cache. Clean the text before splitting it and fall back to one block on ambiguous timestamps. The browser escapes it like the rest of the pane.

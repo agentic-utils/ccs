@@ -2160,7 +2160,23 @@ func (m model) Init() tea.Cmd {
 // it holds the selected session's draft, focus only stays in it while the
 // selected session is live, and the fast refresh runs only while a live
 // session is selected.
-func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+func (m model) Update(msg tea.Msg) (nextModel tea.Model, nextCmd tea.Cmd) {
+	if m.prScr != nil && m.prTab == partActions {
+		if owner := m.actionOwner(); owner != nil {
+			defer func() {
+				next, ok := nextModel.(model)
+				if !ok || next.actionOwner() == owner {
+					return
+				}
+				if owner.cancel != nil {
+					owner.cancel()
+				}
+				owner.busy = false
+				owner.generation++
+				owner.suspended = true
+			}()
+		}
+	}
 	if m.refreshFilteredBoard(msg) {
 		return m, nil
 	}

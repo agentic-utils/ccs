@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -17,18 +18,19 @@ var fetchActionJob = github.ReadJob
 // One read for both panes and every connected browser. A new selection
 // replaces the owner, invalidating outstanding timers and responses.
 type actionView struct {
-	layout       int
-	head         string
-	id           int64
-	jobs         []github.ActionJob
-	job          github.ActionJob
-	log          github.JobLog
-	expanded     map[int]bool
-	headers      map[int]int
-	lines        []string
-	busy, loaded bool
-	problem      string
-	generation   int
+	cancel                  context.CancelFunc
+	layout                  int
+	head                    string
+	id                      int64
+	jobs                    []github.ActionJob
+	job                     github.ActionJob
+	log                     github.JobLog
+	expanded                map[int]bool
+	headers                 map[int]int
+	lines                   []string
+	busy, loaded, suspended bool
+	problem                 string
+	generation              int
 }
 type actionResult struct {
 	owner      *actionView
@@ -45,6 +47,15 @@ type actionTick struct {
 
 func (m model) actionsVisible() bool {
 	return m.prScr != nil && m.prView() == partActions && m.prScr.sel != "" && !m.needsSession()
+}
+
+// Stop a multi-request read between calls if the user moves off the
+// PR. A suspended session tab can then start a fresh read on return.
+func (m model) actionOwner() *actionView {
+	if !m.actionsVisible() {
+		return nil
+	}
+	return m.prScr.actions
 }
 func (m *model) actionsFetch() tea.Cmd {
 	if !m.actionsVisible() {
@@ -64,15 +75,19 @@ func (m *model) actionsFetch() tea.Cmd {
 	if a.busy {
 		return nil
 	}
+	a.suspended = false
 	a.busy = true
 	a.generation++
 	result := actionResult{owner: a, generation: a.generation}
+	ctx, cancel := context.WithCancel(context.Background())
+	a.cancel = cancel
 	id := a.id
 	return func() tea.Msg {
+		defer cancel()
 		if id == 0 {
-			result.jobs, result.err = fetchActions(u, head)
+			result.jobs, result.err = fetchActions(ctx, u, head)
 		} else {
-			result.job, result.log, result.err = fetchActionJob(u, id)
+			result.job, result.log, result.err = fetchActionJob(ctx, u, id)
 		}
 		return result
 	}
@@ -132,6 +147,10 @@ func (m *model) applyActions(r actionResult) tea.Cmd {
 	}
 	a.loaded = true
 	end := a.build()
+	for _, p := range m.prScr.places() {
+		p.actionCur = min(p.actionCur, max(0, len(a.lines)-1))
+		p.actionAt = min(p.actionAt, p.actionCur)
+	}
 	if end >= 0 && !running {
 		m.prScr.actionTop(end)
 	}
@@ -235,11 +254,14 @@ func (m *model) actionMove(n int) {
 func (m *model) actionChoose(open bool) tea.Cmd {
 	sc := m.prScr
 	a := sc.actions
-	if a == nil || a.problem != "" {
+	if a == nil || a.problem != "" || !a.loaded {
 		return nil
 	}
 	if a.id != 0 {
-		if open && a.job.URL != "" {
+		if open {
+			if a.job.URL == "" {
+				return nil
+			}
 			return openLinkCmd(a.job.URL)
 		}
 		if i, ok := a.headers[sc.actionCur]; ok {

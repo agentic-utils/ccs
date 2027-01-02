@@ -547,6 +547,7 @@ type webSnap struct {
 }
 
 type webRowSnap struct {
+	aside  string
 	id     string
 	header string // a section's or folder's header, or a fold line
 	fold   string // a fold line: the session whose closed sessions it opens
@@ -1280,6 +1281,7 @@ func webPins(lines []string, query string, cols int) []webPin {
 }
 
 type webRow struct {
+	Aside  string     `json:"aside,omitempty"`
 	ID     string     `json:"id,omitempty"`
 	Header string     `json:"header,omitempty"`
 	Fold   string     `json:"fold,omitempty"`
@@ -1306,7 +1308,7 @@ func (s *webServer) page(snap *webSnap, cols, bodyLines int, sent *webBodySent) 
 	p.Top = ansiLines(snap.top)
 
 	for _, r := range snap.rows {
-		row := webRow{ID: r.id, Header: ansiHTML(r.header), Fold: r.fold, Stick: r.stick, Sel: r.sel}
+		row := webRow{ID: r.id, Header: ansiHTML(r.header), Fold: r.fold, Stick: r.stick, Sel: r.sel, Aside: r.aside}
 		for _, line := range r.lines {
 			row.Lines = append(row.Lines, ansiHTML(line))
 		}

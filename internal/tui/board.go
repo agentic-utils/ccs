@@ -199,6 +199,9 @@ func (m model) boardLines(r github.PRRow, section string, now time.Time, width i
 	rest := strings.Join(parts, " · ")
 	mark, name, title := "\033["+colour+"m"+glyph+"\033[39m ", github.PRName(r.PR), github.ShortTitle(p)
 	first := mark + cmpOr(title, name)
+	if !m.sessionScreen() && m.asides[r.PR].Set != 0 {
+		first = mark + "put aside · " + cmpOr(title, name)
+	}
 	age := strings.TrimSuffix(transcript.FormatAgo(r.CreatedAt, now), " ago")
 	if age == "" {
 		return first, github.StackedPR(mark, name, title, rest, width)[1] + "\033[0m"

@@ -469,6 +469,9 @@ func (m model) webScreenSnap(s *webSnap) {
 			r++
 		}
 		s.rows = append(s.rows, webRowSnap{id: rows[i].key, lines: lines[start : r+1], sel: i == l.cur})
+		if i == l.cur && len(m.boardChordRows()) == 0 {
+			s.rows[len(s.rows)-1].aside = m.asideLabel()
+		}
 	}
 	foot := m.prFootLines()[1:] // the rule is the page's own border
 	for i, f := range foot {

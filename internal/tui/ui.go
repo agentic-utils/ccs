@@ -489,6 +489,7 @@ type model struct {
 	boardWatching     bool      // a running ccs watch keeps it current
 	boardStale        bool      // shared fetch returned a saved result past its freshness window
 	watchFile         os.FileInfo
+	asides            github.Asides
 	boardBusy         bool // a fetch is running
 	boardErr          string
 	// PR actions on its PR rows (practions.go).
@@ -2766,7 +2767,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if ask {
 			m.agentsAt, m.agentsSoon = time.Now(), false
 		}
-		return m, tea.Batch(m.savedBoardCmd(), m.documentTick(ask), m.liveCmd(ask), m.serveCheckCmd(), m.heldCmd())
+		return m, tea.Batch(m.savedBoardCmd(), m.asideCmd(), m.documentTick(ask), m.liveCmd(ask), m.serveCheckCmd(), m.heldCmd())
 
 	case heldMsg:
 		m.applyHeld(msg)
@@ -2896,6 +2897,11 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.applyPRs(msg)
 		return m, m.prScreenFollow()
 
+	case asideMsg:
+		if maps.Equal(m.asides, msg.before) {
+			m.asides = msg.after
+		}
+		return m, nil
 	case savedBoardMsg:
 		m.applySavedBoard(msg)
 		return m, nil
@@ -3935,7 +3941,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		if k == "^x p" && !m.prompting() && !m.acctOpen {
+		if k == "^x p" && m.prScr == nil && !m.prompting() && !m.acctOpen {
 			stats.Record("tui.pin", stats.Key)
 			m.helpOpen = false
 			if m.refuseSubagent() {
@@ -4953,6 +4959,10 @@ var (
 // height; View draws any more over the top of the list until the chord ends.
 func (m model) chordHint(width int) []string {
 	prefix, what, pairs := "^X", "session", chordXPairs
+	if m.needsSession() {
+		i := slices.Index(pairs, "P")
+		pairs = append(slices.Clone(pairs[:i]), pairs[i+2:]...)
+	}
 	if m.chordT {
 		prefix, what, pairs = "^T", "view, tools", chordTPairs
 		if m.prScr != nil && m.needs == nil { // the PR screen has no other

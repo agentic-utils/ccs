@@ -147,6 +147,9 @@ func lookupPRsWithin(gh string, urls []string, now time.Time, maxAge time.Durati
 	if len(rest) > 0 {
 		var got map[string]PRInfo
 		got, err = QueryPRs(gh, rest)
+		if err == nil {
+			observeAsideLookups(got, now)
+		}
 		for u, p := range got {
 			p.Read = now
 			have[u] = p

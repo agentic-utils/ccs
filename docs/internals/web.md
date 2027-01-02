@@ -106,6 +106,12 @@ seconds of failed polls the page warns that updates have stopped and keeps
 the last rendering visible. Successful polls clear the warning. Table
 alignment uses HTML align attributes because the CSP blocks inline styles.
 
+In Needs you and All PRs the selected PR's snapshot carries the label
+for putting it aside or bringing it back. Its button sends the same
+Ctrl+X P sequence as the keyboard, including the focus from the frame
+the user saw. A change to the shared marks file advances the view
+generation so an open page updates without a reload.
+
 ### Popup mouse input and short notes
 
 The top entry in `popupStack` decides whether the browser forwards mouse input.

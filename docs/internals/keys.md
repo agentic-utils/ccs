@@ -18,7 +18,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
   - ^X K kill (see 1)
   - ^X N new session (in its folder)
   - ^X O open its tab (see 2)
-  - ^X P pin
+  - ^X P pin on the main list. In ^Y and ^G, put only the highlighted PR aside or bring it back. Never pin from a session row in ^Y. ^Z undoes either change.
   - ^X R restart
   - ^X S send now and ^X ^C interrupt (the turn keys, in [message-box.md](message-box.md))
   - ^X W wrap up and hand over to the parent

@@ -120,6 +120,16 @@ func refreshCodexSubagents(now time.Time) {
 // isn't a Codex thread. Each is parsed through ParseCodexFile, whose cache
 // keeps an unchanged one.
 func CodexSubagentsOf(parent Conversation) []CodexSubagent {
+	return codexSubagentsOf(parent, false)
+}
+
+// FreshCodexSubagentsOf notices newly spawned threads before a restart,
+// keeping the immutable metadata of rollouts already indexed.
+func FreshCodexSubagentsOf(parent Conversation) []CodexSubagent {
+	return codexSubagentsOf(parent, true)
+}
+
+func codexSubagentsOf(parent Conversation, fresh bool) []CodexSubagent {
 	if parent.Kind != KindCodex || parent.SessionID == "" {
 		return nil
 	}
@@ -127,6 +137,9 @@ func CodexSubagentsOf(parent Conversation) []CodexSubagent {
 	idx := &codexSubagentIndex
 	idx.Lock()
 	defer idx.Unlock()
+	if fresh {
+		idx.at = time.Time{}
+	}
 	refreshCodexSubagents(now)
 	var out []CodexSubagent
 	for _, path := range idx.kids[parent.SessionID] {

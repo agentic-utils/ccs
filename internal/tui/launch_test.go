@@ -199,7 +199,7 @@ func TestRestartFromTheList(t *testing.T) {
 	var got []sessions.RestartOpts
 	restartSession = func(o sessions.RestartOpts) (string, error) {
 		got = append(got, o)
-		return "restarted " + o.Name, nil
+		return "restarted " + o.Name + "; 1 background task stopped", nil
 	}
 	m := initialModel(buildItems([]transcript.Conversation{{SessionID: "s1", Title: "one", LastTimestamp: "2026-11-03T10:00:00Z"}}), "", nil)
 	m.width, m.height = 120, 30
@@ -222,7 +222,7 @@ func TestRestartFromTheList(t *testing.T) {
 	if why := m.updateBlocker(); why != "" {
 		t.Errorf("finished restart still blocks update: %s", why)
 	}
-	if len(got) != 1 || got[0].Name != "one" || got[0].ID != "s1" || got[0].Force || !strings.Contains(m.errorMsg, "restarted one") {
+	if len(got) != 1 || got[0].Name != "one" || got[0].ID != "s1" || got[0].Force || !strings.Contains(m.errorMsg, "restarted one; 1 background task stopped") {
 		t.Errorf("restarted by name, not forced: %+v, %q", got, m.errorMsg)
 	}
 

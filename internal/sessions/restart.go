@@ -43,12 +43,13 @@ var RestartRetry = 3 * time.Second
 
 // RestartOpts says what to restart and how.
 type RestartOpts struct {
-	Name    string
-	ID      string           // refuse unless the session called Name is still this one (ccs serve's page chose it by id)
-	Force   bool             // restart it mid-turn, stopping it where it is
-	Timeout time.Duration    // restarting itself: how long to wait for its turn to end; GracefulTimeout if zero
-	OnTab   func(tty string) // called once the new tab is open
-	Account string           // resume it on this account (a cswap slot, alias or email) instead of the default login
+	Name      string
+	ID        string               // refuse unless the session called Name is still this one (ccs serve's page chose it by id)
+	Force     bool                 // restart it mid-turn, stopping it where it is
+	Timeout   time.Duration        // restarting itself: how long to wait for its turn to end; GracefulTimeout if zero
+	OnStopped func(summary string) // counts only, before OnTab
+	OnTab     func(tty string)     // called once the new tab is open
+	Account   string               // resume it on this account (a cswap slot, alias or email) instead of the default login
 	// Check makes it an automatic restart: Check runs last before the stop
 	// and its error leaves the session running, a close under way refuses it,
 	// and the session is resumed with no message, so it takes no turn.
@@ -469,9 +470,14 @@ func stopAndResume(o RestartOpts, t restartTarget, exited bool) (string, error) 
 			state.LogActivity("restart %s: couldn't keep its claims for the resumed session: %v", o.Name, err)
 		}
 	}
+	var work restartWork
+	var snapshot func(time.Time)
+	if o.Check == nil && !t.agy {
+		snapshot = func(start time.Time) { work = t.runningWork(start.Truncate(time.Second)) }
+	}
 	if exited {
 		CloseTab(t.tab)
-	} else if _, err := closeChecked(o.Name, t.pid, t.id, o.Check, true); err != nil && proc.PIDAlive(t.pid) {
+	} else if _, err := closeChecked(o.Name, t.pid, t.id, o.Check, true, snapshot); err != nil && proc.PIDAlive(t.pid) {
 		if DropHeldClaims != nil {
 			DropHeldClaims(t.id)
 		}
@@ -479,7 +485,11 @@ func stopAndResume(o RestartOpts, t restartTarget, exited bool) (string, error) 
 	} else if err != nil {
 		state.LogActivity("restart %s: stopped, but %v", o.Name, err) // its tab, most likely: the resume goes on
 	}
-	lo := LaunchOpts{Name: o.Name, Resume: t.id, Cwd: t.cwd, Brief: RestartNote + restartText, NoPreamble: true, OnTab: o.OnTab, RemoteControl: t.remote, Account: t.account, Codex: t.codex, Agy: t.agy}
+	summary := work.summary()
+	if summary != "" && o.OnStopped != nil {
+		o.OnStopped(summary)
+	}
+	lo := LaunchOpts{Name: o.Name, Resume: t.id, Cwd: t.cwd, Brief: RestartNote + restartText + work.brief(), NoPreamble: true, OnTab: o.OnTab, RemoteControl: t.remote, Account: t.account, Codex: t.codex, Agy: t.agy}
 	if o.Check != nil {
 		lo.Brief = ""
 	}
@@ -517,7 +527,7 @@ func stopAndResume(o RestartOpts, t restartTarget, exited bool) (string, error) 
 			state.LogActivity("restart %s: couldn't give it its claims back: %v", o.Name, err)
 		}
 	}
-	return fmt.Sprintf("restarted %s (was pid %d): %s", o.Name, t.pid, l.Text(o.Name)), nil
+	return fmt.Sprintf("restarted %s%s (was pid %d): %s", o.Name, summary, t.pid, l.Text(o.Name)), nil
 }
 
 // RunRestart is `ccs restart`.

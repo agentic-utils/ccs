@@ -19,6 +19,7 @@ func TestRestartSessionReturnsOnceTheTabIsOpen(t *testing.T) {
 	var got sessions.RestartOpts
 	restartSession = func(o sessions.RestartOpts) (string, error) {
 		got = o
+		o.OnStopped("; 1 background task stopped")
 		o.OnTab("/dev/ttys042")
 		<-registered // the resumed session takes its time to register
 		return "restarted " + o.Name, nil
@@ -33,7 +34,7 @@ func TestRestartSessionReturnsOnceTheTabIsOpen(t *testing.T) {
 	}()
 	select {
 	case text := <-done:
-		if !strings.Contains(text, "worker") || !strings.Contains(text, "/dev/ttys042") {
+		if !strings.Contains(text, "1 background task stopped") || !strings.Contains(text, "worker") || !strings.Contains(text, "/dev/ttys042") {
 			t.Errorf("says it stopped and where the new tab is: %q", text)
 		}
 	case <-time.After(5 * time.Second):

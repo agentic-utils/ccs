@@ -12,6 +12,7 @@ read_before: changing ccs restart, auto-restart or ccs switch
     - `restart_session` on the MCP server
     - ^X R in the list, `restartable`, `restartName`, `restartCmd` in `launch.go`
 - Its brief is `RestartNote` + `restartText` (with `NoPreamble`), so the resumed session's first message says it was restarted and that its background tasks, Monitors and subagents are gone.
+- For manual restarts, `closeChecked` runs the snapshot before the final identity check. `restart_work.go` uses the header's running rules and process start time with second precision. It refreshes subagents before counting. Only the resumed brief gets the quoted descriptions (up to ten, each at most 160 characters). `OnStopped` passes the counts before `OnTab` so the early MCP reply includes them too. A helper that finds the old process already gone has nothing to count.
 - An idle session is stopped at once (idle is the safe point; no notice, unlike close --graceful)
 - one `busy` or `waiting` by `sessions.FileStat` (a busy left in the file after its turn ended is idle) is refused unless `Force` (`midTurn`)
 - ^X R restarts at once, never asking (the user's choice), forcing one mid-turn.

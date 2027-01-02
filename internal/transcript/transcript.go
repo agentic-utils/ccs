@@ -3174,10 +3174,20 @@ type subagentsRead struct {
 // session whose subagents are all quiet, only when it or their folder
 // changes: one stat, not a glob and two stats a subagent.
 func SubagentsOf(conv Conversation) []Subagent {
+	return subagentsOf(conv, false)
+}
+
+// FreshSubagentsOf bypasses the header's short cache before a restart.
+func FreshSubagentsOf(conv Conversation) []Subagent {
+	return subagentsOf(conv, true)
+}
+
+func subagentsOf(conv Conversation, fresh bool) []Subagent {
 	dir := filepath.Join(strings.TrimSuffix(conv.FilePath, ".jsonl"), "subagents")
 	subagentCache.Lock()
 	defer subagentCache.Unlock()
 	r, ok := subagentCache.m[dir]
+	ok = ok && !fresh
 	if ok && time.Since(r.at) < subagentsTTL {
 		return r.subs
 	}

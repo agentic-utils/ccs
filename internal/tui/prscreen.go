@@ -1123,13 +1123,15 @@ func (m model) sortLabel() string {
 
 func (m model) prListTitle(name, counts, cue string) string {
 	now := frameNow()
-	title := "\033[1mccs · " + name + "\033[0m"
+	title := "\033[1m" + name + "\033[0m"
 	title += "\033[90m" + counts + m.markedText() + m.sortLabel()
 	if warning := m.boardWarning(now); warning != "" {
 		// Keep the warning visible even when group counts fill the header.
 		room := max(0, m.width-min(ansi.StringWidth(warning), 32)-3)
+		title = titlePrefix(room-ansi.StringWidth(title)) + title
 		return ansi.Truncate(title, room, "…") + "\033[0m · " + warning
 	}
+	title = titlePrefix(m.width-ansi.StringWidth(title)) + title
 	if cue != "" && ansi.StringWidth(title+" · "+cue) <= m.width {
 		title += " · " + cue
 	}

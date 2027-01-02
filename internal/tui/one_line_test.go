@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentic-utils/ccs/internal/state"
 	"github.com/agentic-utils/ccs/internal/transcript"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
@@ -127,6 +128,65 @@ func TestOneLineWideHintsKeepRule(t *testing.T) {
 			if lines[1] != rule || len(c.borrowBandLines(w)) != 1 || len(c.webSnapshot(webSnapReq{force: true, topCols: w}).top) != 1 {
 				t.Errorf("%v at %d: second line %q", k, w, lines[1])
 			}
+		}
+	}
+}
+
+func TestOneLineVersionAcrossViews(t *testing.T) {
+	defer func(v string) { state.Version = v }(state.Version)
+	state.Version = "0.376.2"
+	for _, view := range []string{"main", "^G", "^Y", "^O"} {
+		t.Run(view, func(t *testing.T) {
+			var m model
+			switch view {
+			case "main":
+				m = chatModel(t)
+			case "^G":
+				stubBoard(t, true)
+				stubPage(t)
+				stubFiles(t)
+				m = openBoardKey(t, chatModel(t))
+			case "^Y":
+				at := time.Now()
+				m = needsOnPR(t, &at)
+			case "^O":
+				m = sessionPRsModel(t)
+			}
+			for _, w := range []int{60, 100, 190} {
+				m.width = w
+				snap := m.webSnapshot(webSnapReq{force: true, topCols: w, rows: 24, listCols: 24, paneCols: w - 25})
+				if view == "^O" {
+					if len(snap.tabs) == 0 || snap.tabs[0].Start != ansi.StringWidth("ccs · "+state.Version+" · ") || m.tabAt(0) != "" {
+						t.Fatal(w, snap.tabs)
+					}
+					for _, tab := range snap.tabs {
+						if m.tabAt(tab.Start) != tab.To || m.tabAt(tab.End-1) != tab.To {
+							t.Fatal(w, tab)
+						}
+					}
+				}
+				for _, line := range []string{strings.Split(m.View(), "\n")[0], snap.top[0]} {
+					s := strip2(line)
+					want := "ccs · " + state.Version + " · "
+					if view == "^Y" && w == 60 {
+						want = "needs you 2 waiting · 2 asked"
+					}
+					if !strings.HasPrefix(s, want) || strings.Contains(s, "coding cli sessions") || ansi.StringWidth(s) > w {
+						t.Errorf("%d: %q", w, s)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestTitlePrefixGivesWayToContent(t *testing.T) {
+	for _, tc := range []struct {
+		room int
+		want string
+	}{{40, "ccs · " + state.Version + " · "}, {6, "ccs · "}, {5, ""}} {
+		if got := strip2(titlePrefix(tc.room)); got != tc.want {
+			t.Errorf("%d: %q", tc.room, got)
 		}
 	}
 }

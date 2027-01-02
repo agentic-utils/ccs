@@ -5314,6 +5314,19 @@ func (m model) topRows(width int) []string {
 	return append([]string{m.topLine()}, m.errorLines(width)...)
 }
 
+// titlePrefix uses only the space left after counts, tabs and warnings.
+func titlePrefix(room int) string {
+	const name = "\033[1mccs\033[0m\033[90m · "
+	full := name + state.Version + " · \033[0m"
+	if ansi.StringWidth(full) <= room {
+		return full
+	}
+	if ansi.StringWidth(name) <= room {
+		return name + "\033[0m"
+	}
+	return ""
+}
+
 func (m model) topLine() string {
 	width := m.width
 	switch {
@@ -5415,9 +5428,10 @@ func (m model) topLine() string {
 	if m.realPane { // on: say so, and how to go back to ccs's own view
 		toggles = append(toggles, toggleHint("^T C", "real pane", true))
 	}
-	title := fmt.Sprintf("\033[1mccs\033[0m\033[90m · %s · sessions %d\033[0m", state.Version, len(m.filtered))
-	title += "\033[33m" + status + "\033[0m\033[90m" + note + m.refreshNote() + "\033[0m"
-	return headerLine(width, title, toggles)
+	title := fmt.Sprintf("\033[90msessions %d\033[0m", len(m.filtered))
+	title += "\033[33m" + status + "\033[0m\033[90m" + note + "\033[0m"
+	title = titlePrefix(width-ansi.StringWidth(title)) + title
+	return headerLine(width, title+"\033[90m"+m.refreshNote()+"\033[0m", toggles)
 }
 
 // viewScreen draws the current screen: the session list, or the PR

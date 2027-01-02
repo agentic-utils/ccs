@@ -69,7 +69,15 @@ func ran(t *testing.T, m model, cmd tea.Cmd) model {
 	if cmd == nil {
 		t.Fatal("nothing reads the record")
 	}
-	res, _ := m.Update(cmd())
+	msg := cmd()
+	// Opening ^O loads decisions and documents independently.
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		for _, read := range batch {
+			m = ran(t, m, read)
+		}
+		return m
+	}
+	res, _ := m.Update(msg)
 	return res.(model)
 }
 

@@ -2744,7 +2744,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if ask {
 			m.agentsAt, m.agentsSoon = time.Now(), false
 		}
-		return m, tea.Batch(m.documentTick(ask), m.savedBoardCmd(), m.liveCmd(ask), m.serveCheckCmd(), m.heldCmd())
+		return m, tea.Batch(m.savedBoardCmd(), m.documentTick(ask), m.liveCmd(ask), m.serveCheckCmd(), m.heldCmd())
 
 	case heldMsg:
 		m.applyHeld(msg)

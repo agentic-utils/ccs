@@ -2,71 +2,12 @@ package github
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
-
-func TestAsideWake(t *testing.T) {
-	watchWorld(t)
-	now := time.Now()
-	const u = "https://github.com/example/shop/pull/1"
-	fresh := func() *WatchedPR {
-		return &WatchedPR{State: "open", Head: "a", Checks: "failing", FullAt: now, activity: &activityRead{complete: true, latest: 10}}
-	}
-	mark := func() {
-		t.Helper()
-		if _, err := ChangeAside(u, 0, Aside{Set: 1, Head: "a"}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	check := func(p *WatchedPR, want bool) {
-		t.Helper()
-		if err := settleAsides(map[string]*WatchedPR{u: p}, now); err != nil {
-			t.Fatal(err)
-		}
-		if a := LoadAsides()[u]; (a.Set != 0) != want {
-			t.Fatalf("aside=%+v, want marked %v", a, want)
-		}
-	}
-	mark()
-	check(fresh(), true)
-	if a := LoadAsides()[u]; !a.Known || a.Human != 10 {
-		t.Fatal(a)
-	}
-	p := fresh()
-	p.Base = "other"
-	p.UpdatedAt = "changed"
-	p.Checks = "pending"
-	check(p, true)
-	p.Head = "b"
-	p.activity.failed, p.activity.complete = true, false
-	check(p, true)
-	p.activity = nil
-	check(p, true)
-	p.activity = &activityRead{complete: true, latest: 11}
-	p.FullAt = now.Add(-time.Minute)
-	check(p, true)
-	p = fresh()
-	p.activity.latest++
-	check(p, false)
-	for _, reason := range []string{"head", "ready", "merged", "closed"} {
-		mark()
-		p = fresh()
-		p.activity.complete = false // known transitions do not depend on the activity window
-		switch reason {
-		case "head":
-			p.Head = "b"
-		case "ready":
-			p.Checks = "success"
-			p.Review = "approved"
-			p.Threads = new(int)
-		default:
-			p.State = reason
-		}
-		check(p, false)
-	}
-}
 
 func TestAsideActivity(t *testing.T) {
 	for _, tc := range []struct {
@@ -99,22 +40,6 @@ func TestAsideActivity(t *testing.T) {
 	}
 }
 
-func TestAsideFailingPRUsesOneReviewRequest(t *testing.T) {
-	watchWorld(t)
-	calls := 0
-	RunGH = func(args ...string) ([]byte, error) {
-		calls++
-		if !strings.Contains(strings.Join(args, " "), "submittedAt") {
-			t.Fatal(args)
-		}
-		return []byte(`{"data":{"repository":{"pullRequest":{"headRefOid":"a","comments":{"totalCount":0,"nodes":[]},"reviews":{"totalCount":1,"nodes":[{"author":{"login":"other","__typename":"User"},"state":"APPROVED","commit":{"oid":"a"},"submittedAt":"2027-01-01T12:00:00Z"}]},"reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}`), nil
-	}
-	p := WatchedPR{Repo: "example/shop", Number: 1, Head: "a", Checks: "failing", activity: &activityRead{complete: true}}
-	if err := readReviews(&p); err != nil || calls != 1 || p.Review != "approved" || p.Threads != nil || !p.activity.complete || p.activity.latest == 0 {
-		t.Fatal(err, calls, p.Review, p.activity)
-	}
-}
-
 func TestAsideWatchPass(t *testing.T) {
 	g := watchWorld(t)
 	p := &fakePR{repo: "o/shop", number: 8, state: "open", head: "abc", mergeable: "clean", runs: [][3]string{{"build", "completed", "failure"}}}
@@ -127,7 +52,7 @@ func TestAsideWatchPass(t *testing.T) {
 	author := "alice"
 	RunGH = func(args ...string) ([]byte, error) {
 		if len(args) > 1 && args[1] == "graphql" && strings.Contains(strings.Join(args, " "), "submittedAt") {
-			return []byte(fmt.Sprintf(`{"data":{"repository":{"pullRequest":{"headRefOid":"abc","comments":{"totalCount":1,"nodes":[{"createdAt":"2026-12-02T00:00:00Z","author":{"login":"%s","__typename":"User"}}]},"reviews":{"totalCount":0,"nodes":[]},"reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}`, author)), nil
+			return []byte(fmt.Sprintf(`{"data":{"repository":{"pullRequest":{"headRefOid":"abc","comments":{"totalCount":1,"nodes":[{"createdAt":"2026-12-02T00:00:00Z","author":{"login":"%s","__typename":"User"}}]},"reviews":{"totalCount":0,"nodes":[]},"reviewThreads":{"totalCount":0,"nodes":[]}}}}}`, author)), nil
 		}
 		return g.run(args...)
 	}
@@ -160,11 +85,11 @@ func TestAsidePageAndConcurrentToggle(t *testing.T) {
 	}
 	p.Human++
 	p.Incomplete = true
-	if _, err := ObserveAsidePage(p, marks[p.URL]); err != nil || len(LoadAsides()) != 1 {
+	if _, err := ObserveAsidePage(p, old); err != nil || len(LoadAsides()) != 1 {
 		t.Fatal("partial page")
 	}
 	p.Incomplete = false
-	if _, err := ObserveAsidePage(p, marks[p.URL]); err != nil || len(LoadAsides()) != 0 {
+	if _, err := ObserveAsidePage(p, old); err != nil || len(LoadAsides()) != 0 {
 		t.Fatal("new activity")
 	}
 	if _, err := ChangeAside(p.URL, 0, Aside{Set: 2}); err != nil {
@@ -195,7 +120,7 @@ func TestAsideLongActivity(t *testing.T) {
 				replies = fmt.Sprintf(`{"totalCount":1,"nodes":[%s]}`, human)
 			}
 			thread := `{"comments":` + replies + `}`
-			threads := `{"pageInfo":{"hasNextPage":false},"nodes":[` + thread + `]}`
+			threads := `{"totalCount":1,"nodes":[` + thread + `]}`
 			if section == "threads" {
 				threads = `{"totalCount":101,"nodes":[` + strings.Repeat(`{"comments":`+empty+`},`, 99) + thread + `]}`
 			}
@@ -209,32 +134,131 @@ func TestAsideLongActivity(t *testing.T) {
 	}
 }
 
-// On a failing PR the first page still supplies approval history. Only
-// the newest page can tell us about review 101 without an extra request.
-func TestAsideReviewWindows(t *testing.T) {
-	watchWorld(t)
-	calls := 0
-	RunGH = func(args ...string) ([]byte, error) {
-		calls++
-		q := strings.Join(args, " ")
-		if calls == 2 {
-			if !strings.Contains(q, "reviews?per_page=100&page=2") {
-				t.Fatal(q)
-			}
-			return []byte(`[{"state":"COMMENTED","user":{"login":"other"}}]`), nil
-		}
-		for _, field := range []string{"reviews(last:100)", "firstReviews:reviews(first:100)", "reviewThreads(last:100"} {
-			if !strings.Contains(q, field) {
-				t.Fatal(q)
-			}
-		}
-		middle := strings.Repeat(`{"author":{"login":"helper","__typename":"Bot"},"state":"COMMENTED"},`, 99)
-		first := `{"author":{"login":"reviewer"},"state":"APPROVED","commit":{"oid":"a"}}`
-		last := `{"author":{"login":"other","__typename":"User"},"state":"COMMENTED","submittedAt":"2027-01-01T12:00:00Z"}`
-		return []byte(fmt.Sprintf(`{"data":{"repository":{"pullRequest":{"headRefOid":"a","comments":{"totalCount":0,"nodes":[]},"firstReviews":{"totalCount":101,"nodes":[%s,%s]},"reviews":{"totalCount":101,"nodes":[%s%s]},"reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}`, first, strings.TrimSuffix(middle, ","), middle, last)), nil
+const asideURL = "https://github.com/example/shop/pull/1"
+
+func testAside(t *testing.T, ready bool) Aside {
+	t.Helper()
+	a := Aside{Set: time.Now().Add(-time.Minute).UnixNano(), Ready: ready, Head: "a"}
+	if _, err := ChangeAside(asideURL, 0, a); err != nil {
+		t.Fatal(err)
 	}
-	p := WatchedPR{Repo: "example/shop", Number: 1, Head: "a", Checks: "failing", activity: &activityRead{complete: true}}
-	if err := readReviews(&p); err != nil || calls != 2 || p.Review != "approved" || !p.activity.complete || p.activity.latest == 0 {
-		t.Fatal(err, calls, p.Review, p.activity)
+	return a
+}
+
+func TestAsideFirstBaseline(t *testing.T) {
+	watchWorld(t)
+	a := testAside(t, false)
+	p := PRPage{URL: asideURL, Head: "a", Fetched: time.Now(), HumanKnown: true, Human: time.Unix(0, a.Set).Add(time.Second).UnixNano()}
+	if _, err := ObserveAsidePage(p, a); err != nil || len(LoadAsides()) != 0 {
+		t.Fatal(err, LoadAsides())
+	}
+}
+
+func TestAsideReadyAgain(t *testing.T) {
+	watchWorld(t)
+	testAside(t, true)
+	p := PRInfo{State: "OPEN", Head: "a", Checks: "FAILURE", MergeState: "CLEAN", Review: "APPROVED"}
+	check := func(want bool) {
+		t.Helper()
+		observeAsideLookups(map[string]PRInfo{asideURL: p}, time.Now())
+		if a := LoadAsides()[asideURL]; (a.Set != 0) != want {
+			t.Fatal(a)
+		}
+	}
+	check(true)
+	if LoadAsides()[asideURL].Ready {
+		t.Fatal("did not rearm")
+	}
+	p.Checks = "SUCCESS"
+	p.ThreadsUnread = true
+	check(true)
+	p.ThreadsUnread = false
+	check(false)
+}
+
+func TestAsideSharedFetch(t *testing.T) {
+	watchWorld(t)
+	testAside(t, false)
+	old := FetchOpenPRs
+	t.Cleanup(func() { FetchOpenPRs = old })
+	FetchOpenPRs = func(string, string) (map[string]*WatchedPR, error) {
+		return map[string]*WatchedPR{asideURL: {State: "open", Head: "a", Checks: "success", Threads: new(int), Review: "approved"}}, nil
+	}
+	if _, err := sharedFetch("me", "example", time.Now()); err != nil || len(LoadAsides()) != 0 {
+		t.Fatal(err, LoadAsides())
+	}
+}
+
+func TestAsideDependencyAndFailedRead(t *testing.T) {
+	watchWorld(t)
+	testAside(t, false)
+	now := time.Now()
+	p := &WatchedPR{Repo: "example/shop", Number: 1, State: "open", Head: "a", Checks: "success", Threads: new(int), Review: "approved", FullAt: now, BlockedBy: []string{"other"}}
+	failed := false
+	RunGH = func(args ...string) ([]byte, error) {
+		if failed {
+			return nil, fmt.Errorf("unavailable")
+		}
+		return []byte(fmt.Sprintf(`{"data":{"repository":{"pullRequest":{"headRefOid":%q,"comments":{"totalCount":0,"nodes":[]},"reviews":{"totalCount":0,"nodes":[]},"reviewThreads":{"totalCount":0,"nodes":[]}}}}}`, p.Head)), nil
+	}
+	check := func(want bool) {
+		t.Helper()
+		settleAsides(map[string]*WatchedPR{asideURL: p}, now, true)
+		if a := LoadAsides()[asideURL]; (a.Set != 0) != want {
+			t.Fatal(a)
+		}
+	}
+	check(true)
+	p.BlockedBy = nil
+	failed = true
+	check(true)
+	failed = false
+	check(false)
+	testAside(t, false)
+	p.Head = "b"
+	p.Checks = "failing"
+	p.FullAt = now.Add(-time.Minute)
+	check(true)
+	p.FullAt = now
+	check(false)
+}
+
+func TestAsideRESTFailurePreservesWatch(t *testing.T) {
+	g := watchWorld(t)
+	p := &fakePR{repo: "example/shop", number: 1, state: "open", head: "a", mergeable: "clean", runs: [][3]string{{"build", "completed", "failure"}}}
+	g.prs = []*fakePR{p}
+	now := time.Now()
+	passEvents(t, now)
+	testAside(t, false)
+	p.reviews = [][2]string{{"other", "APPROVED"}}
+	reviews, activity := 0, 0
+	RunGH = func(args ...string) ([]byte, error) {
+		if len(args) > 1 && strings.Contains(args[1], "/reviews?") {
+			reviews++
+			return nil, fmt.Errorf("reviews unavailable")
+		}
+		if strings.Contains(strings.Join(args, " "), asideQuery) {
+			activity++
+		}
+		return g.run(args...)
+	}
+	events := passEvents(t, now.Add(time.Minute))
+	if reviews == 0 || activity != 0 || len(events) > 0 || len(LoadAsides()) != 1 {
+		t.Fatal(reviews, activity, events)
+	}
+}
+
+func TestAsideOutsideOwnerLookup(t *testing.T) {
+	watchWorld(t)
+	testAside(t, false)
+	gh := filepath.Join(t.TempDir(), "gh")
+	if err := os.WriteFile(gh, []byte(`#!/bin/sh
+echo '{"data":{"viewer":{"login":"me"},"p0":{"pullRequest":{"number":1,"state":"OPEN","headRefOid":"a","mergeStateStatus":"CLEAN","reviewDecision":"APPROVED","reviewThreads":{"totalCount":0,"nodes":[]},"commits":{"nodes":[]}}}}}'
+`), 0755); err != nil {
+		t.Fatal(err)
+	}
+	got, err := lookupPRs(gh, []string{asideURL}, time.Now())
+	if err != nil || len(LoadAsides()) != 0 || got[asideURL].Head != "a" {
+		t.Fatal(err, got, LoadAsides())
 	}
 }

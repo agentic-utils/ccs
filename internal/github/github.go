@@ -38,8 +38,6 @@ import (
 
 // WatchedPR is what the watcher last saw of one PR.
 type WatchedPR struct {
-	activity *activityRead // only for a full watcher read of a PR put aside
-
 	URL     string            `json:"url"`
 	Repo    string            `json:"repo"` // owner/name
 	Number  int               `json:"number"`
@@ -1432,12 +1430,10 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 	if err := SavePRWatchState(next); err != nil {
 		return err
 	}
-	if err := settleAsides(next.PRs, now); err != nil {
-		state.LogActivity("put aside: %v", err)
-	}
 	sessions.FinishPRs(ended, now)
 	settleDepends(&next, order.learned, now) // only once what they said is written and saved
 	clearDropped(dropped)
+	settleAsides(next.PRs, now, true)
 	return nil
 }
 
@@ -1831,16 +1827,12 @@ const ghMaxPages = 50
 // ghPaged is every page of a REST list, 100 at a time until a short page;
 // key picks the list out of an object page (check-runs, status).
 func ghPaged[T any](path, key string) ([]T, error) {
-	return ghPagedFrom[T](path, key, 1)
-}
-
-func ghPagedFrom[T any](path, key string, first int) ([]T, error) {
 	sep := "?"
 	if strings.Contains(path, "?") {
 		sep = "&"
 	}
 	var all []T
-	for page := first; page <= ghMaxPages; page++ {
+	for page := 1; page <= ghMaxPages; page++ {
 		u := fmt.Sprintf("%s%sper_page=100&page=%d", path, sep, page)
 		var items []T
 		if key == "" {
@@ -2066,30 +2058,21 @@ func readReviews(n *WatchedPR) error {
 	var reviews []prReview
 	var empty bool
 	n.threadsUnknown = true
-	if n.threadsCountable() || n.activity != nil {
+	if n.threadsCountable() {
 		if c, unanswered, decision, queue, err := unresolvedThreads(*n, &empty); err != nil {
-			if n.activity != nil {
-				n.activity.failed, n.activity.complete = true, false
-			}
 			empty = false
 			logUnlessOut(err, "pr watch: %s: counting review threads: %v", n.URL, err)
-		} else if n.threadsCountable() {
+		} else {
 			n.Threads, n.Unanswered, n.ReviewDecision, n.threadsUnknown = &c, unanswered, decision, false
 			n.takeQueue(queue)
 		}
 	}
-	first := 1
-	if n.activity != nil && !n.threadsCountable() && n.activity.reviews != nil {
-		reviews = n.activity.reviews
-		first = 2 // GraphQL supplied the first 100 in the normal reviews slot.
-		empty = !n.activity.moreReviews
-	}
 	if !empty {
-		rest, err := ghPagedFrom[prReview](fmt.Sprintf("repos/%s/pulls/%d/reviews", n.Repo, n.Number), "", first)
+		var err error
+		reviews, err = ghPaged[prReview](fmt.Sprintf("repos/%s/pulls/%d/reviews", n.Repo, n.Number), "") // every page: a later approval counts
 		if err != nil {
 			return err
 		}
-		reviews = append(reviews, rest...)
 	}
 	latest := map[string]reviewOf{} // each reviewer's last approve, request-changes or dismissal
 	for _, r := range reviews {
@@ -2214,25 +2197,6 @@ func operatorLogins(viewer string) map[string]bool {
 	return ops
 }
 
-// A failing PR normally spends one REST request on reviews. When put
-// aside, use that slot for the combined query, without changing which
-// thread or queue results count towards status.
-func threadQuery(marked, failing bool) string {
-	review := "reviews(first:1){totalCount}"
-	comments := "comments(last:1){nodes{databaseId author{login}}}"
-	if marked {
-		review = "headRefOid comments(last:100){totalCount nodes{createdAt author{login __typename}}} reviews(last:100){totalCount nodes{state commit{oid} submittedAt author{login __typename}}}"
-		comments = "comments(last:20){totalCount nodes{databaseId createdAt author{login __typename}}}"
-	}
-	threads := "first:100,after:$after"
-	if marked && failing {
-		// Only one thread page is available in the failing PR's reviews slot.
-		threads = "last:100,before:$after"
-		review += " firstReviews:reviews(first:100){totalCount nodes{state commit{oid} author{login}}}"
-	}
-	return "query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewDecision " + review + " " + queueFields + " reviewThreads(" + threads + "){pageInfo{hasNextPage endCursor} nodes{id isResolved " + comments + "}}}}}"
-}
-
 // unresolvedThreads is how many of a PR's review threads are unresolved,
 // and of those the unanswered: thread id to its last comment's id, where
 // that comment isn't the operator's (threadSelves), with GitHub's
@@ -2246,7 +2210,7 @@ func unresolvedThreads(p WatchedPR, empty *bool) (int, map[string]int64, string,
 	var queue ghQueue
 	for range ghMaxPages {
 		args := []string{"api", "graphql",
-			"-f", "query=" + threadQuery(p.activity != nil, !p.threadsCountable()),
+			"-f", "query=query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewDecision reviews(first:1){totalCount} " + queueFields + " reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{id isResolved comments(last:1){nodes{databaseId author{login}}}}}}}}",
 			"-F", "owner=" + owner, "-F", "name=" + name, "-F", fmt.Sprintf("number=%d", p.Number)}
 		if after != "" {
 			args = append(args, "-f", "after="+after)
@@ -2289,12 +2253,6 @@ func unresolvedThreads(p WatchedPR, empty *bool) (int, map[string]int64, string,
 			return 0, nil, "", ghQueue{}, errors.New("pull request not found")
 		}
 		pr := resp.Data.Repository.PullRequest
-		if p.activity != nil {
-			p.activity.observe(out, p.Head, threadSelves)
-			if !p.threadsCountable() {
-				return 0, nil, "", ghQueue{}, nil
-			}
-		}
 		decision, queue = pr.ReviewDecision, pr.ghQueue
 		// Only an explicit zero saves the paginated REST read.
 		*empty = pr.Reviews.TotalCount != nil && *pr.Reviews.TotalCount == 0
@@ -2492,13 +2450,9 @@ func prDetailsPass(open []WatchedPR, old map[string]*WatchedPR, now time.Time, o
 		}
 		return parts, was
 	}
-	marks := LoadAsides()
 	for j, d := range prDetailsWith(read, func(p WatchedPR) (*WatchedPR, error) {
 		parts, was := partial(p)
 		if was == nil {
-			if marks[p.URL].Set != 0 {
-				p.activity = &activityRead{complete: true}
-			}
 			d, err := PRDetails(p)
 			if d != nil {
 				d.FullAt = now
@@ -3320,6 +3274,7 @@ func sharedFetch(author, owner string, now time.Time) (prsFetch, error) {
 		}
 		return f, err
 	}
+	settleAsides(prs, now, false)
 	f.Updated, f.PRs = now, prs
 	if err := WriteJSON(prsFetchPath(), f); err != nil {
 		state.LogActivity("ccs prs: couldn't save GitHub's answer: %v", err)

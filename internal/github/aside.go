@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -56,53 +57,126 @@ func ChangeAside(u string, expected int64, next Aside) (Asides, error) {
 	return a, err
 }
 
-func (a *Aside) changed(head string, human int64) bool {
-	if a.Head != "" && a.Head != head {
-		return true
-	}
-	a.Head = head
-	if !a.Known {
-		a.Human, a.Known = human, true
-	}
-	return human > a.Human
+// Compare with the current baseline under the lock. Another process may
+// have established it since this window last read the same mark.
+type asideObservation struct {
+	head                      string
+	ended, ready, statusKnown bool
+	activity                  activityRead
 }
 
-// Only a completed full poll can establish a baseline or wake a PR.
-// In particular, a stream delta or the search's updatedAt isn't evidence.
-func settleAsides(prs map[string]*WatchedPR, now time.Time) error {
-	if len(LoadAsides()) == 0 {
-		return nil
+func observeAside(u string, old Aside, o asideObservation) (Asides, error) {
+	if old.Set == 0 || o.activity.failed || (!o.ended && o.head == "") {
+		return nil, nil
 	}
 	var marks Asides
-	return state.UpdateRecord(AsidePath(), &marks, func() bool {
-		dirty := false
-		for u, a := range marks {
-			p := prs[u]
-			if p == nil || a.Set > now.UnixNano() {
+	changed := false
+	err := state.UpdateRecord(AsidePath(), &marks, func() bool {
+		a := marks[u]
+		if a.Set != old.Set {
+			return false
+		}
+		wake := o.ended || a.Head != "" && a.Head != o.head
+		a.Head = o.head
+		if o.statusKnown {
+			wake = wake || o.ready && !a.Ready
+			a.Ready = o.ready
+		}
+		if o.activity.complete {
+			human := o.activity.latest
+			if !a.Known {
+				// GitHub timestamps can be second-precision. A later second is
+				// evidence of new activity even on our first read.
+				wake = wake || time.Unix(0, human).Unix() > time.Unix(0, a.Set).Unix()
+				a.Human, a.Known = human, true
+			}
+			wake = wake || human > a.Human
+		}
+		if wake {
+			delete(marks, u)
+		} else if a != marks[u] {
+			marks[u] = a
+		} else {
+			return false
+		}
+		changed = true
+		return true
+	})
+	if !changed {
+		return nil, err
+	}
+	return marks, err
+}
+
+func applyAside(u string, old Aside, o asideObservation) {
+	if _, err := observeAside(u, old, o); err != nil {
+		state.LogActivity("put aside: %v", err)
+	}
+}
+
+// The watcher's reviews, decisions and events are already saved before
+// this separate read. A shared fetch uses only the status it already has.
+func settleAsides(prs map[string]*WatchedPR, now time.Time, watch bool) {
+	for u, a := range LoadAsides() {
+		p := prs[u]
+		if p == nil || a.Set > now.UnixNano() {
+			continue
+		}
+		if p.State == "merged" || p.State == "closed" {
+			applyAside(u, a, asideObservation{ended: true})
+			continue
+		}
+		if p.State != "open" || p.Head == "" || watch && !p.FullAt.Equal(now) || p.threadsCountable() && p.threadsUnknown {
+			continue
+		}
+		copyPR := *p
+		if !watch {
+			copyPR.BlockedBy, copyPR.ClosedAfter = BlockedNow(u)
+		}
+		group, _ := copyPR.status()
+		o := asideObservation{head: p.Head, statusKnown: !p.conflictsUnknown, ready: group == PRReady}
+		if watch {
+			owner, name, _ := strings.Cut(p.Repo, "/")
+			data, err := ghCall("api", "graphql", "-f", "query="+asideQuery, "-F", "owner="+owner, "-F", "name="+name, "-F", "number="+strconv.Itoa(p.Number))
+			if err != nil {
 				continue
 			}
-			if p.State == "merged" || p.State == "closed" {
-				delete(marks, u)
-				dirty = true
+			o.activity.complete = true
+			o.activity.observe(data, p.Head, threadSelves)
+			if !o.activity.complete {
 				continue
-			}
-			if p.State != "open" || !p.FullAt.Equal(now) || p.activity == nil || p.activity.failed || p.Head == "" {
-				continue
-			}
-			group, _ := watchedInfo(p).Status()
-			headChanged := a.Head != "" && a.Head != p.Head
-			ready := !a.Ready && !p.conflictsUnknown && !p.threadsUnknown && group == PRReady
-			if headChanged || ready || p.activity.complete && a.changed(p.Head, p.activity.latest) {
-				delete(marks, u)
-				dirty = true
-			} else if marks[u] != a {
-				marks[u] = a
-				dirty = true
 			}
 		}
-		return dirty
-	})
+		applyAside(u, a, o)
+	}
 }
+
+// Reuse fresh lookups, including PRs outside the watched owners. Never
+// infer readiness from a search row or a cached fallback.
+func observeAsideLookups(infos map[string]PRInfo, now time.Time) {
+	for u, a := range LoadAsides() {
+		p, ok := infos[u]
+		if !ok || a.Set > now.UnixNano() {
+			continue
+		}
+		if p.State == "MERGED" || p.State == "CLOSED" {
+			applyAside(u, a, asideObservation{ended: true})
+			continue
+		}
+		if p.State != "OPEN" || p.ThreadsUnread || p.MergeState == "" || p.MergeState == "UNKNOWN" {
+			continue
+		}
+		p.BlockedBy, p.ClosedAfter = BlockedNow(u)
+		group, _ := p.Status()
+		applyAside(u, a, asideObservation{head: p.MergeHead(), statusKnown: true, ready: group == PRReady})
+	}
+}
+
+const asideQuery = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){
+ headRefOid comments(last:100){totalCount nodes{createdAt author{login __typename}}}
+ reviews(last:100){totalCount nodes{state submittedAt author{login __typename}}}
+ reviewThreads(last:100){totalCount nodes{comments(last:20){totalCount nodes{createdAt author{login __typename}}}}}
+}}}`
 
 // Activity uses only author identity and time. Never infer a human from a
 // missing author type, or use an edited comment's updatedAt.
@@ -113,18 +187,15 @@ type activityAuthor struct {
 type activityNode struct {
 	Author                        *activityAuthor
 	CreatedAt, SubmittedAt, State string
-	Commit                        struct{ OID string }
 }
 type activityList struct {
 	TotalCount *int
 	Nodes      []activityNode
 }
 type activityRead struct {
-	failed      bool // sticky across pages, unlike a bounded activity window
-	latest      int64
-	complete    bool
-	reviews     []prReview
-	moreReviews bool
+	failed   bool
+	latest   int64
+	complete bool
 }
 
 func (a *activityRead) add(list activityList, ops map[string]bool, review bool, limit int) {
@@ -168,10 +239,9 @@ func (a *activityRead) observe(data []byte, head string, ops map[string]bool) {
 			Viewer     struct{ Login string }
 			Repository struct {
 				PullRequest struct {
-					HeadRefOID                      string
-					Comments, Reviews, FirstReviews activityList
-					ReviewThreads                   struct {
-						PageInfo   *struct{ HasNextPage bool }
+					HeadRefOID        string
+					Comments, Reviews activityList
+					ReviewThreads     struct {
 						TotalCount *int
 						Nodes      []struct{ Comments activityList }
 					}
@@ -196,35 +266,17 @@ func (a *activityRead) observe(data []byte, head string, ops map[string]bool) {
 		ops = operatorLogins(r.Data.Viewer.Login)
 	}
 	ts := p.ReviewThreads
-	if ts.Nodes == nil || ts.PageInfo == nil && (ts.TotalCount == nil || min(prPageMax, *ts.TotalCount) != len(ts.Nodes)) {
+	if ts.Nodes == nil || ts.TotalCount == nil || min(prPageMax, *ts.TotalCount) != len(ts.Nodes) {
 		a.complete = false
 	}
 	a.add(p.Comments, ops, false, prPageMax)
 	a.add(p.Reviews, ops, true, prPageMax)
 	replyLimit := 20
-	if ts.PageInfo == nil { // the PR page reads a larger window
+	if r.Data.Viewer.Login != "" { // the PR page reads a larger window
 		replyLimit = 50
 	}
 	for _, t := range ts.Nodes {
 		a.add(t.Comments, ops, false, replyLimit)
-	}
-	// The verdict needs the oldest page before REST continues with page two.
-	if p.Reviews.TotalCount != nil && *p.Reviews.TotalCount > 100 {
-		if p.FirstReviews.TotalCount == nil || *p.FirstReviews.TotalCount != *p.Reviews.TotalCount {
-			return
-		}
-		p.Reviews = p.FirstReviews
-	}
-	if p.Reviews.TotalCount != nil && len(p.Reviews.Nodes) == min(100, *p.Reviews.TotalCount) && p.Reviews.Nodes != nil {
-		a.moreReviews = *p.Reviews.TotalCount > 100
-		a.reviews = make([]prReview, 0, len(p.Reviews.Nodes))
-		for _, r := range p.Reviews.Nodes {
-			v := prReview{State: r.State, CommitID: r.Commit.OID}
-			if r.Author != nil {
-				v.User.Login = r.Author.Login
-			}
-			a.reviews = append(a.reviews, v)
-		}
 	}
 }
 
@@ -234,12 +286,5 @@ func ObserveAsidePage(p PRPage, old Aside) (Asides, error) {
 	if p.Incomplete || !p.HumanKnown || old.Set == 0 || p.Fetched.UnixNano() < old.Set || p.Head == "" {
 		return nil, nil
 	}
-	next := old
-	if next.changed(p.Head, p.Human) {
-		next = Aside{}
-	}
-	if next == old {
-		return nil, nil
-	}
-	return ChangeAside(p.URL, old.Set, next)
+	return observeAside(p.URL, old, asideObservation{head: p.Head, activity: activityRead{complete: true, latest: p.Human}})
 }

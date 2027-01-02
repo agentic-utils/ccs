@@ -1356,6 +1356,9 @@ func (s *webServer) page(snap *webSnap, cols, bodyLines int, sent *webBodySent) 
 			p.Steps = webSteps(*snap.conv)
 		}
 		s.prevMu.Lock()
+		if s.prev == nil {
+			s.prev = &previewCache{}
+		}
 		// Built only as far back as the page asks (one line more, so a
 		// conversation with more before says so): a page that scrolls back
 		// asks for more, and the rest is never built or held.

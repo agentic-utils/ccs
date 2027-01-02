@@ -70,3 +70,20 @@ func TestBrowserNeedsListFocus(t *testing.T) {
 		}
 	}
 }
+
+func TestBrowserLongConversationWindow(t *testing.T) {
+	c := transcript.Conversation{SessionID: "long", Messages: make([]transcript.Message, 200000)}
+	for i := range c.Messages {
+		c.Messages[i] = transcript.Message{Role: "assistant", Text: "example", Ts: "2026-10-01T10:00:00Z"}
+	}
+	s := new(webServer)
+	var sent webBodySent
+	snap := &webSnap{conv: &c}
+	p := s.page(snap, 80, webBodyLines, &sent)
+	if len(p.Body) != webBodyLines || p.BodyFrom == 0 || len(p.Stamps) == 0 || len(p.Stamps) > webBodyLines+1 {
+		t.Fatalf("sent %d rows from %d with %d timestamps", len(p.Body), p.BodyFrom, len(p.Stamps))
+	}
+	if again := s.page(snap, 80, webBodyLines, &sent); !again.BodySame || len(again.Stamps) > 0 || len(again.Body) > 0 {
+		t.Fatal("resent unchanged window")
+	}
+}

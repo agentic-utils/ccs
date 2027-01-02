@@ -244,9 +244,12 @@ func UndoReorg(path string) (int, error) {
 // RestoreParentRecs puts keys back as they were in saved (dropping those it
 // didn't have): how a reorg takes back the records of an orchestrator whose
 // launch failed.
-func RestoreParentRecs(saved map[string]ParentRec, keys []string) error {
+func RestoreParentRecs(saved map[string]ParentRec, keys []string, at time.Time) error {
 	return WithParents(func(f *ParentsFile) bool {
 		for _, k := range keys {
+			if !reorgWrote(f.Parents[k], ReorgBackup{At: at}) {
+				continue
+			}
 			if old, ok := saved[k]; ok {
 				f.Parents[k] = old
 			} else {

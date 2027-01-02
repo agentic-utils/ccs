@@ -10,6 +10,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/transcript"
 )
@@ -273,5 +274,16 @@ func TestExpiredUndoNeverRetriesAnUnrelatedEntry(t *testing.T) {
 	}
 	if _, again := ctrlZ(m); again != nil {
 		t.Fatal("retried an unrelated entry without warning")
+	}
+}
+
+func TestLossStartingWriter(t *testing.T) {
+	m, paths := binModel(t, "abc")
+	old := proc.PsAll
+	defer func() { proc.PsAll = old }()
+	proc.PsAll = func() (string, error) { return "987654 ?? claude --resume abc\n", nil }
+	m.deleteConversation(m.items[0].conv)
+	if !exists(paths["abc"]) {
+		t.Fatal("deleted starting writer")
 	}
 }

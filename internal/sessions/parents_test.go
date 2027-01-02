@@ -329,3 +329,16 @@ func TestRecordLaunchParentDefaultsToOrchestrator(t *testing.T) {
 		t.Error("a released orchestrator takes nothing")
 	}
 }
+
+func TestLossRollback(t *testing.T) {
+	callAs(t, Caller{}, false)
+	if err := SetParents([]ParentRec{{Child: "w", Parent: "new", Source: "adopt"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := RestoreParentRecs(nil, []string{"w"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if LoadParents().Parents["w"].Parent != "new" {
+		t.Fatal("lost adoption")
+	}
+}

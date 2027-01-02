@@ -239,6 +239,7 @@ type model struct {
 	reorgScroll     int            // the popup's first line in view
 	reorgBusy       string         // what ^T M is doing: "planning", "reorganising", or ""
 
+	returnedInBox  map[string]bool
 	returnedDrafts map[string][]string // refused while a newer draft was in the box
 
 	// transcript.Message box for the selected live session (see chat*).
@@ -3314,7 +3315,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m.restartIntoReady()
 		}
-		if m.prBatch != nil || m.prActionBlocker() != "" { // asked for by hand: it restarts once the merge popup is closed, or GitHub has answered
+		if m.updateBlocker() != "" { // Manual installs must also wait for unfinished work.
 			return m, tea.Tick(time.Second, func(time.Time) tea.Msg { return msg })
 		}
 		m.restart = msg.path

@@ -8,6 +8,7 @@ read_before: changing todos and other lists, their MCP tools, notices, how they 
 ## Older ccs processes write the same files
 
 - Each session's `ccs mcp` keeps running the ccs it started with, so an older ccs writes lists.json too: `sessions.Item` keeps fields it doesn't know and writes them back (`extra`, `internal/sessions/listkeep.go`), and each open item's blockers are also kept in `list-blockers.json` (`saveBlockers`), which `LoadLists` puts back on an item an older ccs stripped (`restoreBlockers`: same owner by name or owner id, list, id and created time), and every item's notes, open or closed, in `list-notes.json` (`saveNotes`, `restoreNotes`).
+- A clear of known notes or blockers is recorded in lists.json itself. A crash can leave the old companion files behind. Missing fields alone cannot establish a clear because a companion file may be temporarily unreadable.
 - A new field another ccs must not lose goes the same way, in a file of its own (`saveKept`, `restoreKept`), since a ccs that knows only the earlier fields rewrites the earlier files
 
 ## Lists and their MCP tools

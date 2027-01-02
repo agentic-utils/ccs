@@ -1,6 +1,7 @@
 package decisions
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
 	"sync"
@@ -134,5 +135,25 @@ func TestRedact(t *testing.T) {
 		if got := Redact(s); got != s {
 			t.Errorf("%q -> %q, want it left", s, got)
 		}
+	}
+}
+
+func TestLossDanglingCorrection(t *testing.T) {
+	fresh(t)
+	a, b := Decision{ID: "a", At: at(1)}, Decision{ID: "b", At: at(40), Replaces: "a"}
+	// Make the second month's JSON write fail after the first was saved.
+	b.extra = map[string]json.RawMessage{"bad": json.RawMessage("{")}
+	if _, err := Add(a, b); err == nil {
+		t.Fatal("expected failed correction")
+	}
+	if d, ok := Find("a"); !ok || d.ChangedBy != "" {
+		t.Fatal("missing correction blocks retry", d)
+	}
+	b.extra = nil
+	if _, err := Add(b); err != nil {
+		t.Fatal(err)
+	}
+	if d, ok := Find("a"); !ok || d.ChangedBy != "b" {
+		t.Fatal("retry", d)
 	}
 }

@@ -109,11 +109,15 @@ alignment uses HTML align attributes because the CSP blocks inline styles.
 ### Popup mouse input and short notes
 
 The top entry in `popupStack` decides whether the browser forwards mouse input.
-For mouse-enabled popups, `webModal` binds the rendered rows, frame generation,
+For mouse-enabled popups, `webModal` binds the rendered rows,
 dimensions and hidden targets (including document IDs) to a token. The page
 captures it on pointer down and uses the event stream's dimensions. After
 rechecking the token, `popupEvent` translates cells to terminal coordinates
 and uses the normal mouse handler. Full-screen tabs start at row zero.
+Only the visible popup contributes to the token, so a transcript update
+underneath leaves it valid. The page accumulates wheel distance in three-line
+steps and sends at most eight steps per request, at least 100 ms apart, with
+only one wheel request outstanding. A changed token clears pending motion.
 
 Each focused visible page renews a three-second lease for the brief note clock.
 Blur drops its lease. This leaves terminal focus, idle and notification rules alone.

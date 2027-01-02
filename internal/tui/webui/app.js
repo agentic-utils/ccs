@@ -285,6 +285,7 @@
       failed?.();
       showErr(e);
     });
+    return paneQueue;
   }
   function drawSections(screen) {
     screenFoot.hidden = !screen;
@@ -499,9 +500,10 @@
     sel = s.sel;
     // A popup on top.
     if (popup) {
+      if (popupToken !== s.popupToken) wheelPixels = 0;
       popupToken = s.popupToken || "";
       lines(modal, s.modal); modal.hidden = false;
-    } else modal.hidden = true;
+    } else { modal.hidden = true; wheelPixels = 0; popupToken = ""; }
     // The box is back for the same session it had the keys in: give them
     // back, as ccs gives its own box the keys after a question is answered.
     if (s.box && boxBack && !popup && !openingTabs) { boxBack = false; box.focus(); }
@@ -1008,10 +1010,29 @@
     const cell = modal.contains(e.target) ? cellAt(modal, e) : {line:-1, col:-1};
     paneEvent({do:"click", part:"popup", focus:seen, ...cell});
   }, true);
+  // One notch per three lines. Keep fractional trackpad motion, but
+  // discard unsubmitted distance when the popup or its targets change.
+  let wheelPixels = 0, wheelBusy = false;
+  function scheduleWheel() {
+    const step = 3 * (parseFloat(getComputedStyle(modal).lineHeight) || 17.5);
+    if (wheelBusy || Math.abs(wheelPixels) < step) return;
+    wheelBusy = true;
+    setTimeout(async () => {
+      const n = Math.trunc(wheelPixels / step);
+      wheelPixels %= step;
+      if (n && popupToken && !modal.hidden) {
+        await paneEvent({do:"scroll", part:"popup", focus:popupToken, n:Math.max(-8, Math.min(8, n))});
+      }
+      wheelBusy = false;
+      scheduleWheel();
+    }, 100);
+  }
   document.addEventListener("wheel", e => {
     if (modal.hidden || !popupToken || !e.deltaY || e.ctrlKey || e.shiftKey) return;
     e.preventDefault();
-    paneEvent({do:"scroll", part:"popup", focus:popupToken, n:Math.sign(e.deltaY)});
+    const line = parseFloat(getComputedStyle(modal).lineHeight) || 17.5;
+    wheelPixels += e.deltaY * (e.deltaMode === 1 ? line : e.deltaMode === 2 ? modal.clientHeight : 1);
+    scheduleWheel();
   }, {capture:true, passive:false});
 
   function viewing() {

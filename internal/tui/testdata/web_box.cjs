@@ -895,3 +895,35 @@ test("streaming waits until the reader clears a dragged selection", () => {
   p.document.fire("selectionchange");
   assert.equal(p.body.innerHTML, "latest");
 });
+
+test("popup wheel batches distance, waits for replies and drops stale motion", async () => {
+  const p = page();
+  const show = popupToken => p.show("A", "", false, {modal:["help"], popupToken});
+  show("one");
+  const wheel = (deltaY, deltaMode = 0) => p.document.fire("wheel", {deltaY, deltaMode});
+  wheel(10);
+  p.tick();
+  await settle();
+  assert.equal(p.requests.length, 0);
+  for (let i = 0; i < 100; i++) wheel(1);
+  p.tick();
+  await settle();
+  assert.equal(p.requests.length, 1);
+  assert.equal(p.requests[0].body.n, 2);
+  wheel(-6, 1);
+  p.tick();
+  await settle();
+  assert.equal(p.requests.length, 1);
+  p.requests[0].resolve({ok:true,status:204});
+  await settle();
+  p.tick();
+  await settle();
+  assert.equal(p.requests[1].body.n, -1);
+  wheel(200);
+  show("two");
+  p.requests[1].resolve({ok:true,status:204});
+  await settle();
+  p.tick();
+  await settle();
+  assert.equal(p.requests.length, 2);
+});

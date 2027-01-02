@@ -3,6 +3,7 @@ package tui
 import (
 	"crypto/sha256"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -25,24 +26,87 @@ func (m model) webModal() ([]string, string) {
 			continue
 		}
 		lines := strings.Split(p.draw(m), "\n")
-		if !p.mouse || m.chording() || m.resizing || m.prompting() {
+		if p.mouse == nil || m.chording() || m.resizing || m.prompting() {
 			return lines, ""
 		}
 		h := sha256.New()
-		fmt.Fprintf(h, "%d %d %d %d %q %p %p %p %p", m.viewGen, i, m.width, m.height, lines, m.tabs, m.decs, m.binPop, m.prBatch)
-		if m.linksOpen {
-			for _, r := range m.linksShown() {
-				fmt.Fprintf(h, "%q %q %t", r.docID, r.url, r.disabled)
-			}
-		}
-		if m.decs != nil {
-			for _, r := range m.decs.shown {
-				fmt.Fprintf(h, "%q %q", r.ID, r.Link)
-			}
-		}
+		fmt.Fprintf(h, "%d %d %d %q", i, m.width, m.height, lines)
+		p.mouse(m, h)
 		return lines, fmt.Sprintf("%x", h.Sum(nil)[:16])
 	}
 	return nil, ""
+}
+
+// Only the top popup contributes targets. Changes to the transcript beneath
+// it (and therefore viewGen) cannot invalidate an otherwise identical hit map.
+type popupTargets func(model, io.Writer)
+
+func (m model) webHelpTargets(h io.Writer)  { fmt.Fprint(h, m.helpScroll) }
+func (m model) webNotesTargets(h io.Writer) { fmt.Fprint(h, m.notesScroll) }
+func (m model) webBatchTargets(h io.Writer) {
+	fmt.Fprintf(h, "%p %d %d", m.prBatch, m.prBatch.phase, m.prBatch.top)
+}
+
+func (m model) webAwayTargets(h io.Writer) {
+	lines, rows := m.awayDrawn(m.awayWidth())
+	room := m.awayRoom()
+	from := min(m.away.scroll, max(len(lines)-room, 0))
+	for _, r := range rows {
+		if r.end > from && r.first < from+room {
+			fmt.Fprintf(h, "%d %d %q %q", r.first-from, r.end-from, r.key(), r.work.ID)
+		}
+	}
+}
+
+func (m model) webUsageTargets(h io.Writer) {
+	u := m.usage
+	rows := u.rows()
+	fmt.Fprint(h, u.period)
+	end := min(len(rows), u.top+m.usageLayout().list)
+	for i := u.top; i < end; i++ {
+		r := rows[i].s
+		fmt.Fprintf(h, "%q %q", r.Key, r.IDs)
+	}
+}
+
+func (m model) webLinksTargets(h io.Writer) {
+	fmt.Fprintf(h, "%p %q", m.tabs, m.linksTab)
+	l := m.linksView()
+	for line := l.start; line < l.end; line++ {
+		d := l.disp[line]
+		if d < 0 {
+			continue
+		}
+		r := l.shown[d]
+		fmt.Fprintf(h, "%d %d %q %q %q %t %t", line-l.start, line-l.first[d], r.from, r.docID, r.url, r.disabled, r.disclosure)
+		if r.item != nil {
+			it := r.item.item
+			fmt.Fprintf(h, " task %d %d", it.ID, it.Created.UnixNano())
+		}
+		if r.dec != nil {
+			fmt.Fprintf(h, " decision %q", r.dec.ID)
+		}
+	}
+}
+
+func (m model) webDecisionsTargets(h io.Writer) {
+	fmt.Fprintf(h, "%p", m.decs)
+	l := m.decLayout()
+	for at := l.start; at < min(l.total, l.start+l.rows); at++ {
+		i, line := l.item(at)
+		if line >= 0 {
+			r := m.decs.shown[i]
+			fmt.Fprintf(h, "%d %d %q %q", at-l.start, line, r.ID, r.Link)
+		}
+	}
+}
+
+func (m model) webBinTargets(h io.Writer) {
+	shown := m.binPop.shown()
+	_, start, end := m.binWindow(len(shown))
+	for _, r := range shown[start:end] {
+		fmt.Fprintf(h, "%q %d", r.SessionID, r.Deleted.UnixNano())
+	}
 }
 
 func (m model) popupEvent(e webPopupEvent) (tea.Model, tea.Cmd) {
@@ -60,18 +124,24 @@ func (m model) popupEvent(e webPopupEvent) (tea.Model, tea.Cmd) {
 		top, left = 0, 0
 	}
 	msg := tea.MouseMsg{Action: tea.MouseActionPress, Button: tea.MouseButtonLeft, X: -1, Y: -1}
-	switch e.wheel {
-	case -1:
-		msg.Button = tea.MouseButtonWheelUp
-	case 1:
-		msg.Button = tea.MouseButtonWheelDown
-	case 0:
-		if e.line >= 0 && e.line < len(lines) && e.col >= 0 && e.col < w {
-			msg.X, msg.Y = left+e.col, top+e.line
-		} else if e.line != -1 || e.col != -1 {
+	if e.wheel != 0 {
+		if e.wheel < -8 || e.wheel > 8 {
 			return m, nil
 		}
-	default:
+		msg.Button = tea.MouseButtonWheelDown
+		if e.wheel < 0 {
+			msg.Button = tea.MouseButtonWheelUp
+			e.wheel = -e.wheel
+		}
+		// Keep single-notch semantics for tall rows, with one validated request.
+		for range e.wheel {
+			m = m.handleMouse(msg)
+		}
+		return m, nil
+	}
+	if e.line >= 0 && e.line < len(lines) && e.col >= 0 && e.col < w {
+		msg.X, msg.Y = left+e.col, top+e.line
+	} else if e.line != -1 || e.col != -1 {
 		return m, nil
 	}
 	return m.update(msg)

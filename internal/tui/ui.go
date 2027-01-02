@@ -4625,7 +4625,7 @@ func clampFrame(s string, w, h int) string {
 }
 
 type popup struct {
-	mouse bool
+	mouse popupTargets
 	open  bool
 	draw  func(model) string // a method expression, so listing popups copies no model
 }
@@ -4700,28 +4700,28 @@ func (m model) overPopups() []popup {
 // Use the same popup list for that check and for drawing it.
 func (m model) popupStack(offer bool) []popup {
 	return []popup{
-		{false, m.updateOpen && !m.prompting(), model.updatePopup}, // first three (reportPopups): waitReason skips them
-		{false, m.updatedOpen, model.updatedPopup},
-		{true, m.away.open, model.awayPopup}, // a restart brings it back (uiState.Away)
-		{true, m.usage.open, model.usagePopup},
-		{false, m.acctOpen, model.acctPopup},
-		{true, m.helpOpen, model.helpPopup},
-		{true, m.notesOpen, model.notesPopup},
-		{true, m.linksOpen && !m.sessionScreen(), model.linksPopup},
-		{false, m.autoFocusOpen, model.focusPopup},
-		{false, m.notifyOpen, model.notifyPopup},
-		{false, m.webMenuOpen, model.webMenuPopup},
-		{false, m.rcOpen, model.rcPopup},
-		{false, m.serveQROpen, model.serveQRPopup},
-		{false, m.setup != nil, model.serveSetupPopup},
-		{false, len(m.reopen) > 0, model.reopenPopup},
-		{false, m.reorgPlan != nil, model.reorgPopup},
-		{false, offer, model.orchestratorPopup},
-		{false, m.prefs != nil, model.preferencesPopup}, {false, m.paletteOpen, model.palettePopup},
-		{true, m.decs != nil, model.decPopup},
-		{true, m.binPop != nil, model.binPopupView},
-		{true, m.prBatch != nil, model.batchPopup},
-		{false, m.back != nil, model.backPopup},
+		{nil, m.updateOpen && !m.prompting(), model.updatePopup}, // first three (reportPopups): waitReason skips them
+		{nil, m.updatedOpen, model.updatedPopup},
+		{model.webAwayTargets, m.away.open, model.awayPopup}, // a restart brings it back (uiState.Away)
+		{model.webUsageTargets, m.usage.open, model.usagePopup},
+		{nil, m.acctOpen, model.acctPopup},
+		{model.webHelpTargets, m.helpOpen, model.helpPopup},
+		{model.webNotesTargets, m.notesOpen, model.notesPopup},
+		{model.webLinksTargets, m.linksOpen && !m.sessionScreen(), model.linksPopup},
+		{nil, m.autoFocusOpen, model.focusPopup},
+		{nil, m.notifyOpen, model.notifyPopup},
+		{nil, m.webMenuOpen, model.webMenuPopup},
+		{nil, m.rcOpen, model.rcPopup},
+		{nil, m.serveQROpen, model.serveQRPopup},
+		{nil, m.setup != nil, model.serveSetupPopup},
+		{nil, len(m.reopen) > 0, model.reopenPopup},
+		{nil, m.reorgPlan != nil, model.reorgPopup},
+		{nil, offer, model.orchestratorPopup},
+		{nil, m.prefs != nil, model.preferencesPopup}, {nil, m.paletteOpen, model.palettePopup},
+		{model.webDecisionsTargets, m.decs != nil, model.decPopup},
+		{model.webBinTargets, m.binPop != nil, model.binPopupView},
+		{model.webBatchTargets, m.prBatch != nil, model.batchPopup},
+		{nil, m.back != nil, model.backPopup},
 	}
 }
 

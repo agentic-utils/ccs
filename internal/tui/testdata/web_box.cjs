@@ -35,10 +35,12 @@ function page() {
     getBoundingClientRect() { return {left:0, top:0, width:160, height:40}; }
     querySelector() { return null; }
     querySelectorAll() { return []; }
+    contains(el) { return el === this || this.children.includes(el); }
     children = [];
+    append(...items) { this.children.push(...items); }
     appendChild(el) { this.children.push(el); return el; }
     showModal() { this.open = true; }
-    replaceChildren() {}
+    replaceChildren(...items) { this.children = items; }
     remove() {}
     removeAttribute() {}
     setAttribute() {}
@@ -896,11 +898,32 @@ test("streaming waits until the reader clears a dragged selection", () => {
   assert.equal(p.body.innerHTML, "latest");
 });
 
+test("cut and restore edit the draft without sending keys to the session", async () => {
+  for (const [key, at, left, cut] of [["k", 3, "🌙 ", "word"], ["u", 3, "word", "🌙 "], ["w", 7, "🌙 ", "word"]]) {
+    const p = page();
+    p.show("one", "🌙 word");
+    p.box.selectionStart = p.box.selectionEnd = at;
+    p.box.fire("keydown", {key, ctrlKey:true});
+    assert.equal(p.box.value, left);
+    p.box.selectionStart = p.box.selectionEnd = 0;
+    p.box.fire("keydown", {key:"¥", code:"KeyY", altKey:true});
+    assert.equal(p.box.value, cut + left);
+    p.tick();
+    await settle();
+    assert.ok(p.requests.every(r => r.path.startsWith("/draft")));
+  }
+});
+
 test("popup wheel batches distance, waits for replies and drops stale motion", async () => {
   const p = page();
   const show = popupToken => p.show("A", "", false, {modal:["help"], popupToken});
   show("one");
   const wheel = (deltaY, deltaMode = 0) => p.document.fire("wheel", {deltaY, deltaMode});
+  const keys = p.document.getElementById("keys");
+  const untouched = {target:keys, preventDefault() { assert.fail("popup stole Keys input"); }};
+  p.document.fire("pointerdown", untouched);
+  p.document.fire("click", untouched);
+  p.document.fire("wheel", {...untouched, deltaY:120});
   wheel(10);
   p.tick();
   await settle();

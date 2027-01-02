@@ -231,19 +231,7 @@ func (m model) webContinues(msg webKeyMsg, current string) bool {
 // A fast second key can precede the frame showing its prefix. Only the
 // indicated prefix may differ. A new box, question or selection still wins.
 func (m model) webKeyMatches(msg webKeyMsg) bool {
-	switch msg.after {
-	case "":
-	case "ctrl+t":
-		if !m.chordT {
-			return false
-		}
-		m.chordT = false
-	case "ctrl+x":
-		if !m.chordX {
-			return false
-		}
-		m.chordX = false
-	default:
+	if !m.webBeforePrefix(msg.after) {
 		return false
 	}
 	if m.prefs != nil && msg.size.width > 0 {
@@ -400,6 +388,9 @@ func (m model) webFocus() string {
 		fmt.Fprintf(h, " ask %p %q %q", q, q.url, q.text)
 	}
 	focus := fmt.Sprintf("%x", h.Sum(nil)[:16])
+	if m.decs != nil {
+		focus = m.webRecordFocus(focus)
+	}
 	if m.hasWebForm() {
 		return m.webFormFocus(focus)
 	}

@@ -102,7 +102,7 @@ body.dropping #box { outline: 2px solid var(--accent); }
 #failedSends summary { cursor: pointer; overflow-wrap: anywhere; }
 #failedSends textarea { display: block; box-sizing: border-box; width: 100%; padding: 4px; margin: 4px 0; background: var(--bg); color: var(--fg); font: inherit; }
 #err { color: var(--c1); padding: 0 8px; min-height: 0; }
-aside#keys { width: 340px; flex: none; overflow-y: auto; border-left: 1px solid var(--line); padding: 6px 8px; }
+aside#keys { position: relative; z-index: 4; width: min(340px, 90vw); flex: none; overflow-y: auto; border-left: 1px solid var(--line); padding: 6px 8px; }
 aside#keys h3 { font-size: 12px; margin: 10px 0 4px; opacity: .7; text-transform: uppercase; letter-spacing: .04em; }
 aside#keys button { display: block; width: 100%; text-align: left; font: inherit; color: inherit; background: none; border: 0; padding: 3px 4px; border-radius: 4px; cursor: pointer; }
 aside#keys button:hover:not(:disabled) { background: var(--panel); }

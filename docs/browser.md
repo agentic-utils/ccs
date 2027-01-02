@@ -8,6 +8,8 @@ Press **Ctrl+T C**, select **Browser on this Mac**, press Enter and choose **Ope
 
 Click a session to select it or double-click to open its terminal tab. Click a closed group to expand it. **Ctrl+Y** opens needs-you. Pick a session and press Enter to answer its question or write to it. Tab and Shift+Tab move between sessions that need attention on the main screen, including from the message box.
 
+In the message box, **Ctrl+K** cuts to the end, **Ctrl+U** to the start and **Ctrl+W** cuts the previous word. **Alt+Y** puts the last cut back in this browser tab. The **keys** panel also has buttons for these actions.
+
 Paste a screenshot into the message box or drop an image on the page. Short conversations sit above the box. Long conversations load from the end. Scroll up for more, press Shift+↑ for the oldest message or use Shift+↓ or **Jump to bottom** for the newest.
 
 ### Pull requests
@@ -18,7 +20,7 @@ Actions use your GitHub account. Press `c` to comment or reply, `x` to request c
 
 ### Layout and keys
 
-Drag the divider or select **Settings → List width**, press Enter and use the arrows, then Enter. Double-click the divider or press `0` in resize mode to reset it. Sessions, PRs and needs-you share one saved adjustment from the default width. **Settings → Session list** hides the main list. Use **theme** for light, dark or system colours. **keys** shows the current shortcuts. Some combinations are reserved by browsers, so use a clickable shortcut where available.
+Drag the divider or select **Settings → List width**, press Enter and use the arrows, then Enter. Double-click the divider or press `0` in resize mode to reset it. Sessions, PRs and needs-you share one saved adjustment from the default width. **Settings → Session list** hides the main list. Use **theme** for light, dark or system colours. **keys** shows the current shortcuts. Open it for separate buttons to move forwards and backwards, review a PR, or use shortcuts your browser takes over.
 
 Opening or focusing a terminal tab still happens on the Mac. **Settings → Live session beside list** controls a real tmux pane, which stays in the terminal. The page cannot quit ccs. It reserves Ctrl+C for copying, so use the terminal for Ctrl+X Ctrl+C to interrupt a running turn.
 

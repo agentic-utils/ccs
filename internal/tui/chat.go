@@ -1473,6 +1473,13 @@ func (m model) peerLabels(conv transcript.Conversation) map[int]string {
 	}
 	out := make(map[int]string, len(conv.Peers))
 	for _, p := range conv.Peers {
+		if p.MessageID != "" {
+			out[p.Idx] = transcript.CleanText(p.Addr)
+			if label := m.sentLabels[p.MessageID]; label != "" {
+				out[p.Idx] += " · " + label
+			}
+			continue
+		}
 		id := e.index.Other(conv.SessionID, p, sockets, peerName)
 		arrived := id != ""
 		if id == "" {

@@ -253,6 +253,7 @@ var Registry = []Info{
 	{"mcp.unsubscribe_events", "unsubscribe_events"},
 	{"mcp.list_events", "list_events"},
 	{"mcp.send_message", "send_message"},
+	{"mcp.message_status", "message_status"},
 	{"mcp.read_messages", "read_messages"},
 	{"mcp.list_items", "list_items"},
 	{"mcp.list_add", "list_add"},

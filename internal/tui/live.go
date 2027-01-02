@@ -18,6 +18,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/agentic-utils/ccs/internal/github"
+	"github.com/agentic-utils/ccs/internal/mcp"
 	"github.com/agentic-utils/ccs/internal/proc"
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/state"
@@ -100,6 +101,7 @@ func startingNote(name string, found bool, asks sessions.StartQuestion) string {
 }
 
 type liveMsg struct {
+	sentLabels map[string]string
 	live       map[string]bool
 	pids       map[string]int
 	updated    []transcript.Conversation       // live conversations whose transcript grew
@@ -171,6 +173,7 @@ func (m model) liveCmd(askAgents bool) tea.Cmd {
 			byID[item.conv.SessionID] = item.conv
 		}
 	}
+	sender := m.selectedSession()
 	wasLive, prev, gen, record, tickGen := maps.Clone(m.live), m.lastScan, m.gen, m.reopenChecked, m.liveGen
 	warm := slices.Collect(maps.Values(byID)) // every listed session, whose PRs the Tab hint asks on every frame
 	return func() tea.Msg {
@@ -178,6 +181,9 @@ func (m model) liveCmd(askAgents bool) tea.Cmd {
 		scanned := sessions.ScanSessions(prev)
 		live := make(map[string]bool, len(scanned))
 		msg := liveMsg{tickGen: tickGen, live: live, pids: make(map[string]int, len(scanned)), gen: gen, stats: make(map[string]sessions.SessionStat, len(scanned)), unverified: make(map[string]bool), scan: scanned}
+		if byID[sender].HasSends {
+			msg.sentLabels = mcp.SentLabels(sender)
+		}
 		switch {
 		case askAgents && sessions.MayHaveBackground(scanned):
 			msg.bg, _ = sessions.ListAgents() // nil on failure (no claude, or too old): the last answer stands

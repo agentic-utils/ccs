@@ -270,7 +270,12 @@ func (m model) usageMouse(msg tea.MouseMsg) model {
 		}
 		title := ansi.Strip(m.usageHead(m.usageLayout().width)[0])
 		for i, name := range usagePeriodNames {
-			if at := strings.Index(title, name); at >= 0 && msg.X >= left+3+at && msg.X < left+3+at+len(name) {
+			at := strings.Index(title, name)
+			if at < 0 {
+				continue
+			}
+			start := left + 3 + ansi.StringWidth(title[:at])
+			if msg.X >= start && msg.X < start+len(name) {
 				m.usage.period = mcp.UsagePeriods[i]
 				m.usageMove(0)
 			}

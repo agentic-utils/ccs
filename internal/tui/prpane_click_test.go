@@ -43,7 +43,7 @@ func TestClickInThePRPane(t *testing.T) {
 	if m = clickOn(t, m, "Ship it."); m.prScr.showResolved {
 		t.Error("a click on anything else only gives the pane the keys")
 	}
-	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyTab})
+	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyShiftTab})
 	m = runAll(t, m, cmd)
 	m = clickOn(t, m, "+new line")
 	lines, _, _ := m.diffLines(m.prPaneWidth())
@@ -90,8 +90,8 @@ func TestClickPRTabs(t *testing.T) {
 			res, cmd := m.Update(tea.MouseMsg{X: x + len(name) - 1, Y: y, Button: tea.MouseButtonLeft, Action: action})
 			m = runAll(t, res.(model), cmd)
 		}
-		if m.prDiffView != (name == "diff") || !m.prScr.pane {
-			t.Fatalf("clicking %s left diff=%v", name, m.prDiffView)
+		if m.showingDiff() != (name == "diff") || !m.prScr.pane {
+			t.Fatalf("clicking %s left diff=%v", name, m.showingDiff())
 		}
 	}
 }

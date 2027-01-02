@@ -238,7 +238,7 @@ func (m *model) prReviewStart(k string) (tea.Cmd, bool) {
 			who = "@" + t.Comments[0].Author
 		}
 		r.what = "reply to " + who + " on " + threadPlace(t) + " · " + addr
-	case m.prDiffView && sc.pane:
+	case m.showingDiff() && sc.pane:
 		m.diffLines(m.prPaneWidth()) // as it is now, the cursor kept on its line
 		t, ok := m.diffTargetAt(sc.diffCur)
 		if !ok {
@@ -512,7 +512,7 @@ func (m *model) applyPRReview(msg prReviewDoneMsg) tea.Cmd {
 // reviewOnLine: the review being written is on a line of the diff, so its box
 // goes under that line, not at the pane's foot.
 func (m model) reviewOnLine() bool {
-	return m.prScr != nil && m.prScr.review != nil && m.prScr.review.post.Kind == github.ReviewLine && m.prDiffView
+	return m.prScr != nil && m.prScr.review != nil && m.prScr.review.post.Kind == github.ReviewLine && m.showingDiff()
 }
 
 // prReviewBox is the review being written, for a pane width wide: what it is,
@@ -632,7 +632,7 @@ func reviewFrame(rows []string, inner int) []string {
 
 func (m model) selectedActivity() activityTarget {
 	sc := m.prScr
-	if !sc.pane || sc.descOpen || m.prDiffView || sc.cache == nil {
+	if !sc.pane || m.showingDescription() || m.showingDiff() || sc.cache == nil {
 		return activityTarget{}
 	}
 	return sc.cache.targets[sc.actCur]
@@ -644,10 +644,10 @@ func (m model) selectedThread() (github.PRThread, bool) {
 
 func (m model) threadAt(p prPlace) (github.PRThread, bool) {
 	if m.prScr.pane {
-		if m.prDiffView && p.diffCache != nil {
+		if m.showingDiff() && p.diffCache != nil {
 			return m.threadByKey(p.diffCache.threads[p.diffCur])
 		}
-		if !m.prDiffView && !m.prScr.descOpen && p.cache != nil {
+		if !m.showingDiff() && !m.showingDescription() && p.cache != nil {
 			return m.threadByKey(p.cache.targets[p.actCur].thread)
 		}
 	}

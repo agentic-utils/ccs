@@ -119,7 +119,8 @@ func (m model) tabHolds(t string) bool {
 func (m *model) closePopup() {
 	m.dropMarks()
 	if t := m.tabs; t != nil {
-		m.prScr, m.needs, m.prDiffView = t.parent, t.needs, t.diff
+		m.prTab, m.prDescBack = t.tab, t.back
+		m.prScr, m.needs = t.parent, t.needs
 		m.prMarks = t.marks
 		m.prOldest = t.oldest
 		m.tabs = nil

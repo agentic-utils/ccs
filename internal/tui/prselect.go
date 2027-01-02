@@ -22,13 +22,13 @@ func (m model) prSections() []prSection {
 		return nil
 	}
 	top, rows := sideHead+1, m.prBodyRows()
-	if m.prDiffView {
+	if m.showingDiff() {
 		lines, _, _ := m.diffLines(m.prPaneWidth())
 		return []prSection{{selPRDiff, top, rows, min(max(sc.diffScroll, 0), max(len(lines)-1, 0)), lines}}
 	}
 	v := m.pageView(m.prPaneWidth(), rows)
 	return []prSection{
-		{selPRHead, top, len(v.head) - 1, 0, v.head[:len(v.head)-1]}, // its last line is the description's heading
+		{selPRHead, top, len(v.head), 0, v.head},
 		{selPRDesc, top + len(v.head), v.descRows, v.descAt, v.desc},
 		{selPRActivity, top + v.top() + 1, v.actRows, v.actAt, v.act},
 	}

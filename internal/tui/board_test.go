@@ -150,7 +150,7 @@ func TestPRScreenListsEveryPRByReadiness(t *testing.T) {
 		at += i
 	}
 	for _, s := range []string{"your open PRs 4", "widgets#11 · a topic", "conflicts · unowned", "gadgets#13 · review required", "as of 3m ago", "no ccs watch running",
-		"add the widget", "status ready to merge", "owned by a topic", "conversation diff", "description · by alice"} {
+		"add the widget", "status ready to merge", "owned by a topic", "conversation description diff"} {
 		if !strings.Contains(v, s) {
 			t.Errorf("%q missing:\n%s", s, v)
 		}
@@ -192,7 +192,7 @@ func TestPRScreenShowsTheConversation(t *testing.T) {
 		t.Fatalf("one read, with the shared state's updatedAt: %v", *calls)
 	}
 	v := strip2(m.View())
-	for _, s := range []string{"description · by alice", "Adds the widget so gadgets work.", "bob commented", "Looks handy.",
+	for _, s := range []string{"bob commented", "Looks handy.",
 		"carol approved", "Ship it.", "thread on widget.go:2", "Name this better.", "▸ resolved thread on widget.go:1", "as of just now"} {
 		if !strings.Contains(v, s) {
 			t.Errorf("%q missing:\n%s", s, v)
@@ -247,7 +247,7 @@ func TestPRScreenFollowsTheSharedState(t *testing.T) {
 	}
 }
 
-// Tab flips the right pane to the diff: every file in one stream with a
+// Shift+Tab goes back to the diff: every file in one stream with a
 // header row each, coloured, review threads at their lines, the heading
 // naming the file and hunk in view. ] and [ move by hunk, n and p by file,
 // all from the list; Tab back keeps each view's place and reads nothing
@@ -259,10 +259,10 @@ func TestPRScreenTabFlipsToTheDiff(t *testing.T) {
 	m := listModel(t)
 	m.height = 60
 	m = openBoardKey(t, m)
-	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyTab})
+	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyShiftTab})
 	m = runAll(t, m, cmd)
-	if !m.prDiffView || *files != 1 || m.prScr.pane {
-		t.Fatalf("tab shows the diff, reading the files, the list keeping the keys: diff %v, %d reads, pane %v", m.prDiffView, *files, m.prScr.pane)
+	if !m.showingDiff() || *files != 1 || m.prScr.pane {
+		t.Fatalf("tab shows the diff, reading the files, the list keeping the keys: diff %v, %d reads, pane %v", m.showingDiff(), *files, m.prScr.pane)
 	}
 	raw := m.View()
 	v := strip2(raw)
@@ -306,21 +306,21 @@ func TestPRScreenTabFlipsToTheDiff(t *testing.T) {
 		t.Errorf("p back to the first file: %d", m.prScr.diffScroll)
 	}
 	m, _ = key(m, runes("n"))
-	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyShiftTab})
-	if m.prDiffView || cmd != nil {
-		t.Fatalf("shift+tab flips back, reading nothing held current: diff %v", m.prDiffView)
+	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyTab})
+	if m.showingDiff() || cmd != nil {
+		t.Fatalf("tab wraps back, reading nothing held current: diff %v", m.showingDiff())
 	}
-	if v := strip2(m.View()); !strings.Contains(v, "description · by alice") {
+	if v := strip2(m.View()); !strings.Contains(v, "activity ·") {
 		t.Errorf("the conversation again:\n%s", v)
 	}
-	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyTab})
+	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyShiftTab})
 	if cmd != nil || *files != 1 || m.prScr.diffScroll != starts[1] {
 		t.Errorf("files held at the same head aren't read again, and the diff keeps its place: %d reads, scroll %d", *files, m.prScr.diffScroll)
 	}
 	m, cmd = key(m, runes("j"))
 	m = runAll(t, m, cmd)
-	if m.prScr.sel != boardFix || !m.prDiffView || *files != 2 || m.prScr.diffScroll != 0 {
-		t.Errorf("moving keeps the diff, reading the next PR's files from its top: %q %v %d %d", m.prScr.sel, m.prDiffView, *files, m.prScr.diffScroll)
+	if m.prScr.sel != boardFix || !m.showingDiff() || *files != 2 || m.prScr.diffScroll != 0 {
+		t.Errorf("moving keeps the diff, reading the next PR's files from its top: %q %v %d %d", m.prScr.sel, m.showingDiff(), *files, m.prScr.diffScroll)
 	}
 }
 
@@ -332,8 +332,8 @@ func TestPRScreenNOpensTheDiff(t *testing.T) {
 	m := openBoardKey(t, listModel(t))
 	m, cmd := key(m, runes("n"))
 	m = runAll(t, m, cmd)
-	if !m.prDiffView || *files != 1 || m.prScr.diffScroll != 0 {
-		t.Errorf("n shows the diff from its top: %v %d %d", m.prDiffView, *files, m.prScr.diffScroll)
+	if !m.showingDiff() || *files != 1 || m.prScr.diffScroll != 0 {
+		t.Errorf("n shows the diff from its top: %v %d %d", m.showingDiff(), *files, m.prScr.diffScroll)
 	}
 }
 
@@ -413,6 +413,7 @@ func TestPRScreenWaitsForTheSelectionToRest(t *testing.T) {
 	}
 	defer func(d time.Duration) { previewDebounce, cachedPRPage = d, oldC }(previewDebounce)
 	previewDebounce = time.Hour // the waits are fed back by hand
+	m.prTab = partDesc
 	m, first := key(m, runes("j"))
 	m, second := key(m, runes("j"))
 	if first == nil || second == nil || len(*calls) != 1 {
@@ -647,7 +648,7 @@ func TestPRScreenMouseBesideTheDivider(t *testing.T) {
 func TestPRScreenSummarisesALargeDiff(t *testing.T) {
 	m := listModel(t)
 	m.openPRScreen()
-	m.prScr.sel, m.prDiffView = boardReady, true
+	m.prScr.sel, m.prTab = boardReady, partDiff
 	m.prFiles = map[string]*prFilesState{boardReady: {at: time.Now(), files: []github.PRFile{
 		{Path: "big.txt", Additions: diffMaxLines + 1, Patch: "@@ -0,0 +1 @@\n" + strings.Repeat("+x\n", diffMaxLines+1)}}}}
 	lines, _, _ := m.diffLines(80)
@@ -760,7 +761,7 @@ func TestPRScreenHelp(t *testing.T) {
 	m := openBoardKey(t, listModel(t))
 	m, _ = key(m, runes("?"))
 	v := strip2(m.View())
-	if !m.helpOpen || !strings.Contains(v, "PR list and pane") || !strings.Contains(v, "switch conversation and diff") {
+	if !m.helpOpen || !strings.Contains(v, "PR list and pane") || !strings.Contains(v, "cycle conversation, description and diff") {
 		t.Errorf("the screen's keys:\n%s", v)
 	}
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEsc})

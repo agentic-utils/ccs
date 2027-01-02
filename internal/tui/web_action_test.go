@@ -258,7 +258,7 @@ func TestWebSessionCommentAfterRewrap(t *testing.T) {
 	fetchPRFiles = func(string) ([]github.PRFile, error) {
 		return []github.PRFile{{Path: "file.go", Patch: "@@ -0,0 +1,2 @@\n+" + strings.Repeat("x", 70) + "\n+second"}}, nil
 	}
-	m = tap(t, m, runes("f"), runes("l"))
+	m = tap(t, m, runes("f"), runes("f"), runes("l"))
 	snap := func(width int) string {
 		return m.webSnapshot(webSnapReq{force: true, topCols: width + 51, listCols: 50, paneCols: width, rows: 42}).screen.focus
 	}

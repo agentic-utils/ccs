@@ -342,7 +342,7 @@ func TestResizeKeepsTheDiffCursorOnItsLine(t *testing.T) {
 	stubPage(t)
 	m := openBoardKey(t, listModel(t))
 	m.width, m.height = 200, 20
-	m.prDiffView = true
+	m.prTab = partDiff
 	m.prFiles = map[string]*prFilesState{boardReady: {at: time.Now(), files: []github.PRFile{{Path: "widget.go", Status: "modified",
 		Patch: "@@ -1,1 +1,3 @@\n+" + strings.Repeat("long ", 60) + "\n+" + strings.Repeat("more ", 60) + "\n+here"}}}}
 	want := diffTarget{path: "widget.go", line: 3, side: "RIGHT"}

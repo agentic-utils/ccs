@@ -62,7 +62,7 @@ func sessionPRsModel(t *testing.T) model {
 func TestSessionPRsAreTheScreen(t *testing.T) {
 	m := sessionPRsModel(t)
 	v := strip2(m.View())
-	for _, want := range []string{"boss", "PRs 2", "todos 0", "ideas 1", "─ ready", "─ needs you", "add the widget", "fix the flaky widget", "conversation", "Adds the widget so gadgets work."} {
+	for _, want := range []string{"boss", "PRs 2", "todos 0", "ideas 1", "─ ready", "─ needs you", "add the widget", "fix the flaky widget", "conversation", "description"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("^O doesn't show %q", want)
 		}
@@ -109,11 +109,11 @@ func TestSessionPRsReviewBox(t *testing.T) {
 
 // On session PRs Tab changes tabs and f changes views.
 func TestFlipKeyAndTab(t *testing.T) {
-	m := tap(t, sessionPRsModel(t), runes("f"))
-	if v := strip2(m.View()); !m.prDiffView || !strings.Contains(v, "widget.go") {
+	m := tap(t, sessionPRsModel(t), runes("f"), runes("f"))
+	if v := strip2(m.View()); !m.showingDiff() || !strings.Contains(v, "widget.go") {
 		t.Errorf("f shows the diff in ^O:\n%s", v)
 	}
-	if m = tap(t, m, runes("f")); m.prDiffView {
+	if m = tap(t, m, runes("f")); m.showingDiff() {
 		t.Error("f again shows the conversation")
 	}
 	if m = tap(t, m, keyLeft, keyRight); m.linksTab != tabPRs || !m.prScr.pane {
@@ -129,11 +129,11 @@ func TestFlipKeyAndTab(t *testing.T) {
 		t.Fatal("Shift+Tab wraps")
 	}
 	m = tap(t, m, keyTabbed)
-	g := tap(t, m, keyG, runes("f"))
-	if !g.prDiffView {
+	g := tap(t, m, keyG, runes("f"), runes("f"))
+	if !g.showingDiff() {
 		t.Error("f shows the diff in ^G")
 	}
-	if g = tap(t, g, keyTabbed); g.prDiffView {
+	if g = tap(t, g, keyTabbed); g.showingDiff() {
 		t.Error("tab still flips in ^G")
 	}
 }
@@ -360,17 +360,15 @@ func TestSessionPRDiffSwitch(t *testing.T) {
 			if pane {
 				m = tap(t, m, tea.KeyMsg{Type: tea.KeyEnter})
 			}
-			for _, diff := range []bool{false, true} {
+			for _, want := range []string{partDesc, partDiff, partAct} {
 				var snap webSnap
 				m.webScreenSnap(&snap)
 				title := strip2(snap.screen.parts[0].lines[0])
 				row := strings.Split(strip2(m.View()), "\n")[sideHead]
-				label := "diff [f]"
-				if diff {
-					label = "conversation [f]"
-					if m.prPaneWidth() < 26 {
-						label = "thread [f]"
-					}
+				_, labels := m.prViewTabs(m.prPaneWidth())
+				label := labels[want]
+				if !strings.Contains(label, "[f]") {
+					t.Fatal(label)
 				}
 				if !strings.Contains(title, label) || !strings.Contains(row, label) {
 					t.Errorf("width %d pane %v %q absent from %q / %q", width, pane, label, title, row)
@@ -381,7 +379,7 @@ func TestSessionPRDiffSwitch(t *testing.T) {
 				} else {
 					m = tap(t, m, runes("f"))
 				}
-				if !m.sessionScreen() || m.prDiffView == diff || m.prScr.pane != pane {
+				if !m.sessionScreen() || m.prView() != want || m.prScr.pane != pane {
 					t.Fatalf("width %d pane %v: f failed", width, pane)
 				}
 			}
@@ -391,15 +389,15 @@ func TestSessionPRDiffSwitch(t *testing.T) {
 
 func TestSessionPRDiffSwitchWhileEditing(t *testing.T) {
 	m := tap(t, sessionPRsModel(t), runes("/"), runes("f"))
-	if m.prDiffView || m.prScr.filter.Value() != "f" || strings.Contains(strip2(m.View()), "[f]") {
+	if m.showingDiff() || m.prScr.filter.Value() != "f" || strings.Contains(strip2(m.View()), "[f]") {
 		t.Fatal("filter owns letters")
 	}
-	m = tap(t, m, keyEscape, runes("f"))
-	if !m.prDiffView || !strings.Contains(strip2(m.View()), "conversation [f]") {
+	m = tap(t, m, keyEscape, runes("f"), runes("f"))
+	if !m.showingDiff() || !strings.Contains(strip2(m.View()), "conversation [f]") {
 		t.Fatal("f after leaving filter")
 	}
 	m = tap(t, m, runes("c"), runes("f"))
-	if m.prScr.review == nil || !m.prDiffView || strings.Contains(strip2(m.View()), "[f]") {
+	if m.prScr.review == nil || !m.showingDiff() || strings.Contains(strip2(m.View()), "[f]") {
 		t.Fatal("comment box owns letters")
 	}
 }
@@ -408,14 +406,14 @@ func TestSessionPRDiffSwitchClick(t *testing.T) {
 	for _, w := range []int{44, 80, 190} {
 		m := sessionPRsModel(t)
 		m.width = w
-		for _, diff := range []bool{true, false, true, false} {
+		for _, want := range []string{partDesc, partDiff, partAct, partDesc} {
 			x, y := paneCell(t, m, "[f]")
 			if y != sideHead {
 				t.Fatal("shortcut outside heading")
 			}
 			m.clickPRPane(x+1, y)
-			if !m.prScr.pane || m.prDiffView != diff {
-				t.Fatalf("width %d: click on shortcut missed, wanted diff %v", w, diff)
+			if !m.prScr.pane || m.prView() != want {
+				t.Fatalf("width %d: click on shortcut missed, wanted %v", w, want)
 			}
 		}
 	}

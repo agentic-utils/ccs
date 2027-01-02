@@ -4929,7 +4929,7 @@ func (m model) shortcuts() [][2]string {
 	group("ccs")
 	add(true, "^R", "refresh sessions, PRs and allowance now; check for an update")
 	add(true, "^Y", "all that needs you in one list, to answer, reply to or merge")
-	add(true, "^G", "the PR screen: your open PRs, conversation, description (d) and diff")
+	add(true, "^G", "open PRs, human approvals, conversation, description (d) and diff")
 	add(true, keyTab, "needs you (question, asked, stuck, unread), then ready PRs, open PRs")
 	add(true, keyBackTab, "the same, backwards")
 	add(len(m.hist.entries) > 1, historyKeys, "back / forward through the sessions you selected (on an empty box)")

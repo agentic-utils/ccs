@@ -431,7 +431,9 @@ Key bindings:
                   --owner, your PRs elsewhere too, their checks not looked
                   up), the
                   selected one on the right as you move, no Enter needed:
-                  details over activity, newest first. Press d for the
+                  details over activity, newest first. Row approvals
+                  count people. Details show the commit each approved
+                  and list bots separately. Press d for the
                   description and again to return. Click +N more there
                   for all failing checks. Its keys
                   are its own: ↑↓ (j/k) move, g/G first/last, / filters, s

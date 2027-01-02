@@ -147,6 +147,10 @@ func (m model) asPage(size webSize, do func(model) (tea.Model, tea.Cmd)) (model,
 func (m *model) swapPlace(size webSize) {
 	sc := m.prScr
 	sc.prPlace, sc.web = sc.web, sc.prPlace
+	if m.showingDiff() && sc.size.pane > 0 && sc.size.pane != size.pane {
+		m.width, m.height = sc.size.width, sc.size.rows
+		defer m.keepDiffLine()()
+	}
 	sc.size = size
 	m.width, m.height = size.width, size.rows
 	if m.showingDiff() {
@@ -246,12 +250,14 @@ func (m model) webKeyMatches(msg webKeyMsg) bool {
 		if m.paletteOpen {
 			return webPaletteEdit(msg, current)
 		}
-		if !sameWebReader(msg.focus, current) || msg.key.String() == "c" || msg.key.String() == "R" {
+		if !sameWebReader(msg.focus, current) || msg.key.String() == "c" || msg.key.String() == "R" || msg.key.String() == "i" {
 			return msg.after == "" && m.webContinues(msg, current)
 		}
 	}
 	if sc := m.prScr; sc != nil && sc.pane && !sc.webEditing() && m.webPRReader() && !m.needsSession() {
 		switch msg.key.String() {
+		case "i":
+			return !m.showingDiff() || m.webDiffMatches(msg.size)
 		case "c", "R":
 			if m.showingDiff() {
 				return m.webDiffMatches(msg.size)

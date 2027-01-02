@@ -158,7 +158,7 @@ if args[:1] == ["api"] and len(args) > 1 and args[1] != "graphql":
     sys.exit(0)
 query = next((a[len("query="):] for a in args if a.startswith("query=")), "")
 fields = dict(a.split("=", 1) for a in args if "=" in a and not a.startswith("query="))
-if "headRefOid author{" in query and "number" in fields:
+if "latestOpinionatedReviews" in query and "reviewThreads(last:" in query and "number" in fields:
     print(json.dumps(page(f"{fields['owner']}/{fields['name']}#{fields['number']}")))
     sys.exit(0)
 data = {}

@@ -25,6 +25,8 @@ read_before: changing Settings → Browser on this Mac, web.go, webansi.go, webm
   - the selection is pinned at the list's top or bottom edge while the wheel has scrolled its own row off, as `listView` pins it (see 3)
   - the conversation is `cachedPreviewNeed` at the page's width in the server's own `previewCache`, built only as far back as the page asks (`blines`), so the rest is never built or held (`webServer.above` adds the guess for it to `BodyFrom`)
   - it is sent as its last `webBodyLines` (2000) lines (see 4), more as the page scrolls near the top (see 5), and left out (`BodySame`) while the stream's page already has that build (`webBodySent`, `bodyGen`)
+  - The body window carries message times from the last stamp at or before its start, and search markers carry their hit numbers. Native scrolling updates the summary and counter locally. On a needs-you session row the page sends list paging keys and scrolls the conversation itself for Space, b, ^D and ^U.
+  - Fold rows carry their step ID. A click posts it to /fold with the selected session and a token for the message and tool counts and open folds. Search always unfolds.
   - why: a long session sent whole (229k lines, 80MB a snapshot) froze the page on every change and keys, Tab among them, seemed lost.
   - (1) `webSnapReq.topCols` across the page for `topRows`, `paneCols` set as `m.paneCols` on the call's copy for the summary line and bottom
     - app.js sends `cols`, `tcols` and `lcols` with `/events` and reconnects whenever they change, window resize or not: a `ResizeObserver` on the conversation and title rows, `remeasure`, `sizes()`

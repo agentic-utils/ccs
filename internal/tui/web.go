@@ -25,10 +25,12 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -516,12 +518,14 @@ type webTab struct {
 
 // webSnap holds the terminal drawing for conversion to HTML off the UI goroutine.
 type webSnap struct {
-	focus    string
-	tabs     []webTab
-	listCols int
-	gen      uint64
-	clock    int64
-	top      []string // the shared top line, or a pending chord's keys
+	empty     []string
+	needsList bool
+	focus     string
+	tabs      []webTab
+	listCols  int
+	gen       uint64
+	clock     int64
+	top       []string // the shared top line, or a pending chord's keys
 
 	rows     []webRowSnap
 	sel      string
@@ -668,6 +672,9 @@ func (m model) webSnapshot(req webSnapReq) *webSnap {
 		m.height = req.rows
 	}
 	m.webSessionSnap(s)
+	if len(m.filtered) == 0 {
+		s.empty = m.noMatchLines(max(req.paneCols, 20), max(req.rows, 12))
+	}
 	return s
 }
 
@@ -675,6 +682,8 @@ func (m model) webSessionSnap(s *webSnap) {
 	if len(m.filtered) > 0 && m.cursor < len(m.filtered) {
 		it := m.filtered[m.cursor]
 		conv := it.conv
+		s.needsList = m.needsSession() && !m.prScr.pane && !m.prompting() && !m.resizing && !m.chording() && !m.popupOpen()
+		conv.FoldSteps, conv.OpenSteps = m.foldSteps, maps.Clone(m.openSteps[conv.SessionID])
 		conv.PeerNotes = m.cachedPeerLabels(conv) // as previewInput: the other ends' labels
 		conv.Queue = m.queuedShown(conv)          // and what its queue holds now
 		s.sel, s.conv = conv.SessionID, &conv
@@ -1069,6 +1078,15 @@ func (m model) updateWeb(msg tea.Msg) (model, tea.Cmd, bool) {
 		m.selectSession(msg.id)
 		m.markUserPick() // auto-select doesn't move off what was just clicked
 		return m, nil, true
+	case webStepMsg:
+		if msg.id == m.selectedSession() && msg.id != "" && m.foldSteps && m.previewQuery() == "" && !m.screenCovers() && !m.popupOpen() && !m.chording() {
+			c := m.filtered[m.cursor].conv
+			c.FoldSteps, c.OpenSteps = true, m.openSteps[msg.id]
+			if msg.steps == webSteps(c) && msg.step >= 0 && msg.step < len(c.Messages)+len(c.Tools) {
+				m.toggleStepFold(msg.step)
+			}
+		}
+		return m, nil, true
 	case webFoldMsg:
 		if hidden != "" {
 			return m, nil, true
@@ -1278,8 +1296,18 @@ func (s *webServer) stream(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+type webStamp struct {
+	At   int    `json:"at"`
+	When string `json:"when"`
+}
+
 // webPage is a snapshot as the page reads it: HTML for every drawn line.
 type webPage struct {
+	Stamps    []webStamp `json:"stamps,omitempty"`
+	NeedsList bool       `json:"needsList,omitempty"`
+	Steps     string     `json:"steps,omitempty"`
+	HitCount  int        `json:"hitCount,omitempty"`
+
 	Focus    string   `json:"focus"`
 	Tabs     []webTab `json:"tabs,omitempty"`
 	ListCols int      `json:"listCols"`
@@ -1382,8 +1410,16 @@ func (s *webServer) page(snap *webSnap, cols, bodyLines int, sent *webBodySent) 
 		p.BodySame = !snap.screen.session // the conversation under it stays as the page has it
 	}
 	p.Head = ansiLines(snap.head)
+	p.NeedsList = snap.needsList
+	p.Body = ansiLines(snap.empty)
 	if snap.conv != nil {
+		if snap.conv.FoldSteps && snap.query == "" {
+			p.Steps = webSteps(*snap.conv)
+		}
 		s.prevMu.Lock()
+		if s.prev == nil {
+			s.prev = &previewCache{}
+		}
 		// Built only as far back as the page asks (one line more, so a
 		// conversation with more before says so): a page that scrolls back
 		// asks for more, and the rest is never built or held.
@@ -1402,9 +1438,10 @@ func (s *webServer) page(snap *webSnap, cols, bodyLines int, sent *webBodySent) 
 					i = len(hits) - 1
 				}
 				p.Hit = hits[i] + 1
+				p.HitCount = len(hits)
 				// previewHeader leaves its last row for the hit counter.
 				if len(p.Head) > 0 {
-					p.Head[len(p.Head)-1] += fmt.Sprintf("  hit %d/%d · ^] next ^\\ prev", i+1, len(hits))
+					p.Head[len(p.Head)-1] += fmt.Sprintf("  <span data-counter>hit %d/%d</span> · ^] next ^\\ prev", i+1, len(hits))
 				}
 			}
 		}
@@ -1413,6 +1450,11 @@ func (s *webServer) page(snap *webSnap, cols, bodyLines int, sent *webBodySent) 
 			p.BodySame = true
 		} else {
 			p.Body, p.BodyFrom, p.Pins = s.window(bodyLines)
+			st := s.prev.stamps
+			start := sort.Search(len(st), func(i int) bool { return st[i].line > p.BodyFrom })
+			for _, v := range st[max(0, start-1):] {
+				p.Stamps = append(p.Stamps, webStamp{v.line - p.BodyFrom, humanWhen(v.when, "Mon 2 Jan 15:04")})
+			}
 			p.BodyFrom += s.above
 			if sent != nil {
 				sent.gen, sent.lines, sent.ok = s.bodyGen, bodyLines, true
@@ -1449,8 +1491,11 @@ func (s *webServer) window(n int) ([]string, int, []webPin) {
 	for i := from; i < len(s.raw); i++ {
 		if s.html[i] == "" && s.raw[i] != "" {
 			s.html[i] = ansiHTML(s.raw[i])
+			if id, ok := foldIn(s.raw[i]); ok && s.bodyKey.fold != 0 && s.bodyKey.query == "" {
+				s.html[i] = fmt.Sprintf(`<span data-step="%d">%s</span>`, id, s.html[i])
+			}
 			if s.bodyKey.query != "" && strings.HasPrefix(skipLeadingANSI(s.raw[i]), "▶") {
-				s.html[i] = strings.Replace(s.html[i], "▶", fmt.Sprintf(`<span data-hit="%d">▶</span>`, i+1), 1)
+				s.html[i] = strings.Replace(s.html[i], "▶", fmt.Sprintf(`<span data-hit="%d" data-index="%d">▶</span>`, i+1, sort.SearchInts(s.prev.hits, i)+1), 1)
 			}
 		}
 	}
@@ -1635,9 +1680,20 @@ func (s *webServer) postDraft(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(text)
 }
 
+type webStepMsg struct {
+	id, steps string
+	step      int
+}
+
+func webSteps(c transcript.Conversation) string {
+	return fmt.Sprintf("%d-%d-%x", len(c.Messages), len(c.Tools), foldSum(c))
+}
+
 func (s *webServer) postFold(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		ID string `json:"id"`
+		Step  *int
+		Steps string
+		ID    string `json:"id"`
 	}
 	if err := webBody(r, &b); err != nil || b.ID == "" {
 		http.Error(w, "bad request", http.StatusBadRequest)
@@ -1648,7 +1704,11 @@ func (s *webServer) postFold(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "ccs isn't running", http.StatusServiceUnavailable)
 		return
 	}
-	send(webFoldMsg{id: b.ID})
+	if b.Step != nil {
+		send(webStepMsg{b.ID, b.Steps, *b.Step})
+	} else {
+		send(webFoldMsg{id: b.ID})
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

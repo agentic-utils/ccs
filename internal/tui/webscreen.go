@@ -147,6 +147,10 @@ func (m model) asPage(size webSize, do func(model) (tea.Model, tea.Cmd)) (model,
 func (m *model) swapPlace(size webSize) {
 	sc := m.prScr
 	sc.prPlace, sc.web = sc.web, sc.prPlace
+	if m.showingDiff() && sc.size.pane > 0 && sc.size.pane != size.pane {
+		m.width, m.height = sc.size.width, sc.size.rows
+		defer m.keepDiffLine()()
+	}
 	sc.size = size
 	m.width, m.height = size.width, size.rows
 	if m.showingDiff() {
@@ -231,19 +235,7 @@ func (m model) webContinues(msg webKeyMsg, current string) bool {
 // A fast second key can precede the frame showing its prefix. Only the
 // indicated prefix may differ. A new box, question or selection still wins.
 func (m model) webKeyMatches(msg webKeyMsg) bool {
-	switch msg.after {
-	case "":
-	case "ctrl+t":
-		if !m.chordT {
-			return false
-		}
-		m.chordT = false
-	case "ctrl+x":
-		if !m.chordX {
-			return false
-		}
-		m.chordX = false
-	default:
+	if !m.webBeforePrefix(msg.after) {
 		return false
 	}
 	if m.prefs != nil && msg.size.width > 0 {
@@ -258,12 +250,14 @@ func (m model) webKeyMatches(msg webKeyMsg) bool {
 		if m.paletteOpen {
 			return webPaletteEdit(msg, current)
 		}
-		if !sameWebReader(msg.focus, current) || msg.key.String() == "c" || msg.key.String() == "R" {
+		if !sameWebReader(msg.focus, current) || msg.key.String() == "c" || msg.key.String() == "R" || msg.key.String() == "i" {
 			return msg.after == "" && m.webContinues(msg, current)
 		}
 	}
 	if sc := m.prScr; sc != nil && sc.pane && !sc.webEditing() && m.webPRReader() && !m.needsSession() {
 		switch msg.key.String() {
+		case "i":
+			return !m.showingDiff() || m.webDiffMatches(msg.size)
 		case "c", "R":
 			if m.showingDiff() {
 				return m.webDiffMatches(msg.size)
@@ -400,6 +394,9 @@ func (m model) webFocus() string {
 		fmt.Fprintf(h, " ask %p %q %q", q, q.url, q.text)
 	}
 	focus := fmt.Sprintf("%x", h.Sum(nil)[:16])
+	if m.decs != nil {
+		focus = m.webRecordFocus(focus)
+	}
 	if m.hasWebForm() {
 		return m.webFormFocus(focus)
 	}
@@ -469,6 +466,9 @@ func (m model) webScreenSnap(s *webSnap) {
 			r++
 		}
 		s.rows = append(s.rows, webRowSnap{id: rows[i].key, lines: lines[start : r+1], sel: i == l.cur})
+		if i == l.cur && len(m.boardChordRows()) == 0 {
+			s.rows[len(s.rows)-1].aside = m.asideLabel()
+		}
 	}
 	foot := m.prFootLines()[1:] // the rule is the page's own border
 	for i, f := range foot {

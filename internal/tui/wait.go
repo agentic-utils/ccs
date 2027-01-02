@@ -382,6 +382,9 @@ func (m *model) noteHeader() {
 func (m model) needsPRs() int {
 	n, repeats := 0, m.boardRepeats()
 	for i, pr := range m.board {
+		if m.asides[pr.PR].Set != 0 {
+			continue
+		}
 		if _, ok := mcp.NeedPR(pr, m.prs[pr.PR], m.sessionRuns); ok && !repeats[i] {
 			n++
 		}

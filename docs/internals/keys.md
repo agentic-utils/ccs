@@ -18,7 +18,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
   - ^X K kill (see 1)
   - ^X N new session (in its folder)
   - ^X O open its tab (see 2)
-  - ^X P pin
+  - ^X P pin on the main list. In ^Y and ^G, put only the highlighted PR aside or bring it back. Never pin from a session row in ^Y. ^Z undoes either change.
   - ^X R restart
   - ^X S send now and ^X ^C interrupt (the turn keys, in [message-box.md](message-box.md))
   - ^X W wrap up and hand over to the parent
@@ -163,6 +163,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
 ## The command palette (^T F)
 
 - `palette.go` - the command palette (^T F, `paletteKey`): a popup in `overPopups` that owns the keyboard (`paletteKeyMsg`, `paletteInput` an `editKey` box).
+- Register each shortcut in `actions.go` with the exact Bubble Tea key names in order. Use `actionChoices` for help labels that group independent actions. `TestEveryHelpEntryHasAnAction` checks the help declarations.
 - Its rows are `shortcuts()` (the ? help list, so one list and the same conditions) whose key `paletteSeq` can turn into key presses (^X/^T chords, ^R, ^L, ^O, ^F, ^S, ^Z, Ctrl+B, Tab, ⇧Tab, and `historyKeys`' Alt+←→ as a back row and a forward row; movement, typing and menu keys are left out)
 - `paletteNames` gives every action a short name (its row's first column, `paletteNameCols`) and the other words people would type for it (usage: quota, tokens). A new action needs an entry: `TestPaletteNamesEveryAction`
 - `paletteShown` filters by `transcript.QueryMatches` over all of it and the key, name matches first, then those words, then the description

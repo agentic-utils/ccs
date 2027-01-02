@@ -133,10 +133,11 @@ type prSettledMsg struct{ url string }
 
 // prPageState is a PR's page as read this run.
 type prPageState struct {
-	reread bool // a post finished during this read
-	page   github.PRPage
-	err    string
-	busy   bool
+	checkedHead, checkedUpdated string // list snapshot at last request, even if GitHub was ahead
+	reread                      bool   // a post finished during this read
+	page                        github.PRPage
+	err                         string
+	busy                        bool
 }
 
 // prFilesState is a PR's files as read this run.
@@ -459,10 +460,18 @@ func (m *model) pageCmd(u string, force bool) tea.Cmd {
 	if st.busy {
 		return nil
 	}
-	updated := m.prs[u].UpdatedAt
+	p := m.prs[u]
+	updated := p.UpdatedAt
+	if !force && st.page.URL == u && st.err == "" && updated != "" && st.checkedHead == p.Head && st.checkedUpdated == updated {
+		return nil
+	}
+	if st.headChanged(p) {
+		force = true
+	}
 	if !force && st.page.URL == u && updated != "" && st.page.UpdatedAt == updated {
 		return nil // what's held is current
 	}
+	st.checkedHead, st.checkedUpdated = p.Head, updated
 	st.busy = true
 	return func() tea.Msg {
 		p, err := fetchPRPage(u, updated, force)
@@ -539,6 +548,11 @@ func (m *model) applyPRPage(msg prPageMsg) tea.Cmd {
 	}
 	if msg.page.URL == msg.url {
 		st.page = msg.page
+		if msg.err == nil {
+			if marks, err := github.ObserveAsidePage(msg.page, m.asides[msg.url]); err == nil && marks != nil {
+				m.asides = marks
+			}
+		}
 	}
 	fs := m.prFiles[msg.url]
 	if fs != nil && (!fs.at.IsZero() || fs.err != "") && fs.head != m.pageHead(msg.url) {
@@ -591,6 +605,12 @@ func (m *model) applyPRFiles(msg prFilesMsg) tea.Cmd {
 	return nil
 }
 
+// GitHub timestamps have second precision. A new head can share the
+// cached timestamp. Check it once even if the two reads disagree.
+func (st *prPageState) headChanged(p github.PRInfo) bool {
+	return p.Head != "" && st.page.Head != "" && p.Head != st.page.Head
+}
+
 // prScreenFollow reads the selected PR's page again when the shared state
 // says it changed since it was read: never a poll, only a change someone
 // else already saw.
@@ -603,7 +623,8 @@ func (m *model) prScreenFollow() tea.Cmd {
 	if st == nil || st.busy || st.page.URL == "" {
 		return nil
 	}
-	if updated := m.prs[sc.sel].UpdatedAt; updated != "" && updated != st.page.UpdatedAt {
+	p := m.prs[sc.sel]
+	if p.UpdatedAt != "" && p.UpdatedAt != st.page.UpdatedAt || st.headChanged(p) {
 		return m.pageCmd(sc.sel, false)
 	}
 	return nil
@@ -651,6 +672,10 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, m.prUndo()
 	}
 	if letter, ok := strings.CutPrefix(k, "^x "); ok {
+		if letter == "p" {
+			m.toggleAside()
+			return m, nil
+		}
 		if letter == " " && !m.needsSession() { // from the filter box too, where space is typed
 			m.markPR()
 			return m, nil
@@ -1070,6 +1095,9 @@ func (m model) boardChordRows() []string {
 	sc.pane = false
 	m.prScr = &sc
 	keys := strings.TrimSpace(ansi.Strip(m.markHints()) + "  " + ansi.Strip(m.prActHints(m.prRow())))
+	if label := m.asideLabel(); label != "" {
+		keys += "  P " + label
+	}
 	return wrapIndent("^X ", "\033[90m", keys, m.width)
 }
 
@@ -1245,6 +1273,11 @@ func (m model) prScreenHints() string {
 		pairs = m.needsSessionHints()
 	default:
 		other, here := prTabNames[m.nextPRView(false)], prTabNames[m.prView()]
+		if other == "conversation" {
+			if st := m.prPages[sc.sel]; st != nil && len(st.page.Approvals) > 0 {
+				other += " (approvals)"
+			}
+		}
 		if sc.pane {
 			pairs = []string{"↑↓", map[bool]string{true: "line", false: "scroll"}[m.showingDiff()], "f", other}
 		} else {
@@ -1762,7 +1795,7 @@ const prSortHelp = "order PRs within each group by oldest first, or restore the 
 // keys are.
 func (m model) prScreenShortcuts() [][2]string {
 	sc := m.prScr
-	out := [][2]string{{"", "PR list and pane"}}
+	out := [][2]string{{"", "PR list and pane"}, {"", "Approval labels count people. The conversation shows each approval’s commit and lists bots separately."}}
 	add := func(k, what string) { out = append(out, [2]string{k, what}) }
 	switch {
 	case sc.filtering:
@@ -1837,6 +1870,9 @@ func (m model) prScreenShortcuts() [][2]string {
 		markAll += fmt.Sprintf(" (%d hidden)", hidden)
 	}
 	add("^X A", markAll)
+	if label := m.asideLabel(); label != "" {
+		add("^X P", label+" · "+github.PRName(m.prRow())+" only (^Z undoes it)")
+	}
 	u := m.prRow()
 	merge, draft, closing := prKeys(m.prs[u])
 	pr := github.PRName(u) // the palette lists these over the row they act on

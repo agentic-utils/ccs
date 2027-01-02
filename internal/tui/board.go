@@ -155,6 +155,17 @@ func (m model) sessionRuns(id, name string) bool {
 	return m.live[id] || github.RunningIn(m.treeNames)(id, name)
 }
 
+func approvalLabel(p github.PRInfo) string {
+	label := p.HumanApproval
+	if p.Watched != nil {
+		label = p.Watched.HumanApproval
+	}
+	if label == "approved" || label == "approved, older commit" {
+		return label
+	}
+	return ""
+}
+
 // boardText is everything about r in one line, its status and title in
 // full: what the screen's filter matches. Its rows are boardLines.
 func (m model) boardText(r github.PRRow, now time.Time) string {
@@ -168,6 +179,9 @@ func (m model) boardText(r github.PRRow, now time.Time) string {
 		}
 	}
 	meta := r.Owner(m.sessionRuns)
+	if label := approvalLabel(p); label != "" {
+		meta += " · " + label
+	}
 	if age := transcript.FormatAgo(r.CreatedAt, now); age != "" {
 		meta += " · " + age
 	}
@@ -198,7 +212,16 @@ func (m model) boardLines(r github.PRRow, section string, now time.Time, width i
 	}
 	rest := strings.Join(parts, " · ")
 	mark, name, title := "\033["+colour+"m"+glyph+"\033[39m ", github.PRName(r.PR), github.ShortTitle(p)
-	first := mark + cmpOr(title, name)
+	// Both labels belong on the wrapping title line so neither is cut
+	// off by a long owner or status.
+	first := cmpOr(title, name)
+	if approval := approvalLabel(p); approval != "" {
+		first = approval + " · " + first
+	}
+	if !m.sessionScreen() && m.asides[r.PR].Set != 0 {
+		first = "put aside · " + first
+	}
+	first = mark + first
 	age := strings.TrimSuffix(transcript.FormatAgo(r.CreatedAt, now), " ago")
 	if age == "" {
 		return first, github.StackedPR(mark, name, title, rest, width)[1] + "\033[0m"

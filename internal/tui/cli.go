@@ -424,13 +424,16 @@ Key bindings:
                   within groups. What you deal with leaves
                   the list and the next is selected. Esc goes back to where
                   you were; Ctrl+Y again closes it, staying on that session
+  Ctrl+X P        On a PR in Ctrl+Y or Ctrl+G, put it aside or bring it back. Ctrl+Z undoes it.
   Ctrl+G          The PR screen: every open PR of yours on the left, grouped
                   ready, needs you, waiting and draft (from ccs watch, else
                   ccs prs's shared lookup, at most 10 minutes old; with ccs watch
                   --owner, your PRs elsewhere too, their checks not looked
                   up), the
                   selected one on the right as you move, no Enter needed:
-                  details over activity, newest first. Press d for the
+                  details over activity, newest first. Row approvals
+                  count people. Details show the commit each approved
+                  and list bots separately. Press d for the
                   description and again to return. Click +N more there
                   for all failing checks. Its keys
                   are its own: ↑↓ (j/k) move, g/G first/last, / filters, s
@@ -797,6 +800,7 @@ func Main(v string) {
 		os.Unsetenv(updatedEnv) // once only
 		m.updatedFrom, m.updatedOpen = from, true
 	}
+	m.asides = github.LoadAsides()
 	m.marks = loadMarks()                     // when each session was last looked at
 	m.damaged = state.TakeDamaged()           // records found damaged since, and any loadMarks just did
 	m.orchID = loadOrchestrator().SessionID   // listed above everything

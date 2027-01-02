@@ -1064,6 +1064,13 @@ func (m model) prFootLines() []string {
 	if sc := m.prScr; sc != nil && sc.review != nil { // its box, in the pane, has the keyboard, its keys and what it said
 		return []string{rule}
 	}
+	if _, b := m.briefLine(); b.source == actionBrief {
+		m.prActNote = ""
+	} else if b.source == needsBrief {
+		s := *m.needs
+		s.note = ""
+		m.needs = &s
+	}
 	lines := []string{rule}
 	if m.prPosting != "" {
 		lines = append(lines, "\033[90mposting to GitHub…\033[0m")
@@ -1121,10 +1128,14 @@ func (m model) sortLabel() string {
 	return ""
 }
 
-func (m model) prListTitle(name, counts, cue string) string {
-	now := frameNow()
+func (m model) boardHeading(name, counts string) string {
 	title := "\033[1m" + name + "\033[0m"
 	title += "\033[90m" + counts + m.markedText() + m.sortLabel()
+	return title
+}
+func (m model) prListTitle(name, counts, cue string) string {
+	now := frameNow()
+	title := m.boardHeading(name, counts)
 	if warning := m.boardWarning(now); warning != "" {
 		// Keep the warning visible even when group counts fill the header.
 		room := max(0, m.width-min(ansi.StringWidth(warning), 32)-3)
@@ -1153,6 +1164,9 @@ func (m model) withHelp(title string) string {
 
 // prScreenTitle is the title row.
 func (m model) prScreenTitle() string {
+	if line, _ := m.briefLine(); line != "" {
+		return line
+	}
 	if m.sessionScreen() {
 		return m.tabsTitle()
 	}

@@ -49,7 +49,8 @@ type needsScreen struct {
 	inFor   string    // the held prompt whose menu was given the keys, "" for the message box
 	movedAt time.Time // when ccs, not you, last moved the cursor or the keys: keys wait (needsGuard)
 	minute  int64     // the minute the rows were last worked out in
-	note    string    // what became of the last row, until the next key
+	noteBad bool
+	note    string // what became of the last row, until the next key
 }
 
 // The groups, in order, and what is in each are mcp's (needsyou.go), shared
@@ -403,6 +404,7 @@ func (m *model) syncNeeds() {
 		rows = slices.Insert(rows, at, r)
 	default:
 		s.note = m.needsOutcome(s.rows[was])
+		s.noteBad = m.prDone[s.rows[was].URL].bad
 		at, moved = len(rows)-1, true
 		for _, r := range s.rows[was+1:] {
 			if j := find(r.Key()); j >= 0 {
@@ -468,6 +470,7 @@ func (m *model) needsGuard(msg tea.KeyMsg, prevKey time.Time) bool {
 	}
 	now := heldNow()
 	if now.Sub(s.movedAt) < heldGuard || now.Sub(prevKey) < heldGuardGap {
+		s.noteBad = true
 		s.note = "paused: ccs just moved to this one, so that key was dropped; press it again"
 		return true
 	}
@@ -485,7 +488,7 @@ func (m *model) needsPasses(k string) bool {
 	if s == nil || sc.review != nil || sc.parkedReview != nil || sc.filtering && k != "ctrl+c" || m.prAsk != nil || m.mergeWaitHere() != nil && k == "esc" {
 		return false
 	}
-	s.note, m.errorMsg = "", ""
+	s.note, s.noteBad, m.errorMsg = "", false, ""
 	switch k {
 	case "ctrl+c", "ctrl+l", "ctrl+r":
 		return true
@@ -569,6 +572,9 @@ func (m *model) toggleNeeds() tea.Cmd {
 
 // needsTitle is the title row: how many of each wait on you.
 func (m model) needsTitle() string {
+	return m.prListTitle("needs you", m.needsCounts(), m.questionPR(frameNow()))
+}
+func (m model) needsCounts() string {
 	s := m.needs
 	var n [needsGroups]int
 	for _, r := range s.rows {
@@ -592,7 +598,7 @@ func (m model) needsTitle() string {
 	if m.prScr.filter.Value() != "" {
 		what += " · " + m.prScreenCount() + " shown"
 	}
-	return m.prListTitle("needs you", what, m.questionPR(frameNow()))
+	return what
 }
 
 // Only a held question positively distinguishes a question from a permission

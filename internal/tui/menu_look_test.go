@@ -209,7 +209,7 @@ func TestMenuTallScrollsToTheCursor(t *testing.T) {
 	}
 }
 
-func TestAnswerReceiptFitsOneLine(t *testing.T) {
+func TestAnswerReceiptUsesTitleOrWraps(t *testing.T) {
 	h := writeAccess()
 	h.Questions = append(h.Questions, h.Questions[0])
 	m, _, _ := menuPane(t, h)
@@ -233,13 +233,20 @@ func TestAnswerReceiptFitsOneLine(t *testing.T) {
 		m = next.(model)
 		for _, width := range []int{190, 80, 24} {
 			m.width = width
-			lines := m.errorLines(width)
-			if len(lines) != 1 {
-				t.Errorf("%d columns: answer occupies %d rows", width, len(lines))
-				continue
+			lines := m.topRows(width)
+			if width >= 80 && len(lines) != 1 {
+				t.Errorf("receipt moved the list at %d", width)
 			}
-			line := ansi.Strip(lines[0])
-			if strings.Contains(line, private) || !strings.Contains(line, "✓") || !strings.Contains(line, "sent") || ansi.StringWidth(line) > width {
+			if width == 24 && len(lines) < 3 {
+				t.Error("long receipt did not wrap")
+			}
+			for _, row := range lines {
+				if ansi.StringWidth(row) > width {
+					t.Fatal(row)
+				}
+			}
+			line := strings.Join(strings.Fields(ansi.Strip(strings.Join(lines, " "))), " ")
+			if strings.Contains(line, private) || !strings.Contains(line, "✓") || !strings.Contains(line, "sent") {
 				t.Errorf("bad receipt %q", line)
 			}
 			if width >= 80 && !strings.Contains(line, "Menu one") {

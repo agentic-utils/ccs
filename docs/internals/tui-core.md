@@ -36,6 +36,7 @@ read_before: changing the bubbletea model, a tick, refresh, redraw, popup overla
 - `noteHeader` counts waiting, asked and stuck sessions with `liveNeeds`. When those counts are zero it shows the PR count. The list starts below one shared top row, any errors and the rule.
 - A new way for a session to need you belongs in `liveAttention`, and if it can hold for a session in none of those three, in `liveNeeds` too
 - `TestHeaderHintFollowsChanges` checks the header against `nextWaiting` through each kind of change and `TestHeaderDoesNotWalkEverySession` counts.
+- `brief.go` shares `briefLine` between the title and the row count, including the browser and borrowed band. `syncBrief` starts one five-second tick on a transition. Blur saves the remaining time and invalidates its generation. Focus resumes it. The next key or a matching `briefExpired` clears only the current transient message. `driftSig` includes the generation and note sources, never a countdown.
 - Anything View draws that a still message can change belongs in `driftSig`
 - `TestStillMessagesDrawAsAFreshView` checks every cached frame against `drawView`.
 - Clocks that drawing reads go through `frameNow` (tests stop it with `heldNow`)

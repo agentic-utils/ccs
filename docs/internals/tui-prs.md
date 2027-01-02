@@ -89,6 +89,7 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
 
 ## The PR screen: prscreen.go
 
+- Short `needs.note` and successful `prActNote` messages can occupy the title. `prFootLines` skips just the displayed note on a local copy. Stored `prDone` outcomes and their undo actions remain attached to each PR. The ^O title keeps the original tab positions.
 - ^G and ^Y share `prListTitle` for counts, marks, sort and freshness. On the PRs tab `tabHeader` reserves room for stale or failed refresh warnings when calculating both terminal and browser click targets. Keep the active tab visible even if only a warning symbol fits.
 - On ^Y, s changes only PRs within a group from oldest update to oldest opening and back. `syncNeeds` keeps the selected item and its line where possible. Sessions always stay longest waiting first.
 

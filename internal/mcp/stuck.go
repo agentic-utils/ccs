@@ -33,6 +33,9 @@ type StuckTurn struct {
 // process's start. running counts its background tasks and subagents, asked
 // only once it looks stuck, so this is cheap for every other session.
 func StuckOf(c transcript.Conversation, st sessions.SessionStat, start, now time.Time, running func() (tasks, subagents int)) StuckTurn {
+	if c.UsagePaused(now) {
+		return StuckTurn{}
+	}
 	st = sessions.StatNow(st, &c)
 	last, _ := time.Parse(time.RFC3339Nano, c.LastTimestamp)
 	switch st.Status {

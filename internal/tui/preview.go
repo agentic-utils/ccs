@@ -2629,7 +2629,9 @@ func (m *model) headerSummaryCut(conv transcript.Conversation, query, when, usag
 		glyph, colour := transcript.AgentGlyph(conv)
 		parts = append(parts, "\033["+colour+"m"+glyph+"\033[0m "+conv.Kind)
 	}
-	if conv.LastError != "" {
+	if conv.UsagePaused(frameNow()) {
+		parts = append(parts, "\033["+amber+"m"+transcript.UsagePauseText(conv.UsageReset, frameNow())+"\033[0m")
+	} else if conv.LastError != "" {
 		parts = append(parts, "\033[1;31m! "+conv.LastError+"\033[0m")
 	}
 	if d := m.unanswered(conv); d > 0 {
@@ -2865,7 +2867,7 @@ func sessionStats(conv transcript.Conversation) []string {
 		lines = append(lines, fmt.Sprintf("\033[1;33mTokens:\033[0m  in %s · out %s · cache read %s · cache write %s · effective %s (~$%.2f at API prices)",
 			tok(u.Input), tok(u.Output), tok(u.CacheRead), tok(u.Cache5m+u.Cache1h), tok(int64(eff)), eff*transcript.PricePerMTok/1e6))
 	}
-	if conv.LastError != "" {
+	if conv.LastError != "" && !conv.UsagePaused(frameNow()) {
 		lines = append(lines, fmt.Sprintf("\033[1;33mError:\033[0m   \033[1;31m%s\033[0m %s", conv.LastError, transcript.FormatAgo(conv.LastErrorTs, time.Now())))
 	}
 	return lines

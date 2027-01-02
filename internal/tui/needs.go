@@ -43,6 +43,8 @@ import (
 // needsScreen is what the screen has beyond the PR screen's own state; nil
 // while it's closed.
 type needsScreen struct {
+	usagePause string // one line shared by all sessions waiting for a limit reset
+
 	rows    []needsRow
 	sel     string    // the row under the cursor, by key
 	back    string    // the session selected when it opened: Esc goes back to it
@@ -121,9 +123,19 @@ func (m *model) needGroup(c transcript.Conversation) int {
 // needsRows is everything waiting on you, in order (mcp.CompareNeeds).
 func (m *model) needsRows() []needsRow {
 	var out []needsRow
+	var soonest time.Time
+	paused := 0
+	now := frameNow()
 	m.eachRunning(func(c transcript.Conversation) {
 		s := m.needSession(c)
-		n, ok := s.Need(frameNow(), func() (int, int) { return len(m.runningTasks(c)), m.runningSubagents(c) }, m.loginLapses)
+		if s.Live && c.UsagePaused(now) && !s.IsHeld && s.Stat.Status != "waiting" {
+			paused++
+			if soonest.IsZero() || c.UsageReset.Before(soonest) {
+				soonest = c.UsageReset
+			}
+			return
+		}
+		n, ok := s.Need(now, func() (int, int) { return len(m.runningTasks(c)), m.runningSubagents(c) }, m.loginLapses)
 		if !ok {
 			return
 		}
@@ -136,6 +148,15 @@ func (m *model) needsRows() []needsRow {
 		}
 		out = append(out, r)
 	})
+	if m.needs != nil {
+		m.needs.usagePause = ""
+		if paused > 0 {
+			m.needs.usagePause = plural(paused, "session") + " " + transcript.UsagePauseText(soonest, now)
+			if paused > 1 && soonest.After(now) {
+				m.needs.usagePause = plural(paused, "session") + " paused by the usage limit · first reset " + soonest.Local().Format("Mon 2 Jan 15:04")
+			}
+		}
+	}
 	repeats := m.boardRepeats()
 	for i, pr := range m.board {
 		if repeats[i] {
@@ -647,6 +668,9 @@ func (m model) needsNoteLines(width int) []string {
 		return nil
 	}
 	var out []string
+	if pause := m.needs.usagePause; pause != "" {
+		out = append(out, ansi.Truncate(pause, width, "…"))
+	}
 	if u := m.undoHint(); u != "" && m.needsSession() && !m.prScr.pane {
 		out = append(out, ansi.Truncate("^Z "+u, width, "…"))
 	}

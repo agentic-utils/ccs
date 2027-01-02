@@ -126,6 +126,7 @@ type Conversation struct {
 	TailApplied   bool            // an unterminated last line parsed as a record, so resuming at ParsedBytes would repeat it
 	lastTurnTs    string          // its last user or assistant line's timestamp (LastTurnLine)
 	openTools     []string        // the turn's tool calls without a result yet, by id (ToolRunning)
+	UsageReset    time.Time       `json:"-"`
 	LoginLapsed   bool            // LastError is a login that no longer works (login.go); until a reply
 	LoginWorkedTs string          // the last reply or /login: its login worked then
 	Pending       *toolCall       // the last tool call still without a result: what a waiting session asks about
@@ -715,6 +716,7 @@ func parseLine(conv *Conversation, line []byte, raw *RawMessage) bool {
 		// isMeta lines are harness-injected (e.g. the local-command caveat).
 		text := extractText(raw.Message.Content)
 		if !startsNoTurn(raw.IsCompactSummary, text) {
+			conv.UsageReset = time.Time{}
 			noteTurnBegan(conv, raw.Timestamp)
 			conv.turnStirred = true
 		}
@@ -790,7 +792,9 @@ func parseLine(conv *Conversation, line []byte, raw *RawMessage) bool {
 		}
 	case "assistant":
 		conv.turnStirred, conv.lastTurnTs = true, raw.Timestamp
+		conv.UsageReset = time.Time{}
 		if raw.IsAPIError {
+			conv.UsageReset = usageReset(raw)
 			status := raw.APIErrorStatus
 			if m := errorStatus.FindStringSubmatch(extractText(raw.Message.Content)); status == 0 && m != nil {
 				status, _ = strconv.Atoi(m[1])

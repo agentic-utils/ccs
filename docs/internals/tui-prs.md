@@ -102,7 +102,15 @@ read_before: changing ^O, ^G, or acting on a PR from the TUI
   - Before handling a filtered board key, check visibility again. Age and owner labels can change between GitHub reads. Drop input meant for a row that disappeared.
   - (1) `prListPane`, `screenRows` filtered by `/`'s box with the search's word rule, the selection kept by address in `prScreen.sel`
 - `boardLines` puts `HumanApproval` on the wrapping title line so the older-commit qualifier stays visible. The existing paginated watch review read and batch GraphQL opinions supply this label from each reviewer’s latest deciding review. Bot accounts and logins ending in `[bot]` are excluded from the label. Neither the verdict nor watch events use it.
-- Only the selected page requests ancestry. `parsePRPage` follows first parents from the exact head through up to 50 PR commits. A two-parent merge counts as a base update only if the second parent appears in the last 50 commits of the base history returned in that same query. First-parent distance is independent of the base history window. A missing path, including one lost to a force-push, yields no count. A changed pull head clears the human approval label before optional review reads. The selected page remembers the list head and timestamp so a lagging list does not trigger repeated reads. `PageApproval` saves this result with the head. `pageNotes` separates people and bots and marks mismatched snapshots unverified.
+- Only the selected PR page requests commit ancestry.
+  - `parsePRPage` follows first parents from the head through up to 50 PR commits.
+  - It recognises a two-parent merge from the base when the second parent appears in the 50 recent base commits returned by the same query.
+  - The first-parent count is independent of the base history window.
+  - If the path is missing, for example after a force-push, the page omits the count.
+  - `PageApproval` stores the result with the head.
+  - `pageNotes` lists people, bots and deleted accounts separately and marks mismatched snapshots unverified.
+- A change to the PR head clears the human approval label before any optional review reads.
+- The selected page remembers the list head and timestamp so a lagging list does not trigger repeated reads.
 - The right pane shows the conversation, description or diff (`model.prTab`, kept while ccs runs, so ^G reopens on the view last used), named as tabs in its heading (`prViewTabs`: the shown one underlined, reversed while the pane has the keys).
 - A focused pane: `prScreenKey` (from `Update` after the palette, while no popup is open; the ? popup over it is handled there too) owns the keyboard, so its keys are single letters, going to the list or the right pane (`prScreen.pane`): `prEitherKey` first, the keys that do the same from both (see 1), then `prListKey` (see 2) or `prPaneKey` (see 3).
   - (1) f (also Tab/Shift+Tab outside ^O) `nextPRView` and `showPRView` (Shift+Tab cycles backwards), each view keeping its scroll

@@ -111,24 +111,25 @@ func (t PRThread) At() string {
 // head Head. More* count what wasn't read (past prPageMax), all of it older;
 // Newest says so, since an older ccs saved the oldest instead.
 type PRPage struct {
-	AuthorName   string
-	Approvals    []PageApproval
-	OpinionsRead bool
-	Incomplete   bool
-	Newest       bool
-	HunksRead    bool        // its threads have Hunk and the rest an older ccs didn't read
-	URL          string      `json:"url"`
-	Author       string      `json:"author,omitempty"`
-	Body         string      `json:"body"`
-	UpdatedAt    string      `json:"updated_at"`
-	Head         string      `json:"head,omitempty"`
-	Fetched      time.Time   `json:"fetched"`
-	Comments     []PRComment `json:"comments,omitempty"`
-	Reviews      []PRReview  `json:"reviews,omitempty"`
-	Threads      []PRThread  `json:"threads,omitempty"`
-	MoreComments int         `json:"more_comments,omitempty"`
-	MoreReviews  int         `json:"more_reviews,omitempty"`
-	MoreThreads  int         `json:"more_threads,omitempty"`
+	AuthorName        string
+	Approvals         []PageApproval
+	OpinionsRead      bool
+	ApprovalKindsRead bool // cached approvals distinguish people from bots
+	Incomplete        bool
+	Newest            bool
+	HunksRead         bool        // its threads have Hunk and the rest an older ccs didn't read
+	URL               string      `json:"url"`
+	Author            string      `json:"author,omitempty"`
+	Body              string      `json:"body"`
+	UpdatedAt         string      `json:"updated_at"`
+	Head              string      `json:"head,omitempty"`
+	Fetched           time.Time   `json:"fetched"`
+	Comments          []PRComment `json:"comments,omitempty"`
+	Reviews           []PRReview  `json:"reviews,omitempty"`
+	Threads           []PRThread  `json:"threads,omitempty"`
+	MoreComments      int         `json:"more_comments,omitempty"`
+	MoreReviews       int         `json:"more_reviews,omitempty"`
+	MoreThreads       int         `json:"more_threads,omitempty"`
 }
 
 // CachedPRPage is the page saved for u, if any.
@@ -136,6 +137,9 @@ func CachedPRPage(u string) (PRPage, bool) {
 	var p PRPage
 	b, err := os.ReadFile(prPageFile(u))
 	if err != nil || json.Unmarshal(b, &p) != nil || p.URL != u || !p.OpinionsRead {
+		return PRPage{}, false
+	}
+	if len(p.Approvals) > 0 && !p.ApprovalKindsRead {
 		return PRPage{}, false
 	}
 	if len(p.Threads) > 0 && !p.HunksRead {
@@ -173,13 +177,14 @@ func FetchPRPage(u, updatedAt string, force bool) (PRPage, error) {
 // prPageQuery reads a PR's description and conversation in one query, the
 // newest of each list: the screen shows those first.
 const prPageQuery = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){` +
-	`body updatedAt headRefOid author{login ... on User{name}} latestOpinionatedReviews(first:100){totalCount nodes{author{login} state commit{oid}}} commits(last:50){nodes{commit{oid parents(first:2){totalCount nodes{oid}}}}} ` +
+	`body updatedAt headRefOid baseRefName baseRef{target{... on Commit{history(first:50){nodes{oid}}}}} author{login ... on User{name}} latestOpinionatedReviews(first:100){totalCount nodes{author{login __typename} state commit{oid}}} commits(last:50){nodes{commit{oid parents(first:2){totalCount nodes{oid}}}}} ` +
 	`comments(last:100){totalCount nodes{author{login} body createdAt}} ` +
 	`reviews(last:100){totalCount nodes{author{login} state body submittedAt}} ` +
 	`reviewThreads(last:100){totalCount nodes{id viewerCanReply viewerCanResolve viewerCanUnresolve isResolved isOutdated path line startLine originalLine originalStartLine diffSide subjectType first:comments(first:1){nodes{diffHunk}} comments(last:50){totalCount nodes{author{login} body createdAt}}}}` +
 	`}}}`
 
 type pageAuthor struct {
+	Kind  string `json:"__typename"`
 	Name  string
 	Login string `json:"login"`
 }
@@ -221,10 +226,16 @@ func parsePRPage(u string, out []byte, now time.Time) (PRPage, error) {
 		Data struct {
 			Repository *struct {
 				PullRequest *struct {
-					Body                     string      `json:"body"`
-					UpdatedAt                string      `json:"updatedAt"`
-					HeadRefOid               string      `json:"headRefOid"`
-					Author                   *pageAuthor `json:"author"`
+					Body        string      `json:"body"`
+					UpdatedAt   string      `json:"updatedAt"`
+					HeadRefOid  string      `json:"headRefOid"`
+					Author      *pageAuthor `json:"author"`
+					BaseRefName string
+					BaseRef     struct {
+						Target struct {
+							History struct{ Nodes []struct{ Oid string } }
+						}
+					}
 					LatestOpinionatedReviews *struct {
 						TotalCount int
 						Nodes      []struct {
@@ -312,22 +323,43 @@ func parsePRPage(u string, out []byte, now time.Time) (PRPage, error) {
 	if pr.Author != nil {
 		p.AuthorName = transcript.CleanText(pr.Author.Name)
 	}
-	// Only count an unbroken single-parent path from this exact head.
+	// Follow first parents from this exact head. Only a two-parent merge
+	// whose other parent is in the base history proves a base update.
+	base := map[string]bool{}
+	for _, c := range pr.BaseRef.Target.History.Nodes {
+		base[c.Oid] = true
+	}
 	parents := map[string]string{}
+	merged := map[string]bool{}
 	for _, node := range pr.Commits.Nodes {
 		c := node.Commit
-		if c.Parents.TotalCount == 1 && len(c.Parents.Nodes) == 1 {
+		if len(c.Parents.Nodes) != c.Parents.TotalCount {
+			continue
+		}
+		switch c.Parents.TotalCount {
+		case 2:
+			if !base[c.Parents.Nodes[1].Oid] {
+				continue
+			}
+			merged[c.Oid] = true
+			fallthrough
+		case 1:
 			parents[c.Oid] = c.Parents.Nodes[0].Oid
 		}
 	}
 	distance := map[string]int{}
+	onlyBase := map[string]bool{}
+	merges := true
 	for sha := p.Head; sha != ""; sha = parents[sha] {
 		if _, seen := distance[sha]; seen {
 			break
 		}
 		distance[sha] = len(distance)
+		onlyBase[sha] = merges && sha != p.Head
+		merges = merges && merged[sha]
 	}
 	p.OpinionsRead = true
+	p.ApprovalKindsRead = true
 	opinions := pr.LatestOpinionatedReviews
 	p.Incomplete = opinions == nil || len(resp.Errors) > 0
 	if opinions != nil {
@@ -336,12 +368,15 @@ func parsePRPage(u string, out []byte, now time.Time) (PRPage, error) {
 			if r.State != "APPROVED" {
 				continue
 			}
-			a := PageApproval{Login: r.Author.name(), Behind: -1}
+			a := PageApproval{Bot: r.Author != nil && botReviewer(r.Author.Login, r.Author.Kind), Login: r.Author.name(), Behind: -1}
 			if r.Commit != nil {
 				a.Commit = transcript.CleanText(r.Commit.Oid)
 			}
 			if d, ok := distance[a.Commit]; ok {
 				a.Behind = d
+				if onlyBase[a.Commit] {
+					a.OnlyBase = transcript.CleanText(pr.BaseRefName)
+				}
 			}
 			p.Approvals = append(p.Approvals, a)
 		}
@@ -499,5 +534,7 @@ func Backoff(now time.Time) []string {
 // of the paginated conversation and any subsequent non-opinionated comments.
 type PageApproval struct {
 	Login, Commit string
-	Behind        int // -1 if ancestry is unknown
+	Bot           bool
+	OnlyBase      string // the base branch when only its merges followed
+	Behind        int    // -1 if ancestry is unknown
 }

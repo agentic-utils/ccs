@@ -38,16 +38,17 @@ import (
 
 // WatchedPR is what the watcher last saw of one PR.
 type WatchedPR struct {
-	URL     string            `json:"url"`
-	Repo    string            `json:"repo"` // owner/name
-	Number  int               `json:"number"`
-	Title   string            `json:"title"`
-	State   string            `json:"state"` // open, merged, closed
-	Head    string            `json:"head,omitempty"`
-	Draft   bool              `json:"draft,omitempty"`
-	Checks  string            `json:"checks,omitempty"` // success, pending, failing, none
-	JobURLs map[string]string `json:"job_urls,omitempty"`
-	Failing []string          `json:"failing,omitempty"`
+	HumanApproval string            `json:"human_approval,omitempty"` // display only, independent of reviewDecision
+	URL           string            `json:"url"`
+	Repo          string            `json:"repo"` // owner/name
+	Number        int               `json:"number"`
+	Title         string            `json:"title"`
+	State         string            `json:"state"` // open, merged, closed
+	Head          string            `json:"head,omitempty"`
+	Draft         bool              `json:"draft,omitempty"`
+	Checks        string            `json:"checks,omitempty"` // success, pending, failing, none
+	JobURLs       map[string]string `json:"job_urls,omitempty"`
+	Failing       []string          `json:"failing,omitempty"`
 	// ListedDraft is what the open search said of Draft when the pull was
 	// last read. Draft itself is the pull's answer: the search can go on
 	// listing a PR converted to draft (or back) as it was, with the same
@@ -1813,6 +1814,7 @@ type commitStatus struct {
 
 type prReview struct {
 	User struct {
+		Type  string
 		Login string `json:"login"`
 	} `json:"user"`
 	State    string `json:"state"`
@@ -2073,12 +2075,15 @@ func readReviews(n *WatchedPR) error {
 			return err
 		}
 	}
+	bots := map[string]bool{}
 	latest := map[string]reviewOf{} // each reviewer's last approve, request-changes or dismissal
 	for _, r := range reviews {
 		if r.State == "APPROVED" || r.State == "CHANGES_REQUESTED" || r.State == "DISMISSED" {
+			bots[r.User.Login] = botReviewer(r.User.Login, r.User.Type)
 			latest[r.User.Login] = reviewOf{state: r.State, commit: r.CommitID}
 		}
 	}
+	n.HumanApproval = humanApproval(latest, bots, n.Head)
 	n.Review, n.ReviewBy, n.StaleBy = reviewVerdict(latest, n.Head)
 	n.restrictReview()
 	return nil
@@ -2088,6 +2093,25 @@ func readReviews(n *WatchedPR) error {
 // reviewed ("" when not known).
 type reviewOf struct {
 	state, commit string
+}
+
+func botReviewer(login, kind string) bool {
+	return kind == "Bot" || strings.HasSuffix(strings.ToLower(login), "[bot]")
+}
+
+// humanApproval is a list label only. Keep bots in reviewVerdict and watch events.
+func humanApproval(latest map[string]reviewOf, bots map[string]bool, head string) string {
+	label := ""
+	for who, r := range latest {
+		if who == "" || bots[who] || r.state != "APPROVED" {
+			continue
+		}
+		if r.commit != "" && r.commit == head {
+			return "approved"
+		}
+		label = "approved, older commit"
+	}
+	return label
 }
 
 // reviewVerdict sums the reviewers' latest reviews (login to review) at head:
@@ -2168,6 +2192,7 @@ func SetThreadSelves(author, extra string) {
 
 // threadAuthor is a review comment's author; nil for a deleted account.
 type threadAuthor struct {
+	Kind  string `json:"__typename"`
 	Login string `json:"login"`
 }
 
@@ -4158,15 +4183,16 @@ func (f *subPRFile) line(line []byte) {
 
 // PRInfo is what GitHub says about a PR.
 type PRInfo struct {
-	Number     int
-	Title      string
-	State      string // OPEN, MERGED, CLOSED
-	Draft      bool
-	MergeState string            // mergeStateStatus: CLEAN, UNSTABLE, BLOCKED, BEHIND, DIRTY, DRAFT, HAS_HOOKS, UNKNOWN
-	Review     string            // reviewDecision: APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED or ""
-	Checks     string            // the head commit's check rollup: SUCCESS, FAILURE, ERROR, PENDING, EXPECTED or ""
-	JobURLs    map[string]string `json:",omitempty"`
-	Failing    []string          // the names of its failing checks, first seen first
+	HumanApproval string `json:"human_approval,omitempty"` // display only, independent of reviewDecision
+	Number        int
+	Title         string
+	State         string // OPEN, MERGED, CLOSED
+	Draft         bool
+	MergeState    string            // mergeStateStatus: CLEAN, UNSTABLE, BLOCKED, BEHIND, DIRTY, DRAFT, HAS_HOOKS, UNKNOWN
+	Review        string            // reviewDecision: APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED or ""
+	Checks        string            // the head commit's check rollup: SUCCESS, FAILURE, ERROR, PENDING, EXPECTED or ""
+	JobURLs       map[string]string `json:",omitempty"`
+	Failing       []string          // the names of its failing checks, first seen first
 	// Optional: those of Failing its base doesn't require. Empty when that
 	// isn't known. RequiredPending: a check it does require hasn't finished.
 	Optional        []string `json:",omitempty"`
@@ -4591,7 +4617,7 @@ func queryPRs(gh string, urls []string, comments bool) (map[string]PRInfo, error
 	q.WriteString("query{viewer{login} ")
 	for i, u := range urls {
 		p := transcript.PRURL.FindStringSubmatch(u) // validated when parsed; owner and repo are [A-Za-z0-9_.-]
-		fmt.Fprintf(&q, `p%d:repository(owner:%q,name:%q){pullRequest(number:%s){number title state isDraft %s reviewDecision headRefOid headRefName baseRefName createdAt updatedAt autoMergeRequest{mergeMethod} latestOpinionatedReviews(first:30){nodes{state author{login} commit{oid}}} reviewThreads(first:100){totalCount nodes{%s}} commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:50){nodes{...on CheckRun{name conclusion startedAt detailsUrl isRequired(pullRequestNumber:%s)} ...on StatusContext{context state targetUrl isRequired(pullRequestNumber:%s)}}}}}}}}}`, i, p[1], p[2], p[3], queueFields, threadNode, p[3], p[3])
+		fmt.Fprintf(&q, `p%d:repository(owner:%q,name:%q){pullRequest(number:%s){number title state isDraft %s reviewDecision headRefOid headRefName baseRefName createdAt updatedAt autoMergeRequest{mergeMethod} latestOpinionatedReviews(first:30){nodes{state author{login __typename} commit{oid}}} reviewThreads(first:100){totalCount nodes{%s}} commits(last:1){nodes{commit{statusCheckRollup{state contexts(first:50){nodes{...on CheckRun{name conclusion startedAt detailsUrl isRequired(pullRequestNumber:%s)} ...on StatusContext{context state targetUrl isRequired(pullRequestNumber:%s)}}}}}}}}}`, i, p[1], p[2], p[3], queueFields, threadNode, p[3], p[3])
 	}
 	q.WriteString("}")
 	if until, ok := limitedUntil("graphql", time.Now()); ok { // the shared backoff (ghCall)
@@ -4701,10 +4727,14 @@ func queryPRs(gh string, urls []string, comments bool) (map[string]PRInfo, error
 			info.AutoMerge, info.AutoMergeMethod = true, strings.ToLower(transcript.CleanText(a.MergeMethod))
 		}
 		latest := map[string]reviewOf{}
+		bots := map[string]bool{}
 		for i, r := range pr.LatestOpinionatedReviews.Nodes {
 			who := fmt.Sprint(i) // a deleted account has no author: still one reviewer
 			if r.Author != nil && r.Author.Login != "" {
 				who = r.Author.Login
+				bots[who] = botReviewer(who, r.Author.Kind)
+			} else {
+				bots[who] = true
 			}
 			rv := reviewOf{state: r.State}
 			if r.Commit != nil {
@@ -4712,6 +4742,7 @@ func queryPRs(gh string, urls []string, comments bool) (map[string]PRInfo, error
 			}
 			latest[who] = rv
 		}
+		info.HumanApproval = humanApproval(latest, bots, pr.HeadRefOid)
 		if review, _, stale := reviewVerdict(latest, pr.HeadRefOid); review == "required" && len(stale) > 0 {
 			info.StaleApproval = true
 		}

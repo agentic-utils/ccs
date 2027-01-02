@@ -198,6 +198,13 @@ echo '{"data":{"p0":{"pullRequest":{"number":1,"title":"t","state":"OPEN","isDra
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
+		wantLabel := "approved"
+		if c.commit != "h2" {
+			wantLabel += ", older commit"
+		}
+		if got[prA].HumanApproval != wantLabel {
+			t.Errorf("got %q, want %q", got[prA].HumanApproval, wantLabel)
+		}
 		if g, why := got[prA].Status(); g != c.group || why != c.why {
 			t.Errorf("%s: %d %q, want %d %q", c.name, g, why, c.group, c.why)
 		}
@@ -205,5 +212,24 @@ echo '{"data":{"p0":{"pullRequest":{"number":1,"title":"t","state":"OPEN","isDra
 	p := PRInfo{State: "OPEN", MergeState: "CLEAN", Checks: "SUCCESS", Review: "", StaleApproval: true}
 	if g, why := p.Status(); g != PRWaiting || why != StaleApproval {
 		t.Errorf("no review required, stale approval: %d %q", g, why)
+	}
+}
+
+func TestWatchApprovalLabel(t *testing.T) {
+	g := watchWorld(t)
+	pr := &fakePR{repo: "o/a", number: 1, state: "open", head: "new", mergeable: "clean",
+		reviews:  [][2]string{{"checks[bot]", "APPROVED"}, {"one", "APPROVED"}, {"one", "DISMISSED"}, {"two", "APPROVED"}, {"two", "CHANGES_REQUESTED"}, {"three", "APPROVED"}, {"three", "COMMENTED"}},
+		reviewOn: []string{"new", "new", "", "new", "", "old", ""}}
+	green(pr)
+	g.prs = []*fakePR{pr}
+	now := time.Date(2026, 11, 3, 9, 0, 0, 0, time.UTC)
+	for i, want := range []string{"approved, older commit", "approved", ""} {
+		passEvents(t, now.Add(time.Duration(i)*3*time.Minute))
+		s, ok := LoadPRWatchState()
+		if !ok || s.PRs[pr.url()] == nil || s.PRs[pr.url()].HumanApproval != want {
+			t.Fatalf("round %d: want %q, got %+v", i, want, s.PRs[pr.url()])
+		}
+		pr.reviews = append(pr.reviews, [2]string{"three", []string{"APPROVED", "DISMISSED", ""}[i]})
+		pr.reviewOn = append(pr.reviewOn, "new")
 	}
 }

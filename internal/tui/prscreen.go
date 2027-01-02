@@ -133,10 +133,11 @@ type prSettledMsg struct{ url string }
 
 // prPageState is a PR's page as read this run.
 type prPageState struct {
-	reread bool // a post finished during this read
-	page   github.PRPage
-	err    string
-	busy   bool
+	checkedHead string // list head at last request, even if GitHub was ahead
+	reread      bool   // a post finished during this read
+	page        github.PRPage
+	err         string
+	busy        bool
 }
 
 // prFilesState is a PR's files as read this run.
@@ -460,9 +461,13 @@ func (m *model) pageCmd(u string, force bool) tea.Cmd {
 		return nil
 	}
 	updated := m.prs[u].UpdatedAt
+	if st.headChanged(m.prs[u]) {
+		force = true
+	}
 	if !force && st.page.URL == u && updated != "" && st.page.UpdatedAt == updated {
 		return nil // what's held is current
 	}
+	st.checkedHead = m.prs[u].Head
 	st.busy = true
 	return func() tea.Msg {
 		p, err := fetchPRPage(u, updated, force)
@@ -591,6 +596,12 @@ func (m *model) applyPRFiles(msg prFilesMsg) tea.Cmd {
 	return nil
 }
 
+// GitHub timestamps have second precision. A new head can share the
+// cached timestamp. Check it once even if the two reads disagree.
+func (st *prPageState) headChanged(p github.PRInfo) bool {
+	return p.Head != "" && st.page.Head != "" && p.Head != st.page.Head && p.Head != st.checkedHead
+}
+
 // prScreenFollow reads the selected PR's page again when the shared state
 // says it changed since it was read: never a poll, only a change someone
 // else already saw.
@@ -603,7 +614,8 @@ func (m *model) prScreenFollow() tea.Cmd {
 	if st == nil || st.busy || st.page.URL == "" {
 		return nil
 	}
-	if updated := m.prs[sc.sel].UpdatedAt; updated != "" && updated != st.page.UpdatedAt {
+	p := m.prs[sc.sel]
+	if p.UpdatedAt != "" && p.UpdatedAt != st.page.UpdatedAt || st.headChanged(p) {
 		return m.pageCmd(sc.sel, false)
 	}
 	return nil
@@ -1245,6 +1257,11 @@ func (m model) prScreenHints() string {
 		pairs = m.needsSessionHints()
 	default:
 		other, here := prTabNames[m.nextPRView(false)], prTabNames[m.prView()]
+		if other == "conversation" {
+			if st := m.prPages[sc.sel]; st != nil && len(st.page.Approvals) > 0 {
+				other += " (approvals)"
+			}
+		}
 		if sc.pane {
 			pairs = []string{"↑↓", map[bool]string{true: "line", false: "scroll"}[m.showingDiff()], "f", other}
 		} else {
@@ -1762,7 +1779,7 @@ const prSortHelp = "order PRs within each group by oldest first, or restore the 
 // keys are.
 func (m model) prScreenShortcuts() [][2]string {
 	sc := m.prScr
-	out := [][2]string{{"", "PR list and pane"}}
+	out := [][2]string{{"", "PR list and pane"}, {"", "Approval labels count people. The conversation shows each approval’s commit and lists bots separately."}}
 	add := func(k, what string) { out = append(out, [2]string{k, what}) }
 	switch {
 	case sc.filtering:

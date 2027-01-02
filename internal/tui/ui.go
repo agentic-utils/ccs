@@ -4966,7 +4966,7 @@ func headerLine(width int, title string, toggles []string) string {
 // handles is in its list, in order, but ^T Y, which is ^Y now;
 // TestEveryChordHasAHint checks it.
 var (
-	chordXPairs = []string{switchLetter, "another agent", "B", "last messaged", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "close", "N", "new", "O", "its tab", "P", "pin", "R", "restart", "S", "send now", "W", "hand over", "X", "prune", "Y", "copy reply", "^C", "interrupt"}
+	chordXPairs = []string{switchLetter, "another agent", "B", "back", "C", "closed", "D", "delete", "E", "edit name", "F", "details", "K", "close", "N", "new", "O", "its tab", "P", "pin", "R", "restart", "S", "send now", "W", "hand over", "X", "prune", "Y", "copy reply", "^C", "interrupt"}
 	chordTPairs = []string{"C", "settings", "D", "decisions", "E", "agent usage", "F", "commands", "H", "while away", "J", "tab order", "M", "topics", "N", "newest ccs", "O", "orchestrator", "Q", "profile", "U", "account", "Z", "bin"}
 )
 

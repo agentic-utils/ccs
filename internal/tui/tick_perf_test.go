@@ -33,7 +33,16 @@ func BenchmarkBoardPane(b *testing.B) {
 }
 func TestBoardPaneAllocations(t *testing.T) {
 	m := syntheticBoard()
-	if n := testing.AllocsPerRun(3, func() { m.prListPane(50, 30) }); n > 2050 {
-		t.Fatalf("pane allocations %.0f", n)
+	// Compare with the former two listings under the same instrumentation.
+	twice := testing.AllocsPerRun(3, func() {
+		head := m.prListHead(50)
+		l := m.prList()
+		layout := l.layout(50)
+		avail := max(30-len(head), 1)
+		top := sideTop(layout.items, l.cur, m.prScr.top, avail)
+		_ = append(head, l.draw(layout, top, 50, avail)...)
+	})
+	if n := testing.AllocsPerRun(3, func() { m.prListPane(50, 30) }); n >= twice {
+		t.Fatalf("pane allocations %.0f vs two listings %.0f", n, twice)
 	}
 }

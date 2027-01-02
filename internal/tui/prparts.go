@@ -116,6 +116,20 @@ func (m model) prPaneParts(width, rows int) []prPart {
 		out = []prPart{heading(m.diffHeading()), p}
 	}
 	if len(box) > 0 && !m.reviewOnLine() {
+		// A compact header can still grow with failing checks. Keep the
+		// confirmation and its answer keys visible even then.
+		if sc.review.asking {
+			left := max(0, rows-len(box))
+			for i := range out {
+				if out[i].rows > left {
+					out = out[:i+1]
+					out[i].rows = left
+					out[i].lines = out[i].lines[:min(left, len(out[i].lines))]
+					break
+				}
+				left -= out[i].rows
+			}
+		}
 		out = append(out, fixedPart(box...))
 	}
 	return out

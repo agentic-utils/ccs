@@ -690,6 +690,10 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 		return m
 	}
 	if m.tabs != nil && msg.Y == 0 && msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress && m.back == nil && (m.prScr == nil || m.prScr.review == nil && m.prAsk == nil) {
+		if m.sessionScreen() && !m.helpOpen && msg.X >= m.width-6 && strings.HasSuffix(ansi.Strip(m.prScreenTitle()), "? help") && !m.chording() && !m.resizing {
+			m.helpOpen, m.helpScroll = true, 0
+			return m
+		}
 		if t := m.tabAt(msg.X); t != "" {
 			m.switchTab(t)
 			if m.sessionScreen() {
@@ -3570,6 +3574,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		k := msg.String()
 		chord := m.chording()
 		switch {
+		case m.popChord && k == "ctrl+c":
+			m.popChord = false
+			return m, nil
 		case m.chordX && m.chordOn != m.actionTarget():
 			m.chordX = false
 			m.note("Selection changed · press ^X again")
@@ -4809,6 +4816,8 @@ const (
 // message box has focus. An entry with no key is a group's heading; a
 // heading with nothing under it is left out.
 func (m model) shortcuts() [][2]string {
+	m.helpOpen = false // Describe the focus underneath help.
+
 	var out [][2]string
 	add := func(on bool, k, what string) {
 		if on {
@@ -4846,8 +4855,8 @@ func (m model) shortcuts() [][2]string {
 	add(sel, "pgup/dn", "scroll the conversation (the mouse wheel too)")
 	add(sel, "shift+↑↓", "oldest / newest message (or click Jump to bottom)")
 	add(sel, "^] ^\\", "with a search typed: the next / previous hit in the conversation")
-	add(!m.chatFocus, "type", "search: words in any order, \"a phrase\", or a pattern (api.*|web)")
-	add(!m.chatFocus, "is: pr: in:", "narrow the search with filters: is:busy pr:ready age:<1d, -is:x not")
+	add(!m.chatFocus && !m.heldKeysActive(), "type", "search: words in any order, \"a phrase\", or a pattern (api.*|web)")
+	add(!m.chatFocus && !m.heldKeysActive(), "is: pr: in:", "narrow the search with filters: is:busy pr:ready age:<1d, -is:x not")
 	switch nested := sel && m.parentRow(m.cursor) >= 0; {
 	case !m.chatFocus && nested:
 		add(true, keyEsc, "select the session this one is nested under (again: its parent, then the search)")
@@ -4918,7 +4927,7 @@ func (m model) shortcuts() [][2]string {
 	}
 	add(sel && m.marks != nil && !pinned, "^X P", m.pinHelp())
 	add(pinned, "^X P", "unpin it")
-	add(pinned && (m.pinBeside(-1) >= 0 || m.pinBeside(1) >= 0), "Alt+↑↓", "move it among the pinned sessions"+m.pinsWhere())
+	add(!m.chatFocus && pinned && (m.pinBeside(-1) >= 0 || m.pinBeside(1) >= 0), "Alt+↑↓", "move it among the pinned sessions"+m.pinsWhere())
 	add(sel, "^X O", "go to its tab, even while its question has the keys")
 	add(manage && !live, "^X E", "edit its name, as /rename does")
 	add(manage && live && m.renameTyped(m.filtered[m.cursor].conv), "^X E", "edit its name: ccs types /rename into its tab (only while it's idle)")
@@ -5014,6 +5023,9 @@ var (
 // height; View draws any more over the top of the list until the chord ends.
 func (m model) chordHint(width int) []string {
 	prefix, what, pairs := "^X", "session", chordXPairs
+	if m.needsSession() && m.prScr.filtering && m.chordX {
+		return wrapIndent("^X ", "\033[90m", strings.TrimSpace(ansi.Strip(m.markHints())), width)
+	}
 	if m.needsSession() {
 		i := slices.Index(pairs, "P")
 		pairs = append(slices.Clone(pairs[:i]), pairs[i+2:]...)

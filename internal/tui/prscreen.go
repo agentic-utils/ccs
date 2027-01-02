@@ -1923,6 +1923,8 @@ func (m model) prScreenShortcuts() [][2]string {
 	if m.needs != nil {
 		add("^Y", "close it")
 		add("^G", "every open PR of yours")
+	} else if m.sessionScreen() {
+		add("^G", "open All PRs")
 	} else {
 		add("^G", "close the PR screen")
 	}

@@ -267,7 +267,8 @@ func TestSessionScreenFits(t *testing.T) {
 					t.Errorf("%v on %s: a row is %d wide: %q", size, m.linksTab, ansi.StringWidth(l), strip2(l))
 				}
 			}
-			first := strip2(lines[0])
+			// Only the PRs tab offers ? help. The tabs themselves stay put.
+			first := strings.TrimSpace(strings.TrimSuffix(strip2(lines[0]), "? help"))
 			if top == "" {
 				top = first
 			}

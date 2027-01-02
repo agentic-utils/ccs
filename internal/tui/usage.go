@@ -241,6 +241,7 @@ func (m model) usageKey(k string) (tea.Model, tea.Cmd) {
 		for _, id := range rows[i].s.ConversationIDs(u.period, m.live) {
 			if _, ok := m.itemAt(id); ok {
 				u.open = false
+				m.closeNeeds(true)
 				m.selectSession(id)
 				return m, nil
 			}

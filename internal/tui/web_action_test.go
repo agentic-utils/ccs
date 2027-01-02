@@ -231,6 +231,9 @@ func TestWebCommentsAndClicksAfterDiffResize(t *testing.T) {
 			if mode == "click" {
 				click(seen, 0)
 			} else {
+				if m.webKeyMatches(webKeyMsg{key: runes("i"), focus: seen, size: size}) {
+					t.Fatal("accepted stale tell")
+				}
 				comment(seen, 0)
 			}
 			if mode == "changed head" {
@@ -246,7 +249,10 @@ func TestWebCommentsAndClicksAfterDiffResize(t *testing.T) {
 			if mode == "click" {
 				click(fresh, 3)
 			} else {
-				comment(fresh, 1)
+				if !m.webKeyMatches(webKeyMsg{key: runes("i"), focus: fresh, size: size}) {
+					t.Fatal("refused fresh tell")
+				}
+				comment(fresh, 2)
 			}
 		})
 	}

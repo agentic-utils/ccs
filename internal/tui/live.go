@@ -100,7 +100,6 @@ func startingNote(name string, found bool, asks sessions.StartQuestion) string {
 }
 
 type liveMsg struct {
-	documents  *[]sessions.Document
 	live       map[string]bool
 	pids       map[string]int
 	updated    []transcript.Conversation       // live conversations whose transcript grew
@@ -179,11 +178,6 @@ func (m model) liveCmd(askAgents bool) tea.Cmd {
 		scanned := sessions.ScanSessions(prev)
 		live := make(map[string]bool, len(scanned))
 		msg := liveMsg{tickGen: tickGen, live: live, pids: make(map[string]int, len(scanned)), gen: gen, stats: make(map[string]sessions.SessionStat, len(scanned)), unverified: make(map[string]bool), scan: scanned}
-		if m.linksOpen || askAgents {
-			if ds, err := sessions.CheckDocuments(time.Now()); err == nil && m.linksOpen {
-				msg.documents = &ds
-			}
-		}
 		switch {
 		case askAgents && sessions.MayHaveBackground(scanned):
 			msg.bg, _ = sessions.ListAgents() // nil on failure (no claude, or too old): the last answer stands

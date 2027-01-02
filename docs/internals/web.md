@@ -99,3 +99,9 @@ file clears the page. A returning file triggers a reload. Goldmark's
 links and autolinks. The page allows only its own nonced script and style
 and same-origin fetches. Keep the CSP and no-referrer policy when changing
 the template.
+
+An update passes `DocumentAddr` and `DocumentToken` through `uiState` so
+the next process can rebind the same loopback address. After about five
+seconds of failed polls the page warns that updates have stopped and keeps
+the last rendering visible. Successful polls clear the warning. Table
+alignment uses HTML align attributes because the CSP blocks inline styles.

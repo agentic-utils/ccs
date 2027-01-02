@@ -84,7 +84,7 @@ func (m *model) openPopup() {
 	default:
 		m.reloadLists()
 		m.listPop = newListPopup(o)
-		m.loadDocuments()
+		m.tabs.wantDocs = m.popLast == tabDocuments
 	}
 	m.linksOpen, m.linksTab = true, ""
 	tabs := m.popTabs()
@@ -159,6 +159,9 @@ func (m model) popTabs() []string {
 
 // switchTab shows tab t, keeping the link tab it leaves as it was.
 func (m *model) switchTab(t string) {
+	if m.linksTab != "" && m.tabs != nil {
+		m.tabs.wantDocs = false
+	}
 	if cur := m.linkTabs[m.linksTab]; cur != nil {
 		cur.filter, cur.cursor, cur.top = m.linksInput.Value(), m.linksCursor, m.linksTop
 		cur.sub, cur.navigating = m.linksSub, m.linksNavigating
@@ -206,6 +209,9 @@ func (m *model) stepTab(n int) {
 
 // popKey handles a key while ^O's popup is open: it owns the keyboard.
 func (m model) popKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.tabs != nil {
+		m.tabs.wantDocs = false
+	}
 	m.decWant = false // on another tab by choice now
 	switch k {
 	case "ctrl+c":
@@ -300,8 +306,8 @@ func (m model) popKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			break
 		}
 		if m.linksTab == tabDocuments {
-			m.openDocumentRow(m.linksCursor, stats.Key)
-			return m, nil
+			cmd := m.openDocumentRow(m.linksCursor, stats.Key)
+			return m, cmd
 		}
 		if m.linksTab == tabDecisions {
 			m.openTabDecision()

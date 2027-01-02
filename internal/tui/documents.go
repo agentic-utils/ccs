@@ -1,7 +1,10 @@
 package tui
 
 import (
+	"errors"
 	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/agentic-utils/ccs/internal/sessions"
 	"github.com/agentic-utils/ccs/internal/stats"
@@ -10,11 +13,37 @@ import (
 
 const tabDocuments = "documents"
 
-func (m *model) refreshDocuments(ds []sessions.Document) {
-	if m.listPop == nil || m.linkTabs == nil {
-		return
+type documentsMsg struct {
+	popup *sessionTabs
+	rows  []linkItem
+	err   error
+}
+
+// Check closed popups less often, without delaying session scans.
+func (m model) documentTick(maintenance bool) tea.Cmd {
+	if m.linksOpen {
+		return m.documentsCmd()
 	}
+	if !maintenance {
+		return nil
+	}
+	return func() tea.Msg { _, _ = sessions.CheckDocuments(time.Now()); return nil }
+}
+
+func (m model) documentsCmd() tea.Cmd {
+	if m.listPop == nil || m.tabs == nil || m.tabs.scanningDocs {
+		return nil
+	}
+	popup := m.tabs
+	popup.scanningDocs = true
 	o := m.listPop.owner
+	return func() tea.Msg {
+		ds, err := sessions.CheckDocuments(time.Now())
+		return documentsMsg{popup, m.documentRows(o, ds), err}
+	}
+}
+
+func (m model) documentRows(o sessions.ListOwner, ds []sessions.Document) []linkItem {
 	var rows []linkItem
 	add := func(name, id, group string) {
 		docs := sessions.DocumentsOf(ds, sessions.ListActor{Name: name, ID: id}, m.launchRecs)
@@ -34,6 +63,18 @@ func (m *model) refreshDocuments(ds []sessions.Document) {
 			add(child.Name, child.ID, transcript.CleanText(child.Name))
 		}
 	}
+	return rows
+}
+
+func (m *model) refreshDocuments(msg documentsMsg) {
+	if m.tabs == nil || m.tabs != msg.popup {
+		return
+	}
+	m.tabs.scanningDocs = false
+	if msg.err != nil {
+		return
+	}
+	rows := msg.rows
 	lt := m.linkTabs[tabDocuments]
 	if lt == nil {
 		lt = &linkTab{}
@@ -41,6 +82,10 @@ func (m *model) refreshDocuments(ds []sessions.Document) {
 	}
 	lt.items = rows
 	if m.linksTab != tabDocuments {
+		if m.tabs.wantDocs && len(rows) > 0 {
+			m.tabs.wantDocs = false
+			m.switchTab(tabDocuments)
+		}
 		return
 	}
 	var id string
@@ -61,32 +106,27 @@ func (m *model) refreshDocuments(ds []sessions.Document) {
 	m.linksCursor, m.linksTop = 0, 0
 }
 
-func (m *model) openDocumentRow(i int, via stats.Via) {
+func (m *model) openDocumentRow(i int, via stats.Via) tea.Cmd {
 	rows := m.linksShown()
 	if i < 0 || i >= len(rows) {
-		return
+		return nil
 	}
 	m.openLinkAt(i)
 	row := rows[i]
 	if row.disabled || row.docID == "" {
-		return
+		return nil
 	}
-	if _, _, err := sessions.ReadDocument(row.docID); err != nil {
-		m.note("Document unavailable")
-		return
-	}
-	base, err := documents.start()
-	if err != nil {
-		m.note("Cannot start document viewer")
-		return
-	}
-	stats.Record("tui.document_open", via)
-	webOpen(base + row.docID)
-}
-
-func (m *model) loadDocuments() {
-	ds, err := sessions.CheckDocuments(time.Now())
-	if err == nil {
-		m.refreshDocuments(ds)
+	id := row.docID
+	return func() tea.Msg {
+		if _, _, err := sessions.ReadDocument(id); err != nil {
+			return linkErrMsg{errors.New("document unavailable")}
+		}
+		base, err := documents.start("", "")
+		if err != nil {
+			return linkErrMsg{errors.New("cannot start document viewer")}
+		}
+		stats.Record("tui.document_open", via)
+		webOpen(base + id)
+		return nil
 	}
 }

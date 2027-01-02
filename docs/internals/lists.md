@@ -134,3 +134,10 @@ Check on opening ^O, on live scans while open and on periodic agent scans.
 Record the first observed absence and prune after 30 days of absence.
 An unsafe replacement or a permission error disables opening without
 counting as absence. See [the viewer](web.md#documents).
+
+Each session can declare 50 files. Re-declaring an existing path only
+updates that entry. The popup schedules a single scan at a time and
+ignores replies for an earlier popup. File checks run outside the registry
+lock. Under the lock, merge missing dates and expiries only into unchanged
+records. The open command captures the selected ID before any file or
+listener work starts.

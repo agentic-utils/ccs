@@ -20,7 +20,7 @@ a short `title` and the absolute `path` of an existing UTF-8 Markdown file
 (up to 2 MiB). Both the supplied and resolved paths must end in `.md` or
 `.markdown`. The reply gives the resolved path and ID. Adding that path
 again updates the title. Use `document_drop` with the returned `id` to
-withdraw the entry and keep the file.
+withdraw the entry and keep the file. Each session can keep up to 50 declarations.
 
 In **^O → Documents**, select a document from the session or its children
 and press Enter or click to open it in your browser. Leave ccs running.

@@ -3,6 +3,8 @@ package tui
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -74,20 +76,20 @@ func renderDocumentNode(w util.BufWriter, src []byte, node ast.Node, enter bool)
 	return ast.WalkContinue, nil
 }
 
-var documentMarkdown = goldmark.New(goldmark.WithExtensions(extension.Table, extension.Strikethrough),
+var documentMarkdown = goldmark.New(goldmark.WithExtensions(extension.NewTable(extension.WithTableCellAlignMethod(extension.TableCellAlignAttribute)), extension.Strikethrough),
 	goldmark.WithRendererOptions(renderer.WithNodeRenderers(util.Prioritized(documentRenderer{}, 100))))
 
 // A separate listener with no interactive routes, even when Browser on
 // this Mac is already running. Owned by the Update loop until quit.
 type documentServer struct {
 	sync.Mutex
-	server *http.Server
-	base   string
+	server            *http.Server
+	base, addr, token string
 }
 
 var documents documentServer
 
-func (d *documentServer) stop() {
+func (d *documentServer) stop() (string, string) {
 	d.Lock()
 	defer d.Unlock()
 	if d.server != nil {
@@ -95,19 +97,34 @@ func (d *documentServer) stop() {
 		d.server = nil
 		d.base = ""
 	}
+	addr, token := d.addr, d.token
+	d.addr, d.token = "", ""
+	return addr, token
 }
 
-func (d *documentServer) start() (string, error) {
+func (d *documentServer) start(addr, token string) (string, error) {
 	d.Lock()
 	defer d.Unlock()
 	if d.server != nil {
 		return d.base, nil
 	}
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if addr == "" {
+		addr = "127.0.0.1:0"
+		token = webToken()
+	} else {
+		if err := webLoopback(addr); err != nil {
+			return "", err
+		}
+		if _, err := hex.DecodeString(token); err != nil || len(token) != 48 {
+			return "", errors.New("invalid document token")
+		}
+	}
+	ln, err := net.Listen("tcp4", addr)
 	if err != nil {
 		return "", err
 	}
-	gate := &webServer{token: webToken(), addr: ln.Addr().String()}
+	d.addr, d.token = ln.Addr().String(), token
+	gate := &webServer{token: token, addr: d.addr}
 	d.base = gate.link() + "documents/"
 	d.server = &http.Server{
 		Handler:           http.HandlerFunc(gate.documentPage),
@@ -163,19 +180,25 @@ body { max-width: 48rem; margin: auto; padding: 2rem; font: 17px/1.6 system-ui; 
 pre,blockquote { padding: 1rem; background: #8882; overflow: auto; margin-inline: 0 }
 table { border-collapse: collapse; display: block; overflow: auto }
 th,td { border: 1px solid #8888; padding: .4rem .8rem }
-</style></head><body><main>%s</main>
+#status { position: sticky; top: 0; padding: .7rem; background: #ffe498; color: #302000 }
+</style></head><body><aside hidden id="status" role="status">No longer updating. ccs has stopped or lost the connection. Open the document again from ^O.</aside><main>%s</main>
 <script nonce="%s">
 let unavailable = false;
+const notice = document.getElementById('status');
+let lastSuccess = performance.now();
 async function check() {
  try {
   if (!document.hidden) {
-   const response = await fetch('?stamp', {redirect:'error'});
+   const response = await fetch('?stamp', {redirect:'error', signal: AbortSignal.timeout(2500)});
+   if (!response.ok && response.status !== 404) throw Error();
+   lastSuccess = performance.now();
+   notice.hidden = true;
    if (response.status === 404) {
     document.querySelector('main').textContent = 'Document unavailable';
     unavailable = true;
    } else if (response.ok && (unavailable || await response.text() !== '%s')) location.reload();
   }
- } catch {}
+ } catch { notice.hidden = performance.now() - lastSuccess < 5000; }
  setTimeout(check, 1000);
 }
 setTimeout(check, 1000);

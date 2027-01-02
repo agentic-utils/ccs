@@ -30,6 +30,7 @@ func markdown(path string) bool {
 	return ext == ".md" || ext == ".markdown"
 }
 
+const maxDocuments = 50
 const documentLimit = 2 << 20
 
 // Pin each directory before looking up the next component. Only declaration
@@ -144,12 +145,20 @@ func AddDocument(owner ListActor, path, title string) (Document, error) {
 	d := Document{ID: rand.Text(), Owner: owner, Title: title, Path: resolved, Created: time.Now()}
 	x := newIdentities(LoadParents())
 	err = changeDocuments(func(ds []Document) ([]Document, bool, error) {
+		count := 0
 		for i, old := range ds {
-			if old.Path == resolved && x.same(owner, old.Owner) {
+			if !x.same(owner, old.Owner) {
+				continue
+			}
+			if old.Path == resolved {
 				d.ID = old.ID
 				ds = slices.Delete(ds, i, i+1)
 				break
 			}
+			count++
+		}
+		if count >= maxDocuments {
+			return ds, false, errors.New("50 documents per session, drop one with document_drop first")
 		}
 		return append([]Document{d}, ds...), true, nil
 	})
@@ -171,36 +180,61 @@ func DropDocument(owner ListActor, id string) error {
 // CheckDocuments records the first observed absence. Access errors and
 // unsafe replacements disable opening but aren't evidence of deletion.
 func CheckDocuments(now time.Time) ([]Document, error) {
-	if _, err := os.Stat(documentsPath()); errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+	ds, err := readDocuments()
+	if err != nil {
+		return nil, err
 	}
+	// File I/O can stall on a remote volume. Only merge observed changes
+	// under the lock, and only into declarations that still match the scan.
+	changes := map[Document]time.Time{}
 	var out []Document
-	err := changeDocuments(func(ds []Document) ([]Document, bool, error) {
+	for _, old := range ds {
+		d := old
+		f, e := openDocument(d.Path)
+		if e == nil {
+			f.Close()
+		}
+		d.Unavailable = e != nil
+		if errors.Is(e, os.ErrNotExist) {
+			if d.Missing.IsZero() {
+				d.Missing = now
+			}
+			if now.Sub(d.Missing) >= 30*24*time.Hour {
+				changes[old] = d.Missing
+				continue
+			}
+		} else {
+			d.Missing = time.Time{}
+		}
+		if d.Missing != old.Missing {
+			changes[old] = d.Missing
+		}
+		out = append(out, d)
+	}
+	if len(changes) == 0 {
+		return out, nil
+	}
+	return out, mergeDocumentChecks(changes)
+}
+
+// A matching, unchanged missing timestamp means the grace period expired.
+// A concurrent add, drop, rename or recovery takes precedence.
+func mergeDocumentChecks(changes map[Document]time.Time) error {
+	return changeDocuments(func(ds []Document) ([]Document, bool, error) {
+		kept := ds[:0]
 		changed := false
 		for _, d := range ds {
-			f, e := openDocument(d.Path)
-			if e == nil {
-				f.Close()
-			}
-			d.Unavailable = e != nil
-			if errors.Is(e, os.ErrNotExist) {
-				if d.Missing.IsZero() {
-					d.Missing = now
-					changed = true
-				}
-				if now.Sub(d.Missing) >= 30*24*time.Hour {
-					changed = true
+			if missing, ok := changes[d]; ok {
+				changed = true
+				if missing == d.Missing {
 					continue
 				}
-			} else if !d.Missing.IsZero() {
-				d.Missing = time.Time{}
-				changed = true
+				d.Missing = missing
 			}
-			out = append(out, d)
+			kept = append(kept, d)
 		}
-		return out, changed, nil
+		return kept, changed, nil
 	})
-	return out, err
 }
 
 func DocumentsOf(ds []Document, owner ListActor, p ParentsFile) []Document {

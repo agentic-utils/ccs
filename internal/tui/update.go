@@ -242,8 +242,10 @@ type uiState struct {
 	Reviews map[string][]reviewDraft `json:"reviews,omitempty"`
 	// WebAddr and WebToken are the web UI's address and secret, so an open
 	// page reconnects to the new ccs (^T B).
-	WebAddr  string `json:"web_addr,omitempty"`
-	WebToken string `json:"web_token,omitempty"`
+	WebAddr       string `json:"web_addr,omitempty"`
+	WebToken      string `json:"web_token,omitempty"`
+	DocumentAddr  string `json:"document_addr,omitempty"`
+	DocumentToken string `json:"document_token,omitempty"`
 	// Away: a while-you-were-away summary still unread (awayUnread).
 	Away string `json:"away,omitempty"`
 }

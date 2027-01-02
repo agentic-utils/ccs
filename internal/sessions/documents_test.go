@@ -1,8 +1,10 @@
 package sessions
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -121,5 +123,47 @@ func TestDocumentLifetime(t *testing.T) {
 	check(32)
 	if len(check(61)) != 1 || len(check(62)) != 0 {
 		t.Fatal("wrong retention")
+	}
+}
+
+func TestDocumentCapAndStaleChecks(t *testing.T) {
+	dir, a := documentFixture(t)
+	var first Document
+	for i := 0; i <= 50; i++ {
+		path := filepath.Join(dir, fmt.Sprintf("plan%d.md", i))
+		if err := os.WriteFile(path, []byte("plan"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		d, err := AddDocument(a, path, "Plan")
+		if i == 50 {
+			if err == nil || !strings.Contains(err.Error(), "drop") {
+				t.Fatal(err)
+			}
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			first = d
+		}
+	}
+	ds, err := readDocuments()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := map[Document]time.Time{ds[0]: time.Now(), ds[49]: time.Now()}
+	if _, err = AddDocument(a, first.Path, "Replacement"); err != nil {
+		t.Fatal(err)
+	}
+	if err = DropDocument(a, ds[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = mergeDocumentChecks(stale); err != nil {
+		t.Fatal(err)
+	}
+	ds, err = readDocuments()
+	if err != nil || len(ds) != 49 || ds[0].Title != "Replacement" || !ds[0].Missing.IsZero() {
+		t.Fatal("stale scan overwrote newer changes", err)
 	}
 }

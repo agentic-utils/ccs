@@ -2086,7 +2086,7 @@ func (m model) linksMouse(msg tea.MouseMsg) model {
 		// was already highlighted while the filter still had focus.
 		m.linksNavigating = true
 		if m.linksTab == tabDocuments {
-			m.openDocumentRow(d, stats.Mouse)
+			m.documentPending = m.openDocumentRow(d, stats.Mouse)
 			return m
 		}
 		if l.full[d] != nil && l.start+r-l.first[d] == l.linkLine[d] {

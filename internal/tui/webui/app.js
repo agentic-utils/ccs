@@ -438,6 +438,16 @@
         d.className = "row" + (r.sel ? " sel" : "");
         d.dataset.id = r.id;
         d.innerHTML = r.lines.join("\n");
+        if (r.aside) {
+          const action = document.createElement("button");
+          action.textContent = r.aside + " · ^X P";
+          action.onclick = e => {
+            e.stopPropagation();
+            if (d.isConnected && !prefix && modal.hidden) press(["ctrl+x", "p"]);
+          };
+          action.ondblclick = e => e.stopPropagation();
+          d.append(document.createElement("br"), action);
+        }
         if (r.pin) { d.dataset.own = d.innerHTML; d.dataset.pin = r.pin[0] + "\n" + r.pin[1]; }
       } else {
         d.className = "hdr" + (r.fold ? " fold" : "");
@@ -504,7 +514,13 @@
     // The box is back for the same session it had the keys in: give them
     // back, as ccs gives its own box the keys after a question is answered.
     if (s.box && boxBack && !popup && !openingTabs) { boxBack = false; box.focus(); }
-    renderKeys(s.keys || []);
+    const actions = [...(s.keys || [])];
+    if (!form.hidden && modal.hidden) {
+      for (const [key, what, name] of [["^K", "cut to end", "ctrl+k"], ["^U", "cut to start", "ctrl+u"], ["^W", "cut word", "ctrl+w"], ["Alt+Y", "put back the last cut", "alt+y"]]) {
+        actions.push({key, what, edit:name});
+      }
+    }
+    renderKeys(actions);
     chord = /\^([XT])<\/span> <span[^>]*>(session|view, tools):/.exec(s.top?.[0] || "")?.[1];
   }
 
@@ -519,8 +535,16 @@
       b.type = "button";
       const kb = document.createElement("b"); kb.textContent = k.key;
       b.append(kb, " " + k.what);
-      if (k.press && k.press.length) b.addEventListener("click", () => press(k.press));
-      else { b.disabled = true; b.title = "type it: this key takes text or has several forms"; }
+      if (k.edit) b.addEventListener("click", () => editBox(k.edit));
+      else if (k.press && k.press.length) b.addEventListener("click", () => {
+        if (k.press.length === 1 && scrollKey(k.press[0])) return;
+        if (k.press[0] === "enter" && boxKeys && !form.hidden && modal.hidden) {
+          box.dispatchEvent(new KeyboardEvent("keydown", {key:"Enter", cancelable:true}));
+          return;
+        }
+        press(k.press);
+      });
+      else { b.disabled = true; b.title = "Use native input or the terminal for this action"; }
       out.push(b);
     }
     keys.replaceChildren(...out);
@@ -544,6 +568,18 @@
       render(s);
     };
     es.onerror = () => { conn.textContent = "reconnecting… (ccs restarting or stopped)"; conn.className = "down"; };
+  }
+
+  function scrollKey(k) {
+    if ((k === "shift+down" || k === "shift+up") && modal.hidden && sections.hidden) { // the page's own scroll, not ccs's
+      if (k === "shift+down") toEnd(); else toStart();
+      return true;
+    }
+    if ((k === "pgup" || k === "pgdown") && modal.hidden && sections.hidden && !chord && !promptPg) {
+      body.scrollBy(0, (k === "pgup" ? -1 : 1) * body.clientHeight * .9);
+      return true;
+    }
+    return false;
   }
 
   // A key as bubbletea names it.
@@ -599,18 +635,15 @@
     if (waiting || openingTabs) { e.preventDefault(); return; }
     const k = keyName(e);
     if (!k) return;
+    if (k === "ctrl+c" && (prefix || chord)) {
+      press(["esc"]);
+      chord = false;
+    }
     if (k === "ctrl+c" && !getSelection().isCollapsed) return;
     if (k === "ctrl+c") { showErr("Ctrl+C would quit ccs: it isn't sent from here"); e.preventDefault(); return; }
     if (k === "esc" && modal.hidden) boxBack = false; // leaving for the list: the box stays left
     e.preventDefault();
-    if ((k === "shift+down" || k === "shift+up") && modal.hidden && sections.hidden) { // the page's own scroll, not ccs's
-      if (k === "shift+down") toEnd(); else toStart();
-      return;
-    }
-    if ((k === "pgup" || k === "pgdown") && modal.hidden && sections.hidden && !chord && !promptPg) {
-      body.scrollBy(0, (k === "pgup" ? -1 : 1) * body.clientHeight * .9);
-      return;
-    }
+    if (scrollKey(k)) return;
     // Text for ccs's box (it has the keys, as after selecting a live
     // session) goes in the page's box, the only one drawn. ? on an empty box
     // is still help, as in ccs.
@@ -652,12 +685,40 @@
     failedSends.set(row, {id, label, text});
     $("failedSends").appendChild(row);
   }
+  // Keep cuts in this page, outside the system clipboard. Use textarea
+  // offsets throughout so a non-BMP character stays whole.
+  let cutText = "";
+  function editBox(k) {
+    if (recovering || openingTabs || form.hidden || !modal.hidden) return;
+    let lo = box.selectionStart, hi = box.selectionEnd, text = "";
+    if (k === "alt+y") {
+      if (!cutText) return;
+      text = cutText;
+    } else {
+      if (lo === hi) {
+        if (k === "ctrl+k") hi = box.value.length;
+        else if (k === "ctrl+u") lo = 0;
+        else lo = box.value.slice(0, lo).replace(/\S+\s*$|^\s+$/u, "").length;
+      }
+      if (lo === hi) return;
+      cutText = box.value.slice(lo, hi);
+    }
+    box.setRangeText(text, lo, hi, "end");
+    box.dispatchEvent(new Event("input"));
+    box.focus();
+  }
+
   // The message box: Enter sends through ccs's own box (a message, !cmd or
   // /cmd as there); Esc leaves it, and ccs's chords and Tab still work.
   box.addEventListener("keydown", (e) => {
     if (recovering || openingTabs || !modal.hidden) { e.preventDefault(); return; }
     const k = keyName(e);
-    if (chord && k) { e.preventDefault(); press([k], syncDraft()); chord = false; return; }
+    if (chord && k) { e.preventDefault(); press([k === "ctrl+c" ? "esc" : k], syncDraft()); chord = false; return; }
+    if (["ctrl+k", "ctrl+u", "ctrl+w", "alt+backspace", "alt+y"].includes(k)) {
+      e.preventDefault();
+      editBox(k);
+      return;
+    }
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       if (waiting) { lines(bottom, ["Answer the question first · esc to show it"]); return; }

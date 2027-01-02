@@ -113,8 +113,9 @@ func (s *server) needs(k *serveLook) []Need {
 		names[id] = l.Stat.Name
 	}
 	running := github.RunningIn(names)
+	asides := github.LoadAsides()
 	for i, pr := range k.board.PRs {
-		if repeats[i] {
+		if asides[pr.PR].Set != 0 || repeats[i] {
 			continue
 		}
 		if x, ok := NeedPR(pr, pr.Info, running); ok {

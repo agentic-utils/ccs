@@ -539,6 +539,11 @@ func (m *model) applyPRPage(msg prPageMsg) tea.Cmd {
 	}
 	if msg.page.URL == msg.url {
 		st.page = msg.page
+		if msg.err == nil {
+			if marks, err := github.ObserveAsidePage(msg.page, m.asides[msg.url]); err == nil && marks != nil {
+				m.asides = marks
+			}
+		}
 	}
 	fs := m.prFiles[msg.url]
 	if fs != nil && (!fs.at.IsZero() || fs.err != "") && fs.head != m.pageHead(msg.url) {
@@ -651,6 +656,10 @@ func (m model) prScreenKey(k string, msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, m.prUndo()
 	}
 	if letter, ok := strings.CutPrefix(k, "^x "); ok {
+		if letter == "p" {
+			m.toggleAside()
+			return m, nil
+		}
 		if letter == " " && !m.needsSession() { // from the filter box too, where space is typed
 			m.markPR()
 			return m, nil
@@ -1070,6 +1079,9 @@ func (m model) boardChordRows() []string {
 	sc.pane = false
 	m.prScr = &sc
 	keys := strings.TrimSpace(ansi.Strip(m.markHints()) + "  " + ansi.Strip(m.prActHints(m.prRow())))
+	if label := m.asideLabel(); label != "" {
+		keys += "  P " + label
+	}
 	return wrapIndent("^X ", "\033[90m", keys, m.width)
 }
 
@@ -1849,6 +1861,9 @@ func (m model) prScreenShortcuts() [][2]string {
 		markAll += fmt.Sprintf(" (%d hidden)", hidden)
 	}
 	add("^X A", markAll)
+	if label := m.asideLabel(); label != "" {
+		add("^X P", label+" · "+github.PRName(m.prRow())+" only (^Z undoes it)")
+	}
 	u := m.prRow()
 	merge, draft, closing := prKeys(m.prs[u])
 	pr := github.PRName(u) // the palette lists these over the row they act on

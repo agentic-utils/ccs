@@ -235,3 +235,12 @@ Saving a review draft again keeps the commit it was first written against. Switc
 
 - Scrollbars, popups drawn over a screen, and the mouse follow [tui-core.md](tui-core.md).
 - The ^O screen's list tabs are in [lists.md](lists.md), and how a PR's status is decided in [github.md](github.md).
+
+### Putting a PR aside
+
+`aside.go` handles ^X P in ^Y and ^G. The target includes the mark identity
+so a refresh between keys cannot turn a put-aside into a restore. Batch
+merge marks are independent. ^Z uses the normal undo history. The TUI reads
+the shared marks on startup and on the live tick, off the drawing path.
+`needsRows`, `needsPRs` and the phone’s needs list omit marked PRs.
+The all-PR list still groups them by their original status.

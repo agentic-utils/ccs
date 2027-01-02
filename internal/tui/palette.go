@@ -192,6 +192,9 @@ func (m model) paletteRows() []paletteRow {
 		action := r.key
 		if prScreen {
 			switch {
+			case r.key == "^X P" && m.asideLabel() != "":
+				n.name, n.words = m.asideLabel(), "put aside bring back hide restore needs you"
+				action = "pr " + r.key
 			case strings.HasPrefix(r.key, "^X "):
 				n = paletteNames["^O "+r.key]
 				action = "pr " + r.key

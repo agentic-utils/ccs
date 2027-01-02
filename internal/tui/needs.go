@@ -163,6 +163,9 @@ func (m *model) needsRows() []needsRow {
 			continue
 		}
 		p := m.prs[pr.PR]
+		if m.asides[pr.PR].Set != 0 {
+			continue
+		}
 		if n, ok := mcp.NeedPR(pr, p, m.sessionRuns); ok {
 			r := needsRow{Need: n}
 			r.opened, _ = time.Parse(time.RFC3339, pr.CreatedAt)
@@ -378,6 +381,9 @@ func (m *model) syncSession() {
 // being read or reviewed, its question or action, a chord, or a popup or
 // prompt over the screen. A PR you acted on here, or that has ended, goes.
 func (m model) needsHold(r needsRow) bool {
+	if r.URL != "" && m.asides[r.URL].Set != 0 {
+		return false
+	}
 	if m.chording() || m.popChord || m.prompting() || m.popupOpen() {
 		return true
 	}

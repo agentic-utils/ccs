@@ -179,3 +179,20 @@ read_before: changing the PR watcher, its events, streams, nudges or launchd age
 Before reserving a PR nudge to Claude, `NudgeTick` checks the last MiB of the
 session transcript for a usage pause. A skipped nudge remains eligible on
 the next pass. A missing transcript leaves ordinary delivery unchanged.
+
+### PRs put aside
+
+`internal/github/aside.go` keeps `pr-aside.json` beside settings. Each mark
+records its identity, head, readiness and latest other human activity.
+`state.UpdateRecord` locks read, comparison and replacement together.
+A complete PR page or full watcher pass can establish missing data. A
+later human comment, inline reply or review, a different head, or a switch
+to ready removes the mark. A confirmed close or merge forgets it.
+A partial pass, failed read or truncated activity list cannot wake it.
+
+Only marked PRs use the expanded thread query on a full pass. It reads
+author type, login and original timestamps. When checks fail, the combined
+query also supplies the reviews usually read over REST. The normal decision
+about whether threads count towards readiness stays in force. The mark
+changes no status, event or nudge rule. The lean and heavy batch queries
+are unchanged.

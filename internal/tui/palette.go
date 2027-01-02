@@ -118,44 +118,18 @@ type paletteRow struct {
 	seq         []tea.KeyMsg
 }
 
-// paletteSeq turns a key label from shortcuts into the key presses that run
-// it, or nil when it isn't one action a replay can run (moving around,
-// typing, a menu's keys, and ?, which after a search's text types a ?).
-// A chord's letter may carry an alternative after a slash (^X D/esc),
-// which is dropped.
+// Replay named actions and explicit screen chords. Plain letters would type into a filter.
 func paletteSeq(label string) []tea.KeyMsg {
-	named := map[string]tea.KeyMsg{
-		"^X":       {Type: tea.KeyCtrlX},
-		"^T":       {Type: tea.KeyCtrlT},
-		"^C":       {Type: tea.KeyCtrlC},
-		"^R":       {Type: tea.KeyCtrlR},
-		"^L":       {Type: tea.KeyCtrlL},
-		"^O":       {Type: tea.KeyCtrlO},
-		"^G":       {Type: tea.KeyCtrlG},
-		"^Y":       {Type: tea.KeyCtrlY},
-		"^F":       {Type: tea.KeyCtrlF},
-		"^S":       {Type: tea.KeyCtrlS},
-		"ctrl+b":   {Type: tea.KeyCtrlB},
-		"^Z":       {Type: tea.KeyCtrlZ},
-		"Alt+←":    {Type: tea.KeyLeft, Alt: true},
-		"Alt+→":    {Type: tea.KeyRight, Alt: true},
-		keyTab:     {Type: tea.KeyTab},
-		keyBackTab: {Type: tea.KeyShiftTab},
+	if _, ok := paletteNames[label]; !ok && !strings.HasPrefix(label, "^X ") && !strings.HasPrefix(label, "^T ") {
+		return nil
 	}
 	var seq []tea.KeyMsg
-	for i, tok := range strings.Fields(label) {
-		if before, _, ok := strings.Cut(tok, "/"); ok && i > 0 && before != "" {
-			tok = before
-		}
-		if km, ok := named[tok]; ok {
-			seq = append(seq, km)
-			continue
-		}
-		r := []rune(tok)
-		if i == 0 || len(r) != 1 || r[0] < 'A' || r[0] > 'Z' {
+	for _, name := range actionKeys[label] {
+		km, err := parseKeyName(name)
+		if err != nil {
 			return nil
 		}
-		seq = append(seq, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r[0] + 'a' - 'A'}})
+		seq = append(seq, km)
 	}
 	return seq
 }

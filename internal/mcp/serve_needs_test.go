@@ -236,3 +236,24 @@ func TestPhoneAnswerNeverHidesAnotherQuestion(t *testing.T) {
 	now = now.Add(time.Minute)
 	check(true)
 }
+
+func TestAsideServeNeeds(t *testing.T) {
+	s := needsServer(t, true)
+	old := state.SettingsPath
+	state.SettingsPath = filepath.Join(t.TempDir(), "settings.json")
+	t.Cleanup(func() { state.SettingsPath = old })
+	if _, err := github.ChangeAside(needsGH+"4", 0, github.Aside{Set: 1}); err != nil {
+		t.Fatal(err)
+	}
+	k, err := s.look(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen []string
+	for _, n := range k.needs {
+		seen = append(seen, n.Key())
+	}
+	if slices.Contains(seen, needsGH+"4") || !slices.Contains(seen, needsGH+"1") || !slices.Contains(seen, "tab") {
+		t.Fatal(seen)
+	}
+}

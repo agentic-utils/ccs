@@ -212,12 +212,16 @@ func (m model) boardLines(r github.PRRow, section string, now time.Time, width i
 	}
 	rest := strings.Join(parts, " · ")
 	mark, name, title := "\033["+colour+"m"+glyph+"\033[39m ", github.PRName(r.PR), github.ShortTitle(p)
-	first := mark + cmpOr(title, name)
-	// Put the label on the wrapping line so a narrow list never loses
-	// the commit qualifier to a truncated status or owner.
+	// Both labels belong on the wrapping title line so neither is cut
+	// off by a long owner or status.
+	first := cmpOr(title, name)
 	if approval := approvalLabel(p); approval != "" {
-		first = mark + approval + " · " + cmpOr(title, name)
+		first = approval + " · " + first
 	}
+	if !m.sessionScreen() && m.asides[r.PR].Set != 0 {
+		first = "put aside · " + first
+	}
+	first = mark + first
 	age := strings.TrimSuffix(transcript.FormatAgo(r.CreatedAt, now), " ago")
 	if age == "" {
 		return first, github.StackedPR(mark, name, title, rest, width)[1] + "\033[0m"

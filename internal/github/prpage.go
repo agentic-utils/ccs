@@ -111,6 +111,9 @@ func (t PRThread) At() string {
 // head Head. More* count what wasn't read (past prPageMax), all of it older;
 // Newest says so, since an older ccs saved the oldest instead.
 type PRPage struct {
+	Human      int64 `json:",omitempty"`
+	HumanKnown bool  `json:",omitempty"`
+
 	AuthorName        string
 	Approvals         []PageApproval
 	OpinionsRead      bool
@@ -176,11 +179,11 @@ func FetchPRPage(u, updatedAt string, force bool) (PRPage, error) {
 
 // prPageQuery reads a PR's description and conversation in one query, the
 // newest of each list: the screen shows those first.
-const prPageQuery = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){` +
+const prPageQuery = `query($owner:String!,$name:String!,$number:Int!){viewer{login} repository(owner:$owner,name:$name){pullRequest(number:$number){` +
 	`body updatedAt headRefOid baseRefName baseRef{target{... on Commit{history(first:50){nodes{oid}}}}} author{login ... on User{name}} latestOpinionatedReviews(first:100){totalCount nodes{author{login __typename} state commit{oid}}} commits(last:50){nodes{commit{oid parents(first:2){totalCount nodes{oid}}}}} ` +
-	`comments(last:100){totalCount nodes{author{login} body createdAt}} ` +
-	`reviews(last:100){totalCount nodes{author{login} state body submittedAt}} ` +
-	`reviewThreads(last:100){totalCount nodes{id viewerCanReply viewerCanResolve viewerCanUnresolve isResolved isOutdated path line startLine originalLine originalStartLine diffSide subjectType first:comments(first:1){nodes{diffHunk}} comments(last:50){totalCount nodes{author{login} body createdAt}}}}` +
+	`comments(last:100){totalCount nodes{author{login __typename} body createdAt}} ` +
+	`reviews(last:100){totalCount nodes{author{login __typename} state body submittedAt}} ` +
+	`reviewThreads(last:100){totalCount nodes{id viewerCanReply viewerCanResolve viewerCanUnresolve isResolved isOutdated path line startLine originalLine originalStartLine diffSide subjectType first:comments(first:1){nodes{diffHunk}} comments(last:50){totalCount nodes{author{login __typename} body createdAt}}}}` +
 	`}}}`
 
 type pageAuthor struct {
@@ -217,7 +220,13 @@ func queryPRPage(u string) (PRPage, error) {
 	if err != nil {
 		return PRPage{}, err
 	}
-	return parsePRPage(u, out, time.Now())
+	p, err := parsePRPage(u, out, time.Now())
+	if err == nil && !p.Incomplete {
+		a := activityRead{complete: true}
+		a.observe(out, p.Head, nil)
+		p.Human, p.HumanKnown = a.latest, a.complete
+	}
+	return p, err
 }
 
 // parsePRPage reads the query's answer into a page, cleaned.

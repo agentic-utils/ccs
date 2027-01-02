@@ -26,7 +26,18 @@ func TestMessageStatus(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	preview := func(want string) {
+		t.Helper()
+		if got := SentLabels(a.ID)[m.ID]; got != want {
+			t.Fatalf("preview got %q, want %q", got, want)
+		}
+	}
+	expired := m
+	expired.At = now.Add(-msgKeep)
+	save(expired)
+	preview("")
 	save(m)
+	preview("queued " + now.Format("15:04"))
 	check := func() string {
 		t.Helper()
 		got, err := call(t, "message_status", map[string]any{"message_ids": []string{m.ID, "missing"}})
@@ -42,8 +53,13 @@ func TestMessageStatus(t *testing.T) {
 		t.Fatal(got)
 	}
 	m.QueueArrived = now.Add(time.Second)
+	save(m)
+	preview("✓ arrived " + m.QueueArrived.Format("15:04"))
 	m.Read = now.Add(2 * time.Second)
+	save(m)
+	preview("read " + m.Read.Format("15:04"))
 	save(m, storedMsg{From: b, To: a, ReplyTo: m.ID, ID: "m-aaaaaaaaaa", At: now.Add(3 * time.Second)})
+	preview("answered " + now.Add(3*time.Second).Format("15:04"))
 	got := check()
 	for _, want := range []string{"inbox", "arrived", "read_messages", "answered m-aaaaaaaaaa"} {
 		if !strings.Contains(got, want) {

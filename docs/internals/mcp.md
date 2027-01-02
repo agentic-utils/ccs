@@ -62,6 +62,7 @@ read_before: changing internal/mcp/, an MCP tool, ccs sessions or send_message
   - `message_status.go` reads the atomic inbox snapshot and up to 512 KiB from the end of each recipient transcript. A missing arrival can mean the evidence fell outside that window.
   - A transport timestamp is unknown on older messages. Only `read_messages` sets the read time. A reply must link back by ID and reverse the two parties.
 - The sender preview pairs each MCP call with its tool result by call ID (`internal/transcript/sent.go`). The live worker prepares status labels for the selected session. The terminal and local browser preview share them through `PeerNotes`.
+  - Show only the furthest step with local hours and minutes. Missing or expired records leave the recipient name alone. The tool retains the full history.
 - `internal/mcp/inbox_receipts.go` records the arrival time of each exact Codex queue input before a close check releases it. A transcript change keeps that evidence. Reading the inbox is separate. An arrived message appears in history and by ID, even if the original send timed out.
 - `internal/mcp/pr_notice.go` keeps one inbox entry for a PR subscription event while the message is retained. A retry checks the event digest, recipient and exact text. An accepted queue command, matched arrival or explicit read retires the event. Otherwise another attempt can still arrive alongside the first.
 - `read_messages` returns the caller's messages not pushed and not returned before, marking them read

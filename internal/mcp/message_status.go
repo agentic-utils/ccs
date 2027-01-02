@@ -100,7 +100,7 @@ func messageStatus(ids []string) (string, error) {
 			child = r.ParentID
 		}
 		return false
-	}, time.RFC3339Nano)
+	}, false)
 	var lines []string
 	for _, id := range ids {
 		label := labels[id]
@@ -118,10 +118,10 @@ func SentLabels(sender string) map[string]string {
 	if sender == "" {
 		return nil
 	}
-	return statusInbox().statusLabels(func(m storedMsg) bool { return m.From.ID == sender }, "15:04:05")
+	return statusInbox().statusLabels(func(m storedMsg) bool { return m.From.ID == sender }, true)
 }
 
-func (s msgStore) statusLabels(include func(storedMsg) bool, layout string) map[string]string {
+func (s msgStore) statusLabels(include func(storedMsg) bool, preview bool) map[string]string {
 	now := time.Now()
 	replies := map[string][]storedMsg{}
 	for _, r := range s.Messages {
@@ -137,16 +137,24 @@ func (s msgStore) statusLabels(include func(storedMsg) bool, layout string) map[
 			continue
 		}
 		var steps []string
-		add := func(name string, t time.Time) {
+		add := func(name, short string, t time.Time) {
+			// Steps are visited in evidence order, even when timestamps overlap.
+			if preview {
+				labels[m.ID] = short
+				if !t.IsZero() {
+					labels[m.ID] += " " + t.Local().Format("15:04")
+				}
+				return
+			}
 			stamp := "time unknown"
 			if !t.IsZero() {
-				stamp = t.Local().Format(layout)
+				stamp = t.Local().Format(time.RFC3339Nano)
 			}
 			steps = append(steps, name+" "+stamp)
 		}
-		add("inbox", m.At)
+		add("inbox", "queued", m.At)
 		if m.Pushed != "" {
-			add(m.Pushed, m.PushedAt)
+			add(m.Pushed, "queued", m.PushedAt)
 		}
 		at := m.QueueArrived
 		if at.IsZero() && (m.queuedInput() || m.Pushed == "socket") {
@@ -158,18 +166,20 @@ func (s msgStore) statusLabels(include func(storedMsg) bool, layout string) map[
 			at = m.arrivalIn(b[m.ID])
 		}
 		if !at.IsZero() {
-			add("✓ arrived", at)
+			add("✓ arrived", "✓ arrived", at)
 		}
 		if !m.Read.IsZero() {
-			add("read_messages", m.Read)
+			add("read_messages", "read", m.Read)
 		}
 		for _, r := range replies[m.ID] {
 			if r.From.same(m.To) && r.To.same(m.From) && !r.At.Before(m.At) {
-				add("answered "+r.ID, r.At)
+				add("answered "+r.ID, "answered", r.At)
 				break
 			}
 		}
-		labels[m.ID] = transcript.CleanText(strings.Join(steps, " · "))
+		if !preview {
+			labels[m.ID] = transcript.CleanText(strings.Join(steps, " · "))
+		}
 	}
 	return labels
 }

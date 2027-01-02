@@ -136,7 +136,7 @@
   }
   // The page's width in cells, so ccs draws at it rather than at its
   // terminal's: across the conversation pane (cols), which it wraps to, and
-  // across the whole page (tcols), for the title and search rows.
+  // across the whole page (tcols), for the shared top line.
   // fitList sizes the list column to a whole number of cells, as near its
   // stylesheet width (400px, or 46vw on a narrow page) as fits, and returns
   // that number: ccs draws every list row exactly that wide, so rows and the
@@ -182,7 +182,7 @@
     return { line: Math.floor(y / lh), col: Math.floor(x / cellW()) };
   }
   let tabs = [];
-  let acct = null; // the account email's columns on the search row
+
 
   function lines(el, ls) {
     const html = (ls || []).join("\n");
@@ -429,7 +429,7 @@
     tabs = s.tabs || [];
     modal.classList.toggle("sessionTabs", tabs.length > 0 && !s.screen);
     lines(top, s.top);
-    acct = s.acct || null;
+
     // The list: one element per item, including all its title and detail lines.
     const frag = document.createDocumentFragment();
     for (const r of s.rows || []) {
@@ -978,7 +978,6 @@
     if (e.target.closest("a") || !modal.hidden || getSelection().toString()) return;
     if (cellAt(head, e).line === 0) press(["ctrl+x", "f"]);
   });
-  // The account email in the search row opens the account switcher (^T U).
   function pickTab(e) {
     if (!tabs.length || e.target.closest("a") || getSelection().toString()) return;
     const {line, col} = cellAt(e.currentTarget, e);
@@ -988,9 +987,20 @@
   modal.addEventListener("click", pickTab);
   top.addEventListener("click", (e) => {
     if (modal.hidden && tabs.length) return pickTab(e);
-    if (!acct || e.target.closest("a") || !modal.hidden) return;
-    const c = cellAt(top, e);
-    if (c.line === 1 && c.col >= acct[0] && c.col < acct[1]) press(["ctrl+t", "u"]);
+    if (!modal.hidden || e.target.closest("a") || getSelection().toString()) return;
+    const {line, col} = cellAt(top, e);
+    if (line !== 0) return;
+    const title = top.textContent.split("\n")[0];
+    if (!sections.hidden) return;
+    let key = "esc";
+    if (title.trimStart().startsWith("ccs · ")) {
+      if (title.endsWith("? help") && col >= title.length - 6 && col < title.length) key = "?";
+      const count = /\^Y (?:\d+ (?:waiting|asked|stuck|PRs?)(?:, )?)+/.exec(title);
+      if (count && col >= count.index && col < count.index + count[0].length) key = "ctrl+y";
+    }
+    body.focus();
+    const seen = focus;
+    Promise.resolve(syncDraft()).then(() => post("/key?" + sizes(), {keys:[key], focus:seen, after:"top", reader})).catch(showErr);
   });
   $("keysbtn").addEventListener("click", () => { keys.hidden = !keys.hidden; connect(); });
   let resized = 0;

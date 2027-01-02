@@ -166,8 +166,8 @@ func (m model) resizeKey(msg tea.KeyMsg) (model, bool) {
 	return m, true
 }
 
-// resizeHint is the resize mode's hint rows, in place of the title and
-// search rows, as a chord's are, cut to width.
+// resizeHint uses the title alone when both the width and keys fit.
+// Otherwise the keys overlay the rule.
 func (m model) resizeHint(width int) []string {
 	where := strconv.Itoa(m.shownListWidth()) + " columns"
 	if m.sidebarOffset == 0 {
@@ -178,6 +178,9 @@ func (m model) resizeHint(width int) []string {
 	rows := []string{
 		"  \033[1;36m^T C\033[0m \033[90mlist width: " + where + "\033[0m",
 		"  " + hints("←→", "a column", "shift+←→", strconv.Itoa(sidebarBigStep)+" columns", "0", "default", keyEnter+"/"+keyEsc, "done"),
+	}
+	if line := rows[0] + rows[1]; ansi.StringWidth(line) <= width {
+		return []string{line}
 	}
 	for i := range rows {
 		rows[i] = ansi.Truncate(rows[i], width, "…")

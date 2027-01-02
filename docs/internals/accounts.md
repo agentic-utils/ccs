@@ -1,6 +1,6 @@
 ---
 title: Accounts, cswap and the allowance
-read_before: changing which account a session runs on, --account, or the search row's account
+read_before: changing which account a session runs on, --account, or the Claude login
 ---
 
 # Accounts, cswap and the allowance
@@ -36,17 +36,17 @@ read_before: changing which account a session runs on, --account, or the search 
 
 ## account.go
 
-- `account.go` - the search row's account and allowance, keychain, cswap account switcher
+- `account.go` - the Claude login and allowance, keychain, cswap account switcher
 
-## The search row's account
+## Session usage
 
-- Only the Claude gauge shows `email [organisation]` from `allowanceLogin.label`. One email can belong to several organisations, each with its own allowance. Only the visible identity opens cswap in the terminal and browser.
-- The selected agent comes first. As space shrinks, hide the identity before reset times, window labels and other agents’ percentages.
+- `sessionUsage` compares the known account and organisation from `sessions.ClaudeOwner` with the key captured alongside the allowance. A changed or unknown owner gets no figures.
+- Expanded details show current windows with reset times. Codex shares `codexReading` with the launcher and usage report. Gemini has no reading.
 - the allowance is fetched at startup and each minute.
 
 ## The allowance
 
-- `fetchAllowance()` / `keychainRead` - the search row's allowance: Claude Code's OAuth token read-only (`/usr/bin/security find-generic-password` for `keychainService()`, which hashes CLAUDE_CONFIG_DIR like Claude Code, else `.credentials.json`), then GET `api/oauth/usage` (`limits`: `session`, `weekly_all`).
+- `fetchAllowance()` / `keychainRead` - the Claude allowance: Claude Code's OAuth token read-only (`/usr/bin/security find-generic-password` for `keychainService()`, which hashes CLAUDE_CONFIG_DIR like Claude Code, else `.credentials.json`), then GET `api/oauth/usage` (`limits`: `session`, `weekly_all`).
 - The header and ^T E only reuse readings for the same login and organisation. If the identity changes during a fetch, ccs discards the reply. The phone setup form gets the bare email. Stable readings with an account key feed the [usage forecast](usage.md).
 - An expired/missing token or a 401 shows "open claude to refresh the allowance"
 - ccs never refreshes or writes the credential.
@@ -56,7 +56,7 @@ read_before: changing which account a session runs on, --account, or the search 
 
 - The account picker shows the current Codex login and plan through the session preview’s existing account lookup. It does not use a historical thread’s plan. Switching accounts with cswap applies only to Claude.
 
-- `acctKey()` / `acctPopup()` / `cswapActionCmd()` - account switcher (Ctrl+X U, or click the account email in the search row via `accountSpan()`), backed by the cswap CLI (`cswapPath`, absent means Ctrl+X U just says to install it): rows from `cswap list --json` (active marked, 5h/7d from `usage` else `lastGoodUsage`, `re-login` when `relogin_required`, as claude-dashboard).
+- `acctKey()` / `acctPopup()` / `cswapActionCmd()` - account switcher (Ctrl+T U), backed by the cswap CLI (`cswapPath`, absent means Ctrl+X U just says to install it): rows from `cswap list --json` (active marked, 5h/7d from `usage` else `lastGoodUsage`, `re-login` when `relogin_required`, as claude-dashboard).
 - Digits or ↑↓ Enter run `cswap switch <n>`, `+` runs `cswap add`, both detached with a deadline, one at a time
 - the popup owns the keyboard and is overlaid last in `View`.
 - After a change the list and the allowance/account are re-read (an in-flight allowance fetch is marked `allowanceStale` and repeated).

@@ -16,7 +16,7 @@ read_before: changing Settings → Live session beside list, realpane.go or borr
 - A session it can't show says why, and what would show it, under its summary line (`noPaneWhy`, in `previewHeader`). While one is shown the title row's first hint is Enter's.
 - ccs's pane then draws only the list (`listOnly`: `listLayout` from row 0, no title, search or rule rows, `sidebarWidth` the whole pane, no preview, `chatRows` 0, no held keys; a pending chord's hint is drawn whole in the band, never over the list)
 - `drawBorrowHeader` writes, each only when changed, the band (see 1) and `previewHeader` without its trailing blank line at the header pane's width (`paneCols`) straight to their ttys (`Borrower.Draw(sessions.Band|sessions.Header, lines)`), resizing each to fit (`Borrower.SetRows`)
-  - (1) `borrowBandLines`: `topRows`, the title and search rows and any note or prompt, at the band's width
+  - (1) `borrowBandLines`: `topRows`, the shared top line and any note or prompt, at the band's width
     - while chording the whole `chordHint` wrapped to that width, the band growing for it
 - tmux's borders are the rules.
 - Enter on it (`paneShown`) selects its pane, so keys go to Claude Code

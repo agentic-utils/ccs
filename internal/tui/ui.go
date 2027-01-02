@@ -175,7 +175,6 @@ type model struct {
 	preview         *previewCache                 // memoised preview lines for the selected conversation
 	peerNotes       *peerLabelCache               // memoised peerLabels for the selected conversation
 	kidPRs          *childPRCache                 // memoised childPRs for the selected conversation
-	openPR          *openPRCache                  // whether any session has an open PR, for the header (anyOpenPR)
 	hits            *hitCounter                   // memoised per-query hit counts, keyed by SessionID
 	searchPending   bool                          // an edit is waiting for the scan to finish or the first matches to arrive
 	lastFilterQuery string                        // query the current m.filtered was built from
@@ -340,10 +339,9 @@ type model struct {
 	offered           string // tag the offer popup last opened for, so a check opens it once
 	restart           string // after an upgrade: binary to exec once the TUI exits
 
-	// The search row's account and allowance.
+	// Claude account and allowance.
 	readings         agentReadings
 	geminiLogin      string
-	installedAgents  []launchAgent
 	acctReadOnly     bool
 	allowance        []allowanceLimit
 	allowanceErr     error
@@ -517,12 +515,12 @@ type model struct {
 	paletteTop    int             // the first of paletteShown in view
 	paletteRecent []string        // keys of actions run from it, newest first, listed first (memory only)
 
-	accts       []cswapAccount
-	acctCursor  int
-	acctBusy    bool       // a cswap command is running
-	acctMsg     string     // outcome of the last list/switch/add, shown in the popup
-	acctMissed  string     // action failed after the popup closed, keep until the next dismissal
-	acctPending bool       // opened by a click: the list still needs loading
+	accts      []cswapAccount
+	acctCursor int
+	acctBusy   bool   // a cswap command is running
+	acctMsg    string // outcome of the last list/switch/add, shown in the popup
+	acctMissed string // action failed after the popup closed, keep until the next dismissal
+
 	lastMouse   time.Time  // when the last mouse report arrived, to spot split ones
 	linkPending string     // a clicked link, opened by Update (handleMouse can't return a command)
 	copyPending string     // text a drag selected, copied by Update (handleMouse can't return a command)
@@ -600,14 +598,13 @@ func (m model) errorLines(width int) []string {
 // preview on: list rows start at listTop, listHeight of them, and the
 // preview starts at previewTop. Must match View.
 func (m model) listLayout() (listTop, listHeight, previewTop int) {
-	if m.listOnly() { // the title and search rows are in the band pane above
+	if m.listOnly() { // the shared top row is in the band pane above
 		return 0, max(m.height, 1), 0
 	}
 	if m.needs != nil { // the needs-you list, and a session's pane, on the PR screen's rows
 		return sideHead, m.sideRows(), sideHead
 	}
-	sections := 1 + len(m.errorLines(m.width))
-	listTop = sections + 2 // the sidebar and the preview beside it, under title, sections, rule
+	listTop = 2 + len(m.errorLines(m.width))
 	return listTop, max(m.height-listTop, 1), listTop
 }
 
@@ -781,19 +778,6 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 		m.clickTitle(msg.X)
 		return m
 	}
-	bandAbove := m.listOnly() // the title and search rows are in the band pane, not here
-	if msg.Button == tea.MouseButtonLeft && msg.Y == 1 && !bandAbove && m.needs == nil && cswapPath() != "" {
-		if start, end, ok := m.accountSpan(); ok && msg.X >= start && msg.X < end {
-			stats.Record("tui.account", stats.Mouse)
-			m.acctOpen = true
-			if !m.acctBusy {
-				m.acctMsg, m.acctCursor = "", 0
-				m.acctBusy = true
-				m.acctPending = true // Update starts the list command (handleMouse can't return one)
-			}
-			return m
-		}
-	}
 	listTop, listHeight, previewTop := m.listLayout()
 	paneX := 0 // where the preview's columns start
 	if sw := m.sidebarWidth(); sw > 0 {
@@ -820,10 +804,6 @@ func (m model) handleMouse(msg tea.MouseMsg) model {
 			m.scrollList(map[bool]int{true: -listWheelRows, false: listWheelRows}[up])
 		}
 	case tea.MouseButtonLeft:
-		if msg.Y == 1 && !bandAbove { // the search row
-			m.chatFocus, m.heldFocus = false, false
-			return m
-		}
 		// A prompt can be waiting behind the draft. Hit-test what is visible.
 		if h, _, held := m.heldOnPane(); held && m.chatRows() > 0 && msg.Y >= m.paneEnd()-m.chatRows() && msg.X >= paneX { // the held prompt's pane
 			m.focusHeldPane(h)
@@ -1002,7 +982,7 @@ func (m model) restartName(conv transcript.Conversation) string {
 
 func initialModel(items []listItem, filterQuery string, claudeFlags []string) model {
 	ti := newTextBox()
-	ti.Placeholder = "type to search..."
+
 	ti.Prompt = "> "
 	ti.Focus()
 	// A blinking cursor redraws twice a second forever, which terminals show
@@ -1036,7 +1016,6 @@ func initialModel(items []listItem, filterQuery string, claudeFlags []string) mo
 		preview:     &previewCache{background: true},
 		peerNotes:   &peerLabelCache{},
 		kidPRs:      &childPRCache{},
-		openPR:      &openPRCache{},
 		opened:      make(map[string]time.Time),
 		kicked:      make(map[string]bool),
 		hits:        &hitCounter{byID: make(map[string]int)},
@@ -2189,6 +2168,29 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if webGaveUp(w.ctx) {
 			return m, nil
 		}
+		if w.after == "top" {
+			// A title click must never type into a draft or clear a query.
+			ok := m.prScr == nil && !m.popupOpen() && !m.prompting() && !m.chording() && !m.resizing && w.focus == m.webListFocus()
+			if ok {
+				switch {
+				case w.key.Type == tea.KeyEsc:
+					m.chatFocus, m.heldFocus = false, false
+				case w.key.String() == "?" && m.textInput.Value() == "":
+					m.helpOpen, m.helpScroll = true, 0
+				case w.key.Type == tea.KeyCtrlY && m.textInput.Value() == "":
+					m.toggleNeeds()
+				default:
+					ok = false
+				}
+			}
+			if w.done != nil {
+				w.done <- ok
+			}
+			if ok {
+				m.viewGen++
+			}
+			return m, nil
+		}
 		if w.after == "draft" {
 			ok := w.key.Type == tea.KeyEsc && w.focus != "" && w.focus == m.webFocus() && m.questionWaiting() && m.takesImages()
 			if w.done != nil {
@@ -2973,7 +2975,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else if m.restPending > 0 {
 			retry = loadRestCmd(restRetry) // the rest is still to come: not a minute from now
 		}
-		// The allowance (shown in the search row) refreshes with the list.
+		// The allowance (shown in session details) refreshes with the list.
 		cmds := []tea.Cmd{retry}
 		if m.allowanceEnabled {
 			cmds = append(cmds, m.allowanceCmd())
@@ -3041,7 +3043,6 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case allowanceMsg:
 		m.geminiLogin = msg.gemini
-		m.installedAgents = msg.installed
 		m.allowanceLoading = false
 		m.allowanceAt = time.Now()
 		if m.allowanceStale { // fetched for the previous account: go again
@@ -3259,10 +3260,6 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.MouseMsg:
 		m.lastMouse = time.Now()
 		m = m.handleMouse(msg)
-		if m.acctPending {
-			m.acctPending = false
-			return m, m.acctListCmd()
-		}
 		if u := m.linkPending; u != "" {
 			m.linkPending = ""
 			return m, openLinkCmd(u)
@@ -4549,10 +4546,14 @@ func (m model) View() string {
 // drawView draws the frame View hands out.
 func (m model) drawView() string {
 	screen := m.viewScreen()
-	bandAbove := m.listOnly()                                                                       // the band pane draws the whole hint (borrowBandLines)
-	if rows := m.chordHint(m.width); m.chording() && len(rows) > 2 && !bandAbove && m.chordOver() { // the rows the title and search rows had no room for
+	bandAbove := m.listOnly() // the band pane draws the whole hint (borrowBandLines)
+	if (m.resizing || m.chording() && m.chordOver()) && !bandAbove {
+		rows := m.chordHint(m.width)
+		if m.resizing {
+			rows = m.resizeHint(m.width)
+		} // the rows the shared top row had no room for
 		lines := strings.Split(screen, "\n")
-		for i := 2; i < len(rows) && i < len(lines); i++ { // under the first two, in the title and search rows' places
+		for i := 1; i < len(rows) && i < len(lines); i++ {
 			lines[i] = rows[i]
 		}
 		screen = strings.Join(lines, "\n")
@@ -4830,7 +4831,7 @@ func (m model) shortcuts() [][2]string {
 	add(sel, "^X O", "go to its tab, even while its question has the keys")
 	add(manage && !live, "^X E", "edit its name, as /rename does")
 	add(manage && live && m.renameTyped(m.filtered[m.cursor].conv), "^X E", "edit its name: ccs types /rename into its tab (only while it's idle)")
-	add(sel && m.headerCollapsed, "^X F", "show its details under the summary line (or click the line)")
+	add(sel && m.headerCollapsed, "^X F", "show its details and agent usage (or click the line)")
 	add(sel && !m.headerCollapsed, "^X F", "hide its details, leaving the summary line (or click the line)")
 	add(len(m.filtered) > 0, "^X Y", "copy its last reply; drag over the conversation to copy any text")
 	add(manage, "^X X", "shrink its file, keeping the dialogue, not /rewind; ^Z undoes it")
@@ -4881,40 +4882,26 @@ func (m model) shortcuts() [][2]string {
 	return out
 }
 
-// headerLine fits the title row into width so it never wraps (listLayout
-// counts it as one row): hint pairs go from the end, keeping the last keep
-// (help, quit), then the toggles, the last first, then the title is cut,
-// then the kept hints go too.
-func headerLine(width int, title string, toggles, pairs []string, keep int) string {
+// headerLine drops settings before help, and help before cutting a notice.
+func headerLine(width int, title string, toggles []string) string {
 	right := func(h string) string {
 		if len(toggles) == 0 {
 			return h
 		}
 		return strings.Join(toggles, "  ") + "   " + h
 	}
-	fits := func(t, h string) bool { return 2+ansi.StringWidth(t)+1+ansi.StringWidth(h) <= width }
-	drop := len(pairs)/2 - keep // pairs that may go
-	for !fits(title, right(hints(pairs...))) && drop > 0 {
-		i := 2 * (drop - 1)
-		pairs = append(pairs[:i:i], pairs[i+2:]...)
-		drop--
-	}
-	for len(toggles) > 0 && !fits(title, right(hints(pairs...))) { // before the title is cut, the last first
+	fits := func(t, h string) bool { return ansi.StringWidth(t)+1+ansi.StringWidth(h) <= width }
+	hint := hints("?", "help")
+	for len(toggles) > 0 && !fits(title, right(hint)) { // before the title is cut, the last first
 		toggles = toggles[:len(toggles)-1]
 	}
-	help := right(hints(pairs...))
+	help := right(hint)
 	if !fits(title, help) {
-		title = ansi.Truncate(title, max(width-2-1-ansi.StringWidth(help), 3), "…") + "\033[0m"
+		return ansi.Truncate(title, width, "…") + "\033[0m"
 	}
-	if !fits(title, help) {
-		help = ""
-		title = ansi.Truncate(title, max(width-3, 1), "…") + "\033[0m"
-	}
-	pad := max(width-2-ansi.StringWidth(title)-ansi.StringWidth(help), 1)
-	if help == "" {
-		pad = 0
-	}
-	return "  " + title + strings.Repeat(" ", pad) + "\033[90m" + help + "\033[0m"
+	pad := max(width-ansi.StringWidth(title)-ansi.StringWidth(help), 1)
+
+	return title + strings.Repeat(" ", pad) + "\033[90m" + help + "\033[0m"
 }
 
 // toggleHint is a mode's key, name and state for the header: grey, with
@@ -4930,8 +4917,8 @@ var (
 )
 
 // chordHint is the hint for a pending chord: its prefix, then what each
-// second key does, wrapped to width, never dropping a key. The first two
-// rows take the title and search rows' places, so the layout keeps its
+// second key does, wrapped to width, never dropping a key. The first
+// row replaces the title, so the layout keeps its
 // height; View draws any more over the top of the list until the chord ends.
 func (m model) chordHint(width int) []string {
 	prefix, what, pairs := "^X", "session", chordXPairs
@@ -4954,9 +4941,6 @@ func (m model) chordHint(width int) []string {
 			rows[i] = ansi.Truncate(rows[i], max(width-1, 1), "…")
 		}
 		rows[i] += "\033[0m"
-	}
-	if len(rows) == 1 {
-		rows = append(rows, "")
 	}
 	return rows
 }
@@ -5324,14 +5308,39 @@ func overlayCentre(screen, box string, width, height int) string {
 	return strings.Join(lines, "\n")
 }
 
-// topRows are the rows above the list: the title row (or a pending chord's
-// first row), then the search row or the prompt in its place, then any
-// error or note. width is the screen they're drawn on: ccs's own, or the
-// band pane across the top while a session is borrowed (^T P).
+// The title, search and prompts share a row above any errors and the rule.
 func (m model) topRows(width int) []string {
-	m.width = width // searchRowParts and the error row read it
+	m.width = width
+	return append([]string{m.topLine()}, m.errorLines(width)...)
+}
+
+func (m model) topLine() string {
+	width := m.width
+	switch {
+	case m.resizing:
+		return m.resizeHint(width)[0]
+	case m.chording():
+		return m.chordHint(width)[0]
+	case m.launchStep > 0:
+		return m.launchLine()
+	case m.renaming:
+		return boxRow(m.renameInput, width, hints(keyEnter, "save", keyEsc, "cancel"))
+	}
+	if q := m.closeQuestion(); q != "" {
+		return q
+	}
+	if m.askTodos != nil {
+		return m.todosQuestion()
+	}
+	if m.confirmSwitch != nil {
+		return m.switchLine()
+	}
+	if m.textInput.Value() != "" {
+		prefix, hint, count := m.searchRowParts()
+		return prefix + hint + "\033[90m" + count + "\033[0m"
+	}
 	// Title line with help right-aligned
-	note := m.refreshNote()
+	note := ""
 	if transcript.WorkerPanicked.Load() {
 		note += " · internal error, logged to " + transcript.WorkerPanicLog()
 	}
@@ -5389,91 +5398,26 @@ func (m model) topRows(width int) []string {
 	} else if r, ok := profiling.Current(); ok && r.By != profiling.ManualBy { // ccs profile, for an agent: it stops by itself
 		status += " · \033[31mrecording " + r.Kind + " profile until " + r.Until.Format("15:04:05") + "\033[33m"
 	}
-	// The settings that are on, on the right beside the key hints (^T and ?
-	// name the rest). Not while a chord is pending: then the row lists only
-	// what the next key does. Where they don't all fit the last go first.
+	// Active settings sit beside help. The last goes first on narrow screens.
 	var toggles []string
-	if !m.chording() {
-		if n := m.hooksNote(); n != "" {
-			toggles = append(toggles, n)
-		}
-		if m.outStopped != "" && m.restartOutdated {
-			toggles = append(toggles, m.outdatedToggle())
-		}
-		if m.serve.Running { // reachable from elsewhere
-			toggles = append(toggles, toggleHint("^T C", "web", true))
-		}
-		if m.hideSidebar { // the way back; a shown list speaks for itself
-			toggles = append(toggles, toggleHint("^T C", "list", !m.hideSidebar))
-		}
-		if m.realPane { // on: say so, and how to go back to ccs's own view
-			toggles = append(toggles, toggleHint("^T C", "real pane", true))
-		}
+	if n := m.hooksNote(); n != "" {
+		note += " · " + n
 	}
-	title := fmt.Sprintf("\033[1;36mccs\033[0m \033[90m· coding cli sessions · %s%s\033[0m\033[33m%s\033[0m", state.Version, note, status)
-	pairs, keep := []string{"?", "help", "^C", "quit"}, 2   // the rest are in ? help
-	pairs = slices.Insert(pairs, 0, paletteKey, "commands") // and the command palette
-	if h := m.headerHint(); h != "" {                       // Tab is only for the sessions that need you, then PRs
-		pairs = append([]string{keyTab, h}, pairs...)
-		if len(onYou) == 0 { // else the count names it
-			pairs = slices.Insert(pairs, 2, "^Y", "list them")
-		}
+	if m.outStopped != "" && m.restartOutdated {
+		toggles = append(toggles, m.outdatedToggle())
 	}
-	if m.prompting() { // a prompt has the keys, and names them beside it
-		pairs, keep, toggles = nil, 0, nil
-	} else if m.heldKeysActive() {
-		pairs, keep = []string{keyEsc, "list", "keys:", "menu", "?", "help"}, 2 // Esc's hint goes first when it's narrow
-	} else if m.chatFocus {
-		send := "send"
-		if strings.TrimSpace(m.chatInput.Value()) == "" {
-			send = "its tab"
-		}
-		pairs, keep = []string{keyEnter, send, keyEsc, "list", "pgup/dn", "scroll", "keys:", "message", "?", "help"}, 2 // ? opens help on an empty box, as on the search
-	} else if m.paneShown() {
-		pairs, keep = append([]string{keyEnter, "into its pane"}, pairs...), 2
+	if m.serve.Running { // reachable from elsewhere
+		toggles = append(toggles, toggleHint("^T C", "web", true))
 	}
-	if kept := pairs[max(len(pairs)-2*keep, 0):]; 2+ansi.StringWidth(title)+1+ansi.StringWidth(hints(kept...)) > width {
-		// No room for it all: what is cut is the end, so what waits on you
-		// goes first, then the notes, without the tagline and version.
-		title = "\033[1;36mccs\033[0m\033[33m" + status + "\033[0m\033[90m" + note + "\033[0m"
+	if m.hideSidebar { // the way back; a shown list speaks for itself
+		toggles = append(toggles, toggleHint("^T C", "list", !m.hideSidebar))
 	}
-	var chordRows []string
-	var titleRow string
-	if m.resizing { // ^T W: the width and its keys, over the title and search rows
-		chordRows = m.resizeHint(width)
-		titleRow = chordRows[0]
-	} else if m.chording() { // what the next key does, over the title and search rows
-		chordRows = m.chordHint(width)
-		titleRow = chordRows[0]
-	} else {
-		titleRow = headerLine(width, title, toggles, pairs, keep)
+	if m.realPane { // on: say so, and how to go back to ccs's own view
+		toggles = append(toggles, toggleHint("^T C", "real pane", true))
 	}
-
-	// Search line or delete confirmation
-	var sections []string
-	var inputSection string
-	if m.chording() || m.resizing { // neither can start while any of these prompts is open
-		sections = append(sections, chordRows[1])
-	} else if m.launchStep > 0 {
-		sections = append(sections, m.launchLine())
-	} else if m.renaming {
-		sections = append(sections, boxRow(m.renameInput, width, hints(keyEnter, "save", keyEsc, "cancel")))
-	} else if q := m.closeQuestion(); q != "" {
-		sections = append(sections, q)
-	} else if m.askTodos != nil {
-		sections = append(sections, m.todosQuestion())
-	} else if m.confirmSwitch != nil {
-		sections = append(sections, m.switchLine())
-	} else {
-		prefix, usage, count := m.searchRowParts()
-		inputSection = prefix + usage + "\033[90m" + count + "\033[0m"
-		sections = append(sections, inputSection)
-	}
-
-	// Show error message if set
-	sections = append(sections, m.errorLines(width)...)
-
-	return append([]string{titleRow}, sections...)
+	title := fmt.Sprintf("\033[1mccs\033[0m\033[90m · %s · sessions %d\033[0m", state.Version, len(m.filtered))
+	title += "\033[33m" + status + "\033[0m\033[90m" + note + m.refreshNote() + "\033[0m"
+	return headerLine(width, title, toggles)
 }
 
 // viewScreen draws the current screen: the session list, or the PR

@@ -19,13 +19,13 @@ Or [download a release](https://github.com/agentic-utils/ccs/releases) or run `g
 
 Press Esc to skip optional orchestrator setup. Press `?` for available keys or Ctrl+C to quit.
 
-1. **Find a conversation.** Type a few words you remember. Use ↑ and ↓ to preview matches.
+1. **Find a conversation.** Type a few words to search in the title line. Use ↑ and ↓ to preview matches.
 2. **Resume work.** Select a closed session and press Enter.
 3. **Catch up.** Press Ctrl+Y to see what needs you, then Enter to handle a question.
 4. **Review a pull request.** Press Ctrl+G, choose a PR and press Tab to read the diff.
 5. **Adjust the view.** Press Ctrl+T then C and type `/` to search settings.
 
-![Compare settings, answer a question in Needs you and review a pull request in ccs.](demo.gif)
+![Search from the title line, compare settings, answer a question in Needs you and review a pull request in ccs.](demo.gif)
 
 ## Docs
 

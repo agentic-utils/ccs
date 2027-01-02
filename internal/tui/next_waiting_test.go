@@ -98,7 +98,7 @@ func TestTabHint(t *testing.T) {
 	}
 	m = tabModel(t)
 	m.width = 160
-	if head := strip2(strings.Split(m.View(), "\n")[0]); !strings.Contains(head, "tab needs you") {
+	if head := strip2(strings.Split(m.View(), "\n")[0]); !strings.Contains(head, "^Y 2 waiting") {
 		t.Errorf("something waits: %q", head)
 	}
 }

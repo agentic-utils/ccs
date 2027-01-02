@@ -2533,6 +2533,9 @@ func (m model) previewHeader(conv transcript.Conversation, query string) []strin
 		if conv.Kind != transcript.KindSubagent && !isCloudRow(conv) && !onDefaultLogin(conv) { // a subagent runs on its session's; the default login's goes without saying
 			rows = append(rows, "\033[1;33mAccount:\033[0m "+accountOf(conv).String())
 		}
+		if u := m.sessionUsage(conv); u != "" {
+			rows = append(rows, "\033[1;33mUsage:\033[0m   "+u)
+		}
 		rows = append(rows, sessionStats(conv)...)
 		if noSize {
 			rows = append(rows, fmt.Sprintf("\033[1;33mSize:\033[0m    %s · %d msgs", transcript.FormatBytes(conv.Size), len(conv.Messages)))

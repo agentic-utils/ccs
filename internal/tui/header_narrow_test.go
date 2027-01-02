@@ -8,8 +8,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// The header counts prompts and questions, and with no room for it all drops
-// the tagline and version rather than either count.
+// The title keeps both counts on a narrow screen.
 func TestHeaderCountsWhatWaitsAtEveryWidth(t *testing.T) {
 	at := time.Now()
 	m, _ := needsModel(t, &at)
@@ -20,11 +19,11 @@ func TestHeaderCountsWhatWaitsAtEveryWidth(t *testing.T) {
 		if !strings.Contains(rows[0], "^Y 2 waiting, 2 asked") || !strings.Contains(rows[0], "? help") {
 			t.Errorf("%d wide: %q", w, rows[0])
 		}
-		if got := strings.Contains(rows[0], "coding cli sessions"); w != 80 && got != (w == 200) { // at 80 it depends on the version and notes
+		if got := strings.Contains(rows[0], "coding cli sessions"); got {
 			t.Errorf("%d wide: the tagline is there %v: %q", w, got, rows[0])
 		}
-		if !strings.Contains(rows[1], "(6/6)") || ansi.StringWidth(rows[1]) > w {
-			t.Errorf("%d wide: the count is cut: %q", w, rows[1])
+		if !strings.Contains(rows[0], "sessions 6") || ansi.StringWidth(rows[0]) > w {
+			t.Errorf("%d wide: the count is cut: %q", w, rows[0])
 		}
 	}
 	m.chatStatus["held"], m.chatStatus["tab"] = m.chatStatus["busy"], m.chatStatus["busy"]

@@ -443,7 +443,11 @@ func (m model) webScreenSnap(s *webSnap) {
 		s.top = rows
 	}
 	s.sel = m.screenSel()
-	if m.resizing || m.needs != nil && m.prompting() || m.chording() && m.chordOver() {
+	if m.resizing {
+		s.top = m.resizeHint(m.width)
+	} else if m.chording() && m.chordOver() {
+		s.top = m.chordHint(m.width)
+	} else if m.needs != nil && m.prompting() {
 		s.top = m.topRows(m.width)
 	}
 	lw := m.prListWidth()

@@ -64,8 +64,8 @@ func setPRs(m *model, prs map[string][]string) {
 // PRs do.
 func TestTabCyclesReadyThenOpenPRs(t *testing.T) {
 	m := prTabModel(t)
-	if head := topRow(m); !strings.Contains(head, "tab PRs") || strings.Contains(head, "needs you") {
-		t.Errorf("only PRs left: the header says tab PRs: %q", head)
+	if head := topRow(m); strings.Contains(head, "tab PRs") || strings.Contains(head, "needs you") {
+		t.Errorf("only PRs left: the header omits tab PRs: %q", head)
 	}
 	for i := range 2 {
 		if m = tab(m); selected(m) != "menu" || m.noteMsg != "" {
@@ -101,8 +101,8 @@ func TestTabCyclesReadyThenOpenPRs(t *testing.T) {
 func TestTabEarlierTiersBeatPRs(t *testing.T) {
 	m := prTabModel(t)
 	m.setStat("asks", waiting(time.Now(), "input needed"))
-	if head := topRow(m); !strings.Contains(head, "tab needs you") {
-		t.Errorf("a menu waits: the header says tab needs you: %q", head)
+	if head := topRow(m); !strings.Contains(head, "^Y 1 waiting") {
+		t.Errorf("a menu waits: the header says ^Y 1 waiting: %q", head)
 	}
 	m.selectSession("idle") // needs nothing
 	for i, want := range []string{"asks", "menu", "asks"} {

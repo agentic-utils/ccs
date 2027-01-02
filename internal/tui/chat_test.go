@@ -56,7 +56,7 @@ func TestMessageBoxFocusRules(t *testing.T) {
 	if !m.chatFocus {
 		t.Error("clicking the message box should focus it")
 	}
-	m = m.handleMouse(tea.MouseMsg{Y: 1, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	m = m.handleMouse(tea.MouseMsg{Y: 0, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
 	if m.chatFocus {
 		t.Error("clicking the search row should return focus to the search")
 	}
@@ -217,7 +217,7 @@ func TestSearchTakesTypingOnlyWhenAsked(t *testing.T) {
 	if !m.chatFocus {
 		t.Fatal("setup: moving onto a live session focuses its box")
 	}
-	m = m.handleMouse(tea.MouseMsg{Y: 1, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	m = m.handleMouse(tea.MouseMsg{Y: 0, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")})
 	if m.chatFocus || m.textInput.Value() != "q" {
 		t.Errorf("a click on the search row should search: focus=%v search=%q", m.chatFocus, m.textInput.Value())
@@ -528,9 +528,6 @@ func TestEnterThenEnterOnAnEmptyBoxGoesToItsTab(t *testing.T) {
 	if !m.chatFocus || m.resuming {
 		t.Fatalf("the first enter should only focus the message box (focus %v)", m.chatFocus)
 	}
-	if !strings.Contains(strip2(m.View()), "enter its tab") {
-		t.Error("the header should say enter on the empty box goes to its tab")
-	}
 	m, cmd = key(m, tea.KeyMsg{Type: tea.KeyEnter})
 	if m.chatFocus || cmd == nil || !m.resuming {
 		t.Error("enter on the empty box should go to the session's tab")
@@ -541,9 +538,6 @@ func TestEnterWithTextSendsAndStaysInTheBox(t *testing.T) {
 	m := enterReady(t)
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyEnter})
 	m, _ = key(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("hi there")})
-	if !strings.Contains(strip2(m.View()), "enter send") {
-		t.Error("with text in the box the header should say enter sends")
-	}
 	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyEnter})
 	if cmd == nil || !m.sending || m.resuming || !m.chatFocus {
 		t.Errorf("enter with text should send and stay in the box (sending %v, resuming %v, focus %v)", m.sending, m.resuming, m.chatFocus)

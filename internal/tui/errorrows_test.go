@@ -19,7 +19,7 @@ func TestLongErrorIsReadInFull(t *testing.T) {
 		lines := strings.Split(strip2(m.View()), "\n")
 		top, _, _ := m.listLayout()
 		var got []string
-		for _, l := range lines[2 : top-1] {
+		for _, l := range lines[1 : top-1] {
 			got = append(got, strings.TrimSpace(l))
 		}
 		if s := strings.Join(got, " "); s != long {

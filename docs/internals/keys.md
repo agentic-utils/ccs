@@ -70,7 +70,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
       - looking at it and moving on marks it read as usual
     - (b) `attentionOpenPR`: fix, waiting or draft
       - not looked up, not found, merged and closed don't count
-    - the header's hint is `tabHint` (`needs you`, or `PRs` once only the PR tiers have any), and `anyWaiting` is the first four tiers only
+    - The header shows the counts for ^Y. Tab still visits sessions before PRs.
     - each press goes past the selected one (`tabPassed`, kept `tabRoundMax`) to the highest tier that has any not gone past, so one left unanswered never hides the rest; past them all it starts again and says so
     - a selected session you haven't been on yourself (`beenOn`, set by `noteUserPick`: moved to, or a key other than Tab pressed there; not the one selected as ccs opens, nor `autoSelect`'s) isn't gone past: when it needs you as much as any other, Tab stops there first (`tabArrives`), saying so, and the next press goes on
     - re-checked every press, and one whose `stopSig` changed counts as not gone past, so a new held question is always next
@@ -128,7 +128,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
 
 ## Every key shows its hint
 
-- Every prefix and every popup shows its keys and what they do as soon as it opens, all of them, wrapped to the terminal's width rather than cut: a pending ^X or ^T draws `chordHint` (`chordXPairs`, `chordTPairs`) over the title and search rows, and over the top of the list when it needs more rows
+- Every prefix and every popup shows its keys and what they do as soon as it opens, all of them, wrapped to the terminal's width rather than cut: a pending ^X or ^T draws `chordHint` (`chordXPairs`, `chordTPairs`) over the shared top row, and over the top of the list when it needs more rows
 - a popup ends with its `hints(...)` row.
 - `TestEveryChordHasAHint` checks every prefix at 80, 120 and 200 columns, that every chord ? help offers is in its prefix's row, and that every popup in `overPopups` draws its keys, so a new prefix, chord or popup can't ship without its hint
 - Where a prompt or popup has the keyboard and no chord starts, ^X or ^T still takes the key after it (`noChord`, `chordOff`): the letter is dropped, never typed and never an answer.
@@ -139,11 +139,11 @@ read_before: changing any key, chord, hint, --help or ? popup entry
 
 ## The title row and chord hints
 
-- `headerLine()` - the title row never wraps (`listLayout` counts it as one row): on a narrow terminal hint pairs drop from the end, keeping help and quit, then the toggles go, one at a time from the last, then the title is cut with …. Before that, `topRows` leaves out the tagline and version and puts what waits on you first.
+- `topLine` shows the version, count of listed sessions and notices. Settings give way to help, and help to warnings. The first typed character replaces the title with search. Prompts use the same row.
 - Keep settings out of the header except the way back from real pane and hidden list, and the running phone service. A hidden list (`^T C list off`) shows too, as the way back.
 - What waits on you is counted after `^Y`: the sessions, or, with none, the PRs it lists (`needsPRs`).
 - An error or note over the list is wrapped to at most `errorRowsMax` rows (`errorLines`, which `listLayout` counts), since a failure's end is often the command that puts it right.
-- While ^X or ^T waits for its second key (`chording()`), `chordHint` replaces the title and search rows (and the top of the list, when it needs more rows) with the prefix and every key of `chordXPairs` or `chordTPairs` and what it does, no on/off toggles (beside a borrowed pane, ^T P, the whole hint goes in the band at its width, `borrowBandLines`)
+- While ^X or ^T waits for its second key (`chording()`), `chordHint` replaces the shared top row (and the top of the list, when it needs more rows) with the prefix and every key of `chordXPairs` or `chordTPairs` and what it does, no on/off toggles (beside a borrowed pane, ^T P, the whole hint goes in the band at its width, `borrowBandLines`)
 - add a new chord there as well as to `shortcuts()`
 
 ## The ? popup
@@ -151,7 +151,7 @@ read_before: changing any key, chord, hint, --help or ? popup entry
 - `shortcuts()` / `hints()` / `helpPopup()` - the ? popup is in groups (moving around, this session, ^X on this session, ^X view and tools, ccs; an entry with no key is a heading, dropped when nothing under it applies), each line saying what happens
 - `--help` and docs/usage.md use the same wording.
 - Key hints everywhere use the compact labels (`keyEnter` enter, `keyTab` tab, `keyEsc` esc, `^F` for Ctrl+F; keys bold) via `hints()`.
-- The header shows only the common keys
+- The only right-hand key hint in the title is `? help`.
 - ? opens a popup of the keys that work right now, from `shortcuts()` (screen, selection, live or not, message box focus, a search typed, cswap installed; add new keys there with their condition).
 - `runningKeys` are the keys that need a running session: ? lists those that don't work now too, dimmed under their group, never the palette or the web page (`shortcuts()` stays what works now). A new key that needs a running session goes there as well.
 - From `helpTwoFrom` columns, when it wouldn't fit in one, ? takes two columns (`helpLines`), its groups whole and in order (`helpGroups`).

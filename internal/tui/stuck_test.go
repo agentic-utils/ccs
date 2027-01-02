@@ -58,7 +58,7 @@ func TestStuckSessionsNeedYou(t *testing.T) {
 			t.Errorf("%s: %q", id, r)
 		}
 	}
-	if head := topRow(m); !strings.Contains(head, "1 asked, 2 stuck") || m.tabHint() != "needs you" {
+	if head := topRow(m); !strings.Contains(head, "1 asked, 2 stuck") {
 		t.Errorf("the header counts them: %q", head)
 	}
 	if m = tab(m); selected(m) != "asks" {

@@ -232,7 +232,7 @@ func TestUpdatePopupOverlaysEveryScreen(t *testing.T) {
 	if !strings.Contains(v, "v0.37.0 is available") {
 		t.Error("popup not shown")
 	}
-	if !strings.Contains(v, "coding cli sessions") {
+	if !strings.Contains(v, "sessions ") {
 		t.Error("the screen behind the popup should stay visible")
 	}
 	for i, line := range strings.Split(v, "\n") {
@@ -286,7 +286,7 @@ func TestUIStateSurvivesRestart(t *testing.T) {
 	old := initialModel(buildItems([]transcript.Conversation{mk("z", "zebra")}), "", nil)
 	old.width, old.height = 120, 40
 	old.restore(uiState{Screen: "usage", Selected: "z"})
-	if old.screenName() != "list" || old.filtered[old.cursor].conv.SessionID != "z" || !strings.Contains(strip2(old.View()), "coding cli sessions") {
+	if old.screenName() != "list" || old.filtered[old.cursor].conv.SessionID != "z" || !strings.Contains(strip2(old.View()), "sessions ") {
 		t.Errorf("an old usage state lands on the list: screen %s", old.screenName())
 	}
 

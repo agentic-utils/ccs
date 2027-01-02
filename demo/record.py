@@ -93,9 +93,9 @@ def pr_watch(cfg, live, gh):
     asking GitHub: (repo#n, title, opened by, branch, created, extra fields)."""
     rows = [
         ("web/pull/43", "Dark mode for the settings page", "dark-mode", "dark-mode",
-         timedelta(hours=2), {"checks": "success", "review": "approved", "review_by": ["sam-example"]}),
+         timedelta(hours=2), {"checks": "success", "review": "approved", "human_approval": "approved", "review_by": ["sam-example"]}),
         ("payments-api/pull/812", "Sort line items before summing", "fix-flaky-checkout", "sort-line-items",
-         timedelta(hours=1), {"checks": "success", "review": "approved", "review_by": ["kim-example"], "auto_merge": True,
+         timedelta(hours=1), {"checks": "success", "review": "approved", "human_approval": "approved", "review_by": ["kim-example"], "auto_merge": True,
                               "auto_merge_method": "merge"}),
         ("web/pull/41", "Single-column settings on mobile", "mobile-settings", "mobile-settings",
          timedelta(minutes=50), {"checks": "failing", "failing": ["lint"], "review": "required"}),

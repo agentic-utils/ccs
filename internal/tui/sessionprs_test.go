@@ -418,3 +418,14 @@ func TestSessionPRDiffSwitchClick(t *testing.T) {
 		}
 	}
 }
+
+func TestKeyLayoutNotePositions(t *testing.T) {
+	if len(keysMoved) != keyLayout-1 {
+		t.Fatalf("layout %d needs %d notes, got %d", keyLayout, keyLayout-1, len(keysMoved))
+	}
+	for layout, prefix := range map[int]string{6: "^O shows session PRs", 10: "on ^O PRs, Tab and Shift+Tab"} {
+		if !strings.HasPrefix(keysMovedNote(layout-1), "Keys moved: "+prefix) {
+			t.Errorf("wrong first note for layout %d", layout)
+		}
+	}
+}

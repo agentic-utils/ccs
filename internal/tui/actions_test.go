@@ -61,7 +61,7 @@ func TestWebHelpActions(t *testing.T) {
 	check(board)
 	board.prScr.pane = true
 	check(board)
-	for _, k := range []string{"a", "x", "c", "R", "i", "m", "M", "o", "f", "d", "t", "n", "p", "]", "[", "}", "{", "space", "/", "^D", "^U", "^P", "^N"} {
+	for _, k := range []string{"a", "x", "c", "R", "i", "m", "M", "o", "f", "d", "t", "n", "p", "]", "[", "}", "{", "space", "/", "shift+tab", "^D", "^U", "^P", "^N"} {
 		if !seen[k] {
 			t.Errorf("missing PR button %q", k)
 		}

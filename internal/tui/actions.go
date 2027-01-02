@@ -141,7 +141,7 @@ var actionChoices = map[string][]string{
 	"enter →":       {"enter", "→"},
 	"tab shift+tab": {"tab", "shift+tab"},
 	"enter esc":     {"enter", "esc"},
-	"tab f":         {"tab", "f"},
+	"tab f":         {"tab", "f", "shift+tab"},
 	"space b":       {"space", "b"},
 	"n p":           {"n", "p"},
 	"] [":           {"]", "["},

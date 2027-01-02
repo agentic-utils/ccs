@@ -1433,6 +1433,7 @@ func watchPass(author, owner string, now time.Time, opts passOpts) error {
 	sessions.FinishPRs(ended, now)
 	settleDepends(&next, order.learned, now) // only once what they said is written and saved
 	clearDropped(dropped)
+	settleAsides(next.PRs, now, true)
 	return nil
 }
 
@@ -3273,6 +3274,7 @@ func sharedFetch(author, owner string, now time.Time) (prsFetch, error) {
 		}
 		return f, err
 	}
+	settleAsides(prs, now, false)
 	f.Updated, f.PRs = now, prs
 	if err := WriteJSON(prsFetchPath(), f); err != nil {
 		state.LogActivity("ccs prs: couldn't save GitHub's answer: %v", err)

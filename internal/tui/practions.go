@@ -1023,6 +1023,9 @@ func (m *model) takeActInfo(u string, info github.PRInfo) {
 	m.prActedAt[u] = time.Now()
 	m.prsGen++
 	if info.Final() {
+		if old := m.asides[u]; old.Set != 0 {
+			m.setAside(u, old, github.Aside{})
+		}
 		delete(m.prMarks, u)
 	}
 }

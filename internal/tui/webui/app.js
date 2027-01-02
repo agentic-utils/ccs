@@ -438,6 +438,16 @@
         d.className = "row" + (r.sel ? " sel" : "");
         d.dataset.id = r.id;
         d.innerHTML = r.lines.join("\n");
+        if (r.aside) {
+          const action = document.createElement("button");
+          action.textContent = r.aside + " · ^X P";
+          action.onclick = e => {
+            e.stopPropagation();
+            if (d.isConnected && !prefix && modal.hidden) press(["ctrl+x", "p"]);
+          };
+          action.ondblclick = e => e.stopPropagation();
+          d.append(document.createElement("br"), action);
+        }
         if (r.pin) { d.dataset.own = d.innerHTML; d.dataset.pin = r.pin[0] + "\n" + r.pin[1]; }
       } else {
         d.className = "hdr" + (r.fold ? " fold" : "");

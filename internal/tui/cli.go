@@ -424,6 +424,7 @@ Key bindings:
                   within groups. What you deal with leaves
                   the list and the next is selected. Esc goes back to where
                   you were; Ctrl+Y again closes it, staying on that session
+  Ctrl+X P        On a PR in Ctrl+Y or Ctrl+G, put it aside or bring it back. Ctrl+Z undoes it.
   Ctrl+G          The PR screen: every open PR of yours on the left, grouped
                   ready, needs you, waiting and draft (from ccs watch, else
                   ccs prs's shared lookup, at most 10 minutes old; with ccs watch
@@ -797,6 +798,7 @@ func Main(v string) {
 		os.Unsetenv(updatedEnv) // once only
 		m.updatedFrom, m.updatedOpen = from, true
 	}
+	m.asides = github.LoadAsides()
 	m.marks = loadMarks()                     // when each session was last looked at
 	m.damaged = state.TakeDamaged()           // records found damaged since, and any loadMarks just did
 	m.orchID = loadOrchestrator().SessionID   // listed above everything

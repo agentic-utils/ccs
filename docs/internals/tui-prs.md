@@ -234,6 +234,15 @@ Saving a review draft again keeps the commit it was first written against. Switc
 - Scrollbars, popups drawn over a screen, and the mouse follow [tui-core.md](tui-core.md).
 - The ^O screen's list tabs are in [lists.md](lists.md), and how a PR's status is decided in [github.md](github.md).
 
+### Putting a PR aside
+
+`aside.go` handles ^X P in ^Y and ^G. The target includes the mark identity
+so a refresh between keys cannot turn a put-aside into a restore. Batch
+merge marks are independent. ^Z uses the normal undo history. The TUI reads
+the shared marks on startup and on the live tick, off the drawing path.
+`needsRows`, `needsPRs` and the phone’s needs list omit marked PRs.
+The all-PR list still groups them by their original status.
+
 ## Actions
 
 `actionview.go` shares a read between the two PR screens' terminal and connected browser readers. The selected PR owns an `actionView`. Each `prPlace` tracks its cursor and scroll. Changing PR, job or tab invalidates pending results and timers. A running job schedules the next read after five seconds, or fifteen while idle or blurred. A failed live read backs off for at least fifteen seconds and honours GitHub’s reset time. A finished job stops polling. Browser snapshots include a window of rows with space above and below for native scrolling.

@@ -179,3 +179,31 @@ read_before: changing the PR watcher, its events, streams, nudges or launchd age
 Before reserving a PR nudge to Claude, `NudgeTick` checks the last MiB of the
 session transcript for a usage pause. A skipped nudge remains eligible on
 the next pass. A missing transcript leaves ordinary delivery unchanged.
+
+### PRs put aside
+
+`internal/github/aside.go` keeps `pr-aside.json` beside settings. Each mark
+records its identity, head, readiness and latest other human activity.
+`state.UpdateRecord` locks read, comparison and replacement together.
+A complete PR page or full watcher pass can establish missing data. A
+later human comment, inline reply or review, a different head, or a switch
+to ready removes the mark. A confirmed close or merge forgets it.
+A failed read or partial watcher pass cannot wake it. On a successful
+pass, a known head change or confirmed readiness stands on its own.
+For human activity, a full window of the newest entries is enough even
+when older entries exist. A shorter response than requested cannot
+establish new activity.
+
+After saving its results, the watcher reads activity separately for each
+marked PR it fully checked. This adds one GraphQL request per such PR
+(one point in a dry run). The normal thread and REST review reads, their
+failure handling and the lean and heavy batches stay unchanged. The query
+reads the newest 100 comments, 100 reviews and 100 threads with the last
+20 replies each. Replies outside that window can go unseen.
+
+A fresh shared fetch and direct lookups outside watcher coverage also
+check head and readiness without extra requests. Readiness respects merge
+dependencies and is recorded again when a PR stops being ready. A new
+transition to ready then clears the mark. The first activity read compares
+with the second the mark was made, so a later comment is never absorbed
+into a missing baseline. Every read compares against the mark under lock.

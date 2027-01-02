@@ -2512,7 +2512,11 @@ func (m model) previewMessageRows(conv transcript.Conversation) int {
 // message count, so a detail row has them only when the summary had no room
 // (beside the time, which renderPreview puts in).
 func (m model) previewHeader(conv transcript.Conversation, query string) []string {
-	header := []string{m.headerSummary(conv, query, "")}
+	return m.previewHeaderUsage(conv, query, m.sessionUsage(conv))
+}
+func (m model) previewHeaderUsage(conv transcript.Conversation, query string, usage usageLabels) []string {
+	first, _, _ := m.headerSummaryCut(conv, query, "", usage.short)
+	header := []string{first}
 	width := m.paneWidth() - len(detailIndent)
 	if why := m.noPaneWhy(conv); why != "" {
 		header = append(header, detailIndent+"\033[90m"+ansi.Truncate("Can't show the live session: "+why, width, "…")+"\033[0m")
@@ -2521,7 +2525,7 @@ func (m model) previewHeader(conv transcript.Conversation, query string) []strin
 	if m.headerCollapsed {
 		rows = m.prLines(conv, width, m.collapsedPRLines(), false)
 	} else {
-		_, nameCut, noSize := m.headerSummaryCut(conv, query, strings.Repeat("0", whenWidth))
+		_, nameCut, noSize := m.headerSummaryCut(conv, query, strings.Repeat("0", whenWidth), usage.short)
 		if nameCut {
 			rows = append(rows, "\033[1;33mName:\033[0m    "+highlight(ansi.Truncate(transcript.GetTopic(conv), max(width-9, 12), "…"), query))
 		}
@@ -2533,7 +2537,7 @@ func (m model) previewHeader(conv transcript.Conversation, query string) []strin
 		if conv.Kind != transcript.KindSubagent && !isCloudRow(conv) && !onDefaultLogin(conv) { // a subagent runs on its session's; the default login's goes without saying
 			rows = append(rows, "\033[1;33mAccount:\033[0m "+accountOf(conv).String())
 		}
-		if u := m.sessionUsage(conv); u != "" {
+		if u := usage.details; u != "" {
 			rows = append(rows, "\033[1;33mUsage:\033[0m   "+u)
 		}
 		rows = append(rows, sessionStats(conv)...)
@@ -2579,17 +2583,17 @@ const (
 // the ^X F hint and, given one, when at the right edge. It's the same in both
 // states but for its glyph and hint, which are sized for the longer hint, so
 // nothing else on the line moves when the details open or close. It fits
-// paneWidth()-1; a narrow pane drops the hint first, then the size and the
+// paneWidth()-1; a narrow pane drops the hint first, then usage, size and the
 // model, so the name is the last thing cut before the other facts (under 40
 // columns the time goes too), never the glyph.
 func (m *model) headerSummary(conv transcript.Conversation, query, when string) string {
-	line, _, _ := m.headerSummaryCut(conv, query, when)
+	line, _, _ := m.headerSummaryCut(conv, query, when, m.sessionUsage(conv).short)
 	return line
 }
 
 // headerSummaryCut is headerSummary, and whether the name was cut or the
 // size left out: the details then have them.
-func (m *model) headerSummaryCut(conv transcript.Conversation, query, when string) (line string, nameCut, noSize bool) {
+func (m *model) headerSummaryCut(conv transcript.Conversation, query, when, usage string) (line string, nameCut, noSize bool) {
 	parts := []string{highlight(transcript.Truncate(filepath.Base(conv.Cwd), 24), query)}
 	if conv.Kind != "" { // codex, or a Claude subagent
 		glyph, colour := transcript.AgentGlyph(conv)
@@ -2620,6 +2624,9 @@ func (m *model) headerSummaryCut(conv transcript.Conversation, query, when strin
 		window := conv.WindowSize()
 		code, _ := transcript.CtxColour(conv.ContextTokens, window)
 		parts = append(parts, fmt.Sprintf("\033[%sm%d%%\033[0m ctx", code, conv.ContextTokens*100/window))
+	}
+	if usage != "" {
+		parts = append(parts, usage)
 	}
 	if cell := strings.TrimSpace(m.prCell(conv, true)); ansi.Strip(cell) != "" {
 		parts = append(parts, "PRs "+cell)
@@ -2668,7 +2675,7 @@ func (m *model) headerSummaryCut(conv transcript.Conversation, query, when strin
 	if !showHint {
 		var ok bool
 		body, ok = fit(0)
-		for _, spare := range []string{size, shortModel} { // in the details
+		for _, spare := range []string{usage, size, shortModel} { // in the details
 			if i := slices.Index(parts, spare); !ok && i >= 0 {
 				parts = slices.Delete(parts, i, i+1)
 				noSize = noSize || spare == size
@@ -2697,7 +2704,8 @@ func (m model) renderPreview(item listItem, height int) string {
 	query := m.freeQuery()
 	conv := item.conv
 
-	header := m.previewHeader(conv, query) // fixed, always visible
+	usage := m.sessionUsage(conv)
+	header := m.previewHeaderUsage(conv, query, usage)
 
 	msgLines := m.previewLines() // memoised; item is always the selected conversation
 	if isNewRow(conv) {
@@ -2719,7 +2727,7 @@ func (m model) renderPreview(item listItem, height int) string {
 
 	// The header's first line says when the top visible message happened.
 	if when := m.preview.stampAt(start); when != "" && len(visibleMsgLines) > 0 {
-		header[0] = m.headerSummary(conv, query, humanWhen(when, "Mon 2 Jan 15:04"))
+		header[0], _, _ = m.headerSummaryCut(conv, query, humanWhen(when, "Mon 2 Jan 15:04"), usage.short)
 	}
 
 	// While searching, where the view is among this conversation's hits.

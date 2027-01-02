@@ -119,7 +119,7 @@ func diffModel(t *testing.T, patch string, w, h int) model {
 	m := listModel(t)
 	m.width, m.height = w, h
 	m = openBoardKey(t, m)
-	m, cmd := key(m, tea.KeyMsg{Type: tea.KeyShiftTab})
+	m, cmd := key(m, runes("n"))
 	return runAll(t, m, cmd)
 }
 

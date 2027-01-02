@@ -81,6 +81,13 @@ func (m model) prPaneParts(width, rows int) []prPart {
 		tabs, _ := m.prViewTabs(width)
 		return fixedPart(" " + ansi.Truncate(tabs+" "+s, width-2, "…") + "\033[0m")
 	}
+	if m.actionsVisible() {
+		title := ""
+		if a := sc.actions; a != nil && a.id != 0 {
+			title = a.job.Name
+		}
+		return []prPart{heading(title), sc.actionPart(body)}
+	}
 	var out []prPart
 	if !m.showingDiff() {
 		out = append([]prPart{heading(m.pageHeading())}, m.pageView(width, body).parts()...)

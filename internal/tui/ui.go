@@ -2171,7 +2171,23 @@ func (m model) Init() tea.Cmd {
 // it holds the selected session's draft, focus only stays in it while the
 // selected session is live, and the fast refresh runs only while a live
 // session is selected.
-func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+func (m model) Update(msg tea.Msg) (nextModel tea.Model, nextCmd tea.Cmd) {
+	if m.prScr != nil && m.prTab == partActions {
+		if owner := m.actionOwner(); owner != nil {
+			defer func() {
+				next, ok := nextModel.(model)
+				if !ok || next.actionOwner() == owner {
+					return
+				}
+				if owner.cancel != nil {
+					owner.cancel()
+				}
+				owner.busy = false
+				owner.generation++
+				owner.suspended = true
+			}()
+		}
+	}
 	if m.refreshFilteredBoard(msg) {
 		return m, nil
 	}
@@ -2954,6 +2970,13 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case prSettledMsg:
 		return m, m.applyPRSettled(msg)
 
+	case actionResult:
+		return m, m.applyActions(msg)
+	case actionTick:
+		if m.actionsVisible() && m.prScr.actions == msg.owner && msg.owner.generation == msg.generation {
+			return m, m.actionsFetch()
+		}
+		return m, nil
 	case prPageMsg:
 		return m, m.applyPRPage(msg)
 
@@ -4916,7 +4939,7 @@ func (m model) shortcuts() [][2]string {
 	}
 	add(fork, "^F", "fork it: a new session with the same history, in a new tab")
 	add(sel, "^O", "its PRs, its lists to read, links and artifacts")
-	add(sel, "^O "+keyEnter, "focus the selected PR conversation, description or diff")
+	add(sel, "^O "+keyEnter, "focus the selected PR conversation, description, diff or actions")
 	add(sel, "^O ^X M", "on a PR row there: merge, auto-merge, or asks in red to merge as admin")
 	add(sel, "^O space", "on a ready PR there: mark it to merge with others (or ^X space)")
 	add(sel, "^O ^X A", "in its PRs tab: mark every ready PR; ^X M merges the marked ones")
@@ -4975,7 +4998,7 @@ func (m model) shortcuts() [][2]string {
 	group("ccs")
 	add(true, "^R", "refresh sessions, PRs and allowance now; check for an update")
 	add(true, "^Y", "all that needs you in one list, to answer, reply to or merge")
-	add(true, "^G", "open PRs, human approvals, conversation, description (d) and diff")
+	add(true, "^G", "open PRs, human approvals, conversation, description, diff and actions")
 	add(true, keyTab, "needs you (question, asked, stuck, unread), then ready PRs, open PRs")
 	add(true, keyBackTab, "the same, backwards")
 	add(len(m.hist.entries) > 1, historyKeys, "back / forward through the sessions you selected (on an empty box)")
@@ -6138,11 +6161,11 @@ var keysMoved = []string{
 	"Esc only leaves the message box, never interrupting a busy session",
 	"^X ^C (Ctrl held for both) interrupts a busy session; ^X Esc only cancels the chord, and ^X C is the closed fold",
 	"^Y lists what needs you (was ^T Y); in a text box, Alt+Y puts back what you cut (was ^Y)",
-	"^O shows session PRs, / filters, o opens the browser and f cycles through conversation, description and diff",
+	"^O shows session PRs, / filters, o opens the browser and f cycles through conversation, description, diff and actions",
 	"^T C opens settings; ^X Y copies the last reply",
 	"^T C now includes list, steps, pane, browser and phone settings. Space shows choices",
 	"in ^O, ←→ switch tabs outside PRs",
-	"on ^O PRs, Tab and Shift+Tab switch tabs, → enters the pane, ← returns and f switches conversation, description and diff",
+	"on ^O PRs, Tab and Shift+Tab switch tabs, → enters the pane, ← returns and f switches conversation, description, diff and actions",
 }
 
 // keysMovedNote is the grey note an install told about layout `from` sees

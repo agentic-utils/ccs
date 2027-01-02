@@ -144,7 +144,7 @@ func TestScreenConsistencyPins(t *testing.T) {
 
 func TestScreenConsistencyCLI(t *testing.T) {
 	s := helpText("")
-	for _, want := range []string{"merge immediately", "held question keeps", "Shift+Tab for the diff"} {
+	for _, want := range []string{"merge immediately", "held question keeps", "press Tab twice"} {
 		if !strings.Contains(s, want) {
 			t.Error(want)
 		}

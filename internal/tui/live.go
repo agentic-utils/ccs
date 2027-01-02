@@ -100,6 +100,8 @@ func startingNote(name string, found bool, asks sessions.StartQuestion) string {
 }
 
 type liveMsg struct {
+	codexKids map[string][]transcript.CodexSubagent
+
 	live       map[string]bool
 	pids       map[string]int
 	updated    []transcript.Conversation       // live conversations whose transcript grew
@@ -165,15 +167,20 @@ func (m model) nextLiveTick() tea.Cmd {
 // goroutine. Sessions that were live last tick are checked too, so a
 // session's final lines land promptly after claude exits.
 func (m model) liveCmd(askAgents bool) tea.Cmd {
-	byID := make(map[string]transcript.Conversation, len(m.live))
-	for _, item := range m.items {
-		if !isNewRow(item.conv) { // looked for again each tick, until it has a message
-			byID[item.conv.SessionID] = item.conv
-		}
-	}
+	items := m.items // immutable until replaced; index the snapshot on the worker
 	wasLive, prev, gen, record, tickGen := maps.Clone(m.live), m.lastScan, m.gen, m.reopenChecked, m.liveGen
-	warm := slices.Collect(maps.Values(byID)) // every listed session, whose PRs the Tab hint asks on every frame
 	return func() tea.Msg {
+		byID := make(map[string]*transcript.Conversation, len(items))
+		for i := range items {
+			c := &items[i].conv
+			if !isNewRow(*c) {
+				byID[c.SessionID] = c
+			}
+		}
+		warm := make([]transcript.Conversation, 0, len(byID))
+		for _, c := range byID {
+			warm = append(warm, *c)
+		}
 		state.NoteSleep(time.Now())
 		scanned := sessions.ScanSessions(prev)
 		live := make(map[string]bool, len(scanned))
@@ -269,7 +276,7 @@ func (m model) liveCmd(askAgents bool) tea.Cmd {
 				defer wg.Done()
 				defer sessions.LiveReads.Delete(conv.FilePath)
 				defer transcript.RecoverWorker()
-				if c, err := transcript.ParseAppended(&conv); err == nil && c != nil && (c.Size != conv.Size || c.AgyPrint != conv.AgyPrint) {
+				if c, err := transcript.ParseAppended(conv); err == nil && c != nil && (c.Size != conv.Size || c.AgyPrint != conv.AgyPrint) {
 					mu.Lock()
 					msg.updated = append(msg.updated, *c)
 					mu.Unlock()
@@ -278,6 +285,18 @@ func (m model) liveCmd(askAgents bool) tea.Cmd {
 					msg.unknown = append(msg.unknown, id)
 					mu.Unlock()
 				}
+			}()
+		}
+		if _, busy := sessions.LiveReads.LoadOrStore("\x00codex-preview", true); !busy {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				defer sessions.LiveReads.Delete("\x00codex-preview")
+				defer transcript.RecoverWorker()
+				kids := previewKids(warm)
+				mu.Lock()
+				msg.codexKids = kids
+				mu.Unlock()
 			}()
 		}
 		newRows := newRowsFor(unlisted, scanned)
@@ -368,6 +387,7 @@ func (m *model) applyLive(updated []transcript.Conversation) {
 		m.foldedAway = slices.DeleteFunc(slices.Clone(m.foldedAway), func(id string) bool { return back[id] })
 	}
 	m.items, m.filtered = items, filtered
+	m.prefixHits = prefixHits{}
 	if len(byID) > 0 {
 		m.readings = readingsOf(m.items)
 	}
@@ -1048,4 +1068,24 @@ func movedTranscript(id, path string, now time.Time) bool {
 		}
 	}
 	return false
+}
+
+// previewKids runs on the live worker. Keep only what the header draws.
+func previewKids(convs []transcript.Conversation) map[string][]transcript.CodexSubagent {
+	out := make(map[string][]transcript.CodexSubagent)
+	for i := range convs {
+		c := &convs[i]
+		if c.Kind != transcript.KindCodex {
+			continue
+		}
+		subs := transcript.CodexSubagentsOf(*c)
+		for j := range subs {
+			s := &subs[j].Conv
+			*s = transcript.Conversation{FirstTimestamp: s.FirstTimestamp, CodexBusy: s.CodexBusy}
+		}
+		if len(subs) > 0 {
+			out[c.SessionID] = subs
+		}
+	}
+	return out
 }

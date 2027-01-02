@@ -65,16 +65,16 @@ func subagentRowsFor(parents []transcript.Conversation, starts map[string]time.T
 // subagentParents is what liveCmd hands subagentRowsFor, from byID (its
 // copy of the list): the live Claude sessions (headless ones only with
 // --all), their claude process's start, and the subagent rows as last read.
-func subagentParents(byID map[string]transcript.Conversation, live map[string]bool, starts map[string]string) ([]transcript.Conversation, map[string]time.Time, map[string]transcript.Conversation) {
+func subagentParents(byID map[string]*transcript.Conversation, live map[string]bool, starts map[string]string) ([]transcript.Conversation, map[string]time.Time, map[string]transcript.Conversation) {
 	var parents []transcript.Conversation
 	since := map[string]time.Time{}
 	prev := map[string]transcript.Conversation{}
 	for _, c := range byID {
 		switch {
 		case c.Kind == transcript.KindSubagent:
-			prev[c.SessionID] = c
+			prev[c.SessionID] = *c
 		case c.Kind == "" && live[c.SessionID] && (showHeadless || !c.Headless()):
-			parents = append(parents, c)
+			parents = append(parents, *c)
 			since[c.SessionID] = procStartOf(starts[c.SessionID])
 		}
 	}
@@ -118,6 +118,8 @@ func (m *model) applySubagents(rows []transcript.Conversation, subs map[string]t
 	for _, it := range m.items {
 		if it.conv.Kind != transcript.KindSubagent {
 			items = append(items, it)
+		} else if _, listed := subs[it.conv.SessionID]; !listed {
+			transcript.ForgetSubagent(&it.conv)
 		}
 	}
 	m.items = append(items, buildItems(rows)...)

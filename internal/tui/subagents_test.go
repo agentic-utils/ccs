@@ -245,3 +245,38 @@ func TestLiveTickListsSubagents(t *testing.T) {
 		t.Errorf("after a live tick the session's subagents are listed under it: %s", got)
 	}
 }
+
+func expireRow(t testing.TB, path string) bool {
+	c, err := transcript.SubagentConv(nil, transcript.Conversation{SessionID: "parent"}, transcript.Subagent{Path: path})
+	if err != nil || c == nil {
+		t.Fatal(err)
+	}
+	m := model{items: buildItems([]transcript.Conversation{*c})}
+	m.applySubagents(nil, nil)
+	transcript.ParseCacheMu.Lock()
+	_, kept := transcript.ParseCache[path]
+	transcript.ParseCacheMu.Unlock()
+	return kept
+}
+func expiryPath(t testing.TB) string {
+	p := filepath.Join(t.TempDir(), "agent-test.jsonl")
+	if err := os.WriteFile(p, []byte(`{"type":"user","message":{"content":"`+strings.Repeat("X", 65536)+`"},"timestamp":"2026-11-20T09:00:00Z"}`+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+func TestExpiredRow(t *testing.T) {
+	if expireRow(t, expiryPath(t)) {
+		t.Fatal("expired transcript retained")
+	}
+}
+func BenchmarkExpiredRow(b *testing.B) {
+	p := expiryPath(b)
+	kept := 0
+	for i := 0; i < b.N; i++ {
+		if expireRow(b, p) {
+			kept++
+		}
+	}
+	b.ReportMetric(float64(kept)/float64(b.N), "retained/op")
+}

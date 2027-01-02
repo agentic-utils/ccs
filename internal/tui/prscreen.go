@@ -1325,8 +1325,8 @@ func (m model) prScreenHints() string {
 // size is 0 when everything fits.
 func (m model) prListPane(width, rows int) (out []string, thumb, size int) {
 	sc := m.prScr
-	out = m.prListHead(width)
 	l := m.prList()
+	out = m.prListHeader(width, len(l.sections) == 0)
 	if len(l.sections) == 0 {
 		return out, 0, 0
 	}
@@ -1342,6 +1342,9 @@ func (m model) prListPane(width, rows int) (out []string, thumb, size int) {
 // prListHead is what is over the list's rows: the filter box when it's in
 // use, and why there are no rows when there are none.
 func (m model) prListHead(width int) (out []string) {
+	return m.prListHeader(width, len(m.screenRows()) == 0)
+}
+func (m model) prListHeader(width int, empty bool) (out []string) {
 	sc := m.prScr
 	if sc.filtering || sc.filter.Value() != "" {
 		in := fitBox(sc.filter, max(width-4, 4))
@@ -1352,7 +1355,7 @@ func (m model) prListHead(width int) (out []string) {
 		}
 		out = append(out, " "+in.View(), "")
 	}
-	if len(m.screenRows()) == 0 {
+	if empty {
 		switch {
 		case sc.filter.Value() != "":
 			out = append(out, " \033[90mnothing matches\033[0m")
@@ -1374,6 +1377,10 @@ func (m model) prListHead(width int) (out []string) {
 // prList is the list itself: every row the filter shows.
 func (m model) prList() sideList {
 	rowsIn := m.screenRows()
+	at := make(map[string]int, len(m.board))
+	for i := len(m.board) - 1; i >= 0; i-- {
+		at[m.board[i].PR] = i
+	}
 	now := frameNow()
 	return sideList{sections: sectionsOf(rowsIn), cur: m.screenCursor(rowsIn), focused: !m.prScr.pane,
 		mark: func(i int) string { return m.markCell(rowsIn[i].url) },
@@ -1381,7 +1388,12 @@ func (m model) prList() sideList {
 			if r := rowsIn[i]; r.needs != nil && (r.url == "" || r.needs.done) {
 				return needsLines(*r.needs, now, w)
 			}
-			pr := m.screenPR(rowsIn[i])
+			r := rowsIn[i]
+			var pr github.PRRow
+			if j, ok := at[r.url]; ok {
+				pr = m.board[j]
+			}
+			pr = screenRowPR(r, pr)
 			return m.boardLines(pr, rowsIn[i].section, now, w)
 		}}
 }

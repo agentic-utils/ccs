@@ -13,7 +13,7 @@ import (
 // writeCodexKid writes a made-up rollout for a Codex subagent of parent,
 // begun 3 minutes ago, its turn open when busy. (A copy of transcript's
 // test helper: test files can't be shared.)
-func writeCodexKid(t *testing.T, thread, parent, agentPath string, busy bool) string {
+func writeCodexKid(t testing.TB, thread, parent, agentPath string, busy bool) string {
 	t.Helper()
 	dir := filepath.Join(transcript.CodexHome(), "sessions", "2026", "11", "04")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -48,6 +48,7 @@ func TestCodexSubagentsInThePreview(t *testing.T) {
 
 	conv := transcript.Conversation{SessionID: parent, Kind: transcript.KindCodex, CodexBusy: true}
 	m := initialModel(buildItems([]transcript.Conversation{conv}), "", nil)
+	m.codexKids = previewKids([]transcript.Conversation{conv})
 	m.width, m.height = 200, 40 // room for the summary's counts
 	// A Codex parent in VS Code has no process ccs sees: its subagents count anyway.
 	if n := m.runningSubagents(conv); n != 3 {
@@ -72,5 +73,39 @@ func TestCodexSubagentsInThePreview(t *testing.T) {
 	}
 	if lines := strip2(strings.Join(m.subagentLines(conv, 100), "\n")); !strings.Contains(lines, "1 idle · 1 finished") {
 		t.Errorf("the quiet one counts as idle:\n%s", lines)
+	}
+}
+
+func drawFixture(t testing.TB) (model, transcript.Conversation) {
+	old, home := transcript.CodexHome, t.TempDir()
+	transcript.CodexHome = func() string { return home }
+	t.Cleanup(func() { transcript.CodexHome = old; transcript.ResetCodexSubagents() })
+	c := transcript.Conversation{Kind: transcript.KindCodex, SessionID: "parent", CodexBusy: true}
+	writeCodexKid(t, "0bbbbbbb-0000-7000-8000-00000000000a", c.SessionID, "/root/a", true)
+	m := initialModel(buildItems([]transcript.Conversation{c}), "", nil)
+	m.codexKids = previewKids([]transcript.Conversation{c})
+	return m, c
+}
+
+func TestDrawSnapshot(t *testing.T) {
+	m, c := drawFixture(t)
+	want := strings.Join(codexSubagentLines(c, 100, transcript.CodexSubagentsOf(c)), "\n")
+	if want == "" {
+		t.Fatal("missing fixture")
+	}
+	transcript.ResetCodexSubagents()
+	transcript.CodexHome = func() string { t.Fatal("drawing consulted rollout directory"); return "" }
+	if m.runningSubagents(c) != 1 || strings.Join(m.subagentLines(c, 100), "\n") != want {
+		t.Fatal("changed preview")
+	}
+}
+
+func BenchmarkDrawSnapshot(b *testing.B) {
+	m, c := drawFixture(b)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		transcript.ResetCodexSubagents()
+		m.runningSubagents(c)
+		m.subagentLines(c, 100)
 	}
 }

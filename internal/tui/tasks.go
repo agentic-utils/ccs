@@ -89,7 +89,13 @@ func (m model) subagentRunning(conv transcript.Conversation, s transcript.Subage
 // open in claude, whose exit takes them with it.
 func (m model) runningSubagents(conv transcript.Conversation) int {
 	if conv.Kind == transcript.KindCodex { // its subagents are threads of their own, judged by their rollouts
-		return transcript.CodexSubagentsRunning(conv, time.Now())
+		n, now := 0, time.Now()
+		for _, s := range m.codexKids[conv.SessionID] {
+			if transcript.CodexSubagentRunning(s, conv.CodexBusy, now) {
+				n++
+			}
+		}
+		return n
 	}
 	if !m.live[conv.SessionID] {
 		return 0
@@ -107,7 +113,7 @@ func (m model) runningSubagents(conv transcript.Conversation) int {
 // running one (at most maxTaskLines), then one counting the rest.
 func (m model) subagentLines(conv transcript.Conversation, width int) []string {
 	if conv.Kind == transcript.KindCodex {
-		return codexSubagentLines(conv, width)
+		return codexSubagentLines(conv, width, m.codexKids[conv.SessionID])
 	}
 	subs := transcript.SubagentsOf(conv)
 	if len(subs) == 0 {
@@ -145,8 +151,7 @@ func subagentLine(name string, started time.Time) string {
 // turn over, or past SubagentCallMax) is idle; one whose turn ended is
 // finished. A Codex subagent has no process of its own, so none "ended
 // with the session".
-func codexSubagentLines(conv transcript.Conversation, width int) []string {
-	subs := transcript.CodexSubagentsOf(conv)
+func codexSubagentLines(conv transcript.Conversation, width int, subs []transcript.CodexSubagent) []string {
 	if len(subs) == 0 {
 		return nil
 	}

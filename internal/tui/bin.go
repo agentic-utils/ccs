@@ -46,7 +46,7 @@ func (m *model) deleteConversation(conv transcript.Conversation) {
 			m.cursor--
 		}
 	}
-	m.items = slices.DeleteFunc(m.items, is)
+	m.items = slices.DeleteFunc(slices.Clone(m.items), is)
 	m.cursor = max(min(m.cursor, len(m.filtered)-1), 0)
 
 	what := fmt.Sprintf("deleted %q", name)
@@ -141,6 +141,7 @@ func (m *model) applyShrunk(msg shrunkMsg) tea.Cmd {
 // goroutine.
 func (m *model) rewritten(id, path string, size int64) {
 	m.dropParsed(path)
+	m.items = slices.Clone(m.items) // a live worker may still read the previous slice
 	for _, items := range [][]listItem{m.items, m.filtered} {
 		for i := range items {
 			if c := &items[i].conv; c.SessionID == id {

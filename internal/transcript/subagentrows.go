@@ -68,3 +68,12 @@ func parseSubagentWhole(path, parentID, name, cwd string) (*Conversation, error)
 	ParseCacheMu.Unlock()
 	return conv, nil
 }
+
+// ForgetSubagent releases an expired row unless a worker has replaced it.
+func ForgetSubagent(c *Conversation) {
+	ParseCacheMu.Lock()
+	defer ParseCacheMu.Unlock()
+	if cached := ParseCache[c.FilePath].conv; cached != nil && cached.Kind == KindSubagent && cached.ReadAt == c.ReadAt && cached.Size == c.Size {
+		delete(ParseCache, c.FilePath)
+	}
+}

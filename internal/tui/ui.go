@@ -267,7 +267,8 @@ type model struct {
 	run          *shellRun               //the last ! command run from the message box (run.go)
 	runGen       int                     // bumped per run, so a stale result or tick is dropped
 
-	unverified     map[string]bool                 // live sessions whose pid couldn't be checked against their file
+	unverified     map[string]bool // live sessions whose pid couldn't be checked against their file
+	codexKids      map[string][]transcript.CodexSubagent
 	lastScan       map[string]sessions.LiveSession // the last live tick's sessions, so the next can keep one whose file is briefly unreadable
 	partial        *partialHistory                 // a startup without Claude history, until a full refresh lands
 	reload         func() ([]listItem, error)      // re-scans conversations; nil disables auto-refresh
@@ -308,9 +309,11 @@ type model struct {
 	webMenuCursor     int
 	profileStop       func() // ^T Q: a CPU profile is being recorded to profilePath; this stops it
 	profilePath       string
-	frame             *frameCache  // the last frame drawn (frame.go); nil: draw every time
-	viewGen           uint64       // moves on whenever a message may have changed what View draws
-	listGen           int          // moves on whenever applyLive, applySubagents or applyRefresh change the rows
+	frame             *frameCache // the last frame drawn (frame.go); nil: draw every time
+	viewGen           uint64      // moves on whenever a message may have changed what View draws
+	listGen           int         // moves on whenever applyLive, applySubagents or applyRefresh change the rows
+	prefixHits        prefixHits
+	draftEdit         bool         // update handled a draft edit only
 	sortMinute        int64        // the minute the list was last sorted in (Update)
 	hdrMinute         int64        // and the header's counts worked out in
 	hdr               headerCounts // the header's counts as of the last Update (noteHeader)
@@ -1062,19 +1065,61 @@ func (m *model) updateFilter() {
 	m.previewScroll = 0
 }
 
+// Cache before hiding rows. A live name can change independently of items,
+// so always reconsider named sessions. Only extend a single literal word.
+type prefixHits struct {
+	key   itemsKey
+	word  string
+	hits  []bool
+	count int
+}
+
+func plainWord(q transcript.Query) string {
+	if len(q.Filters) > 0 {
+		return ""
+	}
+	w := q.Free()
+	for _, r := range w {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9') {
+			return ""
+		}
+	}
+	return w
+}
+
 // A regex edit can widen the result set even when appending characters.
 func (m *model) filterItems(q transcript.Query) {
 	defer m.keepSelected(q, m.selectedItem())
 	m.foldedAway, m.apart = nil, false
+	prev := m.prefixHits
+	m.prefixHits = prefixHits{}
+	capacity := len(m.items)
+	narrow := false
+	if word := plainWord(q); word != "" {
+		key := m.itemsKey()
+		narrow = prev.word != "" && prev.key == key && strings.HasPrefix(word, prev.word)
+		if narrow {
+			capacity = prev.count
+		}
+		m.prefixHits = prefixHits{key: key, word: word, hits: make([]bool, len(m.items))}
+	}
 	if q.Empty() {
 		// Make a copy to avoid sharing backing array with m.items
 		m.filtered = make([]listItem, len(m.items))
 		copy(m.filtered, m.items)
 	} else {
 		pass := func() {
-			next := make([]listItem, 0, len(m.items))
-			for _, item := range m.items {
+			next := make([]listItem, 0, capacity)
+			for i := range m.items {
+				if narrow && !prev.hits[i] && m.chatStatus[m.items[i].conv.SessionID].Name == "" {
+					continue
+				}
+				item := m.items[i]
 				if m.matchItem(&item, q) {
+					if m.prefixHits.hits != nil {
+						m.prefixHits.hits[i] = true
+						m.prefixHits.count++
+					}
 					next = append(next, item)
 				}
 			}
@@ -1516,6 +1561,7 @@ func (m *model) nestFamilies() {
 	}
 	parent := make([]int, n)
 	kids := map[int][]int{}
+	var launchers launchIndex
 	launched := m.launchParents()
 	orch := make([]bool, n) // started others through ccs launch: an orchestrator
 	flat := m.searching()   // a search lists every match on its own, in sortList's order
@@ -1541,7 +1587,7 @@ func (m *model) nestFamilies() {
 			}
 			continue
 		}
-		if p := codexLauncher(m.filtered, i); p >= 0 {
+		if p := launchers.codexLauncher(m.filtered, i); p >= 0 {
 			parent[i] = p
 			kids[p] = append(kids[p], i)
 			orch[p] = true
@@ -1917,23 +1963,31 @@ func codexSubagentBusy(c transcript.Conversation) bool {
 	return err == nil && time.Since(t) < 24*time.Hour && !state.AwakeFor(t, time.Now(), transcript.SubagentIdle)
 }
 
+type launchIndex map[string][]int
+
 // codexLauncher is, for a named Codex session with no recorded parent, the
 // listed session whose transcript started it (`Launches`: open-tab.sh,
 // ccs launch or claude --name naming it, or launch_session), the newest one
 // that began before it; -1 if none. Codex has no SessionStart hook to
 // record the parent when it starts, so this is how it gets one. Claude
 // sessions get theirs from that hook, so a `ccs adopt --to none` stays put.
-func codexLauncher(items []listItem, i int) int {
-	c := items[i].conv
+func (index *launchIndex) codexLauncher(items []listItem, i int) int {
+	c := &items[i].conv
 	if c.Kind != transcript.KindCodex || c.Title == "" {
 		return -1
 	}
-	best := -1
-	for j, it := range items {
-		if j == i || !slices.Contains(it.conv.Launches, c.Title) || it.conv.FirstTimestamp > c.FirstTimestamp {
-			continue
+	if *index == nil {
+		*index = launchIndex{}
+		for j := range items {
+			for _, name := range items[j].conv.Launches {
+				(*index)[name] = append((*index)[name], j)
+			}
 		}
-		if best < 0 || it.conv.FirstTimestamp > items[best].conv.FirstTimestamp {
+	}
+	best := -1
+	for _, j := range (*index)[c.Title] {
+		ts := items[j].conv.FirstTimestamp
+		if j != i && ts <= c.FirstTimestamp && (best < 0 || ts > items[best].conv.FirstTimestamp) {
 			best = j
 		}
 	}
@@ -2314,7 +2368,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// cooldown passes), so a still message sorts once a minute.
 	minute := frameNow().Unix() / 60
 	sorted := false
-	if !movesOnly(msg) && (!still || minute != n.sortMinute) {
+	filtered := n.textInput.Value() != queryBefore && n.sorts != m.sorts
+	draft := n.draftEdit
+	n.draftEdit = false
+	if !movesOnly(msg) && !filtered && (!(still || draft) || minute != n.sortMinute) {
 		if n.textInput.Value() == queryBefore { // a new query was just filtered in full
 			n.refilterState() // a filter on state (is:busy) follows the sessions
 		}
@@ -2803,6 +2860,9 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.agentsSoon = true // perhaps a claude --bg: say so without waiting a minute
 		}
 		m.live = msg.live
+		if msg.codexKids != nil {
+			m.codexKids = msg.codexKids
+		}
 		m.pruneReopen()
 		if len(msg.crashed.IDs) > 0 { // went with their terminal while ccs ran elsewhere
 			state.LogActivity("reopen: %d session(s) went with %s", len(msg.crashed.IDs), msg.crashed.Host)
@@ -4250,6 +4310,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				var cmd tea.Cmd
 				m.chatInput, cmd = editKey(m.chatInput, msg)
+				m.draftEdit = true
 				return m, cmd
 			case "ctrl+c":
 				if m.run != nil && m.run.running && m.stopRun() {
@@ -4285,6 +4346,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			default:
 				var cmd tea.Cmd
 				m.chatInput, cmd = editBoxKey(m.chatInput, msg, &m)
+				m.draftEdit = true
 				return m, cmd
 			}
 		}
@@ -4539,6 +4601,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		case m.chatFocus:
 			m.chatInput, cmd = editKey(m.chatInput, msg)
+			m.draftEdit = true
 			return m, cmd
 		}
 		if m.tabQuestion() || m.prompting() || m.heldKeysActive() {
@@ -5954,6 +6017,7 @@ func (m *model) renameConversation(name string) {
 	c.Title, c.IsCustomTitle = name, true
 	c.SearchLower = "" // rebuilt by buildItems, exactly as a full parse would
 	renamed := buildItems([]transcript.Conversation{c})[0]
+	m.items = slices.Clone(m.items) // a live worker may still read the previous slice
 	for _, items := range [][]listItem{m.items, m.filtered} {
 		for i := range items {
 			if items[i].conv.SessionID == conv.SessionID {

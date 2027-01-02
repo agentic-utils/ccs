@@ -98,6 +98,9 @@ func (m model) tabsTitle() string {
 }
 func (m model) screenPR(r screenRow) github.PRRow {
 	p, _ := m.boardRow(r.url)
+	return screenRowPR(r, p)
+}
+func screenRowPR(r screenRow, p github.PRRow) github.PRRow {
 	p.PR = r.url
 	if r.worker != "" {
 		p.Owners = []string{r.worker}

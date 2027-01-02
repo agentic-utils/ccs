@@ -143,7 +143,7 @@ func TestPRFetchScope(t *testing.T) {
 	}
 	sel("old")
 	run()
-	if len(asked) != 2 || !slices.Equal(asked[0], []string{prC}) || !slices.Equal(asked[1], []string{prA, prB, prC}) {
+	if len(asked) != 2 || !slices.Equal(asked[0], []string{prC}) || !slices.Equal(asked[1], []string{prA, prB}) {
 		t.Fatalf("the selected session's PRs go first on their own, then a round of recent and selected sessions: %v", asked)
 	}
 	asked = nil
@@ -153,11 +153,11 @@ func TestPRFetchScope(t *testing.T) {
 	}
 	m.prs[prA] = github.PRInfo{State: "MERGED"}
 	m.prs[prB] = github.PRInfo{State: "OPEN"}
-	m.prs[prC] = github.PRInfo{State: "CLOSED"}
+	m.prs[prC] = github.PRInfo{State: "CLOSED", Read: time.Now()}
 	m.prNext = time.Time{}
 	run()
 	if len(asked) != 1 || !slices.Equal(asked[0], []string{prB}) {
-		t.Errorf("a round re-asks open PRs only, never merged or closed ones: %v", asked)
+		t.Errorf("a round re-asks open PRs only, skip merged and recently closed ones: %v", asked)
 	}
 	// While a round is out, a newly selected session isn't kept waiting.
 	m.prs = map[string]github.PRInfo{}
@@ -505,6 +505,7 @@ func TestPRsRateLimitedSayUntilWhen(t *testing.T) {
 	}
 	// Once the backoff ends, the next round asks again and the answer lands.
 	limited, asked = false, nil
+	m.prLimit = time.Now().Add(-time.Second)
 	m.prNext = time.Time{}
 	run()
 	if len(asked) == 0 || !slices.Contains(asked[len(asked)-1], prB) {
@@ -626,9 +627,12 @@ func TestSelectedSessionShowsAMergeWithinARound(t *testing.T) {
 		if cmd := m.prCmd(); cmd != nil {
 			collect(cmd())
 		}
-		if round != 1 || fresh != 1 || len(msgs) != 2 {
+		if round != 0 || fresh != 1 || len(msgs) != 1 {
 			t.Fatalf("the round and the selected session's own lookup: round %d, fresh %d, %d answers", round, fresh, len(msgs))
 		}
+		// An earlier round may still be in flight when selection changes.
+		msgs = append(msgs, prDoneMsg{round: true, infos: map[string]github.PRInfo{prA: stale}})
+		m.prRound++
 		slices.SortFunc(msgs, func(x, y prDoneMsg) int {
 			if x.round == freshFirst {
 				return 1
@@ -641,5 +645,17 @@ func TestSelectedSessionShowsAMergeWithinARound(t *testing.T) {
 		if m.prs[prA].State != "MERGED" {
 			t.Errorf("fresh first %v: shown %s, want MERGED", freshFirst, m.prs[prA].State)
 		}
+	}
+}
+
+func TestStatusAuditAnswers(t *testing.T) {
+	now := time.Now()
+	m := model{prActedAt: map[string]time.Time{prA: now}, prLimit: now.Add(time.Hour)}
+	if !m.staleAfterAct(prA, github.PRInfo{Read: now.Add(-time.Minute)}) {
+		t.Error("older direct answer accepted")
+	}
+	m.applyPRs(prDoneMsg{})
+	if m.prLimit.IsZero() {
+		t.Error("cache cleared limit")
 	}
 }

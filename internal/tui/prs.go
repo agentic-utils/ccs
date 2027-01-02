@@ -561,6 +561,9 @@ func (m *model) prCmd() tea.Cmd {
 		}
 	}
 	newRound := false
+	due := func(p github.PRInfo) bool {
+		return !p.Final() || p.State == "CLOSED" && time.Since(p.KnownAt()) >= github.EndCheckEvery
+	}
 	if m.prRound == 0 && len(m.prQueue) == 0 && time.Now().After(m.prNext) {
 		newRound = true
 		m.prNext, m.prSelAsked = time.Now().Add(transcript.RefreshInterval), map[string]bool{} // failures are retried once a round
@@ -573,7 +576,7 @@ func (m *model) prCmd() tea.Cmd {
 		seen := map[string]bool{}
 		add := func(us []string) {
 			for _, u := range us {
-				if !seen[u] && !m.prs[u].Final() {
+				if !seen[u] && due(m.prs[u]) {
 					seen[u] = true
 					urls = append(urls, u)
 				}
@@ -601,7 +604,7 @@ func (m *model) prCmd() tea.Cmd {
 		var urls []string
 		for _, u := range prsOf(conv) {
 			p, have := m.prs[u]
-			if (((landed || newRound) && !p.Final()) || (!have && !m.prSelAsked[u])) && len(urls) < github.PRBatch {
+			if (((landed || newRound) && due(p)) || (!have && !m.prSelAsked[u])) && len(urls) < github.PRBatch {
 				urls = append(urls, u)
 				m.prSelAsked[u] = true
 			}
@@ -618,6 +621,10 @@ func (m *model) prCmd() tea.Cmd {
 			if len(urls) >= roundLogSelected {
 				m.logRound("selection", len(urls), 1)
 			}
+			for i, batch := range m.prQueue {
+				m.prQueue[i] = slices.DeleteFunc(batch, func(u string) bool { return slices.Contains(urls, u) })
+			}
+			m.prQueue = slices.DeleteFunc(m.prQueue, func(batch []string) bool { return len(batch) == 0 })
 			m.prSelBusy = true
 			f := m.fetchPRs
 			if m.fetchPRsFresh != nil {
@@ -641,13 +648,18 @@ func (m *model) applyPRs(msg prDoneMsg) {
 	} else {
 		m.prSelBusy = false
 	}
-	m.prErr, m.prLimit = "", time.Time{}
+	m.prErr = ""
+	if !m.prLimit.After(time.Now()) {
+		m.prLimit = time.Time{}
+	}
 	var rl *github.RateLimitedError
 	switch {
 	case errors.As(msg.err, &rl):
 		// Not a failure to show as one: each PR not looked up yet says
 		// until when (prWhy), and the minute's round asks again after it.
-		m.prLimit = rl.Until
+		if rl.Until.After(m.prLimit) {
+			m.prLimit = rl.Until
+		}
 	case msg.err != nil:
 		m.prErr = transcript.Truncate(strings.TrimSpace(msg.err.Error()), 80)
 	}

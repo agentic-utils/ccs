@@ -301,3 +301,75 @@ func TestSharedLookupsCutGitHubCalls(t *testing.T) {
 		}
 	}
 }
+
+func TestStatusAuditWatch(t *testing.T) {
+	g := watchWorld(t)
+	now := time.Now()
+	a := &fakePR{repo: "o/a", number: 1, state: "open", head: "h", mergeable: "clean", threadsFail: true, reviews: [][2]string{{"r", "APPROVED"}}}
+	green(a)
+	b := &fakePR{repo: "o/a", number: 2, state: "open", failDetails: true}
+	g.prs = []*fakePR{a, b}
+	passEvents(t, now)
+	st, _ := LoadPRWatchState()
+	if group, _ := st.PRs[a.url()].status(); group == PRReady {
+		t.Error("unknown reviews ready")
+	}
+	if st.PRs[b.url()] == nil {
+		t.Error("new PR missing")
+	}
+	a.failDetails = true
+	passEvents(t, now.Add(time.Hour))
+	st, _ = LoadPRWatchState()
+	if !watchedInfo(st.PRs[a.url()]).AsOf.Equal(now) {
+		t.Error("missing stale timestamp")
+	}
+}
+
+func TestStatusAuditClosed(t *testing.T) {
+	claimEnv(t)
+	now := time.Now()
+	if _, err := Claim(claimA, false, now); err != nil {
+		t.Fatal(err)
+	}
+	keepKnownPRs(map[string]PRInfo{claimA: {State: "CLOSED"}}, now.Add(-time.Hour))
+	if len(fromKnownWithin(map[string]PRInfo{}, []string{claimA}, now, 0)) == 0 {
+		t.Error("closed cached forever")
+	}
+	FetchOpenPRs = func(string, string) (map[string]*WatchedPR, error) { return map[string]*WatchedPR{}, nil }
+	EndState = func(string) (string, error) { return "open", nil }
+	if _, err := PRsList("a", "o", false, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := LoadClaims().Claims[claimA]; !ok {
+		t.Error("lost reopened claim")
+	}
+}
+
+func TestStatusAuditActions(t *testing.T) {
+	for _, op := range []string{"ready", "close", "reopen"} {
+		if ghResource([]string{"pr", op}) != "graphql" {
+			t.Error(op)
+		}
+	}
+}
+
+func TestStatusAuditConcurrent(t *testing.T) {
+	resetSharedLookups(t)
+	old := shareLookups
+	shareLookups = true
+	defer func() { shareLookups = old }()
+	gh, asked := fakeGH(t)
+	now := time.Now()
+	done := make(chan error, 8)
+	for range cap(done) {
+		go func() { _, err := lookupPRs(gh, []string{claimA}, now); done <- err }()
+	}
+	for range cap(done) {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	if n, _ := askedPRs(asked); n != 1 {
+		t.Errorf("%d calls", n)
+	}
+}

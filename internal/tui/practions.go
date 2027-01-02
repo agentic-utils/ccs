@@ -1038,11 +1038,9 @@ func (m model) staleAfterAct(u string, p github.PRInfo) bool {
 	if !ok {
 		return false
 	}
-	switch {
-	case p.Watched != nil:
-		return p.Watched.FullAt.Before(at)
-	case !p.AsOf.IsZero():
-		return p.AsOf.Before(at)
+	read := p.KnownAt()
+	if read.IsZero() && p.Watched != nil {
+		read = p.Watched.FullAt
 	}
-	return false
+	return !read.IsZero() && read.Before(at)
 }

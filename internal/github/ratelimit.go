@@ -167,6 +167,12 @@ func withGHLimits(f func(l *ghLimits) bool) {
 // ghResource is the rate-limit bucket a gh command spends: search, graphql
 // or core (the rest of the REST API).
 func ghResource(args []string) string {
+	if len(args) > 1 && args[0] == "pr" {
+		switch args[1] {
+		case "ready", "close", "reopen":
+			return "graphql"
+		}
+	}
 	if len(args) > 0 && args[0] == "search" {
 		return "search"
 	}

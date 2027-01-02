@@ -31,6 +31,9 @@ func (m model) prShort(u string, p github.PRInfo) string {
 	}
 	switch {
 	case oldPRStatus(p):
+		if p.Watched != nil && p.Watched.DetailsFailed {
+			return p.ShortStatus() + " · as of " + asOfText(p.AsOf, time.Now())
+		}
 		return p.ShortStatus() + " (old)"
 	case p.State != "":
 	case m.fetchPRs == nil:

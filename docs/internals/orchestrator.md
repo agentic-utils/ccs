@@ -136,7 +136,7 @@ read_before: changing ccs orchestrator, parents and children in the list, closed
 - `applyProposal` takes `reorg.lock` beside the marks and refuses a plan whose sessions (or an orchestrator's parent) started, stopped or moved since (`stale`)
 - `applyReorg` backs up the records (`sessions.BackupParents`, `launch-parents-reorg-<time>.json.bak` holding `ReorgBackup`, newest 20 kept), saves every change stamped with the backup's time (`sessions.SetParentsAt`, `ParentRec.Source` "reorg", a new orchestrator by name), then launches each new one through `reorgLaunch` (see 1).
   - (1) `sessions.LaunchSession`, a brief from `orchestratorBriefFor`
-    - a failed launch puts its sessions' saved records back whole, `sessions.RestoreParentRecs`, reporting a failed write
+    - a failed launch restores only records still bearing that reorg’s source and timestamp, `sessions.RestoreParentRecs`, reporting a failed write
 - `ccs reorg --undo` (`reorgUndo`: the newest backup's time and `sessions.UndoCount`, then y/N or `--yes`) is `sessions.UndoReorg`: only records with source "reorg" and that run's `At` go back to their backed-up values (or are dropped), anything since stays, nothing is backed up, and the backup is renamed `.undone`
 - and only then sends live sessions that moved, and existing orchestrators that gained or lost any, a notice through `reorgNotify` (`sessions.SendEnvelope` with `reorgSender`/`reorgNote`, no typing fallback)
 - a failed backup or save launches and tells nothing.

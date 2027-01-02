@@ -182,10 +182,17 @@ func closeNow(name string, o CloseOpts) (string, error) {
 				return fmt.Errorf("%s left running: %w", name, err)
 			}
 		}
+		if o.Force && o.Todos == TodosLeave {
+			return nil
+		}
+		open, err := checkedOpenTodos(name, id)
+		if err != nil {
+			return fmt.Errorf("%s left running: cannot read todos (%w). Repair lists.json and retry, or force close with todos %q to leave them in place", name, err, TodosLeave)
+		}
 		if o.Todos != "" {
 			return nil
 		}
-		if open := openTodos(name, id); len(open) > 0 {
+		if len(open) > 0 {
 			e := &OpenTodosError{Name: name, Items: open, How: how}
 			if parent != nil {
 				e.Parent = parent.Name
@@ -640,9 +647,17 @@ func todoTexts(items []Item) string {
 // (or last changed by id), in the order added.
 // Those on lists it still has under an older name count too.
 func openTodos(name, id string) []Item {
-	lf := LoadLists()
+	open, _ := checkedOpenTodos(name, id)
+	return open
+}
+
+func checkedOpenTodos(name, id string) ([]Item, error) {
+	lf, err := LoadListsChecked()
+	if err != nil {
+		return nil, err
+	}
 	if _, s := ownLists(newIdentities(LoadParents()), &lf, name, id); s == nil {
-		return nil
+		return nil, nil
 	}
 	var out []Item
 	for _, s := range lf.FindAll(name, id) {
@@ -652,7 +667,7 @@ func openTodos(name, id string) []Item {
 			}
 		}
 	}
-	return out
+	return out, nil
 }
 
 // ownLists is lf.Find, but nil when what it finds under name is kept for

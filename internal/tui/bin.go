@@ -31,7 +31,7 @@ func (m *model) deleteConversation(conv transcript.Conversation) {
 		m.errorMsg = "Not deleted: it's still being shrunk"
 		return
 	}
-	e, err := transcript.BinConversation(conv, time.Now())
+	e, err := transcript.BinConversation(conv, time.Now(), sessions.CheckTranscriptClosed)
 	if err != nil {
 		m.errorMsg = fmt.Sprintf("Not deleted: %v", err)
 		return

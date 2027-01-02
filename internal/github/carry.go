@@ -142,10 +142,11 @@ func CarryClaims() error {
 	}
 	codex, agy := sessions.LiveCodexSessions(), sessions.LiveAgySessions()
 	var log []string
-	var serr error
-	err := WithClaims(func(c *ClaimsFile) bool {
-		held := loadHeldClaims()
-		changed, dropped := false, false
+	var held map[string]heldClaims
+	var dropped bool
+	err := withClaims(func(c *ClaimsFile) bool {
+		held = loadHeldClaims()
+		changed := false
 		for id, h := range held {
 			// back is the claim as the resumed session holds it, false while
 			// it isn't running.
@@ -195,10 +196,12 @@ func CarryClaims() error {
 				dropped = true
 			}
 		}
-		if dropped {
-			serr = saveHeldClaims(held)
-		}
 		return changed
+	}, func() error {
+		if dropped {
+			return saveHeldClaims(held)
+		}
+		return nil
 	})
 	if err != nil {
 		return err
@@ -207,7 +210,7 @@ func CarryClaims() error {
 	for _, l := range log {
 		state.LogActivity("%s", strings.TrimSpace(l))
 	}
-	return serr
+	return nil
 }
 
 // heldPRs is the PRs of sessions stopped by a restart within

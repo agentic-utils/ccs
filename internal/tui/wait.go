@@ -454,6 +454,7 @@ func (m *model) giveBack(id, text string) string {
 		m.returnedDrafts[id] = append(m.returnedDrafts[id], text)
 		return "unsent text kept separately"
 	}
+	m.markReturned(id)
 	if m.chatFor == id {
 		m.webBoxReturn++
 		m.chatInput.SetValue(text)
@@ -475,6 +476,7 @@ func (m *model) recoverReturned() {
 	if len(q) == 0 || m.chatInput.Value() != "" || m.selectedSession() != id || m.questionWaiting() {
 		return
 	}
+	m.markReturned(id)
 	m.chatInput.SetValue(q[0])
 	m.chatInput.CursorEnd()
 	m.webBoxReturn++
@@ -486,10 +488,17 @@ func (m *model) recoverReturned() {
 	}
 }
 
+func (m *model) markReturned(id string) {
+	if m.returnedInBox == nil {
+		m.returnedInBox = make(map[string]bool)
+	}
+	m.returnedInBox[id] = true
+}
+
 // Keep a newer message separate from any refused sends through a gap in registration.
 func (m model) keepOfflineDraft(id string) bool {
 	_, restarting := m.restartDraftPID[id]
-	return restarting || len(m.returnedDrafts[id]) > 0
+	return restarting || m.returnedInBox[id] || len(m.returnedDrafts[id]) > 0
 }
 
 // Report ordinary drafts discarded on exit.

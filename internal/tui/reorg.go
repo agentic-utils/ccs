@@ -822,7 +822,7 @@ func applyReorg(p reorgProposal) reorgResult {
 			for _, m := range o.Moving {
 				keys = append(keys, cmp.Or(m.Conv.Title, m.Conv.SessionID))
 			}
-			if err := sessions.RestoreParentRecs(saved, keys); err != nil {
+			if err := sessions.RestoreParentRecs(saved, keys, at); err != nil {
 				res.Errs = append(res.Errs, fmt.Sprintf("and couldn't put their old parents back: %v", err))
 			}
 			continue

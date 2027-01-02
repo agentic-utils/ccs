@@ -38,7 +38,7 @@ func TestBinMovesEverythingAndRestorePutsItBack(t *testing.T) {
 	now := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
 	old := now.Add(-90 * 24 * time.Hour)
 	os.Chtimes(conv.FilePath, old, old)
-	e, err := BinConversation(conv, now)
+	e, err := BinConversation(conv, now, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestBinFailurePutsBackWhatMoved(t *testing.T) {
 	b := filepath.Join(projects, "-b") // its files can't leave
 	os.Chmod(b, 0o500)
 	t.Cleanup(func() { os.Chmod(b, 0o700) })
-	if _, err := BinConversation(conv, time.Now()); err == nil {
+	if _, err := BinConversation(conv, time.Now(), nil); err == nil {
 		t.Fatal("it can't have worked")
 	}
 	if !has(conv.FilePath) || !has(filepath.Join(projects, "-a", "s1", "subagents", "x.jsonl")) {
@@ -105,7 +105,7 @@ func TestBinFailurePutsBackWhatMoved(t *testing.T) {
 
 func TestRestoreNeverWritesOverAnything(t *testing.T) {
 	conv, _ := binFixture(t)
-	e, err := BinConversation(conv, time.Now())
+	e, err := BinConversation(conv, time.Now(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func TestRestoreNeverWritesOverAnything(t *testing.T) {
 func TestSweepKeepsToTheDaysAndToItsOwnFolders(t *testing.T) {
 	conv, _ := binFixture(t)
 	then := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
-	if _, err := BinConversation(conv, then); err != nil {
+	if _, err := BinConversation(conv, then, nil); err != nil {
 		t.Fatal(err)
 	}
 	other := filepath.Join(BinDir(), "notes")
@@ -170,7 +170,7 @@ func TestRunBin(t *testing.T) {
 	if out, code := run(""); code != 0 || !strings.Contains(out, "empty") {
 		t.Errorf("an empty bin: %d %q", code, out)
 	}
-	if _, err := BinConversation(conv, now); err != nil {
+	if _, err := BinConversation(conv, now, nil); err != nil {
 		t.Fatal(err)
 	}
 	if out, _ := run(""); !strings.Contains(out, "s1  deleted") || !strings.Contains(out, "30 days left") || !strings.Contains(out, "fix login") {
@@ -182,7 +182,7 @@ func TestRunBin(t *testing.T) {
 	if out, code := run("", "restore", "fix login"); code != 0 || !has(conv.FilePath) {
 		t.Errorf("by name: %d %q", code, out)
 	}
-	BinConversation(conv, now.Add(time.Second))
+	BinConversation(conv, now.Add(time.Second), nil)
 	if out, code := run("n\n", "empty"); code != 1 || !strings.Contains(out, "can't be undone") {
 		t.Errorf("empty asks: %d %q", code, out)
 	}

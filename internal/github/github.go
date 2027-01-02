@@ -2661,10 +2661,17 @@ func dueEndChecks(urls []string, now time.Time) ([]string, error) {
 	return due, err
 }
 
+var saveClaimsRecord = state.SaveRecord
+
 // WithClaims runs f on the claims under an exclusive lock and saves them if
 // f says they changed (a unique temp file, then a rename), so sessions
 // claiming at once never lose each other's claims.
 func WithClaims(f func(c *ClaimsFile) bool) error {
+	return withClaims(f, nil)
+}
+
+// after runs under the same lock, only once any changes are on disk.
+func withClaims(f func(*ClaimsFile) bool, after func() error) error {
 	path := ClaimsPath()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
@@ -2678,10 +2685,15 @@ func WithClaims(f func(c *ClaimsFile) bool) error {
 	if state.Unreadable(err) {
 		return err
 	}
-	if !f(&c) {
-		return nil
+	if f(&c) {
+		if err := saveClaimsRecord(path, c); err != nil {
+			return err
+		}
 	}
-	return state.SaveRecord(path, c)
+	if after != nil {
+		return after()
+	}
+	return nil
 }
 
 // LoadClaims reads the claims without the lock (a reader sees the old or the
@@ -3388,6 +3400,7 @@ func PRsList(author, owner string, offline bool, now time.Time) (PRsReport, erro
 		dropped []string
 	}
 	extraOwners := map[string]extras{} // live owners past the first, logged once the locked prune saved
+	examined := maps.Clone(claims.Claims)
 	prune := func(c *ClaimsFile) bool {
 		changed := false
 		for u := range c.Released {
@@ -3397,6 +3410,10 @@ func PRsList(author, owner string, offline bool, now time.Time) (PRsReport, erro
 			}
 		}
 		for u, cs := range c.Claims {
+			// The locked reread can include owners absent from the process scan.
+			if !slices.Equal(cs, examined[u]) {
+				continue
+			}
 			kept, extra := soleOwner(cs, live, func(x PRClaim) bool { return !claimLive(x, live) })
 			if len(extra) > 0 && !ended[u] {
 				extraOwners[u] = extras{ownerName(kept[0], live), extra}

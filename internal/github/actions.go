@@ -149,8 +149,9 @@ func ActionJobs(ctx context.Context, pr, head string) ([]ActionJob, error) {
 }
 
 const logLimit = 2 << 20
+const logProbe = 64 << 10
 
-// Request a suffix even on the redirect. Stop a server ignoring Range
+// Stop a server ignoring Range
 // before it can stream an unlimited log into gh's output.
 func logGH(args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ghContext(), 30*time.Second)
@@ -177,9 +178,10 @@ func logGH(args ...string) ([]byte, error) {
 }
 
 type JobLog struct {
-	Blocks [][]string
-	Note   string
-	Whole  bool
+	Blocks      [][]string
+	Note        string
+	Whole       bool
+	FailureLine int // one-based position in the retained log, zero if unknown
 }
 
 func ReadJob(ctx context.Context, pr string, id int64) (ActionJob, JobLog, error) {
@@ -204,19 +206,65 @@ func readJob(ctx context.Context, pr string, id int64, download func(...string) 
 	if ctx.Err() != nil {
 		return j, JobLog{}, ctx.Err()
 	}
-	data, err := ghWith(download, "api", path+"/logs", "-i", "-H", fmt.Sprintf("Range: bytes=-%d", logLimit))
-	status, _, body := splitHTTP(data)
-	if status == 404 || status == 410 {
-		return j, JobLog{Note: "Log expired or unavailable"}, nil
+	// The Actions blob store ignores suffix ranges. Ask for a small prefix
+	// first, then only the missing bytes or the last logLimit bytes.
+	var prefix []byte
+	offset, total := 0, 0
+	for {
+		if err := ctx.Err(); err != nil {
+			return j, JobLog{}, err
+		}
+		span := fmt.Sprintf("0-%d", logProbe-1)
+		if offset > 0 {
+			span = fmt.Sprintf("%d-", offset)
+		}
+		data, err := ghWith(download, "api", path+"/logs", "-i", "-H", "Range: bytes="+span)
+		status, _, body := splitHTTP(data)
+		if status == 404 || status == 410 {
+			return j, JobLog{Note: "Log expired or unavailable"}, nil
+		}
+		if err != nil {
+			return j, JobLog{}, err
+		}
+		if status == 200 {
+			return j, splitJobLog(body, j.Steps, false), nil
+		}
+		start, end, size := logRange(data[:len(data)-len(body)])
+		if status != 206 || start != offset || end-start+1 != len(body) || size <= end || end < start || total != 0 && size != total {
+			return j, JobLog{}, errors.New("unexpected job log range")
+		}
+		if end == size-1 {
+			return j, splitJobLog(append(prefix, body...), j.Steps, size > logLimit), nil
+		}
+		if offset != 0 {
+			return j, JobLog{}, errors.New("incomplete job log")
+		}
+		total = size
+		if size > logLimit {
+			offset = size - logLimit
+		} else {
+			prefix = body
+			offset = end + 1
+		}
 	}
-	if err != nil {
-		return j, JobLog{}, err
-	}
-	return j, splitJobLog(body, j.Steps, status == 206 && !strings.Contains(strings.ToLower(string(data[:len(data)-len(body)])), "content-range: bytes 0-")), nil
 }
 
-// Only use non-overlapping, unambiguous time intervals. GitHub often
-// reports whole seconds, so adjacent steps can share a boundary.
+func logRange(header []byte) (int, int, int) {
+	for _, line := range strings.Split(string(header), "\n") {
+		key, value, _ := strings.Cut(line, ":")
+		if strings.EqualFold(key, "Content-Range") {
+			var start, end, size int
+			if n, err := fmt.Sscanf(strings.TrimSpace(value), "bytes %d-%d/%d", &start, &end, &size); err == nil && n == 3 {
+				return start, end, size
+			}
+		}
+	}
+	return -1, -1, -1
+}
+
+// Timestamps on steps have second precision. At shared boundaries keep
+// the open step until the runner marks the next one. Nested Run groups
+// inside a composite action must never advance past the time window.
 func splitJobLog(body []byte, steps []ActionStep, cut bool) JobLog {
 	if len(body) > logLimit {
 		cut = true
@@ -242,28 +290,88 @@ func splitJobLog(body []byte, steps []ActionStep, cut bool) JobLog {
 			note = "Log cut · showing the end"
 		}
 	}
-	whole := JobLog{[][]string{lines}, note, true}
 	blocks := make([][]string, len(steps))
-	i := 0
-	for n, line := range lines {
-		if line == "" {
-			continue
+	var failed ActionStep
+	for _, s := range steps {
+		if s.Rank() == 0 {
+			failed = s
 		}
-		stamp, _, _ := strings.Cut(strings.TrimPrefix(line, "\ufeff"), " ")
+	}
+	current, marker, last := 0, 0, 0
+	whole := len(steps) == 0
+	cleanup := false
+	for n, line := range lines {
+		if strings.Contains(line, "##[error]") {
+			marker = n + 1
+		}
+		stamp, text, _ := strings.Cut(strings.TrimPrefix(line, "\ufeff"), " ")
 		t, err := time.Parse(time.RFC3339Nano, stamp)
 		if err != nil {
-			return whole
+			// A runner message can contain embedded newlines. Only
+			// attach continuations after a timestamp has established a step.
+			if current >= len(blocks) || len(blocks[current]) == 0 {
+				whole = true
+			}
+			if !whole {
+				blocks[current] = append(blocks[current], line)
+			}
+			continue
 		}
-		for i < len(steps) && (steps[i].Conclusion == "skipped" || !t.Before(steps[i].End.Add(time.Second))) {
-			i++
+		sec := t.Truncate(time.Second)
+		if !sec.Before(failed.End) && (strings.HasPrefix(text, "Post job cleanup.") || strings.HasPrefix(text, "Cleaning up orphan processes")) {
+			cleanup = true
 		}
-		if i >= len(steps) || t.Before(steps[i].Start) || steps[i].Start.IsZero() {
-			return whole
+		if !cleanup && !failed.End.IsZero() && !sec.Before(failed.Start) && !sec.After(failed.End) {
+			last = n + 1
 		}
-		if i+1 < len(steps) && !steps[i+1].Start.IsZero() && !t.Before(steps[i+1].Start) {
-			return whole
+		if whole {
+			continue
 		}
-		blocks[i] = append(blocks[i], lines[n])
+		for current < len(steps) && (steps[current].Conclusion == "skipped" || sec.After(steps[current].End)) {
+			current++
+		}
+		if current >= len(steps) || steps[current].Start.IsZero() {
+			whole = true
+			continue
+		}
+		next := current + 1
+		for next < len(steps) && steps[next].Conclusion == "skipped" {
+			next++
+		}
+		if next < len(steps) && sec.Equal(steps[next].Start) && stepBoundary(text, steps[next].Name) {
+			current = next
+		}
+		if sec.Before(steps[current].Start) && steps[current].Start.Sub(sec) > time.Second {
+			whole = true
+			continue
+		}
+		blocks[current] = append(blocks[current], line)
 	}
-	return JobLog{blocks, note, false}
+	if marker == 0 {
+		marker = last
+		if !whole && !failed.End.IsZero() {
+			n := 0
+			for i, b := range blocks {
+				n += len(b)
+				if steps[i].Rank() == 0 && len(b) > 0 {
+					marker = n
+				}
+			}
+		}
+	}
+	if whole {
+		blocks = [][]string{lines}
+	}
+	return JobLog{Blocks: blocks, Note: note, Whole: whole, FailureLine: marker}
+}
+
+func stepBoundary(text, name string) bool {
+	switch {
+	case name == "Complete job":
+		return strings.HasPrefix(text, "Cleaning up orphan processes")
+	case strings.HasPrefix(name, "Post "):
+		return strings.HasPrefix(text, "Post job cleanup.")
+	default:
+		return strings.HasPrefix(text, "##[group]Run ") || strings.HasPrefix(text, "##[group]"+name)
+	}
 }

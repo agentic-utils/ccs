@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -29,6 +30,7 @@ type actionView struct {
 	headers                 map[int]int
 	lines                   []string
 	busy, loaded, suspended bool
+	running                 bool
 	problem                 string
 	generation              int
 }
@@ -110,6 +112,16 @@ func (m *model) applyActions(r actionResult) tea.Cmd {
 	running := false
 	if r.err != nil {
 		a.problem = "Could not read Actions · r retry"
+		var limit *github.RateLimitedError
+		delay := 15 * time.Second
+		if errors.As(r.err, &limit) {
+			a.problem = "GitHub rate-limited until " + limit.Until.Local().Format("15:04")
+			delay = max(delay, time.Until(limit.Until))
+		}
+		if a.id != 0 && a.job.Status != "completed" || a.id == 0 && a.running {
+			tick := actionTick{a, a.generation}
+			return tea.Tick(delay, func(time.Time) tea.Msg { return tick })
+		}
 		return nil
 	}
 	a.problem = ""
@@ -140,12 +152,23 @@ func (m *model) applyActions(r actionResult) tea.Cmd {
 					a.expanded[i] = true
 				}
 			}
-			if a.log.Whole && a.job.Rank() == 0 {
-				a.expanded[0] = true
+			if a.job.Rank() == 0 {
+				if a.log.Whole {
+					a.expanded[0] = true
+				}
+				line := a.log.FailureLine
+				for i, b := range a.log.Blocks {
+					if line > 0 && line <= len(b) {
+						a.expanded[i] = true
+						break
+					}
+					line -= len(b)
+				}
 			}
 		}
 	}
 	a.loaded = true
+	a.running = running
 	end := a.build()
 	for _, p := range m.prScr.places() {
 		p.actionCur = min(p.actionCur, max(0, len(a.lines)-1))
@@ -207,6 +230,8 @@ func (a *actionView) build() int {
 	if a.log.Whole {
 		steps = []github.ActionStep{{Name: "Whole job log", Conclusion: a.job.Conclusion}}
 	}
+	marker := a.log.FailureLine
+	focus := -1
 	for i, s := range steps {
 		arrow := "  "
 		if i < len(a.log.Blocks) && len(a.log.Blocks[i]) > 0 {
@@ -218,11 +243,20 @@ func (a *actionView) build() int {
 		}
 		a.lines = append(a.lines, " "+arrow+actionLabel(s))
 		if a.expanded[i] && i < len(a.log.Blocks) {
+			if a.job.Rank() == 0 && marker > 0 && marker <= len(a.log.Blocks[i]) {
+				focus = len(a.lines) + marker - 1
+			}
 			a.lines = append(a.lines, a.log.Blocks[i]...)
 			if s.Rank() == 0 {
 				end = len(a.lines) - 1
 			}
 		}
+		if i < len(a.log.Blocks) {
+			marker -= len(a.log.Blocks[i])
+		}
+	}
+	if focus >= 0 {
+		return focus
 	}
 	return end
 }

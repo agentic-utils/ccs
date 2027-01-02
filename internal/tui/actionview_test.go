@@ -2,9 +2,11 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -135,5 +137,28 @@ func TestActionReaderCancelled(t *testing.T) {
 	m = runAll(t, m, cmd)
 	if m.actionOwner() != nil {
 		t.Fatal("stale response")
+	}
+}
+
+func TestActionFailurePositionAndRetry(t *testing.T) {
+	m := openPage(t, longPage(boardReady, 0, 1), 100, 40)
+	m.prTab = partActions
+	a := &actionView{head: m.pageHead(m.prScr.sel), id: 3, job: github.ActionJob{ActionStep: github.ActionStep{Status: "in_progress"}}}
+	m.prScr.actions = a
+	result := actionResult{owner: a, err: &github.RateLimitedError{Until: time.Now().Add(time.Minute)}}
+	if m.applyActions(result) == nil || !strings.Contains(a.problem, "GitHub rate-limited until") {
+		t.Fatal(a.problem)
+	}
+	result.err = errors.New("offline")
+	if m.applyActions(result) == nil {
+		t.Fatal("running job must retry")
+	}
+	result.err = nil
+	result.job = github.ActionJob{ID: 3, ActionStep: github.ActionStep{Status: "completed", Conclusion: "failure"}, Steps: []github.ActionStep{{Name: "suite", Conclusion: "failure"}, {Name: "cleanup", Conclusion: "success"}}}
+	for _, whole := range []bool{false, true} {
+		result.log = github.JobLog{Whole: whole, Blocks: [][]string{{"run", "##[error]failure", "trailing"}}, FailureLine: 2}
+		if cmd := m.applyActions(result); cmd != nil || a.lines[m.prScr.actionCur] != "##[error]failure" {
+			t.Fatal(a.lines, m.prScr.actionCur)
+		}
 	}
 }

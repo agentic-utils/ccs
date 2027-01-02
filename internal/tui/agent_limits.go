@@ -78,14 +78,25 @@ func (g agentGauge) percent() string {
 	return fmt.Sprintf("\033[%sm%d%%\033[0m", code, int(g.p))
 }
 
-func (m model) sessionUsage(c transcript.Conversation) string {
+type usageLabels struct{ short, details string }
+
+// Derive both labels from one account snapshot, including when the pane
+// needs another layout pass to make room for the message time.
+func (m model) sessionUsage(c transcript.Conversation) usageLabels {
+	var labels usageLabels
+	fullest := -1.0
 	now := time.Now()
 	var parts []string
 	add := func(span string, p float64, end time.Time) {
 		if span == "" || !end.IsZero() && !end.After(now) {
 			return
 		}
-		part := span + " " + (agentGauge{p: p}).percent()
+		pct := (agentGauge{p: p}).percent()
+		if p > fullest {
+			fullest = p
+			labels.short = pct + " " + span
+		}
+		part := span + " " + pct
 		if !end.IsZero() {
 			part += " " + resetLabel(end.Format(time.RFC3339), now)
 		}
@@ -93,12 +104,15 @@ func (m model) sessionUsage(c transcript.Conversation) string {
 	}
 	switch c.Kind {
 	case "", "claude":
+		if m.allowanceKey == "" {
+			return labels
+		}
 		o := sessions.ClaudeOwner(c)
 		if !o.Known() || o.Account+"/"+o.Org != m.allowanceKey {
-			return ""
+			return labels
 		}
 		if errors.Is(m.allowanceErr, errAllowanceLogin) {
-			return "open Claude to see usage"
+			return usageLabels{details: "open Claude to see usage"}
 		}
 		for _, l := range m.allowance {
 			end, _ := time.Parse(time.RFC3339, l.ResetsAt)
@@ -113,5 +127,6 @@ func (m model) sessionUsage(c transcript.Conversation) string {
 			}
 		}
 	}
-	return strings.Join(parts, " · ")
+	labels.details = strings.Join(parts, " · ")
+	return labels
 }

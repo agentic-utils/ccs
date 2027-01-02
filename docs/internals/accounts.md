@@ -41,7 +41,7 @@ read_before: changing which account a session runs on, --account, or the Claude 
 ## Session usage
 
 - `sessionUsage` compares the known account and organisation from `sessions.ClaudeOwner` with the key captured alongside the allowance. A changed or unknown owner gets no figures.
-- Expanded details show current windows with reset times. Codex shares `codexReading` with the launcher and usage report. Gemini has no reading.
+- `sessionUsage` returns both labels from one reading. The summary shows the highest current percentage and its window. Expanded details show current windows with reset times. Codex shares `codexReading` with the launcher and usage report. Gemini has no reading.
 - the allowance is fetched at startup and each minute.
 
 ## The allowance

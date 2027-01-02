@@ -2570,7 +2570,7 @@ func (m model) previewHeaderUsage(conv transcript.Conversation, query string, us
 		if u := usage.details; u != "" {
 			rows = append(rows, "\033[1;33mUsage:\033[0m   "+u)
 		}
-		rows = append(rows, sessionStats(conv)...)
+		rows = append(rows, m.sessionStats(conv)...)
 		if noSize {
 			rows = append(rows, fmt.Sprintf("\033[1;33mSize:\033[0m    %s · %d msgs", transcript.FormatBytes(conv.Size), len(conv.Messages)))
 		}
@@ -2629,8 +2629,11 @@ func (m *model) headerSummaryCut(conv transcript.Conversation, query, when, usag
 		glyph, colour := transcript.AgentGlyph(conv)
 		parts = append(parts, "\033["+colour+"m"+glyph+"\033[0m "+conv.Kind)
 	}
-	if conv.UsagePaused(frameNow()) {
-		parts = append(parts, "\033["+amber+"m"+transcript.UsagePauseText(conv.UsageReset, frameNow())+"\033[0m")
+	pauseIndex := -1
+	now := frameNow()
+	if m.usagePaused(&conv, now) {
+		pauseIndex = len(parts)
+		parts = append(parts, "\033["+amber+"m"+transcript.UsagePauseText(conv.UsageReset, now)+"\033[0m")
 	} else if conv.LastError != "" {
 		parts = append(parts, "\033[1;31m! "+conv.LastError+"\033[0m")
 	}
@@ -2712,6 +2715,10 @@ func (m *model) headerSummaryCut(conv transcript.Conversation, query, when, usag
 	if !showHint {
 		var ok bool
 		body, ok = fit(0)
+		if !ok && pauseIndex >= 0 {
+			parts[pauseIndex] = "\033[" + amber + "m" + shortPause(conv.UsageReset, now) + "\033[0m"
+			body, ok = fit(0)
+		}
 		for _, spare := range []string{usage, coldLabel, size, shortModel} { // in the details
 			if i := slices.Index(parts, spare); !ok && i >= 0 {
 				parts = slices.Delete(parts, i, i+1)
@@ -2820,7 +2827,7 @@ func (m model) renderPreview(item listItem, height int) string {
 }
 
 // sessionStats is the preview header's model, token and error lines.
-func sessionStats(conv transcript.Conversation) []string {
+func (m *model) sessionStats(conv transcript.Conversation) []string {
 	var lines []string
 	if conv.Kind != "" {
 		glyph, colour := transcript.AgentGlyph(conv)
@@ -2867,7 +2874,7 @@ func sessionStats(conv transcript.Conversation) []string {
 		lines = append(lines, fmt.Sprintf("\033[1;33mTokens:\033[0m  in %s · out %s · cache read %s · cache write %s · effective %s (~$%.2f at API prices)",
 			tok(u.Input), tok(u.Output), tok(u.CacheRead), tok(u.Cache5m+u.Cache1h), tok(int64(eff)), eff*transcript.PricePerMTok/1e6))
 	}
-	if conv.LastError != "" && !conv.UsagePaused(frameNow()) {
+	if conv.LastError != "" && !m.usagePaused(&conv, frameNow()) {
 		lines = append(lines, fmt.Sprintf("\033[1;33mError:\033[0m   \033[1;31m%s\033[0m %s", conv.LastError, transcript.FormatAgo(conv.LastErrorTs, time.Now())))
 	}
 	return lines
@@ -3537,4 +3544,20 @@ func (m *model) sessionCache(c *transcript.Conversation) transcript.PromptCache 
 		return transcript.PromptCache{}
 	}
 	return c.PromptCache
+}
+
+// Only a running session can resume when its usage limit resets.
+func (m *model) usagePaused(c *transcript.Conversation, now time.Time) bool {
+	return m.live[c.SessionID] && c.UsagePaused(now)
+}
+
+func shortPause(reset, now time.Time) string {
+	if !now.Before(reset) {
+		return "paused · awaiting resume"
+	}
+	layout := "15:04"
+	if reset.Local().YearDay() != now.Local().YearDay() {
+		layout = "Mon 15:04"
+	}
+	return "paused · " + reset.Local().Format(layout)
 }

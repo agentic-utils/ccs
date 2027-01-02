@@ -5535,7 +5535,7 @@ func greyText(s string) string {
 // coloured. It sits apart from the state's symbol, which goes by the title
 // and, for a session that is stuck, is that red ! itself.
 func (m model) errMark(conv transcript.Conversation) (string, string) {
-	if conv.LastError == "" || m.isStuck(conv) || conv.UsagePaused(frameNow()) {
+	if conv.LastError == "" || m.isStuck(conv) || m.usagePaused(&conv, frameNow()) {
 		return " ", " "
 	}
 	return "!", "\033[1;31m!\033[0m"
@@ -5853,8 +5853,8 @@ func (m model) sidebarRow(item listItem, selected bool, w int) [2]string {
 	if isCloudRow(conv) {
 		mid += " · cloud"
 	}
-	if conv.UsagePaused(frameNow()) {
-		mid += " · " + transcript.UsagePauseText(conv.UsageReset, frameNow())
+	if m.usagePaused(&conv, frameNow()) {
+		mid += " · " + shortPause(conv.UsageReset, frameNow())
 	} else if s := m.stuckShort(conv); s != "" {
 		mid += " · " + s
 	}
